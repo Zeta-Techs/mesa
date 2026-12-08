@@ -47,8 +47,6 @@ pub(crate) enum Harm {
     Understating,
     /// 写多了/写窄了更坏：会覆盖或压低真实能力（如硬覆盖上下文窗口）。
     Overstating,
-    /// 两个方向代价相当，取保守值。
-    Balanced,
 }
 
 /// 未知时该做什么。由属性推导，不由表逐行指定。
@@ -89,8 +87,6 @@ pub(crate) struct CapabilityWrite {
 pub(crate) enum Evidence {
     /// 对方二进制的错误串/常量/解析器行为实证（可在 strings 输出里复核）。
     Binary,
-    /// 对方的 JSON schema / 类型定义。
-    Schema,
     /// 只有注释或文档声称，未复核。
     Comment,
 }
@@ -367,6 +363,9 @@ mod tests {
                 if excused.is_some() { "在" } else { "不在" }
             );
             if let Some(e) = excused {
+                let _ = match e.reason {
+                    NoWriteReason::NoConfigSurface | NoWriteReason::PolicyOnly => (),
+                };
                 assert!(
                     !e.note.is_empty(),
                     "agent {} 被免除了，但没写为什么——空理由等于没记账",
@@ -460,10 +459,11 @@ mod tests {
     fn evidence_strength_is_recorded_for_every_row() {
         for row in WRITES {
             // 断言本身很弱（枚举总有值），但把意图写下来：新增行时请如实选
-            // Binary（能复核的实证）/ Schema / Comment（只是注释声称）。
+            // Binary（能复核的实证）/ Comment（只是注释声称）。
             let _ = match row.evidence {
-                Evidence::Binary | Evidence::Schema | Evidence::Comment => (),
+                Evidence::Binary | Evidence::Comment => (),
             };
+            assert!(!row.capability.is_empty(), "【{}】缺少 capability 语义标注", row.target);
             assert!(!row.site.is_empty(), "【{}】缺少 site，无法人工核对写入位置", row.target);
         }
     }

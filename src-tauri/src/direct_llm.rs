@@ -25,7 +25,6 @@ pub(crate) fn parse_direct_gateway_id(id: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-#[allow(dead_code)]
 pub(crate) fn make_direct_gateway_id(gw_id: &str) -> String {
     format!("{DIRECT_GATEWAY_PREFIX}{}", gw_id.trim())
 }
@@ -46,9 +45,6 @@ pub(crate) struct DirectTarget {
     pub display_name: String,
     /// 记账归属 agent（保留原绑定 agent，纯网关直连记 "direct-api"）
     pub usage_agent: String,
-    /// 所属网关 id（用于查询视觉能力 / 消费护栏）
-    #[allow(dead_code)]
-    pub gateway_id: Option<String>,
     pub wire: WireKind,
     pub base_url: String,
     pub model: String,
@@ -186,8 +182,6 @@ pub(crate) struct LlmResponse {
     pub tool_calls: Vec<ToolCall>,
     pub usage: LlmUsage,
     pub model: String,
-    #[allow(dead_code)]
-    pub stop_reason: Option<String>,
 }
 
 /// 轻推理 / 速答内置功能（翻译、起名、摘要、提交信息、雷达解读、起草专家）：
@@ -359,7 +353,6 @@ pub(crate) fn target_from_profile(
         source_id: prof.id.clone(),
         display_name: prof.name.clone(),
         usage_agent: prof.agent.clone(),
-        gateway_id: prof.gateway_id.clone(),
         wire,
         base_url,
         model,
@@ -473,7 +466,6 @@ pub(crate) fn target_from_gateway(
         source_id: make_direct_gateway_id(&gw.id),
         display_name: gw.name.clone(),
         usage_agent: "direct-api".into(),
-        gateway_id: Some(gw.id.clone()),
         wire,
         base_url,
         model,
@@ -1141,16 +1133,11 @@ pub(crate) fn parse_non_stream_response(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(model)
                 .to_string();
-            let stop_reason = choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .map(str::to_string);
             Ok(LlmResponse {
                 text,
                 tool_calls,
                 usage,
                 model: resp_model,
-                stop_reason,
             })
         }
         WireKind::AnthropicMessages => {
@@ -1193,16 +1180,11 @@ pub(crate) fn parse_non_stream_response(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(model)
                 .to_string();
-            let stop_reason = v
-                .get("stop_reason")
-                .and_then(Value::as_str)
-                .map(str::to_string);
             Ok(LlmResponse {
                 text,
                 tool_calls,
                 usage,
                 model: resp_model,
-                stop_reason,
             })
         }
         WireKind::OpenAiResponses => {
@@ -1263,13 +1245,11 @@ pub(crate) fn parse_non_stream_response(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(model)
                 .to_string();
-            let stop_reason = v.get("status").and_then(Value::as_str).map(str::to_string);
             Ok(LlmResponse {
                 text,
                 tool_calls,
                 usage,
                 model: resp_model,
-                stop_reason,
             })
         }
         WireKind::GeminiGenerate => {
@@ -1310,16 +1290,11 @@ pub(crate) fn parse_non_stream_response(
                 .get("usageMetadata")
                 .map(parse_gemini_usage)
                 .unwrap_or_default();
-            let stop_reason = cand
-                .and_then(|c| c.get("finishReason"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
             Ok(LlmResponse {
                 text,
                 tool_calls,
                 usage,
                 model: model.to_string(),
-                stop_reason,
             })
         }
     }
@@ -1331,7 +1306,6 @@ struct SseAccumulator {
     model: String,
     text: String,
     usage: LlmUsage,
-    stop_reason: Option<String>,
     /// OpenAI Chat / Anthropic / Responses 的分段工具调用缓存
     pending_calls: BTreeMap<usize, (String, String, String)>,
     /// Responses API 的 item_id → 槽位索引
@@ -1348,7 +1322,6 @@ impl SseAccumulator {
             model: model.to_string(),
             text: String::new(),
             usage: LlmUsage::default(),
-            stop_reason: None,
             pending_calls: BTreeMap::new(),
             responses_item_map: BTreeMap::new(),
             gemini_calls: Vec::new(),
@@ -1385,9 +1358,6 @@ impl SseAccumulator {
                 let Some(choice) = v.pointer("/choices/0") else {
                     return None;
                 };
-                if let Some(r) = choice.get("finish_reason").and_then(Value::as_str) {
-                    self.stop_reason = Some(r.to_string());
-                }
                 let delta = choice.get("delta").unwrap_or(&Value::Null);
                 if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tcs {
@@ -1477,9 +1447,6 @@ impl SseAccumulator {
                     }
                 }
                 Some("message_delta") => {
-                    if let Some(r) = v.pointer("/delta/stop_reason").and_then(Value::as_str) {
-                        self.stop_reason = Some(r.to_string());
-                    }
                     if let Some(u) = v.get("usage") {
                         let out = num_u64(u, "output_tokens");
                         if out > 0 {
@@ -1594,9 +1561,6 @@ impl SseAccumulator {
                         if let Some(u) = resp.get("usage") {
                             self.usage = parse_responses_usage(u);
                         }
-                        if let Some(st) = resp.get("status").and_then(Value::as_str) {
-                            self.stop_reason = Some(st.to_string());
-                        }
                         // 部分中转只在 completed 的 output 里一次性给正文，没有提前吐 delta
                         if self.text.is_empty() && self.pending_calls.is_empty() {
                             if let Ok(parsed) = parse_non_stream_response(WireKind::OpenAiResponses, &self.model, resp) {
@@ -1626,9 +1590,6 @@ impl SseAccumulator {
                 let Some(cand) = v.pointer("/candidates/0") else {
                     return None;
                 };
-                if let Some(r) = cand.get("finishReason").and_then(Value::as_str) {
-                    self.stop_reason = Some(r.to_string());
-                }
                 let mut piece = String::new();
                 if let Some(parts) = cand.pointer("/content/parts").and_then(Value::as_array) {
                     for part in parts {
@@ -1693,7 +1654,6 @@ impl SseAccumulator {
             tool_calls,
             usage: self.usage,
             model: self.model,
-            stop_reason: self.stop_reason,
         })
     }
 }
@@ -2183,7 +2143,6 @@ mod tests {
             source_id: "gw:test".into(),
             display_name: "测试网关".into(),
             usage_agent: "direct-api".into(),
-            gateway_id: Some("test".into()),
             wire,
             base_url,
             model: model.into(),

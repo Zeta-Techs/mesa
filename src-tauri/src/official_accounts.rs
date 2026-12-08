@@ -321,19 +321,6 @@ pub fn all_isolated_roots(agent: &str) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// 给定历史会话文件路径，检查它是否落在某个附加隔离账号目录内；命中时返回该隔离目录（供续聊回注环境变量）
-#[allow(dead_code)]
-pub fn isolated_dir_for_session_file(agent: &str, file_path: &Path) -> Option<PathBuf> {
-    let canon_file = file_path.canonicalize().unwrap_or_else(|_| file_path.to_path_buf());
-    for (_, root) in all_isolated_roots(agent) {
-        let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        if canon_file.starts_with(&canon_root) || file_path.starts_with(&root) {
-            return Some(root);
-        }
-    }
-    None
-}
-
 fn outbound_env_map() -> BTreeMap<String, String> {
     crate::settings::official_outbound_env().into_iter().collect()
 }

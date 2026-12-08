@@ -134,8 +134,8 @@ pub enum SetGlobalCap {
 pub enum McpWriteCap {
     /// 读-改-写分发全支持
     Full,
-    /// 只读清单可解析、分发/写入拒绝；值为直接给用户看的原因（当前十家已全部 Full，保留供后续新 CLI 声明）
-    #[allow(dead_code)]
+    /// 只读清单可解析、分发/写入拒绝；值为直接给用户看的原因（当前十家已全部 Full，保留供后续新 CLI 声明，单测覆盖）
+    #[cfg_attr(not(test), allow(dead_code))]
     ReadOnly(&'static str),
 }
 
@@ -2287,6 +2287,7 @@ mod tests {
         let claude = agent_spec("claude-code").unwrap();
         assert_eq!(claude.set_global, SetGlobalCap::Supported);
         assert_eq!(claude.mcp_write, McpWriteCap::Full);
+        assert_ne!(claude.mcp_write, McpWriteCap::ReadOnly("只读"));
         assert_eq!(claude.skill_dist, SkillDist::SymlinkOrCopy);
         // DTO 形态：grok 的 set_global / mcp_write 均已支持，仅技能仍为 copyOnly 带原因
         let dto = agent_capabilities()

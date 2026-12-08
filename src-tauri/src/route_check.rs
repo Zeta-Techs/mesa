@@ -72,8 +72,8 @@ pub enum ProbeOutcome {
     Ok { loc: Option<String>, ip: Option<String>, addr: Option<String>, latency_ms: u64 },
     Timeout,
     Failed(String),
-    /// 保留给未来可能无法直接探测的代理形态，不当失败
-    #[allow(dead_code)]
+    /// 保留给未来可能无法直接探测的代理形态（单测覆盖分支），不当失败
+    #[cfg_attr(not(test), allow(dead_code))]
     Unsupported(String),
 }
 
