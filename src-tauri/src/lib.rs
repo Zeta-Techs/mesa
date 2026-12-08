@@ -44,6 +44,8 @@ mod relay_brief;
 mod relay_facts;
 mod hooks;
 mod html_preview;
+#[cfg(test)]
+mod mirror_contracts_tests;
 
 /// helper 出图子命令（`mesa_helper image …`）：Agent 经 MESA_IMAGE_TOOL 调用，返回退出码
 pub fn helper_image(args: &[String]) -> i32 {

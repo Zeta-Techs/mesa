@@ -1,0 +1,134 @@
+{
+  "_doc": "前后端双端镜像逻辑共读对账夹具（tests/mirror-lists.test.ts、tests/pipeline-append.test.ts 与 src-tauri/src/mirror_contracts_tests.rs 同时逐条校验）。改任何一侧规则必须先改这里并保持两端全绿。",
+  "collapseCr": [
+    { "input": "downloading 10%\rdownloading 50%\rdownloading 100%\ndone\r\n", "expect": "downloading 100%\ndone\n" },
+    { "input": "chunk1\n\rchunk2-overwrite\r\r\nplain", "expect": "chunk1\nchunk2-overwrite\nplain" },
+    { "input": "no-cr-at-all", "expect": "no-cr-at-all" }
+  ],
+  "citeKeys": [
+    { "text": "经典催化结果 [@smith2020] 与多篇对照 [@a_1; -@lee-2022, p. 3]。", "keys": ["a_1", "lee-2022", "smith2020"] },
+    { "text": "带前缀 [see @smith2020] 与链接 [@link](https://example.com) 及交叉引用 [@fig-1; @tbl-2; @123] 均不算文献键", "keys": [] },
+    { "text": "句尾标点剥除 [@zhang2024.:]", "keys": ["zhang2024"] }
+  ],
+  "routineFailures": [
+    { "message": "路径不可读: No such file or directory (os error 2)", "routine": true },
+    { "message": "读取目录失败: Not a directory (os error 20)", "routine": true },
+    { "message": "读取目录失败: 系统找不到指定的路径。 (os error 3)", "routine": true },
+    { "message": "读取目录失败: 目录名称无效。 (os error 267)", "routine": true },
+    { "message": "文件不存在或不可读: notes/index.json", "routine": true },
+    { "message": "写入失败: 拒绝访问。 (os error 5)", "routine": false },
+    { "message": "nothing added to commit", "routine": false },
+    { "message": "路径不在项目/登记资源/工作区/终端目录范围内，拒绝读取", "routine": false }
+  ],
+  "paramProblems": [
+    { "kind": "", "value": "任意文字", "ok": true },
+    { "kind": "number", "value": "  ", "ok": true },
+    { "kind": "number", "value": "-3.14e2", "ok": true },
+    { "kind": "number", "value": "0x10", "ok": false },
+    { "kind": "number", "value": "Infinity", "ok": false },
+    { "kind": "bool", "value": "是", "ok": true },
+    { "kind": "bool", "value": "否", "ok": true },
+    { "kind": "bool", "value": "true", "ok": false },
+    { "kind": "path", "value": "data/raw/", "ok": true },
+    { "kind": "file", "value": "../secret.txt", "ok": false },
+    { "kind": "path", "value": "/etc/passwd", "ok": false },
+    { "kind": "file", "value": "C:\\Users\\a.csv", "ok": false }
+  ],
+  "shortStepNames": [
+    { "name": "文献检索与筛选", "short": "检索" },
+    { "name": "精读与研究空白", "short": "精读" },
+    { "name": "润色与投稿准备", "short": "定稿" },
+    { "name": "审稿意见回复（第2轮）", "short": "返修2" },
+    { "name": "审稿意见回复", "short": "返修" },
+    { "name": "自定义超长步骤名称", "short": "自定义超" },
+    { "name": "短步", "short": "短步" }
+  ],
+  "memberAvatars": [
+    {
+      "steps": ["文献检索与筛选", "文献精读与笔记", "研究与精读扩展", "精读补充"],
+      "avatars": ["检", "精", "研", "读"]
+    }
+  ],
+  "stepKindOrders": [
+    { "stepKind": "search", "autoOrder": "search_lit", "classify": "search_lit" },
+    { "stepKind": "notes", "autoOrder": "read_notes", "classify": "read_notes" },
+    { "stepKind": "outline", "autoOrder": "revise_outline", "classify": "revise_outline" },
+    { "stepKind": "writing", "autoOrder": "revise_draft", "classify": "revise_draft" },
+    { "stepKind": "draft", "autoOrder": "revise_draft", "classify": "revise_draft" },
+    { "stepKind": "final", "autoOrder": "final_rerender", "classify": "final_rerender" },
+    { "stepKind": "polish", "autoOrder": "final_rerender", "classify": "final_rerender" },
+    { "stepKind": "analysis", "autoOrder": "redo_analysis", "classify": "redo_analysis" },
+    { "stepKind": "clean", "autoOrder": "change_clean_rules", "classify": "change_clean_rules" },
+    { "stepKind": "experiment", "autoOrder": null, "classify": "rerun_experiment" },
+    { "stepKind": "design", "autoOrder": null, "classify": "change_design" },
+    { "stepKind": "other", "autoOrder": null, "classify": "other_step" }
+  ],
+  "litWatchFilter": [
+    { "metrics": null, "filter": { "minIf": null, "maxCasQuartile": null, "topOnly": false }, "pass": true },
+    { "metrics": null, "filter": { "minIf": 5, "maxCasQuartile": null, "topOnly": false }, "pass": false },
+    {
+      "metrics": { "impactFactor": "12.4", "casQuartile": 1, "top": true },
+      "filter": { "minIf": 10, "maxCasQuartile": 2, "topOnly": true },
+      "pass": true
+    },
+    {
+      "metrics": { "impactFactor": "8.9", "casQuartile": 1, "top": true },
+      "filter": { "minIf": 10, "maxCasQuartile": null, "topOnly": false },
+      "pass": false
+    },
+    {
+      "metrics": { "impactFactor": "15.0", "casQuartile": 2, "top": false },
+      "filter": { "minIf": null, "maxCasQuartile": 1, "topOnly": false },
+      "pass": false
+    },
+    {
+      "metrics": { "impactFactor": "15.0", "casQuartile": 1, "top": false },
+      "filter": { "minIf": null, "maxCasQuartile": 1, "topOnly": true },
+      "pass": false
+    }
+  ],
+  "readerReuseKeys": [
+    { "projectRoot": "/Users/researcher/proj", "pdfPath": "/Users/researcher/proj/papers/p1.pdf" },
+    { "projectRoot": "C:\\Work\\Topic A", "pdfPath": "C:\\Work\\Topic A\\papers\\2025 (1).pdf" }
+  ],
+  "imageGenDirectives": [
+    { "models": ["gpt-image-1"], "edit": false, "said": "画一张电催化机理无字底图" },
+    { "models": ["gpt-image-1", "gemini-2.5-flash-image"], "edit": true, "said": "把基底换成深蓝金属光泽" }
+  ],
+  "launchPacks": [
+    {
+      "raw": "你正在项目「钙钛矿综述」中工作。\n目录规则：只改本步产物\n----\n帮我先核对检索词覆盖面",
+      "said": "帮我先核对检索词覆盖面"
+    },
+    {
+      "raw": "普通单句提问，不带项目说明头",
+      "said": "普通单句提问，不带项目说明头"
+    }
+  ],
+  "pricingEntries": [
+    { "key": "gpt-5", "raw": [2.5, 10], "ok": true, "cny": false, "input": 2.5, "output": 10, "cacheRead": null },
+    {
+      "key": "deepseek-chat",
+      "raw": { "input": 1, "output": 2, "cacheRead": 0.1, "currency": "CNY" },
+      "ok": true,
+      "cny": true,
+      "input": 1,
+      "output": 2,
+      "cacheRead": 0.1
+    },
+    { "key": "bad-neg", "raw": [-1, 2], "ok": false }
+  ],
+  "probeRanks": [
+    { "id": "claude-sonnet-4-5", "status": "available", "catalogSlot": "anthropic", "slot": "anthropic", "rank": 0 },
+    { "id": "gpt-5", "status": "available", "catalogSlot": "anthropic", "slot": "anthropic", "rank": 1 },
+    { "id": "claude-sonnet-4-5", "status": "available", "catalogSlot": "openai", "slot": "anthropic", "rank": 2 },
+    { "id": "gpt-5-search", "status": "available", "catalogSlot": "responses", "slot": "responses", "rank": 4 },
+    { "id": "gpt-5", "status": "stale", "catalogSlot": "responses", "slot": "responses", "rank": 8 },
+    { "id": "gpt-image-1", "status": "available", "catalogSlot": "openai", "slot": "openai", "rank": 16 }
+  ],
+  "capsContext": [
+    { "context": "128000", "ok": true, "value": 128000 },
+    { "context": "0", "ok": false },
+    { "context": "-4096", "ok": false }
+  ]
+}

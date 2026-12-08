@@ -213,7 +213,7 @@ pub struct ModelCapsOverrideDto {
 
 /// 校验单条覆盖：前缀非空、至少声明一个字段、数值字段必须为正。
 /// 前缀归一（trim + 小写）与 parse_caps_map 的读入口径一致。
-fn validate_override(entry: &mut ModelCapsOverrideDto) -> Result<(), String> {
+pub(crate) fn validate_override(entry: &mut ModelCapsOverrideDto) -> Result<(), String> {
     entry.prefix = entry.prefix.trim().to_lowercase();
     if entry.prefix.is_empty() {
         return Err("模型名前缀不能为空".into());

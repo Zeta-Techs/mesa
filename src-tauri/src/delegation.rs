@@ -195,7 +195,7 @@ pub(crate) fn classify_order_kind(target_step_kind: &str) -> &'static str {
         "writing" | "draft" => "revise_draft",
         "analysis" => "redo_analysis",
         "clean" => "change_clean_rules",
-        "final" => "final_rerender",
+        "final" | "polish" => "final_rerender",
         "experiment" => "rerun_experiment",
         "design" => "change_design",
         _ => "other_step",

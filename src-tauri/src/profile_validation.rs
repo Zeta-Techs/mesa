@@ -1289,7 +1289,7 @@ fn pick_catalog_probe_model(
 
 /// 目录模型当测试模型的排序分（越小越好）：非对话模型（出图 / 向量 / 语音…）> 目录里已消失 > 搜索 / 语音 / 实时 /
 /// 深度研究这类特殊变体 > 目录标的是别的协议槽 > 型号家族和协议对不上（Anthropic 槽里的 gpt）
-fn probe_candidate_rank(m: &crate::profiles::GatewayModel, slot: crate::gateway_store::Slot) -> u8 {
+pub(crate) fn probe_candidate_rank(m: &crate::profiles::GatewayModel, slot: crate::gateway_store::Slot) -> u8 {
     use crate::gateway_store::Slot;
     let id = m.id.to_ascii_lowercase();
     let toks: Vec<&str> = id.rsplit('/').next().unwrap_or(&id).split(|c: char| !c.is_ascii_alphanumeric()).collect();

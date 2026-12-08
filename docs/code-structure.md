@@ -636,7 +636,7 @@ expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEM
                              # createDeferred 撤销窗口（QUEUE_UNDO_MS 5 秒后才送出，挂模块不挂组件，隐藏按请求 id 区分同一 Run 的下一问）（tests/workbench-queue.test.ts）
   acceptance-text.ts         # 任务简报技能占位格式化：readableBrief 把 {skill:x} 写成「「x」技能」（负责人私聊工位用；tests/acceptance-text.test.ts）
   lit-watch.ts               # 文献雷达纯逻辑：日分组/直链转换/雷达筛选（entryPassesFilter
-                             # 与 lit_watch.rs 双端镜像，指标未知放行不误伤；快筛解读 watchExplainPrompt /
+                             # 与 lit_watch.rs 双端镜像，选了条件但查不到指标不算通过；快筛解读 watchExplainPrompt /
                              # parseWatchExplain 五节学术口径；卡片展开按项目记忆（默认收起）；
                              # tests/lit-watch.test.ts）
   md-image-hydrate.ts        # md 阅读/聊天图片占位水合：每次 layout 扫 data-md-src，本地图走 image-cache

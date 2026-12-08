@@ -350,3 +350,42 @@ test("生产源码单文件行数止血线：新文件 ≤1200 行，存量巨�
   );
   assert.deepEqual(violations, [], `单文件行数超出止血线：\n${violations.join("\n")}`);
 });
+
+test("代码地图标明双端镜像/同口径的前端模块均有跨端对账测试守护", () => {
+  const codeMap = read("docs/code-structure.md");
+  const entries = new Map<string, string>();
+  let cur: string | null = null;
+  for (const line of codeMap.split("\n")) {
+    const m = /^\s*([\w.-]+\.tsx?)\s+#(.*)$/.exec(line);
+    if (m) {
+      cur = m[1];
+      entries.set(cur, m[2]);
+    } else if (cur && /^\s+#/.test(line)) {
+      entries.set(cur, (entries.get(cur) ?? "") + line);
+    } else {
+      cur = null;
+    }
+  }
+
+  const crossTests = walk("tests", [".ts"])
+    .filter((f) => f !== "tests/repo-hygiene.test.ts")
+    .map(read)
+    .filter((t) => /readFileSync\([^)]*(?:fixtures|src-tauri)/.test(t));
+
+  const guardedBy = (file: string) => {
+    const stem = file.replace(/\.tsx?$/, "").replace(/[.$]/g, "\\$&");
+    return crossTests.some((t) => new RegExp(`from\\s+["'][^"']*/${stem}(?:\\.tsx?)?["']`).test(t));
+  };
+
+  const unguarded: string[] = [];
+  for (const [file, text] of entries) {
+    if (!/镜像|同口径|改一边|改一侧/.test(text) || !/\.rs\b|后端|Rust|\.py\b/.test(text)) continue;
+    if (!guardedBy(file)) unguarded.push(file);
+  }
+
+  assert.deepEqual(
+    unguarded,
+    [],
+    `以下在 docs/code-structure.md 标明前后端双端镜像/同口径的模块缺少跨端对账测试（请在 tests/mirror-lists.test.ts 或共读 fixtures 中补齐）：\n${unguarded.join("\n")}`,
+  );
+});
