@@ -717,7 +717,7 @@ export function TeamComposerImageStrip({
                 </svg>
               )}
               {markedCount > 0 && (
-                <span className="pointer-events-none absolute bottom-0.5 right-0.5 rounded bg-cta px-1 text-[10px] font-semibold leading-tight text-cta-text">
+                <span className="pointer-events-none absolute bottom-0.5 right-0.5 rounded bg-cta px-1 text-micro font-semibold leading-tight text-cta-text">
                   {markedCount}
                 </span>
               )}
