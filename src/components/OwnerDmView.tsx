@@ -1908,7 +1908,7 @@ export default function OwnerDmView({
   return (
     <div
       aria-label={`${member.shortName} 负责人私聊`}
-      className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline bg-canvas"
+      className="flex min-h-0 flex-1 overflow-hidden bg-canvas"
     >
       {/* 主区：顶栏 + 聊天层同款私聊流 + 聊天层输入卡与 32px 底栏 */}
       <div className="ccode-chat-host flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-canvas">

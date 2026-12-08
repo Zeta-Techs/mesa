@@ -66,6 +66,7 @@ export function PageFrame({
   width = "wide",
   surface = "canvas",
   fill = false,
+  bleed = false,
 }: {
   children: ReactNode;
   className?: string;
@@ -74,12 +75,14 @@ export function PageFrame({
   surface?: "canvas" | "workspace";
   /** 占满父级高度。页头留在外面，滚动交给内部区域。 */
   fill?: boolean;
+  /** 贴边铺满（去掉外圈左右/顶部留白，用于项目群 / 负责人私聊等满高贴边视图）。 */
+  bleed?: boolean;
 }) {
   const inTitlebar = useContext(TitlebarPageContext);
   return (
     <div
       data-surface={surface}
-      className={`ccode-page-frame px-6 ${inTitlebar ? "pt-3" : "pt-1"} ${
+      className={`ccode-page-frame ${bleed ? "" : `px-6 ${inTitlebar ? "pt-3" : "pt-1"}`} ${
         fill ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-full pb-6"
       } ${surface === "workspace" ? "bg-rail2" : "bg-canvas"}`}
     >

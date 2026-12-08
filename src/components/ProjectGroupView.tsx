@@ -981,7 +981,7 @@ export default function ProjectGroupView({
     // 首次冷加载保持与正式三栏同几何（顶栏步进器位 + 中列聊天画布 + 右栏概况位），数据到达时原位填实不跳框
     return (
       <div
-        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
         data-project-group-view
         aria-busy="true"
       >
@@ -1379,7 +1379,7 @@ export default function ProjectGroupView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
       data-project-group-view
     >
       {/* 顶部一体化紧凑花名册：22px 无字步进器（拍板第 68–69 条），直接并入主框顶部不再套两层卡片 */}

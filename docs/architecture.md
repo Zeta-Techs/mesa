@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-08 · 项目群 / 负责人私聊 / 团队全高视图改为贴边铺满，取消外圈灰边与大圆角框
+
+用户核对项目群截图发现整块被包在带细边的大圆角框里且四周露出一圈项目页浅灰底，拍板按主聊天页一致的满铺贴边风格改造：`PageFrame` 新增 `bleed`（去掉外层 `px-6` / `pt-*`），`ProjectIdentityHeader` 与 `ProjectSurfaceTabs` 同步适配贴边态（移除 `pb-2 pt-0.5` 并保留回退页头边距），`WorkspacesPage` 对项目群及编程/目标团队全高页启用 `bleed`，同时移除 `ProjectGroupView`、`OwnerDmView`、`CodingTeamView` 与 `GoalsTeamView` 最外层的 `rounded-xl border border-hairline`，让顶栏下方步进条、中间聊天流与右侧概况/工位栏直接贴满四边；「文件 / 定时任务 / 成员」等卡片页签继续沿用原项目页留白。
+
 ### 2026-12-08 · 聊天列宽屏 / 全屏自适应舒展（按当前对话区宽 52 → 68 字）
 
 用户反馈全屏下聊天区只占整屏约三分之一显得偏窄，并对照大屏客户端占比拍板采用「常规窗口保持紧凑、宽屏 / 全屏自动舒展」方案：`src/App.css` 将 `.ccode-chat-column` 由固定 `字号 × 52 + 1rem`（Mac 默认 768px）改为 `clamp(字号 × 52 + 1rem, 48cqi, 字号 × 68 + 1rem)`（宽屏封顶约 1000px、68 汉字，2560px 全屏占比约 40%–43%），并在主聊天（`ChatSurface`）、项目群（`ProjectAssistantPanel`）、负责人私聊（`OwnerDmView`）、研讨（`ConsultView`，同步放宽外包 `max-w-5xl` → `max-w-7xl` 避免上下错宽）与对话回放（`SessionsPage`）五处挂 `.ccode-chat-host`（`container-type: inline-size`）按各自对话区实际宽度独立测量，确保小窗、开侧栏与分屏零回退。

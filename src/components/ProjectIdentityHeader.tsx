@@ -54,6 +54,7 @@ export default function ProjectIdentityHeader({
   onError,
   onChromeAction,
   tabsSlotRef,
+  bleed = false,
 }: {
   project: ProjectDto | null;
   repoPath: string;
@@ -67,6 +68,8 @@ export default function ProjectIdentityHeader({
   onChromeAction: (action: ProjectChromeAction) => void;
   /** 页签行挂进这一行的槽位（ProjectSurfaceTabs barHost）；传了就不再常驻路径，路径进标题悬停与 ⋯ 菜单 */
   tabsSlotRef?: Ref<HTMLDivElement>;
+  /** 主区贴边铺满时（未走单层顶栏的回退态），页头自带左右留白与底边分隔线 */
+  bleed?: boolean;
 }) {
   const registered = project !== null;
   const displayName = project?.name ?? repoName;
@@ -511,7 +514,11 @@ export default function ProjectIdentityHeader({
   }
 
   return (
-    <header className={`ccode-page-header sticky top-0 z-20 py-1.5 ${tabsSlotRef ? "mb-3" : "mb-4"}`}>
+    <header
+      className={`ccode-page-header sticky top-0 z-20 py-1.5 ${
+        bleed ? "border-b border-hairline bg-rail2 px-6" : tabsSlotRef ? "mb-3" : "mb-4"
+      }`}
+    >
       {/* 窄窗放不下时页签整段折到下一行（槽位最窄 = 页签本身宽），不压扁也不盖住右边按钮 */}
       <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {identityLeft}

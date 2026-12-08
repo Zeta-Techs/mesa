@@ -133,6 +133,9 @@ test("共享页面框架真实渲染：项目与普通画布标记及控件保�
     assert.match(html, surface === "workspace" ? /bg-rail2/ : /bg-canvas/);
     assert.equal((html.match(/ccode-well/g) ?? []).length, 2);
   }
+  const bleedHtml = render(h(PageFrame, { surface: "workspace", width: "fluid", fill: true, bleed: true }, h("div", {}, "full")));
+  assert.doesNotMatch(bleedHtml, /\bpx-6\b/, "bleed 贴边模式不应保留外圈左右留白");
+  assert.doesNotMatch(bleedHtml, /\bpt-(?:1|3)\b/, "bleed 贴边模式不应保留顶部留白");
   assert.match(primaryActionClass, /bg-cta/);
   assert.match(fieldClass, /bg-canvas/);
   assert.doesNotMatch(primaryActionClass + fieldClass, /ccode-well/);

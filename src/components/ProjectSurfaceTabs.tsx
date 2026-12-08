@@ -181,7 +181,13 @@ export default function ProjectSurfaceTabs({
   return (
     <section aria-label="项目视图" className="flex min-h-0 flex-1 flex-col">
       {barHost === undefined ? (
-        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-xs">{bar}</div>
+        <div
+          className={`flex shrink-0 flex-wrap items-center gap-2 text-xs ${
+            active === "group" || framed ? "border-b border-hairline px-6 py-1.5" : "mb-3"
+          }`}
+        >
+          {bar}
+        </div>
       ) : (
         barHost && createPortal(bar, barHost)
       )}
@@ -194,7 +200,7 @@ export default function ProjectSurfaceTabs({
         }}
         className={
           active === "group" || framed
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden pb-2 pt-0.5"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden"
             : "min-h-0 flex-1 overflow-auto pt-0.5 pb-6"
         }
       >

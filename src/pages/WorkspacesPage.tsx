@@ -1914,6 +1914,12 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   );
   // 「目标」「编程」页签中间嵌着项目助手（三种团同一种页面）
   const teamPageOnTasks = (selectedGoalsTeam || selectedCodingTeam) && selectedSurfaceTab === "tasks";
+  // 项目群 / 负责人私聊 / 团队全高视图直接贴边铺满画布，不再套外圈灰边与大圆角框（2026-12-08 用户拍板）
+  const fullBleedTeamSurface = Boolean(
+    selectedGroup?.project &&
+      !selectedIsChatFolder &&
+      ((selectedHasGroup && selectedSurfaceTab === "group") || teamPageOnTasks),
+  );
   useEffect(() => {
     // 切进「项目群」或目标页 / 编程页（中间嵌着项目助手）时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
     if (visible && (selectedSurfaceTab === "group" || teamPageOnTasks) && assistantOn) {
@@ -2745,7 +2751,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       )}
       {/* 课题列表已上移侧栏项目树（ProjectTree）：本页只保留选中课题的详情 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <PageFrame width="fluid" surface="workspace" fill>
+        <PageFrame width="fluid" surface="workspace" fill bleed={fullBleedTeamSurface}>
       {selectedGroup && !selectedIsChatFolder && (
         <ProjectIdentityHeader
           project={selectedGroup.project}
@@ -2759,8 +2765,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           onError={setError}
           onChromeAction={requestIdentityChrome}
           tabsSlotRef={setProjectTabsSlot}
+          bleed={fullBleedTeamSurface}
         />
       )}
+      {(error || notice || created) && (
+        <div className={fullBleedTeamSurface ? "shrink-0 px-6 pt-3" : ""}>
       {error && (
         <NoticeBar tone="err" className="mb-4" onDismiss={() => setError(null)}>
           {error}
@@ -2813,6 +2822,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           >
             ×
           </button>
+        </div>
+      )}
         </div>
       )}
       {groups.length === 0 ? (

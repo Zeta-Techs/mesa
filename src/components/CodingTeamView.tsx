@@ -134,7 +134,7 @@ export default function CodingTeamView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
       data-coding-team-view
     >
       {/* 顶上车道条：一条分支一枚，按状态做轻区分；「全部」固定在右侧工具区旁不混进滚动芯片 */}

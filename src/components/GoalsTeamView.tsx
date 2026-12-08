@@ -120,7 +120,7 @@ export default function GoalsTeamView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-canvas"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
       data-goals-team-view
     >
       {/* 顶上目标条：一个目标一枚，按状态做轻区分；「全部」固定在右侧工具区旁不混进滚动芯片 */}
