@@ -193,26 +193,11 @@ readiness 在评审 DTO 由成果事实派生，Run 进程态不承担目标完�
 
 目标：用户感到「我在管几条活」，不是「我开了几个 CLI」。禁止新表、禁止改 AgentSpec 形状。
 
-### 3.1 工作台主卡列出多次 Run
+### 3.1 跨项目运行态势（原工作台主卡已随 P1w 退役）
 
-**已有：** `pickWorkbenchNow` 按项目聚合，`runningCount` 是次数。
-
-**改：** `WorkbenchNowItem` 增加：
-
-```ts
-runs: {
-  tabId: string;
-  agentId: string;
-  attention: "confirm" | "working" | "done" | null;
-  taskLabel: string; // 工作区名 / 分支 / 文档名，不是 CLI 名
-}[];
-```
-
-规则：
-
-- 主卡 / 紧凑行展示 `runs`（待确认在前）；「继续」仍跳优先级最高的那条（confirm > working > 其余）。2026-10-27 起主卡删掉，改为项目分组：每条活标签按目标 taskId / 工作副本目录归到它那一行（步骤 / 分支 / 目标），对不上的单列「对话」行，一条标签只归一行（`workbench-cards.ts`）
-- `tabId/agentId/attention` 三字段保留为「继续」指针，等于 `runs[0]` 的优先条，避免全站改调用
-- 纯逻辑 `src/workbench-hero.ts`，测试先改再接线 `WorkbenchPage.tsx`
+2026-12-02 P1w 起，原工作台页（主卡与项目分组）已退役并替换为 `ExpertTeamsPage.tsx`（专家团页）：
+- 跨项目待确认、人工请求与待验收目标统一由顶栏「待处理」浮层（`InboxPopover.tsx` + `use-inbox-queue.ts`）按项目分组承接；
+- 正在进行的步骤、分支、目标与对话态势由侧栏项目树光标与项目群右栏「概况」（`GroupOverviewPane.tsx`）承接。
 
 ### 3.2 编程「再开一条」
 
@@ -432,7 +417,7 @@ resume(session) -> handle    // 无会话格式则 Unsupported + 原因
 - 若改了文件，走现有改动面板 / 评审
 - 退出码、停止原因和输出尾部进入 Run 事件；非零退出不自动判定文件成果可合并
 - 命令相对路径拒写（与 MCP stdio 同一红线）
-- 不进九家清单，不当第九+一家 CLI
+- 不进十家清单，不当第十一家 CLI
 
 这是抽象证明，不是插件市场。
 
@@ -440,7 +425,7 @@ resume(session) -> handle    // 无会话格式则 Unsupported + 原因
 
 只定边界：鉴权走现有网关/官方账号双轨之一；事件映射进 Run events；隔离仍是本机 worktree（云端沙箱 = 对方的事，Mesa 不自建 Docker/VM，v3.8）。**没有稳定、可本机鉴权的官方 API 之前不写实现、不占 UI。**
 
-**用户行为验收（三期完成线）**：用户登记一个命令后，可在隔离树中启动、停止、查看输出；退出后若有改动仍进入现有评审入口。Custom 不出现在九家 CLI、技能或 MCP 清单中；没有可恢复会话时明确显示「该 Runtime 不支持恢复」，不伪造会话。
+**用户行为验收（三期完成线）**：用户登记一个命令后，可在隔离树中启动、停止、查看输出；退出后若有改动仍进入现有评审入口。Custom 不出现在十家 CLI、技能或 MCP 清单中；没有可恢复会话时明确显示「该 Runtime 不支持恢复」，不伪造会话。
 
 ---
 
@@ -502,7 +487,7 @@ Headless 支持取消但不承诺会话恢复；定时任务行显示「停止�
 
 | 期 | 内容 | 主要文件 | 状态 |
 |---|---|---|---|
-| 0 | 工作台 `runs[]`；编程再开一条；编程开工带 Agent；标签标题；收件箱文案；编程 TASK.md；能力表只读/无头 | `workbench-hero.ts` `WorkbenchPage.tsx` `CodingProjectView.tsx` `coding.rs` `kickoff-launch.ts` `inbox.ts` `agent_specs.rs` `types.ts` | **已实现** |
+| 0 | 工作台 `runs[]`（后随 P1w 退役）；编程再开一条；编程开工带 Agent；标签标题；收件箱文案；编程 TASK.md；能力表只读/无头 | `CodingProjectView.tsx` `coding.rs` `kickoff-launch.ts` `inbox.ts` `agent_specs.rs` `types.ts` | **已实现** |
 | 1 | `runs` 表；spawn/无头/定时登记；收件箱 `action.run` | `pty.rs` `ai.rs` `scheduler.rs` `store.ts` `sessions.rs` | **已实现；旧数据仅在迁移入口兼容** |
 | 2 | `lanes` 表；编程页分组 UI | `coding.rs` `CodingProjectView.tsx` | **已实现** |
 | 3 | `RuntimeKind` + Custom | `agent_specs.rs` `custom_runtime.rs` `runtime.rs` | **Custom 最小闭环已实现；Cloud 不实现** |
@@ -540,15 +525,11 @@ Headless 支持取消但不承诺会话恢复；定时任务行显示「停止�
   按什么拆）→ 人批准一次 → 一次开齐；③免批准自动展开只限模板 / 任务包声明的可机械分片步骤（几路由数据定、每路只写自己的文件、有预算上限、合成一次评审）。
   模型路由仍不自动（模板 / 包可写明人选的模型）。再往前（AI 不经批准拆）要等核验降评审成本、预算闸门、能看全局的汇总三样就位后另拍板。
 - **跨项目不直连**：只经「提升到研究档案」或人转发。
-- **项目群（2026-11-27 拍板，未落地，`docs/design-expert-roster.md`）**：项目内传话进项目群按对折叠显示；新增 `mesa_helper rework`（同 `tell` 写发单方自己工作目录 `.ccode/outbox-rework.jsonl`），由 Mesa 校验发单方与目标步、按授权清单决定自动发还是进「等你的事」；`RELAY_CAP` 不变。
-- **Agent 调 Agent（2026-12-01 拍板，未落地，`docs/design-expert-roster.md` §26）**：调度归 Mesa 程序、不设常驻协调 Agent；补料单与交代统一成委派单，回执只发一次、不叫醒 AI；子任务权限不宽于发起方、只有一层、确认只给人；合规底线（只拉起官方 CLI 用用户自己的登录、不碰订阅令牌、一人一号、按人的节奏）授权清单不能放开。落地前以下各条照旧。
-- **项目内传话**（二期，已落地）：自动送达，全部留记录、工作台可见、可撤回。`mesa_helper tell --to 名 "…"` 写**发话方自己工作目录**的
+- **项目群（2026-11-27 拍板，2026-12-02 P0–P5 已落地，`docs/design-expert-roster.md`）**：项目内传话进项目群右栏「概况」按对汇总显示（被 `RELAY_CAP` 扣住时提供 `mail_release`「接着送」）；新增 `mesa_helper rework`（写 `.ccode/local/outbox-rework.jsonl`），由 Mesa 校验发单方与目标步、按授权清单决定自动发还是进「要你做的」；`RELAY_CAP` 不变。
+- **Agent 调 Agent（2026-12-01 拍板，2026-12-02 P2–P5 已落地，`docs/design-expert-roster.md` §26）**：调度归 Mesa 程序、不设常驻协调 Agent；补料单与交代统一成委派单，回执只发一次、不叫醒 AI；子任务权限不宽于发起方、只有一层、确认只给人；合规底线（只拉起官方 CLI 用用户自己的登录、不碰订阅令牌、一人一号、按人的节奏）授权清单不能放开。
+- **项目内传话**（二期，已落地）：自动送达，全部留记录。`mesa_helper tell --to 名 "…"` 写**发话方自己工作目录**的
   `.ccode/outbox.jsonl`（沙箱只让写工作目录）；Mesa 汇总时只认 from 的工作目录确实在此、to 是同项目 Run；送达只在收话方 Agent 开着、不是 shell、
-  不在干活 / 等确认、输入框没有草稿时经它自己的 sendMessage（TerminalPage），送不出退回；状态记配置目录 `mail-state.json`；一条最多 2000 字、7 天内。**来回上限**（2026-11-11，借 ClawChat 接力上限）：同一对工作之间 AI 发给 AI 的，从你最后一次插手（给其中一方留话、或点「接着送」= `mail_release`，记 `released`）之后送满 `RELAY_CAP`=4 条，这一对还没送的标 `held` 不送，工作台写明等你看一眼；不自动放行。**问它一句（不打断）**（2026-11-11，借 ClawChat 分身）：任务面板对开着的 Claude Code / Codex 工作只读问一句、答完就丢——Claude Code 走原生分叉（`--resume <会话> --fork-session` + `--no-session-persistence` + 只读工具，`ai::with_fork_session`，真跑验过原会话文件逐字节不变）；Codex 的 fork 只有交互形态、`exec resume` 会写回原会话，改用记忆副本（`session_markdown` 尾部 4 万字 + 问题，同连接只读调用）。答案只进面板，不进它的对话、不当留话。**人也能留话**：工作台任务面板「给它留话」由 Mesa 记进 `mail-state.json` 的 `from_you`，同一条送达 / 撤回链路；
-  任务面板同时列这段工作改了哪些文件（`peek_changes`）。**拆分方案**（三期，2026-11-03 同日去掉协调对话）：项目分组下「拆成几路做…」写一句，
-  带项目概况（`split_plan_context`）无头调用一次 AI（项目默认连接，不支持无头时退回 AI 功能连接），方案写项目根 `.ccode/split-plan.md`（格式与检查见 `split-plan.ts`，读写与留底 `split_plan.rs`），
-  方案卡可「让它改」整份重写；AI 拆不开只回「不拆：理由」、不存。
-  批准 = 每路记目标（整仓隔离、验收后写回）并用项目默认 Agent 一起开，**写了「等」的只记下不开**；只在能记目标的项目（无流程科研、工作项目）一次开。
+  不在干活 / 等确认、输入框没有草稿时经它自己的 sendMessage（TerminalPage），送不出退回；状态记配置目录 `mail-state.json`；一条最多 2000 字、7 天内。**来回上限**（2026-11-11，借 ClawChat 接力上限）：同一对工作之间 AI 发给 AI 的，从你最后一次插手（给其中一方留话、或点「接着送」= `mail_release`，记 `released`）之后送满 `RELAY_CAP`=4 条，这一对还没送的标 `held` 不送，项目群右栏写明等你看一眼；不自动放行。**侧边提问 / 问它一句（不打断）**（2026-11-11 起，2026-11-27 扩为全 10 家 `chat_ask_aside` 右侧独立分栏 `ChatAsidePane`）：对对话只读提问、不影响原工作与会话文件——Claude Code 走原生无落盘分叉（`--resume <会话> --fork-session` + `--no-session-persistence` + 只读工具，`ai::with_fork_session`）；Codex / Kimi / Grok 走同家只读记忆副本；其余 6 家借只读连接代答或按脱敏记录纯文本作答。**人也能留话**：项目助手派活或负责人私聊运行中追加交代经 `mail_send` 记进 `mail-state.json` 的 `from_you`，走同一条空闲送达链路。
 - **一步按数据分几路**（四期，已落地；并行三层第三层）：只有步骤合同声明了 `[steps.fan_out]` 的步骤能分，几路由数据定（`fan_out.rs`），开工弹层**默认不勾**。
   同一工作区、一次评审；各路复用键 `ws:<工作树>#lane-<k>` 且 `parallelLane`（终端页不按同目录认成同一段）；各路只写自己的条目、不跑会写共享文件的命令、
   不提交，做完写 `.ccode/fanout/lane-<k>.done`；收尾一路用这一步本来的复用键，在各路标记到齐后由终端页开。第一批只有精读声明了；新加声明要先拿真 Agent 干跑一路。

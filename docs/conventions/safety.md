@@ -359,7 +359,7 @@
   2026-10-17 审查修复：①不再写 `notes/inbox.md`——那是文献雷达收件箱，被 gitignore（摘录进不了合并、
   删工作区即丢），主仓多出的行还会把雷达采纳卡死；②不再替人提前建精读工作区（旧口径绕开开工弹层、
   基线可能还没合并检索结果，之后正式开工撞「工作区已存在且未合并」）；③候选不再盲取流水线第二步。
-- **MCP 分发（§6.15，规格 = matrix §10）**：Mesa 清单（<config>/ccode/mcp-servers.json）→ 九家用户级配置的映射写入（grok 首版只读不分发；agy 写 `~/.gemini/config/mcp_config.json`，容忍 0 字节空文件，远程用 `serverUrl`、拒写 SSE）。
+- **MCP 分发（§6.15，规格 = matrix §10）**：Mesa 清单（<config>/ccode/mcp-servers.json）→ 十家用户级配置的映射写入（agy 写 `~/.gemini/config/mcp_config.json`，容忍 0 字节空文件，远程用 `serverUrl`、拒写 SSE）。
   **只写用户级**（项目级各家都有审批闸）；目标文件多是混合状态文件，一律读-改-写一个键/段 + 写前备份 + 原子写 + 读回校验，
   绝不整文件覆盖；写各家配置持「设为全局」同一把锁（`GLOBAL_CONFIG_MUTEX` + `global-config` 文件锁），Mesa 清单读改写另持
   `mcp-servers` 锁（同线程可重入，体检回写 last_check 也在锁内）；写前备份每份配置只留最近 10 份；codex 走 toml_edit 保格式、gemini/qwen/opencode/codebuddy/agy 走 JSONC 容错读；密钥一律用 `$VAR`/`${VAR}`
@@ -368,7 +368,7 @@
   不落明文；server 名取各家交集 [A-Za-z0-9-]（下划线禁：gemini policy 引擎按下划线切分）；claude 的 managed-mcp.json
   存在即拒写；cursor 的配置与 IDE 共享，分发同时影响 IDE。CLI 自带 mcp 命令不用于分发（各家语义不一：gemini 默认
   project scope、codebuddy 默认 local、codex add 命中 OAuth 会弹浏览器、kimi/cursor 没有可脚本化命令）。
-  **收编/粘贴导入**：`discover_mcp_servers` 扫八家用户级配置列出清单外 server，`import_mcp_from_agent` 反向映射收编
+  **收编/粘贴导入**：`discover_mcp_servers` 扫十家用户级配置列出清单外 server，`import_mcp_from_agent` 反向映射收编
   （各家字段→统一模型，引用语法逆向：`{env:VAR}`/`bearer_token_env_var` 等转回 `${VAR}`，收编即标记已分发到来源 agent）；
   `import_mcp_json` 解析 README 标准片段（剥 mcpServers/mcp/mcp_servers 包裹层，同名跳过）。
   **条目来源标记 origin 与收编条目删除分流**：清单条目带 `origin` 字段（`ccode` = 本应用新建 / `imported:<agent>` = 收编 /

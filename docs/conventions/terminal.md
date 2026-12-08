@@ -259,7 +259,7 @@
   `trustAnsweringUntilRef`）。原先照算好的格数直接回车，读屏把说明行算成选项时会选中另一项（Kimi /permission 实例）。新加替人按键的动作照这个口径。
 - **聊天层标「测试版」与按版本降级（2026-10-22 用户，设计 `docs/design-chat-fidelity.md`）**：输入框左下 `ChatBetaBadge`（字由 `fidelityBadge` 定：
   `beta` 的写「测试版」、第三四档「简化」、摘了测试版的只在 CLI 更新时写「未核对」；按家摘测试版的条件见设计 §4）点开说当前这家的档
-  （`chat-fidelity.ts` `CHAT_FIDELITY` 单一出处，九家各一行）与要回终端做的事。已核对版本 = 金丝雀基线的 `version`（`cli-verified.ts`
+  （`chat-fidelity.ts` `CHAT_FIDELITY` 单一出处，十家各一行）与要回终端做的事。已核对版本 = 金丝雀基线的 `version`（`cli-verified.ts`
   构建时 `import.meta.glob` 只取这个字段；本平台没有就取别的平台最新的）；**2026-11-04 起另联网前移**（`cli_verified.rs`，半天一次）：
   main 上本平台基线的指纹（除 version / checks）与随包的完全一样才认它更新的版本，两者取较新——指纹变过就照旧降级。用户的 CLI 更新时（`useCliNewer`）：**不替人自动按任何一步**
   （Claude 提问表单交卷后的自动「Submit answers」停掉）、菜单卡提示「这版 CLI Mesa 还没核对过」、徽标带点；读不到版本不降级。
@@ -302,7 +302,7 @@
   **Gemini 认证方式被拦**（`launchBlockOf` 认后端话里的 `GEMINI_AUTH_MARK`，两端同字、Rust 测试钉住）：聊天里出「设成 API Key 并启动」卡，见 safety.md 读写例外第 8 条。
   **一启动就退出**（接上不到 30 秒、退出码 > 0）：退出横幅写进 xterm 之前读屏，聊天里出「没能启动」卡（最后 8 行定格、`launchFailureHint`
   认 node 找不到 / 127 / 权限），按钮「重新启动」「知道了」。
-- **读屏认出的菜单也是「等你确认」（2026-10-18 用户：终端里等你确认时 Mesa 不提醒，要做就九家都做）**：TerminalView 上报
+- **读屏认出的菜单也是「等你确认」（2026-10-18 用户：终端里等你确认时 Mesa 不提醒，要做就十家都做）**：TerminalView 上报
   `TabStatus.attention` 时，`menuPrompt`（工具审批 / 切换确认）或 `trustPrompt` 在就报 `confirm`——下游标签黄点、收件箱
   「待确认」、系统通知、项目点、对话页 / 侧栏项目树对话行黄点（`terminalRunInputs` 里 confirm 的标签）全部沿用，不新造提醒通道。
   原先 confirm 只来自 hooks 精确注意力（逐家手动开，Claude 默认关）或会话尾部推断，没开 hooks 的家在等批准时全链路静默。
@@ -534,10 +534,10 @@
 - **改动面板空信息走本地快速提交**：非空原样提交；为空按文件状态/数量即时生成中性默认信息直接执行 `git_commit`，不
   为此启动 AI；失败保留默认信息供重试；◈ 按钮与手动输入保留，仅主动点 ◈ 才调 AI。
 - **终端右栏统一称“对话”，有界实时视图（历史）**：仅最近 50 条；该实时视图已在 v3.125 移到主工作区聊天层，右栏只保留文件与改动。
-- **同会话双界面（v3.126 / v3.153 / v3.168）**：主工作区默认显示终端（2026-09-02 起，此前默认聊天；默认值单一出处 `DEFAULT_SURFACE_MODE`，TerminalPage.tsx），模式切换收进终端标签栏同一个单击按钮（图标显示当前层，再点切到另一层），不再单独占用一行、也不再并排两个按钮。两者共享同一个 TerminalView、xterm、PTY 和会话文件；聊天层隐藏终端画面但不卸载，切回终端不重建进程、不丢滚动缓冲。进入聊天模式自动退出分屏，切回终端不自动恢复分屏；聊天模式隐藏完整 TerminalStatusBar，必要上下文移到聊天头部与 composer，终端模式保留状态栏；该显示策略只存运行态，不增加持久化设置。右侧工作台只保留「文件 / 改动」，不再显示重复的对话面板。
-- **聊天层拉起终端（v3.168 / v3.177）**：聊天与终端仍是同一 PTY 的两层，不是两个会话。拉起 = 底栏真实分栏（约 32% 高度），终端按此高度 fit，TUI 才能画进可见区域。不能只裁全高 xterm 的底部——Codex 主对话是 inline viewport，内容靠上、底下是空行，裁底就是白板。切聊天/终端仍铺满同一容器、行列数不变；**只有拉起开合**会 SIGWINCH 一次（Codex 可能重放历史，这是能看见 TUI 的代价）。默认关；`attention === confirm`、8 秒无会话文件、斜杠 `/model` 无参 / `/models` / `/login`、以及聊天层点 picker 模型时自动打开。**确认态例外（2026-10-20）**：聊天卡上能答的不拉——旁路经官方通道能答（`channelCanAnswer`：Codex / Qwen / OpenCode）、或屏上认出了菜单 / 信任菜单；确认态出现后先等 1.5 秒再判（旁路的审批事件比屏上画出菜单早到，读屏还有 250ms 防抖），过了仍答不了才拉起。用户手动收起后本轮不再自动打开。开关只在聊天头部（「拉起终端」/「收起终端」），不在标签栏菜单重复。不复制九家 TUI 菜单解析器；交接表在 `src/chat-handoff.ts`（chat_ok / peek / must_switch）。
+- **同会话双界面（v3.126 / v3.153 / v3.168，2026-10-22 起默认聊天）**：主工作区先显示哪层由设置「打开对话时先显示」（`defaultSurfaceMode`，默认聊天）决定；模式切换对称收进顶栏 `⋯` 菜单与 `⌘⇧T` / `Ctrl+Shift+T`（详见上文「对话头右上角三路分流」）。兼容模式与双客户端原生聊天共享同一个 TerminalView、xterm、PTY 和会话文件；聊天层隐藏终端画面但不卸载，切回终端不重建进程、不丢滚动缓冲。进入聊天模式自动退出分屏，切回终端不自动恢复分屏；聊天模式隐藏完整 TerminalStatusBar，必要上下文移到聊天头部与 composer，终端模式保留状态栏。右侧工作台只保留「文件 / 改动」（项目群/私聊增挂概况/工位），不再显示重复的对话面板。
+- **聊天层手动拉起终端（v3.168 / v3.177，2026-10-27 起取消自动弹出）**：兼容/双客户端模式下，聊天与终端是同一 PTY 的两层。拉起 = 底栏真实分栏（约 32% 高度），终端按此高度 fit，TUI 才能画进可见区域（不能只裁全高 xterm 的底部——Codex 主对话是 inline viewport，底下是空行，裁底就是白板）。切聊天/终端仍铺满同一容器、行列数不变；**只有拉起开合**会 SIGWINCH 一次。默认关，仅由人在卡片右上角或操作入口手动露出/收起（等确认与未知界面统一走上文「终端在等你」卡，不自动弹出终端）。不复制十家 TUI 菜单解析器；交接表在 `src/chat-handoff.ts`。
 - **聊天等待态与历史窗（v3.168；2026-10-21 改写）**：生成中那一行不再按「已送出 / 正在生成回复 / 正在用 {工具}」分阶段说，改说这一轮在做的事（`chat-status.ts`，规则见 design-system「生成中那一行」）；取数先用旁路快照的 `activity`（正在跑的工具，chat_channel.rs 按工具开始 / 结束登记，开始写正文或一轮结束清空）与 `thinking`（Codex 推理摘要、Qwen / OpenCode 思考增量；工具开始或正文开始清空），没有旁路的家用会话文件里还没回结果的调用与计划。卡住 8 秒无会话文件仍写「会话文件还没出现」（`CHAT_NO_SESSION_TEXT`）。「看实时输出」（露出终端：聊天层按会话文件一段一段同步，终端是逐字的）只给没有实时预览的家、且安静满 10 秒才给。工具块一旦进会话文件立即渲染，不必等 assistant 正文才结束等待。聊天主区展示会话文件尾窗（后端 192KB 分页），可「加载更早的消息」；完整回放仍走对话页。压缩会话（zstd）没有更早一页。JSONL 超长行（Codex 工具输出常 >192KB）必须整行跳过，且空窗在同一请求里继续往前，禁止把 cursor 钉在行尾。
-- **聊天空态（v3.214）**：未开始时头部不写「等待会话文件」（`chatHeaderStatus`：没跑、也没消息则空着；可恢复占位除外）。画布不写「从一个问题开始」、**不加点阵**。输入框占位「问一个问题…」，目录短句收进 composer 底栏「将在 … 开始」（点选目录，`welcomeCwdLine`）。＋新建 / 历史等会话建立后才出现。模型芯片未启动不做成假下拉。画布内容见 design-system「聊天空态内容」（2026-10-17：最近在这个目录 + 试试，贴输入框上方）。
+- **聊天空态（v3.214）**：未开始时头部不写「等待会话文件」（`chatHeaderStatus`：没跑、也没消息则空着；可恢复占位除外）。画布不写「从一个问题开始」、**不加点阵**。输入框占位「问一个问题…」，目录收进 composer 底栏目录芯片（点选目录，`cwdChipLabel`）。＋新建 / 历史等会话建立后才出现。模型芯片未启动不做成假下拉。画布内容见 design-system「聊天空态内容」。
 - **只看不接（2026-10-23 侧栏挂对话第一期）**：列表里点一段对话（侧栏项目树、工作台「最近对话」、对话页「继续」，统一 `openConversation`）
   派 `pendingTerminal.resume` + **`resumeLazy`**：新标签 `autoStart=false`、标 `preview`；切到已有标签时不 kick（不重启）。`TerminalView` 对
   「带 resumeSessionId、没起进程、linkState=idle」的标签按本机会话列表里的 `filePath` 读一页 `get_session_conversation_page` 摆出来
@@ -595,10 +595,7 @@
 - **聊天层常驻挂载（2026-08-24）**：ChatSurface 不再随 chat⇄terminal 切换卸载（display:contents/none 仅隐藏），输入框草稿、滚动位置、ConversationView 展开状态切层不丢；ChatComposer 的一次性 autofocus 改为 `focusWhen` 可见性信号（隐藏态 focus() 被浏览器忽略，不会抢终端焦点）。AI 正文经 ChatMarkdown 渲染 Markdown（安全口径见 safety.md），超长未展开仍保持截断纯文本 + 展开按钮。
 - **会话同步（v3.125 / v3.168）**：关联成功后优先注册专用 session watcher，普通 JSONL 监听目标文件目录，OpenCode 监听数据库与 WAL；事件短防抖后通知前端，前端用会话文件尾窗替换最新一页并与已向前翻页的旧窗去重拼接。签名轮询保留为 watcher 失败或丢事件时的兜底，并以请求代次防止旧读取覆盖新消息。同步状态显式区分识别中、已监听、等待文件、兜底轮询。
 - **分叉聊天（v3.125）**：新建聊天只在已有 session 文件和 session ID 时启用；复用结构化接力简报与 handoff 链，不复制完整原始历史。新标签继承 Agent/连接/模型/目录，默认聊天模式、自动启动、只读；不支持原生只读参数的 CLI 标注「提示约束」。点击「允许修改」确认风险后停止只读 PTY，以同一摘要和配置重启可写会话，原会话保持不变。
-- **启动栏与状态栏分工（v3.91 / v3.213）**：启动栏主流程 Agent → 配置 → 模型 → 启动，技能/MCP 胶囊右对齐在启动行末端；
-  工作目录不占启动栏。未启动时：空态卡写「将在 … 启动/恢复」（点击弹目录菜单：随手聊 → 最近已添加项目 ≤6 → 主目录 → 选择文件夹…，当前项打勾，`welcomeDirChoices`；2026-10-17 起，原为直接弹系统选目录窗）；底栏只留状态点 + 目录胶囊
-  （点开浮层可键入路径，支持 `~`）。运行/shell 中 cwd 由 pty_get_cwd 4s 回写跟随，shell 里 `cd` 即可；
-  底栏此时才显示 agent · 配置 · 模型芯片 / git / token。
+- **启动栏与状态栏分工（v3.91 / v3.213，2026-11-30 升级居中启动面板）**：未启动时底栏只留状态点 + 目录胶囊（点开浮层可键入路径，支持 `~`）；运行/shell 中 cwd 由 `pty_get_cwd` 4s 回写跟随，shell 里 `cd` 即可，底栏此时才显示 agent · 配置 · 模型芯片 / git / token。
   **终端未启动居中启动面板（2026-11-30，`TerminalLaunchPanel.tsx`，取代原顶部五段启动栏 + 中央 w-80 卡片）**：未启动且显示面板时隐藏顶部启动条，画布中央单行紧凑 `.ccode-composer-box`（`.ccode-composer-row`，多行自动切两层，内部 textarea 在 `App.css` 豁免全局焦点环）直接提供可选首条指令输入框（输入后 Enter 立即启动终端并自动发送，历史/退出会话同样支持接回并发送；留空按 `⌘/Ctrl+Enter` 或点「启动」直接进交互 TUI），底部复用与聊天层完全一致的 `ChatPermissionBadge`、`ChatProjectPicker`、`ChatQuotaRing` 与 `ChatModelMenu`（`hideChatBeta`），顶行给 Agent 身份标与「打开 Shell」；进程退出后浮于终端回滚区之上并支持点 `×` 收起查看输出。shell 模式或收起退出面板后展开顶部条，同样复用 `ChatModelMenu` + `ChatPermissionBadge` + 内联首条指令输入框。
   纯逻辑 `src/terminal-welcome.ts`。
 - **文件树系统目录置灰（v3.91）**：`list_dir` 对家目录直下命中平台清单的目录（macOS：Library/Applications；
@@ -846,7 +843,7 @@
 
 ## 输入侧：图片粘贴 / 文件拖入 / 右键菜单 / 链接点击（2026-08-17）
 
-- **九家 CLI 图片输入的通吃口径 = 绝对路径文本写进 PTY**（各家升级行为分两派，明细见 matrix §11）；
+- **十家 CLI 图片输入的通吃口径 = 绝对路径文本写进 PTY**（各家升级行为分两派，明细见 matrix §11）；
   macOS 直读剪贴板键是 Ctrl+V。机制明细：前端纯逻辑在 `src/terminal-input.ts`（`escapeShellPath`/`joinDroppedPaths`/
   `firstImageItem`/`imageExtFromMime`/反馈文案，tests/terminal-input.test.ts），落盘在 `src-tauri/src/clipboard.rs`。
 - **paste 事件拦图片**：capture 阶段挂在 xterm 容器上，`clipboardData.items` 含 `image/*` 才

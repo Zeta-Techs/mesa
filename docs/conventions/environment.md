@@ -17,7 +17,7 @@
   node 是 v26 而终端是 v22）。`lib.rs::run()` 起线程前依次：`process::ensure_utf8_locale` → `shell_env::import_login_shell_env`
   → `agents::extend_process_path`（兜底，shell PATH 里没有的候选目录补在末尾）。读法：`$SHELL -i -l -c` 打印两个随机标记夹着的
   `/usr/bin/env -0`，带 `MESA_RESOLVING_ENVIRONMENT=1`，5 秒超时整组收掉并回落；进程已有 `SHLVL`（从终端启动，开发版即此）、
-  Windows、nu / xonsh / pwsh 不读。**凭据类不带**：`_API_KEY` `_KEY` `_TOKEN` `_SECRET` `_PASSWORD` 等后缀、九家 Agent 的变量前缀
+  Windows、nu / xonsh / pwsh 不读。**凭据类不带**：`_API_KEY` `_KEY` `_TOKEN` `_SECRET` `_PASSWORD` 等后缀、十家 Agent 的变量前缀
   （`ANTHROPIC_` `OPENAI_` `CLAUDE_` …，单测钉住 agent_specs 的净化表全被拦），shell 自身与 Mesa 自管的键也不带。
   **例外：各家配置目录的搬迁变量要带**（`CLAUDE_CONFIG_DIR` `CODEX_HOME` `GEMINI_CLI_HOME` `QWEN_HOME` `KIMI_CODE_HOME`
   `KIMI_SHARE_DIR` `CODEBUDDY_CONFIG_DIR` `GROK_HOME`，2026-10-30；OpenCode 会话库位置 `OPENCODE_DB`、Qwen 运行时目录 `QWEN_RUNTIME_DIR`、Cursor 会话目录 `CURSOR_DATA_DIR` 2026-11-01 补）：不是凭据，不带的话 Mesa 与终端里的 CLI 读的不是同一个目录。

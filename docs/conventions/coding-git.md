@@ -452,7 +452,7 @@ VS Code / Cursor：**later**。v1 不散落第三颗图标。
 onOpenPr?: (cwd: string) => void
 ```
 
-**前端何时传入 `onOpenPr`（锁死，与 `WorkbenchPage` 的 `codingByPath[p.path].worktrees` 同源）：**
+**前端何时传入 `onOpenPr`（锁死，基于已注册编程项目的 `coding_overview` 工作树列表）：**
 
 功能工作树在 `~/ccode/worktrees/<仓>/<分支>`，**不在**注册项目根下面。`pathWithin(cwd, project.path)` 对「进入 → 终端提交」这条主路径 **恒为假**，禁止当主公式。`CodingProjectView` 的本地 `extraRoots` **不**在 `TerminalPage`，终端不得依赖它。
 
@@ -464,14 +464,14 @@ export function cwdIsCodingWorktree(
   isWindows: boolean,
 ): boolean {
   const extraRoots = overviews.flatMap((ov) => ov.worktrees.map((w) => w.path));
-  // extraRoots 含主仓路径与 ~/ccode/worktrees/…，与 WorkbenchPage extraRoots 同口径
+  // extraRoots 含主仓路径与 ~/ccode/worktrees/…
   return extraRoots.some(
     (root) => samePath(cwd, root, isWindows) || pathWithin(cwd, root, isWindows),
   );
 }
 ```
 
-`TerminalPage` **自己** 对每个已注册且 `work_mode===coding` 的项目 `invoke("coding_overview", { repoPath: p.path })`（可缓存；可复用 `prefetchCodingOverview`，与 `WorkbenchPage` 的 `codingByPath` 同源）。**科研 `list_workspaces` 的 worktreePath 不得进入这张表。** SessionsPage、未注册普通仓不拉 overview、不传回调。
+`TerminalPage` **自己** 对每个已注册且 `work_mode===coding` 的项目 `invoke("coding_overview", { repoPath: p.path })`（可缓存；可复用 `prefetchCodingOverview`）。**科研 `list_workspaces` 的 worktreePath 不得进入这张表。** SessionsPage、未注册普通仓不拉 overview、不传回调。
 
 传入时：`onOpenPr={(cwd) => invoke("coding_open_pr", { repoPath: cwd, cwd })}`（后端允许 `repo_path === cwd`）。GitPanel 不 import 该命令。
 
