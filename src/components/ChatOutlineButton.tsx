@@ -210,7 +210,7 @@ export default function ChatOutlineButton({
           style={{ top: cardTop }}
           className="ccode-float-surface ccode-menu-surface pointer-events-none absolute left-full ml-2.5 w-72 max-w-[min(18rem,56vw)] rounded-xl border border-field px-3.5 py-3 text-left transition-[top] duration-150 ease-out"
         >
-          <p className="line-clamp-2 break-words text-[13px] font-semibold leading-snug text-l1">
+          <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-l1">
             {hoveredTick.item.promptPreview}
           </p>
           {hoveredTick.item.replyPreview && (
