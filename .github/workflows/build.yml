@@ -42,6 +42,9 @@ jobs:
       - run: npm test
       - run: cargo test
         working-directory: src-tauri
+        env:
+          # macOS 全量后端与测试已实现零编译告警，CI 锁死 -D warnings 防新增死代码或废弃引用回潮
+          RUSTFLAGS: ${{ matrix.os == 'macos-latest' && '-D warnings' || '' }}
       - run: npm run build
 
   package:

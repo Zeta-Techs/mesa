@@ -89,6 +89,7 @@ npm run tauri build                    # 打包
 4. **三平台兼容与路径方言**：禁写平台特定路径，统一用 `crate::dirs` / `process::background_command` / `process::pty_command`（超时用 `kill_process_tree` + `join_with_timeout`）；后端跨来源路径比较一律用 `paths::same_path` / `path_within` / `path_key`（前端 `src/path-utils.ts`）；纯逻辑平台分支必须 `isWindows` 显式传参；unix 专属函数加 cfg 门控；平台专属 crate 放 `[target.'cfg(...)'.dependencies]`；测试禁墙钟硬断言、禁触系统 UI/回收站。
 5. **二进制与 Python**：解析统一走 `agents::resolve_binary` / `resolve_binary_all`（禁裸 `which::which`）；Python 一律走 `dep_check::usable_python()`，Agent 跑 Python 走 `MESA_PYTHON`。
 6. **序列化、前端边界与开源**：嵌套进 camelCase DTO 的结构体整体 `#[serde(rename_all = "camelCase")]`；前端不直接碰文件系统，全部经 Tauri command；UI 文案用中文，代码注释用中文且只在非显而易见处写；**改动依赖后必须跑 `npm run gen:notices`**（版权落款 `泽塔前沿科技（杭州）有限公司`）。
+7. **代码卫生与单文件止血线（2026-12-08）**：`tests/repo-hygiene.test.ts` 与 CI `-D warnings` 自动守门——新增/删除源文件必须同步 `docs/code-structure.md`；删调用方必须连根删掉不再使用的 Tauri 命令、前端模块/导出及只测死代码的用例；禁写无条件 `#[allow(dead_code)]`；新建源码单文件 ≤1200 行，存量 >3000 行大文件（`tests/fixtures/file-size-ratchet.json`）只准外抽、禁再硬塞新面板/弹窗，局部私有状态与类型就近放本模块，勿全堆进 `store.ts` / `types.ts`；双端镜像逻辑必须配共读夹具或交叉比对测试。
 
 ## 五、主题约定索引（改哪块就 Grep 对应文件）
 
