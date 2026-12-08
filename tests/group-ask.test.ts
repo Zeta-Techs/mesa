@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupAskPrompt, groupTranscript, memberContext, mentionLabel, toggleOwner } from "../src/group-ask.ts";
+import {
+  groupAskPrompt,
+  groupMentionLabel,
+  groupTranscript,
+  memberContext,
+  mentionLabel,
+  toggleExpert,
+  toggleOwner,
+} from "../src/group-ask.ts";
 import type { AssistantTurn } from "../src/project-assistant-run.ts";
 
 const turn = (over: Partial<AssistantTurn>): AssistantTurn => ({
@@ -62,4 +70,35 @@ test("@ 胶囊与多选：全选写所有负责人，点一位开合并按流程
   assert.equal(mentionLabel([0], [owners[0]]), "检索", "只有一位时写名字");
   assert.deepEqual(toggleOwner([2], 0), [0, 2]);
   assert.deepEqual(toggleOwner([0, 2], 2), [0]);
+});
+
+test("群内 @ 支持专家与负责人合选，记录摘录标注专家身份", () => {
+  const owners = [
+    { stepIndex: 0, shortName: "检索" },
+    { stepIndex: 1, shortName: "精读" },
+  ];
+  const experts = [
+    { id: "stat-adv", name: "统计顾问" },
+    { id: "editor-adv", name: "大同行主编" },
+  ];
+  assert.equal(groupMentionLabel([0], owners, ["stat-adv"], experts), "检索、统计顾问");
+  assert.equal(groupMentionLabel([], owners, ["stat-adv", "editor-adv"], experts), "统计顾问、大同行主编");
+  assert.deepEqual(toggleExpert(["stat-adv"], "editor-adv"), ["stat-adv", "editor-adv"]);
+  assert.deepEqual(toggleExpert(["stat-adv", "editor-adv"], "stat-adv"), ["editor-adv"]);
+  const text = groupTranscript([
+    turn({
+      question: "样本量够不够？",
+      answer: "建议补效能分析",
+      member: {
+        stepIndex: 0,
+        name: "统计顾问",
+        shortName: "统计顾问",
+        modelLabel: "直连 · gpt-4o",
+        how: "direct",
+        askId: "ask-2",
+        expertId: "stat-adv",
+      },
+    }),
+  ]);
+  assert.equal(text, "用户：样本量够不够？\n「统计顾问」专家：建议补效能分析");
 });

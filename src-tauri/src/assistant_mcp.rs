@@ -622,10 +622,13 @@ impl McpSession {
         }
     }
 
-    /// P2（§26.4）：项目助手向某步负责人问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）
+    /// P2（§26.4；2026-12-08 升级即时问事）：项目助手向某步负责人问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）。
+    /// 默认 `mode="instant"`：若能解析到该负责人的直连按量接口（直连网关或按量 API 连接），当场带上该步私聊/任务书/进展记忆只读快问并立刻返回答复；
+    /// 否则（或显式传 `mode="inbox"`）降级写入该负责人的待办箱，供下一轮干活带入。
     fn handle_ask(&mut self, args: &Value) -> Result<String, String> {
         let to = req_str(args, "to", 120)?;
         let question = req_str(args, "question", 1000)?;
+        let mode = opt_str(args, "mode", 20).unwrap_or_else(|| "instant".into());
         if crate::sessions::redact_sensitive_text(&question) != question {
             return Err("问题内容命中疑似密钥或令牌，按合规红线（§26.2 第 6 条）已拒收".into());
         }
@@ -649,6 +652,59 @@ impl McpSession {
                 crate::project_mail::RELAY_CAP
             ));
         }
+
+        // 即时只读快问（仅当该负责人具备按量直连目标时当场问完返回，避免在无头/单测或官方订阅号上嵌套拉起慢 CLI）
+        if mode != "inbox" {
+            if let Some(target) = resolve_step_direct_target(root, &step.name) {
+                let memory = crate::project_group::owner_dm_memory_snippet(root, &step.name);
+                let wt = crate::workspaces::list_workspaces_sync()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|w| {
+                        crate::paths::same_path(&w.repo_path, &self.project_root)
+                            && w.name == step.workspace_name
+                            && w.status == "active"
+                    })
+                    .map(|w| std::path::PathBuf::from(w.worktree_path))
+                    .filter(|p| p.is_dir());
+                let work_root = wt.unwrap_or_else(|| root.to_path_buf());
+                let mut extra_dirs = Vec::new();
+                if !crate::paths::same_path(&work_root.to_string_lossy(), &self.project_root) {
+                    extra_dirs.push(self.project_root.clone());
+                }
+                let prompt = format!(
+                    "你是本项目「{}」这一步的负责人。项目助手现在代表用户向你即时打听一个问题，请结合你这一步的上下文与工作副本文件，严格只读、简短准确地答复（绝不修改任何文件）。\n\n【本步上下文与近期记忆】\n{memory}\n\n项目助手问：{question}",
+                    step.name
+                );
+                if let Ok((raw, cost_usd)) = crate::direct_agent::run_direct_readonly_inspect(
+                    &target,
+                    &work_root,
+                    &extra_dirs,
+                    prompt,
+                    &[],
+                    std::time::Duration::from_secs(90),
+                    std::time::Duration::from_secs(60),
+                    None,
+                    |_| {},
+                ) {
+                    let reply = crate::sessions::redact_sensitive_text(raw.trim());
+                    if !reply.is_empty() {
+                        return serde_json::to_string_pretty(&json!({
+                            "ok": true,
+                            "mode": "instant",
+                            "toStep": step.name,
+                            "responderProfile": target.display_name,
+                            "responderModel": target.model,
+                            "costUsd": cost_usd,
+                            "reply": reply.chars().take(1500).collect::<String>(),
+                            "message": "已当场只读问完该负责人并拿到答复，可直接汇总给用户"
+                        }))
+                        .map_err(|e| e.to_string());
+                    }
+                }
+            }
+        }
+
         let item = crate::owner_inbox::add_inbox_item_at(
             root,
             crate::owner_inbox::OwnerInboxAddInput {
@@ -664,6 +720,7 @@ impl McpSession {
         )?;
         serde_json::to_string_pretty(&json!({
             "ok": true,
+            "mode": "inbox",
             "id": item.id,
             "toStep": step.name,
             "message": "已记入该负责人的待办箱，将在下一轮带入"
@@ -804,6 +861,57 @@ impl McpSession {
             .map(|e| crate::experts::expert_slot_key(&e.id))
             .unwrap_or_else(|| "reviewer".into());
         let bound = project.as_ref().and_then(|p| p.task_bindings.get(&slot));
+
+        // 若该只读专家/审稿人槽位显式绑定了直连网关 `gw:<id>`，优先走内置直连只读引擎
+        if let Some(b) = bound {
+            if b.profile.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX) {
+                if let Ok(Some(target)) = crate::direct_llm::resolve_direct_gateway_target(
+                    &b.profile,
+                    b.model.as_deref(),
+                    b.effort.as_deref(),
+                    false,
+                ) {
+                    if dry_run {
+                        return serde_json::to_string_pretty(&json!({
+                            "ok": true,
+                            "advisor": advisor_name,
+                            "crossVendor": true,
+                            "bound": true,
+                            "pickedAgent": "direct-api",
+                            "pickedProfile": target.display_name,
+                        }))
+                        .map_err(|e| e.to_string());
+                    }
+                    let expert_inst = expert
+                        .as_ref()
+                        .map(crate::consult::expert_brief)
+                        .unwrap_or_else(|| "你是本项目的只读审稿人与第二意见顾问，不修改任何文件，逐条给出客观审视意见。".into());
+                    let prompt = format!("{expert_inst}\n\n严格只读，绝不修改任何文件。\n问题：{question}");
+                    let (raw, cost_usd) = crate::direct_agent::run_direct_readonly_inspect(
+                        &target,
+                        root,
+                        &[],
+                        prompt,
+                        &[],
+                        std::time::Duration::from_secs(180),
+                        std::time::Duration::from_secs(120),
+                        None,
+                        |_| {},
+                    )?;
+                    let reply = crate::sessions::redact_sensitive_text(&raw);
+                    return serde_json::to_string_pretty(&json!({
+                        "ok": true,
+                        "advisor": advisor_name,
+                        "agent": target.usage_agent,
+                        "crossVendor": true,
+                        "costUsd": cost_usd,
+                        "reply": reply.chars().take(1500).collect::<String>()
+                    }))
+                    .map_err(|e| e.to_string());
+                }
+            }
+        }
+
         let pick = pick_consult_profile(&profiles, primary_agent, bound);
 
         if dry_run {
@@ -818,9 +926,6 @@ impl McpSession {
             .map_err(|e| e.to_string());
         }
 
-        let Some(profile) = pick.profile else {
-            return Err("尚未配置支持只读看项目的连接（Claude Code / Codex / Kimi / Grok），无法发起只读会诊".into());
-        };
         // 与研讨里「以专家身份答」同一份说明（职责、边界、做法），两处口径一致
         let expert_inst = expert
             .as_ref()
@@ -829,6 +934,69 @@ impl McpSession {
         let prompt = format!(
             "{expert_inst}\n\n严格只读，绝不修改任何文件。\n问题：{question}"
         );
+
+        // 若未命中四家只读 CLI，回落到任意合资格按量 API 连接或设置页直连网关（内置物理只读工具引擎同样能查项目文件）
+        let Some(profile) = pick.profile else {
+            let api_fallback = bound
+                .and_then(|b| profiles.iter().find(|p| p.id == b.profile))
+                .and_then(|p| {
+                    let m = bound
+                        .and_then(|x| x.model.as_deref())
+                        .or_else(|| p.models.first().map(String::as_str));
+                    crate::direct_llm::target_from_profile(p, m, None, false)
+                        .ok()
+                        .flatten()
+                })
+                .or_else(|| {
+                    profiles
+                        .iter()
+                        .filter(|p| !primary_agent.is_empty() && p.agent != primary_agent)
+                        .chain(profiles.iter())
+                        .find_map(|p| {
+                            crate::direct_llm::target_from_profile(p, None, None, false)
+                                .ok()
+                                .flatten()
+                        })
+                })
+                .or_else(|| {
+                    crate::settings::read_current_checked().ok().and_then(|s| {
+                        crate::ai::resolve_direct_gateway_choice(
+                            &s,
+                            None,
+                            None,
+                            Some("project-assistant"),
+                            None,
+                            false,
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                });
+            let Some(target) = api_fallback else {
+                return Err("尚未配置支持只读看项目的连接（直连网关 / 按量 API Key / Claude Code / Codex / Kimi / Grok），无法发起只读会诊".into());
+            };
+            let (raw, cost_usd) = crate::direct_agent::run_direct_readonly_inspect(
+                &target,
+                root,
+                &[],
+                prompt,
+                &[],
+                std::time::Duration::from_secs(180),
+                std::time::Duration::from_secs(120),
+                None,
+                |_| {},
+            )?;
+            let reply = crate::sessions::redact_sensitive_text(&raw);
+            return serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "advisor": advisor_name,
+                "agent": target.usage_agent,
+                "crossVendor": !primary_agent.is_empty() && target.usage_agent != primary_agent,
+                "costUsd": cost_usd,
+                "reply": reply.chars().take(1500).collect::<String>()
+            }))
+            .map_err(|e| e.to_string());
+        };
         let mut cost_usd: Option<f64> = None;
         let raw = crate::ai::ai_inspect_readonly(
             profiles.clone(),
@@ -980,6 +1148,79 @@ pub(crate) fn pick_consult_profile<'a>(
 }
 
 /// 跨厂商只读会诊挑选器（§26.4 / §26.10）：优先挑与主助手不同 agent 的进程级只读四家连接，实在没有才退回同家
+/// 为 `ask` 即时问事解析某一步负责人的按量直连目标：
+/// `step:<名>#consult` → `step:<名>#discuss` → `step:<名>` → 项目默认 → 设置页直连网关。
+/// 仅返回可零冷启动直连的 `DirectTarget`（官方订阅 / 编程套餐 / 未配置时返回 None，让调用方温和回落待办箱）。
+fn resolve_step_direct_target(
+    project_root: &Path,
+    step_name: &str,
+) -> Option<crate::direct_llm::DirectTarget> {
+    let root_str = project_root.to_string_lossy();
+    let project = crate::workspaces::db()
+        .ok()
+        .and_then(|c| crate::projects::list_projects_in(&c).ok())
+        .and_then(|list| list.into_iter().find(|p| crate::paths::same_path(&p.path, &root_str)));
+    let profiles = crate::profiles::ProfileStore::existing()
+        .and_then(|s| s.list().ok())
+        .unwrap_or_default();
+
+    let try_binding = |b: &crate::projects::ProjectAgentBinding| -> Option<crate::direct_llm::DirectTarget> {
+        if b.profile.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX) {
+            return crate::direct_llm::resolve_direct_gateway_target(
+                &b.profile,
+                b.model.as_deref(),
+                b.effort.as_deref(),
+                false,
+            )
+            .ok()
+            .flatten();
+        }
+        let p = profiles.iter().find(|x| x.id == b.profile)?;
+        crate::direct_llm::target_from_profile(p, b.model.as_deref(), b.effort.as_deref(), false)
+            .ok()
+            .flatten()
+    };
+
+    if let Some(proj) = project.as_ref() {
+        for slot in [
+            format!("step:{step_name}#consult"),
+            format!("step:{step_name}#discuss"),
+            format!("step:{step_name}"),
+        ] {
+            if let Some(b) = proj.task_bindings.get(&slot) {
+                if let Some(t) = try_binding(b) {
+                    return Some(t);
+                }
+            }
+        }
+        if let Some(def_agent) = proj.default_agent.as_deref().filter(|s| !s.is_empty()) {
+            let def_pid = proj.default_profiles.get(def_agent).map(String::as_str);
+            let def_model = proj.default_models.get(def_agent).map(String::as_str);
+            let prof = def_pid
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+                .or_else(|| profiles.iter().find(|p| p.agent == def_agent));
+            if let Some(p) = prof {
+                if let Ok(Some(t)) = crate::direct_llm::target_from_profile(p, def_model, None, false) {
+                    return Some(t);
+                }
+            }
+        }
+    }
+
+    crate::settings::read_current_checked().ok().and_then(|s| {
+        crate::ai::resolve_direct_gateway_choice(
+            &s,
+            None,
+            None,
+            Some("project-assistant"),
+            None,
+            false,
+        )
+        .ok()
+        .flatten()
+    })
+}
+
 pub(crate) fn pick_cross_vendor_inspect_profile<'a>(
     profiles: &'a [crate::profiles::Profile],
     primary_agent: &str,
@@ -1240,12 +1481,13 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "ask",
-            "description": "向某位步骤负责人问一句轻量确认问题（不带密钥、同日封顶 4 条），写入对方待办箱供下一轮带入。",
+            "description": "向某位步骤负责人即时只读打听进展或确认问题（不带密钥、同日封顶 4 条）。默认立刻带着对方任务书、私聊记录和工作区只读快问并当场拿到答复；若仅需留言给对方下一轮干活参考，可传 mode=\"inbox\"。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "to": { "type": "string", "description": "目标步骤名称或简称" },
-                    "question": { "type": "string", "description": "要确认的问题（简短具体）" }
+                    "question": { "type": "string", "description": "要确认的问题（简短具体）" },
+                    "mode": { "type": "string", "enum": ["instant", "inbox"], "description": "默认 instant（当场只读快问并返回回答）；inbox（只留待办字条给下一轮）" }
                 },
                 "required": ["to", "question"]
             }

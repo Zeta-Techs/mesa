@@ -67,8 +67,10 @@ import { useEmbeddedAssistantSlot, useTodayProjectUsage } from "./use-project-pa
 import { StepperCell, StepperChain, StepperEndDiamond } from "./ProjectGroup";
 import ProjectAssistantPanel, {
   type AssistantAsk,
+  type EmbeddedExpertTarget,
   type EmbeddedOwnerTarget,
 } from "./ProjectAssistantPanel";
+import type { ExpertDto } from "../experts";
 import CloseoutPack from "./CloseoutPack";
 import GroupThreadPage from "./GroupThreadPage";
 import GroupOverviewPane, { type GroupRightTab } from "./GroupOverviewPane";
@@ -194,6 +196,20 @@ export default function ProjectGroupView({
   const [delegBusy, setDelegBusy] = useState(false);
   const [peerMailOpen, setPeerMailOpen] = useState(false);
   const [groupCfg, setGroupCfg] = useState<ProjectConfigDto | null>(null);
+  const [projectExperts, setProjectExperts] = useState<ExpertDto[]>([]);
+  useEffect(() => {
+    let stale = false;
+    invoke<ExpertDto[]>("experts_list", { projectRoot: project.path })
+      .then((list) => {
+        if (!stale) setProjectExperts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!stale) setProjectExperts([]);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [project.path, refreshToken, localTick]);
   const [archivingSaved, setArchivingSaved] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
   const skillProvides = useSkillProvides();
@@ -1079,19 +1095,28 @@ export default function ProjectGroupView({
     avatar: m.avatar,
     inboxPendingCount: m.inboxPendingCount,
   }));
+  const embeddedExperts: EmbeddedExpertTarget[] = projectExperts.map((exp) => ({
+    id: exp.id,
+    name: exp.name,
+    avatar: exp.name.trim().slice(0, 1) || "专",
+    summary: exp.summary,
+  }));
 
-  /** 群里 @ 了负责人的默认发法「问他们」：各位只读答一句，答上来的记进群；没答上的逐位提示 */
+  /** 群里 @ 了负责人或专家的默认发法「问他们」：各位只读答一句，答上来的记进群；没答上的逐位提示 */
   async function handleAskOwnersFromComposer(
     stepIndexes: number[],
     question: string,
     recent: AssistantTurn[],
-    onStream?: (update: { stepIndex: number; shortName: string; step?: string; text?: string }) => void,
+    onStream?: (update: { key: string; stepIndex: number; shortName: string; step?: string; text?: string }) => void,
+    expertIds?: string[],
   ): Promise<AssistantTurn[]> {
     if (!overview) return [];
     const { turns, failures } = await askOwnersInGroup({
       project,
       members: overview.members,
       stepIndexes,
+      experts: projectExperts.map((e) => ({ id: e.id, name: e.name })),
+      expertIds: expertIds ?? [],
       question,
       recentTurns: recent,
       profiles,
@@ -1507,6 +1532,7 @@ export default function ProjectGroupView({
             where={`项目群 · ${project.name}`}
             embeddedStreamTop={streamTop}
             embeddedOwners={embeddedOwners}
+            embeddedExperts={embeddedExperts}
             onAssignOwner={handleAssignOwnerFromComposer}
             onAskOwners={handleAskOwnersFromComposer}
             onAskOwner={(idx) => openOwnerDm(idx)}

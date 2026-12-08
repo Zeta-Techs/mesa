@@ -92,6 +92,10 @@ export const OWNER_DM_RUNNING_MODES: readonly {
 
 export function ownerDmHowLabel(how: string | null | undefined): string | null {
   switch (how) {
+    case "direct":
+      return "直连只读";
+    case "readonly":
+      return "只读查文件";
     case "fork":
       return "分叉只读";
     case "copy":

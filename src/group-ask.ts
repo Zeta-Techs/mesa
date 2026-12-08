@@ -16,6 +16,8 @@ export interface MemberReply {
   modelLabel: string;
   how: string;
   askId: string;
+  /** 项目专家 id（群里 `@专家` 发言时有值；步骤负责人省略或为 null） */
+  expertId?: string | null;
 }
 
 /** 群里带给负责人的最近几轮（字数有上限，出 Rust 前还会脱敏） */
@@ -31,7 +33,11 @@ export function groupTranscript(turns: readonly AssistantTurn[], maxTurns = TAIL
     // 同一次 @ 几位：问题只写一次
     if (!askKey || askKey !== lastAsk) lines.push(`用户：${t.question.trim()}`);
     lastAsk = askKey;
-    const who = t.member ? `「${t.member.shortName}」负责人` : "项目助手";
+    const who = t.member
+      ? t.member.expertId
+        ? `「${t.member.shortName}」专家`
+        : `「${t.member.shortName}」负责人`
+      : "项目助手";
     lines.push(`${who}：${t.answer.trim()}`);
   }
   const text = lines.join("\n");
@@ -65,4 +71,29 @@ export function mentionLabel(selected: readonly number[], owners: readonly { ste
 export function toggleOwner(selected: readonly number[], stepIndex: number): number[] {
   const next = selected.includes(stepIndex) ? selected.filter((i) => i !== stepIndex) : [...selected, stepIndex];
   return next.sort((a, b) => a - b);
+}
+
+/** 多选专家里点一位：在就去掉，不在就加上 */
+export function toggleExpert(selected: readonly string[], expertId: string): string[] {
+  return selected.includes(expertId)
+    ? selected.filter((id) => id !== expertId)
+    : [...selected, expertId];
+}
+
+/** 统一 @ 胶囊文字：同时包含选中的步骤负责人与只读专家 */
+export function groupMentionLabel(
+  selectedOwnerIdxs: readonly number[],
+  owners: readonly { stepIndex: number; shortName: string }[],
+  selectedExpertIds: readonly string[],
+  experts: readonly { id: string; name: string }[],
+): string {
+  const parts: string[] = [];
+  if (selectedOwnerIdxs.length > 0) {
+    const ownerPart = mentionLabel(selectedOwnerIdxs, owners);
+    if (ownerPart) parts.push(ownerPart);
+  }
+  for (const exp of experts) {
+    if (selectedExpertIds.includes(exp.id)) parts.push(exp.name);
+  }
+  return parts.join("、");
 }

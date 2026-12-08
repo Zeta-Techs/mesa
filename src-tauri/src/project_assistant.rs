@@ -98,10 +98,13 @@ pub struct MemberReplyDto {
     /// 给人看的「Claude Code · glm-5.3」
     #[serde(default)]
     pub model_label: String,
-    /// 怎么答的（fork / copy / text，同私聊只读提问）
+    /// 怎么答的（direct / readonly / fork / copy / text，同私聊只读提问）
     #[serde(default)]
     pub how: String,
     pub ask_id: String,
+    /// 项目专家 id（群里 `@专家` 发言时有值；步骤负责人为 None）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2837,6 +2840,7 @@ mod tests {
             model_label: "Claude Code · glm-5.3".into(),
             how: "text".into(),
             ask_id: "ask-1".into(),
+            expert_id: None,
         };
         let a = append_member_sync("/p/m", "大家觉得哪里最弱？", " 检索覆盖面还行 ", who(0, "检索"), Some(0.01)).unwrap();
         append_member_sync("/p/m", "大家觉得哪里最弱？", "精读缺 4 篇全文", who(1, "精读"), None).unwrap();

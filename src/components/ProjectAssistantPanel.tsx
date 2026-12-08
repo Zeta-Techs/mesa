@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
-import { mentionLabel, toggleOwner } from "../group-ask";
+import { groupMentionLabel, toggleExpert, toggleOwner } from "../group-ask";
 import { confirmDialog } from "./ConfirmDialog";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
 import ChatMarkdown from "./ChatMarkdown";
@@ -140,6 +140,13 @@ export interface EmbeddedOwnerTarget {
   inboxPendingCount?: number;
 }
 
+export interface EmbeddedExpertTarget {
+  id: string;
+  name: string;
+  avatar: string;
+  summary?: string;
+}
+
 /** 上次打开项目助手的时间（按项目）：「现在的情况」卡据此列「上次打开以来」的变化 */
 const SEEN_KEY = (path: string) => `ccode.assistant.seen:${path}`;
 /** 上次「整理这一阵定下的事」（或点了「不用」）时最后一轮的时间（按项目记在本机） */
@@ -247,6 +254,7 @@ export default function ProjectAssistantPanel({
   embeddedToolsHost,
   embeddedMenuExtra = [],
   embeddedOwners,
+  embeddedExperts,
   onAssignOwner,
   onAskOwners,
   onAskOwner,
@@ -277,14 +285,17 @@ export default function ProjectAssistantPanel({
   }[];
   /** 嵌入模式下可供底部唯一输入框 @ 切换的负责人列表 */
   embeddedOwners?: readonly EmbeddedOwnerTarget[];
+  /** 嵌入模式下可供底部唯一输入框 @ 提问的本项目专家列表（只读答一句） */
+  embeddedExperts?: readonly EmbeddedExpertTarget[];
   /** 在底部输入框选定某位负责人并发送时，直接写入其待办箱（不调 AI） */
   onAssignOwner?: (stepIndex: number, text: string) => Promise<boolean>;
-  /** 嵌入项目群：@ 了负责人后默认「问他们」——各位只读答一句，返回记进群记录的成员发言（group-ask-run.ts） */
+  /** 嵌入项目群：@ 了负责人或专家后默认「问他们」——各位只读答一句，返回记进群记录的成员发言（group-ask-run.ts） */
   onAskOwners?: (
     stepIndexes: number[],
     question: string,
     recent: AssistantTurn[],
-    onStream?: (update: { stepIndex: number; shortName: string; step?: string; text?: string }) => void,
+    onStream?: (update: { key: string; stepIndex: number; shortName: string; step?: string; text?: string }) => void,
+    expertIds?: string[],
   ) => Promise<AssistantTurn[]>;
   /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
   onAskOwner?: (stepIndex: number) => void;
@@ -353,22 +364,34 @@ export default function ProjectAssistantPanel({
   const [busy, setBusy] = useState(false);
   /** 嵌入项目群时底部唯一输入框 @ 的负责人（可多选，按流程顺序；空 = 发给项目助手） */
   const [selectedOwnerIdxs, setSelectedOwnerIdxs] = useState<number[]>([]);
+  const [selectedExpertIds, setSelectedExpertIds] = useState<string[]>([]);
   const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
   /** 正在问的那几位：问题、短名与实时流式进度（「问他们」等回答时画在对话末尾） */
   const [ownerAsking, setOwnerAsking] = useState<{
     question: string;
     names: string;
-    streams: Record<number, { shortName: string; step?: string; text?: string }>;
+    streams: Record<string, { shortName: string; step?: string; text?: string }>;
   } | null>(null);
   const selectedOwners =
     embedded && embeddedOwners ? embeddedOwners.filter((o) => selectedOwnerIdxs.includes(o.stepIndex)) : [];
-  const hasOwnerTarget = selectedOwners.length > 0;
-  const ownerLabel = embeddedOwners ? mentionLabel(selectedOwnerIdxs, embeddedOwners) : "";
+  const selectedExperts =
+    embedded && embeddedExperts ? embeddedExperts.filter((e) => selectedExpertIds.includes(e.id)) : [];
+  const hasMentionTargets =
+    embedded && ((embeddedOwners?.length ?? 0) > 0 || (embeddedExperts?.length ?? 0) > 0);
+  const hasOwnerTarget = selectedOwners.length > 0 || selectedExperts.length > 0;
+  const canAssignTarget = selectedOwners.length > 0 && selectedExperts.length === 0;
+  const ownerLabel = groupMentionLabel(
+    selectedOwnerIdxs,
+    embeddedOwners ?? [],
+    selectedExpertIds,
+    embeddedExperts ?? [],
+  );
   const ownerBusy = assigningOwner || ownerAsking !== null;
 
   useEffect(() => {
     setSelectedOwnerIdxs([]);
+    setSelectedExpertIds([]);
     setOwnerPickerOpen(false);
     setTurnWindow(INITIAL_VISIBLE_TURNS);
   }, [projectPath]);
@@ -380,7 +403,7 @@ export default function ProjectAssistantPanel({
 
   /** 交给他（们）做：写进各位的待办箱，下一轮干活时处理 */
   async function submitOwnerAssign() {
-    if (!hasOwnerTarget || !onAssignOwner || ownerBusy) return;
+    if (!canAssignTarget || !onAssignOwner || ownerBusy) return;
     const text = draft.trim();
     if (!text) return;
     setAssigningOwner(true);
@@ -395,7 +418,7 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  /** 问他（们）：被 @ 的各位同时只读答一句，答案记成成员发言进群对话（默认发法） */
+  /** 问他（们）：被 @ 的负责人与专家同时只读答一句，答案记成成员发言进群对话（默认发法） */
   async function submitOwnerAsk() {
     if (!hasOwnerTarget || !onAskOwners || ownerBusy) return;
     const text = draft.trim();
@@ -410,12 +433,12 @@ export default function ProjectAssistantPanel({
         (up) => {
           setOwnerAsking((cur) => {
             if (!cur) return cur;
-            const prev = cur.streams[up.stepIndex] ?? { shortName: up.shortName };
+            const prev = cur.streams[up.key] ?? { shortName: up.shortName };
             return {
               ...cur,
               streams: {
                 ...cur.streams,
-                [up.stepIndex]: {
+                [up.key]: {
                   shortName: up.shortName,
                   step: up.step ?? prev.step,
                   text: typeof up.text === "string" ? up.text : prev.text,
@@ -424,6 +447,7 @@ export default function ProjectAssistantPanel({
             };
           });
         },
+        selectedExperts.map((e) => e.id),
       );
       if (added.length > 0) {
         setTurns((list) => [...list, ...added]);
@@ -635,25 +659,35 @@ export default function ProjectAssistantPanel({
   const mentionMatches = mentionRange ? filterMentionFiles(mentionFiles ?? [], mentionRange.query, 8) : [];
   type OwnerMentionItem =
     | { kind: "all_owners" }
-    | { kind: "owner"; owner: EmbeddedOwnerTarget };
+    | { kind: "owner"; owner: EmbeddedOwnerTarget }
+    | { kind: "expert"; expert: EmbeddedExpertTarget };
   type UnifiedMentionItem = OwnerMentionItem | { kind: "file"; path: string };
   const mentionOwnerItems: OwnerMentionItem[] = useMemo(() => {
-    if (!mentionRange || !embedded || !embeddedOwners || embeddedOwners.length === 0) return [];
+    if (!mentionRange || !embedded) return [];
     const q = mentionRange.query.trim().toLowerCase();
     const out: OwnerMentionItem[] = [];
-    if (
-      embeddedOwners.length > 1 &&
-      (!q || "所有负责人".includes(q) || "全部".includes(q) || "大家".includes(q) || "all".includes(q))
-    ) {
-      out.push({ kind: "all_owners" });
+    if (embeddedOwners && embeddedOwners.length > 0) {
+      if (
+        embeddedOwners.length > 1 &&
+        (!q || "所有负责人".includes(q) || "全部".includes(q) || "大家".includes(q) || "all".includes(q))
+      ) {
+        out.push({ kind: "all_owners" });
+      }
+      for (const o of embeddedOwners) {
+        if (!q || o.shortName.toLowerCase().includes(q)) {
+          out.push({ kind: "owner", owner: o });
+        }
+      }
     }
-    for (const o of embeddedOwners) {
-      if (!q || o.shortName.toLowerCase().includes(q)) {
-        out.push({ kind: "owner", owner: o });
+    if (embeddedExperts && embeddedExperts.length > 0) {
+      for (const exp of embeddedExperts) {
+        if (!q || exp.name.toLowerCase().includes(q) || "专家".includes(q)) {
+          out.push({ kind: "expert", expert: exp });
+        }
       }
     }
     return out;
-  }, [mentionRange, embedded, embeddedOwners]);
+  }, [mentionRange, embedded, embeddedOwners, embeddedExperts]);
   const unifiedMentionItems: UnifiedMentionItem[] = useMemo(
     () => [
       ...mentionOwnerItems,
@@ -690,6 +724,10 @@ export default function ProjectAssistantPanel({
     } else if (item.kind === "owner") {
       setSelectedOwnerIdxs((cur) =>
         cur.includes(item.owner.stepIndex) ? cur : [...cur, item.owner.stepIndex],
+      );
+    } else if (item.kind === "expert") {
+      setSelectedExpertIds((cur) =>
+        cur.includes(item.expert.id) ? cur : [...cur, item.expert.id],
       );
     }
     const next = `${draft.slice(0, mentionRange.start)}${draft.slice(mentionRange.end)}`.replace(/^\s+/, "");
@@ -1305,7 +1343,10 @@ export default function ProjectAssistantPanel({
       // 同一次 @ 几位：问题只在第一位上面画一次
       const prevTurn = i > 0 ? turns[i - 1] : null;
       const firstOfAsk = !prevTurn?.member || prevTurn.member.askId !== m.askId;
-      const avatar = embeddedOwners?.find((o) => o.stepIndex === m.stepIndex)?.avatar ?? m.shortName.slice(0, 1);
+      const isExpert = Boolean(m.expertId);
+      const avatar = isExpert
+        ? (embeddedExperts?.find((e) => e.id === m.expertId)?.avatar ?? m.shortName.slice(0, 1))
+        : (embeddedOwners?.find((o) => o.stepIndex === m.stepIndex)?.avatar ?? m.shortName.slice(0, 1));
       return (
         <article key={turnKey} className="flex flex-col gap-5" aria-label={`${m.shortName} 的回答`}>
           {firstOfAsk && <QuestionBubble text={turn.question} at={turn.at} onEditResend={editResendQuestion} />}
@@ -1314,21 +1355,25 @@ export default function ProjectAssistantPanel({
               <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1" aria-hidden="true">
                 {avatar}
               </span>
-              <button
-                type="button"
-                className="text-xs font-medium text-l2 hover:text-l1 hover:underline"
-                title={`进入「${m.shortName}」的私聊`}
-                onClick={() => onAskOwner?.(m.stepIndex)}
-              >
-                {m.shortName}
-              </button>
+              {isExpert ? (
+                <span className="text-xs font-medium text-l2">{m.shortName}</span>
+              ) : (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-l2 hover:text-l1 hover:underline"
+                  title={`进入「${m.shortName}」的私聊`}
+                  onClick={() => onAskOwner?.(m.stepIndex)}
+                >
+                  {m.shortName}
+                </button>
+              )}
               <span
                 className="text-micro text-l4"
                 title={`${absTime(turn.at)}${m.modelLabel ? ` · ${m.modelLabel}` : ""}${turn.costUsd != null ? ` · $${turn.costUsd.toFixed(3)}` : ""}`}
               >
                 {m.how === "inbox_assign"
                   ? "已放进待办箱"
-                  : `只读${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
+                  : `${isExpert ? "只读专家" : "只读"}${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
                 · {relTime(turn.at)}
               </span>
             </div>
@@ -1779,10 +1824,16 @@ export default function ProjectAssistantPanel({
         >
           {mentionOwnerItems.length > 0 && (
             <div className="mb-1">
-              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">步骤负责人</p>
+              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">项目群成员</p>
               {mentionOwnerItems.map((item, idx) => (
                 <button
-                  key={item.kind === "all_owners" ? "all" : `owner-${item.owner.stepIndex}`}
+                  key={
+                    item.kind === "all_owners"
+                      ? "all"
+                      : item.kind === "owner"
+                        ? `owner-${item.owner.stepIndex}`
+                        : `expert-${item.expert.id}`
+                  }
                   type="button"
                   role="option"
                   aria-selected={idx === mentionIdx}
@@ -1800,6 +1851,16 @@ export default function ProjectAssistantPanel({
                       <span className="text-micro text-l4">
                         各答一句 · {embeddedOwners?.length ?? 0} 位
                       </span>
+                    </>
+                  ) : item.kind === "expert" ? (
+                    <>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro text-l1">
+                          {item.expert.avatar}
+                        </span>
+                        <span className="truncate font-medium">@{item.expert.name}</span>
+                      </span>
+                      <span className="shrink-0 text-micro text-l4">专家 · 只读</span>
                     </>
                   ) : (
                     <>
@@ -1856,8 +1917,8 @@ export default function ProjectAssistantPanel({
           ) : null}
         </div>
       )}
-      {/* 嵌入项目群：点底部 @ 展开的负责人选择浮层（与底部输入框合一，不再顶部叠第二条输入框） */}
-      {embedded && ownerPickerOpen && embeddedOwners && embeddedOwners.length > 0 && (
+      {/* 嵌入项目群：点底部 @ 展开的成员选择浮层（同时覆盖步骤负责人与本项目只读专家） */}
+      {hasMentionTargets && ownerPickerOpen && (
         <div
           data-assistant-menu
           role="listbox"
@@ -1871,6 +1932,7 @@ export default function ProjectAssistantPanel({
             aria-selected={!hasOwnerTarget}
             onClick={() => {
               setSelectedOwnerIdxs([]);
+              setSelectedExpertIds([]);
               setOwnerPickerOpen(false);
               inputRef.current?.focus();
             }}
@@ -1881,70 +1943,105 @@ export default function ProjectAssistantPanel({
             <span>项目助手（默认）</span>
             <span className="text-micro text-l4">问进度 / 统筹</span>
           </button>
-          <div className="my-1 border-t border-hairline" />
-          {embeddedOwners.length > 1 && (
-            <button
-              type="button"
-              role="option"
-              aria-selected={selectedOwners.length === embeddedOwners.length}
-              onClick={() => {
-                setSelectedOwnerIdxs(embeddedOwners.map((o) => o.stepIndex));
-                setOwnerPickerOpen(false);
-                inputRef.current?.focus();
-              }}
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-                selectedOwners.length === embeddedOwners.length
-                  ? "ccode-popover-row-active font-medium text-l1"
-                  : "text-l2 hover:bg-hover hover:text-l1"
-              }`}
-            >
-              <span className="font-medium">@所有负责人</span>
-              <span className="text-micro text-l4">各答一句 · 调 {embeddedOwners.length} 次</span>
-            </button>
-          )}
-          {embeddedOwners.map((owner) => {
-            const active = selectedOwnerIdxs.includes(owner.stepIndex);
-            return (
-              <div
-                key={owner.stepIndex}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${
-                  active ? "ccode-popover-row-active text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
+          {(embeddedOwners?.length ?? 0) > 0 && (
+            <>
+              <div className="my-1 border-t border-hairline" />
+              {(embeddedOwners?.length ?? 0) > 1 && (
                 <button
                   type="button"
                   role="option"
-                  aria-selected={active}
+                  aria-selected={selectedOwners.length === (embeddedOwners?.length ?? 0)}
                   onClick={() => {
-                    // 点一位加上或去掉，浮层不关，好接着点下一位
-                    setSelectedOwnerIdxs((cur) => toggleOwner(cur, owner.stepIndex));
+                    setSelectedOwnerIdxs((embeddedOwners ?? []).map((o) => o.stepIndex));
+                    setOwnerPickerOpen(false);
                     inputRef.current?.focus();
                   }}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                    selectedOwners.length === (embeddedOwners?.length ?? 0)
+                      ? "ccode-popover-row-active font-medium text-l1"
+                      : "text-l2 hover:bg-hover hover:text-l1"
+                  }`}
                 >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1">
-                    {active ? <Check size={11} strokeWidth={2.2} aria-hidden="true" /> : owner.avatar}
-                  </span>
-                  <span className="truncate font-medium">@{owner.shortName}</span>
-                  {(owner.inboxPendingCount ?? 0) > 0 && (
-                    <span className="shrink-0 text-micro text-l4">待办 {owner.inboxPendingCount}</span>
-                  )}
+                  <span className="font-medium">@所有负责人</span>
+                  <span className="text-micro text-l4">各答一句 · 调 {embeddedOwners?.length ?? 0} 次</span>
                 </button>
-                {onAskOwner && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOwnerPickerOpen(false);
-                      onAskOwner(owner.stepIndex);
-                    }}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-canvas hover:text-l1"
+              )}
+              {(embeddedOwners ?? []).map((owner) => {
+                const active = selectedOwnerIdxs.includes(owner.stepIndex);
+                return (
+                  <div
+                    key={owner.stepIndex}
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${
+                      active ? "ccode-popover-row-active text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                    }`}
                   >
-                    去私聊
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        setSelectedOwnerIdxs((cur) => toggleOwner(cur, owner.stepIndex));
+                        inputRef.current?.focus();
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1">
+                        {active ? <Check size={11} strokeWidth={2.2} aria-hidden="true" /> : owner.avatar}
+                      </span>
+                      <span className="truncate font-medium">@{owner.shortName}</span>
+                      {(owner.inboxPendingCount ?? 0) > 0 && (
+                        <span className="shrink-0 text-micro text-l4">待办 {owner.inboxPendingCount}</span>
+                      )}
+                    </button>
+                    {onAskOwner && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOwnerPickerOpen(false);
+                          onAskOwner(owner.stepIndex);
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-canvas hover:text-l1"
+                      >
+                        去私聊
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {(embeddedExperts?.length ?? 0) > 0 && (
+            <>
+              <div className="my-1 border-t border-hairline" />
+              <p className="px-2 pb-0.5 pt-0.5 text-micro text-l4">本项目专家（只读）</p>
+              {(embeddedExperts ?? []).map((exp) => {
+                const active = selectedExpertIds.includes(exp.id);
+                return (
+                  <button
+                    key={exp.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => {
+                      setSelectedExpertIds((cur) => toggleExpert(cur, exp.id));
+                      inputRef.current?.focus();
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors ${
+                      active ? "ccode-popover-row-active text-l1" : "text-l2 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1">
+                        {active ? <Check size={11} strokeWidth={2.2} aria-hidden="true" /> : exp.avatar}
+                      </span>
+                      <span className="truncate font-medium">@{exp.name}</span>
+                    </span>
+                    <span className="shrink-0 text-micro text-l4">只读</span>
                   </button>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </>
+          )}
         </div>
       )}
       {/* 聊天层同款输入卡 + 底部 32px 状态栏（紧密贴合，与 ChatComposer + TerminalStatusBar 同构） */}
@@ -2040,7 +2137,7 @@ export default function ProjectAssistantPanel({
           )}
           <div className="ccode-composer-row relative px-2 py-1.5">
             <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
-              {embedded && embeddedOwners && embeddedOwners.length > 0 ? (
+              {hasMentionTargets ? (
                 hasOwnerTarget ? (
                   <span className="inline-flex h-7 max-w-[12rem] shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-2 text-micro font-medium text-cta-pill-text">
                     <button
@@ -2048,14 +2145,17 @@ export default function ProjectAssistantPanel({
                       data-assistant-menu
                       onClick={() => setOwnerPickerOpen((v) => !v)}
                       className="truncate hover:underline"
-                      title="加减负责人或切回项目助手"
+                      title="加减成员或切回项目助手"
                     >
                       @{ownerLabel}
                     </button>
                     <button
                       type="button"
                       aria-label="切回问项目助手"
-                      onClick={() => setSelectedOwnerIdxs([])}
+                      onClick={() => {
+                        setSelectedOwnerIdxs([]);
+                        setSelectedExpertIds([]);
+                      }}
                       className="inline-flex size-3.5 items-center justify-center rounded hover:bg-canvas/40"
                     >
                       <X size={10} strokeWidth={2} aria-hidden="true" />
@@ -2065,9 +2165,9 @@ export default function ProjectAssistantPanel({
                   <button
                     type="button"
                     data-assistant-menu
-                    aria-label="选择 @ 某位负责人"
+                    aria-label="选择 @ 某位负责人或专家"
                     aria-expanded={ownerPickerOpen}
-                    title="点这里 @ 负责人：默认请他们各答一句，也能交给他们做；不选则直接问项目助手"
+                    title="点这里 @ 负责人或专家：默认请他们各答一句，负责人也能交给他们做；不选则直接问项目助手"
                     onClick={() => {
                       setQuickAsksOpen(false);
                       setOwnerPickerOpen((v) => !v);
@@ -2112,10 +2212,12 @@ export default function ProjectAssistantPanel({
                 placeholder={
                   hasOwnerTarget
                     ? onAskOwners
-                      ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
+                      ? canAssignTarget
+                        ? `问「${ownerLabel}」，各自只读答一句（回车发送；要他们去做点右边「交给${selectedOwners.length > 1 ? "他们" : "他"}做」）…`
+                        : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
                       : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
-                    : embedded && embeddedOwners && embeddedOwners.length > 0
-                      ? "直接问项目助手，输入 @ 可点名负责人或引用文件…"
+                    : hasMentionTargets
+                      ? "直接问项目助手，输入 @ 可点名负责人、专家或引用文件…"
                       : mood.restPose === "sleep"
                         ? "问点什么，它就醒…"
                         : "问点什么…（可 @ 引用文件或粘贴截图）"
@@ -2191,6 +2293,7 @@ export default function ProjectAssistantPanel({
                   }
                   if (event.key === "Backspace" && !draft && hasOwnerTarget) {
                     setSelectedOwnerIdxs([]);
+                    setSelectedExpertIds([]);
                     return;
                   }
                   if (event.key === "Enter" && !event.shiftKey) {
@@ -2221,7 +2324,7 @@ export default function ProjectAssistantPanel({
               )}
             </div>
             <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
-              {hasOwnerTarget && onAskOwners && onAssignOwner && (
+              {canAssignTarget && onAskOwners && onAssignOwner && (
                 <button
                   type="button"
                   disabled={ownerBusy || !draft.trim()}

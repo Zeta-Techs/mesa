@@ -484,9 +484,26 @@ fn encode_image_parts(images: &[String]) -> Vec<ContentPart> {
     out
 }
 
+fn is_proposal_tool(name: &str) -> bool {
+    crate::ai::is_assistant_proposal_tool(name)
+        || matches!(
+            name,
+            "propose_draft_plan" | "propose_kickoff_ready" | "propose_task"
+        )
+}
+
 fn step_label_for_tool(name: &str, input: &Value, project_root: &Path) -> Option<String> {
     if crate::ai::is_assistant_proposal_tool(name) {
         return None;
+    }
+    if name == "propose_draft_plan" {
+        return Some("整理本步方案卡".into());
+    }
+    if name == "propose_kickoff_ready" {
+        return Some("生成开工卡".into());
+    }
+    if name == "propose_task" {
+        return Some("生成任务提议卡".into());
     }
     let short_path = |raw: &str| {
         let p = Path::new(raw);
@@ -629,6 +646,8 @@ fn run_agent_loop(
     user_text: String,
     images: &[String],
     mut mcp: Option<McpSession>,
+    extra_tools: Vec<ToolDef>,
+    mut extra_handler: Option<&mut (dyn FnMut(&str, &Value) -> Result<String, String> + '_)>,
     total_timeout: Duration,
     idle_timeout: Duration,
     mut on_update: Option<&mut (dyn FnMut(StreamUpdate) + '_)>,
@@ -675,6 +694,7 @@ fn run_agent_loop(
     if mcp.is_some() {
         tools.extend(assistant_mcp_tool_definitions());
     }
+    tools.extend(extra_tools);
 
     let mut messages = prior_history.clone();
     let mut user_parts = Vec::new();
@@ -794,7 +814,7 @@ fn run_agent_loop(
         let has_readonly_tool = resp
             .tool_calls
             .iter()
-            .any(|tc| !crate::ai::is_assistant_proposal_tool(&tc.name));
+            .any(|tc| !is_proposal_tool(&tc.name));
         if has_readonly_tool {
             answer_segments.clear();
         } else {
@@ -840,10 +860,15 @@ fn run_agent_loop(
                 "read_file" => tool_read_file(&tc.input, project_root, extra_dirs),
                 "glob_files" => tool_glob_files(&tc.input, project_root, extra_dirs),
                 "grep_files" => tool_grep_files(&tc.input, project_root, extra_dirs),
-                other => match mcp.as_mut() {
-                    Some(session) => session.call_tool(other, &tc.input),
-                    None => Err(format!("未知的只读工具：{other}")),
-                },
+                other => {
+                    if let Some(handler) = extra_handler.as_deref_mut() {
+                        handler(other, &tc.input)
+                    } else if let Some(session) = mcp.as_mut() {
+                        session.call_tool(other, &tc.input)
+                    } else {
+                        Err(format!("未知的只读工具：{other}"))
+                    }
+                }
             };
             let (content, is_error) = match exec_res {
                 Ok(text) => (text, false),
@@ -964,6 +989,8 @@ pub(crate) fn run_direct_project_assistant(
         user_prompt,
         images,
         Some(mcp),
+        Vec::new(),
+        None,
         Duration::from_secs(600),
         Duration::from_secs(240),
         on_update,
@@ -971,6 +998,197 @@ pub(crate) fn run_direct_project_assistant(
     )?;
     save_direct_history(session_dir, &target.source_id, &target.model, effort, next_history);
     Ok(res)
+}
+
+fn owner_dm_proposal_tool_definitions() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: "propose_draft_plan".into(),
+            description: "仅当用户正在与你商量本步方案、需要把商定要点或待拍板建议落进任务书草稿时调用，生成一张供用户确认写进任务书的方案卡（绝不直接写文件）。".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "summary": { "type": "string", "description": "一句话概括本套方案" },
+                    "decisions": {
+                        "type": "array",
+                        "description": "待拍板问题的建议答案列表",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "q": { "type": "string", "description": "待拍板问题原文" },
+                                "answer": { "type": "string", "description": "建议选定的答案" }
+                            },
+                            "required": ["q", "answer"]
+                        }
+                    },
+                    "additions": { "type": "string", "description": "要补充写进任务书草稿的具体做法与边界" }
+                },
+                "required": ["summary"]
+            }),
+        },
+        ToolDef {
+            name: "propose_kickoff_ready".into(),
+            description: "仅当本步尚未开工、前提已商定齐备且用户准备启动执行时调用，生成一张开工确认卡（不会自动开工）。".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "summary": { "type": "string", "description": "一句话说明开工后要做的事" }
+                },
+                "required": ["summary"]
+            }),
+        },
+        ToolDef {
+            name: "propose_task".into(),
+            description: "当对话中明确需要执行一项具体任务并交由用户确认开工或加入待办时调用，生成一张任务提议卡。".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "简短任务标题" },
+                    "task": { "type": "string", "description": "具体做法与要求" },
+                    "doneCriteria": { "type": "string", "description": "验收标准（可选）" }
+                },
+                "required": ["title", "task"]
+            }),
+        },
+    ]
+}
+
+/// 负责人私聊专属直连只读多轮引擎：
+/// - 零 CLI 启动、零命令行分叉；
+/// - 挂载只读文件工具（工作副本 + 项目根）与真实结构化出卡工具（不靠正则猜括号）；
+/// - 吃入结构化多轮历史（私聊 + 群内 @ + 历史轮次摘要），保证同一负责人记忆贯通。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_direct_owner_dm(
+    target: &DirectTarget,
+    work_root: &Path,
+    extra_dirs: &[String],
+    system_prompt: String,
+    prior_history: Vec<LlmMessage>,
+    user_question: String,
+    allow_proposals: bool,
+    on_update: Option<&mut (dyn FnMut(StreamUpdate) + '_)>,
+    on_run_started: impl FnOnce(&str),
+) -> Result<(DirectAgentResult, crate::project_group::OwnerDmProposalsDto), String> {
+    let mut proposals = crate::project_group::OwnerDmProposalsDto::default();
+    let extra_tools = if allow_proposals {
+        owner_dm_proposal_tool_definitions()
+    } else {
+        Vec::new()
+    };
+    let mut handler = |name: &str, input: &Value| -> Result<String, String> {
+        let redact = |s: &str| crate::sessions::redact_sensitive_text(s.trim());
+        match name {
+            "propose_draft_plan" => {
+                let summary = input
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                let additions = input
+                    .get("additions")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                let decisions = input
+                    .get("decisions")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                let q = item.get("q").and_then(Value::as_str).map(redact)?;
+                                let a = item.get("answer").and_then(Value::as_str).map(redact)?;
+                                if q.is_empty() || a.is_empty() {
+                                    None
+                                } else {
+                                    Some(crate::project_group::OwnerDmDecisionProposalDto {
+                                        q,
+                                        answer: a,
+                                    })
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if summary.is_empty() && additions.is_empty() && decisions.is_empty() {
+                    return Err("方案卡至少需要 summary / additions / decisions 之一".into());
+                }
+                proposals.draft_plan = Some(crate::project_group::OwnerDmDraftPlanDto {
+                    summary: if summary.is_empty() {
+                        "本步商定方案".into()
+                    } else {
+                        summary
+                    },
+                    decisions,
+                    additions,
+                });
+                Ok("已生成「方案卡」供用户确认写进任务书草稿（不会自动写文件）；请用简明文字补充给用户。".into())
+            }
+            "propose_kickoff_ready" => {
+                let summary = input
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                if summary.is_empty() {
+                    return Err("开工卡需要 summary".into());
+                }
+                proposals.kickoff_ready =
+                    Some(crate::project_group::OwnerDmKickoffReadyDto { summary });
+                Ok("已生成「开工卡」供用户确认开工；请用简明文字补充说明。".into())
+            }
+            "propose_task" => {
+                let title = input
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                let task = input
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                let done_criteria = input
+                    .get("doneCriteria")
+                    .and_then(Value::as_str)
+                    .map(redact)
+                    .unwrap_or_default();
+                if title.is_empty() || task.is_empty() {
+                    return Err("任务提议卡需要 title 和 task".into());
+                }
+                proposals.proposed_task = Some(crate::project_group::OwnerDmProposeTaskDto {
+                    title,
+                    task,
+                    done_criteria,
+                });
+                Ok("已生成「任务提议卡」供用户确认执行；请用简明文字补充说明。".into())
+            }
+            other => Err(format!("未知工具：{other}")),
+        }
+    };
+    let handler_opt: Option<&mut (dyn FnMut(&str, &Value) -> Result<String, String> + '_)> =
+        if allow_proposals {
+            Some(&mut handler)
+        } else {
+            None
+        };
+    let (res, _) = run_agent_loop(
+        target,
+        "headless:ai-prompt:owner-dm-direct",
+        work_root,
+        extra_dirs,
+        system_prompt,
+        prior_history,
+        user_question,
+        &[],
+        None,
+        extra_tools,
+        handler_opt,
+        Duration::from_secs(300),
+        Duration::from_secs(120),
+        on_update,
+        on_run_started,
+    )?;
+    Ok((res, proposals))
 }
 
 /// 通用只读查文件代理入口（供 `ai_inspect_readonly`：审稿人 / 研讨 / 侧边提问 / 跨厂商会诊复用）
@@ -1006,6 +1224,8 @@ pub(crate) fn run_direct_readonly_inspect(
         Vec::new(),
         prompt,
         images,
+        None,
+        Vec::new(),
         None,
         total_timeout,
         idle_timeout,
@@ -1143,5 +1363,98 @@ mod tests {
         assert_eq!(ans, "文档里记录的温度是 37.5 C。");
         assert!(steps.iter().any(|s| s.contains("notes.txt")));
         assert!(texts.iter().any(|t| t.contains("37.5 C")));
+    }
+
+    #[test]
+    fn owner_dm_tool_loop_reads_file_and_emits_structured_draft_plan() {
+        let root = tmp_dir("owner-dm");
+        fs::write(root.0.join("brief.md"), "检索范围：2020-2026 英文综述\n").unwrap();
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let base_url = format!("http://{addr}");
+        let srv_handle = std::thread::spawn(move || {
+            // 第 1 轮：调用 read_file 与 propose_draft_plan
+            let mut req1 = server.recv().unwrap();
+            let mut b1 = String::new();
+            let _ = req1.as_reader().read_to_string(&mut b1);
+            assert!(b1.contains("propose_draft_plan"), "请求应声明结构化方案卡工具");
+            let h1 = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/event-stream"[..]).unwrap();
+            let sse1 = concat!(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"brief.md\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let _ = req1.respond(tiny_http::Response::from_string(sse1).with_header(h1));
+
+            // 第 2 轮：调用 propose_draft_plan
+            let mut req2 = server.recv().unwrap();
+            let mut b2 = String::new();
+            let _ = req2.as_reader().read_to_string(&mut b2);
+            assert!(b2.contains("2020-2026"));
+            let h2 = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/event-stream"[..]).unwrap();
+            let sse2 = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"我按简报整理了一版方案，确认后可直接写入任务书。\",\"tool_calls\":[{\"index\":0,\"id\":\"c2\",\"function\":{\"name\":\"propose_draft_plan\",\"arguments\":\"{\\\"summary\\\":\\\"2020-2026 英文综述检索方案\\\",\\\"decisions\\\":[{\\\"q\\\":\\\"年份范围\\\",\\\"answer\\\":\\\"2020-2026\\\"}],\\\"additions\\\":\\\"优先 Web of Science 与 Scopus\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let _ = req2.respond(tiny_http::Response::from_string(sse2).with_header(h2));
+
+            // 第 3 轮：结束文字
+            let mut req3 = server.recv().unwrap();
+            let mut b3 = String::new();
+            let _ = req3.as_reader().read_to_string(&mut b3);
+            assert!(b3.contains("方案卡"));
+            let h3 = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/event-stream"[..]).unwrap();
+            let sse3 = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"请核对下方方案卡。\"},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let _ = req3.respond(tiny_http::Response::from_string(sse3).with_header(h3));
+        });
+
+        let target = DirectTarget {
+            source_id: "gw:mock".into(),
+            display_name: "测试".into(),
+            usage_agent: "direct-api".into(),
+            gateway_id: None,
+            wire: WireKind::OpenAiChat,
+            base_url,
+            model: "gpt-4o-mini".into(),
+            api_key: Some("sk-test".into()),
+            no_auth: false,
+            anthropic_bearer: false,
+            headers: Vec::new(),
+            temperature: None,
+            top_p: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            timeout_secs: None,
+            supports_images: false,
+        };
+        let mut steps = Vec::new();
+        let mut on_up = |u: StreamUpdate| {
+            if let Some(s) = u.step {
+                steps.push(s);
+            }
+        };
+        let (res, props) = run_direct_owner_dm(
+            &target,
+            &root.0,
+            &[],
+            "你是文献检索负责人".into(),
+            Vec::new(),
+            "帮我定一下检索方案".into(),
+            true,
+            Some(&mut on_up),
+            |_| {},
+        )
+        .unwrap();
+        srv_handle.join().unwrap();
+        assert!(res.text.contains("整理了一版方案"));
+        assert!(steps.iter().any(|s| s.contains("方案卡")));
+        let plan = props.draft_plan.expect("应返回结构化方案卡");
+        assert_eq!(plan.summary, "2020-2026 英文综述检索方案");
+        assert_eq!(plan.decisions.len(), 1);
+        assert_eq!(plan.decisions[0].answer, "2020-2026");
+        assert!(plan.additions.contains("Web of Science"));
     }
 }

@@ -3525,6 +3525,1007 @@ pub async fn owner_dm_clear(project_root: String, step_name: String) -> Result<(
         .map_err(|e| e.to_string())?
 }
 
+// ===== 负责人私聊专属直读引擎 + 三处记忆融合（2026-12-08） =====
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmChatReq {
+    pub project_root: String,
+    pub step_name: String,
+    pub question: String,
+    /// 被临时拉进来给建议的其他步骤负责人名称（None = 本步负责人自己答）
+    #[serde(default)]
+    pub advisor_step_name: Option<String>,
+    /// 被临时拉进来给建议的只读专家 id（None = 否）
+    #[serde(default)]
+    pub advisor_expert_id: Option<String>,
+    /// 显式指定的连接（profile id 或 `gw:<gateway_id>`）
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// 可选流式频道 id（推送 `owner-dm-stream-<stream_id>`）
+    #[serde(default)]
+    pub stream_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmDecisionProposalDto {
+    pub q: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmDraftPlanDto {
+    pub summary: String,
+    #[serde(default)]
+    pub decisions: Vec<OwnerDmDecisionProposalDto>,
+    #[serde(default)]
+    pub additions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmKickoffReadyDto {
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmProposeTaskDto {
+    pub title: String,
+    pub task: String,
+    #[serde(default)]
+    pub done_criteria: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmProposalsDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_plan: Option<OwnerDmDraftPlanDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kickoff_ready: Option<OwnerDmKickoffReadyDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_task: Option<OwnerDmProposeTaskDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDmChatRes {
+    pub text: String,
+    /// `direct`（直连只读引擎）| `readonly`（命令行只读回落）| `text`（纯文本回落）
+    pub how: String,
+    pub cost_usd: Option<f64>,
+    pub responder_agent: Option<String>,
+    pub responder_profile: Option<String>,
+    pub responder_model: Option<String>,
+    pub proposals: OwnerDmProposalsDto,
+}
+
+/// 同一负责人的三处记忆融合视图（供私聊、群内 `@负责人`、项目助手即时问事共用）
+pub(crate) struct OwnerUnifiedContext {
+    pub system_summary: String,
+    pub dm_history: Vec<crate::direct_llm::LlmMessage>,
+    pub compact_memory: String,
+    pub active_worktree: Option<PathBuf>,
+}
+
+const OWNER_DM_CANCEL_ERR: &str = "OWNER_DM_CANCELLED";
+
+#[derive(Default)]
+struct OwnerDmRunRegistry {
+    by_stream: HashMap<String, Option<String>>,
+    cancelled: HashSet<String>,
+}
+
+static OWNER_DM_RUNS: OnceLock<std::sync::Mutex<OwnerDmRunRegistry>> = OnceLock::new();
+
+fn owner_dm_registry() -> &'static std::sync::Mutex<OwnerDmRunRegistry> {
+    OWNER_DM_RUNS.get_or_init(|| std::sync::Mutex::new(OwnerDmRunRegistry::default()))
+}
+
+fn owner_dm_register_stream(stream_id: &str) {
+    if let Ok(mut reg) = owner_dm_registry().lock() {
+        reg.cancelled.remove(stream_id);
+        reg.by_stream.insert(stream_id.to_string(), None);
+    }
+}
+
+fn owner_dm_bind_run(stream_id: &str, run_id: &str) -> bool {
+    if let Ok(mut reg) = owner_dm_registry().lock() {
+        if reg.cancelled.contains(stream_id) {
+            return true;
+        }
+        reg.by_stream
+            .insert(stream_id.to_string(), Some(run_id.to_string()));
+    }
+    false
+}
+
+fn owner_dm_is_cancelled(stream_id: &str) -> bool {
+    owner_dm_registry()
+        .lock()
+        .ok()
+        .is_some_and(|reg| reg.cancelled.contains(stream_id))
+}
+
+fn owner_dm_finish_stream(stream_id: &str) {
+    if let Ok(mut reg) = owner_dm_registry().lock() {
+        reg.by_stream.remove(stream_id);
+        reg.cancelled.remove(stream_id);
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let mut chars = s.chars();
+    let taken: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        format!("{taken}…")
+    } else {
+        taken
+    }
+}
+
+/// 组装某一步负责人的三处记忆（任务书草稿/待办 + 私聊记录 + 群内 `@` 发言 + 历史干活轮次摘要）
+pub(crate) fn build_owner_unified_context(
+    project_root: &Path,
+    step: &StepDto,
+    cfg: &crate::projects::ProjectConfigDto,
+) -> OwnerUnifiedContext {
+    let root_str = project_root.to_string_lossy().into_owned();
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(format!(
+        "步骤：{}（工作区：{}）",
+        step.name, step.workspace_name
+    ));
+    if let Some(topic) = cfg.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(format!("课题：{topic}"));
+    }
+    if !step.brief.trim().is_empty() {
+        parts.push(format!(
+            "任务简报：\n{}",
+            truncate_chars(step.brief.trim(), 2400)
+        ));
+    }
+    if !step.expected_artifacts.is_empty() {
+        parts.push(format!("预期产物：{}", step.expected_artifacts.join("、")));
+    }
+    if !step.decisions.is_empty() {
+        let dec_lines: Vec<String> = step
+            .decisions
+            .iter()
+            .take(12)
+            .map(|d| format!("- {}", d.q))
+            .collect();
+        parts.push(format!("本步待拍板问题：\n{}", dec_lines.join("\n")));
+    }
+    // 任务书草稿（.ccode/drafts/<workspace_name>.md）
+    let draft_path = project_root
+        .join(".ccode")
+        .join("drafts")
+        .join(format!("{}.md", step.workspace_name));
+    if let Ok(raw_draft) = fs::read_to_string(&draft_path) {
+        let trimmed = raw_draft.trim();
+        if !trimmed.is_empty() {
+            parts.push(format!(
+                "当前任务书草稿：\n{}",
+                redact_sensitive_text(&truncate_chars(trimmed, 5000))
+            ));
+        }
+    }
+    // 本步待办箱（尚未处理的 pending 项）
+    let step_key = crate::owner_inbox::step_key_for(step);
+    let pending_inbox: Vec<String> = crate::owner_inbox::read_inbox_at(project_root, &step_key)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| i.status == "pending")
+        .take(8)
+        .map(|i| {
+            let detail = i
+                .detail
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("（{}）", truncate_chars(s, 140)))
+                .unwrap_or_default();
+            format!("- [{}] {}{detail}", i.source, truncate_chars(&i.summary, 140))
+        })
+        .collect();
+    if !pending_inbox.is_empty() {
+        parts.push(format!("本步待办箱（待处理）：\n{}", pending_inbox.join("\n")));
+    }
+
+    // 1) 私聊历史（既转成结构化多轮消息供直连引擎使用，也整理出简明摘录供群/助手共用）
+    let dm_entries = owner_dm_paths(&root_str, &step.workspace_name)
+        .ok()
+        .map(|(_, file, _)| read_dm_entries_at(&file))
+        .unwrap_or_default();
+    let mut dm_history: Vec<crate::direct_llm::LlmMessage> = Vec::new();
+    let mut dm_snippets: Vec<String> = Vec::new();
+    let recent_qa: Vec<&OwnerDmEntryDto> = dm_entries
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "qa" | "advisor") && !e.text.trim().is_empty())
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    for entry in &recent_qa {
+        let q = entry
+            .question
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let a = redact_sensitive_text(entry.text.trim());
+        if let Some(q_text) = q {
+            let clean_q = redact_sensitive_text(q_text);
+            dm_history.push(crate::direct_llm::LlmMessage::user_text(truncate_chars(
+                &clean_q, 1200,
+            )));
+            let prefix = if entry.kind == "advisor" {
+                format!("（被拉进来的 {} 建议）", entry.actor_name)
+            } else {
+                String::new()
+            };
+            dm_history.push(crate::direct_llm::LlmMessage::assistant_text(format!(
+                "{prefix}{}",
+                truncate_chars(&a, 1800)
+            )));
+            dm_snippets.push(format!(
+                "问：{}\n{}：{}",
+                truncate_chars(&clean_q, 160),
+                entry.actor_name,
+                truncate_chars(&a, 280)
+            ));
+        }
+    }
+    let recent_cards: Vec<String> = dm_entries
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "draft_plan" | "kickoff_ready" | "propose_task"))
+        .rev()
+        .take(4)
+        .map(|e| {
+            let st = e.card_status.as_deref().unwrap_or("pending");
+            format!("- [{} · {st}] {}", e.kind, truncate_chars(&e.text, 160))
+        })
+        .collect();
+    if !recent_cards.is_empty() {
+        parts.push(format!(
+            "私聊里最近商定过的卡片：\n{}",
+            recent_cards.into_iter().rev().collect::<Vec<_>>().join("\n")
+        ));
+    }
+
+    // 2) 项目群里 @ 这位负责人的历史发言（打通群聊与私聊记忆）
+    let group_mentions: Vec<String> = assistant_log_read_sync(&root_str)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| {
+            t.echo_of.is_none()
+                && t.member.as_ref().is_some_and(|m| m.name == step.name)
+                && !t.answer.trim().is_empty()
+        })
+        .rev()
+        .take(5)
+        .map(|t| {
+            format!(
+                "- 群里问：{}\n  你答：{}",
+                redact_sensitive_text(&truncate_chars(t.question.trim(), 160)),
+                redact_sensitive_text(&truncate_chars(t.answer.trim(), 300))
+            )
+        })
+        .collect();
+    if !group_mentions.is_empty() {
+        parts.push(format!(
+            "你在项目群里最近被 @ 时的发言：\n{}",
+            group_mentions.into_iter().rev().collect::<Vec<_>>().join("\n")
+        ));
+    }
+
+    // 3) 历史真实干活轮次摘要（让私聊与群问都知道真干活刚交付了什么）
+    let active_worktree = list_workspaces_sync()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|w| {
+            same_path(&w.repo_path, &root_str)
+                && w.name == step.workspace_name
+                && w.status == "active"
+        })
+        .map(|w| PathBuf::from(w.worktree_path))
+        .filter(|p| p.is_dir());
+
+    if let Ok(dm_snap) = owner_dm_read_sync(&root_str, &step.name) {
+        let run_lines: Vec<String> = dm_snap
+            .runs
+            .iter()
+            .rev()
+            .take(3)
+            .map(|r| {
+                let tail = r
+                    .last_reply_snippet
+                    .as_deref()
+                    .map(|s| format!("｜末段：{}", truncate_chars(s.trim(), 220)))
+                    .unwrap_or_default();
+                format!("- {}（{} · {}）{tail}", r.round_label, r.agent_label, r.status)
+            })
+            .collect();
+        if !run_lines.is_empty() {
+            parts.push(format!(
+                "最近实际干活轮次记录：\n{}",
+                run_lines.into_iter().rev().collect::<Vec<_>>().join("\n")
+            ));
+        }
+    }
+
+    let system_summary = redact_sensitive_text(&parts.join("\n\n"));
+    let mut compact_parts = Vec::new();
+    if !dm_snippets.is_empty() {
+        compact_parts.push(format!(
+            "你与用户最近在私聊里商量过的内容：\n{}",
+            dm_snippets.join("\n---\n")
+        ));
+    }
+    if !pending_inbox.is_empty() {
+        compact_parts.push(format!("待办箱（待处理）：\n{}", pending_inbox.join("\n")));
+    }
+    let compact_memory = if compact_parts.is_empty() {
+        system_summary.clone()
+    } else {
+        redact_sensitive_text(&format!(
+            "{system_summary}\n\n{}",
+            compact_parts.join("\n\n")
+        ))
+    };
+
+    OwnerUnifiedContext {
+        system_summary,
+        dm_history,
+        compact_memory,
+        active_worktree,
+    }
+}
+
+/// 供项目群 `@负责人` 与项目助手即时问事共用的负责人记忆摘录（含任务书草稿、近期私聊与轮次摘要）
+pub(crate) fn owner_dm_memory_snippet(project_root: &Path, step_name: &str) -> String {
+    let cfg = read_config_at(project_root).config;
+    let Ok(step) = resolve_step_in_project(project_root, step_name) else {
+        return String::new();
+    };
+    let ctx = build_owner_unified_context(project_root, &step, &cfg);
+    truncate_chars(&ctx.compact_memory, 4500)
+}
+
+fn resolve_owner_dm_target(
+    profiles: &[crate::profiles::Profile],
+    profile_id: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<
+    (
+        Option<crate::direct_llm::DirectTarget>,
+        Option<crate::profiles::Profile>,
+        Option<String>,
+    ),
+    String,
+> {
+    let settings = crate::settings::read_current_checked().ok();
+    let explicit_id = profile_id.map(str::trim).filter(|s| !s.is_empty());
+    let explicit_model = model.map(str::trim).filter(|s| !s.is_empty());
+
+    // 1) 显式指定了直连网关 `gw:<id>`
+    if let Some(raw_id) = explicit_id {
+        if raw_id.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX) {
+            let target = crate::direct_llm::resolve_direct_gateway_target(
+                raw_id,
+                explicit_model,
+                effort,
+                false,
+            )?
+            .ok_or_else(|| "所选直连网关不存在或已删除，请在模型菜单里重新选择".to_string())?;
+            return Ok((Some(target), None, explicit_model.map(str::to_string)));
+        }
+        // 2) 显式指定了 Agent 连接（profile）
+        let prof = profiles
+            .iter()
+            .find(|p| p.id == raw_id)
+            .cloned()
+            .ok_or_else(|| "所选连接不存在，请刷新或重选".to_string())?;
+        let chosen_model =
+            crate::ai::pick_listed_model(&prof.models, explicit_model);
+        let direct = crate::direct_llm::target_from_profile(
+            &prof,
+            chosen_model.as_deref(),
+            effort,
+            false,
+        )?;
+        return Ok((direct, Some(prof), chosen_model));
+    }
+
+    // 3) 未显式指定时：若全局 AI 专用配置是直连网关则用它；否则走既有自动回落连接
+    if let Some(s) = settings.as_ref() {
+        if let Some(gw_target) = crate::ai::resolve_direct_gateway_choice(
+            s,
+            None,
+            explicit_model,
+            Some("project-assistant"),
+            effort,
+            false,
+        )? {
+            return Ok((Some(gw_target), None, None));
+        }
+    }
+    let strip_gw = |opt: Option<String>| {
+        opt.filter(|v| {
+            !v.trim().is_empty() && !v.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX)
+        })
+    };
+    let hidden: HashSet<String> = settings
+        .as_ref()
+        .and_then(|s| s.hidden_profiles.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let prof = crate::ai::resolve_profile_from(
+        profiles.to_vec(),
+        None,
+        strip_gw(
+            settings
+                .as_ref()
+                .and_then(|s| s.ai_profiles.as_ref())
+                .and_then(|m| m.get("project-assistant").cloned()),
+        ),
+        strip_gw(settings.as_ref().and_then(|s| s.ai_profile_id.clone())),
+        &hidden,
+    )?;
+    let chosen_model = crate::ai::pick_listed_model(&prof.models, explicit_model);
+    let direct = crate::direct_llm::target_from_profile(
+        &prof,
+        chosen_model.as_deref(),
+        effort,
+        false,
+    )?;
+    Ok((direct, Some(prof), chosen_model))
+}
+
+fn owner_dm_chat_impl(
+    app: &tauri::AppHandle,
+    req: OwnerDmChatReq,
+) -> Result<OwnerDmChatRes, String> {
+    use tauri::Emitter;
+
+    let root_str = expand_tilde(req.project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let question = req.question.trim();
+    if question.is_empty() {
+        return Err("请输入问题".into());
+    }
+    let cfg = read_config_at(&root).config;
+    let host_step = resolve_step_in_project(&root, &req.step_name)?;
+    let advisor_step = req
+        .advisor_step_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|name| resolve_step_in_project(&root, name))
+        .transpose()?;
+    let advisor_expert = req
+        .advisor_expert_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|id| {
+            crate::experts::list_experts_at(&root)
+                .into_iter()
+                .find(|e| e.id == id)
+        });
+    let is_advisor = advisor_step.is_some() || advisor_expert.is_some();
+
+    let host_ctx = build_owner_unified_context(&root, &host_step, &cfg);
+    let advisor_ctx = advisor_step
+        .as_ref()
+        .map(|st| build_owner_unified_context(&root, st, &cfg));
+
+    let work_root = host_ctx
+        .active_worktree
+        .clone()
+        .unwrap_or_else(|| root.clone());
+    let mut extra_dirs: Vec<String> = Vec::new();
+    if !same_path(&work_root.to_string_lossy(), &root_str) {
+        extra_dirs.push(root_str.clone());
+    }
+    if let Some(adv_wt) = advisor_ctx.as_ref().and_then(|c| c.active_worktree.as_ref()) {
+        let s = adv_wt.to_string_lossy().into_owned();
+        if !same_path(&s, &work_root.to_string_lossy()) && !same_path(&s, &root_str) {
+            extra_dirs.push(s);
+        }
+    }
+
+    let profiles = crate::profiles::ProfileStore::new()?.list()?;
+    let (direct_target, fallback_profile, fallback_model) = resolve_owner_dm_target(
+        &profiles,
+        req.profile_id.as_deref(),
+        req.model.as_deref(),
+        req.effort.as_deref(),
+    )?;
+
+    let stream_id = req
+        .stream_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref sid) = stream_id {
+        owner_dm_register_stream(sid);
+    }
+    struct StreamGuard(Option<String>);
+    impl Drop for StreamGuard {
+        fn drop(&mut self) {
+            if let Some(ref sid) = self.0 {
+                owner_dm_finish_stream(sid);
+            }
+        }
+    }
+    let _stream_guard = StreamGuard(stream_id.clone());
+
+    let event_name = stream_id
+        .as_deref()
+        .map(|sid| format!("owner-dm-stream-{sid}"));
+
+    let role_header = if let Some(ref exp) = advisor_expert {
+        format!(
+            "{}\n\n你现在被临时拉进「{}」负责人的私聊里，以只读专家身份给一句清晰、务实的参考意见，绝不修改任何文件。",
+            crate::consult::expert_brief(exp),
+            host_step.name
+        )
+    } else if let Some(ref adv) = advisor_step {
+        format!(
+            "你是本项目「{}」这一步的负责人，现在被临时拉进「{}」负责人的私聊里，以只读身份结合你那一步的上下文给出简洁务实的建议，绝不修改任何文件。",
+            adv.name, host_step.name
+        )
+    } else {
+        format!(
+            "你是本项目「{}」这一步的负责人，正在私聊里与用户商量方案、核对进度或回答疑问。你当前处于严格只读模式，绝不修改任何文件；如需核对正文或数据，可随时调用 `read_file`、`glob_files`、`grep_files` 只读查阅工作副本和项目文件。",
+            host_step.name
+        )
+    };
+
+    let advisor_extra = advisor_ctx
+        .as_ref()
+        .map(|c| format!("\n\n【你所负责步骤的上下文】\n{}", c.compact_memory))
+        .unwrap_or_default();
+
+    // 路径 1：直连网关 / 合资格 API 连接 → 走内置只读多轮代理（零 CLI 启动、零分叉、原生结构化出卡工具）
+    if let Some(target) = direct_target {
+        let proposal_guide = if !is_advisor {
+            "\n\n结构化卡片工具约定（只在必要时调用，正文不要提及工具名）：\n\
+            - 商定出本步执行方案、待拍板建议或任务书补充要点 → 调用 `propose_draft_plan`；\n\
+            - 尚未开工且前提齐备、准备启动本步 → 调用 `propose_kickoff_ready`；\n\
+            - 明确需要执行一项具体任务并让用户确认 → 调用 `propose_task`。"
+        } else {
+            ""
+        };
+        let system_prompt = format!(
+            "{role_header}{proposal_guide}\n\n【当前私聊所在步骤背景】\n{}{advisor_extra}",
+            host_ctx.system_summary
+        );
+        let prior_history = if is_advisor {
+            Vec::new()
+        } else {
+            host_ctx.dm_history
+        };
+        let mut emit_update = |u: crate::project_assistant::StreamUpdate| {
+            if let Some(ref ev) = event_name {
+                let _ = app.emit(
+                    ev,
+                    serde_json::json!({
+                        "text": u.text,
+                        "step": u.step,
+                    }),
+                );
+            }
+        };
+        let sid_for_hook = stream_id.clone();
+        let res = crate::direct_agent::run_direct_owner_dm(
+            &target,
+            &work_root,
+            &extra_dirs,
+            system_prompt,
+            prior_history,
+            redact_sensitive_text(question),
+            !is_advisor,
+            event_name.as_ref().map(|_| &mut emit_update as &mut dyn FnMut(crate::project_assistant::StreamUpdate)),
+            |run_id| {
+                if let Some(ref sid) = sid_for_hook {
+                    if owner_dm_bind_run(sid, run_id) {
+                        let _ = crate::process::cancel_capture(run_id);
+                    }
+                }
+            },
+        );
+        match res {
+            Ok((agent_res, proposals)) => {
+                return Ok(OwnerDmChatRes {
+                    text: redact_sensitive_text(agent_res.text.trim()),
+                    how: "direct".into(),
+                    cost_usd: agent_res.cost_usd,
+                    responder_agent: Some(target.usage_agent),
+                    responder_profile: Some(target.display_name),
+                    responder_model: Some(target.model),
+                    proposals,
+                });
+            }
+            Err(err) => {
+                if stream_id.as_deref().is_some_and(owner_dm_is_cancelled) {
+                    return Err(OWNER_DM_CANCEL_ERR.into());
+                }
+                return Err(err);
+            }
+        }
+    }
+
+    // 路径 2：官方订阅 / 编程套餐 / Cursor 连接 → 走合规只读 CLI（绝不走 --fork-session，完整保留上下文与卡片指令）
+    let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
+    let bracket_guide = if !is_advisor {
+        "\n\n只读边界与可执行卡片约定：\n\
+        - 你现在处于只读商量态，不能直接改文件；回答务必简洁务实。\n\
+        - 仅当给出成型方案/准备开工/提议具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：\n\
+          · 方案卡：[[DRAFT_PLAN:{\"summary\":\"一句话概括\",\"decisions\":[{\"q\":\"问题\",\"answer\":\"建议答案\"}],\"additions\":\"补充写进任务书的要点\"}]]\n\
+          · 开工卡：[[KICKOFF_READY:{\"summary\":\"一句话说明开工后要做的事\"}]]\n\
+          · 任务卡：[[PROPOSE_TASK:{\"title\":\"简短标题\",\"task\":\"具体做法\",\"doneCriteria\":\"验收标准\"}]]"
+    } else {
+        ""
+    };
+    let full_prompt = redact_sensitive_text(&format!(
+        "{role_header}{bracket_guide}\n\n【当前私聊所在步骤背景与近期记录】\n{}{advisor_extra}\n\n用户当前提问：\n{question}",
+        host_ctx.compact_memory
+    ));
+
+    let mut cost: Option<f64> = None;
+    let mut stream_state =
+        crate::project_assistant::StreamState::new(work_root.to_string_lossy().into_owned());
+    let ev_clone = event_name.clone();
+    let app_clone = app.clone();
+    let mut on_line_cb = |line: &str| {
+        if let Some(update) = stream_state.handle_line(line) {
+            if let Some(ref ev) = ev_clone {
+                let _ = app_clone.emit(
+                    ev,
+                    serde_json::json!({
+                        "text": update.text,
+                        "step": update.step,
+                    }),
+                );
+            }
+        }
+    };
+    let on_line_opt: Option<&mut (dyn FnMut(&str) + '_)> =
+        event_name.as_ref().map(|_| &mut on_line_cb as &mut dyn FnMut(&str));
+
+    let sid_for_hook = stream_id.clone();
+    let can_readonly = crate::consult::INSPECT_AGENTS.contains(&prof.agent.as_str())
+        && crate::agents::resolve_binary(&prof.agent).is_some();
+    let raw_res = crate::ai::with_run_hook(
+        Box::new(move |run_id| {
+            if let Some(ref sid) = sid_for_hook {
+                if owner_dm_bind_run(sid, run_id) {
+                    let _ = crate::process::cancel_capture(run_id);
+                }
+            }
+        }),
+        || {
+            if can_readonly {
+                crate::ai::ai_inspect_readonly(
+                    profiles.clone(),
+                    Some(prof.id.clone()),
+                    fallback_model.clone(),
+                    &work_root,
+                    &extra_dirs,
+                    full_prompt,
+                    req.effort.as_deref(),
+                    on_line_opt,
+                    Some(&mut cost),
+                    &[],
+                )
+            } else {
+                crate::ai::ai_prompt_impl_full(
+                    profiles.clone(),
+                    Some(prof.id.clone()),
+                    fallback_model.clone(),
+                    Some("project-assistant"),
+                    full_prompt,
+                    req.effort.as_deref(),
+                    on_line_opt,
+                    Some(&mut cost),
+                )
+            }
+        },
+    );
+    match raw_res {
+        Ok(raw) => Ok(OwnerDmChatRes {
+            text: redact_sensitive_text(raw.trim()),
+            how: if can_readonly { "readonly" } else { "text" }.into(),
+            cost_usd: cost,
+            responder_agent: Some(prof.agent),
+            responder_profile: Some(prof.name),
+            responder_model: fallback_model.or_else(|| prof.models.first().cloned()),
+            proposals: OwnerDmProposalsDto::default(),
+        }),
+        Err(err) => {
+            if stream_id.as_deref().is_some_and(owner_dm_is_cancelled) {
+                return Err(OWNER_DM_CANCEL_ERR.into());
+            }
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn owner_dm_chat(
+    app: tauri::AppHandle,
+    req: OwnerDmChatReq,
+) -> Result<OwnerDmChatRes, String> {
+    tauri::async_runtime::spawn_blocking(move || owner_dm_chat_impl(&app, req))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn owner_dm_cancel(stream_id: String) -> bool {
+    let sid = stream_id.trim();
+    if sid.is_empty() {
+        return false;
+    }
+    let run_id = {
+        let Ok(mut reg) = owner_dm_registry().lock() else {
+            return false;
+        };
+        reg.cancelled.insert(sid.to_string());
+        reg.by_stream.get(sid).cloned().flatten()
+    };
+    if let Some(rid) = run_id {
+        crate::process::cancel_capture(&rid).is_ok()
+    } else {
+        true
+    }
+}
+
+// ===== 项目群统一 @负责人 / @专家 只读快问（与负责人私聊共用三处记忆，2026-12-08） =====
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupAskMemberReq {
+    pub project_root: String,
+    pub question: String,
+    /// 问步骤负责人时传步骤名
+    #[serde(default)]
+    pub step_name: Option<String>,
+    /// 问项目专家时传专家 id
+    #[serde(default)]
+    pub expert_id: Option<String>,
+    /// 同时被 @ 的其他成员名称（避免互相抢答）
+    #[serde(default)]
+    pub other_names: Vec<String>,
+    /// 项目群最近几轮对话摘录
+    #[serde(default)]
+    pub group_transcript: Option<String>,
+    /// 显式指定的连接（profile id 或 `gw:<gateway_id>`）
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// 可选流式频道 id（推送 `group-ask-stream-<stream_id>`）
+    #[serde(default)]
+    pub stream_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupAskMemberRes {
+    pub text: String,
+    pub how: String,
+    pub cost_usd: Option<f64>,
+    pub responder_agent: Option<String>,
+    pub responder_profile: Option<String>,
+    pub responder_model: Option<String>,
+}
+
+fn group_ask_member_impl(
+    app: &tauri::AppHandle,
+    req: GroupAskMemberReq,
+) -> Result<GroupAskMemberRes, String> {
+    use tauri::Emitter;
+
+    let root_str = expand_tilde(req.project_root.trim());
+    let root = PathBuf::from(&root_str);
+    if !root.is_dir() {
+        return Err("项目文件夹不存在".into());
+    }
+    let question = req.question.trim();
+    if question.is_empty() {
+        return Err("请输入问题".into());
+    }
+
+    let cfg = read_config_at(&root).config;
+    let profiles = crate::profiles::ProfileStore::new()?.list()?;
+    let (direct_target, fallback_profile, fallback_model) = resolve_owner_dm_target(
+        &profiles,
+        req.profile_id.as_deref(),
+        req.model.as_deref(),
+        req.effort.as_deref(),
+    )?;
+
+    let along = if req.other_names.is_empty() {
+        String::new()
+    } else {
+        format!("同时被问到的还有：{}。", req.other_names.join("、"))
+    };
+    let group_tail = req
+        .group_transcript
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|t| format!("\n\n【项目群最近讨论】\n{}", redact_sensitive_text(t)))
+        .unwrap_or_default();
+
+    let (work_root, extra_dirs, system_prompt, cli_prompt) =
+        if let Some(exp_id) = req.expert_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let expert = crate::experts::list_experts_at(&root)
+                .into_iter()
+                .find(|e| e.id == exp_id)
+                .ok_or_else(|| format!("项目里找不到专家「{exp_id}」"))?;
+            let brief = crate::consult::expert_brief(&expert);
+            let topic_line = cfg
+                .topic
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|t| format!("课题：{t}\n"))
+                .unwrap_or_default();
+            let sys = format!(
+                "{brief}\n\n用户在项目群里点名问你，{along}请只从你的专业角度、以只读身份简短直接地作答，第一句先给结论；绝不修改任何文件，需要核对项目文件时可直接调用只读工具。\n{topic_line}{group_tail}"
+            );
+            let cli = format!("{sys}\n\n用户提问：\n{question}");
+            (root.clone(), Vec::new(), sys, cli)
+        } else if let Some(sname) = req.step_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let step = resolve_step_in_project(&root, sname)?;
+            let ctx = build_owner_unified_context(&root, &step, &cfg);
+            let wt = ctx.active_worktree.clone().unwrap_or_else(|| root.clone());
+            let mut extra = Vec::new();
+            if !same_path(&wt.to_string_lossy(), &root_str) {
+                extra.push(root_str.clone());
+            }
+            let sys = format!(
+                "你是本项目「{}」这一步的负责人。用户在项目群里点名问你，{along}请结合你这一步的任务书、私聊已商定的口径和近期进展，以只读身份简短作答，第一句先给结论；绝不修改任何文件。\n\n【你这一步的上下文与近期记忆】\n{}{group_tail}",
+                step.name,
+                truncate_chars(&ctx.compact_memory, 4500)
+            );
+            let cli = format!("{sys}\n\n用户提问：\n{question}");
+            (wt, extra, sys, cli)
+        } else {
+            return Err("请指定要提问的步骤负责人或项目专家".into());
+        };
+
+    let event_name = req
+        .stream_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|sid| format!("group-ask-stream-{sid}"));
+
+    if let Some(target) = direct_target {
+        let mut emit_update = |u: crate::project_assistant::StreamUpdate| {
+            if let Some(ref ev) = event_name {
+                let _ = app.emit(
+                    ev,
+                    serde_json::json!({
+                        "text": u.text,
+                        "step": u.step,
+                    }),
+                );
+            }
+        };
+        let (agent_res, _) = crate::direct_agent::run_direct_owner_dm(
+            &target,
+            &work_root,
+            &extra_dirs,
+            system_prompt,
+            Vec::new(),
+            redact_sensitive_text(question),
+            false,
+            event_name
+                .as_ref()
+                .map(|_| &mut emit_update as &mut dyn FnMut(crate::project_assistant::StreamUpdate)),
+            |_| {},
+        )?;
+        return Ok(GroupAskMemberRes {
+            text: redact_sensitive_text(agent_res.text.trim()),
+            how: "direct".into(),
+            cost_usd: agent_res.cost_usd,
+            responder_agent: Some(target.usage_agent),
+            responder_profile: Some(target.display_name),
+            responder_model: Some(target.model),
+        });
+    }
+
+    let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
+    let mut cost: Option<f64> = None;
+    let mut stream_state =
+        crate::project_assistant::StreamState::new(work_root.to_string_lossy().into_owned());
+    let ev_clone = event_name.clone();
+    let app_clone = app.clone();
+    let mut on_line_cb = |line: &str| {
+        if let Some(update) = stream_state.handle_line(line) {
+            if let Some(ref ev) = ev_clone {
+                let _ = app_clone.emit(
+                    ev,
+                    serde_json::json!({
+                        "text": update.text,
+                        "step": update.step,
+                    }),
+                );
+            }
+        }
+    };
+    let on_line_opt: Option<&mut (dyn FnMut(&str) + '_)> =
+        event_name.as_ref().map(|_| &mut on_line_cb as &mut dyn FnMut(&str));
+    let can_readonly = crate::consult::INSPECT_AGENTS.contains(&prof.agent.as_str())
+        && crate::agents::resolve_binary(&prof.agent).is_some();
+    let raw = if can_readonly {
+        crate::ai::ai_inspect_readonly(
+            profiles.clone(),
+            Some(prof.id.clone()),
+            fallback_model.clone(),
+            &work_root,
+            &extra_dirs,
+            redact_sensitive_text(&cli_prompt),
+            req.effort.as_deref(),
+            on_line_opt,
+            Some(&mut cost),
+            &[],
+        )?
+    } else {
+        crate::ai::ai_prompt_impl_full(
+            profiles.clone(),
+            Some(prof.id.clone()),
+            fallback_model.clone(),
+            Some("project-assistant"),
+            redact_sensitive_text(&cli_prompt),
+            req.effort.as_deref(),
+            on_line_opt,
+            Some(&mut cost),
+        )?
+    };
+    Ok(GroupAskMemberRes {
+        text: redact_sensitive_text(raw.trim()),
+        how: if can_readonly { "readonly" } else { "text" }.into(),
+        cost_usd: cost,
+        responder_agent: Some(prof.agent),
+        responder_profile: Some(prof.name),
+        responder_model: fallback_model.or_else(|| prof.models.first().cloned()),
+    })
+}
+
+#[tauri::command]
+pub async fn group_ask_member(
+    app: tauri::AppHandle,
+    req: GroupAskMemberReq,
+) -> Result<GroupAskMemberRes, String> {
+    tauri::async_runtime::spawn_blocking(move || group_ask_member_impl(&app, req))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // ===== 单元测试 =====
 
 #[cfg(test)]
@@ -3952,5 +4953,71 @@ mod tests {
         assert_eq!(snap.entries[0].kind, "kickoff_ready");
         assert_eq!(snap.entries[1].kind, "propose_task");
         assert_eq!(snap.entries[1].card_status.as_deref(), Some("pending"));
+    }
+
+    #[test]
+    fn owner_unified_context_fuses_draft_dm_and_inbox() {
+        let proj = make_temp_proj("unified-ctx");
+        let root_str = proj.0.to_string_lossy().into_owned();
+        let toml = r#"
+topic = "氢能电解槽寿命综述"
+
+[[steps]]
+name = "文献检索与筛选"
+workspace_name = "lit-search"
+brief = "系统检索 2020-2026 英文顶刊"
+expected_artifacts = ["papers/included.md"]
+"#;
+        fs::write(proj.0.join(".ccode/project.toml"), toml).unwrap();
+        fs::create_dir_all(proj.0.join(".ccode/drafts")).unwrap();
+        fs::write(
+            proj.0.join(".ccode/drafts/lit-search.md"),
+            "# 检索任务书草稿\n优先 Web of Science 与 Scopus\n",
+        )
+        .unwrap();
+        owner_dm_append_sync(
+            &root_str,
+            "文献检索与筛选",
+            OwnerDmEntryInput {
+                kind: "qa".into(),
+                actor_name: "检索".into(),
+                actor_avatar: None,
+                model_label: Some("直连 · gpt-4o-mini".into()),
+                how: Some("direct".into()),
+                question: Some("要不要纳入会议论文？".into()),
+                text: "只纳入近三年顶会全文，排除短摘要。".into(),
+                card_status: None,
+                payload: None,
+            },
+        )
+        .unwrap();
+        crate::owner_inbox::add_inbox_item_at(
+            &proj.0,
+            crate::owner_inbox::OwnerInboxAddInput {
+                step_key: "lit-search".into(),
+                step_name: "文献检索与筛选".into(),
+                source: "you".into(),
+                kind: "instruction".into(),
+                thread_id: None,
+                summary: "补查 2026 年 Nature Energy 综述".into(),
+                detail: None,
+                dedupe_key: None,
+            },
+        )
+        .unwrap();
+
+        let cfg = read_config_at(&proj.0).config;
+        let step = resolve_step_in_project(&proj.0, "文献检索与筛选").unwrap();
+        let ctx = build_owner_unified_context(&proj.0, &step, &cfg);
+
+        assert!(ctx.system_summary.contains("氢能电解槽寿命综述"));
+        assert!(ctx.system_summary.contains("Web of Science"));
+        assert!(ctx.system_summary.contains("补查 2026 年 Nature Energy 综述"));
+        assert_eq!(ctx.dm_history.len(), 2, "私聊问答应转为结构化多轮消息");
+        assert!(ctx.compact_memory.contains("只纳入近三年顶会全文"));
+
+        let snippet = owner_dm_memory_snippet(&proj.0, "文献检索与筛选");
+        assert!(snippet.contains("只纳入近三年顶会全文"));
+        assert!(snippet.contains("Web of Science"));
     }
 }
