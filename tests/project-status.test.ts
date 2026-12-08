@@ -7,7 +7,6 @@ import {
   officeKindCounts,
   sortWorkspacesByAttention,
   workspaceAttentionRank,
-  projectNowLine,
   goalsNeedAttention,
   goalCardMeta,
   acceptanceLogView,
@@ -162,18 +161,6 @@ test("goalsNeedAttention only for review running stuck", () => {
   assert.equal(goalsNeedAttention([{ status: "pending_review" }]), true);
   assert.equal(goalsNeedAttention([{ status: "running" }]), true);
   assert.equal(goalsNeedAttention([{ status: "failed" }]), true);
-});
-
-test("projectNowLine puts review and unfinished before accepted", () => {
-  assert.equal(projectNowLine([]), null);
-  assert.equal(
-    projectNowLine([
-      { name: "研究综述", status: "completed" },
-      { name: "设计实验", status: "pending" },
-      { name: "整理数据", status: "pending_review" },
-    ]),
-    "项目现在：整理数据待验收 · 设计实验未开始 · 研究综述已接受",
-  );
 });
 
 test("goalCardMeta uses counts instead of repeating paths and distinguishes accepted outputs from declared scope", () => {

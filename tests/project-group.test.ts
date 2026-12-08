@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   applySettingAnswer,
   assignMemberAvatars,
-  buildWelcomeRoadmap,
   formatThreadCost,
   groupStepperCircleClass,
   hasPipelineGroup,
@@ -245,11 +244,7 @@ test("groupStepperCircleClass follows #69 hollow done ring and empty status for 
   assert.equal(review.circleClass, "bg-warn-text");
 });
 
-test("welcome roadmap and unfilled settings parse and update cleanly", () => {
-  const roadmap = buildWelcomeRoadmap([mkMember({ expectedArtifacts: ["papers/included.md", "papers/included.json"] })]);
-  assert.equal(roadmap.length, 1);
-  assert.equal(roadmap[0].deliverable, "papers/included.md、papers/included.json");
-
+test("unfilled settings parse and update cleanly", () => {
   const settings = [
     "去向：投期刊",
     "综述深度：（标准档 / 严格检索档）",

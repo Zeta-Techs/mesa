@@ -5,10 +5,7 @@ import {
   canonicalizeReuseKey,
   compareRunIdentity,
   inferTaskKind,
-  isRunProcessLive,
-  isWorkbenchActiveRun,
-  isWorkbenchSurfaceRun,
-  pickRecoverableRun,
+  isTaskReuseKey,
 } from "../src/run-model.ts";
 
 test("canonicalizeReuseKey / inferTaskKind 与后端 runs.rs 共读 tests/fixtures/run-task-kind.json", () => {
@@ -22,133 +19,12 @@ test("canonicalizeReuseKey / inferTaskKind 与后端 runs.rs 共读 tests/fixtur
   }
 });
 
-test("isWorkbenchSurfaceRun：登录与空闲 shell 不算正在进行", () => {
-  assert.equal(
-    isWorkbenchSurfaceRun({ reuseKey: "login:codex", running: true }),
-    false,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({ reuseKey: "watch:1:/p", running: true }),
-    false,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({ reuseKey: "headless:ai-prompt:x", running: true }),
-    false,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({ shell: true, running: false, attention: null }),
-    false,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({
-      reuseKey: "ws:/wt",
-      running: true,
-      attention: "working",
-    }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({
-      reuseKey: "reader:/p",
-      running: false,
-      shell: true,
-    }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({
-      reuseKey: "custom:r1:/wt",
-      shell: true,
-      running: false,
-    }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchSurfaceRun({ running: true, attention: "working" }),
-    true,
-  );
-});
-
-test("isWorkbenchActiveRun：空闲老标签不进「正在进行」，主卡口径不受影响", () => {
-  // 空闲挂着的任务标签（进程退出、无注意力、非 shell）：不算活
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "task:task-1", running: false, attention: null }),
-    false,
-  );
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "ws:/wt", running: false, attention: null }),
-    false,
-  );
-  // 有活的任务标签照常：在跑 / 等确认 / 已跑完等你收 / 开着的交互 shell
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "task:task-1", running: true, attention: null }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "task:task-1", running: false, attention: "confirm" }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "task:task-1", running: false, attention: "done" }),
-    true,
-  );
-  assert.equal(
-    isWorkbenchActiveRun({ reuseKey: "reader:/p", running: false, shell: true }),
-    true,
-  );
-  // 白名单外照旧不算；主卡口径（surface）仍保留死标签供找回
-  assert.equal(isWorkbenchActiveRun({ reuseKey: "watch:1:/p", running: true }), false);
-  assert.equal(isWorkbenchSurfaceRun({ reuseKey: "task:task-1", running: false, attention: null }), true);
-});
-
-test("自由任务标签按任务入口进入工作台白名单", () => {
+test("自由任务标签与任务入口复用键判定", () => {
   assert.equal(inferTaskKind("free:task-1", "/Users/me/project"), "free_research");
-  assert.equal(
-    isWorkbenchSurfaceRun({
-      reuseKey: "task:task-1",
-      running: true,
-      attention: null,
-    }),
-    true,
-  );
-});
-
-test("pickRecoverableRun：关标签后按项目找回可恢复 Run", () => {
-  const caps = {
-    canResume: true,
-    canStop: true,
-    streamsOutput: true,
-    canReview: true,
-    resumeReason: null,
-  };
-  const run = {
-    id: "run-1",
-    internal: false,
-    closedAt: "2026-09-05T12:00:00+08:00",
-    taskKind: "coding_lane",
-    sessionId: "s1",
-    runtime: "local_cli",
-    capabilities: caps,
-    projectRoot: "/repo",
-    isolationPath: "/Users/me/ccode/worktrees/repo/feat",
-  };
-  assert.equal(pickRecoverableRun([run], "/repo")?.sessionId, "s1");
-  assert.equal(pickRecoverableRun([{ ...run, internal: true }], "/repo"), null);
-  assert.equal(pickRecoverableRun([{ ...run, taskKind: "watch" }], "/repo"), null);
-  assert.equal(pickRecoverableRun([{ ...run, taskKind: "reader" }], "/repo"), null);
-  assert.equal(
-    pickRecoverableRun([{ ...run, runtime: "custom", capabilities: { ...caps, canResume: false } }], "/repo"),
-    null,
-  );
-});
-
-test("isRunProcessLive：进程活着才算运行中，保留标签不算", () => {
-  assert.equal(isRunProcessLive({ running: true, attention: null }), true);
-  assert.equal(isRunProcessLive({ running: false, attention: "working" }), true);
-  assert.equal(isRunProcessLive({ running: false, attention: "confirm" }), true);
-  assert.equal(isRunProcessLive({ running: false, attention: "done" }), true);
-  assert.equal(isRunProcessLive({ running: false, attention: null }), false);
-  assert.equal(isRunProcessLive({}), false);
+  assert.equal(isTaskReuseKey("task:task-1"), true);
+  assert.equal(isTaskReuseKey("wt:feat"), true);
+  assert.equal(isTaskReuseKey("login:codex"), false);
+  assert.equal(isTaskReuseKey("watch:1:/p"), false);
 });
 
 test("compareRunIdentity：只有 Agent / 目录 / 权限算身份", () => {

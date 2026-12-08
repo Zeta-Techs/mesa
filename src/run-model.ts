@@ -2,8 +2,7 @@
  * Project → Task → Run 的前端纯逻辑（与 runs.rs 双端镜像）。
  * 工作台「正在进行」只列交互活；无头不进主卡。
  */
-import { pathWithin, samePath } from "./path-utils.ts";
-import type { RunDto } from "./types.ts";
+import { samePath } from "./path-utils.ts";
 
 export type RunTaskKind =
   | "pipeline_step"
@@ -103,92 +102,4 @@ export function compareRunIdentity(
   if (bound.agentId !== next.agentId) return "agent";
   if (bound.permission !== next.permission) return "permission";
   return "same";
-}
-
-/** 关标签后仍可从会话恢复的交互 Run：有 session、非 internal、非巡检。
- *  阅读 Run 排除在外：阅读标签只在还开着时算「正在进行」，关掉后不当项目任务留着。 */
-export function pickRecoverableRun(
-  runs: readonly Pick<
-    RunDto,
-    | "id"
-    | "internal"
-    | "closedAt"
-    | "taskKind"
-    | "sessionId"
-    | "runtime"
-    | "capabilities"
-    | "projectRoot"
-    | "isolationPath"
-  >[],
-  projectPath: string,
-  isWindows = false,
-): (typeof runs)[number] | null {
-  const path = projectPath.trim();
-  if (!path) return null;
-  for (const run of runs) {
-    if (run.internal) continue;
-    if (!run.closedAt) continue;
-    if (
-      run.taskKind === "login" ||
-      run.taskKind === "watch" ||
-      run.taskKind === "reader"
-    )
-      continue;
-    if (run.runtime === "custom" || !run.capabilities.canResume) continue;
-    if (!run.sessionId) continue;
-    const root = run.projectRoot?.trim();
-    if (root && samePath(root, path, isWindows)) return run;
-    if (pathWithin(run.isolationPath, path, isWindows)) return run;
-  }
-  return null;
-}
-
-/**
- * 进程是否还活着（agent 在跑 / 等确认 / 回合结束停在提示符）。
- * 已退出回落 shell、未启动的保留标签不算「运行中」——它们只是可继续的视图。
- * TabStatus.attention 语义：无联动 / shell / 已退出 / 未知为 null，非 null 即进程存活。
- */
-export function isRunProcessLive(run: {
-  running?: boolean;
-  attention?: "done" | "working" | "confirm" | null;
-}): boolean {
-  return Boolean(run.running) || run.attention != null;
-}
-
-/**
- * 工作台「正在进行」白名单：开步 / 工作树 / 普通终端 / 还开着的阅读标签。
- * 登录、定时巡检、无头、空闲未命名 shell 不算。
- */
-export function isWorkbenchSurfaceRun(input: {
-  reuseKey?: string;
-  shell?: boolean;
-  running?: boolean;
-  attention?: "done" | "working" | "confirm" | null;
-}): boolean {
-  const key = canonicalizeReuseKey(input.reuseKey);
-  if (key.startsWith("login:")) return false;
-  if (key.startsWith("watch:") || key.startsWith("headless:")) return false;
-  if (inferTaskKind(key, "") === "watch") return false;
-  if (isTaskReuseKey(key)) return true;
-  return Boolean(input.running || input.attention === "confirm");
-}
-
-/** 「正在进行」列表的口径，比 isWorkbenchSurfaceRun（主卡/找回用，保留死标签）更严：
- *  任务/工作区标签必须真有活——进程在跑、有注意力（含已跑完等你收）、或是你开着的
- *  交互 shell。空闲挂着的老标签不算，否则测试期留下的步骤标签会把没有任何交互活动
- *  的项目常驻工作台（2026-10-13 实证）。 */
-export function isWorkbenchActiveRun(input: {
-  reuseKey?: string;
-  shell?: boolean;
-  running?: boolean;
-  attention?: "done" | "working" | "confirm" | null;
-}): boolean {
-  if (!isWorkbenchSurfaceRun(input)) return false;
-  const key = canonicalizeReuseKey(input.reuseKey);
-  if (isTaskReuseKey(key)) {
-    return Boolean(
-      input.running || input.attention != null || input.shell === true,
-    );
-  }
-  return true;
 }

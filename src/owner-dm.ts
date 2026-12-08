@@ -290,49 +290,6 @@ export function buildDmTimelineSections(
   return sections;
 }
 
-/** 构造侧边只读提问（chat_ask_aside）的上下文副本：确保未开工步骤也能看清步骤简报、已定方向与最近草稿 */
-export function buildOwnerAsideFallbackTranscript(params: {
-  step: ProjectStepDto;
-  cfg: ProjectConfigDto | null;
-  draftText: string;
-  recentEntries: readonly OwnerDmEntryDto[];
-}): string {
-  const { step, cfg, draftText, recentEntries } = params;
-  const parts: string[] = [
-    `步骤：${step.name}（工作区：${step.workspaceName}）`,
-  ];
-  if (cfg?.topic?.trim()) {
-    parts.push(`课题：${cfg.topic.trim()}`);
-  }
-  if (step.brief.trim()) {
-    parts.push(`任务简报：\n${step.brief.trim()}`);
-  }
-  if (step.expectedArtifacts.length > 0) {
-    parts.push(`预期产物：${step.expectedArtifacts.join("、")}`);
-  }
-  if (draftText.trim()) {
-    parts.push(`任务书草稿：\n${draftText.trim().slice(0, 6000)}`);
-  }
-  const qaLines = recentEntries
-    .filter((e) => e.kind === "qa" || e.kind === "advisor")
-    .slice(-6)
-    .map((e) => `${e.question ? `问：${e.question}\n` : ""}${e.actorName}：${e.text}`);
-  if (qaLines.length > 0) {
-    parts.push(`私聊最近记录：\n${qaLines.join("\n\n")}`);
-  }
-  parts.push(
-    [
-      "只读边界与可执行卡片约定：",
-      "- 你现在处于只读商量态，不能直接改文件；回答务必简洁务实。",
-      "- 仅当用户正在和你商量本步开工方案并需要把商定要点落进任务书草稿，或明确表示准备开工/执行某项具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：",
-      '  · 给出成型的本步方案、待拍板建议与任务书补充要点：[[DRAFT_PLAN:{"summary":"一句话概括这套方案","decisions":[{"q":"待拍板问题原文","answer":"建议选定的答案"}],"additions":"要补充写进任务书草稿的具体做法与边界（多行用 \\n 分隔）"}]]',
-      '  · 尚未开工且前提齐备准备启动本步：[[KICKOFF_READY:{"summary":"一句话说明开工后要做的事"}]]',
-      '  · 明确需要执行一项具体任务：[[PROPOSE_TASK:{"title":"简短标题","task":"具体做法","doneCriteria":"验收标准"}]]',
-    ].join("\n"),
-  );
-  return parts.join("\n\n");
-}
-
 export interface DraftPlanPayload {
   summary: string;
   decisions: Array<{ q: string; answer: string }>;

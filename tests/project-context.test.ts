@@ -469,11 +469,6 @@ test("自定义模板：同项目还有别的工作开着时同样带「看一�
   assert.doesNotMatch(renderSessionInjection("{{项目名}}", FULL_SESSION_INPUT), /MESA_PEEK_TOOL/);
 });
 
-test("看一眼改动：不是 Git 的副本只知道改过", async () => {
-  const { changeLine } = await import("../src/peek.ts");
-  assert.equal(changeLine({ added: "~", removed: "~", newFile: false }), "改过");
-});
-
 test("research profile is its own section after project knowledge, not under it", () => {
   const profile = "研究者档案（跨项目，人工确认；是这位研究者的偏好与历史，不是本项目的事实依据）：\n- 写作偏好：少用被动句";
   const input = { ...FULL_SESSION_INPUT, profile };

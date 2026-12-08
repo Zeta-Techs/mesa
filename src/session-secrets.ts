@@ -66,10 +66,6 @@ const RESERVED_PREFIXES = [
   "ANTIGRAVITY_",
 ];
 
-export function normalizeSecretVarName(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "");
-}
-
 /** 校验脚本用环境变量名；合法返回 null，非法返回面向用户的中文说明 */
 export function validateSecretVarName(raw: string): string | null {
   const name = raw.trim().toUpperCase();

@@ -156,9 +156,9 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              #   聊天变体留左右两格 chatMetaRef 给 ChatSurface portal 挂「权限 · 项目 | 模型」，2026-10-23） 等
   App.tsx                    # 应用壳：标题栏（收件箱/帮助/命令面板）、三段式侧栏（快速入口/项目树/系统段）、主区 page 驱动挂载、
                              #   全局快捷键、启动过渡、跨实例同步、通知、确认框宿主。侧栏顶部（2026-10-27 用户拍板）：无品牌行，收展钮与「搜索对话和项目」放大镜在标题栏左组（红绿灯右边，openRailSearch 置 store 的 railSearchReq，
-                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N（两项菜单 project-add.ts）/ 工作台 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂对话），
-                             #   底部资源段（连接/技能/MCP/用量/设置：展开态平时连接、设置 + › 记号，悬停这一排抽屉滑出其余三个（`.ccode-rail-drawer`，2026-10-25）、图标态竖排五个；五个可拖动排序，顺序 rail-bar-order.ts，前两个常显，2026-10-31）；收起态=图标条（项目树不可用，展开后才有）。
-                             #   主区：page==="workbench" 显示工作台概览、page==="workspaces" 显示选中课题详情（选中经 selectProjectReq
+                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N / 专家团 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂对话与在办负责人行），
+                             #   底部挂载各家额度圆环条（RailQuotaStrip）与「设置与工具」单入口弹出菜单（连接 / 技能 / MCP / 用量 / 设置聊天层悬浮大窗 / 帮助 / 反馈，2026-12-04）；收起态=图标条（项目树不可用，展开后才有）。
+                             #   主区：page==="workbench" 显示专家团页（ExpertTeamsPage）、page==="workspaces" 显示选中课题详情（选中经 selectProjectReq
                              #   一次性请求由项目页消费——与收件箱/对话页/统计页跳转同一条链，禁再拿它当持久选中态渲染）。
                              #   壳与标题栏/侧栏/缝透明，桌面磨砂从窗口底透上来；
                              #   顶栏帮助菜单（HELP_MENU：命令面板左侧 ? 钮，分组下拉，关闭范式同收件箱；首项「上手引导」）；
@@ -458,14 +458,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/HoverTip.tsx      # 应用内 tooltip 共享件（v3.93 提取自 ProjectGroup）：useHoverTip + HoverTip，
                              # portal 到 body（免疫祖先 opacity/transform 的 fixed 包含块问题）、滚动/缩放即关、
                              # up 参数支持锚点上方弹出（行内动作栏 tooltip 专用）；PageFrame 的 RowAction 内置上方 tooltip
-  components/SplitPlanRow.tsx # 工作台项目分组下「拆成几路做…」（2026-11-03 取代协调对话）：只在能一次开几路的项目画；写一句 → split-draft.ts 出方案 → 弹方案卡；
-                             # 20 秒拉一次 split_plan_read，有方案时这一行是「拆分方案待你批准（N 路）」；AI 拒拆 / 没按格式回时写一句、不存；
-                             # 2026-11-04 批准过的几批按 task_list 写进度、都收场时弹一次提示留汇总行（去验收 / 知道了，split-batch.ts）
-  components/SplitPlanDialog.tsx # 拆分方案卡：按什么拆 / 共享文件 / 拦下与提醒 / 逐路可勾 /「让它改」（带上一版与意见整份重写）；批准 = task_create 每路（整仓、write_tree）→ split_plan_close approved →
-                             # 不等的用项目默认 Agent 依次 prepareGoalRun 开工（等终端页收下一个再交下一个），写了「等」的只记下；只在无流程科研 / 工作项目可开
-  components/ProjectMailRow.tsx # 项目内留话条（Agent 之间的与你在任务面板留的）：20 秒拉一次 mail_list，展开逐条（谁 → 谁 · 状态：原文），没送的能撤回；来回到上限停送的给「接着送」（mail_release）；7 天内没有就不画
   components/ProjectAssistantPanel.tsx # 项目助手抽屉与项目群/编程/目标嵌入主区（2026-12-04 对齐聊天层 UI：bg-chat-canvas、sticky .ccode-chat-fade、.ccode-chat-column、带悬停复制/编辑重发的聊天层气泡、回答底栏快捷操作 + ChatSelectionBar、ComposerAura + .ccode-composer-box 带展开收起与输入法锁、32px 底栏嵌 ChatSlotModelMenu 就地切换 Agent/连接/模型/思考强度并直写 assistant 槽；保留 @负责人、问他们/交给他们做、@文件、截图与全部派活/补料/知识卡）
-  components/ProjectGroupView.tsx # 项目群主视图（P0，docs/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击暂切对应步骤）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard + GroupThreadCard 列表（含最近 50 件已收起折叠）；右栏挂 GroupOverviewPane；点击线程卡在主区切 GroupThreadPage
+  components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
   components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview；外壳（顶条、文件预览、收起）抽在 OverviewAside.tsx，与目标页共用
   components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 收起钮 + 文件预览，概况正文由宿主给；GroupOverviewPane、GoalsOverviewPane 共用
   components/GoalsTeamView.tsx # 目标页（办公团与记过目标的无流程科研，design-team-project-shell.md §4.1）：顶上目标条（goals-team.ts）+ 中间嵌入的项目助手（派活单 → 目标）+ 右栏 GoalsOverviewPane；原页面（ProjectUserTasksView / 无流程 ProjectGroup）作为 children 收进「全部」；点目标发 goalFocusReq、去验收发 taskReviewReq；GoalsTeamFrame 在没登记成项目或不是目标页时原样放行（tests/project-group-ui.test.ts 覆盖概况）
@@ -473,7 +467,6 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/CodingTeamView.tsx # 编程页（编程团，design-team-project-shell.md §4.1–4.2）：顶上车道条（coding-team.ts，点了进那条分支的对话）+ 中间嵌入的项目助手（开工单 → 开分支开对话，进展卡回到对话）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」（项目头 ⋯ 请求、进展卡「合并 / 开 PR」的 codingLaneReq 来了切过去由它接手）；CodingTeamFrame 没登记成项目时原样放行
   components/CodingOverviewPane.tsx # 编程页右栏概况：要你（合并冲突去处理 / 等确认去看看 / 有新提交看改动）/ 在做 / 闲着 + 看全部 + 今天花费，外壳用 OverviewAside
   components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
-  components/GroupThreadCard.tsx # 群内线程卡（方案 A 无框 .ccode-well 紧凑三行卡）：标题 + 来源 + 真实花费（合轮注「含合轮」）、链路步骤胶囊（RunCaret + 柔和语义色）、最新 Mesa 核对动作行
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
   components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），可一键「知道了」持久化收起
@@ -507,8 +500,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   file-viewer/FileViewerApp.tsx # 独立文件查看窗口（file-viewer/index.html 入口 file-viewer/main.tsx，file_window.rs 建窗）：按需懒载 ProjectFilePreview、FileVersionsPanel 与 FileSelectionTree（过 entryGuardPlugin），
                              # 双行紧凑栏头 + ⋯ 更多菜单（文件版本 / 系统默认打开 / 访达定位 / 复制路径）；收 file-viewer:state 实时切换文件与行号、跟主窗口同步主题与缩放、关窗前拦截未保存改动、支持左侧文件树收折与 ↑↓ 翻文件；跨窗口未保存草稿经 file-draft-handoff localStorage 5 秒交接
   components/MesaBuddyIcon.tsx # 小桌的线条小图标（笑脸气泡，currentColor），项目助手入口按钮、Agent 分工卡片用；与精灵图分开，别的页面不把图打进测试包
-  components/TaskPanelPeek.tsx # 任务面板里开着的工作（有 runId、非定时）：改了哪些文件（peek_changes，打开时读一次，先列 8 个）+ 给它留话（mail_send）+ 问它一句（不打断，run_ask_aside，只给 Claude Code / Codex）与你留过的几条状态
-  components/WorkbenchApprovalPanel.tsx # 工作台审批详情：完整展示通道已提供的请求 / 已知对话目录 / 单问回复范围，动作交回工作台同一条延迟发送与原对话入口
+  components/WorkbenchApprovalPanel.tsx # 待处理浮层审批详情：完整展示通道已提供的请求 / 已知对话目录 / 单问回复范围，动作交回待处理队列同一条延迟发送与原对话入口
   components/ProjectSettingsDrawer.tsx # 统一项目设置抽屉（三方式共用四段结构，2026-11-16 重构）：SettingsDrawerShell 外壳（title / headerActions / docked 等，工作台任务、审批详情、项目助手、文件栏复用）+
                              #   ① SettingsBasicSection「基本信息」（项目名就地重命名、课题主题/项目简介就地编辑、路径复制与打开文件夹、工作方式切换 set_work_mode）+
                              #   ② SettingsRulesSection「AI 规则与项目记忆」（ProjectRulesPanel + ProjectMemoryPanel + ProjectInjectionPanel）+
@@ -569,10 +561,7 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
   run-model.ts               # Project→Task→Run 前端镜像：inferTaskKind / canonicalizeReuseKey（与 runs.rs 共读
-                             # tests/fixtures/run-task-kind.json）/ 工作台白名单 isWorkbenchSurfaceRun
-                             # （登录/无头/空闲 shell 不进「正在进行」；阅读标签还开着则进）/
-                             # pickRecoverableRun 找回可恢复 Run（排除 internal/login/watch/reader——阅读关掉就离开，
-                             # 不进找回链）/ isRunProcessLive 活进程判定（保留标签不算运行中）（tests/run-model.test.ts）
+                             # tests/fixtures/run-task-kind.json）/ 任务入口键判定 isTaskReuseKey / compareRunIdentity（tests/run-model.test.ts）
   project-tasks.ts           # 人声明任务：资料范围（不带入/勾选/整个项目）/ 嵌套路径剪枝 /
 human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（PipelineEditor 编辑人工事项消费）：exists 出现即检测 / manual 必须人工确认 / all 全部目标满足（仅后端支持的「目录/末段通配」，跨目录 * 不认）/ no_placeholders、decisions_cleared（只读单个文本文件，不能用于目录/通配）；落点可省＝行内处理；normalizeCompletion 把改型后判不完的组合收敛成 exists，别存一个后端永远判不完的配置（tests/human-task-completion.test.ts）
                              # 声明步骤过滤（不含会话自动登记）/ 审核回流文案 / 目标短名 goalShortTitle 与全文 goalFullText /
@@ -603,7 +592,6 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              #   确认才写设置 codexWinSandboxConsent；定时任务弹层与设置页共用）
                              # （tests/agent-caps.test.ts）
   work-mode.ts               # 项目工作方式（科研/编程/办公）与编程状态归类、办公文档类型/预览形态；
-                             # 「进行中」按仓级 isOfficeInProgress；
                              # 顶栏课题主题可见性 headerShowsTopic（科研项目含无流程都展示，身份四件套之一）
                              # （lockWorkModeFromConfig / codingFactChips / codingDivergenceLabel（领先·落后文案） /
                              #   groupByWorkMode 项目栏分段（projectSwitchRows 收起态切换菜单行已随 2026-10-16 拆栏删除）；tests/work-mode.test.ts）
@@ -626,36 +614,27 @@ group-auto-relay.ts        # 项目群低风险自动接力与封顶纯逻辑（
 goals-team.ts              # 目标页纯逻辑（design-team-project-shell.md §4.1）：目标条排序与光标（待验收 / 出错琥珀、在跑呼吸）、概况分段（要你 / 在做 / 没开始 / 做完），只读 task_list 现有记录（tests/goals-team.test.ts）
 coding-team.ts             # 编程页纯逻辑（design-team-project-shell.md §4.2）：开工单分支名（branchNameProblem 与 git check-ref-format 常见规则一致、suggestOrderBranch）、车道条与概况分档（在做 / 等确认 / 有提交等你看 / 闲着，合并冲突进要你）、codingDispatchStatus（开工单进展与回音阶段：有新提交 / 说完了没提交 = review，关了没提交 = stopped，补过做完又不领先或工作树没了 = accepted）
 coding-launch.ts           # 编程对话共用入口：gateCodingAutoStart（连接停用 / 删了降为预填）、codingLaunchFor、openCodingLane（同树复用 lane:路径 标签，新分支带目标版背景 + 首句）、openLaneChanges（右栏 Git）、readCodingOverview（4 秒内同仓复用一次 coding_overview）；CodingProjectView 建树 / 进入、开工单派出、进展卡共用
-group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，2026-12-08 统一支持 @负责人 与 @专家）：MemberReply（Rust MemberReplyDto 镜像，含可选 expertId）、群里最近几轮摘录（同一次 @ 问题只写一次、派活回音不带）、给负责人与只读专家的只读提问拼装、@ 胶囊文字与多选开合（tests/group-ask.test.ts；调度器 group-ask-run.ts 直调 Rust group_ask_member 并实时订阅 group-ask-stream-*）
+group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，2026-12-08 统一支持 @负责人 与 @专家）：MemberReply 类型、群里最近几轮摘录 groupTranscript（同一次 @ 问题只写一次、派活回音不带）、@ 胶囊文字与多选开合（tests/group-ask.test.ts；调度器 group-ask-run.ts 直调 Rust group_ask_member 并实时订阅 group-ask-stream-*）
 group-ask-run.ts           # 项目群「问他们」执行：按各位 consult 绑定 > 项目默认解析连接，并发调 chat_ask_aside，答上来的按流程顺序经 assistant_log_append_member 记进群记录，没答上的回失败清单
 owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx 已对接专属只读命令 owner_dm_chat 与全部留原地干活，内嵌 components/OwnerLiveRunCard.tsx 实时订阅 chat-channel-<tabId> 展示工具流/计划/流式正文与原地审批按钮，另有 OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）
 owner-inbox.ts             # 负责人岗位行为纯逻辑（P1b，docs/design-expert-roster.md §7.2–§7.9、§23 K1/K5）：待办箱 DTO 镜像、同类合轮分组与 §7.3 按件退回验证口径（实验步不合轮）、接着做/新开一轮阈值判定、合轮开场话拼装、固定三段交差说明解析、工位事实计数格式化、K1 待获取三档与纯文本文献传递清单、K5 三大订阅库检索式提取与起手模板（tests/owner-inbox.test.ts / tests/owner-inbox-ui.test.ts）
-delegation.ts              # 负责人提单、授权清单与防失控封顶纯逻辑（P2 §8 / §26）：DTO 镜像、三档授权清单元数据、机械判单类、K4 撞额度重开守卫与专家团「默认能自己办的事」摘要（tests/delegation.test.ts）
+delegation.ts              # 负责人提单、授权清单与防失控封顶纯逻辑（P2 §8 / §26）：DTO 镜像、三档授权清单元数据、toggleDelegationKind 与专家团「默认能自己办的事」摘要（tests/delegation.test.ts）
 components/DelegationSettings.tsx  # 成员页签「负责人授权清单」面板（P2 §8.3 / §18.3）：老项目一键按推荐开启、暂停自动总开关、默认自己办/默认要你点/永远要你点（锁死）三档与硬封顶说明（tests/delegation-ui.test.ts）
-reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（P3 §9 / §7.7 / K12）：DTO 镜像、INSPECT_AGENTS 四家校验、初稿/定稿自动审触发判定、直接引原图关键词扫描（tests/reviewer.test.ts）
+reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（P3 §9 / §7.7 / K12）：DTO 镜像、INSPECT_AGENTS 四家校验、初稿/定稿自动审触发判定、审稿缓存版本键（tests/reviewer.test.ts）
 components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 原图转载许可提前提醒面板（tests/reviewer-ui.test.ts）
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
-experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、只读边界与禁止键剥除文案（tests/experts.test.ts）
+experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、禁止键剥除文案、标识去重、领域锚点拼装与 AI 起草提示词/解析（tests/experts.test.ts）
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
 components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts、tests/consult-start-experts-ui.test.ts）
-components/GroupConsultCard.tsx    # 项目群只读研讨线程卡（§17.5）：展示参与人数、回答进度、每位一句结论与同模型族提示，不总结不投票（tests/experts-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
 specialist-run.ts          # 单路活真正开工：后端持锁认领 → 走项目助手「另起目标」同一条路（隔离副本 + 无头，退回终端）→ 回填目标 id 或失败原因；停掉时先停后台无头运行
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
-expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡、文件夹名清洗）（tests/expert-teams.test.ts）
+expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
                              # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；
                              # createDeferred 撤销窗口（QUEUE_UNDO_MS 5 秒后才送出，挂模块不挂组件，隐藏按请求 id 区分同一 Run 的下一问）（tests/workbench-queue.test.ts）
-  acceptance-text.ts         # 「怎样算做完」给人看：criterionText 把 machine: 验收条目（语法见 workspaces.rs machine_acceptance_satisfied）翻成白话、与人工条件分开；readableBrief 把 {skill:x} 写成技能名（工作台任务面板用；tests/acceptance-text.test.ts）
-  workbench-cards.ts         # 工作台项目分组数据（2026-10-27 第二批）：buildProjectCard 项目头几个数 + 科研进度条 + 任务行
-                             # （科研流程步骤 / 目标（工作与 liteResearch，同 goalCaptureTargets 口径）/ 编程分支 / 定时 / 对不上的活标签「对话」），
-                             # 活标签按 taskId / 工作副本目录归行、一条只归一行；在拍板队列里的行标 queued；
-                             # cardIsActive（「进行中」筛选：此刻有事，或手上在做且 7 天内动过；只落后基准不算）、filterCards：有活的 / 全部 / 按工作方式；第三批 liveActivityLine（旁路快照→此刻在做什么，复用 chat-status describeActivity）、
-                             # turnElapsedMs / durationLabel、awaySummary 离开期间摘要（只数结束的非内部运行与定时跑次，不估花费；只记录的事件规则单列）；
-                             # 2026-11-02：步骤行认 help:<工作副本>（「AI 在等你回答问题」），项目根 help: 作要点；定时行认事件规则 / 只记录 / 攒着 / 卡住（sched:stalled:）；
-                             # 任务行 touchedAt（最后一次动它）与 current（流程当前步）；scheduleCardTask / scheduleOverview / scheduleTimeline / scheduleTimelineGroups
-                             # 定时任务总览（项目分组里不再列定时）；orderLikeSidebar 项目先后跟侧栏置顶与拖动顺序（tests/workbench-cards.test.ts）
+  acceptance-text.ts         # 任务简报技能占位格式化：readableBrief 把 {skill:x} 写成「「x」技能」（负责人私聊工位用；tests/acceptance-text.test.ts）
   lit-watch.ts               # 文献雷达纯逻辑：日分组/直链转换/雷达筛选（entryPassesFilter
                              # 与 lit_watch.rs 双端镜像，指标未知放行不误伤；快筛解读 watchExplainPrompt /
                              # parseWatchExplain 五节学术口径；卡片展开按项目记忆（默认收起）；
@@ -759,13 +738,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   fan-out.ts                 # 分几路纯逻辑：laneReuseKey（ws:<工作树>#lane-<k>）、lanePrompt（只做这几条、不碰共享文件与会写它的命令、做完写标记）、
                              # mergePrompt、fanOutSummary（开工弹层那一行）、FanOutPending / allLanesDone（终端页 20 秒一轮，到齐开收尾）、
                              # lanesToHeal（2026-11-10：没做完、没标签、从没起过运行的路补开一次，FanOutPending.laneRequests 存各路请求）（tests/fan-out.test.ts）
-  terminal-queue.ts          # openTerminalInTurn：一次开几个标签时交一个、等终端页收下再交下一个（拆分方案批准、分几路共用）
-  split-plan.ts              # 拆分方案纯逻辑：buildSplitPrompt（无头一次的提示词，含让它改）/ readSplitReply（去围栏前言；方案 / 不拆 / 没按格式）、parseSplitPlan（不认识的字段记备注、等 / 依赖 / 前置）、planIssues（拦下 / 提醒）、
-                             # laneGoalText（一路变一条目标的要求原文）、laneWaits（tests/split-plan.test.ts）
-  split-batch.ts             # 拆成几路做的回报（2026-11-04）：批准时记一批（哪几条目标、开没开、等不等，localStorage 每项目 3 批、一周过期），
-                             # batchProgress 按目标状态写进度 / 都收场后的汇总一句（tests/split-batch.test.ts）
-  split-draft.ts             # 拆成几路做（调 invoke）：splitEligibility（无流程科研 / 工作项目）、projectDefaultProfile、draftSplitPlan（split_plan_context →
-                             # ai_prompt 项目默认连接，不支持无头时退回 AI 功能连接 → split_plan_write）、replyNotice
+  terminal-queue.ts          # openTerminalInTurn：一次开几个标签时交一个、等终端页收下再交下一个（派活与分几路共用）
+  split-draft.ts             # 项目默认连接读取 projectDefaultProfile（一次性读 store 过滤软停用，供项目助手派活复用）
   project-assistant.ts       # 项目助手前端纯逻辑（2026-11-04，docs/design-project-assistant.md；提示词与快照 2026-11-24 起归后端 project_assistant.rs）：
                              # classifyQuestion 本地分流 howto / project / mixed / chat / general / request（previousTurnHint 接着上一轮）、wantsInspect / isReviewAsk / REVIEW_RE；
                              # 回答解析：parseAssistantAnswer（[[看这一步:N]] 等动作标记只认白名单、按钮文字前端生成、最多三个）、parseClarify（:::问）、parseWorkOrder / parseOrderPaths
@@ -795,7 +769,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   file-window-open.ts        # 独立文件查看窗口（file-viewer）的通用零 store 入口：openFileInWindow / popOutFileToWindow（自动经 file-draft-handoff 交接未保存改动），供对话页右栏、文件树右键菜单、项目文件页签、步骤评审与项目文件栏统一复用
   project-file-open.ts       # 项目页打开文件的唯一入口 showProjectFile（2026-11-11）与独立窗口入口 openProjectFileInWindow（2026-11-14，内部调 file-window-open.ts）：本步文件、步骤卡、收尾包、文献雷达、资料列表与版本入口都调它；独立文件窗口开着时 showProjectFile 直接同步过去不再弹主窗侧栏；换文件或切换版本模式有没保存的改动先问；轻模块，调用方不必拉进预览组件
   project-file-pane.ts       # 文件栏纯逻辑：宽度 360–960、dockedFilePaneWidth（主区留 520 即可按剩余宽度收窄并排停靠，保笔记本屏幕常驻不关）、dockOccupant（与项目助手轮流谁在前）、neighborFile（↑↓）、filePaneShouldClose（只在项目页换项目时收、脏不收）；versions 请求只切展示模式不改现稿（tests/project-file-pane.test.ts）
-  assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05；12-04 补 resolveAssistantTarget）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、resolveAssistantTarget / LAST_ASSISTANT_PROJECT_KEY（按当前对话 cwd / 项目页 / 历史记录解析团项目并过滤纯对话文件夹）、assistantProjectDisplayName、assistantShortcutTarget（兼容）、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
+  assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05；12-04 补 resolveAssistantTarget）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、resolveAssistantTarget / LAST_ASSISTANT_PROJECT_KEY（按当前对话 cwd / 项目页 / 历史记录解析团项目并过滤纯对话文件夹）、assistantProjectDisplayName、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
   session-tail.ts            # 某一步最近那段对话里 AI 最后说的话（find_session + get_session_conversation_page 最后一页），aiReportsFailure 标出错；30 秒缓存
   assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
                              # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本）；全走已有入口；
@@ -808,13 +782,11 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、五件桌角微道具（含机械小键盘）、拖拽递物吸附判定与五件专属互动结算、1.8s 三连点专注光环彩蛋、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
   new-chat-overview.ts       # 新对话居中科研概览卡纯逻辑：时间窗截断、6 格 KPI 与非 internal 模型排行汇总、26 周紧凑热力图与学术/名著用量换算（tests/new-chat-overview.test.ts）
   buddy-time.ts              # 小桌跟着时间换样子：buddyDayPart（早上 6–11 / 白天 / 傍晚 18–22 / 夜深 22–6）、buddyMood（大图姿势、头像姿势、桌上道具、开场白）（tests/buddy-time.test.ts）
-  project-blockers.ts        # 工作台卡点一行：出错的步骤 / 失败目标 / Mesa 近一天出错 / 等你拍板，按这个顺序（tests/project-blockers.test.ts）
   run-failure.ts             # 运行出错白话：runFailureReason（退出码白话 + 关闭原因）、latestRunFailure（某目录最近一次运行出错才算；「应用上次异常退出」不算这一步的）（tests/run-failure.test.ts）
   mesa-errors.ts             # Mesa 出错记录纯逻辑：shouldRecordFailure（终端收发 / 插件 / 取消不记）、isRoutineFailure（探文件的「没找到」，配上红色提示才记，后端同口径）、attributeProject（参数里的路径落在项目根或其工作副本）（tests/mesa-errors.test.ts）
   mesa-error-capture.ts      # Mesa 出错记录的安装（main-app.tsx 启动时一次）：tauri-core-shim 的失败钩子按项目记 mesa_error_record，3 秒内的红色提示补到同一条；归不到项目的不记；同一处 10 分钟内只送一次
   tauri-core-shim.ts         # `@tauri-apps/api/core` 的薄包装（vite.config.ts 精确别名指到这里）：invoke 失败先通知出错记录再原样抛出，其余导出原样转出；rawInvoke 不经钩子。
                              # Tauri 注入的 __TAURI_INTERNALS__.invoke 不可改写，只能在导入层包；node / esbuild 测试不走别名
-  project-mail.ts            # 项目内传话前端纯逻辑：mailStatusText / mailSummary（工作台那一行；held 写「来回了 4 次，等你看一眼」，MAIL_RELAY_CAP 镜像后端）（tests/peek.test.ts）；送达在 TerminalPage（15 秒一轮，空闲且无草稿才送）
   pack-add.ts                # 我的任务加进项目的唯一出处 addPackToProject（编辑器 / 模板库 / 新项目选择层 / 草稿试跑共用）：packStepsForProject
                              # （与 task_packs.rs steps_for_project 同口径）+ adaptPack（按项目研究工具设置 withResearchTools，项目设定套工具行）（tests/pack-add.test.ts）
   peek.ts                    # 看一眼前端纯逻辑：openPeerCount（开工时数同项目开着的其他工作）、peekContextLine（项目说明里那一句）、peekSectionLines（有才带任务书「同项目的其他工作」一节，
@@ -964,7 +936,7 @@ exit-code.ts               # pty-exit-<id> 退出码白话（TerminalPage 唯一
                              # Shift+Enter 换行改写 ptyShiftEnterRewrite（Claude/Grok/CodeBuddy ESC+CR，Codex/Cursor CSI-u）、
                              # ⌘←/⌘→/⌘⌫ 照 iTerm 改写成 Ctrl+A/E/U 的 macLineEditKey、
                              # 剪贴板图片条目判定/MIME→扩展名/粘贴反馈文案（tests/terminal-input.test.ts）
-  terminal-welcome.ts        # 终端未启动空态：isTerminalIdle / 卡上「将在 … 启动」目录文案 / 点开的目录菜单 welcomeDirChoices
+  terminal-welcome.ts        # 终端未启动空态：isTerminalIdle / 目录短名 welcomeCwdShown / 标签名 idleTabTitle / 输入框目录芯片 cwdChipLabel
 terminal-cwd.ts            # 目录读取错误统一人话（FileTree / TerminalPage 消费）：ENOENT 等归「目录不存在或已移动：路径」，其余剥「读取目录失败：」前缀给「目录不可用：…」——底层错误串不直接暴露在界面，可恢复的（建目录/挪回来）不吓人
                              # （tests/terminal-welcome.test.ts）
   terminal-wheel-scroll.ts    # 触控板/滚轮合帧：capture 阶段截住 wheel，同帧多枚合成一枚再派回深层 target
@@ -1168,7 +1140,6 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # 该不该出的计数纯函数：noteSingleAct（多选 B）、noteChatOpen（来回点两段 → ⌃Tab）、noteRepeat（鼠标关对话 → ⌘W、>_ 来回切 → 聊天 / 终端切换键）（tests/coach-tips.test.ts）
   chat-unread.ts             # 跑完了没看的对话（2026-10-24）：注意力 working → done 那一刻没在看就记，看到即消；会话键优先、标签键认出会话后挪
                              # （nextUnread；App 维护 store.unreadChats，ProjectTree 在那一行行尾挂蓝色光标（2026-10-28 起标题不再变亮）；tests/chat-unread.test.ts）
-  rail-bar-order.ts          # 侧栏底部资源段五个图标的顺序（2026-10-31）：localStorage ccode.railBarOrder，读回去重补缺、挪位；前 RAIL_BAR_VISIBLE=2 个展开态常显（tests/rail-bar-order.test.ts）
   new-project-parent.ts      # 新建项目建在哪（2026-10-31）：记上次的上级文件夹（localStorage）、同步盘提醒文案；回落与网盘判定在 fs_tree.rs default_project_parent / cloud_sync_provider（tests/new-project-parent.test.ts）
   skill-list-display.ts      # 技能页列表按用途分（2026-10-31）：「Mesa 内置」用途小节名单与 usageGroupOf（行首图标也按它取）（新增内置技能要登记，tests/skill-list-display.test.ts 逐个核对）
   file-tree-width.ts         # 文件页分栏时左侧文件树宽度（2026-11-20）：16rem 起、给预览至少留 24rem、默认 22rem，localStorage 记偏好；没开预览时文件树铺满不看它（tests/file-tree-width.test.ts）

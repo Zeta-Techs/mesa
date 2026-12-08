@@ -10,7 +10,6 @@ const bundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as AddExpertModal } from './src/components/AddExpertModal';
-      export { default as GroupConsultCard } from './src/components/GroupConsultCard';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -57,15 +56,14 @@ g.document = bootDom.window.document;
 new Function("require", "exports", "module", bundle.outputFiles[0].text)(req, mod.exports, mod);
 g.window = bootPrevWindow;
 g.document = bootPrevDocument;
-const { createElement, act, createRoot, AddExpertModal, GroupConsultCard } = mod.exports as {
+const { createElement, act, createRoot, AddExpertModal } = mod.exports as {
   createElement: typeof import("react").createElement;
   act: typeof import("react").act;
   createRoot: typeof import("react-dom/client").createRoot;
   AddExpertModal: (props: Record<string, unknown>) => unknown;
-  GroupConsultCard: (props: Record<string, unknown>) => unknown;
 };
 
-test("AddExpertModal imports .claude/agents file showing stripped fields and GroupConsultCard renders member conclusions without Mesa summary", async () => {
+test("AddExpertModal imports .claude/agents file showing stripped fields", async () => {
   const dom = new JSDOM(`<!doctype html><html><body><div id="root"></div></body></html>`, {
     url: "http://localhost:17576",
   });
@@ -82,7 +80,6 @@ test("AddExpertModal imports .claude/agents file showing stripped fields and Gro
   ) => clearTimeout(id);
 
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
-  let openedConsult = "";
 
   (globalThis as unknown as { __MOCK_INVOKE__: unknown }).__MOCK_INVOKE__ = async (
     cmd: string,
@@ -133,35 +130,13 @@ test("AddExpertModal imports .claude/agents file showing stripped fields and Gro
 
     await act(async () => {
       root.render(
-        createElement(
-          "div",
-          null,
-          createElement(GroupConsultCard as never, {
-            consult: {
-              id: "c-1",
-              title: "纳排标准边界讨论",
-              question: "是否排除样本量小于 20 的研究？",
-              updatedAt: "2026-12-02T15:00:00Z",
-              memberCount: 2,
-              answeredCount: 2,
-              sameFamilyWarning: true,
-              conclusions: [
-                { name: "Claude", agent: "claude-code", answered: true, conclusion: "建议保留但放进敏感性分析" },
-                { name: "GPT", agent: "codex", answered: true, conclusion: "可排除但须在方法节写明阈值依据" },
-              ],
-            },
-            onOpen: (id: string) => {
-              openedConsult = id;
-            },
-          }),
-          createElement(AddExpertModal as never, {
-            open: true,
-            projectRoot: "/tmp/demo",
-            existing: [],
-            onClose: () => {},
-            onSaved: () => {},
-          }),
-        ),
+        createElement(AddExpertModal as never, {
+          open: true,
+          projectRoot: "/tmp/demo",
+          existing: [],
+          onClose: () => {},
+          onSaved: () => {},
+        }),
       );
     });
     await act(async () => {
@@ -169,21 +144,7 @@ test("AddExpertModal imports .claude/agents file showing stripped fields and Gro
     });
 
     const fullText = dom.window.document.body.textContent ?? "";
-    assert.match(fullText, /纳排标准边界讨论/);
-    assert.match(fullText, /研讨 · 2\/2 位已答/);
-    assert.match(fullText, /含同模型族/);
-    assert.match(fullText, /建议保留但放进敏感性分析/);
     assert.match(fullText, /统计顾问/);
-
-    // 点击研讨卡应回调 onOpen
-    const consultBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("纳排标准边界讨论"),
-    );
-    assert.ok(consultBtn);
-    await act(async () => {
-      consultBtn!.click();
-    });
-    assert.equal(openedConsult, "c-1");
 
     // 切到「导入角色文件」页签并点「选择文件…」验证不带进来的设置
     const importTab = Array.from(dom.window.document.body.querySelectorAll("button")).find((b) =>

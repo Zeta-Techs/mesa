@@ -68,15 +68,6 @@ export function assistantWhere(input: {
   return parts.join(" · ");
 }
 
-/**
- * 快捷键 / 命令面板「项目助手」问哪个项目（2026-11-08 兼容入口；新调用优先用 resolveAssistantTarget）：
- * 项目页上次看的那个；没看过时只有一个项目就是它；都没有返回 null。
- */
-export function assistantShortcutTarget(viewing: string | null | undefined, projectPaths: readonly string[]): string | null {
-  if (viewing) return viewing;
-  return projectPaths.length === 1 ? projectPaths[0] : null;
-}
-
 export interface ResolveAssistantTargetInput {
   page: string;
   /** 项目页此刻/上次看的项目路径 */

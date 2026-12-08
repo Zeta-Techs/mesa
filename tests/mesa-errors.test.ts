@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   attributeProject,
   pathLikeArgs,
-  recentMesaErrors,
   shouldRecordFailure,
 } from "../src/mesa-errors.ts";
 
@@ -32,15 +31,6 @@ test("按项目根或工作副本归属，取最具体的根", () => {
   assert.equal(attributeProject({ worktreePath: "/w/a-step1/.ccode" }, index), "/p/a");
   assert.equal(attributeProject({ path: "/elsewhere" }, index), null);
   assert.equal(attributeProject(undefined, index), null);
-});
-
-test("出错一行写清次数与用户看到的提示", () => {
-  const now = Date.parse("2026-11-05T09:00:00+08:00");
-  const rows = [
-    { at: "2026-11-04T10:00:00+08:00", firstAt: "", count: 1, source: "invoke", command: "a", message: "x", version: "" },
-    { at: "2026-11-01T10:00:00+08:00", firstAt: "", count: 1, source: "invoke", command: "b", message: "y", version: "" },
-  ];
-  assert.deepEqual(recentMesaErrors(rows, now).map((r) => r.command), ["a"]);
 });
 
 test("例行的「没找到」认得出来（只在配上红色提示时才记）", async () => {

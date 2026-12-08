@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  isChatWorkMode,
   lockTeamFromConfig,
   projectKind,
   projectKindWithoutGoals,
@@ -29,8 +28,6 @@ test("不用数目标就能定的直接给结果，没步骤的科研项目返�
 });
 
 test("专家团选项按 work_mode 原值认，chat 不被归成科研", () => {
-  assert.equal(isChatWorkMode(" chat "), true);
-  assert.equal(isChatWorkMode("research"), false);
   assert.equal(teamChoiceOf("chat"), "chat");
   assert.equal(teamChoiceOf(undefined), "research");
   assert.equal(teamChoiceOf("office"), "office");

@@ -4,7 +4,6 @@ import {
   applyPlanToTaskDraft,
   buildDecidedSummary,
   buildDmTimelineSections,
-  buildOwnerAsideFallbackTranscript,
   buildStepDiscussOpeningQuestion,
   cleanRunReplyBody,
   consecutiveAdvisorTurns,
@@ -18,7 +17,6 @@ import {
   type OwnerDmRunSegmentDto,
 } from "../src/owner-dm.ts";
 import type { GroupMemberDto } from "../src/project-group.ts";
-import type { ProjectConfigDto, ProjectStepDto } from "../src/types.ts";
 
 function mkMember(idx: number, name: string, shortName: string, ws: string): GroupMemberDto {
   return {
@@ -179,30 +177,6 @@ test("formatHistoricalCost, ownerDmHowLabel and consecutiveAdvisorTurns behave a
     4,
   );
   assert.equal(consecutiveAdvisorTurns([mk("advisor", 1), mk("qa", 2)]), 0);
-});
-
-test("buildOwnerAsideFallbackTranscript includes step brief, draft and recent Q&A", () => {
-  const step = {
-    name: "文献检索与筛选",
-    workspaceName: "lit-search",
-    brief: "执行系统文献检索并输出筛选清单",
-    expectedArtifacts: ["papers/included.md"],
-    skills: ["lit-search"],
-    run: [],
-  } as unknown as ProjectStepDto;
-  const cfg = { topic: "肠道菌群英文综述", settings: [] } as unknown as ProjectConfigDto;
-  const text = buildOwnerAsideFallbackTranscript({
-    step,
-    cfg,
-    draftText: "## 已定方向\n- 时间范围：近5年",
-    recentEntries: [
-      { id: "1", at: "t", kind: "qa", actorName: "检索", question: "查哪几个库？", text: "PubMed + Web of Science" },
-    ],
-  });
-  assert.match(text, /肠道菌群英文综述/);
-  assert.match(text, /执行系统文献检索/);
-  assert.match(text, /时间范围：近5年/);
-  assert.match(text, /PubMed \+ Web of Science/);
 });
 
 test("parseOwnerAsideReply extracts PROPOSE_TASK and KICKOFF_READY markers and strips raw tags", () => {

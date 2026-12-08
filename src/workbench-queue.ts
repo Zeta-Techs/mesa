@@ -18,12 +18,6 @@ export function queueTier(key: string): QueueTier {
   return inboxUrgencyOf(key);
 }
 
-export const QUEUE_TIER_LABEL: Record<QueueTier, string> = {
-  blocking: "停着等你",
-  decide: "等你看结果",
-  notice: "通知",
-};
-
 /** 行内审批：要回复的那一问（旁路快照里的 approval） */
 export interface QueueApproval {
   tabId: string;

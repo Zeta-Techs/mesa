@@ -5,7 +5,7 @@
 import { pathWithin, samePath } from "./path-utils.ts";
 import { sessionExcludedFromProjectList } from "./session-filter.ts";
 import { deriveCodingKind, officeDocKind, type OfficeDocKind } from "./work-mode.ts";
-import { acceptedGoalOutputs, goalBucket, goalDisplayName } from "./project-tasks.ts";
+import { acceptedGoalOutputs, goalBucket } from "./project-tasks.ts";
 
 export function codingStatusLine(input: {
   worktrees: readonly {
@@ -149,12 +149,6 @@ export function filterPortsForRepo<T extends { cwd: string | null }>(
   });
 }
 
-export type ProjectNowTask = {
-  name: string;
-  status: string;
-  description?: string | null;
-};
-
 /** 进行中 / 待验收 / 没做完：雷达应让路。未开始不算。 */
 export function goalsNeedAttention(
   tasks: readonly { status: string }[],
@@ -163,38 +157,6 @@ export function goalsNeedAttention(
     const bucket = goalBucket(task.status);
     return bucket === "review" || bucket === "running" || bucket === "stuck";
   });
-}
-
-/** 任务页头部一行：项目现在怎样。不出现 Run。 */
-export function projectNowLine(tasks: readonly ProjectNowTask[]): string | null {
-  if (tasks.length === 0) return null;
-  const order = ["review", "running", "stuck", "open", "done"] as const;
-  const buckets: Record<string, ProjectNowTask[]> = {
-    review: [],
-    running: [],
-    stuck: [],
-    open: [],
-    done: [],
-  };
-  for (const task of tasks) {
-    buckets[goalBucket(task.status)].push(task);
-  }
-  const parts: string[] = [];
-  for (const bucket of order) {
-    for (const task of buckets[bucket]) {
-      const name = goalDisplayName(task);
-      if (!name) continue;
-      if (bucket === "review") parts.push(`${name}待验收`);
-      else if (bucket === "running") parts.push(`${name}进行中`);
-      else if (bucket === "done") parts.push(`${name}已接受`);
-      else if (bucket === "stuck") parts.push(`${name}没做完`);
-      else parts.push(`${name}未开始`);
-      if (parts.length >= 4) {
-        return `项目现在：${parts.join(" · ")}`;
-      }
-    }
-  }
-  return parts.length ? `项目现在：${parts.join(" · ")}` : null;
 }
 
 export type AcceptanceLogView = {

@@ -5,7 +5,6 @@ import {
   codingDivergenceLabel,
   codingDivergenceTip,
   deriveCodingKind,
-  isOfficeInProgress,
   projectChatReuseKey,
   lockWorkModeFromConfig,
   normalizeWorkMode,
@@ -148,37 +147,6 @@ test("办公类型与预览白名单", () => {
   assert.equal(officePreviewMode("a.docx"), "docx");
   assert.equal(officePreviewMode("a.DOC"), "external");
   assert.equal(officePreviewMode("REPORT.PDF"), "pdf");
-});
-
-test("工作台办公卡进行中：运行标签或七日内会话/打开", () => {
-  const now = Date.parse("2026-09-02T12:00:00Z");
-  assert.equal(
-    isOfficeInProgress({
-      hasLiveTab: true,
-      lastSessionAt: null,
-      lastOpenedAt: null,
-      nowMs: now,
-    }),
-    true,
-  );
-  assert.equal(
-    isOfficeInProgress({
-      hasLiveTab: false,
-      lastSessionAt: "2026-08-28T12:00:00Z",
-      lastOpenedAt: null,
-      nowMs: now,
-    }),
-    true,
-  );
-  assert.equal(
-    isOfficeInProgress({
-      hasLiveTab: false,
-      lastSessionAt: "2026-08-20T12:00:00Z",
-      lastOpenedAt: null,
-      nowMs: now,
-    }),
-    false,
-  );
 });
 
 test("项目新对话复用键按工作方式分开且不占任务隔离前缀", () => {

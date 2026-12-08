@@ -83,7 +83,6 @@ export async function runAssistantAction(
     case "split":
       // 拆成几个目标做：带去对应项目任务页，并把拆法需求先复制到剪贴板方便直接粘贴
       void navigator.clipboard?.writeText(action.text).catch(() => {});
-      st.setSplitDraftReq({ projectRoot: path, text: action.text, token: Date.now() });
       st.setProjectSurfaceReq("tasks");
       toProject();
       toast("已切到项目任务页，拆法需求已复制到剪贴板", "info");

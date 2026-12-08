@@ -2,14 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   formatSecretInjectedNotice,
-  normalizeSecretVarName,
   validateSecretVarName,
 } from "../src/session-secrets.ts";
 import { parseMesaCardSpec } from "../src/chat-cards.ts";
 
 describe("session-secrets helpers", () => {
-  it("normalizes and validates custom script env var names while blocking reserved ones", () => {
-    assert.equal(normalizeSecretVarName(" ncbi_api_key "), "NCBI_API_KEY");
+  it("validates custom script env var names while blocking reserved ones", () => {
     assert.equal(validateSecretVarName("NCBI_API_KEY"), null);
     assert.equal(validateSecretVarName("hf_token_1"), null);
 

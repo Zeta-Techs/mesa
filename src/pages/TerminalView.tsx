@@ -790,9 +790,6 @@ const SPLIT_MIN_PCT = 20;
 const SPLIT_MAX_PCT = 80;
 export const clampSplitPct = (pct: number) =>
   Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, pct));
-/** 右栏一次只显示一个窗格（2026-10-24）：preview＝「文件」窗格（树 / 预览），git＝「改动」窗格；
- *  各由对话头的一个按钮开关，右栏里不再画「文件 | 改动」标签条 */
-export type RightTab = "preview" | "git";
 /** 文件窗格里正显示的是树还是预览标签（预览标签只在点开文件后才有） */
 export type FilesView = "tree" | "preview";
 

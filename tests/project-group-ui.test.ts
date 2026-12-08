@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
 // 项目群 P0 核心 UI 组件（方案 A）JSDOM 行为测试：
-// 覆盖 GroupActionLine（无时间戳不补造、胶囊可点）、GroupThreadCard（三行结构与含合轮花费）、
+// 覆盖 GroupActionLine（无时间戳不补造、胶囊可点）、
 // GroupThreadPage（全页至多 1 枚主 CTA「去评审」、负责人气泡配对 Mesa 核对、文件在右栏打开）、
 // GroupOverviewPane（空态一句、要你角标、排着原因、右栏文件切换）。
 const bundle = await build({
@@ -15,7 +15,6 @@ const bundle = await build({
       export { act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as GroupActionLine } from './src/components/GroupActionLine';
-      export { default as GroupThreadCard } from './src/components/GroupThreadCard';
       export { default as GroupThreadPage } from './src/components/GroupThreadPage';
       export { default as GroupOverviewPane } from './src/components/GroupOverviewPane';
       export { default as GroupWelcomeCard } from './src/components/GroupWelcomeCard';
@@ -166,101 +165,6 @@ test("GroupActionLine omits missing timestamps and dispatches file/review chip c
     });
     assert.deepEqual(openedReviews, ["ws-search"]);
     assert.deepEqual(openedFiles, ["papers/included.md"]);
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-});
-
-test("GroupThreadCard renders 3 compact rows with mixed-round cost and handles open/dismiss", async () => {
-  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
-    const { createElement, act, createRoot, GroupThreadCard } = mod;
-    const opened: string[] = [];
-    const dismissed: string[] = [];
-    const root = createRoot(rootEl);
-
-    await act(async () => {
-      root.render(
-        createElement(GroupThreadCard, {
-          thread: {
-            id: "rw-43",
-            source: "rework",
-            sourceLabel: "补料单",
-            title: "为 4.3 节补充临床对照研究",
-            reason: "只有 2 篇",
-            initiator: "初稿",
-            authBasis: "你确认发出",
-            status: "review",
-            statusLabel: "等你审",
-            createdAt: "2026-12-01T14:00:00+08:00",
-            updatedAt: "2026-12-01T15:00:00+08:00",
-            costUsd: 0.42,
-            mixedRound: true,
-            closed: false,
-            canStop: true,
-            steps: [
-              {
-                stepN: 1,
-                stepName: "文献检索与筛选",
-                shortName: "检索",
-                avatar: "检",
-                status: "done",
-                statusLabel: "已保存",
-                checksPassed: 6,
-                checksBlocked: 0,
-                checksNeedsHuman: 0,
-                savedPaths: ["papers/included.md"],
-              },
-              {
-                stepN: 2,
-                stepName: "文献精读与笔记",
-                shortName: "精读",
-                avatar: "精",
-                workspaceId: "ws-notes",
-                status: "review",
-                statusLabel: "等你审",
-                checksPassed: 4,
-                checksBlocked: 0,
-                checksNeedsHuman: 1,
-                savedPaths: [],
-              },
-            ],
-            latestAction: {
-              id: "la1",
-              kind: "mesa_check",
-              at: "2026-12-01T15:00:00+08:00",
-              actor: "mesa",
-              actorName: "Mesa 核对",
-              verb: "等你审",
-              text: "「精读」核验 通过 4 / 待判断 1",
-              chips: [],
-            },
-          },
-          onOpen: (id: string) => opened.push(id),
-          onDismiss: (id: string) => dismissed.push(id),
-        }),
-      );
-    });
-
-    const text = doc.body.textContent ?? "";
-    assert.ok(text.includes("为 4.3 节补充临床对照研究"));
-    assert.ok(text.includes("补料单"));
-    assert.ok(text.includes("$0.42 · 含合轮"));
-    assert.ok(text.includes("检索"));
-    assert.ok(text.includes("精读"));
-    assert.ok(text.includes("Mesa 核对"));
-
-    const titleBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("为 4.3 节补充临床对照研究"),
-    );
-    const closeBtn = doc.querySelector('button[aria-label*="收起线程"]') as HTMLButtonElement | null;
-    await act(async () => {
-      titleBtn?.click();
-      closeBtn?.click();
-    });
-    assert.deepEqual(opened, ["rw-43"]);
-    assert.deepEqual(dismissed, ["rw-43"]);
 
     await act(async () => {
       root.unmount();

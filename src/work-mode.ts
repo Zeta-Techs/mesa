@@ -14,12 +14,6 @@ export const WORK_MODE_LABEL: Record<WorkMode, string> = {
   office: "工作",
 };
 
-export const WORK_MODE_HINT: Record<WorkMode, string> = {
-  research: "按课题推进，可选研究流程、任务卡、文献雷达",
-  coding: "按分支和工作树推进，管并行改动和合并",
-  office: "处理工作文档和日常材料",
-};
-
 /** 项目栏分段：三种工作方式之后才是未添加仓库。 */
 export type RailWorkMode = WorkMode | "unregistered";
 
@@ -96,15 +90,6 @@ export function headerShowsTopic(input: {
 
 /** 编程第四行状态：git 事实 → 白话归类 */
 export type CodingKind = "base" | "idle" | "dev" | "sync" | "ready" | "prune";
-
-export const CODING_KIND_LABEL: Record<CodingKind, string> = {
-  base: "基准",
-  idle: "未开始",
-  dev: "正在开发",
-  sync: "需同步",
-  ready: "等待合并",
-  prune: "可清理",
-};
 
 export function deriveCodingKind(facts: {
   isBase: boolean;
@@ -326,23 +311,4 @@ export function projectChatReuseKey(
   repoPath: string,
 ): string {
   return `project-chat:${kind}:${repoPath}:project`;
-}
-
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** 工作台项目卡：仓里有活标签，或七日内有过文档对话。 */
-export function isOfficeInProgress(opts: {
-  hasLiveTab: boolean;
-  lastSessionAt: string | null;
-  lastOpenedAt: string | null;
-  nowMs?: number;
-}): boolean {
-  if (opts.hasLiveTab) return true;
-  const now = opts.nowMs ?? Date.now();
-  for (const raw of [opts.lastSessionAt, opts.lastOpenedAt]) {
-    if (!raw) continue;
-    const t = Date.parse(raw);
-    if (!Number.isNaN(t) && now - t <= SEVEN_DAYS_MS) return true;
-  }
-  return false;
 }

@@ -3,9 +3,6 @@ import test from "node:test";
 import {
   buildInboxRoundPrompt,
   classifyToFetchItems,
-  CONTINUE_MAX_CHARS,
-  CONTINUE_MAX_TURNS,
-  decideInboxRoundMode,
   formatIllRequestList,
   formatOwnerFactStats,
   parseHandbackSections,
@@ -50,39 +47,6 @@ test("selectBatchableInboxItems：同类待办合并成一轮，异类拆分；�
   assert.deepEqual(expBatch.items.map((i) => i.id), ["1"]);
   assert.equal(expBatch.deferredCount, 3);
   assert.equal(expBatch.experimentSingleOnly, true);
-});
-
-test("decideInboxRoundMode：同连接且未超长接着做，否则新开一轮", () => {
-  assert.equal(
-    decideInboxRoundMode({ hasActiveSession: false, sameBinding: true, sessionTurns: 2, sessionChars: 1000 }).mode,
-    "fresh",
-  );
-  assert.equal(
-    decideInboxRoundMode({ hasActiveSession: true, sameBinding: false, sessionTurns: 2, sessionChars: 1000 }).mode,
-    "fresh",
-  );
-  assert.equal(
-    decideInboxRoundMode({
-      hasActiveSession: true,
-      sameBinding: true,
-      sessionTurns: CONTINUE_MAX_TURNS + 1,
-      sessionChars: 1000,
-    }).mode,
-    "fresh",
-  );
-  assert.equal(
-    decideInboxRoundMode({
-      hasActiveSession: true,
-      sameBinding: true,
-      sessionTurns: 5,
-      sessionChars: CONTINUE_MAX_CHARS + 1,
-    }).mode,
-    "fresh",
-  );
-  assert.equal(
-    decideInboxRoundMode({ hasActiveSession: true, sameBinding: true, sessionTurns: 6, sessionChars: 12000 }).mode,
-    "continue",
-  );
 });
 
 test("buildInboxRoundPrompt & parseHandbackSections：合轮开场话逐条列出，交差三段可解析", () => {

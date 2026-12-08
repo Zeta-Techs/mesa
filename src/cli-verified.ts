@@ -62,14 +62,6 @@ function subscribe(fn: () => void) {
   };
 }
 
-/** 这一家眼下认的核对版本：随包的与联网前移的取较新（基线名按装的版本取，见 baselineKey） */
-export function currentVerifiedVersion(agentId: string | null | undefined): string | null {
-  if (!agentId) return null;
-  const installed = useAppStore.getState().agents.find((a) => a.id === agentId)?.version ?? null;
-  const key = baselineKey(agentId, installed);
-  return newerVersion(verifiedVersion(VERIFIED_VERSIONS, CANARY_PLATFORM, key), advanced[key] ?? null);
-}
-
 export function useVerifiedVersion(agentId: string | null | undefined): string | null {
   const installed = useAppStore((s) => (agentId ? s.agents.find((a) => a.id === agentId)?.version ?? null : null));
   const key = agentId ? baselineKey(agentId, installed) : null;

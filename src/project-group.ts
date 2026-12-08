@@ -504,41 +504,6 @@ export function formatThreadCost(costUsd: number | null | undefined, mixedRound:
   return mixedRound ? `${formatted} · 含合轮` : formatted;
 }
 
-/** 头像按步骤类型分组的柔和色（沿用设计令牌，不硬写彩虹色） */
-export function memberAvatarTone(kindGroup: string): string {
-  switch (kindGroup) {
-    case "lit":
-      return "bg-inset text-l1 border border-hairline";
-    case "data":
-      return "bg-inset text-l1 border border-hairline";
-    case "write":
-      return "bg-inset text-l1 border border-hairline";
-    default:
-      return "bg-inset text-l2 border border-hairline";
-  }
-}
-
-/** 开场卡的路线图条目（纯由花名册成员派生，不写人设） */
-export interface WelcomeRoadmapItem {
-  stepN: number;
-  shortName: string;
-  fullName: string;
-  avatar: string;
-  deliverable: string;
-  saved: boolean;
-}
-
-export function buildWelcomeRoadmap(members: readonly GroupMemberDto[]): WelcomeRoadmapItem[] {
-  return members.map((m) => ({
-    stepN: m.stepN,
-    shortName: m.shortName,
-    fullName: m.name,
-    avatar: m.avatar,
-    deliverable: m.expectedArtifacts.length > 0 ? m.expectedArtifacts.slice(0, 2).join("、") : "按步骤任务书交付",
-    saved: m.saved,
-  }));
-}
-
 export interface UnfilledSettingItem {
   index: number;
   rawLine: string;

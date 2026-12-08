@@ -11,11 +11,6 @@ import type { ProjectSurfaceTab } from "./project-surface.ts";
 
 export type ProjectKind = "chat" | "pipeline" | "coding" | "goals";
 
-/** 档案卡里写着 `work_mode = "chat"`（normalizeWorkMode 会把它归成科研，判对话文件夹要看原值） */
-export function isChatWorkMode(raw: string | null | undefined): boolean {
-  return raw?.trim() === "chat";
-}
-
 export function projectKind(input: {
   workMode: string | null | undefined;
   stepCount: number;

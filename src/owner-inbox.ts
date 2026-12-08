@@ -136,29 +136,6 @@ export function selectBatchableInboxItems(
   };
 }
 
-// ===== 接着原对话 vs 新开一轮判定（§7.3） =====
-
-export const CONTINUE_MAX_TURNS = 24;
-export const CONTINUE_MAX_CHARS = 80_000;
-
-export function decideInboxRoundMode(input: {
-  hasActiveSession: boolean;
-  sameBinding: boolean;
-  sessionTurns: number;
-  sessionChars: number;
-}): { mode: "continue" | "fresh"; reason: string } {
-  if (!input.hasActiveSession) {
-    return { mode: "fresh", reason: "还没有可接回的工作对话，新开一轮从 TASK.md 读起" };
-  }
-  if (!input.sameBinding) {
-    return { mode: "fresh", reason: "绑定的连接或模型已变，新开一轮以生效新连接" };
-  }
-  if (input.sessionTurns > CONTINUE_MAX_TURNS || input.sessionChars > CONTINUE_MAX_CHARS) {
-    return { mode: "fresh", reason: "原对话上下文较长，新开一轮从 TASK.md 读起更稳" };
-  }
-  return { mode: "continue", reason: "同一连接且上下文未超长，接着原对话继续" };
-}
-
 // ===== 文案标签与合轮开场话 =====
 
 export function inboxSourceLabel(source: string): string {

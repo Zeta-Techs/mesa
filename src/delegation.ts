@@ -70,10 +70,6 @@ export const DELEGATION_ITEMS: DelegationItemMeta[] = [
   { kind: "other_step", label: "其他步骤改动", hint: "未归类的跨步改动，永远先经你批准", tier: "always_ask" },
 ];
 
-export const DEFAULT_AUTO_KINDS = DELEGATION_ITEMS.filter((i) => i.tier === "default_auto").map(
-  (i) => i.kind,
-);
-
 export const ALWAYS_ASK_KINDS = new Set(
   DELEGATION_ITEMS.filter((i) => i.tier === "always_ask").map((i) => i.kind),
 );
@@ -88,46 +84,6 @@ export const DEFAULT_TEAM_AUTO_SUMMARY: string[] = [
   "交差前按核验结果自查（最多 2 次）与负责人间轻量问事",
   "改大纲 / 改初稿 / 重做分析 / 重跑实验 / 改设计默认都要先问你，授权清单里随时可改或一键暂停自动",
 ];
-
-export function recommendedDelegationConfig(): DelegationConfigDto {
-  return {
-    configured: true,
-    paused: false,
-    autoAllowed: [...DEFAULT_AUTO_KINDS],
-    dismissedPromotions: [],
-    cleanApprovals: {},
-  };
-}
-
-export function classifyOrderKind(targetStepKind: string): string {
-  switch (targetStepKind) {
-    case "search":
-      return "search_lit";
-    case "notes":
-      return "read_notes";
-    case "outline":
-      return "revise_outline";
-    case "writing":
-    case "draft":
-      return "revise_draft";
-    case "analysis":
-      return "redo_analysis";
-    case "clean":
-      return "change_clean_rules";
-    case "final":
-      return "final_rerender";
-    case "experiment":
-      return "rerun_experiment";
-    case "design":
-      return "change_design";
-    default:
-      return "other_step";
-  }
-}
-
-export function orderKindLabel(kind: string): string {
-  return DELEGATION_ITEMS.find((i) => i.kind === kind)?.label ?? "其他步骤改动";
-}
 
 export function toggleDelegationKind(
   cfg: DelegationConfigDto,
@@ -148,17 +104,4 @@ export function toggleDelegationKind(
     configured: true,
     autoAllowed: Array.from(set),
   };
-}
-
-/** K4 撞额度恢复重开守卫（拍板第 73 条）：仅在清单已开、未暂停且存在官方 resetsAt 时允许 */
-export function canAutoResumeAfterQuota(
-  cfg: DelegationConfigDto,
-  resetsAt: string | null | undefined,
-): boolean {
-  return (
-    cfg.configured &&
-    !cfg.paused &&
-    cfg.autoAllowed.includes("quota_auto_resume") &&
-    Boolean(resetsAt && resetsAt.trim().length > 0)
-  );
 }

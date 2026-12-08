@@ -6,7 +6,6 @@ import {
   VERNIER_MAJOR_STEP,
   VERNIER_TICK_COUNT,
   isVernierMajorTick,
-  meterDisplayPercent,
   meterToneColorVar,
   vernierLitCount,
 } from "../src/composer-aura.ts";
@@ -40,14 +39,6 @@ test("vernierLitCount 按真实占比点亮刻度格：>0 至少亮 1 格，0/�
   assert.equal(vernierLitCount(50, 40), 20);
 });
 
-test("meterDisplayPercent 正确取整钳位并处理缺失值", () => {
-  assert.equal(meterDisplayPercent(null), null);
-  assert.equal(meterDisplayPercent(Number.NaN), null);
-  assert.equal(meterDisplayPercent(-4), 0);
-  assert.equal(meterDisplayPercent(63.6), 64);
-  assert.equal(meterDisplayPercent(120), 100);
-});
-
 test("meterToneColorVar 全部映射到主题语义 CSS 令牌，不含硬编码琥珀色", () => {
   assert.equal(meterToneColorVar("normal"), "var(--color-cta)");
   assert.equal(meterToneColorVar("ok"), "var(--color-ok-text)");
@@ -57,4 +48,3 @@ test("meterToneColorVar 全部映射到主题语义 CSS 令牌，不含硬编码
     assert.doesNotMatch(meterToneColorVar(tone), /amber|#f5b83d|#e39a1c/i);
   }
 });
-

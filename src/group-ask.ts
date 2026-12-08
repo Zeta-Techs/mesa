@@ -6,7 +6,6 @@
  */
 
 import type { AssistantTurn } from "./project-assistant-run.ts";
-import type { GroupMemberDto } from "./project-group.ts";
 
 /** 成员发言是谁说的（Rust MemberReplyDto 镜像） */
 export interface MemberReply {
@@ -42,20 +41,6 @@ export function groupTranscript(turns: readonly AssistantTurn[], maxTurns = TAIL
   }
   const text = lines.join("\n");
   return text.length > maxChars ? `（更早的略）\n${text.slice(text.length - maxChars)}` : text;
-}
-
-/** 给每位负责人的那一问：说清在哪、以什么身份、答多长 */
-export function groupAskPrompt(memberName: string, question: string, others: readonly string[]): string {
-  const along = others.length > 0 ? `同时被问到的还有：${others.join("、")}。` : "";
-  return `（你是本项目「${memberName}」这一步的负责人。用户在项目群里点名问你，${along}请只从你这一步的角度、以只读身份简短作答，几句话即可，第一句先给结论；不动任何文件，不清楚的直说。）\n${question.trim()}`;
-}
-
-/** 这位负责人这一步的情况（会话副本缺席时的兜底材料） */
-export function memberContext(member: Pick<GroupMemberDto, "name" | "workspaceName" | "stateLabel" | "expectedArtifacts">, transcript: string): string {
-  const parts = [`步骤：${member.name}（工作区：${member.workspaceName}）`, `现在：${member.stateLabel}`];
-  if (member.expectedArtifacts.length > 0) parts.push(`预期产物：${member.expectedArtifacts.join("、")}`);
-  if (transcript.trim()) parts.push(`项目群最近记录：\n${transcript}`);
-  return parts.join("\n\n");
 }
 
 /** 输入框上的 @ 胶囊：全选写「所有负责人」，否则按流程顺序列短名 */

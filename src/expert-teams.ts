@@ -262,8 +262,3 @@ export function teamTagline(team: Pick<ExpertTeamViewModel, "builtin" | "descrip
   const first = team.description.split(/[。\n]/)[0]?.trim() ?? "";
   return first || "你保存或导入的自定义专家团";
 }
-
-/** 推荐新建项目时的默认文件夹名：去首尾空白与非法路径字符 */
-export function sanitizeProjectDirName(name: string): string {
-  return name.trim().replace(/[<>:"/\\|?*]+/g, "-").replace(/\s+/g, " ");
-}

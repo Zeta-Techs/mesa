@@ -91,41 +91,6 @@ export function shouldAutoRunReviewer(input: {
   return input.stepKind === "writing" || input.stepKind === "final";
 }
 
-const PERMIT_KEYWORDS = [
-  "直接引原图",
-  "引用原图",
-  "原图引用",
-  "转载原图",
-  "转载许可",
-  "版权许可",
-  "reproduced from",
-  "reprinted from",
-  "adapted from",
-  "permission required",
-];
-
-/** K12 纯文本检测：初稿里出现直接引原图时提前标出要申请转载许可的位置 */
-export function detectOriginalFigurePermits(
-  content: string,
-  file = "manuscript/draft.md",
-): FigurePermitNoticeDto[] {
-  const hits: FigurePermitNoticeDto[] = [];
-  const lines = content.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed) continue;
-    const lower = trimmed.toLowerCase();
-    if (PERMIT_KEYWORDS.some((kw) => lower.includes(kw))) {
-      hits.push({
-        file,
-        line: i + 1,
-        excerpt: trimmed.slice(0, 120),
-      });
-    }
-  }
-  return hits;
-}
-
 export function formatRuleTargetLine(stepName: string, packName?: string | null): string {
   return packName
     ? `将同时写入本项目「${stepName}」简报与我的团「${packName} · ${stepName}」（已有其他项目不受影响）`

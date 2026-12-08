@@ -1042,19 +1042,13 @@ interface AppState {
   /** 打开项目「定时任务」页签的新建弹层并预填（新建巡检技能）。派活单 2026-11-08 起改为一键建成（OrderScheduleRow），这条请求留给别的入口 */
   scheduleDraftReq: { projectRoot: string; name: string; intent: string; token: number } | null;
   setScheduleDraftReq: (req: AppState["scheduleDraftReq"]) => void;
-  /** 项目助手「拆成几个目标同时做…」：跳到工作台并在对应项目展开拆分输入框、预填需求（SplitPlanRow 消费并清空） */
-  splitDraftReq: { projectRoot: string; text: string; token: number } | null;
-  setSplitDraftReq: (req: AppState["splitDraftReq"]) => void;
   /** 替人按某个标签的「是否信任这个目录」菜单（调度台 / 手机，2026-11-06）：终端页交给那个标签读屏核对再回车 */
   trustAnswerReq: { tabId: string; accept: boolean; token: number } | null;
   setTrustAnswerReq: (req: AppState["trustAnswerReq"]) => void;
   closeAssistant: () => void;
-  /** 项目助手此刻是常驻侧栏（不挡页面）：按钮跳转、开任务面板时不用关它（2026-11-05） */
+  /** 项目助手此刻是常驻侧栏（不挡页面）：按钮跳转时不关它（2026-11-05） */
   assistantDocked: boolean;
   setAssistantDocked: (docked: boolean) => void;
-  /** 工作台打开某个项目第几步的任务面板（项目助手「看第 N 步」从别的页来也能落到那一行） */
-  workbenchTaskReq: { path: string; stepIndex: number; nonce: number } | null;
-  setWorkbenchTaskReq: (req: AppState["workbenchTaskReq"]) => void;
   /** 待获取清单等：切到文件页并打开这篇 PDF */
   filePreviewReq: { projectRoot: string; path: string; token: number } | null;
   setFilePreviewReq: (req: AppState["filePreviewReq"]) => void;
@@ -1601,14 +1595,10 @@ export const useAppStore = create<AppState>((set, get) => {
   bumpAssistantEchoTick: () => set((st) => ({ assistantEchoTick: st.assistantEchoTick + 1 })),
   scheduleDraftReq: null,
   setScheduleDraftReq: (req) => set({ scheduleDraftReq: req }),
-  splitDraftReq: null,
-  setSplitDraftReq: (req) => set({ splitDraftReq: req }),
   trustAnswerReq: null,
   setTrustAnswerReq: (req) => set({ trustAnswerReq: req }),
   assistantDocked: false,
   setAssistantDocked: (docked) => set({ assistantDocked: docked }),
-  workbenchTaskReq: null,
-  setWorkbenchTaskReq: (req) => set({ workbenchTaskReq: req }),
   filePreviewReq: null,
   setFilePreviewReq: (req) => set({ filePreviewReq: req }),
   projectFilePane: null,

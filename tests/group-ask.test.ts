@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  groupAskPrompt,
   groupMentionLabel,
   groupTranscript,
-  memberContext,
   mentionLabel,
   toggleExpert,
   toggleOwner,
@@ -38,25 +36,6 @@ test("群记录摘录：项目助手与成员发言分开写，同一次 @ 几�
   );
   const long = groupTranscript([turn({ answer: "长".repeat(100) })], 6, 40);
   assert.ok(long.startsWith("（更早的略）") && long.length < 60);
-});
-
-test("问负责人的那一问：写明身份、同场的人、只读与简短", () => {
-  const p = groupAskPrompt("文献精读与笔记", "  哪里最弱？ ", ["检索", "大纲"]);
-  assert.match(p, /「文献精读与笔记」这一步的负责人/);
-  assert.match(p, /同时被问到的还有：检索、大纲/);
-  assert.match(p, /只读/);
-  assert.ok(p.endsWith("\n哪里最弱？"));
-  assert.ok(!groupAskPrompt("检索", "q", []).includes("同时被问到"));
-});
-
-test("兜底材料带这一步的情况与群记录", () => {
-  const c = memberContext(
-    { name: "检索", workspaceName: "lit-search", stateLabel: "已保存", expectedArtifacts: ["papers/included.md"] },
-    "用户：q\n项目助手：a",
-  );
-  assert.match(c, /步骤：检索（工作区：lit-search）/);
-  assert.match(c, /预期产物：papers\/included\.md/);
-  assert.match(c, /项目群最近记录：\n用户：q/);
 });
 
 test("@ 胶囊与多选：全选写所有负责人，点一位开合并按流程排序", () => {

@@ -4,17 +4,6 @@
  */
 import { pathWithin } from "./path-utils.ts";
 
-export interface MesaErrorRecord {
-  at: string;
-  firstAt: string;
-  count: number;
-  source: "invoke" | "toast" | "crash" | string;
-  command: string;
-  message: string;
-  notice?: string | null;
-  version: string;
-}
-
 /** 已知的项目根，以及挂在它下面的工作副本目录（工作副本可能不在项目目录里） */
 export interface ProjectRootIndex {
   roots: readonly string[];
@@ -93,12 +82,4 @@ export function attributeProject(args: unknown, index: ProjectRootIndex, isWindo
     }
   }
   return best;
-}
-
-/** 最近 hours 小时内的出错记录（卡点只提近一天的，旧的不催人） */
-export function recentMesaErrors(rows: readonly MesaErrorRecord[], nowMs: number, hours = 24): MesaErrorRecord[] {
-  return rows.filter((r) => {
-    const t = Date.parse(r.at);
-    return Number.isFinite(t) && nowMs - t <= hours * 3600_000;
-  });
 }

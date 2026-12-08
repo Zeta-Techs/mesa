@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  detectOriginalFigurePermits,
   formatRuleTargetLine,
   isReviewerInspectAgent,
   shouldAutoRunReviewer,
@@ -71,14 +70,9 @@ test("shouldAutoRunReviewer triggers only for writing/final when enabled, eligib
   );
 });
 
-test("K12 detectOriginalFigurePermits flags direct original-figure reuse and formats rule target line", () => {
-  const hits = detectOriginalFigurePermits(
-    "# Draft\nFig 1: 直接引原图自 Nature 2022 Fig. 3\nFig 2: 自绘示意图\nFig 3: Adapted from Smith et al. 2021\n",
-  );
-  assert.equal(hits.length, 2);
-  assert.equal(hits[0].line, 2);
-  assert.equal(hits[1].line, 4);
+test("formatRuleTargetLine formats target line with or without pack name", () => {
   assert.match(formatRuleTargetLine("综述初稿", "我的综述团"), /我的综述团 · 综述初稿/);
+  assert.match(formatRuleTargetLine("综述初稿", null), /本步补充要求/);
 });
 
 test("审稿版本键：有冻结提交号用它，没有时随改动清单变化", () => {

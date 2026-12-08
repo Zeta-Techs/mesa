@@ -48,12 +48,6 @@ export function isVernierMajorTick(
   return index % VERNIER_MAJOR_STEP === 0 || index === total - 1;
 }
 
-/** 将百分比钳位并取整为 0–100，无效或缺失返回 null */
-export function meterDisplayPercent(pct: number | null | undefined): number | null {
-  if (pct == null || !Number.isFinite(pct)) return null;
-  return Math.min(100, Math.max(0, Math.round(pct)));
-}
-
 /** 计算给定占比（0–100）应点亮多少根刻度：>0 至少亮 1 格，0 或无效全暗 */
 export function vernierLitCount(
   pct: number | null | undefined,
@@ -78,4 +72,3 @@ export function meterToneColorVar(tone: ComposerMeterTone): string {
       return "var(--color-cta)";
   }
 }
-
