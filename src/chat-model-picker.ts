@@ -368,7 +368,8 @@ export function searchPickerEntries(input: {
   const hidden = new Set(input.hiddenProfiles ?? []);
   const allowed = input.allowedAgents ? new Set(input.allowedAgents) : null;
   const agentRank = new Map<string, number>(normalizeAgentOrder(input.agentOrder).map((id, i) => [id, i]));
-  const labelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
+  const labelOf = (id: string) =>
+    id === "direct-api" ? "直连网关" : (AGENTS.find((a) => a.id === id)?.label ?? id);
 
   const scored: { hit: PickerSearchHit; score: number; rank: number }[] = [];
   const seen = new Set<string>();

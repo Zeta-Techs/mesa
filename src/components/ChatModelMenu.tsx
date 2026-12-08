@@ -2100,7 +2100,7 @@ const STARDUST_CLUSTERS: readonly [number, number, boolean][] = [
 /**
  * 不可手调思考强度的模型态：折射石英自动晶柱（同高度承接布局，配磨砂小锁与简明说明）。
  */
-function AutoEffortCrystal({ label, note }: { label: string; note: string }) {
+export function AutoEffortCrystal({ label, note }: { label: string; note: string }) {
   return (
     <div className="ccode-effort-panel" data-effort-auto="1">
       <div className="flex min-w-0 items-center justify-between gap-2">

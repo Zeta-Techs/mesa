@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Info, Search, Sparkles } from "lucide-react";
-import { AGENTS, type ComboSurfaceDto, type ModelCapabilityDto, type Profile } from "../types";
+import { Check, ChevronDown, Info, Search, Sparkles, Star, X } from "lucide-react";
+import {
+  AGENTS,
+  type ComboSurfaceDto,
+  type EffortUnavailableReason,
+  type ModelCapabilityDto,
+  type Profile,
+} from "../types";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { useMenuKeyNav } from "../menu-key-nav";
 import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
@@ -20,10 +26,27 @@ import {
   slotAgentCapability,
   type SlotModelKind,
 } from "../chat-slot-model";
-import { EffortSlider } from "./ChatModelMenu";
+import {
+  AGENT_ORDER_CHANGED_EVENT,
+  describeUnavailableEffort,
+  FAVORITE_CHANGED_EVENT,
+  filterValidFavorites,
+  isFavoriteTarget,
+  normalizeAgentOrder,
+  profileCardQuota,
+  readAgentOrder,
+  readFavoriteCombos,
+  searchPickerEntries,
+  toggleFavoriteCombo,
+  writeFavoriteCombos,
+} from "../chat-model-picker";
+import { connectionModels, readModelHistory } from "../model-history";
+import { nonChatReason } from "../model-kinds";
+import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
+import { AutoEffortCrystal, EffortSlider } from "./ChatModelMenu";
 import { AgentMark } from "./RelayPicker";
 
-const MENU_CAP = 460;
+const MENU_CAP = 520;
 /** 按「连接 + 模型」缓存 combo_surface（stale-while-revalidate），切项目群首帧即知是否支持思考档、不跳变 */
 const comboSurfaceCache = new Map<string, ComboSurfaceDto>();
 
@@ -34,12 +57,11 @@ export interface SlotModelSelection {
 }
 
 /**
- * 项目群 / 团队对话 / 负责人私聊专用的聊天层同款模型与思考强度菜单：
- * - 触发器与 ChatModelMenu 像素级对齐（h-6 紧凑芯片 + 官方 Agent 图标 + 模型 · 思考档 + 下拉箭头）；
- * - 弹层采用聊天层同款 .ccode-composer-popover 与三屏结构：
- *   支持思考强度时默认开在「思考强度」（M▁ 琥珀滑块 + 模型入口行）→「模型列表（含能力灰字与搜索）」→「Agent · 连接」；
- *   不支持思考强度时直接开在「模型列表」；
- * - 选完即调用 onSave 写回项目槽位绑定，菜单内始终保留一键恢复「跟随项目默认 / 跟随成员默认」。
+ * 项目群 / 团队对话 / 负责人私聊底部聊天层模型与思考强度菜单（与 ChatModelMenu 方案 1 + 做法 A 同源）：
+ * - 左栏：直连网关（有网关时置顶）+ 各家 Agent 官方图标轨（与主聊天层共用自定义排序）；
+ * - 右上：抬头 + ★ 收藏 | 🔍 全库搜索（弹层开着时直打字母直接搜）+ 多配置轻胶囊（含余量/余额摘要）；
+ * - 中区：滚动模型列表（能力灰字 + 悬停星标收藏，与主聊天层互通收藏夹）；
+ * - 底舱：星簇思考强度滑块 / 折射石英自动晶柱 + 一键「恢复默认」。
  */
 export default function ChatSlotModelMenu({
   slotKind,
@@ -50,6 +72,7 @@ export default function ChatSlotModelMenu({
   disabled = false,
   hasImages = false,
   onImageWarning,
+  onOpenChange,
   onSave,
   onAddConnection,
   align = "right",
@@ -69,6 +92,7 @@ export default function ChatSlotModelMenu({
   disabled?: boolean;
   hasImages?: boolean;
   onImageWarning?: (warning: string | null) => void;
+  onOpenChange?: (open: boolean) => void;
   /** null 表示清除专属绑定，恢复跟随默认 */
   onSave: (next: SlotModelSelection | null) => Promise<void> | void;
   onAddConnection?: () => void;
@@ -79,16 +103,38 @@ export default function ChatSlotModelMenu({
   const gateways = useAppStore((s) => s.gateways);
   const agents = useAppStore((s) => s.agents);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
+  const planQuotaRows = useAppStore((s) => s.planQuotaRows);
+  const walletBalanceRows = useAppStore((s) => s.walletBalanceRows);
 
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"main" | "model" | "who">("main");
-  const [query, setQuery] = useState("");
-  const [draftAgentId, setDraftAgentId] = useState<string>("");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [browseAgentId, setBrowseAgentId] = useState<string | null>(null);
+  const [browseProfileId, setBrowseProfileId] = useState<string | null>(null);
+  const [favorites, setFavorites] = useState(() => readFavoriteCombos());
+  const [agentOrder, setAgentOrder] = useState(() => readAgentOrder());
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [side, setSide] = useState<"above" | "below">("above");
   const [room, setRoom] = useState(MENU_CAP);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
+
+  // 与主聊天层 ChatModelMenu 互通收藏夹与 Agent 图标顺序
+  useEffect(() => {
+    const syncFav = () => setFavorites(readFavoriteCombos());
+    const syncOrder = () => setAgentOrder(readAgentOrder());
+    window.addEventListener(FAVORITE_CHANGED_EVENT, syncFav);
+    window.addEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
+    return () => {
+      window.removeEventListener(FAVORITE_CHANGED_EVENT, syncFav);
+      window.removeEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
+    };
+  }, []);
 
   const boundProfileId = binding?.profile?.trim() || null;
   const directGwProfiles = useMemo(
@@ -114,6 +160,7 @@ export default function ChatSlotModelMenu({
     [directGwProfiles, profiles, hiddenProfiles, boundProfileId],
   );
 
+  // 已生效（已保存 / 跟随默认）的组合
   const activeProfile: Profile | null = useMemo(() => {
     const pid = resolved?.profileId ?? boundProfileId;
     if (!pid) return null;
@@ -134,55 +181,131 @@ export default function ChatSlotModelMenu({
   const activeEffort = resolved?.effort?.trim() || "";
   const isBound = Boolean(boundProfileId && activeProfile && activeProfile.id === boundProfileId);
 
-  // 当前组合是否允许注入思考强度（combo_surface 真源；直连网关免查 CLI 能力表）
+  // 左栏可用 Agent（直连网关置顶，其余按主聊天层自定义顺序排布）
+  const availableAgents = useMemo(() => {
+    const present = new Set(visibleProfiles.map((p) => p.agent));
+    const directItem = present.has(DIRECT_API_AGENT_ID)
+      ? [{ id: DIRECT_API_AGENT_ID, label: "直连网关", installed: true }]
+      : [];
+    const orderedIds = normalizeAgentOrder(agentOrder);
+    const catalogMatched = orderedIds
+      .filter((id) => present.has(id))
+      .map((id) => ({
+        id,
+        label: AGENTS.find((a) => a.id === id)?.label ?? id,
+        installed: agents.length === 0 || agents.find((x) => x.id === id)?.binaryPath != null,
+      }));
+    const extras = Array.from(present)
+      .filter((id) => id !== DIRECT_API_AGENT_ID && !orderedIds.includes(id))
+      .map((id) => ({
+        id,
+        label: id,
+        installed: agents.length === 0 || agents.find((x) => x.id === id)?.binaryPath != null,
+      }));
+    return [...directItem, ...catalogMatched, ...extras];
+  }, [visibleProfiles, agentOrder, agents]);
+
+  // 菜单内正在浏览的 Agent / 连接（切左栏不提前落盘，点配置微卡 / 模型 / 滑块才写盘）
+  const viewAgentId = useMemo(() => {
+    if (browseAgentId && availableAgents.some((a) => a.id === browseAgentId)) return browseAgentId;
+    if (activeAgentId && availableAgents.some((a) => a.id === activeAgentId)) return activeAgentId;
+    return availableAgents[0]?.id ?? null;
+  }, [browseAgentId, activeAgentId, availableAgents]);
+
+  const viewAgentLabel = viewAgentId
+    ? viewAgentId === DIRECT_API_AGENT_ID
+      ? "直连网关"
+      : (AGENTS.find((a) => a.id === viewAgentId)?.label ?? viewAgentId)
+    : "选择连接";
+
+  const viewProfiles = useMemo(
+    () => (viewAgentId ? visibleProfiles.filter((p) => p.agent === viewAgentId) : []),
+    [visibleProfiles, viewAgentId],
+  );
+
+  const viewProfile: Profile | null = useMemo(() => {
+    if (browseProfileId) {
+      const hit = viewProfiles.find((p) => p.id === browseProfileId);
+      if (hit) return hit;
+    }
+    if (activeProfile && activeProfile.agent === viewAgentId) return activeProfile;
+    if (viewAgentId) {
+      return pickPreferredProfileForAgent(viewProfiles, viewAgentId, defaultProfiles);
+    }
+    return null;
+  }, [browseProfileId, viewProfiles, activeProfile, viewAgentId, defaultProfiles]);
+
+  const isViewingActiveProfile = Boolean(viewProfile && activeProfile && viewProfile.id === activeProfile.id);
+  const viewModel = isViewingActiveProfile ? activeModel : (viewProfile?.models[0]?.trim() ?? "");
+
+  // 展开多配置时按需拉取余量与余额（与 ChatModelMenu 共享缓存，不重复发请求）
+  useEffect(() => {
+    if (!open || viewProfiles.length < 2) return;
+    if (viewAgentId && viewAgentId !== DIRECT_API_AGENT_ID && viewProfiles.some((p) => p.accountType === "official")) {
+      void ensurePlanQuotaFresh();
+    }
+    if (viewProfiles.some((p) => p.gatewayId)) {
+      void ensureWalletBalanceFresh();
+    }
+  }, [open, viewProfiles, viewAgentId]);
+
+  // 当前浏览组合是否允许注入思考强度（combo_surface 真源；直连网关免查 CLI 能力表）
   const surfaceCacheKey =
-    activeProfile?.id && !activeProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)
-      ? `${activeProfile.id}\0${activeModel}`
+    viewProfile?.id && !viewProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)
+      ? `${viewProfile.id}\0${viewModel}`
       : "";
   const [surfaceState, setSurfaceState] = useState<{
     key: string;
     injectable: boolean;
     levels: string[];
+    reason: EffortUnavailableReason | null;
+    probeNote: string | null;
   }>(() => {
     const cached = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
     return {
       key: surfaceCacheKey,
       injectable: cached?.injectEffortAllowed === true,
       levels: Array.isArray(cached?.effortLevels) ? cached!.effortLevels : [],
+      reason: cached?.effortUnavailableReason ?? null,
+      probeNote: cached?.probeNote ?? null,
     };
   });
   useEffect(() => {
-    if (!activeProfile?.id || !surfaceCacheKey) {
-      setSurfaceState({ key: "", injectable: false, levels: [] });
+    if (!viewProfile?.id || !surfaceCacheKey) {
+      setSurfaceState({ key: "", injectable: false, levels: [], reason: null, probeNote: null });
       return;
     }
     let cancelled = false;
     invoke<ComboSurfaceDto>("combo_surface", {
-      profileId: activeProfile.id,
-      model: activeModel || null,
+      profileId: viewProfile.id,
+      model: viewModel || null,
     })
       .then((c) => {
         if (cancelled) return;
         comboSurfaceCache.set(surfaceCacheKey, c);
         const injectable = c.injectEffortAllowed === true;
         const levels = Array.isArray(c.effortLevels) ? c.effortLevels : [];
+        const reason = c.effortUnavailableReason ?? null;
+        const probeNote = c.probeNote ?? null;
         setSurfaceState((prev) =>
           prev.key === surfaceCacheKey &&
           prev.injectable === injectable &&
+          prev.reason === reason &&
+          prev.probeNote === probeNote &&
           prev.levels.length === levels.length &&
           prev.levels.every((lv, idx) => lv === levels[idx])
             ? prev
-            : { key: surfaceCacheKey, injectable, levels },
+            : { key: surfaceCacheKey, injectable, levels, reason, probeNote },
         );
       })
       .catch(() => {
         if (cancelled) return;
-        setSurfaceState({ key: surfaceCacheKey, injectable: false, levels: [] });
+        setSurfaceState({ key: surfaceCacheKey, injectable: false, levels: [], reason: null, probeNote: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.id, activeModel, surfaceCacheKey]);
+  }, [viewProfile?.id, viewModel, surfaceCacheKey]);
 
   const cachedSurface = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
   const effortInjectable =
@@ -195,12 +318,20 @@ export default function ChatSlotModelMenu({
       : Array.isArray(cachedSurface?.effortLevels)
         ? cachedSurface!.effortLevels
         : [];
+  const effortReason =
+    surfaceState.key === surfaceCacheKey
+      ? surfaceState.reason
+      : (cachedSurface?.effortUnavailableReason ?? null);
+  const effortProbeNote =
+    surfaceState.key === surfaceCacheKey
+      ? surfaceState.probeNote
+      : (cachedSurface?.probeNote ?? null);
 
   const effortLevels = useMemo(() => {
     if (comboEffortLevels.length > 0) return comboEffortLevels;
-    const detected = activeAgentId ? agents.find((a) => a.id === activeAgentId)?.effort?.levels : undefined;
+    const detected = viewAgentId ? agents.find((a) => a.id === viewAgentId)?.effort?.levels : undefined;
     return detected && detected.length > 0 ? detected : ["low", "medium", "high"];
-  }, [comboEffortLevels, agents, activeAgentId]);
+  }, [comboEffortLevels, agents, viewAgentId]);
 
   const effortChoices = useMemo(
     () =>
@@ -210,22 +341,14 @@ export default function ChatSlotModelMenu({
     [effortInjectable, effortLevels],
   );
 
-  // 打开时按能力自动落位：有思考档开主屏（与聊天层 ChatModelMenu 一致），无连接直接进 who 屏，其余进模型屏
-  const effectiveView: "main" | "model" | "who" =
-    view === "main"
-      ? !activeProfile
-        ? "who"
-        : effortChoices
-          ? "main"
-          : "model"
-      : view;
-
-  useMenuKeyNav(menuRef, open, effectiveView);
+  useMenuKeyNav(menuRef, open, quickOpen ? "quick" : (viewAgentId ?? "main"));
 
   // 官方模型别名（仅官方账号按需查一次）
   const [officialAliases, setOfficialAliases] = useState<OfficialAliasTable>({});
+  const needsAliases =
+    activeProfile?.accountType === "official" || viewProfile?.accountType === "official";
   useEffect(() => {
-    if (activeProfile?.accountType !== "official") return;
+    if (!needsAliases) return;
     let stale = false;
     invoke<OfficialAliasTable>("official_model_aliases")
       .then((t) => {
@@ -235,27 +358,38 @@ export default function ChatSlotModelMenu({
     return () => {
       stale = true;
     };
-  }, [activeProfile?.accountType]);
+  }, [needsAliases]);
 
   const rawModels = useMemo(() => {
-    if (!activeProfile) return [] as string[];
-    const list = activeProfile.models.map((m) => m.trim()).filter(Boolean);
-    if (activeModel && !list.includes(activeModel)) return [activeModel, ...list];
+    if (!viewProfile) return [] as string[];
+    const list = connectionModels(
+      viewProfile.models.map((m) => m.trim()).filter(Boolean),
+      viewAgentId && viewAgentId !== DIRECT_API_AGENT_ID
+        ? readModelHistory(viewAgentId, viewProfile.id)
+        : [],
+    );
+    if (isViewingActiveProfile && activeModel && !list.includes(activeModel)) {
+      return [activeModel, ...list];
+    }
     return list.length > 0 ? list : [""];
-  }, [activeProfile, activeModel]);
+  }, [viewProfile, viewAgentId, isViewingActiveProfile, activeModel]);
 
   // 模型能力标注（200K · 思考 · 看图）与看图预警
   const [caps, setCaps] = useState<{ labels: Record<string, string>; vision: Record<string, boolean | null> }>({
     labels: {},
     vision: {},
   });
-  const modelsKey = useMemo(() => rawModels.filter(Boolean).join("\n"), [rawModels]);
+  const modelsKey = useMemo(() => {
+    const set = new Set<string>(rawModels.filter(Boolean));
+    if (hasImages && activeModel) set.add(activeModel);
+    return [...set].join("\n");
+  }, [rawModels, hasImages, activeModel]);
   useEffect(() => {
     if ((!open && !hasImages) || !modelsKey) return;
     let stale = false;
     invoke<ModelCapabilityDto[]>("model_capabilities", {
       models: modelsKey.split("\n"),
-      gatewayId: activeProfile?.gatewayId ?? null,
+      gatewayId: (open ? viewProfile?.gatewayId : activeProfile?.gatewayId) ?? null,
     })
       .then((list) => {
         if (stale) return;
@@ -271,7 +405,7 @@ export default function ChatSlotModelMenu({
     return () => {
       stale = true;
     };
-  }, [open, hasImages, modelsKey, activeProfile?.gatewayId]);
+  }, [open, hasImages, modelsKey, viewProfile?.gatewayId, activeProfile?.gatewayId]);
 
   const imageWarning =
     hasImages && activeModel && caps.vision[activeModel] === false
@@ -302,26 +436,52 @@ export default function ChatSlotModelMenu({
     }
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, effectiveView, draftAgentId, effortInjectable, query]);
+  }, [open, quickOpen, viewAgentId, viewProfile?.id, effortInjectable, searchQuery]);
+
+  function openQuick(focusInput: boolean, initial = "") {
+    setQuickOpen(true);
+    setSearchQuery(initial);
+    if (focusInput) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }
+
+  function closeQuick() {
+    setQuickOpen(false);
+    setSearchQuery("");
+  }
 
   useEffect(() => {
     if (!open) {
-      setView("main");
-      setQuery("");
+      setQuickOpen(false);
+      setSearchQuery("");
+      setBrowseAgentId(null);
+      setBrowseProfileId(null);
       return;
     }
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      if (effectiveView === "who" && activeProfile) {
-        setView("model");
-      } else if (effectiveView === "model" && effortChoices) {
-        setView("main");
-      } else {
-        setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        if (quickOpen) closeQuick();
+        else setOpen(false);
+        return;
+      }
+      // 弹层开着时直接打字母/数字原地展开速达搜索（同 ChatModelMenu 做法 A）
+      if (
+        !quickOpen &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        /\S/.test(e.key)
+      ) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        e.preventDefault();
+        openQuick(true, e.key);
       }
     };
     window.addEventListener("mousedown", onDown, true);
@@ -330,41 +490,42 @@ export default function ChatSlotModelMenu({
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [open, effectiveView, activeProfile, effortChoices]);
+  }, [open, quickOpen]);
 
-  const availableAgents = useMemo(() => {
-    const present = new Set(visibleProfiles.map((p) => p.agent));
-    const directItem = present.has(DIRECT_API_AGENT_ID)
-      ? [{ id: DIRECT_API_AGENT_ID, label: "直连网关" }]
-      : [];
-    const catalogMatched = AGENTS.filter((a) => present.has(a.id));
-    const extras = Array.from(present)
-      .filter((id) => id !== DIRECT_API_AGENT_ID && !AGENTS.some((a) => a.id === id))
-      .map((id) => ({ id, label: id }));
-    return [...directItem, ...catalogMatched, ...extras];
-  }, [visibleProfiles]);
-
-  const currentWhoAgent = useMemo(() => {
-    if (draftAgentId && availableAgents.some((a) => a.id === draftAgentId)) return draftAgentId;
-    if (activeAgentId && availableAgents.some((a) => a.id === activeAgentId)) return activeAgentId;
-    return availableAgents[0]?.id ?? "";
-  }, [draftAgentId, activeAgentId, availableAgents]);
-
-  const whoProfiles = useMemo(
-    () => visibleProfiles.filter((p) => p.agent === currentWhoAgent),
-    [visibleProfiles, currentWhoAgent],
+  const validFavorites = useMemo(
+    () => filterValidFavorites(favorites, visibleProfiles, hiddenProfiles),
+    [favorites, visibleProfiles, hiddenProfiles],
   );
 
-  const filteredModels = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return rawModels;
-    return rawModels.filter((m) => (m || "cli 默认").toLowerCase().includes(q));
-  }, [query, rawModels]);
+  const searchHits = useMemo(() => {
+    if (!quickOpen || !searchQuery.trim()) return [];
+    return searchPickerEntries({
+      query: searchQuery,
+      profiles: visibleProfiles,
+      hiddenProfiles: [],
+      currentAgentId: activeAgentId ?? "",
+      currentProfileId: activeProfile?.id ?? null,
+      currentModels: activeModel ? [activeModel] : [],
+      agentOrder,
+      readHistory: (ag, pid) => (ag === DIRECT_API_AGENT_ID ? [] : readModelHistory(ag, pid)),
+      formatModelLabel: (ag, prof, m) =>
+        prof.accountType === "official" ? officialModelLabel(ag, m, officialAliases).text : m,
+    });
+  }, [
+    quickOpen,
+    searchQuery,
+    visibleProfiles,
+    activeAgentId,
+    activeProfile?.id,
+    activeModel,
+    agentOrder,
+    officialAliases,
+  ]);
 
-  const nameOf = (m: string) =>
-    activeProfile?.accountType === "official"
-      ? officialModelLabel(activeAgentId ?? "", m, officialAliases)
-      : { text: officialModelLabel(activeAgentId ?? "", m, {}).text, tip: m };
+  const nameOf = (agent: string | null, prof: Profile | null, m: string) =>
+    prof?.accountType === "official"
+      ? officialModelLabel(agent ?? "", m, officialAliases)
+      : { text: officialModelLabel(agent ?? "", m, {}).text, tip: m };
 
   const defaultLabel = slotKind === "assistant" ? "跟随项目默认" : "跟随成员默认";
   const syncNote =
@@ -372,7 +533,8 @@ export default function ChatSlotModelMenu({
       ? "同步保存到项目助手配置 · 固定只读，不改文件"
       : "同步保存到本步私聊商量 · 固定只读，不改干活配置";
 
-  const capInfo = slotAgentCapability(slotKind, activeAgentId);
+  const activeCapInfo = slotAgentCapability(slotKind, activeAgentId);
+  const viewCapInfo = slotAgentCapability(slotKind, viewAgentId);
   const chipLabel = formatSlotChipLabel({
     agentId: activeAgentId,
     agentLabel: activeAgentLabel,
@@ -387,37 +549,43 @@ export default function ChatSlotModelMenu({
     [activeAgentLabel, activeProfileName, activeModel || "默认模型", activeEffort || null]
       .filter(Boolean)
       .join(" · ") || defaultSummary,
-    `${isBound ? "已专属指定" : defaultLabel} · ${capInfo.short}`,
-    capInfo.detail,
+    `${isBound ? "已专属指定" : defaultLabel} · ${activeCapInfo.short}`,
+    activeCapInfo.detail,
     "点击切换模型与思考强度",
   ].join("\n");
 
-  function openWho() {
-    setDraftAgentId(activeAgentId ?? availableAgents[0]?.id ?? "");
-    setView("who");
-  }
-
   function handleSelectEffort(level: string) {
-    if (!activeProfile || disabled) return;
+    if (!viewProfile || disabled) return;
     void onSave({
-      profileId: activeProfile.id,
-      model: activeModel,
+      profileId: viewProfile.id,
+      model: viewModel,
       effort: level || null,
     });
   }
 
   function handleSelectModel(modelId: string) {
-    if (!activeProfile || disabled) return;
+    if (!viewProfile || disabled) return;
+    const sameAgent = viewProfile.agent === activeAgentId;
+    const nextLevels =
+      comboEffortLevels.length > 0
+        ? comboEffortLevels
+        : (agents.find((a) => a.id === viewProfile.agent)?.effort?.levels ?? []);
+    const keptEffort =
+      sameAgent && activeEffort && (nextLevels.length === 0 || nextLevels.includes(activeEffort))
+        ? activeEffort
+        : null;
     setOpen(false);
     void onSave({
-      profileId: activeProfile.id,
+      profileId: viewProfile.id,
       model: modelId,
-      effort: activeEffort || null,
+      effort: keptEffort,
     });
   }
 
   function handleSelectProfile(p: Profile) {
     if (disabled) return;
+    setBrowseAgentId(p.agent);
+    setBrowseProfileId(p.id);
     const sameAgent = p.agent === activeAgentId;
     const keptModel =
       sameAgent && activeModel && p.models.includes(activeModel) ? activeModel : (p.models[0] ?? "");
@@ -428,28 +596,16 @@ export default function ChatSlotModelMenu({
       model: keptModel,
       effort: keptEffort,
     });
-    setQuery("");
-    setView("model");
   }
 
-  function handlePickAgentInWho(nextAgentId: string) {
-    setDraftAgentId(nextAgentId);
-    // 只有一条连接时点选 Agent 直接切到那条连接并进入模型屏，操作同聊天层一样干脆
-    const list = visibleProfiles.filter((p) => p.agent === nextAgentId);
-    if (list.length === 1) {
-      handleSelectProfile(list[0]);
-      return;
-    }
-    const pref = pickPreferredProfileForAgent(visibleProfiles, nextAgentId, defaultProfiles);
-    if (pref && nextAgentId !== activeAgentId) {
-      const nextLevels = agents.find((a) => a.id === nextAgentId)?.effort?.levels ?? [];
-      const keptEffort = activeEffort && nextLevels.includes(activeEffort) ? activeEffort : null;
-      void onSave({
-        profileId: pref.id,
-        model: pref.models[0] ?? "",
-        effort: keptEffort,
-      });
-    }
+  function handleApplyDirect(target: { profileId: string; model: string; effort?: string | null }) {
+    if (disabled) return;
+    setOpen(false);
+    void onSave({
+      profileId: target.profileId,
+      model: target.model,
+      effort: target.effort ?? null,
+    });
   }
 
   function handleResetDefault() {
@@ -458,53 +614,48 @@ export default function ChatSlotModelMenu({
     void onSave(null);
   }
 
-  const item = (selected: boolean) =>
-    `flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs outline-none transition-colors hover:bg-hover focus-visible:bg-hover disabled:opacity-40 ${
-      selected ? "ccode-popover-row-active font-medium text-l1" : "text-l2 hover:text-l1"
-    }`;
-  const mark = (selected: boolean) => (
-    <Check size={13} strokeWidth={2} aria-hidden="true" className={`shrink-0 ${selected ? "text-l2" : "invisible"}`} />
-  );
-  const section = "px-2 pb-1 pt-1.5 text-micro font-medium text-l3";
-  const note = "px-2 pb-1 pt-0.5 text-micro leading-4 text-l4";
-  const scrollBody = "ccode-chat-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain";
+  function toggleFav(target: { agentId: string; profileId: string; model: string }) {
+    const next = toggleFavoriteCombo(favorites, {
+      agentId: target.agentId,
+      profileId: target.profileId,
+      model: target.model,
+      effort: "",
+    });
+    setFavorites(next);
+    writeFavoriteCombos(next);
+  }
 
-  const whoLine = (
-    <button
-      type="button"
-      onClick={() => setView("model")}
-      className="group mt-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-xs text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-      title="点这里换模型、连接或 Agent"
-    >
-      {activeAgentId === DIRECT_API_AGENT_ID ? (
-        <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
-      ) : activeAgentId ? (
-        <AgentMark agentId={activeAgentId} />
-      ) : null}
-      <span className="min-w-0 truncate">
-        {[activeProfileName, activeModel ? nameOf(activeModel).text : "默认模型"].filter(Boolean).join(" · ")}
-      </span>
-      <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4 group-hover:text-l2" />
-    </button>
-  );
+  const showRail = availableAgents.length > 1;
+  const showProfileCards = viewProfiles.length > 1;
+  const scrollBody = "ccode-chat-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1.5";
+  const note = "px-2 pb-1 pt-0.5 text-micro leading-4 text-l4";
+  const twoLine = (selected: boolean) =>
+    `flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover ${
+      selected ? "ccode-popover-row-active text-l1" : "text-l2 hover:text-l1"
+    }`;
+
+  const unavailableEffort = useMemo(() => {
+    if (!viewProfile || effortChoices) return null;
+    if (viewProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)) {
+      return {
+        label: "自动适配",
+        note: "直连网关按所选模型自动适配思考策略，免启终端直接响应",
+      };
+    }
+    return describeUnavailableEffort(effortReason, viewAgentLabel, effortProbeNote);
+  }, [viewProfile, effortChoices, effortReason, viewAgentLabel, effortProbeNote]);
 
   return (
-    <div ref={rootRef} className="relative flex min-w-0 items-center">
+    <div ref={rootRef} className="relative inline-flex min-w-0 items-center">
       <button
         type="button"
+        disabled={disabled}
         data-testid="slot-model-trigger"
-        aria-label={ariaLabel ?? "切换对话模型与思考强度"}
+        onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        disabled={disabled}
+        aria-label={ariaLabel ?? "切换对话模型与思考强度"}
         title={chipTitle}
-        onClick={() => {
-          if (!open) {
-            setDraftAgentId(activeAgentId ?? availableAgents[0]?.id ?? "");
-            setView("main");
-          }
-          setOpen((v) => !v);
-        }}
         className={`flex h-6 min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:cursor-default disabled:opacity-50 ${
           open ? "bg-hover text-l1" : ""
         }`}
@@ -525,7 +676,9 @@ export default function ChatSlotModelMenu({
           ref={menuRef}
           role="dialog"
           aria-label={ariaLabel ?? "模型与思考强度"}
-          className={`absolute ${align === "left" ? "left-0" : "right-0"} z-50 flex w-[21.5rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto ccode-float-surface ccode-composer-popover p-1.5 text-sm whitespace-normal select-text ${
+          className={`absolute ${align === "left" ? "left-0" : "right-0"} z-50 flex ${
+            showRail ? "w-[28.25rem]" : "w-[22.5rem]"
+          } max-w-[calc(100vw-2rem)] overflow-hidden ccode-float-surface ccode-composer-popover text-sm whitespace-normal select-text ${
             side === "below"
               ? align === "left"
                 ? "top-full mt-2 origin-top-left"
@@ -536,287 +689,486 @@ export default function ChatSlotModelMenu({
           }`}
           style={{ maxHeight: room }}
         >
-          {effectiveView === "main" && effortChoices ? (
-            <>
-              <EffortSlider
-                choices={effortChoices}
-                current={activeEffort}
-                onCommit={handleSelectEffort}
-                disabled={disabled}
-                subtitle={whoLine}
-              />
-              <p className="mx-1 mt-1 flex shrink-0 items-center justify-between gap-2 border-t border-hairline px-1 pb-0.5 pt-1.5 text-micro leading-4 text-l4">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Info size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                  <span className="truncate">{syncNote}</span>
-                </span>
-                {isBound && (
+          {/* ================= 方案 1 左栏：直连网关 + Agent 官方图标轨 ================= */}
+          {showRail && (
+            <nav
+              aria-label="选择 Agent"
+              className="ccode-picker-rail ccode-no-scrollbar overflow-y-auto overscroll-contain"
+            >
+              {availableAgents.map((a) => {
+                const isDirect = a.id === DIRECT_API_AGENT_ID;
+                const active = !quickOpen && a.id === viewAgentId;
+                const cap = slotAgentCapability(slotKind, a.id);
+                return (
                   <button
+                    key={a.id}
                     type="button"
-                    onClick={handleResetDefault}
-                    className="shrink-0 rounded px-1 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                    data-rail-agent={a.id}
+                    data-active={active}
+                    aria-label={a.label}
+                    title={`${a.label} · ${cap.short}${a.installed ? "" : "（本机未安装）"}\n${cap.detail}`}
+                    onClick={() => {
+                      closeQuick();
+                      setBrowseAgentId(a.id);
+                      const pref = pickPreferredProfileForAgent(visibleProfiles, a.id, defaultProfiles);
+                      setBrowseProfileId(pref?.id ?? null);
+                    }}
+                    className="ccode-picker-rail-btn"
                   >
-                    恢复默认
+                    <span className={`inline-flex ${a.installed ? "" : "opacity-40"}`}>
+                      {isDirect ? (
+                        <Sparkles size={15} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
+                      ) : (
+                        <AgentMark agentId={a.id} decorative />
+                      )}
+                    </span>
                   </button>
-                )}
-              </p>
-            </>
-          ) : effectiveView === "who" ? (
-            <>
-              {activeProfile && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setView("model")}
-                    className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                  >
-                    <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span className="text-xs">模型</span>
-                  </button>
-                  <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-                </>
-              )}
-              <div ref={bodyRef} className={scrollBody}>
-                <button
-                  type="button"
-                  data-selected={!isBound}
-                  onClick={handleResetDefault}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-hover ${
-                    !isBound ? "ccode-popover-row-active text-l1" : "text-l2 hover:text-l1"
-                  }`}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-l1">{defaultLabel}</span>
-                    {defaultSummary && (
-                      <span className="block truncate text-micro text-l4">{defaultSummary}</span>
-                    )}
-                  </span>
-                  {mark(!isBound)}
-                </button>
-                <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
+                );
+              })}
+            </nav>
+          )}
 
-                <h4 className={section}>Agent</h4>
-                {availableAgents.length === 0 ? (
-                  <p className={note}>还没有可用连接，先去连接页添加一条。</p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-1 px-0.5">
-                    {availableAgents.map((a) => {
-                      const isDirect = a.id === DIRECT_API_AGENT_ID;
-                      const installed =
-                        isDirect || agents.length === 0 || agents.find((x) => x.id === a.id)?.binaryPath != null;
-                      const selected = a.id === currentWhoAgent;
-                      const cap = slotAgentCapability(slotKind, a.id);
-                      return (
-                        <button
-                          key={a.id}
-                          type="button"
-                          data-selected={selected}
-                          className={item(selected)}
-                          title={`${a.label} · ${cap.short}${installed ? "" : "（本机未安装）"}\n${cap.detail}`}
-                          onClick={() => handlePickAgentInWho(a.id)}
-                        >
-                          <span className={installed ? "shrink-0" : "shrink-0 opacity-40"}>
-                            {isDirect ? (
-                              <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
-                            ) : (
-                              <AgentMark agentId={a.id} decorative />
-                            )}
-                          </span>
-                          <span className={`min-w-0 flex-1 truncate ${installed ? "" : "text-l4"}`}>
-                            {a.label}
-                          </span>
-                          <span
-                            className={`shrink-0 text-micro ${
-                              !installed
-                                ? "text-l4"
-                                : cap.tone === "warn"
-                                  ? "text-warn-text"
-                                  : isDirect
-                                    ? "text-cta"
-                                    : "text-l4"
-                            }`}
-                          >
-                            {isDirect
-                              ? "最快"
-                              : !installed
-                                ? "未装"
-                                : cap.short === "只读 Agent"
-                                  ? "Agent"
-                                  : cap.short === "只读查文件" || cap.short === "可读文件"
-                                    ? "读文件"
-                                    : "仅记录"}
-                          </span>
-                        </button>
-                      );
-                    })}
+          {/* ================= 右主区：抬头 + ★|🔍 + 配置微卡 + 模型列表 + 底部星光尘轨 ================= */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {quickOpen ? (
+              <>
+                <div className="ccode-picker-search-bar ccode-search-shell shrink-0">
+                  <Search size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜模型、配置或 Agent…（空着即看收藏）"
+                    aria-label="搜索模型、配置或 Agent"
+                    className="min-w-0 flex-1 bg-transparent text-xs text-l1 placeholder:text-l4 outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        setSearchQuery("");
+                        searchInputRef.current?.focus();
+                      }}
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l1"
+                    >
+                      <X size={11} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeQuick}
+                    className="shrink-0 rounded-md bg-l1/[0.06] px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                  >
+                    返回
+                  </button>
+                </div>
+
+                <div ref={bodyRef} className={scrollBody}>
+                  {searchQuery.trim() ? (
+                    <>
+                      <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-micro text-l4">
+                        <span>全库搜索结果</span>
+                        <span className="font-mono tabular-nums">{searchHits.length}</span>
+                      </div>
+                      {searchHits.length === 0 ? (
+                        <p className={note}>没有找到匹配「{searchQuery.trim()}」的模型或配置。</p>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          {searchHits.map((hit) => {
+                            const blocked = hit.model ? nonChatReason(hit.model) : null;
+                            const isCurrent =
+                              hit.profileId === activeProfile?.id && hit.model === activeModel;
+                            return (
+                              <li key={`${hit.agentId}\t${hit.profileId}\t${hit.model}`}>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(blocked)}
+                                  data-selected={isCurrent}
+                                  className={`${twoLine(isCurrent)} disabled:cursor-default disabled:opacity-45`}
+                                  onClick={() =>
+                                    handleApplyDirect({ profileId: hit.profileId, model: hit.model })
+                                  }
+                                >
+                                  <span className="mt-0.5 shrink-0">
+                                    {hit.agentId === DIRECT_API_AGENT_ID ? (
+                                      <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
+                                    ) : (
+                                      <AgentMark agentId={hit.agentId} decorative />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-xs font-medium leading-[18px] text-l1">
+                                      {hit.displayModel}
+                                    </span>
+                                    <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
+                                      {hit.agentLabel} · {hit.profileName}
+                                    </span>
+                                  </span>
+                                  {isCurrent && (
+                                    <Check
+                                      size={14}
+                                      strokeWidth={2.2}
+                                      aria-hidden="true"
+                                      className="mt-0.5 shrink-0 text-cta-pill-text"
+                                    />
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between px-2 pb-1 pt-0.5 text-micro text-l4">
+                        <span>常用收藏</span>
+                        <span className="font-mono tabular-nums">{validFavorites.length}</span>
+                      </div>
+                      {validFavorites.length === 0 ? (
+                        <p className={note}>
+                          把鼠标移到模型行上点星标，常用搭配会与主聊天层同步收藏在这里。
+                        </p>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          {validFavorites.map((fav) => {
+                            const prof = visibleProfiles.find((p) => p.id === fav.profileId) ?? null;
+                            const label =
+                              fav.agentId === DIRECT_API_AGENT_ID
+                                ? "直连网关"
+                                : (AGENTS.find((a) => a.id === fav.agentId)?.label ?? fav.agentId);
+                            const mInfo = fav.model
+                              ? nameOf(fav.agentId, prof, fav.model)
+                              : { text: "按配置默认", tip: "按配置默认" };
+                            const isCurrent =
+                              fav.profileId === activeProfile?.id && fav.model === activeModel;
+                            return (
+                              <li
+                                key={`${fav.agentId}\t${fav.profileId}\t${fav.model}`}
+                                className="group/fav flex items-center gap-0.5"
+                              >
+                                <button
+                                  type="button"
+                                  data-selected={isCurrent}
+                                  className={`${twoLine(isCurrent)} flex-1`}
+                                  onClick={() =>
+                                    handleApplyDirect({
+                                      profileId: fav.profileId,
+                                      model: fav.model,
+                                      effort: fav.effort || null,
+                                    })
+                                  }
+                                >
+                                  <span className="mt-0.5 shrink-0">
+                                    {fav.agentId === DIRECT_API_AGENT_ID ? (
+                                      <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
+                                    ) : (
+                                      <AgentMark agentId={fav.agentId} decorative />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-xs font-medium leading-[18px] text-l1">
+                                      {mInfo.text}
+                                    </span>
+                                    <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
+                                      {label}
+                                      {prof ? ` · ${prof.name}` : ""}
+                                    </span>
+                                  </span>
+                                  {isCurrent && (
+                                    <Check
+                                      size={14}
+                                      strokeWidth={2.2}
+                                      aria-hidden="true"
+                                      className="mt-0.5 shrink-0 text-cta-pill-text"
+                                    />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`取消收藏 ${mInfo.text}`}
+                                  title="取消收藏"
+                                  onClick={() =>
+                                    toggleFav({
+                                      agentId: fav.agentId,
+                                      profileId: fav.profileId,
+                                      model: fav.model,
+                                    })
+                                  }
+                                  className="inline-flex size-6 shrink-0 items-center justify-center rounded text-warn-text hover:bg-hover"
+                                >
+                                  <Star size={12} strokeWidth={1.8} fill="currentColor" aria-hidden="true" />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="shrink-0 border-b border-hairline/80">
+                  <div className="flex h-9 items-center justify-between gap-2 px-2.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {!showRail && viewAgentId && (
+                        viewAgentId === DIRECT_API_AGENT_ID ? (
+                          <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+                        ) : (
+                          <AgentMark agentId={viewAgentId} decorative />
+                        )
+                      )}
+                      <span className="truncate text-xs font-medium text-l1">{viewAgentLabel}</span>
+                      {!showProfileCards && viewProfile?.name && (
+                        <span className="min-w-0 truncate text-micro text-l4">{viewProfile.name}</span>
+                      )}
+                      <span
+                        className={`shrink-0 text-micro ${
+                          viewCapInfo.tone === "warn"
+                            ? "text-warn-text"
+                            : viewAgentId === DIRECT_API_AGENT_ID
+                              ? "text-cta"
+                              : "text-l4"
+                        }`}
+                        title={viewCapInfo.detail}
+                      >
+                        · {viewCapInfo.short}
+                      </span>
+                    </div>
+                    <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
+                      <button
+                        type="button"
+                        data-quick-fav
+                        aria-label="常用收藏"
+                        title="查看常用收藏（与主聊天层互通）"
+                        onClick={() => openQuick(false)}
+                        className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                      >
+                        <Star
+                          size={11}
+                          strokeWidth={1.9}
+                          fill={validFavorites.length > 0 ? "currentColor" : "none"}
+                          className={validFavorites.length > 0 ? "text-warn-text" : ""}
+                          aria-hidden="true"
+                        />
+                        {validFavorites.length > 0 && (
+                          <span className="font-mono text-micro tabular-nums text-l3">{validFavorites.length}</span>
+                        )}
+                      </button>
+                      <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
+                      <button
+                        type="button"
+                        data-quick-search
+                        aria-label="搜索模型与配置"
+                        title="搜索模型与配置（弹层开着时直接打字也能搜）"
+                        onClick={() => openQuick(true)}
+                        className="inline-flex h-5 items-center justify-center rounded px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
+                      >
+                        <Search size={11.5} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                )}
 
-                {whoProfiles.length > 0 && (
-                  <>
-                    <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
-                    <h4 className={section}>配置</h4>
-                    <ul className="space-y-0.5">
-                      {whoProfiles.map((p) => {
-                        const selected = activeProfile?.id === p.id;
-                        const subHint =
-                          p.accountType === "official"
-                            ? (p.officialRef?.accountHint || p.models[0] || "CLI 登录")
-                            : (p.models[0] || null);
+                  {/* 多配置紧凑轻胶囊（与 ChatModelMenu 同款 .ccode-picker-pchip，含余量/余额摘要） */}
+                  {showProfileCards && (
+                    <div
+                      role="tablist"
+                      aria-label={`${viewAgentLabel} 的配置`}
+                      className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto px-2.5 pb-2 pt-0.5"
+                    >
+                      {viewProfiles.map((p) => {
+                        const isOfficial = p.accountType === "official";
+                        const quota = profileCardQuota(p, planQuotaRows, walletBalanceRows, gateways);
+                        const rightTag = quota?.shortText ?? (isOfficial ? (p.officialRef?.accountHint || "CLI 登录") : null);
+                        const dotTone =
+                          quota?.tone === "danger"
+                            ? "bg-err-text"
+                            : quota?.tone === "warn"
+                              ? "bg-warn-text"
+                              : quota
+                                ? "bg-ok-text"
+                                : null;
+                        const chipActive = p.id === viewProfile?.id;
                         return (
-                          <li key={p.id}>
+                          <button
+                            key={p.id}
+                            type="button"
+                            data-active={chipActive}
+                            disabled={disabled}
+                            onClick={() => handleSelectProfile(p)}
+                            className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
+                            title={[p.name, p.models[0] || null, quota?.fullText].filter(Boolean).join(" · ")}
+                          >
+                            {dotTone && <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotTone}`} />}
+                            <span className={`truncate text-xs ${chipActive ? "font-medium text-l1" : "text-l2"}`}>
+                              {p.name}
+                            </span>
+                            {rightTag && (
+                              <span
+                                className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
+                                  quota?.tone === "danger"
+                                    ? "text-err-text"
+                                    : quota?.tone === "warn"
+                                      ? "text-warn-text"
+                                      : quota && chipActive
+                                        ? "text-cta-pill-text"
+                                        : "text-l4"
+                                }`}
+                              >
+                                {rightTag}
+                              </span>
+                            )}
+                            {quota?.remainPct != null && (
+                              <span className="ccode-picker-pchip-bar" data-tone={quota.tone} aria-hidden="true">
+                                <span style={{ width: `${Math.max(4, Math.min(100, quota.remainPct))}%` }} />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 中区：滚动模型列表 */}
+                <div ref={bodyRef} className={scrollBody}>
+                  {!viewProfile ? (
+                    <div className="space-y-2 px-1 py-2">
+                      <p className={note}>还没有可用连接，先去「连接」页添加一条。</p>
+                      {onAddConnection && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            onAddConnection();
+                          }}
+                          className="rounded-md border border-hairline bg-inset px-2.5 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
+                        >
+                          去连接页添加
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <ul className="space-y-0.5" role="listbox" aria-label="模型列表">
+                      {rawModels.map((m) => {
+                        const selected = isViewingActiveProfile && activeModel === m;
+                        const info = m ? nameOf(viewAgentId, viewProfile, m) : { text: "按配置默认", tip: "按配置默认" };
+                        const capText = m ? caps.labels[m] : "";
+                        const noVision = hasImages && m && caps.vision[m] === false;
+                        const blocked = m ? nonChatReason(m) : null;
+                        const faved =
+                          Boolean(viewAgentId) &&
+                          isFavoriteTarget(favorites, {
+                            agentId: viewAgentId!,
+                            profileId: viewProfile.id,
+                            model: m,
+                          });
+                        return (
+                          <li key={m || "__default__"} className="group/mrow flex items-center gap-0.5">
                             <button
                               type="button"
+                              role="option"
+                              aria-selected={selected}
                               data-selected={selected}
-                              className={item(selected)}
-                              onClick={() => handleSelectProfile(p)}
+                              disabled={Boolean(blocked) || disabled}
+                              title={blocked ? `${info.tip} · ${blocked}` : info.tip}
+                              onClick={() => handleSelectModel(m)}
+                              className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:opacity-45 ${
+                                selected ? "ccode-popover-row-active text-l1" : "text-l2 hover:text-l1"
+                              }`}
                             >
-                              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                              {subHint && (
-                                <span className="max-w-[8.5rem] shrink-0 truncate font-mono text-micro text-l4">
-                                  {subHint}
-                                </span>
-                              )}
-                              {mark(selected)}
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-xs font-medium">{info.text}</span>
+                                {(capText || noVision || blocked) && (
+                                  <span className="block truncate text-micro leading-4 text-l4">
+                                    {blocked ?? capText}
+                                    {noVision ? `${capText ? " · " : ""}看不了图` : ""}
+                                  </span>
+                                )}
+                              </span>
+                              <Check
+                                size={13}
+                                strokeWidth={2.2}
+                                aria-hidden="true"
+                                className={`shrink-0 ${selected ? "text-cta-pill-text" : "invisible"}`}
+                              />
                             </button>
+                            {viewAgentId && !blocked && (
+                              <button
+                                type="button"
+                                aria-label={faved ? `取消收藏 ${info.text}` : `收藏 ${info.text}`}
+                                title={faved ? "取消收藏" : "收藏到常用搭配"}
+                                onClick={() =>
+                                  toggleFav({
+                                    agentId: viewAgentId,
+                                    profileId: viewProfile.id,
+                                    model: m,
+                                  })
+                                }
+                                className={`inline-flex size-6 shrink-0 items-center justify-center rounded transition-opacity hover:bg-hover ${
+                                  faved
+                                    ? "text-warn-text opacity-100"
+                                    : "text-l4 opacity-0 group-hover/mrow:opacity-100 focus-visible:opacity-100"
+                                }`}
+                              >
+                                <Star
+                                  size={11.5}
+                                  strokeWidth={1.8}
+                                  fill={faved ? "currentColor" : "none"}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
                           </li>
                         );
                       })}
                     </ul>
-                  </>
-                )}
-
-                {onAddConnection && (
-                  <>
-                    <div className="mx-1.5 my-1.5 h-px bg-hairline/80" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpen(false);
-                        onAddConnection();
-                      }}
-                      className="flex h-7 w-full items-center rounded-md px-2 text-left text-xs text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      去连接页添加
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              {effortChoices && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setView("main")}
-                    className="flex h-7 w-full shrink-0 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                  >
-                    <ChevronLeft size={13} strokeWidth={1.8} aria-hidden="true" />
-                    <span className="text-xs">思考强度</span>
-                  </button>
-                  <div className="mx-1.5 my-1 h-px shrink-0 bg-hairline/80" />
-                </>
-              )}
-              <button
-                type="button"
-                onClick={openWho}
-                className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
-              >
-                {activeAgentId === DIRECT_API_AGENT_ID ? (
-        <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
-      ) : activeAgentId ? (
-        <AgentMark agentId={activeAgentId} />
-      ) : null}
-                <span className="truncate text-xs font-medium">{activeAgentLabel ?? "选择 Agent"}</span>
-                {activeProfileName && (
-                  <span className="min-w-0 truncate text-xs text-l3">{activeProfileName}</span>
-                )}
-                <span className="ml-auto flex shrink-0 items-center gap-0.5 text-micro text-l4 transition-colors group-hover:text-l2">
-                  换
-                  <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                </span>
-              </button>
-
-              <div className="flex shrink-0 items-center justify-between px-2 pb-1 pt-1.5 text-micro">
-                <span className="font-medium text-l3">模型</span>
-                {isBound ? (
-                  <button
-                    type="button"
-                    onClick={handleResetDefault}
-                    className="rounded px-1 py-0.5 text-micro text-l4 hover:bg-hover hover:text-l1"
-                    title={`清除专属指定，恢复${defaultLabel}（${defaultSummary}）`}
-                  >
-                    {defaultLabel}
-                  </button>
-                ) : (
-                  <span className="text-l4">{defaultLabel}</span>
-                )}
-              </div>
-
-              {rawModels.length >= 6 && (
-                <div className="mx-1 mb-1 flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-inset px-2">
-                  <Search size={12} className="shrink-0 text-l4" aria-hidden="true" />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="筛选模型…"
-                    aria-label="筛选模型"
-                    className="w-full min-w-0 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
-                  />
-                </div>
-              )}
-
-              <div ref={bodyRef} className={scrollBody}>
-                <ul className="space-y-0.5" role="listbox" aria-label="模型列表">
-                  {filteredModels.length === 0 ? (
-                    <li className={note}>没有匹配的模型</li>
-                  ) : (
-                    filteredModels.map((m) => {
-                      const selected = activeModel === m;
-                      const info = m ? nameOf(m) : { text: "CLI 默认", tip: "CLI 默认" };
-                      const capText = m ? caps.labels[m] : "";
-                      const noVision = hasImages && m && caps.vision[m] === false;
-                      return (
-                        <li key={m || "__default__"}>
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            data-selected={selected}
-                            title={info.tip}
-                            onClick={() => handleSelectModel(m)}
-                            className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover ${
-                              selected ? "ccode-popover-row-active text-l1" : "text-l2 hover:text-l1"
-                            }`}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-xs font-medium">{info.text}</span>
-                              {(capText || noVision) && (
-                                <span className="block truncate text-micro leading-4 text-l4">
-                                  {capText}
-                                  {noVision ? `${capText ? " · " : ""}看不了图` : ""}
-                                </span>
-                              )}
-                            </span>
-                            {mark(selected)}
-                          </button>
-                        </li>
-                      );
-                    })
                   )}
-                </ul>
-              </div>
+                </div>
 
-              <p className="mx-1 mt-1 flex shrink-0 items-center gap-1.5 border-t border-hairline px-1 pb-0.5 pt-1.5 text-micro leading-4 text-l4">
-                <Info size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                <span className="truncate">
-                  {capInfo.short} · {syncNote}
-                </span>
-              </p>
-            </>
-          )}
+                {/* 底部固定底舱：星光尘轨 / 自动晶柱 + 同步说明与恢复默认 */}
+                <div className="ccode-picker-dock">
+                  {effortChoices ? (
+                    <EffortSlider
+                      choices={effortChoices}
+                      current={isViewingActiveProfile ? activeEffort : ""}
+                      onCommit={handleSelectEffort}
+                      disabled={disabled}
+                    />
+                  ) : unavailableEffort ? (
+                    <AutoEffortCrystal
+                      label={unavailableEffort.label}
+                      note={unavailableEffort.note}
+                    />
+                  ) : null}
+                  <div className="mt-1 flex shrink-0 items-center justify-between gap-2 border-t border-hairline/70 px-1 pt-1.5 text-micro leading-4 text-l4">
+                    <span className="flex min-w-0 items-center gap-1.5" title={defaultSummary ? `${syncNote}\n默认：${defaultSummary}` : syncNote}>
+                      <Info size={11.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      <span className="truncate">{syncNote}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {isBound ? (
+                        <button
+                          type="button"
+                          onClick={handleResetDefault}
+                          title={`清除专属指定，恢复${defaultLabel}（${defaultSummary}）`}
+                          className="rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                        >
+                          恢复默认
+                        </button>
+                      ) : (
+                        <span className="text-micro text-l4">{defaultLabel}</span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

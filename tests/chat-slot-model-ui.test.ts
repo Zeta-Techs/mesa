@@ -206,18 +206,15 @@ test("ChatSlotModelMenu opens effort slider when injectable, switches models, an
       assert.ok(dialog, "点击模型芯片必须弹出菜单");
       assert.match(dialog.textContent ?? "", /medium/);
       assert.match(dialog.textContent ?? "", /同步保存到项目助手配置/);
+      assert.ok(dialog.querySelector('nav[aria-label="选择 Agent"]'), "多 Agent 时一屏式菜单应显示左栏 Agent 图标轨");
+      assert.ok(dialog.querySelector('[data-quick-search]'), "右上应提供速达搜索入口");
+      assert.ok(dialog.querySelector('[data-quick-fav]'), "右上应提供常用收藏入口");
 
-      // 切到模型屏并选 claude-opus-4-6
-      const modelNavBtn = Array.from(dialog.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("claude-sonnet-4-6"),
-      )!;
-      await act(async () => {
-        modelNavBtn.click();
-      });
+      // 一屏直选 claude-opus-4-6（不再需要切屏）
       const opusBtn = Array.from(doc.querySelectorAll('[role="option"]')).find((b) =>
         b.textContent?.includes("claude-opus-4-6"),
       ) as HTMLButtonElement;
-      assert.ok(opusBtn);
+      assert.ok(opusBtn, "一屏式菜单打开即直接露出当前连接的模型列表");
       await act(async () => {
         opusBtn.click();
       });
@@ -225,6 +222,28 @@ test("ChatSlotModelMenu opens effort slider when injectable, switches models, an
         profileId: "p-cc",
         model: "claude-opus-4-6",
         effort: "medium",
+      });
+
+      // 重新点开：切左轨 Codex → 露出 gpt-5.4 并可点击选中；也支持速达搜索直选
+      await act(async () => {
+        trigger.click();
+      });
+      const codexRailBtn = doc.querySelector('[data-rail-agent="codex"]') as HTMLButtonElement;
+      assert.ok(codexRailBtn);
+      await act(async () => {
+        codexRailBtn.click();
+      });
+      const gptOption = Array.from(doc.querySelectorAll('[role="option"]')).find((b) =>
+        b.textContent?.includes("gpt-5.4"),
+      ) as HTMLButtonElement;
+      assert.ok(gptOption, "点击左轨 Codex 应切换右侧模型列表");
+      await act(async () => {
+        gptOption.click();
+      });
+      assert.deepEqual(saved.at(-1), {
+        profileId: "p-cx",
+        model: "gpt-5.4",
+        effort: null,
       });
 
       // 重新点开并恢复默认
