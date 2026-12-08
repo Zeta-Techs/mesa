@@ -106,13 +106,7 @@ impl PtyManager {
         for (id, entry) in entries {
             entry.flow.close();
             workers.push(std::thread::spawn(move || {
-                crate::chat_channel::close_for_pty(&id);
-                if let Some(live) = entry.live {
-                    terminate_pty_child(live.child);
-                }
-                if let Some(pid) = entry.headless_pid {
-                    kill_process_tree(pid);
-                }
+                stop_entry_processes(&id, entry.live, entry.headless_pid);
                 if let Some(id) = entry.run_id {
                     let _ = crate::runs::close_run_with_result(
                         &id,
@@ -2867,6 +2861,22 @@ pub fn pty_ack(manager: tauri::State<'_, PtyManager>, pty_id: String, units: usi
     }
 }
 
+/// 正常停机时发 SIGTERM 后等进程树自行收尾的宽限期（超时再 SIGKILL 兜底）。
+/// 覆盖 Codex / Claude 等 CLI 通知 MCP（含 Computer Use）清理外部状态与释放文件锁所需时间，
+/// 又不拖慢关标签或应用退出。
+pub(crate) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_millis(800);
+
+#[cfg(unix)]
+fn send_signal(sig: &str, target: &str) -> bool {
+    // 用 /bin/kill 绝对路径：打包版 GUI 的 PATH 很短
+    std::process::Command::new("/bin/kill")
+        .args([sig, target])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// unix 下终止子进程的整个进程组：portable-pty spawn 时子进程已 setsid
 ///（pid == pgid），kill 负 pgid 连带杀掉 agent 拉起的子孙。只杀直接子进程
 /// 会让持有 PTY slave 的子孙成孤儿，reader 线程永远等不到 EOF。
@@ -2875,10 +2885,37 @@ pub fn pty_ack(manager: tauri::State<'_, PtyManager>, pty_id: String, units: usi
 /// entry 随本函数 drop 时 master 关闭，内核会向 slave 前台进程组发 SIGHUP 兜底。
 #[cfg(unix)]
 pub(crate) fn kill_process_group(pid: u32) {
-    // 用 /bin/kill 绝对路径：打包版 GUI 的 PATH 很短；负 pid 表示整个进程组
-    let _ = std::process::Command::new("/bin/kill")
-        .args(["-KILL", &format!("-{pid}")])
-        .status();
+    if pid <= 1 {
+        return;
+    }
+    // 负 pid 表示整个进程组
+    send_signal("-KILL", &format!("-{pid}"));
+}
+
+/// 采集 root 的全部子孙（含各自的 pgid），必须在杀父进程之前调用：
+/// 父一死，子孙就过继给 1 号进程，按 ppid 再也找不回
+#[cfg(unix)]
+fn snapshot_descendants_with_pgid(pid: u32) -> Vec<(u32, u32)> {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut parents: Vec<(u32, u32)> = Vec::new();
+    let mut pgids: HashMap<u32, u32> = HashMap::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut it = line.split_whitespace().map(|n| n.parse::<u32>().ok());
+        let (Some(p), Some(pp), Some(pg)) = (it.next().flatten(), it.next().flatten(), it.next().flatten()) else {
+            continue;
+        };
+        parents.push((p, pp));
+        pgids.insert(p, pg);
+    }
+    descendants_in(pid, &parents)
+        .into_iter()
+        .map(|d| (d, pgids.get(&d).copied().unwrap_or(0)))
+        .collect()
 }
 
 /// 连同另起了进程组的子孙一起杀（unix）：brew 把 curl 放进它自己的进程组，`kill_process_group`
@@ -2886,23 +2923,10 @@ pub(crate) fn kill_process_group(pid: u32) {
 /// 必须在杀父进程之前取：父一死，子孙就挂到 1 号进程下面，按 ppid 再也找不回
 #[cfg(unix)]
 pub(crate) fn kill_descendants(pid: u32) {
-    let Ok(out) = std::process::Command::new("/bin/ps")
-        .args(["-A", "-o", "pid=", "-o", "ppid="])
-        .output()
-    else {
-        return;
-    };
-    let table: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let mut it = l.split_whitespace().map(|n| n.parse::<u32>().ok());
-            Some((it.next()??, it.next()??))
-        })
-        .collect();
-    for child in descendants_in(pid, &table) {
-        let _ = std::process::Command::new("/bin/kill")
-            .args(["-KILL", &child.to_string()])
-            .status();
+    for (child, _) in snapshot_descendants_with_pgid(pid) {
+        if child > 1 {
+            send_signal("-KILL", &child.to_string());
+        }
     }
 }
 
@@ -2922,6 +2946,79 @@ fn descendants_in(root: u32, table: &[(u32, u32)]) -> Vec<u32> {
     out
 }
 
+#[cfg(unix)]
+fn any_pid_running(sys: &mut sysinfo::System, pids: &[sysinfo::Pid]) -> bool {
+    if pids.is_empty() {
+        return false;
+    }
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(pids),
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    pids.iter().any(|p| {
+        sys.process(*p).is_some_and(|proc| {
+            !matches!(proc.status(), sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead)
+        })
+    })
+}
+
+/// 优雅终止整棵进程树：unix 先向根进程组（或根进程）及另起进程组的子孙各发一次 SIGTERM，
+/// 宽限期内全部退出（含僵尸态）即返回，超时仍有存活再升级 SIGKILL；windows 沿用 taskkill /T /F。
+pub(crate) fn terminate_process_tree(pid: u32, grace: Duration) {
+    #[cfg(unix)]
+    {
+        if pid <= 1 {
+            return;
+        }
+        if grace.is_zero() {
+            kill_process_tree(pid);
+            return;
+        }
+        let descendants = snapshot_descendants_with_pgid(pid);
+        let mut watch_pids: Vec<sysinfo::Pid> = std::iter::once(pid)
+            .chain(descendants.iter().map(|&(d, _)| d).filter(|&d| d > 1))
+            .map(sysinfo::Pid::from_u32)
+            .collect();
+        watch_pids.dedup();
+        // 避免重复发两次 SIGTERM（不少 CLI 把第二次 SIGTERM 当立刻硬退）：
+        // 优先发进程组 -pid，非组长再单发 pid；子孙仅在不在 -pid 组时补发
+        let group_signaled = send_signal("-TERM", &format!("-{pid}"));
+        if !group_signaled {
+            send_signal("-TERM", &pid.to_string());
+        }
+        for &(d, pgid) in &descendants {
+            if d > 1 && (!group_signaled || pgid != pid) {
+                send_signal("-TERM", &d.to_string());
+            }
+        }
+        let mut sys = sysinfo::System::new();
+        let deadline = Instant::now() + grace;
+        while any_pid_running(&mut sys, &watch_pids) {
+            if Instant::now() >= deadline {
+                // 宽限期满仍有存活：杀新子孙 + 补杀初拍里可能已过继给 1 号进程的存活子孙 + 清整组与根进程
+                kill_descendants(pid);
+                for &(d, _) in &descendants {
+                    if d > 1 && any_pid_running(&mut sys, &[sysinfo::Pid::from_u32(d)]) {
+                        send_signal("-KILL", &d.to_string());
+                    }
+                }
+                kill_process_group(pid);
+                if any_pid_running(&mut sys, &[sysinfo::Pid::from_u32(pid)]) {
+                    send_signal("-KILL", &pid.to_string());
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = grace;
+        kill_process_tree(pid);
+    }
+}
+
 /// 连带终止子孙进程（非 PTY、走裸管道的超时路径专用）。
 ///
 /// 只杀直接子进程在 Windows 上必然留孤儿：`shell_cmd` 走的是 `cmd /C <script>`，
@@ -2936,9 +3033,7 @@ pub(crate) fn kill_process_tree(pid: u32) {
         kill_descendants(pid);
         kill_process_group(pid);
         if pid > 1 {
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-KILL", &pid.to_string()])
-                .status();
+            send_signal("-KILL", &pid.to_string());
         }
     }
     #[cfg(windows)]
@@ -2965,7 +3060,10 @@ pub(crate) fn kill_process_tree(pid: u32) {
 
 fn terminate_pty_child(mut child: Box<dyn Child + Send + Sync>) {
     if let Some(pid) = child.process_id() {
-        kill_process_tree(pid);
+        terminate_process_tree(pid, GRACEFUL_STOP_TIMEOUT);
+    }
+    if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+        return;
     }
     let _ = child.kill();
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -2984,18 +3082,32 @@ fn terminate_pty_child(mut child: Box<dyn Child + Send + Sync>) {
     }
 }
 
+/// 关闭单个终端条目关联的旁路、PTY 子进程与无头服务（先礼貌退出，超时再强杀），
+/// 并等旁路 sidecar 彻底停稳后再返回，避免重复发信号或过早关闭 Run。
+fn stop_entry_processes(pty_id: &str, live: Option<LivePty>, headless_pid: Option<u32>) {
+    let (sidecar_pid, sidecar_done) = crate::chat_channel::close_for_pty_handle(pty_id);
+    if let Some(live) = live {
+        let LivePty { writer, master, child } = live;
+        drop(writer);
+        drop(master);
+        terminate_pty_child(child);
+    }
+    if let Some(handle) = sidecar_done {
+        let _ = handle.join();
+    }
+    if let Some(pid) = headless_pid {
+        if sidecar_pid != Some(pid) {
+            terminate_process_tree(pid, GRACEFUL_STOP_TIMEOUT);
+        }
+    }
+}
+
 fn discard_spawned_pty(app: &AppHandle, manager: &PtyManager, id: &str) {
     let entry = manager.entries.lock().unwrap().remove(id);
     if let Some(mut entry) = entry {
         entry.flow.close();
         forget_cwd_file(&mut entry);
-        crate::chat_channel::close_for_pty(id);
-        if let Some(live) = entry.live {
-            terminate_pty_child(live.child);
-        }
-        if let Some(pid) = entry.headless_pid {
-            kill_process_tree(pid);
-        }
+        stop_entry_processes(id, entry.live, entry.headless_pid);
         let _ = app.emit(&format!("pty-exit-{id}"), -1);
     }
 }
@@ -3010,13 +3122,7 @@ pub async fn pty_kill(app: AppHandle, pty_id: String) -> Result<(), String> {
         if let Some(mut entry) = entry {
             entry.flow.close();
             forget_cwd_file(&mut entry);
-            crate::chat_channel::close_for_pty(&pty_id);
-            if let Some(live) = entry.live {
-                terminate_pty_child(live.child);
-            }
-            if let Some(pid) = entry.headless_pid {
-                kill_process_tree(pid);
-            }
+            stop_entry_processes(&pty_id, entry.live, entry.headless_pid);
             if let Some(run_id) = entry.run_id {
                 let _ = crate::runs::close_run_with_result(
                     &run_id,
@@ -3047,6 +3153,107 @@ mod tests {
         assert!(descendants_in(99, &table).is_empty());
         // 环（ps 读到一半进程号复用）不死循环
         assert_eq!(descendants_in(5, &[(6, 5), (5, 6)]), vec![6]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_process_tree_sends_single_sigterm_and_allows_cleanup() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let marker = std::env::temp_dir().join(format!(
+            "mesa-graceful-term-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        let script = format!(
+            "trap 'echo term >> \"{}\"; sleep 0.05; exit 0' TERM; echo ready; while true; do sleep 1 & wait $!; done",
+            marker.display()
+        );
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "ready");
+
+        terminate_process_tree(child.id(), Duration::from_secs(3));
+        let status = child.wait().unwrap();
+        let content = std::fs::read_to_string(&marker).unwrap_or_default();
+        let _ = std::fs::remove_file(&marker);
+        assert!(status.success(), "应由 SIGTERM 自行退出而非 SIGKILL: {status:?}");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines, vec!["term"], "应只收到一次 SIGTERM，不重复发信号");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_process_tree_signals_separate_pgid_descendant() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let marker = std::env::temp_dir().join(format!(
+            "mesa-graceful-child-{}.txt",
+            uuid::Uuid::new_v4()
+        ));
+        // set -m 让后台子任务独立成进程组，模拟另起进程组的外部插件/MCP 子进程
+        let script = format!(
+            "set -m; /bin/sh -c 'trap \"echo child >> \\\"{}\\\"; exit 0\" TERM; echo child-ready; while true; do sleep 1 & wait $!; done' & \
+             trap 'wait; exit 0' TERM; wait",
+            marker.display()
+        );
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "child-ready");
+
+        terminate_process_tree(child.id(), Duration::from_secs(3));
+        let status = child.wait().unwrap();
+        let content = std::fs::read_to_string(&marker).unwrap_or_default();
+        let _ = std::fs::remove_file(&marker);
+        assert!(status.success(), "父子均应在 SIGTERM 宽限期内优雅退出: {status:?}");
+        assert_eq!(content.trim(), "child");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_process_tree_escalates_to_sigkill_when_sigterm_ignored() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::CommandExt;
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; echo ready; while true; do sleep 1; done"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "ready");
+
+        terminate_process_tree(child.id(), Duration::from_millis(120));
+        let status = child.wait().unwrap();
+        assert_eq!(status.signal(), Some(9), "忽略 SIGTERM 时超时后必须升级 SIGKILL: {status:?}");
     }
 
     #[test]

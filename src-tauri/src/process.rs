@@ -1241,8 +1241,16 @@ pub(crate) fn capture_command_streaming_both(
     if timed_out || was_cancelled || failure.is_some() {
         #[cfg(windows)]
         job.terminate();
-        crate::pty::kill_process_tree(child.id());
-        let _ = child.kill();
+        if was_cancelled && !timed_out && failure.is_none() {
+            crate::pty::terminate_process_tree(child.id(), crate::pty::GRACEFUL_STOP_TIMEOUT);
+        } else {
+            crate::pty::kill_process_tree(child.id());
+        }
+        if let Ok(Some(value)) = child.try_wait() {
+            status = Some(value);
+        } else {
+            let _ = child.kill();
+        }
         let cleanup = Instant::now() + Duration::from_secs(2);
         while Instant::now() < cleanup {
             if status.is_none() {

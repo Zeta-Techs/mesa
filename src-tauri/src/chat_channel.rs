@@ -4282,9 +4282,18 @@ pub(crate) fn close_for_pty(pty_id: &str) {
     let _ = close_channel(pty_id);
 }
 
-/// 收旁路；返回收尾线程（先杀进程树再删旁路目录与 PID 文件，应用退出时等它杀完防止 macOS/Windows 残留）
-fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
-    let ch = registry().lock().ok().and_then(|mut r| r.remove(pty_id))?;
+/// 同 `close_for_pty`，并把接管的 sidecar PID 与异步收尾线程交回给调用方，
+/// 让 `pty.rs` 避免对同一个无头服务重复发信号，并等服务退出后再关闭 Run。
+pub(crate) fn close_for_pty_handle(pty_id: &str) -> (Option<u32>, Option<std::thread::JoinHandle<()>>) {
+    close_channel(pty_id)
+}
+
+/// 收旁路；返回接管的 sidecar PID 与收尾线程（先优雅终止进程树再删旁路目录与 PID 文件，
+/// 应用退出时等它收完防止 macOS/Windows 残留）
+fn close_channel(pty_id: &str) -> (Option<u32>, Option<std::thread::JoinHandle<()>>) {
+    let Some(ch) = registry().lock().ok().and_then(|mut r| r.remove(pty_id)) else {
+        return (None, None);
+    };
     ch.stop.store(true, Ordering::Release);
     if let Ok(mut r) = ch.replier.lock() {
         if let Some(Replier::Codex { stream } | Replier::Acp { stream }) = r.take() {
@@ -4296,11 +4305,11 @@ fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
     let pid = ch.sidecar_pid.lock().ok().and_then(|mut p| p.take());
     let dir = ch.dir.clone();
     if pid.is_none() && dir.is_none() {
-        return None;
+        return (None, None);
     }
-    Some(std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
         if let Some(pid) = pid {
-            crate::pty::kill_process_tree(pid);
+            crate::pty::terminate_process_tree(pid, crate::pty::GRACEFUL_STOP_TIMEOUT);
         }
         if let Some(dir) = dir {
             for _ in 0..10 {
@@ -4310,7 +4319,8 @@ fn close_channel(pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-    }))
+    });
+    (pid, Some(handle))
 }
 
 /// 应用退出
@@ -4319,7 +4329,7 @@ pub(crate) fn shutdown_all() {
         .lock()
         .map(|r| r.keys().cloned().collect())
         .unwrap_or_default();
-    let pending: Vec<_> = ids.iter().filter_map(|id| close_channel(id)).collect();
+    let pending: Vec<_> = ids.iter().filter_map(|id| close_channel(id).1).collect();
     // Windows：等收尾线程把 app-server 杀完再让应用退出（任务组是崩溃时的兜底），最多等 3 秒
     let deadline = Instant::now() + Duration::from_secs(3);
     for handle in pending {

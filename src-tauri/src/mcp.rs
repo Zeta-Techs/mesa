@@ -4622,6 +4622,12 @@ fn check_stdio_attempt(
         inject_pair(&mut envs, &mut missing, &pair.key, &pair.value);
     }
     command.envs(envs);
+    // 体检进程独立成组（unix），退出时能连同其子进程一并优雅收尾
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -4702,6 +4708,8 @@ fn check_stdio_attempt(
         let _ = tx.send(r);
     });
     let outcome = rx.recv_timeout(stdio_check_timeout(server));
+    // 先关 stdin（MCP stdio 标准退出信号），正常应答的 server 走先 SIGTERM 再强杀，超时挂死的直接强杀
+    drop(stdin);
     let pid = child.id();
     let mut stderr = child.stderr.take();
     let err_handle = std::thread::spawn(move || {
@@ -4711,8 +4719,14 @@ fn check_stdio_attempt(
         }
         buf
     });
-    crate::pty::kill_process_tree(pid);
-    let _ = child.kill();
+    if outcome.is_ok() {
+        crate::pty::terminate_process_tree(pid, crate::pty::GRACEFUL_STOP_TIMEOUT);
+    } else {
+        crate::pty::kill_process_tree(pid);
+    }
+    if !matches!(child.try_wait(), Ok(Some(_))) {
+        let _ = child.kill();
+    }
     let _ = child.wait();
     let err_bytes =
         crate::process::join_with_timeout(err_handle, std::time::Duration::from_secs(2));
