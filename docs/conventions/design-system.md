@@ -1084,8 +1084,7 @@ aria-live）。上下文圆环说明改自绘浮层（portal + 外层定位 / �
   （2026-10-22 用户截图：旧 `compact` 只把用户气泡和过程行压成 text-xs，回答却走 `.md-chat` 照常大，用户的字比回答小一截；过程行是 `<button>`，
   text-xs 还被 `button { font: inherit }` 吃掉；中途说明也不降级——`compact` 已删）。预览在 `.ccode-well` 里，外包 `.ccode-chat-in-well`
   按井的底色重混气泡令牌（`--color-chat-bubble` 是按 canvas 混的，井上看不见）；别的井里要放 ConversationView 也套这个类。
-  ②**栏宽按字数**：`.ccode-chat-column` = 聊天字号 × 52 + 2.5rem（回答一行约 52 字，Claude 约 45–50），对话流、输入框、chat 变体状态栏、
-  对话页回放同一个类，不再写 `max-w-4xl`。③**节奏与层级**：新问题前 1.75rem、连着的用户气泡 0.5rem（`.ccode-chat-user-row`）；做完的一轮里
+  ②**栏宽按字数并随宽屏舒展（2026-12-08 更新）**：`.ccode-chat-column` = `clamp(字号 × 52 + 1rem, 48cqi, 字号 × 68 + 1rem)`，外层由 `.ccode-chat-host`（`container-type: inline-size`）按当前对话区自身宽度独立测量——常规窗口、分屏或开侧栏时守住约 52 字（Mac 默认 768px），对话区宽于约 1600px（宽屏 / 全屏）时按 48% 平滑放宽，封顶约 68 字（Mac 默认 1000px，对齐大屏全屏约 40%–43% 占比）；对话流、输入框、chat 变体状态栏、项目群、负责人私聊、研讨与对话页回放同一个类，不再写 `max-w-4xl`。③**节奏与层级**：新问题前 1.75rem、连着的用户气泡 0.5rem（`.ccode-chat-user-row`）；做完的一轮里
   过程中的中途说明降到 l3 + 0.94 档（`.ccode-chat-aside`，还在写时不降）；段距 0.7em、行高 1.68（2026-12-04 方案 C 对照编辑排版本松开行间呼吸感，用户气泡 1.6，取代 2026-10-28 的 1.5）、序号 l3 等宽。④**用户长消息**：超过约 12 行
   （行高 × 13 量出来）收起 + 底部三行渐隐（`.ccode-chat-clamp`）+「展开全部」；**AI 回复不截断**，一律按 Markdown 排（原 4000 字截原文作废）。
   ⑤**中文排版**：`.md-chat` / 气泡 / 预览开 `text-autospace: normal` + `text-wrap: pretty` + `line-break: strict`，代码里 `no-autospace`；

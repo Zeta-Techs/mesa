@@ -1911,7 +1911,7 @@ export default function OwnerDmView({
       className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-hairline bg-canvas"
     >
       {/* 主区：顶栏 + 聊天层同款私聊流 + 聊天层输入卡与 32px 底栏 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
+      <div className="ccode-chat-host flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
         {/* 顶栏（§22.1 / 12-02 三钮规范：单行 h-9 与右栏工位顶线齐平，无 >_，终端收进 ⋯） */}
         <header className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline bg-canvas px-3">
           <button

@@ -2507,7 +2507,7 @@ export default function ChatSurface({
       data-chat-drop="1"
       className="relative flex h-full min-h-0 w-full bg-chat-canvas"
     >
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="ccode-chat-host relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* 新对话极简地平光晕（2026-12-06 用户拍板）：只在空态柔和托起底部微光，开聊后自动卸载零开销 */}
       {emptyLayout && newChatHorizonOn && (
         <div aria-hidden="true" data-new-chat-horizon="1" className="ccode-new-chat-horizon" />

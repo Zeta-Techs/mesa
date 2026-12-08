@@ -4179,12 +4179,22 @@ select:focus-visible {
   color: var(--color-l3);
   font-size: calc(var(--ccode-chat-fs, var(--chat-base)) * 0.94);
 }
-/* 栏宽按字数定：回答一行约 52 个汉字（Claude 约 45–50 个），换大字号栏跟着变宽，不再固定 max-w-4xl
-   （Mac 上 13.5px 一行近 58 字）。对话流、输入框、底部状态栏、对话回放同一个类。
-   对话流不再在栏内另加内边距（2026-10-25 用户：回答左缘、气泡右缘都比输入框缩进一截）：正文左缘＝输入框左缘、
-   气泡右缘＝输入框右缘；+1rem 给输入框里的 ＋ 与发送块留位，正文一行仍约 52 字 */
+/* 聊天列宿主容器：让 .ccode-chat-column 的 cqi 按当前对话区自身宽度算
+   （分屏、右栏展开、项目群、负责人私聊、研讨与对话回放各自独立测量，不误拿整窗宽） */
+.ccode-chat-host {
+  container-type: inline-size;
+}
+/* 栏宽按字数并随宽屏温和舒展（2026-10-21 起按字数，2026-12-08 用户拍板宽屏 / 全屏自动放宽）：
+   常规窗口、分屏或开侧栏时守住字号 × 52 + 1rem（Mac 默认 768px、约 52 汉字）；
+   对话区超过约 1600px 时按容器宽 48% 平滑舒展，封顶字号 × 68 + 1rem（Mac 默认 1000px、约 68 汉字，
+   大屏全屏占比约 40%–43%），换大字号栏跟着变宽。对话流、输入框、底部状态栏、项目群、私聊、研讨与回放共用。
+   对话流不再在栏内另加内边距（2026-10-25）：正文左缘＝输入框左缘、气泡右缘＝输入框右缘；+1rem 给输入框 ＋ 与发送块留位 */
 .ccode-chat-column {
-  max-width: calc(var(--ccode-chat-fs, var(--chat-base)) * 52 + 1rem);
+  max-width: clamp(
+    calc(var(--ccode-chat-fs, var(--chat-base)) * 52 + 1rem),
+    48cqi,
+    calc(var(--ccode-chat-fs, var(--chat-base)) * 68 + 1rem)
+  );
 }
 /* 输入框空态（45rem）与开聊后（栏宽）宽度不同：开聊沉底滑动时宽度跟着过渡，别在滑动起点瞬间变宽（像"放大"） */
 .ccode-composer-col {

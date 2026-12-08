@@ -2927,7 +2927,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
       </PaneNav>
 
       {/* 回放区（canvas 底）：与列表栏并列常驻，未选中显示空态 */}
-      <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+      <div className="ccode-chat-host flex min-w-0 flex-1 flex-col bg-canvas">
         {selectedConsult ? (
           <ConsultView
             key={`${selectedConsult.projectRoot}#${selectedConsult.id}`}

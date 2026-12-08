@@ -1260,7 +1260,7 @@ export default function ConsultView({
   ) : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="ccode-chat-host flex min-h-0 flex-1 flex-col">
       {/* 头部：标题 + 阶段胶囊 + 成员阵容 */}
       <div className={inChatPane ? "border-b border-hairline px-2 pb-2" : "border-b border-hairline bg-strip/35 px-3.5 pb-2.5 pt-1"}>
         <div className={`flex h-9 min-w-0 items-center ${inChatPane ? "gap-1.5 pl-1.5" : "gap-2"}`}>
@@ -1341,7 +1341,7 @@ export default function ConsultView({
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto [overflow-anchor:none]">
-        <div className="mx-auto max-w-5xl px-5 pb-6 pt-3">
+        <div className="mx-auto max-w-7xl px-5 pb-6 pt-3">
           {/* 问题：右侧气泡（同对话页你说的话） */}
           <div className="ccode-chat-column mx-auto flex flex-col items-end">
             <div className="max-w-[80%] rounded-2xl bg-chat-bubble px-3.5 py-2.5 ccode-chat-user">

@@ -119,8 +119,12 @@ test("CSS：聊天字号阶梯都从 --ccode-chat-fs 取比例，Windows 不被 
   }
   const win = css.slice(css.indexOf('[data-platform="windows"] .md-chat {'));
   assert.match(win.slice(0, win.indexOf("}")), /font-family: var\(--ccode-chat-ff/);
-  // 栏宽按字数定，对话流 / 输入框 / 状态栏 / 回放同一个类
-  assert.match(css, /\.ccode-chat-column \{\s*max-width: calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* \d+/);
+  // 栏宽按字数并随宽屏容器温和舒展（常规窗口守 52 字，宽屏 / 全屏按 48cqi 舒展到约 68 字）
+  assert.match(css, /\.ccode-chat-host \{\s*container-type: inline-size;\s*\}/);
+  assert.match(
+    css,
+    /\.ccode-chat-column \{\s*max-width: clamp\(\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 52 \+ 1rem\),\s*48cqi,\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 68 \+ 1rem\)\s*\);/,
+  );
   // 中文排版几项都在，代码里关掉自动间距
   assert.match(css, /text-autospace: normal/);
   assert.match(css, /text-wrap: pretty/);

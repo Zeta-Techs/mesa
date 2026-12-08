@@ -2741,7 +2741,7 @@ export default function ProjectAssistantPanel({
   if (embedded) {
     if (!open || !projectPath) return null;
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
+      <div className="ccode-chat-host flex min-h-0 flex-1 flex-col overflow-hidden bg-chat-canvas">
         {embeddedToolsHost === undefined ? (
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline px-3.5">
             <div className="flex min-w-0 items-center gap-2">
