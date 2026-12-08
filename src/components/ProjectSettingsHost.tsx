@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import ProjectSettingsDrawer from "./ProjectSettingsDrawer";
-import ProjectAgentsView from "./ProjectAgentsView";
-import ProjectSchedulesView from "./ProjectSchedulesView";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
 import { pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import type { ProjectDto } from "../types";
+
+const ProjectSettingsDrawer = lazy(() => import("./ProjectSettingsDrawer"));
+const ProjectAgentsView = lazy(() => import("./ProjectAgentsView"));
+const ProjectSchedulesView = lazy(() => import("./ProjectSchedulesView"));
 
 /**
  * 没有项目页的对话文件夹（附录 B）也要能打开项目设置：侧栏 ⋯「项目设置…」与兜底卡经
@@ -69,29 +70,31 @@ export default function ProjectSettingsHost() {
   const onError = (message: string) => toast(message, "error");
 
   return (
-    <ProjectSettingsDrawer
-      open={open}
-      onClose={close}
-      projectPath={project.path}
-      projectName={project.name}
-      workMode={project.workMode}
-      onProjectChanged={() => useAppStore.getState().bumpProjectsVersion()}
-      onError={onError}
-    >
-      {chatFolder && (
-        <>
-          <ProjectAgentsView
-            project={project}
-            onProjectChanged={setProject}
-            onError={onError}
-            chatOnly
-          />
-          <section aria-label="定时任务">
-            <h3 className="mb-2 text-xs font-medium text-l3">定时任务</h3>
-            <ProjectSchedulesView project={project} onError={onError} chatOnly />
-          </section>
-        </>
-      )}
-    </ProjectSettingsDrawer>
+    <Suspense fallback={null}>
+      <ProjectSettingsDrawer
+        open={open}
+        onClose={close}
+        projectPath={project.path}
+        projectName={project.name}
+        workMode={project.workMode}
+        onProjectChanged={() => useAppStore.getState().bumpProjectsVersion()}
+        onError={onError}
+      >
+        {chatFolder && (
+          <>
+            <ProjectAgentsView
+              project={project}
+              onProjectChanged={setProject}
+              onError={onError}
+              chatOnly
+            />
+            <section aria-label="定时任务">
+              <h3 className="mb-2 text-xs font-medium text-l3">定时任务</h3>
+              <ProjectSchedulesView project={project} onError={onError} chatOnly />
+            </section>
+          </>
+        )}
+      </ProjectSettingsDrawer>
+    </Suspense>
   );
 }

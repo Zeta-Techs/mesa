@@ -29,7 +29,6 @@ import { onAction, registerActionTypes } from "@tauri-apps/plugin-notification";
 import { sendSystemNotification } from "./system-notification";
 import { LIT_WATCH_SLOT } from "./skill-slots.ts";
 import ErrorBoundary from "./components/ErrorBoundary";
-import CommandPalette from "./components/CommandPalette";
 import { openQuickChat } from "./quick-chat-launch";
 import {
   LAST_PLACE_KEY,
@@ -40,7 +39,6 @@ import {
   serializeLastPlace,
 } from "./start-page";
 import { useInboxDecisionQueue } from "./use-inbox-queue";
-import WorkbenchApprovalPanel from "./components/WorkbenchApprovalPanel";
 import { parseRecoverableTerminalState, TERMINAL_TABS_STORAGE_KEY } from "./terminal-tab-persistence";
 import { nextUnread, sameKeys } from "./chat-unread";
 import {
@@ -53,19 +51,12 @@ import {
   type NavLocation,
 } from "./nav-history";
 import { clampRailWidth, parseRailWidth, RAIL_DEFAULT_REM, RAIL_WIDTH_KEY } from "./rail-width";
-import AskAiModal from "./components/AskAiModal";
-import FeedbackModal from "./components/FeedbackModal";
 import ProjectAssistantHost from "./components/ProjectAssistantHost";
 import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
 import ProjectSettingsHost from "./components/ProjectSettingsHost";
 import { toggleProjectAssistant } from "./assistant-actions";
-import {
-  HelpAboutDialog,
-  HelpDiagnosticsDialog,
-  HelpUpdateDialog,
-  type HelpDialogKind,
-} from "./components/HelpDialogs";
+import type { HelpDialogKind } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
@@ -165,9 +156,7 @@ import {
   useOnboardingRail,
 } from "./components/OnboardingGuide";
 import WindowControls from "./components/WindowControls";
-import PhoneDropDialog from "./components/PhoneDropDialog";
-import HelpRequestDialog from "./components/HelpRequestDialog";
-import PromptManager from "./components/PromptManager";
+import { usePromptStore } from "./prompt-store";
 import { usePhoneDropEvents, usePhoneDropStore } from "./phone-drop-store";
 import { phonePendingCount } from "./phone-drop";
 import { toast } from "./toast";
@@ -187,6 +176,31 @@ const TerminalPage = lazy(() => import("./pages/TerminalPage"));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
 const ExpertTeamsPage = lazy(() => import("./pages/ExpertTeamsPage"));
 const ConsultPage = lazy(() => import("./pages/ConsultPage"));
+// 非首屏必见的二级重型弹窗与抽屉：首次触发时才按需拉取 chunk，触发后保持挂载以完整保留关闭过渡动画
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
+const WorkbenchApprovalPanel = lazy(() => import("./components/WorkbenchApprovalPanel"));
+const PhoneDropDialog = lazy(() => import("./components/PhoneDropDialog"));
+const HelpRequestDialog = lazy(() => import("./components/HelpRequestDialog"));
+const PromptManager = lazy(() => import("./components/PromptManager"));
+const FeedbackModal = lazy(() => import("./components/FeedbackModal"));
+const AskAiModal = lazy(() => import("./components/AskAiModal"));
+const HelpAboutDialog = lazy(() =>
+  import("./components/HelpDialogs").then((m) => ({ default: m.HelpAboutDialog })),
+);
+const HelpDiagnosticsDialog = lazy(() =>
+  import("./components/HelpDialogs").then((m) => ({ default: m.HelpDiagnosticsDialog })),
+);
+const HelpUpdateDialog = lazy(() =>
+  import("./components/HelpDialogs").then((m) => ({ default: m.HelpUpdateDialog })),
+);
+
+function useEverTrue(active: boolean): boolean {
+  const [ever, setEver] = useState(active);
+  useEffect(() => {
+    if (active) setEver(true);
+  }, [active]);
+  return ever || active;
+}
 /** 聊天层那一格的两页：互切不放切页入场 */
 const CHAT_PANE_PAGES: ReadonlySet<string> = new Set(["terminal", "consult"]);
 // 启动后空闲时依次先载进来的大块（idle-preload.ts）：运行页、项目页最常去，文件预览编辑器（monaco）与 PDF 阅读第一次打开最慢
@@ -1585,6 +1599,13 @@ function App() {
   }, []);
   // 帮助菜单的三个内容弹窗（HelpDialogs）：诊断与日志 / 检查更新 / 关于
   const [helpDialog, setHelpDialog] = useState<HelpDialogKind | null>(null);
+  const mountApprovalPanel = useEverTrue(titleInboxQueue.openApprovalRow?.kind === "inbox");
+  const mountPhoneDialog = useEverTrue(usePhoneDropStore((s) => s.open));
+  const mountHelpReq = useEverTrue(useAppStore((s) => s.helpViewReq !== null));
+  const mountPromptManager = useEverTrue(usePromptStore((s) => s.manageOpen));
+  const mountFeedback = useEverTrue(feedbackOpen);
+  const mountHelpDialogs = useEverTrue(helpDialog !== null);
+  const mountAskAi = useEverTrue(useAppStore((s) => s.askAiReq !== null));
   // 帮助菜单/收件箱下拉的包裹层 ref：「点外面关闭」要放行菜单与触发钮自身的按下
   const helpRootRef = useRef<HTMLDivElement | null>(null);
   const inboxRootRef = useRef<HTMLDivElement | null>(null);
@@ -3305,26 +3326,30 @@ function App() {
                   </TitlebarPageContext.Provider>
                 )}
               </div>
-              <WorkbenchApprovalPanel
-                approval={
-                  titleInboxQueue.openApprovalRow?.kind === "inbox"
-                    ? titleInboxQueue.openApprovalRow.approval
-                    : null
-                }
-                project={titleInboxQueue.openApprovalRow?.project ?? null}
-                onClose={titleInboxQueue.closeApprovalPanel}
-                onAnswer={(decision) => {
-                  if (titleInboxQueue.openApprovalRow) {
-                    titleInboxQueue.answerApproval(titleInboxQueue.openApprovalRow, decision);
-                  }
-                }}
-                onConversation={() => {
-                  const row = titleInboxQueue.openApprovalRow;
-                  titleInboxQueue.closeApprovalPanel();
-                  setTitleInboxOpen(false);
-                  if (row?.kind === "inbox") runInboxAction(row.item);
-                }}
-              />
+              {mountApprovalPanel && (
+                <Suspense fallback={null}>
+                  <WorkbenchApprovalPanel
+                    approval={
+                      titleInboxQueue.openApprovalRow?.kind === "inbox"
+                        ? titleInboxQueue.openApprovalRow.approval
+                        : null
+                    }
+                    project={titleInboxQueue.openApprovalRow?.project ?? null}
+                    onClose={titleInboxQueue.closeApprovalPanel}
+                    onAnswer={(decision) => {
+                      if (titleInboxQueue.openApprovalRow) {
+                        titleInboxQueue.answerApproval(titleInboxQueue.openApprovalRow, decision);
+                      }
+                    }}
+                    onConversation={() => {
+                      const row = titleInboxQueue.openApprovalRow;
+                      titleInboxQueue.closeApprovalPanel();
+                      setTitleInboxOpen(false);
+                      if (row?.kind === "inbox") runInboxAction(row.item);
+                    }}
+                  />
+                </Suspense>
+              )}
               <div className={page === "workspaces" ? "h-full" : "hidden"}>
                 {visited.has("workspaces") && (
                   <TitlebarPageContext.Provider value={page === "workspaces" && expandedRail}>
@@ -3407,22 +3432,36 @@ function App() {
             <div id="ccode-assistant-dock" className="flex h-full min-h-0 shrink-0" />
           </div>
           {paletteOpen && (
-            <CommandPalette
-              onClose={() => setPaletteOpen(false)}
-              onQuickChat={() => void openQuickChat()}
-              onHelp={(target) => {
-                if (target === "feedback") setFeedbackOpen(true);
-                else setHelpDialog(target);
-              }}
-            />
+            <Suspense fallback={null}>
+              <CommandPalette
+                onClose={() => setPaletteOpen(false)}
+                onQuickChat={() => void openQuickChat()}
+                onHelp={(target) => {
+                  if (target === "feedback") setFeedbackOpen(true);
+                  else setHelpDialog(target);
+                }}
+              />
+            </Suspense>
           )}
-          <PhoneDropDialog />
-          <HelpRequestDialog />
+          {mountPhoneDialog && (
+            <Suspense fallback={null}>
+              <PhoneDropDialog />
+            </Suspense>
+          )}
+          {mountHelpReq && (
+            <Suspense fallback={null}>
+              <HelpRequestDialog />
+            </Suspense>
+          )}
           <ProjectAssistantHost />
           <ProjectFilePaneHost />
           <ConsultHost />
           <ProjectSettingsHost />
-          <PromptManager />
+          {mountPromptManager && (
+            <Suspense fallback={null}>
+              <PromptManager />
+            </Suspense>
+          )}
           <Modal
             open={settingsOpen}
             onClose={() => setSettingsOpen(false)}
@@ -3439,44 +3478,56 @@ function App() {
               />
             </Suspense>
           </Modal>
-          <FeedbackModal
-            open={feedbackOpen}
-            attachDiagnostics={feedbackDiag}
-            prefill={feedbackPrefill}
-            onClose={() => {
-              setFeedbackOpen(false);
-              setFeedbackDiag(null);
-              setFeedbackPrefill(null);
-            }}
-          />
-          <HelpDiagnosticsDialog
-            open={helpDialog === "diag"}
-            onClose={() => setHelpDialog(null)}
-            onOpenFull={() => {
-              setHelpDialog(null);
-              setSettingsSectionReq("diag");
-              setPage("settings");
-            }}
-            onAttachToFeedback={(path) => {
-              setHelpDialog(null);
-              setFeedbackDiag(path);
-              setFeedbackOpen(true);
-            }}
-          />
-          <HelpUpdateDialog
-            open={helpDialog === "update"}
-            onClose={() => setHelpDialog(null)}
-          />
-          <HelpAboutDialog
-            open={helpDialog === "about"}
-            onClose={() => setHelpDialog(null)}
-            onFeedback={() => {
-              setHelpDialog(null);
-              setFeedbackOpen(true);
-            }}
-            onCheckUpdate={() => setHelpDialog("update")}
-          />
-          <AskAiModal />
+          {mountFeedback && (
+            <Suspense fallback={null}>
+              <FeedbackModal
+                open={feedbackOpen}
+                attachDiagnostics={feedbackDiag}
+                prefill={feedbackPrefill}
+                onClose={() => {
+                  setFeedbackOpen(false);
+                  setFeedbackDiag(null);
+                  setFeedbackPrefill(null);
+                }}
+              />
+            </Suspense>
+          )}
+          {mountHelpDialogs && (
+            <Suspense fallback={null}>
+              <HelpDiagnosticsDialog
+                open={helpDialog === "diag"}
+                onClose={() => setHelpDialog(null)}
+                onOpenFull={() => {
+                  setHelpDialog(null);
+                  setSettingsSectionReq("diag");
+                  setPage("settings");
+                }}
+                onAttachToFeedback={(path) => {
+                  setHelpDialog(null);
+                  setFeedbackDiag(path);
+                  setFeedbackOpen(true);
+                }}
+              />
+              <HelpUpdateDialog
+                open={helpDialog === "update"}
+                onClose={() => setHelpDialog(null)}
+              />
+              <HelpAboutDialog
+                open={helpDialog === "about"}
+                onClose={() => setHelpDialog(null)}
+                onFeedback={() => {
+                  setHelpDialog(null);
+                  setFeedbackOpen(true);
+                }}
+                onCheckUpdate={() => setHelpDialog("update")}
+              />
+            </Suspense>
+          )}
+          {mountAskAi && (
+            <Suspense fallback={null}>
+              <AskAiModal />
+            </Suspense>
+          )}
           {/* 全局确认框宿主（confirmDialog）：z-70，压过一切覆盖层 */}
           <ConfirmDialogHost />
           {/* 系统隐私/通知权限引导宿主（openSystemPermissionGuide）：z-70 */}

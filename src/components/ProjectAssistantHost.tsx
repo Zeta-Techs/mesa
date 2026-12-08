@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import ProjectAssistantPanel from "./ProjectAssistantPanel";
 import { DockSwitch } from "./ProjectFilePaneHost";
+
+const ProjectAssistantPanel = lazy(() => import("./ProjectAssistantPanel"));
 import { dockOccupant } from "../project-file-pane";
 import { useAppStore } from "../store";
 import { pathKey, samePath } from "../path-utils";
@@ -207,46 +208,55 @@ export default function ProjectAssistantHost() {
       })
     : "";
 
+  const [everOpened, setEverOpened] = useState(() => !!req);
+  useEffect(() => {
+    if (req) setEverOpened(true);
+  }, [req]);
+
+  if (!everOpened && !req) return null;
+
   const panel = (
-    <ProjectAssistantPanel
-      open={!!req && (docked || !behind)}
-      onClose={closeAssistant}
-      dockSwitch={filePaneOpen ? <DockSwitch front="assistant" onSwitch={setDockFront} /> : undefined}
-      projectPath={path}
-      projectName={project?.name ?? path?.split(/[\\/]/).filter(Boolean).pop() ?? ""}
-      project={project}
-      stepCount={stepCount}
-      steps={steps}
-      where={where}
-      hideProjectName={docked && !!viewing?.samePath}
-      docked={
-        docked
-          ? {
-              width,
-              onResize: (w) => setWidth(clampAssistantWidth(w)),
-              onResizeEnd: () => {
-                try {
-                  localStorage.setItem(ASSISTANT_WIDTH_KEY, String(widthRef.current));
-                } catch {
-                  /* 存不下只是下次回默认宽 */
-                }
-              },
-            }
-          : null
-      }
-      ask={req?.question ? { question: req.question, focus: req.focus ?? null, nonce: req.nonce } : null}
-      onAction={(action, turn) => {
-        if (path) void runAssistantAction(action, turn, { path, project });
-      }}
-      onDispatch={async (order) => {
-        if (!path) throw new Error("项目助手已经关了");
-        const result = await dispatchWorkOrder({ order, projectPath: path, project });
-        invalidateAssistantSnapshot(path);
-        toast(result.note, "success");
-        return result;
-      }}
-      onProjectChanged={(next) => setProject(next)}
-    />
+    <Suspense fallback={null}>
+      <ProjectAssistantPanel
+        open={!!req && (docked || !behind)}
+        onClose={closeAssistant}
+        dockSwitch={filePaneOpen ? <DockSwitch front="assistant" onSwitch={setDockFront} /> : undefined}
+        projectPath={path}
+        projectName={project?.name ?? path?.split(/[\\/]/).filter(Boolean).pop() ?? ""}
+        project={project}
+        stepCount={stepCount}
+        steps={steps}
+        where={where}
+        hideProjectName={docked && !!viewing?.samePath}
+        docked={
+          docked
+            ? {
+                width,
+                onResize: (w) => setWidth(clampAssistantWidth(w)),
+                onResizeEnd: () => {
+                  try {
+                    localStorage.setItem(ASSISTANT_WIDTH_KEY, String(widthRef.current));
+                  } catch {
+                    /* 存不下只是下次回默认宽 */
+                  }
+                },
+              }
+            : null
+        }
+        ask={req?.question ? { question: req.question, focus: req.focus ?? null, nonce: req.nonce } : null}
+        onAction={(action, turn) => {
+          if (path) void runAssistantAction(action, turn, { path, project });
+        }}
+        onDispatch={async (order) => {
+          if (!path) throw new Error("项目助手已经关了");
+          const result = await dispatchWorkOrder({ order, projectPath: path, project });
+          invalidateAssistantSnapshot(path);
+          toast(result.note, "success");
+          return result;
+        }}
+        onProjectChanged={(next) => setProject(next)}
+      />
+    </Suspense>
   );
   // 始终经同一 Portal 挂进 #ccode-assistant-dock（常驻 ↔ 浮层抽屉切换时绝不卸载 ProjectAssistantPanel，拖动窗口大小不会丢掉发送中/流式会话）
   return dockEl

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Copy, File, FileText, Image as ImageIcon, MessageSquareText, Smartphone, Trash2 } from "lucide-react";
 import { Modal } from "./Modal";
-import OfficePreviewModal from "./OfficePreviewModal";
+
+const OfficePreviewModal = lazy(() => import("./OfficePreviewModal"));
 import {
   FoldMark,
   InlineNotice,
@@ -561,17 +562,19 @@ export default function PhoneDropDialog() {
         </div>
       </Modal>
       {previewItem?.path && (
-        <OfficePreviewModal
-          path={previewItem.path}
-          root={dirOf(previewItem.path)}
-          displayName={previewItem.name}
-          onClose={() => setPreviewId(null)}
-          extraAction={previewAction(previewItem)}
-          hasPrevious={previewIndex > 0}
-          hasNext={previewIndex < fileItems.length - 1}
-          onPrevious={() => setPreviewId(fileItems[previewIndex - 1]?.id ?? null)}
-          onNext={() => setPreviewId(fileItems[previewIndex + 1]?.id ?? null)}
-        />
+        <Suspense fallback={null}>
+          <OfficePreviewModal
+            path={previewItem.path}
+            root={dirOf(previewItem.path)}
+            displayName={previewItem.name}
+            onClose={() => setPreviewId(null)}
+            extraAction={previewAction(previewItem)}
+            hasPrevious={previewIndex > 0}
+            hasNext={previewIndex < fileItems.length - 1}
+            onPrevious={() => setPreviewId(fileItems[previewIndex - 1]?.id ?? null)}
+            onNext={() => setPreviewId(fileItems[previewIndex + 1]?.id ?? null)}
+          />
+        </Suspense>
       )}
     </>
   );

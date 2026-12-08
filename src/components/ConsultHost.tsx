@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import ConsultStartDialog from "./ConsultStartDialog";
 import { useAppStore } from "../store";
+
+const ConsultStartDialog = lazy(() => import("./ConsultStartDialog"));
 import { toast } from "../toast";
 import type { ConsultMaterial } from "../consult";
 import { scratchDir } from "../quick-chat-launch";
@@ -46,19 +47,28 @@ export default function ConsultHost() {
     ]).finally(() => setInitial(next));
   }, [req, clearReq]);
 
+  const [everOpened, setEverOpened] = useState(false);
+  useEffect(() => {
+    if (initial !== null) setEverOpened(true);
+  }, [initial]);
+
+  if (initial === null && !everOpened) return null;
+
   return (
-    <ConsultStartDialog
-      open={initial !== null}
-      onClose={() => setInitial(null)}
-      projects={projects}
-      scratchRoot={scratchRoot}
-      initial={initial}
-      onCreated={(projectRoot, id, members) => {
-        setInitial(null);
-        toast(`研讨开始了，${members} 家在答`, "success", {
-          actions: [{ label: "去看看", primary: true, onClick: () => showConsult(projectRoot, id) }],
-        });
-      }}
-    />
+    <Suspense fallback={null}>
+      <ConsultStartDialog
+        open={initial !== null}
+        onClose={() => setInitial(null)}
+        projects={projects}
+        scratchRoot={scratchRoot}
+        initial={initial}
+        onCreated={(projectRoot, id, members) => {
+          setInitial(null);
+          toast(`研讨开始了，${members} 家在答`, "success", {
+            actions: [{ label: "去看看", primary: true, onClick: () => showConsult(projectRoot, id) }],
+          });
+        }}
+      />
+    </Suspense>
   );
 }

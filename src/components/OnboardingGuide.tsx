@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../store";
 import { dismissToast, toast } from "../toast";
 import { AGENTS } from "../types";
@@ -14,7 +14,9 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from "../onboarding";
-import { OnboardingWizard } from "./OnboardingWizard";
+const OnboardingWizard = lazy(() =>
+  import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })),
+);
 
 /**
  * 上手引导的外壳（2026-10-29 改全屏向导后）：首次判定与自动弹出、官方账号探测、步骤完成后的右下角提示、
@@ -237,6 +239,15 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
     if (wizardOpen) dismissToast(TOAST_KEY);
   }, [wizardOpen]);
 
-  if (!facts) return null;
-  return <OnboardingWizard facts={facts} />;
+  const [wizardMounted, setWizardMounted] = useState(() => wizardOpen);
+  useEffect(() => {
+    if (wizardOpen) setWizardMounted(true);
+  }, [wizardOpen]);
+
+  if (!facts || (!wizardOpen && !wizardMounted)) return null;
+  return (
+    <Suspense fallback={null}>
+      <OnboardingWizard facts={facts} />
+    </Suspense>
+  );
 }
