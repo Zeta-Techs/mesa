@@ -7,6 +7,7 @@ import {
   GitBranch,
   House,
   Search,
+  Sparkles,
   Star,
   TriangleAlert,
 } from "lucide-react";
@@ -33,6 +34,11 @@ import {
   confirmPermissionChoice,
 } from "./ChatPermissionBadge";
 import { modelCapsLabel } from "../model-caps-label";
+import {
+  DIRECT_API_AGENT_ID,
+  DIRECT_GATEWAY_PREFIX,
+  directGatewaySlotProfiles,
+} from "../ai-profile-choice";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import {
   buildProjectAgentRoster,
@@ -97,6 +103,18 @@ export default function ProjectAgentsView({
   chatOnly?: boolean;
 }) {
   const profiles = useAppStore((state) => state.profiles);
+  const gateways = useAppStore((state) => state.gateways);
+  const directGwSlotProfiles = useMemo<SlotEligibleProfile[]>(
+    () =>
+      directGatewaySlotProfiles(gateways).map((g) => ({
+        id: g.id,
+        agent: g.agent,
+        name: g.name,
+        models: g.models,
+        gatewayId: g.gatewayId,
+      })),
+    [gateways],
+  );
   const agents = useAppStore((state) => state.agents ?? EMPTY_AGENTS);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
   const setPage = useAppStore((state) => state.setPage);
@@ -515,8 +533,11 @@ export default function ProjectAgentsView({
   const assistantBinding = taskBindings[ASSISTANT_BINDING_SLOT];
 
   const assistantSlotProfiles = useMemo(
-    () => profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === assistantBinding?.profile),
-    [profiles, hiddenProfiles, assistantBinding?.profile],
+    () => [
+      ...directGwSlotProfiles,
+      ...profiles.filter((p) => !hiddenProfiles.includes(p.id) || p.id === assistantBinding?.profile),
+    ],
+    [directGwSlotProfiles, profiles, hiddenProfiles, assistantBinding?.profile],
   );
 
   // 流程步骤清单（步骤组数据源）：步骤在 project.toml，ProjectDto 不带——挂载读一次，
@@ -1119,7 +1140,11 @@ export default function ProjectAgentsView({
                                     ? "none"
                                     : "discuss";
                               const subEligible =
-                                task === "schedule" ? scheduleProfiles : stepSlotProfiles;
+                                task === "schedule"
+                                  ? scheduleProfiles
+                                  : task === "discuss" || task === "consult"
+                                    ? [...directGwSlotProfiles, ...stepSlotProfiles]
+                                    : stepSlotProfiles;
                               const subSchedProfile =
                                 task === "schedule"
                                   ? (subBinding?.profile
@@ -1265,7 +1290,10 @@ export default function ProjectAgentsView({
             <ul className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-2">
               {(() => {
                 const revBinding = taskBindings[REVIEWER_BINDING_SLOT];
-                const revProfiles = stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent));
+                const revProfiles = [
+                  ...directGwSlotProfiles,
+                  ...stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent)),
+                ];
                 const revInheritedOk = Boolean(inherited.agentId && isReviewerInspectAgent(inherited.agentId));
                 const revBoundProfile = revBinding
                   ? revProfiles.find((p) => p.id === revBinding.profile)
@@ -1274,13 +1302,14 @@ export default function ProjectAgentsView({
                   (!revBinding && revInheritedOk) ||
                   Boolean(
                     revBoundProfile &&
+                      revBoundProfile.agent !== DIRECT_API_AGENT_ID &&
                       inherited.agentId &&
                       revBoundProfile.agent === inherited.agentId &&
                       (!inherited.profileId || revBoundProfile.id === inherited.profileId),
                   );
                 const revNote = revSameAsDefault
-                  ? "专门查初稿和定稿提意见、按 P0/P1/P2 分级且支持直接看图；当前与项目默认同源，建议换一家异构模型避开盲区"
-                  : "专门查初稿和定稿提意见、按 P0/P1/P2 分级且不改文件（支持 Claude Code / Codex / Kimi / Grok，选视觉模型可直接审图）";
+                  ? "专门查初稿和定稿提意见、按 P0/P1/P2 分级且支持直接看图；当前与项目默认同源，建议换一家异构模型或直连网关避开盲区"
+                  : "专门查初稿和定稿提意见、按 P0/P1/P2 分级且不改文件（支持直连网关或 Claude Code / Codex / Kimi / Grok，选视觉模型可直接审图）";
                 return (
                   <SlotCard
                     label="审稿人（只读）"
@@ -1369,11 +1398,18 @@ export default function ProjectAgentsView({
                                 : undefined
                             }
                             defaultOptionLabel="自动"
-                            eligibleProfiles={stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent))}
+                            eligibleProfiles={[
+                              ...directGwSlotProfiles,
+                              ...stepSlotProfiles.filter((p) => isReviewerInspectAgent(p.agent)),
+                            ]}
                             agents={agents}
                             defaultProfiles={defaultProfiles}
                             presetMode="discuss"
-                            disabled={saving || !stepSlotProfiles.some((p) => isReviewerInspectAgent(p.agent))}
+                            disabled={
+                              saving ||
+                              (directGwSlotProfiles.length === 0 &&
+                                !stepSlotProfiles.some((p) => isReviewerInspectAgent(p.agent)))
+                            }
                             onPick={(pid, mid, eff) => void saveSlotBinding(slot, pid, mid, eff ?? null, null)}
                             onClear={() => void saveSlotBinding(slot, "", "")}
                             onAdd={() => setPage("profiles")}
@@ -1867,7 +1903,9 @@ function SlotBindingPopover({
   const unbound = !boundProfile;
   const boundModelId = boundProfile ? resolveProfileModel(boundProfile.models, binding?.model) : "";
   const boundAgentLabel = boundProfile
-    ? (AGENTS.find((a) => a.id === boundProfile.agent)?.label ?? boundProfile.agent)
+    ? boundProfile.agent === DIRECT_API_AGENT_ID
+      ? "直连网关"
+      : (AGENTS.find((a) => a.id === boundProfile.agent)?.label ?? boundProfile.agent)
     : "";
   const boundPerm =
     boundProfile && (presetMode === "chat" || presetMode === "step")
@@ -1884,11 +1922,14 @@ function SlotBindingPopover({
 
   const availableAgents = useMemo(() => {
     const present = new Set(eligibleProfiles.map((p) => p.agent));
+    const directItem = present.has(DIRECT_API_AGENT_ID)
+      ? [{ id: DIRECT_API_AGENT_ID, label: "直连网关" }]
+      : [];
     const catalogMatched = AGENTS.filter((a) => present.has(a.id));
     const extras = Array.from(present)
-      .filter((id) => !AGENTS.some((a) => a.id === id))
+      .filter((id) => id !== DIRECT_API_AGENT_ID && !AGENTS.some((a) => a.id === id))
       .map((id) => ({ id, label: id }));
-    return [...catalogMatched, ...extras];
+    return [...directItem, ...catalogMatched, ...extras];
   }, [eligibleProfiles]);
 
   const initialAgentAndProfile = useCallback(() => {
@@ -1924,7 +1965,9 @@ function SlotBindingPopover({
     ? draftAgentId
     : (availableAgents[0]?.id ?? "");
   const activeAgentLabel =
-    AGENTS.find((a) => a.id === activeAgentId)?.label ?? activeAgentId;
+    activeAgentId === DIRECT_API_AGENT_ID
+      ? "直连网关"
+      : (AGENTS.find((a) => a.id === activeAgentId)?.label ?? activeAgentId);
   const agentProfiles = useMemo(
     () => eligibleProfiles.filter((p) => p.agent === activeAgentId),
     [eligibleProfiles, activeAgentId],
@@ -1950,6 +1993,11 @@ function SlotBindingPopover({
   const [comboLevels, setComboLevels] = useState<string[]>([]);
   useEffect(() => {
     if (!open || !supportsEffortPreset || !activeProfile?.id) {
+      return;
+    }
+    if (activeProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)) {
+      setEffortInjectable(false);
+      setComboLevels([]);
       return;
     }
     let cancelled = false;
@@ -2129,7 +2177,11 @@ function SlotBindingPopover({
           {boundProfile ? (
             <>
               <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-l1">
-                <AgentIcon agent={boundProfile.agent} label={boundAgentLabel} size={12} />
+                {boundProfile.agent === DIRECT_API_AGENT_ID ? (
+                  <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+                ) : (
+                  <AgentIcon agent={boundProfile.agent} label={boundAgentLabel} size={12} />
+                )}
                 <span className="truncate">{boundAgentLabel} · {boundProfile.name}</span>
               </span>
               <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-l3">
@@ -2239,7 +2291,11 @@ function SlotBindingPopover({
                       : "text-l2 hover:bg-hover hover:text-l1"
                   }`}
                 >
-                  <AgentIcon agent={a.id} label={a.label} size={12} />
+                  {a.id === DIRECT_API_AGENT_ID ? (
+                    <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+                  ) : (
+                    <AgentIcon agent={a.id} label={a.label} size={12} />
+                  )}
                   <span className="min-w-0 flex-1 truncate">{a.label}</span>
                 </button>
               );

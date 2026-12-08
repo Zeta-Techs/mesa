@@ -45,6 +45,13 @@ export function slotAgentCapability(
           tone: "neutral",
         };
   }
+  if (agentId === "direct-api") {
+    return {
+      short: "直连只读",
+      detail: "免启终端直接请求模型 · 可只读查项目文件与调用工具，绝不改文件",
+      tone: "ok",
+    };
+  }
   if (kind === "assistant") {
     if (TIER1_ASSISTANT_AGENTS.includes(agentId)) {
       return {

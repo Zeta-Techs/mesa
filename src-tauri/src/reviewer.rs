@@ -178,24 +178,46 @@ fn profile_readonly_eligible(p: &Profile, model: Option<&str>) -> bool {
         .is_some()
 }
 
-pub(crate) fn resolve_reviewer_binding<'a>(
+pub(crate) enum ReviewerBinding<'a> {
+    Profile(&'a Profile, Option<String>, Option<String>),
+    Direct(crate::direct_llm::DirectTarget, Option<String>),
+}
+
+pub(crate) fn resolve_reviewer_target<'a>(
     project: Option<&ProjectDto>,
     profiles: &'a [Profile],
-) -> Result<(&'a Profile, Option<String>, Option<String>), String> {
+) -> Result<ReviewerBinding<'a>, String> {
     let Some(proj) = project else {
         return Err("项目尚未注册，无法解析审稿人连接".into());
     };
     if let Some(binding) = proj.task_bindings.get("reviewer") {
+        if binding
+            .profile
+            .starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX)
+        {
+            let target = crate::direct_llm::resolve_direct_gateway_target(
+                &binding.profile,
+                binding.model.as_deref(),
+                binding.effort.as_deref(),
+                false,
+            )?
+            .ok_or_else(|| "审稿人绑定的直连网关已删除或不可用，请在「成员」页重新选择".to_string())?;
+            return Ok(ReviewerBinding::Direct(target, binding.effort.clone()));
+        }
         let Some(p) = profiles.iter().find(|p| p.id == binding.profile) else {
             return Err("审稿人绑定的连接已删除，请在「成员」页重新选择".into());
         };
         if !profile_readonly_eligible(p, binding.model.as_deref()) {
             return Err(format!(
-                "审稿人必须保持严格只读，当前绑定（{}）暂不支持内置只读或进程级只读，请在「成员」页换一条 API 连接或 Claude Code / Codex / Kimi / Grok",
+                "审稿人必须保持严格只读，当前绑定（{}）暂不支持内置只读或进程级只读，请在「成员」页换一条直连网关、API 连接或 Claude Code / Codex / Kimi / Grok",
                 p.agent
             ));
         }
-        return Ok((p, binding.model.clone(), binding.effort.clone()));
+        return Ok(ReviewerBinding::Profile(
+            p,
+            binding.model.clone(),
+            binding.effort.clone(),
+        ));
     }
     if let Some(agent) = proj.default_agent.as_deref().filter(|s| !s.trim().is_empty()) {
         let pid = proj.default_profiles.get(agent);
@@ -206,15 +228,15 @@ pub(crate) fn resolve_reviewer_binding<'a>(
         if let Some(p) = p {
             if !profile_readonly_eligible(p, model.as_deref()) {
                 return Err(format!(
-                    "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持只读审阅，本轮不出场；可在「成员」页为审稿人绑定 API 连接或 Claude Code / Codex / Kimi / Grok"
+                    "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持只读审阅，本轮不出场；可在「成员」页为审稿人绑定直连网关、API 连接或 Claude Code / Codex / Kimi / Grok"
                 ));
             }
             let effort = proj.default_presets.get(agent).and_then(|x| x.effort.clone());
-            return Ok((p, model, effort));
+            return Ok(ReviewerBinding::Profile(p, model, effort));
         }
         if !INSPECT_AGENTS.contains(&agent) {
             return Err(format!(
-                "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持进程级只读看文件，本轮不出场；可在「成员」页为审稿人绑定 Claude Code / Codex / Kimi / Grok"
+                "审稿人未单独绑定，而项目默认连接（{agent}）暂不支持进程级只读看文件，本轮不出场；可在「成员」页为审稿人绑定直连网关或 Claude Code / Codex / Kimi / Grok"
             ));
         }
     }
@@ -561,8 +583,12 @@ pub async fn reviewer_read(
             .unwrap_or_default();
 
         let (eligible_agent, unavailable_reason, connection_label, same_as_default_agent, sees_images) =
-            match resolve_reviewer_binding(project.as_ref(), &profiles) {
-                Ok((p, model, _)) => {
+            match resolve_reviewer_target(project.as_ref(), &profiles) {
+                Ok(ReviewerBinding::Direct(target, _)) => {
+                    let label = format!("{} · {}", target.display_name, target.model);
+                    (true, None, Some(label), false, target.supports_images)
+                }
+                Ok(ReviewerBinding::Profile(p, model, _)) => {
                     let agent_name = crate::agent_specs::agent_spec(&p.agent)
                         .map(|s| s.display_name.to_string())
                         .unwrap_or_else(|| p.agent.clone());
@@ -663,7 +689,7 @@ pub async fn reviewer_run(
             .and_then(|s| s.list().ok())
             .unwrap_or_default();
 
-        let (profile, model, effort) = match resolve_reviewer_binding(project.as_ref(), &profiles) {
+        let resolved = match resolve_reviewer_target(project.as_ref(), &profiles) {
             Ok(v) => v,
             Err(reason) => {
                 let report = ReviewerReportDto {
@@ -694,11 +720,38 @@ pub async fn reviewer_run(
                 .join("\n")
         };
 
-        let eff_model = model
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| profile.models.first().map(String::as_str));
-        let sees_images = reviewer_model_sees_images(profile, eff_model);
+        let (inspect_profile_id, inspect_model, inspect_effort, sees_images, report_agent, report_model_label) =
+            match &resolved {
+                ReviewerBinding::Direct(target, eff) => (
+                    target.source_id.clone(),
+                    Some(target.model.clone()),
+                    eff.clone(),
+                    target.supports_images,
+                    target.usage_agent.clone(),
+                    format!("{} · {}", target.display_name, target.model),
+                ),
+                ReviewerBinding::Profile(profile, model, eff) => {
+                    let eff_model = model
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| profile.models.first().map(String::as_str));
+                    let agent_name = crate::agent_specs::agent_spec(&profile.agent)
+                        .map(|s| s.display_name.to_string())
+                        .unwrap_or_else(|| profile.agent.clone());
+                    let label = match eff_model {
+                        Some(m) => format!("{agent_name} · {m}"),
+                        None => format!("{agent_name} · {}", profile.name),
+                    };
+                    (
+                        profile.id.clone(),
+                        model.clone(),
+                        eff.clone(),
+                        reviewer_model_sees_images(profile, eff_model),
+                        profile.agent.clone(),
+                        label,
+                    )
+                }
+            };
         let review_images = if sees_images {
             collect_review_images(&wt, &changed_files, 4)
         } else {
@@ -754,12 +807,12 @@ pub async fn reviewer_run(
         };
         let raw = crate::ai::ai_inspect_readonly(
             profiles.clone(),
-            Some(profile.id.clone()),
-            model.clone(),
+            Some(inspect_profile_id),
+            inspect_model,
             &wt,
             &[],
             prompt,
-            effort.as_deref(),
+            inspect_effort.as_deref(),
             on_line_opt,
             Some(&mut cost_usd),
             &review_images,
@@ -776,25 +829,14 @@ pub async fn reviewer_run(
 
         let clean_raw = redact_sensitive_text(&raw);
         let findings = parse_reviewer_findings(&clean_raw);
-        let agent_name = crate::agent_specs::agent_spec(&profile.agent)
-            .map(|s| s.display_name.to_string())
-            .unwrap_or_else(|| profile.agent.clone());
-        let model_label = match model
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| profile.models.first().map(String::as_str))
-        {
-            Some(m) => format!("{agent_name} · {m}"),
-            None => format!("{agent_name} · {}", profile.name),
-        };
 
         let report = ReviewerReportDto {
             step_key,
             step_name,
             commit_sha,
             at: now_iso(),
-            agent: profile.agent.clone(),
-            model_label,
+            agent: report_agent,
+            model_label: report_model_label,
             cost_usd,
             findings,
             raw_summary: clean_raw.chars().take(1200).collect(),

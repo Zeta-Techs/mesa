@@ -4015,6 +4015,30 @@ fn accept_binding_permission_tier(slot: &str, raw: Option<&str>) -> Result<Optio
     Ok(Some(trimmed.to_string()))
 }
 
+/// 槽位是否允许绑定直连网关（`gw:<gateway_id>`）：
+/// 仅限严格只读岗位（项目助手、审稿人、负责人商量/研讨、以及当前以只读出场的项目专家）；
+/// 任何需要写工作区、跑命令或定时任务的岗位必须使用完整 Agent 连接。
+pub(crate) fn slot_allows_direct_gateway(project_root: &Path, slot: &str) -> bool {
+    if matches!(slot, "assistant" | "reviewer") {
+        return true;
+    }
+    if slot.starts_with(STEP_SLOT_PREFIX)
+        && (slot.ends_with("#discuss") || slot.ends_with("#consult"))
+    {
+        return true;
+    }
+    if let Some(exp_id) = slot.strip_prefix(EXPERT_SLOT_PREFIX) {
+        let cfg = read_config_at(project_root).config;
+        let has_pipeline_steps = !cfg.steps.is_empty();
+        let experts = crate::experts::list_experts_at(project_root);
+        if let Some(exp) = experts.into_iter().find(|e| e.id == exp_id) {
+            return !crate::experts::expert_can_modify_files(&exp) || !has_pipeline_steps;
+        }
+        return !has_pipeline_steps;
+    }
+    false
+}
+
 /// 槽位对 Agent 能力的限制（P3 §9：审稿人固定只读，只能绑进程级只读四家 INSPECT_AGENTS）
 pub(crate) fn validate_slot_agent(slot: &str, agent: &str) -> Result<(), String> {
     if slot == "reviewer" && !crate::consult::INSPECT_AGENTS.contains(&agent) {
@@ -4026,7 +4050,8 @@ pub(crate) fn validate_slot_agent(slot: &str, agent: &str) -> Result<(), String>
 }
 
 /// 保存项目某槽位的专属 Agent 绑定（profile + model + 可选 effort / permissionTier；
-/// agent 跟随 profile 所属 CLI，不单存）。模型须在该连接名单里；不传 = 用名单第一个。
+/// agent 跟随 profile 所属 CLI，不单存；只读岗位亦支持直连网关 `gw:<gateway_id>`）。
+/// 模型须在该连接/网关名单里；不传 = 用名单第一个。
 /// 清空 = profile 传 None（该槽位回落项目默认/启动栏自动链）。只保存引用，不改连接本身。
 #[tauri::command]
 pub async fn set_project_agent_binding(
@@ -4047,17 +4072,55 @@ pub async fn set_project_agent_binding(
             .map(|value| value.trim().to_string())
             .filter(|id| !id.is_empty());
         let (model, effort, permission_tier) = if let Some(profile_id) = profile_id.as_deref() {
-            let bindings = crate::gateway_store::load_bindings()?;
-            let binding = bindings
-                .iter()
-                .find(|binding| binding.id == profile_id)
-                .ok_or("连接不存在")?;
-            validate_slot_agent(&slot, &binding.agent)?;
-            (
-                accept_project_model(&binding.models, model.as_deref())?,
-                accept_binding_effort(&slot, effort.as_deref())?,
-                accept_binding_permission_tier(&slot, permission_tier.as_deref())?,
-            )
+            if let Some(gw_id) = crate::direct_llm::parse_direct_gateway_id(profile_id) {
+                if !slot_allows_direct_gateway(&project, &slot) {
+                    return Err(
+                        "只有只读岗位（项目助手、审稿人、只读专家、负责人商量/研讨）可以使用直连网关；需要动手改文件的岗位请选择 Agent 连接"
+                            .to_string(),
+                    );
+                }
+                let gateways = crate::gateway_store::load_gateways()?;
+                let gw = gateways
+                    .iter()
+                    .find(|g| g.id == gw_id)
+                    .ok_or("直连网关不存在")?;
+                let chat_models: Vec<String> = gw
+                    .models
+                    .iter()
+                    .filter(|m| {
+                        m.status != "stale"
+                            && crate::image_gen::model_kind(&m.id)
+                                == crate::image_gen::ModelKind::Chat
+                    })
+                    .map(|m| m.id.clone())
+                    .collect();
+                let probe_model = model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| chat_models.first().map(String::as_str))
+                    .unwrap_or("");
+                if crate::direct_llm::pick_gateway_slot_for_model(gw, probe_model).is_none() {
+                    return Err("该网关没有可用的按量直连协议槽位（编程套餐端点不支持直连）".into());
+                }
+                (
+                    accept_project_model(&chat_models, model.as_deref())?,
+                    accept_binding_effort(&slot, effort.as_deref())?,
+                    None,
+                )
+            } else {
+                let bindings = crate::gateway_store::load_bindings()?;
+                let binding = bindings
+                    .iter()
+                    .find(|binding| binding.id == profile_id)
+                    .ok_or("连接不存在")?;
+                validate_slot_agent(&slot, &binding.agent)?;
+                (
+                    accept_project_model(&binding.models, model.as_deref())?,
+                    accept_binding_effort(&slot, effort.as_deref())?,
+                    accept_binding_permission_tier(&slot, permission_tier.as_deref())?,
+                )
+            }
         } else {
             (None, None, None)
         };

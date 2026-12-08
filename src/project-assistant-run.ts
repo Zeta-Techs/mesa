@@ -76,8 +76,8 @@ export function assistantConnection(project: ProjectDto | null): {
   modeLabel: string;
   modeHint: string;
 } {
-  const { profiles } = useAppStore.getState();
-  const launch = projectAssistantLaunch(profiles, project);
+  const { profiles, gateways } = useAppStore.getState();
+  const launch = projectAssistantLaunch(profiles, project, gateways);
   if (!launch) {
     return {
       profileId: null,
@@ -93,9 +93,15 @@ export function assistantConnection(project: ProjectDto | null): {
       modeHint: "当前使用设置 → AI 与 Agent 中的默认连接",
     };
   }
-  const profile = profiles.find((p) => p.id === launch.profileId);
-  const agentLabel = AGENTS.find((a) => a.id === launch.agentId)?.label ?? launch.agentId;
-  const profileName = profile?.name?.trim() || null;
+  const isDirectGw = launch.agentId === "direct-api";
+  const gw = isDirectGw
+    ? (gateways ?? []).find((g) => `gw:${g.id}` === launch.profileId)
+    : undefined;
+  const profile = isDirectGw ? undefined : profiles.find((p) => p.id === launch.profileId);
+  const agentLabel = isDirectGw
+    ? "直连网关"
+    : (AGENTS.find((a) => a.id === launch.agentId)?.label ?? launch.agentId);
+  const profileName = (isDirectGw ? gw?.name : profile?.name)?.trim() || null;
   const modelName = launch.model?.trim() || null;
   const effortName = launch.effort?.trim() || null;
   const line = [agentLabel, profileName, modelName || "默认模型", effortName].filter(Boolean).join(" · ");
@@ -113,12 +119,20 @@ export function assistantConnection(project: ProjectDto | null): {
   if (effortName) parts.push(effortName);
   const isTier1 = TIER1_ASSISTANT_AGENTS.includes(launch.agentId);
   const isReadonly = INSPECT_AGENTS.includes(launch.agentId);
-  const modeLabel = isTier1 ? "只读 Agent" : isReadonly ? "只读查文件" : "仅看记录";
-  const modeHint = isTier1
-    ? "持久只读会话 · 可自主调用 Mesa 工具与读取项目文件，绝不修改项目"
-    : isReadonly
-      ? "直连 Mesa 项目真源 · 支持只读核对项目文件与看图，绝不修改项目"
-      : "直连 Mesa 项目真源 · 暂不支持直接读文件与看图";
+  const modeLabel = isDirectGw
+    ? "直连只读"
+    : isTier1
+      ? "只读 Agent"
+      : isReadonly
+        ? "只读查文件"
+        : "仅看记录";
+  const modeHint = isDirectGw
+    ? "免启终端直接请求模型 · 支持只读查项目文件、调全部助手工具与看图，绝不修改项目"
+    : isTier1
+      ? "持久只读会话 · 可自主调用 Mesa 工具与读取项目文件，绝不修改项目"
+      : isReadonly
+        ? "直连 Mesa 项目真源 · 支持只读核对项目文件与看图，绝不修改项目"
+        : "直连 Mesa 项目真源 · 暂不支持直接读文件与看图";
   return {
     profileId: launch.profileId,
     model: modelName,

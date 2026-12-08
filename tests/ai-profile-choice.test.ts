@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DIRECT_API_AGENT_ID,
   aiGatewayChoices,
   aiProfileChoices,
+  directGatewaySlotProfiles,
   parseAiProfileChoice,
   selectedAiProfileChoice,
 } from "../src/ai-profile-choice.ts";
@@ -106,4 +108,30 @@ test("直连网关下拉过滤编程套餐与非对话模型并生成 gw: 前缀
     parseAiProfileChoice(selectedAiProfileChoice("gw:gw-open", "gpt-4o-mini", [glm], [])),
     { profileId: "gw:gw-open", model: "gpt-4o-mini" },
   );
+});
+
+test("directGatewaySlotProfiles 生成只读槽位可用的直连网关候选", () => {
+  const slots = directGatewaySlotProfiles([
+    {
+      id: "gw-open",
+      name: "OneAPI",
+      slots: { openai: "https://relay.example.com/v1" },
+      models: [
+        { id: "gpt-4o-mini", status: "available" },
+        { id: "gpt-image-1", status: "available" },
+        { id: "claude-sonnet-4-6", status: "available" },
+      ],
+    },
+    {
+      id: "gw-coding",
+      name: "编程套餐",
+      slots: { anthropic: "https://open.bigmodel.cn/api/coding/paas/v4" },
+      models: [{ id: "glm-5.3", status: "available" }],
+    },
+  ]);
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].id, "gw:gw-open");
+  assert.equal(slots[0].agent, DIRECT_API_AGENT_ID);
+  assert.equal(slots[0].name, "OneAPI");
+  assert.deepEqual(slots[0].models, ["gpt-4o-mini", "claude-sonnet-4-6"]);
 });

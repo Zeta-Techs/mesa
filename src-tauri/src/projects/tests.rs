@@ -3290,3 +3290,53 @@ fn member_sub_slots_and_hash_in_step_name_validation() {
     }];
     assert!(validate_step_names(&bad).is_err());
 }
+
+/// 只读岗位直连网关白名单校验：仅允许 assistant / reviewer / #discuss / #consult / 只读 expert
+#[test]
+fn slot_allows_direct_gateway_enforces_readonly_boundary() {
+    let dir = temp_dir("direct-gw-slot");
+    let experts_dir = dir.join(".ccode").join("experts");
+    std::fs::create_dir_all(&experts_dir).unwrap();
+    // 有流水线步骤的项目：能动手的 specialist 不允许直连网关
+    std::fs::write(
+        dir.join(".ccode").join("project.toml"),
+        r#"
+name = "demo"
+
+[[steps]]
+name = "文献检索"
+"#,
+    )
+    .unwrap();
+    // 写入两位自定义专家：一位只读顾问、一位能动手的 specialist
+    std::fs::write(
+        experts_dir.join("exp-ro.md"),
+        "---\nid: exp-ro\nname: 统计顾问\nrole: advisor\npermission: discuss\nsummary: 统计审阅\n---\n只读看统计方法。\n",
+    )
+    .unwrap();
+    std::fs::write(
+        experts_dir.join("exp-rw.md"),
+        "---\nid: exp-rw\nname: 绘图专员\nrole: specialist\npermission: work\nsummary: 脚本画图\n---\n可以写脚本出图。\n",
+    )
+    .unwrap();
+
+    assert!(slot_allows_direct_gateway(&dir, "assistant"));
+    assert!(slot_allows_direct_gateway(&dir, "reviewer"));
+    assert!(slot_allows_direct_gateway(&dir, "step:文献检索#discuss"));
+    assert!(slot_allows_direct_gateway(&dir, "step:文献检索#consult"));
+    assert!(slot_allows_direct_gateway(&dir, "expert:exp-ro"));
+
+    // 可写岗位、能动手的专家或终端会话岗位一律拒绝直连网关
+    assert!(!slot_allows_direct_gateway(&dir, "step:文献检索"));
+    assert!(!slot_allows_direct_gateway(&dir, "step:文献检索#lane"));
+    assert!(!slot_allows_direct_gateway(&dir, "step:文献检索#schedule"));
+    assert!(!slot_allows_direct_gateway(&dir, "chat"));
+    assert!(!slot_allows_direct_gateway(&dir, "discuss"));
+    assert!(!slot_allows_direct_gateway(&dir, "expert:exp-rw"));
+
+    // 无流水线步骤的编程项目里，所有专家均按只读出场，允许直连网关
+    std::fs::write(dir.join(".ccode").join("project.toml"), "name = \"coding\"\n").unwrap();
+    assert!(slot_allows_direct_gateway(&dir, "expert:exp-rw"));
+
+    std::fs::remove_dir_all(&dir).ok();
+}

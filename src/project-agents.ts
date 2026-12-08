@@ -5,6 +5,12 @@ import {
 } from "./project-tasks.ts";
 import { goalReviewCopy } from "./goal-review.ts";
 import { samePath } from "./path-utils.ts";
+import {
+  DIRECT_API_AGENT_ID,
+  DIRECT_GATEWAY_PREFIX,
+  directGatewaySlotProfiles,
+  type AiGatewayChoiceSource,
+} from "./ai-profile-choice.ts";
 
 export type AgentCatalogItem = { id: string; label: string };
 
@@ -353,13 +359,26 @@ export type ResolvedTaskBindingLaunch = {
 };
 
 /** 槽位专属绑定 → 启动五元组。绑定缺失/连接被删返回 null（调用方回落项目默认
- *  或启动栏自动链）；显式绑定尊重停用项；模型不在名单里回落名单第一个。 */
+ *  或启动栏自动链）；显式绑定尊重停用项；模型不在名单里回落名单第一个；
+ *  只读岗位支持直连网关（`gw:<gatewayId>`），需传入 gateways 解析。 */
 export function taskBindingLaunch(
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
   binding: ProjectAgentBinding | null | undefined,
+  gateways?: readonly AiGatewayChoiceSource[] | null,
 ): ResolvedTaskBindingLaunch | null {
   const id = binding?.profile?.trim();
   if (!id) return null;
+  if (id.startsWith(DIRECT_GATEWAY_PREFIX)) {
+    const gw = directGatewaySlotProfiles(gateways).find((g) => g.id === id);
+    if (!gw) return null;
+    const effort = binding?.effort?.trim() || null;
+    return {
+      agentId: DIRECT_API_AGENT_ID,
+      profileId: gw.id,
+      model: resolveProfileModel(gw.models, binding?.model ?? undefined),
+      ...(effort ? { effort } : {}),
+    };
+  }
   const profile = profiles.find((p) => p.id === id);
   if (!profile) return null;
   const effort = binding?.effort?.trim() || null;
@@ -416,14 +435,15 @@ export const ASSISTANT_BINDING_SLOT = "assistant";
 /** 审稿人只读槽（P3 §9）：群里唯一不挂步骤的只读成员，仅限进程级只读四家 INSPECT_AGENTS */
 export const REVIEWER_BINDING_SLOT = "reviewer";
 
-/** 项目助手用谁答：assistant 槽专属绑定 > 项目默认（名册，连同思考强度预设）；都没有返回 null（交给设置里「AI 功能」的连接） */
+/** 项目助手用谁答：assistant 槽专属绑定（含直连网关 `gw:*`）> 项目默认（名册，连同思考强度预设）；都没有返回 null（交给设置里「AI 功能」的连接） */
 export function projectAssistantLaunch(
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
   project: Parameters<typeof projectChatLaunch>[1],
+  gateways?: readonly AiGatewayChoiceSource[] | null,
 ): { agentId: string; profileId: string; model: string; effort?: string | null; bound: boolean } | null {
   if (!project) return null;
   const bound = withProjectPreset(
-    taskBindingLaunch(profiles, project.taskBindings?.[ASSISTANT_BINDING_SLOT]),
+    taskBindingLaunch(profiles, project.taskBindings?.[ASSISTANT_BINDING_SLOT], gateways),
     project.defaultPresets,
   );
   if (bound) return { ...bound, bound: true };
@@ -591,9 +611,15 @@ export function resolveMemberTaskLaunchWithSource(
   task: MemberTaskKind,
   projectDefaultLaunch: ResolvedTaskBindingLaunch | null,
   defaultPresets?: ProjectDefaultPresets | null,
+  gateways?: readonly AiGatewayChoiceSource[] | null,
 ): { launch: ResolvedTaskBindingLaunch | null; source: MemberLaunchSource } {
+  const allowGw = task === "discuss" || task === "consult";
   const sub = withProjectPreset(
-    taskBindingLaunch(profiles, taskBindings?.[memberTaskSlotKey(stepName, task)]),
+    taskBindingLaunch(
+      profiles,
+      taskBindings?.[memberTaskSlotKey(stepName, task)],
+      allowGw ? gateways : undefined,
+    ),
     defaultPresets,
   );
   if (sub) return { launch: sub, source: "task" };

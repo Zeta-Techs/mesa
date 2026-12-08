@@ -4,6 +4,44 @@ import { modelKind } from "./model-kinds.ts";
 import { isCodingPlanUrl } from "./p5-group.ts";
 
 export const DIRECT_GATEWAY_PREFIX = "gw:";
+export const DIRECT_API_AGENT_ID = "direct-api";
+
+export interface DirectGatewaySlotProfile {
+  id: string;
+  agent: typeof DIRECT_API_AGENT_ID;
+  name: string;
+  models: string[];
+  gatewayId: string;
+}
+
+/** 把网关库里合资格的按量直连网关整理为只读槽位可选条目（id 形态 `gw:<gatewayId>`），排除编程套餐与非对话模型。 */
+export function directGatewaySlotProfiles(
+  gateways: readonly AiGatewayChoiceSource[] | null | undefined,
+): DirectGatewaySlotProfile[] {
+  if (!Array.isArray(gateways)) return [];
+  const out: DirectGatewaySlotProfile[] = [];
+  for (const gw of gateways) {
+    if (!gatewayHasDirectSlot(gw)) continue;
+    const seen = new Set<string>();
+    const models: string[] = [];
+    for (const m of gw.models ?? []) {
+      if (m.status === "stale") continue;
+      const id = m.id.trim();
+      if (!id || seen.has(id) || modelKind(id) !== "chat") continue;
+      seen.add(id);
+      models.push(id);
+    }
+    if (models.length === 0) continue;
+    out.push({
+      id: `${DIRECT_GATEWAY_PREFIX}${gw.id}`,
+      agent: DIRECT_API_AGENT_ID,
+      name: gw.name.trim() || "未命名网关",
+      models,
+      gatewayId: gw.id,
+    });
+  }
+  return out;
+}
 
 export interface AiProfileChoiceSource {
   id: string;

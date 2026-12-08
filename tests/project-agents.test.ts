@@ -879,3 +879,67 @@ test("按成员子任务绑定解析塔（§20.5）：step:<名>#<任务> > step
   assert.match(validateStepDraftNames([{ name: "检索#1" }]) ?? "", /不能包含 #/);
   assert.equal(validateStepDraftNames([{ name: "文献检索与筛选" }, { name: "文献精读与笔记" }]), null);
 });
+
+test("只读槽位绑定直连网关（gw:*）解析为 direct-api 并尊重已选模型", async () => {
+  const {
+    projectAssistantLaunch,
+    resolveMemberTaskLaunchWithSource,
+    taskBindingLaunch,
+  } = await import("../src/project-agents.ts");
+  const { DIRECT_API_AGENT_ID } = await import("../src/ai-profile-choice.ts");
+
+  const list = [{ id: "p-claude", agent: "claude-code", models: ["claude-sonnet-4-6"] }];
+  const gateways = [
+    {
+      id: "gw-open",
+      name: "OneAPI",
+      slots: { openai: "https://relay.example.com/v1" },
+      models: [
+        { id: "gpt-4o-mini", status: "available" },
+        { id: "deepseek-chat", status: "available" },
+      ],
+    },
+  ];
+  const projectDefault = {
+    agentId: "claude-code",
+    profileId: "p-claude",
+    model: "claude-sonnet-4-6",
+  };
+
+  const assistant = projectAssistantLaunch(
+    list,
+    {
+      defaultAgent: "claude-code",
+      taskBindings: { assistant: { profile: "gw:gw-open", model: "deepseek-chat", effort: "low" } },
+    },
+    gateways,
+  );
+  assert.equal(assistant?.agentId, DIRECT_API_AGENT_ID);
+  assert.equal(assistant?.profileId, "gw:gw-open");
+  assert.equal(assistant?.model, "deepseek-chat");
+  assert.equal(assistant?.effort, "low");
+  assert.equal(assistant?.bound, true);
+
+  // 成员商量/请教子槽绑直连网关时命中 task 层
+  const discuss = resolveMemberTaskLaunchWithSource(
+    list,
+    { "step:文献检索与筛选#discuss": { profile: "gw:gw-open", model: "gpt-4o-mini" } },
+    "文献检索与筛选",
+    "discuss",
+    projectDefault,
+    undefined,
+    gateways,
+  );
+  assert.equal(discuss.source, "task");
+  assert.equal(discuss.launch?.agentId, DIRECT_API_AGENT_ID);
+  assert.equal(discuss.launch?.profileId, "gw:gw-open");
+  assert.equal(discuss.launch?.model, "gpt-4o-mini");
+
+  // 网关被删后应返回 null，避免误发死引用
+  const stale = taskBindingLaunch(
+    list,
+    { profile: "gw:gw-gone", model: "gpt-4o-mini" },
+    gateways,
+  );
+  assert.equal(stale, null);
+});

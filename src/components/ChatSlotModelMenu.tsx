@@ -9,6 +9,11 @@ import { modelCapsLabel } from "../model-caps-label";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import { resolveProfileModel, type ProjectAgentBinding } from "../project-agents";
 import {
+  DIRECT_API_AGENT_ID,
+  DIRECT_GATEWAY_PREFIX,
+  directGatewaySlotProfiles,
+} from "../ai-profile-choice";
+import {
   eligibleSlotProfiles,
   formatSlotChipLabel,
   pickPreferredProfileForAgent,
@@ -71,6 +76,7 @@ export default function ChatSlotModelMenu({
   ariaLabel?: string;
 }) {
   const profiles = useAppStore((s) => s.profiles);
+  const gateways = useAppStore((s) => s.gateways);
   const agents = useAppStore((s) => s.agents);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
 
@@ -85,9 +91,27 @@ export default function ChatSlotModelMenu({
   const [room, setRoom] = useState(MENU_CAP);
 
   const boundProfileId = binding?.profile?.trim() || null;
+  const directGwProfiles = useMemo(
+    () =>
+      directGatewaySlotProfiles(gateways).map(
+        (g) =>
+          ({
+            id: g.id,
+            agent: g.agent,
+            name: g.name,
+            models: g.models,
+            gatewayId: g.gatewayId,
+            accountType: "api",
+          }) as unknown as Profile,
+      ),
+    [gateways],
+  );
   const visibleProfiles = useMemo(
-    () => eligibleSlotProfiles(profiles, hiddenProfiles, boundProfileId),
-    [profiles, hiddenProfiles, boundProfileId],
+    () => [
+      ...directGwProfiles,
+      ...eligibleSlotProfiles(profiles, hiddenProfiles, boundProfileId),
+    ],
+    [directGwProfiles, profiles, hiddenProfiles, boundProfileId],
   );
 
   const activeProfile: Profile | null = useMemo(() => {
@@ -98,7 +122,9 @@ export default function ChatSlotModelMenu({
 
   const activeAgentId = resolved?.agentId ?? activeProfile?.agent ?? null;
   const activeAgentLabel = activeAgentId
-    ? (AGENTS.find((a) => a.id === activeAgentId)?.label ?? activeAgentId)
+    ? activeAgentId === DIRECT_API_AGENT_ID
+      ? "直连网关"
+      : (AGENTS.find((a) => a.id === activeAgentId)?.label ?? activeAgentId)
     : null;
   const activeProfileName = activeProfile?.name?.trim() || null;
   const activeModel =
@@ -108,8 +134,11 @@ export default function ChatSlotModelMenu({
   const activeEffort = resolved?.effort?.trim() || "";
   const isBound = Boolean(boundProfileId && activeProfile && activeProfile.id === boundProfileId);
 
-  // 当前组合是否允许注入思考强度（combo_surface 真源；随连接/模型变化预先查好并缓存，切项目群与点开菜单首帧零闪烁）
-  const surfaceCacheKey = activeProfile?.id ? `${activeProfile.id}\0${activeModel}` : "";
+  // 当前组合是否允许注入思考强度（combo_surface 真源；直连网关免查 CLI 能力表）
+  const surfaceCacheKey =
+    activeProfile?.id && !activeProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)
+      ? `${activeProfile.id}\0${activeModel}`
+      : "";
   const [surfaceState, setSurfaceState] = useState<{
     key: string;
     injectable: boolean;
@@ -305,11 +334,14 @@ export default function ChatSlotModelMenu({
 
   const availableAgents = useMemo(() => {
     const present = new Set(visibleProfiles.map((p) => p.agent));
+    const directItem = present.has(DIRECT_API_AGENT_ID)
+      ? [{ id: DIRECT_API_AGENT_ID, label: "直连网关" }]
+      : [];
     const catalogMatched = AGENTS.filter((a) => present.has(a.id));
     const extras = Array.from(present)
-      .filter((id) => !AGENTS.some((a) => a.id === id))
+      .filter((id) => id !== DIRECT_API_AGENT_ID && !AGENTS.some((a) => a.id === id))
       .map((id) => ({ id, label: id }));
-    return [...catalogMatched, ...extras];
+    return [...directItem, ...catalogMatched, ...extras];
   }, [visibleProfiles]);
 
   const currentWhoAgent = useMemo(() => {
@@ -444,7 +476,11 @@ export default function ChatSlotModelMenu({
       className="group mt-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-xs text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
       title="点这里换模型、连接或 Agent"
     >
-      {activeAgentId && <AgentMark agentId={activeAgentId} />}
+      {activeAgentId === DIRECT_API_AGENT_ID ? (
+        <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+      ) : activeAgentId ? (
+        <AgentMark agentId={activeAgentId} />
+      ) : null}
       <span className="min-w-0 truncate">
         {[activeProfileName, activeModel ? nameOf(activeModel).text : "默认模型"].filter(Boolean).join(" · ")}
       </span>
@@ -473,7 +509,9 @@ export default function ChatSlotModelMenu({
           open ? "bg-hover text-l1" : ""
         }`}
       >
-        {activeAgentId ? (
+        {activeAgentId === DIRECT_API_AGENT_ID ? (
+          <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+        ) : activeAgentId ? (
           <AgentMark agentId={activeAgentId} />
         ) : (
           <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
@@ -563,8 +601,9 @@ export default function ChatSlotModelMenu({
                 ) : (
                   <div className="grid grid-cols-2 gap-1 px-0.5">
                     {availableAgents.map((a) => {
+                      const isDirect = a.id === DIRECT_API_AGENT_ID;
                       const installed =
-                        agents.length === 0 || agents.find((x) => x.id === a.id)?.binaryPath != null;
+                        isDirect || agents.length === 0 || agents.find((x) => x.id === a.id)?.binaryPath != null;
                       const selected = a.id === currentWhoAgent;
                       const cap = slotAgentCapability(slotKind, a.id);
                       return (
@@ -577,7 +616,11 @@ export default function ChatSlotModelMenu({
                           onClick={() => handlePickAgentInWho(a.id)}
                         >
                           <span className={installed ? "shrink-0" : "shrink-0 opacity-40"}>
-                            <AgentMark agentId={a.id} decorative />
+                            {isDirect ? (
+                              <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
+                            ) : (
+                              <AgentMark agentId={a.id} decorative />
+                            )}
                           </span>
                           <span className={`min-w-0 flex-1 truncate ${installed ? "" : "text-l4"}`}>
                             {a.label}
@@ -588,10 +631,20 @@ export default function ChatSlotModelMenu({
                                 ? "text-l4"
                                 : cap.tone === "warn"
                                   ? "text-warn-text"
-                                  : "text-l4"
+                                  : isDirect
+                                    ? "text-cta"
+                                    : "text-l4"
                             }`}
                           >
-                            {!installed ? "未装" : cap.short === "只读 Agent" ? "Agent" : cap.short === "只读查文件" || cap.short === "可读文件" ? "读文件" : "仅记录"}
+                            {isDirect
+                              ? "最快"
+                              : !installed
+                                ? "未装"
+                                : cap.short === "只读 Agent"
+                                  ? "Agent"
+                                  : cap.short === "只读查文件" || cap.short === "可读文件"
+                                    ? "读文件"
+                                    : "仅记录"}
                           </span>
                         </button>
                       );
@@ -670,7 +723,11 @@ export default function ChatSlotModelMenu({
                 onClick={openWho}
                 className="group my-0.5 flex h-9 w-full shrink-0 items-center gap-2 rounded-md border border-hairline/80 bg-l1/[0.03] px-2.5 text-left text-l1 outline-none transition-colors hover:border-hairline hover:bg-l1/[0.06] focus-visible:bg-hover"
               >
-                {activeAgentId && <AgentMark agentId={activeAgentId} />}
+                {activeAgentId === DIRECT_API_AGENT_ID ? (
+        <Sparkles size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+      ) : activeAgentId ? (
+        <AgentMark agentId={activeAgentId} />
+      ) : null}
                 <span className="truncate text-xs font-medium">{activeAgentLabel ?? "选择 Agent"}</span>
                 {activeProfileName && (
                   <span className="min-w-0 truncate text-xs text-l3">{activeProfileName}</span>
