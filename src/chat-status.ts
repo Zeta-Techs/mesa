@@ -7,7 +7,7 @@
  * 刚落盘的一段思考）> CLI 自己报的一句现状（程序状态旁路，如 Grok「Connection failed | Retrying (1/15)」）> 「思考中」。
  * 旁路没接上的家只走会话文件这一档，慢几秒但说法一样。
  *
- * 2026-10-26（设计稿 docs/design-chat-status-motion-mockup.html）：「思考中」与 M▁ 同一帧出现（原先刚发出 1.5 秒只亮光标——
+ * 2026-10-26（设计稿 docs/archive/mockups/design-chat-status-motion-mockup.html）：「思考中」与 M▁ 同一帧出现（原先刚发出 1.5 秒只亮光标——
  * 出字时整行本来就让位给预览，早出字不会多闪一下）；真会晃眼的是状态字连跳，由 settleStatus 让每条至少停 STATUS_MIN_DWELL_MS。
  * M▁ 的光标按这一轮所处的阶段换动作（statusCaretMotion）。
  */
@@ -178,7 +178,7 @@ export function settleStatus(
 }
 
 /**
- * M▁ 光标的五种物理编舞阶段（2026-11-15，设计稿 docs/design-chat-brand-status-mockup.html 方向 A）：
+ * M▁ 光标的五种物理编舞阶段（2026-11-15，设计稿 docs/archive/mockups/design-chat-brand-status-mockup.html 方向 A）：
  * - thinking：思考中 / 推理摘要，柔光正弦深呼吸
  * - read：查阅文件 / 搜索 / 网页，微暗导轨浮现、琥珀游标左右往返扫描
  * - write：编辑 / 写入 / 删除文件，三拍打字步进推进

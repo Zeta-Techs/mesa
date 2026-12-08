@@ -1,4 +1,4 @@
-/** 一次性悬浮气泡（CoachTip）的登记处与「该不该出」的计数（2026-10-27，侧栏多选起；设计稿 docs/design-rail-multiselect-tip-mockup.html）。
+/** 一次性悬浮气泡（CoachTip）的登记处与「该不该出」的计数（2026-10-27，侧栏多选起；设计稿 docs/archive/mockups/design-rail-multiselect-tip-mockup.html）。
  *  规矩：只在看得出用户正在绕远路时才出（同一件事用鼠标做到第 2 次之类），不在第一次打开时弹；
  *  每条出过就记下、永不再出；用户已经在用对应的快捷键也记下；一次打开 Mesa 最多主动出一条——
  *  followUp（接着上一条、或回应用户自己刚做的动作，如多选的「接着怎么选」）不占这个名额。

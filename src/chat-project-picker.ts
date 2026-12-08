@@ -1,5 +1,5 @@
 /**
- * 聊天输入框的项目选择弹层（docs/design-chat-composer-mockup.html ①，2026-10-22）纯逻辑：
+ * 聊天输入框的项目选择弹层（docs/archive/mockups/design-chat-composer-mockup.html ①，2026-10-22）纯逻辑：
  * 原先是通用右键菜单（只列 6 个、不能搜、看不出项目类型）。现在顶上能搜，列表按最近活动排，
  * 每行带项目类型（科研 / 编程 / 办公）与项目默认的 Agent；随手聊、主目录固定在下面。
  */

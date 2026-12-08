@@ -1,7 +1,7 @@
 # Mesa 设计稿：研讨——同一个问题请几家 AI 一起看
 
 > 状态：**已拍板，一期已落地**（2026-11-11；用户：叫「研讨」、头像用所选模型的图标、其余按推荐、先做一期、是否结合多家评审由我定）。
-> 界面稿 `docs/design-group-consult-mockup.html`（落地前的草图，实际界面以代码为准，差别见 §14）。
+> 界面稿 `docs/archive/mockups/design-group-consult-mockup.html`（落地前的草图，实际界面以代码为准，差别见 §14）。
 > 起因：用户问「ClawChat 的哪些 Mesa 可以借鉴，创建群组？」。对照 ClawChat（`Lenka0605/ClawChat`，本地多 AI 群聊）与 Mesa 已有的
 > 项目内协作（`design-project-coordination.md`）、项目助手（`design-project-assistant.md`）、跨厂商复核（`design-research-moat.md` §3.1）后，
 > 推荐不照搬「什么都能干的群」，只做**只读、先各答各的、人收尾**的研讨。§11 列待拍板的几处。
@@ -168,7 +168,7 @@ ClawChat 没有、Mesa 要加的：**第一轮互相看不见**（防后答的�
 - 成员标记跟模型族走：用 `vendor-icon` 的厂商图标（认不出的首字占位，与连接页同口径），不用 CLI 的 `AGENT_BRAND` 色；不为研讨另起一份颜色表。
 - `@` 只认本研讨的成员名和「所有人 / 大家」；回答里 @ 了不在研讨里的名字当普通文字。
 
-## 6. 界面（见 `docs/design-group-consult-mockup.html`）
+## 6. 界面（见 `docs/archive/mockups/design-group-consult-mockup.html`）
 
 - **对话页左栏**：研讨在会话列表**最上面单独成组**「研讨」（落地时改：会话列表的键、↑↓、批量勾选、右键菜单都只认 CLI 会话，混排要动十几处）；
   范围是「全部」或某个项目时列出，按 Agent / 内部 / 快筛时不列；搜索按标题过滤。行的 Agent 胶囊换成成员所选模型的图标叠，标题照 `MMDD|研究|问题开头`，meta 行写「研讨 · N 家」。

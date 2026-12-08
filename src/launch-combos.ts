@@ -1,5 +1,5 @@
 /**
- * 聊天输入框「模型」菜单顶上的「最近在这个项目用过」（docs/design-chat-composer-mockup.html ③，2026-10-22）：
+ * 聊天输入框「模型」菜单顶上的「最近在这个项目用过」（docs/archive/mockups/design-chat-composer-mockup.html ③，2026-10-22）：
  * Mesa 底下是九家 Agent × 多条连接，用户反复换的其实是一整套搭配（Agent + 连接 + 模型 + 思考档）。
  * 每次从聊天层开聊记一套，按工作目录分开存，最多 3 套；点一下四样一起换。
  * 只存 id 与模型名（不存密钥），本机 localStorage；连接被删的搭配由调用方过滤掉不显示。

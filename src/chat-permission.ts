@@ -1,5 +1,5 @@
 /**
- * 聊天输入框权限菜单的纯逻辑（docs/design-chat-composer-mockup.html ③④，2026-10-22 用户选定）：
+ * 聊天输入框权限菜单的纯逻辑（docs/archive/mockups/design-chat-composer-mockup.html ③④，2026-10-22 用户选定）：
  * - 拿一件具体的事说明四档：示例按项目类型取（编程「跑 npm test」、科研「改 manuscript/draft.md」、
  *   办公「改 周报.docx」、随手聊「新建一个文件」），每档写这件事它会怎么做——比四段抽象说明好懂
  * - ⇧Tab 在输入框里按 先出方案 → 请求批准 → 帮我批准 → 完全访问 轮换（跳过这家没有的档），

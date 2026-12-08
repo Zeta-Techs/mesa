@@ -33,7 +33,7 @@ const MODE_ICON: Record<WorkMode, typeof Code> = {
 };
 
 /**
- * 聊天输入框左下的项目芯片与选择弹层（docs/design-chat-composer-mockup.html ①，2026-10-22）。
+ * 聊天输入框左下的项目芯片与选择弹层（docs/archive/mockups/design-chat-composer-mockup.html ①，2026-10-22）。
  * 原先点开的是通用右键菜单（只列 6 个、不能搜、看不出类型）；现在和权限、模型两个弹层同一族：
  * 顶上搜索，列表按最近活动、每行带项目类型（编程项目写当前分支）与项目默认的 Agent，随手聊 / 主目录固定在下，
  * 末尾「选择文件夹…」「新建项目…」。选了项目带上它的默认 Agent 由标签那边做（TerminalPage pickDir），

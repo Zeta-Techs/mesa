@@ -5,7 +5,7 @@ import { useAppStore } from "../store";
 const TRIGGER_LEAVE = "ccode-rail-peek-trigger-leave";
 
 /**
- * 探出整栏（2026-10-24 用户定 A+D+E，对照稿 docs/design-collapsed-rail-chats-mockup.html）：侧栏收成图标、
+ * 探出整栏（2026-10-24 用户定 A+D+E，对照稿 docs/archive/mockups/design-collapsed-rail-chats-mockup.html）：侧栏收成图标、
  * 或完全隐藏时，项目树临时盖在内容上（不挤动内容）；侧栏本身的形态不变。
  * 开：悬停图标栏中段空白 / 贴窗口左边缘停一下 / ⌘0（App 管）。收：鼠标离开一会儿、Esc、点到外面；
  * 去了别处（换页、换了正看着的那段、选了另一个项目）时，鼠标还在里面就先不收（2026-10-25 用户：点了不要立马收，

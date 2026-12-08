@@ -191,7 +191,15 @@ const callerBlob = [
   .join("\n");
 const uncalled = registered.filter((n) => !new RegExp(`["'\`]${n}["'\`]`).test(callerBlob));
 // 规范里写明「只藏不删」的命令：前端入口撤了但拍板保留，标出来免得被当死代码删
-const keepText = [...walk("docs/conventions", [".md"]), "docs/architecture.md"].map(read).join("\n").split("\n");
+const keepText = [
+  ...walk("docs/conventions", [".md"]),
+  "docs/architecture.md",
+  ...walk("docs/archive", [".md"]),
+]
+  .filter(exists)
+  .map(read)
+  .join("\n")
+  .split("\n");
 const keptOnPurpose = (n) =>
   keepText.some((l, i) => l.includes(n) && keepText.slice(Math.max(0, i - 3), i + 4).join("\n").match(/只藏不删|保留为|先不删/));
 console.log(`已注册 ${registered.length} 个；前端 / 测试 / 脚本 / 内置技能都没有调用的 ${uncalled.length} 个：`);

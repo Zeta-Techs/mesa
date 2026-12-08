@@ -1,5 +1,5 @@
 /**
- * 工作台「等你拍板」队列（2026-10-27，设计稿 docs/design-workbench-mockup.html 第一批）：收件箱条目与待验收目标合成一列，
+ * 工作台「等你拍板」队列（2026-10-27，设计稿 docs/archive/mockups/design-workbench-mockup.html 第一批）：收件箱条目与待验收目标合成一列，
  * 按「有多挡路」排序；键盘 J/K 移动、回车去处理、A/R 答审批、E 收起通知。纯逻辑，供 node --test 直接测。
  *
  * 行内能直接做的只有两种，其余照旧跳去处理：

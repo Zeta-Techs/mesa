@@ -1,5 +1,5 @@
 /**
- * 思考强度的「深度」（docs/design-chat-composer-mockup.html ②，2026-10-22）：Mesa 图标里的 M，中间那道 V
+ * 思考强度的「深度」（docs/archive/mockups/design-chat-composer-mockup.html ②，2026-10-22）：Mesa 图标里的 M，中间那道 V
  * 随档位加深——low 几乎是平的，最高档就是图标原样；「默认」不知道 CLI 自己用哪档，画灰 M 不装作知道。
  * 滑块旁、模型芯片里用同一个小 M（EffortMark），档名照 CLI 原名不翻译。滑块下原有一句白话说这一档意味着什么，
  * 2026-10-30 用户嫌多余删掉（保持画面干净）。

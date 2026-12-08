@@ -6,8 +6,8 @@
 | 状态 | 第一期已实现（2026-10-17）；第二期已实现（2026-10-18，含与「Mesa内嵌终端优化」会话的两项对接：终端选中文字交给对话、连接出问题换连接）；第三期已实现（2026-10-18，Cursor 因第三方钥匙进不去未测） |
 | 范围 | 运行页聊天层：输入框（模型 / 思考 / 权限 / 添加 / 操作）、对话流、等待与确认、运行中切换、各家能力差异 |
 | 参照 | ChatGPT 桌面版、Codex 客户端、Claude 客户端的输入框与权限菜单（用户 2026-10-17 截图） |
-| 配套 | 视觉稿 `docs/design-chat-layer-mockup.html`（浏览器打开） |
-| 第二版 | 2026-10-22 输入框与底部状态栏第二版（Mesa 自己的样子：M▁ 光标块发送钮 / 小 M 思考档 / 「界线」权限符号 / 项目弹层 / 搭配 / 状态栏去重）：视觉稿 `docs/design-chat-composer-mockup.html`，见文末 §12；§4.2 菜单样子、§4.3 滑块样子、§3 状态栏字段以 §12 为准 |
+| 配套 | 视觉稿 `docs/archive/mockups/design-chat-layer-mockup.html`（浏览器打开） |
+| 第二版 | 2026-10-22 输入框与底部状态栏第二版（Mesa 自己的样子：M▁ 光标块发送钮 / 小 M 思考档 / 「界线」权限符号 / 项目弹层 / 搭配 / 状态栏去重）：视觉稿 `docs/archive/mockups/design-chat-composer-mockup.html`，见文末 §12；§4.2 菜单样子、§4.3 滑块样子、§3 状态栏字段以 §12 为准 |
 | 后续 | 数据来源结构化升级（会话归属 / 回合状态 / 审批内容 / 增量推送，借鉴 Qwen Dual Output、happy、vibe-kanban、ACP）：`docs/design-chat-structured-channels.md`，2026-10-20 已实现 |
 
 落地时同步改 `docs/guide/user-guide.md` §8.1、`docs/conventions/design-system.md`（开聊前选择那一条）、`docs/conventions/terminal.md`、`docs/architecture.md` §10。
@@ -294,7 +294,7 @@
 
 ## 12. 第二版：输入框与底部状态栏（2026-10-22）
 
-用户：「不要仿照他们……要有 Mesa 自己的小巧思，偏 Claude 客户端的简洁」。两版设计稿后定下（视觉稿 `docs/design-chat-composer-mockup.html`，决策全文 architecture §10 同日）：
+用户：「不要仿照他们……要有 Mesa 自己的小巧思，偏 Claude 客户端的简洁」。两版设计稿后定下（视觉稿 `docs/archive/mockups/design-chat-composer-mockup.html`，决策全文 architecture §10 同日）：
 
 | 部位 | 第一期（照 ChatGPT / Codex） | 第二版 |
 |---|---|---|
@@ -308,7 +308,7 @@
 | 模型菜单 | Agent 行 / 模型 / 思考滑块 | 顶上「最近在某项目用过」整套搭配；有图时标「看不了图」；滑块 = 琥珀光标块走底线、刻度是短竖线、下面一句白话 |
 | 输入区 | 固定两行高；↑ 只取上一句 | 开聊后一行起；↑ / ↓ 一路翻 |
 | 状态栏（聊天） | 状态点 · Agent · 连接 · 目录胶囊 · git 胶囊 + 绿色 Commit & Push · 时长 · token ↑↓ | 分支 · +/− · N 个文件 · ↑未推送 · 提交… ｜ 经 连接 · token（万） |
-| 配色 | 输入框 raised、气泡 bubble 75%（深色里气泡比输入框亮） | 专用三层令牌：画布 / 气泡 +3 / 输入框 +5（浅色白）/ 描边 +9~10，十四套主题同一亮度差；对话流底部渐隐（`docs/design-chat-color-mockup.html`） |
+| 配色 | 输入框 raised、气泡 bubble 75%（深色里气泡比输入框亮） | 专用三层令牌：画布 / 气泡 +3 / 输入框 +5（浅色白）/ 描边 +9~10，十四套主题同一亮度差；对话流底部渐隐（`docs/archive/mockups/design-chat-color-mockup.html`） |
 
 否决记录：开聊前「一句话底栏」（「在 Ccode 里，交给 Claude Code……，请求批准」）——用户：看着复杂；权限用信号格 / 竖条表示放手程度（10-21 已否决，像手机信号）。
 

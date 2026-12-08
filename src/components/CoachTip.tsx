@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { createRoot } from "react-dom/client";
 import { X } from "lucide-react";
 
-/** 一次性的悬浮气泡提示（2026-10-27 侧栏多选起用，设计稿 docs/design-rail-multiselect-tip-mockup.html）。
+/** 一次性的悬浮气泡提示（2026-10-27 侧栏多选起用，设计稿 docs/archive/mockups/design-rail-multiselect-tip-mockup.html）。
  *  外观见 App.css .ccode-coach；只管画——什么时候出、出过要不要记由调用方定（规矩与计数在 coach-tips.ts）。
  *  贴在条 / 行里的直接摆（定位类经 className 传）；浮在别处的走 showFloatingCoach */
 export default function CoachTip({

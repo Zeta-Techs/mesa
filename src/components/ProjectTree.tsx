@@ -1445,7 +1445,7 @@ export default function ProjectTree({
       Array.from(els).find((el) => (el.dataset.chatKey ?? `tab:${el.dataset.openTab}`) === key)?.parentElement ?? null
     );
   }
-  // 多选（2026-10-27 用户选 B + D，设计稿 docs/design-rail-multiselect-tip-mockup.html）：
+  // 多选（2026-10-27 用户选 B + D，设计稿 docs/archive/mockups/design-rail-multiselect-tip-mockup.html）：
   // B：用 ⋯ / 右键一段段归档或置顶，1 分钟内第 2 次时，贴在下一段那行右边提醒能多选；
   // D：选上第一段时，贴在树底「已选 1 段」上面教怎么接着选，选到第 2 段或取消就收（followUp，不占名额）
   const singleActs = useRef<SingleAct[]>([]);

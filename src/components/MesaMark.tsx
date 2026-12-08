@@ -68,7 +68,7 @@ export function MesaMark({
 }
 
 /**
- * M▁ 状态字标本体（2026-11-15，设计稿 docs/design-chat-brand-status-mockup.html 方向 A）：
+ * M▁ 状态字标本体（2026-11-15，设计稿 docs/archive/mockups/design-chat-brand-status-mockup.html 方向 A）：
  * M 用 CSS 遮罩画，右侧单光标槽含微暗导轨（read 态显现）与琥珀游标（五态物理编舞：
  * thinking 柔光呼吸 / read 导轨往返扫描 / write 三拍打字推进 / cmd 终端双节拍 / steady 满格锁定）。
  * MesaStatusLead 与 ConversationView 正在进行的那一步共用同一个字标，保证全屏只出现一处 M▁ 主演。
