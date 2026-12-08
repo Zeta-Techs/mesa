@@ -2288,7 +2288,11 @@ pub(crate) fn is_assistant_proposal_tool(name: &str) -> bool {
         .unwrap_or(name);
     matches!(
         norm,
-        "propose_work_order" | "propose_rework" | "propose_memory" | "suggest_actions"
+        "propose_work_order"
+            | "propose_rework"
+            | "propose_memory"
+            | "update_project_settings"
+            | "suggest_actions"
     )
 }
 
@@ -2422,7 +2426,16 @@ const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
     "propose_work_order",
     "propose_rework",
     "propose_memory",
+    "update_project_settings",
     "suggest_actions",
+    "delegate",
+    "ask",
+    "task_status",
+    "stop",
+    "propose_expert",
+    "consult",
+    "run_own",
+    "apply_draft",
 ];
 
 const ACP_ASSISTANT_READONLY_TOOLS: &[&str] = &[

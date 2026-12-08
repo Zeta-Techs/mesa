@@ -472,7 +472,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
-  components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），可一键「知道了」持久化收起
+  components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），支持留在群里直接开始第 1 步或进工位细调，可一键「知道了」持久化收起
+  components/GroupCoordinatorCards.tsx # 项目群统筹协作卡三件套（2026-12-08）：AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（把正在干活/等你拍板/已交差待交棒/有待办直接开工的步骤实况带回群聊主流）
   components/ProjectFilePaneHost.tsx # 项目页文件栏宿主（2026-11-11，App 挂一份）：读 store.projectFilePane，与项目助手同用 #ccode-assistant-dock、按 dockFront 轮流（轮到别人只藏不卸载）；
                              # 双行紧凑栏头（文件名 + 来源路径上下叠放）+ 贴边内容区：高频动作只留文件树图标（展开左侧 FileSelectionTree）、↑↓ 翻文件、在新窗口打开、⋯ 更多菜单（问 AI / 沉浸阅读 / 文件版本 / 在文件页签看 / 系统默认打开 / 访达定位 / 复制路径）与 DockSwitch；支持 line/nonce 透传行号定位；版本请求在同一栏 lazy 挂 FileVersionsPanel；预览 lazy 加载（启动包不带 pdfjs）
   components/ProjectAssistantHost.tsx # 项目助手唯一宿主（App 挂一份）：读 store.assistantReq，补项目条目与步骤数，按钮交 assistant-actions、派活交 assistant-dispatch；

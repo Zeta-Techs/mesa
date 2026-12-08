@@ -6,7 +6,13 @@ import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, samePath } from "../path-utils";
 import { toast } from "../toast";
 import { runAssistantAction } from "../assistant-actions";
-import { dispatchWorkOrder } from "../assistant-dispatch";
+import {
+  dispatchWorkOrder,
+  kickoffUnstartedStepFromGroup,
+  sendToWorkspace,
+  stepWorkspace,
+} from "../assistant-dispatch";
+import { GroupLiveActivityStrip } from "./GroupCoordinatorCards";
 import { launchSpecialistTask, stopSpecialistTask } from "../specialist-run";
 import { closeoutScanEntries } from "../closeout-pack";
 import {
@@ -212,6 +218,7 @@ export default function ProjectGroupView({
   }, [project.path, refreshToken, localTick]);
   const [archivingSaved, setArchivingSaved] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [launchingStepIndex, setLaunchingStepIndex] = useState<number | null>(null);
   const skillProvides = useSkillProvides();
   const autoRelayBusyRef = useRef(false);
   const attemptedSelfCheckRef = useRef(new Set<string>());
@@ -1127,31 +1134,157 @@ export default function ProjectGroupView({
     return turns;
   }
 
+  async function handleKickoffStepInGroup(member: GroupMemberDto) {
+    if (launchingStepIndex !== null) return;
+    setLaunchingStepIndex(member.stepIndex);
+    try {
+      const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path });
+      const cfgStep = read.config.steps[member.stepIndex];
+      if (!cfgStep) return;
+      const allWs = await invoke<WorkspaceDto[]>("list_workspaces");
+      const hasAnyWs = allWs.some(
+        (w) => w.name === cfgStep.workspaceName && samePath(w.repoPath, project.path, IS_WINDOWS),
+      );
+      if (hasAnyWs) {
+        const { step, ws } = await stepWorkspace(project.path, member.stepN);
+        const stepKey = step.workspaceName || step.name;
+        const inboxItems = await invoke<OwnerInboxItemDto[]>("owner_inbox_list", {
+          projectRoot: project.path,
+          stepKey,
+        }).catch(() => [] as OwnerInboxItemDto[]);
+        const batch = selectBatchableInboxItems(inboxItems, member.stepKind);
+        const prompt =
+          batch && batch.items.length > 0
+            ? buildInboxRoundPrompt(step.name, batch.items, { mode: "continue" })
+            : `请检查本步最新上游成果与待办，按任务书推进「${step.name}」。`;
+        const sent = await sendToWorkspace(project.path, ws, step.name, prompt, {
+          latest: true,
+          background: true,
+        });
+        toast(
+          sent.mode === "mail"
+            ? `已转告正在干活的「${member.shortName}」`
+            : `已直接拉起「${member.shortName}」干活，可在群聊下方看实时进展`,
+          "success",
+        );
+      } else {
+        const res = await kickoffUnstartedStepFromGroup({
+          projectPath: project.path,
+          project,
+          step: cfgStep,
+          cfg: read.config,
+          background: true,
+        });
+        if (!res.launched) {
+          toast(res.note, res.reason === "decision_gate" ? "info" : "error");
+          if (res.reason === "decision_gate" || res.reason === "no_profile") {
+            openOwnerDm(member.stepIndex);
+          }
+          return;
+        }
+        await invoke("assistant_log_append_member", {
+          projectRoot: project.path,
+          question: `启动第 ${member.stepN} 步「${member.shortName}」`,
+          answer: res.note,
+          member: {
+            stepIndex: member.stepIndex,
+            name: member.name,
+            shortName: member.shortName,
+            modelLabel: member.connectionLabel || "已开工",
+            how: "inbox_assign",
+            askId: `kickoff-${Date.now().toString(36)}-${member.stepIndex}`,
+          },
+          costUsd: null,
+        }).catch(() => {});
+        toast(res.note, "success");
+      }
+      useAppStore.getState().bumpAssistantEchoTick();
+      setLocalTick((n) => n + 1);
+      onRefreshProject();
+    } catch (reason) {
+      toast(`启动「${member.shortName}」失败：${String(reason)}`, "error");
+    } finally {
+      setLaunchingStepIndex(null);
+    }
+  }
+
   async function handleAssignOwnerFromComposer(stepIndex: number, text: string): Promise<boolean> {
     const target = overview?.members.find((m) => m.stepIndex === stepIndex);
     const trimmed = text.trim();
     if (!target || !trimmed) return false;
+    setLaunchingStepIndex(stepIndex);
     try {
-      await invoke("owner_inbox_add", {
-        projectRoot: project.path,
-        input: {
-          stepKey: target.workspaceName || target.name,
-          stepName: target.name,
-          source: "you",
-          kind: "instruction",
-          summary: trimmed,
-        },
-      });
-      // 在群聊流里留一条轻量可回溯的接单回执，点成员名即可直达其私聊立即处理
+      const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path });
+      const cfgStep = read.config.steps[stepIndex];
+      const allWs = await invoke<WorkspaceDto[]>("list_workspaces");
+      const hasAnyWs = Boolean(
+        cfgStep &&
+          allWs.some(
+            (w) => w.name === cfgStep.workspaceName && samePath(w.repoPath, project.path, IS_WINDOWS),
+          ),
+      );
+      let receiptText = "";
+      let badgeLabel = "已开工";
+      if (cfgStep && hasAnyWs) {
+        const { step, ws } = await stepWorkspace(project.path, target.stepN);
+        const sent = await sendToWorkspace(project.path, ws, step.name, trimmed, {
+          latest: true,
+          background: true,
+        });
+        receiptText =
+          sent.mode === "mail"
+            ? `已转告正在干活的「${target.shortName}」，本轮空闲时会立刻接着办。`
+            : `已直接拉起「${target.shortName}」开始执行，可在群聊下方查看实时进展。`;
+        badgeLabel = sent.mode === "mail" ? "已转告" : "干活中";
+      } else if (cfgStep) {
+        const started = await kickoffUnstartedStepFromGroup({
+          projectPath: project.path,
+          project,
+          step: cfgStep,
+          cfg: read.config,
+          instruction: trimmed,
+          background: true,
+        });
+        if (started.launched) {
+          receiptText = started.note;
+          badgeLabel = "已开工";
+        } else {
+          await invoke("owner_inbox_add", {
+            projectRoot: project.path,
+            input: {
+              stepKey: target.workspaceName || target.name,
+              stepName: target.name,
+              source: "you",
+              kind: "instruction",
+              summary: trimmed,
+            },
+          });
+          receiptText = `${started.note}（已收入「${target.shortName}」待办箱，点上方成员名确认后立刻开工）。`;
+          badgeLabel = "待办箱";
+        }
+      } else {
+        await invoke("owner_inbox_add", {
+          projectRoot: project.path,
+          input: {
+            stepKey: target.workspaceName || target.name,
+            stepName: target.name,
+            source: "you",
+            kind: "instruction",
+            summary: trimmed,
+          },
+        });
+        receiptText = `已收入「${target.shortName}」待办箱，将在下一次开工或处理待办时执行。`;
+        badgeLabel = "待办箱";
+      }
       await invoke("assistant_log_append_member", {
         projectRoot: project.path,
         question: `@${target.shortName} ${trimmed}`,
-        answer: `已收入「${target.shortName}」待办箱，将在下一次开工或处理待办时执行。点击上方成员名可进入私聊立即处理。`,
+        answer: receiptText,
         member: {
           stepIndex: target.stepIndex,
           name: target.name,
           shortName: target.shortName,
-          modelLabel: "待办箱",
+          modelLabel: badgeLabel,
           how: "inbox_assign",
           askId: `inbox-${Date.now().toString(36)}-${target.stepIndex}`,
         },
@@ -1162,8 +1295,10 @@ export default function ProjectGroupView({
       onRefreshProject();
       return true;
     } catch (reason) {
-      toast(`写入待办失败：${String(reason)}`, "error");
+      toast(`交代给「${target.shortName}」失败：${String(reason)}`, "error");
       return false;
+    } finally {
+      setLaunchingStepIndex(null);
     }
   }
 
@@ -1333,6 +1468,12 @@ export default function ProjectGroupView({
               ? () => openOwnerDm(overview.members[0].stepIndex)
               : undefined
           }
+          onDirectKickoffFirstStep={
+            overview.members[0]
+              ? () => void handleKickoffStepInGroup(overview.members[0])
+              : undefined
+          }
+          directKickoffBusy={launchingStepIndex === 0}
           onDismiss={() => void handleDismissWelcome()}
           onSettingsUpdated={() => {
             setLocalTick((n) => n + 1);
@@ -1531,6 +1672,19 @@ export default function ProjectGroupView({
             ask={assistantAsk}
             where={`项目群 · ${project.name}`}
             embeddedStreamTop={streamTop}
+            embeddedStreamBottom={
+              <GroupLiveActivityStrip
+                overview={overview}
+                launchingStepIndex={launchingStepIndex}
+                onOpenStep={(idx) => openOwnerDm(idx)}
+                onReviewStep={(m) => {
+                  if (m.workspaceId) handleOpenReviewById(m.workspaceId);
+                  else openOwnerDm(m.stepIndex);
+                }}
+                onKickoffStep={(m) => void handleKickoffStepInGroup(m)}
+                onOpenThread={(tid) => setOpenThreadId(tid)}
+              />
+            }
             embeddedOwners={embeddedOwners}
             embeddedExperts={embeddedExperts}
             onAssignOwner={handleAssignOwnerFromComposer}
@@ -1588,11 +1742,24 @@ export default function ProjectGroupView({
               void runAssistantAction(action, turn, { path: project.path, project });
             }}
             onDispatch={async (order) => {
-              const res = await dispatchWorkOrder({ order, projectPath: project.path, project });
+              const res = await dispatchWorkOrder({
+                order,
+                projectPath: project.path,
+                project,
+                background: true,
+              });
               setLocalTick((n) => n + 1);
+              onRefreshProject();
               return res;
             }}
-            onDispatched={() => setLocalTick((n) => n + 1)}
+            onDispatched={() => {
+              setLocalTick((n) => n + 1);
+              onRefreshProject();
+            }}
+            onSettingsChanged={() => {
+              setLocalTick((n) => n + 1);
+              onRefreshProject();
+            }}
             onProjectChanged={onProjectChanged}
           />
         </div>

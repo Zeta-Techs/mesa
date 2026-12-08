@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-08 · 项目群第一步改造：去客服化轻统筹 + 全局设定直写/知识合卡 + 群内直接开工 + 交接实况回主流
+
+对照 `.reference/orca`、`.reference/ekko-studio`、`.reference/paseo` 源码与本机 `Grok Bot`、`T3 Code` 调研复盘项目群「用起来怪、像单人客服加批公文」的根因后，用户拍板启动第一步改造：① **统筹大脑去客服化**：重写 `project_assistant.rs` 提示词（有流程步骤的项目群定位为「项目统筹」，仅在用户明确问软件用法时才查说明书，Tier 2 回落同步加 `looks_like_mesa_usage_question` 门控防乱注说明书；`ai.rs` `MESA_ASSISTANT_MCP_TOOLS` 补齐 `update_project_settings`/`ask`/`delegate`/`consult` 等全量协作工具）；② **全局设定直写 + 知识合单卡**：`assistant_mcp.rs` 新增 `update_project_settings`（过密钥扫描、直接更新 `.ccode/project.toml` 的 `settings` 并把 `previousSettings` 写进 `proposals.settingsApplied`），前端新增 `GroupCoordinatorCards.tsx` 以 `AppliedSettingsCard` 展示明细 + 一键撤销，并以 `RememberBundleCard` 将单轮多条长期规矩合并成一张可勾选、一键全部记下且支持按 ID 撤销的紧凑卡片；③ **群里直接开工**：`assistant-dispatch.ts` 新增 `kickoffUnstartedStepFromGroup`（复用成员连接解析塔、决策门禁、`owner_inbox_claim` 与 `startPipelineStep`，支持 `background: true` 留在群里后台跑），接通派活单 `dispatchToStep`、群内 `@负责人`「交给他做」、开场卡「直接开始第 1 步」与实况条「直接开工」四处入口；④ **干活与交接回主流**：`ProjectAssistantPanel` 增加 `embeddedStreamBottom` 槽，由 `ProjectGroupView` 挂载 `GroupLiveActivityStrip` 在群聊底部实时展示正在干活、等你拍板、已交差待审阅交棒（标明下一棒）与待开工步骤。
+
 ### 2026-12-08 · 负责人私聊改任务书改为「聊完自动落稿 + 一键撤销」
 
 用户反馈在负责人私聊里跟专家商量修改任务书时，希望「聊完就改好」而无需每次手动点确认卡，也不必另开普通对话。落地口径：① 保留只读工具边界不给私聊模型通用写盘权限，仍通过受控 `propose_draft_plan`（及 CLI 回落 `[[DRAFT_PLAN:...]]`）输出结构化方案与决定；② 前端 `OwnerDmView` 收到 `draftPlan` 后立即调用 `autoApplyOwnerDraftPlan`（先 `read_task_draft` 取最新内容与 `revision`，再经 `applyPlanToTaskDraft` 合并写入 `write_task_draft` 并记下最新 `revision`），同时在时间线落一张默认展开改动明细的「已自动更新任务书草稿」卡，提供 **看草稿** 与基于旧草稿快照的一键 **撤销**；若写入遇并发 revision 冲突或失败则平滑退回原手动确认卡；③ 同步在 `direct_agent.rs` 与 `project_group.rs` 提示词中明确该自动落稿语义，要求仅在用户明确要求修改/定案时触发且 `additions` 必须合并保留既有有效要点避免丢失前序共识。

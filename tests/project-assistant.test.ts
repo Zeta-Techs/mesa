@@ -407,4 +407,24 @@ test("MCP 起草的专家卡与改动卡进到这一轮：记忆类并进「记�
     5,
   );
   assert.equal(bad.draftApply, null);
+
+  const settings = resolveTurnParts(
+    {
+      answer: "已帮你定好全局设定。",
+      proposals: {
+        settingsApplied: {
+          items: [
+            { key: "去向", value: "投期刊" },
+            { key: " ", value: "忽略空键" },
+          ],
+          previousSettings: ["去向：待定"],
+        },
+      },
+    },
+    5,
+  );
+  assert.deepEqual(settings.settingsApplied, {
+    items: [{ key: "去向", value: "投期刊" }],
+    previousSettings: ["去向：待定"],
+  });
 });

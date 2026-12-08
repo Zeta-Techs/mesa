@@ -38,6 +38,8 @@ export default function GroupWelcomeCard({
   onProjectChanged,
   onOpenMembersTab,
   onStartFirstStep,
+  onDirectKickoffFirstStep,
+  directKickoffBusy = false,
   onDismiss,
   onSettingsUpdated,
 }: {
@@ -46,6 +48,8 @@ export default function GroupWelcomeCard({
   onProjectChanged?: (next: ProjectDto) => void;
   onOpenMembersTab?: () => void;
   onStartFirstStep?: () => void;
+  onDirectKickoffFirstStep?: () => void;
+  directKickoffBusy?: boolean;
   onDismiss: () => void;
   onSettingsUpdated: () => void;
 }) {
@@ -519,26 +523,50 @@ export default function GroupWelcomeCard({
         </div>
       )}
 
-      {/* 步骤 3：进第 1 步先商量方案再开工 */}
-      {firstMember && onStartFirstStep && (
+      {/* 步骤 3：直接在群里开跑，或进第 1 步工位细调任务书 */}
+      {firstMember && (onStartFirstStep || onDirectKickoffFirstStep) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline pt-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-seg-sel text-micro font-medium text-l2">
               {startStepNo}
             </span>
             <span className="text-micro leading-4 text-l3">
-              进去后可先和负责人商量方案或请多模型联合研讨，定好任务书再点「开工」；也可先在下方问项目助手。
+              可以直接在下方和统筹 / 负责人聊定方向并原地开工，也可以一键启动第 1 步或进工位细调任务书。
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onStartFirstStep}
-            title={`进入第 1 步「${firstMember.name}」：先商量方案、确认任务书再开工`}
-            className={`${compactPrimaryActionClass} shrink-0 gap-1.5`}
-          >
-            <span>进第 1 步「{firstMember.shortName}」商量 / 开工</span>
-            <ArrowRight size={13} strokeWidth={1.8} aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onStartFirstStep && (
+              <button
+                type="button"
+                onClick={onStartFirstStep}
+                title={`进入第 1 步「${firstMember.name}」私聊与工位细调任务书`}
+                className={`${secondaryActionClass} shrink-0`}
+              >
+                进「{firstMember.shortName}」工位
+              </button>
+            )}
+            {onDirectKickoffFirstStep ? (
+              <button
+                type="button"
+                disabled={directKickoffBusy}
+                onClick={onDirectKickoffFirstStep}
+                title={`留在项目群里直接启动第 1 步「${firstMember.name}」开工`}
+                className={`${compactPrimaryActionClass} shrink-0 gap-1.5`}
+              >
+                <span>{directKickoffBusy ? "启动中…" : `直接开始「${firstMember.shortName}」`}</span>
+                <ArrowRight size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            ) : onStartFirstStep ? (
+              <button
+                type="button"
+                onClick={onStartFirstStep}
+                className={`${compactPrimaryActionClass} shrink-0 gap-1.5`}
+              >
+                <span>进第 1 步「{firstMember.shortName}」商量 / 开工</span>
+                <ArrowRight size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         </div>
       )}
     </section>

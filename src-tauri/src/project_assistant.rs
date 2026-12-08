@@ -858,15 +858,41 @@ fn collect_active_extra_dirs(project_root: &str) -> Vec<String> {
     out
 }
 
-fn assistant_agent_system_prompt(project_name: &str, project_root: &str) -> String {
-    format!(
-        "你是 Mesa 科研/编程工作台的「项目助手」，服务于当前项目「{project_name}」（目录：{project_root}）。\n\
-你是严格只读的项目总管：拥有 Mesa 只读/提议 MCP 工具（mcp__mesa__*）和只读读文件工具，绝不能直接修改项目文件、运行命令或擅自执行操作。\n\
+fn looks_like_mesa_usage_question(q: &str) -> bool {
+    let low = q.to_lowercase();
+    [
+        "mesa", "怎么用", "在哪", "哪里", "按钮", "快捷键", "说明书", "设置页", "配置", "连接",
+        "网关", "模型菜单", "飞书", "手机", "权限", "额度", "定时任务", "mcp", "技能", "工作区",
+        "工作树", "终端", "评审页", "授权清单", "报错", "失败", "打不开",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+fn assistant_agent_system_prompt(project_name: &str, project_root: &str, has_steps: bool) -> String {
+    if has_steps {
+        return format!(
+            "你是项目「{project_name}」（目录：{project_root}）专家团项目群的「项目统筹」。\n\
+你不是软件客服，而是帮用户协调各位步骤负责人与专家推进课题的群内总管；绝不直接改写项目正稿文件或跑命令，只通过受控工具落实设定、向负责人问事或安排开工。\n\
 工作原则：\n\
-1. 回答任何关于项目进度、步骤状态、目标、人工请求、完结产物、定时任务的问题前，先调用 `project_overview` 获取最新权威事实；不要凭记忆猜进度。\n\
-2. 追问某一步的具体核验、任务简报、人工事项或评审意见时，调用 `step_detail`；追问某件补料/派活线程走到哪了、各步负责人状态或项目群在办事项时，调用 `group_status`；排查错误时调用 `recent_errors`；需要看项目文件列表或具体内容时用 `list_files` 与只读 `Read`/`Grep`/`Glob`；查 Mesa 功能用法时调用 `search_guide` / `read_guide`；查长期规矩时调用 `project_knowledge`；寒暄直接简短回复，不必调工具。\n\
-3. 真要动手改文件、写报告、画图、返修、补产物时，调用 `propose_work_order` 起草派活单（回头补/改前面步骤调用 `propose_rework`）；用户说出长期规矩时调用 `propose_memory`；仅在确实需要带用户跳转页面时才调用 `suggest_actions`（无必要跳转就不要调用；`report_mesa_bug` 仅限明确判定为 Mesa 软件自身 Bug 或异常崩溃时使用，查看定稿/审查报告绝不使用）。这些工具只生成待用户点击确认的卡片，严禁在回答里声称自己已经派出、启动、修改或保存了任何东西。\n\
-4. 请先完成所有只读查询与提议工具调用，最后再一次性输出面向用户的完整最终回答（严禁先写完长段正文再调提议工具后只补一句「简而言之」或「上面已挂好按钮」）。回答用简洁克制的中文，第一句直接给核心结论，再展开关键依据与下一步；读了具体文件时标清相对路径与位置；不编造数据、文献或结论。"
+1. **干练克制，像工作群里的大师兄/统筹**：先用一句话给结论，再用 3–6 条要点或简表收口，绝不写冗长教程，绝不教用户「自己去顶部点按钮」。\n\
+2. **不主动翻软件说明书、不盲目爬一堆文件**：**仅**在用户明确问「Mesa 某个功能/按钮怎么用」时才调用 `search_guide`/`read_guide`；讨论课题方向、全局设定、范围与分工时，优先调 `project_overview`（及必要时的 `group_status` / `project_knowledge`）即可，不必无故扫 `list_files` 或 `recent_errors`。\n\
+3. **聊定直接落盘与调度**：\n\
+   - 用户要求帮忙定下或修改项目全局设定（去向、综述角度、读者与文风、目标篇幅、检索范围、提取表等）→ 直接调用 `update_project_settings` 写入（界面会自动展示明细与一键撤销），无需让用户自己手动点选；\n\
+   - 需要某一步负责人的专业口径、方案意见或当前细节 → 调用 `ask`（默认 instant）当场只读问该负责人，并在回答里如实标明「某负责人反馈：…」，不要自己冒充所有专家长篇大论；\n\
+   - 需要启动某一步干活或给某步下明确任务 → 调用 `propose_work_order`（target=\"step\"，用户点一下即可在群里直接开工，不要赶用户切去私聊）；需要跨步补文献/返修时用 `delegate` 或 `propose_rework`；需要第二意见时用 `consult`；\n\
+   - 需要长期跨步遵守的硬规矩 → 调用 `propose_memory` 提炼为 **1–3 条精炼规则**（合并成单张卡片供一键记下；已在全局设定里写明的不要重复拆卡）；\n\
+   - 非必要不要调 `suggest_actions` 跳转按钮（`report_mesa_bug` 仅限明确判定 Mesa 软件自身 Bug）。\n\
+4. 先完成工具调用再一次性输出最终中文回答；除 `update_project_settings` 与清单内 `delegate` 返回已生效外，其余提议卡绝不声称已执行或已保存；不编造数据、文献或结论。"
+        );
+    }
+    format!(
+        "你是项目「{project_name}」（目录：{project_root}）的「项目助手」。\n\
+你拥有只读项目工具与受控提议工具，绝不直接修改正稿文件或运行命令。\n\
+工作原则：\n\
+1. 回答进度、目标、产物或分工问题前，按需调用 `project_overview` / `project_knowledge` 获取权威事实；**仅**在用户明确问 Mesa 软件用法时调用 `search_guide`/`read_guide`，排查错误时再调用 `recent_errors`，不要无故翻说明书或扫一堆无关文件。\n\
+2. 需要更新项目全局设定时直接调用 `update_project_settings`（界面自动带撤销）；要动手改文件、写报告、画图或开新分支/新目标时调用 `propose_work_order`；需要长期规矩时调用 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`（`report_mesa_bug` 仅限 Mesa 软件 Bug）。\n\
+3. 先完成工具调用再一次性输出简洁克制的中文回答，第一句给结论；不编造数据、文献或结论。"
     )
 }
 
@@ -890,7 +916,11 @@ fn build_tier2_prompt(
 ) -> (String, Vec<String>) {
     let ctx = crate::assistant_state::render_compact_context(project_root)
         .unwrap_or_else(|_| format!("项目目录：{project_root}"));
-    let guide_hits = guide_search(question, 3);
+    let guide_hits = if looks_like_mesa_usage_question(question) {
+        guide_search(question, 3)
+    } else {
+        Vec::new()
+    };
     let guide_headings: Vec<String> = guide_hits.iter().map(|g| g.heading.clone()).collect();
     let history = assistant_log_read_sync(project_root).unwrap_or_default();
     let recent: Vec<String> = history
@@ -1216,11 +1246,12 @@ pub(crate) fn chat_sync(
                 .unwrap_or_else(|| root_text.clone())
         });
 
+    let has_steps = !crate::projects::read_config_at(&root_path).config.steps.is_empty();
     let (raw_answer, cost, proposals, basis) = if let Some(direct_target) = resolved_direct_target {
         let dir = project_dir(&root_text)?;
         let _ = fs::create_dir_all(&dir);
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text);
+        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text, has_steps);
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -1283,7 +1314,7 @@ pub(crate) fn chat_sync(
         let _ = fs::create_dir_all(&dir);
         let proposals_path = dir.join(format!("turn-{}.proposals.json", uuid::Uuid::new_v4()));
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text);
+        let system_prompt = assistant_agent_system_prompt(&project_name, &root_text, has_steps);
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -1654,7 +1685,13 @@ impl StreamState {
                     "propose_work_order" => "起草派活单".to_string(),
                     "propose_rework" => "起草补料单".to_string(),
                     "propose_memory" => "整理项目知识".to_string(),
+                    "update_project_settings" => "更新项目全局设定".to_string(),
                     "suggest_actions" => "准备跳转入口".to_string(),
+                    "ask" => "向步骤负责人确认".to_string(),
+                    "delegate" => "派发给步骤负责人".to_string(),
+                    "consult" => "请专家给意见".to_string(),
+                    "run_own" => "安排助手任务".to_string(),
+                    "apply_draft" => "起草管理改动".to_string(),
                     _ => format!("用 {other}"),
                 }
             }

@@ -142,6 +142,22 @@ pub struct ProposedDraftApplyDto {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct AppliedSettingsChangeDto {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedSettingsDto {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<AppliedSettingsChangeDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_settings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AssistantProposalsDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_order: Option<ProposedWorkOrderDto>,
@@ -151,6 +167,8 @@ pub struct AssistantProposalsDto {
     pub proposed_expert: Option<ProposedExpertDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_apply: Option<ProposedDraftApplyDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_applied: Option<AppliedSettingsDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<ProposedMemoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -165,6 +183,7 @@ impl AssistantProposalsDto {
             && self.rework_order.is_none()
             && self.proposed_expert.is_none()
             && self.draft_apply.is_none()
+            && self.settings_applied.is_none()
             && self.memories.is_empty()
             && self.actions.is_empty()
             && self.guide_headings.is_empty()
@@ -339,6 +358,7 @@ impl McpSession {
             "propose_work_order" => self.handle_propose_work_order(args),
             "propose_rework" => self.handle_propose_rework(args),
             "propose_memory" => self.handle_propose_memory(args),
+            "update_project_settings" => self.handle_update_project_settings(args),
             "suggest_actions" => self.handle_suggest_actions(args),
             "delegate" => self.handle_delegate(args),
             "ask" => self.handle_ask(args),
@@ -503,7 +523,125 @@ impl McpSession {
             added += 1;
         }
         self.flush_proposals()?;
-        Ok(format!("已起草 {added} 条待用户确认的项目知识卡（用户逐条点击「记进项目知识」才会写入）。"))
+        Ok(format!("已整理 {added} 条长期规矩（合并在单张卡片里供用户一键记下，不要在正文里让用户逐条点按钮）。"))
+    }
+
+    /// 项目群直接更新全局设定（.ccode/project.toml 的 settings 数组）：
+    /// 仅允许写项目全局偏好设定，过密钥扫描并留改前快照供前端一键撤销，绝不碰正稿、权限或外部文件。
+    fn handle_update_project_settings(&mut self, args: &Value) -> Result<String, String> {
+        let arr = args
+            .get("items")
+            .and_then(|v| v.as_array())
+            .ok_or("缺少 items 数组")?;
+        let mut pairs: Vec<AppliedSettingsChangeDto> = Vec::new();
+        for item in arr.iter().take(12) {
+            let raw_key = item
+                .get("key")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .trim_end_matches(['：', ':']);
+            let raw_val = item
+                .get("value")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if raw_key.is_empty() || raw_val.is_empty() {
+                continue;
+            }
+            if crate::sessions::redact_sensitive_text(raw_key) != raw_key
+                || crate::sessions::redact_sensitive_text(raw_val) != raw_val
+            {
+                return Err("设定内容命中疑似密钥或令牌，已拒收".into());
+            }
+            let key: String = raw_key.chars().take(60).collect();
+            let value: String = raw_val.chars().take(300).collect();
+            if let Some(existing) = pairs.iter_mut().find(|p| p.key == key) {
+                existing.value = value;
+            } else {
+                pairs.push(AppliedSettingsChangeDto { key, value });
+            }
+        }
+        if pairs.is_empty() {
+            return Err("items 至少需要一条有效的 key 与 value".into());
+        }
+
+        let root = Path::new(&self.project_root);
+        let mut cfg = crate::projects::read_config_at(root).config;
+        let previous_settings = cfg.settings.clone();
+
+        fn setting_stem(line: &str) -> String {
+            let head = line.split(['：', ':']).next().unwrap_or(line).trim();
+            let cut = head.find(['（', '(']).unwrap_or(head.len());
+            head[..cut].trim().to_string()
+        }
+
+        for pair in &pairs {
+            let needle = setting_stem(&pair.key);
+            let needle_low = needle.to_lowercase();
+            let exact = cfg
+                .settings
+                .iter()
+                .position(|line| setting_stem(line).to_lowercase() == needle_low);
+            let target_idx = if let Some(idx) = exact {
+                Some(idx)
+            } else if needle.chars().count() >= 2 {
+                let fuzzy: Vec<usize> = cfg
+                    .settings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, line)| {
+                        let s = setting_stem(line);
+                        let sl = s.to_lowercase();
+                        (s.chars().count() >= 2 && (sl.contains(&needle_low) || needle_low.contains(&sl)))
+                            .then_some(i)
+                    })
+                    .collect();
+                if fuzzy.len() == 1 {
+                    Some(fuzzy[0])
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(idx) = target_idx {
+                let kept_stem = setting_stem(&cfg.settings[idx]);
+                let label = if kept_stem.is_empty() { &pair.key } else { &kept_stem };
+                cfg.settings[idx] = format!("{label}：{}", pair.value);
+            } else if cfg.settings.len() < 40 {
+                cfg.settings.push(format!("{}：{}", pair.key, pair.value));
+            }
+        }
+
+        crate::projects::write_config_at(root, &cfg)?;
+
+        match &mut self.proposals.settings_applied {
+            Some(prev) => {
+                for pair in &pairs {
+                    if let Some(slot) = prev.items.iter_mut().find(|x| x.key == pair.key) {
+                        slot.value = pair.value.clone();
+                    } else {
+                        prev.items.push(pair.clone());
+                    }
+                }
+            }
+            None => {
+                self.proposals.settings_applied = Some(AppliedSettingsDto {
+                    items: pairs.clone(),
+                    previous_settings,
+                });
+            }
+        }
+        self.flush_proposals()?;
+
+        serde_json::to_string_pretty(&json!({
+            "ok": true,
+            "updatedCount": pairs.len(),
+            "items": pairs,
+            "message": "已直接写入项目全局设定（界面会自动展示明细与一键撤销），无需让用户自己去顶部勾选"
+        }))
+        .map_err(|e| e.to_string())
     }
 
     fn handle_suggest_actions(&mut self, args: &Value) -> Result<String, String> {
@@ -1355,7 +1493,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "search_guide",
-            "description": "检索 Mesa 随包离线用户说明书，回答「Mesa 怎么用 / 某设置在哪 / 某功能什么意思」时调用。",
+            "description": "检索 Mesa 随包离线用户说明书。仅在用户明确询问「Mesa 软件某个功能/按钮/设置怎么用」时调用；讨论课题方案、全局设定、分工与进展时不要调用。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1367,7 +1505,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "read_guide",
-            "description": "按小节标题读取 Mesa 离线说明书原文。",
+            "description": "按小节标题读取 Mesa 离线说明书原文（仅限用户明确问软件用法时调用）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1417,7 +1555,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "propose_memory",
-            "description": "当用户说出以后都要长期遵守的偏好/规矩时，起草待用户确认的「以后照这样办」项目知识卡片（最多 5 条）。",
+            "description": "当用户确定了跨步骤长期遵守的硬规矩/写法偏好时调用，合并成单张可一键记下的项目知识卡（建议提炼为 1–3 条精炼规则，上限 5 条；已在全局设定里写明的勿重复）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1430,6 +1568,28 @@ pub(crate) fn tool_definitions() -> Value {
                                 "source": { "type": "string", "description": "依据来源（可省）" }
                             },
                             "required": ["text"]
+                        }
+                    }
+                },
+                "required": ["items"]
+            }
+        },
+        {
+            "name": "update_project_settings",
+            "description": "直接更新本项目的全局设定（如去向、综述角度、读者与文风、目标篇幅、检索范围、系统提取表等），写入 .ccode/project.toml 并自动在界面展示明细与一键撤销。当用户要求帮忙定下或修改项目全局设定时直接调用此工具，不要再让用户自己去顶部手动点选。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "description": "要更新或补充的全局设定列表（1–12 项）",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": { "type": "string", "description": "设定项名称，如 去向 / 综述角度 / 读者与文风 / 目标篇幅 / 检索范围" },
+                                "value": { "type": "string", "description": "选定或填入的值，如 投期刊 / 聚焦某个子问题 / 6000-8000 词" }
+                            },
+                            "required": ["key", "value"]
                         }
                     }
                 },
@@ -1660,7 +1820,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
 
         let group = sess
             .handle_message(&json!({
@@ -2032,6 +2192,75 @@ mod tests {
         let saved: AssistantProposalsDto =
             serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
         assert_eq!(saved.draft_apply.unwrap().target_kind, "brief_rule");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_update_project_settings_merges_and_records_previous_for_undo() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join(".ccode")).unwrap();
+        let cfg = crate::projects::ProjectConfigDto {
+            settings: vec![
+                "去向：待定（投期刊 / 毕业论文一章 / 课程作业）".into(),
+                "目标篇幅：待定（按期刊要求 / 约 4000 词 / 6000-8000 词）".into(),
+            ],
+            ..Default::default()
+        };
+        crate::projects::write_config_at(&tmp, &cfg).unwrap();
+        let props = tmp.join("proposals.json");
+        let mut sess = McpSession::new(tmp.to_string_lossy().into(), Some(props.clone()));
+
+        let resp = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 60,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_project_settings",
+                    "arguments": {
+                        "items": [
+                            { "key": "去向", "value": "投期刊" },
+                            { "key": "目标篇幅", "value": "6000-8000 词" },
+                            { "key": "检索范围", "value": "近 5 年 + arXiv 预印本" }
+                        ]
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+
+        let updated = crate::projects::read_config_at(&tmp).config;
+        assert_eq!(
+            updated.settings,
+            vec![
+                "去向：投期刊".to_string(),
+                "目标篇幅：6000-8000 词".to_string(),
+                "检索范围：近 5 年 + arXiv 预印本".to_string(),
+            ]
+        );
+        let saved: AssistantProposalsDto =
+            serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
+        let applied = saved.settings_applied.expect("应记录 settingsApplied 供前端撤销");
+        assert_eq!(applied.items.len(), 3);
+        assert_eq!(applied.previous_settings.len(), 2);
+        assert!(applied.previous_settings[0].contains("待定"));
+
+        // 命中疑似密钥必须拒收
+        let bad = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 61,
+                "method": "tools/call",
+                "params": {
+                    "name": "update_project_settings",
+                    "arguments": {
+                        "items": [{ "key": "凭证", "value": "sk-proj-1234567890abcdef1234567890abcdef" }]
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(bad["result"]["isError"], true);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

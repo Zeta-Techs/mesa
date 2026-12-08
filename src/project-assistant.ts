@@ -828,11 +828,22 @@ export interface ProposedDraftApplyDto {
   step?: number | null;
 }
 
+export interface AppliedSettingsChangeDto {
+  key: string;
+  value: string;
+}
+
+export interface AppliedSettingsDto {
+  items: AppliedSettingsChangeDto[];
+  previousSettings: string[];
+}
+
 export interface AssistantProposalsDto {
   workOrder?: ProposedWorkOrderDto | null;
   reworkOrder?: ProposedReworkOrderDto | null;
   proposedExpert?: ProposedExpertDto | null;
   draftApply?: ProposedDraftApplyDto | null;
+  settingsApplied?: AppliedSettingsDto | null;
   memories?: ProposedMemoryDto[];
   actions?: ProposedActionDto[];
   guideHeadings?: string[];
@@ -851,6 +862,8 @@ export interface ResolvedTurnParts {
   expert: ProposedExpertDto | null;
   /** 管理类改动卡（项目记忆类已并进 rememberItems，这里只剩其余四类） */
   draftApply: ProposedDraftApplyDto | null;
+  /** 统筹直接落盘的全局设定变更（含改前快照供一键撤销） */
+  settingsApplied: AppliedSettingsDto | null;
 }
 
 const DRAFT_APPLY_KINDS = new Set<string>(["task_md", "brief_rule", "memory", "schedule", "delegation"]);
@@ -1040,6 +1053,19 @@ export function resolveTurnParts(
     if (clean && !guideHeadings.includes(clean)) guideHeadings.push(clean);
   }
 
+  const rawSettings = p?.settingsApplied;
+  const settingsApplied: AppliedSettingsDto | null =
+    rawSettings && Array.isArray(rawSettings.items) && rawSettings.items.length > 0
+      ? {
+          items: rawSettings.items
+            .map((it) => ({ key: String(it?.key ?? "").trim(), value: String(it?.value ?? "").trim() }))
+            .filter((it) => it.key && it.value),
+          previousSettings: Array.isArray(rawSettings.previousSettings)
+            ? rawSettings.previousSettings.map((s) => String(s))
+            : [],
+        }
+      : null;
+
   return {
     text: parsed.text,
     clarify: withAsk.ask,
@@ -1051,6 +1077,7 @@ export function resolveTurnParts(
     guideHeadings,
     expert: mapProposedExpert(p?.proposedExpert),
     draftApply,
+    settingsApplied: settingsApplied && settingsApplied.items.length > 0 ? settingsApplied : null,
   };
 }
 

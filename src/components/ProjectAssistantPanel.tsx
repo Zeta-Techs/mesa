@@ -85,7 +85,7 @@ import {
 } from "../project-assistant";
 import WorkOrderCard from "./WorkOrderCard";
 import ReworkOrderCard from "./ReworkOrderCard";
-import RememberCard from "./RememberCard";
+import { AppliedSettingsCard, RememberBundleCard } from "./GroupCoordinatorCards";
 import { DraftApplyCard, ExpertProposalCard } from "./AssistantProposalCards";
 import AssistantDesk from "./AssistantDesk";
 import GuideSectionModal from "./GuideSectionModal";
@@ -267,6 +267,7 @@ export default function ProjectAssistantPanel({
   embedded = false,
   hideDesk = false,
   embeddedStreamTop,
+  embeddedStreamBottom,
   embeddedHeaderExtra,
   embeddedToolsHost,
   embeddedMenuExtra = [],
@@ -276,6 +277,7 @@ export default function ProjectAssistantPanel({
   onAskOwners,
   onAskOwner,
   onDispatched,
+  onSettingsChanged,
   onProjectChanged,
 }: {
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
@@ -286,6 +288,10 @@ export default function ProjectAssistantPanel({
   hideDesk?: boolean;
   /** 嵌入模式下插在聊天流上方的内容（如开场卡、线程卡列表） */
   embeddedStreamTop?: ReactNode;
+  /** 嵌入模式下插在聊天流底部的实时团队进度与交接条 */
+  embeddedStreamBottom?: ReactNode;
+  /** 全局设定被自动写入或撤销后刷新宿主状态 */
+  onSettingsChanged?: () => void;
   /** 嵌入模式下放在顶栏右侧工具前的附加按钮（如「请几位研讨…」） */
   embeddedHeaderExtra?: ReactNode;
   /** 嵌入模式下顶栏工具挂到宿主给的位置、不画「项目群对话」标题条（2026-12-03 用户：项目群上方太占地方）：
@@ -1272,6 +1278,7 @@ export default function ProjectAssistantPanel({
       setTurns((list) => [...list, turn]);
       setFreshAt(turn.at);
       setFocus(null);
+      if (turn.proposals?.settingsApplied?.items?.length) onSettingsChanged?.();
     } catch (reason) {
       if (cancelledRef.current || String(reason).includes(ASSISTANT_CANCELLED)) {
         setDraft((cur) => cur || (question.trim() ? question : ""));
@@ -1586,7 +1593,7 @@ export default function ProjectAssistantPanel({
           <div className="mb-1.5 flex items-center gap-2">
             <span className="h-[3px] w-2.5 shrink-0 rounded-sm bg-cta" aria-hidden="true" />
             <span className="text-xs text-l3" title={metaTitle}>
-              项目助手 · {relTime(turn.at)}
+              {embedded && stepCount > 0 ? "项目统筹" : "项目助手"} · {relTime(turn.at)}
             </span>
           </div>
           {lead && (
@@ -1612,17 +1619,12 @@ export default function ProjectAssistantPanel({
               ) : null}
             </section>
           )}
-          {resolved.rememberItems.map((r) => (
-            <RememberCard
-              key={r.text}
-              text={r.text}
-              source={r.source}
-              projectPath={projectPath}
-              onSaved={() => {
-                setMemoryTick((n) => n + 1);
-              }}
-            />
-          ))}
+          {resolved.settingsApplied && (
+            <AppliedSettingsCard applied={resolved.settingsApplied} projectPath={projectPath} onChanged={onSettingsChanged} />
+          )}
+          {resolved.rememberItems.length > 0 && (
+            <RememberBundleCard items={resolved.rememberItems} projectPath={projectPath} onSaved={() => setMemoryTick((n) => n + 1)} />
+          )}
           {resolved.expert && <ExpertProposalCard proposal={resolved.expert} projectPath={projectPath} />}
           {resolved.draftApply && (
             <DraftApplyCard
@@ -2307,7 +2309,7 @@ export default function ProjectAssistantPanel({
                     data-assistant-menu
                     aria-label="选择 @ 某位负责人或专家"
                     aria-expanded={ownerPickerOpen}
-                    title="点这里 @ 负责人或专家：默认请他们各答一句，负责人也能交给他们做；不选则直接问项目助手"
+                    title="点这里 @ 负责人或专家：默认请他们各答一句，负责人也能直接开工或交代任务；不选则由项目统筹接话"
                     onClick={() => {
                       setQuickAsksOpen(false);
                       setOwnerPickerOpen((v) => !v);
@@ -2357,7 +2359,7 @@ export default function ProjectAssistantPanel({
                         : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
                       : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
                     : hasMentionTargets
-                      ? "直接问项目助手，输入 @ 可点名负责人、专家或引用文件…"
+                      ? "直接跟项目统筹说，输入 @ 可点名负责人、专家或引用文件…"
                       : mood.restPose === "sleep"
                         ? "问点什么，它就醒…"
                         : "问点什么…（可 @ 引用文件或粘贴截图）"
@@ -2832,6 +2834,7 @@ export default function ProjectAssistantPanel({
           )}
         </div>
       )}
+      {embedded && embeddedStreamBottom && <div className="mt-4">{embeddedStreamBottom}</div>}
       {!atEnd && turns.length > 0 && (
         <div data-scroll-control className="pointer-events-none sticky bottom-2 z-10 mb-0 h-0">
           <div className="absolute inset-x-0 bottom-0 flex justify-end pr-1">
