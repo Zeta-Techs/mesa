@@ -6,6 +6,8 @@ import {
   FileText,
   FolderOpen,
   FolderTree,
+  Maximize2,
+  Minimize2,
   PanelRightClose,
   Play,
   Settings,
@@ -34,6 +36,7 @@ import ChatMarkdown from "./ChatMarkdown";
 import ProjectFilePreview from "./ProjectFilePreview";
 import { loadArtifactRows } from "./ArtifactChecklist";
 import { FileVersionsButton } from "./FileVersions";
+import { useResizableTeamAside } from "./OverviewAside";
 import RunCaret from "./RunCaret";
 import {
   ghostActionClass,
@@ -294,13 +297,37 @@ export default function OwnerStationPane({
     }
   }
 
+  const pane = useResizableTeamAside({
+    storageKey: "ccode.ownerStationWidth",
+    isFileTab: activeTab === "file" && Boolean(previewRelPath || previewVirtual),
+    asideRef,
+  });
+
   return (
     <aside
       ref={asideRef}
       aria-label={`${member.shortName} 的工位与文件`}
-      className="flex h-full w-[268px] shrink-0 flex-col border-l border-hairline bg-canvas xl:w-[310px]"
+      style={{ width: pane.widthPx }}
+      className="relative flex h-full shrink-0 flex-col border-l border-hairline bg-canvas"
     >
-      {/* 方案 D 顶栏：工位 + 文件 + 收起 */}
+      {/* 左边缘拖拽调宽手柄：双击恢复默认宽 */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖动调整工位栏宽度，双击恢复默认"
+        aria-valuemin={pane.minWidth}
+        aria-valuemax={pane.maxWidth}
+        aria-valuenow={pane.widthPx}
+        tabIndex={0}
+        title="拖动调整宽度，双击恢复默认"
+        onMouseDown={pane.onHandleMouseDown}
+        onDoubleClick={pane.resetWidth}
+        onKeyDown={pane.onHandleKeyDown}
+        className={`absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize transition-colors focus-visible:bg-cta/45 focus-visible:outline-none ${
+          pane.dragging ? "bg-cta/50" : "hover:bg-cta/30"
+        }`}
+      />
+      {/* 方案 D 顶栏：工位 + 文件 + 铺满 / 收起 */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline px-2">
         <div role="tablist" aria-label="工位右栏视图" className="flex min-w-0 flex-1 items-center gap-1">
           <button
@@ -308,6 +335,8 @@ export default function OwnerStationPane({
             role="tab"
             aria-selected={activeTab === "station"}
             onClick={() => onSelectTab("station")}
+            onDoubleClick={pane.toggleExpanded}
+            title={activeTab === "station" ? `双击${pane.expanded ? "退出铺满" : "铺满右栏"}` : undefined}
             className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
               activeTab === "station"
                 ? "border border-hairline bg-raised font-medium text-l1"
@@ -336,6 +365,7 @@ export default function OwnerStationPane({
                 role="tab"
                 aria-selected={activeTab === "file"}
                 onClick={() => onSelectTab("file")}
+                onDoubleClick={pane.toggleExpanded}
                 className="inline-flex h-full min-w-0 items-center gap-1.5 pl-2 pr-1"
                 title={previewRelPath ?? previewVirtual?.title}
               >
@@ -354,15 +384,31 @@ export default function OwnerStationPane({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onCollapse}
-          aria-label="收起工位栏"
-          title="收起工位栏"
-          className={`${iconActionClass} shrink-0`}
-        >
-          <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
-        </button>
+        <span className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={pane.toggleExpanded}
+            aria-label={pane.expanded ? "退出工位栏铺满" : "工位栏铺满"}
+            aria-pressed={pane.expanded}
+            title={pane.expanded ? "退出铺满" : "右栏铺满"}
+            className={`${iconActionClass} shrink-0`}
+          >
+            {pane.expanded ? (
+              <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="收起工位栏"
+            title="收起工位栏"
+            className={`${iconActionClass} shrink-0`}
+          >
+            <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </span>
       </div>
 
       {activeTab === "file" && (previewRelPath || previewVirtual) ? (

@@ -535,6 +535,16 @@ test("OwnerDmView renders chat-layer composer and saves discuss model + effort d
       assert.equal(changed.length, 1);
       assert.equal(changed[0].taskBindings["step:文献检索与筛选#discuss"].effort, "high");
 
+      // 工位右栏支持拖拽调宽手柄与一键铺满切换
+      const sep = doc.querySelector('[role="separator"][aria-label*="工位栏宽度"]');
+      assert.ok(sep, "工位右栏应提供拖拽调宽手柄");
+      const expandBtn = doc.querySelector('button[aria-label="工位栏铺满"]') as HTMLButtonElement;
+      assert.ok(expandBtn, "工位右栏顶条应提供一键铺满按钮");
+      await act(async () => {
+        expandBtn.click();
+      });
+      assert.ok(doc.querySelector('button[aria-label="退出工位栏铺满"]'), "点击后应切为退出铺满状态");
+
       await act(async () => root.unmount());
     },
   );
