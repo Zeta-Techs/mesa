@@ -424,8 +424,8 @@ pub(crate) fn file_tool_definitions() -> Vec<ToolDef> {
     ]
 }
 
-fn assistant_mcp_tool_definitions() -> Vec<ToolDef> {
-    let raw = crate::assistant_mcp::tool_definitions();
+fn assistant_mcp_tool_definitions(include_guide: bool) -> Vec<ToolDef> {
+    let raw = crate::assistant_mcp::tool_definitions_for(include_guide);
     let Some(arr) = raw.as_array() else {
         return Vec::new();
     };
@@ -691,8 +691,8 @@ fn run_agent_loop(
     on_run_started(&run.id);
 
     let mut tools = file_tool_definitions();
-    if mcp.is_some() {
-        tools.extend(assistant_mcp_tool_definitions());
+    if let Some(ref m) = mcp {
+        tools.extend(assistant_mcp_tool_definitions(m.include_guide()));
     }
     tools.extend(extra_tools);
 
@@ -971,11 +971,16 @@ pub(crate) fn run_direct_project_assistant(
     user_prompt: String,
     effort: Option<&str>,
     images: &[String],
+    include_guide: bool,
     on_update: Option<&mut (dyn FnMut(StreamUpdate) + '_)>,
     on_run_started: impl FnOnce(&str),
 ) -> Result<DirectAgentResult, String> {
     let prior = load_direct_history(session_dir, &target.source_id, &target.model, effort);
-    let mcp = McpSession::new(project_root.to_string_lossy().into_owned(), None);
+    let mcp = McpSession::new_with_options(
+        project_root.to_string_lossy().into_owned(),
+        None,
+        include_guide,
+    );
     let sys = format!(
         "{system_prompt}\n\n补充说明：当前工具均直接可用，读取文件请用 `read_file`、列文件用 `glob_files` / `list_files`、搜内容用 `grep_files`，项目工具直接按原名调用（如 `project_overview`、`step_detail`、`propose_work_order` 等）。"
     );

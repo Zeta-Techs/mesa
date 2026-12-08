@@ -2129,6 +2129,7 @@ pub(crate) struct AssistantAgentReq {
     pub helper_path: std::path::PathBuf,
     pub proposals_path: std::path::PathBuf,
     pub images: Vec<String>,
+    pub include_guide: bool,
 }
 
 pub(crate) struct AssistantAgentRes {
@@ -2151,20 +2152,25 @@ fn write_assistant_mcp_config(
     helper: &std::path::Path,
     project_root: &std::path::Path,
     proposals_path: &std::path::Path,
+    include_guide: bool,
 ) -> Result<TempConfigGuard, String> {
     let dir = std::env::temp_dir();
     let path = dir.join(format!("mesa-assistant-mcp-{}.json", uuid::Uuid::new_v4()));
+    let mut args = vec![
+        "assistant-mcp".to_string(),
+        "--project".to_string(),
+        project_root.to_string_lossy().into_owned(),
+        "--proposals".to_string(),
+        proposals_path.to_string_lossy().into_owned(),
+    ];
+    if !include_guide {
+        args.push("--no-guide".to_string());
+    }
     let cfg = serde_json::json!({
         "mcpServers": {
             "mesa": {
                 "command": helper.to_string_lossy(),
-                "args": [
-                    "assistant-mcp",
-                    "--project",
-                    project_root.to_string_lossy(),
-                    "--proposals",
-                    proposals_path.to_string_lossy()
-                ]
+                "args": args
             }
         }
     });
@@ -2173,7 +2179,9 @@ fn write_assistant_mcp_config(
     Ok(TempConfigGuard(path))
 }
 
-/// 组装第一档项目助手持久只读 Agent 参数（Claude Code / Codex；其余 CLI 返回 None 走同源回落）
+/// 组装第一档项目助手持久只读 Agent 参数（测试向后兼容封装，默认包含说明书工具）
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assistant_agent_args(
     agent: &str,
     plan_args: &[String],
@@ -2187,6 +2195,39 @@ pub(crate) fn assistant_agent_args(
     proposals_path: &std::path::Path,
     extra_dirs: &[String],
     images: &[String],
+) -> Option<Vec<String>> {
+    assistant_agent_args_with_guide(
+        agent,
+        plan_args,
+        system_prompt,
+        user_prompt,
+        resume_session_id,
+        new_session_id,
+        mcp_config_path,
+        helper_path,
+        project_root,
+        proposals_path,
+        extra_dirs,
+        images,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assistant_agent_args_with_guide(
+    agent: &str,
+    plan_args: &[String],
+    system_prompt: &str,
+    user_prompt: &str,
+    resume_session_id: Option<&str>,
+    new_session_id: Option<&str>,
+    mcp_config_path: Option<&std::path::Path>,
+    helper_path: &std::path::Path,
+    project_root: &std::path::Path,
+    proposals_path: &std::path::Path,
+    extra_dirs: &[String],
+    images: &[String],
+    include_guide: bool,
 ) -> Option<Vec<String>> {
     match agent {
         "claude-code" => {
@@ -2224,13 +2265,16 @@ pub(crate) fn assistant_agent_args(
         }
         "codex" => {
             let helper_str = serde_json::to_string(&helper_path.to_string_lossy().into_owned()).ok()?;
-            let mcp_args_vec = vec![
+            let mut mcp_args_vec = vec![
                 "assistant-mcp".to_string(),
                 "--project".into(),
                 project_root.to_string_lossy().into_owned(),
                 "--proposals".into(),
                 proposals_path.to_string_lossy().into_owned(),
             ];
+            if !include_guide {
+                mcp_args_vec.push("--no-guide".into());
+            }
             let mcp_args_toml = serde_json::to_string(&mcp_args_vec).ok()?;
             let mut out = Vec::new();
             if let Some(sid) = resume_session_id {
@@ -2472,26 +2516,40 @@ fn strip_mesa_mcp_prefix(name: &str) -> &str {
 }
 
 /// 构造 ACP v1 `session/new` / `session/load` 的 `mcpServers` 参数（零污染临时挂接 `mesa_helper assistant-mcp`）
+#[cfg(test)]
 pub(crate) fn acp_assistant_mcp_servers(
     helper_path: &std::path::Path,
     project_root: &std::path::Path,
     proposals_path: &std::path::Path,
+) -> serde_json::Value {
+    acp_assistant_mcp_servers_with_guide(helper_path, project_root, proposals_path, true)
+}
+
+fn acp_assistant_mcp_servers_with_guide(
+    helper_path: &std::path::Path,
+    project_root: &std::path::Path,
+    proposals_path: &std::path::Path,
+    include_guide: bool,
 ) -> serde_json::Value {
     let clean = |p: &std::path::Path| {
         crate::paths::strip_verbatim(p.to_path_buf())
             .to_string_lossy()
             .into_owned()
     };
+    let mut args = vec![
+        "assistant-mcp".to_string(),
+        "--project".to_string(),
+        clean(project_root),
+        "--proposals".to_string(),
+        clean(proposals_path),
+    ];
+    if !include_guide {
+        args.push("--no-guide".to_string());
+    }
     serde_json::json!([{
         "name": "mesa",
         "command": clean(helper_path),
-        "args": [
-            "assistant-mcp",
-            "--project",
-            clean(project_root),
-            "--proposals",
-            clean(proposals_path),
-        ],
+        "args": args,
         "env": []
     }])
 }
@@ -2666,6 +2724,7 @@ struct AcpAssistantProtocolReq<'a> {
     helper_path: &'a std::path::Path,
     proposals_path: &'a std::path::Path,
     images: &'a [String],
+    include_guide: bool,
     total_cap: Duration,
     idle_cap: Duration,
 }
@@ -2874,7 +2933,12 @@ fn run_acp_assistant_protocol(
         == Some(true);
 
     // 2. session/load 或 session/new（挂接零污染 stdio assistant-mcp）
-    let mcp_servers = acp_assistant_mcp_servers(req.helper_path, req.project_root, req.proposals_path);
+    let mcp_servers = acp_assistant_mcp_servers_with_guide(
+        req.helper_path,
+        req.project_root,
+        req.proposals_path,
+        req.include_guide,
+    );
     let (sid, opened, is_resumed) = if let Some(resume_sid) = req.resume_session_id {
         let load_id = send_acp_req(
             &mut next_id,
@@ -3345,6 +3409,7 @@ fn ai_assistant_acp(
         helper_path: &req.helper_path,
         proposals_path: &req.proposals_path,
         images: &req.images,
+        include_guide: req.include_guide,
         total_cap: if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
         idle_cap: INSPECT_TIMEOUT,
     };
@@ -3521,6 +3586,7 @@ pub(crate) fn ai_assistant_agent(
             &req.helper_path,
             &req.project_root,
             &req.proposals_path,
+            req.include_guide,
         )?)
     } else {
         None
@@ -3540,7 +3606,7 @@ pub(crate) fn ai_assistant_agent(
         None
     };
 
-    let Some(full_args) = assistant_agent_args(
+    let Some(full_args) = assistant_agent_args_with_guide(
         &profile.agent,
         &plan.args,
         &req.system_prompt,
@@ -3553,6 +3619,7 @@ pub(crate) fn ai_assistant_agent(
         &req.proposals_path,
         &dirs,
         &req.images,
+        req.include_guide,
     ) else {
         return Err(format!("{ASSISTANT_AGENT_UNSUPPORTED}: {}", profile.agent));
     };
@@ -7185,6 +7252,7 @@ mod assistant_acp_tests {
             helper_path: Path::new("/bin/mesa_helper"),
             proposals_path: Path::new("/tmp/p.json"),
             images: &[],
+            include_guide: true,
             total_cap: Duration::from_secs(5),
             idle_cap: Duration::from_secs(5),
         };
@@ -7257,6 +7325,7 @@ mod assistant_acp_tests {
             helper_path: Path::new("/bin/mesa_helper"),
             proposals_path: Path::new("/tmp/p.json"),
             images: &[],
+            include_guide: true,
             total_cap: Duration::from_secs(5),
             idle_cap: Duration::from_secs(5),
         };
@@ -7417,6 +7486,7 @@ mod assistant_acp_tests {
             helper_path: Path::new("/bin/mesa_helper"),
             proposals_path: Path::new("/tmp/p.json"),
             images: &[],
+            include_guide: true,
             total_cap: Duration::from_secs(5),
             idle_cap: Duration::from_secs(5),
         };

@@ -194,10 +194,20 @@ pub(crate) struct McpSession {
     project_root: String,
     proposals_path: Option<PathBuf>,
     proposals: AssistantProposalsDto,
+    include_guide: bool,
 }
 
 impl McpSession {
+    #[cfg(test)]
     pub(crate) fn new(project_root: String, proposals_path: Option<PathBuf>) -> Self {
+        Self::new_with_options(project_root, proposals_path, true)
+    }
+
+    pub(crate) fn new_with_options(
+        project_root: String,
+        proposals_path: Option<PathBuf>,
+        include_guide: bool,
+    ) -> Self {
         let existing = proposals_path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
@@ -207,7 +217,12 @@ impl McpSession {
             project_root: expand_tilde(project_root.trim()),
             proposals_path,
             proposals: existing,
+            include_guide,
         }
+    }
+
+    pub(crate) fn include_guide(&self) -> bool {
+        self.include_guide
     }
 
     fn flush_proposals(&self) -> Result<(), String> {
@@ -254,7 +269,7 @@ impl McpSession {
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": { "tools": tool_definitions() }
+                "result": { "tools": tool_definitions_for(self.include_guide) }
             })),
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -325,6 +340,9 @@ impl McpSession {
                 serde_json::to_string_pretty(&res).map_err(|e| e.to_string())
             }
             "search_guide" => {
+                if !self.include_guide {
+                    return Err("当前项目群课题讨论未启用软件说明书检索".into());
+                }
                 let query = args
                     .get("query")
                     .and_then(|v| v.as_str())
@@ -342,6 +360,9 @@ impl McpSession {
                 serde_json::to_string_pretty(&hits).map_err(|e| e.to_string())
             }
             "read_guide" => {
+                if !self.include_guide {
+                    return Err("当前项目群课题讨论未启用软件说明书检索".into());
+                }
                 let heading = args
                     .get("heading")
                     .and_then(|v| v.as_str())
@@ -1426,6 +1447,19 @@ pub(crate) fn sanitize_rel_path(raw: &str) -> Option<String> {
     Some(p)
 }
 
+pub(crate) fn tool_definitions_for(include_guide: bool) -> Value {
+    let mut defs = tool_definitions();
+    if !include_guide {
+        if let Some(arr) = defs.as_array_mut() {
+            arr.retain(|item| {
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                name != "search_guide" && name != "read_guide"
+            });
+        }
+    }
+    defs
+}
+
 pub(crate) fn tool_definitions() -> Value {
     json!([
         {
@@ -1745,6 +1779,7 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     }
     let mut project_root: Option<String> = None;
     let mut proposals_path: Option<PathBuf> = None;
+    let mut include_guide = true;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1756,6 +1791,10 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
                 proposals_path = args.get(i + 1).map(PathBuf::from);
                 i += 2;
             }
+            "--no-guide" => {
+                include_guide = false;
+                i += 1;
+            }
             _ => i += 1,
         }
     }
@@ -1763,7 +1802,7 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
         eprintln!("缺少 --project 参数");
         return 2;
     };
-    let mut session = McpSession::new(root, proposals_path);
+    let mut session = McpSession::new_with_options(root, proposals_path, include_guide);
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -2261,6 +2300,30 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(bad["result"]["isError"], true);
+
+        // --no-guide 模式下不暴露且拒收 search_guide / read_guide，防止项目群统筹乱翻软件说明书
+        let mut no_guide = McpSession::new_with_options(tmp.to_string_lossy().into(), None, false);
+        let listed = no_guide
+            .handle_message(&json!({ "jsonrpc": "2.0", "id": 62, "method": "tools/list" }))
+            .unwrap();
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names.len(), 20);
+        assert!(!names.contains(&"search_guide"));
+        assert!(!names.contains(&"read_guide"));
+        let denied = no_guide
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 63,
+                "method": "tools/call",
+                "params": { "name": "search_guide", "arguments": { "query": "全局设定" } }
+            }))
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

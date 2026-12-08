@@ -2359,7 +2359,7 @@ export default function ProjectAssistantPanel({
                         : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
                       : `交代给「${ownerLabel}」待办（回车直接写入待办箱）…`
                     : hasMentionTargets
-                      ? "直接跟项目统筹说，输入 @ 可点名负责人、专家或引用文件…"
+                      ? "跟项目统筹说，或输入 @ 点名专家…"
                       : mood.restPose === "sleep"
                         ? "问点什么，它就醒…"
                         : "问点什么…（可 @ 引用文件或粘贴截图）"

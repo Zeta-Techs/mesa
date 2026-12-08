@@ -743,6 +743,9 @@ pub async fn assistant_missing_paths(project_root: String, paths: Vec<String>) -
         .unwrap_or_default()
 }
 
+/// 每次升级项目统筹提示词或工具合同递增，自动放弃旧客服会话缓存，避免 `--resume` 续用旧人设
+const ASSISTANT_PROMPT_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AssistantSessionState {
@@ -752,6 +755,8 @@ struct AssistantSessionState {
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    #[serde(default)]
+    prompt_version: u32,
     updated_at: String,
 }
 
@@ -767,7 +772,8 @@ fn load_matching_session(
     let st: AssistantSessionState = serde_json::from_str(&raw).ok()?;
     let norm_effort = effort.map(str::trim).filter(|s| !s.is_empty());
     let stored_effort = st.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if st.agent == agent
+    if st.prompt_version == ASSISTANT_PROMPT_VERSION
+        && st.agent == agent
         && st.profile_id == profile_id
         && st.model.as_deref() == model
         && stored_effort == norm_effort
@@ -797,6 +803,7 @@ fn save_session_state(
         profile_id: profile_id.to_string(),
         model: model.map(str::to_string),
         effort: effort.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        prompt_version: ASSISTANT_PROMPT_VERSION,
         updated_at: now_fixed().to_rfc3339(),
     };
     if let Ok(bytes) = serde_json::to_vec(&st) {
@@ -861,9 +868,9 @@ fn collect_active_extra_dirs(project_root: &str) -> Vec<String> {
 fn looks_like_mesa_usage_question(q: &str) -> bool {
     let low = q.to_lowercase();
     [
-        "mesa", "怎么用", "在哪", "哪里", "按钮", "快捷键", "说明书", "设置页", "配置", "连接",
-        "网关", "模型菜单", "飞书", "手机", "权限", "额度", "定时任务", "mcp", "技能", "工作区",
-        "工作树", "终端", "评审页", "授权清单", "报错", "失败", "打不开",
+        "mesa", "怎么用", "在哪", "按钮", "快捷键", "说明书", "设置页", "连接页", "网关库",
+        "模型菜单", "飞书", "手机工作台", "权限", "额度", "定时任务", "mcp", "授权清单",
+        "报错", "打不开",
     ]
     .iter()
     .any(|kw| low.contains(kw))
@@ -1247,6 +1254,7 @@ pub(crate) fn chat_sync(
         });
 
     let has_steps = !crate::projects::read_config_at(&root_path).config.steps.is_empty();
+    let include_guide = !has_steps || looks_like_mesa_usage_question(&question);
     let (raw_answer, cost, proposals, basis) = if let Some(direct_target) = resolved_direct_target {
         let dir = project_dir(&root_text)?;
         let _ = fs::create_dir_all(&dir);
@@ -1276,6 +1284,7 @@ pub(crate) fn chat_sync(
             user_prompt,
             effort.as_deref(),
             &images,
+            include_guide,
             on_update.as_deref_mut(),
             |run_id| hook(run_id),
         );
@@ -1350,6 +1359,7 @@ pub(crate) fn chat_sync(
             helper_path: helper_path.clone(),
             proposals_path: proposals_path.clone(),
             images: images.clone(),
+            include_guide,
         };
 
         let res = crate::ai::with_run_hook(hook, || {
