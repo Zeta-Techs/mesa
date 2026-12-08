@@ -3884,93 +3884,45 @@ fn replace_unwritten_session_at(
     }
     Ok(())
 }
-const OUTPUT_EVENT_CAP: usize = 100;
-
-fn output_tail(text: &str) -> String {
-    // 末尾未完成 token 留到下一批；不把跨块密钥前半段当独立文本持久化。
-    let end = text.rfind(char::is_whitespace).unwrap_or(0);
-    let redacted = crate::sessions::redact_sensitive_text(&text[..end]);
-    redacted
-        .chars()
-        .rev()
-        .take(2000)
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect()
-}
-
-fn persist_output(conn: &Connection, id: &str, text: &str) -> Result<(), String> {
-    let tail = output_tail(text);
-    if tail.is_empty() {
-        return Ok(());
+/// 一次性清理历史遗留的 `run.output` 事件行（已停写；正式功能无读取方）。
+/// 先做 `EXISTS` 探测：已清空的库零写锁直接返回，不触碰 WAL 也不触发 VACUUM。
+pub(crate) fn prune_legacy_run_output_in(conn: &Connection) -> Result<usize, String> {
+    let has_legacy: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_events WHERE event_type='run.output' LIMIT 1)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !has_legacy {
+        return Ok(0);
     }
-    record_event(conn, id, "run.output", Some(&tail))?;
-    conn.execute("DELETE FROM run_events WHERE event_type='run.output' AND run_id=?1 AND rowid NOT IN (SELECT rowid FROM run_events WHERE event_type='run.output' AND run_id=?1 ORDER BY rowid DESC LIMIT ?2)", params![id, OUTPUT_EVENT_CAP as i64]).map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM run_events WHERE event_type='run.output' AND rowid NOT IN (SELECT rowid FROM run_events WHERE event_type='run.output' ORDER BY rowid DESC LIMIT 10000)", []).map_err(|e| e.to_string())?;
-    Ok(())
+    conn.execute("DELETE FROM run_events WHERE event_type='run.output'", [])
+        .map_err(|e| e.to_string())
 }
 
-pub fn record_output(id: &str, text: &str) -> Result<(), String> {
-    use std::sync::{mpsc, OnceLock};
-    static OUTPUT: OnceLock<mpsc::SyncSender<(String, String)>> = OnceLock::new();
-    let send = OUTPUT.get_or_init(|| {
-        let (send, receive) = mpsc::sync_channel::<(String, String)>(128);
-        std::thread::spawn(move || {
-            let mut conn = None;
-            let mut pending: std::collections::HashMap<String, String> = Default::default();
-            loop {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-                while let Ok((id, text)) = receive
-                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                {
-                    if pending.len() >= 64 && !pending.contains_key(&id) {
-                        continue;
-                    }
-                    let buffer = pending.entry(id).or_default();
-                    buffer.push_str(&text);
-                    if buffer.len() > 65536 {
-                        let start = buffer.len() - 32768;
-                        let start = buffer
-                            .char_indices()
-                            .find(|(i, c)| *i >= start && c.is_whitespace())
-                            .map(|(i, c)| i + c.len_utf8())
-                            .unwrap_or(buffer.len());
-                        buffer.drain(..start);
-                    }
-                    if std::time::Instant::now() >= deadline {
-                        break;
-                    }
-                }
-                if pending.is_empty() {
-                    continue;
-                }
-                if conn.is_none() {
-                    conn = db().ok();
-                }
-                if let Some(db) = &conn {
-                    let _ = db.busy_timeout(std::time::Duration::from_millis(250));
-                    for (id, text) in &mut pending {
-                        let _ = persist_output(db, id, text);
-                        let end = text
-                            .char_indices()
-                            .rev()
-                            .find(|(_, c)| c.is_whitespace())
-                            .map(|(i, c)| i + c.len_utf8())
-                            .unwrap_or(0);
-                        text.drain(..end);
-                    }
-                    pending.retain(|_, text| !text.is_empty());
-                } else {
-                    pending.clear();
-                }
+/// 启动后台一次性清理旧库里的 `run.output` 行并尽力回收空闲页（失败只记日志，不阻塞启动）。
+pub(crate) fn prune_legacy_run_output_at_startup() {
+    let Ok(conn) = db() else { return };
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(5000));
+    match prune_legacy_run_output_in(&conn) {
+        Ok(0) => {}
+        Ok(deleted) => {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if deleted >= 100 {
+                // VACUUM 需独占写锁；若当时有并发读占锁则安全跳过，已删页留在 freelist 可复用
+                let _ = conn.execute_batch("VACUUM;");
             }
-        });
-        send
-    });
-    // 拥堵时只丢诊断副本，不阻塞/丢失实际终端输出。
-    let _ = send.try_send((id.into(), text.into()));
-    Ok(())
+            crate::logbuf::record(
+                "info",
+                "runs",
+                &format!("已清理 {deleted} 条历史 run.output 冗余记录"),
+            );
+        }
+        Err(e) => {
+            crate::logbuf::record("warn", "runs", &format!("清理历史 run.output 失败：{e}"));
+        }
+    }
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -793,7 +793,6 @@ fn start_pty_io_threads(
     sink: Arc<Mutex<OutputSink>>,
     flow: Arc<FlowGate>,
     bracketed_paste: Arc<AtomicBool>,
-    run_id: Option<String>,
     program_status: bool,
     native_runtime: bool,
 ) {
@@ -853,11 +852,6 @@ fn start_pty_io_threads(
                         for report in scanner.feed(&buf[..n]) {
                             crate::chat_channel::program_status_report(&id, &report);
                         }
-                    }
-                    if let Some(id) = run_id.as_deref() {
-                        // 有界队列仅传递副本；数据库/脱敏不占用终端读取线程。
-                        let text = String::from_utf8_lossy(&buf[..n]);
-                        let _ = crate::runs::record_output(id, &text);
                     }
                     coalescer.append(&buf[..n]);
                 }
@@ -1006,7 +1000,6 @@ fn spawn_tracked(
         sink,
         flow,
         bracketed_paste,
-        run_id,
         program_status,
         native_runtime,
     );
@@ -2076,7 +2069,6 @@ fn attach_lazy_tui_sync(
         sink,
         flow,
         bracketed_paste,
-        run_id,
         false,
         false,
     );

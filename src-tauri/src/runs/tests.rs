@@ -367,31 +367,32 @@ fn moved_project_resolves_goal_and_run_without_rewriting_history() {
 }
 
 #[test]
-fn output_events_are_bounded_without_deleting_lifecycle_events() {
+fn prune_legacy_run_output_removes_only_output_rows_and_preserves_lifecycle() {
     let conn = Connection::open_in_memory().unwrap();
     ensure_schema(&conn).unwrap();
     record_event(&conn, "r", "run.started", None).unwrap();
-    for i in 0..OUTPUT_EVENT_CAP + 5 {
-        persist_output(&conn, "r", &format!("line {i}\n")).unwrap();
-    }
-    let count: i64 = conn
+    record_event(&conn, "r", "run.output", Some("old raw stdout 1")).unwrap();
+    record_event(&conn, "r", "run.output", Some("old raw stdout 2")).unwrap();
+    record_event(&conn, "r", "run.completed", None).unwrap();
+
+    assert_eq!(prune_legacy_run_output_in(&conn).unwrap(), 2);
+    assert_eq!(prune_legacy_run_output_in(&conn).unwrap(), 0, "二次运行应零写入秒退");
+    let output_left: i64 = conn
         .query_row(
-            "SELECT count(*) FROM run_events WHERE run_id='r' AND event_type='run.output'",
+            "SELECT count(*) FROM run_events WHERE event_type='run.output'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(count, OUTPUT_EVENT_CAP as i64);
+    assert_eq!(output_left, 0);
     let lifecycle: i64 = conn
         .query_row(
-            "SELECT count(*) FROM run_events WHERE event_type='run.started'",
+            "SELECT count(*) FROM run_events WHERE event_type IN ('run.started','run.completed')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(lifecycle, 1);
-    assert!(output_tail("sk-partial").is_empty());
-    assert!(!output_tail("sk-supersecrettoken123456\n").contains("sk-supersecrettoken"));
+    assert_eq!(lifecycle, 2, "生命周期事件一条都不能误删");
 }
 
 #[test]
@@ -1277,20 +1278,10 @@ fn goal_headless_e2e_child() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(headless_goal_target(&run.id).is_err(), "收尾后不能再无头启动");
-    // 进度按行写进运行记录（后台批量落库，宽松等待）
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let output: String = events(&run.id)
-            .into_iter()
-            .filter(|e| e.event_type == "run.output")
-            .filter_map(|e| e.payload)
-            .collect();
-        if output.contains("已写好") && output.contains("进度：完成") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "运行记录里没有输出：{output}");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(
+        events(&run.id).iter().all(|e| e.event_type != "run.output"),
+        "已停写 run.output，不得再往 run_events 塞原始终端输出"
+    );
 
     // 二、同一副本接着做：reuse_isolation 再登记一版、再无头跑，看得到上一版的成果
     let again = prepare(&task, true);

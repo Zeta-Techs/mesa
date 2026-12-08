@@ -4225,7 +4225,7 @@ pub(crate) struct HeadlessExit {
 }
 
 /// 目标无头运行（2026-11-06：项目助手派出的目标不再开没人看的终端）：跑到进程结束为止。
-/// stdout / stderr 按行写进运行记录（run.output，脱敏与限量在 runs::record_output）；超时、取消由捕获层杀进程树。
+/// 过程与结果走 CLI 自身会话文件及退出原因摘要；超时、取消由捕获层杀进程树。
 /// 与定时任务不同，会话不标 internal——目标是人派的活，同交互开工一样算正常对话与用量
 pub(crate) fn run_goal_headless_to_exit(
     agent: &str,
@@ -4253,30 +4253,15 @@ pub(crate) fn run_goal_headless_to_exit(
     let _session_reg = lock_id
         .as_ref()
         .map(|id| HeadlessSessionReg::new(run_id, agent, id));
-    let record = |line: &str| {
-        let line = strip_known_cli_noise(line);
-        if !line.trim().is_empty() {
-            let _ = crate::runs::record_output(run_id, &format!("{line}\n"));
-        }
-    };
-    let (mut out_pending, mut err_pending) = (Vec::new(), Vec::new());
-    let mut on_out = |bytes: &[u8]| feed_lines(&mut out_pending, bytes, &mut |line| record(line));
-    let mut on_err = |bytes: &[u8]| feed_lines(&mut err_pending, bytes, &mut |line| record(line));
     let captured = crate::process::capture_command_streaming_both(
         &mut cmd,
         timeout,
         None,
         8 * 1024 * 1024,
         Some(run_id),
-        Some(&mut on_out),
-        Some(&mut on_err),
+        None,
+        None,
     );
-    // 末尾没换行的半行也记上
-    for rest in [&out_pending, &err_pending] {
-        if !rest.is_empty() {
-            record(String::from_utf8_lossy(rest).trim_end());
-        }
-    }
     let captured = match captured {
         Ok(captured) => captured,
         Err(error) => {
