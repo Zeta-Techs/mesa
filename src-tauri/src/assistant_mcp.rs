@@ -156,6 +156,25 @@ pub struct AppliedSettingsDto {
     pub previous_settings: Vec<String>,
 }
 
+/// 统筹在单轮对话里通过 `ask` 唤出的专家/步骤负责人实名发言：前端直接以对方头像与名义冒泡渲染
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberVoiceDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_id: Option<String>,
+    pub name: String,
+    pub short_name: String,
+    pub avatar: String,
+    pub question: String,
+    pub reply: String,
+    #[serde(default)]
+    pub model_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantProposalsDto {
@@ -169,6 +188,8 @@ pub struct AssistantProposalsDto {
     pub draft_apply: Option<ProposedDraftApplyDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_applied: Option<AppliedSettingsDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_voices: Vec<MemberVoiceDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<ProposedMemoryDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,6 +205,7 @@ impl AssistantProposalsDto {
             && self.proposed_expert.is_none()
             && self.draft_apply.is_none()
             && self.settings_applied.is_none()
+            && self.member_voices.is_empty()
             && self.memories.is_empty()
             && self.actions.is_empty()
             && self.guide_headings.is_empty()
@@ -781,9 +803,9 @@ impl McpSession {
         }
     }
 
-    /// P2（§26.4；2026-12-08 升级即时问事）：项目助手向某步负责人问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）。
-    /// 默认 `mode="instant"`：若能解析到该负责人的直连按量接口（直连网关或按量 API 连接），当场带上该步私聊/任务书/进展记忆只读快问并立刻返回答复；
-    /// 否则（或显式传 `mode="inbox"`）降级写入该负责人的待办箱，供下一轮干活带入。
+    /// P2（§26.4；2026-12-08 升级实名冒泡）：项目统筹向步骤负责人或项目专家问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）。
+    /// 默认 `mode="instant"`：若能解析到该成员的直连按量接口，当场带上对方上下文只读快问，并写入 `proposals.member_voices`
+    /// 让前端直接以对方头像与名义冒泡展示原话；否则步骤负责人（或显式 `mode="inbox"`）降级写入其待办箱。
     fn handle_ask(&mut self, args: &Value) -> Result<String, String> {
         let to = req_str(args, "to", 120)?;
         let question = req_str(args, "question", 1000)?;
@@ -793,9 +815,93 @@ impl McpSession {
         }
         let root = Path::new(&self.project_root);
         let cfg = crate::projects::read_config_at(root).config;
-        let Some((_, step)) = crate::delegation::resolve_target_step(&cfg.steps, &to) else {
-            return Err(format!("找不到目标步骤「{to}」（名字含糊对上多步时请写全名）"));
+        let Some((step_idx, step)) = crate::delegation::resolve_target_step(&cfg.steps, &to) else {
+            // 非步骤名：尝试匹配本项目已请入的岗位专家（支持项目专家团 / 顾问实名发言）
+            let experts = crate::experts::list_experts_at(root);
+            let exact = experts
+                .iter()
+                .find(|e| e.id.eq_ignore_ascii_case(&to) || e.name.trim() == to);
+            let picked = exact.or_else(|| {
+                let fuzzy: Vec<_> = experts
+                    .iter()
+                    .filter(|e| e.name.contains(&to) || to.contains(e.name.trim()))
+                    .collect();
+                if fuzzy.len() == 1 { Some(fuzzy[0]) } else { None }
+            });
+            let Some(expert) = picked else {
+                return Err(format!("找不到目标成员「{to}」（请写步骤名或项目专家名称）"));
+            };
+            if mode == "inbox" {
+                return Err(format!("「{}」是岗位专家，不支持待办箱留言，请使用 instant 即时快问或在群里直接 @{}", expert.name, expert.name));
+            }
+            let Some(target) = resolve_direct_target_for_slots(root, &[format!("expert:{}", expert.id)]) else {
+                return Err(format!("「{}」当前没有可用的按量直连连接，无法即时快问（可在群里直接 @{} 提问）", expert.name, expert.name));
+            };
+            let brief = crate::consult::expert_brief(expert);
+            let topic_line = cfg
+                .topic
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|t| format!("课题/目标：{t}\n"))
+                .unwrap_or_default();
+            let prompt = format!(
+                "{brief}\n\n{topic_line}项目统筹现在代表用户在项目群里向你即时打听一个问题，请以你的专业角色严格只读、简短准确地直接作答（第一句给结论，绝不修改任何文件）。\n\n问题：{question}"
+            );
+            let (raw, cost_usd) = crate::direct_agent::run_direct_readonly_inspect(
+                &target,
+                root,
+                &[],
+                prompt,
+                &[],
+                std::time::Duration::from_secs(90),
+                std::time::Duration::from_secs(60),
+                None,
+                |_| {},
+            )?;
+            let reply = crate::sessions::redact_sensitive_text(raw.trim());
+            if reply.is_empty() {
+                return Err(format!("「{}」未返回有效内容", expert.name));
+            }
+            let clipped: String = reply.chars().take(1500).collect();
+            let model_label = if target.model.trim().is_empty() {
+                target.display_name.clone()
+            } else {
+                format!("{} · {}", target.display_name, target.model)
+            };
+            if self.proposals.member_voices.len() < 3 {
+                self.proposals.member_voices.push(MemberVoiceDto {
+                    step_index: None,
+                    expert_id: Some(expert.id.clone()),
+                    name: expert.name.clone(),
+                    short_name: expert.name.clone(),
+                    avatar: expert
+                        .name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "专".into()),
+                    question: question.chars().take(240).collect(),
+                    reply: clipped.clone(),
+                    model_label,
+                    cost_usd,
+                });
+                self.flush_proposals()?;
+            }
+            return serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "mode": "instant",
+                "toExpert": expert.name,
+                "expertId": expert.id,
+                "responderProfile": target.display_name,
+                "responderModel": target.model,
+                "costUsd": cost_usd,
+                "reply": clipped,
+                "message": format!("已请「{}」直接在群里实名发表意见（界面会自动以对方头像与名义展示这段原话，你只需简短串场或收口，不要把对方的话再复述一遍）", expert.name)
+            }))
+            .map_err(|e| e.to_string());
         };
+
         let key = crate::owner_inbox::step_key_for(step);
         let today_asks = crate::owner_inbox::read_inbox_at(root, &key)
             .unwrap_or_default()
@@ -832,7 +938,7 @@ impl McpSession {
                     extra_dirs.push(self.project_root.clone());
                 }
                 let prompt = format!(
-                    "你是本项目「{}」这一步的负责人。项目助手现在代表用户向你即时打听一个问题，请结合你这一步的上下文与工作副本文件，严格只读、简短准确地答复（绝不修改任何文件）。\n\n【本步上下文与近期记忆】\n{memory}\n\n项目助手问：{question}",
+                    "你是本项目「{}」这一步的负责人。项目统筹现在代表用户在项目群里向你即时打听一个问题，请结合你这一步的上下文与工作副本文件，严格只读、简短准确地答复（第一句给结论，绝不修改任何文件）。\n\n【本步上下文与近期记忆】\n{memory}\n\n问题：{question}",
                     step.name
                 );
                 if let Ok((raw, cost_usd)) = crate::direct_agent::run_direct_readonly_inspect(
@@ -848,15 +954,53 @@ impl McpSession {
                 ) {
                     let reply = crate::sessions::redact_sensitive_text(raw.trim());
                     if !reply.is_empty() {
+                        let clipped: String = reply.chars().take(1500).collect();
+                        let pairs: Vec<(String, String)> = cfg
+                            .steps
+                            .iter()
+                            .map(|s| (crate::project_group::short_step_name(&s.name), s.name.clone()))
+                            .collect();
+                        let avatars = crate::project_group::assign_avatars(&pairs);
+                        let short_name = pairs
+                            .get(step_idx)
+                            .map(|p| p.0.clone())
+                            .unwrap_or_else(|| crate::project_group::short_step_name(&step.name));
+                        let avatar = avatars.get(step_idx).cloned().unwrap_or_else(|| {
+                            short_name
+                                .chars()
+                                .next()
+                                .map(|c| c.to_string())
+                                .unwrap_or_else(|| "专".into())
+                        });
+                        let model_label = if target.model.trim().is_empty() {
+                            target.display_name.clone()
+                        } else {
+                            format!("{} · {}", target.display_name, target.model)
+                        };
+                        if self.proposals.member_voices.len() < 3 {
+                            self.proposals.member_voices.push(MemberVoiceDto {
+                                step_index: Some(step_idx),
+                                expert_id: None,
+                                name: step.name.clone(),
+                                short_name: short_name.clone(),
+                                avatar,
+                                question: question.chars().take(240).collect(),
+                                reply: clipped.clone(),
+                                model_label,
+                                cost_usd,
+                            });
+                            self.flush_proposals()?;
+                        }
                         return serde_json::to_string_pretty(&json!({
                             "ok": true,
                             "mode": "instant",
                             "toStep": step.name,
+                            "shortName": short_name,
                             "responderProfile": target.display_name,
                             "responderModel": target.model,
                             "costUsd": cost_usd,
-                            "reply": reply.chars().take(1500).collect::<String>(),
-                            "message": "已当场只读问完该负责人并拿到答复，可直接汇总给用户"
+                            "reply": clipped,
+                            "message": format!("已请「{short_name}」直接在群里实名发表意见（界面会自动以对方头像与名义展示这段原话，你只需简短串场或收口，不要把对方的话再复述一遍）")
                         }))
                         .map_err(|e| e.to_string());
                     }
@@ -1307,12 +1451,11 @@ pub(crate) fn pick_consult_profile<'a>(
 }
 
 /// 跨厂商只读会诊挑选器（§26.4 / §26.10）：优先挑与主助手不同 agent 的进程级只读四家连接，实在没有才退回同家
-/// 为 `ask` 即时问事解析某一步负责人的按量直连目标：
-/// `step:<名>#consult` → `step:<名>#discuss` → `step:<名>` → 项目默认 → 设置页直连网关。
-/// 仅返回可零冷启动直连的 `DirectTarget`（官方订阅 / 编程套餐 / 未配置时返回 None，让调用方温和回落待办箱）。
-fn resolve_step_direct_target(
+/// 按绑定槽位顺序解析按量直连目标（`slots` → 项目默认 → 设置页直连网关）。
+/// 仅返回可零冷启动直连的 `DirectTarget`（官方订阅 / 编程套餐 / 未配置时返回 None，让调用方温和回落）。
+fn resolve_direct_target_for_slots(
     project_root: &Path,
-    step_name: &str,
+    slots: &[String],
 ) -> Option<crate::direct_llm::DirectTarget> {
     let root_str = project_root.to_string_lossy();
     let project = crate::workspaces::db()
@@ -1341,12 +1484,8 @@ fn resolve_step_direct_target(
     };
 
     if let Some(proj) = project.as_ref() {
-        for slot in [
-            format!("step:{step_name}#consult"),
-            format!("step:{step_name}#discuss"),
-            format!("step:{step_name}"),
-        ] {
-            if let Some(b) = proj.task_bindings.get(&slot) {
+        for slot in slots {
+            if let Some(b) = proj.task_bindings.get(slot) {
                 if let Some(t) = try_binding(b) {
                     return Some(t);
                 }
@@ -1378,6 +1517,22 @@ fn resolve_step_direct_target(
         .ok()
         .flatten()
     })
+}
+
+/// 为 `ask` 即时问事解析某一步负责人的按量直连目标：
+/// `step:<名>#consult` → `step:<名>#discuss` → `step:<名>` → 项目默认 → 设置页直连网关。
+fn resolve_step_direct_target(
+    project_root: &Path,
+    step_name: &str,
+) -> Option<crate::direct_llm::DirectTarget> {
+    resolve_direct_target_for_slots(
+        project_root,
+        &[
+            format!("step:{step_name}#consult"),
+            format!("step:{step_name}#discuss"),
+            format!("step:{step_name}"),
+        ],
+    )
 }
 
 pub(crate) fn pick_cross_vendor_inspect_profile<'a>(
@@ -1675,13 +1830,13 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "ask",
-            "description": "向某位步骤负责人即时只读打听进展或确认问题（不带密钥、同日封顶 4 条）。默认立刻带着对方任务书、私聊记录和工作区只读快问并当场拿到答复；若仅需留言给对方下一轮干活参考，可传 mode=\"inbox\"。",
+            "description": "请某位步骤负责人或项目专家直接在群里实名发一句只读意见（不带密钥、同日封顶 4 条）。默认 instant 会以对方上下文只读作答并自动以对方头像冒泡展示在群里，你只需简短串场或收口、无需复述原话；若仅需留言给步骤负责人下一轮干活参考，可传 mode=\"inbox\"。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "to": { "type": "string", "description": "目标步骤名称或简称" },
+                    "to": { "type": "string", "description": "目标步骤名称/简称，或项目专家名称/标识" },
                     "question": { "type": "string", "description": "要确认的问题（简短具体）" },
-                    "mode": { "type": "string", "enum": ["instant", "inbox"], "description": "默认 instant（当场只读快问并返回回答）；inbox（只留待办字条给下一轮）" }
+                    "mode": { "type": "string", "enum": ["instant", "inbox"], "description": "默认 instant（当场请对方在群里实名只读回答）；inbox（仅步骤负责人：留待办字条给下一轮）" }
                 },
                 "required": ["to", "question"]
             }
@@ -2324,6 +2479,25 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(denied["result"]["isError"], true);
+
+        // MemberVoiceDto 写入 proposals 时 is_empty 为 false 且按 camelCase 序列化
+        let mut p = AssistantProposalsDto::default();
+        assert!(p.is_empty());
+        p.member_voices.push(MemberVoiceDto {
+            step_index: Some(0),
+            expert_id: None,
+            name: "文献检索与筛选".into(),
+            short_name: "检索".into(),
+            avatar: "检".into(),
+            question: "近 5 年有哪些综述锚点？".into(),
+            reply: "建议先纳入近 5 年 HER 催化剂高引综述。".into(),
+            model_label: "直连网关 · claude-sonnet".into(),
+            cost_usd: Some(0.012),
+        });
+        assert!(!p.is_empty());
+        let val = serde_json::to_value(&p).unwrap();
+        assert_eq!(val["memberVoices"][0]["shortName"], "检索");
+        assert_eq!(val["memberVoices"][0]["stepIndex"], 0);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

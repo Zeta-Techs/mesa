@@ -14,10 +14,11 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { addProjectKnowledge } from "../assistant-desk";
-import type { AppliedSettingsDto, RememberItem } from "../project-assistant";
+import type { AppliedSettingsDto, MemberVoiceDto, RememberItem } from "../project-assistant";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import { toast } from "../toast";
 import type { ProjectConfigReadDto, ProjectMemoryDocumentDto } from "../types";
+import ChatMarkdown from "./ChatMarkdown";
 import {
   compactFieldClass,
   compactPrimaryActionClass,
@@ -571,5 +572,87 @@ export function GroupLiveActivityStrip({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * 统筹唤出的真实专家冒泡：当项目统筹通过 `ask` 邀请某位步骤负责人或岗位专家直接表态时，
+ * 界面直接以对方头像、名义和实际模型渲染这段原话，并附「进工位 / 直接开工」快捷入口。
+ */
+export function MemberVoicesBlock({
+  voices,
+  projectPath,
+  onOpenOwner,
+  onKickoffOwner,
+}: {
+  voices: readonly MemberVoiceDto[];
+  projectPath: string | null;
+  onOpenOwner?: (stepIndex: number) => void;
+  onKickoffOwner?: (stepIndex: number) => void;
+}) {
+  if (voices.length === 0) return null;
+  return (
+    <div className="mt-3 space-y-2.5" aria-label="受邀专家实名发言">
+      {voices.map((v, idx) => {
+        const isStepOwner = typeof v.stepIndex === "number" && v.stepIndex >= 0 && !v.expertId;
+        return (
+          <section
+            key={`${v.shortName}-${idx}`}
+            aria-label={`${v.shortName} 的实名发言`}
+            className="rounded-xl border border-hairline bg-inset/35 px-3 py-2.5"
+          >
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <span
+                className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-canvas text-micro font-medium text-l1"
+                aria-hidden="true"
+              >
+                {v.avatar || v.shortName.slice(0, 1)}
+              </span>
+              {isStepOwner && onOpenOwner ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenOwner(v.stepIndex!)}
+                  className="text-xs font-medium text-l1 hover:underline"
+                  title={`进入「${v.shortName}」工位`}
+                >
+                  {v.shortName}
+                </button>
+              ) : (
+                <span className="text-xs font-medium text-l1">{v.shortName}</span>
+              )}
+              <span className="rounded bg-canvas/80 px-1.5 py-0.5 text-micro text-l3">
+                受邀发言{v.modelLabel ? ` · ${v.modelLabel}` : ""}
+              </span>
+              {isStepOwner && (onOpenOwner || onKickoffOwner) && (
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {onOpenOwner && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenOwner(v.stepIndex!)}
+                      className="rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      进工位
+                    </button>
+                  )}
+                  {onKickoffOwner && (
+                    <button
+                      type="button"
+                      onClick={() => onKickoffOwner(v.stepIndex!)}
+                      className="inline-flex items-center gap-1 rounded-md border border-cta/35 bg-cta/10 px-2 py-0.5 text-micro font-medium text-cta transition-colors hover:bg-cta/15"
+                    >
+                      <Play size={10} strokeWidth={2.2} aria-hidden="true" />
+                      <span>直接开工</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="text-xs leading-5 text-l1">
+              <ChatMarkdown text={v.reply} cwd={projectPath} />
+            </div>
+          </section>
+        );
+      })}
+    </div>
   );
 }

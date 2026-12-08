@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { SettingsDrawerShell } from "./ProjectSettingsDrawer";
-import { groupMentionLabel, toggleExpert, toggleOwner } from "../group-ask";
+import { groupMentionLabel, parseHandoffSource, toggleExpert, toggleOwner } from "../group-ask";
 import { confirmDialog } from "./ConfirmDialog";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
 import ChatMarkdown from "./ChatMarkdown";
@@ -85,7 +85,7 @@ import {
 } from "../project-assistant";
 import WorkOrderCard from "./WorkOrderCard";
 import ReworkOrderCard from "./ReworkOrderCard";
-import { AppliedSettingsCard, RememberBundleCard } from "./GroupCoordinatorCards";
+import { AppliedSettingsCard, MemberVoicesBlock, RememberBundleCard } from "./GroupCoordinatorCards";
 import { DraftApplyCard, ExpertProposalCard } from "./AssistantProposalCards";
 import AssistantDesk from "./AssistantDesk";
 import GuideSectionModal from "./GuideSectionModal";
@@ -276,6 +276,7 @@ export default function ProjectAssistantPanel({
   onAssignOwner,
   onAskOwners,
   onAskOwner,
+  onQuickKickoffOwner,
   onDispatched,
   onSettingsChanged,
   onProjectChanged,
@@ -322,6 +323,8 @@ export default function ProjectAssistantPanel({
   ) => Promise<AssistantTurn[]>;
   /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
   onAskOwner?: (stepIndex: number) => void;
+  /** 群内成员发言或受邀冒泡上直接拉起该步开工 */
+  onQuickKickoffOwner?: (stepIndex: number) => void;
   /** 派出派活单 / 补料单后通知宿主刷新线程 */
   onDispatched?: () => void;
   /** 底部模型选单保存项目助手绑定后通知宿主即时同步 ProjectDto */
@@ -1470,6 +1473,7 @@ export default function ProjectAssistantPanel({
       const prevTurn = i > 0 ? turns[i - 1] : null;
       const firstOfAsk = !prevTurn?.member || prevTurn.member.askId !== m.askId;
       const isExpert = Boolean(m.expertId);
+      const handoffFrom = parseHandoffSource(m.how);
       const avatar = isExpert
         ? (embeddedExperts?.find((e) => e.id === m.expertId)?.avatar ?? m.shortName.slice(0, 1))
         : (embeddedOwners?.find((o) => o.stepIndex === m.stepIndex)?.avatar ?? m.shortName.slice(0, 1));
@@ -1499,7 +1503,9 @@ export default function ProjectAssistantPanel({
               >
                 {m.how === "inbox_assign"
                   ? "已放进待办箱"
-                  : `${isExpert ? "只读专家" : "只读"}${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
+                  : handoffFrom
+                    ? `应「${handoffFrom}」点名补充${m.modelLabel ? ` · ${m.modelLabel}` : ""}`
+                    : `${isExpert ? "只读专家" : "只读"}${m.modelLabel ? ` · ${m.modelLabel}` : ""}`}{" "}
                 · {relTime(turn.at)}
               </span>
             </div>
@@ -1529,6 +1535,15 @@ export default function ProjectAssistantPanel({
               >
                 {copied ? <Check size={13} strokeWidth={2} aria-hidden="true" /> : <Copy size={13} strokeWidth={1.8} aria-hidden="true" />}
               </button>
+              {!isExpert && onQuickKickoffOwner && m.how !== "inbox_assign" && (
+                <button
+                  type="button"
+                  onClick={() => onQuickKickoffOwner(m.stepIndex)}
+                  className="ml-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  直接开工
+                </button>
+              )}
             </div>
           </div>
         </article>
@@ -1603,6 +1618,9 @@ export default function ProjectAssistantPanel({
             <div className="text-sm text-l1">
               <ChatMarkdown text={rest} cwd={projectPath} />
             </div>
+          )}
+          {resolved.memberVoices.length > 0 && (
+            <MemberVoicesBlock voices={resolved.memberVoices} projectPath={projectPath} onOpenOwner={onAskOwner} onKickoffOwner={onQuickKickoffOwner} />
           )}
           {resolved.clarify && (
             <section className="mt-3 rounded-xl border border-hairline p-3" aria-label="要先问你一句">

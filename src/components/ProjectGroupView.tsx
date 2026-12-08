@@ -1690,6 +1690,10 @@ export default function ProjectGroupView({
             onAssignOwner={handleAssignOwnerFromComposer}
             onAskOwners={handleAskOwnersFromComposer}
             onAskOwner={(idx) => openOwnerDm(idx)}
+            onQuickKickoffOwner={(idx) => {
+              const target = overview.members.find((m) => m.stepIndex === idx);
+              if (target) void handleKickoffStepInGroup(target);
+            }}
             embeddedToolsHost={chatToolsHost}
             embeddedMenuExtra={[
               ...(overview.delegationConfigured

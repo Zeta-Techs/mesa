@@ -4327,6 +4327,12 @@ pub struct GroupAskMemberReq {
     /// 可选流式频道 id（推送 `group-ask-stream-<stream_id>`）
     #[serde(default)]
     pub stream_id: Option<String>,
+    /// 是否允许本轮答复末尾受控单跳点名群里另一位成员补充（仅第 0 跳为 true，第 1 跳固定 false，严禁循环）
+    #[serde(default)]
+    pub allow_handoff: bool,
+    /// 群里可供单跳点名的其他成员短名（不含自己与本轮已被问到的成员）
+    #[serde(default)]
+    pub peer_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -4378,6 +4384,16 @@ fn group_ask_member_impl(
         .map(|t| format!("\n\n【项目群最近讨论】\n{}", redact_sensitive_text(t)))
         .unwrap_or_default();
 
+    let handoff_hint = if req.allow_handoff && !req.peer_names.is_empty() {
+        format!(
+            "\n【同事协作】群里还有：{}。只有当这件事确实需要其中某一位同事紧接着补充衔接口径时，才可在回答最后一行用 `@名字` 点名最多 1 位（例如 `@{} 请确认这一块口径`）；若自己已答清或纯问答，不要 `@` 任何人。",
+            req.peer_names.join("、"),
+            req.peer_names[0]
+        )
+    } else {
+        String::new()
+    };
+
     let (work_root, extra_dirs, system_prompt, cli_prompt) =
         if let Some(exp_id) = req.expert_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let expert = crate::experts::list_experts_at(&root)
@@ -4393,7 +4409,7 @@ fn group_ask_member_impl(
                 .map(|t| format!("课题：{t}\n"))
                 .unwrap_or_default();
             let sys = format!(
-                "{brief}\n\n用户在项目群里点名问你，{along}请只从你的专业角度、以只读身份简短直接地作答，第一句先给结论；绝不修改任何文件，需要核对项目文件时可直接调用只读工具。\n{topic_line}{group_tail}"
+                "{brief}\n\n用户在项目群里点名问你，{along}请只从你的专业角度、以只读身份简短直接地作答，第一句先给结论；绝不修改任何文件，需要核对项目文件时可直接调用只读工具。\n{topic_line}{handoff_hint}{group_tail}"
             );
             let cli = format!("{sys}\n\n用户提问：\n{question}");
             (root.clone(), Vec::new(), sys, cli)
@@ -4406,7 +4422,7 @@ fn group_ask_member_impl(
                 extra.push(root_str.clone());
             }
             let sys = format!(
-                "你是本项目「{}」这一步的负责人。用户在项目群里点名问你，{along}请结合你这一步的任务书、私聊已商定的口径和近期进展，以只读身份简短作答，第一句先给结论；绝不修改任何文件。\n\n【你这一步的上下文与近期记忆】\n{}{group_tail}",
+                "你是本项目「{}」这一步的负责人。用户在项目群里点名问你，{along}请结合你这一步的任务书、私聊已商定的口径和近期进展，以只读身份简短作答，第一句先给结论；绝不修改任何文件。\n\n【你这一步的上下文与近期记忆】\n{}{handoff_hint}{group_tail}",
                 step.name,
                 truncate_chars(&ctx.compact_memory, 4500)
             );

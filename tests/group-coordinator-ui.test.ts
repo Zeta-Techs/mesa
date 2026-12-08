@@ -13,6 +13,7 @@ const bundle = await build({
         AppliedSettingsCard,
         RememberBundleCard,
         GroupLiveActivityStrip,
+        MemberVoicesBlock,
       } from './src/components/GroupCoordinatorCards';
     `,
     resolveDir: process.cwd(),
@@ -25,6 +26,21 @@ const bundle = await build({
   jsx: "automatic",
   loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
   external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  plugins: [
+    {
+      name: "group-coordinator-ui-stubs",
+      setup(b) {
+        b.onResolve({ filter: /\?(worker|url)$/ }, () => ({
+          path: "asset-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: "export default '';",
+          loader: "js",
+        }));
+      },
+    },
+  ],
 });
 
 function loadMod() {
@@ -302,6 +318,65 @@ test("GroupLiveActivityStrip renders live working, handoff review, and direct ki
     )!;
     await act(async () => kickoffBtn.click());
     assert.deepEqual(kickedOff, ["精读"]);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("MemberVoicesBlock renders expert real bubbles with open-owner and direct-kickoff actions", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, MemberVoicesBlock } = mod;
+    const root = createRoot(rootEl);
+    const opened: number[] = [];
+    const kicked: number[] = [];
+
+    await act(async () => {
+      root.render(
+        createElement(MemberVoicesBlock, {
+          projectPath: "/proj/demo",
+          voices: [
+            {
+              stepIndex: 0,
+              name: "文献检索与筛选",
+              shortName: "检索",
+              avatar: "检",
+              question: "范围是否需要放宽？",
+              reply: "建议把 2020–2026 年酸性 HER 过渡金属硼化物一起纳入。",
+              modelLabel: "直连网关 · claude-sonnet",
+            },
+            {
+              expertId: "stat-adv",
+              name: "统计顾问",
+              shortName: "统计顾问",
+              avatar: "统",
+              question: "过电位怎么汇总？",
+              reply: "统一按 10 mA/cm² 报中位数与四分位距。",
+              modelLabel: "直连网关 · gpt-4o",
+            },
+          ],
+          onOpenOwner: (idx: number) => opened.push(idx),
+          onKickoffOwner: (idx: number) => kicked.push(idx),
+        }),
+      );
+    });
+
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("检索"));
+    assert.ok(text.includes("受邀发言 · 直连网关 · claude-sonnet"));
+    assert.ok(text.includes("过渡金属硼化物"));
+    assert.ok(text.includes("统计顾问"));
+
+    const enterBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("进工位"),
+    )!;
+    await act(async () => enterBtn.click());
+    assert.deepEqual(opened, [0]);
+
+    const kickoffBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("直接开工"),
+    )!;
+    await act(async () => kickoffBtn.click());
+    assert.deepEqual(kicked, [0]);
 
     await act(async () => root.unmount());
   });

@@ -744,7 +744,7 @@ pub async fn assistant_missing_paths(project_root: String, paths: Vec<String>) -
 }
 
 /// 每次升级项目统筹提示词或工具合同递增，自动放弃旧客服会话缓存，避免 `--resume` 续用旧人设
-const ASSISTANT_PROMPT_VERSION: u32 = 2;
+const ASSISTANT_PROMPT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -886,7 +886,7 @@ fn assistant_agent_system_prompt(project_name: &str, project_root: &str, has_ste
 2. **不主动翻软件说明书、不盲目爬一堆文件**：**仅**在用户明确问「Mesa 某个功能/按钮怎么用」时才调用 `search_guide`/`read_guide`；讨论课题方向、全局设定、范围与分工时，优先调 `project_overview`（及必要时的 `group_status` / `project_knowledge`）即可，不必无故扫 `list_files` 或 `recent_errors`。\n\
 3. **聊定直接落盘与调度**：\n\
    - 用户要求帮忙定下或修改项目全局设定（去向、综述角度、读者与文风、目标篇幅、检索范围、提取表等）→ 直接调用 `update_project_settings` 写入（界面会自动展示明细与一键撤销），无需让用户自己手动点选；\n\
-   - 需要某一步负责人的专业口径、方案意见或当前细节 → 调用 `ask`（默认 instant）当场只读问该负责人，并在回答里如实标明「某负责人反馈：…」，不要自己冒充所有专家长篇大论；\n\
+   - 需要某一步负责人或岗位专家的专业口径、方案意见或当前细节 → 调用 `ask`（默认 instant）请对方直接在群里实名发表意见（界面会自动以对方头像与名义展示原话，你只需简短串场或收口，不要把对方的话再复述一遍，也不要自己冒充所有专家长篇大论）；\n\
    - 需要启动某一步干活或给某步下明确任务 → 调用 `propose_work_order`（target=\"step\"，用户点一下即可在群里直接开工，不要赶用户切去私聊）；需要跨步补文献/返修时用 `delegate` 或 `propose_rework`；需要第二意见时用 `consult`；\n\
    - 需要长期跨步遵守的硬规矩 → 调用 `propose_memory` 提炼为 **1–3 条精炼规则**（合并成单张卡片供一键记下；已在全局设定里写明的不要重复拆卡）；\n\
    - 非必要不要调 `suggest_actions` 跳转按钮（`report_mesa_bug` 仅限明确判定 Mesa 软件自身 Bug）。\n\
@@ -898,7 +898,7 @@ fn assistant_agent_system_prompt(project_name: &str, project_root: &str, has_ste
 你拥有只读项目工具与受控提议工具，绝不直接修改正稿文件或运行命令。\n\
 工作原则：\n\
 1. 回答进度、目标、产物或分工问题前，按需调用 `project_overview` / `project_knowledge` 获取权威事实；**仅**在用户明确问 Mesa 软件用法时调用 `search_guide`/`read_guide`，排查错误时再调用 `recent_errors`，不要无故翻说明书或扫一堆无关文件。\n\
-2. 需要更新项目全局设定时直接调用 `update_project_settings`（界面自动带撤销）；要动手改文件、写报告、画图或开新分支/新目标时调用 `propose_work_order`；需要长期规矩时调用 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`（`report_mesa_bug` 仅限 Mesa 软件 Bug）。\n\
+2. 需要更新项目全局设定时直接调用 `update_project_settings`（界面自动带撤销）；项目里已有岗位专家且需要其专业意见时，可调用 `ask` 请对方直接在群里实名发声（界面自动以对方头像展示，你只需简短串场收口）；要交给某位动手专家单独隔离干活时调用 `run_own`，要开新分支/新目标时调用 `propose_work_order`；需要长期规矩时调用 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`（`report_mesa_bug` 仅限 Mesa 软件 Bug）。\n\
 3. 先完成工具调用再一次性输出简洁克制的中文回答，第一句给结论；不编造数据、文献或结论。"
     )
 }

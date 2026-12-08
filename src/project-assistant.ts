@@ -838,12 +838,26 @@ export interface AppliedSettingsDto {
   previousSettings: string[];
 }
 
+/** 统筹经 ask 唤出的专家/步骤负责人实名冒泡发言（镜像 Rust MemberVoiceDto） */
+export interface MemberVoiceDto {
+  stepIndex?: number | null;
+  expertId?: string | null;
+  name: string;
+  shortName: string;
+  avatar: string;
+  question: string;
+  reply: string;
+  modelLabel?: string;
+  costUsd?: number | null;
+}
+
 export interface AssistantProposalsDto {
   workOrder?: ProposedWorkOrderDto | null;
   reworkOrder?: ProposedReworkOrderDto | null;
   proposedExpert?: ProposedExpertDto | null;
   draftApply?: ProposedDraftApplyDto | null;
   settingsApplied?: AppliedSettingsDto | null;
+  memberVoices?: MemberVoiceDto[];
   memories?: ProposedMemoryDto[];
   actions?: ProposedActionDto[];
   guideHeadings?: string[];
@@ -864,6 +878,8 @@ export interface ResolvedTurnParts {
   draftApply: ProposedDraftApplyDto | null;
   /** 统筹直接落盘的全局设定变更（含改前快照供一键撤销） */
   settingsApplied: AppliedSettingsDto | null;
+  /** 统筹唤出的专家/负责人实名发言（群内直接以对方头像冒泡展示） */
+  memberVoices: MemberVoiceDto[];
 }
 
 const DRAFT_APPLY_KINDS = new Set<string>(["task_md", "brief_rule", "memory", "schedule", "delegation"]);
@@ -1066,6 +1082,25 @@ export function resolveTurnParts(
         }
       : null;
 
+  const memberVoices: MemberVoiceDto[] = (p?.memberVoices ?? [])
+    .filter((v): v is MemberVoiceDto => Boolean(v && typeof v.reply === "string" && v.reply.trim()))
+    .slice(0, 3)
+    .map((v) => {
+      const name = String(v.name ?? v.shortName ?? "").trim();
+      const shortName = String(v.shortName ?? name).trim() || name;
+      return {
+        stepIndex: typeof v.stepIndex === "number" && Number.isInteger(v.stepIndex) && v.stepIndex >= 0 ? v.stepIndex : null,
+        expertId: typeof v.expertId === "string" && v.expertId.trim() ? v.expertId.trim() : null,
+        name: name || shortName,
+        shortName,
+        avatar: String(v.avatar ?? "").trim() || shortName.slice(0, 1) || "专",
+        question: String(v.question ?? "").trim(),
+        reply: v.reply.trim().slice(0, 1500),
+        modelLabel: typeof v.modelLabel === "string" ? v.modelLabel.trim() : "",
+        costUsd: typeof v.costUsd === "number" && Number.isFinite(v.costUsd) ? v.costUsd : null,
+      };
+    });
+
   return {
     text: parsed.text,
     clarify: withAsk.ask,
@@ -1078,6 +1113,7 @@ export function resolveTurnParts(
     expert: mapProposedExpert(p?.proposedExpert),
     draftApply,
     settingsApplied: settingsApplied && settingsApplied.items.length > 0 ? settingsApplied : null,
+    memberVoices,
   };
 }
 
