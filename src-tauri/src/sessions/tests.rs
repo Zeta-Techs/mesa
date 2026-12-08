@@ -120,6 +120,54 @@ fn cached_chained_keeps_parent_across_hits() {
 }
 
 #[test]
+fn per_cli_scan_cache_buckets_never_evict_each_other() {
+    let dir = std::env::temp_dir().join(format!("ccode-per-cli-cache-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let mk = |name: &str, sid: &str| {
+        let p = dir.join(name);
+        fs::write(
+            &p,
+            format!(r#"{{"type":"user","cwd":"/tmp/p","sessionId":"{sid}","message":{{"role":"user","content":"hi"}}}}"#),
+        )
+        .unwrap();
+        p
+    };
+    let fg = mk("g.jsonl", "g1");
+    let fq = mk("q.jsonl", "q1");
+    let fc = mk("c.jsonl", "c1");
+    let fu = mk("u.jsonl", "u1");
+    let mut cache = ScanFileCache::default();
+    let calls = std::cell::Cell::new(0usize);
+    let run_pass = |cache: &mut ScanFileCache| {
+        let _ = cached_plain(vec![fg.clone()], &mut cache.gemini, |p| {
+            calls.set(calls.get() + 1);
+            claude_file_meta(p, true)
+        });
+        let _ = cached_plain(vec![fq.clone()], &mut cache.qwen, |p| {
+            calls.set(calls.get() + 1);
+            claude_file_meta(p, true)
+        });
+        let _ = cached_plain(vec![fc.clone()], &mut cache.codebuddy, |p| {
+            calls.set(calls.get() + 1);
+            claude_file_meta(p, true)
+        });
+        let _ = cached_plain(vec![fu.clone()], &mut cache.cursor, |p| {
+            calls.set(calls.get() + 1);
+            claude_file_meta(p, true)
+        });
+    };
+    run_pass(&mut cache);
+    assert_eq!(calls.get(), 4, "首轮四家各解析 1 次");
+    run_pass(&mut cache);
+    assert_eq!(calls.get(), 4, "次轮四家必须全部命中各自缓存，0 次重解析");
+    assert_eq!(cache.gemini.len(), 1);
+    assert_eq!(cache.qwen.len(), 1);
+    assert_eq!(cache.codebuddy.len(), 1);
+    assert_eq!(cache.cursor.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dir_listing_sig_changes_with_content() {
     let dir = std::env::temp_dir().join(format!("ccode-dlsig-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

@@ -1121,7 +1121,7 @@ pub struct ScanResult {
 // （自动起名会在对话还在写时 invalidate + 重扫，冻住就会让绿点永远亮）。
 // usage.rs 的增量索引是同一思路，但两边用途不同（meta 列表 vs token 事件），不共用存储。
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileSig {
     pub(crate) len: u64,
     pub(crate) mtime_ns: i64,
@@ -1165,14 +1165,21 @@ fn file_sig(path: &Path) -> Option<FileSig> {
 
 #[derive(Default)]
 pub(crate) struct ScanFileCache {
-    /// 主会话文件：路径 → (指纹, meta)
-    pub(crate) plain: HashMap<String, (FileSig, SessionMetaDto)>,
-    /// codex/grok：meta + 链父 id（merge_codex_chains 的输入）
-    pub(crate) chained: HashMap<String, (FileSig, SessionMetaDto, Option<String>)>,
-    /// claude：meta + 接续关系（merge_claude_chains 的输入）。单独一栏：plain 每段整表替换
+    /// Gemini / Qwen / CodeBuddy / Cursor 各自独立一栏：每段 `cached_plain` 会整表替换以淘汰已消失文件，
+    /// 必须按 CLI 分栏，避免后扫的一家覆盖掉前几家的缓存导致每次扫描 100% 失效。
+    pub(crate) gemini: HashMap<String, (FileSig, SessionMetaDto)>,
+    pub(crate) qwen: HashMap<String, (FileSig, SessionMetaDto)>,
+    pub(crate) codebuddy: HashMap<String, (FileSig, SessionMetaDto)>,
+    pub(crate) cursor: HashMap<String, (FileSig, SessionMetaDto)>,
+    /// codex / grok 各自独立一栏（meta + 链父 id）：避免 codex 段整表替换清掉 grok 缓存
+    pub(crate) codex: HashMap<String, (FileSig, SessionMetaDto, Option<String>)>,
+    pub(crate) grok: HashMap<String, (FileSig, SessionMetaDto, Option<String>)>,
+    /// claude：meta + 接续关系（merge_claude_chains 的输入）
     pub(crate) claude: HashMap<String, (FileSig, SessionMetaDto, ClaudeLineage)>,
-    /// kimi：state.json 内容参与解析，值多带一份 state 指纹
+    /// kimi 新旧两套格式各自独立一栏（state.json 内容参与解析，值多带一份 state 指纹），
+    /// 避免新版 wire 段整表替换清掉旧版 legacy 缓存
     pub(crate) kimi: HashMap<String, (FileSig, Option<FileSig>, SessionMetaDto)>,
+    pub(crate) kimi_legacy: HashMap<String, (FileSig, Option<FileSig>, SessionMetaDto)>,
     /// 快照区（kimi 之外各家 + opencode .json）：解析不依赖外部文件
     pub(crate) snapshot: HashMap<String, (FileSig, SessionMetaDto)>,
     /// kimi 快照要先读字节分辨新/旧协议，单独一栏
@@ -1181,9 +1188,9 @@ pub(crate) struct ScanFileCache {
     opencode_db: HashMap<String, OpencodeDbEntry>,
     /// opencode 旧版扁平 JSON：storage 根路径 → (目录清单指纹, 整批)
     opencode_legacy: HashMap<String, (u64, Vec<SessionMetaDto>)>,
-    /// grok 会话的 summary.json 指纹侧栏：与 chained 里 updates.jsonl 指纹分开比较，
+    /// grok 会话的 summary.json 指纹侧栏：与 grok 栏 updates.jsonl 指纹分开比较，
     /// 不做 XOR 折叠（同长改动会抵消成缓存假命中）
-    grok_summary: HashMap<String, Option<FileSig>>,
+    pub(crate) grok_summary: HashMap<String, Option<FileSig>>,
     /// agy 会话缓存与多数据根元信息库（conversation_summaries.db / -wal / metadata / history）指纹
     agy: HashMap<String, (FileSig, SessionMetaDto)>,
     agy_meta_sig: HashMap<String, AgyMetaSourcesSig>,
@@ -1307,10 +1314,15 @@ pub fn scan_sessions() -> ScanResult {
     // 直接沿用旧解析结果，归档 zst 一个字节都不用重读（秒开的关键）
     crate::scan_persist::load_once(&mut cache);
     let ScanFileCache {
-        plain,
-        chained,
+        gemini,
+        qwen,
+        codebuddy,
+        cursor,
+        codex,
+        grok,
         claude,
         kimi,
+        kimi_legacy,
         snapshot,
         kimi_snapshot,
         opencode_db,
@@ -1360,7 +1372,7 @@ pub fn scan_sessions() -> ScanResult {
         active_files.extend(archived_files);
         // archived 标记不进缓存值：目录固定（sessions/ vs archived_sessions/），
         // 按路径直读即可，同一路径不会跨目录漂移
-        let codex_metas = cached_chained(active_files, chained, |f| {
+        let codex_metas = cached_chained(active_files, codex, |f| {
             let archived = f.components().any(|c| c.as_os_str() == "archived_sessions");
             codex_file_meta(f, true, archived)
         });
@@ -1381,14 +1393,14 @@ pub fn scan_sessions() -> ScanResult {
         for (_, iso_root) in &gemini_iso_roots {
             collect_files(&iso_root.join(".gemini").join("tmp"), 3, &mut gemini_files);
         }
-        let gemini_metas = cached_plain(gemini_files, plain, |f| {
+        let gemini_metas = cached_plain(gemini_files, gemini, |f| {
             gemini_file_meta(f, true, &gemini_map)
         });
         out.extend(dedupe_gemini_sessions(gemini_metas));
         // Qwen：深度 4 覆盖 chats/archive/；archive 目录下的是归档（alive 但 archived）
         let mut qwen_files = Vec::new();
         collect_files(&roots.qwen.join("projects"), 4, &mut qwen_files);
-        out.extend(cached_plain(qwen_files, plain, |f| {
+        out.extend(cached_plain(qwen_files, qwen, |f| {
             let archived = f
                 .parent()
                 .and_then(|p| p.file_name())
@@ -1468,6 +1480,8 @@ pub fn scan_sessions() -> ScanResult {
                 out.push(meta);
             }
             *kimi = next;
+        } else {
+            kimi.clear();
         }
         // Kimi 旧版：sessions/<md5(workDir)>/<uuid>/context.jsonl
         let buckets = kimi_workdir_buckets(&roots.kimi_legacy_json());
@@ -1500,7 +1514,7 @@ pub fn scan_sessions() -> ScanResult {
                     .parent()
                     .map(|d| d.join("state.json"))
                     .and_then(|p| file_sig(&p));
-                let meta = match kimi.get(&key) {
+                let meta = match kimi_legacy.get(&key) {
                     Some((old_sig, old_state, old))
                         if *old_sig == sig && *old_state == state_sig =>
                     {
@@ -1520,7 +1534,9 @@ pub fn scan_sessions() -> ScanResult {
                 next.insert(key, (sig, state_sig, meta.clone()));
                 out.push(meta);
             }
-            kimi.extend(next); // 新版键与 legacy| 前缀键不冲突，合并存一栏
+            *kimi_legacy = next;
+        } else {
+            kimi_legacy.clear();
         }
         // OpenCode：v1.2+ 读共享 SQLite（WAL 只读）；旧版读 storage/ 扁平 JSON
         let mut found_db = false;
@@ -1570,7 +1586,7 @@ pub fn scan_sessions() -> ScanResult {
         for (_, iso_root) in crate::official_accounts::all_isolated_roots("codebuddy") {
             collect_files(&iso_root.join("projects"), 2, &mut codebuddy_files);
         }
-        out.extend(cached_plain(codebuddy_files, plain, |f| {
+        out.extend(cached_plain(codebuddy_files, codebuddy, |f| {
             codebuddy_file_meta(f, true)
         }));
         // Cursor：projects/<编码cwd>/agent-transcripts/<uuid>/<uuid>.jsonl（深度 4 到文件）；
@@ -1578,7 +1594,7 @@ pub fn scan_sessions() -> ScanResult {
         let mut cursor_files = Vec::new();
         collect_files(&roots.cursor_projects(), 4, &mut cursor_files);
         cursor_files.retain(|f| f.components().any(|c| c.as_os_str() == "agent-transcripts"));
-        out.extend(cached_plain(cursor_files, plain, |f| {
+        out.extend(cached_plain(cursor_files, cursor, |f| {
             cursor_file_meta(f, true)
         }));
         // Grok Build：sessions/<encoded-cwd>/<session-id>/updates.jsonl（深度 3 到文件）；
@@ -1612,14 +1628,14 @@ pub fn scan_sessions() -> ScanResult {
                 .map(|d| d.join("summary.json"))
                 .and_then(|p| file_sig(&p));
             let key = format!("grok|{}", f.display());
-            let hit = chained
+            let hit = grok
                 .get(&key)
                 .is_some_and(|(old_sig, _, _)| *old_sig == sig)
                 && grok_summary
                     .get(&key)
                     .is_some_and(|old| *old == summary_sig);
             let pair = if hit {
-                let (m, parent) = chained.get(&key).map(|(_, m, p)| (m, p)).unwrap();
+                let (m, parent) = grok.get(&key).map(|(_, m, p)| (m, p)).unwrap();
                 (m.clone(), parent.clone())
             } else {
                 match grok_file_meta(&f, true) {
@@ -1631,9 +1647,7 @@ pub fn scan_sessions() -> ScanResult {
             grok_summary_next.insert(key, summary_sig);
             grok_metas.push(pair);
         }
-        // grok 与 codex 共用 chained 一栏：grok 键带前缀，codex 键是裸路径，互不冲突；
-        // chained 已在 codex 段整体替换过，这里合并而不是覆盖
-        chained.extend(grok_next);
+        *grok = grok_next;
         *grok_summary = grok_summary_next;
         let grok_metas = grok_metas
             .into_iter()
