@@ -1254,12 +1254,6 @@ pub(crate) fn chat_sync(
         }
     };
 
-    let helper = crate::image_gen::find_bundled_helper("assistant-mcp");
-    let use_tier1 = helper.is_some()
-        && resolved_profile
-            .as_ref()
-            .is_some_and(|p| crate::ai::assistant_tier1_supported(&p.agent));
-
     let project_name = crate::workspaces::db()
         .ok()
         .and_then(|c| crate::projects::list_projects_in(&c).ok())
@@ -1336,8 +1330,11 @@ pub(crate) fn chat_sync(
             None => "项目助手（直连只读 + Mesa 工具）".to_string(),
         };
         (direct_out.text, direct_out.cost_usd, direct_out.proposals, basis)
-    } else if use_tier1 {
-        let helper_path = helper.unwrap();
+    } else if let Some(helper_path) = resolved_profile
+        .as_ref()
+        .filter(|p| crate::ai::assistant_tier1_supported(&p.agent))
+        .and_then(|_| crate::image_gen::find_bundled_helper("assistant-mcp"))
+    {
         let p_info = resolved_profile.as_ref().unwrap();
         let selected_model = crate::ai::pick_listed_model(&p_info.models, model.as_deref());
         let dir = project_dir(&root_text)?;

@@ -1590,13 +1590,89 @@ pub fn helper_exe() -> Option<PathBuf> {
     CACHE.get_or_init(|| find_bundled_helper("image")).clone()
 }
 
-/// 找随包 helper 并试跑 `<mode> --probe`（出图与 Windows 原生 hook 共用，免得两处查找口径走散）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HelperFileSig {
+    len: u64,
+    mtime_ns: i128,
+}
+
+#[derive(Clone)]
+enum CachedHelperEntry {
+    Found { path: PathBuf, sig: HelperFileSig },
+    Missing { probed_at: std::time::Instant },
+}
+
+fn helper_file_sig(path: &Path) -> Option<HelperFileSig> {
+    let md = std::fs::metadata(path).ok()?;
+    if !md.is_file() || md.len() == 0 {
+        return None;
+    }
+    let mtime_ns = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i128)
+        .unwrap_or(0);
+    Some(HelperFileSig {
+        len: md.len(),
+        mtime_ns,
+    })
+}
+
+fn cached_helper_lookup(
+    cache: &std::sync::Mutex<std::collections::HashMap<String, CachedHelperEntry>>,
+    mode: &str,
+    negative_ttl: Option<std::time::Duration>,
+    probe: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(mode) {
+            match entry {
+                CachedHelperEntry::Found { path, sig } => {
+                    if helper_file_sig(path).as_ref() == Some(sig) {
+                        return Some(path.clone());
+                    }
+                }
+                CachedHelperEntry::Missing { probed_at } => {
+                    if negative_ttl.is_none_or(|ttl| probed_at.elapsed() < ttl) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    // 探测子进程期间不持锁，避免不同 mode 或并发请求互相等待
+    let found = probe(mode);
+    let next = match &found {
+        Some(path) => helper_file_sig(path)
+            .map(|sig| CachedHelperEntry::Found { path: path.clone(), sig })
+            .unwrap_or_else(|| CachedHelperEntry::Missing { probed_at: std::time::Instant::now() }),
+        None => CachedHelperEntry::Missing { probed_at: std::time::Instant::now() },
+    };
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(mode.to_string(), next);
+    found
+}
+
+/// 找随包 helper 并试跑 `<mode> --probe`（带按 mode 的进程内缓存 + 文件指纹校验）。
 /// 打包版：与主程序同目录（Tauri sidecar 去掉 triple 后缀）。开发态：target/debug/mesa_helper(.exe)
 /// 会被 tauri-build 用 binaries/ 里的 sidecar 覆盖——没打过包是 0 字节占位，打过包是那次的旧 release
 /// （Mac 实测 2026-10-26：开发版一直用着前一天打包的 helper），所以开发态先找 deps/ 里 cargo 刚建的真身：
 /// Windows 上名字不带哈希，macOS / Linux 是 `mesa_helper-<哈希>`（cargo test 的测试壳同名，试跑认不出来跳过），
 /// 按修改时间新的先试。测试二进制本身就在 deps/，再往上找一层。
+/// 命中缓存后仅做一次 metadata 指纹比对（零子进程）；开发态重编或删掉 helper 会自动失效重探。
 pub(crate) fn find_bundled_helper(mode: &str) -> Option<PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static PROBE_CACHE: OnceLock<Mutex<HashMap<String, CachedHelperEntry>>> = OnceLock::new();
+    let cache = PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    // 打包版 sidecar 在进程期不会凭空出现，None 永久缓存；开发态 15s 后重探，兼顾热编后免重启
+    let negative_ttl = cfg!(debug_assertions).then(|| std::time::Duration::from_secs(15));
+    cached_helper_lookup(cache, mode, negative_ttl, probe_bundled_helper_uncached)
+}
+
+fn probe_bundled_helper_uncached(mode: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -2540,5 +2616,63 @@ mod tests {
         assert!(text.contains("name=\"prompt\"\r\n\r\n蓝色帽子\r\n"));
         assert!(text.contains("name=\"image\"; filename=\"image-1.png\"\r\nContent-Type: image/png\r\n\r\n"));
         assert!(text.ends_with(&format!("--{boundary}--\r\n")));
+    }
+
+    #[test]
+    fn bundled_helper_probe_cache_reuses_and_invalidates_on_change_or_delete() {
+        let dir = tempfile_dir();
+        let helper = dir.join("mesa_helper");
+        std::fs::write(&helper, b"v1-binary").unwrap();
+        let cache = std::sync::Mutex::new(std::collections::HashMap::new());
+        let probes = std::cell::Cell::new(0usize);
+
+        let p1 = cached_helper_lookup(&cache, "assistant-mcp", None, |_| {
+            probes.set(probes.get() + 1);
+            Some(helper.clone())
+        });
+        assert_eq!(p1.as_deref(), Some(helper.as_path()));
+        assert_eq!(probes.get(), 1);
+
+        // 同 mode 文件未变：命中缓存，0 次子进程试跑
+        let p2 = cached_helper_lookup(&cache, "assistant-mcp", None, |_| {
+            probes.set(probes.get() + 1);
+            Some(helper.clone())
+        });
+        assert_eq!(p2.as_deref(), Some(helper.as_path()));
+        assert_eq!(probes.get(), 1, "文件指纹未变不应重复试跑");
+
+        // 不同 mode 独立缓存
+        let p3 = cached_helper_lookup(&cache, "stdio-bridge", None, |_| {
+            probes.set(probes.get() + 1);
+            Some(helper.clone())
+        });
+        assert_eq!(p3.as_deref(), Some(helper.as_path()));
+        assert_eq!(probes.get(), 2);
+
+        // 文件被重编（长度变化）：缓存自动失效重探
+        std::fs::write(&helper, b"v2-rebuilt-binary").unwrap();
+        let p4 = cached_helper_lookup(&cache, "assistant-mcp", None, |_| {
+            probes.set(probes.get() + 1);
+            Some(helper.clone())
+        });
+        assert_eq!(p4.as_deref(), Some(helper.as_path()));
+        assert_eq!(probes.get(), 3, "helper 文件变动后必须重探");
+
+        // 文件被删除：缓存自动失效，重探返回 None 且负缓存生效
+        std::fs::remove_file(&helper).unwrap();
+        let p5 = cached_helper_lookup(&cache, "assistant-mcp", None, |_| {
+            probes.set(probes.get() + 1);
+            None
+        });
+        assert_eq!(p5, None);
+        assert_eq!(probes.get(), 4);
+        let p6 = cached_helper_lookup(&cache, "assistant-mcp", None, |_| {
+            probes.set(probes.get() + 1);
+            Some(helper.clone())
+        });
+        assert_eq!(p6, None);
+        assert_eq!(probes.get(), 4, "负缓存 TTL 内不应反复重探");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
