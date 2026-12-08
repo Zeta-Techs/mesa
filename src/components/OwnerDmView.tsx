@@ -34,7 +34,7 @@ import { applySlotBindingUpdate } from "../chat-slot-model";
 import ChatMarkdown from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
-import ComposerAura, { disableComposerEffect } from "./ComposerAura";
+import ComposerAura from "./ComposerAura";
 import { MesaStatusLead } from "./MesaMark";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import {
@@ -229,7 +229,6 @@ export default function OwnerDmView({
 
   const profiles = useAppStore((s) => s.profiles);
   const gateways = useAppStore((s) => s.gateways);
-  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const hiddenProfiles = useAppStore(selectHiddenProfiles);
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
@@ -2847,11 +2846,7 @@ export default function OwnerDmView({
             </div>
           )}
 
-          <ComposerAura
-            enabled={composerEffectOn}
-            typingText={inputText}
-            onDisable={disableComposerEffect}
-          >
+          <ComposerAura>
             <div className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors">
               <div className="ccode-composer-row relative px-2 py-1.5">
                 <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">

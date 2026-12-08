@@ -30,7 +30,7 @@ import { ghostActionClass, secondaryActionClass } from "./PageFrame";
 import ChatMarkdown from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
-import ComposerAura, { disableComposerEffect } from "./ComposerAura";
+import ComposerAura from "./ComposerAura";
 import MesaBuddy from "./MesaBuddy";
 import { MesaStatusLead } from "./MesaMark";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -531,7 +531,6 @@ export default function ProjectAssistantPanel({
       : project;
 
   const profiles = useAppStore((s) => s.profiles);
-  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const [modelImageWarning, setModelImageWarning] = useState<string | null>(null);
   const [savingSlot, setSavingSlot] = useState(false);
   const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null);
@@ -2046,11 +2045,7 @@ export default function ProjectAssistantPanel({
       )}
       {/* 聊天层同款输入卡 + 底部 32px 状态栏（紧密贴合，与 ChatComposer + TerminalStatusBar 同构） */}
       <div>
-      <ComposerAura
-        enabled={composerEffectOn}
-        typingText={draft}
-        onDisable={disableComposerEffect}
-      >
+      <ComposerAura>
         <form
           className="ccode-composer-box ccode-assistant-composer relative overflow-visible border border-composer-edge bg-composer transition-colors"
           onSubmit={(event) => {

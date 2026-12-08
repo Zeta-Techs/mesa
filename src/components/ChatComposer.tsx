@@ -83,7 +83,7 @@ import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem
 import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
-import ComposerAura, { disableComposerEffect } from "./ComposerAura";
+import ComposerAura from "./ComposerAura";
 import ComposerPet from "./ComposerPet";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import type { EffortTone } from "../effort-depth";
@@ -693,7 +693,6 @@ export default function ChatComposer({
   useEffect(() => { if (focusRequest) ref.current?.focus(); }, [focusRequest]);
   const toneFlashOwn = useToneFlash(tone);
   const toneFlash = toneFlashGiven ?? toneFlashOwn;
-  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
   const petVisible = Boolean(showPet && composerPetOn);
   const [petKeyBeat, setPetKeyBeat] = useState(0);
@@ -1861,11 +1860,9 @@ export default function ChatComposer({
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
       <div className={`ccode-composer-col mx-auto w-full ${narrow ? "max-w-[45rem]" : "ccode-chat-column"}`}>
         <ComposerAura
-          enabled={composerEffectOn}
           tone={tone}
           toneFlash={toneFlash}
           hasQueue={Boolean(queueTray)}
-          typingText={value}
           meterPreview={meterPreview}
           effortTone={effortTone}
           hasPet={petVisible}
@@ -1888,7 +1885,6 @@ export default function ChatComposer({
               />
             ) : null
           }
-          onDisable={disableComposerEffect}
           above={
             <>
               {queueTray}
@@ -1939,7 +1935,6 @@ export default function ChatComposer({
         <div
           data-tone={tone ?? undefined}
           data-tone-flash={toneFlash || undefined}
-          data-aura={composerEffectOn ? "on" : "off"}
           data-effort-tone={effortTone ?? undefined}
           className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors"
         >

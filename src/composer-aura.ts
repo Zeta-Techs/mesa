@@ -1,9 +1,7 @@
 /**
- * Mesa 输入框特效——「打字随行光学刻度尺（方案 A）」+「用量悬停仪表」+「1.8s 沿框完全访问扫光」：
- * - 平时（输入框为空且未悬停圆环）：界面 100% 素净，零静态小点、零常驻游标、零视觉噪音；
- * - 输入文字时：顶沿 64 格光学刻度仅在文字对应长度内由左向右平滑生长（前方留白不画暗格），删字回缩、清空隐退；
+ * Mesa 输入框上方「用量悬停光学刻度仪表」+「1.8s 沿框完全访问扫光」纯逻辑：
+ * - 平时与打字时：界面 100% 素净，零静态小点、零随行刻度、零视觉噪音；
  * - 悬停底部「上下文 / 订阅额度 / 钱包余额」圆环：展开整条 64 格刻度尺并按真实占比点亮 + 浮出一行精简读数，点一下再展开详情卡；
- * - 关掉常驻特效后：打字不显示随行刻度，悬停圆环仍可在输入框上方干净呼出刻度尺与读数；
  * - 切到「完全访问」：沿输入框圆角外圈从容扫过一圈 1.8 秒警示微光即收尾。
  */
 
@@ -81,34 +79,3 @@ export function meterToneColorVar(tone: ComposerMeterTone): string {
   }
 }
 
-/** 估算输入文本的视觉宽度单位（全角/中文=1.0，ASCII/半角=0.52，换行=12），用于让刻度跟随文字真实视觉长度生长 */
-export function typingVisualUnits(text: string): number {
-  if (!text || text.trim().length === 0) return 0;
-  let units = 0;
-  for (const ch of text) {
-    if (ch === "\n") {
-      units += 12;
-    } else if ((ch.codePointAt(0) ?? 0) > 0x2e7f) {
-      units += 1;
-    } else {
-      units += 0.52;
-    }
-  }
-  return units;
-}
-
-/**
- * 将输入框当前文字长度平滑映射为 0–100 刻度占比：
- * - 空内容或纯空白返回 0（平时完全隐形、零视觉噪音）；
- * - 首行（约 0–36 个汉字 / ~69 个英文字符）线性贴合文字视觉长度生长到 84%；
- * - 多行长文本柔和渐近至 100%，既有打字呼吸感又不会过早顶死。
- */
-export function typingVernierPercent(text: string): number {
-  const units = typingVisualUnits(text);
-  if (units <= 0) return 0;
-  if (units <= 36) {
-    return Math.min(84, (units / 36) * 84);
-  }
-  const tail = 16 * (1 - Math.exp(-(units - 36) / 60));
-  return Math.min(100, 84 + tail);
-}

@@ -280,7 +280,7 @@ test("ProjectAssistantPanel embedded mode renders chat-layer composer and syncs 
           },
         ],
         agents: [{ id: "claude-code", binaryPath: "/usr/local/bin/claude" }],
-        settings: { hiddenProfiles: [], composerEffect: true },
+        settings: { hiddenProfiles: [] },
         terminalRunInputs: [],
       });
 
@@ -413,7 +413,7 @@ test("OwnerDmView renders chat-layer composer and saves discuss model + effort d
         agents: [
           { id: "claude-code", binaryPath: "/usr/local/bin/claude", effort: { levels: ["low", "medium", "high"] } },
         ],
-        settings: { hiddenProfiles: [], composerEffect: true },
+        settings: { hiddenProfiles: [] },
         terminalRunInputs: [],
         sessions: [],
       });
@@ -603,7 +603,7 @@ test("ProjectGroupView deduplicates overview fetches and switches between groups
         agents: [
           { id: "claude-code", label: "Claude Code", installed: true, effort: { levels: ["low", "medium", "high"] } },
         ],
-        settings: { composerEffect: false },
+        settings: {},
       });
       const projA = {
         id: "pa",
@@ -727,7 +727,7 @@ test("ProjectAssistantPanel windows long history, skips redundant brief when hid
         agents: [
           { id: "claude-code", label: "Claude Code", installed: true, effort: { levels: ["low", "medium", "high"] } },
         ],
-        settings: { composerEffect: false },
+        settings: {},
       });
       const proj1 = {
         id: "p1",

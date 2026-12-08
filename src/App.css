@@ -2886,10 +2886,10 @@ select:focus-visible {
   initial-value: -90deg;
 }
 
-/* Mesa 输入框特效——方案 A · 打字随行光学刻度尺（ComposerAura，2026-12-04 用户拍板）：
-   平时界面 100% 素净无多余边框或静态点；仅在打字或悬停底栏圆环时在顶沿平滑升起精密刻度 */
+/* Mesa 输入框上方「用量悬停光学刻度仪表」（ComposerAura）：
+   平时与打字时界面 100% 素净无多余边框或刻度；仅在悬停底栏圆环时在顶沿平滑升起精密刻度与读数 */
 
-/* 上方极简读数浮行：仅在悬停底部上下文 / 订阅额度 / 钱包余额时丝滑淡出，打字时零多余文字 */
+/* 上方极简读数浮行：仅在悬停底部上下文 / 订阅额度 / 钱包余额时丝滑淡出 */
 .ccode-vernier-hud {
   position: absolute;
   left: 12px;
@@ -2937,7 +2937,7 @@ select:focus-visible {
   box-shadow: 0 0 8px color-mix(in srgb, var(--ccode-meter-color, var(--color-cta)) 62%, transparent);
 }
 
-/* 方案 A · 64 格光学刻度尺轨：空态完全隐形；打字时只长出文字对应段；悬停底栏圆环时展开全条标尺 */
+/* 64 格光学刻度尺轨：平时与打字完全隐形；悬停底栏圆环时展开全条标尺 */
 .ccode-vernier-rail {
   position: absolute;
   left: 12px;
@@ -2953,7 +2953,6 @@ select:focus-visible {
   opacity: 0;
   transition: opacity 180ms var(--ccode-motion-ease);
 }
-.ccode-composer-dock[data-typing="1"] .ccode-vernier-rail,
 .ccode-composer-dock[data-inspecting="1"] .ccode-vernier-rail {
   opacity: 1;
 }
@@ -2970,35 +2969,6 @@ select:focus-visible {
     background-color 160ms var(--ccode-motion-ease),
     opacity 160ms var(--ccode-motion-ease),
     box-shadow 180ms var(--ccode-motion-ease);
-}
-
-/* 打字随行态：只在已输入文字对应宽度内生长出克制的细刻度，未达区域完全留白（零视觉噪音） */
-.ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-lit="1"] {
-  height: 3.5px;
-  background: color-mix(in srgb, var(--color-cta) 74%, var(--color-l3));
-  opacity: 0.72;
-}
-.ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-major="1"][data-lit="1"] {
-  height: 5.5px;
-  background: color-mix(in srgb, var(--color-cta) 84%, var(--color-l2));
-  opacity: 0.88;
-}
-.ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-tip="1"] {
-  height: 7.5px;
-  background: var(--color-l1);
-  opacity: 0.96;
-  box-shadow: 0 0 7px color-mix(in srgb, var(--color-cta) 65%, transparent);
-}
-[data-theme$="-light"] .ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-lit="1"] {
-  background: color-mix(in srgb, var(--color-cta) 80%, var(--color-l3));
-  opacity: 0.68;
-}
-[data-theme$="-light"] .ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-major="1"][data-lit="1"] {
-  opacity: 0.86;
-}
-[data-theme$="-light"] .ccode-composer-dock[data-typing="1"] .ccode-vernier-tick[data-tip="1"] {
-  background: var(--color-cta);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-cta) 45%, transparent);
 }
 
 /* 悬停用量 / 上下文 / 钱包时：展开整条 64 格标尺并按真实占比点亮，末端落一根高精度亮尖 */
@@ -3025,68 +2995,7 @@ select:focus-visible {
   box-shadow: 0 0 8px var(--ccode-meter-color, var(--color-cta));
 }
 
-/* 鼠标移到特效上沿浮出的简约「隐藏特效 ×」胶囊（借鉴 Antigravity Hide snow ×） */
-.ccode-aura-hide-zone {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 100%;
-  height: 30px;
-  z-index: 30;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  padding-top: 2px;
-}
-.ccode-aura-close {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  background: color-mix(in srgb, var(--color-composer) 88%, transparent);
-  border: 0.5px solid var(--color-composer-edge);
-  color: var(--color-l3);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(3px) scale(0.97);
-  transition:
-    opacity 150ms var(--ccode-motion-ease),
-    transform 150ms var(--ccode-motion-ease),
-    background-color 150ms var(--ccode-motion-ease),
-    border-color 150ms var(--ccode-motion-ease),
-    color 150ms var(--ccode-motion-ease);
-}
-.ccode-aura-close.is-visible,
-.ccode-aura-close:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0) scale(1);
-}
-.ccode-aura-close:hover {
-  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
-  border-color: var(--color-field);
-  color: var(--color-l1);
-}
-[data-theme$="-light"] .ccode-aura-close {
-  background: rgb(255 255 255 / 0.92);
-  border-color: var(--color-composer-edge);
-  color: var(--color-l3);
-  box-shadow: 0 2px 8px rgb(15 23 42 / 0.08);
-}
-[data-theme$="-light"] .ccode-aura-close:hover {
-  background: #ffffff;
-  border-color: var(--color-field);
-  color: var(--color-l1);
-}
-
-/* 完全访问提醒（借鉴方案 B 沿框单圈扫光，1.8s 从容扫完一圈收尾，常驻特效开/关体验一致）：
+/* 完全访问提醒（借鉴方案 B 沿框单圈扫光，1.8s 从容扫完一圈收尾）：
    仅在输入框圆角外沿扫过一圈 1.5px 警示微光并伴极淡外晕，不把 64 根刻度染红成一排尖刺 */
 .ccode-aura-surge-ring {
   position: absolute;

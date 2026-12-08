@@ -197,8 +197,6 @@ export interface AppSettings {
   chatFontFamily?: "system" | "serif" | "kai" | "mono" | "sans";
   chatAccent?: "off" | "warm" | "amber" | "teal" | "violet";
   chatScrollbar?: "auto" | "always";
-  /** 输入框特效开关（默认开）：打字时随文字长度生长的顶沿光学刻度 */
-  composerEffect?: boolean;
   /** 新对话极简地平光晕背景（默认开） */
   newChatHorizon?: boolean;
   /** 输入框右上沿边栖息互动宠物（默认开） */

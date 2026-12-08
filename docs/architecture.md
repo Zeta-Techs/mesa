@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-08 · 移除输入框打字随行刻度特效，仅保留底栏用量圆环悬停刻度仪表
+
+用户反馈打字时输入框上方冒出的随行刻度尺显得多余，并拍板「只删打字冒刻度，保留鼠标移到底下用量小圆环时在框顶亮出刻度读数」。遂撤除 `ComposerAura` / `composer-aura.ts` 中的 `typingVernierPercent` / `typingVisualUnits`、`data-typing` 样式分支与顶边「隐藏特效 ×」胶囊，同步按「未发布不养闲机器」清理 `settings.rs` / `store.ts` / `SettingsPage.tsx` 中的 `composer_effect`（输入框特效）开关；平时与打字时四处输入台（聊天、启动输入卡、项目助手、负责人私聊）顶沿完全素净，仅在悬停底部上下文 / 订阅额度 / 钱包圆环时展开 64 格光学刻度尺与实时读数，1.8s 完全访问沿框扫光与右上角栖息宠物保持不变。
+
 ### 2026-12-08 · 专家团对话体系整体升级（私聊专属直读引擎、统一群内 @专家、只读岗位直连网关与私聊原地实时干活流）
 
 用户追问专家团整体对话设计并拍板「整套做完」，一次收口四处结构性割裂：① **负责人私聊专属直读引擎与三处记忆贯通**：撤除 `OwnerDmView` 借用 `chat_ask_aside`（导致官方 CLI 反复 `--resume --fork-session` 冷启动且靠脆弱正则切 `[[DRAFT_PLAN:...]]` 卡）的做法，新增 `owner_dm_chat` / `owner_dm_cancel` 与 `direct_agent::run_direct_owner_dm`，在按量 API / 直连网关下直接调用结构化提议工具（`propose_draft_plan` / `propose_kickoff_ready` / `propose_task`）出卡，并用 `build_owner_unified_context` 贯通任务书草稿、待办箱、私聊历史、群内 `@` 发言与近期干活轮次；② **群内 `@负责人` 与 `@专家` 统一入口 + 项目助手即时问事**：新增 `group_ask_member`（支持 `step_name` 共享三处记忆与 `expert_id` 严格只读流式回答），群里 `@` 补全与底部点选栏统一收录步骤负责人与项目专家（选中专家时不显示「交给他做」），`assistant_mcp::handle_ask` 默认升级 `mode="instant"`（有直连目标时同轮直接查文件带三处记忆秒回，否则平滑退回待办箱），`handle_consult` 同步兼容直连网关与合资格按量 API 连接；③ **全部严格只读岗位支持直连网关（`gw:<gateway_id>`）**：后端 `projects::slot_allows_direct_gateway` 白名单严格限定 `assistant`、`reviewer`、`step:*#discuss`、`step:*#consult` 与只读 `expert:*` 可绑定 `gw:*`（任何可写/分路/定时/普通对话槽位拒收），`profiles::delete_gateway` 自动清理项目槽位死引用，`reviewer.rs` 原生支持直连网关且保持前后工作区哈希校验与多图视觉能力，`ChatSlotModelMenu` 与 `ProjectAgentsView` 在对应只读岗位置顶展示「直连网关」；④ **负责人私聊原地内嵌实时干活流（`OwnerLiveRunCard.tsx`）**：补齐 `OwnerDmView` 中接受任务提议、下游跟进与导入 Word 批注的后台留原地启动参数（全入口不再强制跳走），并直接订阅 `chat-channel-<tabId>` 在私聊时间线内嵌展示执行计划、实时工具流、上下文用量、流式正文与可原地点击的 `chat_channel_reply` 审批按钮，回合结束自动刷新落盘交差卡，同时保留一键「在完整对话页打开」。

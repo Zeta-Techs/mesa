@@ -33,10 +33,10 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行�
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
-components/ComposerAura.tsx # 输入框特效宿主（ChatComposer / TerminalLaunchPanel 共用，方案 A 打字随行光学刻度尺 + 1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
+components/ComposerAura.tsx # 输入框上方用量悬停光学刻度仪表与状态外壳（ChatComposer / TerminalLaunchPanel / ProjectAssistantPanel / OwnerDmView 共用，1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
 components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（2026-12-06）：像素黑猫 / 像素小桌机，单击阻尼回弹冒泡、1.8s 连点 3 下解锁专注光环彩蛋、双击换装、拖拽沿框散步、45s 闲置打盹、按昼夜时段切微道具，看刻度读数或展开右下菜单时自动淡退让位；纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
 components/NewChatOverviewCard.tsx # 新对话居中科研概览卡（2026-12-06）：概览（6 格 KPI + 26 周紧凑热力图 + 趣味文献换算）/ 模型（前 5 排行）/ 配额（订阅窗口 + 网关余额）三标签，全量直连现有后端用量与配额接口，支持右上收起与跳转明细；纯逻辑在 new-chat-overview.ts（tests/new-chat-overview.test.ts）
-                             # 空态完全素净；输入文字时仅在文字视觉长度内自左向右生长精密光学刻度（typingVernierPercent），悬停底部上下文 / 订阅额度 / 钱包圆环时展开完整 64 格刻度与极简读数浮行（关闭打字特效仍可用），打字态顶边悬停浮出「隐藏特效 ×」胶囊，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview 与 disableComposerEffectWithToast，纯逻辑见 composer-aura.ts
+                             # 平时与打字完全素净；仅悬停底部上下文 / 订阅额度 / 钱包圆环时展开完整 64 格刻度与极简读数浮行，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview，纯逻辑见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题
@@ -1947,8 +1947,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # /会话自动命名开关（auto_title_sessions 默认开，关 = ai.rs 起名/补名命令全停；
                              #   闸门读 auto_title_sessions_enabled）
                              # /底部状态栏统一开关（status_bar 默认开，终端/聊天两层同进退；关 = 都不渲染，
-                             #   切层不改终端行列数，invisible 占位机制退役；旧 status_bar_in_chat=false 读时迁移为关）
-                             # /输入框特效开关（composer_effect 默认开，管聊天与启动输入卡精密光学刻度尺常驻游标）；
+                             #   切层不改终端行列数，invisible 占位机制退役；旧 status_bar_in_chat=false 读时迁移为关）；
                              # terminal_color_report 默认开（Windows：ConPTY 吞掉 OSC 底色查询，浅色主题下
                              # 主动把前景/底色推给 gemini/qwen；白名单外的 agent 推了会变输入框乱码，
                              # 见 docs/conventions/terminal.md）；

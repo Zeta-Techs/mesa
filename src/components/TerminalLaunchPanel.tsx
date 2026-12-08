@@ -22,9 +22,8 @@ import ChatProjectPicker, { type DirPick } from "./ChatProjectPicker";
 import ChatBranchPicker from "./ChatBranchPicker";
 import ChatQuotaRing from "./ChatQuotaRing";
 import { AgentMark } from "./RelayPicker";
-import ComposerAura, { disableComposerEffect, useComposerMeterPreview } from "./ComposerAura";
+import ComposerAura, { useComposerMeterPreview } from "./ComposerAura";
 import { FULL_ACCESS_SURGE_MS } from "../composer-aura";
-import { useAppStore } from "../store";
 import type { LaunchPickState, NativePermissionMode } from "../pages/TerminalPage";
 
 export interface TerminalLaunchPanelProps {
@@ -132,7 +131,6 @@ export default function TerminalLaunchPanel({
     },
     [],
   );
-  const composerEffectOn = useAppStore((s) => s.settings?.composerEffect ?? true);
   const {
     preview: composerMeterPreview,
     showPreview: showComposerMeter,
@@ -389,18 +387,15 @@ export default function TerminalLaunchPanel({
           </div>
         )}
 
-        {/* 主启动输入卡：复用聊天输入框同款外壳、光学刻度尺特效、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
+        {/* 主启动输入卡：复用聊天输入框同款外壳、用量悬停刻度仪表、单行紧凑布局（.ccode-composer-row）与权限边框语气 */}
         <ComposerAura
-          enabled={composerEffectOn}
           tone={
             !customRuntimeId && (effectiveTier === "discuss" || effectiveTier === "full")
               ? effectiveTier
               : null
           }
           toneFlash={toneFlash}
-          typingText={promptText}
           meterPreview={composerMeterPreview}
-          onDisable={disableComposerEffect}
         >
         <div
           data-tone={
@@ -409,7 +404,6 @@ export default function TerminalLaunchPanel({
               : undefined
           }
           data-tone-flash={toneFlash || undefined}
-          data-aura={composerEffectOn ? "on" : "off"}
           className="ccode-composer-box relative overflow-visible rounded-xl border border-composer-edge bg-composer transition-colors focus-within:border-l4"
         >
           {customRuntimeId ? (

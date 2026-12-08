@@ -3151,18 +3151,6 @@ export default function SettingsPage({
         </Row>
 
         <Row
-          label="输入框特效"
-          hint="打字时按文字长度升起光学刻度；悬停用量圆环显示实时额度"
-          labelTitle="输入框为空时完全素净；输入文字时在顶沿随文字长度平滑生长精密光学刻度，删字回缩、发出清空即隐退；悬停底部上下文、订阅额度或钱包圆环时展开 64 格光学刻度与实时读数（关掉打字特效仍保留悬停读数），切到完全访问时沿框轻扫 1.8 秒提醒"
-        >
-          <Toggle
-            label="输入框特效"
-            checked={settings?.composerEffect ?? true}
-            onChange={(checked) => patch({ composerEffect: checked })}
-          />
-        </Row>
-
-        <Row
           label="新对话地平光晕"
           hint="新对话底部柔和托起一抹微光，深浅主题自动适配"
         >
