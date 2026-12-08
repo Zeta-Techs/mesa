@@ -520,3 +520,103 @@ pub(super) fn open_external_terminal(
         other => format!("未安装所选终端 {other}（设置页改选其他终端）"),
     })
 }
+
+/// 落入 `external-launch/` 的全部临时文件前缀：任何新增写手必须登记在此，
+/// 否则进程在 60s 兜底清理前退出时会成为永久滞留文件。
+const EXTERNAL_WRAPPER_PREFIXES: &[&str] = &[
+    "launch-",
+    "claude-settings-",
+    "codebuddy-settings-",
+    "qwen-settings-",
+    "claude-grant-",
+];
+
+pub(super) fn external_wrapper_dir_path() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    {
+        if let Some(redirected) = crate::storage::test_config_root() {
+            return Ok(redirected.join("external-launch"));
+        }
+        let thread = format!("{:?}", std::thread::current().id())
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "");
+        return Ok(std::env::temp_dir()
+            .join(format!("ccode-test-config-{thread}"))
+            .join("ccode")
+            .join("external-launch"));
+    }
+    #[cfg(not(test))]
+    Ok(crate::storage::config_root()
+        .ok_or("无法确定平台配置目录")?
+        .join("external-launch"))
+}
+
+pub(super) fn external_wrapper_dir() -> Result<PathBuf, String> {
+    let dir = external_wrapper_dir_path()?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建外部启动临时目录失败: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("收紧外部启动临时目录权限失败: {e}"))?;
+    }
+    // Windows：目录在 %APPDATA%\ccode 下，默认 ACL 已是当前用户；不要在启动热路径
+    // 同步跑 icacls（Defender 下可卡数秒，表现为「在外部继续」点了很久才弹出窗口）。
+    sweep_stale_external_wrappers(&dir);
+    Ok(dir)
+}
+
+/// 启动时在后台补扫一次 `external-launch/` 与 `agy-settings/` 遗留文件：
+/// 60s 兜底线程若在应用退出前未及运行，下次打开 Mesa 立刻回收，不等下一次启动外部终端。
+pub(crate) fn sweep_stale_launch_artifacts_at_startup() {
+    if let Ok(dir) = external_wrapper_dir_path() {
+        if dir.is_dir() {
+            sweep_stale_external_wrappers(&dir);
+        }
+    }
+    if let Some(dir) = agy_settings_dir() {
+        if dir.is_dir() {
+            sweep_stale_agy_settings(&dir);
+        }
+    }
+}
+
+/// 清扫遗留的启动包装器与临时 `--settings` 覆盖文件（best-effort）：
+/// 正常寿命 = 脚本首行自删 + 60s 兜底线程；兜底线程没跑到进程就退出时，
+/// 靠应用启动与下一次写入前回收，不让旧配置滞留磁盘。
+pub(super) fn sweep_stale_external_wrappers(dir: &std::path::Path) {
+    let Some(cutoff) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(120))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !EXTERNAL_WRAPPER_PREFIXES.iter().any(|p| name.starts_with(p)) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|mtime| mtime < cutoff);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+pub(super) fn schedule_wrapper_cleanup(path: PathBuf) {
+    #[cfg(test)]
+    {
+        let _ = path;
+        return;
+    }
+    #[cfg(not(test))]
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        let _ = std::fs::remove_file(path);
+    });
+}
