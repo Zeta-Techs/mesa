@@ -31,6 +31,24 @@ import ChatMarkdown from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
 import ComposerAura from "./ComposerAura";
+import { appendMarkRef } from "../image-markup";
+import {
+  applyPrompt,
+  captureScreenForTeam,
+  formatProjectFileRefs,
+  readTeamImageDataUrl,
+  resolveTeamImagesForSend,
+  TEAM_IMAGE_EXT,
+  TeamComposerImageStage,
+  TeamComposerImageStrip,
+  TeamComposerPlusMenu,
+  TeamComposerStashBar,
+  TeamComposerTrailingTools,
+  useTeamComposerPet,
+  useTeamComposerStash,
+  useTeamComposerVoice,
+  type TeamImageItem,
+} from "./TeamComposerTools";
 import MesaBuddy from "./MesaBuddy";
 import { MesaStatusLead } from "./MesaMark";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -119,11 +137,7 @@ function cacheAssistantTurns(key: string, list: AssistantTurn[]) {
     }
   }
 }
-interface AssistantImage {
-  path: string;
-  /** 缩略图：粘贴时的本地对象地址 */
-  url: string;
-}
+type AssistantImage = TeamImageItem;
 
 /** 外面要它带着问题打开（卡点、「问问为什么」）：nonce 变了才再问一次 */
 export interface AssistantAsk {
@@ -464,6 +478,7 @@ export default function ProjectAssistantPanel({
   }
 
   function submitComposer() {
+    if (voice.dictating) voice.stopDictation();
     if (hasOwnerTarget) {
       if (onAskOwners) void submitOwnerAsk();
       else void submitOwnerAssign();
@@ -487,6 +502,12 @@ export default function ProjectAssistantPanel({
   const [failed, setFailed] = useState<{ question: string; focus: AssistantFocus | null; images?: AssistantImage[] } | null>(null);
   /** 这一问附的截图（2026-11-05 用户：「有些问题可能需要截图去问」）：粘贴 / 拖进输入框，和聊天层同一条落盘通道 */
   const [images, setImages] = useState<AssistantImage[]>([]);
+  const [viewingImagePath, setViewingImagePath] = useState<string | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const markCounterRef = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [imageNote, setImageNote] = useState<string | null>(null);
   const blobUrlsRef = useRef<Set<string>>(new Set());
   const streamIdRef = useRef<string | null>(null);
@@ -498,6 +519,60 @@ export default function ProjectAssistantPanel({
     },
     [],
   );
+  async function addImageByPath(path: string) {
+    const url = await readTeamImageDataUrl(path, projectPath);
+    if (!url) {
+      setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${formatProjectFileRefs(projectPath, [path])} `);
+      return;
+    }
+    setImages((cur) => {
+      if (cur.some((x) => x.path === path)) return cur;
+      if (cur.length >= MAX_ASSISTANT_IMAGES) {
+        setImageNote(`一次最多附 ${MAX_ASSISTANT_IMAGES} 张截图`);
+        return cur;
+      }
+      return [...cur, { path, url }];
+    });
+    setImageNote(null);
+  }
+  async function addPickedPaths(paths: readonly string[]) {
+    const imgPaths = paths.filter((p) => TEAM_IMAGE_EXT.test(p));
+    const otherPaths = paths.filter((p) => !TEAM_IMAGE_EXT.test(p));
+    for (const p of imgPaths) await addImageByPath(p);
+    if (otherPaths.length > 0) {
+      const refs = formatProjectFileRefs(projectPath, otherPaths);
+      if (refs) setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${refs} `);
+    }
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
+  async function handlePickFiles() {
+    try {
+      const paths = await invoke<string[]>("pick_attachment_files", { defaultDir: projectPath ?? null });
+      if (paths.length > 0) await addPickedPaths(paths);
+    } catch (reason) {
+      setImageNote(`选文件失败：${String(reason)}`);
+    }
+  }
+  async function handleScreenCapture() {
+    const cap = await captureScreenForTeam(setImageNote);
+    if (!cap) return;
+    await addImageByPath(cap.path);
+    if (cap.contextLine) {
+      setDraft((cur) => (cur.trim() ? `${cur}\n${cap.contextLine}` : cap.contextLine!));
+    }
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
+  function removeImage(path: string) {
+    setImages((cur) => {
+      const hit = cur.find((x) => x.path === path);
+      if (hit && blobUrlsRef.current.has(hit.url)) {
+        URL.revokeObjectURL(hit.url);
+        blobUrlsRef.current.delete(hit.url);
+      }
+      return cur.filter((x) => x.path !== path);
+    });
+    if (viewingImagePath === path) setViewingImagePath(null);
+  }
   async function addImageFile(file: File) {
     if (images.length >= MAX_ASSISTANT_IMAGES) {
       setImageNote(`一次最多附 ${MAX_ASSISTANT_IMAGES} 张截图`);
@@ -816,6 +891,39 @@ export default function ProjectAssistantPanel({
   }, [echoTick, open, projectPath]);
 
   const [quickAsksOpen, setQuickAsksOpen] = useState(false);
+  const voice = useTeamComposerVoice({
+    valueRef: draftRef,
+    setValue: setDraft,
+    disabled: busy,
+    onError: setImageNote,
+    inputRef,
+  });
+  const stash = useTeamComposerStash({
+    stashKey: projectPath ? `assistant:${projectPath}` : null,
+    text: draft,
+    setText: setDraft,
+    paths: images.map((x) => x.path),
+    onRestorePaths: (paths) => {
+      setImages([]);
+      setViewingImagePath(null);
+      for (const p of paths) void addImageByPath(p);
+    },
+    inputRef,
+  });
+  const pet = useTeamComposerPet({
+    enabled: embedded,
+    typing: Boolean(draft.trim()),
+    running: busy || ownerBusy,
+    yielding:
+      plusMenuOpen ||
+      modelMenuOpen ||
+      ownerPickerOpen ||
+      quickAsksOpen ||
+      Boolean(viewingImagePath) ||
+      Boolean(stash.stashed) ||
+      Boolean(mentionRange),
+    effort: conn.effort,
+  });
   // 嵌入项目群且隐藏顶部动态条时，有历史记录且没展开「推荐问题」就不抢着跑重型 assistant_project_brief
   const needsBrief = !hideDesk || (turnsLoaded && turns.length === 0) || quickAsksOpen;
 
@@ -1128,10 +1236,13 @@ export default function ProjectAssistantPanel({
     setFailed(null);
     setDraft("");
     setImages([]);
+    setViewingImagePath(null);
+    markCounterRef.current = 0;
     setImageNote(null);
     if (inputRef.current) inputRef.current.style.height = "";
     setError(null);
     try {
+      const resolvedImagePaths = attached.length > 0 ? await resolveTeamImagesForSend(attached) : [];
       const turn = await askProjectAssistant({
         projectPath,
         project: effectiveProject,
@@ -1140,7 +1251,7 @@ export default function ProjectAssistantPanel({
         focus: withFocus,
         intent: plan.intent,
         inspect: inspectRun,
-        images: attached.map((img) => img.path),
+        images: resolvedImagePaths,
         where,
         streamId,
         overrideConnection,
@@ -1150,8 +1261,10 @@ export default function ProjectAssistantPanel({
         },
       });
       for (const img of attached) {
-        URL.revokeObjectURL(img.url);
-        blobUrlsRef.current.delete(img.url);
+        if (blobUrlsRef.current.has(img.url)) {
+          URL.revokeObjectURL(img.url);
+          blobUrlsRef.current.delete(img.url);
+        }
       }
       setTurns((list) => [...list, turn]);
       setFreshAt(turn.at);
@@ -2045,7 +2158,32 @@ export default function ProjectAssistantPanel({
       )}
       {/* 聊天层同款输入卡 + 底部 32px 状态栏（紧密贴合，与 ChatComposer + TerminalStatusBar 同构） */}
       <div>
-      <ComposerAura>
+      <TeamComposerImageStage
+        images={images}
+        viewingPath={viewingImagePath}
+        markCounterRef={markCounterRef}
+        onChangeMarkup={(path, markup) =>
+          setImages((cur) => cur.map((x) => (x.path === path ? { ...x, markup } : x)))
+        }
+        onBoxAdded={(n) => {
+          markCounterRef.current = Math.max(markCounterRef.current, n);
+          setDraft((cur) => appendMarkRef(cur, n));
+        }}
+        onClose={() => setViewingImagePath(null)}
+      />
+      <ComposerAura
+        hasPet={pet.hasPet}
+        pet={pet.petNode}
+        effortTone={pet.effortToneValue}
+        above={
+          <TeamComposerStashBar
+            stashed={stash.stashed}
+            hasDraft={Boolean(draft.trim() || images.length > 0)}
+            onRestore={stash.restoreNow}
+            onDiscard={stash.discardStash}
+          />
+        }
+      >
         <form
           className="ccode-composer-box ccode-assistant-composer relative overflow-visible border border-composer-edge bg-composer transition-colors"
           onSubmit={(event) => {
@@ -2080,27 +2218,12 @@ export default function ProjectAssistantPanel({
             }
           }}
         >
-          {images.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-3 pt-2.5" aria-label="附的截图">
-              {images.map((img, i) => (
-                <span key={img.path} className="group relative">
-                  <img src={img.url} alt={`截图 ${i + 1}`} className="size-14 rounded-md border border-hairline object-cover" />
-                  <button
-                    type="button"
-                    className="absolute -right-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-field bg-raised text-l3 hover:text-l1"
-                    aria-label={`去掉截图 ${i + 1}`}
-                    onClick={() => {
-                      URL.revokeObjectURL(img.url);
-                      blobUrlsRef.current.delete(img.url);
-                      setImages((cur) => cur.filter((x) => x.path !== img.path));
-                    }}
-                  >
-                    <X size={10} strokeWidth={2} aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          <TeamComposerImageStrip
+            images={images}
+            viewingPath={viewingImagePath}
+            onOpenStage={(path) => setViewingImagePath((cur) => (cur === path ? null : path))}
+            onRemove={removeImage}
+          />
           {images.length > 0 && (!imageCapable || modelImageWarning) && (
             <p className="relative flex items-start gap-1.5 px-3 pt-2 text-micro text-caution-text">
               <span className="ccode-icon-line">
@@ -2131,7 +2254,22 @@ export default function ProjectAssistantPanel({
             </p>
           )}
           <div className="ccode-composer-row relative px-2 py-1.5">
-            <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
+            <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-0.5">
+              <TeamComposerPlusMenu
+                cwd={projectPath}
+                disabled={busy}
+                hasDraft={Boolean(draft.trim() || images.length > 0)}
+                hasStash={Boolean(stash.stashed)}
+                onPickFiles={() => void handlePickFiles()}
+                onScreenCapture={() => void handleScreenCapture()}
+                onInsertProjectFiles={(paths) => void addPickedPaths(paths)}
+                onInsertPrompt={(body) => {
+                  setDraft((cur) => applyPrompt(cur, body, false));
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                onStash={stash.stashNow}
+                onOpenChange={setPlusMenuOpen}
+              />
               {hasMentionTargets ? (
                 hasOwnerTarget ? (
                   <span className="inline-flex h-7 max-w-[12rem] shrink-0 items-center gap-1 rounded-md border border-cta-bd/40 bg-cta-pill px-2 text-micro font-medium text-cta-pill-text">
@@ -2232,6 +2370,7 @@ export default function ProjectAssistantPanel({
                 onChange={(event) => {
                   const val = event.target.value;
                   setDraft(val);
+                  pet.triggerKeyBeat();
                   updateMentionFromInput(val, event.target.selectionStart);
                 }}
                 onScroll={(event) => {
@@ -2318,7 +2457,15 @@ export default function ProjectAssistantPanel({
                 </button>
               )}
             </div>
-            <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
+            <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1">
+              <TeamComposerTrailingTools
+                dictating={voice.dictating}
+                disabled={busy}
+                onToggleVoice={voice.toggleDictation}
+                hasDraft={Boolean(draft.trim() || images.length > 0)}
+                hasStash={Boolean(stash.stashed)}
+                onStash={stash.stashNow}
+              />
               {canAssignTarget && onAskOwners && onAssignOwner && (
                 <button
                   type="button"
@@ -2401,6 +2548,7 @@ export default function ProjectAssistantPanel({
           disabled={busy || savingSlot}
           hasImages={images.length > 0}
           onImageWarning={setModelImageWarning}
+          onOpenChange={setModelMenuOpen}
           onSave={saveAssistantModel}
           onAddConnection={() => useAppStore.getState().setPage("profiles")}
           ariaLabel="切换项目助手对话模型与思考强度"

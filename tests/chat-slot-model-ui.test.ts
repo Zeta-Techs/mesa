@@ -336,11 +336,14 @@ test("ProjectAssistantPanel embedded mode renders chat-layer composer and syncs 
         await new Promise((r) => setTimeout(r, 20));
       });
 
-      // 聊天层视觉骨架：bg-chat-canvas、ComposerAura、.ccode-composer-box、.ccode-composer-row、slot-model-trigger
+      // 聊天层视觉骨架：bg-chat-canvas、ComposerAura、.ccode-composer-box、.ccode-composer-row、slot-model-trigger、+菜单/语音/宠物
       assert.ok(doc.querySelector(".bg-chat-canvas"), "嵌入项目群应使用聊天层画布底色");
       assert.ok(doc.querySelector('[data-composer-aura-dock="1"]'), "应挂载聊天层 ComposerAura");
       assert.ok(doc.querySelector(".ccode-composer-box"), "应使用聊天层同款输入卡 .ccode-composer-box");
       assert.ok(doc.querySelector(".ccode-composer-row"), "应使用聊天层单排紧凑行 .ccode-composer-row");
+      assert.ok(doc.querySelector('[data-testid="team-composer-plus"]'), "嵌入项目群应挂载「＋」添加菜单");
+      assert.ok(doc.querySelector('[data-testid="team-composer-voice"]'), "嵌入项目群应挂载语音输入按钮");
+      assert.ok(doc.querySelector(".ccode-composer-pet"), "嵌入项目群应挂载框沿栖息宠物");
 
       const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
       assert.ok(trigger);
@@ -507,6 +510,9 @@ test("OwnerDmView renders chat-layer composer and saves discuss model + effort d
       assert.ok(doc.querySelector(".bg-chat-canvas"), "负责人私聊应使用聊天层画布底色");
       assert.ok(doc.querySelector('[data-composer-aura-dock="1"]'), "负责人私聊应挂载 ComposerAura");
       assert.ok(doc.querySelector(".ccode-composer-box"), "负责人私聊应使用 .ccode-composer-box");
+      assert.ok(doc.querySelector('[data-testid="team-composer-plus"]'), "负责人私聊应挂载「＋」添加菜单");
+      assert.ok(doc.querySelector('[data-testid="team-composer-voice"]'), "负责人私聊应挂载语音输入按钮");
+      assert.ok(doc.querySelector(".ccode-composer-pet"), "负责人私聊应挂载框沿栖息宠物");
       assert.equal(doc.querySelector('select[aria-label="本次私聊连接"]'), null, "不再使用老式原生下拉框");
 
       const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;

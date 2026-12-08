@@ -35,6 +35,17 @@ import ChatMarkdown from "./ChatMarkdown";
 import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
 import ComposerAura from "./ComposerAura";
+import {
+  applyPrompt,
+  captureScreenForTeam,
+  formatProjectFileRefs,
+  TeamComposerPlusMenu,
+  TeamComposerStashBar,
+  TeamComposerTrailingTools,
+  useTeamComposerPet,
+  useTeamComposerStash,
+  useTeamComposerVoice,
+} from "./TeamComposerTools";
 import { MesaStatusLead } from "./MesaMark";
 import type { GroupMemberDto, GroupOverviewDto } from "../project-group";
 import {
@@ -270,7 +281,11 @@ export default function OwnerDmView({
   const [composerExpanded, setComposerExpanded] = useState(false);
   const [composerFade, setComposerFade] = useState({ top: false, bottom: false, overflow: false });
   const [atEnd, setAtEnd] = useState(true);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputTextRef = useRef(inputText);
+  inputTextRef.current = inputText;
   const composerScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imeRef = useRef(createImeLock());
@@ -664,6 +679,52 @@ export default function OwnerDmView({
     stepIndex: member.stepIndex,
     shortName: member.shortName,
   };
+  const voice = useTeamComposerVoice({
+    valueRef: inputTextRef,
+    setValue: setInputText,
+    disabled: asking,
+    onError: (msg) => toast(msg, "error"),
+    inputRef,
+  });
+  const stash = useTeamComposerStash({
+    stashKey: `owner-dm:${project.path}:${member.name}`,
+    text: inputText,
+    setText: setInputText,
+    inputRef,
+  });
+  const pet = useTeamComposerPet({
+    enabled: true,
+    typing: Boolean(inputText.trim()),
+    running: asking || isRunning,
+    yielding:
+      plusMenuOpen ||
+      modelMenuOpen ||
+      mentionCandidates.length > 0 ||
+      Boolean(stash.stashed) ||
+      Boolean(carriedConsultNote),
+    effort: activeDiscussLaunch?.effort ?? null,
+  });
+  const appendInlineText = (snippet: string) => {
+    if (!snippet) return;
+    setInputText((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${snippet} `);
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  };
+  async function handlePickComposerFiles() {
+    try {
+      const paths = await invoke<string[]>("pick_attachment_files", { defaultDir: project.path });
+      if (paths.length > 0) appendInlineText(formatProjectFileRefs(project.path, paths));
+    } catch (reason) {
+      toast(`选文件失败：${String(reason)}`, "error");
+    }
+  }
+  async function handleComposerCapture() {
+    const cap = await captureScreenForTeam((msg) => toast(msg, "error"));
+    if (!cap) return;
+    const refText = formatProjectFileRefs(project.path, [cap.path]);
+    const block = cap.contextLine ? `${refText}\n${cap.contextLine}` : refText;
+    setInputText((cur) => (cur.trim() ? `${cur}\n${block}` : block));
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
 
   function openFileInRight(relPath: string, preferredRoot?: string | null) {
     // 开工前尚无工作区也尚无草稿文件时，按简报与已定方向实时拼装 TASK.md 预览，避免去读不存在的项目根 TASK.md
@@ -1410,6 +1471,7 @@ export default function OwnerDmView({
   }
 
   async function handleSend() {
+    if (voice.dictating) voice.stopDictation();
     const raw = inputText.trim();
     if (!raw || asking) return;
     const parsed = parseOwnerComposerInput(raw, overview.members, member.stepIndex);
@@ -2846,10 +2908,37 @@ export default function OwnerDmView({
             </div>
           )}
 
-          <ComposerAura>
+          <ComposerAura
+            hasPet={pet.hasPet}
+            pet={pet.petNode}
+            effortTone={pet.effortToneValue}
+            above={
+              <TeamComposerStashBar
+                stashed={stash.stashed}
+                hasDraft={Boolean(inputText.trim())}
+                onRestore={stash.restoreNow}
+                onDiscard={stash.discardStash}
+              />
+            }
+          >
             <div className="ccode-composer-box relative overflow-visible border border-composer-edge bg-composer transition-colors">
               <div className="ccode-composer-row relative px-2 py-1.5">
-                <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
+                <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-0.5">
+                  <TeamComposerPlusMenu
+                    cwd={project.path}
+                    disabled={asking}
+                    hasDraft={Boolean(inputText.trim())}
+                    hasStash={Boolean(stash.stashed)}
+                    onPickFiles={() => void handlePickComposerFiles()}
+                    onScreenCapture={() => void handleComposerCapture()}
+                    onInsertProjectFiles={(paths) => appendInlineText(formatProjectFileRefs(project.path, paths))}
+                    onInsertPrompt={(body) => {
+                      setInputText((cur) => applyPrompt(cur, body, false));
+                      window.requestAnimationFrame(() => inputRef.current?.focus());
+                    }}
+                    onStash={stash.stashNow}
+                    onOpenChange={setPlusMenuOpen}
+                  />
                   {overview.members.length > 1 && (
                     <button
                       type="button"
@@ -2877,7 +2966,10 @@ export default function OwnerDmView({
                     data-fade-bottom={composerFade.bottom || undefined}
                     onCompositionStart={imeRef.current.onCompositionStart}
                     onCompositionEnd={imeRef.current.onCompositionEnd}
-                    onChange={(e) => setInputText(e.target.value)}
+                    onChange={(e) => {
+                      setInputText(e.target.value);
+                      pet.triggerKeyBeat();
+                    }}
                     onScroll={(e) => {
                       const el = e.currentTarget;
                       syncComposerFade(el);
@@ -2933,7 +3025,15 @@ export default function OwnerDmView({
                     </button>
                   )}
                 </div>
-                <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
+                <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1">
+                  <TeamComposerTrailingTools
+                    dictating={voice.dictating}
+                    disabled={asking}
+                    onToggleVoice={voice.toggleDictation}
+                    hasDraft={Boolean(inputText.trim())}
+                    hasStash={Boolean(stash.stashed)}
+                    onStash={stash.stashNow}
+                  />
                   <button
                     type="button"
                     className="ccode-send-block"
@@ -2992,6 +3092,7 @@ export default function OwnerDmView({
               defaultSummary={defaultMemberSummary}
               defaultProfiles={effectiveProject.defaultProfiles}
               disabled={asking || savingDiscussSlot}
+              onOpenChange={setModelMenuOpen}
               onSave={saveDiscussModel}
               onAddConnection={() => useAppStore.getState().setPage("profiles")}
               ariaLabel={`切换「${member.shortName}」私聊模型与思考强度`}
