@@ -16,6 +16,7 @@ const bundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export {
+        autoApplyOwnerDraftPlan,
         OwnerDecisionCard,
         OwnerDraftPlanCard,
         OwnerKickoffCard,
@@ -896,6 +897,148 @@ test("OwnerLiveRunCard：私聊原地展示计划、工具流、流式正文，�
       assert.equal(finishedCount, 1);
 
       await act(async () => root.unmount());
+    },
+  );
+});
+
+test("OwnerDraftPlanCard shows auto-applied summary, preview, toggleable diff and one-click undo", async () => {
+  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, OwnerDraftPlanCard } = mod;
+    const root = createRoot(rootEl);
+    let previewCount = 0;
+    const undonePrev: string[] = [];
+
+    const autoEntry = {
+      id: "dp-1",
+      ts: 1000,
+      kind: "draft_plan",
+      actorName: "检索",
+      actorAvatar: "检",
+      text: "时间范围改为近 5 年并纳入 arXiv 预印本",
+      cardStatus: "accepted",
+      payload: {
+        autoApplied: true,
+        previousDraft: "# 旧任务书草稿\n",
+        decisions: [{ q: "时间范围", answer: "近 5 年" }],
+        additions: "- 纳入 arXiv 预印本\n- 排除综述二次文献",
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(OwnerDraftPlanCard, {
+          entry: autoEntry,
+          busy: false,
+          onApply: () => {},
+          onDismiss: () => {},
+          onPreviewDraft: () => {
+            previewCount += 1;
+          },
+          onUndo: (prev: string) => {
+            undonePrev.push(prev);
+          },
+        }),
+      );
+    });
+
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("已自动更新任务书草稿"), "自动落稿态应标明已自动更新任务书草稿");
+    assert.ok(text.includes("排除综述二次文献"), "自动落稿态默认展开修改明细");
+    assert.ok(text.includes("近 5 年"), "自动落稿态应显示更新后的决定项");
+
+    const toggleBtn = Array.from(doc.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "收起明细",
+    );
+    assert.ok(toggleBtn, "应有收起明细按钮");
+    await act(async () => toggleBtn.click());
+    assert.ok(!(doc.body.textContent ?? "").includes("排除综述二次文献"), "收起后应隐藏明细");
+
+    const previewBtn = Array.from(doc.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "看草稿",
+    );
+    assert.ok(previewBtn, "应有看草稿按钮");
+    await act(async () => previewBtn.click());
+    assert.equal(previewCount, 1);
+
+    const undoBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("撤销"),
+    );
+    assert.ok(undoBtn, "有旧草稿快照时应提供一键撤销");
+    await act(async () => undoBtn.click());
+    assert.deepEqual(undonePrev, ["# 旧任务书草稿\n"]);
+
+    // 撤销后进入 dismissed 态应提示已撤销
+    await act(async () => {
+      root.render(
+        createElement(OwnerDraftPlanCard, {
+          entry: { ...autoEntry, cardStatus: "dismissed" },
+          busy: false,
+          onApply: () => {},
+          onDismiss: () => {},
+        }),
+      );
+    });
+    assert.ok((doc.body.textContent ?? "").includes("已撤销任务书草稿修改"));
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("autoApplyOwnerDraftPlan reads fresh revision, writes merged draft, and falls back on write error", async () => {
+  const writes: Array<{ content: string; expectedRevision: string | null }> = [];
+  await withDom(
+    async (cmd, args) => {
+      if (cmd === "read_task_draft") {
+        return {
+          relPath: ".ccode/drafts/lit-search.md",
+          text: "# 检索任务书\n\n## 范围\n初版内容\n",
+          revision: "rev-1",
+        };
+      }
+      if (cmd === "write_task_draft") {
+        writes.push({ content: args.content, expectedRevision: args.expectedRevision });
+        return {
+          relPath: ".ccode/drafts/lit-search.md",
+          text: args.content,
+          revision: "rev-2",
+        };
+      }
+      return null;
+    },
+    async ({ mod }) => {
+      const res = await mod.autoApplyOwnerDraftPlan({
+        projectRoot: "/proj",
+        stepName: "文献检索与筛选",
+        fallbackDraft: "",
+        decisions: [{ q: "时间范围", answer: "近 5 年" }],
+        additions: "- 聚焦高熵硼化物析氢体系",
+      });
+      assert.equal(res.applied, true);
+      assert.equal(res.previousDraft, "# 检索任务书\n\n## 范围\n初版内容\n");
+      assert.equal(res.revision, "rev-2");
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].expectedRevision, "rev-1");
+      assert.match(writes[0].content, /时间范围：\[批准指定范围\] 近 5 年/);
+      assert.match(writes[0].content, /聚焦高熵硼化物析氢体系/);
+    },
+  );
+
+  // 写入发生 revision 冲突或 I/O 失败时返回 applied: false，不抛异常
+  await withDom(
+    async (cmd) => {
+      if (cmd === "read_task_draft") return { relPath: ".ccode/drafts/lit-search.md", text: "旧稿", revision: "rev-1" };
+      if (cmd === "write_task_draft") throw new Error("revision conflict");
+      return null;
+    },
+    async ({ mod }) => {
+      const res = await mod.autoApplyOwnerDraftPlan({
+        projectRoot: "/proj",
+        stepName: "文献检索与筛选",
+        fallbackDraft: "",
+        decisions: [],
+        additions: "- 补一条规则",
+      });
+      assert.deepEqual(res, { applied: false });
     },
   );
 });

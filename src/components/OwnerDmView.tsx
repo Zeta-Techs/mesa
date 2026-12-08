@@ -130,6 +130,7 @@ import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
 import { AGENTS, type FanOutPlanDto, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import {
+  autoApplyOwnerDraftPlan,
   OwnerDecisionCard,
   OwnerDraftPlanCard,
   OwnerHandbackCard,
@@ -747,24 +748,26 @@ export default function OwnerDmView({
     setRightOpen(true);
   }
 
-  async function writeDraftText(nextDraft: string, note: string) {
+  async function writeDraftText(nextDraft: string, note: string): Promise<boolean> {
     setSavingDraft(true);
     try {
-      await invoke("write_task_draft", {
+      const saved = await invoke<TaskDraftDto>("write_task_draft", {
         projectRoot: project.path,
         stepName: member.name,
         content: nextDraft,
         expectedRevision: draft?.revision ?? null,
       });
       setDraft((prev) => ({
-        relPath: prev?.relPath ?? draftRelPath,
+        relPath: saved?.relPath ?? prev?.relPath ?? draftRelPath,
         text: nextDraft,
-        revision: null,
+        revision: saved?.revision ?? null,
       }));
       toast(note, "success");
       setLocalTick((n) => n + 1);
+      return true;
     } catch (reason) {
       toast(`保存决定失败：${String(reason)}`, "error");
+      return false;
     } finally {
       setSavingDraft(false);
     }
@@ -810,7 +813,8 @@ export default function OwnerDmView({
       sectionTitle,
       additions,
     });
-    await writeDraftText(nextDraft, `已写入「${member.shortName}」任务书草稿`);
+    const ok = await writeDraftText(nextDraft, `已写入「${member.shortName}」任务书草稿`);
+    if (!ok) return;
     if (entry) {
       await handleUpdateCardStatus(entry.id, "accepted");
     }
@@ -1399,20 +1403,24 @@ export default function OwnerDmView({
         stepName: member.name,
         entry: entryInput,
       });
-      // 若回答带出结构化方案/开工/提议任务（优先工具直出，兼容非直连标记回落），落成可一键确认的执行卡
+      // 聊完就改好（2026-12-08 用户拍板）：带出方案修改时自动落进本步任务书草稿并保留一键撤销；失败时退回手动确认卡
       if (draftPlan) {
+        const auto = await autoApplyOwnerDraftPlan({
+          projectRoot: project.path, stepName: member.name, fallbackDraft: draftText,
+          decisions: draftPlan.decisions, additions: draftPlan.additions,
+        });
+        if (auto.applied) {
+          setDraft((prev) => ({ relPath: auto.relPath ?? prev?.relPath ?? draftRelPath, text: auto.nextDraft, revision: auto.revision ?? null }));
+          toast(`已自动更新「${member.shortName}」任务书草稿`, "success");
+        }
         await invoke<OwnerDmEntryDto>("owner_dm_append", {
-          projectRoot: project.path,
-          stepName: member.name,
+          projectRoot: project.path, stepName: member.name,
           entry: {
-            kind: "draft_plan",
-            actorName: targetMember.shortName,
-            actorAvatar: targetMember.avatar,
-            text: draftPlan.summary,
-            cardStatus: "pending",
+            kind: "draft_plan", actorName: targetMember.shortName, actorAvatar: targetMember.avatar,
+            text: draftPlan.summary, cardStatus: auto.applied ? "accepted" : "pending",
             payload: {
-              decisions: draftPlan.decisions,
-              additions: draftPlan.additions,
+              decisions: draftPlan.decisions, additions: draftPlan.additions,
+              ...(auto.applied ? { autoApplied: true, previousDraft: auto.previousDraft } : {}),
             },
           },
         }).catch(() => {});
@@ -2500,10 +2508,14 @@ export default function OwnerDmView({
                           key={e.id}
                           entry={e}
                           busy={savingDraft}
-                          onApply={(decisions, additions) =>
-                            void handleApplyDraftPlan(e, decisions, additions)
-                          }
+                          onApply={(decisions, additions) => void handleApplyDraftPlan(e, decisions, additions)}
                           onDismiss={() => void handleUpdateCardStatus(e.id, "dismissed")}
+                          onPreviewDraft={() => openFileInRight(draft?.relPath ?? draftRelPath)}
+                          onUndo={(prev) => {
+                            void writeDraftText(prev, `已撤销「${member.shortName}」任务书草稿修改`).then((ok) => {
+                              if (ok) void handleUpdateCardStatus(e.id, "dismissed");
+                            });
+                          }}
                         />
                       );
                     }

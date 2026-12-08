@@ -1004,7 +1004,7 @@ fn owner_dm_proposal_tool_definitions() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "propose_draft_plan".into(),
-            description: "仅当用户正在与你商量本步方案、需要把商定要点或待拍板建议落进任务书草稿时调用，生成一张供用户确认写进任务书的方案卡（绝不直接写文件）。".into(),
+            description: "当用户要求修改/补充本步任务书草稿、敲定待拍板项或商定执行方案时调用；前端会自动把内容写入任务书草稿并提供一键撤销。请仅在明确要改任务书或定方案时调用，additions 须保留原有未删要点并合并新改动（普通闲聊或仅询进度勿调用）。".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {

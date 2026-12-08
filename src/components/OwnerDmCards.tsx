@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   Check,
@@ -9,12 +10,14 @@ import {
   FileCheck2,
   FileText,
   Play,
+  RotateCcw,
   RotateCw,
   Sparkles,
   Wrench,
 } from "lucide-react";
 import type { GroupMemberDto } from "../project-group";
 import {
+  applyPlanToTaskDraft,
   buildDecidedSummary,
   formatHistoricalCost,
   type OwnerDmEntryDto,
@@ -72,7 +75,7 @@ export function OwnerDecisionCard({
   step: ProjectStepDto;
   draftText: string;
   saving: boolean;
-  onWriteDraft: (nextDraft: string, note: string) => Promise<void>;
+  onWriteDraft: (nextDraft: string, note: string) => Promise<void | boolean>;
 }) {
   const { items: decidedItems, unanswered, answeredMap } = buildDecidedSummary(
     cfg,
@@ -786,19 +789,67 @@ export function OwnerTaskBookCard({
   );
 }
 
-/** 方案草稿确认卡：把商量定下的决策建议与执行要点一键写入本步任务书草稿 */
+/** 聊出修改方案后自动合并写入本步任务书草稿（读最新草稿与 revision 避免覆盖并发改动，失败时安全回落为待确认卡） */
+export async function autoApplyOwnerDraftPlan(params: {
+  projectRoot: string;
+  stepName: string;
+  fallbackDraft: string;
+  decisions: Array<{ q: string; answer: string }>;
+  additions: string;
+  sectionTitle?: string;
+}): Promise<
+  | { applied: true; nextDraft: string; previousDraft: string; relPath?: string; revision?: string | null }
+  | { applied: false }
+> {
+  try {
+    const fresh = await invoke<{ relPath?: string; text?: string | null; revision?: string | null }>(
+      "read_task_draft",
+      { projectRoot: params.projectRoot, stepName: params.stepName },
+    ).catch(() => null);
+    const previousDraft = typeof fresh?.text === "string" ? fresh.text : params.fallbackDraft;
+    const nextDraft = applyPlanToTaskDraft(previousDraft, {
+      stepName: params.stepName,
+      decisions: params.decisions,
+      sectionTitle: params.sectionTitle ?? "商定方案",
+      additions: params.additions,
+    });
+    const saved = await invoke<{ relPath?: string; revision?: string | null }>("write_task_draft", {
+      projectRoot: params.projectRoot,
+      stepName: params.stepName,
+      content: nextDraft,
+      expectedRevision: fresh?.revision ?? null,
+    });
+    return {
+      applied: true,
+      nextDraft,
+      previousDraft,
+      relPath: saved?.relPath ?? fresh?.relPath,
+      revision: saved?.revision ?? null,
+    };
+  } catch {
+    return { applied: false };
+  }
+}
+
+/** 方案草稿卡：聊完自动落进任务书草稿（展示改动摘要、看草稿与一键撤销）；未自动落稿时保留手动写入确认 */
 export function OwnerDraftPlanCard({
   entry,
   busy,
   onApply,
   onDismiss,
+  onPreviewDraft,
+  onUndo,
 }: {
   entry: OwnerDmEntryDto;
   busy: boolean;
   onApply: (decisions: Array<{ q: string; answer: string }>, additions: string) => void;
   onDismiss: () => void;
+  onPreviewDraft?: () => void;
+  onUndo?: (previousDraft: string) => void;
 }) {
   const payload = (entry.payload ?? {}) as {
+    autoApplied?: boolean;
+    previousDraft?: string;
     decisions?: Array<{ q?: string; answer?: string }>;
     additions?: string;
   };
@@ -811,19 +862,80 @@ export function OwnerDraftPlanCard({
     typeof payload.additions === "string" ? payload.additions : "",
   );
   const [editing, setEditing] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(Boolean(payload.autoApplied));
+  const hasDetails = decisions.length > 0 || additions.trim().length > 0;
+  const canUndo = typeof payload.previousDraft === "string" && Boolean(onUndo);
 
   if (entry.cardStatus === "accepted") {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-ok-text/30 bg-inset/40 px-3 py-2 text-micro text-l2">
-        <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate">已写入本步任务书草稿：{entry.text}</span>
-      </div>
+      <section
+        aria-label={payload.autoApplied ? "已自动更新任务书草稿" : "已写入本步任务书草稿"}
+        className="rounded-xl border border-ok-text/30 bg-inset/40 px-3 py-2 text-micro text-l2"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-medium text-l1">
+            {payload.autoApplied ? "已自动更新任务书草稿" : "已写入本步任务书草稿"}：{entry.text}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasDetails && (
+              <button
+                type="button"
+                onClick={() => setDetailOpen((v) => !v)}
+                className="text-micro text-l3 hover:text-l1 hover:underline"
+              >
+                {detailOpen ? "收起明细" : "看改了哪"}
+              </button>
+            )}
+            {onPreviewDraft && (
+              <button
+                type="button"
+                onClick={onPreviewDraft}
+                className="text-micro text-l3 hover:text-l1 hover:underline"
+              >
+                看草稿
+              </button>
+            )}
+            {canUndo && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onUndo!(payload.previousDraft!)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-40"
+                title="恢复到本次修改前的任务书草稿"
+              >
+                <RotateCcw size={11} strokeWidth={1.8} aria-hidden="true" />
+                <span>撤销</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {detailOpen && hasDetails && (
+          <div className="mt-2 space-y-1.5 border-t border-hairline/70 pt-2">
+            {decisions.length > 0 && (
+              <ul className="space-y-1">
+                {decisions.map((d) => (
+                  <li key={d.q} className="flex flex-wrap gap-1 text-l2">
+                    <span className="text-l3">{decisionAsk(d.q)}：</span>
+                    <span className="font-medium text-l1">{d.answer}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {additions.trim() && (
+              <p className="whitespace-pre-wrap rounded-lg border border-hairline bg-canvas/60 px-2.5 py-1.5 leading-5 text-l2">
+                {additions}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
     );
   }
   if (entry.cardStatus === "dismissed") {
     return (
       <div className="rounded-lg bg-inset/30 px-3 py-1.5 text-micro text-l4">
-        已暂不采用方案草稿：{entry.text}
+        {payload.autoApplied ? "已撤销任务书草稿修改" : "已暂不采用方案草稿"}：{entry.text}
       </div>
     );
   }

@@ -4107,7 +4107,7 @@ fn owner_dm_chat_impl(
     if let Some(target) = direct_target {
         let proposal_guide = if !is_advisor {
             "\n\n结构化卡片工具约定（只在必要时调用，正文不要提及工具名）：\n\
-            - 商定出本步执行方案、待拍板建议或任务书补充要点 → 调用 `propose_draft_plan`；\n\
+            - 用户要求修改/补充任务书、敲定本步方案或待拍板项 → 调用 `propose_draft_plan`（前端会自动写入本步任务书草稿并提供撤销，`additions` 请给出保留既有有效要点后的完整「商定方案」，正文简明说明改了哪几项；普通闲聊或查进度勿调用）；\n\
             - 尚未开工且前提齐备、准备启动本步 → 调用 `propose_kickoff_ready`；\n\
             - 明确需要执行一项具体任务并让用户确认 → 调用 `propose_task`。"
         } else {
@@ -4176,9 +4176,9 @@ fn owner_dm_chat_impl(
     let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
     let bracket_guide = if !is_advisor {
         "\n\n只读边界与可执行卡片约定：\n\
-        - 你现在处于只读商量态，不能直接改文件；回答务必简洁务实。\n\
-        - 仅当给出成型方案/准备开工/提议具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：\n\
-          · 方案卡：[[DRAFT_PLAN:{\"summary\":\"一句话概括\",\"decisions\":[{\"q\":\"问题\",\"answer\":\"建议答案\"}],\"additions\":\"补充写进任务书的要点\"}]]\n\
+        - 你现在处于私聊商量态，绝不直接改项目正稿文件；回答务必简洁务实。\n\
+        - 当用户要求修改/补充任务书、敲定成型方案，或准备开工/提议具体任务时，才可在回答末尾另起一行附带一条结构化标记（正文不要提及标记本身）：\n\
+          · 方案落稿（前端会自动写入本步任务书草稿并提供撤销，`additions` 保留原有有效要点并合并新改动）：[[DRAFT_PLAN:{\"summary\":\"一句话概括改了什么\",\"decisions\":[{\"q\":\"问题\",\"answer\":\"答案\"}],\"additions\":\"合并后的完整任务书商定要点\"}]]\n\
           · 开工卡：[[KICKOFF_READY:{\"summary\":\"一句话说明开工后要做的事\"}]]\n\
           · 任务卡：[[PROPOSE_TASK:{\"title\":\"简短标题\",\"task\":\"具体做法\",\"doneCriteria\":\"验收标准\"}]]"
     } else {
