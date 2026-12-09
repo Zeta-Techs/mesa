@@ -6,6 +6,7 @@ import {
   GitBranch,
   Globe,
   Maximize2,
+  MessageCircleQuestion,
   Minimize2,
   Pencil,
   RefreshCw,
@@ -14,7 +15,12 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { DESK_STALL_WARN_MS, formatDeskElapsed, type DeskPendingDelivery } from "../collab-desk";
+import {
+  DESK_STALL_WARN_MS,
+  formatDeskElapsed,
+  type DeskPendingDelivery,
+  type DeskPendingQuestion,
+} from "../collab-desk";
 
 export interface DeskPeerOption {
   tabId: string;
@@ -54,6 +60,7 @@ export default function CollabDeskPaneHead({
   peers,
   hasLatestReply,
   pendingDelivery,
+  pendingQuestion = null,
   onSelectTab,
   onRenameAlias,
   onToggleCommand,
@@ -61,6 +68,8 @@ export default function CollabDeskPaneHead({
   onManualForward,
   onApproveDelivery,
   onRejectDelivery,
+  onAnswerQuestion,
+  onForwardQuestionToAgent,
   onInterruptPane,
   onSwitchModelRetry,
   onInspectBranch,
@@ -94,6 +103,7 @@ export default function CollabDeskPaneHead({
   peers: readonly DeskPeerOption[];
   hasLatestReply: boolean;
   pendingDelivery: DeskPendingDelivery | null;
+  pendingQuestion?: DeskPendingQuestion | null;
   onSelectTab: (nextTabId: string) => void;
   onRenameAlias: (nextAlias: string) => void;
   onToggleCommand: () => void;
@@ -101,6 +111,8 @@ export default function CollabDeskPaneHead({
   onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work" | "plain") => void;
   onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
   onRejectDelivery: (deliveryId: string) => void;
+  onAnswerQuestion?: (questionId: string, answer: string) => void;
+  onForwardQuestionToAgent?: (question: DeskPendingQuestion) => void;
   onInterruptPane?: () => void;
   onSwitchModelRetry?: (nextModel: string) => void;
   onInspectBranch?: () => void;
@@ -114,6 +126,7 @@ export default function CollabDeskPaneHead({
   const [retryModelDraft, setRetryModelDraft] = useState("");
   const [editingDeliveryId, setEditingDeliveryId] = useState<string | null>(null);
   const [editedMsg, setEditedMsg] = useState("");
+  const [answerDraft, setAnswerDraft] = useState("");
   const [localNow, setLocalNow] = useState(() => Date.now());
   const useLocalClock = busy && (busySince != null || lastProgressAt != null);
   useEffect(() => {
@@ -581,6 +594,76 @@ export default function CollabDeskPaneHead({
             >
               拒绝
             </button>
+          </div>
+        </div>
+      )}
+
+      {pendingQuestion && (
+        <div
+          data-desk-question-banner={pendingQuestion.questionId}
+          role="region"
+          aria-label="同伴中途提问待答"
+          className="border-b border-cta/40 bg-cta/8 px-3 py-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <MessageCircleQuestion size={13} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-cta" />
+            <span className="font-medium text-l1">
+              来自「{pendingQuestion.fromAlias}」的中途提问
+            </span>
+            <span className="rounded bg-canvas/80 px-1.5 py-0.5 font-mono text-micro text-l3">
+              #{pendingQuestion.questionId}
+            </span>
+            {pendingQuestion.forwarded && (
+              <span className="rounded bg-cta/12 px-1.5 py-0.5 text-micro text-cta">
+                已同步转交 {alias}
+              </span>
+            )}
+          </div>
+          <p className="mt-1.5 max-h-20 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-hairline/70 bg-canvas/75 px-2.5 py-1.5 text-xs leading-5 text-l2">
+            {pendingQuestion.question}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              value={answerDraft}
+              onChange={(e) => setAnswerDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && answerDraft.trim() && onAnswerQuestion) {
+                  e.preventDefault();
+                  const txt = answerDraft.trim();
+                  setAnswerDraft("");
+                  onAnswerQuestion(pendingQuestion.questionId, txt);
+                }
+              }}
+              placeholder="直接替它拍板回复（回车立即唤醒对方继续干活）…"
+              aria-label="直接回答同伴提问"
+              className="h-7 min-w-40 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
+            />
+            <button
+              type="button"
+              data-desk-answer-submit={pendingQuestion.questionId}
+              disabled={!answerDraft.trim()}
+              onClick={() => {
+                const txt = answerDraft.trim();
+                if (!txt || !onAnswerQuestion) return;
+                setAnswerDraft("");
+                onAnswerQuestion(pendingQuestion.questionId, txt);
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-micro font-medium text-cta-text hover:brightness-105 disabled:opacity-40"
+            >
+              <Check size={11} strokeWidth={2.2} aria-hidden="true" />
+              <span>直接答复</span>
+            </button>
+            {!pendingQuestion.forwarded && onForwardQuestionToAgent && (
+              <button
+                type="button"
+                data-desk-question-forward={pendingQuestion.questionId}
+                onClick={() => onForwardQuestionToAgent(pendingQuestion)}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-field bg-canvas px-2 text-micro text-l2 hover:bg-hover hover:text-l1"
+              >
+                <span>交给 {alias} 答</span>
+              </button>
+            )}
           </div>
         </div>
       )}

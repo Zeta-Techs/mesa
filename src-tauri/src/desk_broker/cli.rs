@@ -1,5 +1,6 @@
 //! `mesa_helper desk` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）。
 
+use super::questions::{AnswerRequestBody, AskRequestBody, DEFAULT_ASK_TIMEOUT_SECS};
 use super::support::{discovery_path, DiscoveryRecord, SendRequestBody};
 use super::{DEFAULT_WAIT_TIMEOUT_SECS, TAB_ENV};
 use std::fs;
@@ -160,7 +161,9 @@ const DESK_USAGE: &str = "用法（Mesa 多栏协作桌跨栏指挥工具）：
                                                                                   同步阻塞等待对方回复与机械核验后再返回
   \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" --no-wait                          仅投递不自动回信
   \"$MESA_DESK_TOOL\" desk send --to <昵称> --file <文件路径> [--scope <路径>] [--verify \"<命令>\"]
-                                                                                  从文件读取长消息发送";
+                                                                                  从文件读取长消息发送
+  \"$MESA_DESK_TOOL\" desk ask \"<问题>\" [--to <指挥昵称>] [--no-wait]               施工中遇歧义或阻塞时向指挥栏中途提问并等待答复（无需结束整轮）
+  \"$MESA_DESK_TOOL\" desk answer [<单号或昵称>] \"<答复>\"                           指挥栏答复同伴的中途提问并立刻唤醒对方继续干活";
 
 pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("--probe") {
@@ -498,6 +501,174 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 }
                 Ok((_, val)) => {
                     eprintln!("{}", val.get("error").and_then(|v| v.as_str()).unwrap_or("跨栏发送被拒绝或失败"));
+                    1
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
+
+        "ask" => {
+            let mut target: Option<String> = None;
+            let mut wait = true;
+            let mut timeout_secs: Option<u64> = None;
+            let mut q_parts: Vec<String> = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--to" => {
+                        let Some(val) = args.get(i + 1) else {
+                            eprintln!("--to 缺少指挥栏昵称");
+                            return 2;
+                        };
+                        target = Some(val.clone());
+                        i += 2;
+                    }
+                    "--no-wait" | "--async" => {
+                        wait = false;
+                        i += 1;
+                    }
+                    "--wait" => {
+                        wait = true;
+                        i += 1;
+                    }
+                    "--timeout" => {
+                        let Some(val) = args.get(i + 1).and_then(|s| s.parse::<u64>().ok()) else {
+                            eprintln!("--timeout 需要秒数整数");
+                            return 2;
+                        };
+                        timeout_secs = Some(val);
+                        i += 2;
+                    }
+                    other if other.starts_with("--") => {
+                        eprintln!("未知选项: {other}\n{DESK_USAGE}");
+                        return 2;
+                    }
+                    pos => {
+                        q_parts.push(pos.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            let question = q_parts.join(" ");
+            if question.trim().is_empty() {
+                eprintln!("缺少提问内容。\n{DESK_USAGE}");
+                return 2;
+            }
+            let body = serde_json::to_vec(&AskRequestBody {
+                target,
+                question,
+                wait,
+                timeout_secs,
+            })
+            .unwrap_or_default();
+            let read_timeout = if wait {
+                timeout_secs.unwrap_or(DEFAULT_ASK_TIMEOUT_SECS) + 15
+            } else {
+                15
+            };
+            match loopback_http_json(
+                rec.port,
+                &rec.token,
+                "POST",
+                "/ask",
+                tab_id.as_deref(),
+                cwd.as_deref(),
+                Some(&body),
+                read_timeout,
+            ) {
+                Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                    let status = val.get("status").and_then(|v| v.as_str()).unwrap_or("answered");
+                    if status == "queued" {
+                        let alias = val.get("targetAlias").and_then(|v| v.as_str()).unwrap_or("指挥栏");
+                        let qid = val.get("questionId").and_then(|v| v.as_str()).unwrap_or("");
+                        println!("提问 #{qid} 已上报给「{alias}」，对方或用户答复后会自动送进本栏对话。");
+                    } else {
+                        let who = val.get("answeredBy").and_then(|v| v.as_str()).unwrap_or("指挥栏");
+                        let ans = val.get("answer").and_then(|v| v.as_str()).unwrap_or("");
+                        println!("[来自「{who}」的答复]\n{ans}");
+                    }
+                    0
+                }
+                Ok((504, val)) => {
+                    let msg = val
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("等待即时答复超时；对方稍后答复时会自动送进本栏对话");
+                    println!("[提示] {msg}\n建议先暂停涉及该歧义项的修改，把已完成部分汇报或等待下一轮答复。");
+                    0
+                }
+                Ok((_, val)) => {
+                    eprintln!("{}", val.get("error").and_then(|v| v.as_str()).unwrap_or("提问被拒绝或失败"));
+                    1
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
+
+        "answer" => {
+            let mut selector: Option<String> = None;
+            let mut ans_parts: Vec<String> = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--id" | "--to" => {
+                        let Some(val) = args.get(i + 1) else {
+                            eprintln!("{} 缺少单号或昵称参数", args[i]);
+                            return 2;
+                        };
+                        selector = Some(val.clone());
+                        i += 2;
+                    }
+                    other if other.starts_with("--") => {
+                        eprintln!("未知选项: {other}\n{DESK_USAGE}");
+                        return 2;
+                    }
+                    pos => {
+                        ans_parts.push(pos.to_string());
+                        i += 1;
+                    }
+                }
+            }
+            // 支持 `desk answer q-123456 "答复"` / `desk answer Codex "答复"` / `desk answer "唯一待答问题的答复"`
+            let answer = if selector.is_none() && ans_parts.len() >= 2 {
+                selector = Some(ans_parts.remove(0));
+                ans_parts.join(" ")
+            } else {
+                ans_parts.join(" ")
+            };
+            if answer.trim().is_empty() {
+                eprintln!("缺少答复正文。\n{DESK_USAGE}");
+                return 2;
+            }
+            let body = serde_json::to_vec(&AnswerRequestBody {
+                question_id: selector,
+                answer,
+            })
+            .unwrap_or_default();
+            match loopback_http_json(
+                rec.port,
+                &rec.token,
+                "POST",
+                "/answer",
+                tab_id.as_deref(),
+                cwd.as_deref(),
+                Some(&body),
+                15,
+            ) {
+                Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                    let qid = val.get("questionId").and_then(|v| v.as_str()).unwrap_or("");
+                    let to_alias = val.get("targetAlias").and_then(|v| v.as_str()).unwrap_or("同伴");
+                    println!("已答复「{to_alias}」的提问（#{qid}），对方已收到并继续执行。");
+                    0
+                }
+                Ok((_, val)) => {
+                    eprintln!("{}", val.get("error").and_then(|v| v.as_str()).unwrap_or("答复失败"));
                     1
                 }
                 Err(e) => {

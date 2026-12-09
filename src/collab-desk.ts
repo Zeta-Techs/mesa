@@ -87,6 +87,29 @@ export interface DeskPendingDelivery {
   batch?: string | null;
 }
 
+export interface DeskPendingQuestion {
+  questionId: string;
+  deskId: string;
+  fromTabId: string;
+  fromAlias: string;
+  targetTabId: string;
+  targetAlias: string;
+  question: string;
+  autoForward?: boolean;
+  forwarded?: boolean;
+  roundNumber: number;
+  maxRounds: number;
+}
+
+export interface DeskQuestionLateAnswerPayload {
+  deskId: string;
+  questionId: string;
+  toTabId: string;
+  fromAlias: string;
+  question: string;
+  answer: string;
+}
+
 export interface DeskActiveDelivery {
   deliveryId: string;
   fromTabId: string;
@@ -309,7 +332,7 @@ export function buildDeskBriefingPrompt(
     `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权]\n` +
     dutyLine +
     `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
-    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论/改动片段 ${toolCmd} desk read <昵称> [--diff [--file <路径>]] ｜ 异步派活（立即返回、完工自动核验并回信） ${toolCmd} desk send <昵称> "<消息>" [--scope <允许路径>] [--verify "<验收命令>"] [--batch <批次名>]\n` +
+    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论/改动片段 ${toolCmd} desk read <昵称> [--diff [--file <路径>]] ｜ 异步派活（立即返回、完工自动核验并回信） ${toolCmd} desk send <昵称> "<消息>" [--scope <允许路径>] [--verify "<验收命令>"] [--batch <批次名>] ｜ 答复同伴提问 ${toolCmd} desk answer <单号> "<答复>"\n` +
     winBashNote +
     `派施工任务建议带上 --scope（如 src/a.ts,tests/a.test.ts）与 --verify（如 "npm run typecheck"），对方完工后 Mesa 会独立核查越界与运行验收命令并把结论置顶送回（严禁在消息中放 API 密钥）；发完直接结束本轮等待自动回信，切勿设闹钟或循环轮询。\n` +
     `[协作桌环境说明结束]\n\n`
@@ -329,7 +352,7 @@ export function formatIncomingDeskMessage(
   roundNumber: number,
   maxRounds: number,
   message: string,
-  contract?: { scope?: readonly string[] | null; verify?: string | null },
+  contract?: { scope?: readonly string[] | null; verify?: string | null; isWindows?: boolean },
 ): string {
   const countLabel =
     maxRounds >= UNLIMITED_DESK_ROUNDS
@@ -342,9 +365,26 @@ export function formatIncomingDeskMessage(
   if (contract?.verify?.trim()) {
     contractParts.push(`完工验收命令：${contract.verify.trim()}（请勿自行 git commit/push）`);
   }
-  const contractLine =
-    contractParts.length > 0 ? `[派活约束 · ${contractParts.join(" ｜ ")}]\n` : "";
+  const askCmd = contract?.isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
+  contractParts.push(`遇需求歧义可中途提问：${askCmd} desk ask "<问题>"`);
+  const contractLine = `[派活约束 · ${contractParts.join(" ｜ ")}]\n`;
   return `[来自同桌「${fromAlias}」的跨栏指令 · ${countLabel}]\n${contractLine}${message.trim()}`;
+}
+
+export function formatDeskQuestionForCommander(
+  q: Pick<DeskPendingQuestion, "questionId" | "fromAlias" | "question">,
+  isWindows = false,
+): string {
+  const toolCmd = isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
+  return (
+    `[同伴中途提问 · 来自「${q.fromAlias}」 · 单号 ${q.questionId}]\n` +
+    `${q.question.trim()}\n\n` +
+    `「${q.fromAlias}」正在当前回合等待答复；请直接运行 \`${toolCmd} desk answer ${q.questionId} "<你的明确答复>"\` 唤醒它继续干活（若需用户拍板，请先向用户确认再运行该命令）。`
+  );
+}
+
+export function formatDeskLateAnswerMessage(p: DeskQuestionLateAnswerPayload): string {
+  return `[同桌回信 · 来自「${p.fromAlias}」 · 答复提问 #${p.questionId}]\n针对你刚才的提问「${p.question.trim()}」，答复如下：\n${p.answer.trim()}`;
 }
 
 export interface ParsedDeskUserText {
@@ -361,6 +401,9 @@ export interface ParsedDeskUserText {
 const DESK_BRIEF_BLOCK_RE = /^\[Mesa 多栏协作桌环境：[\s\S]*?\[协作桌环境说明结束\]\s*/;
 const DESK_ROLE_PREFIX_RE = /^\[Mesa 多栏协作桌 · 你当前负责「[^」]+」岗位：[^\]]*\]\s*/;
 const DESK_INCOMING_PREFIX_RE = /^\[来自同桌「([^」]+)」的跨栏指令 · ([^\]]+)\]\s*/;
+const DESK_CONTRACT_PREFIX_RE = /^\[派活约束 · [^\]]+\]\s*/;
+const DESK_QUESTION_PREFIX_RE = /^\[同伴中途提问 · 来自「([^」]+)」 · 单号 ([^\]]+)\]\s*/;
+const DESK_QUESTION_FOOTER_RE = /\n+「[^」]+」正在当前回合等待答复；请直接运行 `[^`]+`[\s\S]*$/;
 const DESK_SINGLE_REPLY_PREFIX_RE = /^\[同桌回信 · 来自「([^」]+)」 · ([^\]]+)\]\s*/;
 const DESK_BATCH_REPLY_PREFIX_RE = /^\[同桌汇总回信 · ([^\]]+)\]\s*/;
 
@@ -391,17 +434,23 @@ export function parseDeskDecoratedUserText(raw: string): ParsedDeskUserText {
   const m = DESK_INCOMING_PREFIX_RE.exec(rest);
   if (m) {
     incoming = { fromAlias: m[1]!, roundLabel: m[2]! };
-    rest = rest.slice(m[0].length);
+    rest = rest.slice(m[0].length).replace(DESK_CONTRACT_PREFIX_RE, "");
   } else {
-    const sr = DESK_SINGLE_REPLY_PREFIX_RE.exec(rest);
-    if (sr) {
-      autoReply = { title: `收到「${sr[1]!}」回信`, summary: sr[2]!, isBatch: false };
-      rest = rest.slice(sr[0].length);
+    const qm = DESK_QUESTION_PREFIX_RE.exec(rest);
+    if (qm) {
+      incoming = { fromAlias: qm[1]!, roundLabel: `中途提问 #${qm[2]!}` };
+      rest = rest.slice(qm[0].length).replace(DESK_QUESTION_FOOTER_RE, "");
     } else {
-      const br = DESK_BATCH_REPLY_PREFIX_RE.exec(rest);
-      if (br) {
-        autoReply = { title: "收到同桌汇总回信", summary: br[1]!, isBatch: true };
-        rest = rest.slice(br[0].length);
+      const sr = DESK_SINGLE_REPLY_PREFIX_RE.exec(rest);
+      if (sr) {
+        autoReply = { title: `收到「${sr[1]!}」回信`, summary: sr[2]!, isBatch: false };
+        rest = rest.slice(sr[0].length);
+      } else {
+        const br = DESK_BATCH_REPLY_PREFIX_RE.exec(rest);
+        if (br) {
+          autoReply = { title: "收到同桌汇总回信", summary: br[1]!, isBatch: true };
+          rest = rest.slice(br[0].length);
+        }
       }
     }
   }

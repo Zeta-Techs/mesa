@@ -1427,6 +1427,7 @@ pub fn run() {
             desk_broker::desk_reject_delivery,
             desk_broker::desk_complete_delivery,
             desk_broker::desk_stop_all,
+            desk_broker::desk_answer_question,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

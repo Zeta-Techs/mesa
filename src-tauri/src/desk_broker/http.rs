@@ -65,6 +65,12 @@ pub(super) fn handle_http_request(
         (tiny_http::Method::Post, "/send") => {
             handle_send(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
         }
+        (tiny_http::Method::Post, "/ask") => {
+            super::questions::handle_ask(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
+        }
+        (tiny_http::Method::Post, "/answer") => {
+            super::questions::handle_answer(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
+        }
         _ => {
             let _ = rq.respond(json_resp(
                 404,
@@ -453,6 +459,8 @@ fn handle_send(
             classify_readonly_capability(&target.agent_id, &target.permission_tier, target.native_mode);
         let track_completion = req_body.wait || notify_on_finish;
         guard.state.round_count += 1;
+        // 派发新任务时重置目标栏的中途提问计数，允许该轮新任务最多再提 3 次问题
+        guard.question_counts.remove(&target.tab_id);
         let round_num = guard.state.round_count;
         let max_rounds = guard.state.max_rounds;
         let desk_id = guard.state.desk_id.clone();

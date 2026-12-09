@@ -198,7 +198,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
   components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
   components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 辩论+施工 / 文稿共创，与长期科研专家团严格分界）」或零重启「组合已开对话」，内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
-  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
+  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` / `desk:question-raised` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
+  components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
@@ -1442,8 +1443,9 @@ src-tauri/src/
                              #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
                              #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
   desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 随机 Bearer 令牌（0600 `<config_root>/desk-broker.json`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 5 个 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all）
-  desk_broker/cli.rs         # `mesa_helper desk list|read|send` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
-  desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send` 与统一栏位状态文案，自 desk_broker.rs 拆出）
+  desk_broker/cli.rs         # `mesa_helper desk list|read|send|ask|answer` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
+  desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send`、`/ask`、`/answer` 与统一栏位状态文案，自 desk_broker.rs 拆出）
+  desk_broker/questions.rs   # 协作桌同伴中途提问与卡壳上报通道（`desk ask` / `desk answer` + `desk_answer_question`，含密钥硬拒收、每任务 3 次提问上限与超时转异步补投）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一管含密钥硬拒收、十家 CLI 硬/软只读能力表、派发瞬间 Git 基线与增量统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本建档与收尾（先由 desk_broker 接入，供 tell / delegation 渐进复用）
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）

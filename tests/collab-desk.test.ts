@@ -17,6 +17,8 @@ import {
   formatDeskAutoReplyMessage,
   formatDeskCapLabel,
   formatDeskElapsed,
+  formatDeskLateAnswerMessage,
+  formatDeskQuestionForCommander,
   formatIncomingDeskMessage,
   paneActivityFingerprint,
   parseDeskDecoratedUserText,
@@ -416,4 +418,28 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
     parseDeskShellCommand(`"$MESA_DESK_TOOL" desk read Codex --diff --file src/a.ts`),
     { sub: "read", target: "Codex", batch: undefined, waitMode: "async" },
   );
+  assert.deepEqual(
+    parseDeskShellCommand(`"$MESA_DESK_TOOL" desk ask "超时设多少？"`),
+    { sub: "ask", target: "指挥栏", batch: undefined, waitMode: "wait" },
+  );
+  assert.deepEqual(
+    parseDeskShellCommand(`"$MESA_DESK_TOOL" desk answer q-1a2b3c "设 30s"`),
+    { sub: "answer", target: "q-1a2b3c", batch: undefined, waitMode: "async" },
+  );
+  const qPrompt = formatDeskQuestionForCommander(
+    { questionId: "q-1a2b3c", fromAlias: "Codex", question: "超时设多少？" },
+    false,
+  );
+  const parsedQ = parseDeskDecoratedUserText(qPrompt);
+  assert.deepEqual(parsedQ.incoming, { fromAlias: "Codex", roundLabel: "中途提问 #q-1a2b3c" });
+  assert.ok(parsedQ.body.includes("超时设多少？"));
+  const lateAns = formatDeskLateAnswerMessage({
+    deskId: "d1",
+    questionId: "q-1a2b3c",
+    toTabId: "t3",
+    fromAlias: "Agy",
+    question: "超时设多少？",
+    answer: "设 30s",
+  });
+  assert.ok(parseDeskDecoratedUserText(lateAns).autoReply?.summary.includes("#q-1a2b3c"));
 });

@@ -166,7 +166,7 @@ export function savePersistedDeskLayout(layout: PersistedDeskLayout | null): voi
 }
 
 export interface ParsedDeskShellCommand {
-  sub: "send" | "read" | "list";
+  sub: "send" | "read" | "list" | "ask" | "answer";
   target?: string;
   batch?: string;
   waitMode?: "async" | "wait" | "no-wait";
@@ -180,11 +180,11 @@ export function parseDeskShellCommand(
   command: string | null | undefined,
 ): ParsedDeskShellCommand | null {
   if (!command) return null;
-  const hit = /(?:MESA_DESK_TOOL|mesa_helper)["']?\s+desk\s+(send|read|list)\b([\s\S]*)/.exec(
+  const hit = /(?:MESA_DESK_TOOL|mesa_helper)["']?\s+desk\s+(send|read|list|ask|answer)\b([\s\S]*)/.exec(
     command,
   );
   if (!hit) return null;
-  const sub = hit[1] as "send" | "read" | "list";
+  const sub = hit[1] as ParsedDeskShellCommand["sub"];
   const tail = (hit[2] ?? "").split(/\r?\n/)[0] ?? "";
   if (sub === "list") return { sub: "list" };
 
@@ -197,9 +197,12 @@ export function parseDeskShellCommand(
       ? "no-wait"
       : "async";
 
-  const toMatch = /--to\s+("[^"]+"|'[^']+'|\S+)/.exec(tail);
+  const toMatch = /--(?:to|id)\s+("[^"]+"|'[^']+'|\S+)/.exec(tail);
   if (toMatch) {
     return { sub, target: stripQuotes(toMatch[1]!), batch, waitMode };
+  }
+  if (sub === "ask") {
+    return { sub, target: "指挥栏", batch, waitMode: tail.includes("--no-wait") ? "no-wait" : "wait" };
   }
   // 跳过前导选项后取第一个位置参数作为目标昵称
   const cleaned = tail

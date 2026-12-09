@@ -625,3 +625,104 @@ test("CollabDeskLauncher 支持切换到「攻关编队」摆出代码攻关 4 �
     await act(async () => root.unmount());
   });
 });
+
+test("CollabDeskBar 展示中途提问直跳胶囊，CollabDeskPaneHead 支持用户直接答复或转交指挥栏", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const win = doc.defaultView!;
+    const { createElement, act, createRoot, CollabDeskBar, CollabDeskPaneHead } = mod;
+    const root = createRoot(rootEl);
+    const jumped: string[] = [];
+    const answered: Array<{ id: string; text: string }> = [];
+    const forwarded: string[] = [];
+    const sampleQuestion = {
+      questionId: "q-9f8e7d",
+      deskId: "d1",
+      fromTabId: "t3",
+      fromAlias: "Codex",
+      targetTabId: "t1",
+      targetAlias: "Agy",
+      question: "接口超时设 10s 还是 30s？",
+      forwarded: false,
+      roundNumber: 2,
+      maxRounds: 20,
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(CollabDeskBar, {
+            paneCount: 3,
+            mode: "confirm",
+            allowAllCommand: false,
+            paused: false,
+            roundCount: 2,
+            maxRounds: 20,
+            pendingCount: 0,
+            openQuestions: [sampleQuestion],
+            activeDeliveries: [],
+            onModeChange: () => {},
+            onToggleAllowAll: () => {},
+            onChangeMaxRounds: () => {},
+            onTogglePause: () => {},
+            onFocusPane: (tid: string) => jumped.push(tid),
+            onAddPane: () => {},
+            onOpenLauncher: () => {},
+            onExitDesk: () => {},
+          }),
+          createElement(CollabDeskPaneHead, {
+            tabId: "t1",
+            paneIndex: 0,
+            focused: true,
+            alias: "Agy",
+            canCommand: true,
+            allowAllCommand: false,
+            busy: false,
+            awaitingConfirm: false,
+            allTabs: [{ id: "t1", title: "Agy" }],
+            usedTabIds: new Set(["t1"]),
+            peers: [{ tabId: "t3", alias: "Codex" }],
+            hasLatestReply: false,
+            pendingDelivery: null,
+            pendingQuestion: sampleQuestion,
+            onSelectTab: () => {},
+            onRenameAlias: () => {},
+            onToggleCommand: () => {},
+            onManualForward: () => {},
+            onApproveDelivery: () => {},
+            onRejectDelivery: () => {},
+            onAnswerQuestion: (id: string, text: string) => answered.push({ id, text }),
+            onForwardQuestionToAgent: (q: { questionId: string }) => forwarded.push(q.questionId),
+            onClosePane: () => {},
+          }),
+        ),
+      );
+    });
+
+    const jumpBtn = doc.querySelector("[data-desk-question-jump='q-9f8e7d']") as HTMLButtonElement;
+    assert.ok(jumpBtn?.textContent?.includes("Codex 提问待答"));
+    const banner = doc.querySelector("[data-desk-question-banner='q-9f8e7d']")!;
+    assert.ok(banner.textContent?.includes("来自「Codex」的中途提问"));
+
+    await act(async () => {
+      jumpBtn.click();
+      (doc.querySelector("[data-desk-question-forward='q-9f8e7d']") as HTMLButtonElement).click();
+    });
+    assert.deepEqual(jumped, ["t1"]);
+    assert.deepEqual(forwarded, ["q-9f8e7d"]);
+
+    const input = banner.querySelector("input[type='text']") as HTMLInputElement;
+    const valueSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      valueSetter?.call(input, "统一用 30 秒");
+      input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      (doc.querySelector("[data-desk-answer-submit='q-9f8e7d']") as HTMLButtonElement).click();
+    });
+    assert.deepEqual(answered, [{ id: "q-9f8e7d", text: "统一用 30 秒" }]);
+
+    await act(async () => root.unmount());
+  });
+});

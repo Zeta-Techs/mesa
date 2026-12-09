@@ -761,3 +761,99 @@ fn read_diff_reuses_peek_smart_hunks_skips_huge_files_and_blocks_path_traversal(
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn worker_ask_and_answer_roundtrip_plus_cap_and_timeout_fallback() {
+    let tb = TestBroker::start(sample_state("confirm", false, 20));
+    let port = tb.rt.port;
+    let tok = tb.rt.token.clone();
+
+    // 1. 提问夹带密钥必须 HTTP 400 硬拒收
+    let bad_q = serde_json::to_vec(&serde_json::json!({
+        "question": "能用 sk-proj-1234567890abcdefghijklmnopqrstuvwxyz 这个 key 吗？",
+        "wait": false,
+    }))
+    .unwrap();
+    let (code_bad, _) = loopback_http_json(port, &tok, "POST", "/ask", Some("t-codex"), None, Some(&bad_q), 5).unwrap();
+    assert_eq!(code_bad, 400);
+
+    // 2. 子栏 Codex（无指挥权）同步提问，指挥栏 Agy 调用 /answer 立刻唤醒它继续当前回合
+    let tok_ask = tok.clone();
+    let asker = std::thread::spawn(move || {
+        let body = serde_json::to_vec(&serde_json::json!({
+            "question": "超时时间定 10s 还是 30s？",
+            "wait": true,
+            "timeoutSecs": 20,
+        }))
+        .unwrap();
+        loopback_http_json(port, &tok_ask, "POST", "/ask", Some("t-codex"), None, Some(&body), 25).unwrap()
+    });
+
+    let mut qid = String::new();
+    for _ in 0..8 {
+        if let Ok((ev, payload)) = tb.events_rx.recv_timeout(Duration::from_secs(2)) {
+            if ev == "desk:question-raised" {
+                assert_eq!(payload["fromAlias"], "Codex");
+                assert_eq!(payload["targetAlias"], "Agy");
+                qid = payload["questionId"].as_str().unwrap().to_string();
+                break;
+            }
+        }
+    }
+    assert!(!qid.is_empty(), "应发出 desk:question-raised 事件");
+
+    let ans_body = serde_json::to_vec(&serde_json::json!({
+        "questionId": qid,
+        "answer": "统一设 30s，并在配置里留常量。",
+    }))
+    .unwrap();
+    let (code_ans, res_ans) =
+        loopback_http_json(port, &tok, "POST", "/answer", Some("t-agy"), None, Some(&ans_body), 5).unwrap();
+    assert_eq!(code_ans, 200);
+    assert_eq!(res_ans["targetAlias"], "Codex");
+
+    let (code_woke, res_woke) = asker.join().unwrap();
+    assert_eq!(code_woke, 200);
+    assert_eq!(res_woke["status"], "answered");
+    assert_eq!(res_woke["answeredBy"], "Agy");
+    assert!(res_woke["answer"].as_str().unwrap().contains("30s"));
+
+    // 3. --no-wait 提问后稍晚回答：应发出 desk:question-late-answer 异步补投事件
+    let q2 = serde_json::to_vec(&serde_json::json!({
+        "question": "错误码枚举放哪个文件？",
+        "wait": false,
+    }))
+    .unwrap();
+    let (c2, r2) = loopback_http_json(port, &tok, "POST", "/ask", Some("t-codex"), None, Some(&q2), 5).unwrap();
+    assert_eq!(c2, 200);
+    let qid2 = r2["questionId"].as_str().unwrap().to_string();
+    // 支持按同伴昵称直接匹配回答
+    let ans2 = serde_json::to_vec(&serde_json::json!({
+        "questionId": "Codex",
+        "answer": "放 src/errors.ts",
+    }))
+    .unwrap();
+    let (ca2, _) = loopback_http_json(port, &tok, "POST", "/answer", Some("t-agy"), None, Some(&ans2), 5).unwrap();
+    assert_eq!(ca2, 200);
+    let mut saw_late = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:question-late-answer" && val["questionId"] == qid2 {
+            assert_eq!(val["toTabId"], "t-codex");
+            assert!(val["answer"].as_str().unwrap().contains("src/errors.ts"));
+            saw_late = true;
+        }
+    }
+    assert!(saw_late, "异步或超时提问晚到答复应触发 desk:question-late-answer");
+
+    // 4. 同一任务累计提问第 3 次成功，第 4 次必须被 429 封顶防死循环
+    let q3 = serde_json::to_vec(&serde_json::json!({ "question": "第 3 问", "wait": false })).unwrap();
+    let (c3, _) = loopback_http_json(port, &tok, "POST", "/ask", Some("t-codex"), None, Some(&q3), 5).unwrap();
+    assert_eq!(c3, 200);
+    let a3 = serde_json::to_vec(&serde_json::json!({ "questionId": "Codex", "answer": "答 3" })).unwrap();
+    let _ = loopback_http_json(port, &tok, "POST", "/answer", Some("t-agy"), None, Some(&a3), 5).unwrap();
+
+    let q4 = serde_json::to_vec(&serde_json::json!({ "question": "第 4 问应被拦", "wait": false })).unwrap();
+    let (c4, r4) = loopback_http_json(port, &tok, "POST", "/ask", Some("t-codex"), None, Some(&q4), 5).unwrap();
+    assert_eq!(c4, 429);
+    assert!(r4["error"].as_str().unwrap().contains("3 次上限"));
+}

@@ -3,6 +3,7 @@ import {
   Columns3,
   Crown,
   History,
+  MessageCircleQuestion,
   MoreHorizontal,
   Pause,
   Play,
@@ -20,6 +21,7 @@ import {
   type DeskHistoryEntry,
   type DeskMode,
   type DeskPendingDelivery,
+  type DeskPendingQuestion,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
 
@@ -35,6 +37,7 @@ export default function CollabDeskBar({
   roundCount,
   maxRounds,
   pendingCount,
+  openQuestions = [],
   awaitingPanes = [],
   activeDeliveries,
   history = [],
@@ -54,6 +57,7 @@ export default function CollabDeskBar({
   roundCount: number;
   maxRounds: number;
   pendingCount: number;
+  openQuestions?: readonly DeskPendingQuestion[];
   awaitingPanes?: readonly { tabId: string; alias: string }[];
   activeDeliveries: readonly DeskActiveDelivery[];
   history?: readonly DeskHistoryEntry[];
@@ -99,6 +103,22 @@ export default function CollabDeskBar({
               >
                 <span className="size-1.5 animate-pulse rounded-full bg-warn-text" aria-hidden="true" />
                 <span>{p.alias} 等你批准 →</span>
+              </button>
+            ))}
+          </div>
+        ) : openQuestions.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {openQuestions.map((q) => (
+              <button
+                key={q.questionId}
+                type="button"
+                data-desk-question-jump={q.questionId}
+                onClick={() => onFocusPane?.(q.targetTabId)}
+                title={`「${q.fromAlias}」向「${q.targetAlias}」中途提问：${q.question}`}
+                className="inline-flex items-center gap-1 rounded-full border border-cta/50 bg-cta/12 px-2 py-0.5 text-micro font-medium text-cta transition-colors hover:bg-cta/18"
+              >
+                <MessageCircleQuestion size={11} strokeWidth={1.9} aria-hidden="true" />
+                <span>{q.fromAlias} 提问待答 →</span>
               </button>
             ))}
           </div>
@@ -322,4 +342,12 @@ export function pendingForTab(
   tabId: string,
 ): DeskPendingDelivery | null {
   return deliveries.find((d) => d.targetTabId === tabId) ?? null;
+}
+
+/** 过滤发往当前栏（指挥栏）的待回答中途提问 */
+export function questionForTab(
+  questions: readonly DeskPendingQuestion[],
+  tabId: string,
+): DeskPendingQuestion | null {
+  return questions.find((q) => q.targetTabId === tabId) ?? null;
 }

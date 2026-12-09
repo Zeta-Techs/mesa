@@ -11,6 +11,7 @@
 
 mod cli;
 mod http;
+mod questions;
 mod support;
 pub(crate) use cli::helper_desk_cli;
 #[cfg(test)]
@@ -171,6 +172,10 @@ type EventEmitter = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 struct BrokerInner {
     state: DeskStateSnapshot,
     deliveries: HashMap<String, PendingDelivery>,
+    /// 同伴中途提问待答池（`desk ask` -> `desk answer` 或界面代答）
+    questions: HashMap<String, questions::PendingQuestion>,
+    /// 每栏在当前被派活任务内的已提问计数（每次收到新 `desk send` 时重置，防死循环）
+    question_counts: HashMap<String, usize>,
     /// 按 `(desk_id, from_tab_id, batch)` 暂存同批并行任务已完工回信，齐活后合并一次唤醒指挥栏
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
     emitter: Option<EventEmitter>,
@@ -222,6 +227,8 @@ fn start_broker_with(
     let inner = Arc::new(Mutex::new(BrokerInner {
         state: DeskStateSnapshot::default(),
         deliveries: HashMap::new(),
+        questions: HashMap::new(),
+        question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
         emitter: Some(emitter),
     }));
@@ -296,8 +303,9 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     let round_count = guard.state.round_count;
     let emitter = guard.emitter.clone();
     let items: Vec<PendingDelivery> = guard.deliveries.drain().map(|(_, v)| v).collect();
+    let q_stopped = questions::stop_all_questions(&mut guard.questions, emitter.as_ref(), reason);
     guard.batch_buffers.clear();
-    let count = items.len();
+    let count = items.len() + q_stopped;
     drop(guard);
     for d in items {
         close_dispatch_run_ledger(d.run_id.as_deref(), "stopped", None, Some(reason));
@@ -722,6 +730,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
             orphaned.extend(g.deliveries.drain().map(|(_, d)| {
                 (d, "协作桌已重新开桌或切换，旧跨栏指令已取消".to_string())
             }));
+            g.question_counts.clear();
             g.batch_buffers.clear();
         } else {
             let stale_keys: Vec<String> = g
@@ -739,6 +748,8 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
             g.batch_buffers
                 .retain(|(_, from_tab, _), _| pane_ids.contains(from_tab));
         }
+        let emitter_clone = g.emitter.clone();
+        questions::sweep_orphaned_questions(&mut g.questions, same_desk, &pane_ids, emitter_clone.as_ref());
         g.state = state;
         g.state.round_count = preserved_rounds;
         (
@@ -940,6 +951,31 @@ pub async fn desk_stop_all(reason: Option<String>) -> Result<usize, String> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "用户已暂停协作桌".into());
         Ok(stop_all_in(&inner, &msg))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn desk_answer_question(
+    question_id: String,
+    answer: String,
+    answered_by: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let inner = {
+            let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().map(|rt| rt.inner.clone())
+        };
+        let Some(inner) = inner else {
+            return Err("当前未开启多栏协作桌".into());
+        };
+        let who = answered_by
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "用户".into());
+        questions::answer_question_in(&inner, Some(question_id.trim()), &answer, &who, None)
+            .map(|_| ())
     })
     .await
     .map_err(|e| e.to_string())?

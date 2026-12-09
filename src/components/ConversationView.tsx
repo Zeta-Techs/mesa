@@ -949,11 +949,15 @@ export default function ConversationView({
       const deskVerb =
         deskCmd.sub === "send"
           ? "跨栏派发"
-          : deskCmd.sub === "read"
-            ? "读取同伴"
-            : "查看同桌";
+          : deskCmd.sub === "ask"
+            ? "中途提问"
+            : deskCmd.sub === "answer"
+              ? "答复同伴"
+              : deskCmd.sub === "read"
+                ? "读取同伴"
+                : "查看同桌";
       const deskTarget =
-        deskCmd.sub === "send"
+        deskCmd.sub === "send" || deskCmd.sub === "ask" || deskCmd.sub === "answer"
           ? `→ ${deskCmd.target || "同伴"}`
           : deskCmd.sub === "read"
             ? deskCmd.target || "同伴"
