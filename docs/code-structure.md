@@ -31,8 +31,10 @@ pages/StatsPage.tsx        # 用量页（App page==="stats"）：get_usage_stats
 pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列表与当前项目主区、添加 / 新建项目（顶上 ProjectTeamPicker 选请谁来做，研究流程团注册后 team-apply 套上；register_project、默认位置、云同步盘提示 cloud_sync_provider）、
                              # 工作方式切换 set_work_mode、按工作方式挂 ProjectGroup（科研）/ CodingProjectView（编程）/ 办公视图、模板选择 TemplatePickModal、
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
-components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，2500+ 行）：会话记录渲染（ConversationView）、输入框（ChatComposer）、等待 / 确认 / 额度满等状态行、
+components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，3000 行左右）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
+components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、实时思考/正文预览、
+                             # 额度续发与决策卡、底部渐隐与「回到最新」浮钮，并预留 topBar 与 multipartyTimeline 槽位供多人对话接入
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
 components/ComposerAura.tsx # 输入框上方用量悬停光学刻度仪表与状态外壳（ChatComposer / TerminalLaunchPanel / ProjectAssistantPanel / OwnerDmView 共用，1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
