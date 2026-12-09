@@ -10,7 +10,7 @@ use super::*;
 
 /// 文本提取：字符串直取；数组拼接各块文本；对象取 text 字段。
 /// 候选层级 message.content / content / text 依次尝试（字段名未实证，多候选兜底）
-pub(super) fn cursor_text_of(x: &Value) -> Option<String> {
+pub fn cursor_text_of(x: &Value) -> Option<String> {
     match x {
         Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
         Value::Array(arr) => {
@@ -33,7 +33,7 @@ pub(super) fn cursor_text_of(x: &Value) -> Option<String> {
     }
 }
 
-pub(super) fn cursor_text(v: &Value) -> Option<String> {
+pub fn cursor_text(v: &Value) -> Option<String> {
     v.get("message")
         .and_then(cursor_text_of)
         .or_else(|| v.get("content").and_then(cursor_text_of))
@@ -41,7 +41,7 @@ pub(super) fn cursor_text(v: &Value) -> Option<String> {
 }
 
 /// 时间戳候选字段名未实证，逐个尝试；数字按量级区分毫秒/秒 epoch，字符串当 ISO 原样透传
-pub(super) fn cursor_time(v: &Value) -> Option<String> {
+pub fn cursor_time(v: &Value) -> Option<String> {
     for key in ["timestamp", "time", "created_at", "createdAt", "ts"] {
         match v.get(key) {
             Some(Value::Number(n)) => {
@@ -60,7 +60,7 @@ pub(super) fn cursor_time(v: &Value) -> Option<String> {
     None
 }
 
-pub(super) fn cursor_file_meta(path: &Path, alive: bool) -> Option<SessionMetaDto> {
+pub fn cursor_file_meta(path: &Path, alive: bool) -> Option<SessionMetaDto> {
     let (head, tail) = read_head_tail(path, 64 * 1024)?;
     let (mut cwd, mut created, mut session_id, mut title) = (None, None, None, None);
     for line in head.iter().chain(&tail) {
@@ -139,7 +139,7 @@ pub(super) fn cursor_file_meta(path: &Path, alive: bool) -> Option<SessionMetaDt
     })
 }
 
-pub(super) fn parse_cursor(lines: &[String]) -> Vec<ChatMessageDto> {
+pub fn parse_cursor(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs = Vec::new();
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {

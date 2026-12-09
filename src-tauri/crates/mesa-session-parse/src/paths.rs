@@ -16,7 +16,7 @@ use std::path::PathBuf;
 /// 波浪号展开：`~` / `~/` / `~\`（Windows cmd/PowerShell 不展开 ~，用户常写后者，
 /// 与 `~/` 同等处理）→ 家目录前缀。各入口（会话 cwd、项目根、文件树、git）共用这一份，
 /// 勿再按文件复制本地版本——那正是三份窄一份宽漂移的来源。
-pub(crate) fn expand_tilde(path: &str) -> String {
+pub fn expand_tilde(path: &str) -> String {
     if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
         if let Some(home) = crate::dirs::home_dir() {
             return format!("{}{}", home.to_string_lossy(), &path[1..]);
@@ -28,7 +28,7 @@ pub(crate) fn expand_tilde(path: &str) -> String {
 /// 剥掉 Windows `canonicalize` 产生的 verbatim 前缀，其余原样返回。
 /// `\\?\UNC\server\share` 还原为 `\\server\share`（UNC 的 verbatim 写法另有一套）。
 /// 非 Windows 平台不会出现这些前缀，本函数是恒等变换。
-pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return PathBuf::from(format!(r"\\{rest}"));
@@ -46,7 +46,7 @@ pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
 /// **只用于比较，不要拿它回写或显示**——它是有损的（大小写、分隔符都被改了）。
 /// 存量 DB 里仍可能是 canonicalize 原样（含 `\\?\`），所以凡是把库里的路径与
 /// 会话/终端 cwd/用户输入相比的地方都必须走这里，只改写入侧是不够的。
-pub(crate) fn path_key(path: &str) -> String {
+pub fn path_key(path: &str) -> String {
     let stripped = strip_verbatim(PathBuf::from(path));
     let text = stripped.to_string_lossy().replace('\\', "/");
     let trimmed = if text.len() > 1 {
@@ -60,7 +60,7 @@ pub(crate) fn path_key(path: &str) -> String {
 }
 
 /// 两条路径是否指向同一位置（跨方言）。
-pub(crate) fn same_path(a: &str, b: &str) -> bool {
+pub fn same_path(a: &str, b: &str) -> bool {
     path_key(a) == path_key(b)
 }
 
@@ -68,26 +68,26 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
 /// macOS 默认 APFS、Windows NTFS 都按大小写不敏感解析，仅大小写不同的两条路径
 /// 在盘上是同一个文件（保护 `RAW/` 会被 `raw/a.txt` 绕过），必须折叠后比较。
 /// Linux 大小写敏感文件系统上折叠属于偏保守方向（宁可误拦，不可漏拦）。
-pub(crate) fn path_key_folded(path: &str) -> String {
+pub fn path_key_folded(path: &str) -> String {
     path_key(path).to_lowercase()
 }
 
 /// `child` 是否落在 `root` 之内（含 root 自身），按路径分量判定，跨方言。
 /// 不用字符串前缀：那会让 `/ws/task2` 误命中 `/ws/task`。
-pub(crate) fn path_within(child: &str, root: &str) -> bool {
+pub fn path_within(child: &str, root: &str) -> bool {
     let (child, root) = (path_key(child), path_key(root));
     child == root || child.starts_with(&format!("{root}/"))
 }
 
 /// [`path_within`] 的 `Path` 包装，供 canonicalize 结果与剥过 verbatim 的根比较。
-pub(crate) fn path_within_path(child: &std::path::Path, root: &std::path::Path) -> bool {
+pub fn path_within_path(child: &std::path::Path, root: &std::path::Path) -> bool {
     path_within(&child.to_string_lossy(), &root.to_string_lossy())
 }
 
 /// canonicalize 后再剥 Windows verbatim 前缀。macOS/Linux 上与 `canonicalize` 相同。
 /// 门檻函数返回值、以及随后的 `starts_with`/`strip_prefix` 都应走这里，避免
 /// `\\?\C:\…` 与 `C:\…` 按分量永不相等。
-pub(crate) fn canonicalize_plain(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+pub fn canonicalize_plain(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     Ok(strip_verbatim(std::fs::canonicalize(path)?))
 }
 
@@ -110,7 +110,7 @@ const FS_RESERVED: [&str; 22] = [
 /// 调用方若想容忍用户多打的空格，请先自行 `trim()` 再传入。
 ///
 /// 只在**新建/重命名**时调用，不回改已有数据——mac 上历史遗留的名字照常读写。
-pub(crate) fn validate_fs_name(name: &str) -> Result<(), String> {
+pub fn validate_fs_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("名称不能为空".into());
     }
@@ -143,7 +143,7 @@ pub(crate) fn validate_fs_name(name: &str) -> Result<(), String> {
 /// 把任意文本清洗成可安全落盘的单层名字（非法字符替换为 `-`，尾部点/空格去掉，
 /// 保留名加后缀）。用于**自动生成**文件名的场景；用户直接输入的名字用
 /// [`validate_fs_name`] 报明确错误，不要静默改写用户输入。
-pub(crate) fn sanitize_fs_name(name: &str) -> Result<String, String> {
+pub fn sanitize_fs_name(name: &str) -> Result<String, String> {
     let cleaned: String = name
         .trim()
         .chars()

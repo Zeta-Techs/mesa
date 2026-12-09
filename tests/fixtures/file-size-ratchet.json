@@ -44,7 +44,7 @@
     "src-tauri/src/scheduler.rs": 5200,
     "src-tauri/src/session_search.rs": 3000,
     "src-tauri/src/session_transfer.rs": 3000,
-    "src-tauri/src/sessions.rs": 6100,
+    "src-tauri/src/sessions.rs": 5400,
     "src-tauri/src/sessions/agy.rs": 3000,
     "src-tauri/src/settings.rs": 3000,
     "src-tauri/src/skills.rs": 4200,

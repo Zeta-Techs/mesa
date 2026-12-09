@@ -135,6 +135,7 @@ test("代码地图 docs/code-structure.md 与前后端源文件保持 1:1 双向
       (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
     ),
     ...walk("src-tauri/src", [".rs"]),
+    ...walk("src-tauri/crates", [".rs"]),
   ];
   const mapWord = (name: string) =>
     new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w-]|$)`, "m");
@@ -185,7 +186,7 @@ test("Tauri 命令无漏注册、无悬空死命令，且后端无偷藏死代�
     ),
   ];
 
-  const rsFiles = walk("src-tauri/src", [".rs"]);
+  const rsFiles = [...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])];
   const rsText = new Map(rsFiles.map((f) => [f, read(f)]));
   const declared = new Set<string>();
   const unconditionalAllowDead: string[] = [];
@@ -336,7 +337,7 @@ test("生产源码单文件行数止血线：新文件 ≤1200 行，存量巨�
     ...walk("src", [".ts", ".tsx"]).filter(
       (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
     ),
-    ...walk("src-tauri/src", [".rs"]).filter(
+    ...[...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])].filter(
       (f) => !f.endsWith("/tests.rs") && !f.endsWith("_tests.rs"),
     ),
   ];

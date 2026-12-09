@@ -80,6 +80,7 @@ svg2pdf = { version = "0.13", default-features = false, features = ["text", "ima
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 jsonc-parser = { version = "0.34.0", default-features = false, features = ["cst", "serde_json"] }
 ts-rs = "12"
+mesa-session-parse = { path = "crates/mesa-session-parse" }
 
 # 单实例：再打开 Mesa 时叫回已开的窗口，不另起进程（lib.rs run 开头；macOS 由系统保证单份，不挂）
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
@@ -111,3 +112,7 @@ opt-level = 3
 # 92 MB 综述初稿一次保存要算 10+ 秒，给 sha2 开 -O3 后回到硬件级速率（~700+ MB/s）。
 [profile.dev.package.sha2]
 opt-level = 3
+
+[workspace]
+members = [".", "crates/mesa-session-parse"]
+default-members = [".", "crates/mesa-session-parse"]

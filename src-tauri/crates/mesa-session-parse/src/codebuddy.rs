@@ -12,7 +12,7 @@ use super::*;
 // 与 claude schema 不同构，独立解析器；防御式：未知 type/缺字段/末行截断一律跳过。
 
 /// 时间戳是毫秒 epoch 数字（容错 ISO 字符串），统一转 ISO
-pub(super) fn codebuddy_time(v: &Value) -> Option<String> {
+pub fn codebuddy_time(v: &Value) -> Option<String> {
     match v.get("timestamp") {
         Some(Value::Number(n)) => n.as_u64().map(|ms| iso_from_unix(ms / 1000)),
         Some(Value::String(s)) => Some(s.clone()),
@@ -21,7 +21,7 @@ pub(super) fn codebuddy_time(v: &Value) -> Option<String> {
 }
 
 /// content 数组里指定块类型的文本拼接（input_text / output_text）
-pub(super) fn codebuddy_content_text(v: &Value, block_type: &str) -> Option<String> {
+pub fn codebuddy_content_text(v: &Value, block_type: &str) -> Option<String> {
     let arr = v.get("content")?.as_array()?;
     let text = arr
         .iter()
@@ -41,7 +41,7 @@ pub(super) fn codebuddy_content_text(v: &Value, block_type: &str) -> Option<Stri
     }
 }
 
-pub(super) fn codebuddy_file_meta(path: &Path, alive: bool) -> Option<SessionMetaDto> {
+pub fn codebuddy_file_meta(path: &Path, alive: bool) -> Option<SessionMetaDto> {
     let (head, tail) = read_head_tail(path, 64 * 1024)?;
     let (mut cwd, mut created, mut session_id, mut title) = (None, None, None, None);
     for line in head.iter().chain(&tail) {
@@ -112,7 +112,7 @@ pub(super) fn codebuddy_file_meta(path: &Path, alive: bool) -> Option<SessionMet
     })
 }
 
-pub(super) fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
+pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs = Vec::new();
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {

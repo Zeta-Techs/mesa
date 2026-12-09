@@ -1032,7 +1032,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    走第一次打开 → 各页 → 新建项目 → 各类文件预览（深浅主题各一遍）→ 诊断页，查整页报错与应用日志 error，出报告和截图；
    开发版的新用户沙盒是 scripts/dev-sandbox.sh）
   （scripts/buddy-sprite/：项目助手「小桌」精灵图的重孵材料——基准图、各行描述、帧位排布参考、extract.py 切帧、assemble.py 拼图出联系表；步骤见其 README）
-  （scripts/dev-sandbox.sh：新用户沙盒——空家目录跑开发版（17577）或 --app 跑打好的程序；Windows 另设 MESA_SANDBOX_HOME（src-tauri/src/dirs.rs）
+  （scripts/dev-sandbox.sh：新用户沙盒——空家目录跑开发版（17577）或 --app 跑打好的程序；Windows 另设 MESA_SANDBOX_HOME（src-tauri/crates/mesa-session-parse/src/dirs.rs）
    与 USERPROFILE / APPDATA / LOCALAPPDATA，--debug-port 开 WebView2 远程调试）
   （scripts/win-package-smoke/：Windows 打包版自动点验——run.sh 按安装布局摆好 target/release 的程序、make_samples.py 生成各类型样例项目、
    在沙盒里起程序，smoke.mjs 经 cdp.mjs（WebView2 远程调试）走首次打开 / 侧栏各页 / 逐个打开文件 / 各套主题，收页面异常、console.error、
@@ -1728,7 +1728,7 @@ src-tauri/src/
                              #   另认 QWEN_RUNTIME_DIR / runtimeOutputDir、CURSOR_DATA_DIR；扫描、删除白名单、导入、瘦身同源，禁写 home.join(".xxx")，2026-11-01）、
                              #   各家会话文件的解析一家一个子模块 sessions/{claude,codex,gemini,qwen,kimi,codebuddy,cursor,grok,opencode,agy}.rs
                              #   （2026-11-07 拆出；子模块 use super::*，父模块 use <家>::* 接回，改某家解析只开那一个文件）、
-  sessions/claude.rs 等十份   # 各家会话格式解析，一家一份（claude.rs、codex.rs、gemini.rs、qwen.rs、opencode.rs、kimi.rs、codebuddy.rs、cursor.rs、grok.rs、agy.rs；pub(super) 给 sessions.rs 调）：
+  sessions/claude.rs 等十份   # 各家会话格式解析，一家一份（claude.rs、codex.rs、gemini.rs、qwen.rs、opencode.rs、kimi.rs、agy.rs 留在主包，纯逻辑零 Tauri 依赖的 codebuddy.rs、cursor.rs、grok.rs 连同会话共享 DTO / JSONL 与 zstd 窗口读取 / 标题清洗 / 密钥打码原语及跨平台 dirs.rs、paths.rs、util.rs 已拆至独立 Workspace 子包 src-tauri/crates/mesa-session-parse）：
                              #   标题候选、正文与工具块、用量、时间、文件元数据；OpenCode 读 SQLite（opencode_db_candidates），agy 最大（多数据根与 brain/ 目录）
 scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_meta_cache）：sessions.rs 六张 meta 缓存表（plain/chained/claude/kimi/snapshot/kimi_snapshot）按「键＋文件指纹」整表落盘，新进程首轮扫描前 load_once 装回——指纹未变的文件一个字节不重读（实测冷扫描 3.2s→约 0.8s）。schema 演进靠 SCAN_CACHE_VER 整表作废（serde 对缺字段静默取默认值，逐行跳过拦不住，对照 usage.rs USAGE_SCHEMA_VERSION 先例；SessionMetaDTO 增删/改派生字段必须 bump）、真坏行逐行跳过自愈、app.db 打不开/写不进静默退回无落盘绝不阻塞扫描主路径；save_once 首轮扫描后落一次、out 为空不落（防把好数据清成空表）。已知局限（当日实测口径）：plain 表「每段整表替换」的既有语义使落盘只对 chained/claude/kimi 完整生效，gemini 等明文段每进程重走 seek 头窗读（亚秒级，改共享热路径不值）；opencode_db/grok_summary 不落盘（外部状态指纹、解析便宜）；消费点仅 sessions.rs 两处（首轮扫描前后）
                              # 会话连接与启动模型 / 思考档记录（set_session_profile，launch_model / launch_effort 列）与接着聊默认配置

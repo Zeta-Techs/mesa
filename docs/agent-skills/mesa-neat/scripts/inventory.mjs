@@ -136,6 +136,7 @@ const codeMap = read("docs/code-structure.md");
 const srcFiles = [
   ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/")),
   ...walk("src-tauri/src", [".rs"]),
+  ...walk("src-tauri/crates", [".rs"]),
 ];
 const mapWord = (name) => new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w-]|$)`, "m");
 const unmapped = srcFiles.filter((f) => {
@@ -173,7 +174,7 @@ const registered = [
       .filter((n) => /^[a-z][a-z0-9_]*$/.test(n)),
   ),
 ];
-const rsFiles = walk("src-tauri/src", [".rs"]);
+const rsFiles = [...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])];
 const rsText = new Map(rsFiles.map((f) => [f, read(f)]));
 const declared = new Set();
 for (const t of rsText.values()) {
