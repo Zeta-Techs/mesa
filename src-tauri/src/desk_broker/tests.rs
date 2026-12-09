@@ -582,3 +582,57 @@ fn wait_timeout_converts_delivery_to_async_auto_reply_instead_of_dropping() {
     }
     assert!(saw_late_reply, "--wait 超时后对方晚到完工也应通过 desk:reply-ready 自动送回");
 }
+
+#[test]
+fn git_changes_summary_since_excludes_preexisting_and_captures_staged_and_committed() {
+    let dir = std::env::temp_dir().join(format!(
+        "mesa-desk-git-delta-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = crate::process::background_command("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.email", "test@mesa.local"]);
+    run_git(&["config", "user.name", "Mesa Test"]);
+    fs::write(dir.join("base.txt"), "hello\n").unwrap();
+    run_git(&["add", "base.txt"]);
+    run_git(&["commit", "-q", "-m", "initial"]);
+
+    // 派发前工作区里已有一个用户自己的脏文件
+    fs::write(dir.join("preexisting.txt"), "user dirty work\n").unwrap();
+    let cwd = dir.to_string_lossy().into_owned();
+    let base = support::capture_git_baseline(&cwd).expect("应能采集到 Git 基线");
+
+    // 1. 什么都没动时，摘要必须为空（绝不把 preexisting.txt 算到本轮头上）
+    assert_eq!(support::git_changes_summary_since(&cwd, Some(&base)), "");
+
+    // 2. 本轮新增并暂存一个文件 staged.txt：必须报出且仍不包含 preexisting.txt
+    fs::write(dir.join("staged.txt"), "new feature\nline 2\n").unwrap();
+    run_git(&["add", "staged.txt"]);
+    let s1 = support::git_changes_summary_since(&cwd, Some(&base));
+    assert!(s1.contains("staged.txt"), "应包含已暂存文件：{s1}");
+    assert!(!s1.contains("preexisting.txt"), "不应把派发前原有脏文件算入本轮：{s1}");
+
+    // 3. 本轮自己把 staged.txt 提交掉（工作树除 preexisting 外全干净）：仍应报出新增提交与 diff stat
+    run_git(&["commit", "-q", "-m", "feat: add staged file"]);
+    let s2 = support::git_changes_summary_since(&cwd, Some(&base));
+    assert!(s2.contains("新增提交"), "应汇报本轮新增提交：{s2}");
+    assert!(s2.contains("feat: add staged file"), "应包含提交标题：{s2}");
+    assert!(s2.contains("staged.txt"), "应包含提交改动统计：{s2}");
+    assert!(!s2.contains("preexisting.txt"), "提交后仍不应混入派发前原有脏文件：{s2}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -19,9 +19,10 @@ use cli::loopback_http_json;
 use support::SendRequestBody;
 use http::handle_http_request;
 use support::{
-    clip_chars, discovery_path, emit_history_entry, emit_reply_ready, fast_git_branch,
-    fast_git_numstat, git_changes_summary, invalidate_git_numstat, write_discovery_file,
-    DeliveryOutcome, DeskPaneGitStat, DeskReplyItem, DiscoveryRecord,
+    capture_git_baseline, clip_chars, discovery_path, emit_history_entry, emit_reply_ready,
+    fast_git_branch, fast_git_numstat, git_changes_summary_since, invalidate_git_numstat,
+    write_discovery_file, DeliveryOutcome, DeskPaneGitStat, DeskReplyItem, DiscoveryRecord,
+    GitChangeBaseline,
 };
 
 use crate::sessions::redact_sensitive_text;
@@ -128,6 +129,7 @@ struct PendingDelivery {
     target_tab_id: String,
     target_alias: String,
     target_cwd: String,
+    git_baseline: Option<GitChangeBaseline>,
     message: String,
     approved: bool,
     wait: bool,
@@ -324,6 +326,19 @@ fn approve_delivery_in(
     delivery_id: &str,
     edited_message: Option<String>,
 ) -> Result<(), String> {
+    // 先在锁外按目标栏目录采集放行瞬间的 Git 基线，避免持锁起 git 子进程
+    let target_cwd_for_base = {
+        let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .deliveries
+            .get(delivery_id)
+            .filter(|d| !d.approved && (d.wait || d.notify_on_finish))
+            .map(|d| d.target_cwd.clone())
+    };
+    let captured_base = target_cwd_for_base
+        .as_deref()
+        .and_then(capture_git_baseline);
+
     let (emitter, payload, fire_and_forget_snap) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(d) = guard.deliveries.get_mut(delivery_id) else {
@@ -338,6 +353,9 @@ fn approve_delivery_in(
             }
         }
         d.approved = true;
+        if captured_base.is_some() {
+            d.git_baseline = captured_base;
+        }
         let payload = serde_json::json!({
             "deliveryId": d.id,
             "deskId": d.desk_id,
@@ -517,7 +535,7 @@ fn complete_delivery_in(
         return Ok(());
     };
     invalidate_git_numstat(&d.target_cwd);
-    let changed_files = git_changes_summary(&d.target_cwd);
+    let changed_files = git_changes_summary_since(&d.target_cwd, d.git_baseline.as_ref());
     let clean_reply = redact_sensitive_text(&clip_chars(&reply_text, MAX_REPLY_CHARS));
     let clean_err = error
         .map(|e| redact_sensitive_text(e.trim()))

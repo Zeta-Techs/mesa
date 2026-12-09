@@ -2,8 +2,8 @@
 
 use super::cli::url_decode_simple;
 use super::support::{
-    clip_chars, emit_history_entry, git_changes_summary, header_val, json_resp, resolve_caller,
-    resolve_target, SendRequestBody,
+    capture_git_baseline, clip_chars, emit_history_entry, git_changes_summary, header_val,
+    json_resp, resolve_caller, resolve_target, SendRequestBody,
 };
 use super::{
     BrokerInner, DeskPaneSnapshot, PendingDelivery, DEFAULT_WAIT_TIMEOUT_SECS, MAX_MESSAGE_CHARS,
@@ -195,6 +195,19 @@ fn handle_send(
         .unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS)
         .clamp(5, MAX_WAIT_TIMEOUT_SECS);
 
+    // 自动模式立即可发时，先在锁外预采目标目录的 Git 基线（持锁期间绝不跑 git 子进程）
+    let pre_baseline_cwd = {
+        let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.state.active && !guard.state.paused && guard.state.mode == "auto" {
+            resolve_target(&guard.state, &req_body.target)
+                .ok()
+                .map(|t| t.cwd.clone())
+        } else {
+            None
+        }
+    };
+    let pre_baseline = pre_baseline_cwd.as_deref().and_then(capture_git_baseline);
+
     // 机械护栏校验 + 入队
     let (
         delivery_id,
@@ -340,6 +353,7 @@ fn handle_send(
                     target_tab_id: target.tab_id.clone(),
                     target_alias: target.alias.clone(),
                     target_cwd: target.cwd.clone(),
+                    git_baseline: if !needs_approval { pre_baseline } else { None },
                     message: clean_msg.clone(),
                     approved: !needs_approval,
                     wait: req_body.wait,

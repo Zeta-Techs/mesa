@@ -202,6 +202,170 @@ pub(super) fn clip_chars(s: &str, cap: usize) -> String {
     format!("{cut}\n…（内容过长已截断）")
 }
 
+/// 派发瞬间记录的工作区 Git 基线：用于完工时只汇报「本轮新增/变更的提交、暂存与工作树改动」，
+/// 避免共享目录把用户或他栏原有的脏文件算到本栏头上，也避免对方已提交或仅暂存的改动漏报。
+#[derive(Debug, Clone, Default)]
+pub(super) struct GitChangeBaseline {
+    pub(super) head_sha: Option<String>,
+    pub(super) dirty_fingerprints: HashMap<String, (String, Option<(u64, u128)>)>,
+}
+
+fn run_git_ro(dir: &Path, args: &[&str]) -> Option<String> {
+    let mut cmd = crate::process::background_command("git");
+    cmd.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn parse_porcelain_entry(line: &str) -> Option<(String, String)> {
+    let raw = line.trim_end_matches(&['\r', '\n'][..]);
+    if raw.len() < 4 {
+        return None;
+    }
+    let xy = raw[..2].to_string();
+    let rest = raw[3..].trim();
+    // 重命名行形如 "old -> new"，取新路径用于指纹
+    let path = rest
+        .rsplit_once(" -> ")
+        .map(|(_, new_p)| new_p)
+        .unwrap_or(rest)
+        .trim_matches('"')
+        .to_string();
+    if path.is_empty() {
+        return None;
+    }
+    Some((xy, path))
+}
+
+fn file_fingerprint(dir: &Path, rel: &str) -> Option<(u64, u128)> {
+    let meta = fs::metadata(dir.join(rel)).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+/// 在真正向目标栏投递指令的瞬间采集基线（必须在互斥锁外调用）。
+pub(super) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
+    let trimmed = cwd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let dir = PathBuf::from(crate::sessions::expand_tilde(trimmed));
+    if !dir.is_dir() {
+        return None;
+    }
+    let status_raw = run_git_ro(&dir, &["status", "--short", "-uall"])?;
+    let head_sha = run_git_ro(&dir, &["rev-parse", "--verify", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut dirty_fingerprints = HashMap::new();
+    for line in status_raw.lines() {
+        if let Some((xy, path)) = parse_porcelain_entry(line) {
+            let fp = file_fingerprint(&dir, &path);
+            dirty_fingerprints.insert(path, (xy, fp));
+        }
+    }
+    Some(GitChangeBaseline {
+        head_sha,
+        dirty_fingerprints,
+    })
+}
+
+/// 基于派发基线计算本轮增量改动摘要（覆盖：新提交 + 已暂存改动 + 本轮新增/修改的脏文件；排除派发前未动的旧脏文件）。
+pub(super) fn git_changes_summary_since(cwd: &str, baseline: Option<&GitChangeBaseline>) -> String {
+    let Some(base) = baseline else {
+        return git_changes_summary(cwd);
+    };
+    let trimmed = cwd.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let dir = PathBuf::from(crate::sessions::expand_tilde(trimmed));
+    if !dir.is_dir() {
+        return String::new();
+    }
+
+    let mut sections: Vec<String> = Vec::new();
+
+    // 1. 新提交增量（目标栏在回合内自己 git commit 了）
+    let cur_head = run_git_ro(&dir, &["rev-parse", "--verify", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let (Some(old_sha), Some(new_sha)) = (base.head_sha.as_deref(), cur_head.as_deref()) {
+        if old_sha != new_sha {
+            let range = format!("{old_sha}..{new_sha}");
+            let commits = run_git_ro(&dir, &["log", "--oneline", "-n", "10", &range])
+                .unwrap_or_default();
+            let commit_stat = run_git_ro(&dir, &["diff", "--stat", &range]).unwrap_or_default();
+            let mut block = String::new();
+            if !commits.trim().is_empty() {
+                block.push_str("新增提交：\n");
+                block.push_str(commits.trim());
+            }
+            if !commit_stat.trim().is_empty() {
+                if !block.is_empty() {
+                    block.push_str("\n\n");
+                }
+                block.push_str(commit_stat.trim());
+            }
+            if !block.is_empty() {
+                sections.push(block);
+            }
+        }
+    }
+
+    // 2. 工作树 + 暂存区增量（排除派发前就存在且状态/指纹完全未变的旧脏文件）
+    if let Some(status_raw) = run_git_ro(&dir, &["status", "--short", "-uall"]) {
+        let mut delta_lines: Vec<String> = Vec::new();
+        let mut delta_paths: Vec<String> = Vec::new();
+        for line in status_raw.lines() {
+            let Some((xy, path)) = parse_porcelain_entry(line) else {
+                continue;
+            };
+            let cur_fp = file_fingerprint(&dir, &path);
+            let unchanged_from_base = base
+                .dirty_fingerprints
+                .get(&path)
+                .is_some_and(|(old_xy, old_fp)| old_xy == &xy && old_fp == &cur_fp);
+            if !unchanged_from_base {
+                delta_lines.push(line.trim_end().to_string());
+                delta_paths.push(path);
+            }
+        }
+        if !delta_lines.is_empty() {
+            let mut args: Vec<&str> = if cur_head.is_some() {
+                vec!["diff", "--stat", "HEAD", "--"]
+            } else {
+                vec!["diff", "--stat", "--"]
+            };
+            for p in delta_paths.iter().take(40) {
+                args.push(p.as_str());
+            }
+            let diff_stat = run_git_ro(&dir, &args).unwrap_or_default();
+            let status_part = delta_lines.join("\n");
+            if diff_stat.trim().is_empty() {
+                sections.push(status_part);
+            } else {
+                sections.push(format!("{status_part}\n\n{}", diff_stat.trim()));
+            }
+        }
+    }
+
+    if sections.is_empty() {
+        return String::new();
+    }
+    redact_sensitive_text(&clip_chars(&sections.join("\n\n"), MAX_DIFF_CHARS))
+}
+
 pub(super) fn git_changes_summary(cwd: &str) -> String {
     let trimmed = cwd.trim();
     if trimmed.is_empty() {
@@ -212,28 +376,17 @@ pub(super) fn git_changes_summary(cwd: &str) -> String {
         return String::new();
     }
     // 严格遵守安全红线：只读 Git 查询必须带 GIT_OPTIONAL_LOCKS=0
-    let mut status_cmd = crate::process::background_command("git");
-    status_cmd
-        .current_dir(&dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["status", "--short"]);
-    let status_out = match status_cmd.output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => return String::new(),
+    let Some(status_out) = run_git_ro(&dir, &["status", "--short"]).map(|s| s.trim().to_string())
+    else {
+        return String::new();
     };
     if status_out.is_empty() {
         return String::new();
     }
-    let mut diff_cmd = crate::process::background_command("git");
-    diff_cmd
-        .current_dir(&dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["diff", "--stat"]);
-    let diff_stat = diff_cmd
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    // 优先 diff HEAD 同时覆盖工作树与已暂存改动；无 HEAD（刚 init 未提交）时回退普通 diff
+    let diff_stat = run_git_ro(&dir, &["diff", "--stat", "HEAD"])
+        .or_else(|| run_git_ro(&dir, &["diff", "--stat"]))
+        .map(|s| s.trim().to_string())
         .unwrap_or_default();
 
     let combined = if diff_stat.is_empty() {
