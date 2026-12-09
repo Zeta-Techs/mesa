@@ -294,6 +294,92 @@ test("CollabDeskPaneHead 支持切换指挥皇冠、展示跨栏待放行横幅�
   });
 });
 
+test("CollabDeskBar 等审批直跳胶囊优先显示，CollabDeskPaneHead 静默 90s 弹出急救条并支持停轮与换模型重跑", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar, CollabDeskPaneHead } = mod;
+    const root = createRoot(rootEl);
+    const jumped: string[] = [];
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskBar, {
+          paneCount: 3,
+          mode: "auto",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 3,
+          maxRounds: 20,
+          pendingCount: 0,
+          awaitingPanes: [{ tabId: "t2", alias: "Claude" }],
+          activeDeliveries: [],
+          onModeChange: () => {},
+          onToggleAllowAll: () => {},
+          onChangeMaxRounds: () => {},
+          onTogglePause: () => {},
+          onFocusPane: (tid: string) => jumped.push(tid),
+          onAddPane: () => {},
+          onOpenLauncher: () => {},
+          onExitDesk: () => {},
+        }),
+      );
+    });
+    const jumpBtn = doc.querySelector("[data-desk-awaiting-jump='t2']") as HTMLButtonElement;
+    assert.ok(jumpBtn, "应亮出 Claude 等你批准一键跳转胶囊");
+    await act(async () => jumpBtn.click());
+    assert.deepEqual(jumped, ["t2"]);
+
+    let stops = 0;
+    const retriedModels: string[] = [];
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskPaneHead, {
+          tabId: "t2",
+          paneIndex: 1,
+          focused: false,
+          alias: "Claude",
+          canCommand: false,
+          allowAllCommand: false,
+          busy: true,
+          awaitingConfirm: false,
+          busyElapsedMs: 110_000,
+          stalledMs: 95_000,
+          currentModel: "glm-5.4",
+          availableModels: ["glm-5.4", "claude-sonnet-4-6"],
+          allTabs: [{ id: "t2", title: "Claude" }],
+          usedTabIds: new Set(["t2"]),
+          peers: [{ tabId: "t1", alias: "Agy" }],
+          hasLatestReply: false,
+          pendingDelivery: null,
+          onSelectTab: () => {},
+          onRenameAlias: () => {},
+          onToggleCommand: () => {},
+          onManualForward: () => {},
+          onApproveDelivery: () => {},
+          onRejectDelivery: () => {},
+          onInterruptPane: () => (stops += 1),
+          onSwitchModelRetry: (m: string) => retriedModels.push(m),
+          onClosePane: () => {},
+        }),
+      );
+    });
+    const stallBar = doc.querySelector("[data-desk-stall-bar='t2']")!;
+    assert.ok(stallBar, "静默超 90s 应亮出急救条");
+    assert.ok(stallBar.textContent?.includes("1m 35s"));
+    await act(async () => {
+      (doc.querySelector("[data-desk-stall-stop='t2']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-stall-retry='t2']") as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      Array.from(stallBar.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("claude-sonnet-4-6"))!
+        .click();
+    });
+    assert.equal(stops, 1);
+    assert.deepEqual(retriedModels, ["claude-sonnet-4-6"]);
+
+    await act(async () => root.unmount());
+  });
+});
+
 test("CollabDeskLauncher 预填 3 栏经典桌并能直接提交开桌计划", async () => {
   await withDom(async ({ doc, rootEl, mod }) => {
     const { createElement, act, createRoot, CollabDeskLauncher, useAppStore } = mod;

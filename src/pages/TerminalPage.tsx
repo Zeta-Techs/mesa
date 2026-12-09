@@ -2885,6 +2885,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setFocusedPaneId(tabId);
       openRightModule("git");
     },
+    onInterruptPane: (tabId) => chatInterrupt(tabId),
+    onRelaunchPaneModel: (tabId, nextModel) => {
+      tabActionsRef.current.get(tabId)?.relaunchWith({ model: nextModel });
+    },
+    getPaneModels: (tabId) => {
+      const st = statuses[tabId];
+      return (st && profiles.find((p) => p.id === st.profileId)?.models) ?? [];
+    },
     addTab,
     setActiveId,
     setExtraPaneIds,

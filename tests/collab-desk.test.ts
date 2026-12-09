@@ -11,13 +11,17 @@ import {
   defaultPaneAlias,
   DESK_TACTICAL_PRESETS,
   extractLatestAssistantReply,
+  extractLatestUserPrompt,
+  formatDeskAutoReplyMessage,
   formatDeskCapLabel,
   formatDeskElapsed,
   formatIncomingDeskMessage,
+  paneActivityFingerprint,
   parseDeskDecoratedUserText,
   sanitizeDeskPaneIds,
   UNLIMITED_DESK_ROUNDS,
   type DeskPaneSnapshot,
+  type DeskReplyItem,
   type SavedDeskPreset,
 } from "../src/collab-desk.ts";
 import type { Profile } from "../src/types.ts";
@@ -84,7 +88,8 @@ test("buildDeskBriefingPrompt 仅给有指挥权的栏位生成跨栏命令指�
   const cmdWin = buildDeskBriefingPrompt({ tabId: "t2", alias: "Claude", canCommand: false }, PANES, "auto", true, true);
   assert.ok(cmdWin.includes("& $env:MESA_DESK_TOOL desk send"));
   assert.ok(!cmdWin.includes("派活先由用户点放行"));
-  assert.ok(cmdWin.includes("不要自己反复设 timer 轮询"));
+  assert.ok(cmdWin.includes("切勿设闹钟或循环轮询"));
+  assert.ok(cmdWin.includes("--batch"));
 });
 
 test("extractLatestAssistantReply / countAssistantReplies 跳过排队气泡并取最新助手正文", () => {
@@ -214,4 +219,68 @@ test("buildTacticalDeskSlots / buildPaneRoleBriefing / applySavedPresetToSlots �
   assert.equal(restored[0].profileId, "p-agy");
   assert.equal(restored[1].profileId, "p-cx");
   assert.equal(restored[1].isolateWorktree, true);
+});
+
+test("formatDeskAutoReplyMessage / parseDeskDecoratedUserText(autoReply) / extractLatestUserPrompt / paneActivityFingerprint", () => {
+  const item1: DeskReplyItem = {
+    deliveryId: "d1",
+    deskId: "desk-1",
+    fromTabId: "t1",
+    fromAlias: "Agy",
+    targetTabId: "t2",
+    targetAlias: "Claude",
+    roundNumber: 1,
+    maxRounds: 20,
+    ok: true,
+    status: "completed",
+    reply: "方案整体合理，建议把缓存失效窗口缩小到 30 秒。",
+    changedFiles: " M src/cache.ts",
+    elapsedMs: 12300,
+  };
+  const singleText = formatDeskAutoReplyMessage([item1]);
+  assert.ok(singleText.includes("[同桌回信 · 来自「Claude」"));
+  assert.ok(singleText.includes("12.3s"));
+  assert.ok(singleText.includes("M src/cache.ts"));
+  const parsedSingle = parseDeskDecoratedUserText(singleText);
+  assert.equal(parsedSingle.autoReply?.title, "收到「Claude」回信");
+  assert.equal(parsedSingle.autoReply?.isBatch, false);
+  assert.ok(parsedSingle.body.includes("建议把缓存失效窗口缩小到 30 秒"));
+
+  const item2: DeskReplyItem = {
+    ...item1,
+    deliveryId: "d2",
+    targetTabId: "t3",
+    targetAlias: "Codex",
+    roundNumber: 2,
+    reply: "单测已全部通过。",
+    changedFiles: "",
+    elapsedMs: 18500,
+  };
+  const batchText = formatDeskAutoReplyMessage([item1, item2], "wave-1");
+  assert.ok(batchText.includes("[同桌汇总回信 · 2 位同伴已交差（Claude、Codex） · 批次 wave-1]"));
+  const parsedBatch = parseDeskDecoratedUserText(batchText);
+  assert.equal(parsedBatch.autoReply?.title, "收到同桌汇总回信");
+  assert.equal(parsedBatch.autoReply?.isBatch, true);
+
+  // 抽取最后一句用户原话（自动剥离协作桌内部简报）
+  const msgs = [
+    {
+      role: "user" as const,
+      blocks: [
+        {
+          kind: "text" as const,
+          text: "[Mesa 多栏协作桌环境：你当前位于「Agy」栏]\n...\n[协作桌环境说明结束]\n\n帮我评估 3D 鹈鹕方案",
+        },
+      ],
+    },
+    { role: "assistant" as const, blocks: [{ kind: "text" as const, text: "好的" }] },
+  ];
+  assert.equal(extractLatestUserPrompt(msgs), "帮我评估 3D 鹈鹕方案");
+
+  // 进展指纹在流式正文或工具数变化时立刻变动
+  const fp1 = paneActivityFingerprint(msgs, "", "", "running", 1);
+  const fp2 = paneActivityFingerprint(msgs, "正在生成", "", "running", 1);
+  const fp3 = paneActivityFingerprint(msgs, "正在生成", "", "running", 2);
+  assert.notEqual(fp1, fp2);
+  assert.notEqual(fp2, fp3);
 });

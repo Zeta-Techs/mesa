@@ -35,6 +35,7 @@ export default function CollabDeskBar({
   roundCount,
   maxRounds,
   pendingCount,
+  awaitingPanes = [],
   activeDeliveries,
   history = [],
   onModeChange,
@@ -53,6 +54,7 @@ export default function CollabDeskBar({
   roundCount: number;
   maxRounds: number;
   pendingCount: number;
+  awaitingPanes?: readonly { tabId: string; alias: string }[];
   activeDeliveries: readonly DeskActiveDelivery[];
   history?: readonly DeskHistoryEntry[];
   onModeChange: (mode: DeskMode) => void;
@@ -84,18 +86,51 @@ export default function CollabDeskBar({
           <span className="rounded-full border border-warn-bd/60 bg-warn-bg/50 px-2 py-0.5 text-micro text-warn-text">
             已暂停
           </span>
+        ) : awaitingPanes.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {awaitingPanes.map((p) => (
+              <button
+                key={p.tabId}
+                type="button"
+                data-desk-awaiting-jump={p.tabId}
+                onClick={() => onFocusPane?.(p.tabId)}
+                title={`点击立刻跳到「${p.alias}」栏批准工具操作`}
+                className="inline-flex items-center gap-1 rounded-full border border-warn-bd/70 bg-warn-bg/70 px-2 py-0.5 text-micro font-medium text-warn-text transition-colors hover:brightness-105"
+              >
+                <span className="size-1.5 animate-pulse rounded-full bg-warn-text" aria-hidden="true" />
+                <span>{p.alias} 等你批准 →</span>
+              </button>
+            ))}
+          </div>
         ) : pendingCount > 0 ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-cta/40 bg-cta/12 px-2 py-0.5 text-micro font-medium text-cta">
             <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
             <span>{pendingCount} 条跨栏指令待放行</span>
           </span>
+        ) : activeDeliveries.length > 1 ? (
+          <button
+            type="button"
+            onClick={() => onFocusPane?.(activeDeliveries[0]!.targetTabId)}
+            title="点击聚焦正在并行运行的同伴栏"
+            className="inline-flex items-center gap-1 rounded-full border border-cta/35 bg-cta/10 px-2 py-0.5 text-micro font-medium text-cta transition-colors hover:bg-cta/15"
+          >
+            <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
+            <span>
+              {activeDeliveries[0]!.fromAlias} → {activeDeliveries.length} 路并行中
+            </span>
+          </button>
         ) : activeOne ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-hairline bg-canvas/80 px-2 py-0.5 text-micro text-l2">
+          <button
+            type="button"
+            onClick={() => onFocusPane?.(activeOne.targetTabId)}
+            title={`点击聚焦「${activeOne.targetAlias}」栏`}
+            className="inline-flex items-center gap-1 rounded-full border border-hairline bg-canvas/80 px-2 py-0.5 text-micro text-l2 transition-colors hover:border-field hover:text-l1"
+          >
             <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
             <span>
               {activeOne.fromAlias} → {activeOne.targetAlias} · 第 {activeOne.roundNumber} 次
             </span>
-          </span>
+          </button>
         ) : allowAllCommand ? (
           <span className="hidden rounded-full border border-cta/30 bg-cta/10 px-2 py-0.5 text-micro text-cta md:inline">
             全员互发

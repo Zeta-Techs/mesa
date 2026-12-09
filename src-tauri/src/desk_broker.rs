@@ -16,8 +16,9 @@ pub(crate) use cli::helper_desk_cli;
 use cli::loopback_http_json;
 use cli::url_decode_simple;
 use support::{
-    clip_chars, emit_history_entry, fast_git_branch, git_changes_summary, header_val, json_resp,
-    resolve_caller, resolve_target,
+    clip_chars, discovery_path, emit_history_entry, emit_reply_ready, fast_git_branch,
+    git_changes_summary, header_val, json_resp, resolve_caller, resolve_target,
+    write_discovery_file, DeliveryOutcome, DeskReplyItem, DiscoveryRecord, SendRequestBody,
 };
 
 use crate::sessions::redact_sensitive_text;
@@ -26,7 +27,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
@@ -34,7 +35,6 @@ use tauri::Emitter;
 
 pub const TOOL_ENV: &str = "MESA_DESK_TOOL";
 pub const TAB_ENV: &str = "MESA_DESK_TAB";
-const DISCOVERY_FILE: &str = "desk-broker.json";
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_REPLY_CHARS: usize = 12_000;
 const MAX_DIFF_CHARS: usize = 2_400;
@@ -116,40 +116,6 @@ pub struct DeskBrokerInfoDto {
     pub pane_branches: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DiscoveryRecord {
-    pid: u32,
-    port: u16,
-    token: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendRequestBody {
-    target: String,
-    message: String,
-    #[serde(default = "default_true")]
-    wait: bool,
-    #[serde(default)]
-    timeout_secs: Option<u64>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeliveryOutcome {
-    ok: bool,
-    status: String,
-    reply: String,
-    changed_files: String,
-    error: Option<String>,
-    round_count: usize,
-    max_rounds: usize,
-}
-
 #[derive(Debug, Clone)]
 struct PendingDelivery {
     id: String,
@@ -162,6 +128,8 @@ struct PendingDelivery {
     message: String,
     approved: bool,
     wait: bool,
+    notify_on_finish: bool,
+    batch: Option<String>,
     round_number: usize,
     max_rounds: usize,
     started_at: std::time::Instant,
@@ -174,6 +142,8 @@ type EventEmitter = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 struct BrokerInner {
     state: DeskStateSnapshot,
     deliveries: HashMap<String, PendingDelivery>,
+    /// 按 `(desk_id, from_tab_id, batch)` 暂存同批并行任务已完工回信，齐活后合并一次唤醒指挥栏
+    batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
     emitter: Option<EventEmitter>,
 }
 
@@ -188,30 +158,6 @@ struct BrokerRuntime {
 }
 
 static BROKER: LazyLock<Mutex<Option<BrokerRuntime>>> = LazyLock::new(|| Mutex::new(None));
-
-fn discovery_path() -> Result<PathBuf, String> {
-    Ok(crate::storage::config_root()
-        .ok_or("无法确定配置目录")?
-        .join(DISCOVERY_FILE))
-}
-
-fn write_discovery_file(path: &Path, rec: &DiscoveryRecord) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
-    let body = serde_json::to_string(rec).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
-    fs::write(&tmp, body.as_bytes()).map_err(|e| format!("写入协作桌发现文件失败: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("替换协作桌发现文件失败: {e}")
-    })
-}
 
 fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: tiny_http::Request) {
     // 严格校验 Bearer 令牌
@@ -363,7 +309,18 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                 .clamp(5, MAX_WAIT_TIMEOUT_SECS);
 
             // 机械护栏校验 + 入队
-            let (delivery_id, waiter, emit_event, emit_payload, target_alias, round_num, max_rounds, needs_approval) = {
+            let (
+                delivery_id,
+                waiter,
+                emit_event,
+                emit_payload,
+                target_alias,
+                round_num,
+                max_rounds,
+                needs_approval,
+                notify_on_finish,
+                batch_clean,
+            ) = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if !guard.state.active {
                     let _ = rq.respond(json_resp(
@@ -471,13 +428,21 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     .unwrap_or_else(|| "同伴".into());
                 let delivery_id = format!("desk-{}", uuid::Uuid::new_v4());
                 let needs_approval = guard.state.mode != "auto";
+                let notify_on_finish = !req_body.wait && req_body.notify_on_finish;
+                let batch_clean = req_body
+                    .batch
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.chars().take(48).collect::<String>());
+                let track_completion = req_body.wait || notify_on_finish;
                 guard.state.round_count += 1;
                 let round_num = guard.state.round_count;
                 let max_rounds = guard.state.max_rounds;
                 let desk_id = guard.state.desk_id.clone();
 
                 let waiter = Arc::new((Mutex::new(None), Condvar::new()));
-                if req_body.wait || needs_approval {
+                if track_completion || needs_approval {
                     guard.deliveries.insert(
                         delivery_id.clone(),
                         PendingDelivery {
@@ -491,6 +456,8 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                             message: clean_msg.clone(),
                             approved: !needs_approval,
                             wait: req_body.wait,
+                            notify_on_finish,
+                            batch: batch_clean.clone(),
                             round_number: round_num,
                             max_rounds,
                             started_at: std::time::Instant::now(),
@@ -515,9 +482,11 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     "roundNumber": round_num,
                     "maxRounds": max_rounds,
                     "wait": req_body.wait,
+                    "notifyOnFinish": notify_on_finish,
+                    "batch": batch_clean,
                 });
                 let emitter = guard.emitter.clone();
-                if !req_body.wait && !needs_approval {
+                if !track_completion && !needs_approval {
                     emit_history_entry(
                         emitter.as_ref(),
                         &delivery_id,
@@ -544,6 +513,8 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     round_num,
                     max_rounds,
                     needs_approval,
+                    notify_on_finish,
+                    batch_clean,
                 )
             };
 
@@ -561,6 +532,8 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                         "targetAlias": target_alias,
                         "roundCount": round_num,
                         "maxRounds": max_rounds,
+                        "notifyOnFinish": notify_on_finish,
+                        "batch": batch_clean,
                         "reply": "",
                         "changedFiles": "",
                     }),
@@ -681,6 +654,7 @@ fn start_broker_with(
     let inner = Arc::new(Mutex::new(BrokerInner {
         state: DeskStateSnapshot::default(),
         deliveries: HashMap::new(),
+        batch_buffers: HashMap::new(),
         emitter: Some(emitter),
     }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -754,6 +728,7 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     let round_count = guard.state.round_count;
     let emitter = guard.emitter.clone();
     let items: Vec<PendingDelivery> = guard.deliveries.drain().map(|(_, v)| v).collect();
+    guard.batch_buffers.clear();
     let count = items.len();
     drop(guard);
     for d in items {
@@ -832,8 +807,10 @@ fn approve_delivery_in(
             "roundNumber": d.round_number,
             "maxRounds": d.max_rounds,
             "wait": d.wait,
+            "notifyOnFinish": d.notify_on_finish,
+            "batch": d.batch,
         });
-        let faf = if !d.wait {
+        let faf = if !d.wait && !d.notify_on_finish {
             guard.deliveries.remove(delivery_id)
         } else {
             None
@@ -864,6 +841,52 @@ fn approve_delivery_in(
     Ok(())
 }
 
+fn finish_async_reply(inner: &Mutex<BrokerInner>, item: DeskReplyItem) {
+    let flush: Option<(Option<EventEmitter>, String, String, String, Option<String>, Vec<DeskReplyItem>)> = {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.state.paused || !guard.state.active {
+            return;
+        }
+        let emitter = guard.emitter.clone();
+        if let Some(ref bid) = item.batch {
+            let key = (item.desk_id.clone(), item.from_tab_id.clone(), bid.clone());
+            let still_running = guard.deliveries.values().any(|d| {
+                d.notify_on_finish
+                    && d.desk_id == item.desk_id
+                    && d.from_tab_id == item.from_tab_id
+                    && d.batch.as_deref() == Some(bid.as_str())
+            });
+            let buf = guard.batch_buffers.entry(key.clone()).or_default();
+            buf.push(item.clone());
+            if still_running {
+                None
+            } else {
+                let ready = guard.batch_buffers.remove(&key).unwrap_or_default();
+                Some((
+                    emitter,
+                    item.desk_id,
+                    item.from_tab_id,
+                    item.from_alias,
+                    Some(bid.clone()),
+                    ready,
+                ))
+            }
+        } else {
+            Some((
+                emitter,
+                item.desk_id.clone(),
+                item.from_tab_id.clone(),
+                item.from_alias.clone(),
+                None,
+                vec![item],
+            ))
+        }
+    };
+    if let Some((emitter, desk_id, to_tab, to_alias, batch, items)) = flush {
+        emit_reply_ready(emitter.as_ref(), &desk_id, &to_tab, &to_alias, batch.as_deref(), &items);
+    }
+}
+
 fn reject_delivery_in(
     inner: &Mutex<BrokerInner>,
     delivery_id: &str,
@@ -884,6 +907,7 @@ fn reject_delivery_in(
         .map(|r| redact_sensitive_text(r.trim()))
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "用户拒绝了本次跨栏派发，请先停下向用户确认".into());
+    let elapsed_ms = pending.started_at.elapsed().as_millis() as u64;
     emit_history_entry(
         emitter.as_ref(),
         &pending.id,
@@ -898,8 +922,30 @@ fn reject_delivery_in(
         "",
         "",
         Some(&err_msg),
-        pending.started_at.elapsed().as_millis() as u64,
+        elapsed_ms,
     );
+    if pending.notify_on_finish && !pending.wait {
+        finish_async_reply(
+            inner,
+            DeskReplyItem {
+                delivery_id: pending.id.clone(),
+                desk_id: pending.desk_id.clone(),
+                from_tab_id: pending.from_tab_id.clone(),
+                from_alias: pending.from_alias.clone(),
+                target_tab_id: pending.target_tab_id.clone(),
+                target_alias: pending.target_alias.clone(),
+                round_number: pending.round_number,
+                max_rounds: pending.max_rounds,
+                batch: pending.batch.clone(),
+                ok: false,
+                status: "rejected".into(),
+                reply: String::new(),
+                changed_files: String::new(),
+                error: Some(err_msg.clone()),
+                elapsed_ms,
+            },
+        );
+    }
     wake_delivery(
         &pending,
         DeliveryOutcome {
@@ -935,6 +981,7 @@ fn complete_delivery_in(
         .filter(|e| !e.is_empty());
     let ok = clean_err.is_none();
     let status_str = if ok { "completed" } else { "error" };
+    let elapsed_ms = d.started_at.elapsed().as_millis() as u64;
     emit_history_entry(
         emitter.as_ref(),
         &d.id,
@@ -949,8 +996,30 @@ fn complete_delivery_in(
         &clean_reply,
         &changed_files,
         clean_err.as_deref(),
-        d.started_at.elapsed().as_millis() as u64,
+        elapsed_ms,
     );
+    if d.notify_on_finish && !d.wait {
+        finish_async_reply(
+            inner,
+            DeskReplyItem {
+                delivery_id: d.id.clone(),
+                desk_id: d.desk_id.clone(),
+                from_tab_id: d.from_tab_id.clone(),
+                from_alias: d.from_alias.clone(),
+                target_tab_id: d.target_tab_id.clone(),
+                target_alias: d.target_alias.clone(),
+                round_number: d.round_number,
+                max_rounds: d.max_rounds,
+                batch: d.batch.clone(),
+                ok,
+                status: status_str.into(),
+                reply: clean_reply.clone(),
+                changed_files: changed_files.clone(),
+                error: clean_err.clone(),
+                elapsed_ms,
+            },
+        );
+    }
     wake_delivery(
         &d,
         DeliveryOutcome {

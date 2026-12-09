@@ -2,9 +2,122 @@
 
 use super::{DeskPaneSnapshot, DeskStateSnapshot, EventEmitter, MAX_DIFF_CHARS};
 use crate::sessions::redact_sensitive_text;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const DISCOVERY_FILE: &str = "desk-broker.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct DiscoveryRecord {
+    pub pid: u32,
+    pub port: u16,
+    pub token: String,
+}
+
+pub(super) fn discovery_path() -> Result<PathBuf, String> {
+    Ok(crate::storage::config_root()
+        .ok_or("无法确定配置目录")?
+        .join(DISCOVERY_FILE))
+}
+
+pub(super) fn write_discovery_file(path: &Path, rec: &DiscoveryRecord) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    }
+    let body = serde_json::to_string(rec).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    fs::write(&tmp, body.as_bytes()).map_err(|e| format!("写入协作桌发现文件失败: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换协作桌发现文件失败: {e}")
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SendRequestBody {
+    pub target: String,
+    pub message: String,
+    #[serde(default = "default_true")]
+    pub wait: bool,
+    #[serde(default)]
+    pub notify_on_finish: bool,
+    #[serde(default)]
+    pub batch: Option<String>,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DeliveryOutcome {
+    pub ok: bool,
+    pub status: String,
+    pub reply: String,
+    pub changed_files: String,
+    pub error: Option<String>,
+    pub round_count: usize,
+    pub max_rounds: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DeskReplyItem {
+    pub delivery_id: String,
+    pub desk_id: String,
+    pub from_tab_id: String,
+    pub from_alias: String,
+    pub target_tab_id: String,
+    pub target_alias: String,
+    pub round_number: usize,
+    pub max_rounds: usize,
+    #[serde(default)]
+    pub batch: Option<String>,
+    pub ok: bool,
+    pub status: String,
+    pub reply: String,
+    pub changed_files: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+pub(super) fn emit_reply_ready(
+    emitter: Option<&EventEmitter>,
+    desk_id: &str,
+    to_tab_id: &str,
+    to_alias: &str,
+    batch: Option<&str>,
+    items: &[DeskReplyItem],
+) {
+    let Some(emit) = emitter else {
+        return;
+    };
+    if to_tab_id.trim().is_empty() || items.is_empty() {
+        return;
+    }
+    emit(
+        "desk:reply-ready",
+        serde_json::json!({
+            "deskId": desk_id,
+            "toTabId": to_tab_id,
+            "toAlias": to_alias,
+            "batch": batch,
+            "items": items,
+        }),
+    );
+}
 
 pub(super) fn clip_chars(s: &str, cap: usize) -> String {
     let trimmed = s.trim();

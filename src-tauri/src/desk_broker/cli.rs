@@ -1,6 +1,7 @@
 //! `mesa_helper desk` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）。
 
-use super::{discovery_path, DiscoveryRecord, SendRequestBody, DEFAULT_WAIT_TIMEOUT_SECS, TAB_ENV};
+use super::support::{discovery_path, DiscoveryRecord, SendRequestBody};
+use super::{DEFAULT_WAIT_TIMEOUT_SECS, TAB_ENV};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -151,10 +152,12 @@ fn caller_identity() -> (Option<String>, Option<String>) {
 }
 
 const DESK_USAGE: &str = "用法（Mesa 多栏协作桌跨栏指挥工具）：
-  \"$MESA_DESK_TOOL\" desk list                                    查看同桌全部栏位与状态
-  \"$MESA_DESK_TOOL\" desk read <对方昵称>                          只读查看对方最新回复与改动摘要
-  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" [--no-wait]     向对方发消息并默认同步等待对方回复与改动摘要
-  \"$MESA_DESK_TOOL\" desk send --to <对方昵称> --file <文件路径>    从文件读取长消息发送";
+  \"$MESA_DESK_TOOL\" desk list                                                   查看同桌全部栏位与状态
+  \"$MESA_DESK_TOOL\" desk read <对方昵称>                                         只读查看对方最新回复与改动摘要
+  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" [--batch <批次名>]              异步派发并登记完工自动回信（立即返回，不阻塞本栏）
+  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" --wait                         同步阻塞等待对方回复后再返回
+  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" --no-wait                      仅投递不自动回信
+  \"$MESA_DESK_TOOL\" desk send --to <对方昵称> --file <文件路径> [--batch <批次>]   从文件读取长消息发送";
 
 pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("--probe") {
@@ -260,7 +263,10 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             let mut target = String::new();
             let mut msg_parts: Vec<String> = Vec::new();
             let mut file_path: Option<String> = None;
-            let mut wait = true;
+            // 默认异步投递 + 完工自动回信唤醒发起栏，彻底避免死等阻塞主栏；传 --wait 可同步等待
+            let mut wait = false;
+            let mut notify_on_finish = true;
+            let mut batch: Option<String> = None;
             let mut timeout_secs: Option<u64> = None;
             let mut i = 1;
             while i < args.len() {
@@ -281,12 +287,30 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                             i += 1;
                         }
                     }
+                    "--batch" => {
+                        if let Some(v) = args.get(i + 1) {
+                            let clean = v.trim();
+                            if !clean.is_empty() {
+                                batch = Some(clean.to_string());
+                            }
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
                     "--no-wait" => {
                         wait = false;
+                        notify_on_finish = false;
+                        i += 1;
+                    }
+                    "--async" => {
+                        wait = false;
+                        notify_on_finish = true;
                         i += 1;
                     }
                     "--wait" => {
                         wait = true;
+                        notify_on_finish = false;
                         i += 1;
                     }
                     "--timeout" => {
@@ -326,10 +350,16 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 target: target.clone(),
                 message,
                 wait,
+                notify_on_finish,
+                batch: batch.clone(),
                 timeout_secs,
             })
             .unwrap_or_default();
-            let read_timeout = timeout_secs.unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS) + 15;
+            let read_timeout = if wait {
+                timeout_secs.unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS) + 15
+            } else {
+                15
+            };
             match loopback_http_json(
                 rec.port,
                 &rec.token,
@@ -343,15 +373,30 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                     let alias = val.get("targetAlias").and_then(|v| v.as_str()).unwrap_or(&target);
                     let rc = val.get("roundCount").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let mr = val.get("maxRounds").and_then(|v| v.as_u64()).unwrap_or(6);
+                    let mr = val.get("maxRounds").and_then(|v| v.as_u64()).unwrap_or(20);
+                    let cap_str = if mr >= 999 {
+                        format!("第 {rc} 次")
+                    } else {
+                        format!("第 {rc}/{mr} 次")
+                    };
                     let status = val.get("status").and_then(|v| v.as_str()).unwrap_or("completed");
                     if !wait {
-                        println!("已向「{alias}」发出跨栏指令（状态：{status} · 第 {rc}/{mr} 轮）");
+                        if notify_on_finish {
+                            let batch_hint = batch
+                                .as_deref()
+                                .map(|b| format!(" · 批次 {b}（同批齐活后合并回信）"))
+                                .unwrap_or_default();
+                            println!(
+                                "已异步投递给「{alias}」并登记完工自动回信（状态：{status} · {cap_str}{batch_hint}）。\n你可以继续给其他同伴并行派活，或直接结束本轮等待对方完工后 Mesa 自动把回信送回本栏；无需设闹钟轮询。"
+                            );
+                        } else {
+                            println!("已向「{alias}」发出跨栏指令（状态：{status} · {cap_str}）");
+                        }
                         return 0;
                     }
                     let reply = val.get("reply").and_then(|v| v.as_str()).unwrap_or("");
                     let diff = val.get("changedFiles").and_then(|v| v.as_str()).unwrap_or("");
-                    println!("[来自 {alias} 的回复 · 第 {rc}/{mr} 轮]");
+                    println!("[来自 {alias} 的回复 · {cap_str}]");
                     println!("{reply}");
                     if !diff.is_empty() {
                         println!("\n[工作区改动摘要]\n{diff}");

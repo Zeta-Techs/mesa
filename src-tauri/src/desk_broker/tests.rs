@@ -121,6 +121,8 @@ fn commander_permission_and_self_send_guardrails() {
         target: "Codex".into(),
         message: "帮我改一下".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -135,6 +137,8 @@ fn commander_permission_and_self_send_guardrails() {
         target: "Agy".into(),
         message: "自言自语".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -159,6 +163,8 @@ fn confirm_mode_wait_approve_and_complete_roundtrip() {
             target: "Codex".into(),
             message: "按方案实现功能并跑测试".into(),
             wait: true,
+            notify_on_finish: false,
+            batch: None,
             timeout_secs: Some(30),
         })
         .unwrap();
@@ -208,6 +214,8 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
             target: "Claude".into(),
             message: "看看方案".into(),
             wait: true,
+            notify_on_finish: false,
+            batch: None,
             timeout_secs: Some(15),
         })
         .unwrap();
@@ -226,6 +234,8 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
         target: "Claude".into(),
         message: "第一轮".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -255,6 +265,8 @@ fn busy_target_collision_guardrail_and_history_events() {
         target: "Claude".into(),
         message: "顺便看看".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -268,6 +280,8 @@ fn busy_target_collision_guardrail_and_history_events() {
         target: "Codex".into(),
         message: "顺便改改".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -281,6 +295,8 @@ fn busy_target_collision_guardrail_and_history_events() {
         target: "Claude".into(),
         message: "分析方案，密匙 sk-ant-api03-999999999999999999999999".into(),
         wait: false,
+        notify_on_finish: false,
+        batch: None,
         timeout_secs: Some(10),
     })
     .unwrap();
@@ -319,4 +335,137 @@ fn fast_git_branch_reads_standard_and_worktree_gitdir() {
     assert_eq!(fast_git_branch(&wt.to_string_lossy()).as_deref(), Some("desk/codex-01"));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn async_send_returns_immediately_and_emits_reply_ready_on_complete() {
+    let tb = TestBroker::start(sample_state("auto", false, 20));
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "评估接口性能瓶颈".into(),
+        wait: false,
+        notify_on_finish: true,
+        batch: None,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (status, res) =
+        loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["status"], "dispatched");
+    assert_eq!(res["notifyOnFinish"], true);
+    let delivery_id = res["deliveryId"].as_str().unwrap().to_string();
+
+    let (ev1, p1) = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(ev1, "desk:deliver");
+    assert_eq!(p1["notifyOnFinish"], true);
+
+    complete_delivery_in(
+        &tb.rt.inner,
+        &delivery_id,
+        "发现两处锁竞争，密钥 sk-ant-api03-SECRET999999999999999999 不外泄".into(),
+        None,
+    )
+    .unwrap();
+
+    let mut saw_reply = false;
+    let mut saw_history = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:reply-ready" {
+            saw_reply = true;
+            assert_eq!(val["toTabId"], "t-agy");
+            let items = val["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["targetAlias"], "Claude");
+            assert_eq!(items[0]["ok"], true);
+            let txt = items[0]["reply"].as_str().unwrap();
+            assert!(txt.contains("发现两处锁竞争"));
+            assert!(!txt.contains("SECRET999999999999999999"));
+        } else if ev == "desk:history-entry" {
+            saw_history = true;
+            assert_eq!(val["status"], "completed");
+        }
+    }
+    assert!(saw_reply, "异步完工应推送 desk:reply-ready");
+    assert!(saw_history, "异步完工应记录 desk:history-entry");
+}
+
+#[test]
+fn async_batch_aggregates_parallel_deliveries_into_single_reply_ready() {
+    let tb = TestBroker::start(sample_state("auto", false, 20));
+    let send_one = |target: &str, msg: &str| {
+        let body = serde_json::to_vec(&SendRequestBody {
+            target: target.into(),
+            message: msg.into(),
+            wait: false,
+            notify_on_finish: true,
+            batch: Some("wave-1".into()),
+            timeout_secs: Some(10),
+        })
+        .unwrap();
+        let (st, res) =
+            loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5)
+                .unwrap();
+        assert_eq!(st, 200);
+        res["deliveryId"].as_str().unwrap().to_string()
+    };
+    let id1 = send_one("Claude", "只读审查架构");
+    let id2 = send_one("Codex", "在分支写单测");
+    // 消耗两条 desk:deliver
+    let _ = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let _ = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // 第一个先完成：暂存进批次缓冲，暂不触发 desk:reply-ready
+    complete_delivery_in(&tb.rt.inner, &id1, "Claude 审查完成".into(), None).unwrap();
+    while let Ok((ev, _)) = tb.events_rx.recv_timeout(Duration::from_millis(120)) {
+        assert_ne!(ev, "desk:reply-ready", "同批尚有在途任务时不应提前唤醒指挥栏");
+    }
+
+    // 第二个完成：合并两条回信一次推送 desk:reply-ready
+    complete_delivery_in(&tb.rt.inner, &id2, "Codex 单测全绿".into(), None).unwrap();
+    let mut ready_payload = None;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:reply-ready" {
+            ready_payload = Some(val);
+        }
+    }
+    let val = ready_payload.expect("批次全完后应合并推送一次 desk:reply-ready");
+    assert_eq!(val["batch"], "wave-1");
+    let items = val["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["targetAlias"], "Claude");
+    assert_eq!(items[1]["targetAlias"], "Codex");
+}
+
+#[test]
+fn async_reject_notifies_commander_via_reply_ready() {
+    let tb = TestBroker::start(sample_state("confirm", false, 20));
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "先审这个".into(),
+        wait: false,
+        notify_on_finish: true,
+        batch: None,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (st, res) =
+        loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(st, 200);
+    assert_eq!(res["status"], "pending_approval");
+    let delivery_id = res["deliveryId"].as_str().unwrap().to_string();
+    let _ = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    reject_delivery_in(&tb.rt.inner, &delivery_id, Some("先别问 Claude".into())).unwrap();
+    let mut saw_rejected_reply = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:reply-ready" {
+            saw_rejected_reply = true;
+            assert_eq!(val["items"][0]["status"], "rejected");
+            assert_eq!(val["items"][0]["ok"], false);
+            assert!(val["items"][0]["error"].as_str().unwrap().contains("先别问 Claude"));
+        }
+    }
+    assert!(saw_rejected_reply, "异步派发被拒绝也应回信通知指挥栏");
 }

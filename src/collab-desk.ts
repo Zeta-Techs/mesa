@@ -10,6 +10,12 @@ export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
 export const UNLIMITED_DESK_ROUNDS = 999;
 export const DESK_ROUND_CAP_PRESETS = [20, 50, UNLIMITED_DESK_ROUNDS] as const;
+/** 目标栏静默超过该时长无新正文/思考/工具进展时亮出急救条（90 秒） */
+export const DESK_STALL_WARN_MS = 90_000;
+/** 多个同伴在短时间内先后完工时合并为一条回信的聚合防抖窗口（1.5 秒） */
+export const DESK_AUTO_REPLY_DEBOUNCE_MS = 1_500;
+/** 自动推送回指挥栏的单条回信正文上限，避免长输出撑爆指挥上下文（完整内容可用 desk read 查阅） */
+export const DESK_AUTO_REPLY_MAX_CHARS = 4_000;
 const DESK_SAVED_PRESETS_KEY = "ccode.collabDesk.savedPresets.v1";
 const MAX_SAVED_DESK_PRESETS = 6;
 
@@ -62,6 +68,8 @@ export interface DeskPendingDelivery {
   roundNumber: number;
   maxRounds: number;
   wait: boolean;
+  notifyOnFinish?: boolean;
+  batch?: string | null;
 }
 
 export interface DeskActiveDelivery {
@@ -75,6 +83,34 @@ export interface DeskActiveDelivery {
   startedAt: number;
   baselineMsgCount: number;
   seenWorking: boolean;
+  notifyOnFinish?: boolean;
+  batch?: string | null;
+}
+
+export interface DeskReplyItem {
+  deliveryId: string;
+  deskId: string;
+  fromTabId: string;
+  fromAlias: string;
+  targetTabId: string;
+  targetAlias: string;
+  roundNumber: number;
+  maxRounds: number;
+  batch?: string | null;
+  ok: boolean;
+  status: string;
+  reply: string;
+  changedFiles: string;
+  error?: string | null;
+  elapsedMs: number;
+}
+
+export interface DeskReplyReadyPayload {
+  deskId: string;
+  toTabId: string;
+  toAlias: string;
+  batch?: string | null;
+  items: DeskReplyItem[];
 }
 
 export type DeskHistoryStatus =
@@ -201,8 +237,8 @@ export function buildDeskBriefingPrompt(
     `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权]\n` +
     dutyLine +
     `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
-    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 发指令并等回传 ${toolCmd} desk send <昵称> "<消息>"\n` +
-    `发完 desk send 直接等命令返回即可（不要自己反复设 timer 轮询，也无需向用户解释放行规则）；对方超时或未完成时直接向用户汇报。\n` +
+    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 异步派活（立即返回、完工自动回信） ${toolCmd} desk send <昵称> "<消息>" [--batch <批次名>]\n` +
+    `你可以同轮连续向多位同伴并行派活（带相同 --batch 可等全部齐活合并回信）；发完直接结束本轮即可，对方跑完后 Mesa 会自动把回复与改动摘要送回本栏，切勿设闹钟或循环轮询；如需同步阻塞等待再加 --wait。\n` +
     `[协作桌环境说明结束]\n\n`
   );
 }
@@ -235,16 +271,21 @@ export interface ParsedDeskUserText {
   hadBriefing: boolean;
   /** 若该条来自同桌同伴的跨栏指令，抽出干净的来源与次数标签 */
   incoming: { fromAlias: string; roundLabel: string } | null;
+  /** 若该条为异步完工后自动送回指挥栏的回信，抽出紧凑头部摘要 */
+  autoReply: { title: string; summary: string; isBatch: boolean } | null;
 }
 
 const DESK_BRIEF_BLOCK_RE = /^\[Mesa 多栏协作桌环境：[\s\S]*?\[协作桌环境说明结束\]\s*/;
 const DESK_ROLE_PREFIX_RE = /^\[Mesa 多栏协作桌 · 你当前负责「[^」]+」岗位：[^\]]*\]\s*/;
 const DESK_INCOMING_PREFIX_RE = /^\[来自同桌「([^」]+)」的跨栏指令 · ([^\]]+)\]\s*/;
+const DESK_SINGLE_REPLY_PREFIX_RE = /^\[同桌回信 · 来自「([^」]+)」 · ([^\]]+)\]\s*/;
+const DESK_BATCH_REPLY_PREFIX_RE = /^\[同桌汇总回信 · ([^\]]+)\]\s*/;
 
 /**
  * 清洗用户在多栏协作桌里看到的气泡 / 待发队列 / 提问刻度文字：
  * - 隐藏系统自动拼在首句前的 `[Mesa 多栏协作桌环境：...]` 与 `[Mesa 多栏协作桌 · 你当前负责...]`；
- * - 将 `[来自同桌「X」的跨栏指令 · 第 N 次]` 拆成结构化来源标签，正文干干净净展示。
+ * - 将 `[来自同桌「X」的跨栏指令 · 第 N 次]` 拆成结构化来源标签，正文干干净净展示；
+ * - 将异步完工自动回信 `[同桌回信 · ...]` / `[同桌汇总回信 · ...]` 拆成结构化回信卡片元信息。
  */
 export function parseDeskDecoratedUserText(raw: string): ParsedDeskUserText {
   let rest = raw;
@@ -263,16 +304,136 @@ export function parseDeskDecoratedUserText(raw: string): ParsedDeskUserText {
     if (rest === before) break;
   }
   let incoming: { fromAlias: string; roundLabel: string } | null = null;
+  let autoReply: { title: string; summary: string; isBatch: boolean } | null = null;
   const m = DESK_INCOMING_PREFIX_RE.exec(rest);
   if (m) {
     incoming = { fromAlias: m[1]!, roundLabel: m[2]! };
     rest = rest.slice(m[0].length);
+  } else {
+    const sr = DESK_SINGLE_REPLY_PREFIX_RE.exec(rest);
+    if (sr) {
+      autoReply = { title: `收到「${sr[1]!}」回信`, summary: sr[2]!, isBatch: false };
+      rest = rest.slice(sr[0].length);
+    } else {
+      const br = DESK_BATCH_REPLY_PREFIX_RE.exec(rest);
+      if (br) {
+        autoReply = { title: "收到同桌汇总回信", summary: br[1]!, isBatch: true };
+        rest = rest.slice(br[0].length);
+      }
+    }
   }
   return {
     body: rest.trim() || (hadBriefing ? "" : raw),
     hadBriefing,
     incoming,
+    autoReply,
   };
+}
+
+function clipAutoReplyText(raw: string, alias: string, cap = DESK_AUTO_REPLY_MAX_CHARS): string {
+  const clean = raw.trim();
+  if (clean.length <= cap) return clean;
+  return `${clean.slice(0, cap)}\n…（回复较长已截断，完整内容可用 "$MESA_DESK_TOOL" desk read ${alias} 查看）`;
+}
+
+function replyStatusLabel(item: DeskReplyItem): string {
+  if (item.ok) return "已完成";
+  if (item.status === "rejected") return "用户已拒绝";
+  return "未完成/已中止";
+}
+
+/** 将一条或多条异步完工回信格式化为自动送回指挥栏的结构化消息 */
+export function formatDeskAutoReplyMessage(
+  items: readonly DeskReplyItem[],
+  batch?: string | null,
+): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) {
+    const it = items[0]!;
+    const elapsed = formatDeskElapsed(it.elapsedMs);
+    const stLabel = replyStatusLabel(it);
+    const countLabel =
+      it.maxRounds >= UNLIMITED_DESK_ROUNDS
+        ? `第 ${it.roundNumber} 次`
+        : `第 ${it.roundNumber}/${it.maxRounds} 次`;
+    const parts = [
+      `[同桌回信 · 来自「${it.targetAlias}」 · ${countLabel} · ${elapsed} · ${stLabel}]`,
+    ];
+    if (it.error) {
+      parts.push(`原因：${it.error}`);
+    }
+    if (it.reply.trim()) {
+      parts.push(clipAutoReplyText(it.reply, it.targetAlias));
+    } else if (!it.error) {
+      parts.push("（对方已完成本轮，未输出文字结论）");
+    }
+    if (it.changedFiles.trim()) {
+      parts.push(`[对方工作区改动]\n${it.changedFiles.trim()}`);
+    }
+    return parts.join("\n\n");
+  }
+
+  const names = items.map((x) => x.targetAlias).join("、");
+  const batchTag = batch ? ` · 批次 ${batch}` : "";
+  const lines = [`[同桌汇总回信 · ${items.length} 位同伴已交差（${names}）${batchTag}]`];
+  for (const it of items) {
+    const elapsed = formatDeskElapsed(it.elapsedMs);
+    const stLabel = replyStatusLabel(it);
+    lines.push(`### 「${it.targetAlias}」（第 ${it.roundNumber} 次 · ${elapsed} · ${stLabel}）`);
+    if (it.error) lines.push(`原因：${it.error}`);
+    if (it.reply.trim()) {
+      lines.push(clipAutoReplyText(it.reply, it.targetAlias, Math.floor(DESK_AUTO_REPLY_MAX_CHARS / Math.max(1, items.length / 1.5))));
+    } else if (!it.error) {
+      lines.push("（已完成本轮，未输出文字结论）");
+    }
+    if (it.changedFiles.trim()) {
+      lines.push(`[工作区改动]\n${it.changedFiles.trim()}`);
+    }
+  }
+  return lines.join("\n\n");
+}
+
+/** 抽取某栏最近一条用户/跨栏发出的指令（剥除内部协作简报，用于卡死急救「换模型重跑这句」） */
+export function extractLatestUserPrompt(messages: readonly ChatMessageDto[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (m.role !== "user") continue;
+    const raw = m.blocks
+      .filter((b) => b.kind === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
+    if (!raw) continue;
+    const parsed = parseDeskDecoratedUserText(raw);
+    if (parsed.incoming) {
+      return `[来自同桌「${parsed.incoming.fromAlias}」的跨栏指令 · ${parsed.incoming.roundLabel}]\n${parsed.body}`;
+    }
+    if (parsed.body.trim()) return parsed.body.trim();
+  }
+  return "";
+}
+
+/** 计算某栏输出进展指纹（用于 90 秒静默卡死检测，任何正文/思考/工具变动都会刷新时间戳） */
+export function paneActivityFingerprint(
+  messages: readonly ChatMessageDto[],
+  liveReply: string | readonly string[] | null | undefined,
+  liveThinking: string | null | undefined,
+  turnStatus: string | null | undefined,
+  liveToolSig: number | string,
+): string {
+  const last = messages[messages.length - 1];
+  const lastLen = last
+    ? last.blocks.reduce(
+        (acc, b) => acc + ("text" in b && typeof b.text === "string" ? b.text.length : 1),
+        0,
+      )
+    : 0;
+  const replyLen = Array.isArray(liveReply)
+    ? liveReply.reduce((a, line) => a + line.length, 0)
+    : typeof liveReply === "string"
+      ? liveReply.length
+      : 0;
+  return `${messages.length}:${last?.role ?? ""}:${lastLen}:${replyLen}:${liveThinking?.length ?? 0}:${turnStatus ?? ""}:${liveToolSig}`;
 }
 
 /** 将协作桌跨栏上限格式化为简洁中文标签 */

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Check, Crown, GitBranch, Pencil, Send, ShieldAlert, X } from "lucide-react";
-import type { DeskPendingDelivery } from "../collab-desk";
+import { AlertTriangle, Check, Crown, GitBranch, Pencil, RefreshCw, Send, ShieldAlert, Square, X } from "lucide-react";
+import { DESK_STALL_WARN_MS, formatDeskElapsed, type DeskPendingDelivery } from "../collab-desk";
 
 export interface DeskPeerOption {
   tabId: string;
@@ -25,6 +25,10 @@ export default function CollabDeskPaneHead({
   branch,
   busy,
   awaitingConfirm,
+  busyElapsedMs = 0,
+  stalledMs = 0,
+  currentModel = "",
+  availableModels = [],
   allTabs,
   usedTabIds,
   peers,
@@ -36,6 +40,8 @@ export default function CollabDeskPaneHead({
   onManualForward,
   onApproveDelivery,
   onRejectDelivery,
+  onInterruptPane,
+  onSwitchModelRetry,
   onInspectBranch,
   onClosePane,
 }: {
@@ -48,6 +54,10 @@ export default function CollabDeskPaneHead({
   branch?: string | null;
   busy: boolean;
   awaitingConfirm: boolean;
+  busyElapsedMs?: number;
+  stalledMs?: number;
+  currentModel?: string;
+  availableModels?: readonly string[];
   allTabs: readonly { id: string; title: string }[];
   usedTabIds: ReadonlySet<string>;
   peers: readonly DeskPeerOption[];
@@ -59,14 +69,19 @@ export default function CollabDeskPaneHead({
   onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work" | "plain") => void;
   onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
   onRejectDelivery: (deliveryId: string) => void;
+  onInterruptPane?: () => void;
+  onSwitchModelRetry?: (nextModel: string) => void;
   onInspectBranch?: () => void;
   onClosePane: () => void;
 }) {
   const [editingAlias, setEditingAlias] = useState(false);
   const [aliasDraft, setAliasDraft] = useState(alias);
   const [forwardOpen, setForwardOpen] = useState(false);
+  const [retryOpen, setRetryOpen] = useState(false);
+  const [retryModelDraft, setRetryModelDraft] = useState("");
   const [editingDeliveryId, setEditingDeliveryId] = useState<string | null>(null);
   const [editedMsg, setEditedMsg] = useState("");
+  const isStalled = busy && !awaitingConfirm && stalledMs >= DESK_STALL_WARN_MS;
 
   const effectiveCommand = allowAllCommand || canCommand;
   const selectableTabs = allTabs.filter((t) => t.id === tabId || !usedTabIds.has(t.id));
@@ -95,7 +110,7 @@ export default function CollabDeskPaneHead({
         <span
           aria-hidden="true"
           className={`size-1.5 shrink-0 rounded-full ${
-            awaitingConfirm
+            awaitingConfirm || isStalled
               ? "animate-pulse bg-warn-text"
               : busy
                 ? "animate-pulse bg-cta"
@@ -196,11 +211,19 @@ export default function CollabDeskPaneHead({
           </button>
         )}
 
-        {awaitingConfirm && (
+        {awaitingConfirm ? (
           <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
             等你批准
           </span>
-        )}
+        ) : isStalled ? (
+          <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+            可能卡住
+          </span>
+        ) : busy && busyElapsedMs >= 3000 ? (
+          <span className="shrink-0 text-micro tabular-nums text-l4" title="本轮已运行耗时">
+            {formatDeskElapsed(busyElapsedMs)}
+          </span>
+        ) : null}
 
         {/* 手动转给同伴（轻量小图标，仅作自动指挥之外的备用捷径） */}
         {peers.length > 0 && (
@@ -267,6 +290,108 @@ export default function CollabDeskPaneHead({
           <X size={12} strokeWidth={1.8} aria-hidden="true" />
         </button>
       </div>
+
+      {/* 90 秒静默无进展急救条：一键停掉卡死回合或换模型原地重跑这句 */}
+      {isStalled && (onInterruptPane || onSwitchModelRetry) && (
+        <div
+          data-desk-stall-bar={tabId}
+          role="region"
+          aria-label="长时间无输出急救条"
+          className="relative flex flex-wrap items-center gap-1.5 border-b border-warn-bd/60 bg-warn-bg/45 px-2.5 py-1.5 text-micro"
+        >
+          <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-warn-text" />
+          <span className="min-w-0 flex-1 truncate text-warn-text">
+            已静默 {formatDeskElapsed(stalledMs)} 无新输出
+          </span>
+          {onInterruptPane && (
+            <button
+              type="button"
+              data-desk-stall-stop={tabId}
+              onClick={() => {
+                setRetryOpen(false);
+                onInterruptPane();
+              }}
+              className="inline-flex items-center gap-1 rounded border border-warn-bd/70 bg-canvas/85 px-2 py-0.5 text-micro font-medium text-warn-text hover:bg-canvas"
+            >
+              <Square size={9} strokeWidth={2.2} aria-hidden="true" />
+              <span>停止这轮</span>
+            </button>
+          )}
+          {onSwitchModelRetry && (
+            <div className="relative">
+              <button
+                type="button"
+                data-desk-stall-retry={tabId}
+                onClick={() => {
+                  setRetryModelDraft("");
+                  setRetryOpen((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text hover:brightness-105"
+              >
+                <RefreshCw size={10} strokeWidth={2} aria-hidden="true" />
+                <span>换模型重跑</span>
+              </button>
+              {retryOpen && (
+                <div
+                  role="dialog"
+                  aria-label="选择新模型重跑这句"
+                  className="ccode-float-surface absolute right-0 top-full z-50 mt-1 w-56 rounded-lg border border-field p-2 shadow-xl"
+                >
+                  <p className="mb-1.5 text-micro text-l3">
+                    挑个新模型，自动停掉旧轮并用新模型重发刚才这句：
+                  </p>
+                  {availableModels.length > 0 && (
+                    <div className="mb-1.5 max-h-36 space-y-0.5 overflow-y-auto">
+                      {availableModels.map((m) => {
+                        const isCur = currentModel && m.toLowerCase() === currentModel.toLowerCase();
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setRetryOpen(false);
+                              onSwitchModelRetry(m);
+                            }}
+                            className="flex w-full items-center justify-between gap-1 rounded px-2 py-1 text-left font-mono text-micro text-l1 hover:bg-hover"
+                          >
+                            <span className="truncate">{m}</span>
+                            {isCur && <span className="shrink-0 text-l4">当前</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = retryModelDraft.trim();
+                      if (!clean) return;
+                      setRetryOpen(false);
+                      onSwitchModelRetry(clean);
+                    }}
+                    className="flex items-center gap-1"
+                  >
+                    <input
+                      value={retryModelDraft}
+                      onChange={(e) => setRetryModelDraft(e.target.value)}
+                      placeholder="或手输模型名…"
+                      aria-label="输入要切换的模型名"
+                      className="h-6 min-w-0 flex-1 rounded border border-field bg-canvas px-1.5 font-mono text-micro text-l1 outline-none focus:border-cta"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!retryModelDraft.trim()}
+                      className="h-6 shrink-0 rounded bg-cta px-2 text-micro font-medium text-cta-text disabled:opacity-40"
+                    >
+                      重跑
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 派活先放行模式：跨栏指令待用户确认横幅 */}
       {pendingDelivery && (
