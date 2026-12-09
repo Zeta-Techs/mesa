@@ -651,8 +651,31 @@ impl Tracker {
         }
     }
 
-    /// 应用一个事件；返回快照是否变了
+    /// 应用一个事件；返回快照是否变了。
+    /// 高频流式事件（TextDelta / ThinkingDelta / LiveToolPatch / Break）走零快照克隆快路径，
+    /// 避免每吐一个 token 都深拷整份 ~96 KB 快照再逐字节比对。
     pub(crate) fn apply(&mut self, ev: ChannelEvent, now: i64) -> bool {
+        match ev {
+            ChannelEvent::TextDelta(text) => return self.apply_text_delta(&text, now),
+            ChannelEvent::ThinkingDelta(text) => return self.apply_thinking_delta(&text, now),
+            ChannelEvent::TextBreak => {
+                self.pending_break = true;
+                return false;
+            }
+            ChannelEvent::ThinkingBreak => {
+                let changed = self.snap.thinking.take().is_some()
+                    | self.snap.thinking_live.take().is_some();
+                self.pending_thinking_break = false;
+                return changed;
+            }
+            ChannelEvent::ThinkingPartBreak => {
+                let changed = self.snap.thinking.take().is_some();
+                self.pending_thinking_break = true;
+                return changed;
+            }
+            ev @ ChannelEvent::LiveToolPatch { .. } => return self.track_live_tool(&ev, now),
+            _ => {}
+        }
         let before = self.snap.clone();
         let tracked = ev.clone();
         if self.async_hooks
@@ -666,27 +689,92 @@ impl Tracker {
             self.apply_event(ev, now);
         }
         self.track_activity(&tracked, now);
-        self.track_live_tool(&tracked, now);
+        let _ = self.track_live_tool(&tracked, now);
         self.snap != before
     }
 
+    fn apply_text_delta(&mut self, text: &str, now: i64) -> bool {
+        if text.is_empty() { return false; }
+        if self.straggler(now) {
+            self.running.clear();
+            self.pending_thinking_break = false;
+            let changed = self.snap.thinking.take().is_some()
+                | self.snap.thinking_live.take().is_some()
+                | self.snap.activity.take().is_some()
+                | (!self.snap.activities.is_empty());
+            self.snap.activities.clear();
+            return changed;
+        }
+        self.ensure_running(now);
+        self.snap.retry = None;
+        let live = self.snap.live_text.get_or_insert_with(String::new);
+        if self.pending_break && !live.is_empty() && !live.ends_with("\n\n") {
+            live.push_str(if live.ends_with('\n') { "\n" } else { "\n\n" });
+        }
+        self.pending_break = false;
+        live.push_str(text);
+        trim_live_markdown_head(live, LIVE_TEXT_CAP);
+        self.running.clear();
+        self.snap.thinking = None;
+        self.snap.thinking_live = None;
+        self.pending_thinking_break = false;
+        self.snap.activity = None;
+        self.snap.activities.clear();
+        true
+    }
+
+    fn apply_thinking_delta(&mut self, text: &str, now: i64) -> bool {
+        if text.is_empty() || self.straggler(now) { return false; }
+        let mut changed = !is_open(&self.snap.turn) || self.snap.thinking.is_none();
+        self.ensure_running(now);
+        let cur = self.snap.thinking.get_or_insert_with(String::new);
+        if cur.len() < THINKING_CAP {
+            let before_len = cur.len();
+            cur.push_str(text);
+            if cur.len() > THINKING_CAP {
+                let end = (0..=THINKING_CAP).rev().find(|i| cur.is_char_boundary(*i)).unwrap_or(0);
+                cur.truncate(end);
+            }
+            changed |= cur.len() != before_len;
+        }
+        if matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "qwen" | "opencode") {
+            let live = self.snap.thinking_live.get_or_insert_with(String::new);
+            if self.pending_thinking_break && !live.is_empty() && !live.ends_with("\n\n") {
+                live.push_str(if live.ends_with('\n') { "\n" } else { "\n\n" });
+            }
+            self.pending_thinking_break = false;
+            live.push_str(text);
+            if live.len() > THINKING_LIVE_CAP {
+                let cut = live.len() - THINKING_LIVE_CAP;
+                let start = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(live.len());
+                live.drain(..start);
+            }
+            changed = true;
+        }
+        changed
+    }
+
     /// 活跃回合实时工具时间线（ACP / Claude 原生 / Codex / Qwen / OpenCode）：
-    /// 记录工具顺序、状态、流式输出尾段、ACP 结构化 diff 与子 Agent 归属；新回合 / 换会话 / 断连清空
-    fn track_live_tool(&mut self, ev: &ChannelEvent, now: i64) {
+    /// 记录工具顺序、状态、流式输出尾段、ACP 结构化 diff 与子 Agent 归属；新回合 / 换会话 / 断连清空；返回 live_tools 是否有变化
+    fn track_live_tool(&mut self, ev: &ChannelEvent, now: i64) -> bool {
         if !matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "opencode" | "qwen") {
-            return;
+            return false;
         }
         match ev {
             ChannelEvent::ToolStart { call_id, name, input } => {
-                let Some(id) = call_id.as_ref().filter(|s| !s.is_empty()) else { return };
+                let Some(id) = call_id.as_ref().filter(|s| !s.is_empty()) else { return false };
                 let slim = slim_input(input);
                 if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
-                    if name != "tool" && !name.trim().is_empty() {
+                    let mut changed = false;
+                    if name != "tool" && !name.trim().is_empty() && existing.name != *name {
                         existing.name = name.clone();
+                        changed = true;
                     }
-                    if !input.is_null() {
+                    if !input.is_null() && existing.input != slim {
                         existing.input = slim;
+                        changed = true;
                     }
+                    changed
                 } else {
                     self.snap.live_tools.push(LiveToolDto {
                         call_id: id.clone(),
@@ -703,17 +791,24 @@ impl Tracker {
                         let drop_n = self.snap.live_tools.len() - LIVE_TOOLS_CAP;
                         self.snap.live_tools.drain(..drop_n);
                     }
+                    true
                 }
             }
             ChannelEvent::ToolEnd { call_id } => {
-                let Some(id) = call_id.as_ref() else { return };
+                let Some(id) = call_id.as_ref() else { return false };
                 if let Some(existing) = self.snap.live_tools.iter_mut().find(|t| t.call_id == *id) {
+                    let mut changed = false;
                     if existing.status == "running" {
                         existing.status = "completed".into();
+                        changed = true;
                     }
                     if existing.ended_at.is_none() {
                         existing.ended_at = Some(now);
+                        changed = true;
                     }
+                    changed
+                } else {
+                    false
                 }
             }
             ChannelEvent::LiveToolPatch {
@@ -726,11 +821,13 @@ impl Tracker {
                 diff,
             } => {
                 if call_id.is_empty() {
-                    return;
+                    return false;
                 }
+                let mut changed = false;
                 let idx = match self.snap.live_tools.iter().position(|t| t.call_id == *call_id) {
                     Some(i) => i,
                     None => {
+                        changed = true;
                         self.snap.live_tools.push(LiveToolDto {
                             call_id: call_id.clone(),
                             parent_id: parent_id.clone(),
@@ -752,17 +849,29 @@ impl Tracker {
                 let entry = &mut self.snap.live_tools[idx];
                 if entry.parent_id.is_none() && parent_id.is_some() {
                     entry.parent_id = parent_id.clone();
+                    changed = true;
                 }
                 if let Some(n) = name.as_deref().filter(|s| !s.trim().is_empty() && *s != "tool") {
-                    entry.name = n.to_string();
+                    if entry.name != n {
+                        entry.name = n.to_string();
+                        changed = true;
+                    }
                 }
                 if let Some(v) = input.as_ref().filter(|v| !v.is_null()) {
-                    entry.input = slim_input(v);
+                    let slim = slim_input(v);
+                    if entry.input != slim {
+                        entry.input = slim;
+                        changed = true;
+                    }
                 }
                 if let Some(st) = status {
-                    entry.status = (*st).into();
+                    if entry.status != *st {
+                        entry.status = (*st).into();
+                        changed = true;
+                    }
                     if matches!(*st, "completed" | "failed" | "cancelled") && entry.ended_at.is_none() {
                         entry.ended_at = Some(now);
+                        changed = true;
                     }
                 }
                 if let Some(delta) = output_delta.as_deref().filter(|s| !s.is_empty()) {
@@ -777,6 +886,7 @@ impl Tracker {
                         let start = (cut..tail.len()).find(|i| tail.is_char_boundary(*i)).unwrap_or(tail.len());
                         tail.drain(..start);
                     }
+                    changed = true;
                 }
                 if let Some(d) = diff {
                     let cap_str = |s: &str| {
@@ -791,20 +901,26 @@ impl Tracker {
                             r[..end].to_string()
                         }
                     };
-                    entry.diff = Some(LiveToolDiffDto {
+                    let next_diff = Some(LiveToolDiffDto {
                         path: d.path.clone(),
                         old_text: d.old_text.as_deref().map(cap_str),
                         new_text: d.new_text.as_deref().map(cap_str),
                     });
+                    if entry.diff != next_diff {
+                        entry.diff = next_diff;
+                        changed = true;
+                    }
                 }
+                changed
             }
-            _ => {}
+            _ => false,
         }
     }
 
     /// 「现在在做什么」：正在跑的工具与这一段思考摘要（回合状态与审批之外的另一条线，放在事件处理之后算——
     /// 回合开始会清空它们，开始事件要先开回合再登记）
     fn track_activity(&mut self, ev: &ChannelEvent, now: i64) {
+        let mut running_changed = false;
         match ev {
             ChannelEvent::ToolStart { call_id, name, input } => {
                 let background = input.get("run_in_background").and_then(Value::as_bool) == Some(true) || name == "Monitor";
@@ -825,69 +941,37 @@ impl Tracker {
                     // ACP 只补标题的那次更新不带参数：别拿空的盖掉已有的
                     if !empty {
                         a.input = input;
+                        running_changed = true;
                     }
                 } else {
                     self.running.push((
                         call_id.clone(),
                         ActivityDto { name: name.clone(), input, started_at: now },
                     ));
+                    running_changed = true;
                 }
                 // 想完了、动手了：这一段思考的摘要不再是「现在」
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
                 self.pending_thinking_break = false;
             }
-            ChannelEvent::ToolEnd { call_id } => match call_id {
-                Some(id) => {
-                    self.finished.insert(id.clone());
-                    self.running.retain(|(c, _)| c.as_deref() != Some(id.as_str()));
-                }
-                None => {
-                    self.running.pop();
-                }
-            },
-            ChannelEvent::TextDelta(text) if !text.is_empty() => {
-                // 开始写回复：工具都跑完了，思考也结束了
-                self.running.clear();
-                self.snap.thinking = None;
-                self.snap.thinking_live = None;
-                self.pending_thinking_break = false;
-            }
-            ChannelEvent::ThinkingBreak => {
-                self.snap.thinking = None;
-                self.snap.thinking_live = None;
-                self.pending_thinking_break = false;
-            }
-            ChannelEvent::ThinkingPartBreak => {
-                self.snap.thinking = None;
-                self.pending_thinking_break = true;
-            }
-            ChannelEvent::ThinkingDelta(text) if !text.is_empty() && !self.straggler(now) => {
-                let cur = self.snap.thinking.get_or_insert_with(String::new);
-                if cur.len() < THINKING_CAP {
-                    cur.push_str(text);
-                    if cur.len() > THINKING_CAP {
-                        let end = (0..=THINKING_CAP).rev().find(|i| cur.is_char_boundary(*i)).unwrap_or(0);
-                        cur.truncate(end);
+            ChannelEvent::ToolEnd { call_id } => {
+                match call_id {
+                    Some(id) => {
+                        self.finished.insert(id.clone());
+                        let before = self.running.len();
+                        self.running.retain(|(c, _)| c.as_deref() != Some(id.as_str()));
+                        running_changed = self.running.len() != before;
                     }
-                }
-                // 所有经结构化通道吐出思考增量的家（ACP / Claude 原生 / Codex / Qwen / OpenCode）：
-                // 实时思考原文另留最近 THINKING_LIVE_CAP 字节，聊天层在正文出来前完整流式展示，不再被单行 48 字状态摘要截断
-                if matches!(self.snap.kind, "acp" | "claude-native" | "codex" | "qwen" | "opencode") {
-                    let live = self.snap.thinking_live.get_or_insert_with(String::new);
-                    if self.pending_thinking_break && !live.is_empty() && !live.ends_with("\n\n") {
-                        live.push_str(if live.ends_with('\n') { "\n" } else { "\n\n" });
-                    }
-                    self.pending_thinking_break = false;
-                    live.push_str(text);
-                    if live.len() > THINKING_LIVE_CAP {
-                        let cut = live.len() - THINKING_LIVE_CAP;
-                        let start = (cut..live.len()).find(|i| live.is_char_boundary(*i)).unwrap_or(live.len());
-                        live.drain(..start);
+                    None => {
+                        running_changed = self.running.pop().is_some();
                     }
                 }
             }
             ChannelEvent::TurnEnd { .. } => {
+                running_changed = !self.running.is_empty()
+                    || self.snap.activity.is_some()
+                    || !self.snap.activities.is_empty();
                 self.running.clear();
                 self.snap.thinking = None;
                 self.snap.thinking_live = None;
@@ -895,9 +979,11 @@ impl Tracker {
             }
             _ => {}
         }
-        self.snap.activity = self.running.last().map(|(_, a)| a.clone());
-        let keep_from = self.running.len().saturating_sub(ACTIVITIES_CAP);
-        self.snap.activities = self.running[keep_from..].iter().map(|(_, a)| a.clone()).collect();
+        if running_changed {
+            self.snap.activity = self.running.last().map(|(_, a)| a.clone());
+            let keep_from = self.running.len().saturating_sub(ACTIVITIES_CAP);
+            self.snap.activities = self.running[keep_from..].iter().map(|(_, a)| a.clone()).collect();
+        }
     }
 
     fn apply_event(&mut self, ev: ChannelEvent, now: i64) {
@@ -1160,23 +1246,6 @@ impl Tracker {
                     self.next_approval();
                 }
             }
-            ChannelEvent::TextDelta(text) => {
-                if text.is_empty() || self.straggler(now) {
-                    return;
-                }
-                self.ensure_running(now);
-                self.snap.retry = None;
-                let live = self.snap.live_text.get_or_insert_with(String::new);
-                if self.pending_break && !live.is_empty() && !live.ends_with("\n\n") {
-                    live.push_str(if live.ends_with('\n') { "\n" } else { "\n\n" });
-                }
-                self.pending_break = false;
-                live.push_str(&text);
-                trim_live_markdown_head(live, LIVE_TEXT_CAP);
-            }
-            ChannelEvent::TextBreak => {
-                self.pending_break = true;
-            }
             ChannelEvent::TurnEnd { reason } => {
                 let status = match reason.as_deref() {
                     Some("failed" | "error" | "error_during_execution") => "failed",
@@ -1231,31 +1300,22 @@ impl Tracker {
                                 .iter()
                                 .find(|p| p.name.eq_ignore_ascii_case(&cmd.name))
                             {
-                                if cmd.description.is_none() {
-                                    cmd.description = prev.description.clone();
-                                }
-                                if cmd.input_hint.is_none() {
-                                    cmd.input_hint = prev.input_hint.clone();
-                                }
+                                if cmd.description.is_none() { cmd.description = prev.description.clone(); }
+                                if cmd.input_hint.is_none() { cmd.input_hint = prev.input_hint.clone(); }
                             }
                         }
                     }
                 }
                 self.snap.commands = cmds;
             }
-            ChannelEvent::Plan(entries) => {
-                self.snap.plan = entries;
-            }
-            ChannelEvent::Usage(usage) => {
-                self.snap.usage = Some(usage);
-            }
-            ChannelEvent::LiveToolPatch { .. } => {}
-            ChannelEvent::ThinkingDelta(text) => {
-                if !text.is_empty() && !self.straggler(now) {
-                    self.ensure_running(now);
-                }
-            }
-            ChannelEvent::ThinkingBreak | ChannelEvent::ThinkingPartBreak => {}
+            ChannelEvent::Plan(entries) => { self.snap.plan = entries; }
+            ChannelEvent::Usage(usage) => { self.snap.usage = Some(usage); }
+            ChannelEvent::TextDelta(_)
+            | ChannelEvent::TextBreak
+            | ChannelEvent::LiveToolPatch { .. }
+            | ChannelEvent::ThinkingDelta(_)
+            | ChannelEvent::ThinkingBreak
+            | ChannelEvent::ThinkingPartBreak => {}
         }
     }
 }
@@ -1458,7 +1518,10 @@ fn redact_questions(val: &mut Value, secrets: &[String]) {
 
 /// 出站前的快照：会话文本（实时文字、思考摘要、回落原因）在 Rust 层脱敏再给前端（AGENTS.md 硬约束；工具参数在登记时已脱敏）
 fn outbound(snap: &ChannelSnapshot) -> ChannelSnapshot {
-    let mut out = snap.clone();
+    outbound_owned(snap.clone())
+}
+
+fn outbound_owned(mut out: ChannelSnapshot) -> ChannelSnapshot {
     if out.live_text.is_some()
         || out.thinking.is_some()
         || out.thinking_live.is_some()
@@ -3652,21 +3715,22 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
 
 fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
     std::thread::spawn(move || {
+        let flush_once = || {
+            // 锁内只做内存克隆，把正则/敏感词脱敏放到锁外执行，避免推送快照时阻塞流式事件入队
+            let raw = ch.tracker.lock().ok().map(|t| t.snap.clone());
+            if let Some(raw) = raw {
+                sink(&ch.ui_tab(), Some(outbound_owned(raw)));
+            }
+        };
         while !ch.stop.load(Ordering::Acquire) {
             if ch.dirty.swap(false, Ordering::AcqRel) {
-                let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
-                if let Some(snap) = snap {
-                    sink(&ch.ui_tab(), Some(snap));
-                }
+                flush_once();
             }
             std::thread::sleep(EMIT_INTERVAL);
         }
         // 关闭前若还有刚写入的快照（如子进程秒退触发的 NativeFallback），先推最后一次再发 None
         if ch.dirty.swap(false, Ordering::AcqRel) {
-            let snap = ch.tracker.lock().ok().map(|t| outbound(&t.snap));
-            if let Some(snap) = snap {
-                sink(&ch.ui_tab(), Some(snap));
-            }
+            flush_once();
         }
         // 重启接回时旧旁路晚一拍退出：同一标签已有新旁路在发快照，这个 None 会把新的盖掉（快照只在变化时才再发）
         if !superseded(&ch) {

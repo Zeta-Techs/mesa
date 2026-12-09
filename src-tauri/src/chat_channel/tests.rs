@@ -1774,3 +1774,43 @@ fn agy_real_hook_envelope_locks_session_and_maps_tool_call() {
     }
     assert_eq!(t.snap.turn.as_ref().map(|x| x.status), Some("completed"));
 }
+
+#[test]
+fn streaming_fast_paths_preserve_exact_change_detection() {
+    // 非结构化通道（hooks）：thinking 达到 THINKING_CAP 后再吐思考增量不再标记变更
+    let mut hooks = Tracker::new("tab-fast-h", "claude-code", "hooks");
+    assert!(!hooks.apply(ChannelEvent::TextDelta(String::new()), 10));
+    assert!(!hooks.apply(ChannelEvent::TextBreak, 11));
+    assert!(hooks.apply(ChannelEvent::ThinkingDelta("a".repeat(THINKING_CAP)), 12));
+    assert!(!hooks.apply(ChannelEvent::ThinkingDelta("overflow".into()), 13));
+    assert!(hooks.apply(ChannelEvent::ThinkingPartBreak, 14));
+    assert!(!hooks.apply(ChannelEvent::ThinkingPartBreak, 15));
+
+    // 结构化通道（acp）：LiveToolPatch 相同补丁返回 false，正文增量清掉思考与工具活动
+    let mut acp = Tracker::new("tab-fast-a", "agy", "acp");
+    assert!(acp.apply(ChannelEvent::ThinkingDelta("先想".into()), 100));
+    assert_eq!(acp.snap.thinking_live.as_deref(), Some("先想"));
+    let patch = ChannelEvent::LiveToolPatch {
+        call_id: "c1".into(),
+        parent_id: None,
+        name: Some("read_file".into()),
+        input: Some(serde_json::json!({"path": "a.rs"})),
+        status: Some("running"),
+        output_delta: None,
+        diff: None,
+    };
+    assert!(acp.apply(patch.clone(), 105));
+    assert!(!acp.apply(patch, 106), "重复无差异 LiveToolPatch 不应触发无效推送");
+    assert!(acp.apply(ChannelEvent::TextDelta("正文开始".into()), 110));
+    assert_eq!(acp.snap.live_text.as_deref(), Some("正文开始"));
+    assert!(acp.snap.thinking.is_none());
+    assert!(acp.snap.thinking_live.is_none());
+    assert!(acp.snap.activity.is_none());
+    assert!(acp.snap.activities.is_empty());
+
+    // 回合刚收尾 1 秒内的晚到增量被 straggler 拦下
+    assert!(acp.apply(ChannelEvent::TurnEnd { reason: None }, 200));
+    assert!(!acp.apply(ChannelEvent::TextDelta("晚到".into()), 300));
+    assert!(!acp.apply(ChannelEvent::ThinkingDelta("晚到思考".into()), 300));
+    assert_eq!(acp.snap.live_text.as_deref(), Some("正文开始"));
+}
