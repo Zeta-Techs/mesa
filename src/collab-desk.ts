@@ -162,6 +162,18 @@ const AGENT_SHORT_ALIASES: Record<string, string> = {
   cursor: "Cursor",
 };
 
+/** 把栏位昵称去重：与同桌已有昵称重名（忽略大小写）时自动补 `-2` / `-3` 后缀 */
+export function dedupeDeskAlias(desired: string, existingAliases: readonly string[]): string {
+  const base = desired.trim() || "对话";
+  const used = new Set(existingAliases.map((s) => s.trim().toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let i = 2; i <= 20; i += 1) {
+    const cand = `${base}-${i}`;
+    if (!used.has(cand.toLowerCase())) return cand;
+  }
+  return `${base}-${Date.now().toString().slice(-3)}`;
+}
+
 /** 为协作桌栏位生成简短不重复的默认昵称（如 Agy / Claude / Codex） */
 export function defaultPaneAlias(
   agentId: string | null | undefined,
@@ -171,13 +183,7 @@ export function defaultPaneAlias(
   const base =
     (agentId && AGENT_SHORT_ALIASES[agentId]) ||
     (fallbackTitle?.trim().replace(/\s+/g, "-").slice(0, 12) || "对话");
-  const used = new Set(existingAliases.map((s) => s.trim().toLowerCase()));
-  if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; i <= 20; i += 1) {
-    const cand = `${base}-${i}`;
-    if (!used.has(cand.toLowerCase())) return cand;
-  }
-  return `${base}-${Date.now().toString().slice(-3)}`;
+  return dedupeDeskAlias(base, existingAliases);
 }
 
 /** 抽取某栏对话流中最新一条助手正文回复（供跨栏回传与 read 接口） */

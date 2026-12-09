@@ -1,0 +1,502 @@
+//! 多栏协作桌本机 HTTP 路由处理（`/list`、`/read`、`/send`），自 `desk_broker.rs` 拆出。
+
+use super::cli::url_decode_simple;
+use super::support::{
+    clip_chars, emit_history_entry, git_changes_summary, header_val, json_resp, resolve_caller,
+    resolve_target, SendRequestBody,
+};
+use super::{
+    BrokerInner, DeskPaneSnapshot, PendingDelivery, DEFAULT_WAIT_TIMEOUT_SECS, MAX_MESSAGE_CHARS,
+    MAX_REPLY_CHARS, MAX_WAIT_TIMEOUT_SECS, UNLIMITED_MAX_ROUNDS,
+};
+use crate::sessions::redact_sensitive_text;
+use std::io::Read;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// 统一生成各栏状态文案（`/list` 与 `/read` 共用，避免重复分叉）
+pub(super) fn pane_status_label(p: &DeskPaneSnapshot, verbose_idle: bool) -> &'static str {
+    if p.awaiting_confirm {
+        "等你批准"
+    } else if p.busy {
+        "运行中"
+    } else if p.running {
+        "空闲"
+    } else if verbose_idle {
+        "未启动（收到消息将自动启动）"
+    } else {
+        "未启动"
+    }
+}
+
+pub(super) fn handle_http_request(
+    inner: Arc<Mutex<BrokerInner>>,
+    token: String,
+    rq: tiny_http::Request,
+) {
+    // 严格校验 Bearer 令牌
+    let auth_ok = header_val(&rq, "Authorization")
+        .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string))
+        .is_some_and(|t| t == token);
+    if !auth_ok {
+        let _ = rq.respond(json_resp(
+            401,
+            serde_json::json!({ "ok": false, "error": "未授权的协作桌请求" }),
+        ));
+        return;
+    }
+
+    let caller_tab = header_val(&rq, "X-Mesa-Tab-Id");
+    let caller_cwd = header_val(&rq, "X-Mesa-Cwd");
+    let url = rq.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+
+    match (rq.method(), path) {
+        (tiny_http::Method::Get, "/list") => {
+            handle_list(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
+        }
+        (tiny_http::Method::Get, "/read") => {
+            handle_read(&inner, query, rq);
+        }
+        (tiny_http::Method::Post, "/send") => {
+            handle_send(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
+        }
+        _ => {
+            let _ = rq.respond(json_resp(
+                404,
+                serde_json::json!({ "ok": false, "error": "未知协作桌接口" }),
+            ));
+        }
+    }
+}
+
+fn handle_list(
+    inner: &Mutex<BrokerInner>,
+    caller_tab: Option<&str>,
+    caller_cwd: Option<&str>,
+    rq: tiny_http::Request,
+) {
+    let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.state.active {
+        let _ = rq.respond(json_resp(
+            200,
+            serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
+        ));
+        return;
+    }
+    let me_id = resolve_caller(&guard.state, caller_tab, caller_cwd).map(|p| p.tab_id.clone());
+    let panes: Vec<serde_json::Value> = guard
+        .state
+        .panes
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "alias": p.alias,
+                "isMe": me_id.as_deref() == Some(p.tab_id.as_str()),
+                "canCommand": guard.state.allow_all_command || p.can_command,
+                "agent": p.agent_id,
+                "model": p.model,
+                "cwd": p.cwd,
+                "branch": p.branch,
+                "status": pane_status_label(p, true),
+            })
+        })
+        .collect();
+    let _ = rq.respond(json_resp(
+        200,
+        serde_json::json!({
+            "ok": true,
+            "mode": guard.state.mode,
+            "allowAllCommand": guard.state.allow_all_command,
+            "paused": guard.state.paused,
+            "roundCount": guard.state.round_count,
+            "maxRounds": guard.state.max_rounds,
+            "panes": panes,
+        }),
+    ));
+}
+
+fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) {
+    let target_q = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("target="))
+        .map(url_decode_simple)
+        .unwrap_or_default();
+    let (alias, cwd, last_reply, status) = {
+        let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.state.active {
+            let _ = rq.respond(json_resp(
+                200,
+                serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
+            ));
+            return;
+        }
+        match resolve_target(&guard.state, &target_q) {
+            Ok(p) => (
+                p.alias.clone(),
+                p.cwd.clone(),
+                redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS)),
+                pane_status_label(p, false).to_string(),
+            ),
+            Err(e) => {
+                let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
+                return;
+            }
+        }
+    };
+    let diff = git_changes_summary(&cwd);
+    let _ = rq.respond(json_resp(
+        200,
+        serde_json::json!({
+            "ok": true,
+            "alias": alias,
+            "status": status,
+            "lastReply": last_reply,
+            "changedFiles": diff,
+        }),
+    ));
+}
+
+fn handle_send(
+    inner: &Mutex<BrokerInner>,
+    caller_tab: Option<&str>,
+    caller_cwd: Option<&str>,
+    mut rq: tiny_http::Request,
+) {
+    let mut body_str = String::new();
+    if rq.as_reader().take(256 * 1024).read_to_string(&mut body_str).is_err() {
+        let _ = rq.respond(json_resp(
+            400,
+            serde_json::json!({ "ok": false, "error": "读取请求体失败" }),
+        ));
+        return;
+    }
+    let req_body: SendRequestBody = match serde_json::from_str(&body_str) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = rq.respond(json_resp(
+                400,
+                serde_json::json!({ "ok": false, "error": format!("请求格式无效: {e}") }),
+            ));
+            return;
+        }
+    };
+    let clean_msg = redact_sensitive_text(&clip_chars(&req_body.message, MAX_MESSAGE_CHARS));
+    if clean_msg.is_empty() {
+        let _ = rq.respond(json_resp(
+            400,
+            serde_json::json!({ "ok": false, "error": "消息内容不能为空" }),
+        ));
+        return;
+    }
+
+    let timeout_secs = req_body
+        .timeout_secs
+        .unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS)
+        .clamp(5, MAX_WAIT_TIMEOUT_SECS);
+
+    // 机械护栏校验 + 入队
+    let (
+        delivery_id,
+        waiter,
+        emit_event,
+        emit_payload,
+        target_alias,
+        round_num,
+        max_rounds,
+        needs_approval,
+        notify_on_finish,
+        batch_clean,
+    ) = {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.state.active {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
+            ));
+            return;
+        }
+        if guard.state.paused {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({ "ok": false, "error": "协作桌已暂停，请停下等待用户指示" }),
+            ));
+            return;
+        }
+        let caller = resolve_caller(&guard.state, caller_tab, caller_cwd).cloned();
+        let target = match resolve_target(&guard.state, &req_body.target) {
+            Ok(t) => t.clone(),
+            Err(e) => {
+                let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
+                return;
+            }
+        };
+        if let Some(ref c) = caller {
+            if c.tab_id == target.tab_id {
+                let _ = rq.respond(json_resp(
+                    400,
+                    serde_json::json!({ "ok": false, "error": "不能给自己所在栏位发跨栏消息" }),
+                ));
+                return;
+            }
+            if !guard.state.allow_all_command && !c.can_command {
+                let _ = rq.respond(json_resp(
+                    403,
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!("当前栏「{}」未开启跨栏指挥权，请直接回复你的结论，或由用户在协作桌顶条为你打开指挥权", c.alias),
+                    }),
+                ));
+                return;
+            }
+        } else if !guard.state.allow_all_command {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({
+                    "ok": false,
+                    "error": "无法确认发起栏位身份且协作桌未开启全员互发，已拒绝跨栏发送",
+                }),
+            ));
+            return;
+        }
+
+        if guard.state.max_rounds < UNLIMITED_MAX_ROUNDS
+            && guard.state.round_count >= guard.state.max_rounds
+        {
+            let _ = rq.respond(json_resp(
+                429,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "已达到本桌 AI 跨栏互发上限（{}/{} 次），请立即停止派发并向用户汇报当前进展，等用户在协作桌顶条调高上限后再继续",
+                        guard.state.round_count, guard.state.max_rounds
+                    ),
+                }),
+            ));
+            return;
+        }
+
+        // 防撞车护栏：目标栏正忙、卡在工具审批或已有未处理跨栏派发时，拒绝叠发防串台
+        if target.awaiting_confirm {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "目标栏「{}」正在等待用户批准工具操作，请先向用户说明或稍后再发",
+                        target.alias
+                    ),
+                }),
+            ));
+            return;
+        }
+        let already_pending_for_target = guard
+            .deliveries
+            .values()
+            .any(|d| d.target_tab_id == target.tab_id);
+        if target.busy || already_pending_for_target {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "目标栏「{}」正在处理上一轮或已有待处理跨栏指令，为避免串台本次未投递；请稍后先用 mesa_helper desk list 确认空闲再发",
+                        target.alias
+                    ),
+                }),
+            ));
+            return;
+        }
+
+        let from_tab_id = caller.as_ref().map(|c| c.tab_id.clone()).unwrap_or_default();
+        let from_alias = caller
+            .as_ref()
+            .map(|c| c.alias.clone())
+            .unwrap_or_else(|| "同伴".into());
+        let delivery_id = format!("desk-{}", uuid::Uuid::new_v4());
+        let needs_approval = guard.state.mode != "auto";
+        let notify_on_finish = !req_body.wait && req_body.notify_on_finish;
+        let batch_clean = req_body
+            .batch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(48).collect::<String>());
+        let track_completion = req_body.wait || notify_on_finish;
+        guard.state.round_count += 1;
+        let round_num = guard.state.round_count;
+        let max_rounds = guard.state.max_rounds;
+        let desk_id = guard.state.desk_id.clone();
+
+        let waiter = Arc::new((Mutex::new(None), Condvar::new()));
+        if track_completion || needs_approval {
+            guard.deliveries.insert(
+                delivery_id.clone(),
+                PendingDelivery {
+                    id: delivery_id.clone(),
+                    desk_id: desk_id.clone(),
+                    from_tab_id: from_tab_id.clone(),
+                    from_alias: from_alias.clone(),
+                    target_tab_id: target.tab_id.clone(),
+                    target_alias: target.alias.clone(),
+                    target_cwd: target.cwd.clone(),
+                    message: clean_msg.clone(),
+                    approved: !needs_approval,
+                    wait: req_body.wait,
+                    notify_on_finish,
+                    batch: batch_clean.clone(),
+                    round_number: round_num,
+                    max_rounds,
+                    started_at: std::time::Instant::now(),
+                    waiter: waiter.clone(),
+                },
+            );
+        }
+
+        let ev_name = if needs_approval {
+            "desk:delivery-pending"
+        } else {
+            "desk:deliver"
+        };
+        let payload = serde_json::json!({
+            "deliveryId": delivery_id,
+            "deskId": desk_id,
+            "fromTabId": from_tab_id,
+            "fromAlias": from_alias,
+            "targetTabId": target.tab_id,
+            "targetAlias": target.alias,
+            "message": clean_msg,
+            "roundNumber": round_num,
+            "maxRounds": max_rounds,
+            "wait": req_body.wait,
+            "notifyOnFinish": notify_on_finish,
+            "batch": batch_clean,
+        });
+        let emitter = guard.emitter.clone();
+        if !track_completion && !needs_approval {
+            emit_history_entry(
+                emitter.as_ref(),
+                &delivery_id,
+                &desk_id,
+                round_num,
+                &from_tab_id,
+                &from_alias,
+                &target.tab_id,
+                &target.alias,
+                "dispatched",
+                &clean_msg,
+                "",
+                "",
+                None,
+                0,
+            );
+        }
+        (
+            delivery_id,
+            waiter,
+            emitter.map(|e| (e, ev_name)),
+            payload,
+            target.alias,
+            round_num,
+            max_rounds,
+            needs_approval,
+            notify_on_finish,
+            batch_clean,
+        )
+    };
+
+    if let Some((emit, ev_name)) = emit_event {
+        emit(ev_name, emit_payload);
+    }
+
+    if !req_body.wait {
+        let _ = rq.respond(json_resp(
+            200,
+            serde_json::json!({
+                "ok": true,
+                "status": if needs_approval { "pending_approval" } else { "dispatched" },
+                "deliveryId": delivery_id,
+                "targetAlias": target_alias,
+                "roundCount": round_num,
+                "maxRounds": max_rounds,
+                "notifyOnFinish": notify_on_finish,
+                "batch": batch_clean,
+                "reply": "",
+                "changedFiles": "",
+            }),
+        ));
+        return;
+    }
+
+    // 同步等待目标栏位完成这一轮回复（或用户拒绝 / 暂停 / 超时）
+    let (lock, cvar) = &*waiter;
+    let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+    while slot.is_none() {
+        let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        let (next_slot, timeout_res) = cvar.wait_timeout(slot, rem).unwrap_or_else(|e| e.into_inner());
+        slot = next_slot;
+        if timeout_res.timed_out() {
+            break;
+        }
+    }
+    let outcome = slot.take();
+    drop(slot);
+    let (removed, emitter) = match inner.lock() {
+        Ok(mut guard) => (guard.deliveries.remove(&delivery_id), guard.emitter.clone()),
+        Err(_) => (None, None),
+    };
+
+    match outcome {
+        Some(res) => {
+            let code = if res.ok { 200 } else { 409 };
+            let _ = rq.respond(json_resp(
+                code,
+                serde_json::json!({
+                    "ok": res.ok,
+                    "status": res.status,
+                    "targetAlias": target_alias,
+                    "roundCount": res.round_count,
+                    "maxRounds": res.max_rounds,
+                    "reply": res.reply,
+                    "changedFiles": res.changed_files,
+                    "error": res.error,
+                }),
+            ));
+        }
+        None => {
+            let err_msg = format!(
+                "等待「{target_alias}」回复超过 {timeout_secs} 秒（对方可能仍在运行或等待用户审批，可用 mesa_helper desk read {target_alias} 查看进展）"
+            );
+            if let Some(d) = removed {
+                emit_history_entry(
+                    emitter.as_ref(),
+                    &d.id,
+                    &d.desk_id,
+                    d.round_number,
+                    &d.from_tab_id,
+                    &d.from_alias,
+                    &d.target_tab_id,
+                    &d.target_alias,
+                    "timeout",
+                    &d.message,
+                    "",
+                    "",
+                    Some(&err_msg),
+                    d.started_at.elapsed().as_millis() as u64,
+                );
+            }
+            let _ = rq.respond(json_resp(
+                504,
+                serde_json::json!({
+                    "ok": false,
+                    "status": "timeout",
+                    "targetAlias": target_alias,
+                    "error": err_msg,
+                }),
+            ));
+        }
+    }
+}

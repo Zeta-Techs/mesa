@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -41,6 +41,9 @@ export default function CollabDeskPaneHead({
   listeningPort,
   busy,
   awaitingConfirm,
+  busySince = null,
+  lastProgressAt = null,
+  stalled = false,
   busyElapsedMs = 0,
   stalledMs = 0,
   zoomed = false,
@@ -75,6 +78,12 @@ export default function CollabDeskPaneHead({
   listeningPort?: { port: number; url: string; label: string } | null;
   busy: boolean;
   awaitingConfirm: boolean;
+  /** 本轮进入忙碌的时间戳（用于栏头局部 1s 计时，避免触发整页 TerminalPage 重绘） */
+  busySince?: number | null;
+  /** 最近一次产出进展的时间戳 */
+  lastProgressAt?: number | null;
+  /** 是否已由外层卡死监测判定为 90 秒静默 */
+  stalled?: boolean;
   busyElapsedMs?: number;
   stalledMs?: number;
   zoomed?: boolean;
@@ -105,7 +114,23 @@ export default function CollabDeskPaneHead({
   const [retryModelDraft, setRetryModelDraft] = useState("");
   const [editingDeliveryId, setEditingDeliveryId] = useState<string | null>(null);
   const [editedMsg, setEditedMsg] = useState("");
-  const isStalled = busy && !awaitingConfirm && stalledMs >= DESK_STALL_WARN_MS;
+  const [localNow, setLocalNow] = useState(() => Date.now());
+  const useLocalClock = busy && (busySince != null || lastProgressAt != null);
+  useEffect(() => {
+    if (!useLocalClock) return;
+    setLocalNow(Date.now());
+    const id = window.setInterval(() => setLocalNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [useLocalClock]);
+
+  const effectiveBusyElapsedMs =
+    busy && busySince != null ? Math.max(0, localNow - busySince) : busyElapsedMs;
+  const effectiveStalledMs =
+    busy && !awaitingConfirm && lastProgressAt != null
+      ? Math.max(0, localNow - lastProgressAt)
+      : stalledMs;
+  const isStalled =
+    busy && !awaitingConfirm && (stalled || effectiveStalledMs >= DESK_STALL_WARN_MS);
 
   const effectiveCommand = allowAllCommand || canCommand;
   const selectableTabs = allTabs.filter((t) => t.id === tabId || !usedTabIds.has(t.id));
@@ -268,9 +293,9 @@ export default function CollabDeskPaneHead({
           <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
             可能卡住
           </span>
-        ) : busy && busyElapsedMs >= 3000 ? (
+        ) : busy && effectiveBusyElapsedMs >= 3000 ? (
           <span className="shrink-0 text-micro tabular-nums text-l4" title="本轮已运行耗时">
-            {formatDeskElapsed(busyElapsedMs)}
+            {formatDeskElapsed(effectiveBusyElapsedMs)}
           </span>
         ) : null}
 
