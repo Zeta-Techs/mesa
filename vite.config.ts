@@ -65,7 +65,8 @@ function monacoClipboardCancelEsbuildPlugin(): EsbuildPlugin {
  */
 function entryGuardPlugin(): Plugin {
   const heavyChunk = /(^|\/)(monaco|mermaid|xterm)-[^/]*\.js$/;
-  const heavyModule = /node_modules\/(monaco-editor|mermaid|@xterm|pdfjs-dist|mammoth|xlsx)\//;
+  const heavyModule =
+    /node_modules\/(monaco-editor|mermaid|@xterm|pdfjs-dist|mammoth|xlsx|katex|highlight\.js)\//;
   return {
     name: "entry-guard",
     apply: "build",
@@ -145,6 +146,7 @@ export default defineConfig(async () => ({
   },
 
   build: {
+    reportCompressedSize: false,
     rollupOptions: {
       // 桌宠小窗与独立文件查看窗口各自一个入口：不载主窗口那一整套
       input: {
