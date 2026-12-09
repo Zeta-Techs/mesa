@@ -91,6 +91,20 @@ pub fn canonicalize_plain(path: &std::path::Path) -> std::io::Result<std::path::
     Ok(strip_verbatim(std::fs::canonicalize(path)?))
 }
 
+/// 先尝试 `fs::canonicalize` 解开符号链接（如 macOS `/var` → `/private/var`），再转 [`path_key`]
+/// 统一 Windows `\\?\` verbatim 前缀、分隔符与大小写；目录已删时优雅回落纯字符串 [`path_key`]。
+pub fn canonical_path_key(path: &str) -> String {
+    match std::fs::canonicalize(path) {
+        Ok(canon) => path_key(&canon.to_string_lossy()),
+        Err(_) => path_key(path),
+    }
+}
+
+/// 兼顾符号链接展开（如 `/var` ↔ `/private/var`）与跨平台路径方言（Windows `\\?\` / 大小写）的同路径判定。
+pub fn same_path_canonical(a: &str, b: &str) -> bool {
+    same_path(a, b) || canonical_path_key(a) == canonical_path_key(b)
+}
+
 /// Windows 文件名非法字符（macOS/Linux 上除 `/` 与 NUL 外都合法）
 const FS_ILLEGAL: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
@@ -231,6 +245,10 @@ mod tests {
         assert!(
             !text.starts_with(r"\\?\"),
             "canonicalize_plain 不得残留 verbatim 前缀: {text}"
+        );
+        assert!(
+            same_path_canonical(&p.to_string_lossy(), &plain.to_string_lossy()),
+            "same_path_canonical 应同时覆盖符号链接（/var ↔ /private/var）与 verbatim 前缀"
         );
     }
 

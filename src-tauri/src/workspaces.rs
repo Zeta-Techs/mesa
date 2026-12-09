@@ -960,12 +960,13 @@ fn ensure_branch_free(
     {
         return Ok(());
     }
+    let repo_key = crate::paths::canonical_path_key(&repo.to_string_lossy());
     let owner = query_workspaces(conn)
         .ok()
         .and_then(|all| {
             all.into_iter().find(|w| {
                 w.branch == branch
-                    && crate::paths::same_path(&w.repo_path, &repo.to_string_lossy())
+                    && crate::paths::canonical_path_key(&w.repo_path) == repo_key
             })
         });
     match owner {
@@ -1391,10 +1392,10 @@ pub(crate) fn workspaces_of_repo(
     repo: &Path,
 ) -> Result<Vec<WorkspaceDto>, String> {
     ensure_workspaces_table(conn)?;
-    let repo_str = repo.to_string_lossy();
+    let repo_key = crate::paths::canonical_path_key(&repo.to_string_lossy());
     Ok(query_workspaces(conn)?
         .into_iter()
-        .filter(|w| crate::paths::same_path(&w.repo_path, &repo_str))
+        .filter(|w| crate::paths::canonical_path_key(&w.repo_path) == repo_key)
         .collect())
 }
 
@@ -6366,7 +6367,7 @@ pub async fn register_artifact(
             all.into_iter()
                 .find(|w| {
                     w.status != "archived"
-                        && crate::paths::same_path(&w.worktree_path, &worktree_path)
+                        && crate::paths::same_path_canonical(&w.worktree_path, &worktree_path)
                 })
                 .map(|w| w.name)
         })
