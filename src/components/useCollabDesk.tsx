@@ -9,9 +9,12 @@ import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages
 import {
   buildDeskBriefingPrompt,
   buildManualForwardText,
+  buildPaneRoleBriefing,
+  consumePendingDeskTeamId,
   countAssistantReplies,
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
+  DESK_OPEN_PRESET_EVENT,
   DESK_ROUND_INCREMENT,
   extractLatestAssistantReply,
   formatIncomingDeskMessage,
@@ -103,10 +106,34 @@ export function useCollabDesk({
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
+  const [launcherTeamId, setLauncherTeamId] = useState<string | null>(null);
+
+  // 响应从「专家团」页点「摆上多栏协作桌」的跨页事件
+  useEffect(() => {
+    const initial = consumePendingDeskTeamId();
+    if (initial) {
+      setLauncherTeamId(initial);
+      onOpenLauncher();
+    }
+    const onReq = (ev: Event) => {
+      const tid =
+        (ev as CustomEvent<{ teamId?: string }>).detail?.teamId ?? consumePendingDeskTeamId();
+      if (!tid) return;
+      consumePendingDeskTeamId();
+      setLauncherTeamId(tid);
+      onOpenLauncher();
+    };
+    window.addEventListener(DESK_OPEN_PRESET_EVENT, onReq);
+    return () => window.removeEventListener(DESK_OPEN_PRESET_EVENT, onReq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 已经附带过协作桌环境说明的栏位（栏位列表变化时清空，保证指挥栏拿到最新同伴名单）
   const briefedKeyRef = useRef<Set<string>>(new Set());
+  const roleBriefedRef = useRef<Set<string>>(new Set());
   const completedIdsRef = useRef<Set<string>>(new Set());
+  const paneMetaRef = useRef(paneMeta);
+  paneMetaRef.current = paneMeta;
   const sessionByTabRef = useRef(sessionByTab);
   sessionByTabRef.current = sessionByTab;
   const statusesRef = useRef(statuses);
@@ -325,7 +352,13 @@ export function useCollabDesk({
       ev.maxRounds,
       ev.message,
     );
-    void sendRawRef.current(ev.targetTabId, formatted).then((err) => {
+    const targetMeta = paneMetaRef.current[ev.targetTabId];
+    let payloadToSend = formatted;
+    if (targetMeta?.roleInstruction && !roleBriefedRef.current.has(ev.targetTabId)) {
+      roleBriefedRef.current.add(ev.targetTabId);
+      payloadToSend = `${buildPaneRoleBriefing(ev.targetAlias, targetMeta.roleInstruction)}${formatted}`;
+    }
+    void sendRawRef.current(ev.targetTabId, payloadToSend).then((err) => {
       if (err) {
         setActiveDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
         if (ev.wait && !completedIdsRef.current.has(ev.deliveryId)) {
@@ -437,18 +470,32 @@ export function useCollabDesk({
     }
   }, [activeDeliveries, statuses, sessionByTab]);
 
-  // 指挥栏在协作桌中发出首句时，自动附带 5 行协作桌环境简报（一次），让它立刻认得同伴昵称与命令
+  // 指挥栏在协作桌中发出首句时，自动附带 5 行协作桌环境简报（一次），让它立刻认得同伴昵称与命令；
+  // 带有专家团岗位说明的非指挥栏，首次收到用户消息时也附带 1 行岗位职责。
   const wrapOutgoingPrompt = useCallback(
     (tabId: string, rawText: string): string => {
       if (!deskActive) return rawText;
       const snaps = paneSnapshotsRef.current;
       const meSnap = snaps.find((p) => p.tabId === tabId);
       if (!meSnap) return rawText;
-      if (!allowAllCommand && !meSnap.canCommand) return rawText;
+      const meta = paneMetaRef.current[tabId];
+      if (!allowAllCommand && !meSnap.canCommand) {
+        if (meta?.roleInstruction && !roleBriefedRef.current.has(tabId)) {
+          roleBriefedRef.current.add(tabId);
+          return `${buildPaneRoleBriefing(meSnap.alias, meta.roleInstruction)}${rawText}`;
+        }
+        return rawText;
+      }
       const key = `${deskId}:${tabId}`;
       if (briefedKeyRef.current.has(key)) return rawText;
       const brief = buildDeskBriefingPrompt(
-        { tabId: meSnap.tabId, alias: meSnap.alias, canCommand: meSnap.canCommand, branch: meSnap.branch },
+        {
+          tabId: meSnap.tabId,
+          alias: meSnap.alias,
+          canCommand: meSnap.canCommand,
+          branch: meSnap.branch,
+          roleInstruction: meta?.roleInstruction ?? null,
+        },
         snaps,
         mode,
         allowAllCommand,
@@ -456,13 +503,24 @@ export function useCollabDesk({
       );
       if (!brief) return rawText;
       briefedKeyRef.current.add(key);
+      if (meta?.roleInstruction) roleBriefedRef.current.add(tabId);
       return `${brief}${rawText}`;
     },
     [deskActive, deskId, mode, allowAllCommand],
   );
 
   const applyPaneMetaBatch = useCallback(
-    (entries: Array<{ tabId: string; alias: string; canCommand: boolean; branch?: string | null }>, nextMode: DeskMode, nextAllowAll: boolean) => {
+    (
+      entries: Array<{
+        tabId: string;
+        alias: string;
+        canCommand: boolean;
+        branch?: string | null;
+        roleInstruction?: string | null;
+      }>,
+      nextMode: DeskMode,
+      nextAllowAll: boolean,
+    ) => {
       setDeskId(`desk-${Date.now()}`);
       setMode(nextMode);
       setAllowAllCommand(nextAllowAll);
@@ -474,11 +532,17 @@ export function useCollabDesk({
       setHistory([]);
       setAutoBranches({});
       briefedKeyRef.current.clear();
+      roleBriefedRef.current.clear();
       completedIdsRef.current.clear();
       setPaneMeta((prev) => {
         const next = { ...prev };
         for (const e of entries) {
-          next[e.tabId] = { alias: e.alias, canCommand: e.canCommand, branch: e.branch ?? null };
+          next[e.tabId] = {
+            alias: e.alias,
+            canCommand: e.canCommand,
+            branch: e.branch ?? null,
+            roleInstruction: e.roleInstruction ?? null,
+          };
         }
         return next;
       });
@@ -605,6 +669,8 @@ export function useCollabDesk({
       currentPaneIds={visiblePaneIds}
       initialMode={mode}
       initialAllowAll={allowAllCommand}
+      initialTeamId={launcherTeamId}
+      onClearInitialTeam={() => setLauncherTeamId(null)}
       onClose={onCloseLauncher}
       onLaunch={(plan) =>
         executeDeskLaunch(plan, {
@@ -687,7 +753,13 @@ export async function executeDeskLaunch(
     setFocusedPaneId: (id: string | null) => void;
     setChatSurfaceForTabs: (ids: string[]) => void;
     applyPaneMetaBatch: (
-      entries: Array<{ tabId: string; alias: string; canCommand: boolean; branch?: string | null }>,
+      entries: Array<{
+        tabId: string;
+        alias: string;
+        canCommand: boolean;
+        branch?: string | null;
+        roleInstruction?: string | null;
+      }>,
       mode: DeskMode,
       allowAll: boolean,
     ) => void;
@@ -716,7 +788,13 @@ export async function executeDeskLaunch(
   const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
 
   const createdIds: string[] = [];
-  const entries: Array<{ tabId: string; alias: string; canCommand: boolean; branch?: string | null }> = [];
+  const entries: Array<{
+    tabId: string;
+    alias: string;
+    canCommand: boolean;
+    branch?: string | null;
+    roleInstruction?: string | null;
+  }> = [];
   for (const slot of slots) {
     let slotCwd = plan.cwd || "~";
     let slotBranch: string | null = null;
@@ -761,6 +839,7 @@ export async function executeDeskLaunch(
       alias: slot.alias.trim(),
       canCommand: slot.canCommand,
       branch: slotBranch,
+      roleInstruction: slot.roleInstruction ?? null,
     });
   }
   ctx.setChatSurfaceForTabs(createdIds);

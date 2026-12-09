@@ -338,3 +338,51 @@ test("CollabDeskLauncher 预填 3 栏经典桌并能直接提交开桌计划", a
     await act(async () => root.unmount());
   });
 });
+
+test("CollabDeskLauncher 支持切换到「专家团预设」摆出软件研发 4 栏并支持保存常用桌", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskLauncher, useAppStore } = mod;
+    useAppStore.setState({
+      profiles: [
+        { id: "p-agy", agent: "agy", name: "Antigravity 官方", models: ["gemini-3-pro"], slotMissing: false },
+        { id: "p-cl", agent: "claude-code", name: "Claude 官方", models: ["claude-opus-4"], slotMissing: false },
+        { id: "p-cx", agent: "codex", name: "Codex 官方", models: ["gpt-5.4"], slotMissing: false },
+      ],
+    });
+    const root = createRoot(rootEl);
+    const launched: any[] = [];
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskLauncher, {
+          open: true,
+          defaultCwd: "/proj/mesa",
+          openTabs: [],
+          currentPaneIds: [],
+          initialMode: "confirm",
+          initialAllowAll: false,
+          initialTeamId: "role:software-dev",
+          onClose: () => {},
+          onLaunch: async (plan: any) => {
+            launched.push(plan);
+          },
+        }),
+      );
+    });
+
+    // 软件研发专家团自动映射出 4 栏岗位并带上职责说明
+    assert.equal(doc.querySelectorAll("[data-desk-slot]").length, 4);
+    assert.ok(doc.body.textContent?.includes("架构师"));
+    assert.ok(doc.body.textContent?.includes("全栈开发"));
+    assert.ok(doc.body.textContent?.includes("岗位职责："));
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-launch-submit='1']") as HTMLButtonElement).click();
+    });
+    assert.equal(launched.length, 1);
+    assert.equal(launched[0].slots.length, 4);
+    assert.equal(launched[0].slots[0].alias, "架构师");
+    assert.equal(launched[0].slots[1].isolateWorktree, true);
+
+    await act(async () => root.unmount());
+  });
+});

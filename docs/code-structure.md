@@ -195,7 +195,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与本桌往来记录浮层、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
   components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
-  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌（主指挥 + 审稿 + 独立分支施工）」「2 栏商讨桌」或零重启「组合已开对话」，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
+  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「专家团预设（软件研发/策划交付/科研团映射 2～4 栏并附岗位职责）」或零重启「组合已开对话」，内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
   components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达

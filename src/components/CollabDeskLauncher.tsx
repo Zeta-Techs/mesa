@@ -1,17 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Zap } from "lucide-react";
+import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Users, X, Zap } from "lucide-react";
 import { Modal } from "./Modal";
 import { useAppStore } from "../store";
 import { AGENTS, type ProjectDto } from "../types";
+import { buildBuiltinTeams, buildRoleTeams } from "../expert-teams";
 import {
+  applySavedPresetToSlots,
+  buildDeskSlotsFromExpertTeam,
   buildPresetDeskSlots,
+  deleteSavedDeskPreset,
+  loadSavedDeskPresets,
   MAX_DESK_PANES,
+  saveDeskPreset,
   type DeskLaunchSlotDraft,
   type DeskMode,
+  type SavedDeskPreset,
 } from "../collab-desk";
 
-type LauncherTab = "preset3" | "preset2" | "existing";
+type LauncherTab = "preset3" | "preset2" | "team" | "existing";
 
 export interface DeskLaunchPlan {
   kind: "slots" | "existing";
@@ -39,6 +46,8 @@ export default function CollabDeskLauncher({
   currentPaneIds,
   initialMode,
   initialAllowAll,
+  initialTeamId = null,
+  onClearInitialTeam,
   onClose,
   onLaunch,
 }: {
@@ -48,13 +57,20 @@ export default function CollabDeskLauncher({
   currentPaneIds: readonly string[];
   initialMode: DeskMode;
   initialAllowAll: boolean;
+  initialTeamId?: string | null;
+  onClearInitialTeam?: () => void;
   onClose: () => void;
   onLaunch: (plan: DeskLaunchPlan) => Promise<void> | void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const allTeams = useMemo(() => [...buildRoleTeams(), ...buildBuiltinTeams()], []);
 
   const [tab, setTab] = useState<LauncherTab>("preset3");
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(allTeams[0]?.id ?? "");
+  const [savedPresets, setSavedPresets] = useState<SavedDeskPreset[]>([]);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState("");
   const [cwd, setCwd] = useState(defaultCwd);
   const [mode, setMode] = useState<DeskMode>(initialMode);
   const [allowAllCommand, setAllowAllCommand] = useState(initialAllowAll);
@@ -77,10 +93,27 @@ export default function CollabDeskLauncher({
       })
       .catch(() => {});
     setError(null);
+    setSavingPreset(false);
+    setPresetNameDraft("");
+    setSavedPresets(loadSavedDeskPresets());
     setCwd(defaultCwd);
     setMode(initialMode);
     setAllowAllCommand(initialAllowAll);
-    setSlots(buildPresetDeskSlots(usableProfiles, tab === "preset2" ? 2 : 3));
+
+    if (initialTeamId) {
+      const matchedTeam = allTeams.find((t) => t.id === initialTeamId) ?? allTeams[0];
+      if (matchedTeam) {
+        setTab("team");
+        setSelectedTeamId(matchedTeam.id);
+        setSlots(buildDeskSlotsFromExpertTeam(matchedTeam, usableProfiles));
+      }
+      onClearInitialTeam?.();
+    } else if (tab === "team") {
+      const matchedTeam = allTeams.find((t) => t.id === selectedTeamId) ?? allTeams[0];
+      if (matchedTeam) setSlots(buildDeskSlotsFromExpertTeam(matchedTeam, usableProfiles));
+    } else {
+      setSlots(buildPresetDeskSlots(usableProfiles, tab === "preset2" ? 2 : 3));
+    }
     const seed =
       currentPaneIds.length >= 2
         ? [...currentPaneIds]
@@ -89,15 +122,43 @@ export default function CollabDeskLauncher({
     return () => {
       alive = false;
     };
-    // 仅打开时重置
+    // 仅打开或带入指定专家团时重置
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialTeamId]);
 
   function switchTab(next: LauncherTab) {
     setTab(next);
     setError(null);
     if (next === "preset3") setSlots(buildPresetDeskSlots(usableProfiles, 3));
     if (next === "preset2") setSlots(buildPresetDeskSlots(usableProfiles, 2));
+    if (next === "team") {
+      const team = allTeams.find((t) => t.id === selectedTeamId) ?? allTeams[0];
+      if (team) {
+        setSelectedTeamId(team.id);
+        setSlots(buildDeskSlotsFromExpertTeam(team, usableProfiles));
+      }
+    }
+  }
+
+  function pickExpertTeam(teamId: string) {
+    setSelectedTeamId(teamId);
+    const team = allTeams.find((t) => t.id === teamId);
+    if (team) setSlots(buildDeskSlotsFromExpertTeam(team, usableProfiles));
+  }
+
+  function handleSaveCurrentPreset() {
+    const clean = presetNameDraft.trim();
+    if (!clean) return;
+    setSavedPresets(saveDeskPreset(clean, mode, allowAllCommand, slots));
+    setSavingPreset(false);
+    setPresetNameDraft("");
+  }
+
+  function handleApplySavedPreset(preset: SavedDeskPreset) {
+    setMode(preset.mode);
+    setAllowAllCommand(preset.allowAllCommand);
+    setSlots(applySavedPresetToSlots(preset, usableProfiles));
+    if (tab === "existing") setTab("preset3");
   }
 
   function updateSlot(id: string, patch: Partial<DeskLaunchSlotDraft>) {
@@ -204,7 +265,7 @@ export default function CollabDeskLauncher({
     >
       <div className="space-y-4">
         {/* 模式切换 */}
-        <div role="tablist" aria-label="布桌方式" className="grid grid-cols-3 gap-1.5 rounded-lg bg-inset p-1">
+        <div role="tablist" aria-label="布桌方式" className="grid grid-cols-2 gap-1.5 rounded-lg bg-inset p-1 sm:grid-cols-4">
           <button
             type="button"
             role="tab"
@@ -232,6 +293,19 @@ export default function CollabDeskLauncher({
           <button
             type="button"
             role="tab"
+            data-desk-tab="team"
+            aria-selected={tab === "team"}
+            onClick={() => switchTab("team")}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+              tab === "team" ? "bg-canvas text-l1 shadow-xs" : "text-l3 hover:text-l1"
+            }`}
+          >
+            <Users size={13} strokeWidth={1.8} aria-hidden="true" />
+            <span>专家团预设</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === "existing"}
             onClick={() => switchTab("existing")}
             className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
@@ -242,6 +316,104 @@ export default function CollabDeskLauncher({
             <span>组合已开对话</span>
           </button>
         </div>
+
+        {/* 专家团预设挑选区 */}
+        {tab === "team" && (
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-l1">选择一套专家团摆上协作桌</span>
+            <div className="flex flex-wrap gap-1.5">
+              {allTeams.map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  data-desk-team-pick={tm.id}
+                  onClick={() => pickExpertTeam(tm.id)}
+                  className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                    selectedTeamId === tm.id
+                      ? "border-cta/50 bg-cta/12 font-medium text-cta"
+                      : "border-hairline bg-canvas text-l2 hover:border-field hover:text-l1"
+                  }`}
+                >
+                  {tm.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 常用桌一键复用 / 保存条 */}
+        {tab !== "existing" && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-hairline/80 bg-inset/35 px-2.5 py-1.5 text-micro">
+            <span className="inline-flex items-center gap-1 font-medium text-l3">
+              <Bookmark size={11} strokeWidth={1.8} aria-hidden="true" />
+              <span>常用桌：</span>
+            </span>
+            {savedPresets.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex items-center overflow-hidden rounded-md border border-hairline bg-canvas text-l2"
+              >
+                <button
+                  type="button"
+                  data-desk-saved-preset={p.name}
+                  onClick={() => handleApplySavedPreset(p)}
+                  className="px-2 py-0.5 hover:bg-hover hover:text-l1"
+                  title={`一键套用「${p.name}」（${p.slots.length} 栏）`}
+                >
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`删除常用桌 ${p.name}`}
+                  onClick={() => setSavedPresets(deleteSavedDeskPreset(p.id))}
+                  className="border-l border-hairline px-1 py-0.5 text-l4 hover:bg-hover hover:text-warn-text"
+                >
+                  <X size={10} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+            {savingPreset ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveCurrentPreset();
+                }}
+                className="ml-auto flex items-center gap-1"
+              >
+                <input
+                  autoFocus
+                  value={presetNameDraft}
+                  onChange={(e) => setPresetNameDraft(e.target.value)}
+                  placeholder="起个名字，如 三巨头编程"
+                  aria-label="常用桌名称"
+                  className="h-6 w-36 rounded border border-cta bg-canvas px-2 text-micro text-l1 outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-6 rounded bg-cta px-2 text-micro font-medium text-cta-text"
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSavingPreset(false)}
+                  className="h-6 rounded px-1.5 text-micro text-l4 hover:text-l1"
+                >
+                  取消
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                data-desk-save-preset="1"
+                onClick={() => setSavingPreset(true)}
+                className="ml-auto rounded border border-dashed border-hairline px-2 py-0.5 text-micro text-l3 hover:border-field hover:text-l1"
+              >
+                + 存为常用桌
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 项目目录选择（预设新开模式） */}
         {tab !== "existing" && (
@@ -390,6 +562,11 @@ export default function CollabDeskLauncher({
                       </div>
                     </label>
                   </div>
+                  {slot.roleInstruction && (
+                    <p className="mt-2 truncate text-micro text-l4" title={slot.roleInstruction}>
+                      岗位职责：{slot.roleInstruction}
+                    </p>
+                  )}
                 </div>
               );
             })}

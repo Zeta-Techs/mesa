@@ -4,11 +4,15 @@
  * 与 `src-tauri/src/desk_broker.rs` 共用同一套 camelCase DTO 字段。
  */
 
+import type { ExpertTeamViewModel } from "./expert-teams.ts";
 import type { ChatMessageDto, Profile } from "./types.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 6;
 export const DESK_ROUND_INCREMENT = 6;
+export const DESK_OPEN_PRESET_EVENT = "mesa:open-collab-desk-preset";
+const DESK_SAVED_PRESETS_KEY = "ccode.collabDesk.savedPresets.v1";
+const MAX_SAVED_DESK_PRESETS = 6;
 
 export type DeskMode = "confirm" | "auto";
 
@@ -17,6 +21,8 @@ export interface DeskPaneConfig {
   alias: string;
   canCommand: boolean;
   branch?: string | null;
+  /** 可选：来自专家团预设的该栏岗位职责说明（首句自动带入一次） */
+  roleInstruction?: string | null;
 }
 
 export interface DeskPaneSnapshot {
@@ -187,8 +193,12 @@ export function buildDeskBriefingPrompt(
   });
   const toolCmd = isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
   const modeHint = mode === "auto" ? "自动指挥" : "派活先由用户点放行";
+  const dutyLine = me.roleInstruction?.trim()
+    ? `你的本栏岗位职责：${me.roleInstruction.trim()}\n`
+    : "";
   return (
     `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权，当前模式：${modeHint}]\n` +
+    dutyLine +
     `同桌同伴栏位（各自都是独立完整会话）：\n` +
     `${peerLines.join("\n")}\n` +
     `你可以直接运行以下命令与同伴实时联动，无需让用户手动复制粘贴：\n` +
@@ -198,6 +208,13 @@ export function buildDeskBriefingPrompt(
     `若需要跨栏商讨或派活，请直接调用上述命令推进；拿到结果后如测试失败或有遗漏可继续发指令纠偏，完成后向用户汇总。\n` +
     `[协作桌环境说明结束]\n\n`
   );
+}
+
+/** 为带有专家团岗位说明的非指挥栏在首句附带简洁职责声明（仅附带一次） */
+export function buildPaneRoleBriefing(alias: string, roleInstruction?: string | null): string {
+  const duty = roleInstruction?.trim();
+  if (!duty) return "";
+  return `[Mesa 多栏协作桌 · 你当前负责「${alias}」岗位：${duty}]\n\n`;
 }
 
 /** 包装跨栏送达目标栏的消息抬头，让用户与目标 Agent 一眼看清来源和轮次 */
@@ -231,6 +248,8 @@ export interface DeskLaunchSlotDraft {
   id: string;
   alias: string;
   roleLabel: string;
+  /** 可选：来自专家团预设的该栏岗位职责说明 */
+  roleInstruction?: string;
   canCommand: boolean;
   permission: "discuss" | "ask" | "auto";
   agentId: string;
@@ -240,6 +259,25 @@ export interface DeskLaunchSlotDraft {
   isolateWorktree: boolean;
   /** 若选择直接拉入已打开的标签则填 tabId，否则新开标签 */
   existingTabId: string | null;
+}
+
+export interface SavedDeskPreset {
+  id: string;
+  name: string;
+  mode: DeskMode;
+  allowAllCommand: boolean;
+  slots: Array<{
+    alias: string;
+    roleLabel: string;
+    roleInstruction?: string;
+    canCommand: boolean;
+    permission: "discuss" | "ask" | "auto";
+    agentId: string;
+    profileId: string;
+    model: string;
+    isolateWorktree: boolean;
+  }>;
+  savedAt: number;
 }
 
 /**
@@ -318,4 +356,218 @@ export function sanitizeDeskPaneIds(
   push(activeId);
   for (const id of extraTabIds) push(id);
   return out;
+}
+
+/**
+ * 将「专家团」模板一键映射为 2～4 栏协作桌配置：
+ * - 岗位并行团（如软件研发专家团 / 项目策划与交付团）：逐岗映射，只读顾问走 discuss，代码动手岗位默认勾独立 Git 分支；
+ * - 科研流程团：取关键主线步骤（最多 3 栏）+ 只读审稿把关（共 ≤4 栏），首栏默认持指挥权。
+ */
+export function buildDeskSlotsFromExpertTeam(
+  team: Pick<ExpertTeamViewModel, "id" | "source" | "workMode" | "name" | "members" | "roleExperts">,
+  profiles: readonly Profile[],
+): DeskLaunchSlotDraft[] {
+  const usable = profiles.filter((p) => !p.slotMissing);
+  const pickFor = (preferred: string[], idx: number): Profile | null => {
+    for (const ag of preferred) {
+      const hit = usable.find((p) => p.agent === ag);
+      if (hit) return hit;
+    }
+    return usable[idx % Math.max(1, usable.length)] ?? null;
+  };
+  const prefByIndex: string[][] = [
+    ["agy", "claude-code", "codex", "gemini"],
+    ["codex", "claude-code", "opencode", "qwen"],
+    ["claude-code", "gemini", "kimi", "codex"],
+    ["codex", "qwen", "claude-code", "agy"],
+  ];
+
+  const usedAliases: string[] = [];
+  const nextAlias = (raw: string) => {
+    const clean = raw.trim().slice(0, 12) || "成员";
+    const low = clean.toLowerCase();
+    if (!usedAliases.some((x) => x.toLowerCase() === low)) {
+      usedAliases.push(clean);
+      return clean;
+    }
+    let k = 2;
+    while (usedAliases.some((x) => x.toLowerCase() === `${low}-${k}`)) k += 1;
+    const cand = `${clean}-${k}`;
+    usedAliases.push(cand);
+    return cand;
+  };
+
+  if (team.source === "role" && team.roleExperts && team.roleExperts.length >= 2) {
+    return team.roleExperts.slice(0, MAX_DESK_PANES).map((exp, idx) => {
+      const isAdvisor = exp.role !== "specialist" || exp.permission === "discuss";
+      const prof = pickFor(
+        isAdvisor ? ["claude-code", "agy", "gemini", "kimi"] : prefByIndex[idx % prefByIndex.length],
+        idx,
+      );
+      return {
+        id: `team-${exp.id}-${idx}`,
+        alias: nextAlias(exp.name),
+        roleLabel: isAdvisor ? `${exp.name} · 只读` : `${exp.name} · 动手`,
+        roleInstruction: (exp.instructions || exp.summary || "").trim().slice(0, 260),
+        canCommand: idx === 0,
+        permission: isAdvisor ? "discuss" : "auto",
+        agentId: prof?.agent ?? "claude-code",
+        profileId: prof?.id ?? "",
+        model: prof?.models?.[0] ?? "",
+        isolateWorktree: !isAdvisor && team.workMode === "coding",
+        existingTabId: null,
+      };
+    });
+  }
+
+  const members = team.members.slice(0, MAX_DESK_PANES - 1);
+  const out: DeskLaunchSlotDraft[] = members.map((m, idx) => {
+    const prof = pickFor(prefByIndex[idx % prefByIndex.length], idx);
+    return {
+      id: `step-${idx}`,
+      alias: nextAlias(m.shortName || m.name),
+      roleLabel: m.name,
+      roleInstruction: (m.roleSummary || m.briefOneLine || "").trim().slice(0, 240),
+      canCommand: idx === 0,
+      permission: "auto",
+      agentId: prof?.agent ?? "claude-code",
+      profileId: prof?.id ?? "",
+      model: prof?.models?.[0] ?? "",
+      isolateWorktree: false,
+      existingTabId: null,
+    };
+  });
+  // 科研流程团末尾补一位只读审稿把关栏，形成「推进 + 审稿」闭环
+  if (out.length < MAX_DESK_PANES) {
+    const revProf = pickFor(["claude-code", "gemini", "agy", "kimi"], out.length);
+    out.push({
+      id: "step-reviewer",
+      alias: nextAlias("审稿把关"),
+      roleLabel: "审稿人 · 只读",
+      roleInstruction: "只读审阅同桌产出的方案、文献依据、逻辑与格式，按严重度提出可操作修改意见，绝不改文件。",
+      canCommand: false,
+      permission: "discuss",
+      agentId: revProf?.agent ?? "claude-code",
+      profileId: revProf?.id ?? "",
+      model: revProf?.models?.[0] ?? "",
+      isolateWorktree: false,
+      existingTabId: null,
+    });
+  }
+  return out;
+}
+
+/** 读取用户保存在本机的常用协作桌配置（不含任何密钥） */
+export function loadSavedDeskPresets(): SavedDeskPreset[] {
+  try {
+    const raw = localStorage.getItem(DESK_SAVED_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (x): x is SavedDeskPreset =>
+          Boolean(x && typeof x.id === "string" && typeof x.name === "string" && Array.isArray(x.slots) && x.slots.length >= 2),
+      )
+      .slice(0, MAX_SAVED_DESK_PRESETS);
+  } catch {
+    return [];
+  }
+}
+
+/** 新增或按名称覆盖保存一套常用协作桌配置 */
+export function saveDeskPreset(
+  name: string,
+  mode: DeskMode,
+  allowAllCommand: boolean,
+  slots: readonly DeskLaunchSlotDraft[],
+): SavedDeskPreset[] {
+  const cleanName = name.trim().slice(0, 24);
+  if (!cleanName || slots.length < 2) return loadSavedDeskPresets();
+  const existing = loadSavedDeskPresets();
+  const nextEntry: SavedDeskPreset = {
+    id: `preset-${Date.now().toString(36)}`,
+    name: cleanName,
+    mode,
+    allowAllCommand,
+    slots: slots.slice(0, MAX_DESK_PANES).map((s) => ({
+      alias: s.alias.trim() || "对话",
+      roleLabel: s.roleLabel,
+      roleInstruction: s.roleInstruction,
+      canCommand: s.canCommand,
+      permission: s.permission,
+      agentId: s.agentId,
+      profileId: s.profileId,
+      model: s.model,
+      isolateWorktree: s.isolateWorktree,
+    })),
+    savedAt: Date.now(),
+  };
+  const deduped = existing.filter((p) => p.name.toLowerCase() !== cleanName.toLowerCase());
+  const next = [nextEntry, ...deduped].slice(0, MAX_SAVED_DESK_PRESETS);
+  try {
+    localStorage.setItem(DESK_SAVED_PRESETS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
+/** 删除一套已保存的常用协作桌 */
+export function deleteSavedDeskPreset(presetId: string): SavedDeskPreset[] {
+  const next = loadSavedDeskPresets().filter((p) => p.id !== presetId);
+  try {
+    localStorage.setItem(DESK_SAVED_PRESETS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
+/** 将已保存的常用桌还原为可编辑的栏位草稿（自动兼容已删连接的平滑回落） */
+export function applySavedPresetToSlots(
+  preset: SavedDeskPreset,
+  profiles: readonly Profile[],
+): DeskLaunchSlotDraft[] {
+  const usable = profiles.filter((p) => !p.slotMissing);
+  return preset.slots.slice(0, MAX_DESK_PANES).map((s, idx) => {
+    const matched =
+      usable.find((p) => p.id === s.profileId) ??
+      usable.find((p) => p.agent === s.agentId) ??
+      usable[idx % Math.max(1, usable.length)] ??
+      null;
+    const model =
+      matched && s.model && matched.models.includes(s.model)
+        ? s.model
+        : s.model || matched?.models?.[0] || "";
+    return {
+      id: `saved-${idx}-${Date.now().toString(36)}`,
+      alias: s.alias,
+      roleLabel: s.roleLabel,
+      roleInstruction: s.roleInstruction,
+      canCommand: s.canCommand,
+      permission: s.permission,
+      agentId: matched?.agent ?? s.agentId,
+      profileId: matched?.id ?? "",
+      model,
+      isolateWorktree: s.isolateWorktree,
+      existingTabId: null,
+    };
+  });
+}
+
+let pendingDeskTeamId: string | null = null;
+
+/** 跨页请求：从专家团页点击「摆上多栏协作桌」后通知运行页打开并预填该团 */
+export function requestOpenCollabDeskWithTeam(teamId: string): void {
+  pendingDeskTeamId = teamId;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(DESK_OPEN_PRESET_EVENT, { detail: { teamId } }));
+  }
+}
+
+export function consumePendingDeskTeamId(): string | null {
+  const val = pendingDeskTeamId;
+  pendingDeskTeamId = null;
+  return val;
 }
