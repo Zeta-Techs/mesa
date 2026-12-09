@@ -97,38 +97,62 @@ fn tray_icon(app: &AppHandle) -> Result<tauri::image::Image<'static>, String> {
         .ok_or_else(|| "无窗口图标，无法建托盘".to_string())
 }
 
-fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
-    let store = app.state::<ProfileStore>();
+struct TrayCheckSpec {
+    id: String,
+    label: String,
+    enabled: bool,
+    checked: bool,
+}
+
+struct TrayAgentSubmenuSpec {
+    agent: &'static str,
+    display_name: &'static str,
+    conflict_line: Option<String>,
+    current_line: Option<String>,
+    unsupported_hint: Option<&'static str>,
+    stale_line: Option<String>,
+    checks: Vec<TrayCheckSpec>,
+}
+
+struct TrayMenuSpec {
+    desk_pet_enabled: bool,
+    agents: Vec<TrayAgentSubmenuSpec>,
+}
+
+/// 复用 `drift_status` 已做完的磁盘比对结果，避免对同一条激活连接再跑一遍 `dry_run_matches`
+fn cached_dry_run_from_drift(
+    profile_id: &str,
+    recorded_id: Option<&str>,
+    drift_status: &str,
+    external_match: Option<&str>,
+) -> Option<bool> {
+    if external_match == Some(profile_id) {
+        return Some(true);
+    }
+    if external_match.is_none() && recorded_id == Some(profile_id) {
+        if drift_status == "matches" {
+            return Some(true);
+        }
+        if drift_status == "drifted" {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// 纯数据准备阶段：全部磁盘/SQLite 比对在后台线程一口气做完，再统一交给 Tauri 切主线程建菜单，
+/// 避免边扫描磁盘边反复跨线程构造单个菜单项。
+fn prepare_menu_spec(store: &ProfileStore) -> TrayMenuSpec {
     let profiles = store.list().unwrap_or_default();
     let settings = settings::read_current();
     let active = settings.active_global_profiles.unwrap_or_default();
-
-    let show = MenuItem::with_id(app, "show", "打开 Mesa", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let capture = MenuItem::with_id(app, "screen-capture", "随手抓一屏进对话", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let quit =
-        MenuItem::with_id(app, "quit", "退出 Mesa", true, None::<&str>).map_err(|e| e.to_string())?;
-    let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
-
-    // 桌宠开关（2026-11-09）：勾上在桌面上显示小桌，与设置 → 通用「桌宠」同一项
-    let pet = CheckMenuItem::with_id(
-        app,
-        "desk-pet",
-        "在桌面上显示小桌",
-        true,
-        settings.desk_pet_enabled.unwrap_or(false),
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> =
-        vec![Box::new(show), Box::new(capture), Box::new(pet)];
     let costs = month_costs();
     let rate = settings.rate_usd_cny.filter(|r| *r > 0.0).unwrap_or(7.2);
     let switchers = crate::dirs::home_dir()
         .map(|h| global_config::other_switchers_present(&h))
         .unwrap_or_default();
 
+    let mut agents = Vec::new();
     for spec in agent_specs::all_agent_specs() {
         let agent = spec.id;
         let list: Vec<_> = profiles
@@ -145,18 +169,25 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
             && global_config::set_global_conflict_message(agent).is_some()
             && !crate::settings::global_conflict_acked(agent);
         let recorded = active.get(agent).cloned();
-        let drift = global_config::drift_status(&store, agent);
+        let drift = global_config::drift_status(store, agent);
         let drifted = drift.status == "drifted";
         let external_match = drift.active_profile_id.clone();
         let effective_recorded = external_match.as_deref().or(recorded.as_deref());
         let mut dry_any_ok = false;
         let mut dry_failed = false;
-        let mut checks = Vec::new();
+        let mut checks = Vec::with_capacity(list.len());
         for p in &list {
             let agy_api_only_launch = p.agent == "agy" && p.account_type != AccountType::Official;
-            // 官方账号能 dry-run 的（Codex：只改几行）同样按磁盘比对出勾选
+            // 官方账号能 dry-run 的（Codex：只改几行）同样按磁盘比对出勾选；
+            // 已由 drift_status 比对过的激活连接直接复用结果，避免二次读盘
             let matched = if set_global_ok && !agy_api_only_launch {
-                global_config::dry_run_matches(&store, p)
+                cached_dry_run_from_drift(
+                    &p.id,
+                    recorded.as_deref(),
+                    &drift.status,
+                    external_match.as_deref(),
+                )
+                .or_else(|| global_config::dry_run_matches(store, p))
             } else {
                 None
             };
@@ -185,75 +216,143 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
                 label.push_str("（已被外部修改）");
             }
             let enabled = set_global_ok && !p.slot_missing && !agy_api_only_launch;
-            let item = CheckMenuItem::with_id(
-                app,
-                format!("bind:{}", p.id),
+            checks.push(TrayCheckSpec {
+                id: format!("bind:{}", p.id),
                 label,
                 enabled,
                 checked,
-                None::<&str>,
-            )
-            .map_err(|e| e.to_string())?;
-            checks.push(item);
+            });
         }
-        let mut sub_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
-        if conflict {
-            // 挡路时托盘不写盘：首行可点，去连接页走二次确认
-            let line = MenuItem::with_id(
-                app,
-                format!("conflict:{agent}"),
-                conflict_line(&switchers),
-                true,
-                None::<&str>,
-            )
-            .map_err(|e| e.to_string())?;
-            sub_items.push(Box::new(line));
-        }
-        if let Some(pid) = effective_recorded {
-            if let Some(p) = list.iter().find(|x| x.id == pid) {
+
+        let current_line = effective_recorded.and_then(|pid| {
+            list.iter().find(|x| x.id == pid).map(|p| {
                 let cost_txt = p
                     .gateway_id
                     .as_deref()
                     .and_then(|gid| costs.get(gid).copied().flatten())
                     .map(|usd| format!(" · 网关近 30 天 ¥{:.1}", usd * rate))
                     .unwrap_or_default();
-                let status = MenuItem::with_id(
-                    app,
-                    format!("cur:{agent}"),
-                    format!("当前：{}{cost_txt}", p.name),
-                    false,
-                    None::<&str>,
-                )
-                .map_err(|e| e.to_string())?;
-                sub_items.push(Box::new(status));
-            }
+                format!("当前：{}{cost_txt}", p.name)
+            })
+        });
+        let unsupported_hint = match spec.set_global {
+            crate::agent_specs::SetGlobalCap::Unsupported(reason) if !set_global_ok => Some(reason),
+            _ => None,
+        };
+        let stale_msg = if set_global_ok && !dry_any_ok && dry_failed {
+            Some(stale_line(&switchers))
+        } else {
+            None
+        };
+        agents.push(TrayAgentSubmenuSpec {
+            agent,
+            display_name: spec.display_name,
+            conflict_line: conflict.then(|| conflict_line(&switchers)),
+            current_line,
+            unsupported_hint,
+            stale_line: stale_msg,
+            checks,
+        });
+    }
+
+    TrayMenuSpec {
+        desk_pet_enabled: settings.desk_pet_enabled.unwrap_or(false),
+        agents,
+    }
+}
+
+fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
+    let store = app.state::<ProfileStore>();
+    let spec = prepare_menu_spec(&store);
+
+    let show = MenuItem::with_id(app, "show", "打开 Mesa", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let capture = MenuItem::with_id(app, "screen-capture", "随手抓一屏进对话", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit =
+        MenuItem::with_id(app, "quit", "退出 Mesa", true, None::<&str>).map_err(|e| e.to_string())?;
+    let sep = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+
+    // 桌宠开关（2026-11-09）：勾上在桌面上显示小桌，与设置 → 通用「桌宠」同一项
+    let pet = CheckMenuItem::with_id(
+        app,
+        "desk-pet",
+        "在桌面上显示小桌",
+        true,
+        spec.desk_pet_enabled,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> =
+        vec![Box::new(show), Box::new(capture), Box::new(pet)];
+
+    for ag in spec.agents {
+        let mut sub_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
+        if let Some(line_txt) = ag.conflict_line {
+            let line = MenuItem::with_id(
+                app,
+                format!("conflict:{}", ag.agent),
+                line_txt,
+                true,
+                None::<&str>,
+            )
+            .map_err(|e| e.to_string())?;
+            sub_items.push(Box::new(line));
         }
-        if !set_global_ok {
-            if let crate::agent_specs::SetGlobalCap::Unsupported(reason) = spec.set_global {
-                let hint =
-                    MenuItem::with_id(app, format!("hint:{agent}"), reason, false, None::<&str>)
-                        .map_err(|e| e.to_string())?;
-                sub_items.push(Box::new(hint));
-            }
-        } else if !dry_any_ok && dry_failed {
+        if let Some(cur_txt) = ag.current_line {
+            let status = MenuItem::with_id(
+                app,
+                format!("cur:{}", ag.agent),
+                cur_txt,
+                false,
+                None::<&str>,
+            )
+            .map_err(|e| e.to_string())?;
+            sub_items.push(Box::new(status));
+        }
+        if let Some(reason) = ag.unsupported_hint {
             let hint = MenuItem::with_id(
                 app,
-                format!("stale:{agent}"),
-                stale_line(&switchers),
+                format!("hint:{}", ag.agent),
+                reason,
+                false,
+                None::<&str>,
+            )
+            .map_err(|e| e.to_string())?;
+            sub_items.push(Box::new(hint));
+        } else if let Some(stale_txt) = ag.stale_line {
+            let hint = MenuItem::with_id(
+                app,
+                format!("stale:{}", ag.agent),
+                stale_txt,
                 false,
                 None::<&str>,
             )
             .map_err(|e| e.to_string())?;
             sub_items.push(Box::new(hint));
         }
-        for c in checks {
-            sub_items.push(Box::new(c));
+        for c in ag.checks {
+            let item = CheckMenuItem::with_id(
+                app,
+                c.id,
+                c.label,
+                c.enabled,
+                c.checked,
+                None::<&str>,
+            )
+            .map_err(|e| e.to_string())?;
+            sub_items.push(Box::new(item));
         }
         let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
             sub_items.iter().map(|b| b.as_ref()).collect();
-        let sub =
-            Submenu::with_id_and_items(app, format!("ag:{agent}"), spec.display_name, true, &refs)
-                .map_err(|e| e.to_string())?;
+        let sub = Submenu::with_id_and_items(
+            app,
+            format!("ag:{}", ag.agent),
+            ag.display_name,
+            true,
+            &refs,
+        )
+        .map_err(|e| e.to_string())?;
         items.push(Box::new(sub));
     }
 
@@ -409,5 +508,14 @@ mod tests {
         assert!(stale_line(&["magpie"]).ends_with("多半是 magpie"));
         assert!(stale_line(&["cc-switch", "magpie"]).ends_with("多半是 cc-switch 或 magpie"));
         assert!(!stale_line(&[]).contains("多半"));
+    }
+
+    #[test]
+    fn drift_result_reuses_active_profile_match_without_hiding_others() {
+        assert_eq!(cached_dry_run_from_drift("p1", Some("p1"), "matches", None), Some(true));
+        assert_eq!(cached_dry_run_from_drift("p1", Some("p1"), "drifted", None), Some(false));
+        assert_eq!(cached_dry_run_from_drift("p2", Some("p1"), "matches", None), None);
+        assert_eq!(cached_dry_run_from_drift("p2", Some("p1"), "matches", Some("p2")), Some(true));
+        assert_eq!(cached_dry_run_from_drift("p1", Some("p1"), "never_written", None), None);
     }
 }

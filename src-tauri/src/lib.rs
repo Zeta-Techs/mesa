@@ -349,24 +349,20 @@ pub fn run() {
             mobile_workbench::start_at_setup(app.handle().clone());
             // 桌宠：设置里开着就建小窗（desk_pet.rs）
             desk_pet::setup(app.handle());
-            // 托盘菜单要逐个连接比对磁盘配置（开发版实测 2.5 秒）。Windows 上放后台线程建：setup 占着主线程时
-            // WebView2 出不了画面，启动窗口要么一直隐身、要么到点露出一块白（main_window.rs）。
-            // 托盘与菜单项 tauri 会自己转到主线程建，托盘页「刷新」也是从后台线程调同一个 rebuild。
-            // macOS 照旧在 setup 里同步建（那边启动画面不受这段影响，不动）
-            let build_tray = |app: &tauri::AppHandle| {
-                if let Err(e) = tray::setup(app) {
-                    logbuf::record("warn", "tray", &format!("托盘初始化失败: {e}"));
-                }
-                // 托盘建好后再挂：应用图标外观要连托盘一起换
-                app_icon::apply_saved(app);
-            };
-            #[cfg(windows)]
+            // 托盘菜单要逐个连接比对磁盘配置并读近 30 天汇总（含 SQLite 与多份 CLI 配置）。
+            // 三平台统一放后台线程建，避免 setup 阶段阻塞主线程与首屏窗口出现；
+            // 托盘与菜单项创建由 Tauri 自动切回主线程，app_icon::apply_saved 在 macOS 同样通过
+            // run_on_main_thread 执行，tray::rebuild 内置静态互斥锁保证与前端手动刷新串行不重影。
             {
                 let handle = app.handle().clone();
-                std::thread::spawn(move || build_tray(&handle));
+                std::thread::spawn(move || {
+                    if let Err(e) = tray::setup(&handle) {
+                        logbuf::record("warn", "tray", &format!("托盘初始化失败: {e}"));
+                    }
+                    // 托盘建好后再挂：非 macOS 应用图标外观要连托盘一起换
+                    app_icon::apply_saved(&handle);
+                });
             }
-            #[cfg(not(windows))]
-            build_tray(app.handle());
             // Windows 老用户：已开的精确注意力钩子若还是旧版内联写法（从不生效），后台换成新写法；
             // 之后（三平台）给开着的 Gemini 钩子补上名字（hooks::refresh_gemini_hook_name）
             #[cfg(windows)]
