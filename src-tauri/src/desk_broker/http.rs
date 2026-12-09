@@ -2,12 +2,16 @@
 
 use super::cli::url_decode_simple;
 use super::support::{
-    capture_git_baseline, clip_chars, emit_history_entry, git_changes_summary, header_val,
-    json_resp, resolve_caller, resolve_target, SendRequestBody,
+    clip_chars, emit_history_entry, git_changes_summary, header_val, json_resp, resolve_caller,
+    resolve_target, SendRequestBody,
 };
 use super::{
     BrokerInner, DeskPaneSnapshot, PendingDelivery, DEFAULT_WAIT_TIMEOUT_SECS, MAX_MESSAGE_CHARS,
     MAX_REPLY_CHARS, MAX_WAIT_TIMEOUT_SECS, UNLIMITED_MAX_ROUNDS,
+};
+use crate::agent_dispatch::{
+    capture_git_baseline, classify_readonly_capability, ensure_no_embedded_secrets,
+    ensure_valid_depth, normalize_scope_rules, open_dispatch_run_ledger, ReadonlyCapability,
 };
 use crate::sessions::redact_sensitive_text;
 use std::io::Read;
@@ -90,6 +94,29 @@ fn handle_list(
         .panes
         .iter()
         .map(|p| {
+            let ro = classify_readonly_capability(&p.agent_id, &p.permission_tier, p.native_mode);
+            let shared_with: Vec<String> = guard
+                .state
+                .panes
+                .iter()
+                .filter(|other| {
+                    other.tab_id != p.tab_id
+                        && !p.cwd.trim().is_empty()
+                        && p.cwd.trim() != "~"
+                        && !other.cwd.trim().is_empty()
+                        && crate::paths::same_path(&p.cwd, &other.cwd)
+                })
+                .map(|other| other.alias.clone())
+                .collect();
+            let isolation = if p.isolated_worktree
+                || p.branch
+                    .as_deref()
+                    .is_some_and(|b| b.starts_with("desk/"))
+            {
+                "worktree"
+            } else {
+                "shared"
+            };
             serde_json::json!({
                 "alias": p.alias,
                 "isMe": me_id.as_deref() == Some(p.tab_id.as_str()),
@@ -98,6 +125,11 @@ fn handle_list(
                 "model": p.model,
                 "cwd": p.cwd,
                 "branch": p.branch,
+                "permission": p.permission_tier,
+                "readonlyLevel": ro.as_str(),
+                "readonlyLabel": ro.label_zh(),
+                "isolation": isolation,
+                "sharedWith": shared_with,
                 "status": pane_status_label(p, true),
             })
         })
@@ -181,32 +213,73 @@ fn handle_send(
             return;
         }
     };
-    let clean_msg = redact_sensitive_text(&clip_chars(&req_body.message, MAX_MESSAGE_CHARS));
-    if clean_msg.is_empty() {
+    let raw_trimmed = req_body.message.trim();
+    if raw_trimmed.is_empty() {
         let _ = rq.respond(json_resp(
             400,
             serde_json::json!({ "ok": false, "error": "消息内容不能为空" }),
         ));
         return;
     }
+    let verify_clean = req_body
+        .verify
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(400).collect::<String>());
+    // 统一派活单安全红线：消息正文与验收命令命中疑似密钥一律直接拒收（不打码放行）
+    if let Err(secret_err) = ensure_no_embedded_secrets(&[
+        ("消息正文", raw_trimmed),
+        ("验收命令", verify_clean.as_deref().unwrap_or("")),
+    ]) {
+        let _ = rq.respond(json_resp(
+            400,
+            serde_json::json!({ "ok": false, "error": secret_err }),
+        ));
+        return;
+    }
+    if let Err(depth_err) = ensure_valid_depth(1) {
+        let _ = rq.respond(json_resp(
+            400,
+            serde_json::json!({ "ok": false, "error": depth_err }),
+        ));
+        return;
+    }
+    let scope_clean = normalize_scope_rules(&req_body.scope);
+    let clean_msg = redact_sensitive_text(&clip_chars(raw_trimmed, MAX_MESSAGE_CHARS));
 
     let timeout_secs = req_body
         .timeout_secs
         .unwrap_or(DEFAULT_WAIT_TIMEOUT_SECS)
         .clamp(5, MAX_WAIT_TIMEOUT_SECS);
 
-    // 自动模式立即可发时，先在锁外预采目标目录的 Git 基线（持锁期间绝不跑 git 子进程）
-    let pre_baseline_cwd = {
+    let delivery_id = format!("desk-{}", uuid::Uuid::new_v4());
+    // 自动模式立即可发时，先在锁外预采目标目录的 Git 基线并建 Run 账本（持锁期间绝不跑 git 子进程或写 SQLite）
+    let pre_auto_meta = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.state.active && !guard.state.paused && guard.state.mode == "auto" {
-            resolve_target(&guard.state, &req_body.target)
-                .ok()
-                .map(|t| t.cwd.clone())
+            let from_alias = resolve_caller(&guard.state, caller_tab, caller_cwd)
+                .map(|c| c.alias.clone())
+                .unwrap_or_else(|| "同伴".into());
+            resolve_target(&guard.state, &req_body.target).ok().map(|t| {
+                let ro = classify_readonly_capability(&t.agent_id, &t.permission_tier, t.native_mode);
+                (from_alias, t.alias.clone(), t.agent_id.clone(), t.cwd.clone(), ro)
+            })
         } else {
             None
         }
     };
-    let pre_baseline = pre_baseline_cwd.as_deref().and_then(capture_git_baseline);
+    let pre_baseline = pre_auto_meta
+        .as_ref()
+        .and_then(|m| capture_git_baseline(&m.3));
+    let pre_run_id = pre_auto_meta.as_ref().and_then(|m| {
+        let perm = if m.4 == ReadonlyCapability::Writable {
+            "write_tree"
+        } else {
+            "discuss"
+        };
+        open_dispatch_run_ledger(&delivery_id, &m.0, &m.1, &m.2, &m.3, perm)
+    });
 
     // 机械护栏校验 + 入队
     let (
@@ -326,7 +399,6 @@ fn handle_send(
             .as_ref()
             .map(|c| c.alias.clone())
             .unwrap_or_else(|| "同伴".into());
-        let delivery_id = format!("desk-{}", uuid::Uuid::new_v4());
         let needs_approval = guard.state.mode != "auto";
         let notify_on_finish = !req_body.wait && req_body.notify_on_finish;
         let batch_clean = req_body
@@ -335,6 +407,8 @@ fn handle_send(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(48).collect::<String>());
+        let target_readonly =
+            classify_readonly_capability(&target.agent_id, &target.permission_tier, target.native_mode);
         let track_completion = req_body.wait || notify_on_finish;
         guard.state.round_count += 1;
         let round_num = guard.state.round_count;
@@ -347,12 +421,17 @@ fn handle_send(
                 delivery_id.clone(),
                 PendingDelivery {
                     id: delivery_id.clone(),
+                    run_id: if !needs_approval { pre_run_id.clone() } else { None },
                     desk_id: desk_id.clone(),
                     from_tab_id: from_tab_id.clone(),
                     from_alias: from_alias.clone(),
                     target_tab_id: target.tab_id.clone(),
                     target_alias: target.alias.clone(),
+                    target_agent: target.agent_id.clone(),
                     target_cwd: target.cwd.clone(),
+                    target_readonly,
+                    scope: scope_clean.clone(),
+                    verify_cmd: verify_clean.clone(),
                     git_baseline: if !needs_approval { pre_baseline } else { None },
                     message: clean_msg.clone(),
                     approved: !needs_approval,
@@ -365,6 +444,8 @@ fn handle_send(
                     waiter: waiter.clone(),
                 },
             );
+        } else if let Some(ref rid) = pre_run_id {
+            crate::agent_dispatch::close_dispatch_run_ledger(Some(rid), "completed", Some(0), None);
         }
 
         let ev_name = if needs_approval {
@@ -380,6 +461,8 @@ fn handle_send(
             "targetTabId": target.tab_id,
             "targetAlias": target.alias,
             "message": clean_msg,
+            "scope": scope_clean,
+            "verify": verify_clean,
             "roundNumber": round_num,
             "maxRounds": max_rounds,
             "wait": req_body.wait,
@@ -401,6 +484,7 @@ fn handle_send(
                 &clean_msg,
                 "",
                 "",
+                None,
                 None,
                 0,
             );
@@ -475,6 +559,7 @@ fn handle_send(
                     "maxRounds": res.max_rounds,
                     "reply": res.reply,
                     "changedFiles": res.changed_files,
+                    "verdict": res.verdict,
                     "error": res.error,
                 }),
             ));
@@ -509,6 +594,7 @@ fn handle_send(
                     &d.message,
                     "",
                     "",
+                    None,
                     Some(&err_msg),
                     d.started_at.elapsed().as_millis() as u64,
                 );

@@ -148,6 +148,20 @@ export default function CollabDeskHistoryPopover({
                   </p>
                 )}
 
+                {item.verdictHeader && (
+                  <p
+                    className={`rounded-md px-2 py-1 font-mono text-micro ${
+                      item.verdictStatus === "passed"
+                        ? "bg-done/10 text-done"
+                        : item.verdictStatus === "failed"
+                          ? "bg-err-bg/40 text-err-text"
+                          : "bg-inset/60 text-l3"
+                    }`}
+                  >
+                    {item.verdictHeader}
+                  </p>
+                )}
+
                 {item.replyPreview && (
                   <p className="line-clamp-3 text-micro leading-relaxed text-l3">
                     <span className="text-l4">回传：</span>

@@ -203,8 +203,8 @@ export function parseDeskShellCommand(
   }
   // 跳过前导选项后取第一个位置参数作为目标昵称
   const cleaned = tail
-    .replace(/--(?:batch|file|timeout)\s+(?:"[^"]+"|'[^']+'|\S+)/g, "")
-    .replace(/--(?:wait|no-wait|async)\b/g, "")
+    .replace(/--(?:batch|file|timeout|scope|verify)\s+(?:"[^"]+"|'[^']+'|\S+)/g, "")
+    .replace(/--(?:wait|no-wait|async|diff)\b/g, "")
     .trim();
   const posMatch = /^("[^"]+"|'[^']+'|\S+)/.exec(cleaned);
   const target = posMatch ? stripQuotes(posMatch[1]!) : undefined;

@@ -505,6 +505,21 @@ export default function CollabDeskPaneHead({
             </span>
           </div>
 
+          {(Boolean(pendingDelivery.scope?.length) || Boolean(pendingDelivery.verify)) && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5 text-micro text-l3">
+              {pendingDelivery.scope && pendingDelivery.scope.length > 0 && (
+                <span className="rounded border border-hairline bg-canvas/80 px-1.5 py-0.5 font-mono">
+                  范围：{pendingDelivery.scope.join(", ")}
+                </span>
+              )}
+              {pendingDelivery.verify && (
+                <span className="rounded border border-warn-bd/60 bg-warn-bg/40 px-1.5 py-0.5 font-mono text-warn-text">
+                  完工自动跑验收：{pendingDelivery.verify}
+                </span>
+              )}
+            </div>
+          )}
+
           {editingDeliveryId === pendingDelivery.deliveryId ? (
             <textarea
               value={editedMsg}

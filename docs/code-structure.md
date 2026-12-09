@@ -1445,6 +1445,7 @@ src-tauri/src/
   desk_broker/cli.rs         # `mesa_helper desk list|read|send` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
   desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send` 与统一栏位状态文案，自 desk_broker.rs 拆出）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
+  agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一管含密钥硬拒收、十家 CLI 硬/软只读能力表、派发瞬间 Git 基线与增量统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本建档与收尾（先由 desk_broker 接入，供 tell / delegation 渐进复用）
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）

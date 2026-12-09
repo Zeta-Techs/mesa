@@ -1429,8 +1429,14 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             let options = permission_options(&params);
             let discuss = ch.acp.lock().map(|s| s.discuss).unwrap_or(false);
             if discuss && is_mutating(&params) {
-                // 只讨论档：要执行 / 改文件的一律拒，不交给人点（这类对话本来就不动手）。这家没给拒绝项也必须回包
-                // （按 ACP 回 cancelled），不然同步等审批结果的 CLI 永远卡在这一轮
+                if is_safe_mesa_coord_command(&params) {
+                    if let Some(opt) = pick_option(&options, "allow") {
+                        let _ = write_line(writer, &selected(id, &opt));
+                        return;
+                    }
+                }
+                // 只讨论档：除无副作用的 Mesa 跨栏/看一眼工具外，要执行或改文件的一律拒，不交给人点。
+                // 这家没给拒绝项也必须回包（按 ACP 回 cancelled），不然同步等审批结果的 CLI 永远卡在这一轮
                 let reply = match pick_option(&options, "deny") {
                     Some(opt) => selected(id, &opt),
                     None => cancelled(id),
@@ -1885,6 +1891,142 @@ fn is_mutating(params: &Value) -> bool {
         // Kimi 的审批请求里不带 kind：按标题认
         None => matches!(call.get("title").and_then(Value::as_str), Some("Bash" | "Shell" | "Write" | "Edit" | "StrReplaceFile" | "WriteFile")),
     }
+}
+
+/// 只讨论档（如多栏协作桌的「只读架构统筹」）唯一允许自动放行的命令白名单：
+/// 仅限直接调用 `$MESA_DESK_TOOL desk …` 或 `$MESA_PEEK_TOOL peek|tell …`（兼容前置单引号 heredoc `VAR=$(cat <<'EOF'…EOF)`），
+/// 严禁任何未引号包裹的 `&&` / `;` / `|` / 重定向 `>` `<` 或双引号内的 `$(…)` / 反引号命令替换。
+fn is_safe_mesa_coord_command(params: &Value) -> bool {
+    let call = params.get("toolCall").unwrap_or(&Value::Null);
+    if matches!(call.get("kind").and_then(Value::as_str), Some("edit" | "delete" | "move")) {
+        return false;
+    }
+    let input = tool_input(call);
+    let cmd = input
+        .get("command")
+        .or_else(|| input.get("CommandLine"))
+        .or_else(|| input.get("cmd"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            call.get("title")
+                .and_then(Value::as_str)
+                .filter(|t| !matches!(*t, "Bash" | "Shell" | "Write" | "Edit" | "StrReplaceFile" | "WriteFile"))
+        });
+    cmd.is_some_and(is_safe_mesa_coord_command_str)
+}
+
+fn is_safe_mesa_coord_command_str(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // 兼容前置单引号无展开 heredoc：`MSG=$(cat <<'EOF'\n...\nEOF\n)\n<单行命令>`
+    let invoke_line = if let Some(eq_idx) = trimmed.find("=$(cat <<'") {
+        let var_name = &trimmed[..eq_idx];
+        if var_name.is_empty() || !var_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return false;
+        }
+        let after_open = &trimmed[eq_idx + "=$(cat <<'".len()..];
+        let Some(q_end) = after_open.find('\'') else {
+            return false;
+        };
+        let delim = &after_open[..q_end];
+        if delim.is_empty() || !delim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return false;
+        }
+        let Some(nl) = after_open[q_end + 1..].find('\n') else {
+            return false;
+        };
+        let body_and_rest = &after_open[q_end + 1 + nl + 1..];
+        let closing = format!("\n{delim}\n)");
+        let closing_alt = format!("\n{delim})");
+        let rest = if let Some(pos) = body_and_rest.find(&closing) {
+            &body_and_rest[pos + closing.len()..]
+        } else if let Some(pos) = body_and_rest.find(&closing_alt) {
+            &body_and_rest[pos + closing_alt.len()..]
+        } else if let Some(stripped) = body_and_rest.strip_prefix(&format!("{delim}\n)")) {
+            stripped
+        } else {
+            return false;
+        };
+        rest.trim_start_matches(['\r', '\n', ' ', '\t'])
+    } else {
+        trimmed
+    };
+
+    if invoke_line.is_empty() || invoke_line.contains('\n') || invoke_line.contains('\r') {
+        return false;
+    }
+    // PowerShell 前缀 `& $env:MESA_DESK_TOOL ...` 允许最开头单个 `&`
+    let scan = invoke_line
+        .strip_prefix('&')
+        .map(str::trim_start)
+        .filter(|s| s.starts_with("$env:MESA_"))
+        .unwrap_or(invoke_line);
+
+    // 扫描引号状态：未闭合引号拒；引号外禁 ; | & > < ` $()；双引号内禁 ` 与 $(
+    let bytes = scan.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_double = false;
+                i += 1;
+                continue;
+            }
+            if b == b'`' || (b == b'$' && bytes.get(i + 1) == Some(&b'(')) {
+                return false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'\'' => in_single = true,
+            b'"' => in_double = true,
+            b';' | b'|' | b'&' | b'>' | b'<' | b'`' => return false,
+            b'$' if bytes.get(i + 1) == Some(&b'(') => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    if in_single || in_double {
+        return false;
+    }
+
+    let mut parts = scan.split_whitespace();
+    let prog = parts.next().unwrap_or("").trim_matches(['"', '\'']);
+    let sub = parts.next().unwrap_or("").trim_matches(['"', '\'']);
+    let is_desk_prog = prog == "$MESA_DESK_TOOL"
+        || prog == "${MESA_DESK_TOOL}"
+        || prog == "$env:MESA_DESK_TOOL"
+        || prog.ends_with("/mesa_helper")
+        || prog.ends_with("\\mesa_helper.exe")
+        || prog == "mesa_helper"
+        || prog == "mesa_helper.exe";
+    let is_peek_prog = prog == "$MESA_PEEK_TOOL"
+        || prog == "${MESA_PEEK_TOOL}"
+        || prog == "$env:MESA_PEEK_TOOL"
+        || is_desk_prog;
+
+    (is_desk_prog && sub == "desk") || (is_peek_prog && matches!(sub, "peek" | "tell"))
 }
 
 /// 用户点的（allow | allow_always | deny）→ 这家给的选项编号
@@ -2468,6 +2610,32 @@ mod tests {
             .collect();
         assert_eq!(mode_from_args("grok", &grok_readonly), (None, true));
         assert_eq!(mode_from_args("grok", &a(&["--permission-mode", "default"])), (None, false));
+    }
+
+    #[test]
+    fn discuss_allows_only_safe_mesa_desk_and_peek_commands() {
+        assert!(is_safe_mesa_coord_command_str("\"$MESA_DESK_TOOL\" desk list"));
+        assert!(is_safe_mesa_coord_command_str(
+            "\"$MESA_DESK_TOOL\" desk send Codex \"请修改 src/a.ts && 跑检查\" --scope src/a.ts --verify 'npm test'"
+        ));
+        assert!(is_safe_mesa_coord_command_str("& $env:MESA_DESK_TOOL desk read Claude"));
+        assert!(is_safe_mesa_coord_command_str("\"$MESA_PEEK_TOOL\" peek changes --worker Codex"));
+        assert!(is_safe_mesa_coord_command_str(
+            "MSG=$(cat <<'EOF'\n### 方案\n1. 修改 $(不会展开)\nEOF\n)\n\"$MESA_DESK_TOOL\" desk send Claude \"$MSG\""
+        ));
+        // 越权拼接、重定向、未加单引号 heredoc、双引号命令替换与非协调命令一律硬拦
+        assert!(!is_safe_mesa_coord_command_str("\"$MESA_DESK_TOOL\" desk list && rm -rf /tmp/x"));
+        assert!(!is_safe_mesa_coord_command_str("\"$MESA_DESK_TOOL\" desk list; touch a.txt"));
+        assert!(!is_safe_mesa_coord_command_str("\"$MESA_DESK_TOOL\" desk list > out.txt"));
+        assert!(!is_safe_mesa_coord_command_str("\"$MESA_DESK_TOOL\" desk send Claude \"$(touch pwn)\""));
+        assert!(!is_safe_mesa_coord_command_str("MSG=$(cat <<EOF\n$(touch pwn)\nEOF\n)\n\"$MESA_DESK_TOOL\" desk send Claude \"$MSG\""));
+        assert!(!is_safe_mesa_coord_command_str("npm test"));
+        assert!(!is_safe_mesa_coord_command(&json!({
+            "toolCall": { "kind": "edit", "title": "\"$MESA_DESK_TOOL\" desk list" }
+        })));
+        assert!(is_safe_mesa_coord_command(&json!({
+            "toolCall": { "kind": "execute", "rawInput": { "CommandLine": "\"$MESA_DESK_TOOL\" desk list" } }
+        })));
     }
 
     #[test]

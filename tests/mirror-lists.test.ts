@@ -4,6 +4,7 @@ import test from "node:test";
 import { ASIDE_NATIVE_AGENTS } from "../src/chat-aside.ts";
 import { findCitations } from "../src/chat-cite.ts";
 import { imageGenDirective, stripImageGenDirective } from "../src/chat-image-gen.ts";
+import { classifyPaneReadonlyLevel } from "../src/collab-desk.ts";
 import { INSPECT_AGENTS as CONSULT_INSPECT } from "../src/consult.ts";
 import { WALLET_HOSTS } from "../src/gateway-balance.ts";
 import { probeCandidateRank } from "../src/gateway-draft.ts";
@@ -219,4 +220,26 @@ test("pricing-rows / gateway-draft / model-caps-override / screening-review 与�
     includedMdLine(rec),
     "Catalyst Study — Smith, John, 2024 — Nature — https://doi.org/10.1038/test",
   );
+});
+
+test("collab-desk 十家 CLI 只读能力表与后端 agent_dispatch.rs 同口径", () => {
+  const rustSrc = readFileSync("src-tauri/src/agent_dispatch.rs", "utf8");
+  const nativeBlock = /if native_mode \{[\s\S]*?return match agent_id \{([\s\S]*?)\};[\s\S]*?\}/.exec(rustSrc);
+  const tuiBlock = /match agent_id \{([^}]*ReadonlyCapability::Hard[^}]*)\}\s*\}\s*\/\//.exec(rustSrc);
+  assert.ok(nativeBlock && tuiBlock, "agent_dispatch.rs 找不到 classify_readonly_capability 分支");
+  const nativeHard = [...nativeBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const tuiHard = [...tuiBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  for (const agent of [...new Set([...nativeHard, "custom-cli"])]) {
+    assert.equal(
+      classifyPaneReadonlyLevel(agent, "discuss", true),
+      nativeHard.includes(agent) ? "hard" : "soft",
+      `native:${agent}`,
+    );
+    assert.equal(
+      classifyPaneReadonlyLevel(agent, "discuss", false),
+      tuiHard.includes(agent) ? "hard" : "soft",
+      `tui:${agent}`,
+    );
+    assert.equal(classifyPaneReadonlyLevel(agent, "ask", true), "writable", `writable:${agent}`);
+  }
 });

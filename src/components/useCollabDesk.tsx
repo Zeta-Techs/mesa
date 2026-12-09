@@ -48,6 +48,10 @@ interface TabLite {
   initialTitle?: string | null;
   initialCwd?: string | null;
   initialModel?: string | null;
+  permission?: "discuss" | "write_tree";
+  readonly?: boolean;
+  permissionMode?: NativePermissionMode | null;
+  nativeMode?: boolean;
 }
 
 /**
@@ -320,6 +324,17 @@ export function useCollabDesk({
         st?.attention === "confirm" ||
           sess?.channel?.turn?.status === "awaiting_approval",
       );
+      const branch = meta?.branch ?? autoBranches[tid] ?? null;
+      const permissionTier =
+        tab?.readonly || tab?.permission === "discuss"
+          ? "discuss"
+          : (tab?.permissionMode ?? "ask");
+      const nativeMode = sess?.channel?.kind
+        ? ["acp", "claude-native", "codex", "opencode", "qwen"].includes(sess.channel.kind)
+        : tab?.nativeMode !== false;
+      const isolatedWorktree = Boolean(
+        meta?.branch || (branch && branch.startsWith("desk/")),
+      );
       return {
         tabId: tid,
         alias,
@@ -327,7 +342,10 @@ export function useCollabDesk({
         agentId,
         model,
         cwd,
-        branch: meta?.branch ?? autoBranches[tid] ?? null,
+        branch,
+        permissionTier,
+        nativeMode,
+        isolatedWorktree,
         running: isRunning,
         busy,
         awaitingConfirm,
@@ -361,6 +379,9 @@ export function useCollabDesk({
         p.model,
         p.cwd,
         p.branch,
+        p.permissionTier,
+        p.nativeMode,
+        p.isolatedWorktree,
         p.running,
         p.busy,
         p.awaitingConfirm,
@@ -468,6 +489,7 @@ export function useCollabDesk({
       ev.roundNumber,
       ev.maxRounds,
       ev.message,
+      { scope: ev.scope, verify: ev.verify },
     );
     const targetMeta = paneMetaRef.current[ev.targetTabId];
     let payloadToSend = formatted;

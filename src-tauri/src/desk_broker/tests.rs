@@ -1,6 +1,20 @@
 use super::*;
 use std::sync::mpsc;
 
+fn make_send(target: &str, message: &str, wait: bool, notify_on_finish: bool) -> Vec<u8> {
+    serde_json::to_vec(&SendRequestBody {
+        target: target.into(),
+        message: message.into(),
+        wait,
+        notify_on_finish,
+        batch: None,
+        scope: Vec::new(),
+        verify: None,
+        timeout_secs: Some(10),
+    })
+    .unwrap()
+}
+
 fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnapshot {
     DeskStateSnapshot {
         active: true,
@@ -17,8 +31,11 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 can_command: true,
                 agent_id: "agy".into(),
                 model: "gemini-3-pro".into(),
-                cwd: String::new(),
+                cwd: "/tmp/shared-proj".into(),
                 branch: Some("main".into()),
+                permission_tier: "discuss".into(),
+                native_mode: true,
+                isolated_worktree: false,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -30,8 +47,11 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 can_command: false,
                 agent_id: "claude-code".into(),
                 model: "claude-opus-4".into(),
-                cwd: String::new(),
+                cwd: "/tmp/shared-proj".into(),
                 branch: Some("main".into()),
+                permission_tier: "discuss".into(),
+                native_mode: true,
+                isolated_worktree: false,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -43,8 +63,11 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 can_command: false,
                 agent_id: "codex".into(),
                 model: "gpt-5.4".into(),
-                cwd: String::new(),
+                cwd: "/tmp/shared-proj-wt-codex".into(),
                 branch: Some("desk/codex".into()),
+                permission_tier: "auto".into(),
+                native_mode: true,
+                isolated_worktree: true,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -103,7 +126,12 @@ fn loopback_auth_list_read_and_redaction() {
     assert_eq!(panes.len(), 3);
     assert_eq!(panes[0]["isMe"], true);
     assert_eq!(panes[0]["canCommand"], true);
+    assert_eq!(panes[0]["readonlyLevel"], "hard");
+    assert_eq!(panes[0]["isolation"], "shared");
+    assert_eq!(panes[0]["sharedWith"], serde_json::json!(["Claude"]));
     assert_eq!(panes[1]["canCommand"], false);
+    assert_eq!(panes[2]["readonlyLevel"], "writable");
+    assert_eq!(panes[2]["isolation"], "worktree");
 
     // /read 自动脱敏密钥
     let (status, read) = loopback_http_json(tb.rt.port, &tb.rt.token, "GET", "/read?target=Claude", Some("t-agy"), None, None, 5).unwrap();
@@ -117,15 +145,7 @@ fn loopback_auth_list_read_and_redaction() {
 #[test]
 fn commander_permission_and_self_send_guardrails() {
     let tb = TestBroker::start(sample_state("auto", false, 6));
-    let body = serde_json::to_vec(&SendRequestBody {
-        target: "Codex".into(),
-        message: "帮我改一下".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let body = make_send("Codex", "帮我改一下", false, false);
 
     // Claude 未开指挥权，在 allow_all=false 时必须 403 拦截
     let (status, res) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-claude"), None, Some(&body), 5).unwrap();
@@ -133,15 +153,7 @@ fn commander_permission_and_self_send_guardrails() {
     assert!(res["error"].as_str().unwrap().contains("未开启跨栏指挥权"));
 
     // Agy 不能发给自己
-    let self_body = serde_json::to_vec(&SendRequestBody {
-        target: "Agy".into(),
-        message: "自言自语".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let self_body = make_send("Agy", "自言自语", false, false);
     let (status, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&self_body), 5).unwrap();
     assert_eq!(status, 400);
 
@@ -165,6 +177,8 @@ fn confirm_mode_wait_approve_and_complete_roundtrip() {
             wait: true,
             notify_on_finish: false,
             batch: None,
+            scope: Vec::new(),
+            verify: None,
             timeout_secs: Some(30),
         })
         .unwrap();
@@ -216,6 +230,8 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
             wait: true,
             notify_on_finish: false,
             batch: None,
+            scope: Vec::new(),
+            verify: None,
             timeout_secs: Some(15),
         })
         .unwrap();
@@ -230,15 +246,7 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
 
     // 2. 切自动档跑满 max_rounds=1 后，第 2 次必须 429 拦截
     tb.rt.inner.lock().unwrap().state.mode = "auto".into();
-    let body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "第一轮".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let body = make_send("Claude", "第一轮", false, false);
     let (s2, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
     assert_eq!(s2, 200);
     let (s3, r3) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
@@ -261,45 +269,32 @@ fn busy_target_collision_guardrail_and_history_events() {
     let tb = TestBroker::start(st);
 
     // 1. 目标栏正忙：直接 409 拒收且不涨轮次
-    let busy_body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "顺便看看".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let busy_body = make_send("Claude", "顺便看看", false, false);
     let (s1, r1) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&busy_body), 5).unwrap();
     assert_eq!(s1, 409);
     assert!(r1["error"].as_str().unwrap().contains("正在处理上一轮"));
     assert_eq!(tb.rt.inner.lock().unwrap().state.round_count, 0);
 
     // 2. 目标栏正等你批准工具审批：直接 409 拒收
-    let confirm_body = serde_json::to_vec(&SendRequestBody {
-        target: "Codex".into(),
-        message: "顺便改改".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let confirm_body = make_send("Codex", "顺便改改", false, false);
     let (s2, r2) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&confirm_body), 5).unwrap();
     assert_eq!(s2, 409);
     assert!(r2["error"].as_str().unwrap().contains("等待用户批准"));
 
-    // 3. 目标恢复空闲后，fire-and-forget 发出不残留 deliveries 且推送脱敏历史事件
+    // 3. 含密钥的派活单按统一安全红线直接 400 硬拒收（不打码照发）
     tb.rt.inner.lock().unwrap().state.panes[1].busy = false;
-    let ok_body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "分析方案，密匙 sk-ant-api03-999999999999999999999999".into(),
-        wait: false,
-        notify_on_finish: false,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let secret_body = make_send(
+        "Claude",
+        &format!("分析方案，密匙 sk-ant-api03-{}", "9".repeat(48)),
+        false,
+        false,
+    );
+    let (s_sec, r_sec) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&secret_body), 5).unwrap();
+    assert_eq!(s_sec, 400);
+    assert!(r_sec["error"].as_str().unwrap().contains("命中疑似密钥"));
+
+    // 4. 干净消息正常发出并推送历史事件
+    let ok_body = make_send("Claude", "分析架构性能边界", false, false);
     let (s3, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&ok_body), 5).unwrap();
     assert_eq!(s3, 200);
     assert!(tb.rt.inner.lock().unwrap().deliveries.is_empty());
@@ -309,7 +304,7 @@ fn busy_target_collision_guardrail_and_history_events() {
         if ev == "desk:history-entry" {
             saw_history = true;
             assert_eq!(val["status"], "dispatched");
-            assert!(!val["messagePreview"].as_str().unwrap().contains("999999999999999999999999"));
+            assert_eq!(val["messagePreview"], "分析架构性能边界");
         }
     }
     assert!(saw_history, "应推送 desk:history-entry 事件");
@@ -340,15 +335,7 @@ fn fast_git_branch_reads_standard_and_worktree_gitdir() {
 #[test]
 fn async_send_returns_immediately_and_emits_reply_ready_on_complete() {
     let tb = TestBroker::start(sample_state("auto", false, 20));
-    let body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "评估接口性能瓶颈".into(),
-        wait: false,
-        notify_on_finish: true,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let body = make_send("Claude", "评估接口性能瓶颈", false, true);
     let (status, res) =
         loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
     assert_eq!(status, 200);
@@ -401,6 +388,8 @@ fn async_batch_aggregates_parallel_deliveries_into_single_reply_ready() {
             wait: false,
             notify_on_finish: true,
             batch: Some("wave-1".into()),
+            scope: Vec::new(),
+            verify: None,
             timeout_secs: Some(10),
         })
         .unwrap();
@@ -441,15 +430,7 @@ fn async_batch_aggregates_parallel_deliveries_into_single_reply_ready() {
 #[test]
 fn async_reject_notifies_commander_via_reply_ready() {
     let tb = TestBroker::start(sample_state("confirm", false, 20));
-    let body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "先审这个".into(),
-        wait: false,
-        notify_on_finish: true,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let body = make_send("Claude", "先审这个", false, true);
     let (st, res) =
         loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
     assert_eq!(st, 200);
@@ -480,15 +461,7 @@ fn parse_git_numstat_sums_text_and_ignores_binary_dashes() {
 #[test]
 fn sync_state_cleans_orphaned_deliveries_when_pane_leaves_or_desk_changes() {
     let tb = TestBroker::start(sample_state("auto", false, 20));
-    let body = serde_json::to_vec(&SendRequestBody {
-        target: "Claude".into(),
-        message: "帮我查一下日志".into(),
-        wait: false,
-        notify_on_finish: true,
-        batch: None,
-        timeout_secs: Some(10),
-    })
-    .unwrap();
+    let body = make_send("Claude", "帮我查一下日志", false, true);
     let (st, _) = loopback_http_json(
         tb.rt.port,
         &tb.rt.token,
@@ -557,6 +530,8 @@ fn wait_timeout_converts_delivery_to_async_auto_reply_instead_of_dropping() {
         wait: true,
         notify_on_finish: false,
         batch: None,
+        scope: Vec::new(),
+        verify: None,
         timeout_secs: Some(5),
     })
     .unwrap();
@@ -577,7 +552,7 @@ fn wait_timeout_converts_delivery_to_async_auto_reply_instead_of_dropping() {
             saw_late_reply = true;
             assert_eq!(v["toTabId"], "t-agy");
             assert_eq!(v["items"][0]["ok"], true);
-            assert_eq!(v["items"][0]["reply"], "晚到的完整分析结论");
+            assert!(v["items"][0]["reply"].as_str().unwrap().contains("晚到的完整分析结论"));
         }
     }
     assert!(saw_late_reply, "--wait 超时后对方晚到完工也应通过 desk:reply-ready 自动送回");
@@ -614,25 +589,61 @@ fn git_changes_summary_since_excludes_preexisting_and_captures_staged_and_commit
     // 派发前工作区里已有一个用户自己的脏文件
     fs::write(dir.join("preexisting.txt"), "user dirty work\n").unwrap();
     let cwd = dir.to_string_lossy().into_owned();
-    let base = support::capture_git_baseline(&cwd).expect("应能采集到 Git 基线");
+    let base = crate::agent_dispatch::capture_git_baseline(&cwd).expect("应能采集到 Git 基线");
 
     // 1. 什么都没动时，摘要必须为空（绝不把 preexisting.txt 算到本轮头上）
-    assert_eq!(support::git_changes_summary_since(&cwd, Some(&base)), "");
+    assert_eq!(crate::agent_dispatch::compute_git_delta(&cwd, Some(&base)).summary_text, "");
 
     // 2. 本轮新增并暂存一个文件 staged.txt：必须报出且仍不包含 preexisting.txt
     fs::write(dir.join("staged.txt"), "new feature\nline 2\n").unwrap();
     run_git(&["add", "staged.txt"]);
-    let s1 = support::git_changes_summary_since(&cwd, Some(&base));
-    assert!(s1.contains("staged.txt"), "应包含已暂存文件：{s1}");
-    assert!(!s1.contains("preexisting.txt"), "不应把派发前原有脏文件算入本轮：{s1}");
+    let d1 = crate::agent_dispatch::compute_git_delta(&cwd, Some(&base));
+    assert!(d1.summary_text.contains("staged.txt"), "应包含已暂存文件：{}", d1.summary_text);
+    assert!(!d1.summary_text.contains("preexisting.txt"), "不应把派发前原有脏文件算入本轮：{}", d1.summary_text);
+    assert_eq!(d1.touched_paths, vec!["staged.txt".to_string()]);
 
     // 3. 本轮自己把 staged.txt 提交掉（工作树除 preexisting 外全干净）：仍应报出新增提交与 diff stat
     run_git(&["commit", "-q", "-m", "feat: add staged file"]);
-    let s2 = support::git_changes_summary_since(&cwd, Some(&base));
-    assert!(s2.contains("新增提交"), "应汇报本轮新增提交：{s2}");
-    assert!(s2.contains("feat: add staged file"), "应包含提交标题：{s2}");
-    assert!(s2.contains("staged.txt"), "应包含提交改动统计：{s2}");
-    assert!(!s2.contains("preexisting.txt"), "提交后仍不应混入派发前原有脏文件：{s2}");
+    let d2 = crate::agent_dispatch::compute_git_delta(&cwd, Some(&base));
+    assert!(d2.summary_text.contains("新增提交"), "应汇报本轮新增提交：{}", d2.summary_text);
+    assert!(d2.summary_text.contains("feat: add staged file"), "应包含提交标题：{}", d2.summary_text);
+    assert!(d2.summary_text.contains("staged.txt"), "应包含提交改动统计：{}", d2.summary_text);
+    assert!(!d2.summary_text.contains("preexisting.txt"), "提交后仍不应混入派发前原有脏文件：{}", d2.summary_text);
+    assert_eq!(d2.touched_paths, vec!["staged.txt".to_string()]);
+
+    // 4. 在真实工作树上验证 desk send --scope 与 --verify 的完工置顶机械结论
+    let mut st = sample_state("auto", false, 20);
+    st.panes[2].cwd = cwd.clone();
+    let tb = TestBroker::start(st);
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Codex".into(),
+        message: "只许改 allowed.ts".into(),
+        wait: false,
+        notify_on_finish: true,
+        batch: None,
+        scope: vec!["allowed.ts".into()],
+        verify: Some("echo CHECK_OK".into()),
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (code, res) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(code, 200);
+    let did = res["deliveryId"].as_str().unwrap().to_string();
+    let _ = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // 模拟 Codex 偷改了 forbidden.ts
+    fs::write(dir.join("forbidden.ts"), "bad touch\n").unwrap();
+    complete_delivery_in(&tb.rt.inner, &did, "我已严格按范围改好！".into(), None).unwrap();
+    let mut saw_failed_verdict = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(400)) {
+        if ev == "desk:reply-ready" {
+            let reply_txt = val["items"][0]["reply"].as_str().unwrap();
+            assert!(reply_txt.starts_with("[❌ 机械核验未通过"), "回信首行应置顶越界警告：{reply_txt}");
+            assert!(reply_txt.contains("forbidden.ts"));
+            saw_failed_verdict = true;
+        }
+    }
+    assert!(saw_failed_verdict);
 
     let _ = fs::remove_dir_all(&dir);
 }

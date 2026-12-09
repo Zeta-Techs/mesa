@@ -6,6 +6,7 @@ mod desk_pet;
 mod file_window;
 pub mod dirs;
 mod attach_grants;
+mod agent_dispatch;
 mod agent_specs;
 mod cli_verified;
 mod client_open;

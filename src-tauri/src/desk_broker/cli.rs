@@ -152,12 +152,15 @@ fn caller_identity() -> (Option<String>, Option<String>) {
 }
 
 const DESK_USAGE: &str = "用法（Mesa 多栏协作桌跨栏指挥工具）：
-  \"$MESA_DESK_TOOL\" desk list                                                   查看同桌全部栏位与状态
+  \"$MESA_DESK_TOOL\" desk list                                                   查看同桌全部栏位（含只读/可写权限、独立分支/共享目录与状态）
   \"$MESA_DESK_TOOL\" desk read <对方昵称>                                         只读查看对方最新回复与改动摘要
-  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" [--batch <批次名>]              异步派发并登记完工自动回信（立即返回，不阻塞本栏）
-  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" --wait                         同步阻塞等待对方回复后再返回
-  \"$MESA_DESK_TOOL\" desk send <对方昵称> \"<消息>\" --no-wait                      仅投递不自动回信
-  \"$MESA_DESK_TOOL\" desk send --to <对方昵称> --file <文件路径> [--batch <批次>]   从文件读取长消息发送";
+  \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" [--scope <路径>] [--verify \"<命令>\"] [--batch <批次名>]
+                                                                                  异步派发并登记完工自动回信（Mesa 完工后自动核查越界与运行验收命令）
+  \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" --wait [--scope <路径>] [--verify \"<命令>\"]
+                                                                                  同步阻塞等待对方回复与机械核验后再返回
+  \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" --no-wait                          仅投递不自动回信
+  \"$MESA_DESK_TOOL\" desk send --to <昵称> --file <文件路径> [--scope <路径>] [--verify \"<命令>\"]
+                                                                                  从文件读取长消息发送";
 
 pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("--probe") {
@@ -202,15 +205,31 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                         let agent = p.get("agent").and_then(|v| v.as_str()).unwrap_or("");
                         let model = p.get("model").and_then(|v| v.as_str()).unwrap_or("");
                         let branch = p.get("branch").and_then(|v| v.as_str()).unwrap_or("");
+                        let ro_label = p.get("readonlyLabel").and_then(|v| v.as_str()).unwrap_or("可写");
+                        let isolation = p.get("isolation").and_then(|v| v.as_str()).unwrap_or("shared");
+                        let shared_with: Vec<&str> = p
+                            .get("sharedWith")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                            .unwrap_or_default();
                         let status = p.get("status").and_then(|v| v.as_str()).unwrap_or("");
                         let me_tag = if is_me { "（当前栏）" } else { "" };
                         let role_tag = if can_cmd { "指挥" } else { "成员" };
-                        let br_tag = if branch.is_empty() {
-                            String::new()
+                        let iso_tag = if isolation == "worktree" {
+                            if branch.is_empty() {
+                                " · 独立分支".to_string()
+                            } else {
+                                format!(" · 独立分支 {branch}")
+                            }
+                        } else if !shared_with.is_empty() {
+                            let br = if branch.is_empty() { String::new() } else { format!(" {branch}") };
+                            format!(" · 共享目录{br}(与 {} 共用)", shared_with.join("、"))
+                        } else if !branch.is_empty() {
+                            format!(" · 主目录 {branch}")
                         } else {
-                            format!(" · 分支 {branch}")
+                            String::new()
                         };
-                        println!("- {alias}{me_tag} [{role_tag}] {agent}/{model}{br_tag} · {status}");
+                        println!("- {alias}{me_tag} [{role_tag} · {ro_label}] {agent}/{model}{iso_tag} · {status}");
                     }
                 }
                 0
@@ -267,6 +286,8 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             let mut wait = false;
             let mut notify_on_finish = true;
             let mut batch: Option<String> = None;
+            let mut scope: Vec<String> = Vec::new();
+            let mut verify: Option<String> = None;
             let mut timeout_secs: Option<u64> = None;
             let mut i = 1;
             while i < args.len() {
@@ -292,6 +313,28 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                             let clean = v.trim();
                             if !clean.is_empty() {
                                 batch = Some(clean.to_string());
+                            }
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    "--scope" => {
+                        if let Some(v) = args.get(i + 1) {
+                            let clean = v.trim();
+                            if !clean.is_empty() {
+                                scope.push(clean.to_string());
+                            }
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    "--verify" => {
+                        if let Some(v) = args.get(i + 1) {
+                            let clean = v.trim();
+                            if !clean.is_empty() {
+                                verify = Some(clean.to_string());
                             }
                             i += 2;
                         } else {
@@ -352,6 +395,8 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 wait,
                 notify_on_finish,
                 batch: batch.clone(),
+                scope,
+                verify,
                 timeout_secs,
             })
             .unwrap_or_default();

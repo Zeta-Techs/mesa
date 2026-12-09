@@ -18,11 +18,14 @@ use cli::loopback_http_json;
 #[cfg(test)]
 use support::SendRequestBody;
 use http::handle_http_request;
+use crate::agent_dispatch::{
+    capture_git_baseline, close_dispatch_run_ledger, compute_git_delta,
+    evaluate_mechanical_verdict, open_dispatch_run_ledger, GitChangeBaseline, ReadonlyCapability,
+};
 use support::{
-    capture_git_baseline, clip_chars, discovery_path, emit_history_entry, emit_reply_ready,
-    fast_git_branch, fast_git_numstat, git_changes_summary_since, invalidate_git_numstat,
-    write_discovery_file, DeliveryOutcome, DeskPaneGitStat, DeskReplyItem, DiscoveryRecord,
-    GitChangeBaseline,
+    clip_chars, discovery_path, emit_history_entry, emit_reply_ready, fast_git_branch,
+    fast_git_numstat, invalidate_git_numstat, write_discovery_file, DeliveryOutcome,
+    DeskPaneGitStat, DeskReplyItem, DiscoveryRecord,
 };
 
 use crate::sessions::redact_sensitive_text;
@@ -40,9 +43,16 @@ pub const TOOL_ENV: &str = "MESA_DESK_TOOL";
 pub const TAB_ENV: &str = "MESA_DESK_TAB";
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_REPLY_CHARS: usize = 12_000;
-const MAX_DIFF_CHARS: usize = 2_400;
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
 const MAX_WAIT_TIMEOUT_SECS: u64 = 1800;
+
+fn default_permission_tier() -> String {
+    "ask".into()
+}
+
+fn default_true_bool() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +67,15 @@ pub struct DeskPaneSnapshot {
     pub cwd: String,
     #[serde(default)]
     pub branch: Option<String>,
+    /// `"discuss"` | `"ask"` | `"auto"` | `"full"`
+    #[serde(default = "default_permission_tier")]
+    pub permission_tier: String,
+    /// 当前是否运行在原生聊天层协议通道（决定 ACP/原生沙箱是否具备硬只读能力）
+    #[serde(default = "default_true_bool")]
+    pub native_mode: bool,
+    /// 是否运行在独立 Git 分支工作树
+    #[serde(default)]
+    pub isolated_worktree: bool,
     pub running: bool,
     pub busy: bool,
     pub awaiting_confirm: bool,
@@ -123,12 +142,17 @@ pub struct DeskBrokerInfoDto {
 #[derive(Debug, Clone)]
 struct PendingDelivery {
     id: String,
+    run_id: Option<String>,
     desk_id: String,
     from_tab_id: String,
     from_alias: String,
     target_tab_id: String,
     target_alias: String,
+    target_agent: String,
     target_cwd: String,
+    target_readonly: ReadonlyCapability,
+    scope: Vec<String>,
+    verify_cmd: Option<String>,
     git_baseline: Option<GitChangeBaseline>,
     message: String,
     approved: bool,
@@ -276,6 +300,7 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     let count = items.len();
     drop(guard);
     for d in items {
+        close_dispatch_run_ledger(d.run_id.as_deref(), "stopped", None, Some(reason));
         emit_history_entry(
             emitter.as_ref(),
             &d.id,
@@ -289,6 +314,7 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
             &d.message,
             "",
             "",
+            None,
             Some(reason),
             d.started_at.elapsed().as_millis() as u64,
         );
@@ -299,6 +325,7 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
                 status: "paused".into(),
                 reply: String::new(),
                 changed_files: String::new(),
+                verdict: None,
                 error: Some(reason.to_string()),
                 round_count,
                 max_rounds,
@@ -326,25 +353,49 @@ fn approve_delivery_in(
     delivery_id: &str,
     edited_message: Option<String>,
 ) -> Result<(), String> {
-    // 先在锁外按目标栏目录采集放行瞬间的 Git 基线，避免持锁起 git 子进程
-    let target_cwd_for_base = {
+    if let Some(ref edited) = edited_message {
+        crate::agent_dispatch::ensure_no_embedded_secrets(&[("修改后的跨栏指令", edited)])?;
+    }
+    // 先在锁外按目标栏目录采集放行瞬间的 Git 基线并建 Run 账本，避免持锁起 git 子进程或写 SQLite
+    let pre_meta = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .deliveries
             .get(delivery_id)
-            .filter(|d| !d.approved && (d.wait || d.notify_on_finish))
-            .map(|d| d.target_cwd.clone())
+            .filter(|d| !d.approved)
+            .map(|d| {
+                (
+                    d.id.clone(),
+                    d.from_alias.clone(),
+                    d.target_alias.clone(),
+                    d.target_agent.clone(),
+                    d.target_cwd.clone(),
+                    d.target_readonly,
+                    d.wait || d.notify_on_finish,
+                )
+            })
     };
-    let captured_base = target_cwd_for_base
-        .as_deref()
-        .and_then(capture_git_baseline);
+    let captured_base = pre_meta
+        .as_ref()
+        .filter(|m| m.6)
+        .and_then(|m| capture_git_baseline(&m.4));
+    let opened_run = pre_meta.as_ref().and_then(|m| {
+        let perm = if m.5 == ReadonlyCapability::Writable {
+            "write_tree"
+        } else {
+            "discuss"
+        };
+        open_dispatch_run_ledger(&m.0, &m.1, &m.2, &m.3, &m.4, perm)
+    });
 
     let (emitter, payload, fire_and_forget_snap) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(d) = guard.deliveries.get_mut(delivery_id) else {
+            close_dispatch_run_ledger(opened_run.as_deref(), "stopped", None, Some("指令已过期"));
             return Err("该跨栏指令已过期或已处理".into());
         };
         if d.approved {
+            close_dispatch_run_ledger(opened_run.as_deref(), "stopped", None, Some("重复放行"));
             return Ok(());
         }
         if let Some(edited) = edited_message.map(|s| redact_sensitive_text(&clip_chars(&s, MAX_MESSAGE_CHARS))) {
@@ -356,6 +407,9 @@ fn approve_delivery_in(
         if captured_base.is_some() {
             d.git_baseline = captured_base;
         }
+        if d.run_id.is_none() {
+            d.run_id = opened_run;
+        }
         let payload = serde_json::json!({
             "deliveryId": d.id,
             "deskId": d.desk_id,
@@ -364,6 +418,8 @@ fn approve_delivery_in(
             "targetTabId": d.target_tab_id,
             "targetAlias": d.target_alias,
             "message": d.message,
+            "scope": d.scope,
+            "verify": d.verify_cmd,
             "roundNumber": d.round_number,
             "maxRounds": d.max_rounds,
             "wait": d.wait,
@@ -380,6 +436,7 @@ fn approve_delivery_in(
     if let Some(ref emit) = emitter {
         emit("desk:deliver", payload);
         if let Some(d) = fire_and_forget_snap {
+            close_dispatch_run_ledger(d.run_id.as_deref(), "completed", Some(0), None);
             emit_history_entry(
                 Some(emit),
                 &d.id,
@@ -393,6 +450,7 @@ fn approve_delivery_in(
                 &d.message,
                 "",
                 "",
+                None,
                 None,
                 d.started_at.elapsed().as_millis() as u64,
             );
@@ -468,6 +526,7 @@ fn reject_delivery_in(
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "用户拒绝了本次跨栏派发，请先停下向用户确认".into());
     let elapsed_ms = pending.started_at.elapsed().as_millis() as u64;
+    close_dispatch_run_ledger(pending.run_id.as_deref(), "stopped", None, Some(&err_msg));
     emit_history_entry(
         emitter.as_ref(),
         &pending.id,
@@ -481,6 +540,7 @@ fn reject_delivery_in(
         &pending.message,
         "",
         "",
+        None,
         Some(&err_msg),
         elapsed_ms,
     );
@@ -501,6 +561,7 @@ fn reject_delivery_in(
                 status: "rejected".into(),
                 reply: String::new(),
                 changed_files: String::new(),
+                verdict: None,
                 error: Some(err_msg.clone()),
                 elapsed_ms,
             },
@@ -513,6 +574,7 @@ fn reject_delivery_in(
             status: "rejected".into(),
             reply: String::new(),
             changed_files: String::new(),
+            verdict: None,
             error: Some(err_msg),
             round_count,
             max_rounds,
@@ -535,14 +597,57 @@ fn complete_delivery_in(
         return Ok(());
     };
     invalidate_git_numstat(&d.target_cwd);
-    let changed_files = git_changes_summary_since(&d.target_cwd, d.git_baseline.as_ref());
-    let clean_reply = redact_sensitive_text(&clip_chars(&reply_text, MAX_REPLY_CHARS));
+    let delta = compute_git_delta(&d.target_cwd, d.git_baseline.as_ref());
+    let changed_files = delta.summary_text;
     let clean_err = error
         .map(|e| redact_sensitive_text(e.trim()))
         .filter(|e| !e.is_empty());
+    let verdict = if clean_err.is_none() {
+        Some(evaluate_mechanical_verdict(
+            &d.target_cwd,
+            &d.scope,
+            d.verify_cmd.as_deref(),
+            d.target_readonly,
+            &delta.touched_paths,
+        ))
+    } else {
+        None
+    };
+    let raw_reply_clean = redact_sensitive_text(&clip_chars(&reply_text, MAX_REPLY_CHARS));
+    // 把 Mesa 程序独立跑出的机械核验结论置顶在回信第一行，不盲信子 Agent 自述
+    let clean_reply = if let Some(ref v) = verdict {
+        let mut block = v.header.clone();
+        if (v.status == "failed" || !v.verify_output.is_empty()) && !v.verify_output.trim().is_empty() {
+            block.push_str("\n验收输出：\n");
+            block.push_str(v.verify_output.trim());
+        }
+        if !raw_reply_clean.is_empty() {
+            block.push_str("\n\n");
+            block.push_str(&raw_reply_clean);
+        }
+        block
+    } else {
+        raw_reply_clean
+    };
     let ok = clean_err.is_none();
     let status_str = if ok { "completed" } else { "error" };
     let elapsed_ms = d.started_at.elapsed().as_millis() as u64;
+    let run_status = if !ok {
+        "failed"
+    } else if verdict.as_ref().is_some_and(|v| v.status == "failed") {
+        "failed"
+    } else {
+        "completed"
+    };
+    let run_reason = clean_err
+        .as_deref()
+        .or_else(|| verdict.as_ref().filter(|v| v.status == "failed").map(|v| v.header.as_str()));
+    close_dispatch_run_ledger(
+        d.run_id.as_deref(),
+        run_status,
+        verdict.as_ref().and_then(|v| v.verify_exit_code),
+        run_reason,
+    );
     emit_history_entry(
         emitter.as_ref(),
         &d.id,
@@ -556,6 +661,7 @@ fn complete_delivery_in(
         &d.message,
         &clean_reply,
         &changed_files,
+        verdict.as_ref(),
         clean_err.as_deref(),
         elapsed_ms,
     );
@@ -576,6 +682,7 @@ fn complete_delivery_in(
                 status: status_str.into(),
                 reply: clean_reply.clone(),
                 changed_files: changed_files.clone(),
+                verdict: verdict.clone(),
                 error: clean_err.clone(),
                 elapsed_ms,
             },
@@ -588,6 +695,7 @@ fn complete_delivery_in(
             status: status_str.into(),
             reply: clean_reply,
             changed_files,
+            verdict,
             error: clean_err,
             round_count: d.round_number,
             max_rounds: d.max_rounds,
@@ -643,6 +751,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
         )
     };
     for (d, reason) in orphaned {
+        close_dispatch_run_ledger(d.run_id.as_deref(), "failed", None, Some(&reason));
         let elapsed_ms = d.started_at.elapsed().as_millis() as u64;
         emit_history_entry(
             emitter.as_ref(),
@@ -657,6 +766,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
             &d.message,
             "",
             "",
+            None,
             Some(&reason),
             elapsed_ms,
         );
@@ -677,6 +787,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
                     status: "error".into(),
                     reply: String::new(),
                     changed_files: String::new(),
+                    verdict: None,
                     error: Some(reason.clone()),
                     elapsed_ms,
                 },
@@ -689,6 +800,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
                 status: "error".into(),
                 reply: String::new(),
                 changed_files: String::new(),
+                verdict: None,
                 error: Some(reason),
                 round_count,
                 max_rounds,

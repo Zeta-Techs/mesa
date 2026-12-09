@@ -32,6 +32,16 @@ export interface DeskPaneConfig {
   roleInstruction?: string | null;
 }
 
+export type DeskReadonlyLevel = "hard" | "soft" | "writable";
+
+export interface DeskMechanicalVerdict {
+  status: "passed" | "failed" | "unverifiable" | string;
+  header: string;
+  scopeViolations?: string[];
+  verifyExitCode?: number | null;
+  verifyOutput?: string;
+}
+
 export interface DeskPaneSnapshot {
   tabId: string;
   alias: string;
@@ -40,6 +50,9 @@ export interface DeskPaneSnapshot {
   model: string;
   cwd: string;
   branch: string | null;
+  permissionTier?: string;
+  nativeMode?: boolean;
+  isolatedWorktree?: boolean;
   running: boolean;
   busy: boolean;
   awaitingConfirm: boolean;
@@ -65,6 +78,8 @@ export interface DeskPendingDelivery {
   targetTabId: string;
   targetAlias: string;
   message: string;
+  scope?: string[];
+  verify?: string | null;
   roundNumber: number;
   maxRounds: number;
   wait: boolean;
@@ -103,6 +118,7 @@ export interface DeskReplyItem {
   status: string;
   reply: string;
   changedFiles: string;
+  verdict?: DeskMechanicalVerdict | null;
   error?: string | null;
   elapsedMs: number;
 }
@@ -135,6 +151,8 @@ export interface DeskHistoryEntry {
   messagePreview: string;
   replyPreview: string;
   changedFiles: string;
+  verdictStatus?: string | null;
+  verdictHeader?: string | null;
   error?: string | null;
   elapsedMs: number;
   finishedAt: number;
@@ -220,6 +238,31 @@ export function countAssistantReplies(messages: readonly ChatMessageDto[]): numb
   return n;
 }
 
+const HARD_NATIVE_AGENTS = new Set([
+  "claude-code",
+  "codex",
+  "opencode",
+  "agy",
+  "kimi",
+  "gemini",
+  "codebuddy",
+  "grok",
+  "cursor",
+  "qwen",
+]);
+const HARD_TERMINAL_AGENTS = new Set(["claude-code", "codex", "grok"]);
+
+/** 与后端 `agent_dispatch::classify_readonly_capability` 镜像的只读强制等级判定 */
+export function classifyPaneReadonlyLevel(
+  agentId: string,
+  permissionTier = "ask",
+  nativeMode = true,
+): DeskReadonlyLevel {
+  if (permissionTier !== "discuss") return "writable";
+  if (nativeMode) return HARD_NATIVE_AGENTS.has(agentId) ? "hard" : "soft";
+  return HARD_TERMINAL_AGENTS.has(agentId) ? "hard" : "soft";
+}
+
 /**
  * 为具备跨栏指挥权的栏位拼接首句协作简报（仅在当前协作桌首次发话时自动附带一次），
  * 让 Agent 立刻清楚同桌有哪些栏位以及如何用 `$MESA_DESK_TOOL desk send` 指挥同伴并同步拿到结果。
@@ -236,9 +279,23 @@ export function buildDeskBriefingPrompt(
   if (peers.length === 0) return "";
   const peerLines = peers.map((p) => {
     const modelPart = p.model ? `/${p.model}` : "";
-    const branchPart = p.branch ? `，分支 ${p.branch}` : "";
-    const rolePart = allowAllCommand || p.canCommand ? "可指挥" : "同伴";
-    return `- 「${p.alias}」（${p.agentId}${modelPart}${branchPart} · ${rolePart}）`;
+    const ro = classifyPaneReadonlyLevel(
+      p.agentId,
+      p.permissionTier ?? "ask",
+      p.nativeMode ?? true,
+    );
+    const permPart =
+      ro === "hard"
+        ? "只读顾问"
+        : ro === "soft"
+          ? "只读(软)"
+          : p.isolatedWorktree || p.branch?.startsWith("desk/")
+            ? `可写·独立分支 ${p.branch ?? ""}`.trim()
+            : p.branch
+              ? `可写·共享目录(${p.branch})`
+              : "可写";
+    const rolePart = allowAllCommand || p.canCommand ? " · 可指挥" : "";
+    return `- 「${p.alias}」（${p.agentId}${modelPart} · ${permPart}${rolePart}）`;
   });
   const toolCmd = isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
   const winBashNote = isWindows
@@ -252,9 +309,9 @@ export function buildDeskBriefingPrompt(
     `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权]\n` +
     dutyLine +
     `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
-    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 异步派活（立即返回、完工自动回信） ${toolCmd} desk send <昵称> "<消息>" [--batch <批次名>]\n` +
+    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 异步派活（立即返回、完工自动核验并回信） ${toolCmd} desk send <昵称> "<消息>" [--scope <允许路径>] [--verify "<验收命令>"] [--batch <批次名>]\n` +
     winBashNote +
-    `你可以同轮连续向多位同伴并行派活（带相同 --batch 可等全部齐活合并回信）；发完直接结束本轮即可，对方跑完后 Mesa 会自动把回复与改动摘要送回本栏，切勿设闹钟或循环轮询；如需同步阻塞等待再加 --wait。\n` +
+    `派施工任务建议带上 --scope（如 src/a.ts,tests/a.test.ts）与 --verify（如 "npm run typecheck"），对方完工后 Mesa 会独立核查越界与运行验收命令并把结论置顶送回（严禁在消息中放 API 密钥）；发完直接结束本轮等待自动回信，切勿设闹钟或循环轮询。\n` +
     `[协作桌环境说明结束]\n\n`
   );
 }
@@ -266,18 +323,28 @@ export function buildPaneRoleBriefing(alias: string, roleInstruction?: string | 
   return `[Mesa 多栏协作桌 · 你当前负责「${alias}」岗位：${duty}]\n\n`;
 }
 
-/** 包装跨栏送达目标栏的消息抬头，让用户与目标 Agent 一眼看清来源和次数 */
+/** 包装跨栏送达目标栏的消息抬头，让用户与目标 Agent 一眼看清来源、允许范围与验收标准 */
 export function formatIncomingDeskMessage(
   fromAlias: string,
   roundNumber: number,
   maxRounds: number,
   message: string,
+  contract?: { scope?: readonly string[] | null; verify?: string | null },
 ): string {
   const countLabel =
     maxRounds >= UNLIMITED_DESK_ROUNDS
       ? `第 ${roundNumber} 次`
       : `第 ${roundNumber}/${maxRounds} 次`;
-  return `[来自同桌「${fromAlias}」的跨栏指令 · ${countLabel}]\n${message.trim()}`;
+  const contractParts: string[] = [];
+  if (contract?.scope && contract.scope.length > 0) {
+    contractParts.push(`允许修改范围：${contract.scope.join(", ")}`);
+  }
+  if (contract?.verify?.trim()) {
+    contractParts.push(`完工验收命令：${contract.verify.trim()}（请勿自行 git commit/push）`);
+  }
+  const contractLine =
+    contractParts.length > 0 ? `[派活约束 · ${contractParts.join(" ｜ ")}]\n` : "";
+  return `[来自同桌「${fromAlias}」的跨栏指令 · ${countLabel}]\n${contractLine}${message.trim()}`;
 }
 
 export interface ParsedDeskUserText {

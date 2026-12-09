@@ -7,6 +7,7 @@ import {
   buildPaneRoleBriefing,
   buildPresetDeskSlots,
   buildTacticalDeskSlots,
+  classifyPaneReadonlyLevel,
   countAssistantReplies,
   dedupeDeskAlias,
   defaultPaneAlias,
@@ -398,4 +399,16 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
   // 4. 改名去重（忽略大小写）
   assert.equal(dedupeDeskAlias("Claude", ["Agy", "claude"]), "Claude-2");
   assert.equal(dedupeDeskAlias("Codex", ["Agy", "Claude"]), "Codex");
+
+  // 5. 十家只读能力表镜像与派活约束抬头
+  assert.equal(classifyPaneReadonlyLevel("agy", "discuss", true), "hard");
+  assert.equal(classifyPaneReadonlyLevel("agy", "discuss", false), "soft");
+  assert.equal(classifyPaneReadonlyLevel("codex", "discuss", false), "hard");
+  assert.equal(classifyPaneReadonlyLevel("codex", "auto", true), "writable");
+  const withContract = formatIncomingDeskMessage("Agy", 2, 20, "实现接口", {
+    scope: ["src/a.ts"],
+    verify: "npm run typecheck",
+  });
+  assert.ok(withContract.includes("允许修改范围：src/a.ts"));
+  assert.ok(withContract.includes("完工验收命令：npm run typecheck"));
 });
