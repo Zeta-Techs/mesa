@@ -127,10 +127,10 @@ fn read_log_tail(dir: &Path) -> String {
 /// 登录服务器连不连得上：有任何 HTTP 应答都算连得上（只关心网络，不关心内容）。
 /// 与 grok 子进程同一份进程环境（API 连接启动不注入出网代理），环境里的代理变量照常生效
 async fn issuer_reachable(issuer: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(4))
-        .build()
-    else {
+    let Ok(client) = crate::net::client(
+        crate::net::Route::ProcessEnv,
+        Some(std::time::Duration::from_secs(4)),
+    ) else {
         return true;
     };
     client

@@ -2344,6 +2344,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   portwatch.rs               # 端口监控：LISTEN 列表、归属标注（cwd 最长前缀，回落 CCODE_PORT 段）、校验后 SIGTERM
   ws_settings.rs             # .ccode/settings.toml 三层合并（用户→仓库→local）；开步自动写 quarto 渲染脚本，含 upsert_project_run_scripts / delete_project_run_script
   git_exec.rs                # 后台 Git 子进程统一执行器：统一走 agents::resolve_binary("git")、GIT_TERMINAL_PROMPT=0、只读命令 GIT_OPTIONAL_LOCKS=0、core.quotepath=false、Windows longpaths 与限时进程树回收
+  net.rs                     # 统一 HTTP 出站客户端池与四类线路路由表（Gateway / Outbound / ProcessEnv / Loopback）：统一挂载设置页出网代理与 outbound_no_proxy、复用 TLS 连接池并随设置即时刷新
   git_exemptions.rs          # Mesa 过程文件与台账 git 豁免单一真源（编译期读 src/mesa-git-exemptions.json）：is_workspace_transient / is_accumulation_ledger / is_untracked_only_ledger 与 sync_git_exclude（批量写 <git_common_dir>/info/exclude，主仓与全部 worktree 生效）
   git_info.rs                # git 状态/累计 diff/逐 hunk/勾选提交临时索引；git_list_branches / git_switch_branch / git_create_branch 本地分支列举、切换与新建；
                              # MERGE_HEAD → merging + git_abort_merge；porcelain 冲突码归 U

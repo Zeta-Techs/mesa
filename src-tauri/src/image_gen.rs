@@ -1021,29 +1021,8 @@ fn error_text(status: reqwest::StatusCode, body: &str) -> String {
     }
 }
 
-fn outbound_proxy_url() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
-}
-
 fn proxy_client(timeout_secs: u64) -> Result<Option<reqwest::Client>, String> {
-    let Some(proxy) = outbound_proxy_url() else {
-        return Ok(None);
-    };
-    let client = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::all(&proxy).map_err(|e| format!("出网代理不可用：{e}"))?)
-        .timeout(Duration::from_secs(timeout_secs))
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
-    Ok(Some(client))
+    crate::net::configured_proxy_client(Some(Duration::from_secs(timeout_secs)))
 }
 
 async fn post_json(
@@ -1201,12 +1180,7 @@ pub async fn generate(target: &Target, req: &GenRequest) -> Result<GenOutcome, S
     let n = req.n.clamp(1, 4);
     // 4K 图慢（2026-10-30 实测 gemini-nano-banana-2.1 4K 一张 218 秒），放宽到 10 分钟
     let wait = if req.resolution == Some(Resolution::K4) { 600 } else { 300 };
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(wait))
-        // 连接阶段单独限时：直连不通时尽快改走出网代理
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let client = crate::net::client(crate::net::Route::Gateway, Some(Duration::from_secs(wait)))?;
     let protocol = protocol_for(&target.model);
     let mut want = Wanted { size: req.size.as_deref(), resolution: req.resolution, transparent: req.transparent };
     match protocol {

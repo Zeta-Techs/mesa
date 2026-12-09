@@ -68,6 +68,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("hook") {
         std::process::exit(run_hook(&args[2..]));
     }
+    ccode_lib::ensure_crypto_provider();
     // `mesa_helper image --prompt … --out …`：Agent 出图（技能 image-gen 经 MESA_IMAGE_TOOL 调用）。
     // 这条路会读 keys.json 取出图网关的密钥——只在本机进程里用，不打印、不进环境变量
     if args.get(1).map(String::as_str) == Some("image") {

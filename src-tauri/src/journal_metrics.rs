@@ -847,33 +847,16 @@ fn is_within_duration(rfc3339: &str, max_age: std::time::Duration) -> bool {
 
 // ===== HTTP 客户端与出网代理 =====
 
-/// 与 model_registry 同口径：设置里填了有效出网代理时自动挂载
-fn outbound_proxy() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
-}
-
 fn build_http_client(
     connect_timeout: std::time::Duration,
     total_timeout: std::time::Duration,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(connect_timeout)
-        .timeout(total_timeout)
-        .user_agent(USER_AGENT);
-    if let Some(p) = outbound_proxy() {
-        builder = builder.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("出网代理不可用：{e}"))?);
-    }
-    builder
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))
+    crate::net::client_custom(
+        crate::net::Route::Outbound,
+        Some(connect_timeout),
+        Some(total_timeout),
+        Some(USER_AGENT),
+    )
 }
 
 // ===== 远端发现：可选指针 → jsDelivr 文件列表 → Gitee API → GitHub API =====

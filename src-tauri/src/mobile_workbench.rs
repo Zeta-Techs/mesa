@@ -604,18 +604,6 @@ fn cloudflared_download_asset() -> Result<(&'static str, bool), String> {
     }
 }
 
-fn outbound_proxy_for_mobile() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
-}
-
 /// 首次开启 Cloudflare 通道时自动从官方 GitHub Release 下载 `cloudflared` 到 Mesa 私有 bin 目录
 async fn install_cloudflared_async() -> Result<PathBuf, String> {
     if let Some(existing) = resolve_cloudflared_binary() {
@@ -632,16 +620,13 @@ async fn install_cloudflared_async() -> Result<PathBuf, String> {
     let (url, is_tgz) = cloudflared_download_asset()?;
     let target = managed_cloudflared_path()?;
 
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
-        .user_agent("Mesa/1.0");
-    if let Some(p) = outbound_proxy_for_mobile() {
-        builder = builder.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("出网代理不可用：{e}"))?);
-    }
-    let client = builder
-        .build()
-        .map_err(|e| format!("创建下载客户端失败：{e}"))?;
+    let client = crate::net::client_custom(
+        crate::net::Route::Outbound,
+        Some(Duration::from_secs(15)),
+        Some(Duration::from_secs(120)),
+        Some("Mesa/1.0"),
+    )
+    .map_err(|e| format!("创建下载客户端失败：{e}"))?;
     let resp = client
         .get(url)
         .send()

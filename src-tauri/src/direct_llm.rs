@@ -12,7 +12,7 @@ use crate::profiles::{AccountType, Gateway, Profile};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::{mpsc, OnceLock};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// 设置页「直连网关」条目的 ID 前缀（与普通绑定 `profile.id` 共存，向后兼容）
@@ -1660,39 +1660,12 @@ impl SseAccumulator {
 
 // ===== 共享长连接客户端与 HTTP 执行 =====
 
-fn shared_http_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(8)
-            .tcp_keepalive(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
-}
-
-fn outbound_proxy_url() -> Option<String> {
-    crate::settings::read_current()
-        .outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
+fn shared_http_client() -> reqwest::Client {
+    crate::net::client(crate::net::Route::Gateway, None).unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn build_proxy_client() -> Result<Option<reqwest::Client>, String> {
-    let Some(proxy) = outbound_proxy_url() else {
-        return Ok(None);
-    };
-    let client = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::all(&proxy).map_err(|e| format!("出网代理不可用：{e}"))?)
-        .connect_timeout(Duration::from_secs(15))
-        .pool_idle_timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
-    Ok(Some(client))
+    crate::net::configured_proxy_client(None)
 }
 
 fn url_host(url: &str) -> String {
@@ -1787,7 +1760,7 @@ async fn send_once(
     let client = shared_http_client();
     let started = Instant::now();
     let build = |c: &reqwest::Client| apply_auth_and_headers(c.post(&url).json(&body), target, &url);
-    match build(client).send().await {
+    match build(&client).send().await {
         Ok(resp) => Ok(resp),
         Err(e) if e.is_connect() || (e.is_timeout() && started.elapsed() < Duration::from_secs(20)) => {
             if let Some(via) = build_proxy_client()? {

@@ -110,7 +110,7 @@ pub async fn research_tool_preflight(
         ));
     }
     if step.skills.iter().any(|s| s == "zotero-sync") {
-        let client = reqwest::Client::builder()
+        let client = crate::net::client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(2))

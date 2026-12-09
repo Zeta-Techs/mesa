@@ -40,7 +40,8 @@ fn expand_tilde(path: &str) -> String {
     crate::paths::expand_tilde(path)
 }
 
-pub(crate) use crate::git_exec::is_readonly_git_args;
+#[cfg(test)]
+use crate::git_exec::is_readonly_git_args;
 
 /// 本机没配 git 署名时 Mesa 代填的作者。只经命令行 -c 作用于 Mesa 自己发起的那一次提交 / 合并，
 /// 不写用户 gitconfig；用户自己配了署名，下一次提交就照用他的。

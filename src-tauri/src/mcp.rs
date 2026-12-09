@@ -4865,7 +4865,7 @@ fn remote_auth_error(detail: &str, www_authenticate: &str) -> String {
 /// 地址可达但握手未确认（传输层本身是通的，多为协商问题）；5xx 与网络错误 = 失败。
 async fn check_remote(server: &McpServerDto) -> McpHealthDto {
     let started = std::time::Instant::now();
-    let client = match reqwest::Client::builder()
+    let client = match crate::net::client_builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
     {

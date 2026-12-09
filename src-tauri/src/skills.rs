@@ -3174,11 +3174,12 @@ fn import_skills_from_zip_sync(
 }
 
 fn github_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .user_agent("ccode-skills")
-        .build()
-        .map_err(|e| format!("创建 GitHub 客户端失败: {e}"))
+    crate::net::client_custom(
+        crate::net::Route::Outbound,
+        None,
+        Some(std::time::Duration::from_secs(timeout_secs)),
+        Some("ccode-skills"),
+    )
 }
 
 /// 下载仓库 zipball：指定分支只试该 ref；未指定按 默认分支 → main → master 回退
@@ -3459,11 +3460,7 @@ pub async fn check_skill_updates() -> Result<Vec<SkillUpdateDto>, String> {
         .into_iter()
         .filter(|skill| skill.source == "github" && skill.repo.is_some())
         .collect();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .user_agent("ccode-skills")
-        .build()
-        .map_err(|e| format!("创建 GitHub 客户端失败: {e}"))?;
+    let client = github_client(30)?;
     let mut cache: HashMap<(String, Option<String>), Result<String, String>> = HashMap::new();
     let mut out = Vec::new();
     for skill in skills {

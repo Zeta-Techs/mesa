@@ -137,7 +137,7 @@ fn build_http_client(
     connect_timeout: Duration,
     timeout: Duration,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::net::client_builder()
         .connect_timeout(connect_timeout)
         .timeout(timeout);
     builder = match proxy {

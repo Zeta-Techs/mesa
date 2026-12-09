@@ -347,7 +347,7 @@ async fn fetch_via_session_ex(
     ua: &str,
     referer: Option<&str>,
 ) -> Result<ChannelFetch, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::net::client_builder()
         .timeout(FETCH_TIMEOUT)
         .user_agent(ua)
         .redirect(reqwest::redirect::Policy::none())

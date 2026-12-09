@@ -42,6 +42,8 @@ mod git_info;
 mod global_config;
 mod grok_login;
 mod handoff;
+mod net;
+pub use net::ensure_crypto_provider;
 mod relay;
 mod relay_brief;
 mod relay_facts;
@@ -284,6 +286,7 @@ pub fn run() {
     shell_env::clear_conda_activation();
     #[cfg(unix)]
     agents::extend_process_path();
+    net::ensure_crypto_provider();
     diagnostics::start_process_monitor();
     let builder = tauri::Builder::default();
     // 单实例（Windows / Linux）：关窗收进托盘后再从开始菜单 / 桌面打开，会起第二个进程、托盘出两个图标，

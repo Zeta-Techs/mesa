@@ -898,15 +898,7 @@ fn model_db_status_sync() -> ModelDbStatusDto {
 
 /// 设置里填了、且格式有效的出网代理（国内网络直连 models.dev 基本连不上，2026-10-28 起下载能力库也走它）
 fn outbound_proxy() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
+    crate::net::configured_outbound_proxy()
 }
 
 fn db_format_of(text: &str) -> i64 {
@@ -1057,11 +1049,17 @@ fn parse_litellm(v: &serde_json::Value) -> (CapsTable, PriceTable) {
 }
 
 async fn fetch_json(url: &str, timeout: std::time::Duration, via: Option<&str>) -> Result<serde_json::Value, String> {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
-    if let Some(p) = via {
-        builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| format!("出网代理不可用：{e}"))?);
-    }
-    let client = builder.build().map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let client = match via {
+        Some(p) => {
+            let no_proxy = crate::net::configured_outbound_proxy_pair().and_then(|(_, np)| np);
+            crate::net::client_builder()
+                .timeout(timeout)
+                .proxy(crate::settings::build_reqwest_proxy(p, no_proxy.as_deref())?)
+                .build()
+                .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?
+        }
+        None => crate::net::client(crate::net::Route::ProcessEnv, Some(timeout))?,
+    };
     let resp = client.get(url).send().await.map_err(|e| send_error_text(&e))?;
     if !resp.status().is_success() {
         return Err(format!("返回 HTTP {}", resp.status()));

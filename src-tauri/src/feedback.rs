@@ -456,7 +456,7 @@ pub async fn submit_feedback(
         chat_snapshot: chat_snapshot.map(|t| chat_snapshot_text(&t, &crate::profiles::stored_secrets())),
         usage_stats,
     };
-    let client = reqwest::Client::builder()
+    let client = crate::net::client_builder()
         .timeout(SUBMIT_TIMEOUT)
         .user_agent("Mesa feedback (https://github.com/Zeta-Techs/mesa)")
         .build()

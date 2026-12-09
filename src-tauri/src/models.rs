@@ -254,10 +254,10 @@ pub async fn fetch_models(
     let candidates = model_list_candidates(base, gemini);
 
     // 30s：大网关全量模型列表（400+ 条带元数据）传输+解压可能超过 10s，压线即超时
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let client = crate::net::client(
+        crate::net::Route::Gateway,
+        Some(std::time::Duration::from_secs(30)),
+    )?;
 
     let mut last_err = String::new();
     for url in candidates {

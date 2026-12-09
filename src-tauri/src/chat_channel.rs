@@ -3953,7 +3953,7 @@ async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
             return;
         }
     };
-    let client = match reqwest::Client::builder().no_proxy().build() {
+    let client = match crate::net::client(crate::net::Route::Loopback, None) {
         Ok(c) => c,
         Err(_) => {
             finish(&ch, on_exit);
@@ -4073,7 +4073,7 @@ async fn opencode2_loop(
         Some(p) => (p.boot, p.on_exit),
         None => (None, None),
     };
-    let Ok(client) = reqwest::Client::builder().no_proxy().build() else {
+    let Ok(client) = crate::net::client(crate::net::Route::Loopback, None) else {
         finish(&ch, on_exit);
         return;
     };
@@ -4578,8 +4578,8 @@ async fn interrupt_impl(tab_id: &str, session_id: &str, turn_seq: u32) -> Result
     };
     let mut url = reqwest::Url::parse(&root).map_err(|e| e.to_string())?;
     url.path_segments_mut().map_err(|_| "无法构造停止请求")?.extend(segments);
-    let response = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5))
-        .build().map_err(|e| e.to_string())?.post(url)
+    let response = crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(5)))?
+        .post(url)
         .header("Authorization", basic_auth(&password)).json(&json!({})).send().await
         .map_err(|e| format!("停止请求失败：{e}"))?;
     if !response.status().is_success() { return Err(format!("停止请求失败（{}）", response.status())); }
@@ -4965,11 +4965,7 @@ fn opencode_set_model(ch: &Channel, model: &str) -> Result<String, String> {
             .extend(["api", "session", sid.as_str(), "model"]);
         let body = json!({ "model": { "providerID": provider_id, "id": model_id } });
         let status = tauri::async_runtime::block_on(async move {
-            reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?
+            crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(10)))?
                 .post(url)
                 .header("Authorization", basic_auth(&password))
                 .json(&body)
@@ -5090,11 +5086,7 @@ fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
         opencode_prompt_request_with_runtime(replier, &sid, text, &rt)?
     };
     let status = tauri::async_runtime::block_on(async move {
-        reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| e.to_string())?
+        crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(10)))?
             .post(url)
             .header("Authorization", basic_auth(&password))
             .json(&body)
@@ -5221,11 +5213,7 @@ async fn reply_impl(
             } else {
                 "reject"
             };
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let client = crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(5)))?;
             let resp = client
                 .post(format!("http://127.0.0.1:{port}/permission/{request_id}/reply"))
                 .header("Authorization", basic_auth(&password))
@@ -5256,11 +5244,7 @@ async fn reply_impl(
             url.path_segments_mut()
                 .map_err(|_| "无法构造回复请求")?
                 .extend(["api", "session", sid.as_str(), "permission", request_id.as_str(), "reply"]);
-            let resp = reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .map_err(|e| e.to_string())?
+            let resp = crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(5)))?
                 .post(url)
                 .header("Authorization", basic_auth(&password))
                 .json(&json!({ "decision": decision }))
