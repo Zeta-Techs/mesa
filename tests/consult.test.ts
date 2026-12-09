@@ -59,6 +59,7 @@ test("候选：能看项目按 CLI 外壳定，与接的模型无关", () => {
       prof("gk", "grok", ["grok-4"]),
       prof("ag", "agy", ["gemini-2.5-pro"]),
       prof("gem", "gemini", ["gemini-3.8-flash"]),
+      prof("gw:direct-1", "gemini", ["gemini-2.5-pro"]),
     ],
     [],
   );
@@ -68,7 +69,8 @@ test("候选：能看项目按 CLI 外壳定，与接的模型无关", () => {
   assert.equal(opts.find((o) => o.agentId === "kimi")!.canRead, true);
   assert.equal(opts.find((o) => o.agentId === "grok")!.canRead, true);
   assert.equal(opts.find((o) => o.agentId === "agy")!.canRead, false);
-  assert.equal(opts.find((o) => o.agentId === "gemini")!.canRead, false);
+  assert.equal(opts.find((o) => o.profileId === "gem")!.canRead, false);
+  assert.equal(opts.find((o) => o.profileId === "gw:direct-1")!.canRead, true, "直连网关 gw: 自带物理只读引擎，可看项目");
 });
 
 const opt = (key: string, family: string | null, canRead: boolean, tier: 1 | 2 = 1, model = key): MemberOption => ({

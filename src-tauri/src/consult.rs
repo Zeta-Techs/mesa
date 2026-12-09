@@ -1363,7 +1363,8 @@ pub(crate) fn build_meta(
             id: format!("m{}", i + 1),
             name: m.name.trim().to_string(),
             family: m.family,
-            can_read_project: INSPECT_AGENTS.contains(&m.agent.as_str()),
+            can_read_project: INSPECT_AGENTS.contains(&m.agent.as_str())
+                || m.profile_id.starts_with(crate::direct_llm::DIRECT_GATEWAY_PREFIX),
             sees_images: false,
             agent: m.agent,
             profile_id: m.profile_id,
@@ -1450,8 +1451,13 @@ pub async fn consult_create(
         if !root.is_dir() {
             return Err("项目目录不在了".to_string());
         }
+        let gateways = crate::gateway_store::load_gateways().unwrap_or_default();
         for m in &members {
-            if !profiles.iter().any(|p| p.id == m.profile_id) {
+            if let Some(gw_id) = crate::direct_llm::parse_direct_gateway_id(&m.profile_id) {
+                if !gateways.iter().any(|g| g.id == gw_id) {
+                    return Err(format!("{} 用的直连网关已经不在了，换一条再开", m.name));
+                }
+            } else if !profiles.iter().any(|p| p.id == m.profile_id) {
                 return Err(format!("{} 用的连接已经不在了，换一条再开", m.name));
             }
         }

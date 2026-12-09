@@ -261,7 +261,7 @@ export function memberOptions(profiles: readonly ReviewerProfile[], hidden: read
     model: o.model,
     family: o.family,
     tier: o.tier,
-    canRead: INSPECT_AGENTS.includes(o.agentId),
+    canRead: INSPECT_AGENTS.includes(o.agentId) || o.profileId.startsWith("gw:"),
   }));
 }
 

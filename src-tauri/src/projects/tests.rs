@@ -3334,9 +3334,10 @@ name = "文献检索"
     assert!(!slot_allows_direct_gateway(&dir, "discuss"));
     assert!(!slot_allows_direct_gateway(&dir, "expert:exp-rw"));
 
-    // 无流水线步骤的编程项目里，所有专家均按只读出场，允许直连网关
+    // 无流水线步骤的编程/项目专家团里，可写动手专家仍须使用完整 Agent 连接，严禁绑定直连网关
     std::fs::write(dir.join(".ccode").join("project.toml"), "name = \"coding\"\n").unwrap();
-    assert!(slot_allows_direct_gateway(&dir, "expert:exp-rw"));
+    assert!(!slot_allows_direct_gateway(&dir, "expert:exp-rw"));
+    assert!(slot_allows_direct_gateway(&dir, "expert:exp-ro"));
 
     std::fs::remove_dir_all(&dir).ok();
 }

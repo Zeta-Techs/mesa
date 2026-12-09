@@ -4030,13 +4030,11 @@ pub(crate) fn slot_allows_direct_gateway(project_root: &Path, slot: &str) -> boo
         return true;
     }
     if let Some(exp_id) = slot.strip_prefix(EXPERT_SLOT_PREFIX) {
-        let cfg = read_config_at(project_root).config;
-        let has_pipeline_steps = !cfg.steps.is_empty();
         let experts = crate::experts::list_experts_at(project_root);
         if let Some(exp) = experts.into_iter().find(|e| e.id == exp_id) {
-            return !crate::experts::expert_can_modify_files(&exp) || !has_pipeline_steps;
+            return !crate::experts::expert_can_modify_files(&exp);
         }
-        return !has_pipeline_steps;
+        return false;
     }
     false
 }
@@ -4116,7 +4114,12 @@ pub async fn set_project_agent_binding(
                     .iter()
                     .find(|binding| binding.id == profile_id)
                     .ok_or("连接不存在")?;
-                validate_slot_agent(&slot, &binding.agent)?;
+                // 按量 API 网关绑定走内置 direct_agent 物理只读沙箱，审稿人槽位不受官方 CLI 进程级只读四家限制
+                let is_api_gateway_binding =
+                    binding.kind == crate::profiles::BindingKind::Api;
+                if !(slot == "reviewer" && is_api_gateway_binding) {
+                    validate_slot_agent(&slot, &binding.agent)?;
+                }
                 (
                     accept_project_model(&binding.models, model.as_deref())?,
                     accept_binding_effort(&slot, effort.as_deref())?,

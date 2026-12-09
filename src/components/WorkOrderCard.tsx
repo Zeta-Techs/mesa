@@ -405,7 +405,14 @@ export default function WorkOrderCard({
         </div>
       ) : !expanded ? (
         <div className="space-y-1 text-sm leading-6">
-          <p className="font-medium text-l1">{shown.title}</p>
+          <p className="font-medium text-l1">
+            {shown.title}
+            {(shown.executorLabel || shown.executorSlot) && (
+              <span className="ml-2 inline-flex items-center rounded bg-inset px-1.5 py-0.5 text-micro font-normal text-l3">
+                执行：{shown.executorLabel || shown.executorSlot}
+              </span>
+            )}
+          </p>
           <p className="line-clamp-3 whitespace-pre-wrap break-words text-l2">{shown.task}</p>
           {(() => {
             const extra = [
@@ -427,7 +434,14 @@ export default function WorkOrderCard({
         </div>
       ) : (
         <div className="space-y-1.5 text-sm leading-6">
-          <p className="font-medium text-l1">{shown.title}</p>
+          <p className="font-medium text-l1">
+            {shown.title}
+            {(shown.executorLabel || shown.executorSlot) && (
+              <span className="ml-2 inline-flex items-center rounded bg-inset px-1.5 py-0.5 text-micro font-normal text-l3">
+                执行：{shown.executorLabel || shown.executorSlot}
+              </span>
+            )}
+          </p>
           <p className="whitespace-pre-wrap break-words text-l2">{shown.task}</p>
           {shown.inputs && shown.inputs.length > 0 && (
             <Field label="依据材料">
@@ -498,6 +512,11 @@ export default function WorkOrderCard({
                 </button>
                 {status.phase === "review" && (
                   <>
+                    {onPreread && (
+                      <button type="button" className={ghostActionClass} onClick={() => onPreread(record)} title="由项目统筹只读预审这条分支工作树里的改动与结论">
+                        先帮我过一遍
+                      </button>
+                    )}
                     <button type="button" className={ghostActionClass} onClick={() => onCodingLane(record, "merge")} title="到编程页确认后合并进基准分支">
                       合并到基准
                     </button>

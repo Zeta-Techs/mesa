@@ -364,14 +364,24 @@ export default function ConsultView({
   }
 
   function draftWorkOrder(m?: ConsultMessage) {
+    const verifiedRefs = Array.from(
+      new Set(
+        record!.messages
+          .filter((msg) => msg.role === "member" && msg.status === "ok" && !msg.pass)
+          .flatMap((msg) => msg.refs.filter((r) => r.state === "ok").map((r) => (r.loc ? `${r.path}:${r.loc}` : r.path))),
+      ),
+    ).slice(0, 20);
     const lines = [
       `研讨「${record!.meta.title}」的问题：${record!.meta.question}`,
       "",
       "各家结论：",
       ...rows.map((r) => `- ${r.member.name}：${r.latest ?? r.first ?? "（没答）"}`),
     ];
+    if (verifiedRefs.length > 0) {
+      lines.push("", `已核验的文件依据：${verifiedRefs.join("、")}`);
+    }
     if (m) lines.push("", `我想照这条去做（${nameOf(m.member)}）：`, m.text, m.conclusion ? `结论：${m.conclusion}` : "");
-    openAssistant(projectRoot, "按这场研讨的结论起草派活单", {
+    openAssistant(projectRoot, "按这场研讨的结论起草派活单（把上述结论与已核验文件依据带入任务和验收标准）", {
       title: `研讨：${record!.meta.title}`,
       detail: lines.filter((l) => l !== undefined).join("\n"),
     });

@@ -1091,6 +1091,14 @@ export default function ProjectAssistantPanel({
       await send(reviewPrereadQuestion(rec.step), f, "project");
       return;
     }
+    if (rec.mode === "branch" && rec.worktreePath) {
+      const f = goalReviewPrereadFocus(rec.title, {
+        isolationPath: rec.worktreePath,
+        outputs: [],
+      });
+      await send(`分支「${rec.title}」做得怎么样，有哪些改动要点或边界风险，我验收合并前重点看哪？`, f, "project");
+      return;
+    }
     if (rec.mode === "goal" && rec.taskId) {
       const [task, runs] = await Promise.all([
         invoke<TaskDto | null>("task_get", { id: rec.taskId }).catch(() => null),

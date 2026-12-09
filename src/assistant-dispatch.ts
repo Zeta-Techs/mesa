@@ -69,6 +69,14 @@ export async function dispatchWorkOrder(input: {
   background?: boolean;
 }): Promise<DispatchResult> {
   const { order, projectPath, project } = input;
+  // 若派活单指定了专家执行槽位（如 expert:fullstack-dev），自动取该专家绑定的完整 Agent 连接启动
+  let resolvedGoalLaunch = input.goalLaunch ?? null;
+  if (!resolvedGoalLaunch && order.executorSlot && project?.taskBindings) {
+    const b = project.taskBindings[order.executorSlot];
+    if (b?.profile && !b.profile.startsWith("gw:")) {
+      resolvedGoalLaunch = { profileId: b.profile, model: b.model ?? null };
+    }
+  }
   const based = await resolveBasedOn(order.basedOn);
   const opts: OrderTextOptions = { research: project?.workMode === "research", method: based?.method ?? null };
   if (order.target === "step") {
@@ -87,11 +95,11 @@ export async function dispatchWorkOrder(input: {
       projectPath,
       project,
       opts,
-      input.goalLaunch ?? null,
+      resolvedGoalLaunch,
       Boolean(input.background),
     );
   }
-  return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? [], input.goalLaunch ?? null);
+  return dispatchAsGoal(order, projectPath, project, opts, based?.skills ?? [], resolvedGoalLaunch);
 }
 
 /** 编程开工单：从基准开新分支 + 工作树，车道名用单子标题，在那棵树里开编程对话、单子作首句 */

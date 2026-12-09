@@ -862,6 +862,14 @@ fn collect_active_extra_dirs(project_root: &str) -> Vec<String> {
             }
         }
     }
+    // 纳入活跃编程工作树（只读白名单），让项目统筹与只读评委能查看分支施工产出
+    for wt_path in crate::coding::active_worktree_paths(Path::new(project_root)) {
+        if !crate::paths::same_path(&wt_path, project_root)
+            && !out.iter().any(|p| crate::paths::same_path(p, &wt_path))
+        {
+            out.push(wt_path);
+        }
+    }
     out
 }
 

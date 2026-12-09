@@ -359,6 +359,10 @@ export interface WorkOrder {
   schedule?: string;
   /** 编程项目的开工单：从基准开的新分支名（项目助手建议、卡片上能改；没写由卡片按标题起一个，docs/design-team-project-shell.md §4.2） */
   branch?: string;
+  /** 可选：指定执行专家槽位（如 `expert:fullstack-dev`），派出去时按该专家绑定的 Agent/模型启动 */
+  executorSlot?: string;
+  /** 可选：指定执行者展示名（仅卡片只读展示） */
+  executorLabel?: string;
 }
 
 const ORDER_BLOCK = /:::\s*派活\s*\n([\s\S]*?)\n\s*:::/;

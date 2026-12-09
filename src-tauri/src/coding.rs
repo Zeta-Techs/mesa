@@ -1946,6 +1946,21 @@ fn pull_at(cwd: &str) -> Result<CodingOpDto, String> {
     }
 }
 
+/// 只读返回该仓库当前存在的非主仓独立工作树路径（供项目统筹/只读审稿扩展可读目录白名单）
+pub(crate) fn active_worktree_paths(repo: &Path) -> Vec<String> {
+    let Ok(ov) = overview_at(repo) else {
+        return Vec::new();
+    };
+    if !ov.is_repo {
+        return Vec::new();
+    }
+    ov.worktrees
+        .into_iter()
+        .filter(|w| !w.is_primary && Path::new(&w.path).is_dir())
+        .map(|w| w.path)
+        .collect()
+}
+
 #[tauri::command]
 pub async fn coding_overview(repo_path: String) -> Result<CodingOverviewDto, String> {
     tauri::async_runtime::spawn_blocking(move || overview_at(&expand(&repo_path)))

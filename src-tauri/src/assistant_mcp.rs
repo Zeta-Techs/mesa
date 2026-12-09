@@ -57,6 +57,12 @@ pub struct ProposedWorkOrderDto {
     /// 编程项目开工单（target=goal）建议的新分支名；卡片上能改，没给由卡片按标题起
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// 可选：指定执行专家槽位（如 `expert:fullstack-dev`），派出去时按该专家绑定连接启动
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_slot: Option<String>,
+    /// 可选：指定执行者展示名（仅卡片只读展示）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_label: Option<String>,
 }
 
 /// 开工单带的新分支名：只在编程项目的新目标上留；有空白或 git 不认的写法就丢掉（卡片按标题另起，人能改）
@@ -459,6 +465,26 @@ impl McpSession {
             Vec::new()
         };
         let skills = str_vec(args, "skills", 8);
+        let raw_exec = opt_str(args, "executorSlot", 80)
+            .or_else(|| opt_str(args, "executor_slot", 80))
+            .or_else(|| opt_str(args, "executor", 80));
+        let (executor_slot, executor_label) = if let Some(ref q) = raw_exec {
+            let experts = crate::experts::list_experts_at(Path::new(&self.project_root));
+            let clean_id = q.strip_prefix("expert:").unwrap_or(q).trim();
+            if let Some(exp) = experts
+                .into_iter()
+                .find(|e| {
+                    crate::experts::expert_can_modify_files(e)
+                        && (e.id.eq_ignore_ascii_case(clean_id) || e.name.trim() == clean_id)
+                })
+            {
+                (Some(format!("expert:{}", exp.id)), Some(exp.name))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         let order = ProposedWorkOrderDto {
             target: target.to_string(),
             step: if target == "step" { step } else { None },
@@ -473,6 +499,8 @@ impl McpSession {
             must_ask: opt_str(args, "mustAsk", 2000).or_else(|| opt_str(args, "must_ask", 2000)),
             schedule: opt_str(args, "schedule", 80),
             branch: order_branch(target, &work_mode, opt_str(args, "branch", 80)),
+            executor_slot,
+            executor_label,
         };
         self.proposals.work_order = Some(order);
         self.proposals.rework_order = None;
@@ -834,9 +862,6 @@ impl McpSession {
             if mode == "inbox" {
                 return Err(format!("「{}」是岗位专家，不支持待办箱留言，请使用 instant 即时快问或在群里直接 @{}", expert.name, expert.name));
             }
-            let Some(target) = resolve_direct_target_for_slots(root, &[format!("expert:{}", expert.id)]) else {
-                return Err(format!("「{}」当前没有可用的按量直连连接，无法即时快问（可在群里直接 @{} 提问）", expert.name, expert.name));
-            };
             let brief = crate::consult::expert_brief(expert);
             let topic_line = cfg
                 .topic
@@ -848,26 +873,78 @@ impl McpSession {
             let prompt = format!(
                 "{brief}\n\n{topic_line}项目统筹现在代表用户在项目群里向你即时打听一个问题，请以你的专业角色严格只读、简短准确地直接作答（第一句给结论，绝不修改任何文件）。\n\n问题：{question}"
             );
-            let (raw, cost_usd) = crate::direct_agent::run_direct_readonly_inspect(
-                &target,
-                root,
-                &[],
-                prompt,
-                &[],
-                std::time::Duration::from_secs(90),
-                std::time::Duration::from_secs(60),
-                None,
-                |_| {},
-            )?;
+            let slot_key = format!("expert:{}", expert.id);
+            let (raw, cost_usd, responder_profile, responder_model) =
+                if let Some(target) = resolve_direct_target_for_slots(root, &[slot_key.clone()]) {
+                    let (text, c) = crate::direct_agent::run_direct_readonly_inspect(
+                        &target,
+                        root,
+                        &[],
+                        prompt,
+                        &[],
+                        std::time::Duration::from_secs(90),
+                        std::time::Duration::from_secs(60),
+                        None,
+                        |_| {},
+                    )?;
+                    (text, c, target.display_name, target.model)
+                } else {
+                    // 官方订阅 CLI 专家回落：仅对支持进程级只读的四家 INSPECT_AGENTS 走只读 CLI 检查，绝不绕过官方订阅
+                    let proj = crate::workspaces::db()
+                        .ok()
+                        .and_then(|c| crate::projects::list_projects_in(&c).ok())
+                        .and_then(|list| {
+                            list.into_iter()
+                                .find(|p| crate::paths::same_path(&p.path, &self.project_root))
+                        });
+                    let profiles = crate::profiles::ProfileStore::existing()
+                        .and_then(|s| s.list().ok())
+                        .unwrap_or_default();
+                    let bound = proj.as_ref().and_then(|p| p.task_bindings.get(&slot_key));
+                    let matched_prof = bound.and_then(|b| {
+                        profiles.iter().find(|pr| {
+                            pr.id == b.profile
+                                && crate::consult::INSPECT_AGENTS.contains(&pr.agent.as_str())
+                        })
+                    });
+                    let Some(prof) = matched_prof else {
+                        return Err(format!(
+                            "「{}」当前没有可用的按量直连或进程级只读连接，无法即时快问（可在群里直接 @{} 提问）",
+                            expert.name, expert.name
+                        ));
+                    };
+                    let mut cost: Option<f64> = None;
+                    let model_pick = bound
+                        .and_then(|b| b.model.clone())
+                        .or_else(|| prof.models.first().cloned());
+                    let text = crate::ai::ai_inspect_readonly(
+                        profiles.clone(),
+                        Some(prof.id.clone()),
+                        model_pick.clone(),
+                        root,
+                        &[],
+                        prompt,
+                        None,
+                        None,
+                        Some(&mut cost),
+                        &[],
+                    )?;
+                    (
+                        text,
+                        cost,
+                        prof.name.clone(),
+                        model_pick.unwrap_or_default(),
+                    )
+                };
             let reply = crate::sessions::redact_sensitive_text(raw.trim());
             if reply.is_empty() {
                 return Err(format!("「{}」未返回有效内容", expert.name));
             }
             let clipped: String = reply.chars().take(1500).collect();
-            let model_label = if target.model.trim().is_empty() {
-                target.display_name.clone()
+            let model_label = if responder_model.trim().is_empty() {
+                responder_profile.clone()
             } else {
-                format!("{} · {}", target.display_name, target.model)
+                format!("{responder_profile} · {responder_model}")
             };
             if self.proposals.member_voices.len() < 3 {
                 self.proposals.member_voices.push(MemberVoiceDto {
@@ -893,8 +970,8 @@ impl McpSession {
                 "mode": "instant",
                 "toExpert": expert.name,
                 "expertId": expert.id,
-                "responderProfile": target.display_name,
-                "responderModel": target.model,
+                "responderProfile": responder_profile,
+                "responderModel": responder_model,
                 "costUsd": cost_usd,
                 "reply": clipped,
                 "message": format!("已请「{}」直接在群里实名发表意见（界面会自动以对方头像与名义展示这段原话，你只需简短串场或收口，不要把对方的话再复述一遍）", expert.name)
@@ -1726,7 +1803,8 @@ pub(crate) fn tool_definitions() -> Value {
                     "assumptions": { "type": "string", "description": "先定下的默认假设（可省）" },
                     "mustAsk": { "type": "string", "description": "遇到哪些情况必须停下来问用户（可省）" },
                     "schedule": { "type": "string", "description": "如用户想定期执行，写周期说明如「每周五 17:00」（可省）" },
-                    "branch": { "type": "string", "description": "仅编程项目 goal：建议的新分支名，英文小写、用 / 和 - 分隔，如 fix/readme-install（可省）" }
+                    "branch": { "type": "string", "description": "仅编程项目 goal：建议的新分支名，英文小写、用 / 和 - 分隔，如 fix/readme-install（可省）" },
+                    "executor": { "type": "string", "description": "可选：指定由项目内哪位可动手专家执行（写专家 ID 或名称，如 fullstack-dev / 全栈开发），派出去时按该专家绑定的 Agent/模型启动" }
                 },
                 "required": ["target", "title", "task"]
             }
