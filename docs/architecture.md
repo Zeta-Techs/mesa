@@ -2135,6 +2135,9 @@ Mesa 启动走所选连接，外部终端走 settings.json env 里的全局连�
   LaTeX 不手写 bib、定稿逐条裁决与声明、文本层抽检；投稿自审走流程线 R 编号决定、返修 [待确认] 逐条裁决；数据处理清洗规则 / [待验证] 逐条裁决、
   结论条目认可、报告数字与统计核验；学位论文声明模板。`verificationListClause` / `verificationDecisionTask` 加参数，综述输出逐字不变。
 
+- **当前待办（2026-12-09 数据库实测收口）**：
+  - **本地 `app.db` 连接池暂不立项（已实测）**：2026-12-09 在真实 55.59 MB `app.db` 副本上实测连续 200 次 `open + SELECT + close` 总耗时 **73.13 ms（0.37 ms/次）**、50 次 WAL 写事务耗时 **1.91 ms（`synchronous=NORMAL` 为 0.45 ms）**；配合已落地的 `storage::ensure_db_schema_once`（进程内跳过重复建表与加列）及 5 处 `app.db` 入口统一走 `storage::config_root()`（提交 `d87b2bfb`），日志中 `database is locked` 命中 0 次。当前短连接性能已无瓶颈，暂不引入全局连接池以避开嵌套写锁死锁与 Windows 删库占用风险。
+
 **当前待办**：
 
 - **用量页热力图下钻与 Agent 筛选的界面验收**：2026-10-12 实装（`usage_day_detail` / `usage_activity_agents`）时浮层与胶囊没在 Mesa Dev 验收过。
