@@ -3508,7 +3508,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           onTaskAdopted={(adoptedTaskId) => {
             const root = selectedGroup.project!.path;
             void invoke<{ specialistTasks?: { id: string; status: string; goalTaskId?: string | null }[] }>(
-              "group_overview",
+              "project_group_overview",
               { projectRoot: root },
             )
               .then(async (ov) => {
