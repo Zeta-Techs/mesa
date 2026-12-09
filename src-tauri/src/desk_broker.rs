@@ -87,8 +87,10 @@ fn default_mode() -> String {
 }
 
 fn default_max_rounds() -> usize {
-    6
+    20
 }
+
+const UNLIMITED_MAX_ROUNDS: usize = 999;
 
 impl Default for DeskStateSnapshot {
     fn default() -> Self {
@@ -414,13 +416,15 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     return;
                 }
 
-                if guard.state.round_count >= guard.state.max_rounds {
+                if guard.state.max_rounds < UNLIMITED_MAX_ROUNDS
+                    && guard.state.round_count >= guard.state.max_rounds
+                {
                     let _ = rq.respond(json_resp(
                         429,
                         serde_json::json!({
                             "ok": false,
                             "error": format!(
-                                "已达到本桌自动协作轮次上限（{}/{}），请立即停止派发并向用户汇报当前进展，等用户点「+6 轮」后再继续",
+                                "已达到本桌 AI 跨栏互发上限（{}/{} 次），请立即停止派发并向用户汇报当前进展，等用户在协作桌顶条调高上限后再继续",
                                 guard.state.round_count, guard.state.max_rounds
                             ),
                         }),

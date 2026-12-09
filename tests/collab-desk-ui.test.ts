@@ -90,7 +90,7 @@ async function withDom(
   }
 }
 
-test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、全员互发、轮次扩容与总暂停", async () => {
+test("CollabDeskBar 在单栏时零渲染，多栏时支持先放行/自动、往来记录与一键上限、真加一栏、暂停与更多设置", async () => {
   await withDom(async ({ doc, rootEl, mod }) => {
     const { createElement, act, createRoot, CollabDeskBar } = mod;
     const root = createRoot(rootEl);
@@ -103,13 +103,14 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
           allowAllCommand: false,
           paused: false,
           roundCount: 0,
-          maxRounds: 6,
+          maxRounds: 20,
           pendingCount: 0,
           activeDeliveries: [],
           onModeChange: () => {},
           onToggleAllowAll: () => {},
-          onExtendRounds: () => {},
+          onChangeMaxRounds: () => {},
           onTogglePause: () => {},
+          onAddPane: () => {},
           onOpenLauncher: () => {},
           onExitDesk: () => {},
         }),
@@ -119,8 +120,9 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
 
     const modes: string[] = [];
     let allowToggle = 0;
-    let extendCalls = 0;
+    const caps: number[] = [];
     let pauseCalls = 0;
+    let addPaneCalls = 0;
     const focused: string[] = [];
     await act(async () => {
       root.render(
@@ -130,7 +132,7 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
           allowAllCommand: false,
           paused: false,
           roundCount: 2,
-          maxRounds: 6,
+          maxRounds: 20,
           pendingCount: 0,
           activeDeliveries: [
             {
@@ -140,7 +142,7 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
               targetTabId: "t3",
               targetAlias: "Codex",
               roundNumber: 2,
-              maxRounds: 6,
+              maxRounds: 20,
               startedAt: Date.now(),
               baselineMsgCount: 0,
               seenWorking: true,
@@ -165,9 +167,10 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
           ],
           onModeChange: (m: string) => modes.push(m),
           onToggleAllowAll: () => (allowToggle += 1),
-          onExtendRounds: () => (extendCalls += 1),
+          onChangeMaxRounds: (cap: number) => caps.push(cap),
           onTogglePause: () => (pauseCalls += 1),
           onFocusPane: (tid: string) => focused.push(tid),
+          onAddPane: () => (addPaneCalls += 1),
           onOpenLauncher: () => {},
           onExitDesk: () => {},
         }),
@@ -176,36 +179,40 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
 
     const bar = doc.querySelector("[data-collab-desk-bar]")!;
     assert.ok(bar.textContent?.includes("协作桌 · 3 栏"));
-    assert.ok(bar.textContent?.includes("Agy → Codex · 第 2/6 轮"));
+    assert.ok(bar.textContent?.includes("Agy → Codex · 第 2 次"));
+    assert.ok(bar.textContent?.includes("跨栏 2/20 次"));
 
-    // 点击轮次胶囊打开「本桌往来记录」浮层并聚焦目标栏
+    // 点击跨栏次数胶囊打开「跨栏往来记录」浮层，切换上限到「不限」并聚焦目标栏
     await act(async () => {
       (doc.querySelector("[data-desk-rounds='1']") as HTMLButtonElement).click();
     });
     const pop = doc.querySelector("[data-desk-history-popover='1']")!;
-    assert.ok(pop, "应展开本桌往来记录浮层");
+    assert.ok(pop, "应展开跨栏往来记录浮层");
     assert.ok(pop.textContent?.includes("请审阅接口设计"));
     assert.ok(pop.textContent?.includes("发现一处并发边界"));
     assert.ok(pop.textContent?.includes("desk_broker.rs"));
     await act(async () => {
+      (doc.querySelector("[data-desk-cap-opt='999']") as HTMLButtonElement).click();
       Array.from(pop.querySelectorAll("button"))
         .find((b) => b.textContent?.trim() === "Claude")!
         .click();
     });
+    assert.deepEqual(caps, [999]);
     assert.deepEqual(focused, ["t2"]);
 
     await act(async () => {
       (doc.querySelector("[data-desk-mode='auto']") as HTMLButtonElement).click();
-      (doc.querySelector("[data-desk-allow-all='1']") as HTMLButtonElement).click();
       (doc.querySelector("[data-desk-pause='1']") as HTMLButtonElement).click();
-      Array.from(bar.querySelectorAll("button"))
-        .find((b) => b.textContent?.includes("+6"))!
-        .click();
+      (doc.querySelector("[data-desk-add-pane='1']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-more='1']") as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (doc.querySelector("[data-desk-allow-all='1']") as HTMLButtonElement).click();
     });
     assert.deepEqual(modes, ["auto"]);
     assert.equal(allowToggle, 1);
     assert.equal(pauseCalls, 1);
-    assert.equal(extendCalls, 1);
+    assert.equal(addPaneCalls, 1);
 
     await act(async () => root.unmount());
   });
@@ -375,7 +382,9 @@ test("CollabDeskLauncher 支持切换到「攻关编队」摆出代码攻关 4 �
     // 代码攻关 4 栏自动映射出 4 栏岗位并带上职责说明
     const slotCards = doc.querySelectorAll("[data-desk-slot]");
     assert.equal(slotCards.length, 4);
-    const aliasInputs = Array.from(doc.querySelectorAll("[data-desk-slot] input[type='text']")) as HTMLInputElement[];
+    const aliasInputs = Array.from(
+      doc.querySelectorAll("[data-desk-slot] input[type='text']:not([list])"),
+    ) as HTMLInputElement[];
     assert.deepEqual(
       aliasInputs.map((i) => i.value),
       ["架构统筹", "全栈开发", "代码审查", "测试把关"],

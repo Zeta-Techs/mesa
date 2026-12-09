@@ -7,8 +7,9 @@
 import type { ChatMessageDto, Profile } from "./types.ts";
 
 export const MAX_DESK_PANES = 4;
-export const DEFAULT_DESK_MAX_ROUNDS = 6;
-export const DESK_ROUND_INCREMENT = 6;
+export const DEFAULT_DESK_MAX_ROUNDS = 20;
+export const UNLIMITED_DESK_ROUNDS = 999;
+export const DESK_ROUND_CAP_PRESETS = [20, 50, UNLIMITED_DESK_ROUNDS] as const;
 const DESK_SAVED_PRESETS_KEY = "ccode.collabDesk.savedPresets.v1";
 const MAX_SAVED_DESK_PRESETS = 6;
 
@@ -17,9 +18,11 @@ export type DeskMode = "confirm" | "auto";
 export interface DeskPaneConfig {
   tabId: string;
   alias: string;
+  /** 用户是否手工改过昵称（未手改时，开局前换 Agent 自动跟着换默认简称） */
+  customAlias?: boolean;
   canCommand: boolean;
   branch?: string | null;
-  /** 可选：来自专家团预设的该栏岗位职责说明（首句自动带入一次） */
+  /** 可选：来自攻关编队的该栏岗位职责说明（首句自动带入一次） */
   roleInstruction?: string | null;
 }
 
@@ -190,39 +193,91 @@ export function buildDeskBriefingPrompt(
     return `- 「${p.alias}」（${p.agentId}${modelPart}${branchPart} · ${rolePart}）`;
   });
   const toolCmd = isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
-  const modeHint = mode === "auto" ? "自动指挥" : "派活先由用户点放行";
   const dutyLine = me.roleInstruction?.trim()
     ? `你的本栏岗位职责：${me.roleInstruction.trim()}\n`
     : "";
+  void mode;
   return (
-    `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权，当前模式：${modeHint}]\n` +
+    `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权]\n` +
     dutyLine +
-    `同桌同伴栏位（各自都是独立完整会话）：\n` +
-    `${peerLines.join("\n")}\n` +
-    `你可以直接运行以下命令与同伴实时联动，无需让用户手动复制粘贴：\n` +
-    `- 查看同桌实时状态：${toolCmd} desk list\n` +
-    `- 只读查看对方最新结论与改动：${toolCmd} desk read <对方昵称>\n` +
-    `- 向对方提问、讨论方案或分派开发/测试任务并同步等待其完成后的真实回复与改动摘要：${toolCmd} desk send <对方昵称> "<消息内容>"\n` +
-    `若需要跨栏商讨或派活，请直接调用上述命令推进；拿到结果后如测试失败或有遗漏可继续发指令纠偏，完成后向用户汇总。\n` +
+    `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
+    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 发指令并等回传 ${toolCmd} desk send <昵称> "<消息>"\n` +
+    `发完 desk send 直接等命令返回即可（不要自己反复设 timer 轮询，也无需向用户解释放行规则）；对方超时或未完成时直接向用户汇报。\n` +
     `[协作桌环境说明结束]\n\n`
   );
 }
 
-/** 为带有专家团岗位说明的非指挥栏在首句附带简洁职责声明（仅附带一次） */
+/** 为带有攻关编队岗位说明的非指挥栏在首句附带简洁职责声明（仅附带一次） */
 export function buildPaneRoleBriefing(alias: string, roleInstruction?: string | null): string {
   const duty = roleInstruction?.trim();
   if (!duty) return "";
   return `[Mesa 多栏协作桌 · 你当前负责「${alias}」岗位：${duty}]\n\n`;
 }
 
-/** 包装跨栏送达目标栏的消息抬头，让用户与目标 Agent 一眼看清来源和轮次 */
+/** 包装跨栏送达目标栏的消息抬头，让用户与目标 Agent 一眼看清来源和次数 */
 export function formatIncomingDeskMessage(
   fromAlias: string,
   roundNumber: number,
   maxRounds: number,
   message: string,
 ): string {
-  return `[来自同桌「${fromAlias}」的跨栏指令 · 第 ${roundNumber}/${maxRounds} 轮]\n${message.trim()}`;
+  const countLabel =
+    maxRounds >= UNLIMITED_DESK_ROUNDS
+      ? `第 ${roundNumber} 次`
+      : `第 ${roundNumber}/${maxRounds} 次`;
+  return `[来自同桌「${fromAlias}」的跨栏指令 · ${countLabel}]\n${message.trim()}`;
+}
+
+export interface ParsedDeskUserText {
+  /** 剥掉内部协作桌简报与来信抬头后的干净正文 */
+  body: string;
+  /** 原文是否包含内部协作桌简报（仅用于调试或轻标记，正文绝不露出原提示词） */
+  hadBriefing: boolean;
+  /** 若该条来自同桌同伴的跨栏指令，抽出干净的来源与次数标签 */
+  incoming: { fromAlias: string; roundLabel: string } | null;
+}
+
+const DESK_BRIEF_BLOCK_RE = /^\[Mesa 多栏协作桌环境：[\s\S]*?\[协作桌环境说明结束\]\s*/;
+const DESK_ROLE_PREFIX_RE = /^\[Mesa 多栏协作桌 · 你当前负责「[^」]+」岗位：[^\]]*\]\s*/;
+const DESK_INCOMING_PREFIX_RE = /^\[来自同桌「([^」]+)」的跨栏指令 · ([^\]]+)\]\s*/;
+
+/**
+ * 清洗用户在多栏协作桌里看到的气泡 / 待发队列 / 提问刻度文字：
+ * - 隐藏系统自动拼在首句前的 `[Mesa 多栏协作桌环境：...]` 与 `[Mesa 多栏协作桌 · 你当前负责...]`；
+ * - 将 `[来自同桌「X」的跨栏指令 · 第 N 次]` 拆成结构化来源标签，正文干干净净展示。
+ */
+export function parseDeskDecoratedUserText(raw: string): ParsedDeskUserText {
+  let rest = raw;
+  let hadBriefing = false;
+  // 兼容极端情况下曾被前置过多次简报或角色说明的历史会话
+  for (let i = 0; i < 4; i += 1) {
+    const before = rest;
+    if (DESK_BRIEF_BLOCK_RE.test(rest)) {
+      rest = rest.replace(DESK_BRIEF_BLOCK_RE, "");
+      hadBriefing = true;
+    }
+    if (DESK_ROLE_PREFIX_RE.test(rest)) {
+      rest = rest.replace(DESK_ROLE_PREFIX_RE, "");
+      hadBriefing = true;
+    }
+    if (rest === before) break;
+  }
+  let incoming: { fromAlias: string; roundLabel: string } | null = null;
+  const m = DESK_INCOMING_PREFIX_RE.exec(rest);
+  if (m) {
+    incoming = { fromAlias: m[1]!, roundLabel: m[2]! };
+    rest = rest.slice(m[0].length);
+  }
+  return {
+    body: rest.trim() || (hadBriefing ? "" : raw),
+    hadBriefing,
+    incoming,
+  };
+}
+
+/** 将协作桌跨栏上限格式化为简洁中文标签 */
+export function formatDeskCapLabel(maxRounds: number): string {
+  return maxRounds >= UNLIMITED_DESK_ROUNDS ? "不限" : `${maxRounds} 次`;
 }
 
 /** 栏头「把最新回复转给同伴」的一键包装文案 */
@@ -253,6 +308,8 @@ export interface DeskLaunchSlotDraft {
   agentId: string;
   profileId: string;
   model: string;
+  /** 开局可选思考档位（"" = 默认，low / medium / high / xhigh） */
+  effort?: string;
   /** 可选：为动手栏新建独立 Git 分支工作树 */
   isolateWorktree: boolean;
   /** 若选择直接拉入已打开的标签则填 tabId，否则新开标签 */
@@ -273,6 +330,7 @@ export interface SavedDeskPreset {
     agentId: string;
     profileId: string;
     model: string;
+    effort?: string;
     isolateWorktree: boolean;
   }>;
   savedAt: number;
@@ -562,6 +620,7 @@ export function saveDeskPreset(
       agentId: s.agentId,
       profileId: s.profileId,
       model: s.model,
+      effort: s.effort || undefined,
       isolateWorktree: s.isolateWorktree,
     })),
     savedAt: Date.now(),
@@ -613,6 +672,7 @@ export function applySavedPresetToSlots(
       agentId: matched?.agent ?? s.agentId,
       profileId: matched?.id ?? "",
       model,
+      effort: s.effort ?? "",
       isolateWorktree: s.isolateWorktree,
       existingTabId: null,
     };

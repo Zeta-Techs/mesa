@@ -13,9 +13,9 @@ import {
   countAssistantReplies,
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
-  DESK_ROUND_INCREMENT,
   extractLatestAssistantReply,
   formatIncomingDeskMessage,
+  MAX_DESK_PANES,
   type DeskActiveDelivery,
   type DeskHistoryEntry,
   type DeskMode,
@@ -79,6 +79,7 @@ export function useCollabDesk({
     agentId?: string;
     profileId?: string;
     model?: string;
+    effort?: string | null;
     title?: string;
     permission?: "discuss" | "write_tree";
     permissionMode?: NativePermissionMode | null;
@@ -184,19 +185,22 @@ export function useCollabDesk({
       const tab = tabs.find((x) => x.id === tid);
       const st = statuses[tid];
       const sess = sessionByTab[tid];
-      const agentId = sess?.agentId ?? st?.agentId ?? tab?.initialAgentId ?? "claude-code";
+      const isRunning = Boolean(st?.running);
+      // 未启动（开局前）优先读 launchPick（在空栏右下角换 Agent / 换模型立刻生效）；
+      // 运行中（中途换模型）优先读实时观测 modelSeen / status.model / launchModel
+      const agentId = isRunning
+        ? (st?.agentId ?? sess?.agentId ?? tab?.initialAgentId ?? "claude-code")
+        : (sess?.launchPick?.agentId ?? sess?.agentId ?? st?.agentId ?? tab?.initialAgentId ?? "claude-code");
       const meta = paneMeta[tid];
+      const autoAlias = defaultPaneAlias(agentId, st?.title ?? tab?.initialTitle, seenAliases);
       const alias =
-        meta?.alias ||
-        defaultPaneAlias(agentId, st?.title ?? tab?.initialTitle, seenAliases);
+        !isRunning && !meta?.customAlias && sess?.launchPick?.agentId && sess.launchPick.agentId !== tab?.initialAgentId
+          ? autoAlias
+          : (meta?.alias || autoAlias);
       seenAliases.push(alias);
-      const model =
-        st?.modelSeen ||
-        st?.model ||
-        st?.launchModel ||
-        sess?.launchPick?.model ||
-        tab?.initialModel ||
-        "";
+      const model = isRunning
+        ? (st?.modelSeen || st?.model || st?.launchModel || sess?.launchPick?.model || tab?.initialModel || "")
+        : (sess?.launchPick?.model || st?.model || st?.launchModel || tab?.initialModel || "");
       const cwd = st?.cwd ?? tab?.initialCwd ?? "";
       const busy = Boolean(
         st?.attention === "working" ||
@@ -215,7 +219,7 @@ export function useCollabDesk({
         model,
         cwd,
         branch: meta?.branch ?? autoBranches[tid] ?? null,
-        running: Boolean(st?.running),
+        running: isRunning,
         busy,
         awaitingConfirm,
         lastReply: extractLatestAssistantReply(sess?.conv ?? []),
@@ -533,7 +537,7 @@ export function useCollabDesk({
     briefedKeyRef.current.clear();
     setPaneMeta((prev) => {
       const cur = prev[tabId] ?? { alias: clean, canCommand: false, branch: null };
-      return { ...prev, [tabId]: { ...cur, alias: clean } };
+      return { ...prev, [tabId]: { ...cur, alias: clean, customAlias: true } };
     });
   }, []);
 
@@ -546,10 +550,22 @@ export function useCollabDesk({
     });
   }, []);
 
-  const extendRounds = useCallback(() => {
-    setMaxRounds((m) => m + DESK_ROUND_INCREMENT);
+  const changeMaxRounds = useCallback((nextCap: number) => {
+    setMaxRounds(nextCap);
     setPaused(false);
   }, []);
+
+  // 真在当前协作桌右侧新增一栏独立对话（保留现有各栏完全不动）
+  const addOnePane = useCallback(() => {
+    if (visiblePaneIds.length >= MAX_DESK_PANES) return;
+    const newId = addTab({
+      cwd: activeCwd || "~",
+      nativeMode: true,
+    });
+    setChatSurfaceForTabs([newId]);
+    setExtraPaneIds([...visiblePaneIds.slice(1), newId]);
+    setFocusedPaneId(newId);
+  }, [activeCwd, addTab, setChatSurfaceForTabs, setExtraPaneIds, setFocusedPaneId, visiblePaneIds]);
 
   const togglePause = useCallback(() => {
     setPaused((cur) => {
@@ -577,7 +593,7 @@ export function useCollabDesk({
   }, []);
 
   const manualForward = useCallback(
-    (fromTabId: string, targetTabId: string, action: "send" | "prefill", intent: "review" | "work") => {
+    (fromTabId: string, targetTabId: string, action: "send" | "prefill", intent: "review" | "work" | "plain") => {
       const fromSnap = paneSnapshotsRef.current.find((p) => p.tabId === fromTabId);
       const reply = fromSnap?.lastReply ?? "";
       if (!reply) {
@@ -607,13 +623,12 @@ export function useCollabDesk({
     [tabs, statuses, sessionByTab],
   );
 
+  // 切换「先放行 / 自动」仅改 Rust 放行门控，绝不清空 briefedKeyRef（避免给用户下一句重复注入简报）
   const handleModeChange = useCallback((nextMode: DeskMode) => {
-    briefedKeyRef.current.clear();
     setMode(nextMode);
   }, []);
 
   const handleToggleAllowAll = useCallback(() => {
-    briefedKeyRef.current.clear();
     setAllowAllCommand((v) => !v);
   }, []);
 
@@ -630,9 +645,10 @@ export function useCollabDesk({
       history={history}
       onModeChange={handleModeChange}
       onToggleAllowAll={handleToggleAllowAll}
-      onExtendRounds={extendRounds}
+      onChangeMaxRounds={changeMaxRounds}
       onTogglePause={togglePause}
       onFocusPane={setFocusedPaneId}
+      onAddPane={addOnePane}
       onOpenLauncher={onOpenLauncher}
       onExitDesk={onExitDesk}
     />
@@ -718,6 +734,7 @@ export async function executeDeskLaunch(
       agentId?: string;
       profileId?: string;
       model?: string;
+      effort?: string | null;
       title?: string;
       permission?: "discuss" | "write_tree";
       permissionMode?: NativePermissionMode | null;
@@ -803,6 +820,7 @@ export async function executeDeskLaunch(
       agentId: slot.agentId,
       profileId: slot.profileId || undefined,
       model: slot.model || undefined,
+      effort: slot.effort || null,
       title: slot.alias.trim(),
       permission: slot.permission === "discuss" ? "discuss" : "write_tree",
       permissionMode: slot.permission === "discuss" ? null : slot.permission,

@@ -2719,8 +2719,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       Grok Build 走不到这里：非 prompt 态 Esc 会触发整进程退出确认，
       ChatComposer 按 escInterruptSafe 对 grok 不渲染停止钮） */
   const interruptBusyRef = useRef(new Set<string>());
-  function chatInterrupt() {
-    const tabId = focusedId;
+  function chatInterrupt(targetTabId?: string) {
+    const tabId = targetTabId ?? focusedId;
     const tab = tabs.find((t) => t.id === tabId);
     const agent = statuses[tabId]?.agentId ?? tab?.initialAgentId;
     const snap = sessionByTab[tabId]?.channel;
@@ -2750,14 +2750,15 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   /** 聊天层审批卡片按键：批准 y / 拒绝 n / 取消 Esc（单键热键，各 CLI TUI 通用形态；
       kimi 类 CSI-u 终端的 Enter 改写不涉及——审批热键不回车） */
-  function chatApprovalKey(key: "y" | "n" | "esc" | "enter") {
+  function chatApprovalKey(key: "y" | "n" | "esc" | "enter", targetTabId?: string) {
     tabActionsRef.current
-      .get(focusedId)
+      .get(targetTabId ?? focusedId)
       ?.writePty(key === "esc" ? "\x1b" : key === "enter" ? "\r" : key);
   }
 
-  async function allowWritableFork() {
-    const tab = tabs.find((t) => t.id === focusedId);
+  async function allowWritableFork(targetTabId?: string) {
+    const tid = targetTabId ?? focusedId;
+    const tab = tabs.find((t) => t.id === tid);
     if (!tab?.readonly && tab?.permission !== "discuss") return;
     const sourceStillRunning = tab.forkSource
       ? Boolean(
@@ -2768,13 +2769,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       ? "原会话仍在运行。允许这个分叉修改同一目录，可能造成文件覆盖或 Git 冲突。确认后会重启当前分叉为可写会话。继续？"
       : "当前分叉会话将重启为可写会话。继续？";
     if (!(await confirmDialog(warning, { confirmText: "允许修改", danger: true }))) return;
-    const action = tabActionsRef.current.get(focusedId);
+    const action = tabActionsRef.current.get(tid);
     if (!action) return;
     setChatBusy(true);
     try {
       const result = await action.restartWritable();
       if (!result.error) {
-        setWritableForks((prev) => ({ ...prev, [focusedId]: true }));
+        setWritableForks((prev) => ({ ...prev, [tid]: true }));
       }
       if (result.needsTerminal) switchSurface("terminal");
       if (result.error && !result.needsTerminal) {
@@ -5672,7 +5673,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         skills={sessionByTab[t.id]?.skills ?? []}
                         mcps={sessionByTab[t.id]?.mcps ?? []}
                         onSend={(text) => sendChatToTab(t.id, text)}
-                        onAllowWrite={() => void allowWritableFork()}
+                        onAllowWrite={() => void allowWritableFork(t.id)}
                         onOpenTerminal={() => {
                           if (inReader) {
                             setReaderSurface("terminal");
@@ -5732,7 +5733,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAnswerTrust={(accept) => {
                           tabActionsRef.current.get(t.id)?.answerTrust(accept);
                         }}
-                        onInterrupt={chatInterrupt}
+                        onInterrupt={() => chatInterrupt(t.id)}
                         onSendNow={(keys) => tabActionsRef.current.get(t.id)?.writePty(keys)}
                         acpQueue={sessionByTab[t.id]?.acpQueue ?? null}
                         checkpoints={sessionByTab[t.id]?.checkpoints ?? null}
@@ -5761,7 +5762,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onDismissLaunchBlock={() => tabActionsRef.current.get(t.id)?.dismissLaunchBlock()}
                         specialScreen={sessionByTab[t.id]?.specialScreen ?? null}
                         onApprovalKey={(key) => {
-                          chatApprovalKey(key);
+                          chatApprovalKey(key, t.id);
                         }}
                         peek={peek}
                         onTogglePeek={() => setPeek(t.id, !peek, true)}

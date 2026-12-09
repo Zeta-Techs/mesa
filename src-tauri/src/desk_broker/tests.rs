@@ -233,7 +233,7 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
     assert_eq!(s2, 200);
     let (s3, r3) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
     assert_eq!(s3, 429);
-    assert!(r3["error"].as_str().unwrap().contains("轮次上限"));
+    assert!(r3["error"].as_str().unwrap().contains("跨栏互发上限"));
 
     // 3. 扩容轮次但总暂停：必须 409 拦截
     tb.rt.inner.lock().unwrap().state.max_rounds = 6;

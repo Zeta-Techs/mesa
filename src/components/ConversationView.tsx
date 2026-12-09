@@ -65,6 +65,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { estimateSegmentHeight, useVirtualWindow } from "../virtual-window";
 import { makeChatQuote, type ChatQuote } from "../chat-navigation";
 import { absTime, shortWhen } from "../rel-time";
+import { parseDeskDecoratedUserText } from "../collab-desk";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -92,21 +93,33 @@ function textWithFences(text: string, cwd?: string | null): ReactNode {
  * 切口处直接断开）。是否超出在绘制前量（行高 × 13），短消息不挂渐隐
  */
 function UserText({ text, cwd, forceOpen }: { text: string; cwd?: string | null; forceOpen: boolean }) {
+  const parsed = useMemo(() => parseDeskDecoratedUserText(text), [text]);
+  const cleanText = parsed.body || text;
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [overflow, setOverflow] = useState(text.length > USER_PREVIEW_CHARS);
+  const [overflow, setOverflow] = useState(cleanText.length > USER_PREVIEW_CHARS);
   const expanded = open || forceOpen;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
-    setOverflow(text.length > USER_PREVIEW_CHARS || el.scrollHeight > lh * 13);
-  }, [text]);
+    setOverflow(cleanText.length > USER_PREVIEW_CHARS || el.scrollHeight > lh * 13);
+  }, [cleanText]);
   const clamped = overflow && !expanded;
   return (
     <>
+      {parsed.incoming && (
+        <div
+          data-desk-incoming-tag="1"
+          className="mb-1 inline-flex items-center gap-1 rounded-md border border-cta/30 bg-cta/10 px-1.5 py-0.5 text-micro font-medium text-cta"
+        >
+          <span>来自 {parsed.incoming.fromAlias}</span>
+          <span className="opacity-60">·</span>
+          <span>{parsed.incoming.roundLabel}</span>
+        </div>
+      )}
       <div ref={ref} className={`${WRAP_TEXT} ${clamped ? "ccode-chat-clamp" : ""}`}>
-        {textWithFences(clamped ? text.slice(0, USER_PREVIEW_CHARS) : text, cwd)}
+        {textWithFences(clamped ? cleanText.slice(0, USER_PREVIEW_CHARS) : cleanText, cwd)}
       </div>
       {overflow && !forceOpen && (
         <button

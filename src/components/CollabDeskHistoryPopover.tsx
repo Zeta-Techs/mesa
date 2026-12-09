@@ -1,5 +1,11 @@
 import { ArrowRight, CheckCircle2, Clock, FileDiff, PauseCircle, X, XCircle } from "lucide-react";
-import { formatDeskElapsed, type DeskHistoryEntry, type DeskHistoryStatus } from "../collab-desk";
+import {
+  DESK_ROUND_CAP_PRESETS,
+  formatDeskCapLabel,
+  formatDeskElapsed,
+  type DeskHistoryEntry,
+  type DeskHistoryStatus,
+} from "../collab-desk";
 
 function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
   switch (status) {
@@ -25,10 +31,14 @@ function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
  */
 export default function CollabDeskHistoryPopover({
   entries,
+  maxRounds,
+  onChangeMaxRounds,
   onFocusPane,
   onClose,
 }: {
   entries: readonly DeskHistoryEntry[];
+  maxRounds: number;
+  onChangeMaxRounds?: (nextCap: number) => void;
   onFocusPane: (tabId: string) => void;
   onClose: () => void;
 }) {
@@ -42,7 +52,7 @@ export default function CollabDeskHistoryPopover({
       <div className="flex items-center justify-between border-b border-hairline bg-strip/80 px-3 py-2">
         <div className="flex items-center gap-1.5">
           <Clock size={12.5} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
-          <span className="text-xs font-medium text-l1">本桌跨栏往来记录</span>
+          <span className="text-xs font-medium text-l1">跨栏往来记录</span>
           <span className="rounded-full bg-inset px-1.5 py-0.5 text-micro tabular-nums text-l4">
             {entries.length} 条
           </span>
@@ -56,6 +66,34 @@ export default function CollabDeskHistoryPopover({
           <X size={12} strokeWidth={1.8} aria-hidden="true" />
         </button>
       </div>
+
+      {onChangeMaxRounds && (
+        <div className="flex items-center justify-between gap-2 border-b border-hairline/70 bg-inset/35 px-3 py-1.5 text-micro">
+          <span className="text-l3" title="防止 AI 之间自动互发消息停不下来，可随时放宽或设为不限">
+            AI 跨栏互发上限
+          </span>
+          <div className="inline-flex items-center gap-1">
+            {DESK_ROUND_CAP_PRESETS.map((cap) => {
+              const active = maxRounds === cap;
+              return (
+                <button
+                  key={cap}
+                  type="button"
+                  data-desk-cap-opt={cap}
+                  onClick={() => onChangeMaxRounds(cap)}
+                  className={`rounded border px-2 py-0.5 transition-colors ${
+                    active
+                      ? "border-cta/50 bg-cta/12 font-medium text-cta"
+                      : "border-hairline bg-canvas text-l3 hover:text-l1"
+                  }`}
+                >
+                  {formatDeskCapLabel(cap)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {entries.length === 0 ? (
         <div className="px-4 py-6 text-center text-xs text-l4">

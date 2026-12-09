@@ -219,7 +219,7 @@ export default function CollabDeskLauncher({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-micro text-l4">
-            默认轮次上限 6 轮，随时可点顶条「总暂停」或「+6 轮」
+            默认跨栏上限 20 次（顶条可随时切 50 次或不限）；开桌后每栏右下角仍可随时换模型
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -467,64 +467,43 @@ export default function CollabDeskLauncher({
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                    <label className="space-y-1">
-                      <span className="block text-micro text-l3">栏位昵称</span>
-                      <input
-                        type="text"
-                        value={slot.alias}
-                        onChange={(e) => updateSlot(slot.id, { alias: e.target.value })}
-                        className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
-                      />
-                    </label>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <label className="space-y-1 sm:col-span-3">
+                        <span className="block text-micro text-l3">栏位昵称</span>
+                        <input
+                          type="text"
+                          value={slot.alias}
+                          onChange={(e) => updateSlot(slot.id, { alias: e.target.value })}
+                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
+                        />
+                      </label>
 
-                    <label className="space-y-1 sm:col-span-2">
-                      <span className="block text-micro text-l3">Agent 与连接</span>
-                      <select
-                        value={slot.profileId}
-                        onChange={(e) => {
-                          const nextProf = usableProfiles.find((p) => p.id === e.target.value);
-                          if (!nextProf) return;
-                          updateSlot(slot.id, {
-                            profileId: nextProf.id,
-                            agentId: nextProf.agent,
-                            model: nextProf.models[0] ?? "",
-                          });
-                        }}
-                        className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
-                      >
-                        {usableProfiles.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {agentLabel(p.agent)} · {p.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      <label className="space-y-1 sm:col-span-6">
+                        <span className="block text-micro text-l3">Agent 与连接</span>
+                        <select
+                          value={slot.profileId}
+                          onChange={(e) => {
+                            const nextProf = usableProfiles.find((p) => p.id === e.target.value);
+                            if (!nextProf) return;
+                            updateSlot(slot.id, {
+                              profileId: nextProf.id,
+                              agentId: nextProf.agent,
+                              model: nextProf.models[0] ?? "",
+                            });
+                          }}
+                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
+                        >
+                          {usableProfiles.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {agentLabel(p.agent)} · {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
 
-                    <label className="space-y-1">
-                      <span className="block text-micro text-l3">模型 / 权限</span>
-                      <div className="flex gap-1">
-                        {models.length > 0 ? (
-                          <select
-                            value={slot.model}
-                            onChange={(e) => updateSlot(slot.id, { model: e.target.value })}
-                            className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-1.5 text-micro text-l1 outline-none focus:border-cta"
-                          >
-                            {models.map((m) => (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type="text"
-                            value={slot.model}
-                            onChange={(e) => updateSlot(slot.id, { model: e.target.value })}
-                            placeholder="默认"
-                            className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-1.5 text-micro text-l1 outline-none focus:border-cta"
-                          />
-                        )}
+                      <label className="space-y-1 sm:col-span-3">
+                        <span className="block text-micro text-l3">权限档位</span>
                         <select
                           value={slot.permission}
                           onChange={(e) =>
@@ -533,14 +512,52 @@ export default function CollabDeskLauncher({
                             })
                           }
                           aria-label="权限档位"
-                          className="h-7 w-16 shrink-0 rounded-md border border-field bg-canvas px-1 text-micro text-l2 outline-none focus:border-cta"
+                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l2 outline-none focus:border-cta"
                         >
-                          <option value="discuss">只读</option>
-                          <option value="ask">问我</option>
-                          <option value="auto">帮批</option>
+                          <option value="discuss">只读审阅</option>
+                          <option value="ask">问我批准</option>
+                          <option value="auto">帮我批准</option>
                         </select>
-                      </div>
-                    </label>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <label className="space-y-1 sm:col-span-8">
+                        <span className="block text-micro text-l3">开局模型（可选列表或直接输入）</span>
+                        <input
+                          type="text"
+                          list={`desk-models-${slot.id}`}
+                          value={slot.model}
+                          onChange={(e) => updateSlot(slot.id, { model: e.target.value })}
+                          placeholder="留空走连接默认，或输入/选择模型名"
+                          aria-label={`第 ${idx + 1} 栏开局模型`}
+                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 font-mono text-micro text-l1 outline-none focus:border-cta"
+                        />
+                        {models.length > 0 && (
+                          <datalist id={`desk-models-${slot.id}`}>
+                            {models.map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+                        )}
+                      </label>
+
+                      <label className="space-y-1 sm:col-span-4">
+                        <span className="block text-micro text-l3">思考深度</span>
+                        <select
+                          value={slot.effort ?? ""}
+                          onChange={(e) => updateSlot(slot.id, { effort: e.target.value })}
+                          aria-label={`第 ${idx + 1} 栏思考深度`}
+                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-micro text-l2 outline-none focus:border-cta"
+                        >
+                          <option value="">默认</option>
+                          <option value="low">低（low）</option>
+                          <option value="medium">中（medium）</option>
+                          <option value="high">高（high）</option>
+                          <option value="xhigh">极高（xhigh）</option>
+                        </select>
+                      </label>
+                    </div>
                   </div>
                   {slot.roleInstruction && (
                     <p className="mt-2 truncate text-micro text-l4" title={slot.roleInstruction}>
@@ -627,7 +644,7 @@ export default function CollabDeskLauncher({
                 }`}
               >
                 <Zap size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>自动指挥（限 6 轮）</span>
+                <span>自动指挥</span>
               </button>
             </div>
           </div>

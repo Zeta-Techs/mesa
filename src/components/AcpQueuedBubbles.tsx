@@ -18,6 +18,7 @@ import {
 } from "../acp-queue";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitImageGenDirective } from "../chat-image-gen";
+import { parseDeskDecoratedUserText } from "../collab-desk";
 import { IS_MAC } from "../hotkeys";
 import { cachedImageUrl } from "../image-cache";
 import { createImeLock } from "../ime-guard";
@@ -164,8 +165,9 @@ function InlineQueuedEditor({
 }
 
 function QueuedRowPreview({ text }: { text: string }) {
-  const imageGen = splitImageGenDirective(text);
-  const said = imageGen ? imageGen.said : text;
+  const deskClean = parseDeskDecoratedUserText(text).body || text;
+  const imageGen = splitImageGenDirective(deskClean);
+  const said = imageGen ? imageGen.said : deskClean;
   const { text: afterImages, images } = splitImagePaths(said);
   const { text: userText, docs } = splitDocPaths(afterImages);
   const firstImg = images[0] ?? null;

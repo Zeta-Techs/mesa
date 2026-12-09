@@ -11,9 +11,12 @@ import {
   defaultPaneAlias,
   DESK_TACTICAL_PRESETS,
   extractLatestAssistantReply,
+  formatDeskCapLabel,
   formatDeskElapsed,
   formatIncomingDeskMessage,
+  parseDeskDecoratedUserText,
   sanitizeDeskPaneIds,
+  UNLIMITED_DESK_ROUNDS,
   type DeskPaneSnapshot,
   type SavedDeskPreset,
 } from "../src/collab-desk.ts";
@@ -80,7 +83,8 @@ test("buildDeskBriefingPrompt 仅给有指挥权的栏位生成跨栏命令指�
 
   const cmdWin = buildDeskBriefingPrompt({ tabId: "t2", alias: "Claude", canCommand: false }, PANES, "auto", true, true);
   assert.ok(cmdWin.includes("& $env:MESA_DESK_TOOL desk send"));
-  assert.ok(cmdWin.includes("自动指挥"));
+  assert.ok(!cmdWin.includes("派活先由用户点放行"));
+  assert.ok(cmdWin.includes("不要自己反复设 timer 轮询"));
 });
 
 test("extractLatestAssistantReply / countAssistantReplies 跳过排队气泡并取最新助手正文", () => {
@@ -94,10 +98,35 @@ test("extractLatestAssistantReply / countAssistantReplies 跳过排队气泡并�
   assert.equal(extractLatestAssistantReply(msgs), "最新结论");
 });
 
-test("formatIncomingDeskMessage / buildManualForwardText / sanitizeDeskPaneIds / buildPresetDeskSlots", () => {
-  const incoming = formatIncomingDeskMessage("Agy", 2, 6, "帮我跑单测");
+test("formatIncomingDeskMessage / parseDeskDecoratedUserText / buildManualForwardText / sanitizeDeskPaneIds / buildPresetDeskSlots", () => {
+  const incoming = formatIncomingDeskMessage("Agy", 2, 20, "帮我跑单测");
   assert.ok(incoming.includes("来自同桌「Agy」"));
-  assert.ok(incoming.includes("第 2/6 轮"));
+  assert.ok(incoming.includes("第 2/20 次"));
+
+  const incomingUnlim = formatIncomingDeskMessage("Agy", 3, UNLIMITED_DESK_ROUNDS, "继续改");
+  assert.ok(incomingUnlim.includes("第 3 次"));
+  assert.equal(formatDeskCapLabel(20), "20 次");
+  assert.equal(formatDeskCapLabel(UNLIMITED_DESK_ROUNDS), "不限");
+
+  // 剥离协作桌内部简报与岗位说明，只留用户原话；并把跨栏来信拆出干净标签
+  const wrapped =
+    "[Mesa 多栏协作桌环境：你当前位于「Agy」栏，拥有跨栏指挥权]\n跨栏命令：...\n[协作桌环境说明结束]\n\n帮我画一只3D鹈鹕";
+  const p1 = parseDeskDecoratedUserText(wrapped);
+  assert.equal(p1.hadBriefing, true);
+  assert.equal(p1.body, "帮我画一只3D鹈鹕");
+  assert.equal(p1.incoming, null);
+
+  const p2 = parseDeskDecoratedUserText(incoming);
+  assert.deepEqual(p2.incoming, { fromAlias: "Agy", roundLabel: "第 2/20 次" });
+  assert.equal(p2.body, "帮我跑单测");
+
+  // 兼容旧历史会话的「第 1/6 轮」格式与双层简报
+  const pOld = parseDeskDecoratedUserText(
+    "[Mesa 多栏协作桌 · 你当前负责「审查」岗位：只读]\n\n[来自同桌「Agy」的跨栏指令 · 第 1/6 轮]\n看看边界",
+  );
+  assert.equal(pOld.hadBriefing, true);
+  assert.deepEqual(pOld.incoming, { fromAlias: "Agy", roundLabel: "第 1/6 轮" });
+  assert.equal(pOld.body, "看看边界");
 
   assert.ok(buildManualForwardText("Agy", "方案 A", "review").includes("审阅"));
   assert.ok(buildManualForwardText("Claude", "方案 A", "work").includes("落实修改"));

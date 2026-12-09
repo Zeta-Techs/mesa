@@ -1,8 +1,21 @@
 import { useState } from "react";
-import { Columns3, Crown, History, Pause, Play, Plus, ShieldCheck, Users, X, Zap } from "lucide-react";
 import {
-  DESK_ROUND_INCREMENT,
+  Columns3,
+  Crown,
+  History,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  ShieldCheck,
+  SlidersHorizontal,
+  Users,
+  X,
+  Zap,
+} from "lucide-react";
+import {
   MAX_DESK_PANES,
+  UNLIMITED_DESK_ROUNDS,
   type DeskActiveDelivery,
   type DeskHistoryEntry,
   type DeskMode,
@@ -12,7 +25,7 @@ import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
 
 /**
  * 多栏协作桌顶部控制条（36px，仅在开启协作桌 ≥ 2 栏时渲染，单聊占 0 像素）。
- * 展示实时跨栏指挥动态、派活放行/自动档切换、指挥权模式、轮次计数与扩容、一键总暂停。
+ * 保持极简：左侧实时跨栏动态，右侧仅留「先放行/自动」「跨栏次数与记录」「暂停」「+加一栏」「更多设置」「退出」。
  */
 export default function CollabDeskBar({
   paneCount,
@@ -26,9 +39,10 @@ export default function CollabDeskBar({
   history = [],
   onModeChange,
   onToggleAllowAll,
-  onExtendRounds,
+  onChangeMaxRounds,
   onTogglePause,
   onFocusPane,
+  onAddPane,
   onOpenLauncher,
   onExitDesk,
 }: {
@@ -43,16 +57,19 @@ export default function CollabDeskBar({
   history?: readonly DeskHistoryEntry[];
   onModeChange: (mode: DeskMode) => void;
   onToggleAllowAll: () => void;
-  onExtendRounds: () => void;
+  onChangeMaxRounds: (nextCap: number) => void;
   onTogglePause: () => void;
   onFocusPane?: (tabId: string) => void;
+  onAddPane?: () => void;
   onOpenLauncher: () => void;
   onExitDesk: () => void;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   if (paneCount < 2) return null;
   const activeOne = activeDeliveries[0] ?? null;
-  const nearCap = roundCount >= maxRounds;
+  const isUnlimited = maxRounds >= UNLIMITED_DESK_ROUNDS;
+  const nearCap = !isUnlimited && roundCount >= maxRounds;
 
   return (
     <div
@@ -76,18 +93,18 @@ export default function CollabDeskBar({
           <span className="inline-flex items-center gap-1 rounded-full border border-hairline bg-canvas/80 px-2 py-0.5 text-micro text-l2">
             <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
             <span>
-              {activeOne.fromAlias} → {activeOne.targetAlias} · 第 {activeOne.roundNumber}/{activeOne.maxRounds} 轮
+              {activeOne.fromAlias} → {activeOne.targetAlias} · 第 {activeOne.roundNumber} 次
             </span>
           </span>
-        ) : (
-          <span className="hidden text-micro text-l4 md:inline">
-            每栏独立完整对话 · 指挥栏可直接调同伴商讨与干活
+        ) : allowAllCommand ? (
+          <span className="hidden rounded-full border border-cta/30 bg-cta/10 px-2 py-0.5 text-micro text-cta md:inline">
+            全员互发
           </span>
-        )}
+        ) : null}
       </div>
 
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        {/* 审批档切换：派活先点放行 / 本桌自动指挥 */}
+        {/* 放行方式：先放行 / 自动 */}
         <div
           role="group"
           aria-label="跨栏派活放行方式"
@@ -98,94 +115,62 @@ export default function CollabDeskBar({
             data-desk-mode="confirm"
             aria-pressed={mode === "confirm"}
             onClick={() => onModeChange("confirm")}
-            title="其他栏收到跨栏指令前先在栏头亮出横幅，由你点放行才执行"
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+            title="AI 跨栏发消息前先在目标栏顶出横幅，由你点放行才发送"
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors ${
               mode === "confirm" ? "bg-canvas font-medium text-l1 shadow-xs" : "text-l3 hover:text-l1"
             }`}
           >
             <ShieldCheck size={11} strokeWidth={1.8} aria-hidden="true" />
-            <span>派活先放行</span>
+            <span>先放行</span>
           </button>
           <button
             type="button"
             data-desk-mode="auto"
             aria-pressed={mode === "auto"}
             onClick={() => onModeChange("auto")}
-            title="在轮次上限内自动跨栏派活并回收结果（高风险操作仍会在目标栏弹审批卡）"
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+            title="AI 跨栏发消息直接送达并回传结果（高风险操作仍会在目标栏弹审批卡）"
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors ${
               mode === "auto" ? "bg-canvas font-medium text-l1 shadow-xs" : "text-l3 hover:text-l1"
             }`}
           >
             <Zap size={11} strokeWidth={1.8} aria-hidden="true" />
-            <span>自动指挥</span>
+            <span>自动</span>
           </button>
         </div>
 
-        {/* 指挥权范围：仅指挥可派 / 全员互发 */}
-        <button
-          type="button"
-          data-desk-allow-all="1"
-          aria-pressed={allowAllCommand}
-          onClick={onToggleAllowAll}
-          title={
-            allowAllCommand
-              ? "当前全员都可互相发跨栏指令；点此切回仅带皇冠的指挥栏可派发"
-              : "当前仅带皇冠的指挥栏可主动派发（可点任意栏头皇冠单独开关）；点此开启全员互发"
-          }
-          className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-micro transition-colors ${
-            allowAllCommand
-              ? "border-cta/45 bg-cta/12 font-medium text-cta"
-              : "border-hairline bg-canvas/60 text-l2 hover:border-field hover:text-l1"
-          }`}
-        >
-          {allowAllCommand ? (
-            <Users size={11} strokeWidth={1.8} aria-hidden="true" />
-          ) : (
-            <Crown size={11} strokeWidth={1.8} aria-hidden="true" />
-          )}
-          <span>{allowAllCommand ? "全员互发" : "按栏指挥"}</span>
-        </button>
-
-        {/* 轮次计数（点开本桌往来记录）与一键扩容 */}
-        <div className="relative inline-flex h-6 items-center rounded-md border border-hairline bg-canvas/60 text-micro">
+        {/* AI 跨栏互发次数（点开看往来记录 + 一键设 20/50/不限） */}
+        <div className="relative">
           <button
             type="button"
             data-desk-rounds="1"
             aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen((v) => !v)}
-            className={`inline-flex h-full items-center gap-1 rounded-l-md px-2 tabular-nums transition-colors hover:bg-hover ${
-              nearCap ? "font-medium text-warn-text" : "text-l3 hover:text-l1"
+            onClick={() => {
+              setMoreOpen(false);
+              setHistoryOpen((v) => !v);
+            }}
+            className={`inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro tabular-nums transition-colors hover:bg-hover ${
+              nearCap ? "border-warn-bd/70 font-medium text-warn-text" : "text-l2 hover:text-l1"
             }`}
-            title="查看本桌跨栏往来记录（含指令、回传摘要与对方目录改动）"
+            title="查看本桌跨栏往来记录，或一键调整跨栏互发上限（20 次 / 50 次 / 不限）"
           >
             <History size={10.5} strokeWidth={1.8} aria-hidden="true" />
             <span>
-              {roundCount}/{maxRounds} 轮
+              跨栏 {roundCount}
+              {isUnlimited ? " 次" : `/${maxRounds} 次`}
             </span>
-            {history.length > 0 && (
-              <span className="rounded bg-cta/12 px-1 text-micro font-medium text-cta">
-                {history.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onExtendRounds}
-            title={`再增加 ${DESK_ROUND_INCREMENT} 轮跨栏额度`}
-            className="h-full rounded-r-md border-l border-hairline px-1.5 py-0.5 text-l2 transition-colors hover:bg-hover hover:text-l1"
-          >
-            +{DESK_ROUND_INCREMENT}
           </button>
           {historyOpen && (
             <CollabDeskHistoryPopover
               entries={history}
+              maxRounds={maxRounds}
+              onChangeMaxRounds={onChangeMaxRounds}
               onFocusPane={(tid) => onFocusPane?.(tid)}
               onClose={() => setHistoryOpen(false)}
             />
           )}
         </div>
 
-        {/* 一键总暂停 / 继续 */}
+        {/* 一键暂停 / 继续 */}
         <button
           type="button"
           data-desk-pause="1"
@@ -195,7 +180,7 @@ export default function CollabDeskBar({
               ? "border-cta-bd bg-cta text-cta-text hover:brightness-105"
               : "border-hairline bg-canvas/60 text-l2 hover:border-warn-bd hover:text-warn-text"
           }`}
-          title={paused ? "恢复本桌跨栏指挥" : "立即暂停所有自动跨栏派活并唤醒等待中的指挥栏"}
+          title={paused ? "恢复本桌跨栏指挥" : "立即暂停本桌跨栏派活"}
         >
           {paused ? (
             <>
@@ -205,23 +190,81 @@ export default function CollabDeskBar({
           ) : (
             <>
               <Pause size={10.5} strokeWidth={2} aria-hidden="true" />
-              <span>总暂停</span>
+              <span>暂停</span>
             </>
           )}
         </button>
 
-        {/* 增加栏位 / 重新配置 */}
+        {/* 真直接在右边加一栏（≤4 栏时露） */}
         {paneCount < MAX_DESK_PANES && (
           <button
             type="button"
-            onClick={onOpenLauncher}
+            data-desk-add-pane="1"
+            onClick={() => (onAddPane ? onAddPane() : onOpenLauncher())}
             className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-hairline px-2 text-micro text-l3 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-            title="新增一栏对话或套用协作桌预设"
+            title="直接在右侧新增一栏独立对话（不打断现有栏位）"
           >
             <Plus size={11} strokeWidth={2} aria-hidden="true" />
-            <span>加栏</span>
+            <span>加一栏</span>
           </button>
         )}
+
+        {/* 更多设置（收拢低频项：全员互发 + 重新布桌） */}
+        <div className="relative">
+          <button
+            type="button"
+            data-desk-more="1"
+            aria-label="协作桌更多设置"
+            aria-expanded={moreOpen}
+            onClick={() => {
+              setHistoryOpen(false);
+              setMoreOpen((v) => !v);
+            }}
+            title="全员互发开关、重新布桌与常用桌预设"
+            className="inline-flex size-6 items-center justify-center rounded-md border border-hairline bg-canvas/60 text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <MoreHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+          {moreOpen && (
+            <div
+              role="menu"
+              onMouseLeave={() => setMoreOpen(false)}
+              className="ccode-float-surface absolute right-0 top-full z-50 mt-1.5 w-52 rounded-xl border border-field p-1 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-desk-allow-all="1"
+                onClick={() => {
+                  onToggleAllowAll();
+                  setMoreOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                {allowAllCommand ? (
+                  <Crown size={13} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
+                ) : (
+                  <Users size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                )}
+                <span className="flex-1">
+                  {allowAllCommand ? "切回按皇冠指挥" : "开启全员自由互发"}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenLauncher();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                <span className="flex-1">重新布桌 / 攻关编队…</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* 退出协作桌（保留全部后台运行的会话，只回到单栏视图） */}
         <button

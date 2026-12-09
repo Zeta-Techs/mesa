@@ -56,7 +56,7 @@ export default function CollabDeskPaneHead({
   onSelectTab: (nextTabId: string) => void;
   onRenameAlias: (nextAlias: string) => void;
   onToggleCommand: () => void;
-  onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work") => void;
+  onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work" | "plain") => void;
   onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
   onRejectDelivery: (deliveryId: string) => void;
   onInspectBranch?: () => void;
@@ -70,6 +70,12 @@ export default function CollabDeskPaneHead({
 
   const effectiveCommand = allowAllCommand || canCommand;
   const selectableTabs = allTabs.filter((t) => t.id === tabId || !usedTabIds.has(t.id));
+  const currentTabTitle = allTabs.find((t) => t.id === tabId)?.title?.trim() ?? "";
+  // 只有当真实会话标题与栏位昵称不同、或存在其他可切换标签时才露出切对话下拉，避免出现「Agy Agy」重复名字
+  const titleDiffers = Boolean(
+    currentTabTitle && currentTabTitle.toLowerCase() !== alias.trim().toLowerCase(),
+  );
+  const showTabSelect = titleDiffers || selectableTabs.length > 1;
 
   function commitAlias() {
     const clean = aliasDraft.trim();
@@ -156,20 +162,26 @@ export default function CollabDeskPaneHead({
           </button>
         )}
 
-        {/* 切换该栏承载哪段已开对话 */}
-        <select
-          value={tabId}
-          onChange={(e) => onSelectTab(e.target.value)}
-          aria-label={`切换第 ${paneIndex + 1} 栏对话`}
-          className="h-5 min-w-0 flex-1 rounded-sm border border-transparent bg-transparent px-1 text-micro text-l3 outline-none hover:border-hairline hover:bg-inset/60 focus:border-field focus:text-l1"
-          title="切换这一栏显示哪段已打开的对话"
-        >
-          {selectableTabs.map((other) => (
-            <option key={other.id} value={other.id}>
-              {other.title}
-            </option>
-          ))}
-        </select>
+        {/* 切换该栏承载哪段已开对话（与昵称同名且无可切标签时隐藏，告别「Agy Agy」） */}
+        {showTabSelect ? (
+          <select
+            value={tabId}
+            onChange={(e) => onSelectTab(e.target.value)}
+            aria-label={`切换第 ${paneIndex + 1} 栏对话`}
+            className={`h-5 min-w-0 flex-1 rounded-sm border border-transparent bg-transparent px-1 text-micro outline-none hover:border-hairline hover:bg-inset/60 focus:border-field focus:text-l1 ${
+              titleDiffers ? "text-l3" : "text-l4/75"
+            }`}
+            title="切换这一栏显示哪段已打开的对话"
+          >
+            {selectableTabs.map((other) => (
+              <option key={other.id} value={other.id}>
+                {other.id === tabId && !titleDiffers ? "切换对话…" : other.title}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="min-w-0 flex-1" />
+        )}
 
         {branch && (
           <button
@@ -190,27 +202,26 @@ export default function CollabDeskPaneHead({
           </span>
         )}
 
-        {/* 手动一键转给同伴（作为 Agent 自主指挥之外的快捷补充） */}
+        {/* 手动转给同伴（轻量小图标，仅作自动指挥之外的备用捷径） */}
         {peers.length > 0 && (
           <div className="relative shrink-0">
             <button
               type="button"
               disabled={!hasLatestReply}
               onClick={() => setForwardOpen((v) => !v)}
-              title={hasLatestReply ? "把本栏最新回复一键转给其他栏" : "本栏尚无助手回复可转发"}
+              title={hasLatestReply ? "手动把本栏最新回复转给其他栏" : "本栏尚无助手回复可转发"}
               aria-label="把最新回复转给同伴"
-              className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-35"
+              className="inline-flex size-5 items-center justify-center rounded text-l4 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
             >
               <Send size={10.5} strokeWidth={1.8} aria-hidden="true" />
-              <span className="hidden xl:inline">转给</span>
             </button>
             {forwardOpen && (
               <div
                 role="menu"
                 onMouseLeave={() => setForwardOpen(false)}
-                className="ccode-float-surface absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-field p-1 shadow-lg"
+                className="ccode-float-surface absolute right-0 top-full z-40 mt-1 w-48 rounded-lg border border-field p-1 shadow-lg"
               >
-                <p className="px-2 py-1 text-micro text-l4">把「{alias}」最新回复转给：</p>
+                <p className="px-2 py-1 text-micro text-l4">手动转给同伴：</p>
                 {peers.map((peer) => (
                   <div
                     key={peer.tabId}
@@ -221,32 +232,21 @@ export default function CollabDeskPaneHead({
                       type="button"
                       onClick={() => {
                         setForwardOpen(false);
-                        onManualForward(peer.tabId, "send", "review");
-                      }}
-                      className="rounded border border-hairline bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:border-field hover:text-l1"
-                      title={`直接发给 ${peer.alias} 评审`}
-                    >
-                      去评
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setForwardOpen(false);
-                        onManualForward(peer.tabId, "send", "work");
+                        onManualForward(peer.tabId, "send", "plain");
                       }}
                       className="rounded border border-cta/40 bg-cta/12 px-1.5 py-0.5 text-micro font-medium text-cta hover:bg-cta/20"
-                      title={`直接派给 ${peer.alias} 按方案动手`}
+                      title={`直接发给 ${peer.alias}`}
                     >
-                      去做
+                      直接发
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setForwardOpen(false);
-                        onManualForward(peer.tabId, "prefill", "review");
+                        onManualForward(peer.tabId, "prefill", "plain");
                       }}
-                      className="rounded px-1 py-0.5 text-micro text-l4 hover:text-l1"
-                      title={`仅填入 ${peer.alias} 输入框，让你改完再发`}
+                      className="rounded px-1 py-0.5 text-micro text-l3 hover:text-l1"
+                      title={`填入 ${peer.alias} 输入框，改完再发`}
                     >
                       填框
                     </button>

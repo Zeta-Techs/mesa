@@ -180,10 +180,15 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 let mode = val.get("mode").and_then(|v| v.as_str()).unwrap_or("confirm");
                 let paused = val.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
                 let rc = val.get("roundCount").and_then(|v| v.as_u64()).unwrap_or(0);
-                let mr = val.get("maxRounds").and_then(|v| v.as_u64()).unwrap_or(6);
+                let mr = val.get("maxRounds").and_then(|v| v.as_u64()).unwrap_or(20);
+                let cap_str = if mr >= 999 {
+                    format!("{rc} 次")
+                } else {
+                    format!("{rc}/{mr} 次")
+                };
                 println!(
-                    "Mesa 多栏协作桌（{} · 轮次 {rc}/{mr}{}）：",
-                    if mode == "auto" { "自动指挥" } else { "派活先放行" },
+                    "Mesa 多栏协作桌（{} · 跨栏 {cap_str}{}）：",
+                    if mode == "auto" { "自动指挥" } else { "先放行" },
                     if paused { " · 已暂停" } else { "" }
                 );
                 if let Some(arr) = val.get("panes").and_then(|v| v.as_array()) {

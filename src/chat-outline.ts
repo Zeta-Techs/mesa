@@ -7,6 +7,7 @@
  */
 import type { BlockDto, ChatMessageDto } from "./types.ts";
 import { splitDocPaths, splitImagePaths } from "./chat-image.ts";
+import { parseDeskDecoratedUserText } from "./collab-desk.ts";
 import { userSaid } from "./chat-relay.ts";
 
 /** 对话达到这么多轮提问后才显示左缘刻度条 */
@@ -87,7 +88,8 @@ function fileBasename(p: string): string {
 
 /** 剥掉用户消息里整行图片/文档路径噪声，让纯附图轮次也显示可读标题而非 `/Users/...` */
 function formatUserTurnPreview(raw: string): string {
-  const imgSplit = splitImagePaths(raw);
+  const cleanRaw = parseDeskDecoratedUserText(raw).body || raw;
+  const imgSplit = splitImagePaths(cleanRaw);
   const docSplit = splitDocPaths(imgSplit.text);
   if (docSplit.text) return docSplit.text;
   const parts: string[] = [];
