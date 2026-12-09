@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 const FILE_DIFF_CAP: usize = 200_000;
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatusDto {
     pub is_repo: bool,
@@ -25,7 +25,7 @@ pub struct GitStatusDto {
     pub merging: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GitFileDto {
     pub path: String,
@@ -1871,7 +1871,7 @@ pub async fn git_discard_file(cwd: String, path: String) -> Result<GitStatusDto,
 
 // ===== 工作区任务 diff（§6.10 阶段 C：基准从 HEAD 改为 merge-base） =====
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceDiffDto {
     pub in_workspace: bool,
@@ -1885,6 +1885,7 @@ pub struct WorkspaceDiffDto {
     pub total_add: u64,
     pub total_del: u64,
     /// 定时/无头 Run 的隔离树没有科研 workspaces 行；仍允许只读进入评审。
+    #[serde(default)]
     pub review_only: bool,
 }
 
@@ -2293,7 +2294,7 @@ pub async fn git_image_pair(cwd: String, path: String) -> Result<GitImagePairDto
 // 取舍：只看 first-parent 主线——工作区分支上的过程提交不进主时间线，
 // 它们通过 merge commit 的「验收合并」条目体现，保持时间线简洁可读。
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntryDto {
     /// 短 hash（技术层信息，前端小字 mono 展示）

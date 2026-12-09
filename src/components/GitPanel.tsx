@@ -33,6 +33,7 @@ import type {
   ArtifactEntryDto,
   GitCommitResultDto,
   GitFileDto,
+  GitStatusDto,
   WorkspaceDiffDto,
 } from "../types";
 import {
@@ -96,17 +97,6 @@ function isArtifactPreviewable(path: string): boolean {
 
 function fileChangeSig(f: GitFileDto | undefined): string {
   return f ? `${f.status}|${f.additions ?? ""}|${f.deletions ?? ""}` : "";
-}
-
-interface GitStatusDto {
-  isRepo: boolean;
-  branch: string;
-  ahead: number;
-  behind: number;
-  files: GitFileDto[];
-  totalAdd: number;
-  totalDel: number;
-  merging?: boolean;
 }
 
 interface GitFileDiffDto {

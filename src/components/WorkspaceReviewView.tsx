@@ -128,6 +128,7 @@ import type {
   CitationHealthDto,
   GitCommitResultDto,
   GitFileDto,
+  GitStatusDto,
   HumanTaskStateDto,
   ProjectConfigDto,
   ProjectConfigReadDto,
@@ -175,16 +176,6 @@ import { AGENTS } from "../types";
 import { reviewerRevisionKey } from "../reviewer";
 
 const OfficePreviewModal = lazy(() => import("./OfficePreviewModal"));
-
-interface GitStatusDto {
-  isRepo: boolean;
-  branch: string;
-  ahead: number;
-  behind: number;
-  files: GitFileDto[];
-  totalAdd: number;
-  totalDel: number;
-}
 
 interface UnmergedDto {
   merging: boolean;

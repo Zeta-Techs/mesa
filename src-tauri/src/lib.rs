@@ -53,6 +53,8 @@ mod html_preview;
 mod inbox_snapshot;
 #[cfg(test)]
 mod mirror_contracts_tests;
+#[cfg(test)]
+mod ts_bindings;
 
 /// helper 出图子命令（`mesa_helper image …`）：Agent 经 MESA_IMAGE_TOOL 调用，返回退出码
 pub fn helper_image(args: &[String]) -> i32 {

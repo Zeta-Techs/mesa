@@ -930,6 +930,7 @@ figure-composer 上游许可待独立核实（自述 Apache-2.0）。
 | tauri-winrt-notification | 0.7.3 | MIT OR Apache-2.0 |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 |
 | tendril | 0.5.1 | MIT OR Apache-2.0 |
+| termcolor | 1.4.1 | Unlicense OR MIT |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 |
 | thiserror | 2.0.19 | MIT OR Apache-2.0 |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 |
@@ -969,6 +970,8 @@ figure-composer 上游许可待独立核实（自述 Apache-2.0）。
 | trash | 5.2.6 | MIT |
 | tray-icon | 0.24.2 | MIT OR Apache-2.0 |
 | try-lock | 0.2.5 | MIT |
+| ts-rs | 12.0.1 | MIT |
+| ts-rs-macros | 12.0.1 | MIT |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | tungstenite | 0.30.0 | MIT OR Apache-2.0 |
 | typeid | 1.0.3 | MIT OR Apache-2.0 |

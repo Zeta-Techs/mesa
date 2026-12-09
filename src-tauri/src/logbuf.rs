@@ -7,10 +7,11 @@ use crate::sessions::now_iso;
 
 const CAP: usize = 500;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LogEntryDto {
     pub ts: String,
+    #[ts(type = "\"info\" | \"warn\" | \"error\" | (string & {})")]
     pub level: String, // info | warn | error
     pub source: String,
     pub message: String,

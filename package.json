@@ -15,6 +15,7 @@
     "tauri:dev:17576": "tauri dev --config src-tauri/tauri.dev.17576.conf.json",
     "gen:model-db": "cd src-tauri && cargo test --lib gen_model_db_snapshot -- --ignored --nocapture",
     "gen:notices": "node scripts/gen-third-party-notices.mjs",
+    "gen:contracts": "node scripts/gen-commands.mjs --with-dto",
     "gen:icons": "node scripts/gen-icons.mjs",
     "canary": "node scripts/cli-canary/run.mjs"
   },

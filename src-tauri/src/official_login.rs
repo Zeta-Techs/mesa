@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 const MAX_LOG_LINES: usize = 24;
 const SESSION_RETENTION: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OfficialLoginSessionDto {
     pub session_id: String,
@@ -25,6 +25,7 @@ pub struct OfficialLoginSessionDto {
     pub binding_id: Option<String>,
     pub method: String,
     /// "running" | "succeeded" | "failed" | "cancelled" | "terminal_required"
+    #[ts(type = "\"running\" | \"succeeded\" | \"failed\" | \"cancelled\" | \"terminal_required\"")]
     pub status: String,
     pub auth_url: Option<String>,
     pub device_code: Option<String>,

@@ -144,13 +144,10 @@ export function collectFrontendDiagnostics(): FrontendDiagnostics {
   };
 }
 
-/** 应用日志条目（与后端 logbuf::LogEntryDto 对应；level 已归一为 info/warn/error） */
-export interface AppLogEntry {
-  ts: string;
-  level: string;
-  source: string;
-  message: string;
-}
+import type { LogEntryDto } from "./types";
+
+/** 应用日志条目（由后端 logbuf::LogEntryDto 经 ts-rs 生成） */
+export type AppLogEntry = LogEntryDto;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 

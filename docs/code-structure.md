@@ -296,7 +296,8 @@ components/ProjectIdentityHeader.tsx  # 项目页身份头（WorkspacesPage 唯�
                              #   侧栏树在主 chunk，静态引入会把整页拖进主包），树右键与页面共用同一份
   navigation.ts              # 导航清单单一出处（九页全量）。侧栏本身不按本表渲染（App.tsx 自排三段），本表供隐藏态导航胶囊
 navigation-icons.ts        # 九页＋新对话/新项目/搜索/定时任务的 Lucide 图标表 NAV_ICONS（图标单一出处）：侧栏三段（App.tsx）、navigation.ts 导航清单、命令面板、灵动岛/对话切换器、连接页 agent 分组头共用——换图标只改这里（2026-10-27 用户拍板「对话管理」统一 NAV_ICONS.sessions 弃放大镜）
-types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文件 import）：Profile/ComboSurfaceDto（逐字段通道表）/Gateway*、会话（SessionMetaDto/瘦身/搜索/导入导出）、工作区（评审冻结/合并/PR/产物）、人工事项、任务卡、用量（含活跃度四列口径）、MCP、定时任务、目标 Run/评审快照等后端 DTO 的 TS 镜像（与 Rust 端 serde camelCase 对齐），另出十家 agent id 清单与 AGENT_PROTOCOLS。纯类型＋常量、不放逻辑；后端 DTO 增删字段先改这里再编译前端
+ipc.ts                     # 类型化 Tauri invokeCommand 封装：命令名受 src/generated/commands.gen.ts（scripts/gen-commands.mjs 从 lib.rs 自动提取）编译期约束
+types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文件 import，已逐步接入 src/generated/dto.gen.ts ts-rs 编译期生成类型统一再导出）：Profile/ComboSurfaceDto（逐字段通道表）/Gateway*、会话（SessionMetaDto/瘦身/搜索/导入导出）、工作区（评审冻结/合并/PR/产物）、人工事项、任务卡、用量（含活跃度四列口径）、MCP、定时任务、目标 Run/评审快照等后端 DTO，另出十家 agent id 清单与 AGENT_PROTOCOLS。纯类型＋常量、不放逻辑
                              #   （TopNavCapsule）、设置页「岛上显示的入口」勾选消费——删页会静默弄坏这两处；顺序与字同图标态侧栏
                              #   （2026-10-24：工作台 · 运行 · 对话管理（10-27 前叫「搜对话」）· 项目；新对话不是页，岛上插在工作台后；page = 停在这一页时报的页名）；
                              #   「运行」只留给岛上休眠面报页名，不是任何地方的入口（同日撤出图标态侧栏、岛、快捷键）
@@ -2499,6 +2500,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   CJK_FALLBACK 列表；诊断 note: font-fallback（font-family 列的族一个都没装）/ missing-glyph（排版结果字形号 0）；
                              #   退出码 0 / 2 参数错 / 3 读取解析渲染写入失败。不联网、不读密钥；TOOL_ENV=MESA_FIGURE_TOOL 与出图同一个 helper
                              #   路径，pty.rs spawn_tracked 与 pty_agent_env 注入
+  ts_bindings.rs             # 前后端共享 DTO ts-rs 生成与只读防漂移单测：MESA_WRITE_TS=1 刷新 src/generated/dto.gen.ts，常规 cargo test 只读校验一致性
   lib.rs                     # 模块与 Tauri command 注册；退出收尾 shutdown_for_exit 由 ExitRequested 与更新前的 prepare_app_exit 共用（只做一次）
   main.rs                    # 可执行入口：带 --mesa-core 时跑独立后台核心（background_core::run），否则启动应用；release 下 windows_subsystem 不弹控制台
 ```

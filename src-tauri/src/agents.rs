@@ -17,7 +17,7 @@ use external_terminal::*;
 pub use official_auth::OfficialAccountStatusDto;
 pub(crate) use official_auth::*;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "command")]
 pub enum ModelSwitchDto {
     /// 带参直切（命令模板含 {model} 占位）
@@ -26,7 +26,7 @@ pub enum ModelSwitchDto {
     Picker(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EffortSpecDto {
     pub levels: Vec<String>,
@@ -34,7 +34,7 @@ pub struct EffortSpecDto {
     pub command: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectResult {
     pub id: String,

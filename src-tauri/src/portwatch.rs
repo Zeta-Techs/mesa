@@ -11,7 +11,7 @@ use std::time::Duration;
 
 // ===== DTO =====
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PortInfoDto {
     pub port: u16,
@@ -21,6 +21,7 @@ pub struct PortInfoDto {
     /// 进程工作目录（Windows 无轻量获取手段，恒为 None）
     pub cwd: Option<String>,
     /// workspace | project | range | other
+    #[ts(type = "\"workspace\" | \"project\" | \"range\" | \"other\"")]
     pub owner_kind: String,
     /// 白话归属文案，前端直接展示
     pub owner_label: String,

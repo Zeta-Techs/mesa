@@ -1,13 +1,7 @@
-export interface SessionSecretSummaryDto {
-  varName: string;
-  maskedTail: string;
-  createdAtMs: number;
-}
-
-export interface SessionSecretSetResultDto {
-  summary: SessionSecretSummaryDto;
-  envFilePath: string;
-}
+export type {
+  SessionSecretSetResultDto,
+  SessionSecretSummaryDto,
+} from "./generated/dto.gen";
 
 const RESERVED_EXACT = new Set([
   "PATH",

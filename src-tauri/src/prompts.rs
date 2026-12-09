@@ -9,7 +9,7 @@ const MAX_BODY_CHARS: usize = 20_000;
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_PROMPTS: usize = 500;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptDto {
     pub id: String,

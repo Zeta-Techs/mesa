@@ -28,6 +28,7 @@ import { NAV_ICONS } from "../navigation-icons";
 import { resolveSettingSection, searchSettings, type SettingSectionId } from "../settings-search.ts";
 import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
+import type { LogEntryDto as LogEntry } from "../types";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
 import MesaBuddy from "../components/MesaBuddy";
 import { MesaMark } from "../components/MesaMark";
@@ -308,9 +309,6 @@ const NAV_CAPSULE_SETTING_ITEMS: { id: NavCapsuleItemId; label: string; Icon: Lu
     Icon: item.Icon,
   })),
 ];
-
-/** 诊断日志条目（与后端 logbuf::LogEntryDto 对应） */
-type LogEntry = { ts: string; level: string; source: string; message: string };
 
 /** 精确注意力标记支持清单条目（与后端 hooks::HookSupportDto 对应） */
 type HookSupport = {

@@ -26,7 +26,7 @@ struct SecretEntry {
     created_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSecretSummaryDto {
     pub var_name: String,
@@ -34,7 +34,7 @@ pub struct SessionSecretSummaryDto {
     pub created_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSecretSetResultDto {
     pub summary: SessionSecretSummaryDto,
