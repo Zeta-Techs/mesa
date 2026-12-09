@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-09 · 多 Agent 协作改以聊天层多人对话为底座（专家团退为预设）
+
+用户在审 v3 六专题设计时指出：理想做法是把多个自选对话放进同一个聊天层，只跟统筹说话，直接看到它们之间的往来，而不依赖专家团。拍板方向：多 Agent 协作的底座改为聊天层多人对话（星形、统筹不常驻、说话只读动手出单、扇出先显示且每句每位最多一轮、成员用各自会话与自己的登录），专家团退为其上的预设，不另起并列系统。改写 2026-12-06「普通项目极简单聊」、2026-12-03「研讨只从『请几位研讨…』进」与「不加新的消息样子」三处口径；守 2026-12-01「不设常驻协调 Agent」。零件复用 `mesa_helper tell` / `peek said`（含来回上限）、研讨与实名冒泡，缺的是聊天层多人时间线与「拉几个对话进来」的选人方式。未定：AI 统筹决定问谁，还是用户直接 @ 成员、统筹可选，由设计稿给两案再定。设计稿定稿前，建在项目群派活单上的通用多 Agent 编排与专家团接力迁后台两项暂停。细则 `docs/conventions/product-decisions.md` §一同名条。
+
 ### 2026-12-08 · 专家团完整闭环（二期实名冒泡与受控单跳 + 三期岗位并行「项目专家团」）
 
 承接第一步改造，用户拍板一次性完成二期与三期，使 Mesa 形成「**普通项目极简单聊 / 科研专家团按阶段接力 / 项目专家团按岗位并行**」三档清晰定位：① **物理禁说明书 + 统筹真冒泡**：`assistant_mcp.rs` 增加 `--no-guide` 物理门控（项目群非软件用法提问不再暴露 `search_guide`/`read_guide`），`handle_ask` 同时支持步骤负责人与项目专家并在即时直连回复时写入 `proposals.memberVoices`（最多 3 条、过脱敏），前端 `MemberVoicesBlock` 直接以对方头像、真实模型与原话冒泡展示并附 **进工位 / 直接开工**；② **受控单跳同事接棒**：借鉴 `.reference/ekko-studio` 路由边界规则，`group_ask_member` 增加 `allow_handoff` / `peer_names`，`group-ask.ts` 的 `detectSingleHandoffTarget` 跳过代码与邮箱、按最长名匹配且严格封顶 1 跳 1 人（第 1 跳硬置 `allow_handoff=false`，前端标注 `应「X」点名补充`），成员气泡补齐原地 **直接开工**；③ **岗位并行「项目专家团」**：零新增数据库表，完全复用 `.ccode/experts/<id>.md`、`expert:<id>` 绑定与 `specialist_tasks.jsonl` 台账，在 `expert-teams.ts` 新增 **软件研发专家团**（`coding`：架构师[只读] · 全栈开发[动手] · 代码审查[只读] · 测试把关[动手]，各动手专家走 `coding_create_worktree` + `openCodingLane(background: true)` 独立 Git 分支并行施工，台账以 `branch:<wt>` 跟踪工作树）与 **项目策划与交付团**（`office`：资料调研 · 方案与文稿 · 数据与图表 · 质量把关，隔离目录无头并行并进待验收写回）；后端 `experts.rs` 补齐 `specialist_task_list` / `specialist_task_dispatch` 与编码/办公内置动手专家目录，前端抽 `RoleTeamWidgets.tsx`（`useRoleTeamState` + `RoleRosterBar` + `SpecialistActivityStrip`）嵌入 `CodingTeamView` 与 `GoalsTeamView`，`ExpertTeamsPage`、`ProjectTeamPicker` 与 `ProjectAgentsView` 全链路打通。
