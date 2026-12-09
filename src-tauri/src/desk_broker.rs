@@ -578,6 +578,110 @@ fn complete_delivery_in(
     Ok(())
 }
 
+fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
+    let should_pause_flush = state.paused;
+    let (orphaned, same_desk, remaining_tabs, max_rounds, round_count, emitter) = {
+        let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let same_desk = g.state.active && g.state.desk_id == state.desk_id;
+        // 保留 Rust 侧权威已用轮次（前端调高上限或重置时取前端）
+        let preserved_rounds = if same_desk && state.round_count < g.state.round_count {
+            g.state.round_count
+        } else {
+            state.round_count
+        };
+        let pane_ids: std::collections::HashSet<String> =
+            state.panes.iter().map(|p| p.tab_id.clone()).collect();
+        let mut orphaned = Vec::new();
+        if !same_desk {
+            orphaned.extend(g.deliveries.drain().map(|(_, d)| {
+                (d, "协作桌已重新开桌或切换，旧跨栏指令已取消".to_string())
+            }));
+            g.batch_buffers.clear();
+        } else {
+            let stale_keys: Vec<String> = g
+                .deliveries
+                .iter()
+                .filter(|(_, d)| !pane_ids.contains(&d.target_tab_id))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in stale_keys {
+                if let Some(d) = g.deliveries.remove(&k) {
+                    let msg = format!("目标栏「{}」已离开协作桌或切换对话，本次跨栏指令已取消", d.target_alias);
+                    orphaned.push((d, msg));
+                }
+            }
+            g.batch_buffers
+                .retain(|(_, from_tab, _), _| pane_ids.contains(from_tab));
+        }
+        g.state = state;
+        g.state.round_count = preserved_rounds;
+        (
+            orphaned,
+            same_desk,
+            pane_ids,
+            g.state.max_rounds,
+            g.state.round_count,
+            g.emitter.clone(),
+        )
+    };
+    for (d, reason) in orphaned {
+        let elapsed_ms = d.started_at.elapsed().as_millis() as u64;
+        emit_history_entry(
+            emitter.as_ref(),
+            &d.id,
+            &d.desk_id,
+            d.round_number,
+            &d.from_tab_id,
+            &d.from_alias,
+            &d.target_tab_id,
+            &d.target_alias,
+            "error",
+            &d.message,
+            "",
+            "",
+            Some(&reason),
+            elapsed_ms,
+        );
+        if d.notify_on_finish && !d.wait && same_desk && remaining_tabs.contains(&d.from_tab_id) {
+            finish_async_reply(
+                inner,
+                DeskReplyItem {
+                    delivery_id: d.id.clone(),
+                    desk_id: d.desk_id.clone(),
+                    from_tab_id: d.from_tab_id.clone(),
+                    from_alias: d.from_alias.clone(),
+                    target_tab_id: d.target_tab_id.clone(),
+                    target_alias: d.target_alias.clone(),
+                    round_number: d.round_number,
+                    max_rounds: d.max_rounds,
+                    batch: d.batch.clone(),
+                    ok: false,
+                    status: "error".into(),
+                    reply: String::new(),
+                    changed_files: String::new(),
+                    error: Some(reason.clone()),
+                    elapsed_ms,
+                },
+            );
+        }
+        wake_delivery(
+            &d,
+            DeliveryOutcome {
+                ok: false,
+                status: "error".into(),
+                reply: String::new(),
+                changed_files: String::new(),
+                error: Some(reason),
+                round_count,
+                max_rounds,
+            },
+        );
+    }
+    if should_pause_flush {
+        let _ = stop_all_in(inner, "用户已暂停协作桌");
+    }
+}
+
 #[tauri::command]
 pub async fn desk_sync_state(
     app: tauri::AppHandle,
@@ -619,22 +723,7 @@ pub async fn desk_sync_state(
             }
         }
         let (inner, port) = ensure_running(&app)?;
-        let should_pause_flush = state.paused;
-        {
-            let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
-            let same_desk = g.state.active && g.state.desk_id == state.desk_id;
-            // 保留 Rust 侧权威已用轮次（前端点「+6 轮」提升 maxRounds 或重置时取前端）
-            let preserved_rounds = if same_desk && state.round_count < g.state.round_count {
-                g.state.round_count
-            } else {
-                state.round_count
-            };
-            g.state = state;
-            g.state.round_count = preserved_rounds;
-        }
-        if should_pause_flush {
-            let _ = stop_all_in(&inner, "用户已暂停协作桌");
-        }
+        sync_state_in(&inner, state);
         Ok(DeskBrokerInfoDto {
             active: true,
             port: Some(port),

@@ -447,6 +447,7 @@ function GitPanel({
   onOpenReview,
   onOpenPr,
   worktreeMerge,
+  onWorktreeRemoved,
   onInsertToChat,
   recentTouchedFiles,
   readOnly = false,
@@ -469,6 +470,8 @@ function GitPanel({
   onOpenPr?: (cwd: string) => void | Promise<void>;
   /** 独立分支工作树一键合回主分支与顺手清理（协作桌 / 编程工作树共用） */
   worktreeMerge?: WorktreeMergeTarget | null;
+  /** 独立分支工作树删除成功回调（收起已失效栏位并切回主仓） */
+  onWorktreeRemoved?: (worktreePath: string, repoPath: string) => void;
   /** 把 Diff 行级评审批注发回主对话输入框 */
   onInsertToChat?: (text: string) => void;
   /** 非 Git 目录下兜底展示本次对话修改过的文件 */
@@ -2395,6 +2398,7 @@ function GitPanel({
         <GitWorktreeMergeBar
           target={worktreeMerge}
           onInsertToChat={onInsertToChat}
+          onRemoved={onWorktreeRemoved}
           onChanged={() => void refresh()}
         />
       )}

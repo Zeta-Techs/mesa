@@ -476,3 +476,109 @@ fn parse_git_numstat_sums_text_and_ignores_binary_dashes() {
     let st = support::parse_git_numstat(sample);
     assert_eq!(st, DeskPaneGitStat { add: 17, del: 11 });
 }
+
+#[test]
+fn sync_state_cleans_orphaned_deliveries_when_pane_leaves_or_desk_changes() {
+    let tb = TestBroker::start(sample_state("auto", false, 20));
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "帮我查一下日志".into(),
+        wait: false,
+        notify_on_finish: true,
+        batch: None,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (st, _) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "POST",
+        "/send",
+        Some("t-agy"),
+        None,
+        Some(&body),
+        5,
+    )
+    .unwrap();
+    assert_eq!(st, 200);
+    let _ = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // Claude 栏离桌（仅剩 Agy 与 Codex）：旧指令必须立即按出错清掉并回信给指挥栏，不再永久堵死
+    let mut reduced = sample_state("auto", false, 20);
+    reduced.panes.retain(|p| p.tab_id != "t-claude");
+    sync_state_in(&tb.rt.inner, reduced);
+
+    let mut saw_error_reply = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:reply-ready" {
+            saw_error_reply = true;
+            assert_eq!(val["items"][0]["ok"], false);
+            assert_eq!(val["items"][0]["status"], "error");
+            assert!(val["items"][0]["error"].as_str().unwrap().contains("离开协作桌"));
+        }
+    }
+    assert!(saw_error_reply, "目标栏离桌后应通知指挥栏旧指令已取消");
+
+    // 同 deskId 再次挂回 t-claude 后，可以立即重新派发不再报 409 已有待处理指令
+    let restored = sample_state("auto", false, 20);
+    sync_state_in(&tb.rt.inner, restored);
+    let (st2, _) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "POST",
+        "/send",
+        Some("t-agy"),
+        None,
+        Some(&body),
+        5,
+    )
+    .unwrap();
+    assert_eq!(st2, 200, "清掉孤儿指令后重新派发不应被 409 拦截");
+
+    // 换新 deskId 重开桌：全部旧指令同样被清掉
+    let mut new_desk = sample_state("auto", false, 20);
+    new_desk.desk_id = "desk-new-2".into();
+    sync_state_in(&tb.rt.inner, new_desk);
+    assert!(
+        tb.rt.inner.lock().unwrap().deliveries.is_empty(),
+        "重开桌生成新 deskId 时必须清空旧桌待处理指令"
+    );
+}
+
+#[test]
+fn wait_timeout_converts_delivery_to_async_auto_reply_instead_of_dropping() {
+    let tb = TestBroker::start(sample_state("auto", false, 20));
+    let port = tb.rt.port;
+    let tok = tb.rt.token.clone();
+    // 最小等待超时下限为 5 秒
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "长耗时深度分析".into(),
+        wait: true,
+        notify_on_finish: false,
+        batch: None,
+        timeout_secs: Some(5),
+    })
+    .unwrap();
+    let (st, res) = loopback_http_json(port, &tok, "POST", "/send", Some("t-agy"), None, Some(&body), 12).unwrap();
+    assert_eq!(st, 504);
+    assert_eq!(res["status"], "timeout");
+    assert_eq!(res["autoNotifyFallback"], true);
+
+    let (ev, payload) = tb.events_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(ev, "desk:deliver");
+    let delivery_id = payload["deliveryId"].as_str().unwrap().to_string();
+
+    // 模拟对方在超时后完成，结果必须仍经 desk:reply-ready 自动送回指挥栏
+    complete_delivery_in(&tb.rt.inner, &delivery_id, "晚到的完整分析结论".into(), None).unwrap();
+    let mut saw_late_reply = false;
+    while let Ok((e, v)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if e == "desk:reply-ready" {
+            saw_late_reply = true;
+            assert_eq!(v["toTabId"], "t-agy");
+            assert_eq!(v["items"][0]["ok"], true);
+            assert_eq!(v["items"][0]["reply"], "晚到的完整分析结论");
+        }
+    }
+    assert!(saw_late_reply, "--wait 超时后对方晚到完工也应通过 desk:reply-ready 自动送回");
+}

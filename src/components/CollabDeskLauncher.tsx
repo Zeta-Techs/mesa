@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Users, X, Zap } from "lucide-react";
 import { Modal } from "./Modal";
 import { useAppStore } from "../store";
+import { buildDeskWorktreeBranch } from "../collab-desk-layout";
 import { AGENTS, type ProjectDto } from "../types";
 import {
   applySavedPresetToSlots,
@@ -747,8 +748,6 @@ export async function executeDeskLaunch(
   const slots = plan.slots ?? [];
   if (slots.length < 2) return;
   const now = new Date();
-  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
-
   const createdIds: string[] = [];
   const entries: Array<{
     tabId: string;
@@ -757,15 +756,12 @@ export async function executeDeskLaunch(
     branch?: string | null;
     roleInstruction?: string | null;
   }> = [];
-  for (const slot of slots) {
+  for (let idx = 0; idx < slots.length; idx += 1) {
+    const slot = slots[idx]!;
     let slotCwd = plan.cwd || "~";
     let slotBranch: string | null = null;
     if (slot.isolateWorktree && slotCwd && slotCwd !== "~") {
-      const slug = slot.alias
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "work";
-      const branch = `desk/${slug}-${stamp}`;
+      const branch = buildDeskWorktreeBranch(slot.alias, idx, now);
       try {
         const op = await invoke<{ ok: boolean; message?: string; worktree?: { path: string; branch?: string } | null }>(
           "coding_create_worktree",

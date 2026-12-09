@@ -237,11 +237,22 @@ export function useCollabDesk({
     });
   }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, paneWeights, paneMeta]);
 
-  // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并刷新简报标记
+  // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并清掉已离桌目标栏的陈旧派发
   const paneIdsKey = visiblePaneIds.join(",");
   useEffect(() => {
     if (!deskActive) return;
     briefedKeyRef.current.clear();
+    const keepSet = new Set(visiblePaneIds);
+    setPendingDeliveries((prev) =>
+      prev.some((d) => !keepSet.has(d.targetTabId))
+        ? prev.filter((d) => keepSet.has(d.targetTabId))
+        : prev,
+    );
+    setActiveDeliveries((prev) =>
+      prev.some((d) => !keepSet.has(d.targetTabId))
+        ? prev.filter((d) => keepSet.has(d.targetTabId))
+        : prev,
+    );
     setPaneMeta((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -406,6 +417,7 @@ export function useCollabDesk({
 
     const curMsgs = sessionByTabRef.current[ev.targetTabId]?.conv ?? [];
     const baselineMsgCount = countAssistantReplies(curMsgs);
+    const baselineConvLen = curMsgs.length;
     const shouldTrack = Boolean(ev.wait || ev.notifyOnFinish);
     if (shouldTrack) {
       setActiveDeliveries((prev) => [
@@ -420,6 +432,7 @@ export function useCollabDesk({
           maxRounds: ev.maxRounds,
           startedAt: Date.now(),
           baselineMsgCount,
+          baselineConvLen,
           seenWorking: false,
           notifyOnFinish: ev.notifyOnFinish,
           batch: ev.batch ?? null,
@@ -564,8 +577,9 @@ export function useCollabDesk({
 
       const elapsed = Date.now() - d.startedAt;
       if (seenWorking && !isWorking && !isAwaiting) {
+        const sinceIdx = d.baselineConvLen ?? 0;
         if (turnStatus === "failed" || turnStatus === "cancelled") {
-          const reply = extractLatestAssistantReply(msgs);
+          const reply = extractLatestAssistantReply(msgs, sinceIdx);
           toComplete.push({
             id: d.deliveryId,
             reply,
@@ -577,7 +591,7 @@ export function useCollabDesk({
           return null;
         }
         if (curReplyCount > d.baselineMsgCount || (turnStatus === "completed" && elapsed > 800)) {
-          const reply = extractLatestAssistantReply(msgs);
+          const reply = extractLatestAssistantReply(msgs, sinceIdx);
           if (reply || elapsed > 2000) {
             toComplete.push({
               id: d.deliveryId,

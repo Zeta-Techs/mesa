@@ -82,6 +82,8 @@ export interface DeskActiveDelivery {
   maxRounds: number;
   startedAt: number;
   baselineMsgCount: number;
+  /** 派发瞬间目标栏消息数组长度：完工抽取回复只从该位置之后找，避免本轮只调工具未写文字时误把上一轮旧回复送回 */
+  baselineConvLen?: number;
   seenWorking: boolean;
   notifyOnFinish?: boolean;
   batch?: string | null;
@@ -186,9 +188,13 @@ export function defaultPaneAlias(
   return dedupeDeskAlias(base, existingAliases);
 }
 
-/** 抽取某栏对话流中最新一条助手正文回复（供跨栏回传与 read 接口） */
-export function extractLatestAssistantReply(messages: readonly ChatMessageDto[]): string {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+/** 抽取某栏对话流中最新一条助手正文回复（供跨栏回传与 read 接口；传 sinceIndex 时仅从该下标之后查找） */
+export function extractLatestAssistantReply(
+  messages: readonly ChatMessageDto[],
+  sinceIndex = 0,
+): string {
+  const floor = Math.max(0, sinceIndex);
+  for (let i = messages.length - 1; i >= floor; i -= 1) {
     const m = messages[i];
     if (m.role !== "assistant" || m.queued) continue;
     const text = m.blocks
@@ -235,6 +241,9 @@ export function buildDeskBriefingPrompt(
     return `- 「${p.alias}」（${p.agentId}${modelPart}${branchPart} · ${rolePart}）`;
   });
   const toolCmd = isWindows ? `& $env:MESA_DESK_TOOL` : `"$MESA_DESK_TOOL"`;
+  const winBashNote = isWindows
+    ? `（上面是 PowerShell 写法；如果你的命令工具是 Git Bash，如 Claude Code，请把 \`& $env:MESA_DESK_TOOL\` 换成 \`"$MESA_DESK_TOOL"\`）\n`
+    : "";
   const dutyLine = me.roleInstruction?.trim()
     ? `你的本栏岗位职责：${me.roleInstruction.trim()}\n`
     : "";
@@ -244,6 +253,7 @@ export function buildDeskBriefingPrompt(
     dutyLine +
     `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
     `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 异步派活（立即返回、完工自动回信） ${toolCmd} desk send <昵称> "<消息>" [--batch <批次名>]\n` +
+    winBashNote +
     `你可以同轮连续向多位同伴并行派活（带相同 --batch 可等全部齐活合并回信）；发完直接结束本轮即可，对方跑完后 Mesa 会自动把回复与改动摘要送回本栏，切勿设闹钟或循环轮询；如需同步阻塞等待再加 --wait。\n` +
     `[协作桌环境说明结束]\n\n`
   );

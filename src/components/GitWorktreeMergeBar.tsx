@@ -14,10 +14,13 @@ export default function GitWorktreeMergeBar({
   target,
   onInsertToChat,
   onChanged,
+  onRemoved,
 }: {
   target: WorktreeMergeTarget;
   onInsertToChat?: (text: string) => void;
   onChanged?: () => void;
+  /** 临时工作树删除成功后触发，方便工作台把停在已删目录的栏位收起或切回主仓 */
+  onRemoved?: (worktreePath: string, repoPath: string) => void;
 }) {
   const [busy, setBusy] = useState<"merge" | "remove" | "abort" | null>(null);
   const [mergedNotice, setMergedNotice] = useState<string | null>(null);
@@ -70,24 +73,41 @@ export default function GitWorktreeMergeBar({
   }
 
   async function handleRemoveWorktree() {
-    if (
-      !(await confirmDialog(
-        `删除临时工作树并同时删除分支「${target.branch}」？`,
-        { confirmText: "删除工作树与分支", danger: true },
-      ))
-    ) {
+    const firstMsg = target.dirty
+      ? `删除临时工作树并同时删除分支「${target.branch}」？（当前检测到未提交改动，点击后将先实时复核；如有改动会再次确认是否放弃）`
+      : `删除临时工作树并同时删除分支「${target.branch}」？`;
+    if (!(await confirmDialog(firstMsg, { confirmText: "删除工作树与分支", danger: true }))) {
       return;
     }
     setBusy("remove");
     setError(null);
     try {
-      await invoke("coding_remove_worktree", {
-        repoPath: target.repoPath,
-        worktreePath: target.worktreePath,
-        deleteBranch: true,
-        force: target.dirty,
-      });
+      // 始终先以 force: false 让后端实时校验工作树脏态与未合入提交，避免依赖可能过时的前端快照悄悄丢改动
+      try {
+        await invoke("coding_remove_worktree", {
+          repoPath: target.repoPath,
+          worktreePath: target.worktreePath,
+          deleteBranch: true,
+          force: false,
+        });
+      } catch (firstErr) {
+        const msg = String(firstErr);
+        const needsForce = /未提交改动|未合入|modified or untracked|unmerged/i.test(msg);
+        if (!needsForce) throw firstErr;
+        const confirmedForce = await confirmDialog(
+          `临时工作树「${target.branch}」存在未提交改动或尚未合入的提交：强制删除将永久丢弃这些本地修改且无法恢复，确认强制删除吗？`,
+          { confirmText: "放弃改动并强制删除", danger: true },
+        );
+        if (!confirmedForce) return;
+        await invoke("coding_remove_worktree", {
+          repoPath: target.repoPath,
+          worktreePath: target.worktreePath,
+          deleteBranch: true,
+          force: true,
+        });
+      }
       setMergedNotice(null);
+      onRemoved?.(target.worktreePath, target.repoPath);
       onChanged?.();
     } catch (e) {
       setError(String(e));

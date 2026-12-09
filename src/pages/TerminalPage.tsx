@@ -6692,6 +6692,17 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             recentTouchedFiles={sessionTouchedFiles}
             onOpenPr={gitPanelOpenPr}
             worktreeMerge={gitWorktreeMerge}
+            onWorktreeRemoved={(wtPath, repoPath) => {
+              setGitCwdOverview(null);
+              for (const pid of visiblePaneIds) {
+                const pCwd = statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd;
+                if (pCwd && pathWithin(pCwd, wtPath)) {
+                  if (splitActive) closePaneAt(pid);
+                  setTabs((prev) => prev.map((x) => (x.id === pid ? { ...x, initialCwd: repoPath } : x)));
+                }
+              }
+              bumpFsChangeTick();
+            }}
             onOpenReview={(path, runId) => {
               setReviewAction(null);
               setReviewReturn(null);

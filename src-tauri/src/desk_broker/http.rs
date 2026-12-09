@@ -444,13 +444,12 @@ fn handle_send(
     }
     let outcome = slot.take();
     drop(slot);
-    let (removed, emitter) = match inner.lock() {
-        Ok(mut guard) => (guard.deliveries.remove(&delivery_id), guard.emitter.clone()),
-        Err(_) => (None, None),
-    };
 
     match outcome {
         Some(res) => {
+            if let Ok(mut guard) = inner.lock() {
+                guard.deliveries.remove(&delivery_id);
+            }
             let code = if res.ok { 200 } else { 409 };
             let _ = rq.respond(json_resp(
                 code,
@@ -467,10 +466,22 @@ fn handle_send(
             ));
         }
         None => {
+            // 超时不删待处理指令：转为「完工后自动异步回信」，避免对方稍后跑完的结果被直接丢弃
+            let (converted_snap, emitter) = match inner.lock() {
+                Ok(mut guard) => {
+                    let snap = guard.deliveries.get_mut(&delivery_id).map(|d| {
+                        d.wait = false;
+                        d.notify_on_finish = true;
+                        d.clone()
+                    });
+                    (snap, guard.emitter.clone())
+                }
+                Err(_) => (None, None),
+            };
             let err_msg = format!(
-                "等待「{target_alias}」回复超过 {timeout_secs} 秒（对方可能仍在运行或等待用户审批，可用 mesa_helper desk read {target_alias} 查看进展）"
+                "等待「{target_alias}」回复超过 {timeout_secs} 秒；对方仍在运行，已自动转为完工后回信（稍后会自动送回本栏，也可先用 mesa_helper desk read {target_alias} 查看进展）"
             );
-            if let Some(d) = removed {
+            if let Some(d) = converted_snap {
                 emit_history_entry(
                     emitter.as_ref(),
                     &d.id,
@@ -493,6 +504,7 @@ fn handle_send(
                 serde_json::json!({
                     "ok": false,
                     "status": "timeout",
+                    "autoNotifyFallback": true,
                     "targetAlias": target_alias,
                     "error": err_msg,
                 }),

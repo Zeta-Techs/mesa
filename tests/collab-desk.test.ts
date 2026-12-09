@@ -8,6 +8,7 @@ import {
   buildPresetDeskSlots,
   buildTacticalDeskSlots,
   countAssistantReplies,
+  dedupeDeskAlias,
   defaultPaneAlias,
   DESK_TACTICAL_PRESETS,
   extractLatestAssistantReply,
@@ -25,6 +26,7 @@ import {
   type SavedDeskPreset,
 } from "../src/collab-desk.ts";
 import {
+  buildDeskWorktreeBranch,
   computePaneFlexLayout,
   equalPaneWeights,
   findPaneListeningPort,
@@ -361,4 +363,39 @@ test("collab-desk-layout：多栏列宽拖拽、专注放大 44px 竖条布局�
     url: "http://127.0.0.1:5173",
     label: "Vite",
   });
+});
+
+test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞、Windows Git Bash 提示与改名去重", () => {
+  // 1. sinceIndex：本轮只有工具块没有文字时绝不把上一轮旧回复送回
+  const msgs = [
+    { role: "assistant" as const, blocks: [{ kind: "text" as const, text: "上一轮旧结论" }] },
+    { role: "user" as const, blocks: [{ kind: "text" as const, text: "请再运行测试" }] },
+    { role: "assistant" as const, blocks: [{ kind: "tool" as const, name: "bash", summary: "npm test" }] },
+  ];
+  assert.equal(extractLatestAssistantReply(msgs, 0), "上一轮旧结论");
+  assert.equal(extractLatestAssistantReply(msgs, 1), "", "从新派发下标之后找不到正文时必须返回空串");
+
+  // 2. 中文昵称同分钟开多个独立分支绝不撞名
+  const sameMin = new Date(2026, 11, 9, 15, 30, 0);
+  const b1 = buildDeskWorktreeBranch("全栈开发", 1, sameMin, "ab12");
+  const b2 = buildDeskWorktreeBranch("测试把关", 2, sameMin, "cd34");
+  assert.notEqual(b1, b2);
+  assert.equal(b1, "desk/work-p2-1209-1530-ab12");
+  assert.equal(b2, "desk/work-p3-1209-1530-cd34");
+
+  // 3. Windows 简报同时给出 Git Bash 写法（兼容 Windows Claude Code）
+  const winBrief = buildDeskBriefingPrompt(
+    { tabId: "t1", alias: "Agy", canCommand: true },
+    PANES,
+    "confirm",
+    false,
+    true,
+  );
+  assert.ok(winBrief.includes("& $env:MESA_DESK_TOOL"));
+  assert.ok(winBrief.includes('"$MESA_DESK_TOOL"'));
+  assert.ok(winBrief.includes("Git Bash"));
+
+  // 4. 改名去重（忽略大小写）
+  assert.equal(dedupeDeskAlias("Claude", ["Agy", "claude"]), "Claude-2");
+  assert.equal(dedupeDeskAlias("Codex", ["Agy", "Claude"]), "Codex");
 });

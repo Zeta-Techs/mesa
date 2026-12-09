@@ -211,6 +211,31 @@ export function parseDeskShellCommand(
   return { sub, target: target || undefined, batch, waitMode };
 }
 
+/**
+ * 为协作桌独立分支栏生成绝不撞名的 Git 分支名：
+ * 即使同分钟内有多个纯中文昵称栏（如「全栈开发」「测试把关」），也带栏序号与随机后缀确保互不冲突。
+ */
+export function buildDeskWorktreeBranch(
+  alias: string,
+  paneIndex: number,
+  now: Date = new Date(),
+  randomToken?: string,
+): string {
+  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+  const slug =
+    alias
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "work";
+  const rand = (
+    randomToken ?? Math.random().toString(36).slice(2, 6).padEnd(4, "0")
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 6) || "0000";
+  return `desk/${slug}-p${paneIndex + 1}-${stamp}-${rand}`;
+}
+
 export interface DeskPaneGitStat {
   add: number;
   del: number;
