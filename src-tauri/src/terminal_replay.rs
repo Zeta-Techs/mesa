@@ -24,11 +24,17 @@ fn replay_path(tab_id: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub fn save_terminal_replay(tab_id: String, text: String) -> Result<(), String> {
-    let path = replay_path(&tab_id)?;
+pub async fn save_terminal_replay(tab_id: String, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_terminal_replay_sync(&tab_id, &text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn save_terminal_replay_sync(tab_id: &str, text: &str) -> Result<(), String> {
+    let path = replay_path(tab_id)?;
     let dir = path.parent().ok_or("回放目录无效")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let redacted = crate::sessions::redact_sensitive_text(&text);
+    let redacted = crate::sessions::redact_sensitive_text(text);
     let bytes = redacted.as_bytes();
     let keep = if bytes.len() > MAX_BYTES {
         let mut start = bytes.len() - MAX_BYTES;
@@ -49,39 +55,49 @@ pub fn save_terminal_replay(tab_id: String, text: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn load_terminal_replay(tab_id: String) -> Result<String, String> {
-    let path = replay_path(&tab_id)?;
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(err) => Err(err.to_string()),
-    }
+pub async fn load_terminal_replay(tab_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = replay_path(&tab_id)?;
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(err) => Err(err.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn drop_terminal_replay(tab_id: String) -> Result<(), String> {
-    let path = replay_path(&tab_id)?;
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err.to_string()),
-    }
+pub async fn drop_terminal_replay(tab_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = replay_path(&tab_id)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 启动恢复完成后清孤儿：只保留传入标签集合的回放文件。
 /// 崩溃/强退残留的 replay-* 没有对应标签，永远没人读，不清则无限堆积。
 #[tauri::command]
-pub fn prune_terminal_replays(tab_ids: Vec<String>) -> Result<u32, String> {
-    let dir = replay_dir()?;
-    let mut keep = std::collections::HashSet::new();
-    for id in tab_ids {
-        if id.len() <= 80
-            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        {
-            keep.insert(format!("replay-{id}.txt"));
+pub async fn prune_terminal_replays(tab_ids: Vec<String>) -> Result<u32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = replay_dir()?;
+        let mut keep = std::collections::HashSet::new();
+        for id in tab_ids {
+            if id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                keep.insert(format!("replay-{id}.txt"));
+            }
         }
-    }
-    prune_dir(&dir, &keep)
+        prune_dir(&dir, &keep)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn prune_dir(dir: &std::path::Path, keep: &std::collections::HashSet<String>) -> Result<u32, String> {

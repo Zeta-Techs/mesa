@@ -2085,27 +2085,31 @@ fn attach_lazy_tui_sync(
 /// 回旁路当前快照；这个进程没有旁路时为 None（纯协议原生没有旁路就永远连不上，前端据此收掉重起）
 /// 还开着的原标签收到 `pty-adopted-<ptyId>`（载荷 = 新持有标签）自己松手，不再在关标签时杀掉这个进程
 #[tauri::command]
-pub fn pty_adopt_tab(
+pub async fn pty_adopt_tab(
     app: AppHandle,
     manager: tauri::State<'_, PtyManager>,
     pty_id: String,
     tab_id: String,
-) -> Option<crate::chat_channel::ChannelSnapshot> {
-    if !manager.inner().entries.lock().unwrap().contains_key(&pty_id) {
-        return None;
-    }
-    let _ = app.emit(&format!("pty-adopted-{pty_id}"), tab_id.clone());
-    adopt_tab_impl(manager.inner(), &pty_id, &tab_id)
-}
-
-fn adopt_tab_impl(manager: &PtyManager, pty_id: &str, tab_id: &str) -> Option<crate::chat_channel::ChannelSnapshot> {
-    let origin = manager.entries.lock().unwrap().get(pty_id)?.origin_tab.clone();
-    if let (Some(from), Some(to)) = (origin, crate::image_gen_chat::clean_tab(tab_id)) {
-        if from != to {
-            let _ = crate::image_gen_chat::redirect_tab(&from, &to);
+) -> Result<Option<crate::chat_channel::ChannelSnapshot>, String> {
+    let entries = Arc::clone(&manager.inner().entries);
+    tauri::async_runtime::spawn_blocking(move || {
+        let origin = {
+            let guard = entries.lock().unwrap();
+            let Some(entry) = guard.get(&pty_id) else {
+                return None;
+            };
+            entry.origin_tab.clone()
+        };
+        let _ = app.emit(&format!("pty-adopted-{pty_id}"), tab_id.clone());
+        if let (Some(from), Some(to)) = (origin, crate::image_gen_chat::clean_tab(&tab_id)) {
+            if from != to {
+                let _ = crate::image_gen_chat::redirect_tab(&from, &to);
+            }
         }
-    }
-    crate::chat_channel::adopt_for_tab(pty_id, tab_id)
+        crate::chat_channel::adopt_for_tab(&pty_id, &tab_id)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// 登录 shell 的程序与参数（纯函数，便于单测）。
@@ -2243,7 +2247,13 @@ fn interactive_shell(setting: Option<&str>) -> (String, Vec<String>, ShellKind) 
 
 /// 设置页「内置终端 shell」下拉的候选（只列本机找得到的；「自动」由前端固定加在最前）
 #[tauri::command]
-pub fn terminal_shell_options() -> Vec<ShellOptionDto> {
+pub async fn terminal_shell_options() -> Result<Vec<ShellOptionDto>, String> {
+    tauri::async_runtime::spawn_blocking(terminal_shell_options_sync)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn terminal_shell_options_sync() -> Vec<ShellOptionDto> {
     shell_candidates()
         .into_iter()
         .map(|(id, label, path, _)| ShellOptionDto {
@@ -3279,7 +3289,7 @@ mod tests {
         // 不带 async 的 Tauri 命令跑在主线程上。这几个会等子进程 / 外部应用 / 回收站或冻结快照，
         // 改回同步，等待期间所有终端的输出和按键都会停住（conventions/terminal.md「会等待的命令不占主线程」）。
         // 写 app.db 的命令同理：后台在写库时主线程最多等满 busy_timeout
-        let sources: [(&str, &str, &[&str]); 23] = [
+        let sources: [(&str, &str, &[&str]); 24] = [
             (
                 "pty.rs",
                 include_str!("pty.rs"),
@@ -3290,6 +3300,8 @@ mod tests {
                     "pty_attach_lazy_tui",
                     "pty_kill",
                     "pty_get_cwd",
+                    "pty_adopt_tab",
+                    "terminal_shell_options",
                 ],
             ),
             (
@@ -3311,7 +3323,7 @@ mod tests {
             (
                 "global_config.rs",
                 include_str!("global_config.rs"),
-                &["preview_profile_global"],
+                &["preview_profile_global", "check_global_drift"],
             ),
             ("updater.rs", include_str!("updater.rs"), &["updater_write"]),
             (
@@ -3356,6 +3368,10 @@ mod tests {
                     "commit_watch_skill_draft",
                     "ensure_schedule_skill_distributed",
                     "list_watch_skill_drafts",
+                    "start_watch_skill_draft",
+                    "read_watch_skill_draft",
+                    "write_watch_skill_draft",
+                    "discard_watch_skill_draft",
                 ],
             ),
             ("clipboard.rs", include_str!("clipboard.rs"), &["save_clipboard_image"]),
@@ -3378,12 +3394,44 @@ mod tests {
                 include_str!("custom_runtime.rs"),
                 &["list_custom_runtimes", "save_custom_runtime", "delete_custom_runtime"],
             ),
-            ("profiles.rs", include_str!("profiles.rs"), &["profile_usage_refs", "list_profiles", "list_gateways"]),
+            (
+                "profiles.rs",
+                include_str!("profiles.rs"),
+                &[
+                    "profile_usage_refs",
+                    "list_profiles",
+                    "list_gateways",
+                    "create_profile",
+                    "update_profile",
+                    "delete_profile",
+                    "duplicate_profile",
+                    "copy_profile_to_agent",
+                    "import_profiles",
+                    "export_gateways_v2",
+                    "import_gateways_v2",
+                    "save_gateway",
+                    "delete_gateway",
+                    "bind_gateway",
+                    "unbind_split_merge",
+                    "clear_gateway_key",
+                    "clear_gateway_wallet_token",
+                ],
+            ),
             ("model_registry.rs", include_str!("model_registry.rs"), &["model_db_status", "model_capabilities"]),
             (
                 "combo.rs",
                 include_str!("combo.rs"),
-                &["combo_surface_for_gateway_batch"],
+                &["combo_surface", "combo_surface_for_gateway_batch"],
+            ),
+            (
+                "terminal_replay.rs",
+                include_str!("terminal_replay.rs"),
+                &[
+                    "save_terminal_replay",
+                    "load_terminal_replay",
+                    "drop_terminal_replay",
+                    "prune_terminal_replays",
+                ],
             ),
             (
                 "projects.rs",
@@ -3900,7 +3948,7 @@ mod tests {
             assert_eq!(args, default_args, "{setting:?}");
         }
         // 候选里有的都能选上，且参数合该 shell 的口径
-        for opt in terminal_shell_options() {
+        for opt in terminal_shell_options_sync() {
             let (shell, args, kind) = interactive_shell(Some(opt.id));
             assert!(std::path::Path::new(&shell).is_file(), "{shell}");
             match kind {
@@ -3974,7 +4022,7 @@ mod tests {
         let target = root.join("目标 dir");
         std::fs::create_dir_all(&start).unwrap();
         std::fs::create_dir_all(&target).unwrap();
-        for opt in terminal_shell_options() {
+        for opt in terminal_shell_options_sync() {
             let (shell, mut args, kind) = interactive_shell(Some(opt.id));
             let mut cmd = CommandBuilder::new(&shell);
             let file = attach_cwd_tracking(&mut cmd, &mut args, kind);

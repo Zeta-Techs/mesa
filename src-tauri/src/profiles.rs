@@ -2124,20 +2124,17 @@ pub async fn list_profiles() -> Result<Vec<Profile>, String> {
 }
 
 #[tauri::command]
-pub fn create_profile(
-    store: tauri::State<'_, ProfileStore>,
-    input: ProfileInput,
-) -> Result<Profile, String> {
-    store.create(input)
+pub async fn create_profile(input: ProfileInput) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.create(input))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn update_profile(
-    store: tauri::State<'_, ProfileStore>,
-    id: String,
-    input: ProfileInput,
-) -> Result<Profile, String> {
-    store.update(&id, input)
+pub async fn update_profile(id: String, input: ProfileInput) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.update(&id, input))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 删连接前的引用清点（W2b）：点名「还有谁在用」。只做计数提示，不做拦截——
@@ -2201,36 +2198,44 @@ fn profile_usage_refs_sync(id: String) -> Result<ProfileUsageRefsDto, String> {
 }
 
 #[tauri::command]
-pub fn delete_profile(store: tauri::State<'_, ProfileStore>, id: String) -> Result<(), String> {
-    store.delete(&id)
+pub async fn delete_profile(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.delete(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn duplicate_profile(
-    store: tauri::State<'_, ProfileStore>,
-    id: String,
-) -> Result<Profile, String> {
-    store.duplicate(&id)
+pub async fn duplicate_profile(id: String) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.duplicate(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 复制配置到其他 agent（#14）：密钥在后端 0600 文件内直读直写，不经前端
 #[tauri::command]
-pub fn copy_profile_to_agent(
-    store: tauri::State<'_, ProfileStore>,
+pub async fn copy_profile_to_agent(
     profile_id: String,
     target_agent: String,
 ) -> Result<Profile, String> {
-    store.copy_to_agent(&profile_id, &target_agent)
+    tauri::async_runtime::spawn_blocking(move || {
+        ProfileStore::new()?.copy_to_agent(&profile_id, &target_agent)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 从指定路径导入 profile：id 冲突换发新 id；(agent, name, base_url) 完全相同的跳过；
 /// 密钥不包含在文件里，导入后需逐个补填。返回新增数量。
 #[tauri::command]
-pub fn import_profiles(
-    store: tauri::State<'_, ProfileStore>,
-    path: String,
-) -> Result<usize, String> {
-    let text = fs::read_to_string(&path).map_err(|e| format!("读取导入文件失败: {e}"))?;
+pub async fn import_profiles(path: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || import_profiles_sync(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn import_profiles_sync(path: &str) -> Result<usize, String> {
+    let store = ProfileStore::new()?;
+    let text = fs::read_to_string(path).map_err(|e| format!("读取导入文件失败: {e}"))?;
     let incoming: Vec<Profile> =
         serde_json::from_str(&text).map_err(|e| format!("导入文件格式不正确: {e}"))?;
     let existing = store.list()?;
@@ -2410,11 +2415,14 @@ fn build_export_v2(
 }
 
 #[tauri::command]
-pub fn export_gateways_v2(
-    store: tauri::State<'_, ProfileStore>,
-    path: String,
-    include_keys: bool,
-) -> Result<(), String> {
+pub async fn export_gateways_v2(path: String, include_keys: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || export_gateways_v2_sync(&path, include_keys))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn export_gateways_v2_sync(path: &str, include_keys: bool) -> Result<(), String> {
+    let store = ProfileStore::new()?;
     let _g = store_lock()?;
     store.ensure_split_locked()?;
     let gateways = crate::gateway_store::load_gateways()?;
@@ -2428,7 +2436,7 @@ pub fn export_gateways_v2(
         }
     }
     let (_, text) = build_export_v2(&gateways, &bindings, &keys, include_keys)?;
-    let dest = std::path::Path::new(&path);
+    let dest = std::path::Path::new(path);
     atomic_write(dest, &text)?;
     if include_keys {
         restrict_file_mode(dest);
@@ -2613,11 +2621,15 @@ fn apply_import_v2(
 }
 
 #[tauri::command]
-pub fn import_gateways_v2(
-    store: tauri::State<'_, ProfileStore>,
-    path: String,
-) -> Result<ImportV2Result, String> {
-    let text = fs::read_to_string(&path).map_err(|e| format!("读取导入文件失败: {e}"))?;
+pub async fn import_gateways_v2(path: String) -> Result<ImportV2Result, String> {
+    tauri::async_runtime::spawn_blocking(move || import_gateways_v2_sync(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn import_gateways_v2_sync(path: &str) -> Result<ImportV2Result, String> {
+    let store = ProfileStore::new()?;
+    let text = fs::read_to_string(path).map_err(|e| format!("读取导入文件失败: {e}"))?;
     let doc: ConfigExportV2 =
         serde_json::from_str(&text).map_err(|e| format!("导入文件格式不正确: {e}"))?;
     if doc.version != 2 {
@@ -2733,29 +2745,35 @@ pub async fn list_gateways() -> Result<Vec<Gateway>, String> {
 }
 
 #[tauri::command]
-pub fn save_gateway(
-    store: tauri::State<'_, ProfileStore>,
-    id: Option<String>,
-    input: GatewayInput,
-) -> Result<Gateway, String> {
-    store.save_gateway(id, input)
+pub async fn save_gateway(id: Option<String>, input: GatewayInput) -> Result<Gateway, String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.save_gateway(id, input))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn delete_gateway(store: tauri::State<'_, ProfileStore>, id: String) -> Result<(), String> {
-    store.delete_gateway(&id)
+pub async fn delete_gateway(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.delete_gateway(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn bind_gateway(
-    store: tauri::State<'_, ProfileStore>,
-    input: BindingInput,
-) -> Result<Profile, String> {
-    store.bind_gateway(input)
+pub async fn bind_gateway(input: BindingInput) -> Result<Profile, String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.bind_gateway(input))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn unbind_split_merge(store: tauri::State<'_, ProfileStore>) -> Result<usize, String> {
+pub async fn unbind_split_merge() -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(unbind_split_merge_sync)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn unbind_split_merge_sync() -> Result<usize, String> {
+    let store = ProfileStore::new()?;
     let _g = store_lock()?;
     store.ensure_split_locked()?;
     let path = crate::gateway_store::merge_journal_path()?;
@@ -2797,16 +2815,19 @@ pub fn unbind_split_merge(store: tauri::State<'_, ProfileStore>) -> Result<usize
 }
 
 #[tauri::command]
-pub fn clear_gateway_key(store: tauri::State<'_, ProfileStore>, id: String) -> Result<(), String> {
-    store.clear_gateway_key(&id)
+pub async fn clear_gateway_key(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ProfileStore::new()?.clear_gateway_key(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn clear_gateway_wallet_token(
-    store: tauri::State<'_, ProfileStore>,
-    id: String,
-) -> Result<(), String> {
-    store.clear_gateway_wallet_token(&id)
+pub async fn clear_gateway_wallet_token(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ProfileStore::new()?.clear_gateway_wallet_token(&id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

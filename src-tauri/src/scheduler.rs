@@ -4663,7 +4663,15 @@ fn pending_to_dto(root: &Path, p: WatchSkillPending) -> WatchSkillDraftDto {
 }
 
 #[tauri::command]
-pub fn start_watch_skill_draft(input: StartWatchSkillInput) -> Result<WatchSkillDraftDto, String> {
+pub async fn start_watch_skill_draft(
+    input: StartWatchSkillInput,
+) -> Result<WatchSkillDraftDto, String> {
+    tauri::async_runtime::spawn_blocking(move || start_watch_skill_draft_sync(input))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn start_watch_skill_draft_sync(input: StartWatchSkillInput) -> Result<WatchSkillDraftDto, String> {
     let root = gated_project_root(&input.project_root)?;
     validate_fields(
         &root.to_string_lossy(),
@@ -4748,7 +4756,16 @@ fn list_watch_skill_drafts_sync(project_root: String) -> Result<Vec<WatchSkillDr
 }
 
 #[tauri::command]
-pub fn read_watch_skill_draft(
+pub async fn read_watch_skill_draft(
+    project_root: String,
+    id: String,
+) -> Result<WatchSkillDraftDto, String> {
+    tauri::async_runtime::spawn_blocking(move || read_watch_skill_draft_sync(project_root, id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read_watch_skill_draft_sync(
     project_root: String,
     id: String,
 ) -> Result<WatchSkillDraftDto, String> {
@@ -4764,7 +4781,19 @@ pub fn read_watch_skill_draft(
 }
 
 #[tauri::command]
-pub fn write_watch_skill_draft(
+pub async fn write_watch_skill_draft(
+    project_root: String,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_watch_skill_draft_sync(project_root, id, text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn write_watch_skill_draft_sync(
     project_root: String,
     id: String,
     text: String,
@@ -4790,7 +4819,13 @@ pub fn write_watch_skill_draft(
 }
 
 #[tauri::command]
-pub fn discard_watch_skill_draft(project_root: String, id: String) -> Result<(), String> {
+pub async fn discard_watch_skill_draft(project_root: String, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || discard_watch_skill_draft_sync(project_root, id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn discard_watch_skill_draft_sync(project_root: String, id: String) -> Result<(), String> {
     let root = gated_project_root(&project_root)?;
     if !watch_id_ok(&id) {
         return Err("无效草稿 id".into());

@@ -4429,11 +4429,13 @@ pub(crate) fn drift_status(store: &ProfileStore, agent: &str) -> crate::drift::G
 }
 
 #[tauri::command]
-pub fn check_global_drift(
-    store: tauri::State<'_, ProfileStore>,
-    agent: String,
-) -> Result<crate::drift::GlobalDriftDto, String> {
-    Ok(drift_status(&store, &agent))
+pub async fn check_global_drift(agent: String) -> Result<crate::drift::GlobalDriftDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = ProfileStore::new()?;
+        Ok(drift_status(&store, &agent))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

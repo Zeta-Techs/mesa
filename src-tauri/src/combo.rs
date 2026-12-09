@@ -640,13 +640,17 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
 }
 
 #[tauri::command]
-pub fn combo_surface(
-    store: tauri::State<'_, crate::profiles::ProfileStore>,
+pub async fn combo_surface(
     profile_id: String,
     model: Option<String>,
 ) -> Result<ComboSurfaceDto, String> {
-    let profile = store.get(&profile_id)?;
-    Ok(surface_for_profile(&profile, model.as_deref()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = crate::profiles::ProfileStore::new()?;
+        let profile = store.get(&profile_id)?;
+        Ok(surface_for_profile(&profile, model.as_deref()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 批量版：网关文件与绑定表只读一次（原先逐个模型各读一遍，首屏 24 个模型就是 24 遍）。
