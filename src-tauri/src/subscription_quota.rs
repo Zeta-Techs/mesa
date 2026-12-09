@@ -1042,6 +1042,48 @@ pub(crate) fn cache_get(gateway_id: &str, now: i64) -> Option<PlanQuotaDto> {
     })
 }
 
+/// 仅从内存缓存只读检查某栏 `(agent_id, profile_id)` 是否已命中 100% 订阅/套餐限额（未过重置时间）。
+/// 零网络、零子进程、零磁盘锁，供协作桌 `desk_sync_state` 与派活前拦截空跑撞墙。
+pub(crate) fn cached_quota_exhaustion_reason(
+    agent_id: &str,
+    profile_id: Option<&str>,
+) -> Option<String> {
+    let now = now_ms();
+    let pid = profile_id.map(str::trim).filter(|s| !s.is_empty());
+    let map = quota_cache().lock().ok()?;
+    let matched = map.values().find(|entry| {
+        if now - entry.at > CACHE_TTL_MS || !entry.dto.ok {
+            return false;
+        }
+        if let Some(p) = pid {
+            if entry.dto.binding_id.as_deref() == Some(p) {
+                return true;
+            }
+            if entry.dto.gateway_id == format!("official:{agent_id}:{p}") {
+                return true;
+            }
+            false
+        } else {
+            entry.dto.gateway_id == format!("official:{agent_id}")
+        }
+    })?;
+    let win = matched
+        .dto
+        .windows
+        .iter()
+        .find(|w| w.used_percent >= 99.5 && w.resets_at.is_none_or(|t| t > now))?;
+    let win_label = match win.window.as_str() {
+        WINDOW_FIVE_HOUR => "5小时",
+        WINDOW_WEEKLY => "本周",
+        WINDOW_MONTHLY => "本月",
+        _ => "",
+    };
+    Some(format!(
+        "「{}」{}额度已满({:.0}%)",
+        matched.dto.gateway_name, win_label, win.used_percent
+    ))
+}
+
 fn cache_get_stale(gateway_id: &str) -> Option<PlanQuotaDto> {
     quota_cache()
         .lock()

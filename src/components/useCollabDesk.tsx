@@ -1,27 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { safeListen } from "../safe-listen";
 import { IS_WINDOWS } from "../hotkeys";
 import CollabDeskBar, { pendingForTab, questionForTab } from "./CollabDeskBar";
 import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
 import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
 import { useCollabDeskGrid } from "./useCollabDeskGrid";
+import { useCollabDeskMessaging } from "./useCollabDeskMessaging";
 import { useCollabDeskWatchdog } from "./useCollabDeskWatchdog";
 import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildDeskBriefingPrompt,
   buildManualForwardText,
   buildPaneRoleBriefing,
-  countAssistantReplies,
   dedupeDeskAlias,
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
-  DESK_AUTO_REPLY_DEBOUNCE_MS,
+  detectPaneQuotaBlock,
   extractLatestAssistantReply,
-  formatDeskAutoReplyMessage,
-  formatDeskLateAnswerMessage,
   formatDeskQuestionForCommander,
-  formatIncomingDeskMessage,
   MAX_DESK_PANES,
   type DeskActiveDelivery,
   type DeskHistoryEntry,
@@ -30,9 +26,6 @@ import {
   type DeskPaneSnapshot,
   type DeskPendingDelivery,
   type DeskPendingQuestion,
-  type DeskQuestionLateAnswerPayload,
-  type DeskReplyItem,
-  type DeskReplyReadyPayload,
   type DeskStateSnapshot,
   type PersistedDeskDeliveryDto,
 } from "../collab-desk";
@@ -144,6 +137,10 @@ export function useCollabDesk({
   const [maxRounds, setMaxRounds] = useState(
     () => initialPersistedLayout?.maxRounds ?? DEFAULT_DESK_MAX_ROUNDS,
   );
+  const [budgetUsd, setBudgetUsd] = useState<number | null>(
+    () => initialPersistedLayout?.budgetUsd ?? null,
+  );
+  const [deskCostUsd, setDeskCostUsd] = useState<number | null>(null);
   const [paneMeta, setPaneMeta] = useState<Record<string, Omit<DeskPaneConfig, "tabId">>>(
     () => initialPersistedLayout?.paneMeta ?? {},
   );
@@ -167,9 +164,6 @@ export function useCollabDesk({
   const briefedKeyRef = useRef<Set<string>>(new Set());
   const roleBriefedRef = useRef<Set<string>>(new Set());
   const completedIdsRef = useRef<Set<string>>(new Set());
-  const deliveredReplyIdsRef = useRef<Set<string>>(new Set());
-  const replyBufferRef = useRef<Map<string, { batch?: string | null; items: DeskReplyItem[] }>>(new Map());
-  const replyTimersRef = useRef<Map<string, number>>(new Map());
   const deskIdRef = useRef(deskId);
   deskIdRef.current = deskId;
   const pausedRef = useRef(paused);
@@ -187,13 +181,28 @@ export function useCollabDesk({
   const sendRawRef = useRef(sendRawToTab);
   sendRawRef.current = sendRawToTab;
 
-  const clearReplyBuffers = useCallback(() => {
-    for (const timer of replyTimersRef.current.values()) {
-      window.clearTimeout(timer);
-    }
-    replyTimersRef.current.clear();
-    replyBufferRef.current.clear();
-  }, []);
+  const { clearReplyBuffers, resetDeliveredReplies } = useCollabDeskMessaging({
+    deskActive,
+    deskIdRef,
+    pausedRef,
+    visiblePaneIdsRef,
+    paneMetaRef,
+    roleBriefedRef,
+    completedIdsRef,
+    statuses,
+    statusesRef,
+    sessionByTab,
+    sessionByTabRef,
+    sendRawRef,
+    activeDeliveries,
+    setActiveDeliveries,
+    setPendingDeliveries,
+    setOpenQuestions,
+    setHistory,
+    setRoundCount,
+    setStatRefreshSeq,
+    toast,
+  });
 
   // 新进入协作桌时重置轮次与暂停态，并给每个栏位补全默认昵称和主指挥身份（第 1 栏默认为主指挥）
   const prevActiveRef = useRef(deskActive && Boolean(initialPersistedLayout));
@@ -206,17 +215,18 @@ export function useCollabDesk({
       setPendingDeliveries([]);
       setOpenQuestions([]);
       setActiveDeliveries([]);
+      setDeskCostUsd(null);
       setHistory([]);
       setAutoBranches({});
       setZoomedTabId(null);
       briefedKeyRef.current.clear();
       completedIdsRef.current.clear();
-      deliveredReplyIdsRef.current.clear();
-      clearReplyBuffers();
+      resetDeliveredReplies();
     } else if (!deskActive && prevActiveRef.current) {
       setPendingDeliveries([]);
       setOpenQuestions([]);
       setActiveDeliveries([]);
+      setDeskCostUsd(null);
       setHistory([]);
       setAutoBranches({});
       setZoomedTabId(null);
@@ -225,7 +235,7 @@ export function useCollabDesk({
       savePersistedDeskLayout(null);
     }
     prevActiveRef.current = deskActive;
-  }, [deskActive, clearReplyBuffers]);
+  }, [deskActive, clearReplyBuffers, resetDeliveredReplies]);
 
   useEffect(() => {
     if (!deskActive) {
@@ -282,10 +292,11 @@ export function useCollabDesk({
       mode,
       allowAllCommand,
       maxRounds,
+      budgetUsd,
       paneWeights: normalizePaneWeights(paneWeights, visiblePaneIds.length),
       paneMeta: keptMeta,
     });
-  }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, paneWeights, paneMeta]);
+  }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, budgetUsd, paneWeights, paneMeta]);
 
   // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并清掉已离桌目标栏的陈旧派发
   const paneIdsKey = visiblePaneIds.join(",");
@@ -382,6 +393,14 @@ export function useCollabDesk({
       const isolatedWorktree = Boolean(
         meta?.branch || (branch && branch.startsWith("desk/")),
       );
+      const profileId = isRunning
+        ? (st?.profileId || null)
+        : (sess?.launchPick?.profileId || st?.profileId || null);
+      const sessionId = sess?.sessionId ?? st?.sessionId ?? null;
+      const quotaBlocked = detectPaneQuotaBlock({
+        connIssue: sess?.connIssue ?? null,
+        quotaLimitHint: sess?.quotaLimitHint ?? null,
+      });
       return {
         tabId: tid,
         alias,
@@ -393,6 +412,9 @@ export function useCollabDesk({
         permissionTier,
         nativeMode,
         isolatedWorktree,
+        profileId,
+        sessionId,
+        quotaBlocked,
         running: isRunning,
         busy,
         awaitingConfirm,
@@ -416,6 +438,7 @@ export function useCollabDesk({
       paused,
       roundCount,
       maxRounds,
+      budgetUsd,
       statRefreshSeq,
       fsChangeTick,
       panes: paneSnapshots.map((p) => [
@@ -429,13 +452,16 @@ export function useCollabDesk({
         p.permissionTier,
         p.nativeMode,
         p.isolatedWorktree,
+        p.profileId,
+        p.sessionId,
+        p.quotaBlocked,
         p.running,
         p.busy,
         p.awaitingConfirm,
         p.busy ? -1 : p.lastReply.length,
       ]),
     });
-  }, [deskActive, deskId, mode, allowAllCommand, paused, roundCount, maxRounds, statRefreshSeq, fsChangeTick, paneSnapshots]);
+  }, [deskActive, deskId, mode, allowAllCommand, paused, roundCount, maxRounds, budgetUsd, statRefreshSeq, fsChangeTick, paneSnapshots]);
 
   useEffect(() => {
     const state: DeskStateSnapshot = deskActive
@@ -447,6 +473,7 @@ export function useCollabDesk({
           paused,
           roundCount,
           maxRounds,
+          budgetUsd,
           panes: paneSnapshotsRef.current,
         }
       : {
@@ -461,9 +488,18 @@ export function useCollabDesk({
         };
     const delay = deskActive ? 160 : 0;
     const t = window.setTimeout(() => {
-      void invoke<{ paneBranches?: Record<string, string>; paneStats?: Record<string, DeskPaneGitStat> }>("desk_sync_state", { state })
+      void invoke<{
+        paneBranches?: Record<string, string>;
+        paneStats?: Record<string, DeskPaneGitStat>;
+        costUsd?: number | null;
+      }>("desk_sync_state", { state })
         .then((info) => {
           if (!deskActive) return;
+          if (typeof info?.costUsd === "number" && info.costUsd > 0) {
+            setDeskCostUsd(info.costUsd);
+          } else {
+            setDeskCostUsd(null);
+          }
           const map = info?.paneBranches;
           if (map) {
             setAutoBranches((prev) => {
@@ -500,265 +536,6 @@ export function useCollabDesk({
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncSignature]);
-
-  // 真正将跨栏指令投递进目标栏位，并登记到 activeDeliveries 等待回合结束自动回传
-  const dispatchToTarget = useCallback((ev: DeskPendingDelivery) => {
-    setPendingDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
-    setRoundCount((c) => Math.max(c, ev.roundNumber));
-
-    const curMsgs = sessionByTabRef.current[ev.targetTabId]?.conv ?? [];
-    const baselineMsgCount = countAssistantReplies(curMsgs);
-    const baselineConvLen = curMsgs.length;
-    const shouldTrack = Boolean(ev.wait || ev.notifyOnFinish);
-    if (shouldTrack) {
-      setActiveDeliveries((prev) => [
-        ...prev.filter((d) => d.deliveryId !== ev.deliveryId),
-        {
-          deliveryId: ev.deliveryId,
-          fromTabId: ev.fromTabId,
-          fromAlias: ev.fromAlias,
-          targetTabId: ev.targetTabId,
-          targetAlias: ev.targetAlias,
-          roundNumber: ev.roundNumber,
-          maxRounds: ev.maxRounds,
-          startedAt: Date.now(),
-          baselineMsgCount,
-          baselineConvLen,
-          seenWorking: false,
-          notifyOnFinish: ev.notifyOnFinish,
-          batch: ev.batch ?? null,
-        },
-      ]);
-    }
-
-    const formatted = formatIncomingDeskMessage(
-      ev.fromAlias,
-      ev.roundNumber,
-      ev.maxRounds,
-      ev.message,
-      { scope: ev.scope, verify: ev.verify, isWindows: IS_WINDOWS },
-    );
-    const targetMeta = paneMetaRef.current[ev.targetTabId];
-    let payloadToSend = formatted;
-    if (targetMeta?.roleInstruction && !roleBriefedRef.current.has(ev.targetTabId)) {
-      roleBriefedRef.current.add(ev.targetTabId);
-      payloadToSend = `${buildPaneRoleBriefing(ev.targetAlias, targetMeta.roleInstruction)}${formatted}`;
-    }
-    void sendRawRef.current(ev.targetTabId, payloadToSend).then((err) => {
-      if (err) {
-        setActiveDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
-        if (shouldTrack && !completedIdsRef.current.has(ev.deliveryId)) {
-          completedIdsRef.current.add(ev.deliveryId);
-          void invoke("desk_complete_delivery", {
-            deliveryId: ev.deliveryId,
-            replyText: "",
-            error: `目标栏「${ev.targetAlias}」未能接收消息：${err}`,
-          }).catch(() => {});
-        }
-      }
-    });
-  }, []);
-
-  // 异步完工回信防抖投递：短时间内先后完工的同伴自动合并为一条回信；
-  // 原生通道正忙时自动走 Mesa 排队不打断用户当前回合，纯终端态正忙则延迟到空闲再投
-  const flushAutoReply = useCallback((toTabId: string) => {
-    const existingTimer = replyTimersRef.current.get(toTabId);
-    if (existingTimer !== undefined) {
-      window.clearTimeout(existingTimer);
-      replyTimersRef.current.delete(toTabId);
-    }
-    const entry = replyBufferRef.current.get(toTabId);
-    if (!entry || entry.items.length === 0) return;
-    if (pausedRef.current || !visiblePaneIdsRef.current.includes(toTabId)) {
-      replyBufferRef.current.delete(toTabId);
-      return;
-    }
-    const st = statusesRef.current[toTabId];
-    const sess = sessionByTabRef.current[toTabId];
-    const nonNativeBusy = !sess?.channel && Boolean(st?.attention === "working" || sess?.pendingReply);
-    if (nonNativeBusy) {
-      const retryTimer = window.setTimeout(() => flushAutoReply(toTabId), 1200);
-      replyTimersRef.current.set(toTabId, retryTimer);
-      return;
-    }
-    replyBufferRef.current.delete(toTabId);
-    const text = formatDeskAutoReplyMessage(entry.items, entry.batch);
-    if (!text) return;
-    void sendRawRef.current(toTabId, text).then((err) => {
-      if (err) {
-        toast(`自动把同桌回信送回指挥栏失败：${err}`, "warning");
-      }
-    });
-  }, [toast]);
-
-  // 订阅后端发来的待放行、直接投递、历史记录与异步完工回信事件
-  useEffect(() => {
-    if (!deskActive) return;
-    const stopPending = safeListen<DeskPendingDelivery>("desk:delivery-pending", (e) => {
-      const p = e.payload;
-      setRoundCount((c) => Math.max(c, p.roundNumber));
-      setPendingDeliveries((prev) =>
-        prev.some((x) => x.deliveryId === p.deliveryId) ? prev : [...prev, p],
-      );
-      toast(`「${p.fromAlias}」向「${p.targetAlias}」发来跨栏指令，等待你放行`, "info");
-    });
-    const stopDeliver = safeListen<DeskPendingDelivery>("desk:deliver", (e) => {
-      dispatchToTarget(e.payload);
-    });
-    const stopHistory = safeListen<DeskHistoryEntry>("desk:history-entry", (e) => {
-      const entry = e.payload;
-      if (!entry?.deliveryId) return;
-      setHistory((prev) => {
-        const idx = prev.findIndex((x) => x.deliveryId === entry.deliveryId);
-        if (idx >= 0) {
-          // 同一 deliveryId 由 timeout 转为 completed 等新态时原地更新
-          const copy = [...prev];
-          copy[idx] = entry;
-          return copy;
-        }
-        return [...prev.slice(-59), entry];
-      });
-      if (entry.status === "completed") {
-        setStatRefreshSeq((n) => n + 1);
-      }
-    });
-    const stopReplyReady = safeListen<DeskReplyReadyPayload>("desk:reply-ready", (e) => {
-      const p = e.payload;
-      if (!p || p.deskId !== deskIdRef.current || pausedRef.current || !p.toTabId) return;
-      const freshItems = (p.items ?? []).filter((it) => {
-        if (!it?.deliveryId || deliveredReplyIdsRef.current.has(it.deliveryId)) return false;
-        deliveredReplyIdsRef.current.add(it.deliveryId);
-        return true;
-      });
-      if (freshItems.length === 0) return;
-      const prevBuf = replyBufferRef.current.get(p.toTabId);
-      const mergedItems = prevBuf ? [...prevBuf.items, ...freshItems] : freshItems;
-      replyBufferRef.current.set(p.toTabId, {
-        batch: p.batch ?? prevBuf?.batch ?? null,
-        items: mergedItems,
-      });
-      const oldTimer = replyTimersRef.current.get(p.toTabId);
-      if (oldTimer !== undefined) window.clearTimeout(oldTimer);
-      // 显式 --batch 已在 Rust 齐活合并，快速 250ms 投出；散发的异步回信留 1.5s 合并邻近完工同伴
-      const delay = p.batch ? 250 : DESK_AUTO_REPLY_DEBOUNCE_MS;
-      const timer = window.setTimeout(() => flushAutoReply(p.toTabId), delay);
-      replyTimersRef.current.set(p.toTabId, timer);
-    });
-    const stopQuestionRaised = safeListen<DeskPendingQuestion>("desk:question-raised", (e) => {
-      const q = e.payload;
-      if (!q?.questionId || q.deskId !== deskIdRef.current) return;
-      setRoundCount((c) => Math.max(c, q.roundNumber));
-      const willAutoForward = Boolean(q.autoForward);
-      setOpenQuestions((prev) =>
-        prev.some((x) => x.questionId === q.questionId)
-          ? prev
-          : [...prev, { ...q, forwarded: willAutoForward }],
-      );
-      if (willAutoForward) {
-        const prompt = formatDeskQuestionForCommander(q, IS_WINDOWS);
-        void sendRawRef.current(q.targetTabId, prompt).then((err) => {
-          if (err) toast(`向「${q.targetAlias}」转交中途提问失败：${err}`, "warning");
-        });
-      } else {
-        toast(`「${q.fromAlias}」发来中途提问（#${q.questionId}），可直接答复或转交指挥栏`, "info");
-      }
-    });
-    const stopQuestionResolved = safeListen<{ questionId: string; deskId: string }>(
-      "desk:question-resolved",
-      (e) => {
-        const qid = e.payload?.questionId;
-        if (!qid) return;
-        setOpenQuestions((prev) => prev.filter((x) => x.questionId !== qid));
-      },
-    );
-    const stopQuestionLate = safeListen<DeskQuestionLateAnswerPayload>(
-      "desk:question-late-answer",
-      (e) => {
-        const p = e.payload;
-        if (!p || p.deskId !== deskIdRef.current || pausedRef.current || !p.toTabId) return;
-        void sendRawRef.current(p.toTabId, formatDeskLateAnswerMessage(p));
-      },
-    );
-    return () => {
-      stopPending();
-      stopDeliver();
-      stopHistory();
-      stopReplyReady();
-      stopQuestionRaised();
-      stopQuestionResolved();
-      stopQuestionLate();
-      clearReplyBuffers();
-    };
-  }, [deskActive, dispatchToTarget, flushAutoReply, clearReplyBuffers, toast]);
-
-  // 盯住所有在途跨栏派发：一旦目标栏位产出新一轮真实助手回复且恢复空闲，立即回传给发起方
-  useEffect(() => {
-    if (activeDeliveries.length === 0) return;
-    const toComplete: Array<{ id: string; reply: string; error: string | null }> = [];
-    let touchedSeenWorking = false;
-
-    const nextActive = activeDeliveries.map((d) => {
-      const st = statuses[d.targetTabId];
-      const sess = sessionByTab[d.targetTabId];
-      const msgs = sess?.conv ?? [];
-      const turnStatus = sess?.channel?.turn?.status;
-      const isWorking = Boolean(
-        st?.attention === "working" ||
-          sess?.pendingReply ||
-          turnStatus === "running",
-      );
-      const isAwaiting = Boolean(
-        st?.attention === "confirm" || turnStatus === "awaiting_approval",
-      );
-      const curReplyCount = countAssistantReplies(msgs);
-      const seenWorking = d.seenWorking || isWorking || curReplyCount > d.baselineMsgCount;
-      if (seenWorking !== d.seenWorking) touchedSeenWorking = true;
-
-      const elapsed = Date.now() - d.startedAt;
-      if (seenWorking && !isWorking && !isAwaiting) {
-        const sinceIdx = d.baselineConvLen ?? 0;
-        if (turnStatus === "failed" || turnStatus === "cancelled") {
-          const reply = extractLatestAssistantReply(msgs, sinceIdx);
-          toComplete.push({
-            id: d.deliveryId,
-            reply,
-            error:
-              turnStatus === "cancelled"
-                ? `目标栏「${d.targetAlias}」本轮被中止`
-                : `目标栏「${d.targetAlias}」本轮执行失败`,
-          });
-          return null;
-        }
-        if (curReplyCount > d.baselineMsgCount || (turnStatus === "completed" && elapsed > 800)) {
-          const reply = extractLatestAssistantReply(msgs, sinceIdx);
-          if (reply || elapsed > 2000) {
-            toComplete.push({
-              id: d.deliveryId,
-              reply: reply || "（目标栏已完成本轮，但未输出文字结论）",
-              error: null,
-            });
-            return null;
-          }
-        }
-      }
-      return seenWorking === d.seenWorking ? d : { ...d, seenWorking };
-    });
-
-    if (toComplete.length > 0) {
-      setActiveDeliveries(nextActive.filter((x): x is DeskActiveDelivery => x !== null));
-      for (const item of toComplete) {
-        if (completedIdsRef.current.has(item.id)) continue;
-        completedIdsRef.current.add(item.id);
-        void invoke("desk_complete_delivery", {
-          deliveryId: item.id,
-          replyText: item.reply,
-          error: item.error,
-        }).catch(() => {});
-      }
-    } else if (touchedSeenWorking) {
-      setActiveDeliveries(nextActive.filter((x): x is DeskActiveDelivery => x !== null));
-    }
-  }, [activeDeliveries, statuses, sessionByTab]);
 
   const {
     resetWatchdog,
@@ -845,6 +622,7 @@ export function useCollabDesk({
       setPendingDeliveries([]);
       setOpenQuestions([]);
       setActiveDeliveries([]);
+      setDeskCostUsd(null);
       setHistory([]);
       setAutoBranches({});
       briefedKeyRef.current.clear();
@@ -900,6 +678,11 @@ export function useCollabDesk({
     setPaused(false);
   }, []);
 
+  const changeBudgetUsd = useCallback((nextUsd: number | null) => {
+    setBudgetUsd(nextUsd && nextUsd > 0 ? nextUsd : null);
+    setPaused(false);
+  }, []);
+
   // 真在当前协作桌右侧新增一栏独立对话（保留现有各栏完全不动）
   const addOnePane = useCallback(() => {
     if (visiblePaneIds.length >= MAX_DESK_PANES) return;
@@ -919,6 +702,7 @@ export function useCollabDesk({
       setPendingDeliveries([]);
       setOpenQuestions([]);
       setActiveDeliveries([]);
+      setDeskCostUsd(null);
       clearReplyBuffers();
       void invoke("desk_stop_all", { reason: "用户点击了协作桌总暂停" }).catch(() => {});
     }
@@ -1030,6 +814,8 @@ export function useCollabDesk({
       paused={paused}
       roundCount={roundCount}
       maxRounds={maxRounds}
+      budgetUsd={budgetUsd}
+      costUsd={deskCostUsd}
       pendingCount={pendingDeliveries.length}
       openQuestions={openQuestions}
       interruptedDeliveries={interruptedDeliveries}
@@ -1039,6 +825,7 @@ export function useCollabDesk({
       onModeChange={handleModeChange}
       onToggleAllowAll={handleToggleAllowAll}
       onChangeMaxRounds={changeMaxRounds}
+      onChangeBudgetUsd={changeBudgetUsd}
       onTogglePause={togglePause}
       onFocusPane={focusPane}
       onResumeInterrupted={resumeInterruptedDeliveries}

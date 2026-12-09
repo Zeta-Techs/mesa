@@ -23,6 +23,7 @@ export interface PersistedDeskLayout {
   mode: DeskMode;
   allowAllCommand: boolean;
   maxRounds: number;
+  budgetUsd?: number | null;
   paneWeights?: number[];
   paneMeta: Record<string, Omit<DeskPaneConfig, "tabId">>;
 }
@@ -142,6 +143,8 @@ export function loadPersistedDeskLayout(
         typeof parsed.maxRounds === "number" && parsed.maxRounds >= 1
           ? parsed.maxRounds
           : DEFAULT_DESK_MAX_ROUNDS,
+      budgetUsd:
+        typeof parsed.budgetUsd === "number" && parsed.budgetUsd > 0 ? parsed.budgetUsd : null,
       paneWeights: Array.isArray(parsed.paneWeights)
         ? normalizePaneWeights(parsed.paneWeights, paneIds.length)
         : undefined,

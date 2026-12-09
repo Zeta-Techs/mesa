@@ -1,6 +1,8 @@
 import { ArrowRight, CheckCircle2, Clock, FileDiff, PauseCircle, X, XCircle } from "lucide-react";
 import {
+  DESK_BUDGET_USD_PRESETS,
   DESK_ROUND_CAP_PRESETS,
+  formatDeskBudgetLabel,
   formatDeskCapLabel,
   formatDeskElapsed,
   type DeskHistoryEntry,
@@ -13,6 +15,8 @@ function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
       return { label: "已回传", cls: "border-done/40 bg-done/12 text-done" };
     case "dispatched":
       return { label: "已送达", cls: "border-cta/40 bg-cta/12 text-cta" };
+    case "question":
+      return { label: "中途提问", cls: "border-cta/40 bg-cta/12 text-cta" };
     case "rejected":
       return { label: "已拒收", cls: "border-warn-bd/60 bg-warn-bg/50 text-warn-text" };
     case "paused":
@@ -32,13 +36,19 @@ function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
 export default function CollabDeskHistoryPopover({
   entries,
   maxRounds,
+  budgetUsd = null,
+  costUsd = null,
   onChangeMaxRounds,
+  onChangeBudgetUsd,
   onFocusPane,
   onClose,
 }: {
   entries: readonly DeskHistoryEntry[];
   maxRounds: number;
+  budgetUsd?: number | null;
+  costUsd?: number | null;
   onChangeMaxRounds?: (nextCap: number) => void;
+  onChangeBudgetUsd?: (nextUsd: number | null) => void;
   onFocusPane: (tabId: string) => void;
   onClose: () => void;
 }) {
@@ -88,6 +98,38 @@ export default function CollabDeskHistoryPopover({
                   }`}
                 >
                   {formatDeskCapLabel(cap)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {onChangeBudgetUsd && (
+        <div className="flex items-center justify-between gap-2 border-b border-hairline/70 bg-inset/35 px-3 py-1.5 text-micro">
+          <span className="text-l3" title="本桌各栏按量 API 累计花费达到上限时自动拦住新派活（官方订阅按额度窗口单独保护）">
+            单桌花费护栏
+            {costUsd != null && costUsd > 0 ? (
+              <span className="ml-1 font-mono text-l2">（已花 ${costUsd.toFixed(2)}）</span>
+            ) : null}
+          </span>
+          <div className="inline-flex items-center gap-1">
+            {DESK_BUDGET_USD_PRESETS.map((preset) => {
+              const normCur = budgetUsd && budgetUsd > 0 ? budgetUsd : 0;
+              const active = normCur === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  data-desk-budget-opt={preset}
+                  onClick={() => onChangeBudgetUsd(preset > 0 ? preset : null)}
+                  className={`rounded border px-2 py-0.5 transition-colors ${
+                    active
+                      ? "border-cta/50 bg-cta/12 font-medium text-cta"
+                      : "border-hairline bg-canvas text-l3 hover:text-l1"
+                  }`}
+                >
+                  {formatDeskBudgetLabel(preset)}
                 </button>
               );
             })}

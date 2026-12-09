@@ -38,6 +38,8 @@ export default function CollabDeskBar({
   paused,
   roundCount,
   maxRounds,
+  budgetUsd = null,
+  costUsd = null,
   pendingCount,
   openQuestions = [],
   interruptedDeliveries = [],
@@ -47,6 +49,7 @@ export default function CollabDeskBar({
   onModeChange,
   onToggleAllowAll,
   onChangeMaxRounds,
+  onChangeBudgetUsd,
   onTogglePause,
   onFocusPane,
   onResumeInterrupted,
@@ -61,6 +64,8 @@ export default function CollabDeskBar({
   paused: boolean;
   roundCount: number;
   maxRounds: number;
+  budgetUsd?: number | null;
+  costUsd?: number | null;
   pendingCount: number;
   openQuestions?: readonly DeskPendingQuestion[];
   interruptedDeliveries?: readonly PersistedDeskDeliveryDto[];
@@ -70,6 +75,7 @@ export default function CollabDeskBar({
   onModeChange: (mode: DeskMode) => void;
   onToggleAllowAll: () => void;
   onChangeMaxRounds: (nextCap: number) => void;
+  onChangeBudgetUsd?: (nextUsd: number | null) => void;
   onTogglePause: () => void;
   onFocusPane?: (tabId: string) => void;
   onResumeInterrupted?: () => void;
@@ -83,7 +89,8 @@ export default function CollabDeskBar({
   if (paneCount < 2) return null;
   const activeOne = activeDeliveries[0] ?? null;
   const isUnlimited = maxRounds >= UNLIMITED_DESK_ROUNDS;
-  const nearCap = !isUnlimited && roundCount >= maxRounds;
+  const overBudget = Boolean(budgetUsd && budgetUsd > 0 && costUsd != null && costUsd >= budgetUsd);
+  const nearCap = (!isUnlimited && roundCount >= maxRounds) || overBudget;
 
   return (
     <div
@@ -220,13 +227,23 @@ export default function CollabDeskBar({
             <span>
               跨栏 {roundCount}
               {isUnlimited ? " 次" : `/${maxRounds} 次`}
+              {costUsd != null && costUsd > 0
+                ? budgetUsd && budgetUsd > 0
+                  ? ` · $${costUsd.toFixed(2)}/$${budgetUsd}`
+                  : ` · $${costUsd.toFixed(2)}`
+                : budgetUsd && budgetUsd > 0
+                  ? ` · 限$${budgetUsd}`
+                  : ""}
             </span>
           </button>
           {historyOpen && (
             <CollabDeskHistoryPopover
               entries={history}
               maxRounds={maxRounds}
+              budgetUsd={budgetUsd}
+              costUsd={costUsd}
               onChangeMaxRounds={onChangeMaxRounds}
+              onChangeBudgetUsd={onChangeBudgetUsd}
               onFocusPane={(tid) => onFocusPane?.(tid)}
               onClose={() => setHistoryOpen(false)}
             />

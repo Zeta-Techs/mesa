@@ -200,6 +200,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 辩论+施工 / 文稿共创，与长期科研专家团严格分界）」或零重启「组合已开对话」，内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
   components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` / `desk:question-raised` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
   components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDeskMessaging.ts # 协作桌跨栏投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达

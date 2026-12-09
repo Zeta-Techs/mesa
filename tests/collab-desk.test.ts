@@ -12,9 +12,11 @@ import {
   dedupeDeskAlias,
   defaultPaneAlias,
   DESK_TACTICAL_PRESETS,
+  detectPaneQuotaBlock,
   extractLatestAssistantReply,
   extractLatestUserPrompt,
   formatDeskAutoReplyMessage,
+  formatDeskBudgetLabel,
   formatDeskCapLabel,
   formatDeskElapsed,
   formatDeskLateAnswerMessage,
@@ -442,4 +444,19 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
     answer: "设 30s",
   });
   assert.ok(parseDeskDecoratedUserText(lateAns).autoReply?.summary.includes("#q-1a2b3c"));
+  assert.equal(formatDeskBudgetLabel(null), "不限");
+  assert.equal(formatDeskBudgetLabel(5), "$5");
+  assert.equal(
+    detectPaneQuotaBlock({
+      connIssue: { kind: "quota", retrying: false, text: "中转余额已耗尽" },
+    }),
+    "中转余额已耗尽",
+  );
+  assert.equal(
+    detectPaneQuotaBlock({
+      connIssue: { kind: "quota", retrying: true, text: "正在重试" },
+      quotaLimitHint: { currentName: "Codex 官方" },
+    }),
+    "「Codex 官方」套餐额度已满",
+  );
 });

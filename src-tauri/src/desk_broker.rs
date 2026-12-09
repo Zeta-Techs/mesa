@@ -79,6 +79,13 @@ pub struct DeskPaneSnapshot {
     /// 是否运行在独立 Git 分支工作树
     #[serde(default)]
     pub isolated_worktree: bool,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// 若该栏当前连接或订阅额度已耗尽/鉴权受阻，记录脱敏原因供派活前拦截
+    #[serde(default)]
+    pub quota_blocked: Option<String>,
     pub running: bool,
     pub busy: bool,
     pub awaiting_confirm: bool,
@@ -86,7 +93,7 @@ pub struct DeskPaneSnapshot {
     pub last_reply: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeskStateSnapshot {
     pub active: bool,
@@ -103,6 +110,9 @@ pub struct DeskStateSnapshot {
     pub round_count: usize,
     #[serde(default = "default_max_rounds")]
     pub max_rounds: usize,
+    /// 单桌累计 API 花费护栏（美元）；`None` 或 `<= 0` 表示不限
+    #[serde(default)]
+    pub budget_usd: Option<f64>,
     #[serde(default)]
     pub panes: Vec<DeskPaneSnapshot>,
 }
@@ -127,6 +137,7 @@ impl Default for DeskStateSnapshot {
             paused: false,
             round_count: 0,
             max_rounds: default_max_rounds(),
+            budget_usd: None,
             panes: Vec::new(),
         }
     }
@@ -140,6 +151,7 @@ pub struct DeskBrokerInfoDto {
     pub tool_path: Option<String>,
     pub pane_branches: HashMap<String, String>,
     pub pane_stats: HashMap<String, DeskPaneGitStat>,
+    pub cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +196,8 @@ struct BrokerInner {
     question_counts: HashMap<String, usize>,
     /// 按 `(desk_id, from_tab_id, batch)` 暂存同批并行任务已完工回信，齐活后合并一次唤醒指挥栏
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
+    /// 当前协作桌全部关联会话的累计 API 计价花费（美元，来自 `usage::sessions_cost_usd_cached`）
+    current_cost_usd: f64,
     emitter: Option<EventEmitter>,
 }
 
@@ -244,6 +258,7 @@ fn start_broker_with(
         questions: HashMap::new(),
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
+        current_cost_usd: 0.0,
         emitter: Some(emitter),
     }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -865,13 +880,27 @@ pub async fn desk_sync_state(
                 tool_path,
                 pane_branches: HashMap::new(),
                 pane_stats: HashMap::new(),
+                cost_usd: None,
             });
         }
         let mut pane_branches = HashMap::new();
         let mut pane_stats = HashMap::new();
+        let mut session_pairs: Vec<(String, String)> = Vec::new();
         // 同一次同步里共享同一目录的多栏只算一次 git_numstat，避免重复读缓存或起子进程
         let mut cwd_stat_memo: HashMap<String, Option<DeskPaneGitStat>> = HashMap::new();
         for p in &mut state.panes {
+            if p.quota_blocked.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                p.quota_blocked = crate::subscription_quota::cached_quota_exhaustion_reason(
+                    &p.agent_id,
+                    p.profile_id.as_deref(),
+                );
+            }
+            if let Some(sid) = p.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let pair = (p.agent_id.clone(), sid.to_string());
+                if !session_pairs.contains(&pair) {
+                    session_pairs.push(pair);
+                }
+            }
             if p.branch.as_deref().map(str::trim).unwrap_or("").is_empty() && !p.cwd.is_empty() {
                 if let Some(br) = fast_git_branch(&p.cwd) {
                     p.branch = Some(br.clone());
@@ -890,7 +919,11 @@ pub async fn desk_sync_state(
                 }
             }
         }
+        let cost_opt = crate::usage::sessions_cost_usd_cached(&session_pairs);
         let (inner, port) = ensure_running(&app)?;
+        if let Ok(mut g) = inner.lock() {
+            g.current_cost_usd = cost_opt.unwrap_or(0.0);
+        }
         sync_state_in(&inner, state);
         Ok(DeskBrokerInfoDto {
             active: true,
@@ -898,6 +931,7 @@ pub async fn desk_sync_state(
             tool_path,
             pane_branches,
             pane_stats,
+            cost_usd: cost_opt,
         })
     })
     .await

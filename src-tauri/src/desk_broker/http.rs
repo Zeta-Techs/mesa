@@ -136,6 +136,7 @@ fn handle_list(
                 "readonlyLabel": ro.label_zh(),
                 "isolation": isolation,
                 "sharedWith": shared_with,
+                "quotaBlocked": p.quota_blocked,
                 "status": pane_status_label(p, true),
             })
         })
@@ -149,6 +150,8 @@ fn handle_list(
             "paused": guard.state.paused,
             "roundCount": guard.state.round_count,
             "maxRounds": guard.state.max_rounds,
+            "budgetUsd": guard.state.budget_usd,
+            "costUsd": (guard.current_cost_usd > 0.0).then_some(guard.current_cost_usd),
             "panes": panes,
         }),
     ));
@@ -357,6 +360,21 @@ fn handle_send(
             ));
             return;
         }
+        if let Some(cap) = guard.state.budget_usd.filter(|&b| b > 0.0) {
+            if guard.current_cost_usd >= cap {
+                let _ = rq.respond(json_resp(
+                    429,
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!(
+                            "本桌累计 API 花费已达预算护栏（${:.2} / ${:.2}），已停止继续派活；请先向用户汇报进展，或由用户在顶条调高花费上限",
+                            guard.current_cost_usd, cap
+                        ),
+                    }),
+                ));
+                return;
+            }
+        }
         let caller = resolve_caller(&guard.state, caller_tab, caller_cwd).cloned();
         let target = match resolve_target(&guard.state, &req_body.target) {
             Ok(t) => t.clone(),
@@ -436,6 +454,25 @@ fn handle_send(
                     "error": format!(
                         "目标栏「{}」正在处理上一轮或已有待处理跨栏指令，为避免串台本次未投递；请稍后先用 mesa_helper desk list 确认空闲再发",
                         target.alias
+                    ),
+                }),
+            ));
+            return;
+        }
+        if let Some(reason) = target
+            .quota_blocked
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let _ = rq.respond(json_resp(
+                429,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!(
+                        "目标栏「{}」当前额度或连接受阻（{}），本次未投递以避免空跑撞墙；请通知用户为该栏切换连接/模型，或改派同桌其他空闲同伴",
+                        target.alias,
+                        redact_sensitive_text(reason)
                     ),
                 }),
             ));

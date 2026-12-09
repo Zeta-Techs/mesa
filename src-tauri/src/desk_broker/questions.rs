@@ -143,6 +143,21 @@ pub(super) fn handle_ask(
             ));
             return;
         }
+        if let Some(cap) = guard.state.budget_usd.filter(|&b| b > 0.0) {
+            if guard.current_cost_usd >= cap {
+                let _ = rq.respond(json_resp(
+                    429,
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!(
+                            "本桌累计 API 花费已达预算护栏（${:.2} / ${:.2}），请将剩余疑问汇总在本轮回复中交给用户",
+                            guard.current_cost_usd, cap
+                        ),
+                    }),
+                ));
+                return;
+            }
+        }
         if guard.state.max_rounds < UNLIMITED_MAX_ROUNDS
             && guard.state.round_count >= guard.state.max_rounds
         {

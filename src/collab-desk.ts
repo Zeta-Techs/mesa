@@ -10,6 +10,8 @@ export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
 export const UNLIMITED_DESK_ROUNDS = 999;
 export const DESK_ROUND_CAP_PRESETS = [20, 50, UNLIMITED_DESK_ROUNDS] as const;
+/** 单桌累计 API 花费上限快捷档（0 表示不限，其余为美元） */
+export const DESK_BUDGET_USD_PRESETS = [0, 2, 5, 10] as const;
 /** 目标栏静默超过该时长无新正文/思考/工具进展时亮出急救条（90 秒） */
 export const DESK_STALL_WARN_MS = 90_000;
 /** 多个同伴在短时间内先后完工时合并为一条回信的聚合防抖窗口（1.5 秒） */
@@ -53,6 +55,9 @@ export interface DeskPaneSnapshot {
   permissionTier?: string;
   nativeMode?: boolean;
   isolatedWorktree?: boolean;
+  profileId?: string | null;
+  sessionId?: string | null;
+  quotaBlocked?: string | null;
   running: boolean;
   busy: boolean;
   awaitingConfirm: boolean;
@@ -67,6 +72,7 @@ export interface DeskStateSnapshot {
   paused: boolean;
   roundCount: number;
   maxRounds: number;
+  budgetUsd?: number | null;
   panes: DeskPaneSnapshot[];
 }
 
@@ -177,6 +183,7 @@ export interface DeskReplyReadyPayload {
 export type DeskHistoryStatus =
   | "completed"
   | "dispatched"
+  | "question"
   | "rejected"
   | "paused"
   | "error"
@@ -591,6 +598,28 @@ export function paneActivityFingerprint(
 /** 将协作桌跨栏上限格式化为简洁中文标签 */
 export function formatDeskCapLabel(maxRounds: number): string {
   return maxRounds >= UNLIMITED_DESK_ROUNDS ? "不限" : `${maxRounds} 次`;
+}
+
+export function formatDeskBudgetLabel(usd: number | null | undefined): string {
+  return !usd || usd <= 0 ? "不限" : `$${usd}`;
+}
+
+/** 识别某栏当前是否处于额度已满或鉴权被拒状态，供派活前在 Rust 层提前拦截撞墙 */
+export function detectPaneQuotaBlock(opts: {
+  connIssue?: { kind: string; retrying: boolean; text: string } | null;
+  quotaLimitHint?: { currentName: string } | null;
+}): string | null {
+  if (
+    opts.connIssue &&
+    !opts.connIssue.retrying &&
+    (opts.connIssue.kind === "quota" || opts.connIssue.kind === "auth")
+  ) {
+    return opts.connIssue.text || "连接额度已耗尽或鉴权失败";
+  }
+  if (opts.quotaLimitHint?.currentName) {
+    return `「${opts.quotaLimitHint.currentName}」套餐额度已满`;
+  }
+  return null;
 }
 
 /** 栏头「把最新回复转给同伴」的一键包装文案 */

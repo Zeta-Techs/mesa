@@ -195,8 +195,17 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                 } else {
                     format!("{rc}/{mr} 次")
                 };
+                let cost_part = match (
+                    val.get("costUsd").and_then(|v| v.as_f64()),
+                    val.get("budgetUsd").and_then(|v| v.as_f64()).filter(|&b| b > 0.0),
+                ) {
+                    (Some(c), Some(b)) => format!(" · 花费 ${c:.2}/${b:.2}"),
+                    (Some(c), None) => format!(" · 花费 ${c:.2}"),
+                    (None, Some(b)) => format!(" · 预算上限 ${b:.2}"),
+                    (None, None) => String::new(),
+                };
                 println!(
-                    "Mesa 多栏协作桌（{} · 跨栏 {cap_str}{}）：",
+                    "Mesa 多栏协作桌（{} · 跨栏 {cap_str}{cost_part}{}）：",
                     if mode == "auto" { "自动指挥" } else { "先放行" },
                     if paused { " · 已暂停" } else { "" }
                 );
@@ -216,6 +225,13 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                             .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
                             .unwrap_or_default();
                         let status = p.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                        let quota_blocked = p
+                            .get("quotaBlocked")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty());
+                        let quota_tag = quota_blocked
+                            .map(|q| format!(" · ⚠️ 额度受阻({q})"))
+                            .unwrap_or_default();
                         let me_tag = if is_me { "（当前栏）" } else { "" };
                         let role_tag = if can_cmd { "指挥" } else { "成员" };
                         let iso_tag = if isolation == "worktree" {
@@ -232,7 +248,7 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
                         } else {
                             String::new()
                         };
-                        println!("- {alias}{me_tag} [{role_tag} · {ro_label}] {agent}/{model}{iso_tag} · {status}");
+                        println!("- {alias}{me_tag} [{role_tag} · {ro_label}] {agent}/{model}{iso_tag} · {status}{quota_tag}");
                     }
                 }
                 0

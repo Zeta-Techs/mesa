@@ -788,3 +788,53 @@ test("CollabDeskBar 展示上次中断派活单合并恢复条并支持重新派
     await act(async () => root.unmount());
   });
 });
+
+test("CollabDeskBar 展示单桌花费与预算读数并支持在往来记录浮层一键切换花费上限", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar } = mod;
+    const root = createRoot(rootEl);
+    const chosenBudgets: Array<number | null> = [];
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskBar, {
+          paneCount: 3,
+          mode: "auto",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 4,
+          maxRounds: 20,
+          budgetUsd: 2,
+          costUsd: 0.65,
+          pendingCount: 0,
+          activeDeliveries: [],
+          onModeChange: () => {},
+          onToggleAllowAll: () => {},
+          onChangeMaxRounds: () => {},
+          onChangeBudgetUsd: (v: number | null) => chosenBudgets.push(v),
+          onTogglePause: () => {},
+          onOpenLauncher: () => {},
+          onExitDesk: () => {},
+        }),
+      );
+    });
+
+    const roundsBtn = doc.querySelector("[data-desk-rounds='1']") as HTMLButtonElement;
+    assert.ok(roundsBtn.textContent?.includes("$0.65/$2"));
+
+    await act(async () => {
+      roundsBtn.click();
+    });
+    const opt5 = doc.querySelector("[data-desk-budget-opt='5']") as HTMLButtonElement;
+    const opt0 = doc.querySelector("[data-desk-budget-opt='0']") as HTMLButtonElement;
+    assert.ok(opt5 && opt0);
+
+    await act(async () => {
+      opt5.click();
+      opt0.click();
+    });
+    assert.deepEqual(chosenBudgets, [5, null]);
+
+    await act(async () => root.unmount());
+  });
+});

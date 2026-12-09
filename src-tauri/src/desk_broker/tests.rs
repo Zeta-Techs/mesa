@@ -24,6 +24,7 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
         paused: false,
         round_count: 0,
         max_rounds,
+        budget_usd: None,
         panes: vec![
             DeskPaneSnapshot {
                 tab_id: "t-agy".into(),
@@ -36,6 +37,9 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 permission_tier: "discuss".into(),
                 native_mode: true,
                 isolated_worktree: false,
+                profile_id: None,
+                session_id: None,
+                quota_blocked: None,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -52,6 +56,9 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 permission_tier: "discuss".into(),
                 native_mode: true,
                 isolated_worktree: false,
+                profile_id: None,
+                session_id: None,
+                quota_blocked: None,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -68,6 +75,9 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 permission_tier: "auto".into(),
                 native_mode: true,
                 isolated_worktree: true,
+                profile_id: None,
+                session_id: None,
+                quota_blocked: None,
                 running: true,
                 busy: false,
                 awaiting_confirm: false,
@@ -938,4 +948,68 @@ fn in_flight_deliveries_persist_across_shutdown_and_requeue_on_restart() {
 
     complete_delivery_in(&tb2.rt.inner, &new_did, "已完成解析模块重构".into(), None).unwrap();
     assert!(!persist_file.exists(), "全部在途与中断单结案后应自动移除 desk-deliveries.json");
+}
+
+#[test]
+fn quota_exhausted_target_and_desk_usd_budget_guardrails_block_dispatch() {
+    let mut st = sample_state("auto", false, 20);
+    st.panes[2].quota_blocked = Some("「Codex Pro」5小时额度已满(100%)".into());
+    let tb = TestBroker::start(st);
+
+    // 1. /list 应透明标记目标栏额度受阻
+    let (c_list, res_list) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "GET",
+        "/list",
+        Some("t-agy"),
+        None,
+        None,
+        5,
+    )
+    .unwrap();
+    assert_eq!(c_list, 200);
+    assert!(
+        res_list["panes"][2]["quotaBlocked"]
+            .as_str()
+            .unwrap()
+            .contains("100%")
+    );
+
+    // 2. 向额度已满的 Codex 派活必须被 429 拦截，而同桌未满的 Claude 照常可发
+    let send_codex = make_send("Codex", "去跑回归", false, true);
+    let (c_codex, r_codex) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "POST",
+        "/send",
+        Some("t-agy"),
+        None,
+        Some(&send_codex),
+        5,
+    )
+    .unwrap();
+    assert_eq!(c_codex, 429);
+    assert!(r_codex["error"].as_str().unwrap().contains("额度或连接受阻"));
+
+    // 3. 当本桌累计 API 花费达到 budget_usd 时，派活与中途提问均被 429 预算护栏拦下
+    {
+        let mut g = tb.rt.inner.lock().unwrap();
+        g.state.budget_usd = Some(2.0);
+        g.current_cost_usd = 2.15;
+    }
+    let send_claude = make_send("Claude", "帮我审一下", false, true);
+    let (c_budget, r_budget) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "POST",
+        "/send",
+        Some("t-agy"),
+        None,
+        Some(&send_claude),
+        5,
+    )
+    .unwrap();
+    assert_eq!(c_budget, 429);
+    assert!(r_budget["error"].as_str().unwrap().contains("$2.15 / $2.00"));
 }
