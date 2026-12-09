@@ -120,7 +120,7 @@ fn search_impl(query: &str) -> Result<SessionSearchResultDto, String> {
     let phrases = pq.anchor_phrases();
     let sessions = sessions::list_sessions_sync();
     let mut conn = sessions::open_db()?;
-    ensure_schema(&conn)?;
+    crate::storage::ensure_db_schema_once(&conn, "session_search", ensure_schema)?;
     let pending = if INDEXING.load(Ordering::SeqCst) {
         // 后台在建：不抢写锁，只数还差几条
         count_pending(&conn, &sessions)

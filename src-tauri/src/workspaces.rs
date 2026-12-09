@@ -161,7 +161,7 @@ fn db_at(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("打开 app.db 失败: {e}"))?;
     conn.busy_timeout(Duration::from_secs(5))
         .map_err(|e| format!("设置 app.db 等待时间失败: {e}"))?;
-    ensure_workspaces_table(&conn)?;
+    crate::storage::ensure_db_schema_once(&conn, "workspaces", ensure_workspaces_table)?;
     Ok(conn)
 }
 

@@ -565,7 +565,7 @@ fn resolve_run_project(conn: &Connection, mut run: RunDto) -> Result<RunDto, Str
 
 fn db() -> Result<Connection, String> {
     let conn = crate::sessions::open_db()?;
-    ensure_schema(&conn)?;
+    crate::storage::ensure_db_schema_once(&conn, "runs", ensure_schema)?;
     Ok(conn)
 }
 

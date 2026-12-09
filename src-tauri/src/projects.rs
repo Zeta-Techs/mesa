@@ -457,13 +457,7 @@ fn app_db_path() -> Result<PathBuf, String> {
         .join("app.db"))
 }
 
-fn db_at(path: &Path) -> Result<Connection, String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
-    let conn = Connection::open(path).map_err(|e| format!("打开 app.db 失败: {e}"))?;
-    conn.busy_timeout(Duration::from_secs(5))
-        .map_err(|e| format!("设置 app.db 等待时间失败: {e}"))?;
+fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS projects(
           path TEXT PRIMARY KEY, name TEXT NOT NULL,
@@ -514,6 +508,17 @@ fn db_at(path: &Path) -> Result<Connection, String> {
         conn.execute("ALTER TABLE projects ADD COLUMN id TEXT", [])
             .map_err(|e| format!("升级 projects 表失败: {e}"))?;
     }
+    Ok(())
+}
+
+fn db_at(path: &Path) -> Result<Connection, String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    }
+    let conn = Connection::open(path).map_err(|e| format!("打开 app.db 失败: {e}"))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| format!("设置 app.db 等待时间失败: {e}"))?;
+    crate::storage::ensure_db_schema_once(&conn, "projects", ensure_projects_table)?;
     Ok(conn)
 }
 

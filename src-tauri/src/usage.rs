@@ -1023,7 +1023,7 @@ pub(crate) fn aggregate(contribs: &[SessionContrib]) -> Vec<DailyRow> {
 
 fn usage_db() -> Result<Connection, String> {
     let conn = crate::sessions::open_db()?;
-    ensure_usage_schema(&conn)?;
+    crate::storage::ensure_db_schema_once(&conn, "usage", ensure_usage_schema)?;
     Ok(conn)
 }
 

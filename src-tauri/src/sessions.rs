@@ -2200,19 +2200,22 @@ pub(crate) fn open_db() -> Result<Connection, String> {
         .map_err(|e| format!("设置 app.db 等待时间失败: {e}"))?;
     static WAL_TRIED: std::sync::Once = std::sync::Once::new();
     WAL_TRIED.call_once(|| ensure_wal_mode(&conn));
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS session_meta(
-          agent TEXT NOT NULL, session_id TEXT NOT NULL,
-          pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
-          custom_title TEXT, tags TEXT NOT NULL DEFAULT '[]',
-          note TEXT, pinned_at TEXT,
-          profile_id TEXT,
-          PRIMARY KEY(agent, session_id));",
-    )
-    .map_err(|e| format!("初始化 session_meta 表失败: {e}"))?;
-    migrate_session_meta(&conn);
-    conn.execute_batch(SESSION_FORKS_DDL)
-        .map_err(|e| format!("初始化 session_forks 表失败: {e}"))?;
+    crate::storage::ensure_db_schema_once(&conn, "sessions", |c| {
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS session_meta(
+              agent TEXT NOT NULL, session_id TEXT NOT NULL,
+              pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+              custom_title TEXT, tags TEXT NOT NULL DEFAULT '[]',
+              note TEXT, pinned_at TEXT,
+              profile_id TEXT,
+              PRIMARY KEY(agent, session_id));",
+        )
+        .map_err(|e| format!("初始化 session_meta 表失败: {e}"))?;
+        migrate_session_meta(c);
+        c.execute_batch(SESSION_FORKS_DDL)
+            .map_err(|e| format!("初始化 session_forks 表失败: {e}"))?;
+        Ok(())
+    })?;
     Ok(conn)
 }
 
@@ -2297,26 +2300,37 @@ pub(crate) fn ensure_wal_mode(conn: &Connection) {
     }
 }
 
-/// 老库补列（AI 摘要、接力来源、会话归卡、步骤归属）：已存在则报错忽略，幂等
+/// 老库补列（AI 摘要、接力来源、会话归卡、步骤归属）：
+/// 先只读查 `PRAGMA table_info(session_meta)`，仅对确实缺失的列执行 `ALTER TABLE`，
+/// 避免已就绪的库每次都触发 15 条报错加列与写锁竞争。
 pub(crate) fn migrate_session_meta(conn: &Connection) {
-    for col in [
-        "summary TEXT",
-        "summary_at TEXT",
-        "handoff_from_agent TEXT",
-        "handoff_from_session TEXT",
-        "task_id TEXT",
-        "step_name TEXT",
-        "profile_id TEXT",
-        "project_path TEXT",
-        "internal INTEGER NOT NULL DEFAULT 0",
-        "title_source TEXT",
-        "project_id TEXT",
-        "launch_model TEXT",
-        "launch_effort TEXT",
-        "title_basis TEXT",
-        "native_mode INTEGER",
+    let existing: HashSet<String> = conn
+        .prepare("PRAGMA table_info(session_meta)")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| r.get::<_, String>(1))
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    for (name, def) in [
+        ("summary", "TEXT"),
+        ("summary_at", "TEXT"),
+        ("handoff_from_agent", "TEXT"),
+        ("handoff_from_session", "TEXT"),
+        ("task_id", "TEXT"),
+        ("step_name", "TEXT"),
+        ("profile_id", "TEXT"),
+        ("project_path", "TEXT"),
+        ("internal", "INTEGER NOT NULL DEFAULT 0"),
+        ("title_source", "TEXT"),
+        ("project_id", "TEXT"),
+        ("launch_model", "TEXT"),
+        ("launch_effort", "TEXT"),
+        ("title_basis", "TEXT"),
+        ("native_mode", "INTEGER"),
     ] {
-        let _ = conn.execute_batch(&format!("ALTER TABLE session_meta ADD COLUMN {col}"));
+        if !existing.contains(name) {
+            let _ = conn.execute_batch(&format!("ALTER TABLE session_meta ADD COLUMN {name} {def}"));
+        }
     }
 }
 

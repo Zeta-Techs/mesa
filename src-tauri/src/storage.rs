@@ -640,6 +640,153 @@ mod tests {
         );
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn ensure_db_schema_once_caches_by_file_and_invalidates_on_ddl_or_recreate() {
+        let dir = std::env::temp_dir().join(format!("ccode-db-guard-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.db");
+
+        // 1) 内存库永不缓存
+        let mem = rusqlite::Connection::open_in_memory().unwrap();
+        let mut mem_calls = 0usize;
+        ensure_db_schema_once(&mem, "test_mem", |c| {
+            mem_calls += 1;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS t(id INTEGER)").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        ensure_db_schema_once(&mem, "test_mem", |_| {
+            mem_calls += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(mem_calls, 2, "内存库不应共享缓存");
+
+        // 2) 文件库：首次初始化，二次命中缓存（0 次重跑）
+        let c1 = rusqlite::Connection::open(&db_path).unwrap();
+        let mut calls = 0usize;
+        ensure_db_schema_once(&c1, "test_file", |c| {
+            calls += 1;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS t(id INTEGER)").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        let c2 = rusqlite::Connection::open(&db_path).unwrap();
+        ensure_db_schema_once(&c2, "test_file", |_| {
+            calls += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, 1, "同文件 schema_version 未变应命中缓存");
+
+        // 3) 外部执行 DDL（如 DROP TABLE）会推进 schema_version，缓存自动失效并重建
+        c2.execute_batch("DROP TABLE t").unwrap();
+        ensure_db_schema_once(&c2, "test_file", |c| {
+            calls += 1;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS t(id INTEGER)").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(calls, 2, "schema_version 变化后必须重新校验建表");
+
+        // 4) 失败闭包绝不写入缓存
+        let err = ensure_db_schema_once(&c2, "test_fail", |_| Err("boom".into()));
+        assert!(err.is_err());
+        let mut retried = false;
+        ensure_db_schema_once(&c2, "test_fail", |_| {
+            retried = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(retried, "失败的建表不能被缓存");
+
+        // 5) 删除后在同路径新建空库：自动重跑建表
+        drop(c1);
+        drop(c2);
+        fs::remove_file(&db_path).unwrap();
+        let c3 = rusqlite::Connection::open(&db_path).unwrap();
+        ensure_db_schema_once(&c3, "test_file", |c| {
+            calls += 1;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS t(id INTEGER)").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(calls, 3, "删库重建后必须重新建表");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DbFileIdentity {
+    path: String,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn db_file_identity(path_key: &str, path: &Path) -> Option<DbFileIdentity> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() == 0 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(DbFileIdentity {
+            path: path_key.to_string(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(DbFileIdentity {
+            path: path_key.to_string(),
+        })
+    }
+}
+
+/// 在当前进程内对同一物理 SQLite 文件缓存指定模块的建表/迁移状态，避免每次打开 `app.db`
+/// 都重跑建表、失败加列或全表回填扫描：
+/// - 内存库（`conn.path()` 为空）永远不缓存，保持单测完全隔离；
+/// - 结合文件身份（Unix `(dev, ino)`）与 SQLite 页头 `PRAGMA schema_version`：
+///   若外部/其他模块跑了 DDL 或删库重建，版本号变化即自动重新校验一次，稳态下零 DDL 零全表扫描；
+/// - 执行 `init` 期间不持全局锁，失败（`Err`）绝不记入缓存。
+pub(crate) fn ensure_db_schema_once(
+    conn: &rusqlite::Connection,
+    module: &'static str,
+    init: impl FnOnce(&rusqlite::Connection) -> Result<(), String>,
+) -> Result<(), String> {
+    static READY: OnceLock<Mutex<HashMap<(&'static str, DbFileIdentity), i64>>> = OnceLock::new();
+    let Some(raw_path) = conn.path().filter(|p| !p.is_empty()) else {
+        return init(conn);
+    };
+    let path_key = crate::paths::path_key(raw_path);
+    let path = Path::new(raw_path);
+    if let Some(id) = db_file_identity(&path_key, path) {
+        let ver: i64 = conn
+            .query_row("PRAGMA schema_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        if ver > 0 {
+            let map = READY.get_or_init(|| Mutex::new(HashMap::new()));
+            let guard = map.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.get(&(module, id)).copied() == Some(ver) {
+                return Ok(());
+            }
+        }
+    }
+    init(conn)?;
+    if let Some(id) = db_file_identity(&path_key, path) {
+        let ver: i64 = conn
+            .query_row("PRAGMA schema_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        if ver > 0 {
+            let map = READY.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert((module, id), ver);
+        }
+    }
+    Ok(())
 }
 
 /// 网络响应的实际解压字节预算，不能只相信 Content-Length。
