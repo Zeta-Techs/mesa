@@ -41,6 +41,7 @@ import {
   normalizeAgentOrder,
   partitionRailAgents,
   profileCardQuota,
+  profileCardVendor,
   readAgentOrder,
   readFavoriteCombos,
   reorderRailAgentIds,
@@ -67,6 +68,7 @@ import type { LaunchCombo } from "../launch-combos";
 import { breakdownRequest } from "../context-breakdown";
 import { ChatBetaNotes, useChatBeta, type NativeModeToggle } from "./ChatBetaBadge";
 import { AgentMark, type RelayMenuProps } from "./RelayPicker";
+import VendorIcon from "./VendorIcon";
 import { confirmDialog } from "./ConfirmDialog";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import type {
@@ -1166,16 +1168,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     onClick: () => void;
   }) => {
     const quota = profileCardQuota(opts.prof, planQuotaRows, walletBalanceRows, gateways);
+    const vendor = profileCardVendor(opts.prof, gateways);
     // 有真实余量/余额时胶囊右侧直接给紧凑读数；官方账号尚无额度读数时附轻副标（如 CLI 登录），避免重复铺模型名撑破宽度
     const rightTag = quota?.shortText ?? opts.officialFallback;
-    const dotTone =
-      quota?.tone === "danger"
-        ? "bg-err-text"
-        : quota?.tone === "warn"
-          ? "bg-warn-text"
-          : quota
-            ? "bg-ok-text"
-            : null;
     return (
       <button
         key={opts.key}
@@ -1186,7 +1181,13 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
         title={[opts.name, opts.subHint, quota?.fullText].filter(Boolean).join(" · ")}
       >
-        {dotTone && <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotTone}`} />}
+        {vendor && (
+          <VendorIcon
+            vendor={vendor}
+            name={opts.name}
+            className={`size-3.5 shrink-0 ${opts.active ? "text-l1" : "text-l2"}`}
+          />
+        )}
         <span className={`truncate text-xs ${opts.active ? "font-medium text-l1" : "text-l2"}`}>
           {opts.name}
         </span>

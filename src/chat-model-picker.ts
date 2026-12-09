@@ -9,6 +9,7 @@ import type { LaunchCombo } from "./launch-combos.ts";
 import { resolveChatQuotaView, walletRingRemainPct, type ChatQuotaTone } from "./chat-quota.ts";
 import { formatBalanceAmount } from "./gateway-balance.ts";
 import { connectionModels } from "./model-history.ts";
+import { vendorForOfficialAgent, vendorForProfile, type VendorId } from "./vendor-icon.ts";
 import { AGENTS } from "./types.ts";
 import type {
   DetectResult,
@@ -325,6 +326,19 @@ export function profileCardQuota(
     };
   }
   return null;
+}
+
+/** 为配置微卡解析所属供应商图标；认不出的第三方中转 / 自定义网关返回 null（胶囊内留白，不画首字框） */
+export function profileCardVendor(
+  profile: Pick<Profile, "agent" | "accountType" | "baseUrl" | "gatewayId"> | null | undefined,
+  gateways: readonly Gateway[],
+): VendorId | null {
+  if (!profile) return null;
+  if (profile.accountType === "official") {
+    return vendorForOfficialAgent(profile.agent);
+  }
+  const gw = profile.gatewayId ? gateways.find((g) => g.id === profile.gatewayId) ?? null : null;
+  return vendorForProfile(profile.baseUrl, gw);
 }
 
 export interface PickerSearchHit {

@@ -846,3 +846,120 @@ test("ProjectAssistantPanel windows long history, skips redundant brief when hid
     },
   );
 });
+
+test("ChatSlotModelMenu 多配置微卡改用供应商小图标并去掉常驻状态绿点，认不出的中转留白", async () => {
+  const zhipuQuotaRow = {
+    gatewayId: "gw-zhipu",
+    gatewayName: "智谱",
+    provider: "zhipu",
+    ok: true,
+    error: null,
+    level: "Pro",
+    windows: [{ window: "five_hour", usedPercent: 56, resetsAt: null, used: null, total: null }],
+    queriedAt: 1,
+  };
+  await withDom(
+    async (cmd) => {
+      if (cmd === "combo_surface") {
+        return { injectEffortAllowed: true, effortLevels: ["low", "medium", "high"] };
+      }
+      if (cmd === "plan_quota_overview") {
+        return [zhipuQuotaRow];
+      }
+      return [];
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ChatSlotModelMenu } = mod;
+      useAppStore.setState({
+        gateways: [
+          {
+            id: "gw-zhipu",
+            name: "智谱",
+            slots: { anthropic: "https://open.bigmodel.cn/api/anthropic" },
+            models: [],
+          },
+          {
+            id: "gw-custom",
+            name: "私有中转",
+            slots: { anthropic: "https://private-relay.example.org" },
+            models: [],
+          },
+        ],
+        profiles: [
+          {
+            id: "p-glm",
+            agent: "claude-code",
+            name: "GLM",
+            baseUrl: "https://open.bigmodel.cn/api/anthropic",
+            gatewayId: "gw-zhipu",
+            models: ["glm-5"],
+          },
+          {
+            id: "p-official",
+            agent: "claude-code",
+            name: "官方账号",
+            accountType: "official",
+            models: ["claude-sonnet-4-6"],
+          },
+          {
+            id: "p-custom",
+            agent: "claude-code",
+            name: "私有中转",
+            baseUrl: "https://private-relay.example.org",
+            gatewayId: "gw-custom",
+            models: ["claude-opus-4-6"],
+          },
+        ],
+        planQuotaRows: [zhipuQuotaRow],
+        agents: [
+          { id: "claude-code", binaryPath: "/usr/local/bin/claude", effort: { levels: ["low", "medium", "high"] } },
+        ],
+        settings: { hiddenProfiles: [] },
+      });
+
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          createElement(ChatSlotModelMenu, {
+            slotKind: "assistant",
+            binding: { profile: "p-glm", model: "glm-5" },
+            resolved: {
+              agentId: "claude-code",
+              profileId: "p-glm",
+              model: "glm-5",
+            },
+            defaultSummary: "Claude Code · GLM · glm-5",
+            onSave: () => {},
+          }),
+        );
+      });
+
+      const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
+      await act(async () => {
+        trigger.click();
+      });
+
+      const chips = Array.from(doc.querySelectorAll(".ccode-picker-pchip")) as HTMLButtonElement[];
+      assert.equal(chips.length, 3);
+      for (const chip of chips) {
+        assert.equal(chip.querySelector(".rounded-full"), null, "配置微卡不应再显示状态圆点");
+      }
+
+      const glmChip = chips.find((c) => c.textContent?.includes("GLM"))!;
+      assert.ok(glmChip.querySelector("img"), "智谱官方域名配置微卡应展示供应商图标");
+      assert.ok(glmChip.querySelector(".ccode-picker-pchip-bar"), "有订阅余量时应继续保留底部细进度条");
+
+      const officialChip = chips.find((c) => c.textContent?.includes("官方账号"))!;
+      assert.ok(
+        officialChip.querySelector('span[aria-hidden="true"]'),
+        "官方账号配置微卡应展示对应厂商单色图标",
+      );
+
+      const customChip = chips.find((c) => c.textContent?.includes("私有中转"))!;
+      assert.equal(customChip.querySelector("img"), null, "认不出的第三方中转不画图标");
+      assert.equal(customChip.querySelector('[aria-hidden="true"]'), null, "认不出的第三方中转不画首字框，保持纯文字留白");
+
+      await act(async () => root.unmount());
+    },
+  );
+});

@@ -34,6 +34,7 @@ import {
   isFavoriteTarget,
   normalizeAgentOrder,
   profileCardQuota,
+  profileCardVendor,
   readAgentOrder,
   readFavoriteCombos,
   searchPickerEntries,
@@ -45,6 +46,7 @@ import { nonChatReason } from "../model-kinds";
 import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
 import { AutoEffortCrystal, EffortSlider } from "./ChatModelMenu";
 import { AgentMark } from "./RelayPicker";
+import VendorIcon from "./VendorIcon";
 
 const MENU_CAP = 520;
 /** 按「连接 + 模型」缓存 combo_surface（stale-while-revalidate），切项目群首帧即知是否支持思考档、不跳变 */
@@ -983,15 +985,8 @@ export default function ChatSlotModelMenu({
                       {viewProfiles.map((p) => {
                         const isOfficial = p.accountType === "official";
                         const quota = profileCardQuota(p, planQuotaRows, walletBalanceRows, gateways);
+                        const vendor = profileCardVendor(p, gateways);
                         const rightTag = quota?.shortText ?? (isOfficial ? (p.officialRef?.accountHint || "CLI 登录") : null);
-                        const dotTone =
-                          quota?.tone === "danger"
-                            ? "bg-err-text"
-                            : quota?.tone === "warn"
-                              ? "bg-warn-text"
-                              : quota
-                                ? "bg-ok-text"
-                                : null;
                         const chipActive = p.id === viewProfile?.id;
                         return (
                           <button
@@ -1003,7 +998,13 @@ export default function ChatSlotModelMenu({
                             className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
                             title={[p.name, p.models[0] || null, quota?.fullText].filter(Boolean).join(" · ")}
                           >
-                            {dotTone && <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotTone}`} />}
+                            {vendor && (
+                              <VendorIcon
+                                vendor={vendor}
+                                name={p.name}
+                                className={`size-3.5 shrink-0 ${chipActive ? "text-l1" : "text-l2"}`}
+                              />
+                            )}
                             <span className={`truncate text-xs ${chipActive ? "font-medium text-l1" : "text-l2"}`}>
                               {p.name}
                             </span>

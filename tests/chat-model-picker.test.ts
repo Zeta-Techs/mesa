@@ -10,11 +10,12 @@ import {
   normalizeAgentOrder,
   partitionRailAgents,
   profileCardQuota,
+  profileCardVendor,
   reorderRailAgentIds,
   searchPickerEntries,
   toggleFavoriteCombo,
 } from "../src/chat-model-picker.ts";
-import type { GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
+import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
 function makeProfile(over: Partial<Profile> & Pick<Profile, "id" | "agent" | "name">): Profile {
   return {
@@ -168,6 +169,90 @@ describe("chat-model-picker 左栏 Agent 分组与配置微卡余量", () => {
 
     const emptyBadge = profileCardQuota(makeProfile({ id: "p-empty", agent: "kimi", name: "无额度" }), [], [], []);
     assert.equal(emptyBadge, null);
+  });
+
+  it("按官方账号 / 官方域名 / New API 网关识别供应商图标，认不出的中转返回 null", () => {
+    const gateways: Gateway[] = [
+      {
+        id: "gw-zhipu",
+        name: "智谱",
+        slots: { anthropic: "https://open.bigmodel.cn/api/anthropic" },
+        models: [],
+      } as unknown as Gateway,
+      {
+        id: "gw-newapi",
+        name: "Claude 钱包站",
+        slots: { anthropic: "https://relay.example.com" },
+        walletKeyHint: "sk-****1234",
+        models: [],
+      } as unknown as Gateway,
+      {
+        id: "gw-custom",
+        name: "自建中转",
+        slots: { anthropic: "https://my-private-relay.example.org" },
+        models: [],
+      } as unknown as Gateway,
+    ];
+
+    assert.equal(
+      profileCardVendor(
+        makeProfile({ id: "p-off", agent: "claude-code", name: "官方账号", accountType: "official" }),
+        gateways,
+      ),
+      "anthropic",
+    );
+    assert.equal(
+      profileCardVendor(
+        makeProfile({
+          id: "p-glm",
+          agent: "claude-code",
+          name: "GLM",
+          baseUrl: "https://open.bigmodel.cn/api/anthropic",
+          gatewayId: "gw-zhipu",
+        }),
+        gateways,
+      ),
+      "zhipu",
+    );
+    assert.equal(
+      profileCardVendor(
+        makeProfile({
+          id: "p-direct",
+          agent: "direct-api",
+          name: "智谱直连",
+          gatewayId: "gw-zhipu",
+        }),
+        gateways,
+      ),
+      "zhipu",
+    );
+    assert.equal(
+      profileCardVendor(
+        makeProfile({
+          id: "p-wallet",
+          agent: "claude-code",
+          name: "Claude",
+          baseUrl: "https://relay.example.com",
+          gatewayId: "gw-newapi",
+        }),
+        gateways,
+      ),
+      "newapi",
+    );
+    assert.equal(
+      profileCardVendor(
+        makeProfile({
+          id: "p-custom",
+          agent: "claude-code",
+          name: "自建中转",
+          baseUrl: "https://my-private-relay.example.org",
+          gatewayId: "gw-custom",
+        }),
+        gateways,
+      ),
+      null,
+    );
+    assert.equal(profileCardVendor(null, gateways), null);
   });
 });
 
