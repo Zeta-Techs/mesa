@@ -24,6 +24,63 @@ const MAX_VERIFY_OUTPUT_CHARS: usize = 1_200;
 const DEFAULT_VERIFY_TIMEOUT_SECS: u64 = 60;
 pub(crate) const MAX_DISPATCH_DEPTH: u8 = 3;
 
+/// 跨 Agent 派活与递话通道类型（协作桌 / 同项目留话 / 项目群委派补料单），统一记入 `runs` 账本。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DispatchChannel {
+    Desk,
+    Tell,
+    Rework,
+}
+
+impl DispatchChannel {
+    pub(crate) fn as_tag(self) -> &'static str {
+        match self {
+            Self::Desk => "desk",
+            Self::Tell => "tell",
+            Self::Rework => "rework",
+        }
+    }
+
+    pub(crate) fn label_zh(self) -> &'static str {
+        match self {
+            Self::Desk => "协作桌派活单",
+            Self::Tell => "同项目留话",
+            Self::Rework => "项目群委派单",
+        }
+    }
+}
+
+/// 跨通道通用派活单前置校验入参（统一管非空、长度、嵌套层数上限与疑似密钥硬拒收）。
+pub(crate) struct WorkOrderValidationInput<'a> {
+    pub channel: DispatchChannel,
+    pub depth: u8,
+    pub max_chars: usize,
+    pub primary_label: &'a str,
+    pub primary_text: &'a str,
+    pub extra_secret_fields: &'a [(&'a str, &'a str)],
+}
+
+/// 统一校验一张跨 Agent 派活/留话/委派单，通过时返回脱敏后的主正文。
+pub(crate) fn validate_work_order(input: WorkOrderValidationInput<'_>) -> Result<String, String> {
+    let trimmed = input.primary_text.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{}「{}」不能为空", input.channel.label_zh(), input.primary_label));
+    }
+    if input.max_chars > 0 && trimmed.chars().count() > input.max_chars {
+        return Err(format!(
+            "{}最多 {} 字；长内容请写成文件，单子里只指明路径",
+            input.channel.label_zh(),
+            input.max_chars
+        ));
+    }
+    ensure_valid_depth(input.depth)?;
+    ensure_no_embedded_secrets(&[(input.primary_label, trimmed)])?;
+    if !input.extra_secret_fields.is_empty() {
+        ensure_no_embedded_secrets(input.extra_secret_fields)?;
+    }
+    Ok(redact_sensitive_text(trimmed))
+}
+
 /// 十家 CLI 在当前权限档与运行形态下的只读强制等级
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -689,7 +746,10 @@ pub(crate) fn open_dispatch_run_ledger(
         task_id: None,
         project_root: (!cwd_clean.is_empty() && cwd_clean != "~").then(|| cwd_clean.to_string()),
         task_kind: Some("agent_dispatch".into()),
-        task_ref: Some(format!("{from_alias} -> {target_alias}")),
+        task_ref: Some(format!(
+            "[{}] {from_alias} -> {target_alias}",
+            DispatchChannel::Desk.as_tag()
+        )),
         isolation_path: cwd_clean.to_string(),
         runtime: Some("agent_dispatch".into()),
         agent: if target_agent.trim().is_empty() {
@@ -722,8 +782,58 @@ pub(crate) fn close_dispatch_run_ledger(
     };
     let formatted = reason
         .filter(|s| !s.trim().is_empty())
-        .map(|r| format_close_reason("跨栏派活单", r));
+        .map(|r| format_close_reason(DispatchChannel::Desk.label_zh(), r));
     let _ = close_run_with_result(rid, None, status, exit_code, formatted.as_deref());
+}
+
+/// 为一次性完成投递的跨 Agent 留话（`tell`）或项目群委派单（`rework`）统一写入一条已完结的 `runs` 账本记录。
+pub(crate) fn record_completed_dispatch_run_ledger(
+    channel: DispatchChannel,
+    project_root: Option<&str>,
+    order_id: &str,
+    from_label: &str,
+    target_label: &str,
+    target_agent: &str,
+    isolation_path: &str,
+    permission: &str,
+    note: &str,
+) -> Option<String> {
+    let iso_clean = if isolation_path.trim().is_empty() {
+        project_root.unwrap_or("~")
+    } else {
+        isolation_path.trim()
+    };
+    let proj = project_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "~")
+        .map(str::to_string)
+        .or_else(|| (!iso_clean.is_empty() && iso_clean != "~").then(|| iso_clean.to_string()));
+    let run = open_run_impl(OpenRunInput {
+        id: None,
+        task_id: None,
+        project_root: proj,
+        task_kind: Some("agent_dispatch".into()),
+        task_ref: Some(format!("[{}] {} -> {}", channel.as_tag(), from_label, target_label)),
+        isolation_path: iso_clean.to_string(),
+        runtime: Some("agent_dispatch".into()),
+        agent: if target_agent.trim().is_empty() {
+            "claude-code".into()
+        } else {
+            target_agent.to_string()
+        },
+        profile_id: None,
+        permission: Some(permission.to_string()),
+        reuse_key: Some(format!("headless:dispatch:{}:{order_id}", channel.as_tag())),
+        session_id: None,
+        custom_runtime_id: None,
+        internal: Some(true),
+        sentinel: Some(false),
+    })
+    .ok()?;
+    let _ = claim_start(&run.id).and_then(|_| mark_started(&run.id));
+    let reason = (!note.trim().is_empty()).then(|| format_close_reason(channel.label_zh(), note));
+    let _ = close_run_with_result(&run.id, None, "completed", Some(0), reason.as_deref());
+    Some(run.id)
 }
 
 #[cfg(test)]

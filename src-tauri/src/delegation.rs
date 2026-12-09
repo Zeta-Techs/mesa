@@ -132,6 +132,12 @@ pub struct PendingOrderDto {
     pub chain: Vec<String>,
     #[serde(default)]
     pub reads: Vec<String>,
+    /// 可选：允许目标负责人修改的路径范围（迁入统一派活单底座后与 `desk send --scope` 同口径）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<String>,
+    /// 可选：建议目标负责人交差前自跑的机械验收命令
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<String>,
     /// 为什么没自动发（如「不在授权清单内」「已暂停自动」「今日自动单已达 3 张上限」「链上负责人不能再自动提单」）
     pub gate_reason: String,
     /// pending | approved | dismissed
@@ -164,6 +170,10 @@ struct OutboxReworkLine {
     scale: Option<u32>,
     #[serde(default)]
     reads: Vec<String>,
+    #[serde(default)]
+    scope: Vec<String>,
+    #[serde(default)]
+    verify: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,25 +236,43 @@ fn is_configurable_kind(kind: &str) -> bool {
     DEFAULT_AUTO_ALLOWED.contains(&kind) || OPT_IN_DELEGABLE.contains(&kind)
 }
 
-fn contains_suspected_secret(text: &str) -> bool {
-    if text.trim().is_empty() {
-        return false;
+fn check_order_no_secrets(
+    topics: &[String],
+    reason: &str,
+    clues: &str,
+    reads: &[String],
+    verify: Option<&str>,
+) -> Result<(), String> {
+    crate::agent_dispatch::ensure_valid_depth(1)?;
+    let mut fields: Vec<(&str, &str)> = vec![("提单原因", reason), ("补充线索", clues)];
+    if let Some(v) = verify {
+        fields.push(("验收命令", v));
     }
-    redact_sensitive_text(text) != text
-}
-
-fn check_order_no_secrets(topics: &[String], reason: &str, clues: &str, reads: &[String]) -> Result<(), String> {
-    let mut parts: Vec<&str> = vec![reason, clues];
     for t in topics {
-        parts.push(t.as_str());
+        fields.push(("补料主题", t.as_str()));
     }
     for r in reads {
-        parts.push(r.as_str());
+        fields.push(("参考篇目", r.as_str()));
     }
-    if parts.into_iter().any(contains_suspected_secret) {
-        return Err("补料/委派单正文命中疑似密钥或令牌，按合规红线（§26.2 第 6 条）已拒收；请移除敏感凭证后再提单。".into());
+    crate::agent_dispatch::ensure_no_embedded_secrets(&fields)
+}
+
+fn append_contract_to_detail(reason: &str, scope: &[String], verify: Option<&str>) -> String {
+    let mut out = reason.trim().to_string();
+    let mut parts = Vec::new();
+    if !scope.is_empty() {
+        parts.push(format!("允许修改范围：{}", scope.join(", ")));
     }
-    Ok(())
+    if let Some(v) = verify.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(format!("完工验收命令：{v}"));
+    }
+    if !parts.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("[派活约束 · {}]", parts.join(" ｜ ")));
+    }
+    out
 }
 
 // ===== 读 / 写 `.ccode/project.toml` 中的 `[group.delegation]` =====
@@ -789,7 +817,48 @@ pub(crate) fn submit_delegated_order_at(
     provides: &HashMap<String, Vec<String>>,
     global_active_override: Option<usize>,
 ) -> Result<Result<ReworkDto, PendingOrderDto>, String> {
-    check_order_no_secrets(&topics, &reason, &clues, &reads)?;
+    submit_delegated_order_with_contract_at(
+        root,
+        origin,
+        from_step,
+        sender_idx,
+        to_query,
+        topics,
+        reason,
+        clues,
+        scale,
+        reads,
+        Vec::new(),
+        None,
+        workspaces,
+        provides,
+        global_active_override,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn submit_delegated_order_with_contract_at(
+    root: &Path,
+    origin: &str,
+    from_step: &str,
+    sender_idx: Option<usize>,
+    to_query: &str,
+    topics: Vec<String>,
+    reason: String,
+    clues: String,
+    scale: Option<u32>,
+    reads: Vec<String>,
+    raw_scope: Vec<String>,
+    verify: Option<String>,
+    workspaces: &[WorkspaceDto],
+    provides: &HashMap<String, Vec<String>>,
+    global_active_override: Option<usize>,
+) -> Result<Result<ReworkDto, PendingOrderDto>, String> {
+    let verify_clean = verify
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    check_order_no_secrets(&topics, &reason, &clues, &reads, verify_clean.as_deref())?;
+    let scope_clean = crate::agent_dispatch::normalize_scope_rules(&raw_scope);
     let cfg_proj = read_config_at(root).config;
     let Some((target_idx, target_step)) = resolve_target_step(&cfg_proj.steps, to_query) else {
         return Err(format!("找不到目标步骤「{to_query}」（名字含糊对上多步时请写全名）"));
@@ -826,6 +895,9 @@ pub(crate) fn submit_delegated_order_at(
         global_active_override,
     ) {
         Ok(()) => {
+            let to_wt_path = to_ws
+                .map(|w| w.worktree_path.clone())
+                .unwrap_or_else(|| root.to_string_lossy().into_owned());
             let rework = create_rework_at(
                 root,
                 ReworkDraft {
@@ -835,7 +907,7 @@ pub(crate) fn submit_delegated_order_at(
                     to_workspace_name: to_ws_name,
                     topics: topics.clone(),
                     reason: reason.clone(),
-                    clues: clues.clone(),
+                    clues: append_contract_to_detail(&clues, &scope_clean, verify_clean.as_deref()),
                     scale,
                     chain,
                     reads: reads.clone(),
@@ -849,6 +921,8 @@ pub(crate) fn submit_delegated_order_at(
             } else {
                 format!("owner:{from_step}")
             };
+            let detail_with_contract =
+                append_contract_to_detail(&reason, &scope_clean, verify_clean.as_deref());
             let _ = add_inbox_item_at(
                 root,
                 OwnerInboxAddInput {
@@ -862,9 +936,21 @@ pub(crate) fn submit_delegated_order_at(
                         order_kind_label(order_kind),
                         topics.join("；")
                     ),
-                    detail: Some(reason),
+                    detail: Some(detail_with_contract),
                     dedupe_key: Some(format!("rework:{}", rework.id)),
                 },
+            );
+            let root_str = root.to_string_lossy().into_owned();
+            let _ = crate::agent_dispatch::record_completed_dispatch_run_ledger(
+                crate::agent_dispatch::DispatchChannel::Rework,
+                Some(&root_str),
+                &rework.id,
+                from_step,
+                &target_step.name,
+                "owner-inbox",
+                &to_wt_path,
+                "write_tree",
+                "项目群委派单已按授权自动入待办箱",
             );
             Ok(Ok(rework))
         }
@@ -890,6 +976,8 @@ pub(crate) fn submit_delegated_order_at(
                 scale,
                 chain,
                 reads,
+                scope: scope_clean,
+                verify: verify_clean,
                 gate_reason,
                 status: "pending".into(),
                 resolved_at: None,
@@ -992,7 +1080,7 @@ pub(crate) fn collect_outbox_reworks_at(
             processed.insert(item.id.clone());
             dirty = true;
 
-            match submit_delegated_order_at(
+            match submit_delegated_order_with_contract_at(
                 root,
                 "owner",
                 &sender_step.name,
@@ -1003,6 +1091,8 @@ pub(crate) fn collect_outbox_reworks_at(
                 item.clues,
                 item.scale,
                 item.reads,
+                item.scope,
+                item.verify,
                 workspaces,
                 provides,
                 global_active_override,
@@ -1124,6 +1214,8 @@ pub fn helper_rework_cli(args: &[String]) -> i32 {
     let mut clues = String::new();
     let mut scale: Option<u32> = None;
     let mut reads: Vec<String> = Vec::new();
+    let mut scope: Vec<String> = Vec::new();
+    let mut verify: Option<String> = None;
     let mut dir_override: Option<String> = None;
 
     let mut i = 0;
@@ -1175,6 +1267,27 @@ pub fn helper_rework_cli(args: &[String]) -> i32 {
                     continue;
                 }
             }
+            "--scope" => {
+                if let Some(v) = args.get(i + 1) {
+                    for part in v.split(',') {
+                        let p = part.trim();
+                        if !p.is_empty() {
+                            scope.push(p.to_string());
+                        }
+                    }
+                    i += 2;
+                    continue;
+                }
+            }
+            "--verify" => {
+                if let Some(v) = args.get(i + 1) {
+                    if !v.trim().is_empty() {
+                        verify = Some(v.trim().to_string());
+                    }
+                    i += 2;
+                    continue;
+                }
+            }
             "--dir" => {
                 if let Some(v) = args.get(i + 1) {
                     dir_override = Some(v.trim().to_string());
@@ -1188,10 +1301,10 @@ pub fn helper_rework_cli(args: &[String]) -> i32 {
     }
 
     if to.is_empty() || topics.is_empty() || reason.is_empty() {
-        eprintln!("用法：mesa_helper rework --to <上游步骤> --topic <补什么> --reason <为什么> [--clues <线索>] [--scale <篇数>] [--read <篇名>]");
+        eprintln!("用法：mesa_helper rework --to <上游步骤> --topic <补什么> --reason <为什么> [--clues <线索>] [--scale <篇数>] [--read <篇名>] [--scope <允许路径>] [--verify \"<验收命令>\"]");
         return 2;
     }
-    if let Err(msg) = check_order_no_secrets(&topics, &reason, &clues, &reads) {
+    if let Err(msg) = check_order_no_secrets(&topics, &reason, &clues, &reads, verify.as_deref()) {
         eprintln!("{msg}");
         return 3;
     }
@@ -1228,6 +1341,8 @@ pub fn helper_rework_cli(args: &[String]) -> i32 {
         clues,
         scale,
         reads,
+        scope: crate::agent_dispatch::normalize_scope_rules(&scope),
+        verify,
     };
     let Ok(serialized) = serde_json::to_string(&line_obj) else {
         eprintln!("序列化补料单失败");
@@ -1371,7 +1486,11 @@ pub async fn delegation_resolve_pending(
                     to_workspace_name: target.to_workspace_name.clone(),
                     topics: target.topics.clone(),
                     reason: target.reason.clone(),
-                    clues: target.clues.clone(),
+                    clues: append_contract_to_detail(
+                        &target.clues,
+                        &target.scope,
+                        target.verify.as_deref(),
+                    ),
                     scale: target.scale,
                     chain: target.chain.clone(),
                     reads: target.reads.clone(),
@@ -1386,6 +1505,11 @@ pub async fn delegation_resolve_pending(
                 .iter()
                 .find(|s| s.name == target.to_step || s.workspace_name == target.to_workspace_name)
             {
+                let detail_with_contract = append_contract_to_detail(
+                    &target.reason,
+                    &target.scope,
+                    target.verify.as_deref(),
+                );
                 let _ = add_inbox_item_at(
                     &root,
                     OwnerInboxAddInput {
@@ -1399,11 +1523,23 @@ pub async fn delegation_resolve_pending(
                             order_kind_label(&target.order_kind),
                             target.topics.join("；")
                         ),
-                        detail: Some(target.reason.clone()),
+                        detail: Some(detail_with_contract),
                         dedupe_key: Some(format!("rework:{}", rework.id)),
                     },
                 );
             }
+            let root_str = root.to_string_lossy().into_owned();
+            let _ = crate::agent_dispatch::record_completed_dispatch_run_ledger(
+                crate::agent_dispatch::DispatchChannel::Rework,
+                Some(&root_str),
+                &rework.id,
+                &target.from_step,
+                &target.to_step,
+                "owner-inbox",
+                &root_str,
+                "write_tree",
+                "用户已批准项目群委派单并入负责人待办箱",
+            );
             target.status = "approved".into();
             target.resolved_at = Some(now_iso());
             append_pending_order(&root, &target)?;
@@ -1590,6 +1726,8 @@ mod tests {
             "--topic".into(), "4.3 机制论文".into(),
             "--reason".into(), "可写正文只有 2 篇".into(),
             "--scale".into(), "8".into(),
+            "--scope".into(), "papers/included.md,papers/screening.md".into(),
+            "--verify".into(), "python3 check_lit.py".into(),
             "--dir".into(), wt_draft.to_string_lossy().into_owned(),
         ]);
         assert_eq!(rc_ok, 0);
@@ -1625,6 +1763,20 @@ mod tests {
         let search_inbox = crate::owner_inbox::read_inbox_at(root, "lit-search").unwrap();
         assert_eq!(search_inbox.len(), 1);
         assert!(search_inbox[0].summary.contains("4.3 机制论文"));
+        assert!(
+            search_inbox[0]
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("允许修改范围：papers/included.md, papers/screening.md")
+        );
+        assert!(
+            search_inbox[0]
+                .detail
+                .as_deref()
+                .unwrap_or("")
+                .contains("完工验收命令：python3 check_lit.py")
+        );
 
         let pending = read_pending_orders_at(root);
         assert_eq!(pending.len(), 1);

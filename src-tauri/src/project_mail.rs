@@ -265,9 +265,19 @@ fn new_line(from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
     })
 }
 
-/// helper 写一条留话进自己工作目录的发件箱
+/// helper 写一条留话进自己工作目录的发件箱（统一经 `agent_dispatch` 核验长度、深度与含密钥硬拒收）
 pub(crate) fn append_outbox(dir: &Path, from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
-    let line = new_line(from, to, text)?;
+    let clean_text = crate::agent_dispatch::validate_work_order(
+        crate::agent_dispatch::WorkOrderValidationInput {
+            channel: crate::agent_dispatch::DispatchChannel::Tell,
+            depth: 1,
+            max_chars: MAX_TEXT,
+            primary_label: "留话正文",
+            primary_text: text,
+            extra_secret_fields: &[],
+        },
+    )?;
+    let line = new_line(from, to, &clean_text)?;
     let path = dir.join(OUTBOX_REL);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("建 .ccode 目录失败：{e}"))?;
@@ -335,8 +345,22 @@ pub(crate) fn take_at(run_id: &str) -> Result<Vec<MailDto>, String> {
         return Ok(taken);
     }
     let now = crate::sessions::now_iso();
+    let root_str = root.to_string_lossy().into_owned();
     for m in &taken {
         state.delivered.insert(m.id.clone(), now.clone());
+        if m.from_run != FROM_YOU {
+            let _ = crate::agent_dispatch::record_completed_dispatch_run_ledger(
+                crate::agent_dispatch::DispatchChannel::Tell,
+                Some(&root_str),
+                &m.id,
+                &m.from_label,
+                &m.to_label,
+                &m.from_agent,
+                &root_str,
+                "discuss",
+                "同项目留话已送进目标会话",
+            );
+        }
     }
     write_state(&state)?;
     // 旧的在前送
@@ -565,6 +589,17 @@ mod tests {
         fs::write(dir.join(OUTBOX_REL), text).unwrap();
         let lines = read_outbox(&dir);
         assert_eq!(lines.last().map(|l| l.id.as_str()), Some("new"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn append_outbox_shares_agent_dispatch_hard_secret_rejection() {
+        let dir = std::env::temp_dir().join(format!("mesa-mail-sec-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let leaked = format!("把这串密钥存下来：sk-ant-api03-{}", "k".repeat(48));
+        let err = append_outbox(&dir, "ra", "rb", &leaked).unwrap_err();
+        assert!(err.contains("命中疑似密钥"), "Agent 留话夹带密钥必须直接拒收而非打码照发：{err}");
+        assert!(!dir.join(OUTBOX_REL).exists(), "拒收后绝不能写入发件箱");
         fs::remove_dir_all(&dir).ok();
     }
 }
