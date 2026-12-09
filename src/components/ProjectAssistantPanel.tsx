@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { pollEvery } from "../polling";
 import {
-  ArrowDown,
   ArrowRight,
   ArrowUp,
   AtSign,
@@ -11,9 +10,7 @@ import {
   Check,
   Copy,
   FileSearch,
-  Maximize2,
   MessageCircleQuestion,
-  Minimize2,
   MoreHorizontal,
   Search,
   SendHorizontal,
@@ -32,29 +29,26 @@ import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
 import ComposerAura from "./ComposerAura";
 import { appendMarkRef } from "../image-markup";
+import { TeamChatOutlineRail, TeamJumpToLatestButton } from "./ChatOutlineButton";
+import { useTeamFindShortcut } from "./ChatSearch";
 import {
   applyPrompt,
-  captureScreenForTeam,
-  formatProjectFileRefs,
+  ComposerExpandButton,
   markChatScrolling,
-  readTeamImageDataUrl,
-  resolveTeamImagesForSend,
-  TEAM_IMAGE_EXT,
-  TeamChatOutlineRail,
   TeamComposerImageStage,
   TeamComposerImageStrip,
   TeamComposerPlusMenu,
   TeamComposerStashBar,
   TeamComposerTrailingTools,
+  useComposerAutoGrow,
+  useTeamComposerDraftSlot,
   useTeamComposerPet,
   useTeamComposerStash,
   useTeamComposerVoice,
-  useTeamFindShortcut,
   type TeamImageItem,
 } from "./TeamComposerTools";
 import MesaBuddy from "./MesaBuddy";
 import { MesaStatusLead } from "./MesaMark";
-import MesaThinkingDots from "./MesaThinkingDots";
 import { absTime, relTime } from "../rel-time";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
@@ -67,7 +61,6 @@ import { openCodingLane, openLaneChanges } from "../coding-launch";
 import { quickIntent } from "../im-route";
 import { buddyDayPart, buddyMood } from "../buddy-time";
 import {
-  assistantErrorText,
   extractAtMentionQuery,
   filterMentionFiles,
   filterTurnsByQuery,
@@ -106,8 +99,6 @@ import {
 } from "../assistant-brief";
 import { assistantDayLabel, sameLocalDay } from "../assistant-dock";
 import {
-  askProjectAssistant,
-  ASSISTANT_CANCELLED,
   assistantConnection,
   gatherBriefInput,
   planAsk,
@@ -116,30 +107,30 @@ import {
   type AssistantFocus,
   type AssistantTurn,
 } from "../project-assistant-run";
+import {
+  assistantDraftKey,
+  cancelProjectAssistantAsk,
+  cancelProjectGroupAsk,
+  clearProjectAssistantFailed,
+  getCachedAssistantMemoryCount,
+  getCachedAssistantTurns,
+  setCachedAssistantMemoryCount,
+  setCachedAssistantTurns,
+  startProjectAssistantAsk,
+  startProjectGroupAsk,
+  useProjectAssistantInflight,
+} from "../project-assistant-inflight";
+import { safeLocalGet, safeLocalSet } from "../settings-storage";
 import type { MapEntry } from "../project-map";
 import type { KnowledgeForAiDto, ProjectDto, RunDto, TaskDto } from "../types";
 import { pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
-import { saveClipboardImage } from "../clipboard-image";
-import { firstImageItem, imageExtFromMime } from "../terminal-input";
+import { firstImageItem } from "../terminal-input";
 
 /** 项目助手一次最多附几张截图（与后端 project_assistant.rs MAX_IMAGES 同） */
 const MAX_ASSISTANT_IMAGES = 4;
 /** 长历史默认首屏渲染最近 N 轮（其余按需展开），防止 150–200 轮 Markdown 一次性同步渲染卡住主线程 */
 const INITIAL_VISIBLE_TURNS = 30;
-/** 按项目路径缓存问答记录与项目知识数：跨项目群来回切换时首帧零空白、零旧项目串画面 */
-const assistantTurnsCache = new Map<string, AssistantTurn[]>();
-const assistantMemoryCountCache = new Map<string, number | null>();
-function cacheAssistantTurns(key: string, list: AssistantTurn[]) {
-  assistantTurnsCache.set(key, list);
-  if (assistantTurnsCache.size > 24) {
-    const oldest = assistantTurnsCache.keys().next().value;
-    if (oldest !== undefined) {
-      assistantTurnsCache.delete(oldest);
-      assistantMemoryCountCache.delete(oldest);
-    }
-  }
-}
 type AssistantImage = TeamImageItem;
 
 /** 外面要它带着问题打开（卡点、「问问为什么」）：nonce 变了才再问一次 */
@@ -173,11 +164,7 @@ const SUMMARY_KEY = (path: string) => `ccode.assistant.summarizedAt:${path}`;
 /** 「起草项目知识」这一行点过「不用了」的项目（按项目记在本机） */
 const NO_DRAFT_KEY = (path: string) => `ccode.assistant.noKnowledgeDraft:${path}`;
 function draftDismissed(path: string): boolean {
-  try {
-    return localStorage.getItem(NO_DRAFT_KEY(path)) === "1";
-  } catch {
-    return false;
-  }
+  return safeLocalGet(NO_DRAFT_KEY(path)) === "1";
 }
 
 /**
@@ -266,6 +253,7 @@ export default function ProjectAssistantPanel({
     recent: AssistantTurn[],
     onStream?: (update: { key: string; stepIndex: number; shortName: string; step?: string; text?: string }) => void,
     expertIds?: string[],
+    cancelHandle?: { cancelled: boolean; streamIds: Set<string> },
   ) => Promise<AssistantTurn[]>;
   /** 在底部输入框对某位负责人点「问他一句」，直接进其只读私聊 */
   onAskOwner?: (stepIndex: number) => void;
@@ -294,13 +282,36 @@ export default function ProjectAssistantPanel({
   onDispatch: (order: WorkOrder) => Promise<DispatchResult>;
 }) {
   const projectCacheKey = projectPath ? pathKey(projectPath, IS_WINDOWS) : "";
+  const currentDraftKey = assistantDraftKey(projectPath);
+  const projectPathRef = useRef(projectPath);
+  projectPathRef.current = projectPath;
+
+  const inflightSnap = useProjectAssistantInflight(projectPath);
+  const completedVersionRef = useRef(inflightSnap.completedVersion);
+  completedVersionRef.current = inflightSnap.completedVersion;
+  const activeAsk = inflightSnap.activeAsk;
+  const ownerAsking = inflightSnap.activeGroupAsk;
+  const busy = Boolean(activeAsk);
+  const groupAsking = Boolean(ownerAsking);
+  const anyAsking = busy || groupAsking;
+  const pending = activeAsk?.question ?? null;
+  const liveText = activeAsk?.liveText ?? "";
+  const liveStep = activeAsk?.liveStep ?? null;
+  const intent: AssistantIntent = activeAsk?.intent ?? "project";
+  const inspecting = activeAsk?.inspecting ?? false;
+  const failed = inflightSnap.failed;
+  const error = failed?.error ?? null;
+  const [cannedFreshAt, setCannedFreshAt] = useState<string | null>(null);
+  const freshAt = inflightSnap.freshAt ?? cannedFreshAt;
+
+  const cachedTurnsForProject = getCachedAssistantTurns(projectPath);
   const [turnsState, setTurnsState] = useState<{
     path: string | null;
     list: AssistantTurn[];
     loaded: boolean;
   }>(() => {
-    if (projectPath && assistantTurnsCache.has(projectCacheKey)) {
-      return { path: projectPath, list: assistantTurnsCache.get(projectCacheKey)!, loaded: true };
+    if (projectPath && cachedTurnsForProject !== undefined) {
+      return { path: projectPath, list: cachedTurnsForProject, loaded: true };
     }
     return { path: projectPath, list: [], loaded: false };
   });
@@ -309,42 +320,91 @@ export default function ProjectAssistantPanel({
   );
   const turns: AssistantTurn[] = turnsMatchesPath
     ? turnsState.list
-    : projectCacheKey && assistantTurnsCache.has(projectCacheKey)
-      ? assistantTurnsCache.get(projectCacheKey)!
+    : cachedTurnsForProject !== undefined
+      ? cachedTurnsForProject
       : [];
-  const turnsLoaded = turnsMatchesPath
-    ? turnsState.loaded
-    : Boolean(projectCacheKey && assistantTurnsCache.has(projectCacheKey));
+  const turnsLoaded = turnsMatchesPath ? turnsState.loaded : cachedTurnsForProject !== undefined;
   const setTurns = useCallback(
     (next: AssistantTurn[] | ((prev: AssistantTurn[]) => AssistantTurn[])) => {
       setTurnsState((prev) => {
+        const cached = getCachedAssistantTurns(projectPath);
         const base =
           projectPath && prev.path && samePath(prev.path, projectPath, IS_WINDOWS)
             ? prev.list
-            : projectCacheKey && assistantTurnsCache.has(projectCacheKey)
-              ? assistantTurnsCache.get(projectCacheKey)!
+            : cached !== undefined
+              ? cached
               : [];
         const list = typeof next === "function" ? next(base) : next;
-        if (projectCacheKey) cacheAssistantTurns(projectCacheKey, list);
+        if (projectPath) setCachedAssistantTurns(projectPath, list);
         return { path: projectPath, list, loaded: true };
       });
     },
-    [projectPath, projectCacheKey],
+    [projectPath],
   );
+
+  // 外部在途托管完成（统筹回答或 @成员 回答落盘）时，同步当前项目的历史记录
+  const seenCompletedRef = useRef<{ key: string; version: number }>({
+    key: projectCacheKey,
+    version: inflightSnap.completedVersion,
+  });
+  useEffect(() => {
+    if (seenCompletedRef.current.key !== projectCacheKey) {
+      seenCompletedRef.current = { key: projectCacheKey, version: inflightSnap.completedVersion };
+      const cached = getCachedAssistantTurns(projectPath);
+      if (projectPath && cached !== undefined) {
+        setTurnsState({ path: projectPath, list: cached, loaded: true });
+      }
+      return;
+    }
+    if (inflightSnap.completedVersion > seenCompletedRef.current.version) {
+      seenCompletedRef.current = { key: projectCacheKey, version: inflightSnap.completedVersion };
+      const cached = getCachedAssistantTurns(projectPath);
+      if (projectPath && cached !== undefined) {
+        setTurnsState({ path: projectPath, list: cached, loaded: true });
+      }
+    }
+  }, [projectPath, projectCacheKey, inflightSnap.completedVersion]);
+
   const [turnWindow, setTurnWindow] = useState(INITIAL_VISIBLE_TURNS);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const stopVoiceRef = useRef<() => void>(() => {});
+  const [focus, setFocus] = useState<AssistantFocus | null>(null);
+  const {
+    text: draft,
+    setText: setDraft,
+    textRef: draftRef,
+    images,
+    setImages,
+    viewingPath: viewingImagePath,
+    setViewingPath: setViewingImagePath,
+    imageNote,
+    setImageNote,
+    markCounterRef,
+    revokeBlobUrl,
+    addPickedPaths,
+    removeImage,
+    addImageFile,
+    pickFiles: handlePickFiles,
+    captureScreen: handleScreenCapture,
+    restorePaths: restoreAssistantImagePaths,
+    clearSlot: clearDraftSlot,
+  } = useTeamComposerDraftSlot({
+    draftKey: currentDraftKey,
+    projectRoot: projectPath,
+    maxImages: MAX_ASSISTANT_IMAGES,
+    inputRef,
+    onSlotSwitch: () => {
+      stopVoiceRef.current();
+      setFocus(null);
+    },
+  });
   /** 嵌入项目群时底部唯一输入框 @ 的负责人（可多选，按流程顺序；空 = 发给项目助手） */
   const [selectedOwnerIdxs, setSelectedOwnerIdxs] = useState<number[]>([]);
   const [selectedExpertIds, setSelectedExpertIds] = useState<string[]>([]);
   const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
   const [assigningOwner, setAssigningOwner] = useState(false);
-  /** 正在问的那几位：问题、短名与实时流式进度（「问他们」等回答时画在对话末尾） */
-  const [ownerAsking, setOwnerAsking] = useState<{
-    question: string;
-    names: string;
-    streams: Record<string, { shortName: string; step?: string; text?: string }>;
-  } | null>(null);
   const selectedOwners =
     embedded && embeddedOwners ? embeddedOwners.filter((o) => selectedOwnerIdxs.includes(o.stepIndex)) : [];
   const selectedExperts =
@@ -366,13 +426,14 @@ export default function ProjectAssistantPanel({
     selectedExpertIds,
     embeddedExperts ?? [],
   );
-  const ownerBusy = assigningOwner || ownerAsking !== null;
+  const ownerBusy = assigningOwner || groupAsking;
 
   useEffect(() => {
     setSelectedOwnerIdxs([]);
     setSelectedExpertIds([]);
     setOwnerPickerOpen(false);
     setTurnWindow(INITIAL_VISIBLE_TURNS);
+    setCannedFreshAt(null);
   }, [projectPath]);
 
   useEffect(() => {
@@ -384,8 +445,7 @@ export default function ProjectAssistantPanel({
   }, [mentionExpertReq]);
 
   function clearComposer() {
-    setDraft("");
-    if (inputRef.current) inputRef.current.style.height = "auto";
+    clearDraftSlot(true);
   }
 
   /** 交给他（们）做：步骤负责人拉起/进待办箱；动手专家直接起并行隔离任务 */
@@ -411,53 +471,44 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  /** 问他（们）：被 @ 的负责人与专家同时只读答一句，答案记成成员发言进群对话（默认发法） */
+  /** 问他（们）：被 @ 的负责人与专家同时只读答一句，托管到外部 store，切去私聊或切项目不串屏不丢进度 */
   async function submitOwnerAsk() {
-    if (!hasOwnerTarget || !onAskOwners || ownerBusy) return;
+    if (!hasOwnerTarget || !onAskOwners || ownerBusy || !projectPath) return;
     const text = draft.trim();
     if (!text) return;
+    const targetPath = projectPath;
+    const stepIdxs = selectedOwners.map((o) => o.stepIndex);
+    const expertIds = selectedExperts.map((e) => e.id);
+    const snapshotTurns = turns;
     clearComposer();
-    setOwnerAsking({ question: text, names: ownerLabel, streams: {} });
-    try {
-      const added = await onAskOwners(
-        selectedOwners.map((o) => o.stepIndex),
-        text,
-        turns,
-        (up) => {
-          setOwnerAsking((cur) => {
-            if (!cur) return cur;
-            const prev = cur.streams[up.key] ?? { shortName: up.shortName };
-            return {
-              ...cur,
-              streams: {
-                ...cur.streams,
-                [up.key]: {
-                  shortName: up.shortName,
-                  step: up.step ?? prev.step,
-                  text: typeof up.text === "string" ? up.text : prev.text,
-                },
-              },
-            };
-          });
-        },
-        selectedExperts.map((e) => e.id),
-      );
-      if (added.length > 0) {
-        setTurns((list) => [...list, ...added]);
-        setFreshAt(added[added.length - 1].at);
-      } else {
-        setDraft(text);
-      }
-    } catch (reason) {
-      setDraft(text);
-      toast(`没问成：${String(reason)}`, "error");
-    } finally {
-      setOwnerAsking(null);
+    const res = await startProjectGroupAsk({
+      projectPath: targetPath,
+      question: text,
+      names: ownerLabel,
+      runAsk: (onStream, cancelHandle) =>
+        onAskOwners(stepIdxs, text, snapshotTurns, onStream, expertIds, cancelHandle),
+    });
+    if (
+      !res.ok &&
+      !res.cancelled &&
+      projectPathRef.current &&
+      samePath(projectPathRef.current, targetPath, IS_WINDOWS) &&
+      !draftRef.current.trim()
+    ) {
+      setDraft(res.question);
+    }
+  }
+
+  function stopGroupAsk() {
+    const q = cancelProjectGroupAsk(projectPath);
+    if (q && !draftRef.current.trim()) {
+      setDraft(q);
+      window.requestAnimationFrame(() => inputRef.current?.focus());
     }
   }
 
   function submitComposer() {
-    if (voice.dictating) voice.stopDictation();
+    if (voice.dictating) voice.stopDictation(true);
     if (hasOwnerTarget) {
       if (onAskOwners) void submitOwnerAsk();
       else void submitOwnerAssign();
@@ -465,115 +516,12 @@ export default function ProjectAssistantPanel({
       void send(draft, focus);
     }
   }
-  const [pending, setPending] = useState<string | null>(null);
   /** 在应用里打开的说明书小节 */
   const [guideHeading, setGuideHeading] = useState<string | null>(null);
-  /** 边生成边推来的：到此为止的回答、正在做的一步（Claude Code / Codex 才有） */
-  const [liveText, setLiveText] = useState("");
-  const [liveStep, setLiveStep] = useState<string | null>(null);
-  /** 这次问的是哪一类（等的时候那一行写什么） */
-  const [intent, setIntent] = useState<AssistantIntent>("project");
-  /** 这次会不会只读打开项目文件（等得久一些，等待文案要说清） */
-  const [inspecting, setInspecting] = useState(false);
-  /** 已经等了几秒（超过 3 秒才写出来） */
+  /** 已经等了几秒（超过 3 秒才写出来，由 activeAsk.startedAt 推算，卸载重挂不归零） */
   const [waited, setWaited] = useState(0);
-  /** 没问成的那一问（错误上方照样显示，「再问一次」用它） */
-  const [failed, setFailed] = useState<{ question: string; focus: AssistantFocus | null; images?: AssistantImage[] } | null>(null);
-  /** 这一问附的截图（2026-11-05 用户：「有些问题可能需要截图去问」）：粘贴 / 拖进输入框，和聊天层同一条落盘通道 */
-  const [images, setImages] = useState<AssistantImage[]>([]);
-  const [viewingImagePath, setViewingImagePath] = useState<string | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const markCounterRef = useRef(0);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const [imageNote, setImageNote] = useState<string | null>(null);
-  const blobUrlsRef = useRef<Set<string>>(new Set());
-  const streamIdRef = useRef<string | null>(null);
-  const cancelledRef = useRef(false);
-  useEffect(
-    () => () => {
-      for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
-      blobUrlsRef.current.clear();
-    },
-    [],
-  );
-  async function addImageByPath(path: string) {
-    const url = await readTeamImageDataUrl(path, projectPath);
-    if (!url) {
-      setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${formatProjectFileRefs(projectPath, [path])} `);
-      return;
-    }
-    setImages((cur) => {
-      if (cur.some((x) => x.path === path)) return cur;
-      if (cur.length >= MAX_ASSISTANT_IMAGES) {
-        setImageNote(`一次最多附 ${MAX_ASSISTANT_IMAGES} 张截图`);
-        return cur;
-      }
-      return [...cur, { path, url }];
-    });
-    setImageNote(null);
-  }
-  async function addPickedPaths(paths: readonly string[]) {
-    const imgPaths = paths.filter((p) => TEAM_IMAGE_EXT.test(p));
-    const otherPaths = paths.filter((p) => !TEAM_IMAGE_EXT.test(p));
-    for (const p of imgPaths) await addImageByPath(p);
-    if (otherPaths.length > 0) {
-      const refs = formatProjectFileRefs(projectPath, otherPaths);
-      if (refs) setDraft((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${refs} `);
-    }
-    window.requestAnimationFrame(() => inputRef.current?.focus());
-  }
-  async function handlePickFiles() {
-    try {
-      const paths = await invoke<string[]>("pick_attachment_files", { defaultDir: projectPath ?? null });
-      if (paths.length > 0) await addPickedPaths(paths);
-    } catch (reason) {
-      setImageNote(`选文件失败：${String(reason)}`);
-    }
-  }
-  async function handleScreenCapture() {
-    const cap = await captureScreenForTeam(setImageNote);
-    if (!cap) return;
-    await addImageByPath(cap.path);
-    if (cap.contextLine) {
-      setDraft((cur) => (cur.trim() ? `${cur}\n${cap.contextLine}` : cap.contextLine!));
-    }
-    window.requestAnimationFrame(() => inputRef.current?.focus());
-  }
-  function removeImage(path: string) {
-    setImages((cur) => {
-      const hit = cur.find((x) => x.path === path);
-      if (hit && blobUrlsRef.current.has(hit.url)) {
-        URL.revokeObjectURL(hit.url);
-        blobUrlsRef.current.delete(hit.url);
-      }
-      return cur.filter((x) => x.path !== path);
-    });
-    if (viewingImagePath === path) setViewingImagePath(null);
-  }
-  async function addImageFile(file: File) {
-    if (images.length >= MAX_ASSISTANT_IMAGES) {
-      setImageNote(`一次最多附 ${MAX_ASSISTANT_IMAGES} 张截图`);
-      return;
-    }
-    try {
-      const path = await saveClipboardImage(await file.arrayBuffer(), imageExtFromMime(file.type));
-      const url = URL.createObjectURL(file);
-      blobUrlsRef.current.add(url);
-      setImages((cur) => {
-        if (cur.length >= MAX_ASSISTANT_IMAGES) {
-          URL.revokeObjectURL(url);
-          blobUrlsRef.current.delete(url);
-          return cur;
-        }
-        return [...cur, { path, url }];
-      });
-      setImageNote(null);
-    } catch (reason) {
-      setImageNote(`截图没贴上：${String(reason)}`);
-    }
-  }
   const [localProject, setLocalProject] = useState<ProjectDto | null>(project);
   useEffect(() => {
     setLocalProject(project);
@@ -588,27 +536,25 @@ export default function ProjectAssistantPanel({
   const [modelImageWarning, setModelImageWarning] = useState<string | null>(null);
   const [savingSlot, setSavingSlot] = useState(false);
   const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null);
-  const [composerExpanded, setComposerExpanded] = useState(false);
-  const [composerFade, setComposerFade] = useState({ top: false, bottom: false, overflow: false });
-  const composerScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imeRef = useRef(createImeLock());
+  const searchImeRef = useRef(createImeLock());
   useEffect(
     () => () => {
       imeRef.current.dispose();
-      if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
+      searchImeRef.current.dispose();
       if (chatScrollIdleRef.current) clearTimeout(chatScrollIdleRef.current);
     },
     [],
   );
 
-  const [error, setError] = useState<string | null>(null);
-  const [focus, setFocus] = useState<AssistantFocus | null>(null);
-  /** 这次打开后刚答完的那一轮（它旁边的小桌举手蹦一下，旧的站着） */
-  const [freshAt, setFreshAt] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
-  const scrollBoxRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const {
+    expanded: composerExpanded,
+    setExpanded: setComposerExpanded,
+    toggleExpanded: toggleComposerExpanded,
+    fade: composerFade,
+    onScroll: onComposerScroll,
+  } = useComposerAutoGrow(inputRef, draft);
   const askedNonce = useRef<number | null>(null);
   // 订阅 profiles 以确保连接变更或选模后底栏即时刷新
   const conn = useMemo(() => assistantConnection(effectiveProject), [effectiveProject, profiles]);
@@ -629,31 +575,6 @@ export default function ProjectAssistantPanel({
   // 能只读看文件与看图的是 INSPECT_AGENTS 四家；走「AI 功能」连接时前端不知道是哪家，先不拦，后端会说
   const imageCapable = conn.agentId === null || INSPECT_AGENTS.includes(conn.agentId);
   const inspectFallback = !imageCapable ? readonlyInspectFallback(effectiveProject) : null;
-
-  function syncComposerFade(el: HTMLTextAreaElement) {
-    const overflow = el.scrollHeight - el.clientHeight > 1;
-    const top = overflow && el.scrollTop > 1;
-    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-    setComposerFade((cur) =>
-      cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
-    );
-  }
-
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    if (!draft) {
-      el.style.height = "";
-      setComposerExpanded(false);
-      syncComposerFade(el);
-      return;
-    }
-    const prevScroll = el.scrollTop;
-    el.style.height = "0";
-    el.style.height = `${el.scrollHeight}px`;
-    el.scrollTop = prevScroll;
-    syncComposerFade(el);
-  }, [draft, composerExpanded]);
 
   async function saveAssistantModel(next: SlotModelSelection | null) {
     if (!projectPath || !effectiveProject || savingSlot) return;
@@ -828,20 +749,12 @@ export default function ProjectAssistantPanel({
   const [summarizedAt, setSummarizedAt] = useState<string | null>(null);
   useEffect(() => {
     if (!projectPath) return;
-    try {
-      setSummarizedAt(localStorage.getItem(SUMMARY_KEY(projectPath)));
-    } catch {
-      setSummarizedAt(null);
-    }
+    setSummarizedAt(safeLocalGet(SUMMARY_KEY(projectPath)));
   }, [projectPath]);
   function markSummarized() {
     const last = turns[turns.length - 1]?.at ?? new Date().toISOString();
     setSummarizedAt(last);
-    try {
-      if (projectPath) localStorage.setItem(SUMMARY_KEY(projectPath), last);
-    } catch {
-      /* 存不了就只是这次不再提 */
-    }
+    if (projectPath) safeLocalSet(SUMMARY_KEY(projectPath), last);
   }
   const asks = brief?.asks ?? quickAsks({ hasFlow: stepCount > 0, steps: [], goals: [], since: null });
 
@@ -873,20 +786,17 @@ export default function ProjectAssistantPanel({
   const voice = useTeamComposerVoice({
     valueRef: draftRef,
     setValue: setDraft,
-    disabled: busy,
+    disabled: anyAsking,
     onError: setImageNote,
     inputRef,
   });
+  stopVoiceRef.current = () => voice.stopDictation(true);
   const stash = useTeamComposerStash({
-    stashKey: projectPath ? `assistant:${projectPath}` : null,
+    stashKey: currentDraftKey,
     text: draft,
     setText: setDraft,
     paths: images.map((x) => x.path),
-    onRestorePaths: (paths) => {
-      setImages([]);
-      setViewingImagePath(null);
-      for (const p of paths) void addImageByPath(p);
-    },
+    onRestorePaths: restoreAssistantImagePaths,
     inputRef,
   });
   const pet = useTeamComposerPet({
@@ -928,41 +838,31 @@ export default function ProjectAssistantPanel({
 
   function markSeenNow(targetPath: string | null) {
     if (!targetPath) return;
-    try {
-      localStorage.setItem(SEEN_KEY(targetPath), new Date().toISOString());
-    } catch {
-      /* 存不了就只列现状 */
-    }
+    safeLocalSet(SEEN_KEY(targetPath), new Date().toISOString());
   }
 
   useEffect(() => {
     if (!open || !projectPath) return;
     let stale = false;
-    setError(null);
-    setFreshAt(null);
     setBrief(null);
     setBriefOff(false);
-    let since: string | null = null;
-    try {
-      since = localStorage.getItem(SEEN_KEY(projectPath));
-    } catch {
-      /* 存不了就只列现状 */
-    }
+    const since = safeLocalGet(SEEN_KEY(projectPath));
     briefSinceRef.current = since;
     // 停留满 4 秒再把「上次打开」拨到现在：顺手打开一眼就关或切项目时，不把还没看清的变化冲掉
     const openedAt = new Date().toISOString();
     const seenTimer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(SEEN_KEY(projectPath), openedAt);
-      } catch {
-        /* 存不了就只列现状 */
-      }
+      safeLocalSet(SEEN_KEY(projectPath), openedAt);
     }, 4000);
-    const key = pathKey(projectPath, IS_WINDOWS);
+    const startCompletedVer = completedVersionRef.current;
     invoke<AssistantTurn[]>("assistant_log_read", { projectRoot: projectPath })
       .then((list) => {
         if (stale) return;
-        cacheAssistantTurns(key, list);
+        // 读取期间若有后台在途回答刚刚落盘更新了缓存，不拿更早发出的旧快照倒灌冲掉新回答
+        if (completedVersionRef.current !== startCompletedVer) {
+          const fresher = getCachedAssistantTurns(projectPath);
+          if (fresher && fresher.length > list.length) return;
+        }
+        setCachedAssistantTurns(projectPath, list);
         setTurnsState((prev) =>
           prev.path &&
           samePath(prev.path, projectPath, IS_WINDOWS) &&
@@ -976,7 +876,7 @@ export default function ProjectAssistantPanel({
       })
       .catch(() => {
         if (stale) return;
-        cacheAssistantTurns(key, []);
+        setCachedAssistantTurns(projectPath, []);
         setTurnsState({ path: projectPath, list: [], loaded: true });
       });
     return () => {
@@ -1032,25 +932,28 @@ export default function ProjectAssistantPanel({
       if (scrollBoxRef.current) {
         scrollBoxRef.current.scrollTop = scrollBoxRef.current.scrollHeight;
       } else {
-        endRef.current?.scrollIntoView({ block: "end" });
+        endRef.current?.scrollIntoView?.({ block: "end" });
       }
       return;
     }
-    endRef.current?.scrollIntoView({ block: "end" });
+    endRef.current?.scrollIntoView?.({ block: "end" });
   }, [open, projectPath, turnsLoaded, turns.length, busy, error]);
 
   // 流式出字 / 换步骤时只有本来就在底部才跟着滚；往上翻看旧记录时不抢滚动条
   useEffect(() => {
-    if (atEnd && (liveText || liveStep)) endRef.current?.scrollIntoView({ block: "end" });
+    if (atEnd && (liveText || liveStep)) endRef.current?.scrollIntoView?.({ block: "end" });
   }, [liveText, liveStep, atEnd]);
 
   useEffect(() => {
-    if (!busy) return;
-    setWaited(0);
-    const started = Date.now();
-    const timer = window.setInterval(() => setWaited(Math.floor((Date.now() - started) / 1000)), 1000);
+    if (!activeAsk) {
+      setWaited(0);
+      return;
+    }
+    const update = () => setWaited(Math.max(0, Math.floor((Date.now() - activeAsk.startedAt) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [busy]);
+  }, [activeAsk]);
 
   /** 让停了 / 失败的派出去的目标接着做（进展下面的按钮、或直接说「接着做」） */
   async function resume(taskId: string) {
@@ -1159,7 +1062,7 @@ export default function ProjectAssistantPanel({
     // 「派出去」「接着做」照字面办，不交给 AI（它自己做不了动作，交给它只会被说成「已经派出去了」，2026-11-06 实证）
     const quick = !withFocus && !forced && !attached.length ? quickIntent(q) : null;
     if (quick) {
-      setDraft("");
+      clearComposer();
       if (quick === "dispatch") {
         const steps = stepCount;
         const lastEntry = [...turns]
@@ -1193,13 +1096,12 @@ export default function ProjectAssistantPanel({
         ? null
         : localReply(q, new Date().getHours(), embedded && (stepCount > 0 || (embeddedExperts?.length ?? 0) > 0));
     if (canned) {
-      setDraft("");
-      if (inputRef.current) inputRef.current.style.height = "";
-      setError(null);
+      clearComposer();
+      clearProjectAssistantFailed(projectPath);
       try {
         const turn = await invoke<AssistantTurn>("assistant_log_append", { projectRoot: projectPath, question: q, answer: canned });
         setTurns((list) => [...list, turn]);
-        setFreshAt(turn.at);
+        setCannedFreshAt(turn.at);
       } catch {
         setTurns((list) => [...list, { at: new Date().toISOString(), question: q, answer: canned, connection: "" }]);
       }
@@ -1213,76 +1115,49 @@ export default function ProjectAssistantPanel({
       attached.length && !forced && (planned.intent === "howto" || planned.intent === "general" || planned.intent === "chat")
         ? { ...planned, intent: "mixed" as const }
         : planned;
-    const streamId = crypto.randomUUID();
-    streamIdRef.current = streamId;
-    cancelledRef.current = false;
     const inspectRun = forcedInspect ?? plan.inspect;
-    setIntent(plan.intent);
-    setInspecting(inspectRun);
-    setBusy(true);
-    setPending(q);
-    setLiveText("");
-    setLiveStep(null);
-    setFailed(null);
-    setDraft("");
-    setImages([]);
-    setViewingImagePath(null);
+    const targetPath = projectPath;
+    clearDraftSlot(false);
     markCounterRef.current = 0;
-    setImageNote(null);
-    if (inputRef.current) inputRef.current.style.height = "";
-    setError(null);
-    try {
-      const resolvedImagePaths = attached.length > 0 ? await resolveTeamImagesForSend(attached) : [];
-      const turn = await askProjectAssistant({
-        projectPath,
-        project: effectiveProject,
-        question: q,
-        history: qaTurns,
-        focus: withFocus,
-        intent: plan.intent,
-        inspect: inspectRun,
-        images: resolvedImagePaths,
-        where,
-        streamId,
-        overrideConnection,
-        onStream: (update) => {
-          if (update.text !== undefined) setLiveText(update.text);
-          if (update.step) setLiveStep(update.step);
-        },
-      });
-      for (const img of attached) {
-        if (blobUrlsRef.current.has(img.url)) {
-          URL.revokeObjectURL(img.url);
-          blobUrlsRef.current.delete(img.url);
-        }
-      }
-      setTurns((list) => [...list, turn]);
-      setFreshAt(turn.at);
-      setFocus(null);
-      if (turn.proposals?.settingsApplied?.items?.length) onSettingsChanged?.();
-    } catch (reason) {
-      if (cancelledRef.current || String(reason).includes(ASSISTANT_CANCELLED)) {
-        setDraft((cur) => cur || (question.trim() ? question : ""));
-        setFocus((cur) => cur ?? withFocus);
-        setImages((cur) => (cur.length ? cur : attached));
-      } else {
-        setError(assistantErrorText(String(reason)));
-        setFailed({ question: q, focus: withFocus, images: attached });
-      }
-    } finally {
-      streamIdRef.current = null;
-      setBusy(false);
-      setPending(null);
-      setLiveText("");
-      setLiveStep(null);
+    setFocus(null);
+    const res = await startProjectAssistantAsk({
+      projectPath: targetPath,
+      project: effectiveProject,
+      question: q,
+      rawQuestion: question,
+      history: qaTurns,
+      focus: withFocus,
+      intent: plan.intent,
+      inspecting: inspectRun,
+      attached,
+      where,
+      overrideConnection,
+      onSettingsChanged,
+      onReleaseImages: (imgs) => {
+        for (const img of imgs) revokeBlobUrl(img.url);
+      },
+    });
+    if (
+      res.cancelled &&
+      projectPathRef.current &&
+      samePath(projectPathRef.current, targetPath, IS_WINDOWS) &&
+      !draftRef.current.trim()
+    ) {
+      setDraft(question.trim() ? question : "");
+      setFocus((cur) => cur ?? withFocus);
+      setImages((cur) => (cur.length ? cur : attached));
     }
   }
 
   function stopAsk() {
-    const id = streamIdRef.current;
-    if (!busy || !id) return;
-    cancelledRef.current = true;
-    void invoke("project_assistant_cancel", { streamId: id }).catch(() => {});
+    const cancelled = cancelProjectAssistantAsk(projectPath);
+    if (!cancelled) return;
+    if (!draftRef.current.trim()) {
+      setDraft(cancelled.rawQuestion.trim() ? cancelled.rawQuestion : "");
+      setFocus((cur) => cur ?? cancelled.focus);
+      setImages((cur) => (cur.length ? cur : cancelled.images));
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    }
   }
 
   // 带着问题打开：只问一次（同一个 nonce 不重问）
@@ -1298,11 +1173,15 @@ export default function ProjectAssistantPanel({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
-  useTeamFindShortcut(embedded && open && turns.length > 0, () => {
-    setSearchOpen(true);
-    window.requestAnimationFrame(() => searchInputRef.current?.focus());
-  });
   const [memoryOpen, setMemoryOpen] = useState(false);
+  useTeamFindShortcut(
+    open && !memoryOpen && !guideHeading && turns.length > 0,
+    () => {
+      setSearchOpen(true);
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    },
+    { allowDialogSelector: ".ccode-workbench-detail" },
+  );
   const [memoryCountState, setMemoryCountState] = useState<{ path: string | null; count: number | null }>({
     path: null,
     count: null,
@@ -1310,9 +1189,7 @@ export default function ProjectAssistantPanel({
   const memoryCount =
     projectPath && memoryCountState.path && samePath(memoryCountState.path, projectPath, IS_WINDOWS)
       ? memoryCountState.count
-      : projectCacheKey
-        ? (assistantMemoryCountCache.get(projectCacheKey) ?? null)
-        : null;
+      : getCachedAssistantMemoryCount(projectPath);
   const [memoryTick, setMemoryTick] = useState(0);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const hasDispatches = turns.some((t) => !!t.dispatched || !!t.echoOf);
@@ -1367,12 +1244,11 @@ export default function ProjectAssistantPanel({
   useEffect(() => {
     if (!open || !projectPath) return;
     let stale = false;
-    const key = pathKey(projectPath, IS_WINDOWS);
     invoke<KnowledgeForAiDto>("project_memory_for_ai", { path: projectPath })
       .then((res) => {
         if (stale) return;
         const count = (res?.included ?? 0) + (res?.omitted ?? 0);
-        assistantMemoryCountCache.set(key, count);
+        setCachedAssistantMemoryCount(projectPath, count);
         setMemoryCountState((prev) =>
           prev.path && samePath(prev.path, projectPath, IS_WINDOWS) && prev.count === count
             ? prev
@@ -1381,7 +1257,7 @@ export default function ProjectAssistantPanel({
       })
       .catch(() => {
         if (stale) return;
-        assistantMemoryCountCache.set(key, null);
+        setCachedAssistantMemoryCount(projectPath, null);
         setMemoryCountState({ path: projectPath, count: null });
       });
     return () => {
@@ -1426,7 +1302,7 @@ export default function ProjectAssistantPanel({
   }
 
   // 冷加载尚未读回历史前不先闪出空态推荐问题，等读回真为 0 轮再画，杜绝空态→列表跳变
-  const empty = turnsLoaded && turns.length === 0 && !busy && !error;
+  const empty = turnsLoaded && turns.length === 0 && !anyAsking && !error;
   // 小桌只在顶栏出现一个（2026-11-04 用户：「聊天信息有个小人，顶部还有小人」）：问着托腮想、没问成皱眉、
   // 刚答完举手蹦两秒半，其余按时段；还没问过时正文里有大图，顶栏就不再放
   const [cheer, setCheer] = useState(false);
@@ -1436,7 +1312,7 @@ export default function ProjectAssistantPanel({
     const timer = window.setTimeout(() => setCheer(false), 2500);
     return () => window.clearTimeout(timer);
   }, [freshAt]);
-  const headPose = busy ? "think" : error ? "oops" : cheer ? "happy" : mood.restPose;
+  const headPose = anyAsking ? "think" : error ? "oops" : cheer ? "happy" : mood.restPose;
 
   /** 一轮问答（或一条派活进展）的样子；换天分隔在调用处画 */
   function renderTurn(turn: AssistantTurn, i: number) {
@@ -2345,27 +2221,31 @@ export default function ProjectAssistantPanel({
                 ref={inputRef}
                 data-fade-top={composerFade.top || undefined}
                 data-fade-bottom={composerFade.bottom || undefined}
-                className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 text-l1 caret-l1 outline-none placeholder:text-l3 ${
+                className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 caret-l1 outline-none transition-colors placeholder:text-l3 ${
+                  voice.dictating ? "text-l3" : "text-l1"
+                } ${
                   composerExpanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
                 } ${composerFade.overflow || composerExpanded ? "pr-8" : ""}`}
                 rows={1}
                 value={draft}
-                maxLength={2000}
                 placeholder={
-                  hasOwnerTarget
-                    ? onAskOwners
-                      ? canAssignTarget
-                        ? `问「${ownerLabel}」，各自只读答一句（回车发送；要直接干活点右边「交给${assignCount > 1 ? "他们" : "他"}做」）…`
-                        : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
-                      : `交代给「${ownerLabel}」干活…`
-                    : hasMentionTargets
-                      ? "跟项目统筹说，或输入 @ 点名专家…"
-                      : mood.restPose === "sleep"
-                        ? "问点什么，它就醒…"
-                        : "问点什么…（可 @ 引用文件或粘贴截图）"
+                  voice.dictating
+                    ? "正在聆听，请直接说话…"
+                    : hasOwnerTarget
+                      ? onAskOwners
+                        ? canAssignTarget
+                          ? `问「${ownerLabel}」，各自只读答一句（回车发送；要直接干活点右边「交给${assignCount > 1 ? "他们" : "他"}做」）…`
+                          : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
+                        : `交代给「${ownerLabel}」干活…`
+                      : hasMentionTargets
+                        ? "跟项目统筹说，或输入 @ 点名专家…"
+                        : mood.restPose === "sleep"
+                          ? "问点什么，它就醒…"
+                          : "问点什么…（可 @ 引用文件或粘贴截图）"
                 }
                 aria-label={hasOwnerTarget ? `问 ${ownerLabel}` : "问项目助手"}
                 onCompositionStart={imeRef.current.onCompositionStart}
+                onCompositionUpdate={pet.triggerKeyBeat}
                 onCompositionEnd={imeRef.current.onCompositionEnd}
                 onPaste={(event) => {
                   // 剪贴板里有图就接管（存成附图），纯文字照常粘贴
@@ -2382,15 +2262,7 @@ export default function ProjectAssistantPanel({
                   pet.triggerKeyBeat();
                   updateMentionFromInput(val, event.target.selectionStart);
                 }}
-                onScroll={(event) => {
-                  const el = event.currentTarget;
-                  syncComposerFade(el);
-                  el.dataset.scrolling = "1";
-                  if (composerScrollIdleRef.current) clearTimeout(composerScrollIdleRef.current);
-                  composerScrollIdleRef.current = setTimeout(() => {
-                    delete el.dataset.scrolling;
-                  }, 900);
-                }}
+                onScroll={onComposerScroll}
                 onClick={(event) => {
                   updateMentionFromInput(event.currentTarget.value, event.currentTarget.selectionStart);
                 }}
@@ -2400,6 +2272,11 @@ export default function ProjectAssistantPanel({
                   }
                 }}
                 onKeyDown={(event) => {
+                  if (event.key === "Escape" && voice.dictating) {
+                    event.preventDefault();
+                    voice.stopDictation();
+                    return;
+                  }
                   if (imeRef.current.blocksKey(event)) return;
                   if (mentionRange && unifiedMentionItems.length > 0) {
                     if (event.key === "ArrowDown") {
@@ -2445,31 +2322,16 @@ export default function ProjectAssistantPanel({
                   }
                 }}
               />
-              {(composerFade.overflow || composerExpanded) && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setComposerExpanded((v) => !v);
-                    window.requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                  title={composerExpanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
-                  aria-label={composerExpanded ? "收回输入框" : "展开输入框"}
-                  aria-pressed={composerExpanded}
-                  className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  {composerExpanded ? (
-                    <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                  ) : (
-                    <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                  )}
-                </button>
-              )}
+              <ComposerExpandButton
+                show={composerFade.overflow || composerExpanded}
+                expanded={composerExpanded}
+                onToggle={toggleComposerExpanded}
+              />
             </div>
             <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1">
               <TeamComposerTrailingTools
                 dictating={voice.dictating}
-                disabled={busy}
+                disabled={anyAsking}
                 onToggleVoice={voice.toggleDictation}
                 hasDraft={Boolean(draft.trim() || images.length > 0)}
                 hasStash={Boolean(stash.stashed)}
@@ -2490,33 +2352,35 @@ export default function ProjectAssistantPanel({
                   交给{assignCount > 1 ? "他们" : "他"}做
                 </button>
               )}
-              {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，问着时变成停止钮 */}
+              {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，统筹或 @成员 在途时变成停止钮 */}
               <button
-                type={busy && !hasOwnerTarget ? "button" : "submit"}
+                type={anyAsking ? "button" : "submit"}
                 className="ccode-send-block"
                 data-state={
-                  busy && !hasOwnerTarget
+                  anyAsking
                     ? "stop"
                     : draft.trim() || (!hasOwnerTarget && images.length > 0)
                       ? "ready"
                       : "empty"
                 }
                 disabled={
-                  hasOwnerTarget
-                    ? ownerBusy || !draft.trim()
-                    : !busy && !draft.trim() && images.length === 0
+                  anyAsking
+                    ? false
+                    : hasOwnerTarget
+                      ? assigningOwner || !draft.trim()
+                      : !draft.trim() && images.length === 0
                 }
-                aria-label={hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : busy ? "停止" : "发送"}
+                aria-label={anyAsking ? "停止" : hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : "发送"}
                 title={
-                  hasOwnerTarget
-                    ? onAskOwners
-                      ? `请「${ownerLabel}」各自只读答一句（Enter）`
-                      : `放入「${ownerLabel}」待办箱`
-                    : busy
-                      ? "停止这次提问（原问题放回输入框）"
+                  anyAsking
+                    ? "停止这次提问（原问题放回输入框）"
+                    : hasOwnerTarget
+                      ? onAskOwners
+                        ? `请「${ownerLabel}」各自只读答一句（Enter）`
+                        : `放入「${ownerLabel}」待办箱`
                       : "Enter 发送 · Shift+Enter 换行"
                 }
-                onClick={busy && !hasOwnerTarget ? stopAsk : undefined}
+                onClick={anyAsking ? () => (groupAsking ? stopGroupAsk() : stopAsk()) : undefined}
               >
                 <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
                 <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
@@ -2584,11 +2448,7 @@ export default function ProjectAssistantPanel({
             onBriefAction={(action) => onAction(action, { at: "", question: "", answer: "", connection: "" })}
             onBriefAsk={(line) => {
               if (line.kind === "knowledge-draft" && projectPath) {
-                try {
-                  localStorage.setItem(NO_DRAFT_KEY(projectPath), "1");
-                } catch {
-                  /* 存不了就只是这次收起 */
-                }
+                safeLocalSet(NO_DRAFT_KEY(projectPath), "1");
                 setBrief((b) => (b ? { ...b, lines: b.lines.filter((l) => l.kind !== "knowledge-draft") } : b));
               }
               void send(line.ask!.question, line.ask!.focus, line.ask!.intent);
@@ -2599,11 +2459,7 @@ export default function ProjectAssistantPanel({
             }}
             onDismissKnowledgeDraft={() => {
               if (!projectPath) return;
-              try {
-                localStorage.setItem(NO_DRAFT_KEY(projectPath), "1");
-              } catch {
-                /* 存不了就只是这次收起 */
-              }
+              safeLocalSet(NO_DRAFT_KEY(projectPath), "1");
               setBrief((b) => (b ? { ...b, lines: b.lines.filter((l) => l.kind !== "knowledge-draft") } : b));
             }}
           />
@@ -2618,7 +2474,10 @@ export default function ProjectAssistantPanel({
               aria-label="搜索项目助手历史问答"
               className="min-w-0 flex-1 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
               onChange={(e) => setSearchQuery(e.target.value)}
+              onCompositionStart={searchImeRef.current.onCompositionStart}
+              onCompositionEnd={searchImeRef.current.onCompositionEnd}
               onKeyDown={(e) => {
+                if (searchImeRef.current.blocksKey(e)) return;
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
@@ -2825,7 +2684,7 @@ export default function ProjectAssistantPanel({
                       type="button"
                       className={`${secondaryActionClass} mt-2`}
                       onClick={() => {
-                        setError(null);
+                        clearProjectAssistantFailed(projectPath);
                         void send(failed.question, failed.focus, undefined, failed.images ?? []);
                       }}
                     >
@@ -2839,36 +2698,12 @@ export default function ProjectAssistantPanel({
         </div>
       )}
       {embedded && embeddedStreamBottom && <div className="mt-4">{embeddedStreamBottom}</div>}
-      {!atEnd && turns.length > 0 && (
-        <div data-scroll-control className="pointer-events-none sticky bottom-2 z-10 mb-0 h-0">
-          <div className="absolute inset-x-0 bottom-0 flex justify-end pr-1">
-            <button
-              type="button"
-              onClick={() => endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" })}
-              style={{ overflow: "visible" }}
-              aria-label={busy ? "回到最新（正在问）" : "回到最新"}
-              title="回到最新"
-              className="ccode-float-surface group/jump pointer-events-auto relative flex size-8 shrink-0 items-center justify-center rounded-full border border-hairline text-l2 transition-colors hover:border-field hover:text-l1"
-            >
-              {busy ? (
-                <>
-                  <MesaThinkingDots className="absolute inset-0 transition-opacity group-hover/jump:opacity-0 group-focus-visible/jump:opacity-0" />
-                  <span className="relative flex size-3.5 items-center justify-center">
-                    <ArrowDown
-                      size={14}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="absolute opacity-0 transition-opacity group-hover/jump:opacity-100 group-focus-visible/jump:opacity-100"
-                    />
-                  </span>
-                </>
-              ) : (
-                <ArrowDown size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </div>
-      )}
+      <TeamJumpToLatestButton
+        visible={!atEnd && turns.length > 0}
+        busy={anyAsking}
+        busyLabel="回到最新（正在问）"
+        onJump={() => endRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" })}
+      />
       <div ref={endRefCb} className="h-px" aria-hidden="true" />
       <ChatSelectionBar />
       <GuideSectionModal heading={guideHeading} onClose={() => setGuideHeading(null)} />

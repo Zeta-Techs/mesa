@@ -1,6 +1,6 @@
 import type { ChatChannelSnapshot } from "../chat-channel";
-import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { officialModelLabel } from "../official-model-names";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowDown,
@@ -12,43 +12,31 @@ import {
   ChevronLeft,
   History,
   Info,
-  Lock,
   RotateCcw,
-  Search,
   Star,
-  X,
 } from "lucide-react";
 import { AGENTS } from "../types";
-import type { DetectResult, EffortUnavailableReason, ModelCapabilityDto, Profile } from "../types";
+import type { DetectResult, EffortUnavailableReason, Profile } from "../types";
 import { useAppStore } from "../store";
 import { useMenuKeyNav } from "../menu-key-nav";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
 import { connectionModels, readModelHistory } from "../model-history";
 import { nonChatReason } from "../model-kinds";
-import { modelCapsLabel } from "../model-caps-label";
-import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
 import { IS_MAC } from "../hotkeys";
+import { safeLocalGet } from "../settings-storage";
 import { profileQuotaKind } from "../chat-quota";
 import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
 import {
-  AGENT_ORDER_CHANGED_EVENT,
   describeUnavailableEffort,
-  FAVORITE_CHANGED_EVENT,
   filterValidFavorites,
   isCustomAgentOrder,
   isFavoriteTarget,
   moveRailAgentBy,
   normalizeAgentOrder,
   partitionRailAgents,
-  profileCardQuota,
-  profileCardVendor,
-  readAgentOrder,
-  readFavoriteCombos,
   reorderRailAgentIds,
   searchPickerEntries,
-  toggleFavoriteCombo,
   writeAgentOrder,
-  writeFavoriteCombos,
 } from "../chat-model-picker";
 import {
   clampTabDragDx,
@@ -62,15 +50,25 @@ import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { relayAgentRows, relayModeRows, type RelayAgentRow } from "../chat-relay";
 import ContextRing from "./ContextRing";
 import type { ContextSnapshot } from "../composer-assist";
-import EffortMark from "./EffortMark";
 import { effortDepth, effortTone } from "../effort-depth";
 import type { LaunchCombo } from "../launch-combos";
 import { breakdownRequest } from "../context-breakdown";
 import { ChatBetaNotes, useChatBeta, type NativeModeToggle } from "./ChatBetaBadge";
 import { AgentMark, type RelayMenuProps } from "./RelayPicker";
-import VendorIcon from "./VendorIcon";
 import { confirmDialog } from "./ConfirmDialog";
 import { HoverTip, useHoverTip } from "./HoverTip";
+import {
+  AutoEffortCrystal,
+  EffortSlider,
+  isEditableKeyTarget,
+  ModelPickerProfileChip,
+  ModelPickerQuickPill,
+  ModelPickerSearchBar,
+  useModelCaps,
+  useModelMenuPlacement,
+  useModelPickerPrefs,
+  useOfficialAliases,
+} from "./model-menu-shared";
 import type {
   LaunchPickState,
   NativePermissionMode,
@@ -209,8 +207,12 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   const [relayDraftModel, setRelayDraftModel] = useState<string>("");
   const [relayDraftMode, setRelayDraftMode] = useState<"new" | "resume" | null>(null);
 
-  const [rawFavorites, setRawFavorites] = useState<LaunchCombo[]>(() => readFavoriteCombos());
-  const [agentOrder, setAgentOrder] = useState<string[]>(() => readAgentOrder());
+  const {
+    favorites: rawFavorites,
+    agentOrder,
+    setAgentOrder,
+    toggleFavorite: handleToggleFavorite,
+  } = useModelPickerPrefs(open);
   const [railMenu, setRailMenu] = useState<{ x: number; y: number; agentId: string } | null>(null);
   const [railDrag, setRailDrag] = useState<{
     id: string;
@@ -220,23 +222,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     slots: TabSlot[];
     settling: boolean;
   } | null>(null);
-
-  useEffect(() => {
-    const syncFav = () => setRawFavorites(readFavoriteCombos());
-    const syncOrder = () => setAgentOrder(readAgentOrder());
-    window.addEventListener(FAVORITE_CHANGED_EVENT, syncFav);
-    window.addEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
-    return () => {
-      window.removeEventListener(FAVORITE_CHANGED_EVENT, syncFav);
-      window.removeEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
-    };
-  }, []);
-  useEffect(() => {
-    if (open) {
-      setRawFavorites(readFavoriteCombos());
-      setAgentOrder(readAgentOrder());
-    }
-  }, [open]);
 
   const onOpenChange = props.onOpenChange;
   useEffect(() => {
@@ -319,13 +304,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
       profiles: profiles.map((p) => ({ id: p.id, agent: p.agent, name: p.name, models: p.models })),
       hiddenProfiles,
       options: props.relay.state.options,
-      lastProfile: (ag) => {
-        try {
-          return localStorage.getItem(`ccode.lastProfile.${ag}`);
-        } catch {
-          return null;
-        }
-      },
+      lastProfile: (ag) => safeLocalGet(`ccode.lastProfile.${ag}`),
     });
   }, [relayAvailable, props.relay, agentId, agents, profiles, hiddenProfiles]);
 
@@ -523,31 +502,14 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   // 菜单打开/切屏的键盘导航与自动滚动定位（速达搜索框聚焦时不抢焦点）
   useMenuKeyNav(menuRef, open && !quickOpen, `${view}:${agentId}:${relayBrowseAgent ?? ""}`);
 
-  const [side, setSide] = useState<"above" | "below">("above");
-  const [room, setRoom] = useState(MENU_CAP);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const menu = menuRef.current;
-      if (!rootRef.current || !menu) return;
-      const anchor = rootRef.current.getBoundingClientRect();
-      const body = bodyRef.current;
-      const natural = menu.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
-      const bounds = clipBounds(rootRef.current);
-      const s = pickPopoverSide(anchor, bounds, Math.min(natural, MENU_CAP));
-      setSide(s);
-      setRoom(popoverRoom(anchor, bounds, s, MENU_CAP));
-    };
-    place();
-    const body = bodyRef.current;
-    const selected = body?.querySelector<HTMLElement>('[data-selected="true"]');
-    if (body && selected) {
-      const top = selected.offsetTop;
-      if (top + selected.offsetHeight > body.clientHeight) body.scrollTop = top - body.clientHeight / 2;
-    }
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, view, quickOpen, agentId, relayBrowseAgent]);
+  const { side, room } = useModelMenuPlacement({
+    open,
+    rootRef,
+    menuRef,
+    bodyRef,
+    cap: MENU_CAP,
+    deps: [view, quickOpen, agentId, relayBrowseAgent],
+  });
 
   // 速达抽屉展开并要求聚焦搜索框时自动聚焦
   useEffect(() => {
@@ -819,12 +781,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     setOpen(false);
   }
 
-  function handleToggleFavorite(target: LaunchCombo) {
-    const nextList = toggleFavoriteCombo(rawFavorites, target);
-    setRawFavorites(nextList);
-    writeFavoriteCombos(nextList);
-  }
-
   // 点击外部关闭 + Esc 分层退回 + ⌘1–⌘4 秒切收藏 + 做法 A 无感直打秒搜
   const kbRef = useRef({
     view,
@@ -877,14 +833,10 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
         return;
       }
       // 做法 A 无感直打秒搜：焦点不在输入框里时，敲字母/数字自动在抬头原地滑出搜索框
-      const activeEl = document.activeElement;
-      const inInput =
-        activeEl instanceof HTMLElement &&
-        (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable);
       if (
         cur.view === "main" &&
         !cur.quickOpen &&
-        !inInput &&
+        !isEditableKeyTarget(e.target) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
@@ -1166,54 +1118,21 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     active: boolean;
     disabled?: boolean;
     onClick: () => void;
-  }) => {
-    const quota = profileCardQuota(opts.prof, planQuotaRows, walletBalanceRows, gateways);
-    const vendor = profileCardVendor(opts.prof, gateways);
-    // 有真实余量/余额时胶囊右侧直接给紧凑读数；官方账号尚无额度读数时附轻副标（如 CLI 登录），避免重复铺模型名撑破宽度
-    const rightTag = quota?.shortText ?? opts.officialFallback;
-    return (
-      <button
-        key={opts.key}
-        type="button"
-        data-active={opts.active}
-        disabled={opts.disabled}
-        onClick={opts.onClick}
-        className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
-        title={[opts.name, opts.subHint, quota?.fullText].filter(Boolean).join(" · ")}
-      >
-        {vendor && (
-          <VendorIcon
-            vendor={vendor}
-            name={opts.name}
-            className={`size-3.5 shrink-0 ${opts.active ? "text-l1" : "text-l2"}`}
-          />
-        )}
-        <span className={`truncate text-xs ${opts.active ? "font-medium text-l1" : "text-l2"}`}>
-          {opts.name}
-        </span>
-        {rightTag && (
-          <span
-            className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
-              quota?.tone === "danger"
-                ? "text-err-text"
-                : quota?.tone === "warn"
-                  ? "text-warn-text"
-                  : quota && opts.active
-                    ? "text-cta-pill-text"
-                    : "text-l4"
-            }`}
-          >
-            {rightTag}
-          </span>
-        )}
-        {quota?.remainPct != null && (
-          <span className="ccode-picker-pchip-bar" data-tone={quota.tone} aria-hidden="true">
-            <span style={{ width: `${Math.max(4, Math.min(100, quota.remainPct))}%` }} />
-          </span>
-        )}
-      </button>
-    );
-  };
+  }) => (
+    <ModelPickerProfileChip
+      key={opts.key}
+      name={opts.name}
+      subHint={opts.subHint}
+      officialFallback={opts.officialFallback}
+      profile={opts.prof}
+      active={opts.active}
+      disabled={opts.disabled}
+      planQuotaRows={planQuotaRows}
+      walletBalanceRows={walletBalanceRows}
+      gateways={gateways}
+      onClick={opts.onClick}
+    />
+  );
 
   // ---- 速达抽屉检索结果 ----
   const searchAllowedAgents = useMemo(() => {
@@ -1498,42 +1417,17 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
             ) : quickOpen ? (
               /* ---------- 做法 A 速达抽屉：顶部原地搜框 + 空态收藏/最近 + 输入态全库搜 ---------- */
               <>
-                <div className="ccode-picker-search-bar ccode-search-shell shrink-0">
-                  <Search size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={
-                      canPickAnyAgent
-                        ? "搜模型、配置或 Agent…（空着即看收藏）"
-                        : "搜模型或配置…"
-                    }
-                    aria-label="搜索模型、配置或 Agent"
-                    className="min-w-0 flex-1 bg-transparent text-xs text-l1 placeholder:text-l4 outline-none"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setSearchQuery("");
-                        searchInputRef.current?.focus();
-                      }}
-                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      <X size={11} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={closeQuick}
-                    className="shrink-0 rounded-md bg-l1/[0.06] px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
-                  >
-                    返回
-                  </button>
-                </div>
+                <ModelPickerSearchBar
+                  inputRef={searchInputRef}
+                  query={searchQuery}
+                  onChange={setSearchQuery}
+                  onClose={closeQuick}
+                  placeholder={
+                    canPickAnyAgent
+                      ? "搜模型、配置或 Agent…（空着即看收藏）"
+                      : "搜模型或配置…"
+                  }
+                />
 
                 <div ref={bodyRef} className={scrollBody}>
                   {searchQuery.trim() ? (
@@ -1866,44 +1760,15 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                       )}
                       {betaHint(true)}
                     </div>
-                    <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
-                      {canPickAnyAgent && (
-                        <>
-                          <button
-                            type="button"
-                            data-quick-fav
-                            aria-label="收藏与最近搭配"
-                            title={`收藏与最近搭配（${shortcutPrefix}1–4）`}
-                            onClick={() => openQuick(false)}
-                            className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                          >
-                            <Star
-                              size={11}
-                              strokeWidth={1.9}
-                              fill={validFavorites.length > 0 ? "currentColor" : "none"}
-                              className={validFavorites.length > 0 ? "text-warn-text" : ""}
-                              aria-hidden="true"
-                            />
-                            {validFavorites.length > 0 ? (
-                              <span className="font-mono text-micro tabular-nums text-l3">{validFavorites.length}</span>
-                            ) : shownCombos.length > 0 ? (
-                              <span aria-hidden="true" className="size-1 rounded-full bg-l3" />
-                            ) : null}
-                          </button>
-                          <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        data-quick-search
-                        aria-label="搜索模型与配置"
-                        title="搜索模型与配置（弹层开着时直接打字也能搜）"
-                        onClick={() => openQuick(true)}
-                        className="inline-flex h-5 items-center justify-center rounded px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                      >
-                        <Search size={11.5} strokeWidth={2} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <ModelPickerQuickPill
+                      showFavorites={canPickAnyAgent}
+                      favoriteCount={validFavorites.length}
+                      hasRecentDot={shownCombos.length > 0}
+                      favLabel="收藏与最近搭配"
+                      favTitle={`收藏与最近搭配（${shortcutPrefix}1–4）`}
+                      onOpenFavorites={() => openQuick(false)}
+                      onOpenSearch={() => openQuick(true)}
+                    />
                   </div>
 
                   {/* 多配置紧凑轻胶囊：自动换行不截断，与抬头共用同一顶区减少分隔线 */}
@@ -2013,297 +1878,6 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
           onClose={() => setRailMenu(null)}
         />
       )}
-    </div>
-  );
-}
-
-/** 官方账号别名 → 本机 CLI 实测的完整型号 */
-function useOfficialAliases(enabled: boolean): OfficialAliasTable {
-  const [table, setTable] = useState<OfficialAliasTable>({});
-  useEffect(() => {
-    if (!enabled) return;
-    let stale = false;
-    invoke<OfficialAliasTable>("official_model_aliases")
-      .then((t) => {
-        if (!stale) setTable(t);
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [enabled]);
-  return table;
-}
-
-function useModelCaps(
-  models: string[],
-  gatewayId: string | null,
-): { labels: Record<string, string>; vision: Record<string, boolean | null> } {
-  const [caps, setCaps] = useState<{ labels: Record<string, string>; vision: Record<string, boolean | null> }>({
-    labels: {},
-    vision: {},
-  });
-  const key = useMemo(() => models.join("\n"), [models]);
-  useEffect(() => {
-    if (!key) return;
-    let stale = false;
-    invoke<ModelCapabilityDto[]>("model_capabilities", { models: key.split("\n"), gatewayId })
-      .then((list) => {
-        if (stale) return;
-        const labels: Record<string, string> = {};
-        const vision: Record<string, boolean | null> = {};
-        for (const c of list) {
-          labels[c.model] = modelCapsLabel(c);
-          vision[c.model] = c.vision;
-        }
-        setCaps({ labels, vision });
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [key, gatewayId]);
-  return caps;
-}
-
-/** 有机十字星簇坐标（x, y, 是否十字星）：随思考档位递增星簇密度与层次 */
-const STARDUST_CLUSTERS: readonly [number, number, boolean][] = [
-  [24, 7, true],
-  [30, 14, false],
-  [36, 9, false],
-  [64, 15, true],
-  [70, 8, false],
-  [76, 13, false],
-  [58, 11, false],
-  [106, 7, true],
-  [112, 14, true],
-  [118, 9, false],
-  [100, 16, false],
-  [124, 14, false],
-  [150, 9, true],
-  [156, 15, false],
-  [163, 7, true],
-  [168, 13, false],
-  [144, 16, false],
-  [176, 10, false],
-  [158, 11, false],
-  [198, 8, true],
-  [205, 15, true],
-  [212, 9, false],
-  [220, 14, true],
-  [228, 8, false],
-  [236, 15, true],
-  [244, 10, false],
-  [252, 14, false],
-  [192, 14, false],
-];
-
-/**
- * 不可手调思考强度的模型态：折射石英自动晶柱（同高度承接布局，配磨砂小锁与简明说明）。
- */
-export function AutoEffortCrystal({ label, note }: { label: string; note: string }) {
-  return (
-    <div className="ccode-effort-panel" data-effort-auto="1">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-l2">
-          <EffortMark depth={null} className="h-3 w-auto" />
-          <span>思考强度</span>
-        </span>
-        <span className="truncate text-xs font-semibold text-l3">{label}</span>
-      </div>
-      <div
-        className="ccode-quartz-bar"
-        role="img"
-        aria-label={`思考强度：${label}（不可手动调节）`}
-      >
-        <span className="ccode-quartz-facets" aria-hidden="true" />
-        <span className="ccode-quartz-glint" aria-hidden="true" />
-        <span className="ccode-quartz-lock" aria-hidden="true">
-          <Lock size={10} strokeWidth={2.2} />
-        </span>
-      </div>
-      <p className="m-0 text-micro leading-4 text-l4">{note}</p>
-    </div>
-  );
-}
-
-/**
- * 思考强度滑块（2026-12-06 方案 B 随档位变色星簇光轨）：
- * 胶囊凹槽轨道随思考强度自动变色（默认银灰 → 低青绿 → 中星蓝 → 高靛紫 → 极高星尘紫粉），
- * 内含流动光带与按档位递增的有机十字星簇闪烁，保留原生隐形 range 管拖动 / 键盘 / 读屏与松手提交口径。
- */
-export function EffortSlider({
-  choices,
-  current,
-  onCommit,
-  disabled = false,
-  subtitle,
-}: {
-  choices: { value: string; label: string }[];
-  current: string | null;
-  onCommit: (value: string) => void;
-  disabled?: boolean;
-  subtitle?: ReactNode;
-}) {
-  const knownIdx = current === null ? -1 : choices.findIndex((c) => c.value === current);
-  const [draft, setDraft] = useState<number | null>(null);
-  useEffect(() => setDraft(null), [current]);
-  const idx = draft ?? knownIdx;
-  const last = choices.length - 1;
-  const pct = (i: number) => (last > 0 ? (i / last) * 100 : 0);
-  const activeVal = idx >= 0 ? choices[idx].value : "";
-  const label = idx >= 0 ? choices[idx].label : "默认思考强度";
-  const displayText = idx >= 0 && activeVal === "" ? "默认思考强度" : label;
-  const levels = choices.map((c) => c.value).filter(Boolean);
-  const depth = idx >= 0 ? effortDepth(activeVal, levels) : null;
-  const tone = effortTone(depth, activeVal);
-  const starCount =
-    tone === "extra" ? 28 : tone === "high" ? 20 : tone === "medium" ? 13 : tone === "low" ? 8 : 4;
-
-  function commit(rangeEl?: HTMLInputElement) {
-    const picked = draft ?? (knownIdx < 0 && rangeEl ? Number(rangeEl.value) : null);
-    if (picked === null || picked === knownIdx || !choices[picked]) {
-      setDraft(null);
-      return;
-    }
-    onCommit(choices[picked].value);
-    setDraft(null);
-  }
-  const labelAll = choices.length <= 6;
-  const dragging = draft !== null;
-  const frac = idx >= 0 && last > 0 ? idx / last : 0;
-  // 拇指中心严格对齐 .ccode-stardust-ticks（左右各缩 13px）；起点（idx=0）收起填充条避免圆点右侧露出半月灰边
-  const thumbLeft = idx <= 0 ? "13px" : idx >= last ? "calc(100% - 13px)" : `calc(13px + (100% - 26px) * ${frac})`;
-  const fillWidth = idx <= 0 ? "19px" : idx >= last ? "100%" : `calc(20px + (100% - 22px) * ${frac})`;
-
-  return (
-    <div className="ccode-effort-panel group/effort" data-effort-tone={tone}>
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-l2">
-          <EffortMark depth={depth} className="h-3 w-auto" />
-          <span>思考强度</span>
-        </span>
-        <span
-          className={`ccode-effort-tone-text truncate text-xs font-semibold ${idx < 0 ? "text-l4" : ""}`}
-          data-effort-tone={tone}
-          title="当前思考强度"
-        >
-          {displayText}
-        </span>
-      </div>
-      {subtitle}
-      <div className={disabled ? "opacity-50" : ""}>
-        <div
-          className={`ccode-stardust-slider ${dragging ? "is-dragging" : ""}`}
-          data-effort-tone={tone}
-          data-effort-known={idx >= 0 ? "1" : "0"}
-        >
-          <div className="ccode-stardust-clip" aria-hidden="true">
-            {idx >= 0 && (
-              <div
-                className="ccode-stardust-fill"
-                style={{ width: fillWidth, opacity: idx <= 0 ? 0 : 1 }}
-              >
-                <span className="ccode-stardust-sheen" />
-                <svg
-                  className="ccode-stardust-constellation"
-                  viewBox="0 0 280 22"
-                  preserveAspectRatio="none"
-                >
-                  {STARDUST_CLUSTERS.slice(0, starCount).map(([x, y, isCross], i) => {
-                    const dur = `${(2.0 + (i % 5) * 0.42).toFixed(2)}s`;
-                    const delay = `${((i % 7) * 0.3).toFixed(2)}s`;
-                    return isCross ? (
-                      <g
-                        key={i}
-                        className="ccode-stardust-star"
-                        style={{ animationDuration: dur, animationDelay: delay }}
-                      >
-                        <rect x={x - 2} y={y} width={5} height={1} fill="#ffffff" fillOpacity={0.94} />
-                        <rect x={x} y={y - 2} width={1} height={5} fill="#ffffff" fillOpacity={0.94} />
-                        <rect x={x} y={y} width={1} height={1} fill="#ffffff" />
-                      </g>
-                    ) : (
-                      <rect
-                        key={i}
-                        className="ccode-stardust-star"
-                        style={{ animationDuration: dur, animationDelay: delay }}
-                        x={x}
-                        y={y}
-                        width={1.6}
-                        height={1.6}
-                        rx={0.5}
-                        fill="#ffffff"
-                        fillOpacity={0.8}
-                      />
-                    );
-                  })}
-                </svg>
-              </div>
-            )}
-          </div>
-          <div className="ccode-stardust-ticks" aria-hidden="true">
-            {choices.map((c) => (
-              <span key={c.value || "default"} className="ccode-stardust-tick" />
-            ))}
-          </div>
-          {idx >= 0 && (
-            <span
-              aria-hidden="true"
-              className="ccode-stardust-thumb"
-              style={{ left: thumbLeft }}
-            />
-          )}
-          <input
-            type="range"
-            min={0}
-            max={last}
-            step={1}
-            value={Math.max(0, idx)}
-            aria-label="思考强度"
-            aria-valuetext={label}
-            disabled={disabled}
-            onPointerDown={(e) => {
-              if (disabled || e.button !== 0 || knownIdx >= 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const pad = 12;
-              const span = Math.max(1, rect.width - pad * 2);
-              const r = Math.min(1, Math.max(0, (e.clientX - rect.left - pad) / span));
-              setDraft(Math.round(r * last));
-            }}
-            onChange={(e) => setDraft(Number(e.target.value))}
-            onPointerUp={(e) => commit(e.currentTarget)}
-            onKeyUp={(e) => {
-              if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
-                commit(e.currentTarget);
-              }
-            }}
-            className="absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0 disabled:cursor-default [&::-moz-range-thumb]:size-5 [&::-webkit-slider-thumb]:size-5 [&::-webkit-slider-thumb]:appearance-none"
-          />
-        </div>
-        {labelAll ? (
-          <div className="relative mx-3 mt-1.5 h-4 text-micro">
-            {choices.map((c, i) => (
-              <span
-                key={c.value || "default"}
-                aria-hidden="true"
-                onClick={() => (disabled || i === knownIdx ? undefined : onCommit(c.value))}
-                className={`absolute top-0 -translate-x-1/2 cursor-pointer whitespace-nowrap leading-4 transition-colors ${
-                  i === idx ? "font-medium text-l1" : "text-l4 hover:text-l2"
-                }`}
-                style={{ left: `${pct(i)}%` }}
-              >
-                {c.label}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <div className="mt-1.5 flex justify-between px-1 text-micro leading-4 text-l4">
-            <span>{choices[0]?.label}</span>
-            <span>{choices[last]?.label}</span>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

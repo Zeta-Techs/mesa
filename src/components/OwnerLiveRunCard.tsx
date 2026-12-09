@@ -5,11 +5,23 @@ import {
   Check,
   ChevronDown,
   Circle,
+  Copy,
+  FileCheck2,
   Loader2,
   Maximize2,
+  MessageSquare,
   Terminal,
   X,
 } from "lucide-react";
+import {
+  cleanRunReplyBody,
+  formatRunPreviewSnippet,
+  ownerDmHowLabel,
+  type OwnerDmEntryDto,
+  type OwnerDmRunSegmentDto,
+  type RunCardDedupeMeta,
+} from "../owner-dm";
+import { QuestionBubble } from "./GroupCoordinatorCards";
 import {
   approvalChoices,
   approvalChoiceTitle,
@@ -631,5 +643,240 @@ export default function OwnerLiveRunCard({
         </p>
       )}
     </section>
+  );
+}
+
+function formatRunClock(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** 负责人私聊时间线：已完成单轮真实干活记录卡 */
+export function OwnerRunSegmentCard({
+  run,
+  dedup,
+  expanded,
+  workRoot,
+  hasMatchedSession,
+  onToggleExpand,
+  onOpenSession,
+}: {
+  run: OwnerDmRunSegmentDto;
+  dedup?: RunCardDedupeMeta;
+  expanded: boolean;
+  workRoot: string;
+  hasMatchedSession: boolean;
+  onToggleExpand: () => void;
+  onOpenSession: () => void;
+}) {
+  const showCost = !dedup?.hideDuplicateCost && run.costUsd != null && run.costUsd > 0;
+  const previewText =
+    run.lastReplySnippet && !dedup?.hideDuplicateSnippet
+      ? formatRunPreviewSnippet(run.lastReplySnippet)
+      : "";
+  const expandedMarkdown =
+    run.lastReplySnippet && !dedup?.hideDuplicateSnippet
+      ? cleanRunReplyBody(run.lastReplySnippet)
+      : "";
+  return (
+    <div className="ccode-well rounded-xl px-3.5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium text-l1">{run.roundLabel}</span>
+          <span className="text-micro text-l4">{run.agentLabel}</span>
+          {showCost && (
+            <span
+              className="text-micro tabular-nums text-l4"
+              title={run.resumedSession ? "本会话累计费用" : undefined}
+            >
+              ${run.costUsd!.toFixed(2)}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-micro text-l4">
+          <span>{formatRunClock(run.createdAt)}</span>
+          {hasMatchedSession && (
+            <button
+              type="button"
+              onClick={onOpenSession}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 transition-colors hover:bg-hover hover:text-l1"
+              title="打开这一轮的完整对话"
+            >
+              <MessageSquare size={11} strokeWidth={1.8} aria-hidden="true" />
+              <span>打开对话</span>
+            </button>
+          )}
+          {previewText && (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              className="inline-flex items-center gap-0.5 text-l3 hover:text-l1"
+            >
+              <ChevronDown
+                size={12}
+                className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{expanded ? "收起结尾" : "看结尾回答"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+      {dedup?.hideDuplicateSnippet ? (
+        <p className="mt-1.5 text-micro leading-5 text-l4">
+          沿用同一会话，本轮结尾与累计费用已汇总到「{dedup.continuedInRoundLabel}」。
+        </p>
+      ) : previewText ? (
+        expanded ? (
+          <div className="mt-2 border-t border-hairline/50 pt-2 text-xs text-l2">
+            <ChatMarkdown text={expandedMarkdown} cwd={workRoot} />
+          </div>
+        ) : (
+          <p className="mt-1.5 line-clamp-3 whitespace-pre-line leading-5 text-l2">{previewText}</p>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+/** 负责人私聊时间线：只读问答 / 被拉进来旁听问答条目（复用聊天层 QuestionBubble） */
+export function OwnerQaEntryCard({
+  entry,
+  outlineIndex,
+  memberAvatar,
+  memberShortName,
+  workRoot,
+  hasWorkspace,
+  canWriteDraft,
+  savingDraft,
+  onEditResend,
+  onWriteToDraft,
+}: {
+  entry: OwnerDmEntryDto;
+  outlineIndex?: number;
+  memberAvatar: string;
+  memberShortName: string;
+  workRoot: string;
+  hasWorkspace: boolean;
+  canWriteDraft: boolean;
+  savingDraft: boolean;
+  onEditResend: (text: string) => void;
+  onWriteToDraft: (text: string) => Promise<void> | void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
+  const [draftEditText, setDraftEditText] = useState(entry.text);
+  const howTag = ownerDmHowLabel(entry.how);
+  const isAdvisor = entry.kind === "advisor";
+
+  return (
+    <div data-outline-msg={outlineIndex} className="flex scroll-mt-4 flex-col gap-4">
+      {entry.question && (
+        <QuestionBubble text={entry.question} at={entry.at} onEditResend={onEditResend} />
+      )}
+      <div data-chat-message="1" className="group/msg relative">
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-micro text-l4">
+          <span
+            className="flex size-5 shrink-0 items-center justify-center rounded-full border border-field bg-inset text-micro font-medium text-l1"
+            aria-hidden="true"
+          >
+            {entry.actorAvatar ?? memberAvatar}
+          </span>
+          <span className="text-xs font-medium text-l2">{entry.actorName}</span>
+          {isAdvisor && <span className="rounded bg-inset px-1.5 py-0 text-l3">被拉进来 · 只读</span>}
+          {howTag && <span className="rounded bg-inset px-1.5 py-0 text-l4">{howTag}</span>}
+          {entry.modelLabel && <span>{entry.modelLabel}</span>}
+          <span className="ml-auto">{formatRunClock(entry.at)}</span>
+        </div>
+        <div className="text-sm text-l1">
+          <ChatMarkdown text={entry.text} cwd={workRoot} />
+        </div>
+        <div
+          data-copy-skip=""
+          className={`mt-1 -ml-1.5 flex flex-wrap items-center gap-1 transition-opacity ${
+            !hasWorkspace && !isAdvisor
+              ? "opacity-85 hover:opacity-100"
+              : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+          }`}
+        >
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+            aria-label={copied ? "已复制" : "复制回答"}
+            title="复制回答的 Markdown 原文"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(entry.text)
+                .then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1200);
+                })
+                .catch(() => {});
+            }}
+          >
+            {copied ? (
+              <Check size={13} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+          {canWriteDraft && (
+            <button
+              type="button"
+              onClick={() => {
+                if (editingDraft) {
+                  setEditingDraft(false);
+                } else {
+                  setDraftEditText(entry.text);
+                  setEditingDraft(true);
+                }
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+              title="把这段商量内容（可先编辑删改）写入本步任务书草稿"
+            >
+              <FileCheck2 size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>写入任务书草稿</span>
+            </button>
+          )}
+        </div>
+        {editingDraft && (
+          <div className="mt-2 rounded-xl border border-hairline bg-inset/40 p-2.5 text-xs">
+            <p className="text-micro font-medium text-l2">
+              编辑后写入「{memberShortName}」任务书草稿（## 商定方案）
+            </p>
+            <textarea
+              aria-label="编辑要写入任务书草稿的内容"
+              value={draftEditText}
+              onChange={(ev) => setDraftEditText(ev.target.value)}
+              rows={5}
+              className="mt-1.5 w-full resize-y rounded-lg border border-field bg-canvas px-2.5 py-1.5 font-mono text-micro leading-5 text-l1 outline-none focus:border-cta"
+            />
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEditingDraft(false)}
+                className="inline-flex h-6 items-center rounded-md px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={savingDraft || !draftEditText.trim()}
+                onClick={() => {
+                  void Promise.resolve(onWriteToDraft(draftEditText)).then(() => {
+                    setEditingDraft(false);
+                  });
+                }}
+                className={`${compactPrimaryActionClass} !h-6 !px-2.5 !text-micro`}
+              >
+                {savingDraft ? "写入中…" : "确认写入草稿"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

@@ -586,7 +586,7 @@ export default function CommandPalette({
           {
             cmd: {
               id: "help:feedback",
-              title: "反馈与提需求",
+              title: "发送反馈",
               group: "帮助",
               keywords: ["feedback", "bug", "反馈", "需求", "建议", "缺陷", "问题", "fankui"],
             },

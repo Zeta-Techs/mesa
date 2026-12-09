@@ -5,15 +5,19 @@
  * - 鼠标悬停任意刻度时，贴着该格向右侧浮出单卡预览（提问 + AI 回复摘要 + 轮次与时间），
  *   上下扫过各格时卡片顺滑跟随；点任一刻度直达对应轮次。
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ArrowDown } from "lucide-react";
 import {
   CHAT_OUTLINE_MIN_TURNS,
   computeOutlineTickLayout,
   computePreviewCardTop,
   formatOutlineTimestamp,
+  pickVisibleOutlineMessageIndex,
   sampleOutlineTicks,
   type ChatOutlineItem,
+  type OutlineMessageProbe,
 } from "../chat-outline";
+import MesaThinkingDots from "./MesaThinkingDots";
 
 const RAIL_PADDING_Y = 6;
 const DEFAULT_CARD_HEIGHT = 132;
@@ -224,6 +228,238 @@ export default function ChatOutlineButton({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+export interface TeamOutlineEntry {
+  index: number;
+  prompt: string;
+  reply: string;
+  timestamp?: string | null;
+}
+
+function summarizeOutlineText(raw: string, maxLen: number): string {
+  const clean = raw
+    .replace(/```[\s\S]*?```/g, " [代码] ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[#>*_~\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = Array.from(clean);
+  return chars.length > maxLen ? `${chars.slice(0, Math.max(1, maxLen - 1)).join("")}…` : clean;
+}
+
+export function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {
+  const node = scrollEl?.querySelector<HTMLElement>(`[data-outline-msg="${idx}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+/** 聊天层与项目群/私聊共用的左缘提问刻度轨可视位置测量 hook */
+export function useChatOutlineSync({
+  scrollRef,
+  items,
+  indexOffset = 0,
+  followRef,
+  bindScroll = false,
+  measureDep,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  items: readonly ChatOutlineItem[];
+  indexOffset?: number;
+  followRef?: RefObject<boolean>;
+  bindScroll?: boolean;
+  measureDep?: unknown;
+}) {
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const offsetRef = useRef(indexOffset);
+  offsetRef.current = indexOffset;
+  const rafRef = useRef(0);
+  const jumpLockUntilRef = useRef(0);
+
+  const syncVisibleTurn = useCallback(() => {
+    const el = scrollRef.current;
+    const curItems = itemsRef.current;
+    if (!el || el.clientHeight === 0 || curItems.length < CHAT_OUTLINE_MIN_TURNS) return;
+    if (performance.now() < jumpLockUntilRef.current) return;
+    const scRect = el.getBoundingClientRect();
+    const probes: OutlineMessageProbe[] = [];
+    const offset = offsetRef.current;
+    for (const node of el.querySelectorAll<HTMLElement>("[data-outline-msg]")) {
+      const localIdx = Number(node.dataset.outlineMsg);
+      if (!Number.isFinite(localIdx)) continue;
+      const r = node.getBoundingClientRect();
+      probes.push({
+        messageIndex: offset + localIdx,
+        top: r.top - scRect.top,
+        bottom: r.bottom - scRect.top,
+      });
+    }
+    const next = pickVisibleOutlineMessageIndex(curItems, probes, {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    if (next >= 0) setActiveIndex(next);
+  }, [scrollRef]);
+
+  const scheduleSync = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      syncVisibleTurn();
+    });
+  }, [syncVisibleTurn]);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (items.length < CHAT_OUTLINE_MIN_TURNS) {
+      setActiveIndex(-1);
+      return;
+    }
+    if (followRef?.current) {
+      setActiveIndex(-1);
+      return;
+    }
+    if (!followRef) {
+      setActiveIndex((cur) => (items.some((x) => x.messageIndex === cur) ? cur : items[items.length - 1]!.messageIndex));
+    }
+    scheduleSync();
+  }, [items, indexOffset, followRef, scheduleSync]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight;
+      setViewportHeight((prev) => (prev === h ? prev : h));
+      scheduleSync();
+    };
+    measure();
+    if (bindScroll) el.addEventListener("scroll", scheduleSync, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    return () => {
+      if (bindScroll) el.removeEventListener("scroll", scheduleSync);
+      ro?.disconnect();
+    };
+  }, [scrollRef, bindScroll, measureDep, scheduleSync]);
+
+  return { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef, scheduleSync };
+}
+
+/** 项目群与负责人私聊复用的左缘极细提问刻度轨（≥4 轮提问自动出现，与主聊天层 ChatOutlineButton 同源） */
+export function TeamChatOutlineRail({
+  scrollRef,
+  entries,
+  hidden = false,
+  onEnsureVisible,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  entries: readonly TeamOutlineEntry[];
+  hidden?: boolean;
+  onEnsureVisible?: (index: number) => void;
+}) {
+  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
+  const items: ChatOutlineItem[] = useMemo(() => {
+    const valid = entries.filter((e) => e.prompt.trim().length > 0);
+    return valid.map((e, pos) => {
+      const promptClean = summarizeOutlineText(e.prompt, 120);
+      return {
+        turn: pos + 1,
+        messageIndex: e.index,
+        endMessageIndex: e.index,
+        label: summarizeOutlineText(e.prompt, 42),
+        promptPreview: promptClean,
+        fullText: e.prompt.trim(),
+        replyPreview: summarizeOutlineText(e.reply, 180),
+        timestamp: e.timestamp ?? null,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entriesSig]);
+
+  const { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef } = useChatOutlineSync({
+    scrollRef,
+    items,
+    bindScroll: true,
+    measureDep: items.length >= CHAT_OUTLINE_MIN_TURNS,
+  });
+
+  if (hidden || items.length < CHAT_OUTLINE_MIN_TURNS) return null;
+
+  return (
+    <ChatOutlineButton
+      items={items}
+      activeIndex={activeIndex}
+      viewportHeight={viewportHeight}
+      onJump={(idx) => {
+        jumpLockUntilRef.current = performance.now() + 450;
+        setActiveIndex(idx);
+        onEnsureVisible?.(idx);
+        requestAnimationFrame(() => scrollToOutlineIndex(scrollRef.current, idx));
+      }}
+    />
+  );
+}
+
+/** 项目群与负责人私聊共用的「回到最新」底部悬浮圆钮 */
+export function TeamJumpToLatestButton({
+  visible,
+  busy = false,
+  busyLabel = "回到最新（正在生成）",
+  onJump,
+}: {
+  visible: boolean;
+  busy?: boolean;
+  busyLabel?: string;
+  onJump: () => void;
+}) {
+  if (!visible) return null;
+  return (
+    <div data-scroll-control className="pointer-events-none sticky bottom-2 z-10 mb-0 h-0">
+      <div className="absolute inset-x-0 bottom-0 flex justify-end pr-1">
+        <button
+          type="button"
+          onClick={onJump}
+          style={{ overflow: "visible" }}
+          aria-label={busy ? busyLabel : "回到最新"}
+          title="回到最新"
+          className="ccode-float-surface group/jump pointer-events-auto relative flex size-8 shrink-0 items-center justify-center rounded-full border border-hairline text-l2 transition-colors hover:border-field hover:text-l1"
+        >
+          {busy ? (
+            <>
+              <MesaThinkingDots className="absolute inset-0 transition-opacity group-hover/jump:opacity-0 group-focus-visible/jump:opacity-0" />
+              <span className="relative flex size-3.5 items-center justify-center">
+                <ArrowDown
+                  size={14}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                  className="absolute opacity-0 transition-opacity group-hover/jump:opacity-100 group-focus-visible/jump:opacity-100"
+                />
+              </span>
+            </>
+          ) : (
+            <ArrowDown size={14} strokeWidth={2} aria-hidden="true" />
+          )}
+        </button>
+      </div>
     </div>
   );
 }

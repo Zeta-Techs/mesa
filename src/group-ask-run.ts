@@ -22,6 +22,11 @@ export interface GroupOwnerStreamUpdate {
   text?: string;
 }
 
+export interface GroupAskCancelHandle {
+  cancelled: boolean;
+  streamIds: Set<string>;
+}
+
 export interface GroupExpertAskTarget {
   id: string;
   name: string;
@@ -119,17 +124,33 @@ async function runSingleGroupAsk(params: {
   transcript: string;
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[];
   projectDefault: ReturnType<typeof projectAgentLaunch>;
-  streamId: string | null;
+  streamId: string;
+  cancelHandle?: GroupAskCancelHandle;
   onStream?: (update: GroupOwnerStreamUpdate) => void;
 }): Promise<{ item: AskItem; answer: GroupAskMemberResDto; modelLabel: string }> {
-  const { item, project, question, otherNames, peerNames, allowHandoff, transcript, profiles, projectDefault, streamId, onStream } =
-    params;
+  const {
+    item,
+    project,
+    question,
+    otherNames,
+    peerNames,
+    allowHandoff,
+    transcript,
+    profiles,
+    projectDefault,
+    streamId,
+    cancelHandle,
+    onStream,
+  } = params;
+  if (cancelHandle?.cancelled) throw new Error("OWNER_DM_CANCELLED");
+  cancelHandle?.streamIds.add(streamId);
   const conn = resolveAskItemConnection(item, project, profiles, projectDefault);
-  const unlisten = streamId
+  const unlisten = onStream
     ? await listen<{ text?: string; step?: string }>(`group-ask-stream-${streamId}`, (event) => {
+        if (cancelHandle?.cancelled) return;
         const p = event.payload;
         if (!p) return;
-        onStream?.({
+        onStream({
           key: item.key,
           stepIndex: item.kind === "owner" ? item.member.stepIndex : -1,
           shortName: item.shortName,
@@ -138,6 +159,11 @@ async function runSingleGroupAsk(params: {
         });
       }).catch(() => null)
     : null;
+  if (cancelHandle?.cancelled) {
+    unlisten?.();
+    cancelHandle.streamIds.delete(streamId);
+    throw new Error("OWNER_DM_CANCELLED");
+  }
   try {
     const answer = await invoke<GroupAskMemberResDto>("group_ask_member", {
       req: {
@@ -161,6 +187,7 @@ async function runSingleGroupAsk(params: {
       modelLabel: formatResponderLabel(answer, conn.fallbackAgent),
     };
   } finally {
+    cancelHandle?.streamIds.delete(streamId);
     unlisten?.();
   }
 }
@@ -176,9 +203,10 @@ export async function askOwnersInGroup(params: {
   recentTurns: readonly AssistantTurn[];
   profiles: readonly { id: string; agent: string; models?: readonly string[] }[];
   allowHandoff?: boolean;
+  cancelHandle?: GroupAskCancelHandle;
   onStream?: (update: GroupOwnerStreamUpdate) => void;
 }): Promise<{ turns: AssistantTurn[]; failures: { shortName: string; reason: string }[] }> {
-  const { project, members, question, recentTurns, profiles, onStream } = params;
+  const { project, members, question, recentTurns, profiles, cancelHandle, onStream } = params;
   const allowHandoff = params.allowHandoff !== false;
   const ownerTargets = members
     .filter((m) => params.stepIndexes.includes(m.stepIndex))
@@ -247,11 +275,14 @@ export async function askOwnersInGroup(params: {
         transcript,
         profiles,
         projectDefault,
-        streamId: onStream ? `${askId}-${idx}` : null,
+        streamId: `${askId}-${idx}`,
+        cancelHandle,
         onStream,
       }),
     ),
   );
+
+  if (cancelHandle?.cancelled) return { turns: [], failures: [] };
 
   const turns: AssistantTurn[] = [];
   const failures: { shortName: string; reason: string }[] = [];
@@ -259,7 +290,10 @@ export async function askOwnersInGroup(params: {
     const r = settled[i];
     const item = items[i];
     if (r.status === "rejected") {
-      failures.push({ shortName: item.shortName, reason: String(r.reason) });
+      const msg = String(r.reason);
+      if (!msg.includes("OWNER_DM_CANCELLED") && !msg.includes("ASIDE_CANCELLED")) {
+        failures.push({ shortName: item.shortName, reason: msg });
+      }
       continue;
     }
     const member: MemberReply =
@@ -297,8 +331,9 @@ export async function askOwnersInGroup(params: {
   }
 
   // 受控单跳同事补充：仅在允许接棒且 Wave 0 确有成员在正文中明确 @ 了另一位未发言同事时触发，严格封顶 1 跳 1 人
-  if (allowHandoff && turns.length > 0 && roomPeerNames.length > 0) {
+  if (!cancelHandle?.cancelled && allowHandoff && turns.length > 0 && roomPeerNames.length > 0) {
     for (const wave0Turn of turns) {
+      if (cancelHandle?.cancelled) break;
       const fromShortName = wave0Turn.member?.shortName;
       if (!fromShortName) continue;
       const hit = detectSingleHandoffTarget(wave0Turn.answer, allCandidates, askedKeys);
@@ -331,9 +366,11 @@ export async function askOwnersInGroup(params: {
           transcript: hopTranscript,
           profiles,
           projectDefault,
-          streamId: onStream ? `${askId}-hop1` : null,
+          streamId: `${askId}-hop1`,
+          cancelHandle,
           onStream,
         });
+        if (cancelHandle?.cancelled) break;
         const hopMember: MemberReply =
           hopItem.kind === "owner"
             ? {
@@ -363,7 +400,10 @@ export async function askOwnersInGroup(params: {
           }),
         );
       } catch (reason) {
-        failures.push({ shortName: hopItem.shortName, reason: String(reason) });
+        const msg = String(reason);
+        if (!cancelHandle?.cancelled && !msg.includes("OWNER_DM_CANCELLED") && !msg.includes("ASIDE_CANCELLED")) {
+          failures.push({ shortName: hopItem.shortName, reason: msg });
+        }
       }
       // 严格封顶 1 跳 1 位，命中并执行一次即停
       break;

@@ -1,18 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, ChevronDown, Info, Search, Sparkles, Star, X } from "lucide-react";
+import { Check, ChevronDown, Info, Sparkles, Star } from "lucide-react";
 import {
   AGENTS,
   type ComboSurfaceDto,
   type EffortUnavailableReason,
-  type ModelCapabilityDto,
   type Profile,
 } from "../types";
 import { selectHiddenProfiles, useAppStore } from "../store";
+import { toast } from "../toast";
 import { useMenuKeyNav } from "../menu-key-nav";
-import { officialModelLabel, type OfficialAliasTable } from "../official-model-names";
-import { modelCapsLabel } from "../model-caps-label";
-import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
+import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
+import { officialModelLabel } from "../official-model-names";
 import { resolveProfileModel, type ProjectAgentBinding } from "../project-agents";
 import {
   DIRECT_API_AGENT_ID,
@@ -27,30 +26,30 @@ import {
   type SlotModelKind,
 } from "../chat-slot-model";
 import {
-  AGENT_ORDER_CHANGED_EVENT,
   describeUnavailableEffort,
-  FAVORITE_CHANGED_EVENT,
   filterValidFavorites,
   isFavoriteTarget,
   normalizeAgentOrder,
-  profileCardQuota,
-  profileCardVendor,
-  readAgentOrder,
-  readFavoriteCombos,
   searchPickerEntries,
-  toggleFavoriteCombo,
-  writeFavoriteCombos,
 } from "../chat-model-picker";
 import { connectionModels, readModelHistory } from "../model-history";
 import { nonChatReason } from "../model-kinds";
 import { ensurePlanQuotaFresh, ensureWalletBalanceFresh } from "./ChatQuotaRing";
-import { AutoEffortCrystal, EffortSlider } from "./ChatModelMenu";
 import { AgentMark } from "./RelayPicker";
-import VendorIcon from "./VendorIcon";
+import {
+  AutoEffortCrystal,
+  EffortSlider,
+  isEditableKeyTarget,
+  ModelPickerProfileChip,
+  ModelPickerQuickPill,
+  ModelPickerSearchBar,
+  useModelCaps,
+  useModelMenuPlacement,
+  useModelPickerPrefs,
+  useOfficialAliases,
+} from "./model-menu-shared";
 
 const MENU_CAP = 520;
-/** 按「连接 + 模型」缓存 combo_surface（stale-while-revalidate），切项目群首帧即知是否支持思考档、不跳变 */
-const comboSurfaceCache = new Map<string, ComboSurfaceDto>();
 
 export interface SlotModelSelection {
   profileId: string;
@@ -113,30 +112,18 @@ export default function ChatSlotModelMenu({
   const [searchQuery, setSearchQuery] = useState("");
   const [browseAgentId, setBrowseAgentId] = useState<string | null>(null);
   const [browseProfileId, setBrowseProfileId] = useState<string | null>(null);
-  const [favorites, setFavorites] = useState(() => readFavoriteCombos());
-  const [agentOrder, setAgentOrder] = useState(() => readAgentOrder());
+  const { favorites, agentOrder, toggleFavorite } = useModelPickerPrefs(open);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [side, setSide] = useState<"above" | "below">("above");
-  const [room, setRoom] = useState(MENU_CAP);
 
   useEffect(() => {
     onOpenChange?.(open);
-  }, [open, onOpenChange]);
-
-  // 与主聊天层 ChatModelMenu 互通收藏夹与 Agent 图标顺序
-  useEffect(() => {
-    const syncFav = () => setFavorites(readFavoriteCombos());
-    const syncOrder = () => setAgentOrder(readAgentOrder());
-    window.addEventListener(FAVORITE_CHANGED_EVENT, syncFav);
-    window.addEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
     return () => {
-      window.removeEventListener(FAVORITE_CHANGED_EVENT, syncFav);
-      window.removeEventListener(AGENT_ORDER_CHANGED_EVENT, syncOrder);
+      if (open) onOpenChange?.(false);
     };
-  }, []);
+  }, [open, onOpenChange]);
 
   const boundProfileId = binding?.profile?.trim() || null;
   const directGwProfiles = useMemo(
@@ -251,11 +238,11 @@ export default function ChatSlotModelMenu({
     }
   }, [open, viewProfiles, viewAgentId]);
 
-  // 当前浏览组合是否允许注入思考强度（combo_surface 真源；直连网关免查 CLI 能力表）
-  const surfaceCacheKey =
-    viewProfile?.id && !viewProfile.id.startsWith(DIRECT_GATEWAY_PREFIX)
-      ? `${viewProfile.id}\0${viewModel}`
-      : "";
+  // 当前浏览组合是否允许注入思考强度（combo_surface 真源；直连网关免查 CLI 能力表，与 runtime-model-effort 共用缓存）
+  const canQuerySurface = Boolean(
+    viewProfile?.id && !viewProfile.id.startsWith(DIRECT_GATEWAY_PREFIX),
+  );
+  const surfaceCacheKey = canQuerySurface ? `${viewProfile!.id}\t${viewModel}` : "";
   const [surfaceState, setSurfaceState] = useState<{
     key: string;
     injectable: boolean;
@@ -263,7 +250,7 @@ export default function ChatSlotModelMenu({
     reason: EffortUnavailableReason | null;
     probeNote: string | null;
   }>(() => {
-    const cached = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
+    const cached = canQuerySurface ? cachedComboSurface(viewProfile?.id, viewModel) : null;
     return {
       key: surfaceCacheKey,
       injectable: cached?.injectEffortAllowed === true,
@@ -273,18 +260,19 @@ export default function ChatSlotModelMenu({
     };
   });
   useEffect(() => {
-    if (!viewProfile?.id || !surfaceCacheKey) {
+    if (!viewProfile?.id || !canQuerySurface) {
       setSurfaceState({ key: "", injectable: false, levels: [], reason: null, probeNote: null });
       return;
     }
+    const profileId = viewProfile.id;
     let cancelled = false;
     invoke<ComboSurfaceDto>("combo_surface", {
-      profileId: viewProfile.id,
+      profileId,
       model: viewModel || null,
     })
       .then((c) => {
         if (cancelled) return;
-        comboSurfaceCache.set(surfaceCacheKey, c);
+        cacheComboSurface(profileId, viewModel, c);
         const injectable = c.injectEffortAllowed === true;
         const levels = Array.isArray(c.effortLevels) ? c.effortLevels : [];
         const reason = c.effortUnavailableReason ?? null;
@@ -307,9 +295,9 @@ export default function ChatSlotModelMenu({
     return () => {
       cancelled = true;
     };
-  }, [viewProfile?.id, viewModel, surfaceCacheKey]);
+  }, [viewProfile?.id, viewModel, canQuerySurface, surfaceCacheKey]);
 
-  const cachedSurface = surfaceCacheKey ? comboSurfaceCache.get(surfaceCacheKey) : undefined;
+  const cachedSurface = canQuerySurface ? cachedComboSurface(viewProfile?.id, viewModel) : null;
   const effortInjectable =
     surfaceState.key === surfaceCacheKey
       ? surfaceState.injectable
@@ -343,24 +331,11 @@ export default function ChatSlotModelMenu({
     [effortInjectable, effortLevels],
   );
 
-  useMenuKeyNav(menuRef, open, quickOpen ? "quick" : (viewAgentId ?? "main"));
+  useMenuKeyNav(menuRef, open && !quickOpen, viewAgentId ?? "main");
 
-  // 官方模型别名（仅官方账号按需查一次）
-  const [officialAliases, setOfficialAliases] = useState<OfficialAliasTable>({});
-  const needsAliases =
-    activeProfile?.accountType === "official" || viewProfile?.accountType === "official";
-  useEffect(() => {
-    if (!needsAliases) return;
-    let stale = false;
-    invoke<OfficialAliasTable>("official_model_aliases")
-      .then((t) => {
-        if (!stale) setOfficialAliases(t);
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [needsAliases]);
+  const officialAliases = useOfficialAliases(
+    activeProfile?.accountType === "official" || viewProfile?.accountType === "official",
+  );
 
   const rawModels = useMemo(() => {
     if (!viewProfile) return [] as string[];
@@ -376,38 +351,16 @@ export default function ChatSlotModelMenu({
     return list.length > 0 ? list : [""];
   }, [viewProfile, viewAgentId, isViewingActiveProfile, activeModel]);
 
-  // 模型能力标注（200K · 思考 · 看图）与看图预警
-  const [caps, setCaps] = useState<{ labels: Record<string, string>; vision: Record<string, boolean | null> }>({
-    labels: {},
-    vision: {},
-  });
-  const modelsKey = useMemo(() => {
-    const set = new Set<string>(rawModels.filter(Boolean));
-    if (hasImages && activeModel) set.add(activeModel);
-    return [...set].join("\n");
-  }, [rawModels, hasImages, activeModel]);
-  useEffect(() => {
-    if ((!open && !hasImages) || !modelsKey) return;
-    let stale = false;
-    invoke<ModelCapabilityDto[]>("model_capabilities", {
-      models: modelsKey.split("\n"),
-      gatewayId: (open ? viewProfile?.gatewayId : activeProfile?.gatewayId) ?? null,
-    })
-      .then((list) => {
-        if (stale) return;
-        const labels: Record<string, string> = {};
-        const vision: Record<string, boolean | null> = {};
-        for (const c of list) {
-          labels[c.model] = modelCapsLabel(c);
-          vision[c.model] = c.vision;
-        }
-        setCaps({ labels, vision });
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [open, hasImages, modelsKey, viewProfile?.gatewayId, activeProfile?.gatewayId]);
+  const capModels = useMemo(() => {
+    if (!open && !hasImages) return [] as string[];
+    const list = [...rawModels.filter(Boolean)];
+    if (hasImages && activeModel && !list.includes(activeModel)) list.push(activeModel);
+    return list;
+  }, [open, hasImages, rawModels, activeModel]);
+  const caps = useModelCaps(
+    capModels,
+    (open ? viewProfile?.gatewayId : activeProfile?.gatewayId) ?? null,
+  );
 
   const imageWarning =
     hasImages && activeModel && caps.vision[activeModel] === false
@@ -417,28 +370,14 @@ export default function ChatSlotModelMenu({
     onImageWarning?.(imageWarning);
   }, [imageWarning, onImageWarning]);
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const menu = menuRef.current;
-      if (!rootRef.current || !menu) return;
-      const anchor = rootRef.current.getBoundingClientRect();
-      const body = bodyRef.current;
-      const natural = menu.offsetHeight + (body ? body.scrollHeight - body.clientHeight : 0);
-      const bounds = clipBounds(rootRef.current);
-      const s = pickPopoverSide(anchor, bounds, Math.min(natural, MENU_CAP));
-      setSide(s);
-      setRoom(popoverRoom(anchor, bounds, s, MENU_CAP));
-    };
-    place();
-    const body = bodyRef.current;
-    const sel = body?.querySelector<HTMLElement>('[data-selected="true"]');
-    if (body && sel && sel.offsetTop + sel.offsetHeight > body.clientHeight) {
-      body.scrollTop = sel.offsetTop - body.clientHeight / 2;
-    }
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open, quickOpen, viewAgentId, viewProfile?.id, effortInjectable, searchQuery]);
+  const { side, room } = useModelMenuPlacement({
+    open,
+    rootRef,
+    menuRef,
+    bodyRef,
+    cap: MENU_CAP,
+    deps: [quickOpen, viewAgentId, viewProfile?.id, effortInjectable, searchQuery],
+  });
 
   function openQuick(focusInput: boolean, initial = "") {
     setQuickOpen(true);
@@ -471,19 +410,18 @@ export default function ChatSlotModelMenu({
         else setOpen(false);
         return;
       }
-      // 弹层开着时直接打字母/数字原地展开速达搜索（同 ChatModelMenu 做法 A）
+      // 弹层开着时直接打字母/数字原地展开速达搜索（同 ChatModelMenu 做法 A，避开 INPUT/TEXTAREA/SELECT/contentEditable）
       if (
         !quickOpen &&
+        !isEditableKeyTarget(e.target) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
         e.key.length === 1 &&
         /\S/.test(e.key)
       ) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA") return;
         e.preventDefault();
-        openQuick(true, e.key);
+        openQuick(true, e.key === "/" ? "" : e.key);
       }
     };
     window.addEventListener("mousedown", onDown, true);
@@ -556,9 +494,19 @@ export default function ChatSlotModelMenu({
     "点击切换模型与思考强度",
   ].join("\n");
 
+  function runSave(next: SlotModelSelection | null) {
+    try {
+      void Promise.resolve(onSave(next)).catch((err) => {
+        toast(`切换模型失败：${String(err)}`, "error");
+      });
+    } catch (err) {
+      toast(`切换模型失败：${String(err)}`, "error");
+    }
+  }
+
   function handleSelectEffort(level: string) {
     if (!viewProfile || disabled) return;
-    void onSave({
+    runSave({
       profileId: viewProfile.id,
       model: viewModel,
       effort: level || null,
@@ -577,7 +525,7 @@ export default function ChatSlotModelMenu({
         ? activeEffort
         : null;
     setOpen(false);
-    void onSave({
+    runSave({
       profileId: viewProfile.id,
       model: modelId,
       effort: keptEffort,
@@ -593,7 +541,7 @@ export default function ChatSlotModelMenu({
       sameAgent && activeModel && p.models.includes(activeModel) ? activeModel : (p.models[0] ?? "");
     const nextLevels = agents.find((a) => a.id === p.agent)?.effort?.levels ?? [];
     const keptEffort = sameAgent && activeEffort && nextLevels.includes(activeEffort) ? activeEffort : null;
-    void onSave({
+    runSave({
       profileId: p.id,
       model: keptModel,
       effort: keptEffort,
@@ -603,7 +551,7 @@ export default function ChatSlotModelMenu({
   function handleApplyDirect(target: { profileId: string; model: string; effort?: string | null }) {
     if (disabled) return;
     setOpen(false);
-    void onSave({
+    runSave({
       profileId: target.profileId,
       model: target.model,
       effort: target.effort ?? null,
@@ -613,18 +561,16 @@ export default function ChatSlotModelMenu({
   function handleResetDefault() {
     if (disabled) return;
     setOpen(false);
-    void onSave(null);
+    runSave(null);
   }
 
   function toggleFav(target: { agentId: string; profileId: string; model: string }) {
-    const next = toggleFavoriteCombo(favorites, {
+    toggleFavorite({
       agentId: target.agentId,
       profileId: target.profileId,
       model: target.model,
       effort: "",
     });
-    setFavorites(next);
-    writeFavoriteCombos(next);
   }
 
   const showRail = availableAgents.length > 1;
@@ -734,38 +680,12 @@ export default function ChatSlotModelMenu({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {quickOpen ? (
               <>
-                <div className="ccode-picker-search-bar ccode-search-shell shrink-0">
-                  <Search size={13} strokeWidth={2} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜模型、配置或 Agent…（空着即看收藏）"
-                    aria-label="搜索模型、配置或 Agent"
-                    className="min-w-0 flex-1 bg-transparent text-xs text-l1 placeholder:text-l4 outline-none"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setSearchQuery("");
-                        searchInputRef.current?.focus();
-                      }}
-                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      <X size={11} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={closeQuick}
-                    className="shrink-0 rounded-md bg-l1/[0.06] px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
-                  >
-                    返回
-                  </button>
-                </div>
+                <ModelPickerSearchBar
+                  inputRef={searchInputRef}
+                  query={searchQuery}
+                  onChange={setSearchQuery}
+                  onClose={closeQuick}
+                />
 
                 <div ref={bodyRef} className={scrollBody}>
                   {searchQuery.trim() ? (
@@ -941,38 +861,13 @@ export default function ChatSlotModelMenu({
                         · {viewCapInfo.short}
                       </span>
                     </div>
-                    <div className="ccode-picker-quick-pill shrink-0" role="group" aria-label="收藏与搜索">
-                      <button
-                        type="button"
-                        data-quick-fav
-                        aria-label="常用收藏"
-                        title="查看常用收藏（与主聊天层互通）"
-                        onClick={() => openQuick(false)}
-                        className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                      >
-                        <Star
-                          size={11}
-                          strokeWidth={1.9}
-                          fill={validFavorites.length > 0 ? "currentColor" : "none"}
-                          className={validFavorites.length > 0 ? "text-warn-text" : ""}
-                          aria-hidden="true"
-                        />
-                        {validFavorites.length > 0 && (
-                          <span className="font-mono text-micro tabular-nums text-l3">{validFavorites.length}</span>
-                        )}
-                      </button>
-                      <span aria-hidden="true" className="mx-0.5 h-2.5 w-px bg-hairline" />
-                      <button
-                        type="button"
-                        data-quick-search
-                        aria-label="搜索模型与配置"
-                        title="搜索模型与配置（弹层开着时直接打字也能搜）"
-                        onClick={() => openQuick(true)}
-                        className="inline-flex h-5 items-center justify-center rounded px-1.5 text-l3 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                      >
-                        <Search size={11.5} strokeWidth={2} aria-hidden="true" />
-                      </button>
-                    </div>
+                    <ModelPickerQuickPill
+                      favoriteCount={validFavorites.length}
+                      favLabel="常用收藏"
+                      favTitle="查看常用收藏（与主聊天层互通）"
+                      onOpenFavorites={() => openQuick(false)}
+                      onOpenSearch={() => openQuick(true)}
+                    />
                   </div>
 
                   {/* 多配置紧凑轻胶囊（与 ChatModelMenu 同款 .ccode-picker-pchip，含余量/余额摘要） */}
@@ -982,55 +877,25 @@ export default function ChatSlotModelMenu({
                       aria-label={`${viewAgentLabel} 的配置`}
                       className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto px-2.5 pb-2 pt-0.5"
                     >
-                      {viewProfiles.map((p) => {
-                        const isOfficial = p.accountType === "official";
-                        const quota = profileCardQuota(p, planQuotaRows, walletBalanceRows, gateways);
-                        const vendor = profileCardVendor(p, gateways);
-                        const rightTag = quota?.shortText ?? (isOfficial ? (p.officialRef?.accountHint || "CLI 登录") : null);
-                        const chipActive = p.id === viewProfile?.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            data-active={chipActive}
-                            disabled={disabled}
-                            onClick={() => handleSelectProfile(p)}
-                            className="ccode-picker-pchip disabled:cursor-not-allowed disabled:opacity-45"
-                            title={[p.name, p.models[0] || null, quota?.fullText].filter(Boolean).join(" · ")}
-                          >
-                            {vendor && (
-                              <VendorIcon
-                                vendor={vendor}
-                                name={p.name}
-                                className={`size-3.5 shrink-0 ${chipActive ? "text-l1" : "text-l2"}`}
-                              />
-                            )}
-                            <span className={`truncate text-xs ${chipActive ? "font-medium text-l1" : "text-l2"}`}>
-                              {p.name}
-                            </span>
-                            {rightTag && (
-                              <span
-                                className={`shrink-0 font-mono text-[10.5px] tabular-nums ${
-                                  quota?.tone === "danger"
-                                    ? "text-err-text"
-                                    : quota?.tone === "warn"
-                                      ? "text-warn-text"
-                                      : quota && chipActive
-                                        ? "text-cta-pill-text"
-                                        : "text-l4"
-                                }`}
-                              >
-                                {rightTag}
-                              </span>
-                            )}
-                            {quota?.remainPct != null && (
-                              <span className="ccode-picker-pchip-bar" data-tone={quota.tone} aria-hidden="true">
-                                <span style={{ width: `${Math.max(4, Math.min(100, quota.remainPct))}%` }} />
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                      {viewProfiles.map((p) => (
+                        <ModelPickerProfileChip
+                          key={p.id}
+                          name={p.name}
+                          subHint={p.models[0] || null}
+                          officialFallback={
+                            p.accountType === "official"
+                              ? (p.officialRef?.accountHint || "CLI 登录")
+                              : null
+                          }
+                          profile={p}
+                          active={p.id === viewProfile?.id}
+                          disabled={disabled}
+                          planQuotaRows={planQuotaRows}
+                          walletBalanceRows={walletBalanceRows}
+                          gateways={gateways}
+                          onClick={() => handleSelectProfile(p)}
+                        />
+                      ))}
                     </div>
                   )}
                 </div>

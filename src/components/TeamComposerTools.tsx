@@ -1,19 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type RefObject,
+  type UIEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Archive,
   ArchiveRestore,
-  ArrowDown,
-  ArrowUp,
   AtSign,
   BookmarkPlus,
   Loader2,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Paperclip,
   Plus,
   Scan,
-  Search,
   X,
 } from "lucide-react";
 import { IS_MAC } from "../hotkeys";
@@ -30,23 +38,22 @@ import {
 } from "../voice-dictation";
 import { detectSystemPermissionKind } from "../system-permissions";
 import {
+  clearComposerDraft,
   clearComposerStash,
+  isDraftEmpty,
+  migrateComposerStash,
+  readComposerDraft,
   readComposerStash,
   stashPreviewText,
+  writeComposerDraft,
   writeComposerStash,
   type ComposerDraft,
 } from "../composer-drafts";
 import { saveClipboardImage } from "../clipboard-image";
 import { exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
+import { imageExtFromMime } from "../terminal-input";
 import { formatCaptureContextLine, useScreenCaptureStore } from "../screen-capture";
 import { effortDepth, effortTone, type EffortTone } from "../effort-depth";
-import {
-  CHAT_OUTLINE_MIN_TURNS,
-  pickVisibleOutlineMessageIndex,
-  type ChatOutlineItem,
-  type OutlineMessageProbe,
-} from "../chat-outline";
-import ChatOutlineButton from "./ChatOutlineButton";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import ProjectFilePicker from "./ProjectFilePicker";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
@@ -132,7 +139,7 @@ export async function readTeamImageDataUrl(
   }
 }
 
-/** 语音口述输入 hook（复用主聊天层 voice-dictation.ts 与系统权限引导） */
+/** 语音口述输入 hook（主聊天层、项目群/项目助手、负责人私聊统一共用：支持发送/切会话丢弃缓冲与短词顺句为空兜底） */
 export function useTeamComposerVoice({
   valueRef,
   setValue,
@@ -143,7 +150,7 @@ export function useTeamComposerVoice({
   valueRef: RefObject<string>;
   setValue: (next: string) => void;
   disabled?: boolean;
-  onError?: (msg: string) => void;
+  onError?: (msg: string | null) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [dictating, setDictating] = useState(false);
@@ -152,31 +159,43 @@ export function useTeamComposerVoice({
   const liveRef = useRef("");
 
   function finalizeDictation() {
-    const cleaned = cleanDictatedTranscript(liveRef.current);
-    if (cleaned) {
-      setValue(mergeDictatedSegment(baseRef.current, cleaned));
-    }
+    const base = baseRef.current;
+    const rawLive = liveRef.current;
     liveRef.current = "";
+    if (rawLive.trim()) {
+      const cleaned = cleanDictatedTranscript(rawLive) || rawLive.trim();
+      setValue(mergeDictatedSegment(base, cleaned));
+    }
     setDictating(false);
   }
 
-  function stopDictation() {
+  function stopDictation(discardUpdate = false) {
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
       try {
-        rec.stop();
+        if (discardUpdate && rec.abort) rec.abort();
+        else rec.stop();
       } catch {
         // 忽略已停止异常
       }
+      if (discardUpdate) {
+        liveRef.current = "";
+        setDictating(false);
+      } else {
+        finalizeDictation();
+      }
+    } else {
+      if (discardUpdate) liveRef.current = "";
+      setDictating(false);
     }
-    finalizeDictation();
   }
 
   useEffect(
     () => () => {
       const rec = recognitionRef.current;
       recognitionRef.current = null;
+      liveRef.current = "";
       if (rec) {
         try {
           rec.abort?.();
@@ -196,12 +215,14 @@ export function useTeamComposerVoice({
     }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
+      onError?.(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
         onRetry: () => toggleDictation(),
       });
       return;
     }
+    onError?.(null);
     baseRef.current = valueRef.current ?? "";
     liveRef.current = "";
     try {
@@ -220,6 +241,7 @@ export function useTeamComposerVoice({
         if (ev?.error !== "aborted") {
           const msg = voiceErrorMessage(ev?.error, IS_MAC);
           if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+            onError?.(null);
             openSystemPermissionGuide(
               ev.error === "service-not-allowed" && IS_MAC ? "speech" : "microphone",
               {
@@ -247,6 +269,7 @@ export function useTeamComposerVoice({
     } catch {
       recognitionRef.current = null;
       setDictating(false);
+      onError?.(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("unsupported", IS_MAC),
         onRetry: () => toggleDictation(),
@@ -257,68 +280,184 @@ export function useTeamComposerVoice({
   return { dictating, toggleDictation, stopDictation };
 }
 
-/** 草稿暂存箱 hook（复用主聊天层 composer-drafts.ts，支持安全互换不丢草稿） */
+/** 草稿暂存箱 hook（主聊天层、项目助手、负责人私聊共用，支持正文+附件+引用安全互换与 tab→session 键迁移） */
 export function useTeamComposerStash({
   stashKey,
-  text,
+  text = "",
   setText,
   paths,
   onRestorePaths,
+  getLiveDraft,
+  applyDraft,
+  autoSyncKey = true,
   inputRef,
 }: {
   stashKey: string | null;
-  text: string;
-  setText: (next: string) => void;
+  text?: string;
+  setText?: (next: string) => void;
   paths?: readonly string[];
   onRestorePaths?: (paths: readonly string[]) => void;
+  getLiveDraft?: () => Pick<ComposerDraft, "text" | "paths" | "quote">;
+  applyDraft?: (draft: ComposerDraft | null) => void;
+  autoSyncKey?: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const [stashed, setStashed] = useState<ComposerDraft | null>(() => readComposerStash(stashKey));
 
   useEffect(() => {
+    if (!autoSyncKey) return;
     setStashed(readComposerStash(stashKey));
-  }, [stashKey]);
+  }, [stashKey, autoSyncKey]);
+
+  function readLive(): ComposerDraft {
+    if (getLiveDraft) {
+      const d = getLiveDraft();
+      return { text: d.text, paths: [...d.paths], quote: d.quote ?? null, updatedAt: Date.now() };
+    }
+    return { text, paths: (paths ?? []).filter(Boolean), updatedAt: Date.now() };
+  }
+
+  function applyToLive(target: ComposerDraft | null) {
+    if (applyDraft) {
+      applyDraft(target);
+      return;
+    }
+    setText?.(target?.text ?? "");
+    onRestorePaths?.(target?.paths ?? []);
+  }
 
   function stashNow() {
-    const cleanPaths = (paths ?? []).filter(Boolean);
-    if (!text.trim() && cleanPaths.length === 0) return;
+    const live = readLive();
+    if (isDraftEmpty(live)) return;
     const prev = stashed;
-    const saved: ComposerDraft = { text, paths: cleanPaths, updatedAt: Date.now() };
-    setStashed(saved);
-    writeComposerStash(stashKey, saved);
-    if (prev) {
-      setText(prev.text);
-      onRestorePaths?.(prev.paths);
-    } else {
-      setText("");
-      onRestorePaths?.([]);
-    }
+    setStashed(live);
+    writeComposerStash(stashKey, live);
+    applyToLive(prev);
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   function restoreNow() {
     if (!stashed) return;
     const toRestore = stashed;
-    const cleanPaths = (paths ?? []).filter(Boolean);
-    if (text.trim() || cleanPaths.length > 0) {
-      const swap: ComposerDraft = { text, paths: cleanPaths, updatedAt: Date.now() };
-      setStashed(swap);
-      writeComposerStash(stashKey, swap);
+    const live = readLive();
+    if (!isDraftEmpty(live)) {
+      setStashed(live);
+      writeComposerStash(stashKey, live);
     } else {
       setStashed(null);
       clearComposerStash(stashKey);
     }
-    setText(toRestore.text);
-    onRestorePaths?.(toRestore.paths);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    applyToLive(toRestore);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(toRestore.text.length, toRestore.text.length);
+    });
   }
 
   function discardStash() {
     setStashed(null);
     clearComposerStash(stashKey);
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
-  return { stashed, stashNow, restoreNow, discardStash };
+  function syncStashForKey(nextKey: string | null, migrateFrom?: string | null) {
+    if (migrateFrom && nextKey && migrateFrom !== nextKey) {
+      migrateComposerStash(migrateFrom, nextKey);
+    }
+    setStashed(readComposerStash(nextKey));
+  }
+
+  return { stashed, stashNow, restoreNow, discardStash, syncStashForKey };
+}
+
+/** 输入框随内容自动增高、上下渐隐与滚动条闲置淡出 hook（主聊天层、项目群、私聊三处共用） */
+export function useComposerAutoGrow(
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+  value: string,
+) {
+  const [expanded, setExpanded] = useState(false);
+  const [fade, setFade] = useState({ top: false, bottom: false, overflow: false });
+  const scrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (scrollIdleRef.current) clearTimeout(scrollIdleRef.current);
+    },
+    [],
+  );
+
+  const syncFade = useCallback((el: HTMLTextAreaElement) => {
+    const overflow = el.scrollHeight - el.clientHeight > 1;
+    const top = overflow && el.scrollTop > 1;
+    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setFade((cur) =>
+      cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (!value) {
+      el.style.height = "";
+      setExpanded(false);
+      syncFade(el);
+      return;
+    }
+    const keepTop = el.scrollTop;
+    el.style.height = "0";
+    el.style.height = `${el.scrollHeight}px`;
+    el.scrollTop = keepTop;
+    syncFade(el);
+  }, [inputRef, value, expanded, syncFade]);
+
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLTextAreaElement>) => {
+      const el = e.currentTarget;
+      syncFade(el);
+      markChatScrolling(el, scrollIdleRef);
+    },
+    [syncFade],
+  );
+
+  const toggleExpanded = useCallback(() => {
+    setExpanded((cur) => !cur);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [inputRef]);
+
+  return { expanded, setExpanded, toggleExpanded, fade, onScroll };
+}
+
+/** 输入框超长溢出时的右上角展开/收回按钮 */
+export function ComposerExpandButton({
+  show,
+  expanded,
+  onToggle,
+}: {
+  show: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (!show) return null;
+  return (
+    <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onToggle}
+      title={expanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
+      aria-label={expanded ? "收回输入框" : "展开输入框"}
+      aria-pressed={expanded}
+      className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+    >
+      {expanded ? (
+        <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+      ) : (
+        <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+      )}
+    </button>
+  );
 }
 
 /** 框沿栖息宠物 hook（项目群 / 负责人私聊共用，同步设置页开关、打字跟敲节拍与思考档晶体色） */
@@ -576,22 +715,24 @@ export function TeamComposerPlusMenu({
   );
 }
 
-/** 框上方暂存草稿条（与 ChatComposer 同款） */
+/** 框上方暂存草稿条（主聊天层、项目群、负责人私聊共用） */
 export function TeamComposerStashBar({
   stashed,
   hasDraft,
   onRestore,
   onDiscard,
+  testId = "team-composer-stash-bar",
 }: {
   stashed: ComposerDraft | null;
   hasDraft: boolean;
   onRestore: () => void;
   onDiscard: () => void;
+  testId?: string;
 }) {
   if (!stashed) return null;
   return (
     <div
-      data-testid="team-composer-stash-bar"
+      data-testid={testId}
       aria-label="暂存的草稿"
       className="mb-1.5 flex items-center gap-2 rounded-lg border border-hairline bg-strip/80 px-2.5 py-1.5 text-xs text-l2"
     >
@@ -621,7 +762,7 @@ export function TeamComposerStashBar({
   );
 }
 
-/** 输入框右侧轻量工具组：语音口述麦克风 + 暂存草稿钮（紧邻发送块） */
+/** 输入框右侧轻量工具组：语音口述麦克风（含听写中脉冲红点） + 暂存草稿钮（紧邻发送块） */
 export function TeamComposerTrailingTools({
   dictating,
   disabled = false,
@@ -629,6 +770,9 @@ export function TeamComposerTrailingTools({
   hasDraft,
   hasStash,
   onStash,
+  voiceFirst = false,
+  voiceTestId = "team-composer-voice",
+  stashTestId = "team-composer-stash",
 }: {
   dictating: boolean;
   disabled?: boolean;
@@ -636,42 +780,63 @@ export function TeamComposerTrailingTools({
   hasDraft: boolean;
   hasStash: boolean;
   onStash: () => void;
+  voiceFirst?: boolean;
+  voiceTestId?: string;
+  stashTestId?: string;
 }) {
-  return (
-    <>
-      {hasDraft && (
-        <button
-          type="button"
-          data-testid="team-composer-stash"
-          disabled={disabled}
-          onClick={onStash}
-          title={hasStash ? "暂存当前内容并与暂存草稿互换" : "暂存当前草稿，先插播短句稍后放回"}
-          aria-label={hasStash ? "与暂存草稿互换" : "暂存当前草稿"}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l2 disabled:opacity-40"
-        >
-          <Archive size={13.5} strokeWidth={1.8} aria-hidden="true" />
-        </button>
+  const voiceBtn = !disabled ? (
+    <button
+      type="button"
+      data-testid={voiceTestId}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onToggleVoice}
+      aria-pressed={dictating}
+      aria-label={dictating ? "停止语音听写" : "语音输入"}
+      title={
+        dictating
+          ? "停止语音听写（恢复正常字体颜色）"
+          : `语音输入（直接显示在输入框里；也可用 ${IS_MAC ? "连按两下 Fn" : "Win + H"} 系统听写）`
+      }
+      className={`relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+        dictating ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
+      }`}
+    >
+      {dictating ? (
+        <>
+          <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
+          <span
+            aria-hidden="true"
+            className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-err-text"
+          />
+        </>
+      ) : (
+        <Mic size={13.5} strokeWidth={1.8} aria-hidden="true" />
       )}
+    </button>
+  ) : null;
+  const stashBtn =
+    hasDraft && !disabled ? (
       <button
         type="button"
-        data-testid="team-composer-voice"
-        disabled={disabled}
-        onClick={onToggleVoice}
-        aria-pressed={dictating}
-        aria-label={dictating ? "停止语音输入" : "语音输入"}
-        title={dictating ? "点击停止语音输入" : "语音口述输入（自动顺句清理）"}
-        className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${
-          dictating
-            ? "bg-cta/15 text-cta-pill-text hover:bg-cta/25"
-            : "text-l4 hover:bg-hover hover:text-l2"
-        }`}
+        data-testid={stashTestId}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onStash}
+        title={hasStash ? "暂存当前内容并与暂存草稿互换" : "暂存当前草稿，先插播短句稍后放回"}
+        aria-label={hasStash ? "与暂存草稿互换" : "暂存当前草稿"}
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
       >
-        {dictating ? (
-          <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
-        ) : (
-          <Mic size={13.5} strokeWidth={1.8} aria-hidden="true" />
-        )}
+        <Archive size={13.5} strokeWidth={1.8} aria-hidden="true" />
       </button>
+    ) : null;
+  return voiceFirst ? (
+    <>
+      {voiceBtn}
+      {stashBtn}
+    </>
+  ) : (
+    <>
+      {stashBtn}
+      {voiceBtn}
     </>
   );
 }
@@ -778,11 +943,236 @@ export function TeamComposerImageStage({
 
 export { applyPrompt };
 
-export interface TeamOutlineEntry {
-  index: number;
-  prompt: string;
-  reply: string;
-  timestamp?: string | null;
+/**
+ * 项目群 / 项目助手 / 负责人私聊共用的「按槽位持久化草稿 + 附图缩略与粘贴/拖拽/截屏落盘」hook：
+ * - 切项目或切步骤负责人时先将上一槽位落盘并清理旧 blob URL，再还原目标槽位的文本与附图；
+ * - hydratedKey 守卫确保切槽首帧不会用旧文本把新槽位已存的草稿冲掉。
+ */
+export function useTeamComposerDraftSlot({
+  draftKey,
+  projectRoot,
+  maxImages = 4,
+  inputRef,
+  onSlotSwitch,
+  onError,
+}: {
+  draftKey: string | null;
+  projectRoot: string | null;
+  maxImages?: number;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  onSlotSwitch?: () => void;
+  onError?: (msg: string) => void;
+}) {
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const onSlotSwitchRef = useRef(onSlotSwitch);
+  onSlotSwitchRef.current = onSlotSwitch;
+
+  const [text, setText] = useState(() => readComposerDraft(draftKey)?.text ?? "");
+  const textRef = useRef(text);
+  textRef.current = text;
+  const [images, setImages] = useState<TeamImageItem[]>([]);
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const [viewingPath, setViewingPath] = useState<string | null>(null);
+  const [imageNote, setImageNote] = useState<string | null>(null);
+  const markCounterRef = useRef(0);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+
+  const revokeBlobUrl = useCallback((url: string) => {
+    if (blobUrlsRef.current.has(url)) {
+      URL.revokeObjectURL(url);
+      blobUrlsRef.current.delete(url);
+    }
+  }, []);
+
+  const revokeAllBlobs = useCallback(() => {
+    for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+    blobUrlsRef.current.clear();
+  }, []);
+  useEffect(() => () => revokeAllBlobs(), [revokeAllBlobs]);
+
+  const addImageByPath = useCallback(
+    async (path: string, expectedDraftKey: string | null = draftKeyRef.current) => {
+      const root = projectRootRef.current;
+      const url = await readTeamImageDataUrl(path, root);
+      if (expectedDraftKey && draftKeyRef.current !== expectedDraftKey) return;
+      if (!url) {
+        const refText = formatProjectFileRefs(root, [path]);
+        if (refText) setText((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${refText} `);
+        return;
+      }
+      setImages((cur) => {
+        if (cur.some((x) => x.path === path)) return cur;
+        if (cur.length >= maxImages) {
+          setImageNote(`一次最多附 ${maxImages} 张截图`);
+          return cur;
+        }
+        return [...cur, { path, url }];
+      });
+      setImageNote(null);
+    },
+    [maxImages],
+  );
+
+  const addImageFile = useCallback(
+    async (file: File) => {
+      if (imagesRef.current.length >= maxImages) {
+        setImageNote(`一次最多附 ${maxImages} 张截图`);
+        return;
+      }
+      const targetKey = draftKeyRef.current;
+      try {
+        const path = await saveClipboardImage(await file.arrayBuffer(), imageExtFromMime(file.type));
+        if (targetKey && draftKeyRef.current !== targetKey) return;
+        const url = URL.createObjectURL(file);
+        blobUrlsRef.current.add(url);
+        setImages((cur) => {
+          if (cur.length >= maxImages) {
+            revokeBlobUrl(url);
+            return cur;
+          }
+          return [...cur, { path, url }];
+        });
+        setImageNote(null);
+      } catch (reason) {
+        setImageNote(`截图没贴上：${String(reason)}`);
+      }
+    },
+    [maxImages, revokeBlobUrl],
+  );
+
+  const removeImage = useCallback(
+    (path: string) => {
+      setImages((cur) => {
+        const hit = cur.find((x) => x.path === path);
+        if (hit) revokeBlobUrl(hit.url);
+        return cur.filter((x) => x.path !== path);
+      });
+      setViewingPath((cur) => (cur === path ? null : cur));
+    },
+    [revokeBlobUrl],
+  );
+
+  const addPickedPaths = useCallback(
+    async (paths: readonly string[]) => {
+      const imgPaths = paths.filter((p) => TEAM_IMAGE_EXT.test(p));
+      const otherPaths = paths.filter((p) => !TEAM_IMAGE_EXT.test(p));
+      for (const p of imgPaths) await addImageByPath(p);
+      if (otherPaths.length > 0) {
+        const refs = formatProjectFileRefs(projectRootRef.current, otherPaths);
+        if (refs) setText((cur) => `${cur}${cur && !/\s$/.test(cur) ? " " : ""}${refs} `);
+      }
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    },
+    [addImageByPath, inputRef],
+  );
+
+  const pickFiles = useCallback(async () => {
+    try {
+      const paths = await invoke<string[]>("pick_attachment_files", {
+        defaultDir: projectRootRef.current ?? null,
+      });
+      if (paths.length > 0) await addPickedPaths(paths);
+    } catch (reason) {
+      const msg = `选文件失败：${String(reason)}`;
+      if (onError) onError(msg);
+      else setImageNote(msg);
+    }
+  }, [addPickedPaths, onError]);
+
+  const captureScreen = useCallback(async () => {
+    const cap = await captureScreenForTeam(onError ?? setImageNote);
+    if (!cap) return;
+    await addImageByPath(cap.path);
+    if (cap.contextLine) {
+      setText((cur) => (cur.trim() ? `${cur}\n${cap.contextLine}` : cap.contextLine!));
+    }
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, [addImageByPath, inputRef, onError]);
+
+  const restorePaths = useCallback(
+    (paths: readonly string[]) => {
+      revokeAllBlobs();
+      setImages([]);
+      setViewingPath(null);
+      for (const p of paths) void addImageByPath(p, draftKeyRef.current);
+    },
+    [addImageByPath, revokeAllBlobs],
+  );
+
+  const clearSlot = useCallback(
+    (revokeBlobs = true) => {
+      setText("");
+      if (revokeBlobs) revokeAllBlobs();
+      setImages([]);
+      setViewingPath(null);
+      setImageNote(null);
+      clearComposerDraft(draftKeyRef.current);
+      if (inputRef.current) inputRef.current.style.height = "";
+    },
+    [inputRef, revokeAllBlobs],
+  );
+
+  const prevKeyRef = useRef<string | null | undefined>(undefined);
+  const hydratedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextKey = draftKey;
+    const prevKey = prevKeyRef.current;
+    prevKeyRef.current = nextKey;
+
+    if (prevKey === undefined) {
+      const saved = readComposerDraft(nextKey);
+      if (saved) {
+        if (!textRef.current) setText(saved.text);
+        if (saved.paths.length > 0 && imagesRef.current.length === 0) {
+          for (const p of saved.paths) void addImageByPath(p, nextKey);
+        }
+      }
+      hydratedKeyRef.current = nextKey;
+      return;
+    }
+
+    if (prevKey === nextKey) {
+      hydratedKeyRef.current = nextKey;
+      return;
+    }
+
+    if (prevKey) {
+      writeComposerDraft(prevKey, {
+        text: textRef.current,
+        paths: imagesRef.current.map((x) => x.path),
+      });
+    }
+    onSlotSwitchRef.current?.();
+    revokeAllBlobs();
+    setImages([]);
+    setViewingPath(null);
+    setImageNote(null);
+    const saved = readComposerDraft(nextKey);
+    setText(saved?.text ?? "");
+    if (saved?.paths.length) {
+      for (const p of saved.paths) void addImageByPath(p, nextKey);
+    }
+    hydratedKeyRef.current = nextKey;
+  }, [draftKey, addImageByPath, revokeAllBlobs]);
+
+  useEffect(() => {
+    if (!draftKey || hydratedKeyRef.current !== draftKey) return;
+    writeComposerDraft(draftKey, {
+      text,
+      paths: images.map((x) => x.path),
+    });
+  }, [draftKey, text, images]);
+
+  return {
+    text, setText, textRef, images, setImages, imagesRef,
+    viewingPath, setViewingPath, imageNote, setImageNote, markCounterRef,
+    revokeBlobUrl, revokeAllBlobs, addImageByPath, addImageFile, addPickedPaths,
+    removeImage, pickFiles, captureScreen, restorePaths, clearSlot,
+  };
 }
 
 /** 聊天流滚动条闲置淡出标记（供项目群与负责人私聊共用，避免重复写定时器） */
@@ -795,256 +1185,4 @@ export function markChatScrolling(
   idleRef.current = setTimeout(() => {
     delete el.dataset.scrolling;
   }, 900);
-}
-
-/** 绑定 ⌘F / Ctrl+F 站内查找快捷键（焦点在弹窗、代码编辑器或终端里时不拦截） */
-export function useTeamFindShortcut(enabled: boolean, onOpen: () => void) {
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
-  useEffect(() => {
-    if (!enabled) return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
-        const target = e.target as HTMLElement | null;
-        if (target?.closest(".monaco-editor, .xterm, [role='dialog']")) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onOpenRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [enabled]);
-}
-
-function summarizeOutlineText(raw: string, maxLen: number): string {
-  const clean = raw
-    .replace(/```[\s\S]*?```/g, " [代码] ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/[#>*_~\-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
-}
-
-function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {
-  const node = scrollEl?.querySelector<HTMLElement>(`[data-outline-msg="${idx}"]`);
-  if (!node) return;
-  node.scrollIntoView({ block: "start", behavior: "smooth" });
-}
-
-/** 项目群与负责人私聊复用的左缘极细提问刻度轨（≥4 轮提问自动出现，与主聊天层 ChatOutlineButton 同源） */
-export function TeamChatOutlineRail({
-  scrollRef,
-  entries,
-  hidden = false,
-  onEnsureVisible,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>;
-  entries: readonly TeamOutlineEntry[];
-  hidden?: boolean;
-  onEnsureVisible?: (index: number) => void;
-}) {
-  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
-  const items: ChatOutlineItem[] = useMemo(() => {
-    const valid = entries.filter((e) => e.prompt.trim().length > 0);
-    return valid.map((e, pos) => {
-      const promptClean = summarizeOutlineText(e.prompt, 120);
-      return {
-        turn: pos + 1,
-        messageIndex: e.index,
-        endMessageIndex: e.index,
-        label: summarizeOutlineText(e.prompt, 42),
-        promptPreview: promptClean,
-        fullText: e.prompt.trim(),
-        replyPreview: summarizeOutlineText(e.reply, 180),
-        timestamp: e.timestamp ?? null,
-      };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entriesSig]);
-
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [activeIndex, setActiveIndex] = useState(() => items[items.length - 1]?.messageIndex ?? -1);
-  const lockUntilRef = useRef(0);
-
-  useEffect(() => {
-    if (items.length === 0) {
-      setActiveIndex(-1);
-      return;
-    }
-    setActiveIndex((cur) => (items.some((x) => x.messageIndex === cur) ? cur : items[items.length - 1]!.messageIndex));
-  }, [items]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || items.length < CHAT_OUTLINE_MIN_TURNS) return;
-    let raf = 0;
-    const sync = () => {
-      raf = 0;
-      if (performance.now() < lockUntilRef.current) return;
-      const boxRect = el.getBoundingClientRect();
-      const probes: OutlineMessageProbe[] = [];
-      for (const node of el.querySelectorAll<HTMLElement>("[data-outline-msg]")) {
-        const idx = Number(node.dataset.outlineMsg);
-        if (!Number.isFinite(idx)) continue;
-        const r = node.getBoundingClientRect();
-        probes.push({ messageIndex: idx, top: r.top - boxRect.top, bottom: r.bottom - boxRect.top });
-      }
-      const next = pickVisibleOutlineMessageIndex(items, probes, {
-        scrollTop: el.scrollTop,
-        scrollHeight: el.scrollHeight,
-        clientHeight: el.clientHeight,
-      });
-      if (next >= 0) setActiveIndex(next);
-    };
-    const schedule = () => {
-      if (!raf) raf = requestAnimationFrame(sync);
-    };
-    const measure = () => {
-      setViewportHeight(el.clientHeight);
-      schedule();
-    };
-    measure();
-    el.addEventListener("scroll", schedule, { passive: true });
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(measure);
-      ro.observe(el);
-    }
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      el.removeEventListener("scroll", schedule);
-      ro?.disconnect();
-    };
-  }, [scrollRef, items]);
-
-  if (hidden || items.length < CHAT_OUTLINE_MIN_TURNS) return null;
-
-  return (
-    <ChatOutlineButton
-      items={items}
-      activeIndex={activeIndex}
-      viewportHeight={viewportHeight}
-      onJump={(idx) => {
-        lockUntilRef.current = performance.now() + 450;
-        setActiveIndex(idx);
-        onEnsureVisible?.(idx);
-        requestAnimationFrame(() => scrollToOutlineIndex(scrollRef.current, idx));
-      }}
-    />
-  );
-}
-
-/** 负责人私聊内置 ⌘F / Ctrl+F 悬浮查找条（按关键词命中并跳转到对应问答） */
-export function TeamChatFindBar({
-  open,
-  onOpen,
-  onClose,
-  scrollRef,
-  entries,
-}: {
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  entries: readonly TeamOutlineEntry[];
-}) {
-  const [query, setQuery] = useState("");
-  const [hitPos, setHitPos] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useTeamFindShortcut(entries.length > 0, () => {
-    onOpen();
-    requestAnimationFrame(() => inputRef.current?.focus());
-  });
-
-  useEffect(() => {
-    if (open) requestAnimationFrame(() => inputRef.current?.focus());
-    else setQuery("");
-  }, [open]);
-
-  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [] as number[];
-    return entries
-      .filter((e) => `${e.prompt}\n${e.reply}`.toLowerCase().includes(q))
-      .map((e) => e.index);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, entriesSig]);
-
-  useEffect(() => {
-    setHitPos(0);
-    if (matches.length > 0) scrollToOutlineIndex(scrollRef.current, matches[0]!);
-  }, [matches, scrollRef]);
-
-  if (!open) return null;
-
-  const step = (delta: number) => {
-    if (matches.length === 0) return;
-    const next = (hitPos + delta + matches.length) % matches.length;
-    setHitPos(next);
-    scrollToOutlineIndex(scrollRef.current, matches[next]!);
-  };
-
-  return (
-    <div
-      role="search"
-      aria-label="查找私聊记录"
-      data-testid="team-chat-find"
-      className="ccode-float-surface ccode-composer-popover absolute right-4 top-2 z-30 flex items-center gap-1.5 rounded-lg border border-field px-2.5 py-1.5 text-xs"
-    >
-      <Search size={12.5} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-l4" />
-      <input
-        ref={inputRef}
-        type="text"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            step(e.shiftKey ? -1 : 1);
-          }
-        }}
-        placeholder="查找这段私聊…"
-        aria-label="查找关键词"
-        className="w-44 bg-transparent text-xs text-l1 outline-none placeholder:text-l4"
-      />
-      {query.trim() && (
-        <span className="shrink-0 font-mono text-micro tabular-nums text-l4">
-          {matches.length === 0 ? "0 / 0" : `${hitPos + 1} / ${matches.length}`}
-        </span>
-      )}
-      <button
-        type="button"
-        disabled={matches.length === 0}
-        onClick={() => step(-1)}
-        aria-label="上一处"
-        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1 disabled:opacity-35"
-      >
-        <ArrowUp size={12} strokeWidth={2} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        disabled={matches.length === 0}
-        onClick={() => step(1)}
-        aria-label="下一处"
-        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1 disabled:opacity-35"
-      >
-        <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="关闭查找"
-        className="inline-flex size-5 items-center justify-center rounded text-l3 hover:bg-hover hover:text-l1"
-      >
-        <X size={12} strokeWidth={2} aria-hidden="true" />
-      </button>
-    </div>
-  );
 }
