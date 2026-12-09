@@ -1912,3 +1912,60 @@ fn agy_skill_distributes_to_gemini_config_skills_without_touching_gemini_skills(
     assert!(!home.join(".gemini/config/skills/agy-dryrun").exists());
     let _ = fs::remove_dir_all(&fx.dir);
 }
+
+#[test]
+fn dir_manifest_hash_caches_settled_dirs_and_invalidates_on_change() {
+    let dir = std::env::temp_dir().join(format!("ccode-skill-hash-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let md = dir.join("SKILL.md");
+    fs::write(&md, "---\nname: demo\ndescription: v1\n---\nhello\n").unwrap();
+    let settled_time = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    fs::File::options()
+        .write(true)
+        .open(&md)
+        .unwrap()
+        .set_modified(settled_time)
+        .unwrap();
+
+    // 首次计算未命中缓存，入缓存
+    let (h1, hit1) = dir_manifest_hash_cached(&dir);
+    assert!(h1.is_some());
+    assert!(!hit1);
+
+    // 目录未变再次调用：直接命中缓存，不重读内容
+    let (h2, hit2) = dir_manifest_hash_cached(&dir);
+    assert_eq!(h2, h1);
+    assert!(hit2, "稳定目录未变更时应命中 mtime 缓存");
+
+    // 改写内容（哪怕总字节数相同，mtime 已变）：立即失效并产出新哈希
+    fs::write(&md, "---\nname: demo\ndescription: v2\n---\nhello\n").unwrap();
+    let (h3, hit3) = dir_manifest_hash_cached(&dir);
+    assert!(!hit3);
+    assert_ne!(h3, h1, "内容变更后哈希必须更新");
+
+    // 新增文件后把时间戳调回稳定态：命中新哈希，随后删文件立即失效
+    let extra = dir.join("extra.txt");
+    fs::write(&extra, "data").unwrap();
+    for p in [&md, &extra] {
+        fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(settled_time)
+            .unwrap();
+    }
+    let (h4, hit4) = dir_manifest_hash_cached(&dir);
+    assert!(!hit4);
+    assert_ne!(h4, h3);
+    let (h5, hit5) = dir_manifest_hash_cached(&dir);
+    assert_eq!(h5, h4);
+    assert!(hit5);
+
+    fs::remove_file(&extra).unwrap();
+    let (h6, hit6) = dir_manifest_hash_cached(&dir);
+    assert!(!hit6);
+    assert_eq!(h6, h3, "删除新增文件后应回到删除前的哈希");
+
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(dir_manifest_hash(&dir), None);
+}

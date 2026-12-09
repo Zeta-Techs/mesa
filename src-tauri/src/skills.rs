@@ -2483,50 +2483,113 @@ fn export_impl(store: &SkillStore, ids: &[String], dest_path: &str) -> Result<St
 
 // ===== copy 分发漂移检测（symlink 永远新，只有带标记的副本会旧） =====
 
+/// 技能目录清单哈希缓存上限：防长跑进程或测试目录无限堆积
+const MANIFEST_HASH_CACHE_CAP: usize = 512;
+/// Racy-clean 保护窗（同 git 索引口径）：最近 2 秒内改过的文件在粗粒度时钟文件系统（如 Windows NTFS）
+/// 上可能出现「同长度同 mtime 的连写」，窗口内不入缓存，2 秒后再走缓存零读盘
+const MANIFEST_CACHE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+type ManifestFingerprint = Vec<(String, u64, u128)>;
+
+fn manifest_hash_cache() -> &'static std::sync::Mutex<HashMap<PathBuf, (ManifestFingerprint, String)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<PathBuf, (ManifestFingerprint, String)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 /// 目录清单哈希：相对路径 + 大小 + 内容哈希（md5）逐文件计入后整体取 md5。
 /// 漂移检测不需要抗碰撞；.ccode-copy 标记只有副本侧有，比较时统一排除。
+/// 命中 `(相对路径, 大小, mtime)` 缓存指纹时跳过 `fs::read` 与 md5 计算。
 fn dir_manifest_hash(root: &Path) -> Option<String> {
+    dir_manifest_hash_cached(root).0
+}
+
+fn dir_manifest_hash_cached(root: &Path) -> (Option<String>, bool) {
     if !root.is_dir() {
-        return None;
+        if let Ok(mut cache) = manifest_hash_cache().lock() {
+            cache.remove(root);
+        }
+        return (None, false);
     }
-    let mut entries: Vec<(String, u64, String)> = Vec::new();
+    let mut files: Vec<(String, PathBuf, u64, u128, Option<std::time::SystemTime>)> = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_WALK_DEPTH {
             continue; // 符号链接环等异常嵌套：超出部分不计入清单
         }
-        for e in fs::read_dir(&dir).ok()?.flatten() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            return (None, false);
+        };
+        for e in rd.flatten() {
             let p = e.path();
             let Ok(rel) = p.strip_prefix(root) else {
                 continue;
             };
             let rel = rel.to_string_lossy().replace('\\', "/");
-            if p.is_dir() {
+            let Ok(meta) = fs::metadata(&p) else {
+                continue;
+            };
+            if meta.is_dir() {
                 stack.push((p, depth + 1));
-            } else if p.is_file() {
+            } else if meta.is_file() {
                 if rel == MARKER_FILE {
                     continue;
                 }
-                let bytes = fs::read(&p).ok()?;
-                entries.push((
-                    rel,
-                    bytes.len() as u64,
-                    format!("{:x}", md5::compute(&bytes)),
-                ));
+                let modified = meta.modified().ok();
+                let mtime_nanos = modified
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                files.push((rel, p, meta.len(), mtime_nanos, modified));
             }
         }
     }
-    entries.sort();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let now = std::time::SystemTime::now();
+    let settled = files.iter().all(|(_, _, _, _, modified)| {
+        modified
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age >= MANIFEST_CACHE_SETTLE)
+    });
+    let fingerprint: ManifestFingerprint = files
+        .iter()
+        .map(|(rel, _, len, mtime, _)| (rel.clone(), *len, *mtime))
+        .collect();
+    if settled {
+        if let Ok(cache) = manifest_hash_cache().lock() {
+            if let Some((cached_fp, cached_hash)) = cache.get(root) {
+                if cached_fp == &fingerprint {
+                    return (Some(cached_hash.clone()), true);
+                }
+            }
+        }
+    }
     let mut ctx = md5::Context::new();
-    for (rel, size, hash) in entries {
+    for (rel, path, _, _, _) in &files {
+        let Ok(bytes) = fs::read(path) else {
+            return (None, false);
+        };
+        let hash = format!("{:x}", md5::compute(&bytes));
         ctx.consume(rel.as_bytes());
         ctx.consume(b"\0");
-        ctx.consume(size.to_string().as_bytes());
+        ctx.consume(bytes.len().to_string().as_bytes());
         ctx.consume(b"\0");
         ctx.consume(hash.as_bytes());
         ctx.consume(b"\0");
     }
-    Some(format!("{:x}", ctx.compute()))
+    let digest = format!("{:x}", ctx.compute());
+    if settled {
+        if let Ok(mut cache) = manifest_hash_cache().lock() {
+            if cache.len() >= MANIFEST_HASH_CACHE_CAP && !cache.contains_key(root) {
+                cache.clear();
+            }
+            cache.insert(root.to_path_buf(), (fingerprint, digest.clone()));
+        }
+    } else if let Ok(mut cache) = manifest_hash_cache().lock() {
+        cache.remove(root);
+    }
+    (Some(digest), false)
 }
 
 fn stale_agents(
