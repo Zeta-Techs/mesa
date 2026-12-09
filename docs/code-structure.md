@@ -191,11 +191,6 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   （tests/chat-image-gen-ui.test.ts）
   components/ChatOutlineButton.tsx # 长对话左缘提问刻度轨与单卡悬停预览（2026-12-08 升级）：提问 ≥ 4 轮时在聊天区左缘（避开右侧滚动条）浮出一排按高度动态排密的极细横杠，随页面上下滚动实时高亮当前阅读轮次；仅鼠标悬停或聚焦刻度时在右侧贴格浮出单卡（提问 + AI 回复摘要 + 轮次与时间）并随指针顺滑跟随，点击直达对应轮次（tests/chat-outline-ui.test.ts）
   components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
-  multiparty.ts              # 聊天层多人对话（第一期）纯逻辑与 DTO 镜像（2026-12-09，设计稿 docs/design-chat-multiparty.md）：仅案 B `@` 成员匹配（最长名优先、跳过代码与邮箱、按 id 去重每句 ≤1 轮）、主对话近期摘录裁剪、未注入只读成员结论自动带入主对话前缀与轮次合并（tests/multiparty.test.ts）
-  components/MultipartyRosterBar.tsx # 聊天层多人对话顶部 32px 成员条（仅挂入成员 ≥1 时渲染，单聊占 0px）：展示只读成员状态点、已有会话标、点击快速 `@` 点名、移除与 `+ 拉人`（tests/multiparty-ui.test.ts）
-  components/MultipartyTurnPlanBar.tsx # 聊天层多人对话轮次计划条与只读成员实名气泡（2026-12-09）：动手问前先显「本轮将问谁（每人 ≤1 轮）」、实时流式步骤与「停止本轮」、落库后展示依据路径核验芯片与自动带入主对话标记（tests/multiparty-ui.test.ts）
-  components/MultipartyMemberPicker.tsx # 聊天层多人对话拉人弹层（2026-12-09）：支持「新开成员」与「拉进已有会话（M1 只读摘录，绝不改写原文件）」，实时核对 `multiparty_speaking_eligibility` 并将官方登录 Antigravity CLI 与非只读官方 CLI 置灰明示原因（tests/multiparty-ui.test.ts）
-  components/useMultipartyRoom.tsx # 聊天层多人对话房间控制 Hook（挂在 ChatSurface，不侵占 TerminalView/TerminalPage）：管理成员名单持久化、事件订阅（turn-plan / member-stream / turn-done）、案 B 发送拦截与下句发主对话自动带入未消费成员观点
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
@@ -1435,8 +1430,6 @@ src-tauri/src/
                              #   include_parent_context=false 时走 execute_aside_standalone（跳过分叉与主对话副本，仅送侧聊历史与当前问题，how="standalone"）；
                              #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
                              #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
-  multiparty.rs              # 聊天层多人对话（第一期）后端存储与异步命令（2026-12-09，设计稿 docs/design-chat-multiparty.md）：成员名单挂现有 app.db `session_meta.multiparty_members`，只读冒泡落同库 `multiparty_messages`（主会话删除经 `forget_in_tx` 同事务级联清理）；提供 6 个 async+spawn_blocking 命令（get_state / set_members / speaking_eligibility / ask_members / cancel / mark_injected）
-  multiparty/member_call.rs  # 聊天层多人对话并发只读执行器与 M1 有界上下文摘录（2026-12-09）：机械落实星形拓扑、问前发射 `multiparty:turn-plan`、按 id 去重每句每人 ≤1 轮、仅走 `ai::ai_inspect_readonly` 绝不回落可写调用、名单与运行时双重拒收官方登录 `agy` 与非只读官方 CLI、已有会话只读抽取 ≤12K 字（房间摘录 ≤16K 字）且全量脱敏、复用 `consult::check_refs` 做路径核验并支持 `process::cancel_capture` 取消
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
