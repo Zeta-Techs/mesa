@@ -86,13 +86,18 @@ struct TestBroker {
 impl TestBroker {
     fn start(state: DeskStateSnapshot) -> Self {
         let tmp = std::env::temp_dir().join(format!("mesa-desk-test-{}", uuid::Uuid::new_v4()));
+        Self::start_at(tmp, state)
+    }
+
+    fn start_at(tmp: PathBuf, state: DeskStateSnapshot) -> Self {
         fs::create_dir_all(&tmp).unwrap();
         let disc = tmp.join("desk-broker.json");
+        let persist = tmp.join("desk-deliveries.json");
         let (tx, rx) = mpsc::channel();
         let emitter: EventEmitter = Arc::new(move |ev, val| {
             let _ = tx.send((ev.to_string(), val));
         });
-        let rt = start_broker_with(emitter, Some(disc)).expect("start test desk broker");
+        let rt = start_broker_with(emitter, Some(disc), Some(persist)).expect("start test desk broker");
         rt.inner.lock().unwrap().state = state;
         Self {
             rt,
@@ -856,4 +861,81 @@ fn worker_ask_and_answer_roundtrip_plus_cap_and_timeout_fallback() {
     let (c4, r4) = loopback_http_json(port, &tok, "POST", "/ask", Some("t-codex"), None, Some(&q4), 5).unwrap();
     assert_eq!(c4, 429);
     assert!(r4["error"].as_str().unwrap().contains("3 次上限"));
+}
+
+#[test]
+fn in_flight_deliveries_persist_across_shutdown_and_requeue_on_restart() {
+    let shared_tmp = std::env::temp_dir().join(format!("mesa-desk-persist-{}", uuid::Uuid::new_v4()));
+    let persist_file = shared_tmp.join("desk-deliveries.json");
+
+    // 第 1 个进程实例：派发一条异步任务，确认落盘且在模拟退出（preserve_and_wake_on_shutdown）后仍保留
+    {
+        let mut tb1 = TestBroker::start_at(shared_tmp.clone(), sample_state("auto", false, 20));
+        let body = serde_json::to_vec(&SendRequestBody {
+            target: "Codex".into(),
+            message: "重构解析模块并补测试".into(),
+            wait: false,
+            notify_on_finish: true,
+            batch: Some("wave-1".into()),
+            scope: vec!["src/parser.ts".into()],
+            verify: Some("npm run typecheck".into()),
+            timeout_secs: Some(30),
+        })
+        .unwrap();
+        let (code, _) = loopback_http_json(
+            tb1.rt.port,
+            &tb1.rt.token,
+            "POST",
+            "/send",
+            Some("t-agy"),
+            None,
+            Some(&body),
+            5,
+        )
+        .unwrap();
+        assert_eq!(code, 200);
+        assert!(persist_file.is_file(), "派发后应立即落盘 desk-deliveries.json");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&persist_file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "desk-deliveries.json 必须以 0600 权限落盘");
+        }
+
+        // 模拟应用正常退出保留在途单（避免 Drop 里 stop_all + remove_dir_all 提前删测试目录）
+        super::persistence::preserve_and_wake_on_shutdown(&tb1.rt.inner);
+        tb1.tmp = std::env::temp_dir().join(format!("mesa-desk-noop-{}", uuid::Uuid::new_v4()));
+    }
+
+    assert!(persist_file.is_file(), "应用退出后中断派活单文件应保留在盘上");
+
+    // 第 2 个进程实例：启动后即使前端 sync_state 赋了新的 deskId，也不得冲掉上次遗留的 interrupted 列表
+    let tb2 = TestBroker::start_at(shared_tmp, sample_state("confirm", false, 20));
+    let mut restored_desk = sample_state("confirm", false, 20);
+    restored_desk.desk_id = "desk-restored-after-reboot".into();
+    sync_state_in(&tb2.rt.inner, restored_desk);
+
+    let interrupted = super::persistence::list_interrupted_in(&tb2.rt.inner);
+    assert_eq!(interrupted.len(), 1);
+    assert_eq!(interrupted[0].from_alias, "Agy");
+    assert_eq!(interrupted[0].target_alias, "Codex");
+    assert_eq!(interrupted[0].scope, vec!["src/parser.ts".to_string()]);
+    assert_eq!(interrupted[0].verify_cmd.as_deref(), Some("npm run typecheck"));
+
+    // 用户点击「重新派发」：自动匹配当前桌上的 Codex 与 Agy、发出 desk:deliver 并在完工后自动删除空文件
+    let new_did = super::persistence::requeue_interrupted_in(&tb2.rt.inner, &interrupted[0].id).unwrap();
+    assert!(super::persistence::list_interrupted_in(&tb2.rt.inner).is_empty());
+
+    let mut saw_deliver = false;
+    while let Ok((ev, payload)) = tb2.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:deliver" && payload["deliveryId"] == new_did {
+            assert_eq!(payload["targetAlias"], "Codex");
+            assert_eq!(payload["scope"], serde_json::json!(["src/parser.ts"]));
+            saw_deliver = true;
+        }
+    }
+    assert!(saw_deliver, "重新派发应发出标准 desk:deliver 事件");
+
+    complete_delivery_in(&tb2.rt.inner, &new_did, "已完成解析模块重构".into(), None).unwrap();
+    assert!(!persist_file.exists(), "全部在途与中断单结案后应自动移除 desk-deliveries.json");
 }

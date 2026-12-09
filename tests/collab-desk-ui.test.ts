@@ -726,3 +726,65 @@ test("CollabDeskBar 展示中途提问直跳胶囊，CollabDeskPaneHead 支持�
     await act(async () => root.unmount());
   });
 });
+
+test("CollabDeskBar 展示上次中断派活单合并恢复条并支持重新派发或忽略清理", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar } = mod;
+    const root = createRoot(rootEl);
+    let resumed = 0;
+    let dismissed = 0;
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskBar, {
+          paneCount: 3,
+          mode: "confirm",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 0,
+          maxRounds: 20,
+          pendingCount: 0,
+          interruptedDeliveries: [
+            {
+              id: "desk-old-1",
+              deskId: "d0",
+              fromTabId: "t1",
+              fromAlias: "Agy",
+              targetTabId: "t3",
+              targetAlias: "Codex",
+              targetAgent: "codex",
+              targetCwd: "/tmp/proj",
+              message: "继续跑完测试",
+              approved: true,
+              roundNumber: 1,
+              maxRounds: 20,
+              savedAt: "2026-12-09T09:00:00Z",
+            },
+          ],
+          activeDeliveries: [],
+          onModeChange: () => {},
+          onToggleAllowAll: () => {},
+          onChangeMaxRounds: () => {},
+          onTogglePause: () => {},
+          onResumeInterrupted: () => (resumed += 1),
+          onDismissInterrupted: () => (dismissed += 1),
+          onOpenLauncher: () => {},
+          onExitDesk: () => {},
+        }),
+      );
+    });
+
+    const banner = doc.querySelector("[data-desk-interrupted-banner='1']")!;
+    assert.ok(banner.textContent?.includes("上次关闭前有"));
+    assert.ok(banner.textContent?.includes("Agy → Codex"));
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-resume-interrupted='1']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-dismiss-interrupted='1']") as HTMLButtonElement).click();
+    });
+    assert.equal(resumed, 1);
+    assert.equal(dismissed, 1);
+
+    await act(async () => root.unmount());
+  });
+});

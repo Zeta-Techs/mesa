@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Users,
@@ -22,6 +23,7 @@ import {
   type DeskMode,
   type DeskPendingDelivery,
   type DeskPendingQuestion,
+  type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
 
@@ -38,6 +40,7 @@ export default function CollabDeskBar({
   maxRounds,
   pendingCount,
   openQuestions = [],
+  interruptedDeliveries = [],
   awaitingPanes = [],
   activeDeliveries,
   history = [],
@@ -46,6 +49,8 @@ export default function CollabDeskBar({
   onChangeMaxRounds,
   onTogglePause,
   onFocusPane,
+  onResumeInterrupted,
+  onDismissInterrupted,
   onAddPane,
   onOpenLauncher,
   onExitDesk,
@@ -58,6 +63,7 @@ export default function CollabDeskBar({
   maxRounds: number;
   pendingCount: number;
   openQuestions?: readonly DeskPendingQuestion[];
+  interruptedDeliveries?: readonly PersistedDeskDeliveryDto[];
   awaitingPanes?: readonly { tabId: string; alias: string }[];
   activeDeliveries: readonly DeskActiveDelivery[];
   history?: readonly DeskHistoryEntry[];
@@ -66,6 +72,8 @@ export default function CollabDeskBar({
   onChangeMaxRounds: (nextCap: number) => void;
   onTogglePause: () => void;
   onFocusPane?: (tabId: string) => void;
+  onResumeInterrupted?: () => void;
+  onDismissInterrupted?: () => void;
   onAddPane?: () => void;
   onOpenLauncher: () => void;
   onExitDesk: () => void;
@@ -332,6 +340,45 @@ export default function CollabDeskBar({
           <X size={13} strokeWidth={1.8} aria-hidden="true" />
         </button>
       </div>
+
+      {interruptedDeliveries.length > 0 && (
+        <div
+          data-desk-interrupted-banner="1"
+          role="region"
+          aria-label="上次中断的跨栏派活单恢复提醒"
+          className="flex basis-full flex-wrap items-center gap-2 rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2.5 py-1 text-micro text-l1"
+        >
+          <RotateCcw size={11.5} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-warn-text" />
+          <span className="min-w-0 flex-1 truncate">
+            上次关闭前有 <strong>{interruptedDeliveries.length}</strong> 张在途派活单未跑完（
+            {interruptedDeliveries
+              .slice(0, 2)
+              .map((d) => `${d.fromAlias} → ${d.targetAlias}`)
+              .join("、")}
+            {interruptedDeliveries.length > 2 ? " 等" : ""}），是否重新派发？
+          </span>
+          {onResumeInterrupted && (
+            <button
+              type="button"
+              data-desk-resume-interrupted="1"
+              onClick={onResumeInterrupted}
+              className="inline-flex items-center gap-1 rounded border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text hover:brightness-105"
+            >
+              <span>重新派发</span>
+            </button>
+          )}
+          {onDismissInterrupted && (
+            <button
+              type="button"
+              data-desk-dismiss-interrupted="1"
+              onClick={onDismissInterrupted}
+              className="rounded border border-hairline bg-canvas/80 px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+            >
+              <span>忽略清理</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -11,9 +11,11 @@
 
 mod cli;
 mod http;
+mod persistence;
 mod questions;
 mod support;
 pub(crate) use cli::helper_desk_cli;
+pub use persistence::PersistedDeskDeliveryDto;
 #[cfg(test)]
 use cli::loopback_http_json;
 #[cfg(test)]
@@ -172,6 +174,10 @@ type EventEmitter = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 struct BrokerInner {
     state: DeskStateSnapshot,
     deliveries: HashMap<String, PendingDelivery>,
+    /// 上次应用退出或崩溃遗留、等待用户在协作桌顶条确认是否重派的中断派活单
+    interrupted: Vec<PersistedDeskDeliveryDto>,
+    /// `<config_root>/desk-deliveries.json` 持久化落盘路径
+    persist_path: Option<PathBuf>,
     /// 同伴中途提问待答池（`desk ask` -> `desk answer` 或界面代答）
     questions: HashMap<String, questions::PendingQuestion>,
     /// 每栏在当前被派活任务内的已提问计数（每次收到新 `desk send` 时重置，防死循环）
@@ -196,6 +202,7 @@ static BROKER: LazyLock<Mutex<Option<BrokerRuntime>>> = LazyLock::new(|| Mutex::
 fn start_broker_with(
     emitter: EventEmitter,
     discovery_override: Option<PathBuf>,
+    persist_override: Option<PathBuf>,
 ) -> Result<BrokerRuntime, String> {
     let server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|e| format!("启动协作桌本机回环服务失败: {e}"))?;
@@ -224,9 +231,16 @@ fn start_broker_with(
             },
         )?;
     }
+    let persist_path = match persist_override {
+        Some(p) => Some(p),
+        None => persistence::default_deliveries_path(),
+    };
+    let interrupted = persistence::load_interrupted_on_boot(persist_path.as_deref());
     let inner = Arc::new(Mutex::new(BrokerInner {
         state: DeskStateSnapshot::default(),
         deliveries: HashMap::new(),
+        interrupted,
+        persist_path,
         questions: HashMap::new(),
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
@@ -282,7 +296,7 @@ fn ensure_running(app: &tauri::AppHandle) -> Result<(Arc<Mutex<BrokerInner>>, u1
     let emitter: EventEmitter = Arc::new(move |ev, val| {
         let _ = app_clone.emit(ev, val);
     });
-    let rt = start_broker_with(emitter, None)?;
+    let rt = start_broker_with(emitter, None, None)?;
     let port = rt.port;
     let inner = rt.inner.clone();
     *guard = Some(rt);
@@ -307,6 +321,7 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     guard.batch_buffers.clear();
     let count = items.len() + q_stopped;
     drop(guard);
+    persistence::flush_persisted_deliveries(inner);
     for d in items {
         close_dispatch_run_ledger(d.run_id.as_deref(), "stopped", None, Some(reason));
         emit_history_entry(
@@ -343,11 +358,11 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     count
 }
 
-/// 应用退出时清理协作桌本机回环服务与 0600 发现文件
+/// 应用退出时清理协作桌本机回环服务与 0600 发现文件，但将在途派活单保留落盘待下次启动恢复
 pub(crate) fn shutdown() {
     let mut guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(rt) = guard.take() {
-        let _ = stop_all_in(&rt.inner, "Mesa 正在退出，协作桌已关闭");
+        persistence::preserve_and_wake_on_shutdown(&rt.inner);
         rt.stop.store(true, Ordering::Release);
         rt.server.unblock();
         if let Some(ref p) = rt.discovery_path {
@@ -441,6 +456,7 @@ fn approve_delivery_in(
         };
         (guard.emitter.clone(), payload, faf)
     };
+    persistence::flush_persisted_deliveries(inner);
     if let Some(ref emit) = emitter {
         emit("desk:deliver", payload);
         if let Some(d) = fire_and_forget_snap {
@@ -534,6 +550,7 @@ fn reject_delivery_in(
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "用户拒绝了本次跨栏派发，请先停下向用户确认".into());
     let elapsed_ms = pending.started_at.elapsed().as_millis() as u64;
+    persistence::flush_persisted_deliveries(inner);
     close_dispatch_run_ledger(pending.run_id.as_deref(), "stopped", None, Some(&err_msg));
     emit_history_entry(
         emitter.as_ref(),
@@ -604,6 +621,7 @@ fn complete_delivery_in(
     let Some(d) = pending else {
         return Ok(());
     };
+    persistence::flush_persisted_deliveries(inner);
     invalidate_git_numstat(&d.target_cwd);
     let delta = compute_git_delta(&d.target_cwd, d.git_baseline.as_ref());
     let changed_files = delta.summary_text;
@@ -761,6 +779,9 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
             g.emitter.clone(),
         )
     };
+    if !orphaned.is_empty() {
+        persistence::flush_persisted_deliveries(inner);
+    }
     for (d, reason) in orphaned {
         close_dispatch_run_ledger(d.run_id.as_deref(), "failed", None, Some(&reason));
         let elapsed_ms = d.started_at.elapsed().as_millis() as u64;
@@ -976,6 +997,45 @@ pub async fn desk_answer_question(
             .unwrap_or_else(|| "用户".into());
         questions::answer_question_in(&inner, Some(question_id.trim()), &answer, &who, None)
             .map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn desk_list_interrupted_deliveries(
+    app: tauri::AppHandle,
+) -> Result<Vec<PersistedDeskDeliveryDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (inner, _) = ensure_running(&app)?;
+        Ok(persistence::list_interrupted_in(&inner))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn desk_clear_interrupted_deliveries(
+    app: tauri::AppHandle,
+    ids: Option<Vec<String>>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (inner, _) = ensure_running(&app)?;
+        persistence::clear_interrupted_in(&inner, ids);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn desk_requeue_interrupted_delivery(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (inner, _) = ensure_running(&app)?;
+        persistence::requeue_interrupted_in(&inner, id.trim())
     })
     .await
     .map_err(|e| e.to_string())?

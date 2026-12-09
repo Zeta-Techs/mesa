@@ -34,6 +34,7 @@ import {
   type DeskReplyItem,
   type DeskReplyReadyPayload,
   type DeskStateSnapshot,
+  type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import {
   equalPaneWeights,
@@ -158,6 +159,7 @@ export function useCollabDesk({
   const [statRefreshSeq, setStatRefreshSeq] = useState(0);
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [openQuestions, setOpenQuestions] = useState<DeskPendingQuestion[]>([]);
+  const [interruptedDeliveries, setInterruptedDeliveries] = useState<PersistedDeskDeliveryDto[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
 
@@ -225,7 +227,41 @@ export function useCollabDesk({
     prevActiveRef.current = deskActive;
   }, [deskActive, clearReplyBuffers]);
 
-  // 栏位数量变化时自动调整列宽权重数组，专注放大目标不在桌内时自动恢复平铺
+  useEffect(() => {
+    if (!deskActive) {
+      setInterruptedDeliveries([]);
+      return;
+    }
+    void invoke<PersistedDeskDeliveryDto[]>("desk_list_interrupted_deliveries")
+      .then((items) => {
+        if (Array.isArray(items)) setInterruptedDeliveries(items);
+      })
+      .catch(() => {});
+  }, [deskActive]);
+
+  const resumeInterruptedDeliveries = useCallback(async () => {
+    const items = [...interruptedDeliveries];
+    let okCount = 0;
+    const remaining: PersistedDeskDeliveryDto[] = [];
+    for (const item of items) {
+      try {
+        await invoke<string>("desk_requeue_interrupted_delivery", { id: item.id });
+        okCount += 1;
+      } catch (e) {
+        remaining.push(item);
+        toast(`恢复「${item.fromAlias} → ${item.targetAlias}」失败：${String(e)}`, "warning");
+      }
+    }
+    setInterruptedDeliveries(remaining);
+    if (okCount > 0) {
+      toast(`已重新派发 ${okCount} 张未完跨栏派活单`, "info");
+    }
+  }, [interruptedDeliveries, toast]);
+
+  const dismissInterruptedDeliveries = useCallback(() => {
+    setInterruptedDeliveries([]);
+    void invoke("desk_clear_interrupted_deliveries", { ids: null }).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!deskActive) return;
     setPaneWeights((prev) =>
@@ -996,6 +1032,7 @@ export function useCollabDesk({
       maxRounds={maxRounds}
       pendingCount={pendingDeliveries.length}
       openQuestions={openQuestions}
+      interruptedDeliveries={interruptedDeliveries}
       awaitingPanes={awaitingPanes}
       activeDeliveries={activeDeliveries}
       history={history}
@@ -1004,6 +1041,8 @@ export function useCollabDesk({
       onChangeMaxRounds={changeMaxRounds}
       onTogglePause={togglePause}
       onFocusPane={focusPane}
+      onResumeInterrupted={resumeInterruptedDeliveries}
+      onDismissInterrupted={dismissInterruptedDeliveries}
       onAddPane={addOnePane}
       onOpenLauncher={onOpenLauncher}
       onExitDesk={onExitDesk}

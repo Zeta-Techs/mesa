@@ -553,6 +553,7 @@ fn handle_send(
         )
     };
 
+    super::persistence::flush_persisted_deliveries(inner);
     if let Some((emit, ev_name)) = emit_event {
         emit(ev_name, emit_payload);
     }

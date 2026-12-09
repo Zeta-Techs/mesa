@@ -87,6 +87,26 @@ export interface DeskPendingDelivery {
   batch?: string | null;
 }
 
+export interface PersistedDeskDeliveryDto {
+  id: string;
+  runId?: string | null;
+  deskId: string;
+  fromTabId: string;
+  fromAlias: string;
+  targetTabId: string;
+  targetAlias: string;
+  targetAgent: string;
+  targetCwd: string;
+  scope?: string[];
+  verifyCmd?: string | null;
+  message: string;
+  approved: boolean;
+  roundNumber: number;
+  maxRounds: number;
+  batch?: string | null;
+  savedAt: string;
+}
+
 export interface DeskPendingQuestion {
   questionId: string;
   deskId: string;
