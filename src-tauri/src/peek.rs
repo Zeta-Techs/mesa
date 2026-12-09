@@ -704,6 +704,116 @@ pub fn helper_peek_cli(args: &[String]) -> i32 {
     }
 }
 
+/// 供协作桌 `desk read <昵称> --diff [--file <路径>]` 复用的工作区改动文件清单 + 智能限流 diff 片段。
+/// 与 `peek changes --worker` 共用同一套 `.ccode/` 过滤、`SMALL_CHANGE_LINES = 150` 大文件跳过、
+/// `OVERVIEW_DIFF_LINES = 120` / `MAX_DIFF_LINES = 300` 行数封顶与全量密钥脱敏。
+pub(crate) fn render_workspace_diff_preview(
+    cwd: &str,
+    project_root_hint: Option<&str>,
+    file: Option<&str>,
+    hint_cmd_prefix: &str,
+) -> Result<String, String> {
+    use std::io::Read as _;
+    let trimmed_cwd = cwd.trim();
+    if trimmed_cwd.is_empty() || trimmed_cwd == "~" {
+        return Err("目标栏工作目录尚未就绪".into());
+    }
+    let dir = Path::new(trimmed_cwd);
+    if !dir.is_dir() {
+        return Err("目标栏工作目录不存在（可能已被清理）".into());
+    }
+    if !is_git_tree(dir) {
+        return Err("目标栏不在 Git 工作树内，无法生成 Git diff 片段".into());
+    }
+    let root = project_root_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "~" && Path::new(s).is_dir())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let common = git(dir, &["rev-parse", "--git-common-dir"])?;
+            let p = Path::new(common.trim());
+            let abs = if p.is_absolute() { p.to_path_buf() } else { dir.join(p) };
+            (abs.file_name().and_then(|n| n.to_str()) == Some(".git"))
+                .then(|| abs.parent().map(Path::to_path_buf))
+                .flatten()
+                .filter(|r| r.is_dir())
+        })
+        .unwrap_or_else(|| dir.to_path_buf());
+
+    let (files, untracked) = changed_files(dir, &root)?;
+    let mut out = String::from("改动文件清单：\n");
+    out.push_str(&render_file_list(&files, &untracked));
+
+    if let Some(raw_file) = file.map(str::trim).filter(|s| !s.is_empty()) {
+        let rel = raw_file
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_string();
+        if rel.is_empty()
+            || rel.starts_with('/')
+            || rel.split('/').any(|seg| seg == "..")
+            || !ours(&rel)
+        {
+            return Err("文件路径无效或超出目标工作区范围".into());
+        }
+        out.push_str(&format!("\n{rel} 的改动片段：\n"));
+        let hunks = diff_hunks(dir, &root, std::slice::from_ref(&rel), MAX_DIFF_LINES);
+        if !hunks.trim().is_empty() {
+            out.push_str(&hunks);
+        } else if untracked.iter().any(|u| u == &rel) {
+            let candidate = dir.join(&rel);
+            let within = match (
+                crate::paths::canonicalize_plain(&candidate),
+                crate::paths::canonicalize_plain(dir),
+            ) {
+                (Ok(c), Ok(r)) => crate::paths::path_within_path(&c, &r),
+                _ => false,
+            };
+            if within && candidate.is_file() {
+                let mut buf = Vec::new();
+                if let Ok(f) = std::fs::File::open(&candidate) {
+                    let _ = f.take(256 * 1024).read_to_end(&mut buf);
+                }
+                if buf.contains(&0) {
+                    out.push_str("（二进制新文件，不展示文本片段）\n");
+                } else {
+                    let text = String::from_utf8_lossy(&buf);
+                    for (idx, line) in text.lines().enumerate() {
+                        if idx >= MAX_DIFF_LINES {
+                            out.push_str(&format!(
+                                "…（新文件超过 {MAX_DIFF_LINES} 行，后面省略）\n"
+                            ));
+                            break;
+                        }
+                        out.push('+');
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
+            }
+        } else {
+            out.push_str("（该文件当前无差异）\n");
+        }
+    } else {
+        let small = small_changes(&files);
+        if !small.is_empty() {
+            out.push_str("\n改动片段（只给改得少的文本文件）：\n");
+            out.push_str(&diff_hunks(dir, &root, &small, OVERVIEW_DIFF_LINES));
+        }
+        if small.len() < files.len() {
+            out.push_str(&format!(
+                "\n其余改动较大的只列了行数（多半是生成的数据或清单）；要看某一个：{hint_cmd_prefix} --file <路径>\n"
+            ));
+        } else if small.is_empty() && !untracked.is_empty() {
+            out.push_str(&format!(
+                "\n新文件尚未暂存；要看某一个新文件：{hint_cmd_prefix} --file <路径>\n"
+            ));
+        }
+    }
+
+    Ok(crate::sessions::redact_sensitive_text(out.trim_end()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

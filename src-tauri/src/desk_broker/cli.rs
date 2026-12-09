@@ -153,7 +153,7 @@ fn caller_identity() -> (Option<String>, Option<String>) {
 
 const DESK_USAGE: &str = "用法（Mesa 多栏协作桌跨栏指挥工具）：
   \"$MESA_DESK_TOOL\" desk list                                                   查看同桌全部栏位（含只读/可写权限、独立分支/共享目录与状态）
-  \"$MESA_DESK_TOOL\" desk read <对方昵称>                                         只读查看对方最新回复与改动摘要
+  \"$MESA_DESK_TOOL\" desk read <对方昵称> [--diff] [--file <路径>]                只读查看对方最新回复、改动摘要或限流代码片段
   \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" [--scope <路径>] [--verify \"<命令>\"] [--batch <批次名>]
                                                                                   异步派发并登记完工自动回信（Mesa 完工后自动核查越界与运行验收命令）
   \"$MESA_DESK_TOOL\" desk send <昵称> \"<消息>\" --wait [--scope <路径>] [--verify \"<命令>\"]
@@ -245,24 +245,72 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
         },
 
         "read" => {
-            let Some(target) = args.get(1).map(String::as_str).filter(|s| !s.trim().is_empty()) else {
+            let mut target = String::new();
+            let mut want_diff = false;
+            let mut file_filter: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--diff" => {
+                        want_diff = true;
+                        i += 1;
+                    }
+                    "--file" => {
+                        let Some(val) = args.get(i + 1) else {
+                            eprintln!("--file 缺少文件路径参数");
+                            return 2;
+                        };
+                        file_filter = Some(val.clone());
+                        want_diff = true;
+                        i += 2;
+                    }
+                    "--to" => {
+                        let Some(val) = args.get(i + 1) else {
+                            eprintln!("--to 缺少目标栏昵称");
+                            return 2;
+                        };
+                        target = val.clone();
+                        i += 2;
+                    }
+                    other if other.starts_with("--") => {
+                        eprintln!("未知选项: {other}\n{DESK_USAGE}");
+                        return 2;
+                    }
+                    pos => {
+                        if target.is_empty() {
+                            target = pos.to_string();
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            if target.trim().is_empty() {
                 eprintln!("缺少对方昵称。\n{DESK_USAGE}");
                 return 2;
-            };
-            let path = format!("/read?target={}", url_encode_simple(target));
-            match loopback_http_json(rec.port, &rec.token, "GET", &path, tab_id.as_deref(), cwd.as_deref(), None, 20) {
+            }
+            let mut path = format!("/read?target={}", url_encode_simple(target.trim()));
+            if want_diff {
+                path.push_str("&diff=1");
+            }
+            if let Some(ref f) = file_filter {
+                path.push_str(&format!("&file={}", url_encode_simple(f)));
+            }
+            match loopback_http_json(rec.port, &rec.token, "GET", &path, tab_id.as_deref(), cwd.as_deref(), None, 25) {
                 Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
-                    let alias = val.get("alias").and_then(|v| v.as_str()).unwrap_or(target);
+                    let alias = val.get("alias").and_then(|v| v.as_str()).unwrap_or(&target);
                     let status = val.get("status").and_then(|v| v.as_str()).unwrap_or("");
                     let reply = val.get("lastReply").and_then(|v| v.as_str()).unwrap_or("");
                     let diff = val.get("changedFiles").and_then(|v| v.as_str()).unwrap_or("");
+                    let diff_preview = val.get("diffPreview").and_then(|v| v.as_str()).unwrap_or("");
                     println!("[{alias} · {status}]");
                     if reply.is_empty() {
                         println!("（暂无回复）");
                     } else {
                         println!("{reply}");
                     }
-                    if !diff.is_empty() {
+                    if !diff_preview.is_empty() {
+                        println!("\n[工作区改动详情]\n{diff_preview}");
+                    } else if !diff.is_empty() {
                         println!("\n[工作区改动摘要]\n{diff}");
                     }
                     0

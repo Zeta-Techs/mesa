@@ -411,4 +411,9 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
   });
   assert.ok(withContract.includes("允许修改范围：src/a.ts"));
   assert.ok(withContract.includes("完工验收命令：npm run typecheck"));
+  assert.ok(winBrief.includes("desk read <昵称> [--diff [--file <路径>]]"));
+  assert.deepEqual(
+    parseDeskShellCommand(`"$MESA_DESK_TOOL" desk read Codex --diff --file src/a.ts`),
+    { sub: "read", target: "Codex", batch: undefined, waitMode: "async" },
+  );
 });

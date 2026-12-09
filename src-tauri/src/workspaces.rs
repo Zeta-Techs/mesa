@@ -5726,6 +5726,9 @@ fn cap_conflict_text(mut text: String) -> (String, bool) {
 pub(crate) fn run_git_raw(repo: &Path, args: &[&str]) -> Result<String, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
     let mut cmd = crate::process::background_command(git);
+    if crate::git_info::is_readonly_git_args(args) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
     cmd.arg("-C")
         .arg(repo)
         .args(["-c", "core.quotepath=false"])

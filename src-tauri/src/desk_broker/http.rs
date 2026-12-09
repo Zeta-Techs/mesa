@@ -149,12 +149,23 @@ fn handle_list(
 }
 
 fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) {
-    let target_q = query
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("target="))
-        .map(url_decode_simple)
-        .unwrap_or_default();
-    let (alias, cwd, last_reply, status) = {
+    let mut target_q = String::new();
+    let mut want_diff = false;
+    let mut file_q: Option<String> = None;
+    for kv in query.split('&') {
+        if let Some(v) = kv.strip_prefix("target=") {
+            target_q = url_decode_simple(v);
+        } else if let Some(v) = kv.strip_prefix("diff=") {
+            want_diff = matches!(v, "1" | "true");
+        } else if let Some(v) = kv.strip_prefix("file=") {
+            let decoded = url_decode_simple(v);
+            if !decoded.trim().is_empty() {
+                file_q = Some(decoded);
+                want_diff = true;
+            }
+        }
+    }
+    let (alias, cwd, last_reply, status, root_hint) = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.state.active {
             let _ = rq.respond(json_resp(
@@ -163,12 +174,24 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
             ));
             return;
         }
+        let main_cwd = guard
+            .state
+            .panes
+            .iter()
+            .find(|p| {
+                !p.isolated_worktree
+                    && !p.branch.as_deref().is_some_and(|b| b.starts_with("desk/"))
+                    && !p.cwd.trim().is_empty()
+                    && p.cwd.trim() != "~"
+            })
+            .map(|p| p.cwd.clone());
         match resolve_target(&guard.state, &target_q) {
             Ok(p) => (
                 p.alias.clone(),
                 p.cwd.clone(),
                 redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS)),
                 pane_status_label(p, false).to_string(),
+                main_cwd,
             ),
             Err(e) => {
                 let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
@@ -177,6 +200,24 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
         }
     };
     let diff = git_changes_summary(&cwd);
+    let diff_preview = if want_diff {
+        let hint_cmd = format!("\"$MESA_DESK_TOOL\" desk read {alias} --diff");
+        match crate::peek::render_workspace_diff_preview(
+            &cwd,
+            root_hint.as_deref(),
+            file_q.as_deref(),
+            &hint_cmd,
+        ) {
+            Ok(preview) => Some(preview),
+            Err(e) if file_q.is_some() && e.contains("路径无效") => {
+                let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
+                return;
+            }
+            Err(e) => Some(redact_sensitive_text(&e)),
+        }
+    } else {
+        None
+    };
     let _ = rq.respond(json_resp(
         200,
         serde_json::json!({
@@ -185,6 +226,7 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
             "status": status,
             "lastReply": last_reply,
             "changedFiles": diff,
+            "diffPreview": diff_preview,
         }),
     ));
 }

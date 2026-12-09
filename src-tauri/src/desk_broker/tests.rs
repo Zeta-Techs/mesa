@@ -647,3 +647,117 @@ fn git_changes_summary_since_excludes_preexisting_and_captures_staged_and_commit
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn read_diff_reuses_peek_smart_hunks_skips_huge_files_and_blocks_path_traversal() {
+    let dir = std::env::temp_dir().join(format!(
+        "mesa-desk-read-diff-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = crate::process::background_command("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.email", "test@mesa.local"]);
+    run_git(&["config", "user.name", "Mesa Test"]);
+    fs::write(dir.join("small.rs"), "fn main() {\n    println!(\"old\");\n}\n").unwrap();
+    fs::write(dir.join("huge.json"), "{\n}\n").unwrap();
+    run_git(&["add", "small.rs", "huge.json"]);
+    run_git(&["commit", "-q", "-m", "initial"]);
+
+    // 修改 small.rs（含疑似密钥，验证输出必过脱敏）与 >150 行的 huge.json，再加一个未跟踪新文件与 .ccode 台账
+    fs::write(
+        dir.join("small.rs"),
+        "fn main() {\n    let k = \"sk-proj-1234567890abcdefghijklmnopqrstuvwxyz\";\n    println!(\"new\");\n}\n",
+    )
+    .unwrap();
+    let big_body: String = (0..180).map(|i| format!("  \"k{i}\": {i},\n")).collect();
+    fs::write(dir.join("huge.json"), format!("{{\n{big_body}}}\n")).unwrap();
+    fs::write(dir.join("fresh.ts"), "export const ok = true;\n").unwrap();
+    fs::create_dir_all(dir.join(".ccode")).unwrap();
+    fs::write(dir.join(".ccode/internal.md"), "hidden\n").unwrap();
+
+    let cwd = dir.to_string_lossy().into_owned();
+    let mut st = sample_state("confirm", false, 20);
+    st.panes[0].cwd = cwd.clone();
+    st.panes[2].cwd = cwd;
+    let tb = TestBroker::start(st);
+
+    // 1. 概貌 diff=1：展示 small.rs 片段并脱敏，跳过 180 行的 huge.json 片段且彻底隐藏 .ccode/
+    let (code, res) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "GET",
+        "/read?target=Codex&diff=1",
+        Some("t-agy"),
+        None,
+        None,
+        10,
+    )
+    .unwrap();
+    assert_eq!(code, 200);
+    let preview = res["diffPreview"].as_str().unwrap();
+    assert!(preview.contains("small.rs"), "应列出小文件：{preview}");
+    assert!(preview.contains("huge.json"), "清单仍应列出大文件加减行数：{preview}");
+    assert!(preview.contains("fresh.ts"), "清单应列出未跟踪新文件：{preview}");
+    assert!(!preview.contains(".ccode"), "绝不暴露 .ccode 台账：{preview}");
+    assert!(preview.contains("println!(\"new\")"), "应展示小文件改动片段：{preview}");
+    assert!(!preview.contains("1234567890abcdefghijklmnopqrstuvwxyz"), "片段中的密钥必须脱敏：{preview}");
+    assert!(!preview.contains("\"k120\""), "概貌模式不得把 >150 行大文件灌进片段：{preview}");
+
+    // 2. 指定 --file fresh.ts：可查看未暂存新文件正文
+    let (code_new, res_new) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "GET",
+        "/read?target=Codex&diff=1&file=fresh.ts",
+        Some("t-agy"),
+        None,
+        None,
+        10,
+    )
+    .unwrap();
+    assert_eq!(code_new, 200);
+    assert!(res_new["diffPreview"].as_str().unwrap().contains("+export const ok = true;"));
+
+    // 3. 路径穿越与 .ccode 读取必须 400 硬拒
+    let (code_bad, _) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "GET",
+        "/read?target=Codex&diff=1&file=..%2Fsecret.txt",
+        Some("t-agy"),
+        None,
+        None,
+        10,
+    )
+    .unwrap();
+    assert_eq!(code_bad, 400);
+
+    let (code_ccode, _) = loopback_http_json(
+        tb.rt.port,
+        &tb.rt.token,
+        "GET",
+        "/read?target=Codex&diff=1&file=.ccode%2Finternal.md",
+        Some("t-agy"),
+        None,
+        None,
+        10,
+    )
+    .unwrap();
+    assert_eq!(code_ccode, 400);
+
+    let _ = fs::remove_dir_all(&dir);
+}

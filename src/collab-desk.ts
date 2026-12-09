@@ -309,7 +309,7 @@ export function buildDeskBriefingPrompt(
     `[Mesa 多栏协作桌环境：你当前位于「${me.alias}」栏，拥有跨栏指挥权]\n` +
     dutyLine +
     `同桌同伴（各自独立完整对话）：${peerLines.join("；")}\n` +
-    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论 ${toolCmd} desk read <昵称> ｜ 异步派活（立即返回、完工自动核验并回信） ${toolCmd} desk send <昵称> "<消息>" [--scope <允许路径>] [--verify "<验收命令>"] [--batch <批次名>]\n` +
+    `跨栏命令：查状态 ${toolCmd} desk list ｜ 看结论/改动片段 ${toolCmd} desk read <昵称> [--diff [--file <路径>]] ｜ 异步派活（立即返回、完工自动核验并回信） ${toolCmd} desk send <昵称> "<消息>" [--scope <允许路径>] [--verify "<验收命令>"] [--batch <批次名>]\n` +
     winBashNote +
     `派施工任务建议带上 --scope（如 src/a.ts,tests/a.test.ts）与 --verify（如 "npm run typecheck"），对方完工后 Mesa 会独立核查越界与运行验收命令并把结论置顶送回（严禁在消息中放 API 密钥）；发完直接结束本轮等待自动回信，切勿设闹钟或循环轮询。\n` +
     `[协作桌环境说明结束]\n\n`
