@@ -12,6 +12,8 @@ import {
   type DeskMode,
   type DeskPaneConfig,
 } from "./collab-desk.ts";
+import { pathWithin, samePath } from "./path-utils.ts";
+import type { CodingOverviewDto, PortInfoDto } from "./types.ts";
 
 export const DESK_ACTIVE_LAYOUT_KEY = "ccode.collabDesk.activeLayout.v1";
 export const MIN_DESK_PANE_PCT = 16;
@@ -207,4 +209,68 @@ export function parseDeskShellCommand(
   const posMatch = /^("[^"]+"|'[^']+'|\S+)/.exec(cleaned);
   const target = posMatch ? stripQuotes(posMatch[1]!) : undefined;
   return { sub, target: target || undefined, batch, waitMode };
+}
+
+export interface DeskPaneGitStat {
+  add: number;
+  del: number;
+}
+
+export interface WorktreeMergeTarget {
+  repoPath: string;
+  worktreePath: string;
+  branch: string;
+  baseBranch: string;
+  head: string | null;
+  dirty: boolean;
+}
+
+/** 从编程总览中识别当前目录是否属于某个独立工作树（非主仓且非基准分支） */
+export function findWorktreeForCwd(
+  cwd: string | null | undefined,
+  overviews: readonly CodingOverviewDto[],
+  isWindows: boolean,
+): WorktreeMergeTarget | null {
+  const clean = cwd?.trim();
+  if (!clean || clean === "~") return null;
+  for (const ov of overviews) {
+    if (!ov?.isRepo || !ov.repoPath) continue;
+    const base = ov.baseBranch?.trim() || "main";
+    for (const wt of ov.worktrees ?? []) {
+      if (wt.isPrimary || wt.isBase || !wt.branch) continue;
+      if (samePath(wt.path, clean, isWindows) || pathWithin(clean, wt.path, isWindows)) {
+        if (wt.branch === base) return null;
+        return {
+          repoPath: ov.repoPath,
+          worktreePath: wt.path,
+          branch: wt.branch,
+          baseBranch: base,
+          head: wt.head ?? null,
+          dirty: Boolean(wt.dirty),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/** 匹配归属于指定协作桌栏位工作目录的本地监听端口（忽略 ~ 等泛目录防误标） */
+export function findPaneListeningPort(
+  paneCwd: string | null | undefined,
+  ports: readonly PortInfoDto[],
+  isWindows: boolean,
+): { port: number; url: string; label: string } | null {
+  const clean = paneCwd?.trim();
+  if (!clean || clean === "~" || clean === "/") return null;
+  const hit = ports.find(
+    (p) =>
+      p.cwd &&
+      (samePath(p.cwd, clean, isWindows) || pathWithin(p.cwd, clean, isWindows)),
+  );
+  if (!hit) return null;
+  return {
+    port: hit.port,
+    url: `http://127.0.0.1:${hit.port}`,
+    label: hit.ownerLabel || hit.process || `:${hit.port}`,
+  };
 }

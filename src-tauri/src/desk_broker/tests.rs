@@ -469,3 +469,10 @@ fn async_reject_notifies_commander_via_reply_ready() {
     }
     assert!(saw_rejected_reply, "异步派发被拒绝也应回信通知指挥栏");
 }
+
+#[test]
+fn parse_git_numstat_sums_text_and_ignores_binary_dashes() {
+    let sample = "12\t3\tsrc/a.ts\n-\t-\tassets/logo.png\n5\t8\tsrc/b.rs\n";
+    let st = support::parse_git_numstat(sample);
+    assert_eq!(st, DeskPaneGitStat { add: 17, del: 11 });
+}

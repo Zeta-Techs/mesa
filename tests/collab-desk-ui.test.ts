@@ -12,6 +12,7 @@ const bundle = await build({
       export { default as CollabDeskBar } from './src/components/CollabDeskBar';
       export { default as CollabDeskPaneHead, CollabDeskSlimStrip } from './src/components/CollabDeskPaneHead';
       export { default as CollabDeskLauncher } from './src/components/CollabDeskLauncher';
+      export { default as GitWorktreeMergeBar } from './src/components/GitWorktreeMergeBar';
       export { useAppStore } from './src/store';
     `,
     resolveDir: process.cwd(),
@@ -443,6 +444,74 @@ test("CollabDeskPaneHead 放大钮与 CollabDeskSlimStrip 44px 状态竖条支�
     assert.equal(zoomToggles, 1);
     assert.equal(stripFocus, 1);
     assert.equal(stripRestore, 1);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("CollabDeskPaneHead 展示 +add -del 与 :port 徽章，GitWorktreeMergeBar 渲染合回主分支入口", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskPaneHead, GitWorktreeMergeBar } = mod;
+    const root = createRoot(rootEl);
+    const openedUrls: string[] = [];
+
+    await act(async () => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(CollabDeskPaneHead, {
+            tabId: "t3",
+            paneIndex: 2,
+            focused: true,
+            alias: "Codex",
+            canCommand: false,
+            allowAllCommand: false,
+            branch: "desk/codex-01",
+            gitStat: { add: 42, del: 11 },
+            listeningPort: { port: 5173, url: "http://127.0.0.1:5173", label: "Vite" },
+            busy: false,
+            awaitingConfirm: false,
+            allTabs: [{ id: "t3", title: "Codex" }],
+            usedTabIds: new Set(["t3"]),
+            peers: [],
+            hasLatestReply: false,
+            pendingDelivery: null,
+            onSelectTab: () => {},
+            onRenameAlias: () => {},
+            onToggleCommand: () => {},
+            onManualForward: () => {},
+            onApproveDelivery: () => {},
+            onRejectDelivery: () => {},
+            onOpenPort: (u: string) => openedUrls.push(u),
+            onClosePane: () => {},
+          }),
+          createElement(GitWorktreeMergeBar, {
+            target: {
+              repoPath: "/repo",
+              worktreePath: "/repo-wt/codex",
+              branch: "desk/codex-01",
+              baseBranch: "main",
+              head: "abc1234",
+              dirty: false,
+            },
+            onInsertToChat: () => {},
+          }),
+        ),
+      );
+    });
+
+    const stat = doc.querySelector("[data-desk-git-stat='t3']")!;
+    assert.ok(stat.textContent?.includes("+42"));
+    assert.ok(stat.textContent?.includes("-11"));
+    const portBtn = doc.querySelector("[data-desk-port='5173']") as HTMLButtonElement;
+    assert.ok(portBtn);
+    await act(async () => portBtn.click());
+    assert.deepEqual(openedUrls, ["http://127.0.0.1:5173"]);
+
+    const mergeBar = doc.querySelector("[data-git-worktree-bar='1']")!;
+    assert.ok(mergeBar.textContent?.includes("desk/codex-01"));
+    assert.ok(doc.querySelector("[data-git-merge-base='1']")?.textContent?.includes("合回 main"));
 
     await act(async () => root.unmount());
   });

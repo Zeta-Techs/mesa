@@ -93,7 +93,7 @@ import RightPaneTasks, {
 } from "../components/RightPaneTasks";
 import { useCollabDesk } from "../components/useCollabDesk";
 import { MAX_DESK_PANES, sanitizeDeskPaneIds } from "../collab-desk";
-import { loadPersistedDeskLayout } from "../collab-desk-layout";
+import { findWorktreeForCwd, loadPersistedDeskLayout } from "../collab-desk-layout";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -907,6 +907,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [codingOverviews, setCodingOverviews] = useState<CodingOverviewDto[]>(
     [],
   );
+  const [gitCwdOverview, setGitCwdOverview] = useState<CodingOverviewDto | null>(null);
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
@@ -928,6 +929,36 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       cancelled = true;
     };
   }, [visible, gitPanelCwd]);
+  useEffect(() => {
+    if (!visible || !rightOpen || rightActive !== "git" || !gitPanelCwd || gitPanelCwd === "~") {
+      setGitCwdOverview(null);
+      return;
+    }
+    if (findWorktreeForCwd(gitPanelCwd, codingOverviews, IS_WINDOWS)) {
+      setGitCwdOverview(null);
+      return;
+    }
+    let cancelled = false;
+    loadCodingOverview(gitPanelCwd)
+      .then((ov) => {
+        if (!cancelled) setGitCwdOverview(ov?.isRepo ? ov : null);
+      })
+      .catch(() => {
+        if (!cancelled) setGitCwdOverview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, rightOpen, rightActive, gitPanelCwd, codingOverviews]);
+  const gitWorktreeMerge = useMemo(
+    () =>
+      findWorktreeForCwd(
+        gitPanelCwd,
+        gitCwdOverview ? [gitCwdOverview, ...codingOverviews] : codingOverviews,
+        IS_WINDOWS,
+      ),
+    [gitPanelCwd, gitCwdOverview, codingOverviews],
+  );
   const gitPanelOpenPr = cwdIsCodingWorktree(
     gitPanelCwd,
     codingOverviews,
@@ -1264,8 +1295,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     };
     add(activeCwd);
     add(gitPanelCwd);
+    for (const pid of visiblePaneIds) {
+      add(statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd);
+    }
     return roots;
-  }, [activeCwd, gitPanelCwd]);
+  }, [activeCwd, gitPanelCwd, visiblePaneIds, statuses, tabs]);
   const portRootsRef = useRef(portRoots);
   portRootsRef.current = portRoots;
 
@@ -2867,6 +2901,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setFocusedPaneId(tabId);
       openRightModule("git");
     },
+    bgPorts: sortedBgPorts,
+    onOpenPort: (url) => void openUrl(url).catch(() => {}),
     onInterruptPane: (tabId) => chatInterrupt(tabId),
     onRelaunchPaneModel: (tabId, nextModel) => {
       tabActionsRef.current.get(tabId)?.relaunchWith({ model: nextModel });
@@ -6642,6 +6678,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             }
             recentTouchedFiles={sessionTouchedFiles}
             onOpenPr={gitPanelOpenPr}
+            worktreeMerge={gitWorktreeMerge}
             onOpenReview={(path, runId) => {
               setReviewAction(null);
               setReviewReturn(null);

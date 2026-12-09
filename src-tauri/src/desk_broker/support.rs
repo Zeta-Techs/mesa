@@ -3,9 +3,83 @@
 use super::{DeskPaneSnapshot, DeskStateSnapshot, EventEmitter, MAX_DIFF_CHARS};
 use crate::sessions::redact_sensitive_text;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeskPaneGitStat {
+    pub add: u32,
+    pub del: u32,
+}
+
+static NUMSTAT_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Option<DeskPaneGitStat>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+const NUMSTAT_TTL: Duration = Duration::from_secs(5);
+
+pub(super) fn invalidate_git_numstat(cwd: &str) {
+    let key = cwd.trim();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = NUMSTAT_CACHE.lock() {
+        g.remove(key);
+    }
+}
+
+pub(super) fn parse_git_numstat(stdout: &str) -> DeskPaneGitStat {
+    let mut stat = DeskPaneGitStat::default();
+    for line in stdout.lines() {
+        let mut cols = line.split('\t');
+        let Some(a) = cols.next() else { continue };
+        let Some(d) = cols.next() else { continue };
+        if let Ok(n) = a.trim().parse::<u32>() {
+            stat.add = stat.add.saturating_add(n);
+        }
+        if let Ok(n) = d.trim().parse::<u32>() {
+            stat.del = stat.del.saturating_add(n);
+        }
+    }
+    stat
+}
+
+/// 带 5 秒缓存的只读工作区增删行统计（严格带 `GIT_OPTIONAL_LOCKS=0`，绝不抢索引锁）。
+pub(super) fn fast_git_numstat(cwd: &str) -> Option<DeskPaneGitStat> {
+    let key = cwd.trim();
+    if key.is_empty() || key == "~" {
+        return None;
+    }
+    if let Ok(g) = NUMSTAT_CACHE.lock() {
+        if let Some((at, cached)) = g.get(key) {
+            if at.elapsed() < NUMSTAT_TTL {
+                return *cached;
+            }
+        }
+    }
+    let dir = PathBuf::from(crate::sessions::expand_tilde(key));
+    let computed = if !dir.is_dir() || fast_git_branch(key).is_none() {
+        None
+    } else {
+        let run = |args: &[&str]| {
+            let mut cmd = crate::process::background_command("git");
+            cmd.current_dir(&dir).env("GIT_OPTIONAL_LOCKS", "0").args(args);
+            cmd.output().ok().filter(|o| o.status.success())
+        };
+        let out = run(&["diff", "--numstat", "HEAD"]).or_else(|| run(&["diff", "--numstat"]));
+        out.map(|o| parse_git_numstat(&String::from_utf8_lossy(&o.stdout)))
+    };
+    if let Ok(mut g) = NUMSTAT_CACHE.lock() {
+        if g.len() > 64 {
+            g.retain(|_, (at, _)| at.elapsed() < NUMSTAT_TTL);
+        }
+        g.insert(key.to_string(), (Instant::now(), computed));
+    }
+    computed
+}
 
 const DISCOVERY_FILE: &str = "desk-broker.json";
 

@@ -17,8 +17,9 @@ use cli::loopback_http_json;
 use cli::url_decode_simple;
 use support::{
     clip_chars, discovery_path, emit_history_entry, emit_reply_ready, fast_git_branch,
-    git_changes_summary, header_val, json_resp, resolve_caller, resolve_target,
-    write_discovery_file, DeliveryOutcome, DeskReplyItem, DiscoveryRecord, SendRequestBody,
+    fast_git_numstat, git_changes_summary, header_val, invalidate_git_numstat, json_resp,
+    resolve_caller, resolve_target, write_discovery_file, DeliveryOutcome, DeskPaneGitStat,
+    DeskReplyItem, DiscoveryRecord, SendRequestBody,
 };
 
 use crate::sessions::redact_sensitive_text;
@@ -114,6 +115,7 @@ pub struct DeskBrokerInfoDto {
     pub port: Option<u16>,
     pub tool_path: Option<String>,
     pub pane_branches: HashMap<String, String>,
+    pub pane_stats: HashMap<String, DeskPaneGitStat>,
 }
 
 #[derive(Debug, Clone)]
@@ -974,6 +976,7 @@ fn complete_delivery_in(
     let Some(d) = pending else {
         return Ok(());
     };
+    invalidate_git_numstat(&d.target_cwd);
     let changed_files = git_changes_summary(&d.target_cwd);
     let clean_reply = redact_sensitive_text(&clip_chars(&reply_text, MAX_REPLY_CHARS));
     let clean_err = error
@@ -1055,9 +1058,11 @@ pub async fn desk_sync_state(
                 port: None,
                 tool_path,
                 pane_branches: HashMap::new(),
+                pane_stats: HashMap::new(),
             });
         }
         let mut pane_branches = HashMap::new();
+        let mut pane_stats = HashMap::new();
         for p in &mut state.panes {
             if p.branch.as_deref().map(str::trim).unwrap_or("").is_empty() && !p.cwd.is_empty() {
                 if let Some(br) = fast_git_branch(&p.cwd) {
@@ -1066,6 +1071,11 @@ pub async fn desk_sync_state(
             }
             if let Some(ref br) = p.branch {
                 pane_branches.insert(p.tab_id.clone(), br.clone());
+                if let Some(st) = fast_git_numstat(&p.cwd) {
+                    if st.add > 0 || st.del > 0 {
+                        pane_stats.insert(p.tab_id.clone(), st);
+                    }
+                }
             }
         }
         let (inner, port) = ensure_running(&app)?;
@@ -1090,6 +1100,7 @@ pub async fn desk_sync_state(
             port: Some(port),
             tool_path,
             pane_branches,
+            pane_stats,
         })
     })
     .await

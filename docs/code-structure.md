@@ -45,6 +45,7 @@ components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题
 components/GitPanel.tsx    # 改动面板（TerminalPage 右栏 / SessionsPage / 底栏摘要 GitSummary）：git_status 分组、逐文件 diff 与逐 hunk 暂存（apply_hunk）、丢弃 / 取消暂存、
+components/GitWorktreeMergeBar.tsx # 独立分支工作树合回条（挂载在 GitPanel 顶部）：复用 coding_merge_into_base / coding_remove_worktree / git_abort_merge，提供一键合回主分支、合并后顺手清理临时工作树与分支、以及冲突时一键让 AI 解冲突或撤销合并（tests/collab-desk-ui.test.ts）
                              # AI 写提交信息（ai_commit_message）、提交与推送、合并冲突态（git_abort_merge）、提货单登记（register_artifact）、图片改动双栏（ImagePairView）
 components/ImagePairView.tsx # 图片改动左右对比（GitPanel / WorkspaceReviewView）：git_image_pair 取基准版与当前版，棋盘格底；isImagePath 与后端 git_info::is_image_path 同一清单
 components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4700+ 行）：工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、

@@ -4,6 +4,7 @@ import {
   Check,
   Crown,
   GitBranch,
+  Globe,
   Maximize2,
   Minimize2,
   Pencil,
@@ -36,6 +37,8 @@ export default function CollabDeskPaneHead({
   canCommand,
   allowAllCommand,
   branch,
+  gitStat,
+  listeningPort,
   busy,
   awaitingConfirm,
   busyElapsedMs = 0,
@@ -58,6 +61,7 @@ export default function CollabDeskPaneHead({
   onInterruptPane,
   onSwitchModelRetry,
   onInspectBranch,
+  onOpenPort,
   onClosePane,
 }: {
   tabId: string;
@@ -67,6 +71,8 @@ export default function CollabDeskPaneHead({
   canCommand: boolean;
   allowAllCommand: boolean;
   branch?: string | null;
+  gitStat?: { add: number; del: number } | null;
+  listeningPort?: { port: number; url: string; label: string } | null;
   busy: boolean;
   awaitingConfirm: boolean;
   busyElapsedMs?: number;
@@ -89,6 +95,7 @@ export default function CollabDeskPaneHead({
   onInterruptPane?: () => void;
   onSwitchModelRetry?: (nextModel: string) => void;
   onInspectBranch?: () => void;
+  onOpenPort?: (url: string) => void;
   onClosePane: () => void;
 }) {
   const [editingAlias, setEditingAlias] = useState(false);
@@ -225,11 +232,31 @@ export default function CollabDeskPaneHead({
             type="button"
             data-desk-branch={tabId}
             onClick={() => onInspectBranch?.()}
-            className="hidden max-w-[7rem] shrink-0 items-center gap-0.5 truncate rounded bg-inset/80 px-1.5 py-0.5 font-mono text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 lg:inline-flex"
-            title={`当前分支：${branch}（点击在右侧打开这一栏的改动与 Git 面板）`}
+            className="hidden max-w-[10rem] shrink-0 items-center gap-1 truncate rounded bg-inset/80 px-1.5 py-0.5 font-mono text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 lg:inline-flex"
+            title={`当前分支：${branch}（点击在右侧打开这一栏的改动、逐行批注与合回主分支面板）`}
           >
             <GitBranch size={9.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
             <span className="truncate">{branch}</span>
+            {gitStat && (gitStat.add > 0 || gitStat.del > 0) && (
+              <span data-desk-git-stat={tabId} className="shrink-0 tabular-nums">
+                {gitStat.add > 0 && <span className="text-done">+{gitStat.add}</span>}
+                {gitStat.add > 0 && gitStat.del > 0 ? " " : ""}
+                {gitStat.del > 0 && <span className="text-err-text">-{gitStat.del}</span>}
+              </span>
+            )}
+          </button>
+        )}
+
+        {listeningPort && (
+          <button
+            type="button"
+            data-desk-port={listeningPort.port}
+            onClick={() => onOpenPort?.(listeningPort.url)}
+            title={`这一栏正在监听本地端口 ${listeningPort.port}（${listeningPort.label}），点击打开预览`}
+            className="hidden shrink-0 items-center gap-1 rounded bg-done/12 px-1.5 py-0.5 font-mono text-micro text-done transition-colors hover:bg-done/20 sm:inline-flex"
+          >
+            <Globe size={9.5} strokeWidth={2} aria-hidden="true" className="shrink-0" />
+            <span>:{listeningPort.port}</span>
           </button>
         )}
 

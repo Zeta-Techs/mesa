@@ -27,11 +27,13 @@ import {
 import {
   computePaneFlexLayout,
   equalPaneWeights,
+  findPaneListeningPort,
+  findWorktreeForCwd,
   normalizePaneWeights,
   parseDeskShellCommand,
   resizeAdjacentPanes,
 } from "../src/collab-desk-layout.ts";
-import type { Profile } from "../src/types.ts";
+import type { CodingOverviewDto, PortInfoDto, Profile } from "../src/types.ts";
 
 const PANES: DeskPaneSnapshot[] = [
   {
@@ -324,4 +326,39 @@ test("collab-desk-layout：多栏列宽拖拽、专注放大 44px 竖条布局�
   assert.deepEqual(c3, { sub: "read", target: "Codex", batch: undefined, waitMode: "async" });
   assert.deepEqual(parseDeskShellCommand(`"$MESA_DESK_TOOL" desk list`), { sub: "list" });
   assert.equal(parseDeskShellCommand("npm test"), null);
+
+  // 独立分支工作树识别（排除主仓与基准分支，命中非主工作树子目录）
+  const overviews = [
+    {
+      isRepo: true,
+      repoPath: "/repo",
+      baseBranch: "main",
+      worktrees: [
+        { path: "/repo", branch: "main", head: "aaa", isPrimary: true, isBase: true, dirty: false },
+        { path: "/repo-wt/codex", branch: "desk/codex-01", head: "bbb", isPrimary: false, isBase: false, dirty: true },
+      ],
+    },
+  ] as unknown as CodingOverviewDto[];
+  assert.equal(findWorktreeForCwd("/repo", overviews, false), null);
+  const wt = findWorktreeForCwd("/repo-wt/codex/src", overviews, false);
+  assert.deepEqual(wt, {
+    repoPath: "/repo",
+    worktreePath: "/repo-wt/codex",
+    branch: "desk/codex-01",
+    baseBranch: "main",
+    head: "bbb",
+    dirty: true,
+  });
+
+  // 本地监听端口按工作目录归属匹配（忽略 ~）
+  const ports = [
+    { port: 5173, protocol: "tcp", pid: 100, process: "vite", cwd: "/repo-wt/codex", ownerLabel: "Vite", ownerKind: "project" },
+  ] as unknown as PortInfoDto[];
+  assert.equal(findPaneListeningPort("~", ports, false), null);
+  assert.equal(findPaneListeningPort("/repo", ports, false), null);
+  assert.deepEqual(findPaneListeningPort("/repo-wt/codex", ports, false), {
+    port: 5173,
+    url: "http://127.0.0.1:5173",
+    label: "Vite",
+  });
 });

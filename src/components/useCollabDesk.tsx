@@ -34,11 +34,14 @@ import {
 import {
   computePaneFlexLayout,
   equalPaneWeights,
+  findPaneListeningPort,
   normalizePaneWeights,
   resizeAdjacentPanes,
   savePersistedDeskLayout,
+  type DeskPaneGitStat,
   type PersistedDeskLayout,
 } from "../collab-desk-layout";
+import type { PortInfoDto } from "../types";
 
 interface TabLite {
   id: string;
@@ -69,6 +72,8 @@ export function useCollabDesk({
   onSwitchPaneTab,
   onClosePaneAt,
   onInspectPaneBranch,
+  bgPorts = [],
+  onOpenPort,
   onInterruptPane,
   onRelaunchPaneModel,
   getPaneModels,
@@ -94,6 +99,8 @@ export function useCollabDesk({
   onSwitchPaneTab: (paneIdx: number, nextTabId: string) => void;
   onClosePaneAt: (tabId: string) => void;
   onInspectPaneBranch: (tabId: string) => void;
+  bgPorts?: readonly PortInfoDto[];
+  onOpenPort?: (url: string) => void;
   onInterruptPane?: (tabId: string) => void;
   onRelaunchPaneModel?: (tabId: string, nextModel: string) => void;
   getPaneModels?: (tabId: string) => readonly string[];
@@ -138,6 +145,7 @@ export function useCollabDesk({
   );
   const [zoomedTabId, setZoomedTabId] = useState<string | null>(null);
   const [autoBranches, setAutoBranches] = useState<Record<string, string>>({});
+  const [paneStats, setPaneStats] = useState<Record<string, DeskPaneGitStat>>({});
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
@@ -374,21 +382,24 @@ export function useCollabDesk({
         };
     const delay = deskActive ? 120 : 0;
     const t = window.setTimeout(() => {
-      void invoke<{ paneBranches?: Record<string, string> }>("desk_sync_state", { state })
+      void invoke<{ paneBranches?: Record<string, string>; paneStats?: Record<string, DeskPaneGitStat> }>("desk_sync_state", { state })
         .then((info) => {
+          if (!deskActive) return;
           const map = info?.paneBranches;
-          if (!map || !deskActive) return;
-          setAutoBranches((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const [k, v] of Object.entries(map)) {
-              if (v && next[k] !== v) {
-                next[k] = v;
-                changed = true;
+          if (map) {
+            setAutoBranches((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const [k, v] of Object.entries(map)) {
+                if (v && next[k] !== v) {
+                  next[k] = v;
+                  changed = true;
+                }
               }
-            }
-            return changed ? next : prev;
-          });
+              return changed ? next : prev;
+            });
+          }
+          if (info?.paneStats) setPaneStats(info.paneStats);
         })
         .catch(() => {});
     }, delay);
@@ -1087,6 +1098,8 @@ export function useCollabDesk({
         canCommand={snap?.canCommand ?? paneIdx === 0}
         allowAllCommand={allowAllCommand}
         branch={snap?.branch ?? null}
+        gitStat={paneStats[tabId] ?? null}
+        listeningPort={findPaneListeningPort(snap?.cwd, bgPorts, IS_WINDOWS)}
         busy={Boolean(snap?.busy)}
         awaitingConfirm={Boolean(snap?.awaitingConfirm)}
         busyElapsedMs={busyElapsedMs}
@@ -1115,6 +1128,7 @@ export function useCollabDesk({
           onRelaunchPaneModel ? (nextModel) => handleSwitchModelRetry(tabId, nextModel) : undefined
         }
         onInspectBranch={() => onInspectPaneBranch(tabId)}
+        onOpenPort={onOpenPort}
         onClosePane={() => onClosePaneAt(tabId)}
       />
     );

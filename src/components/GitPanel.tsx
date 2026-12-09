@@ -49,6 +49,8 @@ import {
 } from "./PageFrame";
 import { confirmDialog } from "./ConfirmDialog";
 import ImagePairView, { isImagePath } from "./ImagePairView";
+import GitWorktreeMergeBar from "./GitWorktreeMergeBar";
+import type { WorktreeMergeTarget } from "../collab-desk-layout";
 import { useAppStore } from "../store";
 import { defaultCommitMessage } from "../git-commit-message";
 import { GitInstallOffer } from "../dep-install";
@@ -442,6 +444,7 @@ function GitPanel({
   onOpenFile,
   onOpenReview,
   onOpenPr,
+  worktreeMerge,
   onInsertToChat,
   recentTouchedFiles,
   readOnly = false,
@@ -458,6 +461,8 @@ function GitPanel({
   onOpenReview?: (cwd: string, runId?: string | null) => void;
   /** 编程工作树推送成功后打开 PR；缺省不渲染。GitPanel 不识别 GitHub。 */
   onOpenPr?: (cwd: string) => void | Promise<void>;
+  /** 独立分支工作树一键合回主分支与顺手清理（协作桌 / 编程工作树共用） */
+  worktreeMerge?: WorktreeMergeTarget | null;
   /** 把 Diff 行级评审批注发回主对话输入框 */
   onInsertToChat?: (text: string) => void;
   /** 非 Git 目录下兜底展示本次对话修改过的文件 */
@@ -2360,12 +2365,33 @@ function GitPanel({
           </div>
         </div>
       )}
+      {worktreeMerge && !readOnly && !status?.merging && (
+        <GitWorktreeMergeBar
+          target={worktreeMerge}
+          onInsertToChat={onInsertToChat}
+          onChanged={() => void refresh()}
+        />
+      )}
       {status?.merging && !readOnly && (
-        <div className="mx-2.5 mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-warn-text/25 bg-warn/20 px-3 py-2 text-xs text-warn-text">
+        <div className="mx-2.5 mt-2 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-warn-text/25 bg-warn/20 px-3 py-2 text-xs text-warn-text">
           <TriangleAlert size={14} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">
             正在合并，有冲突。解决后提交，或取消合并。
           </span>
+          {onInsertToChat && (
+            <button
+              type="button"
+              onClick={() =>
+                onInsertToChat(
+                  `当前目录（${cwd}）合并出现冲突。请运行 git status 查看全部冲突文件并妥善解决冲突，验证通过后告诉我。`,
+                )
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-xs font-medium text-cta-text hover:brightness-105"
+            >
+              <Sparkles size={11} strokeWidth={2} aria-hidden="true" />
+              <span>让 AI 解冲突</span>
+            </button>
+          )}
           <button
             type="button"
             className="shrink-0 rounded-md border border-field bg-strip px-2.5 py-1 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
