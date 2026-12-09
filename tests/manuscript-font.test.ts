@@ -48,7 +48,8 @@ test("初稿字体写入 YAML：英文新罗马，中文宋体", () => {
     const result = spawnSync(
       python,
       [script, "--root", root, "--markdown", "manuscript/draft.md", "--latin", "Times New Roman", "--cjk", cjkFont],
-      { encoding: "utf8" },
+      // 脚本会打印中文：与 Mesa 调脚本时一致设 UTF-8 输出，英文 Windows 默认 cp1252 会 UnicodeEncodeError
+      { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } },
     );
     const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
     if (result.status !== 0 && /quarto not found|本机没有 quarto/.test(output)) return;
@@ -91,7 +92,7 @@ test("初稿字体写入 YAML：英文新罗马，中文宋体", () => {
     assert.match(tableBlock, /w:left w:w="60"/, "Table 样式须收紧单元格边距");
     const docXml = spawnSync(
       python,
-      ["-c", "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())", join(root, "manuscript/reference.docx")],
+      ["-c", "import sys, zipfile; sys.stdout.reconfigure(encoding='utf-8'); print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())", join(root, "manuscript/reference.docx")],
       { encoding: "utf8" },
     );
     assert.match(docXml.stdout, /w:pgSz w:w="11906" w:h="16838"/, "reference.docx 须声明 A4 页面尺寸");

@@ -11,6 +11,9 @@ import {
   isMissingDepDataPeekError,
 } from "../src/data-peek.ts";
 
+// 与 Mesa 调脚本时一致（process.rs agent_python_io_env）：英文 Windows 管道默认 cp1252，打印中文会 UnicodeEncodeError
+const PY_ENV = { ...process.env, PYTHONIOENCODING: "utf-8" };
+
 test("支持只读探查的文件扩展名、体积格式化与缺失依赖识别", () => {
   assert.equal(isDataPeekPath("/data/exp.csv"), true);
   assert.equal(isDataPeekPath("/data/table.XLSX"), true);
@@ -107,7 +110,7 @@ test("data_peek.py：端到端只读探查 CSV / JSONL / SQLite（profile、rand
     fs.writeFileSync(csvFile, csvContent, "utf-8");
 
     const prof = JSON.parse(
-      execFileSync(python, [scriptPath, "profile", "--input", csvFile], { encoding: "utf-8" }).trim(),
+      execFileSync(python, [scriptPath, "profile", "--input", csvFile], { encoding: "utf-8", env: PY_ENV }).trim(),
     );
     assert.equal(prof.ok, true);
     assert.equal(prof.format, "csv");
@@ -125,7 +128,7 @@ test("data_peek.py：端到端只读探查 CSV / JSONL / SQLite（profile、rand
       execFileSync(
         python,
         [scriptPath, "sample", "--input", csvFile, "--mode", "random", "--rows", "3", "--cols", "group,score"],
-        { encoding: "utf-8" },
+        { encoding: "utf-8", env: PY_ENV },
       ).trim(),
     );
     assert.equal(samp.ok, true);
@@ -137,7 +140,7 @@ test("data_peek.py：端到端只读探查 CSV / JSONL / SQLite（profile、rand
       execFileSync(
         python,
         [scriptPath, "groupby", "--input", csvFile, "--by", "group", "--metric", "score"],
-        { encoding: "utf-8" },
+        { encoding: "utf-8", env: PY_ENV },
       ).trim(),
     );
     assert.equal(grp.ok, true);
@@ -155,7 +158,7 @@ test("data_peek.py：端到端只读探查 CSV / JSONL / SQLite（profile、rand
       "utf-8",
     );
     const jprof = JSON.parse(
-      execFileSync(python, [scriptPath, "profile", "--input", jsonlFile], { encoding: "utf-8" }).trim(),
+      execFileSync(python, [scriptPath, "profile", "--input", jsonlFile], { encoding: "utf-8", env: PY_ENV }).trim(),
     );
     assert.equal(jprof.ok, true);
     assert.equal(jprof.format, "jsonl");
@@ -171,7 +174,7 @@ test("data_peek.py：端到端只读探查 CSV / JSONL / SQLite（profile、rand
       ],
     );
     const dbProf = JSON.parse(
-      execFileSync(python, [scriptPath, "profile", "--input", dbFile], { encoding: "utf-8" }).trim(),
+      execFileSync(python, [scriptPath, "profile", "--input", dbFile], { encoding: "utf-8", env: PY_ENV }).trim(),
     );
     assert.equal(dbProf.ok, true);
     assert.equal(dbProf.format, "sqlite");

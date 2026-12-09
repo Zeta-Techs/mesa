@@ -11,6 +11,9 @@ import {
   isVisualCheckableKind,
 } from "../src/doc-visual-check.ts";
 
+// 与 Mesa 调脚本时一致（process.rs agent_python_io_env）：英文 Windows 管道默认 cp1252，打印中文会 UnicodeEncodeError
+const PY_ENV = { ...process.env, PYTHONIOENCODING: "utf-8" };
+
 test("可做视觉自检的预览类型与幻灯片识别", () => {
   assert.equal(isVisualCheckableKind("pdf"), true);
   assert.equal(isVisualCheckableKind("docx"), true);
@@ -113,7 +116,7 @@ test("render_pages.py：解析页码范围、缺失文件输出结构化 JSON �
         "]))",
       ].join("\n"),
     ],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: PY_ENV },
   );
   const parsed = JSON.parse(out.trim());
   assert.deepEqual(parsed[0], [[1, 2, 3, 4, 5, 6, 7, 8], true]);
@@ -124,7 +127,7 @@ test("render_pages.py：解析页码范围、缺失文件输出结构化 JSON �
   const missing = path.join(os.tmpdir(), `mesa-missing-${Date.now()}.pdf`);
   let errStdout = "";
   try {
-    execFileSync(python, [scriptPath, "--input", missing], { encoding: "utf-8" });
+    execFileSync(python, [scriptPath, "--input", missing], { encoding: "utf-8", env: PY_ENV });
     assert.fail("缺失文件应返回非零退出码");
   } catch (e: unknown) {
     errStdout = String((e as { stdout?: string }).stdout ?? "");
