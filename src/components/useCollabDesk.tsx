@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { IS_WINDOWS } from "../hotkeys";
 import CollabDeskBar, { pendingForTab } from "./CollabDeskBar";
-import CollabDeskPaneHead from "./CollabDeskPaneHead";
-import CollabDeskLauncher, { type DeskLaunchPlan } from "./CollabDeskLauncher";
+import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
+import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
 import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildDeskBriefingPrompt,
@@ -14,6 +14,7 @@ import {
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
   DESK_AUTO_REPLY_DEBOUNCE_MS,
+  DESK_STALL_WARN_MS,
   extractLatestAssistantReply,
   extractLatestUserPrompt,
   formatDeskAutoReplyMessage,
@@ -30,6 +31,14 @@ import {
   type DeskReplyReadyPayload,
   type DeskStateSnapshot,
 } from "../collab-desk";
+import {
+  computePaneFlexLayout,
+  equalPaneWeights,
+  normalizePaneWeights,
+  resizeAdjacentPanes,
+  savePersistedDeskLayout,
+  type PersistedDeskLayout,
+} from "../collab-desk-layout";
 
 interface TabLite {
   id: string;
@@ -52,6 +61,7 @@ export function useCollabDesk({
   statuses,
   sessionByTab,
   activeCwd,
+  initialPersistedLayout,
   launcherOpen,
   onOpenLauncher,
   onCloseLauncher,
@@ -76,6 +86,7 @@ export function useCollabDesk({
   statuses: Record<string, TabStatus>;
   sessionByTab: Record<string, SessionLinkState>;
   activeCwd: string;
+  initialPersistedLayout?: PersistedDeskLayout | null;
   launcherOpen: boolean;
   onOpenLauncher: () => void;
   onCloseLauncher: () => void;
@@ -107,12 +118,25 @@ export function useCollabDesk({
 }) {
   const deskActive = visiblePaneIds.length >= 2;
   const [deskId, setDeskId] = useState(() => `desk-${Date.now()}`);
-  const [mode, setMode] = useState<DeskMode>("confirm");
-  const [allowAllCommand, setAllowAllCommand] = useState(false);
+  const [mode, setMode] = useState<DeskMode>(() => initialPersistedLayout?.mode ?? "confirm");
+  const [allowAllCommand, setAllowAllCommand] = useState(
+    () => initialPersistedLayout?.allowAllCommand ?? false,
+  );
   const [paused, setPaused] = useState(false);
   const [roundCount, setRoundCount] = useState(0);
-  const [maxRounds, setMaxRounds] = useState(DEFAULT_DESK_MAX_ROUNDS);
-  const [paneMeta, setPaneMeta] = useState<Record<string, Omit<DeskPaneConfig, "tabId">>>({});
+  const [maxRounds, setMaxRounds] = useState(
+    () => initialPersistedLayout?.maxRounds ?? DEFAULT_DESK_MAX_ROUNDS,
+  );
+  const [paneMeta, setPaneMeta] = useState<Record<string, Omit<DeskPaneConfig, "tabId">>>(
+    () => initialPersistedLayout?.paneMeta ?? {},
+  );
+  const [paneWeights, setPaneWeights] = useState<number[]>(() =>
+    normalizePaneWeights(
+      initialPersistedLayout?.paneWeights,
+      Math.max(2, visiblePaneIds.length),
+    ),
+  );
+  const [zoomedTabId, setZoomedTabId] = useState<string | null>(null);
   const [autoBranches, setAutoBranches] = useState<Record<string, string>>({});
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
@@ -156,7 +180,7 @@ export function useCollabDesk({
   }, []);
 
   // 新进入协作桌时重置轮次与暂停态，并给每个栏位补全默认昵称和主指挥身份（第 1 栏默认为主指挥）
-  const prevActiveRef = useRef(false);
+  const prevActiveRef = useRef(deskActive && Boolean(initialPersistedLayout));
   useEffect(() => {
     if (deskActive && !prevActiveRef.current) {
       setDeskId(`desk-${Date.now()}`);
@@ -167,6 +191,7 @@ export function useCollabDesk({
       setActiveDeliveries([]);
       setHistory([]);
       setAutoBranches({});
+      setZoomedTabId(null);
       briefedKeyRef.current.clear();
       completedIdsRef.current.clear();
       deliveredReplyIdsRef.current.clear();
@@ -177,12 +202,40 @@ export function useCollabDesk({
       setActiveDeliveries([]);
       setHistory([]);
       setAutoBranches({});
+      setZoomedTabId(null);
       briefedKeyRef.current.clear();
       clearReplyBuffers();
       pendingRetryRef.current.clear();
+      savePersistedDeskLayout(null);
     }
     prevActiveRef.current = deskActive;
   }, [deskActive, clearReplyBuffers]);
+
+  // 栏位数量变化时自动调整列宽权重数组，专注放大目标不在桌内时自动恢复平铺
+  useEffect(() => {
+    if (!deskActive) return;
+    setPaneWeights((prev) =>
+      prev.length === visiblePaneIds.length ? prev : equalPaneWeights(visiblePaneIds.length),
+    );
+    setZoomedTabId((cur) => (cur && visiblePaneIds.includes(cur) ? cur : null));
+  }, [deskActive, visiblePaneIds]);
+
+  // 持久化当前活跃协作桌布局元数据（不含任何密钥或聊天正文），关窗或热重启自动原地复桌
+  useEffect(() => {
+    if (!deskActive) return;
+    const keptMeta: Record<string, Omit<DeskPaneConfig, "tabId">> = {};
+    for (const tid of visiblePaneIds) {
+      if (paneMeta[tid]) keptMeta[tid] = paneMeta[tid];
+    }
+    savePersistedDeskLayout({
+      paneIds: [...visiblePaneIds],
+      mode,
+      allowAllCommand,
+      maxRounds,
+      paneWeights: normalizePaneWeights(paneWeights, visiblePaneIds.length),
+      paneMeta: keptMeta,
+    });
+  }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, paneWeights, paneMeta]);
 
   // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并刷新简报标记
   const paneIdsKey = visiblePaneIds.join(",");
@@ -860,6 +913,112 @@ export function useCollabDesk({
     setAllowAllCommand((v) => !v);
   }, []);
 
+  const focusPane = useCallback(
+    (tabId: string) => {
+      setFocusedPaneId(tabId);
+      setZoomedTabId((cur) => (cur ? tabId : cur));
+    },
+    [setFocusedPaneId],
+  );
+
+  const toggleZoomPane = useCallback(
+    (tabId: string) => {
+      setFocusedPaneId(tabId);
+      setZoomedTabId((cur) => (cur === tabId ? null : tabId));
+    },
+    [setFocusedPaneId],
+  );
+
+  const zoomedIdx = useMemo(() => {
+    if (!deskActive || !zoomedTabId) return null;
+    const idx = visiblePaneIds.indexOf(zoomedTabId);
+    return idx >= 0 ? idx : null;
+  }, [deskActive, visiblePaneIds, zoomedTabId]);
+
+  const normWeights = useMemo(
+    () => normalizePaneWeights(paneWeights, Math.max(1, visiblePaneIds.length)),
+    [paneWeights, visiblePaneIds.length],
+  );
+  const normWeightsRef = useRef(normWeights);
+  normWeightsRef.current = normWeights;
+
+  const startPaneDividerDrag = useCallback(
+    (leftIdx: number, areaRef: RefObject<HTMLDivElement | null>, event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const rect = areaRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const startX = event.clientX;
+      const baseWeights = [...normWeightsRef.current];
+      const onMove = (me: PointerEvent) => {
+        const deltaPct = ((me.clientX - startX) / rect.width) * 100;
+        setPaneWeights(resizeAdjacentPanes(baseWeights, leftIdx, deltaPct));
+      };
+      const onUp = (ue: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        const deltaPct = ((ue.clientX - startX) / rect.width) * 100;
+        setPaneWeights(resizeAdjacentPanes(baseWeights, leftIdx, deltaPct));
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [],
+  );
+
+  const getPaneBox = useCallback(
+    (
+      paneIdx: number,
+      tabVisible: boolean,
+    ): { paneClass: string; paneStyle?: CSSProperties; collapsed: boolean } => {
+      if (!tabVisible) return { paneClass: "hidden", collapsed: false };
+      if (!deskActive || paneIdx < 0) return { paneClass: "flex h-full flex-col", collapsed: false };
+      const box = computePaneFlexLayout({
+        paneIdx,
+        paneCount: visiblePaneIds.length,
+        weights: normWeights,
+        zoomedIdx,
+      });
+      return {
+        paneClass: box.collapsed
+          ? "flex h-full shrink-0 flex-col overflow-hidden"
+          : "flex h-full min-w-0 flex-col",
+        paneStyle: {
+          order: box.order,
+          ...(box.width ? { width: box.width } : {}),
+          ...(box.flex ? { flex: box.flex } : {}),
+        },
+        collapsed: box.collapsed,
+      };
+    },
+    [deskActive, visiblePaneIds.length, normWeights, zoomedIdx],
+  );
+
+  const renderDividers = useCallback(
+    (areaRef: RefObject<HTMLDivElement | null>) => {
+      if (!deskActive || zoomedIdx !== null || visiblePaneIds.length < 2) return null;
+      return Array.from({ length: visiblePaneIds.length - 1 }, (_, idx) => (
+        <div
+          key={`desk-divider-${idx}`}
+          role="separator"
+          data-desk-divider={idx}
+          aria-orientation="vertical"
+          aria-label={`调整第 ${idx + 1} 与第 ${idx + 2} 栏宽度`}
+          title="左右拖动调整相邻两栏宽度；双击恢复全部等宽"
+          style={{ order: idx * 2 + 1 }}
+          onPointerDown={(e) => startPaneDividerDrag(idx, areaRef, e)}
+          onDoubleClick={() => setPaneWeights(equalPaneWeights(visiblePaneIds.length))}
+          className="group relative w-1.5 shrink-0 cursor-col-resize bg-hairline/30"
+        >
+          <span className="absolute inset-y-0 left-0.5 w-0.5 bg-hairline/80 transition-colors group-hover:bg-cta/70" />
+        </div>
+      ));
+    },
+    [deskActive, zoomedIdx, visiblePaneIds.length, startPaneDividerDrag],
+  );
+
   const awaitingPanes = useMemo(
     () => paneSnapshots.filter((p) => p.awaitingConfirm).map((p) => ({ tabId: p.tabId, alias: p.alias })),
     [paneSnapshots],
@@ -881,7 +1040,7 @@ export function useCollabDesk({
       onToggleAllowAll={handleToggleAllowAll}
       onChangeMaxRounds={changeMaxRounds}
       onTogglePause={togglePause}
-      onFocusPane={setFocusedPaneId}
+      onFocusPane={focusPane}
       onAddPane={addOnePane}
       onOpenLauncher={onOpenLauncher}
       onExitDesk={onExitDesk}
@@ -932,6 +1091,7 @@ export function useCollabDesk({
         awaitingConfirm={Boolean(snap?.awaitingConfirm)}
         busyElapsedMs={busyElapsedMs}
         stalledMs={stalledMs}
+        zoomed={zoomedTabId === tabId}
         currentModel={snap?.model ?? ""}
         availableModels={getPaneModels ? getPaneModels(tabId) : []}
         allTabs={openTabRows}
@@ -944,6 +1104,7 @@ export function useCollabDesk({
         onSelectTab={(nextId) => onSwitchPaneTab(paneIdx, nextId)}
         onRenameAlias={(nextAlias) => renamePane(tabId, nextAlias)}
         onToggleCommand={() => togglePaneCommand(tabId)}
+        onToggleZoom={() => toggleZoomPane(tabId)}
         onManualForward={(targetId, action, intent) =>
           manualForward(tabId, targetId, action, intent)
         }
@@ -959,131 +1120,43 @@ export function useCollabDesk({
     );
   };
 
+  const renderSlimStrip = (tabId: string, paneIdx: number) => {
+    const snap = paneSnapshots[paneIdx];
+    const act = paneActivityRef.current[tabId];
+    const stalledMs =
+      snap?.busy && !snap.awaitingConfirm && act ? Math.max(0, watchdogNow - act.changedAt) : 0;
+    return (
+      <CollabDeskSlimStrip
+        tabId={tabId}
+        alias={snap?.alias ?? (statuses[tabId]?.title || `栏 ${paneIdx + 1}`)}
+        canCommand={allowAllCommand || (snap?.canCommand ?? paneIdx === 0)}
+        busy={Boolean(snap?.busy)}
+        awaitingConfirm={Boolean(snap?.awaitingConfirm)}
+        stalled={Boolean(snap?.busy && !snap.awaitingConfirm && stalledMs >= DESK_STALL_WARN_MS)}
+        hasPendingDelivery={Boolean(pendingForTab(pendingDeliveries, tabId))}
+        onFocusZoom={() => {
+          setFocusedPaneId(tabId);
+          setZoomedTabId(tabId);
+        }}
+        onRestoreGrid={() => setZoomedTabId(null)}
+      />
+    );
+  };
+
+  const layoutKeyToken = deskActive
+    ? zoomedIdx !== null
+      ? `zoom${zoomedIdx}`
+      : `desk${normWeights.map((w) => Math.round(w)).join("-")}`
+    : "single";
+
   return {
     wrapOutgoingPrompt,
     barNode,
     launcherNode,
     renderPaneHead,
+    renderSlimStrip,
+    getPaneBox,
+    renderDividers,
+    layoutKeyToken,
   };
-}
-
-/**
- * 执行「开启多栏协作桌」方案：支持直接组合已开标签（零重启），或按预设新建 2～3 栏完整对话，
- * 勾选了独立分支的栏位自动经 `coding_create_worktree` 开独立工作树防改文件冲突。
- */
-export async function executeDeskLaunch(
-  plan: DeskLaunchPlan,
-  ctx: {
-    openTabs: readonly { id: string; title: string; agentId?: string | null }[];
-    addTab: (init: {
-      cwd?: string;
-      agentId?: string;
-      profileId?: string;
-      model?: string;
-      effort?: string | null;
-      title?: string;
-      permission?: "discuss" | "write_tree";
-      permissionMode?: NativePermissionMode | null;
-      nativeMode?: boolean;
-    }) => string;
-    setActiveId: (id: string) => void;
-    setExtraPaneIds: (ids: string[]) => void;
-    setFocusedPaneId: (id: string | null) => void;
-    setChatSurfaceForTabs: (ids: string[]) => void;
-    applyPaneMetaBatch: (
-      entries: Array<{
-        tabId: string;
-        alias: string;
-        canCommand: boolean;
-        branch?: string | null;
-        roleInstruction?: string | null;
-      }>,
-      mode: DeskMode,
-      allowAll: boolean,
-    ) => void;
-    toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
-  },
-): Promise<void> {
-  if (plan.kind === "existing" && plan.existingTabIds && plan.existingTabIds.length >= 2) {
-    const ids = plan.existingTabIds;
-    const aliases: string[] = [];
-    const entries = ids.map((tid, idx) => {
-      const t = ctx.openTabs.find((x) => x.id === tid);
-      const alias = defaultPaneAlias(t?.agentId, t?.title, aliases);
-      aliases.push(alias);
-      return { tabId: tid, alias, canCommand: idx === 0, branch: null };
-    });
-    ctx.setActiveId(ids[0]);
-    ctx.setExtraPaneIds(ids.slice(1));
-    ctx.setFocusedPaneId(ids[0]);
-    ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
-    return;
-  }
-
-  const slots = plan.slots ?? [];
-  if (slots.length < 2) return;
-  const now = new Date();
-  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
-
-  const createdIds: string[] = [];
-  const entries: Array<{
-    tabId: string;
-    alias: string;
-    canCommand: boolean;
-    branch?: string | null;
-    roleInstruction?: string | null;
-  }> = [];
-  for (const slot of slots) {
-    let slotCwd = plan.cwd || "~";
-    let slotBranch: string | null = null;
-    if (slot.isolateWorktree && slotCwd && slotCwd !== "~") {
-      const slug = slot.alias
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "work";
-      const branch = `desk/${slug}-${stamp}`;
-      try {
-        const op = await invoke<{ ok: boolean; message?: string; worktree?: { path: string; branch?: string } | null }>(
-          "coding_create_worktree",
-          {
-            repoPath: slotCwd,
-            branch,
-            source: { kind: "fromBase" },
-          },
-        );
-        if (op.ok && op.worktree?.path) {
-          slotCwd = op.worktree.path;
-          slotBranch = op.worktree.branch ?? branch;
-        } else {
-          ctx.toast(`「${slot.alias}」未建独立分支，改为共享主目录：${op.message || "非 Git 仓库"}`, "info");
-        }
-      } catch {
-        // 非 Git 仓库静默留在当前目录
-      }
-    }
-    const tid = ctx.addTab({
-      cwd: slotCwd,
-      agentId: slot.agentId,
-      profileId: slot.profileId || undefined,
-      model: slot.model || undefined,
-      effort: slot.effort || null,
-      title: slot.alias.trim(),
-      permission: slot.permission === "discuss" ? "discuss" : "write_tree",
-      permissionMode: slot.permission === "discuss" ? null : slot.permission,
-      nativeMode: true,
-    });
-    createdIds.push(tid);
-    entries.push({
-      tabId: tid,
-      alias: slot.alias.trim(),
-      canCommand: slot.canCommand,
-      branch: slotBranch,
-      roleInstruction: slot.roleInstruction ?? null,
-    });
-  }
-  ctx.setChatSurfaceForTabs(createdIds);
-  ctx.setActiveId(createdIds[0]);
-  ctx.setExtraPaneIds(createdIds.slice(1));
-  ctx.setFocusedPaneId(createdIds[0]);
-  ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
 }

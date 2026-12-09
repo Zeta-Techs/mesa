@@ -785,12 +785,6 @@ export const FILES_TREE_DEFAULT_WIDTH = 220;
 export const FILES_TREE_MIN_WIDTH = 160;
 /** 并排时预览栏至少留这么宽，树栏最宽不挤到它 */
 export const FILES_PREVIEW_MIN_WIDTH = 240;
-// 分屏：左 pane 宽度百分比的本地记忆（分屏开关状态本身不持久化）
-export const SPLIT_PCT_KEY = "ccode.terminalSplitPct";
-const SPLIT_MIN_PCT = 20;
-const SPLIT_MAX_PCT = 80;
-export const clampSplitPct = (pct: number) =>
-  Math.min(SPLIT_MAX_PCT, Math.max(SPLIT_MIN_PCT, pct));
 /** 文件窗格里正显示的是树还是预览标签（预览标签只在点开文件后才有） */
 export type FilesView = "tree" | "preview";
 

@@ -93,6 +93,7 @@ import RightPaneTasks, {
 } from "../components/RightPaneTasks";
 import { useCollabDesk } from "../components/useCollabDesk";
 import { MAX_DESK_PANES, sanitizeDeskPaneIds } from "../collab-desk";
+import { loadPersistedDeskLayout } from "../collab-desk-layout";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -231,7 +232,6 @@ import {
   basename,
   buildXtermTheme,
   CHAT_PEEK_RATIO,
-  clampSplitPct,
   DocxPreview,
   FilePreviewEditor,
   FILES_PREVIEW_MIN_WIDTH,
@@ -248,7 +248,6 @@ import {
   RIGHT_PANEL_MIN_WIDTH,
   RIGHT_PANEL_WIDTH_KEY,
   SlidesPreview,
-  SPLIT_PCT_KEY,
   StableChatSurface,
   StableTerminalStatusBar,
   UnsupportedPreview,
@@ -370,7 +369,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           ? { nativeMode: openSurfaceDefault(openSurfaceSetting) === "chat" }
           : { followSurfaceDefault: true }),
       };
-      return { tabs: [tab], activeId: tab.id };
+      return { tabs: [tab], activeId: tab.id, extraPaneIds: [] as string[], deskLayout: null };
     }
     const restoredTabs: Tab[] = saved.tabs.map((tab) => ({
       id: tab.id ?? crypto.randomUUID(),
@@ -397,9 +396,15 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             : { followSurfaceDefault: true }),
       cutOff: !!tab.id && cutOff.has(tab.id) && !!tab.sessionId && !tab.customRuntimeId && !tab.forkPending,
     }));
+    const validIds = new Set(restoredTabs.map((t) => t.id));
+    const deskLayout = loadPersistedDeskLayout(validIds);
+    const activeId = deskLayout?.paneIds[0] ?? restoredTabs[saved.activeIndex]?.id ?? restoredTabs[0].id;
+    const extraPaneIds = deskLayout ? deskLayout.paneIds.slice(1) : [];
     return {
       tabs: restoredTabs,
-      activeId: restoredTabs[saved.activeIndex]?.id ?? restoredTabs[0].id,
+      activeId,
+      extraPaneIds,
+      deskLayout,
     };
   });
   const [tabs, setTabs] = useState<Tab[]>(initialState.tabs);
@@ -497,15 +502,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (tabs.length > 0 && !tabs.some((t) => t.id === activeId)) setActiveId(tabs[tabs.length - 1].id);
   }, [tabs, activeId]);
   // 多栏协作桌 / 分屏：extraPaneIds 非空即并排展示 2～4 栏完整对话（第 1 栏固定为 activeId，
-  // 其余栏按顺序并排；2 栏沿用可拖比例 splitPct，3～4 栏等宽并排）。
-  const [extraPaneIds, setExtraPaneIds] = useState<string[]>([]);
+  // 列宽比例与专注放大状态由 useCollabDesk 统一托管并支持重启自动复桌）。
+  const [extraPaneIds, setExtraPaneIds] = useState<string[]>(initialState.extraPaneIds);
   /** 活跃 pane 对应的 tabId：右栏（文件/改动）与文件树跟随它，点击任意栏切换 */
-  const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
+  const [focusedPaneId, setFocusedPaneId] = useState<string | null>(
+    initialState.extraPaneIds.length > 0 ? initialState.activeId : null,
+  );
   const [deskLauncherOpen, setDeskLauncherOpen] = useState(false);
-  const [splitPct, setSplitPct] = useState(() => {
-    const saved = Number(localStorage.getItem(SPLIT_PCT_KEY));
-    return Number.isFinite(saved) && saved > 0 ? clampSplitPct(saved) : 50;
-  });
   // 各标签的当前对话数据（TerminalView 轮询后镜像上来）
   const [sessionByTab, setSessionByTab] = useState<
     Record<string, SessionLinkState>
@@ -1700,30 +1703,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     });
   }, [statuses[focusedId]?.attention, sessionByTab[focusedId]?.sync, focusedId]);
 
-  /** 分屏分隔条拖拽（沿用右栏拖拽的记忆宽度模式；双击恢复对半） */
+  /** 多栏容器引用（供协作桌每道列缝拖拽换算百分比） */
   const splitAreaRef = useRef<HTMLDivElement>(null);
-  function startSplitResize(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const rect = splitAreaRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const pctOf = (clientX: number) =>
-      clampSplitPct(((clientX - rect.left) / rect.width) * 100);
-    const onMove = (moveEvent: PointerEvent) => {
-      setSplitPct(pctOf(moveEvent.clientX));
-    };
-    const onUp = (upEvent: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      const finalPct = pctOf(upEvent.clientX);
-      setSplitPct(finalPct);
-      localStorage.setItem(SPLIT_PCT_KEY, String(Math.round(finalPct)));
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  }
 
   function maxRightWidth(): number {
     return runLayout({
@@ -2875,6 +2856,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     statuses,
     sessionByTab,
     activeCwd,
+    initialPersistedLayout: initialState.deskLayout,
     launcherOpen: deskLauncherOpen,
     onOpenLauncher: () => setDeskLauncherOpen(true),
     onCloseLauncher: () => setDeskLauncherOpen(false),
@@ -5423,36 +5405,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               多栏协作桌/分屏靠 flex order 排列可见栏位，进出协作桌不重挂载 TerminalView、不丢输入框草稿 */}
           {tabs.map((t) => {
             const paneIdx = splitActive ? visiblePaneIds.indexOf(t.id) : -1;
-            const twoPane = splitActive && visiblePaneIds.length === 2;
-            const isLeftPane = twoPane && paneIdx === 0;
-            const isRightPane = twoPane && paneIdx === 1;
             const tabVisible =
               visible &&
               (splitActive ? paneIdx >= 0 : t.id === activeId);
-            const paneClass = !tabVisible
-              ? "hidden"
-              : isLeftPane
-                ? "flex h-full min-w-0 shrink-0 flex-col"
-                : isRightPane
-                  ? "flex h-full min-w-0 flex-1 flex-col"
-                  : splitActive
-                    ? `flex h-full min-w-0 flex-1 flex-col${paneIdx > 0 ? " border-l border-hairline/80" : ""}`
-                    : "flex h-full flex-col";
-            const paneStyle = isLeftPane
-              ? { order: 0, width: `${splitPct}%` }
-              : isRightPane
-                ? { order: 2 }
-                : splitActive && paneIdx >= 0
-                  ? { order: paneIdx * 2 }
-                  : undefined;
+            const { paneClass, paneStyle, collapsed: paneCollapsed } = collabDesk.getPaneBox(
+              paneIdx,
+              tabVisible,
+            );
             const view = (
               <TerminalView
-                visible={tabVisible}
+                visible={tabVisible && !paneCollapsed}
                 primaryFocus={t.id === focusedId}
                 rightOpen={rightOpen}
                 compactBarHidden={compactBarHidden}
                 onToggleCompactBar={toggleCompactBar}
-                layoutKey={`${rightOpen}-${layout.right}-${rightExpanded}-${splitActive ? `split${Math.round(splitPct)}` : "single"}-${(surfaceModeByTab[t.id] ?? defaultSurface) === "chat" && peekByTab[t.id] ? "peek" : "full"}-${reader && readerTabId === t.id ? "reader" : "pane"}-${appSettings?.statusBar === false ? "nostatus" : "status"}`}
+                layoutKey={`${rightOpen}-${layout.right}-${rightExpanded}-${collabDesk.layoutKeyToken}-${(surfaceModeByTab[t.id] ?? defaultSurface) === "chat" && peekByTab[t.id] ? "peek" : "full"}-${reader && readerTabId === t.id ? "reader" : "pane"}-${appSettings?.statusBar === false ? "nostatus" : "status"}`}
                 embedInPeek={
                   (surfaceModeByTab[t.id] ?? defaultSurface) === "chat" &&
                   Boolean(peekByTab[t.id])
@@ -5533,8 +5500,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     : undefined
                 }
               >
-                {splitActive && paneIdx >= 0 && collabDesk.renderPaneHead(t.id, paneIdx, t.id === focusedId)}
-                <div key="pane-body" className="flex min-h-0 flex-1 flex-col">
+                {splitActive && paneIdx >= 0 && paneCollapsed
+                  ? collabDesk.renderSlimStrip(t.id, paneIdx)
+                  : splitActive && paneIdx >= 0 && collabDesk.renderPaneHead(t.id, paneIdx, t.id === focusedId)}
+                <div key="pane-body" className={paneCollapsed ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
                   {(() => {
                     const chatOn =
                       (surfaceModeByTab[t.id] ?? defaultSurface) ===
@@ -5999,24 +5968,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               </div>
             );
           })}
-          {splitActive && visiblePaneIds.length === 2 && (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整分屏比例"
-              title="拖动调整分屏比例；双击恢复对半"
-              style={{ order: 1 }}
-              onPointerDown={startSplitResize}
-              onDoubleClick={() => {
-                setSplitPct(50);
-                localStorage.setItem(SPLIT_PCT_KEY, "50");
-              }}
-              className="group relative w-1.5 shrink-0 cursor-col-resize"
-            >
-              {/* 平时透明极细（w-0.5），悬停才显色（waveterm 手法）；外层 w-1.5 只是抓取热区，拖拽逻辑不变 */}
-              <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-field" />
-            </div>
-          )}
+          {collabDesk.renderDividers(splitAreaRef)}
         </div>
         {/* 底部停靠的辅助终端抽屉（仅当用户把辅助终端切到「底栏」且展开时显示） */}
         <div

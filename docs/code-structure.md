@@ -191,7 +191,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   （tests/chat-image-gen-ui.test.ts）
   components/ChatOutlineButton.tsx # 长对话左缘提问刻度轨与单卡悬停预览（2026-12-08 升级）：提问 ≥ 4 轮时在聊天区左缘（避开右侧滚动条）浮出一排按高度动态排密的极细横杠，随页面上下滚动实时高亮当前阅读轮次；仅鼠标悬停或聚焦刻度时在右侧贴格浮出单卡（提问 + AI 回复摘要 + 轮次与时间）并随指针顺滑跟随，点击直达对应轮次（tests/chat-outline-ui.test.ts）
   components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
-  collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
+  collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、异步完工自动回信格式化与 90s 卡死检测指纹、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
+  collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌布局元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
   components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与本桌往来记录浮层、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
   components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）

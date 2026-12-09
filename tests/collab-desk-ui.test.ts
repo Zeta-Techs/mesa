@@ -10,7 +10,7 @@ const bundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as CollabDeskBar } from './src/components/CollabDeskBar';
-      export { default as CollabDeskPaneHead } from './src/components/CollabDeskPaneHead';
+      export { default as CollabDeskPaneHead, CollabDeskSlimStrip } from './src/components/CollabDeskPaneHead';
       export { default as CollabDeskLauncher } from './src/components/CollabDeskLauncher';
       export { useAppStore } from './src/store';
     `,
@@ -375,6 +375,74 @@ test("CollabDeskBar 等审批直跳胶囊优先显示，CollabDeskPaneHead 静�
     });
     assert.equal(stops, 1);
     assert.deepEqual(retriedModels, ["claude-sonnet-4-6"]);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("CollabDeskPaneHead 放大钮与 CollabDeskSlimStrip 44px 状态竖条支持秒切焦点与恢复平铺", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskPaneHead, CollabDeskSlimStrip } = mod;
+    const root = createRoot(rootEl);
+    let zoomToggles = 0;
+    let stripFocus = 0;
+    let stripRestore = 0;
+
+    await act(async () => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(CollabDeskPaneHead, {
+            tabId: "t1",
+            paneIndex: 0,
+            focused: true,
+            alias: "Agy",
+            canCommand: true,
+            allowAllCommand: false,
+            busy: false,
+            awaitingConfirm: false,
+            zoomed: true,
+            allTabs: [{ id: "t1", title: "Agy" }],
+            usedTabIds: new Set(["t1"]),
+            peers: [],
+            hasLatestReply: false,
+            pendingDelivery: null,
+            onSelectTab: () => {},
+            onRenameAlias: () => {},
+            onToggleCommand: () => {},
+            onToggleZoom: () => (zoomToggles += 1),
+            onManualForward: () => {},
+            onApproveDelivery: () => {},
+            onRejectDelivery: () => {},
+            onClosePane: () => {},
+          }),
+          createElement(CollabDeskSlimStrip, {
+            tabId: "t2",
+            alias: "Claude",
+            canCommand: false,
+            busy: true,
+            awaitingConfirm: true,
+            stalled: false,
+            hasPendingDelivery: false,
+            onFocusZoom: () => (stripFocus += 1),
+            onRestoreGrid: () => (stripRestore += 1),
+          }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-zoom='t1']") as HTMLButtonElement).click();
+      const strip = doc.querySelector("[data-desk-slim-strip='t2']")!;
+      assert.ok(strip.textContent?.includes("Claude"));
+      assert.ok(strip.textContent?.includes("批"));
+      (strip.querySelector("button") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-restore-grid='t2']") as HTMLButtonElement).click();
+    });
+    assert.equal(zoomToggles, 1);
+    assert.equal(stripFocus, 1);
+    assert.equal(stripRestore, 1);
 
     await act(async () => root.unmount());
   });

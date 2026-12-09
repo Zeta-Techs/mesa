@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
+  ArrowDownLeft,
   Bot,
   BookOpen,
   Brain,
@@ -21,6 +22,7 @@ import {
   Quote,
   RotateCcw,
   Search,
+  Send,
   SquareTerminal,
   Terminal,
   Wrench,
@@ -66,6 +68,7 @@ import { estimateSegmentHeight, useVirtualWindow } from "../virtual-window";
 import { makeChatQuote, type ChatQuote } from "../chat-navigation";
 import { absTime, shortWhen } from "../rel-time";
 import { parseDeskDecoratedUserText } from "../collab-desk";
+import { parseDeskShellCommand } from "../collab-desk-layout";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -106,8 +109,41 @@ function UserText({ text, cwd, forceOpen }: { text: string; cwd?: string | null;
     setOverflow(cleanText.length > USER_PREVIEW_CHARS || el.scrollHeight > lh * 13);
   }, [cleanText]);
   const clamped = overflow && !expanded;
+  if (parsed.autoReply) {
+    const arExpanded = open || forceOpen;
+    return (
+      <div
+        data-desk-auto-reply-card="1"
+        className="rounded-lg border border-cta/30 bg-canvas/70 px-2.5 py-2 text-xs"
+      >
+        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded bg-cta/12 px-1.5 py-0.5 text-micro font-medium text-cta">
+            <ArrowDownLeft size={10.5} strokeWidth={2} aria-hidden="true" />
+            <span>{parsed.autoReply.title}</span>
+          </span>
+          <span className="text-micro text-l4">{parsed.autoReply.summary}</span>
+        </div>
+        <div
+          ref={ref}
+          className={`${WRAP_TEXT} text-l2 ${arExpanded ? "" : "line-clamp-3"}`}
+        >
+          {textWithFences(arExpanded ? cleanText : cleanText.slice(0, 600), cwd)}
+        </div>
+        {!forceOpen && (cleanText.length > 160 || cleanText.includes("\n")) && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="mt-1 text-micro text-cta hover:underline"
+          >
+            {open ? "收起回信" : "展开完整回信"}
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
-    <>
+    <div className={parsed.incoming ? "border-l-2 border-cta/45 pl-2.5" : undefined}>
       {parsed.incoming && (
         <div
           data-desk-incoming-tag="1"
@@ -131,7 +167,7 @@ function UserText({ text, cwd, forceOpen }: { text: string; cwd?: string | null;
           {open ? "收起" : "展开全部"}
         </button>
       )}
-    </>
+    </div>
   );
 }
 /** 展开后的差异 / 输出最多画这么多行，再多写明还剩几行 */
@@ -908,6 +944,42 @@ export default function ConversationView({
         </>
       );
     };
+    const deskCmd = a.kind === "run" ? parseDeskShellCommand(a.command) : null;
+    if (deskCmd) {
+      const deskVerb =
+        deskCmd.sub === "send"
+          ? "跨栏派发"
+          : deskCmd.sub === "read"
+            ? "读取同伴"
+            : "查看同桌";
+      const deskTarget =
+        deskCmd.sub === "send"
+          ? `→ ${deskCmd.target || "同伴"}`
+          : deskCmd.sub === "read"
+            ? deskCmd.target || "同伴"
+            : "全桌状态";
+      const deskNoteParts: string[] = [];
+      if (deskCmd.batch) deskNoteParts.push(`批次 ${deskCmd.batch}`);
+      if (deskCmd.sub === "send" && !pending && t.status !== "failed") {
+        deskNoteParts.push(deskCmd.waitMode === "wait" ? "已收回复" : "已异步投递");
+      }
+      return processRow(key, {
+        icon: deskCmd.sub === "send" ? Send : ACTIVITY_ICON[a.kind],
+        verb: deskVerb,
+        target: deskTarget,
+        mono: false,
+        note: deskNoteParts.join(" · ") || null,
+        noteMono: false,
+        problem,
+        failed: t.status === "failed",
+        forceOpen: searching && (containsSearch(a.input) || containsSearch(t.result)),
+        searchHit: searching && !resultHit,
+        pending,
+        isLeadPending,
+        liveMotion: activityCaretMotion(a.kind),
+        detail: () => detail(),
+      });
+    }
     return processRow(key, {
       icon: ACTIVITY_ICON[a.kind],
       verb: a.verb,

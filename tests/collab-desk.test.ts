@@ -24,6 +24,13 @@ import {
   type DeskReplyItem,
   type SavedDeskPreset,
 } from "../src/collab-desk.ts";
+import {
+  computePaneFlexLayout,
+  equalPaneWeights,
+  normalizePaneWeights,
+  parseDeskShellCommand,
+  resizeAdjacentPanes,
+} from "../src/collab-desk-layout.ts";
 import type { Profile } from "../src/types.ts";
 
 const PANES: DeskPaneSnapshot[] = [
@@ -283,4 +290,38 @@ test("formatDeskAutoReplyMessage / parseDeskDecoratedUserText(autoReply) / extra
   const fp3 = paneActivityFingerprint(msgs, "正在生成", "", "running", 2);
   assert.notEqual(fp1, fp2);
   assert.notEqual(fp2, fp3);
+});
+
+test("collab-desk-layout：多栏列宽拖拽、专注放大 44px 竖条布局与跨栏命令解析", () => {
+  assert.deepEqual(equalPaneWeights(2), [50, 50]);
+  const w3 = equalPaneWeights(3);
+  assert.equal(w3.length, 3);
+  assert.ok(Math.abs(w3.reduce((a, b) => a + b, 0) - 100) < 0.05);
+
+  // 相邻两栏拖拽只改左右相邻两列且守住最小宽度下限
+  const dragged = resizeAdjacentPanes([33.33, 33.33, 33.34], 0, 12);
+  assert.ok(dragged[0] > 44 && dragged[1] < 22);
+  assert.equal(dragged[2], 33.34);
+  const clamped = resizeAdjacentPanes([33.33, 33.33, 33.34], 0, 90);
+  assert.ok(clamped[1] >= 16);
+
+  assert.deepEqual(normalizePaneWeights([10, 10], 3), equalPaneWeights(3));
+
+  // 专注放大：当前栏 flex: 1 1 0%，其余栏折叠成 44px 竖条
+  const z0 = computePaneFlexLayout({ paneIdx: 0, paneCount: 3, weights: w3, zoomedIdx: 1 });
+  const z1 = computePaneFlexLayout({ paneIdx: 1, paneCount: 3, weights: w3, zoomedIdx: 1 });
+  assert.equal(z0.collapsed, true);
+  assert.equal(z0.width, "44px");
+  assert.equal(z1.collapsed, false);
+  assert.equal(z1.flex, "1 1 0%");
+
+  // 跨栏命令行解析：兼容变量 heredoc、--to、--batch 与 --wait
+  const c1 = parseDeskShellCommand(`MSG=$(cat <<'EOF'\n方案\nEOF\n)\n"$MESA_DESK_TOOL" desk send Claude "$MSG" --batch wave-2`);
+  assert.deepEqual(c1, { sub: "send", target: "Claude", batch: "wave-2", waitMode: "async" });
+  const c2 = parseDeskShellCommand(`& $env:MESA_DESK_TOOL desk send --to "代码审查" --file /tmp/a.md --wait`);
+  assert.deepEqual(c2, { sub: "send", target: "代码审查", batch: undefined, waitMode: "wait" });
+  const c3 = parseDeskShellCommand(`"$MESA_DESK_TOOL" desk read Codex`);
+  assert.deepEqual(c3, { sub: "read", target: "Codex", batch: undefined, waitMode: "async" });
+  assert.deepEqual(parseDeskShellCommand(`"$MESA_DESK_TOOL" desk list`), { sub: "list" });
+  assert.equal(parseDeskShellCommand("npm test"), null);
 });

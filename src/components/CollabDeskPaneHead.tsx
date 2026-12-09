@@ -1,5 +1,18 @@
 import { useState } from "react";
-import { AlertTriangle, Check, Crown, GitBranch, Pencil, RefreshCw, Send, ShieldAlert, Square, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Crown,
+  GitBranch,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Square,
+  X,
+} from "lucide-react";
 import { DESK_STALL_WARN_MS, formatDeskElapsed, type DeskPendingDelivery } from "../collab-desk";
 
 export interface DeskPeerOption {
@@ -27,6 +40,7 @@ export default function CollabDeskPaneHead({
   awaitingConfirm,
   busyElapsedMs = 0,
   stalledMs = 0,
+  zoomed = false,
   currentModel = "",
   availableModels = [],
   allTabs,
@@ -37,6 +51,7 @@ export default function CollabDeskPaneHead({
   onSelectTab,
   onRenameAlias,
   onToggleCommand,
+  onToggleZoom,
   onManualForward,
   onApproveDelivery,
   onRejectDelivery,
@@ -56,6 +71,7 @@ export default function CollabDeskPaneHead({
   awaitingConfirm: boolean;
   busyElapsedMs?: number;
   stalledMs?: number;
+  zoomed?: boolean;
   currentModel?: string;
   availableModels?: readonly string[];
   allTabs: readonly { id: string; title: string }[];
@@ -66,6 +82,7 @@ export default function CollabDeskPaneHead({
   onSelectTab: (nextTabId: string) => void;
   onRenameAlias: (nextAlias: string) => void;
   onToggleCommand: () => void;
+  onToggleZoom?: () => void;
   onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work" | "plain") => void;
   onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
   onRejectDelivery: (deliveryId: string) => void;
@@ -102,6 +119,11 @@ export default function CollabDeskPaneHead({
     <div key="pane-head" className="shrink-0">
       <div
         data-desk-pane-head={tabId}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement)?.closest("button, input, select, textarea")) return;
+          onToggleZoom?.();
+        }}
+        title={onToggleZoom ? "双击栏头专注放大 / 恢复平铺" : undefined}
         className={`relative flex h-8 items-center gap-1.5 border-b border-hairline/70 px-2 transition-colors ${
           focused ? "bg-strip" : "bg-strip/65"
         }`}
@@ -278,6 +300,26 @@ export default function CollabDeskPaneHead({
               </div>
             )}
           </div>
+        )}
+
+        {onToggleZoom && (
+          <button
+            type="button"
+            data-desk-zoom={tabId}
+            aria-pressed={zoomed}
+            onClick={onToggleZoom}
+            title={zoomed ? "恢复多栏等宽平铺" : "专注放大此栏（其余栏收为 44px 状态竖条）"}
+            aria-label={zoomed ? `恢复 ${alias} 栏平铺` : `专注放大 ${alias} 栏`}
+            className={`flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors ${
+              zoomed ? "bg-cta/15 text-cta" : "text-l4 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            {zoomed ? (
+              <Minimize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={11} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
         )}
 
         <button
@@ -475,6 +517,88 @@ export default function CollabDeskPaneHead({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 专注放大某栏时，其余同伴栏收拢成的 44px 极简状态竖条：
+ * 一眼看清状态灯、皇冠、昵称与等审批提醒，点击立刻切到该栏专注放大，点底部按钮恢复平铺。
+ */
+export function CollabDeskSlimStrip({
+  tabId,
+  alias,
+  canCommand,
+  busy,
+  awaitingConfirm,
+  stalled,
+  hasPendingDelivery,
+  onFocusZoom,
+  onRestoreGrid,
+}: {
+  tabId: string;
+  alias: string;
+  canCommand: boolean;
+  busy: boolean;
+  awaitingConfirm: boolean;
+  stalled: boolean;
+  hasPendingDelivery: boolean;
+  onFocusZoom: () => void;
+  onRestoreGrid: () => void;
+}) {
+  const alertState = awaitingConfirm || stalled || hasPendingDelivery;
+  return (
+    <div
+      data-desk-slim-strip={tabId}
+      className="flex h-full w-11 shrink-0 flex-col items-center justify-between border-r border-hairline/70 bg-strip/75 py-2.5 select-none"
+    >
+      <button
+        type="button"
+        onClick={onFocusZoom}
+        title={`点击切换到「${alias}」专注放大`}
+        className="flex min-h-0 flex-1 flex-col items-center gap-2 rounded-md px-1 py-1 text-l2 transition-colors hover:bg-hover hover:text-l1"
+      >
+        <span
+          aria-hidden="true"
+          className={`size-2 shrink-0 rounded-full ${
+            alertState ? "animate-pulse bg-warn-text" : busy ? "animate-pulse bg-cta" : "bg-done"
+          }`}
+        />
+        {canCommand && (
+          <Crown size={12} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-cta" />
+        )}
+        <span
+          className="max-h-40 truncate text-xs font-medium tracking-wide"
+          style={{ writingMode: "vertical-rl" }}
+        >
+          {alias}
+        </span>
+        {awaitingConfirm && (
+          <span className="rounded bg-warn-bg/80 px-1 py-0.5 text-micro font-medium text-warn-text">
+            批
+          </span>
+        )}
+        {!awaitingConfirm && hasPendingDelivery && (
+          <span className="rounded bg-cta/15 px-1 py-0.5 text-micro font-medium text-cta">
+            放
+          </span>
+        )}
+        {!awaitingConfirm && !hasPendingDelivery && stalled && (
+          <span className="rounded bg-warn-bg/80 px-1 py-0.5 text-micro font-medium text-warn-text">
+            卡
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        data-desk-restore-grid={tabId}
+        onClick={onRestoreGrid}
+        title="恢复多栏平铺"
+        aria-label="恢复多栏平铺"
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded text-l4 transition-colors hover:bg-hover hover:text-l1"
+      >
+        <Minimize2 size={11.5} strokeWidth={1.8} aria-hidden="true" />
+      </button>
     </div>
   );
 }

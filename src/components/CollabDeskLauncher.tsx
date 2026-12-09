@@ -8,6 +8,7 @@ import {
   applySavedPresetToSlots,
   buildPresetDeskSlots,
   buildTacticalDeskSlots,
+  defaultPaneAlias,
   deleteSavedDeskPreset,
   DESK_TACTICAL_PRESETS,
   loadSavedDeskPresets,
@@ -17,6 +18,7 @@ import {
   type DeskMode,
   type SavedDeskPreset,
 } from "../collab-desk";
+import type { NativePermissionMode } from "../pages/TerminalPage";
 
 type LauncherTab = "preset3" | "preset2" | "tactical" | "existing";
 
@@ -687,4 +689,125 @@ export default function CollabDeskLauncher({
       </div>
     </Modal>
   );
+}
+
+/**
+ * 执行「开启多栏协作桌」方案：支持直接组合已开标签（零重启），或按预设新建 2～4 栏完整对话，
+ * 勾选了独立分支的栏位自动经 `coding_create_worktree` 开独立工作树防改文件冲突。
+ */
+export async function executeDeskLaunch(
+  plan: DeskLaunchPlan,
+  ctx: {
+    openTabs: readonly { id: string; title: string; agentId?: string | null }[];
+    addTab: (init: {
+      cwd?: string;
+      agentId?: string;
+      profileId?: string;
+      model?: string;
+      effort?: string | null;
+      title?: string;
+      permission?: "discuss" | "write_tree";
+      permissionMode?: NativePermissionMode | null;
+      nativeMode?: boolean;
+    }) => string;
+    setActiveId: (id: string) => void;
+    setExtraPaneIds: (ids: string[]) => void;
+    setFocusedPaneId: (id: string | null) => void;
+    setChatSurfaceForTabs: (ids: string[]) => void;
+    applyPaneMetaBatch: (
+      entries: Array<{
+        tabId: string;
+        alias: string;
+        canCommand: boolean;
+        branch?: string | null;
+        roleInstruction?: string | null;
+      }>,
+      mode: DeskMode,
+      allowAll: boolean,
+    ) => void;
+    toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
+  },
+): Promise<void> {
+  if (plan.kind === "existing" && plan.existingTabIds && plan.existingTabIds.length >= 2) {
+    const ids = plan.existingTabIds;
+    const aliases: string[] = [];
+    const entries = ids.map((tid, idx) => {
+      const t = ctx.openTabs.find((x) => x.id === tid);
+      const alias = defaultPaneAlias(t?.agentId, t?.title, aliases);
+      aliases.push(alias);
+      return { tabId: tid, alias, canCommand: idx === 0, branch: null };
+    });
+    ctx.setActiveId(ids[0]);
+    ctx.setExtraPaneIds(ids.slice(1));
+    ctx.setFocusedPaneId(ids[0]);
+    ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
+    return;
+  }
+
+  const slots = plan.slots ?? [];
+  if (slots.length < 2) return;
+  const now = new Date();
+  const stamp = `${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+
+  const createdIds: string[] = [];
+  const entries: Array<{
+    tabId: string;
+    alias: string;
+    canCommand: boolean;
+    branch?: string | null;
+    roleInstruction?: string | null;
+  }> = [];
+  for (const slot of slots) {
+    let slotCwd = plan.cwd || "~";
+    let slotBranch: string | null = null;
+    if (slot.isolateWorktree && slotCwd && slotCwd !== "~") {
+      const slug = slot.alias
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "work";
+      const branch = `desk/${slug}-${stamp}`;
+      try {
+        const op = await invoke<{ ok: boolean; message?: string; worktree?: { path: string; branch?: string } | null }>(
+          "coding_create_worktree",
+          {
+            repoPath: slotCwd,
+            branch,
+            source: { kind: "fromBase" },
+          },
+        );
+        if (op.ok && op.worktree?.path) {
+          slotCwd = op.worktree.path;
+          slotBranch = op.worktree.branch ?? branch;
+        } else {
+          ctx.toast(`「${slot.alias}」未建独立分支，改为共享主目录：${op.message || "非 Git 仓库"}`, "info");
+        }
+      } catch {
+        // 非 Git 仓库静默留在当前目录
+      }
+    }
+    const tid = ctx.addTab({
+      cwd: slotCwd,
+      agentId: slot.agentId,
+      profileId: slot.profileId || undefined,
+      model: slot.model || undefined,
+      effort: slot.effort || null,
+      title: slot.alias.trim(),
+      permission: slot.permission === "discuss" ? "discuss" : "write_tree",
+      permissionMode: slot.permission === "discuss" ? null : slot.permission,
+      nativeMode: true,
+    });
+    createdIds.push(tid);
+    entries.push({
+      tabId: tid,
+      alias: slot.alias.trim(),
+      canCommand: slot.canCommand,
+      branch: slotBranch,
+      roleInstruction: slot.roleInstruction ?? null,
+    });
+  }
+  ctx.setChatSurfaceForTabs(createdIds);
+  ctx.setActiveId(createdIds[0]);
+  ctx.setExtraPaneIds(createdIds.slice(1));
+  ctx.setFocusedPaneId(createdIds[0]);
+  ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
 }
