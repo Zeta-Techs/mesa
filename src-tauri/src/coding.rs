@@ -520,22 +520,17 @@ fn upstream_unpushed(path: &Path) -> (bool, u32, u32) {
 
 /// 用 C 语言环境跑只读 `git for-each-ref`，保证 `%(upstream:track,nobracket)` 输出稳定英文（`ahead N` / `behind M` / `gone`）
 fn git_for_each_ref_heads(repo: &Path) -> String {
-    let Some(git) = crate::agents::resolve_binary("git") else {
-        return String::new();
-    };
-    let mut cmd = crate::process::background_command(git);
-    cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_MESSAGES", "C")
-        .env("LANGUAGE", "C")
-        .arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args([
+    let Ok(mut cmd) = crate::git_exec::git_command(
+        repo,
+        [
             "for-each-ref",
             "--format=%(refname:short)\t%(upstream:short)\t%(upstream:track,nobracket)\t%(committerdate:iso-strict)",
             "refs/heads",
-        ]);
+        ],
+    ) else {
+        return String::new();
+    };
+    cmd.env("LC_MESSAGES", "C").env("LANGUAGE", "C");
     match crate::process::capture_command(&mut cmd, T, 4 * 1024 * 1024) {
         Ok(out) if !out.timed_out && out.status.is_some_and(|s| s.success()) => {
             String::from_utf8_lossy(&out.stdout).into_owned()

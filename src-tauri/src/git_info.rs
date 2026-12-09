@@ -40,13 +40,7 @@ fn expand_tilde(path: &str) -> String {
     crate::paths::expand_tilde(path)
 }
 
-/// 平台 git 配置：Windows 打开 core.longpaths（MAX_PATH 260），深目录下的工作树/检出才不会报
-/// "Filename too long"。命令行 -c 只作用于这次调用，不改用户 gitconfig；其它平台为空，行为不变。
-pub(crate) const PLATFORM_GIT_CONFIG: &[&str] = if cfg!(windows) {
-    &["-c", "core.longpaths=true"]
-} else {
-    &[]
-};
+pub(crate) use crate::git_exec::is_readonly_git_args;
 
 /// 本机没配 git 署名时 Mesa 代填的作者。只经命令行 -c 作用于 Mesa 自己发起的那一次提交 / 合并，
 /// 不写用户 gitconfig；用户自己配了署名，下一次提交就照用他的。
@@ -77,66 +71,8 @@ pub(crate) fn commit_identity_args(cwd: &Path) -> Vec<String> {
     args
 }
 
-/// 判定本次 git 参数是否严格只读：只读命令带上 `GIT_OPTIONAL_LOCKS=0`，
-/// 避免后台轮询 `git status`/`git diff` 时顺手抢 `.git/index.lock` 与用户或 Agent 的 git 写入撞锁。
-pub(crate) fn is_readonly_git_args(args: &[&str]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i];
-        if a == "-c" || a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
-            i += 2;
-            continue;
-        }
-        if a.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        let rest = &args[i + 1..];
-        return match a {
-            "status"
-            | "diff"
-            | "diff-files"
-            | "diff-index"
-            | "diff-tree"
-            | "rev-parse"
-            | "rev-list"
-            | "log"
-            | "show"
-            | "for-each-ref"
-            | "merge-base"
-            | "merge-tree"
-            | "cat-file"
-            | "ls-files"
-            | "symbolic-ref"
-            | "describe"
-            | "shortlog"
-            | "blame" => true,
-            "worktree" => rest.first().copied() == Some("list"),
-            "branch" => {
-                !rest.iter().any(|x| matches!(*x, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "--delete" | "--move" | "--copy"))
-                    && rest.iter().any(|x| matches!(*x, "--show-current" | "--list" | "-l"))
-            }
-            "config" => rest.iter().any(|x| matches!(*x, "--get" | "--get-all" | "--list" | "-l")),
-            "remote" => rest.iter().any(|x| matches!(*x, "get-url" | "-v" | "--verbose" | "show")),
-            _ => false,
-        };
-    }
-    false
-}
-
 pub(crate) fn run_git(cwd: &str, args: &[&str]) -> Result<Output, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    if is_readonly_git_args(args) {
-        cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    }
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["-c", "core.quotepath=false"])
-        .args(PLATFORM_GIT_CONFIG)
-        .args(args)
-        .output()
-        .map_err(|e| format!("执行 git 失败: {e}"))
+    crate::git_exec::run_output(cwd, args)
 }
 
 // ===== 「是否 git 仓库」探测负缓存 =====
@@ -507,13 +443,7 @@ pub(crate) fn validate_selected_paths(cwd: &str, paths: &[String]) -> Result<Vec
 }
 
 fn run_git_owned(cwd: &str, args: &[String]) -> Result<Output, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["-c", "core.quotepath=false"])
-        .args(PLATFORM_GIT_CONFIG)
-        .args(args);
+    let cmd = crate::git_exec::git_command(cwd, args)?;
     run_commit_step(cmd, cwd)
 }
 

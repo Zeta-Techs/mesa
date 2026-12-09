@@ -4531,20 +4531,11 @@ fn git_text(cwd: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_text_selected(cwd: &str, command: &[&str], paths: &[String]) -> Result<String, String> {
-    // 统一走二进制解析（GUI 打包版短 PATH 兜底），解析不到再退回裸名
-    let git = agents::resolve_binary("git").unwrap_or_else(|| PathBuf::from("git"));
-    let mut cmd = crate::process::background_command(git);
-    if crate::git_info::is_readonly_git_args(command) {
+    let mut cmd = crate::git_exec::git_command(cwd, ["--literal-pathspecs"])?;
+    if crate::git_exec::is_readonly_git_args(command) {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .arg("--literal-pathspecs")
-        .args(command)
-        .arg("--")
-        .args(paths);
+    cmd.args(command).arg("--").args(paths);
     let out = cmd.output().map_err(|e| format!("执行 git 失败: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());

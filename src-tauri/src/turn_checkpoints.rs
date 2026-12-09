@@ -280,16 +280,11 @@ fn run_git_cmd(
     index_file: Option<&Path>,
     stdin_bytes: Option<&[u8]>,
 ) -> Result<GitOutput, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件")?;
-    let mut cmd = crate::process::background_command(git);
-    if crate::git_info::is_readonly_git_args(args) {
+    let mut cmd = crate::git_exec::git_command(repo, ["-c", "core.autocrlf=false"])?;
+    if crate::git_exec::is_readonly_git_args(args) {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    cmd.arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(args)
+    cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(if stdin_bytes.is_some() {

@@ -56,33 +56,27 @@ fn commit_gitignore_only(root: &Path) -> Result<(), String> {
     if !root.join(".git").exists() {
         return Ok(());
     }
-    let git = crate::agents::resolve_binary("git").unwrap_or_else(|| std::path::PathBuf::from("git"));
-    let status = crate::process::background_command(&git)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(["status", "--porcelain", "--", ".gitignore"])
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("检查 .gitignore 状态失败: {e}"))?;
-    if !status.status.success() || String::from_utf8_lossy(&status.stdout).trim().is_empty() {
+    let timeout = std::time::Duration::from_secs(15);
+    let status = crate::git_exec::run_timed(
+        root,
+        ["status", "--porcelain", "--", ".gitignore"],
+        timeout,
+    )
+    .map_err(|e| format!("检查 .gitignore 状态失败: {e}"))?;
+    if status.timed_out
+        || !status.status.is_some_and(|s| s.success())
+        || String::from_utf8_lossy(&status.stdout).trim().is_empty()
+    {
         return Ok(());
     }
-    let add = crate::process::background_command(&git)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(["add", "--", ".gitignore"])
-        .current_dir(root)
-        .output()
+    let add = crate::git_exec::run_timed(root, ["add", "--", ".gitignore"], timeout)
         .map_err(|e| format!("暂存 .gitignore 失败: {e}"))?;
-    if !add.status.success() {
+    if add.timed_out || !add.status.is_some_and(|s| s.success()) {
         return Ok(());
     }
-    let _ = crate::process::background_command(&git)
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args([
-            "-c",
-            "core.quotepath=false",
+    let _ = crate::git_exec::run_timed(
+        root,
+        [
             "-c",
             "user.name=Mesa",
             "-c",
@@ -93,9 +87,9 @@ fn commit_gitignore_only(root: &Path) -> Result<(), String> {
             "--only",
             "--",
             ".gitignore",
-        ])
-        .current_dir(root)
-        .output();
+        ],
+        timeout,
+    );
     Ok(())
 }
 
