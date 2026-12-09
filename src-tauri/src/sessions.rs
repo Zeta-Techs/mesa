@@ -5970,12 +5970,14 @@ fn delete_project_sessions_impl(
                     params![s.agent, s.session_id],
                 )
                 .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
+                crate::session_search::forget_in_tx(&tx, &s.agent, &s.session_id);
                 for id in &member_ids {
                     tx.execute(
                         "DELETE FROM session_meta WHERE agent=?1 AND session_id=?2",
                         params![s.agent, id],
                     )
                     .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
+                    crate::session_search::forget_in_tx(&tx, &s.agent, id);
                 }
                 count += 1;
             }

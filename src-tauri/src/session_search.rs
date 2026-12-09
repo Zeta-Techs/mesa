@@ -726,24 +726,53 @@ fn count_pending(conn: &Connection, sessions: &[SessionMetaDto]) -> usize {
     sessions.iter().filter(|s| is_stale(&existing, s)).count()
 }
 
+/// 清理已消失会话的索引行并在后台整理 FTS5 分片（不收窄搜索范围，保留全部仍在列表中的对话）。
+/// 关键防线：`live` 为空时直接跳过，防止扫描偶发失败或目录暂不可达误清空整张索引表。
+pub(crate) fn prune_orphans_in(
+    conn: &Connection,
+    live: &HashSet<(String, String)>,
+    optimize_fts: bool,
+) -> Result<usize, String> {
+    if live.is_empty() {
+        return Ok(0);
+    }
+    let existing = load_stamps(conn);
+    let orphans: Vec<(String, String)> = existing
+        .keys()
+        .filter(|k| !live.contains(*k))
+        .cloned()
+        .collect();
+    if orphans.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    for (agent, sid) in &orphans {
+        tx.execute(
+            "DELETE FROM session_search_doc WHERE agent=?1 AND session_id=?2",
+            params![agent, sid],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if optimize_fts {
+        let _ = tx.execute_batch("INSERT INTO session_search_fts(session_search_fts) VALUES('optimize');");
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(orphans.len())
+}
+
 /// 补齐过期/缺失的索引；`budget` 为 None 时做完为止。返回还没做的条数。
-/// 列表里已经没有的会话（删了、并进接续链）顺手清掉
+/// 列表里已经没有的会话（删了、并进接续链）顺手清掉；列表为空时跳过防误删
 fn refresh_index(
     conn: &mut Connection,
     sessions: &[SessionMetaDto],
     budget: Option<Duration>,
 ) -> usize {
-    let existing = load_stamps(conn);
     let live: HashSet<(String, String)> = sessions
         .iter()
         .map(|s| (s.agent.clone(), s.session_id.clone()))
         .collect();
-    for key in existing.keys().filter(|k| !live.contains(*k)) {
-        let _ = conn.execute(
-            "DELETE FROM session_search_doc WHERE agent=?1 AND session_id=?2",
-            params![key.0, key.1],
-        );
-    }
+    let _ = prune_orphans_in(conn, &live, budget.is_none());
+    let existing = load_stamps(conn);
     let start = Instant::now();
     let mut left = 0usize;
     for s in sessions {
@@ -780,13 +809,78 @@ fn spawn_background_index() {
         let run = || -> Result<(), String> {
             let sessions = sessions::list_sessions_sync();
             let mut conn = sessions::open_db()?;
-            ensure_schema(&conn)?;
+            crate::storage::ensure_db_schema_once(&conn, "session_search", ensure_schema)?;
             refresh_index(&mut conn, &sessions, None);
             Ok(())
         };
         let _ = std::panic::catch_unwind(run);
         INDEXING.store(false, Ordering::SeqCst);
     });
+}
+
+const LAST_PRUNE_KEY: &str = "session_search_last_prune_at";
+const PRUNE_INTERVAL_SECS: i64 = 24 * 3600;
+
+/// 启动后台每日至多一次：清理已被 CLI/批量删除移走的孤儿全文索引行并整理 FTS5 分片（不缩搜索范围）。
+/// 未建过搜索表时零开销秒退；正在建索引时不抢写锁直接跳过。
+pub(crate) fn prune_orphans_at_startup() {
+    // 避开冷启动首轮扫描高峰，15 秒后再跑可直接复用 SCAN_CACHE
+    std::thread::sleep(Duration::from_secs(15));
+    let due = crate::usage::kv_get(LAST_PRUNE_KEY)
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+        .is_none_or(|t| {
+            chrono::Utc::now()
+                .signed_duration_since(t.with_timezone(&chrono::Utc))
+                .num_seconds()
+                >= PRUNE_INTERVAL_SECS
+        });
+    if !due {
+        return;
+    }
+    if INDEXING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let run = || -> Result<(), String> {
+        let conn = sessions::open_db()?;
+        let _ = conn.busy_timeout(Duration::from_millis(5000));
+        let has_table: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_search_doc')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !has_table {
+            return Ok(());
+        }
+        let sessions = sessions::list_sessions_sync();
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        let live: HashSet<(String, String)> = sessions
+            .iter()
+            .map(|s| (s.agent.clone(), s.session_id.clone()))
+            .collect();
+        let deleted = prune_orphans_in(&conn, &live, true)?;
+        crate::usage::kv_set(LAST_PRUNE_KEY, &sessions::now_iso());
+        if deleted > 0 {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if deleted >= 50 {
+                // VACUUM 需独占写锁；若当时有并发读占锁则安全跳过，已删页留在 freelist 可复用
+                let _ = conn.execute_batch("VACUUM;");
+            }
+            crate::logbuf::record(
+                "info",
+                "session_search",
+                &format!("已清理 {deleted} 条已删会话的孤儿全文索引并整理 FTS5 分片"),
+            );
+        }
+        Ok(())
+    };
+    if let Ok(Err(e)) = std::panic::catch_unwind(run) {
+        crate::logbuf::record("warn", "session_search", &format!("清理孤儿全文索引失败：{e}"));
+    }
+    INDEXING.store(false, Ordering::SeqCst);
 }
 
 fn load_stamps(conn: &Connection) -> HashMap<(String, String), (String, i64, u64)> {
@@ -1678,6 +1772,56 @@ mod tests {
         assert_eq!(loc.around, Some(hit_at));
         assert_eq!(loc.role, "assistant");
         assert!(loc.timestamp.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_orphans_removes_deleted_sessions_optimizes_fts_and_preserves_live() {
+        let (conn, _metas, dir) = indexed_conn(&[
+            ("live-1", &user_line("消融实验第一轮")),
+            ("live-2", &user_line("催化剂稳定性评估")),
+            ("orphan-1", &user_line("已删除会话里的消融实验")),
+        ]);
+        let live: HashSet<(String, String)> = [
+            ("claude-code".into(), "live-1".into()),
+            ("claude-code".into(), "live-2".into()),
+        ]
+        .into_iter()
+        .collect();
+        let deleted = prune_orphans_in(&conn, &live, true).unwrap();
+        assert_eq!(deleted, 1);
+
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM session_search_doc", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 2, "存活会话必须原样保留");
+
+        let kw = "消融实验".to_string();
+        let hits = load_candidate_texts(&conn, &[&kw], None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits.contains_key(&("claude-code".into(), "live-1".into())));
+
+        // FTS5 完整性自检必须通过
+        conn.execute_batch("INSERT INTO session_search_fts(session_search_fts) VALUES('integrity-check');")
+            .unwrap();
+        // 再次调用零删除
+        assert_eq!(prune_orphans_in(&conn, &live, true).unwrap(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn prune_orphans_skips_when_live_set_is_empty() {
+        let (mut conn, _metas, dir) = indexed_conn(&[
+            ("s1", &user_line("重要文献检索")),
+            ("s2", &user_line("实验数据对比")),
+        ]);
+        let empty: HashSet<(String, String)> = HashSet::new();
+        assert_eq!(prune_orphans_in(&conn, &empty, true).unwrap(), 0);
+        assert_eq!(refresh_index(&mut conn, &[], None), 0);
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM session_search_doc", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 2, "扫描返回空集合时绝不能清空已有全文索引");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

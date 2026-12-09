@@ -342,6 +342,8 @@ pub fn run() {
                 storage::prune_stale_locks_at_startup();
                 runs::prune_stale_run_leases_at_startup();
             });
+            // 启动后台每日至多一次清理已删会话留下的孤儿全文索引并整理 FTS5 分片（不缩搜索范围）
+            std::thread::spawn(session_search::prune_orphans_at_startup);
             // 公共模型能力库：没下过或超过 14 天就后台下一次（失败不打扰，连接页 ⋯ 照旧能手动下）
             model_registry::spawn_auto_refresh();
             // 期刊指标表：没下过或距上次检查超 14 天有新版时后台静默同步（失败不打扰，界面照旧能手动更新或导入本地 CSV）
