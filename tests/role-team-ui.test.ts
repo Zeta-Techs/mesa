@@ -13,7 +13,9 @@ const bundle = await build({
         RoleRosterBar,
         SpecialistActivityStrip,
         isWritableExpert,
+        useRoleTeamState,
       } from './src/components/RoleTeamWidgets';
+      export { isExpertTaskPendingConfirm } from './src/p5-group';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -240,6 +242,89 @@ test("SpecialistActivityStrip supports both isolated goal review and coding bran
     )!;
     await act(async () => doneBtn.click());
     assert.deepEqual(doneIds, ["sp-code"]);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("useRoleTeamState keeps assistant#work auto-launch (§26.4) but holds run_own(expert) for human confirm", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, useRoleTeamState, SpecialistActivityStrip, isExpertTaskPendingConfirm } = mod;
+    const claimedIds: string[] = [];
+    const tasks = [
+      {
+        id: "sp-expert-unconfirmed",
+        at: "2026-12-09T02:00:00Z",
+        ownerSlot: "expert:fullstack-dev",
+        ownerName: "全栈开发",
+        title: "开分支补齐导出",
+        instructions: "在新分支实现 CSV 导出",
+        status: "active",
+        goalTaskId: null,
+        launchClaimedAt: null,
+        launchError: null,
+      },
+      {
+        id: "sp-assistant-own",
+        at: "2026-12-09T02:00:01Z",
+        ownerSlot: "assistant#work",
+        ownerName: "项目助手",
+        title: "整理交付清单",
+        instructions: "整理清单写入隔离副本",
+        status: "active",
+        goalTaskId: null,
+        launchClaimedAt: null,
+        launchError: null,
+      },
+    ];
+    assert.equal(isExpertTaskPendingConfirm(tasks[0]), true);
+    assert.equal(isExpertTaskPendingConfirm(tasks[1]), false);
+
+    (globalThis.window as any).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args: Record<string, unknown>) => {
+        if (cmd === "experts_list") return [];
+        if (cmd === "specialist_task_list") return tasks;
+        if (cmd === "specialist_task_claim_launch") {
+          claimedIds.push(String(args.taskId));
+          return null;
+        }
+        return [];
+      },
+    };
+
+    const approved: string[] = [];
+    function Harness() {
+      const state = useRoleTeamState({
+        project: { path: "/proj/dev", name: "Demo", workMode: "coding" },
+        visible: false,
+      });
+      return createElement(SpecialistActivityStrip, {
+        tasks: state.specialistTasks,
+        busyTaskId: state.busyTaskId,
+        onApprove: (t: any) => approved.push(t.id),
+        onRetry: () => {},
+        onStop: () => {},
+        onMarkDone: () => {},
+      });
+    }
+
+    const root = createRoot(rootEl);
+    await act(async () => {
+      root.render(createElement(Harness));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // §26.4 assistant#work 仍自动认领；expert:* 绝不自动认领
+    assert.deepEqual(claimedIds, ["sp-assistant-own"]);
+    const text = doc.body.textContent ?? "";
+    assert.ok(text.includes("待你确认开工"));
+    assert.ok(text.includes("确认开工"));
+
+    const approveBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("确认开工"),
+    )!;
+    await act(async () => approveBtn.click());
+    assert.deepEqual(approved, ["sp-expert-unconfirmed"]);
 
     await act(async () => root.unmount());
   });

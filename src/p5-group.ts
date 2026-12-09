@@ -8,6 +8,19 @@ import { shortStepName } from "./project-group.ts";
 
 export const ASSISTANT_WORK_SLOT = "assistant#work";
 
+/** `run_own(expert=…)` 登记的专家任务在人点确认前不出分支/副本；§26.4 `assistant#work` 维持自动开工 */
+export function isExpertTaskPendingConfirm(
+  task: Pick<SpecialistTaskDto, "status" | "ownerSlot" | "goalTaskId" | "launchClaimedAt" | "launchError">,
+): boolean {
+  return (
+    task.status === "active" &&
+    task.ownerSlot !== ASSISTANT_WORK_SLOT &&
+    !task.goalTaskId &&
+    !task.launchClaimedAt &&
+    !task.launchError
+  );
+}
+
 export interface SpecialistTaskDto {
   id: string;
   at: string;

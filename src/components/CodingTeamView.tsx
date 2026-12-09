@@ -267,6 +267,7 @@ export default function CodingTeamView({
                   );
                 }}
                 onOpenBranchChanges={(wtPath, title) => openLaneChanges(wtPath, title)}
+                onApprove={(task) => void roleTeam.handleApproveTask(task)}
                 onRetry={(task) => void roleTeam.handleRetryTask(task)}
                 onStop={(task) => void roleTeam.handleStopTask(task)}
                 onMarkDone={(task) => void roleTeam.handleResolveTask(task, "done")}

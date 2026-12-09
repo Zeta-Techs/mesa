@@ -18,7 +18,11 @@ import { toast } from "../toast";
 import { askOwnersInGroup } from "../group-ask-run";
 import { launchSpecialistTask, stopSpecialistTask } from "../specialist-run";
 import type { ExpertDto } from "../experts";
-import type { SpecialistTaskDto } from "../p5-group";
+import {
+  ASSISTANT_WORK_SLOT,
+  isExpertTaskPendingConfirm,
+  type SpecialistTaskDto,
+} from "../p5-group";
 import type { AssistantTurn } from "../project-assistant-run";
 import type { ProjectDto } from "../types";
 import type { EmbeddedExpertTarget } from "./ProjectAssistantPanel";
@@ -88,11 +92,14 @@ export function useRoleTeamState({
     });
   }, [reload, project.path]);
 
-  // 自动认领并启动项目统筹经 `run_own` 刚登记、尚未挂接目标/分支的专家单路任务
+  // 仅对 §26.4「助手自己的活」（assistant#work）保持自动认领隔离副本开工；
+  // `run_own(expert=…)` 派给专家的任务（ownerSlot 为 `expert:*`）不得越权自动开分支/开副本，
+  // 留待下方确认卡由用户点「确认开工」再启动（守「编程开工单一张开一条、人点才开」）。
   useEffect(() => {
     const pending = specialistTasks.filter(
       (t) =>
         t.status === "active" &&
+        t.ownerSlot === ASSISTANT_WORK_SLOT &&
         !t.goalTaskId &&
         !t.launchClaimedAt &&
         !t.launchError &&
@@ -217,6 +224,31 @@ export function useRoleTeamState({
     [experts, project, reload, onChanged],
   );
 
+  const handleApproveTask = useCallback(
+    async (task: SpecialistTaskDto) => {
+      if (busyTaskId || launchingIdsRef.current.has(task.id)) return;
+      setBusyTaskId(task.id);
+      launchingIdsRef.current.add(task.id);
+      try {
+        const note = await launchSpecialistTask({
+          task,
+          projectPath: project.path,
+          project,
+        });
+        toast(note || `已启动「${task.ownerName}」：${task.title}`, "success");
+        await reload();
+        onChanged?.();
+      } catch (reason) {
+        toast(`启动「${task.ownerName}」失败：${String(reason)}`, "error");
+        await reload();
+      } finally {
+        launchingIdsRef.current.delete(task.id);
+        setBusyTaskId(null);
+      }
+    },
+    [busyTaskId, project, reload, onChanged],
+  );
+
   const handleRetryTask = useCallback(
     async (task: SpecialistTaskDto) => {
       if (busyTaskId) return;
@@ -289,6 +321,7 @@ export function useRoleTeamState({
     reload,
     handleAskExperts,
     handleAssignExpert,
+    handleApproveTask,
     handleRetryTask,
     handleStopTask,
     handleResolveTask,
@@ -335,7 +368,8 @@ export function RoleRosterBar({
           const task = activeBySlot.get(`expert:${exp.id}`) ?? null;
           const isReview = task?.goalStatus === "pending_review";
           const isErr = Boolean(task?.launchError || task?.goalStatus === "failed");
-          const isRunning = Boolean(task && !isReview && !isErr);
+          const isPendingConfirm = Boolean(task && isExpertTaskPendingConfirm(task));
+          const isRunning = Boolean(task && !isReview && !isErr && !isPendingConfirm);
           return (
             <button
               key={exp.id}
@@ -345,11 +379,13 @@ export function RoleRosterBar({
               className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors ${
                 isReview
                   ? "border-ok-text/35 bg-ok/10 text-l1 hover:bg-ok/15"
-                  : isRunning
-                    ? "border-cta-bd/40 bg-cta-soft text-l1 hover:brightness-105"
-                    : isErr
-                      ? "border-err-text/35 bg-canvas text-l1 hover:bg-hover"
-                      : "border-hairline bg-inset/40 text-l2 hover:border-field hover:bg-hover hover:text-l1"
+                  : isPendingConfirm
+                    ? "border-warn-text/35 bg-canvas text-l1 hover:bg-hover"
+                    : isRunning
+                      ? "border-cta-bd/40 bg-cta-soft text-l1 hover:brightness-105"
+                      : isErr
+                        ? "border-err-text/35 bg-canvas text-l1 hover:bg-hover"
+                        : "border-hairline bg-inset/40 text-l2 hover:border-field hover:bg-hover hover:text-l1"
               }`}
             >
               <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-canvas text-micro font-medium text-l1">
@@ -359,6 +395,9 @@ export function RoleRosterBar({
               <span className={`text-micro ${canWork ? "text-cta" : "text-l4"}`}>
                 {canWork ? "动手" : "只读"}
               </span>
+              {isPendingConfirm && (
+                <span className="size-1.5 rounded-full bg-warn-text" aria-label="待确认开工" />
+              )}
               {isRunning && (
                 <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-label="干活中" />
               )}
@@ -411,6 +450,7 @@ export function SpecialistActivityStrip({
   onReviewGoal,
   onOpenBranch,
   onOpenBranchChanges,
+  onApprove,
   onRetry,
   onStop,
   onMarkDone,
@@ -420,12 +460,21 @@ export function SpecialistActivityStrip({
   onReviewGoal?: (goalTaskId: string) => void;
   onOpenBranch?: (worktreePath: string, title: string) => void;
   onOpenBranchChanges?: (worktreePath: string, title: string) => void;
+  onApprove?: (task: SpecialistTaskDto) => void;
   onRetry: (task: SpecialistTaskDto) => void;
   onStop: (task: SpecialistTaskDto) => void;
   onMarkDone: (task: SpecialistTaskDto) => void;
 }) {
   const active = tasks.filter((t) => t.status === "active");
   if (active.length === 0) return null;
+  const pendingConfirmCount = active.filter(isExpertTaskPendingConfirm).length;
+  const runningCount = active.length - pendingConfirmCount;
+  const countLabel =
+    pendingConfirmCount === 0
+      ? `${active.length} 路进行中`
+      : runningCount === 0
+        ? `${pendingConfirmCount} 项待你确认开工`
+        : `${runningCount} 路进行中 · ${pendingConfirmCount} 项待确认`;
 
   return (
     <section
@@ -437,7 +486,7 @@ export function SpecialistActivityStrip({
           <Wrench size={12} strokeWidth={1.8} aria-hidden="true" />
           <span>岗位专家并行实况</span>
         </span>
-        <span className="text-l4">{active.length} 路进行中</span>
+        <span className="text-l4">{countLabel}</span>
       </div>
       <ul className="space-y-1.5">
         {active.map((task) => {
@@ -445,6 +494,7 @@ export function SpecialistActivityStrip({
           const branchPath = task.goalTaskId?.startsWith("branch:")
             ? task.goalTaskId.slice("branch:".length)
             : null;
+          const isPendingConfirm = isExpertTaskPendingConfirm(task);
           const isReview = task.goalStatus === "pending_review" && Boolean(task.goalTaskId && !branchPath);
           const isProblem = Boolean(task.launchError || task.goalStatus === "failed" || task.goalStatus === "stopped");
           const isBranch = Boolean(branchPath);
@@ -455,18 +505,22 @@ export function SpecialistActivityStrip({
               className={`flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2 ${
                 isReview
                   ? "border-ok-text/30 bg-canvas/85"
-                  : isProblem
-                    ? "border-err-text/35 bg-canvas/85"
-                    : "border-hairline bg-canvas/75"
+                  : isPendingConfirm
+                    ? "border-warn-text/35 bg-canvas/85"
+                    : isProblem
+                      ? "border-err-text/35 bg-canvas/85"
+                      : "border-hairline bg-canvas/75"
               }`}
             >
               <span
                 className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md text-micro font-medium ${
                   isReview
                     ? "bg-ok/15 text-ok-text"
-                    : isProblem
-                      ? "bg-err-text/15 text-err-text"
-                      : "bg-cta/15 text-cta"
+                    : isPendingConfirm
+                      ? "bg-warn-text/15 text-warn-text"
+                      : isProblem
+                        ? "bg-err-text/15 text-err-text"
+                        : "bg-cta/15 text-cta"
                 }`}
               >
                 {task.ownerName.trim().slice(0, 1) || "专"}
@@ -474,7 +528,11 @@ export function SpecialistActivityStrip({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-l1">{task.ownerName}</span>
-                  {isReview ? (
+                  {isPendingConfirm ? (
+                    <span className="inline-flex items-center gap-1 text-micro text-warn-text">
+                      待你确认开工
+                    </span>
+                  ) : isReview ? (
                     <span className="inline-flex items-center gap-1 text-micro text-ok-text">
                       <CheckCircle2 size={11} strokeWidth={2} aria-hidden="true" />
                       已交差 · 待验收
@@ -496,11 +554,31 @@ export function SpecialistActivityStrip({
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 truncate text-micro text-l3" title={task.launchError || task.title}>
+                <p className="mt-0.5 truncate text-micro text-l3" title={task.launchError || task.instructions || task.title}>
                   {task.launchError ? `${task.title} · ${task.launchError}` : task.title}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                {isPendingConfirm && onApprove && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onApprove(task)}
+                    className={compactPrimaryActionClass}
+                  >
+                    确认开工
+                  </button>
+                )}
+                {isPendingConfirm && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onStop(task)}
+                    className={ghostActionClass}
+                  >
+                    取消
+                  </button>
+                )}
                 {isReview && onReviewGoal && task.goalTaskId && (
                   <button
                     type="button"
@@ -552,7 +630,7 @@ export function SpecialistActivityStrip({
                     <span>重试</span>
                   </button>
                 )}
-                {!isBranch && !isReview && (
+                {!isBranch && !isReview && !isPendingConfirm && (
                   <button
                     type="button"
                     disabled={busy}

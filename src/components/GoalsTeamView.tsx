@@ -243,6 +243,7 @@ export default function GoalsTeamView({
                 tasks={roleTeam.specialistTasks}
                 busyTaskId={roleTeam.busyTaskId}
                 onReviewGoal={(goalId) => reviewGoal(goalId)}
+                onApprove={(task) => void roleTeam.handleApproveTask(task)}
                 onRetry={(task) => void roleTeam.handleRetryTask(task)}
                 onStop={(task) => void roleTeam.handleStopTask(task)}
                 onMarkDone={(task) => void roleTeam.handleResolveTask(task, "done")}
