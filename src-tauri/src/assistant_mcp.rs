@@ -1337,13 +1337,18 @@ impl McpSession {
         };
         let root = Path::new(&self.project_root);
         let task = crate::experts::dispatch_specialist_task_at(root, &slot, title, instructions, deliver)?;
+        let message = if slot.starts_with("expert:") {
+            "已登记，还没开工：Mesa 会在项目群里出「待你确认开工」卡，等用户在卡上点确认开工才建分支或隔离副本；不要对用户说已经在做了，进度以项目群那张卡为准"
+        } else {
+            "已登记，还没开工：Mesa 在项目群里认领后才在隔离副本里开跑（用户开着 Mesa 时一般几秒内），做完进待验收、用户验收才写回。不要对用户说已经在做了；进度以项目群那张卡为准"
+        };
         serde_json::to_string_pretty(&json!({
             "ok": true,
             "id": task.id,
             "ownerSlot": task.owner_slot,
             "owner": task.owner_name,
             "title": task.title,
-            "message": "已登记，还没开工：Mesa 在项目群里认领后才在隔离副本里开跑（用户开着 Mesa 时一般几秒内），做完进待验收、用户验收才写回。不要对用户说已经在做了；进度以项目群那张卡为准"
+            "message": message
         }))
         .map_err(|e| e.to_string())
     }
@@ -2345,6 +2350,35 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(r1["result"]["isError"], false);
+        let r1_text = r1["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(r1_text.contains("一般几秒内"), "assistant#work 维持原有回执口径");
+
+        // 派给可写专家：回执必须明确说明「等用户在卡上点确认开工」，不得写「几秒内开跑」
+        std::fs::create_dir_all(tmp.join(".ccode/experts")).unwrap();
+        std::fs::write(
+            tmp.join(".ccode/experts/dev.md"),
+            "---\nid: dev\nname: 全栈开发\nrole: specialist\npermission: work\nsummary: 写代码\nboundary: 独立分支\n---\n按要求实现并补测试。\n",
+        )
+        .unwrap();
+        let r_exp = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 501,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_own",
+                    "arguments": {
+                        "expert": "dev",
+                        "title": "补齐导出接口",
+                        "instructions": "在新分支实现 CSV 导出"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(r_exp["result"]["isError"], false);
+        let r_exp_text = r_exp["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(r_exp_text.contains("等用户在卡上点确认开工"), "{r_exp_text}");
+        assert!(!r_exp_text.contains("几秒内"), "{r_exp_text}");
 
         // 同时开第二路必须被 1 路上限拦下（§26.5）
         let r2 = sess
