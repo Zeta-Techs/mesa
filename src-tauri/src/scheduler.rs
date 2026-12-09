@@ -2158,7 +2158,7 @@ fn pick_project_default(
 /// 最终解析出的 agent supported=false（如 qwen 未验证）返回用户可见原因；
 /// 支持（含「按该工具默认权限写文件 / 会批准全部操作」警示档）与表外 agent 放行。
 fn headless_write_block_reason(agent: &str) -> Option<String> {
-    let caps = crate::agent_specs::agent_capabilities();
+    let caps = crate::agent_specs::agent_capabilities_sync();
     let cap = caps.iter().find(|c| c.agent == agent)?;
     if cap.headless_write.supported {
         None

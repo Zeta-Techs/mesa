@@ -42,7 +42,8 @@ which = "6"
 # gzip/brotli/deflate：部分中转网关无视 Accept-Encoding 强制压缩响应，不解压则 JSON 解析报
 # "error decoding response body"；socks：支持出网代理填 socks5:// / socks5h:// / socks4://；
 # 解压与 SOCKS 库均为纯 Rust 实现，三平台行为一致
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "brotli", "deflate", "socks"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "charset", "system-proxy", "gzip", "brotli", "deflate", "socks"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 zstd = "0.13"
 md5 = "0.7"
@@ -78,6 +79,8 @@ svg2pdf = { version = "0.13", default-features = false, features = ["text", "ima
 # 缺字回落时挑中文字体要查字形表；已是 usvg 的传递依赖，不新增下载
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 jsonc-parser = { version = "0.34.0", default-features = false, features = ["cst", "serde_json"] }
+ts-rs = "12"
+mesa-session-parse = { path = "crates/mesa-session-parse" }
 
 # 单实例：再打开 Mesa 时叫回已开的窗口，不另起进程（lib.rs run 开头；macOS 由系统保证单份，不挂）
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
@@ -109,3 +112,7 @@ opt-level = 3
 # 92 MB 综述初稿一次保存要算 10+ 秒，给 sha2 开 -O3 后回到硬件级速率（~700+ MB/s）。
 [profile.dev.package.sha2]
 opt-level = 3
+
+[workspace]
+members = [".", "crates/mesa-session-parse"]
+default-members = [".", "crates/mesa-session-parse"]

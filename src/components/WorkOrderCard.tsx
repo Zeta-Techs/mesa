@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { usePolling } from "../polling";
 import { GitBranch, Send, X } from "lucide-react";
 import { compactFieldClass, FoldMark, ghostActionClass, primaryActionClass, secondaryActionClass } from "./PageFrame";
 import { dispatchStatus, type DispatchRecord, type DispatchTone } from "../assistant-dispatch";
@@ -84,7 +85,7 @@ export default function WorkOrderCard({
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ text: string; tone: DispatchTone; phase?: string } | null>(null);
+  const [status, setStatus] = useState<{ text: string; tone: DispatchTone; phase?: string; terminal?: boolean } | null>(null);
   const [savingPack, setSavingPack] = useState(false);
   const [missingPaths, setMissingPaths] = useState<Set<string>>(new Set());
   const [availableSkills, setAvailableSkills] = useState<string[] | null>(null);
@@ -150,22 +151,32 @@ export default function WorkOrderCard({
     };
   }, [projectPath, activeInputsKey, record, editing]);
 
-  useEffect(() => {
-    if (!record || !projectPath) return;
-    let stale = false;
-    const load = () =>
-      void dispatchStatus(record, projectPath)
+  const refreshStatus = useCallback(
+    (alive: () => boolean = () => true) => {
+      if (!record || !projectPath) return;
+      return dispatchStatus(record, projectPath)
         .then((s) => {
-          if (!stale) setStatus(s);
+          if (alive()) setStatus(s);
         })
         .catch(() => {});
-    load();
-    const timer = window.setInterval(load, 10_000);
+    },
+    [record, projectPath],
+  );
+  useEffect(() => {
+    if (!record || !projectPath) {
+      setStatus(null);
+      return;
+    }
+    let alive = true;
+    void refreshStatus(() => alive);
     return () => {
-      stale = true;
-      window.clearInterval(timer);
+      alive = false;
     };
-  }, [record, projectPath]);
+  }, [record, projectPath, refreshStatus]);
+  const statusTerminal = Boolean(
+    !record || !projectPath || record.echoed === "accepted" || status?.phase === "accepted" || status?.terminal,
+  );
+  usePolling((alive) => refreshStatus(alive), statusTerminal ? null : 10_000);
 
   async function dispatch() {
     if (!draft.task.trim()) return;

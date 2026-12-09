@@ -131,8 +131,11 @@ test("现行规范与说明文档无失效文件路径或损坏相对链接", ()
 test("代码地图 docs/code-structure.md 与前后端源文件保持 1:1 双向对齐", () => {
   const codeMap = read("docs/code-structure.md");
   const srcFiles = [
-    ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !LOCAL_IGNORED_SRC.has(f)),
+    ...walk("src", [".ts", ".tsx"]).filter(
+      (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
+    ),
     ...walk("src-tauri/src", [".rs"]),
+    ...walk("src-tauri/crates", [".rs"]),
   ];
   const mapWord = (name: string) =>
     new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w-]|$)`, "m");
@@ -183,7 +186,7 @@ test("Tauri 命令无漏注册、无悬空死命令，且后端无偷藏死代�
     ),
   ];
 
-  const rsFiles = walk("src-tauri/src", [".rs"]);
+  const rsFiles = [...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])];
   const rsText = new Map(rsFiles.map((f) => [f, read(f)]));
   const declared = new Set<string>();
   const unconditionalAllowDead: string[] = [];
@@ -209,7 +212,9 @@ test("Tauri 命令无漏注册、无悬空死命令，且后端无偷藏死代�
   );
 
   const callerBlob = [
-    ...walk("src", [".ts", ".tsx", ".html"]).filter((f) => !LOCAL_IGNORED_SRC.has(f)),
+    ...walk("src", [".ts", ".tsx", ".html"]).filter(
+      (f) => !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
+    ),
     ...walk("tests", [".ts"]).filter((f) => f !== "tests/repo-hygiene.test.ts"),
     ...walk("scripts", [".mjs", ".js", ".py", ".sh"]),
     ...walk("src-tauri/resources", [".py", ".js", ".md", ".json"]),
@@ -237,10 +242,14 @@ test("Tauri 命令无漏注册、无悬空死命令，且后端无偷藏死代�
 
 test("前端无孤儿源码模块、无未引用导出、无仅测试引用的非契约死导出", () => {
   const tsFiles = walk("src", [".ts", ".tsx"]).filter(
-    (f) => !f.endsWith(".d.ts") && !LOCAL_IGNORED_SRC.has(f),
+    (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
   );
   const tsText = new Map(
-    [...tsFiles, ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"])].map((f) => [f, read(f)]),
+    [
+      ...tsFiles,
+      ...walk("src/generated", [".ts"]),
+      ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"]),
+    ].map((f) => [f, read(f)]),
   );
 
   const ident = /[A-Za-z_$][\w$]*/g;
@@ -264,7 +273,7 @@ test("前端无孤儿源码模块、无未引用导出、无仅测试引用的�
   const deadExports: string[] = [];
   const testOnlyExports: string[] = [];
   for (const [f, t] of tsText) {
-    if (!f.startsWith("src/")) continue;
+    if (!f.startsWith("src/") || f.startsWith("src/generated/")) continue;
     for (const m of t.matchAll(EXPORT_RE)) {
       const sym = m[1];
       const key = `${f} ${sym}`;
@@ -325,8 +334,10 @@ test("生产源码单文件行数止血线：新文件 ≤1200 行，存量巨�
   };
 
   const files = [
-    ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !LOCAL_IGNORED_SRC.has(f)),
-    ...walk("src-tauri/src", [".rs"]).filter(
+    ...walk("src", [".ts", ".tsx"]).filter(
+      (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
+    ),
+    ...[...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])].filter(
       (f) => !f.endsWith("/tests.rs") && !f.endsWith("_tests.rs"),
     ),
   ];

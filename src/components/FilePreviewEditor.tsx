@@ -1627,7 +1627,8 @@ function TextFilePreviewEditor({
           invoke("unwatch_dir", { id: watchId }).catch(() => {});
           return;
         }
-        unlisten = await listen(`fs-changed-${watchId}`, async () => {
+        const fn = await listen(`fs-changed-${watchId}`, async () => {
+          if (cancelled) return;
           setFsTick((n) => n + 1);
           try {
             const generation = ++refreshGeneration;
@@ -1661,6 +1662,11 @@ function TextFilePreviewEditor({
             if (!cancelled) setDiskMissing(true);
           }
         });
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
       } catch {
         /* 路径不可监听：退回手动重开 */
       }

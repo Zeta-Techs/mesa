@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { safeLocalGet, safeLocalSet } from "../settings-storage";
 import { Plus, Sparkles, X } from "lucide-react";
 import { Modal } from "./Modal";
 import AgentModelPicker from "./AgentModelPicker";
@@ -215,7 +216,7 @@ export default function ConsultStartDialog({
     setPersonas({});
     const last = (() => {
       try {
-        return JSON.parse(localStorage.getItem(LAST_KEY(root)) ?? "[]") as string[];
+        return JSON.parse(safeLocalGet(LAST_KEY(root)) ?? "[]") as string[];
       } catch {
         return [];
       }
@@ -380,7 +381,7 @@ export default function ConsultStartDialog({
         images: images.map((i) => i.path),
         step: initial?.step && initial.projectRoot === root ? initial.step : null,
       });
-      localStorage.setItem(LAST_KEY(root), JSON.stringify(picked.map((p) => p.key)));
+      safeLocalSet(LAST_KEY(root), JSON.stringify(picked.map((p) => p.key)));
       onCreated(root, dto.consult.meta.id, dto.consult.meta.members.length);
     } catch (reason) {
       setError(String(reason));

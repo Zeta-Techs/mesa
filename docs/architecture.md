@@ -198,6 +198,10 @@ struct ChatMessage {
 - Qwen Code：读 session 首条记录的 `cwd` 字段（目录名有碰撞可能）
 - OpenCode：SQLite `project` 表的 `worktree` 列
 - Kimi Code：新版读 `session_index.jsonl` 的 `workDir`；旧版读 `kimi.json` 的 `work_dirs[]`
+- CodeBuddy Code：目录名压缩路径映射 + 会话行 `cwd` 字段
+- Cursor CLI：读 `workspace-paths` / 会话元数据工作目录
+- Grok Build：优先读会话目录内 `summary.json` 的 `info.cwd`（回落 `.cwd` 与编码目录名）
+- Antigravity CLI：只读查 `conversation_summaries.db`（按数据根限定 `app_data_dir`），依次回落 `conversation_metadata.json`、`cache/last_conversations.json`、`history.jsonl`
 
 ## 6. 关键机制设计
 
@@ -270,7 +274,7 @@ VS Code 的五区布局（活动栏/侧栏/编辑器区/面板/状态栏）映�
 
 - **工作树（Explorer）**：终端页左侧可折叠栏，根目录 = 活动终端标签的 cwd，切标签即切根。借鉴 VS Code Explorer 的懒加载（展开才读子目录，`list_dir` command）与单击预览（右侧预览面板，只读、文本上限 256KB、二进制拒绝，`read_file_preview` command，路径限制在项目根内）。刷新：切回标签自动 + 手动按钮；文件监听自动刷新留 P4。
 - **运行中总览**：工作树下方固定面板，列出全部终端标签（借鉴 VS Code 终端标签列表）：状态点（绿=agent 运行 / 蓝=shell / 灰=已退出）、agent、profile、模型、项目 basename、启动时长；点击激活标签。这是并行工作的可视化入口；P3 接 hooks badge 后叠加「等待输入」标记（Wave 思路）。
-- **布局**（2026-10-24 改版，旧三带 `[上下文|聊天/终端|成果工作台]` 中左列已撤）：主区就是聊天/终端两层（先显示哪层由设置「打开对话时先显示」决定，2026-10-22；默认聊天，09-02–10-17 曾默认终端），右栏一次只开一块——**文件**（顶上文件树标签 + 预览标签，可树/预览左右并排）或**改动**（Git 面板），对话头的文件夹图标 / ± 切换；文件树不再占左列，对话更宽。聊天与终端共享同一 TerminalView、PTY、xterm 和会话文件；聊天可拉起同一会话的终端：底栏真实分栏并 fit（v3.168 / v3.177 界面名「拉起终端」；不能裁全高 xterm 底部，Codex inline 底下是空行）。右侧工作台只负责文件预览编辑和 Git 改动，避免重复渲染实时对话；任务审阅仍从改动页进入既有全宽覆盖层。右侧宽度可拖拽并记忆，宽屏动作不杀终端。App 主区与各栏均以 `h-full/min-h-0` 约束，外层裁切溢出，滚动只落在文件树、聊天消息、diff 等具体内容区；避免页面级滚动或无约束 flex 子项在窗口缩放、拖动或长内容后留下黑屏/空白。
+- **布局**（2026-10-24 改版，旧三带 `[上下文|聊天/终端|成果工作台]` 中左列已撤）：主区就是聊天/终端两层（先显示哪层由「设置 → 聊天」里的「工作界面」`openSurface` 决定；默认聊天），右栏一次只开一块——**文件**（顶上文件树标签 + 预览标签，可树/预览左右并排）或**改动**（Git 面板），对话头的文件夹图标 / ± 切换；文件树不再占左列，对话更宽。聊天与终端共享同一 TerminalView、PTY、xterm 和会话文件（原生纯协议模式下按需切换接回，Codex / OpenCode 无头服务按需零重启挂 TUI）；兼容/双客户端聊天可拉起同一会话的终端：底栏真实分栏并 fit（v3.168 / v3.177 界面名「拉起终端」；不能裁全高 xterm 底部，Codex inline 底下是空行）。右侧工作台负责文件预览编辑、Git 改动等伴生面板，避免重复渲染实时对话；任务审阅仍从改动页进入既有全宽覆盖层。右侧宽度可拖拽并记忆，宽屏动作不杀终端。App 主区与各栏均以 `h-full/min-h-0` 约束，外层裁切溢出，滚动只落在文件树、聊天消息、diff 等具体内容区；避免页面级滚动或无约束 flex 子项在窗口缩放、拖动或长内容后留下黑屏/空白。
 - **改动面板（借鉴 VS Code Source Control 与 Codex 环境信息）**：右栏第三页签，量化 agent 的工作成果——当前分支、领先/落后远程、对比 HEAD 的 `+/-` 行数（含未跟踪文件）、文件级列表。普通仓库默认不选择文件，`git_commit(paths)` 与 `ai_commit_message(paths)` 使用 `--literal-pathspecs` 且重新校验当前 status，只暂存/读取用户勾选项；工作区任务维持全量提交语义。提交信息非空时按原文执行「提交 / 提交并推送」，留空时同一按钮切为「快速提交 / 快速提交并推送」，前端按所选文件状态或数量即时生成中性默认信息，不启动 AI。Git 失败保留默认信息。独立 ◈ 仍可按需生成更完整的信息。8 秒轮询刷新，非 git 仓库明确提示；git 写操作始终只由用户点击触发，命令输出与错误回显。
 - **明确不借鉴**：VS Code 服务化 workbench 架构（过重）；文件树 git 装饰（标改动）留 P4；真正的编辑器留 P4 Monaco，预览只读先行。
 
@@ -321,7 +325,7 @@ run 脚本在终端页以按钮呈现（在工作区上下文时），run_mode=n
 
 ### 6.11 P3 设计：OpenCode 解析、用量统计、注意力标记
 
-**页面结构**：侧栏由四页扩为五页——配置 / 工作区 / 终端 / 会话 / **统计**。（P3 时点口径；现为九页：工作台 · 对话管理 · 项目 · 连接 · 技能 · MCP · 用量 · 设置，⌘1–⌘8，运行页不是侧栏页。）
+**页面结构**：侧栏由四页扩为五页——配置 / 工作区 / 终端 / 会话 / **统计**。（P3 时点口径；现为九页：专家团 · 对话管理 · 项目 · 连接 · 技能 · MCP · 用量 · 设置（设置以悬浮大窗打开），⌘1–⌘8，运行页不是侧栏页。）
 
 **OpenCode 会话解析（补齐第六个 agent）**
 - 数据源：`~/.local/share/opencode/opencode.db`（v1.2+ SQLite，WAL 只读打开，`busy_timeout`）；旧版（<v1.2）`storage/` 扁平 JSON 做兼容回退
@@ -356,10 +360,10 @@ run 脚本在终端页以按钮呈现（在工作区上下文时），run_mode=n
 侧栏第五页「技能」（配置/工作区/终端/会话/**技能**；时点口径，现技能页在 ⌘5，全部九页见 §3/导航 `src/navigation.ts`）。技能 = 目录 + `SKILL.md`（开放标准，frontmatter `name`/`description` 必填，各 CLI 扩展字段防御式忽略）。
 
 **模型：技能库（SSOT）+ 分发**
-- 库位置：`<config>/ccode/skills/<name>/`；元数据存 `skills.json`（name、description、source、apps 按 agent 的布尔映射——动态键，遍历 `AGENT_SPECS` 九家，不再是固定六个）
+- 库位置：`<config>/ccode/skills/<name>/`；元数据存 `skills.json`（name、description、source、apps 按 agent 的布尔映射——动态键，遍历 `AGENT_SPECS` 十家，不再是固定六个）
 - **应用到 agent** = 把库里的技能分发到各 CLI 的技能目录：
-  - claude-code → `~/.claude/skills/`；codex → `~/.codex/skills/`；gemini → `~/.gemini/skills/`；qwen → `~/.qwen/skills/`；opencode → `~/.config/opencode/skills/`；kimi → `~/.kimi-code/skills/`
-  - 分发方式 Auto（symlink 优先，失败回退 copy；Windows 无权限时自动 copy）
+  - claude-code → `~/.claude/skills/`；codex → `~/.codex/skills/`；gemini → `~/.gemini/skills/`；qwen → `~/.qwen/skills/`；opencode → `~/.config/opencode/skills/`；kimi → `~/.kimi-code/skills/`；codebuddy → `~/.codebuddy/skills/`；cursor → `~/.cursor/skills/`（强制 copy）；grok → `~/.grok/skills/`（强制 copy）；agy → `~/.gemini/config/skills/`
+  - 分发方式 Auto（symlink 优先，失败回退 copy；Windows 无权限时自动 copy；cursor/grok 固定 copy）
   - 嵌套技能目录（`skills/doc/docx/`）拍平为单段目录名；判定单位 = 含 SKILL.md 的目录，找到不下钻，跳过 `.` 开头目录
 - 卸载自动备份（`<config>/ccode/skill-backups/`，保留 5 份）
 
@@ -367,15 +371,15 @@ run 脚本在终端页以按钮呈现（在工作区上下文时），run_mode=n
 1. **本地目录**：选一个目录，递归扫描含 SKILL.md 的子目录批量入库
 2. **ZIP 文件**：扫描 ZIP 内含 SKILL.md 的条目；安全三件套（解压预算 ≤128MB/10000 条、路径穿越校验、symlink 物化为副本）
 3. **GitHub 仓库**：`owner/repo[/subdir]`，下载 `archive/refs/heads/<branch>.zip`（main→master 回退）后按 ZIP 流程；预设 anthropics/skills 等常用源
-4. **从应用目录发现**：扫描九家 CLI 技能目录 + `~/.agents/skills/` 里未纳管的技能，一键收编入库
+4. **从应用目录发现**：扫描十家 CLI 技能目录 + `~/.agents/skills/` 里未纳管的技能，一键收编入库
 
 同名导入返回结构化 `added/updated/skipped/conflicts`；用户可选择跳过、备份后覆盖或另存为。覆盖先备份旧库，ZIP 先完整解压到 staging，元数据保存失败回滚库目录。GitHub 来源额外持久化 repo/ref/subdir/revision，`check_skill_updates` 提示 revision 变化；`apply_skill_update` 一键应用更新——按记录的 repo/ref/subdir 重下 zipball，`import_zip_impl` 加 `only` 过滤只覆盖同名技能（其余不新增不覆盖，走同一覆盖+备份路径），成功后刷新 revision 基线；上游改名/移动时明确报错并引导手动重新导入（仍走冲突确认）。
 
-**内置技能种子（v3.124）**：内置技能（2026-10-31 为 21 个，以 `BUILTIN_SKILLS` 为准）内容单一出处在 `src-tauri/resources/skills/<name>/SKILL.md`，经 `include_str!` 编进二进制（dev 与打包行为一致，不配 bundle resources）；启动时 `seed_builtin_skills` 幂等播种——只补库里没有的同名项，**永不覆盖用户已有/改过的技能**；库目录下 `.builtin-seed-version` marker 记录已播种版本，集合有新增时 `BUILTIN_SEED_VERSION` +1 触发补播，用户删掉的内置技能不会被复活。元数据 `source = "builtin"`，更新检测只对 github 来源生效、天然不碰内置技能。新增 `research-writing` 专用于实证科研论文 IMRaD 写作，避免把综述写作规范误套到实证论文。
+**内置技能种子（v3.124）**：内置技能（当前 26 个，以 `BUILTIN_SKILLS` 为准）内容单一出处在 `src-tauri/resources/skills/<name>/SKILL.md`，经 `include_str!` 编进二进制（dev 与打包行为一致，不配 bundle resources）；启动时 `seed_builtin_skills` 幂等播种——只补库里没有的同名项，**永不覆盖用户已有/改过的技能**；库目录下 `.builtin-seed-version` marker 记录已播种版本，集合有新增时 `BUILTIN_SEED_VERSION` +1 触发补播，用户删掉的内置技能不会被复活。元数据 `source = "builtin"`，更新检测只对 github 来源生效、天然不碰内置技能。新增 `research-writing` 专用于实证科研论文 IMRaD 写作，避免把综述写作规范误套到实证论文。
 
 **导出**：单个/多个技能打包为 ZIP（系统保存对话框）。
 
-**页面**：技能行（名称 + description + 按 agent 的应用开关徽标，九家）+ 操作（查看 SKILL.md、重新应用、导出、删除）；顶部 导入/导出 按钮。查看用只读预览复用现有组件。
+**页面**：技能行（名称 + description + 按 agent 的应用开关徽标，十家）+ 操作（查看 SKILL.md、重新应用、导出、删除）；顶部 导入/导出 按钮。查看用只读预览复用现有组件。
 
 **后续（v2）**：来源更新检测（content_hash 比对）、SKILL.md 在线编辑、自定义命令（commands/prompts）管理。
 
@@ -403,14 +407,14 @@ Windows release 构建使用 `windows_subsystem = "windows"`，没有可继承�
 
 ### 6.15 MCP server 清单与分发
 
-MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：Mesa 自有统一清单（`<config>/ccode/mcp-servers.json`，`mcp.rs`），按开关分发到各 CLI 的**用户级** MCP 配置（grok 首版只读清单、不分发，见 matrix §10.1）。规格与调研结论的单一出处是 `docs/agent-integration-matrix.md` §10（分发通道总表 / schema 映射 / 密钥插值 / 共性红线），改映射前先读它。
+MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：Mesa 自有统一清单（`<config>/ccode/mcp-servers.json`，`mcp.rs`），按开关分发到十家 CLI 的**用户级** MCP 配置（codex/grok 走 TOML 保格式读写，agy 写 `~/.gemini/config/mcp_config.json`，见 matrix §10.1）。规格与调研结论的单一出处是 `docs/agent-integration-matrix.md` §10（分发通道总表 / schema 映射 / 密钥插值 / 共性红线），改映射前先读它。
 
 要点：
 
 - **统一模型**：name（各家交集 `[A-Za-z0-9-]`，下划线禁——gemini policy 引擎按下划线切分）+ kind（stdio/remote）+ command/args/cwd/env + url/headers；env 与 header 的值允许 `$VAR`/`${VAR}` 引用形式。引用变量可在 MCP 表单密钥栏填写，存 `mcp-keys.json`，启动与体检时注入。
 - **映射层**：codex 走 TOML `[mcp_servers.<name>]`（toml_edit 保格式；引用转 `env_vars`/`env_http_headers`/`bearer_token_env_var`，内联 bearer 会被 codex 显式拒绝）；opencode 顶层键是 `mcp` 且 command 为数组、env 叫 `environment`、引用语法 `{env:VAR}`；gemini/qwen 的 remote 写 `httpUrl`（url=SSE 已 legacy）；kimi 无插值（header 的 Bearer 引用转 `bearerTokenEnvVar`，env 引用直接拒写报错）；claude/codex/gemini/qwen 的目标文件是混合状态文件，只读-改-写一个键/段。
 - **分发纪律**：只写用户级（项目级在 claude/qwen/cursor/codebuddy 有审批闸）；写前备份 + 原子写 + 读回校验；JSONC 容错读（注释/尾逗号 stripper 自实现）；claude 的 managed-mcp.json 存在即拒写；cursor 配置与 IDE 共享（UI 明示）。
-- **不用 CLI 自带 mcp 命令分发**：各家语义不一（gemini 默认 project scope、codebuddy 默认 local、codex add 命中 OAuth server 会弹浏览器登录、kimi/cursor 没有可脚本化命令），直写文件八家统一且可批量。
+- **不用 CLI 自带 mcp 命令分发**：各家语义不一（gemini 默认 project scope、codebuddy 默认 local、codex add 命中 OAuth server 会弹浏览器登录、kimi/cursor/agy 没有可脚本化命令），直写文件十家统一且可批量。
 - **编辑重投放**：save 时先重写到所有已开启 agent、全部成功才落库（防「清单说已分发但 agent 侧没写成」的假状态）；删除先逐 agent 移除条目再出清单。
 - **安全闸**：清单文件 0600（对齐 keys.json）；明文密钥拦截——env/header 值命中常见密钥前缀且非 `$VAR` 引用时，保存/粘贴导入报 `PLAINDETECT:` 由前端二次确认；移除/删除前比对 agent 侧条目与当前映射产物，外部改过的报 `EXTMOD:` 确认后才强删；粘贴导入两阶段（预览命令清单 → 确认落库），stdio 命令等于任意执行必须明示。
 
@@ -434,7 +438,7 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 8. 分阶段路线图
 
-> 以下为通用控制台阶段的原始规划；标记为完成的是对应历史阶段的验收范围，不代表后续 Run/Runtime 收口已全部完成。2026-08 起的新阶段见 §11 演进线。
+> 以下为通用控制台阶段的原始规划（当时首批六家，后扩至十家）；标记为完成的是对应历史阶段的验收范围，不代表后续 Run/Runtime 收口已全部完成。2026-08 起的新阶段见 §11 演进线。
 
 - **P0 — 骨架跑通**：Tauri 工程 + Profile CRUD（含钥匙串）+ Claude Code / Codex 两个 adapter 的 detect + 注入式 launch + 单标签内嵌终端。验收：在 app 里用「中转 profile」拉起 claude 并对话。
 - **P1 — 配置中心完整**：其余四个 adapter 的 detect + launch；全局写入模式（含备份/恢复）；多标签终端；启动面板；**接入 GitHub Actions 三平台构建**。
@@ -449,7 +453,7 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 | 风险 | 对策 |
 |---|---|
-| 各 CLI 会话格式是内部格式，随版本漂移（调研已确认九家都漂移） | 防御式解析；每行带 version 时记录；解析失败降级为「原始视图」而不是报错 |
+| 各 CLI 会话格式是内部格式，随版本漂移（调研已确认十家都漂移） | 防御式解析；每行带 version 时记录；解析失败降级为「原始视图」而不是报错 |
 | Codex 中转必须讲 Responses API，很多 Anthropic 系中转不支持 | UI 上对该 profile 类型给出协议提示；不强推 Codex + 任意中转的组合 |
 | Gemini 会话默认 30 天自动清除 | 列表页容忍会话消失；重要会话提供「导出快照」 |
 | 新旧 Kimi 命令同名、格式完全不同 | detect 时按版本号 + 数据目录区分，UI 显示为两个 agent 条目或标注版本 |
@@ -2074,12 +2078,11 @@ Mesa 启动走所选连接，外部终端走 settings.json env 里的全局连�
   **2026-10-30 起每次发版**：按 `docs/agent-integration-matrix.md` 逐家看一遍官方配置文档 / 更新日志里和配置、认证、模型有关的变化
   （金丝雀只能发现行为变了，发现不了官方新出的更好写法），结论记 matrix 对应节（每节表末一行「发版复核（日期）」：核到哪版、会坏的怎么修了、可改进未做的、无影响的；2026-11-01 首轮），要改的按 profiles.md §12 开头九条改（设计稿 `docs/design-connection-agent-forms.md` §5 ④）。
   **2026-10-28 起每次发版**：先 `npm run gen:model-db` 刷新随包模型能力库快照（`src-tauri/data/model-db-snapshot.json`，连不上 models.dev 时设 `HTTPS_PROXY`），随版本提交。
-- **终局方向剩余各期（2026-11-08 立，设计稿 `docs/design-autonomy-roadmap.md` §11）**：第 1–4 期已落地（全文代下、一键建定时任务、授权范围、越界请求）。
+- **终局方向剩余各期（2026-11-08 立，设计稿 `docs/design-autonomy-roadmap.md` §11）**：第 2–4 期已落地（一键建定时任务、授权范围、越界请求；第 1 期程序化全文代下与浏览器扩展桥已于 2026-11-09 HER 实测后整条撤除，维持开放获取脚本直下 + 付费墙人工点官网）。
   ①**第 5 期 SSH 远程执行：等服务器**——要一台能 SSH 登录的实验室服务器做真机测试才开工（用户 11-08：「需要服务器的先放在项目待办里吧 先不做了」）；
   动手时先把 agent-workbench.md §6.1 的 `AgentRuntime` 接口落成代码，再加 `RuntimeKind::Ssh`（远端工作副本、会话与用量拉回、密钥经 stdin 不上命令行）。
   ②第 6 期常驻后端（多日工作量，要先出 §10 决策草案改 §11.5「daemon 化」）、第 7 期对外 MCP 入口（排在第 6 期之后）、第 8 期官方云端 Runtime（等稳定接口）未开工。
-  ③已落地各期的遗留：浏览器一级代下待用户在 Mesa Dev 真机走一遍（装浏览器桥、扩展 0.1.3「重新加载」、待获取清单「让 Mesa 代下这批」）；
-  一次性调用（`ai_prompt_impl`）另外七家仍无权限参数，要逐家实测 `-p` 下只读参数后再加；目标无头运行仍全权限（授权只接了定时任务）。
+  ③已落地各期的遗留：一次性调用（`ai_prompt_impl`）按量 API 与直连网关已走进程内 `direct_llm` / `direct_agent`，CLI 回落分支其余家 `-p` 只读参数仍按能力表逐家实测；目标无头运行仍全权限（授权只接了定时任务）。
 - **普通目标待拍板（2026-10-22 立，见 §10 同日「新建目标补齐」）**：①「先出方案」目标（旧称只讨论目标，2026-10-26 改名）没有验收环，CLI 退出即「已完成」，是否需要人点「完成」；②「验收后写入」开聊建的目标都叫「项目对话（验收后写入）」，
   在目标列表里会出现多条同名，是否改用首句提问做名字或单独分组。
 - **阅读区进侧栏树（侧栏挂对话第二期遗留，§10 2026-10-24）**：阅读区仍是运行页内的覆盖层，没进树。
@@ -2104,8 +2107,8 @@ Mesa 启动走所选连接，外部终端走 settings.json env 里的全局连�
   对话步骤化（步骤名 badge/分组/搜索）、RX3b 技能新建/编辑/◈ 优化 + 步骤挂载技能；RX4a docx 预览 + export-docx；笔记对话式
   批改（选段「◈ 讨论/改写此段」）；界面白话双层 + 工作区页/列表精简
 - **P5 通用层打磨（部分 ✅）**：逐 hunk 验收 ✅、跨标签聚合视图 ✅、成本按工作区归因 ✅、历史时间线视图 ✅（first-parent
-  主线 + 白话翻译：✓ 保存进项目/⚙ 自动保存/◔ 保存）、**hooks 精确注意力标记 ✅**（设置页按 agent 显式开关，
-  hooks.rs 七家桥接；v3.32 Claude 首发，v3.99 推广到七家，见架构 v3.32/v3.99）、**内置技能种子 ✅**（当前 21 个内置技能，include_str! 播种、不覆盖不复活，
+  主线 + 白话翻译：✓ 保存进项目/⚙ 自动保存/◔ 保存）、**hooks 精确注意力标记 ✅**（设置页对全局配置四家给显式开关、其余启动自动带上，
+  hooks.rs 八家桥接含 agy；v3.32 Claude 首发，v3.99 推广到七家，2026-11-14 加入 agy）、**内置技能种子 ✅**（当前 26 个内置技能，include_str! 播种、不覆盖不复活，
   六套流水线模板按步骤挂载）、**定时雷达 ✅**（v3.75：scheduler.rs 每日/每周无头巡检 + lit-watch 多源精选升级，
   约定见 conventions/pipeline.md「定时雷达」）、**模板重设计与接壤 ✅**（v3.78：六套模板内容重设计（种子对准拍板点/技能挂载核对/
   学术 MCP 人工事项）+ 产物路径接壤（投稿与返修接综述/科研论文成稿）+ 编辑器「＋ 从模板追加」）；批量验收、云端会话双源调研留 backlog
@@ -2119,18 +2122,18 @@ Mesa 启动走所选连接，外部终端走 settings.json env 里的全局连�
     微信/飞书/邮件、采纳仍回桌面 ⑤科研环境模板（uv/conda、quarto 一键装）。**后台常驻与④触碰 §11.5「daemon 化、
     手机同步」否决，动手前须用户重新拍板**；先出 §10 决策草案 + 远程 Runtime 规格再实现。2026-10-20 放行的「从手机添加」
     只是手机→桌面单向投递（局域网、Mesa 开着才收），不算④；④与将来的飞书等投递通道合成一个「消息通道」批次再拍板
-  - **从手机添加（一期 2026-10-20、二期「记住这台手机」2026-10-21 已实现，待真机点验）**：清单见 `docs/design-phone-drop.md`
+  - **从手机添加（一期 2026-10-20、二期「记住这台手机」2026-10-21 已实现，待真机点验）**：清单见 `docs/archive/design/design-phone-drop.md`
     §6 / §9；后续候选（换网络自动跟上、PDF 顺手加入积累、终端层入口、手机上选项目、断点续传）等使用反馈
-  - **项目内协作（2026-11-03 已拍板，§10 同日条）**：`docs/design-project-coordination.md`。一期「看一眼」三件套（`mesa_helper peek`，只读）；
+  - **项目内协作（2026-11-03 已拍板，§10 同日条）**：`docs/archive/design/design-project-coordination.md`。一期「看一眼」三件套（`mesa_helper peek`，只读）；
     二期项目内传话；三期拆分方案（只起草，人批准一次；同日去掉协调对话，改为工作台无头调用一次，设计稿 §11）；四期模板 / 任务包声明的可机械分片自动展开。并行规则已改写为三层。
     **一期已落地**（真实库干跑 + Codex 实跑过）；**二期传话已落地**（发件箱在发话方工作目录，设计稿 §7）；**三期拆分方案已落地**（方案卡批准一次开齐、写了「等」的只记下，设计稿 §8 / §11）；**四期按数据分几路已落地**（精读，开工勾选，设计稿 §10）；未验：Mesa Dev 窗口里两段工作并开时的
     任务书预览与实际送达、Claude Code / Kimi 调用、Windows
-  - **任务包：用户自定义专属科研任务（2026-11-03 已拍板，§10 同日两条，第一至四期已落地）**：`docs/design-task-packs.md`。
+  - **任务包：用户自定义专属科研任务（2026-11-03 已拍板，§10 同日两条，第一至四期已落地）**：`docs/archive/design/design-task-packs.md`。
     包 = 声明 + 文字 + 可选脚本，不含跑在 Mesa 里的代码；部分解禁「科研包暂缓」（本机自建与 zip 分享放开，公开分发仍暂缓）。
     一期另存为我的任务 + 参数；二期跟 AI 写 + 机器校验；三期包内核验与触发；四期导入导出（预览后确认、导入的首次加进项目再确认）、
     内置另存为我的版本与「内置有更新」、旧「我的模板」拆掉。**未验**：Mesa Dev 窗口里实点导出 → 导入 → 使用、内置有更新的勾选合并；
     参数类型 number / bool / path / file、包带 MCP 推荐、「记下目标」选我的任务当模板仍未做
-  - **少占注意力：结构化人工请求、决策账本、事件规则（2026-11-02 已拍板并落地，§10 同日条）**：`docs/design-attention-dispatch.md`。
+  - **少占注意力：结构化人工请求、决策账本、事件规则（2026-11-02 已拍板并落地，§10 同日条）**：`docs/archive/design/design-attention-dispatch.md`。
     一期结构化人工请求 + 卡片点选即答 + 七类必问 + 「已定 / 不做」进项目知识（c0fbfb39，送达句写问答原文 306df82f）；二期本机事件规则
     （目录 / 雷达 / 手机，新建默认只记录、Run 记依据、不自动采纳，0ef7eba9）；三期积压闸门并回 + 确定性卡住检测（52a0499d）。
     已验：Rust / 前端单测与构建全绿；Codex 无头干跑两轮（按新格式写问题、真解析器读成卡片并写回已答 / 已送；送达后先记已定口径再删条目）；

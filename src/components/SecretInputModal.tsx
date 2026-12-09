@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "../ipc";
 import { Eye, EyeOff, KeyRound, ShieldCheck, Trash2, X } from "lucide-react";
 import {
   formatSecretInjectedNotice,
@@ -36,7 +36,7 @@ export default function SecretInputModal({
 
   async function reload() {
     try {
-      const items = await invoke<SessionSecretSummaryDto[]>("session_secret_list", {
+      const items = await invokeCommand<SessionSecretSummaryDto[]>("session_secret_list", {
         scope: scope ?? null,
       });
       setList(items);
@@ -77,7 +77,7 @@ export default function SecretInputModal({
     setError(null);
     setStatus(null);
     try {
-      const res = await invoke<SessionSecretSetResultDto>("session_secret_set", {
+      const res = await invokeCommand<SessionSecretSetResultDto>("session_secret_set", {
         scope: scope ?? null,
         varName: varName.trim().toUpperCase(),
         value: secretValue,
@@ -100,7 +100,7 @@ export default function SecretInputModal({
   async function handleRemove(name: string) {
     setError(null);
     try {
-      await invoke("session_secret_remove", { scope: scope ?? null, varName: name });
+      await invokeCommand("session_secret_remove", { scope: scope ?? null, varName: name });
       await reload();
       setStatus(`已撤销 $${name}`);
     } catch (reason) {
@@ -111,7 +111,7 @@ export default function SecretInputModal({
   async function handleClearAll() {
     setError(null);
     try {
-      await invoke("session_secret_clear_scope", { scope: scope ?? null });
+      await invokeCommand("session_secret_clear_scope", { scope: scope ?? null });
       setList([]);
       setStatus("已清空本目录的全部临时口令");
     } catch (reason) {

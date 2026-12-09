@@ -28,6 +28,7 @@ import { NAV_ICONS } from "../navigation-icons";
 import { resolveSettingSection, searchSettings, type SettingSectionId } from "../settings-search.ts";
 import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
+import type { LogEntryDto as LogEntry } from "../types";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
 import MesaBuddy from "../components/MesaBuddy";
 import { MesaMark } from "../components/MesaMark";
@@ -36,6 +37,7 @@ import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { openSystemPermissionGuide, SystemPermissionsPanel } from "../components/SystemPermissionDialog";
 import { applyTheme, useAppStore } from "../store";
@@ -307,9 +309,6 @@ const NAV_CAPSULE_SETTING_ITEMS: { id: NavCapsuleItemId; label: string; Icon: Lu
     Icon: item.Icon,
   })),
 ];
-
-/** 诊断日志条目（与后端 logbuf::LogEntryDto 对应） */
-type LogEntry = { ts: string; level: string; source: string; message: string };
 
 /** 精确注意力标记支持清单条目（与后端 hooks::HookSupportDto 对应） */
 type HookSupport = {
@@ -888,7 +887,7 @@ export default function SettingsPage({
   }, [visible, activeSection]);
   useEffect(() => {
     if (!visible) return;
-    const un = listen<{ credible?: boolean; empty?: boolean }>(
+    return safeListen<{ credible?: boolean; empty?: boolean }>(
       "inst-session-captured",
       (e) => {
         // 入口页一打开的 pre-auth Cookie 也算「保存」，但真取全文只会报会话过期——
@@ -906,9 +905,6 @@ export default function SettingsPage({
         void loadInstStatus();
       },
     );
-    return () => {
-      void un.then((f) => f());
-    };
   }, [visible]);
 
   /** 出网代理检测：后端读系统代理/环境变量/常见端口，候选点选才写入 */

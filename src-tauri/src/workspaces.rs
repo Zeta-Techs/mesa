@@ -368,18 +368,8 @@ pub(crate) fn worktree_rows() -> Vec<WorktreeRow> {
 // ===== git 调用（参数数组 + 超时；输出走管道防阻塞） =====
 
 pub(crate) fn run_git(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    if crate::git_info::is_readonly_git_args(args) {
-        cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    }
-    cmd.arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = crate::git_exec::git_command(repo, args)?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     run_cmd(cmd, timeout)
 }
 
@@ -387,14 +377,8 @@ pub(crate) fn run_git(repo: &Path, args: &[&str], timeout: Duration) -> Result<S
 /// （" M path" → "M path"），按第 3 列切路径就错一位，台账 / 退回意见豁免全认不出
 /// （2026-11-18 用户实测：主文件夹只剩台账改动，评审报「主文件夹里还有没保存的改动」、提交面板却说没有）。
 pub(crate) fn run_git_porcelain(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
+    let mut cmd = crate::git_exec::git_command(repo, args)?;
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let out = run_cmd_full(cmd, timeout)?;
@@ -409,15 +393,8 @@ pub(crate) fn run_git_porcelain(repo: &Path, args: &[&str], timeout: Duration) -
 
 /// `git merge-base --is-ancestor {branch} HEAD`：0=已合入，1=尚未。其它退出码当错误。
 pub(crate) fn git_is_ancestor(repo: &Path, branch: &str, head: &str) -> Result<bool, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(repo)
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(["merge-base", "--is-ancestor", branch, head])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = crate::git_exec::git_command(repo, ["merge-base", "--is-ancestor", branch, head])?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let out = run_cmd_full(cmd, Duration::from_secs(10))?;
     if out.timed_out {
         return Err("操作超时".into());
@@ -983,14 +960,13 @@ fn ensure_branch_free(
     {
         return Ok(());
     }
+    let repo_key = crate::paths::canonical_path_key(&repo.to_string_lossy());
     let owner = query_workspaces(conn)
         .ok()
         .and_then(|all| {
             all.into_iter().find(|w| {
                 w.branch == branch
-                    && fs::canonicalize(&w.repo_path)
-                        .unwrap_or_else(|_| PathBuf::from(&w.repo_path))
-                        == fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
+                    && crate::paths::canonical_path_key(&w.repo_path) == repo_key
             })
         });
     match owner {
@@ -1416,12 +1392,10 @@ pub(crate) fn workspaces_of_repo(
     repo: &Path,
 ) -> Result<Vec<WorkspaceDto>, String> {
     ensure_workspaces_table(conn)?;
-    let key = fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let repo_key = crate::paths::canonical_path_key(&repo.to_string_lossy());
     Ok(query_workspaces(conn)?
         .into_iter()
-        .filter(|w| {
-            fs::canonicalize(&w.repo_path).unwrap_or_else(|_| PathBuf::from(&w.repo_path)) == key
-        })
+        .filter(|w| crate::paths::canonical_path_key(&w.repo_path) == repo_key)
         .collect())
 }
 
@@ -1644,23 +1618,20 @@ pub(crate) fn base_ref(_repo: &Path, base: &str) -> String {
 /// 按英文前缀过滤会把说明行当成文件名（2026-10-17 git 2.55 实测），所以用 --no-messages
 /// 关掉说明并在第一个空行处截断，两道都不依赖语言。
 fn conflict_probe(repo: &Path, base: &str, branch: &str) -> (Option<bool>, Vec<String>) {
-    let Some(git) = crate::agents::resolve_binary("git") else {
-        return (None, vec![]);
-    };
-    let mut cmd = crate::process::background_command(git);
-    cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(repo)
-        .args([
+    let Ok(mut cmd) = crate::git_exec::git_command(
+        repo,
+        [
             "merge-tree",
             "--write-tree",
             "--name-only",
             "--no-messages",
             base,
             branch,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        ],
+    ) else {
+        return (None, vec![]);
+    };
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let Ok(out) = run_cmd_full(cmd, Duration::from_secs(30)) else {
         return (None, vec![]);
     };
@@ -2600,10 +2571,13 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
             .cmp(&(a.status != "active"))
             .then(b.created_at.cmp(&a.created_at))
     });
-    // 上游漂移提醒：按仓库分组读一次 project.toml，逐步骤比对合并时间（启发式，读失败静默跳过）
-    let mut repos: Vec<String> = rows.iter().map(|w| w.repo_path.clone()).collect();
-    repos.sort_unstable();
-    repos.dedup();
+    // 上游漂移提醒：按规范化仓库路径分组读一次 project.toml，逐步骤比对合并时间（启发式，读失败静默跳过）
+    let mut repos: Vec<String> = Vec::new();
+    for w in &rows {
+        if !repos.iter().any(|r| crate::paths::same_path(r, &w.repo_path)) {
+            repos.push(w.repo_path.clone());
+        }
+    }
     for repo in repos {
         let steps = crate::projects::read_config_at(Path::new(&repo))
             .config
@@ -2613,7 +2587,7 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
         }
         let repo_ws: Vec<WorkspaceDto> = rows
             .iter()
-            .filter(|w| w.repo_path == repo)
+            .filter(|w| crate::paths::same_path(&w.repo_path, &repo))
             .cloned()
             .collect();
         let followed = crate::step_loop::followed_at(Path::new(&repo));
@@ -2623,7 +2597,7 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
             };
             if let Some(w) = rows
                 .iter_mut()
-                .find(|w| w.repo_path == repo && w.name == steps[index].workspace_name)
+                .find(|w| crate::paths::same_path(&w.repo_path, &repo) && w.name == steps[index].workspace_name)
             {
                 w.stale_upstream = Some(stale);
             }
@@ -5724,18 +5698,8 @@ fn cap_conflict_text(mut text: String) -> (String, bool) {
 
 /// 冲突审阅必须保留文件首尾空白，不能复用会 trim 输出的 run_git。
 pub(crate) fn run_git_raw(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    if crate::git_info::is_readonly_git_args(args) {
-        cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    }
-    cmd.arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = crate::git_exec::git_command(repo, args)?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let out = run_cmd_full(cmd, Duration::from_secs(30))?;
     if out.timed_out {
         return Err("操作超时".into());
@@ -5749,15 +5713,8 @@ pub(crate) fn run_git_raw(repo: &Path, args: &[&str]) -> Result<String, String> 
 
 /// 同 run_git_raw，但按原始字节返回 stdout：取 Git 里旧版的 PDF / 图片等二进制文件用（文件的历史版本）
 pub(crate) fn run_git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
-        .arg(repo)
-        .args(["-c", "core.quotepath=false"])
-        .args(crate::git_info::PLATFORM_GIT_CONFIG)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = crate::git_exec::git_command(repo, args)?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let out = run_cmd_full(cmd, Duration::from_secs(30))?;
     if out.timed_out {
         return Err("操作超时".into());
@@ -6405,13 +6362,14 @@ pub async fn register_artifact(
     // produced_by 取注册工作区名；查不到（普通仓库面板）回落目录名
     let produced_by = db()
         .ok()
-        .and_then(|conn| {
-            conn.query_row(
-                "SELECT name FROM workspaces WHERE worktree_path = ?1 AND status != 'archived'",
-                params![&worktree_path],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
+        .and_then(|conn| query_workspaces(&conn).ok())
+        .and_then(|all| {
+            all.into_iter()
+                .find(|w| {
+                    w.status != "archived"
+                        && crate::paths::same_path_canonical(&w.worktree_path, &worktree_path)
+                })
+                .map(|w| w.name)
         })
         .unwrap_or_else(|| {
             worktree

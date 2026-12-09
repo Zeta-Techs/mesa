@@ -257,7 +257,7 @@
   信任 / 不信任，先只按方向键挪高亮，读一遍屏（等同步输出画完，最多再等三拍 150ms）：还是同一个菜单、高亮停在要选的那项上才按回车；对不上就不按，
   卡片按屏上现在的样子重画，人再点一次（高亮已在那项时直接回车）。核对期间扫屏不把挪到一半的菜单拿回来当卡片（`askKeysDoneAtRef` /
   `trustAnsweringUntilRef`）。原先照算好的格数直接回车，读屏把说明行算成选项时会选中另一项（Kimi /permission 实例）。新加替人按键的动作照这个口径。
-- **聊天层标「测试版」与按版本降级（2026-10-22 用户，设计 `docs/design-chat-fidelity.md`）**：输入框左下 `ChatBetaBadge`（字由 `fidelityBadge` 定：
+- **聊天层标「测试版」与按版本降级（2026-10-22 用户，设计 `docs/archive/design/design-chat-fidelity.md`）**：输入框左下 `ChatBetaBadge`（字由 `fidelityBadge` 定：
   `beta` 的写「测试版」、第三四档「简化」、摘了测试版的只在 CLI 更新时写「未核对」；按家摘测试版的条件见设计 §4）点开说当前这家的档
   （`chat-fidelity.ts` `CHAT_FIDELITY` 单一出处，十家各一行）与要回终端做的事。已核对版本 = 金丝雀基线的 `version`（`cli-verified.ts`
   构建时 `import.meta.glob` 只取这个字段；本平台没有就取别的平台最新的）；**2026-11-04 起另联网前移**（`cli_verified.rs`，半天一次）：
@@ -534,7 +534,7 @@
 - **改动面板空信息走本地快速提交**：非空原样提交；为空按文件状态/数量即时生成中性默认信息直接执行 `git_commit`，不
   为此启动 AI；失败保留默认信息供重试；◈ 按钮与手动输入保留，仅主动点 ◈ 才调 AI。
 - **终端右栏统一称“对话”，有界实时视图（历史）**：仅最近 50 条；该实时视图已在 v3.125 移到主工作区聊天层，右栏只保留文件与改动。
-- **同会话双界面（v3.126 / v3.153 / v3.168，2026-10-22 起默认聊天）**：主工作区先显示哪层由设置「打开对话时先显示」（`defaultSurfaceMode`，默认聊天）决定；模式切换对称收进顶栏 `⋯` 菜单与 `⌘⇧T` / `Ctrl+Shift+T`（详见上文「对话头右上角三路分流」）。兼容模式与双客户端原生聊天共享同一个 TerminalView、xterm、PTY 和会话文件；聊天层隐藏终端画面但不卸载，切回终端不重建进程、不丢滚动缓冲。进入聊天模式自动退出分屏，切回终端不自动恢复分屏；聊天模式隐藏完整 TerminalStatusBar，必要上下文移到聊天头部与 composer，终端模式保留状态栏。右侧工作台只保留「文件 / 改动」（项目群/私聊增挂概况/工位），不再显示重复的对话面板。
+- **同会话双界面（v3.126 / v3.153 / v3.168，2026-10-22 起默认聊天；2026-11-26～12-03 全十家原生模式落地）**：主工作区先显示哪层由「设置 → 聊天」里的 **工作界面**（`openSurface`，聊天 / 终端，默认聊天）决定；模式切换对称收进顶栏 `⋯` 菜单与 `⌘⇧T` / `Ctrl+Shift+T`（详见上文「对话头右上角统一三键与模式切换分流」）。聊天模式下合资格连接全部默认走官方原生协议（7 家 ACP v1/v2 + Claude API/网关双向 `stream-json` + Codex 无头 `app-server` / OpenCode 1.x·2.x 无头 `serve` 按需零重启挂 TUI）；兼容模式（Claude 官方订阅、Antigravity 第三方网关或回落会话）与双客户端挂接终端后共享同一个 TerminalView、xterm、PTY 和会话文件，聊天层隐藏终端画面但不卸载，切回终端不重建进程、不丢滚动缓冲。进入聊天模式自动退出分屏，切回终端不自动恢复分屏；聊天模式隐藏完整 TerminalStatusBar，必要上下文移到聊天头部与 composer，终端模式保留状态栏。右侧工作台只保留「文件 / 改动」（项目群/私聊增挂概况/工位），不再显示重复的对话面板。
 - **聊天层手动拉起终端（v3.168 / v3.177，2026-10-27 起取消自动弹出）**：兼容/双客户端模式下，聊天与终端是同一 PTY 的两层。拉起 = 底栏真实分栏（约 32% 高度），终端按此高度 fit，TUI 才能画进可见区域（不能只裁全高 xterm 的底部——Codex 主对话是 inline viewport，底下是空行，裁底就是白板）。切聊天/终端仍铺满同一容器、行列数不变；**只有拉起开合**会 SIGWINCH 一次。默认关，仅由人在卡片右上角或操作入口手动露出/收起（等确认与未知界面统一走上文「终端在等你」卡，不自动弹出终端）。不复制十家 TUI 菜单解析器；交接表在 `src/chat-handoff.ts`。
 - **聊天等待态与历史窗（v3.168；2026-10-21 改写）**：生成中那一行不再按「已送出 / 正在生成回复 / 正在用 {工具}」分阶段说，改说这一轮在做的事（`chat-status.ts`，规则见 design-system「生成中那一行」）；取数先用旁路快照的 `activity`（正在跑的工具，chat_channel.rs 按工具开始 / 结束登记，开始写正文或一轮结束清空）与 `thinking`（Codex 推理摘要、Qwen / OpenCode 思考增量；工具开始或正文开始清空），没有旁路的家用会话文件里还没回结果的调用与计划。卡住 8 秒无会话文件仍写「会话文件还没出现」（`CHAT_NO_SESSION_TEXT`）。「看实时输出」（露出终端：聊天层按会话文件一段一段同步，终端是逐字的）只给没有实时预览的家、且安静满 10 秒才给。工具块一旦进会话文件立即渲染，不必等 assistant 正文才结束等待。聊天主区展示会话文件尾窗（后端 192KB 分页），可「加载更早的消息」；完整回放仍走对话页。压缩会话（zstd）没有更早一页。JSONL 超长行（Codex 工具输出常 >192KB）必须整行跳过，且空窗在同一请求里继续往前，禁止把 cursor 钉在行尾。
 - **聊天空态（v3.214）**：未开始时头部不写「等待会话文件」（`chatHeaderStatus`：没跑、也没消息则空着；可恢复占位除外）。画布不写「从一个问题开始」、**不加点阵**。输入框占位「问一个问题…」，目录收进 composer 底栏目录芯片（点选目录，`cwdChipLabel`）。＋新建 / 历史等会话建立后才出现。模型芯片未启动不做成假下拉。画布内容见 design-system「聊天空态内容」。
@@ -692,7 +692,7 @@
 
 ## 收件箱与注意力
 
-- **聊天层结构化旁路（2026-10-20，`chat_channel.rs` + `src/chat-channel.ts`；设计与实测 docs/design-chat-structured-channels.md）**：
+- **聊天层结构化旁路（2026-10-20，`chat_channel.rs` + `src/chat-channel.ts`；设计与实测 docs/archive/design/design-chat-structured-channels.md）**：
   运行方式不变（PTY + TUI，终端是事实来源），`pty_spawn` 起进程前按家改启动参数接 CLI 自带的结构化旁路，快照以
   `chat-channel-<tabId>` 推给前端（150ms 合并）；**任一旁路起不来就照旧启动、不接**，聊天层退回会话文件 + 读屏。逐家：
   Claude Code / CodeBuddy = `--settings` 带 hooks（`hooks::launch_hooks_value`，与用户 hooks 合并）；Qwen = Dual Output；
@@ -753,28 +753,31 @@
   四家（Claude / Gemini / Kimi / Grok）的审批菜单与实时预览在 ConPTY 下都认得出。屏顶是没缩进的字（启动横幅、排队中的提问）
   且找不到回显与行首时不预览（两平台同一条）。
 
+- **聊天层原生协议模式（2026-11-27 落地十家，`chat_channel::prepare_native` + `mesa_helper stdio-bridge`；历史设计稿 `docs/archive/design/design-chat-native-mode.md`）**：
+  支持纯协议运行时的 CLI 经 `stdio_bridge` / ACP v1–v2 版本协商或无头 JSON-RPC / HTTP 服务直接对接聊天层（Codex / OpenCode 按需切终端时才挂 TUI），用户工作界面统一收敛为单一「打开对话时默认进入：对话 / 终端」开关，不再保留旧双开关。
+
 - **内置终端 shell 与跟随 cd（2026-10-20）**：普通 shell 标签用设置 `terminal_shell`（自动 / 本机找得到的几种），run 脚本不受影响
   （Windows 固定 Git Bash）。文件树 / Git 面板跟随 shell 里的 `cd` 靠 `pty_get_cwd`：macOS proc_pidinfo（经 sysinfo）、Linux /proc（**取进程 cwd 不用 lsof**：打包版从访达启动没有 LANG，lsof 把中文路径转义成 `\xe7…`，2026-10-27；portwatch 同口径）；Windows 由 shell 每次出提示符
   把当前目录写进 `<config>/ccode/pty-cwd/<uuid>.txt`（PowerShell 包一层 prompt 函数，保留用户 profile 的提示符；Git Bash 用
   PROMPT_COMMAND `pwd -W`），cmd 没有提示符钩子、读进程 PEB。前端往 shell 写 cd 一律走 `pty_cd`（按标签的 shell 方言），不得自己拼
   `cd '…'`——cmd 不认单引号、跨盘还要 `/d`。
 
-- **精确注意力标记（hooks 桥接，七家；2026-10-20 起 Claude Code / CodeBuddy / Qwen / OpenCode / Codex 改为 Mesa 里启动时自动带上，
-  设置页只给 Gemini / Kimi / Grok 开关，见上条）**：`session_tail_state` 对设置页已开启（或启动时自动注入）的 agent 优先读 hooks 事件日志
+- **精确注意力标记（hooks 桥接，八家；2026-10-20 起 Claude Code / CodeBuddy / Qwen / Codex 改为 Mesa 里启动或原生通道自动带上，2026-11-14 加入 Antigravity CLI，
+  设置页给 Gemini / Kimi / Grok / Antigravity 四家开关）**：`session_tail_state` 对设置页已开启（或启动时自动注入）的 agent 优先读 hooks 事件日志
   （`<config>/ccode/hooks-state/<tag>-hooks.jsonl`，尾部窗口读取），日志缺失或超 10 分钟无更新回落尾部文本推断——
   TTL 与回落语义不变，消费侧（终端注意力点/运行中聚合/OS 通知/收件箱）零改动。事件映射：用户提交→working /
   轮次结束→done / 等待确认→confirm；各家原生事件名与 matcher 以 hooks.rs 的 BRIDGE_SPECS 为单一出处
   （调研结论录 matrix §12），日志解析兼容 snake_case/camelCase 双信封、事件名去下划线小写归一、
   grok Stop 只认 reason=end_turn（teardown 会以 shutdown/channel_closed 重发，跳过）、会话归属双键匹配
-  （session_id==会话文件主名 或 transcript_path==完整路径）。支持 claude/qwen/codebuddy/gemini/kimi/grok/codex
-  七家；cursor（无「等待确认」等价事件）与 opencode（无 shell hooks 形态）未接入。**两个生效条件**：codex 非托管
+  （session_id==会话文件主名 或 transcript_path==完整路径）。支持 claude/qwen/codebuddy/gemini/kimi/grok/codex/agy
+  八家；cursor（无「等待确认」等价事件）与 opencode（无 shell hooks 形态）未接入。**两个生效条件**：codex 非托管
   hook 首次需在其 TUI /hooks 面板人工信任后才执行（按 hook 定义 hash 记信任，改命令失效需重审——不自动 bypass，
   安全优先，UI 备注引导）；codebuddy 启动时快照 hooks 配置，已运行的会话需重启后生效。
 - **收件箱条目通用忽略（v3.88）**：`filterDismissed`/`dismissInboxItem`（inbox.ts）把原先只有 `help:`
   才有的屏蔽能力推广到全部类别。签名口径同 help——`text|actionLabel` 变化即视为新事件、旧忽略自动失效，
   所以「忽略」不会真的漏掉事情。生产端（WorkspacesPage）在写入 store 前过滤，手机 / 线路 / 项目助手回音由
   `visibleInboxItems` 现算合并后再滤一遍。
-- **应用更新不再进收件箱（2026-11-22 改写 2026-09-04 条）**：有可用更新改在侧栏底部一排最右侧出 **更新** 快捷按钮（图标态沉底，点开直接原地弹窗安装），顶栏帮助按钮绿点与设置页「更新」照留；不再占收件箱与工作台「等你拍板」队列，免得把软件更新混进项目业务待办。检查失败不得写成「未发现新版本」，开发模式默认不检查（仅通过开发预览开关模拟）。
+- **应用更新不再进收件箱（2026-11-22 改写 2026-09-04 条；2026-12-04 对齐左下设置入口）**：有可用更新改在侧栏左下设置入口旁出 **更新** 胶囊与弹出菜单顶部实时进度条（完全隐藏侧栏时顶栏帮助旁同步出更新胶囊，设置页「更新与关于」照留）；不再占顶栏「待处理」收件箱拍板队列，免得把软件更新混进项目业务待办。检查失败不得写成「未发现新版本」，开发模式默认不检查（仅通过开发预览开关模拟）。
 - **顶栏 = 全局上下文栏（v3.88）**：macOS 自绘标题栏从「只有收件箱胶囊」升级为
   左「当前项目 · 步骤」（`store.contextLabel`，WorkspacesPage 唯一写入方，只读消费不新增轮询）
   + 中「搜索与命令 ⌘K」+ 右「运行中计数 + 收件箱胶囊」。**与 v3.38 否决的「全局顶栏」不冲突**：

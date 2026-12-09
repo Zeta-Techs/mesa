@@ -149,6 +149,7 @@ export function useRoleTeamState({
         text?: string;
       }) => void,
       expertIds?: string[],
+      cancelHandle?: { cancelled: boolean; streamIds: Set<string> },
     ): Promise<AssistantTurn[]> => {
       const { turns, failures } = await askOwnersInGroup({
         project,
@@ -160,9 +161,12 @@ export function useRoleTeamState({
         recentTurns: recent,
         profiles,
         allowHandoff: true,
+        cancelHandle,
         onStream,
       });
-      for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
+      if (!cancelHandle?.cancelled) {
+        for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
+      }
       if (turns.length > 0) void reload();
       return turns;
     },

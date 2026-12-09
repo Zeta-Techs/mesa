@@ -568,9 +568,7 @@ impl Router {
 
 // ===== 配置与密钥 =====
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -918,14 +916,9 @@ impl ClientConf {
     }
 }
 
-fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+fn http() -> reqwest::Client {
+    crate::net::client(crate::net::Route::ProcessEnv, Some(Duration::from_secs(15)))
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// 取长连接接入点（POST /callback/ws/endpoint）。错误码分档照 client_transport.go fetchEndpoint

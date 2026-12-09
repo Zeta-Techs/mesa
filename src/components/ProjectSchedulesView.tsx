@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { pollEvery } from "../polling";
 import LitWatchCard from "./LitWatchCard";
 import ScheduleSection from "./ScheduleSection";
 import { confirmDialog } from "./ConfirmDialog";
@@ -34,8 +35,8 @@ export default function ProjectSchedulesView({
       .then((next) => { if (alive) setCore(next); })
       .catch((error) => { if (alive) onError?.(String(error)); });
     void load();
-    const timer = window.setInterval(() => { void load(); }, 15000);
-    return () => { alive = false; window.clearInterval(timer); };
+    const stopPoll = pollEvery(() => load(), 15_000);
+    return () => { alive = false; stopPoll(); };
   }, []);
   /** 任务列表增删改的版本号：新建/删除不发 scheduler-run-done（那只管跑完），
    *  雷达卡的空态行与「立即跑」靠这座桥就地翻新，不用切页回来 */

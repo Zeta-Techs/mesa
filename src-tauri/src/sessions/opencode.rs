@@ -878,10 +878,6 @@ pub(super) fn collect_json_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-pub(super) fn read_json_file(path: &Path) -> Option<Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
-}
-
 /// Session Info 的时间字段：顶层 epoch ms 或嵌套 time.{created,updated}
 pub(super) fn legacy_time(v: &Value, flat: &str, nested: &str) -> Option<i64> {
     v.get(flat).and_then(|t| t.as_i64()).or_else(|| {

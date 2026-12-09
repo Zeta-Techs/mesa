@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   reclaimableCacheEntries,
+  safeLocalGet,
+  safeLocalRemove,
+  safeLocalSet,
   storageClearConfirmText,
   storageSegments,
   summarizeStorage,
@@ -105,4 +108,57 @@ test("reclaimableCacheEntries 仅纳入安全缓存项，排除 pin 快照", () 
     ["tmp", "checkpoints"],
   );
   assert.equal(res.totalBytes, 4600);
+});
+
+test("safeLocalGet/Set/Remove 在正常存储、配额写满与 SecurityError 下均不抛异常", () => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  try {
+    const map = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => map.get(k) ?? null,
+        setItem: (k: string, v: string) => map.set(k, v),
+        removeItem: (k: string) => map.delete(k),
+      },
+    });
+    assert.equal(safeLocalGet("k1"), null);
+    safeLocalSet("k1", "v1");
+    assert.equal(safeLocalGet("k1"), "v1");
+    safeLocalRemove("k1");
+    assert.equal(safeLocalGet("k1"), null);
+
+    // QuotaExceededError / 存储方法抛错
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: () => {
+          throw new Error("SecurityError");
+        },
+        setItem: () => {
+          throw new Error("QuotaExceededError");
+        },
+        removeItem: () => {
+          throw new Error("SecurityError");
+        },
+      },
+    });
+    assert.equal(safeLocalGet("k1"), null);
+    assert.doesNotThrow(() => safeLocalSet("k1", "v2"));
+    assert.doesNotThrow(() => safeLocalRemove("k1"));
+
+    // 访问 globalThis.localStorage getter 本身抛 SecurityError
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: storage disabled");
+      },
+    });
+    assert.equal(safeLocalGet("k1"), null);
+    assert.doesNotThrow(() => safeLocalSet("k1", "v3"));
+    assert.doesNotThrow(() => safeLocalRemove("k1"));
+  } finally {
+    if (prev) Object.defineProperty(globalThis, "localStorage", prev);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  }
 });

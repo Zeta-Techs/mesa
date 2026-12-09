@@ -238,15 +238,7 @@ pub struct ConsultSummaryOutDto {
     pub summary: String,
 }
 
-fn clip(text: &str, max_chars: usize) -> String {
-    let t = text.trim();
-    if t.chars().count() <= max_chars {
-        return t.to_string();
-    }
-    let mut s: String = t.chars().take(max_chars).collect();
-    s.push('…');
-    s
-}
+use crate::util::clip_trimmed_ellipsis as clip;
 
 fn is_declared_task_name(name: &str) -> bool {
     let t = name.trim();

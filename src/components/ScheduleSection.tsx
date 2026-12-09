@@ -83,7 +83,7 @@ import type { WatchSubscriptionDto } from "../lit-watch";
 import { headlessWriteBlocked, headlessWriteCaution, headlessWriteNote } from "../agent-caps";
 import CodexWinSandboxNotice from "./CodexWinSandboxNotice";
 import { toast } from "../toast";
-import { usePolling } from "../polling";
+import { pollEvery, usePolling } from "../polling";
 
 const NEW_WATCH = "__new__";
 
@@ -1563,9 +1563,11 @@ export default function ScheduleSection({
     // tick/手动拉起即刷新：排队中的卡要能翻成运行中（不发这条事件的旧后端无此刷新）
     const offStarted = safeListen("scheduler-run-started", onDone);
     const offAdopt = safeListen("watch-run-adopted", onDone);
-    const poll = window.setInterval(reload, 15_000);
+    const stopPoll = pollEvery(() => {
+      if (!stale) return load();
+    }, 15_000);
     return () => {
-      window.clearInterval(poll);
+      stopPoll();
       stale = true;
       offDone();
       offAdopt();

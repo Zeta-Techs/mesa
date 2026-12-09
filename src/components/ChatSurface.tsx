@@ -7,12 +7,10 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import { createImeLock } from "../ime-guard";
 import ChatSearch from "./ChatSearch";
-import ChatOutlineButton from "./ChatOutlineButton";
+import ChatOutlineButton, { useChatOutlineSync } from "./ChatOutlineButton";
 import {
   CHAT_OUTLINE_MIN_TURNS,
   extractChatOutline,
-  pickVisibleOutlineMessageIndex,
-  type OutlineMessageProbe,
 } from "../chat-outline";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
 import { useChatImageGen } from "./ChatImageGen";
@@ -649,12 +647,6 @@ export default function ChatSurface({
     setFocus((prev) => ({ identity, fromEnd, query, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
   const outlineItems = useMemo(() => extractChatOutline(messages), [messages]);
-  const [outlineActiveIndex, setOutlineActiveIndex] = useState(-1);
-  const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const outlineItemsRef = useRef(outlineItems);
-  outlineItemsRef.current = outlineItems;
-  const outlineRafRef = useRef(0);
-  const outlineJumpLockUntilRef = useRef(0);
   const focusIndex = useMemo(() => {
     if (!focus) return -1;
     const matches = messages.flatMap((message, index) => messageIdentity(message) === focus.identity ? [index] : []);
@@ -684,62 +676,6 @@ export default function ChatSurface({
   const firstShownRef = useRef(firstShown);
   firstShownRef.current = firstShown;
   const shownMessages = useMemo(() => messages.slice(firstShown), [messages, firstShown]);
-
-  const syncVisibleOutlineTurn = useCallback(() => {
-    const el = scrollRef.current;
-    const items = outlineItemsRef.current;
-    if (!el || el.clientHeight === 0 || items.length < CHAT_OUTLINE_MIN_TURNS) return;
-    if (performance.now() < outlineJumpLockUntilRef.current) return;
-    const scRect = el.getBoundingClientRect();
-    const nodes = el.querySelectorAll<HTMLElement>("[data-outline-msg]");
-    const probes: OutlineMessageProbe[] = [];
-    const offset = firstShownRef.current;
-    for (const node of nodes) {
-      const localIdx = Number(node.dataset.outlineMsg);
-      if (Number.isNaN(localIdx)) continue;
-      const r = node.getBoundingClientRect();
-      probes.push({
-        messageIndex: offset + localIdx,
-        top: r.top - scRect.top,
-        bottom: r.bottom - scRect.top,
-      });
-    }
-    const next = pickVisibleOutlineMessageIndex(items, probes, {
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    });
-    setOutlineActiveIndex(next);
-  }, []);
-
-  const scheduleOutlineSync = useCallback(() => {
-    if (outlineRafRef.current) return;
-    outlineRafRef.current = requestAnimationFrame(() => {
-      outlineRafRef.current = 0;
-      syncVisibleOutlineTurn();
-    });
-  }, [syncVisibleOutlineTurn]);
-
-  useEffect(() => {
-    return () => {
-      if (outlineRafRef.current) {
-        cancelAnimationFrame(outlineRafRef.current);
-        outlineRafRef.current = 0;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (outlineItems.length < CHAT_OUTLINE_MIN_TURNS) {
-      setOutlineActiveIndex(-1);
-      return;
-    }
-    if (followRef.current) {
-      setOutlineActiveIndex(-1);
-      return;
-    }
-    scheduleOutlineSync();
-  }, [outlineItems, firstShown, scheduleOutlineSync]);
 
   useEffect(() => {
     void invoke<string>("home_dir")
@@ -937,20 +873,19 @@ export default function ChatSurface({
   // 输入框上方的看图标注台开着时不用居中空态：输入框沉到底，把整块高度让给图（2026-10-23 用户：图太小了）
   const [imageStageOpen, setImageStageOpen] = useState(false);
   const emptyLayout = emptyStart && !imageStageOpen;
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const updateHeight = () => {
-      const h = el.clientHeight;
-      setScrollViewportHeight((prev) => (prev === h ? prev : h));
-      scheduleOutlineSync();
-    };
-    updateHeight();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(updateHeight);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [emptyLayout, scheduleOutlineSync]);
+  const {
+    activeIndex: outlineActiveIndex,
+    setActiveIndex: setOutlineActiveIndex,
+    viewportHeight: scrollViewportHeight,
+    jumpLockUntilRef: outlineJumpLockUntilRef,
+    scheduleSync: scheduleOutlineSync,
+  } = useChatOutlineSync({
+    scrollRef,
+    items: outlineItems,
+    indexOffset: firstShown,
+    followRef,
+    measureDep: emptyLayout,
+  });
   // 发送第一句从居中空态沉底时：同步锁住底栏贴着输入框一起滑完 260ms，落地那一帧再无缝交给 TerminalStatusBar，
   // 避免底栏在输入盒刚起步时瞬移到底部并卸载重挂
   const [prevEmptyLayout, setPrevEmptyLayout] = useState(emptyLayout);

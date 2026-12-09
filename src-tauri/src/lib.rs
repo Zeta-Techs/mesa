@@ -4,7 +4,7 @@ mod about;
 mod conflict_hint;
 mod desk_pet;
 mod file_window;
-pub mod dirs;
+pub use mesa_session_parse::dirs;
 mod attach_grants;
 mod agent_dispatch;
 mod agent_specs;
@@ -36,11 +36,15 @@ mod effect_preview;
 mod fonts;
 mod fs_tree;
 mod gateway_store;
+mod git_exec;
 mod git_exemptions;
 mod git_info;
 mod global_config;
 mod grok_login;
 mod handoff;
+mod net;
+pub use net::ensure_crypto_provider;
+pub(crate) use mesa_session_parse::util;
 mod relay;
 mod relay_brief;
 mod relay_facts;
@@ -49,6 +53,8 @@ mod html_preview;
 mod inbox_snapshot;
 #[cfg(test)]
 mod mirror_contracts_tests;
+#[cfg(test)]
+mod ts_bindings;
 
 /// helper 出图子命令（`mesa_helper image …`）：Agent 经 MESA_IMAGE_TOOL 调用，返回退出码
 pub fn helper_image(args: &[String]) -> i32 {
@@ -155,7 +161,7 @@ mod mcp_browser;
 mod model_aliases;
 mod model_registry;
 mod models;
-mod paths;
+pub(crate) use mesa_session_parse::paths;
 mod pdf;
 mod office_view;
 mod docx_comments;
@@ -283,6 +289,7 @@ pub fn run() {
     shell_env::clear_conda_activation();
     #[cfg(unix)]
     agents::extend_process_path();
+    net::ensure_crypto_provider();
     diagnostics::start_process_monitor();
     let builder = tauri::Builder::default();
     // 单实例（Windows / Linux）：关窗收进托盘后再从开始菜单 / 桌面打开，会起第二个进程、托盘出两个图标，

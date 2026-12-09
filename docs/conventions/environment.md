@@ -241,7 +241,7 @@
   不会点进别的应用（区别于 System Events 按坐标点）。不隔离：钥匙串里的登录、Finder 移入的回收站（进真实 `~/.Trash`）、
   TCC 授权（按应用签名记，与家目录无关；沙盒里的下载 / 文稿文件夹不是系统保护的那几个，授权弹窗在沙盒里测不到）。
   **Windows 同一脚本（2026-10-29，在 Git Bash 里跑）**：Windows 上 Mesa 找目录走系统已知文件夹、不看 HOME，脚本另设 `MESA_SANDBOX_HOME`
-  （`src-tauri/src/dirs.rs`：家目录、AppData、文稿、下载、桌面全换到它下面；**生产构建同样认**，点验的就是打出来的包）并把
+  （`src-tauri/crates/mesa-session-parse/src/dirs.rs`：家目录、AppData、文稿、下载、桌面全换到它下面；**生产构建同样认**，点验的就是打出来的包）并把
   `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` 指进沙盒给各家 CLI 用（npm 全局目录随 APPDATA 进沙盒）。为此系统目录一律走 `crate::dirs`，
   Cargo 里 `dirs` 改名 `os_dirs`，直接写 `dirs::` 编译不过。`--app <程序>` 不起开发版、直接在沙盒里跑打好的程序，WebView2 数据目录经
   `WEBVIEW2_USER_DATA_FOLDER` 挪进沙盒（打包版按 bundle id 放在真实 LOCALAPPDATA，与已装的 Mesa 同一处）；`--debug-port` 开 WebView2 远程调试。

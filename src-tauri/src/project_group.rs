@@ -568,15 +568,7 @@ fn kind_group(kind: &str) -> &'static str {
 
 // ===== 辅助函数 =====
 
-fn clip(text: &str, max_chars: usize) -> String {
-    let t = text.trim();
-    if t.chars().count() <= max_chars {
-        return t.to_string();
-    }
-    let mut s: String = t.chars().take(max_chars).collect();
-    s.push('…');
-    s
-}
+use crate::util::clip_trimmed_ellipsis as clip;
 
 fn agent_display(agent: &str) -> String {
     crate::agent_specs::agent_spec(agent)
@@ -3631,9 +3623,22 @@ fn owner_dm_registry() -> &'static std::sync::Mutex<OwnerDmRunRegistry> {
 
 fn owner_dm_register_stream(stream_id: &str) {
     if let Ok(mut reg) = owner_dm_registry().lock() {
-        reg.cancelled.remove(stream_id);
-        reg.by_stream.insert(stream_id.to_string(), None);
+        reg.by_stream.entry(stream_id.to_string()).or_insert(None);
     }
+}
+
+struct ReadonlyStreamGuard(Option<String>);
+impl Drop for ReadonlyStreamGuard {
+    fn drop(&mut self) {
+        if let Some(ref sid) = self.0 {
+            owner_dm_finish_stream(sid);
+        }
+    }
+}
+
+fn can_cli_readonly_inspect(prof: &crate::profiles::Profile) -> bool {
+    crate::consult::INSPECT_AGENTS.contains(&prof.agent.as_str())
+        && crate::agents::resolve_profile_binary(prof).is_ok()
 }
 
 fn owner_dm_bind_run(stream_id: &str, run_id: &str) -> bool {
@@ -3661,15 +3666,7 @@ fn owner_dm_finish_stream(stream_id: &str) {
     }
 }
 
-fn truncate_chars(s: &str, max: usize) -> String {
-    let mut chars = s.chars();
-    let taken: String = chars.by_ref().take(max).collect();
-    if chars.next().is_some() {
-        format!("{taken}…")
-    } else {
-        taken
-    }
-}
+use crate::util::clip_ellipsis as truncate_chars;
 
 /// 组装某一步负责人的三处记忆（任务书草稿/待办 + 私聊记录 + 群内 `@` 发言 + 历史干活轮次摘要）
 pub(crate) fn build_owner_unified_context(
@@ -3971,19 +3968,33 @@ fn resolve_owner_dm_target(
         .unwrap_or_default()
         .into_iter()
         .collect();
+    let fn_profile = settings
+        .as_ref()
+        .and_then(|s| s.ai_profiles.as_ref())
+        .and_then(|m| m.get("project-assistant").cloned());
     let prof = crate::ai::resolve_profile_from(
         profiles.to_vec(),
         None,
-        strip_gw(
-            settings
-                .as_ref()
-                .and_then(|s| s.ai_profiles.as_ref())
-                .and_then(|m| m.get("project-assistant").cloned()),
-        ),
+        strip_gw(fn_profile.clone()),
         strip_gw(settings.as_ref().and_then(|s| s.ai_profile_id.clone())),
         &hidden,
     )?;
-    let chosen_model = crate::ai::pick_listed_model(&prof.models, explicit_model);
+    let fn_model = settings.as_ref().and_then(|s| {
+        s.ai_profile_models
+            .as_ref()
+            .and_then(|m| m.get("project-assistant"))
+            .map(String::as_str)
+    });
+    let preferred = crate::ai::preferred_ai_model(
+        &prof.id,
+        None,
+        fn_profile.as_deref(),
+        fn_model,
+        settings.as_ref().and_then(|s| s.ai_profile_id.as_deref()),
+        settings.as_ref().and_then(|s| s.ai_model.as_deref()),
+    );
+    let chosen_model =
+        crate::ai::pick_listed_model(&prof.models, explicit_model.or(preferred));
     let direct = crate::direct_llm::target_from_profile(
         &prof,
         chosen_model.as_deref(),
@@ -3993,11 +4004,190 @@ fn resolve_owner_dm_target(
     Ok((direct, Some(prof), chosen_model))
 }
 
+struct ReadonlyTurnOut {
+    text: String,
+    how: String,
+    cost_usd: Option<f64>,
+    responder_agent: Option<String>,
+    responder_profile: Option<String>,
+    responder_model: Option<String>,
+    proposals: OwnerDmProposalsDto,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_project_readonly_turn(
+    app: &tauri::AppHandle,
+    profiles: &[crate::profiles::Profile],
+    direct_target: Option<crate::direct_llm::DirectTarget>,
+    fallback_profile: Option<crate::profiles::Profile>,
+    fallback_model: Option<String>,
+    effort: Option<&str>,
+    work_root: &Path,
+    extra_dirs: &[String],
+    direct_system_prompt: String,
+    direct_prior_history: Vec<crate::direct_llm::LlmMessage>,
+    direct_enable_proposals: bool,
+    question: &str,
+    cli_full_prompt: String,
+    stream_id: Option<&str>,
+    event_name: Option<&str>,
+) -> Result<ReadonlyTurnOut, String> {
+    use tauri::Emitter;
+
+    if stream_id.is_some_and(owner_dm_is_cancelled) {
+        return Err(OWNER_DM_CANCEL_ERR.into());
+    }
+    let sid_owned = stream_id.map(str::to_string);
+
+    if let Some(target) = direct_target {
+        let mut emit_update = |u: crate::project_assistant::StreamUpdate| {
+            if let Some(ev) = event_name {
+                let _ = app.emit(ev, serde_json::json!({ "text": u.text, "step": u.step }));
+            }
+        };
+        let sid_for_hook = sid_owned.clone();
+        let res = crate::direct_agent::run_direct_owner_dm(
+            &target,
+            work_root,
+            extra_dirs,
+            direct_system_prompt,
+            direct_prior_history,
+            redact_sensitive_text(question),
+            direct_enable_proposals,
+            event_name.map(|_| &mut emit_update as &mut dyn FnMut(crate::project_assistant::StreamUpdate)),
+            |run_id| {
+                if let Some(ref sid) = sid_for_hook {
+                    if owner_dm_bind_run(sid, run_id) {
+                        let _ = crate::process::cancel_capture(run_id);
+                    }
+                }
+            },
+        );
+        return match res {
+            Ok((agent_res, proposals)) => Ok(ReadonlyTurnOut {
+                text: redact_sensitive_text(agent_res.text.trim()),
+                how: "direct".into(),
+                cost_usd: agent_res.cost_usd,
+                responder_agent: Some(target.usage_agent),
+                responder_profile: Some(target.display_name),
+                responder_model: Some(target.model),
+                proposals,
+            }),
+            Err(err) => {
+                if stream_id.is_some_and(owner_dm_is_cancelled) {
+                    Err(OWNER_DM_CANCEL_ERR.into())
+                } else {
+                    Err(err)
+                }
+            }
+        };
+    }
+
+    let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
+    let mut cost: Option<f64> = None;
+    let mut stream_state =
+        crate::project_assistant::StreamState::new(work_root.to_string_lossy().into_owned());
+    let ev_owned = event_name.map(str::to_string);
+    let app_clone = app.clone();
+    let mut on_line_cb = |line: &str| {
+        if let Some(update) = stream_state.handle_line(line) {
+            if let Some(ref ev) = ev_owned {
+                let _ = app_clone.emit(ev, serde_json::json!({ "text": update.text, "step": update.step }));
+            }
+        }
+    };
+    let on_line_opt: Option<&mut (dyn FnMut(&str) + '_)> =
+        ev_owned.as_ref().map(|_| &mut on_line_cb as &mut dyn FnMut(&str));
+
+    let sid_for_hook = sid_owned;
+    let can_readonly = can_cli_readonly_inspect(&prof);
+    let mut used_readonly = can_readonly;
+    let prompt_redacted = redact_sensitive_text(&cli_full_prompt);
+    let raw_res = crate::ai::with_run_hook(
+        Box::new(move |run_id| {
+            if let Some(ref sid) = sid_for_hook {
+                if owner_dm_bind_run(sid, run_id) {
+                    let _ = crate::process::cancel_capture(run_id);
+                }
+            }
+        }),
+        || {
+            if can_readonly {
+                match crate::ai::ai_inspect_readonly(
+                    profiles.to_vec(),
+                    Some(prof.id.clone()),
+                    fallback_model.clone(),
+                    work_root,
+                    extra_dirs,
+                    prompt_redacted.clone(),
+                    effort,
+                    on_line_opt,
+                    Some(&mut cost),
+                    &[],
+                ) {
+                    Err(e) if e.starts_with(crate::ai::INSPECT_UNSUPPORTED) => {
+                        used_readonly = false;
+                        crate::ai::ai_prompt_impl_full(
+                            profiles.to_vec(),
+                            Some(prof.id.clone()),
+                            fallback_model.clone(),
+                            Some("project-assistant"),
+                            prompt_redacted,
+                            effort,
+                            None,
+                            Some(&mut cost),
+                        )
+                    }
+                    other => other,
+                }
+            } else {
+                crate::ai::ai_prompt_impl_full(
+                    profiles.to_vec(),
+                    Some(prof.id.clone()),
+                    fallback_model.clone(),
+                    Some("project-assistant"),
+                    prompt_redacted,
+                    effort,
+                    on_line_opt,
+                    Some(&mut cost),
+                )
+            }
+        },
+    );
+    match raw_res {
+        Ok(raw) => Ok(ReadonlyTurnOut {
+            text: redact_sensitive_text(raw.trim()),
+            how: if used_readonly { "readonly" } else { "text" }.into(),
+            cost_usd: cost,
+            responder_agent: Some(prof.agent),
+            responder_profile: Some(prof.name),
+            responder_model: fallback_model.or_else(|| prof.models.first().cloned()),
+            proposals: OwnerDmProposalsDto::default(),
+        }),
+        Err(err) => {
+            if stream_id.is_some_and(owner_dm_is_cancelled) {
+                Err(OWNER_DM_CANCEL_ERR.into())
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 fn owner_dm_chat_impl(
     app: &tauri::AppHandle,
     req: OwnerDmChatReq,
 ) -> Result<OwnerDmChatRes, String> {
-    use tauri::Emitter;
+    let stream_id = req
+        .stream_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref sid) = stream_id {
+        owner_dm_register_stream(sid);
+    }
+    let _stream_guard = ReadonlyStreamGuard(stream_id.clone());
 
     let root_str = expand_tilde(req.project_root.trim());
     let root = PathBuf::from(&root_str);
@@ -4057,25 +4247,6 @@ fn owner_dm_chat_impl(
         req.effort.as_deref(),
     )?;
 
-    let stream_id = req
-        .stream_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    if let Some(ref sid) = stream_id {
-        owner_dm_register_stream(sid);
-    }
-    struct StreamGuard(Option<String>);
-    impl Drop for StreamGuard {
-        fn drop(&mut self) {
-            if let Some(ref sid) = self.0 {
-                owner_dm_finish_stream(sid);
-            }
-        }
-    }
-    let _stream_guard = StreamGuard(stream_id.clone());
-
     let event_name = stream_id
         .as_deref()
         .map(|sid| format!("owner-dm-stream-{sid}"));
@@ -4103,77 +4274,23 @@ fn owner_dm_chat_impl(
         .map(|c| format!("\n\n【你所负责步骤的上下文】\n{}", c.compact_memory))
         .unwrap_or_default();
 
-    // 路径 1：直连网关 / 合资格 API 连接 → 走内置只读多轮代理（零 CLI 启动、零分叉、原生结构化出卡工具）
-    if let Some(target) = direct_target {
-        let proposal_guide = if !is_advisor {
-            "\n\n结构化卡片工具约定（只在必要时调用，正文不要提及工具名）：\n\
-            - 用户要求修改/补充任务书、敲定本步方案或待拍板项 → 调用 `propose_draft_plan`（前端会自动写入本步任务书草稿并提供撤销，`additions` 请给出保留既有有效要点后的完整「商定方案」，正文简明说明改了哪几项；普通闲聊或查进度勿调用）；\n\
-            - 尚未开工且前提齐备、准备启动本步 → 调用 `propose_kickoff_ready`；\n\
-            - 明确需要执行一项具体任务并让用户确认 → 调用 `propose_task`。"
-        } else {
-            ""
-        };
-        let system_prompt = format!(
-            "{role_header}{proposal_guide}\n\n【当前私聊所在步骤背景】\n{}{advisor_extra}",
-            host_ctx.system_summary
-        );
-        let prior_history = if is_advisor {
-            Vec::new()
-        } else {
-            host_ctx.dm_history
-        };
-        let mut emit_update = |u: crate::project_assistant::StreamUpdate| {
-            if let Some(ref ev) = event_name {
-                let _ = app.emit(
-                    ev,
-                    serde_json::json!({
-                        "text": u.text,
-                        "step": u.step,
-                    }),
-                );
-            }
-        };
-        let sid_for_hook = stream_id.clone();
-        let res = crate::direct_agent::run_direct_owner_dm(
-            &target,
-            &work_root,
-            &extra_dirs,
-            system_prompt,
-            prior_history,
-            redact_sensitive_text(question),
-            !is_advisor,
-            event_name.as_ref().map(|_| &mut emit_update as &mut dyn FnMut(crate::project_assistant::StreamUpdate)),
-            |run_id| {
-                if let Some(ref sid) = sid_for_hook {
-                    if owner_dm_bind_run(sid, run_id) {
-                        let _ = crate::process::cancel_capture(run_id);
-                    }
-                }
-            },
-        );
-        match res {
-            Ok((agent_res, proposals)) => {
-                return Ok(OwnerDmChatRes {
-                    text: redact_sensitive_text(agent_res.text.trim()),
-                    how: "direct".into(),
-                    cost_usd: agent_res.cost_usd,
-                    responder_agent: Some(target.usage_agent),
-                    responder_profile: Some(target.display_name),
-                    responder_model: Some(target.model),
-                    proposals,
-                });
-            }
-            Err(err) => {
-                if stream_id.as_deref().is_some_and(owner_dm_is_cancelled) {
-                    return Err(OWNER_DM_CANCEL_ERR.into());
-                }
-                return Err(err);
-            }
-        }
-    }
-
-    // 路径 2：官方订阅 / 编程套餐 / Cursor 连接 → 走合规只读 CLI（绝不走 --fork-session，完整保留上下文与卡片指令）
-    let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
+    let proposal_guide = if !is_advisor {
+        "\n\n结构化卡片工具约定（只在必要时调用，正文不要提及工具名）：\n\
+        - 用户要求修改/补充任务书、敲定本步方案或待拍板项 → 调用 `propose_draft_plan`（前端会自动写入本步任务书草稿并提供撤销，`additions` 请给出保留既有有效要点后的完整「商定方案」，正文简明说明改了哪几项；普通闲聊或查进度勿调用）；\n\
+        - 尚未开工且前提齐备、准备启动本步 → 调用 `propose_kickoff_ready`；\n\
+        - 明确需要执行一项具体任务并让用户确认 → 调用 `propose_task`。"
+    } else {
+        ""
+    };
+    let direct_system_prompt = format!(
+        "{role_header}{proposal_guide}\n\n【当前私聊所在步骤背景】\n{}{advisor_extra}",
+        host_ctx.system_summary
+    );
+    let prior_history = if is_advisor {
+        Vec::new()
+    } else {
+        host_ctx.dm_history
+    };
     let bracket_guide = if !is_advisor {
         "\n\n只读边界与可执行卡片约定：\n\
         - 你现在处于私聊商量态，绝不直接改项目正稿文件；回答务必简洁务实。\n\
@@ -4184,88 +4301,37 @@ fn owner_dm_chat_impl(
     } else {
         ""
     };
-    let full_prompt = redact_sensitive_text(&format!(
+    let cli_full_prompt = format!(
         "{role_header}{bracket_guide}\n\n【当前私聊所在步骤背景与近期记录】\n{}{advisor_extra}\n\n用户当前提问：\n{question}",
         host_ctx.compact_memory
-    ));
-
-    let mut cost: Option<f64> = None;
-    let mut stream_state =
-        crate::project_assistant::StreamState::new(work_root.to_string_lossy().into_owned());
-    let ev_clone = event_name.clone();
-    let app_clone = app.clone();
-    let mut on_line_cb = |line: &str| {
-        if let Some(update) = stream_state.handle_line(line) {
-            if let Some(ref ev) = ev_clone {
-                let _ = app_clone.emit(
-                    ev,
-                    serde_json::json!({
-                        "text": update.text,
-                        "step": update.step,
-                    }),
-                );
-            }
-        }
-    };
-    let on_line_opt: Option<&mut (dyn FnMut(&str) + '_)> =
-        event_name.as_ref().map(|_| &mut on_line_cb as &mut dyn FnMut(&str));
-
-    let sid_for_hook = stream_id.clone();
-    let can_readonly = crate::consult::INSPECT_AGENTS.contains(&prof.agent.as_str())
-        && crate::agents::resolve_binary(&prof.agent).is_some();
-    let raw_res = crate::ai::with_run_hook(
-        Box::new(move |run_id| {
-            if let Some(ref sid) = sid_for_hook {
-                if owner_dm_bind_run(sid, run_id) {
-                    let _ = crate::process::cancel_capture(run_id);
-                }
-            }
-        }),
-        || {
-            if can_readonly {
-                crate::ai::ai_inspect_readonly(
-                    profiles.clone(),
-                    Some(prof.id.clone()),
-                    fallback_model.clone(),
-                    &work_root,
-                    &extra_dirs,
-                    full_prompt,
-                    req.effort.as_deref(),
-                    on_line_opt,
-                    Some(&mut cost),
-                    &[],
-                )
-            } else {
-                crate::ai::ai_prompt_impl_full(
-                    profiles.clone(),
-                    Some(prof.id.clone()),
-                    fallback_model.clone(),
-                    Some("project-assistant"),
-                    full_prompt,
-                    req.effort.as_deref(),
-                    on_line_opt,
-                    Some(&mut cost),
-                )
-            }
-        },
     );
-    match raw_res {
-        Ok(raw) => Ok(OwnerDmChatRes {
-            text: redact_sensitive_text(raw.trim()),
-            how: if can_readonly { "readonly" } else { "text" }.into(),
-            cost_usd: cost,
-            responder_agent: Some(prof.agent),
-            responder_profile: Some(prof.name),
-            responder_model: fallback_model.or_else(|| prof.models.first().cloned()),
-            proposals: OwnerDmProposalsDto::default(),
-        }),
-        Err(err) => {
-            if stream_id.as_deref().is_some_and(owner_dm_is_cancelled) {
-                return Err(OWNER_DM_CANCEL_ERR.into());
-            }
-            Err(err)
-        }
-    }
+
+    let out = run_project_readonly_turn(
+        app,
+        &profiles,
+        direct_target,
+        fallback_profile,
+        fallback_model,
+        req.effort.as_deref(),
+        &work_root,
+        &extra_dirs,
+        direct_system_prompt,
+        prior_history,
+        !is_advisor,
+        question,
+        cli_full_prompt,
+        stream_id.as_deref(),
+        event_name.as_deref(),
+    )?;
+    Ok(OwnerDmChatRes {
+        text: out.text,
+        how: out.how,
+        cost_usd: out.cost_usd,
+        responder_agent: out.responder_agent,
+        responder_profile: out.responder_profile,
+        responder_model: out.responder_model,
+        proposals: out.proposals,
+    })
 }
 
 #[tauri::command]
@@ -4273,6 +4339,9 @@ pub async fn owner_dm_chat(
     app: tauri::AppHandle,
     req: OwnerDmChatReq,
 ) -> Result<OwnerDmChatRes, String> {
+    if let Some(sid) = req.stream_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        owner_dm_register_stream(sid);
+    }
     tauri::async_runtime::spawn_blocking(move || owner_dm_chat_impl(&app, req))
         .await
         .map_err(|e| e.to_string())?
@@ -4288,6 +4357,9 @@ pub fn owner_dm_cancel(stream_id: String) -> bool {
         let Ok(mut reg) = owner_dm_registry().lock() else {
             return false;
         };
+        if !reg.by_stream.contains_key(sid) {
+            return false;
+        }
         reg.cancelled.insert(sid.to_string());
         reg.by_stream.get(sid).cloned().flatten()
     };
@@ -4350,7 +4422,16 @@ fn group_ask_member_impl(
     app: &tauri::AppHandle,
     req: GroupAskMemberReq,
 ) -> Result<GroupAskMemberRes, String> {
-    use tauri::Emitter;
+    let stream_id = req
+        .stream_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref sid) = stream_id {
+        owner_dm_register_stream(sid);
+    }
+    let _stream_guard = ReadonlyStreamGuard(stream_id.clone());
 
     let root_str = expand_tilde(req.project_root.trim());
     let root = PathBuf::from(&root_str);
@@ -4432,103 +4513,34 @@ fn group_ask_member_impl(
             return Err("请指定要提问的步骤负责人或项目专家".into());
         };
 
-    let event_name = req
-        .stream_id
+    let event_name = stream_id
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
         .map(|sid| format!("group-ask-stream-{sid}"));
 
-    if let Some(target) = direct_target {
-        let mut emit_update = |u: crate::project_assistant::StreamUpdate| {
-            if let Some(ref ev) = event_name {
-                let _ = app.emit(
-                    ev,
-                    serde_json::json!({
-                        "text": u.text,
-                        "step": u.step,
-                    }),
-                );
-            }
-        };
-        let (agent_res, _) = crate::direct_agent::run_direct_owner_dm(
-            &target,
-            &work_root,
-            &extra_dirs,
-            system_prompt,
-            Vec::new(),
-            redact_sensitive_text(question),
-            false,
-            event_name
-                .as_ref()
-                .map(|_| &mut emit_update as &mut dyn FnMut(crate::project_assistant::StreamUpdate)),
-            |_| {},
-        )?;
-        return Ok(GroupAskMemberRes {
-            text: redact_sensitive_text(agent_res.text.trim()),
-            how: "direct".into(),
-            cost_usd: agent_res.cost_usd,
-            responder_agent: Some(target.usage_agent),
-            responder_profile: Some(target.display_name),
-            responder_model: Some(target.model),
-        });
-    }
-
-    let prof = fallback_profile.ok_or_else(|| "没有可用的 AI 连接".to_string())?;
-    let mut cost: Option<f64> = None;
-    let mut stream_state =
-        crate::project_assistant::StreamState::new(work_root.to_string_lossy().into_owned());
-    let ev_clone = event_name.clone();
-    let app_clone = app.clone();
-    let mut on_line_cb = |line: &str| {
-        if let Some(update) = stream_state.handle_line(line) {
-            if let Some(ref ev) = ev_clone {
-                let _ = app_clone.emit(
-                    ev,
-                    serde_json::json!({
-                        "text": update.text,
-                        "step": update.step,
-                    }),
-                );
-            }
-        }
-    };
-    let on_line_opt: Option<&mut (dyn FnMut(&str) + '_)> =
-        event_name.as_ref().map(|_| &mut on_line_cb as &mut dyn FnMut(&str));
-    let can_readonly = crate::consult::INSPECT_AGENTS.contains(&prof.agent.as_str())
-        && crate::agents::resolve_binary(&prof.agent).is_some();
-    let raw = if can_readonly {
-        crate::ai::ai_inspect_readonly(
-            profiles.clone(),
-            Some(prof.id.clone()),
-            fallback_model.clone(),
-            &work_root,
-            &extra_dirs,
-            redact_sensitive_text(&cli_prompt),
-            req.effort.as_deref(),
-            on_line_opt,
-            Some(&mut cost),
-            &[],
-        )?
-    } else {
-        crate::ai::ai_prompt_impl_full(
-            profiles.clone(),
-            Some(prof.id.clone()),
-            fallback_model.clone(),
-            Some("project-assistant"),
-            redact_sensitive_text(&cli_prompt),
-            req.effort.as_deref(),
-            on_line_opt,
-            Some(&mut cost),
-        )?
-    };
+    let out = run_project_readonly_turn(
+        app,
+        &profiles,
+        direct_target,
+        fallback_profile,
+        fallback_model,
+        req.effort.as_deref(),
+        &work_root,
+        &extra_dirs,
+        system_prompt,
+        Vec::new(),
+        false,
+        question,
+        cli_prompt,
+        stream_id.as_deref(),
+        event_name.as_deref(),
+    )?;
     Ok(GroupAskMemberRes {
-        text: redact_sensitive_text(raw.trim()),
-        how: if can_readonly { "readonly" } else { "text" }.into(),
-        cost_usd: cost,
-        responder_agent: Some(prof.agent),
-        responder_profile: Some(prof.name),
-        responder_model: fallback_model.or_else(|| prof.models.first().cloned()),
+        text: out.text,
+        how: out.how,
+        cost_usd: out.cost_usd,
+        responder_agent: out.responder_agent,
+        responder_profile: out.responder_profile,
+        responder_model: out.responder_model,
     })
 }
 
@@ -4537,6 +4549,9 @@ pub async fn group_ask_member(
     app: tauri::AppHandle,
     req: GroupAskMemberReq,
 ) -> Result<GroupAskMemberRes, String> {
+    if let Some(sid) = req.stream_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        owner_dm_register_stream(sid);
+    }
     tauri::async_runtime::spawn_blocking(move || group_ask_member_impl(&app, req))
         .await
         .map_err(|e| e.to_string())?
@@ -5035,5 +5050,21 @@ expected_artifacts = ["papers/included.md"]
         let snippet = owner_dm_memory_snippet(&proj.0, "文献检索与筛选");
         assert!(snippet.contains("只纳入近三年顶会全文"));
         assert!(snippet.contains("Web of Science"));
+    }
+
+    #[test]
+    fn readonly_stream_registry_preserves_early_cancel_and_rejects_unknown_ids() {
+        assert!(!owner_dm_cancel("nonexistent-stream-999".into()));
+        assert!(!owner_dm_is_cancelled("nonexistent-stream-999"));
+
+        let sid = "test-early-cancel-stream";
+        owner_dm_register_stream(sid);
+        assert!(owner_dm_cancel(sid.into()));
+        // 再次调用 register_stream（例如进入 spawn_blocking 内部）不得抹掉已送达的早到取消信号
+        owner_dm_register_stream(sid);
+        assert!(owner_dm_is_cancelled(sid));
+        assert!(owner_dm_bind_run(sid, "run-xyz"));
+        owner_dm_finish_stream(sid);
+        assert!(!owner_dm_is_cancelled(sid));
     }
 }

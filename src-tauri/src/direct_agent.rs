@@ -542,7 +542,7 @@ fn step_label_for_tool(name: &str, input: &Value, project_root: &Path) -> Option
         },
         other => format!("调用 {other}"),
     };
-    Some(label)
+    Some(crate::sessions::redact_sensitive_text(&label))
 }
 
 // ===== 多轮会话持久缓存（项目助手直连模式用） =====
@@ -915,16 +915,27 @@ fn run_agent_loop(
             if text.is_empty() {
                 Err("AI 返回为空（无文本输出）".into())
             } else {
+                let extra_cost = mcp.as_ref().map_or(0.0, McpSession::sub_cost_usd);
+                let total_cost_usd = match (cost_usd, extra_cost > 0.0) {
+                    (Some(c), true) => Some(c + extra_cost),
+                    (Some(c), false) => Some(c),
+                    (None, true) => Some(extra_cost),
+                    (None, false) => None,
+                };
                 let proposals = mcp
                     .map(McpSession::into_proposals)
                     .filter(|p| !p.is_empty());
                 let mut next_history = prior_history;
-                next_history.push(LlmMessage::user_text(user_text));
-                next_history.push(LlmMessage::assistant_text(text.clone()));
+                next_history.push(LlmMessage::user_text(
+                    crate::sessions::redact_sensitive_text(&user_text),
+                ));
+                next_history.push(LlmMessage::assistant_text(
+                    crate::sessions::redact_sensitive_text(&text),
+                ));
                 Ok((
                     DirectAgentResult {
                         text,
-                        cost_usd,
+                        cost_usd: total_cost_usd,
                         proposals,
                     },
                     next_history,

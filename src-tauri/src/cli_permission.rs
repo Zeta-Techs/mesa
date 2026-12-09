@@ -148,8 +148,11 @@ fn note_at(home: &Path, agent: &str) -> Option<CliPermissionNote> {
 }
 
 #[tauri::command]
-pub fn cli_default_permission(agent: String) -> Option<CliPermissionNote> {
-    note_at(&crate::dirs::home_dir()?, &agent)
+pub async fn cli_default_permission(agent: String) -> Option<CliPermissionNote> {
+    tauri::async_runtime::spawn_blocking(move || note_at(&crate::dirs::home_dir()?, &agent))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]

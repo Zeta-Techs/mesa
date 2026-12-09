@@ -91,12 +91,7 @@ pub struct GatewayBalanceDto {
     pub from_cache: bool,
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
+use crate::util::now_ms;
 
 fn slot_urls(slots: &ProtocolSlots) -> impl Iterator<Item = &str> {
     [
@@ -706,16 +701,8 @@ fn map_http_error(outcome: &HttpOutcome) -> String {
 }
 
 fn http_client() -> reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(HTTP_TIMEOUT)
-                .pool_idle_timeout(Duration::from_secs(30))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new())
-        })
-        .clone()
+    crate::net::client(crate::net::Route::Gateway, Some(HTTP_TIMEOUT))
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn spawn_get(

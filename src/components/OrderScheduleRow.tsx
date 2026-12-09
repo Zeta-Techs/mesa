@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { ghostActionClass } from "./PageFrame";
 import { cadenceLabel, parseOrderCadence } from "../order-schedule";
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../settings-storage";
 
 interface ScheduleLite {
   id: string;
@@ -25,7 +26,7 @@ interface Saved {
 
 function readSaved(key: string): Saved | null {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = safeLocalGet(key);
     return raw ? (JSON.parse(raw) as Saved) : null;
   } catch {
     return null;
@@ -63,7 +64,7 @@ export default function OrderScheduleRow({
         const hit = list.find((s) => s.id === saved.id);
         if (!hit) {
           // 在定时任务页删掉了：卡片回到能再建的样子
-          localStorage.removeItem(storageKey);
+          safeLocalRemove(storageKey);
           setSaved(null);
         } else setEnabled(hit.enabled);
       },
@@ -91,7 +92,7 @@ export default function OrderScheduleRow({
         },
       });
       const next = { id: dto.schedule.id, skillName: dto.skillName, skillText: dto.skillText };
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      safeLocalSet(storageKey, JSON.stringify(next));
       setSaved(next);
       setEnabled(dto.schedule.enabled);
     } catch (e) {
@@ -121,7 +122,7 @@ export default function OrderScheduleRow({
     setErr(null);
     try {
       await invoke("delete_schedule", { id: saved.id });
-      localStorage.removeItem(storageKey);
+      safeLocalRemove(storageKey);
       setSaved(null);
       setEnabled(null);
     } catch (e) {

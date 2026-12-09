@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { safeListen } from "../safe-listen";
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../settings-storage";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { saveClipboardImage } from "../clipboard-image";
 import { createImeLock } from "../ime-guard";
@@ -356,11 +357,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const headSessions = useAppStore((s) => s.sessions);
   const [initialState] = useState(() => {
     const saved = parseRecoverableTerminalState(
-      localStorage.getItem(TERMINAL_TABS_STORAGE_KEY),
+      safeLocalGet(TERMINAL_TABS_STORAGE_KEY),
     );
     // 读一次就删：之后还没处理的，下次退出时按标签上的 cutOff 再记
-    const cutOff = parseQuitCutOff(localStorage.getItem(QUIT_CUT_OFF_STORAGE_KEY));
-    localStorage.removeItem(QUIT_CUT_OFF_STORAGE_KEY);
+    const cutOff = parseQuitCutOff(safeLocalGet(QUIT_CUT_OFF_STORAGE_KEY));
+    safeLocalRemove(QUIT_CUT_OFF_STORAGE_KEY);
     const openSurfaceSetting = useAppStore.getState().settings?.openSurface;
     if (saved.tabs.length === 0) {
       const tab: Tab = {
@@ -521,21 +522,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 右侧成果工作台：文件、改动各开各的窗格（对话头两个按钮），聊天留在主工作区。
   // 收缩态启动行可整体隐藏（全局偏好，2026-09-13）：身份信息底部状态栏都有，
   // 隐藏后标签栏出现召回钮；hidden 时恢复提示等一并在召回行里
-  const [compactBarHidden, setCompactBarHidden] = useState(() => {
-    try {
-      return localStorage.getItem("ccode.terminal.compactBar") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [compactBarHidden, setCompactBarHidden] = useState(
+    () => safeLocalGet("ccode.terminal.compactBar") === "1",
+  );
   const toggleCompactBar = useCallback(() => {
     setCompactBarHidden((v) => {
       const next = !v;
-      try {
-        localStorage.setItem("ccode.terminal.compactBar", next ? "1" : "0");
-      } catch {
-        /* 存储不可用时仅本会话生效 */
-      }
+      safeLocalSet("ccode.terminal.compactBar", next ? "1" : "0");
       return next;
     });
   }, []);
@@ -544,7 +537,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [rightPane, setRightPane] = useState<RightPaneState>(() => {
     let savedTabs: string[] = [];
     try {
-      const raw = localStorage.getItem(RIGHT_PANE_TABS_KEY);
+      const raw = safeLocalGet(RIGHT_PANE_TABS_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
       if (Array.isArray(parsed)) savedTabs = parsed.filter((x): x is string => typeof x === "string");
     } catch {
@@ -555,11 +548,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const rightOpen = rightPane.open;
   const rightActive = rightPane.active;
   useEffect(() => {
-    try {
-      localStorage.setItem(RIGHT_PANE_TABS_KEY, JSON.stringify(rightPane.tabs));
-    } catch {
-      /* ignore */
-    }
+    safeLocalSet(RIGHT_PANE_TABS_KEY, JSON.stringify(rightPane.tabs));
   }, [rightPane.tabs]);
   const [bottomTerminalOpen, setBottomTerminalOpen] = useState(false);
   const [auxTermRightSlot, setAuxTermRightSlot] = useState<HTMLDivElement | null>(null);
@@ -596,7 +585,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   } | null>(null);
 
   const [rightWidth, setRightWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(RIGHT_PANEL_WIDTH_KEY));
+    const saved = Number(safeLocalGet(RIGHT_PANEL_WIDTH_KEY));
     const width =
       Number.isFinite(saved) && saved > 0 ? saved : RIGHT_PANEL_DEFAULT_WIDTH;
     // 上限由挂载时的窗口尺寸动态钳制（见下方 resize 副作用），这里只保下限
@@ -648,11 +637,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setRightPane((prev) =>
       next ? (prev.open ? prev : toggleRightPaneOpen(prev)) : { ...prev, open: false },
     );
-    try {
-      localStorage.setItem("ccode.terminal.rightOpen", next ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
+    safeLocalSet("ccode.terminal.rightOpen", next ? "1" : "0");
   }, []);
 
   const openRightModule = useCallback((id: RightPaneModule) => {
@@ -668,20 +653,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (dockedBottom) {
         setBottomTerminalOpen(true);
       } else {
-        try {
-          localStorage.setItem("ccode.terminal.rightOpen", "1");
-        } catch {
-          /* ignore */
-        }
+        safeLocalSet("ccode.terminal.rightOpen", "1");
       }
       return;
     }
     setRightPane((prev) => openRightPaneModule(prev, id));
-    try {
-      localStorage.setItem("ccode.terminal.rightOpen", "1");
-    } catch {
-      /* ignore */
-    }
+    safeLocalSet("ccode.terminal.rightOpen", "1");
   }, []);
 
   const closeRightModuleTab = useCallback((id: RightPaneModule) => {
@@ -721,15 +698,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 文件窗格停在树还是预览；没有预览时一律显示树（见 filesView 的派生值）
   const [filesViewPref, setFilesViewPref] = useState<FilesView>("tree");
   // 树与预览左右并排（偏好，记住）；并排时树栏宽度可拖
-  const [filesSplit, setFilesSplit] = useState(() => {
-    try {
-      return localStorage.getItem(FILES_SPLIT_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [filesSplit, setFilesSplit] = useState(
+    () => safeLocalGet(FILES_SPLIT_KEY) === "1",
+  );
   const [filesTreeWidth, setFilesTreeWidth] = useState(() => {
-    const saved = Number(localStorage.getItem(FILES_TREE_WIDTH_KEY));
+    const saved = Number(safeLocalGet(FILES_TREE_WIDTH_KEY));
     return Number.isFinite(saved) && saved > 0
       ? Math.max(FILES_TREE_MIN_WIDTH, saved)
       : FILES_TREE_DEFAULT_WIDTH;
@@ -1934,11 +1907,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   function toggleFilesSplit() {
     const next = !filesSplit;
     setFilesSplit(next);
-    try {
-      localStorage.setItem(FILES_SPLIT_KEY, next ? "1" : "0");
-    } catch {
-      /* ignore */
-    }
+    safeLocalSet(FILES_SPLIT_KEY, next ? "1" : "0");
     if (next && layout.right < filesTreeWidth + FILES_PREVIEW_MIN_WIDTH + 40) expandRight();
   }
 
@@ -1962,7 +1931,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       window.removeEventListener("pointercancel", onUp);
       const final = clampW(startWidth + e.clientX - startX);
       setFilesTreeWidth(final);
-      localStorage.setItem(FILES_TREE_WIDTH_KEY, String(final));
+      safeLocalSet(FILES_TREE_WIDTH_KEY, String(final));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -1988,13 +1957,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         // 铺满状态下用户手动拖窄：退出铺满态并记住新宽度，避免图标停在「退出铺满」
         setRightExpanded(false);
         normalRightWidthRef.current = finalWidth;
-        localStorage.setItem(
+        safeLocalSet(
           RIGHT_PANEL_WIDTH_KEY,
           String(Math.round(finalWidth)),
         );
       } else if (!expanded) {
         normalRightWidthRef.current = finalWidth;
-        localStorage.setItem(
+        safeLocalSet(
           RIGHT_PANEL_WIDTH_KEY,
           String(Math.round(finalWidth)),
         );
@@ -2174,14 +2143,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       ];
     });
     if (snapshots.length === 0) {
-      localStorage.removeItem(TERMINAL_TABS_STORAGE_KEY);
+      safeLocalRemove(TERMINAL_TABS_STORAGE_KEY);
       return;
     }
     const activeIndex = Math.max(
       0,
       snapshots.findIndex((item) => item.tabId === activeId),
     );
-    localStorage.setItem(
+    safeLocalSet(
       TERMINAL_TABS_STORAGE_KEY,
       serializeRecoverableTerminalState({
         tabs: snapshots.map((item) => item.value),
@@ -3234,12 +3203,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       st.pendingTerminal?.rightTab != null ||
       st.pendingTerminal?.previewPath != null;
     if (!handoff && !previewDirtyRef.current) {
-      let pinned = false;
-      try {
-        pinned = localStorage.getItem("ccode.terminal.rightOpen") === "1";
-      } catch {
-        pinned = false;
-      }
+      const pinned = safeLocalGet("ccode.terminal.rightOpen") === "1";
       if (!pinned) persistRightOpen(false);
     }
   }, [visible, persistRightOpen]);
@@ -3315,7 +3279,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             autoLaunchProfileId: pt.autoLaunchProfileId,
           },
           appSettings?.hiddenProfiles,
-          localStorage.getItem(`ccode.lastProfile.${pt.resume.agentId}`),
+          safeLocalGet(`ccode.lastProfile.${pt.resume.agentId}`),
         );
         profileId = pick.profileId;
         model = pick.model;
@@ -3778,7 +3742,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     let agentId = "claude-code";
     try {
       const saved = JSON.parse(
-        localStorage.getItem("ccode.lastLaunch") ?? "{}",
+        safeLocalGet("ccode.lastLaunch") ?? "{}",
       ) as Partial<{ agentId: string }>;
       if (saved.agentId && AGENTS.some((a) => a.id === saved.agentId))
         agentId = saved.agentId;
@@ -3787,7 +3751,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
     const pick =
       st.settings?.defaultProfiles?.[agentId] ||
-      localStorage.getItem(`ccode.lastProfile.${agentId}`) ||
+      safeLocalGet(`ccode.lastProfile.${agentId}`) ||
       "";
     const remembered = st.profiles.find(
       (p) => p.id === pick && p.agent === agentId,
@@ -4398,20 +4362,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     const tick = async () => {
       const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i += 1) {
-        const key = localStorage.key(i);
-        if (key?.startsWith(FANOUT_STORAGE_PREFIX)) keys.push(key);
+      try {
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i);
+          if (key?.startsWith(FANOUT_STORAGE_PREFIX)) keys.push(key);
+        }
+      } catch {
+        return;
       }
       for (const key of keys) {
         let pending: FanOutPending;
         try {
-          pending = JSON.parse(localStorage.getItem(key) ?? "") as FanOutPending;
+          pending = JSON.parse(safeLocalGet(key) ?? "") as FanOutPending;
         } catch {
-          localStorage.removeItem(key);
+          safeLocalRemove(key);
           continue;
         }
         if (pending.mergeStarted || (pending.createdAt && Date.now() - pending.createdAt > FANOUT_EXPIRE_MS)) {
-          localStorage.removeItem(key);
+          safeLocalRemove(key);
           continue;
         }
         const done = await invoke<number[]>("fan_out_done", { dir: pending.worktreePath }).catch(() => null);
@@ -4432,7 +4400,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             for (const k of heal) {
               if (await openTerminalInTurn(reqs[k - 1]!)) {
                 pending.healed = [...(pending.healed ?? []), k];
-                localStorage.setItem(key, JSON.stringify(pending));
+                safeLocalSet(key, JSON.stringify(pending));
                 toast(`「${pending.stepName}」第 ${k} 路刚才没开起来，已补开。`, "info");
               }
             }
@@ -4442,7 +4410,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         // 终端页不在前台时收不下开工请求：等人回到对话页再开，记录留着（2026-11-03 自查：原先先删记录再交请求，没收下就丢了收尾）
         if (!pageVisibleRef.current) continue;
         if (!(await openTerminalInTurn(pending.merge as PendingTerminal))) continue;
-        localStorage.removeItem(key);
+        safeLocalRemove(key);
         toast(`「${pending.stepName}」${pending.lanes} 路都做完了，开了收尾一路写共享文件和验收摘要。`, "info");
       }
     };
@@ -4767,12 +4735,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             };
           }),
       );
-      try {
-        if (ids.length > 0) localStorage.setItem(QUIT_CUT_OFF_STORAGE_KEY, serializeQuitCutOff(ids));
-        else localStorage.removeItem(QUIT_CUT_OFF_STORAGE_KEY);
-      } catch {
-        /* 存不下只是重启后少一行提示 */
-      }
+      if (ids.length > 0) safeLocalSet(QUIT_CUT_OFF_STORAGE_KEY, serializeQuitCutOff(ids));
+      else safeLocalRemove(QUIT_CUT_OFF_STORAGE_KEY);
     }).then((u) => {
       if (disposed) u();
       else unlistenFlush = u;
@@ -5998,7 +5962,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             setRightExpanded(false);
             setRightWidth(width);
             normalRightWidthRef.current = width;
-            localStorage.setItem(
+            safeLocalSet(
               RIGHT_PANEL_WIDTH_KEY,
               String(Math.round(width)),
             );
@@ -6075,11 +6039,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     onClick={() => {
                       if (filesSideBySide) {
                         setFilesSplit(false);
-                        try {
-                          localStorage.setItem(FILES_SPLIT_KEY, "0");
-                        } catch {
-                          /* ignore */
-                        }
+                        safeLocalSet(FILES_SPLIT_KEY, "0");
                       }
                       setFilesViewPref("tree");
                     }}

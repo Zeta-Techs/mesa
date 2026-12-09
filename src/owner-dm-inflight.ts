@@ -16,6 +16,7 @@ import {
   type OwnerDmEntryDto,
   type OwnerDmEntryInput,
 } from "./owner-dm";
+import { readComposerDraft, writeComposerDraft } from "./composer-drafts";
 import { autoApplyOwnerDraftPlan } from "./components/OwnerDmCards";
 
 interface OwnerDmChatResDto {
@@ -39,6 +40,7 @@ interface OwnerDmChatResDto {
 export interface OwnerDmInflightEntry {
   streamId: string;
   question: string;
+  rawInput?: string;
   actorLabel: string;
   streamingText: string;
   streamingStep: string | null;
@@ -54,6 +56,10 @@ export interface StartOwnerDmAskParams {
   stepName: string;
   memberShortName: string;
   question: string;
+  /** 发送前输入框原文（含 @成员 前缀等），失败回填时优先用原文 */
+  rawInput?: string;
+  /** 发送前附带的截图路径列表，失败且草稿为空时一并回填到草稿槽 */
+  attachedPaths?: string[];
   targetShortName: string;
   targetName: string;
   targetAvatar?: string;
@@ -76,6 +82,15 @@ const listeners = new Map<string, Set<() => void>>();
 
 function dmKey(projectPath: string, stepName: string): string {
   return `${pathKey(projectPath, IS_WINDOWS)}::${stepName}`;
+}
+
+/** 负责人私聊输入框按 `项目路径::步骤名` 隔离草稿的存储键 */
+export function ownerDmDraftKey(
+  projectPath: string | null | undefined,
+  stepName: string | null | undefined,
+): string | null {
+  if (!projectPath || !stepName) return null;
+  return `owner-dm:${dmKey(projectPath, stepName)}`;
 }
 
 function getSnapshot(key: string): OwnerDmInflightSnapshot {
@@ -131,6 +146,7 @@ export async function startOwnerDmAsk(params: StartOwnerDmAskParams): Promise<bo
     active: {
       streamId: sid,
       question: params.question,
+      rawInput: params.rawInput,
       actorLabel,
       streamingText: "",
       streamingStep: null,
@@ -280,6 +296,13 @@ export async function startOwnerDmAsk(params: StartOwnerDmAskParams): Promise<bo
     return true;
   } catch (reason) {
     const msg = String(reason);
+    const dKey = ownerDmDraftKey(params.projectPath, params.stepName);
+    if (dKey && !readComposerDraft(dKey)) {
+      writeComposerDraft(dKey, {
+        text: params.rawInput ?? params.question,
+        paths: params.attachedPaths ?? [],
+      });
+    }
     if (!msg.includes("OWNER_DM_CANCELLED") && !msg.includes("ASIDE_CANCELLED")) {
       toast(`只读提问失败：${msg}`, "error");
     }
@@ -306,5 +329,5 @@ export async function cancelOwnerDmAsk(
   const active = getSnapshot(key).active;
   if (!active) return null;
   await invoke("owner_dm_cancel", { streamId: active.streamId }).catch(() => {});
-  return active.question;
+  return active.rawInput ?? active.question;
 }

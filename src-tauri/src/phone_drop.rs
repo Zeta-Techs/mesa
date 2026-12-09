@@ -162,9 +162,7 @@ fn with_index<T>(dir: &Path, f: impl FnOnce(&mut StageIndex) -> Result<T, String
     Ok(out)
 }
 
-fn now_secs() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now_secs;
 
 fn mtime_secs(path: &Path) -> Option<i64> {
     let m = fs::metadata(path).ok()?.modified().ok()?;
@@ -574,13 +572,7 @@ fn with_book<T>(path: &Path, f: impl FnOnce(&mut DeviceBook) -> (T, bool)) -> Re
     Ok(out)
 }
 
-fn sha256_hex(text: &str) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
+use crate::util::sha256_hex;
 
 /// 设备令牌：两段 uuid v4（约 244 位随机），长期有效所以比扫码令牌长
 fn new_device_token() -> String {

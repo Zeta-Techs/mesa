@@ -10,7 +10,6 @@ use crate::provider_id::is_ccode_provider;
 use crate::sessions::{self, SessionRoots};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
@@ -233,11 +232,7 @@ fn grok_encode_cwd(cwd: &str) -> (String, bool) {
     (format!("{}-{}", stem, &hash[..8]), true)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
+use crate::util::sha256_hex;
 
 /// Kimi 新版工作区目录名（kimi.exe 源码 `workdir-slug.ts` `encodeWorkDirKey`）：
 /// 路径先把 `\` 换成 `/`、去尾部 `/`；`wd_<末段 slug>_<sha256(整条路径)[:12]>`。

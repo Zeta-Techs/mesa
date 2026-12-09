@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 const MAX_LOG_LINES: usize = 24;
 const SESSION_RETENTION: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OfficialLoginSessionDto {
     pub session_id: String,
@@ -25,6 +25,7 @@ pub struct OfficialLoginSessionDto {
     pub binding_id: Option<String>,
     pub method: String,
     /// "running" | "succeeded" | "failed" | "cancelled" | "terminal_required"
+    #[ts(type = "\"running\" | \"succeeded\" | \"failed\" | \"cancelled\" | \"terminal_required\"")]
     pub status: String,
     pub auth_url: Option<String>,
     pub device_code: Option<String>,
@@ -137,10 +138,15 @@ pub(crate) fn strip_ansi(input: &str) -> String {
                     }
                 }
                 b'(' | b')' | b'*' | b'+' => {
-                    i = (i + 2).min(bytes.len());
+                    i += 1;
+                    if i < bytes.len() && bytes[i] < 0x80 {
+                        i += 1;
+                    }
                 }
                 _ => {
-                    i += 1;
+                    if bytes[i] < 0x80 {
+                        i += 1;
+                    }
                 }
             }
             continue;
@@ -806,5 +812,11 @@ mod tests {
         );
         assert_eq!(state.dto.device_code.as_deref(), Some("ABCD-99881"));
         assert!(!state.dto.log_lines.join("\n").contains("secretvalue1234567890"));
+    }
+
+    #[test]
+    fn strip_ansi_does_not_panic_when_esc_precedes_multibyte_utf8() {
+        assert_eq!(strip_ansi("\x1b中文登录提示"), "中文登录提示");
+        assert_eq!(strip_ansi("\x1b(中文https://example.com"), "中文https://example.com");
     }
 }

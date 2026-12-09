@@ -61,9 +61,7 @@ struct GuestShareRecord {
     comments: Vec<GuestCommentRecord>,
 }
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

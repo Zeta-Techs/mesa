@@ -130,7 +130,7 @@ def convert_office_to_pdf(src: Path, work_dir: Path) -> Path:
         str(src),
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     except subprocess.TimeoutExpired:
         fail("LibreOffice 转换超时（超过 3 分钟），已停止", 2)
     except OSError as exc:
@@ -243,7 +243,14 @@ def pdf_total_pages_via_pdfinfo(pdf_path: Path) -> int | None:
     if not pdfinfo:
         return None
     try:
-        proc = subprocess.run([pdfinfo, str(pdf_path)], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run(
+            [pdfinfo, str(pdf_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
         if proc.returncode == 0:
             m = re.search(r"^Pages:\s+(\d+)", proc.stdout, re.MULTILINE)
             if m:
@@ -285,7 +292,7 @@ def render_with_pdftoppm(
             str(prefix),
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         except Exception:
             break
         raw_png = out_dir / f"_ppm-{p:02d}.png"

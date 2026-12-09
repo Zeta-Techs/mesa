@@ -26,7 +26,7 @@ struct SecretEntry {
     created_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSecretSummaryDto {
     pub var_name: String,
@@ -34,7 +34,7 @@ pub struct SessionSecretSummaryDto {
     pub created_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSecretSetResultDto {
     pub summary: SessionSecretSummaryDto,
@@ -300,48 +300,54 @@ pub(crate) fn shutdown() {
 }
 
 #[tauri::command]
-pub fn session_secret_set(
+pub async fn session_secret_set(
     scope: Option<String>,
     var_name: String,
     value: String,
 ) -> Result<SessionSecretSetResultDto, String> {
-    let name = validate_var_name(&var_name)?;
-    let trimmed_val = value.trim_matches(&['\r', '\n'][..]).to_string();
-    if trimmed_val.is_empty() {
-        return Err("口令内容不能为空".into());
-    }
-    if trimmed_val.len() > MAX_VALUE_BYTES {
-        return Err("口令长度超出 16KB 上限".into());
-    }
-    if trimmed_val.contains('\0') {
-        return Err("口令不能包含空字符".into());
-    }
-    let scope_key = normalize_scope(scope.as_deref());
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let entry = SecretEntry {
-        var_name: name.clone(),
-        value: trimmed_val,
-        created_at_ms: now_ms,
-    };
-    let snapshot = {
-        let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
-        let list = guard.entry(scope_key.clone()).or_default();
-        if let Some(pos) = list.iter().position(|e| e.var_name == name) {
-            list[pos] = entry.clone();
-        } else {
-            if list.len() >= MAX_SECRETS_PER_SCOPE {
-                return Err(format!("单个项目最多同时保存 {MAX_SECRETS_PER_SCOPE} 条临时口令，请先撤销旧条目"));
-            }
-            list.push(entry.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = validate_var_name(&var_name)?;
+        let trimmed_val = value.trim_matches(&['\r', '\n'][..]).to_string();
+        if trimmed_val.is_empty() {
+            return Err("口令内容不能为空".into());
         }
-        list.clone()
-    };
-    let dir = crate::clipboard::paste_dir()?;
-    let env_path = sync_scope_env_file_in(&dir, &scope_key, &snapshot)?;
-    Ok(SessionSecretSetResultDto {
-        summary: to_summary(&entry),
-        env_file_path: env_path.to_string_lossy().into_owned(),
+        if trimmed_val.len() > MAX_VALUE_BYTES {
+            return Err("口令长度超出 16KB 上限".into());
+        }
+        if trimmed_val.contains('\0') {
+            return Err("口令不能包含空字符".into());
+        }
+        let scope_key = normalize_scope(scope.as_deref());
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let entry = SecretEntry {
+            var_name: name.clone(),
+            value: trimmed_val,
+            created_at_ms: now_ms,
+        };
+        let snapshot = {
+            let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+            let list = guard.entry(scope_key.clone()).or_default();
+            if let Some(pos) = list.iter().position(|e| e.var_name == name) {
+                list[pos] = entry.clone();
+            } else {
+                if list.len() >= MAX_SECRETS_PER_SCOPE {
+                    return Err(format!(
+                        "单个项目最多同时保存 {MAX_SECRETS_PER_SCOPE} 条临时口令，请先撤销旧条目"
+                    ));
+                }
+                list.push(entry.clone());
+            }
+            list.clone()
+        };
+        let dir = crate::clipboard::paste_dir()?;
+        let env_path = sync_scope_env_file_in(&dir, &scope_key, &snapshot)?;
+        Ok(SessionSecretSetResultDto {
+            summary: to_summary(&entry),
+            env_file_path: env_path.to_string_lossy().into_owned(),
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -358,44 +364,52 @@ pub fn session_secret_list(scope: Option<String>) -> Result<Vec<SessionSecretSum
 }
 
 #[tauri::command]
-pub fn session_secret_remove(scope: Option<String>, var_name: String) -> Result<(), String> {
-    let name = var_name.trim().to_ascii_uppercase();
-    let scope_key = normalize_scope(scope.as_deref());
-    let snapshot = {
-        let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(list) = guard.get_mut(&scope_key) {
-            for e in list.iter_mut().filter(|e| e.var_name == name) {
-                e.value.clear();
+pub async fn session_secret_remove(scope: Option<String>, var_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = var_name.trim().to_ascii_uppercase();
+        let scope_key = normalize_scope(scope.as_deref());
+        let snapshot = {
+            let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(list) = guard.get_mut(&scope_key) {
+                for e in list.iter_mut().filter(|e| e.var_name == name) {
+                    e.value.clear();
+                }
+                list.retain(|e| e.var_name != name);
+                let next = list.clone();
+                if list.is_empty() {
+                    guard.remove(&scope_key);
+                }
+                next
+            } else {
+                Vec::new()
             }
-            list.retain(|e| e.var_name != name);
-            let next = list.clone();
-            if list.is_empty() {
-                guard.remove(&scope_key);
-            }
-            next
-        } else {
-            Vec::new()
-        }
-    };
-    let dir = crate::clipboard::paste_dir()?;
-    let _ = sync_scope_env_file_in(&dir, &scope_key, &snapshot)?;
-    Ok(())
+        };
+        let dir = crate::clipboard::paste_dir()?;
+        let _ = sync_scope_env_file_in(&dir, &scope_key, &snapshot)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn session_secret_clear_scope(scope: Option<String>) -> Result<(), String> {
-    let scope_key = normalize_scope(scope.as_deref());
-    {
-        let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(mut list) = guard.remove(&scope_key) {
-            for e in &mut list {
-                e.value.clear();
+pub async fn session_secret_clear_scope(scope: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope_key = normalize_scope(scope.as_deref());
+        {
+            let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(mut list) = guard.remove(&scope_key) {
+                for e in &mut list {
+                    e.value.clear();
+                }
             }
         }
-    }
-    let dir = crate::clipboard::paste_dir()?;
-    let _ = sync_scope_env_file_in(&dir, &scope_key, &[])?;
-    Ok(())
+        let dir = crate::clipboard::paste_dir()?;
+        let _ = sync_scope_env_file_in(&dir, &scope_key, &[])?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

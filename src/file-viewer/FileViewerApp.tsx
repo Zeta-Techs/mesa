@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { ChevronDown, ChevronUp, Copy, ExternalLink, FolderOpen, FolderTree, History, MoreHorizontal } from "lucide-react";
 import { ConfirmDialogHost, confirmDialog } from "../components/ConfirmDialog";
@@ -137,12 +137,13 @@ export default function FileViewerApp() {
       .catch((reason) => {
         if (!stale) setError(String(reason));
       });
-    const unlistenPromise = listen<FileViewerState>("file-viewer:state", async (event) => {
+    const off = safeListen<FileViewerState>("file-viewer:state", async (event) => {
       const incoming = event.payload;
       const cur = stateRef.current;
       if (cur && !samePath(cur.path, incoming.path, IS_WINDOWS) && !(await confirmLoseDirty())) {
         return;
       }
+      if (stale) return;
       setError(null);
       setVersionsOpen(!!incoming.versions);
       setMoreMenu(null);
@@ -153,7 +154,7 @@ export default function FileViewerApp() {
     });
     return () => {
       stale = true;
-      void unlistenPromise.then((unlisten) => unlisten());
+      off();
     };
   }, [confirmLoseDirty]);
 

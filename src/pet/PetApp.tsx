@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { safeListen } from "../safe-listen";
+import { safeLocalGet, safeLocalSet } from "../settings-storage";
 import { getCurrentWindow, currentMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Menu } from "@tauri-apps/api/menu";
@@ -82,7 +83,7 @@ export default function PetApp() {
   const seen = useRef<Set<string> | null>(null);
   if (seen.current === null) {
     try {
-      const raw = localStorage.getItem(SEEN_KEY);
+      const raw = safeLocalGet(SEEN_KEY);
       seen.current = raw ? new Set(JSON.parse(raw) as string[]) : null;
     } catch {
       seen.current = null;
@@ -115,11 +116,7 @@ export default function PetApp() {
       const next = e.payload;
       const arrivals = newArrivals(seen.current, next.items);
       seen.current = new Set(next.items.map((i) => i.key));
-      try {
-        localStorage.setItem(SEEN_KEY, JSON.stringify([...seen.current].slice(-400)));
-      } catch {
-        /* 记不下最多重冒一次 */
-      }
+      safeLocalSet(SEEN_KEY, JSON.stringify([...seen.current].slice(-400)));
       setFeed(next);
       const quiet = Date.now() < dndRef.current;
       if (!quiet && arrivals.length) {
@@ -201,16 +198,18 @@ export default function PetApp() {
   const lastX = useRef<number | null>(null);
   const stopTimer = useRef(0);
   useEffect(() => {
+    let cancelled = false;
     let off: (() => void) | null = null;
     void win
       .onMoved(({ payload }) => {
         // 面板开着时不能拖（onPetMove 挡了），这时的移动都是展开 / 收起自己挪的
-        if (resizing.current || panelRef.current) return;
+        if (cancelled || resizing.current || panelRef.current) return;
         const prev = lastX.current;
         lastX.current = payload.x;
         if (prev !== null && Math.abs(payload.x - prev) > 1) setDrag(payload.x < prev ? "left" : "right");
         window.clearTimeout(stopTimer.current);
         stopTimer.current = window.setTimeout(async () => {
+          if (cancelled) return;
           setDrag(null);
           lastX.current = null;
           const sf = await win.scaleFactor();
@@ -219,8 +218,15 @@ export default function PetApp() {
           void invoke("desk_pet_save_position", { x: pos.x, y: pos.y }).catch(() => {});
         }, 300);
       })
-      .then((u) => (off = u));
-    return () => off?.();
+      .then((u) => {
+        if (cancelled) u();
+        else off = u;
+      });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(stopTimer.current);
+      off?.();
+    };
   }, [win]);
 
   function onPetDown(e: React.MouseEvent) {
@@ -252,7 +258,7 @@ export default function PetApp() {
           text: dnd ? "结束勿扰" : "勿扰一小时",
           action: () => {
             const until = dnd ? 0 : Date.now() + 3_600_000;
-            localStorage.setItem(PET_DND_KEY, String(until));
+            safeLocalSet(PET_DND_KEY, String(until));
             setDndUntil(until);
             if (!dnd) setPanel(null);
           },
@@ -399,32 +405,80 @@ function ItemList({ feed, working, onClose }: { feed: PetFeed; working: boolean;
 /** 问小桌（第二期）：选项目 + 一句话，交给那个项目的项目助手；问答照常记进那个项目，在 Mesa 里也看得到 */
 function AskBox({ feed, ask, setAsk }: { feed: PetFeed; ask: AskState | null; setAsk: (fn: (a: AskState | null) => AskState | null) => void }) {
   const projects = feed.projects ?? [];
-  const [project, setProject] = useState<string | null>(() => defaultAskProject(feed, localStorage.getItem(ASK_PROJECT_KEY)));
+  const [project, setProject] = useState<string | null>(() => defaultAskProject(feed, safeLocalGet(ASK_PROJECT_KEY)));
   const [draft, setDraft] = useState("");
   useEffect(() => {
-    if (!project || !projects.some((p) => p.path === project)) setProject(defaultAskProject(feed, localStorage.getItem(ASK_PROJECT_KEY)));
+    if (!project || !projects.some((p) => p.path === project)) setProject(defaultAskProject(feed, safeLocalGet(ASK_PROJECT_KEY)));
   }, [feed, project, projects]);
   const busy = !!ask && !ask.done;
+  const mountedRef = useRef(true);
+  const activeOffsRef = useRef<Set<() => void>>(new Set());
+  useEffect(() => {
+    mountedRef.current = true;
+    const offs = activeOffsRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const fn of offs) fn();
+      offs.clear();
+    };
+  }, []);
 
   async function send(question: string) {
     const q = question.trim();
     if (!q || !project || busy) return;
     const name = projects.find((p) => p.path === project)?.name ?? "";
-    localStorage.setItem(ASK_PROJECT_KEY, project);
+    safeLocalSet(ASK_PROJECT_KEY, project);
     const reqId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setAsk(() => ({ reqId, projectPath: project, projectName: name, question: q, progress: null, done: null }));
     setDraft("");
-    const offProgress = await listen<{ reqId: string; text: string }>("desk-pet:ask-progress", (e) => {
-      if (e.payload.reqId === reqId) setAsk((a) => (a && a.reqId === reqId ? { ...a, progress: e.payload.text } : a));
-    });
-    const offDone = await listen<{ reqId: string } & NonNullable<AskState["done"]>>("desk-pet:ask-done", (e) => {
-      if (e.payload.reqId !== reqId) return;
-      const { ok, text, clarify, deskOnly } = e.payload;
-      setAsk((a) => (a && a.reqId === reqId ? { ...a, done: { ok, text, clarify, deskOnly } } : a));
-      offProgress();
-      offDone();
-    });
-    await emitTo("main", "desk-pet:ask", { reqId, projectPath: project, question: q });
+    let offProgress: (() => void) | undefined;
+    let offDone: (() => void) | undefined;
+    const cleanup = () => {
+      if (offProgress) {
+        activeOffsRef.current.delete(offProgress);
+        offProgress();
+        offProgress = undefined;
+      }
+      if (offDone) {
+        activeOffsRef.current.delete(offDone);
+        offDone();
+        offDone = undefined;
+      }
+    };
+    try {
+      const p1 = await listen<{ reqId: string; text: string }>("desk-pet:ask-progress", (e) => {
+        if (!mountedRef.current || e.payload.reqId !== reqId) return;
+        setAsk((a) => (a && a.reqId === reqId ? { ...a, progress: e.payload.text } : a));
+      });
+      if (!mountedRef.current) {
+        p1();
+        return;
+      }
+      offProgress = p1;
+      activeOffsRef.current.add(p1);
+      const p2 = await listen<{ reqId: string } & NonNullable<AskState["done"]>>("desk-pet:ask-done", (e) => {
+        if (e.payload.reqId !== reqId) return;
+        cleanup();
+        if (!mountedRef.current) return;
+        const { ok, text, clarify, deskOnly } = e.payload;
+        setAsk((a) => (a && a.reqId === reqId ? { ...a, done: { ok, text, clarify, deskOnly } } : a));
+      });
+      if (!mountedRef.current) {
+        p2();
+        cleanup();
+        return;
+      }
+      offDone = p2;
+      activeOffsRef.current.add(p2);
+      await emitTo("main", "desk-pet:ask", { reqId, projectPath: project, question: q });
+    } catch (err) {
+      cleanup();
+      if (mountedRef.current) {
+        setAsk((a) =>
+          a && a.reqId === reqId ? { ...a, done: { ok: false, text: String(err), clarify: null, deskOnly: [] } } : a,
+        );
+      }
+    }
   }
 
   // 它追问时的选项：点了当下一句问回去
@@ -519,18 +573,53 @@ function PetRow({ item }: { item: PetItem }) {
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [draft, setDraft] = useState("");
 
+  const mountedRef = useRef(true);
+  const activeOffsRef = useRef<Set<() => void>>(new Set());
+  useEffect(() => {
+    mountedRef.current = true;
+    const offs = activeOffsRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const fn of offs) fn();
+      offs.clear();
+    };
+  }, []);
+
   async function act(payload: { tap: "reply" | "grant" | "trust"; value?: string; optionLabel?: string; accept?: boolean }) {
     const reqId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setBusy(true);
     setResult(null);
-    const off = await listen<{ reqId: string; ok: boolean; message: string }>("desk-pet:act-done", (e) => {
-      if (e.payload.reqId !== reqId) return;
-      setBusy(false);
-      setResult({ ok: e.payload.ok, message: e.payload.message });
-      if (e.payload.ok) setDraft("");
-      off();
-    });
-    await emitTo("main", "desk-pet:act", { reqId, projectPath: item.projectPath, key: item.key, ...payload });
+    let off: (() => void) | undefined;
+    const cleanup = () => {
+      if (off) {
+        activeOffsRef.current.delete(off);
+        off();
+        off = undefined;
+      }
+    };
+    try {
+      const fn = await listen<{ reqId: string; ok: boolean; message: string }>("desk-pet:act-done", (e) => {
+        if (e.payload.reqId !== reqId) return;
+        cleanup();
+        if (!mountedRef.current) return;
+        setBusy(false);
+        setResult({ ok: e.payload.ok, message: e.payload.message });
+        if (e.payload.ok) setDraft("");
+      });
+      if (!mountedRef.current) {
+        fn();
+        return;
+      }
+      off = fn;
+      activeOffsRef.current.add(fn);
+      await emitTo("main", "desk-pet:act", { reqId, projectPath: item.projectPath, key: item.key, ...payload });
+    } catch (err) {
+      cleanup();
+      if (mountedRef.current) {
+        setBusy(false);
+        setResult({ ok: false, message: String(err) });
+      }
+    }
   }
 
   const done = result?.ok;

@@ -1701,7 +1701,7 @@ fn prune_stale_provenance(conn: &Connection) {
         if internal {
             continue;
         }
-        let under_tmp = path == tmp || path.starts_with(&format!("{tmp}/"));
+        let under_tmp = crate::paths::path_within(&path, &tmp);
         if under_tmp && !std::path::Path::new(&path).exists() {
             let _ = conn.execute(
                 "DELETE FROM usage_provenance WHERE agent=?1 AND project_path=?2",

@@ -223,6 +223,7 @@ pub(crate) struct McpSession {
     proposals_path: Option<PathBuf>,
     proposals: AssistantProposalsDto,
     include_guide: bool,
+    sub_cost_usd: f64,
 }
 
 impl McpSession {
@@ -246,7 +247,12 @@ impl McpSession {
             proposals_path,
             proposals: existing,
             include_guide,
+            sub_cost_usd: 0.0,
         }
+    }
+
+    pub(crate) fn sub_cost_usd(&self) -> f64 {
+        self.sub_cost_usd
     }
 
     pub(crate) fn include_guide(&self) -> bool {
@@ -936,6 +942,9 @@ impl McpSession {
                         model_pick.unwrap_or_default(),
                     )
                 };
+            if let Some(c) = cost_usd {
+                self.sub_cost_usd += c;
+            }
             let reply = crate::sessions::redact_sensitive_text(raw.trim());
             if reply.is_empty() {
                 return Err(format!("「{}」未返回有效内容", expert.name));
@@ -1029,6 +1038,9 @@ impl McpSession {
                     None,
                     |_| {},
                 ) {
+                    if let Some(c) = cost_usd {
+                        self.sub_cost_usd += c;
+                    }
                     let reply = crate::sessions::redact_sensitive_text(raw.trim());
                     if !reply.is_empty() {
                         let clipped: String = reply.chars().take(1500).collect();
@@ -1207,7 +1219,7 @@ impl McpSession {
 
     /// P4（§26.4 / §26.10）：请顾问或审稿人给只读第二意见。成员页给他指定过能看项目的连接就用那条，
     /// 没指定再自动挑与当前助手不同厂商的只读连接；点名的专家不在项目里直接报错，不拿审稿人口吻顶替
-    fn handle_consult(&self, args: &Value) -> Result<String, String> {
+    fn handle_consult(&mut self, args: &Value) -> Result<String, String> {
         let question = req_str(args, "question", 1200)?;
         if crate::sessions::redact_sensitive_text(&question) != question {
             return Err("研讨问题命中疑似密钥或令牌，按合规红线已拒收".into());
@@ -1366,6 +1378,9 @@ impl McpSession {
                 None,
                 |_| {},
             )?;
+            if let Some(c) = cost_usd {
+                self.sub_cost_usd += c;
+            }
             let reply = crate::sessions::redact_sensitive_text(&raw);
             return serde_json::to_string_pretty(&json!({
                 "ok": true,
@@ -1390,6 +1405,9 @@ impl McpSession {
             Some(&mut cost_usd),
             &[],
         )?;
+        if let Some(c) = cost_usd {
+            self.sub_cost_usd += c;
+        }
         let reply = crate::sessions::redact_sensitive_text(&raw);
         serde_json::to_string_pretty(&json!({
             "ok": true,

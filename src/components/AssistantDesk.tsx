@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { pollEvery } from "../polling";
 import { compactFieldClass, ghostActionClass, secondaryActionClass } from "./PageFrame";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
@@ -50,26 +51,50 @@ export default function AssistantDesk({
   const echoTick = useAppStore((s) => s.assistantEchoTick);
   const helpTick = useAppStore((s) => s.helpRefreshTick);
 
+  const mountedRef = useRef(true);
+  const replyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (replyTimerRef.current !== null) window.clearTimeout(replyTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     setOpen(false);
+    if (replyTimerRef.current !== null) {
+      window.clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = null;
+    }
   }, [projectPath]);
 
-  const load = useCallback(() => {
-    void loadDesk(projectPath)
-      .then(setItems)
-      .catch(() => {});
-  }, [projectPath]);
+  const load = useCallback(
+    (alive: () => boolean = () => mountedRef.current) =>
+      loadDesk(projectPath)
+        .then((list) => {
+          if (alive() && mountedRef.current) setItems(list);
+        })
+        .catch(() => {}),
+    [projectPath],
+  );
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 20_000);
-    return () => window.clearInterval(timer);
+    let stale = false;
+    const alive = () => !stale && mountedRef.current;
+    void load(alive);
+    const stopPoll = pollEvery((pollAlive) => load(() => alive() && pollAlive()), 20_000);
+    return () => {
+      stale = true;
+      stopPoll();
+    };
   }, [load, echoTick, helpTick]);
 
   async function reply(item: DeskItem, text: string) {
     setBusy(item.key);
     try {
       const note = await replyDesk(projectPath, item, text, item.kind === "help" ? (remembers[item.key] ?? null) : null);
+      if (!mountedRef.current) return;
       toast(note, "success");
       setDrafts((d) => ({ ...d, [item.key]: "" }));
       setRemembers((r) => {
@@ -78,11 +103,12 @@ export default function AssistantDesk({
         return next;
       });
       setItems((list) => list.filter((x) => x.key !== item.key));
-      window.setTimeout(load, 1500);
+      if (replyTimerRef.current !== null) window.clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = window.setTimeout(() => void load(), 1500);
     } catch (reason) {
-      toast(`没送出去：${String(reason)}`, "error");
+      if (mountedRef.current) toast(`没送出去：${String(reason)}`, "error");
     } finally {
-      setBusy(null);
+      if (mountedRef.current) setBusy(null);
     }
   }
 

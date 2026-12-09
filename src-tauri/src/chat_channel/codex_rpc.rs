@@ -385,15 +385,7 @@ pub(super) fn rpc_id_key(id: &Value) -> String {
     }
 }
 
-pub(super) fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
-    }
-}
+pub(super) use crate::util::clip_ellipsis as truncate_chars;
 
 /// 把 Codex `execpolicy_amendment` 的 argv 剥掉外层 shell 包装（zsh -lc / pwsh -Command / cmd /c）给人看
 pub(super) fn format_codex_execpolicy_prefix(tokens: &[String]) -> String {

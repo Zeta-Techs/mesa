@@ -6,7 +6,7 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "./safe-listen";
 import { toast } from "./toast";
 import {
   IDLE_PHONE_STATUS,
@@ -226,14 +226,17 @@ export function usePhoneDropEvents(onArrive?: (item: PhoneItem) => void): void {
   const arriveRef = useRef(onArrive);
   arriveRef.current = onArrive;
   useEffect(() => {
+    let disposed = false;
     const store = usePhoneDropStore;
     void store.getState().refresh();
     void store.getState().loadDevices();
     void invoke<PhoneDropStatus>("phone_drop_sync")
-      .then((status) => store.setState({ status }))
+      .then((status) => {
+        if (!disposed) store.setState({ status });
+      })
       .catch(() => undefined);
     const offs = [
-      listen<StatePayload>("phone-drop-state", (e) => {
+      safeListen<StatePayload>("phone-drop-state", (e) => {
         const p = e.payload;
         const s = store.getState();
         if (p.standby) {
@@ -274,16 +277,16 @@ export function usePhoneDropEvents(onArrive?: (item: PhoneItem) => void): void {
           },
         });
       }),
-      listen<PhoneDevice>("phone-drop-paired", (e) => {
+      safeListen<PhoneDevice>("phone-drop-paired", (e) => {
         const device = e.payload;
         const s = store.getState();
         store.setState({ devices: [...s.devices.filter((d) => d.id !== device.id), device] });
         if (!s.open) toast(`已记住这台手机：${device.name}`, "success");
       }),
-      listen<{ name: string }>("phone-drop-incoming", (e) => {
+      safeListen<{ name: string }>("phone-drop-incoming", (e) => {
         store.setState({ incoming: e.payload.name });
       }),
-      listen<PhoneItem>("phone-drop-item", (e) => {
+      safeListen<PhoneItem>("phone-drop-item", (e) => {
         const item = e.payload;
         const s = store.getState();
         store.setState({ incoming: null, items: [item, ...s.items.filter((it) => it.id !== item.id)] });
@@ -297,7 +300,8 @@ export function usePhoneDropEvents(onArrive?: (item: PhoneItem) => void): void {
       }),
     ];
     return () => {
-      for (const off of offs) void off.then((fn) => fn());
+      disposed = true;
+      for (const off of offs) off();
     };
   }, []);
 }

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --config vite.config.ts",
-    "build": "tsc && vite build --config vite.config.ts",
+    "build": "tsc && node --max-old-space-size=6144 ./node_modules/vite/bin/vite.js build --config vite.config.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --config vite.config.ts",
     "test": "node --experimental-strip-types --import ./tests/dom-safe-assert.ts --test \"tests/**/*.test.ts\"",
@@ -15,6 +15,7 @@
     "tauri:dev:17576": "tauri dev --config src-tauri/tauri.dev.17576.conf.json",
     "gen:model-db": "cd src-tauri && cargo test --lib gen_model_db_snapshot -- --ignored --nocapture",
     "gen:notices": "node scripts/gen-third-party-notices.mjs",
+    "gen:contracts": "node scripts/gen-commands.mjs --with-dto",
     "gen:icons": "node scripts/gen-icons.mjs",
     "canary": "node scripts/cli-canary/run.mjs"
   },

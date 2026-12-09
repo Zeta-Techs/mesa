@@ -17,7 +17,7 @@ use external_terminal::*;
 pub use official_auth::OfficialAccountStatusDto;
 pub(crate) use official_auth::*;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "command")]
 pub enum ModelSwitchDto {
     /// 带参直切（命令模板含 {model} 占位）
@@ -26,7 +26,7 @@ pub enum ModelSwitchDto {
     Picker(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EffortSpecDto {
     pub levels: Vec<String>,
@@ -34,7 +34,7 @@ pub struct EffortSpecDto {
     pub command: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectResult {
     pub id: String,
@@ -463,6 +463,12 @@ pub fn resolve_binary(name: &str) -> Option<std::path::PathBuf> {
     }
     find_in_dirs(name, &crate::agent_specs::binary_candidate_dirs())
         .or_else(|| find_in_dirs(name, &registry_path_dirs()))
+}
+
+/// 检查可执行文件是否在新开终端/子进程可见的 PATH 上（兼顾 Windows 启动后新写入注册表 PATH 的目录）。
+pub fn is_on_child_path(name: &str) -> bool {
+    let path_env = crate::process::child_path().or_else(|| std::env::var_os("PATH"));
+    which::which_in(name, path_env, ".").is_ok()
 }
 
 /// Windows：Mesa 启动后才写进注册表 PATH 的目录。没开开发者模式的机器上 winget 建不了
@@ -6549,7 +6555,9 @@ static DETECT_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<DetectResu
     std::sync::Mutex::new(None);
 
 pub(crate) fn invalidate_detect_cache() {
-    *DETECT_CACHE.lock().unwrap() = None;
+    *DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 fn detect_one(spec: &'static AgentSpec) -> DetectResult {
@@ -6591,7 +6599,9 @@ fn detect_one(spec: &'static AgentSpec) -> DetectResult {
 #[tauri::command]
 pub async fn detect_agents() -> Vec<DetectResult> {
     {
-        let cache = DETECT_CACHE.lock().unwrap();
+        let cache = DETECT_CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((ts, cached)) = &*cache {
             if ts.elapsed() < DETECT_CACHE_TTL {
                 return cached.clone();
@@ -6612,14 +6622,21 @@ pub async fn detect_agents() -> Vec<DetectResult> {
     })
     .await
     .unwrap_or_default();
-    *DETECT_CACHE.lock().unwrap() = Some((std::time::Instant::now(), results.clone()));
+    *DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((std::time::Instant::now(), results.clone()));
     results
 }
 
 
 #[tauri::command]
-pub fn clear_account_conflicts(agent_id: &str) -> Result<Vec<String>, String> {
-    official_auth::clear_account_conflicts_impl(agent_id)
+pub async fn clear_account_conflicts(agent_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        official_auth::clear_account_conflicts_impl(&agent_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

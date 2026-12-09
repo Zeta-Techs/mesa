@@ -134,8 +134,9 @@ list(deadPaths);
 section("代码地图 docs/code-structure.md 覆盖");
 const codeMap = read("docs/code-structure.md");
 const srcFiles = [
-  ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts")),
+  ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/")),
   ...walk("src-tauri/src", [".rs"]),
+  ...walk("src-tauri/crates", [".rs"]),
 ];
 const mapWord = (name) => new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w-]|$)`, "m");
 const unmapped = srcFiles.filter((f) => {
@@ -173,14 +174,14 @@ const registered = [
       .filter((n) => /^[a-z][a-z0-9_]*$/.test(n)),
   ),
 ];
-const rsFiles = walk("src-tauri/src", [".rs"]);
+const rsFiles = [...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])];
 const rsText = new Map(rsFiles.map((f) => [f, read(f)]));
 const declared = new Set();
 for (const t of rsText.values()) {
   for (const m of t.matchAll(/#\[tauri::command[^\]]*\]\s*(?:pub(?:\([\w]+\))?\s+)?(?:async\s+)?fn\s+([a-z_0-9]+)/g)) declared.add(m[1]);
 }
 const callerBlob = [
-  ...walk("src", [".ts", ".tsx", ".html"]),
+  ...walk("src", [".ts", ".tsx", ".html"]).filter((f) => !f.startsWith("src/generated/")),
   ...walk("tests", [".ts"]),
   ...walk("scripts", [".mjs", ".js", ".py", ".sh"]),
   ...walk("src-tauri/resources", [".py", ".js", ".md", ".json"]),
@@ -220,10 +221,10 @@ list(unregistered);
 
 // ---------- 6. 前端死代码 ----------
 section("前端死代码");
-const tsFiles = walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts"));
+const tsFiles = walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/"));
 // scripts/ 下的回放台、抓屏语料库等直接 import src 模块，它们也算使用方
 const tsText = new Map(
-  [...tsFiles, ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"])].map((f) => [f, read(f)]),
+  [...tsFiles, ...walk("src/generated", [".ts"]), ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"])].map((f) => [f, read(f)]),
 );
 const ident = /[A-Za-z_$][\w$]*/g;
 const where = new Map();
@@ -239,7 +240,7 @@ const EXPORT_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum|ty
 const deadExports = [];
 const testOnly = [];
 for (const [f, t] of tsText) {
-  if (!f.startsWith("src/")) continue;
+  if (!f.startsWith("src/") || f.startsWith("src/generated/")) continue;
   for (const m of t.matchAll(EXPORT_RE)) {
     const uses = where.get(m[1]) ?? new Map();
     const elsewhere = [...uses].some(([g, c]) => g !== f && c > 0);

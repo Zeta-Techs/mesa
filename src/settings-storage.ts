@@ -179,3 +179,31 @@ export function storageClearConfirmText(id: string, label: string, size: string)
       return `清理「${label}」（${size}）？${tail}`;
   }
 }
+
+/**
+ * WebView localStorage 安全薄包装：无 DOM（Node 单测）、隐私沙盒禁用存储（SecurityError）
+ * 或配额写满（QuotaExceededError）时静默兜底，绝不向外抛异常阻断首帧或业务主链。
+ */
+export function safeLocalGet(key: string): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function safeLocalSet(key: string, val: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, val);
+  } catch {
+    /* 配额满或存储不可用时放弃持久化，不阻断主流程 */
+  }
+}
+
+export function safeLocalRemove(key: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(key);
+  } catch {
+    /* 存储不可用时静默忽略 */
+  }
+}

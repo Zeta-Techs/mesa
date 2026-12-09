@@ -123,12 +123,12 @@
   **程序状态（OSC 7501，2026-10-22，program_status.rs）**：终端流里谁都能写这串，当不可信输入——整条序列 ≤4096 字节、msg 是 base64 的
   UTF-8（≤2048 字节）、解出来含控制字符或超限整条丢；只认根记录；msg 当「现状一句」出站前过 `redact_sensitive_text`，截到 240 字。
   探询只对用这条旁路的标签答，不写任何配置。
-- **飞书通道（2026-11-06，2026-11-15 体验与重连收口；feishu.rs / im-bridge.ts；设计 docs/design-assistant-dispatch-desk.md）**：只出不进——Mesa 主动连飞书长连接，本机不监听端口；
+- **飞书通道（2026-11-06，2026-11-15 体验与重连收口；feishu.rs / im-bridge.ts；设计 docs/archive/design/design-assistant-dispatch-desk.md）**：只出不进——Mesa 主动连飞书长连接，本机不监听端口；
   App Secret 只进 0600 `keys.json`、不回显不进日志；配对要人点「绑定」出 6 位码（10 分钟，前端显示剩余秒数）、错 5 次作废，只认绑定的那一个人的私聊（兼容 `text` 与 `post` 富文本并剥 `@_user_N`，图片/文件不收、指引改走「从手机添加」），别人的消息丢掉；
   手机上只能做动作分级里 auto / tap 两档（`assistant-ops.ts`），确认命令、评审采纳、写回项目、删除永远不经手机（步骤/目标做完等评审允许在手机上点「先让项目助手看一遍」走 `askProjectAssistant` 只读预审，绝不代人采纳）；定时任务的授权请求只有「放宽重跑这一次」（`grant_once`，tap，2026-11-08）能在手机上点，改授权（以后都放宽）只在桌面；信任文件夹只对经项目助手派出去的活
   可在手机上点（仍是人点、由终端页读屏核对后选上，不自动信任）；卡片更新统一走 `PATCH /open-apis/im/v1/messages/:message_id` 且 `message_id` 先过 `is_safe_message_id` 白名单校验，入站事件带 6 秒 `feishu_ack_inbound` 看门狗防前端未就绪时静默吞消息；主动推送受 `quiet_night`（23:00–08:00）与桌宠勿扰联动节流，人主动发消息照常响应；发往飞书的文字是项目助手已脱敏的回答与问题原文，不发文件正文与密钥。
 - **手机工作台（2026-11-24，mobile_workbench.rs / mobile-workbench-bridge.ts / resources/mobile-workbench/）**：与局域网「从手机添加」物理隔离——① **只绑回环**：HTTP/SSE 服务只监听 `127.0.0.1:<端口>`，永不绑 `0.0.0.0` 或普通局域网网卡（普通 Wi-Fi 继续严守 `phone_drop.rs`「只收不出」承诺，不做“受信任 Wi-Fi 明文开关”）；② **可插拔加密通道**：推荐由人显式点击执行 `tailscale serve --bg --https=<port> --yes 127.0.0.1:<local>`（默认 8443，只操作 Mesa 专属端口，关闭与退出只撤该端口，禁止 `tailscale serve reset`），或接入用户自备的 `https://` 隧道（拒绝明文 `http://` 外网基址）；Cloudflare 隧道（2026-11-25 起，人点 **开启通道** 才下载 cloudflared 到配置 `bin/` 并拉起）在 Cloudflare 边缘解开 HTTPS、地址公网可达、只靠配对挡住，对外不得称端到端加密（只有 Tailscale 算）；12-02 定 cloudflared 固定版本并核对 SHA-256、命名隧道授权证书用完即删，落地前仍是 `latest` 只核大小，远程操控增补口径见 `docs/design-mobile-remote.md` §7，落地时并入本条；③ **配对与会话凭证**：配置与配对簿 `<配置根>/mobile-workbench.json` 强制 0600 + 进程锁/OS 文件锁 + 原子写，只存设备令牌 SHA-256（最多 8 台，可一键踢出，损坏改名留证按空簿继续）；5 分钟一次性配对码扫码兑换 `HttpOnly; SameSite=Strict`（HTTPS 下加 `Secure`）Cookie，所有 `POST` 接口强制校验 `X-Mesa-CSRF` 请求头与 `Origin` 同源；④ **只读白名单与出站脱敏**：文件树/文本/原文件/Git Diff 只允许已注册项目内的规范化路径（`same_path` / `path_within`），拒读 `.env`、`id_rsa`、`*.pem`、`*.key`、`keys.json`、`credentials.json` 等敏感文件，所有文本、回答与 Diff 出站前经 `redact_sensitive_text` 脱敏，PWA 页面启用无内联脚本/样式严格 CSP；⑤ **写权限边界**：跨网传资料复用 `phone-inbox/` 暂存区（仍需人点进项目），派活单经桌面桥按 `assistant-ops.ts` `phone` 档校验（`confirm: null`）；确认命令、评审采纳、写回项目与删除绝不开放给手机端；⑥ **只读围观链接（2026-12-07，`guest_share.rs` / `resources/guest-share/`）**：复用本机回环与既有加密通道，0600 `guest-shares.json` 仅存令牌 SHA-256（最多 16 条、强制有效期、随时撤销），令牌经 URL fragment `#<token>` + `X-Mesa-Guest-Token` 请求头传递不入代理日志；严格限定单个已注册项目只读概览与安全文本预览，批注按 10 条/10 分钟限流进 `pending` 队列、绝不自动执行。
-- **从手机添加（2026-10-20；2026-10-21 加「记住这台手机」；phone_drop.rs；设计 docs/design-phone-drop.md）**：这是 Mesa 唯一在非回环地址上监听的口子，
+- **从手机添加（2026-10-20；2026-10-21 加「记住这台手机」；phone_drop.rs；设计 docs/archive/design/design-phone-drop.md）**：这是 Mesa 唯一在非回环地址上监听的口子，
   守住八条：①两种监听，都随应用退出即关（lib.rs ExitRequested 调 `phone_drop::shutdown`）：**主动接收**只在人点了「从手机添加」后开，
   出二维码、可配新手机，停止 / 30 分钟无新内容即结束；**常驻等候**（2026-10-21 用户拍板「手机直接传，Mesa 弹窗」）只在配对簿开着
   「随时接收」（缺省开、弹窗可关）且至少配对了一台时随应用开着，**只认设备地址、配对路由关闭**（`/p/` 一律 404），不因空闲停，
@@ -215,14 +215,14 @@
      读出时密钥在 Rust 层换成 `«已隐藏密钥 ···末4位 #哈希8位»` 占位，前端拿不到原值、不给「显示密钥」；保存时重读磁盘按哈希还原，认不出的占位拒存；
      先核版本（读时的磁盘哈希）、再校验格式（JSON 根是对象 / TOML 可解析 / .env 每行 KEY=VALUE），持 `GLOBAL_CONFIG_MUTEX` + `config_lock("global-config")`
      再核一次版本后走 `transact`（批次备份、原子替换、失败回滚、首次写入落原始快照），「撤销上次写入」「恢复初始状态」可回退；
-  2. **精确注意力标记开关**（2026-10-20 起只剩 Gemini / Kimi / Grok 三家给开关：其余五家在 Mesa 里启动时用启动参数 / CLI 自带通道
-     注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；
+  2. **精确注意力标记开关**（2026-10-20 起其余家改为在 Mesa 里启动时用启动参数 / CLI 自带通道
+     注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；2026-11-14 加入 Antigravity CLI 后，设置页仅对 Gemini / Kimi / Grok / Antigravity 四家给全局 hooks 开关；
      开着 Gemini 开关、Mesa 条目还没有 `name` 的，`hooks::refresh_gemini_hook_name` 启动时按当前写法重写一次（同口径写前备份，
      只多一个 name 字段；2026-10-21 真实配置核对：hooks 以外的键逐字不变）；
-     下列七家配置路径与防护口径不变）（hooks.rs 按 agent 写七家 hooks 配置——claude `~/.claude/settings.json`、
+     下列八家配置路径与防护口径不变）（hooks.rs 按 agent 维护八家 hooks 桥接规格——claude `~/.claude/settings.json`、
      qwen `~/.qwen/settings.json`、codebuddy `~/.codebuddy/settings.json`、gemini `~/.gemini/settings.json`
      （qwen/gemini 走 JSONC 容错读）、kimi `~/.kimi-code/config.toml`（`[[hooks]]` 表，toml_edit 保格式）、
-     grok `~/.grok/hooks/ccode.json`、codex `~/.codex/hooks.json`；统一防护口径：写前备份（同前缀留 10 份）+
+     grok `~/.grok/hooks/ccode.json`、codex `~/.codex/hooks.json`、agy `~/.gemini/config/hooks.json`（命名组 `mesa-attention`）；统一防护口径：写前备份（同前缀留 10 份）+
      原子写、只动 hooks 键/段、已有 hooks 追加不覆盖、关闭只删含 `hooks-state/<tag>-hooks.jsonl` marker 的条目
      并回收空壳键、配置损坏拒绝写；**grok 为整文件形态特例**——该文件整份归 Mesa（开启=写文件、关闭=删文件），
      不含 marker 的外来文件拒绝覆盖；开关走 `set_hooks_attention(agent, enabled)` 单命令（先改各家配置，

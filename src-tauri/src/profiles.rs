@@ -1905,7 +1905,9 @@ fn write_keys_at(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("清理旧密钥临时文件失败：{e}")),
     }
-    crate::storage::atomic_write(path, text.as_bytes(), true)
+    let res = crate::storage::atomic_write(path, text.as_bytes(), true);
+    invalidate_stored_secrets_cache();
+    res
 }
 
 fn restrict_file_mode(path: &std::path::Path) {
@@ -2051,28 +2053,64 @@ pub fn get_key_for_profile(profile: &Profile) -> Result<Option<String>, String> 
     get_key(&profile.id)
 }
 
+#[derive(Default)]
+struct StoredSecretsCache {
+    sig: Option<(std::path::PathBuf, Option<std::time::SystemTime>, u64)>,
+    secrets: Vec<String>,
+}
+
+fn stored_secrets_cache() -> &'static std::sync::Mutex<StoredSecretsCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<StoredSecretsCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn invalidate_stored_secrets_cache() {
+    stored_secrets_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sig = None;
+}
+
 /// 仅供后端展示脱敏使用；调用方不得把返回值序列化给前端或写入日志。
 /// 阈值 ≥8 的取舍：更短的「密钥」与普通单词/标识符碰撞率高，全文替换脱敏会误伤会话正文；
 /// 漏遮极短密钥的风险低于破坏全部回放文本，故不收录（如确需覆盖短密钥，降到 6 是下限）。
-/// 展示脱敏只读文件；解析失败沿用上次成功快照，写入路径另行报错，不在展示路径改名密钥文件。
+/// 展示脱敏只读文件并按 `(路径, mtime, 字节长度)` 缓存；解析失败沿用上次成功快照，写入路径主动失效缓存。
 pub(crate) fn stored_secrets() -> Vec<String> {
-    static LAST_GOOD: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
-        std::sync::OnceLock::new();
-    let cache = LAST_GOOD.get_or_init(Default::default);
-    let loaded = keys_path()
-        .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| {
-            serde_json::from_str::<std::collections::HashMap<String, String>>(&text).ok()
-        });
-    let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(keys) = loaded {
-        *last = keys
-            .into_values()
-            .filter(|v| v.chars().count() >= 8)
-            .collect();
-    }
-    let mut out = last.clone();
+    let mut out = if let Ok(path) = keys_path() {
+        let meta = fs::metadata(&path);
+        let mut guard = stored_secrets_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match meta {
+            Ok(m) => {
+                let cur_sig = (path.clone(), m.modified().ok(), m.len());
+                if guard.sig.as_ref() != Some(&cur_sig) {
+                    if let Some(keys) = fs::read_to_string(&path).ok().and_then(|text| {
+                        serde_json::from_str::<std::collections::HashMap<String, String>>(&text).ok()
+                    }) {
+                        guard.secrets = keys
+                            .into_values()
+                            .filter(|v| v.chars().count() >= 8)
+                            .collect();
+                        guard.sig = Some(cur_sig);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                guard.secrets.clear();
+                guard.sig = Some((path, None, 0));
+            }
+            Err(_) => {}
+        }
+        guard.secrets.clone()
+    } else {
+        stored_secrets_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .secrets
+            .clone()
+    };
     out.extend(crate::mcp::stored_mcp_secrets());
     out.extend(crate::session_secrets::stored_values());
     out

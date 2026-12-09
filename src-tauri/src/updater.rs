@@ -387,7 +387,7 @@ struct WriterGuard(String);
 
 impl Drop for WriterGuard {
     fn drop(&mut self) {
-        writers().lock().unwrap().remove(&self.0);
+        writers().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
     }
 }
 
@@ -404,7 +404,7 @@ struct RunGuard(String);
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        running_keys().lock().unwrap().remove(&self.0);
+        running_keys().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
     }
 }
 
@@ -412,12 +412,12 @@ impl Drop for RunGuard {
 pub async fn updater_write(agent_id: String, data: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let w = {
-            let map = writers().lock().unwrap();
+            let map = writers().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             map.get(&agent_id)
                 .cloned()
                 .ok_or("该 agent 没有正在运行的安装/更新")?
         };
-        let mut w = w.lock().unwrap();
+        let mut w = w.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         w.write_all(data.as_bytes())
             .and_then(|_| w.flush())
             .map_err(|e| format!("写入失败: {e}"))
@@ -483,7 +483,21 @@ pub(crate) fn strip_ansi_keep_cr(input: &str) -> String {
                         i += 1;
                     }
                 }
-                _ => i += 2, // 两字节序列（如 ESC ( B）
+                b'(' | b')' | b'*' | b'+' => {
+                    // 三字节字符集切换序列（如 ESC ( B）：仅当第 3 字节为 ASCII 时一并跳过
+                    i += 2;
+                    if i < b.len() && b[i] < 0x80 {
+                        i += 1;
+                    }
+                }
+                _ => {
+                    // 两字节序列：若紧跟多字节 UTF-8 首字节则只跳过 ESC，严禁切进字符中间
+                    if b[i + 1] < 0x80 {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
             },
             // 末尾孤立 ESC：半个序列无从解析，原样输出会污染展示文本，直接丢弃
             0x1b => i += 1,
@@ -578,7 +592,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     emit: F,
 ) -> (bool, String) {
     {
-        let mut set = running_keys().lock().unwrap();
+        let mut set = running_keys().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !set.insert(key.to_string()) {
             return (false, "已有正在运行的安装/更新任务，请等待其完成".into());
         }
@@ -648,7 +662,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     let writer = Arc::new(Mutex::new(writer));
     writers()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key.to_string(), writer.clone());
     let _writer_guard = WriterGuard(key.to_string());
 
@@ -683,7 +697,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
                         // DSR 光标位置查询（ESC[6n）：无人应答子进程会挂住 stdin 读取
                         // （实测 npm on Windows ConPTY），代答当前 PTY 尺寸
                         if text.contains("\u{1b}[6n") {
-                            let mut w = writer.lock().unwrap();
+                            let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let _ = w.write_all(b"\x1b[24;120R");
                             let _ = w.flush();
                         }
@@ -692,7 +706,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
                         // HOMEBREW_NO_ASK 没盖住时，诊断页仍会停在 [y/n]。代答 y，最多 5 次。
                         if confirms < 5 && auto_confirm_prompt(&collapse_cr(&text)) {
                             confirms += 1;
-                            let mut w = writer.lock().unwrap();
+                            let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             let _ = w.write_all(b"y\n");
                             let _ = w.flush();
                         }
@@ -702,7 +716,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
                             }
                             at_line_start2.store(text.ends_with('\n'), Ordering::Relaxed);
                             emit2(&text);
-                            collected2.lock().unwrap().push_str(&text);
+                            collected2.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_str(&text);
                         }
                         pending.drain(..used);
                     }
@@ -717,7 +731,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
                     emit2("\n");
                 }
                 emit2(&text);
-                collected2.lock().unwrap().push_str(&text);
+                collected2.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_str(&text);
             }
         }
         let _ = done_tx.send(());
@@ -784,7 +798,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     };
     // 给 reader 最多 1 秒收残余输出，之后放弃该线程（见函数文档）
     let _ = done_rx.recv_timeout(Duration::from_secs(1));
-    let tail = tail_lines(&collapse_cr(&collected.lock().unwrap()), 30);
+    let tail = tail_lines(&collapse_cr(&collected.lock().unwrap_or_else(std::sync::PoisonError::into_inner)), 30);
     if let Some(kind) = deadline_hit {
         let mut msg = match kind {
             PtyDeadline::Hard if last_growth.is_some() => format!(
@@ -1174,8 +1188,11 @@ fn install_method_for(agent_id: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn install_method_preview(agent_id: String) -> Option<String> {
-    install_method_for(&agent_id)
+pub async fn install_method_preview(agent_id: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || install_method_for(&agent_id))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn install_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto, String> {
@@ -1709,14 +1726,14 @@ static CHECK_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<AgentUpdate
 static CHECK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn invalidate_check_cache() {
-    let mut cache = CHECK_CACHE.lock().unwrap();
+    let mut cache = CHECK_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     CHECK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *cache = None;
 }
 
 /// 检查结束时写缓存：开跑后缓存被失效过就丢弃这次结果
 fn store_check_cache(started_gen: u64, out: &[AgentUpdateInfoDto]) {
-    let mut cache = CHECK_CACHE.lock().unwrap();
+    let mut cache = CHECK_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if CHECK_GEN.load(std::sync::atomic::Ordering::SeqCst) == started_gen {
         *cache = Some((std::time::Instant::now(), out.to_vec()));
     }
@@ -1730,7 +1747,7 @@ pub async fn check_agent_updates(force: Option<bool>) -> Vec<AgentUpdateInfoDto>
         agents::invalidate_detect_cache();
     }
     let started_gen = {
-        let cache = CHECK_CACHE.lock().unwrap();
+        let cache = CHECK_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((ts, cached)) = &*cache {
             if ts.elapsed() < CHECK_CACHE_TTL {
                 return cached.clone();
@@ -2681,5 +2698,11 @@ DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.01-e373342/${OS}/${ARCH}/
         // 第一个 run 结束后 key 已释放：同 key 可再次运行
         let (ok2, _) = run_streaming_pty(&key, "bash", &["-c".into(), "true".into()], |_| {});
         assert!(ok2);
+    }
+
+    #[test]
+    fn strip_ansi_preserves_utf8_boundaries_after_bare_esc() {
+        assert_eq!(strip_ansi("\x1b中文进度"), "中文进度");
+        assert_eq!(strip_ansi("\x1b(B更新成功"), "更新成功");
     }
 }

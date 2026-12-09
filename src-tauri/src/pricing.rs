@@ -12,12 +12,14 @@ fn pricing_path() -> Result<PathBuf, String> {
 
 /// 读取 pricing.json 内容；文件不存在返回空串（前端据此显示占位）
 #[tauri::command]
-pub fn read_pricing_file() -> Result<String, String> {
-    match std::fs::read_to_string(pricing_path()?) {
+pub async fn read_pricing_file() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| match std::fs::read_to_string(pricing_path()?) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("读取 pricing.json 失败: {e}")),
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 一条自定义价（每百万 token）。缓存价不填按输入价折算（读 1 折、写全价，与内置价目同口径）；
@@ -89,27 +91,31 @@ pub(crate) fn parse_entries(text: &str) -> Vec<(String, CustomPrice)> {
 /// 写入 pricing.json：先校验结构与数值，再原子写（tmp + rename）。
 /// 格式：{"模型前缀": [输入价, 输出价] 或对象（见 parse_entry）, "_rate": 汇率}；价格必须是非负有限数，汇率必须为正
 #[tauri::command]
-pub fn write_pricing_file(text: String) -> Result<(), String> {
-    if !text.trim().is_empty() {
-        let v: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("不是合法 JSON: {e}"))?;
-        let obj = v.as_object().ok_or("pricing.json 必须是 JSON 对象")?;
-        for (k, val) in obj {
-            if k == "_rate" {
-                match val.as_f64() {
-                    Some(r) if r.is_finite() && r > 0.0 => {}
-                    _ => return Err("_rate 必须是大于 0 的数字".into()),
+pub async fn write_pricing_file(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !text.trim().is_empty() {
+            let v: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| format!("不是合法 JSON: {e}"))?;
+            let obj = v.as_object().ok_or("pricing.json 必须是 JSON 对象")?;
+            for (k, val) in obj {
+                if k == "_rate" {
+                    match val.as_f64() {
+                        Some(r) if r.is_finite() && r > 0.0 => {}
+                        _ => return Err("_rate 必须是大于 0 的数字".into()),
+                    }
+                    continue;
                 }
-                continue;
+                parse_entry(k, val)?;
             }
-            parse_entry(k, val)?;
         }
-    }
-    let path = pricing_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
-    crate::profiles::atomic_write(&path, &text)
+        let path = pricing_path()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+        }
+        crate::profiles::atomic_write(&path, &text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

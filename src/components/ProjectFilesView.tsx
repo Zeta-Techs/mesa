@@ -519,16 +519,23 @@ export default function ProjectFilesView({
           invoke("unwatch_dir", { id: watchId }).catch(() => {});
           return;
         }
-        unlisten = await listen(`fs-changed-${watchId}`, () => {
+        const fn = await listen(`fs-changed-${watchId}`, () => {
+          if (cancelled) return;
           for (const p of [projectPath, ...expandedRef.current])
             void load(p, true);
           reloadOffice(projectPath);
           window.clearTimeout(litTimer);
           litTimer = window.setTimeout(() => {
+            if (cancelled) return;
             reloadLitFacts(projectPath);
             reloadExternal(projectPath);
           }, 1500);
         });
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
       } catch {
         // 目录不可读等：静默退回手动刷新
       }

@@ -115,10 +115,16 @@ async function withDom(
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
+  if (!dom.window.HTMLElement.prototype.scrollIntoView) {
+    dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  }
   Object.assign(dom.window, {
     __TAURI_INTERNALS__: {
       invoke: invokeImpl,
       transformCallback: () => 1,
+    },
+    __TAURI_EVENT_PLUGIN_INTERNALS__: {
+      unregisterListener: () => {},
     },
   });
   const mod = loadMod();
@@ -960,6 +966,484 @@ test("ChatSlotModelMenu 多配置微卡改用供应商小图标并去掉常驻�
       assert.equal(customChip.querySelector('[aria-hidden="true"]'), null, "认不出的第三方中转不画首字框，保持纯文字留白");
 
       await act(async () => root.unmount());
+    },
+  );
+});
+
+test("ProjectAssistantPanel isolates inflight asks + drafts across projects and supports cancelling @member group asks", async () => {
+  let resolveProjAAsk: ((val: any) => void) | null = null;
+  const diskLogs = new Map<string, any[]>();
+  const chatCalls: Array<{ projectRoot: string; question: string }> = [];
+  const cancelCalls: Array<{ cmd: string; streamId: string }> = [];
+
+  await withDom(
+    (cmd, args) => {
+      if (cmd === "assistant_log_read") {
+        return Promise.resolve([...(diskLogs.get(String(args?.projectRoot ?? "")) ?? [])]);
+      }
+      if (cmd === "project_memory_for_ai") return Promise.resolve({ included: 0, omitted: 0, text: "" });
+      if (cmd === "assistant_project_brief") {
+        return Promise.resolve({
+          hasFlow: true,
+          steps: [],
+          goals: [],
+          since: null,
+          knowledgeEmpty: false,
+          uncertainSchedules: [],
+        });
+      }
+      if (cmd === "project_assistant_chat") {
+        const rootPath = String(args?.projectRoot ?? "");
+        chatCalls.push({
+          projectRoot: rootPath,
+          question: String(args?.question ?? ""),
+        });
+        return new Promise((resolve) => {
+          resolveProjAAsk = (turn) => {
+            const cur = diskLogs.get(rootPath) ?? [];
+            diskLogs.set(rootPath, [...cur, turn]);
+            resolve(turn);
+          };
+        });
+      }
+      if (cmd === "owner_dm_cancel" || cmd === "project_assistant_cancel") {
+        cancelCalls.push({ cmd, streamId: String(args?.streamId ?? "") });
+        return Promise.resolve(null);
+      }
+      if (cmd === "combo_surface") return Promise.resolve({ injectEffortAllowed: false, effortLevels: [] });
+      if (cmd === "model_capabilities") return Promise.resolve([]);
+      return Promise.resolve(null);
+    },
+    async ({ doc, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ProjectAssistantPanel } = mod;
+      useAppStore.setState({
+        profiles: [
+          {
+            id: "p-cc",
+            name: "主力",
+            agent: "claude-code",
+            models: ["claude-sonnet-4-6"],
+            hasKey: true,
+          },
+        ],
+        agents: [{ id: "claude-code", label: "Claude Code", binaryPath: "/usr/local/bin/claude" }],
+        settings: { hiddenProfiles: [] },
+        terminalRunInputs: [],
+      });
+
+      const projA = {
+        id: "iso-a",
+        name: "课题甲",
+        path: "/proj/iso-a",
+        workMode: "research",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-cc" },
+        defaultModels: { "claude-code": "claude-sonnet-4-6" },
+        taskBindings: {},
+      };
+      const projB = { ...projA, id: "iso-b", name: "课题乙", path: "/proj/iso-b" };
+
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+      const root = createRoot(host);
+
+      const typeTextarea = async (value: string) => {
+        const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+        assert.ok(ta);
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLTextAreaElement.prototype,
+            "value",
+          )!.set!;
+          setter.call(ta, value);
+          ta.setSelectionRange(value.length, value.length);
+          ta.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+        return ta;
+      };
+
+      let groupAskReject: ((err: Error) => void) | null = null;
+      const renderFor = (proj: typeof projA) =>
+        createElement(ProjectAssistantPanel, {
+          embedded: true,
+          hideDesk: true,
+          open: true,
+          onClose: () => {},
+          projectPath: proj.path,
+          projectName: proj.name,
+          project: proj,
+          stepCount: 2,
+          embeddedOwners: [{ stepIndex: 0, shortName: "检索", avatar: "检" }],
+          onAskOwners: (_idxs: number[], _q: string, _recent: any[], _onStream: any, _experts: any, cancelHandle: any) =>
+            new Promise((_res, rej) => {
+              cancelHandle?.streamIds.add("grp-stream-1");
+              groupAskReject = rej;
+            }),
+          ask: null,
+          onAction: () => {},
+          onDispatch: async () => ({ mode: "goal", note: "ok" }),
+        });
+
+      await act(async () => {
+        root.render(renderFor(projA));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // 1. 在项目甲发起提问（请求悬停在途）
+      const taA = await typeTextarea("项目甲的深度提问");
+      assert.equal(taA.getAttribute("maxlength"), null, "项目助手输入框不应再静默截断 2000 字");
+      await act(async () => {
+        taA.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      assert.equal(
+        host.querySelector(".ccode-send-block")?.getAttribute("data-state"),
+        "stop",
+        "项目甲提问在途时发送钮应切换为停止态",
+      );
+
+      // 2. 提问途中切到项目乙：项目乙发送钮与选模菜单绝不被锁死，也不串显项目甲的在途问题
+      await act(async () => {
+        root.render(renderFor(projB));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.equal(
+        host.querySelector(".ccode-send-block")?.getAttribute("data-state"),
+        "empty",
+        "切到项目乙后发送钮绝不能被项目甲在途请求锁成停止态",
+      );
+      assert.equal(
+        (host.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement).disabled,
+        false,
+        "切到项目乙后模型选单不应被项目甲在途请求置灰",
+      );
+      assert.ok(!host.textContent?.includes("项目甲的深度提问"), "项目乙不得串显项目甲的在途气泡");
+
+      // 在项目乙写一段未发草稿
+      await typeTextarea("项目乙未发草稿");
+
+      // 3. 此时项目甲的后台回答返回：只能写回项目甲缓存，绝不污染当前正在看的项目乙
+      assert.equal(chatCalls.length, 1);
+      assert.equal(chatCalls[0].projectRoot, "/proj/iso-a");
+      await act(async () => {
+        resolveProjAAsk?.({
+          at: "2026-12-09T10:00:00.000Z",
+          question: "项目甲的深度提问",
+          answer: "这是项目甲的专属回答",
+          connection: "Claude Code · 主力",
+        });
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      assert.ok(!host.textContent?.includes("这是项目甲的专属回答"), "项目乙界面不得混入项目甲的迟到回答");
+      assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "项目乙未发草稿");
+
+      // 4. 切回项目甲：自动看到刚才完成的回答；再切回项目乙：草稿完好恢复
+      await act(async () => {
+        root.render(renderFor(projA));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      assert.ok(host.textContent?.includes("这是项目甲的专属回答"), "切回项目甲应立即看到后台已落盘的回答");
+      assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
+
+      await act(async () => {
+        root.render(renderFor(projB));
+      });
+      assert.equal(
+        (host.querySelector("textarea") as HTMLTextAreaElement).value,
+        "项目乙未发草稿",
+        "切回项目乙应自动还原项目乙专属草稿",
+      );
+
+      // 5. 在项目乙 @检索 发起群问：应出现停止按钮，点击停止会调 owner_dm_cancel 并回填原问题
+      await typeTextarea("@检索");
+      const mentionOpt = Array.from(host.querySelectorAll('[role="option"]')).find((el) =>
+        el.textContent?.includes("检索"),
+      ) as HTMLButtonElement;
+      assert.ok(mentionOpt, "输入 @ 应弹出成员补全");
+      await act(async () => {
+        mentionOpt.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+      });
+      await typeTextarea("请检索负责人评估关键词");
+      await act(async () => {
+        (host.querySelector("textarea") as HTMLTextAreaElement).dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+      const stopBtn = host.querySelector('.ccode-send-block[data-state="stop"]') as HTMLButtonElement;
+      assert.ok(stopBtn, "@成员 提问在途时应显示停止按钮");
+      await act(async () => {
+        stopBtn.click();
+        groupAskReject?.(new Error("OWNER_DM_CANCELLED"));
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      assert.ok(
+        cancelCalls.some((c) => c.cmd === "owner_dm_cancel" && c.streamId === "grp-stream-1"),
+        "停止 @成员 群问时应对在途 streamId 调用 owner_dm_cancel",
+      );
+      assert.equal(
+        (host.querySelector("textarea") as HTMLTextAreaElement).value,
+        "请检索负责人评估关键词",
+        "停止群问且输入框为空时应自动回填原问题",
+      );
+
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("OwnerDmView isolates drafts per project::step, supports @ keyboard nav, and restores input on send failure", async () => {
+  let failNextDmChat = true;
+  await withDom(
+    async (cmd) => {
+      if (cmd === "read_project_config") {
+        return {
+          config: {
+            topic: "多成员课题",
+            settings: [],
+            steps: [
+              { name: "文献检索", workspaceName: "lit-search", brief: "", expectedArtifacts: [], skills: [], run: [] },
+              { name: "文献精读", workspaceName: "lit-notes", brief: "", expectedArtifacts: [], skills: [], run: [] },
+            ],
+            resources: [],
+          },
+        };
+      }
+      if (cmd === "read_task_draft") return { relPath: ".ccode/drafts/step.md", text: "" };
+      if (cmd === "owner_dm_read") return { entries: [], runs: [], historicalAvgCostUsd: null, historicalRoundCount: 0 };
+      if (cmd === "owner_inbox_list") return [];
+      if (cmd === "combo_surface") return { injectEffortAllowed: false, effortLevels: [] };
+      if (cmd === "model_capabilities") return [];
+      if (cmd === "owner_dm_chat") {
+        if (failNextDmChat) throw new Error("模拟网关超时");
+        return { text: "已收到", how: "direct" };
+      }
+      if (cmd === "owner_dm_append") {
+        return { id: "e1", at: "2026-12-09T10:05:00.000Z", kind: "qa", actorName: "检索", text: "已收到" };
+      }
+      return null;
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, OwnerDmView } = mod;
+      useAppStore.setState({
+        profiles: [{ id: "p-cc", agent: "claude-code", name: "主力", models: ["claude-sonnet-4-6"] }],
+        agents: [{ id: "claude-code", binaryPath: "/usr/local/bin/claude" }],
+        settings: { hiddenProfiles: [] },
+        terminalRunInputs: [],
+        sessions: [],
+      });
+
+      const project = {
+        path: "/proj/dm-iso",
+        name: "私聊草稿隔离项目",
+        defaultAgent: "claude-code",
+        defaultProfiles: { "claude-code": "p-cc" },
+        defaultModels: { "claude-code": "claude-sonnet-4-6" },
+        taskBindings: {},
+      };
+      const makeMember = (idx: number, name: string, shortName: string, ws: string) => ({
+        id: `step:${ws}`,
+        stepIndex: idx,
+        stepN: idx + 1,
+        name,
+        shortName,
+        avatar: shortName.slice(0, 1),
+        workspaceName: ws,
+        stepKind: "other",
+        kindGroup: "lit",
+        state: "idle",
+        stateLabel: "待开工",
+        saved: false,
+        archived: false,
+        checksPassed: 0,
+        checksBlocked: 0,
+        checksNeedsHuman: 0,
+        helpOpen: 0,
+        humanDone: 0,
+        humanTotal: 0,
+        expectedArtifacts: [],
+        hasUncommitted: false,
+        ahead: 0,
+        inboxPendingCount: 0,
+      });
+      const overview = {
+        projectRoot: project.path,
+        activeCount: 0,
+        delegationConfigured: false,
+        delegationPaused: false,
+        members: [
+          makeMember(0, "文献检索", "检索", "lit-search"),
+          makeMember(1, "文献精读", "精读", "lit-notes"),
+        ],
+        threads: [],
+        todos: [],
+      };
+
+      const root = createRoot(rootEl);
+      const renderStep = (stepIndex: number) =>
+        createElement(OwnerDmView, {
+          project,
+          overview,
+          stepIndex,
+          workspaces: [],
+          refreshToken: 0,
+          onBackToGroup: () => {},
+          onSwitchMember: () => {},
+          onOpenReviewWorkspace: () => {},
+          onOpenMembersTab: () => {},
+          onRefreshProject: () => {},
+        });
+
+      const typeTextarea = async (value: string) => {
+        const ta = doc.querySelector("textarea") as HTMLTextAreaElement;
+        assert.ok(ta);
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLTextAreaElement.prototype,
+            "value",
+          )!.set!;
+          setter.call(ta, value);
+          ta.setSelectionRange(value.length, value.length);
+          ta.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+        return ta;
+      };
+
+      await act(async () => {
+        root.render(renderStep(0));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // 1. 步骤 0 写草稿，切到步骤 1 应为空；步骤 1 写草稿再切回步骤 0 应精确还原各自草稿
+      await typeTextarea("留给检索的草稿");
+      await act(async () => {
+        root.render(renderStep(1));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      assert.equal((doc.querySelector("textarea") as HTMLTextAreaElement).value, "", "切换到另一负责人时不应串带上一位草稿");
+      await typeTextarea("留给精读的草稿");
+
+      await act(async () => {
+        root.render(renderStep(0));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      assert.equal(
+        (doc.querySelector("textarea") as HTMLTextAreaElement).value,
+        "留给检索的草稿",
+        "切回检索负责人时应恢复其专属草稿",
+      );
+
+      // 2. @ 候选键盘导航：输入 @ 弹出候选 → Esc 收起 → 再输 @ 并按 Enter 选中候选成员
+      const ta0 = await typeTextarea("@");
+      assert.ok(doc.querySelector('[role="listbox"][aria-label="选择要拉进来聊的成员"]'), "输入 @ 应展开其他负责人列表");
+      await act(async () => {
+        ta0.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      assert.equal(doc.querySelector('[role="listbox"][aria-label="选择要拉进来聊的成员"]'), null, "按 Esc 应关闭 @ 补全列表");
+
+      const taMention = await typeTextarea("@精");
+      assert.ok(doc.querySelector('[role="listbox"][aria-label="选择要拉进来聊的成员"]'));
+      await act(async () => {
+        taMention.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      assert.equal((doc.querySelector("textarea") as HTMLTextAreaElement).value, "@精读 ", "回车应插入高亮的 @成员 前缀");
+
+      // 3. 发送失败时不丢输入：owner_dm_chat 报错后若输入框为空，自动把原问题放回输入框
+      const taSend = await typeTextarea("这句失败后不该丢");
+      await act(async () => {
+        taSend.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      assert.equal(
+        (doc.querySelector("textarea") as HTMLTextAreaElement).value,
+        "这句失败后不该丢",
+        "发送报错且输入框为空时必须自动回填刚才发送的文本",
+      );
+
+      failNextDmChat = false;
+      await act(async () => root.unmount());
+    },
+  );
+});
+
+test("ChatSlotModelMenu ignores direct-typing inside contentEditable and catches rejected onSave promises", async () => {
+  await withDom(
+    async (cmd) => {
+      if (cmd === "combo_surface") return { injectEffortAllowed: false, effortLevels: [] };
+      return [];
+    },
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, useAppStore, ChatSlotModelMenu } = mod;
+      useAppStore.setState({
+        profiles: [{ id: "p-cc", agent: "claude-code", name: "主力", models: ["claude-sonnet-4-6", "claude-opus-4-6"] }],
+        agents: [{ id: "claude-code", binaryPath: "/usr/local/bin/claude" }],
+        settings: { hiddenProfiles: [] },
+      });
+
+      let unhandled: unknown = null;
+      const onUnhandled = (reason: unknown) => {
+        unhandled = reason;
+      };
+      process.on("unhandledRejection", onUnhandled);
+
+      try {
+        const editable = doc.createElement("div");
+        editable.setAttribute("contenteditable", "true");
+        doc.body.appendChild(editable);
+
+        const root = createRoot(rootEl);
+        await act(async () => {
+          root.render(
+            createElement(ChatSlotModelMenu, {
+              slotKind: "assistant",
+              binding: { profile: "p-cc", model: "claude-sonnet-4-6" },
+              resolved: { agentId: "claude-code", profileId: "p-cc", model: "claude-sonnet-4-6" },
+              defaultSummary: "Claude Code · 主力",
+              onSave: () => Promise.reject(new Error("写配置失败")),
+            }),
+          );
+        });
+
+        const trigger = doc.querySelector('[data-testid="slot-model-trigger"]') as HTMLButtonElement;
+        await act(async () => {
+          trigger.click();
+        });
+
+        // 在 contenteditable 元素上敲字母，不应触发弹层的无感直打秒搜
+        await act(async () => {
+          editable.dispatchEvent(new window.KeyboardEvent("keydown", { key: "g", bubbles: true }));
+        });
+        assert.equal(
+          doc.querySelector('input[aria-label="搜索模型、配置或 Agent"]'),
+          null,
+          "contentEditable 内敲字时模型菜单不得抢跑展开搜索框",
+        );
+
+        // 点击模型触发异步拒绝的 onSave，应被内部安全捕获而不冒泡为 unhandledRejection
+        const opusBtn = Array.from(doc.querySelectorAll('[role="option"]')).find((b) =>
+          b.textContent?.includes("claude-opus-4-6"),
+        ) as HTMLButtonElement;
+        assert.ok(opusBtn);
+        await act(async () => {
+          opusBtn.click();
+          await new Promise((r) => setTimeout(r, 25));
+        });
+        assert.equal(unhandled, null, "onSave 返回 rejected Promise 时必须被安全捕获");
+
+        await act(async () => root.unmount());
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
     },
   );
 });

@@ -8,7 +8,6 @@
 //!   只读文件白名单防路径穿越与密钥文件拒读、全部出站文本经 `redact_sensitive_text` 脱敏、无内联脚本/样式严格 CSP。
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
@@ -198,9 +197,7 @@ fn with_config_mut<T>(f: impl FnOnce(&mut StoredConfig) -> Result<T, String>) ->
 }
 
 pub(crate) fn sha256_hex(input: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(input.as_bytes());
-    format!("{:x}", h.finalize())
+    crate::util::sha256_hex(input)
 }
 
 /// 常量时间字节比较（防时序侧信道）
@@ -604,18 +601,6 @@ fn cloudflared_download_asset() -> Result<(&'static str, bool), String> {
     }
 }
 
-fn outbound_proxy_for_mobile() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
-}
-
 /// 首次开启 Cloudflare 通道时自动从官方 GitHub Release 下载 `cloudflared` 到 Mesa 私有 bin 目录
 async fn install_cloudflared_async() -> Result<PathBuf, String> {
     if let Some(existing) = resolve_cloudflared_binary() {
@@ -632,16 +617,13 @@ async fn install_cloudflared_async() -> Result<PathBuf, String> {
     let (url, is_tgz) = cloudflared_download_asset()?;
     let target = managed_cloudflared_path()?;
 
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
-        .user_agent("Mesa/1.0");
-    if let Some(p) = outbound_proxy_for_mobile() {
-        builder = builder.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("出网代理不可用：{e}"))?);
-    }
-    let client = builder
-        .build()
-        .map_err(|e| format!("创建下载客户端失败：{e}"))?;
+    let client = crate::net::client_custom(
+        crate::net::Route::Outbound,
+        Some(Duration::from_secs(15)),
+        Some(Duration::from_secs(120)),
+        Some("Mesa/1.0"),
+    )
+    .map_err(|e| format!("创建下载客户端失败：{e}"))?;
     let resp = client
         .get(url)
         .send()
@@ -1391,26 +1373,25 @@ struct DiffSourceDto {
     has_changes: bool,
 }
 
-fn git_diff_for_dir(git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (String, bool) {
-    let mut cmd = crate::process::background_command(git_bin);
-    cmd.current_dir(dir)
-        .args(["diff", "--no-color", "--stat=80", "-p", "HEAD"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut text = cmd
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+fn git_diff_for_dir(_git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (String, bool) {
+    let timeout = std::time::Duration::from_secs(15);
+    let mut text = crate::git_exec::run_timed(
+        dir,
+        ["diff", "--no-color", "--stat=80", "-p", "HEAD"],
+        timeout,
+    )
+    .ok()
+    .filter(|o| !o.timed_out)
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
     let has_uncommitted = !text.trim().is_empty();
     if !has_uncommitted && fallback_last_commit {
-        let mut cmd2 = crate::process::background_command(git_bin);
-        cmd2.current_dir(dir)
-            .args(["show", "--no-color", "--stat=80", "-p", "HEAD"])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if let Ok(o2) = cmd2.output() {
-            if o2.status.success() {
+        if let Ok(o2) = crate::git_exec::run_timed(
+            dir,
+            ["show", "--no-color", "--stat=80", "-p", "HEAD"],
+            timeout,
+        ) {
+            if !o2.timed_out && o2.status.is_some_and(|s| s.success()) {
                 text = String::from_utf8_lossy(&o2.stdout).into_owned();
             }
         }
@@ -1418,15 +1399,18 @@ fn git_diff_for_dir(git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (
     (text, has_uncommitted)
 }
 
-fn git_worktree_has_changes(git_bin: &Path, dir: &Path) -> bool {
-    let mut cmd = crate::process::background_command(git_bin);
-    cmd.current_dir(dir)
-        .args(["status", "--porcelain", "-uno"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    cmd.output()
-        .ok()
-        .is_some_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+fn git_worktree_has_changes(_git_bin: &Path, dir: &Path) -> bool {
+    crate::git_exec::run_timed(
+        dir,
+        ["status", "--porcelain", "-uno"],
+        std::time::Duration::from_secs(10),
+    )
+    .ok()
+    .is_some_and(|o| {
+        !o.timed_out
+            && o.status.is_some_and(|s| s.success())
+            && !String::from_utf8_lossy(&o.stdout).trim().is_empty()
+    })
 }
 
 /// 读取主仓或活跃步骤/目标工作副本的 Git Diff（脱敏后返回），默认优先落到有改动的活跃工作副本

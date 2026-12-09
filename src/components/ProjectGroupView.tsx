@@ -1147,6 +1147,7 @@ export default function ProjectGroupView({
     recent: AssistantTurn[],
     onStream?: (update: { key: string; stepIndex: number; shortName: string; step?: string; text?: string }) => void,
     expertIds?: string[],
+    cancelHandle?: { cancelled: boolean; streamIds: Set<string> },
   ): Promise<AssistantTurn[]> {
     if (!overview) return [];
     const { turns, failures } = await askOwnersInGroup({
@@ -1158,9 +1159,12 @@ export default function ProjectGroupView({
       question,
       recentTurns: recent,
       profiles,
+      cancelHandle,
       onStream,
     });
-    for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
+    if (!cancelHandle?.cancelled) {
+      for (const f of failures) toast(`「${f.shortName}」没答上：${f.reason}`, "error");
+    }
     if (turns.length > 0) setLocalTick((n) => n + 1);
     return turns;
   }

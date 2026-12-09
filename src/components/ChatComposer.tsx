@@ -3,17 +3,12 @@ import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Archive,
-  ArchiveRestore,
   ArrowUp,
   AtSign,
   BookmarkPlus,
   History,
   KeyRound,
   Loader2,
-  Maximize2,
-  Mic,
-  MicOff,
-  Minimize2,
   MessagesSquare,
   MessageSquareText,
   Paperclip,
@@ -26,15 +21,7 @@ import {
   Quote,
 } from "lucide-react";
 import type { ConversationPageDto, McpServerDto, SessionMetaDto, SkillDto } from "../types";
-import { IS_MAC, IS_WINDOWS } from "../hotkeys";
-import {
-  assembleSpeechTranscript,
-  cleanDictatedTranscript,
-  getSpeechRecognitionCtor,
-  mergeDictatedSegment,
-  voiceErrorMessage,
-  type SpeechRecognitionLike,
-} from "../voice-dictation";
+import { IS_WINDOWS } from "../hotkeys";
 import { detectSystemPermissionKind } from "../system-permissions";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import { sessionDisplayTitle } from "../quick-chat";
@@ -89,18 +76,21 @@ import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aur
 import type { EffortTone } from "../effort-depth";
 import {
   clearComposerDraft,
-  clearComposerStash,
   formatByteSize,
   isDraftEmpty,
   migrateComposerDraft,
-  migrateComposerStash,
   readComposerDraft,
-  readComposerStash,
-  stashPreviewText,
   writeComposerDraft,
-  writeComposerStash,
   type ComposerDraft,
 } from "../composer-drafts";
+import {
+  ComposerExpandButton,
+  TeamComposerStashBar,
+  TeamComposerTrailingTools,
+  useComposerAutoGrow,
+  useTeamComposerStash,
+  useTeamComposerVoice,
+} from "./TeamComposerTools";
 
 /** 按扩展名认图片附件（选来的、读不出缩略图的也要算） */
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?)$/i;
@@ -309,9 +299,19 @@ function AddMenu({
   onStash?: (() => void) | null;
 }) {
   const [open, setOpen] = useState(false);
-  // 菜单开着时提示词首次读盘（之后全应用共用一份）
+  // 菜单开着时提示词首次读盘（之后全应用共用一份）；按 Esc 立即收起，不落到下层输入框或弹窗
   useEffect(() => {
-    if (open) void usePromptStore.getState().ensureLoaded();
+    if (!open) return;
+    void usePromptStore.getState().ensureLoaded();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
   const row =
     "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-l2 hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-40";
@@ -944,119 +944,52 @@ export default function ChatComposer({
     fresh.forEach(loadFileSize);
   }
 
-  // 草稿暂存箱：写长消息写到一半时可先收起到上方细条，发完插播短句再一键放回（若框内也有内容则安全互换）
-  const [stashedDraft, setStashedDraft] = useState<ComposerDraft | null>(() =>
-    readComposerStash(draftKey ?? null),
-  );
-
-  // 语音输入：同步在点击手势内启动识别，结果直接实时写进输入框（识别中文字柔淡，停止立即恢复正常正文色），不顶出悬浮条遮挡桌宠。
-  const [dictating, setDictating] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const dictationBaseRef = useRef("");
-  const dictationLiveRef = useRef("");
-
-  function finalizeWebSpeechDictation() {
-    const base = dictationBaseRef.current;
-    const rawLive = dictationLiveRef.current;
-    dictationLiveRef.current = "";
-    if (rawLive.trim()) {
-      const cleaned = cleanDictatedTranscript(rawLive) || rawLive.trim();
-      setValue(mergeDictatedSegment(base, cleaned));
-    }
-    setDictating(false);
-  }
-
-  function stopDictation(discardUpdate = false) {
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
-      try {
-        rec.stop();
-      } catch {
-        /* 忽略重复停止 */
-      }
-      if (discardUpdate) {
-        dictationLiveRef.current = "";
-        setDictating(false);
-      } else {
-        finalizeWebSpeechDictation();
-      }
-    } else {
-      setDictating(false);
-    }
-  }
-
-  useEffect(() => () => stopDictation(true), []);
-
-  function startDictation() {
-    if (disabled) return;
-    if (dictating) {
-      stopDictation();
-      return;
-    }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setError(null);
-      openSystemPermissionGuide("microphone", {
-        detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => startDictation(),
-      });
-      return;
-    }
+  function applyDraftToLive(target: ComposerDraft | null) {
+    attachmentsRef.current.forEach(dropUrl);
+    setViewing(null);
+    setQuoteUnavailable(false);
     setError(null);
-    dictationBaseRef.current = valueRef.current;
-    dictationLiveRef.current = "";
-    try {
-      const rec = new Ctor();
-      rec.lang = "zh-CN";
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onresult = (event) => {
-        const live = assembleSpeechTranscript(event.results);
-        dictationLiveRef.current = live;
-        setValue(mergeDictatedSegment(dictationBaseRef.current, live));
-      };
-      rec.onerror = (ev) => {
-        recognitionRef.current = null;
-        finalizeWebSpeechDictation();
-        if (ev?.error !== "aborted") {
-          const msg = voiceErrorMessage(ev?.error, IS_MAC);
-          if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
-            setError(null);
-            openSystemPermissionGuide(
-              ev.error === "service-not-allowed" && IS_MAC ? "speech" : "microphone",
-              {
-                detail: msg,
-                onRetry: () => startDictation(),
-              },
-            );
-          } else {
-            setError(msg);
-          }
-        }
-      };
-      rec.onend = () => {
-        if (recognitionRef.current === rec) {
-          recognitionRef.current = null;
-          finalizeWebSpeechDictation();
-        } else {
-          setDictating(false);
-        }
-      };
-      recognitionRef.current = rec;
-      setDictating(true);
-      ref.current?.focus();
-      rec.start();
-    } catch {
-      recognitionRef.current = null;
-      setDictating(false);
-      setError(null);
-      openSystemPermissionGuide("microphone", {
-        detail: voiceErrorMessage("unsupported", IS_MAC),
-        onRetry: () => startDictation(),
-      });
+    if (!target) {
+      setValue("");
+      setQuote(null);
+      setAttachments([]);
+      return;
+    }
+    setValue(target.text);
+    setQuote(target.quote ?? null);
+    if (target.paths.length > 0) {
+      const fresh = target.paths.filter((p, i) => target.paths.indexOf(p) === i);
+      setAttachments(fresh.map((p) => ({ path: p, url: null })));
+      fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
+      fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
+      fresh.forEach(loadFileSize);
+    } else {
+      setAttachments([]);
     }
   }
+
+  // 草稿暂存箱与语音听写（与项目群 / 负责人私聊共用同一套 TeamComposerTools hooks）
+  const stash = useTeamComposerStash({
+    stashKey: draftKey ?? null,
+    autoSyncKey: false,
+    getLiveDraft: () => ({
+      text: valueRef.current,
+      paths: attachmentsRef.current.map((a) => a.path),
+      quote: quoteRef.current,
+    }),
+    applyDraft: applyDraftToLive,
+    inputRef: ref,
+  });
+  const stashedDraft = stash.stashed;
+  const stashCurrentDraft = stash.stashNow;
+
+  const { dictating, toggleDictation: startDictation, stopDictation } = useTeamComposerVoice({
+    valueRef,
+    setValue,
+    disabled,
+    onError: setError,
+    inputRef: ref,
+  });
 
   // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
   useEffect(() => {
@@ -1083,7 +1016,7 @@ export default function ChatComposer({
     };
 
     if (prevKey === undefined) {
-      setStashedDraft(readComposerStash(nextKey));
+      stash.syncStashForKey(nextKey);
       if (
         nextKey &&
         valueRef.current === "" &&
@@ -1110,8 +1043,7 @@ export default function ChatComposer({
     // - 当前框里已打字：保留当前内存态并搬移到 session 键下；
     // - 当前框为空（如从侧栏点开旧对话刚读出 sessionId）：优先还原该 session 既有的持久化草稿
     if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
-      migrateComposerStash(prevKey, nextKey);
-      setStashedDraft(readComposerStash(nextKey));
+      stash.syncStashForKey(nextKey, prevKey);
       const curDraft = {
         text: valueRef.current,
         paths: attachmentsRef.current.map((a) => a.path),
@@ -1149,7 +1081,7 @@ export default function ChatComposer({
     setQuoteUnavailable(false);
     setError(null);
     restoreSaved(nextKey);
-    setStashedDraft(readComposerStash(nextKey));
+    stash.syncStashForKey(nextKey);
     hydratedDraftKeyRef.current = nextKey;
     // 只在 draftKey 切换时同步加载/迁移
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1160,78 +1092,6 @@ export default function ChatComposer({
     paths: attachments.map((a) => a.path),
     quote,
   });
-
-  function applyDraftToLive(target: ComposerDraft | null) {
-    attachmentsRef.current.forEach(dropUrl);
-    setViewing(null);
-    setQuoteUnavailable(false);
-    setError(null);
-    if (!target) {
-      setValue("");
-      setQuote(null);
-      setAttachments([]);
-      return;
-    }
-    setValue(target.text);
-    setQuote(target.quote ?? null);
-    if (target.paths.length > 0) {
-      const fresh = target.paths.filter((p, i) => target.paths.indexOf(p) === i);
-      setAttachments(fresh.map((p) => ({ path: p, url: null })));
-      fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
-      fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
-      fresh.forEach(loadFileSize);
-    } else {
-      setAttachments([]);
-    }
-  }
-
-  function stashCurrentDraft() {
-    const live: ComposerDraft = {
-      text: valueRef.current,
-      paths: attachmentsRef.current.map((a) => a.path),
-      quote: quoteRef.current,
-      updatedAt: Date.now(),
-    };
-    if (isDraftEmpty(live)) return;
-    const prevStash = stashedDraft;
-    const key = draftKey ?? null;
-    writeComposerStash(key, live);
-    setStashedDraft(live);
-    applyDraftToLive(prevStash);
-    requestAnimationFrame(() => ref.current?.focus());
-  }
-
-  function restoreStashedDraft() {
-    if (!stashedDraft) return;
-    const toRestore = stashedDraft;
-    const live: ComposerDraft = {
-      text: valueRef.current,
-      paths: attachmentsRef.current.map((a) => a.path),
-      quote: quoteRef.current,
-      updatedAt: Date.now(),
-    };
-    const key = draftKey ?? null;
-    if (!isDraftEmpty(live)) {
-      writeComposerStash(key, live);
-      setStashedDraft(live);
-    } else {
-      clearComposerStash(key);
-      setStashedDraft(null);
-    }
-    applyDraftToLive(toRestore);
-    requestAnimationFrame(() => {
-      const el = ref.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(toRestore.text.length, toRestore.text.length);
-    });
-  }
-
-  function discardStashedDraft() {
-    clearComposerStash(draftKey ?? null);
-    setStashedDraft(null);
-    requestAnimationFrame(() => ref.current?.focus());
-  }
 
   // 输入内容、附件或引用变动时防抖落盘（200ms）
   useEffect(() => {
@@ -1633,42 +1493,7 @@ export default function ChatComposer({
 
   // ---- 长文本：始终保持「+ · 文本 · 发送」左右贴底单排，文本在中列随内容自然增高、不在底下空出一整排；
   // 超出九行高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
-  const [expanded, setExpanded] = useState(false);
-  const [fade, setFade] = useState({ top: false, bottom: false, overflow: false });
-  const scrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (scrollIdleRef.current) clearTimeout(scrollIdleRef.current);
-  }, []);
-  function syncFade(el: HTMLTextAreaElement) {
-    const overflow = el.scrollHeight - el.clientHeight > 1;
-    const top = overflow && el.scrollTop > 1;
-    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-    setFade((cur) =>
-      cur.top === top && cur.bottom === bottom && cur.overflow === overflow ? cur : { top, bottom, overflow },
-    );
-  }
-  // 随内容自动增高（封顶在 CSS max-height，超出内部滚动）
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (value === "") {
-      el.style.height = "";
-      setExpanded(false);
-      syncFade(el);
-      return;
-    }
-    // 量高度时先压到 0 会把滚动位置挤到底，量完放回去：在长文中间改字不跳
-    const keepTop = el.scrollTop;
-    el.style.height = "0";
-    el.style.height = `${el.scrollHeight}px`;
-    el.scrollTop = keepTop;
-    syncFade(el);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, expanded]);
-  function toggleExpanded() {
-    setExpanded((cur) => !cur);
-    requestAnimationFrame(() => ref.current?.focus());
-  }
+  const { expanded, setExpanded, toggleExpanded, fade, onScroll: onTextareaScroll } = useComposerAutoGrow(ref, value);
 
   const canSubmit = !disabled && !busy && (value.trim() !== "" || attachments.length > 0 || quote !== null);
   const showStop = Boolean(
@@ -1907,36 +1732,13 @@ export default function ChatComposer({
           above={
             <>
               {queueTray}
-              {stashedDraft && (
-                <div
-                  data-testid="composer-stash-bar"
-                  aria-label="暂存的草稿"
-                  className="mb-1.5 flex items-center gap-2 rounded-lg border border-hairline bg-strip/80 px-2.5 py-1.5 text-xs text-l2"
-                >
-                  <ArchiveRestore size={12.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-                  <span className="shrink-0 text-micro text-l4">已暂存</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-l2" title={stashedDraft.text || undefined}>
-                    {stashPreviewText(stashedDraft)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={restoreStashedDraft}
-                    title={hasLiveDraft ? "将当前输入框内容存入暂存箱，并放回这份草稿" : "将暂存草稿放回输入框继续编辑"}
-                    className="shrink-0 rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l1 transition-colors hover:bg-hover"
-                  >
-                    {hasLiveDraft ? "互换" : "放回"}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="丢弃暂存草稿"
-                    title="清空这份暂存草稿"
-                    onClick={discardStashedDraft}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    <X size={12} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+              <TeamComposerStashBar
+                stashed={stashedDraft}
+                hasDraft={hasLiveDraft}
+                onRestore={stash.restoreNow}
+                onDiscard={stash.discardStash}
+                testId="composer-stash-bar"
+              />
               {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
                 <div className="flex items-center gap-1.5">
                   <Quote size={13} aria-hidden="true" /><span>引用追问</span>
@@ -2336,16 +2138,7 @@ export default function ChatComposer({
               if (error) setError(null);
               if (slashDismissed) setSlashDismissed(false);
             }}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              syncFade(el);
-              // 滚动条同侧栏树：滚动时打标显出来，停 0.9 秒摘掉（App.css .ccode-composer-text）
-              el.dataset.scrolling = "1";
-              if (scrollIdleRef.current) clearTimeout(scrollIdleRef.current);
-              scrollIdleRef.current = setTimeout(() => {
-                delete el.dataset.scrolling;
-              }, 900);
-            }}
+            onScroll={onTextareaScroll}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onCompositionStart={lockIme}
             onCompositionUpdate={bumpPetKeyBeat}
@@ -2518,23 +2311,7 @@ export default function ChatComposer({
               expanded ? "max-h-[min(60vh,40rem)] min-h-[min(40vh,24rem)]" : "max-h-[13.5rem]"
             } ${ghost ? "pr-20" : fade.overflow || expanded ? "pr-8" : ""}`}
           />
-          {(fade.overflow || expanded) && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={toggleExpanded}
-              title={expanded ? "收回（Esc）" : "展开输入框，写长文更方便"}
-              aria-label={expanded ? "收回输入框" : "展开输入框"}
-              aria-pressed={expanded}
-              className="absolute right-0 top-0.5 inline-flex size-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-            >
-              {expanded ? (
-                <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
-              ) : (
-                <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
-              )}
-            </button>
-          )}
+          <ComposerExpandButton show={fade.overflow || expanded} expanded={expanded} onToggle={toggleExpanded} />
           {ghost && (
             <button
               type="button"
@@ -2549,51 +2326,21 @@ export default function ChatComposer({
           )}
           </div>
           <div data-slot="send" className="flex h-[34px] shrink-0 items-center gap-1.5">
-            {!disabled && (
-              <button
-                type="button"
-                data-testid="composer-voice-btn"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={startDictation}
-                title={
-                  dictating
-                    ? "停止语音听写（恢复正常字体颜色）"
-                    : `语音输入（直接显示在输入框里；也可用 ${IS_MAC ? "连按两下 Fn" : "Win + H"} 系统听写）`
-                }
-                aria-label={dictating ? "停止语音听写" : "语音输入"}
-                aria-pressed={dictating}
-                className={`relative inline-flex size-7 items-center justify-center rounded-md transition-colors ${
-                  dictating
-                    ? "bg-hover text-l1"
-                    : "text-l4 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                {dictating ? (
-                  <>
-                    <MicOff size={13.5} strokeWidth={1.9} aria-hidden="true" />
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-err-text"
-                    />
-                  </>
-                ) : (
-                  <Mic size={13.5} strokeWidth={1.8} aria-hidden="true" />
-                )}
-              </button>
-            )}
-            {hasLiveDraft && !busy && !disabled && (value.trim().length >= 16 || value.includes("\n") || attachments.length > 0 || Boolean(quote)) && (
-              <button
-                type="button"
-                data-testid="composer-stash-btn"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={stashCurrentDraft}
-                title={stashedDraft ? "暂存当前内容并与暂存草稿互换" : "暂存当前草稿，先插播短句稍后放回"}
-                aria-label={stashedDraft ? "与暂存草稿互换" : "暂存当前草稿"}
-                className="inline-flex size-7 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <Archive size={13.5} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-            )}
+            <TeamComposerTrailingTools
+              dictating={dictating}
+              disabled={Boolean(disabled)}
+              onToggleVoice={startDictation}
+              hasDraft={
+                hasLiveDraft &&
+                !busy &&
+                (value.trim().length >= 16 || value.includes("\n") || attachments.length > 0 || Boolean(quote))
+              }
+              hasStash={Boolean(stashedDraft)}
+              onStash={stashCurrentDraft}
+              voiceFirst
+              voiceTestId="composer-voice-btn"
+              stashTestId="composer-stash-btn"
+            />
             <SendBlock
               disabled={!canSubmit}
               busy={Boolean(busy)}

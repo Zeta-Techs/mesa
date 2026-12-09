@@ -3,13 +3,9 @@
  * 对话输入框「+」菜单列出来、`/` 面板按名称或正文搜，选中就把正文填进输入框（不自动发送）。
  */
 
-export interface PromptItem {
-  id: string;
-  /** 可空：显示时拿正文第一行顶上 */
-  title: string;
-  body: string;
-  updatedAt: number;
-}
+import type { PromptDto } from "./types";
+
+export type PromptItem = PromptDto;
 
 const TITLE_FALLBACK_CHARS = 24;
 

@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { pollEvery } from "../polling";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, samePath } from "../path-utils";
@@ -45,10 +46,10 @@ export function useTodayProjectUsage(projectPath: string, refreshKey: unknown): 
           setState((prev) => (prev.key === key && prev.value === null ? prev : { key, value: null }));
         });
     void load();
-    const timer = window.setInterval(() => void load(), 120_000);
+    const stopPoll = pollEvery(() => load(), 120_000);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [key, projectPath, refreshKey]);
   return state.key === key ? state.value : (todayUsageCache.get(key) ?? null);

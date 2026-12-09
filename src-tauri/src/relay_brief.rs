@@ -21,7 +21,7 @@ const MIN_RECENT: usize = 6 * 1024;
 
 /// 接力抬头（聊天里每段接手对话的第一句、换回时那一句的开头）。前端 chat-relay.ts 同一个口径，
 /// 共读 tests/fixtures/relay-prompts.json
-pub(crate) const RELAY_HEAD: &str = "〔Mesa 接力";
+pub(crate) use mesa_session_parse::RELAY_HEAD;
 const RELAY_DELTA_HEAD: &str = "〔Mesa 接力 · 补充〕";
 
 pub(crate) fn agent_label(id: &str) -> &'static str {

@@ -13,7 +13,7 @@ use super::*;
 // 防御式：未知 sessionUpdate 类型/缺字段/末行截断一律跳过。
 
 /// ACP ContentBlock 提取文本（text 在 content.text；容错 content 为字符串直取）
-pub(super) fn grok_content_text(update: &Value) -> Option<String> {
+pub fn grok_content_text(update: &Value) -> Option<String> {
     let content = update.get("content")?;
     let text = match content {
         Value::String(s) => s.clone(),
@@ -29,7 +29,7 @@ pub(super) fn grok_content_text(update: &Value) -> Option<String> {
 }
 
 /// 行时间戳：unix 秒数字转 ISO（容错字符串原样透传）
-pub(super) fn grok_time(v: &Value) -> Option<String> {
+pub fn grok_time(v: &Value) -> Option<String> {
     match v.get("timestamp") {
         Some(Value::Number(n)) => n.as_u64().map(iso_from_unix),
         Some(Value::String(s)) => Some(s.clone()),
@@ -39,17 +39,17 @@ pub(super) fn grok_time(v: &Value) -> Option<String> {
 
 /// 会话目录路径：.../sessions/<encoded-cwd>/<session-id>/<file>
 /// 回退两级取 encoded-cwd 目录名（有损不解码）；summary.json 的 info.cwd 优先
-pub(super) fn grok_session_dir(path: &Path) -> Option<&Path> {
+pub fn grok_session_dir(path: &Path) -> Option<&Path> {
     path.parent()
 }
 
 /// 从同目录 summary.json 读元信息（缺文件/缺字段容错回落）
-pub(super) fn grok_summary(path: &Path) -> Option<Value> {
+pub fn grok_summary(path: &Path) -> Option<Value> {
     let dir = grok_session_dir(path)?;
     read_json_file(&dir.join("summary.json"))
 }
 
-pub(super) fn grok_file_meta(path: &Path, alive: bool) -> Option<(SessionMetaDto, Option<String>)> {
+pub fn grok_file_meta(path: &Path, alive: bool) -> Option<(SessionMetaDto, Option<String>)> {
     // 会话文件本体是 updates.jsonl；meta 优先 summary.json，回落 updates.jsonl 行内提取
     let summary = grok_summary(path);
     let info = summary.as_ref().and_then(|s| s.get("info"));
@@ -146,7 +146,7 @@ pub(super) fn grok_file_meta(path: &Path, alive: bool) -> Option<(SessionMetaDto
 
 /// summary.json 的 updated_at 字段（created_at 走 grok_time 复用 timestamp 键——summary 顶层
 /// 是 created_at/updated_at 不是 timestamp，分开取）
-pub(super) fn grok_time_field(v: &Value, key: &str) -> Option<String> {
+pub fn grok_time_field(v: &Value, key: &str) -> Option<String> {
     match v.get(key) {
         Some(Value::Number(n)) => n.as_u64().map(iso_from_unix),
         Some(Value::String(s)) => Some(s.clone()),
@@ -154,7 +154,7 @@ pub(super) fn grok_time_field(v: &Value, key: &str) -> Option<String> {
     }
 }
 
-pub(super) fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
+pub fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs: Vec<ChatMessageDto> = Vec::new();
     // 流式 chunk 聚合（2026-08-24）：grok 一条消息是多个连续 chunk，逐 chunk 独立成条会把
     // 一句话刷成一屏碎片——连续同角色 chunk 追加进上一条消息；tool_call/tool_call_update
@@ -205,11 +205,11 @@ pub(super) fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
 
 /// Grok 的 `updates.jsonl` 是 UI 事件流；完整历史在同目录的
 /// `chat_history.jsonl`。优先读取后者，避免 compact 后旧回合不在事件流窗口中。
-pub(super) fn grok_history_path(updates_path: &Path) -> Option<PathBuf> {
+pub fn grok_history_path(updates_path: &Path) -> Option<PathBuf> {
     Some(updates_path.parent()?.join("chat_history.jsonl"))
 }
 
-pub(super) fn grok_history_text(content: &Value) -> Option<String> {
+pub fn grok_history_text(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(s) => s.clone(),
         Value::Array(items) => items
@@ -234,7 +234,7 @@ pub(super) fn grok_history_text(content: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-pub(super) fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
+pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut messages = Vec::new();
     for line in lines {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -304,7 +304,7 @@ pub(super) fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
     messages
 }
 
-pub(super) fn grok_history_messages(path: &Path) -> Option<Vec<ChatMessageDto>> {
+pub fn grok_history_messages(path: &Path) -> Option<Vec<ChatMessageDto>> {
     let history = grok_history_path(path)?;
     let bytes = read_session_bytes(&history)?;
     let mut messages = parse_grok_history(&to_lines(&String::from_utf8_lossy(
@@ -319,7 +319,7 @@ pub(super) fn grok_history_messages(path: &Path) -> Option<Vec<ChatMessageDto>> 
 }
 
 /// 事件流里每个回合的（开始, 结束）时间：一段连续的 user_message_chunk 开一个回合，之后任何事件都把结束往后推
-pub(super) fn grok_turn_spans(lines: &[String]) -> Vec<(String, String)> {
+pub fn grok_turn_spans(lines: &[String]) -> Vec<(String, String)> {
     let mut spans: Vec<(String, String)> = Vec::new();
     let mut prev_user = false;
     for line in lines {
@@ -345,7 +345,7 @@ pub(super) fn grok_turn_spans(lines: &[String]) -> Vec<(String, String)> {
 
 /// 用户提问盖回合开始时间、每个回合最后一条助手消息盖结束时间（对话页「已工作 X」只看这两头）。
 /// 事件流有窗口（compact 后旧回合不在里面），所以从尾部往前对齐
-pub(super) fn stamp_grok_history(messages: &mut [ChatMessageDto], spans: &[(String, String)]) {
+pub fn stamp_grok_history(messages: &mut [ChatMessageDto], spans: &[(String, String)]) {
     let users: Vec<usize> = messages
         .iter()
         .enumerate()
@@ -368,7 +368,7 @@ pub(super) fn stamp_grok_history(messages: &mut [ChatMessageDto], spans: &[(Stri
 /// user_message_chunk = 用户刚发消息（回合进行中）→ working；
 /// agent_message_chunk = 助手输出 → 文本问句收尾判 confirm，否则 done；
 /// tool_call/tool_call_update = 工具回合进行中 → working。
-pub(super) fn grok_tail_state(lines: &[String]) -> &'static str {
+pub fn grok_tail_state(lines: &[String]) -> &'static str {
     for line in lines.iter().rev() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;

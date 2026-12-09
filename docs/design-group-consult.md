@@ -1,9 +1,9 @@
 # Mesa 设计稿：研讨——同一个问题请几家 AI 一起看
 
-> 状态：**已拍板，一期已落地**（2026-11-11；用户：叫「研讨」、头像用所选模型的图标、其余按推荐、先做一期、是否结合多家评审由我定）。
+> 状态：**一期与专家身份进研讨已落地并沉淀进 `docs/conventions/pipeline.md`「研讨」；二期跨轮高级项待排期**（2026-11-11 立项，2026-12-04 补专家身份进研讨）。
 > 界面稿 `docs/archive/mockups/design-group-consult-mockup.html`（落地前的草图，实际界面以代码为准，差别见 §14）。
 > 起因：用户问「ClawChat 的哪些 Mesa 可以借鉴，创建群组？」。对照 ClawChat（`Lenka0605/ClawChat`，本地多 AI 群聊）与 Mesa 已有的
-> 项目内协作（`design-project-coordination.md`）、项目助手（`design-project-assistant.md`）、跨厂商复核（`design-research-moat.md` §3.1）后，
+> 项目内协作（`docs/archive/design/design-project-coordination.md`）、项目助手（`docs/archive/design/design-project-assistant.md`）、跨厂商复核（`design-research-moat.md` §3.1）后，
 > 推荐不照搬「什么都能干的群」，只做**只读、先各答各的、人收尾**的研讨。§11 列待拍板的几处。
 > 同日修订（用户追问「同一个 CLI 换不同模型研讨有什么区别」后要求改）：成员差别看**模型族**、能不能看项目看**CLI 外壳**，两件事分开；
 > 默认先保证模型族不同，再挑能看项目的外壳；成员按模型族起名。见 §3 第 6 条、§4.1、§5.2、§5.4。
@@ -44,7 +44,7 @@ ClawChat 没有、Mesa 要加的：**第一轮互相看不见**（防后答的�
 | 拆成几路做 | 出拆分方案、人批准一次开齐 | 不重叠。研讨不拆活 |
 | 换 Agent / 接力 | 一段对话换一家接着做 | 不重叠 |
 
-**为什么不做 ClawChat 式自由群**：11-03 的协调对话已经因为「为了协调另开一段对话没必要」并回工作台（`design-project-coordination.md` §11）；
+**为什么不做 ClawChat 式自由群**：11-03 的协调对话已经因为「为了协调另开一段对话没必要」并回工作台（`docs/archive/design/design-project-coordination.md` §11）；
 项目助手是问进度的唯一入口；群里的 AI 能写文件、互相派活，就绕过了隔离副本、评审和「AI 提议、人批准一次」。
 剩下真正需要「一屋子 AI」的，只有要几家各自判断的内容问题，这就是研讨。
 
@@ -240,7 +240,7 @@ ClawChat 没有、Mesa 要加的：**第一轮互相看不见**（防后答的�
 ## 12. 落地后同步的文档（2026-11-11 已同步）
 
 `docs/guide/user-guide.md` 新增「研讨」一节、§14.1 加词；`CHANGELOG.md`；`docs/conventions/pipeline.md` 新增「研讨」条（规矩 §3 的细则）；
-项目助手动作白名单（`design-project-assistant.md` §6 与代码）；`docs/code-structure.md` 新文件（`consult.rs`、`src/consult*.ts`、研讨视图组件）；
+项目助手动作白名单（`docs/archive/design/design-project-assistant.md` §6 与代码）；`docs/code-structure.md` 新文件（`consult.rs`、`src/consult*.ts`、研讨视图组件）；
 architecture §10 记本次拍板。
 
 ## 13. 验收清单（落地时逐条过）

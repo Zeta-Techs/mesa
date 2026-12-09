@@ -286,49 +286,61 @@ fn read_overrides_at(path: &Path) -> Vec<ModelCapsOverrideDto> {
 }
 
 #[tauri::command]
-pub fn list_model_capability_overrides() -> Vec<ModelCapsOverrideDto> {
-    override_path()
-        .map(|p| read_overrides_at(&p))
-        .unwrap_or_default()
+pub async fn list_model_capability_overrides() -> Vec<ModelCapsOverrideDto> {
+    tauri::async_runtime::spawn_blocking(|| {
+        override_path()
+            .map(|p| read_overrides_at(&p))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// 写单条覆盖（同前缀整条替换），返回写后的完整列表供前端刷新
 #[tauri::command]
-pub fn set_model_capability_override(
+pub async fn set_model_capability_override(
     entry: ModelCapsOverrideDto,
 ) -> Result<Vec<ModelCapsOverrideDto>, String> {
-    let mut entry = entry;
-    validate_override(&mut entry)?;
-    let Some(path) = override_path() else {
-        return Err("无法确定平台配置目录".into());
-    };
-    let mut list = read_overrides_at(&path);
-    match list.iter().position(|e| e.prefix == entry.prefix) {
-        Some(i) => list[i] = entry,
-        None => list.push(entry),
-    }
-    list.sort_by(|a, b| a.prefix.cmp(&b.prefix));
-    write_overrides_to(&path, &list)?;
-    Ok(list)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entry = entry;
+        validate_override(&mut entry)?;
+        let Some(path) = override_path() else {
+            return Err("无法确定平台配置目录".into());
+        };
+        let mut list = read_overrides_at(&path);
+        match list.iter().position(|e| e.prefix == entry.prefix) {
+            Some(i) => list[i] = entry,
+            None => list.push(entry),
+        }
+        list.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+        write_overrides_to(&path, &list)?;
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 删单条覆盖；返回写后的完整列表供前端刷新
 #[tauri::command]
-pub fn clear_model_capability_override(
+pub async fn clear_model_capability_override(
     prefix: String,
 ) -> Result<Vec<ModelCapsOverrideDto>, String> {
-    let prefix = prefix.trim().to_lowercase();
-    let Some(path) = override_path() else {
-        return Err("无法确定平台配置目录".into());
-    };
-    let mut list = read_overrides_at(&path);
-    let before = list.len();
-    list.retain(|e| e.prefix != prefix);
-    if list.len() == before {
-        return Ok(list);
-    }
-    write_overrides_to(&path, &list)?;
-    Ok(list)
+    tauri::async_runtime::spawn_blocking(move || {
+        let prefix = prefix.trim().to_lowercase();
+        let Some(path) = override_path() else {
+            return Err("无法确定平台配置目录".into());
+        };
+        let mut list = read_overrides_at(&path);
+        let before = list.len();
+        list.retain(|e| e.prefix != prefix);
+        if list.len() == before {
+            return Ok(list);
+        }
+        write_overrides_to(&path, &list)?;
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ===== 外部能力数据源（2026-08-26；查询链：用户覆盖 > 网关实测缓存 > 公共能力库 > 内置表） =====
@@ -886,15 +898,7 @@ fn model_db_status_sync() -> ModelDbStatusDto {
 
 /// 设置里填了、且格式有效的出网代理（国内网络直连 models.dev 基本连不上，2026-10-28 起下载能力库也走它）
 fn outbound_proxy() -> Option<String> {
-    if cfg!(test) {
-        return None;
-    }
-    let s = crate::settings::read_current();
-    s.outbound_proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && crate::settings::validate_outbound_proxy(p).is_ok())
-        .map(str::to_string)
+    crate::net::configured_outbound_proxy()
 }
 
 fn db_format_of(text: &str) -> i64 {
@@ -1045,11 +1049,17 @@ fn parse_litellm(v: &serde_json::Value) -> (CapsTable, PriceTable) {
 }
 
 async fn fetch_json(url: &str, timeout: std::time::Duration, via: Option<&str>) -> Result<serde_json::Value, String> {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
-    if let Some(p) = via {
-        builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| format!("出网代理不可用：{e}"))?);
-    }
-    let client = builder.build().map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let client = match via {
+        Some(p) => {
+            let no_proxy = crate::net::configured_outbound_proxy_pair().and_then(|(_, np)| np);
+            crate::net::client_builder()
+                .timeout(timeout)
+                .proxy(crate::settings::build_reqwest_proxy(p, no_proxy.as_deref())?)
+                .build()
+                .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?
+        }
+        None => crate::net::client(crate::net::Route::ProcessEnv, Some(timeout))?,
+    };
     let resp = client.get(url).send().await.map_err(|e| send_error_text(&e))?;
     if !resp.status().is_success() {
         return Err(format!("返回 HTTP {}", resp.status()));

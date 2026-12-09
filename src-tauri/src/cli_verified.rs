@@ -147,7 +147,7 @@ pub async fn cli_verified_advanced() -> BTreeMap<String, String> {
             return c.advanced.clone();
         }
     }
-    let Ok(client) = reqwest::Client::builder()
+    let Ok(client) = crate::net::client_builder()
         .timeout(FETCH_TIMEOUT)
         .user_agent("Mesa cli-verified (https://github.com/Zeta-Techs/mesa)")
         .build()

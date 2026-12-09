@@ -463,23 +463,7 @@ fn local_check_with_env(
     }
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[chars.len() - max..].iter().collect()
-    }
-}
-
-fn head_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[..max].iter().collect()
-    }
-}
+use crate::util::{head_chars_raw as head_chars, tail_chars_raw as tail_chars};
 
 fn exit_code_label(code: Option<i32>) -> String {
     match code {
@@ -898,7 +882,7 @@ async fn api_check(profile: &Profile, key: Option<&str>) -> ValidationCheckDto {
             .as_deref()
             .unwrap_or_else(|| default_base(profile, kind));
         let mut url = models_url(base, kind)?;
-        let client = reqwest::Client::builder()
+        let client = crate::net::client_builder()
             .timeout(API_TIMEOUT)
             .build()
             .map_err(|e| format!("创建 API 客户端失败: {e}"))?;
@@ -1395,7 +1379,7 @@ async fn probe_loaded_profile(
         }
     };
     let url = chat_url(&base, kind)?;
-    let client = reqwest::Client::builder()
+    let client = crate::net::client_builder()
         .timeout(API_TIMEOUT)
         .build()
         .map_err(|e| format!("创建 API 客户端失败: {e}"))?;

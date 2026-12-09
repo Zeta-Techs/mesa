@@ -63,9 +63,7 @@ pub(crate) struct InstSessionStore {
     credible: bool,
 }
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 fn session_path() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()
@@ -347,7 +345,7 @@ async fn fetch_via_session_ex(
     ua: &str,
     referer: Option<&str>,
 ) -> Result<ChannelFetch, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::net::client_builder()
         .timeout(FETCH_TIMEOUT)
         .user_agent(ua)
         .redirect(reqwest::redirect::Policy::none())

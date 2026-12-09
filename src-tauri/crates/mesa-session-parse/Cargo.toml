@@ -1,0 +1,13 @@
+[package]
+name = "mesa-session-parse"
+version = "0.2.3"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+# 只经 src/dirs.rs 用（沙盒家目录覆盖）；改名后直接写 dirs:: 编译不过
+os_dirs = { package = "dirs", version = "6" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zstd = "0.13"

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../settings-storage";
 import { AGENTS } from "../types";
 import { useAppStore } from "../store";
 import type {
@@ -1220,7 +1221,7 @@ function loadCachedPlanRows(): PlanQuotaDto[] {
   const mem = useAppStore.getState().planQuotaRows;
   if (mem.length > 0) return mem;
   try {
-    const raw = localStorage.getItem(PLAN_CACHE_KEY);
+    const raw = safeLocalGet(PLAN_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -1233,19 +1234,15 @@ function loadCachedPlanRows(): PlanQuotaDto[] {
 }
 
 function saveCachedPlanRows(rows: PlanQuotaDto[]) {
-  try {
-    if (rows.length === 0) localStorage.removeItem(PLAN_CACHE_KEY);
-    else localStorage.setItem(PLAN_CACHE_KEY, JSON.stringify(rows));
-  } catch {
-    // 本地配额满时忽略，不影响主流程
-  }
+  if (rows.length === 0) safeLocalRemove(PLAN_CACHE_KEY);
+  else safeLocalSet(PLAN_CACHE_KEY, JSON.stringify(rows));
 }
 
 function loadCachedWalletRows(): GatewayBalanceDto[] {
   const mem = useAppStore.getState().walletBalanceRows;
   if (mem.length > 0) return mem;
   try {
-    const raw = localStorage.getItem(WALLET_CACHE_KEY);
+    const raw = safeLocalGet(WALLET_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -1258,12 +1255,8 @@ function loadCachedWalletRows(): GatewayBalanceDto[] {
 }
 
 function saveCachedWalletRows(rows: GatewayBalanceDto[]) {
-  try {
-    if (rows.length === 0) localStorage.removeItem(WALLET_CACHE_KEY);
-    else localStorage.setItem(WALLET_CACHE_KEY, JSON.stringify(rows));
-  } catch {
-    // 忽略存储异常
-  }
+  if (rows.length === 0) safeLocalRemove(WALLET_CACHE_KEY);
+  else safeLocalSet(WALLET_CACHE_KEY, JSON.stringify(rows));
 }
 
 interface PlanQuotaCardProps {
@@ -1761,7 +1754,7 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
     getWalletBudgetsSnapshot,
   );
   const [hideQuota, setHideQuota] = useState(
-    () => localStorage.getItem("ccode.stats.hideQuota") === "1",
+    () => safeLocalGet("ccode.stats.hideQuota") === "1",
   );
 
   const updateWalletPrefs = useCallback((next: QuotaDisplayPrefs) => {
@@ -1777,7 +1770,7 @@ const WalletBalanceCard = memo(function WalletBalanceCard({
   const toggleHideQuota = useCallback(() => {
     setHideQuota((v) => {
       const next = !v;
-      localStorage.setItem("ccode.stats.hideQuota", next ? "1" : "0");
+      safeLocalSet("ccode.stats.hideQuota", next ? "1" : "0");
       return next;
     });
   }, []);
@@ -2380,7 +2373,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   );
   const [chartMetric, setChartMetric] = useState<ChartMetric>(
     () =>
-      (localStorage.getItem("ccode.stats.chartMetric") as ChartMetric) || "cost",
+      (safeLocalGet("ccode.stats.chartMetric") as ChartMetric) || "cost",
   );
   // 分布区「显示全部」只对当前页签生效：记下展开的是哪个页签，换页签自然回到先露 10 行
   const [distExpanded, setDistExpanded] = useState<DistView | null>(null);
@@ -2391,7 +2384,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
     return v;
   });
   const [currency, setCurrency] = useState<"$" | "¥">(
-    () => (localStorage.getItem("ccode.statsCurrency") as "$" | "¥") || "$",
+    () => (safeLocalGet("ccode.statsCurrency") as "$" | "¥") || "$",
   );
   const [stats, setStats] = useState<UsageStatsDto | null>(null);
   const [trend, setTrend] = useState<UsageTrendDto | null>(null);
@@ -2405,10 +2398,10 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   const [loading, setLoading] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
   const [showInternal, setShowInternal] = useState(
-    () => localStorage.getItem("ccode.stats.showInternal") === "1",
+    () => safeLocalGet("ccode.stats.showInternal") === "1",
   );
   const [chartMode, setChartMode] = useState<ChartMode>(() =>
-    localStorage.getItem("ccode.stats.chartMode") === "byAgent" ? "byAgent" : "total",
+    safeLocalGet("ccode.stats.chartMode") === "byAgent" ? "byAgent" : "total",
   );
   /** 活跃度区块的独立刷新信号：页级「刷新」重建索引后一并重拉（与 range 无关，不进 load） */
   const [activityRefresh, setActivityRefresh] = useState(0);
@@ -2416,20 +2409,20 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   // 订阅余量卡（智谱/Kimi/MiniMax 网关 + Claude/Codex/Grok/Kimi/Antigravity 官方多账号）：
   // 首屏从 store / 本地快照秒出，后台并发渐进刷新（plan-quota-partial），可见期 2 分钟自动轮询，手动刷新才 force
   const [planOpen, setPlanOpen] = useState(
-    () => localStorage.getItem("ccode.stats.planOpen") === "1",
+    () => safeLocalGet("ccode.stats.planOpen") === "1",
   );
   const [walletOpen, setWalletOpen] = useState(
-    () => localStorage.getItem("ccode.stats.walletOpen") === "1",
+    () => safeLocalGet("ccode.stats.walletOpen") === "1",
   );
   const togglePlanOpen = useCallback(() => {
     setPlanOpen((v) => {
-      localStorage.setItem("ccode.stats.planOpen", v ? "0" : "1");
+      safeLocalSet("ccode.stats.planOpen", v ? "0" : "1");
       return !v;
     });
   }, []);
   const toggleWalletOpen = useCallback(() => {
     setWalletOpen((v) => {
-      localStorage.setItem("ccode.stats.walletOpen", v ? "0" : "1");
+      safeLocalSet("ccode.stats.walletOpen", v ? "0" : "1");
       return !v;
     });
   }, []);
@@ -3022,7 +3015,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
   function toggleCurrency() {
     const next = currency === "$" ? "¥" : "$";
     setCurrency(next);
-    localStorage.setItem("ccode.statsCurrency", next);
+    safeLocalSet("ccode.statsCurrency", next);
   }
 
   const agentSessionsMap = useMemo(() => {
@@ -3077,7 +3070,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
               checked={showInternal}
               onChange={(checked) => {
                 setShowInternal(checked);
-                localStorage.setItem(
+                safeLocalSet(
                   "ccode.stats.showInternal",
                   checked ? "1" : "0",
                 );
@@ -3461,7 +3454,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                       value={effectiveChartMode}
                       onChange={(id) => {
                         setChartMode(id);
-                        localStorage.setItem("ccode.stats.chartMode", id);
+                        safeLocalSet("ccode.stats.chartMode", id);
                       }}
                     />
                   )}
@@ -3473,7 +3466,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                       value={metric}
                       onChange={(id) => {
                         setChartMetric(id);
-                        localStorage.setItem("ccode.stats.chartMetric", id);
+                        safeLocalSet("ccode.stats.chartMetric", id);
                       }}
                     />
                   )}

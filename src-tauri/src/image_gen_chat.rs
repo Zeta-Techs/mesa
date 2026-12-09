@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const TAB_ENV: &str = "MESA_IMAGE_TAB";
 const CHOICES_FILE: &str = "image-gen-chats.json";
@@ -134,10 +133,7 @@ fn clean_session(raw: Option<&str>) -> Option<String> {
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    crate::util::now_ms_u64()
 }
 
 fn root() -> Result<PathBuf, String> {

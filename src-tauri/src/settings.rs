@@ -963,7 +963,9 @@ fn read_from(path: &Path) -> AppSettingsDto {
 fn write_to(path: &Path, settings: &AppSettingsDto) -> Result<(), String> {
     read_checked(path)?;
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    crate::profiles::atomic_write(path, &text)
+    let res = crate::profiles::atomic_write(path, &text);
+    invalidate_settings_cache();
+    res
 }
 
 /// 模型选择必须挂在还存在的功能配置上；专用配置清空时模型一并去掉。
@@ -1662,12 +1664,54 @@ pub(crate) fn clear_active_global(agent: &str) {
     }
 }
 
+#[derive(Default)]
+struct SettingsFileCache {
+    sig: Option<(PathBuf, Option<std::time::SystemTime>, u64)>,
+    settings: AppSettingsDto,
+}
+
+fn settings_file_cache() -> &'static std::sync::Mutex<SettingsFileCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<SettingsFileCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn invalidate_settings_cache() {
+    settings_file_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sig = None;
+}
+
 pub(crate) fn read_current_checked() -> Result<AppSettingsDto, String> {
     read_checked(&settings_path()?)
 }
 
 pub(crate) fn read_current() -> AppSettingsDto {
-    settings_path().map(|p| read_from(&p)).unwrap_or_default()
+    let Ok(path) = settings_path() else {
+        return AppSettingsDto::default();
+    };
+    let meta = std::fs::metadata(&path);
+    let mut guard = settings_file_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match meta {
+        Ok(m) => {
+            let cur_sig = (path.clone(), m.modified().ok(), m.len());
+            if guard.sig.as_ref() != Some(&cur_sig) {
+                guard.settings = read_from(&path);
+                guard.sig = Some(cur_sig);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            guard.settings = AppSettingsDto::default();
+            guard.sig = Some((path, None, 0));
+        }
+        Err(_) => {
+            return read_from(&path);
+        }
+    }
+    guard.settings.clone()
 }
 
 pub(crate) fn current_with_defaults() -> AppSettingsDto {

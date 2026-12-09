@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { safeLocalGet, safeLocalSet } from "../settings-storage";
 import { MessageSquare, PanelLeftOpen } from "lucide-react";
 import { ChatSwitcherButton, useCurrentChatLabel } from "./ChatSwitcher";
 import { NAV_GROUPS, NAV_BOTTOM, type NavItem } from "../navigation";
@@ -139,8 +140,8 @@ export default function TopNavCapsule({
   // 收不收仍由状态机按指针/焦点判：鼠标离开或焦点离开后照旧按 delay 收起。
 
   useEffect(() => {
-    if (localStorage.getItem(HINT_KEY) === "1") return;
-    localStorage.setItem(HINT_KEY, "1");
+    if (safeLocalGet(HINT_KEY) === "1") return;
+    safeLocalSet(HINT_KEY, "1");
     setHintVisible(true);
     const id = window.setTimeout(() => setHintVisible(false), 3200);
     return () => window.clearTimeout(id);

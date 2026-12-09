@@ -709,7 +709,7 @@ pub async fn inst_browser_open(
                     if !q.iter().any(|x| {
                         x.open_url == p.open_url
                             && x.title == p.title
-                            && x.project_root == p.project_root
+                            && crate::paths::same_path(&x.project_root, &p.project_root)
                     }) {
                         q.push(p);
                     }
@@ -725,10 +725,11 @@ pub async fn inst_browser_open(
                 // 旧键不含 project_root 时后打开的项目被吞，下载收进先打开的项目，
                 // 用户在后一个项目里永远等不到（2026-09-17 审计）
                 let now = std::time::SystemTime::now();
-                if let Some(existing) = q
-                    .iter_mut()
-                    .find(|p| p.open_url == target && p.title == title && p.project_root == *root)
-                {
+                if let Some(existing) = q.iter_mut().find(|p| {
+                    p.open_url == target
+                        && p.title == title
+                        && crate::paths::same_path(&p.project_root, root)
+                }) {
                     existing.opened_at = now;
                 } else {
                     q.push(PendingCatch {
@@ -983,12 +984,7 @@ fn consider_file_guarded(app: &tauri::AppHandle, path: &Path) {
 /// 60 秒就当线程已死、重新起一个
 static WATCHER_BEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+use crate::util::now_secs_u64 as now_secs;
 
 fn beat() {
     WATCHER_BEAT.store(now_secs(), std::sync::atomic::Ordering::Release);
@@ -1240,7 +1236,9 @@ fn consider_file(app: &tauri::AppHandle, path: &Path) {
                     let title = kept.title.clone();
                     let root = kept.project_root.clone();
                     q.retain(|x| {
-                        !(x.open_url == url && x.title == title && x.project_root == root)
+                        !(x.open_url == url
+                            && x.title == title
+                            && crate::paths::same_path(&x.project_root, &root))
                     });
                 }
                 save_pendings(&q);
@@ -1256,7 +1254,9 @@ fn consider_file(app: &tauri::AppHandle, path: &Path) {
                     let title = kept.title.clone();
                     let root = kept.project_root.clone();
                     q.retain(|x| {
-                        !(x.open_url == url && x.title == title && x.project_root == root)
+                        !(x.open_url == url
+                            && x.title == title
+                            && crate::paths::same_path(&x.project_root, &root))
                     });
                 }
                 save_pendings(&q);

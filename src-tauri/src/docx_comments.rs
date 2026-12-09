@@ -90,14 +90,7 @@ fn runs_text(xml: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn clip(s: &str, cap: usize) -> String {
-    if s.chars().count() <= cap {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(cap).collect();
-    out.push('…');
-    out
-}
+use crate::util::clip_ellipsis as clip;
 
 /// 被批注的原文：commentRangeStart 到 commentRangeEnd 之间的文字；没有范围、或范围里没有字（点在空处的批注，
 /// 2026-11-07 真稿实测）取 commentReference 所在的那一段

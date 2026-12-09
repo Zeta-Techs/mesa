@@ -356,10 +356,12 @@ def _git_common_root(cwd):
     import subprocess
     try:
         proc = subprocess.run(
-            ["git", "rev-parse", "--git-common-dir"],
+            ["git", "-c", "core.quotepath=false", "rev-parse", "--git-common-dir"],
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
         if proc.returncode != 0:
@@ -566,7 +568,7 @@ def _curl_body(url, tmp):
         out = subprocess.run(
             [curl, "-sL", "--max-time", "180", "-A", "Mozilla/5.0", "-H", "Accept: application/pdf,*/*;q=0.8",
              "-o", str(tmp), "-w", "%{http_code}", url],
-            capture_output=True, text=True, timeout=200,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=200,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { usePolling } from "../polling";
 import { primaryActionClass } from "./PageFrame";
 import { confirmDialog } from "./ConfirmDialog";
 import { ReworkDialog, type ReworkFields } from "./StepLoop";
@@ -45,7 +46,7 @@ export default function ReworkOrderCard({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ text: string; tone: DispatchTone } | null>(null);
+  const [status, setStatus] = useState<{ text: string; tone: DispatchTone; phase?: string; terminal?: boolean } | null>(null);
 
   useEffect(() => {
     if (!projectPath) return;
@@ -70,20 +71,32 @@ export default function ReworkOrderCard({
     };
   }, [projectPath]);
 
-  useEffect(() => {
-    if (!record || !projectPath) return;
-    let stale = false;
-    const load = () =>
-      void dispatchStatus(record, projectPath)
-        .then((s) => !stale && setStatus(s))
+  const refreshStatus = useCallback(
+    (alive: () => boolean = () => true) => {
+      if (!record || !projectPath) return;
+      return dispatchStatus(record, projectPath)
+        .then((s) => {
+          if (alive()) setStatus(s);
+        })
         .catch(() => {});
-    load();
-    const timer = window.setInterval(load, 10_000);
+    },
+    [record, projectPath],
+  );
+  useEffect(() => {
+    if (!record || !projectPath) {
+      setStatus(null);
+      return;
+    }
+    let alive = true;
+    void refreshStatus(() => alive);
     return () => {
-      stale = true;
-      window.clearInterval(timer);
+      alive = false;
     };
-  }, [record, projectPath]);
+  }, [record, projectPath, refreshStatus]);
+  const statusTerminal = Boolean(
+    !record || !projectPath || record.echoed === "accepted" || status?.phase === "accepted" || status?.terminal,
+  );
+  usePolling((alive) => refreshStatus(alive), statusTerminal ? null : 10_000);
 
   const target = steps?.[order.toStep - 1];
   const from = order.fromStep ? steps?.[order.fromStep - 1] : undefined;

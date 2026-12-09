@@ -9,7 +9,7 @@ const MAX_BODY_CHARS: usize = 20_000;
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_PROMPTS: usize = 500;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptDto {
     pub id: String,
@@ -49,12 +49,7 @@ fn write_file(file: &PromptFile) -> Result<(), String> {
     crate::storage::atomic_write(&prompts_path()?, &bytes, true)
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
+use crate::util::now_ms;
 
 fn list_impl() -> Result<Vec<PromptDto>, String> {
     Ok(read_file()?.prompts)

@@ -891,14 +891,7 @@ fn gateway_error_message(text: &str) -> Option<String> {
     None
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[chars.len() - max..].iter().collect()
-    }
-}
+use crate::util::tail_chars_raw as tail_chars;
 
 /// 绑定 base_url → host（小写，剥 scheme/路径）；空或畸形返回 None
 fn endpoint_host(base_url: Option<&str>) -> Option<String> {
@@ -1865,7 +1858,7 @@ pub(crate) fn ai_inspect_readonly(
     // 附图所在目录也给需要 `--add-dir` 的家读（Claude / Kimi）
     for img in images {
         if let Some(parent) = std::path::Path::new(img).parent().map(|p| p.to_string_lossy().into_owned()) {
-            if !dirs.contains(&parent) {
+            if !dirs.iter().any(|d| crate::paths::same_path(d, &parent)) {
                 dirs.push(parent);
             }
         }
@@ -3562,7 +3555,7 @@ pub(crate) fn ai_assistant_agent(
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
         {
-            if !dirs.contains(&parent) {
+            if !dirs.iter().any(|d| crate::paths::same_path(d, &parent)) {
                 dirs.push(parent);
             }
         }
@@ -4531,15 +4524,11 @@ fn git_text(cwd: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_text_selected(cwd: &str, command: &[&str], paths: &[String]) -> Result<String, String> {
-    // 统一走二进制解析（GUI 打包版短 PATH 兜底），解析不到再退回裸名
-    let git = agents::resolve_binary("git").unwrap_or_else(|| PathBuf::from("git"));
-    let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
-        .arg(cwd)
-        .arg("--literal-pathspecs")
-        .args(command)
-        .arg("--")
-        .args(paths);
+    let mut cmd = crate::git_exec::git_command(cwd, ["--literal-pathspecs"])?;
+    if crate::git_exec::is_readonly_git_args(command) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    cmd.args(command).arg("--").args(paths);
     let out = cmd.output().map_err(|e| format!("执行 git 失败: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());

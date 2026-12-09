@@ -137,7 +137,7 @@ fn build_http_client(
     connect_timeout: Duration,
     timeout: Duration,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::net::client_builder()
         .connect_timeout(connect_timeout)
         .timeout(timeout);
     builder = match proxy {
@@ -554,12 +554,7 @@ pub(crate) fn invalidate_cache() {
     }
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
+use crate::util::now_secs;
 
 /// 有探测点的 Agent（设置页体检卡只列这些）
 #[tauri::command]
@@ -713,23 +708,27 @@ pub async fn route_check(
 
 /// 「记为常用出口」：以这家最近一次的出口地区为常用，清掉它的体检缓存好让下次重判
 #[tauri::command]
-pub fn route_accept_region(agent_id: String) -> Result<(), String> {
-    let _g = HISTORY_LOCK.lock().map_err(|e| e.to_string())?;
-    let mut h = read_history();
-    let region = h
-        .records
-        .get(&agent_id)
-        .and_then(|l| l.last())
-        .map(|r| r.region.clone())
-        .ok_or("还没有这家的出口记录")?;
-    h.accepted.insert(agent_id.clone(), AcceptedRegion { region, at: now_secs() });
-    write_history(&h);
-    if let Ok(mut c) = CACHE.lock() {
-        if let Some(map) = c.as_mut() {
-            map.retain(|k, _| !k.starts_with(&format!("{agent_id}|")));
+pub async fn route_accept_region(agent_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _g = HISTORY_LOCK.lock().map_err(|e| e.to_string())?;
+        let mut h = read_history();
+        let region = h
+            .records
+            .get(&agent_id)
+            .and_then(|l| l.last())
+            .map(|r| r.region.clone())
+            .ok_or("还没有这家的出口记录")?;
+        h.accepted.insert(agent_id.clone(), AcceptedRegion { region, at: now_secs() });
+        write_history(&h);
+        if let Ok(mut c) = CACHE.lock() {
+            if let Some(map) = c.as_mut() {
+                map.retain(|k, _| !k.starts_with(&format!("{agent_id}|")));
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -928,9 +927,7 @@ const PROXY_APPS: &[(&str, &str, &[&str])] = &[
     ("Hiddify", "Hiddify.app", &["Hiddify\\Hiddify.exe"]),
 ];
 
-/// 本机装了哪些常见代理客户端（修复「代理没在运行」用：给出「打开 XX」按钮）
-#[tauri::command]
-pub fn route_proxy_apps() -> Vec<ProxyAppDto> {
+pub(crate) fn route_proxy_apps_sync() -> Vec<ProxyAppDto> {
     let mut found = Vec::new();
     #[cfg(target_os = "macos")]
     {
@@ -960,13 +957,21 @@ pub fn route_proxy_apps() -> Vec<ProxyAppDto> {
     found
 }
 
+/// 本机装了哪些常见代理客户端（修复「代理没在运行」用：给出「打开 XX」按钮）
+#[tauri::command]
+pub async fn route_proxy_apps() -> Vec<ProxyAppDto> {
+    tauri::async_runtime::spawn_blocking(route_proxy_apps_sync)
+        .await
+        .unwrap_or_default()
+}
+
 /// 打开一个代理客户端：只认 route_proxy_apps 列出来的路径，不开任意程序
 #[tauri::command]
 pub async fn route_open_proxy_app(path: String) -> Result<(), String> {
-    if !route_proxy_apps().iter().any(|a| crate::paths::same_path(&a.path, &path)) {
-        return Err("不是已识别的代理软件".into());
-    }
     tauri::async_runtime::spawn_blocking(move || {
+        if !route_proxy_apps_sync().iter().any(|a| crate::paths::same_path(&a.path, &path)) {
+            return Err("不是已识别的代理软件".into());
+        }
         #[cfg(target_os = "macos")]
         let r = crate::process::background_command("open").args(["-a", &path]).status().map(|_| ());
         #[cfg(windows)]
@@ -1222,7 +1227,7 @@ mod tests {
             let r = tauri::async_runtime::block_on(fetch_json(&format!("https://rdap.db.ripe.net/ip/{ip}"), proxy.as_deref(), None));
             println!("RDAP {ip} → {:?}", r.as_ref().and_then(parse_rdap_country));
         }
-        println!("本机代理软件 → {:?}", route_proxy_apps());
+        println!("本机代理软件 → {:?}", route_proxy_apps_sync());
         let dead = tauri::async_runtime::block_on(probe(PROBE.url, Some("http://127.0.0.1:1"), None, true));
         println!("死代理 → {dead:?}");
         assert!(matches!(dead, ProbeOutcome::Failed(_) | ProbeOutcome::Timeout));

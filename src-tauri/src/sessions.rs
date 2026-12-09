@@ -105,196 +105,24 @@ fn watch_event_matches(paths: &[PathBuf], targets: &[String]) -> bool {
     })
 }
 
-// ===== 前端 DTO =====
+// ===== 前端 DTO 与解析原语（拆至独立无 Tauri 子包 mesa-session-parse） =====
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TokenUsageDto {
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionMetaDto {
-    pub agent: String, // "claude-code" | "codex"
-    pub session_id: String,
-    pub project_path: String,
-    /// 原始会话工作目录。`project_path` 可能因 worktree 归并而改写为主仓库，
-    /// 恢复会话必须优先使用这个值。
-    #[serde(default)]
-    pub cwd: Option<String>,
-    pub title: Option<String>,
-    pub created_at: Option<String>, // 文件里的 ISO 时间戳，或文件 mtime
-    pub updated_at: Option<String>,
-    pub file_path: String,
-    pub token_usage: Option<TokenUsageDto>,
-    pub cli_version: Option<String>,
-    // 以下来自 app.db 的 session_meta 表
-    pub pinned: bool,
-    pub archived: bool,
-    pub custom_title: Option<String>,
-    pub tags: Vec<String>,
-    pub alive: bool, // 源文件是否还在（不在则回放走快照）
-    /// Codex resume/fork 与 Grok compact/继续链长度（同一对话多个文件合并为一条）；无链为 1
-    pub chain_count: usize,
-    /// 会话发生在任务工作区（git worktree）里时的工作区名（§6.10）；project_path 同时改写为真实仓库
-    pub workspace: Option<String>,
-    /// 工作区名命中项目档案卡 steps[].workspaceName 时的流水线步骤名（RX3a 对话步骤化）；
-    /// 不匹配或无工作区为 None，前端回落显示 workspace 原名
-    #[serde(default)]
-    pub step_name: Option<String>,
-    /// AI 生成的会话摘要（session_meta.summary 列）
-    #[serde(default)]
-    pub summary: Option<String>,
-    /// 进行中：源文件 mtime（opencode 为 time_updated）在最近 60 秒内
-    #[serde(default)]
-    pub live: bool,
-    /// 会话来源；普通 CLI 为 cli，Mesa 无头 AI 为 ccode-ai。
-    #[serde(default = "default_session_source")]
-    pub source: String,
-    /// 内部 AI：provenance 命中，或 Mesa 自建 `ccode-ai-<uuid>` 临时 cwd（登记被清后的会话）。
-    /// 用量统计仍只认 provenance 表，不按路径改写。
-    #[serde(default)]
-    pub internal: bool,
-    /// 接力来源（P3 机制四）：该会话由哪个 agent 的哪个会话接力而来；非接力会话为 None
-    #[serde(default)]
-    pub handoff_from_agent: Option<String>,
-    #[serde(default)]
-    pub handoff_from_session: Option<String>,
-    /// 会话归卡（任务卡）：session_meta.task_id 列；未归卡为 None
-    #[serde(default)]
-    pub task_id: Option<String>,
-    /// task_id 命中所属项目档案卡 [[tasks]] 时由后端回填的卡片名；卡片已删容忍为 None
-    #[serde(default)]
-    pub task_name: Option<String>,
-    /// Codex rollout 元信息的 model_provider（"ccode" = Mesa 启动时 -c 内联定义的 provider，
-    /// 不写用户全局配置——恢复时必须挑带 Base URL 的配置重新注入定义，否则 codex 报
-    /// "Model provider `ccode` not found"）；其他 agent 或无记录为 None
-    #[serde(default)]
-    pub provider: Option<String>,
-    /// Mesa profile used to start this session when known; historical/external sessions may be null.
-    #[serde(default)]
-    pub profile_id: Option<String>,
-    /// 同一 agent 内的分叉来源（目前只有 Claude）：本会话从哪条会话的某一点分出来、
-    /// 而原会话之后还在继续写。直线接续合并成一条，不填这个字段
-    #[serde(default)]
-    pub forked_from: Option<String>,
-    /// 沉浸阅读区派的精读对话（照 Run 记录 task_kind=reader 认，runs::apply_reader_runs）：
-    /// 侧栏默认不列，项目菜单可打开（2026-11-06 用户）
-    #[serde(default)]
-    pub reader: bool,
-    /// 精读对话读的哪篇 PDF（复用键按篇之后才有；旧的按项目一个的为 None）：再点这篇精读时接回它
-    #[serde(default)]
-    pub reader_pdf: Option<String>,
-    /// 流程对话在这一步里是哪一段（侧栏按步骤分组、按角色起行名用，apply_step_meta 回填）
-    #[serde(flatten, default)]
-    pub step_meta: SessionStepMeta,
-    /// 接力对话（relay.rs apply_relay_chains）：先后经过的几家与各段；不是接力对话为空。拍平出线
-    #[serde(flatten, default)]
-    pub relay: SessionRelayMeta,
-    /// 标题是人手改的（session_meta.title_source=user）：侧栏照写人起的名字，不换成角色名
-    #[serde(default)]
-    pub title_by_user: bool,
-}
-
-/// 一段接力对话在列表里只占一行（代表 = 最后接手的那段）：用过的几家（按出现先后）与各段（docs/design-chat-relay.md §3.6）
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionRelayMeta {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub relay_agents: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub relay_segments: Vec<RelaySegmentRef>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RelaySegmentRef {
-    pub agent: String,
-    pub session_id: String,
-    pub title: Option<String>,
-    pub file_path: String,
-    pub updated_at: Option<String>,
-}
-
-/// 流程对话的步骤位置与角色（只用于显示，不写任何会话文件）。拍平进 SessionMetaDto 出线
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionStepMeta {
-    /// 这一步在项目档案卡 steps 里排第几（1 起）；步骤已删 / 不是流程对话为 None
-    #[serde(default)]
-    pub step_index: Option<u32>,
-    /// discuss（商量任务书）| work（干活）| lane（分路的一路）| merge（分路后的收尾）| round（某次开轮开的，起因见 round_kind）；认不出为 None
-    #[serde(default)]
-    pub step_role: Option<String>,
-    /// round 的起因：rework | followup | fresh | comments | catchup（`.ccode/step-rounds.jsonl`）
-    #[serde(default)]
-    pub round_kind: Option<String>,
-    /// 分路的第几路（1 起），只 lane 有
-    #[serde(default)]
-    pub lane_no: Option<u32>,
-    /// 这一路的做完标记（`.ccode/fanout/lane-<k>.done`）在不在
-    #[serde(default)]
-    pub lane_done: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockDto {
-    pub kind: String, // text | thinking | tool_use | tool_result
-    pub text: String,
-    pub tool_name: Option<String>,
-    /// 工具结果被 CLI 自己标成出错（Claude 的 is_error）：前端按失败显示，不再只靠猜结果开头的文字
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub is_error: bool,
-    /// 工具调用 id（tool_use 与 tool_result 两头都带）：前端按它配对、判断还在不在跑；
-    /// 来源没有就不带（前端退回按顺序配对）
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub call_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessageDto {
-    pub role: String, // user | assistant
-    pub blocks: Vec<BlockDto>,
-    pub timestamp: Option<String>,
-    pub usage: Option<TokenUsageDto>,
-    /// 来源给的消息 id（Claude 的行 uuid、Codex 的条目 id …）：前端拿它当稳定身份
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    /// 写这条回复时 Agent 所在的目录（Claude 每行的 cwd：它在 shell 里 cd 过就跟着变）：回复里的相对路径以它为基准，
-    /// 不是会话起点目录（2026-10-30 实证：cd 进 out/promo 后写的 [x.mp4](x.mp4) 按项目根解析成「文件不存在」）。来源没有就不带
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConversationPageDto {
-    pub messages: Vec<ChatMessageDto>,
-    /// 下一页的上界：文件会话为字节偏移，OpenCode 为 time_created。
-    pub cursor: Option<u64>,
-}
-
-// ===== 通用小工具 =====
-
-fn get_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(|x| x.as_str())
-}
-
-fn text_block(text: String) -> BlockDto {
-    BlockDto {
-        kind: "text".into(),
-        text,
-        tool_name: None,
-        is_error: false,
-        call_id: None,
-    }
-}
+pub use mesa_session_parse::{
+    BlockDto, ChatMessageDto, ConversationPageDto, RelaySegmentRef, SessionMetaDto, TokenUsageDto,
+};
+pub(crate) use mesa_session_parse::{
+    clean_block_text, collect_files, common_secret_token, default_session_source,
+    ends_with_question, get_str, iso_from_unix, iso_within_secs, mtime_fresh, mtime_iso, now_iso,
+    push_tool_result, read_head_only, read_head_tail, read_json_file, read_session_bytes,
+    redact_sensitive_text_with, stringify_payload, strip_mesa_launch_pack, strip_project_pack,
+    text_block, title_width, to_lines, usable_title, ZSTD_MAGIC,
+};
+#[cfg(test)]
+pub(crate) use mesa_session_parse::strip_image_gen_directive;
+#[cfg(test)]
+use mesa_session_parse::{
+    maybe_decompress, truncate_title, unwrap_pasted_content, unwrap_prompt_tags,
+};
 
 /// 判断一行文本是否为本地图片路径（与前端 `chat-image.ts imagePathFromLine` 同口径，用于内嵌图去重与失效路径替换）
 fn line_local_image_path(line: &str) -> Option<&str> {
@@ -376,323 +204,6 @@ fn merge_inline_image_paths(body: Option<String>, inline_paths: Vec<String>) -> 
     }
 }
 
-fn default_session_source() -> String {
-    "cli".into()
-}
-
-/// ASCII 标签的大小写不敏感查找：只把 ASCII 字母折叠成小写比较，
-/// 多字节字符（İ/ß 等 to_ascii_lowercase 后长度会变）不参与转换，
-/// 返回的始终是原串的字节下标，可安全切片。
-fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() || h.len() < n.len() {
-        return None;
-    }
-    (0..=h.len() - n.len()).find(|&i| {
-        h[i..i + n.len()]
-            .iter()
-            .zip(n.iter())
-            .all(|(a, b)| a.to_ascii_lowercase() == *b)
-    })
-}
-
-/// 按开闭标签处理一段：keep_inner 留下标签里的字（user_query）；
-/// false 整段丢掉（turn_aborted 是暂停机读标记，不是助手回复）。
-fn rewrite_tagged_block(text: &str, open: &str, close: &str, keep_inner: bool) -> String {
-    let mut s = text.to_string();
-    loop {
-        let Some(start) = find_ascii_ci(&s, open) else {
-            break;
-        };
-        let inner_at = start + open.len();
-        if let Some(rel) = find_ascii_ci(&s[inner_at..], close) {
-            let inner = s[inner_at..inner_at + rel].trim().to_string();
-            let after = inner_at + rel + close.len();
-            let mid = if keep_inner { inner } else { String::new() };
-            s = format!("{}{}{}", &s[..start], mid, &s[after..]);
-        } else if keep_inner {
-            s = format!("{}{}", &s[..start], &s[inner_at..]);
-            break;
-        } else {
-            s.truncate(start);
-            break;
-        }
-    }
-    s
-}
-
-/// Grok 等会把用户话包在 `<user_query>` 里；列表和回放只显示里面的话。
-/// Esc 暂停会写下 `<turn_aborted>…`——那是机读标记，不当成助手气泡。
-fn unwrap_prompt_tags(text: &str) -> String {
-    let s = rewrite_tagged_block(text, "<user_query>", "</user_query>", true);
-    rewrite_tagged_block(&s, "<turn_aborted>", "</turn_aborted>", false)
-        .trim()
-        .to_string()
-}
-
-/// 列表标题：折叠空白后截断到约 60 字符，避免多行 prompt 撑高列表。
-/// Claude Code 把多行粘贴的提问包成 `<pasted_content id="79fb">…</pasted_content id="79fb">` 写进会话文件
-/// （开头还带两个空行）。Mesa 聊天层发多行提问就是一次粘贴，所以几乎每条多行提问都带；
-/// 回放和标题只要里面的话。只认标签名后紧跟 `>` 或空白、且标签行内不换行的，防误伤正文里谈到这个词。
-/// 没找到收尾标签（尾部截断）就只去掉开头标签。无包装时原样返回，不动缩进。
-fn unwrap_pasted_content(text: &str) -> String {
-    const OPEN: &str = "<pasted_content";
-    const CLOSE: &str = "</pasted_content";
-    if find_ascii_ci(text, OPEN).is_none() {
-        return text.to_string();
-    }
-    // 取出一个完整标签 `<name ...>` 的结束下标（含 `>`）；属性里不得有换行或再开一个 `<`
-    fn tag_end(s: &str, name_end: usize) -> Option<usize> {
-        let next = s[name_end..].chars().next()?;
-        if next != '>' && !next.is_whitespace() {
-            return None;
-        }
-        let gt = s[name_end..].find('>')?;
-        let attrs = &s[name_end..name_end + gt];
-        (!attrs.contains('\n') && !attrs.contains('<')).then_some(name_end + gt + 1)
-    }
-    let mut s = text.to_string();
-    let mut from = 0;
-    let mut changed = false;
-    while let Some(rel) = find_ascii_ci(&s[from..], OPEN) {
-        let start = from + rel;
-        let Some(open_end) = tag_end(&s, start + OPEN.len()) else {
-            from = start + OPEN.len();
-            continue;
-        };
-        let (inner_end, after) = match find_ascii_ci(&s[open_end..], CLOSE)
-            .and_then(|r| tag_end(&s, open_end + r + CLOSE.len()).map(|e| (open_end + r, e)))
-        {
-            Some(pair) => pair,
-            None => (s.len(), s.len()),
-        };
-        let inner = s[open_end..inner_end].trim_matches('\n').to_string();
-        s = format!("{}{}{}", &s[..start], inner, &s[after..]);
-        from = start + inner.len();
-        changed = true;
-    }
-    if changed {
-        s.trim().to_string()
-    } else {
-        s
-    }
-}
-
-/// 一段文本块在展示前的清洗：所有人都剥 `<user_query>` / `<turn_aborted>`；
-/// 粘贴包装只在**用户**消息里剥（助手正文可能正在讲这个标签，不能动）
-fn clean_block_text(role: &str, text: &str) -> String {
-    let t = unwrap_prompt_tags(text);
-    if role == "user" {
-        unwrap_pasted_content(&t)
-    } else {
-        t
-    }
-}
-
-/// 标题字宽（半字为单位）：ASCII 算半个字，其余算一个字。自动起名的主题上限同口径（ai.rs theme_is_specific）
-pub(crate) fn title_width(text: &str) -> usize {
-    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
-}
-
-/// 回落标题（CLI 自带标题 / 首句）截到 24 字左右：英文两个字母算一个字
-fn truncate_title(text: &str) -> String {
-    const MAX_WIDTH: usize = 48;
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let t = normalized.trim();
-    if title_width(t) <= MAX_WIDTH {
-        return t.to_string();
-    }
-    let mut width = 0;
-    let head: String = t
-        .chars()
-        .take_while(|c| {
-            width += title_width(c.encode_utf8(&mut [0; 4]));
-            width <= MAX_WIDTH
-        })
-        .collect();
-    format!("{}…", head.trim_end())
-}
-
-/// 纯问候语判定（整条消息就是打招呼、没有实质内容）：列表标题拒识——
-/// 各解析器「title 为空才取」的守卫会顺势跳到下一条 user 消息（第二句实质 prompt）。
-/// 只精确匹配整条文本（折叠大小写、去尾部标点/语气符），「你好，帮我看看 ××」这类
-/// 问候+正事同条的不误伤。
-fn is_generic_greeting(text: &str) -> bool {
-    let t = text
-        .trim()
-        .trim_end_matches(['!', '！', '~', '～', '。', '.', '?', '？', '…', '，', ','])
-        .trim()
-        .to_lowercase();
-    matches!(
-        t.as_str(),
-        "hi" | "hello"
-            | "hey"
-            | "hiya"
-            | "howdy"
-            | "hi there"
-            | "hello there"
-            | "hey there"
-            | "你好"
-            | "您好"
-            | "嗨"
-            | "哈喽"
-            | "在吗"
-            | "在么"
-            | "喂"
-    )
-}
-
-/// Mesa 在项目里开对话时塞在第一句前面的项目上下文包（前端 project-context.ts composeLaunchPrompt / splitLaunchPrompt 镜像）：
-/// 不是人话。列表标题与自动起名只认分隔（单独一行 ----）后面你说的；只有包没有分隔的整条返回空串。
-/// 只认默认包头，自定义模板的包头认不出，照旧当人话。
-/// 接力抬头（relay_brief::RELAY_HEAD，换一家接着做时 Mesa 写在那句话前面）同样不是人话，一并剥掉；
-/// 聊天出图模式写在那句话前面的一行（点名出图模型）也剥掉
-pub(crate) fn strip_mesa_launch_pack(text: &str) -> &str {
-    let text = strip_before_separator(text, "你正在项目「");
-    strip_image_gen_directive(strip_before_separator(text, crate::relay_brief::RELAY_HEAD))
-}
-
-/// 聊天出图模式那一行的行首（前端 chat-image-gen.ts imageGenDirective 镜像）
-const IMAGE_GEN_DIRECTIVE_HEADS: [&str; 2] = [
-    "使用 image-gen 技能出图（出图模型 ",
-    "使用 image-gen 技能改图（出图模型 ",
-];
-
-/// 剥掉第一行的出图模式写法（行首对得上、以「）：」收尾才算），只留人说的
-pub(crate) fn strip_image_gen_directive(text: &str) -> &str {
-    let t = text.trim_start();
-    if !IMAGE_GEN_DIRECTIVE_HEADS.iter().any(|h| t.starts_with(h)) {
-        return text;
-    }
-    let (first, rest) = t.split_once('\n').unwrap_or((t, ""));
-    if first.trim_end().ends_with("）：") {
-        rest.trim_start()
-    } else {
-        text
-    }
-}
-
-/// 只剥项目说明，接力抬头留着（relay.rs 认抬头用）
-pub(crate) fn strip_project_pack(text: &str) -> &str {
-    strip_before_separator(text, "你正在项目「")
-}
-
-fn strip_before_separator<'a>(text: &'a str, head: &str) -> &'a str {
-    if !text.trim_start().starts_with(head) {
-        return text;
-    }
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        offset += line.len();
-        if line.trim() == "----" {
-            return text[offset..].trim_start();
-        }
-    }
-    ""
-}
-
-fn usable_title(text: &str) -> Option<String> {
-    let text = strip_mesa_launch_pack(text);
-    let title = truncate_title(&unwrap_pasted_content(&unwrap_prompt_tags(text)));
-    let lower = title.trim().to_ascii_lowercase();
-    let generic = matches!(
-        lower.as_str(),
-        "new session"
-            | "untitled"
-            | "untitled session"
-            | "session"
-            | "new chat"
-            | "新会话"
-            | "新对话"
-            | "未命名"
-            | "未命名会话"
-            | "未命名对话"
-    );
-    if title.is_empty()
-        || generic
-        || is_generic_greeting(&title)
-        || title.starts_with('<')
-        || title.starts_with("# AGENTS.md")
-        || title.starts_with("The following is the ")
-    {
-        None
-    } else {
-        Some(title)
-    }
-}
-
-fn masked_secret(secret: &str) -> String {
-    let tail: String = secret
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("[已隐藏密钥 ···{tail}]")
-}
-
-/// 常见密钥前缀检测（sk-/ghp_/AIza/AKIA 等，≥12 字符才命中）；mcp.rs 明文密钥拦截也用它
-pub(crate) fn common_secret_token(token: &str) -> Option<String> {
-    let start = token
-        .char_indices()
-        .find(|(_, c)| c.is_ascii_alphanumeric())
-        .map(|(i, _)| i)?;
-    let end = token
-        .char_indices()
-        .rev()
-        .find(|(_, c)| c.is_ascii_alphanumeric())
-        .map(|(i, c)| i + c.len_utf8())?;
-    let core = &token[start..end];
-    let value = core.rsplit_once('=').map(|(_, v)| v).unwrap_or(core);
-    let lower = value.to_ascii_lowercase();
-    let known_prefix = lower.starts_with("sk-")
-        || lower.starts_with("sk_")
-        || lower.starts_with("sk-ant")
-        || lower.starts_with("ghp_")
-        || lower.starts_with("gho_")
-        || lower.starts_with("github_pat_")
-        || lower.starts_with("glpat-")
-        || lower.starts_with("gsk_")
-        || lower.starts_with("xai-")
-        || lower.starts_with("xoxb-")
-        || lower.starts_with("xoxp-")
-        || value.starts_with("AIza")
-        || value.starts_with("AKIA")
-        // 裸 JWT（三段 base64url，中段足够长）——终端回放里第三方网关密钥常见形态
-        || (value.split('.').count() == 3
-            && value
-                .split('.')
-                .take(2)
-                .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            && value.split('.').nth(1).map(|s| s.chars().count()).unwrap_or(0) >= 12);
-    if !known_prefix || value.chars().count() < 12 {
-        return None;
-    }
-    let value_at = core.rfind(value).unwrap_or(0);
-    Some(format!(
-        "{}{}{}{}",
-        &token[..start],
-        &core[..value_at],
-        masked_secret(value),
-        &token[end..]
-    ))
-}
-
-pub(crate) fn redact_sensitive_text_with(text: &str, secrets: &[String]) -> String {
-    let mut out = text.to_string();
-    for secret in secrets {
-        if secret.chars().count() >= 8 && out.contains(secret) {
-            out = out.replace(secret, &masked_secret(secret));
-        }
-    }
-    out.split_inclusive(char::is_whitespace)
-        .map(|part| common_secret_token(part).unwrap_or_else(|| part.to_string()))
-        .collect()
-}
-
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
     redact_sensitive_text_with(text, &crate::profiles::stored_secrets())
 }
@@ -731,97 +242,8 @@ fn redact_conversation(messages: &mut Vec<ChatMessageDto>) {
     messages.retain(|message| !message.blocks.is_empty());
 }
 
-/// 工具结果尽量并入上一条 assistant（视觉上跟随发起调用的那条）；没有则单发一条 user
-fn push_tool_result(msgs: &mut Vec<ChatMessageDto>, blocks: Vec<BlockDto>, ts: Option<String>) {
-    if let Some(last) = msgs.last_mut() {
-        if last.role == "assistant" {
-            last.blocks.extend(blocks);
-            return;
-        }
-    }
-    msgs.push(ChatMessageDto {
-        role: "user".into(),
-        blocks,
-        timestamp: ts,
-        usage: None,
-        id: None,
-        cwd: None,
-    });
-}
-
-/// payload 字段可能是字符串也可能是对象，统一成文本
-fn stringify_payload(v: Option<&Value>) -> String {
-    match v {
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
-        None => String::new(),
-    }
-}
-
-pub(crate) fn to_lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-// ===== 时间格式化（避免仅为 mtime 格式化引入 chrono） =====
-
-/// Unix 秒 → ISO8601 UTC 字符串（Howard Hinnant 的 civil_from_days 算法）
-pub(crate) fn iso_from_unix(secs: u64) -> String {
-    let days = (secs / 86400) as i64;
-    let rem = secs % 86400;
-    let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
-    let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mo <= 2 { y + 1 } else { y };
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
-}
-
-pub(crate) fn now_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    iso_from_unix(secs)
-}
-
 pub(crate) fn expand_tilde(path: &str) -> String {
-    // 统一走方言层（~/ 与 ~\ 同等处理，注释见 paths::expand_tilde）
     crate::paths::expand_tilde(path)
-}
-
-fn mtime_iso(path: &Path) -> Option<String> {
-    let m = fs::metadata(path).ok()?.modified().ok()?;
-    let secs = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some(iso_from_unix(secs))
-}
-
-/// live 判定：mtime 距现在不超过 within_secs（文件正在被 agent 写入）
-fn mtime_fresh(path: &Path, within_secs: u64) -> bool {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .map(|e| e.as_secs() <= within_secs)
-        .unwrap_or(false)
-}
-
-/// `updated_at` 与 `iso_from_unix` 同形（`YYYY-MM-DDTHH:MM:SSZ`），字典序即时间序。
-fn iso_within_secs(iso: &str, within_secs: u64) -> bool {
-    let now = SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    iso >= iso_from_unix(now.saturating_sub(within_secs)).as_str()
 }
 
 /// live 是时间派生值：文件指纹缓存不得冻结它。出站现算——过了 60 秒就熄绿点。
@@ -862,168 +284,6 @@ fn refresh_scan_live(res: &mut ScanResult) {
     }
 }
 
-// ===== 文件读取（含 zstd） =====
-
-const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
-
-/// 按 magic 识别 zstd（Codex 旧会话会被后台压缩成 .jsonl.zst）；截断的压缩流保留已解码部分
-fn maybe_decompress(bytes: &[u8]) -> Vec<u8> {
-    if !bytes.starts_with(&ZSTD_MAGIC) {
-        return bytes.to_vec();
-    }
-    let Ok(mut decoder) = zstd::stream::read::Decoder::new(bytes) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        match decoder.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&buf[..n]),
-            Err(_) => break,
-        }
-    }
-    out
-}
-
-pub(crate) fn read_session_bytes(path: &Path) -> Option<Vec<u8>> {
-    let raw = fs::read(path).ok()?;
-    Some(maybe_decompress(&raw))
-}
-
-/// 扫描用窗口化读取：大文件不再全量读入内存——普通文件 seek 读头/尾窗；
-/// zstd（Codex 压缩会话）流式解码一遍，只保留头窗 + 尾窗环形缓冲，峰值内存 ~2×budget。
-/// 小文件（≤2×budget）照旧全读（含解压）。切片对齐与 head_tail_lines 同语义
-fn read_head_tail(path: &Path, budget: usize) -> Option<(Vec<String>, Vec<String>)> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = fs::File::open(path).ok()?;
-    let mut magic = [0u8; 4];
-    f.read_exact(&mut magic).ok()?;
-    if magic == ZSTD_MAGIC {
-        // zstd：解压后大小可能远超压缩文件（重复内容压到几 KB），不能按压缩体积走
-        // 小文件阈值——一律流式解码一遍，只保留头窗 + 尾窗滑窗，峰值内存 ~2×budget。
-        // 尾窗必须批量滑动（drain 让位 + extend_from_slice 接块尾，都是 memmove 级）：
-        // 逐字节 pop/extend 曾把 2.8GB 归档 zst 的开机扫描烧到 90 秒（2026-10-15 实证）
-        let f2 = fs::File::open(path).ok()?;
-        let mut dec = zstd::stream::read::Decoder::new(f2).ok()?;
-        let mut head: Vec<u8> = Vec::with_capacity(budget);
-        let mut tail: Vec<u8> = Vec::with_capacity(budget);
-        let mut total = 0usize;
-        let mut buf = [0u8; 65536];
-        loop {
-            match dec.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    total += n;
-                    let chunk = &buf[..n];
-                    if head.len() < budget {
-                        let take = (budget - head.len()).min(chunk.len());
-                        head.extend_from_slice(&chunk[..take]);
-                    }
-                    // 只需最后 budget 字节：先批量挤出超量前缀，再接本块尾部
-                    let keep = n.min(budget);
-                    let overflow = (tail.len() + keep).saturating_sub(budget);
-                    if overflow > 0 {
-                        tail.drain(..overflow);
-                    }
-                    tail.extend_from_slice(&chunk[n - keep..]);
-                }
-            }
-        }
-        let tail_v: Vec<u8> = tail;
-        if total <= budget {
-            // 解压后不足一窗：head 即全量
-            return Some((to_lines(&String::from_utf8_lossy(&head)), Vec::new()));
-        }
-        if total <= budget * 2 {
-            // 两窗之间：head=前 budget 字节，尾部缺口 = tail 的最后 (total-budget) 字节，拼出全量
-            let mut all = head;
-            all.extend_from_slice(&tail_v[2 * budget - total..]);
-            return Some((to_lines(&String::from_utf8_lossy(&all)), Vec::new()));
-        }
-        Some((align_head(&head), align_tail(&tail_v)))
-    } else {
-        let len = f.metadata().ok()?.len() as usize;
-        if len <= budget * 2 {
-            let raw = fs::read(path).ok()?;
-            return Some((to_lines(&String::from_utf8_lossy(&raw)), Vec::new()));
-        }
-        f.seek(SeekFrom::Start(0)).ok()?;
-        let mut head = vec![0u8; budget];
-        let n = f.read(&mut head).ok()?;
-        head.truncate(n);
-        f.seek(SeekFrom::Start((len - budget) as u64)).ok()?;
-        let mut tail = vec![0u8; budget];
-        let n = f.read(&mut tail).ok()?;
-        tail.truncate(n);
-        Some((align_head(&head), align_tail(&tail)))
-    }
-}
-
-/// 头窗对齐：截到最后一个换行（丢弃末尾半行）
-fn align_head(bytes: &[u8]) -> Vec<String> {
-    let end = bytes
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    to_lines(&String::from_utf8_lossy(&bytes[..end]))
-}
-
-/// 归档 zst 专用：只解到头窗满即停，不解剩余流。列表只需要元数据——title 与
-/// session_meta（cwd/id/version/forked/provider）全在头部，updated_at 本就取 mtime；
-/// 尾窗唯一用途是 token_usage，归档会话宁缺毋滥给 None（2026-10-16 拍板懒解压：
-/// Codex 批量压缩历史后，为尾窗整流解码 2.8GB 归档曾是冷启动的绝对大头）。
-/// 明文文件走与 read_head_tail 相同的 seek 头窗路径。
-fn read_head_only(path: &Path, budget: usize) -> Option<Vec<String>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = fs::File::open(path).ok()?;
-    let mut magic = [0u8; 4];
-    f.read_exact(&mut magic).ok()?;
-    if magic != ZSTD_MAGIC {
-        let len = f.metadata().ok()?.len() as usize;
-        if len <= budget * 2 {
-            let raw = fs::read(path).ok()?;
-            return Some(to_lines(&String::from_utf8_lossy(&raw)));
-        }
-        f.seek(SeekFrom::Start(0)).ok()?;
-        let mut head = vec![0u8; budget];
-        let n = f.read(&mut head).ok()?;
-        head.truncate(n);
-        return Some(align_head(&head));
-    }
-    let f2 = fs::File::open(path).ok()?;
-    let mut dec = zstd::stream::read::Decoder::new(f2).ok()?;
-    let mut head: Vec<u8> = Vec::with_capacity(budget);
-    let mut buf = [0u8; 65536];
-    loop {
-        match dec.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if head.len() < budget {
-                    let take = (budget - head.len()).min(n);
-                    head.extend_from_slice(&buf[..take]);
-                }
-                if head.len() >= budget {
-                    break; // 头窗已满即停：这是本函数存在的全部意义
-                }
-            }
-        }
-    }
-    Some(align_head(&head))
-}
-
-/// 尾窗对齐：从第一个换行之后起（丢弃开头半行）
-fn align_tail(bytes: &[u8]) -> Vec<String> {
-    let from = bytes
-        .iter()
-        .position(|&b| b == b'\n')
-        .map(|i| i + 1)
-        .unwrap_or(bytes.len());
-    to_lines(&String::from_utf8_lossy(&bytes[from..]))
-}
-
-/// 全量读取下的头/尾切分（read_head_tail 的参照实现，仅测试对照用）
 #[cfg(test)]
 fn head_tail_lines(bytes: &[u8], budget: usize) -> (Vec<String>, Vec<String>) {
     if bytes.len() <= budget * 2 {
@@ -1046,31 +306,6 @@ fn head_tail_lines(bytes: &[u8], budget: usize) -> (Vec<String>, Vec<String>) {
     )
 }
 
-/// max_depth 限制递归深度：Claude 会话文件直接在项目目录下（更深处的 subagents/workflows
-/// 目录是支线副本，不能当会话列出）；Codex 有 YYYY/MM/DD 分层，需要多几层
-fn collect_files(dir: &Path, max_depth: usize, out: &mut Vec<PathBuf>) {
-    if max_depth == 0 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            collect_files(&p, max_depth - 1, out);
-        } else {
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if name.ends_with(".jsonl") || name.ends_with(".jsonl.zst") {
-                out.push(p);
-            }
-        }
-    }
-}
-
 // ===== 各家会话解析：一家一个子模块（sessions/<家>.rs），父模块整体接回 =====
 
 mod claude;
@@ -1078,9 +313,6 @@ mod codex;
 mod gemini;
 mod qwen;
 mod kimi;
-mod codebuddy;
-mod cursor;
-mod grok;
 mod opencode;
 mod agy;
 
@@ -1090,9 +322,7 @@ use gemini::*;
 use qwen::*;
 pub(crate) use kimi::kimi_turn_end_after;
 use kimi::*;
-use codebuddy::*;
-use cursor::*;
-use grok::*;
+pub(crate) use mesa_session_parse::{codebuddy::*, cursor::*, grok::*};
 pub(crate) use opencode::*;
 pub(crate) use agy::*;
 
@@ -2473,10 +1703,6 @@ fn last_lines(path: &Path, budget: usize) -> Vec<String> {
     }
 }
 
-fn ends_with_question(text: &str) -> bool {
-    let t = text.trim_end();
-    t.ends_with('?') || t.ends_with('？')
-}
 
 fn claude_local_output_text(t: &str) -> bool {
     let t = t.trim_start();
@@ -2834,11 +2060,8 @@ fn opencode_tail_state(db_path: &Path, session_id: &str) -> &'static str {
     if part_ts == 0 && msg_ts == 0 {
         return "unknown";
     }
-    if part_ts >= msg_ts {
-        let row = DbRow {
-            names: last_part.as_ref().unwrap().0.clone(),
-            vals: last_part.unwrap().1,
-        };
+    if let Some((names, vals)) = last_part.filter(|_| part_ts >= msg_ts) {
+        let row = DbRow { names, vals };
         let data = row
             .as_str("data")
             .and_then(|d| serde_json::from_str::<Value>(&d).ok());
@@ -3294,7 +2517,9 @@ pub(crate) fn register_session_claim(claim_id: &str, agent: &str, cwd: &str) {
     // 启动命令是同步路径，不触发磁盘全量扫描；读取最近一次扫描持久保留的已知会话集合，
     // 即使超过 10 秒缓存窗口或刚调用过 invalidate_scan_cache，也照常排除启动前已有的旧会话。
     let excluded = known_session_ids_for(agent, &project_path);
-    let mut registry = session_claims().lock().unwrap();
+    let mut registry = session_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(assignment) = registry.assignments.remove(claim_id) {
         registry.used_sessions.insert(assignment);
     }
@@ -3549,7 +2774,9 @@ pub async fn session_resume_config(
 }
 
 pub(crate) fn release_session_claim_impl(claim_id: &str) {
-    let mut registry = session_claims().lock().unwrap();
+    let mut registry = session_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     registry.contexts.remove(claim_id);
     if let Some(assignment) = registry.assignments.remove(claim_id) {
         registry.used_sessions.insert(assignment);

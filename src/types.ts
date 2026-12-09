@@ -1,4 +1,17 @@
 import type { RoundCause } from "./step-loop";
+export type {
+  DetectResult,
+  EffortSpecDto,
+  GitFileDto,
+  GitStatusDto,
+  HistoryEntryDto,
+  LogEntryDto,
+  ModelSwitchDto,
+  OfficialLoginSessionDto,
+  PortInfoDto,
+  PromptDto,
+  WorkspaceDiffDto,
+} from "./generated/dto.gen";
 
 export interface FileVersion {
   id: string;
@@ -112,20 +125,6 @@ export interface CreateOfficialAccountResult {
   loginCommand: string | null;
   loginEnv: Record<string, string>;
   alreadyConnected: boolean;
-}
-
-export interface OfficialLoginSessionDto {
-  sessionId: string;
-  agent: string;
-  bindingId: string | null;
-  method: string;
-  status: "running" | "succeeded" | "failed" | "cancelled" | "terminal_required";
-  authUrl: string | null;
-  deviceCode: string | null;
-  exitCode: number | null;
-  error: string | null;
-  logLines: string[];
-  needsTerminal: boolean;
 }
 
 export type ProbeStatus = "never" | "passed" | "failed";
@@ -620,25 +619,6 @@ export interface GatewayProbeDto {
   checks: ValidationCheckDto[];
 }
 
-export interface DetectResult {
-  id: string;
-  binaryPath: string | null;
-  version: string | null;
-  /** 该 CLI 有进程级只读参数（--permission-mode plan / -s read-only 之类）。Qwen / OpenCode 还要本机版本够
-   *  （0.25.3 / 1.19.3，agents::readonly_min_version）。false = 版本不够 / 查不到：只读开聊会被启动闸拒绝
-   *  （agents::validate_launch_compatibility），徽标置灰、想法区标「X 不能只读开聊」——
-   *  九家 readonly_args 均非空，旧「只剩 prompt 软约束」的回落已不存在（2026-10-26 核对） */
-  readonlySupported: boolean;
-  /** 能在启动参数里指定的原生权限档（agent_specs permission_args）：ask 请求批准 / auto 帮我批准 / full 完全访问 */
-  permissionModes: string[];
-  /** 运行中模型切换命令（终端状态栏模型菜单；null = 无机制不显示） */
-  modelSwitch: { kind: "direct" | "picker"; command: string } | null;
-  /** 运行中思考档调节（档位表 + 命令模板；null = 不显示「◈ 思考」控件） */
-  effort: { levels: string[]; command: string } | null;
-  /** TUI 的 Enter 需要 CSI-u 形式（kitty 键盘协议；kimi）——xterm 层与状态栏写入改写 */
-  submitCsiU: boolean;
-}
-
 /** 终端主工作区的显示层；仅运行时状态，不写入标签恢复数据。 */
 export type SurfaceMode = "chat" | "terminal";
 
@@ -947,18 +927,6 @@ export interface CitationHealthDto {
 }
 
 /** 端口运行时监控（portwatch.rs）：一条 LISTEN 端口及其归属 */
-export interface PortInfoDto {
-  port: number;
-  protocol: string;
-  pid: number;
-  process: string;
-  /** 进程工作目录（Windows 端恒为 null） */
-  cwd: string | null;
-  ownerKind: "workspace" | "project" | "range" | "other";
-  /** 白话归属文案（工作区 · xxx / 项目 · xxx / 端口段 … / 系统/其他），直接展示 */
-  ownerLabel: string;
-}
-
 export interface RepoDto {
   path: string;
   name: string;
@@ -1033,47 +1001,6 @@ export interface ResearchAcceptanceDto {
   sourceRevision?: string | null;
   sourceRoot?: string | null;
   sourceRunId?: string | null;
-}
-
-export interface GitFileDto {
-  path: string;
-  /** "M" | "A" | "D" | "R" | "??" */
-  status: string;
-  additions: number | null;
-  deletions: number | null;
-}
-
-/** 保存历史时间线条目（project_history：当前分支 first-parent 主线） */
-export interface HistoryEntryDto {
-  hash: string;
-  /** ISO 8601 提交时间 */
-  time: string;
-  author: string;
-  /** 提交信息首行 */
-  message: string;
-  /** numstat 汇总；merge commit 无 diff，恒为 0 */
-  files: number;
-  additions: number;
-  deletions: number;
-  merge: boolean;
-  /** 并入的分支名（解析不到为空串） */
-  mergedBranch: string;
-}
-
-/** 工作区任务累计 diff（merge-base(base, branch) 为基准，W3） */
-export interface WorkspaceDiffDto {
-  inWorkspace: boolean;
-  workspaceId: string;
-  workspaceName: string;
-  branch: string;
-  worktreePath: string;
-  baseBranch: string;
-  mergeBase: string;
-  files: GitFileDto[];
-  totalAdd: number;
-  totalDel: number;
-  /** 无头/定时 Run 的只读评审视图，不对应科研 workspaces 记录。 */
-  reviewOnly?: boolean;
 }
 
 /** 人工事项（步骤的人机分工清单，声明在 project.toml steps[].human_tasks）：

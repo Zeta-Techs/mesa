@@ -333,3 +333,46 @@
 
 - PTY 锁中毒：用 `unwrap_or_else(PoisonError::into_inner)` 小助手，不引入 `parking_lot`。
 - 协作桌只读角色：agy 担任只读角色时自动开隔离工作树。
+
+---
+
+## 9. 二轮深度补查增补清单与修正方案（2026-12-09 接手会话实证）
+
+> 对全仓前端、Rust 后端、随包内置 Python 技能脚本、全部 35 份设计稿引用链、面向用户文档与构建守门脚本做二轮逐行核查后，补入以下此前遗漏的实锤缺陷、跨模块复用点与工程前置约束：
+
+### 9.1 新增 P0 实锤缺陷（并入第一批修复）
+
+1. **Claude Code / Cursor 官方订阅在负责人私聊与项目群 `@` 中 100% 丢失只读看文件能力**：
+   - `src-tauri/src/project_group.rs:4214, 4498` 误将 Agent ID（`"claude-code"` / `"cursor"`）传给按可执行文件名查找的 `agents::resolve_binary`（实际二进制为 `"claude"` / `"cursor-agent"`），永远返回 `None` 静默退化为纯文本问答。应统一改走 `agents::resolve_profile_binary(&prof)` / `ai_inspect_readonly` 标准回落链。
+2. **密钥读取无缓存放大 + 同步 Tauri 命令阻塞主线程**：
+   - `profiles::stored_secrets()` 无 mtime 缓存，每次 `redact_sensitive_text` 都同步读 `keys.json` 与 `mcp-keys.json`（单次 `get_app_log(500)` 主线程同步读盘高达 2000 次）；
+   - `logbuf`（`get_app_log` / `export_app_log`）、`feedback`（`feedback_error_log` / `set_feedback_smtp_secret` / `clear_feedback_smtp_secret`）、`pricing`（`read_pricing_file` / `write_pricing_file`）、`model_registry`（3 个 overrides 命令）、`session_secrets`（3 个写盘命令）、`route_check`（`route_accept_region` / `route_proxy_apps`）、`agents::clear_account_conflicts`、`pty::terminal_link_target`、`updater::install_method_preview`、`cli_permission::cli_default_permission`、`global_config::set_global_conflict`、`agent_specs`（`codex_win_sandbox_state` / `agent_capabilities`）、`model_aliases::official_model_aliases` 在主线程同步读盘 / `atomic_write`（fsync），需改为 `async fn` + `spawn_blocking` 并给 `stored_secrets()` 加 mtime 缓存。
+3. **非 `pty.rs` 的锁中毒 `SIGABRT` 与运行时切片 Panic**：
+   - `updater.rs:390, 407` 在 `Drop` 中 `.lock().unwrap()`（栈展开遇锁中毒会双重 panic 直接 `SIGABRT` 闪退），连同 `updater.rs`、`fs_tree.rs`、`agents.rs`、`sessions.rs` 共 22 处生产 `.lock().unwrap()` 统一改为 `PoisonError::into_inner`；
+   - `official_login.rs:140, 143, 157` 的 `strip_ansi` 遇 `ESC` 后紧跟多字节中文时落在 UTF-8 续字节上触发切片 panic；`sessions.rs:2834-2841` OpenCode 负时间戳 `None.unwrap()` panic。
+4. **Windows 中文环境内置 Python 脚本崩溃与跨平台路径比较漏项**：
+   - `lit_records.py:358, 566`、`render_pages.py:133, 246, 288`、`render_figure.py:193, 231` 共 7 处 `subprocess.run(..., text=True)` 漏传 `encoding="utf-8", errors="replace"`（中文 Windows 默认 GBK 解 UTF-8 必崩），且 `render_figure.py:231` Windows `file://` URI 格式非法、临时目录未清理；
+   - `research_tools.rs:161` 裸调 `which::which("quarto")`；`runs.rs`、`download_inbox.rs`、`workspaces.rs`、`usage.rs:1704`、`git_info.rs:2065`、`ai.rs:1868` 共 6 组跨来源路径比较未走 `paths::same_path` / `path_within` / `path_key`。
+5. **前端项目群跨项目串屏、丢草稿、事件监听泄漏与 `localStorage` 裸写崩溃**：
+   - `ProjectAssistantPanel.tsx` 在途提问未脱离组件托管，切项目会把项目 A 回答写进项目 B 界面与缓存，进私聊卸载即断；`ProjectAssistantPanel` 与 `OwnerDmView` 切项目/切成员时未隔离保存草稿；`OwnerDmView` 发送失败直接丢输入且不支持粘贴截图；`TeamChatFindBar` 缺中文输入法 `imeBlocksEnter` 守卫；
+   - `WorkOrderCard.tsx:163` / `ReworkOrderCard.tsx:81` 已完结历史派活卡仍每 10s 起 git 轮询，共 14 处后端轮询需改走 `polling.ts`；
+   - `file-watch.ts`、`FilePreviewEditor.tsx`、`FileTree.tsx`、`ProjectFilesView.tsx`、`App.tsx`、`PetApp.tsx`、`TerminalView.tsx:6186` 共 7 处异步 `listen()` 卸载竞态永久泄漏；
+   - `store.ts`、`TopNavCapsule.tsx`、`TerminalPage.tsx`、`TerminalView.tsx:7147`、`lit-watch.ts:79` 等裸调 `localStorage` 无 `try/catch` 保护，配额满时导致白屏或后台孤儿进程。
+
+### 9.2 新增「运行页聊天层 × 项目群聊 / 私聊 / 项目助手」底座合一（并入 P1 & P2）
+
+- **产品边界**：运行页聊天层绑定长驻可写终端（含权限审批与 TUI 切换），项目群聊/私聊为多人只读会议室与任务提议卡——**保留各自顶层外壳，打通 4 层共用底座**：
+  1. **后端只读流式问答底座**（`project_group` / `project_assistant` / `direct_agent` / `consult`）：统一连接解析（补齐 `preferred_ai_model` 与官方 `grok`/`agy` 只读检查）、统一流式取消注册表（补齐 `group_ask_member` 与 `assistant_mcp` 嵌套取消、修早到取消丢失）、统一流式 `step`/`text` 脱敏与 `direct-session.json` 落盘脱敏及嵌套子调用费用汇总。
+  2. **前端在途问答与按槽位草稿托管**：参照 `owner-dm-inflight.ts` 将项目助手与群 `@成员` 在途流移入组件外托管（带取消通道），并给助手/私聊接入按 `(项目, 槽位)` 隔离的 `composer-drafts` 持久化与失败回填保护。
+  3. **前端输入框与阅读导航共用件**：统一语音听写 `useComposerVoice`（修短词清洗丢失与发送丢弃缓冲）、草稿暂存 `useComposerStash`、自动增高文本框、贴图缩略与抓屏、带 IME 守卫的对话查找栏、左缘提问刻度轨、模型选择弹层共用查询 hooks。
+  4. **跨 Agent 派活内核**：`project_mail`（`tell`）与 `delegation`（委派单）统一复用 `agent_dispatch` 的密钥硬拒收与公共安全校验。
+
+### 9.3 文档、构建与 P3 拆包前置修正
+
+- **全套面向用户与工程文档对齐**：除 `user-guide.md` 与 `tutorial.md` 外，一并修正 `README.md`、`README.en.md`、`CONTRIBUTING.md`、`CommandPalette.tsx:589`（统一「发送反馈」）、删除 `docs/guide/` 下 3 张 0 引用死截图（`22.png` / `25.png` / `28.png`）与 `tutorial.md:310` 外露的内部备忘；`user-guide.md` 对齐设置页 3 组 14 分区、清理 25+ 处旧工作台残留与 4 处 `#2-工作台` 断链，并严格守护 `project_assistant.rs` 全部 32 个 `GUIDE_TOPICS` 锚点与 `模型 · 思考` 单测；同步修正 `agent-integration-matrix.md`、`design-system.md`、`agent-binding.md`、`architecture.md`、`code-structure.md` 中十家原生聊天层、八家 hooks、十家 MCP 与 26 个内置技能口径。
+- **构建防 OOM 与守门联动**：`package.json` 构建脚本补 `--max-old-space-size=6144`、`vite.config.ts` 设 `reportCompressedSize: false` 并将 `katex` / `highlight.js` 纳入首屏重包守卫；引入 `ts-rs` 生成目录 `src/generated/` 时同步在 `tests/repo-hygiene.test.ts` 与 `inventory.mjs` 排除生成目录，保留 `src/types.ts` 重导出门面。
+- **P3 拆 crate 真实依赖修正**：实测 `src-tauri/src/sessions/*.rs` 反向调用主包 `dirs`、`paths`、`clipboard`、`usage`、`workspaces`、`context_breakdown`、`model_registry`、`projects`、`pdf`、`updater` 共 10 个模块，直接外拆会循环依赖。修正为：先在 `src-tauri/Cargo.toml` 建立 `[workspace]`（显式声明 `default-members`，不挪到仓库根目录以保住 `mesa_helper` 产物路径，并同步升级 `repo-hygiene.test.ts`、`inventory.mjs`、`file-size-ratchet.json` 与 `.github/workflows/build.yml` `cargo test --workspace`），抽出零业务依赖底层基础包（路径规范化、沙盒目录、通用时间/哈希/字符截断/ANSI 剥离、敏感信息脱敏或解耦回调后的会话纯解析子包），实测对比拆前拆后增量编译耗时。
+- **P3 试点落地与增量编译实测（2026-12-09 `feat/repo-optimization`）**：已拆出零 Tauri 依赖子包 `src-tauri/crates/mesa-session-parse`（收纳跨平台基础层 `dirs.rs` / `paths.rs` / `util.rs`、会话共享 DTO、JSONL 与 `.jsonl.zst` 窗口化流式读取、标题清洗、密钥前缀打码，以及 `codebuddy.rs` / `cursor.rs` / `grok.rs` 三家会话解析器，主包 `sessions.rs` 减重 762 行至 5323 行）。同机热缓存下修改 `grok.rs` 单行注释实测：
+  - **拆分前**：`cargo test --lib --no-run` = **7.22 s**；
+  - **拆分后（子包独立测试构建）**：`cargo test -p mesa-session-parse --no-run` = **0.51 s**（提速约 **14.2 倍**；冷编译全套 23 个依赖 + 17 项单测仅 5.28 s）；
+  - **拆分后（连带根包重链）**：`cargo test --lib --no-run` = **10.16 s**。结论：对高频迭代且无 Tauri 依赖的解析/校验/协议层，继续按子包拆出并用 `-p <子包>` 做日常开发单测闭环收益极显著；后续可将 `clipboard::materialize_inline_image` 与 `pdf::is_whitelisted_existing_file` 改为回调注入后，把 `claude.rs` / `codex.rs` / `gemini.rs` / `qwen.rs` / `kimi.rs` / `opencode.rs` 一并迁入该子包。
