@@ -39,6 +39,14 @@ pub(crate) fn config_root() -> Option<PathBuf> {
     crate::dirs::config_dir().map(|dir| dir.join("ccode"))
 }
 
+/// 主本地库路径（`<config_root>/app.db`）：全部内部表共享这一处入口，
+/// 确保测试期 `redirect_config_root` 与默认隔离根对所有 `app.db` 打开点一律生效。
+pub(crate) fn app_db_path() -> Result<PathBuf, String> {
+    Ok(config_root()
+        .ok_or("无法确定平台配置目录")?
+        .join("app.db"))
+}
+
 #[cfg(test)]
 pub(crate) fn test_config_root() -> Option<PathBuf> {
     TEST_CONFIG_ROOT.with(|root| root.borrow().last().cloned())
@@ -793,6 +801,28 @@ mod tests {
 
         drop(held);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_db_path_follows_config_root_isolation() {
+        let default_db = app_db_path().expect("default test app.db path");
+        assert!(
+            default_db.starts_with(std::env::temp_dir()),
+            "默认测试 app.db 不得指向真实配置目录: {}",
+            default_db.display()
+        );
+        let custom = std::env::temp_dir().join(format!("ccode-db-iso-{}", uuid::Uuid::new_v4()));
+        {
+            let _guard = redirect_config_root(&custom);
+            assert_eq!(app_db_path().unwrap(), custom.join("app.db"));
+            // 经 sessions::open_db 打开也落入同一隔离目录（macOS 下 SQLite 返回 canonical /private/var）
+            let conn = crate::sessions::open_db().unwrap();
+            assert_eq!(
+                fs::canonicalize(conn.path().unwrap()).unwrap(),
+                fs::canonicalize(custom.join("app.db")).unwrap()
+            );
+        }
+        let _ = fs::remove_dir_all(&custom);
     }
 }
 

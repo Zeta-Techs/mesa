@@ -1825,7 +1825,7 @@ fn remove_mesa_grok_endpoint(doc: &mut toml_edit::DocumentMut, base_url: Option<
 /// Mesa 开过的 Grok 会话用的（模型 id, 绑定 id）：绑定取 Mesa 自己的 session_meta.profile_id，
 /// 模型取会话目录 summary.json 的 current_model_id（Grok 续聊按它找模型）。只读，最近的在前
 fn grok_session_models(grok_dir: &Path) -> Vec<(String, String)> {
-    let Some(db) = crate::storage::config_root().map(|r| r.join("app.db")).filter(|p| p.is_file()) else {
+    let Some(db) = crate::storage::app_db_path().ok().filter(|p| p.is_file()) else {
         return Vec::new();
     };
     let Ok(conn) = rusqlite::Connection::open_with_flags(

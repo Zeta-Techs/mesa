@@ -4315,7 +4315,7 @@ pub(crate) fn peek_events(run_id: &str, limit: usize) -> Result<Vec<(String, Str
 }
 
 fn readonly_db() -> Result<Connection, String> {
-    let path = crate::dirs::config_dir().ok_or("无法确定平台配置目录")?.join("ccode").join("app.db");
+    let path = crate::storage::app_db_path()?;
     let conn = Connection::open_with_flags(
         &path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,

@@ -451,10 +451,7 @@ pub struct BootstrapCommitDto {
 // ===== 注册表（app.db projects 表；建表风格同 workspaces::db_at） =====
 
 fn app_db_path() -> Result<PathBuf, String> {
-    Ok(crate::dirs::config_dir()
-        .ok_or("无法确定平台配置目录")?
-        .join("ccode")
-        .join("app.db"))
+    crate::storage::app_db_path()
 }
 
 fn ensure_projects_table(conn: &Connection) -> Result<(), String> {

@@ -148,10 +148,7 @@ pub(crate) fn watch_worktrees_root() -> Result<PathBuf, String> {
 }
 
 fn app_db_path() -> Result<PathBuf, String> {
-    Ok(crate::dirs::config_dir()
-        .ok_or("无法确定平台配置目录")?
-        .join("ccode")
-        .join("app.db"))
+    crate::storage::app_db_path()
 }
 
 fn db_at(path: &Path) -> Result<Connection, String> {
