@@ -1,0 +1,314 @@
+# Mesa 全仓优化审计（2026-12-09）
+
+> 范围：`src-tauri/src` 全部 Rust、`src` 全部前端、`tests`、构建与依赖、`docs` 全部文档与说明书。只出报告，**未改任何代码**。
+> 方法：脚本逐文件扫描（重复实现、风险模式、依赖、死代码、文案对照），再对命中的热点人工精读核实。凡写「已确认」的都有实测或源码行号；写「待核对」的是信号、未下结论。
+> 不评：审计期间另一会话正在改协作桌与新建 `src-tauri/src/agent_dispatch.rs`（未提交），这部分只记录与本报告直接相关的一处缺陷（§2.1），不评其余在途代码。
+> 本报告是问题与建议清单，**不是已拍板的方案**；要做的项拍板后再进 `docs/architecture.md` §10。
+
+## 0. 一页结论
+
+| 规模 | 数量 |
+|---|---|
+| Rust | 208 个文件 / 28.3 万行（单 crate）/ 2678 个测试 |
+| 前端 | 733 个 ts/tsx / 30.8 万行 / 3558 个测试 |
+| Tauri 命令 | 756 个（688 个 async） |
+| 文档 | 82 份 md / 5.5 MB；另有说明书截图 28 张 22 MB |
+
+**总体判断**：卫生面（死代码、脱敏、原子写、命令注册、代码地图覆盖）已经做得很好；问题集中在三处：
+
+1. **同一种基础能力各模块各写一份，且加固程度不一**：git 调用、HTTP 出站、跨 Agent 递话、小工具函数。已因此出了一个确定的缺陷（§2.1 中文文件名乱码）。
+2. **规模没有被结构消化**：单 crate 28 万行、前端 4 个组件各 7000～9500 行、1668 处字符串 `invoke`、2630 行手写镜像类型。
+3. **文档写成了流水账**：说明书 18.7 万字、单段最长近万字、带 300 多处「不再 / 以前 / 改为」式变更口吻；一个拍板同时写进 4～5 份文档。已确认说明书和教程有过时文案（§7）。
+
+**优先级建议**（详见 §8）：
+
+| 档 | 内容 | 量级 |
+|---|---|---|
+| P0 缺陷 | 中文文件名转义、PTY 锁中毒、说明书已确认的过时文案 | 1～2 天 |
+| P1 基础件 | 统一 git 执行器、统一出站客户端、小工具合并、密钥检查合一、派活单内核迁移 `tell` / 委派单、reqwest 合版本 | 1～2 周 |
+| P2 持续 | 前后端类型生成、巨型组件拆分、说明书压缩重写、文档单一事实源 | 分批 |
+| P3 构建 | Rust 拆 workspace 子 crate | 单独立项 |
+
+---
+
+## 1. 已经做得好的（保持，不要动）
+
+- **死代码几乎为零**：756 个命令全部有调用方；前端死导出 0；无条件 `#[allow(dead_code)]` 0；代码地图缺条目 0、条目指向不存在文件 0（`mesa-neat` 盘点）。只剩 `src/__conv-harness.tsx`（无人 import）与 `src/run-model.ts` 的 `inferTaskKind`（只剩测试引用）两处。
+- **脱敏集中**：58 个模块调用 `sessions::redact_sensitive_text`，各处的 `redact_*` 都是它的薄包装。
+- **原子写集中**：`storage::atomic_write`（0600、fsync、rename），`profiles::atomic_write` 只是转调；32 + 41 个文件在用。
+- **无头调模型集中**在 `ai.rs`（`ai_prompt_impl*`）。
+- **生产代码很少 panic 点**：剔除测试后 `unwrap()` 仅 151 处，集中在 `workspaces/scenarios.rs`（开发场景）与 `pty.rs`（见 §2.2）；前端 0 个 `any`、`console.*` 仅 2 处。
+- **进程启动基本合规**：裸 `Command::new` 只在 `process.rs` 本体、macOS 专属的 `agents/external_os.rs` 与 `pty.rs` 的 unix `kill/ps`。
+- **SQLite**：生产代码打开库基本都设了 `busy_timeout` 或只读标志。
+- **「十家 Agent」口径**与 `agent_specs.rs` 一致（10 个 CLI + 4 个桌面客户端）。
+
+---
+
+## 2. 代码：已确认的缺陷（建议先修）
+
+### 2.1 git 输出里的中文文件名被转义成八进制（已实测）
+
+- **现象**：未设 `core.quotepath=false` 时，`git status --short` 把 `综述初稿.md` 输出成 `"\347\273\274\350\277\260\345\210\235\347\250\277.md"`（本机全局未设该项，已实测复现）。
+- **受影响**：
+  - `src-tauri/src/agent_dispatch.rs:153` `run_git_ro`（另一会话在途新代码，协作桌改动摘要、`--scope` 越界核查都用它解析路径）。中文文件名会以转义串参与比对，**越界判定会误报或漏报**，回信里的文件名是乱码。
+  - 同样没设 `quotepath` 且自己起 git 进程的：`mobile_workbench.rs:1394` / `:1421`（手机端改动）、`dep_check.rs:117`、`ai.rs:4533`。是否解析路径需逐个确认。
+- **修法**：所有 git 调用统一带 `-c core.quotepath=false`（或改用 `-z` 输出）。根治见 §3.2。
+- **建议**：先通知在做 `agent_dispatch.rs` 的会话，在它提交前补上。
+
+### 2.2 PTY 管理器锁中毒会连带所有终端
+
+- `src-tauri/src/pty.rs` 生产代码里有 39 处 `.lock().unwrap()` / `cond.wait(..).unwrap()`（如第 155、274、286、293、309、402 行等）。
+- 任何一个持锁线程 panic，互斥锁就「中毒」，之后每次加锁都 panic，**全部终端失灵**，只能重启。
+- **修法**：统一成 `lock().unwrap_or_else(PoisonError::into_inner)` 的小助手（或换 `parking_lot::Mutex`，它没有中毒语义）。
+
+### 2.3 默认编队里的「只读指挥」其实能写文件
+
+- `src/collab-desk.ts:615`「代码攻关 4 栏」的统筹栏优先 `agy`、权限「先出方案」、不开独立工作树。
+- 但 agy 的 `--mode plan` 只靠提示词约束、没有进程沙箱（`docs/agent-integration-matrix.md:214`）。
+- **修法**：只读角色只分给有硬沙箱的 CLI；agy 当只读角色时自动放进隔离副本，或事后校验没有改动。`agent_dispatch.rs` 的只读能力表（Hard / Soft / Writable）正好可以用来卡这一点。
+
+### 2.4 协作桌在途派活只在内存
+
+- `desk_broker.rs:124` `PendingDelivery` 用进程内 `Instant`，broker 没有落盘。关窗或崩溃后，在途派活与「完工自动回信」都丢失。
+- 另一会话的 `agent_dispatch` 已开始给派活挂 Run 账本。**建议**在途状态也随之落盘，重启后能找回。
+
+---
+
+## 3. 代码：同一能力多份实现（合并点）
+
+### 3.1 跨 Agent 递话 / 派活：4 套通道
+
+| 通道 | 模块 | 进 Run 账本 | 密钥 | 上限 |
+|---|---|---|---|---|
+| 协作桌 `desk send` | `desk_broker.rs` | 否（在途改造中） | 只打码 | 20 轮、单条 12000 字 |
+| 同项目留话 `tell` | `project_mail.rs` | 是 | 只打码 | 只限长度 |
+| 项目群委派单 `rework` | `delegation.rs` | 否 | 拒收 | 每天 3 张、同时 1 件、全局 2 件、只有一层 |
+| 接力 | `relay.rs` / `handoff.rs` | 否 | 简报拒收 + 打码 | 深度上限 |
+
+- 另一会话已在建 `agent_dispatch.rs` 作为统一内核，先接协作桌。
+- **建议**：迁移顺序 `tell` → 委派单；接力只共享交接简报生成与脱敏，不强行改成派活单。委派单里按步骤类型判单类、只能往上游发这些科研专属规则，保留在 `delegation.rs`，作为叠加规则。
+
+### 3.2 git 执行：至少 9 个模块各自起 git 进程，环境加固不一致
+
+除 `git_info::run_git` / `run_git_owned` 外，自己起 git 进程的有：
+
+- `workspaces.rs`：370、389、411、5726、5748 行；
+- `coding.rs`：522、2122、2126 行；
+- `turn_checkpoints.rs:277`、`mobile_workbench.rs:1394` / `:1421`、`dep_check.rs:117`、`ai.rs:4533`；
+- `agent_dispatch.rs:153`（在途）。
+
+各模块的加固项对比：
+
+| 模块 | `GIT_OPTIONAL_LOCKS` | `quotepath` | 超时 |
+|---|---|---|---|
+| git_info | ✓ | ✓ | — |
+| workspaces | ✓ | ✓ | ✓ |
+| coding | ✓ | ✓ | ✓ |
+| turn_checkpoints | ✗ | ✓ | ✓ |
+| mobile_workbench | ✗ | ✗ | ✓ |
+| agent_dispatch / desk | ✓ | ✗ | ✗ |
+| dep_check / ai | ✗ | ✗ | 部分 |
+
+- **建议**：一个 `git_exec` 执行器，统一四件事：
+  1. 环境：`GIT_OPTIONAL_LOCKS=0`、`core.quotepath=false`、`GIT_TERMINAL_PROMPT=0`；
+  2. 超时与回收进程树（`kill_process_tree`）；
+  3. 只读白名单（`git_info::is_readonly_git_args` 已有）；
+  4. Windows 不弹窗。
+
+  其余模块只传参数。§2.1 这类缺陷会一次性消失。
+
+### 3.3 HTTP 出站：16 个文件 27 处各自建客户端，线路策略散落
+
+- 「读出站代理」的同一段代码复制了 5 份：`image_gen.rs:1024`、`mobile_workbench.rs:607`、`model_registry.rs:888`、`direct_llm.rs:1676`、`journal_metrics.rs:851`。其中只有 `direct_llm` 额外做了合法性校验，其余 4 份已经出现分叉。
+- 哪类请求走代理、哪类直连，是**有意设计**的：设置注释写明「网关 API 启动不走这条，国内中转被全局代理绕路常挂」；`grok_login.rs` 注释写明「与子进程同一份进程环境」。但这些策略散在各文件的注释里，没有一处能看全。
+- 只有 `direct_llm.rs:1663` 复用客户端（`shared_http_client`），其余每次请求重新握手 TLS。
+- **建议**：一个 `net` 模块按用途给客户端，例如 `client(Route::Official | Route::Gateway | Route::ProcessEnv | Route::Outbound, timeout)`。线路策略在一张表里声明，客户端按用途复用。也便于排查你本机代理（7897）相关的线路问题。
+
+### 3.4 小工具函数重复
+
+| 函数 | 份数 | 所在文件 |
+|---|---|---|
+| `now_ms` | 6 | chat_channel、gateway_balance、image_gen_chat、prompts、subscription_quota、turn_checkpoints |
+| `sha256_hex` | 5 | chat_channel、mobile_workbench、phone_drop、session_transfer、turn_checkpoints |
+| `tail_chars` | 5 | agent_dispatch、ai、ask_aside、peek、profile_validation |
+| `clip` / `clip_chars` | 5 + 3 | 字符截断，各家对多字节边界的处理需核对 |
+| `default_true` | 5 | serde 默认值 |
+| `iso_from_unix` / `now_secs` | 3 / 3 | 时间转换 |
+| `prune_backups` / `helper_exe` / `app_db_path` / `output_tail` | 各 3 | — |
+
+- **建议**：收进 `util`（或 `time` / `text` / `hash` 三个小模块）。截断类函数要统一按字符边界、带省略标记，避免切断 UTF-8。
+
+### 3.5 「内容里有密钥就拒收」有三套
+
+- `delegation.rs:236` / `:792` `check_order_no_secrets`、`project_group.rs:2965` `contains_secret_material`、`agent_dispatch.rs:84` `ensure_no_embedded_secrets`（在途）。
+- **建议**：以 `agent_dispatch` 那份为准，另外两处改为调用它。
+
+### 3.6 设置每次读盘
+
+- `settings::read_current()`（`settings.rs:1669`）每次都读文件并解析，35 个调用点，包括每次联网请求前读出站代理。
+- **建议**：按文件修改时间缓存。收益小，可与 §3.3 一起做。
+
+---
+
+## 4. 代码：性能与构建
+
+### 4.1 单 crate 28 万行
+
+- `src-tauri` 是一个 crate（含 2678 个测试），任何改动都会重编整个 crate；`target/debug` 曾堆到 146 G（记忆有记录）。
+- **建议**：拆 workspace 子 crate，先拆不依赖 tauri 的纯逻辑，例如会话解析 `sessions/*`、git 层、网关与配置注入、科研工具（EndNote / Zotero / 文献）。好处是增量编译、并行编译、模块边界由编译器强制。属于大工程，需单独立项。
+
+### 4.2 依赖重复
+
+- `reqwest` 同时编了 0.12（Mesa 自用）和 0.13（`tauri-plugin-updater` 带入），两套 HTTP 栈。
+- `Cargo.lock` 中同名多版本 crate 57 个（多数是 windows-* 系列，难以避免；`base64` ×3、`toml_edit` ×4、`rand` ×2、`png` ×2 值得看）。
+- **建议**：Mesa 升到 reqwest 0.13 去掉一套；改依赖后跑 `npm run gen:notices`。
+
+### 4.3 前端巨型组件
+
+| 组件 | 行数 | useState | useEffect | invoke |
+|---|---|---|---|---|
+| `pages/TerminalView.tsx` | 9539 | 96 | 53 | 109 |
+| `pages/ProfilesPage.tsx` | 7124 | 73 | — | 51 |
+| `pages/TerminalPage.tsx` | 6996 | — | 64 | 54 |
+| `components/StepFlow.tsx` | 6898 | — | 35 | — |
+
+- 状态都堆在顶层组件里，任一状态变化都可能让整棵子树重渲染；全仓只有 22 处 `memo(`。
+- 文件大小棘轮（`tests/fixtures/file-size-ratchet.json`）已经「只减不增」。
+- **建议**：按区域拆成带 `memo` 的子组件，状态下沉或改用 zustand selector；每拆一次同步下调棘轮上限。
+
+### 4.4 219 处关闭 `react-hooks/exhaustive-deps`
+
+- 这类禁用会导致闭包读到旧值，是「点了没反应 / 用了上一次的值」类 bug 的常见来源。
+- **建议**：新代码禁止新增；存量按 `useEvent` / ref 模式逐步替换，从 TerminalView（27 处）、TerminalPage（17 处）开始。
+
+### 4.5 轮询
+
+- `src/polling.ts` 已有可暂停的 `createPoller` / `usePolling`，但只有 20 个文件在用；另有 27 个文件用裸 `setInterval` 且不看页面是否可见。
+- 其中不少只是界面计时（耗时秒表、动画），**需要逐个甄别**真正轮询后端的那些，改用 `usePolling`，窗口隐藏时自动停。
+
+### 4.6 前端构建内存
+
+- CI 注释记录 `npm run build` 曾 OOM。巨型模块与产物分包值得一并看。
+
+---
+
+## 5. 代码：前后端契约
+
+- **1668 处字符串 `invoke`、222 个文件**；返回类型靠 `types.ts`（2630 行）手写镜像 Rust DTO；仓库里没有类型生成工具。命令改名、字段改名，tsc 都发现不了，只能靠 `mesa-neat` 盘点和测试兜底。
+  - **建议**：由 Rust 生成 TS 绑定（tauri-specta 或 ts-rs），命令名、参数、返回类型在编译期校验，可删掉大量手写类型。属于新增依赖，需拍板。
+- **双端镜像逻辑**：116 个文件、232 处「同口径 / 镜像」注释（如 `settings.rs` 的浅色主题判定与 `src/themes.ts`）。
+  - **建议**：能下沉后端的下沉；必须两边都有的，继续用共读夹具守门（已有机制）。
+- **localStorage**：36 个键散在 75 个文件，`settings-storage.ts` 已存在但多数绕过它。
+  - **建议**：一个带版本号与迁移的偏好存取层，键名集中登记。
+
+---
+
+## 6. 文档：可精简
+
+| 文件 | 体积 | 问题 |
+|---|---|---|
+| `docs/archive/architecture-decisions-2026-08-to-10.md` | 852 KB | 已归档，可接受 |
+| `docs/guide/user-guide.md` | 723 KB | 见 6.1 |
+| `CHANGELOG.md` | 596 KB | 已发布版本应移出主文件 |
+| `docs/code-structure.md` | 480 KB | 平均每个源文件约 500 字节说明，偏长 |
+| `docs/architecture.md` | 400 KB | §10 有 278 条、326 KB |
+| `docs/conventions/pipeline.md` / `terminal.md` / `design-system.md` | 348 / 248 / 244 KB | 单文件过大，Grep 命中的段落也很长 |
+| `docs/design-*.md` | 36 份 | 大半标「已落地」，13 份未标状态 |
+| `docs/guide/*.png` | 28 张 22 MB | 最大单张 3.2 MB；被引用的约 25 张 |
+
+### 6.1 说明书：写成了更新日志
+
+- **体量**：18.7 万字（约 400 页书的量）；单段最长 9994 字节；「运行页」一章 150 KB、「科研任务页」100 KB。
+- **变更口吻残留**：「不再」118 处、「以前 / 原来 / 之前」152 处、「改为 / 改成」43 处、CLI 版本号 11 处、日期 15 处。说明书应写「现在怎么用」，变化过程应写进 CHANGELOG。
+- **内部词外露**：例如协作桌一段 1268 字一口气写完，里面有「44px」「`$MESA_DESK_TOOL`」「零重启」「防撞车」「唤醒汇总」「脱敏最终回复」，违反说明书写法（对「你」说话、专业克制、无内部词）。
+- **它还影响项目助手**：说明书经 `project_assistant.rs:2401` `include_str!` 编进二进制，供项目助手检索。段落越长、实现细节越多，检索命中越不准。
+- **建议**：
+  - 按任务重组，每节「做什么 → 怎么点 → 要注意」；
+  - 实现细节移到 `docs/conventions`，变化过程移到 CHANGELOG；
+  - 目标体量约为现在的三分之一。
+
+  属于大改写，需拍板风格与节奏。可以分章做，每章改完跑 `cargo test project_assistant`。
+
+### 6.2 一个拍板写 4～5 遍
+
+- 以 12-09 协作桌为例：`product-decisions.md`（单条最长 4275 字节，全文 71 条、平均 713 字节）、`architecture.md` §10、`design-collab-desk.md`、CHANGELOG、说明书各写了一遍完整叙述。
+- **建议**单一事实源：
+  - `product-decisions` 只写规则，不写来龙去脉；
+  - §10 每条一两句加链接；
+  - 设计稿定稿落地后，把规则折进对应 `conventions`，原稿移 `docs/archive`。
+
+### 6.3 其余
+
+- **CHANGELOG**：已发布版本移到 `docs/archive/CHANGELOG-2026.md`，主文件只留近几版。注意发版脚本从 CHANGELOG 读更新说明，迁移要同步脚本。
+- **code-structure**：每个文件只留「职责一句 + 红线」，历史描述删掉。
+- **截图**：转 WebP 或压缩 PNG，删除未被引用的。预计可省 70% 以上。
+
+---
+
+## 7. 说明书正确性核对
+
+**方法**：
+
+- 把说明书里所有「」引号词条（1100 个）和加粗词（2077 个）逐个拿到前端、后端源码里找。
+- 「」词条有 270 个找不到，加粗词有 411 个找不到。其中大多数是举例、占位（N、……）或段首引导句，不是界面文字。
+- 对其中像界面文字的，逐条人工核对。
+
+**已确认过时**：
+
+| 位置 | 说明书写的 | 实际 |
+|---|---|---|
+| `docs/guide/tutorial.md:119` | 默认停在 **工作台** | 侧栏这一页叫「专家团」（2026-11-30 改名），`App.tsx` 里已无「工作台」导航名 |
+| `docs/guide/tutorial.md:198`、`user-guide.md:102` | 侧栏分组「资源与管理」 | 源码里没有这个分组名，侧栏现为「专家团 / 项目与对话 / 对话管理」等 |
+| `user-guide.md:446` | 页头写「状态截至」「尚未成功读取」 | 源码无此文案 |
+| `user-guide.md:1781` | 输入框下写「发一句就接着聊」 | 源码无此文案（只有「接着聊」类按钮） |
+| `user-guide.md:1973` | 协作桌「收到回信」卡片、「+ 加一栏」按钮 | 源码无这两个精确文案（有「加一栏」） |
+
+**文档之间互相矛盾**：
+
+- `docs/conventions/agent-workbench.md:28` 写「Claude 不会调度 Codex」；同文件第 26 行写「界面仍叫工作台」。前者与协作桌（一栏指挥另一栏）冲突，后者与导航「专家团」冲突。
+- `docs/architecture.md:806`（12-01「Agent 调 Agent」条）写「不设常驻协调 Agent、回执不叫醒 AI」，与协作桌「完工回信唤醒指挥栏」冲突。可以把协作桌界定为「人开桌、看得见、有轮次上限的临时指挥」，但需要写明。
+
+**待核对**：
+
+- `user-guide.md:134` / `:408` 引用系统设置「减少透明度」「减少动态效果」。macOS 中文系统里通常叫「降低透明度」「减弱动态效果」，需对照真机。
+
+**防再漂移的建议**：
+
+1. 约定说明书里**界面文字一律用「」**，加粗只用于段首引导句。
+2. 加一条测试：抽出说明书里的「」词条，在源码里做存在性检查，举例句放白名单。这样改界面文案而忘了改说明书时，测试会报红。
+
+---
+
+## 8. 建议路线
+
+### P0：缺陷，1～2 天
+
+1. 统一给所有 git 调用加 `core.quotepath=false`（§2.1），并通知在做 `agent_dispatch.rs` 的会话。
+2. PTY 锁中毒防护（§2.2）。
+3. 修 §7 已确认的过时文案；`agent-workbench.md` 两处矛盾写明口径。
+
+### P1：基础件，1～2 周，可并行
+
+4. `git_exec` 统一执行器（§3.2）。
+5. `net` 出站客户端与线路策略表（§3.3），顺带设置缓存（§3.6）。
+6. `util` 小工具合并（§3.4）、密钥检查合一（§3.5）。
+7. 派活单内核迁移 `tell` → 委派单（§3.1），在途派活落盘（§2.4），只读角色按能力表分配（§2.3）。
+8. reqwest 合到 0.13（§4.2）。
+
+### P2：分批持续
+
+9. 前后端类型生成（§5，需拍板引入依赖）。
+10. 巨型组件拆分与 `exhaustive-deps` 清理（§4.3、§4.4）；轮询甄别（§4.5）。
+11. 说明书按任务压缩重写（§6.1，需拍板风格）；文档单一事实源（§6.2）；说明书「」词条守门测试（§7）。
+12. CHANGELOG 归档、code-structure 瘦身、截图压缩（§6.3）。
+
+### P3：单独立项
+
+13. Rust 拆 workspace 子 crate（§4.1）。
+
+### 需要用户拍板的
+
+- 说明书压缩的目标体量与写法（按任务重组，还是逐章删减）。
+- 是否引入 tauri-specta / ts-rs 生成前端类型。
+- 是否拆 crate、何时拆。
+- 设计稿归档规则（落地即归档，还是保留到下个版本）。
