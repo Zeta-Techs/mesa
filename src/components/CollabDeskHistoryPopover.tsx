@@ -127,7 +127,7 @@ export default function CollabDeskHistoryPopover({
                       <FileDiff size={10.5} strokeWidth={1.8} aria-hidden="true" />
                       <span>对方目录真实改动</span>
                     </div>
-                    <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[10.5px] leading-snug text-l2">
+                    <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-micro leading-snug text-l2">
                       {item.changedFiles}
                     </pre>
                   </div>

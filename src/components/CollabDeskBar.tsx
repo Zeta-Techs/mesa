@@ -163,7 +163,7 @@ export default function CollabDeskBar({
               {roundCount}/{maxRounds} 轮
             </span>
             {history.length > 0 && (
-              <span className="rounded bg-cta/12 px-1 text-[10px] font-medium text-cta">
+              <span className="rounded bg-cta/12 px-1 text-micro font-medium text-cta">
                 {history.length}
               </span>
             )}
