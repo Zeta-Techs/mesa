@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-09 · 统一派活单公共内核（`agent_dispatch.rs`）与协作桌机械核验、`desk read --diff` 及规范边界对齐
+
+复盘 Mesa 现有四条跨 Agent 通信路径（协作桌 `desk_broker`、同项目留话 `project_mail::tell`、项目群委派单 `delegation`、会话接力 `relay/handoff`）在密钥拒收、工作账本、`--scope`/`--verify` 核查与只读能力判定上各自为政的问题，用户拍板按「先建公共内核让协作桌接入、不造第五套孤岛，后续再渐进迁移 `tell` 与 `delegation`」稳步落地：① **新建 `src-tauri/src/agent_dispatch.rs`**：集中收敛含密钥/令牌硬拒收（`ensure_no_embedded_secrets`，HTTP 400 直接拒发，对齐 §26.2 第 6 条）、十家 CLI 硬/软只读能力表（`classify_readonly_capability`，与前端 `collab-desk.ts` 跨端测试对账）、派发基线与增量 Git 统计、`--scope` 允许路径越界与软只读越权写盘核查、`--verify` 60 秒限时进程树机械验收（产出 `passed / failed / unverifiable` 三态置顶在回信首行）及 `runs` 账本建档收尾（`task_kind = "agent_dispatch"`，`internal = true`）；② **打通原生只读统筹与限流看代码改动**：`chat_channel/acp.rs` 在 `discuss` 硬只读档维持拦截一切写文件与常规 Shell 命令的同时，白名单放行单条无串联/无重定向/无命令替换的 `$MESA_DESK_TOOL desk ...` 与 `$MESA_PEEK_TOOL peek|tell ...`（支持单引号 heredoc `<<'EOF'`），消除「代码攻关 4 栏」只读架构统筹被自身权限拦住无法发单的死锁；`desk read <昵称> --diff [--file <路径>]` 直接复用 `peek.rs::render_workspace_diff_preview`（自动跳过 `.ccode/` 与 >150 行大文件、行数封顶 120/300 行并全量脱敏，`run_git_raw` 补齐 `GIT_OPTIONAL_LOCKS=0`）；③ **两处文档冲突正式收口**：`agent-workbench.md` 明确跨厂商中立指后台不设隐形总管，人亲手开桌且全程可见的多栏协作桌允许受控跨栏派活；`product-decisions.md` 与 `design-collab-desk.md` 明确 2026-12-01「回执不叫醒 AI」针对无人值守后台项目群委派，而多栏协作桌在先放行、20 次上限与总暂停护栏下由完工机械核验回信唤醒可见指挥栏属预期闭环。
+
 ### 2026-12-09 · Antigravity 官方号经 `agy acp` 物理只读通道纳入进程级只读五家（`INSPECT_AGENTS`）
 
 2026-12-09 在 `agy 1.5.27` 隔离目录实机验证：`agy -p` 非交互模式仍无法限制写盘（`ai::inspect_readonly_args("agy")` 维持 `None` 防误用），而官方 `agy acp` 在 `default` 模式（不传 `--dangerously-skip-permissions`、不切 `plan` 免在 `brain/` 写 `implementation_plan.md`）下，读/搜工具免审批直接执行、任何写文件（`edit`）或执行命令（`execute`）均发 `session/request_permission`，宿主硬回 `deny`/`cancelled` 后零文件写入且 `~/.gemini/antigravity-cli/acp-auth-state.json` 原封不动。据此新增 `src-tauri/src/agy_readonly.rs` 在 `ai::ai_inspect_readonly` 中接管 `agy`，并同步扩展前后端 6 处只读名单（`consult` / `ask_aside` / `project-assistant` / `reviewer`），让 Antigravity 官方账号合规进入研讨、只读审稿人、项目群专家与侧边提问（后台静默起名/翻译仍维持跳过 `agy` 的既有红线）。
