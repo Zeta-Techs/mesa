@@ -518,25 +518,86 @@ fn upstream_unpushed(path: &Path) -> (bool, u32, u32) {
     (true, ahead, behind)
 }
 
-/// 传入路径若是关联工作树（或仓库子目录），沿 `--git-common-dir` 归一化回主仓根路径，
-/// 保证 `is_primary`、新建工作树目录（`~/ccode/worktrees/<主仓名>/...`）与车道归属一致。
-fn resolve_primary_repo(path: &Path) -> PathBuf {
+/// 用 C 语言环境跑只读 `git for-each-ref`，保证 `%(upstream:track,nobracket)` 输出稳定英文（`ahead N` / `behind M` / `gone`）
+fn git_for_each_ref_heads(repo: &Path) -> String {
+    let Some(git) = crate::agents::resolve_binary("git") else {
+        return String::new();
+    };
+    let mut cmd = crate::process::background_command(git);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_MESSAGES", "C")
+        .env("LANGUAGE", "C")
+        .arg("-C")
+        .arg(repo)
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
+        .args([
+            "for-each-ref",
+            "--format=%(refname:short)\t%(upstream:short)\t%(upstream:track,nobracket)\t%(committerdate:iso-strict)",
+            "refs/heads",
+        ]);
+    match crate::process::capture_command(&mut cmd, T, 4 * 1024 * 1024) {
+        Ok(out) if !out.timed_out && out.status.is_some_and(|s| s.success()) => {
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+        _ => String::new(),
+    }
+}
+
+/// 解析 `%(upstream:track,nobracket)` 为 `(has_upstream, ahead, behind)`；
+/// 遇到非预期本地化文本时返回 None，由调用方安全回退到 `rev-list`。
+fn parse_upstream_track(upstream: &str, track: &str) -> Option<(bool, u32, u32)> {
+    if upstream.trim().is_empty() {
+        return Some((false, 0, 0));
+    }
+    let t = track.trim();
+    if t.is_empty() {
+        return Some((true, 0, 0));
+    }
+    if t == "gone" {
+        return Some((false, 0, 0));
+    }
+    let mut ahead = 0u32;
+    let mut behind = 0u32;
+    let mut matched_any = false;
+    for part in t.split(',') {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("ahead ") {
+            ahead = rest.trim().parse().ok()?;
+            matched_any = true;
+        } else if let Some(rest) = p.strip_prefix("behind ") {
+            behind = rest.trim().parse().ok()?;
+            matched_any = true;
+        } else {
+            return None;
+        }
+    }
+    matched_any.then_some((true, ahead, behind))
+}
+
+fn resolve_primary_repo_checked(path: &Path) -> (PathBuf, bool) {
     let canon = PathBuf::from(crate::projects::canonical_key(path));
     if !is_git_repo(&canon) {
-        return canon;
+        return (canon, false);
     }
     if let Some(common) = git_common_repo_path(&canon) {
         let p = PathBuf::from(common);
         if p.is_dir() && is_git_repo(&p) {
-            return PathBuf::from(crate::projects::canonical_key(&p));
+            return (PathBuf::from(crate::projects::canonical_key(&p)), true);
         }
     }
-    canon
+    (canon, true)
+}
+
+/// 传入路径若是关联工作树（或仓库子目录），沿 `--git-common-dir` 归一化回主仓根路径，
+/// 保证 `is_primary`、新建工作树目录（`~/ccode/worktrees/<主仓名>/...`）与车道归属一致。
+fn resolve_primary_repo(path: &Path) -> PathBuf {
+    resolve_primary_repo_checked(path).0
 }
 
 fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
-    let repo = resolve_primary_repo(repo);
-    if !is_git_repo(&repo) {
+    let (repo, is_repo) = resolve_primary_repo_checked(repo);
+    if !is_repo {
         return Ok(CodingOverviewDto {
             repo_path: repo.to_string_lossy().into_owned(),
             base_branch: String::new(),
@@ -556,6 +617,46 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
     let wt_rows = parse_worktree_list(&list);
     let repo_key = crate::paths::path_key(&repo.to_string_lossy());
 
+    // 一次 for-each-ref 批量取回所有本地分支的上游追踪、领先/落后计数与最近提交时间，
+    // 消除每个工作树和每个分支重复起 `rev-parse @{u}` / `rev-list` / `git log -1` 的子进程风暴
+    struct LocalRefInfo {
+        name: String,
+        upstream: String,
+        upstream_counts: Option<(bool, u32, u32)>,
+        last_commit_at: Option<String>,
+    }
+    let refs_raw = git_for_each_ref_heads(&repo);
+    let local_refs: Vec<LocalRefInfo> = refs_raw
+        .lines()
+        .filter_map(|line| {
+            if line.trim().is_empty() {
+                return None;
+            }
+            let mut cols = line.split('\t');
+            let name = cols.next().unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let upstream = cols.next().unwrap_or("").trim().to_string();
+            let track = cols.next().unwrap_or("").trim();
+            let commit_at = cols
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            Some(LocalRefInfo {
+                upstream_counts: parse_upstream_track(&upstream, track),
+                name,
+                upstream,
+                last_commit_at: commit_at,
+            })
+        })
+        .collect();
+    let ref_by_name: HashMap<&str, &LocalRefInfo> = local_refs
+        .iter()
+        .map(|r| (r.name.as_str(), r))
+        .collect();
+
     struct TreeFacts {
         dirty: bool,
         dirty_count: u32,
@@ -572,14 +673,34 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
             .iter()
             .map(|row| {
                 let base = base.as_str();
+                let ref_info = if row.detached || row.branch.is_empty() {
+                    None
+                } else {
+                    ref_by_name.get(row.branch.as_str()).copied()
+                };
                 scope.spawn(move || {
                     let (dirty, dirty_count) = dirty_facts(&row.path);
-                    let (ahead, behind) = if row.detached || row.branch.is_empty() {
+                    let (ahead, behind) = if row.detached || row.branch.is_empty() || row.branch == base {
                         (0, 0)
                     } else {
                         ahead_behind(&row.path, base, "HEAD")
                     };
-                    let (has_upstream, unpushed, upstream_behind) = upstream_unpushed(&row.path);
+                    let (has_upstream, unpushed, upstream_behind) = if row.detached || row.branch.is_empty() {
+                        (false, 0, 0)
+                    } else if let Some(info) = ref_info {
+                        info.upstream_counts.unwrap_or_else(|| upstream_unpushed(&row.path))
+                    } else {
+                        (false, 0, 0)
+                    };
+                    let last_at = ref_info
+                        .and_then(|info| info.last_commit_at.clone())
+                        .or_else(|| {
+                            if row.detached {
+                                last_commit_at(&row.path)
+                            } else {
+                                None
+                            }
+                        });
                     TreeFacts {
                         dirty,
                         dirty_count,
@@ -589,7 +710,7 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
                         unpushed,
                         upstream_behind,
                         merging: merging_at(&row.path),
-                        last_commit_at: last_commit_at(&row.path),
+                        last_commit_at: last_at,
                     }
                 })
             })
@@ -612,7 +733,7 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
             .collect()
     });
 
-    let mut by_branch: HashMap<String, (PathBuf, bool, bool)> = HashMap::new();
+    let mut by_branch: HashMap<String, (PathBuf, bool, bool, u32, u32)> = HashMap::new();
     let mut worktrees = Vec::new();
     let mut merging_cwd = None;
     for (row, facts) in wt_rows.iter().zip(tree_facts) {
@@ -627,7 +748,10 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
         };
         let is_base = !branch.is_empty() && branch == base;
         if !branch.is_empty() {
-            by_branch.insert(branch.clone(), (row.path.clone(), is_primary, facts.dirty));
+            by_branch.insert(
+                branch.clone(),
+                (row.path.clone(), is_primary, facts.dirty, facts.ahead, facts.behind),
+            );
         }
         if facts.merging && merging_cwd.is_none() {
             merging_cwd = Some(path_s.clone());
@@ -661,45 +785,31 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
         });
     }
 
-    let refs = git(
-        &repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname:short)\t%(upstream:short)",
-            "refs/heads",
-        ],
-    )
-    .unwrap_or_default();
     struct BranchLine {
         name: String,
         upstream: String,
+        upstream_counts: Option<(bool, u32, u32)>,
         wt_path: Option<PathBuf>,
         is_primary: bool,
         dirty: bool,
+        known_ab: Option<(u32, u32)>,
     }
-    let branch_lines: Vec<BranchLine> = refs
-        .lines()
-        .filter_map(|line| {
-            if line.trim().is_empty() {
-                return None;
-            }
-            let mut cols = line.split('\t');
-            let name = cols.next().unwrap_or("").trim().to_string();
-            if name.is_empty() {
-                return None;
-            }
-            let upstream = cols.next().unwrap_or("").trim().to_string();
-            let (wt_path, is_primary, dirty) = by_branch
-                .get(&name)
-                .map(|(p, prim, d)| (Some(p.clone()), *prim, *d))
-                .unwrap_or((None, false, false));
-            Some(BranchLine {
-                name,
-                upstream,
+    let branch_lines: Vec<BranchLine> = local_refs
+        .into_iter()
+        .map(|info| {
+            let (wt_path, is_primary, dirty, known_ab) = by_branch
+                .get(&info.name)
+                .map(|(p, prim, d, a, b)| (Some(p.clone()), *prim, *d, Some((*a, *b))))
+                .unwrap_or((None, false, false, None));
+            BranchLine {
+                name: info.name,
+                upstream: info.upstream,
+                upstream_counts: info.upstream_counts,
                 wt_path,
                 is_primary,
                 dirty,
-            })
+                known_ab,
+            }
         })
         .collect();
 
@@ -717,21 +827,29 @@ fn overview_at(repo: &Path) -> Result<CodingOverviewDto, String> {
                 let repo = repo.as_path();
                 let base = base.as_str();
                 scope.spawn(move || {
-                    let cwd = line.wt_path.as_deref().unwrap_or(repo);
-                    let (ahead, behind) = ahead_behind(cwd, base, &line.name);
-                    let (has_upstream, unpushed, upstream_behind) = if line.upstream.is_empty() {
-                        (false, 0, 0)
-                    } else if let Some(p) = line.wt_path.as_deref() {
-                        upstream_unpushed(p)
+                    let (ahead, behind) = if line.name == base {
+                        (0, 0)
+                    } else if let Some(ab) = line.known_ab {
+                        ab
                     } else {
-                        let spec = format!("{}...{}", line.upstream, line.name);
-                        let s = git(repo, &["rev-list", "--left-right", "--count", &spec])
-                            .unwrap_or_default();
-                        let mut parts = s.trim().split_whitespace();
-                        let b = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                        let a = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-                        (true, a, b)
+                        ahead_behind(repo, base, &line.name)
                     };
+                    let (has_upstream, unpushed, upstream_behind) =
+                        if let Some(counts) = line.upstream_counts {
+                            counts
+                        } else if line.upstream.is_empty() {
+                            (false, 0, 0)
+                        } else if let Some(p) = line.wt_path.as_deref() {
+                            upstream_unpushed(p)
+                        } else {
+                            let spec = format!("{}...{}", line.upstream, line.name);
+                            let s = git(repo, &["rev-list", "--left-right", "--count", &spec])
+                                .unwrap_or_default();
+                            let mut parts = s.trim().split_whitespace();
+                            let b = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                            let a = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                            (true, a, b)
+                        };
                     BranchFacts {
                         ahead,
                         behind,
@@ -2435,5 +2553,19 @@ mod tests {
             check_not_managed_workspace("/Users/me/ccode/worktrees/proj/ccode/draft", &managed)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn parse_upstream_track_covers_all_git_states_and_fallback() {
+        assert_eq!(parse_upstream_track("", ""), Some((false, 0, 0)));
+        assert_eq!(parse_upstream_track("origin/main", ""), Some((true, 0, 0)));
+        assert_eq!(parse_upstream_track("origin/main", "ahead 3"), Some((true, 3, 0)));
+        assert_eq!(parse_upstream_track("origin/main", "behind 5"), Some((true, 0, 5)));
+        assert_eq!(
+            parse_upstream_track("origin/main", "ahead 2, behind 7"),
+            Some((true, 2, 7))
+        );
+        assert_eq!(parse_upstream_track("origin/main", "gone"), Some((false, 0, 0)));
+        assert_eq!(parse_upstream_track("origin/main", "领先 2"), None);
     }
 }

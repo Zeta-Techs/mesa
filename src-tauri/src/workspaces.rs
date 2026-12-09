@@ -373,6 +373,9 @@ pub(crate) fn worktree_rows() -> Vec<WorktreeRow> {
 pub(crate) fn run_git(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
     let mut cmd = crate::process::background_command(git);
+    if crate::git_info::is_readonly_git_args(args) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
     cmd.arg("-C")
         .arg(repo)
         .args(["-c", "core.quotepath=false"])
@@ -389,7 +392,8 @@ pub(crate) fn run_git(repo: &Path, args: &[&str], timeout: Duration) -> Result<S
 pub(crate) fn run_git_porcelain(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
     let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("-C")
         .arg(repo)
         .args(["-c", "core.quotepath=false"])
         .args(crate::git_info::PLATFORM_GIT_CONFIG)
@@ -410,7 +414,8 @@ pub(crate) fn run_git_porcelain(repo: &Path, args: &[&str], timeout: Duration) -
 pub(crate) fn git_is_ancestor(repo: &Path, branch: &str, head: &str) -> Result<bool, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
     let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("-C")
         .arg(repo)
         .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(["merge-base", "--is-ancestor", branch, head])
@@ -1646,7 +1651,8 @@ fn conflict_probe(repo: &Path, base: &str, branch: &str) -> (Option<bool>, Vec<S
         return (None, vec![]);
     };
     let mut cmd = crate::process::background_command(git);
-    cmd.arg("-C")
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("-C")
         .arg(repo)
         .args([
             "merge-tree",

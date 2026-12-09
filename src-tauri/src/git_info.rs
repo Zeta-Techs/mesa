@@ -77,10 +77,60 @@ pub(crate) fn commit_identity_args(cwd: &Path) -> Vec<String> {
     args
 }
 
+/// 判定本次 git 参数是否严格只读：只读命令带上 `GIT_OPTIONAL_LOCKS=0`，
+/// 避免后台轮询 `git status`/`git diff` 时顺手抢 `.git/index.lock` 与用户或 Agent 的 git 写入撞锁。
+pub(crate) fn is_readonly_git_args(args: &[&str]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i];
+        if a == "-c" || a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        let rest = &args[i + 1..];
+        return match a {
+            "status"
+            | "diff"
+            | "diff-files"
+            | "diff-index"
+            | "diff-tree"
+            | "rev-parse"
+            | "rev-list"
+            | "log"
+            | "show"
+            | "for-each-ref"
+            | "merge-base"
+            | "merge-tree"
+            | "cat-file"
+            | "ls-files"
+            | "symbolic-ref"
+            | "describe"
+            | "shortlog"
+            | "blame" => true,
+            "worktree" => rest.first().copied() == Some("list"),
+            "branch" => {
+                !rest.iter().any(|x| matches!(*x, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "--delete" | "--move" | "--copy"))
+                    && rest.iter().any(|x| matches!(*x, "--show-current" | "--list" | "-l"))
+            }
+            "config" => rest.iter().any(|x| matches!(*x, "--get" | "--get-all" | "--list" | "-l")),
+            "remote" => rest.iter().any(|x| matches!(*x, "get-url" | "-v" | "--verbose" | "show")),
+            _ => false,
+        };
+    }
+    false
+}
+
 pub(crate) fn run_git(cwd: &str, args: &[&str]) -> Result<Output, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件，请先安装 git")?;
-    crate::process::background_command(git)
-        .arg("-C")
+    let mut cmd = crate::process::background_command(git);
+    if is_readonly_git_args(args) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    cmd.arg("-C")
         .arg(cwd)
         .args(["-c", "core.quotepath=false"])
         .args(PLATFORM_GIT_CONFIG)
@@ -3831,5 +3881,28 @@ mod tests {
         assert!(cdiff.text.contains("+brand new"));
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn readonly_git_args_classifier_marks_queries_only() {
+        assert!(is_readonly_git_args(&["status", "--porcelain=v1", "-b"]));
+        assert!(is_readonly_git_args(&["-c", "color.ui=false", "diff", "--numstat", "HEAD"]));
+        assert!(is_readonly_git_args(&["rev-parse", "--abbrev-ref", "HEAD"]));
+        assert!(is_readonly_git_args(&["for-each-ref", "refs/heads"]));
+        assert!(is_readonly_git_args(&["worktree", "list", "--porcelain"]));
+        assert!(is_readonly_git_args(&["branch", "--show-current"]));
+        assert!(is_readonly_git_args(&["config", "--bool", "--get", "commit.gpgsign"]));
+        assert!(is_readonly_git_args(&["remote", "get-url", "origin"]));
+
+        assert!(!is_readonly_git_args(&["add", "-A"]));
+        assert!(!is_readonly_git_args(&["commit", "-m", "msg"]));
+        assert!(!is_readonly_git_args(&["checkout", "main"]));
+        assert!(!is_readonly_git_args(&["switch", "main"]));
+        assert!(!is_readonly_git_args(&["merge", "--no-ff", "feat"]));
+        assert!(!is_readonly_git_args(&["--literal-pathspecs", "reset", "-q", "HEAD"]));
+        assert!(!is_readonly_git_args(&["worktree", "add", "/tmp/wt", "feat"]));
+        assert!(!is_readonly_git_args(&["worktree", "prune"]));
+        assert!(!is_readonly_git_args(&["branch", "-D", "feat"]));
+        assert!(!is_readonly_git_args(&["push", "-u", "origin", "main"]));
     }
 }
