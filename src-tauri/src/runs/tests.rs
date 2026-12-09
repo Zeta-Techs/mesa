@@ -1525,3 +1525,64 @@ fn interactive_launch_never_blocked_by_stale_run_on_tab() {
     std::fs::remove_dir_all(&dir).ok();
     assert!(failures.is_empty(), "挡路的组合：\n{}", failures.join("\n"));
 }
+
+#[test]
+fn prune_stale_run_leases_keeps_open_active_and_skips_empty_table() {
+    let dir = std::env::temp_dir().join(format!("ccode-lease-gc-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    let make_lease = |id: &str, make_old: bool| {
+        let name = format!("{:x}.lock", md5::compute(id.as_bytes()));
+        let p = dir.join(name);
+        let f = std::fs::File::create(&p).unwrap();
+        if make_old {
+            f.set_modified(old_time).unwrap();
+        }
+        p
+    };
+
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_schema(&conn).unwrap();
+
+    // 1) runs 表为空时绝不误删任何租约文件
+    let closed_old = make_lease("run-closed-old", true);
+    assert_eq!(
+        prune_stale_run_leases_in(&dir, &conn, std::time::Duration::from_secs(24 * 3600)),
+        0
+    );
+    assert!(closed_old.exists());
+
+    // 2) 写入未关闭、已关闭（旧/新）与持锁中的租约，核对只清过期且未持锁的已完结租约
+    let open_old = make_lease("run-open-old", true);
+    let closed_fresh = make_lease("run-closed-fresh", false);
+    let closed_locked = make_lease("run-closed-locked", true);
+    let insert_run = |id: &str, closed_at: Option<&str>| {
+        conn.execute(
+            "INSERT INTO runs(id,task_kind,task_ref,isolation_path,runtime,agent,permission,status,created_at,closed_at)
+             VALUES (?1,'scratch','t','/tmp','local_cli','codex','write_tree','completed','2026-12-01T00:00:00Z',?2)",
+            rusqlite::params![id, closed_at],
+        )
+        .unwrap();
+    };
+    insert_run("run-open-old", None);
+    insert_run("run-closed-old", Some("2026-12-01T01:00:00Z"));
+    insert_run("run-closed-fresh", Some("2026-12-08T01:00:00Z"));
+    insert_run("run-closed-locked", Some("2026-12-01T01:00:00Z"));
+
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&closed_locked)
+        .unwrap();
+    held.try_lock().unwrap();
+
+    let removed = prune_stale_run_leases_in(&dir, &conn, std::time::Duration::from_secs(24 * 3600));
+    assert_eq!(removed, 1);
+    assert!(!closed_old.exists(), "过期且未持锁的已关闭 Run 租约应清理");
+    assert!(open_old.exists(), "未关闭 Run 租约绝不能删");
+    assert!(closed_fresh.exists(), "未满 24h 的租约暂不删");
+    assert!(closed_locked.exists(), "正在持锁的租约绝不能删");
+
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}

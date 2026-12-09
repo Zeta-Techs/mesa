@@ -16,7 +16,27 @@ use std::time::{Duration, Instant};
 /// `cargo test` 就往真实 `gateways.json` 里塞 4 条 `api.example.com` 假网关（实测累计 68 条），
 /// 而且 `ensure_split_locked` 的密钥认领分支还可能改写真实 `keys.json`。
 pub(crate) fn config_root() -> Option<PathBuf> {
-    test_config_root().or_else(|| crate::dirs::config_dir().map(|dir| dir.join("ccode")))
+    if let Some(root) = test_config_root() {
+        return Some(root);
+    }
+    #[cfg(test)]
+    {
+        // 所有单元测试默认隔离到当前测试进程专属临时目录，彻底防止未显式 redirect_config_root 的用例
+        // 往用户真实配置目录写入 locks/project-*.lock、run-leases/ 或临时配置
+        static DEFAULT_TEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
+        Some(
+            DEFAULT_TEST_ROOT
+                .get_or_init(|| {
+                    std::env::temp_dir().join(format!(
+                        "ccode-test-config-root-{}",
+                        std::process::id()
+                    ))
+                })
+                .clone(),
+        )
+    }
+    #[cfg(not(test))]
+    crate::dirs::config_dir().map(|dir| dir.join("ccode"))
 }
 
 #[cfg(test)]
@@ -713,6 +733,67 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn default_test_config_root_never_points_to_real_user_config_dir() {
+        let root = config_root().expect("test config root");
+        assert!(
+            root.starts_with(std::env::temp_dir()),
+            "单元测试默认配置根必须落在系统临时目录，实际为: {}",
+            root.display()
+        );
+    }
+
+    #[test]
+    fn prune_stale_locks_keeps_fixed_active_fresh_and_locked_files() {
+        let dir = std::env::temp_dir().join(format!("ccode-lock-gc-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let old_time = std::time::SystemTime::now() - Duration::from_secs(48 * 3600);
+        let write_file = |name: &str, make_old: bool| {
+            let p = dir.join(name);
+            let f = fs::File::create(&p).unwrap();
+            if make_old {
+                f.set_modified(old_time).unwrap();
+            }
+            p
+        };
+
+        let fixed_a = write_file("profiles.lock", true);
+        let fixed_b = write_file("project-mail.lock", true);
+        let active_proj = write_file("project-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.lock", true);
+        let fresh_orphan = write_file("project-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.lock", false);
+        let locked_orphan = write_file("project-cccccccccccccccccccccccccccccccc.lock", true);
+        let stale_proj = write_file("project-dddddddddddddddddddddddddddddddd.lock", true);
+        let stale_help = write_file("help-wanted-0123456789abcdef.lock", true);
+        let stale_ver = write_file("file-versions-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.lock", true);
+        let stale_goal = write_file("goal-storage-ffffffffffffffffffffffffffffffff.lock", true);
+
+        // 模拟另一进程/调用方正持有 locked_orphan 的文件锁
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&locked_orphan)
+            .unwrap();
+        held.try_lock().unwrap();
+
+        let mut keep = std::collections::HashSet::new();
+        keep.insert("project-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.lock".to_string());
+
+        let removed = prune_stale_locks_in(&dir, &keep, Duration::from_secs(24 * 3600));
+        assert_eq!(removed, 4, "仅应清理 4 个过期且未持锁的哈希孤儿锁");
+        assert!(fixed_a.exists());
+        assert!(fixed_b.exists());
+        assert!(active_proj.exists());
+        assert!(fresh_orphan.exists());
+        assert!(locked_orphan.exists(), "正在持锁的文件绝不能删");
+        assert!(!stale_proj.exists());
+        assert!(!stale_help.exists());
+        assert!(!stale_ver.exists());
+        assert!(!stale_goal.exists());
+
+        drop(held);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -812,4 +893,136 @@ pub(crate) async fn response_bytes(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn is_lower_hex_of_len(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 仅识别按对象哈希命名的孤儿候选锁文件；固定命名的业务锁（profiles.lock、project-mail.lock 等）一律不动。
+fn is_prunable_entity_lock_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".lock") else {
+        return false;
+    };
+    if let Some(hex) = stem.strip_prefix("project-") {
+        return is_lower_hex_of_len(hex, 32);
+    }
+    if let Some(hex) = stem.strip_prefix("help-wanted-") {
+        return is_lower_hex_of_len(hex, 16);
+    }
+    if let Some(hex) = stem.strip_prefix("file-versions-") {
+        return is_lower_hex_of_len(hex, 32);
+    }
+    if let Some(hex) = stem.strip_prefix("goal-storage-") {
+        return is_lower_hex_of_len(hex, 32);
+    }
+    false
+}
+
+/// 在确认无持锁（`try_lock()` 成功）后安全移除已过期的旧锁文件；
+/// Windows 上须先释放句柄再删，Unix 上可在持锁期间直接 unlink 后再 drop。
+pub(crate) fn remove_if_unlocked_and_older(path: &Path, min_age: Duration) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return false;
+    }
+    let expired = meta
+        .modified()
+        .ok()
+        .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age >= min_age);
+    if !expired {
+        return false;
+    }
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(path) else {
+        return false;
+    };
+    if file.try_lock().is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let ok = fs::remove_file(path).is_ok();
+        drop(file);
+        ok
+    }
+    #[cfg(not(unix))]
+    {
+        drop(file);
+        fs::remove_file(path).is_ok()
+    }
+}
+
+/// 清理 `locks/` 下历史测试或已删除项目/目标遗留的哈希锁文件（仅 `try_lock` 成功且超过 `min_age` 才删）。
+pub(crate) fn prune_stale_locks_in(
+    locks_dir: &Path,
+    keep_names: &std::collections::HashSet<String>,
+    min_age: Duration,
+) -> usize {
+    let Ok(entries) = fs::read_dir(locks_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_prunable_entity_lock_name(&name) || keep_names.contains(&name) {
+            continue;
+        }
+        if remove_if_unlocked_and_older(&entry.path(), min_age) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// 开机后台清理 `locks/` 历史哈希锁残留（如旧测试遗留的 `project-*.lock`）：
+/// 保留所有固定锁与当前已登记项目/目标的锁，库表为空时跳过防误删。
+pub(crate) fn prune_stale_locks_at_startup() {
+    use sha2::Digest;
+    let Some(locks_dir) = config_root().map(|r| r.join("locks")) else {
+        return;
+    };
+    if !locks_dir.is_dir() {
+        return;
+    }
+    let Ok(conn) = crate::runs::db() else {
+        return;
+    };
+    let projects = crate::projects::list_projects_in(&conn).unwrap_or_default();
+    let task_ids: Vec<String> = conn
+        .prepare("SELECT id FROM tasks")
+        .ok()
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(0))
+                .ok()
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    if projects.is_empty() && task_ids.is_empty() {
+        return;
+    }
+    let mut keep = std::collections::HashSet::new();
+    let mut insert_project_keys = |raw_path: &str| {
+        let pk = crate::paths::path_key(raw_path);
+        let md5_hex = format!("{:x}", md5::compute(&pk));
+        keep.insert(format!("project-{md5_hex}.lock"));
+        keep.insert(format!("file-versions-{md5_hex}.lock"));
+        let sha_hex = format!("{:x}", sha2::Sha256::digest(pk.as_bytes()));
+        keep.insert(format!("help-wanted-{}.lock", &sha_hex[..16]));
+    };
+    for p in &projects {
+        insert_project_keys(&p.path);
+        if let Ok(canon) = crate::paths::canonicalize_plain(Path::new(&p.path)) {
+            insert_project_keys(&canon.to_string_lossy());
+        }
+    }
+    for tid in &task_ids {
+        keep.insert(format!("goal-storage-{:x}.lock", md5::compute(tid.as_bytes())));
+    }
+    let removed = prune_stale_locks_in(&locks_dir, &keep, Duration::from_secs(24 * 3600));
+    if removed > 0 {
+        crate::logbuf::record("info", "storage", &format!("已清理 {removed} 个历史遗留锁文件"));
+    }
 }

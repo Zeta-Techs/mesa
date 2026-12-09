@@ -563,7 +563,7 @@ fn resolve_run_project(conn: &Connection, mut run: RunDto) -> Result<RunDto, Str
     Ok(run)
 }
 
-fn db() -> Result<Connection, String> {
+pub(crate) fn db() -> Result<Connection, String> {
     let conn = crate::sessions::open_db()?;
     crate::storage::ensure_db_schema_once(&conn, "runs", ensure_schema)?;
     Ok(conn)
@@ -3647,9 +3647,79 @@ fn leases() -> &'static std::sync::Mutex<std::collections::HashMap<String, fs::F
 }
 
 fn lease_dir() -> Result<PathBuf, String> {
-    Ok(crate::dirs::config_dir()
+    Ok(crate::storage::config_root()
         .ok_or("无法确定配置目录")?
-        .join("ccode/run-leases"))
+        .join("run-leases"))
+}
+
+/// 清理 `run-leases/` 中已完结历史 Run（或超过 `min_age` 的孤儿）留下的 `.lock` 文件：
+/// - `runs` 表为空时直接跳过（防重建库误删）；
+/// - 凡未关闭 Run（`closed_at IS NULL`）一律保留；
+/// - 仅在文件超过 `min_age` 且 `try_lock()` 成功时才删除。
+pub(crate) fn prune_stale_run_leases_in(
+    leases_dir: &Path,
+    conn: &Connection,
+    min_age: std::time::Duration,
+) -> usize {
+    if !leases_dir.is_dir() {
+        return 0;
+    }
+    let Ok(mut stmt) = conn.prepare("SELECT id, closed_at FROM runs") else {
+        return 0;
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))) else {
+        return 0;
+    };
+    let mut total_runs = 0usize;
+    let mut open_hashes = std::collections::HashSet::new();
+    for row in rows {
+        let Ok((id, closed_at)) = row else {
+            return 0;
+        };
+        total_runs += 1;
+        if closed_at.is_none() {
+            open_hashes.insert(format!("{:x}.lock", md5::compute(id.as_bytes())));
+        }
+    }
+    if total_runs == 0 {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(leases_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(hex) = name.strip_suffix(".lock") else {
+            continue;
+        };
+        if hex.len() != 32 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            continue;
+        }
+        if open_hashes.contains(&name) {
+            continue;
+        }
+        if crate::storage::remove_if_unlocked_and_older(&entry.path(), min_age) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub(crate) fn prune_stale_run_leases_at_startup() {
+    let Ok(dir) = lease_dir() else {
+        return;
+    };
+    if !dir.is_dir() {
+        return;
+    }
+    let Ok(conn) = db() else {
+        return;
+    };
+    let removed = prune_stale_run_leases_in(&dir, &conn, std::time::Duration::from_secs(24 * 3600));
+    if removed > 0 {
+        crate::logbuf::record("info", "runs", &format!("已清理 {removed} 个已完结运行租约文件"));
+    }
 }
 
 fn try_run_lease(dir: &Path, id: &str) -> Result<Option<fs::File>, String> {
