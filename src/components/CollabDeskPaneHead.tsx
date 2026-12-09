@@ -1,0 +1,350 @@
+import { useState } from "react";
+import { Check, Crown, GitBranch, Pencil, Send, ShieldAlert, X } from "lucide-react";
+import type { DeskPendingDelivery } from "../collab-desk";
+
+export interface DeskPeerOption {
+  tabId: string;
+  alias: string;
+}
+
+/**
+ * 多栏协作桌单个栏位的 32px 栏头 + 跨栏待放行横幅。
+ * 支持：
+ * - 点击昵称就地改名（同步作为 `mesa_helper desk send <昵称>` 的目标名）；
+ * - 点击皇冠一键开关该栏的跨栏指挥权；
+ * - 一键将本栏最新回复转给任意同伴栏（直接发或先填入对方输入框）；
+ * - 「派活先放行」模式下在此栏正上方亮出放行/改一句/拒绝横幅。
+ */
+export default function CollabDeskPaneHead({
+  tabId,
+  paneIndex,
+  focused,
+  alias,
+  canCommand,
+  allowAllCommand,
+  branch,
+  busy,
+  awaitingConfirm,
+  allTabs,
+  usedTabIds,
+  peers,
+  hasLatestReply,
+  pendingDelivery,
+  onSelectTab,
+  onRenameAlias,
+  onToggleCommand,
+  onManualForward,
+  onApproveDelivery,
+  onRejectDelivery,
+  onClosePane,
+}: {
+  tabId: string;
+  paneIndex: number;
+  focused: boolean;
+  alias: string;
+  canCommand: boolean;
+  allowAllCommand: boolean;
+  branch?: string | null;
+  busy: boolean;
+  awaitingConfirm: boolean;
+  allTabs: readonly { id: string; title: string }[];
+  usedTabIds: ReadonlySet<string>;
+  peers: readonly DeskPeerOption[];
+  hasLatestReply: boolean;
+  pendingDelivery: DeskPendingDelivery | null;
+  onSelectTab: (nextTabId: string) => void;
+  onRenameAlias: (nextAlias: string) => void;
+  onToggleCommand: () => void;
+  onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work") => void;
+  onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
+  onRejectDelivery: (deliveryId: string) => void;
+  onClosePane: () => void;
+}) {
+  const [editingAlias, setEditingAlias] = useState(false);
+  const [aliasDraft, setAliasDraft] = useState(alias);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [editingDeliveryId, setEditingDeliveryId] = useState<string | null>(null);
+  const [editedMsg, setEditedMsg] = useState("");
+
+  const effectiveCommand = allowAllCommand || canCommand;
+  const selectableTabs = allTabs.filter((t) => t.id === tabId || !usedTabIds.has(t.id));
+
+  function commitAlias() {
+    const clean = aliasDraft.trim();
+    if (clean && clean !== alias) onRenameAlias(clean);
+    setEditingAlias(false);
+  }
+
+  return (
+    <div key="pane-head" className="shrink-0">
+      <div
+        data-desk-pane-head={tabId}
+        className={`relative flex h-8 items-center gap-1.5 border-b border-hairline/70 px-2 transition-colors ${
+          focused ? "bg-strip" : "bg-strip/65"
+        }`}
+      >
+        {/* 栏位序号 + 状态点 */}
+        <span
+          aria-hidden="true"
+          className={`size-1.5 shrink-0 rounded-full ${
+            awaitingConfirm
+              ? "animate-pulse bg-warn-text"
+              : busy
+                ? "animate-pulse bg-cta"
+                : "bg-done"
+          }`}
+        />
+
+        {/* 可点击切换的指挥权皇冠 */}
+        <button
+          type="button"
+          data-desk-crown={tabId}
+          aria-pressed={effectiveCommand}
+          onClick={onToggleCommand}
+          title={
+            effectiveCommand
+              ? "该栏具备跨栏指挥权（可调动其他栏商讨或干活）；点击取消"
+              : "点击赋予该栏跨栏指挥权"
+          }
+          className={`inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-micro transition-colors ${
+            effectiveCommand
+              ? "bg-cta/15 font-medium text-cta"
+              : "text-l4 hover:bg-hover hover:text-l2"
+          }`}
+        >
+          <Crown size={11} strokeWidth={1.9} aria-hidden="true" />
+          <span className="hidden sm:inline">{effectiveCommand ? "指挥" : `#${paneIndex + 1}`}</span>
+        </button>
+
+        {/* 可原地修改的栏位昵称（即跨栏 --to 目标名） */}
+        {editingAlias ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitAlias();
+            }}
+            className="flex shrink-0 items-center gap-1"
+          >
+            <input
+              autoFocus
+              value={aliasDraft}
+              onChange={(e) => setAliasDraft(e.target.value)}
+              onBlur={commitAlias}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setEditingAlias(false);
+                  setAliasDraft(alias);
+                }
+              }}
+              aria-label="修改栏位昵称"
+              className="h-5 w-20 rounded border border-cta bg-canvas px-1.5 text-micro font-medium text-l1 outline-none"
+            />
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setAliasDraft(alias);
+              setEditingAlias(true);
+            }}
+            title="点击修改该栏昵称（跨栏指挥时以此昵称称呼）"
+            className="inline-flex max-w-[6.5rem] shrink-0 items-center gap-1 rounded px-1 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+          >
+            <span className="truncate">{alias}</span>
+          </button>
+        )}
+
+        {/* 切换该栏承载哪段已开对话 */}
+        <select
+          value={tabId}
+          onChange={(e) => onSelectTab(e.target.value)}
+          aria-label={`切换第 ${paneIndex + 1} 栏对话`}
+          className="h-5 min-w-0 flex-1 rounded-sm border border-transparent bg-transparent px-1 text-micro text-l3 outline-none hover:border-hairline hover:bg-inset/60 focus:border-field focus:text-l1"
+          title="切换这一栏显示哪段已打开的对话"
+        >
+          {selectableTabs.map((other) => (
+            <option key={other.id} value={other.id}>
+              {other.title}
+            </option>
+          ))}
+        </select>
+
+        {branch && (
+          <span
+            className="hidden max-w-[6.5rem] shrink-0 items-center gap-0.5 truncate rounded bg-inset/80 px-1.5 py-0.5 font-mono text-micro text-l4 lg:inline-flex"
+            title={`当前分支：${branch}`}
+          >
+            <GitBranch size={9.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{branch}</span>
+          </span>
+        )}
+
+        {awaitingConfirm && (
+          <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+            等你批准
+          </span>
+        )}
+
+        {/* 手动一键转给同伴（作为 Agent 自主指挥之外的快捷补充） */}
+        {peers.length > 0 && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              disabled={!hasLatestReply}
+              onClick={() => setForwardOpen((v) => !v)}
+              title={hasLatestReply ? "把本栏最新回复一键转给其他栏" : "本栏尚无助手回复可转发"}
+              aria-label="把最新回复转给同伴"
+              className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-35"
+            >
+              <Send size={10.5} strokeWidth={1.8} aria-hidden="true" />
+              <span className="hidden xl:inline">转给</span>
+            </button>
+            {forwardOpen && (
+              <div
+                role="menu"
+                onMouseLeave={() => setForwardOpen(false)}
+                className="ccode-float-surface absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-field p-1 shadow-lg"
+              >
+                <p className="px-2 py-1 text-micro text-l4">把「{alias}」最新回复转给：</p>
+                {peers.map((peer) => (
+                  <div
+                    key={peer.tabId}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs hover:bg-hover"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-medium text-l1">{peer.alias}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForwardOpen(false);
+                        onManualForward(peer.tabId, "send", "review");
+                      }}
+                      className="rounded border border-hairline bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:border-field hover:text-l1"
+                      title={`直接发给 ${peer.alias} 评审`}
+                    >
+                      去评
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForwardOpen(false);
+                        onManualForward(peer.tabId, "send", "work");
+                      }}
+                      className="rounded border border-cta/40 bg-cta/12 px-1.5 py-0.5 text-micro font-medium text-cta hover:bg-cta/20"
+                      title={`直接派给 ${peer.alias} 按方案动手`}
+                    >
+                      去做
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForwardOpen(false);
+                        onManualForward(peer.tabId, "prefill", "review");
+                      }}
+                      className="rounded px-1 py-0.5 text-micro text-l4 hover:text-l1"
+                      title={`仅填入 ${peer.alias} 输入框，让你改完再发`}
+                    >
+                      填框
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onClosePane}
+          title="从协作桌收起这一栏（对话本身保留在侧栏）"
+          aria-label={`收起 ${alias} 栏`}
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-l1"
+        >
+          <X size={12} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* 派活先放行模式：跨栏指令待用户确认横幅 */}
+      {pendingDelivery && (
+        <div
+          data-desk-pending-banner={pendingDelivery.deliveryId}
+          role="region"
+          aria-label="跨栏指令待放行"
+          className="border-b border-cta/40 bg-cta/8 px-3 py-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldAlert size={13} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-cta" />
+            <span className="font-medium text-l1">
+              来自「{pendingDelivery.fromAlias}」的跨栏指令
+            </span>
+            <span className="rounded bg-canvas/80 px-1.5 py-0.5 text-micro tabular-nums text-l3">
+              第 {pendingDelivery.roundNumber}/{pendingDelivery.maxRounds} 轮
+            </span>
+          </div>
+
+          {editingDeliveryId === pendingDelivery.deliveryId ? (
+            <textarea
+              value={editedMsg}
+              onChange={(e) => setEditedMsg(e.target.value)}
+              rows={3}
+              aria-label="修改跨栏指令后再放行"
+              className="mt-1.5 w-full resize-y rounded-md border border-field bg-canvas px-2 py-1.5 text-xs leading-5 text-l1 outline-none focus:border-cta"
+            />
+          ) : (
+            <p className="mt-1.5 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-hairline/70 bg-canvas/75 px-2.5 py-1.5 text-xs leading-5 text-l2">
+              {pendingDelivery.message}
+            </p>
+          )}
+
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-desk-approve={pendingDelivery.deliveryId}
+              onClick={() => {
+                const msg =
+                  editingDeliveryId === pendingDelivery.deliveryId ? editedMsg.trim() : undefined;
+                setEditingDeliveryId(null);
+                onApproveDelivery(pendingDelivery.deliveryId, msg || undefined);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text hover:brightness-105"
+            >
+              <Check size={11} strokeWidth={2.2} aria-hidden="true" />
+              <span>{editingDeliveryId === pendingDelivery.deliveryId ? "按修改放行" : "放行执行"}</span>
+            </button>
+            {editingDeliveryId !== pendingDelivery.deliveryId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingDeliveryId(pendingDelivery.deliveryId);
+                  setEditedMsg(pendingDelivery.message);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-field bg-canvas px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+              >
+                <Pencil size={10.5} strokeWidth={1.8} aria-hidden="true" />
+                <span>改一句再发</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingDeliveryId(null)}
+                className="rounded-md px-2 py-1 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                取消编辑
+              </button>
+            )}
+            <button
+              type="button"
+              data-desk-reject={pendingDelivery.deliveryId}
+              onClick={() => {
+                setEditingDeliveryId(null);
+                onRejectDelivery(pendingDelivery.deliveryId);
+              }}
+              className="ml-auto rounded-md border border-hairline px-2 py-1 text-micro text-l3 hover:border-warn-bd hover:text-warn-text"
+            >
+              拒绝
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const bundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { default as CollabDeskBar } from './src/components/CollabDeskBar';
+      export { default as CollabDeskPaneHead } from './src/components/CollabDeskPaneHead';
+      export { default as CollabDeskLauncher } from './src/components/CollabDeskLauncher';
+      export { useAppStore } from './src/store';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+  external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  plugins: [
+    {
+      name: "collab-desk-ui-stubs",
+      setup(b) {
+        b.onResolve({ filter: /\?(worker|url)$/ }, () => ({
+          path: "asset-stub",
+          namespace: "stub",
+        }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: "export default '';",
+          loader: "js",
+        }));
+      },
+    },
+  ],
+});
+
+function loadMod() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  const fn = new Function("require", "module", "exports", bundle.outputFiles[0].text);
+  fn(req, mod, mod.exports);
+  return mod.exports;
+}
+
+async function withDom(
+  run: (ctx: { doc: Document; rootEl: HTMLElement; mod: Record<string, any> }) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async () => [],
+    },
+  });
+  const mod = loadMod();
+  const rootEl = dom.window.document.getElementById("root")!;
+  try {
+    await run({ doc: dom.window.document, rootEl, mod });
+  } finally {
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+}
+
+test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、全员互发、轮次扩容与总暂停", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar } = mod;
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskBar, {
+          paneCount: 1,
+          mode: "confirm",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 0,
+          maxRounds: 6,
+          pendingCount: 0,
+          activeDeliveries: [],
+          onModeChange: () => {},
+          onToggleAllowAll: () => {},
+          onExtendRounds: () => {},
+          onTogglePause: () => {},
+          onOpenLauncher: () => {},
+          onExitDesk: () => {},
+        }),
+      );
+    });
+    assert.equal(doc.querySelector("[data-collab-desk-bar]"), null);
+
+    const modes: string[] = [];
+    let allowToggle = 0;
+    let extendCalls = 0;
+    let pauseCalls = 0;
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskBar, {
+          paneCount: 3,
+          mode: "confirm",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 2,
+          maxRounds: 6,
+          pendingCount: 0,
+          activeDeliveries: [
+            {
+              deliveryId: "d1",
+              fromTabId: "t1",
+              fromAlias: "Agy",
+              targetTabId: "t3",
+              targetAlias: "Codex",
+              roundNumber: 2,
+              maxRounds: 6,
+              startedAt: Date.now(),
+              baselineMsgCount: 0,
+              seenWorking: true,
+            },
+          ],
+          onModeChange: (m: string) => modes.push(m),
+          onToggleAllowAll: () => (allowToggle += 1),
+          onExtendRounds: () => (extendCalls += 1),
+          onTogglePause: () => (pauseCalls += 1),
+          onOpenLauncher: () => {},
+          onExitDesk: () => {},
+        }),
+      );
+    });
+
+    const bar = doc.querySelector("[data-collab-desk-bar]")!;
+    assert.ok(bar.textContent?.includes("协作桌 · 3 栏"));
+    assert.ok(bar.textContent?.includes("Agy → Codex · 第 2/6 轮"));
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-mode='auto']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-allow-all='1']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-pause='1']") as HTMLButtonElement).click();
+      Array.from(bar.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("+6"))!
+        .click();
+    });
+    assert.deepEqual(modes, ["auto"]);
+    assert.equal(allowToggle, 1);
+    assert.equal(pauseCalls, 1);
+    assert.equal(extendCalls, 1);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("CollabDeskPaneHead 支持切换指挥皇冠、展示跨栏待放行横幅并触发放行/拒绝", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskPaneHead } = mod;
+    const root = createRoot(rootEl);
+    let crownClicks = 0;
+    const approved: string[] = [];
+    const rejected: string[] = [];
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskPaneHead, {
+          tabId: "t3",
+          paneIndex: 2,
+          focused: true,
+          alias: "Codex",
+          canCommand: false,
+          allowAllCommand: false,
+          branch: "desk/codex",
+          busy: false,
+          awaitingConfirm: false,
+          allTabs: [
+            { id: "t1", title: "Agy" },
+            { id: "t2", title: "Claude" },
+            { id: "t3", title: "Codex" },
+          ],
+          usedTabIds: new Set(["t1", "t2", "t3"]),
+          peers: [
+            { tabId: "t1", alias: "Agy" },
+            { tabId: "t2", alias: "Claude" },
+          ],
+          hasLatestReply: true,
+          pendingDelivery: {
+            deliveryId: "del-9",
+            deskId: "d1",
+            fromTabId: "t1",
+            fromAlias: "Agy",
+            targetTabId: "t3",
+            targetAlias: "Codex",
+            message: "按商定方案修改 desk_broker.rs 并跑完单测",
+            roundNumber: 2,
+            maxRounds: 6,
+            wait: true,
+          },
+          onSelectTab: () => {},
+          onRenameAlias: () => {},
+          onToggleCommand: () => (crownClicks += 1),
+          onManualForward: () => {},
+          onApproveDelivery: (id: string) => approved.push(id),
+          onRejectDelivery: (id: string) => rejected.push(id),
+          onClosePane: () => {},
+        }),
+      );
+    });
+
+    const banner = doc.querySelector("[data-desk-pending-banner='del-9']")!;
+    assert.ok(banner.textContent?.includes("来自「Agy」的跨栏指令"));
+    assert.ok(banner.textContent?.includes("按商定方案修改 desk_broker.rs"));
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-crown='t3']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-approve='del-9']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-reject='del-9']") as HTMLButtonElement).click();
+    });
+
+    assert.equal(crownClicks, 1);
+    assert.deepEqual(approved, ["del-9"]);
+    assert.deepEqual(rejected, ["del-9"]);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("CollabDeskLauncher 预填 3 栏经典桌并能直接提交开桌计划", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskLauncher, useAppStore } = mod;
+    useAppStore.setState({
+      profiles: [
+        { id: "p-agy", agent: "agy", name: "Antigravity 官方", models: ["gemini-3-pro"], slotMissing: false },
+        { id: "p-cl", agent: "claude-code", name: "Claude 官方", models: ["claude-opus-4"], slotMissing: false },
+        { id: "p-cx", agent: "codex", name: "Codex 官方", models: ["gpt-5.4"], slotMissing: false },
+      ],
+    });
+
+    const root = createRoot(rootEl);
+    const launched: any[] = [];
+    let closed = 0;
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskLauncher, {
+          open: true,
+          defaultCwd: "/proj/mesa",
+          openTabs: [
+            { id: "t1", title: "对话 1", agentId: "agy" },
+            { id: "t2", title: "对话 2", agentId: "claude-code" },
+          ],
+          currentPaneIds: ["t1"],
+          initialMode: "confirm",
+          initialAllowAll: false,
+          onClose: () => (closed += 1),
+          onLaunch: async (plan: any) => {
+            launched.push(plan);
+          },
+        }),
+      );
+    });
+
+    assert.equal(doc.querySelectorAll("[data-desk-slot]").length, 3);
+    await act(async () => {
+      (doc.querySelector("[data-desk-launch-submit='1']") as HTMLButtonElement).click();
+    });
+
+    assert.equal(launched.length, 1);
+    assert.equal(launched[0].kind, "slots");
+    assert.equal(launched[0].slots.length, 3);
+    assert.equal(launched[0].slots[0].alias, "Agy");
+    assert.equal(launched[0].slots[0].canCommand, true);
+    assert.equal(launched[0].slots[2].isolateWorktree, true);
+    assert.equal(closed, 1);
+
+    await act(async () => root.unmount());
+  });
+});

@@ -714,6 +714,7 @@ fn pty_agent_env() -> Vec<(String, String)> {
     if let Some(tool) = crate::image_gen::helper_exe() {
         env.push((crate::image_gen::TOOL_ENV.to_string(), tool.to_string_lossy().into_owned()));
         env.push((crate::peek::TOOL_ENV.to_string(), tool.to_string_lossy().into_owned()));
+        env.push((crate::desk_broker::TOOL_ENV.to_string(), tool.to_string_lossy().into_owned()));
     }
     if let Some(tool) = crate::svg_render::helper_exe() {
         env.push((crate::svg_render::TOOL_ENV.to_string(), tool.to_string_lossy().into_owned()));
@@ -774,6 +775,7 @@ fn configure_pty_env(cmd: &mut CommandBuilder, cwd: &str, purpose: PtyPurpose, r
         // 看一眼（peek.rs）：同一个 helper；带上这次的 Run，helper 按它找项目、把自己排除在同伴外
         if purpose == PtyPurpose::Agent {
             cmd.env(crate::peek::TOOL_ENV, &tool);
+            cmd.env(crate::desk_broker::TOOL_ENV, &tool);
             if let Some(id) = run_id {
                 cmd.env(crate::peek::RUN_ENV, id);
             }
@@ -1381,6 +1383,7 @@ fn pty_spawn_sync(
     let image_tab = link_claim_id.as_deref().and_then(crate::image_gen_chat::clean_tab);
     if let Some(tab) = &image_tab {
         channel_env_full.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
+        channel_env_full.push((crate::desk_broker::TAB_ENV.to_string(), tab.clone()));
     }
     // 原生模式：PTY 里起 mesa_helper 的 stdio 桥（它再起协议模式的 CLI），首条消息不进参数、由聊天层经通道发
     // - Claude 原生模式只对 API 密钥 / 中转网关连接：官方订阅账号这里就挡掉、照旧终端模式（设计稿 §1 条款）
@@ -1431,6 +1434,7 @@ fn pty_spawn_sync(
         }
         if let Some(tab) = &image_tab {
             tui_env.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
+            tui_env.push((crate::desk_broker::TAB_ENV.to_string(), tab.clone()));
         }
         let perm_tier = if discuss { Some("discuss") } else { native_mode };
         match agent_id.as_str() {
@@ -1582,6 +1586,7 @@ fn pty_spawn_sync(
         }
         if let Some(tab) = &image_tab {
             cmd.env(crate::image_gen_chat::TAB_ENV, tab);
+            cmd.env(crate::desk_broker::TAB_ENV, tab);
         }
         let pty_id = match spawn_tracked(
             &app,
@@ -3274,7 +3279,7 @@ mod tests {
         // 不带 async 的 Tauri 命令跑在主线程上。这几个会等子进程 / 外部应用 / 回收站或冻结快照，
         // 改回同步，等待期间所有终端的输出和按键都会停住（conventions/terminal.md「会等待的命令不占主线程」）。
         // 写 app.db 的命令同理：后台在写库时主线程最多等满 busy_timeout
-        let sources: [(&str, &str, &[&str]); 22] = [
+        let sources: [(&str, &str, &[&str]); 23] = [
             (
                 "pty.rs",
                 include_str!("pty.rs"),
@@ -3428,6 +3433,17 @@ mod tests {
                     "clear_storage_entry",
                     "scan_orphan_worktrees",
                     "prune_orphan_worktrees",
+                ],
+            ),
+            (
+                "desk_broker.rs",
+                include_str!("desk_broker.rs"),
+                &[
+                    "desk_sync_state",
+                    "desk_approve_delivery",
+                    "desk_reject_delivery",
+                    "desk_complete_delivery",
+                    "desk_stop_all",
                 ],
             ),
         ];

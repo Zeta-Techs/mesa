@@ -1,0 +1,244 @@
+use super::*;
+use std::sync::mpsc;
+
+fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnapshot {
+    DeskStateSnapshot {
+        active: true,
+        desk_id: "desk-test-1".into(),
+        mode: mode.into(),
+        allow_all_command: allow_all,
+        paused: false,
+        round_count: 0,
+        max_rounds,
+        panes: vec![
+            DeskPaneSnapshot {
+                tab_id: "t-agy".into(),
+                alias: "Agy".into(),
+                can_command: true,
+                agent_id: "agy".into(),
+                model: "gemini-3-pro".into(),
+                cwd: String::new(),
+                branch: Some("main".into()),
+                running: true,
+                busy: false,
+                awaiting_confirm: false,
+                last_reply: "方案初稿已完成".into(),
+            },
+            DeskPaneSnapshot {
+                tab_id: "t-claude".into(),
+                alias: "Claude".into(),
+                can_command: false,
+                agent_id: "claude-code".into(),
+                model: "claude-opus-4".into(),
+                cwd: String::new(),
+                branch: Some("main".into()),
+                running: true,
+                busy: false,
+                awaiting_confirm: false,
+                last_reply: "发现边界风险，密钥 sk-ant-api03-1234567890abcdefghijklmnop 绝不回显".into(),
+            },
+            DeskPaneSnapshot {
+                tab_id: "t-codex".into(),
+                alias: "Codex".into(),
+                can_command: false,
+                agent_id: "codex".into(),
+                model: "gpt-5.4".into(),
+                cwd: String::new(),
+                branch: Some("desk/codex".into()),
+                running: true,
+                busy: false,
+                awaiting_confirm: false,
+                last_reply: String::new(),
+            },
+        ],
+    }
+}
+
+struct TestBroker {
+    rt: BrokerRuntime,
+    events_rx: mpsc::Receiver<(String, serde_json::Value)>,
+    tmp: PathBuf,
+}
+
+impl TestBroker {
+    fn start(state: DeskStateSnapshot) -> Self {
+        let tmp = std::env::temp_dir().join(format!("mesa-desk-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let disc = tmp.join("desk-broker.json");
+        let (tx, rx) = mpsc::channel();
+        let emitter: EventEmitter = Arc::new(move |ev, val| {
+            let _ = tx.send((ev.to_string(), val));
+        });
+        let rt = start_broker_with(emitter, Some(disc)).expect("start test desk broker");
+        rt.inner.lock().unwrap().state = state;
+        Self {
+            rt,
+            events_rx: rx,
+            tmp,
+        }
+    }
+}
+
+impl Drop for TestBroker {
+    fn drop(&mut self) {
+        let _ = stop_all_in(&self.rt.inner, "test teardown");
+        self.rt.stop.store(true, Ordering::Release);
+        self.rt.server.unblock();
+        let _ = fs::remove_dir_all(&self.tmp);
+    }
+}
+
+#[test]
+fn loopback_auth_list_read_and_redaction() {
+    let tb = TestBroker::start(sample_state("confirm", false, 6));
+    // 令牌错误返回 401
+    let (status, _) = loopback_http_json(tb.rt.port, "wrong-token", "GET", "/list", Some("t-agy"), None, None, 5).unwrap();
+    assert_eq!(status, 401);
+
+    // 正确令牌查 /list
+    let (status, list) = loopback_http_json(tb.rt.port, &tb.rt.token, "GET", "/list", Some("t-agy"), None, None, 5).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(list["ok"], true);
+    let panes = list["panes"].as_array().unwrap();
+    assert_eq!(panes.len(), 3);
+    assert_eq!(panes[0]["isMe"], true);
+    assert_eq!(panes[0]["canCommand"], true);
+    assert_eq!(panes[1]["canCommand"], false);
+
+    // /read 自动脱敏密钥
+    let (status, read) = loopback_http_json(tb.rt.port, &tb.rt.token, "GET", "/read?target=Claude", Some("t-agy"), None, None, 5).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(read["alias"], "Claude");
+    let reply = read["lastReply"].as_str().unwrap();
+    assert!(reply.contains("边界风险"));
+    assert!(!reply.contains("1234567890abcdefghijklmnop"));
+}
+
+#[test]
+fn commander_permission_and_self_send_guardrails() {
+    let tb = TestBroker::start(sample_state("auto", false, 6));
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Codex".into(),
+        message: "帮我改一下".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+
+    // Claude 未开指挥权，在 allow_all=false 时必须 403 拦截
+    let (status, res) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-claude"), None, Some(&body), 5).unwrap();
+    assert_eq!(status, 403);
+    assert!(res["error"].as_str().unwrap().contains("未开启跨栏指挥权"));
+
+    // Agy 不能发给自己
+    let self_body = serde_json::to_vec(&SendRequestBody {
+        target: "Agy".into(),
+        message: "自言自语".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (status, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&self_body), 5).unwrap();
+    assert_eq!(status, 400);
+
+    // 顶条切「全员互发」后，Claude 立刻可发给 Codex
+    tb.rt.inner.lock().unwrap().state.allow_all_command = true;
+    let (status, res) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-claude"), None, Some(&body), 5).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(res["ok"], true);
+}
+
+#[test]
+fn confirm_mode_wait_approve_and_complete_roundtrip() {
+    let tb = TestBroker::start(sample_state("confirm", false, 6));
+    let port = tb.rt.port;
+    let token = tb.rt.token.clone();
+
+    let caller = std::thread::spawn(move || {
+        let body = serde_json::to_vec(&SendRequestBody {
+            target: "Codex".into(),
+            message: "按方案实现功能并跑测试".into(),
+            wait: true,
+            timeout_secs: Some(30),
+        })
+        .unwrap();
+        loopback_http_json(port, &token, "POST", "/send", Some("t-agy"), None, Some(&body), 35).unwrap()
+    });
+
+    // 1. 先收到待放行事件（未自动发给目标）
+    let (ev1, p1) = tb.events_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ev1, "desk:delivery-pending");
+    let delivery_id = p1["deliveryId"].as_str().unwrap().to_string();
+    assert_eq!(p1["targetTabId"], "t-codex");
+
+    // 2. 用户点放行并微调一句
+    approve_delivery_in(&tb.rt.inner, &delivery_id, Some("按方案实现功能并只跑单元测试".into())).unwrap();
+    let (ev2, p2) = tb.events_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ev2, "desk:deliver");
+    assert_eq!(p2["message"], "按方案实现功能并只跑单元测试");
+
+    // 3. Codex 跑完回合，前端回传结果（含密钥确保脱敏）
+    complete_delivery_in(
+        &tb.rt.inner,
+        &delivery_id,
+        "全部 12 项单测已通过，测试 token=sk-proj-SECRETVALUE12345678901234".into(),
+        None,
+    )
+    .unwrap();
+
+    // 4. Agy 侧同步拿到回复
+    let (status, res) = caller.join().unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["roundCount"], 1);
+    let reply = res["reply"].as_str().unwrap();
+    assert!(reply.contains("全部 12 项单测已通过"));
+    assert!(!reply.contains("SECRETVALUE12345678901234"));
+}
+
+#[test]
+fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
+    let tb = TestBroker::start(sample_state("confirm", false, 1));
+    let port = tb.rt.port;
+    let token = tb.rt.token.clone();
+
+    // 1. 发起并被用户拒绝：不消耗轮次
+    let c1 = std::thread::spawn(move || {
+        let body = serde_json::to_vec(&SendRequestBody {
+            target: "Claude".into(),
+            message: "看看方案".into(),
+            wait: true,
+            timeout_secs: Some(15),
+        })
+        .unwrap();
+        loopback_http_json(port, &token, "POST", "/send", Some("t-agy"), None, Some(&body), 20).unwrap()
+    });
+    let (_, p1) = tb.events_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    reject_delivery_in(&tb.rt.inner, p1["deliveryId"].as_str().unwrap(), None).unwrap();
+    let (s1, r1) = c1.join().unwrap();
+    assert_eq!(s1, 409);
+    assert_eq!(r1["status"], "rejected");
+    assert_eq!(tb.rt.inner.lock().unwrap().state.round_count, 0);
+
+    // 2. 切自动档跑满 max_rounds=1 后，第 2 次必须 429 拦截
+    tb.rt.inner.lock().unwrap().state.mode = "auto".into();
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "第一轮".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (s2, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(s2, 200);
+    let (s3, r3) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(s3, 429);
+    assert!(r3["error"].as_str().unwrap().contains("轮次上限"));
+
+    // 3. 扩容轮次但总暂停：必须 409 拦截
+    tb.rt.inner.lock().unwrap().state.max_rounds = 6;
+    let _ = stop_all_in(&tb.rt.inner, "暂停");
+    let (s4, r4) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&body), 5).unwrap();
+    assert_eq!(s4, 409);
+    assert!(r4["error"].as_str().unwrap().contains("已暂停"));
+}

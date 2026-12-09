@@ -91,6 +91,8 @@ import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
 } from "../components/RightPaneTasks";
+import { useCollabDesk } from "../components/useCollabDesk";
+import { MAX_DESK_PANES, sanitizeDeskPaneIds } from "../collab-desk";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -158,6 +160,7 @@ import {
   ChevronDown,
   ChevronUp,
   Columns2,
+  Columns3,
   Copy,
   Download,
   ExternalLink,
@@ -493,11 +496,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (tabs.length > 0 && !tabs.some((t) => t.id === activeId)) setActiveId(tabs[tabs.length - 1].id);
   }, [tabs, activeId]);
-  // 分屏：splitTabId 非空即开启——左 pane 固定活跃标签，右 pane 为下拉选择的对照标签。
-  // 状态只在内存（重启不恢复分屏），仅分隔比例像右栏宽度一样本地记忆。
-  const [splitTabId, setSplitTabId] = useState<string | null>(null);
-  /** 活跃 pane：右栏（文件/改动）与文件树跟随它，点击 pane 切换 */
-  const [activePane, setActivePane] = useState<"left" | "right">("left");
+  // 多栏协作桌 / 分屏：extraPaneIds 非空即并排展示 2～4 栏完整对话（第 1 栏固定为 activeId，
+  // 其余栏按顺序并排；2 栏沿用可拖比例 splitPct，3～4 栏等宽并排）。
+  const [extraPaneIds, setExtraPaneIds] = useState<string[]>([]);
+  /** 活跃 pane 对应的 tabId：右栏（文件/改动）与文件树跟随它，点击任意栏切换 */
+  const [focusedPaneId, setFocusedPaneId] = useState<string | null>(null);
+  const [deskLauncherOpen, setDeskLauncherOpen] = useState(false);
   const [splitPct, setSplitPct] = useState(() => {
     const saved = Number(localStorage.getItem(SPLIT_PCT_KEY));
     return Number.isFinite(saved) && saved > 0 ? clampSplitPct(saved) : 50;
@@ -879,13 +883,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     spotCheck?: SpotCheckSession;
   } | null>(null);
 
-  // 分屏开启时右栏/文件树/改动跟随「活跃 pane」（点击 pane 或点标签条切换），否则跟随活跃标签
-  const splitActive =
-    splitTabId != null &&
-    splitTabId !== activeId &&
-    tabs.some((t) => t.id === splitTabId);
+  // 多栏协作桌 / 分屏：visiblePaneIds 为当前屏幕上并排展示的 1..4 个完整对话标签
+  const visiblePaneIds = useMemo(
+    () => sanitizeDeskPaneIds(activeId, extraPaneIds, new Set(tabs.map((t) => t.id))),
+    [activeId, extraPaneIds, tabs],
+  );
+  const splitActive = visiblePaneIds.length >= 2;
   const focusedId =
-    splitActive && activePane === "right" && splitTabId ? splitTabId : activeId;
+    splitActive && focusedPaneId && visiblePaneIds.includes(focusedPaneId)
+      ? focusedPaneId
+      : activeId;
   const focusedTab = tabs.find((t) => t.id === focusedId);
   const activeCwd =
     statuses[focusedId]?.cwd ?? focusedTab?.initialCwd ?? "~";
@@ -943,35 +950,59 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   /** 并排：树和预览同时显示（没有预览时就是整栏树，并排无从谈起） */
   const filesSideBySide = filesSplit && !!preview;
 
-  /** 标签激活：分屏时点到右 pane 的标签则左右互换（活跃标签始终固定在左 pane） */
+  /** 标签激活：多栏时点到已在其他栏的标签则直接聚焦或与首栏互换 */
   function activateTab(id: string) {
-    if (splitActive && id === splitTabId) setSplitTabId(activeId);
+    if (splitActive && extraPaneIds.includes(id)) {
+      setExtraPaneIds((prev) => prev.map((x) => (x === id ? activeId : x)));
+    }
     setActiveId(id);
-    setActivePane("left");
+    setFocusedPaneId(id);
   }
 
-  /** 分屏开关：开启时右 pane 默认选第一个非活跃标签；不足两个标签不可用 */
+  /** 分屏 / 协作桌开关：开启时默认并入第一个非活跃标签；已有分屏则退回单栏（所有会话保留不关） */
   function toggleSplit() {
     if (splitActive) {
-      setSplitTabId(null);
-      setActivePane("left");
+      setExtraPaneIds([]);
+      setFocusedPaneId(null);
       return;
     }
     const candidate = tabs.find((t) => t.id !== activeId);
-    if (!candidate) return;
-    setSplitTabId(candidate.id);
-    setActivePane("left");
+    if (!candidate) {
+      setDeskLauncherOpen(true);
+      return;
+    }
+    setExtraPaneIds([candidate.id]);
+    setFocusedPaneId(activeId);
   }
 
-  /** 关闭分屏一侧 pane：关右 = 退出分屏保留当前标签；关左 = 退出分屏并把对照标签转为活跃。
-      不走 activateTab：退出分屏与换活跃同事务，activateTab 的左右互换分支会误把 splitTabId 写回 */
-  function closePane(side: "left" | "right") {
-    const keepId = side === "left" ? splitTabId : null;
-    setSplitTabId(null);
-    setActivePane("left");
-    if (keepId) {
-      setActiveId(keepId);
+  /** 从协作桌 / 分屏收起某一栏（对话标签本身留在侧栏不关闭） */
+  function closePaneAt(tabId: string) {
+    if (!splitActive) return;
+    if (tabId === activeId) {
+      const [nextMain, ...rest] = extraPaneIds.filter((x) => x !== tabId);
+      if (nextMain) setActiveId(nextMain);
+      setExtraPaneIds(rest);
+      setFocusedPaneId(nextMain ?? null);
+      return;
     }
+    const rest = extraPaneIds.filter((x) => x !== tabId);
+    setExtraPaneIds(rest);
+    if (focusedPaneId === tabId) setFocusedPaneId(activeId);
+  }
+
+  /** 切换某一栏承载的已开对话 */
+  function switchPaneTab(paneIdx: number, nextTabId: string) {
+    if (!nextTabId) return;
+    if (paneIdx === 0) {
+      if (extraPaneIds.includes(nextTabId)) {
+        setExtraPaneIds((prev) => prev.map((x) => (x === nextTabId ? activeId : x)));
+      }
+      setActiveId(nextTabId);
+      setFocusedPaneId(nextTabId);
+      return;
+    }
+    setExtraPaneIds((prev) => prev.map((x, i) => (i === paneIdx - 1 ? nextTabId : x)));
+    setFocusedPaneId(nextTabId);
   }
 
   /** 研讨结论「带回商量」落到终端模式时，等目标标签 PTY 起来再以 bracketed paste 填入终端输入框 */
@@ -1021,10 +1052,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }
 
   function openTabInChatMode(tabId: string) {
-    if (splitActive) {
-      setSplitTabId(null);
-      setActivePane("left");
-    }
     const tab = tabs.find((t) => t.id === tabId);
     const agent = statuses[tabId]?.agentId ?? tab?.initialAgentId ?? null;
     const allowed = Boolean(tab && nativeAllowedFor(tab));
@@ -1050,10 +1077,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }
 
   function switchSurface(mode: SurfaceMode) {
-    if (mode === "chat" && splitActive) {
-      setSplitTabId(null);
-      setActivePane("left");
-    }
     setSurfaceModeByTab((prev) => ({ ...prev, [focusedId]: mode }));
     // 上手引导「切到终端看看」：真切过一次就算会了
     if (mode === "terminal") useAppStore.getState().ackOnboarding("terminal");
@@ -2615,11 +2638,34 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }
 
-  /** 向指定标签的聊天层发一条消息：沉浸阅读懒启动首句自动拼入 PDF/笔记上下文，并记住用户当前选用的阅读模型 */
+  /** 向指定标签直接送出一条原始消息（供多栏协作桌跨栏投递调用，不再叠套简报） */
+  const sendRawChatToTab = useCallback(async (tabId: string, text: string): Promise<string | null> => {
+    const action = tabActionsRef.current.get(tabId);
+    if (!action) return "这段对话还没准备好，稍等再试";
+    const result = await action.sendMessage(text);
+    return result.error;
+  }, []);
+
+  const deskWrapRef = useRef<(tabId: string, text: string) => string>((_, t) => t);
+  const prefillToTab = useCallback(
+    (tid: string, txt: string) => {
+      conversationInsert(tid, txt, { send: false });
+    },
+    [conversationInsert],
+  );
+  const setChatSurfaceForTabs = useCallback((ids: string[]) => {
+    setSurfaceModeByTab((prev) => {
+      const next = { ...prev };
+      for (const id of ids) next[id] = "chat";
+      return next;
+    });
+  }, []);
+
+  /** 向指定标签的聊天层发一条消息：沉浸阅读懒启动首句自动拼入 PDF/笔记上下文，协作桌首句附跨栏指挥环境简报 */
   async function sendChatToTab(tabId: string, text: string): Promise<string | null> {
     const action = tabActionsRef.current.get(tabId);
     if (!action) return "这段对话还没准备好，稍等再试";
-    let payload = text;
+    let payload = deskWrapRef.current(tabId, text);
     const tab = tabs.find((x) => x.id === tabId);
     let markedBriefTab: string | null = null;
     if (tab?.reuseKey?.startsWith("reader:")) {
@@ -2821,6 +2867,29 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     },
     [],
   );
+
+  const collabDesk = useCollabDesk({
+    visiblePaneIds,
+    tabs,
+    statuses,
+    sessionByTab,
+    activeCwd,
+    launcherOpen: deskLauncherOpen,
+    onOpenLauncher: () => setDeskLauncherOpen(true),
+    onCloseLauncher: () => setDeskLauncherOpen(false),
+    onExitDesk: toggleSplit,
+    onSwitchPaneTab: switchPaneTab,
+    onClosePaneAt: closePaneAt,
+    addTab,
+    setActiveId,
+    setExtraPaneIds,
+    setFocusedPaneId,
+    setChatSurfaceForTabs,
+    sendRawToTab: sendRawChatToTab,
+    prefillToTab,
+    toast,
+  });
+  deskWrapRef.current = collabDesk.wrapOutgoingPrompt;
 
   function relativeBriefPath(filePath: string, cwd: string): string {
     // Tauri 在 Windows 返回反斜杠（偶尔带 \\?\ 前缀）路径；prompt 中统一用 `/`。
@@ -3396,11 +3465,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       });
       // 从列表点开一段对话：刚才看着的那个标签若只是看了没说 / 还没说过话的空白新对话、输入框没字，切走后收掉
       // （等新标签切到前台再关，见 dropBlankAfterOpenRef）。
-      // 「在右侧分屏打开」：正看着的那段留在左边（活跃标签固定在左 pane），这段放右边，谁都不收
+      // 「在右侧分屏打开」：正看着的那段留在左边，这段加进多栏（上限 4 栏），谁都不收
       if (pt.split && prevActiveId && tabId && prevActiveId !== tabId) {
+        const splitTargetId = tabId;
         setActiveId(prevActiveId);
-        setSplitTabId(tabId);
-        setActivePane("right");
+        setExtraPaneIds((prev) =>
+          prev.includes(splitTargetId) || prev.length >= MAX_DESK_PANES - 1
+            ? prev
+            : [...prev, splitTargetId],
+        );
+        setFocusedPaneId(splitTargetId);
       } else if (pt.resumeLazy && prevActiveId && prevActiveId !== tabId) {
         dropBlankAfterOpenRef.current = prevActiveId;
       }
@@ -4202,13 +4276,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (s.ptyId) {
         invoke("pty_set_visible", {
           ptyId: s.ptyId,
-          visible:
-            visible &&
-            (tabId === activeId || (splitActive && tabId === splitTabId)),
+          visible: visible && visiblePaneIds.includes(tabId),
         }).catch(() => {});
       }
     }
-  }, [activeId, splitActive, splitTabId, statuses, visible]);
+  }, [visiblePaneIds, statuses, visible]);
 
   /** 关闭标签守卫：覆盖原生协议回合中、待审批、ACP 排队、运行中子 Agent / 后台命令、思考中侧边对话与 PTY 进程。 */
   async function requestCloseTab(id: string) {
@@ -4397,14 +4469,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     const tab = tabs.find((t) => t.id === id);
     if (
       tab &&
-      id !== splitTabId &&
+      !extraPaneIds.includes(id) &&
       isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
     ) {
       delete draftByTabRef.current[id];
       doCloseTab(id);
     } else if (
       tab &&
-      id !== splitTabId &&
+      !extraPaneIds.includes(id) &&
       !draftByTabRef.current[id] &&
       isExitedAgentTab(tab, statusesRef.current[id]) &&
       Date.now() - (exitedSinceRef.current[id] ?? Date.now()) >= EXITED_GRACE_MS
@@ -4430,8 +4502,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, [tabs, statuses]);
   const doCloseTabRef = useRef(doCloseTab);
   doCloseTabRef.current = doCloseTab;
-  const splitTabIdRef = useRef(splitTabId);
-  splitTabIdRef.current = splitTabId;
+  const extraPaneIdsRef = useRef(extraPaneIds);
+  extraPaneIdsRef.current = extraPaneIds;
   const collectingExitedRef = useRef(new Set<string>());
   async function collectExitedTab(id: string) {
     const ptyId = statusesRef.current[id]?.ptyId;
@@ -4445,7 +4517,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (
         !tab ||
         id === activeIdRef.current ||
-        id === splitTabIdRef.current ||
+        extraPaneIdsRef.current.includes(id) ||
         draftByTabRef.current[id] ||
         !isExitedAgentTab(tab, statusesRef.current[id])
       )
@@ -4478,8 +4550,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const idleSinceRef = useRef<Record<string, number>>({});
   const idleTickRef = useRef<() => void>(() => {});
   idleTickRef.current = () => {
-    const kept = new Set<string>([activeId]);
-    if (splitTabId) kept.add(splitTabId);
+    const kept = new Set<string>([activeId, ...extraPaneIds]);
     for (const [id, has] of Object.entries(draftByTabRef.current)) if (has) kept.add(id);
     const { since, stop } = idleStopPass({
       tabs,
@@ -4637,11 +4708,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       nextActiveId = remaining[Math.max(0, idx - 1)].id;
       setActiveId(nextActiveId);
     }
-    // 分屏修正：被关的是右 pane 标签，或关闭后活跃标签与右 pane 撞车时退出分屏
-    if (splitTabId === id || splitTabId === nextActiveId) {
-      setSplitTabId(null);
-      setActivePane("left");
-    }
+    // 多栏修正：从协作桌剔除被关或与新主标签重合的栏位
+    setExtraPaneIds((prev) => prev.filter((x) => x !== id && x !== nextActiveId));
+    if (focusedPaneId === id) setFocusedPaneId(nextActiveId);
     // 被关标签的 TerminalView 卸载时会自行杀掉 PTY（其 unmount 清理路径）
     setStatuses((prev) => {
       const n = { ...prev };
@@ -5036,12 +5105,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   },
                 ]
               : []),
+            {
+              label: splitActive ? "重新配置协作桌…" : "多栏协作桌…",
+              icon: Columns3,
+              title: "并排开 2～3 个完整独立对话（各自完整输入框）并支持跨栏指挥",
+              onSelect: () => setDeskLauncherOpen(true),
+            },
             ...(splitActive
               ? [
                   {
-                    label: "退出分屏",
+                    label: "退出协作桌",
                     icon: Columns2,
-                    title: "回到单段对话视图",
+                    title: "回到单段对话视图（所有对话保持打开）",
                     onSelect: toggleSplit,
                   },
                 ]
@@ -5130,6 +5205,27 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }`}
               >
                 <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-desk-open-btn="1"
+                onClick={() => {
+                  setOverviewAnchor(null);
+                  setHeadMenu(null);
+                  setDeskLauncherOpen(true);
+                }}
+                aria-pressed={splitActive}
+                title={
+                  splitActive
+                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏并排）· 点击加栏或调整配置`
+                    : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
+                }
+                aria-label="多栏协作桌"
+                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
+                  splitActive ? "bg-seg-sel text-cta" : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <Columns3 size={15} strokeWidth={1.6} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -5305,32 +5401,37 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </>
           );
         })()}
+        {collabDesk.barNode}
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}
         >
           {/* 所有标签保持挂载，仅隐藏不可见标签，运行中的会话与 scrollback 得以保留。
-              分屏时靠 flex order 把活跃标签（左）与对照标签（右）排到分隔条两侧，
-              标签在 pane 间切换只是显隐与排序变化，TerminalView 不重挂载、xterm 不重建 */}
+              多栏协作桌/分屏靠 flex order 排列可见栏位，进出协作桌不重挂载 TerminalView、不丢输入框草稿 */}
           {tabs.map((t) => {
-            const isLeftPane = splitActive && t.id === activeId;
-            const isRightPane = splitActive && t.id === splitTabId;
+            const paneIdx = splitActive ? visiblePaneIds.indexOf(t.id) : -1;
+            const twoPane = splitActive && visiblePaneIds.length === 2;
+            const isLeftPane = twoPane && paneIdx === 0;
+            const isRightPane = twoPane && paneIdx === 1;
             const tabVisible =
               visible &&
-              (splitActive ? isLeftPane || isRightPane : t.id === activeId);
-            // 可见 pane 统一 flex 纵排：pane 小头 + 终端主体；单标签时小头不渲染，布局不变
+              (splitActive ? paneIdx >= 0 : t.id === activeId);
             const paneClass = !tabVisible
               ? "hidden"
               : isLeftPane
                 ? "flex h-full min-w-0 shrink-0 flex-col"
                 : isRightPane
                   ? "flex h-full min-w-0 flex-1 flex-col"
-                  : "flex h-full flex-col";
+                  : splitActive
+                    ? `flex h-full min-w-0 flex-1 flex-col${paneIdx > 0 ? " border-l border-hairline/80" : ""}`
+                    : "flex h-full flex-col";
             const paneStyle = isLeftPane
               ? { order: 0, width: `${splitPct}%` }
               : isRightPane
                 ? { order: 2 }
-                : undefined;
+                : splitActive && paneIdx >= 0
+                  ? { order: paneIdx * 2 }
+                  : undefined;
             const view = (
               <TerminalView
                 visible={tabVisible}
@@ -5415,64 +5516,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }
                 onPointerDownCapture={
                   splitActive && tabVisible
-                    ? () => setActivePane(isRightPane ? "right" : "left")
+                    ? () => setFocusedPaneId(t.id)
                     : undefined
                 }
               >
-                {/* pane 小头（32px，仅分屏时渲染）：左 pane 标签名 / 右 pane 对照选择器，
-                    各带「关闭该 pane」；pane 级操作集中在这里，全局工具行不变。
-                    小头与主体都带固定 key，进出分屏只是插入/移除兄弟节点，
-                    pane-body 与其中的 TerminalView 始终原位更新、不重挂载 */}
-                {(isLeftPane || isRightPane) && (
-                  <div
-                    key="pane-head"
-                    className="flex h-8 shrink-0 items-center gap-1.5 bg-strip px-2"
-                  >
-                    {isRightPane ? (
-                      <>
-                        <span className="shrink-0 text-micro text-l4">
-                          对照
-                        </span>
-                        <select
-                          value={splitTabId ?? ""}
-                          onChange={(e) => setSplitTabId(e.target.value)}
-                          className="h-6 min-w-0 flex-1 rounded-sm border border-field bg-inset px-1.5 text-xs text-l2 outline-none focus:border-l4"
-                          title="选右边对照的那段（开着的对话；别的从侧栏对话 ⋯「在右侧分屏打开」）"
-                        >
-                          {tabs
-                            .filter((other) => other.id !== activeId)
-                            .map((other) => (
-                              <option key={other.id} value={other.id}>
-                                {statuses[other.id]?.title ?? "终端"}
-                              </option>
-                            ))}
-                        </select>
-                      </>
-                    ) : (
-                      <>
-                        <span className="shrink-0 text-micro text-l4">
-                          当前
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-l2">
-                          {statuses[t.id]?.title ?? "终端"}
-                        </span>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => closePane(isRightPane ? "right" : "left")}
-                      title={
-                        isRightPane
-                          ? "关掉右边这栏（退出分屏，留左边这段）"
-                          : "关掉左边这栏（退出分屏，换成右边那段）"
-                      }
-                      aria-label="关闭此 pane"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      ×
-                    </button>
-                  </div>
-                )}
+                {splitActive && paneIdx >= 0 && collabDesk.renderPaneHead(t.id, paneIdx, t.id === focusedId)}
                 <div key="pane-body" className="flex min-h-0 flex-1 flex-col">
                   {(() => {
                     const chatOn =
@@ -5938,7 +5986,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               </div>
             );
           })}
-          {splitActive && (
+          {splitActive && visiblePaneIds.length === 2 && (
             <div
               role="separator"
               aria-orientation="vertical"
@@ -6913,6 +6961,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           </p>
         </div>
       </Modal>
+      {collabDesk.launcherNode}
     </div>
   );
 }

@@ -102,8 +102,13 @@ pub fn helper_propose_task(args: &[String]) -> i32 {
 pub fn helper_rework(args: &[String]) -> i32 {
     delegation::helper_rework_cli(args)
 }
+/// helper 多栏协作桌跨栏收发与指挥（`mesa_helper desk list|read|send …`）
+pub fn helper_desk(args: &[String]) -> i32 {
+    desk_broker::helper_desk_cli(args)
+}
 mod codex_continuity;
 mod delegation;
+mod desk_broker;
 mod experts;
 mod reviewer;
 mod sleep_guard;
@@ -232,6 +237,7 @@ fn shutdown_for_exit(app: &tauri::AppHandle) {
     app.state::<pty::PtyManager>().shutdown();
     chat_channel::shutdown_all();
     phone_drop::shutdown();
+    desk_broker::shutdown();
     feishu::shutdown();
     mobile_workbench::shutdown();
     official_login::shutdown();
@@ -1412,6 +1418,11 @@ pub fn run() {
             mobile_workbench::mobile_workbench_pair_cancel,
             mobile_workbench::mobile_workbench_remove_device,
             mobile_workbench::mobile_workbench_bridge_reply,
+            desk_broker::desk_sync_state,
+            desk_broker::desk_approve_delivery,
+            desk_broker::desk_reject_delivery,
+            desk_broker::desk_complete_delivery,
+            desk_broker::desk_stop_all,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())
