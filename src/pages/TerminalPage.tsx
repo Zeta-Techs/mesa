@@ -1,5 +1,6 @@
 import { loginScreenLabel, runBlocker, type RunBlocker } from "../run-blocker";
 import {
+  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -90,7 +91,7 @@ import RightPaneTasks, {
   type RightPaneTasksFocus,
 } from "../components/RightPaneTasks";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
-import ReaderOverlay from "../components/ReaderOverlay";
+const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import type { SpotCheckSession } from "../spot-check";
 import {
@@ -6821,36 +6822,38 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       {/* 沉浸式阅读区（z-40 页面模态档）：底下终端/PTY/右栏全程保持挂载，只是被盖住；
           右栏 xterm 由上面的 useLayoutEffect 把阅读会话标签的宿主节点搬进 termSlot */}
       {reader && (
-        <ReaderOverlay
-          // 抽查核对档与平时阅读各有一套栏宽记忆，换档要重挂才按各自的读
-          key={reader.spotCheck ? "spot" : "read"}
-          pdfPath={reader.pdfPath}
-          projectRoot={reader.projectRoot}
-          notePath={reader.notePath ?? null}
-          hasAgentTab={readerTabId !== null}
-          agentTabId={readerTabId}
-          agentResumed={readerKey !== null && readerResumedKey === readerKey}
-          agentStatus={readerTabId ? (statuses[readerTabId] ?? null) : null}
-          agentSession={
-            readerTabId ? (sessionByTab[readerTabId] ?? null) : null
-          }
-          needsProfile={readerNeedsProfile}
-          onInject={injectToReader}
-          onRestartAgent={restartReaderAgent}
-          onGoProfiles={() => setPage("profiles")}
-          onClose={closeReader}
-          onNotePathChange={(p) => {
-            readerNotePathRef.current = p;
-          }}
-          termSlot={bindReaderTermSlot}
-          statusBarSlot={bindReaderStatusSlot}
-          agentSurface={readerSurface}
-          agentPeek={Boolean(readerTabId && peekByTab[readerTabId])}
-          onAgentSurface={setReaderSurface}
-          spotCheck={reader.spotCheck ?? null}
-          onSpotSend={sendSpotCheck}
-          onSpotAllClear={clearSpotCheck}
-        />
+        <Suspense fallback={null}>
+          <ReaderOverlay
+            // 抽查核对档与平时阅读各有一套栏宽记忆，换档要重挂才按各自的读
+            key={reader.spotCheck ? "spot" : "read"}
+            pdfPath={reader.pdfPath}
+            projectRoot={reader.projectRoot}
+            notePath={reader.notePath ?? null}
+            hasAgentTab={readerTabId !== null}
+            agentTabId={readerTabId}
+            agentResumed={readerKey !== null && readerResumedKey === readerKey}
+            agentStatus={readerTabId ? (statuses[readerTabId] ?? null) : null}
+            agentSession={
+              readerTabId ? (sessionByTab[readerTabId] ?? null) : null
+            }
+            needsProfile={readerNeedsProfile}
+            onInject={injectToReader}
+            onRestartAgent={restartReaderAgent}
+            onGoProfiles={() => setPage("profiles")}
+            onClose={closeReader}
+            onNotePathChange={(p) => {
+              readerNotePathRef.current = p;
+            }}
+            termSlot={bindReaderTermSlot}
+            statusBarSlot={bindReaderStatusSlot}
+            agentSurface={readerSurface}
+            agentPeek={Boolean(readerTabId && peekByTab[readerTabId])}
+            onAgentSurface={setReaderSurface}
+            spotCheck={reader.spotCheck ?? null}
+            onSpotSend={sendSpotCheck}
+            onSpotAllClear={clearSpotCheck}
+          />
+        </Suspense>
       )}
 
       {/* 顶栏 ⋯ 菜单「在客户端打开 / 在外部终端继续 / 重命名对话」复用弹窗 */}

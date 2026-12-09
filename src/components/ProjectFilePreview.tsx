@@ -3,16 +3,17 @@ import type { ReviewAnnotate } from "../draft-review";
 import { saveClipboardImage } from "../clipboard-image";
 import { projectFilePreviewKind } from "../project-files";
 import { LoadingRows } from "./PageFrame";
-import PdfContinuousView from "./PdfContinuousView";
-import DocxPreview from "./DocxPreview";
-import XlsxPreview from "./XlsxPreview";
+import type PdfContinuousViewType from "./PdfContinuousView";
 import ImagePreview from "./ImagePreview";
 import UnsupportedPreview from "./UnsupportedPreview";
-import SlidesPreview from "./SlidesPreview";
 import { FileVersionsButton, FileVersionsPanel } from "./FileVersions";
 import { confirmDialog } from "./ConfirmDialog";
 
 const FilePreviewEditor = lazy(() => import("./FilePreviewEditor"));
+const PdfContinuousView = lazy(() => import("./PdfContinuousView"));
+const DocxPreview = lazy(() => import("./DocxPreview"));
+const XlsxPreview = lazy(() => import("./XlsxPreview"));
+const SlidesPreview = lazy(() => import("./SlidesPreview"));
 
 function PreviewContent({
   path,
@@ -49,7 +50,7 @@ function PreviewContent({
   /** 审阅划选：把选段和批注追加进意见框。只对 md 阅读态生效。 */
   onAnnotate?: ReviewAnnotate;
   /** PDF 选段「整理为笔记」（项目文件页接线，pdf-organize.ts） */
-  onOrganize?: ComponentProps<typeof PdfContinuousView>["onOrganize"];
+  onOrganize?: ComponentProps<typeof PdfContinuousViewType>["onOrganize"];
   /** 脏状态上报（只有文本编辑态会脏）：宿主用来在切换/关闭预览前确认丢弃 */
   onDirtyChange?: (dirty: boolean) => void;
   readOnly?: string;
@@ -61,42 +62,53 @@ function PreviewContent({
 }) {
   const kind = projectFilePreviewKind(path);
   const frame = "flex min-h-0 flex-1 flex-col";
+  const fallback = (
+    <div className="min-h-0 flex-1 px-4">
+      <LoadingRows />
+    </div>
+  );
   if (kind === "pdf") {
     return (
       <div className={`${frame} overflow-hidden`}>
-        <PdfContinuousView
-          path={path}
-          cwdHint={root}
-          maxFitMultiplier={1.5}
-          onOpenReader={onOpenReader}
-          onOrganize={onOrganize}
-          onCaptureReview={
-            onAnnotate
-              ? async (blob, page, fileName, comment) => {
-                  try {
-                    const markPath = await saveClipboardImage(await blob.arrayBuffer(), "png");
-                    return onAnnotate(`PDF 第 ${page} 页圈选`, fileName, comment, markPath);
-                  } catch (reason) {
-                    return String(reason);
+        <Suspense fallback={fallback}>
+          <PdfContinuousView
+            path={path}
+            cwdHint={root}
+            maxFitMultiplier={1.5}
+            onOpenReader={onOpenReader}
+            onOrganize={onOrganize}
+            onCaptureReview={
+              onAnnotate
+                ? async (blob, page, fileName, comment) => {
+                    try {
+                      const markPath = await saveClipboardImage(await blob.arrayBuffer(), "png");
+                      return onAnnotate(`PDF 第 ${page} 页圈选`, fileName, comment, markPath);
+                    } catch (reason) {
+                      return String(reason);
+                    }
                   }
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+          />
+        </Suspense>
       </div>
     );
   }
   if (kind === "docx") {
     return (
       <div className={frame}>
-        <DocxPreview path={path} cwdHint={root} />
+        <Suspense fallback={fallback}>
+          <DocxPreview path={path} cwdHint={root} />
+        </Suspense>
       </div>
     );
   }
   if (kind === "xlsx") {
     return (
       <div className={`${frame} overflow-hidden`}>
-        <XlsxPreview path={path} cwdHint={root} compact />
+        <Suspense fallback={fallback}>
+          <XlsxPreview path={path} cwdHint={root} compact />
+        </Suspense>
       </div>
     );
   }
@@ -110,7 +122,9 @@ function PreviewContent({
   if (kind === "slides") {
     return (
       <div className={frame}>
-        <SlidesPreview path={path} cwdHint={root} />
+        <Suspense fallback={fallback}>
+          <SlidesPreview path={path} cwdHint={root} />
+        </Suspense>
       </div>
     );
   }

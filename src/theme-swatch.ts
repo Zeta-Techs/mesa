@@ -1,6 +1,6 @@
-/** 设置页主题色卡预览色：左栏 / 画布 / 强调 / 标题字。
- *  色值只从 App.css 的 @theme 与行首 `[data-theme]` 块读取，禁止临时改 :root
- *  的 data-theme 再 getComputedStyle——十四套各逼一次整页回流，初次进设置会卡一下。 */
+/** 设置页 / 顶栏 / 命令面板的主题色卡预览色：左栏 / 画布 / 强调 / 标题字。
+ *  与 src/App.css 的 @theme 与行首 `[data-theme]` 块保持 1:1 一致（由 tests/theme-swatch.test.ts 逐字段对账），
+ *  避免把 256 KB 原始 App.css?raw 打进前端 JS 包，也禁止临时改 :root 的 data-theme 逼整页回流。 */
 
 export type ThemeSwatch = {
   rail: string;
@@ -16,41 +16,26 @@ export const EMPTY_THEME_SWATCH: ThemeSwatch = {
   ink: "inherit",
 };
 
-function swatchFromBody(body: string | undefined): ThemeSwatch | null {
-  if (!body) return null;
-  const grab = (token: string) => {
-    const m = body.match(
-      new RegExp(`--color-${token}:\\s*(#[0-9a-fA-F]{6})`),
-    );
-    return m?.[1] ?? "";
-  };
-  const rail = grab("rail");
-  const canvas = grab("canvas");
-  const accent = grab("cta");
-  const ink = grab("l1");
-  if (!rail || !canvas || !accent || !ink) return null;
-  return { rail, canvas, accent, ink };
-}
-
-/** 从 App.css 源文本抽十四套预览色。沉浸黑在 `@theme`，其余在行首 `[data-theme="id"]`。
- *  不收 `[data-platform][data-theme]` 平台覆写，也不收 `[data-theme$="-light"]` 共享段。 */
-export function parseThemeSwatchesFromCss(
-  css: string,
-): Record<string, ThemeSwatch> {
-  const out: Record<string, ThemeSwatch> = {};
-  const midnight = swatchFromBody(/@theme\s*\{(.*?)\n\}/s.exec(css)?.[1]);
-  if (midnight) out.midnight = midnight;
-  const re = /(?:^|\n)\[data-theme="([^"]+)"\]\s*\{([^]*?)\n\}/g;
-  for (const m of css.matchAll(re)) {
-    const sw = swatchFromBody(m[2]);
-    if (sw) out[m[1]] = sw;
-  }
-  return out;
-}
+export const PRESET_THEME_SWATCHES: Record<string, ThemeSwatch> = {
+  midnight: { rail: "#070709", canvas: "#0e0f12", accent: "#f49ac8", ink: "#e0e2e8" },
+  terracotta: { rail: "#0c0c0b", canvas: "#151514", accent: "#d9825f", ink: "#e6e4e0" },
+  ayu: { rail: "#0a0a09", canvas: "#141413", accent: "#efb238", ink: "#e6e4df" },
+  mocha: { rail: "#0b0b0f", canvas: "#131318", accent: "#c6a0f6", ink: "#e4e6ef" },
+  neutral: { rail: "#0a0b0d", canvas: "#111215", accent: "#5b93d1", ink: "#e3e5ea" },
+  dracula: { rail: "#0a0b10", canvas: "#121319", accent: "#f06eb8", ink: "#e3e6f0" },
+  shadcn: { rail: "#090b0f", canvas: "#111319", accent: "#f25555", ink: "#e3e7ee" },
+  "midnight-light": { rail: "#e7e7e7", canvas: "#f0f0f0", accent: "#b33672", ink: "#202022" },
+  "terracotta-light": { rail: "#ebe6e0", canvas: "#f3efe9", accent: "#a44d31", ink: "#26211d" },
+  "ayu-light": { rail: "#ece8e1", canvas: "#f4f0e8", accent: "#d98e14", ink: "#2a231b" },
+  "mocha-light": { rail: "#e7e6ed", canvas: "#f1f0f5", accent: "#7c34dd", ink: "#2a2934" },
+  "neutral-light": { rail: "#e7e9ee", canvas: "#f0f2f5", accent: "#2e5d91", ink: "#1e2229" },
+  "dracula-light": { rail: "#e9e5f1", canvas: "#f2eff7", accent: "#c0265e", ink: "#252031" },
+  "shadcn-light": { rail: "#e4e9f1", canvas: "#eef1f6", accent: "#c62424", ink: "#1b2230" },
+};
 
 export function themeSwatchFor(
   id: string,
-  colors: Record<string, ThemeSwatch>,
+  colors: Record<string, ThemeSwatch> = PRESET_THEME_SWATCHES,
 ): ThemeSwatch {
   return colors[id] ?? EMPTY_THEME_SWATCH;
 }

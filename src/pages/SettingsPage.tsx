@@ -126,9 +126,8 @@ import {
   instSessionLabel,
   type InstSessionStatus,
 } from "../inst-access";
-import appCss from "../App.css?raw";
 import {
-  parseThemeSwatchesFromCss,
+  PRESET_THEME_SWATCHES,
   themeSwatchFor,
 } from "../theme-swatch";
 import { confirmDialog } from "../components/ConfirmDialog";
@@ -987,11 +986,11 @@ export default function SettingsPage({
     }
   }
 
-  // 主题色卡：从 App.css 源文本抽色，不切正在显示的主题
-  const themeSwatches = useMemo(() => {
-    const colors = parseThemeSwatchesFromCss(appCss);
-    return THEMES.map((t) => ({ ...t, ...themeSwatchFor(t.id, colors) }));
-  }, []);
+  // 主题色卡：使用与 App.css 逐字对账的轻量色样表，不切正在显示的主题
+  const themeSwatches = useMemo(
+    () => THEMES.map((t) => ({ ...t, ...themeSwatchFor(t.id, PRESET_THEME_SWATCHES) })),
+    [],
+  );
   const customCards = normalizeCustomThemeCards(settings?.customThemes);
   const selectedCardId = resolveCustomThemeCardId(
     customCards,

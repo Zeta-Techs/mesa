@@ -48,7 +48,7 @@ import {
   type CustomThemeSeeds,
 } from "../custom-theme";
 import {
-  parseThemeSwatchesFromCss,
+  PRESET_THEME_SWATCHES,
   themeSwatchFor,
   type ThemeSwatch,
 } from "../theme-swatch";
@@ -167,10 +167,6 @@ const RECENT_PROJECTS = 5;
 /** 「打开的对话」默认列这么多（等确认、干活的排在前面），其余搜得到 */
 const OPEN_CHATS = 6;
 
-/** 主题色样只从 App.css 文本解析（不临时切 data-theme 读计算值，见 theme-swatch.ts）；
- *  CSS 文本按需懒加载，面板首次打开后缓存 */
-let swatchCache: Record<string, ThemeSwatch> | null = null;
-
 function systemIsDark(): boolean {
   return typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -210,7 +206,6 @@ export default function CommandPalette({
   const [mode, setMode] = useState<"root" | "theme">("root");
   const [index, setIndex] = useState(0);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
-  const [swatches, setSwatches] = useState<Record<string, ThemeSwatch> | null>(swatchCache);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -225,15 +220,6 @@ export default function CommandPalette({
     invoke<ProjectDto[]>("list_projects")
       .then((list) => alive && setProjects(list))
       .catch(() => {});
-    if (!swatchCache) {
-      import("../App.css?raw")
-        .then((m) => {
-          const colors = parseThemeSwatchesFromCss(m.default);
-          swatchCache = Object.fromEntries(THEMES.map((t) => [t.id, themeSwatchFor(t.id, colors)]));
-          if (alive) setSwatches(swatchCache);
-        })
-        .catch(() => {});
-    }
     return () => {
       alive = false;
     };
@@ -258,7 +244,7 @@ export default function CommandPalette({
   const themeOptions = (): ThemeOption[] => {
     const builtin: ThemeOption[] = THEMES.map((t) => {
       const light = "light" in t && t.light;
-      const sw = swatches?.[t.id];
+      const sw = themeSwatchFor(t.id, PRESET_THEME_SWATCHES);
       return {
         key: `theme:${t.id}`,
         family: t.name.replace(/ · 浅$/, ""),

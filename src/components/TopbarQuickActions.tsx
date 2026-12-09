@@ -34,9 +34,8 @@ import {
 } from "../custom-theme";
 import { followedTheme } from "../theme-follow";
 import {
-  parseThemeSwatchesFromCss,
+  PRESET_THEME_SWATCHES,
   themeSwatchFor,
-  type ThemeSwatch,
 } from "../theme-swatch";
 import {
   resolveCurrentAssistantTarget,
@@ -89,9 +88,6 @@ export interface TopbarQuickActionsProps {
   onBeforeAction?: () => void;
   onOpenSettingsAppearance: () => void;
 }
-
-/** 主题色样按需从 App.css 解析一次并缓存在模块内，不闪烁切换 DOM */
-let themeSwatchCache: Record<string, ThemeSwatch> | null = null;
 
 function systemPrefersDark(): boolean {
   return (
@@ -240,30 +236,10 @@ export default function TopbarQuickActions({
     recommended: string | null;
   } | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
-  const [themeSwatches, setThemeSwatches] = useState<Record<string, ThemeSwatch> | null>(
-    () => themeSwatchCache,
-  );
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const anyPopoverOpen = Boolean(assistantPicker) || themePickerOpen || customizeOpen;
-
-  useEffect(() => {
-    if (!themePickerOpen || themeSwatchCache) return;
-    let alive = true;
-    import("../App.css?raw")
-      .then((m) => {
-        const colors = parseThemeSwatchesFromCss(m.default);
-        themeSwatchCache = Object.fromEntries(
-          THEMES.map((t) => [t.id, themeSwatchFor(t.id, colors)]),
-        );
-        if (alive) setThemeSwatches(themeSwatchCache);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [themePickerOpen]);
 
   useEffect(() => {
     if (!anyPopoverOpen) return;
@@ -611,7 +587,7 @@ export default function TopbarQuickActions({
                 <div className="grid grid-cols-7 gap-2">
                   {items.map((t) => {
                     const selected = !isCustomThemeId(theme) && effectiveTheme === t.id;
-                    const sw = themeSwatches?.[t.id];
+                    const sw = themeSwatchFor(t.id, PRESET_THEME_SWATCHES);
                     const isLightItem = "light" in t && t.light;
                     const shortName = t.name.replace(/ · 浅$/, "");
                     return (

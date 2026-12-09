@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Archive, Bot, ChevronRight, Clock3, Info, ListChecks, Play, Plus, RotateCw, Square, X } from "lucide-react";
@@ -76,7 +76,7 @@ import {
 } from "../project-tasks";
 import type { DirEntryDto } from "./FileTree";
 import FileTypeMark from "./FileTypeMark";
-import OfficePreviewModal from "./OfficePreviewModal";
+const OfficePreviewModal = lazy(() => import("./OfficePreviewModal"));
 import GoalStorageModal from "./GoalStorageModal";
 import { goalRunTerminalFields, prepareGoalRun } from "../goal-run";
 
@@ -721,11 +721,13 @@ export default function ProjectUserTasksView({
   const reviewModalNode = (
     <>
       {adoptedPreviewPath && (
-        <OfficePreviewModal
-          path={joinRunPath(project.path, adoptedPreviewPath)}
-          root={project.path}
-          onClose={() => setAdoptedPreviewPath(null)}
-        />
+        <Suspense fallback={null}>
+          <OfficePreviewModal
+            path={joinRunPath(project.path, adoptedPreviewPath)}
+            root={project.path}
+            onClose={() => setAdoptedPreviewPath(null)}
+          />
+        </Suspense>
       )}
       {reviewTask && (
         <ReviewOutputsModal
@@ -2527,22 +2529,24 @@ function ReviewOutputsModal({
       </div>
     </Modal>
       {previewAbs && previewBase && run && (
-        <OfficePreviewModal
-          path={previewAbs}
-          root={previewBase}
-          companionPdf={previewPath && companionPdfPath(previewPath, changes) ? joinRunPath(previewBase, companionPdfPath(previewPath, changes)!) : null}
-          onClose={() => setPreviewPath(null)}
-          hasPrevious={previewIndex > 0}
-          hasNext={previewIndex >= 0 && previewIndex < previewChanges.length - 1}
-          onPrevious={() => {
-            if (previewIndex > 0) setPreviewPath(previewChanges[previewIndex - 1].path);
-          }}
-          onNext={() => {
-            if (previewIndex >= 0 && previewIndex < previewChanges.length - 1) {
-              setPreviewPath(previewChanges[previewIndex + 1].path);
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <OfficePreviewModal
+            path={previewAbs}
+            root={previewBase}
+            companionPdf={previewPath && companionPdfPath(previewPath, changes) ? joinRunPath(previewBase, companionPdfPath(previewPath, changes)!) : null}
+            onClose={() => setPreviewPath(null)}
+            hasPrevious={previewIndex > 0}
+            hasNext={previewIndex >= 0 && previewIndex < previewChanges.length - 1}
+            onPrevious={() => {
+              if (previewIndex > 0) setPreviewPath(previewChanges[previewIndex - 1].path);
+            }}
+            onNext={() => {
+              if (previewIndex >= 0 && previewIndex < previewChanges.length - 1) {
+                setPreviewPath(previewChanges[previewIndex + 1].path);
+              }
+            }}
+          />
+        </Suspense>
       )}
     </>
   );
