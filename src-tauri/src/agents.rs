@@ -6549,7 +6549,9 @@ static DETECT_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<DetectResu
     std::sync::Mutex::new(None);
 
 pub(crate) fn invalidate_detect_cache() {
-    *DETECT_CACHE.lock().unwrap() = None;
+    *DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 fn detect_one(spec: &'static AgentSpec) -> DetectResult {
@@ -6591,7 +6593,9 @@ fn detect_one(spec: &'static AgentSpec) -> DetectResult {
 #[tauri::command]
 pub async fn detect_agents() -> Vec<DetectResult> {
     {
-        let cache = DETECT_CACHE.lock().unwrap();
+        let cache = DETECT_CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((ts, cached)) = &*cache {
             if ts.elapsed() < DETECT_CACHE_TTL {
                 return cached.clone();
@@ -6612,7 +6616,10 @@ pub async fn detect_agents() -> Vec<DetectResult> {
     })
     .await
     .unwrap_or_default();
-    *DETECT_CACHE.lock().unwrap() = Some((std::time::Instant::now(), results.clone()));
+    *DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((std::time::Instant::now(), results.clone()));
     results
 }
 

@@ -137,10 +137,15 @@ pub(crate) fn strip_ansi(input: &str) -> String {
                     }
                 }
                 b'(' | b')' | b'*' | b'+' => {
-                    i = (i + 2).min(bytes.len());
+                    i += 1;
+                    if i < bytes.len() && bytes[i] < 0x80 {
+                        i += 1;
+                    }
                 }
                 _ => {
-                    i += 1;
+                    if bytes[i] < 0x80 {
+                        i += 1;
+                    }
                 }
             }
             continue;
@@ -806,5 +811,11 @@ mod tests {
         );
         assert_eq!(state.dto.device_code.as_deref(), Some("ABCD-99881"));
         assert!(!state.dto.log_lines.join("\n").contains("secretvalue1234567890"));
+    }
+
+    #[test]
+    fn strip_ansi_does_not_panic_when_esc_precedes_multibyte_utf8() {
+        assert_eq!(strip_ansi("\x1b中文登录提示"), "中文登录提示");
+        assert_eq!(strip_ansi("\x1b(中文https://example.com"), "中文https://example.com");
     }
 }

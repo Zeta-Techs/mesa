@@ -1351,7 +1351,10 @@ fn apply_builtin_skill_update_impl(store: &SkillStore, name: &str) -> Result<(),
     // 全部备份完成才开始写入；更新失败恢复本批文件，备份继续保留供人工恢复。
     for (path, bytes) in &originals {
         if let Some(bytes) = bytes {
-            let base = format!("{}.bak-{date}", path.file_name().unwrap().to_string_lossy());
+            let Some(fname) = path.file_name() else {
+                continue;
+            };
+            let base = format!("{}.bak-{date}", fname.to_string_lossy());
             let mut backup = path.with_file_name(&base);
             let mut seq = 2;
             while backup.exists() {

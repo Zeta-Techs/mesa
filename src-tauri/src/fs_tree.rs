@@ -800,7 +800,7 @@ pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> 
 
     watchers()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(id.clone(), WatchEntry { _watcher: watcher });
     Ok(id)
 }
@@ -848,14 +848,17 @@ pub fn watch_file(app: tauri::AppHandle, path: String) -> Result<String, String>
     });
     watchers()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(id.clone(), WatchEntry { _watcher: watcher });
     Ok(id)
 }
 
 #[tauri::command]
 pub fn unwatch_dir(id: String) -> Result<(), String> {
-    watchers().lock().unwrap().remove(&id);
+    watchers()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&id);
     Ok(())
 }
 

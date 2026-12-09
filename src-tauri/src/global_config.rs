@@ -1340,7 +1340,9 @@ const CODEX_APP_TOOLS_PLUGIN: &str = "codex-app-tools@openai-bundled";
 
 /// 键路径上已有字符串值时改成 `value`；没有就不建
 fn set_toml_path_if_present(doc: &mut toml_edit::DocumentMut, path: &[&str], value: &str) {
-    let (last, parents) = path.split_last().expect("非空路径");
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
     let mut cur: &mut toml_edit::Item = doc.as_item_mut();
     for seg in parents {
         match cur.get_mut(*seg) {
@@ -1355,7 +1357,9 @@ fn set_toml_path_if_present(doc: &mut toml_edit::DocumentMut, path: &[&str], val
 
 /// 键路径上的字符串值满足条件时删掉
 fn remove_toml_path_if(doc: &mut toml_edit::DocumentMut, path: &[&str], pred: impl Fn(&str) -> bool) {
-    let (last, parents) = path.split_last().expect("非空路径");
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
     let mut cur: &mut toml_edit::Item = doc.as_item_mut();
     for seg in parents {
         match cur.get_mut(*seg) {

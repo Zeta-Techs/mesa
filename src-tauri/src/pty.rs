@@ -99,7 +99,7 @@ impl PtyManager {
         let entries: Vec<_> = self
             .entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .drain()
             .collect();
         let mut workers = Vec::new();
@@ -137,7 +137,7 @@ impl PtyManager {
         }
         self.entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|(_, entry)| entry.run_id.as_deref() == Some(id))
             .map(|(pty_id, entry)| (pty_id.clone(), entry.native_runtime, entry.is_lazy_tui()))
@@ -152,7 +152,7 @@ impl PtyManager {
     /// Windows：进程所在目录删不掉，且 PowerShell 的 cd（Set-Location）不改进程 cwd——
     /// 切回主仓库也解不开占用，`git worktree remove` 会删掉一半文件后失败；shell 一并拦下。
     pub(crate) fn active_workspace_tasks(&self, worktree_path: &str) -> Vec<&'static str> {
-        let entries = self.entries.lock().unwrap();
+        let entries = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         workspace_blockers(
             entries
                 .values()
@@ -192,7 +192,7 @@ pub(crate) fn live_ptys_within(root: &str) -> usize {
     LIVE_MANAGER.get().map_or(0, |m| {
         m.entries
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|entry| path_within(&entry.initial_cwd, root))
             .count()
@@ -271,7 +271,7 @@ impl FrameCoalescer {
     }
 
     fn append(&self, bytes: &[u8]) {
-        self.pending.lock().unwrap().extend_from_slice(bytes);
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(bytes);
         self.cond.notify_one();
     }
 
@@ -283,14 +283,14 @@ impl FrameCoalescer {
 
     /// 取下一帧文本；EOF 且缓冲清空后返回 None（发送线程据此退出）
     fn take_frame(&self, last_emit: Instant, frame: Duration) -> Option<(String, Instant)> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             let done = self.done.load(Ordering::Relaxed);
             if pending.is_empty() {
                 if done {
                     return None;
                 }
-                pending = self.cond.wait(pending).unwrap();
+                pending = self.cond.wait(pending).unwrap_or_else(std::sync::PoisonError::into_inner);
                 continue;
             }
             let elapsed = last_emit.elapsed();
@@ -306,11 +306,11 @@ impl FrameCoalescer {
                     pending.clear();
                     return Some((text, Instant::now()));
                 }
-                pending = self.cond.wait(pending).unwrap();
+                pending = self.cond.wait(pending).unwrap_or_else(std::sync::PoisonError::into_inner);
                 continue;
             }
             // 帧内：睡到帧尾再合并发；新数据唤醒会重算剩余时长
-            let (guard, _) = self.cond.wait_timeout(pending, frame - elapsed).unwrap();
+            let (guard, _) = self.cond.wait_timeout(pending, frame - elapsed).unwrap_or_else(std::sync::PoisonError::into_inner);
             pending = guard;
         }
     }
@@ -399,7 +399,7 @@ struct FlowGate {
 
 impl FlowGate {
     fn sent(&self, units: usize) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.unacked = s.unacked.saturating_add(units);
         if s.unacked > FLOW_HIGH {
             s.paused = true;
@@ -407,7 +407,7 @@ impl FlowGate {
     }
 
     fn ack(&self, units: usize) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.unacked = s.unacked.saturating_sub(units);
         if s.paused && s.unacked < FLOW_LOW {
             s.paused = false;
@@ -417,7 +417,7 @@ impl FlowGate {
 
     /// 前端不会再确认之前那些帧了（换了通道 / 标签转后台）：清零放行
     fn reset(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.unacked = 0;
         s.paused = false;
         self.cond.notify_all();
@@ -425,16 +425,16 @@ impl FlowGate {
 
     /// 标签被关 / 应用退出：读线程别再等，读到 EOF 自然收尾
     fn close(&self) {
-        self.state.lock().unwrap().closed = true;
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).closed = true;
         self.cond.notify_all();
     }
 
     /// 读线程每次读 PTY 之前调：停读中就等前端确认
     fn wait_ready(&self, stall: Duration) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         while s.paused && !s.closed {
             let before = s.unacked;
-            let (guard, timeout) = self.cond.wait_timeout(s, stall).unwrap();
+            let (guard, timeout) = self.cond.wait_timeout(s, stall).unwrap_or_else(std::sync::PoisonError::into_inner);
             s = guard;
             if timeout.timed_out() && s.paused && s.unacked >= before {
                 crate::logbuf::record("warn", "pty", "终端输出等确认超时，视为前端失联，继续读取");
@@ -647,7 +647,7 @@ fn write_pty_bytes(manager: &PtyManager, pty_id: &str, bytes: &[u8]) -> Result<(
     let writer = manager
         .entries
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(pty_id)
         .and_then(|entry| entry.live.as_ref().map(|l| l.writer.clone()))
         .ok_or("终端不存在或已退出")?;
@@ -812,7 +812,7 @@ fn start_pty_io_threads(
             let mut last_emit = Instant::now() - FRAME; // 首字节立即发
             while let Some((text, at)) = coalescer.take_frame(last_emit, FRAME) {
                 let signal = {
-                    let mut sink = sink.lock().unwrap();
+                    let mut sink = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     route_output(&mut sink, visible.load(Ordering::Relaxed), &flow, text)
                 };
                 if let Some(signal) = signal {
@@ -867,15 +867,15 @@ fn start_pty_io_threads(
         // 报错连同退出事件一起丢掉，标签停在空白的「运行中」（2026-10-27 打包版 Codex：`env: node` 找不到）。
         // 等前端接上并取走 backlog 再收尾；被 pty_kill 先收走、或标签在后台一直不取，最多等 OUTPUT_DELIVERY_GRACE
         wait_output_delivered(OUTPUT_DELIVERY_GRACE, || {
-            if !entries.lock().unwrap().contains_key(&id) {
+            if !entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&id) {
                 return None;
             }
-            let sink = exit_sink.lock().unwrap();
+            let sink = exit_sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             Some(sink.channel.is_some() && sink.backlog.is_empty())
         });
         crate::chat_channel::close_for_pty(&id);
         // 输出流结束视为进程结束；谁先移除 entry 谁负责回收并发退出事件
-        let entry = entries.lock().unwrap().remove(&id);
+        let entry = entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
         if let Some(mut entry) = entry {
             forget_cwd_file(&mut entry);
             // wait 失败按异常退出（-1）上报，不误报正常退出
@@ -968,7 +968,7 @@ fn spawn_tracked(
     LIVE_MANAGER.get_or_init(|| manager.clone());
     let input = crate::pty_input::PtyInput::new(writer);
     let query_input = input.clone();
-    manager.entries.lock().unwrap().insert(
+    manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
         pty_id.clone(),
         PtyEntry {
             live: Some(LivePty {
@@ -1476,7 +1476,7 @@ fn pty_spawn_sync(
         let sink = Arc::new(Mutex::new(OutputSink::default()));
         let flow = Arc::new(FlowGate::default());
         let bracketed_paste = Arc::new(AtomicBool::new(false));
-        manager.inner().entries.lock().unwrap().insert(
+        manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             pty_id.clone(),
             PtyEntry {
                 live: None,
@@ -1506,7 +1506,7 @@ fn pty_spawn_sync(
                 let exit_pty_id = exit_pty_id.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     let removed = {
-                        let mut map = exit_entries.lock().unwrap();
+                        let mut map = exit_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if map.get(&exit_pty_id).is_some_and(|e| e.live.is_none()) {
                             map.remove(&exit_pty_id)
                         } else {
@@ -1626,7 +1626,7 @@ fn pty_spawn_sync(
         pty_id
     };
     if let Some(tab) = &image_tab {
-        if let Some(entry) = manager.inner().entries.lock().unwrap().get_mut(&pty_id) {
+        if let Some(entry) = manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&pty_id) {
             entry.origin_tab = Some(tab.clone());
         }
     }
@@ -1767,7 +1767,7 @@ fn shell_spawn_sync(
         false,
     ) {
         Ok(id) => {
-            if let Some(entry) = manager.inner().entries.lock().unwrap().get_mut(&id) {
+            if let Some(entry) = manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&id) {
                 entry.shell_kind = kind;
             }
             if let Some(run_id) = run_id.as_deref() {
@@ -1952,7 +1952,7 @@ fn attach_lazy_tui_sync(
         return Err("应用正在退出，拒绝启动终端".into());
     }
     let (cfg, run_id, visible, sink, flow, bracketed_paste) = {
-        let entries = manager.entries.lock().unwrap();
+        let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(pty_id).ok_or("终端不存在或已退出")?;
         if entry.live.is_some() {
             return Ok(false);
@@ -2041,7 +2041,7 @@ fn attach_lazy_tui_sync(
     let input = crate::pty_input::PtyInput::new(writer);
     let query_input = input.clone();
     {
-        let mut entries = manager.entries.lock().unwrap();
+        let mut entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match entries.get_mut(pty_id) {
             Some(entry) if entry.live.is_none() => {
                 entry.live = Some(LivePty {
@@ -2094,7 +2094,7 @@ pub async fn pty_adopt_tab(
     let entries = Arc::clone(&manager.inner().entries);
     tauri::async_runtime::spawn_blocking(move || {
         let origin = {
-            let guard = entries.lock().unwrap();
+            let guard = entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(entry) = guard.get(&pty_id) else {
                 return None;
             };
@@ -2361,7 +2361,7 @@ pub async fn pty_write(
     data: String,
 ) -> Result<(), String> {
     let (writer, paste_on) = {
-        let entries = manager.entries.lock().unwrap();
+        let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
         let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
@@ -2400,7 +2400,7 @@ pub async fn pty_cd(
     path: String,
 ) -> Result<(), String> {
     let (writer, line) = {
-        let entries = manager.entries.lock().unwrap();
+        let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
         let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         let kind = entry.shell_kind.unwrap_or_else(|| interactive_shell(None).2);
@@ -2463,7 +2463,7 @@ pub async fn pty_write_submit(
         Some(_) => return Err("无效的粘贴换行".into()),
     };
     let (writer, paste_on) = {
-        let entries = manager.entries.lock().unwrap();
+        let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
         let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
@@ -2496,7 +2496,7 @@ pub fn pty_has_running_process(manager: tauri::State<'_, PtyManager>, pty_id: St
 }
 
 fn has_running_process(manager: &PtyManager, pty_id: &str) -> bool {
-    let mut entries = manager.entries.lock().unwrap();
+    let mut entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match entries.get_mut(pty_id) {
         Some(entry) => match entry.live.as_mut() {
             Some(live) => child_running(live.child.as_mut()),
@@ -2519,7 +2519,7 @@ pub async fn pty_shell_busy(app: AppHandle, pty_id: String) -> bool {
 
 #[cfg(unix)]
 fn shell_busy(manager: &PtyManager, pty_id: &str) -> bool {
-    let entries = manager.entries.lock().unwrap();
+    let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(entry) = entries.get(pty_id) else {
         return false;
     };
@@ -2541,7 +2541,7 @@ fn foreground_not_shell(master: &(dyn MasterPty + Send), shell_pid: Option<u32>)
 #[cfg(not(unix))]
 fn shell_busy(manager: &PtyManager, pty_id: &str) -> bool {
     let pid = {
-        let entries = manager.entries.lock().unwrap();
+        let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(entry) = entries.get(pty_id) else {
             return false;
         };
@@ -2570,7 +2570,7 @@ pub fn pty_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let entries = manager.entries.lock().unwrap();
+    let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
     let Some(live) = entry.live.as_ref() else {
         // 无头 Codex 尚未挂载 TUI：还没有可调整尺寸的 PTY，静默放行
@@ -2707,7 +2707,7 @@ pub async fn pty_get_cwd(app: AppHandle, pty_id: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (pid, file) = {
             let manager = app.state::<PtyManager>();
-            let mut entries = manager.entries.lock().unwrap();
+            let mut entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let entry = entries.get_mut(&pty_id)?;
             let pid = entry
                 .live
@@ -2758,9 +2758,9 @@ pub fn pty_set_visible(
     pty_id: String,
     visible: bool,
 ) -> Result<(), String> {
-    let entries = manager.entries.lock().unwrap();
+    let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
-    let mut sink = entry.sink.lock().unwrap();
+    let mut sink = entry.sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     entry.visible.store(visible, Ordering::Relaxed);
     if visible {
         flush_backlog(&mut sink, &entry.flow);
@@ -2834,9 +2834,9 @@ pub fn pty_subscribe(
     channel: Channel,
     replay: Option<bool>,
 ) -> Result<(), String> {
-    let entries = manager.entries.lock().unwrap();
+    let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
-    let mut sink = entry.sink.lock().unwrap();
+    let mut sink = entry.sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     sink.channel = Some(channel);
     seed_native_replay(&mut sink, replay.unwrap_or(false));
     entry.flow.reset();
@@ -2849,9 +2849,9 @@ pub fn pty_subscribe(
 /// 读取纯协议原生运行时（stdio-bridge）的 64 KB 环形运行日志（已去除终端控制序列，供纯文本日志抽屉展示）。
 #[tauri::command]
 pub fn pty_native_log(manager: tauri::State<'_, PtyManager>, pty_id: String) -> Result<String, String> {
-    let entries = manager.entries.lock().unwrap();
+    let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
-    let sink = entry.sink.lock().unwrap();
+    let sink = entry.sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let raw = sink
         .native_log
         .as_deref()
@@ -2863,7 +2863,7 @@ pub fn pty_native_log(manager: tauri::State<'_, PtyManager>, pty_id: String) -> 
 /// 前端画完了这么多字（UTF-16 码元）：流控确认，读线程按需恢复读取
 #[tauri::command]
 pub fn pty_ack(manager: tauri::State<'_, PtyManager>, pty_id: String, units: usize) {
-    if let Some(entry) = manager.entries.lock().unwrap().get(&pty_id) {
+    if let Some(entry) = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&pty_id) {
         entry.flow.ack(units);
     }
 }
@@ -3110,7 +3110,7 @@ fn stop_entry_processes(pty_id: &str, live: Option<LivePty>, headless_pid: Optio
 }
 
 fn discard_spawned_pty(app: &AppHandle, manager: &PtyManager, id: &str) {
-    let entry = manager.entries.lock().unwrap().remove(id);
+    let entry = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
     if let Some(mut entry) = entry {
         entry.flow.close();
         forget_cwd_file(&mut entry);
@@ -3125,7 +3125,7 @@ fn discard_spawned_pty(app: &AppHandle, manager: &PtyManager, id: &str) {
 pub async fn pty_kill(app: AppHandle, pty_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let manager = app.state::<PtyManager>();
-        let entry = manager.entries.lock().unwrap().remove(&pty_id);
+        let entry = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&pty_id);
         if let Some(mut entry) = entry {
             entry.flow.close();
             forget_cwd_file(&mut entry);
@@ -4435,5 +4435,19 @@ mod tests {
         writer.write_all(b"sleep 30\n").unwrap();
         assert!(wait_until(true), "前台跑着 sleep 应算在跑");
         let _ = child.kill();
+    }
+
+    #[test]
+    fn pty_manager_recovers_after_mutex_poison() {
+        let mgr = PtyManager::default();
+        let mgr_clone = mgr.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = mgr_clone.entries.lock().unwrap();
+            panic!("模拟持锁线程崩溃");
+        })
+        .join();
+        assert!(mgr.entries.is_poisoned());
+        assert_eq!(mgr.pty_for_run("run-1"), None);
+        assert!(mgr.active_workspace_tasks("/tmp/nonexistent").is_empty());
     }
 }

@@ -2834,11 +2834,8 @@ fn opencode_tail_state(db_path: &Path, session_id: &str) -> &'static str {
     if part_ts == 0 && msg_ts == 0 {
         return "unknown";
     }
-    if part_ts >= msg_ts {
-        let row = DbRow {
-            names: last_part.as_ref().unwrap().0.clone(),
-            vals: last_part.unwrap().1,
-        };
+    if let Some((names, vals)) = last_part.filter(|_| part_ts >= msg_ts) {
+        let row = DbRow { names, vals };
         let data = row
             .as_str("data")
             .and_then(|d| serde_json::from_str::<Value>(&d).ok());
@@ -3294,7 +3291,9 @@ pub(crate) fn register_session_claim(claim_id: &str, agent: &str, cwd: &str) {
     // 启动命令是同步路径，不触发磁盘全量扫描；读取最近一次扫描持久保留的已知会话集合，
     // 即使超过 10 秒缓存窗口或刚调用过 invalidate_scan_cache，也照常排除启动前已有的旧会话。
     let excluded = known_session_ids_for(agent, &project_path);
-    let mut registry = session_claims().lock().unwrap();
+    let mut registry = session_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(assignment) = registry.assignments.remove(claim_id) {
         registry.used_sessions.insert(assignment);
     }
@@ -3549,7 +3548,9 @@ pub async fn session_resume_config(
 }
 
 pub(crate) fn release_session_claim_impl(claim_id: &str) {
-    let mut registry = session_claims().lock().unwrap();
+    let mut registry = session_claims()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     registry.contexts.remove(claim_id);
     if let Some(assignment) = registry.assignments.remove(claim_id) {
         registry.used_sessions.insert(assignment);
