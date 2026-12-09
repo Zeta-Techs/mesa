@@ -22,6 +22,7 @@ import {
   Smartphone,
   Square,
   TriangleAlert,
+  Users,
   X,
   Quote,
 } from "lucide-react";
@@ -273,6 +274,7 @@ function AddMenu({
   canSavePrompt,
   imageGen = null,
   onAside = null,
+  onInviteMember = null,
   canStash = false,
   hasStash = false,
   onStash = null,
@@ -303,6 +305,8 @@ function AddMenu({
   imageGen?: { on: boolean; model: string | null; toggle: () => void } | null;
   /** 侧边「问它一句（不打断）」入口（没有就不出这一项） */
   onAside?: (() => void) | null;
+  /** 拉人一起聊（多人对话第一期）：没有就不出这一项 */
+  onInviteMember?: (() => void) | null;
   /** 草稿暂存箱：当前有输入内容时可一键收起（已有暂存时则互换） */
   canStash?: boolean;
   hasStash?: boolean;
@@ -459,6 +463,23 @@ function AddMenu({
                 </button>
               </li>
             )}
+            {onInviteMember && (
+              <li>
+                <button
+                  type="button"
+                  data-composer-invite-member="1"
+                  className={row}
+                  onClick={() => {
+                    setOpen(false);
+                    onInviteMember();
+                  }}
+                >
+                  <Users size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                  拉人一起聊
+                  <span className="ml-auto text-micro text-l4">只读成员 · @ 提问</span>
+                </button>
+              </li>
+            )}
             {onStash && canStash && (
               <li>
                 <button
@@ -585,6 +606,8 @@ export default function ChatComposer({
   notice = null,
   imageGen = null,
   onAside = null,
+  onInviteMember = null,
+  multipartyMembers = [],
   floatingFooter = false,
   onEmptySlideSettled,
   draftKey = null,
@@ -672,6 +695,10 @@ export default function ChatComposer({
   imageGen?: ComposerImageGen | null;
   /** 侧边「问它一句（不打断）」：不传则不拦截 `/btw`、不在「+」菜单展示入口 */
   onAside?: ((question?: string) => void) | null;
+  /** 拉人一起聊（多人对话第一期）：在「+」菜单里打开只读成员选择弹层 */
+  onInviteMember?: (() => void) | null;
+  /** 本对话已挂入的只读成员：打 `@` 时优先提示点名 */
+  multipartyMembers?: readonly { id: string; name: string; model?: string; note?: string | null }[];
   /** 从居中空态滑到底部那 260ms 内，把底栏以绝对定位贴在输入框正下方随盒同滑（落地与状态栏 0px 无缝衔接） */
   floatingFooter?: boolean;
   /** 空态沉底过渡结束后回调，通知调用方把底栏交接给底部状态栏 */
@@ -1436,7 +1463,14 @@ export default function ChatComposer({
   }, [mentionGone, mentionArmed]);
   type FileMentionHit = { kind: "file"; path: string; name: string; rel: string; isDir: boolean };
   type SessionMentionHit = { kind: "session"; session: SessionMetaDto; title: string; projectLabel: string };
-  type MentionHit = FileMentionHit | SessionMentionHit;
+  type MemberMentionHit = {
+    kind: "member";
+    id: string;
+    name: string;
+    model?: string;
+    note?: string | null;
+  };
+  type MentionHit = MemberMentionHit | FileMentionHit | SessionMentionHit;
   // 结果记着答的是哪个查询：输入法一次上屏「张三」时，旧查询的列表不能被 Enter 选中
   const [mentionResult, setMentionResult] = useState<{ query: string; hits: FileMentionHit[] } | null>(null);
   const [mentionIdx, setMentionIdx] = useState(0);
@@ -1494,7 +1528,26 @@ export default function ChatComposer({
           projectLabel: (s.projectPath || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "",
         }))
       : [];
-  const mentionHits: MentionHit[] = [...fileMentionHits, ...sessionMentionHits];
+  const memberMentionHits: MemberMentionHit[] =
+    mentionQuery !== null && multipartyMembers.length > 0
+      ? multipartyMembers
+          .filter((m) => {
+            const q = mentionQuery.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              m.name.toLowerCase().includes(q) ||
+              (m.model ?? "").toLowerCase().includes(q)
+            );
+          })
+          .map((m) => ({
+            kind: "member" as const,
+            id: m.id,
+            name: m.name,
+            model: m.model,
+            note: m.note,
+          }))
+      : [];
+  const mentionHits: MentionHit[] = [...memberMentionHits, ...fileMentionHits, ...sessionMentionHits];
 
   async function fetchSessionExcerpt(s: Pick<SessionMetaDto, "agent" | "filePath" | "summary">): Promise<string> {
     try {
@@ -1562,6 +1615,19 @@ export default function ChatComposer({
       setValue(next.value);
       setCaret(next.caret);
       attachSessionMention(hit.session);
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.caret, next.caret);
+      });
+      return;
+    }
+    if (hit.kind === "member") {
+      const next = applyMention(value, caret, mention, hit.name);
+      setMentionArmed(null);
+      setValue(next.value);
+      setCaret(next.caret);
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el) return;
@@ -2052,19 +2118,39 @@ export default function ChatComposer({
               }`}
             >
               <div className="max-h-[min(19rem,42vh)] overflow-y-auto p-1.5">
-                {fileMentionHits.length > 0 && (
+                {memberMentionHits.length > 0 && (
                   <p className="px-2.5 pb-0.5 text-micro text-l4">
-                    {mention.query === "" ? "最近改过的文件" : "项目文件"}
+                    本对话成员（只读作答）
                   </p>
                 )}
                 {mentionHits.map((h, i) => {
-                  const firstSession = h.kind === "session" && i === fileMentionHits.length;
+                  const firstFile = h.kind === "file" && i === memberMentionHits.length;
+                  const firstSession = h.kind === "session" && i === memberMentionHits.length + fileMentionHits.length;
                   return (
-                    <div key={h.kind === "file" ? `f:${h.path}` : `s:${h.session.agent}:${h.session.sessionId}`}>
+                    <div
+                      key={
+                        h.kind === "member"
+                          ? `m:${h.id}`
+                          : h.kind === "file"
+                          ? `f:${h.path}`
+                          : `s:${h.session.agent}:${h.session.sessionId}`
+                      }
+                    >
+                      {firstFile && (
+                        <p
+                          className={`px-2.5 pb-0.5 text-micro text-l4 ${
+                            memberMentionHits.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                          }`}
+                        >
+                          {mention.query === "" ? "最近改过的文件" : "项目文件"}
+                        </p>
+                      )}
                       {firstSession && (
                         <p
                           className={`px-2.5 pb-0.5 text-micro text-l4 ${
-                            fileMentionHits.length > 0 ? "mt-1 border-t border-hairline pt-1.5" : ""
+                            memberMentionHits.length + fileMentionHits.length > 0
+                              ? "mt-1 border-t border-hairline pt-1.5"
+                              : ""
                           }`}
                         >
                           历史对话（带入结论上下文）
@@ -2079,7 +2165,16 @@ export default function ChatComposer({
                           i === mentionIdx ? "bg-hover text-l1" : "text-l2"
                         }`}
                       >
-                        {h.kind === "file" ? (
+                        {h.kind === "member" ? (
+                          <>
+                            <Users size={12.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
+                            <span className="shrink-0 font-medium">@{h.name}</span>
+                            {h.model && (
+                              <span className="shrink-0 font-mono text-micro text-l4">{h.model}</span>
+                            )}
+                            {h.note && <span className="min-w-0 truncate text-micro text-l4">{h.note}</span>}
+                          </>
+                        ) : h.kind === "file" ? (
                           <>
                             <span className="shrink-0">{h.name}{h.isDir ? "/" : ""}</span>
                             <span className="min-w-0 truncate font-mono text-micro text-l4">{h.rel}</span>
@@ -2301,6 +2396,7 @@ export default function ChatComposer({
                 imageGen ? { on: imageGen.on, model: imageGen.model, toggle: () => imageGen.setOn(!imageGen.on) } : null
               }
               onAside={onAside ? () => onAside() : null}
+              onInviteMember={onInviteMember}
               canStash={hasLiveDraft}
               hasStash={Boolean(stashedDraft)}
               onStash={stashCurrentDraft}

@@ -44,6 +44,7 @@ mod relay_brief;
 mod relay_facts;
 mod hooks;
 mod html_preview;
+mod multiparty;
 #[cfg(test)]
 mod mirror_contracts_tests;
 
@@ -1412,6 +1413,12 @@ pub fn run() {
             mobile_workbench::mobile_workbench_pair_cancel,
             mobile_workbench::mobile_workbench_remove_device,
             mobile_workbench::mobile_workbench_bridge_reply,
+            multiparty::multiparty_get_state,
+            multiparty::multiparty_set_members,
+            multiparty::multiparty_speaking_eligibility,
+            multiparty::multiparty_ask_members,
+            multiparty::multiparty_cancel,
+            multiparty::multiparty_mark_injected,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

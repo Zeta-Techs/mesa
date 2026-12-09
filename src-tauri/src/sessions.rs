@@ -2326,6 +2326,7 @@ pub(crate) fn migrate_session_meta(conn: &Connection) {
         ("launch_effort", "TEXT"),
         ("title_basis", "TEXT"),
         ("native_mode", "INTEGER"),
+        ("multiparty_members", "TEXT NOT NULL DEFAULT '[]'"),
     ] {
         if !existing.contains(name) {
             let _ = conn.execute_batch(&format!("ALTER TABLE session_meta ADD COLUMN {name} {def}"));
@@ -5895,6 +5896,7 @@ fn delete_session_impl(agent: &str, session_id: &str, file_path: &str) -> Result
     )
     .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
     crate::session_search::forget_in_tx(&tx, agent, session_id);
+    crate::multiparty::forget_in_tx(&tx, agent, session_id);
     for id in &member_ids {
         // 链成员 id 上的整理数据一并清掉，避免换代表后冒出幽灵行
         tx.execute(
@@ -5903,6 +5905,7 @@ fn delete_session_impl(agent: &str, session_id: &str, file_path: &str) -> Result
         )
         .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
         crate::session_search::forget_in_tx(&tx, agent, id);
+        crate::multiparty::forget_in_tx(&tx, agent, id);
     }
     tx.commit().map_err(|e| format!("提交事务失败: {e}"))?;
     invalidate_scan_cache();
@@ -5970,6 +5973,7 @@ fn delete_project_sessions_impl(
                 )
                 .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
                 crate::session_search::forget_in_tx(&tx, &s.agent, &s.session_id);
+                crate::multiparty::forget_in_tx(&tx, &s.agent, &s.session_id);
                 for id in &member_ids {
                     tx.execute(
                         "DELETE FROM session_meta WHERE agent=?1 AND session_id=?2",
@@ -5977,6 +5981,7 @@ fn delete_project_sessions_impl(
                     )
                     .map_err(|e| format!("删除 session_meta 失败: {e}"))?;
                     crate::session_search::forget_in_tx(&tx, &s.agent, id);
+                    crate::multiparty::forget_in_tx(&tx, &s.agent, id);
                 }
                 count += 1;
             }

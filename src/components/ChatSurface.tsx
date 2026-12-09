@@ -45,6 +45,7 @@ import { resolveChatCwd, starterContextFor } from "../chat-empty-start";
 import { useAppStore } from "../store";
 import { inSessionPermissionSwitch, PERMISSION_CYCLE_ONLY } from "../switch-strategy";
 import ChatTimeline, { nearBottom, STICK_GRACE_MS } from "./ChatTimeline";
+import { useMultipartyRoom } from "./useMultipartyRoom";
 import ChatModelMenu from "./ChatModelMenu";
 import type { NativeModeToggle } from "./ChatBetaBadge";
 import ChatQuotaRing from "./ChatQuotaRing";
@@ -924,12 +925,25 @@ export default function ChatSurface({
   // 彻底杜绝底栏先消失、等 running 翻真再闪回的顿挫感
   const launching = Boolean(launchPick && !running && !canResume && messages.length > 0);
 
+  // 多人对话（第一期）：挂在现有主对话上，仅在拉入成员后显现成员条与计划条，单聊零像素变化
+  const multiparty = useMultipartyRoom({
+    agentId,
+    sessionId,
+    cwd,
+    messages,
+    readOnly,
+    onInsertMention: (txt) => setSeedInsert(txt),
+    onOpenFile,
+    onScrollBottom: scrollBottom,
+  });
+
   // 空态：输入框挪到画面中间偏上，起手提示与「接着上一段」在它下方（2026-10-17 二轮收敛）。
   // 只看没接的对话还在读记录时不进空态，免得问候语闪一下；标签刚开、这段对话的状态还没报上来时同样不进
   //（recordPending，2026-10-24 用户：切对话画面跳一下——先画一帧居中的空态再沉到底）
   const emptyStart =
     state === "idle" &&
     messages.length === 0 &&
+    !multiparty.hasMultipartyContent &&
     acpQueueCount === 0 &&
     !stuckWaiting &&
     launchPick?.preview !== "loading" &&
@@ -1775,31 +1789,33 @@ export default function ChatSurface({
       decision.ask.onAction({ kind: "text", text, submit: true });
       return null;
     }
-    // 原生 ACP 回合未结束前协议拒收新 prompt：在发出前直接给清楚提示
-    if (running && generating && midTurn.delivery === "blocked") {
-      return "这一轮还没结束，等它结束或先点停止再发";
-    }
-    // 从聊天层开聊：记下这套搭配，下次在这个项目里点一下就能换回来（launch-combos.ts）
-    if (launchPickOpen && launchPick && cwd && launchPick.profileId) {
-      recordCombo(
-        resolveChatCwd(cwd, homeDir),
-        {
-          agentId: launchPick.agentId,
-          profileId: launchPick.profileId,
-          model: launchPick.model.trim(),
-          effort: launchPick.effort,
-        },
-        IS_WINDOWS,
-      );
-    }
-    const event = slashHandoff(text, modelSwitch?.kind ?? null);
-    if (event === "picker_model" && !isNativeRuntime) openPicker();
-    setLastSentAt(Date.now());
-    // 自己发一句 = 要看接下来的回复：不管刚才翻到哪里都回到底部、接着跟（同各家聊天应用；2026-10-28 用户：
-    // 发第一条之后画面停在上面，还得手拖下来看回复）
-    followRef.current = true;
-    scrollBottom();
-    return onSend(text);
+    return multiparty.interceptSend(text, async (hostText) => {
+      // 原生 ACP 回合未结束前协议拒收新 prompt：在发出前直接给清楚提示
+      if (running && generating && midTurn.delivery === "blocked") {
+        return "这一轮还没结束，等它结束或先点停止再发";
+      }
+      // 从聊天层开聊：记下这套搭配，下次在这个项目里点一下就能换回来（launch-combos.ts）
+      if (launchPickOpen && launchPick && cwd && launchPick.profileId) {
+        recordCombo(
+          resolveChatCwd(cwd, homeDir),
+          {
+            agentId: launchPick.agentId,
+            profileId: launchPick.profileId,
+            model: launchPick.model.trim(),
+            effort: launchPick.effort,
+          },
+          IS_WINDOWS,
+        );
+      }
+      const event = slashHandoff(text, modelSwitch?.kind ?? null);
+      if (event === "picker_model" && !isNativeRuntime) openPicker();
+      setLastSentAt(Date.now());
+      // 自己发一句 = 要看接下来的回复：不管刚才翻到哪里都回到底部、接着跟（同各家聊天应用；2026-10-28 用户：
+      // 发第一条之后画面停在上面，还得手拖下来看回复）
+      followRef.current = true;
+      scrollBottom();
+      return onSend(hostText);
+    });
   }
   sendFromComposerRef.current = sendFromComposer;
 
@@ -2425,6 +2441,8 @@ export default function ChatSurface({
           ChatDecisionCard，贴着输入框（docs/design-chat-layer.md §5）。 */}
 
       <ChatTimeline
+        topBar={multiparty.rosterBar}
+        multipartyTimeline={multiparty.timeline}
         scrollRef={scrollRef}
         greetRef={greetRef}
         scrollFadeTimer={scrollFadeTimer}
@@ -2726,6 +2744,8 @@ export default function ChatSurface({
         }
         imageGen={readOnly ? null : imageGen.composer}
         onAside={aside.openCard}
+        onInviteMember={readOnly ? null : multiparty.openPicker}
+        multipartyMembers={multiparty.members}
         showPet
         petAwaiting={attention === "confirm" || channel?.turn?.status === "awaiting_approval"}
         petYielding={modelMenuOpen}
@@ -2773,6 +2793,7 @@ export default function ChatSurface({
       )}
       </div>
       {aside.pane}
+      {multiparty.pickerModal}
       {rewindModal && (
         <CheckpointRewindDialog
           checkpoint={rewindModal.checkpoint}

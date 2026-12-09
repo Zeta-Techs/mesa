@@ -59,7 +59,7 @@
     "src/components/ChatComposer.tsx": 3000,
     "src/components/ChatDecisionCard.tsx": 3000,
     "src/components/ChatModelMenu.tsx": 3000,
-    "src/components/ChatSurface.tsx": 3800,
+    "src/components/ChatSurface.tsx": 3300,
     "src/components/CodingProjectView.tsx": 3000,
     "src/components/ConsultView.tsx": 3000,
     "src/components/ConversationView.tsx": 3000,
