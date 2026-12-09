@@ -1678,14 +1678,15 @@ fn probe_bundled_helper_uncached(mode: &str) -> Option<PathBuf> {
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let triple = env!("TAURI_ENV_TARGET_TRIPLE");
     let names = [format!("mesa_helper{ext}"), format!("mesa_helper-{triple}{ext}")];
-    let deps = if dir.ends_with("deps") { dir.to_path_buf() } else { dir.join("deps") };
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if cfg!(debug_assertions) {
-        candidates.extend(cargo_built_helpers(&deps, ext));
-    }
-    for d in [Some(dir.to_path_buf()), Some(deps), dir.parent().map(Path::to_path_buf)].into_iter().flatten() {
+    for (d, scan_deps) in helper_search_dirs(dir, cfg!(debug_assertions)) {
+        if scan_deps {
+            candidates.extend(cargo_built_helpers(&d, ext));
+        }
         candidates.extend(names.iter().map(|n| d.join(n)));
     }
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|p| seen.insert(p.clone()));
     candidates.into_iter().find(|p| {
         std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)
             && crate::process::background_command(p)
@@ -1694,6 +1695,41 @@ fn probe_bundled_helper_uncached(mode: &str) -> Option<PathBuf> {
                 .output()
                 .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "ok")
     })
+}
+
+/// 找 helper 的目录，近的在前；`bool` 表示要不要按 cargo 产物名扫一遍（只在开发态的 `deps/`）。
+/// 打包版 sidecar 就在可执行文件旁边（或上一级）。开发态 `cargo build --bin mesa_helper` 的成品在 `target/<profile>/`：
+/// 老布局 lib 测试程序在 `target/<profile>/deps/`；Rust 1.100 起的新布局落在 `target/<profile>/build/<包>/<哈希>/out/`，
+/// 只看旁边一两层就找不到，金丝雀里六家走 stdio 桥的原生检查全红（2026-12-09 CI 实证）。开发态因此认出 `build/` 回到 `<profile>`。
+fn helper_search_dirs(exe_dir: &Path, dev: bool) -> Vec<(PathBuf, bool)> {
+    let deps = if exe_dir.ends_with("deps") { exe_dir.to_path_buf() } else { exe_dir.join("deps") };
+    let mut out = Vec::new();
+    if dev {
+        out.push((deps.clone(), true));
+    }
+    out.push((exe_dir.to_path_buf(), false));
+    out.push((deps, false));
+    if let Some(parent) = exe_dir.parent() {
+        out.push((parent.to_path_buf(), false));
+    }
+    if dev {
+        // 新布局 …/<profile>/build/<包>/<哈希>/out/：回到 <profile>
+        let profile = exe_dir
+            .ancestors()
+            .take(5)
+            .find(|a| a.file_name().is_some_and(|n| n == "build"))
+            .and_then(Path::parent);
+        if let Some(profile) = profile {
+            out.push((profile.to_path_buf(), false));
+            let profile_deps = profile.join("deps");
+            if profile_deps.is_dir() {
+                out.push((profile_deps, true));
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|(d, scan)| seen.insert((d.clone(), *scan)));
+    out
 }
 
 /// deps/ 里 cargo 建出来的 helper：`mesa_helper(.exe)` 或 `mesa_helper-<哈希>(.exe)`，新的在前
@@ -2225,6 +2261,28 @@ mod tests {
         assert_eq!(names(""), ["mesa_helper-422438eb79283cce", "mesa_helper-31a0242152ca0ba9"]);
         assert_eq!(names(".exe"), ["mesa_helper.exe"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rust 1.100 新布局：lib 测试程序在 `target/debug/build/ccode/<哈希>/out/`，helper 成品在 `target/debug/`，
+    /// 开发态要找得到；打包版只看旁边与上一级，不往上乱找
+    #[test]
+    fn helper_search_dirs_reach_profile_dir_in_new_cargo_layout() {
+        let profile = PathBuf::from("/w/src-tauri/target/debug");
+        let new_layout = profile.join("build").join("ccode").join("89aafd277d65ddca").join("out");
+        let dirs = |exe_dir: &Path, dev: bool| -> Vec<PathBuf> {
+            helper_search_dirs(exe_dir, dev).into_iter().map(|(d, _)| d).collect()
+        };
+        assert!(dirs(&new_layout, true).contains(&profile), "开发态要找到 target/debug");
+        assert!(!dirs(&new_layout, false).contains(&profile), "打包版不往上找");
+        // 老布局：测试程序在 deps/，先扫 deps/ 里的 cargo 产物，再看 target/debug
+        let old_layout = profile.join("deps");
+        let old = helper_search_dirs(&old_layout, true);
+        assert_eq!(old[0], (old_layout.clone(), true));
+        assert!(old.iter().any(|(d, _)| d == &profile));
+        assert!(!old.iter().any(|(d, _)| d == &PathBuf::from("/w/src-tauri/target")), "老布局不往上乱找");
+        // 打包版：sidecar 在可执行文件旁边
+        let bundle = PathBuf::from("/Applications/Mesa.app/Contents/MacOS");
+        assert_eq!(dirs(&bundle, false)[0], bundle);
     }
 
     /// 沙箱里配置目录不可写（这里用同名文件占住 locks/ 模拟）：取密钥不能去开锁文件
