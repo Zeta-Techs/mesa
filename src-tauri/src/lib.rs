@@ -1324,6 +1324,7 @@ pub fn run() {
             step_loop::rework_create,
             step_loop::rework_list,
             step_loop::rework_chain_claim,
+            step_loop::rework_chain_release,
             step_loop::rework_chain_skip,
             step_loop::rework_chain_stop,
             step_loop::step_round_record,

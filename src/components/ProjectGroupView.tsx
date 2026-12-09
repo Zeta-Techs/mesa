@@ -418,6 +418,7 @@ export default function ProjectGroupView({
   // 批次 3 自动接力协调器（严格受授权清单 + 单项目 ≤ 1 / 跨项目 ≤ 2 / 每日 ≤ 4 硬封顶 + 绝不静默跑重启前旧事）：
   // 1) 承接补料链（rework_chain_claim）：链上上游在本会话保存后自动后台跟进下一步；
   // 2) 授权清单低风险自动待办（upstream_saved / new_fulltext / 允许类别的 rework）与交前自查自动返改（self_check）。
+  const failedChainAttemptRef = useRef<Set<string>>(new Set());
   const relayBusySig = terminalRunInputs
     .map((r) => `${r.cwd}:${r.attention === "working" || r.attention === "confirm" ? 1 : 0}`)
     .join("|");
@@ -468,14 +469,25 @@ export default function ProjectGroupView({
             if (!targetStep) continue;
             const targetWs = pickStepWorkspace(workspaces, project.path, targetStep);
             if (!targetWs || stepBusy(targetWs)) continue;
+            const attemptKey = `${r.id}:${next.step}:${next.savedAt}:${targetWs.id}`;
+            if (failedChainAttemptRef.current.has(attemptKey)) continue;
             const claimed = await invoke<boolean>("rework_chain_claim", {
               root: project.path,
               reworkId: r.id,
               step: next.step,
             }).catch(() => false);
-            if (!claimed || cancelled) continue;
+            if (!claimed) continue;
+            if (cancelled) {
+              await invoke("rework_chain_release", {
+                root: project.path,
+                reworkId: r.id,
+                step: next.step,
+              }).catch(() => {});
+              return;
+            }
 
             enterFlight();
+            let chainConsumed = false;
             try {
               const ws = await ensureActive(targetWs, targetStep.name);
               await assertRoundable(ws, targetStep.name, {
@@ -532,13 +544,15 @@ export default function ProjectGroupView({
                   reworkId: r.id,
                   step: next.step,
                 }).catch(() => {});
+                chainConsumed = true;
                 continue;
               }
-              // 自动并入不弹窗：工作副本有未提交脏文件时主动让出给人处理
+              // 自动并入不弹窗：工作副本有未提交脏文件时主动让出给人处理，并释放链认领以免手动跟进丢失上下文
               const got = await bringLatest(ws, targetStep.name, async () => false, "自动跟进").catch(
                 () => null,
               );
               if (got === null) continue;
+              if (cancelled) return;
               const launch = await boundStepLaunch(project.path, targetStep.name);
               const memberIdx = overview.members.findIndex((m) => m.name === targetStep.name);
               const memberMeta = memberIdx >= 0 ? overview.members[memberIdx] : undefined;
@@ -565,6 +579,7 @@ export default function ProjectGroupView({
                   : undefined,
                 { background: true },
               );
+              chainConsumed = true;
               await recordRound(project.path, ws, targetStep.name, "followup", r.id);
               await invoke("owner_dm_append", {
                 projectRoot: project.path,
@@ -582,6 +597,14 @@ export default function ProjectGroupView({
             } catch {
               /* 单次自动接力条件不足时静默跳过，留给人手动点跟进 */
             } finally {
+              if (!chainConsumed) {
+                await invoke("rework_chain_release", {
+                  root: project.path,
+                  reworkId: r.id,
+                  step: next.step,
+                }).catch(() => {});
+                if (!cancelled) failedChainAttemptRef.current.add(attemptKey);
+              }
               leaveFlight();
             }
           }
@@ -711,9 +734,10 @@ export default function ProjectGroupView({
           if (!batch || batch.items.length === 0) continue;
 
           enterFlight();
-          const roundId = `auto-inbox-${Date.now().toString(36)}`;
+          const roundId = `auto-inbox-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
           const ids = batch.items.map((it) => it.id);
           let claimed = false;
+          let launched = false;
           try {
             const activeWs = await ensureActive(ws, m.name);
             if (await hasUnsavedRound(activeWs)) continue;
@@ -722,15 +746,20 @@ export default function ProjectGroupView({
               () => null,
             );
             if (got === null) continue;
-            await invoke("owner_inbox_claim", {
+            if (cancelled) return;
+            const claimedRes = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
               projectRoot: project.path,
               stepKey,
               itemIds: ids,
               roundId,
             });
+            const claimedItems = Array.isArray(claimedRes) ? claimedRes : [];
+            if (claimedItems.length === 0) continue;
             claimed = true;
+            if (cancelled) return;
+            const claimedIds = claimedItems.map((i) => i.id);
             const launch = await boundStepLaunch(project.path, m.name);
-            const prompt = buildInboxRoundPrompt(m.name, batch.items, {
+            const prompt = buildInboxRoundPrompt(m.name, claimedItems, {
               mode: "fresh",
               mergedLatestNote:
                 got.length > 0
@@ -745,7 +774,8 @@ export default function ProjectGroupView({
               { projectRoot: project.path, stepIndex: m.stepIndex, shortName: m.shortName },
               { background: true },
             );
-            await recordRound(project.path, activeWs, m.name, "inbox", undefined, ids);
+            launched = true;
+            await recordRound(project.path, activeWs, m.name, "inbox", undefined, claimedIds);
             bumpStepAutoRoundsToday(projectKey, stepKey);
             await invoke("owner_dm_append", {
               projectRoot: project.path,
@@ -753,22 +783,23 @@ export default function ProjectGroupView({
               entry: {
                 kind: "system",
                 actorName: "Mesa",
-                text: `按授权清单自动处理待办（${batch.items.length} 件）：${batch.items.map((i) => i.summary).join("；")}`,
+                text: `按授权清单自动处理待办（${claimedItems.length} 件）：${claimedItems.map((i) => i.summary).join("；")}`,
               },
             }).catch(() => {});
-            toast(`已按授权清单自动安排「${m.shortName}」处理 ${batch.items.length} 件低风险待办`, "info");
+            toast(`已按授权清单自动安排「${m.shortName}」处理 ${claimedItems.length} 件低风险待办`, "info");
             setLocalTick((n) => n + 1);
             onRefreshProject();
             return;
           } catch {
-            if (claimed) {
+            /* 任一环节失败时由 finally 释放未开轮的认领 */
+          } finally {
+            if (claimed && !launched) {
               await invoke("owner_inbox_release", {
                 projectRoot: project.path,
                 stepKey,
                 roundId,
               }).catch(() => {});
             }
-          } finally {
             leaveFlight();
           }
         }
@@ -1153,20 +1184,55 @@ export default function ProjectGroupView({
           stepKey,
         }).catch(() => [] as OwnerInboxItemDto[]);
         const batch = selectBatchableInboxItems(inboxItems, member.stepKind);
-        const prompt =
-          batch && batch.items.length > 0
-            ? buildInboxRoundPrompt(step.name, batch.items, { mode: "continue" })
-            : `请检查本步最新上游成果与待办，按任务书推进「${step.name}」。`;
-        const sent = await sendToWorkspace(project.path, ws, step.name, prompt, {
-          latest: true,
-          background: true,
-        });
-        toast(
-          sent.mode === "mail"
-            ? `已转告正在干活的「${member.shortName}」`
-            : `已直接拉起「${member.shortName}」干活，可在群聊下方看实时进展`,
-          "success",
-        );
+        const roundId = `group-kickoff-ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        let claimedItems: OwnerInboxItemDto[] = [];
+        let claimed = false;
+        let sentOk = false;
+        try {
+          if (batch && batch.items.length > 0) {
+            const res = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
+              projectRoot: project.path,
+              stepKey,
+              itemIds: batch.items.map((i) => i.id),
+              roundId,
+            }).catch(() => [] as OwnerInboxItemDto[]);
+            claimedItems = Array.isArray(res) ? res : [];
+            claimed = claimedItems.length > 0;
+          }
+          const prompt =
+            claimedItems.length > 0
+              ? buildInboxRoundPrompt(step.name, claimedItems, { mode: "continue" })
+              : `请检查本步最新上游成果与待办，按任务书推进「${step.name}」。`;
+          const sent = await sendToWorkspace(project.path, ws, step.name, prompt, {
+            latest: true,
+            background: true,
+          });
+          sentOk = true;
+          if (claimedItems.length > 0 && sent.mode !== "mail") {
+            await recordRound(
+              project.path,
+              ws,
+              step.name,
+              "inbox",
+              undefined,
+              claimedItems.map((i) => i.id),
+            ).catch(() => {});
+          }
+          toast(
+            sent.mode === "mail"
+              ? `已转告正在干活的「${member.shortName}」`
+              : `已直接拉起「${member.shortName}」干活，可在群聊下方看实时进展`,
+            "success",
+          );
+        } finally {
+          if (claimed && !sentOk) {
+            await invoke("owner_inbox_release", {
+              projectRoot: project.path,
+              stepKey,
+              roundId,
+            }).catch(() => {});
+          }
+        }
       } else {
         const res = await kickoffUnstartedStepFromGroup({
           projectPath: project.path,

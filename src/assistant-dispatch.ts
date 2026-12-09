@@ -281,24 +281,27 @@ export async function kickoffUnstartedStepFromGroup(input: {
   }).catch(() => [] as OwnerInboxItemDto[]);
   const batch = selectBatchableInboxItems(inboxItems, stepKind(step, {}));
   const inboxIds = batch && batch.items.length > 0 ? batch.items.map((i) => i.id) : [];
-  const roundId = `group-kickoff-${Date.now().toString(36)}`;
+  const roundId = `group-kickoff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  let claimedItems: OwnerInboxItemDto[] = [];
   let claimed = false;
   let launchedWs: WorkspaceDto | null = null;
   let softErr: string | null = null;
 
   try {
     if (inboxIds.length > 0) {
-      await invoke("owner_inbox_claim", {
+      const res = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
         projectRoot: projectPath,
         stepKey,
         itemIds: inboxIds,
         roundId,
       });
-      claimed = true;
+      claimedItems = Array.isArray(res) ? res : [];
+      claimed = claimedItems.length > 0;
     }
+    const claimedIds = claimedItems.map((i) => i.id);
     const inboxPromptAddendum =
-      batch && batch.items.length > 0
-        ? buildInboxRoundPrompt(step.name, batch.items, { mode: "fresh" })
+      claimedItems.length > 0
+        ? buildInboxRoundPrompt(step.name, claimedItems, { mode: "fresh" })
         : "";
     await startPipelineStep({
       projectPath,
@@ -324,10 +327,10 @@ export async function kickoffUnstartedStepFromGroup(input: {
         const st = useAppStore.getState();
         st.setPendingTerminal({ ...req, ...(background ? { background: true } : {}) });
         if (!background) st.setPage("terminal");
-        if (inboxIds.length > 0) {
-          await recordRound(projectPath, ws, step.name, "inbox", undefined, inboxIds);
-        }
         launchedWs = ws;
+        if (claimedIds.length > 0) {
+          await recordRound(projectPath, ws, step.name, "inbox", undefined, claimedIds);
+        }
       },
     });
     if (!launchedWs) {
@@ -347,7 +350,7 @@ export async function kickoffUnstartedStepFromGroup(input: {
       note: `已直接启动「${ownerLabel}」开工，可在群聊下方查看实时进展`,
     };
   } catch (reason) {
-    if (claimed) {
+    if (claimed && !launchedWs) {
       await invoke("owner_inbox_release", { projectRoot: projectPath, stepKey, roundId }).catch(() => {});
     }
     const msg = String(reason);

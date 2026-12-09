@@ -1605,24 +1605,45 @@ export default function TaskCardsSection({
       }
       await maybeSyncStepBuiltinSkills(step, Boolean(auto));
       if ((await bringLatest(ws, step.name, confirmDialog, "跟进")) === null) return "stopped";
-      for (const id of claimIds) {
-        await invoke("rework_chain_claim", { root: projectPath, reworkId: id, step: step.name }).catch(() => false);
+      const claimedManualIds: string[] = [];
+      let launched = false;
+      try {
+        for (const id of claimIds) {
+          const ok = await invoke<boolean>("rework_chain_claim", {
+            root: projectPath,
+            reworkId: id,
+            step: step.name,
+          }).catch(() => false);
+          if (ok) claimedManualIds.push(id);
+        }
+        await launchContinuation(
+          launch,
+          ws,
+          step.name,
+          followupPrompt({
+            upstream,
+            notesIds,
+            droppedIds,
+            files,
+            reads,
+            sections,
+            catchUp: bundledCatchUp,
+            clause: ROUND_CLAUSE[stepKind(step, skillProvides)],
+          }),
+        );
+        launched = true;
+      } catch (launchErr) {
+        if (!launched) {
+          for (const id of claimedManualIds) {
+            await invoke("rework_chain_release", {
+              root: projectPath,
+              reworkId: id,
+              step: step.name,
+            }).catch(() => {});
+          }
+        }
+        throw launchErr;
       }
-      await launchContinuation(
-        launch,
-        ws,
-        step.name,
-        followupPrompt({
-          upstream,
-          notesIds,
-          droppedIds,
-          files,
-          reads,
-          sections,
-          catchUp: bundledCatchUp,
-          clause: ROUND_CLAUSE[stepKind(step, skillProvides)],
-        }),
-      );
       await recordRound(ws, step.name, "followup");
       onWorkspacesChanged?.();
       if (auto) toast(`${auto.label}：接着跟进「${step.name}」——${scale} 做完照常评审、保存。`, "info");
@@ -1678,6 +1699,7 @@ export default function TaskCardsSection({
   // 挂起等到当前轮停下来自动接上，避免撞车报错丢链。同时缓存 activeReworks 供建议卡展示在途状态。
   const [activeReworks, setActiveReworks] = useState<ReworkDto[]>([]);
   const chainBusyRef = useRef(false);
+  const autoFailedChainRef = useRef<Set<string>>(new Set());
   const busyRunSig = terminalRunInputs
     .map((r) => `${r.cwd}:${r.attention === "working" || r.attention === "confirm" ? 1 : 0}`)
     .join("|");
@@ -1699,17 +1721,33 @@ export default function TaskCardsSection({
           // 目标步正在干活或等确认：先挂起不 claim，等这一轮停下（busyRunSig 变化）自动续上
           continue;
         }
+        const attemptKey = `${r.id}:${next.step}:${next.savedAt}`;
+        if (autoFailedChainRef.current.has(attemptKey)) continue;
         const claimed = await invoke<boolean>("rework_chain_claim", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => false);
-        if (!claimed || stale) continue;
+        if (!claimed) continue;
+        if (stale) {
+          await invoke("rework_chain_release", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => {});
+          return;
+        }
         chainBusyRef.current = true;
+        let consumed = false;
         try {
           const chain = r.chain ?? [];
           const result = await followUpstream(step, {
             label: `补料跟进（${r.toStep} 之后第 ${chain.indexOf(next.step) + 1}/${chain.length} 步）`,
             rework: r,
           });
-          if (result === "skipped") await invoke("rework_chain_skip", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => {});
+          if (result === "skipped") {
+            await invoke("rework_chain_skip", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => {});
+            consumed = true;
+          } else if (result === "started") {
+            consumed = true;
+          }
         } finally {
+          if (!consumed) {
+            await invoke("rework_chain_release", { root: projectPath, reworkId: r.id, step: next.step }).catch(() => {});
+            autoFailedChainRef.current.add(attemptKey);
+          }
           chainBusyRef.current = false;
         }
         break;

@@ -1374,4 +1374,56 @@ mod tests {
         assert!(sanitize_step_key("a/b").is_err());
         assert!(sanitize_step_key("  ").is_err());
     }
+
+    #[test]
+    fn concurrent_claim_returns_only_remaining_pending_and_release_is_round_scoped() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let a = add_inbox_item_at(
+            root,
+            OwnerInboxAddInput {
+                step_key: "lit-notes".into(),
+                step_name: "精读".into(),
+                source: "you".into(),
+                kind: "instruction".into(),
+                thread_id: None,
+                summary: "补记第一篇".into(),
+                detail: None,
+                dedupe_key: None,
+            },
+        )
+        .unwrap();
+        let b = add_inbox_item_at(
+            root,
+            OwnerInboxAddInput {
+                step_key: "lit-notes".into(),
+                step_name: "精读".into(),
+                source: "you".into(),
+                kind: "instruction".into(),
+                thread_id: None,
+                summary: "补记第二篇".into(),
+                detail: None,
+                dedupe_key: None,
+            },
+        )
+        .unwrap();
+
+        // 第一方认领 a，第二方同时想认领 [a, b] 时只应拿到 b，第三方全为空
+        let c1 = claim_inbox_items_at(root, "lit-notes", std::slice::from_ref(&a.id), "r-1").unwrap();
+        assert_eq!(c1.len(), 1);
+        assert_eq!(c1[0].id, a.id);
+
+        let c2 = claim_inbox_items_at(root, "lit-notes", &[a.id.clone(), b.id.clone()], "r-2").unwrap();
+        assert_eq!(c2.len(), 1);
+        assert_eq!(c2[0].id, b.id);
+
+        let c3 = claim_inbox_items_at(root, "lit-notes", &[a.id.clone(), b.id.clone()], "r-3").unwrap();
+        assert!(c3.is_empty());
+
+        // 释放 r-1 不影响 r-2 持有的 b
+        assert_eq!(release_round_at(root, "lit-notes", "r-1").unwrap(), 1);
+        let items = read_inbox_at(root, "lit-notes").unwrap();
+        assert_eq!(items.iter().find(|x| x.id == a.id).unwrap().status, "pending");
+        assert_eq!(items.iter().find(|x| x.id == b.id).unwrap().status, "in_round");
+    }
 }

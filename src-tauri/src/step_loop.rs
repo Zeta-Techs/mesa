@@ -241,6 +241,15 @@ fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     })
 }
 
+/// 认领后若在真正开轮前被取消或前置检查失败，释放该步认领，避免补料链永久卡死
+fn release_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
+    update_chain_at(root, id, |_, state| {
+        let before = state.started.len();
+        state.started.retain(|s| !(s.step == step && !s.skipped));
+        state.started.len() < before
+    })
+}
+
 #[cfg(test)]
 fn step_rounds_at(root: &Path, workspace_id: &str) -> StepRoundsDto {
     let mut saves: Vec<_> = crate::projects::read_acceptance_log_at(root)
@@ -292,6 +301,14 @@ fn step_rounds_at(root: &Path, workspace_id: &str) -> StepRoundsDto {
 #[tauri::command]
 pub async fn rework_chain_claim(root: String, rework_id: String, step: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || claim_chain_at(&project_root(&root)?, &rework_id, &step))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// 认领后开轮前取消或失败时释放该步认领，不把未真正开轮的步永久锁在 started 里
+#[tauri::command]
+pub async fn rework_chain_release(root: String, rework_id: String, step: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || release_chain_at(&project_root(&root)?, &rework_id, &step))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -709,6 +726,27 @@ mod tests {
         assert!(claim_chain_at(dir.path(), "../x", "综述大纲").is_err());
         // 链状态文件放在 rework/chain/ 下，列补料单时不会被当成补料单
         assert_eq!(list_reworks_at(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn chain_release_reverts_unlaunched_claim_without_touching_skipped() {
+        let dir = project();
+        let r = create_rework_at(dir.path(), draft()).unwrap();
+        assert!(claim_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        assert!(!claim_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        assert!(release_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        assert!(!release_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap(), "重复释放返回 false");
+        // 释放后可重新认领（例如用户手动跟进或下一轮自动接力）
+        assert!(claim_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        // 已标 skipped 的步不可被 release 抹掉
+        update_chain_at(dir.path(), &r.id, |_, s| {
+            if let Some(it) = s.started.iter_mut().find(|x| x.step == "文献精读与笔记") {
+                it.skipped = true;
+            }
+        })
+        .unwrap();
+        assert!(!release_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        assert_eq!(list_reworks_at(dir.path())[0].chain_state.started.len(), 1);
     }
 
     #[test]

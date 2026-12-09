@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
@@ -53,13 +52,16 @@ import {
   formatRunPreviewSnippet,
   OWNER_DM_RUNNING_MODES,
   ownerDmHowLabel,
-  parseOwnerAsideReply,
   parseOwnerComposerInput,
   type OwnerDmEntryDto,
-  type OwnerDmEntryInput,
   type OwnerDmRunningMode,
   type OwnerDmSnapshotDto,
 } from "../owner-dm";
+import {
+  cancelOwnerDmAsk,
+  startOwnerDmAsk,
+  useOwnerDmInflight,
+} from "../owner-dm-inflight";
 import { collectStepConsultMaterials, stepConsultQuestion } from "../consult";
 import { decisionAsk } from "../step-decisions";
 import {
@@ -130,7 +132,6 @@ import type { KickoffLaunch } from "../kickoff-launch";
 import { runIdForPath } from "../run-overview";
 import { AGENTS, type FanOutPlanDto, type ProjectConfigDto, type ProjectConfigReadDto, type ProjectDto, type ProjectStepDto, type WorkspaceDto } from "../types";
 import {
-  autoApplyOwnerDraftPlan,
   OwnerDecisionCard,
   OwnerDraftPlanCard,
   OwnerHandbackCard,
@@ -151,24 +152,6 @@ import {
   NoticeBar,
   secondaryActionClass,
 } from "./PageFrame";
-
-interface OwnerDmChatResDto {
-  text: string;
-  how: string;
-  costUsd?: number | null;
-  responderAgent?: string | null;
-  responderProfile?: string | null;
-  responderModel?: string | null;
-  proposals?: {
-    draftPlan?: {
-      summary: string;
-      decisions: Array<{ q: string; answer: string }>;
-      additions: string;
-    } | null;
-    kickoffReady?: { summary: string } | null;
-    proposedTask?: { title: string; task: string; doneCriteria: string } | null;
-  } | null;
-}
 
 interface TaskDraftDto {
   relPath: string;
@@ -262,15 +245,16 @@ export default function OwnerDmView({
   const [memberMenuOpen, setMemberMenuOpen] = useState(false);
   const skillProvides = useSkillProvides();
 
-  // 底部输入框、流式只读问答、@成员补全、运行中发送模式、聊天层模型选单
+  // 底部输入框、流式只读问答（脱离组件生命周期托管，切人/切回群聊不串屏不丢回复）、@成员补全、运行中发送模式、聊天层模型选单
   const [inputText, setInputText] = useState("");
   const [runningMode, setRunningMode] = useState<OwnerDmRunningMode>("queue");
-  const [asking, setAsking] = useState(false);
-  const [streamId, setStreamId] = useState<string | null>(null);
-  const [streamingText, setStreamingText] = useState("");
-  const [streamingStep, setStreamingStep] = useState<string | null>(null);
-  const [streamingQuestion, setStreamingQuestion] = useState<string | null>(null);
-  const [streamingActor, setStreamingActor] = useState<string>("");
+  const inflightSnap = useOwnerDmInflight(project.path, member?.name ?? "");
+  const inflight = inflightSnap.active;
+  const asking = Boolean(inflight);
+  const streamingText = inflight?.streamingText ?? "";
+  const streamingStep = inflight?.streamingStep ?? null;
+  const streamingQuestion = inflight?.question ?? null;
+  const streamingActor = inflight?.actorLabel ?? "";
   const [savingDiscussSlot, setSavingDiscussSlot] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
@@ -584,32 +568,25 @@ export default function OwnerDmView({
     void loadAll();
   }, [refreshToken, localTick, loadAll]);
 
-  // 订阅 owner_dm_chat 流式增量事件（含正文与只读步骤）
+  // 当托管在组件外的私聊问答落盘完成时，当前正在看该成员的视图立即刷新并滚动到最新回复
+  const dmScopeKey = `${project.path}::${member?.name ?? ""}`;
+  const seenCompletedRef = useRef<{ key: string; version: number }>({
+    key: dmScopeKey,
+    version: inflightSnap.completedVersion,
+  });
   useEffect(() => {
-    if (!streamId) return;
-    let active = true;
-    const unlistenPromise = listen<{ text?: string; chunk?: string; delta?: string; step?: string }>(
-      `owner-dm-stream-${streamId}`,
-      (ev) => {
-        if (!active) return;
-        const payload = ev.payload;
-        if (typeof payload?.step === "string" && payload.step) {
-          setStreamingStep(payload.step);
-        }
-        if (typeof payload?.text === "string") {
-          setStreamingText(payload.text);
-        } else if (typeof payload?.delta === "string") {
-          setStreamingText((prev) => prev + payload.delta);
-        } else if (typeof payload?.chunk === "string") {
-          setStreamingText((prev) => prev + payload.chunk);
-        }
-      },
-    );
-    return () => {
-      active = false;
-      void unlistenPromise.then((fn) => fn());
-    };
-  }, [streamId]);
+    if (seenCompletedRef.current.key !== dmScopeKey) {
+      seenCompletedRef.current = { key: dmScopeKey, version: inflightSnap.completedVersion };
+      return;
+    }
+    if (inflightSnap.completedVersion > seenCompletedRef.current.version) {
+      seenCompletedRef.current = { key: dmScopeKey, version: inflightSnap.completedVersion };
+      setLocalTick((n) => n + 1);
+      window.setTimeout(() => {
+        streamEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      }, 40);
+    }
+  }, [dmScopeKey, inflightSnap.completedVersion]);
 
   if (!member) {
     return (
@@ -1212,24 +1189,28 @@ export default function OwnerDmView({
     // 首次开工时若待办箱里已有积压项，一并认领并附在首条开场指令里，兑现「待办会一并带上」
     const batch = selectBatchableInboxItems(inboxItems, member.stepKind);
     const stepKey = member.workspaceName || member.name;
-    const roundId = `kickoff-inbox-${Date.now().toString(36)}`;
+    const roundId = `kickoff-inbox-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const inboxIds = batch && batch.items.length > 0 ? batch.items.map((i) => i.id) : [];
+    let claimedItems: OwnerInboxItemDto[] = [];
     let claimed = false;
+    let launched = false;
 
     setStarting(true);
     try {
       if (inboxIds.length > 0) {
-        await invoke("owner_inbox_claim", {
+        const res = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
           projectRoot: project.path,
           stepKey,
           itemIds: inboxIds,
           roundId,
         });
-        claimed = true;
+        claimedItems = Array.isArray(res) ? res : [];
+        claimed = claimedItems.length > 0;
       }
+      const claimedIds = claimedItems.map((i) => i.id);
       const inboxPromptAddendum =
-        batch && batch.items.length > 0
-          ? buildInboxRoundPrompt(member.name, batch.items, { mode: "fresh" })
+        claimedItems.length > 0
+          ? buildInboxRoundPrompt(member.name, claimedItems, { mode: "fresh" })
           : "";
       await startPipelineStep({
         projectPath: project.path,
@@ -1244,25 +1225,33 @@ export default function OwnerDmView({
             ? `${initialPrompt ?? DEFAULT_KICKOFF_PROMPT}\n\n---\n${inboxPromptAddendum}`
             : initialPrompt;
           await openStepTerminal(ws, mergedPrompt, { ...openOpts, stayInDm: true });
-          if (inboxIds.length > 0) {
-            await recordRound(project.path, ws, member.name, "inbox", undefined, inboxIds);
+          launched = true;
+          if (claimedIds.length > 0) {
+            await recordRound(project.path, ws, member.name, "inbox", undefined, claimedIds);
             await invoke("owner_dm_append", {
               projectRoot: project.path,
               stepName: member.name,
               entry: {
                 kind: "system",
                 actorName: "Mesa",
-                text: `首次开工已一并带上 ${batch!.items.length} 件待办：${batch!.items.map((i) => i.summary).join("；")}`,
+                text: `首次开工已一并带上 ${claimedItems.length} 件待办：${claimedItems.map((i) => i.summary).join("；")}`,
               },
             }).catch(() => {});
           }
         },
       });
+      if (claimed && !launched) {
+        await invoke("owner_inbox_release", {
+          projectRoot: project.path,
+          stepKey,
+          roundId,
+        }).catch(() => {});
+      }
       setInlineKickoffOpen(false);
       onRefreshProject();
       setLocalTick((n) => n + 1);
     } catch (reason) {
-      if (claimed) {
+      if (claimed && !launched) {
         await invoke("owner_inbox_release", {
           projectRoot: project.path,
           stepKey,
@@ -1336,14 +1325,6 @@ export default function OwnerDmView({
     isAdvisor: boolean,
   ) {
     if (!step) return;
-    const sid = `dm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    setAsking(true);
-    setStreamId(sid);
-    setStreamingText("");
-    setStreamingStep(null);
-    setStreamingQuestion(question);
-    setStreamingActor(isAdvisor ? `${targetMember.shortName}（被拉进来 · 只读）` : targetMember.shortName);
-
     const targetLaunch = isAdvisor
       ? resolveMemberTaskLaunchWithSource(
           profiles,
@@ -1357,121 +1338,24 @@ export default function OwnerDmView({
       : activeDiscussLaunch;
 
     const latestRun = dm && dm.runs.length > 0 ? dm.runs[dm.runs.length - 1] : undefined;
-    const agent = targetLaunch?.agentId ?? latestRun?.agent ?? "claude-code";
+    const fallbackAgent = targetLaunch?.agentId ?? latestRun?.agent ?? "claude-code";
 
-    try {
-      const answer = await invoke<OwnerDmChatResDto>("owner_dm_chat", {
-        req: {
-          projectRoot: project.path,
-          stepName: member.name,
-          question,
-          advisorStepName: isAdvisor ? targetMember.name : null,
-          profileId: targetLaunch?.profileId ?? null,
-          model: targetLaunch?.model || null,
-          effort: targetLaunch?.effort ?? null,
-          streamId: sid,
-        },
-      });
-      const respAgent = answer.responderAgent
-        ? answer.responderAgent === "direct-api"
-          ? answer.responderProfile || "直连网关"
-          : (AGENTS.find((a) => a.id === answer.responderAgent)?.label ?? answer.responderAgent)
-        : AGENTS.find((a) => a.id === agent)?.label ?? agent;
-      const modelLabel = answer.responderModel
-        ? `${respAgent} · ${answer.responderModel}`
-        : respAgent;
-
-      const parsedFallback = isAdvisor
-        ? { cleanText: answer.text, kickoffReady: null, proposedTask: null, draftPlan: null }
-        : parseOwnerAsideReply(answer.text);
-      const draftPlan = answer.proposals?.draftPlan ?? parsedFallback.draftPlan;
-      const kickoffReady = answer.proposals?.kickoffReady ?? parsedFallback.kickoffReady;
-      const proposedTask = answer.proposals?.proposedTask ?? parsedFallback.proposedTask;
-      const cleanText = parsedFallback.cleanText;
-
-      const entryInput: OwnerDmEntryInput = {
-        kind: isAdvisor ? "advisor" : "qa",
-        actorName: targetMember.shortName,
-        actorAvatar: targetMember.avatar,
-        modelLabel,
-        how: answer.how,
-        question,
-        text: cleanText,
-      };
-      await invoke<OwnerDmEntryDto>("owner_dm_append", {
-        projectRoot: project.path,
-        stepName: member.name,
-        entry: entryInput,
-      });
-      // 聊完就改好（2026-12-08 用户拍板）：带出方案修改时自动落进本步任务书草稿并保留一键撤销；失败时退回手动确认卡
-      if (draftPlan) {
-        const auto = await autoApplyOwnerDraftPlan({
-          projectRoot: project.path, stepName: member.name, fallbackDraft: draftText,
-          decisions: draftPlan.decisions, additions: draftPlan.additions,
-        });
-        if (auto.applied) {
-          setDraft((prev) => ({ relPath: auto.relPath ?? prev?.relPath ?? draftRelPath, text: auto.nextDraft, revision: auto.revision ?? null }));
-          toast(`已自动更新「${member.shortName}」任务书草稿`, "success");
-        }
-        await invoke<OwnerDmEntryDto>("owner_dm_append", {
-          projectRoot: project.path, stepName: member.name,
-          entry: {
-            kind: "draft_plan", actorName: targetMember.shortName, actorAvatar: targetMember.avatar,
-            text: draftPlan.summary, cardStatus: auto.applied ? "accepted" : "pending",
-            payload: {
-              decisions: draftPlan.decisions, additions: draftPlan.additions,
-              ...(auto.applied ? { autoApplied: true, previousDraft: auto.previousDraft } : {}),
-            },
-          },
-        }).catch(() => {});
-      }
-      if (kickoffReady && !workspace) {
-        await invoke<OwnerDmEntryDto>("owner_dm_append", {
-          projectRoot: project.path,
-          stepName: member.name,
-          entry: {
-            kind: "kickoff_ready",
-            actorName: targetMember.shortName,
-            actorAvatar: targetMember.avatar,
-            text: kickoffReady.summary,
-            cardStatus: "pending",
-          },
-        }).catch(() => {});
-      }
-      if (proposedTask) {
-        await invoke<OwnerDmEntryDto>("owner_dm_append", {
-          projectRoot: project.path,
-          stepName: member.name,
-          entry: {
-            kind: "propose_task",
-            actorName: targetMember.shortName,
-            actorAvatar: targetMember.avatar,
-            text: proposedTask.task,
-            cardStatus: "pending",
-            payload: {
-              title: proposedTask.title,
-              task: proposedTask.task,
-              doneCriteria: proposedTask.doneCriteria,
-            },
-          },
-        }).catch(() => {});
-      }
-      setLocalTick((n) => n + 1);
-      window.setTimeout(() => {
-        streamEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-      }, 40);
-    } catch (reason) {
-      const msg = String(reason);
-      if (!msg.includes("OWNER_DM_CANCELLED") && !msg.includes("ASIDE_CANCELLED")) {
-        toast(`只读提问失败：${msg}`, "error");
-      }
-    } finally {
-      setAsking(false);
-      setStreamId(null);
-      setStreamingText("");
-      setStreamingStep(null);
-      setStreamingQuestion(null);
-    }
+    await startOwnerDmAsk({
+      projectPath: project.path,
+      stepName: member.name,
+      memberShortName: member.shortName,
+      question,
+      targetShortName: targetMember.shortName,
+      targetName: targetMember.name,
+      targetAvatar: targetMember.avatar,
+      isAdvisor,
+      profileId: targetLaunch?.profileId ?? null,
+      model: targetLaunch?.model || null,
+      effort: targetLaunch?.effort ?? null,
+      fallbackAgent,
+      fallbackDraft: draftText,
+      hasWorkspace: Boolean(workspace),
+    });
   }
 
   async function handleSend() {
@@ -1596,10 +1480,7 @@ export default function OwnerDmView({
   }
 
   async function handleCancelAsk() {
-    const q = streamingQuestion;
-    if (streamId) {
-      await invoke("owner_dm_cancel", { streamId }).catch(() => {});
-    }
+    const q = await cancelOwnerDmAsk(project.path, member.name);
     if (!inputText.trim() && q) {
       setInputText(q);
       window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -1630,23 +1511,31 @@ export default function OwnerDmView({
       return;
     }
     const stepKey = member.workspaceName || member.name;
-    const roundId = `inbox-${Date.now().toString(36)}`;
+    const roundId = `inbox-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const ids = batch.items.map((i) => i.id);
     setRunningInbox(true);
     let claimed = false;
+    let launched = false;
     try {
       const ws = await ensureActive(workspace, member.name);
       await assertRoundable(ws, member.name);
       const got = await bringLatest(ws, member.name, confirmDialog);
       if (got === null) return;
-      await invoke("owner_inbox_claim", {
+      const claimedRes = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
         projectRoot: project.path,
         stepKey,
         itemIds: ids,
         roundId,
       });
+      const claimedItems = Array.isArray(claimedRes) ? claimedRes : [];
+      if (claimedItems.length === 0) {
+        toast("这些待办已被其他轮次认领", "info");
+        setLocalTick((n) => n + 1);
+        return;
+      }
       claimed = true;
-      const prompt = buildInboxRoundPrompt(member.name, batch.items, {
+      const claimedIds = claimedItems.map((i) => i.id);
+      const prompt = buildInboxRoundPrompt(member.name, claimedItems, {
         mode: "fresh",
         mergedLatestNote:
           got.length > 0
@@ -1656,20 +1545,21 @@ export default function OwnerDmView({
       await launchRound(ws, member.name, prompt, memberWorkResolved.launch, ownerReturn, {
         background: true,
       });
-      await recordRound(project.path, ws, member.name, "inbox", undefined, ids);
+      launched = true;
+      await recordRound(project.path, ws, member.name, "inbox", undefined, claimedIds);
       await invoke("owner_dm_append", {
         projectRoot: project.path,
         stepName: member.name,
         entry: {
           kind: "system",
           actorName: "Mesa",
-          text: `已开始处理待办（合并 ${batch.items.length} 件）：${batch.items.map((i) => i.summary).join("；")}`,
+          text: `已开始处理待办（合并 ${claimedItems.length} 件）：${claimedItems.map((i) => i.summary).join("；")}`,
         },
       }).catch(() => {});
       setLocalTick((n) => n + 1);
       onRefreshProject();
     } catch (reason) {
-      if (claimed) {
+      if (claimed && !launched) {
         await invoke("owner_inbox_release", {
           projectRoot: project.path,
           stepKey,
