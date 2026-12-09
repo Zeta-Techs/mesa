@@ -4437,12 +4437,14 @@ pub fn check_global_drift(
 }
 
 #[tauri::command]
-pub fn preview_profile_global(
-    store: tauri::State<'_, ProfileStore>,
-    profile_id: String,
-) -> Result<GlobalWritePreviewDto, String> {
-    let (home, agent, plans, skipped, overrides) = global_preview_inputs(&store, &profile_id)?;
-    Ok(preview_plans(&home, &agent, &plans, skipped, overrides))
+pub async fn preview_profile_global(profile_id: String) -> Result<GlobalWritePreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = ProfileStore::new()?;
+        let (home, agent, plans, skipped, overrides) = global_preview_inputs(&store, &profile_id)?;
+        Ok(preview_plans(&home, &agent, &plans, skipped, overrides))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 「看实际会拿到什么」对照表用：设为全局后各文件的完整内容（按键展开，未脱敏，调用方自己脱敏）+ 改动预览

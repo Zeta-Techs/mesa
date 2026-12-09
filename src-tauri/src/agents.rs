@@ -197,12 +197,16 @@ pub(crate) fn launch_preview_inputs(
 
 /// 返回不含密钥值的启动计划，供配置页诊断和跨平台问题排查使用。
 #[tauri::command]
-pub fn preview_launch_plan(
-    store: tauri::State<'_, ProfileStore>,
+pub async fn preview_launch_plan(
     profile_id: String,
     model: Option<String>,
 ) -> Result<LaunchPlanPreviewDto, String> {
-    launch_plan_preview(&store, &profile_id, model.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = ProfileStore::new()?;
+        launch_plan_preview(&store, &profile_id, model.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub(crate) fn launch_plan_preview(
@@ -5953,48 +5957,52 @@ fn external_launch_args(
 
 /// 连接页「复制终端启动命令」：返回在任意终端直接运行（无需打开 Mesa 界面、不落明文密钥）的 `mesa_helper launch <profile_id>` 命令
 #[tauri::command]
-pub fn profile_terminal_command(
-    store: tauri::State<'_, ProfileStore>,
+pub async fn profile_terminal_command(
     profile_id: String,
     full_access: Option<bool>,
     cwd: Option<String>,
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<String, String> {
-    let profile = store.get(&profile_id)?;
-    if profile.slot_missing {
-        return Err("这个网关还没配该协议的端点".into());
-    }
-    let helper = crate::codex_continuity::stable_helper_for("launch").ok_or_else(|| {
-        "未找到随包 mesa_helper（开发版请先构建 `cargo build --bin mesa_helper`）".to_string()
-    })?;
-    let use_full_access = full_access.unwrap_or_else(|| {
-        crate::settings::read_current()
-            .external_terminal_full_access
-            .unwrap_or(false)
-    });
-    let mut extra: Vec<String> = Vec::new();
-    if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        if profile.models.first().map(String::as_str) != Some(m) {
-            extra.push("--model".into());
-            extra.push(m.to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = ProfileStore::new()?;
+        let profile = store.get(&profile_id)?;
+        if profile.slot_missing {
+            return Err("这个网关还没配该协议的端点".into());
         }
-    }
-    if let Some(eff) = effort
-        .as_deref()
-        .and_then(crate::agent_specs::launch_reasoning_effort)
-    {
-        extra.push("--effort".into());
-        extra.push(eff);
-    }
-    Ok(format_helper_launch_command_for(
-        cfg!(windows),
-        &helper,
-        &profile.id,
-        use_full_access,
-        cwd.as_deref(),
-        &extra,
-    ))
+        let helper = crate::codex_continuity::stable_helper_for("launch").ok_or_else(|| {
+            "未找到随包 mesa_helper（开发版请先构建 `cargo build --bin mesa_helper`）".to_string()
+        })?;
+        let use_full_access = full_access.unwrap_or_else(|| {
+            crate::settings::read_current()
+                .external_terminal_full_access
+                .unwrap_or(false)
+        });
+        let mut extra: Vec<String> = Vec::new();
+        if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if profile.models.first().map(String::as_str) != Some(m) {
+                extra.push("--model".into());
+                extra.push(m.to_string());
+            }
+        }
+        if let Some(eff) = effort
+            .as_deref()
+            .and_then(crate::agent_specs::launch_reasoning_effort)
+        {
+            extra.push("--effort".into());
+            extra.push(eff);
+        }
+        Ok(format_helper_launch_command_for(
+            cfg!(windows),
+            &helper,
+            &profile.id,
+            use_full_access,
+            cwd.as_deref(),
+            &extra,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn bare_resume_effort_args(agent_id: &str, effort: Option<&str>) -> Vec<String> {
@@ -6019,10 +6027,10 @@ fn bare_resume_effort_args(agent_id: &str, effort: Option<&str>) -> Vec<String> 
 /// 补上 provider 定义才能在外部恢复——定义不含密钥（env_key 是变量名引用）；
 /// agy API 会话若认得出 profile 且找得到 `mesa_helper`，优先返回 `mesa_helper launch <profile_id> --conversation <id>`（运行时现取密钥与 `--settings`，不落明文）。
 #[tauri::command]
-pub fn session_resume_command(
-    agent_id: &str,
-    session_id: &str,
-    cwd: &str,
+pub async fn session_resume_command(
+    agent_id: String,
+    session_id: String,
+    cwd: String,
     base_url: Option<String>,
     provider: Option<String>,
     profile_id: Option<String>,
@@ -6030,79 +6038,86 @@ pub fn session_resume_command(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<String, String> {
-    let binary = binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
-    let use_full_access = full_access.unwrap_or_else(|| {
-        crate::settings::read_current()
-            .external_terminal_full_access
-            .unwrap_or(false)
-    });
-    let mut extra = resume_extra_args(agent_id, base_url.as_deref(), provider.as_deref());
-    // 外面续 Codex 老对话：不带 `-m` 发的是全局默认模型，换过默认连接后老渠道报「模型不存在」
-    if agent_id == "codex" {
-        if let Some(m) = model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| crate::sessions::codex_thread_model(session_id))
-        {
-            extra.extend(["-m".into(), m]);
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent_id = agent_id.as_str();
+        let session_id = session_id.as_str();
+        let cwd = cwd.as_str();
+        let binary = binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
+        let use_full_access = full_access.unwrap_or_else(|| {
+            crate::settings::read_current()
+                .external_terminal_full_access
+                .unwrap_or(false)
+        });
+        let mut extra = resume_extra_args(agent_id, base_url.as_deref(), provider.as_deref());
+        // 外面续 Codex 老对话：不带 `-m` 发的是全局默认模型，换过默认连接后老渠道报「模型不存在」
+        if agent_id == "codex" {
+            if let Some(m) = model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| crate::sessions::codex_thread_model(session_id))
+            {
+                extra.extend(["-m".into(), m]);
+            }
         }
-    }
-    if agent_id == "agy" {
-        if let Some(pid) = profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let api_prof = crate::profiles::ProfileStore::existing()
-                .and_then(|s| s.get(pid).ok())
-                .filter(|p| {
-                    p.agent == "agy" && p.account_type != crate::profiles::AccountType::Official
-                });
-            if let Some(p) = api_prof {
-                if let Some(helper) = crate::codex_continuity::stable_helper_for("launch") {
-                    let mut helper_extra: Vec<String> = Vec::new();
-                    if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                        if p.models.first().map(String::as_str) != Some(m) {
-                            helper_extra.push("--model".into());
-                            helper_extra.push(m.to_string());
+        if agent_id == "agy" {
+            if let Some(pid) = profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let api_prof = crate::profiles::ProfileStore::existing()
+                    .and_then(|s| s.get(pid).ok())
+                    .filter(|p| {
+                        p.agent == "agy" && p.account_type != crate::profiles::AccountType::Official
+                    });
+                if let Some(p) = api_prof {
+                    if let Some(helper) = crate::codex_continuity::stable_helper_for("launch") {
+                        let mut helper_extra: Vec<String> = Vec::new();
+                        if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                            if p.models.first().map(String::as_str) != Some(m) {
+                                helper_extra.push("--model".into());
+                                helper_extra.push(m.to_string());
+                            }
                         }
+                        if let Some(eff) = effort
+                            .as_deref()
+                            .and_then(crate::agent_specs::launch_reasoning_effort)
+                        {
+                            helper_extra.push("--effort".into());
+                            helper_extra.push(eff);
+                        }
+                        let (_, resume) = resume_args(agent_id, session_id);
+                        helper_extra.extend(resume);
+                        helper_extra.extend(extra);
+                        return Ok(format_helper_launch_command_for(
+                            cfg!(windows),
+                            &helper,
+                            pid,
+                            use_full_access,
+                            Some(cwd),
+                            &helper_extra,
+                        ));
                     }
-                    if let Some(eff) = effort
-                        .as_deref()
-                        .and_then(crate::agent_specs::launch_reasoning_effort)
-                    {
-                        helper_extra.push("--effort".into());
-                        helper_extra.push(eff);
-                    }
-                    let (_, resume) = resume_args(agent_id, session_id);
-                    helper_extra.extend(resume);
-                    helper_extra.extend(extra);
-                    return Ok(format_helper_launch_command_for(
-                        cfg!(windows),
-                        &helper,
-                        pid,
-                        use_full_access,
-                        Some(cwd),
-                        &helper_extra,
-                    ));
                 }
             }
         }
-    }
-    extra.extend(bare_resume_effort_args(agent_id, effort.as_deref()));
-    if use_full_access {
-        if let Some(with_perm) = permission_launch_args(agent_id, &extra, "full") {
-            extra = with_perm;
+        extra.extend(bare_resume_effort_args(agent_id, effort.as_deref()));
+        if use_full_access {
+            if let Some(with_perm) = permission_launch_args(agent_id, &extra, "full") {
+                extra = with_perm;
+            }
         }
-    }
-    #[cfg(target_os = "windows")]
-    return windows_resume_command_line(
-        agent_id,
-        session_id,
-        cwd,
-        &windows_paste_binary(binary),
-        &extra,
-    );
-    #[cfg(not(target_os = "windows"))]
-    resume_command_line_with(agent_id, session_id, cwd, binary, &extra)
+        #[cfg(target_os = "windows")]
+        return windows_resume_command_line(
+            agent_id,
+            session_id,
+            cwd,
+            &windows_paste_binary(binary),
+            &extra,
+        );
+        #[cfg(not(target_os = "windows"))]
+        resume_command_line_with(agent_id, session_id, cwd, binary, &extra)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 解析 `mesa_helper launch [--full-access|--no-full-access] <连接> [-- <额外参数…>]` 的额外参数：

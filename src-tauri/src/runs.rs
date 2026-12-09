@@ -1699,7 +1699,6 @@ pub struct CreateTaskInput {
     pub skills: Vec<String>,
 }
 
-#[tauri::command]
 /// 删除连接时清 tasks 表的显式绑定引用（W2a 级联，镜像 projects 侧
 /// clear_project_default_profile 的写侧收口）：agent 恒随 profile——连接没了
 /// agent 意图一并回落，目标启动按项目默认解析，不留在数据里当死引用。

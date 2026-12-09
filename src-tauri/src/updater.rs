@@ -409,17 +409,21 @@ impl Drop for RunGuard {
 }
 
 #[tauri::command]
-pub fn updater_write(agent_id: String, data: String) -> Result<(), String> {
-    let w = {
-        let map = writers().lock().unwrap();
-        map.get(&agent_id)
-            .cloned()
-            .ok_or("该 agent 没有正在运行的安装/更新")?
-    };
-    let mut w = w.lock().unwrap();
-    w.write_all(data.as_bytes())
-        .and_then(|_| w.flush())
-        .map_err(|e| format!("写入失败: {e}"))
+pub async fn updater_write(agent_id: String, data: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let w = {
+            let map = writers().lock().unwrap();
+            map.get(&agent_id)
+                .cloned()
+                .ok_or("该 agent 没有正在运行的安装/更新")?
+        };
+        let mut w = w.lock().unwrap();
+        w.write_all(data.as_bytes())
+            .and_then(|_| w.flush())
+            .map_err(|e| format!("写入失败: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 剥离 ANSI 转义序列并展开 \r 行重绘：

@@ -516,11 +516,13 @@ fn finish(
 
 /// 连接弹层「看实际会拿到什么」：同一项在 Mesa 里启动与设为全局后各落在哪、值是否一致
 #[tauri::command]
-pub fn preview_effect(
-    store: tauri::State<'_, ProfileStore>,
-    profile_id: String,
-) -> Result<EffectPreviewDto, String> {
-    effect_preview(&store, &profile_id)
+pub async fn preview_effect(profile_id: String) -> Result<EffectPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = ProfileStore::new()?;
+        effect_preview(&store, &profile_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

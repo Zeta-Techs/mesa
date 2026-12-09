@@ -3274,7 +3274,7 @@ mod tests {
         // 不带 async 的 Tauri 命令跑在主线程上。这几个会等子进程 / 外部应用 / 回收站或冻结快照，
         // 改回同步，等待期间所有终端的输出和按键都会停住（conventions/terminal.md「会等待的命令不占主线程」）。
         // 写 app.db 的命令同理：后台在写库时主线程最多等满 busy_timeout
-        let sources: [(&str, &str, &[&str]); 19] = [
+        let sources: [(&str, &str, &[&str]); 22] = [
             (
                 "pty.rs",
                 include_str!("pty.rs"),
@@ -3290,8 +3290,25 @@ mod tests {
             (
                 "agents.rs",
                 include_str!("agents.rs"),
-                &["resume_external_terminal", "new_external_terminal"],
+                &[
+                    "resume_external_terminal",
+                    "new_external_terminal",
+                    "preview_launch_plan",
+                    "profile_terminal_command",
+                    "session_resume_command",
+                ],
             ),
+            (
+                "effect_preview.rs",
+                include_str!("effect_preview.rs"),
+                &["preview_effect"],
+            ),
+            (
+                "global_config.rs",
+                include_str!("global_config.rs"),
+                &["preview_profile_global"],
+            ),
+            ("updater.rs", include_str!("updater.rs"), &["updater_write"]),
             (
                 "runs.rs",
                 include_str!("runs.rs"),
