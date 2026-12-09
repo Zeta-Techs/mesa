@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPoller, type PollerEnv } from "../src/polling.ts";
+import {
+  backgroundTasksPollIntervalMs,
+  createPoller,
+  gitPanelPollIntervalMs,
+  type PollerEnv,
+} from "../src/polling.ts";
 
 function fakeEnv(hidden = false) {
   const timers = new Map<number, () => void>();
@@ -107,4 +112,31 @@ test("失败的那次不卡住后面的", async () => {
   await Promise.resolve();
   fire();
   assert.equal(calls, 2);
+});
+
+test("GitPanel 轮询间隔：展开 8s，收起但有标签运行 20s，彻底静置停轮询", () => {
+  assert.equal(gitPanelPollIntervalMs(false, true, true), null);
+  assert.equal(gitPanelPollIntervalMs(true, true, false), 8000);
+  assert.equal(gitPanelPollIntervalMs(true, true, true), 8000);
+  assert.equal(gitPanelPollIntervalMs(true, false, true), 20000);
+  assert.equal(gitPanelPollIntervalMs(true, false, false), null);
+});
+
+test("后台运行/端口轮询间隔：开任务或预览 3.5s，有活跃运行或分屏 15s，纯静置单聊停轮询", () => {
+  assert.equal(
+    backgroundTasksPollIntervalMs({ visible: false, panelOpen: true, hasActiveWork: true }),
+    null,
+  );
+  assert.equal(
+    backgroundTasksPollIntervalMs({ visible: true, panelOpen: true, hasActiveWork: false }),
+    3500,
+  );
+  assert.equal(
+    backgroundTasksPollIntervalMs({ visible: true, panelOpen: false, hasActiveWork: true }),
+    15000,
+  );
+  assert.equal(
+    backgroundTasksPollIntervalMs({ visible: true, panelOpen: false, hasActiveWork: false }),
+    null,
+  );
 });

@@ -88,6 +88,7 @@ export interface CliUpdateCheckItem {
 
 let appUpdateCheckGen = 0;
 let toolUpdateCheckInFlight = false;
+let recentReposInFlight = false;
 
 function cachedRecentRepos(): RepoDto[] {
   try {
@@ -1159,6 +1160,10 @@ function keepIfUnchanged<T>(prev: T[], next: T[]): T[] {
   return prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
 }
 
+function sameJsonValue<T>(prev: T, next: T): boolean {
+  return Object.is(prev, next) || JSON.stringify(prev) === JSON.stringify(next);
+}
+
 export const useAppStore = create<AppState>((set, get) => {
   // 正在删的会话（agent\nsessionId）：删完之前扫描还会看见源文件，刷新回来的列表要把它们滤掉
   const deleting = new Map<string, number>();
@@ -1187,10 +1192,16 @@ export const useAppStore = create<AppState>((set, get) => {
   agents: [],
   sessions: [],
   projectPaths: [],
-  setProjectPaths: (paths) => set({ projectPaths: paths }),
+  setProjectPaths: (paths) => {
+    const prev = get().projectPaths;
+    const next = keepIfUnchanged(prev, paths);
+    if (next !== prev) set({ projectPaths: next });
+  },
   loadProjects: async () => {
     const list = await invoke<{ path: string }[]>("list_projects");
-    set({ projectPaths: list.map((p) => p.path) });
+    const prev = get().projectPaths;
+    const next = keepIfUnchanged(prev, list.map((p) => p.path));
+    if (next !== prev) set({ projectPaths: next });
   },
   projectsVersion: 0,
   bumpProjectsVersion: () =>
@@ -1205,14 +1216,24 @@ export const useAppStore = create<AppState>((set, get) => {
   recentReposLoading: false,
   recentReposLoaded: false,
   loadRecentRepos: async () => {
-    if (get().recentReposLoading) return;
-    set({ recentReposLoading: true });
+    if (recentReposInFlight) return;
+    recentReposInFlight = true;
+    // 首次冷加载显示加载态；切窗等静默重拉不翻两次 loading 触发无意义整页重绘
+    const needLoading = !get().recentReposLoaded;
+    if (needLoading) set({ recentReposLoading: true });
     try {
       const recentRepos = await invoke<RepoDto[]>("list_repos");
-      localStorage.setItem(RECENT_REPOS_CACHE_KEY, JSON.stringify(recentRepos));
-      set({ recentRepos, recentReposLoaded: true });
+      const prev = get().recentRepos;
+      const next = keepIfUnchanged(prev, recentRepos);
+      if (next !== prev) {
+        localStorage.setItem(RECENT_REPOS_CACHE_KEY, JSON.stringify(next));
+      }
+      if (next !== prev || !get().recentReposLoaded || get().recentReposLoading) {
+        set({ recentRepos: next, recentReposLoaded: true, recentReposLoading: false });
+      }
     } finally {
-      set({ recentReposLoading: false });
+      recentReposInFlight = false;
+      if (get().recentReposLoading) set({ recentReposLoading: false });
     }
   },
   page: "workbench",
@@ -1663,9 +1684,11 @@ export const useAppStore = create<AppState>((set, get) => {
   settings: null,
   loadSettings: async () => {
     const s = await invoke<AppSettings>("get_settings");
+    const prev = get().settings;
+    ensureThemeFollowListener();
+    if (prev && sameJsonValue(prev, s)) return;
     set({ settings: s });
     applyTheme(s.theme, s.customTheme, s.themeFollowSystem === true);
-    ensureThemeFollowListener();
     void syncThemeWithSystem().catch(() => {});
   },
   updateSettings: async (patch) => {
@@ -1724,6 +1747,7 @@ export const useAppStore = create<AppState>((set, get) => {
   cliUpdateChecks: {},
   setCliUpdateChecks: (items) => {
     const next = Object.fromEntries(items.map((item) => [item.id, item]));
+    if (sameJsonValue(get().cliUpdateChecks, next)) return;
     set({ cliUpdateChecks: next });
   },
   builtinSkillUpdates: [],
@@ -1766,10 +1790,22 @@ export const useAppStore = create<AppState>((set, get) => {
         invoke<DetectResult[]>("detect_agents"),
         invoke<Gateway[]>("list_gateways"),
       ]);
+      const prev = get();
+      const nextProfiles = keepIfUnchanged(prev.profiles, profiles);
+      const nextAgents = keepIfUnchanged(prev.agents, agents);
+      const nextGateways = keepIfUnchanged(prev.gateways, gateways);
+      if (
+        nextProfiles === prev.profiles &&
+        nextAgents === prev.agents &&
+        nextGateways === prev.gateways &&
+        prev.connectionLoadError === null
+      ) {
+        return;
+      }
       set({
-        profiles: keepIfUnchanged(get().profiles, profiles),
-        agents,
-        gateways: keepIfUnchanged(get().gateways, gateways),
+        profiles: nextProfiles,
+        agents: nextAgents,
+        gateways: nextGateways,
         connectionLoadError: null,
       });
     } catch (reason) {

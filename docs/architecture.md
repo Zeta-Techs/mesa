@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-09 · 性能三项实测结论：保留 Monaco 闲时预加载，修复切窗 4 处重绘与静置 Git/端口空跑
+
+针对前期性能盘点里 3 项未实测项完成真实环境量化验证并据此落锤：① **保留 `IDLE_PRELOADS`（Monaco / PDF 预加载）**：在真实无头 Chrome（无虚拟时间量化）加载生产产物实测 `monaco` + `FilePreviewEditor` 合计耗时 103.4 ms（+14.4 MB 堆），`PdfContinuousView` 10.8 ms，`longTasksMs = []`（零 >50ms 主线程长任务），不构成开机卡顿源，按数据否决砍预加载；② **修复切回窗口 4 处状态去重缺口**：`src/store.ts` 切窗并发拉取的 `loadAll`（`agents` 未去重）、`loadSettings`（无条件 `set` + 重刷主题变量）、`loadProjects` 与 `loadRecentRepos`（每次翻转 `recentReposLoading` 两次并重写 `localStorage`）补齐值比对与零通知快路径；③ **消除静置空跑子进程**：实测 Mesa Dev 静置 20 秒出现 82.4% CPU 尖峰与 6 并发 `git` 子进程，根因是右侧改动面板收起时仍传工作台整体 `visible` 导致每 8 秒全量跑 `git_status` + `workspace_diff`，以及单聊静置时每 10 秒跑 `list_listening_ports`（`lsof`）。经 `gitPanelPollIntervalMs` / `backgroundTasksPollIntervalMs` 按面板展开态与运行态门控，彻底静置时零定期子进程，展开面板或有运行任务/文件监听事件时即时响应。
+
 ### 2026-12-09 · 多 Agent 协作升级为「多栏协作桌」（真多输入框 + Agent 自主跨栏指挥，取代单框拉人）
 
 用户在实看单框「拉入本对话」后拍板改向：多 Agent 协作不应把其他成员缩水成单框里无输入框的只读影子，也不能只靠人手动点击转发；正确形态是「多栏协作桌」——运行页支持 2～4 栏并排的完整独立真对话（每栏各有完整输入框、模型/权限/独立分支与官方 CLI 能力，含官方 Antigravity CLI），同时在 Rust 侧通过本机回环鉴权代理（`desk_broker.rs`）与 `mesa_helper desk list|read|send` 打通同步跨栏收发，让指挥栏（默认第 1 栏，顶条可自由切换指挥权或全员互发）能直接给同伴栏讨论或派活、同步拿到对方真实最终回复与改动摘要并自动闭环纠偏。硬护栏：默认「派活先点放行」可切「自动指挥」、目标栏忙碌/待批防撞车、硬轮次上限（默认 6 轮可扩）与一键总暂停、施工栏独立分支隔离、全量脱敏与不改写原会话文件。同步撤除单框「拉入本对话」（保留已外抽的 `ChatTimeline.tsx`），并明确与「专家团 / 项目群」的分工边界：专家团群聊专管长期科研与项目流程，多栏协作桌专做即时多 AI 现场攻关（仅内置轻量攻关编队与常用桌本地记忆，不混入科研长流程或在专家团页抢入口）；细则见 `docs/design-collab-desk.md` 与 `docs/conventions/product-decisions.md` §一。

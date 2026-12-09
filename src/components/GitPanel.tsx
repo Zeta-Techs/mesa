@@ -61,7 +61,7 @@ import { createImeLock } from "../ime-guard";
 import { joinRepoPath, pathWithin, previewRoot, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
 import { fileExt } from "../project-files";
 import { diffLineNumbers, hunkLabel, pairIntraline, parseHunkHeader } from "../diff-intraline";
-import { usePolling } from "../polling";
+import { gitPanelPollIntervalMs, usePolling } from "../polling";
 import {
   formatDiffReviewComments,
   type DiffReviewComment,
@@ -439,6 +439,8 @@ export interface GitSummary {
 function GitPanel({
   cwd,
   visible,
+  panelOpen = true,
+  activeWork = false,
   refreshKey,
   onTotals,
   onOpenFile,
@@ -452,6 +454,10 @@ function GitPanel({
   cwd: string;
   /** 页面可见时轮询；不可见时暂停轮询 */
   visible: boolean;
+  /** 改动面板自身是否正展开给用户看；缺省 true（会话页等独立挂载）；工作台收起右栏或切到别的标签时传 false */
+  panelOpen?: boolean;
+  /** 是否有运行中的标签页（可能执行 git commit 等不触发非 .git 文件监听的操作） */
+  activeWork?: boolean;
   /** 外部刷新信号（如 fs-changed 文件监听事件），变化时立即刷新 */
   refreshKey?: number;
   onTotals: (t: GitSummary) => void;
@@ -777,8 +783,10 @@ function GitPanel({
         try {
           s = await invoke<GitStatusDto>("git_status", { cwd });
           if (req !== refreshReqRef.current) return null;
-          setStatus(s);
-          setError(null);
+          setStatus((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(s) ? prev : s,
+          );
+          setError((prev) => (prev === null ? prev : null));
         } catch (e) {
           if (req !== refreshReqRef.current) return null;
           setStatus(null);
@@ -788,7 +796,9 @@ function GitPanel({
         const diff = await diffReq;
         if (req !== refreshReqRef.current) return null;
         const d: WorkspaceDiffDto | null = diff?.inWorkspace ? diff : null;
-        setWsDiff(d);
+        setWsDiff((prev) =>
+          prev === d || (prev && d && JSON.stringify(prev) === JSON.stringify(d)) ? prev : d,
+        );
         // 提货单：工作区根的 artifacts.yaml（未提交也可见，提交后才随分支传递）
         if (d) {
           try {
@@ -796,21 +806,31 @@ function GitPanel({
               repoPath: cwd,
             });
             if (req !== refreshReqRef.current) return null;
-            setArtifacts(list);
+            setArtifacts((prev) =>
+              prev.length === list.length && JSON.stringify(prev) === JSON.stringify(list) ? prev : list,
+            );
           } catch {
             if (req !== refreshReqRef.current) return null;
-            setArtifacts([]);
+            setArtifacts((prev) => (prev.length === 0 ? prev : []));
           }
         } else {
-          setArtifacts([]);
+          setArtifacts((prev) => (prev.length === 0 ? prev : []));
         }
         if (d) {
-          setSelectedPaths(new Set());
+          setSelectedPaths((prev) => (prev.size === 0 ? prev : new Set()));
         } else if (s) {
           const current = new Set(s.files.map((file) => file.path));
-          setSelectedPaths((selected) =>
-            new Set([...selected].filter((path) => current.has(path))),
-          );
+          setSelectedPaths((selected) => {
+            if (selected.size === 0) return selected;
+            let changed = false;
+            for (const p of selected) {
+              if (!current.has(p)) {
+                changed = true;
+                break;
+              }
+            }
+            return changed ? new Set([...selected].filter((path) => current.has(path))) : selected;
+          });
         }
         const nextFiles = d ? d.files : (s?.files ?? []);
         onTotals({
@@ -888,17 +908,23 @@ function GitPanel({
     void refresh();
   }, [cwd, refresh]);
 
-  // 切回页面（visible 假→真）只静默刷新最新状态，不清空勾选和展开的 diff
+  // 切回页面 / 展开改动面板 / 后台运行刚结束时立即静默刷新一次
   const prevVisibleRef = useRef(visible);
+  const prevPanelOpenRef = useRef(panelOpen);
+  const prevActiveWorkRef = useRef(activeWork);
   useEffect(() => {
-    const was = prevVisibleRef.current;
+    const becameVisible = visible && !prevVisibleRef.current;
+    const becameOpen = visible && panelOpen && !prevPanelOpenRef.current;
+    const workJustFinished = visible && !panelOpen && prevActiveWorkRef.current && !activeWork;
     prevVisibleRef.current = visible;
-    if (visible && !was) {
-      void refresh({ forceDiff: true });
+    prevPanelOpenRef.current = panelOpen;
+    prevActiveWorkRef.current = activeWork;
+    if (becameVisible || becameOpen || workJustFinished) {
+      void refresh({ forceDiff: becameVisible || becameOpen });
     }
-  }, [visible, refresh]);
+  }, [visible, panelOpen, activeWork, refresh]);
 
-  usePolling(() => refresh(), visible ? 8000 : null);
+  usePolling(() => refresh(), gitPanelPollIntervalMs(visible, panelOpen, activeWork));
 
   // 外部刷新信号（fs-changed 文件监听等）：刷新列表并静默更新已展开的 diff/图片对比
   useEffect(() => {

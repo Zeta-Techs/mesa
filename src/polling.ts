@@ -89,3 +89,27 @@ export function usePolling(tick: PollTick, intervalMs: number | null): void {
     return pollEvery((alive) => tickRef.current(alive), intervalMs);
   }, [intervalMs]);
 }
+
+/** 改动面板（GitPanel）轮询间隔：展开看改动时 8s；收着但有 AI 在跑时 20s 兜底 .git/ 变更；彻底静置时停轮询（文件改动仍靠 fs-changed 实时推送） */
+export function gitPanelPollIntervalMs(
+  visible: boolean,
+  panelOpen: boolean,
+  activeWork: boolean,
+): number | null {
+  if (!visible) return null;
+  if (panelOpen) return 8000;
+  if (activeWork) return 20000;
+  return null;
+}
+
+/** 后台运行与本地端口（lsof）轮询间隔：看任务/预览面板时 3.5s；多栏协作桌或有活跃运行/端口时 15s；纯静置单聊且面板收着时停轮询 */
+export function backgroundTasksPollIntervalMs(opts: {
+  visible: boolean;
+  panelOpen: boolean;
+  hasActiveWork: boolean;
+}): number | null {
+  if (!opts.visible) return null;
+  if (opts.panelOpen) return 3500;
+  if (opts.hasActiveWork) return 15000;
+  return null;
+}

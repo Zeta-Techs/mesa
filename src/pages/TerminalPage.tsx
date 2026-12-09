@@ -66,7 +66,7 @@ import {
 } from "../components/ExternalTerminalDialog";
 import { openButtonLabel } from "../client-open";
 import { formatTabCloseWarning, tabCloseBlockers } from "../nav-history";
-import { usePolling } from "../polling";
+import { backgroundTasksPollIntervalMs, usePolling } from "../polling";
 import { filterPortsForRepo } from "../project-status";
 import {
   closeRightPaneModule,
@@ -1303,8 +1303,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const portRootsRef = useRef(portRoots);
   portRootsRef.current = portRoots;
 
-  const refreshBackgroundTasks = useCallback(async () => {
-    setBgTasksLoading(true);
+  const anyTabRunning = useMemo(
+    () => tabs.some((t) => statuses[t.id]?.running === true),
+    [tabs, statuses],
+  );
+  const bgPanelOpen = rightOpen && (rightActive === "tasks" || rightActive === "preview");
+  const refreshBackgroundTasks = useCallback(async (opts?: { showSpinner?: boolean }) => {
+    if (opts?.showSpinner) setBgTasksLoading(true);
     try {
       const [runsRes, portsRes] = await Promise.all([
         invoke<RunDto[]>("active_background_runs").catch(() => []),
@@ -1315,25 +1320,31 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         roots.length > 0
           ? filterPortsForRepo(portsRes, roots, IS_WINDOWS)
           : portsRes.filter((p) => p.ownerKind !== "other");
-      setBgRuns(runsRes);
-      setBgPorts(filteredPorts);
+      setBgRuns((prev) =>
+        prev.length === runsRes.length && JSON.stringify(prev) === JSON.stringify(runsRes) ? prev : runsRes,
+      );
+      setBgPorts((prev) =>
+        prev.length === filteredPorts.length && JSON.stringify(prev) === JSON.stringify(filteredPorts)
+          ? prev
+          : filteredPorts,
+      );
       setBgTasksError(null);
     } catch (reason) {
       setBgTasksError(String(reason));
     } finally {
-      setBgTasksLoading(false);
+      if (opts?.showSpinner) setBgTasksLoading(false);
     }
   }, []);
 
-  const bgPollInterval = !visible
-    ? null
-    : rightOpen && (rightActive === "tasks" || rightActive === "preview")
-      ? 3500
-      : 10000;
-  usePolling(refreshBackgroundTasks, bgPollInterval);
+  const bgPollInterval = backgroundTasksPollIntervalMs({
+    visible,
+    panelOpen: bgPanelOpen,
+    hasActiveWork: splitActive || anyTabRunning || bgRuns.length > 0 || bgPorts.length > 0,
+  });
+  usePolling(() => refreshBackgroundTasks(), bgPollInterval);
   useEffect(() => {
     if (visible) void refreshBackgroundTasks();
-  }, [visible, activeCwd, gitPanelCwd, refreshBackgroundTasks]);
+  }, [visible, activeCwd, gitPanelCwd, bgPanelOpen, refreshBackgroundTasks]);
 
   const sortedBgPorts = useMemo(() => sortPreviewPorts(bgPorts), [bgPorts]);
   const focusedSessionLink = focusedId ? sessionByTab[focusedId] : undefined;
@@ -6666,6 +6677,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           <GitPanel
             cwd={gitPanelCwd}
             visible={visible}
+            panelOpen={rightOpen && rightActive === "git"}
+            activeWork={anyTabRunning}
             refreshKey={fsChangeTick}
             onTotals={reportGitTotals}
             onOpenFile={(absPath) =>
@@ -6771,7 +6784,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             loading={bgTasksLoading}
             error={bgTasksError}
             focusRequest={tasksFocus}
-            onRefresh={() => void refreshBackgroundTasks()}
+            onRefresh={() => void refreshBackgroundTasks({ showSpinner: true })}
             onOpenPreviewUrl={openPreviewUrl}
           />
         )}
