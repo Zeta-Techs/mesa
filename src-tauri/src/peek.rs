@@ -10,6 +10,9 @@ use crate::runs::RunDto;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "peek/coord.rs"]
+pub(crate) mod coord;
+
 /// 已结束的只列这么多天内的
 const RECENT_DAYS: i64 = 3;
 /// 最多列几个同伴
@@ -30,14 +33,15 @@ const SAID_OVERVIEW_REPLY_CHARS: usize = 400;
 pub const TOOL_ENV: &str = "MESA_PEEK_TOOL";
 pub const RUN_ENV: &str = "MESA_RUN_ID";
 
-const USAGE: &str = "用法（只读，只看同一项目；Windows PowerShell 把 \"$MESA_PEEK_TOOL\" 写成 & $env:MESA_PEEK_TOOL）：
-  \"$MESA_PEEK_TOOL\" peek agents                          同项目里其他工作在做什么（不含你自己）
+const USAGE: &str = "用法（只看同一项目；Windows PowerShell 把 \"$MESA_PEEK_TOOL\" 写成 & $env:MESA_PEEK_TOOL）：
+  \"$MESA_PEEK_TOOL\" peek agents                          同项目里其他工作在做什么、负责哪些文件（不含你自己）
   \"$MESA_PEEK_TOOL\" peek runs [--worker 名]               运行事实：开始 / 结束 / 退出码、最近事件、没通过的核验
   \"$MESA_PEEK_TOOL\" peek changes [--worker 名] [--file 路径]  改了哪些文件、各加减几行；指定工作者时给改动片段
+  \"$MESA_PEEK_TOOL\" peek claim [<相对路径...>|--clear]      登记你负责改的文件防撞车（自动检测与同伴重叠），--clear 释放
   \"$MESA_PEEK_TOOL\" peek mail                            你发出的和收到的留话、送没送到
   \"$MESA_PEEK_TOOL\" peek said [--worker 名]               它最后一轮收到的话和它的回答（不给整段对话）
-  \"$MESA_PEEK_TOOL\" tell --to 名 \"要说的话\"               给同项目另一段工作留话（或 --file 文件），对方空闲时 Mesa 送进它的对话
---worker / --to 可写步骤名、目标名、Agent 名、分支名或编号开头几位；--worker 写「我」看自己。
+  \"$MESA_PEEK_TOOL\" tell --to 名 \"要说的话\"               给同项目另一段工作留话（或 --file 文件），对方空闲时 Mesa 秒级送进它的对话
+--worker / --to 可写对话标题关键字、步骤名、目标名、Agent 名、分支名或编号开头几位；--worker 写「我」看自己。
 别人工作副本里的文件只读不改；要用它们的产物，等评审采纳进项目再读。";
 
 /// 一个同伴（或自己）的概况
@@ -65,15 +69,104 @@ fn looks_like_path(s: &str) -> bool {
     s.contains('/') || s.contains('\\')
 }
 
-/// 做什么：研究记录同一口径（purpose_of），目标 / 对话再带上名字
-pub(crate) fn label_of(run: &RunDto, root: &Path) -> String {
-    let purpose = crate::research_record::purpose_of(run, root);
-    match run.task_ref.as_deref().map(str::trim) {
-        Some(r) if !r.is_empty() && !looks_like_path(r) && !purpose.contains(r) && run.task_kind != "pipeline_step" => {
-            format!("{purpose}：{r}")
+/// 只读查会话在侧栏里的真实标题（优先 `session_meta.custom_title`，含用户改名与自动起名；
+/// 刚开局尚未自动起名时回退 `session_search_doc.user_text` 首句）。
+/// 严格使用 `SQLITE_OPEN_READ_ONLY` 打开 `app.db`，确保在 Codex 等只读沙箱内调用 `mesa_helper peek` 绝不因建表写锁报错。
+fn session_title_from_conn(
+    conn: &rusqlite::Connection,
+    agent: &str,
+    session_id: &str,
+) -> Option<String> {
+    let custom: Option<String> = conn
+        .query_row(
+            "SELECT custom_title FROM session_meta WHERE agent=?1 AND session_id=?2",
+            rusqlite::params![agent, session_id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten();
+    if let Some(raw) = custom {
+        let clean = raw.replace(['\r', '\n', '\t'], " ");
+        let clean = clean.trim();
+        if !clean.is_empty() {
+            return Some(crate::sessions::redact_sensitive_text(clean));
         }
-        _ => purpose,
     }
+    let user_text: Option<String> = conn
+        .query_row(
+            "SELECT user_text FROM session_search_doc WHERE agent=?1 AND session_id=?2",
+            rusqlite::params![agent, session_id],
+            |r| r.get::<_, String>(0),
+        )
+        .ok();
+    if let Some(raw) = user_text {
+        let stripped = crate::sessions::strip_project_pack(&raw);
+        if let Some(first_line) = stripped
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("[Mesa "))
+        {
+            let clipped: String = if first_line.chars().count() > 28 {
+                format!("{}…", first_line.chars().take(28).collect::<String>())
+            } else {
+                first_line.to_string()
+            };
+            return Some(crate::sessions::redact_sensitive_text(&clipped));
+        }
+    }
+    None
+}
+
+fn readonly_session_title(agent: &str, session_id: &str) -> Option<String> {
+    let path = crate::storage::app_db_path().ok()?;
+    let conn = rusqlite::Connection::open_with_flags(
+        &path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let _ = conn.busy_timeout(Duration::from_secs(2));
+    session_title_from_conn(&conn, agent, session_id)
+}
+
+pub(crate) fn label_of_with_title(
+    run: &RunDto,
+    root: &Path,
+    session_title: Option<&str>,
+) -> String {
+    let purpose = crate::research_record::purpose_of(run, root);
+    if run.task_kind != "pipeline_step" {
+        if let Some(r) = run.task_ref.as_deref().map(str::trim) {
+            if !r.is_empty() && !looks_like_path(r) && !purpose.contains(r) {
+                return format!("{purpose}：{r}");
+            }
+        }
+        if let Some(t) = session_title.map(str::trim) {
+            if !t.is_empty() && !purpose.contains(t) {
+                return format!("{purpose}：{t}");
+            }
+        }
+    }
+    purpose
+}
+
+/// 做什么：研究记录同一口径（purpose_of），目标 / 普通对话再带上真实标题（不再千篇一律只写「对话」）
+pub(crate) fn label_of(run: &RunDto, root: &Path) -> String {
+    let needs_session_title = run.task_kind != "pipeline_step"
+        && !run
+            .task_ref
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|r| !r.is_empty() && !looks_like_path(r));
+    let title = if needs_session_title {
+        run.session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|sid| readonly_session_title(&run.agent, sid))
+    } else {
+        None
+    };
+    label_of_with_title(run, root, title.as_deref())
 }
 
 fn place_of(run: &RunDto, root: &Path) -> String {
@@ -165,8 +258,13 @@ pub(crate) fn select<'a>(workers: &'a [Worker], key: &str) -> Result<&'a Worker,
     let hits: Vec<&Worker> = workers
         .iter()
         .filter(|w| {
-            (key.len() >= 4 && w.run.id.starts_with(key))
-                || w.label.contains(key)
+            (key.len() >= 4 && w.run.id.to_lowercase().starts_with(&lower))
+                || (key.len() >= 6
+                    && w.run
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|sid| sid.to_lowercase().starts_with(&lower)))
+                || w.label.to_lowercase().contains(&lower)
                 || agent_name(&w.run.agent).to_lowercase().contains(&lower)
                 || w.run.agent.eq_ignore_ascii_case(key)
                 || w.branch.as_deref() == Some(key)
@@ -583,9 +681,17 @@ pub(crate) fn last_reply_snippet(
 }
 
 fn run_cli(args: &[String]) -> Result<String, String> {
-    let is_tell = args.first().map(String::as_str) == Some("tell");
-    let a = if is_tell { Args { cmd: "tell".into(), worker: None, file: None } } else { parse_args(args)? };
-    if !matches!(a.cmd.as_str(), "agents" | "runs" | "changes" | "mail" | "said" | "tell") {
+    let first = args.first().map(String::as_str);
+    let is_tell = first == Some("tell");
+    let is_claim = first == Some("claim");
+    let a = if is_tell {
+        Args { cmd: "tell".into(), worker: None, file: None }
+    } else if is_claim {
+        Args { cmd: "claim".into(), worker: None, file: None }
+    } else {
+        parse_args(args)?
+    };
+    if !matches!(a.cmd.as_str(), "agents" | "runs" | "changes" | "claim" | "mail" | "said" | "tell") {
         return Err(USAGE.into());
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -594,13 +700,36 @@ fn run_cli(args: &[String]) -> Result<String, String> {
     if a.cmd == "mail" {
         return Ok(render_mail(&me, &crate::project_mail::collect(&root, &runs)));
     }
+    let all_runs = runs.clone();
     let mut workers = vec![worker(me.clone(), &root, true)];
     workers.extend(pick_peers(&me, runs, chrono::Utc::now()).into_iter().map(|r| worker(r, &root, false)));
     if is_tell {
         return run_tell(&args[1..], &me, &workers);
     }
+    if is_claim {
+        return coord::run_claim_cli(&args[1..], &me, &workers, &root, &all_runs);
+    }
     match a.cmd.as_str() {
-        "agents" => Ok(render_agents(&workers)),
+        "agents" => {
+            let mut out = render_agents(&workers);
+            let claims = coord::collect_open_claims(&all_runs);
+            let claim_notes: Vec<String> = workers
+                .iter()
+                .filter(|w| !w.is_me && w.run.closed_at.is_none())
+                .filter_map(|w| {
+                    let paths = claims.get(&w.run.id)?;
+                    if paths.is_empty() {
+                        return None;
+                    }
+                    Some(format!("  - 「{}」负责文件：{}", w.label, paths.join("、")))
+                })
+                .collect();
+            if !claim_notes.is_empty() {
+                out.push_str("\n\n已登记的负责文件领地（peek claim）：\n");
+                out.push_str(&claim_notes.join("\n"));
+            }
+            Ok(out)
+        }
         "said" => {
             let chosen: Vec<&Worker> = match &a.worker {
                 Some(k) => vec![select(&workers, k)?],
@@ -1008,5 +1137,44 @@ mod tests {
         assert!(open.contains("还没有回答（可能正在做）"));
         let err = render_said(&worker, Err("在本机的对话列表里找不到它的对话记录".into()), true);
         assert!(err.contains("找不到它的对话记录"));
+    }
+
+    #[test]
+    fn ordinary_chat_resolves_real_sidebar_title_and_case_insensitive_select() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_meta(agent TEXT NOT NULL, session_id TEXT NOT NULL, custom_title TEXT, PRIMARY KEY(agent, session_id));
+             CREATE TABLE session_search_doc(id INTEGER PRIMARY KEY, agent TEXT NOT NULL, session_id TEXT NOT NULL, user_text TEXT NOT NULL);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_meta(agent, session_id, custom_title) VALUES ('agy', 'sess-width-01', '全屏聊天层宽度对齐agy占比')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_search_doc(agent, session_id, user_text) VALUES ('claude', 'sess-draft-02', '你正在项目「Ccode」（编程）。\n\n----\n\n帮我检查专家功能完善度与设计审计')",
+            [],
+        )
+        .unwrap();
+
+        let t1 = session_title_from_conn(&conn, "agy", "sess-width-01");
+        assert_eq!(t1.as_deref(), Some("全屏聊天层宽度对齐agy占比"));
+        let t2 = session_title_from_conn(&conn, "claude", "sess-draft-02");
+        assert_eq!(t2.as_deref(), Some("帮我检查专家功能完善度与设计审计"));
+
+        let mut r1 = run("run11111", "scratch", "/p", "2026-12-09T10:00:00Z", None);
+        r1.agent = "agy".into();
+        r1.session_id = Some("sess-width-01".into());
+        let l1 = label_of_with_title(&r1, Path::new("/p"), t1.as_deref());
+        assert_eq!(l1, "对话：全屏聊天层宽度对齐agy占比");
+
+        let mut w1 = w("run11111", &l1, false);
+        w1.run = r1;
+        let ws = vec![w("me000000", "对话：主线派活单收口", true), w1];
+        // 支持按中文局部标题、大小写不敏感英文关键字或 session_id 前缀精准选中同伴
+        assert_eq!(select(&ws, "聊天层宽度").unwrap().run.id, "run11111");
+        assert_eq!(select(&ws, "AGY占比").unwrap().run.id, "run11111");
+        assert_eq!(select(&ws, "sess-width").unwrap().run.id, "run11111");
     }
 }

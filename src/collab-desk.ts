@@ -5,6 +5,7 @@
  */
 
 import type { ChatMessageDto, Profile } from "./types.ts";
+import { PEER_ARRIVAL_BLOCK_RE } from "./project-peer-coord.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
@@ -452,6 +453,10 @@ export function parseDeskDecoratedUserText(raw: string): ParsedDeskUserText {
     }
     if (DESK_ROLE_PREFIX_RE.test(rest)) {
       rest = rest.replace(DESK_ROLE_PREFIX_RE, "");
+      hadBriefing = true;
+    }
+    if (PEER_ARRIVAL_BLOCK_RE.test(rest)) {
+      rest = rest.replace(PEER_ARRIVAL_BLOCK_RE, "");
       hadBriefing = true;
     }
     if (rest === before) break;

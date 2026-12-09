@@ -43,6 +43,11 @@ use std::time::Duration;
 use tauri::Emitter;
 
 pub const TOOL_ENV: &str = "MESA_DESK_TOOL";
+
+/// 供 `mesa_helper tell` / `peek claim` 子进程读取本机回环发现文件路径以触发秒级唤醒
+pub(crate) fn discovery_file_path() -> Option<PathBuf> {
+    discovery_path().ok()
+}
 pub const TAB_ENV: &str = "MESA_DESK_TAB";
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_REPLY_CHARS: usize = 12_000;

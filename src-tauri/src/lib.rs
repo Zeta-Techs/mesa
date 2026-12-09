@@ -1103,6 +1103,8 @@ pub fn run() {
             project_mail::mail_requeue,
             project_mail::mail_release,
             project_mail::mail_send,
+            project_mail::mail_watch_dirs,
+            peek::coord::project_peer_coord_snapshot,
             project_assistant::mesa_error_record,
             project_assistant::assistant_log_read,
             project_assistant::assistant_log_clear,

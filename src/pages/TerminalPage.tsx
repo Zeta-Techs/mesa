@@ -225,7 +225,7 @@ import type {
 import type { PdfActionResult } from "../components/PdfPreview";
 import { FileVersionsButton } from "../components/FileVersions";
 import { FileVersionsPanel } from "../components/FileVersions";
-import { sendHelpDelivery } from "../help-delivery";
+import { useProjectPeerCoord } from "../components/useProjectPeerCoord";
 import {
   TerminalView,
   agentLabel,
@@ -2673,6 +2673,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, []);
 
   const deskWrapRef = useRef<(tabId: string, text: string) => string>((_, t) => t);
+  const peerWrapRef = useRef<(tabId: string, text: string) => string>((_, t) => t);
   const prefillToTab = useCallback(
     (tid: string, txt: string) => {
       conversationInsert(tid, txt, { send: false });
@@ -2691,7 +2692,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   async function sendChatToTab(tabId: string, text: string): Promise<string | null> {
     const action = tabActionsRef.current.get(tabId);
     if (!action) return "这段对话还没准备好，稍等再试";
-    let payload = deskWrapRef.current(tabId, text);
+    let payload = peerWrapRef.current(tabId, deskWrapRef.current(tabId, text));
     const tab = tabs.find((x) => x.id === tabId);
     let markedBriefTab: string | null = null;
     if (tab?.reuseKey?.startsWith("reader:")) {
@@ -4372,75 +4373,26 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const reportDraft = useCallback((tabId: string, has: boolean) => {
     draftByTabRef.current[tabId] = has;
   }, []);
-  // 项目内传话（2026-11-03 项目内协作二期，project_mail.rs）：同项目另一段工作给这个标签留了话，等它空闲
-  //（Agent 开着、不在干活、不在等你确认）、输入框里没有你没发的字时，经这个标签自己的发送链送进对话，聊天里看得见；
-  // 送不出退回等送。回落成 shell 的标签不送（sendMessage 在那时会接回会话，不能为一条留话替人重开对话）
-  const mailBusyRef = useRef(false);
   const pageVisibleRef = useRef(visible);
   pageVisibleRef.current = visible;
-  const helpDeliveryTick = useAppStore((s) => s.helpDeliveryTick);
-  const drainMailAndHelp = useCallback(async () => {
-    if (mailBusyRef.current) return;
-    mailBusyRef.current = true;
-    try {
-      for (const [tabId, st] of Object.entries(statusesRef.current)) {
-        if (!st?.running || st.shell || !st.runId || st.attention === "working" || st.attention === "confirm") continue;
-        if (draftByTabRef.current[tabId]) continue;
-        const action = tabActionsRef.current.get(tabId);
-        if (!action) continue;
-        let helpSent = false;
-        const helpError = await sendHelpDelivery(
-          st.runId,
-          (runId) => invoke<[string, string] | null>("help_delivery_take", { runId }),
-          (text) => { helpSent = true; return action.sendMessage(text); },
-          (id, runId) => invoke<void>("help_delivery_ack", { id, runId }),
-        ).catch((error) => `回答队列读取失败，未发送：${String(error)}`);
-        if (helpError) toast(helpError, "warning");
-        if (helpSent && !helpError) useAppStore.getState().bumpHelpRefresh();
-        if (helpSent || helpError) continue;
-        // 你正对着它的终端层：可能在 TUI 里直接打字（聊天框草稿管不到），后台同伴来信先缓一轮，免得粘进你没打完的那行；
-        // 人亲手点的「交给 Agent 继续」（上方 sendHelpDelivery）是显式指令，不受终端层挡住（2026-11-14）
-        if (
-          pageVisibleRef.current &&
-          tabId === focusedIdRef.current &&
-          (surfaceModeRef.current[tabId] ?? defaultSurfaceRef.current) === "terminal"
-        )
-          continue;
-        const got = await invoke<[string[], string] | null>("mail_take", { runId: st.runId }).catch(() => null);
-        if (!got) continue;
-        const [ids, text] = got;
-        const res = await action.sendMessage(text).catch((e) => ({ error: String(e) }));
-        if (res.error) await invoke("mail_requeue", { ids }).catch(() => {});
-      }
-    } finally {
-      mailBusyRef.current = false;
-    }
-  }, []);
-  useEffect(() => {
-    const timer = window.setInterval(() => void drainMailAndHelp(), 15_000);
-    return () => window.clearInterval(timer);
-  }, [drainMailAndHelp]);
-  // 人点「交给 Agent 继续」入队后立刻尝试投递，不等 15 秒轮询；250ms 补拍一次兜住刚切回/刚挂载的标签
-  useEffect(() => {
-    if (helpDeliveryTick === 0) return;
-    void drainMailAndHelp();
-    const retry = window.setTimeout(() => void drainMailAndHelp(), 250);
-    return () => window.clearTimeout(retry);
-  }, [helpDeliveryTick, drainMailAndHelp]);
-  // 任意对话刚结束一轮、变回空闲时立刻捞排队回答，不等 15 秒轮询
-  const prevReadyTabsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const readyNow = new Set<string>();
-    let becameReady = false;
-    for (const [tabId, st] of Object.entries(statuses)) {
-      if (st?.running && !st.shell && st.runId && st.attention !== "working" && st.attention !== "confirm") {
-        readyNow.add(tabId);
-        if (!prevReadyTabsRef.current.has(tabId)) becameReady = true;
-      }
-    }
-    prevReadyTabsRef.current = readyNow;
-    if (becameReady) void drainMailAndHelp();
-  }, [statuses, drainMailAndHelp]);
+  const peerCoord = useProjectPeerCoord({
+    visible,
+    splitActive,
+    activeId,
+    focusedId,
+    tabs,
+    statuses,
+    statusesRef,
+    draftByTabRef,
+    tabActionsRef,
+    surfaceModeRef,
+    defaultSurfaceRef,
+    fsChangeTick,
+    setActiveId,
+    prefillToTab,
+    toast,
+  });
+  peerWrapRef.current = peerCoord.wrapOutgoingPrompt;
   // 一步分几路（2026-11-03 协作四期，fan-out.ts）：各路都写了做完标记，用这一步本来的复用键开收尾一路
   //（开工时拼好、存在 localStorage）；开了就删记录，三天还没到齐的不再等
   useEffect(() => {
@@ -5445,6 +5397,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           );
         })()}
         {collabDesk.barNode}
+        {peerCoord.stripNode}
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}

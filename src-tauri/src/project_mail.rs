@@ -289,7 +289,84 @@ pub(crate) fn append_outbox(dir: &Path, from: &str, to: &str, text: &str) -> Res
         .map_err(|e| format!("写发件箱失败：{e}"))?;
     std::io::Write::write_all(&mut f, format!("{}\n", serde_json::to_string(&line).map_err(|e| e.to_string())?).as_bytes())
         .map_err(|e| format!("写发件箱失败：{e}"))?;
+    poke_mail_wake_best_effort();
     Ok(line)
+}
+
+/// 同项目留话或领地更新后的秒级唤醒事件名（前端 `useProjectPeerCoord` 监听后立即投递，不等 15 秒轮询兜底）
+pub const MAIL_WAKE_EVENT: &str = "project-mail-wake";
+
+struct MailWatchHub {
+    app: Option<tauri::AppHandle>,
+    watched_keys: std::collections::HashSet<String>,
+    watchers: Vec<notify::RecommendedWatcher>,
+}
+
+fn mail_watch_hub() -> &'static std::sync::Mutex<MailWatchHub> {
+    static HUB: std::sync::OnceLock<std::sync::Mutex<MailWatchHub>> = std::sync::OnceLock::new();
+    HUB.get_or_init(|| {
+        std::sync::Mutex::new(MailWatchHub {
+            app: None,
+            watched_keys: std::collections::HashSet::new(),
+            watchers: Vec::new(),
+        })
+    })
+}
+
+/// 主进程内直接向前端广播留话/领地唤醒信号（0ms 延迟）
+pub(crate) fn emit_mail_wake() {
+    use tauri::Emitter;
+    let app = mail_watch_hub()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .app
+        .clone();
+    if let Some(app) = app {
+        let _ = app.emit(MAIL_WAKE_EVENT, ());
+    }
+}
+
+/// `mesa_helper tell` / `peek claim` 子进程写完磁盘后，尽力经本机 `desk-broker` 回环端口秒级唤醒主进程；
+/// 若处于离线禁网沙箱（如 Codex `workspace-write`）连不上回环端口则静默忽略，由主进程 `.ccode` 非递归文件监听接住。
+pub(crate) fn poke_mail_wake_best_effort() {
+    let Some(disc_path) = crate::desk_broker::discovery_file_path() else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(disc_path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let Some(port) = val.get("port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()) else {
+        return;
+    };
+    let Some(token) = val.get("token").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(addr) = format!("127.0.0.1:{port}").parse::<std::net::SocketAddr>() else {
+        return;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(120)) else {
+        return;
+    };
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(120)));
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(120)));
+    let req = format!(
+        "POST /mail-wake HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let _ = std::io::Write::write_all(&mut stream, req.as_bytes());
+    let mut buf = [0u8; 64];
+    let _ = std::io::Read::read(&mut stream, &mut buf);
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenMailBatchDto {
+    pub ids: Vec<String>,
+    pub text: String,
+    /// 本次送进对话的同项目同伴留话发信人标题（不含人自己在工作台留的 `you`），供聊天顶条展示轻提示
+    pub peer_senders: Vec<String>,
 }
 
 /// 送进对话时的那段话（多条合一次）：人留的话写在前，照人的话办；Agent 留的话按任务书判断
@@ -379,15 +456,122 @@ pub async fn mail_list(project_root: String) -> Result<Vec<MailDto>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 收话方空闲时终端页来取：返回要送的留话与拼好的那段话（没有返回 None）
+/// 收话方空闲时终端页来取：返回要送的留话、拼好的正文与发信同伴标题（没有返回 None）
 #[tauri::command]
-pub async fn mail_take(run_id: String) -> Result<Option<(Vec<String>, String)>, String> {
+pub async fn mail_take(run_id: String) -> Result<Option<TakenMailBatchDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let taken = take_at(&run_id)?;
         if taken.is_empty() {
             return Ok(None);
         }
-        Ok(Some((taken.iter().map(|m| m.id.clone()).collect(), delivery_text(&taken))))
+        let mut peer_senders: Vec<String> = Vec::new();
+        for m in &taken {
+            if m.from_run != FROM_YOU && !peer_senders.contains(&m.from_label) {
+                peer_senders.push(m.from_label.clone());
+            }
+        }
+        Ok(Some(TakenMailBatchDto {
+            ids: taken.iter().map(|m| m.id.clone()).collect(),
+            text: delivery_text(&taken),
+            peer_senders,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 针对当前打开的项目对话目录，建立零递归的 `.ccode` / `.ccode/local` 轻量文件监听：
+/// 即使 Agent 处于禁网离线沙箱（如 Codex `workspace-write`），写 `.ccode/outbox.jsonl` 或 `peer-claims.json`
+/// 后也能在 ~120ms 内触发 `project-mail-wake`，无需干等 15 秒轮询。
+#[tauri::command]
+pub async fn mail_watch_dirs(app: tauri::AppHandle, dirs: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use notify::{RecursiveMode, Watcher};
+        let mut targets: Vec<PathBuf> = Vec::new();
+        let mut next_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for raw in dirs {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let base = PathBuf::from(trimmed);
+            if !base.is_dir() {
+                continue;
+            }
+            let ccode_dir = base.join(".ccode");
+            let local_dir = ccode_dir.join("local");
+            if ccode_dir.is_dir() {
+                let k1 = crate::paths::path_key(&ccode_dir.to_string_lossy());
+                if next_keys.insert(k1) {
+                    targets.push(ccode_dir);
+                }
+                if local_dir.is_dir() {
+                    let k2 = crate::paths::path_key(&local_dir.to_string_lossy());
+                    if next_keys.insert(k2) {
+                        targets.push(local_dir);
+                    }
+                }
+            } else {
+                let k0 = crate::paths::path_key(&base.to_string_lossy());
+                if next_keys.insert(k0) {
+                    targets.push(base);
+                }
+            }
+        }
+
+        {
+            let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
+            hub.app = Some(app.clone());
+            if hub.watched_keys == next_keys {
+                return Ok(());
+            }
+            hub.watchers.clear();
+            hub.watched_keys.clear();
+            if targets.is_empty() {
+                return Ok(());
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                let relevant = ev.paths.iter().any(|p| {
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    matches!(name, "outbox.jsonl" | "peer-claims.json" | ".ccode" | "local")
+                        || p.to_string_lossy().contains("outbox.jsonl")
+                        || p.to_string_lossy().contains("peer-claims.json")
+                });
+                if relevant {
+                    let _ = tx.send(());
+                }
+            }
+        })
+        .map_err(|e| format!("建立留话监听失败: {e}"))?;
+
+        for t in &targets {
+            let _ = watcher.watch(t, RecursiveMode::NonRecursive);
+        }
+
+        std::thread::Builder::new()
+            .name("mesa-project-mail-watch".into())
+            .spawn(move || loop {
+                match rx.recv() {
+                    Ok(_) => {
+                        while rx
+                            .recv_timeout(std::time::Duration::from_millis(120))
+                            .is_ok()
+                        {}
+                        emit_mail_wake();
+                    }
+                    Err(_) => break,
+                }
+            })
+            .map_err(|e| format!("启动留话防抖线程失败: {e}"))?;
+
+        let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
+        hub.watched_keys = next_keys;
+        hub.watchers.push(watcher);
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -418,6 +602,7 @@ pub async fn mail_send(to_run: String, text: String) -> Result<String, String> {
         // 返回这条留话的 id：项目助手派的活据此跟「等送达 / 已送达」（2026-11-04）
         let line = send_from_you(&mut state, &to, &text)?;
         write_state(&state)?;
+        emit_mail_wake();
         Ok(line.id)
     })
     .await
@@ -431,7 +616,9 @@ pub async fn mail_release(a: String, b: String) -> Result<(), String> {
         let _lock = crate::storage::config_lock("project-mail")?;
         let mut state = read_state();
         state.released.insert(pair_key(&a, &b), crate::sessions::now_iso());
-        write_state(&state)
+        write_state(&state)?;
+        emit_mail_wake();
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?

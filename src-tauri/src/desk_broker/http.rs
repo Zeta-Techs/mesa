@@ -71,6 +71,10 @@ pub(super) fn handle_http_request(
         (tiny_http::Method::Post, "/answer") => {
             super::questions::handle_answer(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
         }
+        (tiny_http::Method::Post, "/mail-wake") => {
+            crate::project_mail::emit_mail_wake();
+            let _ = rq.respond(json_resp(200, serde_json::json!({ "ok": true })));
+        }
         _ => {
             let _ = rq.respond(json_resp(
                 404,

@@ -17,7 +17,7 @@ export const PEEK_TOOL_WINDOWS_NOTE =
 export function peekContextLine(peers: number, isWindows: boolean): string {
   if (peers <= 0) return "";
   const tool = isWindows ? "& $env:MESA_PEEK_TOOL" : '"$MESA_PEEK_TOOL"';
-  return `同项目还有 ${peers} 段别的工作开着：想知道它们在做什么、改了什么，跑 \`${tool} peek agents\`（只读，不打扰它们；别人工作副本里的文件不要改）；要给它们留话用 \`${tool} tell --to 名字 "…"\`。${isWindows ? PEEK_TOOL_WINDOWS_NOTE : ""}`;
+  return `同项目还有 ${peers} 段别的工作开着：想知道它们在做什么、改了什么，跑 \`${tool} peek agents\`（只读，不打扰它们；别人工作副本里的文件不要改）；登记你负责的文件防撞车用 \`${tool} peek claim <相对路径...>\`；要给它们留话用 \`${tool} tell --to 名字 "…"\`。${isWindows ? PEEK_TOOL_WINDOWS_NOTE : ""}`;
 }
 
 export function peekSectionLines(peers: number, isWindows: boolean): string[] {
