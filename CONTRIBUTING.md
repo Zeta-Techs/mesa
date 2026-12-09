@@ -35,11 +35,11 @@ npm run build
 cd src-tauri && cargo test
 ```
 
-`npm test` 不做类型检查，类型错误只有 `npm run build` 抓得住。
+`npm test` 不做类型检查；日常前端局部改动可跑 `npm run typecheck`（`tsc --noEmit` 增量类型检查），完整生产打包跑 `npm run build`。
 
 ## 提问题
 
-用仓库的 Issue 模板。缺陷请写：系统、Mesa 版本（设置 → 关于）、你做了什么、屏幕上出现了什么。能复现时附上 **设置 → 诊断** 导出的日志。
+用仓库的 Issue 模板。缺陷请写：系统、Mesa 版本（设置 → 更新与关于）、你做了什么、屏幕上出现了什么。能复现时附上 **设置 → 诊断** 导出的日志。
 
 不要在 Issue 里贴 API 密钥、网关密钥、官方账号 token。导出的诊断包和配置快照已经去掉密钥；你自己复制的终端输出可能还带着。
 

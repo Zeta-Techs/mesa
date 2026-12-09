@@ -4,7 +4,7 @@
 > 2026-08-05 补充核实各供应商 Anthropic/OpenAI 兼容端点（见 §1 附注），来源均为官方文档页面。
 > 2026-08-06 新增 §7 CodeBuddy Code（v2.132.0 实机验证，含真实会话样本与 product.json 核实）。
 > 2026-08 新增 §9 Grok Build（xai-org/grok-build 源码调研；标注「待实机验证」处未经实机核对）。
-> 2026-08-20 新增 §12 精确注意力 hooks 桥接调研（实现 = hooks.rs 的 BRIDGE_SPECS；cursor/opencode 未接入结论同记）。
+> 2026-08-20 新增 §12 精确注意力 hooks 桥接调研（实现 = `src-tauri/src/hooks.rs` 的 `BRIDGE_SPECS`，八家含 agy 已接入；cursor/opencode 未接入结论同记）。
 > 2026-10-21 起有每日金丝雀（`scripts/cli-canary/`，10-22 扩到九家，11-14 加入 agy）：Mesa 已核对到的版本与指纹见 `scripts/cli-canary/baseline/<平台>/<agent>.json` 的 `version`，比本表各处「x.y 实测」更新。
 > 2026-11-14 新增 §9b Antigravity CLI（本机 v1.5.8 实测 + 假网关 / 金丝雀核实，完整设计见 `docs/design-agy-integration.md`）。
 > 标记「易漂移」的均为各 CLI 内部格式，解析必须防御式（跳过未知类型、容忍缺字段、容忍末行截断）。
@@ -190,7 +190,7 @@
 | 关键启动参数 | `-p/--print`（headless，**不读 stdin**，prompt 必须走参数）+ `--output-format plain\|json\|streaming-json`；`-m/--model`、`--cwd`、`-r/--resume [ID_OR_TITLE]`、`-c/--continue`、`-s/--session-id <UUID>`（仅新建会话，固定会话关联）、`--max-turns`、`--yolo`、`--tools/--disallowed-tools`、`--permission-mode <default\|acceptEdits\|auto\|dontAsk\|bypassPermissions\|plan>`、`--sandbox <off\|workspace\|read-only\|strict>` |
 | 只读模式 | headless 已验证语义最硬的组合：**`--permission-mode dontAsk`（CI 严格白名单，非白名单工具请求直接 Cancelled）+ `--sandbox read-only`（OS 级只读，只能写 ~/.grok 和临时目录）**；研讨「能看项目」与项目助手只读查看（1.0.77 假网关实测，2026-11-14）在此基础上再加 `--output-format streaming-json --disable-web-search --no-subagents --tools read_file,list_dir,grep --deny use_tool`（封死内置 MCP 代理 `use_tool`；`read_file` 原生支持读外部目录与 `.png` 多模态附图，**切勿传 `--add-dir`**——1.0.77 虽在 `--help` 列出该参数，实传会 `rc=1` 报错 `additionalDirectories is not supported: a session works only in its cwd`）。`--permission-mode plan` 的值被接受但主会话门控链路**未确认**，不要用 |
 | 技能 | `~/.grok/skills/<name>/SKILL.md`（目录+SKILL.md，与 Ccode SSOT 同构；另兼容读 `~/.claude/skills`、`~/.cursor/skills`）。首版未经实机验证，分发**强制 copy**（同 cursor 口径） |
-| MCP | `~/.grok/config.toml` 的 **`[mcp_servers.<name>]` 段（TOML，不是 JSON）**——stdio = `command`+`args[]`+`env{}`+`cwd`；远程 = `url`+`type`("http"/"sse"，省略时 url 以 /sse 结尾即 sse)+`headers{}`+`bearer_token_env_var`（env 读 token 注入 Authorization: Bearer，密钥不落盘）；通用 `enabled`/`startup_timeout_sec`/`tool_timeout_sec`；headers/env 值支持 `${VAR}` 引用。grok 另兼容读 `~/.claude.json`/`.mcp.json`/`~/.cursor/mcp.json`（可在 config 关）。**Ccode 首版：MCP 页只读清单（解析 TOML 段）+ 分发/写入不支持**（grok 自带 `grok mcp add` CLI；不为首版硬造 TOML 原子写管线） |
+| MCP | `~/.grok/config.toml` 的 **`[mcp_servers.<name>]` 段（TOML，不是 JSON）**——stdio = `command`+`args[]`+`env{}`+`cwd`；远程 = `url`+`type`("http"/"sse"，省略时 url 以 /sse 结尾即 sse)+`headers{}`+`bearer_token_env_var`（env 读 token 注入 Authorization: Bearer，密钥不落盘）；通用 `enabled`/`startup_timeout_sec`/`tool_timeout_sec`；headers/env 值支持 `${VAR}` 引用。grok 另兼容读 `~/.claude.json`/`.mcp.json`/`~/.cursor/mcp.json`（可在 config 关）。**2026-12-07 起（1.0.100 实测）支持一键分发写入与 `grok mcp login`**（`src-tauri/src/mcp.rs` 保格式原子读写 `[mcp_servers.<name>]` 段并写前备份，见 §10.1） |
 | 安装 / 更新 | 官方脚本 `curl -fsSL https://x.ai/cli/install.sh \| bash`（mac/Linux/Git Bash）→ `~/.grok/bin/grok`；Windows `irm https://x.ai/cli/install.ps1 \| iex` → `%USERPROFILE%\.grok\bin\grok.exe`；**npm 官方包 `@xai-official/grok`**（postinstall 解压到 `~/.grok/bin/`）。自更新 `grok update`（非交互；`grok update --check --json` 机器可读）。Windows 支持官方称 best-effort |
 | 坑 | `auth.json` grok 自己原子重写（0600），我们只读；`session_search.sqlite` 不是会话本体；headless 不读 stdin；`--permission-mode plan` 门控链路未确认别用；base url 注入必须走 `GROK_MODELS_BASE_URL`（见「注入 env」行），`GROK_CLI_CHAT_PROXY_BASE_URL` 是 xAI 内部代理口勿用；`GROK_DEFAULT_MODEL` 不在目录即静默回退；当前版本支持 `-m/--model`、`--reasoning-effort`，Ccode 启动时优先使用 flag；**未选模型时 Ccode 用绑定模型清单第一个兜底注入 `GROK_DEFAULT_MODEL`+`-m`（2026-09-17 实测）**——grok 按 id 路由，不注会回落 config.toml `[models].default` 的第一方 grok-* 模型，第一方 id 绕过网关直连 `cli-chat-proxy.grok.com`，网络不通的环境表现为「连接超时」而非「模型不存在」，极易误诊成网关不通；`[models].default` 与注入的 `allowed_models` 不一致会**直接拒启动**（1.0.34 实证，见「注入 env」行——Ccode 已改为 overlay 同时写 `default`）；`api_backend`/`context_window` 仍必须来自 `[model.<id>]` 或网关目录，声明非 `chat_completions` 但未登记时 Ccode 会阻止启动；**能连上 x.ai 时用非 xAI 密钥可能被要求登录**（1.0.70，2026-10-25 起 CI 实证，同版本此前不会，疑为服务端变化）：`resolved credentials auth_type=ApiKey` 之后仍 `auto-triggering login at startup`、转设备登录、不发请求；连不上 x.ai 的环境照常。`auth.preferred_method = "api_key"` 可固定只用密钥，但 GROK_CONFIG overlay 白名单不收 `auth` 段（`grok inspect --json` 实测只剩 `sections: models`），只能写用户 config.toml——Mesa 不写，暂未处理，真实中转用户撞上再定。金丝雀里 Grok 出站指向不监听的本机代理（canary.py `OFFLINE`），与连不上 x.ai 的开发机可比。**配置文件里的去向压过 Mesa 注入（1.0.70 假网关实测，2026-11-01）**：`[endpoints].models_base_url` 压过 `GROK_MODELS_BASE_URL`（文档写的 env > config 对它不成立），按连接启动的任何模型都打到那里、带着这条连接的密钥；同名 `[model.<id>]` 段自带的 `base_url` / `api_key` 压过注入（打到段的地址、用段的密钥）。`GROK_CONFIG` 覆盖层的白名单不放行改网络去向的键，命令行也没有地址参数，都盖不了。所以「设为全局」不再写 `[endpoints]`，配置里有别家地址时 Mesa 启动前拦下说明（`agents::grok_endpoint_conflict`）；同名段（设为全局写的、老会话补的）同样会把同名模型拉去那条连接，地址不是这条连接（或 helper 取的是别的网关的钥）时 Mesa 启动前拦下说明（`agents::grok_model_section_conflict`，2026-11-01 用户拍板）。启动更新检查：`GROK_DISABLE_AUTOUPDATER=1` / `--no-auto-update` / `[cli] auto_update = false` 可关，后台静默更新、不弹进对话，按 10-29 拍板不关 |
 | 官方额度渠道（2026-12-01，1.0.92 本机核对） | `grok usage [--json]`：不带会话 ID 时打印套餐用量上限，但要走 Grok 后台服务（daemon 路线）；shell 路线报「`grok usage` can't show your plan's usage here yet. Run /usage inside grok instead.」；没登录时 stderr 说未登录、退出码 1。本机无 Grok 官方登录，`--json` 的输出形状未实测，**接入前先实测**。余量卡对 Grok 官方登录只写「暂不提供」；Mesa 不读 `auth.json` 令牌、不调 grok.com 计费接口 |
@@ -464,7 +464,7 @@
   Codex「Model changed to … for this session only」，换权限后底栏档位变；Qwen 底栏「YOLO mode (shift + tab to cycle)」；Grok 输入框下沿「· always-approve」与「⚠ Always-approve ON: …」。
 - 轮换型（⇧Tab、开关命令）只能从「当前是哪一档」推下一档，CodeBuddy 第二档就是 bypass，Grok / Gemini 的开关对已在的档再按一次会切回去——不适合替人按。
 
-## 10. MCP 配置分发调研（2026-08-10，八家经官方文档/源码/本机实测核实；grok 为 2026-08 源码调研，首版只读不分发）
+## 10. MCP 配置分发调研（2026-08-10 起；2026-11-14 加入 agy，2026-12-07 补齐 grok 保格式写入——十家全部支持一键写入分发）
 
 **目标**：Ccode 维护一份 MCP server 清单，一键分发进各 CLI 自己的配置文件。本节是实现规格的单一出处——写字段/路径前以此为准，不要凭印象。
 
@@ -489,15 +489,15 @@ Ccode 清单模型只收公共子集：stdio（command/args/env/cwd）+ remote�
 清单级全局开关，停用 = 从各 agent 移除条目但保留 apps 映射，重开按原样重投——各家条目 schema 无原生禁用字段，
 故不停用各家配置表达，codebuddy 的 `disabledMcpServers` / grok 的 `enabled` 暂不接入）。映射表：
 
-| Ccode 字段 | claude | codex (TOML) | gemini | qwen | opencode | kimi | codebuddy | cursor | grok (TOML) |
-|---|---|---|---|---|---|---|---|---|---|
-| stdio | `command/args/env`（显式 `type:"stdio"`） | `command/args/env/cwd`（有 command 即 stdio） | `command/args/env/cwd` | 同 gemini | `type:"local"`，**command 是数组**（命令+参数合一），env 叫 `environment` | `command/args/env/cwd`（无 transport 自动推断） | `type:"stdio"` + command/args/env | command/args/env（type 可省略） | `command/args/env/cwd`（有 command 即 stdio；通用 `enabled`/`startup_timeout_sec`/`tool_timeout_sec`） |
-| remote | `type:"http"` + url/headers | `url` + `http_headers`（SSE 不支持） | **`httpUrl`**（url=SSE 已 legacy） | 同 gemini（httpUrl） | `type:"remote"` + url/headers | url/headers（http；SSE 须显式 transport） | `type:"http"` + url/headers | url/headers（自动协商 transport） | `url` + `type`("http"/"sse"，省略时 /sse 结尾即 sse) + `headers`/`bearer_token_env_var` |
-| cwd | 未核实，**不写** | `cwd` | `cwd` | `cwd` | `cwd` | `cwd` | 未核实，**不写** | 未核实，**不写** | `cwd` |
+| Ccode 字段 | claude | codex (TOML) | gemini | qwen | opencode | kimi | codebuddy | cursor | grok (TOML) | agy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| stdio | `command/args/env`（显式 `type:"stdio"`） | `command/args/env/cwd`（有 command 即 stdio） | `command/args/env/cwd` | 同 gemini | `type:"local"`，**command 是数组**（命令+参数合一），env 叫 `environment` | `command/args/env/cwd`（无 transport 自动推断） | `type:"stdio"` + command/args/env | command/args/env（type 可省略） | `command/args/env/cwd`（有 command 即 stdio；通用 `enabled`/`startup_timeout_sec`/`tool_timeout_sec`） | `command/args/env/cwd` |
+| remote | `type:"http"` + url/headers | `url` + `http_headers`（SSE 不支持） | **`httpUrl`**（url=SSE 已 legacy） | 同 gemini（httpUrl） | `type:"remote"` + url/headers | url/headers（http；SSE 须显式 transport） | `type:"http"` + url/headers | url/headers（自动协商 transport） | `url` + `type`("http"/"sse"，省略时 /sse 结尾即 sse) + `headers`/`bearer_token_env_var` | **`serverUrl`** + `headers`（不支持 SSE） |
+| cwd | 未核实，**不写** | `cwd` | `cwd` | `cwd` | `cwd` | `cwd` | 未核实，**不写** | 未核实，**不写** | `cwd` | `cwd` |
 
 ### 10.3 密钥与插值（防明文落盘口径）
 
-- claude/codebuddy：`${VAR}` / `${VAR:-default}` 插值（codebuddy **只认全大写变量名**）；codex：**无通用插值**，用 `bearer_token_env_var`/`env_http_headers`/`env_vars` 按名引用环境变量（内联 `bearer_token` 会被显式拒绝）；gemini/qwen：`$VAR`/`${VAR}` 全文件插值（gemini 有出站 env 脱敏，密钥必须在 env 块显式声明）；opencode：`{env:VAR}` 语法；kimi：`bearerTokenEnvVar` 间接引用；cursor：`${VAR}` 与 `${env:NAME}`；grok：headers/env 值支持 `${VAR}` 引用 + `bearer_token_env_var`（env 读 token 注入 `Authorization: Bearer`，密钥不落盘）。
+- claude/codebuddy：`${VAR}` / `${VAR:-default}` 插值（codebuddy **只认全大写变量名**）；codex：**无通用插值**，用 `bearer_token_env_var`/`env_http_headers`/`env_vars` 按名引用环境变量（内联 `bearer_token` 会被显式拒绝）；gemini/qwen/agy：`$VAR`/`${VAR}` 全文件插值（gemini 有出站 env 脱敏，密钥必须在 env 块显式声明）；opencode：`{env:VAR}` 语法；kimi：`bearerTokenEnvVar` 间接引用；cursor：`${VAR}` 与 `${env:NAME}`；grok：headers/env 值支持 `${VAR}` 引用 + `bearer_token_env_var`（env 读 token 注入 `Authorization: Bearer`，密钥不落盘）。
 - 结论：Ccode 清单里密钥一律存「环境变量名引用」，各家映射成各自的间接引用字段，不落明文。
 
 ### 10.4 共性红线
@@ -514,7 +514,7 @@ Ccode 清单模型只收公共子集：stdio（command/args/env/cwd）+ remote�
 
 ## 11. 图片输入实测表（2026-08-17 调研）
 
-九家 CLI **全部内建图片输入**，且「把图片/文件的绝对路径文本写进输入框」九家通吃——这是 Ccode 终端
+十家 CLI **全部内建图片输入**（2026-11-14 加入 agy，见 §9b），且「把图片/文件的绝对路径文本写进输入框」十家通吃——这是 Ccode 终端
 图片/文件输入的实现基础（paste 事件拦图片 → 落盘 → 路径写 PTY；macOS Ctrl+V 透传 `\x16` 由 CLI 自读剪贴板）。
 
 | CLI | 粘贴剪贴板图片（键位 + 机制） | 拖入图片 | @路径引用图片 | 模型能力门控 | 来源 |
@@ -544,13 +544,28 @@ Ccode 清单模型只收公共子集：stdio（command/args/env/cwd）+ remote�
   能力未知；它们的升级可能只在「整段粘贴就是一个路径」或模型声明能看图时发生）。前面带字的行（`原图：/a.png`）九家都按文字发，
   Claude Code 也不升级。聊天层改图据此把图写成「原图：」「标注图：」行（`src/chat-image.ts attachmentLines`），看不了图的模型也不报错。
   Cursor 只能用官方账号，没走假网关，改用 `cursor-agent -p` 真跑一次核对出图工具可用。
-- **出图工具逐家核对（2026-10-25）**：Mesa 给每个 PTY 都注入 `MESA_IMAGE_TOOL`（pty.rs，不分 agent）。九家都在完全访问档跑通
+- **出图工具逐家核对（2026-10-25；2026-11-14 补 agy）**：Mesa 给每个 PTY 都注入 `MESA_IMAGE_TOOL`（pty.rs，不分 agent）。十家都在完全访问档跑通
   `"$MESA_IMAGE_TOOL" image --image … --out …`（假网关回 shell 工具调用、出图工具换成同参数的桩）。
   回复里写出的图片路径，聊天层按回复文字出图片卡（`mentionedImageFiles`，与 agent 无关），前提是这家的回复能从会话文件读出来——
-  九家都能，金丝雀每天核「解析器读到回复」。
-  Codex 默认沙箱不让命令联网，真出图时它会申请出沙箱（技能 image-gen 已写）；其余八家没有默认沙箱。
+  十家都能，金丝雀每天核「解析器读到回复」。
+  Codex 默认沙箱不让命令联网，真出图时它会申请出沙箱（技能 image-gen 已写）；其余九家没有默认沙箱。
   **Codex 的命令由私有 app-server 跑、不经 PTY**（chat_channel.rs）：上面的核对没走 app-server，漏了它——2026-10-26 用户实测 Codex 里
   `MESA_IMAGE_TOOL` 为空。PTY 上另加的变量（出图工具路径、Windows 的 `PYTHONIOENCODING`）由 `pty.rs pty_agent_env` 同时交给 app-server，往 PTY 加 Agent 要用的变量时一并加进去。
+
+### 11b. 技能库与十家分发（26 个内置技能，实现 = `src-tauri/src/skills.rs`）
+
+- **单一真源（SSOT）**：`<config>/ccode/skills/<name>/SKILL.md`；打包自带 **26 个内置科研与核验技能**（源目录 `src-tauri/resources/skills/`，首次启动或版本升级按哈希无损播种/更新未手工改动的内置技能）。
+- **十家目标目录**：
+  - `claude-code`：`~/.claude/skills/<name>`（symlink，Windows 无权限时自动回退目录 copy）
+  - `codex`：`~/.agents/skills/<name>`（symlink/copy 回退）
+  - `gemini`：`~/.gemini/skills/<name>`（symlink/copy 回退）
+  - `qwen`：`~/.qwen/skills/<name>`（symlink/copy 回退）
+  - `opencode`：`~/.config/opencode/skills/<name>`（symlink/copy 回退）
+  - `kimi`：`~/.config/agents/skills/<name>`（symlink/copy 回退）
+  - `codebuddy`：`~/.codebuddy/skills/<name>`（symlink/copy 回退）
+  - `cursor`：`~/.cursor/skills/<name>`（**强制整目录 copy**，防 IDE/CLI symlink 解析差异）
+  - `grok`：`~/.grok/skills/<name>`（**强制整目录 copy**，同 cursor 口径）
+  - `agy`：`~/.gemini/config/skills/<name>`（symlink/copy 回退；**与 Gemini CLI 的 `~/.gemini/skills/` 完全隔离**）
 
 ## 12. 精确注意力 hooks 桥接调研（2026-08-20；实现 = hooks.rs 的 BRIDGE_SPECS，写字段/事件名前以本节为准）
 
@@ -561,10 +576,10 @@ Ccode 清单模型只收公共子集：stdio（command/args/env/cwd）+ remote�
 
 ### 12.1 桥接总表
 
-> **2026-10-20 起口径变了**：Mesa 不再对多数家写下面这列「配置文件」——claude-code / codebuddy 启动时经 `--settings` 注入
-> hooks（不落盘用户配置）、qwen / opencode / codex 改走结构化旁路取事件（§14），写全局配置的只剩 gemini / kimi / grok 三家
-> （设置页开关也只剩这三家，10-20 前写过的启动时自动收回，见 hooks.rs 注释与 architecture §10 同日条）。下表「配置文件 /
-> 写入形态 / 状态」列是 2026-08-20 调研时点的写入口径，事件名与格式仍以本表为准。
+> **2026-10-20 / 2026-11-14 起写入口径**：`BRIDGE_SPECS` 共覆盖八家（含 `agy`），但 Mesa 不再对全部八家写全局配置文件——`claude-code` / `codebuddy` 启动时经 `--settings` 注入
+> hooks（不落盘用户配置），`qwen` / `codex` 改走原生聊天通道与结构化旁路取事件（§14），写全局配置的为 **`gemini` / `kimi` / `grok` / `agy` 四家**
+> （`设置 → 通用 → 精确注意力信号` 开关也只列这四家；10-20 前写过其余家的启动时自动收回，见 `src-tauri/src/hooks.rs` 注释与 `docs/architecture.md` §10）。下表「配置文件 /
+> 写入形态 / 状态」列保留各家调研核实的原始机制与事件名，写字段/事件名仍以本表为准。
 
 | CLI | 配置文件 | 格式/写入形态 | 三事件映射（工作中 / 已回复 / 待确认） | 生效门槛 | 证据与版本 | Ccode 状态 |
 |---|---|---|---|---|---|---|
@@ -644,7 +659,17 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
    版本从 `HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages` 的子键名（包全名）读，
    不起 PowerShell。深链打开本身仍需人点验（会真的拉起客户端）。
 
-## 14. 聊天层结构化旁路（2026-10-20；实现 = chat_channel.rs + hooks.rs launch_hooks_value，设计 docs/design-chat-structured-channels.md）
+## 14. 原生聊天层与结构化旁路（实现 = `src-tauri/src/chat_channel.rs` + `src-tauri/src/stdio_bridge.rs` + `src-tauri/src/hooks.rs`，设计 `docs/design-chat-native-mode.md` 与 `docs/design-chat-structured-channels.md`）
+
+### 14.0 十家原生聊天层总览（2026-11-26～12-03 全十家落地）
+
+- **统一设置项**：`设置 → 聊天` 中的默认打开方式统一叫 **`工作界面`**（持久化字段 `openSurface: 'chat' | 'terminal'`，默认「对话」，顶栏可随时切回「终端」）。
+- **十家原生结构化协议全覆盖**（聊天模式下默认直走原生结构化流式协议，告别 PTY 刮屏；用户切到「终端」或极端协议回退时无缝走 §14.1 兼容链路）：
+  1. **7 家 ACP v1/v2**（`src-tauri/src/chat_channel/acp.rs` + `src-tauri/src/stdio_bridge.rs`）：**Kimi Code**（`kimi acp`）、**Gemini CLI**（`gemini --acp`）、**CodeBuddy Code**（`codebuddy --acp`）、**Grok Build**（`grok agent stdio`）、**Cursor CLI**（`cursor-agent acp`）、**Antigravity CLI**（`agy --acp`，官方账号；走网关时回退 PTY + OSC 7501）、**Qwen Code**（`qwen --acp`，≥0.28.4 走 ACP，旧版自动回退 §14.1 Dual Output JSON 文件通道）；
+  2. **Claude Code 双向 `stream-json`**（`src-tauri/src/chat_channel/claude_native.rs`）：API 密钥与网关连接默认走双向 `stream-json` 原生通道（支持流式正文/思考块、结构化工具审批与热切模型/权限档）；官方订阅与网关兼容模式按需落 PTY + `--settings` hooks；
+  3. **Codex 与 OpenCode 无头服务 + 按需零重启挂 TUI**（`src-tauri/src/chat_channel.rs`）：Codex 默认只起 `codex app-server` WebSocket 服务、OpenCode（1.x / 2.x）默认只起 `opencode serve` HTTP+SSE 服务；平时零隐藏终端进程，用户点「终端」时再按需起 PTY 挂载同一会话（Codex `--remote` / OpenCode `--server`），零重启不断流。
+
+### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；
 **不写用户配置**（只用启动参数 / 环境变量 / Mesa 自己目录下的临时文件）。核实工具：`scripts/e2e-model-routing/channel-probe.py`、

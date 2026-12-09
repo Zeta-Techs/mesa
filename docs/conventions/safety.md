@@ -215,14 +215,14 @@
      读出时密钥在 Rust 层换成 `«已隐藏密钥 ···末4位 #哈希8位»` 占位，前端拿不到原值、不给「显示密钥」；保存时重读磁盘按哈希还原，认不出的占位拒存；
      先核版本（读时的磁盘哈希）、再校验格式（JSON 根是对象 / TOML 可解析 / .env 每行 KEY=VALUE），持 `GLOBAL_CONFIG_MUTEX` + `config_lock("global-config")`
      再核一次版本后走 `transact`（批次备份、原子替换、失败回滚、首次写入落原始快照），「撤销上次写入」「恢复初始状态」可回退；
-  2. **精确注意力标记开关**（2026-10-20 起只剩 Gemini / Kimi / Grok 三家给开关：其余五家在 Mesa 里启动时用启动参数 / CLI 自带通道
-     注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；
+  2. **精确注意力标记开关**（2026-10-20 起其余家改为在 Mesa 里启动时用启动参数 / CLI 自带通道
+     注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；2026-11-14 加入 Antigravity CLI 后，设置页仅对 Gemini / Kimi / Grok / Antigravity 四家给全局 hooks 开关；
      开着 Gemini 开关、Mesa 条目还没有 `name` 的，`hooks::refresh_gemini_hook_name` 启动时按当前写法重写一次（同口径写前备份，
      只多一个 name 字段；2026-10-21 真实配置核对：hooks 以外的键逐字不变）；
-     下列七家配置路径与防护口径不变）（hooks.rs 按 agent 写七家 hooks 配置——claude `~/.claude/settings.json`、
+     下列八家配置路径与防护口径不变）（hooks.rs 按 agent 维护八家 hooks 桥接规格——claude `~/.claude/settings.json`、
      qwen `~/.qwen/settings.json`、codebuddy `~/.codebuddy/settings.json`、gemini `~/.gemini/settings.json`
      （qwen/gemini 走 JSONC 容错读）、kimi `~/.kimi-code/config.toml`（`[[hooks]]` 表，toml_edit 保格式）、
-     grok `~/.grok/hooks/ccode.json`、codex `~/.codex/hooks.json`；统一防护口径：写前备份（同前缀留 10 份）+
+     grok `~/.grok/hooks/ccode.json`、codex `~/.codex/hooks.json`、agy `~/.gemini/config/hooks.json`（命名组 `mesa-attention`）；统一防护口径：写前备份（同前缀留 10 份）+
      原子写、只动 hooks 键/段、已有 hooks 追加不覆盖、关闭只删含 `hooks-state/<tag>-hooks.jsonl` marker 的条目
      并回收空壳键、配置损坏拒绝写；**grok 为整文件形态特例**——该文件整份归 Mesa（开启=写文件、关闭=删文件），
      不含 marker 的外来文件拒绝覆盖；开关走 `set_hooks_attention(agent, enabled)` 单命令（先改各家配置，

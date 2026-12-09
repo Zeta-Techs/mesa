@@ -847,7 +847,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   native-ask.ts              # 原生模式 Claude 的提问表单（2026-11-26，tests/native-ask.test.ts）：AskUserQuestion 题目结构 → 终端模式同一种 ClaudeAsk 表单，表单操作 → 已选 / 最终答案（单题单选选了就交，多题多选到确认页交）
   chat-fidelity.ts           # 聊天层对十家能做到哪一步（2026-10-22，tests/chat-fidelity.test.ts，docs/design-chat-fidelity.md）：CHAT_FIDELITY 分档
                              # 单一出处、parseVersion / verifiedVersion（本平台基线优先）/ versionTrust（比核对过的新 = newer）/
-                             # baselineKey（OpenCode 2.x 比 opencode2 那份基线）；nativeModeAvailable = 能开「原生模式」的家（2026-11-26 首批 Codex，
+                             # baselineKey（OpenCode 2.x 比 opencode2 那份基线）；nativeModeAvailable = 能开「原生模式」的家（全十家均已接入：7 家 ACP + Claude API/网关双向 stream-json + Codex/OpenCode 无头服务；Claude 官方订阅与 agy 第三方网关回落兼容模式，
                              # docs/design-chat-native-mode.md）
   cli-verified.ts            # 已核对 CLI 版本：构建时 import.meta.glob 读金丝雀基线的 version（测试里兜成空表），与后端 cli_verified_advanced 联网前移的取较新；useCliNewer 给降级用
 vite-env.d.ts              # Vite client 类型引用一行：import.meta.glob（cli-verified.ts 构建期读金丝雀基线用）与 import.meta.env 的 TS 类型来源
@@ -1274,7 +1274,7 @@ chrome-opacity.ts          # 侧栏/顶栏罩色挡位（CHROME_OPACITIES 0–10
   conversation-tools.ts      # 对话按「轮」整理：助手一轮的过程（思考 / 工具调用+结果配对 / 中途说明）收成 turn 段、过程后的正文切成回答；
                              #   turnToolEntries 保留行位置供异常定位；连着的读/搜并成「查阅」，最后一轮进行中（working 或有没回结果的调用）不切回答；时长、收起摘要（tests 同名）
                              # 2026-10-20：调用与结果按 callId 配对（没有 id 退回先后）；turnPlan / planEntries = 计划卡（各家待办参数收成一份，一轮取最后一次）
-  tool-activity.ts           # 一次工具调用 → 一行动作（编辑 文件 目录 +N −M / 运行 命令 / 搜索 …）；`activityFile` 给过程行文件名的预览路径 / 根 / 起始行：九家工具名归类、常见参数键取对象、
+  tool-activity.ts           # 一次工具调用 → 一行动作（编辑 文件 目录 +N −M / 运行 命令 / 搜索 …）；`activityFile` 给过程行文件名的预览路径 / 根 / 起始行：十家工具名归类、常见参数键取对象、
                              #   Codex 补丁拆文件与脚本模式取 cmd、行级差异 lineDiff、结果状态只看开头（tests/tool-activity.test.ts）
                              # 2026-10-20：commandCategory（借 vibe-kanban）——只读命令（cat / sed -n / rg / ls …）归进查阅，改文件 / 取网页 / 其余照旧算运行；
                              #   unwrapPowerShell 剥 Windows 上 Codex 的 `pwsh.exe -Command '…'` 外壳（chat-channel displayCommand 共用），
@@ -1682,12 +1682,12 @@ src-tauri/src/
                              # 关 hooks；Qwen `-p --resume`），解析分类表；不调用模型、不改会话文件；同会话文件长度与修改时间未变时直接命中缓存免重起 CLI。只有这两家能无头跑，其余家前端只显示总量
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
-  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26，首家 Kimi）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
+  chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26 首家 Kimi，现覆盖 Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity 官方号 / Qwen ≥0.28.4 七家）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_events.rs # Codex app-server 通知与服务端请求 → Mesa `ChannelEvent` 映射纯函数 `map_codex`（2026-12-08 自 chat_channel.rs 拆出）
-  chat_channel.rs            # 聊天层结构化旁路（2026-10-20，docs/design-chat-structured-channels.md）：pty_spawn 起进程前
-                             #   prepare 按家改参数（Claude / CodeBuddy --settings hooks、Qwen Dual Output、OpenCode 1.x --port + 口令、
+  chat_channel.rs            # 聊天层原生协议与结构化旁路（2026-10-20，docs/design-chat-structured-channels.md & docs/design-chat-native-mode.md）：pty_spawn 起进程前
+                             #   prepare 按家改参数（原生模式下 7 家 ACP 与 Claude API/网关走 stdio_bridge，兼容与终端模式下 Claude / CodeBuddy --settings hooks、Qwen <0.28.4 Dual Output、OpenCode 1.x --port + 口令、
                              #   OpenCode 1.x/2.x 聊天模式无头起私有 serve（prepare_opencode_headless：1.x start_opencode1_server / 2.x start_opencode2_server，
                              #   SSE 连上后主动建线或核实接回，支持同连接模型热切 opencode_set_model 与 /compact，按需挂 TUI 走 opencode_attach_args：1.x attach / 2.x --server；终端与分叉照旧直接起 TUI）、
                              #   Codex 聊天模式无头起私有 app-server（prepare_codex_headless，initialize 声明 experimentalApi 接收 availableDecisions 结构化审批，
@@ -1696,10 +1696,10 @@ src-tauri/src/
                              #   start 起读取线程（状态日志 / 事件文件追加读、OpenCode SSE（1.x map_opencode / 2.x map_opencode2）、Codex ws 客户端，手写最小 WebSocket），
                              #   Tracker = 回合状态机（幂等开始 / 结束、审批、实时文字、会话跟随），快照推 chat-channel-<tabId>；
                              #   快照另带 activity（正在跑的工具，track_activity 按开始 / 结束登记，参数 slim_input 截断脱敏）与 thinking
-                             #   （Codex item/reasoning/summaryTextDelta、Qwen thinking_delta、OpenCode reasoning part）；出站 outbound 脱敏实时文字与思考；
+                             #   （ACP / Claude 原生、Codex item/reasoning/summaryTextDelta、Qwen thinking_delta、OpenCode reasoning part）；出站 outbound 脱敏实时文字与思考；
                              #   审批 DTO 由 approval_from_tool 统一出（ExitPlanMode 另给 plan 方案原文与方案文件路径，2026-10-26）；
-                             #   chat_channel_reply 经官方通道回审批；chat_channel_interrupt 核对会话与回合后经 OpenCode 官方接口停止（原生模式的 Codex 经 turn/interrupt，2026-11-26）；
-                             #   chat_channel_send = 原生模式经 Codex 通道发起这一轮（turn/start，codex_request 发请求等回包，CodexState.turn 记当前回合 id）；chat_channel_settle_from_transcript（Claude 被拒绝 / Esc 打断不发 Stop、Kimi 2.6.1 起一轮说完都不发 Stop，
+                             #   chat_channel_reply 经官方通道回审批；chat_channel_interrupt 核对会话与回合后经 OpenCode / Codex / ACP / Claude 原生官方接口停止；
+                             #   chat_channel_send = 原生模式经各家官方通道发起这一轮（ACP session/prompt、Claude stream-json、Codex turn/start、OpenCode POST prompt）；chat_channel_settle_from_transcript（Claude 被拒绝 / Esc 打断不发 Stop、Kimi 2.6.1 起一轮说完都不发 Stop，
                              #   按会话文件里这一轮之后的收尾标记收回合）；chat_channel_settle_interrupted（按了 Esc、屏上确认停了才调：
                              #   还没出字就打断时会话文件也不留收尾）；close_for_pty 随 PTY 退出收旁路；e2e::e2e_channel（ignored）=
                              #   真 CLI + 假网关端到端（scripts/e2e-model-routing/README.md，三平台同一份）；
@@ -1793,7 +1793,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   apps 表是创建时快照，
                              #   list 时现算补齐注册表新 agent 的缺键（否则一键应用永远漏新 agent，不写盘）；
                              #   contentDigest = 库目录清单哈希（与漂移检测同口径），项目上下文/执行快照按它记技能版本；内置技能种子（seed_builtin_skills：
-                             # include_str! 内嵌 src-tauri/resources/skills/ 21 个技能（含 image-gen），启动幂等播种，不覆盖/不复活用户改动；
+                             # include_str! 内嵌 src-tauri/resources/skills/ 26 个内置技能（含 image-gen、nsfc-grant-writer 等），启动幂等播种，不覆盖/不复活用户改动；
                              #   删除内置技能先落逐技能墓碑 .builtin-skill-tombstones（删除失败也不留「删了没记」），
                              #   种子版本升级补播跳过墓碑项——墓碑机制前的老删除靠 skill-backups 同名备份回填墓碑）、
                              # 内置技能更新（check_builtin_skill_updates 种子逐字节比对 + apply_builtin_skill_update
@@ -1973,10 +1973,10 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   html_preview.rs            # 本地 HTML 预览专用协议 mesa-html（2026-11-20）：html_preview_put / release 登记整页换一次性令牌，
                              #   serve 按令牌吐页面并附隔离 CSP（sandbox 无 same-origin、connect-src 'none'）；红线：IPC 只靠主框架注入挡住，
                              #   禁开「所有框架」注入脚本（safety.md「本地 HTML 预览」）
-  hooks.rs                   # 精确注意力标记（七家 hooks 桥接）：BRIDGE_SPECS 每 agent 一张桥接规格（claude/qwen/
-                             # codebuddy/gemini/kimi/grok/codex；cursor 无「等待确认」等价事件、opencode 无 shell hooks
+  hooks.rs                   # 精确注意力标记（八家 hooks 桥接）：BRIDGE_SPECS 每 agent 一张桥接规格（claude/qwen/
+                             # codebuddy/gemini/kimi/grok/codex/agy；cursor 无「等待确认」等价事件、opencode 无 shell hooks
                              #   形态，两家未接入），写各家 hooks 配置（备份留 10 份 + 原子写 + marker 合并/移除 +
-                             #   损坏拒写；grok 整文件归 Mesa、外来文件拒覆盖），机制调研录 matrix §12；
+                             #   损坏拒写；grok 整文件归 Mesa、外来文件拒覆盖；agy 写 ~/.gemini/config/hooks.json 命名组 mesa-attention），机制调研录 matrix §12；
                              # 事件日志解析双信封（snake_case/camelCase）+ 事件名去下划线小写归一 + grok Stop 只认
                              #   reason=end_turn + 会话归属双键匹配（session_id==文件主名 或 transcript_path==完整路径），
                              #   10 分钟 TTL 回落尾部推断不变；Stop / AfterAgent 判 settled（确定收尾，同会话文件
@@ -1987,7 +1987,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 2026-10-20：hook 命令整行一次写入、记 CCODE_TAB_ID（日志第二段，旧格式照读）、payload 截 64KB
                              # 2026-10-20 二：Windows 上每次启动注入的两家（Claude / CodeBuddy）有原生 hook 程序就用它——
                              #   native_hook_exe 找随包的 mesa_helper（hook 模式，经 image_gen::find_bundled_helper，开发态在 target/debug/deps/），试跑 --probe 确认；
-                             #   找到就同步跑（launch_hooks_async 返回 false），找不到照旧 PowerShell 脚本 + 后台；写全局配置的三家
+                             #   找到就同步跑（launch_hooks_async 返回 false），找不到照旧 PowerShell 脚本 + 后台；写全局配置的四家（gemini/kimi/grok/agy）
                              #   用 global_hook_command：helper 拷成 hooks-state/ccode-hook.exe、路径不加引号（三种宿主都认），不行退回 .ps1
                              #   （PostToolUse 2KB，截断按字段名兜底）；launch_hooks_value = Claude / CodeBuddy 每次启动注入的 hooks；
                              #   launch_injected 五家设置页不给开关、precise_enabled 门控；migrate_launch_injected 启动收回以前写的全局条目；
@@ -2448,7 +2448,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   effect_preview.rs          # 「实际生效的设置」对照表（preview_effect）：拿连接自己的地址 / 模型 / 密钥 / 窗口 / 请求参数去启动计划与设为全局后的文件里找落点，
                              #   不按家写映射；值出站前脱敏，密钥只给尾号与取法
   connection_snippet.rs      # 编辑连接弹层「配置」视图：connection_snippet_render / _parse，把一条连接按这家 CLI 格式（JSON / TOML）渲染成片段、解析回连接字段。
-                             #   九家映射一张表（原生键 + mesa 小节），只收连接的键、多余的报错指去「编辑配置文件」；纯函数，不读写文件、不碰密钥原值
+                             #   十家映射一张表（原生键 + mesa 小节），只收连接的键、多余的报错指去「编辑配置文件」；纯函数，不读写文件、不碰密钥原值
   config_dump.rs             # 生效配置自省（只读，不建/不改任何用户配置文件）：
                              # export_effective_config（落 ~/Downloads/ccode-exports/ccode-effective-config-<时间戳>.json）——
                              # 快照含 generatedAt/appVersion/appSettings（with_defaults 完整 DTO）/profiles（仅 keyHint 尾号、

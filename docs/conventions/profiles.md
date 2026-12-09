@@ -85,11 +85,12 @@ Binding
 | CodeBuddy | `openai` | `CODEBUDDY_*` env（2026-10-21 起，见下文更正段；原在 anthropic 槽） |
 | Codex | `responses` | `-c model_providers.<id>.*`，`wire_api=responses` |
 | Gemini | `gemini` | `GOOGLE_GEMINI_BASE_URL` 等 |
+| Antigravity CLI (`agy`) | `gemini` | `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` env + 会话级 `--settings` 文件注入模型（仅官方账号支持设为全局） |
 | Cursor | `cursor` | 只在端点是 `*.cursor.sh` / `*.cursor.com` 时注入 `CURSOR_API_KEY` + `CURSOR_API_ENDPOINT`；第三方地址拒绝启动。模型仍是 `--model` |
 | Grok / OpenCode | `openai` | grok：`GROK_MODELS_BASE_URL`；opencode：`OPENCODE_CONFIG_CONTENT` 内联 JSON |
 | Qwen / Kimi | 绑定 `protocol` → `openai` 或 `anthropic` | kimi 官方协议仍用 openai 槽 URL + `provider_type=kimi`；kimi 双写 `KIMI_MODEL_BASE_URL` / `KIMI_BASE_URL` |
 
-**自拼版本段的槽位地址归一（2026-10-19 定）**：gemini CLI 对 `GOOGLE_GEMINI_BASE_URL` 无条件追加 `/v1beta/models/<模型>:…`、Claude Code 对 `ANTHROPIC_BASE_URL` 自拼 `/v1/messages`（当日本机探针实测：base 带 `/v1` 分别拼出 `/v1/v1beta/…`、`/v1/v1/messages?beta=true`，中转 404，gemini 报「Model … not found or is invalid」）。用户把 OpenAI 风格 `/v1` 地址填进这两槽是常态——网关保存把主地址折进全部槽，同址网关必然如此。所以 `gateway_store::materialize` 对 **gemini / claude-code** 绑定剥掉槽位末尾版本段（`models::strip_trailing_version_segment`），启动注入 / 设为全局 / 验证拉目录拿到的都是 CLI 真正要的 base；gemini 拉目录候选链（`models::model_list_candidates`）同口径。**仅限已实证的两家**——qwen / kimi 的 anthropic 协议通道未实证自拼行为，不剥，等实测后再收；openai 系（codex / grok / opencode / qwen / kimi 的 openai 协议）版本段是约定的一部分，原样保留。
+**自拼版本段的槽位地址归一（2026-10-19 定）**：gemini CLI 对 `GOOGLE_GEMINI_BASE_URL` 无条件追加 `/v1beta/models/<模型>:…`、Claude Code 对 `ANTHROPIC_BASE_URL` 自拼 `/v1/messages`（当日本机探针实测：base 带 `/v1` 分别拼出 `/v1/v1beta/…`、`/v1/v1/messages?beta=true`，中转 404，gemini 报「Model … not found or is invalid」）。用户把 OpenAI 风格 `/v1` 地址填进这两槽是常态——网关保存把主地址折进全部槽，同址网关必然如此。所以 `gateway_store::materialize` 对 **gemini / agy / claude-code** 绑定剥掉槽位末尾版本段（`models::strip_trailing_version_segment`），启动注入 / 设为全局 / 验证拉目录拿到的都是 CLI 真正要的 base；gemini 拉目录候选链（`models::model_list_candidates`）同口径。**仅限已实证的两家**——qwen / kimi 的 anthropic 协议通道未实证自拼行为，不剥，等实测后再收；openai 系（codex / grok / opencode / qwen / kimi 的 openai 协议）版本段是约定的一部分，原样保留。
 
 显示名：绑定无独立名字时列表回退网关名（一对一）。默认官方绑定缺省叫「官方账号」；Claude Code / Codex / Grok Build / Kimi Code / Gemini CLI / CodeBuddy 支持多条官方账号绑定（`official_ref` 区分 `Default` / `IsolatedDir`，2026-11-21，设计稿 `docs/design-multi-official-accounts.md`；Antigravity 托管快照多号 2026-12-01 撤下，旧的 `managedSnapshot` 读入时并成 `Default`；连接页 agy 组头在已有官方连接时不出「＋ 添加官方号」，改写一行淡字「只能登录一个官方账号」、悬停说明原因与 `/logout` 换号，2026-12-03），每条可自定义备注名；隔离目录官方号仅在 Mesa 进程内生效，不写入外部 CLI 全局默认。
 
