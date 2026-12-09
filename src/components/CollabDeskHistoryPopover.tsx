@@ -26,7 +26,7 @@ function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
 
 /**
  * 多栏协作桌「本桌往来记录」浮层：
- * 点击顶栏 `N/6 轮` 胶囊展开，按轮次集中回看所有跨栏指令、耗时、目标真实回复摘要与 Git 改动文件，
+ * 点击顶栏 `N/20 次`（或 50 / 不限）胶囊展开，按轮次集中回看所有跨栏指令、耗时、目标真实回复摘要与 Git 改动文件，
  * 点击任意一条可立即将焦点切到对应目标栏位。
  */
 export default function CollabDeskHistoryPopover({

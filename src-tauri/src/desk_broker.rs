@@ -4,9 +4,9 @@
 //! - 仅绑定 `127.0.0.1:0` 本机回环端口，每次进程启动生成随机 Bearer 令牌，
 //!   以 `0600` 权限落盘 `<config_root>/desk-broker.json`（退出时 `shutdown()` 清除）；
 //! - 十家 CLI（含官方 Antigravity / Claude Code / Codex）经 `$MESA_DESK_TOOL desk list|read|send`
-//!   调用本机代理，实现真实多栏会话间的同步问答与派活回传闭环；
+//!   调用本机代理，实现真实多栏会话间的默认异步邮局与 `--wait` 同步问答回传闭环；
 //! - 五道机械护栏全部在 Rust 硬执行：指挥权校验（支持默认主指挥与顶条自由切换）、禁止自发、
-//!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 6 轮）；
+//!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 20 次，支持 20 / 50 / 不限）；
 //! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
 
 mod cli;
