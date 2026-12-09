@@ -4095,7 +4095,7 @@ pub async fn list_schedules() -> Result<Vec<ScheduleDto>, String> {
         .await
         .map_err(|e| e.to_string())?
 }
-fn list_schedules_sync() -> Result<Vec<ScheduleDto>, String> {
+pub(crate) fn list_schedules_sync() -> Result<Vec<ScheduleDto>, String> {
     // 已删项目留下的 schedules 会继续把「N 条新命中」送进收件箱；列表出口顺手清孤儿。
     // 注册表读失败则不动盘（空清单会误删全部任务）。
     let registered = match crate::projects::registered_path_keys() {

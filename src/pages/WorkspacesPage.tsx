@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { safeListen } from "../safe-listen";
 import { open } from "@tauri-apps/plugin-dialog";
-import { sendSystemNotification } from "../system-notification";
 import {
   Archive,
   ArchiveRestore,
@@ -27,26 +25,14 @@ import { useInboxDecisionQueue } from "../use-inbox-queue";
 import {
   runInboxAction,
   useAppStore,
-  type InboxItem,
 } from "../store";
 import { absTime, relTime } from "../rel-time";
 import {
   groupInbox,
-  helpNotifyKeys,
-  inboxTaskLabel,
-  inboxTaskLine,
-  isHelpDismissed,
-  filterDismissed,
 } from "../inbox";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import { computeAnchoredMenuPos } from "../context-menu";
 import { confirmDialog } from "../components/ConfirmDialog";
-import {
-  helpInboxLine,
-  helpItemsSignature,
-  helpNotDismissed,
-  helpPendingByRoot,
-} from "../help-requests";
 import ProjectGroup from "../components/ProjectGroup";
 import ArtifactChecklist, {
   type ArtifactChecklistMeta,
@@ -89,32 +75,17 @@ import {
   InlineNotice,
 } from "../components/PageFrame";
 import {
-  buildRunOverview,
   runIdForPath,
   workspaceAgentBusy,
-  workspaceReviewInboxEligible,
 } from "../run-overview";
-import { depInboxItem, type DepCheckDto } from "../dep-check";
+import { type DepCheckDto } from "../dep-check";
 import { bulkReadableItems } from "../inbox";
-import {
-  litInboxCandidates,
-  litInboxForRegisteredProjects,
-  type LitInboxCandidate,
-} from "../lit-watch";
-import {
-  scheduleInboxCandidates,
-  type ScheduleInboxCandidate,
-} from "../schedule-tasks";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import type {
-  HelpRequestDto,
-  PendingArtifactDto,
   DiscoveredResourceDto,
   ProjectConfigReadDto,
   ProjectDto,
   RunScriptDto,
-  ScheduleDto,
-  SchedulerRunDonePayload,
   WorkspaceDto,
   WorkspaceDriftDto,
   WorkspaceHealthDto,
@@ -151,7 +122,6 @@ import ProjectGroupView from "../components/ProjectGroupView";
 import ResearchOverlaysHost from "../components/ResearchOverlaysHost";
 import GoalsTeamView, { GoalsTeamFrame } from "../components/GoalsTeamView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
-import { petSpeaksInstead, readPetDnd } from "../desk-pet";
 
 /** 保留工作区的合并已完成，且分支尚未产生新的待合并提交。 */
 function isMerged(
@@ -174,17 +144,6 @@ function samePath(a: string, b: string): boolean {
 function pathBaseName(path: string): string {
   const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
   return parts[parts.length - 1] || path;
-}
-
-/** 人工请求新来源的系统通知（权限申请与提示音在 system-notification.ts）。
-    复用「长任务 OS 通知」设置开关，不新增设置项。 */
-function fireHelpNotification(sourceCount: number) {
-  // 桌宠开着且会说话：新的人工请求由小桌报，不再另弹系统通知（2026-11-09 桌宠第二期）
-  if (petSpeaksInstead(useAppStore.getState().settings, readPetDnd(), Date.now())) return Promise.resolve();
-  return sendSystemNotification({
-    title: "人工请求",
-    body: `${sourceCount} 个来源有人工请求`,
-  });
 }
 
 /** 添加项目：默认建普通项目工作区（输入名字与位置即可），下方折叠可选「同时请入专家团」（2026-12-06 用户拍板）；
@@ -1134,16 +1093,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const setPage = useAppStore((s) => s.setPage);
   const setSessionsQuery = useAppStore((s) => s.setSessionsQuery);
   const runningScripts = useAppStore((s) => s.runningScripts);
-  // 终端标签运行状态镜像（TerminalPage 写入，首页「待你处理」用）；跳转派发统一走 runInboxAction
+  // 终端标签运行状态镜像（TerminalPage 写入，用于检测代理是否完成或正忙）
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
-  // 收件箱条目数镜像给侧栏「工作区」徽标 + 标题栏收件箱（本页唯一写入方，签名变更才写）
-  const setInboxItems = useAppStore((s) => s.setInboxItems);
-  const skillAdaptJobs = useAppStore((s) => s.skillAdaptJobs);
-  // profile 三层验证失败镜像（ProfilesPage 写入），收件箱只读；已删除的 profile 惰性剔除
-  const profileIssues = useAppStore((s) => s.profileIssues);
+  // 收件箱已由 App.tsx 的 useAppInbox + Rust app_inbox_snapshot 全局维护，本页只读消费
+  const visibleWorkspaceInbox = useAppStore((s) => s.inboxItems);
   const profiles = useAppStore((s) => s.profiles);
-  // 依赖体检镜像（store，启动时探测一次）：git 非 ok → 收件箱常驻「依赖」条目
-  const depCheck = useAppStore((s) => s.depCheck);
   // 收件箱「去核验」一次性请求：选中该工作区所属项目并展开其任务行的产物清单
   const artifactCheckReq = useAppStore((s) => s.artifactCheckReq);
   const setArtifactCheckReq = useAppStore((s) => s.setArtifactCheckReq);
@@ -1155,87 +1109,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const openAssistant = useAppStore((s) => s.openAssistant);
   const closeAssistant = useAppStore((s) => s.closeAssistant);
   const assistantPath = useAppStore((s) => s.assistantReq?.path ?? null);
-  const inboxDismissed = useAppStore((s) => s.inboxDismissed);
-  // 产物待核验（后端只读检查，随 refresh 同频次拉取）：绑定步骤的预期产物全部产出且够新
-  const [artifactReady, setArtifactReady] = useState<PendingArtifactDto[]>([]);
-  // agent 人工请求（.ccode/help-wanted.md，随 refresh 同频次拉取；失败静默下轮重试）
-  const [helpRequests, setHelpRequests] = useState<HelpRequestDto[]>([]);
-  // 文献雷达新命中（收件箱「文献」胶囊）：随 refresh 同频次拉 schedules，判定纯逻辑在 lit-watch.ts
-  const [litCandidates, setLitCandidates] = useState<LitInboxCandidate[]>([]);
-  // 定时任务条目（其他巡检待评审 / 自动暂停）：同一次 list_schedules 现算，纯逻辑在 schedule-tasks.ts
-  const [schedCandidates, setSchedCandidates] = useState<ScheduleInboxCandidate[]>([]);
-
-  async function loadLitInbox() {
-    try {
-      const list = await invoke<ScheduleDto[]>("list_schedules");
-      setLitCandidates(litInboxCandidates(list));
-      setSchedCandidates(scheduleInboxCandidates(list));
-    } catch {
-      /* 下轮重试 */
-    }
-  }
-  // help: 条目屏蔽表（store 镜像 localStorage）：签名一致不生成条目，内容变了自动复现
-  const helpDismissed = useAppStore((s) => s.helpDismissed);
   const dismissHelpRequest = useAppStore((s) => s.dismissHelpRequest);
   const dismissInbox = useAppStore((s) => s.dismissInbox);
   const dismissInboxBulk = useAppStore((s) => s.dismissInboxBulk);
-  // 人工请求卡片弹层全局挂在 App（HelpRequestDialog）；答过 / 送过后它 bump，这里重拉收件箱数据源
-  const helpRefreshTick = useAppStore((s) => s.helpRefreshTick);
-  const setHelpPending = useAppStore((s) => s.setHelpPending);
-  useEffect(() => {
-    setHelpPending(helpPendingByRoot(helpNotDismissed(helpRequests, helpDismissed)));
-  }, [helpRequests, helpDismissed, setHelpPending]);
-  useEffect(() => {
-    if (helpRefreshTick === 0) return;
-    invoke<HelpRequestDto[]>("list_help_requests")
-      .then(setHelpRequests)
-      .catch(() => {
-        /* 下轮刷新重试 */
-      });
-  }, [helpRefreshTick]);
-  // 会话清单（启动即加载）：外部 live 会话的收件箱入口
-  const sessions = useAppStore((s) => s.sessions);
-  // 外部 live 会话（无终端标签可跳）的尾部注意力：后端直查 session_tail_state，
-  // 补齐收件箱在终端页未挂载时的盲区；只查 live 且非内部的少量会话（上限 10 条）
-  // 收件箱条目只由本页派生（store.inboxItems 唯一写入方），而工作台是默认首页：
-  // 开机时 App 会把本页隐藏挂上，这里在工作台可见时也刷新，否则冷启动「待你处理」恒空、
-  // 停在工作台时状态也不再更新（2026-10-17 修）
-  const workbenchVisible = useAppStore((s) => s.page === "workbench");
-  const inboxLive = visible || workbenchVisible;
-  const [liveTail, setLiveTail] = useState<Record<string, string>>({});
-  const liveSig = sessions
-    .filter((s) => s.live && !s.internal)
-    .map((s) => `${s.agent}:${s.sessionId}`)
-    .join("\n");
-  useEffect(() => {
-    if (!inboxLive) return;
-    const targets = sessions
-      .filter((s) => s.live && !s.internal)
-      .slice(0, 10);
-    let cancelled = false;
-    void Promise.all(
-      targets.map(async (s) => {
-        try {
-          const state = await invoke<string>("session_tail_state", {
-            agent: s.agent,
-            filePath: s.filePath,
-          });
-          return [`${s.agent}:${s.sessionId}`, state] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((entries) => {
-      if (cancelled) return;
-      const map: Record<string, string> = {};
-      for (const e of entries) if (e) map[e[0]] = e[1];
-      setLiveTail(map);
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxLive, liveSig]);
+  // 项目页仅在自身可见时刷新局部健康度与工作区状态（不再为工作台偷跑后台刷新）
+  const inboxLive = visible;
 
   /** 对指定工作区集合跑 drift / settings / health 探测，按 ID 增量合并回 state（不抹掉未探测项目的缓存）。 */
   async function probeWorkspaces(
@@ -1411,16 +1289,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
         () => callId !== refreshCallIdRef.current,
       );
       if (callId !== refreshCallIdRef.current) return;
-      // 产物待核验：与健康度同频次（页可见刷新/事件驱动），失败静默（下轮重试）
-      invoke<PendingArtifactDto[]>("pending_artifact_checks")
-        .then(setArtifactReady)
-        .catch(() => toast("产物核验状态未检测到，刷新后可重试", "warning"));
-      // agent 人工请求（.ccode/help-wanted.md）：同频次拉取，失败静默（下轮重试）
-      invoke<HelpRequestDto[]>("list_help_requests")
-        .then(setHelpRequests)
-        .catch(() => toast("人工请求未检测到，刷新后可重试", "warning"));
-      // 文献雷达新命中（收件箱「文献」胶囊）：同频次拉取，失败静默（下轮重试）
-      void loadLitInbox();
+      // 通知全局 useAppInbox 顺带刷一次待处理快照，保持顶栏与本页状态一致
+      useAppStore.getState().bumpHelpRefresh();
       setError(
         settingsFailures.length > 0
           ? `部分工作区设置加载失败：${settingsFailures
@@ -1529,46 +1399,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inboxLive, terminalRunInputs]);
 
-  // 人工请求不等本页或工作台可见（2026-11-05 用户问「接上了吗」）：AI 写 .ccode/help-wanted.md 时人多半正看着聊天页，
-  // 原先只在本页 / 工作台可见时才重拉，标题栏收件箱、聊天里的「等你回答」都要等切页才出现。
-  // 任一对话的注意力一变就重拉；有 AI 在干活时每 20 秒轻量重拉（只读各工作副本的那一个文件），内容没变不触发重渲
-  const helpAttentionSig = terminalRunInputs.map((i) => `${i.cwd}:${i.attention ?? ""}`).join("\n");
-  const helpAnyWorking = terminalRunInputs.some((i) => i.running && i.attention === "working");
-  useEffect(() => {
-    let cancelled = false;
-    const pull = () =>
-      invoke<HelpRequestDto[]>("list_help_requests")
-        .then((next) => {
-          if (cancelled) return;
-          setHelpRequests((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-        })
-        .catch(() => {
-          /* 下次再拉 */
-        });
-    void pull();
-    const timer = helpAnyWorking ? window.setInterval(() => void pull(), 20_000) : null;
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearInterval(timer);
-    };
-  }, [helpAttentionSig, helpAnyWorking]);
-
-  // 定时巡检跑完：重拉 schedules 刷新收件箱「文献」胶囊（ScheduleSection 同款监听模式；
-  // 全局 OS 通知在 App.tsx 另行监听，这里只管收件箱条目）
-  useEffect(() => {
-    const reloadLit = () => {
-      void loadLitInbox();
-    };
-    const offDone = safeListen<SchedulerRunDonePayload>("scheduler-run-done", reloadLit, {
-      onError: () => toast("定时任务完成事件监听失败，收件箱可能不会自动刷新", "warning"),
-    });
-    const offAdopt = safeListen("watch-run-adopted", reloadLit);
-    return () => {
-      offDone();
-      offAdopt();
-    };
-  }, []);
-
   const [archivingSaved, setArchivingSaved] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<{
     repoPath: string;
@@ -1577,8 +1407,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   } | null>(null);
 
   function pendingHelpCountFor(worktreePath: string): number {
-    const activeReqs = helpNotDismissed(helpRequests, helpDismissed);
-    const byRoot = helpPendingByRoot(activeReqs);
+    const byRoot = useAppStore.getState().helpPending;
     for (const [root, count] of Object.entries(byRoot)) {
       if (samePath(root, worktreePath)) return count;
     }
@@ -1759,9 +1588,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     }
   }
 
-  const active = workspaces.filter(
-    (workspace) => workspace.status === "active",
-  );
   // 分组 = 注册项目（last_opened 降序）∪ 未注册的工作区 repo 组；注册项目没有工作区也显示
   const repoPaths = [...new Set(workspaces.map((w) => w.repoPath))];
   const groups: {
@@ -2070,247 +1896,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     setPage("terminal");
   }
 
-  // 「待你处理」首页聚合（v3.39）：打开应用第一眼看到要拍板的事——
-  // 工作区冲突/可合并（health 随页加载）+ 终端标签待确认（store 镜像，跨页可读）。
-  // 排序：冲突 > 待确认 > 可合并；为空时整个区块不渲染（零噪音）。
-  // 「已回复」不进收件箱——回合结束每轮都发生、不阻塞决策（同口径：标签/项目区/通知均不打点）。
-  const runItems = buildRunOverview(terminalRunInputs).items;
-
-  // 收件箱条目为可序列化数据（action 描述而非闭包）：镜像进 store 供 App 标题栏收件箱共用，
-  // 点击统一走 store.ts 的 runInboxAction 派发
-  const depItem = depInboxItem(depCheck);
-  const inboxItems = [
-    ...active
-      .filter((w) => health[w.id]?.conflict)
-      .map((w) => ({
-        key: `conflict:${w.id}`,
-        dot: "bg-warn-text",
-        // 基准已前进：继续按旧两侧选边是在解过期冲突，必须先重新同步
-        text: health[w.id]?.staleBase
-          ? inboxTaskLine(w.name, "需重新同步")
-          : inboxTaskLine(w.name, "有冲突"),
-        actionLabel: health[w.id]?.staleBase ? "重新同步" : "解决冲突",
-        action: {
-          type: "review" as const,
-          worktreePath: w.worktreePath,
-          runId: runIdForPath(terminalRunInputs, w.worktreePath, IS_WINDOWS),
-          intent: "resolve-conflict" as const,
-        },
-      })),
-    ...runItems
-      .filter((it) => it.attention === "confirm")
-      .map((it) => ({
-        key: `confirm:${it.runId ?? it.tabId}`,
-        dot: "bg-warn-text",
-        text: inboxTaskLine(
-          inboxTaskLabel({ title: it.title, cwdLabel: it.cwdLabel }),
-          "待确认",
-        ),
-        actionLabel: "去处理",
-        action: it.runId
-          ? { type: "run" as const, runId: it.runId }
-          : { type: "run" as const, tabId: it.tabId },
-      })),
-    // 外部运行（无终端标签）的会话：后端直查尾部状态，待确认时进收件箱
-    ...sessions
-      .filter(
-        (s) =>
-          s.live &&
-          !s.internal &&
-          liveTail[`${s.agent}:${s.sessionId}`] === "confirm",
-      )
-      .map((s) => ({
-        key: `live:${s.agent}:${s.sessionId}`,
-        dot: "bg-warn-text",
-        text: inboxTaskLine(
-          inboxTaskLabel({
-            title: s.customTitle ?? s.title,
-            cwdLabel: pathBaseName(s.projectPath),
-          }),
-          "待确认",
-        ),
-        actionLabel: "去查看",
-        action: {
-          type: "session" as const,
-          agent: s.agent,
-          sessionId: s.sessionId,
-        },
-      })),
-    // 文献雷达新命中（lit:<scheduleId>:<lastRunAt>；24h 窗口与 newEntries 判定在
-    // lit-watch.ts 的 litInboxCandidates）：一次推送只出一条（2026-10-15 拍板，
-    // 不再按篇展开——逐篇的加积累/开读在雷达卡里由人发起，收件箱只报数和带路）。
-    // 点击经 selectProjectReq 跳该项目详情并聚焦雷达卡。
-    // 已删项目的定时任务可能还在 schedules.json，不能拿文件夹名继续提示。
-    ...litInboxForRegisteredProjects(
-      litCandidates,
-      projects.map((p) => p.path),
-      IS_WINDOWS,
-    ).map((c): InboxItem => {
-      const projectName =
-        projects.find((p) => samePath(p.path, c.projectRoot))?.name ??
-        pathBaseName(c.projectRoot);
-      if (c.isolationPath && !c.adopted) {
-        return {
-          key: `lit:${c.scheduleId}:${c.at}`,
-          dot: "bg-ok-text",
-          text: inboxTaskLine(projectName, `有${c.count}条新命中待评审`),
-          actionLabel: "去评审",
-          action: {
-            type: "review" as const,
-            worktreePath: c.isolationPath,
-            runId: c.runId ?? null,
-          },
-        };
-      }
-      return {
-        key: `lit:${c.scheduleId}:${c.at}`,
-        dot: "bg-ok-text",
-        text: inboxTaskLine(projectName, `有${c.count}条新命中`),
-        actionLabel: "去看看",
-        action: { type: "litWatch" as const, projectRoot: c.projectRoot },
-      };
-    }),
-    // 定时任务：其他巡检有新产物待评审（去评审）、任务被自动暂停（去项目定时任务页看原因）。
-    // 已删项目的任务不出（与文献条目同口径）
-    ...schedCandidates
-      .filter((c) => projects.some((p) => samePath(p.path, c.projectRoot)))
-      .map((c): InboxItem => {
-        const projectName =
-          projects.find((p) => samePath(p.path, c.projectRoot))?.name ??
-          pathBaseName(c.projectRoot);
-        if (c.kind === "stalled") {
-          // 卡住检测（2026-11-02）：输出、隔离副本、会话文件都没动静；只提示，停不停由人定
-          return {
-            key: `sched:stalled:${c.scheduleId}`,
-            dot: "bg-warn-text",
-            text: inboxTaskLine(projectName, `「${c.scheduleName}」可能卡住了：${c.count} 分钟没有动静`),
-            actionLabel: "去看看",
-            action: { type: "schedules" as const, projectRoot: c.projectRoot },
-          };
-        }
-        if (c.kind === "paused") {
-          return {
-            key: `sched:paused:${c.scheduleId}`,
-            dot: "bg-warn-text",
-            text: inboxTaskLine(projectName, `「${c.scheduleName}」已自动暂停`),
-            actionLabel: "去看看",
-            action: { type: "schedules" as const, projectRoot: c.projectRoot },
-          };
-        }
-        return {
-          key: `sched:review:${c.scheduleId}:${c.runId ?? ""}`,
-          dot: "bg-ok-text",
-          text: inboxTaskLine(
-            projectName,
-            `「${c.scheduleName}」有新产物待评审${c.count ? `（评审完另有 ${c.count} 批事件接着处理）` : ""}`,
-          ),
-          actionLabel: "去评审",
-          action: {
-            type: "review" as const,
-            worktreePath: c.isolationPath ?? "",
-            runId: c.runId ?? null,
-          },
-        };
-      }),
-    ...active
-      .filter((w) =>
-        workspaceReviewInboxEligible({
-          readyToMerge: health[w.id]?.readyToMerge,
-          conflict: health[w.id]?.conflict,
-          agentBusy: workspaceAgentBusy(
-            w.worktreePath,
-            terminalRunInputs,
-            IS_WINDOWS,
-          ),
-        }),
-      )
-      .map((w) => ({
-        key: `ready:${w.id}`,
-        dot: "bg-ok-text",
-        text: inboxTaskLine(w.name, "待评审"),
-        actionLabel: "去评审",
-        action: {
-          type: "review" as const,
-          worktreePath: w.worktreePath,
-          runId: runIdForPath(terminalRunInputs, w.worktreePath, IS_WINDOWS),
-        },
-      })),
-    // 产物待核验：预期产物已全部产出但尚无提交（可合并/冲突已覆盖的情形不重复报）——
-    // 产物多为 gitignore 的文件（*.pdf 等），git 状态永远看不见，不提醒就是黑洞
-    ...artifactReady
-      .filter((a) => {
-        const h = health[a.workspaceId];
-        return !h?.readyToMerge && !h?.conflict;
-      })
-      .map((a) => ({
-        key: `artifacts:${a.workspaceId}`,
-        dot: "bg-ok-text",
-        text: inboxTaskLine(a.workspaceName, "待核验"),
-        actionLabel: "去核验",
-        action: { type: "artifacts" as const, workspaceId: a.workspaceId },
-      })),
-    // agent 人工请求（.ccode/help-wanted.md）：插在可合并/待核验之后；
-    // dismiss 后签名一致不生成，文件内容变了（签名不同）自动复现
-    // 没答的、或答了还没交给 Agent 的才算；全部送出后条目消失
-    ...helpRequests
-      .flatMap((h) => {
-        const line = helpInboxLine(h);
-        return line ? [{ h, line }] : [];
-      })
-      .filter(
-        ({ h }) => !isHelpDismissed(helpDismissed, h.root, helpItemsSignature(h.items)),
-      )
-      .map(({ h, line }) => ({
-        key: `help:${h.root}`,
-        dot: "bg-warn-text",
-        text: inboxTaskLine(h.workspaceName ?? "主仓", line),
-        actionLabel: "去回答",
-        dismissSignature: helpItemsSignature(h.items),
-        action: { type: "help" as const, projectRoot: h.root },
-      })),
-    ...Object.values(skillAdaptJobs)
-      .filter((job) => job.status !== "running" && !job.opened)
-      .map((job) => ({
-        key: `skill:${job.skillId}`,
-        dot: job.status === "ready" ? "bg-ok-text" : "bg-warn-text",
-        text: inboxTaskLine(
-          job.skillName,
-          job.status === "ready" ? "适配稿已生成" : "适配稿生成失败",
-        ),
-        actionLabel: "去查看",
-        action: { type: "skillAdapt" as const, skillId: job.skillId },
-      })),
-    // profile 验证失败：agent 起不来 = 停工；只镜像用户触发的验证结果，不新增后台轮询
-    ...Object.entries(profileIssues)
-      .filter(([id]) => profiles.some((p) => p.id === id))
-      .map(([id, issue]) => ({
-        key: `profile:${id}`,
-        dot: "bg-warn-text",
-        text: `配置「${issue.name}」验证失败：${issue.reason}`,
-        actionLabel: "去修复",
-        action: { type: "profiles" as const },
-      })),
-    // 缺 git 的常驻提醒（node 缺失不进收件箱——它只是 npm 渠道依赖，装 CLI 时才提示）：
-    // 装好后 depCheck 刷新为 ok，条目自动消失；dismiss 走现成签名机制
-    ...(depItem
-      ? [
-          {
-            key: depItem.key,
-            dot: "bg-warn-text",
-            text: depItem.text,
-            actionLabel: "去处理",
-            action: { type: "settings" as const, section: "diag" },
-          },
-        ]
-      : []),
-  ] as InboxItem[];
-
-  // 收件箱条目镜像进 store（App 开机即隐藏挂载本页、此后常驻；签名变更才写，防每 render 抖动订阅方）
-  const inboxSig = inboxItems.map((it) => `${it.key}=${it.text}`).join("|");
-  useEffect(() => {
-    setInboxItems(filterDismissed(inboxItems, useAppStore.getState().inboxDismissed));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxSig, setInboxItems]);
+  // 收件箱条目已由 App.tsx 的 useAppInbox + Rust app_inbox_snapshot 全局维护，此处不再重复派生。
 
   // 收件箱「去核验」一次性请求：选中该工作区所属项目并展开其任务行的产物清单；
   // v3.97 补强——原实现只改选中态，已选中/已展开时毫无视觉反馈（用户实测「点了没反应」）：
@@ -2432,9 +2018,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectProjectReq, groups, projectsLoaded, projectsRefreshSeq]);
 
-  // Linux 页内收件箱：与标题栏同一套「待处理 N」单入口，点开列出按项目分组的拍板队列
+  // Linux 页内收件箱：与标题栏同一套「待处理 N」单入口，消费 store.inboxItems
   const [inboxOpen, setInboxOpen] = useState(false);
-  const visibleWorkspaceInbox = filterDismissed(inboxItems, inboxDismissed);
   const inboxGroups = groupInbox(visibleWorkspaceInbox);
   const bulkInboxItems = bulkReadableItems(visibleWorkspaceInbox);
   const workspaceInboxQueue = useInboxDecisionQueue({
@@ -2463,35 +2048,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inboxOpen]);
-
-  // 人工请求 OS 通知（复用「长任务 OS 通知」开关，不新增设置项）：help 条目集合出现新
-  // 来源（edge-trigger，对比上一轮 key 集合）且窗口隐藏时发一条系统通知；同一来源 30s
-  // 去抖。判定纯逻辑在 inbox.ts（helpNotifyKeys），首轮刷新只建基线不通知。
-  const notificationsEnabled = useAppStore(
-    (s) => s.settings?.notificationsEnabled ?? true,
-  );
-  const helpPrevKeysRef = useRef<Set<string> | null>(null);
-  const helpNotifySentRef = useRef(new Map<string, number>());
-  const helpKeys = inboxItems
-    .filter((it) => it.key.startsWith("help:"))
-    .map((it) => it.key);
-  const helpKeysSig = helpKeys.join("\n");
-  useEffect(() => {
-    // 已消失来源的清掉去抖记录，防 root 复用时沿用旧时间
-    for (const key of [...helpNotifySentRef.current.keys()]) {
-      if (!helpKeys.includes(key)) helpNotifySentRef.current.delete(key);
-    }
-    const prev = helpPrevKeysRef.current;
-    helpPrevKeysRef.current = new Set(helpKeys);
-    if (!notificationsEnabled) return;
-    if (!document.hidden) return;
-    const now = Date.now();
-    const fresh = helpNotifyKeys(prev, helpKeys, helpNotifySentRef.current, now);
-    if (fresh.length === 0) return;
-    for (const key of fresh) helpNotifySentRef.current.set(key, now);
-    void fireHelpNotification(fresh.length);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [helpKeysSig, notificationsEnabled]);
 
   function workspaceMenuItems(workspace: WorkspaceDto, displayLabel?: string) {
     const workspaceHealth = health[workspace.id];

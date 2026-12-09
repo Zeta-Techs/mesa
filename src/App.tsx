@@ -40,6 +40,7 @@ import {
   serializeLastPlace,
 } from "./start-page";
 import { useInboxDecisionQueue } from "./use-inbox-queue";
+import { useAppInbox } from "./components/useAppInbox";
 import { parseRecoverableTerminalState, TERMINAL_TABS_STORAGE_KEY } from "./terminal-tab-persistence";
 import { nextUnread, sameKeys } from "./chat-unread";
 import {
@@ -1536,6 +1537,8 @@ function App() {
   const bulkInboxItems = bulkReadableItems(inboxItems);
   // 标题栏收件箱的展开态（Ghostty 式下拉；遮罩/Esc/再点关闭；只在全部条目清空时自动收起）
   const [titleInboxOpen, setTitleInboxOpen] = useState(false);
+  // 顶栏「待处理」与工作台收件箱改由轻量全局 Hook 经单次 Rust 快照聚合（不再开机偷挂 17,000+ 行 WorkspacesPage）
+  useAppInbox({ page, titleInboxOpen });
   const titleInboxQueue = useInboxDecisionQueue({
     open: titleInboxOpen,
     inboxItems,
@@ -1692,11 +1695,22 @@ function App() {
     setPageEnter({ page, quiet: CHAT_PANE_PAGES.has(page) && CHAT_PANE_PAGES.has(pageEnter.page) });
   }
   const pageQuiet = pageEnter.quiet ? " ccode-page-quiet" : "";
-  // 项目页是收件箱条目与顶栏项目上下文的唯一写入方：首屏画出后就隐藏挂上，
-  // 否则停在默认首页（工作台）时「待你处理」与顶栏待处理恒空（2026-10-17 修）
+  // 按需挂载项目页：开机不再强制隐藏挂载 WorkspacesPage（顶栏「待处理」已迁至 useAppInbox + app_inbox_snapshot）；
+  // 仅当用户触发新建/添加项目、收件箱跳转项目或首次切入项目页时再按需挂载
+  const workspacesDemand = useAppStore((s) =>
+    Boolean(
+      s.addProjectOpenReq ||
+        s.newProjectOpenReq ||
+        s.artifactCheckReq ||
+        s.selectProjectReq ||
+        s.projectFocusReq ||
+        s.taskReviewReq,
+    ),
+  );
   useEffect(() => {
+    if (!workspacesDemand) return;
     setVisited((v) => (v.has("workspaces") ? v : new Set(v).add("workspaces")));
-  }, []);
+  }, [workspacesDemand]);
 
   useEffect(() => {
     if (page !== "schedules") return;

@@ -44,6 +44,7 @@ mod relay_brief;
 mod relay_facts;
 mod hooks;
 mod html_preview;
+mod inbox_snapshot;
 #[cfg(test)]
 mod mirror_contracts_tests;
 
@@ -1012,6 +1013,7 @@ pub fn run() {
             workspaces::workspace_review_deliverables,
             workspaces::workspace_delivery_skip,
             workspaces::pending_artifact_checks,
+            inbox_snapshot::app_inbox_snapshot,
             workspaces::list_human_task_states,
             workspaces::set_human_task_check,
             workspaces::clear_human_task_checks,

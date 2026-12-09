@@ -821,6 +821,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # 任务包前端纯逻辑：applyStepParams（拼任务书 / 显示时 {param:键} 换取值，未填写明缺哪项）、parameterize（另存时把值改成参数，长的先换，
                              # machine: 验收行不动）、nextParamKey；替换范围与 task_packs.rs step_texts 一致（tests/task-packs.test.ts）
   inbox.ts                   # 收件箱分类胶囊纯逻辑（net: = 线路，route-watch 现算合并）：key 前缀→类别、分组、help dismiss 签名、人工请求通知 edge-trigger（tests/inbox.test.ts）；
+  inbox-aggregate.ts         # 全局「待处理」收件箱纯聚合逻辑（冲突/待确认/外部活跃会话/文献雷达/定时任务/待评审/待核验/人工请求/技能适配/配置故障/缺失 Git），供 useAppInbox 消费（tests/inbox-aggregate.test.ts）
+  components/useAppInbox.ts  # App 级零 DOM 全局待处理订阅 Hook：经单次 Rust 命令 `app_inbox_snapshot` 与事件驱动维护 store.inboxItems/helpPending 与隐藏窗人工请求通知，彻底替代开机强制隐藏挂载 WorkspacesPage
                              #   sched: = 「定时任务」类（其他巡检待评审 / 自动暂停，不进一键已读；2026-10-23）；
                              #   phone: 类别（从手机添加还没处理的）与 update: 一样由 store.ts visibleInboxItems 现算合并
   app-update.ts              # 应用自更新展示纯逻辑：收件箱字段/合并、检查失败文案、http(s) 代理、下载 → 安装 → 重启分段文案、上次检查时刻
@@ -2303,6 +2305,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 2026-11-04 changed_files_of：不是 Git 的隔离副本（非 Git 项目的目标）
                              #   走 runs::live_copy_changes（与评审页没冻结时现算同口径、只读），改过的记 NO_LINES「~」不给行数；无头 / 定时运行的注入在 ai::run_agent_task
   help_requests.rs           # 人工请求（.ccode/help-wanted.md）：固定字段解析（建议 / A–D 选项与后果 / 不回时 / 类别 / 依据；单行旧写法照读）、
+  inbox_snapshot.rs          # 全局顶栏「待处理」单次异步快照命令（app_inbox_snapshot）：一次 spawn_blocking 聚合项目、活跃工作区健康态、待核验产物、定时任务与人工请求，替代开机隐藏挂载 WorkspacesPage
                              # list_help_requests 扫未归档工作树 + 主仓根（出站脱敏，id 按原文算）、help_request_answer 写「已答：」行
                              # （可同时记进项目知识「已定 / 不做」）；help_delivery_prepare/take/ack 持久问答快照与原执行身份、实际发送后逐条标「已送」，重启不盲目重发；文件锁放 Mesa 配置目录
   step_loop.rs               # 综述回路二期（design-review-loop.md §4–§6）：补料单 .ccode/rework/<id>.json、开轮起因 .ccode/step-rounds.jsonl（只追加，时间后端写）——
