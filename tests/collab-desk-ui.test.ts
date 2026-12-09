@@ -121,6 +121,7 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
     let allowToggle = 0;
     let extendCalls = 0;
     let pauseCalls = 0;
+    const focused: string[] = [];
     await act(async () => {
       root.render(
         createElement(CollabDeskBar, {
@@ -145,10 +146,28 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
               seenWorking: true,
             },
           ],
+          history: [
+            {
+              deliveryId: "h1",
+              deskId: "desk-1",
+              roundNumber: 1,
+              fromTabId: "t1",
+              fromAlias: "Agy",
+              targetTabId: "t2",
+              targetAlias: "Claude",
+              status: "completed",
+              messagePreview: "请审阅接口设计",
+              replyPreview: "发现一处并发边界",
+              changedFiles: " M src-tauri/src/desk_broker.rs",
+              elapsedMs: 4200,
+              finishedAt: Date.now(),
+            },
+          ],
           onModeChange: (m: string) => modes.push(m),
           onToggleAllowAll: () => (allowToggle += 1),
           onExtendRounds: () => (extendCalls += 1),
           onTogglePause: () => (pauseCalls += 1),
+          onFocusPane: (tid: string) => focused.push(tid),
           onOpenLauncher: () => {},
           onExitDesk: () => {},
         }),
@@ -158,6 +177,22 @@ test("CollabDeskBar 在单栏时零渲染，多栏时支持放行/自动档、�
     const bar = doc.querySelector("[data-collab-desk-bar]")!;
     assert.ok(bar.textContent?.includes("协作桌 · 3 栏"));
     assert.ok(bar.textContent?.includes("Agy → Codex · 第 2/6 轮"));
+
+    // 点击轮次胶囊打开「本桌往来记录」浮层并聚焦目标栏
+    await act(async () => {
+      (doc.querySelector("[data-desk-rounds='1']") as HTMLButtonElement).click();
+    });
+    const pop = doc.querySelector("[data-desk-history-popover='1']")!;
+    assert.ok(pop, "应展开本桌往来记录浮层");
+    assert.ok(pop.textContent?.includes("请审阅接口设计"));
+    assert.ok(pop.textContent?.includes("发现一处并发边界"));
+    assert.ok(pop.textContent?.includes("desk_broker.rs"));
+    await act(async () => {
+      Array.from(pop.querySelectorAll("button"))
+        .find((b) => b.textContent?.trim() === "Claude")!
+        .click();
+    });
+    assert.deepEqual(focused, ["t2"]);
 
     await act(async () => {
       (doc.querySelector("[data-desk-mode='auto']") as HTMLButtonElement).click();
@@ -181,6 +216,7 @@ test("CollabDeskPaneHead 支持切换指挥皇冠、展示跨栏待放行横幅�
     const { createElement, act, createRoot, CollabDeskPaneHead } = mod;
     const root = createRoot(rootEl);
     let crownClicks = 0;
+    let branchClicks = 0;
     const approved: string[] = [];
     const rejected: string[] = [];
 
@@ -225,6 +261,7 @@ test("CollabDeskPaneHead 支持切换指挥皇冠、展示跨栏待放行横幅�
           onManualForward: () => {},
           onApproveDelivery: (id: string) => approved.push(id),
           onRejectDelivery: (id: string) => rejected.push(id),
+          onInspectBranch: () => (branchClicks += 1),
           onClosePane: () => {},
         }),
       );
@@ -236,11 +273,13 @@ test("CollabDeskPaneHead 支持切换指挥皇冠、展示跨栏待放行横幅�
 
     await act(async () => {
       (doc.querySelector("[data-desk-crown='t3']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-branch='t3']") as HTMLButtonElement).click();
       (doc.querySelector("[data-desk-approve='del-9']") as HTMLButtonElement).click();
       (doc.querySelector("[data-desk-reject='del-9']") as HTMLButtonElement).click();
     });
 
     assert.equal(crownClicks, 1);
+    assert.equal(branchClicks, 1);
     assert.deepEqual(approved, ["del-9"]);
     assert.deepEqual(rejected, ["del-9"]);
 

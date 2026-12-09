@@ -1,0 +1,244 @@
+//! 多栏协作桌代理辅助：只读 Git 变动与零子进程分支读取、栏位解析、脱敏历史事件及 HTTP 工具。
+
+use super::{DeskPaneSnapshot, DeskStateSnapshot, EventEmitter, MAX_DIFF_CHARS};
+use crate::sessions::redact_sensitive_text;
+use std::fs;
+use std::io::Cursor;
+use std::path::PathBuf;
+
+pub(super) fn clip_chars(s: &str, cap: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= cap {
+        return trimmed.to_string();
+    }
+    let cut: String = trimmed.chars().take(cap).collect();
+    format!("{cut}\n…（内容过长已截断）")
+}
+
+pub(super) fn git_changes_summary(cwd: &str) -> String {
+    let trimmed = cwd.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let dir = PathBuf::from(crate::sessions::expand_tilde(trimmed));
+    if !dir.is_dir() {
+        return String::new();
+    }
+    // 严格遵守安全红线：只读 Git 查询必须带 GIT_OPTIONAL_LOCKS=0
+    let mut status_cmd = crate::process::background_command("git");
+    status_cmd
+        .current_dir(&dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["status", "--short"]);
+    let status_out = match status_cmd.output() {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        _ => return String::new(),
+    };
+    if status_out.is_empty() {
+        return String::new();
+    }
+    let mut diff_cmd = crate::process::background_command("git");
+    diff_cmd
+        .current_dir(&dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["diff", "--stat"]);
+    let diff_stat = diff_cmd
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    let combined = if diff_stat.is_empty() {
+        status_out
+    } else {
+        format!("{status_out}\n\n{diff_stat}")
+    };
+    redact_sensitive_text(&clip_chars(&combined, MAX_DIFF_CHARS))
+}
+
+/// 零子进程读取当前工作目录的 Git 分支名（兼容主仓 `.git/HEAD` 与独立 worktree 的 `gitdir:` 指针）。
+pub(super) fn fast_git_branch(cwd: &str) -> Option<String> {
+    let trimmed = cwd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut cur = PathBuf::from(crate::sessions::expand_tilde(trimmed));
+    if !cur.is_dir() {
+        return None;
+    }
+    for _ in 0..8 {
+        let dot_git = cur.join(".git");
+        let head_path = if dot_git.is_dir() {
+            Some(dot_git.join("HEAD"))
+        } else if dot_git.is_file() {
+            fs::read_to_string(&dot_git)
+                .ok()
+                .and_then(|s| s.trim().strip_prefix("gitdir:").map(|p| p.trim().to_string()))
+                .map(|raw| {
+                    let p = PathBuf::from(&raw);
+                    if p.is_absolute() {
+                        p.join("HEAD")
+                    } else {
+                        cur.join(p).join("HEAD")
+                    }
+                })
+        } else {
+            None
+        };
+        if let Some(hp) = head_path {
+            let head = fs::read_to_string(&hp).ok()?;
+            let line = head.lines().next()?.trim();
+            if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
+                let clean = branch.trim();
+                return (!clean.is_empty()).then(|| clean.to_string());
+            }
+            if line.len() >= 7 && line.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Some(line[..7].to_string());
+            }
+            return None;
+        }
+        if !cur.pop() {
+            break;
+        }
+    }
+    None
+}
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_history_entry(
+    emitter: Option<&EventEmitter>,
+    delivery_id: &str,
+    desk_id: &str,
+    round_number: usize,
+    from_tab_id: &str,
+    from_alias: &str,
+    target_tab_id: &str,
+    target_alias: &str,
+    status: &str,
+    message: &str,
+    reply: &str,
+    changed_files: &str,
+    error: Option<&str>,
+    elapsed_ms: u64,
+) {
+    let Some(emit) = emitter else {
+        return;
+    };
+    emit(
+        "desk:history-entry",
+        serde_json::json!({
+            "deliveryId": delivery_id,
+            "deskId": desk_id,
+            "roundNumber": round_number,
+            "fromTabId": from_tab_id,
+            "fromAlias": from_alias,
+            "targetTabId": target_tab_id,
+            "targetAlias": target_alias,
+            "status": status,
+            "messagePreview": redact_sensitive_text(&clip_chars(message.trim(), 240)),
+            "replyPreview": redact_sensitive_text(&clip_chars(reply.trim(), 360)),
+            "changedFiles": redact_sensitive_text(&clip_chars(changed_files.trim(), 1200)),
+            "error": error.map(|e| redact_sensitive_text(e.trim())),
+            "elapsedMs": elapsed_ms,
+            "finishedAt": unix_ms_now(),
+        }),
+    );
+}
+
+pub(super) fn resolve_caller<'a>(
+    state: &'a DeskStateSnapshot,
+    caller_tab: Option<&str>,
+    caller_cwd: Option<&str>,
+) -> Option<&'a DeskPaneSnapshot> {
+    if let Some(tid) = caller_tab.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(p) = state.panes.iter().find(|p| p.tab_id == tid) {
+            return Some(p);
+        }
+    }
+    if let Some(cwd) = caller_cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let hits: Vec<&DeskPaneSnapshot> = state
+            .panes
+            .iter()
+            .filter(|p| !p.cwd.is_empty() && crate::paths::same_path(&p.cwd, cwd))
+            .collect();
+        if hits.len() == 1 {
+            return Some(hits[0]);
+        }
+    }
+    None
+}
+
+pub(super) fn resolve_target<'a>(
+    state: &'a DeskStateSnapshot,
+    raw_query: &str,
+) -> Result<&'a DeskPaneSnapshot, String> {
+    let q = raw_query.trim();
+    if q.is_empty() {
+        return Err("请指定目标栏位昵称（可先运行 mesa_helper desk list 查看）".into());
+    }
+    let q_low = q.to_lowercase();
+    // 1. 精确匹配昵称（忽略大小写）
+    if let Some(p) = state.panes.iter().find(|p| p.alias.to_lowercase() == q_low) {
+        return Ok(p);
+    }
+    // 2. 精确匹配 tab_id
+    if let Some(p) = state.panes.iter().find(|p| p.tab_id == q) {
+        return Ok(p);
+    }
+    // 3. 唯一匹配 agent_id 或昵称子串
+    let fuzzy: Vec<&DeskPaneSnapshot> = state
+        .panes
+        .iter()
+        .filter(|p| p.agent_id.to_lowercase() == q_low || p.alias.to_lowercase().contains(&q_low))
+        .collect();
+    if fuzzy.len() == 1 {
+        return Ok(fuzzy[0]);
+    }
+    let available: Vec<&str> = state.panes.iter().map(|p| p.alias.as_str()).collect();
+    if fuzzy.len() > 1 {
+        let names: Vec<&str> = fuzzy.iter().map(|p| p.alias.as_str()).collect();
+        return Err(format!(
+            "目标「{q}」匹配到多个栏位（{}），请写完整昵称；当前全桌栏位：{}",
+            names.join("、"),
+            available.join("、")
+        ));
+    }
+    Err(format!(
+        "找不到名为「{q}」的栏位；当前全桌栏位：{}",
+        if available.is_empty() {
+            "无".into()
+        } else {
+            available.join("、")
+        }
+    ))
+}
+
+pub(super) fn json_resp(
+    status: u16,
+    value: serde_json::Value,
+) -> tiny_http::Response<Cursor<Vec<u8>>> {
+    let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
+    let mut r = tiny_http::Response::from_data(body).with_status_code(status);
+    if let Ok(h) =
+        tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..])
+    {
+        r.add_header(h);
+    }
+    r
+}
+
+pub(super) fn header_val(rq: &tiny_http::Request, name: &str) -> Option<String> {
+    rq.headers()
+        .iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str().trim().to_string())
+        .filter(|s| !s.is_empty())
+}

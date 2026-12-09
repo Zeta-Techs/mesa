@@ -70,6 +70,42 @@ export interface DeskActiveDelivery {
   seenWorking: boolean;
 }
 
+export type DeskHistoryStatus =
+  | "completed"
+  | "dispatched"
+  | "rejected"
+  | "paused"
+  | "error"
+  | "timeout";
+
+export interface DeskHistoryEntry {
+  deliveryId: string;
+  deskId: string;
+  roundNumber: number;
+  fromTabId: string;
+  fromAlias: string;
+  targetTabId: string;
+  targetAlias: string;
+  status: DeskHistoryStatus;
+  messagePreview: string;
+  replyPreview: string;
+  changedFiles: string;
+  error?: string | null;
+  elapsedMs: number;
+  finishedAt: number;
+}
+
+/** 将跨栏耗时毫秒格式化为简洁中文读数（如 0.4s / 12.3s / 1m 8s） */
+export function formatDeskElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "<1s";
+  if (ms < 1000) return `${Math.max(0.1, ms / 1000).toFixed(1)}s`;
+  const secs = ms / 1000;
+  if (secs < 60) return `${secs.toFixed(1)}s`;
+  const m = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
+}
+
 const AGENT_SHORT_ALIASES: Record<string, string> = {
   agy: "Agy",
   "claude-code": "Claude",

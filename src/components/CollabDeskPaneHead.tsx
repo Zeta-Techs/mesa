@@ -36,6 +36,7 @@ export default function CollabDeskPaneHead({
   onManualForward,
   onApproveDelivery,
   onRejectDelivery,
+  onInspectBranch,
   onClosePane,
 }: {
   tabId: string;
@@ -58,6 +59,7 @@ export default function CollabDeskPaneHead({
   onManualForward: (targetTabId: string, mode: "send" | "prefill", intent: "review" | "work") => void;
   onApproveDelivery: (deliveryId: string, editedMessage?: string) => void;
   onRejectDelivery: (deliveryId: string) => void;
+  onInspectBranch?: () => void;
   onClosePane: () => void;
 }) {
   const [editingAlias, setEditingAlias] = useState(false);
@@ -170,13 +172,16 @@ export default function CollabDeskPaneHead({
         </select>
 
         {branch && (
-          <span
-            className="hidden max-w-[6.5rem] shrink-0 items-center gap-0.5 truncate rounded bg-inset/80 px-1.5 py-0.5 font-mono text-micro text-l4 lg:inline-flex"
-            title={`当前分支：${branch}`}
+          <button
+            type="button"
+            data-desk-branch={tabId}
+            onClick={() => onInspectBranch?.()}
+            className="hidden max-w-[7rem] shrink-0 items-center gap-0.5 truncate rounded bg-inset/80 px-1.5 py-0.5 font-mono text-micro text-l3 transition-colors hover:bg-hover hover:text-l1 lg:inline-flex"
+            title={`当前分支：${branch}（点击在右侧打开这一栏的改动与 Git 面板）`}
           >
             <GitBranch size={9.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
             <span className="truncate">{branch}</span>
-          </span>
+          </button>
         )}
 
         {awaitingConfirm && (

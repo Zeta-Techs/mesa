@@ -10,16 +10,21 @@
 //! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
 
 mod cli;
+mod support;
 pub(crate) use cli::helper_desk_cli;
 #[cfg(test)]
 use cli::loopback_http_json;
 use cli::url_decode_simple;
+use support::{
+    clip_chars, emit_history_entry, fast_git_branch, git_changes_summary, header_val, json_resp,
+    resolve_caller, resolve_target,
+};
 
 use crate::sessions::redact_sensitive_text;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,6 +111,7 @@ pub struct DeskBrokerInfoDto {
     pub active: bool,
     pub port: Option<u16>,
     pub tool_path: Option<String>,
+    pub pane_branches: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,8 +159,10 @@ struct PendingDelivery {
     target_cwd: String,
     message: String,
     approved: bool,
+    wait: bool,
     round_number: usize,
     max_rounds: usize,
+    started_at: std::time::Instant,
     waiter: Arc<(Mutex<Option<DeliveryOutcome>>, Condvar)>,
 }
 
@@ -201,148 +209,6 @@ fn write_discovery_file(path: &Path, rec: &DiscoveryRecord) -> Result<(), String
         let _ = fs::remove_file(&tmp);
         format!("替换协作桌发现文件失败: {e}")
     })
-}
-
-fn clip_chars(s: &str, cap: usize) -> String {
-    let trimmed = s.trim();
-    if trimmed.chars().count() <= cap {
-        return trimmed.to_string();
-    }
-    let cut: String = trimmed.chars().take(cap).collect();
-    format!("{cut}\n…（内容过长已截断）")
-}
-
-fn git_changes_summary(cwd: &str) -> String {
-    let trimmed = cwd.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let dir = PathBuf::from(crate::sessions::expand_tilde(trimmed));
-    if !dir.is_dir() {
-        return String::new();
-    }
-    // 严格遵守安全红线：只读 Git 查询必须带 GIT_OPTIONAL_LOCKS=0
-    let Ok(mut status_cmd) = (|| -> Result<std::process::Command, String> {
-        let mut c = crate::process::background_command("git");
-        c.current_dir(&dir)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .args(["status", "--short"]);
-        Ok(c)
-    })() else {
-        return String::new();
-    };
-    let status_out = match status_cmd.output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => return String::new(),
-    };
-    if status_out.is_empty() {
-        return String::new();
-    }
-    let mut diff_cmd = crate::process::background_command("git");
-    diff_cmd
-        .current_dir(&dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["diff", "--stat"]);
-    let diff_stat = diff_cmd
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-
-    let combined = if diff_stat.is_empty() {
-        status_out
-    } else {
-        format!("{status_out}\n\n{diff_stat}")
-    };
-    redact_sensitive_text(&clip_chars(&combined, MAX_DIFF_CHARS))
-}
-
-fn resolve_caller<'a>(
-    state: &'a DeskStateSnapshot,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
-) -> Option<&'a DeskPaneSnapshot> {
-    if let Some(tid) = caller_tab.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(p) = state.panes.iter().find(|p| p.tab_id == tid) {
-            return Some(p);
-        }
-    }
-    if let Some(cwd) = caller_cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        let hits: Vec<&DeskPaneSnapshot> = state
-            .panes
-            .iter()
-            .filter(|p| !p.cwd.is_empty() && crate::paths::same_path(&p.cwd, cwd))
-            .collect();
-        if hits.len() == 1 {
-            return Some(hits[0]);
-        }
-    }
-    None
-}
-
-fn resolve_target<'a>(
-    state: &'a DeskStateSnapshot,
-    raw_query: &str,
-) -> Result<&'a DeskPaneSnapshot, String> {
-    let q = raw_query.trim();
-    if q.is_empty() {
-        return Err("请指定目标栏位昵称（可先运行 mesa_helper desk list 查看）".into());
-    }
-    let q_low = q.to_lowercase();
-    // 1. 精确匹配昵称（忽略大小写）
-    if let Some(p) = state.panes.iter().find(|p| p.alias.to_lowercase() == q_low) {
-        return Ok(p);
-    }
-    // 2. 精确匹配 tab_id
-    if let Some(p) = state.panes.iter().find(|p| p.tab_id == q) {
-        return Ok(p);
-    }
-    // 3. 唯一匹配 agent_id 或昵称子串
-    let fuzzy: Vec<&DeskPaneSnapshot> = state
-        .panes
-        .iter()
-        .filter(|p| {
-            p.agent_id.to_lowercase() == q_low || p.alias.to_lowercase().contains(&q_low)
-        })
-        .collect();
-    if fuzzy.len() == 1 {
-        return Ok(fuzzy[0]);
-    }
-    let available: Vec<&str> = state.panes.iter().map(|p| p.alias.as_str()).collect();
-    if fuzzy.len() > 1 {
-        let names: Vec<&str> = fuzzy.iter().map(|p| p.alias.as_str()).collect();
-        return Err(format!(
-            "目标「{q}」匹配到多个栏位（{}），请写完整昵称；当前全桌栏位：{}",
-            names.join("、"),
-            available.join("、")
-        ));
-    }
-    Err(format!(
-        "找不到名为「{q}」的栏位；当前全桌栏位：{}",
-        if available.is_empty() {
-            "无".into()
-        } else {
-            available.join("、")
-        }
-    ))
-}
-
-fn json_resp(status: u16, value: serde_json::Value) -> tiny_http::Response<Cursor<Vec<u8>>> {
-    let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
-    let mut r = tiny_http::Response::from_data(body).with_status_code(status);
-    if let Ok(h) = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]) {
-        r.add_header(h);
-    }
-    r
-}
-
-fn header_val(rq: &tiny_http::Request, name: &str) -> Option<String> {
-    rq.headers()
-        .iter()
-        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
-        .map(|h| h.value.as_str().trim().to_string())
-        .filter(|s| !s.is_empty())
 }
 
 fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: tiny_http::Request) {
@@ -562,6 +428,38 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     return;
                 }
 
+                // 防撞车护栏：目标栏正忙、卡在工具审批或已有未处理跨栏派发时，拒绝叠发防串台
+                if target.awaiting_confirm {
+                    let _ = rq.respond(json_resp(
+                        409,
+                        serde_json::json!({
+                            "ok": false,
+                            "error": format!(
+                                "目标栏「{}」正在等待用户批准工具操作，请先向用户说明或稍后再发",
+                                target.alias
+                            ),
+                        }),
+                    ));
+                    return;
+                }
+                let already_pending_for_target = guard
+                    .deliveries
+                    .values()
+                    .any(|d| d.target_tab_id == target.tab_id);
+                if target.busy || already_pending_for_target {
+                    let _ = rq.respond(json_resp(
+                        409,
+                        serde_json::json!({
+                            "ok": false,
+                            "error": format!(
+                                "目标栏「{}」正在处理上一轮或已有待处理跨栏指令，为避免串台本次未投递；请稍后先用 mesa_helper desk list 确认空闲再发",
+                                target.alias
+                            ),
+                        }),
+                    ));
+                    return;
+                }
+
                 let from_tab_id = caller.as_ref().map(|c| c.tab_id.clone()).unwrap_or_default();
                 let from_alias = caller
                     .as_ref()
@@ -575,23 +473,27 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                 let desk_id = guard.state.desk_id.clone();
 
                 let waiter = Arc::new((Mutex::new(None), Condvar::new()));
-                guard.deliveries.insert(
-                    delivery_id.clone(),
-                    PendingDelivery {
-                        id: delivery_id.clone(),
-                        desk_id: desk_id.clone(),
-                        from_tab_id: from_tab_id.clone(),
-                        from_alias: from_alias.clone(),
-                        target_tab_id: target.tab_id.clone(),
-                        target_alias: target.alias.clone(),
-                        target_cwd: target.cwd.clone(),
-                        message: clean_msg.clone(),
-                        approved: !needs_approval,
-                        round_number: round_num,
-                        max_rounds,
-                        waiter: waiter.clone(),
-                    },
-                );
+                if req_body.wait || needs_approval {
+                    guard.deliveries.insert(
+                        delivery_id.clone(),
+                        PendingDelivery {
+                            id: delivery_id.clone(),
+                            desk_id: desk_id.clone(),
+                            from_tab_id: from_tab_id.clone(),
+                            from_alias: from_alias.clone(),
+                            target_tab_id: target.tab_id.clone(),
+                            target_alias: target.alias.clone(),
+                            target_cwd: target.cwd.clone(),
+                            message: clean_msg.clone(),
+                            approved: !needs_approval,
+                            wait: req_body.wait,
+                            round_number: round_num,
+                            max_rounds,
+                            started_at: std::time::Instant::now(),
+                            waiter: waiter.clone(),
+                        },
+                    );
+                }
 
                 let ev_name = if needs_approval {
                     "desk:delivery-pending"
@@ -611,6 +513,24 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     "wait": req_body.wait,
                 });
                 let emitter = guard.emitter.clone();
+                if !req_body.wait && !needs_approval {
+                    emit_history_entry(
+                        emitter.as_ref(),
+                        &delivery_id,
+                        &desk_id,
+                        round_num,
+                        &from_tab_id,
+                        &from_alias,
+                        &target.tab_id,
+                        &target.alias,
+                        "dispatched",
+                        &clean_msg,
+                        "",
+                        "",
+                        None,
+                        0,
+                    );
+                }
                 (
                     delivery_id,
                     waiter,
@@ -660,9 +580,10 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
             }
             let outcome = slot.take();
             drop(slot);
-            if let Ok(mut guard) = inner.lock() {
-                guard.deliveries.remove(&delivery_id);
-            }
+            let (removed, emitter) = match inner.lock() {
+                Ok(mut guard) => (guard.deliveries.remove(&delivery_id), guard.emitter.clone()),
+                Err(_) => (None, None),
+            };
 
             match outcome {
                 Some(res) => {
@@ -682,13 +603,34 @@ fn handle_http_request(inner: Arc<Mutex<BrokerInner>>, token: String, mut rq: ti
                     ));
                 }
                 None => {
+                    let err_msg = format!(
+                        "等待「{target_alias}」回复超过 {timeout_secs} 秒（对方可能仍在运行或等待用户审批，可用 mesa_helper desk read {target_alias} 查看进展）"
+                    );
+                    if let Some(d) = removed {
+                        emit_history_entry(
+                            emitter.as_ref(),
+                            &d.id,
+                            &d.desk_id,
+                            d.round_number,
+                            &d.from_tab_id,
+                            &d.from_alias,
+                            &d.target_tab_id,
+                            &d.target_alias,
+                            "timeout",
+                            &d.message,
+                            "",
+                            "",
+                            Some(&err_msg),
+                            d.started_at.elapsed().as_millis() as u64,
+                        );
+                    }
                     let _ = rq.respond(json_resp(
                         504,
                         serde_json::json!({
                             "ok": false,
                             "status": "timeout",
                             "targetAlias": target_alias,
-                            "error": format!("等待「{target_alias}」回复超过 {timeout_secs} 秒（对方可能仍在运行或等待用户审批，可用 mesa_helper desk read {target_alias} 查看进展）"),
+                            "error": err_msg,
                         }),
                     ));
                 }
@@ -806,10 +748,27 @@ fn stop_all_in(inner: &Mutex<BrokerInner>, reason: &str) -> usize {
     guard.state.paused = true;
     let max_rounds = guard.state.max_rounds;
     let round_count = guard.state.round_count;
+    let emitter = guard.emitter.clone();
     let items: Vec<PendingDelivery> = guard.deliveries.drain().map(|(_, v)| v).collect();
     let count = items.len();
     drop(guard);
     for d in items {
+        emit_history_entry(
+            emitter.as_ref(),
+            &d.id,
+            &d.desk_id,
+            d.round_number,
+            &d.from_tab_id,
+            &d.from_alias,
+            &d.target_tab_id,
+            &d.target_alias,
+            "paused",
+            &d.message,
+            "",
+            "",
+            Some(reason),
+            d.started_at.elapsed().as_millis() as u64,
+        );
         wake_delivery(
             &d,
             DeliveryOutcome {
@@ -844,7 +803,7 @@ fn approve_delivery_in(
     delivery_id: &str,
     edited_message: Option<String>,
 ) -> Result<(), String> {
-    let (emitter, payload) = {
+    let (emitter, payload, fire_and_forget_snap) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(d) = guard.deliveries.get_mut(delivery_id) else {
             return Err("该跨栏指令已过期或已处理".into());
@@ -868,12 +827,35 @@ fn approve_delivery_in(
             "message": d.message,
             "roundNumber": d.round_number,
             "maxRounds": d.max_rounds,
-            "wait": true,
+            "wait": d.wait,
         });
-        (guard.emitter.clone(), payload)
+        let faf = if !d.wait {
+            guard.deliveries.remove(delivery_id)
+        } else {
+            None
+        };
+        (guard.emitter.clone(), payload, faf)
     };
-    if let Some(emit) = emitter {
+    if let Some(ref emit) = emitter {
         emit("desk:deliver", payload);
+        if let Some(d) = fire_and_forget_snap {
+            emit_history_entry(
+                Some(emit),
+                &d.id,
+                &d.desk_id,
+                d.round_number,
+                &d.from_tab_id,
+                &d.from_alias,
+                &d.target_tab_id,
+                &d.target_alias,
+                "dispatched",
+                &d.message,
+                "",
+                "",
+                None,
+                d.started_at.elapsed().as_millis() as u64,
+            );
+        }
     }
     Ok(())
 }
@@ -883,7 +865,7 @@ fn reject_delivery_in(
     delivery_id: &str,
     reason: Option<String>,
 ) -> Result<(), String> {
-    let (pending, round_count, max_rounds) = {
+    let (pending, round_count, max_rounds, emitter) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(d) = guard.deliveries.remove(delivery_id) else {
             return Ok(());
@@ -892,8 +874,28 @@ fn reject_delivery_in(
         if guard.state.round_count > 0 {
             guard.state.round_count -= 1;
         }
-        (d, guard.state.round_count, guard.state.max_rounds)
+        (d, guard.state.round_count, guard.state.max_rounds, guard.emitter.clone())
     };
+    let err_msg = reason
+        .map(|r| redact_sensitive_text(r.trim()))
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| "用户拒绝了本次跨栏派发，请先停下向用户确认".into());
+    emit_history_entry(
+        emitter.as_ref(),
+        &pending.id,
+        &pending.desk_id,
+        pending.round_number,
+        &pending.from_tab_id,
+        &pending.from_alias,
+        &pending.target_tab_id,
+        &pending.target_alias,
+        "rejected",
+        &pending.message,
+        "",
+        "",
+        Some(&err_msg),
+        pending.started_at.elapsed().as_millis() as u64,
+    );
     wake_delivery(
         &pending,
         DeliveryOutcome {
@@ -901,12 +903,7 @@ fn reject_delivery_in(
             status: "rejected".into(),
             reply: String::new(),
             changed_files: String::new(),
-            error: Some(
-                reason
-                    .map(|r| redact_sensitive_text(r.trim()))
-                    .filter(|r| !r.is_empty())
-                    .unwrap_or_else(|| "用户拒绝了本次跨栏派发，请先停下向用户确认".into()),
-            ),
+            error: Some(err_msg),
             round_count,
             max_rounds,
         },
@@ -920,9 +917,9 @@ fn complete_delivery_in(
     reply_text: String,
     error: Option<String>,
 ) -> Result<(), String> {
-    let pending = {
+    let (pending, emitter) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.deliveries.remove(delivery_id)
+        (guard.deliveries.remove(delivery_id), guard.emitter.clone())
     };
     let Some(d) = pending else {
         return Ok(());
@@ -933,11 +930,28 @@ fn complete_delivery_in(
         .map(|e| redact_sensitive_text(e.trim()))
         .filter(|e| !e.is_empty());
     let ok = clean_err.is_none();
+    let status_str = if ok { "completed" } else { "error" };
+    emit_history_entry(
+        emitter.as_ref(),
+        &d.id,
+        &d.desk_id,
+        d.round_number,
+        &d.from_tab_id,
+        &d.from_alias,
+        &d.target_tab_id,
+        &d.target_alias,
+        status_str,
+        &d.message,
+        &clean_reply,
+        &changed_files,
+        clean_err.as_deref(),
+        d.started_at.elapsed().as_millis() as u64,
+    );
     wake_delivery(
         &d,
         DeliveryOutcome {
             ok,
-            status: if ok { "completed" } else { "error" }.into(),
+            status: status_str.into(),
             reply: clean_reply,
             changed_files,
             error: clean_err,
@@ -951,7 +965,7 @@ fn complete_delivery_in(
 #[tauri::command]
 pub async fn desk_sync_state(
     app: tauri::AppHandle,
-    state: DeskStateSnapshot,
+    mut state: DeskStateSnapshot,
 ) -> Result<DeskBrokerInfoDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let tool_path = crate::image_gen::helper_exe().map(|p| p.to_string_lossy().into_owned());
@@ -967,7 +981,19 @@ pub async fn desk_sync_state(
                 active: false,
                 port: None,
                 tool_path,
+                pane_branches: HashMap::new(),
             });
+        }
+        let mut pane_branches = HashMap::new();
+        for p in &mut state.panes {
+            if p.branch.as_deref().map(str::trim).unwrap_or("").is_empty() && !p.cwd.is_empty() {
+                if let Some(br) = fast_git_branch(&p.cwd) {
+                    p.branch = Some(br.clone());
+                }
+            }
+            if let Some(ref br) = p.branch {
+                pane_branches.insert(p.tab_id.clone(), br.clone());
+            }
         }
         let (inner, port) = ensure_running(&app)?;
         let should_pause_flush = state.paused;
@@ -990,6 +1016,7 @@ pub async fn desk_sync_state(
             active: true,
             port: Some(port),
             tool_path,
+            pane_branches,
         })
     })
     .await

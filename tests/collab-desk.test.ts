@@ -7,6 +7,7 @@ import {
   countAssistantReplies,
   defaultPaneAlias,
   extractLatestAssistantReply,
+  formatDeskElapsed,
   formatIncomingDeskMessage,
   sanitizeDeskPaneIds,
   type DeskPaneSnapshot,
@@ -112,4 +113,9 @@ test("formatIncomingDeskMessage / buildManualForwardText / sanitizeDeskPaneIds /
   assert.equal(slots[1].permission, "discuss");
   assert.equal(slots[2].agentId, "codex");
   assert.equal(slots[2].isolateWorktree, true);
+
+  assert.equal(formatDeskElapsed(0), "<1s");
+  assert.equal(formatDeskElapsed(450), "0.5s");
+  assert.equal(formatDeskElapsed(12340), "12.3s");
+  assert.equal(formatDeskElapsed(68000), "1m 8s");
 });

@@ -192,8 +192,9 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/ChatOutlineButton.tsx # 长对话左缘提问刻度轨与单卡悬停预览（2026-12-08 升级）：提问 ≥ 4 轮时在聊天区左缘（避开右侧滚动条）浮出一排按高度动态排密的极细横杠，随页面上下滚动实时高亮当前阅读轮次；仅鼠标悬停或聚焦刻度时在右侧贴格浮出单卡（提问 + AI 回复摘要 + 轮次与时间）并随指针顺滑跟随，点击直达对应轮次（tests/chat-outline-ui.test.ts）
   components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
   collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
-  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与 `+6` 扩容、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
-  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
+  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与本桌往来记录浮层、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
+  components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
+  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
   components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌（主指挥 + 审稿 + 独立分支施工）」「2 栏商讨桌」或零重启「组合已开对话」，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
   components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
@@ -1435,8 +1436,9 @@ src-tauri/src/
                              #   include_parent_context=false 时走 execute_aside_standalone（跳过分叉与主对话副本，仅送侧聊历史与当前问题，how="standalone"）；
                              #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
                              #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
-  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 随机 Bearer 令牌（0600 `<config_root>/desk-broker.json`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、暂停门控、放行/自动双档与硬轮次上限；提供 5 个 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all）
+  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 随机 Bearer 令牌（0600 `<config_root>/desk-broker.json`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 5 个 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all）
   desk_broker/cli.rs         # `mesa_helper desk list|read|send` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
+  desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）

@@ -16,6 +16,7 @@ import {
   extractLatestAssistantReply,
   formatIncomingDeskMessage,
   type DeskActiveDelivery,
+  type DeskHistoryEntry,
   type DeskMode,
   type DeskPaneConfig,
   type DeskPaneSnapshot,
@@ -50,6 +51,7 @@ export function useCollabDesk({
   onExitDesk,
   onSwitchPaneTab,
   onClosePaneAt,
+  onInspectPaneBranch,
   addTab,
   setActiveId,
   setExtraPaneIds,
@@ -70,6 +72,7 @@ export function useCollabDesk({
   onExitDesk: () => void;
   onSwitchPaneTab: (paneIdx: number, nextTabId: string) => void;
   onClosePaneAt: (tabId: string) => void;
+  onInspectPaneBranch: (tabId: string) => void;
   addTab: (init: {
     cwd?: string;
     agentId?: string;
@@ -96,8 +99,10 @@ export function useCollabDesk({
   const [roundCount, setRoundCount] = useState(0);
   const [maxRounds, setMaxRounds] = useState(DEFAULT_DESK_MAX_ROUNDS);
   const [paneMeta, setPaneMeta] = useState<Record<string, Omit<DeskPaneConfig, "tabId">>>({});
+  const [autoBranches, setAutoBranches] = useState<Record<string, string>>({});
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
+  const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
 
   // 已经附带过协作桌环境说明的栏位（栏位列表变化时清空，保证指挥栏拿到最新同伴名单）
   const briefedKeyRef = useRef<Set<string>>(new Set());
@@ -119,11 +124,15 @@ export function useCollabDesk({
       setMaxRounds(DEFAULT_DESK_MAX_ROUNDS);
       setPendingDeliveries([]);
       setActiveDeliveries([]);
+      setHistory([]);
+      setAutoBranches({});
       briefedKeyRef.current.clear();
       completedIdsRef.current.clear();
     } else if (!deskActive && prevActiveRef.current) {
       setPendingDeliveries([]);
       setActiveDeliveries([]);
+      setHistory([]);
+      setAutoBranches({});
       briefedKeyRef.current.clear();
     }
     prevActiveRef.current = deskActive;
@@ -201,14 +210,14 @@ export function useCollabDesk({
         agentId,
         model,
         cwd,
-        branch: meta?.branch ?? null,
+        branch: meta?.branch ?? autoBranches[tid] ?? null,
         running: Boolean(st?.running),
         busy,
         awaitingConfirm,
         lastReply: extractLatestAssistantReply(sess?.conv ?? []),
       };
     });
-  }, [deskActive, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta]);
+  }, [deskActive, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches]);
 
   const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
@@ -263,7 +272,23 @@ export function useCollabDesk({
         };
     const delay = deskActive ? 120 : 0;
     const t = window.setTimeout(() => {
-      void invoke("desk_sync_state", { state }).catch(() => {});
+      void invoke<{ paneBranches?: Record<string, string> }>("desk_sync_state", { state })
+        .then((info) => {
+          const map = info?.paneBranches;
+          if (!map || !deskActive) return;
+          setAutoBranches((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const [k, v] of Object.entries(map)) {
+              if (v && next[k] !== v) {
+                next[k] = v;
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        })
+        .catch(() => {});
     }, delay);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -329,9 +354,18 @@ export function useCollabDesk({
     const stopDeliver = safeListen<DeskPendingDelivery>("desk:deliver", (e) => {
       dispatchToTarget(e.payload);
     });
+    const stopHistory = safeListen<DeskHistoryEntry>("desk:history-entry", (e) => {
+      const entry = e.payload;
+      if (!entry?.deliveryId) return;
+      setHistory((prev) => {
+        if (prev.some((x) => x.deliveryId === entry.deliveryId)) return prev;
+        return [...prev.slice(-59), entry];
+      });
+    });
     return () => {
       stopPending();
       stopDeliver();
+      stopHistory();
     };
   }, [deskActive, dispatchToTarget, toast]);
 
@@ -437,6 +471,8 @@ export function useCollabDesk({
       setMaxRounds(DEFAULT_DESK_MAX_ROUNDS);
       setPendingDeliveries([]);
       setActiveDeliveries([]);
+      setHistory([]);
+      setAutoBranches({});
       briefedKeyRef.current.clear();
       completedIdsRef.current.clear();
       setPaneMeta((prev) => {
@@ -530,6 +566,16 @@ export function useCollabDesk({
     [tabs, statuses, sessionByTab],
   );
 
+  const handleModeChange = useCallback((nextMode: DeskMode) => {
+    briefedKeyRef.current.clear();
+    setMode(nextMode);
+  }, []);
+
+  const handleToggleAllowAll = useCallback(() => {
+    briefedKeyRef.current.clear();
+    setAllowAllCommand((v) => !v);
+  }, []);
+
   const barNode = (
     <CollabDeskBar
       paneCount={visiblePaneIds.length}
@@ -540,10 +586,12 @@ export function useCollabDesk({
       maxRounds={maxRounds}
       pendingCount={pendingDeliveries.length}
       activeDeliveries={activeDeliveries}
-      onModeChange={setMode}
-      onToggleAllowAll={() => setAllowAllCommand((v) => !v)}
+      history={history}
+      onModeChange={handleModeChange}
+      onToggleAllowAll={handleToggleAllowAll}
       onExtendRounds={extendRounds}
       onTogglePause={togglePause}
+      onFocusPane={setFocusedPaneId}
       onOpenLauncher={onOpenLauncher}
       onExitDesk={onExitDesk}
     />
@@ -602,6 +650,7 @@ export function useCollabDesk({
         }
         onApproveDelivery={approveDelivery}
         onRejectDelivery={rejectDelivery}
+        onInspectBranch={() => onInspectPaneBranch(tabId)}
         onClosePane={() => onClosePaneAt(tabId)}
       />
     );

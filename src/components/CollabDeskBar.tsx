@@ -1,11 +1,14 @@
-import { Columns3, Crown, Pause, Play, Plus, ShieldCheck, Users, X, Zap } from "lucide-react";
+import { useState } from "react";
+import { Columns3, Crown, History, Pause, Play, Plus, ShieldCheck, Users, X, Zap } from "lucide-react";
 import {
   DESK_ROUND_INCREMENT,
   MAX_DESK_PANES,
   type DeskActiveDelivery,
+  type DeskHistoryEntry,
   type DeskMode,
   type DeskPendingDelivery,
 } from "../collab-desk";
+import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
 
 /**
  * 多栏协作桌顶部控制条（36px，仅在开启协作桌 ≥ 2 栏时渲染，单聊占 0 像素）。
@@ -20,10 +23,12 @@ export default function CollabDeskBar({
   maxRounds,
   pendingCount,
   activeDeliveries,
+  history = [],
   onModeChange,
   onToggleAllowAll,
   onExtendRounds,
   onTogglePause,
+  onFocusPane,
   onOpenLauncher,
   onExitDesk,
 }: {
@@ -35,13 +40,16 @@ export default function CollabDeskBar({
   maxRounds: number;
   pendingCount: number;
   activeDeliveries: readonly DeskActiveDelivery[];
+  history?: readonly DeskHistoryEntry[];
   onModeChange: (mode: DeskMode) => void;
   onToggleAllowAll: () => void;
   onExtendRounds: () => void;
   onTogglePause: () => void;
+  onFocusPane?: (tabId: string) => void;
   onOpenLauncher: () => void;
   onExitDesk: () => void;
 }) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   if (paneCount < 2) return null;
   const activeOne = activeDeliveries[0] ?? null;
   const nearCap = roundCount >= maxRounds;
@@ -138,23 +146,43 @@ export default function CollabDeskBar({
           <span>{allowAllCommand ? "全员互发" : "按栏指挥"}</span>
         </button>
 
-        {/* 轮次计数与一键扩容 */}
-        <div className="inline-flex h-6 items-center overflow-hidden rounded-md border border-hairline bg-canvas/60 text-micro">
-          <span
+        {/* 轮次计数（点开本桌往来记录）与一键扩容 */}
+        <div className="relative inline-flex h-6 items-center rounded-md border border-hairline bg-canvas/60 text-micro">
+          <button
+            type="button"
             data-desk-rounds="1"
-            className={`px-2 tabular-nums ${nearCap ? "font-medium text-warn-text" : "text-l3"}`}
-            title="本桌已自动/放行派发的跨栏轮次与硬上限"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((v) => !v)}
+            className={`inline-flex h-full items-center gap-1 rounded-l-md px-2 tabular-nums transition-colors hover:bg-hover ${
+              nearCap ? "font-medium text-warn-text" : "text-l3 hover:text-l1"
+            }`}
+            title="查看本桌跨栏往来记录（含指令、回传摘要与对方目录改动）"
           >
-            {roundCount}/{maxRounds} 轮
-          </span>
+            <History size={10.5} strokeWidth={1.8} aria-hidden="true" />
+            <span>
+              {roundCount}/{maxRounds} 轮
+            </span>
+            {history.length > 0 && (
+              <span className="rounded bg-cta/12 px-1 text-[10px] font-medium text-cta">
+                {history.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={onExtendRounds}
             title={`再增加 ${DESK_ROUND_INCREMENT} 轮跨栏额度`}
-            className="border-l border-hairline px-1.5 py-0.5 text-l2 transition-colors hover:bg-hover hover:text-l1"
+            className="h-full rounded-r-md border-l border-hairline px-1.5 py-0.5 text-l2 transition-colors hover:bg-hover hover:text-l1"
           >
             +{DESK_ROUND_INCREMENT}
           </button>
+          {historyOpen && (
+            <CollabDeskHistoryPopover
+              entries={history}
+              onFocusPane={(tid) => onFocusPane?.(tid)}
+              onClose={() => setHistoryOpen(false)}
+            />
+          )}
         </div>
 
         {/* 一键总暂停 / 继续 */}

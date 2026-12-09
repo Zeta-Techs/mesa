@@ -2880,6 +2880,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     onExitDesk: toggleSplit,
     onSwitchPaneTab: switchPaneTab,
     onClosePaneAt: closePaneAt,
+    onInspectPaneBranch: (tabId) => {
+      setFocusedPaneId(tabId);
+      openRightModule("git");
+    },
     addTab,
     setActiveId,
     setExtraPaneIds,

@@ -242,3 +242,81 @@ fn reject_rolls_back_round_and_round_cap_plus_pause_block_further_sends() {
     assert_eq!(s4, 409);
     assert!(r4["error"].as_str().unwrap().contains("已暂停"));
 }
+
+#[test]
+fn busy_target_collision_guardrail_and_history_events() {
+    let mut st = sample_state("auto", false, 6);
+    st.panes[1].busy = true;
+    st.panes[2].awaiting_confirm = true;
+    let tb = TestBroker::start(st);
+
+    // 1. 目标栏正忙：直接 409 拒收且不涨轮次
+    let busy_body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "顺便看看".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (s1, r1) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&busy_body), 5).unwrap();
+    assert_eq!(s1, 409);
+    assert!(r1["error"].as_str().unwrap().contains("正在处理上一轮"));
+    assert_eq!(tb.rt.inner.lock().unwrap().state.round_count, 0);
+
+    // 2. 目标栏正等你批准工具审批：直接 409 拒收
+    let confirm_body = serde_json::to_vec(&SendRequestBody {
+        target: "Codex".into(),
+        message: "顺便改改".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (s2, r2) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&confirm_body), 5).unwrap();
+    assert_eq!(s2, 409);
+    assert!(r2["error"].as_str().unwrap().contains("等待用户批准"));
+
+    // 3. 目标恢复空闲后，fire-and-forget 发出不残留 deliveries 且推送脱敏历史事件
+    tb.rt.inner.lock().unwrap().state.panes[1].busy = false;
+    let ok_body = serde_json::to_vec(&SendRequestBody {
+        target: "Claude".into(),
+        message: "分析方案，密匙 sk-ant-api03-999999999999999999999999".into(),
+        wait: false,
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (s3, _) = loopback_http_json(tb.rt.port, &tb.rt.token, "POST", "/send", Some("t-agy"), None, Some(&ok_body), 5).unwrap();
+    assert_eq!(s3, 200);
+    assert!(tb.rt.inner.lock().unwrap().deliveries.is_empty());
+
+    let mut saw_history = false;
+    while let Ok((ev, val)) = tb.events_rx.recv_timeout(Duration::from_millis(300)) {
+        if ev == "desk:history-entry" {
+            saw_history = true;
+            assert_eq!(val["status"], "dispatched");
+            assert!(!val["messagePreview"].as_str().unwrap().contains("999999999999999999999999"));
+        }
+    }
+    assert!(saw_history, "应推送 desk:history-entry 事件");
+}
+
+#[test]
+fn fast_git_branch_reads_standard_and_worktree_gitdir() {
+    let root = std::env::temp_dir().join(format!("mesa-desk-git-{}", uuid::Uuid::new_v4()));
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/feat/collab-desk\n").unwrap();
+    let sub = repo.join("nested").join("dir");
+    fs::create_dir_all(&sub).unwrap();
+    assert_eq!(fast_git_branch(&sub.to_string_lossy()).as_deref(), Some("feat/collab-desk"));
+
+    // worktree 形式的 .git 指针文件
+    let wt = root.join("wt");
+    let wt_git = root.join("wt-gitdir");
+    fs::create_dir_all(&wt).unwrap();
+    fs::create_dir_all(&wt_git).unwrap();
+    fs::write(wt_git.join("HEAD"), "ref: refs/heads/desk/codex-01\n").unwrap();
+    fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
+    assert_eq!(fast_git_branch(&wt.to_string_lossy()).as_deref(), Some("desk/codex-01"));
+
+    let _ = fs::remove_dir_all(&root);
+}
