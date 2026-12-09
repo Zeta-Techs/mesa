@@ -39,7 +39,7 @@ import {
 import { createPortal } from "react-dom";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
 import AgentIcon from "./AgentIcon";
 import { ChatStopIcon } from "./PageFrame";
@@ -661,7 +661,7 @@ export default function ProjectTree({
     };
     load();
     let t: number | null = null;
-    const un = listen<{ kind: string }>("consult-event", (e) => {
+    const off = safeListen<{ kind: string }>("consult-event", (e) => {
       if (e.payload.kind === "step" || e.payload.kind === "text") return;
       if (t) window.clearTimeout(t);
       t = window.setTimeout(load, 300);
@@ -669,7 +669,7 @@ export default function ProjectTree({
     return () => {
       stale = true;
       if (t) window.clearTimeout(t);
-      void un.then((f) => f());
+      off();
     };
   }, [consultRootsSig, consultOpen?.id]);
   // 把对话拖进某一步（2026-11-20，chat-step-drag.ts）：pointer 事件自己跟手（HTML5 拖放会被 Tauri 原生文件拖放拦掉，

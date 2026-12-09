@@ -6,6 +6,7 @@
  */
 import { LIT_WATCH_SLOT } from "./skill-slots.ts";
 import { samePath } from "./path-utils.ts";
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from "./settings-storage.ts";
 import type { LitWatchFilterDto, ScheduleDto } from "./types.ts";
 
 // ===== DTO（对照 lit_watch.rs；新命令的类型在本文件就近声明） =====
@@ -47,7 +48,7 @@ const METRIC_CACHE_KEY = "ccode.journalMetricsByDoi";
 
 function metricCache(): Map<string, JournalMetricsDto | null> {
   try {
-    const raw = localStorage.getItem(METRIC_CACHE_KEY);
+    const raw = safeLocalGet(METRIC_CACHE_KEY);
     if (!raw) return new Map();
     const data = JSON.parse(raw) as Record<string, JournalMetricsDto | null>;
     return new Map(Object.entries(data));
@@ -66,7 +67,7 @@ export function cachedJournalMetric(doi: string): JournalMetricsDto | null | und
 
 /** 期刊表更新后清掉。旧数字是上一张表对出来的。 */
 export function forgetJournalMetrics() {
-  localStorage.removeItem(METRIC_CACHE_KEY);
+  safeLocalRemove(METRIC_CACHE_KEY);
 }
 
 export function rememberJournalMetrics(queries: { doi?: string }[], found: (JournalMetricsDto | null)[]) {
@@ -76,7 +77,7 @@ export function rememberJournalMetrics(queries: { doi?: string }[], found: (Jour
     if (doi) cache.set(doi, found[index] ?? null);
   });
   const kept = [...cache.entries()].slice(-800);
-  localStorage.setItem(METRIC_CACHE_KEY, JSON.stringify(Object.fromEntries(kept)));
+  safeLocalSet(METRIC_CACHE_KEY, JSON.stringify(Object.fromEntries(kept)));
 }
 
 export function journalMetricTone(kind: "if" | "quartile" | "top", quartile?: number | null): string {
@@ -854,21 +855,13 @@ export function parseLitWatchBodyOpen(raw: string | null | undefined): boolean {
 }
 
 export function readLitWatchBodyOpen(projectRoot: string): boolean {
-  try {
-    return parseLitWatchBodyOpen(
-      localStorage.getItem(litWatchBodyOpenKey(projectRoot)),
-    );
-  } catch {
-    return false;
-  }
+  return parseLitWatchBodyOpen(
+    safeLocalGet(litWatchBodyOpenKey(projectRoot)),
+  );
 }
 
 export function writeLitWatchBodyOpen(projectRoot: string, open: boolean): void {
-  try {
-    localStorage.setItem(litWatchBodyOpenKey(projectRoot), open ? "1" : "0");
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
+  safeLocalSet(litWatchBodyOpenKey(projectRoot), open ? "1" : "0");
 }
 
 /** 「我的积累」块的开合：按项目记住；没记过默认展开（攒下的就是要回来读的） */
@@ -877,19 +870,11 @@ function litReadingOpenKey(projectRoot: string): string {
 }
 
 export function readLitReadingOpen(projectRoot: string): boolean {
-  try {
-    return localStorage.getItem(litReadingOpenKey(projectRoot)) !== "0";
-  } catch {
-    return true;
-  }
+  return safeLocalGet(litReadingOpenKey(projectRoot)) !== "0";
 }
 
 export function writeLitReadingOpen(projectRoot: string, open: boolean): void {
-  try {
-    localStorage.setItem(litReadingOpenKey(projectRoot), open ? "1" : "0");
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
+  safeLocalSet(litReadingOpenKey(projectRoot), open ? "1" : "0");
 }
 
 /** 命中条目忽略表的 localStorage 键：字符串数组（内容哈希 id） */
@@ -898,7 +883,7 @@ export const LIT_DISMISSED_KEY = "ccode.litDismissed";
 export function loadLitDismissed(): Set<string> {
   try {
     const value: unknown = JSON.parse(
-      localStorage.getItem(LIT_DISMISSED_KEY) ?? "[]",
+      safeLocalGet(LIT_DISMISSED_KEY) ?? "[]",
     );
     if (!Array.isArray(value)) return new Set();
     return new Set(value.filter((v): v is string => typeof v === "string"));
@@ -913,10 +898,6 @@ export function dismissLitEntry(
   id: string,
 ): Set<string> {
   const next = new Set(cur).add(id);
-  try {
-    localStorage.setItem(LIT_DISMISSED_KEY, JSON.stringify([...next]));
-  } catch {
-    /* 写不进就只靠本次内存态 */
-  }
+  safeLocalSet(LIT_DISMISSED_KEY, JSON.stringify([...next]));
   return next;
 }

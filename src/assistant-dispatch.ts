@@ -616,24 +616,26 @@ export type DispatchPhase = "review" | "failed" | "stopped" | "accepted";
 export async function dispatchStatus(
   rec: DispatchRecord,
   projectPath: string,
-): Promise<{ text: string; tone: DispatchTone; phase?: DispatchPhase }> {
+): Promise<{ text: string; tone: DispatchTone; phase?: DispatchPhase; terminal?: boolean }> {
   if (rec.mode === "branch") {
     const path = rec.worktreePath;
+    if (!path) return { text: rec.note, tone: "idle", terminal: true };
     const ov = await readCodingOverview(projectPath).catch(() => null);
-    if (!ov || !path) return { text: rec.note, tone: "idle" };
+    if (!ov) return { text: rec.note, tone: "idle" };
     const tree = ov.worktrees.find((w) => samePath(w.path, path, IS_WINDOWS)) ?? null;
     const live = useAppStore.getState().terminalRunInputs.find((r) => r.running && !r.shell && pathWithin(r.cwd, path, IS_WINDOWS));
-    return codingDispatchStatus({
+    const res = codingDispatchStatus({
       tree,
       base: ov.baseBranch,
       baseAhead: rec.baseAhead,
       live: live ? { attention: live.attention } : null,
       reviewedBefore: rec.echoed === "review",
     });
+    return res.phase === "accepted" ? { ...res, terminal: true } : res;
   }
   if (rec.mode === "goal" && rec.taskId) {
     const task = await invoke<TaskDto | null>("task_get", { id: rec.taskId }).catch(() => null);
-    if (!task) return { text: "目标找不到了（可能删了）", tone: "idle" };
+    if (!task) return { text: "目标找不到了（可能删了）", tone: "idle", terminal: true };
     const map: Record<string, { text: string; tone: DispatchTone; phase?: DispatchPhase }> = {
       pending: { text: "记下了，还没开工", tone: "wait" },
       queued: { text: "排队中", tone: "wait" },
@@ -643,12 +645,19 @@ export async function dispatchStatus(
       failed: { text: "上次失败，需要处理", tone: "fail", phase: "failed" },
       stopped: { text: "停了，需要处理", tone: "wait", phase: "stopped" },
     };
-    return map[task.status] ?? { text: task.status, tone: "idle" };
+    const mapped = map[task.status] ?? { text: task.status, tone: "idle" };
+    const isTerminal =
+      Boolean(task.archivedAt) ||
+      task.status === "completed" ||
+      task.status === "rejected" ||
+      task.status === "cancelled" ||
+      task.status === "closed";
+    return isTerminal ? { ...mapped, terminal: true } : mapped;
   }
   if (rec.mode === "mail" && rec.mailId) {
     const mails = await invoke<ProjectMailDto[]>("mail_list", { projectRoot: projectPath }).catch(() => [] as ProjectMailDto[]);
     const mail = mails.find((m) => m.id === rec.mailId);
-    if (mail?.status === "withdrawn") return { text: "留话撤回了", tone: "idle" };
+    if (mail?.status === "withdrawn") return { text: "留话撤回了", tone: "idle", terminal: true };
     if (mail?.status === "pending") {
       const target = useAppStore.getState().terminalRunInputs.find((r) => r.runId === mail.toRun);
       if (!mail.toOpen || !target) return { text: "还没送到：那段对话关了，接回来才送得到", tone: "fail" };
@@ -658,20 +667,21 @@ export async function dispatchStatus(
   }
   // 已送到 / 接回对话开跑的：看那一步的工作副本此刻怎样
   const path = rec.worktreePath;
-  if (!path) return { text: rec.note, tone: "idle" };
+  if (!path) return { text: rec.note, tone: "idle", terminal: true };
   const live = useAppStore.getState().terminalRunInputs.find((r) => r.running && !r.shell && pathWithin(r.cwd, path, IS_WINDOWS));
   if (live?.attention === "working") return { text: "在做", tone: "live" };
   if (live?.attention === "confirm") return { text: "在做，停在等你确认", tone: "wait" };
   const ws = (await invoke<WorkspaceDto[]>("list_workspaces").catch(() => [] as WorkspaceDto[])).find((w) => samePath(w.worktreePath, path, IS_WINDOWS));
-  if (!ws) return { text: "工作副本不在了（可能已保存进项目并归档）", tone: "idle" };
+  if (!ws) return { text: "工作副本不在了（可能已保存进项目并归档）", tone: "idle", terminal: true };
   const health = await invoke<{ ahead: number; uncommitted: boolean }>("workspace_health", { id: ws.id }).catch(() => null);
-  return stepDispatchStatus({
+  const res = stepDispatchStatus({
     dispatchedAt: rec.at,
     baseAhead: rec.baseAhead,
     ahead: health ? health.ahead : null,
     mergedAt: ws.mergedAt ?? null,
     liveOpen: !!live,
   });
+  return res.phase === "accepted" || ws.status === "archived" ? { ...res, terminal: true } : res;
 }
 
 /**

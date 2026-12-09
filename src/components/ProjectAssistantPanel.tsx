@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { pollEvery } from "../polling";
 import {
   ArrowDown,
   ArrowRight,
@@ -911,17 +912,17 @@ export default function ProjectAssistantPanel({
     let stale = false;
     const refresh = () => {
       const since = briefSinceRef.current;
-      gatherBriefInput(projectPath, since)
+      return gatherBriefInput(projectPath, since)
         .then((input) => {
           if (!stale) setBrief({ lines: briefLines({ ...input, knowledgeEmpty: input.knowledgeEmpty && !draftDismissed(projectPath) }), asks: quickAsks(input), since });
         })
         .catch(() => {});
     };
-    if (helpTick > 0) refresh();
-    const timer = window.setInterval(refresh, 30_000);
+    if (helpTick > 0) void refresh();
+    const stopPoll = pollEvery(() => refresh(), 30_000);
     return () => {
       stale = true;
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [open, projectPath, helpTick, needsBrief]);
 

@@ -116,11 +116,14 @@ export function OfficialLoginModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.agentId, target?.bindingId]);
 
-  // 轮询正在进行的登录会话
+  // 轮询正在进行的登录会话（切去外部浏览器登录时窗口可能失焦，不按 document.hidden 停轮询；仅加 inFlight 互斥防慢响应叠调用）
   useEffect(() => {
     if (!target || !session || session.status !== "running") return;
     let alive = true;
+    let inFlight = false;
     const timer = window.setInterval(async () => {
+      if (!alive || inFlight) return;
+      inFlight = true;
       try {
         const next = await invoke<OfficialLoginSessionDto>("official_login_poll", {
           sessionId: session.sessionId,
@@ -136,6 +139,8 @@ export function OfficialLoginModal({
         }
       } catch {
         // 会话已结束或清理
+      } finally {
+        inFlight = false;
       }
     }, 650);
     return () => {

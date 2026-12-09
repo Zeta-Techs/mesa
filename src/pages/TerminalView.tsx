@@ -12,6 +12,7 @@ import {
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { safeListen } from "../safe-listen";
+import { safeLocalGet, safeLocalSet } from "../settings-storage";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
@@ -1087,7 +1088,7 @@ export const TerminalView = memo(function TerminalView({
     : (() => {
         try {
           return JSON.parse(
-            localStorage.getItem("ccode.lastLaunch") ?? "{}",
+            safeLocalGet("ccode.lastLaunch") ?? "{}",
           ) as Partial<{
             agentId: string;
             profileId: string;
@@ -1150,7 +1151,7 @@ export const TerminalView = memo(function TerminalView({
     if (hasOfficial && officialSt === null) return;
     const pick =
       settings?.defaultProfiles?.[agentId] ||
-      localStorage.getItem(`ccode.lastProfile.${agentId}`) ||
+      safeLocalGet(`ccode.lastProfile.${agentId}`) ||
       "";
     const remembered = profiles.find(
       (p) => p.id === pick && p.agent === agentId,
@@ -1381,6 +1382,8 @@ export const TerminalView = memo(function TerminalView({
   /** everVisible 同理（saveTerminalReplayNow 在生命周期回调里调用）；
    *  声明在 1665 行的 state 之前，赋值挪到其后（渲染期内联赋值） */
   const everVisibleRef = useRef(false);
+  /** 上次成功发起写盘的终端回放快照，内容未变时跳过重复写盘 */
+  const lastSavedReplayRef = useRef<{ tabId: string; text: string } | null>(null);
   const onOpenPathRef = useRef(onOpenPath);
   onOpenPathRef.current = onOpenPath;
   const onProgressRef = useRef(onProgress);
@@ -2077,7 +2080,7 @@ export const TerminalView = memo(function TerminalView({
     const targets = launchAgents
       .filter((a) => a.id !== source.agent && a.binaryPath)
       .map((a) => {
-        const remembered = localStorage.getItem(`ccode.lastProfile.${a.id}`);
+        const remembered = safeLocalGet(`ccode.lastProfile.${a.id}`);
         const prof =
           profiles.find((p) => p.id === remembered && p.agent === a.id) ?? profiles.find((p) => p.agent === a.id);
         return { agent: a.id, model: prof?.models[0] ?? null };
@@ -3553,10 +3556,10 @@ export const TerminalView = memo(function TerminalView({
         })
         .catch(() => {});
     void check(true);
-    const timer = window.setInterval(() => void check(false), 8000);
+    const stopPoll = pollEvery(() => check(false), 8000);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      stopPoll();
     };
   }, [grokLoginWatched, startedAt]);
   function dismissGrokLogin() {
@@ -4943,9 +4946,19 @@ export const TerminalView = memo(function TerminalView({
   function saveTerminalReplayNow() {
     if (!termRef.current || !everVisibleRef.current) return;
     const replay = terminalReplayText(bufferTailLines(400), 400);
-    if (replay.trim()) {
-      invoke("save_terminal_replay", { tabId, text: replay }).catch(() => {});
+    if (!replay.trim()) return;
+    if (
+      lastSavedReplayRef.current?.tabId === tabId &&
+      lastSavedReplayRef.current.text === replay
+    ) {
+      return;
     }
+    lastSavedReplayRef.current = { tabId, text: replay };
+    invoke("save_terminal_replay", { tabId, text: replay }).catch(() => {
+      if (lastSavedReplayRef.current?.text === replay) {
+        lastSavedReplayRef.current = null;
+      }
+    });
   }
 
   // 回放的存点：页面卸载（应用退出）、应用切后台/最小化、关窗守卫信号，
@@ -4962,7 +4975,10 @@ export const TerminalView = memo(function TerminalView({
       if (document.visibilityState === "hidden") save();
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const timer = setInterval(save, 30_000);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      save();
+    }, 30_000);
     return () => {
       window.removeEventListener("pagehide", save);
       window.removeEventListener("mesa:save-terminal-replays", onSaveAll);
@@ -6174,7 +6190,7 @@ export const TerminalView = memo(function TerminalView({
   }
 
   async function startSessionWatcher(filePath: string, agent: string) {
-    if (sessionWatchStartingRef.current) return;
+    if (sessionWatchStartingRef.current || !mountedRef.current) return;
     sessionWatchStartingRef.current = true;
     stopSessionWatcher();
     let retryTarget: { filePath: string; agent: string } | null = null;
@@ -6183,13 +6199,22 @@ export const TerminalView = memo(function TerminalView({
         agent,
         filePath,
       });
+      if (!mountedRef.current) {
+        invoke("unwatch_session", { watchId }).catch(() => {});
+        return;
+      }
       const unlisten = await listen(`session-changed-${watchId}`, () => {
-        void fetchConversation(true);
+        if (mountedRef.current) void fetchConversation(true);
       });
+      if (!mountedRef.current) {
+        unlisten();
+        invoke("unwatch_session", { watchId }).catch(() => {});
+        return;
+      }
       const ctx = linkCtxRef.current;
       if (!ctx || ctx.filePath !== filePath) {
         unlisten();
-        void invoke("unwatch_session", { watchId });
+        invoke("unwatch_session", { watchId }).catch(() => {});
         if (ctx?.filePath) retryTarget = { filePath: ctx.filePath, agent: ctx.agentId };
         return;
       }
@@ -6199,11 +6224,11 @@ export const TerminalView = memo(function TerminalView({
       void fetchConversation(true);
     } catch {
       // 文件监听不可用时保留签名轮询兜底，不阻断聊天。
-      setSyncState("polling");
+      if (mountedRef.current) setSyncState("polling");
     } finally {
       sessionWatchStartingRef.current = false;
     }
-    if (retryTarget) void startSessionWatcher(retryTarget.filePath, retryTarget.agent);
+    if (retryTarget && mountedRef.current) void startSessionWatcher(retryTarget.filePath, retryTarget.agent);
   }
 
   // ===== 聊天层结构化旁路（chat_channel.rs / chat-channel.ts，docs/design-chat-structured-channels.md）=====
@@ -7144,7 +7169,7 @@ export const TerminalView = memo(function TerminalView({
       if (res.model && res.model !== model) setModel(res.model);
       setLaunchModel(effectiveModel.trim() || null);
       launchRecordRef.current = { model: effectiveModel.trim(), effort: effortOverride?.trim() ?? "" };
-      localStorage.setItem(
+      safeLocalSet(
         "ccode.lastLaunch",
         JSON.stringify({ agentId, profileId, model: effectiveModel, cwd }),
       );
@@ -7162,9 +7187,9 @@ export const TerminalView = memo(function TerminalView({
         try {
           const key = `ccode.modelHistory.${agentId}.${profileId}`;
           const list = JSON.parse(
-            localStorage.getItem(key) ?? "[]",
+            safeLocalGet(key) ?? "[]",
           ) as string[];
-          localStorage.setItem(
+          safeLocalSet(
             key,
             JSON.stringify(
               [
@@ -7178,10 +7203,10 @@ export const TerminalView = memo(function TerminalView({
         }
       }
       // 记住各 Agent 上次使用的配置（会话恢复的兜底选择）
-      localStorage.setItem(`ccode.lastProfile.${agentId}`, profileId);
+      safeLocalSet(`ccode.lastProfile.${agentId}`, profileId);
       // 工作区记住上次配置（W3：worktree 目录下的启动）
       if (cwd.includes("/ccode/workspaces/")) {
-        localStorage.setItem(
+        safeLocalSet(
           `ccode.wsLast.${cwd}`,
           JSON.stringify({ agentId, profileId, model }),
         );

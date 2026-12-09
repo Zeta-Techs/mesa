@@ -12,6 +12,7 @@
 // - 出图工具每次调用记一条，聊天里的图下面写是哪个模型出的
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePolling } from "../polling";
 import { ChevronDown, X } from "lucide-react";
 import ImageModelPicker from "./ImageModelPicker";
 import ImageModelMark from "./ImageModelMark";
@@ -219,11 +220,7 @@ export function useChatImageGen({
   // 生成中（或还有没出完的）每 2 秒读一次调用记录，画进度
   const inflight = useMemo(() => inflightCalls(calls), [calls]);
   const polling = generating || inflight.length > 0;
-  useEffect(() => {
-    if (!polling || !tabId) return;
-    const t = window.setInterval(() => void loadCalls(), POLL_MS);
-    return () => window.clearInterval(t);
-  }, [polling, tabId, loadCalls]);
+  usePolling(() => loadCalls(), polling && tabId ? POLL_MS : null);
   // 新出完的几次记进耗时（下次估得更准）；挂上时已有的不重记
   const timedRef = useRef<Set<string> | null>(null);
   useEffect(() => {

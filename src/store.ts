@@ -1,4 +1,5 @@
 import { LAST_ASSISTANT_PROJECT_KEY } from "./assistant-dock";
+import { safeLocalGet, safeLocalSet } from "./settings-storage";
 import type { ProjectKind } from "./project-kind";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
@@ -93,7 +94,7 @@ let recentReposInFlight = false;
 function cachedRecentRepos(): RepoDto[] {
   try {
     const value = JSON.parse(
-      localStorage.getItem(RECENT_REPOS_CACHE_KEY) ?? "[]",
+      safeLocalGet(RECENT_REPOS_CACHE_KEY) ?? "[]",
     );
     return Array.isArray(value)
       ? value.filter(
@@ -107,11 +108,7 @@ function cachedRecentRepos(): RepoDto[] {
 }
 
 function loadOnboardingState(): OnboardingState {
-  try {
-    return parseOnboarding(localStorage.getItem(ONBOARDING_STORAGE_KEY));
-  } catch {
-    return parseOnboarding(null);
-  }
+  return parseOnboarding(safeLocalGet(ONBOARDING_STORAGE_KEY));
 }
 
 /** 应用设置（SettingsPage；后端 get_settings/update_settings 契约） */
@@ -1226,7 +1223,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const prev = get().recentRepos;
       const next = keepIfUnchanged(prev, recentRepos);
       if (next !== prev) {
-        localStorage.setItem(RECENT_REPOS_CACHE_KEY, JSON.stringify(next));
+        safeLocalSet(RECENT_REPOS_CACHE_KEY, JSON.stringify(next));
       }
       if (next !== prev || !get().recentReposLoaded || get().recentReposLoading) {
         set({ recentRepos: next, recentReposLoaded: true, recentReposLoading: false });
@@ -1251,14 +1248,14 @@ export const useAppStore = create<AppState>((set, get) => {
             ? { page: p, settingsOpen: false, sessionsSearchFocusReq: s.sessionsSearchFocusReq + 1 }
             : { page: p, settingsOpen: false },
         ),
-  navCollapsed: localStorage.getItem("ccode.navCollapsed") === "1",
+  navCollapsed: safeLocalGet("ccode.navCollapsed") === "1",
   setNavCollapsed: (collapsed) => {
-    localStorage.setItem("ccode.navCollapsed", collapsed ? "1" : "0");
+    safeLocalSet("ccode.navCollapsed", collapsed ? "1" : "0");
     set({ navCollapsed: collapsed });
   },
   toggleNavCollapsed: () =>
     set((s) => {
-      localStorage.setItem("ccode.navCollapsed", s.navCollapsed ? "0" : "1");
+      safeLocalSet("ccode.navCollapsed", s.navCollapsed ? "0" : "1");
       return { navCollapsed: !s.navCollapsed };
   }),
   chromeHidden: false,
@@ -1267,7 +1264,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set((s) => {
       const next = cycleBrandState(s);
       if (next.navCollapsed !== s.navCollapsed) {
-        localStorage.setItem("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
+        safeLocalSet("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
       }
       return { ...s, ...next };
     }),
@@ -1277,7 +1274,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set((s) => {
       const next = exitChromeHidden(s);
       if (next.navCollapsed !== s.navCollapsed) {
-        localStorage.setItem("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
+        safeLocalSet("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
       }
       return { ...s, ...next };
     }),
@@ -1285,7 +1282,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set((s) => {
       const next = toggleChromeHiddenState(s);
       if (next.navCollapsed !== s.navCollapsed) {
-        localStorage.setItem("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
+        safeLocalSet("ccode.navCollapsed", next.navCollapsed ? "1" : "0");
       }
       return { ...s, ...next };
     }),
@@ -1318,11 +1315,7 @@ export const useAppStore = create<AppState>((set, get) => {
     set((st) => {
       const next = { ...st.inboxDismissed };
       for (const it of items) next[it.key] = inboxSignature(it);
-      try {
-        localStorage.setItem(INBOX_DISMISSED_KEY, JSON.stringify(next));
-      } catch {
-        /* 隐私模式写不进就只靠本次内存态 */
-      }
+      safeLocalSet(INBOX_DISMISSED_KEY, JSON.stringify(next));
       return { inboxDismissed: next };
     }),
   depCheck: null,
@@ -1349,11 +1342,7 @@ export const useAppStore = create<AppState>((set, get) => {
   updateOnboarding: (patch) => {
     const onboarding = { ...get().onboarding, ...patch };
     set({ onboarding });
-    try {
-      localStorage.setItem(ONBOARDING_STORAGE_KEY, serializeOnboarding(onboarding));
-    } catch {
-      /* 存不下只影响下次启动：会重新判定，有连接即收起，不会反复打扰 */
-    }
+    safeLocalSet(ONBOARDING_STORAGE_KEY, serializeOnboarding(onboarding));
   },
   ackOnboarding: (id) => {
     const { onboarding, updateOnboarding } = get();
@@ -1582,11 +1571,7 @@ export const useAppStore = create<AppState>((set, get) => {
       toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
       return;
     }
-    try {
-      localStorage.setItem(LAST_ASSISTANT_PROJECT_KEY, path);
-    } catch {
-      /* 本地存储不可用只影响下次默认回找 */
-    }
+    safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
     const st0 = get();
     if (
       st0.page === "workspaces" &&

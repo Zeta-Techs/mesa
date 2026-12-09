@@ -555,12 +555,18 @@ function FileTree({
           invoke("unwatch_dir", { id: watchId }).catch(() => {});
           return;
         }
-        unlisten = await listen(`fs-changed-${watchId}`, () => {
+        const fn = await listen(`fs-changed-${watchId}`, () => {
+          if (cancelled) return;
           // 就地重载根与已展开目录（不清缓存，旧内容保持显示直到新数据到达，避免闪烁）
           for (const p of [root, ...expandedRef.current]) void load(p);
           void loadGitMap();
           onFsEvent?.();
         });
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
       } catch {
         // 监听失败（目录不可读等）退回手动刷新
       }

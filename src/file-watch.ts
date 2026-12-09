@@ -43,7 +43,14 @@ export function useFileVersion(path: string | null | undefined, enabled = true):
           invoke("unwatch_dir", { id: watchId }).catch(() => {});
           return;
         }
-        unlisten = await listen(`fs-changed-${watchId}`, () => setVersion((v) => v + 1));
+        const fn = await listen(`fs-changed-${watchId}`, () => {
+          if (!cancelled) setVersion((v) => v + 1);
+        });
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
       } catch {
         // 监听不了（文件夹不可读等）：退回重开预览才更新
       }

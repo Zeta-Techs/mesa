@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import ConsultView from "../components/ConsultView";
 import ConsultListSection from "../components/ConsultListSection";
 import type { ConsultEvent, ConsultListItem } from "../consult";
@@ -445,14 +446,14 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
     if (!visible) return;
     reloadConsults();
     let t: number | null = null;
-    const un = listen<ConsultEvent>("consult-event", (e) => {
+    const off = safeListen<ConsultEvent>("consult-event", (e) => {
       if (e.payload.kind === "step" || e.payload.kind === "text") return;
       if (t) window.clearTimeout(t);
       t = window.setTimeout(reloadConsults, 300);
     });
     return () => {
       if (t) window.clearTimeout(t);
-      void un.then((f) => f());
+      off();
     };
   }, [visible, reloadConsults]);
 

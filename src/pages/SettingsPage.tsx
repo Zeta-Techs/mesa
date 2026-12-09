@@ -36,6 +36,7 @@ import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { openSystemPermissionGuide, SystemPermissionsPanel } from "../components/SystemPermissionDialog";
 import { applyTheme, useAppStore } from "../store";
@@ -888,7 +889,7 @@ export default function SettingsPage({
   }, [visible, activeSection]);
   useEffect(() => {
     if (!visible) return;
-    const un = listen<{ credible?: boolean; empty?: boolean }>(
+    return safeListen<{ credible?: boolean; empty?: boolean }>(
       "inst-session-captured",
       (e) => {
         // 入口页一打开的 pre-auth Cookie 也算「保存」，但真取全文只会报会话过期——
@@ -906,9 +907,6 @@ export default function SettingsPage({
         void loadInstStatus();
       },
     );
-    return () => {
-      void un.then((f) => f());
-    };
   }, [visible]);
 
   /** 出网代理检测：后端读系统代理/环境变量/常见端口，候选点选才写入 */

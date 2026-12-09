@@ -2061,6 +2061,7 @@ function App() {
   // 桌面上点通知（无论正文还是横幅）= 仅激活窗口，跳转由下方「待确认提醒条」补位。
   const setFocusTabReq = useAppStore((s) => s.setFocusTabReq);
   useEffect(() => {
+    let cancelled = false;
     let unregister: (() => void) | undefined;
     registerActionTypes([
       {
@@ -2073,6 +2074,7 @@ function App() {
       },
     ]).catch(() => {});
     onAction((notification) => {
+      if (cancelled) return;
       getCurrentWindow()
         .setFocus()
         .catch(() => {});
@@ -2102,10 +2104,19 @@ function App() {
       })();
     })
       .then((listener) => {
-        unregister = () => listener.unregister();
+        if (cancelled) {
+          void listener.unregister();
+          return;
+        }
+        unregister = () => {
+          void listener.unregister();
+        };
       })
       .catch(() => {});
-    return () => unregister?.();
+    return () => {
+      cancelled = true;
+      unregister?.();
+    };
   }, [setPage, setFocusTabReq]);
 
   // 待确认跳转提醒条（2026-09-15）：插件桌面端的通知是 fire-and-forget——没有动作按钮、
@@ -2124,11 +2135,12 @@ function App() {
     }
   }, [terminalRunInputs]);
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     let timer: number | undefined;
     void getCurrentWindow()
       .onFocusChanged(({ payload: focused }) => {
-        if (!focused) return;
+        if (cancelled || !focused) return;
         const confirms = useAppStore
           .getState()
           .terminalRunInputs.filter((r) => r.attention === "confirm");
@@ -2144,10 +2156,12 @@ function App() {
         timer = window.setTimeout(() => setConfirmHint(null), 10_000);
       })
       .then((fn) => {
-        unlisten = () => fn();
+        if (cancelled) fn();
+        else unlisten = () => fn();
       })
       .catch(() => {});
     return () => {
+      cancelled = true;
       unlisten?.();
       window.clearTimeout(timer);
     };
@@ -2340,8 +2354,7 @@ function App() {
   // 目标产出待验收 → OS 通知（runs.rs 的 goal-review-ready；回合结束冻结后提升待验收时发出）。
   // 交互式 CLI 交付后不退出进程，没有这个通知用户无从知道可以验收了。
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen<{
+    return safeListen<{
       taskId: string;
       runId: string;
       goalName: string;
@@ -2355,10 +2368,7 @@ function App() {
         "Agent 已完成一轮，去看看要不要写进项目",
         { projectRoot: e.payload.projectRoot, taskId: e.payload.taskId },
       );
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => unlisten?.();
+    });
   }, []);
 
   // 启动底色跟随主题：把「浅色与否」持久化给 index.html 首帧前的同步脚本读
@@ -2595,6 +2605,7 @@ function App() {
     // 启动那次与本 effect 同时发出，起点按挂载时刻算，启动失败时不会一回前台就再查
     let lastAttempt = Date.now();
     const maybeCheck = (minGapMs: number) => {
+      if (document.hidden) return;
       const s = useAppStore.getState();
       const now = Date.now();
       if (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
+import { pollEvery } from "../polling";
 import { sendSystemNotification } from "../system-notification";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
@@ -151,10 +152,10 @@ export function useAppInbox({
         })
         .catch(() => {});
     if (helpAttentionSig) void pullHelp();
-    const timer = helpAnyWorking ? window.setInterval(() => void pullHelp(), 20_000) : null;
+    const stopPoll = helpAnyWorking ? pollEvery(() => pullHelp(), 20_000) : null;
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearInterval(timer);
+      stopPoll?.();
     };
   }, [helpAttentionSig, helpAnyWorking]);
 

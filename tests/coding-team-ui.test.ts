@@ -242,3 +242,68 @@ test("编程概况：要你里合并冲突、等确认、看改动各一个按�
     await act(async () => root.unmount());
   });
 });
+
+test("派活单进度轮询：进行中起 10s 轮询，进入已验收终态后立即注销定时器不再空跑", async () => {
+  let taskStatus = "running";
+  await withDom(
+    async (cmd) => (cmd === "task_get" ? { id: "t-1", status: taskStatus, archivedAt: null } : []),
+    async ({ doc, win, rootEl, mod }) => {
+      const { createElement, act, createRoot, WorkOrderCard } = mod;
+      const activeTimers = new Set<number>();
+      let nextId = 500;
+      const origSetInterval = win.setInterval.bind(win);
+      const origClearInterval = win.clearInterval.bind(win);
+      let latestTick: (() => void) | null = null;
+      win.setInterval = (((fn: TimerHandler, ms?: number) => {
+        if (ms === 10_000 && typeof fn === "function") {
+          const id = ++nextId;
+          activeTimers.add(id);
+          latestTick = fn as () => void;
+          return id;
+        }
+        return origSetInterval(fn, ms);
+      }) as unknown) as typeof win.setInterval;
+      win.clearInterval = (((id?: number) => {
+        if (id !== undefined && activeTimers.delete(id)) return;
+        origClearInterval(id);
+      }) as unknown) as typeof win.clearInterval;
+
+      const root = createRoot(rootEl);
+      await act(async () => {
+        root.render(
+          createElement(WorkOrderCard, {
+            order: { target: "goal", step: null, title: "整理表格", task: "汇总实验表", done: "输出 csv" },
+            record: {
+              at: new Date().toISOString(),
+              target: "goal",
+              step: null,
+              title: "整理表格",
+              mode: "goal",
+              taskId: "t-1",
+              note: "已记成目标",
+            },
+            projectPath: "/repo/research",
+            workMode: "research",
+            onDispatch: async () => {},
+          }),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      assert.ok((doc.body.textContent ?? "").includes("现在：在做"));
+      assert.equal(activeTimers.size, 1, "运行中应挂载 1 个 10s 轮询定时器");
+
+      // 目标变为已验收终态后，触发一次轮询刷新，应自动清理 10s 定时器
+      taskStatus = "completed";
+      await act(async () => {
+        latestTick?.();
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      assert.ok((doc.body.textContent ?? "").includes("已验收"));
+      assert.equal(activeTimers.size, 0, "进入已验收终态后必须停掉 10s 定时器");
+
+      await act(async () => root.unmount());
+    },
+  );
+});
