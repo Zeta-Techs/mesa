@@ -4534,8 +4534,13 @@ fn git_text_selected(cwd: &str, command: &[&str], paths: &[String]) -> Result<St
     // 统一走二进制解析（GUI 打包版短 PATH 兜底），解析不到再退回裸名
     let git = agents::resolve_binary("git").unwrap_or_else(|| PathBuf::from("git"));
     let mut cmd = crate::process::background_command(git);
+    if crate::git_info::is_readonly_git_args(command) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
     cmd.arg("-C")
         .arg(cwd)
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .arg("--literal-pathspecs")
         .args(command)
         .arg("--")

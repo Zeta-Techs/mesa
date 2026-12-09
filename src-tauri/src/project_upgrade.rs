@@ -56,7 +56,11 @@ fn commit_gitignore_only(root: &Path) -> Result<(), String> {
     if !root.join(".git").exists() {
         return Ok(());
     }
-    let status = crate::process::background_command("git")
+    let git = crate::agents::resolve_binary("git").unwrap_or_else(|| std::path::PathBuf::from("git"));
+    let status = crate::process::background_command(&git)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(["status", "--porcelain", "--", ".gitignore"])
         .current_dir(root)
         .output()
@@ -64,7 +68,9 @@ fn commit_gitignore_only(root: &Path) -> Result<(), String> {
     if !status.status.success() || String::from_utf8_lossy(&status.stdout).trim().is_empty() {
         return Ok(());
     }
-    let add = crate::process::background_command("git")
+    let add = crate::process::background_command(&git)
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(["add", "--", ".gitignore"])
         .current_dir(root)
         .output()
@@ -72,8 +78,11 @@ fn commit_gitignore_only(root: &Path) -> Result<(), String> {
     if !add.status.success() {
         return Ok(());
     }
-    let _ = crate::process::background_command("git")
+    let _ = crate::process::background_command(&git)
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args([
+            "-c",
+            "core.quotepath=false",
             "-c",
             "user.name=Mesa",
             "-c",

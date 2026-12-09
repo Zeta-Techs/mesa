@@ -282,6 +282,9 @@ fn run_git_cmd(
 ) -> Result<GitOutput, String> {
     let git = crate::agents::resolve_binary("git").ok_or("找不到 git 可执行文件")?;
     let mut cmd = crate::process::background_command(git);
+    if crate::git_info::is_readonly_git_args(args) {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
     cmd.arg("-C")
         .arg(repo)
         .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])

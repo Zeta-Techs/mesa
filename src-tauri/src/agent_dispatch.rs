@@ -151,9 +151,12 @@ fn clip_chars(s: &str, cap: usize) -> String {
 }
 
 fn run_git_ro(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::process::background_command("git");
+    let git = crate::agents::resolve_binary("git").unwrap_or_else(|| PathBuf::from("git"));
+    let mut cmd = crate::process::background_command(git);
     cmd.current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(args);
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -842,6 +845,41 @@ mod tests {
             &["src/a.ts".into()],
         );
         assert_eq!(unv.status, "unverifiable");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn git_delta_preserves_utf8_chinese_filenames_without_octal_escapes() {
+        let Some(git) = crate::agents::resolve_binary("git") else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!(
+            "mesa-dispatch-utf8-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(tmp.join("manuscript")).unwrap();
+        let init = crate::process::background_command(&git)
+            .current_dir(&tmp)
+            .args(["init"])
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+
+        let cwd = tmp.to_string_lossy().into_owned();
+        let baseline = capture_git_baseline(&cwd);
+        fs::write(tmp.join("manuscript/综述初稿.md"), "# 初稿\n").unwrap();
+        let delta = compute_git_delta(&cwd, baseline.as_ref());
+        assert_eq!(delta.touched_paths, vec!["manuscript/综述初稿.md".to_string()]);
+        assert!(
+            check_scope_violations(
+                &delta.touched_paths,
+                &["manuscript/综述初稿.md".into()],
+                ReadonlyCapability::Writable,
+            )
+            .is_empty()
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

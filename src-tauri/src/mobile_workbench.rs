@@ -1394,6 +1394,9 @@ struct DiffSourceDto {
 fn git_diff_for_dir(git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (String, bool) {
     let mut cmd = crate::process::background_command(git_bin);
     cmd.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(["diff", "--no-color", "--stat=80", "-p", "HEAD"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -1406,6 +1409,9 @@ fn git_diff_for_dir(git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (
     if !has_uncommitted && fallback_last_commit {
         let mut cmd2 = crate::process::background_command(git_bin);
         cmd2.current_dir(dir)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(["-c", "core.quotepath=false"])
+            .args(crate::git_info::PLATFORM_GIT_CONFIG)
             .args(["show", "--no-color", "--stat=80", "-p", "HEAD"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -1421,6 +1427,9 @@ fn git_diff_for_dir(git_bin: &Path, dir: &Path, fallback_last_commit: bool) -> (
 fn git_worktree_has_changes(git_bin: &Path, dir: &Path) -> bool {
     let mut cmd = crate::process::background_command(git_bin);
     cmd.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(["status", "--porcelain", "-uno"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
