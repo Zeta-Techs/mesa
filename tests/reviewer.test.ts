@@ -8,11 +8,11 @@ import {
   summarizeFindingPriorities,
 } from "../src/reviewer.ts";
 
-test("isReviewerInspectAgent allows only the 4 process-level readonly agents", () => {
-  for (const ok of ["claude-code", "codex", "kimi", "grok"]) {
+test("isReviewerInspectAgent allows only the 5 process-level readonly agents", () => {
+  for (const ok of ["claude-code", "codex", "kimi", "grok", "agy"]) {
     assert.equal(isReviewerInspectAgent(ok), true);
   }
-  for (const bad of ["qwen", "gemini", "opencode", "cursor", "codebuddy", "agy"]) {
+  for (const bad of ["qwen", "gemini", "opencode", "cursor", "codebuddy"]) {
     assert.equal(isReviewerInspectAgent(bad), false);
   }
 });

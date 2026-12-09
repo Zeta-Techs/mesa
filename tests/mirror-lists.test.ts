@@ -20,6 +20,7 @@ import { parseCapsOverrideForm } from "../src/model-caps-override.ts";
 import { packStepsForProject } from "../src/pack-add.ts";
 import { parsePricingFile, pricingRowProblem, serializePricingRows } from "../src/pricing-rows.ts";
 import { INSPECT_AGENTS as ASSISTANT_INSPECT } from "../src/project-assistant.ts";
+import { REVIEWER_INSPECT_AGENTS } from "../src/reviewer.ts";
 import { splitLaunchPrompt } from "../src/project-context.ts";
 import { assignMemberAvatars, shortStepName } from "../src/project-group.ts";
 import { readerReuseKey, type GlossaryEntry } from "../src/reader.ts";
@@ -45,12 +46,13 @@ function rustUsizeConst(file: string, name: string): number {
 
 const contracts = JSON.parse(readFileSync("tests/fixtures/mirror-contracts.json", "utf8"));
 
-test("能只读看项目的四家：研讨、项目助手、侧边提问与后端两处一致", () => {
+test("能只读看项目的五家：研讨、项目助手、审稿人、侧边提问与后端两处一致", () => {
   const rustConsult = rustList("consult.rs", "INSPECT_AGENTS");
   assert.deepEqual(rustList("ask_aside.rs", "NATIVE_INSPECT_AGENTS"), rustConsult);
   assert.deepEqual([...CONSULT_INSPECT], rustConsult);
   assert.deepEqual([...ASSISTANT_INSPECT], rustConsult);
   assert.deepEqual([...ASIDE_NATIVE_AGENTS], rustConsult);
+  assert.deepEqual([...REVIEWER_INSPECT_AGENTS], rustConsult);
 });
 
 test("网关余额出卡的站点名单与后端 gateway_balance.rs 一致", () => {

@@ -14,8 +14,8 @@ export type AsideProfileLike = Pick<Profile, "id" | "agent" | "name" | "models">
   lastUsedAt?: string | null;
 };
 
-/** 支持进程级只读无头调用的 4 家 Agent（与 src-tauri/src/ask_aside.rs NATIVE_INSPECT_AGENTS 同口径） */
-export const ASIDE_NATIVE_AGENTS = ["claude-code", "codex", "kimi", "grok"] as const;
+/** 支持进程级只读无头调用的 5 家 Agent（与 src-tauri/src/ask_aside.rs NATIVE_INSPECT_AGENTS 同口径） */
+export const ASIDE_NATIVE_AGENTS = ["claude-code", "codex", "kimi", "grok", "agy"] as const;
 
 /** 单条线程送给后端的最大追问轮数（与后端 HISTORY_TURNS_CAP 对齐） */
 export const ASIDE_HISTORY_LIMIT = 8;

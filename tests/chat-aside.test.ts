@@ -133,8 +133,8 @@ describe("canAskAside & hints", () => {
     assert.match(asideMethodHint("codex"), /Codex 只读分身 \/ 副本/);
     assert.match(asideMethodHint("kimi"), /Kimi Code 只读副本/);
     assert.match(asideMethodHint("grok"), /Grok Build 只读副本/);
+    assert.match(asideMethodHint("agy"), /Antigravity CLI 只读副本/);
     assert.match(asideMethodHint("gemini"), /代答/);
-    assert.match(asideMethodHint("agy"), /代答/);
   });
 
   it("formats mode badges for all four backend paths", () => {
@@ -229,12 +229,13 @@ describe("buildAsideModelGroups & resolveAsideModelOverride", () => {
     const groups = buildAsideModelGroups(profiles, ["p-hidden"], ["claude-code", "gemini", "agy"]);
     assert.deepEqual(
       groups.map((g) => g.profileId),
-      ["p-claude", "p-agy", "p-gem"],
+      ["p-agy", "p-claude", "p-gem"],
     );
     assert.equal(groups[0].canInspectFiles, true);
-    assert.equal(groups[0].options.length, 2);
-    assert.equal(groups[1].canInspectFiles, false);
-    assert.deepEqual(groups[1].options, [{ profileId: "p-agy", model: null, label: "默认模型" }]);
+    assert.deepEqual(groups[0].options, [{ profileId: "p-agy", model: null, label: "默认模型" }]);
+    assert.equal(groups[1].canInspectFiles, true);
+    assert.equal(groups[1].options.length, 2);
+    assert.equal(groups[2].canInspectFiles, false);
   });
 
   it("validates saved override and gracefully falls back when profile or model is removed", () => {

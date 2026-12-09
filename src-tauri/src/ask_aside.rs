@@ -107,7 +107,7 @@ fn default_true() -> bool {
 }
 
 /// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 4 家 Agent
-pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok"];
+pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok", "agy"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

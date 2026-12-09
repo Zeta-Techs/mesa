@@ -459,6 +459,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-09 · Antigravity 官方号经 `agy acp` 物理只读通道纳入进程级只读五家（`INSPECT_AGENTS`）
+
+2026-12-09 在 `agy 1.5.27` 隔离目录实机验证：`agy -p` 非交互模式仍无法限制写盘（`ai::inspect_readonly_args("agy")` 维持 `None` 防误用），而官方 `agy acp` 在 `default` 模式（不传 `--dangerously-skip-permissions`、不切 `plan` 免在 `brain/` 写 `implementation_plan.md`）下，读/搜工具免审批直接执行、任何写文件（`edit`）或执行命令（`execute`）均发 `session/request_permission`，宿主硬回 `deny`/`cancelled` 后零文件写入且 `~/.gemini/antigravity-cli/acp-auth-state.json` 原封不动。据此新增 `src-tauri/src/agy_readonly.rs` 在 `ai::ai_inspect_readonly` 中接管 `agy`，并同步扩展前后端 6 处只读名单（`consult` / `ask_aside` / `project-assistant` / `reviewer`），让 Antigravity 官方账号合规进入研讨、只读审稿人、项目群专家与侧边提问（后台静默起名/翻译仍维持跳过 `agy` 的既有红线）。
+
 ### 2026-12-09 · 性能三项实测结论：保留 Monaco 闲时预加载，修复切窗 4 处重绘与静置 Git/端口空跑
 
 针对前期性能盘点里 3 项未实测项完成真实环境量化验证并据此落锤：① **保留 `IDLE_PRELOADS`（Monaco / PDF 预加载）**：在真实无头 Chrome（无虚拟时间量化）加载生产产物实测 `monaco` + `FilePreviewEditor` 合计耗时 103.4 ms（+14.4 MB 堆），`PdfContinuousView` 10.8 ms，`longTasksMs = []`（零 >50ms 主线程长任务），不构成开机卡顿源，按数据否决砍预加载；② **修复切回窗口 4 处状态去重缺口**：`src/store.ts` 切窗并发拉取的 `loadAll`（`agents` 未去重）、`loadSettings`（无条件 `set` + 重刷主题变量）、`loadProjects` 与 `loadRecentRepos`（每次翻转 `recentReposLoading` 两次并重写 `localStorage`）补齐值比对与零通知快路径；③ **消除静置空跑子进程**：实测 Mesa Dev 静置 20 秒出现 82.4% CPU 尖峰与 6 并发 `git` 子进程，根因是右侧改动面板收起时仍传工作台整体 `visible` 导致每 8 秒全量跑 `git_status` + `workspace_diff`，以及单聊静置时每 10 秒跑 `list_listening_ports`（`lsof`）。经 `gitPanelPollIntervalMs` / `backgroundTasksPollIntervalMs` 按面板展开态与运行态门控，彻底静置时零定期子进程，展开面板或有运行任务/文件监听事件时即时响应。

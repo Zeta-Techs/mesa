@@ -208,8 +208,8 @@ export function isReviewAsk(question: string): boolean {
   return (REVIEW_RE.test(q) && !EDIT_RE.test(q)) || VAGUE_RE.test(q);
 }
 
-/** 目前能只读查看项目文件的 Agent：进程级只读已实证的四家（后端 ai::inspect_readonly_args 同口径） */
-export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok"];
+/** 目前能只读查看项目文件的 Agent：进程级只读已实证的五家（含 `agy acp` 宿主硬拒写权限） */
+export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok", "agy"];
 
 /** 支持第一档真 Agent 持久会话 + MCP 工具的 CLI（含其下所有第三方网关连接；后端 ai::assistant_tier1_supported 同口径） */
 export const TIER1_ASSISTANT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi"];

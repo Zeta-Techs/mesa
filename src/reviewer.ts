@@ -4,8 +4,8 @@
 
 export const REVIEWER_BINDING_SLOT = "reviewer";
 
-/** 进程级只读四家（与 Rust `consult::INSPECT_AGENTS` 严格镜像） */
-export const REVIEWER_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok"]);
+/** 进程级只读五家（与 Rust `consult::INSPECT_AGENTS` 严格镜像） */
+export const REVIEWER_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok", "agy"]);
 
 export interface ReviewerFindingDto {
   location?: string | null;

@@ -1952,6 +1952,12 @@ pub(crate) fn ai_inspect_readonly(
     }
 
     let prompt = format!("{}{}", image_prompt_note(&profile.agent, images), prompt);
+    if profile.agent == "agy" {
+        return crate::agy_readonly::inspect_readonly_with_profile(
+            profile, model.as_deref(), preferred, effort, project_root, &dirs, &prompt, images,
+            if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT }, INSPECT_TIMEOUT, on_line, notify_run_started,
+        );
+    }
     let claude_version = (profile.agent == "claude-code").then(|| agents::cli_version("claude-code")).flatten();
     let kimi_guard = if profile.agent == "kimi" && agents::kimi_variant() != Some("legacy") {
         Some(write_kimi_inspect_agent_file()?)
@@ -2710,29 +2716,6 @@ fn acp_rpc_error(msg: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn acp_encode_images(images: &[String]) -> Vec<(&'static str, String)> {
-    use base64::Engine;
-    const MAX_BYTES: u64 = 10 * 1024 * 1024;
-    let mut out = Vec::new();
-    for path in images.iter().take(4) {
-        let p = std::path::Path::new(path);
-        let mime = match p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
-            Some("png") => "image/png",
-            Some("jpg" | "jpeg") => "image/jpeg",
-            Some("gif") => "image/gif",
-            Some("webp") => "image/webp",
-            _ => continue,
-        };
-        let Ok(meta) = fs::metadata(p) else { continue };
-        if meta.len() == 0 || meta.len() > MAX_BYTES {
-            continue;
-        }
-        let Ok(bytes) = fs::read(p) else { continue };
-        out.push((mime, base64::engine::general_purpose::STANDARD.encode(&bytes)));
-    }
-    out
-}
-
 struct AcpAssistantProtocolReq<'a> {
     project_root: &'a std::path::Path,
     extra_dirs: &'a [String],
@@ -3199,7 +3182,7 @@ fn run_acp_assistant_protocol(
 
     // 5. 拼装 prompt（首轮带系统提示词与额外工作副本目录参考；支持多模态图片块直传）
     let encoded_images = if supports_image && !req.images.is_empty() {
-        acp_encode_images(req.images)
+        crate::agy_readonly::encode_images(req.images)
     } else {
         Vec::new()
     };

@@ -8,8 +8,8 @@ import type { VendorId } from "./vendor-icon.ts";
 import { isScratchCwd } from "./quick-chat.ts";
 import { samePath } from "./path-utils.ts";
 
-/** 能看项目的 CLI 外壳（与后端 consult.rs INSPECT_AGENTS 镜像）：进程级只读已实证的四家 */
-export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok"];
+/** 能看项目的 CLI 外壳（与后端 consult.rs INSPECT_AGENTS 镜像）：进程级只读已实证的五家 */
+export const INSPECT_AGENTS: readonly string[] = ["claude-code", "codex", "kimi", "grok", "agy"];
 export const MIN_MEMBERS = 2;
 export const MAX_MEMBERS = 4;
 export const MAX_MATERIALS = 8;

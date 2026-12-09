@@ -967,14 +967,14 @@ mod tests {
     }
 
     #[test]
-    fn reviewer_slot_rejects_non_inspect_agents_and_accepts_four_inspect_agents() {
-        for ok in ["claude-code", "codex", "kimi", "grok"] {
+    fn reviewer_slot_rejects_non_inspect_agents_and_accepts_five_inspect_agents() {
+        for ok in ["claude-code", "codex", "kimi", "grok", "agy"] {
             assert!(
                 crate::projects::validate_slot_agent("reviewer", ok).is_ok(),
                 "{ok} 应允许绑定为审稿人"
             );
         }
-        for bad in ["qwen", "gemini", "opencode", "cursor", "codebuddy", "agy"] {
+        for bad in ["qwen", "gemini", "opencode", "cursor", "codebuddy"] {
             assert!(
                 crate::projects::validate_slot_agent("reviewer", bad).is_err(),
                 "{bad} 不支持进程级只读，必须拒绝绑定为审稿人"

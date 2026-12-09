@@ -68,7 +68,7 @@ test("候选：能看项目按 CLI 外壳定，与接的模型无关", () => {
   assert.equal(glm.family, "zhipu");
   assert.equal(opts.find((o) => o.agentId === "kimi")!.canRead, true);
   assert.equal(opts.find((o) => o.agentId === "grok")!.canRead, true);
-  assert.equal(opts.find((o) => o.agentId === "agy")!.canRead, false);
+  assert.equal(opts.find((o) => o.agentId === "agy")!.canRead, true, "Antigravity CLI 通过 ACP 硬拒写权限支持物理只读");
   assert.equal(opts.find((o) => o.profileId === "gem")!.canRead, false);
   assert.equal(opts.find((o) => o.profileId === "gw:direct-1")!.canRead, true, "直连网关 gw: 自带物理只读引擎，可看项目");
 });

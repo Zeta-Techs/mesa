@@ -1447,6 +1447,7 @@ src-tauri/src/
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
   agents/official_auth.rs    # 官方账号只读登录态探测（auth 文件与套餐识别）与 CLI 本地配置文件残留密钥冲突备份清理（2026-12-08 自 agents.rs 拆出）
+  agy_readonly.rs            # Antigravity CLI 官方账号物理只读核查通道（未修改 `agy acp` default 模式 + 宿主 fail-closed 硬拒所有写/执行审批 + 多模态图与流式推送，供 ai::ai_inspect_readonly 调度）
   agents.rs                  # 适配器分发入口 + resolve_binary 二进制解析（GUI 短 PATH 兜底；Windows 最后再查注册表 PATH，接住 winget 无开发者模式时只改 PATH 的安装；resolve_binary_all 列全部候选给占位程序场景）+ readonly_launch_args（聊想法只读注入）；
                              # 官方账号 Codex：apply_official_inject 必带 -c model_provider="openai"（内置 ChatGPT 渠道；磁盘
                              #   config.toml 的网关默认会盖过订阅，不得省略；只影响本进程、不写 model_providers 块）；

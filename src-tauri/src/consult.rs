@@ -867,8 +867,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::Emitter;
 
-/// 能看项目的 CLI 外壳：进程级只读已实证的四家（ai::inspect_readonly_args；与前端 consult.ts INSPECT_AGENTS 镜像）
-pub(crate) const INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok"];
+/// 能看项目的 CLI 外壳：进程级只读已实证的五家（含 `agy acp` 宿主硬拒写权限；与前端 consult.ts INSPECT_AGENTS 镜像）
+pub(crate) const INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok", "agy"];
 pub const EVENT: &str = "consult-event";
 
 struct Call {
@@ -2197,8 +2197,8 @@ mod tests {
             vec![
                 input("Claude", "claude-code"),
                 input("Kimi", "kimi"),
-                input("Grok", "grok"),
                 input("Agy", "agy"),
+                input("Gemini", "gemini"),
             ],
             1,
             None,

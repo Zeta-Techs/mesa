@@ -4039,11 +4039,11 @@ pub(crate) fn slot_allows_direct_gateway(project_root: &Path, slot: &str) -> boo
     false
 }
 
-/// 槽位对 Agent 能力的限制（P3 §9：审稿人固定只读，只能绑进程级只读四家 INSPECT_AGENTS）
+/// 槽位对 Agent 能力的限制（P3 §9：审稿人固定只读，只能绑进程级只读五家 INSPECT_AGENTS）
 pub(crate) fn validate_slot_agent(slot: &str, agent: &str) -> Result<(), String> {
     if slot == "reviewer" && !crate::consult::INSPECT_AGENTS.contains(&agent) {
         return Err(format!(
-            "审稿人必须保持进程级只读看文件，仅支持 Claude Code / Codex / Kimi / Grok 四家，暂不支持 {agent}"
+            "审稿人必须保持进程级只读看文件，仅支持 Claude Code / Codex / Kimi / Grok / Antigravity 五家，暂不支持 {agent}"
         ));
     }
     Ok(())

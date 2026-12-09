@@ -1309,11 +1309,11 @@ export default function ProjectAgentsView({
                   );
                 const revNote = revSameAsDefault
                   ? "专门查初稿和定稿提意见、按 P0/P1/P2 分级且支持直接看图；当前与项目默认同源，建议换一家异构模型或直连网关避开盲区"
-                  : "专门查初稿和定稿提意见、按 P0/P1/P2 分级且不改文件（支持直连网关或 Claude Code / Codex / Kimi / Grok，选视觉模型可直接审图）";
+                  : "专门查初稿和定稿提意见、按 P0/P1/P2 分级且不改文件（支持直连网关或 Claude Code / Codex / Kimi / Grok / Antigravity，选视觉模型可直接审图）";
                 return (
                   <SlotCard
                     label="审稿人（只读）"
-                    tag={revBinding ? (revSameAsDefault ? "与默认同源" : "已指定") : revInheritedOk ? "与默认同源" : "需选四家之一"}
+                    tag={revBinding ? (revSameAsDefault ? "与默认同源" : "已指定") : revInheritedOk ? "与默认同源" : "需选只读模型"}
                     marked={Boolean(revBinding)}
                     binding={revBinding}
                     unboundAgentId={revInheritedOk ? inherited.agentId : null}
@@ -1323,7 +1323,11 @@ export default function ProjectAgentsView({
                         ? inherited.line
                         : "项目默认不支持直接查稿，未指定时审稿不出场"
                     }
-                    unboundDetail={revInheritedOk ? inherited.detail : "支持 Claude Code / Codex / Kimi / Grok"}
+                    unboundDetail={
+                      revInheritedOk
+                        ? inherited.detail
+                        : "支持直连网关或 Claude Code / Codex / Kimi / Grok / Antigravity"
+                    }
                     note={revNote}
                     eligibleProfiles={revProfiles}
                     agents={agents}

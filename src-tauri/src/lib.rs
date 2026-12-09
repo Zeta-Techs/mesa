@@ -12,6 +12,7 @@ mod client_open;
 mod app_icon;
 mod feedback;
 mod agents;
+mod agy_readonly;
 mod ai;
 mod direct_agent;
 mod direct_llm;
