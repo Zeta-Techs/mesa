@@ -41,7 +41,7 @@ import {
 } from "../lit-watch";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { marked } from "marked";
 import { renderMathInto } from "../md-math";
@@ -2319,8 +2319,7 @@ export default function StepFlow({
     const internals = (globalThis as { __TAURI_INTERNALS__?: { transformCallback?: unknown } })
       .__TAURI_INTERNALS__;
     if (!projectPath || !internals?.transformCallback) return;
-    let un: (() => void) | undefined;
-    void listen<{
+    return safeListen<{
       projectRoot?: string;
       title?: string;
       doi?: string;
@@ -2352,12 +2351,7 @@ export default function StepFlow({
         }
       }
       refreshToFetchProgress();
-    })
-      .then((u) => {
-        un = u;
-      })
-      .catch(() => {});
-    return () => un?.();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectPath]);
   useEffect(() => {
@@ -2374,18 +2368,18 @@ export default function StepFlow({
     const internals = (globalThis as { __TAURI_INTERNALS__?: { transformCallback?: unknown } })
       .__TAURI_INTERNALS__;
     if (!projectPath || !internals?.transformCallback) return;
-    let un: (() => void) | undefined;
-    void listen<{ projectRoot?: string }>("inst-pdf-relayed", (e) => {
+    let timer: number | undefined;
+    const off = safeListen<{ projectRoot?: string }>("inst-pdf-relayed", (e) => {
       const root = e.payload?.projectRoot;
       if (!root || root !== projectPath) return;
       // App 层 save 在事件后 ~1s 完成，晚一点再查进度
-      window.setTimeout(() => refreshToFetchProgress(), 2500);
-    })
-      .then((u) => {
-        un = u;
-      })
-      .catch(() => {});
-    return () => un?.();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => refreshToFetchProgress(), 2500);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      off();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectPath]);
   /** 按 references.bib 重写 zotero-library.ris 并按课题名转交 Zotero。不依赖待获取清单是否已展开。 */
@@ -2737,19 +2731,10 @@ export default function StepFlow({
   useEffect(() => {
     const text = paywallList?.text;
     if (!text) return;
-    let stale = false;
-    let unlisten: (() => void) | undefined;
-    listen("journal-metrics-updated", () => {
-      if (stale) return;
+    return safeListen("journal-metrics-updated", () => {
       forgetJournalMetrics();
       void loadPaywallMetrics(text);
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => {
-      stale = true;
-      unlisten?.();
-    };
+    });
   }, [paywallList?.text]);
   // 换步骤或切项目时只重置「正在换期刊」UI 态，不把已缓存的期刊名闪清成 null。
   useEffect(() => {

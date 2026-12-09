@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Info } from "lucide-react";
 import { fieldClass as baseFieldClass, paneOutlineButtonClass, primaryActionClass, Toggle } from "./PageFrame";
@@ -88,12 +88,10 @@ export default function FeishuSettingsCard() {
 
   useEffect(() => {
     load();
-    let off: (() => void) | null = null;
-    void listen("feishu-status", () => {
+    return safeListen("feishu-status", () => {
       forgetImConfig();
       load();
-    }).then((f) => (off = f));
-    return () => off?.();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { ArrowLeft, List, PanelRightOpen, RefreshCw, Target, Users } from "lucide-react";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
@@ -87,13 +87,9 @@ export default function GoalsTeamView({
   usePolling(() => load(), visible ? 5000 : null);
   // 待验收是后端事件：立即刷新，不等轮询
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen<{ projectRoot: string }>("goal-review-ready", (e) => {
+    return safeListen<{ projectRoot: string }>("goal-review-ready", (e) => {
       if (samePath(e.payload.projectRoot, project.path, IS_WINDOWS)) void load();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => unlisten?.();
+    });
   }, [load, project.path]);
 
   // ⌘J、别处「问项目助手」打到这个项目：回到对话，带着的问题交给中间这一份

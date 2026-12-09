@@ -791,6 +791,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   mesa-errors.ts             # Mesa 出错记录纯逻辑：shouldRecordFailure（终端收发 / 插件 / 取消不记）、isRoutineFailure（探文件的「没找到」，配上红色提示才记，后端同口径）、attributeProject（参数里的路径落在项目根或其工作副本）（tests/mesa-errors.test.ts）
   mesa-error-capture.ts      # Mesa 出错记录的安装（main-app.tsx 启动时一次）：tauri-core-shim 的失败钩子按项目记 mesa_error_record，3 秒内的红色提示补到同一条；归不到项目的不记；同一处 10 分钟内只送一次
   tauri-core-shim.ts         # `@tauri-apps/api/core` 的薄包装（vite.config.ts 精确别名指到这里）：invoke 失败先通知出错记录再原样抛出，其余导出原样转出；rawInvoke 不经钩子。
+  safe-listen.ts             # React useEffect 安全的 Tauri 事件监听包装（safeListen）：解决组件在 listen() Promise 返回前卸载/切依赖导致的永久监听泄露（tests/safe-listen.test.ts）
                              # Tauri 注入的 __TAURI_INTERNALS__.invoke 不可改写，只能在导入层包；node / esbuild 测试不走别名
   pack-add.ts                # 我的任务加进项目的唯一出处 addPackToProject（编辑器 / 模板库 / 新项目选择层 / 草稿试跑共用）：packStepsForProject
                              # （与 task_packs.rs steps_for_project 同口径）+ adaptPack（按项目研究工具设置 withResearchTools，项目设定套工具行）（tests/pack-add.test.ts）

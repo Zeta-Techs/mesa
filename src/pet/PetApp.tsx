@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { getCurrentWindow, currentMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Menu } from "@tauri-apps/api/menu";
@@ -109,10 +110,8 @@ export default function PetApp() {
   const dndRef = useRef(dndUntil);
   dndRef.current = dndUntil;
   useEffect(() => {
-    let off: (() => void) | null = null;
-    let offSettings: (() => void) | null = null;
     void loadSettings();
-    void listen<PetFeed>("desk-pet:feed", (e) => {
+    const offFeed = safeListen<PetFeed>("desk-pet:feed", (e) => {
       const next = e.payload;
       const arrivals = newArrivals(seen.current, next.items);
       seen.current = new Set(next.items.map((i) => i.key));
@@ -132,17 +131,16 @@ export default function PetApp() {
         const pick = pickBubble(arrivals, sayRef.current);
         if (pick) setPanel((p) => (p?.kind === "list" ? p : { kind: "bubble", item: pick, count: arrivals.length }));
       }
-    }).then((u) => (off = u));
-    void listen("desk-pet:settings", () => void loadSettings()).then((u) => (offSettings = u));
-    let offFocus: (() => void) | null = null;
-    void listen<boolean>("desk-pet:main-focus", (e) => setMainFocused(!!e.payload)).then((u) => (offFocus = u));
+    });
+    const offSettings = safeListen("desk-pet:settings", () => void loadSettings());
+    const offFocus = safeListen<boolean>("desk-pet:main-focus", (e) => setMainFocused(!!e.payload));
     // 告诉主窗口小窗起来了，马上发一份清单
     void emitTo("main", "desk-pet:ready", null);
     const tick = window.setInterval(() => setHour(new Date().getHours()), 60_000);
     return () => {
-      off?.();
-      offSettings?.();
-      offFocus?.();
+      offFeed();
+      offSettings();
+      offFocus();
       window.clearInterval(tick);
     };
   }, [loadSettings]);

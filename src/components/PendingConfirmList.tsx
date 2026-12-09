@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ChevronUp, ExternalLink, Search, X } from "lucide-react";
 import type { DirEntryDto } from "./FileTree";
@@ -339,22 +339,13 @@ export default forwardRef<PendingConfirmHandle, {
   }, [cacheKey, records, newKeys, jsonRoot, jsonText, jsonRevision, mdText, mdRevision, pdfFiles, metricsReady]);
 
   useEffect(() => {
-    let stale = false;
-    let unlisten: (() => void) | undefined;
-    listen<JournalMetricsStatusDto>("journal-metrics-updated", (e) => {
-      if (stale) return;
+    return safeListen<JournalMetricsStatusDto>("journal-metrics-updated", (e) => {
       forgetJournalMetrics();
       setMetricsAutoPreparing(Boolean(e.payload?.downloading));
       if (e.payload) setMetricsReady(e.payload.available);
       setMetricsUpdate({ upstreamUpdatedAt: null, hasUpdate: false });
       if (recordsRef.current) void loadMetrics(recordsRef.current);
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => {
-      stale = true;
-      unlisten?.();
-    };
+    });
   }, []);
 
   const pending = (records ?? []).filter((row) => row.decision === "pending");

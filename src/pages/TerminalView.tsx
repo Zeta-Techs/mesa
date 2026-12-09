@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
@@ -5029,8 +5030,7 @@ export const TerminalView = memo(function TerminalView({
   const shellRef = useRef({ shellActive, running, activePtyId });
   shellRef.current = { shellActive, running, activePtyId };
   useEffect(() => {
-    let un: (() => void) | undefined;
-    listen<{ worktreePath: string; repoPath: string }>("ws-archived", (e) => {
+    return safeListen<{ worktreePath: string; repoPath: string }>("ws-archived", (e) => {
       const { worktreePath, repoPath } = e.payload;
       const cur = cwdRef.current;
       if (!pathWithin(cur, worktreePath)) return;
@@ -5039,8 +5039,7 @@ export const TerminalView = memo(function TerminalView({
       if (s.shellActive && !s.running && s.activePtyId) {
         invoke("pty_cd", { ptyId: s.activePtyId, path: repoPath }).catch(() => {});
       }
-    }).then((u) => (un = u));
-    return () => un?.();
+    });
   }, []);
 
   // run 脚本标签：终端就绪后自动开 shell 并写入脚本命令（tty 会缓冲输入直到 shell 读取）。

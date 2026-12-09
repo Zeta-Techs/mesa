@@ -8,7 +8,7 @@ import type {
 } from "react";
 import { Check, ChevronDown, Pin, SlidersHorizontal } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import type {
   UsageActivityAgentsDto,
   UsageActivityDayDto,
@@ -170,15 +170,11 @@ export default function ActivityHeatmap({
   // 不在页由 visible 效果兜底。补拉后若仍 refreshing，本周期不再自动补（防环）
   useEffect(() => {
     if (!visible) return;
-    let unlisten: (() => void) | undefined;
-    listen("usage-activity-refreshed", () => {
+    return safeListen("usage-activity-refreshed", () => {
       if (autoRefetchedRef.current) return;
       autoRefetchedRef.current = true;
       reloadDto();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => unlisten?.();
+    });
   }, [visible, reloadDto]);
 
   const today = dto?.today ?? "";

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bookmark,
@@ -1221,46 +1222,34 @@ export default function LitWatchCard({
         }
       })
       .catch(() => {});
-    let unlisten: (() => void) | undefined;
-    listen("scheduler-run-done", () => {
+    const offDone = safeListen("scheduler-run-done", () => {
       setRunningNow(false);
       reload();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    let unlistenAdopt: (() => void) | undefined;
-    listen("watch-run-adopted", () => {
+    });
+    const offAdopt = safeListen("watch-run-adopted", () => {
       reload();
-    })
-      .then((u) => (unlistenAdopt = u))
-      .catch(() => {});
+    });
     // 扩展「存到 Mesa」经 helper 落盘后的广播（主程序回执监听发出）：命中行
     // 「✓ 已有全文」/待办状态要跟着 papers/ 变化翻新，不再等下次巡检
-    let unlistenPapers: (() => void) | undefined;
-    listen<{ projectRoot?: string }>("inst-papers-changed", (e) => {
+    const offPapers = safeListen<{ projectRoot?: string }>("inst-papers-changed", (e) => {
       if (e.payload?.projectRoot && e.payload.projectRoot !== projectRoot) return;
       setBrowserOpenedAt({});
       reload();
-    })
-      .then((u) => (unlistenPapers = u))
-      .catch(() => {});
+    });
     // 后端自动后台同步 / 手动更新 / 导入 CSV 完成后广播：立刻翻新状态与条目徽章
-    let unlistenMetrics: (() => void) | undefined;
-    listen<JournalMetricsStatusDto>("journal-metrics-updated", (e) => {
+    const offMetrics = safeListen<JournalMetricsStatusDto>("journal-metrics-updated", (e) => {
       if (stale) return;
       forgetJournalMetrics();
       if (e.payload) setMetricsStatus(e.payload);
       setMetricsUpdate(null);
       reload();
-    })
-      .then((u) => (unlistenMetrics = u))
-      .catch(() => {});
+    });
     return () => {
       stale = true;
-      unlisten?.();
-      unlistenAdopt?.();
-      unlistenPapers?.();
-      unlistenMetrics?.();
+      offDone();
+      offAdopt();
+      offPapers();
+      offMetrics();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectRoot]);

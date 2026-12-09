@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { saveClipboardImage } from "../clipboard-image";
 import { createImeLock } from "../ime-guard";
@@ -4850,11 +4851,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   // 工作区归档后刷新 pill（工作区集合已变）
   useEffect(() => {
-    let un: (() => void) | undefined;
-    listen("ws-archived", () => setWsPillTick((t) => t + 1)).then(
-      (u) => (un = u),
-    );
-    return () => un?.();
+    return safeListen("ws-archived", () => setWsPillTick((t) => t + 1));
   }, []);
 
   return (

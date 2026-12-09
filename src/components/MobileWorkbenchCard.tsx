@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight, Info } from "lucide-react";
 import { fieldClass as baseFieldClass, paneOutlineButtonClass, SegTabs, Toggle } from "./PageFrame";
@@ -78,13 +78,9 @@ export default function MobileWorkbenchCard() {
 
   useEffect(() => {
     void refresh(true);
-    let off: (() => void) | null = null;
-    void listen("mobile-workbench-status", () => {
+    return safeListen("mobile-workbench-status", () => {
       void refresh(true);
-    }).then((f) => {
-      off = f;
     });
-    return () => off?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

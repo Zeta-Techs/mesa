@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { Check, Copy, Eye, Link2, MessageSquareText, Trash2 } from "lucide-react";
 import type { ProjectDto } from "../types";
 import { toast } from "../toast";
@@ -59,13 +59,9 @@ export default function GuestSharePanel({
 
   useEffect(() => {
     void reload();
-    let off: (() => void) | null = null;
-    void listen("guest-share-updated", () => {
+    return safeListen("guest-share-updated", () => {
       void reload();
-    }).then((f) => {
-      off = f;
     });
-    return () => off?.();
   }, []);
 
   async function handleCreate() {

@@ -23,6 +23,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "./safe-listen";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { onAction, registerActionTypes } from "@tauri-apps/plugin-notification";
@@ -2143,9 +2144,7 @@ function App() {
   // 跑完但没有新内容不弹（2026-10-23）；被自动暂停一定弹，正文写原因。
   // 补跑开始（scheduler-run-started 且 trigger=catchup）另弹一条，说明原定时刻。
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let unlistenStarted: (() => void) | undefined;
-    listen<SchedulerRunDonePayload>("scheduler-run-done", (e) => {
+    const offDone = safeListen<SchedulerRunDonePayload>("scheduler-run-done", (e) => {
       const enabled =
         useAppStore.getState().settings?.notificationsEnabled ?? true;
       if (!enabled || !shouldNotifyRunDone(e.payload)) return;
@@ -2168,10 +2167,8 @@ function App() {
               : "schedule",
         },
       );
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    listen<SchedulerRunStartedPayload>("scheduler-run-started", (e) => {
+    });
+    const offStarted = safeListen<SchedulerRunStartedPayload>("scheduler-run-started", (e) => {
       if (e.payload.trigger !== "catchup") return;
       const enabled =
         useAppStore.getState().settings?.notificationsEnabled ?? true;
@@ -2187,12 +2184,10 @@ function App() {
         scheduleId: e.payload.scheduleId,
         focus: "schedule",
       });
-    })
-      .then((u) => (unlistenStarted = u))
-      .catch(() => {});
+    });
     return () => {
-      unlisten?.();
-      unlistenStarted?.();
+      offDone();
+      offStarted();
     };
   }, []);
 

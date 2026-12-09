@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -83,13 +83,9 @@ export function useRoleTeamState({
   usePolling(() => reload(), visible ? 5000 : null);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    listen<{ projectRoot: string }>("goal-review-ready", (e) => {
+    return safeListen<{ projectRoot: string }>("goal-review-ready", (e) => {
       if (samePath(e.payload.projectRoot, project.path, IS_WINDOWS)) void reload();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => unlisten?.();
+    });
   }, [reload, project.path]);
 
   // 自动认领并启动项目统筹经 `run_own` 刚登记、尚未挂接目标/分支的专家单路任务

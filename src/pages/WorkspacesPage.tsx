@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { open } from "@tauri-apps/plugin-dialog";
 import { sendSystemNotification } from "../system-notification";
 import {
@@ -1556,20 +1556,16 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   // 定时巡检跑完：重拉 schedules 刷新收件箱「文献」胶囊（ScheduleSection 同款监听模式；
   // 全局 OS 通知在 App.tsx 另行监听，这里只管收件箱条目）
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
     const reloadLit = () => {
       void loadLitInbox();
     };
-    listen<SchedulerRunDonePayload>("scheduler-run-done", reloadLit)
-      .then((u) => (unlisten = u))
-      .catch(() => toast("定时任务完成事件监听失败，收件箱可能不会自动刷新", "warning"));
-    let unlistenAdopt: (() => void) | undefined;
-    listen("watch-run-adopted", reloadLit)
-      .then((u) => (unlistenAdopt = u))
-      .catch(() => {});
+    const offDone = safeListen<SchedulerRunDonePayload>("scheduler-run-done", reloadLit, {
+      onError: () => toast("定时任务完成事件监听失败，收件箱可能不会自动刷新", "warning"),
+    });
+    const offAdopt = safeListen("watch-run-adopted", reloadLit);
     return () => {
-      unlisten?.();
-      unlistenAdopt?.();
+      offDone();
+      offAdopt();
     };
   }, []);
 

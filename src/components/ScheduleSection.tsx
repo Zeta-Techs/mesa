@@ -13,7 +13,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import ContextMenu from "./ContextMenu";
 import { Modal } from "./Modal";
 import { confirmDialog } from "./ConfirmDialog";
@@ -1546,35 +1546,30 @@ export default function ScheduleSection({
       if (!stale) void load();
     };
     reload();
-    let unlisten: (() => void) | undefined;
     const onDone = () => reload();
-    listen<SchedulerRunDonePayload>("scheduler-run-done", (e) => {
-      setRunning((cur) => {
-        if (!cur.has(e.payload.scheduleId)) return cur;
-        const next = new Set(cur);
-        next.delete(e.payload.scheduleId);
-        return next;
-      });
-      onDone();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => toast("定时任务完成事件监听失败，列表可能不会自动刷新", "warning"));
+    const offDone = safeListen<SchedulerRunDonePayload>(
+      "scheduler-run-done",
+      (e) => {
+        setRunning((cur) => {
+          if (!cur.has(e.payload.scheduleId)) return cur;
+          const next = new Set(cur);
+          next.delete(e.payload.scheduleId);
+          return next;
+        });
+        onDone();
+      },
+      { onError: () => toast("定时任务完成事件监听失败，列表可能不会自动刷新", "warning") },
+    );
     // tick/手动拉起即刷新：排队中的卡要能翻成运行中（不发这条事件的旧后端无此刷新）
-    let unlistenStarted: (() => void) | undefined;
-    listen("scheduler-run-started", onDone)
-      .then((u) => (unlistenStarted = u))
-      .catch(() => {});
-    let unlistenAdopt: (() => void) | undefined;
-    listen("watch-run-adopted", onDone)
-      .then((u) => (unlistenAdopt = u))
-      .catch(() => {});
+    const offStarted = safeListen("scheduler-run-started", onDone);
+    const offAdopt = safeListen("watch-run-adopted", onDone);
     const poll = window.setInterval(reload, 15_000);
     return () => {
       window.clearInterval(poll);
       stale = true;
-      unlisten?.();
-      unlistenAdopt?.();
-      unlistenStarted?.();
+      offDone();
+      offAdopt();
+      offStarted();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectRoot]);

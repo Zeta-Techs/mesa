@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { safeListen } from "../safe-listen";
 import { Archive, Bot, ChevronRight, Clock3, Info, ListChecks, Play, Plus, RotateCw, Square, X } from "lucide-react";
 import CoachTip from "./CoachTip";
 import { coachTipSeen, markCoachTipSeen } from "../coach-tips";
@@ -308,13 +308,9 @@ export default function ProjectUserTasksView({
   // 待验收提升是后端事件（goal-review-ready）：立即刷新，不等 2.5s 轮询
   useEffect(() => {
     if (!eligible) return;
-    let unlisten: (() => void) | undefined;
-    listen<{ projectRoot: string }>("goal-review-ready", (e) => {
+    return safeListen<{ projectRoot: string }>("goal-review-ready", (e) => {
       if (samePath(e.payload.projectRoot, project.path, IS_WINDOWS)) void load();
-    })
-      .then((u) => (unlisten = u))
-      .catch(() => {});
-    return () => unlisten?.();
+    });
   }, [eligible, load, project.path]);
 
   useEffect(() => {
