@@ -2,7 +2,7 @@
 
 > 2026-10-15 定稿并全部落地（B1–B5），设计全文与验证过程见 `docs/audits/agent-binding-design-2026-10-15.md`。
 > 改任何「谁用什么配置启动」的路径前必读本文；改配置解析顺序须同步 `tests/project-agents.test.ts` / `tests/kickoff-launch.test.ts` 基线。
-> **2026-12-02 P1a 落地（`docs/design-expert-roster.md` §20.5 拍板第 38 条）**：有流程科研项目改为**按成员绑定**——主绑定 `step:<步骤名>`（干活默认）与子任务覆写 `step:<步骤名>#discuss | #lane | #schedule | #consult`；步骤内商量与负责人私聊跟随成员（`step:<名>#discuss > step:<名> > 项目默认`，正式推翻 2026-10-15「商量类不吃步骤绑定」）；步骤「继续」链去掉 `discuss` 中间层（`step:<名> > 项目默认`）；步骤名禁止包含 `#`；旧 `discuss` 槽只留给自由聊想法 / 文件问 AI。
+> **2026-12-02 P1a 落地（`docs/archive/design/design-expert-roster.md` §20.5 拍板第 38 条）**：有流程科研项目改为**按成员绑定**——主绑定 `step:<步骤名>`（干活默认）与子任务覆写 `step:<步骤名>#discuss | #lane | #schedule | #consult`；步骤内商量与负责人私聊跟随成员（`step:<名>#discuss > step:<名> > 项目默认`，正式推翻 2026-10-15「商量类不吃步骤绑定」）；步骤「继续」链去掉 `discuss` 中间层（`step:<名> > 项目默认`）；步骤名禁止包含 `#`；旧 `discuss` 槽只留给自由聊想法 / 文件问 AI。
 
 ## 解析塔（统一心智）
 

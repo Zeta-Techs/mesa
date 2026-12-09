@@ -257,7 +257,7 @@
   信任 / 不信任，先只按方向键挪高亮，读一遍屏（等同步输出画完，最多再等三拍 150ms）：还是同一个菜单、高亮停在要选的那项上才按回车；对不上就不按，
   卡片按屏上现在的样子重画，人再点一次（高亮已在那项时直接回车）。核对期间扫屏不把挪到一半的菜单拿回来当卡片（`askKeysDoneAtRef` /
   `trustAnsweringUntilRef`）。原先照算好的格数直接回车，读屏把说明行算成选项时会选中另一项（Kimi /permission 实例）。新加替人按键的动作照这个口径。
-- **聊天层标「测试版」与按版本降级（2026-10-22 用户，设计 `docs/design-chat-fidelity.md`）**：输入框左下 `ChatBetaBadge`（字由 `fidelityBadge` 定：
+- **聊天层标「测试版」与按版本降级（2026-10-22 用户，设计 `docs/archive/design/design-chat-fidelity.md`）**：输入框左下 `ChatBetaBadge`（字由 `fidelityBadge` 定：
   `beta` 的写「测试版」、第三四档「简化」、摘了测试版的只在 CLI 更新时写「未核对」；按家摘测试版的条件见设计 §4）点开说当前这家的档
   （`chat-fidelity.ts` `CHAT_FIDELITY` 单一出处，十家各一行）与要回终端做的事。已核对版本 = 金丝雀基线的 `version`（`cli-verified.ts`
   构建时 `import.meta.glob` 只取这个字段；本平台没有就取别的平台最新的）；**2026-11-04 起另联网前移**（`cli_verified.rs`，半天一次）：
@@ -692,7 +692,7 @@
 
 ## 收件箱与注意力
 
-- **聊天层结构化旁路（2026-10-20，`chat_channel.rs` + `src/chat-channel.ts`；设计与实测 docs/design-chat-structured-channels.md）**：
+- **聊天层结构化旁路（2026-10-20，`chat_channel.rs` + `src/chat-channel.ts`；设计与实测 docs/archive/design/design-chat-structured-channels.md）**：
   运行方式不变（PTY + TUI，终端是事实来源），`pty_spawn` 起进程前按家改启动参数接 CLI 自带的结构化旁路，快照以
   `chat-channel-<tabId>` 推给前端（150ms 合并）；**任一旁路起不来就照旧启动、不接**，聊天层退回会话文件 + 读屏。逐家：
   Claude Code / CodeBuddy = `--settings` 带 hooks（`hooks::launch_hooks_value`，与用户 hooks 合并）；Qwen = Dual Output；
@@ -752,6 +752,9 @@
   `capture-check.ts`）：Claude 正文行首是 `●`（不是 `⏺`）；Grok 回显 / 输入框 `>`、工具 `♦`、代码块标签 `○`、单选选中点 `•`；
   四家（Claude / Gemini / Kimi / Grok）的审批菜单与实时预览在 ConPTY 下都认得出。屏顶是没缩进的字（启动横幅、排队中的提问）
   且找不到回显与行首时不预览（两平台同一条）。
+
+- **聊天层原生协议模式（2026-11-27 落地十家，`chat_channel::prepare_native` + `mesa_helper stdio-bridge`；历史设计稿 `docs/archive/design/design-chat-native-mode.md`）**：
+  支持纯协议运行时的 CLI 经 `stdio_bridge` / ACP v1–v2 版本协商或无头 JSON-RPC / HTTP 服务直接对接聊天层（Codex / OpenCode 按需切终端时才挂 TUI），用户工作界面统一收敛为单一「打开对话时默认进入：对话 / 终端」开关，不再保留旧双开关。
 
 - **内置终端 shell 与跟随 cd（2026-10-20）**：普通 shell 标签用设置 `terminal_shell`（自动 / 本机找得到的几种），run 脚本不受影响
   （Windows 固定 Git Bash）。文件树 / Git 面板跟随 shell 里的 `cd` 靠 `pty_get_cwd`：macOS proc_pidinfo（经 sysinfo）、Linux /proc（**取进程 cwd 不用 lsof**：打包版从访达启动没有 LANG，lsof 把中文路径转义成 `\xe7…`，2026-10-27；portwatch 同口径）；Windows 由 shell 每次出提示符

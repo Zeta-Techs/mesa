@@ -92,7 +92,7 @@ Binding
 
 **自拼版本段的槽位地址归一（2026-10-19 定）**：gemini CLI 对 `GOOGLE_GEMINI_BASE_URL` 无条件追加 `/v1beta/models/<模型>:…`、Claude Code 对 `ANTHROPIC_BASE_URL` 自拼 `/v1/messages`（当日本机探针实测：base 带 `/v1` 分别拼出 `/v1/v1beta/…`、`/v1/v1/messages?beta=true`，中转 404，gemini 报「Model … not found or is invalid」）。用户把 OpenAI 风格 `/v1` 地址填进这两槽是常态——网关保存把主地址折进全部槽，同址网关必然如此。所以 `gateway_store::materialize` 对 **gemini / agy / claude-code** 绑定剥掉槽位末尾版本段（`models::strip_trailing_version_segment`），启动注入 / 设为全局 / 验证拉目录拿到的都是 CLI 真正要的 base；gemini 拉目录候选链（`models::model_list_candidates`）同口径。**仅限已实证的两家**——qwen / kimi 的 anthropic 协议通道未实证自拼行为，不剥，等实测后再收；openai 系（codex / grok / opencode / qwen / kimi 的 openai 协议）版本段是约定的一部分，原样保留。
 
-显示名：绑定无独立名字时列表回退网关名（一对一）。默认官方绑定缺省叫「官方账号」；Claude Code / Codex / Grok Build / Kimi Code / Gemini CLI / CodeBuddy 支持多条官方账号绑定（`official_ref` 区分 `Default` / `IsolatedDir`，2026-11-21，设计稿 `docs/design-multi-official-accounts.md`；Antigravity 托管快照多号 2026-12-01 撤下，旧的 `managedSnapshot` 读入时并成 `Default`；连接页 agy 组头在已有官方连接时不出「＋ 添加官方号」，改写一行淡字「只能登录一个官方账号」、悬停说明原因与 `/logout` 换号，2026-12-03），每条可自定义备注名；隔离目录官方号仅在 Mesa 进程内生效，不写入外部 CLI 全局默认。
+显示名：绑定无独立名字时列表回退网关名（一对一）。默认官方绑定缺省叫「官方账号」；Claude Code / Codex / Grok Build / Kimi Code / Gemini CLI / CodeBuddy 支持多条官方账号绑定（`official_ref` 区分 `Default` / `IsolatedDir`，2026-11-21，设计稿 `docs/archive/design/design-multi-official-accounts.md`；Antigravity 托管快照多号 2026-12-01 撤下，旧的 `managedSnapshot` 读入时并成 `Default`；连接页 agy 组头在已有官方连接时不出「＋ 添加官方号」，改写一行淡字「只能登录一个官方账号」、悬停说明原因与 `/logout` 换号，2026-12-03），每条可自定义备注名；隔离目录官方号仅在 Mesa 进程内生效，不写入外部 CLI 全局默认。
 
 「复制到其他 agent」改为：**把该网关绑到目标 Agent**。缺槽当场补 URL，不复制密钥。
 
@@ -402,7 +402,7 @@ OpenCode 的 `OPENCODE_DISABLE_AUTOUPDATE` 是另一条理由（启动时换掉�
 
 **出网代理**（设置 `outbound_proxy`）：只注入官方启动与组头登录（大小写成对注入 `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy`/`ALL_PROXY`/`all_proxy`/`NO_PROXY`/`no_proxy`，防登录 shell 继承小写代理与设置打架；连接 `extra_env` 覆盖或显式清空时由 `agents::apply_official_proxy_env` 同步清冲突键与 `env_remove`，与体检同源）。下载侧 `download_proxy_env` 同口径优先采用设置里的出网代理，留空才沿用 shell 继承。`reqwest` 启用 `socks` 特性，全链路原生支持 `socks5://` / `socks5h://` / `socks4://` 与 `NO_PROXY`。网关 API 启动不走。不建本地反代理，官方失败不回落中转。
 
-**线路体检（2026-11-06 用户拍板「按建议做」，设计稿 `docs/design-outbound-route.md`）**：判官方账号能不能用看**结果**不看配置——
+**线路体检（2026-11-06 用户拍板「按建议做」，设计稿 `docs/archive/design/design-outbound-route.md`）**：判官方账号能不能用看**结果**不看配置——
 经与官方启动同源的代理（`route_check::resolve_proxy`：连接 extra_env > 设置 > 登录 shell 继承）访问**这家服务自己的**公开诊断地址
 （`agent_specs` `OfficialAccountSpec.route_probe`，一期 Claude Code `claude.ai`、Codex `chatgpt.com` 的 `/cdn-cgi/trace`；规则分流下出口随域名变，禁用中立查 IP 网站代测），
 不带任何凭据；判通过 / 拦下 / 待你判断（不支持地区名单 `AI_UNSUPPORTED_REGIONS`，不在名单不等于确认支持）。官方启动前取 5 分钟内结果，拦下 = confirmDialog 问一句、

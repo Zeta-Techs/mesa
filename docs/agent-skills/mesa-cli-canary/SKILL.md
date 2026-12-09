@@ -12,7 +12,7 @@ Mesa 的聊天层建在十家 CLI（Claude Code、Codex、Gemini、Qwen Code、O
 这个技能管三件事，按用户这次要的做：**日常维护**（第一～五步）、**发版前复核官方配置文档**（「发版前」一节）、**改连接 / 设为全局写法时的核对**（「改写法时」一节）。
 基线里的 `version` 会随包进 Mesa（装好的 Mesa 另每半天从 main 取指纹没变的前移，`cli_verified.rs`）：用户的 CLI 比它新时，聊天层不替人自动按键（`src/cli-verified.ts`）。你的工作是让这套东西一直是真的。
 
-开始前读：`AGENTS.md`（仓库硬约束）、`scripts/cli-canary/README.md`、`docs/design-chat-fidelity.md`；涉及连接 / 设为全局时再读
+开始前读：`AGENTS.md`（仓库硬约束）、`scripts/cli-canary/README.md`、`docs/archive/design/design-chat-fidelity.md`；涉及连接 / 设为全局时再读
 `docs/conventions/profiles.md` §12 开头九条与 `docs/design-connection-agent-forms.md`。
 
 ## 不能做的事
@@ -185,13 +185,13 @@ Qwen 官方登录停用都是读文档才发现的）。每次发版前（archit
 ## 上游通道雷达
 
 report.md 最后一节「上游通道雷达（不算红）」，以及仓库 issue「上游有新的结构化通道：聊天层可以更接近上游」：某家 CLI 新出了
-能让聊天层少靠读屏的通道。逐条按 `scripts/cli-canary/README.md`「上游通道雷达」评估：能替掉 `docs/design-chat-fidelity.md` §3 读屏债
+能让聊天层少靠读屏的通道。逐条按 `scripts/cli-canary/README.md`「上游通道雷达」评估：能替掉 `docs/archive/design/design-chat-fidelity.md` §3 读屏债
 哪一项、本机实测它真这么做，再决定接或不接；结论写进 `scripts/cli-canary/upstream.json`（「用上：…」「不接：原因」），
 要接的改动另起提交、先给用户看方案。不要为了压提醒而批量写「不接」。
 
 ## 每两周一次：哪些家可以摘「测试版」
 
-条件（`docs/design-chat-fidelity.md` §4）：这家连续两周金丝雀没报红，且日常等确认在聊天卡上都能接住。
+条件（`docs/archive/design/design-chat-fidelity.md` §4）：这家连续两周金丝雀没报红，且日常等确认在聊天卡上都能接住。
 
 ```bash
 gh run list --workflow cli-canary.yml --limit 14 --json conclusion,createdAt

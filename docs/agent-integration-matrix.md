@@ -6,7 +6,7 @@
 > 2026-08 新增 §9 Grok Build（xai-org/grok-build 源码调研；标注「待实机验证」处未经实机核对）。
 > 2026-08-20 新增 §12 精确注意力 hooks 桥接调研（实现 = `src-tauri/src/hooks.rs` 的 `BRIDGE_SPECS`，八家含 agy 已接入；cursor/opencode 未接入结论同记）。
 > 2026-10-21 起有每日金丝雀（`scripts/cli-canary/`，10-22 扩到九家，11-14 加入 agy）：Mesa 已核对到的版本与指纹见 `scripts/cli-canary/baseline/<平台>/<agent>.json` 的 `version`，比本表各处「x.y 实测」更新。
-> 2026-11-14 新增 §9b Antigravity CLI（本机 v1.5.8 实测 + 假网关 / 金丝雀核实，完整设计见 `docs/design-agy-integration.md`）。
+> 2026-11-14 新增 §9b Antigravity CLI（本机 v1.5.8 实测 + 假网关 / 金丝雀核实，完整设计见 `docs/archive/design/design-agy-integration.md`）。
 > 标记「易漂移」的均为各 CLI 内部格式，解析必须防御式（跳过未知类型、容忍缺字段、容忍末行截断）。
 
 ## 1. Claude Code
@@ -436,7 +436,7 @@
    （实测），且「获取模型」走 OpenAI 风格 `{base}/models` 照样成功、极具迷惑性——profile 校验给提醒
    （不阻断保存），配置弹层 Base URL 行内同步警示。
 
-## 会话内换权限 / 思考档（2026-11-11 实测；设计 docs/design-chat-inline-switch.md）
+## 会话内换权限 / 思考档（2026-11-11 实测；设计 docs/archive/design/design-chat-inline-switch.md）
 
 先查二进制 / 随包文档里的命令表，再用 `chat-capture.py` 的 `MID_CMD` / `MID_KEYS` 一幕实跑：临时 HOME + 假网关，第一轮先慢慢想
 （`TRIGGER_THINK`，`E2E_THINK_FILE` + `E2E_THINK_CHUNK=20` + `E2E_THINK_DELAY=1.2` 拉到二十多秒）再调工具，**想的时候**发命令或按键；
@@ -659,7 +659,7 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
    版本从 `HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages` 的子键名（包全名）读，
    不起 PowerShell。深链打开本身仍需人点验（会真的拉起客户端）。
 
-## 14. 原生聊天层与结构化旁路（实现 = `src-tauri/src/chat_channel.rs` + `src-tauri/src/stdio_bridge.rs` + `src-tauri/src/hooks.rs`，设计 `docs/design-chat-native-mode.md` 与 `docs/design-chat-structured-channels.md`）
+## 14. 原生聊天层与结构化旁路（实现 = `src-tauri/src/chat_channel.rs` + `src-tauri/src/stdio_bridge.rs` + `src-tauri/src/hooks.rs`，设计 `docs/archive/design/design-chat-native-mode.md` 与 `docs/archive/design/design-chat-structured-channels.md`）
 
 ### 14.0 十家原生聊天层总览（2026-11-26～12-03 全十家落地）
 

@@ -135,9 +135,8 @@ https://github.com/user-attachments/assets/a9a7d744-3622-4427-805e-273a89e9326a
 - [CHANGELOG.md](CHANGELOG.md) — 版本更新日志
 - [docs/architecture.md](docs/architecture.md) — 架构设计与决策记录
 - [docs/agent-integration-matrix.md](docs/agent-integration-matrix.md) — 十个 CLI 的 env / 配置 / 会话格式调研，以及各家桌面客户端的深链与会话存储调研（§13）
-- [docs/design-client-handoff.md](docs/design-client-handoff.md) — 客户端接力设计稿（能力分档、预检模型、真机点验清单）
-- [docs/design-chat-layer.md](docs/design-chat-layer.md) — 聊天层设计稿
-- [docs/design-chat-structured-channels.md](docs/design-chat-structured-channels.md) — 聊天层结构化旁路设计与实测
+- [docs/conventions/client-handoff.md](docs/conventions/client-handoff.md) — 客户端接力约定（十家能力分档、预检模型、失败话术）
+- [docs/conventions/terminal.md](docs/conventions/terminal.md) — 终端、聊天层结构化旁路与原生协议模式约定（已落地历史设计稿归档于 `docs/archive/design/`）
 - [AGENTS.md](AGENTS.md) — 开发约定与踩坑记录
 
 ## 开发

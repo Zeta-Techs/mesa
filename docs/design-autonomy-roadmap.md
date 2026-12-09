@@ -1,11 +1,11 @@
 # Mesa 设计稿：终局方向——执行离开笔记本、授权在前、核验在后
 
-> 状态：**方向已拍板，各期动手前逐期拍板**（2026-11-08）。全文代下的放宽**当日已拍板**（§6），可直接排期。
+> 状态：**第 2–4 期（授权围栏 / 分轮跟进 / 独立常驻核心）已落地并沉淀进 `docs/conventions/safety.md` 与 `pipeline.md`；第 1 期全文代下已撤；第 5–8 期（SSH / 远端主机 / 对外 MCP / 官方云端）未开工，各期动手前逐期拍板**（2026-11-08 立项）。
 > 起因：对照 T3 Code（多家 CLI 控制台 + 远程访问）与 OpenMausBot（聊天形态的 AI 团队）后，用户问远程手机、浏览器与外部应用、机器人自建定时任务、自动挑模型、语音五件事；
 > 先按眼下成本排过一轮，用户要求「按产品最终的方向排」，看完终局排序后说「好的 整个设计规划一下 至于下文献 只要不连累学校IP 可以用AI computer use下或者怎么方便怎么设计」。
 > 同日另一会话（T3 Code 与 OpenMausBot 对比）给过「远程操控、浏览器、机器人建定时任务不借鉴」的初判，用户明确以本稿为准。
-> 前置：`docs/design-research-moat.md`（核验与研究记录）、`docs/design-assistant-dispatch-desk.md`（调度台、动作分级、飞书）、`docs/design-attention-dispatch.md`（人工请求、事件规则）、
-> `docs/conventions/agent-workbench.md`（Project → Task → Run、Runtime）、`docs/design-phone-drop.md`（手机采集口）。
+> 前置：`docs/design-research-moat.md`（核验与研究记录）、`docs/archive/design/design-assistant-dispatch-desk.md`（调度台、动作分级、飞书）、`docs/archive/design/design-attention-dispatch.md`（人工请求、事件规则）、
+> `docs/conventions/agent-workbench.md`（Project → Task → Run、Runtime）、`docs/archive/design/design-phone-drop.md`（手机采集口）。
 
 ## 0. 一句话
 

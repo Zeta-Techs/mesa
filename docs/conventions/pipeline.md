@@ -157,7 +157,7 @@
 - **写作质量规则的口径（2026-11-08 用户拍板）**：技能里的写作规则（review-writing 阶段三第 2–5 条一类：衔接、数值自检、跨体系证据、虚设对比 / 段尾说教 / 限定语叠加 / 句式重复 / 空泛词）
   只从「读者读起来清不清楚、数对不对」写，不提检测、不估「像不像 AI 写的」、不打分，宣传里也不这么说；用户要「别让审稿人看出是 AI 写的」时，按这些规则改清楚，不做为躲检测而改写。
 
-## 项目体检与老项目升级（2026-11-18 用户拍板「根治」，design-project-doctor.md）
+## 项目体检与老项目升级（2026-11-18 用户拍板「根治」，docs/archive/design/design-project-doctor.md）
 
 - **不变式**：任何入口拦住人时必须同时给一个点得动的出口，点完原来要做的事能接着做。守它的是 `workspaces/scenarios.rs`
   的 `every_mess_has_an_exit_at_every_entry`（乱操作 × 保存 / 开一轮 / 归档 / 恢复，按出口处理后都要做成），必须保持绿。
@@ -474,7 +474,7 @@
 > 问题的时刻/层级归属表 + 新增模板检查清单）。本文件保留流程域的**机制**约定；
 > 改步骤面板长什么样、模板里问题怎么摆，先读那份。
 
-## 综述回路（2026-11-05 拍板，design-review-loop.md）
+## 综述回路（2026-11-05 拍板，docs/archive/design/design-review-loop.md）
 
 综述前三步（检索 → 精读 → 大纲）是来回走的。以下规则分三期落地（设计稿 §15），未落地的部分照旧口径，落地时在此补实现位置。
 
@@ -527,12 +527,12 @@
   ②`.ccode/rework`、`step-rounds.jsonl` 进开工自动提交的排除表（老项目 .gitignore 没有它们）；③已保存步骤在项目根改清单后经 `commit_project_ledger`
   只提交 papers/ 六个清单文件（`ledger-commit.ts`），不让主仓库一直脏着挡住后面的保存；④逐条裁决、在途判定对「已保存且没超前」的工作区以项目根为准；
   ⑤跟进列出的上游改动只取上游步骤的保存（按验收账本），不混进下游产出；⑥精读进度分母不含只速读的篇（单列「只速读 N」）。
-- **流程贯通（2026-11-06 拍板，design-flow-weave.md）**：按设计稿 §8 逐项落地，落地一项在此补实现位置。
+- **流程贯通（2026-11-06 拍板，docs/archive/design/design-flow-weave.md）**：按设计稿 §8 逐项落地，落地一项在此补实现位置。
   ①任何入口（继续、新开一轮、补料、跟进、项目助手派活接回）开一轮前先并入项目最新内容，「待跟进」按最后一次并入判、本步保存不算并入；
   ②项目助手可起草「:::补料」卡，人点「退回去补」才发，走步骤卡同一条路；③退回入口在步骤开过工后就有（含进行中、待评审）；
   ④补料单可勾下游链，目标步保存后下一步自动开跟进（不弹规模确认，规模 0 记 ack 往下走），每步仍评审保存；链断留「待跟进」；只在 Mesa 看见那次保存时自动走；
   ⑤项目页「资料全貌」：每份资料的机械计数、跟上游对齐没有、在途的回头与链。不做：合并前三步为一个工作区、步骤间靠留言传话、AI 自己决定回头、自动保存。
-  （2026-11-27 项目群拍板，`docs/design-expert-roster.md`：落地后负责人可用 `mesa_helper rework` 自己提补料单，授权清单内自动发出；「步骤间靠留言传话、AI 自己决定回头」在清单内例外，自动保存仍不做。落地前照旧。）
+  （2026-11-27 项目群拍板，`docs/archive/design/design-expert-roster.md`：落地后负责人可用 `mesa_helper rework` 自己提补料单，授权清单内自动发出；「步骤间靠留言传话、AI 自己决定回头」在清单内例外，自动保存仍不做。落地前照旧。）
   - **① 已落地**：`src/step-latest.ts bringLatest`（落后才并：`workspace_health.behind` + `workspace_incoming` 滤过程文件；AI 在忙报错、有没提交的先问、`workspace_sync_base`）；
     接入继续 / 新开一轮 / 接力（TaskCardsSection `openStepContinuation`）、补料 / 跟进、评审「退回修改」（仅流程步骤）、项目助手派活交给第 N 步（`sendToWorkspace` 的 `latest`；
     AI 在忙只留话注明没并；手机上派 `confirm: null` 不问、报回桌面处理；调度台转达回答**不并**）。开场话尾附 `step-loop.ts latestNote`。
@@ -557,7 +557,7 @@
     认领到就 `followUpstream(step, { label })` 自动跟进（不弹规模 / 恢复确认，规模 0 记 ack + skip 往下；出错提示条说停在哪）。链只收目标之后**已完成**的步骤（`stepKeys`），默认全勾。
   - **③ 已落地**：「退回上一步补料…」在步骤开过工后就有（进行中 / 待评审 / 已保存，TaskCardsSection `loopActions`）；补料单弹窗 `fromInProgress` 说明之后点「继续」先并进来。
     「跟进更新」仍只在已保存且待跟进时给；进行中的步骤待跟进只写一句，靠「继续」并入。综述大纲简报第 3 条不再叫人先保存再退回（`pipeline-presets.ts`，已导出示例课题）。
-- **按大纲的节转回路（2026-11-11 拍板，design-outline-loop.md）**：补文献的单位是大纲的节，不是步骤。分四期落地，落地一项在此补实现位置。
+- **按大纲的节转回路（2026-11-11 拍板，docs/archive/design/design-outline-loop.md）**：补文献的单位是大纲的节，不是步骤。分四期落地，落地一项在此补实现位置。
   ①一张补文献单两栏「找新文献 / 精读已有的」，一行一条按节写；有找新文献时退回检索、精读那几条随单存 `reads`，链上强制带精读，精读那一轮把新纳入的与 `reads` 一起做
   （人手动跟进也带上并记链已开）；只有精读已有的直接退回精读。按钮叫「补文献…」。一次点击一张单、一条链，不按节拆多张。
   ②从大纲补检来的新篇（补料单发起步有 outline.md 覆盖检查）精读跟进直接写完整笔记；第一轮「研究论文全部速读」与非大纲来源的新篇照旧速读。
@@ -586,7 +586,7 @@
   - **回路自动跟进与大纲防呆**：发起补料单的当前进行中步骤（如大纲第 6 问未首次保存时点「补文献…」）纳入 `chainOptions`，自动跟进链轮到发起步本人时放行未保存态并入新笔记重看（`allowUnsaved`）；`loopHint` 覆盖进行中发起回头的上游补料轮与待评审步骤的上游更新；大纲移除实证 `QUESTION_GATE`，从已定方向 / 上游已定方向 / 项目知识 / `screening.md` 预填定框架记录并跳过重问，第 5 问写章节草图时先落暂定「拟引用（可写）/（线索）」再进第 6 问覆盖检查（使 `outline-check` 当场能数），覆盖检查「补读」只准挑 `fulltextStatus=fulltext` 的篇（缺 PDF 的由 `outline-check` 报 `needs_human`）；补检与补读均落盘 `forSections` 并在有 `notes/extraction.md` 时同步补行。
   - **前三步与脚本确定性**：检索步文献来源段不再声称「首次题录见 `references.bib`」（`references.bib` 由精读步生成），`lit_records.py write` 为纳入 / 待确认文献持久化确定性 `bibKey`（精读分路速读表、`cmd_bib`、`cmd_angles_facts` 共用同一键，摘要含 `{110` 等单边花括号不崩，未打勾排除重排仍按 DOI / 标题认出新加行，`check` 覆盖无 DOI 缺全文、部分漏标 `kind` 与预印本告警）；待获取追加 RIS 只写缺全文项；Zotero「带笔记」与 EndNote 同口径归精读步预期产物；旧项目缺 `manuscript/sections.json` 时初稿分路回退解析 `outline.md` 正文章节（`fan_out.rs`）；`extract_figure.py` / `figure_sources.py` 支持 `a–z` 面板、`Scheme / Chart` 题注、可移植相对 PDF 路径与零拼图友好说明。
 
-## 科研流程补全（2026-11-07 拍板，design-research-completion.md）
+## 科研流程补全（2026-11-07 拍板，docs/archive/design/design-research-completion.md）
 
 用户请 Agent 整体看各科研流程给专家建议，看后「可以 所有按你推荐完善」。按设计稿 §8 逐项落地，落地一项在此补实现位置。
 - **初稿默认顺序写**：先写 `manuscript/style-sheet.md`，一节一节写、每节写完在 section-status.md 记要点 / 新术语缩写 / 关键数，引言、结论与展望、摘要最后写。
@@ -618,7 +618,7 @@
 - **② 已落地**：`step-loop.ts searchRefreshHint`（聚焦步骤是 final 类且没保存、它之前的 search 类步骤已完成且保存超 14 天）/ `searchRefreshDraft`；
   TaskCardsSection「AI 干活」行（含还没开工的步骤）给「检索已是 N 天前 · 更新检索…」，打开同一个补料单（`initial` 预填、`fromPending` 说明先跟进完再开始定稿）。
 
-## 科研做图（2026-11-05 拍板，design-research-figures.md）
+## 科研做图（2026-11-05 拍板，docs/archive/design/design-research-figures.md）
 
 以下是以后做图功能都要守的规则。三期已于 2026-11-05 一并落地，实现位置：技能 `schematic-forge`（`src-tauri/resources/skills/schematic-forge/`，
 脚本与图元见 code-structure.md 同名条）、`figure-forge/scripts/fig_lint.py`、`mesa_helper svg-render`（`svg_render.rs`，注入 `MESA_FIGURE_TOOL` 前单独试跑
@@ -787,7 +787,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 
 ## 接力与提炼接力
 
-- **聊天里换一家接着做（2026-11-10，docs/design-chat-relay.md）**：接回旧对话 / 运行中，模型芯片的换配置层可选「换一家接着做」，
+- **聊天里换一家接着做（2026-11-10，docs/archive/design/design-chat-relay.md）**：接回旧对话 / 运行中，模型芯片的换配置层可选「换一家接着做」，
   选中只挂在输入框上，**发送那一刻**才交接（`relay::relay_prepare` 写简报 → 停原来那家 → 同一标签换成接手那家；整份交接时第一句 =
   接力抬头 + `----` + 人这句原话一字不改，换回原来那家时先接回再把「补充抬头 + 原话」作为这一轮发出）。换的那一刻不调 AI。
   接力关系只按**简报文件名**记（`relay_links`：parent 交到第几条、child 在标签认出第一句带抬头时补），不再按「同目录最新那段」猜；
@@ -1112,7 +1112,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   出字中不画入口；CLI 收完一轮后还坐在提示符上，入口仍给——精读/大纲同款。工作区行「需要处理」和收件箱「待评审」同看出字，不看进程是否还活着。）；
   人工事项的状态/勾选/交付/拖拽逻辑抽成 `useHumanTasks`（HumanTasksList.tsx 导出），
   平铺清单（开工弹层）与流程线共用一份。
-- **人工请求：固定字段、卡片点选即答、决策账本（2026-11-02，design-attention-dispatch.md §4）**：
+- **人工请求：固定字段、卡片点选即答、决策账本（2026-11-02，docs/archive/design/design-attention-dispatch.md §4）**：
   - **七类必问**：任务书 `HELP_WANTED_RULE` 写明除步骤暂停策略要停的外，只有范围、数据、合规、对外发送、花钱、改人写的内容、保护路径七类必须停下来问；
     其余 Agent 自己定、写进本步报告「我自己定了什么」。**要人动手的事不进人工请求**（2026-11-10 HER 精读收尾问「是否由人工提供全文」，人点了 A 文件也不会出现）：
     下载全文、登录、放文件归待获取清单与人工事项，Agent 照规则先做（缺全文按摘要记）、报告写清缺什么；选项只能是决定。类别闭集与 `help_requests.rs CATEGORIES` 同列（加「一般」），写错按「一般」收。
@@ -1141,7 +1141,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     研究档案（`research_profile_context`，设置关掉为空）另起「## 研究档案（跨项目）」，冲突时让位于项目知识与任务书。
     项目知识「修改」保留原分类（以前改一条已定会变成人工维护）。Mesa 不替人自动回答。
   - 内容出站前在 Rust 层逐字段脱敏（id 按原文算，写回时才对得上）。
-- **可靠投递与异常恢复（2026-11-12，design-reliable-dispatch.md）**：
+- **可靠投递与异常恢复（2026-11-12，docs/archive/design/design-reliable-dispatch.md）**：
   - 人点「交给 Agent 继续」后 `help_delivery_prepare` 把所选问答快照存配置目录 `help-deliveries.json`，不以打开标签为已送；按工作目录 + 原 Agent/会话核对身份，无会话编号时只认原 Run。发送前重核问答没变，可写 Agent 空闲、无草稿时领取；`help_delivery_ack` 在聊天发送成功后只标这一批原回答，其他已答条目不动。排队后不能改答，同样的回答重复提交不复制投递。
   - 领取先落发送中，断线、超时、重启、确认保存失败都不自动重发。人回原对话核对后，弹层再次交给 Agent 时可明确确认「确认没送到，重发」。已发记录保留作本机投递证据，不自动写项目知识。
   - 事件批次同一次原子写从 `pending_events` 转到 `event_inflight`；调 CLI 前关联 Run，历史和批次收尾同一次原子写，Run 回执幂等。成功只消耗本批，失败退回，取消保留事件并暂停。
@@ -1295,7 +1295,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
     文献雷达新命中仍走 `lit:`。不进一键已读（暂停是故障类）。
   - 不做：cron 表达式、云端 / 关机也跑、外部事件入站（GitHub / webhook）、自动开 PR / 自动合并、任务自己改自己的计划。
     （本机事件触发 2026-11-02 放行，见下条「事件规则」。）
-- **事件规则（2026-11-02，design-attention-dispatch.md §5）**：定时任务加 `event`（`folder` 目录落新文件 / `radar` 文献雷达采纳一轮 / `phone` 手机文件放进项目）
+- **事件规则（2026-11-02，docs/archive/design/design-attention-dispatch.md §5）**：定时任务加 `event`（`folder` 目录落新文件 / `radar` 文献雷达采纳一轮 / `phone` 手机文件放进项目）
   就不按时间跑（`frequency` 强制 `manual`）。只能挂已有巡检技能（文献雷达、新建巡检技能不给选）；只开流程外的活，不开步、不改步骤状态。
   - **规则只由人写**，模式闭集 `record` 只记录（新建缺省）/ `run` 直接跑；不做模型研判「该不该做」、不做按内容路由。
   - **目录事件不挂常驻监听**：60s tick 里 `schedule_events::scan_folder` 拍快照比对（大小 + 修改时间），连着两次 tick 不变才算落稳（顺带合批）；
@@ -1790,9 +1790,9 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - `machine:records-allow-empty:` 明确允许有效零记录；`machine:optional-empty:` 允许该精确交付文件为空但不允许缺文件。一般 records/产物非空语义保持不变。零结果不等于后续研究可以通过。
 - 原始数据、图源/场景源、数值结果和来源许可分别验收；工程大文件放配置产物目录、manifest 带版本/命令/哈希。UI 测试/合成示意不等于 Windows Origin、EndNote、真实 Zotero 写库或真人科研端到端已验收。
 
-## 项目助手接活（2026-11-05，design-assistant-intake.md）
+## 项目助手接活（2026-11-05，docs/archive/design/design-assistant-intake.md）
 
-> 2026-11-27 项目群拍板（`docs/design-expert-roster.md`，未落地）：抽屉升级为项目群；有流程项目里 @ 步骤负责人「交给他做」不出起草卡；你在群里说的事转成的补料单按授权清单走（清单内自动发出、清单外出卡）。落地前照下文。
+> 2026-11-27 项目群拍板（`docs/archive/design/design-expert-roster.md`，未落地）：抽屉升级为项目群；有流程项目里 @ 步骤负责人「交给他做」不出起草卡；你在群里说的事转成的补料单按授权清单走（清单内自动发出、清单外出卡）。落地前照下文。
 
 - **面板主动给情况、问题按状态换（2026-11-08 用户「全部做 按你推荐」）**：打开面板时的「现在的情况」卡和常用问题都由 `assistant-brief.ts` 按记录算，
   **不调 AI、不花钱**，没有要看的事不出卡；上次打开时间按项目存在本机。常用问题不得退回固定的三句进度问题（没流程的新项目问「到哪了」没有意义）。
@@ -1834,7 +1834,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
   交给已有 `SavePackForm`（弹层 `SavePackModal`，挂 body，表单里不嵌表单）；每次会变的值按字面预填成参数（时间范围、日期、时长、这次用的文件，文件 / 文件夹类型），人可删可改。
   内置另存存的是人在「要完成什么」里改好的写法（没有单独的我的任务编辑器）。派活单「定时」一栏 → 卡片「做成定时任务…」：进项目「定时任务」页签、
   新建弹层按「新建巡检技能」预填（`scheduleDraftReq`），AI 写技能、人确认才落盘——定时任务必须挂技能，不另造无技能的定时。
-- **调度台（2026-11-06，design-assistant-dispatch-desk.md）**：项目助手顶上「等你的事」三个来源全机械判定（`assistant-queue.ts`）：未答的人工请求、
+- **调度台（2026-11-06，docs/archive/design/design-assistant-dispatch-desk.md）**：项目助手顶上「等你的事」三个来源全机械判定（`assistant-queue.ts`）：未答的人工请求、
   某一步对话尾巴像在问（`looksLikeQuestion`）且 AI 没在干活 / 等确认、终端 attention = confirm；同一步有人工请求或等确认时不再列对话里的问题。
   回复原路原话转达（`assistant-desk.ts replyDesk`）：人工请求 `help_request_answer` → `help_delivery_prepare` 持久排队 → 原对话空闲时发送并确认（见「可靠投递与异常恢复」）；
   对话里的问题送 `relayText` 原话（只加一行来源）。**转达不经 AI 改写**；等确认的命令只带路回对话。`sendToWorkspace` 与派活单交给第 N 步共用。
@@ -1905,7 +1905,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - **人工请求卡片「请几家研讨这一问」**（2026-11-11）：只在桌面的 `HelpRequestCards` 上（收件箱、工作台、步骤卡都弹同一个弹层）；手机、桌宠只做 auto / tap 两档，不加。
   问题 = 原问题 + 说明 + 各选项与后果 + 建议 + 不回时 + 依据（`help-requests.ts helpConsultSeed`），依据里的文件进材料；**研讨不替人答、不回填答案**，人仍在卡片上作答。
 
-## 任务包（2026-11-03 第一至四期，design-task-packs.md）
+## 任务包（2026-11-03 第一至四期，docs/archive/design/design-task-packs.md）
 
 - **包 = 声明 + 文字 + 可选脚本，不含跑在 Mesa 进程里的代码**；存在配置目录 `ccode/packs/<id>/`：`pack.toml`（`[pack]` 身份与版本、`[[params]]` 参数定义、
   `[[steps]]` 步骤合同）+ `skills/`（随包的用户技能快照；内置技能不打包）。`[[steps]]` 与项目档案卡同一写法，由 `projects::render_config` / `parse_config` 渲染与解析，
