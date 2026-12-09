@@ -1169,10 +1169,12 @@ pub(crate) fn chat_sync(
     let valid_stream_id = stream_id
         .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
     if let Some(id) = &valid_stream_id {
-        active_streams()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone(), ActiveStream::Pending);
+        let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(map.get(id), Some(ActiveStream::Cancelled)) {
+            map.remove(id);
+            return Err(ASSISTANT_CANCELLED.into());
+        }
+        map.insert(id.clone(), ActiveStream::Pending);
     }
     let _stream_guard = StreamGuard(valid_stream_id.clone());
     let hook_id = valid_stream_id.clone();
@@ -1464,27 +1466,51 @@ pub(crate) fn chat_sync(
                 }
             }
         };
+        let can_try_inspect = force_readonly
+            || !images.is_empty()
+            || resolved_profile.as_ref().is_some_and(|p| {
+                crate::consult::INSPECT_AGENTS.contains(&p.agent.as_str())
+                    && crate::agents::resolve_profile_binary(p).is_ok()
+            });
         let call_res = crate::ai::with_run_hook(hook, || {
-            if force_readonly || !images.is_empty() {
-                crate::ai::ai_inspect_readonly(
-                    profiles,
-                    profile_id,
-                    model,
+            if can_try_inspect {
+                let res = crate::ai::ai_inspect_readonly(
+                    profiles.clone(),
+                    profile_id.clone(),
+                    model.clone(),
                     &root_path,
                     &extra_dirs,
-                    prompt,
+                    prompt.clone(),
                     effort.as_deref(),
                     Some(&mut on_line),
                     Some(&mut cost),
                     &images,
-                )
-                .map_err(|e| {
-                    if !images.is_empty() && e.starts_with(crate::ai::INSPECT_UNSUPPORTED) {
-                        "看截图要项目助手用 Claude Code、Codex、Kimi Code 或 Grok Build 的连接：到项目「成员 → 专属绑定 → 项目助手」换一条，或者把截图里的字打出来再问".to_string()
-                    } else {
-                        e
+                );
+                match res {
+                    Err(e)
+                        if !force_readonly
+                            && images.is_empty()
+                            && e.starts_with(crate::ai::INSPECT_UNSUPPORTED) =>
+                    {
+                        crate::ai::ai_prompt_impl_full(
+                            profiles,
+                            profile_id,
+                            model,
+                            Some("project-assistant"),
+                            prompt,
+                            effort.as_deref(),
+                            None,
+                            Some(&mut cost),
+                        )
                     }
-                })
+                    other => other.map_err(|e| {
+                        if !images.is_empty() && e.starts_with(crate::ai::INSPECT_UNSUPPORTED) {
+                            "看截图要项目助手用 Claude Code、Codex、Kimi Code、Grok Build 或 Antigravity CLI 的连接：到项目「成员 → 项目助手」换一条，或者把截图里的字打出来再问".to_string()
+                        } else {
+                            e
+                        }
+                    }),
+                }
             } else {
                 crate::ai::ai_prompt_impl_full(
                     profiles,
@@ -1571,6 +1597,17 @@ pub async fn project_assistant_chat(
     force_readonly: Option<bool>,
 ) -> Result<AssistantTurnDto, String> {
     let profiles = store.list()?;
+    let early_stream_id = stream_id
+        .as_ref()
+        .filter(|id| !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .cloned();
+    if let Some(ref id) = early_stream_id {
+        active_streams()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.clone())
+            .or_insert(ActiveStream::Pending);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let valid_stream_id = stream_id
             .clone()

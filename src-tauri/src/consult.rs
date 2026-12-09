@@ -1064,8 +1064,12 @@ fn call_member(
     };
     let mut cost: Option<f64> = None;
     let slot = run_slot.clone();
+    let stop_for_hook = stop.clone();
     let hook: Box<dyn Fn(&str)> = Box::new(move |run_id: &str| {
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(run_id.to_string());
+        if stop_for_hook.load(Ordering::Acquire) {
+            let _ = crate::process::cancel_capture(run_id);
+        }
     });
     let model = if me.model.trim().is_empty() { None } else { Some(me.model.clone()) };
     let result = crate::ai::with_run_hook(hook, || {
