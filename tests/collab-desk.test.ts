@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import {
   applySavedPresetToSlots,
   buildDeskBriefingPrompt,
-  buildDeskSlotsFromExpertTeam,
   buildManualForwardText,
   buildPaneRoleBriefing,
   buildPresetDeskSlots,
+  buildTacticalDeskSlots,
   countAssistantReplies,
   defaultPaneAlias,
+  DESK_TACTICAL_PRESETS,
   extractLatestAssistantReply,
   formatDeskElapsed,
   formatIncomingDeskMessage,
@@ -16,7 +17,6 @@ import {
   type DeskPaneSnapshot,
   type SavedDeskPreset,
 } from "../src/collab-desk.ts";
-import { buildRoleTeams } from "../src/expert-teams.ts";
 import type { Profile } from "../src/types.ts";
 
 const PANES: DeskPaneSnapshot[] = [
@@ -125,16 +125,16 @@ test("formatIncomingDeskMessage / buildManualForwardText / sanitizeDeskPaneIds /
   assert.equal(formatDeskElapsed(68000), "1m 8s");
 });
 
-test("buildDeskSlotsFromExpertTeam / buildPaneRoleBriefing / applySavedPresetToSlots 正确映射专家团与常用桌", () => {
+test("buildTacticalDeskSlots / buildPaneRoleBriefing / applySavedPresetToSlots 正确映射现场攻关编队与常用桌", () => {
   const profiles = [
     { id: "p-agy", agent: "agy", name: "AGY", models: ["gemini-3-pro"] },
     { id: "p-cl", agent: "claude-code", name: "Claude", models: ["claude-opus-4"] },
     { id: "p-cx", agent: "codex", name: "Codex", models: ["gpt-5.4"] },
   ] as Profile[];
-  const devTeam = buildRoleTeams().find((t) => t.id === "role:software-dev")!;
-  const slots = buildDeskSlotsFromExpertTeam(devTeam, profiles);
+  assert.equal(DESK_TACTICAL_PRESETS.length, 3);
+  const slots = buildTacticalDeskSlots("code-squad", profiles);
   assert.equal(slots.length, 4);
-  assert.equal(slots[0].alias, "架构师");
+  assert.equal(slots[0].alias, "架构统筹");
   assert.equal(slots[0].canCommand, true);
   assert.equal(slots[0].permission, "discuss");
   assert.equal(slots[1].alias, "全栈开发");

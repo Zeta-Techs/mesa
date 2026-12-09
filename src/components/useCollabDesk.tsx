@@ -10,11 +10,9 @@ import {
   buildDeskBriefingPrompt,
   buildManualForwardText,
   buildPaneRoleBriefing,
-  consumePendingDeskTeamId,
   countAssistantReplies,
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
-  DESK_OPEN_PRESET_EVENT,
   DESK_ROUND_INCREMENT,
   extractLatestAssistantReply,
   formatIncomingDeskMessage,
@@ -106,27 +104,6 @@ export function useCollabDesk({
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
-  const [launcherTeamId, setLauncherTeamId] = useState<string | null>(null);
-
-  // 响应从「专家团」页点「摆上多栏协作桌」的跨页事件
-  useEffect(() => {
-    const initial = consumePendingDeskTeamId();
-    if (initial) {
-      setLauncherTeamId(initial);
-      onOpenLauncher();
-    }
-    const onReq = (ev: Event) => {
-      const tid =
-        (ev as CustomEvent<{ teamId?: string }>).detail?.teamId ?? consumePendingDeskTeamId();
-      if (!tid) return;
-      consumePendingDeskTeamId();
-      setLauncherTeamId(tid);
-      onOpenLauncher();
-    };
-    window.addEventListener(DESK_OPEN_PRESET_EVENT, onReq);
-    return () => window.removeEventListener(DESK_OPEN_PRESET_EVENT, onReq);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // 已经附带过协作桌环境说明的栏位（栏位列表变化时清空，保证指挥栏拿到最新同伴名单）
   const briefedKeyRef = useRef<Set<string>>(new Set());
@@ -669,8 +646,6 @@ export function useCollabDesk({
       currentPaneIds={visiblePaneIds}
       initialMode={mode}
       initialAllowAll={allowAllCommand}
-      initialTeamId={launcherTeamId}
-      onClearInitialTeam={() => setLauncherTeamId(null)}
       onClose={onCloseLauncher}
       onLaunch={(plan) =>
         executeDeskLaunch(plan, {

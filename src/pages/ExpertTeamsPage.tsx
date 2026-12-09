@@ -32,7 +32,6 @@ import {
   teamTagline,
   type ExpertTeamViewModel,
 } from "../expert-teams";
-import { requestOpenCollabDeskWithTeam } from "../collab-desk";
 
 /** 团卡图标：内置几套各一枚，岗位团用研发/交付图标，我的团用成员图标 */
 const TEAM_ICON: Record<string, typeof Users> = {
@@ -1016,34 +1015,20 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     请进「{teamTarget.name}」
                   </button>
                 ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openTeamNewProject(selectedTeam)}
-                        className={`${primaryActionClass} flex-1`}
-                      >
-                        用这个团开项目
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExistingProjectTeam(selectedTeam)}
-                        className={`${secondaryActionClass} shrink-0`}
-                      >
-                        请进已有项目
-                      </button>
-                    </div>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      data-team-open-desk="1"
-                      onClick={() => {
-                        requestOpenCollabDeskWithTeam(selectedTeam.id);
-                        useAppStore.getState().setPage("terminal");
-                      }}
-                      className="w-full rounded-lg border border-hairline bg-canvas px-3 py-1.5 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-                      title="在运行页把这套专家团直接摆成 2～4 栏并排独立对话并开启跨栏指挥"
+                      onClick={() => openTeamNewProject(selectedTeam)}
+                      className={`${primaryActionClass} flex-1`}
                     >
-                      直接摆上多栏协作桌（2～4 栏并排对话）
+                      用这个团开项目
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExistingProjectTeam(selectedTeam)}
+                      className={`${secondaryActionClass} shrink-0`}
+                    >
+                      请进已有项目
                     </button>
                   </div>
                 )}

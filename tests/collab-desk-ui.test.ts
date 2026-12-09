@@ -339,7 +339,7 @@ test("CollabDeskLauncher 预填 3 栏经典桌并能直接提交开桌计划", a
   });
 });
 
-test("CollabDeskLauncher 支持切换到「专家团预设」摆出软件研发 4 栏并支持保存常用桌", async () => {
+test("CollabDeskLauncher 支持切换到「攻关编队」摆出代码攻关 4 栏并提交开桌计划", async () => {
   await withDom(async ({ doc, rootEl, mod }) => {
     const { createElement, act, createRoot, CollabDeskLauncher, useAppStore } = mod;
     useAppStore.setState({
@@ -360,7 +360,6 @@ test("CollabDeskLauncher 支持切换到「专家团预设」摆出软件研发 
           currentPaneIds: [],
           initialMode: "confirm",
           initialAllowAll: false,
-          initialTeamId: "role:software-dev",
           onClose: () => {},
           onLaunch: async (plan: any) => {
             launched.push(plan);
@@ -369,10 +368,18 @@ test("CollabDeskLauncher 支持切换到「专家团预设」摆出软件研发 
       );
     });
 
-    // 软件研发专家团自动映射出 4 栏岗位并带上职责说明
-    assert.equal(doc.querySelectorAll("[data-desk-slot]").length, 4);
-    assert.ok(doc.body.textContent?.includes("架构师"));
-    assert.ok(doc.body.textContent?.includes("全栈开发"));
+    await act(async () => {
+      (doc.querySelector("[data-desk-tab='tactical']") as HTMLButtonElement).click();
+    });
+
+    // 代码攻关 4 栏自动映射出 4 栏岗位并带上职责说明
+    const slotCards = doc.querySelectorAll("[data-desk-slot]");
+    assert.equal(slotCards.length, 4);
+    const aliasInputs = Array.from(doc.querySelectorAll("[data-desk-slot] input[type='text']")) as HTMLInputElement[];
+    assert.deepEqual(
+      aliasInputs.map((i) => i.value),
+      ["架构统筹", "全栈开发", "代码审查", "测试把关"],
+    );
     assert.ok(doc.body.textContent?.includes("岗位职责："));
 
     await act(async () => {
@@ -380,7 +387,7 @@ test("CollabDeskLauncher 支持切换到「专家团预设」摆出软件研发 
     });
     assert.equal(launched.length, 1);
     assert.equal(launched[0].slots.length, 4);
-    assert.equal(launched[0].slots[0].alias, "架构师");
+    assert.equal(launched[0].slots[0].alias, "架构统筹");
     assert.equal(launched[0].slots[1].isolateWorktree, true);
 
     await act(async () => root.unmount());

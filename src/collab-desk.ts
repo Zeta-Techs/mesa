@@ -4,13 +4,11 @@
  * 与 `src-tauri/src/desk_broker.rs` 共用同一套 camelCase DTO 字段。
  */
 
-import type { ExpertTeamViewModel } from "./expert-teams.ts";
 import type { ChatMessageDto, Profile } from "./types.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 6;
 export const DESK_ROUND_INCREMENT = 6;
-export const DESK_OPEN_PRESET_EVENT = "mesa:open-collab-desk-preset";
 const DESK_SAVED_PRESETS_KEY = "ccode.collabDesk.savedPresets.v1";
 const MAX_SAVED_DESK_PRESETS = 6;
 
@@ -358,15 +356,144 @@ export function sanitizeDeskPaneIds(
   return out;
 }
 
+export interface DeskTacticalPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  roles: Array<{
+    alias: string;
+    roleLabel: string;
+    roleInstruction: string;
+    canCommand: boolean;
+    permission: "discuss" | "ask" | "auto";
+    preferredAgents: string[];
+    isolateWorktree: boolean;
+  }>;
+}
+
 /**
- * 将「专家团」模板一键映射为 2～4 栏协作桌配置：
- * - 岗位并行团（如软件研发专家团 / 项目策划与交付团）：逐岗映射，只读顾问走 discuss，代码动手岗位默认勾独立 Git 分支；
- * - 科研流程团：取关键主线步骤（最多 3 栏）+ 只读审稿把关（共 ≤4 栏），首栏默认持指挥权。
+ * 多栏协作桌专属的即时「现场攻关编队」（与长期科研/项目流程的「专家团 / 项目群」严格分界，不塞长流程步骤）。
  */
-export function buildDeskSlotsFromExpertTeam(
-  team: Pick<ExpertTeamViewModel, "id" | "source" | "workMode" | "name" | "members" | "roleExperts">,
+export const DESK_TACTICAL_PRESETS: readonly DeskTacticalPreset[] = [
+  {
+    id: "code-squad",
+    name: "代码攻关 4 栏",
+    tagline: "架构统筹 + 独立分支开发 + 只读审查 + 独立分支测验",
+    roles: [
+      {
+        alias: "架构统筹",
+        roleLabel: "统筹 · 只读",
+        roleInstruction: "负责拆解需求、把关模块边界并统筹分工；先定方案再派同伴栏施工，不直接改代码。",
+        canCommand: true,
+        permission: "discuss",
+        preferredAgents: ["agy", "claude-code", "codex", "gemini"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "全栈开发",
+        roleLabel: "施工 · 独立分支",
+        roleInstruction: "按商定方案在独立分支完成干净、最小必要的代码改动并跑基础检查，汇报改了哪些文件。",
+        canCommand: false,
+        permission: "auto",
+        preferredAgents: ["codex", "claude-code", "opencode", "qwen"],
+        isolateWorktree: true,
+      },
+      {
+        alias: "代码审查",
+        roleLabel: "审查 · 只读",
+        roleInstruction: "只读审阅方案与改动，按严重度列出逻辑漏洞、回归风险与具体文件行号，不修改任何文件。",
+        canCommand: false,
+        permission: "discuss",
+        preferredAgents: ["claude-code", "gemini", "kimi", "agy"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "测试把关",
+        roleLabel: "测验 · 独立分支",
+        roleInstruction: "在独立分支围绕核心路径与边界条件补可复现测试并真实运行验证，如实报告通过与失败项。",
+        canCommand: false,
+        permission: "auto",
+        preferredAgents: ["codex", "qwen", "claude-code", "agy"],
+        isolateWorktree: true,
+      },
+    ],
+  },
+  {
+    id: "debate-ship",
+    name: "辩论 + 施工 3 栏",
+    tagline: "主指挥与挑刺顾问先碰透方案，定完立刻派施工栏在独立分支落地",
+    roles: [
+      {
+        alias: "主指挥",
+        roleLabel: "统筹",
+        roleInstruction: "先与方案挑刺栏充分讨论权衡，方案敲定后分派给施工栏实现，收尾复核后向用户汇总。",
+        canCommand: true,
+        permission: "auto",
+        preferredAgents: ["agy", "claude-code", "codex", "gemini"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "方案挑刺",
+        roleLabel: "挑刺 · 只读",
+        roleInstruction: "只读找方案盲区、反例、性能瓶颈与更简单替代法，直给结论和证据，不改文件。",
+        canCommand: false,
+        permission: "discuss",
+        preferredAgents: ["claude-code", "gemini", "kimi", "codex"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "分支施工",
+        roleLabel: "施工 · 独立分支",
+        roleInstruction: "按敲定方案在独立 Git 分支落地修改并运行验证命令，完成后汇报改动文件与验证结果。",
+        canCommand: false,
+        permission: "auto",
+        preferredAgents: ["codex", "claude-code", "opencode", "qwen"],
+        isolateWorktree: true,
+      },
+    ],
+  },
+  {
+    id: "doc-polish",
+    name: "文稿共创 3 栏",
+    tagline: "主笔统筹 + 事实核查 + 逻辑润色，适合即时赶方案或汇报材料",
+    roles: [
+      {
+        alias: "主笔统筹",
+        roleLabel: "统筹",
+        roleInstruction: "负责把握文章主线与成稿，按需请核查栏查依据、请逻辑把关栏挑毛病后再定稿。",
+        canCommand: true,
+        permission: "auto",
+        preferredAgents: ["claude-code", "agy", "gemini", "kimi"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "事实核查",
+        roleLabel: "核查 · 只读",
+        roleInstruction: "只读核对项目内原始材料、数字口径、引用出处与前后一致性，拿不准的标待核实。",
+        canCommand: false,
+        permission: "discuss",
+        preferredAgents: ["gemini", "agy", "claude-code", "kimi"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "逻辑把关",
+        roleLabel: "把关 · 只读",
+        roleInstruction: "只读检查结构是否结论先行、论证有无跳步、用词是否准确简洁，逐段给修改建议。",
+        canCommand: false,
+        permission: "discuss",
+        preferredAgents: ["codex", "claude-code", "kimi", "agy"],
+        isolateWorktree: false,
+      },
+    ],
+  },
+];
+
+/** 按现场攻关编队预设生成 2～4 栏配置草稿 */
+export function buildTacticalDeskSlots(
+  presetId: string,
   profiles: readonly Profile[],
 ): DeskLaunchSlotDraft[] {
+  const preset = DESK_TACTICAL_PRESETS.find((p) => p.id === presetId) ?? DESK_TACTICAL_PRESETS[0];
   const usable = profiles.filter((p) => !p.slotMissing);
   const pickFor = (preferred: string[], idx: number): Profile | null => {
     for (const ag of preferred) {
@@ -375,86 +502,22 @@ export function buildDeskSlotsFromExpertTeam(
     }
     return usable[idx % Math.max(1, usable.length)] ?? null;
   };
-  const prefByIndex: string[][] = [
-    ["agy", "claude-code", "codex", "gemini"],
-    ["codex", "claude-code", "opencode", "qwen"],
-    ["claude-code", "gemini", "kimi", "codex"],
-    ["codex", "qwen", "claude-code", "agy"],
-  ];
-
-  const usedAliases: string[] = [];
-  const nextAlias = (raw: string) => {
-    const clean = raw.trim().slice(0, 12) || "成员";
-    const low = clean.toLowerCase();
-    if (!usedAliases.some((x) => x.toLowerCase() === low)) {
-      usedAliases.push(clean);
-      return clean;
-    }
-    let k = 2;
-    while (usedAliases.some((x) => x.toLowerCase() === `${low}-${k}`)) k += 1;
-    const cand = `${clean}-${k}`;
-    usedAliases.push(cand);
-    return cand;
-  };
-
-  if (team.source === "role" && team.roleExperts && team.roleExperts.length >= 2) {
-    return team.roleExperts.slice(0, MAX_DESK_PANES).map((exp, idx) => {
-      const isAdvisor = exp.role !== "specialist" || exp.permission === "discuss";
-      const prof = pickFor(
-        isAdvisor ? ["claude-code", "agy", "gemini", "kimi"] : prefByIndex[idx % prefByIndex.length],
-        idx,
-      );
-      return {
-        id: `team-${exp.id}-${idx}`,
-        alias: nextAlias(exp.name),
-        roleLabel: isAdvisor ? `${exp.name} · 只读` : `${exp.name} · 动手`,
-        roleInstruction: (exp.instructions || exp.summary || "").trim().slice(0, 260),
-        canCommand: idx === 0,
-        permission: isAdvisor ? "discuss" : "auto",
-        agentId: prof?.agent ?? "claude-code",
-        profileId: prof?.id ?? "",
-        model: prof?.models?.[0] ?? "",
-        isolateWorktree: !isAdvisor && team.workMode === "coding",
-        existingTabId: null,
-      };
-    });
-  }
-
-  const members = team.members.slice(0, MAX_DESK_PANES - 1);
-  const out: DeskLaunchSlotDraft[] = members.map((m, idx) => {
-    const prof = pickFor(prefByIndex[idx % prefByIndex.length], idx);
+  return preset.roles.slice(0, MAX_DESK_PANES).map((r, idx) => {
+    const prof = pickFor(r.preferredAgents, idx);
     return {
-      id: `step-${idx}`,
-      alias: nextAlias(m.shortName || m.name),
-      roleLabel: m.name,
-      roleInstruction: (m.roleSummary || m.briefOneLine || "").trim().slice(0, 240),
-      canCommand: idx === 0,
-      permission: "auto",
+      id: `tac-${preset.id}-${idx}`,
+      alias: r.alias,
+      roleLabel: r.roleLabel,
+      roleInstruction: r.roleInstruction,
+      canCommand: r.canCommand,
+      permission: r.permission,
       agentId: prof?.agent ?? "claude-code",
       profileId: prof?.id ?? "",
       model: prof?.models?.[0] ?? "",
-      isolateWorktree: false,
+      isolateWorktree: r.isolateWorktree,
       existingTabId: null,
     };
   });
-  // 科研流程团末尾补一位只读审稿把关栏，形成「推进 + 审稿」闭环
-  if (out.length < MAX_DESK_PANES) {
-    const revProf = pickFor(["claude-code", "gemini", "agy", "kimi"], out.length);
-    out.push({
-      id: "step-reviewer",
-      alias: nextAlias("审稿把关"),
-      roleLabel: "审稿人 · 只读",
-      roleInstruction: "只读审阅同桌产出的方案、文献依据、逻辑与格式，按严重度提出可操作修改意见，绝不改文件。",
-      canCommand: false,
-      permission: "discuss",
-      agentId: revProf?.agent ?? "claude-code",
-      profileId: revProf?.id ?? "",
-      model: revProf?.models?.[0] ?? "",
-      isolateWorktree: false,
-      existingTabId: null,
-    });
-  }
-  return out;
 }
 
 /** 读取用户保存在本机的常用协作桌配置（不含任何密钥） */
@@ -554,20 +617,4 @@ export function applySavedPresetToSlots(
       existingTabId: null,
     };
   });
-}
-
-let pendingDeskTeamId: string | null = null;
-
-/** 跨页请求：从专家团页点击「摆上多栏协作桌」后通知运行页打开并预填该团 */
-export function requestOpenCollabDeskWithTeam(teamId: string): void {
-  pendingDeskTeamId = teamId;
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(DESK_OPEN_PRESET_EVENT, { detail: { teamId } }));
-  }
-}
-
-export function consumePendingDeskTeamId(): string | null {
-  const val = pendingDeskTeamId;
-  pendingDeskTeamId = null;
-  return val;
 }

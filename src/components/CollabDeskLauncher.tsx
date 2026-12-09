@@ -4,12 +4,12 @@ import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Us
 import { Modal } from "./Modal";
 import { useAppStore } from "../store";
 import { AGENTS, type ProjectDto } from "../types";
-import { buildBuiltinTeams, buildRoleTeams } from "../expert-teams";
 import {
   applySavedPresetToSlots,
-  buildDeskSlotsFromExpertTeam,
   buildPresetDeskSlots,
+  buildTacticalDeskSlots,
   deleteSavedDeskPreset,
+  DESK_TACTICAL_PRESETS,
   loadSavedDeskPresets,
   MAX_DESK_PANES,
   saveDeskPreset,
@@ -18,7 +18,7 @@ import {
   type SavedDeskPreset,
 } from "../collab-desk";
 
-type LauncherTab = "preset3" | "preset2" | "team" | "existing";
+type LauncherTab = "preset3" | "preset2" | "tactical" | "existing";
 
 export interface DeskLaunchPlan {
   kind: "slots" | "existing";
@@ -46,8 +46,6 @@ export default function CollabDeskLauncher({
   currentPaneIds,
   initialMode,
   initialAllowAll,
-  initialTeamId = null,
-  onClearInitialTeam,
   onClose,
   onLaunch,
 }: {
@@ -57,17 +55,14 @@ export default function CollabDeskLauncher({
   currentPaneIds: readonly string[];
   initialMode: DeskMode;
   initialAllowAll: boolean;
-  initialTeamId?: string | null;
-  onClearInitialTeam?: () => void;
   onClose: () => void;
   onLaunch: (plan: DeskLaunchPlan) => Promise<void> | void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
-  const allTeams = useMemo(() => [...buildRoleTeams(), ...buildBuiltinTeams()], []);
 
   const [tab, setTab] = useState<LauncherTab>("preset3");
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(allTeams[0]?.id ?? "");
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(DESK_TACTICAL_PRESETS[0].id);
   const [savedPresets, setSavedPresets] = useState<SavedDeskPreset[]>([]);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetNameDraft, setPresetNameDraft] = useState("");
@@ -100,17 +95,8 @@ export default function CollabDeskLauncher({
     setMode(initialMode);
     setAllowAllCommand(initialAllowAll);
 
-    if (initialTeamId) {
-      const matchedTeam = allTeams.find((t) => t.id === initialTeamId) ?? allTeams[0];
-      if (matchedTeam) {
-        setTab("team");
-        setSelectedTeamId(matchedTeam.id);
-        setSlots(buildDeskSlotsFromExpertTeam(matchedTeam, usableProfiles));
-      }
-      onClearInitialTeam?.();
-    } else if (tab === "team") {
-      const matchedTeam = allTeams.find((t) => t.id === selectedTeamId) ?? allTeams[0];
-      if (matchedTeam) setSlots(buildDeskSlotsFromExpertTeam(matchedTeam, usableProfiles));
+    if (tab === "tactical") {
+      setSlots(buildTacticalDeskSlots(selectedPresetId, usableProfiles));
     } else {
       setSlots(buildPresetDeskSlots(usableProfiles, tab === "preset2" ? 2 : 3));
     }
@@ -122,28 +108,21 @@ export default function CollabDeskLauncher({
     return () => {
       alive = false;
     };
-    // 仅打开或带入指定专家团时重置
+    // 仅打开时重置
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialTeamId]);
+  }, [open]);
 
   function switchTab(next: LauncherTab) {
     setTab(next);
     setError(null);
     if (next === "preset3") setSlots(buildPresetDeskSlots(usableProfiles, 3));
     if (next === "preset2") setSlots(buildPresetDeskSlots(usableProfiles, 2));
-    if (next === "team") {
-      const team = allTeams.find((t) => t.id === selectedTeamId) ?? allTeams[0];
-      if (team) {
-        setSelectedTeamId(team.id);
-        setSlots(buildDeskSlotsFromExpertTeam(team, usableProfiles));
-      }
-    }
+    if (next === "tactical") setSlots(buildTacticalDeskSlots(selectedPresetId, usableProfiles));
   }
 
-  function pickExpertTeam(teamId: string) {
-    setSelectedTeamId(teamId);
-    const team = allTeams.find((t) => t.id === teamId);
-    if (team) setSlots(buildDeskSlotsFromExpertTeam(team, usableProfiles));
+  function pickTacticalPreset(presetId: string) {
+    setSelectedPresetId(presetId);
+    setSlots(buildTacticalDeskSlots(presetId, usableProfiles));
   }
 
   function handleSaveCurrentPreset() {
@@ -293,15 +272,15 @@ export default function CollabDeskLauncher({
           <button
             type="button"
             role="tab"
-            data-desk-tab="team"
-            aria-selected={tab === "team"}
-            onClick={() => switchTab("team")}
+            data-desk-tab="tactical"
+            aria-selected={tab === "tactical"}
+            onClick={() => switchTab("tactical")}
             className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-              tab === "team" ? "bg-canvas text-l1 shadow-xs" : "text-l3 hover:text-l1"
+              tab === "tactical" ? "bg-canvas text-l1 shadow-xs" : "text-l3 hover:text-l1"
             }`}
           >
             <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>专家团预设</span>
+            <span>攻关编队</span>
           </button>
           <button
             type="button"
@@ -317,24 +296,25 @@ export default function CollabDeskLauncher({
           </button>
         </div>
 
-        {/* 专家团预设挑选区 */}
-        {tab === "team" && (
+        {/* 现场攻关编队挑选区（即时协同，不含长流程专家团） */}
+        {tab === "tactical" && (
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-l1">选择一套专家团摆上协作桌</span>
-            <div className="flex flex-wrap gap-1.5">
-              {allTeams.map((tm) => (
+            <span className="block text-xs font-medium text-l1">选择一套即时攻关编队</span>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {DESK_TACTICAL_PRESETS.map((pr) => (
                 <button
-                  key={tm.id}
+                  key={pr.id}
                   type="button"
-                  data-desk-team-pick={tm.id}
-                  onClick={() => pickExpertTeam(tm.id)}
-                  className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                    selectedTeamId === tm.id
-                      ? "border-cta/50 bg-cta/12 font-medium text-cta"
+                  data-desk-tactical-pick={pr.id}
+                  onClick={() => pickTacticalPreset(pr.id)}
+                  className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                    selectedPresetId === pr.id
+                      ? "border-cta/50 bg-cta/10 text-l1"
                       : "border-hairline bg-canvas text-l2 hover:border-field hover:text-l1"
                   }`}
                 >
-                  {tm.name}
+                  <div className="text-xs font-medium">{pr.name}</div>
+                  <div className="mt-0.5 line-clamp-2 text-micro text-l4">{pr.tagline}</div>
                 </button>
               ))}
             </div>
