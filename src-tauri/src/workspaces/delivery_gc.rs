@@ -260,6 +260,10 @@ pub(super) fn sweep_stale_delivery_reviews_in(
         };
         ws_status.insert(id, status);
     }
+    // 防误删：数据库刚重建或从旧备份恢复时 workspaces 表可能为空，此时绝不能把全部快照目录当成孤儿清掉
+    if ws_status.is_empty() {
+        return (0, 0);
+    }
     let Ok(entries) = fs::read_dir(base) else {
         return (0, 0);
     };
@@ -397,6 +401,23 @@ mod tests {
         fs::remove_dir_all(base.join("ws-active").join(&t1)).unwrap();
         assert_eq!(fs::read(&a2).unwrap(), b"same-big-pdf-content");
         assert_eq!(fs::read(&a3).unwrap(), b"same-big-pdf-content");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sweep_does_nothing_when_workspaces_table_is_empty() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_workspaces_table(&conn).unwrap();
+
+        let base = std::env::temp_dir().join(format!("ccode-delivery-gc-empty-{}", uuid::Uuid::new_v4()));
+        let t1 = uuid::Uuid::new_v4().to_string();
+        let kept = write_snapshot(&base.join("ws-existing"), &t1, "draft.pdf", b"must-keep");
+
+        let (removed, deduped) = sweep_stale_delivery_reviews_in(&base, &conn, &|_| false);
+        assert_eq!(removed, 0);
+        assert_eq!(deduped, 0);
+        assert!(kept.is_file(), "workspaces 表为空时绝不能把快照目录当孤儿误删");
 
         let _ = fs::remove_dir_all(&base);
     }
