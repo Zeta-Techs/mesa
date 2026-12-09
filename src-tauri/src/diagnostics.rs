@@ -532,7 +532,7 @@ fn write_bundle(
     add_json(&mut writer, "process-lifecycle.json", &processes)?;
     add_json(&mut writer, "process-active.json", &active)?;
 
-    let mut logs = crate::logbuf::get_app_log(500);
+    let mut logs = crate::logbuf::get_app_log_sync(500);
     for entry in &mut logs {
         entry.source = redact_sensitive_text(&entry.source);
         entry.message = redact_sensitive_text(&entry.message);

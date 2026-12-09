@@ -121,7 +121,7 @@ fn collect_dump(project_root: Option<String>) -> Result<EffectiveConfigDumpDto, 
         hooks_attention: settings.hooks_attention.clone().unwrap_or_default(),
         app_settings: settings,
         profiles,
-        capabilities: crate::agent_specs::agent_capabilities(),
+        capabilities: crate::agent_specs::agent_capabilities_sync(),
         workspace_settings,
     })
 }

@@ -566,7 +566,7 @@ mod tests {
         assert!(!base.join("manual-bad.json").exists() && !base.join("manual-bad.claimed").exists());
         append_log(&serde_json::json!({ "ts": "2026-11-13T00:00:00Z", "level": "error", "source": "scheduler", "message": "后台出错样例" }));
         forward_logs();
-        assert!(crate::logbuf::get_app_log(500).iter().any(|entry| entry.message == "后台出错样例" && entry.source.starts_with("后台")));
+        assert!(crate::logbuf::get_app_log_sync(500).iter().any(|entry| entry.message == "后台出错样例" && entry.source.starts_with("后台")));
         fs::remove_dir_all(dir).unwrap();
     }
 

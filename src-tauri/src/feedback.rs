@@ -127,8 +127,11 @@ fn read_diagnostics(raw: &str) -> Result<(String, Vec<u8>), String> {
 /// 时间正序纯文本。logbuf 落环前已过 redact_sensitive_text，出站安全；
 /// 无错误日志返回 None（前端不落「最近错误日志」段）。
 #[tauri::command]
-pub fn feedback_error_log() -> Option<String> {
-    format_error_log(crate::logbuf::get_app_log(300))
+pub async fn feedback_error_log() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| format_error_log(crate::logbuf::get_app_log_sync(300)))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// 纯函数体（tests 钉住过滤/截断/≤5 条语义）
@@ -240,18 +243,24 @@ fn image_name_with_ext(clean: &str, mime: &str) -> String {
 
 /// 保存邮箱直发授权码（0600 keys.json；配置本身走 settings 的 update_settings）
 #[tauri::command]
-pub fn set_feedback_smtp_secret(secret: String) -> Result<(), String> {
-    let s = secret.trim();
-    if s.is_empty() {
-        return Err("授权码不能为空".into());
-    }
-    crate::profiles::set_shared_key(FEEDBACK_SMTP_KEY_ID, s)
+pub async fn set_feedback_smtp_secret(secret: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = secret.trim();
+        if s.is_empty() {
+            return Err("授权码不能为空".into());
+        }
+        crate::profiles::set_shared_key(FEEDBACK_SMTP_KEY_ID, s)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 清除授权码（与设置里的清空配置配对使用）
 #[tauri::command]
-pub fn clear_feedback_smtp_secret() -> Result<(), String> {
-    crate::profiles::clear_shared_key(FEEDBACK_SMTP_KEY_ID)
+pub async fn clear_feedback_smtp_secret() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| crate::profiles::clear_shared_key(FEEDBACK_SMTP_KEY_ID))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 邮箱直发：用用户配置的 SMTP 账号把反馈寄给维护者，截图与诊断包作为真实附件。

@@ -1544,17 +1544,32 @@ pub struct CodexWinSandboxDto {
 }
 
 #[tauri::command]
-pub fn codex_win_sandbox_state() -> CodexWinSandboxDto {
-    let consent = crate::settings::read_current().codex_win_sandbox_consent.unwrap_or(false);
-    let user_mode = if cfg!(windows) { codex_windows_sandbox_mode() } else { None };
-    CodexWinSandboxDto {
+pub async fn codex_win_sandbox_state() -> CodexWinSandboxDto {
+    tauri::async_runtime::spawn_blocking(|| {
+        let consent = crate::settings::read_current()
+            .codex_win_sandbox_consent
+            .unwrap_or(false);
+        let user_mode = if cfg!(windows) {
+            codex_windows_sandbox_mode()
+        } else {
+            None
+        };
+        CodexWinSandboxDto {
+            applicable: cfg!(windows),
+            effective: cfg!(windows)
+                .then(|| codex_win_effective_sandbox(user_mode.as_deref(), consent).map(str::to_string))
+                .flatten(),
+            user_mode,
+            consent,
+        }
+    })
+    .await
+    .unwrap_or(CodexWinSandboxDto {
         applicable: cfg!(windows),
-        effective: cfg!(windows)
-            .then(|| codex_win_effective_sandbox(user_mode.as_deref(), consent).map(str::to_string))
-            .flatten(),
-        user_mode,
-        consent,
-    }
+        effective: None,
+        user_mode: None,
+        consent: false,
+    })
 }
 
 /// 只读：用户 Codex 配置里的 `[windows] sandbox` 取值；读不到返回 None
@@ -1577,9 +1592,8 @@ pub(crate) fn codex_user_config() -> Option<toml::Value> {
     toml::from_str(crate::mcp::strip_bom(&text)).ok()
 }
 
-/// 九家的三项能力一览（前端置灰/提示与后端报错同源）
-#[tauri::command]
-pub fn agent_capabilities() -> Vec<AgentCapabilitiesDto> {
+/// 十家的能力一览（同步实现供内部模块与单测调用；Tauri 命令走 spawn_blocking 防 Windows 读配置卡主线程）
+pub(crate) fn agent_capabilities_sync() -> Vec<AgentCapabilitiesDto> {
     AGENT_SPECS
         .iter()
         .map(|s| AgentCapabilitiesDto {
@@ -1612,6 +1626,13 @@ pub fn agent_capabilities() -> Vec<AgentCapabilitiesDto> {
             tier_note: tier_note(s.id),
         })
         .collect()
+}
+
+#[tauri::command]
+pub async fn agent_capabilities() -> Vec<AgentCapabilitiesDto> {
+    tauri::async_runtime::spawn_blocking(agent_capabilities_sync)
+        .await
+        .unwrap_or_default()
 }
 
 /// 新旧双变体探测（kimi）：按数据目录存在性返回 "new" | "legacy"，都无 → None
@@ -1845,7 +1866,7 @@ pub fn skills_dir_for(spec: &AgentSpec) -> Option<std::path::PathBuf> {
 mod tests {
     #[test]
     fn support_tiers_follow_agents_md() {
-        let tiers: Vec<(String, u8)> = super::agent_capabilities()
+        let tiers: Vec<(String, u8)> = super::agent_capabilities_sync()
             .into_iter()
             .map(|c| (c.agent.to_string(), c.support_tier))
             .collect();
@@ -2290,7 +2311,7 @@ mod tests {
         assert_ne!(claude.mcp_write, McpWriteCap::ReadOnly("只读"));
         assert_eq!(claude.skill_dist, SkillDist::SymlinkOrCopy);
         // DTO 形态：grok 的 set_global / mcp_write 均已支持，仅技能仍为 copyOnly 带原因
-        let dto = agent_capabilities()
+        let dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "grok")
             .unwrap();
@@ -2298,7 +2319,7 @@ mod tests {
         assert!(dto.mcp_write.supported && dto.mcp_write.reason.is_none());
         assert_eq!(dto.skill_dist.mode, "copyOnly");
         assert!(dto.skill_dist.reason.is_some());
-        let claude_dto = agent_capabilities()
+        let claude_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "claude-code")
             .unwrap();
@@ -2306,7 +2327,7 @@ mod tests {
         // 通道表按入口记账：inject/persist/tui/unsupported/unknown
         assert_eq!(claude_dto.request_policy.temperature, "inject");
         assert_eq!(claude_dto.request_policy.custom_headers, "inject");
-        let qwen_dto = agent_capabilities()
+        let qwen_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "qwen")
             .unwrap();
@@ -2320,13 +2341,13 @@ mod tests {
         assert!(!qwen_dto.headless_write.supported);
         assert!(qwen_dto.headless_write.reason.unwrap().contains("未验证"));
         assert!(claude_dto.readonly.supported);
-        let grok_caps = agent_capabilities()
+        let grok_caps = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "grok")
             .unwrap();
         assert!(grok_caps.headless_write.supported);
         assert!(grok_caps.headless_write.reason.unwrap().contains("会批准全部操作"));
-        let claude_caps = agent_capabilities().into_iter().find(|c| c.agent == "claude-code").unwrap();
+        let claude_caps = agent_capabilities_sync().into_iter().find(|c| c.agent == "claude-code").unwrap();
         assert!(claude_caps.headless_write.reason.unwrap().contains("会批准全部操作"), "定时任务带 bypassPermissions");
         assert_eq!(
             agent_spec("qwen")
@@ -2345,20 +2366,20 @@ mod tests {
                 .map(|(levels, _)| levels.len()),
             Some(7)
         );
-        let kimi_dto = agent_capabilities()
+        let kimi_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "kimi")
             .unwrap();
         assert_eq!(kimi_dto.request_policy.reasoning_effort, "inject");
         assert_eq!(kimi_dto.request_policy.temperature, "inject");
         assert_eq!(kimi_dto.request_policy.custom_headers, "inject");
-        let cursor_dto = agent_capabilities()
+        let cursor_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "cursor")
             .unwrap();
         assert_eq!(cursor_dto.request_policy.temperature, "unknown");
         assert_eq!(cursor_dto.request_policy.reasoning_effort, "inject");
-        let codebuddy_dto = agent_capabilities()
+        let codebuddy_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "codebuddy")
             .unwrap();
@@ -2368,7 +2389,7 @@ mod tests {
         assert_eq!(codebuddy_dto.request_policy.reasoning_effort, "unsupported");
         assert_eq!(codebuddy_dto.request_policy.max_output_tokens, "inject");
         assert_eq!(codebuddy_dto.request_policy.top_p, "unsupported");
-        let gemini_dto = agent_capabilities()
+        let gemini_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "gemini")
             .unwrap();
@@ -2378,20 +2399,20 @@ mod tests {
         assert_eq!(gemini_dto.request_policy.custom_headers, "inject");
         assert_eq!(gemini_dto.request_policy.max_output_tokens, "persist");
         assert_eq!(gemini_dto.request_policy.top_p, "persist");
-        let codex_dto = agent_capabilities()
+        let codex_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "codex")
             .unwrap();
         assert_eq!(codex_dto.request_policy.reasoning_effort, "inject");
         assert_eq!(codex_dto.request_policy.custom_headers, "inject");
         assert_eq!(codex_dto.request_policy.temperature, "unsupported");
-        let opencode_dto = agent_capabilities()
+        let opencode_dto = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "opencode")
             .unwrap();
         assert_eq!(opencode_dto.request_policy.temperature, "inject");
         assert_eq!(opencode_dto.request_policy.reasoning_effort, "inject");
-        let grok_dto2 = agent_capabilities()
+        let grok_dto2 = agent_capabilities_sync()
             .into_iter()
             .find(|c| c.agent == "grok")
             .unwrap();

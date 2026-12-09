@@ -82,13 +82,19 @@ pub(crate) fn ingest_background(mut entry: LogEntryDto) {
     }
 }
 
-#[tauri::command]
-pub fn get_app_log(limit: usize) -> Vec<LogEntryDto> {
+pub(crate) fn get_app_log_sync(limit: usize) -> Vec<LogEntryDto> {
     let entries = match buf().lock() {
         Ok(q) => tail(&q, limit),
         Err(_) => return Vec::new(),
     };
     redacted(entries)
+}
+
+#[tauri::command]
+pub async fn get_app_log(limit: usize) -> Vec<LogEntryDto> {
+    tauri::async_runtime::spawn_blocking(move || get_app_log_sync(limit))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -100,23 +106,27 @@ pub fn clear_app_log() {
 
 /// 导出当前缓冲到 ~/Downloads/ccode-logs-<时间戳>.txt，返回文件路径
 #[tauri::command]
-pub fn export_app_log() -> Result<String, String> {
-    let entries = get_app_log(CAP);
-    let text = entries
-        .iter()
-        .map(|l| format!("{} [{}] {}: {}", l.ts, l.level, l.source, l.message))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let dir = crate::dirs::download_dir()
-        .ok_or("无法确定下载目录")?
-        .join("ccode-exports");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
-    let path = dir.join(format!(
-        "ccode-logs-{}.txt",
-        now_iso().replace([':', '.'], "-")
-    ));
-    crate::profiles::atomic_write(&path, &text)?;
-    Ok(path.to_string_lossy().into_owned())
+pub async fn export_app_log() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let entries = get_app_log_sync(CAP);
+        let text = entries
+            .iter()
+            .map(|l| format!("{} [{}] {}: {}", l.ts, l.level, l.source, l.message))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let dir = crate::dirs::download_dir()
+            .ok_or("无法确定下载目录")?
+            .join("ccode-exports");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
+        let path = dir.join(format!(
+            "ccode-logs-{}.txt",
+            now_iso().replace([':', '.'], "-")
+        ));
+        crate::profiles::atomic_write(&path, &text)?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 前端上报入口（window.onerror / unhandledrejection）
@@ -175,7 +185,7 @@ mod tests {
     fn record_and_read_back_through_global_buffer() {
         let tag = format!("logbuf-test-pid{}", std::process::id());
         record("warn", &tag, "key sk-syntheticlogsecret654321");
-        let mine: Vec<_> = get_app_log(CAP).into_iter().filter(|e| e.source == tag).collect();
+        let mine: Vec<_> = get_app_log_sync(CAP).into_iter().filter(|e| e.source == tag).collect();
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].level, "warn");
         assert!(!mine[0].message.contains("sk-syntheticlogsecret"));

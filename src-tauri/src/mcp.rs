@@ -273,7 +273,9 @@ fn write_mcp_keys_unlocked(keys: &HashMap<String, String>) -> Result<(), String>
         std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
     }
     let text = serde_json::to_string_pretty(keys).map_err(|e| e.to_string())?;
-    crate::storage::atomic_write(&path, text.as_bytes(), true)
+    let res = crate::storage::atomic_write(&path, text.as_bytes(), true);
+    invalidate_mcp_secrets_cache();
+    res
 }
 
 fn read_mcp_keys() -> Result<HashMap<String, String>, String> {
@@ -392,13 +394,60 @@ pub fn spawn_env_secrets() -> HashMap<String, String> {
         .collect()
 }
 
-/// 脱敏用：mcp-keys 里长度 ≥8 的值。失败当空，不在展示路径改名密钥文件。
+#[derive(Default)]
+struct McpSecretsCache {
+    sig: Option<(PathBuf, Option<std::time::SystemTime>, u64)>,
+    secrets: Vec<String>,
+}
+
+fn mcp_secrets_cache() -> &'static Mutex<McpSecretsCache> {
+    static CACHE: std::sync::OnceLock<Mutex<McpSecretsCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn invalidate_mcp_secrets_cache() {
+    mcp_secrets_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sig = None;
+}
+
+/// 脱敏用：mcp-keys 里长度 ≥8 的值（按 `(路径, mtime, 字节长度)` 缓存，整文件原子替换无锁只读，不在高频脱敏路径抢 OS 文件锁）。
 pub(crate) fn stored_mcp_secrets() -> Vec<String> {
-    read_mcp_keys()
-        .unwrap_or_default()
-        .into_values()
-        .filter(|v| v.chars().count() >= 8)
-        .collect()
+    #[cfg(test)]
+    if TEST_STORE.with(|c| c.borrow().is_none()) {
+        return Vec::new();
+    }
+    let Ok(path) = mcp_keys_path() else {
+        return Vec::new();
+    };
+    let meta = std::fs::metadata(&path);
+    let mut guard = mcp_secrets_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match meta {
+        Ok(m) => {
+            let cur_sig = (path.clone(), m.modified().ok(), m.len());
+            if guard.sig.as_ref() != Some(&cur_sig) {
+                if let Some(keys) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok())
+                {
+                    guard.secrets = keys
+                        .into_values()
+                        .filter(|v| v.chars().count() >= 8)
+                        .collect();
+                    guard.sig = Some(cur_sig);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            guard.secrets.clear();
+            guard.sig = Some((path, None, 0));
+        }
+        Err(_) => {}
+    }
+    guard.secrets.clone()
 }
 
 /// server 名校验：各家交集 [A-Za-z0-9-]（gemini 下划线会让 policy 引擎静默失效）

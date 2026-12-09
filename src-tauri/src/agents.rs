@@ -6625,8 +6625,12 @@ pub async fn detect_agents() -> Vec<DetectResult> {
 
 
 #[tauri::command]
-pub fn clear_account_conflicts(agent_id: &str) -> Result<Vec<String>, String> {
-    official_auth::clear_account_conflicts_impl(agent_id)
+pub async fn clear_account_conflicts(agent_id: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        official_auth::clear_account_conflicts_impl(&agent_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -204,8 +204,11 @@ pub fn set_global_conflict_message(agent: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn set_global_conflict(agent: String) -> Option<String> {
-    set_global_conflict_message(&agent)
+pub async fn set_global_conflict(agent: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || set_global_conflict_message(&agent))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// 搬迁变量读进程环境；测试只看传入的 home，绝不按本机环境写到真实目录

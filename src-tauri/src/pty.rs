@@ -97,9 +97,7 @@ fn path_within(path: &str, root: &str) -> bool {
 impl PtyManager {
     pub(crate) fn shutdown(&self) {
         let entries: Vec<_> = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
             .drain()
             .collect();
         let mut workers = Vec::new();
@@ -135,9 +133,7 @@ impl PtyManager {
         if id.is_empty() {
             return None;
         }
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .find(|(_, entry)| entry.run_id.as_deref() == Some(id))
             .map(|(pty_id, entry)| (pty_id.clone(), entry.native_runtime, entry.is_lazy_tui()))
@@ -190,9 +186,7 @@ pub(crate) fn ensure_workspace_free_global(worktree_path: &str, action: &str) ->
 /// 启动目录落在 root 内的存活终端数（任意用途，含普通 shell）。从未开过终端时为 0。
 pub(crate) fn live_ptys_within(root: &str) -> usize {
     LIVE_MANAGER.get().map_or(0, |m| {
-        m.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        m.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|entry| path_within(&entry.initial_cwd, root))
             .count()
@@ -645,9 +639,7 @@ fn shift_enter_pieces(body: &str) -> Vec<Vec<u8>> {
 /// PTY 已消失（标签被秒关）或无头模式尚未挂载 TUI 时返回 Err，由调用方决定是否静默。
 fn write_pty_bytes(manager: &PtyManager, pty_id: &str, bytes: &[u8]) -> Result<(), String> {
     let writer = manager
-        .entries
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(pty_id)
         .and_then(|entry| entry.live.as_ref().map(|l| l.writer.clone()))
         .ok_or("终端不存在或已退出")?;
@@ -2727,27 +2719,32 @@ pub async fn pty_get_cwd(app: AppHandle, pty_id: String) -> Option<String> {
 /// 存在且是文件才返回规范化绝对路径（None = 点空）。终端链接的点击时终审，
 /// 一次调用一次 stat，避免为整屏候选做 IPC。
 #[tauri::command]
-pub fn terminal_link_target(cwd: String, path: String) -> Option<String> {
-    use std::path::Path;
-    if path.len() > 512 || path.is_empty() {
-        return None;
-    }
-    let expanded = if path.starts_with('~') {
-        let tilde = crate::paths::expand_tilde(&path);
-        std::path::PathBuf::from(tilde)
-    } else {
-        Path::new(&cwd).join(&path)
-    };
-    // canonicalize 顺带解符号链接；显示/回传前剥 Windows 的 \\?\ 前缀
-    let canonical = crate::paths::canonicalize_plain(&expanded).ok()?;
-    if !canonical.is_file() {
-        return None;
-    }
-    Some(
-        crate::paths::strip_verbatim(canonical)
-            .to_string_lossy()
-            .into_owned(),
-    )
+pub async fn terminal_link_target(cwd: String, path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::path::Path;
+        if path.len() > 512 || path.is_empty() {
+            return None;
+        }
+        let expanded = if path.starts_with('~') {
+            let tilde = crate::paths::expand_tilde(&path);
+            std::path::PathBuf::from(tilde)
+        } else {
+            Path::new(&cwd).join(&path)
+        };
+        // canonicalize 顺带解符号链接；显示/回传前剥 Windows 的 \\?\ 前缀
+        let canonical = crate::paths::canonicalize_plain(&expanded).ok()?;
+        if !canonical.is_file() {
+            return None;
+        }
+        Some(
+            crate::paths::strip_verbatim(canonical)
+                .to_string_lossy()
+                .into_owned(),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// 标记标签可见性（优化 2）：翻转为可见时在 sink 锁内补发积压输出，
@@ -3417,7 +3414,17 @@ mod tests {
                     "clear_gateway_wallet_token",
                 ],
             ),
-            ("model_registry.rs", include_str!("model_registry.rs"), &["model_db_status", "model_capabilities"]),
+            (
+                "model_registry.rs",
+                include_str!("model_registry.rs"),
+                &[
+                    "model_db_status",
+                    "model_capabilities",
+                    "list_model_capability_overrides",
+                    "set_model_capability_override",
+                    "clear_model_capability_override",
+                ],
+            ),
             (
                 "combo.rs",
                 include_str!("combo.rs"),

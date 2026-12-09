@@ -1188,8 +1188,11 @@ fn install_method_for(agent_id: &str) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn install_method_preview(agent_id: String) -> Option<String> {
-    install_method_for(&agent_id)
+pub async fn install_method_preview(agent_id: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || install_method_for(&agent_id))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn install_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto, String> {

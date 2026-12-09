@@ -4404,7 +4404,7 @@ pub(crate) fn goal_headless_block_reason(agent: &str, permission: &str) -> Optio
         return Some(format!("{agent} 不支持无头运行，请在终端里运行这个目标"));
     }
     if permission == "write_tree" {
-        let caps = crate::agent_specs::agent_capabilities();
+        let caps = crate::agent_specs::agent_capabilities_sync();
         let cap = caps.iter().find(|cap| cap.agent == agent)?;
         return (!cap.headless_write.supported).then(|| {
             format!(

@@ -286,49 +286,61 @@ fn read_overrides_at(path: &Path) -> Vec<ModelCapsOverrideDto> {
 }
 
 #[tauri::command]
-pub fn list_model_capability_overrides() -> Vec<ModelCapsOverrideDto> {
-    override_path()
-        .map(|p| read_overrides_at(&p))
-        .unwrap_or_default()
+pub async fn list_model_capability_overrides() -> Vec<ModelCapsOverrideDto> {
+    tauri::async_runtime::spawn_blocking(|| {
+        override_path()
+            .map(|p| read_overrides_at(&p))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// 写单条覆盖（同前缀整条替换），返回写后的完整列表供前端刷新
 #[tauri::command]
-pub fn set_model_capability_override(
+pub async fn set_model_capability_override(
     entry: ModelCapsOverrideDto,
 ) -> Result<Vec<ModelCapsOverrideDto>, String> {
-    let mut entry = entry;
-    validate_override(&mut entry)?;
-    let Some(path) = override_path() else {
-        return Err("无法确定平台配置目录".into());
-    };
-    let mut list = read_overrides_at(&path);
-    match list.iter().position(|e| e.prefix == entry.prefix) {
-        Some(i) => list[i] = entry,
-        None => list.push(entry),
-    }
-    list.sort_by(|a, b| a.prefix.cmp(&b.prefix));
-    write_overrides_to(&path, &list)?;
-    Ok(list)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entry = entry;
+        validate_override(&mut entry)?;
+        let Some(path) = override_path() else {
+            return Err("无法确定平台配置目录".into());
+        };
+        let mut list = read_overrides_at(&path);
+        match list.iter().position(|e| e.prefix == entry.prefix) {
+            Some(i) => list[i] = entry,
+            None => list.push(entry),
+        }
+        list.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+        write_overrides_to(&path, &list)?;
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 删单条覆盖；返回写后的完整列表供前端刷新
 #[tauri::command]
-pub fn clear_model_capability_override(
+pub async fn clear_model_capability_override(
     prefix: String,
 ) -> Result<Vec<ModelCapsOverrideDto>, String> {
-    let prefix = prefix.trim().to_lowercase();
-    let Some(path) = override_path() else {
-        return Err("无法确定平台配置目录".into());
-    };
-    let mut list = read_overrides_at(&path);
-    let before = list.len();
-    list.retain(|e| e.prefix != prefix);
-    if list.len() == before {
-        return Ok(list);
-    }
-    write_overrides_to(&path, &list)?;
-    Ok(list)
+    tauri::async_runtime::spawn_blocking(move || {
+        let prefix = prefix.trim().to_lowercase();
+        let Some(path) = override_path() else {
+            return Err("无法确定平台配置目录".into());
+        };
+        let mut list = read_overrides_at(&path);
+        let before = list.len();
+        list.retain(|e| e.prefix != prefix);
+        if list.len() == before {
+            return Ok(list);
+        }
+        write_overrides_to(&path, &list)?;
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ===== 外部能力数据源（2026-08-26；查询链：用户覆盖 > 网关实测缓存 > 公共能力库 > 内置表） =====

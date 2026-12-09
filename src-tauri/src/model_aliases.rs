@@ -108,8 +108,10 @@ pub(crate) fn resolve(model: &str) -> String {
 }
 
 #[tauri::command]
-pub fn official_model_aliases() -> AliasTable {
-    table()
+pub async fn official_model_aliases() -> AliasTable {
+    tauri::async_runtime::spawn_blocking(table)
+        .await
+        .unwrap_or_default()
 }
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
