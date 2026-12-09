@@ -303,7 +303,7 @@ export default function CollabDeskLauncher({
         {tab === "tactical" && (
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-l1">选择一套即时攻关编队</span>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {DESK_TACTICAL_PRESETS.map((pr) => (
                 <button
                   key={pr.id}

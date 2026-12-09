@@ -687,7 +687,20 @@ export function buildPresetDeskSlots(
   count: 2 | 3,
 ): DeskLaunchSlotDraft[] {
   const usable = profiles.filter((p) => !p.slotMissing);
+  const usedAgents = new Set<string>();
   const pickFor = (preferredAgents: string[], fallbackIdx: number): Profile | null => {
+    for (const ag of preferredAgents) {
+      const hit = usable.find((p) => p.agent === ag && !usedAgents.has(p.agent));
+      if (hit) {
+        usedAgents.add(hit.agent);
+        return hit;
+      }
+    }
+    const crossVendor = usable.find((p) => !usedAgents.has(p.agent));
+    if (crossVendor) {
+      usedAgents.add(crossVendor.agent);
+      return crossVendor;
+    }
     for (const ag of preferredAgents) {
       const hit = usable.find((p) => p.agent === ag);
       if (hit) return hit;
@@ -819,6 +832,43 @@ export const DESK_TACTICAL_PRESETS: readonly DeskTacticalPreset[] = [
     ],
   },
   {
+    id: "research-blind-audit",
+    name: "科研写稿与盲核 3 栏",
+    tagline: "主笔写稿 + 异构模型盲审引用/统计（bib-check / stats-check）+ 独立分支编译复现",
+    roles: [
+      {
+        alias: "论文主笔",
+        roleLabel: "主笔 · 统筹",
+        roleInstruction:
+          "负责论文或本子章节撰写与修改；成段后用 desk send 派「盲核审稿」盲审改动（只给文件路径与 desk read --diff，不附自我吹捧，避免带偏审稿），并派「编译复现」在独立分支带 --verify \"quarto render\" 或复现实验脚本做机械核验。",
+        canCommand: true,
+        permission: "auto",
+        preferredAgents: ["claude-code", "agy", "codex", "gemini"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "盲核审稿",
+        roleLabel: "盲审 · 只读",
+        roleInstruction:
+          "跨厂商独立盲审：先只读文稿、references.bib、原始数据表与 desk read --diff 代码/正文差异（不采信作者口头自评），严格对照 bib-check（正文引用与 bib 双向闭环、零幻觉文献）与 stats-check（分析单元、检验前提、p 值/效应量、图注数字前后一致）逐条指出硬伤与行号，绝不改文件。",
+        canCommand: false,
+        permission: "discuss",
+        preferredAgents: ["agy", "gemini", "kimi", "codex", "claude-code"],
+        isolateWorktree: false,
+      },
+      {
+        alias: "编译复现",
+        roleLabel: "复现 · 独立分支",
+        roleInstruction:
+          "在独立分支真实运行 quarto render / LaTeX 编译及统计作图脚本，核验图表、表格与正文数值能否无报错复现；只汇报真实退出码、报错日志与产物检查结论，严禁编造结果。",
+        canCommand: false,
+        permission: "auto",
+        preferredAgents: ["codex", "opencode", "qwen", "claude-code"],
+        isolateWorktree: true,
+      },
+    ],
+  },
+  {
     id: "debate-ship",
     name: "辩论 + 施工 3 栏",
     tagline: "主指挥与挑刺顾问先碰透方案，定完立刻派施工栏在独立分支落地",
@@ -895,7 +945,20 @@ export function buildTacticalDeskSlots(
 ): DeskLaunchSlotDraft[] {
   const preset = DESK_TACTICAL_PRESETS.find((p) => p.id === presetId) ?? DESK_TACTICAL_PRESETS[0];
   const usable = profiles.filter((p) => !p.slotMissing);
+  const usedAgents = new Set<string>();
   const pickFor = (preferred: string[], idx: number): Profile | null => {
+    for (const ag of preferred) {
+      const hit = usable.find((p) => p.agent === ag && !usedAgents.has(p.agent));
+      if (hit) {
+        usedAgents.add(hit.agent);
+        return hit;
+      }
+    }
+    const crossVendor = usable.find((p) => !usedAgents.has(p.agent));
+    if (crossVendor) {
+      usedAgents.add(crossVendor.agent);
+      return crossVendor;
+    }
     for (const ag of preferred) {
       const hit = usable.find((p) => p.agent === ag);
       if (hit) return hit;

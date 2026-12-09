@@ -181,7 +181,7 @@ test("buildTacticalDeskSlots / buildPaneRoleBriefing / applySavedPresetToSlots �
     { id: "p-cl", agent: "claude-code", name: "Claude", models: ["claude-opus-4"] },
     { id: "p-cx", agent: "codex", name: "Codex", models: ["gpt-5.4"] },
   ] as Profile[];
-  assert.equal(DESK_TACTICAL_PRESETS.length, 3);
+  assert.equal(DESK_TACTICAL_PRESETS.length, 4);
   const slots = buildTacticalDeskSlots("code-squad", profiles);
   assert.equal(slots.length, 4);
   assert.equal(slots[0].alias, "架构统筹");
@@ -194,6 +194,20 @@ test("buildTacticalDeskSlots / buildPaneRoleBriefing / applySavedPresetToSlots �
   assert.equal(slots[3].alias, "测试把关");
   assert.equal(slots[3].isolateWorktree, true);
   assert.ok(slots[1].roleInstruction && slots[1].roleInstruction.length > 10);
+
+  // 科研写稿与跨厂商盲核 3 栏：主笔、盲审、编译复现自动分派三家不同厂商模型（杜绝同模型自己审自己）
+  const researchSlots = buildTacticalDeskSlots("research-blind-audit", profiles);
+  assert.equal(researchSlots.length, 3);
+  assert.deepEqual(
+    researchSlots.map((s) => s.alias),
+    ["论文主笔", "盲核审稿", "编译复现"],
+  );
+  assert.equal(new Set(researchSlots.map((s) => s.agentId)).size, 3);
+  assert.equal(researchSlots[1].permission, "discuss");
+  assert.ok(researchSlots[1].roleInstruction?.includes("bib-check"));
+  assert.ok(researchSlots[1].roleInstruction?.includes("stats-check"));
+  assert.equal(researchSlots[2].isolateWorktree, true);
+  assert.ok(researchSlots[2].roleInstruction?.includes("quarto render"));
 
   const roleBrief = buildPaneRoleBriefing("代码审查", "只读查边界");
   assert.ok(roleBrief.includes("代码审查"));
