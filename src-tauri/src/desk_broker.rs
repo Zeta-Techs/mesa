@@ -1075,6 +1075,18 @@ pub async fn desk_requeue_interrupted_delivery(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn desk_save_summary_note(
+    cwd: Option<String>,
+    content: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        persistence::save_summary_note_at(cwd.as_deref(), &content, None)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ===== mesa_helper desk 客户端拆至 desk_broker/cli.rs =====
 
 #[cfg(test)]

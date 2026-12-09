@@ -724,6 +724,8 @@ export function buildPresetDeskSlots(
     const agentId = prof?.agent ?? "claude-code";
     const alias = defaultPaneAlias(agentId, roleLabel, aliases);
     aliases.push(alias);
+    // agy 在非原生终端模式下 --mode plan 仅为软只读，只读槽位落到 agy 时默认勾选独立分支做物理兜底
+    const shouldIsolate = isolateWorktree || (permission === "discuss" && agentId === "agy");
     return {
       id,
       alias,
@@ -733,7 +735,7 @@ export function buildPresetDeskSlots(
       agentId,
       profileId: prof?.id ?? "",
       model: prof?.models?.[0] ?? "",
-      isolateWorktree,
+      isolateWorktree: shouldIsolate,
       existingTabId: null,
     };
   };
@@ -967,6 +969,8 @@ export function buildTacticalDeskSlots(
   };
   return preset.roles.slice(0, MAX_DESK_PANES).map((r, idx) => {
     const prof = pickFor(r.preferredAgents, idx);
+    const agentId = prof?.agent ?? "claude-code";
+    const shouldIsolate = r.isolateWorktree || (r.permission === "discuss" && agentId === "agy");
     return {
       id: `tac-${preset.id}-${idx}`,
       alias: r.alias,
@@ -974,10 +978,10 @@ export function buildTacticalDeskSlots(
       roleInstruction: r.roleInstruction,
       canCommand: r.canCommand,
       permission: r.permission,
-      agentId: prof?.agent ?? "claude-code",
+      agentId,
       profileId: prof?.id ?? "",
       model: prof?.models?.[0] ?? "",
-      isolateWorktree: r.isolateWorktree,
+      isolateWorktree: shouldIsolate,
       existingTabId: null,
     };
   });
@@ -1082,4 +1086,74 @@ export function applySavedPresetToSlots(
       existingTabId: null,
     };
   });
+}
+
+/**
+ * 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。
+ */
+export function buildDeskSummaryMarkdown(opts: {
+  panes: readonly DeskPaneSnapshot[];
+  history: readonly DeskHistoryEntry[];
+  roundCount: number;
+  costUsd?: number | null;
+  now?: Date;
+}): string {
+  const d = opts.now ?? new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const ts = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const costNote =
+    opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
+
+  const lines: string[] = [
+    "# 多栏协作桌决策与验收纪要",
+    "",
+    `- 生成时间：${ts}`,
+    `- 跨栏互动：${opts.roundCount} 次${costNote}`,
+    "",
+    "## 一、参与栏位与分工",
+  ];
+
+  for (const p of opts.panes) {
+    const ro = classifyPaneReadonlyLevel(p.agentId, p.permissionTier ?? "ask", p.nativeMode ?? true);
+    const perm = ro === "writable" ? "可写" : "只读";
+    const role = p.canCommand ? "指挥" : "同伴";
+    const br = p.branch ? ` · 分支 \`${p.branch}\`` : "";
+    const model = p.model ? `/${p.model}` : "";
+    lines.push(`- **${p.alias}**（\`${p.agentId}${model}\` · ${role} · ${perm}${br}）`);
+  }
+
+  lines.push("", "## 二、跨栏派活与机械核验记录");
+  if (opts.history.length === 0) {
+    lines.push("- 本桌暂无跨栏派发或提问记录。");
+  } else {
+    for (const h of opts.history) {
+      lines.push(`- **#${h.roundNumber} ${h.fromAlias} → ${h.targetAlias}**（状态：${h.status}）`);
+      if (h.messagePreview?.trim()) {
+        lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
+      }
+      if (h.verdictHeader?.trim()) {
+        lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
+      }
+      if (h.changedFiles?.trim()) {
+        lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
+      }
+      if (h.replyPreview?.trim()) {
+        lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
+      }
+    }
+  }
+
+  const panesWithReplies = opts.panes.filter((p) => p.lastReply && p.lastReply.trim().length > 0);
+  if (panesWithReplies.length > 0) {
+    lines.push("", "## 三、各栏最新结论摘录");
+    for (const p of panesWithReplies) {
+      const clipped =
+        p.lastReply.trim().length > 800
+          ? `${p.lastReply.trim().slice(0, 800)}…`
+          : p.lastReply.trim();
+      lines.push(`### ${p.alias}`, "", clipped, "");
+    }
+  }
+
+  return lines.join("\n").trimEnd();
 }

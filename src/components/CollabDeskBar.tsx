@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Columns3,
   Crown,
+  FileText,
   History,
   MessageCircleQuestion,
   MoreHorizontal,
@@ -56,6 +57,7 @@ export default function CollabDeskBar({
   onDismissInterrupted,
   onAddPane,
   onOpenLauncher,
+  onOpenSummary,
   onExitDesk,
 }: {
   paneCount: number;
@@ -82,6 +84,7 @@ export default function CollabDeskBar({
   onDismissInterrupted?: () => void;
   onAddPane?: () => void;
   onOpenLauncher: () => void;
+  onOpenSummary?: () => void;
   onExitDesk: () => void;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -342,6 +345,21 @@ export default function CollabDeskBar({
                 <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
                 <span className="flex-1">重新布桌 / 攻关编队…</span>
               </button>
+              {onOpenSummary && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-desk-open-summary="1"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenSummary();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <FileText size={13} strokeWidth={1.8} aria-hidden="true" className="text-l3" />
+                  <span className="flex-1">生成本桌决策纪要…</span>
+                </button>
+              )}
             </div>
           )}
         </div>

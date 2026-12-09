@@ -1013,3 +1013,28 @@ fn quota_exhausted_target_and_desk_usd_budget_guardrails_block_dispatch() {
     assert_eq!(c_budget, 429);
     assert!(r_budget["error"].as_str().unwrap().contains("$2.15 / $2.00"));
 }
+
+#[test]
+fn save_summary_note_writes_redacted_0600_markdown_under_ccode_local_desk_notes() {
+    let proj = std::env::temp_dir().join(format!("mesa-desk-note-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&proj).unwrap();
+    let raw = "# 决策纪要\n采用方案 B，测试密钥 sk-proj-1234567890abcdefghijklmnopqrstuvwxyz 必须脱敏。";
+    let saved = super::persistence::save_summary_note_at(
+        Some(&proj.to_string_lossy()),
+        raw,
+        None,
+    )
+    .unwrap();
+    let p = PathBuf::from(&saved);
+    assert!(p.is_file());
+    assert!(saved.contains(".ccode/local/desk-notes/") || saved.contains(".ccode\\local\\desk-notes\\"));
+    let body = fs::read_to_string(&p).unwrap();
+    assert!(body.contains("采用方案 B"));
+    assert!(!body.contains("1234567890abcdefghijklmnopqrstuvwxyz"), "落盘纪要必须脱敏：{body}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = fs::remove_dir_all(&proj);
+}

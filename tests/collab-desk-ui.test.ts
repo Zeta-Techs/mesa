@@ -12,6 +12,7 @@ const bundle = await build({
       export { default as CollabDeskBar } from './src/components/CollabDeskBar';
       export { default as CollabDeskPaneHead, CollabDeskSlimStrip } from './src/components/CollabDeskPaneHead';
       export { default as CollabDeskLauncher } from './src/components/CollabDeskLauncher';
+      export { default as CollabDeskSummaryModal } from './src/components/CollabDeskSummaryModal';
       export { default as GitWorktreeMergeBar } from './src/components/GitWorktreeMergeBar';
       export { useAppStore } from './src/store';
     `,
@@ -834,6 +835,41 @@ test("CollabDeskBar 展示单桌花费与预算读数并支持在往来记录浮
       opt0.click();
     });
     assert.deepEqual(chosenBudgets, [5, null]);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("CollabDeskSummaryModal 支持编辑纪要、不保存直接退出与点保存落盘并退出", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskSummaryModal } = mod;
+    const root = createRoot(rootEl);
+    let skippedExit = 0;
+    const savedCalls: Array<{ md: string; exit: boolean }> = [];
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskSummaryModal, {
+          open: true,
+          initialMarkdown: "# 多栏协作桌决策与验收纪要\n- 结论一",
+          exitMode: true,
+          onClose: () => {},
+          onExitWithoutSave: () => (skippedExit += 1),
+          onSave: (md: string, shouldExit: boolean) => savedCalls.push({ md, exit: shouldExit }),
+        }),
+      );
+    });
+
+    const ta = doc.querySelector("[data-desk-summary-textarea='1']") as HTMLTextAreaElement;
+    assert.ok(ta.value.includes("多栏协作桌决策与验收纪要"));
+
+    await act(async () => {
+      (doc.querySelector("[data-desk-summary-skip-exit='1']") as HTMLButtonElement).click();
+      (doc.querySelector("[data-desk-summary-save='1']") as HTMLButtonElement).click();
+    });
+    assert.equal(skippedExit, 1);
+    assert.equal(savedCalls.length, 1);
+    assert.equal(savedCalls[0].exit, true);
 
     await act(async () => root.unmount());
   });

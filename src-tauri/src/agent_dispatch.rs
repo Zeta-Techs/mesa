@@ -208,9 +208,12 @@ fn clip_chars(s: &str, cap: usize) -> String {
 }
 
 fn run_git_ro(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::process::background_command("git");
+    let git = crate::agents::resolve_binary("git")?;
+    let mut cmd = crate::process::background_command(git);
     cmd.current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.quotepath=false"])
+        .args(crate::git_info::PLATFORM_GIT_CONFIG)
         .args(args);
     let out = cmd.output().ok()?;
     if !out.status.success() {
@@ -952,6 +955,49 @@ mod tests {
             &["src/a.ts".into()],
         );
         assert_eq!(unv.status, "unverifiable");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn compute_git_delta_preserves_chinese_filenames_without_octal_escaping() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mesa-dispatch-utf8-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let git = crate::agents::resolve_binary("git").expect("git binary");
+        let run = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&tmp)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "test@mesa.local"]);
+        run(&["config", "user.name", "Mesa Test"]);
+        // 显式开启 quotepath=true 模拟默认未关八进制转义的系统环境
+        run(&["config", "core.quotepath", "true"]);
+        fs::write(tmp.join("base.md"), "base\n").unwrap();
+        run(&["add", "base.md"]);
+        run(&["commit", "-q", "-m", "init"]);
+
+        let cwd = tmp.to_string_lossy().into_owned();
+        let base = capture_git_baseline(&cwd).unwrap();
+        fs::write(tmp.join("综述初稿.md"), "新增中文段落\n").unwrap();
+
+        let delta = compute_git_delta(&cwd, Some(&base));
+        assert_eq!(delta.touched_paths, vec!["综述初稿.md".to_string()]);
+        assert!(delta.summary_text.contains("综述初稿.md"), "摘要不应出现八进制乱码：{}", delta.summary_text);
+        let violations = check_scope_violations(
+            &delta.touched_paths,
+            &["综述初稿.md".to_string()],
+            ReadonlyCapability::Writable,
+        );
+        assert!(violations.is_empty(), "中文路径应精确匹配 --scope：{violations:?}");
 
         let _ = fs::remove_dir_all(&tmp);
     }

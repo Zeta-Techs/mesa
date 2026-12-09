@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applySavedPresetToSlots,
   buildDeskBriefingPrompt,
+  buildDeskSummaryMarkdown,
   buildManualForwardText,
   buildPaneRoleBriefing,
   buildPresetDeskSlots,
@@ -187,6 +188,8 @@ test("buildTacticalDeskSlots / buildPaneRoleBriefing / applySavedPresetToSlots �
   assert.equal(slots[0].alias, "架构统筹");
   assert.equal(slots[0].canCommand, true);
   assert.equal(slots[0].permission, "discuss");
+  assert.equal(slots[0].agentId, "agy");
+  assert.equal(slots[0].isolateWorktree, true);
   assert.equal(slots[1].alias, "全栈开发");
   assert.equal(slots[1].isolateWorktree, true);
   assert.equal(slots[2].alias, "代码审查");
@@ -473,4 +476,35 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
     }),
     "「Codex 官方」套餐额度已满",
   );
+
+  // 收桌决策纪要生成
+  const summaryMd = buildDeskSummaryMarkdown({
+    panes: PANES,
+    roundCount: 2,
+    costUsd: 0.48,
+    now: new Date(2026, 11, 9, 17, 30, 0),
+    history: [
+      {
+        deliveryId: "d-1",
+        deskId: "desk-1",
+        roundNumber: 1,
+        fromTabId: "t1",
+        fromAlias: "Agy",
+        targetTabId: "t3",
+        targetAlias: "Codex",
+        status: "completed",
+        messagePreview: "实现 unified dispatch",
+        replyPreview: "已完成并全绿",
+        changedFiles: "M src/collab-desk.ts",
+        verdictStatus: "passed",
+        verdictHeader: "[✅ 机械核验通过 · 验收命令退出码 0]",
+        elapsedMs: 3200,
+        at: Date.now(),
+      },
+    ],
+  });
+  assert.ok(summaryMd.includes("# 多栏协作桌决策与验收纪要"));
+  assert.ok(summaryMd.includes("$0.48"));
+  assert.ok(summaryMd.includes("#1 Agy → Codex"));
+  assert.ok(summaryMd.includes("[✅ 机械核验通过 · 验收命令退出码 0]"));
 });

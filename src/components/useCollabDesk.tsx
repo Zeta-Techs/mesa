@@ -4,12 +4,14 @@ import { IS_WINDOWS } from "../hotkeys";
 import CollabDeskBar, { pendingForTab, questionForTab } from "./CollabDeskBar";
 import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
 import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
+import CollabDeskSummaryModal from "./CollabDeskSummaryModal";
 import { useCollabDeskGrid } from "./useCollabDeskGrid";
 import { useCollabDeskMessaging } from "./useCollabDeskMessaging";
 import { useCollabDeskWatchdog } from "./useCollabDeskWatchdog";
 import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildDeskBriefingPrompt,
+  buildDeskSummaryMarkdown,
   buildManualForwardText,
   buildPaneRoleBriefing,
   dedupeDeskAlias,
@@ -159,6 +161,11 @@ export function useCollabDesk({
   const [interruptedDeliveries, setInterruptedDeliveries] = useState<PersistedDeskDeliveryDto[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
+  const [summaryModal, setSummaryModal] = useState<{ open: boolean; exitMode: boolean }>({
+    open: false,
+    exitMode: false,
+  });
+  const [savingSummary, setSavingSummary] = useState(false);
 
   // 已经附带过协作桌环境说明的栏位（栏位列表变化时清空，保证指挥栏拿到最新同伴名单）
   const briefedKeyRef = useRef<Set<string>>(new Set());
@@ -785,6 +792,51 @@ export function useCollabDesk({
     setAllowAllCommand((v) => !v);
   }, []);
 
+  const handleRequestExitDesk = useCallback(() => {
+    if (history.length === 0) {
+      onExitDesk();
+      return;
+    }
+    setSummaryModal({ open: true, exitMode: true });
+  }, [history.length, onExitDesk]);
+
+  const handleOpenSummaryPreview = useCallback(() => {
+    setSummaryModal({ open: true, exitMode: false });
+  }, []);
+
+  const handleSaveSummaryNote = useCallback(
+    async (markdown: string, shouldExit: boolean) => {
+      setSavingSummary(true);
+      try {
+        const savedPath = await invoke<string>("desk_save_summary_note", {
+          cwd: activeCwd || null,
+          content: markdown,
+        });
+        toast(`已保存协作桌决策纪要：${savedPath}`, "success");
+        setSummaryModal({ open: false, exitMode: false });
+        if (shouldExit) onExitDesk();
+      } catch (e) {
+        toast(`保存决策纪要失败：${String(e)}`, "error");
+      } finally {
+        setSavingSummary(false);
+      }
+    },
+    [activeCwd, onExitDesk, toast],
+  );
+
+  const summaryMarkdown = useMemo(
+    () =>
+      summaryModal.open
+        ? buildDeskSummaryMarkdown({
+            panes: paneSnapshots,
+            history,
+            roundCount,
+            costUsd: deskCostUsd,
+          })
+        : "",
+    [summaryModal.open, paneSnapshots, history, roundCount, deskCostUsd],
+  );
+
   const {
     focusPane,
     toggleZoomPane,
@@ -832,32 +884,48 @@ export function useCollabDesk({
       onDismissInterrupted={dismissInterruptedDeliveries}
       onAddPane={addOnePane}
       onOpenLauncher={onOpenLauncher}
-      onExitDesk={onExitDesk}
+      onOpenSummary={handleOpenSummaryPreview}
+      onExitDesk={handleRequestExitDesk}
     />
   );
 
   const launcherNode = (
-    <CollabDeskLauncher
-      open={launcherOpen}
-      defaultCwd={activeCwd}
-      openTabs={openTabRows}
-      currentPaneIds={visiblePaneIds}
-      initialMode={mode}
-      initialAllowAll={allowAllCommand}
-      onClose={onCloseLauncher}
-      onLaunch={(plan) =>
-        executeDeskLaunch(plan, {
-          openTabs: openTabRows,
-          addTab,
-          setActiveId,
-          setExtraPaneIds,
-          setFocusedPaneId,
-          setChatSurfaceForTabs,
-          applyPaneMetaBatch,
-          toast,
-        })
-      }
-    />
+    <>
+      <CollabDeskLauncher
+        open={launcherOpen}
+        defaultCwd={activeCwd}
+        openTabs={openTabRows}
+        currentPaneIds={visiblePaneIds}
+        initialMode={mode}
+        initialAllowAll={allowAllCommand}
+        onClose={onCloseLauncher}
+        onLaunch={(plan) =>
+          executeDeskLaunch(plan, {
+            openTabs: openTabRows,
+            addTab,
+            setActiveId,
+            setExtraPaneIds,
+            setFocusedPaneId,
+            setChatSurfaceForTabs,
+            applyPaneMetaBatch,
+            toast,
+          })
+        }
+      />
+      <CollabDeskSummaryModal
+        open={summaryModal.open}
+        initialMarkdown={summaryMarkdown}
+        exitMode={summaryModal.exitMode}
+        saving={savingSummary}
+        onClose={() => setSummaryModal({ open: false, exitMode: false })}
+        onExitWithoutSave={() => {
+          setSummaryModal({ open: false, exitMode: false });
+          onExitDesk();
+        }}
+        onSave={handleSaveSummaryNote}
+        onCopySuccess={() => toast("已复制本桌决策纪要到剪贴板", "info")}
+      />
+    </>
   );
 
   const renderPaneHead = (tabId: string, paneIdx: number, focused: boolean) => {

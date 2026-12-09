@@ -64,14 +64,20 @@ pub(super) fn fast_git_numstat(cwd: &str) -> Option<DeskPaneGitStat> {
     let dir = PathBuf::from(crate::sessions::expand_tilde(key));
     let computed = if !dir.is_dir() || fast_git_branch(key).is_none() {
         None
-    } else {
+    } else if let Some(git) = crate::agents::resolve_binary("git") {
         let run = |args: &[&str]| {
-            let mut cmd = crate::process::background_command("git");
-            cmd.current_dir(&dir).env("GIT_OPTIONAL_LOCKS", "0").args(args);
+            let mut cmd = crate::process::background_command(&git);
+            cmd.current_dir(&dir)
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .args(["-c", "core.quotepath=false"])
+                .args(crate::git_info::PLATFORM_GIT_CONFIG)
+                .args(args);
             cmd.output().ok().filter(|o| o.status.success())
         };
         let out = run(&["diff", "--numstat", "HEAD"]).or_else(|| run(&["diff", "--numstat"]));
         out.map(|o| parse_git_numstat(&String::from_utf8_lossy(&o.stdout)))
+    } else {
+        None
     };
     if let Ok(mut g) = NUMSTAT_CACHE.lock() {
         if g.len() > 64 {

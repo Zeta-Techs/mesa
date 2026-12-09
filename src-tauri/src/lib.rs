@@ -1431,6 +1431,7 @@ pub fn run() {
             desk_broker::desk_list_interrupted_deliveries,
             desk_broker::desk_clear_interrupted_deliveries,
             desk_broker::desk_requeue_interrupted_delivery,
+            desk_broker::desk_save_summary_note,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

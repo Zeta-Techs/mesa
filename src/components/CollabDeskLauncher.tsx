@@ -493,6 +493,9 @@ export default function CollabDeskLauncher({
                               profileId: nextProf.id,
                               agentId: nextProf.agent,
                               model: nextProf.models[0] ?? "",
+                              ...(slot.permission === "discuss" && nextProf.agent === "agy"
+                                ? { isolateWorktree: true }
+                                : {}),
                             });
                           }}
                           className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
@@ -509,11 +512,15 @@ export default function CollabDeskLauncher({
                         <span className="block text-micro text-l3">权限档位</span>
                         <select
                           value={slot.permission}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextPerm = e.target.value as "discuss" | "ask" | "auto";
                             updateSlot(slot.id, {
-                              permission: e.target.value as "discuss" | "ask" | "auto",
-                            })
-                          }
+                              permission: nextPerm,
+                              ...(nextPerm === "discuss" && slot.agentId === "agy"
+                                ? { isolateWorktree: true }
+                                : {}),
+                            });
+                          }}
                           aria-label="权限档位"
                           className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l2 outline-none focus:border-cta"
                         >

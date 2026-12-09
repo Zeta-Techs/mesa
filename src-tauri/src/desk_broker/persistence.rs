@@ -411,3 +411,61 @@ pub(super) fn requeue_interrupted_in(
     }
     Ok(new_delivery_id)
 }
+
+/// 按用户显式点击将协作桌决策纪要脱敏后落盘（项目目录写 `.ccode/local/desk-notes/` 免脏 Git；随手聊回落配置目录 `desk-notes/`）。
+pub(super) fn save_summary_note_at(
+    cwd: Option<&str>,
+    raw_markdown: &str,
+    config_root_override: Option<&Path>,
+) -> Result<String, String> {
+    let trimmed = raw_markdown.trim();
+    if trimmed.is_empty() {
+        return Err("纪要内容不能为空".into());
+    }
+    let clean_md: String = redact_sensitive_text(trimmed)
+        .chars()
+        .take(128 * 1024)
+        .collect();
+
+    let home = crate::dirs::home_dir();
+    let project_dir = cwd
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "~")
+        .map(crate::sessions::expand_tilde)
+        .map(PathBuf::from)
+        .filter(|p| {
+            p.is_dir()
+                && home.as_ref().is_none_or(|h| {
+                    !crate::paths::same_path(&p.to_string_lossy(), &h.to_string_lossy())
+                })
+        });
+
+    let notes_dir = if let Some(proj) = project_dir {
+        proj.join(".ccode").join("local").join("desk-notes")
+    } else if let Some(cfg) = config_root_override
+        .map(Path::to_path_buf)
+        .or_else(crate::storage::config_root)
+    {
+        cfg.join("desk-notes")
+    } else {
+        return Err("无法确定纪要保存目录".into());
+    };
+
+    fs::create_dir_all(&notes_dir).map_err(|e| format!("创建纪要目录失败: {e}"))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let short = &uuid::Uuid::new_v4().simple().to_string()[..4];
+    let target = notes_dir.join(format!("desk-{stamp}-{short}.md"));
+    let tmp = target.with_extension("tmp");
+    fs::write(&tmp, format!("{clean_md}\n").as_bytes())
+        .map_err(|e| format!("写入协作桌纪要失败: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("保存协作桌纪要失败: {e}")
+    })?;
+    Ok(target.to_string_lossy().into_owned())
+}
