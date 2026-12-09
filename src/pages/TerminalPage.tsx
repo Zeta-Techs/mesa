@@ -2913,6 +2913,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       openRightModule("git");
     },
     bgPorts: sortedBgPorts,
+    fsChangeTick,
     onOpenPort: (url) => void openUrl(url).catch(() => {}),
     onInterruptPane: (tabId) => chatInterrupt(tabId),
     onRelaunchPaneModel: (tabId, nextModel) => {
@@ -5535,6 +5536,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             return (
               <div
                 key={t.id}
+                data-desk-pane-idx={splitActive && paneIdx >= 0 ? paneIdx : undefined}
                 className={paneClass}
                 style={
                   tabVisible

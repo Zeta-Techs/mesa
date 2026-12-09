@@ -72,6 +72,7 @@ export function useCollabDesk({
   onClosePaneAt,
   onInspectPaneBranch,
   bgPorts = [],
+  fsChangeTick = 0,
   onOpenPort,
   onInterruptPane,
   onRelaunchPaneModel,
@@ -99,6 +100,8 @@ export function useCollabDesk({
   onClosePaneAt: (tabId: string) => void;
   onInspectPaneBranch: (tabId: string) => void;
   bgPorts?: readonly PortInfoDto[];
+  /** 文件监听/提交后递增，静置协作桌据此顺手刷新 `+增 -删` 徽章而无需定时空跑 */
+  fsChangeTick?: number;
   onOpenPort?: (url: string) => void;
   onInterruptPane?: (tabId: string) => void;
   onRelaunchPaneModel?: (tabId: string, nextModel: string) => void;
@@ -145,6 +148,7 @@ export function useCollabDesk({
   const [zoomedTabId, setZoomedTabId] = useState<string | null>(null);
   const [autoBranches, setAutoBranches] = useState<Record<string, string>>({});
   const [paneStats, setPaneStats] = useState<Record<string, DeskPaneGitStat>>({});
+  const [statRefreshSeq, setStatRefreshSeq] = useState(0);
   const [pendingDeliveries, setPendingDeliveries] = useState<DeskPendingDelivery[]>([]);
   const [activeDeliveries, setActiveDeliveries] = useState<DeskActiveDelivery[]>([]);
   const [history, setHistory] = useState<DeskHistoryEntry[]>([]);
@@ -335,7 +339,9 @@ export function useCollabDesk({
   const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
 
-  // 把最新协作桌状态同步给 Rust `desk_broker.rs`（带轻节流，免高频流式时刷屏 invoke）
+  // 把最新协作桌状态同步给 Rust `desk_broker.rs`：
+  // - 栏位运行中（busy）不因流式正文长度变化高频同步，只在回合结束（busy 变 false）后一次性送出最终回复；
+  // - 完工事件（statRefreshSeq）与文件监听（fsChangeTick）按需拉新 `+add -del` 徽章，静置不漏刷也不空跑。
   const syncSignature = useMemo(() => {
     if (!deskActive) return "inactive";
     return JSON.stringify({
@@ -345,6 +351,8 @@ export function useCollabDesk({
       paused,
       roundCount,
       maxRounds,
+      statRefreshSeq,
+      fsChangeTick,
       panes: paneSnapshots.map((p) => [
         p.tabId,
         p.alias,
@@ -356,10 +364,10 @@ export function useCollabDesk({
         p.running,
         p.busy,
         p.awaitingConfirm,
-        p.lastReply.length,
+        p.busy ? -1 : p.lastReply.length,
       ]),
     });
-  }, [deskActive, deskId, mode, allowAllCommand, paused, roundCount, maxRounds, paneSnapshots]);
+  }, [deskActive, deskId, mode, allowAllCommand, paused, roundCount, maxRounds, statRefreshSeq, fsChangeTick, paneSnapshots]);
 
   useEffect(() => {
     const state: DeskStateSnapshot = deskActive
@@ -383,7 +391,7 @@ export function useCollabDesk({
           maxRounds: DEFAULT_DESK_MAX_ROUNDS,
           panes: [],
         };
-    const delay = deskActive ? 120 : 0;
+    const delay = deskActive ? 160 : 0;
     const t = window.setTimeout(() => {
       void invoke<{ paneBranches?: Record<string, string>; paneStats?: Record<string, DeskPaneGitStat> }>("desk_sync_state", { state })
         .then((info) => {
@@ -402,7 +410,22 @@ export function useCollabDesk({
               return changed ? next : prev;
             });
           }
-          if (info?.paneStats) setPaneStats(info.paneStats);
+          if (info?.paneStats) {
+            const nextStats = info.paneStats;
+            setPaneStats((prev) => {
+              const prevKeys = Object.keys(prev);
+              const nextKeys = Object.keys(nextStats);
+              if (
+                prevKeys.length === nextKeys.length &&
+                nextKeys.every(
+                  (k) => prev[k]?.add === nextStats[k]?.add && prev[k]?.del === nextStats[k]?.del,
+                )
+              ) {
+                return prev;
+              }
+              return nextStats;
+            });
+          }
         })
         .catch(() => {});
     }, delay);
@@ -517,9 +540,18 @@ export function useCollabDesk({
       const entry = e.payload;
       if (!entry?.deliveryId) return;
       setHistory((prev) => {
-        if (prev.some((x) => x.deliveryId === entry.deliveryId)) return prev;
+        const idx = prev.findIndex((x) => x.deliveryId === entry.deliveryId);
+        if (idx >= 0) {
+          // 同一 deliveryId 由 timeout 转为 completed 等新态时原地更新
+          const copy = [...prev];
+          copy[idx] = entry;
+          return copy;
+        }
         return [...prev.slice(-59), entry];
       });
+      if (entry.status === "completed") {
+        setStatRefreshSeq((n) => n + 1);
+      }
     });
     const stopReplyReady = safeListen<DeskReplyReadyPayload>("desk:reply-ready", (e) => {
       const p = e.payload;
@@ -869,20 +901,58 @@ export function useCollabDesk({
     (leftIdx: number, areaRef: RefObject<HTMLDivElement | null>, event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      const rect = areaRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0) return;
+      const area = areaRef.current;
+      const rect = area?.getBoundingClientRect();
+      if (!area || !rect || rect.width <= 0) return;
       const startX = event.clientX;
       const baseWeights = [...normWeightsRef.current];
+      const leftEl = area.querySelector<HTMLElement>(`[data-desk-pane-idx="${leftIdx}"]`);
+      const rightEl = area.querySelector<HTMLElement>(`[data-desk-pane-idx="${leftIdx + 1}"]`);
+      let latestWeights = baseWeights;
+      let rafId: number | null = null;
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+
+      const applyDomWeights = (weights: readonly number[]) => {
+        if (leftEl && typeof weights[leftIdx] === "number") {
+          leftEl.style.flex = `${weights[leftIdx]} 1 0%`;
+        }
+        if (rightEl && typeof weights[leftIdx + 1] === "number") {
+          rightEl.style.flex = `${weights[leftIdx + 1]} 1 0%`;
+        }
+      };
+
+      // 拖动中直接改相邻两栏 DOM 样式（零 React 重渲染、零 layoutKey 变化、零 localStorage 写入）；松手统一提交一次
       const onMove = (me: PointerEvent) => {
         const deltaPct = ((me.clientX - startX) / rect.width) * 100;
-        setPaneWeights(resizeAdjacentPanes(baseWeights, leftIdx, deltaPct));
+        latestWeights = resizeAdjacentPanes(baseWeights, leftIdx, deltaPct);
+        if (!leftEl || !rightEl) {
+          setPaneWeights(latestWeights);
+          return;
+        }
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            applyDomWeights(latestWeights);
+          });
+        }
       };
       const onUp = (ue: PointerEvent) => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
         const deltaPct = ((ue.clientX - startX) / rect.width) * 100;
-        setPaneWeights(resizeAdjacentPanes(baseWeights, leftIdx, deltaPct));
+        latestWeights = resizeAdjacentPanes(baseWeights, leftIdx, deltaPct);
+        applyDomWeights(latestWeights);
+        setPaneWeights(latestWeights);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);

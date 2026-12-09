@@ -725,6 +725,8 @@ pub async fn desk_sync_state(
         }
         let mut pane_branches = HashMap::new();
         let mut pane_stats = HashMap::new();
+        // 同一次同步里共享同一目录的多栏只算一次 git_numstat，避免重复读缓存或起子进程
+        let mut cwd_stat_memo: HashMap<String, Option<DeskPaneGitStat>> = HashMap::new();
         for p in &mut state.panes {
             if p.branch.as_deref().map(str::trim).unwrap_or("").is_empty() && !p.cwd.is_empty() {
                 if let Some(br) = fast_git_branch(&p.cwd) {
@@ -733,7 +735,11 @@ pub async fn desk_sync_state(
             }
             if let Some(ref br) = p.branch {
                 pane_branches.insert(p.tab_id.clone(), br.clone());
-                if let Some(st) = fast_git_numstat(&p.cwd) {
+                let st_opt = cwd_stat_memo
+                    .entry(p.cwd.clone())
+                    .or_insert_with(|| fast_git_numstat(&p.cwd))
+                    .clone();
+                if let Some(st) = st_opt {
                     if st.add > 0 || st.del > 0 {
                         pane_stats.insert(p.tab_id.clone(), st);
                     }
