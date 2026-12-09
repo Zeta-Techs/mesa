@@ -9,14 +9,13 @@
 //!   跳过符号链接与常见构建/依赖目录），按 SHA-256 存进 Mesa 自身配置目录下的 `checkpoints/_blobs/`，回退前逐项做路径穿越与符号链接校验。
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 static CHECKPOINT_LOCK: Mutex<()> = Mutex::new(());
 
@@ -124,18 +123,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
-}
+use crate::util::{now_ms, sha256_hex};
 
 fn valid_hex_hash(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())

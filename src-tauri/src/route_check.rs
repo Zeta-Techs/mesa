@@ -554,12 +554,7 @@ pub(crate) fn invalidate_cache() {
     }
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
+use crate::util::now_secs;
 
 /// 有探测点的 Agent（设置页体检卡只列这些）
 #[tauri::command]

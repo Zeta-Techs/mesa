@@ -891,14 +891,7 @@ fn gateway_error_message(text: &str) -> Option<String> {
     None
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[chars.len() - max..].iter().collect()
-    }
-}
+use crate::util::tail_chars_raw as tail_chars;
 
 /// 绑定 base_url → host（小写，剥 scheme/路径）；空或畸形返回 None
 fn endpoint_host(base_url: Option<&str>) -> Option<String> {

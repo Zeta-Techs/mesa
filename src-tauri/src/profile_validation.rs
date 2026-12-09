@@ -463,23 +463,7 @@ fn local_check_with_env(
     }
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[chars.len() - max..].iter().collect()
-    }
-}
-
-fn head_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
-        text.to_string()
-    } else {
-        chars[..max].iter().collect()
-    }
-}
+use crate::util::{head_chars_raw as head_chars, tail_chars_raw as tail_chars};
 
 fn exit_code_label(code: Option<i32>) -> String {
     match code {

@@ -8,7 +8,6 @@
 //!   只读文件白名单防路径穿越与密钥文件拒读、全部出站文本经 `redact_sensitive_text` 脱敏、无内联脚本/样式严格 CSP。
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
@@ -198,9 +197,7 @@ fn with_config_mut<T>(f: impl FnOnce(&mut StoredConfig) -> Result<T, String>) ->
 }
 
 pub(crate) fn sha256_hex(input: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(input.as_bytes());
-    format!("{:x}", h.finalize())
+    crate::util::sha256_hex(input)
 }
 
 /// 常量时间字节比较（防时序侧信道）

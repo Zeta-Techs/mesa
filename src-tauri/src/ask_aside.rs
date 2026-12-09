@@ -102,9 +102,7 @@ const MAX_PERSISTED_FILE_BYTES: usize = 256 * 1024;
 const MAX_PERSISTED_TITLE_CHARS: usize = 120;
 const MAX_PERSISTED_TURN_TEXT_CHARS: usize = 16_000;
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 /// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 4 家 Agent
 pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok", "agy"];

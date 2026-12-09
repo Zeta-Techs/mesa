@@ -141,15 +141,7 @@ struct SelfCheckState {
 
 // ===== 辅助函数 =====
 
-fn clip(s: &str, max_chars: usize) -> String {
-    let trimmed = s.trim();
-    if trimmed.chars().count() <= max_chars {
-        return trimmed.to_string();
-    }
-    let mut out: String = trimmed.chars().take(max_chars).collect();
-    out.push('…');
-    out
-}
+use crate::util::clip_trimmed_ellipsis as clip;
 
 /// 稳定步骤键：优先工作区名（步骤改名不丢待办），否则由步骤名派生安全文件名；严禁路径穿越
 pub(crate) fn step_key_for(step: &StepDto) -> String {

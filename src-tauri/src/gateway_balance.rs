@@ -91,12 +91,7 @@ pub struct GatewayBalanceDto {
     pub from_cache: bool,
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
+use crate::util::now_ms;
 
 fn slot_urls(slots: &ProtocolSlots) -> impl Iterator<Item = &str> {
     [

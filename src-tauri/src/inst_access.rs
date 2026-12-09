@@ -63,9 +63,7 @@ pub(crate) struct InstSessionStore {
     credible: bool,
 }
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 fn session_path() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()

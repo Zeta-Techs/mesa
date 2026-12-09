@@ -568,15 +568,7 @@ fn kind_group(kind: &str) -> &'static str {
 
 // ===== 辅助函数 =====
 
-fn clip(text: &str, max_chars: usize) -> String {
-    let t = text.trim();
-    if t.chars().count() <= max_chars {
-        return t.to_string();
-    }
-    let mut s: String = t.chars().take(max_chars).collect();
-    s.push('…');
-    s
-}
+use crate::util::clip_trimmed_ellipsis as clip;
 
 fn agent_display(agent: &str) -> String {
     crate::agent_specs::agent_spec(agent)
@@ -3674,15 +3666,7 @@ fn owner_dm_finish_stream(stream_id: &str) {
     }
 }
 
-fn truncate_chars(s: &str, max: usize) -> String {
-    let mut chars = s.chars();
-    let taken: String = chars.by_ref().take(max).collect();
-    if chars.next().is_some() {
-        format!("{taken}…")
-    } else {
-        taken
-    }
-}
+use crate::util::clip_ellipsis as truncate_chars;
 
 /// 组装某一步负责人的三处记忆（任务书草稿/待办 + 私聊记录 + 群内 `@` 发言 + 历史干活轮次摘要）
 pub(crate) fn build_owner_unified_context(

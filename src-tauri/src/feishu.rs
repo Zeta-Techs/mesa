@@ -568,9 +568,7 @@ impl Router {
 
 // ===== 配置与密钥 =====
 
-fn default_true() -> bool {
-    true
-}
+use crate::util::default_true;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

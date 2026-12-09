@@ -2562,9 +2562,7 @@ fn registry() -> &'static Mutex<HashMap<String, Arc<Channel>>> {
     REG.get_or_init(Default::default)
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
+use crate::util::now_ms;
 
 fn channels_root() -> Option<PathBuf> {
     Some(crate::storage::config_root()?.join("chat-channels"))
@@ -2901,13 +2899,7 @@ fn free_port() -> Option<u16> {
         .map(|a| a.port())
 }
 
-fn sha256_hex(text: &str) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
+use crate::util::sha256_hex;
 
 /// 拉起私有 app-server 并等它开始监听；失败返回 None（照旧启动 Codex）
 fn start_codex_server(

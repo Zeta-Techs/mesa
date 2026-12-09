@@ -984,12 +984,7 @@ fn consider_file_guarded(app: &tauri::AppHandle, path: &Path) {
 /// 60 秒就当线程已死、重新起一个
 static WATCHER_BEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+use crate::util::now_secs_u64 as now_secs;
 
 fn beat() {
     WATCHER_BEAT.store(now_secs(), std::sync::atomic::Ordering::Release);

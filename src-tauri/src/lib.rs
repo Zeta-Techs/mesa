@@ -44,6 +44,7 @@ mod grok_login;
 mod handoff;
 mod net;
 pub use net::ensure_crypto_provider;
+pub(crate) mod util;
 mod relay;
 mod relay_brief;
 mod relay_facts;
