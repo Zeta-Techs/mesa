@@ -1828,10 +1828,13 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # + 定时历史没引用（scheduler::referenced_sessions，「看过程」要用；2026-10-23），
                              # 永久删除、用量行保留；顺扫 ~/.claude/projects 下 ccode-ai 空壳目录（2026-10-17）
   usage.rs                   # 用量统计（§6.11）：usage 事件提取、usage_daily 按天聚合、任务成本归因、订阅口径、
+                             # 子模块 usage/indexing.rs（全量增量重建、批量 seen:% 预加载与单会话状态栏增量刷新 refresh_single_session_in，
+                             #   共用 usage_write_lock 写锁与单会话原子事务）；
                              # 复用提取器给接着聊取会话最后一轮的模型 last_session_model / Codex 思考档 last_codex_effort（2026-10-24）、
                              # model_input_prices（同一条定价链取输入单价，网关库一键配置认名字看不出的轻量档）、
-                             # rebuild_locked 进程互斥（DELETE→upsert 非事务，并发双跑会 ON CONFLICT 累加翻倍，
-                             #   四个调用点 session_usage/rebuild_usage_index/get_usage_stats 首跑/usage_activity 全走它）；
+                             # rebuild_locked 进程互斥（与单会话刷新共用写锁，防并发交错写翻倍，
+                             #   三个全量调用点 rebuild_usage_index/get_usage_stats 首跑/usage_activity 走 rebuild_locked）；
+                             # session_usage 单会话聚合（终端状态栏 token 段，经 sessions::find_session_meta_for_usage 定位单文件做增量索引，不触发全机重扫）；
                              # usage_activity 活跃度热力图：全历史非零日序列（day×agent×model 聚合 +
                              #   day×model 走 Bucket::cost 计价），先增量 rebuild 再查询、失败 stale=true 回落；
                              #   冷启动兜底（2026-10-15）：rebuild 超 USAGE_REBUILD_BUDGET_MS 先出旧数（refreshing=true），
@@ -1840,7 +1843,6 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   二期：usage_day_detail 单日明细（总量+按 agent 分解+会话列表，internal 沉底、
                              #   标题过 redact_sensitive_text，不触发 rebuild）+ usage_activity_agents
                              #   年矩阵（day×agent 四类合计，胶囊筛选用）；
-                             # session_usage 单会话聚合（终端状态栏 token 段，先增量索引再按 session_id 汇总）；
                              # usage_trend / top_sessions：花费折线与最贵会话均跟随页顶范围，官方账号与 internal 不计费不进榜，
                              # 自定义标题出站前过 redact_sensitive_text；总额卡与折线/榜单同一计费范围，
                              # 官方/internal 的 token 量单列展示不计费（v3.255）；

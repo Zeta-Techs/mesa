@@ -3205,6 +3205,61 @@ pub(crate) fn find_session_sync(agent: &str, session_id: &str) -> Option<Session
     pick(list_sessions_sync())
 }
 
+/// 为单会话用量查询定位 SessionMetaDto（覆盖主列表与隐藏链成员）：
+/// 1) 优先直接复用 SCAN_CACHE 里最近一次快照（不因 10 秒过期触发全机 10 家 CLI 重扫），
+///    只要记录命中且底层文件仍存在即直接返回；
+/// 2) 未命中再走 cached_scan()，仍未命中则按 2 秒节流失效重扫一次。
+pub(crate) fn find_session_meta_for_usage(agent: &str, session_id: &str) -> Option<SessionMetaDto> {
+    let pick = |scan: &ScanResult| {
+        scan.sessions
+            .iter()
+            .chain(&scan.hidden_members)
+            .find(|s| s.agent == agent && s.session_id == session_id)
+            .cloned()
+    };
+    let backed = |s: &SessionMetaDto| -> bool {
+        if !s.alive {
+            return true;
+        }
+        if s.agent == "opencode" {
+            return s
+                .file_path
+                .split_once('#')
+                .is_some_and(|(db, _)| Path::new(db).exists());
+        }
+        if s.agent == "agy" {
+            if let Some((db, _)) = agy_split_db_target(&s.file_path) {
+                return db.exists();
+            }
+        }
+        Path::new(&s.file_path).exists()
+    };
+    if let Some(m) = SCAN_CACHE.get() {
+        if let Ok(guard) = m.lock() {
+            if let Some((_, res)) = &*guard {
+                if let Some(found) = pick(res).filter(backed) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    let scan = cached_scan();
+    if let Some(found) = pick(&scan).filter(backed) {
+        return Some(found);
+    }
+    static LAST_RESCAN: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST_RESCAN.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            return None;
+        }
+        *last = Some(Instant::now());
+    }
+    invalidate_scan_cache();
+    let scan = cached_scan();
+    pick(&scan).filter(backed)
+}
+
 #[derive(Clone)]
 struct SessionClaimContext {
     agent: String,

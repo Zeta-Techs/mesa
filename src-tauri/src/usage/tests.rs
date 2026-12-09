@@ -2239,3 +2239,72 @@ fn large_jsonl_and_zstd_sessions_are_streamed() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn refresh_single_session_indexes_only_target_and_skips_when_unchanged() {
+    let dir = std::env::temp_dir().join(format!("ccode-single-usage-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("s1.jsonl");
+    let turn1 = concat!(
+        r#"{"timestamp":"2026-12-09T01:00:00Z","type":"assistant","sessionId":"s1","message":{"id":"m1","model":"claude-sonnet-4","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":500,"cache_creation_input_tokens":0}}}"#,
+        "\n"
+    );
+    std::fs::write(&f, turn1).unwrap();
+
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_usage_schema(&conn).unwrap();
+    // 预先放一条其它会话的历史记录，验证单会话刷新绝不影响其它会话
+    conn.execute(
+        "INSERT INTO usage_daily(day, agent, model, project_path, session_id, input, output)
+         VALUES('2026-12-08','codex','gpt-5','/other','s-other',999,111)",
+        [],
+    )
+    .unwrap();
+
+    let meta: crate::sessions::SessionMetaDto = serde_json::from_value(serde_json::json!({
+        "agent": "claude-code",
+        "sessionId": "s1",
+        "projectPath": "/proj/a",
+        "title": null,
+        "createdAt": "2026-12-09T01:00:00Z",
+        "updatedAt": "2026-12-09T01:00:00Z",
+        "filePath": f.to_string_lossy(),
+        "tokenUsage": null,
+        "cliVersion": null,
+        "pinned": false,
+        "archived": false,
+        "customTitle": null,
+        "tags": [],
+        "alive": true,
+        "chainCount": 1,
+        "workspace": null
+    }))
+    .unwrap();
+
+    // 首次单会话刷新：提取并落库
+    let changed1 = refresh_single_session_in(&conn, &meta, Some(&HashSet::new())).unwrap();
+    assert!(changed1, "首次刷新应写入 usage_daily");
+    let u1 = session_usage_from(&conn, "claude-code", "s1").unwrap();
+    assert_eq!((u1.input, u1.output, u1.cache_read), (1000, 200, 500));
+
+    // 文件未变再次调用：命中 live stamp 直接跳过（零重读）
+    let changed2 = refresh_single_session_in(&conn, &meta, Some(&HashSet::new())).unwrap();
+    assert!(!changed2, "文件大小与修改时间未变时必须直接跳过");
+
+    // 会话文件追加新回合（哪怕 SCAN_CACHE 里的 updated_at 仍是旧值）：应检测到文件变动并原子覆盖不翻倍
+    let turn2 = concat!(
+        r#"{"timestamp":"2026-12-09T01:05:00Z","type":"assistant","sessionId":"s1","message":{"id":"m2","model":"claude-sonnet-4","usage":{"input_tokens":300,"output_tokens":50,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}}"#,
+        "\n"
+    );
+    std::fs::write(&f, format!("{turn1}{turn2}")).unwrap();
+    let changed3 = refresh_single_session_in(&conn, &meta, Some(&HashSet::new())).unwrap();
+    assert!(changed3, "底层会话文件增长后必须立即追新，不依赖全量重扫更新 updated_at");
+    let u3 = session_usage_from(&conn, "claude-code", "s1").unwrap();
+    assert_eq!((u3.input, u3.output, u3.cache_read), (1300, 250, 600));
+
+    // 其它会话的历史行完好无损
+    let other = session_usage_from(&conn, "codex", "s-other").unwrap();
+    assert_eq!((other.input, other.output), (999, 111));
+
+    std::fs::remove_dir_all(&dir).ok();
+}

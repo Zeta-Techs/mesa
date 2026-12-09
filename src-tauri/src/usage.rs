@@ -1711,259 +1711,12 @@ fn prune_stale_provenance(conn: &Connection) {
     }
 }
 
-// ===== 增量重建 =====
+// ===== 增量重建与单会话刷新（子模块 usage/indexing.rs） =====
 
-/// 快照与活会话可共用 session_id：marker 键必须区分来源，
-/// 否则来源切换时两边 marker 互顶，每轮都全量重解析
-fn seen_key(s: &crate::sessions::SessionMetaDto) -> String {
-    format!(
-        "seen:{}:{}:{}",
-        s.agent,
-        s.session_id,
-        if s.alive { "live" } else { "snap" }
-    )
-}
-
-/// 从 seen 键反解 (agent, session_id)，供清理已消失会话的行；旧格式/损坏键返回 None
-#[cfg_attr(not(test), allow(dead_code))]
-fn parse_seen_key(key: &str) -> Option<(String, String)> {
-    let rest = key.strip_prefix("seen:")?;
-    let (agent_sid, _kind) = rest.rsplit_once(':')?;
-    let (agent, sid) = agent_sid.split_once(':')?;
-    Some((agent.to_string(), sid.to_string()))
-}
-
-/// 将 Antigravity 桌面客户端（`~/.gemini/antigravity/`）会话增量并入 `usage_daily`（`agent="agy"`, `official=1`）：
-/// - 跳过已由 CLI 扫描收进的 `session_id`，防重复记账
-/// - 以 `seen:agy:<cid>:desktop` 与文件 `(mtime, size, project, workspace)` 标记做增量跳过
-/// - 官方订阅客户端统一记 `official = true`（算进 Token / 活跃度 / 模型与项目分布，不虚增 API 花费）
-fn index_agy_desktop_sessions(
-    conn: &Connection,
-    seen: &mut HashSet<String>,
-    cli_agy_cids: &HashSet<String>,
-    desktop_sessions: &[crate::sessions::AgyDesktopUsageSession],
-) -> Result<usize, String> {
-    let mut indexed = 0usize;
-    for d in desktop_sessions {
-        if cli_agy_cids.contains(&d.session_id) {
-            continue;
-        }
-        let key = format!("seen:agy:{}:desktop", d.session_id);
-        seen.insert(key.clone());
-        let marker = format!("{}|desktop", d.marker);
-        if meta_get(conn, &key).as_deref() == Some(marker.as_str()) {
-            continue;
-        }
-        let mut events = extract_file_events("agy", &d.file_path, Some(&d.session_id));
-        for event in &mut events {
-            event.source = SOURCE_CLI.into();
-            event.internal = false;
-            event.official = true;
-        }
-        conn.execute(
-            "DELETE FROM usage_daily WHERE agent='agy' AND session_id=?1",
-            params![d.session_id],
-        )
-        .map_err(|e| e.to_string())?;
-        let contrib = SessionContrib {
-            agent: "agy".into(),
-            session_id: d.session_id.clone(),
-            project_path: d.project_path.clone(),
-            workspace: d.workspace.clone().unwrap_or_default(),
-            events,
-        };
-        for row in aggregate(&[contrib]) {
-            conn.execute(
-                "INSERT INTO usage_daily(day, agent, model, project_path, session_id,
-                                        input, output, cache_read, cache_write, cache_write_1h, source, internal, workspace, official)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-                 ON CONFLICT(day, agent, model, project_path, session_id) DO UPDATE SET
-                   input=input+excluded.input, output=output+excluded.output,
-                   cache_read=cache_read+excluded.cache_read, cache_write=cache_write+excluded.cache_write,
-                   cache_write_1h=cache_write_1h+excluded.cache_write_1h,
-                   source=excluded.source, internal=excluded.internal, workspace=excluded.workspace,
-                   official=excluded.official",
-                params![
-                    row.day, row.agent, row.model, row.project_path, row.session_id,
-                    row.input as i64, row.output as i64, row.cache_read as i64, row.cache_write as i64,
-                    row.cache_write_1h as i64, row.source, i64::from(row.internal), row.workspace, i64::from(row.official),
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        meta_set(conn, &key, &marker);
-        indexed += 1;
-    }
-    Ok(indexed)
-}
-
-fn rebuild_impl() -> Result<UsageBuildResult, String> {
-    let conn = usage_db()?;
-    prune_stale_provenance(&conn);
-    let meta_flags = session_meta_flags(&conn);
-    let kimi_models = kimi_launch_models(&conn);
-    let kimi_cfg = kimi_config_toml();
-    let agy_models = agy_launch_models(&conn);
-    let official_profiles = official_profile_ids();
-    let scan = crate::sessions::scan_sessions();
-    let mut indexed = 0usize;
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut cli_agy_cids: HashSet<String> = HashSet::new();
-    for s in scan.sessions.iter().chain(&scan.hidden_members) {
-        if s.agent == "agy" {
-            cli_agy_cids.insert(s.session_id.clone());
-        }
-        let key = seen_key(s);
-        seen.insert(key.clone());
-        // 快照补出的会话（alive=false）file_path 指向快照，内容稳定；
-        // updated_at 缺失时用 created_at 兜底，保持 marker 恒定可跳过
-        let base_marker = if s.alive {
-            s.updated_at.clone().unwrap_or_default()
-        } else {
-            s.updated_at
-                .clone()
-                .or_else(|| s.created_at.clone())
-                .unwrap_or_default()
-        };
-        let is_agy_desktop =
-            s.agent == "agy" && crate::sessions::is_agy_desktop_session_file(&s.file_path);
-        let marker = if s.agent == "kimi" && !base_marker.is_empty() {
-            match kimi_models.get(&s.session_id) {
-                Some(m) if !m.is_empty() => format!("{base_marker}|{m}"),
-                _ => base_marker,
-            }
-        } else if s.agent == "agy" && !base_marker.is_empty() {
-            let db_tag = if crate::sessions::agy_split_db_target(&s.file_path).is_some() {
-                "|db"
-            } else {
-                ""
-            };
-            let desktop_tag = if is_agy_desktop { "|desktop" } else { "" };
-            let prof_tag = meta_flags
-                .get(&(s.agent.clone(), s.session_id.clone()))
-                .and_then(|(_, p)| p.as_deref())
-                .unwrap_or("");
-            let model_tag = agy_models.get(&s.session_id).map(String::as_str).unwrap_or("");
-            format!("{base_marker}{db_tag}{desktop_tag}|{prof_tag}|{model_tag}")
-        } else {
-            base_marker
-        };
-        if meta_get(&conn, &key).as_deref() == Some(marker.as_str()) && !marker.is_empty() {
-            continue;
-        }
-        let (meta_internal, meta_profile) = meta_flags
-            .get(&(s.agent.clone(), s.session_id.clone()))
-            .cloned()
-            .unwrap_or((false, None));
-        let meta_official =
-            meta_profile.is_some_and(|p| official_profiles.contains(&p)) || is_agy_desktop;
-        let (source, internal, official) = session_provenance(
-            &conn,
-            &s.agent,
-            &s.project_path,
-            &s.session_id,
-            s.created_at.as_deref(),
-            meta_internal,
-            meta_official,
-        );
-        let mut events = extract_events(s);
-        if s.agent == "kimi" {
-            let prior = kimi_prior_day_models(&conn, &s.session_id);
-            resolve_kimi_events(&mut events, kimi_models.get(&s.session_id), &kimi_cfg, &prior);
-        } else if s.agent == "agy" {
-            fill_agy_launch_model(&mut events, agy_models.get(&s.session_id));
-        }
-        for event in &mut events {
-            event.source.clone_from(&source);
-            event.internal = internal;
-            event.official = official;
-        }
-        conn.execute(
-            "DELETE FROM usage_daily WHERE agent=?1 AND session_id=?2",
-            params![s.agent, s.session_id],
-        )
-        .map_err(|e| e.to_string())?;
-        let contrib = SessionContrib {
-            agent: s.agent.clone(),
-            session_id: s.session_id.clone(),
-            project_path: s.project_path.clone(),
-            workspace: s.workspace.clone().unwrap_or_default(),
-            events,
-        };
-        for row in aggregate(&[contrib]) {
-            conn.execute(
-                "INSERT INTO usage_daily(day, agent, model, project_path, session_id,
-                                        input, output, cache_read, cache_write, cache_write_1h, source, internal, workspace, official)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-                 ON CONFLICT(day, agent, model, project_path, session_id) DO UPDATE SET
-                   input=input+excluded.input, output=output+excluded.output,
-                   cache_read=cache_read+excluded.cache_read, cache_write=cache_write+excluded.cache_write,
-               cache_write_1h=cache_write_1h+excluded.cache_write_1h,
-                   source=excluded.source, internal=excluded.internal, workspace=excluded.workspace,
-                   official=excluded.official",
-                params![
-                    row.day, row.agent, row.model, row.project_path, row.session_id,
-                    row.input as i64, row.output as i64, row.cache_read as i64, row.cache_write as i64,
-                    row.cache_write_1h as i64, row.source, i64::from(row.internal), row.workspace, i64::from(row.official),
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        meta_set(&conn, &key, &marker);
-        indexed += 1;
-    }
-    // Antigravity 桌面客户端（~/.gemini/antigravity/）：常规扫描已直接纳入并标官方订阅，
-    // 这里保留增量兜底以覆盖可能未被主循环命中的历史记录（已覆盖的 session_id 自动跳过）。
-    indexed += index_agy_desktop_sessions(
-        &conn,
-        &mut seen,
-        &cli_agy_cids,
-        &crate::sessions::agy_desktop_usage_sessions(),
-    )?;
-    // 已消失的会话：只撤「已索引」标记，**用量行留作历史账**（2026-10-17 用户拍板）。
-    // 会话文件会被 CLI 自己清掉（Claude Code 默认只留 30 天）或被 Mesa 的内部对话保留期清理
-    // 删掉；原先这里连行一起删，用量页的 Claude Code 历史永远只剩最近 30 天。
-    // 只有用户在 Mesa 里亲手删除对话才连用量一起删（forget_session_usage）。
-    // 文件以后若又出现（快照恢复等），上面的循环会先按 agent+session 删行再重抽，不会翻倍。
-    let mut stale: Vec<String> = Vec::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT key FROM usage_meta WHERE key LIKE 'seen:%'")
-            .map_err(|e| e.to_string())?;
-        let keys = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        for k in keys.flatten() {
-            if !seen.contains(&k) {
-                stale.push(k);
-            }
-        }
-    }
-    for k in stale {
-        let _ = conn.execute("DELETE FROM usage_meta WHERE key=?1", params![k]);
-    }
-    meta_set(&conn, "initialized", &crate::sessions::now_iso());
-    let rows: usize = conn
-        .query_row("SELECT COUNT(*) FROM usage_daily", [], |r| {
-            r.get::<_, i64>(0)
-        })
-        .unwrap_or(0) as usize;
-    Ok(UsageBuildResult {
-        sessions_indexed: indexed,
-        rows,
-    })
-}
-
-/// rebuild 的 DELETE→upsert 序列不在一个事务里：终端状态栏轮询的 session_usage 与
-/// 手动刷新并发时，两个 rebuild 都可能先通过 marker 检查再交错执行同一会话，
-/// ON CONFLICT 的累加分支会把 token 翻倍。所有调用点一律经此入口串行化；
-/// 毒锁按 sessions.rs 既有口径容忍（持锁 panic 不应永久瘫痪终端状态栏轮询）。
-fn rebuild_locked() -> Result<UsageBuildResult, String> {
-    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    let mutex = LOCK.get_or_init(|| std::sync::Mutex::new(()));
-    let _guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
-    rebuild_impl()
-}
+mod indexing;
+#[cfg(test)]
+use indexing::{index_agy_desktop_sessions, parse_seen_key};
+use indexing::{rebuild_locked, refresh_single_session_in, usage_write_lock};
 
 // ===== 定价 =====
 
@@ -3025,13 +2778,17 @@ pub(crate) fn session_models(agent: &str, session_id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 单个会话的累计用量（终端状态栏）：先增量索引（marker 未变的会话直接跳过，运行中
-/// 会话随前端轮询节奏追新）再按 session_id 聚合 usage_daily
+/// 单个会话的累计用量（终端状态栏）：只刷新这一条会话的增量索引（免全机重扫所有 CLI），
+/// 再按 session_id 聚合 usage_daily；底层文件已消失时保留历史账直接返回
 #[tauri::command]
 pub async fn session_usage(agent: String, session_id: String) -> Result<SessionUsageDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        rebuild_locked()?;
+        let session = crate::sessions::find_session_meta_for_usage(&agent, &session_id);
+        let _guard = usage_write_lock().lock().unwrap_or_else(|e| e.into_inner());
         let conn = usage_db()?;
+        if let Some(s) = session {
+            refresh_single_session_in(&conn, &s, None)?;
+        }
         session_usage_from(&conn, &agent, &session_id)
     })
     .await
