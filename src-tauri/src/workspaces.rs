@@ -988,9 +988,7 @@ fn ensure_branch_free(
         .and_then(|all| {
             all.into_iter().find(|w| {
                 w.branch == branch
-                    && fs::canonicalize(&w.repo_path)
-                        .unwrap_or_else(|_| PathBuf::from(&w.repo_path))
-                        == fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf())
+                    && crate::paths::same_path(&w.repo_path, &repo.to_string_lossy())
             })
         });
     match owner {
@@ -1416,12 +1414,10 @@ pub(crate) fn workspaces_of_repo(
     repo: &Path,
 ) -> Result<Vec<WorkspaceDto>, String> {
     ensure_workspaces_table(conn)?;
-    let key = fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let repo_str = repo.to_string_lossy();
     Ok(query_workspaces(conn)?
         .into_iter()
-        .filter(|w| {
-            fs::canonicalize(&w.repo_path).unwrap_or_else(|_| PathBuf::from(&w.repo_path)) == key
-        })
+        .filter(|w| crate::paths::same_path(&w.repo_path, &repo_str))
         .collect())
 }
 
@@ -2600,10 +2596,13 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
             .cmp(&(a.status != "active"))
             .then(b.created_at.cmp(&a.created_at))
     });
-    // 上游漂移提醒：按仓库分组读一次 project.toml，逐步骤比对合并时间（启发式，读失败静默跳过）
-    let mut repos: Vec<String> = rows.iter().map(|w| w.repo_path.clone()).collect();
-    repos.sort_unstable();
-    repos.dedup();
+    // 上游漂移提醒：按规范化仓库路径分组读一次 project.toml，逐步骤比对合并时间（启发式，读失败静默跳过）
+    let mut repos: Vec<String> = Vec::new();
+    for w in &rows {
+        if !repos.iter().any(|r| crate::paths::same_path(r, &w.repo_path)) {
+            repos.push(w.repo_path.clone());
+        }
+    }
     for repo in repos {
         let steps = crate::projects::read_config_at(Path::new(&repo))
             .config
@@ -2613,7 +2612,7 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
         }
         let repo_ws: Vec<WorkspaceDto> = rows
             .iter()
-            .filter(|w| w.repo_path == repo)
+            .filter(|w| crate::paths::same_path(&w.repo_path, &repo))
             .cloned()
             .collect();
         let followed = crate::step_loop::followed_at(Path::new(&repo));
@@ -2623,7 +2622,7 @@ pub(crate) fn list_workspaces_sync() -> Result<Vec<WorkspaceDto>, String> {
             };
             if let Some(w) = rows
                 .iter_mut()
-                .find(|w| w.repo_path == repo && w.name == steps[index].workspace_name)
+                .find(|w| crate::paths::same_path(&w.repo_path, &repo) && w.name == steps[index].workspace_name)
             {
                 w.stale_upstream = Some(stale);
             }
@@ -6405,13 +6404,14 @@ pub async fn register_artifact(
     // produced_by 取注册工作区名；查不到（普通仓库面板）回落目录名
     let produced_by = db()
         .ok()
-        .and_then(|conn| {
-            conn.query_row(
-                "SELECT name FROM workspaces WHERE worktree_path = ?1 AND status != 'archived'",
-                params![&worktree_path],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
+        .and_then(|conn| query_workspaces(&conn).ok())
+        .and_then(|all| {
+            all.into_iter()
+                .find(|w| {
+                    w.status != "archived"
+                        && crate::paths::same_path(&w.worktree_path, &worktree_path)
+                })
+                .map(|w| w.name)
         })
         .unwrap_or_else(|| {
             worktree

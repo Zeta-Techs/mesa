@@ -1865,7 +1865,7 @@ pub(crate) fn ai_inspect_readonly(
     // 附图所在目录也给需要 `--add-dir` 的家读（Claude / Kimi）
     for img in images {
         if let Some(parent) = std::path::Path::new(img).parent().map(|p| p.to_string_lossy().into_owned()) {
-            if !dirs.contains(&parent) {
+            if !dirs.iter().any(|d| crate::paths::same_path(d, &parent)) {
                 dirs.push(parent);
             }
         }
@@ -3562,7 +3562,7 @@ pub(crate) fn ai_assistant_agent(
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
         {
-            if !dirs.contains(&parent) {
+            if !dirs.iter().any(|d| crate::paths::same_path(d, &parent)) {
                 dirs.push(parent);
             }
         }

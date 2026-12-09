@@ -465,6 +465,12 @@ pub fn resolve_binary(name: &str) -> Option<std::path::PathBuf> {
         .or_else(|| find_in_dirs(name, &registry_path_dirs()))
 }
 
+/// 检查可执行文件是否在新开终端/子进程可见的 PATH 上（兼顾 Windows 启动后新写入注册表 PATH 的目录）。
+pub fn is_on_child_path(name: &str) -> bool {
+    let path_env = crate::process::child_path().or_else(|| std::env::var_os("PATH"));
+    which::which_in(name, path_env, ".").is_ok()
+}
+
 /// Windows：Mesa 启动后才写进注册表 PATH 的目录。没开开发者模式的机器上 winget 建不了
 /// Links 里的符号链接，改把 `WinGet\Packages\<包>` 写进用户 PATH（winget PortableInstaller 的回落），
 /// 进程 PATH 和候选目录都没有它——不补这一步，装完显示成功、却仍是「未安装」，重启 Mesa 才认。

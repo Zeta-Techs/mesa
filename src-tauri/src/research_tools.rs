@@ -157,8 +157,8 @@ pub async fn research_tool_preflight(
     if step.skills.iter().any(|s| s == "quarto-render") {
         // 不挡开工（写稿用不到 Quarto），但要在写完才渲染失败之前就说出来
         let quarto = crate::dep_check::probe_quarto();
-        // 能找到不等于 Agent 能用：终端里的 Agent 只认 PATH（which），候选目录兜底它看不到
-        let on_path = which::which("quarto").is_ok();
+        // 能找到不等于 Agent 能用：终端里的 Agent 只认子进程 PATH，纯特殊目录兜底它看不到
+        let on_path = crate::agents::is_on_child_path("quarto");
         let (status, mut detail) = quarto_check_detail(
             &quarto.status,
             quarto.version.as_deref(),
@@ -184,10 +184,17 @@ fn quarto_check_detail(
     match status {
         "ok" if !on_path => (
             "not-on-path",
-            format!(
-                "Quarto 装在 {}，但不在 PATH 上，终端里的 Agent 调不到 quarto；在 ~/.local/bin 建一个指向它的链接后重开终端",
-                path.unwrap_or("未知路径")
-            ),
+            if cfg!(windows) {
+                format!(
+                    "Quarto 装在 {}，但不在系统 PATH 上，终端里的 Agent 调不到 quarto；把它的 bin 目录加进用户 PATH 后重开终端",
+                    path.unwrap_or("未知路径")
+                )
+            } else {
+                format!(
+                    "Quarto 装在 {}，但不在 PATH 上，终端里的 Agent 调不到 quarto；在 ~/.local/bin 建一个指向它的链接后重开终端",
+                    path.unwrap_or("未知路径")
+                )
+            },
         ),
         "ok" => (
             "available",

@@ -2056,15 +2056,8 @@ fn find_worktree_row<'a>(
     wt: &str,
     rows: &'a [crate::workspaces::WorktreeRow],
 ) -> Option<&'a crate::workspaces::WorktreeRow> {
-    // 按路径分量比，不做字符串前缀拼接：DB 里的 worktree_path 在 Windows 上是全反斜杠，
-    // 而原先的 `format!("{p}/")` 只认正斜杠 ⇒ 工作树**子目录**（文件树导航进去、
-    // 或从子目录开终端）永远匹配不到，改动面板静默退回普通 git_status。
-    // Path::starts_with 按分量匹配、正反斜杠混写都认，与 workspaces.rs:2322 口径一致。
-    let target = std::path::Path::new(wt);
-    rows.iter().find(|r| {
-        let p = std::path::Path::new(r.worktree_path.trim_end_matches(['/', '\\']));
-        target == p || target.starts_with(p)
-    })
+    rows.iter()
+        .find(|r| crate::paths::path_within(wt, r.worktree_path.trim_end_matches(['/', '\\'])))
 }
 
 fn workspace_diff_with_rows(

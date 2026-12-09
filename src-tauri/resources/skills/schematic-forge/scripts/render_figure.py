@@ -190,7 +190,7 @@ class Raster:
         if not Path(self.tool).is_file():
             return False
         try:
-            r = subprocess.run([self.tool, "svg-render", "--probe"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            r = subprocess.run([self.tool, "svg-render", "--probe"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
         except (OSError, subprocess.TimeoutExpired):
             return False
         return r.returncode == 0 and r.stdout.strip() == "ok"
@@ -227,16 +227,24 @@ class Raster:
         return False
 
     def _soffice(self, svg, out, fmt_):
-        d = Path(tempfile.mkdtemp(prefix="mesa-fig-lo-"))
-        r = subprocess.run([self.soffice, "--headless", f"-env:UserInstallation=file://{d}/profile", "--convert-to", fmt_,
-                            "--outdir", str(d), str(svg)], capture_output=True, text=True, timeout=180)
-        made = d / (Path(svg).stem + "." + fmt_)
-        if r.returncode != 0 or not made.is_file():
-            return False
-        Path(out).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(made), out)
-        self.used = "LibreOffice（版面可能与 Mesa 渲染略有出入）"
-        return True
+        with tempfile.TemporaryDirectory(prefix="mesa-fig-lo-") as tmpdir:
+            d = Path(tmpdir)
+            profile_url = "file:///" + str((d / "profile").resolve()).replace("\\", "/").lstrip("/")
+            try:
+                r = subprocess.run(
+                    [self.soffice, "--headless", f"-env:UserInstallation={profile_url}", "--convert-to", fmt_,
+                     "--outdir", str(d), str(svg)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            made = d / (Path(svg).stem + "." + fmt_)
+            if r.returncode != 0 or not made.is_file():
+                return False
+            Path(out).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(made), out)
+            self.used = "LibreOffice（版面可能与 Mesa 渲染略有出入）"
+            return True
 
 
 # ---------- 连线与排版几何 ----------

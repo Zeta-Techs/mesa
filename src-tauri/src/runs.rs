@@ -3510,7 +3510,7 @@ fn open_at(conn: &Connection, input: OpenRunInput) -> Result<RunDto, String> {
         if let Some(existing) = get_run_at(conn, id)? {
             if existing.runtime != runtime
                 || existing.agent != input.agent
-                || existing.isolation_path != input.isolation_path
+                || !crate::paths::same_path(&existing.isolation_path, &input.isolation_path)
                 || existing.custom_runtime_id
                     != input
                         .custom_runtime_id
@@ -3520,7 +3520,12 @@ fn open_at(conn: &Connection, input: OpenRunInput) -> Result<RunDto, String> {
                 || input
                     .project_root
                     .as_deref()
-                    .is_some_and(|root| existing.project_root.as_deref() != Some(root))
+                    .is_some_and(|root| {
+                        !existing
+                            .project_root
+                            .as_deref()
+                            .is_some_and(|er| crate::paths::same_path(er, root))
+                    })
                 || input
                     .task_kind
                     .as_deref()
@@ -3573,8 +3578,11 @@ fn open_at(conn: &Connection, input: OpenRunInput) -> Result<RunDto, String> {
     if !internal {
         if let Some(key) = reuse {
             if let Some(run) = query_runs(conn, "WHERE reuse_key=?1 AND closed_at IS NULL AND internal=0 ORDER BY created_at DESC LIMIT 1", [key])?.into_iter().next() {
-                if run.agent != input.agent || run.runtime != runtime || run.isolation_path != input.isolation_path
-                    || input.permission.as_deref().is_some_and(|p| run.permission != p) {
+                if run.agent != input.agent
+                    || run.runtime != runtime
+                    || !crate::paths::same_path(&run.isolation_path, &input.isolation_path)
+                    || input.permission.as_deref().is_some_and(|p| run.permission != p)
+                {
                     return Err("这条工作树已有活跃执行体（可能是没有终端标签的运行中会话）。到工作台「正在进行」或运行页找到它停止后再换；沿用原执行体进入不受影响".into());
                 }
                 return Ok(run);
@@ -3586,7 +3594,12 @@ fn open_at(conn: &Connection, input: OpenRunInput) -> Result<RunDto, String> {
         if input
             .project_root
             .as_deref()
-            .is_some_and(|root| task.project_root.as_deref() != Some(root))
+            .is_some_and(|root| {
+                !task
+                    .project_root
+                    .as_deref()
+                    .is_some_and(|tr| crate::paths::same_path(tr, root))
+            })
         {
             return Err("Task 与项目不匹配".into());
         }
