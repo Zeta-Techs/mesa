@@ -83,7 +83,7 @@ import {
 import { matchProfileResumeModel, resumeModelChoice } from "../terminal-resume";
 import { loadOfficialAliases } from "../store";
 import ConversationView from "../components/ConversationView";
-import { firstCompleteTurnIndex, sessionUsedModels } from "../conversation-tools";
+import { firstCompleteTurnIndex } from "../conversation-tools";
 import { useAutoLoadOlder } from "../auto-load-older";
 import { progressiveLimit, useProgressiveRows } from "../progressive-rows";
 import { dragSelection, edgeScrollStep } from "../drag-select";
@@ -3206,24 +3206,6 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     ⇄ 接自 {agentLabel(selected.handoffFromAgent)}
                   </span>
                 )}
-                {(() => {
-                  const usedModels = sessionUsedModels(messages);
-                  if (usedModels.length === 0) return null;
-                  const latest = usedModels[usedModels.length - 1];
-                  const extra = usedModels.length - 1;
-                  return (
-                    <span
-                      className="max-w-52 shrink-0 truncate rounded-sm bg-inset px-1.5 py-0.5 font-mono text-micro text-l3"
-                      title={
-                        extra > 0
-                          ? `本对话用过的模型：${usedModels.join(" → ")}`
-                          : `本对话使用模型：${latest}`
-                      }
-                    >
-                      {extra > 0 ? `${latest} +${extra}` : latest}
-                    </span>
-                  );
-                })()}
                 <span
                   className="min-w-0 truncate font-mono text-l4"
                   title={
