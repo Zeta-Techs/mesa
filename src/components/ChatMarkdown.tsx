@@ -3,10 +3,10 @@ import { sanitizeDocumentHtml } from "../document-html";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronRight, Film, ImageOff, PenLine, Volume2 } from "lucide-react";
+import { ChevronRight, Film, ImageOff, PenLine, SquareDashedMousePointer, Volume2, WandSparkles } from "lucide-react";
 import { useAppStore } from "../store";
 import { classifyMdHref, fileUrlToPath, mdHrefLine, resolveMdPath } from "../reader";
-import { imageEditActionLabel } from "../chat-image";
+import { imageStageActions, type ImageStageMode } from "../chat-image";
 import { chatMarked, renderChatMarkdownHtml } from "../chat-markdown-html";
 import { cachedImageUrl, loadImageUrl, revalidateImageUrl } from "../image-cache";
 import { hydrateMdImages } from "../md-image-hydrate";
@@ -32,11 +32,11 @@ import ChatVisualCard from "./ChatVisualCard";
 const MermaidDiagrams = lazy(() => import("./MermaidDiagrams"));
 
 /**
- * 聊天层里「标注 / 改图」的回调（ChatSurface 提供，把图放进输入框并展开看图标注台）。
+ * 聊天层里图片进标注台的回调（ChatSurface 提供，把图放进输入框并展开看图标注台）。
  * 2026-11-22 用户拍板：点对话里的图默认进真看图灯箱（ChatImageViewer，可缩放平移、不污染输入框），
- * 只有点灯箱顶栏或图片悬停条上的「标注 / 改图」才触发本回调进入标注台。
+ * 只有点灯箱顶栏或图片悬停条上的「标出来问 AI / 出图改图 / 改示意图」才触发本回调进入标注台。
  */
-export const ChatImageEditContext = createContext<((absPath: string) => void) | null>(null);
+export const ChatImageEditContext = createContext<((absPath: string, mode?: ImageStageMode) => void) | null>(null);
 /** 这个对话里出图工具出过的图 → 用的哪个模型（键 = pathKey，chat-image-gen.ts captionsByPath）：图下面写一行模型名 */
 export const ChatImageCaptionContext = createContext<ReadonlyMap<string, string> | null>(null);
 /** 商量任务书的对话里点「开始」= 去那一步开工确认（ChatSurface 只在商量对话里提供，见 discuss-step-start.ts） */
@@ -573,7 +573,7 @@ function MarkdownFragment({
           path={viewingImg}
           cwdHint={cwd ?? null}
           onClose={() => setViewingImg(null)}
-          onEdit={editImage ? () => editImage(viewingImg) : undefined}
+          onEdit={editImage ? (mode) => editImage(viewingImg, mode) : undefined}
           onOpenSidebar={
             cwd
               ? () =>
@@ -658,8 +658,8 @@ export function ChatImageCard({
     );
   if (!src) return quiet ? null : <div className="md-img-pending my-1">图片加载中…</div>;
   // 2026-11-22 用户拍板：点击对话里的图一律先开真看图灯箱（可 5%–800% 缩放拖拽，不塞进输入框）；
-  // 悬停右上角与灯箱顶栏提供显式「标注 / 改图」（或「改示意图」「标出来问 AI」）一键切入标注台。
-  const editLabel = imageEditActionLabel(abs);
+  // 悬停右上角与灯箱顶栏提供显式「标出来问 AI / 出图改图」（示意图为「改示意图」）一键切入标注台。
+  const stageActions = imageStageActions(abs);
   return (
     <>
       <div className="group relative my-1 inline-block max-w-full align-top">
@@ -682,18 +682,29 @@ export function ChatImageCard({
           </div>
         )}
         {editImage && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              editImage(abs);
-            }}
-            title={`${editLabel}（打开标注台并挂入输入框）`}
-            className="ccode-float-surface absolute right-1.5 top-1.5 flex h-6 items-center gap-1 rounded-full border border-field px-2 text-micro font-medium text-l1 opacity-0 transition-opacity hover:bg-hover focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-cta group-hover:opacity-100"
-          >
-            <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
-            {editLabel}
-          </button>
+          <div className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {stageActions.map((action) => (
+              <button
+                key={action.mode}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  editImage(abs, action.mode);
+                }}
+                title={action.title}
+                className="ccode-float-surface flex h-6 items-center gap-1 rounded-full border border-field px-2 text-micro font-medium text-l1 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+              >
+                {action.mode === "annotate" ? (
+                  <SquareDashedMousePointer size={11} strokeWidth={1.8} aria-hidden="true" />
+                ) : action.label === "出图改图" ? (
+                  <WandSparkles size={11} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
+                )}
+                {action.label}
+              </button>
+            ))}
+          </div>
         )}
       </div>
       {viewing && (
@@ -701,7 +712,7 @@ export function ChatImageCard({
           path={abs}
           cwdHint={cwd ?? null}
           onClose={() => setViewing(false)}
-          onEdit={editImage ? () => editImage(abs) : undefined}
+          onEdit={editImage ? (mode) => editImage(abs, mode) : undefined}
           onOpenSidebar={
             cwd
               ? () => setPreviewReq({ path: abs, name, root: previewRoot(abs, cwd, IS_WINDOWS) })

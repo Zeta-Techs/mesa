@@ -125,6 +125,8 @@ import {
 } from "../terminal-resume";
 import { cachedOfficialAliases } from "../store";
 import { toast } from "../toast";
+import { makeFileQuote, type ChatQuote } from "../chat-navigation";
+import type { ImageStageMode } from "../chat-image";
 import { CROSS_REVIEW_KEY_PREFIX, crossReviewDoneText } from "../cross-review";
 import type { ChecksDto } from "../research-checks";
 import { EXITED_GRACE_MS, exitedCollectPass, idleStopPass, isExitedAgentTab } from "../idle-stop";
@@ -1207,7 +1209,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 终端选中文字交给对话（「Mesa内嵌终端优化」会话的右键菜单 / 选区浮条调 onConversationInsert）：
   // 这个标签在聊天层 → 进聊天输入框（send=true 直接发）；在终端层 → bracketed paste 写进 TUI 输入行，send 时补回车
   const [chatInsertByTab, setChatInsertByTab] = useState<
-    Record<string, { text: string; send: boolean; token: number; edit?: string }>
+    Record<
+      string,
+      { text: string; send: boolean; token: number; edit?: string; annotate?: string; quote?: ChatQuote }
+    >
   >({});
   const [chatSearchByTab, setChatSearchByTab] = useState<Record<string, number>>({});
   const openChatSearch = useCallback((id: string) => setChatSearchByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })), []);
@@ -2445,54 +2450,61 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [injectToTab, focusedId],
   );
 
-  /** PDF 选段「◈ 问 AI」：选段 + 出处格式化后注入活跃终端（格式单一出处在 reader.ts，阅读区共用） */
+  /** PDF 选段「◈ 问 AI」：聊天模式非直发挂到输入框上方引用条，其余走终端格式（reader.ts 单一出处） */
   const askAiFromPdf = useCallback(
     (text: string, page: number, fileName: string, send?: boolean): Promise<string | null> => {
+      const mode = surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current;
+      if (!send && mode === "chat" && focusedId) {
+        setChatInsertByTab((prev) => ({
+          ...prev,
+          [focusedId]: { text: "", send: false, token: Date.now(), quote: makeFileQuote(text, fileName, { filePath: preview?.path, page, maxChars: 6000 }) },
+        }));
+        return Promise.resolve(null);
+      }
       return injectToActiveAgent(formatPdfExcerptPrompt(text, page, fileName), send);
     },
-    [injectToActiveAgent],
+    [injectToActiveAgent, focusedId, preview?.path],
   );
 
-  /** md 阅读视图选段「◈ 讨论/改写此段」：聊天模式下直接放进可见输入框，终端模式下写入 PTY */
+  /** md 阅读视图选段「◈ 讨论/改写此段」：聊天模式非直发挂到输入框上方引用条，终端模式写入 PTY */
   const discussMdExcerpt = useCallback(
     (text: string, fileName: string, send?: boolean): Promise<string | null> => {
-      // 注入上限保护：选段超过 4000 字截断
-      const body = text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
-      const quoted = body
-        .split("\n")
-        .map((l) => `> ${l}`)
-        .join("\n");
       const mode = surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current;
-      const data =
-        !send && mode === "chat"
-          ? `> 引自《${fileName}》：\n${quoted}\n\n`
-          : `> 引自《${fileName}》的选段：\n>\n${quoted}\n\n（在这里输入你的意见：讨论、提问或要求改写）`;
-      return injectToActiveAgent(data, send);
+      if (!send && mode === "chat" && focusedId) {
+        setChatInsertByTab((prev) => ({
+          ...prev,
+          [focusedId]: { text: "", send: false, token: Date.now(), quote: makeFileQuote(text, fileName, { filePath: preview?.path }) },
+        }));
+        return Promise.resolve(null);
+      }
+      const body = text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
+      const quoted = body.split("\n").map((l) => `> ${l}`).join("\n");
+      return injectToActiveAgent(`> 引自《${fileName}》的选段：\n>\n${quoted}\n\n（在这里输入你的意见：讨论、提问或要求改写）`, send);
     },
-    [injectToActiveAgent, focusedId],
+    [injectToActiveAgent, focusedId, preview?.path],
   );
 
-  /** 右栏图片 / Markdown 内嵌图 / Word 内嵌图「标出来问 AI / 标注 / 改图」：切到聊天标注台并挂入输入框 */
+  /** 右栏图片 / Markdown 内嵌图 / Word 内嵌图进聊天标注台（annotate = 标出来问 AI；edit = 出图改图 / 改示意图） */
   const editPreviewImageInChat = useCallback(
-    (absPath: string, leadText = "") => {
+    (absPath: string, leadText = "", mode: ImageStageMode = "edit") => {
       if (!focusedId) return;
       setSurfaceModeByTab((prev) => ({ ...prev, [focusedId]: "chat" }));
       setChatInsertByTab((prev) => ({
         ...prev,
-        [focusedId]: { text: leadText, send: false, token: Date.now(), edit: absPath },
+        [focusedId]: { text: leadText, send: false, token: Date.now(), ...(mode === "annotate" ? { annotate: absPath } : { edit: absPath }) },
       }));
     },
     [focusedId],
   );
 
-  /** 右栏 PDF 圈选截图「◈ 发给 Agent」：把框出的图区落盘后直接送进左侧聊天标注台 */
+  /** 右栏 PDF 圈选截图「◈ 发给 Agent」：把框出的图区落盘后直接送进左侧聊天标注台（按发给 Agent 口径） */
   const capturePdfImageToChat = useCallback(
     async (blob: Blob, page: number, fileName: string): Promise<string | null> => {
       if (!focusedId) return "请先打开一段对话";
       try {
         const ext = imageExtFromMime(blob.type || "image/png");
         const savedPath = await saveClipboardImage(await blob.arrayBuffer(), ext);
-        editPreviewImageInChat(savedPath, `（截自《${fileName}》第 ${page} 页）\n`);
+        editPreviewImageInChat(savedPath, `（截自《${fileName}》第 ${page} 页）\n`, "annotate");
         return null;
       } catch (reason) {
         return `截图落盘失败：${String(reason)}`;
@@ -6549,7 +6561,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             <ImagePreview
                               path={preview.path}
                               cwdHint={previewEffectiveRoot}
-                              onEditInChat={focusedId ? () => editPreviewImageInChat(preview.path) : undefined}
+                              onEditInChat={focusedId ? (mode) => editPreviewImageInChat(preview.path, "", mode) : undefined}
                             />
                           ) : (
                             <FilePreviewEditor

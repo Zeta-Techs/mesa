@@ -2836,6 +2836,17 @@ select:focus-visible {
   align-items: end;
   column-gap: 0.25rem;
 }
+/* 挂着出图胶囊等宽控件时，正文独享上方全宽，+ / 胶囊与发送块落到下排左右，避免正文被挤偏到右半边 */
+.ccode-composer-row[data-stacked="1"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "text text"
+    "add send";
+  row-gap: 0.25rem;
+}
+.ccode-composer-row[data-stacked="1"] > [data-slot="text"] {
+  padding-inline: 0.25rem;
+}
 .ccode-composer-row > [data-slot="add"] {
   grid-area: add;
 }

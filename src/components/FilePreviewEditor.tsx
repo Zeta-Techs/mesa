@@ -38,6 +38,7 @@ import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import SelectionFloatBar, { FloatBarOverflow, useDistillSkill, FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
 import ChatImageViewer from "./ChatImageViewer";
+import type { ImageStageMode } from "../chat-image";
 import { saveImgSrcToTemp } from "../clipboard-image";
 import { confirmDialog } from "./ConfirmDialog";
 import { compactPrimaryActionClass } from "./PageFrame";
@@ -277,7 +278,7 @@ function MarkdownView({
   /** 审阅划选：把选段和批注收进意见框。返回字符串为提示；返回 null 表示已追加 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏预览：点正文内嵌图片看大图灯箱后可一键送进左侧聊天标注台 */
-  onEditImageInChat?: (absPath: string, leadText?: string) => void;
+  onEditImageInChat?: (absPath: string, leadText?: string, mode?: ImageStageMode) => void;
   /** 相对链接的打开去向（阅读区笔记栏原地打开）；缺省走 store previewReq 终端页预览 */
   onOpenFile?: (absPath: string) => void;
   /** 双击段落：切编辑态并定位到该块源码行（null=定位失败，只切模式）；只读/截断时宿主不传 */
@@ -598,8 +599,8 @@ function MarkdownView({
       showHint(
         err ??
           (send
-            ? "已发送到活跃终端"
-            : "已写入活跃终端的输入框，接着输入你的意见后自行发送"),
+            ? "已发送到对话"
+            : "已引用到对话输入框，接着输入你的意见后发送"),
       );
       if (!err) window.getSelection()?.removeAllRanges();
     });
@@ -1077,7 +1078,7 @@ function MarkdownView({
           path={viewingImg}
           cwdHint={root}
           onClose={() => setViewingImg(null)}
-          onEdit={onEditImageInChat ? () => onEditImageInChat(viewingImg) : undefined}
+          onEdit={onEditImageInChat ? (mode) => onEditImageInChat(viewingImg, "", mode) : undefined}
         />
       )}
     </div>
@@ -1272,7 +1273,7 @@ function TextFilePreviewEditor({
   /** 审阅划选「加进意见」：选段和批注追加到意见框 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏预览：点正文内嵌图或图片文件后一键送进左侧聊天标注台 */
-  onEditImageInChat?: (absPath: string, leadText?: string) => void;
+  onEditImageInChat?: (absPath: string, leadText?: string, mode?: ImageStageMode) => void;
   annotateCopy?: AnnotateCopy;
   /** 宿主要求只读（阅读区抽查：笔记还在工作区里等评审）：值是工具条上给人看的原因 */
   readOnly?: string;
@@ -2760,7 +2761,9 @@ function FilePreviewEditor(
       <ImagePreview
         path={props.path}
         cwdHint={props.root}
-        onEditInChat={props.onEditImageInChat ? () => props.onEditImageInChat!(props.path) : undefined}
+        onEditInChat={
+          props.onEditImageInChat ? (mode) => props.onEditImageInChat!(props.path, "", mode) : undefined
+        }
       />
     );
   }

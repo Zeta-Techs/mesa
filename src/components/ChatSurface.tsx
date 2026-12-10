@@ -14,7 +14,8 @@ import {
   extractChatOutline,
   outlineMarkScopeKey,
 } from "../chat-outline";
-import { locateChatQuote, messageIdentity } from "../chat-navigation";
+import { locateChatQuote, messageIdentity, type ChatQuote } from "../chat-navigation";
+import type { ImageStageMode } from "../chat-image";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
 import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
@@ -395,8 +396,15 @@ export default function ChatSurface({
   onInlinePermission?: (tier: "ask" | "auto" | "full") => Promise<boolean> | void;
   /** 斜杠面板上半组「Mesa」操作（新对话、压缩、分叉、看改动、导出、打开终端） */
   mesaCommands?: MesaCommand[];
-  /** 外部送进来的一段话或要标注的图（终端/右栏选中文字或图片）：edit 给了打开看图标注台；send=true 直接发，否则填进输入框 */
-  externalInsert?: { text: string; send: boolean; token: number; edit?: string } | null;
+  /** 外部送进来的一段话、引用或要标注的图（终端/右栏选中文字或图片）：edit/annotate 打开看图标注台；quote 挂到上方引用条；send=true 直接发 */
+  externalInsert?: {
+    text: string;
+    send: boolean;
+    token: number;
+    edit?: string;
+    annotate?: string;
+    quote?: ChatQuote;
+  } | null;
   onExternalInsertConsumed?: () => void;
   /** 点击消息或工具记录里的文件：由宿主决定同步到独立窗口还是在右侧文件栏打开 */
   onOpenFile?: (file: { path: string; root: string; line: number | null }) => void;
@@ -684,7 +692,15 @@ export default function ChatSurface({
   useEffect(() => {
     if (searchRequest) { followRef.current = false; setSearchOpen(true); }
   }, [searchRequest]);
-  const editImage = useCallback((absPath: string) => setSeedInsert({ text: "", paths: [], edit: absPath }), []);
+  const editImage = useCallback(
+    (absPath: string, mode: ImageStageMode = "edit") =>
+      setSeedInsert({
+        text: "",
+        paths: [],
+        ...(mode === "annotate" ? { annotate: absPath } : { edit: absPath }),
+      }),
+    [],
+  );
   const sendFromComposerRef = useRef<(text: string) => Promise<string | null>>(async () => null);
   const sendFromCard = useCallback((text: string) => sendFromComposerRef.current(text), []);
   const stepStart = useMemo(
@@ -1796,8 +1812,15 @@ export default function ChatSurface({
   const externalToken = externalInsert?.token ?? null;
   useEffect(() => {
     if (!externalInsert) return;
-    if (externalInsert.edit) setSeedInsert({ text: externalInsert.text, paths: [], edit: externalInsert.edit });
-    else if (externalInsert.send) void onSend(externalInsert.text);
+    if (externalInsert.edit || externalInsert.annotate || externalInsert.quote) {
+      setSeedInsert({
+        text: externalInsert.text,
+        paths: [],
+        ...(externalInsert.edit ? { edit: externalInsert.edit } : {}),
+        ...(externalInsert.annotate ? { annotate: externalInsert.annotate } : {}),
+        ...(externalInsert.quote ? { quote: externalInsert.quote } : {}),
+      });
+    } else if (externalInsert.send) void onSend(externalInsert.text);
     else setSeedInsert(externalInsert.text);
     onExternalInsertConsumed?.();
     // 只在新请求到来时处理一次
@@ -2642,6 +2665,9 @@ export default function ChatSurface({
           focusMessage(index, quote.text);
           return true;
         }}
+        onOpenQuoteFile={
+          onOpenFile && cwd ? (filePath) => onOpenFile({ path: filePath, root: cwd, line: null }) : undefined
+        }
         onSeedConsumed={() => setSeedInsert(null)}
         // 占位字不带结尾的「…」（2026-10-25 用户对照 Claude 客户端：系统字体里它画成底线上的三个点，读作「...」）
         placeholder={

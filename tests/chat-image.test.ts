@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachmentLines, composerImageKind, imageEditActionLabel, isInspectionImage, schematicSourceOf, docPathFromLine, imagePathFromLine, labeledImageFromLine, splitDocPaths, splitImagePaths } from "../src/chat-image.ts";
+import { attachmentLines, composerImageKind, imageStageActions, isInspectionImage, schematicSourceOf, docPathFromLine, imagePathFromLine, labeledImageFromLine, splitDocPaths, splitImagePaths } from "../src/chat-image.ts";
 
 test("整行绝对路径识别为图片", () => {
   assert.equal(imagePathFromLine("/Users/x/pic/a.png"), "/Users/x/pic/a.png");
@@ -124,13 +124,25 @@ test("普通句子含斜杠且以扩展名结尾，不得误吃成文档卡片�
   assert.equal(imagePathFromLine("4. 改图测试 A / B/c.png"), null);
 });
 
-test("核对用图 / 论文渲染页识别与看图灯箱按钮文案（2026-11-22）", () => {
+test("核对用图 / 论文渲染页识别与图片进标注台入口拆分（发给 Agent vs 出图改图）", () => {
   assert.equal(isInspectionImage("/p/artifacts/du2025_p6.png"), true);
   assert.equal(isInspectionImage("/p/.ccode/local/page_2.png"), true);
   assert.equal(isInspectionImage("/p/du2025_p6.png"), true);
   assert.equal(isInspectionImage("/p/figures/cover.png"), false);
   assert.equal(isInspectionImage("/p/figures/mech/mech.png"), false);
-  assert.equal(imageEditActionLabel("/p/figures/mech/mech.png"), "改示意图");
-  assert.equal(imageEditActionLabel("/p/artifacts/du2025_p6.png"), "标出来问 AI");
-  assert.equal(imageEditActionLabel("/p/figures/cover.png"), "标注 / 改图");
+  assert.deepEqual(
+    imageStageActions("/p/figures/mech/mech.png").map((a) => [a.mode, a.label]),
+    [["edit", "改示意图"]],
+  );
+  assert.deepEqual(
+    imageStageActions("/p/artifacts/du2025_p6.png").map((a) => [a.mode, a.label]),
+    [["annotate", "标出来问 AI"]],
+  );
+  assert.deepEqual(
+    imageStageActions("/p/figures/cover.png").map((a) => [a.mode, a.label]),
+    [
+      ["annotate", "标出来问 AI"],
+      ["edit", "出图改图"],
+    ],
+  );
 });

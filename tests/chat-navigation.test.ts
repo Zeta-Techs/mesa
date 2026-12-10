@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chatSearchHits, locateChatQuote, makeChatQuote, quotePayload } from "../src/chat-navigation.ts";
+import { chatSearchHits, locateChatQuote, makeChatQuote, makeFileQuote, quotePayload } from "../src/chat-navigation.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
 const message = (text: string, id?: string): ChatMessageDto => ({ id, role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "text", text, toolName: null }] });
@@ -33,4 +33,26 @@ test("聊天检索覆盖原始工具输出和单字，重复消息向前分页�
   const after = chatSearchHits([{ ...body }, body, { ...body }], "查");
   assert.deepEqual(after.slice(1).map(hit => hit.key), before.map(hit => hit.key));
   assert.deepEqual(chatSearchHits([body], "  "), []);
+});
+
+test("右侧文件与 PDF 划选引用：构造来源标签、超长截断并输出引自格式", () => {
+  const mdQuote = makeFileQuote("  4.10 审查报告\n4.11 完结文件  ", "user-guide.md", {
+    filePath: "/proj/docs/user-guide.md",
+  });
+  assert.equal(mdQuote.sourceLabel, "user-guide.md");
+  assert.equal(mdQuote.filePath, "/proj/docs/user-guide.md");
+  assert.deepEqual(mdQuote.sourceKeys, []);
+  assert.equal(
+    quotePayload(mdQuote, "帮我精简这两条"),
+    "> 引自《user-guide.md》：\n> 4.10 审查报告\n> 4.11 完结文件\n\n帮我精简这两条",
+  );
+
+  const pdfQuote = makeFileQuote("abcdefghij", "paper.pdf", {
+    filePath: "/proj/papers/paper.pdf",
+    page: 3,
+    maxChars: 5,
+  });
+  assert.equal(pdfQuote.sourceLabel, "paper.pdf · 第 3 页");
+  assert.equal(pdfQuote.text, "abcde…");
+  assert.equal(quotePayload(pdfQuote, ""), "> 引自《paper.pdf · 第 3 页》：\n> abcde…");
 });

@@ -3470,3 +3470,208 @@ test("模型菜单左侧 Agent 图标支持右键置顶/恢复默认与 Alt+方�
     await ui.close();
   }
 });
+
+test("标注第 1 期：出图胶囊开启时正文切上方全宽、区分标出来问 AI（不开出图）与出图改图、框选附带坐标、文件引用走顶部条", async () => {
+  const ui = await mount();
+  try {
+    const win = ui.el.ownerDocument.defaultView!;
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 800 });
+    Object.defineProperty(win.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
+    const origSvgRect = win.SVGElement.prototype.getBoundingClientRect;
+    win.SVGElement.prototype.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 800, height: 400, right: 800, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const origCreate = win.document.createElement.bind(win.document);
+    // JSDOM 下伪造 canvas.toBlob、globalThis.Image 与 save_clipboard_image，验证带框发送时导出标注图并附带百分比坐标
+    const origGlobalImage = Object.getOwnPropertyDescriptor(globalThis, "Image");
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const baseInvoke = internals.invoke;
+    internals.invoke = async (command, args) =>
+      command === "save_clipboard_image" ? "/tmp/ccode/marked-1.png" : baseInvoke(command, args);
+    class FakeImage {
+      src = "";
+      decode = async () => {};
+    }
+    Object.defineProperty(globalThis, "Image", { value: FakeImage, configurable: true, writable: true });
+    win.document.createElement = ((tag: string, opts?: ElementCreationOptions) => {
+      const el = origCreate(tag, opts);
+      if (tag === "canvas") {
+        (el as unknown as { getContext: () => unknown }).getContext = () => ({
+          save() {},
+          restore() {},
+          translate() {},
+          drawImage() {},
+          beginPath() {},
+          moveTo() {},
+          lineTo() {},
+          closePath() {},
+          arc() {},
+          rect() {},
+          fill() {},
+          stroke() {},
+          fillRect() {},
+          fillText() {},
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          lineJoin: "",
+          lineCap: "",
+          font: "",
+          textAlign: "",
+          textBaseline: "",
+        });
+        (el as unknown as { toBlob: (cb: (b: Blob | null) => void) => void }).toBlob = (cb) =>
+          cb(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }));
+      }
+      return el;
+    }) as typeof win.document.createElement;
+
+    try {
+      const sent: string[] = [];
+      const toggles: boolean[] = [];
+      const openedFiles: string[] = [];
+      const makeImageGen = (on: boolean) => ({
+        on,
+        model: "gpt-image-2.6",
+        setOn: (v: boolean) => toggles.push(v),
+        onEditImage: () => toggles.push(true),
+        pill: ui.h("span", { "data-testid": "image-pill" }, "gpt-image-2.6"),
+        issue: null,
+        directive: (_text: string, edit: boolean) => ({ line: `IMAGE_GEN_${edit ? "EDIT" : "NEW"}:` }),
+        onSent: () => {},
+      });
+
+      // 1) 出图胶囊关闭时单排、开启时切 data-stacked="1" 让正文占上方全宽
+      await ui.render(ui.h(ui.Composer, { onSend: async (t: string) => (sent.push(t), null), cwd: "/proj", imageGen: makeImageGen(false) }));
+      assert.equal(ui.el.querySelector(".ccode-composer-row")?.getAttribute("data-stacked"), null);
+      await ui.render(ui.h(ui.Composer, { onSend: async (t: string) => (sent.push(t), null), cwd: "/proj", imageGen: makeImageGen(true) }));
+      assert.equal(ui.el.querySelector(".ccode-composer-row")?.getAttribute("data-stacked"), "1", "挂出图胶囊时切双排免得把正文挤偏");
+
+      // 2) 「标出来问 AI」（annotate）：主动关闭已开的出图模式、默认选中意见框、不出移除背景/调整画幅、发送直带原图/标注图路径与坐标
+      await ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => (sent.push(t), null),
+          cwd: "/proj",
+          imageGen: makeImageGen(true),
+          seedInsert: { text: "", paths: [], annotate: "/proj/figures/cover.png" },
+          onSeedConsumed: () => undefined,
+        }),
+      );
+      assert.equal(toggles.at(-1), false, "进「标出来问 AI」时若出图模式开着要主动关掉");
+      // 模拟父级把 imageGen.on 切回 false 后继续在标注台画框
+      await ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => (sent.push(t), null),
+          cwd: "/proj",
+          imageGen: makeImageGen(false),
+        }),
+      );
+      const stage = ui.el.querySelector('[role="region"][aria-label="看图与标注"]')!;
+      assert.ok(stage, "标出来问 AI 直接展开标注台");
+      assert.equal(stage.textContent?.includes("移除背景"), false, "发给 Agent 模式不出出图模型快捷词");
+      const boxToolBtn = Array.from(stage.querySelectorAll("button")).find((b) => b.textContent?.includes("意见框"));
+      assert.equal(boxToolBtn?.getAttribute("aria-pressed"), "true", "进入即默认选中意见框，免多点一次");
+      const img = stage.querySelector("img")!;
+      Object.defineProperty(img, "naturalWidth", { value: 1000 });
+      Object.defineProperty(img, "naturalHeight", { value: 500 });
+      await ui.act(async () => img.dispatchEvent(new win.Event("load")));
+      const svg = stage.querySelector<SVGSVGElement>('svg[aria-label="标注"]')!;
+      await ui.act(async () => {
+        svg.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, clientX: 80, clientY: 100, button: 0 }));
+      });
+      await ui.act(async () => {
+        svg.dispatchEvent(new win.MouseEvent("pointermove", { bubbles: true, clientX: 400, clientY: 300, button: 0 }));
+      });
+      await ui.act(async () => {
+        svg.dispatchEvent(new win.MouseEvent("pointerup", { bubbles: true, clientX: 400, clientY: 300, button: 0 }));
+      });
+      assert.equal(ui.el.querySelector("textarea")!.value, "① ", "画完框直接接上 ①");
+      await typeInto(ui, "① 把这里的坐标轴字号放大");
+      await ui.act(async () => ui.el.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+      assert.equal(sent.length, 1);
+      assert.match(sent[0], /^① 把这里的坐标轴字号放大\n（标注位置：框1：横向 10%–50%、纵向 25%–75%）\n\/tmp\/ccode\/marked-1\.png$/);
+      assert.doesNotMatch(sent[0], /IMAGE_GEN_|原图：|标注图：/, "发给 Agent 时不走 image-gen 也不加原图前缀");
+
+      // 3) 「出图改图」（edit）：自动开启出图模式、默认选中意见框、保留「移除背景」、带框发出去附坐标 + 标注图/原图行
+      await ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => (sent.push(t), null),
+          cwd: "/proj",
+          imageGen: makeImageGen(false),
+          seedInsert: { text: "", paths: [], edit: "/proj/figures/cover.png" },
+          onSeedConsumed: () => undefined,
+        }),
+      );
+      assert.equal(toggles.at(-1), true, "进「出图改图」自动打开出图模式");
+      await ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => (sent.push(t), null),
+          cwd: "/proj",
+          imageGen: makeImageGen(true),
+        }),
+      );
+      const editStage = ui.el.querySelector('[role="region"][aria-label="看图与标注"]')!;
+      assert.ok(editStage.textContent?.includes("移除背景"), "出图改图保留快捷词");
+      const editBoxBtn = Array.from(editStage.querySelectorAll("button")).find((b) => b.textContent?.includes("意见框"));
+      assert.equal(editBoxBtn?.getAttribute("aria-pressed"), "true", "出图改图同样默认选中意见框");
+      const editImg = editStage.querySelector("img")!;
+      Object.defineProperty(editImg, "naturalWidth", { value: 1000 });
+      Object.defineProperty(editImg, "naturalHeight", { value: 500 });
+      await ui.act(async () => editImg.dispatchEvent(new win.Event("load")));
+      const editSvg = editStage.querySelector<SVGSVGElement>('svg[aria-label="标注"]')!;
+      await ui.act(async () => {
+        editSvg.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, clientX: 160, clientY: 100, button: 0 }));
+      });
+      await ui.act(async () => {
+        editSvg.dispatchEvent(new win.MouseEvent("pointermove", { bubbles: true, clientX: 480, clientY: 300, button: 0 }));
+      });
+      await ui.act(async () => {
+        editSvg.dispatchEvent(new win.MouseEvent("pointerup", { bubbles: true, clientX: 480, clientY: 300, button: 0 }));
+      });
+      await typeInto(ui, "① 把背景换成浅灰");
+      await ui.act(async () => ui.el.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+      assert.equal(
+        sent[1],
+        "IMAGE_GEN_EDIT:\n① 把背景换成浅灰\n（标注位置：框1：横向 20%–60%、纵向 25%–75%）\n标注图：/tmp/ccode/marked-1.png\n原图：/proj/figures/cover.png",
+      );
+
+      // 4) 文件划选引用：挂进顶部引用条，不污染打字框，点「查看文件」可跳回，发送按「引自《…》」格式发出
+      await ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => (sent.push(t), null),
+          cwd: "/proj",
+          onOpenQuoteFile: (p: string) => openedFiles.push(p),
+          seedInsert: {
+            text: "",
+            paths: [],
+            quote: {
+              sourceKeys: [],
+              sourceText: "4.10 审查报告与处理意见",
+              text: "4.10 审查报告与处理意见",
+              range: null,
+              sourceLabel: "user-guide.md",
+              filePath: "/proj/docs/user-guide.md",
+            },
+          },
+          onSeedConsumed: () => undefined,
+        }),
+      );
+      assert.equal(ui.el.querySelector("textarea")!.value, "", "文件引用不再灌进打字框");
+      const quoteCard = ui.el.querySelector('[aria-label="引用草稿"]');
+      assert.ok(quoteCard);
+      assert.match(quoteCard!.textContent ?? "", /引自 user-guide\.md/);
+      await ui.click("查看文件");
+      assert.deepEqual(openedFiles, ["/proj/docs/user-guide.md"]);
+      await typeInto(ui, "帮我把这一节改简短");
+      await ui.act(async () => ui.el.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+      assert.equal(sent[2], "> 引自《user-guide.md》：\n> 4.10 审查报告与处理意见\n\n帮我把这一节改简短");
+    } finally {
+      internals.invoke = baseInvoke;
+      win.SVGElement.prototype.getBoundingClientRect = origSvgRect;
+      win.document.createElement = origCreate;
+      if (origGlobalImage) Object.defineProperty(globalThis, "Image", origGlobalImage);
+      else delete (globalThis as Record<string, unknown>).Image;
+    }
+  } finally {
+    await ui.close();
+  }
+});

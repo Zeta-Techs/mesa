@@ -59,7 +59,7 @@ import type { PhoneItem } from "../phone-drop";
 import { formatCaptureContextLine, useScreenCaptureStore } from "../screen-capture";
 import SecretInputModal from "./SecretInputModal";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
-import { appendMarkRef, exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
+import { appendMarkRef, describeBoxes, exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
 import { attachmentLines, composerImageKind, isInspectionImage, schematicSourceOf } from "../chat-image";
 import { cachedImageDims, cachedImageUrl, releaseImageUrl, retainImageUrl } from "../image-cache";
 import { docThumb, docThumbKind, docTypeLabel } from "../doc-thumb";
@@ -106,8 +106,10 @@ function dropUrl(a: { url: string | null; shared?: boolean }) {
 export interface ComposerSeed {
   text: string;
   paths: readonly string[];
-  /** 点了对话里的图「接着改」（2026-10-25）：这张图成附件后直接展开看图标注台，按改图口径（提示、占位字、发送时附原图） */
+  /** 点了图「出图改图 / 改示意图」：这张图成附件后直接展开看图标注台，按改图口径（提示、占位字、发送时附原图） */
   edit?: string;
+  /** 点了图「标出来问 AI」：发给当前对话 Agent（不开出图模型，按普通图片附件直发，默认选中意见框） */
+  annotate?: string;
   quote?: ChatQuote;
 }
 /**
@@ -560,6 +562,7 @@ export default function ChatComposer({
   seedInsert,
   onSeedConsumed,
   onLocateQuote,
+  onOpenQuoteFile,
   focusRequest = 0,
   footer,
   running,
@@ -621,6 +624,8 @@ export default function ChatComposer({
   seedInsert?: string | ComposerSeed | null;
   onSeedConsumed?: () => void;
   onLocateQuote?: (quote: ChatQuote) => boolean;
+  /** 点击文件引用条里的「查看文件」时跳回对应文件 */
+  onOpenQuoteFile?: (filePath: string) => void;
   focusRequest?: number;
   /** 框下轻量控件行（左：权限 · 项目 · 分支/改动，右：上下文 · 额度 · 模型）；统一贴在输入框正下方 */
   footer?: ReactNode;
@@ -750,6 +755,8 @@ export default function ChatComposer({
       markup?: Markup;
       thumb?: string;
       edit?: boolean;
+      /** 从预览栏 / 灯箱直接打开进标注台（含「标出来问 AI」与「出图改图」）：点 × / Esc 取消时一并移除 */
+      staged?: boolean;
       shared?: boolean;
       size?: number | null;
     }[]
@@ -1215,7 +1222,7 @@ export default function ChatComposer({
    *（2026-10-25 用户：关了上面、下面还留着图）。点缩略图收起不走这里，图照留 */
   function closeStage() {
     const hit = viewing ? attachmentsRef.current.find((a) => a.path === viewing) : undefined;
-    if (hit?.edit) removeAttachment(hit.path);
+    if (hit?.edit || hit?.staged) removeAttachment(hit.path);
     setViewing(null);
     requestAnimationFrame(() => ref.current?.focus());
   }
@@ -1464,22 +1471,40 @@ export default function ChatComposer({
       else requestAnimationFrame(() => ref.current?.focus());
       addPathAttachments(seedInsert.paths);
       const edit = seedInsert.edit;
-      if (edit) {
+      const annotate = seedInsert.annotate;
+      const stagePath = edit ?? annotate;
+      if (stagePath) {
+        const isEditMode = Boolean(edit);
         // 聊天里看过的图直接借缓存里那份（已解码、宽高已知）：标注台和灯箱收起在同一帧接上，
         // 不再等 base64 重读一遍、中间露出后面的对话（2026-11-24 用户：灯箱里点「标注 / 改图」闪一下）
-        const had = attachmentsRef.current.find((a) => a.path === edit);
-        const cached = had?.url ? undefined : cachedImageUrl(edit);
+        const had = attachmentsRef.current.find((a) => a.path === stagePath);
+        const cached = had?.url ? undefined : cachedImageUrl(stagePath);
         if (cached) retainImageUrl(cached);
-        // 已在附件里（又点了一次同一张）也照样标成改图、展开
+        // 已在附件里（又点了一次同一张）也照样切到对应模式并展开
         setAttachments((cur) =>
-          cur.some((a) => a.path === edit)
-            ? cur.map((a) => (a.path === edit ? { ...a, edit: true, ...(cached ? { url: cached, shared: true } : {}) } : a))
-            : [...cur, { path: edit, url: cached ?? null, shared: Boolean(cached), edit: true }],
+          cur.some((a) => a.path === stagePath)
+            ? cur.map((a) =>
+                a.path === stagePath
+                  ? { ...a, edit: isEditMode, staged: true, ...(cached ? { url: cached, shared: true } : {}) }
+                  : a,
+              )
+            : [
+                ...cur,
+                { path: stagePath, url: cached ?? null, shared: Boolean(cached), edit: isEditMode, staged: true },
+              ],
         );
-        if (!had?.url && !cached) loadThumb(edit);
-        setViewing(edit);
-        // 接着改普通的图 = 用出图模型改：出图胶囊一并打开（示意图改图纸、核对图只问问题，不开）
-        if (imageGen && !schematicSourceOf(edit) && !isInspectionImage(edit)) imageGen.onEditImage(edit);
+        if (!had?.url && !cached) loadThumb(stagePath);
+        setViewing(stagePath);
+        // 明确区分两条链路：
+        // - 「出图改图」（edit 且非示意图/核对图）：开启出图胶囊
+        // - 「标出来问 AI」（annotate）：发给当前对话 Agent，若出图模式开着则关闭以免误走 image-gen
+        if (isEditMode) {
+          if (imageGen && !schematicSourceOf(stagePath) && !isInspectionImage(stagePath)) {
+            imageGen.onEditImage(stagePath);
+          }
+        } else if (imageGen?.on) {
+          imageGen.setOn(false);
+        }
       }
     }
     onSeedConsumed?.();
@@ -1537,6 +1562,7 @@ export default function ChatComposer({
       // 标了的图这时才生成新图（原图不动），落盘到粘贴区，发出去的是新图路径；
       // 接着改的图写成「原图：」「标注图：」行（attachmentLines），不让 Claude Code 当图片附件发给模型
       let paths: string[];
+      const boxNotes: string[] = [];
       try {
         const lines = await Promise.all(
           attachments.map(async (a) => {
@@ -1544,6 +1570,8 @@ export default function ChatComposer({
             if (a.url && a.markup && a.markup.marks.length > 0) {
               const out = await exportMarkup(a.url, a.path, a.markup);
               marked = await saveClipboardImage(out.bytes, out.ext);
+              const where = describeBoxes(a.markup.marks, a.markup.width, a.markup.height);
+              if (where) boxNotes.push(where);
             }
             return attachmentLines({ path: a.path, edit: a.edit, marked });
           }),
@@ -1571,8 +1599,11 @@ export default function ChatComposer({
         sessionCtx = formatSessionMentionsContext(resolved);
       }
       // 图片附件按绝对路径追加在正文后（一行一个）：路径文本是九家 CLI 通吃的图片输入方式，
-      // 会话文件记下这行路径，回放/聊天层据此渲染内嵌图片卡
-      const joined = [sessionCtx, quote ? quotePayload(quote, text) : text, ...paths].filter(Boolean).join("\n");
+      // 会话文件记下这行路径，回放/聊天层据此渲染内嵌图片卡；有意见框时同步附上百分比坐标
+      const boxNoteLine = boxNotes.length > 0 ? `（标注位置：${boxNotes.join("；")}）` : "";
+      const joined = [sessionCtx, quote ? quotePayload(quote, text) : text, boxNoteLine, ...paths]
+        .filter(Boolean)
+        .join("\n");
       const payload = imageHead ? `${imageHead}\n${joined}` : joined;
       // 先清空再发：写进终端要等 CLI 能收键、多行正文粘进去后还要等 0.65 秒才按提交，原先等发完才清空，
       // 字在框里停一下才走（2026-10-25 用户：不够丝滑）。发失败再放回去——人这时已经接着打了字就不覆盖
@@ -1686,7 +1717,7 @@ export default function ChatComposer({
     >
       {viewed?.url && (
         <ChatImageStage
-          key={viewed.path}
+          key={`${viewed.path}:${viewed.edit ? "edit" : viewed.staged ? "annotate" : "view"}`}
           name={viewed.path.split(/[\\/]/).pop() ?? "图片"}
           url={viewed.url}
           size={viewed.shared ? (cachedImageDims(viewed.path) ?? null) : null}
@@ -1698,7 +1729,8 @@ export default function ChatComposer({
           onClose={closeStage}
           onQuickText={viewed.edit ? insertResourceText : undefined}
           schematic={!!viewed.edit && !!schematicSourceOf(viewed.path)}
-          inspection={isInspectionImage(viewed.path)}
+          inspection={Boolean((viewed.staged && !viewed.edit) || isInspectionImage(viewed.path))}
+          defaultTool={viewed.staged || viewed.edit ? "box" : null}
         />
       )}
       {/* 开聊后与对话流同一条中轴：栏宽跟聊天字号走（App.css .ccode-chat-column） */}
@@ -1741,13 +1773,18 @@ export default function ChatComposer({
               />
               {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
                 <div className="flex items-center gap-1.5">
-                  <Quote size={13} aria-hidden="true" /><span>引用追问</span>
-                  {onLocateQuote && <button type="button" className="min-h-7 rounded-md px-1 text-l3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+                  <Quote size={13} className="shrink-0 text-l3" aria-hidden="true" />
+                  <span className="min-w-0 truncate font-medium text-l1">
+                    {quote.sourceLabel ? `引自 ${quote.sourceLabel}` : "引用追问"}
+                  </span>
+                  {quote.sourceKeys.length > 0 && onLocateQuote && <button type="button" className="min-h-7 shrink-0 rounded-md px-1 text-l3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
                     onClick={() => setQuoteUnavailable(!onLocateQuote(quote))}>定位原文</button>}
-                  <button type="button" aria-label="移除引用" title="移除引用，保留输入文字" className="ml-auto flex size-7 items-center justify-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+                  {quote.filePath && onOpenQuoteFile && <button type="button" className="min-h-7 shrink-0 rounded-md px-1 text-l3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
+                    onClick={() => onOpenQuoteFile(quote.filePath!)}>查看文件</button>}
+                  <button type="button" aria-label="移除引用" title="移除引用，保留输入文字" className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-cta"
                     onClick={() => { setQuote(null); setQuoteUnavailable(false); ref.current?.focus(); }}><X size={14} /></button>
                 </div>
-                <div className="max-h-24 overflow-auto whitespace-pre-wrap break-words">{quote.text}</div>
+                <div className="max-h-20 overflow-auto whitespace-pre-wrap break-words text-l3">{quote.text}</div>
                 {quoteUnavailable && <p role="status" className="mt-1 text-warn-text">来源暂不可定位，引用文字已保留</p>}
               </div>}
             </>
@@ -2079,8 +2116,8 @@ export default function ChatComposer({
               {error}
             </p>
           )}
-          {/* Mesa 经典单排紧凑框：左「+」、中正文（多行自然长高）、右「发送块」，权限/项目/分支/模型统一排在框下 */}
-          <div className="ccode-composer-row relative px-2 py-1.5">
+          {/* Mesa 经典单排紧凑框：左「+」、中正文（多行自然长高）、右「发送块」；挂着出图胶囊时正文切上方全宽免得挤偏 */}
+          <div className="ccode-composer-row relative px-2 py-1.5" data-stacked={imageGen?.on ? "1" : undefined}>
           <span data-slot="add" className="flex h-[34px] min-w-0 shrink-0 items-center gap-1">
             <AddMenu
               skills={skills}
@@ -2301,7 +2338,13 @@ export default function ChatComposer({
               dictating
                 ? "正在聆听，请直接说话…"
                 : ghost ??
-                  (viewed?.edit ? "描述修改内容" : imageGen?.on && !viewed ? "描述想要的画面，用中文说就行" : placeholder) ??
+                  (viewed?.edit
+                    ? "描述修改内容"
+                    : viewed?.staged
+                      ? "写下要问 AI 或让 AI 修改的内容"
+                      : imageGen?.on && !viewed
+                        ? "描述想要的画面，用中文说就行"
+                        : placeholder) ??
                   "输入消息"
             }
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）；语音识别进行中文字柔淡，停止后立即恢复正常正文色

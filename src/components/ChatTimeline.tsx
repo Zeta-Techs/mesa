@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNod
 import { ArrowDown } from "lucide-react";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
+import type { ImageStageMode } from "../chat-image";
 import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } from "./ChatMarkdown";
 import { ChatCardReplyContext } from "./ChatCards";
 import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from "../quota-resume";
@@ -226,7 +227,7 @@ interface ChatTimelineProps {
   onTogglePeek?: () => void;
   peek?: boolean;
   onOpenTerminal: () => void;
-  editImage: (absPath: string) => void;
+  editImage: (absPath: string, mode?: ImageStageMode) => void;
   imageGenCaptions: Map<string, string>;
   imageGenProgress: ReactNode;
   onEnableImageGen: () => void;

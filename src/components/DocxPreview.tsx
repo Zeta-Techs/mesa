@@ -11,6 +11,7 @@ const OfficePdfView = lazy(() => import("./OfficePdfView"));
 import { invoke } from "@tauri-apps/api/core";
 import PreviewErrorState from "./PreviewErrorState";
 import ChatImageViewer from "./ChatImageViewer";
+import type { ImageStageMode } from "../chat-image";
 import { saveImgSrcToTemp } from "../clipboard-image";
 import { useFileVersion } from "../file-watch";
 // mammoth 无 ESM 默认导出（export =），本项目 tsconfig 未开 esModuleInterop，用命名空间导入
@@ -53,7 +54,7 @@ function DocxPreview({
   /** 终端标签 cwd / 文件树根：后端白名单的第四类来源 */
   cwdHint: string | null;
   /** 对话页右栏预览：点 docx 内嵌图后可一键送进左侧聊天标注台 */
-  onEditImageInChat?: (absPath: string, leadText?: string) => void;
+  onEditImageInChat?: (absPath: string, leadText?: string, mode?: ImageStageMode) => void;
 }) {
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -188,7 +189,7 @@ function DocxPreview({
           onClose={() => setViewingImg(null)}
           onEdit={
             onEditImageInChat
-              ? () => onEditImageInChat(viewingImg, `（取自《${basename(path)}》的图片）\n`)
+              ? (mode) => onEditImageInChat(viewingImg, `（取自《${basename(path)}》的图片）\n`, mode)
               : undefined
           }
         />

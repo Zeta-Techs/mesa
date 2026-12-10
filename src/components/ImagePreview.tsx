@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PenLine } from "lucide-react";
+import { PenLine, SquareDashedMousePointer, WandSparkles } from "lucide-react";
 import { pdfWheelShouldZoom, pdfWheelZoomFactor } from "../reader";
-import { imageEditActionLabel } from "../chat-image";
+import { imageStageActions, type ImageStageMode } from "../chat-image";
 import PreviewErrorState from "./PreviewErrorState";
 import { useFileVersion } from "../file-watch";
 import type { ReviewAnnotate } from "../draft-review";
@@ -52,8 +52,8 @@ function ImagePreview({
   cwdHint: string | null;
   /** 审阅：在图上框出问题位置并加一条意见（带红框的图随意见交出去） */
   onAnnotate?: ReviewAnnotate;
-  /** 对话页右栏预览：把当前图送进左侧聊天标注台，红框圈出位置直接发给 AI */
-  onEditInChat?: () => void;
+  /** 对话页右栏预览：把当前图送进左侧聊天标注台（annotate = 发给 Agent；edit = 出图改图 / 改示意图） */
+  onEditInChat?: (mode?: ImageStageMode) => void;
   /** 外层弹窗标题已显示文件名时隐藏工具条里的重复文件名 */
   hideName?: boolean;
   /** lightbox：看大图灯箱，不画顶上那条、不铺底色（尺寸大小经 onMeta 交给弹窗标题）；pane：文件预览 */
@@ -206,15 +206,26 @@ function ImagePreview({
                 </button>
               )}
               {onEditInChat && !onAnnotate && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
-                  onClick={onEditInChat}
-                  title="把这张图打开到左侧聊天标注台，红框圈出位置直接发给 AI"
-                >
-                  <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
-                  {imageEditActionLabel(path)}
-                </button>
+                <>
+                  {imageStageActions(path).map((action) => (
+                    <button
+                      key={action.mode}
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
+                      onClick={() => onEditInChat(action.mode)}
+                      title={action.title}
+                    >
+                      {action.mode === "annotate" ? (
+                        <SquareDashedMousePointer size={11} strokeWidth={1.8} aria-hidden="true" />
+                      ) : action.label === "出图改图" ? (
+                        <WandSparkles size={11} strokeWidth={1.8} aria-hidden="true" />
+                      ) : (
+                        <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
+                      )}
+                      {action.label}
+                    </button>
+                  ))}
+                </>
               )}
             </span>
           )}

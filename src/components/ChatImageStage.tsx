@@ -56,6 +56,8 @@ const TOOLS: { id: MarkTool; label: string; icon: ReactNode; hint: string }[] = 
 const IDLE_HINT = "选一样工具在图上标；消息照常在下面写，标好的图随消息发出，原图不动";
 /** 点 AI 回复里的普通图进标注台：兼容改图与圈出提问，不硬称「由出图模型改」 */
 const EDIT_HINT = "在下面写怎么改或要问什么，要指的地方可以先框出来；原图不动";
+/** 图表标注发给当前对话 AI（不开出图模型）时的提示 */
+const ANNOTATE_HINT = "直接框出要问或要改的地方（编号接进下方消息），发给当前对话 AI，原图不动";
 /** 论文渲染页 / 临时核对图进标注台：不提 AI 出图模型，也不出「移除背景 / 调整画幅」 */
 const INSPECTION_HINT = "选工具在图上圈出要问或要改的地方；在下面写消息发出，原图不动";
 /** 示意图（有图纸的）接着改：AI 改图纸重新渲染，人改过的 PPTX 就在它上面改 */
@@ -180,6 +182,7 @@ export default function ChatImageStage({
   onQuickText,
   schematic = false,
   inspection = false,
+  defaultTool = null,
 }: {
   name: string;
   url: string;
@@ -194,14 +197,16 @@ export default function ChatImageStage({
   /** 画好一个意见框：输入框在消息末尾接上它的圈码 */
   onBoxAdded: (n: number) => void;
   onClose: () => void;
-  /** 给了 = 这张是从 AI 回复里点进来接着改的：非核对图/非示意图时工具条后面多「移除背景 / 调整画幅」，点了把说法写进输入框 */
+  /** 给了 = 这张是从 AI 回复/预览点进来用出图模型改图的：非核对图/非示意图时工具条后面多「移除背景 / 调整画幅」，点了把说法写进输入框 */
   onQuickText?: (text: string) => void;
   /** 接着改的是 schematic-forge 渲出的示意图：提示换成按图纸改，不出「移除背景 / 调整画幅」 */
   schematic?: boolean;
-  /** 论文渲染页 / 临时核对图：用中性标注提示，不出「移除背景 / 调整画幅」 */
+  /** 论文渲染页 / 标出来问 AI：用发给当前对话 AI 的提示，不出「移除背景 / 调整画幅」 */
   inspection?: boolean;
+  /** 打开时默认选中的工具（如从「标出来问 AI / 出图改图」进来默认选中「意见框」，免去多点一次） */
+  defaultTool?: MarkTool | null;
 }) {
-  const [tool, setTool] = useState<MarkTool | null>(null);
+  const [tool, setTool] = useState<MarkTool | null>(defaultTool);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(
     markup ? { w: markup.width, h: markup.height } : size,
   );
@@ -383,15 +388,24 @@ export default function ChatImageStage({
     }
   }
 
-  const hint = tool
-    ? TOOLS.find((t) => t.id === tool)?.hint
-    : onQuickText
-      ? schematic
-        ? SCHEMATIC_HINT
-        : inspection
-          ? INSPECTION_HINT
-          : EDIT_HINT
-      : IDLE_HINT;
+  const hint =
+    tool === "box" && schematic
+      ? SCHEMATIC_HINT
+      : tool === "box" && inspection && !onQuickText
+        ? ANNOTATE_HINT
+        : tool === "box" && onQuickText && !inspection
+          ? EDIT_HINT
+          : tool
+            ? TOOLS.find((t) => t.id === tool)?.hint
+            : onQuickText
+              ? schematic
+                ? SCHEMATIC_HINT
+                : inspection
+                  ? INSPECTION_HINT
+                  : EDIT_HINT
+              : inspection
+                ? INSPECTION_HINT
+                : IDLE_HINT;
   const hasMarks = (current?.marks.length ?? 0) > 0;
   const toolBtn = (on: boolean) =>
     `flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors ${

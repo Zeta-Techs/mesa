@@ -118,11 +118,40 @@ export function isInspectionImage(path: string): boolean {
   return /(?:[_-]p\d+|page[_-]?\d+)\.(?:png|jpe?g|webp)$/i.test(base);
 }
 
-/** 聊天图片灯箱与悬停条上「进标注/改图台」按钮的文案 */
-export function imageEditActionLabel(path: string): string {
-  if (schematicSourceOf(path)) return "改示意图";
-  if (isInspectionImage(path)) return "标出来问 AI";
-  return "标注 / 改图";
+/** 进入聊天看图标注台的模式：annotate = 标出来发给当前对话 Agent（不开出图模型）；edit = 改图 / 改示意图 */
+export type ImageStageMode = "annotate" | "edit";
+
+export interface ImageStageAction {
+  mode: ImageStageMode;
+  label: string;
+  title: string;
+}
+
+/**
+ * 预览栏 / 灯箱 / 聊天图片悬停条上的进标注台入口：
+ * - 示意图（schematic-forge）：只出「改示意图」（改图纸重渲，不开出图模型）
+ * - 目视核对图 / 论文渲染页：只出「标出来问 AI」（发给当前对话 Agent，不开出图模型）
+ * - 普通图片：明确拆成「标出来问 AI」（发给 Agent 看图分析/改代码）与「出图改图」（交给出图模型修图）两项
+ */
+export function imageStageActions(path: string): ImageStageAction[] {
+  if (schematicSourceOf(path)) {
+    return [{ mode: "edit", label: "改示意图", title: "在标注台框出要改的字、框或图标，由 AI 改图纸重渲" }];
+  }
+  if (isInspectionImage(path)) {
+    return [{ mode: "annotate", label: "标出来问 AI", title: "在图上框出位置发给当前对话的 AI（不开出图模型）" }];
+  }
+  return [
+    {
+      mode: "annotate",
+      label: "标出来问 AI",
+      title: "在图上框出位置发给当前对话的 AI 分析或改脚本（不开出图模型）",
+    },
+    {
+      mode: "edit",
+      label: "出图改图",
+      title: "用出图模型在这张图上直接改图（自动开启出图模式）",
+    },
+  ];
 }
 
 /**

@@ -15,6 +15,12 @@ export interface ChatQuote {
   text: string;
   /** Markdown 选区无法原样映射回源文时保留文字，只定位整条回复。 */
   range: { start: number; end: number } | null;
+  /** 来自右侧文件预览的引用来源展示名（如 `user-guide.md` 或 `paper.pdf · 第 3 页`）；缺省表示引用历史回复 */
+  sourceLabel?: string;
+  /** 来源文件绝对路径（点引用条里的「查看文件」可跳回） */
+  filePath?: string;
+  /** 来源 PDF 页码（1-based） */
+  page?: number;
 }
 
 export function makeChatQuote(sources: readonly ChatMessageDto[], sourceText: string, selection = ""): ChatQuote {
@@ -22,6 +28,27 @@ export function makeChatQuote(sources: readonly ChatMessageDto[], sourceText: st
   const start = sourceText.indexOf(text);
   const unique = start >= 0 && sourceText.indexOf(text, start + 1) < 0;
   return { sourceKeys: sources.map(messageIdentity), sourceText, text, range: unique ? { start, end: start + text.length } : null };
+}
+
+/** 右栏文档 / PDF 划选引用：收进输入框上方的引用条，不把整段 `>` 灌进打字框 */
+export function makeFileQuote(
+  selection: string,
+  fileName: string,
+  opts?: { filePath?: string; page?: number; maxChars?: number },
+): ChatQuote {
+  const trimmed = selection.trim();
+  const limit = opts?.maxChars ?? 4000;
+  const text = trimmed.length > limit ? `${trimmed.slice(0, limit)}…` : trimmed;
+  const sourceLabel = opts?.page ? `${fileName} · 第 ${opts.page} 页` : fileName;
+  return {
+    sourceKeys: [],
+    sourceText: text,
+    text,
+    range: null,
+    sourceLabel,
+    ...(opts?.filePath ? { filePath: opts.filePath } : {}),
+    ...(opts?.page ? { page: opts.page } : {}),
+  };
 }
 
 /** 无法唯一核对来源时不跳到相似消息，草稿里的原文仍保留。 */
@@ -34,7 +61,9 @@ export function locateChatQuote(messages: readonly ChatMessageDto[], quote: Chat
 }
 
 export function quotePayload(quote: ChatQuote, draft: string): string {
-  return `引用之前的回复：\n${quote.text.split("\n").map((line) => `> ${line}`).join("\n")}\n\n${draft}`.trim();
+  const quoted = quote.text.split("\n").map((line) => `> ${line}`).join("\n");
+  const header = quote.sourceLabel ? `> 引自《${quote.sourceLabel}》：` : "引用之前的回复：";
+  return `${header}\n${quoted}${draft ? `\n\n${draft}` : ""}`.trim();
 }
 
 export function chatSearchHits(messages: readonly ChatMessageDto[], query: string): Array<{ key: string; index: number }> {
