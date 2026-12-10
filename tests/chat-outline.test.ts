@@ -103,7 +103,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(isSystemInjectedTurn("正常提问一句"), false);
   });
 
-  it("keeps <= 22 turns fully unfolded and dynamically folds above/below while retaining 20 detailed ticks", () => {
+  it("keeps <= 14 turns fully unfolded and dynamically folds above/below while retaining 10 relaxed ticks", () => {
     const shortMsgs: ChatMessageDto[] = [];
     for (let i = 0; i < CHAT_OUTLINE_UNFOLD_LIMIT; i++) {
       shortMsgs.push(mk("user", `短对话第 ${i + 1} 轮`, null, `s-${i + 1}`));
@@ -115,7 +115,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.ok(shortSegs.every((s) => s.kind === "tick"));
     assert.equal(shortSegs[2]!.kind === "tick" && shortSegs[2]!.marked, true);
 
-    // 64 轮长对话，标记第 11、29、54 轮；在底部保留 20 根详细横杠（45-64），上方 1-44 在第 11、29 轮处截断成 3 块软块
+    // 64 轮长对话，标记第 11、29、54 轮；在底部保留 10 根宽松横杠（55-64），上方 1-54 在第 11、29、54 轮处截断成 3 块软块
     const longMsgs: ChatMessageDto[] = [];
     for (let i = 0; i < 64; i++) {
       longMsgs.push(mk("user", `第 ${i + 1} 轮提问`, null, `l-${i + 1}`));
@@ -128,17 +128,17 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(atBottom[0]!.kind, "fold");
     assert.equal(atBottom[atBottom.length - 1]!.kind, "tick");
     const bottomFoldCount = atBottom.filter((s) => s.kind === "fold").length;
-    assert.equal(bottomFoldCount, 3, "第 1-10、12-28、30-44 应形成 3 块折叠软块");
+    assert.equal(bottomFoldCount, 3, "第 1-10、12-28、30-53 应形成 3 块折叠软块");
     const bottomMarkedTicks = atBottom.filter((s) => s.kind === "tick" && s.marked);
     assert.deepEqual(
       bottomMarkedTicks.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
       [11, 29, 54],
     );
-    // 底部连续展开 20 根详细横杠（45-64）加上方 2 根独立标记横杠（11、29）= 22 根横杠
-    assert.equal(atBottom.filter((s) => s.kind === "tick").length, 22);
+    // 底部连续展开 10 根横杠（55-64）加上方 3 根独立标记横杠（11、29、54）= 13 根横杠
+    assert.equal(atBottom.filter((s) => s.kind === "tick").length, 13);
     for (const seg of atBottom) {
       if (seg.kind === "fold") {
-        assert.equal((seg.heightPx - 1) % 3, 0, "压页软块高度应对齐 3px 纹距");
+        assert.ok(seg.heightPx >= 12 && seg.heightPx <= 36, "纯雾面软块高度应落在克制区间");
       }
     }
 

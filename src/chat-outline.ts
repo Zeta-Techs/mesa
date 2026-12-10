@@ -1,9 +1,9 @@
 /**
  * 长对话左缘「动态折叠刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 且无已标记轮次时不露面，保持短对话安静；
- * - 18 轮以内每轮一根 10px 横杠；超过 18 轮自动在当前阅读位置前后展开横杠，远处未标记轮次动态折叠为
- *   同宽 10px「压页微纹软块」，并在每个已标记轮次处干净截断，将标记露为独立的强调色横杠直达；
- * - 悬停横杠浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停折叠软块浮出按时间段分组的清单卡；
+ * - 14 轮以内每轮一根 8px 宽松横杠；超过 14 轮自动在当前阅读位置前后保留 10 根横杠，远处未标记轮次
+ *   动态折叠为同宽 8px 纯雾面软块，并在每个已标记轮次处干净截断，把标记露为独立强调色横杠直达；
+ * - 悬停横杠浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停折叠软块浮出按自然日归组的极简清单卡；
  * - 书签按会话稳定键（sessionId 优先，新标签回退 tabId 并支持无感迁移）存于单一 localStorage 键，绝不碰 CLI 源文件。
  */
 import type { BlockDto, ChatMessageDto } from "./types.ts";
@@ -16,18 +16,18 @@ import { messageIdentity } from "./chat-navigation.ts";
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
 /** 不超过此轮数时全部展开为单轮横杠，不做折叠 */
-export const CHAT_OUTLINE_UNFOLD_LIMIT = 22;
+export const CHAT_OUTLINE_UNFOLD_LIMIT = 14;
 
 /** 长对话在当前阅读位置附近展开的详细横杠数 */
-export const CHAT_OUTLINE_WINDOW_SIZE = 20;
+export const CHAT_OUTLINE_WINDOW_SIZE = 10;
 
 /** 远端连续至少这么多未标记轮次才折叠为一块软块；1–2 轮直接画横杠避免碎块 */
 export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
 
-/** 单轮横杠按钮行高（2px 杠 + 6px 留白 = 8px 紧凑节拍） */
-export const CHAT_OUTLINE_TICK_ROW_PX = 8;
+/** 单轮横杠按钮行高（2px 杠 + 9px 宽松留白 = 11px 舒展节拍） */
+export const CHAT_OUTLINE_TICK_ROW_PX = 11;
 
-/** 折叠软块按钮上下留白（3px + 相邻横杠 3px = 严格 6px 统一节拍） */
+/** 折叠软块按钮上下留白 */
 export const CHAT_OUTLINE_FOLD_PAD_Y = 3;
 
 /** 问答书签持久化键与 LRU 会话上限 */
@@ -291,11 +291,11 @@ export function findOutlineTurnIndex(
 }
 
 /**
- * 动态折叠分段（方案 A 压页微纹片 · 2026-12-10 用户拍板）：
- * - ≤ 18 轮直接全部展开为单轮横杠；
- * - > 18 轮仅在当前阅读位置前后展开约 10 根横杠，上下远端轮次折叠为同宽 10px 软块；
+ * 动态折叠分段（等宽雾面软块 + 标记处截断 · 2026-12-10 用户定稿）：
+ * - ≤ 14 轮直接全部展开为宽松单轮横杠；
+ * - > 14 轮在当前阅读位置前后保留 10 根横杠，上下远端轮次折叠为同宽 8px 纯雾面软块；
  * - 远端遇到任何已标记轮次立即在此截断，把该标记轮次露成独立的强调色横杠，悬停看单卡、一点直达；
- * - 连续未标记轮次不足 3 轮时直接画横杠，不生成尴尬小碎块；软块高按 3px 纹距取整保证纹理上下齐整。
+ * - 连续未标记轮次不足 3 轮时直接画横杠，不生成尴尬小碎块。
  */
 export function buildOutlineRailSegments(
   items: readonly ChatOutlineItem[],
@@ -309,8 +309,8 @@ export function buildOutlineRailSegments(
   const isMarked = (item: ChatOutlineItem) => Boolean(markedKeys && markedKeys.has(item.markKey));
 
   const safeHeight = viewportHeight > 0 ? viewportHeight : 640;
-  const unfoldLimit = safeHeight < 340 ? 12 : CHAT_OUTLINE_UNFOLD_LIMIT;
-  const windowSize = safeHeight < 340 ? 10 : CHAT_OUTLINE_WINDOW_SIZE;
+  const unfoldLimit = safeHeight < 340 ? 10 : CHAT_OUTLINE_UNFOLD_LIMIT;
+  const windowSize = safeHeight < 340 ? 6 : CHAT_OUTLINE_WINDOW_SIZE;
 
   if (n <= unfoldLimit) {
     return items.map((item, idx) => ({
@@ -381,15 +381,13 @@ export function buildOutlineRailSegments(
   const folds = segments.filter((s): s is Extract<OutlineRailSegment, { kind: "fold" }> => s.kind === "fold");
   const totalFoldTurns = folds.reduce((acc, s) => acc + s.items.length, 0);
   if (folds.length > 0 && totalFoldTurns > 0) {
-    const minH = 10;
-    const maxH = safeHeight < 340 ? 19 : 25;
-    const budgetCap = safeHeight < 340 ? 38 : 58;
-    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 0.95)));
+    const minH = 12;
+    const maxH = safeHeight < 340 ? 24 : 36;
+    const budgetCap = safeHeight < 340 ? 48 : 74;
+    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 1.05)));
     for (const f of folds) {
       const share = (f.items.length / totalFoldTurns) * totalBudget;
-      const clamped = Math.max(minH, Math.min(maxH, Math.round(share)));
-      // 按 3px 压页微纹节距对齐（3k + 1），保证最顶与最底一条微纹齐整不裁半
-      f.heightPx = Math.max(minH, Math.round((clamped - 1) / 3) * 3 + 1);
+      f.heightPx = Math.max(minH, Math.min(maxH, Math.round(share)));
     }
   }
 

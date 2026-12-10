@@ -1,8 +1,8 @@
 /**
- * 长对话左缘「动态折叠刻度轨」与问答书签预览（2026-12-10 方案 A 压页微纹片）：
+ * 长对话左缘「动态折叠刻度轨」与问答书签预览（2026-12-10 等宽雾面软块 + 标记处截断）：
  * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - ≤ 22 轮展开为一轮一根 10px 横杠；> 22 轮在当前阅读位置附近保留 20 根详细横杠，上下远处动态折为
- *   同宽 10px 压页微纹软块，并在每个已标记轮次处干净截断、把标记露为独立强调色横杠直达；
+ * - ≤ 14 轮展开为一轮一根 8px 宽松横杠；> 14 轮在当前阅读位置附近保留 10 根横杠，上下远处动态折为
+ *   同宽 8px 纯雾面软块，并在每个已标记轮次处干净截断、把标记露为独立强调色横杠直达；
  * - 悬停横杠浮出单卡预览（含右上书签开关），悬停软块浮出极简按天归组清单卡（支持一键切看「已标记」）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -331,20 +331,20 @@ export default function ChatOutlineButton({
             const barCls = seg.marked
               ? seg.active
                 ? isHover
-                  ? "h-[2px] w-[18px] bg-cta"
-                  : "h-[2px] w-4 bg-cta"
+                  ? "h-[2px] w-4 bg-cta"
+                  : "h-[2px] w-3.5 bg-cta"
                 : isHover
-                  ? "h-[2px] w-[15px] bg-cta"
-                  : "h-[2px] w-2.5 bg-cta"
+                  ? "h-[2px] w-3.5 bg-cta"
+                  : "h-[2px] w-2 bg-cta"
               : seg.active
                 ? isHover
-                  ? "h-[2px] w-[18px] bg-l1"
-                  : "h-[2px] w-4 bg-l1"
+                  ? "h-[2px] w-4 bg-l1"
+                  : "h-[2px] w-3.5 bg-l1"
                 : isHover
-                  ? "h-[2px] w-[15px] bg-l2"
+                  ? "h-[2px] w-3.5 bg-l2"
                   : cardVisible
-                    ? "h-[2px] w-2.5 bg-l4/70 group-hover/rail:bg-l3"
-                    : "h-[2px] w-2.5 bg-l4/45 group-hover/rail:bg-l3/80";
+                    ? "h-[2px] w-2 bg-l4/70 group-hover/rail:bg-l3"
+                    : "h-[2px] w-2 bg-l4/45 group-hover/rail:bg-l3/80";
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -365,7 +365,7 @@ export default function ChatOutlineButton({
                   setCardVisible(true);
                 }}
                 onClick={() => jumpAndClose(seg.item.messageIndex)}
-                className="flex h-2 w-6 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+                className="flex h-[11px] w-5 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
               >
                 <span className={`block rounded-full transition-all duration-150 ${barCls}`} />
               </button>
@@ -400,7 +400,7 @@ export default function ChatOutlineButton({
                 }
                 jumpAndClose(pick.messageIndex);
               }}
-              className="group/fold flex w-6 cursor-pointer items-center justify-start px-0.5 py-[3px] outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className="group/fold flex w-5 cursor-pointer items-center justify-start px-0.5 py-[3px] outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
             >
               <span className="ccode-outline-slab" style={{ height: seg.heightPx }} />
             </button>
