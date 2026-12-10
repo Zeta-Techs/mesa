@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronRight,
   CornerDownLeft,
   Eye,
@@ -13,17 +14,19 @@ import { formatReviewAnnotations, type ReviewAnnotation } from "../inline-review
 import { IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
 import { useAppStore } from "../store";
+import FileTypeMark from "./FileTypeMark";
 
-const KIND_BADGE: Record<TurnFileChange["kind"], { short: string; label: string; cls: string }> = {
-  edit: { short: "改", label: "修改", cls: "bg-l1/[0.06] text-l3" },
-  write: { short: "新", label: "新建", cls: "bg-ok text-ok-text" },
-  delete: { short: "删", label: "删除", cls: "bg-err text-err-text" },
+/** 新建 / 删除用轻标签提示；常规修改不再每行重复贴「改」字块 */
+const KIND_TAG: Partial<Record<TurnFileChange["kind"], { label: string; cls: string }>> = {
+  write: { label: "新建", cls: "bg-ok text-ok-text" },
+  delete: { label: "删除", cls: "bg-err text-err-text" },
 };
 
 /**
  * 每轮改动摘要卡（Turn Diff Card，Topic 4 / P1-B）：
- * 挂在已完成助手回答下方，默认折叠成一行「本轮改动 · N 个文件 +X −Y」；
- * 展开可逐文件查看行内差异、跳转右侧预览/改动面板，并支持点击任意差异行添加行内批注、一键打包带入输入框。
+ * 挂在已完成助手回答下方，默认折叠成一行「本轮改动 · N 个文件 +X −Y ›」；
+ * 展开为简洁文件清单（类型图标 + 文件名 + 目录 + 右对齐增删数，顶栏右侧提供一键「审阅」），
+ * 点击任意行可展开行内差异并逐行添加批注，悬停行浮出快捷「预览 / 对比」。
  */
 export default function TurnDiffCard({
   summary,
@@ -47,12 +50,27 @@ export default function TurnDiffCard({
   useEffect(() => () => imeRef.current.dispose(), []);
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
 
-  const hasAnyAdded = summary.totalAdded > 0;
-  const hasAnyRemoved = summary.totalRemoved > 0;
-  const hasAnyStats = hasAnyAdded || hasAnyRemoved;
-  // 按本轮总增删位数锁定等宽列宽，让顶栏与每行 + / − 纵向严丝合缝对齐
-  const addedCh = hasAnyAdded ? Math.max(2, String(summary.totalAdded).length + 1) : 0;
-  const removedCh = hasAnyRemoved ? Math.max(2, String(summary.totalRemoved).length + 1) : 0;
+  const hasAnyStats = summary.totalAdded > 0 || summary.totalRemoved > 0;
+  // 按本轮最大位数锁定两列等宽槽位，让右侧 +N / −M 纵向齐整不左右乱跳
+  const maxAdded = summary.files.reduce((m, f) => Math.max(m, f.added), 0);
+  const maxRemoved = summary.files.reduce((m, f) => Math.max(m, f.removed), 0);
+  const addedCh = Math.max(2, String(maxAdded).length + 1);
+  const removedCh = Math.max(2, String(maxRemoved).length + 1);
+
+  // 顶栏「审阅」目标：优先跳右侧改动面板定位首个仓库内改动文件，否则回退打开首个可预览文件
+  let firstDiffRelPath: string | null = null;
+  let firstPreview: NonNullable<TurnFileChange["preview"]> | null = null;
+  for (const file of summary.files) {
+    if (!firstDiffRelPath && cwd) {
+      firstDiffRelPath = turnFileDiffPath(file, cwd, IS_WINDOWS);
+    }
+    if (!firstPreview && onOpenFile && file.preview) {
+      firstPreview = file.preview;
+    }
+    if (firstDiffRelPath && firstPreview) break;
+  }
+  const canReviewDiff = Boolean(firstDiffRelPath && cwd);
+  const canHeaderReview = canReviewDiff || Boolean(firstPreview && onOpenFile);
 
   function toggleFile(key: string) {
     setOpenFiles((prev) => {
@@ -89,75 +107,79 @@ export default function TurnDiffCard({
     setAnnotations([]);
   }
 
-  function renderAlignedStats(added: number, removed: number) {
-    if (!hasAnyStats) return null;
-    return (
-      <span className="flex shrink-0 items-center gap-2 font-mono text-micro tabular-nums">
-        {hasAnyAdded && (
-          <span
-            className="inline-block text-right text-ok-text"
-            style={{ minWidth: `${addedCh}ch` }}
-            aria-hidden={added === 0 || undefined}
-          >
-            {added > 0 ? `+${added}` : ""}
-          </span>
-        )}
-        {hasAnyRemoved && (
-          <span
-            className="inline-block text-right text-err-text"
-            style={{ minWidth: `${removedCh}ch` }}
-            aria-hidden={removed === 0 || undefined}
-          >
-            {removed > 0 ? `−${removed}` : ""}
-          </span>
-        )}
-      </span>
-    );
+  function handleHeaderReview() {
+    if (canReviewDiff) {
+      setDiffFocusReq({ cwd: cwd!, path: firstDiffRelPath! });
+    } else if (firstPreview && onOpenFile) {
+      onOpenFile(firstPreview);
+    }
   }
 
   return (
     <div
       data-turn-diff-card="1"
-      className={`mt-2.5 mb-1.5 overflow-hidden rounded-[10px] border transition-colors duration-150 ${
+      className={`mt-2.5 mb-1.5 overflow-hidden rounded-xl border transition-colors duration-150 ${
         open
-          ? "ccode-well w-full border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)]"
-          : "w-fit min-w-[14.5rem] max-w-full border-hairline/80 bg-l1/[0.032]"
+          ? "ccode-well w-full border-hairline/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.03)]"
+          : "w-fit min-w-[14rem] max-w-full border-hairline/80 bg-l1/[0.032]"
       }`}
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`group/head flex w-full items-center gap-2 text-left ccode-chat-meta transition-colors hover:bg-hover/40 active:bg-hover/65 ${
-          open ? "pl-3 pr-4 py-2 text-l1" : "px-3 py-1.5 text-l2 hover:text-l1"
+      <div
+        className={`flex items-center gap-2 ${
+          open ? "px-3.5 py-2" : "px-3.5 py-1.5"
         }`}
       >
-        <ChevronRight
-          size={13}
-          aria-hidden="true"
-          className={`shrink-0 text-l3 transition-transform duration-150 group-hover/head:text-l1 ${
-            open ? "rotate-90" : ""
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className={`group/head -mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left ccode-chat-meta transition-colors hover:bg-hover/40 active:bg-hover/65 ${
+            open ? "text-l1" : "text-l2 hover:text-l1"
           }`}
-        />
-        <FileDiff size={13} strokeWidth={1.5} aria-hidden="true" className="shrink-0 text-cta-pill-text" />
-        <span className="font-medium">本轮改动 · {summary.files.length} 个文件</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
+        >
+          <span className="truncate font-medium">本轮改动 · {summary.files.length} 个文件</span>
+          {hasAnyStats && (
+            <span className="flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">
+              <span className={`text-ok-text ${summary.totalAdded === 0 ? "opacity-55" : ""}`}>
+                +{summary.totalAdded}
+              </span>
+              <span className={`text-err-text ${summary.totalRemoved === 0 ? "opacity-55" : ""}`}>
+                −{summary.totalRemoved}
+              </span>
+            </span>
+          )}
+          {open ? (
+            <ChevronDown
+              size={13}
+              aria-hidden="true"
+              className="shrink-0 text-l3 transition-colors group-hover/head:text-l1"
+            />
+          ) : (
+            <ChevronRight
+              size={13}
+              aria-hidden="true"
+              className="shrink-0 text-l3 transition-colors group-hover/head:text-l1"
+            />
+          )}
           {annotations.length > 0 && (
-            <span className="rounded-full border border-cta/30 bg-cta/12 px-1.5 py-0.5 text-micro text-cta-pill-text">
+            <span className="shrink-0 rounded-full border border-cta/30 bg-cta/12 px-1.5 py-0.5 text-micro text-cta-pill-text">
               {annotations.length} 条批注
             </span>
           )}
-          {hasAnyStats &&
-            (open ? (
-              renderAlignedStats(summary.totalAdded, summary.totalRemoved)
-            ) : (
-              <span className="flex items-center gap-1.5 font-mono text-micro tabular-nums">
-                {hasAnyAdded && <span className="text-ok-text">+{summary.totalAdded}</span>}
-                {hasAnyRemoved && <span className="text-err-text">−{summary.totalRemoved}</span>}
-              </span>
-            ))}
-        </span>
-      </button>
+        </button>
+
+        {open && canHeaderReview && (
+          <button
+            type="button"
+            onClick={handleHeaderReview}
+            title={canReviewDiff ? "在右侧改动面板审阅全部差异" : "在右侧预览打开"}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-l1/[0.04] px-2.5 text-xs font-medium text-l1 transition-colors hover:border-field hover:bg-hover active:bg-seg-sel/60"
+          >
+            <FileDiff size={13} strokeWidth={1.7} aria-hidden="true" className="text-l2" />
+            <span>{canReviewDiff ? "审阅" : "预览"}</span>
+          </button>
+        )}
+      </div>
 
       {open && (
         <div className="border-t border-hairline/75">
@@ -168,20 +190,22 @@ export default function TurnDiffCard({
           >
             {summary.files.map((file) => {
               const fileOpen = openFiles.has(file.key);
-              const badge = KIND_BADGE[file.kind];
+              const kindTag = KIND_TAG[file.kind];
               const diffRelPath = turnFileDiffPath(file, cwd ?? null, IS_WINDOWS);
               const hasDiff = Boolean(file.diff && file.diff.length > 0);
               const hasPreview = Boolean(onOpenFile && file.preview);
               const hasDiffPanel = Boolean(diffRelPath && cwd);
+              const cleanDir = file.dir ? file.dir.replace(/\/+$/, "") : "";
               const fullPath = file.dir ? `${file.dir}${file.name}` : file.name;
               const rowTitle = `${fullPath}${file.edits > 1 ? `（本轮编辑 ${file.edits} 次）` : ""}${
-                hasDiff ? (fileOpen ? " · 点击收起差异" : " · 点击查看差异") : ""
+                hasDiff ? (fileOpen ? " · 点击收起差异" : " · 点击查看行内差异") : ""
               }`;
+              const showRowStats = file.added > 0 || file.removed > 0;
               return (
                 <div key={file.key} data-turn-diff-file={file.name}>
                   <div
-                    className={`group/row relative flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors ${
-                      fileOpen ? "bg-hover/35" : "hover:bg-hover/45"
+                    className={`group/row relative flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 transition-colors ${
+                      fileOpen ? "bg-hover/40" : "hover:bg-hover/45"
                     }`}
                   >
                     <button
@@ -198,28 +222,19 @@ export default function TurnDiffCard({
                     />
 
                     <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2">
-                      {hasDiff ? (
-                        <ChevronRight
-                          size={12}
-                          aria-hidden="true"
-                          className={`shrink-0 text-l3 transition-transform duration-150 group-hover/row:text-l1 ${
-                            fileOpen ? "rotate-90 text-l2" : ""
-                          }`}
-                        />
-                      ) : (
-                        <span className="w-3 shrink-0" aria-hidden="true" />
-                      )}
-                      <span
-                        aria-label={badge.label}
-                        className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded text-micro font-medium leading-none ${badge.cls}`}
-                      >
-                        {badge.short}
-                      </span>
-                      <span className="max-w-[65%] shrink-0 truncate font-mono ccode-chat-code font-medium text-l1">
+                      <FileTypeMark path={fullPath} />
+                      <span className="max-w-[60%] shrink-0 truncate font-sans ccode-chat-meta font-medium text-l1">
                         {file.name}
                       </span>
-                      {file.dir && (
-                        <span className="min-w-0 truncate font-mono text-micro text-l3">{file.dir}</span>
+                      {cleanDir && (
+                        <span className="min-w-0 truncate font-sans text-xs text-l3">{cleanDir}</span>
+                      )}
+                      {kindTag && (
+                        <span
+                          className={`shrink-0 rounded px-1 py-px text-micro font-medium leading-tight ${kindTag.cls}`}
+                        >
+                          {kindTag.label}
+                        </span>
                       )}
                       {file.edits > 1 && (
                         <span className="shrink-0 rounded bg-l1/[0.06] px-1 py-px font-mono text-micro leading-tight tabular-nums text-l3">
@@ -263,9 +278,20 @@ export default function TurnDiffCard({
                       )}
                     </div>
 
-                    {hasAnyStats && (
-                      <div className="pointer-events-none relative shrink-0">
-                        {renderAlignedStats(file.added, file.removed)}
+                    {showRowStats && (
+                      <div className="pointer-events-none relative flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
+                        <span
+                          className={`inline-block text-right text-ok-text ${file.added === 0 ? "opacity-45" : ""}`}
+                          style={{ minWidth: `${addedCh}ch` }}
+                        >
+                          +{file.added}
+                        </span>
+                        <span
+                          className={`inline-block text-right text-err-text ${file.removed === 0 ? "opacity-45" : ""}`}
+                          style={{ minWidth: `${removedCh}ch` }}
+                        >
+                          −{file.removed}
+                        </span>
                       </div>
                     )}
                   </div>

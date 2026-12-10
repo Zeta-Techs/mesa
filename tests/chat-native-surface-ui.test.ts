@@ -1705,6 +1705,7 @@ test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以
     await act(async () => {
       (card.querySelector("button") as HTMLButtonElement).click();
     });
+    assert.ok(findButton(card, "审阅"), "展开后顶栏右侧应提供一键审阅入口");
     const fileRow = card.querySelector("[data-turn-diff-file='demo.ts']") as HTMLElement | null;
     assert.ok(fileRow);
     const fileToggle = fileRow.querySelector("button[data-row-toggle='1']") as HTMLButtonElement | null;
