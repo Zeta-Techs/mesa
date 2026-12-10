@@ -15,6 +15,7 @@ export interface AgentCmdResult {
   method: string;
   versionBefore: string | null;
   versionAfter: string | null;
+  cancelled?: boolean;
 }
 
 /** 失败诊断：按输出/方式文本给一条下一步建议，无匹配则不提示（纯函数，可单测） */

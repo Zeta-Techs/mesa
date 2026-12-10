@@ -3322,7 +3322,11 @@ mod tests {
                 include_str!("global_config.rs"),
                 &["preview_profile_global", "check_global_drift"],
             ),
-            ("updater.rs", include_str!("updater.rs"), &["updater_write"]),
+            (
+                "updater.rs",
+                include_str!("updater.rs"),
+                &["updater_write", "cancel_agent_update", "update_agents_batch"],
+            ),
             (
                 "runs.rs",
                 include_str!("runs.rs"),

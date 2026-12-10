@@ -1002,6 +1002,8 @@ pub fn run() {
             git_info::workspace_diff,
             git_info::workspace_file_diff,
             updater::update_agent,
+            updater::update_agents_batch,
+            updater::cancel_agent_update,
             updater::install_agent,
             updater::install_method_preview,
             updater::updater_write,

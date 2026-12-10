@@ -6560,6 +6560,51 @@ pub(crate) fn invalidate_detect_cache() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
+/// 缓存有效期内按 agent_id 读取本机二进制路径与版本，避免更新启动前重复跑 `--version`
+pub(crate) fn cached_detect_entry(agent_id: &str) -> Option<(Option<String>, Option<String>)> {
+    let cache = DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (ts, results) = cache.as_ref()?;
+    if ts.elapsed() >= DETECT_CACHE_TTL {
+        return None;
+    }
+    let item = results.iter().find(|r| r.id == agent_id)?;
+    Some((item.binary_path.clone(), item.version.clone()))
+}
+
+/// 单个 CLI 安装/更新完成后原地刷新它在 DETECT_CACHE 中的条目，避免砸掉其余 9 家的缓存引发整轮重扫。
+/// 返回实际写入缓存的展示版本号（如 kimi 附带「(新版)」），便于更新检查缓存与之保持同口径
+pub(crate) fn update_detect_cache_entry(
+    agent_id: &str,
+    binary_path: Option<String>,
+    mut version: Option<String>,
+) -> Option<String> {
+    let spec = agent_spec(agent_id)?;
+    if spec.packaging.legacy_variant.is_some() {
+        if let (Some(v), Some(hint)) = (&version, kimi_variant_hint()) {
+            let suffix = format!(" ({hint})");
+            if !v.ends_with(&suffix) {
+                version = Some(format!("{v}{suffix}"));
+            }
+        }
+    }
+    let stored = version.clone();
+    let mut cache = DETECT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((ts, results)) = cache.as_mut() {
+        if ts.elapsed() >= DETECT_CACHE_TTL {
+            *cache = None;
+        } else if let Some(item) = results.iter_mut().find(|r| r.id == agent_id) {
+            item.binary_path = binary_path;
+            item.readonly_supported = readonly_supported_at(spec, version.as_deref());
+            item.version = version;
+        }
+    }
+    stored
+}
+
 fn detect_one(spec: &'static AgentSpec) -> DetectResult {
     let (binary_path, mut version) = detect(spec);
     // 双变体 CLI（kimi）在版本号后标注装的是新版还是旧版

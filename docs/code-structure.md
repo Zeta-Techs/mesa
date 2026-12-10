@@ -453,7 +453,8 @@ exit-animation.ts          # 弹层退场与折叠动效（apple-motion 手感�
   components/OnboardingGuide.tsx # 上手引导外壳：OnboardingHost（App 根部；首次判定、新装自动弹向导一次、窗口回前台重检已装 CLI 并复探官方账号、步骤完成提示与小提示）+ useOnboardingRail / OnboardingRing（平滑过渡进度环，侧栏行点开向导）+ openOnboardingGuide（帮助菜单 / ⌘K）
 components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：前端崩溃时显示错误栈而不是整窗白屏（webview 没有控制台可看的定位手段），componentDidCatch 经 log_event 落应用日志；「尝试恢复」清错误态重渲染
   agent-install.ts           # Agent 安装共用件：AgentCmdResult、diagnose / installToolHelp（isWindows 显式传参，连接页与向导共用）+ useAgentInstall（上手向导就地安装：install_method_preview 先亮命令、事件监听、装完 loadAll；连接页自己的安装 / 更新流程仍在 ProfilesPage）
-  agent-update-ui.ts         # 连接页 Agent 更新状态纯逻辑（tests/agent-update-ui.test.ts）：左栏徽标流转（新版 → 更新中 → 已更新 / 已最新 / 失败）、组头右上角按钮与状态（首次检查中不闪「更新」、已最新隐藏、离线确认后不复现）及统一进度/结果卡标题
+  agent-update-ui.ts         # 连接页 Agent 更新状态纯逻辑（tests/agent-update-ui.test.ts）：左栏紧凑徽标流转（新版 → 排队 → 更新 → 已更新 / 已最新 / 已取消 / 失败）、组头右上角状态、统一进度/结果卡标题与清洗版本号、交互输入提示检测、日志摘要提取及批量更新候选筛选
+  components/AgentUpdateCard.tsx # 连接页 CLI 安装/更新进度与结果卡及 useAgentUpdates 状态机：区分排队/下载/核对/完成/已取消/失败，默认折叠日志与交互输入行、实时计时与随时取消，装完单点原地刷新 store 版本号不卡结束态
   agent-install-notes.ts     # 装 Agent 前后的 Windows 提醒（纯函数，tests 同名）：winget 依赖 VC++ 运行库会弹管理员确认的名单、winget 不走出网代理、Claude 缺 Git；winget 失败输出的中英文识别（diagnose 先调它）
   components/GatewayQuickForm.tsx # 上手向导里的精简「服务商 + API Key」接入：兼容已有网关免重贴密钥一键测试并绑定，或 MenuSelect 选预设 / 自填地址 → API Key（支持明文切换）→ 自动拉目录 → 单独测试连接或回车测试并保存；自定义多槽位去网关库（tests/onboarding-ui.test.ts）
   skill-preview.ts           # 技能页预览：SKILL.md 拆 frontmatter 字段 + 正文（正文 marked 渲染）（tests/skill-preview.test.ts）
@@ -2413,8 +2414,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   各家技能目录里指向技能库的软链（skills）与全局配置里带标记的 hook 条目（hooks）
   updater.rs                 # CLI 安装/更新（brew TUNA、npm_for 同目录 npm、Windows winget 渠道：claude/codex/opencode/kimi/grok 五家有官方包）+ 应用自身 Tauri updater；
                              #   run_streaming_pty/run_streaming/emit_done/winget_args 为 pub(crate)，dep_check 复用同一管线；
-                             #   brew 一律 NO_AUTO_UPDATE，查新版 / 升级前由 refresh_brew_meta(_with) 节流跑 brew update
-                             #   （看 api/*_names.txt 修改时间 + 本进程上次尝试；检查 6 小时、升级 10 分钟）
+                             #   支持排队与运行中实时取消（cancel_agent_update，VecDeque 队列）、阶段事件（agent-update-phase-*）、同份 npm 合并并行批量更新（update_agents_batch，失败自动逐个兜底）与单点缓存刷新（不砸其余 9 家）；
+                             #   查新版走复用 HTTP 连接池直查 npm dist-tags / 官网清单 / 脚本与批量 brew info，brew 一律 NO_AUTO_UPDATE 并由 refresh_brew_meta(_with) 节流刷新（检查 6 小时、升级 10 分钟）
   watch_review.rs            # 定时巡检产物评审：工作目录可复用，但评审和采纳只读每次执行冻结的副本
                              #   （freeze_at 返回这轮改动数＝契约文件变化 + 新 PDF，0 = 无新内容；2026-10-23）
                              #   （2026-10-13 起：new_hits_of 评审只列该次新命中=after−initial；watch_run_decide 校验冻结证据并对已采纳运行拒绝；

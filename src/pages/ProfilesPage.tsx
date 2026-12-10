@@ -4,7 +4,6 @@ import { isImageGenModel, modelKind, nonChatReason, splitChatModels } from "../m
 import ImageGenPanel, { setImageGenModel } from "../components/ImageGenPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { scheduleWarnText, usageWarnText, type UnbindRefs } from "../unbind-impact";
-import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
@@ -17,11 +16,11 @@ import {
   FileDown,
   ArrowDown,
   ArrowUp,
+  Clock,
   Globe,
   GripVertical,
   Image as ImageIcon,
   Import,
-  Info,
   LayoutList,
   LogIn,
   MoreHorizontal,
@@ -141,21 +140,19 @@ import PagePanel, { PAGE_PANEL_SLIDE_MS } from "../components/PagePanel";
 const ConfigFileEditorDialog = lazy(() => import("../components/ConfigFileEditorDialog"));
 // 编辑连接的「配置」视图同理：切过去才加载 Monaco
 const MonacoField = lazy(() => import("../components/MonacoField"));
-import { collapseCarriageReturns } from "../stream-text";
-import { diagnose, installToolHelp, type AgentCmdResult } from "../agent-install";
+import { installToolHelp } from "../agent-install";
 import {
-  agentCardHeadline,
   agentHeaderUpdateState,
   agentNavUpdateState,
   checkSaysOutdated,
+  collectBatchUpdatableAgentIds,
   formatCliVersion,
 } from "../agent-update-ui";
-import UpdateProgressBar from "../components/UpdateProgressBar";
+import AgentUpdateCard, { useAgentUpdates } from "../components/AgentUpdateCard";
 import { installNotes } from "../agent-install-notes";
 
 const IS_WINDOWS_UA = /Windows/i.test(navigator.userAgent);
 import {
-  Collapse,
   EmptyState,
   hoverRevealClass,
   NoticeBar,
@@ -2693,24 +2690,6 @@ function loadCollapsedGroups(): Set<string> {
   }
 }
 
-/** 最新版检查结果（check_agent_updates）；latest 为 null 表示该渠道查不到 */
-interface AgentUpdateInfo {
-  id: string;
-  installed: string | null;
-  latest: string | null;
-  outdated: boolean;
-  /** brew 渠道滞后提示：上游 npm 已更新的版本号；查不到为 null */
-  upstreamNote: string | null;
-  /** 上游 npm 包名（配套 upstreamNote，供复制 npm 安装命令） */
-  upstreamPackage: string | null;
-  /** 渠道切换一体命令（brew 卸载 + npm 安装），配套 upstreamNote */
-  upstreamCommand: string | null;
-  /** 本次更新将走交互式 TUI 自更新（kimi upgrade 方向键选择界面）：更新改在完整终端执行 */
-  interactiveTui: boolean;
-  /** 交互式自更新的终端预填命令（interactiveTui 为 true 时必有值） */
-  interactiveUpdateCommand: string | null;
-}
-
 /** 各 Agent 在 TUI 模型切换页可用的模型数上限（注入模式；matrix 调研结论）。
  *  max = null 表示不限（选择器列出全部已配置模型） */
 
@@ -3971,203 +3950,47 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
       setModelDbBusy(false);
     }
   }
-  // 各 Agent 的升级/安装进行态、动作类型、实时输出与最近结果（可并发操作多个 Agent）
-  const [updating, setUpdating] = useState<Record<string, boolean>>({});
-  const [cmdKind, setCmdKind] = useState<Record<string, "update" | "install">>({});
-  const [liveOutput, setLiveOutput] = useState<Record<string, string>>({});
-  const [updateResults, setUpdateResults] = useState<
-    Record<string, AgentCmdResult>
-  >({});
-  // Collapse 收起过渡（200ms）期间保留最后一次结果快照，避免收起瞬间内容跳空
-  const lastUpdateResultsRef = useRef<Record<string, AgentCmdResult>>({});
-  // 本次会话内已通过更新命令确认已是最新的版本（离线或无轻量查询口的渠道在 8s 提示收起及热重载后不再常驻「更新」）
-  const [confirmedLatest, setConfirmedLatest] = useState<Record<string, string>>(() => {
-    try {
-      const raw = sessionStorage.getItem("ccode.confirmedAgentLatest");
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, string>)
-        : {};
-    } catch {
-      return {};
-    }
+  const {
+    updating,
+    updatePhases,
+    updateStartedAt,
+    cancelling,
+    checkingUpdates,
+    cmdKind,
+    liveOutput,
+    updateResults,
+    lastUpdateResultsRef,
+    confirmedLatest,
+    updateCheckReady,
+    updateInfo,
+    cmdInput,
+    setCmdInput,
+    lastChunkAtRef,
+    interactiveUpdateLaunchedRef,
+    dismissUpdateResult,
+    manualRecheckUpdates,
+    sendUpdaterInput,
+    cancelAgentUpdate,
+    runAgentCmd,
+    runBatchUpdate,
+  } = useAgentUpdates({
+    visible,
+    agents,
+    loadAll,
+    onError: setError,
   });
-  // 首次 check_agent_updates 是否已返回：未返回前不在右上角提前闪出「更新」
-  const [updateCheckReady, setUpdateCheckReady] = useState(false);
-  // 更新成功提示 8s 自动收起（失败保留——输出要留着排错）；同一 Agent 的新结果覆盖旧计时
-  const updateResultTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>(
-    {},
-  );
-  function dismissUpdateResult(agentId: string) {
-    clearTimeout(updateResultTimersRef.current[agentId]);
-    delete updateResultTimersRef.current[agentId];
-    setUpdateResults((prev) => {
-      if (!(agentId in prev)) return prev;
-      const next = { ...prev };
-      delete next[agentId];
-      return next;
-    });
-  }
-  function applyUpdateResult(agentId: string, res: AgentCmdResult) {
-    lastUpdateResultsRef.current[agentId] = res;
-    setUpdateResults((prev) => ({ ...prev, [agentId]: res }));
-    clearTimeout(updateResultTimersRef.current[agentId]);
-    void refreshUpdateInfo();
-    if (!res.ok) return;
-    const ver =
-      res.versionAfter ??
-      agents.find((a) => a.id === agentId)?.version ??
-      "ok";
-    setConfirmedLatest((prev) => {
-      const next = { ...prev, [agentId]: ver };
-      try {
-        sessionStorage.setItem("ccode.confirmedAgentLatest", JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-    updateResultTimersRef.current[agentId] = setTimeout(() => {
-      setUpdateResults((prev) => {
-        if (!prev[agentId]?.ok) return prev;
-        const next = { ...prev };
-        delete next[agentId];
-        return next;
-      });
-    }, 8000);
-  }
-  useEffect(
-    () => () => {
-      for (const t of Object.values(updateResultTimersRef.current)) clearTimeout(t);
-    },
-    [],
-  );
-  // 各 Agent 最新版检查（组头「新版/已更新」状态；查不到渠道的组头回退普通「更新」按钮）
-  const [updateInfo, setUpdateInfo] = useState<Record<string, AgentUpdateInfo>>(
-    {},
-  );
 
-  const updateCheckSeqRef = useRef(0);
-  async function refreshUpdateInfo(force = false) {
-    if (force) {
-      setConfirmedLatest({});
-      try {
-        sessionStorage.removeItem("ccode.confirmedAgentLatest");
-      } catch {
-        /* ignore */
-      }
+  /** 一键全部更新：把同属一套 npm 的包交给后端合并并行下载，其余渠道并行或自动排队 */
+  async function onUpdateAll(targetIds: string[]) {
+    if (targetIds.length === 0) return;
+    if (targetIds.length === 1) {
+      await onUpdate(targetIds[0]!);
+      return;
     }
-    // 多家同时更新时几次检查会并发：只采信最后发起的那次，先发后到的旧结果不覆盖
-    const seq = ++updateCheckSeqRef.current;
-    try {
-      const list = await invoke<AgentUpdateInfo[]>("check_agent_updates", {
-        force,
-      });
-      if (seq !== updateCheckSeqRef.current) return;
-      setUpdateInfo(Object.fromEntries(list.map((i) => [i.id, i])));
-      useAppStore.getState().setCliUpdateChecks(list);
-    } catch {
-      /* 检查失败（网络等）不影响页面 */
-    } finally {
-      setUpdateCheckReady(true);
+    if (activePane !== "all" && !targetIds.includes(activePane)) {
+      selectPane(targetIds[0]!);
     }
-  }
-  // 交互式自更新（kimi upgrade 等）路由到终端执行，绕过后端的缓存失效链路：
-  // 记下待重查标记，回切本页时 force 刷新（页面在 App.tsx 保持挂载，不会重新 mount）
-  const interactiveUpdateLaunchedRef = useRef(false);
-  const visibleRef = useRef(visible);
-  useEffect(() => {
-    const was = visibleRef.current;
-    visibleRef.current = visible;
-    if (!visible || was) return;
-    if (interactiveUpdateLaunchedRef.current) {
-      interactiveUpdateLaunchedRef.current = false;
-      void (async () => {
-        await refreshUpdateInfo(true);
-        await loadAll();
-      })();
-    } else {
-      // 未标记的回切也顺手刷一次：后端缓存有 2 分钟 TTL，未过期时是纯缓存命中
-      void refreshUpdateInfo();
-    }
-  }, [visible]);
-  // 挂载查一次（更新/安装完成时由 applyUpdateResult 直接重查，避免 8s 自动收起再次触发请求）
-  useEffect(() => {
-    void refreshUpdateInfo();
-  }, []);
-  // 运行中 run 的交互输入（如回答 brew 的 [y/n]）
-  const [cmdInput, setCmdInput] = useState<Record<string, string>>({});
-  // 各 run 最近一次收到输出块的时间戳（ref 即可，渲染时按当前时间算闲置分钟数）
-  const lastChunkAtRef = useRef<Record<string, number>>({});
-  // 仅用于让闲置提醒每 15s 重算一次
-  const [, setIdleTick] = useState(0);
-
-  /** 向运行中的安装/更新进程写一行输入（Enter 发送，自动补 \n） */
-  async function sendUpdaterInput(agentId: string) {
-    const text = cmdInput[agentId] ?? "";
-    if (!text) return;
-    setCmdInput((prev) => ({ ...prev, [agentId]: "" }));
-    try {
-      await invoke("updater_write", { agentId, data: `${text}\n` });
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  /** 跑更新/安装命令：先挂事件监听再 invoke；结果以 done 事件为准，invoke 返回值兜底 */
-  async function runAgentCmd(
-    agentId: string,
-    command: "update_agent" | "install_agent",
-  ) {
-    const kind = command === "install_agent" ? "install" : "update";
-    dismissUpdateResult(agentId);
-    setCmdKind((prev) => ({ ...prev, [agentId]: kind }));
-    setUpdating((prev) => ({ ...prev, [agentId]: true }));
-    setLiveOutput((prev) => ({ ...prev, [agentId]: "" }));
-    lastChunkAtRef.current[agentId] = Date.now();
-    // 闲置提醒用的节拍器：每 15s 触发一次重渲染，run 结束即清
-    const idleTimer = setInterval(() => setIdleTick((t) => t + 1), 15000);
-    const unOut = await listen<string>(
-      `agent-update-output-${agentId}`,
-      (e) => {
-        lastChunkAtRef.current[agentId] = Date.now();
-        setLiveOutput((prev) => ({
-          ...prev,
-          [agentId]: (prev[agentId] ?? "") + e.payload,
-        }));
-      },
-    );
-    let doneArrived = false;
-    const unDone = await listen<AgentCmdResult>(
-      `agent-update-done-${agentId}`,
-      (e) => {
-        doneArrived = true;
-        applyUpdateResult(agentId, e.payload);
-      },
-    );
-    try {
-      const res = await invoke<AgentCmdResult>(command, { agentId });
-      if (!doneArrived) {
-        applyUpdateResult(agentId, res);
-      }
-      await loadAll();
-    } catch (e) {
-      if (!doneArrived) {
-        applyUpdateResult(agentId, {
-          ok: false,
-          output: String(e),
-          method: "",
-          versionBefore: null,
-          versionAfter: null,
-        });
-      }
-    } finally {
-      clearInterval(idleTimer);
-      unOut();
-      unDone();
-      setUpdating((prev) => ({ ...prev, [agentId]: false }));
-    }
+    await runBatchUpdate(targetIds);
   }
 
   /** 升级某个 Agent 的 CLI；完成后重新 detect 刷新版本号。
@@ -4988,6 +4811,43 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           meta={`每个 Agent 绑哪个网关、用哪些模型 · ${profiles.length} 个连接`}
           actions={
             <>
+              {(() => {
+                const batchIds = collectBatchUpdatableAgentIds(
+                  orderedAgents,
+                  agents,
+                  updateInfo,
+                  updating,
+                );
+                const activeCount = orderedAgents.filter((a) => updating[a.id]).length;
+                if (batchIds.length >= 2) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateAll(batchIds)}
+                      title={`一键更新 ${batchIds.map(labelOf).join("、")}（同属一套 npm 的将合并并行下载）`}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-cta-pill-text/25 bg-cta-pill/55 px-2.5 text-xs font-medium text-cta-pill-text transition-colors hover:border-cta-pill-text/45 hover:bg-cta-pill"
+                    >
+                      <ArrowUp size={13} strokeWidth={2.2} aria-hidden="true" />
+                      <span>全部更新</span>
+                      <span className="tabular-nums opacity-85">{batchIds.length}</span>
+                    </button>
+                  );
+                }
+                if (activeCount >= 2) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => selectPane("all")}
+                      title="点击切换到「全部」查看所有更新进度"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-hairline bg-canvas px-2.5 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <RefreshCw size={12} strokeWidth={2} className="animate-spin text-cta-pill-text" aria-hidden="true" />
+                      <span className="tabular-nums">更新中 {activeCount}</span>
+                    </button>
+                  );
+                }
+                return null;
+              })()}
               {searchOpen || search ? (
                 <PaneSearch
                   inputRef={searchRef}
@@ -5096,6 +4956,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   agentLabel: agent.label,
                   installed,
                   updating: !!updating[agent.id],
+                  phase: updatePhases[agent.id],
                   cmdKind: cmdKind[agent.id],
                   result: updateResults[agent.id],
                   outdated: checkSaysOutdated(
@@ -5135,12 +4996,27 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         </span>
                       }
                       count={
-                        navState.kind === "running" ? (
+                        navState.kind === "queued" ? (
                           <span
-                            className="inline-flex items-center gap-1 text-l2"
+                            className="inline-flex items-center gap-0.5 text-l4"
+                            title={navState.title}
+                          >
+                            <Clock size={11} strokeWidth={2} aria-hidden="true" />
+                            <span>{navState.label}</span>
+                          </span>
+                        ) : navState.kind === "running" ? (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-cta-pill-text"
                             title={navState.title}
                           >
                             <RefreshCw size={11} strokeWidth={2} className="animate-spin" aria-hidden="true" />
+                            <span>{navState.label}</span>
+                          </span>
+                        ) : navState.kind === "done-cancelled" ? (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-l4"
+                            title={navState.title}
+                          >
                             <span>{navState.label}</span>
                           </span>
                         ) : navState.kind === "done-ok" ? (
@@ -5268,6 +5144,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   agentLabel: agent.label,
                   installed,
                   updating: !!updating[agent.id],
+                  phase: updatePhases[agent.id],
                   cmdKind: cmdKind[agent.id],
                   result: updateResults[agent.id],
                   outdated: checkSaysOutdated(
@@ -5277,7 +5154,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   latest: updateInfo[agent.id]?.latest,
                 });
                 const suffix =
-                  st.kind === "running"
+                  st.kind === "queued" || st.kind === "running" || st.kind === "done-cancelled"
                     ? st.label
                     : st.kind === "done-ok" || st.kind === "done-err"
                       ? `${st.label} · ${count}`
@@ -5592,6 +5469,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         installed: !!det?.binaryPath,
                         installedVersion: det?.version,
                         updating: !!updating[agent.id],
+                        phase: updatePhases[agent.id],
                         cmdKind: cmdKind[agent.id],
                         result: updateResults[agent.id],
                         info: info && {
@@ -5623,6 +5501,8 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         );
                       }
                       if (headerState.kind === "running") {
+                        // 展开态下紧邻的 AgentUpdateCard 已完整展示进度与取消，不再在组头右上角叠第二个转圈
+                        if (!isCollapsed) return null;
                         return (
                           <span className="inline-flex h-8 items-center gap-1.5 px-2 text-xs text-l2" role="status">
                             <RefreshCw size={12} strokeWidth={2} className="animate-spin" aria-hidden="true" />
@@ -5694,152 +5574,37 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
 
                 {!isCollapsed && (
                   <div>
-                    {/* 安装/更新进度与结果统一折叠面板（0fr↔1fr 平滑展开与 8s 自动收起，避免列表跳动） */}
-                    <Collapse
-                      open={Boolean(updating[agent.id] || updateResults[agent.id])}
-                      className="mx-3 pt-2"
-                    >
-                      <div className="overflow-hidden rounded-lg ccode-well text-xs text-l2">
-                        {updating[agent.id] ? (
-                          <>
-                            <UpdateProgressBar downloaded={0} total={null} className="rounded-none" />
-                            <div className="flex items-center gap-2 px-3 py-2 text-l1">
-                              <RefreshCw
-                                size={13}
-                                strokeWidth={2}
-                                className="shrink-0 animate-spin text-l3"
-                                aria-hidden="true"
-                              />
-                              <span className="font-medium">
-                                {
-                                  agentCardHeadline({
-                                    agentLabel: agent.label,
-                                    cmdKind: cmdKind[agent.id] ?? (det?.binaryPath ? "update" : "install"),
-                                    installedVersion: det?.version,
-                                    targetVersion: updateInfo[agent.id]?.latest,
-                                  }).title
-                                }
-                              </span>
-                            </div>
-                            <pre
-                              // callback ref：每次渲染都把滚动条钉在底部，实现跟随输出自动滚动
-                              ref={(el) => {
-                                if (el) el.scrollTop = el.scrollHeight;
-                              }}
-                              className="max-h-40 overflow-auto whitespace-pre-wrap break-all border-t border-hairline bg-canvas px-3 py-2 font-mono text-xs text-l2"
-                            >
-                              {collapseCarriageReturns(liveOutput[agent.id] ?? "") || "运行中，等待输出…"}
-                            </pre>
-                            {(() => {
-                              // 120s 无新输出给提示；新块到达（时间戳刷新）或 run 结束（整块隐藏）自动消失
-                              const last = lastChunkAtRef.current[agent.id];
-                              const idleMin = last
-                                ? Math.floor((Date.now() - last) / 60000)
-                                : 0;
-                              if (idleMin < 2) return null;
-                              return (
-                                <div className="border-t border-hairline bg-warn px-3 py-1.5 text-xs text-warn-text">
-                                  已 {idleMin}{" "}
-                                  分钟无新输出：可能是网络慢，或命令在等待输入（在下方输入行回答）。若持续异常可把当前内容发给开发者。
-                                </div>
-                              );
-                            })()}
-                            <div className="flex items-center gap-1.5 border-t border-hairline bg-canvas px-3 py-1.5">
-                              <span className="font-mono text-xs text-l4">
-                                &gt;
-                              </span>
-                              <input
-                                value={cmdInput[agent.id] ?? ""}
-                                onChange={(e) =>
-                                  setCmdInput((prev) => ({
-                                    ...prev,
-                                    [agent.id]: e.target.value,
-                                  }))
-                                }
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter")
-                                    void sendUpdaterInput(agent.id);
-                                }}
-                                placeholder="需要交互时在此输入（如 y），Enter 发送"
-                                className="flex-1 bg-transparent font-mono text-xs text-l2 outline-none placeholder:text-l4"
-                              />
-                            </div>
-                          </>
-                        ) : (
-                          (() => {
-                            const r =
-                              updateResults[agent.id] ??
-                              lastUpdateResultsRef.current[agent.id];
-                            if (!r) return null;
-                            const head = agentCardHeadline({
-                              agentLabel: agent.label,
-                              cmdKind: cmdKind[agent.id] ?? "update",
-                              result: r,
-                            });
-                            const hint = r.ok
-                              ? null
-                              : diagnose(r.output, r.method, IS_WINDOWS_UA);
-                            return (
-                              <>
-                                <div className="flex items-center gap-2 px-3 py-2">
-                                  {r.ok ? (
-                                    <CircleCheck
-                                      size={14}
-                                      strokeWidth={1.9}
-                                      className="shrink-0 text-ok-text"
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <CircleX
-                                      size={14}
-                                      strokeWidth={1.9}
-                                      className="shrink-0 text-err-text"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span
-                                    className={
-                                      r.ok
-                                        ? "font-medium text-l1"
-                                        : "font-medium text-err-text"
-                                    }
-                                  >
-                                    {head.title}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    aria-label="收起更新提示"
-                                    onClick={() => dismissUpdateResult(agent.id)}
-                                    className="ml-auto flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 hover:bg-hover hover:text-l1"
-                                  >
-                                    <X size={13} strokeWidth={1.8} aria-hidden="true" />
-                                  </button>
-                                </div>
-                                {r.output && (
-                                  <details
-                                    open={!r.ok}
-                                    className="border-t border-hairline px-3 py-1.5"
-                                  >
-                                    <summary className="cursor-pointer list-none select-none text-l3 hover:text-l2">
-                                      查看输出详情
-                                    </summary>
-                                    <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-canvas p-2 font-mono text-l2">
-                                      {r.output}
-                                    </pre>
-                                  </details>
-                                )}
-                                {hint && (
-                                  <p className="flex items-start gap-1.5 border-t border-hairline px-3 py-1.5 text-xs text-l3">
-                                    <Info size={13} strokeWidth={1.8} aria-hidden="true" className="mt-0.5 shrink-0 text-l4" />
-                                    <span>建议：{hint}</span>
-                                  </p>
-                                )}
-                              </>
-                            );
-                          })()
-                        )}
-                      </div>
-                    </Collapse>
+                    {/* 安装/更新进度与结果统一折叠面板（0fr↔1fr 平滑展开与自动收起，避免列表跳动） */}
+                    <AgentUpdateCard
+                      agentLabel={agent.label}
+                      cmdKind={cmdKind[agent.id] ?? (det?.binaryPath ? "update" : "install")}
+                      updating={Boolean(updating[agent.id])}
+                      cancelling={Boolean(cancelling[agent.id])}
+                      phase={updatePhases[agent.id]}
+                      startedAt={updateStartedAt[agent.id]}
+                      lastChunkAt={lastChunkAtRef.current[agent.id]}
+                      installedVersion={det?.version}
+                      targetVersion={updateInfo[agent.id]?.latest}
+                      liveOutput={liveOutput[agent.id] ?? ""}
+                      result={updateResults[agent.id]}
+                      lastResult={lastUpdateResultsRef.current[agent.id]}
+                      cmdInput={cmdInput[agent.id] ?? ""}
+                      isWindows={IS_WINDOWS_UA}
+                      onCmdInputChange={(val) =>
+                        setCmdInput((prev) => ({
+                          ...prev,
+                          [agent.id]: val,
+                        }))
+                      }
+                      onSendInput={() => void sendUpdaterInput(agent.id)}
+                      onCancel={() => void cancelAgentUpdate(agent.id)}
+                      onRetry={() =>
+                        void (cmdKind[agent.id] === "install" || !det?.binaryPath
+                          ? onInstall(agent.id)
+                          : onUpdate(agent.id))
+                      }
+                      onDismiss={() => dismissUpdateResult(agent.id)}
+                    />
                     {agent.id === "codex" && codexContinuity && (() => {
                       const c = codexContinuity;
                       const broken = c.missingProviderThreads + c.missingModelThreads;
@@ -6657,6 +6422,13 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             { label: "导入连接", icon: Import, onSelect: () => void onImport() },
             { label: "导出连接", icon: FileDown, onSelect: () => void onExport() },
             { separator: true },
+            {
+              icon: RefreshCw,
+              label: checkingUpdates ? "正在检查 CLI 更新…" : "重新检查 CLI 更新",
+              disabled: checkingUpdates,
+              title: "强制重新核对各家已安装 CLI 的本机版本与线上最新版",
+              onSelect: () => void manualRecheckUpdates(),
+            },
             {
               icon: Database,
               // 名字固定、现况放行尾小字（2026-10-28 用户截图：长括号把菜单撑满、日期被截断）

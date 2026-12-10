@@ -594,6 +594,7 @@ fn finish_install(tool: &str, ok: bool, output: String, method: &str) -> UpdateR
         method: method.into(),
         version_before: None,
         version_after,
+        cancelled: false,
     }
 }
 
@@ -880,6 +881,7 @@ fn install_macos(app: &AppHandle, tool: &str) -> Result<UpdateResultDto, String>
             method: "xcode".into(),
             version_before: None,
             version_after: None,
+            cancelled: false,
         });
     }
     if !has_brew {

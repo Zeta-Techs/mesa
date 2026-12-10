@@ -1124,6 +1124,8 @@ interface AppState {
   /** 各家 CLI 最新版检查快照（连接页与左下角菜单共享，后端自带缓存） */
   cliUpdateChecks: Record<string, CliUpdateCheckItem>;
   setCliUpdateChecks: (items: readonly CliUpdateCheckItem[]) => void;
+  /** 单个 CLI 更新完成后原地更新它在 store 里的版本号与检查快照，免等整轮 detect/check */
+  patchAgentAfterUpdate: (agentId: string, versionAfter: string | null) => void;
   /** 本地有新版可升级的内置技能名列表 */
   builtinSkillUpdates: string[];
   setBuiltinSkillUpdates: (names: readonly string[]) => void;
@@ -1734,6 +1736,24 @@ export const useAppStore = create<AppState>((set, get) => {
     const next = Object.fromEntries(items.map((item) => [item.id, item]));
     if (sameJsonValue(get().cliUpdateChecks, next)) return;
     set({ cliUpdateChecks: next });
+  },
+  patchAgentAfterUpdate: (agentId, versionAfter) => {
+    const prev = get();
+    const nextAgents = versionAfter
+      ? prev.agents.map((a) => (a.id === agentId ? { ...a, version: versionAfter } : a))
+      : prev.agents;
+    const prevCheck = prev.cliUpdateChecks[agentId];
+    const nextChecks = prevCheck
+      ? {
+          ...prev.cliUpdateChecks,
+          [agentId]: {
+            ...prevCheck,
+            installed: versionAfter ?? prevCheck.installed,
+            outdated: false,
+          },
+        }
+      : prev.cliUpdateChecks;
+    set({ agents: nextAgents, cliUpdateChecks: nextChecks });
   },
   builtinSkillUpdates: [],
   setBuiltinSkillUpdates: (names) => {

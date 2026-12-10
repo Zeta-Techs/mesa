@@ -6,9 +6,9 @@ use crate::agent_specs::{agent_spec, BrewPackage, UpdateChannel};
 use crate::agents;
 use portable_pty::{native_pty_system, PtySize};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -135,6 +135,33 @@ pub struct UpdateResultDto {
     pub method: String,
     pub version_before: Option<String>,
     pub version_after: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
+}
+
+/// 更新 / 安装的实时阶段事件（`agent-update-phase-<agent_id>`），供前端区分排队 / 下载 / 核对版本
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePhaseEvent {
+    /// "queued" | "running" | "verifying"
+    pub phase: String,
+    pub method: String,
+    pub queue_ahead: Option<u64>,
+    pub queue_holder: Option<String>,
+    pub batched: bool,
+    pub batch_peers: Vec<String>,
+}
+
+/// 批量一键更新返回的单家结果条目
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBatchItemDto {
+    pub agent_id: String,
+    pub result: UpdateResultDto,
+}
+
+fn emit_phase(app: &AppHandle, agent_id: &str, ev: &UpdatePhaseEvent) {
+    let _ = app.emit(&format!("agent-update-phase-{agent_id}"), ev);
 }
 
 /// 安装方式：从二进制真实路径（已解符号链接）推断。
@@ -408,6 +435,78 @@ impl Drop for RunGuard {
     }
 }
 
+/// 正在排队或运行中的安装 / 更新任务的取消信号（key = agent_id）。
+/// 前端点击「取消」时置 true 并唤醒排队条件变量，排队任务立即退出、运行中任务立即杀子进程树。
+static CANCEL_TOKENS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+
+fn cancel_tokens() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    CANCEL_TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct CancelGuard {
+    key: String,
+    flag: Arc<AtomicBool>,
+}
+
+impl CancelGuard {
+    fn register(key: &str) -> Self {
+        let flag = Arc::new(AtomicBool::new(false));
+        cancel_tokens()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key.to_string(), flag.clone());
+        Self {
+            key: key.to_string(),
+            flag,
+        }
+    }
+
+    fn flag(&self) -> Arc<AtomicBool> {
+        self.flag.clone()
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        let mut map = cancel_tokens()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if map.get(&self.key).is_some_and(|cur| Arc::ptr_eq(cur, &self.flag)) {
+            map.remove(&self.key);
+        }
+    }
+}
+
+/// 触发指定 agent 的取消信号；若该任务正在包管理器队列里等待，立刻唤醒队列让其退出
+pub(crate) fn trigger_cancel(agent_id: &str) -> bool {
+    let found = {
+        let map = cancel_tokens()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(flag) = map.get(agent_id) {
+            flag.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    };
+    if found {
+        lanes().1.notify_all();
+    }
+    found
+}
+
+#[tauri::command]
+pub async fn cancel_agent_update(agent_id: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || trigger_cancel(&agent_id))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn updater_write(agent_id: String, data: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -583,6 +682,23 @@ pub(crate) fn prepend_path(current: Option<&std::ffi::OsStr>, dir: &std::path::P
     std::env::join_paths(parts).unwrap_or(original)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PtyOutcome {
+    Ok(String),
+    Err(String),
+    Cancelled(String),
+}
+
+fn any_cancelled(flags: &[Arc<AtomicBool>]) -> bool {
+    flags.iter().any(|f| f.load(Ordering::SeqCst))
+}
+
+fn strip_variant_hint(v: &str) -> String {
+    v.trim_end_matches(" (新版)")
+        .trim_end_matches(" (旧版)")
+        .to_string()
+}
+
 /// 同一 key 同时只允许一个 run：入口抢占，并发请求直接拒绝。
 /// updater（key=agent_id）与 fonts（key="fonts"）共用本函数。
 pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
@@ -591,10 +707,26 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     args: &[String],
     emit: F,
 ) -> (bool, String) {
+    match run_streaming_pty_inner(key, program, args, &[], emit) {
+        PtyOutcome::Ok(out) => (true, out),
+        PtyOutcome::Err(out) | PtyOutcome::Cancelled(out) => (false, out),
+    }
+}
+
+fn run_streaming_pty_inner<F: Fn(&str) + Send + Sync + 'static>(
+    key: &str,
+    program: &str,
+    args: &[String],
+    cancel_flags: &[Arc<AtomicBool>],
+    emit: F,
+) -> PtyOutcome {
+    if any_cancelled(cancel_flags) {
+        return PtyOutcome::Cancelled("已取消".into());
+    }
     {
         let mut set = running_keys().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !set.insert(key.to_string()) {
-            return (false, "已有正在运行的安装/更新任务，请等待其完成".into());
+            return PtyOutcome::Err("已有正在运行的安装/更新任务，请等待其完成".into());
         }
     }
     let _run_guard = RunGuard(key.to_string());
@@ -609,7 +741,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
         pixel_height: 0,
     }) {
         Ok(p) => p,
-        Err(e) => return (false, format!("创建 PTY 失败: {e}")),
+        Err(e) => return PtyOutcome::Err(format!("创建 PTY 失败: {e}")),
     };
     let mut cmd = crate::process::pty_command(&program_path, args);
     // 刚装好的工具（一键补齐的 Node.js / Python 等）不在已运行 Mesa 的 PATH 上：把程序所在
@@ -625,6 +757,10 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     for (k, v) in brew_env_pairs(program, mirror, crate::settings::download_proxy_active()) {
         cmd.env(&k, &v);
     }
+    // 跳过 npm 每次执行后的自身新版本检查，减少收尾等待与无关输出
+    if package_lane(program) == Some("npm") {
+        cmd.env("npm_config_update_notifier", "false");
+    }
     // 出网代理（设置页「网络」）：下载优先走代理；镜像主机直连（见 download_proxy_env）
     if program == "brew" && mirror {
         extra_no_proxy.extend(["mirrors.tuna.tsinghua.edu.cn", "ghcr.nju.edu.cn"]);
@@ -637,7 +773,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     cmd.env_remove("TERM_PROGRAM_VERSION");
     let mut child = match pair.slave.spawn_command(cmd) {
         Ok(c) => c,
-        Err(e) => return (false, format!("启动 {program} 失败: {e}")),
+        Err(e) => return PtyOutcome::Err(format!("启动 {program} 失败: {e}")),
     };
     // spawn 已成功：后续任一步失败都必须先杀子进程，否则它脱离管理成为孤儿
     // writer 先取出供交互输入（updater_write），再配置读端
@@ -646,7 +782,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
         Err(e) => {
             let _ = child.kill();
             let _ = child.wait();
-            return (false, format!("写入 PTY 失败: {e}"));
+            return PtyOutcome::Err(format!("写入 PTY 失败: {e}"));
         }
     };
     let reader = match pair.master.try_clone_reader() {
@@ -654,7 +790,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
         Err(e) => {
             let _ = child.kill();
             let _ = child.wait();
-            return (false, format!("读取 PTY 失败: {e}"));
+            return PtyOutcome::Err(format!("读取 PTY 失败: {e}"));
         }
     };
     // slave 必须立刻 drop：子进程退出后 reader 才能看到 EOF
@@ -672,13 +808,13 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     let emit2 = emit.clone();
     // 下载进度行用 \r 原地刷新：开着时真输出要先换行，不然接在进度行后面；
     // 进度行第一次出现时，上一块真输出没换行就先换行，不盖掉它（如 `Fetching downloads for:`）
-    let progress_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let progress_open = Arc::new(AtomicBool::new(false));
     let progress_open2 = progress_open.clone();
-    let at_line_start = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let at_line_start = Arc::new(AtomicBool::new(true));
     let at_line_start2 = at_line_start.clone();
     // 最近一次收到子进程输出的时间戳（毫秒，单调时钟基准）：闲置判超时用。
     // 下载活着时 curl 进度条持续出字，该值会一直刷新
-    let last_active_ms = Arc::new(std::sync::atomic::AtomicU64::new(mono_ms()));
+    let last_active_ms = Arc::new(AtomicU64::new(mono_ms()));
     let last_active2 = last_active_ms.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
@@ -747,10 +883,22 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
     let mut last_bytes = 0u64;
     let mut last_growth: Option<std::time::Instant> = None;
     let mut deadline_hit: Option<PtyDeadline> = None;
+    let mut cancelled_hit = false;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) => {
+                if any_cancelled(cancel_flags) {
+                    if let Some(pid) = child.process_id() {
+                        #[cfg(unix)]
+                        crate::pty::kill_descendants(pid);
+                        crate::pty::kill_process_tree(pid);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    cancelled_hit = true;
+                    break None;
+                }
                 if let Some(dir) = downloads_dir.as_deref() {
                     if last_probe.elapsed() >= Duration::from_secs(5) {
                         let secs = last_probe.elapsed().as_secs_f64();
@@ -791,14 +939,21 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
                     let _ = child.wait();
                     break None;
                 }
-                std::thread::sleep(Duration::from_millis(200));
+                std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return (false, format!("等待 {program} 失败: {e}")),
+            Err(e) => return PtyOutcome::Err(format!("等待 {program} 失败: {e}")),
         }
     };
-    // 给 reader 最多 1 秒收残余输出，之后放弃该线程（见函数文档）
-    let _ = done_rx.recv_timeout(Duration::from_secs(1));
+    // 给 reader 最多 400ms 收残余输出，之后放弃该线程（见函数文档）
+    let _ = done_rx.recv_timeout(Duration::from_millis(400));
     let tail = tail_lines(&collapse_cr(&collected.lock().unwrap_or_else(std::sync::PoisonError::into_inner)), 30);
+    if cancelled_hit {
+        return PtyOutcome::Cancelled(if tail.is_empty() {
+            "已取消".into()
+        } else {
+            format!("{tail}\n已取消")
+        });
+    }
     if let Some(kind) = deadline_hit {
         let mut msg = match kind {
             PtyDeadline::Hard if last_growth.is_some() => format!(
@@ -821,7 +976,7 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
             msg.push('\n');
             msg.push_str(&tail);
         }
-        return (false, msg);
+        return PtyOutcome::Err(msg);
     }
     let success = status.as_ref().map(|s| s.success()).unwrap_or(false);
     // 失败却一个字没输出时（如 Windows 的 python 应用商店占位程序），界面只剩「安装失败」，
@@ -830,9 +985,13 @@ pub(crate) fn run_streaming_pty<F: Fn(&str) + Send + Sync + 'static>(
         let code = status
             .map(|s| s.exit_code().to_string())
             .unwrap_or_else(|| "未知".into());
-        return (false, format!("{program} 退出码 {code}，没有任何输出"));
+        return PtyOutcome::Err(format!("{program} 退出码 {code}，没有任何输出"));
     }
-    (success, tail)
+    if success {
+        PtyOutcome::Ok(tail)
+    } else {
+        PtyOutcome::Err(tail)
+    }
 }
 
 /// 要排队的包管理器：按程序名认（npm 常给的是同目录绝对路径，Windows 上带 .cmd / .exe）。
@@ -850,37 +1009,47 @@ fn package_lane(program: &str) -> Option<&'static str> {
     }
 }
 
-/// 一条队：发号 next、正在跑的号 serving、正在跑的是谁（提示用）
+/// 一条队：FIFO 双端队列（队头 = 当前持有人）；排队中途取消可直接原地摘除并立即唤醒后续等待者
 #[derive(Default)]
 struct Lane {
-    next: u64,
-    serving: u64,
-    holder: Option<String>,
+    queue: VecDeque<(u64, String)>,
 }
 
+static NEXT_LANE_ID: AtomicU64 = AtomicU64::new(1);
 static LANES: OnceLock<(Mutex<HashMap<&'static str, Lane>>, std::sync::Condvar)> = OnceLock::new();
 
 fn lanes() -> &'static (Mutex<HashMap<&'static str, Lane>>, std::sync::Condvar) {
     LANES.get_or_init(|| (Mutex::new(HashMap::new()), std::sync::Condvar::new()))
 }
 
-/// 排到号才返回。排队提示写在同一行里（行首 \r，前端按终端语义原地改写）：前面每少一个、或正在装的换了一家就改一次，
-/// 没变化时每分钟重写一遍（免得更新面板两分钟没输出被当成卡住）；轮到时补一个换行，后面的安装输出另起一行
-struct LaneTurn(&'static str);
+/// 排到队头才返回；Drop 时移出队列并唤醒下一位
+struct LaneTurn {
+    lane: &'static str,
+    id: u64,
+}
 
 impl Drop for LaneTurn {
     fn drop(&mut self) {
         let (lock, cv) = lanes();
         let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(lane) = map.get_mut(self.0) {
-            lane.serving += 1;
-            lane.holder = None;
+        if let Some(lane) = map.get_mut(self.lane) {
+            lane.queue.retain(|(id, _)| *id != self.id);
         }
         cv.notify_all();
     }
 }
 
 fn lane_who(key: &str) -> String {
+    if let Some(rest) = key.strip_prefix("batch:") {
+        let names: Vec<String> = rest
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(lane_who)
+            .collect();
+        if !names.is_empty() {
+            return names.join(" / ");
+        }
+    }
     agent_spec(key)
         .map(|a| a.display_name.to_string())
         .unwrap_or_else(|| "另一项安装".to_string())
@@ -894,39 +1063,70 @@ fn lane_line(lane: &str, holder: Option<&str>, ahead: u64) -> String {
     }
 }
 
-fn lane_acquire(lane: &'static str, key: &str, say: impl Fn(String)) -> LaneTurn {
+fn lane_acquire_cancellable(
+    lane: &'static str,
+    key: &str,
+    cancel_flags: &[Arc<AtomicBool>],
+    mut on_wait: impl FnMut(Option<&str>, u64),
+    mut on_enter: impl FnMut(bool),
+) -> Option<LaneTurn> {
     let (lock, cv) = lanes();
+    let my_id = NEXT_LANE_ID.fetch_add(1, Ordering::Relaxed);
     let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let ticket = {
-        let l = map.entry(lane).or_default();
-        l.next += 1;
-        l.next - 1
-    };
-    let mut shown: Option<String> = None;
+    map.entry(lane)
+        .or_default()
+        .queue
+        .push_back((my_id, key.to_string()));
+    let mut waited = false;
+    let mut last_state: Option<(Option<String>, u64)> = None;
     let mut shown_at = std::time::Instant::now();
     loop {
-        let l = map.entry(lane).or_default();
-        if l.serving == ticket {
-            l.holder = Some(key.to_string());
-            drop(map);
-            if shown.is_some() {
-                say("\n".to_string());
+        if any_cancelled(cancel_flags) {
+            if let Some(l) = map.get_mut(lane) {
+                l.queue.retain(|(id, _)| *id != my_id);
             }
-            return LaneTurn(lane);
+            cv.notify_all();
+            return None;
         }
-        let line = lane_line(lane, l.holder.as_deref(), ticket - l.serving);
-        if shown.as_deref() != Some(line.as_str()) || shown_at.elapsed() >= LANE_NOTICE_EVERY {
+        let l = map.entry(lane).or_default();
+        let pos = l.queue.iter().position(|(id, _)| *id == my_id).unwrap_or(0);
+        if pos == 0 {
             drop(map);
-            say(line.clone());
-            shown = Some(line);
+            on_enter(waited);
+            return Some(LaneTurn { lane, id: my_id });
+        }
+        let holder = l.queue.front().map(|(_, k)| k.clone());
+        let ahead = pos as u64;
+        let state = (holder.clone(), ahead);
+        if last_state.as_ref() != Some(&state) || shown_at.elapsed() >= LANE_NOTICE_EVERY {
+            drop(map);
+            on_wait(holder.as_deref(), ahead);
+            waited = true;
+            last_state = Some(state);
             shown_at = std::time::Instant::now();
             map = lock.lock().unwrap_or_else(|e| e.into_inner());
             continue;
         }
-        // 有人装完会 notify_all；最多等到该重写提示的时候
+        // 有人装完或中途取消会立刻 notify_all；最多等到该重写提示的时候
         let left = LANE_NOTICE_EVERY.saturating_sub(shown_at.elapsed());
         map = cv.wait_timeout(map, left).unwrap_or_else(|e| e.into_inner()).0;
     }
+}
+
+#[cfg(test)]
+fn lane_acquire(lane: &'static str, key: &str, say: impl Fn(String)) -> LaneTurn {
+    lane_acquire_cancellable(
+        lane,
+        key,
+        &[],
+        |holder, ahead| say(lane_line(lane, holder, ahead)),
+        |waited| {
+            if waited {
+                say("\n".to_string());
+            }
+        },
+    )
+    .expect("无取消信号时必然排到队头")
 }
 
 const LANE_NOTICE_EVERY: Duration = Duration::from_secs(60);
@@ -940,15 +1140,73 @@ pub(crate) fn run_streaming(
     program: &str,
     args: &[String],
 ) -> (bool, String) {
+    let method = package_lane(program).unwrap_or("");
+    match run_streaming_cancellable(app, agent_id, method, program, args, &[]) {
+        PtyOutcome::Ok(out) => (true, out),
+        PtyOutcome::Err(out) | PtyOutcome::Cancelled(out) => (false, out),
+    }
+}
+
+fn run_streaming_cancellable(
+    app: &AppHandle,
+    agent_id: &str,
+    method: &str,
+    program: &str,
+    args: &[String],
+    cancel_flags: &[Arc<AtomicBool>],
+) -> PtyOutcome {
     let event = format!("agent-update-output-{agent_id}");
-    let app = app.clone();
+    let app_for_emit = app.clone();
     // 同一个包管理器的安装 / 更新按点的先后一个个跑（配置页可以一口气点好几家）：
     // npm 全局目录没有锁、几家同时装偶发 ENOTEMPTY / EBUSY，brew 同时跑会直接报另一个进程在跑
-    let _lane = package_lane(program).map(|lane| {
-        lane_acquire(lane, agent_id, |msg| {
-            let _ = app.emit(&event, msg);
-        })
-    });
+    let _lane = if let Some(lane) = package_lane(program) {
+        let turn = lane_acquire_cancellable(
+            lane,
+            agent_id,
+            cancel_flags,
+            |holder, ahead| {
+                emit_phase(
+                    app,
+                    agent_id,
+                    &UpdatePhaseEvent {
+                        phase: "queued".into(),
+                        method: method.to_string(),
+                        queue_ahead: Some(ahead),
+                        queue_holder: holder.map(lane_who),
+                        batched: false,
+                        batch_peers: vec![],
+                    },
+                );
+                let _ = app.emit(&event, lane_line(lane, holder, ahead));
+            },
+            |waited| {
+                if waited {
+                    let _ = app.emit(&event, "\n");
+                }
+            },
+        );
+        match turn {
+            Some(t) => Some(t),
+            None => return PtyOutcome::Cancelled("已取消排队".into()),
+        }
+    } else {
+        None
+    };
+    if any_cancelled(cancel_flags) {
+        return PtyOutcome::Cancelled("已取消".into());
+    }
+    emit_phase(
+        app,
+        agent_id,
+        &UpdatePhaseEvent {
+            phase: "running".into(),
+            method: method.to_string(),
+            queue_ahead: None,
+            queue_holder: None,
+            batched: false,
+            batch_peers: vec![],
+        },
+    );
     // PTY 子进程（尤其是 Windows 下的 npm.cmd）可能在建立网络连接前暂时没有任何
     // stdout。先发一条明确的启动状态，避免前端只能显示「运行中，等待输出…」而被误认为
     // Mesa 没有执行命令。
@@ -956,12 +1214,94 @@ pub(crate) fn run_streaming(
         &event,
         format!("已启动 {program}，正在连接安装源；若网络不可达，稍后会显示失败原因。\n"),
     );
-    run_streaming_pty(agent_id, program, args, move |text| {
-        let _ = app.emit(&event, text);
+    run_streaming_pty_inner(agent_id, program, args, cancel_flags, move |text| {
+        let _ = app_for_emit.emit(&event, text);
     })
 }
 
+fn finish_update_result(
+    agent_id: &str,
+    path: &std::path::Path,
+    method_used: &str,
+    version_before: Option<String>,
+    outcome: PtyOutcome,
+    app: &AppHandle,
+) -> UpdateResultDto {
+    match outcome {
+        PtyOutcome::Cancelled(output) => UpdateResultDto {
+            ok: false,
+            output,
+            method: method_used.into(),
+            version_before,
+            version_after: None,
+            cancelled: true,
+        },
+        PtyOutcome::Err(mut output) => {
+            if network_failure(&output) {
+                output.push_str("\n\n没连上更新源（网络中断或代理断开），本机版本没有改动。稍后再点一次更新；一直失败就到设置页「网络」检查出网代理是否可用。");
+            }
+            UpdateResultDto {
+                ok: false,
+                output,
+                method: method_used.into(),
+                version_before,
+                version_after: None,
+                cancelled: false,
+            }
+        }
+        PtyOutcome::Ok(mut output) => {
+            emit_phase(
+                app,
+                agent_id,
+                &UpdatePhaseEvent {
+                    phase: "verifying".into(),
+                    method: method_used.to_string(),
+                    queue_ahead: None,
+                    queue_holder: None,
+                    batched: false,
+                    batch_peers: vec![],
+                },
+            );
+            let version_after = version_of(path);
+            let mut ok = true;
+            // 自更新装不了时可能只打印手动命令、照样退出 0（kimi upgrade -y 碰上它不支持的装法）：
+            // 若输出明确说了已是最新（如 agy update 打印 You are already on the latest version），保持 ok = true；
+            // 否则版本没变不报成功，附手动更新提示
+            if method_used == "self" {
+                if let (Some(before), Some(after)) = (&version_before, &version_after) {
+                    if before == after && self_update_staged(&output) {
+                        output.push_str("\n\n新版已下载好，下次启动该 CLI 时自动换上，到那时列表里的版本号才会变（Windows 上正在运行的程序换不掉，kimi 就是这样）。");
+                    } else if before == after && !self_update_already_latest(&output) {
+                        ok = false;
+                        output.push_str(&format!(
+                            "\n\n命令跑完了，版本仍是 {after}。上面要是写着已经是最新，就不用管；否则照上面的提示手动更新。"
+                        ));
+                    }
+                }
+            }
+            if ok {
+                let stored_ver = agents::update_detect_cache_entry(
+                    agent_id,
+                    Some(path.to_string_lossy().into_owned()),
+                    version_after.clone(),
+                );
+                update_check_cache_entry(agent_id, stored_ver.as_deref());
+            }
+            UpdateResultDto {
+                ok,
+                output,
+                method: method_used.into(),
+                version_before,
+                version_after,
+                cancelled: false,
+            }
+        }
+    }
+}
+
 fn update_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto, String> {
+    let cancel_guard = CancelGuard::register(agent_id);
+    let cancel_flag = cancel_guard.flag();
     let binary = agents::binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
     let path = match agents::resolve_binary(binary) {
         Some(p) => p,
@@ -972,10 +1312,14 @@ fn update_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto,
                 method: "none".into(),
                 version_before: None,
                 version_after: None,
+                cancelled: false,
             });
         }
     };
-    let version_before = version_of(&path);
+    let version_before = agents::cached_detect_entry(agent_id)
+        .and_then(|(_, v)| v)
+        .map(|v| strip_variant_hint(&v))
+        .or_else(|| version_of(&path));
     let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
     let method = detect_method(&resolved.to_string_lossy());
     let opencode_v2 = opencode_v2_install(agent_id, &resolved.to_string_lossy(), version_before.as_deref());
@@ -992,61 +1336,68 @@ fn update_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto,
             method: method.into(),
             version_before,
             version_after: None,
+            cancelled: false,
         });
     }
 
     // brew 升级带 HOMEBREW_NO_AUTO_UPDATE：软件包信息旧了会以为已是最新、什么都不升，先刷新一次（输出同样流到更新面板）
     if cmds[0].program == "brew" && cmds[0].args.first().map(String::as_str) == Some("upgrade") {
+        let mut cancelled_in_meta = false;
         refresh_brew_meta_with(BREW_META_TTL_EAGER, || {
-            let _ = run_streaming(app, agent_id, "brew", &["update".to_string()]);
+            if matches!(
+                run_streaming_cancellable(
+                    app,
+                    agent_id,
+                    "brew",
+                    "brew",
+                    &["update".to_string()],
+                    std::slice::from_ref(&cancel_flag),
+                ),
+                PtyOutcome::Cancelled(_)
+            ) {
+                cancelled_in_meta = true;
+            }
         });
+        if cancelled_in_meta || cancel_guard.is_cancelled() {
+            return Ok(UpdateResultDto {
+                ok: false,
+                output: "已取消".into(),
+                method: "brew".into(),
+                version_before,
+                version_after: None,
+                cancelled: true,
+            });
+        }
     }
 
-    let mut ok = false;
-    let mut output = String::new();
     let mut method_used = cmds[0].method;
+    let mut final_outcome = PtyOutcome::Err(String::new());
     for c in &cmds {
         method_used = c.method;
-        let (success, out) = run_streaming(app, agent_id, &c.program, &c.args);
-        output = out;
-        ok = success;
-        if ok {
+        let outcome = run_streaming_cancellable(
+            app,
+            agent_id,
+            c.method,
+            &c.program,
+            &c.args,
+            std::slice::from_ref(&cancel_flag),
+        );
+        let done = matches!(outcome, PtyOutcome::Ok(_) | PtyOutcome::Cancelled(_));
+        final_outcome = outcome;
+        if done {
             break;
         }
         // 主命令失败：还有候选（fallback）则继续尝试
     }
 
-    let version_after = if ok { version_of(&path) } else { None };
-    if ok {
-        agents::invalidate_detect_cache();
-        invalidate_check_cache();
-    } else if network_failure(&output) {
-        output.push_str("
-
-没连上更新源（网络中断或代理断开），本机版本没有改动。稍后再点一次更新；一直失败就到设置页「网络」检查出网代理是否可用。");
-    }
-    // 自更新装不了时可能只打印手动命令、照样退出 0（kimi upgrade -y 碰上它不支持的装法）：
-    // 若输出明确说了已是最新（如 agy update 打印 You are already on the latest version），保持 ok = true；
-    // 否则版本没变不报成功，附手动更新提示
-    if ok && method_used == "self" {
-        if let (Some(before), Some(after)) = (&version_before, &version_after) {
-            if before == after && self_update_staged(&output) {
-                output.push_str("\n\n新版已下载好，下次启动该 CLI 时自动换上，到那时列表里的版本号才会变（Windows 上正在运行的程序换不掉，kimi 就是这样）。");
-            } else if before == after && !self_update_already_latest(&output) {
-                ok = false;
-                output.push_str(&format!(
-                    "\n\n命令跑完了，版本仍是 {after}。上面要是写着已经是最新，就不用管；否则照上面的提示手动更新。"
-                ));
-            }
-        }
-    }
-    Ok(UpdateResultDto {
-        ok,
-        output,
-        method: method_used.into(),
+    Ok(finish_update_result(
+        agent_id,
+        &path,
+        method_used,
         version_before,
-        version_after,
-    })
+        final_outcome,
+        app,
+    ))
 }
 
 /// 更新命令的失败输出是否是连不上更新源（Go 程序的 `Get "https://…": EOF`、npm 的 ECONNRESET、
@@ -1092,6 +1443,367 @@ pub async fn update_agent(app: AppHandle, agent_id: String) -> Result<UpdateResu
         .await
         .map_err(|e| format!("更新失败: {e}"))??;
     Ok(emit_done(&app, &agent_id, result))
+}
+
+// ===== 批量一键更新（同份 npm 合并一次安装并行下载，失败自动回退逐个装） =====
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BatchNpmCandidate {
+    agent_id: String,
+    binary_path: String,
+    npm_program: String,
+    npm_package: String,
+    version_before: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BatchPlanItem {
+    MergedNpm {
+        npm_program: String,
+        members: Vec<BatchNpmCandidate>,
+    },
+    Single(String),
+}
+
+/// 纯规划函数：把同一份 npm（经路径方言归一）上的 ≥2 个 Agent 合并成一次 `npm install -g pkg1@latest pkg2@latest…`；
+/// 单个 npm、brew、自更新等保持独立条目
+fn plan_batch_updates(
+    agent_ids: &[String],
+    probe: impl Fn(&str) -> Option<BatchNpmCandidate>,
+) -> Vec<BatchPlanItem> {
+    let mut seen = std::collections::HashSet::new();
+    let mut npm_groups: Vec<(String, String, Vec<BatchNpmCandidate>)> = Vec::new();
+    let mut singles: Vec<String> = Vec::new();
+    for raw in agent_ids {
+        if !seen.insert(raw.clone()) {
+            continue;
+        }
+        if let Some(cand) = probe(raw) {
+            let key = crate::paths::path_key(&cand.npm_program);
+            if let Some((_, _, members)) = npm_groups.iter_mut().find(|(k, _, _)| *k == key) {
+                members.push(cand);
+            } else {
+                npm_groups.push((key, cand.npm_program.clone(), vec![cand]));
+            }
+        } else {
+            singles.push(raw.clone());
+        }
+    }
+    let mut plan = Vec::new();
+    for (_, npm_program, members) in npm_groups {
+        if members.len() >= 2 {
+            plan.push(BatchPlanItem::MergedNpm { npm_program, members });
+        } else if let Some(only) = members.into_iter().next() {
+            plan.push(BatchPlanItem::Single(only.agent_id));
+        }
+    }
+    for id in singles {
+        plan.push(BatchPlanItem::Single(id));
+    }
+    plan
+}
+
+fn probe_batch_npm_candidate(agent_id: &str) -> Option<BatchNpmCandidate> {
+    let binary = agents::binary_for(agent_id)?;
+    let path = agents::resolve_binary(binary)?;
+    let path_str = path.to_string_lossy().into_owned();
+    let version_before = agents::cached_detect_entry(agent_id)
+        .and_then(|(_, v)| v)
+        .map(|v| strip_variant_hint(&v))
+        .or_else(|| version_of(&path));
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let method = detect_method(&resolved.to_string_lossy());
+    let opencode_v2 = opencode_v2_install(agent_id, &resolved.to_string_lossy(), version_before.as_deref());
+    let cmds = update_commands_for(agent_id, method, &path_str, opencode_v2);
+    if cmds.len() != 1 || cmds[0].method != "npm" {
+        return None;
+    }
+    let pkg = npm_package(agent_id, opencode_v2)?;
+    Some(BatchNpmCandidate {
+        agent_id: agent_id.to_string(),
+        binary_path: path_str,
+        npm_program: cmds[0].program.clone(),
+        npm_package: pkg.to_string(),
+        version_before,
+    })
+}
+
+/// 合并 npm 任务因部分取消或非网络错误中断时：已取消项立即落盘，其余未取消项逐个安全兜底
+fn finish_batch_fallback(
+    app: &AppHandle,
+    members: Vec<BatchNpmCandidate>,
+    guards: Vec<CancelGuard>,
+    cancel_output: &str,
+    fallback_note: &str,
+) -> Vec<UpdateBatchItemDto> {
+    let mut results = Vec::new();
+    let mut remaining = Vec::new();
+    for (m, g) in members.into_iter().zip(guards) {
+        let cancelled = g.is_cancelled();
+        drop(g);
+        if cancelled {
+            let res = emit_done(
+                app,
+                &m.agent_id,
+                UpdateResultDto {
+                    ok: false,
+                    output: cancel_output.to_string(),
+                    method: "npm".into(),
+                    version_before: m.version_before,
+                    version_after: None,
+                    cancelled: true,
+                },
+            );
+            results.push(UpdateBatchItemDto {
+                agent_id: m.agent_id,
+                result: res,
+            });
+        } else {
+            if !fallback_note.is_empty() {
+                let _ = app.emit(&format!("agent-update-output-{}", m.agent_id), fallback_note);
+            }
+            remaining.push(m.agent_id);
+        }
+    }
+    for id in remaining {
+        let res = update_agent_sync(app, &id).unwrap_or_else(|e| UpdateResultDto {
+            ok: false,
+            output: e,
+            method: "npm".into(),
+            version_before: None,
+            version_after: None,
+            cancelled: false,
+        });
+        let res = emit_done(app, &id, res);
+        results.push(UpdateBatchItemDto {
+            agent_id: id,
+            result: res,
+        });
+    }
+    results
+}
+
+fn run_merged_npm_batch(
+    app: &AppHandle,
+    npm_program: &str,
+    members: Vec<BatchNpmCandidate>,
+) -> Vec<UpdateBatchItemDto> {
+    let guards: Vec<CancelGuard> = members
+        .iter()
+        .map(|m| CancelGuard::register(&m.agent_id))
+        .collect();
+    let flags: Vec<Arc<AtomicBool>> = guards.iter().map(CancelGuard::flag).collect();
+    let peer_names: Vec<String> = members.iter().map(|m| lane_who(&m.agent_id)).collect();
+    let group_key = format!(
+        "batch:{}",
+        members
+            .iter()
+            .map(|m| m.agent_id.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+
+    let lane_turn = lane_acquire_cancellable(
+        "npm",
+        &group_key,
+        &flags,
+        |holder, ahead| {
+            let line = lane_line("npm", holder, ahead);
+            for (m, g) in members.iter().zip(&guards) {
+                if g.is_cancelled() {
+                    continue;
+                }
+                emit_phase(
+                    app,
+                    &m.agent_id,
+                    &UpdatePhaseEvent {
+                        phase: "queued".into(),
+                        method: "npm".into(),
+                        queue_ahead: Some(ahead),
+                        queue_holder: holder.map(lane_who),
+                        batched: true,
+                        batch_peers: peer_names.clone(),
+                    },
+                );
+                let _ = app.emit(&format!("agent-update-output-{}", m.agent_id), line.clone());
+            }
+        },
+        |waited| {
+            if waited {
+                for (m, g) in members.iter().zip(&guards) {
+                    if !g.is_cancelled() {
+                        let _ = app.emit(&format!("agent-update-output-{}", m.agent_id), "\n");
+                    }
+                }
+            }
+        },
+    );
+
+    let Some(lane_turn) = lane_turn else {
+        return finish_batch_fallback(app, members, guards, "已取消排队", "");
+    };
+
+    let mut args: Vec<String> = vec!["install".into(), "-g".into()];
+    for m in &members {
+        args.push(format!("{}@latest", m.npm_package));
+    }
+    args.extend(NPM_FETCH_ARGS.iter().map(|s| s.to_string()));
+
+    let start_line = format!(
+        "已启动 {npm_program}，正在合并并行更新 {}…\n",
+        peer_names.join("、")
+    );
+    for m in &members {
+        emit_phase(
+            app,
+            &m.agent_id,
+            &UpdatePhaseEvent {
+                phase: "running".into(),
+                method: "npm".into(),
+                queue_ahead: None,
+                queue_holder: None,
+                batched: true,
+                batch_peers: peer_names.clone(),
+            },
+        );
+        let _ = app.emit(&format!("agent-update-output-{}", m.agent_id), start_line.clone());
+    }
+
+    let app_for_emit = app.clone();
+    let targets: Vec<(String, Arc<AtomicBool>)> = members
+        .iter()
+        .zip(&flags)
+        .map(|(m, f)| (format!("agent-update-output-{}", m.agent_id), f.clone()))
+        .collect();
+    let outcome = run_streaming_pty_inner(
+        &group_key,
+        npm_program,
+        &args,
+        &flags,
+        move |text| {
+            for (ev, flag) in &targets {
+                if !flag.load(Ordering::SeqCst) {
+                    let _ = app_for_emit.emit(ev, text);
+                }
+            }
+        },
+    );
+    drop(lane_turn);
+
+    match outcome {
+        PtyOutcome::Ok(out) => {
+            drop(guards);
+            // 合并安装成功：并行核对每家新版本并原地更新单点缓存
+            let handles: Vec<_> = members
+                .into_iter()
+                .map(|m| {
+                    let app2 = app.clone();
+                    let out2 = out.clone();
+                    std::thread::spawn(move || {
+                        let path = std::path::PathBuf::from(&m.binary_path);
+                        let res = finish_update_result(
+                            &m.agent_id,
+                            &path,
+                            "npm",
+                            m.version_before,
+                            PtyOutcome::Ok(out2),
+                            &app2,
+                        );
+                        let res = emit_done(&app2, &m.agent_id, res);
+                        UpdateBatchItemDto {
+                            agent_id: m.agent_id,
+                            result: res,
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        }
+        PtyOutcome::Cancelled(out) => finish_batch_fallback(
+            app,
+            members,
+            guards,
+            &out,
+            "\n同组中有一项被取消，自动改为单独继续更新本项…\n",
+        ),
+        PtyOutcome::Err(err_out) => {
+            if network_failure(&err_out) {
+                drop(guards);
+                return members
+                    .into_iter()
+                    .map(|m| {
+                        let path = std::path::PathBuf::from(&m.binary_path);
+                        let res = finish_update_result(
+                            &m.agent_id,
+                            &path,
+                            "npm",
+                            m.version_before,
+                            PtyOutcome::Err(err_out.clone()),
+                            app,
+                        );
+                        let res = emit_done(app, &m.agent_id, res);
+                        UpdateBatchItemDto {
+                            agent_id: m.agent_id,
+                            result: res,
+                        }
+                    })
+                    .collect();
+            }
+            finish_batch_fallback(
+                app,
+                members,
+                guards,
+                "已取消",
+                "\n合并安装未通过，自动改为逐个更新…\n",
+            )
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn update_agents_batch(
+    app: AppHandle,
+    agent_ids: Vec<String>,
+) -> Result<Vec<UpdateBatchItemDto>, String> {
+    if agent_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let plan = plan_batch_updates(&agent_ids, probe_batch_npm_candidate);
+        let handles: Vec<_> = plan
+            .into_iter()
+            .map(|item| {
+                let app3 = app2.clone();
+                std::thread::spawn(move || match item {
+                    BatchPlanItem::MergedNpm { npm_program, members } => {
+                        run_merged_npm_batch(&app3, &npm_program, members)
+                    }
+                    BatchPlanItem::Single(id) => {
+                        let res = update_agent_sync(&app3, &id).unwrap_or_else(|e| UpdateResultDto {
+                            ok: false,
+                            output: e,
+                            method: "none".into(),
+                            version_before: None,
+                            version_after: None,
+                            cancelled: false,
+                        });
+                        let res = emit_done(&app3, &id, res);
+                        vec![UpdateBatchItemDto { agent_id: id, result: res }]
+                    }
+                })
+            })
+            .collect();
+        let mut all = Vec::new();
+        for h in handles {
+            if let Ok(items) = h.join() {
+                all.extend(items);
+            }
+        }
+        all
+    })
+    .await
+    .map_err(|e| format!("批量更新失败: {e}"))
 }
 
 // ===== 安装（agent 未安装时） =====
@@ -1196,6 +1908,8 @@ pub async fn install_method_preview(agent_id: String) -> Option<String> {
 }
 
 fn install_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto, String> {
+    let cancel_guard = CancelGuard::register(agent_id);
+    let cancel_flag = cancel_guard.flag();
     let binary = agents::binary_for(agent_id).ok_or_else(|| format!("未知 agent: {agent_id}"))?;
     if agents::resolve_binary(binary).is_some() {
         return Ok(UpdateResultDto {
@@ -1204,6 +1918,7 @@ fn install_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto
             method: "none".into(),
             version_before: None,
             version_after: None,
+            cancelled: false,
         });
     }
     let available = |tool: &str| agents::resolve_binary(tool).is_some();
@@ -1219,25 +1934,65 @@ fn install_agent_sync(app: &AppHandle, agent_id: &str) -> Result<UpdateResultDto
             method: "none".into(),
             version_before: None,
             version_after: None,
+            cancelled: false,
         });
     };
-    let (ok, output) = run_streaming(app, agent_id, &s.program, &s.args);
-    let version_after = if ok {
-        agents::resolve_binary(binary).and_then(|p| version_of(&p))
-    } else {
-        None
-    };
-    if ok {
-        agents::invalidate_detect_cache();
-        invalidate_check_cache();
+    let outcome = run_streaming_cancellable(
+        app,
+        agent_id,
+        s.method,
+        &s.program,
+        &s.args,
+        std::slice::from_ref(&cancel_flag),
+    );
+    match outcome {
+        PtyOutcome::Cancelled(output) => Ok(UpdateResultDto {
+            ok: false,
+            output,
+            method: s.method.into(),
+            version_before: None,
+            version_after: None,
+            cancelled: true,
+        }),
+        PtyOutcome::Err(output) => Ok(UpdateResultDto {
+            ok: false,
+            output,
+            method: s.method.into(),
+            version_before: None,
+            version_after: None,
+            cancelled: false,
+        }),
+        PtyOutcome::Ok(output) => {
+            emit_phase(
+                app,
+                agent_id,
+                &UpdatePhaseEvent {
+                    phase: "verifying".into(),
+                    method: s.method.to_string(),
+                    queue_ahead: None,
+                    queue_holder: None,
+                    batched: false,
+                    batch_peers: vec![],
+                },
+            );
+            let new_path = agents::resolve_binary(binary);
+            let version_after = new_path.as_deref().and_then(version_of);
+            let stored_ver = agents::update_detect_cache_entry(
+                agent_id,
+                new_path.map(|p| p.to_string_lossy().into_owned()),
+                version_after.clone(),
+            );
+            update_check_cache_entry(agent_id, stored_ver.as_deref());
+            Ok(UpdateResultDto {
+                ok: true,
+                output,
+                method: s.method.into(),
+                version_before: None,
+                version_after,
+                cancelled: false,
+            })
+        }
     }
-    Ok(UpdateResultDto {
-        ok,
-        output,
-        method: s.method.into(),
-        version_before: None,
-        version_after,
-    })
 }
 
 #[tauri::command]
@@ -1315,7 +2070,100 @@ fn is_outdated(installed: Option<&str>, latest: Option<&str>) -> bool {
     }
 }
 
-fn npm_latest(pkg: &str) -> Option<String> {
+const DEFAULT_NPM_REGISTRY: &str = "https://registry.npmjs.org";
+
+/// 解析某 npm 包应查询的 registry 基地址：
+/// 优先级 `scoped :registry`（~/.npmrc） > `NPM_CONFIG_REGISTRY` 环境变量 > `~/.npmrc` 顶层 `registry` > 官方源。
+/// 绝不读取 `~/.npmrc` 里的令牌字段（私有源返回 401/403 时自动回退到本机 `npm view`）。
+fn resolve_npm_registry(npmrc: &str, pkg: &str, env_registry: Option<&str>) -> String {
+    let scope_key = pkg
+        .starts_with('@')
+        .then(|| pkg.split('/').next().map(|s| format!("{s}:registry")))
+        .flatten();
+    let mut scoped_reg: Option<String> = None;
+    let mut default_reg: Option<String> = None;
+    for raw_line in npmrc.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+        if !val.starts_with("http://") && !val.starts_with("https://") {
+            continue;
+        }
+        if scope_key.as_deref().is_some_and(|sk| key.eq_ignore_ascii_case(sk)) {
+            scoped_reg = Some(val.trim_end_matches('/').to_string());
+        } else if key.eq_ignore_ascii_case("registry") {
+            default_reg = Some(val.trim_end_matches('/').to_string());
+        }
+    }
+    if let Some(s) = scoped_reg {
+        return s;
+    }
+    if let Some(env_r) = env_registry
+        .map(str::trim)
+        .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
+    {
+        return env_r.trim_end_matches('/').to_string();
+    }
+    default_reg.unwrap_or_else(|| DEFAULT_NPM_REGISTRY.to_string())
+}
+
+fn npm_dist_tags_url(base_url: &str, pkg: &str) -> String {
+    let encoded = pkg.replace('/', "%2F");
+    format!("{}/-/package/{encoded}/dist-tags", base_url.trim_end_matches('/'))
+}
+
+fn npm_packument_url(base_url: &str, pkg: &str) -> String {
+    let encoded = pkg.replace('/', "%2F");
+    format!("{}/{encoded}", base_url.trim_end_matches('/'))
+}
+
+/// 兼容 `/-/package/<pkg>/dist-tags`（顶层 `latest`）与精简 packument（`dist-tags.latest`）两种 JSON
+fn parse_npm_latest_json(body: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let ver = json
+        .get("latest")
+        .and_then(|v| v.as_str())
+        .or_else(|| json.get("dist-tags").and_then(|d| d.get("latest")).and_then(|v| v.as_str()))?
+        .trim();
+    (!ver.is_empty()).then(|| ver.to_string())
+}
+
+/// 国内常见 npm 镜像不强走设置里的海外出网代理（沿用进程环境或直连）
+fn is_domestic_npm_registry(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    [
+        "npmmirror.com",
+        "taobao.org",
+        "tuna.tsinghua.edu.cn",
+        "ustc.edu.cn",
+        "huaweicloud.com",
+        "mirrors.cloud.tencent.com",
+    ]
+    .iter()
+    .any(|d| lower == *d || lower.ends_with(&format!(".{d}")))
+}
+
+fn read_user_npmrc() -> String {
+    crate::dirs::home_dir()
+        .map(|h| h.join(".npmrc"))
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default()
+}
+
+/// 私有源（401/403/407）回落用：走本机 `npm view` 复用用户的 `.npmrc` 凭证
+fn npm_latest_cli(pkg: &str) -> Option<String> {
     let npm = agents::resolve_binary("npm")?;
     let mut cmd = crate::process::background_command(npm);
     cmd.args([
@@ -1333,10 +2181,82 @@ fn npm_latest(pkg: &str) -> Option<String> {
     (!v.is_empty()).then_some(v)
 }
 
+/// 轻量直查 npm registry（复用长连接，不启动 Node.js 子进程；仅私有源鉴权失败时回落 `npm view`）
+async fn npm_latest_fast(pkg: &'static str, npmrc: &str) -> Option<String> {
+    let env_reg = std::env::var("NPM_CONFIG_REGISTRY")
+        .ok()
+        .or_else(|| std::env::var("npm_config_registry").ok());
+    let base = resolve_npm_registry(npmrc, pkg, env_reg.as_deref());
+    let route = if is_domestic_npm_registry(&base) {
+        crate::net::Route::ProcessEnv
+    } else {
+        crate::net::Route::Outbound
+    };
+    let client = crate::net::client(route, Some(Duration::from_secs(8))).ok()?;
+    let url = npm_dist_tags_url(&base, pkg);
+    match client.get(&url).send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            if status == 200 {
+                if let Ok(text) = resp.text().await {
+                    if let Some(v) = parse_npm_latest_json(&text) {
+                        return Some(v);
+                    }
+                }
+            } else if matches!(status, 401 | 403 | 407) {
+                return tauri::async_runtime::spawn_blocking(move || npm_latest_cli(pkg))
+                    .await
+                    .ok()
+                    .flatten();
+            } else if matches!(status, 404 | 405 | 501) {
+                // 个别精简镜像不实现 /-/package/.../dist-tags，回退到 npm 同款精简 packument 接口
+                let fallback_url = npm_packument_url(&base, pkg);
+                if let Ok(r2) = client
+                    .get(&fallback_url)
+                    .header("Accept", "application/vnd.npm.install-v1+json")
+                    .send()
+                    .await
+                {
+                    let s2 = r2.status().as_u16();
+                    if s2 == 200 {
+                        if let Ok(text) = r2.text().await {
+                            return parse_npm_latest_json(&text);
+                        }
+                    } else if matches!(s2, 401 | 403 | 407) {
+                        return tauri::async_runtime::spawn_blocking(move || npm_latest_cli(pkg))
+                            .await
+                            .ok()
+                            .flatten();
+                    }
+                }
+            }
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 /// 最新版查询的有界执行：超时杀树、非零退出或超时一律 None（查询失败只让 UI 回落普通「更新」按钮）
 fn capture_ok(cmd: &mut crate::process::BackgroundCommand, timeout: Duration) -> Option<Vec<u8>> {
     let out = crate::process::capture_command(cmd, timeout, 1024 * 1024).ok()?;
     (!out.timed_out && out.status.is_some_and(|s| s.success())).then_some(out.stdout)
+}
+
+/// 有字节上限的 HTTP 文本拉取（供脚本/清单版本查询复用，避免起 curl 子进程）
+async fn fetch_text_capped(url: &str, timeout: Duration, max_bytes: usize) -> Option<String> {
+    let client = crate::net::client(crate::net::Route::Outbound, Some(timeout)).ok()?;
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    if resp.content_length().is_some_and(|n| n as usize > max_bytes) {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() > max_bytes {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// 从官方安装脚本正文提取当前版本。cursor 的脚本把版本烙在下载地址里
@@ -1356,20 +2276,10 @@ fn install_script_version(body: &str) -> Option<String> {
     .then_some(version)
 }
 
-/// 安装脚本 URL 兼作最新版查询口：抓一次脚本正文提取版本，失败静默 None，
-/// 与 npm_latest/brew_latest 同一口径（走下载代理设置，短超时，体积封顶）。
-fn script_latest(url: &str) -> Option<String> {
-    let curl = agents::resolve_binary("curl")?;
-    let mut c = crate::process::background_command(curl);
-    c.args(["-fsSL", "--max-time", "10", "--max-filesize", "262144", url]);
-    for (k, v) in crate::settings::download_proxy_env(&[]) {
-        c.env(k, v);
-    }
-    let out = c.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    install_script_version(&String::from_utf8_lossy(&out.stdout))
+/// 安装脚本 URL 兼作最新版查询口：直接走复用 HTTP 客户端拉取脚本正文提取版本（失败静默 None）
+async fn script_latest_fast(url: &str) -> Option<String> {
+    let body = fetch_text_capped(url, Duration::from_secs(10), 262_144).await?;
+    install_script_version(&body)
 }
 
 /// 自更新只把新版下载到暂存区、下次启动才换上（kimi 原生安装：`applies on the next start`）
@@ -1400,18 +2310,9 @@ fn self_update_already_latest(output: &str) -> bool {
 
 /// 自更新渠道最新版查询口（kimi CDN `/latest` 纯版本号，或 agy 发布清单 JSON `{"version": "x.y.z"}`）；
 /// 提取不到合法版本号就当没查到
-fn plain_latest(url: &str) -> Option<String> {
-    let curl = agents::resolve_binary("curl")?;
-    let mut c = crate::process::background_command(curl);
-    c.args(["-fsSL", "--max-time", "10", "--max-filesize", "4096", url]);
-    for (k, v) in crate::settings::download_proxy_env(&[]) {
-        c.env(k, v);
-    }
-    let out = c.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    plain_version(&String::from_utf8_lossy(&out.stdout))
+async fn plain_latest_fast(url: &str) -> Option<String> {
+    let body = fetch_text_capped(url, Duration::from_secs(10), 4096).await?;
+    plain_version(&body)
 }
 
 fn plain_version(body: &str) -> Option<String> {
@@ -1494,15 +2395,13 @@ fn refresh_brew_meta(ttl: Duration) {
     });
 }
 
-fn brew_latest(pkg: &str, cask: bool, meta_ttl: Duration) -> Option<String> {
-    refresh_brew_meta(meta_ttl);
-    let brew = agents::resolve_binary("brew")?;
+fn brew_info_cmd(brew: &std::path::Path, cask: bool, pkgs: &[&str]) -> crate::process::BackgroundCommand {
     let mut c = crate::process::background_command(brew);
     c.args(["info", "--json=v2"]);
-    if cask {
-        c.arg("--cask");
+    c.arg(if cask { "--cask" } else { "--formula" });
+    for p in pkgs {
+        c.arg(p);
     }
-    c.arg(pkg);
     for (k, v) in brew_env_pairs(
         "brew",
         crate::settings::brew_mirror_enabled(),
@@ -1515,14 +2414,82 @@ fn brew_latest(pkg: &str, cask: bool, meta_ttl: Duration) -> Option<String> {
     {
         c.env(k, v);
     }
-    let out = capture_ok(&mut c, Duration::from_secs(30))?;
-    let json: serde_json::Value = serde_json::from_slice(&out).ok()?;
-    let v = if cask {
-        json["casks"][0]["version"].as_str()
-    } else {
-        json["formulae"][0]["versions"]["stable"].as_str()
+    c
+}
+
+/// 从 `brew info --json=v2` 输出解析批量版本号，匹配 name/full_name（formula）或 token/full_token（cask）
+fn parse_brew_info_versions(out: &[u8], cask: bool, pkgs: &[&str]) -> HashMap<(String, bool), String> {
+    let mut map = HashMap::new();
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(out) else {
+        return map;
     };
-    v.map(|s| s.to_string())
+    let arr_key = if cask { "casks" } else { "formulae" };
+    let Some(items) = json.get(arr_key).and_then(|v| v.as_array()) else {
+        return map;
+    };
+    for &req in pkgs {
+        let short = req.rsplit('/').next().unwrap_or(req);
+        let found = items.iter().find_map(|item| {
+            let (id1, id2, ver) = if cask {
+                (
+                    item.get("token").and_then(|v| v.as_str()),
+                    item.get("full_token").and_then(|v| v.as_str()),
+                    item.get("version").and_then(|v| v.as_str()),
+                )
+            } else {
+                (
+                    item.get("name").and_then(|v| v.as_str()),
+                    item.get("full_name").and_then(|v| v.as_str()),
+                    item.get("versions")
+                        .and_then(|v| v.get("stable"))
+                        .and_then(|v| v.as_str()),
+                )
+            };
+            let matched = id1 == Some(req)
+                || id2 == Some(req)
+                || id1 == Some(short)
+                || id2.is_some_and(|f| f.rsplit('/').next() == Some(short));
+            matched.then(|| ver.map(str::to_string)).flatten()
+        });
+        if let Some(v) = found {
+            map.insert((req.to_string(), cask), v);
+        }
+    }
+    map
+}
+
+/// 批量查 brew 最新版：formula 与 cask 各自合并成单次 `brew info --json=v2`（省掉多次 Ruby 冷启动）；
+/// 批量调用若因个别包失败而整体非零退出，自动逐个兜底
+fn brew_latest_batch(
+    formulae: &[&str],
+    casks: &[&str],
+    meta_ttl: Duration,
+) -> HashMap<(String, bool), String> {
+    let mut out = HashMap::new();
+    if formulae.is_empty() && casks.is_empty() {
+        return out;
+    }
+    refresh_brew_meta(meta_ttl);
+    let Some(brew) = agents::resolve_binary("brew") else {
+        return out;
+    };
+    for (cask, group) in [(false, formulae), (true, casks)] {
+        if group.is_empty() {
+            continue;
+        }
+        let mut cmd = brew_info_cmd(&brew, cask, group);
+        if let Some(raw) = capture_ok(&mut cmd, Duration::from_secs(30)) {
+            out.extend(parse_brew_info_versions(&raw, cask, group));
+        } else if group.len() > 1 {
+            for &pkg in group {
+                let mut single = brew_info_cmd(&brew, cask, &[pkg]);
+                if let Some(raw) = capture_ok(&mut single, Duration::from_secs(30)) {
+                    out.extend(parse_brew_info_versions(&raw, cask, &[pkg]));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// winget show 输出是本地化的（中文「版本:」/英文「Version:」）：逐行找版本标签行取
@@ -1634,101 +2601,37 @@ fn latest_source(agent_id: &str, detected_method: &str, opencode_v2: bool) -> Op
     None
 }
 
-fn latest_version(agent_id: &str, detected_method: &str, opencode_v2: bool, brew_meta_ttl: Duration) -> Option<String> {
-    match latest_source(agent_id, detected_method, opencode_v2)? {
-        LatestSource::Brew { name, cask } => brew_latest(name, cask, brew_meta_ttl),
-        LatestSource::Npm(pkg) => npm_latest(pkg),
-        LatestSource::Winget(id) => winget_latest(id),
-        LatestSource::Plain(url) => plain_latest(url),
-        LatestSource::Script(url) => script_latest(url),
-    }
-}
-
-fn check_one(agent_id: &str, brew_meta_ttl: Duration) -> AgentUpdateInfoDto {
-    let mut upstream_note = None;
-    let mut upstream_package = None;
-    let mut upstream_command = None;
-    let mut interactive_update_command = None;
-    let (installed, latest) = match agents::binary_for(agent_id).and_then(agents::resolve_binary) {
-        Some(path) => {
-            let installed = version_of(&path);
-            let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
-            let method = detect_method(&resolved.to_string_lossy());
-            let opencode_v2 = opencode_v2_install(agent_id, &resolved.to_string_lossy(), installed.as_deref());
-            let effective_method = effective_update_method(agent_id, method, opencode_v2);
-            let latest = latest_version(agent_id, method, opencode_v2, brew_meta_ttl);
-            // 与 update_agent 同一套渠道判定：首条命令是交互式 TUI 自更新时给前端改路由
-            interactive_update_command =
-                interactive_self_update(agent_id, method, &path.to_string_lossy(), installed.as_deref());
-            // brew 渠道常滞后于上游 npm（如 gemini-cli brew 0.46 vs npm 0.53）：
-            // 已查到 brew 最新版时顺带比一次上游版本，提示复用同一次检查、不新增轮询；
-            // npm view 失败 → None → 静默不带提示
-            if effective_method == "brew" {
-                if let Some(brew_v) = latest.as_deref() {
-                    if let Some(pkg) = npm_package(agent_id, opencode_v2) {
-                        if let Some(npm_v) = npm_latest(pkg) {
-                            if semver_newer(&npm_v, brew_v) {
-                                upstream_note = Some(npm_v);
-                                upstream_package = Some(pkg.to_string());
-                                // 渠道切换一体命令：brew 卸载（cask 带 --cask）+ npm 安装
-                                let brew = agent_spec(agent_id)
-                                    .and_then(|s| {
-                                        s.packaging
-                                            .brew_upgrade
-                                            .as_ref()
-                                            .or(s.packaging.brew_install.as_ref())
-                                    })
-                                    .map(|b| {
-                                        if b.cask {
-                                            format!("brew uninstall --cask {}", b.name)
-                                        } else {
-                                            format!("brew uninstall {}", b.name)
-                                        }
-                                    })
-                                    .unwrap_or_default();
-                                if !brew.is_empty() {
-                                    upstream_command =
-                                        Some(format!("{brew} && npm i -g {pkg}@latest"));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            (installed, latest)
-        }
-        None => (None, None),
-    };
-    let outdated = is_outdated(installed.as_deref(), latest.as_deref());
-    AgentUpdateInfoDto {
-        id: agent_id.into(),
-        installed,
-        latest,
-        outdated,
-        upstream_note,
-        upstream_package,
-        upstream_command,
-        interactive_tui: interactive_update_command.is_some(),
-        interactive_update_command,
-    }
-}
-
-/// 与 DETECT_CACHE 同模式：检查要起 6+ 组子进程，按进程缓存；更新/安装成功后失效。
-/// 另外加 2 分钟 TTL：kimi 启动自动更新、终端里手动 brew upgrade 等外部变更绕过
-/// update_agent 的失效链路，靠 TTL 自愈；「刚从终端跑完交互式自更新回来」由前端
-/// 传 force 立即重查（同时失效 detect 缓存，列表版本号一并刷新）
+/// 与 DETECT_CACHE 同模式：按进程缓存，TTL 2 分钟；
+/// 单个 CLI 更新成功后由 `update_check_cache_entry` 原地刷新那一条，不再整表清空引发 10 家重扫；
+/// 用户手动「重新检查」或终端交互更新回来传 `force=true` 强制整表重查。
 const CHECK_CACHE_TTL: Duration = Duration::from_secs(120);
 static CHECK_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<AgentUpdateInfoDto>)>> =
     std::sync::Mutex::new(None);
 
-/// 缓存代号：每次失效 +1。检查要跑十来秒，期间某家更新完成会清缓存；更新前开跑的那次
-/// 检查回来时代号已变，结果里是旧版本号，不能再写回缓存（否则 2 分钟内一直挂着「新版」）
+/// 缓存代号：每次失效或单条更新 +1。进行中的旧检查回来时代号已变，旧结果不得回写缓存
 static CHECK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn invalidate_check_cache() {
     let mut cache = CHECK_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     CHECK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *cache = None;
+}
+
+/// 单个 CLI 更新/安装完成后原地更新它在 CHECK_CACHE 里的 `installed` 与 `outdated`，保留其余 9 家缓存
+fn update_check_cache_entry(agent_id: &str, installed: Option<&str>) {
+    let mut cache = CHECK_CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    CHECK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let Some((ts, list)) = cache.as_mut() else {
+        return;
+    };
+    if ts.elapsed() >= CHECK_CACHE_TTL {
+        *cache = None;
+        return;
+    }
+    if let Some(item) = list.iter_mut().find(|i| i.id == agent_id) {
+        item.installed = installed.map(str::to_string);
+        item.outdated = is_outdated(item.installed.as_deref(), item.latest.as_deref());
+    }
 }
 
 /// 检查结束时写缓存：开跑后缓存被失效过就丢弃这次结果
@@ -1739,7 +2642,19 @@ fn store_check_cache(started_gen: u64, out: &[AgentUpdateInfoDto]) {
     }
 }
 
-/// 6+ 个 agent 并行查最新版（brew info 走本地元数据；npm view 限 8s fetch-timeout）
+struct AgentCheckPrep {
+    id: &'static str,
+    installed: Option<String>,
+    effective_method: &'static str,
+    source: Option<LatestSource>,
+    brew_upstream_npm: Option<&'static str>,
+    interactive_update_command: Option<String>,
+}
+
+/// 全部已装 Agent 并行轻量查新版：
+/// - 复用 `detect_agents()` 缓存，不重复跑 10 次 `--version`
+/// - npm / 清单 / 脚本渠道全部走复用 HTTP/2 连接池（零 Node.js / curl 子进程启动）
+/// - brew 渠道按 formula / cask 各合并成单次 `brew info --json=v2`
 #[tauri::command]
 pub async fn check_agent_updates(force: Option<bool>) -> Vec<AgentUpdateInfoDto> {
     if force == Some(true) {
@@ -1755,23 +2670,192 @@ pub async fn check_agent_updates(force: Option<bool>) -> Vec<AgentUpdateInfoDto>
         }
         CHECK_GEN.load(std::sync::atomic::Ordering::SeqCst)
     };
-    // 手动「重新检查」时 brew 软件包信息按 10 分钟口径刷新，平时 6 小时
     let brew_meta_ttl = if force == Some(true) { BREW_META_TTL_EAGER } else { BREW_META_TTL };
-    let out = tauri::async_runtime::spawn_blocking(move || {
-        let handles: Vec<_> = crate::agent_specs::all_agent_specs()
-            .iter()
-            .map(|s| {
-                let id = s.id;
-                std::thread::spawn(move || check_one(id, brew_meta_ttl))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
+    let detected = agents::detect_agents().await;
+    let detected_map: HashMap<String, (Option<String>, Option<String>)> = detected
+        .into_iter()
+        .map(|d| (d.id, (d.binary_path, d.version)))
+        .collect();
+
+    // 1. 纯本地轻量准备（canonicalize + 渠道判定），零外部网络与子进程
+    let preps: Vec<AgentCheckPrep> = crate::agent_specs::all_agent_specs()
+        .iter()
+        .map(|spec| {
+            let Some((Some(path_str), installed)) = detected_map.get(spec.id) else {
+                return AgentCheckPrep {
+                    id: spec.id,
+                    installed: None,
+                    effective_method: "",
+                    source: None,
+                    brew_upstream_npm: None,
+                    interactive_update_command: None,
+                };
+            };
+            let path = std::path::PathBuf::from(path_str);
+            let resolved = path.canonicalize().unwrap_or(path);
+            let method = detect_method(&resolved.to_string_lossy());
+            let clean_ver = installed.as_deref().map(strip_variant_hint);
+            let opencode_v2 =
+                opencode_v2_install(spec.id, &resolved.to_string_lossy(), clean_ver.as_deref());
+            let effective_method = effective_update_method(spec.id, method, opencode_v2);
+            let source = latest_source(spec.id, method, opencode_v2);
+            let interactive_update_command =
+                interactive_self_update(spec.id, method, path_str, clean_ver.as_deref());
+            let brew_upstream_npm =
+                (effective_method == "brew").then(|| npm_package(spec.id, opencode_v2)).flatten();
+            AgentCheckPrep {
+                id: spec.id,
+                installed: installed.clone(),
+                effective_method,
+                source,
+                brew_upstream_npm,
+                interactive_update_command,
+            }
+        })
+        .collect();
+
+    // 2. 按源去重并收集批量查询任务
+    let mut npm_pkgs: Vec<&'static str> = Vec::new();
+    let mut brew_formulae: Vec<&'static str> = Vec::new();
+    let mut brew_casks: Vec<&'static str> = Vec::new();
+    let mut plain_urls: Vec<&'static str> = Vec::new();
+    let mut script_urls: Vec<&'static str> = Vec::new();
+    let mut winget_ids: Vec<&'static str> = Vec::new();
+    let push_uniq = |vec: &mut Vec<&'static str>, val: &'static str| {
+        if !vec.contains(&val) {
+            vec.push(val);
+        }
+    };
+    for p in &preps {
+        match p.source {
+            Some(LatestSource::Npm(pkg)) => push_uniq(&mut npm_pkgs, pkg),
+            Some(LatestSource::Brew { name, cask: false }) => push_uniq(&mut brew_formulae, name),
+            Some(LatestSource::Brew { name, cask: true }) => push_uniq(&mut brew_casks, name),
+            Some(LatestSource::Plain(url)) => push_uniq(&mut plain_urls, url),
+            Some(LatestSource::Script(url)) => push_uniq(&mut script_urls, url),
+            Some(LatestSource::Winget(id)) => push_uniq(&mut winget_ids, id),
+            None => {}
+        }
+        if let Some(pkg) = p.brew_upstream_npm {
+            push_uniq(&mut npm_pkgs, pkg);
+        }
+    }
+
+    // 3. 并发执行所有远端查询（HTTP 复用连接池 + brew 合并调用 + winget 后台）
+    let npmrc = Arc::new(if npm_pkgs.is_empty() {
+        String::new()
+    } else {
+        read_user_npmrc()
+    });
+    let npm_handles: Vec<_> = npm_pkgs
+        .into_iter()
+        .map(|pkg| {
+            let rc = npmrc.clone();
+            tauri::async_runtime::spawn(async move { (pkg, npm_latest_fast(pkg, &rc).await) })
+        })
+        .collect();
+    let plain_handles: Vec<_> = plain_urls
+        .into_iter()
+        .map(|url| tauri::async_runtime::spawn(async move { (url, plain_latest_fast(url).await) }))
+        .collect();
+    let script_handles: Vec<_> = script_urls
+        .into_iter()
+        .map(|url| tauri::async_runtime::spawn(async move { (url, script_latest_fast(url).await) }))
+        .collect();
+    let brew_handle = tauri::async_runtime::spawn_blocking(move || {
+        brew_latest_batch(&brew_formulae, &brew_casks, brew_meta_ttl)
+    });
+    let winget_handles: Vec<_> = winget_ids
+        .into_iter()
+        .map(|id| tauri::async_runtime::spawn_blocking(move || (id, winget_latest(id))))
+        .collect();
+
+    let mut npm_results: HashMap<&'static str, String> = HashMap::new();
+    for h in npm_handles {
+        if let Ok((pkg, Some(v))) = h.await {
+            npm_results.insert(pkg, v);
+        }
+    }
+    let mut plain_results: HashMap<&'static str, String> = HashMap::new();
+    for h in plain_handles {
+        if let Ok((url, Some(v))) = h.await {
+            plain_results.insert(url, v);
+        }
+    }
+    let mut script_results: HashMap<&'static str, String> = HashMap::new();
+    for h in script_handles {
+        if let Ok((url, Some(v))) = h.await {
+            script_results.insert(url, v);
+        }
+    }
+    let brew_results = brew_handle.await.unwrap_or_default();
+    let mut winget_results: HashMap<&'static str, String> = HashMap::new();
+    for h in winget_handles {
+        if let Ok((id, Some(v))) = h.await {
+            winget_results.insert(id, v);
+        }
+    }
+
+    // 4. 组装结果
+    let out: Vec<AgentUpdateInfoDto> = preps
+        .into_iter()
+        .map(|p| {
+            let latest = match p.source {
+                Some(LatestSource::Npm(pkg)) => npm_results.get(pkg).cloned(),
+                Some(LatestSource::Brew { name, cask }) => {
+                    brew_results.get(&(name.to_string(), cask)).cloned()
+                }
+                Some(LatestSource::Plain(url)) => plain_results.get(url).cloned(),
+                Some(LatestSource::Script(url)) => script_results.get(url).cloned(),
+                Some(LatestSource::Winget(id)) => winget_results.get(id).cloned(),
+                None => None,
+            };
+            let mut upstream_note = None;
+            let mut upstream_package = None;
+            let mut upstream_command = None;
+            if p.effective_method == "brew" {
+                if let (Some(brew_v), Some(pkg)) = (latest.as_deref(), p.brew_upstream_npm) {
+                    if let Some(npm_v) = npm_results.get(pkg) {
+                        if semver_newer(npm_v, brew_v) {
+                            upstream_note = Some(npm_v.clone());
+                            upstream_package = Some(pkg.to_string());
+                            let brew = agent_spec(p.id)
+                                .and_then(|s| {
+                                    s.packaging
+                                        .brew_upgrade
+                                        .as_ref()
+                                        .or(s.packaging.brew_install.as_ref())
+                                })
+                                .map(|b| {
+                                    if b.cask {
+                                        format!("brew uninstall --cask {}", b.name)
+                                    } else {
+                                        format!("brew uninstall {}", b.name)
+                                    }
+                                })
+                                .unwrap_or_default();
+                            if !brew.is_empty() {
+                                upstream_command =
+                                    Some(format!("{brew} && npm i -g {pkg}@latest"));
+                            }
+                        }
+                    }
+                }
+            }
+            let outdated = is_outdated(p.installed.as_deref(), latest.as_deref());
+            AgentUpdateInfoDto {
+                id: p.id.into(),
+                installed: p.installed,
+                latest,
+                outdated,
+                upstream_note,
+                upstream_package,
+                upstream_command,
+                interactive_tui: p.interactive_update_command.is_some(),
+                interactive_update_command: p.interactive_update_command,
+            }
+        })
+        .collect();
     store_check_cache(started_gen, &out);
     out
 }
@@ -1807,8 +2891,8 @@ mod tests {
                 let _turn = lane_acquire(LANE, key, |m| said.lock().unwrap().push(m));
                 order.lock().unwrap().push(key);
             }));
-            // 等这一个拿到号再起下一个，号的先后就是点的先后
-            while lanes().0.lock().unwrap().get(LANE).map(|l| l.next).unwrap_or(0) < i as u64 + 2 {
+            // 等这一个进队再起下一个，入队顺序就是点的先后
+            while lanes().0.lock().unwrap().get(LANE).map(|l| l.queue.len()).unwrap_or(0) < i + 2 {
                 std::thread::yield_now();
             }
         }
@@ -1826,19 +2910,18 @@ mod tests {
     fn lane_notice_counts_down_as_queue_moves() {
         // 2026-12-04 用户：排队时一直显示「前面 4 个」——提示原先只在开始排队和每分钟写一次
         const LANE: &str = "test-lane-countdown";
-        // 已发出 3 个号（Codex 在装，Gemini、Qwen 在等），直接摆好队的状态，按号依次放行
-        let step = |serving: u64, holder: &str| {
-            let (lock, cv) = lanes();
-            let mut map = lock.lock().unwrap();
-            let l = map.entry(LANE).or_default();
-            l.next = l.next.max(4);
-            l.serving = serving;
-            l.holder = Some(holder.to_string());
-            cv.notify_all();
-        };
         {
             let (lock, _) = lanes();
-            lock.lock().unwrap().insert(LANE, Lane { next: 3, serving: 0, holder: Some("codex".into()) });
+            lock.lock().unwrap().insert(
+                LANE,
+                Lane {
+                    queue: VecDeque::from([
+                        (10_001, "codex".into()),
+                        (10_002, "gemini".into()),
+                        (10_003, "qwen".into()),
+                    ]),
+                },
+            );
         }
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
         let s2 = said.clone();
@@ -1854,26 +2937,229 @@ mod tests {
             }
             panic!("没等到第 {n} 条提示：{:?}", said.lock().unwrap());
         };
-        wait_said(1);
-        step(1, "gemini");
-        wait_said(2);
-        step(2, "qwen");
-        wait_said(3);
-        // Qwen 装完，轮到这一个（模拟 LaneTurn 释放）
-        {
+        let pop_front = || {
             let (lock, cv) = lanes();
             let mut map = lock.lock().unwrap();
-            let l = map.get_mut(LANE).unwrap();
-            l.serving = 3;
-            l.holder = None;
+            map.get_mut(LANE).unwrap().queue.pop_front();
             cv.notify_all();
-        }
+        };
+        wait_said(1);
+        pop_front(); // codex 完成 → gemini 上场
+        wait_said(2);
+        pop_front(); // gemini 完成 → qwen 上场
+        wait_said(3);
+        pop_front(); // qwen 完成 → 轮到 grok
         waiter.join().unwrap();
         let said = said.lock().unwrap();
         let counts: Vec<&str> = said.iter().filter_map(|m| m.split("前面还有 ").nth(1)).collect();
         assert_eq!(counts, vec!["3 个…", "2 个…", "1 个…"], "{said:?}");
         assert!(said.iter().all(|m| m == "\n" || m.starts_with('\r')), "排队提示原地改写：{said:?}");
         assert_eq!(said.last().map(String::as_str), Some("\n"), "轮到时换行，安装输出另起一行");
+    }
+
+    #[test]
+    fn lane_cancel_removes_middle_waiter_without_blocking_tail() {
+        const LANE: &str = "test-lane-cancel-middle";
+        let first = lane_acquire(LANE, "codex", |_| {});
+        let cancel_mid = Arc::new(AtomicBool::new(false));
+        let cancel_mid2 = cancel_mid.clone();
+        let mid_handle = std::thread::spawn(move || {
+            lane_acquire_cancellable(LANE, "gemini", &[cancel_mid2], |_, _| {}, |_| {}).is_some()
+        });
+        while lanes().0.lock().unwrap().get(LANE).map(|l| l.queue.len()).unwrap_or(0) < 2 {
+            std::thread::yield_now();
+        }
+        let tail_aheads = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let ta2 = tail_aheads.clone();
+        let tail_handle = std::thread::spawn(move || {
+            let _t = lane_acquire_cancellable(
+                LANE,
+                "qwen",
+                &[],
+                |_, ahead| ta2.lock().unwrap().push(ahead),
+                |_| {},
+            )
+            .unwrap();
+        });
+        while lanes().0.lock().unwrap().get(LANE).map(|l| l.queue.len()).unwrap_or(0) < 3 {
+            std::thread::yield_now();
+        }
+        // 中间的 gemini 取消：应立刻返回 None，且队尾 qwen 不被卡死
+        cancel_mid.store(true, Ordering::SeqCst);
+        lanes().1.notify_all();
+        assert_eq!(mid_handle.join().unwrap(), false, "被取消的排队者应直接退出");
+        drop(first);
+        tail_handle.join().unwrap();
+        assert!(tail_aheads.lock().unwrap().contains(&1), "中间退出后队尾应前移到 ahead=1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_cancel_kills_running_process_promptly() {
+        let key = "test-pty-cancel";
+        let guard = CancelGuard::register(key);
+        let flag = guard.flag();
+        let handle = std::thread::spawn(move || {
+            run_streaming_pty_inner(
+                key,
+                "bash",
+                &["-c".into(), "echo started; sleep 30".into()],
+                &[flag],
+                |_| {},
+            )
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !writers().lock().unwrap().contains_key(key) {
+            assert!(std::time::Instant::now() < deadline, "子进程未启动");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(trigger_cancel(key));
+        let outcome = handle.join().unwrap();
+        assert!(matches!(outcome, PtyOutcome::Cancelled(_)), "取消应返回 Cancelled：{outcome:?}");
+    }
+
+    #[test]
+    fn npm_registry_resolution_and_json_parsing() {
+        let npmrc = r#"
+# comment
+registry=https://registry.npmmirror.com/
+@openai:registry=https://npm.internal.example/
+//registry.npmjs.org/:_authToken=secret-should-be-ignored
+"#;
+        assert_eq!(
+            resolve_npm_registry(npmrc, "@openai/codex", None),
+            "https://npm.internal.example"
+        );
+        assert_eq!(
+            resolve_npm_registry(npmrc, "@google/gemini-cli", None),
+            "https://registry.npmmirror.com"
+        );
+        // 环境变量覆盖顶层 registry，但 scoped :registry 仍优先
+        assert_eq!(
+            resolve_npm_registry(npmrc, "@google/gemini-cli", Some("https://registry.npmjs.org/")),
+            "https://registry.npmjs.org"
+        );
+        assert_eq!(
+            resolve_npm_registry(npmrc, "@openai/codex", Some("https://registry.npmjs.org/")),
+            "https://npm.internal.example"
+        );
+        assert_eq!(
+            npm_dist_tags_url("https://registry.npmjs.org/", "@openai/codex"),
+            "https://registry.npmjs.org/-/package/@openai%2Fcodex/dist-tags"
+        );
+        assert_eq!(
+            npm_packument_url("https://registry.npmjs.org", "@openai/codex"),
+            "https://registry.npmjs.org/@openai%2Fcodex"
+        );
+        assert_eq!(
+            parse_npm_latest_json(r#"{"latest":"0.175.0","alpha":"0.176.0-alpha.1"}"#).as_deref(),
+            Some("0.175.0")
+        );
+        assert_eq!(
+            parse_npm_latest_json(r#"{"name":"@openai/codex","dist-tags":{"latest":"0.175.0"}}"#).as_deref(),
+            Some("0.175.0")
+        );
+        assert!(is_domestic_npm_registry("https://registry.npmmirror.com"));
+        assert!(!is_domestic_npm_registry("https://registry.npmjs.org"));
+    }
+
+    #[test]
+    fn parse_brew_info_versions_handles_batch_formulae_and_casks() {
+        let formulae_json = br#"{"formulae":[
+            {"name":"gemini-cli","full_name":"gemini-cli","versions":{"stable":"0.68.0"}},
+            {"name":"opencode","full_name":"homebrew/core/opencode","versions":{"stable":"2.3.0"}}
+        ]}"#;
+        let f = parse_brew_info_versions(formulae_json, false, &["gemini-cli", "homebrew/core/opencode"]);
+        assert_eq!(f.get(&("gemini-cli".into(), false)).map(String::as_str), Some("0.68.0"));
+        assert_eq!(f.get(&("homebrew/core/opencode".into(), false)).map(String::as_str), Some("2.3.0"));
+
+        let casks_json = br#"{"casks":[
+            {"token":"claude-code","full_token":"homebrew/cask/claude-code","version":"2.1.330"},
+            {"token":"codex","full_token":"codex","version":"0.175.0"}
+        ]}"#;
+        let c = parse_brew_info_versions(casks_json, true, &["claude-code", "codex"]);
+        assert_eq!(c.get(&("claude-code".into(), true)).map(String::as_str), Some("2.1.330"));
+        assert_eq!(c.get(&("codex".into(), true)).map(String::as_str), Some("0.175.0"));
+    }
+
+    #[test]
+    fn plan_batch_updates_merges_shared_npm_and_keeps_others_separate() {
+        let ids: Vec<String> = ["codex", "gemini", "qwen", "claude-code", "codex"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let plan = plan_batch_updates(&ids, |id| match id {
+            "codex" => Some(BatchNpmCandidate {
+                agent_id: "codex".into(),
+                binary_path: "/u/.local/bin/codex".into(),
+                npm_program: "/u/.local/bin/npm".into(),
+                npm_package: "@openai/codex".into(),
+                version_before: Some("0.174.0".into()),
+            }),
+            "gemini" => Some(BatchNpmCandidate {
+                agent_id: "gemini".into(),
+                binary_path: "/u/.local/bin/gemini".into(),
+                npm_program: "/u/.local/bin/npm".into(),
+                npm_package: "@google/gemini-cli".into(),
+                version_before: Some("0.66.0".into()),
+            }),
+            "qwen" => Some(BatchNpmCandidate {
+                agent_id: "qwen".into(),
+                binary_path: "/opt/other/bin/qwen".into(),
+                npm_program: "/opt/other/bin/npm".into(),
+                npm_package: "@qwen-code/qwen-code".into(),
+                version_before: Some("0.26.0".into()),
+            }),
+            _ => None,
+        });
+        assert_eq!(plan.len(), 3, "{plan:?}");
+        assert!(matches!(
+            &plan[0],
+            BatchPlanItem::MergedNpm { npm_program, members }
+                if npm_program == "/u/.local/bin/npm" && members.len() == 2
+        ));
+        assert_eq!(plan[1], BatchPlanItem::Single("qwen".into()));
+        assert_eq!(plan[2], BatchPlanItem::Single("claude-code".into()));
+    }
+
+    #[test]
+    fn update_check_cache_entry_updates_single_agent_in_place() {
+        invalidate_check_cache();
+        let g = CHECK_GEN.load(std::sync::atomic::Ordering::SeqCst);
+        store_check_cache(
+            g,
+            &[
+                AgentUpdateInfoDto {
+                    id: "codex".into(),
+                    installed: Some("0.174.0".into()),
+                    latest: Some("0.175.0".into()),
+                    outdated: true,
+                    upstream_note: None,
+                    upstream_package: None,
+                    upstream_command: None,
+                    interactive_tui: false,
+                    interactive_update_command: None,
+                },
+                AgentUpdateInfoDto {
+                    id: "gemini".into(),
+                    installed: Some("0.66.0".into()),
+                    latest: Some("0.68.0".into()),
+                    outdated: true,
+                    upstream_note: None,
+                    upstream_package: None,
+                    upstream_command: None,
+                    interactive_tui: false,
+                    interactive_update_command: None,
+                },
+            ],
+        );
+        update_check_cache_entry("codex", Some("0.175.0"));
+        let snap = CHECK_CACHE.lock().unwrap().as_ref().unwrap().1.clone();
+        assert_eq!(snap[0].installed.as_deref(), Some("0.175.0"));
+        assert!(!snap[0].outdated);
+        assert_eq!(snap[1].installed.as_deref(), Some("0.66.0"));
+        assert!(snap[1].outdated, "未更新的 gemini 缓存条目不得被误清");
+        invalidate_check_cache();
     }
 
     #[test]
