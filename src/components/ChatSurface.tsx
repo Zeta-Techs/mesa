@@ -2602,6 +2602,7 @@ export default function ChatSurface({
         mcps={mcps}
         onSend={sendFromComposer}
         draftKey={draftKeyFor({ sessionId, tabId })}
+        annotationScope={tabId}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (
             <AcpQueuedBubbles
@@ -2666,7 +2667,7 @@ export default function ChatSurface({
           return true;
         }}
         onOpenQuoteFile={
-          onOpenFile && cwd ? (filePath) => onOpenFile({ path: filePath, root: cwd, line: null }) : undefined
+          onOpenFile && cwd ? (filePath, line) => onOpenFile({ path: filePath, root: cwd, line: line ?? null }) : undefined
         }
         onSeedConsumed={() => setSeedInsert(null)}
         // 占位字不带结尾的「…」（2026-10-25 用户对照 Claude 客户端：系统字体里它画成底线上的三个点，读作「...」）

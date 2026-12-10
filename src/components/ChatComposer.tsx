@@ -66,6 +66,13 @@ import { docThumb, docThumbKind, docTypeLabel } from "../doc-thumb";
 import { FileTypeGlyph } from "./FileTypeMark";
 import ProjectFilePicker from "./ProjectFilePicker";
 import { quotePayload, type ChatQuote } from "../chat-navigation";
+import {
+  EMPTY_ANNOTATIONS,
+  annotationImagePaths,
+  formatAnnotationsPayload,
+  useChatAnnotationsStore,
+} from "../chat-annotations";
+import ChatAnnotationTray from "./ChatAnnotationTray";
 import { applyPrompt, filterPrompts, promptLabel, promptPreview, type PromptItem } from "../prompts";
 import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
@@ -591,6 +598,7 @@ export default function ChatComposer({
   floatingFooter = false,
   onEmptySlideSettled,
   draftKey = null,
+  annotationScope = null,
   queueTray = null,
   onEditLatestQueued = null,
   onImmediateSend = null,
@@ -608,6 +616,8 @@ export default function ChatComposer({
   onSend: (text: string) => Promise<string | null>;
   /** 按对话持久化草稿键（session:<id> 或 tab:<id>）；切走与重开后自动还原，发送成功后清除 */
   draftKey?: string | null;
+  /** 统一待发批注池的归属作用域（对话 tabId；缺省回落 draftKey） */
+  annotationScope?: string | null;
   /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
   queueTray?: ReactNode;
   /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
@@ -624,8 +634,8 @@ export default function ChatComposer({
   seedInsert?: string | ComposerSeed | null;
   onSeedConsumed?: () => void;
   onLocateQuote?: (quote: ChatQuote) => boolean;
-  /** 点击文件引用条里的「查看文件」时跳回对应文件 */
-  onOpenQuoteFile?: (filePath: string) => void;
+  /** 点击文件引用条 / 批注条里的「查看文件 / 定位」时跳回对应文件与行号 */
+  onOpenQuoteFile?: (filePath: string, line?: number | null) => void;
   focusRequest?: number;
   /** 框下轻量控件行（左：权限 · 项目 · 分支/改动，右：上下文 · 额度 · 模型）；统一贴在输入框正下方 */
   footer?: ReactNode;
@@ -693,6 +703,12 @@ export default function ChatComposer({
   const [value, setValue] = useState("");
   const [quote, setQuote] = useState<ChatQuote | null>(null);
   const [quoteUnavailable, setQuoteUnavailable] = useState(false);
+  const annScope = annotationScope ?? draftKey ?? null;
+  const annotations = useChatAnnotationsStore((s) => (annScope ? s.byScope[annScope] : undefined) ?? EMPTY_ANNOTATIONS);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  const annScopeRef = useRef(annScope);
+  annScopeRef.current = annScope;
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (focusRequest) ref.current?.focus(); }, [focusRequest]);
@@ -779,6 +795,7 @@ export default function ChatComposer({
           text: valueRef.current,
           paths: attachmentsRef.current.map((a) => a.path),
           quote: quoteRef.current,
+          annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
         });
       }
       attachmentsRef.current.forEach(dropUrl);
@@ -799,8 +816,8 @@ export default function ChatComposer({
     onImagesChange?.(imageKind);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageKind]);
-  // 有没有没发出去的东西（字或附件）：调用方据此决定切走时能不能把这个标签顺手收掉
-  const hasDraft = value.trim() !== "" || attachments.length > 0 || quote !== null;
+  // 有没有没发出去的东西（字、附件、引用或待发批注）：调用方据此决定切走时能不能把这个标签顺手收掉
+  const hasDraft = value.trim() !== "" || attachments.length > 0 || quote !== null || annotations.length > 0;
   if (draftTextRef) draftTextRef.current = value;
   useEffect(() => {
     onDraftChange?.(hasDraft);
@@ -1013,6 +1030,9 @@ export default function ChatComposer({
       }
       setValue(saved.text);
       setQuote(saved.quote ?? null);
+      if (saved.annotations?.length && annScopeRef.current) {
+        useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
+      }
       if (saved.paths.length > 0) {
         const fresh = saved.paths.filter((p, i) => saved.paths.indexOf(p) === i);
         setAttachments(fresh.map((p) => ({ path: p, url: null })));
@@ -1028,13 +1048,17 @@ export default function ChatComposer({
         nextKey &&
         valueRef.current === "" &&
         attachmentsRef.current.length === 0 &&
-        !quoteRef.current
+        !quoteRef.current &&
+        annotationsRef.current.length === 0
       ) {
         const saved = readComposerDraft(nextKey);
         if (saved) {
           setValue(saved.text);
           setQuote(saved.quote ?? null);
           if (saved.paths.length > 0) addPathAttachments(saved.paths);
+          if (saved.annotations?.length && annScopeRef.current) {
+            useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
+          }
         }
       }
       hydratedDraftKeyRef.current = nextKey;
@@ -1055,6 +1079,7 @@ export default function ChatComposer({
         text: valueRef.current,
         paths: attachmentsRef.current.map((a) => a.path),
         quote: quoteRef.current,
+        annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
       };
       if (!isDraftEmpty(curDraft)) {
         writeComposerDraft(nextKey, curDraft);
@@ -1066,6 +1091,9 @@ export default function ChatComposer({
           setValue(saved.text);
           setQuote(saved.quote ?? null);
           if (saved.paths.length > 0) addPathAttachments(saved.paths);
+          if (saved.annotations?.length && annScopeRef.current) {
+            useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
+          }
         }
       }
       hydratedDraftKeyRef.current = nextKey;
@@ -1078,6 +1106,7 @@ export default function ChatComposer({
         text: valueRef.current,
         paths: attachmentsRef.current.map((a) => a.path),
         quote: quoteRef.current,
+        annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
       });
     }
     attachmentsRef.current.forEach(dropUrl);
@@ -1098,18 +1127,24 @@ export default function ChatComposer({
     text: value,
     paths: attachments.map((a) => a.path),
     quote,
+    annotations: annotations.length > 0 ? [...annotations] : undefined,
   });
 
-  // 输入内容、附件或引用变动时防抖落盘（200ms）
+  // 输入内容、附件、引用或待发批注变动时防抖落盘（200ms）
   useEffect(() => {
     const key = draftKey ?? null;
     if (!key || hydratedDraftKeyRef.current !== key) return;
     const paths = attachments.map((a) => a.path);
     const timer = window.setTimeout(() => {
-      writeComposerDraft(key, { text: value, paths, quote });
+      writeComposerDraft(key, {
+        text: value,
+        paths,
+        quote,
+        annotations: annotations.length > 0 ? [...annotations] : undefined,
+      });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [draftKey, value, attachments, quote]);
+  }, [draftKey, value, attachments, quote, annotations]);
 
   // 看图标注台（2026-10-23 用户：点图只能放大、看不着编辑消息）：点缩略图在输入框上方展开、盖住对话区，
   // 输入框照常能写；再点一次同一张或 Esc 收起
@@ -1520,7 +1555,8 @@ export default function ChatComposer({
   // 超出九行高度时滚动条同侧栏树（滚时出现、停下消失）、按还能往哪边滚给上下沿渐隐，右上角给「展开」写长文 ----
   const { expanded, setExpanded, toggleExpanded, fade, onScroll: onTextareaScroll } = useComposerAutoGrow(ref, value);
 
-  const canSubmit = !disabled && !busy && (value.trim() !== "" || attachments.length > 0 || quote !== null);
+  const canSubmit =
+    !disabled && !busy && (value.trim() !== "" || attachments.length > 0 || quote !== null || annotations.length > 0);
   const showStop = Boolean(
     running && onInterrupt && !busy && (stopViaChannel || agentId == null || escInterruptSafe(agentId)),
   );
@@ -1529,11 +1565,12 @@ export default function ChatComposer({
   // raw：斜杠命令原样写进终端，不套出图那一行；immediate：回合进行中 ⌘/Ctrl+Enter 走立即发送通道
   async function submit(override?: string, raw = false, immediate = false) {
     const text = (override ?? value).trim();
-    if ((!text && attachments.length === 0 && !quote) || disabled || busy || submittingRef.current) return;
+    const pendingAnns = raw ? [] : [...annotationsRef.current];
+    if ((!text && attachments.length === 0 && !quote && pendingAnns.length === 0) || disabled || busy || submittingRef.current) return;
     if (dictating) stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
-    if (onAside && !raw && attachments.length === 0 && !quote) {
+    if (onAside && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {
       const btw = parseBtwInput(text);
       if (btw) {
         setValue("");
@@ -1601,19 +1638,25 @@ export default function ChatComposer({
       // 图片附件按绝对路径追加在正文后（一行一个）：路径文本是九家 CLI 通吃的图片输入方式，
       // 会话文件记下这行路径，回放/聊天层据此渲染内嵌图片卡；有意见框时同步附上百分比坐标
       const boxNoteLine = boxNotes.length > 0 ? `（标注位置：${boxNotes.join("；")}）` : "";
-      const joined = [sessionCtx, quote ? quotePayload(quote, text) : text, boxNoteLine, ...paths]
+      const bodyWithQuote = quote ? quotePayload(quote, text) : text;
+      const bodyWithAnns = pendingAnns.length > 0 ? formatAnnotationsPayload(pendingAnns, bodyWithQuote) : bodyWithQuote;
+      const annImgs = annotationImagePaths(pendingAnns);
+      const joined = [sessionCtx, bodyWithAnns, boxNoteLine, ...annImgs, ...paths]
         .filter(Boolean)
         .join("\n");
       const payload = imageHead ? `${imageHead}\n${joined}` : joined;
       // 先清空再发：写进终端要等 CLI 能收键、多行正文粘进去后还要等 0.65 秒才按提交，原先等发完才清空，
       // 字在框里停一下才走（2026-10-25 用户：不够丝滑）。发失败再放回去——人这时已经接着打了字就不覆盖
-      const sent = { value, attachments: attachmentsRef.current, quote, linkedSessions: currentLinked };
+      const sent = { value, attachments: attachmentsRef.current, quote, linkedSessions: currentLinked, annotations: pendingAnns };
       setValue("");
       setQuote(null);
       setLinkedSessions([]);
       setSlashDismissed(false);
       setViewing(null);
       setAttachments([]);
+      if (pendingAnns.length > 0 && annScopeRef.current) {
+        useChatAnnotationsStore.getState().clear(annScopeRef.current);
+      }
       // 发出后保持光标留在输入框（包括鼠标点发送钮），人可以立刻接着打下一句
       if (!disabled) ref.current?.focus();
       const sender = immediate && onImmediateSend ? onImmediateSend : onSend;
@@ -1625,6 +1668,9 @@ export default function ChatComposer({
         setAttachments((cur) => (cur.length === 0 ? sent.attachments : cur));
         setQuote((cur) => cur ?? sent.quote);
         setLinkedSessions((cur) => (cur.length === 0 ? sent.linkedSessions : cur));
+        if (sent.annotations.length > 0 && annScopeRef.current) {
+          useChatAnnotationsStore.getState().restore(annScopeRef.current, sent.annotations);
+        }
         return;
       }
       clearComposerDraft(draftKey);
@@ -1751,7 +1797,7 @@ export default function ChatComposer({
                 awaiting={Boolean(petAwaiting)}
                 effortHigh={effortTone === "high" || effortTone === "extra"}
                 effortTone={effortTone}
-                yielding={Boolean(meterPreview || queueTray || quote || petYielding)}
+                yielding={Boolean(meterPreview || queueTray || quote || annotations.length > 0 || petYielding)}
                 onDisable={() => {
                   void useAppStore
                     .getState()
@@ -1771,6 +1817,21 @@ export default function ChatComposer({
                 onDiscard={stash.discardStash}
                 testId="composer-stash-bar"
               />
+              {annScope && (
+                <ChatAnnotationTray
+                  annotations={annotations}
+                  onUpdateComment={(id, comment) => useChatAnnotationsStore.getState().updateComment(annScope, id, comment)}
+                  onRemove={(id) => useChatAnnotationsStore.getState().remove(annScope, id)}
+                  onClear={() => useChatAnnotationsStore.getState().clear(annScope)}
+                  onLocate={
+                    onOpenQuoteFile
+                      ? (ann) => {
+                          if (ann.filePath) onOpenQuoteFile(ann.filePath, ann.line ?? null);
+                        }
+                      : undefined
+                  }
+                />
+              )}
               {quote && <div className="mb-2 rounded-md border-l-2 border-cta-bd bg-inset px-3 py-1.5 text-xs text-l2" aria-label="引用草稿">
                 <div className="flex items-center gap-1.5">
                   <Quote size={13} className="shrink-0 text-l3" aria-hidden="true" />
@@ -2240,6 +2301,7 @@ export default function ChatComposer({
                 !value &&
                 attachments.length === 0 &&
                 !quote &&
+                annotations.length === 0 &&
                 slashList.length === 0 &&
                 mentionHits.length === 0 &&
                 onEditLatestQueued?.()
@@ -2315,7 +2377,7 @@ export default function ChatComposer({
               }
               // 生成中按 ⌘/Ctrl+Enter：有内容直接立即发送（停当前轮并发这一句）；空框触发当前队首「立即发送」
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.shiftKey && running) {
-                const empty = !value.trim() && attachments.length === 0 && !quote;
+                const empty = !value.trim() && attachments.length === 0 && !quote && annotations.length === 0;
                 if (empty) {
                   if (onTriggerQueuedSendNow?.()) {
                     e.preventDefault();

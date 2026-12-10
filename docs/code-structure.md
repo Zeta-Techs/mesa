@@ -36,7 +36,8 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，3000 行左
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、实时思考/正文预览、
                              # 额度续发与决策卡、底部渐隐与「回到最新」浮钮，并预留 topBar 与 multipartyTimeline 槽位供多人对话接入
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
-                             # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
+                             # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
+components/ChatAnnotationTray.tsx # 聊天输入框上方的统一待发批注折叠条（ChatComposer 挂载）：紧凑展示「N 条批注」与最新摘要，展开后支持逐条行内编辑、定位跳回文件与单条删除，随消息结构化统一发出
 components/ComposerAura.tsx # 输入框上方用量悬停光学刻度仪表与状态外壳（ChatComposer / TerminalLaunchPanel / ProjectAssistantPanel / OwnerDmView 共用，1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
 components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（2026-12-06）：像素黑猫 / 像素小桌机，单击阻尼回弹冒泡、1.8s 连点 3 下解锁专注光环彩蛋、双击换装、拖拽沿框散步、45s 闲置打盹、按昼夜时段切微道具，看刻度读数或展开右下菜单时自动淡退让位；纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
 components/NewChatOverviewCard.tsx # 新对话居中科研概览卡（2026-12-06）：概览（6 格 KPI + 26 周紧凑热力图 + 趣味文献换算）/ 模型（前 5 排行）/ 配额（订阅窗口 + 网关余额）三标签，全量直连现有后端用量与配额接口，支持右上收起与跳转明细；纯逻辑在 new-chat-overview.ts（tests/new-chat-overview.test.ts）
@@ -246,6 +247,7 @@ components/HistoryOverlay.tsx  # 「保存历史」全宽只读覆盖层（Proje
                              #   schematic-forge 渲出的 PPTX：figurePreview 显示同名 PNG，PPTX 更新时标「生成时的预览」
   components/OfficePdfView.tsx # Word / 幻灯经 LibreOffice 转出的 PDF 视图（原文件改了重转）
 components/SelectionFloatBar.tsx  # 选区浮动动作条（PdfPreview / FilePreviewEditor / PdfContinuousView 共用）：容器内选中文字就在选区末端下方出按钮条、失选即收；pinned=true 时不随失选收（审阅划选后浮条里直接写意见，点进输入框选区被抢也不丢）；按钮由调用方 children 给，须 onMouseDown preventDefault 保住选区、click 时再读 window.getSelection；FloatBarOverflow = 浮动条 ⋯ 溢出菜单（低频动作收这里，主条只留一个蓝色主钮）；useDistillSkill = ⋯ 里的「✦ 沉淀为技能…」项（ai_distill_skill 出草稿跳技能页预填新建）
+components/SelectionCommentBar.tsx # 右栏文档（Markdown 阅读态 / PDF / Monaco 代码与编辑态）划选就地批注与快捷键组件：InlineCommentForm 就地批注输入、useReadOnlySelectionHotkeys（只读区 C 批注 / ⌘L 引用）、MonacoSelectionCommentFloat（代码编辑区划选批注与带行号 ⌘L 引用，不劫持单键 C）
   components/NotebookPreview.tsx # Jupyter 笔记本按单元预览（Markdown / 高亮代码 / 输出文字图表格报错），「源码」切回编辑器
 components/HtmlPreview.tsx  # 本地 HTML 沙箱预览（FilePreviewEditor 唯一消费者）：整页经 html_preview_put 换 mesa-html 地址进不透明源 iframe（HTML_IFRAME_SANDBOX），脚本照跑、隔离靠协议给的 CSP；相对 CSS / 脚本经 read_file_preview 内联、本地图换 data URL；编辑器只读到 256KB 时另读整份再渲染（自包含报告动辄几 MB，截半排不出来）；拼装纯逻辑在 html-preview.ts
   components/MediaPreview.tsx # 音视频预览：grant_media_url 放行后经 asset 协议流式播放，放不了的编码提示系统打开
@@ -1278,7 +1280,8 @@ chrome-opacity.ts          # 侧栏/顶栏罩色挡位（CHROME_OPACITIES 0–10
                              # 不可见分隔符拼 profile id 与模型名；agentLabel 把内部 id 换展示名（tests/ai-profile-choice.test.ts）
   settings-storage.ts        # 设置「本机占用」卡纯逻辑：按归属分组（Mesa 数据 / 工作副本）、组根 ~ 折叠、相对名、
                              #   总计与「≥」下限标记、快照清理确认文案（tests/settings-storage.test.ts）
-  chat-navigation.ts        # 聊天引用与检索纯逻辑：上游 id / 完整内容签名核对引用来源和原文区间，歧义不定位；搜索命中覆盖文本与工具块，向前分页保持命中键（tests 同名）
+  chat-navigation.ts        # 聊天引用与检索纯逻辑：上游 id / 完整内容签名核对引用来源和原文区间，歧义不定位；makeFileQuote 支持右侧文档/代码/PDF 引用；搜索命中覆盖文本与工具块，向前分页保持命中键（tests 同名）
+  chat-annotations.ts       # 统一待发批注池纯逻辑与 Zustand 状态库（useChatAnnotationsStore，tests/chat-annotations.test.ts）：统一承接右侧文档/代码/PDF 划选批注与图片原位框选批注，按对话作用域隔离并随 composer-drafts 持久化，提供结构化发送拼装与按文件高亮筛选
   components/ChatSearch.tsx # 活跃聊天搜索条：标明已读取范围、按消息切换命中、按需加载历史，定位交给 ChatSurface / ConversationView
   chat-copy.ts              # 聊天正文按渲染后的样子取纯文本：公式还原 $TeX$（renderMathInto 记的 data-tex）、表格制表符分列、代码块保留缩进、按钮 / 代码块头栏 / data-copy-skip 不带；选区扩到整条公式、整表复制、富文本那份清类名（tests 同名）
   components/ChatSelectionBar.tsx # 选中对话文字时浮在选区上的小条（复制 / 复制 LaTeX / 复制表格 / 引用追问）并接管该对话容器内的 ⌘C；ConversationView 片段末尾挂一个隐形锚认容器（不能夹在虚拟窗口两块占位之间）

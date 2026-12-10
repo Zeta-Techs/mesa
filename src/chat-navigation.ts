@@ -30,16 +30,22 @@ export function makeChatQuote(sources: readonly ChatMessageDto[], sourceText: st
   return { sourceKeys: sources.map(messageIdentity), sourceText, text, range: unique ? { start, end: start + text.length } : null };
 }
 
-/** 右栏文档 / PDF 划选引用：收进输入框上方的引用条，不把整段 `>` 灌进打字框 */
+/** 右栏文档 / 代码 / PDF 划选引用：收进输入框上方的引用条，不把整段 `>` 灌进打字框 */
 export function makeFileQuote(
   selection: string,
   fileName: string,
-  opts?: { filePath?: string; page?: number; maxChars?: number },
+  opts?: { filePath?: string; page?: number; line?: number; endLine?: number; maxChars?: number },
 ): ChatQuote {
   const trimmed = selection.trim();
   const limit = opts?.maxChars ?? 4000;
   const text = trimmed.length > limit ? `${trimmed.slice(0, limit)}…` : trimmed;
-  const sourceLabel = opts?.page ? `${fileName} · 第 ${opts.page} 页` : fileName;
+  const sourceLabel = opts?.page
+    ? `${fileName} · 第 ${opts.page} 页`
+    : opts?.line && opts.line > 0
+      ? opts.endLine && opts.endLine > opts.line
+        ? `${fileName}:${opts.line}-${opts.endLine}`
+        : `${fileName}:${opts.line}`
+      : fileName;
   return {
     sourceKeys: [],
     sourceText: text,

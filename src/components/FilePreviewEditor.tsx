@@ -29,6 +29,7 @@ import {
   List,
   ListTodo,
   Maximize,
+  MessageSquarePlus,
   Quote,
   Search,
   Strikethrough,
@@ -37,6 +38,18 @@ import {
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import SelectionFloatBar, { FloatBarOverflow, useDistillSkill, FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import {
+  FloatKeycap,
+  InlineCommentForm,
+  MonacoSelectionCommentFloat,
+  useReadOnlySelectionHotkeys,
+} from "./SelectionCommentBar";
+import {
+  EMPTY_ANNOTATIONS,
+  makeTextAnnotation,
+  textAnnotationsForFile,
+  useChatAnnotationsStore,
+} from "../chat-annotations";
 import ChatImageViewer from "./ChatImageViewer";
 import type { ImageStageMode } from "../chat-image";
 import { saveImgSrcToTemp } from "../clipboard-image";
@@ -222,6 +235,7 @@ function MarkdownView({
   root,
   onDiscuss,
   onAnnotate,
+  chatAnnotationScope,
   onEditImageInChat,
   onOpenFile,
   onJumpToSource,
@@ -274,9 +288,12 @@ function MarkdownView({
     text: string,
     fileName: string,
     send?: boolean,
+    meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
   /** 审阅划选：把选段和批注收进意见框。返回字符串为提示；返回 null 表示已追加 */
   onAnnotate?: ReviewAnnotate;
+  /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启就地「批注 (C) / 引用 (⌘L)」与正文持久高亮 */
+  chatAnnotationScope?: string | null;
   /** 对话页右栏预览：点正文内嵌图片看大图灯箱后可一键送进左侧聊天标注台 */
   onEditImageInChat?: (absPath: string, leadText?: string, mode?: ImageStageMode) => void;
   /** 相对链接的打开去向（阅读区笔记栏原地打开）；缺省走 store previewReq 终端页预览 */
@@ -552,6 +569,7 @@ function MarkdownView({
   const [hint, setHint] = useState<string | null>(null);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [annotateComment, setAnnotateComment] = useState("");
+  const [chatCommenting, setChatCommenting] = useState(false);
   const [imageMark, setImageMark] = useState<{ url: string; name: string } | null>(null);
   const [viewingImg, setViewingImg] = useState<string | null>(null);
   const pendingExcerptRef = useRef("");
@@ -571,6 +589,7 @@ function MarkdownView({
   }, []);
   useEffect(() => {
     setAnnotateComment("");
+    setChatCommenting(false);
     setImageMark(null);
     // 换文件：记住的选段与高亮指着旧文正文，一并清掉
     pendingExcerptRef.current = "";
@@ -651,24 +670,79 @@ function MarkdownView({
     (document.activeElement as HTMLElement | null)?.blur?.();
   }
 
-  // 加过意见的段落：按意见栏里的引文反找正文，淡蓝底标出（CSS 自定义高亮，不改正文 DOM）。
+  /** 对话页右栏聊天模式：点「批注」或按 `C` 打开就地批注框，记住选段并保住蓝色高亮 */
+  function openChatComment() {
+    if (!chatAnnotationScope || onAnnotate) return;
+    const sel = window.getSelection();
+    const raw = sel?.toString().trim() ?? "";
+    if (!raw) return;
+    pendingExcerptRef.current = raw;
+    if (sel && sel.rangeCount > 0) pendingRangeRef.current = sel.getRangeAt(0).cloneRange();
+    showPickedHighlight(true);
+    setChatCommenting(true);
+  }
+
+  function commitChatComment(comment: string) {
+    if (!chatAnnotationScope) return;
+    const excerpt = pendingExcerptRef.current || window.getSelection()?.toString().trim() || "";
+    if (!excerpt) {
+      cancelChatComment();
+      return;
+    }
+    const total = useChatAnnotationsStore.getState().add(
+      chatAnnotationScope,
+      makeTextAnnotation({ excerpt, comment, fileName, filePath }),
+    );
+    showHint(`已加入批注（共 ${total} 条），可在聊天框上方查看并统一发送`);
+    cancelChatComment();
+  }
+
+  function cancelChatComment() {
+    setChatCommenting(false);
+    pendingExcerptRef.current = "";
+    pendingRangeRef.current = null;
+    showPickedHighlight(false);
+    window.getSelection()?.removeAllRanges();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+
+  useReadOnlySelectionHotkeys({
+    enabled: Boolean(chatAnnotationScope && !onAnnotate && !chatCommenting),
+    containerRef: scrollRef,
+    withinSelector: ".md-body",
+    onComment: openChatComment,
+    onQuote: onDiscuss ? () => discuss(false) : undefined,
+  });
+
+  // 加过意见的段落：按审阅意见栏或聊天待发批注池反找正文，淡蓝底标出（CSS 自定义高亮，不改正文 DOM）。
   // 放在代码块包裹、页码链接化之后执行，并在引用胶囊与公式异步落位后重刷，避免节点替换使 Range 失效
   const reviewQuotes = useContext(ReviewQuotesContext);
+  const chatAnnotations = useChatAnnotationsStore(
+    (s) => (chatAnnotationScope ? s.byScope[chatAnnotationScope] : undefined) ?? EMPTY_ANNOTATIONS,
+  );
   const applyReviewHighlights = useCallback(() => {
     const owner = highlightOwnerRef.current!;
     const host = bodyRef.current;
-    if (!host || !onAnnotate) {
+    if (!host || (!onAnnotate && !chatAnnotationScope)) {
       setReviewHighlight("review-done", owner, []);
       return;
     }
     const ranges: Range[] = [];
-    for (const item of reviewQuotes) {
-      if (item.file !== fileName) continue;
-      const range = findQuoteRange(host, item.quote);
-      if (range) ranges.push(range);
+    if (onAnnotate) {
+      for (const item of reviewQuotes) {
+        if (item.file !== fileName) continue;
+        const range = findQuoteRange(host, item.quote);
+        if (range) ranges.push(range);
+      }
+    }
+    if (chatAnnotationScope) {
+      for (const item of textAnnotationsForFile(chatAnnotations, filePath, fileName, IS_WINDOWS)) {
+        const range = findQuoteRange(host, item.excerpt);
+        if (range) ranges.push(range);
+      }
     }
     setReviewHighlight("review-done", owner, ranges);
-  }, [reviewQuotes, fileName, onAnnotate]);
+  }, [reviewQuotes, chatAnnotations, filePath, fileName, onAnnotate, chatAnnotationScope]);
 
   // 每次 layout 都扫剩余 [data-md-src]：父级重绘若把 innerHTML 盖回占位，
   // deps 不变就不会进这个 effect，图会永远停在「图片加载中」。
@@ -978,12 +1052,22 @@ function MarkdownView({
             <MermaidDiagrams hostRef={bodyRef} html={html} />
           </Suspense>
         )}
-        {(onDiscuss || onAnnotate) && (
+        {(onDiscuss || onAnnotate || chatAnnotationScope) && (
           <SelectionFloatBar
             containerRef={scrollRef}
             withinSelector=".md-body"
-            reserveWidth={onAnnotate && onDiscuss ? 640 : onAnnotate ? 340 : 320}
-            pinned={annotateComment.trim().length > 0}
+            reserveWidth={
+              chatCommenting
+                ? 340
+                : onAnnotate && onDiscuss
+                  ? 640
+                  : onAnnotate
+                    ? 340
+                    : chatAnnotationScope
+                      ? 220
+                      : 320
+            }
+            pinned={annotateComment.trim().length > 0 || chatCommenting}
           >
             {onAnnotate && (
               <span className="flex items-center gap-1">
@@ -1035,27 +1119,66 @@ function MarkdownView({
                 </button>
               </span>
             )}
-            {onDiscuss && (
-              <>
-                <button
-                  type="button"
-                  // preventDefault 保住选区，click 时才读文字
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => discuss()}
-                  className={FLOAT_BTN_PRIMARY}
-                >
-                  ◈ 讨论/改写此段
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => discuss(true)}
-                  className={FLOAT_BTN}
-                >
-                  ↵ 直接发送
-                </button>
-                <FloatBarOverflow items={[distillItem]} />
-              </>
+            {!onAnnotate && chatAnnotationScope ? (
+              chatCommenting ? (
+                <InlineCommentForm onSubmit={commitChatComment} onCancel={cancelChatComment} />
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={openChatComment}
+                    title="在选段旁就地写批注，可攒多条一起发给 AI（快捷键 C）"
+                    className={FLOAT_BTN_PRIMARY}
+                  >
+                    <MessageSquarePlus size={12} strokeWidth={1.9} aria-hidden="true" />
+                    批注
+                    <FloatKeycap>C</FloatKeycap>
+                  </button>
+                  {onDiscuss && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => discuss()}
+                      title={`把选段放到聊天框上方引用条（快捷键 ${IS_MAC ? "⌘L" : "Ctrl+L"}）`}
+                      className={FLOAT_BTN}
+                    >
+                      <Quote size={12} strokeWidth={1.9} aria-hidden="true" />
+                      引用
+                      <FloatKeycap>{IS_MAC ? "⌘L" : "Ctrl+L"}</FloatKeycap>
+                    </button>
+                  )}
+                  <FloatBarOverflow
+                    items={[
+                      ...(onDiscuss ? [{ label: "↵ 直接发送", run: () => discuss(true) }] : []),
+                      distillItem,
+                    ]}
+                  />
+                </>
+              )
+            ) : (
+              onDiscuss && (
+                <>
+                  <button
+                    type="button"
+                    // preventDefault 保住选区，click 时才读文字
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => discuss()}
+                    className={FLOAT_BTN_PRIMARY}
+                  >
+                    ◈ 讨论/改写此段
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => discuss(true)}
+                    className={FLOAT_BTN}
+                  >
+                    ↵ 直接发送
+                  </button>
+                  <FloatBarOverflow items={[distillItem]} />
+                </>
+              )
             )}
           </SelectionFloatBar>
         )}
@@ -1229,6 +1352,7 @@ function TextFilePreviewEditor({
   revealNonce,
   onDiscuss,
   onAnnotate,
+  chatAnnotationScope,
   onEditImageInChat,
   annotateCopy,
   readOnly,
@@ -1264,14 +1388,17 @@ function TextFilePreviewEditor({
   /** 打开后滚到这一行。终端路径点击与右侧文件栏对照传入。 */
   revealLine?: number | null;
   revealNonce?: number;
-  /** md 阅读视图选段「◈ 讨论/改写此段」：写入活跃终端输入（send=true 直接发送）；返回 null 已写入，否则为提示 */
+  /** md 阅读视图 / 代码选段引用：写入对话引用条或活跃终端输入（send=true 直接发送） */
   onDiscuss?: (
     text: string,
     fileName: string,
     send?: boolean,
+    meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
   /** 审阅划选「加进意见」：选段和批注追加到意见框 */
   onAnnotate?: ReviewAnnotate;
+  /** 对话页右栏聊天模式下的待发批注池作用域（tabId） */
+  chatAnnotationScope?: string | null;
   /** 对话页右栏预览：点正文内嵌图或图片文件后一键送进左侧聊天标注台 */
   onEditImageInChat?: (absPath: string, leadText?: string, mode?: ImageStageMode) => void;
   annotateCopy?: AnnotateCopy;
@@ -1303,6 +1430,20 @@ function TextFilePreviewEditor({
   hideBranchBadge?: boolean;
 }) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [monacoEditor, setMonacoEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [editorHint, setEditorHint] = useState<string | null>(null);
+  const editorHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showEditorHint = useCallback((msg: string) => {
+    setEditorHint(msg);
+    if (editorHintTimerRef.current) clearTimeout(editorHintTimerRef.current);
+    editorHintTimerRef.current = setTimeout(() => setEditorHint(null), 3000);
+  }, []);
+  useEffect(
+    () => () => {
+      if (editorHintTimerRef.current) clearTimeout(editorHintTimerRef.current);
+    },
+    [],
+  );
   // 编辑器宿主节点独立于 React 渲染树：沉浸编辑切换只移动 DOM 节点，
   // Monaco 实例、undo 栈、dirty 与光标全部保留（React 重挂会丢实例）
   const hostElRef = useRef<HTMLDivElement | null>(null);
@@ -1711,6 +1852,7 @@ function TextFilePreviewEditor({
       },
     });
     editorRef.current = ed;
+    setMonacoEditor(ed);
     const sub = ed.onDidChangeModelContent(() => {
       if (applyingExternalRef.current) return;
       dirtyRef.current = true;
@@ -1754,6 +1896,7 @@ function TextFilePreviewEditor({
       sub.dispose();
       ed.dispose();
       editorRef.current = null;
+      setMonacoEditor(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
@@ -2575,6 +2718,7 @@ function TextFilePreviewEditor({
         )
       )}
       {pasteNote && <p className="px-3 py-1 text-xs text-l3">{pasteNote}</p>}
+      {editorHint && <p className="shrink-0 bg-strip px-3 py-1 text-xs text-l3">{editorHint}</p>}
       {mode === "read" && ready && (
         isHtml ? (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -2590,6 +2734,7 @@ function TextFilePreviewEditor({
             root={root}
             onDiscuss={onDiscuss}
             onAnnotate={onAnnotate}
+            chatAnnotationScope={chatAnnotationScope}
             onEditImageInChat={onEditImageInChat}
             annotateCopy={annotateCopy}
             onOpenFile={onOpenFile}
@@ -2611,6 +2756,26 @@ function TextFilePreviewEditor({
           阅读态仅隐藏、沉浸编辑时移到覆盖层槽位——未保存改动/光标/undo 全程不丢，
           外部刷新与 dirty 语义沿用现有 watcher 链路不变 */}
       <div ref={normalSlotRef} className="contents" />
+      {!onAnnotate && (chatAnnotationScope || onDiscuss) && (
+        <MonacoSelectionCommentFloat
+          editor={monacoEditor}
+          hostEl={hostElRef.current}
+          visible={ready && mode === "edit"}
+          fileName={path.split(/[\\/]/).pop() ?? path}
+          filePath={path}
+          annotationScope={chatAnnotationScope ?? null}
+          onQuote={
+            onDiscuss
+              ? (selected, fName, meta) => {
+                  void Promise.resolve(onDiscuss(selected, fName, false, meta)).then((err) => {
+                    showEditorHint(err ?? "已引用到对话输入框，接着写你的意见后发送");
+                  });
+                }
+              : undefined
+          }
+          onHint={showEditorHint}
+        />
+      )}
       {immersive && (
         <div className="fixed inset-0 z-30 flex min-h-0 flex-col bg-canvas">
           <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-strip px-3 py-2 text-xs">
@@ -2712,6 +2877,7 @@ function TextFilePreviewEditor({
                 root={root}
                 onDiscuss={onDiscuss}
                 onAnnotate={onAnnotate}
+                chatAnnotationScope={chatAnnotationScope}
                 onEditImageInChat={onEditImageInChat}
                 annotateCopy={annotateCopy}
                 onOpenFile={onOpenFile}

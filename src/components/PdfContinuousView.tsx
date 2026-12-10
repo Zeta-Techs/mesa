@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import SelectionFloatBar, { FloatBarOverflow, FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import { FloatKeycap, InlineCommentForm, useReadOnlySelectionHotkeys } from "./SelectionCommentBar";
+import { makeTextAnnotation, useChatAnnotationsStore } from "../chat-annotations";
+import { MessageSquarePlus, Quote } from "lucide-react";
 import { HoverTip } from "./HoverTip";
 import { IS_MAC } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
@@ -138,6 +141,7 @@ function PdfContinuousView({
   cwdHint,
   onAskAi,
   askAs,
+  chatAnnotationScope,
   onBack,
   onCaptureAgent,
   onCaptureNote,
@@ -173,6 +177,8 @@ function PdfContinuousView({
   ) => string | null | Promise<string | null>;
   /** 选段主钮改作别的用途（阅读区抽查 =「记下」）：换按钮字与回执，且不出「↵ 直接发送」 */
   askAs?: { label: string; done: string };
+  /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启就地「批注 (C) / 引用 (⌘L)」 */
+  chatAnnotationScope?: string | null;
   /** 加载失败/被白名单拒绝时错误条上的「← 返回」 */
   onBack?: () => void;
   /** 圈选截图「◈ 发给 Agent」：返回 null 成功，否则为要展示的提示（批次 B2） */
@@ -1552,6 +1558,41 @@ function PdfContinuousView({
     window.getSelection()?.removeAllRanges();
   }
 
+  const [chatCommenting, setChatCommenting] = useState<{ text: string; page: number } | null>(null);
+  useEffect(() => setChatCommenting(null), [path]);
+
+  function openChatComment() {
+    if (!chatAnnotationScope || onAddAnnotation || askAs) return;
+    const excerpt = selectedExcerpt();
+    if (!excerpt) return;
+    setChatCommenting(excerpt);
+  }
+
+  function commitChatComment(comment: string) {
+    if (!chatAnnotationScope || !chatCommenting) return;
+    const total = useChatAnnotationsStore.getState().add(
+      chatAnnotationScope,
+      makeTextAnnotation({
+        excerpt: chatCommenting.text,
+        comment,
+        fileName,
+        filePath: path,
+        page: chatCommenting.page,
+      }),
+    );
+    showHint(`已加入批注（共 ${total} 条），可在聊天框上方查看并统一发送`);
+    setChatCommenting(null);
+    clearSelection();
+  }
+
+  useReadOnlySelectionHotkeys({
+    enabled: Boolean(chatAnnotationScope && !onAddAnnotation && !askAs && !chatCommenting),
+    containerRef: scrollRef,
+    withinSelector: "[data-page-num]",
+    onComment: openChatComment,
+    onQuote: onAskAi ? () => askAi(false) : undefined,
+  });
+
   function askAi(send?: boolean) {
     const excerpt = selectedExcerpt();
     if (!excerpt) return;
@@ -2462,72 +2503,111 @@ function PdfContinuousView({
               </div>
             </div>
           )}
-          {(onAskAi || onTranslate || onAddGlossary || onOrganize || onAddAnnotation) && (
-            // 主钮（译 / 高亮 / ◈ 问 AI / ＋生词 / ⋯）并排的宽度预留约 320px，避免右缘溢出
+          {(onAskAi || onTranslate || onAddGlossary || onOrganize || onAddAnnotation || chatAnnotationScope) && (
+            // 主钮（译 / 高亮 / 批注 / 引用 / ◈ 问 AI / ＋生词 / ⋯）并排预留宽度，避免右缘溢出
             <SelectionFloatBar
               containerRef={scrollRef}
               withinSelector="[data-page-num]"
-              reserveWidth={320}
+              reserveWidth={chatCommenting ? 340 : 320}
+              pinned={chatCommenting !== null}
             >
-              {onTranslate && (
-                <button
-                  type="button"
-                  // preventDefault 保住选区，click 时才读文字
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={translateSelection}
-                  className={FLOAT_BTN}
-                >
-                  译
-                </button>
-              )}
-              {onAddAnnotation && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void annotateSelection()}
-                  className={FLOAT_BTN}
-                >
-                  高亮
-                </button>
-              )}
-              {onAskAi && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => askAi()}
-                  className={FLOAT_BTN_PRIMARY}
-                >
-                  {askAs?.label ?? "◈ 问 AI"}
-                </button>
-              )}
-              {onAddGlossary && (
-                <SelectionGate max={60}>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={openGlossaryCard}
-                    className={FLOAT_BTN}
-                  >
-                    ＋ 生词
-                  </button>
-                </SelectionGate>
-              )}
-              <FloatBarOverflow
-                items={[
-                  ...(onAddAnnotation ? [{ label: "＋ 批注…", run: openAnnotCard }] : []),
-                  ...(onAskAi && !askAs ? [{ label: "↵ 直接发送", run: () => askAi(true) }] : []),
-                ]}
-              />
-              {onOrganize && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void organize()}
-                  disabled={organizing}
-                  className={`${FLOAT_BTN_PRIMARY} disabled:opacity-60`}
-                >
-                  {organizing ? "整理中…" : "整理为笔记"}
-                </button>
+              {chatCommenting ? (
+                <InlineCommentForm
+                  onSubmit={commitChatComment}
+                  onCancel={() => {
+                    setChatCommenting(null);
+                    clearSelection();
+                  }}
+                />
+              ) : (
+                <>
+                  {onTranslate && (
+                    <button
+                      type="button"
+                      // preventDefault 保住选区，click 时才读文字
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={translateSelection}
+                      className={FLOAT_BTN}
+                    >
+                      译
+                    </button>
+                  )}
+                  {onAddAnnotation && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void annotateSelection()}
+                      className={FLOAT_BTN}
+                    >
+                      高亮
+                    </button>
+                  )}
+                  {chatAnnotationScope && !onAddAnnotation && !askAs && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={openChatComment}
+                      title="就地写批注，可攒多条一起发给 AI（快捷键 C）"
+                      className={FLOAT_BTN_PRIMARY}
+                    >
+                      <MessageSquarePlus size={12} strokeWidth={1.9} aria-hidden="true" />
+                      批注
+                      <FloatKeycap>C</FloatKeycap>
+                    </button>
+                  )}
+                  {onAskAi && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => askAi()}
+                      title={
+                        chatAnnotationScope && !onAddAnnotation && !askAs
+                          ? `把选段放到聊天框上方引用条（快捷键 ${IS_MAC ? "⌘L" : "Ctrl+L"}）`
+                          : undefined
+                      }
+                      className={chatAnnotationScope && !onAddAnnotation && !askAs ? FLOAT_BTN : FLOAT_BTN_PRIMARY}
+                    >
+                      {chatAnnotationScope && !onAddAnnotation && !askAs ? (
+                        <>
+                          <Quote size={12} strokeWidth={1.9} aria-hidden="true" />
+                          引用
+                          <FloatKeycap>{IS_MAC ? "⌘L" : "Ctrl+L"}</FloatKeycap>
+                        </>
+                      ) : (
+                        askAs?.label ?? "◈ 问 AI"
+                      )}
+                    </button>
+                  )}
+                  {onAddGlossary && (
+                    <SelectionGate max={60}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={openGlossaryCard}
+                        className={FLOAT_BTN}
+                      >
+                        ＋ 生词
+                      </button>
+                    </SelectionGate>
+                  )}
+                  <FloatBarOverflow
+                    items={[
+                      ...(onAddAnnotation ? [{ label: "＋ 批注…", run: openAnnotCard }] : []),
+                      ...(onAskAi && !askAs ? [{ label: "↵ 直接发送", run: () => askAi(true) }] : []),
+                    ]}
+                  />
+                  {onOrganize && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void organize()}
+                      disabled={organizing}
+                      className={`${FLOAT_BTN_PRIMARY} disabled:opacity-60`}
+                    >
+                      {organizing ? "整理中…" : "整理为笔记"}
+                    </button>
+                  )}
+                </>
               )}
             </SelectionFloatBar>
           )}

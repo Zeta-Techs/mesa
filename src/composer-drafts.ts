@@ -5,6 +5,7 @@
  * - 发送成功立即清除；完全为空的草稿自动删键不占配额。
  */
 import type { ChatQuote } from "./chat-navigation.ts";
+import { sanitizeStoredAnnotations, type ChatAnnotation } from "./chat-annotations.ts";
 
 export const COMPOSER_DRAFTS_STORAGE_KEY = "mesa.composer.drafts.v1";
 export const COMPOSER_DRAFTS_CAP = 40;
@@ -15,6 +16,7 @@ export interface ComposerDraft {
   text: string;
   paths: string[];
   quote?: ChatQuote | null;
+  annotations?: ChatAnnotation[];
   updatedAt: number;
 }
 
@@ -88,9 +90,16 @@ function saveMap(
   }
 }
 
-export function isDraftEmpty(draft: Pick<ComposerDraft, "text" | "paths" | "quote"> | null | undefined): boolean {
+export function isDraftEmpty(
+  draft: Pick<ComposerDraft, "text" | "paths" | "quote" | "annotations"> | null | undefined,
+): boolean {
   if (!draft) return true;
-  return draft.text.trim() === "" && draft.paths.length === 0 && !draft.quote;
+  return (
+    draft.text.trim() === "" &&
+    draft.paths.length === 0 &&
+    !draft.quote &&
+    (!draft.annotations || draft.annotations.length === 0)
+  );
 }
 
 export function readComposerDraft(
@@ -103,8 +112,15 @@ export function readComposerDraft(
   const text = typeof hit.text === "string" ? hit.text : "";
   const paths = Array.isArray(hit.paths) ? hit.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
   const quote = hit.quote && typeof hit.quote === "object" ? hit.quote : null;
-  if (isDraftEmpty({ text, paths, quote })) return null;
-  return { text, paths, quote, updatedAt: typeof hit.updatedAt === "number" ? hit.updatedAt : 0 };
+  const annotations = sanitizeStoredAnnotations(hit.annotations);
+  if (isDraftEmpty({ text, paths, quote, annotations })) return null;
+  return {
+    text,
+    paths,
+    quote,
+    ...(annotations.length > 0 ? { annotations } : {}),
+    updatedAt: typeof hit.updatedAt === "number" ? hit.updatedAt : 0,
+  };
 }
 
 export function writeComposerDraft(
@@ -125,6 +141,7 @@ export function writeComposerDraft(
     text: draft.text,
     paths: draft.paths,
     ...(draft.quote ? { quote: draft.quote } : {}),
+    ...(draft.annotations && draft.annotations.length > 0 ? { annotations: draft.annotations } : {}),
     updatedAt: draft.updatedAt ?? Date.now(),
   };
   saveMap(storage, map);

@@ -24,7 +24,8 @@ const bundle = await build({
       export {default as Picker} from './src/components/ChatProjectPicker';
       export {useAppStore} from './src/store';
       export {subscribeToasts} from './src/toast';
-      export {loadImageUrl, cachedImageUrl} from './src/image-cache';`,
+      export {loadImageUrl, cachedImageUrl} from './src/image-cache';
+      export {makeTextAnnotation, useChatAnnotationsStore} from './src/chat-annotations';`,
     resolveDir: process.cwd(),
     loader: "tsx",
   },
@@ -232,6 +233,8 @@ async function mount() {
     subscribeToasts,
     loadImageUrl,
     cachedImageUrl,
+    makeTextAnnotation,
+    useChatAnnotationsStore,
   } = compiled.exports;
   const el = dom.window.document.getElementById("root")!;
   const root = createRoot(el);
@@ -245,7 +248,7 @@ async function mount() {
   };
   const click = (text: string) => act(async () => button(text).click());
   return {
-    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, OverviewCard, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, subscribeToasts, loadImageUrl, cachedImageUrl,
+    h, act, el, host, render, button, click, Badge, Menu, Decision, Conversation, Composer, OverviewCard, ContextRing, ChatQuotaRing, useComposerMeterPreview, Picker, ChatSearch, useAppStore, subscribeToasts, loadImageUrl, cachedImageUrl, makeTextAnnotation, useChatAnnotationsStore,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -3672,6 +3675,105 @@ test("标注第 1 期：出图胶囊开启时正文切上方全宽、区分标�
       else delete (globalThis as Record<string, unknown>).Image;
     }
   } finally {
+    await ui.close();
+  }
+});
+
+test("标注第 2 期：输入框上方统一「N 条批注」折叠条支持展开编辑、定位、删单条、结构化发送与失败回滚", async () => {
+  const ui = await mount();
+  const scope = "tab-ann-ui";
+  const store = (ui as unknown as { useChatAnnotationsStore: typeof import("../src/chat-annotations").useChatAnnotationsStore }).useChatAnnotationsStore;
+  const makeAnn = (ui as unknown as { makeTextAnnotation: typeof import("../src/chat-annotations").makeTextAnnotation }).makeTextAnnotation;
+  store.getState().clear(scope);
+  try {
+    const sent: string[] = [];
+    const located: Array<[string, number | null | undefined]> = [];
+    let shouldFail = false;
+    const renderComposer = () =>
+      ui.render(
+        ui.h(ui.Composer, {
+          onSend: async (t: string) => {
+            if (shouldFail) return "网络断了";
+            sent.push(t);
+            return null;
+          },
+          cwd: "/proj",
+          draftKey: "tab:ann-ui",
+          annotationScope: scope,
+          onOpenQuoteFile: (p: string, line?: number | null) => located.push([p, line]),
+        }),
+      );
+
+    await renderComposer();
+    assert.equal(ui.el.querySelector('[aria-label="待发批注"]'), null, "无批注时不占高度");
+
+    await ui.act(async () => {
+      store.getState().add(
+        scope,
+        makeAnn({
+          excerpt: "4.10 审查报告",
+          comment: "原意见",
+          fileName: "user-guide.md",
+          filePath: "/proj/docs/user-guide.md",
+        }),
+      );
+      store.getState().add(
+        scope,
+        makeAnn({
+          excerpt: "const x = 1;",
+          comment: "改名",
+          fileName: "app.ts",
+          filePath: "/proj/src/app.ts",
+          line: 20,
+          endLine: 22,
+        }),
+      );
+    });
+
+    const tray = ui.el.querySelector('[aria-label="待发批注"]')!;
+    assert.ok(tray, "有批注时浮出紧凑折叠条");
+    assert.match(tray.textContent ?? "", /2 条批注/);
+    assert.match(tray.textContent ?? "", /app\.ts:20-22/);
+
+    // 展开批注列表：定位第 2 条、原地修改第 1 条意见、删除第 2 条
+    await ui.click("2 条批注");
+    const locateBtns = Array.from(tray.querySelectorAll<HTMLButtonElement>("button")).filter((b) => b.textContent === "定位");
+    assert.equal(locateBtns.length, 2);
+    await ui.act(async () => locateBtns[1].click());
+    assert.deepEqual(located, [["/proj/src/app.ts", 20]]);
+
+    await ui.act(async () => tray.querySelector<HTMLButtonElement>('button[aria-label="编辑第 1 条批注"]')!.click());
+    const editInput = tray.querySelector<HTMLInputElement>("input")!;
+    assert.equal(editInput.value, "原意见");
+    await ui.act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(editInput, "改成三句总结");
+      editInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await ui.act(async () => {
+      editInput.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    assert.match(tray.textContent ?? "", /改成三句总结/);
+
+    await ui.act(async () => tray.querySelector<HTMLButtonElement>('button[aria-label="删除第 2 条批注"]')!.click());
+    assert.match(tray.textContent ?? "", /1 条批注/);
+
+    // 发送失败时回滚保留批注
+    shouldFail = true;
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    assert.equal(sent.length, 0);
+    assert.equal(store.getState().byScope[scope]?.length, 1, "发失败时批注完整回滚");
+
+    // 正常发出（即使打字框为空也能直接发）
+    shouldFail = false;
+    await ui.act(async () => ui.el.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    assert.equal(sent.length, 1);
+    assert.equal(
+      sent[0],
+      "请按以下 1 条批注处理：\n\n1. 《user-guide.md》\n   > 4.10 审查报告\n   批注：改成三句总结",
+    );
+    assert.equal(ui.el.querySelector('[aria-label="待发批注"]'), null, "发完自动清空批注条");
+  } finally {
+    store.getState().clear(scope);
     await ui.close();
   }
 });

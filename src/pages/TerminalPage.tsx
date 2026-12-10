@@ -2466,15 +2466,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [injectToActiveAgent, focusedId, preview?.path],
   );
 
-  /** md 阅读视图选段「◈ 讨论/改写此段」：聊天模式非直发挂到输入框上方引用条，终端模式写入 PTY */
+  /** md / 代码选段引用：聊天模式非直发挂到输入框上方引用条，终端模式写入 PTY */
   const discussMdExcerpt = useCallback(
-    (text: string, fileName: string, send?: boolean): Promise<string | null> => {
-      const mode = surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current;
-      if (!send && mode === "chat" && focusedId) {
-        setChatInsertByTab((prev) => ({
-          ...prev,
-          [focusedId]: { text: "", send: false, token: Date.now(), quote: makeFileQuote(text, fileName, { filePath: preview?.path }) },
-        }));
+    (text: string, fileName: string, send?: boolean, meta?: { line?: number; endLine?: number }): Promise<string | null> => {
+      if (!send && (surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current) === "chat" && focusedId) {
+        const quote = makeFileQuote(text, fileName, { filePath: preview?.path, ...meta });
+        setChatInsertByTab((prev) => ({ ...prev, [focusedId]: { text: "", send: false, token: Date.now(), quote } }));
         return Promise.resolve(null);
       }
       const body = text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
@@ -6529,6 +6526,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               cwdHint={previewEffectiveRoot}
                               maxFitMultiplier={1.5}
                               onAskAi={askAiFromPdf}
+                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                               onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
                               onOrganize={organizePdfExcerpt}
                               onOpenReader={() => void openReaderForPdf(preview.path)}
@@ -6611,6 +6609,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               }
                               onDirtyChange={setPreviewDirty}
                               onDiscuss={discussMdExcerpt}
+                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                               onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
                               onOpenReader={
                                 /\.(md|markdown)$/i.test(preview.path)
