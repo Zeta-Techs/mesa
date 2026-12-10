@@ -290,6 +290,9 @@ interface ChatTimelineProps {
   onClearHasNew: () => void;
   onScheduleOutlineSync: () => void;
   onScrollBottom: () => void;
+  turnMarkKeyForIndex?: (localIndex: number) => string | null;
+  markedKeys?: ReadonlySet<string>;
+  onToggleMark?: (markKey: string) => void;
 }
 
 export default function ChatTimeline({
@@ -383,6 +386,9 @@ export default function ChatTimeline({
   onClearHasNew,
   onScheduleOutlineSync,
   onScrollBottom,
+  turnMarkKeyForIndex,
+  markedKeys,
+  onToggleMark,
 }: ChatTimelineProps) {
   function openFileDefault(file: { path: string; root: string; line: number | null }) {
     if (onOpenFile) {
@@ -589,6 +595,9 @@ export default function ChatTimeline({
               onRewindTurn={readOnly ? undefined : onRewindTurn}
               onOpenFile={openFileDefault}
               queuedNote={queuedNote}
+              turnMarkKeyForIndex={turnMarkKeyForIndex}
+              markedKeys={markedKeys}
+              onToggleMark={onToggleMark}
             />
             </ChatCardReplyContext.Provider>
             </ChatStepStartContext.Provider>

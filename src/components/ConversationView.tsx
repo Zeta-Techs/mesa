@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ArrowDownLeft,
+  Bookmark,
   Bot,
   BookOpen,
   Brain,
@@ -360,6 +361,9 @@ export default function ConversationView({
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
+  turnMarkKeyForIndex,
+  markedKeys,
+  onToggleMark,
 }: {
   messages: ChatMessageDto[];
   /** 正跟着底部（聊天层的贴底状态）：长对话只画视野附近时把那一段钉在末尾（virtual-window.ts tailWindow） */
@@ -400,6 +404,12 @@ export default function ConversationView({
   };
   /** 过程行里读 / 写 / 改的文件名点了在右侧预览打开（聊天层传；回放页不传 = 文件名不可点，会话页没有右侧预览） */
   onOpenFile?: (file: { path: string; root: string; line: number | null }) => void;
+  /** 将本地消息下标映射到所属提问轮次的稳定书签键（供气泡与回答底栏同步标记同一轮问答） */
+  turnMarkKeyForIndex?: (localIndex: number) => string | null;
+  /** 当前会话已标记轮次的稳定键集合 */
+  markedKeys?: ReadonlySet<string>;
+  /** 切换某轮问答书签 */
+  onToggleMark?: (markKey: string) => void;
 }) {
   const setDiffFocusReq = useAppStore((s) => s.setDiffFocusReq);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -436,6 +446,7 @@ export default function ConversationView({
     sources: ChatMessageDto[] = [m],
     latest = false,
     userTurnIndex?: number,
+    localIndex?: number,
   ) {
     const text = m.blocks
       .filter((b) => b.kind === "text")
@@ -446,6 +457,15 @@ export default function ConversationView({
     if (!text) return null;
     if (align === "left") quoteSources.current.set(mk, { sources, text });
     const alwaysVisible = align === "left" && latest && pinLatestActions;
+    const markKey =
+      onToggleMark && turnMarkKeyForIndex && typeof localIndex === "number"
+        ? turnMarkKeyForIndex(localIndex)
+        : null;
+    const isMarked = Boolean(markKey && markedKeys?.has(markKey));
+    const pinBookmarkOnly = align === "left" && isMarked && !alwaysVisible;
+    const secondaryCls = pinBookmarkOnly
+      ? "opacity-0 pointer-events-none transition-opacity group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
+      : "";
     const ts =
       m.timestamp ??
       [...sources].reverse().find((src) => src.timestamp)?.timestamp ??
@@ -463,7 +483,7 @@ export default function ConversationView({
         data-copy-skip=""
         data-chat-actions={alwaysVisible ? "pinned" : "hover"}
         className={`absolute flex items-center gap-0.5 whitespace-nowrap ${
-          alwaysVisible
+          alwaysVisible || pinBookmarkOnly
             ? "opacity-100"
             : "opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
         } ${
@@ -472,7 +492,7 @@ export default function ConversationView({
       >
         <button
           type="button"
-          className={btn}
+          className={`${btn} ${secondaryCls}`}
           aria-label={copiedKey === mk ? "已复制" : "复制"}
           title="复制这条的 Markdown 原文；只要文字就先选中，在浮出的小条里点「复制」"
           onClick={() => {
@@ -510,7 +530,7 @@ export default function ConversationView({
         {align === "left" && onForkHere && (
           <button
             type="button"
-            className={btn}
+            className={`${btn} ${secondaryCls}`}
             onClick={() => onForkHere(text)}
             aria-label="从这里分叉"
             title="从这里分叉：另开一段对话，带着到这条回复为止的内容接着聊（原对话不动）"
@@ -519,7 +539,7 @@ export default function ConversationView({
           </button>
         )}
         {align === "left" && onQuote && (
-          <button type="button" className={btn} aria-label="引用追问" title="引用追问：引用选中文字，未选择时引用整条回复；不会自动发送"
+          <button type="button" className={`${btn} ${secondaryCls}`} aria-label="引用追问" title="引用追问：引用选中文字，未选择时引用整条回复；不会自动发送"
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => {
               const selection = window.getSelection();
@@ -528,11 +548,28 @@ export default function ConversationView({
               onQuote(makeChatQuote(sources, text, selected));
             }}><Quote size={13} strokeWidth={1.8} aria-hidden="true" /></button>
         )}
+        {markKey && onToggleMark && (
+          <button
+            type="button"
+            data-testid="chat-turn-bookmark"
+            aria-pressed={isMarked}
+            aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
+            title={isMarked ? "取消标记这轮问答" : "标记这轮问答：左侧刻度轨亮出强调色，点击直达"}
+            onClick={() => onToggleMark(markKey)}
+            className={
+              isMarked
+                ? "inline-flex h-7 w-7 items-center justify-center rounded-md text-cta hover:bg-cta/12 focus-visible:outline-2 focus-visible:outline-cta"
+                : btn
+            }
+          >
+            <Bookmark size={13} strokeWidth={1.85} fill={isMarked ? "currentColor" : "none"} aria-hidden="true" />
+          </button>
+        )}
         {when && (
           <span
             data-chat-time="1"
             title={absTime(ts) || undefined}
-            className="ml-1.5 select-none text-xs tabular-nums text-l4"
+            className={`ml-1.5 select-none text-xs tabular-nums text-l4 ${secondaryCls}`}
           >
             {when}
           </span>
@@ -1161,6 +1198,8 @@ export default function ConversationView({
               "left",
               messages.slice(seg.start, seg.end + 1).filter((message) => message.blocks.some((block) => seg.answer!.blocks.includes(block))),
               lastAnswerIndex >= seg.start && lastAnswerIndex <= seg.end,
+              undefined,
+              seg.start,
             )}
           </>
         )}
@@ -1257,7 +1296,7 @@ export default function ConversationView({
               }`}
             >
               {renderBlocks(m, mk, true, hit)}
-              {!m.queued && messageActions(m, mk, "right", [m], false, turnIndexByMsg.get(mi))}
+              {!m.queued && messageActions(m, mk, "right", [m], false, turnIndexByMsg.get(mi), mi)}
             </div>
             )}
             {m.queued && (
@@ -1291,7 +1330,7 @@ export default function ConversationView({
             className={`group/msg relative mb-8 max-w-full ${hit ? "rounded-md bg-seg-sel px-2 py-1" : ""}`}
           >
             <div data-chat-answer="1">{renderBlocks(m, mk, false, hit)}</div>
-            {messageActions(m, mk, "left", [m], mi === lastAnswerIndex)}
+            {messageActions(m, mk, "left", [m], mi === lastAnswerIndex, undefined, mi)}
           </div>
         );
       })}

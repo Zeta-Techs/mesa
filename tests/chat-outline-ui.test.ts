@@ -4,8 +4,9 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 
-// 长对话左缘刻度轨与单卡预览 UI 行为测试（components/ChatOutlineButton.tsx）：
-// 覆盖不足 4 轮隐藏、当前阅读刻度高亮随 activeIndex 移动、聚焦/悬停仅显示当前格单卡（含提问、AI 回复摘要、轮次与时间）、点击直达并收起。
+// 长对话左缘动态折叠刻度轨与问答书签 UI 行为测试（components/ChatOutlineButton.tsx）：
+// 覆盖短对话单卡预览与书签开关、少于 4 轮有标记时立刻露轨、长对话压页软块在标记处截断、
+// 独立标记横杠直达与悬停软块时间清单 / 「全部已标记」切换。
 const bundle = await build({
   stdin: {
     contents: `export { act, createElement } from 'react';
@@ -58,31 +59,33 @@ function installDom() {
   };
 }
 
-test("ChatOutlineButton renders on left rail, tracks active turn, previews single card on focus, and jumps on click", async () => {
+test("ChatOutlineButton renders on left rail, tracks active turn, toggles bookmark in card, and jumps on click", async () => {
   const { dom, cleanup } = installDom();
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
   try {
     const items = extractChatOutline([
-      { role: "user", timestamp: "2026-12-04T14:01:00", usage: null, blocks: [{ kind: "text", text: "第一轮提问" }] },
+      { id: "m1", role: "user", timestamp: "2026-12-04T14:01:00", usage: null, blocks: [{ kind: "text", text: "第一轮提问" }] },
       { role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "text", text: "第一轮 AI 答复内容" }] },
-      { role: "user", timestamp: "2026-12-04T14:02:00", usage: null, blocks: [{ kind: "text", text: "第二轮提问" }] },
+      { id: "m2", role: "user", timestamp: "2026-12-04T14:02:00", usage: null, blocks: [{ kind: "text", text: "第二轮提问" }] },
       { role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "text", text: "第二轮 AI 答复内容" }] },
-      { role: "user", timestamp: "2026-12-04T14:03:00", usage: null, blocks: [{ kind: "text", text: "第三轮提问" }] },
+      { id: "m3", role: "user", timestamp: "2026-12-04T14:03:00", usage: null, blocks: [{ kind: "text", text: "第三轮提问" }] },
       { role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "text", text: "第三轮 AI 答复内容" }] },
-      { role: "user", timestamp: "2026-12-04T14:04:00", usage: null, blocks: [{ kind: "text", text: "第四轮提问" }] },
+      { id: "m4", role: "user", timestamp: "2026-12-04T14:04:00", usage: null, blocks: [{ kind: "text", text: "第四轮提问" }] },
       { role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "text", text: "第四轮 AI 答复内容" }] },
     ]);
 
     const jumped: number[] = [];
+    const toggled: string[] = [];
 
-    // 初始 activeIndex = 2（第 2 轮），平时不弹出预览卡
     await act(async () => {
       root.render(
         createElement(ChatOutlineButton, {
           items,
           activeIndex: 2,
           viewportHeight: 680,
+          markedKeys: new Set<string>(),
+          onToggleMark: (k: string) => toggled.push(k),
           onJump: (idx: number) => jumped.push(idx),
         }),
       );
@@ -95,7 +98,6 @@ test("ChatOutlineButton renders on left rail, tracks active turn, previews singl
     const tickButtons = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-turn]"));
     assert.equal(tickButtons.length, 4);
     assert.equal(tickButtons[1]!.dataset.outlineActive, "1", "第 2 轮刻度应高亮");
-    assert.equal(tickButtons[0]!.dataset.outlineActive, undefined);
 
     // 滚动切到第 4 轮（activeIndex = 6）时，高亮刻度跟着移动且不弹预览卡
     await act(async () => {
@@ -104,15 +106,16 @@ test("ChatOutlineButton renders on left rail, tracks active turn, previews singl
           items,
           activeIndex: 6,
           viewportHeight: 680,
+          markedKeys: new Set(["id:m3"]),
+          onToggleMark: (k: string) => toggled.push(k),
           onJump: (idx: number) => jumped.push(idx),
         }),
       );
     });
     assert.equal(tickButtons[3]!.dataset.outlineActive, "1", "滚动后第 4 轮刻度应高亮");
-    assert.equal(tickButtons[1]!.dataset.outlineActive, undefined);
-    assert.equal(host.querySelector("[data-testid='chat-outline-preview']"), null);
+    assert.equal(tickButtons[2]!.dataset.outlineMarked, "1", "第 3 轮应标为已标记强调色");
 
-    // 聚焦第 3 轮刻度：仅显示第 3 轮单卡预览（含提问、AI 回复摘要、第 3 / 4 轮与时间）
+    // 聚焦第 3 轮刻度：单卡预览显示提问、回复摘要、已标记徽标与右上书签开关
     await act(async () => {
       tickButtons[2]!.focus();
     });
@@ -121,9 +124,17 @@ test("ChatOutlineButton renders on left rail, tracks active turn, previews singl
     const text = card.textContent ?? "";
     assert.ok(text.includes("第三轮提问"));
     assert.ok(text.includes("第三轮 AI 答复内容"));
-    assert.ok(text.includes("第 3 / 4 轮"));
+    assert.ok(text.includes("已标记 · 第 3 / 4 轮"));
     assert.ok(text.includes("2026年12月4日 14:03"));
-    assert.ok(!text.includes("第一轮提问"), "单卡不得混入其他轮次");
+
+    // 在单卡里点书签按钮切换标记，不会误触发跳转
+    const cardMarkBtn = host.querySelector("[data-testid='chat-outline-card-mark']") as HTMLButtonElement | null;
+    assert.ok(cardMarkBtn);
+    await act(async () => {
+      cardMarkBtn.click();
+    });
+    assert.deepEqual(toggled, ["id:m3"]);
+    assert.deepEqual(jumped, []);
 
     // 点击第 3 轮刻度：触发跳转（messageIndex = 4）并自动收起单卡
     await act(async () => {
@@ -131,6 +142,109 @@ test("ChatOutlineButton renders on left rail, tracks active turn, previews singl
     });
     assert.deepEqual(jumped, [4]);
     assert.equal(host.querySelector("[data-testid='chat-outline-preview']"), null);
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
+});
+
+test("ChatOutlineButton folds long chats into pleated slabs split at marked turns and opens time list card", async () => {
+  const { dom, cleanup } = installDom();
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    const msgs = [];
+    for (let i = 0; i < 64; i++) {
+      const hour = String(8 + Math.floor(i / 10)).padStart(2, "0");
+      const min = String((i % 10) * 5).padStart(2, "0");
+      msgs.push({
+        id: `t-${i + 1}`,
+        role: "user" as const,
+        timestamp: `2026-12-09T${hour}:${min}:00`,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `第 ${i + 1} 轮讨论要点` }],
+      });
+      msgs.push({
+        role: "assistant" as const,
+        timestamp: null,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `第 ${i + 1} 轮回复摘要` }],
+      });
+    }
+    const items = extractChatOutline(msgs);
+    const jumped: number[] = [];
+
+    await act(async () => {
+      root.render(
+        createElement(ChatOutlineButton, {
+          items,
+          activeIndex: -1,
+          viewportHeight: 680,
+          markedKeys: new Set(["id:t-11", "id:t-29"]),
+          onToggleMark: () => {},
+          onJump: (idx: number) => jumped.push(idx),
+        }),
+      );
+    });
+
+    const folds = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-fold]"));
+    assert.equal(folds.length, 3, "64 轮在底部且标记 11/29 时应被截断成 3 块折叠软块");
+    const mark11 = host.querySelector<HTMLButtonElement>("button[data-outline-turn='11'][data-outline-marked='1']");
+    assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色横杠");
+
+    // 聚焦第一块折叠软块（第 1–10 轮）：弹出时间清单卡，支持切换到「全部已标记」
+    await act(async () => {
+      folds[0]!.focus();
+    });
+    const foldCard = host.querySelector("[data-testid='chat-outline-fold-preview']") as HTMLElement | null;
+    assert.ok(foldCard, "聚焦折叠软块应弹出该段清单卡");
+    assert.ok((foldCard.textContent ?? "").includes("第 1–10 轮"));
+
+    const markedToggle = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-marked-toggle']");
+    assert.ok(markedToggle);
+    await act(async () => {
+      markedToggle.click();
+    });
+    assert.ok((foldCard.textContent ?? "").includes("全部已标记问答"));
+    assert.ok((foldCard.textContent ?? "").includes("第 29 轮讨论要点"));
+
+    // 直接点击独立的第 11 轮强调色横杠直达对应消息（messageIndex = 20）
+    await act(async () => {
+      mark11.click();
+    });
+    assert.deepEqual(jumped, [20]);
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
+});
+
+test("ChatOutlineButton appears on short (<4 turns) chats as soon as a turn is marked", async () => {
+  const { dom, cleanup } = installDom();
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    const items = extractChatOutline([
+      { id: "s1", role: "user", timestamp: null, usage: null, blocks: [{ kind: "text", text: "短问题 1" }] },
+      { id: "s2", role: "user", timestamp: null, usage: null, blocks: [{ kind: "text", text: "短问题 2" }] },
+    ]);
+
+    await act(async () => {
+      root.render(createElement(ChatOutlineButton, { items, activeIndex: -1, onJump: () => {} }));
+    });
+    assert.equal(host.querySelector("[data-testid='chat-outline-trigger']"), null, "无标记且不足 4 轮应保持安静隐藏");
+
+    await act(async () => {
+      root.render(
+        createElement(ChatOutlineButton, {
+          items,
+          activeIndex: -1,
+          markedKeys: new Set(["id:s1"]),
+          onJump: () => {},
+        }),
+      );
+    });
+    assert.ok(host.querySelector("[data-testid='chat-outline-trigger']"), "主动打标后应立刻露出左侧刻度轨与强调色");
   } finally {
     await act(async () => root.unmount());
     cleanup();

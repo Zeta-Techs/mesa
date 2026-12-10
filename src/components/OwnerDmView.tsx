@@ -2225,7 +2225,8 @@ export default function OwnerDmView({
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {(() => {
             const entries = (dm?.entries ?? []).map((e, i) => ({ index: i, prompt: e.question ?? "", reply: e.text ?? "", timestamp: e.at })).filter((x) => x.prompt.trim().length > 0);
-            return (<><TeamChatOutlineRail scrollRef={dmScrollRef} entries={entries} hidden={findOpen} /><TeamChatFindBar open={findOpen} onOpen={() => setFindOpen(true)} onClose={() => setFindOpen(false)} scrollRef={dmScrollRef} entries={entries} /></>);
+            const dmScopeKey = `dm:${project.path}:${member.workspaceName || member.name}`;
+            return (<><TeamChatOutlineRail scrollRef={dmScrollRef} scopeKey={dmScopeKey} entries={entries} hidden={findOpen} /><TeamChatFindBar open={findOpen} onOpen={() => setFindOpen(true)} onClose={() => setFindOpen(false)} scrollRef={dmScrollRef} entries={entries} /></>);
           })()}
           <div ref={dmScrollRef} onScroll={(ev) => { setAtEnd(ev.currentTarget.scrollHeight - ev.currentTarget.scrollTop - ev.currentTarget.clientHeight < 24); markChatScrolling(ev.currentTarget, chatScrollIdleRef); }} className="ccode-chat-scroll relative min-h-0 flex-1 overflow-auto">
           <div className="flex min-h-full flex-col px-4">

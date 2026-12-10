@@ -1,43 +1,112 @@
 /**
- * 长对话左缘极细「提问刻度轨」与单卡悬停预览（仅在 ≥ 4 轮真实提问时出现）：
+ * 长对话左缘「动态折叠刻度轨」与问答书签预览（2026-12-10 方案 A 压页微纹片）：
  * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - 聊天区上下滑动时，当前阅读所在轮次对应的刻度实时高亮，不自动弹卡遮挡正文；
- * - 鼠标悬停任意刻度时，贴着该格向右侧浮出单卡预览（提问 + AI 回复摘要 + 轮次与时间），
- *   上下扫过各格时卡片顺滑跟随；点任一刻度直达对应轮次。
+ * - ≤ 18 轮展开为一轮一根 10px 横杠；> 18 轮仅在当前阅读位置附近展开横杠，上下远处动态折为
+ *   同宽 10px 压页微纹软块，并在每个已标记轮次处干净截断、把标记露为独立强调色横杠直达；
+ * - 悬停横杠浮出单卡预览（含右上书签开关），悬停软块浮出按时间段分组的清单卡（支持一键切看「全部已标记」）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, Bookmark } from "lucide-react";
 import {
+  buildOutlineRailSegments,
   CHAT_OUTLINE_MIN_TURNS,
-  computeOutlineTickLayout,
-  computePreviewCardTop,
+  computeOutlineRailHeight,
+  computeSegmentCardTop,
+  formatOutlineShortDate,
+  formatOutlineShortTime,
   formatOutlineTimestamp,
+  groupOutlineItemsByTime,
+  migrateOutlineMarks,
   pickVisibleOutlineMessageIndex,
-  sampleOutlineTicks,
+  readOutlineMarks,
+  toggleOutlineMark,
   type ChatOutlineItem,
   type OutlineMessageProbe,
+  type OutlineRailSegment,
 } from "../chat-outline";
 import MesaThinkingDots from "./MesaThinkingDots";
 
-const RAIL_PADDING_Y = 6;
-const DEFAULT_CARD_HEIGHT = 132;
+const RAIL_PADDING_Y = 8;
+const DEFAULT_SINGLE_CARD_HEIGHT = 136;
+const DEFAULT_FOLD_CARD_HEIGHT = 280;
+const OUTLINE_MARKS_EVENT = "mesa:outline-marks-changed";
+
+/** 按会话/频道持久化并跨组件同步问答书签（支持新建标签拿到 sessionId 时无感迁移） */
+export function useOutlineMarks(scopeKey: string | null | undefined) {
+  const prevScopeRef = useRef<string | null>(scopeKey ?? null);
+  const [markedKeys, setMarkedKeys] = useState<Set<string>>(() => readOutlineMarks(scopeKey));
+
+  useEffect(() => {
+    const prev = prevScopeRef.current;
+    const cur = scopeKey ?? null;
+    prevScopeRef.current = cur;
+    if (prev && cur && prev !== cur && prev.startsWith("tab:") && cur.startsWith("session:")) {
+      setMarkedKeys(migrateOutlineMarks(prev, cur));
+      return;
+    }
+    setMarkedKeys(readOutlineMarks(cur));
+  }, [scopeKey]);
+
+  useEffect(() => {
+    if (!scopeKey || typeof window === "undefined") return;
+    const onSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ scopeKey?: string }>).detail;
+      if (detail?.scopeKey === scopeKey) {
+        setMarkedKeys(readOutlineMarks(scopeKey));
+      }
+    };
+    window.addEventListener(OUTLINE_MARKS_EVENT, onSync);
+    return () => window.removeEventListener(OUTLINE_MARKS_EVENT, onSync);
+  }, [scopeKey]);
+
+  const toggleMark = useCallback(
+    (markKey: string) => {
+      if (!markKey) return;
+      if (scopeKey) {
+        const next = toggleOutlineMark(scopeKey, markKey);
+        setMarkedKeys(next);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(OUTLINE_MARKS_EVENT, { detail: { scopeKey } }));
+        }
+        return;
+      }
+      setMarkedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(markKey)) next.delete(markKey);
+        else next.add(markKey);
+        return next;
+      });
+    },
+    [scopeKey],
+  );
+
+  return { markedKeys, toggleMark };
+}
 
 export default function ChatOutlineButton({
   items,
   activeIndex,
   viewportHeight = 0,
+  markedKeys,
+  onToggleMark,
   onJump,
 }: {
   items: readonly ChatOutlineItem[];
   /** 当前阅读视野所在轮次对应的消息下标（< 0 表示默认高亮最新一轮） */
   activeIndex: number;
-  /** 聊天滚动可视区高度（像素），用于动态排密与将预览卡夹在可视区内 */
+  /** 聊天滚动可视区高度（像素），用于动态展开/折叠与浮卡防出界 */
   viewportHeight?: number;
+  /** 当前会话已标记轮次的稳定键集合 */
+  markedKeys?: ReadonlySet<string>;
+  /** 切换某轮书签标记状态 */
+  onToggleMark?: (markKey: string) => void;
   onJump: (messageIndex: number) => void;
 }) {
-  const [hoveredTickIdx, setHoveredTickIdx] = useState<number | null>(null);
+  const [hoveredSegIdx, setHoveredSegIdx] = useState<number | null>(null);
   const [cardVisible, setCardVisible] = useState(false);
-  const [cardHeight, setCardHeight] = useState(DEFAULT_CARD_HEIGHT);
+  const [showAllMarked, setShowAllMarked] = useState(false);
+  const [cardHeight, setCardHeight] = useState(DEFAULT_SINGLE_CARD_HEIGHT);
+  const containerRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const hoverIntentRef = useRef(false);
@@ -55,7 +124,8 @@ export default function ChatOutlineButton({
     }
     hoverIntentRef.current = false;
     setCardVisible(false);
-    setHoveredTickIdx(null);
+    setHoveredSegIdx(null);
+    setShowAllMarked(false);
   }
 
   useEffect(() => {
@@ -70,21 +140,27 @@ export default function ChatOutlineButton({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [cardVisible]);
 
-  const layout = useMemo(
-    () => computeOutlineTickLayout(items.length, viewportHeight),
-    [items.length, viewportHeight],
+  const markedItems = useMemo(
+    () => (markedKeys && markedKeys.size > 0 ? items.filter((it) => markedKeys.has(it.markKey)) : []),
+    [items, markedKeys],
   );
-  const ticks = useMemo(
-    () => sampleOutlineTicks(items, activeIndex, layout.maxTicks),
-    [items, activeIndex, layout.maxTicks],
+  const hasAnyMarked = markedItems.length > 0;
+
+  useEffect(() => {
+    if (!hasAnyMarked && showAllMarked) setShowAllMarked(false);
+  }, [hasAnyMarked, showAllMarked]);
+
+  const segments = useMemo(
+    () => buildOutlineRailSegments(items, activeIndex, markedKeys, viewportHeight),
+    [items, activeIndex, markedKeys, viewportHeight],
   );
 
-  // 轮次变动时若悬停下标越界则收起
+  // 段数变动时若悬停下标越界则平滑归空
   const safeHoveredIdx =
-    hoveredTickIdx !== null && hoveredTickIdx >= 0 && hoveredTickIdx < ticks.length
-      ? hoveredTickIdx
+    hoveredSegIdx !== null && hoveredSegIdx >= 0 && hoveredSegIdx < segments.length
+      ? hoveredSegIdx
       : null;
-  const hoveredTick = safeHoveredIdx !== null ? ticks[safeHoveredIdx]! : null;
+  const hoveredSeg: OutlineRailSegment | null = safeHoveredIdx !== null ? segments[safeHoveredIdx]! : null;
 
   useLayoutEffect(() => {
     if (!cardVisible || !cardRef.current) return;
@@ -92,25 +168,36 @@ export default function ChatOutlineButton({
     if (measured > 0 && Math.abs(measured - cardHeight) >= 2) {
       setCardHeight(measured);
     }
-  }, [cardVisible, safeHoveredIdx, hoveredTick?.item.promptPreview, hoveredTick?.item.replyPreview, cardHeight]);
+  }, [
+    cardVisible,
+    safeHoveredIdx,
+    hoveredSeg?.kind,
+    showAllMarked,
+    markedItems.length,
+    cardHeight,
+  ]);
 
-  if (items.length < CHAT_OUTLINE_MIN_TURNS) return null;
+  if (items.length === 0 || (items.length < CHAT_OUTLINE_MIN_TURNS && !hasAnyMarked)) return null;
 
-  const railHeight = RAIL_PADDING_Y * 2 + ticks.length * layout.rowHeightPx;
+  const railHeight = computeOutlineRailHeight(segments, RAIL_PADDING_Y);
   const hasViewport = viewportHeight > 0;
   const railTopInViewport = hasViewport
     ? Math.max(12, Math.round((viewportHeight - railHeight) / 2))
     : 0;
 
+  const effectiveCardHeight =
+    hoveredSeg?.kind === "fold"
+      ? Math.max(cardHeight, DEFAULT_FOLD_CARD_HEIGHT)
+      : cardHeight;
   const cardTop =
     safeHoveredIdx !== null
-      ? computePreviewCardTop({
-          tickIndex: safeHoveredIdx,
-          rowHeightPx: layout.rowHeightPx,
+      ? computeSegmentCardTop({
+          segments,
+          segmentIndex: safeHoveredIdx,
           railPaddingY: RAIL_PADDING_Y,
           railTopInViewport,
           viewportHeight,
-          cardHeight,
+          cardHeight: effectiveCardHeight,
         })
       : 0;
 
@@ -127,105 +214,347 @@ export default function ChatOutlineButton({
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
         setCardVisible(true);
-      }, 75);
+      }, 70);
     } else {
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
         setCardVisible(false);
-        setHoveredTickIdx(null);
-      }, 110);
+        setHoveredSegIdx(null);
+        setShowAllMarked(false);
+      }, 160);
     }
   }
 
-  const timeText = hoveredTick ? formatOutlineTimestamp(hoveredTick.item.timestamp) : "";
-  const turnRangeText = hoveredTick
-    ? hoveredTick.startTurn === hoveredTick.endTurn
-      ? `第 ${hoveredTick.item.turn} / ${items.length} 轮`
-      : `第 ${hoveredTick.startTurn}–${hoveredTick.endTurn} / ${items.length} 轮`
-    : "";
+  function handleBlur(e: React.FocusEvent<HTMLDivElement>) {
+    if (!containerRef.current?.contains(e.relatedTarget as Node | null)) {
+      hidePreviewNow();
+    }
+  }
+
+  function jumpAndClose(messageIndex: number) {
+    hidePreviewNow();
+    onJump(messageIndex);
+  }
+
+  const foldedGroups =
+    hoveredSeg?.kind === "fold" && !showAllMarked ? groupOutlineItemsByTime(hoveredSeg.items) : [];
 
   return (
     <div
+      ref={containerRef}
+      data-outline-open={cardVisible ? "1" : undefined}
       onMouseEnter={() => scheduleVisibility(true)}
       onMouseLeave={() => scheduleVisibility(false)}
+      onBlur={handleBlur}
       style={hasViewport ? { top: railTopInViewport } : undefined}
       className={`absolute left-2 z-20 flex items-start ${hasViewport ? "" : "top-1/2 -translate-y-1/2"}`}
     >
-      {/* 左缘极细提问刻度轨：左对齐横杠，当前阅读轮次实时亮白，悬停任一格向右侧浮出单卡 */}
+      {/* 左缘动态折叠刻度轨：当前位置附近展开为 10px 横杠，上下远端折为等宽压页微纹软块并在已标记处截断 */}
       <div
         role="navigation"
         data-testid="chat-outline-trigger"
-        aria-label={`对话问答刻度（共 ${items.length} 轮提问，悬停预览，点击直达对应轮次）`}
-        className="group/rail flex flex-col items-start justify-center rounded-md px-1 py-1.5 transition-colors hover:bg-hover/35"
+        aria-label={`对话问答刻度（共 ${items.length} 轮提问${hasAnyMarked ? `，已标记 ${markedItems.length} 轮` : ""}，悬停预览，点击直达）`}
+        className="group/rail flex flex-col items-start justify-center rounded-lg px-1.5 py-2 transition-colors hover:bg-hover/35"
       >
-        {ticks.map((tick, idx) => {
+        {segments.map((seg, idx) => {
           const isHover = safeHoveredIdx === idx;
+          if (seg.kind === "tick") {
+            const barCls = seg.marked
+              ? seg.active
+                ? isHover
+                  ? "h-[2px] w-[18px] bg-cta"
+                  : "h-[2px] w-4 bg-cta"
+                : isHover
+                  ? "h-[2px] w-[15px] bg-cta"
+                  : "h-[2px] w-2.5 bg-cta"
+              : seg.active
+                ? isHover
+                  ? "h-[2px] w-[18px] bg-l1"
+                  : "h-[2px] w-4 bg-l1"
+                : isHover
+                  ? "h-[2px] w-[15px] bg-l2"
+                  : cardVisible
+                    ? "h-[2px] w-2.5 bg-l4/70 group-hover/rail:bg-l3"
+                    : "h-[2px] w-2.5 bg-l4/45 group-hover/rail:bg-l3/80";
+            return (
+              <button
+                key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
+                type="button"
+                data-outline-turn={seg.item.turn}
+                data-outline-active={seg.active ? "1" : undefined}
+                data-outline-marked={seg.marked ? "1" : undefined}
+                aria-label={`跳到第 ${seg.item.turn} 轮${seg.marked ? "（已标记）" : ""}：${seg.item.label}`}
+                aria-current={seg.active ? "location" : undefined}
+                onMouseEnter={() => {
+                  setHoveredSegIdx(idx);
+                  setShowAllMarked(false);
+                  scheduleVisibility(true);
+                }}
+                onFocus={() => {
+                  setHoveredSegIdx(idx);
+                  setShowAllMarked(false);
+                  setCardVisible(true);
+                }}
+                onClick={() => jumpAndClose(seg.item.messageIndex)}
+                className="flex h-2 w-6 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              >
+                <span className={`block rounded-full transition-all duration-150 ${barCls}`} />
+              </button>
+            );
+          }
+
           return (
             <button
-              key={`${tick.startTurn}-${tick.item.messageIndex}`}
+              key={`f-${seg.startTurn}-${seg.endTurn}`}
               type="button"
-              data-outline-turn={tick.item.turn}
-              data-outline-active={tick.active ? "1" : undefined}
-              aria-label={`跳到第 ${tick.item.turn} 轮：${tick.item.label}`}
-              aria-current={tick.active ? "location" : undefined}
-              style={{ height: layout.rowHeightPx }}
+              data-outline-fold={`${seg.startTurn}-${seg.endTurn}`}
+              data-fold-hover={isHover ? "1" : undefined}
+              aria-label={`展开第 ${seg.startTurn} 至 ${seg.endTurn} 轮（共 ${seg.items.length} 轮）`}
               onMouseEnter={() => {
-                setHoveredTickIdx(idx);
+                setHoveredSegIdx(idx);
+                setShowAllMarked(false);
                 scheduleVisibility(true);
               }}
               onFocus={() => {
-                setHoveredTickIdx(idx);
+                setHoveredSegIdx(idx);
+                setShowAllMarked(false);
                 setCardVisible(true);
               }}
-              onBlur={(e) => {
-                if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) {
-                  hidePreviewNow();
+              onClick={(e) => {
+                let pick = seg.items[0]!;
+                if (e.clientY > 0 && seg.items.length > 1) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (rect.height > 0) {
+                    const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                    pick = seg.items[Math.min(seg.items.length - 1, Math.floor(ratio * seg.items.length))]!;
+                  }
                 }
+                jumpAndClose(pick.messageIndex);
               }}
-              onClick={() => {
-                hidePreviewNow();
-                onJump(tick.item.messageIndex);
-              }}
-              className="flex w-5 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className="group/fold flex w-6 cursor-pointer items-center justify-start px-0.5 py-[3px] outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
             >
-              <span
-                className={`block rounded-full transition-all duration-150 ${
-                  tick.active
-                    ? isHover
-                      ? "h-[2.5px] w-4 bg-l1"
-                      : "h-[2.5px] w-3.5 bg-l1"
-                    : isHover
-                      ? "h-[2px] w-4 bg-l2"
-                      : cardVisible
-                        ? "h-[2px] w-2 bg-l4/75 group-hover/rail:bg-l3"
-                        : "h-[2px] w-2 bg-l4/40 group-hover/rail:bg-l3/80"
-                }`}
-              />
+              <span className="ccode-outline-slab" style={{ height: seg.heightPx }} />
             </button>
           );
         })}
       </div>
 
-      {cardVisible && hoveredTick && (
+      {/* 悬停浮卡外包 pl-2.5 构成隐形悬停桥，鼠标横向滑入卡片选轮次或点书签绝不中断 */}
+      {cardVisible && hoveredSeg && (
         <div
-          ref={cardRef}
-          role="tooltip"
-          data-testid="chat-outline-preview"
           style={{ top: cardTop }}
-          className="ccode-float-surface ccode-menu-surface pointer-events-none absolute left-full ml-2.5 w-72 max-w-[min(18rem,56vw)] rounded-xl border border-field px-3.5 py-3 text-left transition-[top] duration-150 ease-out"
+          className="absolute left-full z-30 pl-2.5 transition-[top] duration-150 ease-out"
         >
-          <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-l1">
-            {hoveredTick.item.promptPreview}
-          </p>
-          {hoveredTick.item.replyPreview && (
-            <p className="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-l2">
-              {hoveredTick.item.replyPreview}
-            </p>
+          {hoveredSeg.kind === "tick" ? (
+            <div
+              ref={cardRef}
+              role="dialog"
+              aria-label={`第 ${hoveredSeg.item.turn} 轮预览`}
+              data-testid="chat-outline-preview"
+              className="ccode-float-surface ccode-menu-surface w-72 max-w-[min(18rem,56vw)] rounded-xl border border-field px-3.5 py-3 text-left"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => jumpAndClose(hoveredSeg.item.messageIndex)}
+                  className="min-w-0 flex-1 cursor-pointer text-left outline-none"
+                >
+                  <p className="line-clamp-2 break-words text-sm font-semibold leading-snug text-l1">
+                    {hoveredSeg.item.promptPreview}
+                  </p>
+                </button>
+                {onToggleMark && (
+                  <button
+                    type="button"
+                    data-testid="chat-outline-card-mark"
+                    aria-pressed={hoveredSeg.marked}
+                    aria-label={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答"}
+                    title={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答（左侧以强调色直达）"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleMark(hoveredSeg.item.markKey);
+                    }}
+                    className={`-mr-1 -mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-cta ${
+                      hoveredSeg.marked
+                        ? "text-cta hover:bg-cta/12"
+                        : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <Bookmark
+                      size={13}
+                      strokeWidth={1.9}
+                      fill={hoveredSeg.marked ? "currentColor" : "none"}
+                      aria-hidden="true"
+                    />
+                  </button>
+                )}
+              </div>
+              {hoveredSeg.item.replyPreview && (
+                <button
+                  type="button"
+                  onClick={() => jumpAndClose(hoveredSeg.item.messageIndex)}
+                  className="mt-1.5 block w-full cursor-pointer text-left outline-none"
+                >
+                  <p className="line-clamp-3 break-words text-xs leading-relaxed text-l2">
+                    {hoveredSeg.item.replyPreview}
+                  </p>
+                </button>
+              )}
+              <div className="mt-2.5 flex items-center justify-between gap-3 text-micro tabular-nums text-l4">
+                <span className={`inline-flex shrink-0 items-center gap-1 ${hoveredSeg.marked ? "font-medium text-cta" : ""}`}>
+                  {hoveredSeg.marked && (
+                    <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
+                  )}
+                  {hoveredSeg.marked
+                    ? `已标记 · 第 ${hoveredSeg.item.turn} / ${items.length} 轮`
+                    : `第 ${hoveredSeg.item.turn} / ${items.length} 轮`}
+                </span>
+                {formatOutlineTimestamp(hoveredSeg.item.timestamp) && (
+                  <span className="truncate">{formatOutlineTimestamp(hoveredSeg.item.timestamp)}</span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={cardRef}
+              role="dialog"
+              aria-label={`第 ${hoveredSeg.startTurn} 至 ${hoveredSeg.endTurn} 轮清单`}
+              data-testid="chat-outline-fold-preview"
+              className="ccode-float-surface ccode-menu-surface flex w-[312px] max-w-[min(19.5rem,60vw)] flex-col overflow-hidden rounded-xl border border-field text-left"
+            >
+              <div className="border-b border-hairline px-3.5 pb-2 pt-2.5">
+                <div className="text-xs font-semibold tabular-nums text-l1">
+                  {showAllMarked
+                    ? "全部已标记问答"
+                    : `第 ${hoveredSeg.startTurn}–${hoveredSeg.endTurn} 轮（共 ${hoveredSeg.items.length} 轮）`}
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2 text-micro text-l3">
+                  <span className="truncate tabular-nums">
+                    {showAllMarked
+                      ? `共 ${markedItems.length} 轮已标记`
+                      : `${hoveredSeg.items.length} 轮已折叠`}
+                  </span>
+                  {hasAnyMarked && (
+                    <button
+                      type="button"
+                      data-testid="chat-outline-marked-toggle"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowAllMarked((v) => !v);
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium transition-colors ${
+                        showAllMarked
+                          ? "bg-cta/14 text-cta"
+                          : "text-l3 hover:bg-hover hover:text-l1"
+                      }`}
+                    >
+                      <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
+                      {showAllMarked ? "返回这一段" : `全部已标记 (${markedItems.length})`}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="max-h-[292px] overflow-y-auto p-1.5">
+                {showAllMarked ? (
+                  markedItems.map((it) => (
+                    <div
+                      key={it.markKey}
+                      className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => jumpAndClose(it.messageIndex)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+                      >
+                        <span className="w-9 shrink-0 text-micro font-semibold tabular-nums text-cta">
+                          {formatOutlineShortTime(it.timestamp, it.turn)}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-xs text-l1">{it.promptPreview}</span>
+                        {formatOutlineShortDate(it.timestamp) && (
+                          <span className="shrink-0 text-micro tabular-nums text-l4">
+                            {formatOutlineShortDate(it.timestamp)}
+                          </span>
+                        )}
+                      </button>
+                      {onToggleMark && (
+                        <button
+                          type="button"
+                          aria-label="取消标记这轮问答"
+                          title="取消标记"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleMark(it.markKey);
+                          }}
+                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-cta hover:bg-cta/12"
+                        >
+                          <Bookmark size={12} strokeWidth={2} fill="currentColor" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  foldedGroups.map((group) => (
+                    <div key={`${group.title}-${group.items[0]!.turn}`} className="first:pt-0 pt-1">
+                      <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-micro font-medium tabular-nums text-l3">
+                        <span className="truncate">{group.title}</span>
+                        <span className="shrink-0 text-l4">{group.items.length} 轮</span>
+                      </div>
+                      {group.items.map((it) => {
+                        const isMarked = Boolean(markedKeys?.has(it.markKey));
+                        return (
+                          <div
+                            key={it.markKey}
+                            className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => jumpAndClose(it.messageIndex)}
+                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+                            >
+                              <span
+                                className={`w-9 shrink-0 text-micro tabular-nums ${
+                                  isMarked ? "font-semibold text-cta" : "text-l4"
+                                }`}
+                              >
+                                {formatOutlineShortTime(it.timestamp, it.turn)}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-xs text-l1">
+                                {it.promptPreview}
+                              </span>
+                            </button>
+                            {onToggleMark && (
+                              <button
+                                type="button"
+                                aria-pressed={isMarked}
+                                aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
+                                title={isMarked ? "取消标记" : "标记这轮"}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleMark(it.markKey);
+                                }}
+                                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
+                                  isMarked
+                                    ? "text-cta opacity-100 hover:bg-cta/12"
+                                    : "text-l4 opacity-0 hover:bg-hover hover:text-l1 group-hover/row:opacity-100 focus-visible:opacity-100"
+                                }`}
+                              >
+                                <Bookmark
+                                  size={12}
+                                  strokeWidth={1.9}
+                                  fill={isMarked ? "currentColor" : "none"}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           )}
-          <div className="mt-2.5 flex items-center justify-between gap-3 text-micro tabular-nums text-l4">
-            <span className="shrink-0">{turnRangeText}</span>
-            {timeText && <span className="truncate">{timeText}</span>}
-          </div>
         </div>
       )}
     </div>
@@ -237,6 +566,7 @@ export interface TeamOutlineEntry {
   prompt: string;
   reply: string;
   timestamp?: string | null;
+  markKey?: string;
 }
 
 function summarizeOutlineText(raw: string, maxLen: number): string {
@@ -284,7 +614,7 @@ export function useChatOutlineSync({
   const syncVisibleTurn = useCallback(() => {
     const el = scrollRef.current;
     const curItems = itemsRef.current;
-    if (!el || el.clientHeight === 0 || curItems.length < CHAT_OUTLINE_MIN_TURNS) return;
+    if (!el || el.clientHeight === 0 || curItems.length === 0) return;
     if (performance.now() < jumpLockUntilRef.current) return;
     const scRect = el.getBoundingClientRect();
     const probes: OutlineMessageProbe[] = [];
@@ -326,7 +656,7 @@ export function useChatOutlineSync({
   );
 
   useEffect(() => {
-    if (items.length < CHAT_OUTLINE_MIN_TURNS) {
+    if (items.length === 0) {
       setActiveIndex(-1);
       return;
     }
@@ -364,27 +694,36 @@ export function useChatOutlineSync({
   return { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef, scheduleSync };
 }
 
-/** 项目群与负责人私聊复用的左缘极细提问刻度轨（≥4 轮提问自动出现，与主聊天层 ChatOutlineButton 同源） */
+/** 项目群与负责人私聊复用的左缘动态折叠刻度轨（与主聊天层 ChatOutlineButton 同源） */
 export function TeamChatOutlineRail({
   scrollRef,
   entries,
   hidden = false,
+  scopeKey,
   onEnsureVisible,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>;
   entries: readonly TeamOutlineEntry[];
   hidden?: boolean;
+  /** 书签持久化键（如 `group:<projectPath>` / `dm:<projectPath>:<stepKey>`） */
+  scopeKey?: string | null;
   onEnsureVisible?: (index: number) => void;
 }) {
-  const entriesSig = entries.map((e) => `${e.index}:${e.prompt.length}:${e.reply.length}`).join("|");
+  const { markedKeys, toggleMark } = useOutlineMarks(scopeKey);
+  const entriesSig = entries.map((e) => `${e.index}:${e.markKey ?? ""}:${e.prompt.length}:${e.reply.length}`).join("|");
   const items: ChatOutlineItem[] = useMemo(() => {
     const valid = entries.filter((e) => e.prompt.trim().length > 0);
+    const seen = new Map<string, number>();
     return valid.map((e, pos) => {
       const promptClean = summarizeOutlineText(e.prompt, 120);
+      const baseKey = e.markKey ?? `team:${e.timestamp ?? ""}:${e.prompt.trim().slice(0, 64)}`;
+      const dup = seen.get(baseKey) ?? 0;
+      seen.set(baseKey, dup + 1);
       return {
         turn: pos + 1,
         messageIndex: e.index,
         endMessageIndex: e.index,
+        markKey: dup === 0 ? baseKey : `${baseKey}#${dup + 1}`,
         label: summarizeOutlineText(e.prompt, 42),
         promptPreview: promptClean,
         fullText: e.prompt.trim(),
@@ -395,20 +734,25 @@ export function TeamChatOutlineRail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entriesSig]);
 
+  const hasAnyMarked = items.some((it) => markedKeys.has(it.markKey));
+  const shouldShow = !hidden && items.length > 0 && (items.length >= CHAT_OUTLINE_MIN_TURNS || hasAnyMarked);
+
   const { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef } = useChatOutlineSync({
     scrollRef,
     items,
     bindScroll: true,
-    measureDep: items.length >= CHAT_OUTLINE_MIN_TURNS,
+    measureDep: shouldShow,
   });
 
-  if (hidden || items.length < CHAT_OUTLINE_MIN_TURNS) return null;
+  if (!shouldShow) return null;
 
   return (
     <ChatOutlineButton
       items={items}
       activeIndex={activeIndex}
       viewportHeight={viewportHeight}
+      markedKeys={markedKeys}
+      onToggleMark={toggleMark}
       onJump={(idx) => {
         jumpLockUntilRef.current = performance.now() + 450;
         setActiveIndex(idx);

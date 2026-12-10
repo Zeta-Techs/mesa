@@ -1,34 +1,53 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  CHAT_OUTLINE_MAX_TICKS,
+  buildOutlineRailSegments,
   CHAT_OUTLINE_MIN_TURNS,
-  computeOutlineTickLayout,
-  computePreviewCardTop,
+  CHAT_OUTLINE_UNFOLD_LIMIT,
+  computeOutlineRailHeight,
+  computeSegmentCardTop,
   extractChatOutline,
   findOutlineTurnIndex,
+  formatOutlineShortDate,
+  formatOutlineShortTime,
   formatOutlineTimestamp,
+  groupOutlineItemsByTime,
   isSystemInjectedTurn,
+  migrateOutlineMarks,
+  outlineMarkScopeKey,
   pickVisibleOutlineMessageIndex,
-  sampleOutlineTicks,
+  readOutlineMarks,
+  toggleOutlineMark,
+  type OutlineStorageLike,
 } from "../src/chat-outline.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
-describe("extractChatOutline & sampleOutlineTicks", () => {
+function makeMemoryStorage(): OutlineStorageLike {
+  const store = new Map<string, string>();
+  return {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => void store.set(k, v),
+    removeItem: (k) => void store.delete(k),
+  };
+}
+
+describe("chat-outline pure logic & dynamic folding", () => {
   const mk = (
     role: "user" | "assistant",
     text: string,
     timestamp: string | null = null,
+    id?: string,
   ): ChatMessageDto => ({
+    ...(id ? { id } : {}),
     role,
     timestamp,
     usage: null,
     blocks: [{ kind: "text", text }],
   });
 
-  it("extracts numbered user turns, strips attachment path noise, and extracts AI reply previews", () => {
+  it("extracts numbered user turns with stable markKeys, strips attachment path noise, and extracts AI reply previews", () => {
     const msgs: ChatMessageDto[] = [
-      mk("user", "第一步：查一下登录流程", "2026-12-04T14:03:00"),
+      mk("user", "第一步：查一下登录流程", "2026-12-04T14:03:00", "u-1"),
       {
         role: "assistant",
         timestamp: "2026-12-04T14:03:12",
@@ -60,6 +79,7 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
     assert.equal(out[0]!.turn, 1);
     assert.equal(out[0]!.messageIndex, 0);
     assert.equal(out[0]!.endMessageIndex, 3);
+    assert.equal(out[0]!.markKey, "id:u-1");
     assert.equal(out[0]!.replyPreview, "结论 登录流程位于 auth.ts，会校验 token。");
     assert.equal(out[0]!.timestamp, "2026-12-04T14:03:00");
 
@@ -67,16 +87,13 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
     assert.equal(out[1]!.messageIndex, 4);
     assert.equal(out[1]!.label, "第二步： 为什么这里会重试 5 次？");
     assert.equal(out[1]!.replyPreview, "因为退避表有 5 项");
-    // 用户消息没时间戳时回落该轮回复的时间戳
     assert.equal(out[1]!.timestamp, "2026-12-04T14:08:00");
 
-    // 带截图路径 + 文字：剥掉整行路径，只保留用户说的话
     assert.equal(out[2]!.turn, 3);
     assert.equal(out[2]!.messageIndex, 7);
     assert.ok(!out[2]!.promptPreview.includes("/Users/demo"));
     assert.ok(out[2]!.label.endsWith("…"));
 
-    // 纯图片无配文：展示可读附件占位而非原始路径
     assert.equal(out[3]!.turn, 4);
     assert.equal(out[3]!.promptPreview, "[图片] only-pic.png");
     assert.equal(out[3]!.replyPreview, "已根据你发的截图更新样式。");
@@ -86,33 +103,109 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
     assert.equal(isSystemInjectedTurn("正常提问一句"), false);
   });
 
-  it("samples long turn lists while preserving active range even when active message is an AI reply", () => {
-    const msgs: ChatMessageDto[] = [];
-    for (let idx = 0; idx < 60; idx++) {
-      msgs.push(mk("user", `第 ${idx + 1} 轮问题`));
-      msgs.push(mk("assistant", `第 ${idx + 1} 轮回答`));
+  it("keeps <= 18 turns fully unfolded and dynamically folds above/below while splitting at marked turns", () => {
+    const shortMsgs: ChatMessageDto[] = [];
+    for (let i = 0; i < CHAT_OUTLINE_UNFOLD_LIMIT; i++) {
+      shortMsgs.push(mk("user", `短对话第 ${i + 1} 轮`, null, `s-${i + 1}`));
+      shortMsgs.push(mk("assistant", `回复 ${i + 1}`));
     }
-    const items = extractChatOutline(msgs);
-    // 第 26 轮 AI 回复（下标 51）仍归属第 26 轮
-    assert.equal(findOutlineTurnIndex(items, 51), 25);
+    const shortItems = extractChatOutline(shortMsgs);
+    const shortSegs = buildOutlineRailSegments(shortItems, -1, new Set(["id:s-3"]), 680);
+    assert.equal(shortSegs.length, CHAT_OUTLINE_UNFOLD_LIMIT);
+    assert.ok(shortSegs.every((s) => s.kind === "tick"));
+    assert.equal(shortSegs[2]!.kind === "tick" && shortSegs[2]!.marked, true);
 
-    const ticks = sampleOutlineTicks(items, 51);
-    assert.equal(ticks.length, CHAT_OUTLINE_MAX_TICKS);
-    assert.equal(ticks[0]!.item.turn, 1);
-    assert.equal(ticks[ticks.length - 1]!.item.turn, 60);
-    const activeTicks = ticks.filter((t) => t.active);
-    assert.equal(activeTicks.length, 1);
-    assert.ok(activeTicks[0]!.startTurn <= 26 && activeTicks[0]!.endTurn >= 26);
+    // 64 轮长对话，标记第 11、29、54 轮
+    const longMsgs: ChatMessageDto[] = [];
+    for (let i = 0; i < 64; i++) {
+      longMsgs.push(mk("user", `第 ${i + 1} 轮提问`, null, `l-${i + 1}`));
+      longMsgs.push(mk("assistant", `第 ${i + 1} 轮回答`));
+    }
+    const longItems = extractChatOutline(longMsgs);
+    const marks = new Set(["id:l-11", "id:l-29", "id:l-54"]);
+
+    // 1) 在底部（第 64 轮，activeIndex = -1）：上方折成 3 块软块并在第 11、29、54 轮处截断，下方无折叠块
+    const atBottom = buildOutlineRailSegments(longItems, -1, marks, 680);
+    assert.equal(atBottom[0]!.kind, "fold");
+    assert.equal(atBottom[atBottom.length - 1]!.kind, "tick");
+    const bottomFoldCount = atBottom.filter((s) => s.kind === "fold").length;
+    assert.equal(bottomFoldCount, 3, "第 1-10、12-28、30-53 应形成 3 块折叠软块");
+    // 三个标记轮次全部以独立 tick 暴露且 marked=true
+    const bottomMarkedTicks = atBottom.filter((s) => s.kind === "tick" && s.marked);
+    assert.deepEqual(
+      bottomMarkedTicks.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
+      [11, 29, 54],
+    );
+    // 软块高度均对齐 3k + 1 压页纹节距
+    for (const seg of atBottom) {
+      if (seg.kind === "fold") {
+        assert.equal((seg.heightPx - 1) % 3, 0, "压页软块高度应对齐 3px 纹距");
+      }
+    }
+
+    // 2) 在中间（第 31 轮 AI 回复下标 61 → 归属第 31 轮）：上下都应有折叠软块，第 11 和第 54 轮分别截断上下软块
+    assert.equal(findOutlineTurnIndex(longItems, 61), 30);
+    const atMid = buildOutlineRailSegments(longItems, 61, marks, 680);
+    assert.equal(atMid[0]!.kind, "fold");
+    assert.equal(atMid[atMid.length - 1]!.kind, "fold");
+    const midActive = atMid.filter((s) => s.kind === "tick" && s.active);
+    assert.equal(midActive.length, 1);
+    assert.equal(midActive[0]!.kind === "tick" && midActive[0]!.item.turn, 31);
+    const midMarked = atMid.filter((s) => s.kind === "tick" && s.marked);
+    assert.deepEqual(
+      midMarked.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
+      [11, 29, 54],
+    );
+
+    // 3) 两个标记之间仅夹 1-2 轮未标记时，直接展开为横杠不生成碎块
+    const tightMarks = new Set(["id:l-11", "id:l-13"]);
+    const tightSegs = buildOutlineRailSegments(longItems, -1, tightMarks, 680);
+    const turn12 = tightSegs.find((s) => s.kind === "tick" && s.item.turn === 12);
+    assert.ok(turn12, "夹在相邻标记间仅 1 轮未标记应直接显示为横杠而非碎软块");
   });
 
-  it("dynamically scales tick density so medium-long chats keep every turn clickable", () => {
-    const medium = computeOutlineTickLayout(30, 680);
-    assert.ok(medium.maxTicks >= 30);
-    assert.ok(medium.rowHeightPx >= 6 && medium.rowHeightPx <= 10);
+  it("groups folded turns by natural time sessions and falls back cleanly when timestamps are missing", () => {
+    const timed = extractChatOutline([
+      mk("user", "上午第一句", "2026-12-09T08:02:00"),
+      mk("user", "上午第二句", "2026-12-09T08:15:00"),
+      mk("user", "下午第一句", "2026-12-09T14:20:00"),
+      mk("user", "次日第一句", "2026-12-10T09:10:00"),
+    ]);
+    const groups = groupOutlineItemsByTime(timed);
+    assert.equal(groups.length, 3);
+    assert.ok(groups[0]!.title.includes("12月9日") && groups[0]!.title.includes("8:02 – 8:15"));
+    assert.equal(groups[0]!.items.length, 2);
+    assert.ok(groups[1]!.title.includes("14:20"));
+    assert.ok(groups[2]!.title.includes("12月10日"));
 
-    const huge = computeOutlineTickLayout(120, 680);
-    assert.ok(huge.maxTicks <= 64);
-    assert.equal(huge.rowHeightPx, 6);
+    const untimed = extractChatOutline([mk("user", "一"), mk("user", "二"), mk("user", "三")]);
+    const untimedGroups = groupOutlineItemsByTime(untimed);
+    assert.equal(untimedGroups.length, 1);
+    assert.equal(untimedGroups[0]!.title, "第 1–3 轮");
+    assert.equal(formatOutlineShortTime(null, 3), "#3");
+    assert.equal(formatOutlineShortTime("2026-12-09T08:02:00", 1), "8:02");
+    assert.equal(formatOutlineShortDate("2026-12-09T08:02:00"), "12月9日");
+  });
+
+  it("persists and migrates turn bookmarks across tab -> session promotion", () => {
+    const storage = makeMemoryStorage();
+    const tabKey = outlineMarkScopeKey({ tabId: "t-1" });
+    const sessKey = outlineMarkScopeKey({ sessionId: "s-abc", tabId: "t-1" });
+    assert.equal(tabKey, "tab:t-1");
+    assert.equal(sessKey, "session:s-abc");
+
+    const afterAdd = toggleOutlineMark(tabKey, "id:u-3", storage);
+    assert.equal(afterAdd.has("id:u-3"), true);
+    assert.equal(readOutlineMarks(tabKey, storage).has("id:u-3"), true);
+
+    const migrated = migrateOutlineMarks(tabKey, sessKey, storage);
+    assert.equal(migrated.has("id:u-3"), true);
+    assert.equal(readOutlineMarks(tabKey, storage).size, 0);
+    assert.equal(readOutlineMarks(sessKey, storage).has("id:u-3"), true);
+
+    const afterRemove = toggleOutlineMark(sessKey, "id:u-3", storage);
+    assert.equal(afterRemove.size, 0);
+    assert.equal(readOutlineMarks(sessKey, storage).size, 0);
   });
 
   it("tracks visible outline turn accurately while scrolling up, middle, and bottom", () => {
@@ -123,22 +216,18 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
     }
     const items = extractChatOutline(msgs);
 
-    // 贴顶归首轮
     assert.equal(
       pickVisibleOutlineMessageIndex(items, [], { scrollTop: 0, scrollHeight: 2000, clientHeight: 600 }),
       items[0]!.messageIndex,
     );
-    // 贴底归末轮
     assert.equal(
       pickVisibleOutlineMessageIndex(items, [], { scrollTop: 1400, scrollHeight: 2000, clientHeight: 600 }),
       items[5]!.messageIndex,
     );
-    // 整段不满一屏归末轮
     assert.equal(
       pickVisibleOutlineMessageIndex(items, [], { scrollTop: 0, scrollHeight: 500, clientHeight: 600 }),
       items[5]!.messageIndex,
     );
-    // 滚动到第 3 轮 AI 长回复中段（user=4 已滑过，assistant=5 跨越阅读基线 140px）→ 仍高亮第 3 轮（msgIdx=4）
     assert.equal(
       pickVisibleOutlineMessageIndex(
         items,
@@ -151,7 +240,6 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
       ),
       4,
     );
-    // 再往下滑，第 4 轮（msgIdx=6）进入阅读基线 → 切换到第 4 轮
     assert.equal(
       pickVisibleOutlineMessageIndex(
         items,
@@ -166,39 +254,33 @@ describe("extractChatOutline & sampleOutlineTicks", () => {
     );
   });
 
-  it("clamps single preview card vertically to stay aligned with hovered tick and inside viewport", () => {
-    const middle = computePreviewCardTop({
-      tickIndex: 5,
-      rowHeightPx: 10,
-      railPaddingY: 6,
-      railTopInViewport: 240,
-      viewportHeight: 640,
-      cardHeight: 130,
-    });
-    // 6 + 5.5*10 - 65 = -4
-    assert.equal(middle, -4);
+  it("clamps floating preview card vertically inside viewport for both ticks and folded slabs", () => {
+    const msgs: ChatMessageDto[] = [];
+    for (let i = 0; i < 40; i++) msgs.push(mk("user", `第 ${i + 1} 轮`, null, `c-${i + 1}`));
+    const items = extractChatOutline(msgs);
+    const segs = buildOutlineRailSegments(items, -1, new Set(["id:c-10"]), 600);
+    const railH = computeOutlineRailHeight(segs, 8);
+    assert.ok(railH > 0);
 
-    // 极矮窗口下首格不会冲出视口上缘（railTopInViewport + top >= 12）
-    const clampedTop = computePreviewCardTop({
-      tickIndex: 0,
-      rowHeightPx: 10,
-      railPaddingY: 6,
+    const clampedTop = computeSegmentCardTop({
+      segments: segs,
+      segmentIndex: 0,
+      railPaddingY: 8,
       railTopInViewport: 20,
-      viewportHeight: 240,
-      cardHeight: 140,
+      viewportHeight: 260,
+      cardHeight: 160,
     });
     assert.ok(20 + clampedTop >= 12);
 
-    // 末格不会冲出视口底缘（railTopInViewport + top + cardHeight <= viewportHeight - 12）
-    const clampedBottom = computePreviewCardTop({
-      tickIndex: 19,
-      rowHeightPx: 10,
-      railPaddingY: 6,
+    const clampedBottom = computeSegmentCardTop({
+      segments: segs,
+      segmentIndex: segs.length - 1,
+      railPaddingY: 8,
       railTopInViewport: 30,
       viewportHeight: 260,
-      cardHeight: 140,
+      cardHeight: 160,
     });
-    assert.ok(30 + clampedBottom + 140 <= 260 - 12);
+    assert.ok(30 + clampedBottom + 160 <= 260 - 12);
   });
 
   it("formats Chinese local timestamps for the preview card footer", () => {

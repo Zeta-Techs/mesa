@@ -1,20 +1,44 @@
 /**
- * 长对话左缘「提问刻度轨」与单卡预览纯逻辑（tests/chat-outline.test.ts）：
- * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 时不露面，保持短对话安静；
- * - 自动过滤压缩续聊、系统注入与中断占位等非人工提问，剥离整行图片/附件路径噪点；
- * - 同时抽取每轮 AI 最终回复纯文本摘要与时间戳，供悬停单卡预览；
- * - 提供动态刻度密度、滚动可视轮次判定与预览卡纵向贴边定位等纯函数。
+ * 长对话左缘「动态折叠刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
+ * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 且无已标记轮次时不露面，保持短对话安静；
+ * - 18 轮以内每轮一根 10px 横杠；超过 18 轮自动在当前阅读位置前后展开横杠，远处未标记轮次动态折叠为
+ *   同宽 10px「压页微纹软块」，并在每个已标记轮次处干净截断，将标记露为独立的强调色横杠直达；
+ * - 悬停横杠浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停折叠软块浮出按时间段分组的清单卡；
+ * - 书签按会话稳定键（sessionId 优先，新标签回退 tabId 并支持无感迁移）存于单一 localStorage 键，绝不碰 CLI 源文件。
  */
 import type { BlockDto, ChatMessageDto } from "./types.ts";
 import { splitDocPaths, splitImagePaths } from "./chat-image.ts";
 import { parseDeskDecoratedUserText } from "./collab-desk.ts";
 import { userSaid } from "./chat-relay.ts";
+import { messageIdentity } from "./chat-navigation.ts";
 
-/** 对话达到这么多轮提问后才显示左缘刻度条 */
+/** 对话无标记时达到这么多轮提问后才显示左缘刻度轨 */
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
-/** 兜底刻度抽样上限（常规窗口由 computeOutlineTickLayout 按高度动态放大，尽量每轮一格） */
-export const CHAT_OUTLINE_MAX_TICKS = 48;
+/** 不超过此轮数时全部展开为单轮横杠，不做折叠 */
+export const CHAT_OUTLINE_UNFOLD_LIMIT = 18;
+
+/** 长对话在当前阅读位置附近展开的横杠数 */
+export const CHAT_OUTLINE_WINDOW_SIZE = 10;
+
+/** 远端连续至少这么多未标记轮次才折叠为一块软块；1–2 轮直接画横杠避免碎块 */
+export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
+
+/** 单轮横杠按钮行高（2px 杠 + 6px 留白 = 8px 紧凑节拍） */
+export const CHAT_OUTLINE_TICK_ROW_PX = 8;
+
+/** 折叠软块按钮上下留白（3px + 相邻横杠 3px = 严格 6px 统一节拍） */
+export const CHAT_OUTLINE_FOLD_PAD_Y = 3;
+
+/** 问答书签持久化键与 LRU 会话上限 */
+export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
+export const CHAT_OUTLINE_MARKS_CAP = 200;
+
+export interface OutlineStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
 
 export interface ChatOutlineItem {
   /** 第几轮用户提问（从 1 开始） */
@@ -23,6 +47,8 @@ export interface ChatOutlineItem {
   messageIndex: number;
   /** 这一轮（含后续 AI 回复，到下一轮真实提问前）覆盖到的最后一条消息下标 */
   endMessageIndex: number;
+  /** 跨分页/重开稳定不变的轮次标识，用于持久化问答书签 */
+  markKey: string;
   /** 单行简短标题（最多 42 字，无障碍标签用） */
   label: string;
   /** 单卡顶部提问预览（已去附件路径噪声，最多 120 字） */
@@ -35,15 +61,24 @@ export interface ChatOutlineItem {
   timestamp: string | null;
 }
 
-export interface OutlineTick {
-  /** 刻度指向的代表提问项（点击直达、悬停展示该轮单卡） */
-  item: ChatOutlineItem;
-  /** 刻度覆盖的起始轮次（从 1 开始） */
-  startTurn: number;
-  /** 刻度覆盖的结束轮次（单轮一格时等于 startTurn） */
-  endTurn: number;
-  /** 覆盖区间内包含当前阅读所在轮次时高亮该刻度 */
-  active: boolean;
+export type OutlineRailSegment =
+  | {
+      kind: "tick";
+      item: ChatOutlineItem;
+      active: boolean;
+      marked: boolean;
+    }
+  | {
+      kind: "fold";
+      items: ChatOutlineItem[];
+      startTurn: number;
+      endTurn: number;
+      heightPx: number;
+    };
+
+export interface OutlineTimeGroup {
+  title: string;
+  items: ChatOutlineItem[];
 }
 
 export interface OutlineMessageProbe {
@@ -66,6 +101,8 @@ const NON_HUMAN_PROMPT_PATTERNS: readonly RegExp[] = [
   /^(?:conversation compacted|compacted conversation)\b/i,
   /^<(?:system-reminder|context_summary|task-notification|local-command-|command-name|teammate-message)\b/i,
 ];
+
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 
 /** 判断一条清洗后的 user 文本是否属于压缩续聊或 CLI 注入的系统提示，而非用户亲手发问 */
 export function isSystemInjectedTurn(raw: string): boolean {
@@ -166,14 +203,25 @@ function extractTurnReplyPreview(
   return "";
 }
 
+/** 为单条用户提问生成稳定且简洁的书签键（优先上游 id，缺 id 时用时间戳 + 文本特征） */
+function baseTurnMarkKey(m: ChatMessageDto, cleanedText: string): string {
+  if (m.id) return `id:${m.id}`;
+  const snippet = cleanedText.replace(/\s+/g, " ").trim().slice(0, 72);
+  if (m.timestamp) return `ts:${m.timestamp}:${snippet.length}:${snippet}`;
+  const id = messageIdentity(m);
+  return `m:${id.length}:${snippet}`;
+}
+
 export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOutlineItem[] {
   const rawTurns: Array<{
     turn: number;
     messageIndex: number;
+    markKey: string;
     fullText: string;
     displayText: string;
     timestamp: string | null;
   }> = [];
+  const seenKeys = new Map<string, number>();
   let turn = 0;
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
@@ -186,9 +234,14 @@ export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOut
       .trim();
     if (!text) continue;
     turn += 1;
+    const baseKey = baseTurnMarkKey(m, text);
+    const seen = seenKeys.get(baseKey) ?? 0;
+    seenKeys.set(baseKey, seen + 1);
+    const markKey = seen === 0 ? baseKey : `${baseKey}#${seen + 1}`;
     rawTurns.push({
       turn,
       messageIndex: i,
+      markKey,
       fullText: text,
       displayText: formatUserTurnPreview(text),
       timestamp: m.timestamp ?? null,
@@ -212,6 +265,7 @@ export function extractChatOutline(messages: readonly ChatMessageDto[]): ChatOut
       turn: entry.turn,
       messageIndex: entry.messageIndex,
       endMessageIndex,
+      markKey: entry.markKey,
       label: compactText(entry.displayText, 42),
       promptPreview: compactText(entry.displayText, 120),
       fullText: entry.fullText,
@@ -236,54 +290,122 @@ export function findOutlineTurnIndex(
   return found;
 }
 
-/** 按聊天滚动区可用高度动态决定刻度上限与每格行高：优先每轮一格，超长再平滑抽样 */
-export function computeOutlineTickLayout(
-  itemCount: number,
-  viewportHeight: number,
-): { maxTicks: number; rowHeightPx: number } {
-  const safeHeight = viewportHeight > 0 ? viewportHeight : 600;
-  const railBudget = Math.max(120, Math.min(440, Math.floor(safeHeight * 0.62)));
-  const minRowPx = 6;
-  const idealRowPx = 10;
-  const maxTicks = Math.max(12, Math.min(64, Math.floor(railBudget / minRowPx)));
-  const shown = Math.max(1, Math.min(itemCount, maxTicks));
-  const rowHeightPx = Math.max(minRowPx, Math.min(idealRowPx, Math.floor(railBudget / shown)));
-  return { maxTicks, rowHeightPx };
-}
-
-/** 将长对话提问列表映射到最多 maxTicks 根刻度，首尾必保留，且完整保留每格覆盖区间 */
-export function sampleOutlineTicks(
+/**
+ * 动态折叠分段（方案 A 压页微纹片 · 2026-12-10 用户拍板）：
+ * - ≤ 18 轮直接全部展开为单轮横杠；
+ * - > 18 轮仅在当前阅读位置前后展开约 10 根横杠，上下远端轮次折叠为同宽 10px 软块；
+ * - 远端遇到任何已标记轮次立即在此截断，把该标记轮次露成独立的强调色横杠，悬停看单卡、一点直达；
+ * - 连续未标记轮次不足 3 轮时直接画横杠，不生成尴尬小碎块；软块高按 3px 纹距取整保证纹理上下齐整。
+ */
+export function buildOutlineRailSegments(
   items: readonly ChatOutlineItem[],
   activeMessageIndex: number,
-  maxTicks = CHAT_OUTLINE_MAX_TICKS,
-): OutlineTick[] {
-  if (items.length === 0) return [];
-  const cap = Math.max(2, maxTicks);
+  markedKeys?: ReadonlySet<string>,
+  viewportHeight = 0,
+): OutlineRailSegment[] {
+  const n = items.length;
+  if (n === 0) return [];
   const activePos = findOutlineTurnIndex(items, activeMessageIndex);
+  const isMarked = (item: ChatOutlineItem) => Boolean(markedKeys && markedKeys.has(item.markKey));
 
-  if (items.length <= cap) {
+  const safeHeight = viewportHeight > 0 ? viewportHeight : 640;
+  const unfoldLimit = safeHeight < 300 ? 10 : CHAT_OUTLINE_UNFOLD_LIMIT;
+  const windowSize = safeHeight < 300 ? 6 : CHAT_OUTLINE_WINDOW_SIZE;
+
+  if (n <= unfoldLimit) {
     return items.map((item, idx) => ({
+      kind: "tick",
       item,
-      startTurn: item.turn,
-      endTurn: item.turn,
       active: idx === activePos,
+      marked: isMarked(item),
     }));
   }
 
-  const ticks: OutlineTick[] = [];
-  for (let i = 0; i < cap; i++) {
-    const start = Math.floor((i * items.length) / cap);
-    const end = Math.max(start + 1, Math.floor(((i + 1) * items.length) / cap));
-    const pick = i === cap - 1 ? items.length - 1 : start;
-    const active = activePos >= start && activePos < end;
-    ticks.push({
-      item: items[pick]!,
-      startTurn: items[start]!.turn,
-      endTurn: items[end - 1]!.turn,
-      active,
-    });
+  const half = Math.floor(windowSize / 2);
+  let winStart = activePos - half;
+  let winEnd = winStart + windowSize;
+  if (winStart < 0) {
+    winStart = 0;
+    winEnd = windowSize;
   }
-  return ticks;
+  if (winEnd > n) {
+    winEnd = n;
+    winStart = Math.max(0, n - windowSize);
+  }
+  if (winStart > 0 && winStart < CHAT_OUTLINE_MIN_FOLD_RUN) winStart = 0;
+  if (n - winEnd > 0 && n - winEnd < CHAT_OUTLINE_MIN_FOLD_RUN) winEnd = n;
+
+  const splitFoldedSide = (slice: readonly ChatOutlineItem[]): OutlineRailSegment[] => {
+    const out: OutlineRailSegment[] = [];
+    let run: ChatOutlineItem[] = [];
+    const flushRun = () => {
+      if (run.length === 0) return;
+      if (run.length < CHAT_OUTLINE_MIN_FOLD_RUN) {
+        for (const it of run) {
+          out.push({ kind: "tick", item: it, active: false, marked: false });
+        }
+      } else {
+        out.push({
+          kind: "fold",
+          items: run,
+          startTurn: run[0]!.turn,
+          endTurn: run[run.length - 1]!.turn,
+          heightPx: 10,
+        });
+      }
+      run = [];
+    };
+    for (const it of slice) {
+      if (isMarked(it)) {
+        flushRun();
+        out.push({ kind: "tick", item: it, active: false, marked: true });
+      } else {
+        run.push(it);
+      }
+    }
+    flushRun();
+    return out;
+  };
+
+  const segments: OutlineRailSegment[] = [
+    ...splitFoldedSide(items.slice(0, winStart)),
+    ...items.slice(winStart, winEnd).map((item, offset): OutlineRailSegment => ({
+      kind: "tick",
+      item,
+      active: winStart + offset === activePos,
+      marked: isMarked(item),
+    })),
+    ...splitFoldedSide(items.slice(winEnd)),
+  ];
+
+  const folds = segments.filter((s): s is Extract<OutlineRailSegment, { kind: "fold" }> => s.kind === "fold");
+  const totalFoldTurns = folds.reduce((acc, s) => acc + s.items.length, 0);
+  if (folds.length > 0 && totalFoldTurns > 0) {
+    const minH = 10;
+    const maxH = safeHeight < 340 ? 19 : 25;
+    const budgetCap = safeHeight < 340 ? 38 : 58;
+    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 0.95)));
+    for (const f of folds) {
+      const share = (f.items.length / totalFoldTurns) * totalBudget;
+      const clamped = Math.max(minH, Math.min(maxH, Math.round(share)));
+      // 按 3px 压页微纹节距对齐（3k + 1），保证最顶与最底一条微纹齐整不裁半
+      f.heightPx = Math.max(minH, Math.round((clamped - 1) / 3) * 3 + 1);
+    }
+  }
+
+  return segments;
+}
+
+/** 计算整条动态轨道的实际像素高度（用于纵向居中定位与预览卡防出界） */
+export function computeOutlineRailHeight(
+  segments: readonly OutlineRailSegment[],
+  railPaddingY: number,
+): number {
+  let h = railPaddingY * 2;
+  for (const seg of segments) {
+    h += seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : seg.heightPx + CHAT_OUTLINE_FOLD_PAD_Y * 2;
+  }
+  return h;
 }
 
 /** 根据当前滚动位置与已挂载消息坐标，算出正在阅读的提问消息下标 */
@@ -326,10 +448,10 @@ export function pickVisibleOutlineMessageIndex(
   return turnIdx >= 0 ? items[turnIdx]!.messageIndex : items[items.length - 1]!.messageIndex;
 }
 
-/** 计算悬停单卡相对刻度轨容器顶部的 top（像素），让卡片跟随当前格并夹在聊天可视区内 */
-export function computePreviewCardTop(opts: {
-  tickIndex: number;
-  rowHeightPx: number;
+/** 计算悬停浮卡相对轨道容器顶部的 top（像素），让卡片贴齐当前格并夹在可视区内 */
+export function computeSegmentCardTop(opts: {
+  segments: readonly OutlineRailSegment[];
+  segmentIndex: number;
   railPaddingY: number;
   railTopInViewport: number;
   viewportHeight: number;
@@ -337,8 +459,18 @@ export function computePreviewCardTop(opts: {
   edgeMargin?: number;
 }): number {
   const margin = opts.edgeMargin ?? 12;
-  const tickCenterY = opts.railPaddingY + (opts.tickIndex + 0.5) * opts.rowHeightPx;
-  const desiredTop = tickCenterY - opts.cardHeight / 2;
+  let y = opts.railPaddingY;
+  let centerY = y;
+  for (let i = 0; i < opts.segments.length; i++) {
+    const seg = opts.segments[i]!;
+    const segH = seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : seg.heightPx + CHAT_OUTLINE_FOLD_PAD_Y * 2;
+    if (i === opts.segmentIndex) {
+      centerY = y + segH / 2;
+      break;
+    }
+    y += segH;
+  }
+  const desiredTop = centerY - opts.cardHeight / 2;
   if (opts.viewportHeight <= 0) return Math.round(desiredTop);
   const minTop = margin - opts.railTopInViewport;
   const maxTop = Math.max(minTop, opts.viewportHeight - margin - opts.cardHeight - opts.railTopInViewport);
@@ -354,4 +486,206 @@ export function formatOutlineTimestamp(iso: string | null): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+}
+
+/** 清单左列短时间：`8:02`（缺时间戳时回落 `#12` 轮次号，保证等宽对齐） */
+export function formatOutlineShortTime(iso: string | null, fallbackTurn: number): string {
+  if (iso) {
+    const t = Date.parse(iso);
+    if (!Number.isNaN(t)) {
+      const d = new Date(t);
+      return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+  }
+  return `#${fallbackTurn}`;
+}
+
+/** 全部已标记清单右侧短日期：`12月4日`（无效返回空串） */
+export function formatOutlineShortDate(iso: string | null): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/**
+ * 将折叠软块里的轮次按自然时间段归组（跨天或间隔 ≥ 35 分钟切段，单段超 20 轮柔和细分）；
+ * 缺少时间戳时退化为纯轮次区间段（如 `第 1–16 轮`），避免出现空白时间抬头。
+ */
+export function groupOutlineItemsByTime(
+  items: readonly ChatOutlineItem[],
+  gapMs = 35 * 60 * 1000,
+  maxPerGroup = 20,
+): OutlineTimeGroup[] {
+  if (items.length === 0) return [];
+  const parseTs = (iso: string | null): number | null => {
+    if (!iso) return null;
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? null : ms;
+  };
+  const dayKeyOf = (ms: number): string => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  };
+  const dayLabelOf = (ms: number): string => {
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}月${d.getDate()}日${WEEKDAYS[d.getDay()] ?? ""}`;
+  };
+  const hmOf = (ms: number): string => {
+    const d = new Date(ms);
+    return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+
+  const groups: ChatOutlineItem[][] = [];
+  let cur: ChatOutlineItem[] = [items[0]!];
+  let prevMs = parseTs(items[0]!.timestamp);
+
+  for (let i = 1; i < items.length; i++) {
+    const next = items[i]!;
+    const nextMs = parseTs(next.timestamp);
+    let needSplit = cur.length >= maxPerGroup;
+    if (!needSplit && prevMs !== null && nextMs !== null) {
+      if (dayKeyOf(prevMs) !== dayKeyOf(nextMs) || Math.abs(nextMs - prevMs) >= gapMs) {
+        needSplit = true;
+      }
+    }
+    if (needSplit) {
+      groups.push(cur);
+      cur = [next];
+    } else {
+      cur.push(next);
+    }
+    prevMs = nextMs;
+  }
+  groups.push(cur);
+
+  return groups.map((bucket) => {
+    const first = bucket[0]!;
+    const last = bucket[bucket.length - 1]!;
+    const firstMs = parseTs(first.timestamp);
+    const lastMs = parseTs(last.timestamp);
+    if (firstMs !== null && lastMs !== null) {
+      const startHm = hmOf(firstMs);
+      const endHm = hmOf(lastMs);
+      const range = startHm === endHm ? startHm : `${startHm} – ${endHm}`;
+      return { title: `${dayLabelOf(firstMs)}，${range}`, items: bucket };
+    }
+    const title = first.turn === last.turn ? `第 ${first.turn} 轮` : `第 ${first.turn}–${last.turn} 轮`;
+    return { title, items: bucket };
+  });
+}
+
+// ===== 问答书签持久化（单一 localStorage 键，按会话 LRU 裁剪） =====
+
+interface MarkBucket {
+  keys: string[];
+  updatedAt: number;
+}
+
+type MarkStoreMap = Record<string, MarkBucket>;
+
+function defaultOutlineStorage(): OutlineStorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function outlineMarkScopeKey(opts: {
+  sessionId?: string | null;
+  tabId?: string | null;
+}): string | null {
+  const sid = opts.sessionId?.trim();
+  if (sid) return `session:${sid}`;
+  const tid = opts.tabId?.trim();
+  if (tid) return `tab:${tid}`;
+  return null;
+}
+
+function loadMarkMap(storage: OutlineStorageLike | null): MarkStoreMap {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(CHAT_OUTLINE_MARKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as MarkStoreMap;
+  } catch {
+    return {};
+  }
+}
+
+function saveMarkMap(storage: OutlineStorageLike | null, map: MarkStoreMap): void {
+  if (!storage) return;
+  try {
+    const entries = Object.entries(map);
+    if (entries.length === 0) {
+      storage.removeItem?.(CHAT_OUTLINE_MARKS_STORAGE_KEY);
+      return;
+    }
+    if (entries.length > CHAT_OUTLINE_MARKS_CAP) {
+      entries.sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+      const trimmed: MarkStoreMap = {};
+      for (const [k, v] of entries.slice(0, CHAT_OUTLINE_MARKS_CAP)) trimmed[k] = v;
+      storage.setItem(CHAT_OUTLINE_MARKS_STORAGE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    storage.setItem(CHAT_OUTLINE_MARKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 隐私模式或存储满时静默降级，不阻塞聊天交互
+  }
+}
+
+export function readOutlineMarks(
+  scopeKey: string | null | undefined,
+  storage: OutlineStorageLike | null = defaultOutlineStorage(),
+): Set<string> {
+  if (!scopeKey) return new Set();
+  const bucket = loadMarkMap(storage)[scopeKey];
+  if (!bucket || !Array.isArray(bucket.keys)) return new Set();
+  return new Set(bucket.keys.filter((k): k is string => typeof k === "string" && k.length > 0));
+}
+
+export function toggleOutlineMark(
+  scopeKey: string | null | undefined,
+  markKey: string,
+  storage: OutlineStorageLike | null = defaultOutlineStorage(),
+): Set<string> {
+  const next = readOutlineMarks(scopeKey, storage);
+  if (!markKey) return next;
+  if (next.has(markKey)) next.delete(markKey);
+  else next.add(markKey);
+  if (!scopeKey) return next;
+  const map = loadMarkMap(storage);
+  if (next.size === 0) {
+    delete map[scopeKey];
+  } else {
+    map[scopeKey] = { keys: Array.from(next), updatedAt: Date.now() };
+  }
+  saveMarkMap(storage, map);
+  return next;
+}
+
+/** 新建标签拿到正式 sessionId 时，将暂存在 tab:<id> 下的书签无感迁至 session:<id> */
+export function migrateOutlineMarks(
+  fromKey: string | null | undefined,
+  toKey: string | null | undefined,
+  storage: OutlineStorageLike | null = defaultOutlineStorage(),
+): Set<string> {
+  if (!fromKey || !toKey || fromKey === toKey) return readOutlineMarks(toKey, storage);
+  const map = loadMarkMap(storage);
+  const from = map[fromKey];
+  if (!from || !Array.isArray(from.keys) || from.keys.length === 0) {
+    return readOutlineMarks(toKey, storage);
+  }
+  const merged = new Set<string>([
+    ...(Array.isArray(map[toKey]?.keys) ? map[toKey]!.keys : []),
+    ...from.keys,
+  ]);
+  delete map[fromKey];
+  map[toKey] = { keys: Array.from(merged), updatedAt: Date.now() };
+  saveMarkMap(storage, map);
+  return merged;
 }

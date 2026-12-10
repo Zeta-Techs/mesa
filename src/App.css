@@ -4254,6 +4254,56 @@ select:focus-visible {
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6lh);
   mask-image: linear-gradient(to bottom, transparent, #000 1.6lh);
 }
+/* 长对话左缘动态折叠「压页微纹软块」（2026-12-10 方案 A 用户拍板）：
+   10px 等宽轻柔底 + 3px 节距隐约横向压页微纹，与展开区 10px×2px 横杠严丝合缝同源；
+   深浅 14 套主题全部经 var(--color-l3/--color-l4/--color-l2) 自动成套，零硬编码色值 */
+.ccode-outline-slab {
+  display: block;
+  width: 10px;
+  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--color-l3) 12%, transparent);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    color-mix(in srgb, var(--color-l3) 34%, transparent) 2px,
+    color-mix(in srgb, var(--color-l3) 34%, transparent) 3px
+  );
+  transition: width 140ms ease, height 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+[data-theme$="-light"] .ccode-outline-slab {
+  background-color: color-mix(in srgb, var(--color-l4) 12%, transparent);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    color-mix(in srgb, var(--color-l4) 36%, transparent) 2px,
+    color-mix(in srgb, var(--color-l4) 36%, transparent) 3px
+  );
+}
+.group\/rail:hover .ccode-outline-slab,
+[data-outline-open="1"] .ccode-outline-slab {
+  background-color: color-mix(in srgb, var(--color-l3) 18%, transparent);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    color-mix(in srgb, var(--color-l3) 44%, transparent) 2px,
+    color-mix(in srgb, var(--color-l3) 44%, transparent) 3px
+  );
+}
+.group\/fold:hover .ccode-outline-slab,
+.group\/fold[data-fold-hover="1"] .ccode-outline-slab {
+  width: 13px;
+  background-color: color-mix(in srgb, var(--color-l2) 22%, transparent);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 2px,
+    color-mix(in srgb, var(--color-l2) 52%, transparent) 2px,
+    color-mix(in srgb, var(--color-l2) 52%, transparent) 3px
+  );
+}
 .md-chat p,
 .md-chat ul,
 .md-chat ol {

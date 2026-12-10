@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   AtSign,
+  Bookmark,
   BookMarked,
   Check,
   Copy,
@@ -29,7 +30,7 @@ import ChatSelectionBar from "./ChatSelectionBar";
 import ChatSlotModelMenu, { type SlotModelSelection } from "./ChatSlotModelMenu";
 import ComposerAura from "./ComposerAura";
 import { appendMarkRef } from "../image-markup";
-import { TeamChatOutlineRail, TeamJumpToLatestButton } from "./ChatOutlineButton";
+import { TeamChatOutlineRail, TeamJumpToLatestButton, useOutlineMarks } from "./ChatOutlineButton";
 import { useTeamFindShortcut } from "./ChatSearch";
 import {
   applyPrompt,
@@ -536,6 +537,8 @@ export default function ProjectAssistantPanel({
   const [modelImageWarning, setModelImageWarning] = useState<string | null>(null);
   const [savingSlot, setSavingSlot] = useState(false);
   const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null);
+  const groupOutlineScopeKey = effectiveProject?.path ? `group:${effectiveProject.path}` : null;
+  const { markedKeys: groupMarkedKeys, toggleMark: toggleGroupMark } = useOutlineMarks(groupOutlineScopeKey);
   const chatScrollIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imeRef = useRef(createImeLock());
   const searchImeRef = useRef(createImeLock());
@@ -1323,6 +1326,8 @@ export default function ProjectAssistantPanel({
       const m = turn.member;
       const turnKey = `${turn.at}-${i}`;
       const copied = copiedTurnKey === turnKey;
+      const markKey = `team:${turn.at ?? ""}:${turn.question.trim().slice(0, 64)}`;
+      const isMarked = groupMarkedKeys.has(markKey);
       // 同一次 @ 几位：问题只在第一位上面画一次
       const prevTurn = i > 0 ? turns[i - 1] : null;
       const firstOfAsk = !prevTurn?.member || prevTurn.member.askId !== m.askId;
@@ -1371,7 +1376,7 @@ export default function ProjectAssistantPanel({
             <div
               data-copy-skip=""
               className={`mt-1 -ml-1.5 flex items-center gap-0.5 transition-opacity ${
-                isLatestTurn ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+                isLatestTurn || isMarked ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
               }`}
             >
               <button
@@ -1390,6 +1395,20 @@ export default function ProjectAssistantPanel({
                 }}
               >
                 {copied ? <Check size={13} strokeWidth={2} aria-hidden="true" /> : <Copy size={13} strokeWidth={1.8} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                aria-pressed={isMarked}
+                aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
+                title={isMarked ? "取消标记这轮问答" : "标记这轮问答：左侧刻度轨亮出强调色，点击直达"}
+                onClick={() => toggleGroupMark(markKey)}
+                className={
+                  isMarked
+                    ? "inline-flex h-7 w-7 items-center justify-center rounded-md text-cta transition-colors hover:bg-cta/12 focus-visible:outline-2 focus-visible:outline-cta"
+                    : actionIconBtn
+                }
+              >
+                <Bookmark size={13} strokeWidth={1.85} fill={isMarked ? "currentColor" : "none"} aria-hidden="true" />
               </button>
               {!isExpert && onQuickKickoffOwner && m.how !== "inbox_assign" && (
                 <button
@@ -1568,12 +1587,16 @@ export default function ProjectAssistantPanel({
               ))}
             </p>
           )}
-          {/* 与聊天层 ConversationView 同款的回答底部快捷操作栏：最新一条常驻，历史回答悬停显现 */}
+          {/* 与聊天层 ConversationView 同款的回答底部快捷操作栏：最新一条或已标记常驻，其余悬停显现 */}
+          {(() => {
+            const markKey = `team:${turn.at ?? ""}:${turn.question.trim().slice(0, 64)}`;
+            const isMarked = groupMarkedKeys.has(markKey);
+            return (
           <div
             data-copy-skip=""
             data-chat-actions={isLatestTurn ? "pinned" : "hover"}
             className={`mt-1.5 -ml-1.5 flex items-center gap-0.5 transition-opacity ${
-              isLatestTurn ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
+              isLatestTurn || isMarked ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100"
             }`}
           >
             <button
@@ -1593,6 +1616,20 @@ export default function ProjectAssistantPanel({
               }}
             >
               {copied ? <Check size={13} strokeWidth={2} aria-hidden="true" /> : <Copy size={13} strokeWidth={1.8} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              aria-pressed={isMarked}
+              aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
+              title={isMarked ? "取消标记这轮问答" : "标记这轮问答：左侧刻度轨亮出强调色，点击直达"}
+              onClick={() => toggleGroupMark(markKey)}
+              className={
+                isMarked
+                  ? "inline-flex h-7 w-7 items-center justify-center rounded-md text-cta transition-colors hover:bg-cta/12 focus-visible:outline-2 focus-visible:outline-cta"
+                  : actionIconBtn
+              }
+            >
+              <Bookmark size={13} strokeWidth={1.85} fill={isMarked ? "currentColor" : "none"} aria-hidden="true" />
             </button>
             {canDraftFromTurn && (
               <button
@@ -1634,6 +1671,8 @@ export default function ProjectAssistantPanel({
               {relTime(turn.at)}
             </span>
           </div>
+            );
+          })()}
         </div>
       </article>
     );
@@ -2764,11 +2803,13 @@ export default function ProjectAssistantPanel({
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <TeamChatOutlineRail
             scrollRef={scrollBoxRef}
+            scopeKey={groupOutlineScopeKey}
             entries={turns.map((t, i) => ({
               index: i,
               prompt: t.echoOf ? "" : t.question,
               reply: t.answer,
               timestamp: t.at,
+              markKey: `team:${t.at ?? ""}:${t.question.trim().slice(0, 64)}`,
             }))}
             hidden={searchOpen || Boolean(trimmedSearch) || onlyDispatches}
             onEnsureVisible={(idx) => {

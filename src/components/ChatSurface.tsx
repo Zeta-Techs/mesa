@@ -7,10 +7,11 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import { createImeLock } from "../ime-guard";
 import ChatSearch from "./ChatSearch";
-import ChatOutlineButton, { useChatOutlineSync } from "./ChatOutlineButton";
+import ChatOutlineButton, { useChatOutlineSync, useOutlineMarks } from "./ChatOutlineButton";
 import {
   CHAT_OUTLINE_MIN_TURNS,
   extractChatOutline,
+  outlineMarkScopeKey,
 } from "../chat-outline";
 import { locateChatQuote, messageIdentity } from "../chat-navigation";
 import { useChatImageGen } from "./ChatImageGen";
@@ -647,6 +648,21 @@ export default function ChatSurface({
     setFocus((prev) => ({ identity, fromEnd, query, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
   const outlineItems = useMemo(() => extractChatOutline(messages), [messages]);
+  const outlineScopeKey = outlineMarkScopeKey({ sessionId, tabId });
+  const { markedKeys: outlineMarkedKeys, toggleMark: toggleOutlineTurnMark } = useOutlineMarks(outlineScopeKey);
+  const turnMarkKeyByGlobalIndex = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of outlineItems) {
+      for (let i = item.messageIndex; i <= item.endMessageIndex; i++) {
+        map.set(i, item.markKey);
+      }
+    }
+    return map;
+  }, [outlineItems]);
+  const hasAnyOutlineMark = useMemo(
+    () => outlineMarkedKeys.size > 0 && outlineItems.some((item) => outlineMarkedKeys.has(item.markKey)),
+    [outlineItems, outlineMarkedKeys],
+  );
   const focusIndex = useMemo(() => {
     if (!focus) return -1;
     const matches = messages.flatMap((message, index) => messageIdentity(message) === focus.identity ? [index] : []);
@@ -2334,11 +2350,13 @@ export default function ChatSurface({
         onLoadOlder={onLoadOlder ? () => { followRef.current = false; void loadOlder(); } : undefined}
         onFocus={focusMessage}
         onClose={() => { setSearchOpen(false); setFocus(null); setComposerFocus((value) => value + 1); }} />}
-      {!emptyLayout && !searchOpen && outlineItems.length >= CHAT_OUTLINE_MIN_TURNS && (
+      {!emptyLayout && !searchOpen && outlineItems.length > 0 && (outlineItems.length >= CHAT_OUTLINE_MIN_TURNS || hasAnyOutlineMark) && (
         <ChatOutlineButton
           items={outlineItems}
           activeIndex={outlineActiveIndex}
           viewportHeight={scrollViewportHeight}
+          markedKeys={outlineMarkedKeys}
+          onToggleMark={toggleOutlineTurnMark}
           onJump={(idx) => {
             outlineJumpLockUntilRef.current = performance.now() + 450;
             setOutlineActiveIndex(idx);
@@ -2453,6 +2471,9 @@ export default function ChatSurface({
         onAtEndChange={setAtEnd}
         onClearHasNew={() => setHasNew(false)}
         onScheduleOutlineSync={scheduleOutlineSync}
+        turnMarkKeyForIndex={(localIdx) => turnMarkKeyByGlobalIndex.get(firstShown + localIdx) ?? null}
+        markedKeys={outlineMarkedKeys}
+        onToggleMark={toggleOutlineTurnMark}
         onScrollBottom={scrollBottom}
         nativePlanCard={(() => {
           if (
