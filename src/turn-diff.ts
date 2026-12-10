@@ -167,8 +167,15 @@ export function formatTurnFileDiffText(file: Pick<TurnFileChange, "diff" | "prev
   if (!file.diff || file.diff.length === 0) {
     return "本轮仅记录了文件写入或修改，未附带行级差异内容。";
   }
-  const startLine = file.preview?.line && file.preview.line > 0 ? file.preview.line : 1;
-  const note = file.edits > 1 ? `本轮记录差异（共编辑 ${file.edits} 次）` : "本轮记录差异";
+  const hasRealLine = Boolean(file.preview?.line && file.preview.line > 0);
+  const startLine = hasRealLine ? file.preview!.line! : 1;
+  const note = hasRealLine
+    ? file.edits > 1
+      ? `本轮记录差异（共编辑 ${file.edits} 次）`
+      : "本轮记录差异"
+    : file.edits > 1
+      ? `本轮修改片段（共编辑 ${file.edits} 次）`
+      : "本轮修改片段";
   const lines: string[] = [`@@ -${startLine},1 +${startLine},1 @@ ${note}`];
   for (const l of file.diff) {
     if (l.op === "+") lines.push(`+${l.text}`);

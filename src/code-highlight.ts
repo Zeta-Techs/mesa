@@ -152,3 +152,114 @@ export async function highlightCodeBlocks(host: HTMLElement): Promise<void> {
     }
   }
 }
+
+/** 按文件路径扩展名或特殊文件名推断高亮语言（不认识返回 null） */
+export function highlightLanguageForPath(path: string | undefined): string | null {
+  if (!path) return null;
+  const base = (path.split(/[\\/]/).pop() ?? path).toLowerCase();
+  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
+  if (base === "makefile" || base === "gnumakefile") return "makefile";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return null;
+  const ext = base.slice(dot + 1);
+  if (ext === "scss" || ext === "less") return "css";
+  if (ext === "cjs" || ext === "mts" || ext === "cts") {
+    return ext === "cjs" ? "javascript" : "typescript";
+  }
+  if (ext === "qmd" || ext === "mdx") return "markdown";
+  if (ext === "jsonl" || ext === "ndjson") return "json";
+  return highlightLanguage(ext);
+}
+
+/** 同步尝试高亮多行 diff 正文（仅当该语言已加载过时命中，保证零闪烁）；总字符超限跳过 */
+export function highlightDiffLinesSync(path: string | undefined, texts: readonly string[]): string[] | null {
+  const name = highlightLanguageForPath(path);
+  if (!name || !cachedCore || !loadedLanguages.has(name)) return null;
+  let total = 0;
+  for (const t of texts) {
+    total += t.length;
+    if (total > MAX_CHARS) return null;
+  }
+  try {
+    return texts.map((t) =>
+      t ? cachedCore!.highlight(t, { language: name, ignoreIllegals: true }).value : "",
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** 异步按需加载语言并高亮多行 diff 正文（复用 highlight.js 核心与语言缓存） */
+export async function highlightDiffLines(
+  path: string | undefined,
+  texts: readonly string[],
+): Promise<string[] | null> {
+  const name = highlightLanguageForPath(path);
+  if (!name) return null;
+  let total = 0;
+  for (const t of texts) {
+    total += t.length;
+    if (total > MAX_CHARS) return null;
+  }
+  try {
+    const hljs = await ensureLanguage(name);
+    return texts.map((t) =>
+      t ? hljs.highlight(t, { language: name, ignoreIllegals: true }).value : "",
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 在 hljs 输出的安全 HTML 中把纯文本偏移 [start, end) 包裹进 className 高亮 span，
+ * 不破坏任何已有的 `<span class="hljs-*">` 嵌套标签，让语法高亮与行内增删高亮共存。
+ */
+export function wrapHtmlRange(html: string, start: number, end: number, className: string): string {
+  if (start >= end || !html) return html;
+  const openTag = `<span class="${className}">`;
+  const closeTag = "</span>";
+  let out = "";
+  let pos = 0;
+  let i = 0;
+  while (i < html.length) {
+    if (html[i] === "<") {
+      const gt = html.indexOf(">", i);
+      if (gt < 0) {
+        out += html.slice(i);
+        break;
+      }
+      out += html.slice(i, gt + 1);
+      i = gt + 1;
+      continue;
+    }
+    let chunk = "";
+    let inRange = false;
+    while (i < html.length && html[i] !== "<") {
+      let token: string;
+      if (html[i] === "&") {
+        const semi = html.indexOf(";", i);
+        if (semi > i && semi - i <= 10) {
+          token = html.slice(i, semi + 1);
+          i = semi + 1;
+        } else {
+          token = html[i]!;
+          i += 1;
+        }
+      } else {
+        token = html[i]!;
+        i += 1;
+      }
+      const want = pos >= start && pos < end;
+      if (want !== inRange) {
+        chunk += want ? openTag : closeTag;
+        inRange = want;
+      }
+      chunk += token;
+      pos += 1;
+    }
+    if (inRange) chunk += closeTag;
+    out += chunk;
+  }
+  return out;
+}

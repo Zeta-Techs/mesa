@@ -16,10 +16,8 @@ import {
   FolderTree,
   GitBranch,
   GitCommitHorizontal,
-  MessageSquarePlus,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -56,12 +54,13 @@ import { defaultCommitMessage } from "../git-commit-message";
 import { GitInstallOffer } from "../dep-install";
 import { FileTypeGlyph } from "./FileTypeMark";
 import DiffFileTree, { DIFF_STATUS_TEXT, DiffActiveFileBar, DiffStatusGlyph, DiffTreeCompactRow } from "./DiffFileTree";
+import DiffBody from "./DiffBody";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
 import { joinRepoPath, pathWithin, previewRoot, relativeUnder, revealFolderLabel, samePath } from "../path-utils";
 import { fileExt } from "../project-files";
-import { diffLineNumbers, hunkLabel, pairIntraline, parseHunkHeader } from "../diff-intraline";
+import { hunkLabel, parseHunkHeader } from "../diff-intraline";
 import { gitPanelPollIntervalMs, usePolling } from "../polling";
 import {
   formatDiffReviewComments,
@@ -166,182 +165,6 @@ function hunkBodyLines(patch: string): string[] {
   const body = lines.slice(at + 1);
   if (body.length > 0 && body[body.length - 1] === "") body.pop();
   return body;
-}
-
-/**
- * diff 正文（2026-10-26 对照 Claude 桌面版重排）：每行 = 左缘色条 · 行号 · +/- 标记 · 正文四列，
- * 增删只铺淡底 + 左缘一道语义色，正文保持阅读色；长行折行（窄栏里每块各带一条横向滚动条没法读，2026-10-23 用户），
- * 折下来的行对齐正文列；行号与标记不进复制；成对的删加行标出改了的那一段（diff-intraline.ts pairIntraline）。
- * start 给了是逐块正文（@@ 已去掉），不给是整段 diff 文本
- */
-function DiffBody({
-  lines,
-  start,
-  filePath,
-  canComment = false,
-  comments,
-  draftKey = null,
-  draftText = "",
-  onStartComment,
-  onDraftTextChange,
-  onSaveComment,
-  onCancelComment,
-  onRemoveComment,
-}: {
-  lines: readonly string[];
-  start?: { oldStart: number; newStart: number };
-  filePath?: string;
-  canComment?: boolean;
-  comments?: readonly DiffReviewComment[];
-  draftKey?: string | null;
-  draftText?: string;
-  onStartComment?: (key: string) => void;
-  onDraftTextChange?: (text: string) => void;
-  onSaveComment?: (item: { lineNumber: number | null; lineText: string }) => void;
-  onCancelComment?: () => void;
-  onRemoveComment?: (id: string) => void;
-}) {
-  const marks = pairIntraline(lines);
-  const numbers = diffLineNumbers(lines, start);
-  const digits = Math.max(2, ...numbers.map((n) => (n == null ? 0 : String(n).length)));
-  const fileComments = filePath && comments?.length ? comments.filter((c) => c.file === filePath) : [];
-  const commentImeRef = useRef(createImeLock());
-  useEffect(() => () => commentImeRef.current.dispose(), []);
-  return (
-    <div className="py-1 font-mono text-xs leading-5">
-      {lines.map((line, index) => {
-        const key = `${index}:${line.slice(0, 24)}`;
-        const n = numbers[index];
-        if (n == null) {
-          // 文件头 / 「\ No newline」等：整行弱化，不占行号列
-          const hunk = line.startsWith("@@") ? hunkLabel(line) : null;
-          return (
-            <div
-              key={key}
-              className={`whitespace-pre-wrap pr-2 pl-[calc(0.5rem+3px)] [overflow-wrap:anywhere] ${hunk ? "bg-inset text-l3" : "text-l4"}`}
-              title={hunk ? line : undefined}
-            >
-              {hunk ? (hunk.context ? `${hunk.line} · ${hunk.context}` : hunk.line) : line || " "}
-            </div>
-          );
-        }
-        const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
-        const text = line.slice(1);
-        const mark = marks.get(index);
-        const lineCommentKey = filePath ? `${filePath}:${start?.newStart ?? 0}:${n}:${index}` : null;
-        const editingHere = Boolean(canComment && lineCommentKey && draftKey === lineCommentKey);
-        const lineComments = fileComments.filter((c) => c.line === n);
-        return (
-          <div key={key}>
-            <div
-              className={`group/line flex ${kind === "add" ? "bg-diff-add-bg" : kind === "del" ? "bg-diff-del-bg" : ""}`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-[3px] shrink-0 ${kind === "add" ? "bg-add" : kind === "del" ? "bg-del" : ""}`}
-              />
-              <span
-                className="relative shrink-0 select-none pr-2 pl-1.5 text-right text-l4 tabular-nums"
-                style={{ width: `calc(${digits}ch + 0.875rem)` }}
-              >
-                {n}
-                {canComment && lineCommentKey && onStartComment && (
-                  <button
-                    type="button"
-                    onClick={() => onStartComment(lineCommentKey)}
-                    title={`在第 ${n} 行添加修改批注`}
-                    aria-label={`在第 ${n} 行添加批注`}
-                    className="absolute inset-y-0 left-0.5 my-auto flex size-4 items-center justify-center rounded-sm bg-raised text-l2 opacity-0 transition-opacity hover:bg-seg-sel hover:text-l1 group-hover/line:opacity-100 focus-visible:opacity-100"
-                  >
-                    <Plus size={10} strokeWidth={2.2} aria-hidden="true" />
-                  </button>
-                )}
-              </span>
-              <span
-                aria-hidden="true"
-                className={`w-[2ch] shrink-0 select-none ${kind === "add" ? "text-add" : kind === "del" ? "text-del" : ""}`}
-              >
-                {kind === "add" ? "+" : kind === "del" ? "-" : ""}
-              </span>
-              <span className="min-w-0 flex-1 whitespace-pre-wrap pr-2 text-l2 [overflow-wrap:anywhere]">
-                {mark ? (
-                  <>
-                    {text.slice(0, mark[0])}
-                    <span className={kind === "add" ? "ccode-diff-hl-add" : "ccode-diff-hl-del"}>
-                      {text.slice(mark[0], mark[1])}
-                    </span>
-                    {text.slice(mark[1])}
-                  </>
-                ) : (
-                  text || " "
-                )}
-              </span>
-            </div>
-            {lineComments.map((comment) => (
-              <div
-                key={comment.id}
-                className="flex items-start gap-2 border-y border-warn-text/20 bg-warn/10 px-2.5 py-1.5 font-sans text-xs text-l2"
-              >
-                <MessageSquarePlus size={12} strokeWidth={1.8} className="mt-0.5 shrink-0 text-warn-text" aria-hidden="true" />
-                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{comment.text}</span>
-                {onRemoveComment && (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveComment(comment.id)}
-                    title="删除这条批注"
-                    aria-label="删除批注"
-                    className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    <X size={11} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            ))}
-            {editingHere && onDraftTextChange && onSaveComment && onCancelComment && (
-              <div className="flex items-center gap-1.5 border-y border-field bg-strip px-2.5 py-1.5 font-sans">
-                <input
-                  autoFocus
-                  value={draftText}
-                  onChange={(e) => onDraftTextChange(e.target.value)}
-                  onCompositionStart={commentImeRef.current.onCompositionStart}
-                  onCompositionEnd={commentImeRef.current.onCompositionEnd}
-                  onKeyDown={(e) => {
-                    if (commentImeRef.current.blocksKey(e)) return;
-                    if (e.key === "Enter" && draftText.trim()) {
-                      e.preventDefault();
-                      onSaveComment({ lineNumber: n, lineText: text.trim() });
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onCancelComment();
-                    }
-                  }}
-                  placeholder={`对第 ${n} 行写修改意见，Enter 保存`}
-                  aria-label={`第 ${n} 行修改批注`}
-                  className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none placeholder:text-l4 focus:border-l3"
-                />
-                <button
-                  type="button"
-                  disabled={!draftText.trim()}
-                  onClick={() => onSaveComment({ lineNumber: n, lineText: text.trim() })}
-                  className="h-7 shrink-0 rounded-md bg-cta px-2.5 text-xs font-medium text-cta-text transition-colors hover:brightness-110 disabled:opacity-40"
-                >
-                  保存
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancelComment}
-                  className="h-7 shrink-0 rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  取消
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 /** 面板宽到这么多才把文件列放到 diff 右边（左 diff 至少四百来像素 + 右列 w-44） */
@@ -1614,11 +1437,21 @@ function GitPanel({
         ref={(el) => {
           fileCardRefs.current[f.path] = el;
         }}
-        className="mb-1 last:mb-0"
+        className={
+          expanded
+            ? "mb-2.5 overflow-hidden rounded-[10px] border border-hairline/90 bg-canvas last:mb-0"
+            : "mb-1 last:mb-0"
+        }
       >
         <div
-          className={`group flex h-8 items-center gap-1 rounded-md px-1.5 text-xs transition-colors ${
-            active ? "bg-seg-sel/85" : expanded ? "bg-inset/75" : "hover:bg-hover"
+          className={`group flex h-8 items-center gap-1 px-2 text-xs transition-colors ${
+            expanded
+              ? active
+                ? "border-b border-hairline/75 bg-inset/90"
+                : "border-b border-hairline/75 bg-strip/75"
+              : active
+                ? "rounded-lg bg-seg-sel/85"
+                : "rounded-lg hover:bg-hover"
           }`}
         >
           {!isHistoryScope && !inWs && !readOnly && (
@@ -1691,7 +1524,7 @@ function GitPanel({
             )}
           </span>
         </div>
-        {expanded && <div className="mt-1 mb-2 pl-1 pr-0.5">{renderDiffContent(f)}</div>}
+        {expanded && <div>{renderDiffContent(f, { frameless: true })}</div>}
       </div>
     );
   }
@@ -1787,7 +1620,7 @@ function GitPanel({
   }
 
   /** 单文件 diff 展开体：逐 hunk / 只读文本 / 图片对比 */
-  function renderDiffContent(f: GitFileDto) {
+  function renderDiffContent(f: GitFileDto, opts?: { frameless?: boolean }) {
     const entry = diffCache[f.path];
     const diffDetail = entry?.detail ?? null;
     const diffLoading = entry?.loading ?? (!isImagePath(f.path) && !entry);
@@ -1797,7 +1630,13 @@ function GitPanel({
     const diffLines = diffDetail ? diffDetail.text.split("\n") : null;
     const canOpen = f.status !== "D";
     return (
-      <div className="overflow-hidden rounded-lg border border-hairline bg-canvas">
+      <div
+        className={
+          opts?.frameless
+            ? "overflow-hidden bg-canvas"
+            : "overflow-hidden rounded-lg border border-hairline bg-canvas"
+        }
+      >
         {(diffDetail?.binary || diffDetail?.truncated) && (
           <div className="flex h-7 items-center gap-1.5 border-b border-hairline bg-strip px-2.5 text-micro text-l4">
             {diffDetail?.binary && (
@@ -2504,8 +2343,8 @@ function GitPanel({
                       onOpenFile={openFileInPane}
                       onClose={() => toggleDiff(activeFile)}
                     />
-                    <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-2">
-                      {renderDiffContent(activeFile)}
+                    <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto">
+                      {renderDiffContent(activeFile, { frameless: true })}
                     </div>
                   </div>
                 )}
@@ -2560,26 +2399,30 @@ function GitPanel({
               <div className="px-2 py-6 text-center text-xs text-l4">
                 没有匹配「{searchQuery.trim()}」的改动文件
               </div>
-            ) : (
-              groupFilesByStatus(visibleFiles).map((group) => (
+            ) : (() => {
+              const groups = groupFilesByStatus(visibleFiles);
+              const showGroupHeader = groups.length > 1 || groups[0]?.key === "unmerged";
+              return groups.map((group) => (
                 <div key={group.key} className="mt-2.5 first:mt-0">
-                  <div
-                    className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
-                      group.key === "unmerged" ? "text-warn-text" : "text-l4"
-                    }`}
-                  >
-                    {group.key === "unmerged" && (
-                      <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
-                    )}
-                    <span className="font-medium">{group.label}</span>
-                    <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
-                      {group.files.length}
-                    </span>
-                  </div>
+                  {showGroupHeader && (
+                    <div
+                      className={`mb-1 flex items-center gap-1.5 px-1.5 text-micro ${
+                        group.key === "unmerged" ? "text-warn-text" : "text-l4"
+                      }`}
+                    >
+                      {group.key === "unmerged" && (
+                        <TriangleAlert size={11} strokeWidth={2} aria-hidden="true" />
+                      )}
+                      <span className="font-medium">{group.label}</span>
+                      <span className="rounded-full bg-inset px-1.5 py-px tabular-nums text-l3">
+                        {group.files.length}
+                      </span>
+                    </div>
+                  )}
                   {group.files.map((f) => renderFullRow(f))}
                 </div>
-              ))
-            );
+              ));
+            })();
 
           if (useSplitLayout) {
             const showSideRail = treeSplit || !listCollapsed;

@@ -366,7 +366,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
 components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.askAiReq）：选 Agent/连接/模型，可勾「设为默认」（记忆存取在 ask-ai.ts）；beginAskAi = 三处共用入口（ScheduleSection / ProjectGroup / ProjectFilesView），先拼项目上下文包（composeLaunchPrompt），上次的选择仍有效就直连进终端不弹窗；startProjectChat 只委托 quick-chat-launch 的 openProjectChat（侧栏项目行「＋」与项目页「＋ 新对话」共用）
   components/FileTypeMark.tsx # 全站统一文件类型图标：FileTypeGlyph（代码/标记/配置类自动用无底框 IDE 风格彩色矢量符号，含 M↓/React/TS·测试/JS/Rust/Python/{}/TOML/TeX 等，办公/科研沿用 Lucide 语义线条，浅色主题由 .ccode-file-glyph 压暗）
                              #   + FileTypeMark（15px 槽）+ FileSymbolMark（16px 槽，供 TurnDiffCard 等清单使用）
-  components/DiffFileTree.tsx # 改动面板层级目录文件树（从 GitPanel 外抽）：顶部常驻胶囊筛选框 + 所有更改/已更改的文件折叠组 + 垂直缩进引导线 + 专业文件符号 + 绿增/蓝改/红删状态文件名与无框 5px 语义状态圆点
+  components/DiffFileTree.tsx # 改动面板层级目录文件树（从 GitPanel 外抽）：顶部常驻胶囊筛选框 + 垂直缩进引导线 + 专业文件符号 + 绿增/蓝改/红删状态文件名与无框 5px 语义状态圆点 + 窄栏底部单文件顶条（DiffActiveFileBar）
+  components/DiffBody.tsx    # 改动面板 diff 正文（从 GitPanel 外抽）：2px 语义细条 · 紧凑行号/符号槽 · 复用 code-highlight 按文件后缀懒加载克制语法高亮并与 pairIntraline 行内增删高亮无损共存 · 无衬线块头 · 行级批注编辑
   components/PagePanel.tsx  # 整页面板外壳（连接页添加 / 编辑连接、网关库）：盖住内容区、fixed 对齐 .ccode-app-main、右侧滑入；‹ 返回 / Esc、
                              #   底栏常驻、内容居中单列；打开时主内容区 inert，hidden 时藏起不卸载（design-system「整页面板」）
   components/MonacoField.tsx # 表单里的受控 Monaco 输入框（编辑连接「配置」视图，ProfilesPage 懒加载）；没设过 MonacoEnvironment / 主题时自己补

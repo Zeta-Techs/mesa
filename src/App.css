@@ -4570,13 +4570,15 @@ select:focus-visible {
 /* 代码高亮（code-highlight.ts，highlight.js 按需加载）：颜色取聊天行内代码那四支已校验过深浅对比的强调色 +
    链接蓝，不另带一套配色；注释降到 l4。深浅主题各一套。直接引用 .ccode-app-shell 上的 --chat-code-* 变量
    （改那边这里跟着变，2026-10-22 调深四色时原先抄的十六进制没跟上）；括号里是壳外兜底，与那边同值 */
-.md-body .md-code pre code {
+.md-body .md-code pre code,
+.ccode-diff-code {
   --hl-kw: var(--chat-code-dark-violet, #b399fb);
   --hl-str: var(--chat-code-dark-teal, #66cdb9);
   --hl-num: var(--chat-code-dark-amber, #f6ae30);
   --hl-fn: var(--chat-code-dark-warm, #fc8c70);
 }
-[data-theme$="-light"] .md-body .md-code pre code {
+[data-theme$="-light"] .md-body .md-code pre code,
+[data-theme$="-light"] .ccode-diff-code {
   --hl-kw: var(--chat-code-light-violet, #6a3dc0);
   --hl-str: var(--chat-code-light-teal, #0d6f66);
   --hl-num: var(--chat-code-light-amber, #8a5a00);
@@ -4585,25 +4587,41 @@ select:focus-visible {
 .md-body .hljs-keyword,
 .md-body .hljs-selector-tag,
 .md-body .hljs-meta .hljs-keyword,
-.md-body .hljs-doctag {
+.md-body .hljs-doctag,
+.ccode-diff-code .hljs-keyword,
+.ccode-diff-code .hljs-selector-tag,
+.ccode-diff-code .hljs-meta .hljs-keyword,
+.ccode-diff-code .hljs-doctag {
   color: var(--hl-kw);
 }
 .md-body .hljs-string,
 .md-body .hljs-regexp,
 .md-body .hljs-addition,
-.md-body .hljs-selector-attr {
+.md-body .hljs-selector-attr,
+.ccode-diff-code .hljs-string,
+.ccode-diff-code .hljs-regexp,
+.ccode-diff-code .hljs-addition,
+.ccode-diff-code .hljs-selector-attr {
   color: var(--hl-str);
 }
 .md-body .hljs-number,
 .md-body .hljs-literal,
 .md-body .hljs-symbol,
-.md-body .hljs-variable.constant_ {
+.md-body .hljs-variable.constant_,
+.ccode-diff-code .hljs-number,
+.ccode-diff-code .hljs-literal,
+.ccode-diff-code .hljs-symbol,
+.ccode-diff-code .hljs-variable.constant_ {
   color: var(--hl-num);
 }
 .md-body .hljs-title,
 .md-body .hljs-section,
 .md-body .hljs-selector-id,
-.md-body .hljs-selector-class {
+.md-body .hljs-selector-class,
+.ccode-diff-code .hljs-title,
+.ccode-diff-code .hljs-section,
+.ccode-diff-code .hljs-selector-id,
+.ccode-diff-code .hljs-selector-class {
   color: var(--hl-fn);
 }
 .md-body .hljs-type,
@@ -4611,22 +4629,34 @@ select:focus-visible {
 .md-body .hljs-attr,
 .md-body .hljs-attribute,
 .md-body .hljs-name,
-.md-body .hljs-tag {
+.md-body .hljs-tag,
+.ccode-diff-code .hljs-type,
+.ccode-diff-code .hljs-built_in,
+.ccode-diff-code .hljs-attr,
+.ccode-diff-code .hljs-attribute,
+.ccode-diff-code .hljs-name,
+.ccode-diff-code .hljs-tag {
   color: var(--color-link);
 }
 .md-body .hljs-comment,
 .md-body .hljs-quote,
-.md-body .hljs-meta {
+.md-body .hljs-meta,
+.ccode-diff-code .hljs-comment,
+.ccode-diff-code .hljs-quote,
+.ccode-diff-code .hljs-meta {
   color: var(--color-l4);
   font-style: italic;
 }
-.md-body .hljs-deletion {
+.md-body .hljs-deletion,
+.ccode-diff-code .hljs-deletion {
   color: var(--color-del);
 }
-.md-body .hljs-emphasis {
+.md-body .hljs-emphasis,
+.ccode-diff-code .hljs-emphasis {
   font-style: italic;
 }
-.md-body .hljs-strong {
+.md-body .hljs-strong,
+.ccode-diff-code .hljs-strong {
   font-weight: 600;
 }
 /* 批次 B2 图片后处理的三种呈现：加载占位灰块 / 失败小字 / 外部图片不加载只显文本 */
