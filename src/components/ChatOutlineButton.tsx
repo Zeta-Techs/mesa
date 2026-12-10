@@ -1,8 +1,8 @@
 /**
  * 长对话左缘「极疏短线刻度轨」与问答书签预览（2026-12-10 方向 2 用户定稿）：
  * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - ≤ 10 轮展开为一轮一根 6px 极细短线（14px 大留白）；> 10 轮仅在当前阅读位置附近保留 7 根极细短线，
- *   上下更多轮次用 3 颗微点（⋮）轻柔收起（无任何灰块），远端所有已标记轮次均独立亮出同尺寸强调色短线直达；
+ * - ≤ 10 轮展开为一轮一根 8px×2px 短线（12px 行距）；> 10 轮仅在当前阅读位置附近保留 7 根短线，
+ *   上下更多轮次用 3 颗 4px 圆点（⋮）轻柔收起（无任何灰块），远端所有已标记轮次均独立亮出同尺寸强调色短线直达；
  * - 悬停短线浮出单卡预览（含右上书签开关），悬停微点（⋮）浮出极简按天归组清单卡（支持一键切看「已标记」）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -26,7 +26,8 @@ import {
 } from "../chat-outline";
 import MesaThinkingDots from "./MesaThinkingDots";
 
-const RAIL_PADDING_Y = 8;
+/** 与轨道容器 py-2 一致（根字号 14px 下 0.5rem = 7px），用于居中与浮卡定位 */
+const RAIL_PADDING_Y = 7;
 const DEFAULT_SINGLE_CARD_HEIGHT = 136;
 const DEFAULT_FOLD_CARD_HEIGHT = 280;
 const OUTLINE_MARKS_EVENT = "mesa:outline-marks-changed";
@@ -318,7 +319,8 @@ export default function ChatOutlineButton({
       style={hasViewport ? { top: railTopInViewport } : undefined}
       className={`absolute left-2 z-20 flex items-start ${hasViewport ? "" : "top-1/2 -translate-y-1/2"}`}
     >
-      {/* 左缘极疏短线刻度轨：当前附近保留 7 根 6px 极细短线（14px 大留白），上下更多轮次用 3 微点轻柔收起 */}
+      {/* 左缘极疏短线刻度轨：当前附近保留 7 根 8px 短线（12px 行距），上下更多轮次用 3 颗 4px 圆点收起；
+          每颗圆点墨量约等于一根短线，横杠之间与横杠到圆点都空 10px，全部落在整像素上 */}
       <div
         role="navigation"
         data-testid="chat-outline-trigger"
@@ -331,20 +333,20 @@ export default function ChatOutlineButton({
             const barCls = seg.marked
               ? seg.active
                 ? isHover
-                  ? "h-[2.5px] w-[18px] bg-cta"
-                  : "h-[2.5px] w-[15px] bg-cta"
+                  ? "h-[2.5px] w-[16px] bg-cta"
+                  : "h-[2.5px] w-[13px] bg-cta"
                 : isHover
-                  ? "h-[2px] w-[15px] bg-cta"
-                  : "h-[2px] w-[9px] bg-cta"
+                  ? "h-[2px] w-[13px] bg-cta"
+                  : "h-[2px] w-[8px] bg-cta"
               : seg.active
                 ? isHover
-                  ? "h-[2.5px] w-[18px] bg-l1"
-                  : "h-[2.5px] w-[15px] bg-l1"
+                  ? "h-[2.5px] w-[16px] bg-l1"
+                  : "h-[2.5px] w-[13px] bg-l1"
                 : isHover
-                  ? "h-[2px] w-[15px] bg-l2"
+                  ? "h-[2px] w-[13px] bg-l2"
                   : cardVisible
-                    ? "h-[2px] w-[9px] bg-l3/85 group-hover/rail:bg-l3"
-                    : "h-[2px] w-[9px] bg-l4/65 group-hover/rail:bg-l3/90";
+                    ? "h-[2px] w-[8px] bg-l3/85 group-hover/rail:bg-l3"
+                    : "h-[2px] w-[8px] bg-l4/65 group-hover/rail:bg-l3/90";
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -365,7 +367,7 @@ export default function ChatOutlineButton({
                   setCardVisible(true);
                 }}
                 onClick={() => jumpAndClose(seg.item.messageIndex)}
-                className="flex h-3.5 w-6 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+                className="flex h-[12px] w-6 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
               >
                 <span className={`block rounded-full transition-all duration-150 ${barCls}`} />
               </button>
@@ -406,11 +408,11 @@ export default function ChatOutlineButton({
                     : seg.items[Math.min(seg.items.length - 1, 4)]!;
                 jumpAndClose(pick.messageIndex);
               }}
-              className="group/fold flex h-[22px] w-6 cursor-pointer flex-col items-start justify-center gap-[3.5px] px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className="group/fold flex h-[28px] w-6 cursor-pointer flex-col items-start justify-center gap-[3px] px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
             >
-              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
             </button>
           );
         })}

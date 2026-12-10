@@ -1,8 +1,8 @@
 /**
  * 长对话左缘「极疏短线刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 且无已标记轮次时不露面，保持短对话安静；
- * - 10 轮以内每轮一根极细短线（6px×1.5px，14px 大留白行距）；超过 10 轮仅在当前阅读位置前后保留
- *   7 根极细短线，上下远端仅用 3 颗微点（⋮）表示还有更多（绝不堆灰块），且远端所有已标记轮次全部保留为
+ * - 10 轮以内每轮一根短线（8px×2px，12px 行距）；超过 10 轮仅在当前阅读位置前后保留
+ *   7 根短线，上下远端仅用 3 颗 4px 圆点（⋮）表示还有更多（绝不堆灰块），且远端所有已标记轮次全部保留为
  *   独立的同尺寸强调色短线，点击一步直达；
  * - 悬停短线浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停上下微点（⋮）浮出极简按自然日归组清单卡；
  * - 书签按会话稳定键（sessionId 优先，新标签回退 tabId 并支持无感迁移）存于单一 localStorage 键，绝不碰 CLI 源文件。
@@ -25,11 +25,11 @@ export const CHAT_OUTLINE_WINDOW_SIZE = 7;
 /** 远端至少有这么多轮未展开才显示省略微点；1–2 轮直接并入短线 */
 export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
 
-/** 单轮极细短线按钮行高（14px 大留白呼吸间距） */
-export const CHAT_OUTLINE_TICK_ROW_PX = 14;
+/** 单轮短线按钮行高（组件写死 h-[12px]，2px 短线上下各留 5px，相邻短线净空 10px） */
+export const CHAT_OUTLINE_TICK_ROW_PX = 12;
 
-/** 上下 3 颗微点省略符按钮行高 */
-export const CHAT_OUTLINE_FOLD_ROW_PX = 22;
+/** 上下 3 颗圆点省略符按钮行高（4px 点 ×3 + 3px 间距 = 18px，上下各留 5px，与短线净空同为 10px） */
+export const CHAT_OUTLINE_FOLD_ROW_PX = 28;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
@@ -294,7 +294,7 @@ export function findOutlineTurnIndex(
 
 /**
  * 极疏短线动态窗口分段（方向 2 · 2026-12-10 用户定稿）：
- * - ≤ 10 轮直接全部展开为一轮一根 6px 极细短线（14px 大留白）；
+ * - ≤ 10 轮直接全部展开为一轮一根 8px 短线（12px 行距）；
  * - > 10 轮在当前阅读位置附近保留 7 根极细短线，上方/下方若有更多轮次各只显示 1 枚 3 微点省略符（⋮）；
  * - 窗口外的已标记轮次全部独立保留为同尺寸强调色短线（紧贴对应侧省略微点内侧），悬停看单卡、一点直达；
  * - 若某侧剩余不足 3 轮直接并入展开短线，不放多余省略微点。
