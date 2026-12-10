@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildOutlineRailSegments,
+  CHAT_OUTLINE_CAPSULE_ROW_PX,
+  CHAT_OUTLINE_DOT_ROW_PX,
+  CHAT_OUTLINE_GROUP_GAP_PX,
   CHAT_OUTLINE_MIN_TURNS,
   CHAT_OUTLINE_MAX_PAGE_CAPSULES,
   CHAT_OUTLINE_PAGE_SIZE,
-  computeOutlineRailHeight,
   computeSegmentCardTop,
+  isPointerHeadingToCard,
+  measureOutlineRailLayout,
+  pickSegmentIndexAtY,
   splitOutlinePages,
   extractChatOutline,
   findOutlineTurnIndex,
@@ -288,7 +293,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     for (let i = 0; i < 40; i++) msgs.push(mk("user", `第 ${i + 1} 轮`, null, `c-${i + 1}`));
     const items = extractChatOutline(msgs);
     const segs = buildOutlineRailSegments(items, -1, new Set(["id:c-10"]), 600);
-    const railH = computeOutlineRailHeight(segs, 8);
+    const railH = measureOutlineRailLayout(segs, 8).totalHeight;
     assert.ok(railH > 0);
 
     const clampedTop = computeSegmentCardTop({
@@ -316,5 +321,47 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(formatOutlineTimestamp("2026-12-04T14:03:00"), "2026年12月4日 14:03");
     assert.equal(formatOutlineTimestamp(null), "");
     assert.equal(formatOutlineTimestamp("not-a-date"), "");
+  });
+
+  it("adds group separation gap between capsules and dots and maps scrub Y coordinates accurately", () => {
+    const msgs: ChatMessageDto[] = [];
+    for (let i = 0; i < 40; i++) msgs.push(mk("user", `第 ${i + 1} 轮`, null, `g-${i + 1}`));
+    const items = extractChatOutline(msgs);
+    // 40 轮停在底部：上方 2 根胶囊（1–10 / 11–25）+ 当前页 15 颗圆点（26–40）
+    const segs = buildOutlineRailSegments(items, -1, undefined, 680);
+    assert.equal(segs[0]!.kind, "fold");
+    assert.equal(segs[1]!.kind, "fold");
+    assert.equal(segs[2]!.kind, "tick");
+
+    const layout = measureOutlineRailLayout(segs, 7);
+    assert.equal(layout.boxes[0]!.gapBefore, 0);
+    assert.equal(layout.boxes[1]!.gapBefore, 0, "同组胶囊之间不加分组空隙");
+    assert.equal(layout.boxes[2]!.gapBefore, CHAT_OUTLINE_GROUP_GAP_PX, "胶囊切圆点边界应有分组空隙");
+    assert.equal(layout.boxes[3]!.gapBefore, 0, "同组圆点之间不加分组空隙");
+    assert.equal(
+      layout.totalHeight,
+      7 * 2 + 2 * CHAT_OUTLINE_CAPSULE_ROW_PX + CHAT_OUTLINE_GROUP_GAP_PX + 15 * CHAT_OUTLINE_DOT_ROW_PX,
+    );
+
+    // 拖拽扫读坐标命中：超顶夹第 0 项、超底夹末项、每个中心精确命中自身
+    assert.equal(pickSegmentIndexAtY(segs, 7, -20), 0);
+    assert.equal(pickSegmentIndexAtY(segs, 7, layout.totalHeight + 40), segs.length - 1);
+    for (const box of layout.boxes) {
+      assert.equal(pickSegmentIndexAtY(segs, 7, box.centerY), box.index);
+    }
+  });
+
+  it("detects rightward diagonal pointer movement toward the open floating card without blocking vertical scans", () => {
+    const card = { left: 42, top: 100, bottom: 260 };
+    // 右斜向朝浮卡移动：应锁定当前卡片防串台
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 24, y: 165 }, card), true);
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 26, y: 200 }, card), true);
+    // 纯竖直上下扫读或向左移：不锁定，保持 0 延迟切换
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 18, y: 168 }, card), false);
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 15, y: 192 }, card), false);
+    // 明显偏出浮卡上下范围的陡斜移动：不锁定
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 20, y: 80 }, card), false);
+    // 未测量或已到达浮卡：不锁定
+    assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 24, y: 165 }, { left: 0, top: 0, bottom: 0 }), false);
   });
 });

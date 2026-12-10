@@ -2363,7 +2363,7 @@ export default function ChatSurface({
           markedKeys={outlineMarkedKeys}
           onToggleMark={toggleOutlineTurnMark}
           onJump={(idx) => {
-            outlineJumpLockUntilRef.current = performance.now() + 450;
+            outlineJumpLockUntilRef.current = performance.now() + 650;
             setOutlineActiveIndex(idx);
             focusMessage(idx, "");
           }}

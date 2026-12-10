@@ -43,6 +43,7 @@ import { splitLaunchPrompt } from "../project-context";
 import { splitRelayPrompt } from "../chat-relay";
 import { splitImageGenDirective } from "../chat-image-gen";
 import ChatRelayCard from "./ChatRelayCard";
+import { flashOutlineLanding } from "./ChatOutlineButton";
 import { splitFenced } from "../text-fences";
 import { extractToolResultImagePaths } from "../chat-reply";
 import { useAppStore } from "../store";
@@ -598,8 +599,18 @@ export default function ConversationView({
     const el = hitRef.current;
     if (!el) return;
     const marked = markFirstKeyword(el.querySelector("[data-search-block]") ?? el, focusKeywords ?? []);
-    const block = marked || (focusKeywords?.length ?? 0) > 0 ? "center" : "start";
-    if (didFocusScroll.current !== focusToken) (marked ?? el).scrollIntoView({ block });
+    const isOutlineJump = (focusKeywords?.length ?? 0) === 0;
+    const block = marked || !isOutlineJump ? "center" : "start";
+    if (didFocusScroll.current !== focusToken) {
+      const reduced =
+        typeof window !== "undefined" &&
+        Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+      (marked ?? el).scrollIntoView({
+        block,
+        behavior: isOutlineJump && !reduced ? "smooth" : "auto",
+      });
+      if (isOutlineJump) flashOutlineLanding(el);
+    }
     didFocusScroll.current = focusToken;
   });
 
@@ -1292,7 +1303,7 @@ export default function ConversationView({
             {(!relayHead || relayHead.said || m.blocks.some((b) => b.kind !== "text")) && (
             <div
               className={`relative max-w-[70%] bg-chat-bubble ccode-chat-user rounded-2xl px-3.5 py-2 ${
-                hit ? "ring-1 ring-cta-bd" : ""
+                hit && (focusKeywords?.length ?? 0) > 0 ? "ring-1 ring-cta-bd" : ""
               }`}
             >
               {renderBlocks(m, mk, true, hit)}

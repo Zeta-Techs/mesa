@@ -28,8 +28,11 @@ export const CHAT_OUTLINE_MAX_PAGE_CAPSULES = 4;
 /** 圆点按钮行高（组件写死 h-[11px]：5px 圆点上下各留 3px，相邻圆点净空 6px） */
 export const CHAT_OUTLINE_DOT_ROW_PX = 11;
 
-/** 页胶囊按钮行高（组件写死 h-[16px]：10px 胶囊上下各留 3px，与圆点净空同为 6px） */
+/** 页胶囊按钮行高（组件写死 h-[16px]：10px 胶囊上下各留 3px） */
 export const CHAT_OUTLINE_CAPSULE_ROW_PX = 16;
+
+/** 折叠页胶囊与展开圆点之间的分组额外间距（像素），把「历史折叠页」和「当前页」的层级自然拉开 */
+export const CHAT_OUTLINE_GROUP_GAP_PX = 5;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
@@ -370,16 +373,72 @@ export function buildOutlineRailSegments(
   return segments;
 }
 
-/** 计算整条动态轨道的实际像素高度（用于纵向居中定位与预览卡防出界） */
-export function computeOutlineRailHeight(
+export interface OutlineRailSegmentBox {
+  index: number;
+  top: number;
+  height: number;
+  centerY: number;
+  gapBefore: number;
+}
+
+/** 统一计算轨道各格的纵向坐标、分组间距与总高，供居中、浮卡对齐与按住拖拽扫读共用 */
+export function measureOutlineRailLayout(
   segments: readonly OutlineRailSegment[],
   railPaddingY: number,
-): number {
-  let h = railPaddingY * 2;
-  for (const seg of segments) {
-    h += seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
+): { boxes: OutlineRailSegmentBox[]; totalHeight: number } {
+  const boxes: OutlineRailSegmentBox[] = [];
+  let y = railPaddingY;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    const gapBefore = i > 0 && segments[i - 1]!.kind !== seg.kind ? CHAT_OUTLINE_GROUP_GAP_PX : 0;
+    y += gapBefore;
+    const height = seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
+    boxes.push({ index: i, top: y, height, centerY: y + height / 2, gapBefore });
+    y += height;
   }
-  return h;
+  return { boxes, totalHeight: y + railPaddingY };
+}
+
+/** 按住轨道拖拽扫读时，根据指针相对轨道顶部的纵向坐标命中最近的圆点或胶囊 */
+export function pickSegmentIndexAtY(
+  segments: readonly OutlineRailSegment[],
+  railPaddingY: number,
+  relY: number,
+): number {
+  if (segments.length === 0) return -1;
+  const { boxes } = measureOutlineRailLayout(segments, railPaddingY);
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (const box of boxes) {
+    const dist = Math.abs(relY - box.centerY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = box.index;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * 斜向移入浮卡防串台判定（安全三角锥）：
+ * 当指针正向右朝已打开的浮卡移动，且速度方向落在「上一个点 → 浮卡左缘上下端」形成的锥形内时，
+ * 判定用户意图是进入当前浮卡（而非切到途经的相邻圆点），短暂锁定当前预览项。
+ */
+export function isPointerHeadingToCard(
+  prev: { x: number; y: number },
+  curr: { x: number; y: number },
+  cardRect: { left: number; top: number; bottom: number },
+  padY = 14,
+): boolean {
+  if (cardRect.bottom <= cardRect.top) return false;
+  const dx = curr.x - prev.x;
+  if (dx <= 0.5) return false;
+  if (prev.x >= cardRect.left || curr.x >= cardRect.left + 8) return false;
+  const distX = Math.max(1, cardRect.left - prev.x);
+  const slope = (curr.y - prev.y) / dx;
+  const minSlope = (cardRect.top - padY - prev.y) / distX;
+  const maxSlope = (cardRect.bottom + padY - prev.y) / distX;
+  return slope >= minSlope && slope <= maxSlope;
 }
 
 /** 根据当前滚动位置与已挂载消息坐标，算出正在阅读的提问消息下标 */
@@ -433,17 +492,8 @@ export function computeSegmentCardTop(opts: {
   edgeMargin?: number;
 }): number {
   const margin = opts.edgeMargin ?? 12;
-  let y = opts.railPaddingY;
-  let centerY = y;
-  for (let i = 0; i < opts.segments.length; i++) {
-    const seg = opts.segments[i]!;
-    const segH = seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
-    if (i === opts.segmentIndex) {
-      centerY = y + segH / 2;
-      break;
-    }
-    y += segH;
-  }
+  const { boxes } = measureOutlineRailLayout(opts.segments, opts.railPaddingY);
+  const centerY = boxes[opts.segmentIndex]?.centerY ?? opts.railPaddingY;
   const desiredTop = centerY - opts.cardHeight / 2;
   if (opts.viewportHeight <= 0) return Math.round(desiredTop);
   const minTop = margin - opts.railTopInViewport;

@@ -1,22 +1,35 @@
 /**
- * 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 用户定稿）：
- * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - 一轮一颗 5px 圆点（11px 行距），颜色管位置（白 = 当前、强调色 = 已标记）、大小管悬停（放大到 7px）；
- *   长对话每 15 轮一页，只展开当前页，其余每页一根 3×10px 竖胶囊，白点在页内逐颗走、出页才整页翻；
+ * 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 定稿并深化手感与层次）：
+ * - 置于聊天区左缘（隐形热区贴齐最左边、圆点视觉居中于左缘 17–22px 整像素），与右侧滚动条分居两侧互不干扰；
+ * - 一轮一颗 5px 圆点（11px 行距），长对话每 15 轮一页，只展开当前页，其余每页一根 3×10px 竖胶囊（与圆点之间留分组空隙）；
+ * - 当前位带柔和光晕与环、已标记用强调色，两者重合时显示「白环包强调色圆心」绝不互相覆盖；
+ * - 悬停采用纯 GPU 缩放与相邻 ±1 颗轻磁吸波纹，斜向移入浮卡时用安全三角锥防串台，并支持按住轨道上下拖着扫读、松手直达；
  * - 悬停圆点浮出单卡预览（含右上书签开关），悬停胶囊浮出该页按天归组清单卡（支持一键切看「已标记」）。
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
 import { ArrowDown, Bookmark } from "lucide-react";
 import {
   buildOutlineRailSegments,
   CHAT_OUTLINE_MIN_TURNS,
-  computeOutlineRailHeight,
   computeSegmentCardTop,
   formatOutlineShortDate,
   formatOutlineShortTime,
   formatOutlineTimestamp,
   groupOutlineItemsByTime,
+  isPointerHeadingToCard,
+  measureOutlineRailLayout,
   migrateOutlineMarks,
+  pickSegmentIndexAtY,
   pickVisibleOutlineMessageIndex,
   readOutlineMarks,
   toggleOutlineMark,
@@ -106,15 +119,38 @@ export default function ChatOutlineButton({
   const [hoveredSegIdx, setHoveredSegIdx] = useState<number | null>(null);
   const [cardVisible, setCardVisible] = useState(false);
   const [showAllMarked, setShowAllMarked] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [cardHeight, setCardHeight] = useState(DEFAULT_SINGLE_CARD_HEIGHT);
   const containerRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const hoverTimerRef = useRef<number | null>(null);
+  const intentTimerRef = useRef<number | null>(null);
   const hoverIntentRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickRef = useRef(false);
+  const scrubRef = useRef<{ active: boolean; moved: boolean; startY: number; currentIdx: number }>({
+    active: false,
+    moved: false,
+    startY: 0,
+    currentIdx: -1,
+  });
+  const scrubCleanupRef = useRef<(() => void) | null>(null);
+  const onJumpRef = useRef(onJump);
+  onJumpRef.current = onJump;
+
+  const cancelIntentTimer = useCallback(() => {
+    if (intentTimerRef.current !== null) {
+      window.clearTimeout(intentTimerRef.current);
+      intentTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
       if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+      if (intentTimerRef.current !== null) window.clearTimeout(intentTimerRef.current);
+      scrubCleanupRef.current?.();
     };
   }, []);
 
@@ -123,23 +159,32 @@ export default function ChatOutlineButton({
       window.clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
     }
+    cancelIntentTimer();
     hoverIntentRef.current = false;
+    lastPointerRef.current = null;
     setCardVisible(false);
     setHoveredSegIdx(null);
     setShowAllMarked(false);
   }
 
   useEffect(() => {
-    if (!cardVisible) return;
+    if (!cardVisible && !isScrubbing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
+        if (scrubRef.current.active) {
+          scrubRef.current.active = false;
+          scrubRef.current.moved = false;
+          scrubCleanupRef.current?.();
+          scrubCleanupRef.current = null;
+          setIsScrubbing(false);
+        }
         hidePreviewNow();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [cardVisible]);
+  }, [cardVisible, isScrubbing]);
 
   const markedItems = useMemo(
     () => (markedKeys && markedKeys.size > 0 ? items.filter((it) => markedKeys.has(it.markKey)) : []),
@@ -155,6 +200,10 @@ export default function ChatOutlineButton({
     () => buildOutlineRailSegments(items, activeIndex, markedKeys, viewportHeight),
     [items, activeIndex, markedKeys, viewportHeight],
   );
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
+
+  const railLayout = useMemo(() => measureOutlineRailLayout(segments, RAIL_PADDING_Y), [segments]);
 
   // 段数变动时若悬停下标越界则平滑归空
   const safeHoveredIdx =
@@ -180,7 +229,7 @@ export default function ChatOutlineButton({
 
   if (items.length === 0 || (items.length < CHAT_OUTLINE_MIN_TURNS && !hasAnyMarked)) return null;
 
-  const railHeight = computeOutlineRailHeight(segments, RAIL_PADDING_Y);
+  const railHeight = railLayout.totalHeight;
   const hasViewport = viewportHeight > 0;
   const railTopInViewport = hasViewport
     ? Math.max(12, Math.round((viewportHeight - railHeight) / 2))
@@ -217,8 +266,10 @@ export default function ChatOutlineButton({
         setCardVisible(true);
       }, 70);
     } else {
+      cancelIntentTimer();
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
+        lastPointerRef.current = null;
         setCardVisible(false);
         setHoveredSegIdx(null);
         setShowAllMarked(false);
@@ -235,6 +286,98 @@ export default function ChatOutlineButton({
   function jumpAndClose(messageIndex: number) {
     hidePreviewNow();
     onJump(messageIndex);
+  }
+
+  function targetMessageIndexOf(seg: OutlineRailSegment): number {
+    if (seg.kind === "tick") return seg.item.messageIndex;
+    // 点/拖到胶囊落在那一页离当前最近的一轮：上方落在页尾、下方落在页首，和连续滚动的方向一致
+    return seg.side === "above" ? seg.items[seg.items.length - 1]!.messageIndex : seg.items[0]!.messageIndex;
+  }
+
+  function handleSegmentEnter(idx: number, e: ReactMouseEvent<HTMLButtonElement>) {
+    if (scrubRef.current.active) return;
+    cancelIntentTimer();
+    const curr = { x: e.clientX, y: e.clientY };
+    const prev = lastPointerRef.current;
+    if (cardVisible && safeHoveredIdx !== null && idx !== safeHoveredIdx && prev && cardRef.current) {
+      const rect = cardRef.current.getBoundingClientRect();
+      if (isPointerHeadingToCard(prev, curr, rect)) {
+        lastPointerRef.current = curr;
+        intentTimerRef.current = window.setTimeout(() => {
+          intentTimerRef.current = null;
+          setHoveredSegIdx(idx);
+          setShowAllMarked(false);
+        }, 140);
+        return;
+      }
+    }
+    if (curr.x !== 0 || curr.y !== 0) lastPointerRef.current = curr;
+    setHoveredSegIdx(idx);
+    setShowAllMarked(false);
+    scheduleVisibility(true);
+  }
+
+  function handleSegmentPointerDown(idx: number, e: ReactPointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0 || typeof window === "undefined") return;
+    cancelIntentTimer();
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    scrubCleanupRef.current?.();
+    scrubRef.current = { active: true, moved: false, startY: e.clientY, currentIdx: idx };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!scrubRef.current.active) return;
+      if (!scrubRef.current.moved && Math.abs(ev.clientY - scrubRef.current.startY) >= 4) {
+        scrubRef.current.moved = true;
+        setIsScrubbing(true);
+        setCardVisible(true);
+        setShowAllMarked(false);
+      }
+      if (!scrubRef.current.moved) return;
+      const railTop = railRef.current?.getBoundingClientRect().top ?? 0;
+      const nextIdx = pickSegmentIndexAtY(segmentsRef.current, RAIL_PADDING_Y, ev.clientY - railTop);
+      if (nextIdx >= 0) {
+        scrubRef.current.currentIdx = nextIdx;
+        setHoveredSegIdx(nextIdx);
+      }
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      scrubCleanupRef.current = null;
+      const { active, moved, currentIdx } = scrubRef.current;
+      scrubRef.current = { active: false, moved: false, startY: 0, currentIdx: -1 };
+      setIsScrubbing(false);
+      if (!active || !moved) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+      if (commit) {
+        const picked = segmentsRef.current[currentIdx];
+        if (picked) {
+          hidePreviewNow();
+          onJumpRef.current(targetMessageIndexOf(picked));
+          return;
+        }
+      }
+      hidePreviewNow();
+    };
+
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    scrubCleanupRef.current = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
   }
 
   const foldedGroups =
@@ -309,38 +452,77 @@ export default function ChatOutlineButton({
     );
   }
 
+  const railEngaged = cardVisible || isScrubbing || safeHoveredIdx !== null;
+  const cursorCls = isScrubbing ? "cursor-grabbing" : "cursor-pointer";
+
   return (
     <div
       ref={containerRef}
       data-outline-open={cardVisible ? "1" : undefined}
+      data-outline-scrubbing={isScrubbing ? "1" : undefined}
       onMouseEnter={() => scheduleVisibility(true)}
-      onMouseLeave={() => scheduleVisibility(false)}
+      onMouseLeave={() => {
+        if (!scrubRef.current.active) scheduleVisibility(false);
+      }}
       onBlur={handleBlur}
       style={hasViewport ? { top: railTopInViewport } : undefined}
-      className={`absolute left-2 z-20 flex items-start ${hasViewport ? "" : "top-1/2 -translate-y-1/2"}`}
+      className={`absolute left-0 z-20 flex items-start ${hasViewport ? "" : "top-1/2 -translate-y-1/2"} ${
+        isScrubbing ? "select-none" : ""
+      }`}
     >
-      {/* 左缘圆点刻度轨：当前页一轮一颗 5px 圆点，其余每页一根 3×10px 竖胶囊；圆点、胶囊共用 15px 宽的中轴列，
-          容器 left-2（7px）+ px-[5px] 让中轴落在整像素上，圆点之间、圆点到胶囊净空同为 6px */}
+      {/* 左缘圆点刻度轨：视觉底衬位于 x=7..32px，每格按钮经 ::before 把隐形响应热区无缝贴齐到 x=0；
+          圆点 5px 与胶囊 3px 居中在 25px 宽轨内，所有边缘落在整像素上；胶囊与圆点之间留 5px 分组空隙 */}
       <div
+        ref={railRef}
         role="navigation"
         data-testid="chat-outline-trigger"
-        aria-label={`对话问答刻度（共 ${items.length} 轮提问${hasAnyMarked ? `，已标记 ${markedItems.length} 轮` : ""}，悬停预览，点击直达）`}
-        className="group/rail flex flex-col items-start justify-center rounded-lg px-[5px] py-2 transition-colors hover:bg-hover/35"
+        data-rail-engaged={railEngaged ? "1" : undefined}
+        aria-label={`对话问答刻度（共 ${items.length} 轮提问${hasAnyMarked ? `，已标记 ${markedItems.length} 轮` : ""}，悬停预览，点击或按住拖曳直达）`}
+        onMouseMove={(e) => {
+          if (e.clientX !== 0 || e.clientY !== 0) {
+            lastPointerRef.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        className={`group/rail ml-[7px] flex w-[25px] flex-col items-center justify-center rounded-lg py-2 ring-1 transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none ${
+          isScrubbing
+            ? "cursor-grabbing bg-hover/55 ring-hairline/75 backdrop-blur-sm"
+            : railEngaged
+              ? "bg-hover/40 ring-hairline/55 backdrop-blur-sm"
+              : "bg-transparent ring-transparent"
+        }`}
       >
         {segments.map((seg, idx) => {
-          const isHover = safeHoveredIdx === idx;
+          const dist = safeHoveredIdx !== null ? Math.abs(idx - safeHoveredIdx) : Infinity;
+          const isHover = dist === 0;
+          const isNeighbor = dist === 1;
+          const hasGroupGap = (railLayout.boxes[idx]?.gapBefore ?? 0) > 0;
+          const groupGapCls = hasGroupGap ? "mt-[5px]" : "";
+
           if (seg.kind === "tick") {
-            // 颜色管位置（白 = 当前、强调色 = 已标记），大小只管悬停，两件事不再挤在长度上
-            const dotSize = isHover ? "size-[7px]" : "size-[5px]";
-            const dotCls = seg.marked
-              ? `${dotSize} bg-cta`
-              : seg.active
-                ? `${dotSize} bg-l1`
-                : isHover
-                  ? `${dotSize} bg-l2`
-                  : cardVisible
-                    ? `${dotSize} bg-l3/85 group-hover/rail:bg-l3`
-                    : `${dotSize} bg-l4/65 group-hover/rail:bg-l3/90`;
+            // 颜色 + 外环管语义（白光点 = 当前、强调色 = 已标记、白环包强调色圆心 = 当前且已标记），纯 GPU 缩放管悬停与邻点波纹
+            const dotState =
+              seg.active && seg.marked
+                ? "active-marked"
+                : seg.active
+                  ? "active"
+                  : seg.marked
+                    ? "marked"
+                    : "idle";
+            const dotScale = isHover ? "scale-[1.48]" : isNeighbor ? "scale-[1.18]" : "scale-100";
+            const dotTone =
+              dotState === "active-marked"
+                ? "bg-cta ccode-outline-dot-active-marked"
+                : dotState === "active"
+                  ? "bg-l1 ccode-outline-dot-active"
+                  : dotState === "marked"
+                    ? "bg-cta ccode-outline-dot-marked"
+                    : isHover
+                      ? "bg-l1/90"
+                      : isNeighbor
+                        ? "bg-l3"
+                        : railEngaged
+                          ? "bg-l3/85"
+                          : "bg-l4/80";
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -348,31 +530,46 @@ export default function ChatOutlineButton({
                 data-outline-turn={seg.item.turn}
                 data-outline-active={seg.active ? "1" : undefined}
                 data-outline-marked={seg.marked ? "1" : undefined}
+                data-outline-group-gap={hasGroupGap ? "1" : undefined}
                 aria-label={`跳到第 ${seg.item.turn} 轮${seg.marked ? "（已标记）" : ""}：${seg.item.label}`}
                 aria-current={seg.active ? "location" : undefined}
-                onMouseEnter={() => {
-                  setHoveredSegIdx(idx);
-                  setShowAllMarked(false);
-                  scheduleVisibility(true);
-                }}
+                onMouseEnter={(e) => handleSegmentEnter(idx, e)}
+                onPointerDown={(e) => handleSegmentPointerDown(idx, e)}
                 onFocus={() => {
+                  cancelIntentTimer();
                   setHoveredSegIdx(idx);
                   setShowAllMarked(false);
                   setCardVisible(true);
                 }}
-                onClick={() => jumpAndClose(seg.item.messageIndex)}
-                className="flex h-[11px] w-[15px] cursor-pointer items-center justify-center outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+                onClick={() => {
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  jumpAndClose(seg.item.messageIndex);
+                }}
+                className={`relative flex h-[11px] w-[25px] ${cursorCls} ${groupGapCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
               >
-                <span className={`block rounded-full transition-all duration-150 ${dotCls}`} />
+                <span
+                  data-outline-dot-state={dotState}
+                  className={`ccode-outline-dot block size-[5px] rounded-full ${dotScale} ${dotTone}`}
+                />
               </button>
             );
           }
 
-          const capCls = isHover
-            ? "bg-l2"
-            : cardVisible
-              ? "bg-l3/70 group-hover/fold:bg-l2"
-              : "bg-l4/60 group-hover/rail:bg-l3/80 group-hover/fold:bg-l2";
+          const capScale = isHover
+            ? "scale-x-[1.35] scale-y-[1.18]"
+            : isNeighbor
+              ? "scale-x-[1.12] scale-y-[1.06]"
+              : "scale-100";
+          const capTone = isHover
+            ? "bg-l1/90"
+            : isNeighbor
+              ? "bg-l3"
+              : railEngaged
+                ? "bg-l3/80"
+                : "bg-l4/75";
           const foldAria = `${seg.side === "above" ? "更早" : "之后"}的第 ${seg.startTurn} 至 ${seg.endTurn} 轮（共 ${seg.items.length} 轮）`;
           return (
             <button
@@ -380,35 +577,40 @@ export default function ChatOutlineButton({
               type="button"
               data-outline-fold={`${seg.startTurn}-${seg.endTurn}`}
               data-fold-side={seg.side}
+              data-outline-group-gap={hasGroupGap ? "1" : undefined}
               aria-label={foldAria}
-              onMouseEnter={() => {
-                setHoveredSegIdx(idx);
-                setShowAllMarked(false);
-                scheduleVisibility(true);
-              }}
+              onMouseEnter={(e) => handleSegmentEnter(idx, e)}
+              onPointerDown={(e) => handleSegmentPointerDown(idx, e)}
               onFocus={() => {
+                cancelIntentTimer();
                 setHoveredSegIdx(idx);
                 setShowAllMarked(false);
                 setCardVisible(true);
               }}
               onClick={() => {
-                // 点胶囊翻到那一页离当前最近的一轮：上方落在页尾、下方落在页首，和连续滚动的方向一致
-                const pick = seg.side === "above" ? seg.items[seg.items.length - 1]! : seg.items[0]!;
-                jumpAndClose(pick.messageIndex);
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                jumpAndClose(targetMessageIndexOf(seg));
               }}
-              className="group/fold flex h-[16px] w-[15px] cursor-pointer items-center justify-center outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className={`group/fold relative flex h-[16px] w-[25px] ${cursorCls} ${groupGapCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
             >
-              <span className={`block h-[10px] w-[3px] rounded-full transition-colors duration-150 ${capCls}`} />
+              <span className={`ccode-outline-capsule block h-[10px] w-[3px] rounded-full ${capScale} ${capTone}`} />
             </button>
           );
         })}
       </div>
 
-      {/* 悬停浮卡外包 pl-2.5 构成隐形悬停桥，鼠标横向滑入卡片选轮次或点书签绝不中断 */}
+      {/* 悬停浮卡外包 pl-2.5 构成隐形悬停桥，配合安全三角锥防串台，鼠标斜向滑入卡片选轮次或点书签绝不中断 */}
       {cardVisible && hoveredSeg && (
         <div
-          style={{ top: cardTop }}
-          className="absolute left-full z-30 pl-2.5 transition-[top] duration-150 ease-out"
+          style={{ top: 0, transform: `translate3d(0, ${cardTop}px, 0)` }}
+          onMouseEnter={() => {
+            cancelIntentTimer();
+            scheduleVisibility(true);
+          }}
+          className="absolute left-full z-30 pl-2.5 transition-transform duration-150 ease-out motion-reduce:transition-none"
         >
           {hoveredSeg.kind === "tick" ? (
             <div
@@ -416,7 +618,7 @@ export default function ChatOutlineButton({
               role="dialog"
               aria-label={`第 ${hoveredSeg.item.turn} 轮预览`}
               data-testid="chat-outline-preview"
-              className="ccode-float-surface ccode-menu-surface w-72 max-w-[min(18rem,56vw)] rounded-xl border border-field px-3.5 py-3 text-left"
+              className="ccode-float-surface ccode-menu-surface ccode-outline-card w-72 max-w-[min(18rem,56vw)] rounded-xl border border-field px-3.5 py-3 text-left"
             >
               <div className="flex items-start justify-between gap-2">
                 <button
@@ -485,7 +687,7 @@ export default function ChatOutlineButton({
               role="dialog"
               aria-label={foldHeaderText || `第 ${hoveredSeg.startTurn} 至 ${hoveredSeg.endTurn} 轮清单`}
               data-testid="chat-outline-fold-preview"
-              className="ccode-float-surface ccode-menu-surface flex w-[312px] max-w-[min(19.5rem,60vw)] flex-col overflow-hidden rounded-xl border border-field text-left"
+              className="ccode-float-surface ccode-menu-surface ccode-outline-card flex w-[312px] max-w-[min(19.5rem,60vw)] flex-col overflow-hidden rounded-xl border border-field text-left"
             >
               <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-2.5 text-xs tabular-nums text-l3">
                 <span className="min-w-0 truncate">{foldHeaderText}</span>
@@ -549,10 +751,41 @@ function summarizeOutlineText(raw: string, maxLen: number): string {
   return chars.length > maxLen ? `${chars.slice(0, Math.max(1, maxLen - 1)).join("")}…` : clean;
 }
 
+const outlineLandingTimers = new WeakMap<HTMLElement, number>();
+
+/** 大纲跳转落地后给目标气泡闪一下极轻的边缘微光（自动回收，不留下常驻硬框） */
+export function flashOutlineLanding(node: HTMLElement | null) {
+  if (!node || typeof window === "undefined") return;
+  const target = node.querySelector<HTMLElement>(".ccode-chat-user") ?? node;
+  const prevTimer = outlineLandingTimers.get(target);
+  if (prevTimer !== undefined) {
+    window.clearTimeout(prevTimer);
+    outlineLandingTimers.delete(target);
+  }
+  target.classList.remove("ccode-outline-land");
+  // 强制回流确保连续点同一轮也能重播轻闪提示
+  void target.offsetWidth;
+  target.classList.add("ccode-outline-land");
+  const clear = () => {
+    target.classList.remove("ccode-outline-land");
+    const t = outlineLandingTimers.get(target);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      outlineLandingTimers.delete(target);
+    }
+  };
+  target.addEventListener("animationend", clear, { once: true });
+  outlineLandingTimers.set(target, window.setTimeout(clear, 900));
+}
+
 export function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {
   const node = scrollEl?.querySelector<HTMLElement>(`[data-outline-msg="${idx}"]`);
   if (!node) return;
-  node.scrollIntoView({ block: "start", behavior: "smooth" });
+  const reduced =
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  node.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  flashOutlineLanding(node);
 }
 
 /** 聊天层与项目群/私聊共用的左缘提问刻度轨可视位置测量 hook */
@@ -723,7 +956,7 @@ export function TeamChatOutlineRail({
       markedKeys={markedKeys}
       onToggleMark={toggleMark}
       onJump={(idx) => {
-        jumpLockUntilRef.current = performance.now() + 450;
+        jumpLockUntilRef.current = performance.now() + 650;
         setActiveIndex(idx);
         onEnsureVisible?.(idx);
         requestAnimationFrame(() => scrollToOutlineIndex(scrollRef.current, idx));

@@ -11,7 +11,7 @@ const bundle = await build({
   stdin: {
     contents: `export { act, createElement } from 'react';
       export { createRoot } from 'react-dom/client';
-      export { default as ChatOutlineButton } from './src/components/ChatOutlineButton';
+      export { default as ChatOutlineButton, flashOutlineLanding } from './src/components/ChatOutlineButton';
       export { extractChatOutline } from './src/chat-outline';`,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -27,11 +27,12 @@ const bundle = await build({
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
 new Function("exports", "require", "module", bundle.outputFiles[0]!.text)(mod.exports, require, mod);
-const { act, createElement, createRoot, ChatOutlineButton, extractChatOutline } = mod.exports as {
+const { act, createElement, createRoot, ChatOutlineButton, flashOutlineLanding, extractChatOutline } = mod.exports as {
   act: (fn: () => void | Promise<void>) => Promise<void>;
   createElement: typeof import("react").createElement;
   createRoot: typeof import("react-dom/client").createRoot;
   ChatOutlineButton: typeof import("../src/components/ChatOutlineButton").default;
+  flashOutlineLanding: typeof import("../src/components/ChatOutlineButton").flashOutlineLanding;
   extractChatOutline: typeof import("../src/chat-outline").extractChatOutline;
 };
 
@@ -249,6 +250,104 @@ test("ChatOutlineButton appears on short (<4 turns) chats as soon as a turn is m
       );
     });
     assert.ok(host.querySelector("[data-testid='chat-outline-trigger']"), "主动打标后应立刻露出左侧刻度轨与强调色");
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
+});
+
+test("ChatOutlineButton preserves active indicator on marked turn, shows proximity ripple, supports press-and-scrub, and flashes landing bubble", async () => {
+  const { dom, cleanup } = installDom();
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    const msgs = [];
+    for (let i = 0; i < 20; i++) {
+      msgs.push({
+        id: `d-${i + 1}`,
+        role: "user" as const,
+        timestamp: `2026-12-10T10:${String(i).padStart(2, "0")}:00`,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `第 ${i + 1} 轮问题` }],
+      });
+      msgs.push({
+        role: "assistant" as const,
+        timestamp: null,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `第 ${i + 1} 轮回复` }],
+      });
+    }
+    const items = extractChatOutline(msgs);
+    const jumped: number[] = [];
+
+    // 停在最新一轮（第 20 轮，messageIndex = 38）且同时给第 20 轮打书签
+    await act(async () => {
+      root.render(
+        createElement(ChatOutlineButton, {
+          items,
+          activeIndex: 38,
+          viewportHeight: 680,
+          markedKeys: new Set(["id:d-20"]),
+          onToggleMark: () => {},
+          onJump: (idx: number) => jumped.push(idx),
+        }),
+      );
+    });
+
+    const trigger = host.querySelector<HTMLElement>("[data-testid='chat-outline-trigger']")!;
+    const folds = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-fold]"));
+    const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-turn]"));
+    assert.equal(folds.length, 1, "20 轮停在底部时上方应有 1 根折叠胶囊（1–5）");
+    assert.equal(ticks[0]!.dataset.outlineGroupGap, "1", "折叠胶囊与第一颗圆点之间应拉开分组空隙");
+    assert.equal(ticks[1]!.dataset.outlineGroupGap, undefined, "相邻圆点之间不加分组空隙");
+
+    // 当前位且已标记：必须输出 active-marked 双态，不被单一已标记样式吞掉
+    const lastDot = ticks[ticks.length - 1]!.querySelector<HTMLElement>("[data-outline-dot-state]")!;
+    assert.equal(lastDot.dataset.outlineDotState, "active-marked");
+
+    // 聚焦第 3 颗圆点：当前点放大 1.48x、紧邻上下各 1 颗连带放大 1.18x、再远保持 1x，且轨道底衬保持激活
+    await act(async () => {
+      ticks[2]!.focus();
+    });
+    assert.equal(trigger.dataset.railEngaged, "1");
+    assert.ok(ticks[2]!.querySelector("span")!.className.includes("scale-[1.48]"));
+    assert.ok(ticks[1]!.querySelector("span")!.className.includes("scale-[1.18]"));
+    assert.ok(ticks[3]!.querySelector("span")!.className.includes("scale-[1.18]"));
+    assert.ok(ticks[5]!.querySelector("span")!.className.includes("scale-100"));
+
+    // 按住轨道拖拽扫读：从第 1 颗圆点拖到第 5 颗圆点松手，过程中实时切换预览、松手直达对应轮次
+    trigger.getBoundingClientRect = () =>
+      ({ top: 100, left: 7, right: 32, bottom: 320, width: 25, height: 220, x: 7, y: 100, toJSON: () => ({}) }) as DOMRect;
+    // 轨道布局：paddingY(7) + capsule(16) + gap(5) = 28 起为圆点；第 5 颗圆点中心在 28 + 4 * 11 + 5.5 = 77.5 → clientY = 177.5
+    const makePtr = (type: string, clientY: number) => {
+      const ev = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 16, clientY });
+      return ev;
+    };
+    await act(async () => {
+      ticks[0]!.dispatchEvent(makePtr("pointerdown", 133.5));
+    });
+    await act(async () => {
+      dom.window.dispatchEvent(makePtr("pointermove", 177.5));
+    });
+    const preview = host.querySelector<HTMLElement>("[data-testid='chat-outline-preview']");
+    assert.ok(preview, "按住拖拽扫读应立即展开实时预览卡");
+    assert.ok((preview.textContent ?? "").includes("第 10 轮问题"), "拖到展开页第 5 颗（总第 10 轮）应显示对应预览");
+    await act(async () => {
+      dom.window.dispatchEvent(makePtr("pointerup", 177.5));
+    });
+    // 总第 10 轮的 messageIndex = 18
+    assert.deepEqual(jumped, [18]);
+
+    // 落点轻闪提示：作用在用户气泡上，并在动画结束后自动清除
+    const msgWrap = dom.window.document.createElement("div");
+    const bubble = dom.window.document.createElement("div");
+    bubble.className = "ccode-chat-user";
+    msgWrap.appendChild(bubble);
+    host.appendChild(msgWrap);
+    flashOutlineLanding(msgWrap);
+    assert.ok(bubble.classList.contains("ccode-outline-land"));
+    bubble.dispatchEvent(new dom.window.Event("animationend"));
+    assert.ok(!bubble.classList.contains("ccode-outline-land"));
   } finally {
     await act(async () => root.unmount());
     cleanup();

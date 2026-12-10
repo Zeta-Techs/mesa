@@ -6842,3 +6842,91 @@ select:focus-visible {
   }
 }
 
+/* =====================================================================
+   2026-12-10 长对话左缘刻度轨：GPU 缩放波纹、双状态光环与跳转落点轻闪
+   ===================================================================== */
+
+.ccode-outline-dot,
+.ccode-outline-capsule {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+  will-change: transform;
+}
+
+/* 当前阅读白点：深色下给一层极克制的仪表微光，浅色下用轻描环避免发糊 */
+.ccode-outline-dot-active {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--color-l1) 18%, transparent),
+    0 0 8px color-mix(in srgb, var(--color-l1) 42%, transparent);
+}
+[data-theme$="-light"] .ccode-outline-dot-active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-l1) 16%, transparent);
+}
+
+/* 页内 / 页外已标记圆点：柔和强调色微晕，与闲置灰点自然拉开 */
+.ccode-outline-dot-marked {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--color-cta) 24%, transparent);
+}
+
+/* 当前阅读位恰好也是已标记轮次：强调色圆心 + 底色留缝 + 清晰 l1 外环，绝不互相吞掉 */
+.ccode-outline-dot-active-marked {
+  box-shadow:
+    0 0 0 1.5px var(--color-chat-canvas),
+    0 0 0 3px var(--color-l1),
+    0 0 9px color-mix(in srgb, var(--color-l1) 38%, transparent);
+}
+[data-theme$="-light"] .ccode-outline-dot-active-marked {
+  box-shadow:
+    0 0 0 1.5px var(--color-chat-canvas),
+    0 0 0 3px var(--color-l1);
+}
+
+@keyframes ccode-outline-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-4px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ccode-outline-card {
+  animation: ccode-outline-card-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ccode-outline-land {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-cta) 0%, transparent);
+  }
+  22% {
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--color-cta) 70%, transparent),
+      0 0 18px -2px color-mix(in srgb, var(--color-cta) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-cta) 0%, transparent);
+  }
+}
+
+.ccode-outline-land {
+  animation: ccode-outline-land 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccode-outline-card,
+  .ccode-outline-land {
+    animation: none !important;
+  }
+  .ccode-outline-dot,
+  .ccode-outline-capsule {
+    transition: none !important;
+  }
+  .ccode-outline-land {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--color-cta) 55%, transparent);
+  }
+}
+
