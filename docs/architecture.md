@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-09 · 前端类型改由 ts-rs 生成；Rust 拆子包先试点、复测后再定
+
+用户要求对全仓审计（`docs/audits/whole-repo-optimization-audit-2026-12-09.md` §8）里待拍板的四项给出推荐并交执行，其中两项定为：前端 DTO 用 `ts-rs` 生成、命令名由脚本从已注册命令表生成，并由契约测试守住两边一致，不引入 tauri-specta；Rust 按不依赖 Tauri 的纯逻辑拆 workspace 子包，先以 `mesa-session-parse` 试点。试点实测主包 `cargo test --lib --no-run` 从 7.22 秒变为 10.16 秒，反而变慢，拆下一批前先复测。细则见 `docs/conventions/product-decisions.md` §三同名条。
+
 ### 2026-12-09 · 统一派活单公共内核（`agent_dispatch.rs`）全量收口（`desk` / `tell` / `rework`）与协作桌第二、三批闭环
 
 复盘 Mesa 现有跨 Agent 通信路径在密钥拒收、工作账本、`--scope`/`--verify` 核查、中途提问、异常退出恢复与预算护栏上的分叉后，分三批一次收口：① **统一派活单内核 `src-tauri/src/agent_dispatch.rs` 收敛三通道**：协作桌 `desk_broker`、同项目留话 `project_mail::tell`（从原先仅打码照发收紧为含密钥直接硬拒收）与项目群委派单 `delegation::rework`（移除重复密钥检测、补齐可选 `--scope` / `--verify` 契约透传与自动/人工批准双入口写 `runs` 账本）统一走 `agent_dispatch` 校验与 `runs` 建档（`task_kind = "agent_dispatch"`，`internal = true`），且只读 Git 子进程统一走 `agents::resolve_binary("git")` + `-c core.quotepath=false` + `PLATFORM_GIT_CONFIG` 消除中文路径八进制转义；② **子栏中途提问、在途落盘恢复与额度/花费双护栏**：新增 `desk_broker/questions.rs`（`desk ask` / `desk answer` + 栏头用户直接拍板回复，每任务封顶 3 次提问防死循环，超时自动转晚到异步补投）、`desk_broker/persistence.rs`（在途派活单 `0600` 落盘 `<config_root>/desk-deliveries.json`，`shutdown()` 退出转入 `interrupted` 保留，重启后顶条出合并确认条由用户点重派或忽略）以及基于内存缓存套餐余量（`cached_quota_exhaustion_reason`）与会话缓存计价（`sessions_cost_usd_cached`）的目标额度耗尽 429 预检与单桌花费上限（不限 / \$2 / \$5 / \$10）；③ **科研跨厂商盲核编队、只读 `agy` 隔离兜底与按需收桌纪要**：攻关编队自动优先挑选不同厂商连接防同模型自审，新增「科研写稿与盲核 3 栏」（主笔 + 异构盲审 `bib-check`/`stats-check` + 独立分支 `quarto render` 编译复现），只读槽位落到 `agy` 时默认勾独立工作树防非原生模式软只读动主仓，收桌或顶条菜单可生成可编辑的决策与核验纪要，仅在用户点保存时脱敏写入 `.ccode/local/desk-notes/`；同时在 `agent-workbench.md`、`product-decisions.md` 与 `design-collab-desk.md` 正式划清后台无头委派与可见协作桌的唤醒边界。
