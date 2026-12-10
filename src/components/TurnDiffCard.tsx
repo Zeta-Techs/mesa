@@ -14,7 +14,7 @@ import { formatReviewAnnotations, type ReviewAnnotation } from "../inline-review
 import { IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
 import { useAppStore } from "../store";
-import FileTypeMark from "./FileTypeMark";
+import { FileSymbolMark } from "./FileTypeMark";
 
 /** 新建 / 删除用轻标签提示；常规修改不再每行重复贴「改」字块 */
 const KIND_TAG: Partial<Record<TurnFileChange["kind"], { label: string; cls: string }>> = {
@@ -222,7 +222,7 @@ export default function TurnDiffCard({
                     />
 
                     <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2">
-                      <FileTypeMark path={fullPath} />
+                      <FileSymbolMark path={fullPath} />
                       <span className="max-w-[60%] shrink-0 truncate font-sans ccode-chat-meta font-medium text-l1">
                         {file.name}
                       </span>

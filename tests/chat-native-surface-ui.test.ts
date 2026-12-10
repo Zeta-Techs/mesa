@@ -1708,6 +1708,7 @@ test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以
     assert.ok(findButton(card, "审阅"), "展开后顶栏右侧应提供一键审阅入口");
     const fileRow = card.querySelector("[data-turn-diff-file='demo.ts']") as HTMLElement | null;
     assert.ok(fileRow);
+    assert.ok(fileRow.querySelector("[data-file-symbol='ts']"), "TS 文件应渲染专业 TS 矢量图标");
     const fileToggle = fileRow.querySelector("button[data-row-toggle='1']") as HTMLButtonElement | null;
     assert.ok(fileToggle, "文件行应提供整行展开开关");
     assert.equal(fileToggle.getAttribute("aria-expanded"), "false");

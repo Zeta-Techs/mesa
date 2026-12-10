@@ -364,8 +364,9 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
   components/OfficialLoginModal.tsx # 官方账号卡片式登录弹窗（2026-12-07，ProfilesPage 挂载）：展示登录方式选择、打开浏览器登录主钮、一次性设备码复制、回调粘贴提交、脱敏过程日志与终端兜底入口，纯逻辑在 official-login.ts（tests/official-login.test.ts）
   runtime-overrides.ts       # 单条连接运行环境覆盖纯逻辑（2026-12-07）：引号感知 CLI 启动参数拆分/格式化（parseCliArgs / formatCliArgs）、各家已实证配置目录搬迁变量映射（与后端 agents::config_dir_env_for_agent 对齐）、摘要统计（tests/runtime-overrides.test.ts）
 components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.askAiReq）：选 Agent/连接/模型，可勾「设为默认」（记忆存取在 ask-ai.ts）；beginAskAi = 三处共用入口（ScheduleSection / ProjectGroup / ProjectFilesView），先拼项目上下文包（composeLaunchPrompt），上次的选择仍有效就直连进终端不弹窗；startProjectChat 只委托 quick-chat-launch 的 openProjectChat（侧栏项目行「＋」与项目页「＋ 新对话」共用）
-  components/FileTypeMark.tsx # 文件类型线条图标：FileTypeGlyph（Lucide 线条 + 识别色经 --file-glyph 传入，浅色主题由 .ccode-file-glyph 压暗；
+  components/FileTypeMark.tsx # 文件类型图标：FileTypeGlyph（Lucide 线条 + 识别色经 --file-glyph 传入，浅色主题由 .ccode-file-glyph 压暗；
                              #   附件卡 / 文件选择窗 / 资源列表 / 改动面板按 size 复用）+ FileTypeMark（14px 槽，与文件夹图标同宽对齐）
+                             #   + FileSymbolMark（16px 无底框 IDE 风格彩色矢量符号，含 M↓/React/TS·测试/JS/Rust/Python/{}/TOML/TeX 等，供 TurnDiffCard 使用）
   components/PagePanel.tsx  # 整页面板外壳（连接页添加 / 编辑连接、网关库）：盖住内容区、fixed 对齐 .ccode-app-main、右侧滑入；‹ 返回 / Esc、
                              #   底栏常驻、内容居中单列；打开时主内容区 inert，hidden 时藏起不卸载（design-system「整页面板」）
   components/MonacoField.tsx # 表单里的受控 Monaco 输入框（编辑连接「配置」视图，ProfilesPage 懒加载）；没设过 MonacoEnvironment / 主题时自己补
