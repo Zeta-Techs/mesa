@@ -1,9 +1,10 @@
 /**
- * 长对话左缘「动态折叠刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
+ * 长对话左缘「极疏短线刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 且无已标记轮次时不露面，保持短对话安静；
- * - 14 轮以内每轮一根 8px 宽松横杠；超过 14 轮自动在当前阅读位置前后保留 10 根横杠，远处未标记轮次
- *   动态折叠为同宽 8px 纯雾面软块，并在每个已标记轮次处干净截断，把标记露为独立强调色横杠直达；
- * - 悬停横杠浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停折叠软块浮出按自然日归组的极简清单卡；
+ * - 10 轮以内每轮一根极细短线（6px×1.5px，14px 大留白行距）；超过 10 轮仅在当前阅读位置前后保留
+ *   7 根极细短线，上下远端仅用 3 颗微点（⋮）表示还有更多（绝不堆灰块），且远端所有已标记轮次全部保留为
+ *   独立的同尺寸强调色短线，点击一步直达；
+ * - 悬停短线浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停上下微点（⋮）浮出极简按自然日归组清单卡；
  * - 书签按会话稳定键（sessionId 优先，新标签回退 tabId 并支持无感迁移）存于单一 localStorage 键，绝不碰 CLI 源文件。
  */
 import type { BlockDto, ChatMessageDto } from "./types.ts";
@@ -15,20 +16,20 @@ import { messageIdentity } from "./chat-navigation.ts";
 /** 对话无标记时达到这么多轮提问后才显示左缘刻度轨 */
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
-/** 不超过此轮数时全部展开为单轮横杠，不做折叠 */
-export const CHAT_OUTLINE_UNFOLD_LIMIT = 14;
+/** 不超过此轮数时全部展开为单轮短线，不出现省略微点 */
+export const CHAT_OUTLINE_UNFOLD_LIMIT = 10;
 
-/** 长对话在当前阅读位置附近展开的详细横杠数 */
-export const CHAT_OUTLINE_WINDOW_SIZE = 10;
+/** 长对话在当前阅读位置附近展开的极疏短线数 */
+export const CHAT_OUTLINE_WINDOW_SIZE = 7;
 
-/** 远端连续至少这么多未标记轮次才折叠为一块软块；1–2 轮直接画横杠避免碎块 */
+/** 远端至少有这么多轮未展开才显示省略微点；1–2 轮直接并入短线 */
 export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
 
-/** 单轮横杠按钮行高（2px 杠 + 9px 宽松留白 = 11px 舒展节拍） */
-export const CHAT_OUTLINE_TICK_ROW_PX = 11;
+/** 单轮极细短线按钮行高（14px 大留白呼吸间距） */
+export const CHAT_OUTLINE_TICK_ROW_PX = 14;
 
-/** 折叠软块按钮上下留白 */
-export const CHAT_OUTLINE_FOLD_PAD_Y = 3;
+/** 上下 3 颗微点省略符按钮行高 */
+export const CHAT_OUTLINE_FOLD_ROW_PX = 18;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
@@ -70,12 +71,11 @@ export type OutlineRailSegment =
     }
   | {
       kind: "fold";
-      /** 滚动时保持稳定的槽位键（如 `above-0` / `below-0`），让软块高度平滑伸缩不重挂 */
-      slotKey: string;
+      /** 折叠方向槽位键（`above` / `below`） */
+      slotKey: "above" | "below";
       items: ChatOutlineItem[];
       startTurn: number;
       endTurn: number;
-      heightPx: number;
     };
 
 export interface OutlineTimeGroup {
@@ -293,11 +293,11 @@ export function findOutlineTurnIndex(
 }
 
 /**
- * 动态折叠分段（等宽雾面软块 + 标记处截断 · 2026-12-10 用户定稿）：
- * - ≤ 14 轮直接全部展开为宽松单轮横杠；
- * - > 14 轮在当前阅读位置前后保留 10 根横杠，上下远端轮次折叠为同宽 8px 纯雾面软块；
- * - 远端遇到任何已标记轮次立即在此截断，把该标记轮次露成独立的强调色横杠，悬停看单卡、一点直达；
- * - 连续未标记轮次不足 3 轮时直接画横杠，不生成尴尬小碎块。
+ * 极疏短线动态窗口分段（方向 2 · 2026-12-10 用户定稿）：
+ * - ≤ 10 轮直接全部展开为一轮一根 6px 极细短线（14px 大留白）；
+ * - > 10 轮在当前阅读位置附近保留 7 根极细短线，上方/下方若有更多轮次各只显示 1 枚 3 微点省略符（⋮）；
+ * - 窗口外的已标记轮次全部独立保留为同尺寸强调色短线（紧贴对应侧省略微点内侧），悬停看单卡、一点直达；
+ * - 若某侧剩余不足 3 轮直接并入展开短线，不放多余省略微点。
  */
 export function buildOutlineRailSegments(
   items: readonly ChatOutlineItem[],
@@ -311,8 +311,8 @@ export function buildOutlineRailSegments(
   const isMarked = (item: ChatOutlineItem) => Boolean(markedKeys && markedKeys.has(item.markKey));
 
   const safeHeight = viewportHeight > 0 ? viewportHeight : 640;
-  const unfoldLimit = safeHeight < 340 ? 10 : CHAT_OUTLINE_UNFOLD_LIMIT;
-  const windowSize = safeHeight < 340 ? 6 : CHAT_OUTLINE_WINDOW_SIZE;
+  const unfoldLimit = safeHeight < 320 ? 8 : CHAT_OUTLINE_UNFOLD_LIMIT;
+  const windowSize = safeHeight < 320 ? 5 : CHAT_OUTLINE_WINDOW_SIZE;
 
   if (n <= unfoldLimit) {
     return items.map((item, idx) => ({
@@ -337,66 +337,39 @@ export function buildOutlineRailSegments(
   if (winStart > 0 && winStart < CHAT_OUTLINE_MIN_FOLD_RUN) winStart = 0;
   if (n - winEnd > 0 && n - winEnd < CHAT_OUTLINE_MIN_FOLD_RUN) winEnd = n;
 
-  const splitFoldedSide = (
-    side: "above" | "below",
-    slice: readonly ChatOutlineItem[],
-  ): OutlineRailSegment[] => {
-    const out: OutlineRailSegment[] = [];
-    let run: ChatOutlineItem[] = [];
-    let foldIdx = 0;
-    const flushRun = () => {
-      if (run.length === 0) return;
-      if (run.length < CHAT_OUTLINE_MIN_FOLD_RUN) {
-        for (const it of run) {
-          out.push({ kind: "tick", item: it, active: false, marked: false });
-        }
-      } else {
-        out.push({
-          kind: "fold",
-          slotKey: `${side}-${foldIdx++}`,
-          items: run,
-          startTurn: run[0]!.turn,
-          endTurn: run[run.length - 1]!.turn,
-          heightPx: 8,
-        });
-      }
-      run = [];
-    };
-    for (const it of slice) {
-      if (isMarked(it)) {
-        flushRun();
-        out.push({ kind: "tick", item: it, active: false, marked: true });
-      } else {
-        run.push(it);
-      }
-    }
-    flushRun();
-    return out;
-  };
+  const aboveSlice = items.slice(0, winStart);
+  const belowSlice = items.slice(winEnd);
+  const aboveMarked = aboveSlice.filter(isMarked);
+  const belowMarked = belowSlice.filter(isMarked);
 
-  const segments: OutlineRailSegment[] = [
-    ...splitFoldedSide("above", items.slice(0, winStart)),
-    ...items.slice(winStart, winEnd).map((item, offset): OutlineRailSegment => ({
-      kind: "tick",
-      item,
-      active: winStart + offset === activePos,
-      marked: isMarked(item),
-    })),
-    ...splitFoldedSide("below", items.slice(winEnd)),
-  ];
-
-  const folds = segments.filter((s): s is Extract<OutlineRailSegment, { kind: "fold" }> => s.kind === "fold");
-  const totalFoldTurns = folds.reduce((acc, s) => acc + s.items.length, 0);
-  if (folds.length > 0 && totalFoldTurns > 0) {
-    const minH = 8;
-    const budgetCap = safeHeight < 340 ? 38 : 56;
-    const baseSum = minH * folds.length;
-    const totalBudget = Math.max(baseSum, Math.min(budgetCap, Math.round(totalFoldTurns * 1.1)));
-    const extraBudget = Math.max(0, totalBudget - baseSum);
-    // 全程按各段折叠轮数占比严格分配剩余高度，不设过早截断上限，确保上下滚动时上下软块持续此消彼长
-    for (const f of folds) {
-      f.heightPx = minH + Math.round((f.items.length / totalFoldTurns) * extraBudget);
-    }
+  const segments: OutlineRailSegment[] = [];
+  if (aboveSlice.length > 0 && aboveSlice.length > aboveMarked.length) {
+    segments.push({
+      kind: "fold",
+      slotKey: "above",
+      items: aboveSlice,
+      startTurn: aboveSlice[0]!.turn,
+      endTurn: aboveSlice[aboveSlice.length - 1]!.turn,
+    });
+  }
+  for (const item of aboveMarked) {
+    segments.push({ kind: "tick", item, active: false, marked: true });
+  }
+  for (let i = winStart; i < winEnd; i++) {
+    const item = items[i]!;
+    segments.push({ kind: "tick", item, active: i === activePos, marked: isMarked(item) });
+  }
+  for (const item of belowMarked) {
+    segments.push({ kind: "tick", item, active: false, marked: true });
+  }
+  if (belowSlice.length > 0 && belowSlice.length > belowMarked.length) {
+    segments.push({
+      kind: "fold",
+      slotKey: "below",
+      items: belowSlice,
+      startTurn: belowSlice[0]!.turn,
+      endTurn: belowSlice[belowSlice.length - 1]!.turn,
+    });
   }
 
   return segments;
@@ -409,7 +382,7 @@ export function computeOutlineRailHeight(
 ): number {
   let h = railPaddingY * 2;
   for (const seg of segments) {
-    h += seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : seg.heightPx + CHAT_OUTLINE_FOLD_PAD_Y * 2;
+    h += seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : CHAT_OUTLINE_FOLD_ROW_PX;
   }
   return h;
 }
@@ -469,7 +442,7 @@ export function computeSegmentCardTop(opts: {
   let centerY = y;
   for (let i = 0; i < opts.segments.length; i++) {
     const seg = opts.segments[i]!;
-    const segH = seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : seg.heightPx + CHAT_OUTLINE_FOLD_PAD_Y * 2;
+    const segH = seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : CHAT_OUTLINE_FOLD_ROW_PX;
     if (i === opts.segmentIndex) {
       centerY = y + segH / 2;
       break;

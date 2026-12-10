@@ -103,7 +103,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(isSystemInjectedTurn("正常提问一句"), false);
   });
 
-  it("keeps <= 14 turns fully unfolded and dynamically folds above/below while retaining 10 relaxed ticks", () => {
+  it("keeps <= 10 turns fully unfolded and renders 7 sparse ticks with top/bottom ellipsis and standalone marked ticks", () => {
     const shortMsgs: ChatMessageDto[] = [];
     for (let i = 0; i < CHAT_OUTLINE_UNFOLD_LIMIT; i++) {
       shortMsgs.push(mk("user", `短对话第 ${i + 1} 轮`, null, `s-${i + 1}`));
@@ -115,7 +115,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.ok(shortSegs.every((s) => s.kind === "tick"));
     assert.equal(shortSegs[2]!.kind === "tick" && shortSegs[2]!.marked, true);
 
-    // 64 轮长对话，标记第 11、29、54 轮；在底部保留 10 根宽松横杠（55-64），上方 1-54 在第 11、29、54 轮处截断成 3 块软块
+    // 64 轮长对话，标记第 11、29、54 轮；在底部保留 7 根极疏短线（58-64），上方仅 1 枚省略微点 + 3 根独立标记短线
     const longMsgs: ChatMessageDto[] = [];
     for (let i = 0; i < 64; i++) {
       longMsgs.push(mk("user", `第 ${i + 1} 轮提问`, null, `l-${i + 1}`));
@@ -126,37 +126,24 @@ describe("chat-outline pure logic & dynamic folding", () => {
 
     const atBottom = buildOutlineRailSegments(longItems, -1, marks, 680);
     assert.equal(atBottom[0]!.kind, "fold");
+    assert.equal(atBottom[0]!.slotKey, "above");
     assert.equal(atBottom[atBottom.length - 1]!.kind, "tick");
-    const bottomFoldCount = atBottom.filter((s) => s.kind === "fold").length;
-    assert.equal(bottomFoldCount, 3, "第 1-10、12-28、30-53 应形成 3 块折叠软块");
+    assert.equal(atBottom.filter((s) => s.kind === "fold").length, 1, "顶部只应有 1 枚省略微点");
     const bottomMarkedTicks = atBottom.filter((s) => s.kind === "tick" && s.marked);
     assert.deepEqual(
       bottomMarkedTicks.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
       [11, 29, 54],
     );
-    // 底部连续展开 10 根横杠（55-64）加上方 3 根独立标记横杠（11、29、54）= 13 根横杠
-    assert.equal(atBottom.filter((s) => s.kind === "tick").length, 13);
-    for (const seg of atBottom) {
-      if (seg.kind === "fold") {
-        assert.ok(seg.heightPx >= 8 && seg.heightPx <= 56, "纯雾面软块高度应落在克制区间");
-      }
-    }
+    // 底部 7 根展开短线（58-64）+ 上方 3 根独立标记短线（11、29、54）= 10 根短线
+    assert.equal(atBottom.filter((s) => s.kind === "tick").length, 10);
 
-    // 上下都有软块时，持续往下滚（第 15 → 32 → 48 轮）上方软块单调变长、下方软块单调变短，不得卡死在同一高度
-    const scrollHeights = [15, 32, 48].map((turn) => {
-      const segs = buildOutlineRailSegments(longItems, (turn - 1) * 2, new Set(), 680);
-      const folds = segs.filter((s) => s.kind === "fold");
-      assert.equal(folds.length, 2);
-      return { top: folds[0]!.heightPx, bottom: folds[1]!.heightPx };
-    });
-    assert.ok(scrollHeights[0]!.top < scrollHeights[1]!.top && scrollHeights[1]!.top < scrollHeights[2]!.top);
-    assert.ok(scrollHeights[0]!.bottom > scrollHeights[1]!.bottom && scrollHeights[1]!.bottom > scrollHeights[2]!.bottom);
-
-    // 在中间（第 31 轮 AI 回复下标 61 → 归属第 31 轮）：上下都应有折叠软块，第 11 和第 54 轮分别截断上下软块
+    // 在中间（第 31 轮 AI 回复下标 61 → 归属第 31 轮）：上下各 1 枚省略微点，第 11、29、54 轮仍独立暴露为标记短线
     assert.equal(findOutlineTurnIndex(longItems, 61), 30);
     const atMid = buildOutlineRailSegments(longItems, 61, marks, 680);
     assert.equal(atMid[0]!.kind, "fold");
+    assert.equal(atMid[0]!.slotKey, "above");
     assert.equal(atMid[atMid.length - 1]!.kind, "fold");
+    assert.equal(atMid[atMid.length - 1]!.slotKey, "below");
     const midActive = atMid.filter((s) => s.kind === "tick" && s.active);
     assert.equal(midActive.length, 1);
     assert.equal(midActive[0]!.kind === "tick" && midActive[0]!.item.turn, 31);
@@ -166,11 +153,11 @@ describe("chat-outline pure logic & dynamic folding", () => {
       [11, 29, 54],
     );
 
-    // 两个标记之间仅夹 1-2 轮未标记时，直接展开为横杠不生成碎块
-    const tightMarks = new Set(["id:l-11", "id:l-13"]);
-    const tightSegs = buildOutlineRailSegments(longItems, -1, tightMarks, 680);
-    const turn12 = tightSegs.find((s) => s.kind === "tick" && s.item.turn === 12);
-    assert.ok(turn12, "夹在相邻标记间仅 1 轮未标记应直接显示为横杠而非碎软块");
+    // 在顶部（第 1 轮）：只有底部 1 枚省略微点，顶部无省略微点
+    const atTop = buildOutlineRailSegments(longItems, 0, marks, 680);
+    assert.equal(atTop[0]!.kind, "tick");
+    assert.equal(atTop[atTop.length - 1]!.kind, "fold");
+    assert.equal(atTop[atTop.length - 1]!.slotKey, "below");
   });
 
   it("groups folded turns strictly by calendar day without splitting same-day gaps", () => {

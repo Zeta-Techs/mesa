@@ -148,7 +148,7 @@ test("ChatOutlineButton renders on left rail, tracks active turn, toggles bookma
   }
 });
 
-test("ChatOutlineButton folds long chats into pleated slabs split at marked turns and opens time list card", async () => {
+test("ChatOutlineButton renders sparse 7-tick window with top ellipsis and standalone marked ticks on long chats", async () => {
   const { dom, cleanup } = installDom();
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
@@ -188,18 +188,19 @@ test("ChatOutlineButton folds long chats into pleated slabs split at marked turn
     });
 
     const folds = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-fold]"));
-    assert.equal(folds.length, 3, "64 轮在底部且标记 11/29 时应被截断成 3 块折叠软块");
+    assert.equal(folds.length, 1, "64 轮停在底部时上方仅显示 1 枚 3 微点省略符");
+    assert.equal(folds[0]!.dataset.foldSide, "above");
     const mark11 = host.querySelector<HTMLButtonElement>("button[data-outline-turn='11'][data-outline-marked='1']");
-    assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色横杠");
+    assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色短线");
 
-    // 聚焦第一块折叠软块（第 1–10 轮，全部在同一天）：弹出极简单行时间抬头，不出现冗余「已折叠」与重复日期小节
+    // 聚焦上方省略微点（第 1–57 轮，同一天）：弹出极简单行时间抬头，不含冗余字样
     await act(async () => {
       folds[0]!.focus();
     });
     const foldCard = host.querySelector("[data-testid='chat-outline-fold-preview']") as HTMLElement | null;
-    assert.ok(foldCard, "聚焦折叠软块应弹出该段清单卡");
+    assert.ok(foldCard, "聚焦省略微点应弹出更早轮次清单卡");
     const foldText = foldCard.textContent ?? "";
-    assert.ok(foldText.includes("12月9日") && foldText.includes("10 轮"));
+    assert.ok(foldText.includes("12月9日") && foldText.includes("57 轮"));
     assert.ok(!foldText.includes("已折叠"), "不应出现冗余的「已折叠」字样");
 
     const markedToggle = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-marked-toggle']");
@@ -210,7 +211,7 @@ test("ChatOutlineButton folds long chats into pleated slabs split at marked turn
     assert.ok((foldCard.textContent ?? "").includes("已标记 · 2 轮"));
     assert.ok((foldCard.textContent ?? "").includes("第 29 轮讨论要点"));
 
-    // 直接点击独立的第 11 轮强调色横杠直达对应消息（messageIndex = 20）
+    // 直接点击独立的第 11 轮强调色短线直达对应消息（messageIndex = 20）
     await act(async () => {
       mark11.click();
     });
