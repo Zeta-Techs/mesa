@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// mesa-neat 只读盘点：规则体量、工作区、根目录残留、文档死路径、代码地图覆盖、无调用方命令、
-// 前端死导出、两边同步缺守护、记忆索引。不改任何文件。
+// mesa-neat 只读盘点：规则体量、工作区与并行工作树、根目录残留、文档死路径、设计稿/更新日志/说明书归档与体量、
+// 代码地图覆盖、Tauri 命令与生成契约同步、前端死导出、两边同步缺守护、Claude 记忆、体量与止血线收紧候选。不改任何文件。
 // 用法（在 Mesa 仓库根目录）：node docs/agent-skills/mesa-neat/scripts/inventory.mjs
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,7 +13,6 @@ if (!fs.existsSync(path.join(root, "AGENTS.md")) || !fs.existsSync(path.join(roo
   console.error("请在 Mesa 仓库根目录运行");
   process.exit(2);
 }
-const rel = (p) => path.relative(root, p).split(path.sep).join("/");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const exists = (p) => fs.existsSync(path.join(root, p));
 const git = (...args) => {
@@ -43,14 +42,36 @@ const list = (items, limit = 80) => {
   if (items.length === 0) console.log("- 无");
 };
 
+// 与 tests/repo-hygiene.test.ts 对齐：.gitignore 钉死不入库的本机调试文件与跨端共读夹具导出
+const LOCAL_IGNORED_SRC = new Set(
+  exists(".gitignore")
+    ? read(".gitignore")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("src/") && !l.startsWith("#"))
+    : [],
+);
+const LOCAL_IGNORED_BASENAMES = new Set([...LOCAL_IGNORED_SRC].map((p) => path.basename(p)));
+const CONTRACT_TEST_ONLY_EXPORTS = new Set([
+  "src/run-model.ts inferTaskKind",
+]);
+
 // ---------- 1. 规则与工作区 ----------
 section("规则与工作区");
 const agentsBytes = fs.statSync(path.join(root, "AGENTS.md")).size;
 console.log(`AGENTS.md ${agentsBytes} 字节 / 上限 22528（${Math.round((agentsBytes / 22528) * 100)}%）`);
 for (const f of ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "GEMINI.md"]) {
-  if (exists(f)) console.log(`! 存在 ${f}：Claude Code 会改读它、不再读 AGENTS.md`);
+  if (exists(f)) console.log(`! 存在 ${f}：Agent 会改读它、不再读 AGENTS.md`);
 }
 console.log(`分支 ${git("branch", "--show-current")}`);
+const worktrees = git("worktree", "list")
+  .split("\n")
+  .filter(Boolean)
+  .filter((line) => !line.startsWith(`${root} `));
+if (worktrees.length > 0) {
+  console.log(`并行工作树 ${worktrees.length} 个（删/挪跨模块常量或导出前留意并行分支引用）：`);
+  list(worktrees, 10);
+}
 const dirty = git("status", "--porcelain").split("\n").filter(Boolean);
 console.log(`未提交条目 ${dirty.length}${dirty.length ? "（可能是别的会话的，别碰）" : ""}`);
 list(dirty, 20);
@@ -104,7 +125,7 @@ for (const doc of liveDocs) {
   let history = false;
   let fence = false;
   lines.forEach((line, i) => {
-    // architecture.md §10 是决策日志（历史），旧路径照留
+    // architecture.md 仅 §10 是决策日志（历史）豁免；§1–§9 与 §11–§12 均受死路径守门检查
     if (doc === "docs/architecture.md" && /^## /.test(line)) history = /^## 10\./.test(line);
     if (/^\s*```/.test(line)) fence = !fence;
     if (history) return;
@@ -130,11 +151,65 @@ for (const doc of liveDocs) {
 }
 list(deadPaths);
 
+// ---------- 3b. 设计稿归档、更新日志与说明书巡检 ----------
+section("设计稿归档、更新日志与说明书巡检");
+const activeDesigns = walk("docs", [".md"]).filter((f) => /^docs\/design-[^/]+\.md$/.test(f));
+const archivedDesigns = walk("docs/archive/design", [".md"]);
+console.log(`设计稿：docs/ 下活跃 ${activeDesigns.length} 份，docs/archive/design/ 已归档 ${archivedDesigns.length} 份`);
+const designNotes = [];
+for (const f of activeDesigns) {
+  const head = read(f).split("\n").slice(0, 15).join("\n");
+  if (!/状态|已落地|已实现|待做|未做|未动工|未开工/.test(head)) {
+    designNotes.push(`${f}：前 15 行缺落地状态标注，请核对是否已落地可归档`);
+  } else if (
+    /(?:已实现|全部落地|一并落地|已拍板落地)/.test(head) &&
+    !/(?:未做|待做|未动工|未开工|待排期|暂缓|部分|用户拍板执行)/.test(head)
+  ) {
+    designNotes.push(`${f}：状态头显示已完整落地，核对现行规则已折入 conventions 后可归档至 docs/archive/design/`);
+  }
+}
+list(designNotes);
+
+if (exists("CHANGELOG.md")) {
+  const cl = read("CHANGELOG.md");
+  const releases = [...cl.matchAll(/^## v\d+\.\d+\.\d+\b[^\n]*/gm)].map((m) => m[0].slice(3).trim());
+  console.log(
+    `CHANGELOG.md 已发布版本段 ${releases.length} 个${
+      releases.length > 3 ? "（! 超过近三版口径，建议把更早版本归入 docs/archive/CHANGELOG-*.md）" : "（符合只留未发布+近三版口径）"
+    }`,
+  );
+}
+if (exists("docs/guide/user-guide.md")) {
+  const ug = read("docs/guide/user-guide.md");
+  const ugKb = Math.round(Buffer.byteLength(ug) / 1024);
+  const chapters = [];
+  let curTitle = null;
+  let curBuf = [];
+  for (const line of ug.split("\n")) {
+    if (/^## \d+\b/.test(line)) {
+      if (curTitle) chapters.push([curTitle, Math.round(Buffer.byteLength(curBuf.join("\n")) / 1024)]);
+      curTitle = line.slice(3).trim();
+      curBuf = [line];
+    } else if (curTitle) {
+      curBuf.push(line);
+    }
+  }
+  if (curTitle) chapters.push([curTitle, Math.round(Buffer.byteLength(curBuf.join("\n")) / 1024)]);
+  chapters.sort((a, b) => b[1] - a[1]);
+  const top3 = chapters.slice(0, 3).map(([t, kb]) => `${t}（${kb}KB）`).join("、");
+  const changelogTone = (ug.match(/即日起|老版本中|旧版本中|2026-\d\d-\d\d\s*起/g) ?? []).length;
+  console.log(
+    `user-guide.md 共 ${ugKb}KB（最大三章：${top3}）；疑似变更口吻词 ${changelogTone} 处（界面「」词条另由 tests/guide-ui-terms.test.ts 守门）`,
+  );
+}
+
 // ---------- 4. 代码地图覆盖 ----------
 section("代码地图 docs/code-structure.md 覆盖");
 const codeMap = read("docs/code-structure.md");
 const srcFiles = [
-  ...walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/")),
+  ...walk("src", [".ts", ".tsx"]).filter(
+    (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
+  ),
   ...walk("src-tauri/src", [".rs"]),
   ...walk("src-tauri/crates", [".rs"]),
 ];
@@ -146,14 +221,15 @@ const unmapped = srcFiles.filter((f) => {
 });
 console.log(`没有条目的源文件 ${unmapped.length} 个：`);
 list(unmapped, 60);
-const allNames = new Set(
-  [
+const allNames = new Set([
+  ...[
     ...walk("src", [".ts", ".tsx"]),
     ...walk("src-tauri", [".rs"]),
     ...walk("scripts", [".mjs", ".js", ".py", ".sh", ".ts"]),
     ...walk("tests", [".ts"]),
   ].map((f) => path.basename(f)),
-);
+  ...LOCAL_IGNORED_BASENAMES,
+]);
 const staleEntries = [];
 codeMap.split("\n").forEach((line, i) => {
   const m = /^\s*([\w.-]+\.(?:tsx?|rs|mjs|py))\s+#/.exec(line);
@@ -162,11 +238,15 @@ codeMap.split("\n").forEach((line, i) => {
 console.log(`条目对应的文件已不存在 ${staleEntries.length} 个：`);
 list(staleEntries);
 
-// ---------- 5. Tauri 命令 ----------
-section("Tauri 命令");
+// ---------- 5. Tauri 命令与契约生成物 ----------
+section("Tauri 命令与契约生成物");
 const libRs = read("src-tauri/src/lib.rs");
 const hStart = libRs.indexOf("generate_handler![");
-const handler = libRs.slice(hStart, libRs.indexOf("])", hStart));
+const handler = libRs
+  .slice(hStart, libRs.indexOf("])", hStart))
+  .split("\n")
+  .map((l) => l.replace(/\/\/.*$/, "").trim())
+  .join("\n");
 const registered = [
   ...new Set(
     [...handler.matchAll(/([A-Za-z_][\w:]*)\s*,?\s*$/gm)]
@@ -174,6 +254,15 @@ const registered = [
       .filter((n) => /^[a-z][a-z0-9_]*$/.test(n)),
   ),
 ];
+if (exists("src/generated/commands.gen.ts")) {
+  const genCmds = [...read("src/generated/commands.gen.ts").matchAll(/^\s*\|\s*"([a-z0-9_]+)"/gm)].map((m) => m[1]);
+  const sortedReg = [...registered].sort();
+  if (JSON.stringify(genCmds) !== JSON.stringify(sortedReg)) {
+    console.log("! src/generated/commands.gen.ts 与 src-tauri/src/lib.rs 已注册命令不一致：请运行 `npm run gen:contracts`");
+  } else {
+    console.log(`生成契约同步：commands.gen.ts 已对齐（${genCmds.length} 个命令）；dto.gen.ts 由 cargo test ts_bindings 守门`);
+  }
+}
 const rsFiles = [...walk("src-tauri/src", [".rs"]), ...walk("src-tauri/crates", [".rs"])];
 const rsText = new Map(rsFiles.map((f) => [f, read(f)]));
 const declared = new Set();
@@ -181,8 +270,8 @@ for (const t of rsText.values()) {
   for (const m of t.matchAll(/#\[tauri::command[^\]]*\]\s*(?:pub(?:\([\w]+\))?\s+)?(?:async\s+)?fn\s+([a-z_0-9]+)/g)) declared.add(m[1]);
 }
 const callerBlob = [
-  ...walk("src", [".ts", ".tsx", ".html"]).filter((f) => !f.startsWith("src/generated/")),
-  ...walk("tests", [".ts"]),
+  ...walk("src", [".ts", ".tsx", ".html"]).filter((f) => !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f)),
+  ...walk("tests", [".ts"]).filter((f) => f !== "tests/repo-hygiene.test.ts"),
   ...walk("scripts", [".mjs", ".js", ".py", ".sh"]),
   ...walk("src-tauri/resources", [".py", ".js", ".md", ".json"]),
   "index.html",
@@ -202,7 +291,14 @@ const keepText = [
   .join("\n")
   .split("\n");
 const keptOnPurpose = (n) =>
-  keepText.some((l, i) => l.includes(n) && keepText.slice(Math.max(0, i - 3), i + 4).join("\n").match(/只藏不删|保留为|先不删/));
+  keepText.some(
+    (l, i) =>
+      l.includes(n) &&
+      keepText
+        .slice(Math.max(0, i - 3), i + 4)
+        .join("\n")
+        .match(/只藏不删|保留为|先不删|保留未动/),
+  );
 console.log(`已注册 ${registered.length} 个；前端 / 测试 / 脚本 / 内置技能都没有调用的 ${uncalled.length} 个：`);
 list(
   uncalled.map((n) => {
@@ -221,7 +317,9 @@ list(unregistered);
 
 // ---------- 6. 前端死代码 ----------
 section("前端死代码");
-const tsFiles = walk("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/"));
+const tsFiles = walk("src", [".ts", ".tsx"]).filter(
+  (f) => !f.endsWith(".d.ts") && !f.startsWith("src/generated/") && !LOCAL_IGNORED_SRC.has(f),
+);
 // scripts/ 下的回放台、抓屏语料库等直接 import src 模块，它们也算使用方
 const tsText = new Map(
   [...tsFiles, ...walk("src/generated", [".ts"]), ...walk("scripts", [".ts", ".tsx", ".mjs", ".js"])].map((f) => [f, read(f)]),
@@ -235,17 +333,26 @@ for (const [f, t] of tsText) {
     m.set(f, (m.get(f) ?? 0) + 1);
   }
 }
-const testWords = new Set(walk("tests", [".ts"]).flatMap((f) => read(f).match(ident) ?? []));
+const testWords = new Set(
+  walk("tests", [".ts"])
+    .filter((f) => f !== "tests/repo-hygiene.test.ts")
+    .flatMap((f) => read(f).match(ident) ?? []),
+);
 const EXPORT_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum|type|interface)\s+([A-Za-z_$][\w$]*)/gm;
 const deadExports = [];
 const testOnly = [];
 for (const [f, t] of tsText) {
   if (!f.startsWith("src/") || f.startsWith("src/generated/")) continue;
   for (const m of t.matchAll(EXPORT_RE)) {
+    const key = `${f} ${m[1]}`;
     const uses = where.get(m[1]) ?? new Map();
     const elsewhere = [...uses].some(([g, c]) => g !== f && c > 0);
     if (elsewhere || (uses.get(f) ?? 0) > 1) continue;
-    (testWords.has(m[1]) ? testOnly : deadExports).push(`${f} ${m[1]}`);
+    if (testWords.has(m[1])) {
+      if (!CONTRACT_TEST_ONLY_EXPORTS.has(key)) testOnly.push(key);
+    } else {
+      deadExports.push(key);
+    }
   }
 }
 const entryHtml = ["index.html", "vite.config.ts", ...walk("src", [".html"])].filter(exists).map(read).join("\n");
@@ -255,11 +362,11 @@ const orphanModules = tsFiles.filter((f) => {
   const imp = new RegExp(`(?:from|import)\\s*\\(?\\s*["'][^"']*/${stem.replace(/[.$]/g, "\\$&")}(?:\\.tsx?)?["']`);
   return ![...tsText].some(([g, t]) => g !== f && imp.test(t));
 });
-console.log(`没有任何源码 import 的模块 ${orphanModules.length} 个（只剩测试或完全无人用）：`);
+console.log(`没有任何源码 import 的入库模块 ${orphanModules.length} 个（只剩测试或完全无人用）：`);
 list(orphanModules);
 console.log(`导出了却没有任何地方用（本文件也不用）${deadExports.length} 个：`);
 list(deadExports, 120);
-console.log(`生产代码不用、只剩测试在引用 ${testOnly.length} 个（连测试一起删，除非是跨端契约）：`);
+console.log(`生产代码不用、只剩测试在引用的非契约导出 ${testOnly.length} 个（连测试一起删）：`);
 list(testOnly, 200);
 
 // ---------- 7. 两边同步缺守护 ----------
@@ -277,6 +384,7 @@ for (const line of codeMap.split("\n")) {
 const unguarded = [];
 // 守护 = 某份测试既 import 这个模块、又读后端源码或共享夹具（不限同名测试，如 mirror-lists.test.ts）
 const crossTests = walk("tests", [".ts"])
+  .filter((f) => f !== "tests/repo-hygiene.test.ts")
   .map(read)
   .filter((t) => /readFileSync\([^)]*(?:fixtures|src-tauri)/.test(t));
 const guardedBy = (file) => {
@@ -309,13 +417,44 @@ if (!fs.existsSync(path.join(memDir, "MEMORY.md"))) {
   list(files.filter((f) => !linked.includes(f)));
 }
 
-// ---------- 9. 体量观察 ----------
-section("体量观察（只报不拆；拆分要单独立项）");
+// ---------- 9. 体量观察与止血线棘轮 ----------
+section("体量观察与止血线棘轮（只报不拆；删死代码减重后可顺手收紧上限）");
+const prodLineCount = (file) => {
+  const txt = read(file);
+  if (file.endsWith(".rs")) {
+    const m = /\n#\[cfg\(test\)\]\s*\nmod\s+tests\b/.exec(txt);
+    if (m) return txt.slice(0, m.index).split("\n").length;
+  }
+  return txt.split("\n").length;
+};
 const sized = [...srcFiles]
-  .map((f) => [f, read(f).split("\n").length])
-  .sort((a, b) => b[1] - a[1])
+  .map((f) => [f, read(f).split("\n").length, prodLineCount(f)])
+  .sort((a, b) => b[2] - a[2])
   .slice(0, 12);
-list(sized.map(([f, n]) => `${f} ${n} 行`));
+list(sized.map(([f, total, prod]) => `${f} 生产 ${prod} 行（总 ${total} 行）`));
+
+if (exists("tests/fixtures/file-size-ratchet.json")) {
+  const ratchet = JSON.parse(read("tests/fixtures/file-size-ratchet.json"));
+  const missingRatchet = [];
+  const slackRatchet = [];
+  for (const [f, cap] of Object.entries(ratchet.ceilings ?? {})) {
+    if (!exists(f)) {
+      missingRatchet.push(`${f}（上限 ${cap}，文件已删除/移动，须从 file-size-ratchet.json 移除）`);
+      continue;
+    }
+    const prod = prodLineCount(f);
+    if (cap > 3000 && cap - prod >= 250) {
+      slackRatchet.push(`${f}：当前生产 ${prod} 行 vs 上限 ${cap}（富余 ${cap - prod} 行，可收紧）`);
+    }
+  }
+  if (missingRatchet.length > 0) {
+    console.log("止血线残留失效条目：");
+    list(missingRatchet);
+  }
+  console.log(`巨型文件止血线可下调收紧条目（上限 >3000 且富余 ≥250 行）${slackRatchet.length} 个：`);
+  list(slackRatchet, 20);
+}
+
 const allowDead = [...rsText.entries()].flatMap(([f, t]) =>
   t
     .split("\n")
@@ -324,4 +463,6 @@ const allowDead = [...rsText.entries()].flatMap(([f, t]) =>
 );
 console.log(`无条件 #[allow(dead_code)] ${allowDead.length} 处（逐个核对是否在藏死代码）：`);
 list(allowDead);
-console.log("\n编译告警不在本脚本里：另跑 `cargo build`、`cargo test --no-run`（src-tauri 下）与 `npm run typecheck`。");
+console.log(
+  "\n编译告警不在本脚本里：另跑 `cargo build --workspace`、`cargo test --workspace --no-run`（src-tauri 下）与 `npm run typecheck`。",
+);
