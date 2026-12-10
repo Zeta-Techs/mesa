@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
-import SelectionFloatBar, { FloatBarOverflow, useDistillSkill, FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import SelectionFloatBar, { FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
 import {
   FloatKeycap,
   InlineCommentForm,
@@ -602,7 +602,6 @@ function MarkdownView({
     if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
     hintTimerRef.current = setTimeout(() => setHint(null), 3000);
   }, []);
-  const distillItem = useDistillSkill(showHint);
   useEffect(
     () => () => {
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
@@ -1148,36 +1147,19 @@ function MarkdownView({
                       <FloatKeycap>{IS_MAC ? "⌘L" : "Ctrl+L"}</FloatKeycap>
                     </button>
                   )}
-                  <FloatBarOverflow
-                    items={[
-                      ...(onDiscuss ? [{ label: "↵ 直接发送", run: () => discuss(true) }] : []),
-                      distillItem,
-                    ]}
-                  />
                 </>
               )
             ) : (
               onDiscuss && (
-                <>
-                  <button
-                    type="button"
-                    // preventDefault 保住选区，click 时才读文字
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => discuss()}
-                    className={FLOAT_BTN_PRIMARY}
-                  >
-                    ◈ 讨论/改写此段
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => discuss(true)}
-                    className={FLOAT_BTN}
-                  >
-                    ↵ 直接发送
-                  </button>
-                  <FloatBarOverflow items={[distillItem]} />
-                </>
+                <button
+                  type="button"
+                  // preventDefault 保住选区，click 时才读文字
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => discuss()}
+                  className={FLOAT_BTN_PRIMARY}
+                >
+                  ◈ 讨论/改写此段
+                </button>
               )
             )}
           </SelectionFloatBar>

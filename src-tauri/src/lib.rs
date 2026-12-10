@@ -1291,7 +1291,6 @@ pub fn run() {
             ai::ai_retitle_all_sessions,
             ai::ai_draft_pr,
             ai::ai_conflict_advice,
-            ai::ai_distill_skill,
             pricing::read_pricing_file,
             pricing::write_pricing_file,
             scheduler::list_schedules,

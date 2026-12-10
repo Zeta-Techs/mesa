@@ -961,11 +961,6 @@ interface AppState {
   relayPickReq: { agent: string; sessionId: string; target: RelayTarget; token: number } | null;
   setRelayPickReq: (r: { agent: string; sessionId: string; target: RelayTarget } | null) => void;
   setSessionsQuery: (q: string | null) => void;
-  /** 选段「✦ 沉淀为技能」→ 技能页的一次性草稿交接（技能页可见时打开新建 modal 预填并清空） */
-  skillDraftReq: { name: string; description: string; content: string } | null;
-  setSkillDraftReq: (
-    r: { name: string; description: string; content: string } | null,
-  ) => void;
   /** 「◈ 适配到流水线」后台成稿，按技能 id。打开成稿后 opened=true，收件箱摘掉。 */
   skillAdaptJobs: Record<string, SkillAdaptJob>;
   startSkillAdapt: (skill: { id: string; name: string }, force?: boolean) => void;
@@ -1473,8 +1468,6 @@ export const useAppStore = create<AppState>((set, get) => {
   setRailPeekOpen: (open) => set({ railPeekOpen: open }),
   setOpenSessionReq: (r) => set({ openSessionReq: r }),
   setRelayPickReq: (r) => set({ relayPickReq: r ? { ...r, token: Date.now() } : null }),
-  skillDraftReq: null,
-  setSkillDraftReq: (r) => set({ skillDraftReq: r }),
   skillAdaptJobs: {},
   startSkillAdapt: (skill, force) => {
     const cur = get().skillAdaptJobs[skill.id];

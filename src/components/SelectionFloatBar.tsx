@@ -1,45 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { useAppStore } from "../store";
-
-/** ai_distill_skill 的返回（SKILL.md frontmatter name/description + 正文规则清单） */
-interface SkillDraftDto {
-  name: string;
-  description: string;
-  content: string;
-}
-
-/** 「✦ 沉淀为技能…」：把当前选段交给 AI 提炼成技能草稿 → 跳技能页新建 modal 预填。
- *  低频动作，只作 ⋯ 菜单项（返回 FloatBarOverflow 的一项），不占浮动条主位；失败经 onHint 行内提示。 */
-export function useDistillSkill(onHint: (msg: string) => void) {
-  const setSkillDraftReq = useAppStore((s) => s.setSkillDraftReq);
-  const setPage = useAppStore((s) => s.setPage);
-  const [distilling, setDistilling] = useState(false);
-
-  async function distill() {
-    const selected = window.getSelection()?.toString().trim() ?? "";
-    if (!selected || distilling) return;
-    setDistilling(true);
-    try {
-      const draft = await invoke<SkillDraftDto>("ai_distill_skill", {
-        excerpt: selected,
-      });
-      setSkillDraftReq(draft);
-      setPage("skills");
-      // 清选区让浮动条随 selectionchange 收起（同其余按钮的收尾）
-      window.getSelection()?.removeAllRanges();
-    } catch (e) {
-      onHint(`提炼技能草稿失败：${e}`);
-    } finally {
-      setDistilling(false);
-    }
-  }
-
-  return {
-    label: distilling ? "提炼中…" : "✦ 沉淀为技能…",
-    run: () => void distill(),
-  };
-}
 
 /** 浮动条按钮（与对话选区小条 ChatSelectionBar 同一套：一块浮层里平铺，按钮不再各带边框）。
  *  一条里只给一个 FLOAT_BTN_PRIMARY（蓝底主钮），其余用 FLOAT_BTN。 */

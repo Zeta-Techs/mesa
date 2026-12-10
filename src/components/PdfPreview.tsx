@@ -8,7 +8,7 @@ import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 // textLayer 的官方样式（选区/定位规则）；随本组件进懒加载 chunk
 import "pdfjs-dist/web/pdf_viewer.css";
-import SelectionFloatBar, { FloatBarOverflow, useDistillSkill, FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import SelectionFloatBar, { FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { usePdfGestureZoom } from "./use-pdf-zoom";
@@ -916,7 +916,6 @@ function PdfPreview({
     if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
     hintTimerRef.current = setTimeout(() => setHint(null), 3000);
   }, []);
-  const distillItem = useDistillSkill((msg) => showHint({ msg }));
   useEffect(
     () => () => {
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
@@ -1136,25 +1135,15 @@ function PdfPreview({
               reserveWidth={350}
             >
               {onAskAi && (
-                <>
-                  <button
-                    type="button"
-                    // preventDefault 保住选区，click 时才读文字
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => askAi()}
-                    className={FLOAT_BTN_PRIMARY}
-                  >
-                    ◈ 问 AI
-                  </button>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => askAi(true)}
-                    className={FLOAT_BTN}
-                  >
-                    ↵ 直接发送
-                  </button>
-                </>
+                <button
+                  type="button"
+                  // preventDefault 保住选区，click 时才读文字
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => askAi()}
+                  className={FLOAT_BTN_PRIMARY}
+                >
+                  ◈ 问 AI
+                </button>
               )}
               {onOrganize && (
                 <button
@@ -1167,7 +1156,6 @@ function PdfPreview({
                   {organizing ? "整理中…" : "整理为笔记"}
                 </button>
               )}
-              <FloatBarOverflow items={[distillItem]} />
             </SelectionFloatBar>
           )}
         </div>

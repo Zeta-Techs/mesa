@@ -2593,7 +2593,6 @@ function PdfContinuousView({
                   <FloatBarOverflow
                     items={[
                       ...(onAddAnnotation ? [{ label: "＋ 批注…", run: openAnnotCard }] : []),
-                      ...(onAskAi && !askAs ? [{ label: "↵ 直接发送", run: () => askAi(true) }] : []),
                     ]}
                   />
                   {onOrganize && (

@@ -754,24 +754,19 @@ function SkillEditorModal({
   mode,
   skill,
   initialBody,
-  draft,
   onClose,
   onDone,
 }: {
   mode: "create" | "edit";
   skill?: SkillDto;
   initialBody?: string;
-  /** 「✦ 沉淀为技能」AI 草稿预填（仅 create） */
-  draft?: { name: string; description: string; content: string };
   onClose: () => void;
   /** editedId 用于保存后刷新正在展示的预览面板 */
   onDone: (msg: string, editedId?: string) => void;
 }) {
-  const [name, setName] = useState(draft?.name ?? skill?.name ?? "");
-  const [description, setDescription] = useState(
-    draft?.description ?? skill?.description ?? "",
-  );
-  const [content, setContent] = useState(initialBody ?? draft?.content ?? "");
+  const [name, setName] = useState(skill?.name ?? "");
+  const [description, setDescription] = useState(skill?.description ?? "");
+  const [content, setContent] = useState(initialBody ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1509,12 +1504,9 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
       setTranslating(false);
     }
   }
-  // 技能编辑器（RX3b）：create=空白表单（可带 AI 草稿预填）；edit=预填名称/描述/正文（名称锁定）
+  // 技能编辑器（RX3b）：create=空白表单；edit=预填名称/描述/正文（名称锁定）
   const [editor, setEditor] = useState<
-    | {
-        mode: "create";
-        draft?: { name: string; description: string; content: string };
-      }
+    | { mode: "create" }
     | { mode: "edit"; skill: SkillDto; body: string }
     | null
   >(null);
@@ -1674,15 +1666,6 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     setBuiltinApplying(null);
     if (done.length) await refresh();
   }
-
-  // 选段「✦ 沉淀为技能」交来的 AI 草稿：打开新建 modal 预填（同 focusTabReq 一次性消费模式）
-  const skillDraftReq = useAppStore((s) => s.skillDraftReq);
-  const setSkillDraftReq = useAppStore((s) => s.setSkillDraftReq);
-  useEffect(() => {
-    if (!visible || !skillDraftReq) return;
-    setEditor({ mode: "create", draft: skillDraftReq });
-    setSkillDraftReq(null);
-  }, [visible, skillDraftReq, setSkillDraftReq]);
 
   /** 切换某 Agent 的应用开关（apply_skill），按钮级 spinner */
   async function toggleApp(skill: SkillDto, agent: string) {
@@ -2936,7 +2919,6 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
           mode={editor.mode}
           skill={editor.mode === "edit" ? editor.skill : undefined}
           initialBody={editor.mode === "edit" ? editor.body : undefined}
-          draft={editor.mode === "create" ? editor.draft : undefined}
           onClose={() => setEditor(null)}
           onDone={(msg, editedId) => {
             setNotice(msg);
