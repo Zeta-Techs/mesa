@@ -141,7 +141,9 @@ fn build_http_client(
         .connect_timeout(connect_timeout)
         .timeout(timeout);
     builder = match proxy {
-        Some(p) => builder.proxy(crate::settings::build_reqwest_proxy(p, no_proxy)?),
+        Some(p) => builder
+            .no_proxy()
+            .proxy(crate::settings::build_reqwest_proxy(p, no_proxy)?),
         None => builder.no_proxy(),
     };
     builder.build().map_err(|e| e.to_string())

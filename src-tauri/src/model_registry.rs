@@ -1054,6 +1054,7 @@ async fn fetch_json(url: &str, timeout: std::time::Duration, via: Option<&str>) 
             let no_proxy = crate::net::configured_outbound_proxy_pair().and_then(|(_, np)| np);
             crate::net::client_builder()
                 .timeout(timeout)
+                .no_proxy()
                 .proxy(crate::settings::build_reqwest_proxy(p, no_proxy.as_deref())?)
                 .build()
                 .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?

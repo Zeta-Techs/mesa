@@ -801,19 +801,11 @@ fn map_http_error(outcome: &HttpOutcome, body_text: &str) -> String {
     format!("智谱接口错误 (HTTP {}): {}", outcome.status, body_text)
 }
 
-/// 共享 HTTP 客户端：review 前每次请求都新建 Client，等于每次重新 TLS 握手；
-/// 复用连接池后同站第二路（智谱的额度 + 重置卡）省一次握手。
+/// 共享 HTTP 客户端：走统一出站池的网关线路（复用连接、只认进程环境代理，不读系统代理）；
+/// 同站第二路（智谱的额度 + 重置卡）省一次握手。
 fn http_client() -> reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(HTTP_TIMEOUT)
-                .pool_idle_timeout(Duration::from_secs(30))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new())
-        })
-        .clone()
+    crate::net::client(crate::net::Route::Gateway, Some(HTTP_TIMEOUT))
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 async fn plan_get(url: &str, ctx: &PlanCtx, team: bool) -> Result<HttpOutcome, String> {

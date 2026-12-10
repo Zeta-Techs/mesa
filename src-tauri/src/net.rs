@@ -6,6 +6,10 @@
 //! - [`Route::Outbound`]：海外公共数据源（`models.dev`、GitHub Release/Zipball、Crossref、期刊指标库）——若「设置 → 网络 → 出网代理」填了合法代理则自动挂载（同时携带 `outbound_no_proxy`）；
 //! - [`Route::ProcessEnv`]：严格沿用 Mesa 进程环境（与未注入出网代理的 CLI 子进程保持同一网络视图，如 `grok_login` 预检、飞书长连接接入点）；
 //! - [`Route::Loopback`]：本机进程回环通信（`127.0.0.1` / `localhost`），强制 `.no_proxy()` 绝不经过任何系统或环境代理。
+//!
+//! 任何线路都**不读操作系统代理设置**：reqwest 0.13 开着 `system-proxy` 时默认会套用 macOS / Windows 系统代理，
+//! 会把本该直连的国内网关送进本机全局代理。没显式配代理的客户端一律经 [`with_env_proxies`]，
+//! 只认进程环境变量 `HTTP(S)_PROXY` / `ALL_PROXY` / `NO_PROXY`（与升级前 reqwest 0.12 关闭系统代理特性时一致）。
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -50,9 +54,68 @@ pub fn ensure_crypto_provider() {
 }
 
 /// 供需要自定义 `redirect::Policy` 或单次特殊参数的模块构造 `reqwest::ClientBuilder`，自动确保加密后端已就绪。
+/// 已按 [`with_env_proxies`] 只挂进程环境代理；调用方要换成显式代理时先 `.no_proxy()` 清空再 `.proxy(..)`，
+/// 否则环境代理排在前面会先命中。
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     ensure_crypto_provider();
-    reqwest::Client::builder()
+    with_env_proxies(reqwest::Client::builder())
+}
+
+/// 进程环境变量里的代理配置，取值次序与 hyper-util `Matcher::from_env` 一致：
+/// 大写优先、变量存在即算（空串表示不走代理）、CGI 环境忽略 `HTTP_PROXY`、未单设时回落 `ALL_PROXY`。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct EnvProxyConfig {
+    http: Option<String>,
+    https: Option<String>,
+    no_proxy: Option<String>,
+}
+
+impl EnvProxyConfig {
+    fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
+        let first = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| get(n))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let all = first(&["ALL_PROXY", "all_proxy"]);
+        let http = if get("REQUEST_METHOD").is_some() {
+            None
+        } else {
+            first(&["HTTP_PROXY", "http_proxy"])
+        };
+        let https = first(&["HTTPS_PROXY", "https_proxy"]);
+        Self {
+            http: http.or_else(|| all.clone()),
+            https: https.or(all),
+            no_proxy: first(&["NO_PROXY", "no_proxy"]),
+        }
+    }
+
+    fn from_process_env() -> Self {
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+}
+
+/// 关掉 reqwest 的系统代理自动探测，只挂进程环境变量里的代理。
+pub(crate) fn with_env_proxies(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    apply_env_proxies(builder, &EnvProxyConfig::from_process_env())
+}
+
+fn apply_env_proxies(
+    builder: reqwest::ClientBuilder,
+    cfg: &EnvProxyConfig,
+) -> reqwest::ClientBuilder {
+    let mut builder = builder.no_proxy();
+    let no = cfg.no_proxy.as_deref().and_then(reqwest::NoProxy::from_string);
+    if let Some(p) = cfg.https.as_deref().and_then(|u| reqwest::Proxy::https(u).ok()) {
+        builder = builder.proxy(p.no_proxy(no.clone()));
+    }
+    if let Some(p) = cfg.http.as_deref().and_then(|u| reqwest::Proxy::http(u).ok()) {
+        builder = builder.proxy(p.no_proxy(no));
+    }
+    builder
 }
 
 /// 读取用户在「设置 → 网络」里配置的合法 `(outbound_proxy, outbound_no_proxy)`。
@@ -155,15 +218,16 @@ fn get_or_build_client(key: ClientKey) -> Result<reqwest::Client, String> {
         Route::Loopback => {
             builder = builder.no_proxy();
         }
-        Route::Outbound => {
-            if let Some(ref p) = key.proxy {
-                builder = builder.proxy(crate::settings::build_reqwest_proxy(
-                    p,
-                    key.no_proxy.as_deref(),
-                )?);
-            }
+        Route::Outbound if key.proxy.is_some() => {
+            let p = key.proxy.as_deref().unwrap_or_default();
+            builder = builder.no_proxy().proxy(crate::settings::build_reqwest_proxy(
+                p,
+                key.no_proxy.as_deref(),
+            )?);
         }
-        Route::Gateway | Route::ProcessEnv => {}
+        Route::Outbound | Route::Gateway | Route::ProcessEnv => {
+            builder = with_env_proxies(builder);
+        }
     }
 
     let built = builder
@@ -201,5 +265,63 @@ mod tests {
         assert_eq!(req.url().as_str(), "https://example.com/");
         let _ = (g2, lo, ob);
         assert_eq!(configured_outbound_proxy(), None);
+    }
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn env_proxy_config_follows_hyper_util_precedence() {
+        assert_eq!(EnvProxyConfig::from_lookup(lookup(&[])), EnvProxyConfig::default());
+
+        let all = EnvProxyConfig::from_lookup(lookup(&[("all_proxy", "socks5://127.0.0.1:1080")]));
+        assert_eq!(all.http.as_deref(), Some("socks5://127.0.0.1:1080"));
+        assert_eq!(all.https.as_deref(), Some("socks5://127.0.0.1:1080"));
+
+        let split = EnvProxyConfig::from_lookup(lookup(&[
+            ("HTTPS_PROXY", "http://a:1"),
+            ("https_proxy", "http://b:2"),
+            ("ALL_PROXY", "http://c:3"),
+            ("NO_PROXY", "localhost,.cn"),
+        ]));
+        assert_eq!(split.https.as_deref(), Some("http://a:1"));
+        assert_eq!(split.http.as_deref(), Some("http://c:3"));
+        assert_eq!(split.no_proxy.as_deref(), Some("localhost,.cn"));
+
+        // 变量存在但为空 = 明确不走代理，不回落小写或 ALL_PROXY
+        let blank = EnvProxyConfig::from_lookup(lookup(&[("HTTPS_PROXY", " "), ("https_proxy", "http://b:2")]));
+        assert_eq!(blank.https, None);
+
+        // CGI 环境下 HTTP_PROXY 可被请求头伪造，按惯例忽略
+        let cgi = EnvProxyConfig::from_lookup(lookup(&[("REQUEST_METHOD", "GET"), ("HTTP_PROXY", "http://x:1")]));
+        assert_eq!(cgi.http, None);
+    }
+
+    #[test]
+    fn clients_without_explicit_proxy_never_pick_up_os_system_proxy() {
+        ensure_crypto_provider();
+        // 对照：reqwest 0.13 默认会自动挂系统代理匹配器（不管本机是否开了系统代理）
+        let auto = reqwest::Client::builder().build().unwrap();
+        assert!(format!("{auto:?}").contains("proxies"));
+
+        // 环境里没代理变量时：不挂任何代理，国内网关直连
+        let direct = apply_env_proxies(reqwest::Client::builder(), &EnvProxyConfig::default())
+            .build()
+            .unwrap();
+        assert!(!format!("{direct:?}").contains("proxies"), "{direct:?}");
+
+        // 环境里有代理变量时：只挂环境代理
+        let cfg = EnvProxyConfig {
+            https: Some("http://127.0.0.1:7897".into()),
+            ..Default::default()
+        };
+        let env = apply_env_proxies(reqwest::Client::builder(), &cfg).build().unwrap();
+        let dbg = format!("{env:?}");
+        assert!(dbg.contains("proxies") && dbg.contains("7897"), "{dbg}");
     }
 }
