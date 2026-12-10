@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 import {
   buildOutlineRailSegments,
   CHAT_OUTLINE_MIN_TURNS,
-  CHAT_OUTLINE_UNFOLD_LIMIT,
+  CHAT_OUTLINE_MAX_PAGE_CAPSULES,
+  CHAT_OUTLINE_PAGE_SIZE,
   computeOutlineRailHeight,
   computeSegmentCardTop,
+  splitOutlinePages,
   extractChatOutline,
   findOutlineTurnIndex,
   formatOutlineShortDate,
@@ -103,19 +105,28 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(isSystemInjectedTurn("正常提问一句"), false);
   });
 
-  it("keeps <= 10 turns fully unfolded and renders 7 sparse ticks with top/bottom ellipsis and standalone marked ticks", () => {
+  it("splits pages back from the latest turn and folds a tiny oldest tail into its neighbour", () => {
+    assert.deepEqual(splitOutlinePages(15, 15), [[0, 15]]);
+    // 64 轮：最早零头 4 轮（< 5）并入相邻页 → 1–19 / 20–34 / 35–49 / 50–64
+    assert.deepEqual(splitOutlinePages(64, 15), [[0, 19], [19, 34], [34, 49], [49, 64]]);
+    // 70 轮：零头 10 轮单独成页
+    assert.deepEqual(splitOutlinePages(70, 15), [[0, 10], [10, 25], [25, 40], [40, 55], [55, 70]]);
+    assert.deepEqual(splitOutlinePages(18, 15), [[0, 18]]);
+  });
+
+  it("shows only the reading page as dots, folds other pages into capsules and keeps off-page marks standalone", () => {
     const shortMsgs: ChatMessageDto[] = [];
-    for (let i = 0; i < CHAT_OUTLINE_UNFOLD_LIMIT; i++) {
+    for (let i = 0; i < CHAT_OUTLINE_PAGE_SIZE; i++) {
       shortMsgs.push(mk("user", `短对话第 ${i + 1} 轮`, null, `s-${i + 1}`));
       shortMsgs.push(mk("assistant", `回复 ${i + 1}`));
     }
     const shortItems = extractChatOutline(shortMsgs);
     const shortSegs = buildOutlineRailSegments(shortItems, -1, new Set(["id:s-3"]), 680);
-    assert.equal(shortSegs.length, CHAT_OUTLINE_UNFOLD_LIMIT);
+    assert.equal(shortSegs.length, CHAT_OUTLINE_PAGE_SIZE);
     assert.ok(shortSegs.every((s) => s.kind === "tick"));
     assert.equal(shortSegs[2]!.kind === "tick" && shortSegs[2]!.marked, true);
 
-    // 64 轮长对话，标记第 11、29、54 轮；在底部保留 7 根极疏短线（58-64），上方仅 1 枚省略微点 + 3 根独立标记短线
+    // 64 轮长对话，标记第 11、29、54 轮；页为 1–19 / 20–34 / 35–49 / 50–64
     const longMsgs: ChatMessageDto[] = [];
     for (let i = 0; i < 64; i++) {
       longMsgs.push(mk("user", `第 ${i + 1} 轮提问`, null, `l-${i + 1}`));
@@ -123,41 +134,62 @@ describe("chat-outline pure logic & dynamic folding", () => {
     }
     const longItems = extractChatOutline(longMsgs);
     const marks = new Set(["id:l-11", "id:l-29", "id:l-54"]);
+    const turnsOf = (segs: ReturnType<typeof buildOutlineRailSegments>) =>
+      segs.map((s) => (s.kind === "tick" ? s.item.turn : `${s.startTurn}-${s.endTurn}`));
 
+    // 停在最新一轮：上方 3 根胶囊，第 11、29 轮作为页外标记独立圆点，第 50–64 轮全展开
     const atBottom = buildOutlineRailSegments(longItems, -1, marks, 680);
-    assert.equal(atBottom[0]!.kind, "fold");
-    assert.equal(atBottom[0]!.slotKey, "above");
-    assert.equal(atBottom[atBottom.length - 1]!.kind, "tick");
-    assert.equal(atBottom.filter((s) => s.kind === "fold").length, 1, "顶部只应有 1 枚省略微点");
-    const bottomMarkedTicks = atBottom.filter((s) => s.kind === "tick" && s.marked);
+    assert.deepEqual(turnsOf(atBottom), ["1-19", "20-34", "35-49", 11, 29, ...Array.from({ length: 15 }, (_, i) => 50 + i)]);
+    assert.ok(atBottom.slice(0, 3).every((s) => s.kind === "fold" && s.side === "above"));
     assert.deepEqual(
-      bottomMarkedTicks.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
+      atBottom.filter((s) => s.kind === "tick" && s.marked).map((s) => (s.kind === "tick" ? s.item.turn : -1)),
       [11, 29, 54],
     );
-    // 底部 7 根展开短线（58-64）+ 上方 3 根独立标记短线（11、29、54）= 10 根短线
-    assert.equal(atBottom.filter((s) => s.kind === "tick").length, 10);
+    assert.equal(atBottom.filter((s) => s.kind === "tick" && s.active).length, 1);
 
-    // 在中间（第 31 轮 AI 回复下标 61 → 归属第 31 轮）：上下各 1 枚省略微点，第 11、29、54 轮仍独立暴露为标记短线
+    // 读到第 31 轮（AI 回复下标 61）：展开 20–34 页，上 1 根、下 2 根胶囊，第 54 轮排在下方胶囊内侧
     assert.equal(findOutlineTurnIndex(longItems, 61), 30);
     const atMid = buildOutlineRailSegments(longItems, 61, marks, 680);
-    assert.equal(atMid[0]!.kind, "fold");
-    assert.equal(atMid[0]!.slotKey, "above");
-    assert.equal(atMid[atMid.length - 1]!.kind, "fold");
-    assert.equal(atMid[atMid.length - 1]!.slotKey, "below");
+    assert.deepEqual(turnsOf(atMid), ["1-19", 11, ...Array.from({ length: 15 }, (_, i) => 20 + i), 54, "35-49", "50-64"]);
     const midActive = atMid.filter((s) => s.kind === "tick" && s.active);
     assert.equal(midActive.length, 1);
     assert.equal(midActive[0]!.kind === "tick" && midActive[0]!.item.turn, 31);
-    const midMarked = atMid.filter((s) => s.kind === "tick" && s.marked);
-    assert.deepEqual(
-      midMarked.map((s) => (s.kind === "tick" ? s.item.turn : -1)),
-      [11, 29, 54],
-    );
 
-    // 在顶部（第 1 轮）：只有底部 1 枚省略微点，顶部无省略微点
+    // 同一页内往下读：分段不变，只有白点换位置；读出这一页才整页翻
+    const atMid2 = buildOutlineRailSegments(longItems, 2 * 33, marks, 680);
+    assert.deepEqual(turnsOf(atMid2), turnsOf(atMid));
+    const flipped = buildOutlineRailSegments(longItems, 2 * 34, marks, 680);
+    assert.deepEqual(turnsOf(flipped).slice(0, 3), ["1-19", "20-34", 11]);
+
+    // 停在第 1 轮：展开 1–19 页，下方 3 根胶囊
     const atTop = buildOutlineRailSegments(longItems, 0, marks, 680);
     assert.equal(atTop[0]!.kind, "tick");
-    assert.equal(atTop[atTop.length - 1]!.kind, "fold");
-    assert.equal(atTop[atTop.length - 1]!.slotKey, "below");
+    assert.deepEqual(
+      atTop.filter((s) => s.kind === "fold").map((s) => (s.kind === "fold" ? `${s.side}:${s.startTurn}-${s.endTurn}` : "")),
+      ["below:20-34", "below:35-49", "below:50-64"],
+    );
+  });
+
+  it("caps capsules per side by merging the farthest pages and uses smaller pages on short viewports", () => {
+    const msgs: ChatMessageDto[] = [];
+    for (let i = 0; i < 150; i++) msgs.push(mk("user", `第 ${i + 1} 轮`, null, `m-${i + 1}`));
+    const items = extractChatOutline(msgs);
+    const atBottom = buildOutlineRailSegments(items, -1, undefined, 680);
+    const folds = atBottom.filter((s) => s.kind === "fold");
+    assert.equal(folds.length, CHAT_OUTLINE_MAX_PAGE_CAPSULES);
+    assert.deepEqual(
+      folds.map((s) => (s.kind === "fold" ? `${s.startTurn}-${s.endTurn}` : "")),
+      ["1-90", "91-105", "106-120", "121-135"],
+    );
+    const atTop = buildOutlineRailSegments(items, 0, undefined, 680);
+    assert.deepEqual(
+      atTop.filter((s) => s.kind === "fold").map((s) => (s.kind === "fold" ? `${s.startTurn}-${s.endTurn}` : "")),
+      ["16-30", "31-45", "46-60", "61-150"],
+    );
+
+    const compact = buildOutlineRailSegments(items, -1, undefined, 300);
+    assert.equal(compact.filter((s) => s.kind === "tick").length, 8);
+    assert.equal(compact.filter((s) => s.kind === "fold").length, 2);
   });
 
   it("groups folded turns strictly by calendar day without splitting same-day gaps", () => {

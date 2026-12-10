@@ -148,7 +148,7 @@ test("ChatOutlineButton renders on left rail, tracks active turn, toggles bookma
   }
 });
 
-test("ChatOutlineButton renders sparse 7-tick window with top ellipsis and standalone marked ticks on long chats", async () => {
+test("ChatOutlineButton renders the reading page as dots with page capsules and standalone marked dots on long chats", async () => {
   const { dom, cleanup } = installDom();
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
@@ -188,19 +188,20 @@ test("ChatOutlineButton renders sparse 7-tick window with top ellipsis and stand
     });
 
     const folds = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-fold]"));
-    assert.equal(folds.length, 1, "64 轮停在底部时上方仅显示 1 枚 3 微点省略符");
-    assert.equal(folds[0]!.dataset.foldSide, "above");
+    assert.equal(folds.length, 3, "64 轮停在底部时上方应有 3 根页胶囊（1–19 / 20–34 / 35–49）");
+    assert.ok(folds.every((f) => f.dataset.foldSide === "above"));
+    assert.equal(host.querySelectorAll("button[data-outline-turn]").length, 15 + 2, "当前页 15 颗圆点 + 2 颗页外标记圆点");
     const mark11 = host.querySelector<HTMLButtonElement>("button[data-outline-turn='11'][data-outline-marked='1']");
-    assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色短线");
+    assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色圆点");
 
-    // 聚焦上方省略微点（第 1–57 轮，同一天）：弹出极简单行时间抬头，不含冗余字样
+    // 聚焦最上方胶囊（第 1–19 轮，同一天）：弹出极简单行时间抬头，不含冗余字样
     await act(async () => {
       folds[0]!.focus();
     });
     const foldCard = host.querySelector("[data-testid='chat-outline-fold-preview']") as HTMLElement | null;
-    assert.ok(foldCard, "聚焦省略微点应弹出更早轮次清单卡");
+    assert.ok(foldCard, "聚焦页胶囊应弹出该页轮次清单卡");
     const foldText = foldCard.textContent ?? "";
-    assert.ok(foldText.includes("12月9日") && foldText.includes("57 轮"));
+    assert.ok(foldText.includes("12月9日") && foldText.includes("19 轮"));
     assert.ok(!foldText.includes("已折叠"), "不应出现冗余的「已折叠」字样");
 
     const markedToggle = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-marked-toggle']");

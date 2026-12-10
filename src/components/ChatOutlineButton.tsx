@@ -1,9 +1,9 @@
 /**
- * 长对话左缘「极疏短线刻度轨」与问答书签预览（2026-12-10 方向 2 用户定稿）：
+ * 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 用户定稿）：
  * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - ≤ 10 轮展开为一轮一根 8px×2px 短线（12px 行距）；> 10 轮仅在当前阅读位置附近保留 7 根短线，
- *   上下更多轮次用 3 颗 4px 圆点（⋮）轻柔收起（无任何灰块），远端所有已标记轮次均独立亮出同尺寸强调色短线直达；
- * - 悬停短线浮出单卡预览（含右上书签开关），悬停微点（⋮）浮出极简按天归组清单卡（支持一键切看「已标记」）。
+ * - 一轮一颗 5px 圆点（11px 行距），颜色管位置（白 = 当前、强调色 = 已标记）、大小管悬停（放大到 7px）；
+ *   长对话每 15 轮一页，只展开当前页，其余每页一根 3×10px 竖胶囊，白点在页内逐颗走、出页才整页翻；
+ * - 悬停圆点浮出单卡预览（含右上书签开关），悬停胶囊浮出该页按天归组清单卡（支持一键切看「已标记」）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, Bookmark } from "lucide-react";
@@ -319,34 +319,28 @@ export default function ChatOutlineButton({
       style={hasViewport ? { top: railTopInViewport } : undefined}
       className={`absolute left-2 z-20 flex items-start ${hasViewport ? "" : "top-1/2 -translate-y-1/2"}`}
     >
-      {/* 左缘极疏短线刻度轨：当前附近保留 7 根 8px 短线（12px 行距），上下更多轮次用 3 颗 4px 圆点收起；
-          每颗圆点墨量约等于一根短线，横杠之间与横杠到圆点都空 10px，全部落在整像素上 */}
+      {/* 左缘圆点刻度轨：当前页一轮一颗 5px 圆点，其余每页一根 3×10px 竖胶囊；圆点、胶囊共用 15px 宽的中轴列，
+          容器 left-2（7px）+ px-[5px] 让中轴落在整像素上，圆点之间、圆点到胶囊净空同为 6px */}
       <div
         role="navigation"
         data-testid="chat-outline-trigger"
         aria-label={`对话问答刻度（共 ${items.length} 轮提问${hasAnyMarked ? `，已标记 ${markedItems.length} 轮` : ""}，悬停预览，点击直达）`}
-        className="group/rail flex flex-col items-start justify-center rounded-lg px-1.5 py-2 transition-colors hover:bg-hover/35"
+        className="group/rail flex flex-col items-start justify-center rounded-lg px-[5px] py-2 transition-colors hover:bg-hover/35"
       >
         {segments.map((seg, idx) => {
           const isHover = safeHoveredIdx === idx;
           if (seg.kind === "tick") {
-            const barCls = seg.marked
-              ? seg.active
-                ? isHover
-                  ? "h-[2.5px] w-[16px] bg-cta"
-                  : "h-[2.5px] w-[13px] bg-cta"
-                : isHover
-                  ? "h-[2px] w-[13px] bg-cta"
-                  : "h-[2px] w-[8px] bg-cta"
+            // 颜色管位置（白 = 当前、强调色 = 已标记），大小只管悬停，两件事不再挤在长度上
+            const dotSize = isHover ? "size-[7px]" : "size-[5px]";
+            const dotCls = seg.marked
+              ? `${dotSize} bg-cta`
               : seg.active
-                ? isHover
-                  ? "h-[2.5px] w-[16px] bg-l1"
-                  : "h-[2.5px] w-[13px] bg-l1"
+                ? `${dotSize} bg-l1`
                 : isHover
-                  ? "h-[2px] w-[13px] bg-l2"
+                  ? `${dotSize} bg-l2`
                   : cardVisible
-                    ? "h-[2px] w-[8px] bg-l3/85 group-hover/rail:bg-l3"
-                    : "h-[2px] w-[8px] bg-l4/65 group-hover/rail:bg-l3/90";
+                    ? `${dotSize} bg-l3/85 group-hover/rail:bg-l3`
+                    : `${dotSize} bg-l4/65 group-hover/rail:bg-l3/90`;
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -367,28 +361,25 @@ export default function ChatOutlineButton({
                   setCardVisible(true);
                 }}
                 onClick={() => jumpAndClose(seg.item.messageIndex)}
-                className="flex h-[12px] w-6 cursor-pointer items-center justify-start px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+                className="flex h-[11px] w-[15px] cursor-pointer items-center justify-center outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
               >
-                <span className={`block rounded-full transition-all duration-150 ${barCls}`} />
+                <span className={`block rounded-full transition-all duration-150 ${dotCls}`} />
               </button>
             );
           }
 
-          const dotCls = isHover
-            ? "bg-l2 opacity-95"
+          const capCls = isHover
+            ? "bg-l2"
             : cardVisible
-              ? "bg-l3 opacity-80 group-hover/fold:bg-l2 group-hover/fold:opacity-95"
-              : "bg-l4 opacity-65 group-hover/fold:bg-l2 group-hover/fold:opacity-95";
-          const foldAria =
-            seg.slotKey === "above"
-              ? `更早的 ${seg.items.length} 轮（第 ${seg.startTurn} 至 ${seg.endTurn} 轮）`
-              : `之后的 ${seg.items.length} 轮（第 ${seg.startTurn} 至 ${seg.endTurn} 轮）`;
+              ? "bg-l3/70 group-hover/fold:bg-l2"
+              : "bg-l4/60 group-hover/rail:bg-l3/80 group-hover/fold:bg-l2";
+          const foldAria = `${seg.side === "above" ? "更早" : "之后"}的第 ${seg.startTurn} 至 ${seg.endTurn} 轮（共 ${seg.items.length} 轮）`;
           return (
             <button
               key={seg.slotKey}
               type="button"
               data-outline-fold={`${seg.startTurn}-${seg.endTurn}`}
-              data-fold-side={seg.slotKey}
+              data-fold-side={seg.side}
               aria-label={foldAria}
               onMouseEnter={() => {
                 setHoveredSegIdx(idx);
@@ -401,18 +392,13 @@ export default function ChatOutlineButton({
                 setCardVisible(true);
               }}
               onClick={() => {
-                // 点上方微点跳进更早一段（靠近窗口上方一页），点下方微点跳进之后一段
-                const pick =
-                  seg.slotKey === "above"
-                    ? seg.items[Math.max(0, seg.items.length - 5)]!
-                    : seg.items[Math.min(seg.items.length - 1, 4)]!;
+                // 点胶囊翻到那一页离当前最近的一轮：上方落在页尾、下方落在页首，和连续滚动的方向一致
+                const pick = seg.side === "above" ? seg.items[seg.items.length - 1]! : seg.items[0]!;
                 jumpAndClose(pick.messageIndex);
               }}
-              className="group/fold flex h-[28px] w-6 cursor-pointer flex-col items-start justify-center gap-[3px] px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className="group/fold flex h-[16px] w-[15px] cursor-pointer items-center justify-center outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
             >
-              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[2px] block size-[4px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`block h-[10px] w-[3px] rounded-full transition-colors duration-150 ${capCls}`} />
             </button>
           );
         })}

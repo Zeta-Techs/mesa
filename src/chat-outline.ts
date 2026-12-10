@@ -1,10 +1,10 @@
 /**
- * 长对话左缘「极疏短线刻度轨」与问答书签纯逻辑（tests/chat-outline.test.ts）：
+ * 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签纯逻辑（tests/chat-outline.test.ts）：
  * - 对话轮次少于 CHAT_OUTLINE_MIN_TURNS 且无已标记轮次时不露面，保持短对话安静；
- * - 10 轮以内每轮一根短线（8px×2px，12px 行距）；超过 10 轮仅在当前阅读位置前后保留
- *   7 根短线，上下远端仅用 3 颗 4px 圆点（⋮）表示还有更多（绝不堆灰块），且远端所有已标记轮次全部保留为
- *   独立的同尺寸强调色短线，点击一步直达；
- * - 悬停短线浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停上下微点（⋮）浮出极简按自然日归组清单卡；
+ * - 一轮一颗圆点；从最新一轮往回每 15 轮切一页，最早不足 5 轮的零头并入相邻页；当前阅读所在页展开为圆点，
+ *   其余每页收成一根定长竖胶囊（每侧最多 4 根，更远的页并进最外一根）；白点在页内逐颗走，走出页才整页翻；
+ * - 页外的已标记轮次独立保留为强调色圆点（紧贴对应侧胶囊内侧），点击一步直达；
+ * - 悬停圆点浮出单卡预览（提问 + AI 回复摘要 + 书签开关）；悬停胶囊浮出该页按自然日归组的清单卡；
  * - 书签按会话稳定键（sessionId 优先，新标签回退 tabId 并支持无感迁移）存于单一 localStorage 键，绝不碰 CLI 源文件。
  */
 import type { BlockDto, ChatMessageDto } from "./types.ts";
@@ -16,20 +16,20 @@ import { messageIdentity } from "./chat-navigation.ts";
 /** 对话无标记时达到这么多轮提问后才显示左缘刻度轨 */
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
-/** 不超过此轮数时全部展开为单轮短线，不出现省略微点 */
-export const CHAT_OUTLINE_UNFOLD_LIMIT = 10;
+/** 一页的轮数：不超过一页（含并入的零头）时全部展开为圆点 */
+export const CHAT_OUTLINE_PAGE_SIZE = 15;
 
-/** 长对话在当前阅读位置附近展开的极疏短线数 */
-export const CHAT_OUTLINE_WINDOW_SIZE = 7;
+/** 最早一页不足这么多轮时并入相邻页，避免只剩一两颗圆点的碎页 */
+export const CHAT_OUTLINE_MIN_PAGE_TAIL = 5;
 
-/** 远端至少有这么多轮未展开才显示省略微点；1–2 轮直接并入短线 */
-export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
+/** 当前页上下各最多显示的胶囊数；更远的页并进最外一根 */
+export const CHAT_OUTLINE_MAX_PAGE_CAPSULES = 4;
 
-/** 单轮短线按钮行高（组件写死 h-[12px]，2px 短线上下各留 5px，相邻短线净空 10px） */
-export const CHAT_OUTLINE_TICK_ROW_PX = 12;
+/** 圆点按钮行高（组件写死 h-[11px]：5px 圆点上下各留 3px，相邻圆点净空 6px） */
+export const CHAT_OUTLINE_DOT_ROW_PX = 11;
 
-/** 上下 3 颗圆点省略符按钮行高（4px 点 ×3 + 3px 间距 = 18px，上下各留 5px，与短线净空同为 10px） */
-export const CHAT_OUTLINE_FOLD_ROW_PX = 28;
+/** 页胶囊按钮行高（组件写死 h-[16px]：10px 胶囊上下各留 3px，与圆点净空同为 6px） */
+export const CHAT_OUTLINE_CAPSULE_ROW_PX = 16;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
@@ -71,8 +71,11 @@ export type OutlineRailSegment =
     }
   | {
       kind: "fold";
-      /** 折叠方向槽位键（`above` / `below`） */
-      slotKey: "above" | "below";
+      /** 位于当前页上方（更早）还是下方（更新） */
+      side: "above" | "below";
+      /** 同侧按从上到下排的槽位键（如 `above-0`），翻页时复用节点 */
+      slotKey: string;
+      /** 这根胶囊收起的一页（或并起来的几页）全部轮次 */
       items: ChatOutlineItem[];
       startTurn: number;
       endTurn: number;
@@ -292,12 +295,23 @@ export function findOutlineTurnIndex(
   return found;
 }
 
+/** 从最新一轮往回按页切分，返回按时间先后排列的 [start, end) 下标区间 */
+export function splitOutlinePages(n: number, pageSize: number): Array<[number, number]> {
+  const pages: Array<[number, number]> = [];
+  for (let end = n; end > 0; end -= pageSize) pages.unshift([Math.max(0, end - pageSize), end]);
+  if (pages.length > 1 && pages[0]![1] - pages[0]![0] < CHAT_OUTLINE_MIN_PAGE_TAIL) {
+    const head = pages.shift()!;
+    pages[0] = [head[0], pages[0]![1]];
+  }
+  return pages;
+}
+
 /**
- * 极疏短线动态窗口分段（方向 2 · 2026-12-10 用户定稿）：
- * - ≤ 10 轮直接全部展开为一轮一根 8px 短线（12px 行距）；
- * - > 10 轮在当前阅读位置附近保留 7 根极细短线，上方/下方若有更多轮次各只显示 1 枚 3 微点省略符（⋮）；
- * - 窗口外的已标记轮次全部独立保留为同尺寸强调色短线（紧贴对应侧省略微点内侧），悬停看单卡、一点直达；
- * - 若某侧剩余不足 3 轮直接并入展开短线，不放多余省略微点。
+ * 圆点 + 页胶囊分段（2026-12-10 用户定稿，取代居中窗口的短线 + ⋮）：
+ * - 只有一页时全部展开为圆点；
+ * - 否则只展开当前阅读所在页，白点在页内逐颗移动，走出这一页才整页翻过去；
+ * - 其余每页一根定长竖胶囊，每侧最多 CHAT_OUTLINE_MAX_PAGE_CAPSULES 根，更远的页并进最外一根；
+ * - 页外的已标记轮次独立保留为强调色圆点，排在对应侧胶囊内侧，悬停看单卡、一点直达。
  */
 export function buildOutlineRailSegments(
   items: readonly ChatOutlineItem[],
@@ -309,69 +323,50 @@ export function buildOutlineRailSegments(
   if (n === 0) return [];
   const activePos = findOutlineTurnIndex(items, activeMessageIndex);
   const isMarked = (item: ChatOutlineItem) => Boolean(markedKeys && markedKeys.has(item.markKey));
+  const dot = (idx: number): OutlineRailSegment => ({
+    kind: "tick",
+    item: items[idx]!,
+    active: idx === activePos,
+    marked: isMarked(items[idx]!),
+  });
 
   const safeHeight = viewportHeight > 0 ? viewportHeight : 640;
-  const unfoldLimit = safeHeight < 320 ? 8 : CHAT_OUTLINE_UNFOLD_LIMIT;
-  const windowSize = safeHeight < 320 ? 5 : CHAT_OUTLINE_WINDOW_SIZE;
+  const compact = safeHeight < 360;
+  const pageSize = compact ? 8 : CHAT_OUTLINE_PAGE_SIZE;
+  const maxCapsules = compact ? 2 : CHAT_OUTLINE_MAX_PAGE_CAPSULES;
 
-  if (n <= unfoldLimit) {
-    return items.map((item, idx) => ({
-      kind: "tick",
-      item,
-      active: idx === activePos,
-      marked: isMarked(item),
-    }));
-  }
+  const pages = splitOutlinePages(n, pageSize);
+  if (pages.length === 1) return items.map((_, idx) => dot(idx));
 
-  const half = Math.floor(windowSize / 2);
-  let winStart = activePos - half;
-  let winEnd = winStart + windowSize;
-  if (winStart < 0) {
-    winStart = 0;
-    winEnd = windowSize;
-  }
-  if (winEnd > n) {
-    winEnd = n;
-    winStart = Math.max(0, n - windowSize);
-  }
-  if (winStart > 0 && winStart < CHAT_OUTLINE_MIN_FOLD_RUN) winStart = 0;
-  if (n - winEnd > 0 && n - winEnd < CHAT_OUTLINE_MIN_FOLD_RUN) winEnd = n;
+  const cur = pages.findIndex(([a, b]) => activePos >= a && activePos < b);
+  const [pageStart, pageEnd] = pages[cur]!;
 
-  const aboveSlice = items.slice(0, winStart);
-  const belowSlice = items.slice(winEnd);
-  const aboveMarked = aboveSlice.filter(isMarked);
-  const belowMarked = belowSlice.filter(isMarked);
+  // 同侧超过上限时把最外侧的几页并成一根，保证胶囊数封顶
+  const capsuleRanges = (ranges: Array<[number, number]>, outerFirst: boolean): Array<[number, number]> => {
+    if (ranges.length <= maxCapsules) return ranges;
+    const keep = maxCapsules - 1;
+    if (outerFirst) {
+      const merged: [number, number] = [ranges[0]![0], ranges[ranges.length - keep - 1]![1]];
+      return [merged, ...ranges.slice(ranges.length - keep)];
+    }
+    const merged: [number, number] = [ranges[keep]![0], ranges[ranges.length - 1]![1]];
+    return [...ranges.slice(0, keep), merged];
+  };
+  const fold = (side: "above" | "below", idx: number, [a, b]: [number, number]): OutlineRailSegment => ({
+    kind: "fold",
+    side,
+    slotKey: `${side}-${idx}`,
+    items: items.slice(a, b),
+    startTurn: items[a]!.turn,
+    endTurn: items[b - 1]!.turn,
+  });
 
   const segments: OutlineRailSegment[] = [];
-  if (aboveSlice.length > 0 && aboveSlice.length > aboveMarked.length) {
-    segments.push({
-      kind: "fold",
-      slotKey: "above",
-      items: aboveSlice,
-      startTurn: aboveSlice[0]!.turn,
-      endTurn: aboveSlice[aboveSlice.length - 1]!.turn,
-    });
-  }
-  for (const item of aboveMarked) {
-    segments.push({ kind: "tick", item, active: false, marked: true });
-  }
-  for (let i = winStart; i < winEnd; i++) {
-    const item = items[i]!;
-    segments.push({ kind: "tick", item, active: i === activePos, marked: isMarked(item) });
-  }
-  for (const item of belowMarked) {
-    segments.push({ kind: "tick", item, active: false, marked: true });
-  }
-  if (belowSlice.length > 0 && belowSlice.length > belowMarked.length) {
-    segments.push({
-      kind: "fold",
-      slotKey: "below",
-      items: belowSlice,
-      startTurn: belowSlice[0]!.turn,
-      endTurn: belowSlice[belowSlice.length - 1]!.turn,
-    });
-  }
-
+  capsuleRanges(pages.slice(0, cur), true).forEach((range, i) => segments.push(fold("above", i, range)));
+  for (let i = 0; i < pageStart; i++) if (isMarked(items[i]!)) segments.push(dot(i));
+  for (let i = pageStart; i < pageEnd; i++) segments.push(dot(i));
+  for (let i = pageEnd; i < n; i++) if (isMarked(items[i]!)) segments.push(dot(i));
+  capsuleRanges(pages.slice(cur + 1), false).forEach((range, i) => segments.push(fold("below", i, range)));
   return segments;
 }
 
@@ -382,7 +377,7 @@ export function computeOutlineRailHeight(
 ): number {
   let h = railPaddingY * 2;
   for (const seg of segments) {
-    h += seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : CHAT_OUTLINE_FOLD_ROW_PX;
+    h += seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
   }
   return h;
 }
@@ -442,7 +437,7 @@ export function computeSegmentCardTop(opts: {
   let centerY = y;
   for (let i = 0; i < opts.segments.length; i++) {
     const seg = opts.segments[i]!;
-    const segH = seg.kind === "tick" ? CHAT_OUTLINE_TICK_ROW_PX : CHAT_OUTLINE_FOLD_ROW_PX;
+    const segH = seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
     if (i === opts.segmentIndex) {
       centerY = y + segH / 2;
       break;
