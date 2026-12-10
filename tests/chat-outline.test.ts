@@ -138,7 +138,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(atBottom.filter((s) => s.kind === "tick").length, 13);
     for (const seg of atBottom) {
       if (seg.kind === "fold") {
-        assert.ok(seg.heightPx >= 12 && seg.heightPx <= 36, "纯雾面软块高度应落在克制区间");
+        assert.ok(seg.heightPx >= 10 && seg.heightPx <= 28, "纯雾面软块高度应落在克制区间");
       }
     }
 

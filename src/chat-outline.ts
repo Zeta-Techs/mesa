@@ -381,10 +381,10 @@ export function buildOutlineRailSegments(
   const folds = segments.filter((s): s is Extract<OutlineRailSegment, { kind: "fold" }> => s.kind === "fold");
   const totalFoldTurns = folds.reduce((acc, s) => acc + s.items.length, 0);
   if (folds.length > 0 && totalFoldTurns > 0) {
-    const minH = 12;
-    const maxH = safeHeight < 340 ? 24 : 36;
-    const budgetCap = safeHeight < 340 ? 48 : 74;
-    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 1.05)));
+    const minH = 10;
+    const maxH = safeHeight < 340 ? 20 : 28;
+    const budgetCap = safeHeight < 340 ? 40 : 60;
+    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 0.9)));
     for (const f of folds) {
       const share = (f.items.length / totalFoldTurns) * totalBudget;
       f.heightPx = Math.max(minH, Math.min(maxH, Math.round(share)));
