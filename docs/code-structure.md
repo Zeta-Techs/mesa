@@ -2181,9 +2181,16 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   标准坐标轴免检 SOURCE，近灰度提醒合并为单条 GRAY-PAIR）；asset_sheet.py 支持无字 2.5D 主视觉底图提示词（hero）、0..1 坐标网格（grid）
                              #   与品红底多图标素材板切分（prompt / split / key）；pptx_edit.py 人改过的 PPTX 局部改；measure_text.py / overlay.py 复刻量字号与叠图比对；
                              #   style_profile.py 归纳课题组风格与导出顶刊预设（--preset / --list-palettes）；icons/ 89 个多层半透明科研图元 + index.json
-  （技能参考）nsfc-grant-writer/  # 国家自然科学基金通用写作与三专家模拟函评内置技能（2026-12-07）：SKILL.md（2026–2027 新提纲硬红线、七项写作法则、零幻觉核验、
-                             #   申请人专属决策红线、三角色盲审与轻量模式）+ references/nsfc-2026-templates.md（章节骨架/图表四锚点/风险应对/切割边界表/收尾模板）+
-                             #   references/anti-ai-and-review.md（AI 穿帮指纹/空话替换字典/十大硬伤/模拟函评与四维自检表）；随 BUILTIN_SKILLS / BUILTIN_SUPPORT 内嵌并归入「写作与成稿」
+  （技能参考）nsfc-grant-writer/  # 国家自然科学基金通用写作与三专家模拟函评内置技能（2026-12-07，2026-12-10 并入实战经验）：SKILL.md（2026–2027 新提纲硬红线、
+                             #   十一项写作法则（含无预实验写法）、零幻觉核验与他稿逐条交叉核验、申请人专属决策红线与【待申请人核定】占位、函评材料禁令、三角色盲审与轻量模式）+
+                             #   references/nsfc-2026-templates.md（章节骨架/图表四锚点/风险应对/切割边界表/收尾模板/文献交叉核验台账/AI 使用事实清单）+
+                             #   references/anti-ai-and-review.md（AI 穿帮指纹/空话替换字典/P0–P1/小同行审校漏洞清单/模拟函评与五维自检表）；随 BUILTIN_SKILLS / BUILTIN_SUPPORT 内嵌并归入「写作与成稿」
+  （技能脚本）blender-research/scripts/  # Blender 三维示意随包脚本：build_scene.py（参数 JSON 单场景 / 批量 assets）+ scene_illus.py（illustration / editorial-pbr 管线、
+                             #   相机、成图自检、锚点 sidecar）+ apparatus_kit.py（9 类构件与 bmesh 原语）；2026-12-10 增成套素材批量管线（tests/research-tool-scripts.test.ts）：
+                             #   atom_geom.py（宿主 numpy 原子几何：岩盐 / 晶面截角 / 冠状 S8 / NeRF 链 / 简谐弛豫 / 四面体补氢，出 xyz + json + 几何报告）、
+                             #   atoms_blender.py（按元素合并网格、模板实例化的球棍 / 空间填充 + 统一元素配色与色差检查）、asset_kit.py（逐段材质 lathe / 高度场结节膜 / 凸包棱柱 /
+                             #   六方棒阵与壁锚定颗粒 / 荧光 XAS 几何 / 原点建模放置 / 透明材质自检）、asset_pack.py（Blender 侧素材包模板与示例）、
+                             #   render_batch.py（逐件子进程 + 只羽化带地面阴影件 + manifest + 白底预览拼图）、icon_kit.py（SVG 线条图标与 lint）
   （技能脚本）bib-check/scripts/cite_check.py  # 引用核验固定脚本（2026-11-02，tests/cite-check.test.ts）：refs（引用键 / 重复键 / 句中点名作者对号——自解析 author 字段、
                              #   不走 bridge.parse_bibtex（TeX 重音会整库报错），整句找、离线也做；联网查 DOI 指向与
                              #   Crossref updates 撤稿更正）/ quotes（manuscript/evidence.json 的原文摘录到 PDF 全文逐字找，归一口径镜像 src/pdf-search.ts）；

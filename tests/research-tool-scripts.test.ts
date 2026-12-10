@@ -939,6 +939,57 @@ test("Blender validates provenance and dimensions without executing Blender; Ori
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
+test("blender-research 成套素材脚本：图标 lint 与滞后环、元素配色色差、原子几何自检与介尺度纯计算（不起 Blender）", () => {
+  // 2026-12-10：一轮标书素材实跑沉淀的批量管线；Blender 侧渲染只在本机实跑验证，这里只测宿主可算的部分
+  const dir = resolve("src-tauri/resources/skills/blender-research/scripts");
+  const root = mkdtempSync(join(tmpdir(), "mesa-asset-kit-"));
+  try {
+    let r = spawnSync(python, [join(dir, "icon_kit.py"), "demo", join(root, "icons"), "--png-px", "0"], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(join(root, "icons", "isotherm_hysteresis.svg")));
+    const probe = (lines: string[]) =>
+      spawnSync(python, ["-c", ["import sys", "sys.path.insert(0, sys.argv[1])", ...lines].join("\n"), dir], { encoding: "utf8", timeout: 20_000 });
+    r = probe([
+      "import icon_kit as I, atoms_blender as A",
+      "ads, des = I.isotherm_type_iv()",
+      "def at(pts, p):\n    x = 10 + 46 * p\n    P = sorted(pts)\n    for (x0, y0), (x1, y1) in zip(P, P[1:]):\n        if x0 <= x <= x1:\n            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)",
+      "assert at(des, 0.52) < at(ads, 0.52) - 5, 'desorption branch must sit above adsorption inside the hysteresis loop'",
+      "assert abs(at(des, 0.37) - at(ads, 0.37)) < 0.5 and abs(at(des, 0.95) - at(ads, 0.95)) < 0.5, 'loop must close at both ends'",
+      "assert A.delta_e(A.ELEMENT_STYLE['Mg'][0], A.ELEMENT_STYLE['N'][0]) > 25",
+      "assert A.palette_conflicts(['H', 'C', 'N', 'O', 'Mg', 'S', 'Cl']) == []",
+      "assert A.palette_conflicts(['N', 'X'])",
+    ]);
+    assert.equal(r.status, 0, r.stderr);
+    const hasNumpy = spawnSync(python, ["-c", "import numpy"], { encoding: "utf8" }).status === 0;
+    if (!hasNumpy) return; // CI 不一定装 numpy：缺时只验上面的标准库部分
+    r = spawnSync(python, [join(dir, "atom_geom.py"), "selftest"], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    r = spawnSync(python, [join(dir, "atom_geom.py"), "demo", join(root, "structures")], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    const s8 = JSON.parse(readFileSync(join(root, "structures", "cyclo_S8_crown.json"), "utf8"));
+    assert.equal(s8.schema, "mesa-atoms-v1");
+    assert.equal(s8.elements.length, 8);
+    assert.match(readFileSync(join(root, "structures", "geometry_report.txt"), "utf8"), /max bond deviation/);
+    r = probe([
+      "import math, asset_kit as K",
+      "try:\n    K.hex_rod_centres(rows=2)\n    raise SystemExit('2-row rod array must be rejected')\nexcept ValueError:\n    pass",
+      "c = K.hex_rod_centres(rows=3, cols=4, spacing=3.0)",
+      "ps = K.anchor_particles_on_rods(c, 1.0, 9.0, per_rod=7, seed=7)",
+      "assert len(ps) >= 3 * len(c), len(ps)",
+      "rb = lambda p: p['size'] * math.sqrt(3) / 2",
+      "for i, p in enumerate(ps):\n    for q in ps[i + 1:]:\n        assert math.dist(p['center'], q['center']) >= rb(p) + rb(q), 'particles interpenetrate'",
+      "for p in ps:\n    x, y, z = p['center']\n    own = min(c, key=lambda yz: math.hypot(y - yz[0], z - yz[1]))\n    assert all(math.hypot(y - a, z - b) >= 1.0 + rb(p) for a, b in c if (a, b) != own), 'particle pierces a neighbour rod'",
+      "h = K.convex_hull_2d([(0, 0), (1, 0), (1, 1), (0, 1), (0.5, 0.5)])",
+      "assert len(h) == 4",
+      "H = K.nodular_surface(6, 4, 30, 20, 0.3, 40, 0.26, seed=1)",
+      "assert H.shape == (21, 31) and H.min() >= 0.15",
+    ]);
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("两份域稿支持 {#sec-}/@sec- 章节交叉引用、ΔG~H\\*~ 下标与 H* 自由基、紧邻编号列表分段及拦截报告口径（2026-11-15 HER 定稿审计实证）", () => {
   const root = mkdtempSync(join(tmpdir(), "mesa-sec-sub-list-"));
   const zoteroDocx = resolve("src-tauri/resources/skills/zotero-sync/scripts/zotero_docx.py");

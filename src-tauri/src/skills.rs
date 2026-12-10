@@ -524,6 +524,36 @@ static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         include_str!("../resources/skills/blender-research/scripts/apparatus_kit.py"),
     ),
     (
+        "blender-research",
+        "scripts/atom_geom.py",
+        include_str!("../resources/skills/blender-research/scripts/atom_geom.py"),
+    ),
+    (
+        "blender-research",
+        "scripts/atoms_blender.py",
+        include_str!("../resources/skills/blender-research/scripts/atoms_blender.py"),
+    ),
+    (
+        "blender-research",
+        "scripts/asset_kit.py",
+        include_str!("../resources/skills/blender-research/scripts/asset_kit.py"),
+    ),
+    (
+        "blender-research",
+        "scripts/asset_pack.py",
+        include_str!("../resources/skills/blender-research/scripts/asset_pack.py"),
+    ),
+    (
+        "blender-research",
+        "scripts/render_batch.py",
+        include_str!("../resources/skills/blender-research/scripts/render_batch.py"),
+    ),
+    (
+        "blender-research",
+        "scripts/icon_kit.py",
+        include_str!("../resources/skills/blender-research/scripts/icon_kit.py"),
+    ),
+    (
         "review-figures",
         "scripts/extract_figure.py",
         include_str!("../resources/skills/review-figures/scripts/extract_figure.py"),
