@@ -1707,9 +1707,16 @@ test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以
     });
     const fileRow = card.querySelector("[data-turn-diff-file='demo.ts']") as HTMLElement | null;
     assert.ok(fileRow);
+    const fileToggle = fileRow.querySelector("button[data-row-toggle='1']") as HTMLButtonElement | null;
+    assert.ok(fileToggle, "文件行应提供整行展开开关");
+    assert.equal(fileToggle.getAttribute("aria-expanded"), "false");
+    assert.ok(fileRow.querySelector("button[aria-label='在改动里对比 demo.ts']"), "文件行应提供右侧对比入口");
     await act(async () => {
-      (fileRow.querySelector("button") as HTMLButtonElement).click();
+      fileToggle.click();
     });
+    assert.equal(fileToggle.getAttribute("aria-expanded"), "true");
+    const hunk = card.querySelector("[data-turn-diff-hunk='demo.ts']") as HTMLElement | null;
+    assert.ok(hunk?.querySelector(".bg-diff-add-bg .text-l2"), "行内差异正文应走中性阅读色 text-l2 而非整行染绿");
     const annotateBtn = card.querySelector("button[aria-label^='批注第']") as HTMLButtonElement | null;
     assert.ok(annotateBtn, "差异行应提供行内批注入口");
     await act(async () => {
