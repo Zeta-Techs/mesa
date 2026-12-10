@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { groupConversationSegments } from "../src/conversation-tools.ts";
-import { summarizeTurnDiff, turnFileDiffPath } from "../src/turn-diff.ts";
+import { buildTurnDiffView, resolveTurnDiffFocus, summarizeTurnDiff, turnFileDiffPath } from "../src/turn-diff.ts";
 import { formatReviewAnnotations, splitPlanSections } from "../src/inline-review.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
@@ -154,4 +154,67 @@ test("turnFileDiffPath：把本轮改动里的绝对路径转成改动面板用�
     ),
     "src/a.ts",
   );
+});
+
+test("resolveTurnDiffFocus 与 buildTurnDiffView：已提交回合切本轮快照，未提交回合直开工作树", () => {
+  const summary = {
+    files: [
+      {
+        key: "/repo/src/a.ts",
+        path: "/repo/src/a.ts",
+        name: "a.ts",
+        dir: "src/",
+        kind: "edit" as const,
+        added: 1,
+        removed: 1,
+        diff: [
+          { op: "-" as const, text: "const x = 1;" },
+          { op: "+" as const, text: "const x = 2;" },
+        ],
+        edits: 1,
+        preview: { path: "/repo/src/a.ts", root: "/repo", line: 10 },
+      },
+      {
+        key: "/repo/docs/note.md",
+        path: "/repo/docs/note.md",
+        name: "note.md",
+        dir: "docs/",
+        kind: "write" as const,
+        added: 2,
+        removed: 0,
+        diff: [{ op: "+" as const, text: "# 标题" }],
+        edits: 1,
+        preview: { path: "/repo/docs/note.md", root: "/repo", line: null },
+      },
+    ],
+    totalAdded: 3,
+    totalRemoved: 1,
+  };
+
+  // 工作区已干净（改动已提交）→ 切本轮快照视图
+  const committed = resolveTurnDiffFocus(summary, "/repo", [], null, false);
+  assert.equal(committed.mode, "turn");
+  assert.deepEqual(committed.openPaths, ["src/a.ts", "docs/note.md"]);
+  assert.equal(committed.focusPath, "src/a.ts");
+  assert.match(committed.view.diffs["src/a.ts"].text, /@@ -10,1 \+10,1 @@/);
+  assert.match(committed.view.diffs["src/a.ts"].text, /\+const x = 2;/);
+
+  // 单文件对比已提交文件 → 同样留在快照视图并聚焦该文件
+  const singleCommitted = resolveTurnDiffFocus(summary, "/repo", [], "docs/note.md", false);
+  assert.equal(singleCommitted.mode, "turn");
+  assert.deepEqual(singleCommitted.openPaths, ["docs/note.md"]);
+  assert.equal(singleCommitted.focusPath, "docs/note.md");
+
+  // 工作区仍有这两处未提交改动 → 直开工作树实时 diff
+  const live = [
+    { path: "src/a.ts", status: "M", additions: 1, deletions: 1 },
+    { path: "docs/note.md", status: "A", additions: 2, deletions: 0 },
+  ];
+  const uncommitted = resolveTurnDiffFocus(summary, "/repo", live, null, false);
+  assert.equal(uncommitted.mode, "working");
+  assert.equal(uncommitted.files.length, 2);
+  assert.equal(uncommitted.focusPath, "src/a.ts");
+
+  const view = buildTurnDiffView(summary, "/repo", false);
+  assert.equal(view.files[1].status, "A");
 });

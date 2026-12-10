@@ -1,4 +1,5 @@
 import { LAST_ASSISTANT_PROJECT_KEY } from "./assistant-dock";
+import type { TurnDiffSummary } from "./turn-diff";
 import { safeLocalGet, safeLocalSet } from "./settings-storage";
 import type { ProjectKind } from "./project-kind";
 import { create } from "zustand";
@@ -831,8 +832,8 @@ interface AppState {
   previewReq: { path: string; name: string; root?: string; line?: number | null } | null;
   setPreviewReq: (r: { path: string; name: string; root?: string; line?: number | null } | null) => void;
   /** 聊天里点到的项目文件：运行页改动面板展开这一份 diff。 */
-  diffFocusReq: { cwd: string; path: string } | null;
-  setDiffFocusReq: (r: { cwd: string; path: string } | null) => void;
+  diffFocusReq: { cwd: string; path?: string; turnSummary?: TurnDiffSummary } | null;
+  setDiffFocusReq: (r: { cwd: string; path?: string; turnSummary?: TurnDiffSummary } | null) => void;
   /** 沉浸式阅读区的一次性打开请求（终端页消费并清空）：PDF 绝对路径 + 所属项目根；
       notePath 指定后笔记栏直接编辑该 md（不按 PDF slug 另建模板笔记）；
       fromPage 由 store 自动记发起页——阅读区只挂在终端页，跨页进入退出时回到来源页；

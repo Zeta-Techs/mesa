@@ -81,6 +81,7 @@ import {
   type DiffFileViewMode,
   type DiffTreeNode,
 } from "../git-diff-views";
+import { buildTurnDiffCache, resolveTurnDiffFocus, type TurnDiffViewData } from "../turn-diff";
 
 /** 提货单里 Mesa 可直接预览的文件后缀（除压缩包/未知二进制外均可就地看） */
 const PREVIEWABLE_ARTIFACT_EXTS = new Set([
@@ -105,7 +106,7 @@ interface GitFileDiffDto {
   truncated: boolean;
 }
 
-type DiffViewScope = "working" | "branch" | "commit";
+type DiffViewScope = "working" | "branch" | "commit" | "turn";
 
 interface GitBranchDiffDto {
   baseBranch: string;
@@ -621,6 +622,9 @@ function GitPanel({
   const [commitFiles, setCommitFiles] = useState<GitCommitFilesDto | null>(null);
   const [commitDiffLoading, setCommitDiffLoading] = useState(false);
   const [commitDiffError, setCommitDiffError] = useState<string | null>(null);
+  const [turnView, setTurnView] = useState<TurnDiffViewData | null>(null);
+  const turnViewRef = useRef<TurnDiffViewData | null>(turnView);
+  turnViewRef.current = turnView;
   const diffScopeRef = useRef<DiffViewScope>(diffScope);
   diffScopeRef.current = diffScope;
   const branchDiffRef = useRef(branchDiff);
@@ -887,6 +891,7 @@ function GitPanel({
     setSelectedCommit(null);
     setCommitFiles(null);
     setCommitDiffError(null);
+    setTurnView(null);
     setStatus(null);
     setWsDiff(null);
     setArtifacts([]);
@@ -1169,28 +1174,9 @@ function GitPanel({
   const inWs = wsDiff?.inWorkspace === true;
   const isHistoryScope = diffScope !== "working";
   const workingFiles = inWs ? wsDiff!.files : (status?.files ?? []);
-  const files =
-    diffScope === "branch"
-      ? (branchDiff?.files ?? [])
-      : diffScope === "commit"
-        ? (commitFiles?.files ?? [])
-        : workingFiles;
-  const viewTotalAdd =
-    diffScope === "branch"
-      ? (branchDiff?.totalAdd ?? 0)
-      : diffScope === "commit"
-        ? (commitFiles?.totalAdd ?? 0)
-        : inWs
-          ? (wsDiff?.totalAdd ?? 0)
-          : (status?.totalAdd ?? 0);
-  const viewTotalDel =
-    diffScope === "branch"
-      ? (branchDiff?.totalDel ?? 0)
-      : diffScope === "commit"
-        ? (commitFiles?.totalDel ?? 0)
-        : inWs
-          ? (wsDiff?.totalDel ?? 0)
-          : (status?.totalDel ?? 0);
+  const files = diffScope === "branch" ? (branchDiff?.files ?? []) : diffScope === "commit" ? (commitFiles?.files ?? []) : diffScope === "turn" ? (turnView?.files ?? []) : workingFiles;
+  const viewTotalAdd = diffScope === "branch" ? (branchDiff?.totalAdd ?? 0) : diffScope === "commit" ? (commitFiles?.totalAdd ?? 0) : diffScope === "turn" ? (turnView?.totalAdd ?? 0) : inWs ? (wsDiff?.totalAdd ?? 0) : (status?.totalAdd ?? 0);
+  const viewTotalDel = diffScope === "branch" ? (branchDiff?.totalDel ?? 0) : diffScope === "commit" ? (commitFiles?.totalDel ?? 0) : diffScope === "turn" ? (turnView?.totalDel ?? 0) : inWs ? (wsDiff?.totalDel ?? 0) : (status?.totalDel ?? 0);
   const largeDiff = isLargeDiff(files.length, viewTotalAdd, viewTotalDel);
   const selectedFiles = inWs
     ? (status?.files ?? [])
@@ -1274,6 +1260,11 @@ function GitPanel({
 
     try {
       const scopeNow = diffScopeRef.current;
+      if (scopeNow === "turn") {
+        const detail = turnViewRef.current?.diffs[file.path] ?? { text: "", binary: false, truncated: false };
+        setDiffCache((cur) => ({ ...cur, [file.path]: { detail, hunks: null, hunksStaged: false, loading: false, error: null, sig } }));
+        return;
+      }
       if (scopeNow === "branch" || scopeNow === "commit") {
         const detail = await invoke<GitFileDiffDto>("git_scoped_file_diff", {
           cwd,
@@ -1507,33 +1498,54 @@ function GitPanel({
 
   const focusSeen = useRef<string | null>(null);
   useEffect(() => {
-    if (!diffFocusReq) {
-      focusSeen.current = null;
-      return;
-    }
+    if (!diffFocusReq) { focusSeen.current = null; return; }
     if (!samePath(diffFocusReq.cwd, cwd, IS_WINDOWS)) return;
-    if (!status) return;
-    const mark = `${diffFocusReq.cwd}:${diffFocusReq.path}`;
+    if (!status && !error) return;
+    const mark = `${diffFocusReq.cwd}:${diffFocusReq.path ?? ""}:${diffFocusReq.turnSummary?.files.length ?? 0}`;
     if (focusSeen.current === mark) return;
     focusSeen.current = mark;
-    const targetPath = pathWithin(diffFocusReq.path, cwd, IS_WINDOWS)
-      ? relativeUnder(diffFocusReq.path, cwd, IS_WINDOWS)
-      : diffFocusReq.path;
-    const file = (status.files ?? []).find((item) => samePath(item.path, targetPath, IS_WINDOWS));
+    const req = diffFocusReq;
+    const targetPath = req.path
+      ? pathWithin(req.path, cwd, IS_WINDOWS) ? relativeUnder(req.path, cwd, IS_WINDOWS) : req.path
+      : null;
     setDiffFocusReq(null);
     focusSeen.current = null;
-    if (!file) {
-      openFileInPane(targetPath);
+    const liveList = inWs ? (wsDiff?.files ?? []) : (status?.files ?? []);
+    if (req.turnSummary) {
+      const plan = resolveTurnDiffFocus(req.turnSummary, cwd, liveList, targetPath, IS_WINDOWS);
+      if (plan.mode === "working") {
+        setDiffScope("working");
+        const toOpen = pickBulkExpandPaths(plan.files.map((f) => f.path), BULK_EXPAND_CAP);
+        setActiveDiffPath(plan.focusPath);
+        setExpandedPaths((cur) => (targetPath ? new Set([...cur, ...toOpen]) : new Set(toOpen)));
+        for (const lf of plan.files) if (toOpen.includes(lf.path)) void loadExpandedDiff(lf);
+        requestAnimationFrame(() => fileCardRefs.current[plan.focusPath]?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+        return;
+      }
+      // 已提交 / 部分已提交 / 非 Git 目录：留在右侧改动面板直接展示本轮差异，绝不跳去文件预览
+      clearExpandedDiffs();
+      if (diffScopeRef.current === "working" || diffScopeRef.current === "branch") returnScopeRef.current = diffScopeRef.current;
+      turnViewRef.current = plan.view;
+      setTurnView(plan.view);
+      setDiffScope("turn");
+      const toOpen = pickBulkExpandPaths(plan.openPaths, BULK_EXPAND_CAP);
+      setExpandedPaths(new Set(toOpen));
+      setActiveDiffPath(plan.focusPath);
+      setDiffCache(buildTurnDiffCache(plan.view, toOpen));
+      if (plan.focusPath) {
+        requestAnimationFrame(() => fileCardRefs.current[plan.focusPath!]?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+      }
       return;
     }
+    if (!targetPath) return;
+    const file = liveList.find((item) => samePath(item.path, targetPath, IS_WINDOWS));
+    if (!file) { openFileInPane(targetPath); return; }
     setDiffScope("working");
     setActiveDiffPath(file.path);
     setExpandedPaths((cur) => new Set([...cur, file.path]));
     void loadExpandedDiff(file);
-    requestAnimationFrame(() => {
-      fileCardRefs.current[file.path]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
-  }, [cwd, diffFocusReq, setDiffFocusReq, status]);
+    requestAnimationFrame(() => { fileCardRefs.current[file.path]?.scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+  }, [cwd, diffFocusReq, error, inWs, setDiffFocusReq, status, wsDiff]);
 
   function toggleDiff(file: GitFileDto) {
     const opening = !expandedPathsRef.current.has(file.path);
@@ -2207,33 +2219,31 @@ function GitPanel({
           />
         </button>
       </div>
-      {status?.isRepo && (
+      {(status?.isRepo || (diffScope === "turn" && turnView)) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-hairline bg-strip/50 px-2.5 py-1 text-micro">
-          {(
-            inWs
+          {status?.isRepo &&
+            (inWs
               ? ([{ id: "working", label: "工作区改动" }] as const)
               : ([
                   { id: "working", label: "未提交" },
                   { id: "branch", label: "本分支全部" },
                 ] as const)
-          ).map((tab) => {
-            const active = diffScope === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => switchDiffScope(tab.id)}
-                className={`rounded-md px-2 py-0.5 transition-colors ${
-                  active
-                    ? "bg-seg-sel font-medium text-l1"
-                    : "text-l3 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+            ).map((tab) => {
+              const active = diffScope === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => switchDiffScope(tab.id)}
+                  className={`rounded-md px-2 py-0.5 transition-colors ${
+                    active ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           {diffScope === "branch" && branchDiff && (
             <div ref={baseMenuRef} className="relative">
               <button
@@ -2294,6 +2304,18 @@ function GitPanel({
               </button>
             </span>
           )}
+          {diffScope === "turn" && turnView && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-seg-sel px-2 py-0.5 text-l1">
+              <span>本轮改动 · {turnView.files.length} 个文件</span>
+              <button
+                type="button"
+                onClick={returnToAllChanges}
+                className="ml-1 text-l3 underline-offset-2 hover:text-l1 hover:underline"
+              >
+                {status?.isRepo ? "返回所有更改" : "退出"}
+              </button>
+            </span>
+          )}
           {largeDiff && (
             <span
               className="rounded-md bg-inset px-1.5 py-0.5 text-l3"
@@ -2303,7 +2325,7 @@ function GitPanel({
             </span>
           )}
           <div className="ml-auto flex items-center gap-1.5">
-            {(diffScope === "branch" || diffScope === "commit") &&
+            {(diffScope === "branch" || diffScope === "commit" || diffScope === "turn") &&
               (viewTotalAdd > 0 || viewTotalDel > 0) && (
                 <span className="font-mono tabular-nums text-l4">
                   <span className="text-add">+{viewTotalAdd}</span>{" "}
@@ -2431,9 +2453,9 @@ function GitPanel({
             {/* git 缺失（后端固定错误串，见 dep-check.ts）：错误行旁给一键安装出口 */}
             <GitInstallOffer error={error} onInstalled={() => void refresh()} />
           </div>
-        ) : !status ? (
+        ) : !status && diffScope !== "turn" ? (
           <div className="p-3"><LoadingRows compact /></div>
-        ) : !status.isRepo ? (
+        ) : !status?.isRepo && diffScope !== "turn" ? (
           <div className="flex h-full flex-col overflow-auto p-3">
             {recentTouchedFiles && recentTouchedFiles.length > 0 ? (
               <div className="space-y-3">

@@ -6,6 +6,7 @@
 import type { ProcessItem, ProcessTool } from "./conversation-tools.ts";
 import { normSep, pathKey, pathWithin, relativeUnder, stripVerbatim } from "./path-utils.ts";
 import { activityFile, type DiffLine } from "./tool-activity.ts";
+import type { GitFileDto } from "./types.ts";
 
 export interface TurnFileChange {
   /** 归一化路径键（用于去重和 React key） */
@@ -142,4 +143,135 @@ export function turnFileDiffPath(
     return rel;
   }
   return null;
+}
+
+export interface TurnDiffDetailEntry {
+  text: string;
+  binary: boolean;
+  truncated: boolean;
+}
+
+export interface TurnDiffViewData {
+  files: GitFileDto[];
+  diffs: Record<string, TurnDiffDetailEntry>;
+  totalAdd: number;
+  totalDel: number;
+}
+
+/** 把本轮单文件的 DiffLine[] 转成 GitPanel DiffBody 可直接渲染的统一 diff 文本（带语义左条、行内高亮与批注） */
+export function formatTurnFileDiffText(file: Pick<TurnFileChange, "diff" | "preview" | "edits">): string {
+  if (!file.diff || file.diff.length === 0) {
+    return "本轮仅记录了文件写入或修改，未附带行级差异内容。";
+  }
+  const startLine = file.preview?.line && file.preview.line > 0 ? file.preview.line : 1;
+  const note = file.edits > 1 ? `本轮记录差异（共编辑 ${file.edits} 次）` : "本轮记录差异";
+  const lines: string[] = [`@@ -${startLine},1 +${startLine},1 @@ ${note}`];
+  for (const l of file.diff) {
+    if (l.op === "+") lines.push(`+${l.text}`);
+    else if (l.op === "-") lines.push(`-${l.text}`);
+    else if (l.op === "~") lines.push("…");
+    else lines.push(` ${l.text}`);
+  }
+  return lines.join("\n");
+}
+
+/** 将聊天流「本轮改动」摘要转为右侧改动面板可直接渲染的只读视图（已提交或非 Git 目录也能完整审阅） */
+export function buildTurnDiffView(
+  summary: TurnDiffSummary,
+  cwd: string | null,
+  isWindows = false,
+): TurnDiffViewData {
+  const files: GitFileDto[] = [];
+  const diffs: Record<string, TurnDiffDetailEntry> = {};
+  const seen = new Set<string>();
+  for (const f of summary.files) {
+    const rel =
+      turnFileDiffPath(f, cwd, isWindows) ??
+      normSep(f.dir ? `${f.dir}${f.name}` : f.name).replace(/^\.\//, "");
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    files.push({
+      path: rel,
+      status: f.kind === "write" ? "A" : f.kind === "delete" ? "D" : "M",
+      additions: f.added,
+      deletions: f.removed,
+    });
+    diffs[rel] = {
+      text: formatTurnFileDiffText(f),
+      binary: false,
+      truncated: false,
+    };
+  }
+  return {
+    files,
+    diffs,
+    totalAdd: summary.totalAdded,
+    totalDel: summary.totalRemoved,
+  };
+}
+
+/** 根据当前工作树未提交文件与请求路径，决定跳 live Git 还是切到「本轮改动」快照视图 */
+export function resolveTurnDiffFocus(
+  summary: TurnDiffSummary,
+  cwd: string | null,
+  liveFiles: readonly GitFileDto[],
+  reqPath: string | null,
+  isWindows = false,
+):
+  | { mode: "working"; files: GitFileDto[]; focusPath: string }
+  | { mode: "turn"; view: TurnDiffViewData; openPaths: string[]; focusPath: string | null } {
+  const same = (a: string, b: string) => pathKey(a, isWindows) === pathKey(b, isWindows);
+  const view = buildTurnDiffView(summary, cwd, isWindows);
+  if (reqPath) {
+    const live = liveFiles.find((f) => same(f.path, reqPath));
+    if (live) return { mode: "working", files: [live], focusPath: live.path };
+    const snap = view.files.find((f) => same(f.path, reqPath)) ?? view.files[0] ?? null;
+    return { mode: "turn", view, openPaths: snap ? [snap.path] : [], focusPath: snap?.path ?? null };
+  }
+  const matched = view.files
+    .map((tf) => liveFiles.find((f) => same(f.path, tf.path)))
+    .filter((f): f is GitFileDto => Boolean(f));
+  if (view.files.length > 0 && matched.length === view.files.length) {
+    return { mode: "working", files: matched, focusPath: matched[0]!.path };
+  }
+  return {
+    mode: "turn",
+    view,
+    openPaths: view.files.map((f) => f.path),
+    focusPath: view.files[0]?.path ?? null,
+  };
+}
+
+/** 构造 GitPanel diffCache 初始映射，点「审阅 / 对比」瞬间零闪烁呈现本轮差异 */
+export function buildTurnDiffCache(
+  view: TurnDiffViewData,
+  paths: readonly string[],
+): Record<
+  string,
+  {
+    detail: TurnDiffDetailEntry | null;
+    hunks: null;
+    hunksStaged: false;
+    loading: false;
+    error: null;
+    sig: string;
+  }
+> {
+  const out: Record<
+    string,
+    {
+      detail: TurnDiffDetailEntry | null;
+      hunks: null;
+      hunksStaged: false;
+      loading: false;
+      error: null;
+      sig: string;
+    }
+  > = {};
+  for (const p of paths) {
+    const f = view.files.find((x) => x.path === p);
+    const sig = f ? `${f.status}|${f.additions ?? ""}|${f.deletions ?? ""}` : "";
+    out[p] = { detail: view.diffs[p] ?? null, hunks: null, hunksStaged: false, loading: false, error: null, sig };
+  }
+  return out;
 }

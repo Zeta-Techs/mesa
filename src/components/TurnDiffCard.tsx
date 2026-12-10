@@ -57,19 +57,15 @@ export default function TurnDiffCard({
   const addedCh = Math.max(2, String(maxAdded).length + 1);
   const removedCh = Math.max(2, String(maxRemoved).length + 1);
 
-  // 顶栏「审阅」目标：优先跳右侧改动面板定位首个仓库内改动文件，否则回退打开首个可预览文件
-  let firstDiffRelPath: string | null = null;
+  // 顶栏「审阅」：有工作目录时一律打开右侧改动面板审阅本轮全部改动（已提交/非 Git 也能看）；无目录时才回退预览
   let firstPreview: NonNullable<TurnFileChange["preview"]> | null = null;
   for (const file of summary.files) {
-    if (!firstDiffRelPath && cwd) {
-      firstDiffRelPath = turnFileDiffPath(file, cwd, IS_WINDOWS);
-    }
     if (!firstPreview && onOpenFile && file.preview) {
       firstPreview = file.preview;
+      break;
     }
-    if (firstDiffRelPath && firstPreview) break;
   }
-  const canReviewDiff = Boolean(firstDiffRelPath && cwd);
+  const canReviewDiff = Boolean(cwd && summary.files.length > 0);
   const canHeaderReview = canReviewDiff || Boolean(firstPreview && onOpenFile);
 
   function toggleFile(key: string) {
@@ -109,7 +105,7 @@ export default function TurnDiffCard({
 
   function handleHeaderReview() {
     if (canReviewDiff) {
-      setDiffFocusReq({ cwd: cwd!, path: firstDiffRelPath! });
+      setDiffFocusReq({ cwd: cwd!, turnSummary: summary });
     } else if (firstPreview && onOpenFile) {
       onOpenFile(firstPreview);
     }
@@ -194,7 +190,7 @@ export default function TurnDiffCard({
               const diffRelPath = turnFileDiffPath(file, cwd ?? null, IS_WINDOWS);
               const hasDiff = Boolean(file.diff && file.diff.length > 0);
               const hasPreview = Boolean(onOpenFile && file.preview);
-              const hasDiffPanel = Boolean(diffRelPath && cwd);
+              const hasDiffPanel = Boolean(cwd && (diffRelPath || hasDiff));
               const cleanDir = file.dir ? file.dir.replace(/\/+$/, "") : "";
               const fullPath = file.dir ? `${file.dir}${file.name}` : file.name;
               const rowTitle = `${fullPath}${file.edits > 1 ? `（本轮编辑 ${file.edits} 次）` : ""}${
@@ -267,7 +263,13 @@ export default function TurnDiffCard({
                               type="button"
                               title="在右侧改动面板查看完整差异"
                               aria-label={`在改动里对比 ${file.name}`}
-                              onClick={() => setDiffFocusReq({ cwd: cwd!, path: diffRelPath! })}
+                              onClick={() =>
+                                setDiffFocusReq({
+                                  cwd: cwd!,
+                                  path: diffRelPath ?? fullPath,
+                                  turnSummary: summary,
+                                })
+                              }
                               className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 active:bg-seg-sel/60"
                             >
                               <GitCompare size={12} aria-hidden="true" />

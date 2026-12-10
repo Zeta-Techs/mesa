@@ -344,3 +344,63 @@ test("diffFocusReq 收到绝对路径时仍能命中改动或无重复拼接地�
     await nonGitView.close();
   }
 });
+
+test("本轮改动卡点「审阅 / 对比」：改动已提交或非 Git 目录时留在改动面板展示本轮差异，不误跳文件预览", async () => {
+  const turnSummary = {
+    files: [
+      {
+        key: `${REPO}/src/net.rs`,
+        path: `${REPO}/src/net.rs`,
+        name: "net.rs",
+        dir: "src/",
+        kind: "edit" as const,
+        added: 1,
+        removed: 1,
+        diff: [
+          { op: "-" as const, text: "let timeout = 5;" },
+          { op: "+" as const, text: "let timeout = 15;" },
+        ],
+        edits: 2,
+        preview: { path: `${REPO}/src/net.rs`, root: REPO, line: 1 },
+      },
+    ],
+    totalAdded: 1,
+    totalRemoved: 1,
+  };
+
+  // 1) Git 仓库工作区已干净（本轮已提交）：点审阅不应调 onOpenFile，而是留在改动面板切「本轮改动」并展示 diff
+  const opened: string[] = [];
+  const cleanView = await mountGitPanel({
+    status: { isRepo: true, branch: "main", ahead: 1, behind: 0, files: [], totalAdd: 0, totalDel: 0 },
+    onOpenFile: (absPath) => opened.push(absPath),
+  });
+  try {
+    await cleanView.act(async () => {
+      cleanView.useAppStore.getState().setDiffFocusReq({ cwd: REPO, turnSummary });
+    });
+    await cleanView.settle();
+    assert.deepEqual(opened, [], "已提交回合点审阅绝不应误跳文件预览");
+    assert.match(cleanView.host.textContent ?? "", /本轮改动 · 1 个文件/);
+    assert.match(cleanView.host.textContent ?? "", /let timeout = 15;/);
+  } finally {
+    await cleanView.close();
+  }
+
+  // 2) 非 Git 目录：点审阅同样直接在改动面板展示本轮差异，不跳文件预览
+  const nonGitOpened: string[] = [];
+  const nonGitView = await mountGitPanel({
+    status: { isRepo: false, branch: "", ahead: 0, behind: 0, files: [], totalAdd: 0, totalDel: 0 },
+    onOpenFile: (absPath) => nonGitOpened.push(absPath),
+  });
+  try {
+    await nonGitView.act(async () => {
+      nonGitView.useAppStore.getState().setDiffFocusReq({ cwd: REPO, path: "src/net.rs", turnSummary });
+    });
+    await nonGitView.settle();
+    assert.deepEqual(nonGitOpened, [], "非 Git 目录点本轮对比也不应误跳文件预览");
+    assert.match(nonGitView.host.textContent ?? "", /本轮改动 · 1 个文件/);
+    assert.match(nonGitView.host.textContent ?? "", /let timeout = 15;/);
+  } finally {
+    await nonGitView.close();
+  }
+});
