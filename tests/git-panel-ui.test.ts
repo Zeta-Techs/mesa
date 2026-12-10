@@ -405,7 +405,7 @@ test("本轮改动卡点「审阅 / 对比」：改动已提交或非 Git 目录
   }
 });
 
-test("改动文件树默认展示胶囊筛选、垂直缩进引导线、专业文件符号与圆角状态标", async () => {
+test("改动文件树默认展示胶囊筛选、垂直缩进引导线、专业文件符号与 5px 语义状态点", async () => {
   const view = await mountGitPanel({
     status: {
       isRepo: true,
@@ -425,6 +425,8 @@ test("改动文件树默认展示胶囊筛选、垂直缩进引导线、专业�
     assert.ok(view.host.querySelector("[data-tree-guide='1']"), "目录展开应绘制垂直缩进引导线");
     assert.ok(view.host.querySelector("[data-file-symbol='markdown']"), "Markdown 文件应展示 M↓ 专业矢量符号");
     assert.ok(view.host.querySelector("[data-file-symbol='react']"), "TSX 文件应展示 React 原子矢量符号");
+    assert.ok(view.host.querySelector("[data-diff-status-dot='A']"), "新增文件行尾应展示绿色语义状态点");
+    assert.ok(view.host.querySelector("[data-diff-status-dot='M']"), "修改文件行尾应展示蓝色语义状态点");
     const filterInput = view.host.querySelector<HTMLInputElement>('input[aria-label="筛选改动文件"]');
     assert.ok(filterInput, "文件树顶部应提供常驻筛选输入框");
     const setter = Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")?.set;

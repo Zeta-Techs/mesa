@@ -15,64 +15,25 @@ export const DIFF_STATUS_TEXT: Record<string, string> = {
   R: "text-l2",
 };
 
-/** 文件行尾 15×15 圆角方框状态图标（[+] 新增 / [•] 修改 / [−] 删除 / [→] 重命名），不只靠颜色区分 */
+/** 文件行尾无框 5px 语义状态圆点（绿=新增 / 蓝=修改 / 红=删除 / 灰=重命名，与 Mesa 全站状态点语言统一；实心点严格走 -text/link 语义色） */
 export function DiffStatusGlyph({ status }: { status: string }) {
   const title = statusBadgeTitle(status);
-  if (status === "A" || status === "??") {
-    return (
-      <span
-        title={title}
-        aria-label={title}
-        className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-ok-text/75 text-ok-text"
-      >
-        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M5 1.8v6.4M1.8 5h6.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </span>
-    );
-  }
-  if (status === "D") {
-    return (
-      <span
-        title={title}
-        aria-label={title}
-        className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-err-text/75 text-err-text"
-      >
-        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M2 5h6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      </span>
-    );
-  }
-  if (status === "R") {
-    return (
-      <span
-        title={title}
-        aria-label={title}
-        className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-l3/75 text-l3"
-      >
-        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-          <path
-            d="M2 5h5.6M5.5 2.8L7.8 5 5.5 7.2"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.35"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </span>
-    );
-  }
+  const dotCls =
+    status === "A" || status === "??"
+      ? "bg-ok-text"
+      : status === "D"
+        ? "bg-err-text"
+        : status === "R"
+          ? "bg-l3"
+          : "bg-link";
   return (
     <span
       title={title}
       aria-label={title}
-      className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-link/75 text-link"
+      data-diff-status-dot={status}
+      className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
     >
-      <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-        <circle cx="5" cy="5" r="1.8" fill="currentColor" />
-      </svg>
+      <span aria-hidden="true" className={`h-[5px] w-[5px] rounded-full ${dotCls}`} />
     </span>
   );
 }
