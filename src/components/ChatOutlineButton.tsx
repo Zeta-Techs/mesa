@@ -374,7 +374,7 @@ export default function ChatOutlineButton({
 
           return (
             <button
-              key={`f-${seg.startTurn}-${seg.endTurn}`}
+              key={seg.slotKey}
               type="button"
               data-outline-fold={`${seg.startTurn}-${seg.endTurn}`}
               data-fold-hover={isHover ? "1" : undefined}

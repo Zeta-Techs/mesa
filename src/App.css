@@ -4255,12 +4255,12 @@ select:focus-visible {
   mask-image: linear-gradient(to bottom, transparent, #000 1.6lh);
 }
 /* 长对话左缘动态折叠「雾面软块」（2026-12-10 用户定稿）：
-   与聊天区右侧滚动条滑块同宽（常态 4px、悬停 6px、全圆头胶囊），无内部横纹，左缘与 8px×2px 横杠齐平；
+   与聊天区右侧滚动条滑块同宽（常态 4px、悬停 6px、1px 利落微圆角），无内部横纹，左缘与 8px×2px 横杠齐平；
    深浅 14 套主题全部经 var(--color-l3/--color-l4/--color-l2) 自动成套，零硬编码色值 */
 .ccode-outline-slab {
   display: block;
   width: 4px;
-  border-radius: 999px;
+  border-radius: 1px;
   background-color: color-mix(in srgb, var(--color-l3) 18%, transparent);
   transition: width 140ms ease, height 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
 }

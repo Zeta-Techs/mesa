@@ -70,6 +70,8 @@ export type OutlineRailSegment =
     }
   | {
       kind: "fold";
+      /** 滚动时保持稳定的槽位键（如 `above-0` / `below-0`），让软块高度平滑伸缩不重挂 */
+      slotKey: string;
       items: ChatOutlineItem[];
       startTurn: number;
       endTurn: number;
@@ -335,9 +337,13 @@ export function buildOutlineRailSegments(
   if (winStart > 0 && winStart < CHAT_OUTLINE_MIN_FOLD_RUN) winStart = 0;
   if (n - winEnd > 0 && n - winEnd < CHAT_OUTLINE_MIN_FOLD_RUN) winEnd = n;
 
-  const splitFoldedSide = (slice: readonly ChatOutlineItem[]): OutlineRailSegment[] => {
+  const splitFoldedSide = (
+    side: "above" | "below",
+    slice: readonly ChatOutlineItem[],
+  ): OutlineRailSegment[] => {
     const out: OutlineRailSegment[] = [];
     let run: ChatOutlineItem[] = [];
+    let foldIdx = 0;
     const flushRun = () => {
       if (run.length === 0) return;
       if (run.length < CHAT_OUTLINE_MIN_FOLD_RUN) {
@@ -347,10 +353,11 @@ export function buildOutlineRailSegments(
       } else {
         out.push({
           kind: "fold",
+          slotKey: `${side}-${foldIdx++}`,
           items: run,
           startTurn: run[0]!.turn,
           endTurn: run[run.length - 1]!.turn,
-          heightPx: 10,
+          heightPx: 8,
         });
       }
       run = [];
@@ -368,26 +375,27 @@ export function buildOutlineRailSegments(
   };
 
   const segments: OutlineRailSegment[] = [
-    ...splitFoldedSide(items.slice(0, winStart)),
+    ...splitFoldedSide("above", items.slice(0, winStart)),
     ...items.slice(winStart, winEnd).map((item, offset): OutlineRailSegment => ({
       kind: "tick",
       item,
       active: winStart + offset === activePos,
       marked: isMarked(item),
     })),
-    ...splitFoldedSide(items.slice(winEnd)),
+    ...splitFoldedSide("below", items.slice(winEnd)),
   ];
 
   const folds = segments.filter((s): s is Extract<OutlineRailSegment, { kind: "fold" }> => s.kind === "fold");
   const totalFoldTurns = folds.reduce((acc, s) => acc + s.items.length, 0);
   if (folds.length > 0 && totalFoldTurns > 0) {
-    const minH = 10;
-    const maxH = safeHeight < 340 ? 20 : 28;
-    const budgetCap = safeHeight < 340 ? 40 : 60;
-    const totalBudget = Math.min(budgetCap, Math.max(minH * folds.length, Math.round(totalFoldTurns * 0.9)));
+    const minH = 8;
+    const budgetCap = safeHeight < 340 ? 38 : 56;
+    const baseSum = minH * folds.length;
+    const totalBudget = Math.max(baseSum, Math.min(budgetCap, Math.round(totalFoldTurns * 1.1)));
+    const extraBudget = Math.max(0, totalBudget - baseSum);
+    // 全程按各段折叠轮数占比严格分配剩余高度，不设过早截断上限，确保上下滚动时上下软块持续此消彼长
     for (const f of folds) {
-      const share = (f.items.length / totalFoldTurns) * totalBudget;
-      f.heightPx = Math.max(minH, Math.min(maxH, Math.round(share)));
+      f.heightPx = minH + Math.round((f.items.length / totalFoldTurns) * extraBudget);
     }
   }
 

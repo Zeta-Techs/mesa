@@ -138,9 +138,19 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(atBottom.filter((s) => s.kind === "tick").length, 13);
     for (const seg of atBottom) {
       if (seg.kind === "fold") {
-        assert.ok(seg.heightPx >= 10 && seg.heightPx <= 28, "纯雾面软块高度应落在克制区间");
+        assert.ok(seg.heightPx >= 8 && seg.heightPx <= 56, "纯雾面软块高度应落在克制区间");
       }
     }
+
+    // 上下都有软块时，持续往下滚（第 15 → 32 → 48 轮）上方软块单调变长、下方软块单调变短，不得卡死在同一高度
+    const scrollHeights = [15, 32, 48].map((turn) => {
+      const segs = buildOutlineRailSegments(longItems, (turn - 1) * 2, new Set(), 680);
+      const folds = segs.filter((s) => s.kind === "fold");
+      assert.equal(folds.length, 2);
+      return { top: folds[0]!.heightPx, bottom: folds[1]!.heightPx };
+    });
+    assert.ok(scrollHeights[0]!.top < scrollHeights[1]!.top && scrollHeights[1]!.top < scrollHeights[2]!.top);
+    assert.ok(scrollHeights[0]!.bottom > scrollHeights[1]!.bottom && scrollHeights[1]!.bottom > scrollHeights[2]!.bottom);
 
     // 在中间（第 31 轮 AI 回复下标 61 → 归属第 31 轮）：上下都应有折叠软块，第 11 和第 54 轮分别截断上下软块
     assert.equal(findOutlineTurnIndex(longItems, 61), 30);
