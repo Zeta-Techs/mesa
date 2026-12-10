@@ -298,8 +298,6 @@ test("ChatOutlineButton preserves active indicator on marked turn, shows proximi
     const folds = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-fold]"));
     const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-turn]"));
     assert.equal(folds.length, 1, "20 轮停在底部时上方应有 1 根折叠胶囊（1–5）");
-    assert.equal(ticks[0]!.dataset.outlineGroupGap, "1", "折叠胶囊与第一颗圆点之间应拉开分组空隙");
-    assert.equal(ticks[1]!.dataset.outlineGroupGap, undefined, "相邻圆点之间不加分组空隙");
 
     // 当前位且已标记：必须输出 active-marked 双态，不被单一已标记样式吞掉
     const lastDot = ticks[ticks.length - 1]!.querySelector<HTMLElement>("[data-outline-dot-state]")!;
@@ -318,22 +316,22 @@ test("ChatOutlineButton preserves active indicator on marked turn, shows proximi
     // 按住轨道拖拽扫读：从第 1 颗圆点拖到第 5 颗圆点松手，过程中实时切换预览、松手直达对应轮次
     trigger.getBoundingClientRect = () =>
       ({ top: 100, left: 7, right: 32, bottom: 320, width: 25, height: 220, x: 7, y: 100, toJSON: () => ({}) }) as DOMRect;
-    // 轨道布局：paddingY(7) + capsule(16) + gap(5) = 28 起为圆点；第 5 颗圆点中心在 28 + 4 * 11 + 5.5 = 77.5 → clientY = 177.5
+    // 轨道布局：paddingY(7) + capsule(16) = 23 起为圆点；第 5 颗圆点中心在 23 + 4 * 11 + 5.5 = 72.5 → clientY = 172.5
     const makePtr = (type: string, clientY: number) => {
       const ev = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 16, clientY });
       return ev;
     };
     await act(async () => {
-      ticks[0]!.dispatchEvent(makePtr("pointerdown", 133.5));
+      ticks[0]!.dispatchEvent(makePtr("pointerdown", 128.5));
     });
     await act(async () => {
-      dom.window.dispatchEvent(makePtr("pointermove", 177.5));
+      dom.window.dispatchEvent(makePtr("pointermove", 172.5));
     });
     const preview = host.querySelector<HTMLElement>("[data-testid='chat-outline-preview']");
     assert.ok(preview, "按住拖拽扫读应立即展开实时预览卡");
     assert.ok((preview.textContent ?? "").includes("第 10 轮问题"), "拖到展开页第 5 颗（总第 10 轮）应显示对应预览");
     await act(async () => {
-      dom.window.dispatchEvent(makePtr("pointerup", 177.5));
+      dom.window.dispatchEvent(makePtr("pointerup", 172.5));
     });
     // 总第 10 轮的 messageIndex = 18
     assert.deepEqual(jumped, [18]);

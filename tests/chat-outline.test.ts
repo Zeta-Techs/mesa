@@ -4,7 +4,6 @@ import {
   buildOutlineRailSegments,
   CHAT_OUTLINE_CAPSULE_ROW_PX,
   CHAT_OUTLINE_DOT_ROW_PX,
-  CHAT_OUTLINE_GROUP_GAP_PX,
   CHAT_OUTLINE_MIN_TURNS,
   CHAT_OUTLINE_MAX_PAGE_CAPSULES,
   CHAT_OUTLINE_PAGE_SIZE,
@@ -323,7 +322,7 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(formatOutlineTimestamp("not-a-date"), "");
   });
 
-  it("adds group separation gap between capsules and dots and maps scrub Y coordinates accurately", () => {
+  it("keeps capsule-to-capsule and capsule-to-dot clear spacing uniform and maps scrub Y coordinates accurately", () => {
     const msgs: ChatMessageDto[] = [];
     for (let i = 0; i < 40; i++) msgs.push(mk("user", `第 ${i + 1} 轮`, null, `g-${i + 1}`));
     const items = extractChatOutline(msgs);
@@ -334,13 +333,15 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(segs[2]!.kind, "tick");
 
     const layout = measureOutlineRailLayout(segs, 7);
-    assert.equal(layout.boxes[0]!.gapBefore, 0);
-    assert.equal(layout.boxes[1]!.gapBefore, 0, "同组胶囊之间不加分组空隙");
-    assert.equal(layout.boxes[2]!.gapBefore, CHAT_OUTLINE_GROUP_GAP_PX, "胶囊切圆点边界应有分组空隙");
-    assert.equal(layout.boxes[3]!.gapBefore, 0, "同组圆点之间不加分组空隙");
+    // 胶囊高 10px 占 16px 行（上下各 3px）、圆点 5px 占 11px 行（上下各 3px）：
+    // 胶囊之间、胶囊到圆点、圆点之间净空完全一致均为 6px
+    const capsuleToCapsuleClearGap = (layout.boxes[1]!.top + 3) - (layout.boxes[0]!.top + 13);
+    const capsuleToDotClearGap = (layout.boxes[2]!.top + 3) - (layout.boxes[1]!.top + 13);
+    assert.equal(capsuleToCapsuleClearGap, 6);
+    assert.equal(capsuleToDotClearGap, capsuleToCapsuleClearGap);
     assert.equal(
       layout.totalHeight,
-      7 * 2 + 2 * CHAT_OUTLINE_CAPSULE_ROW_PX + CHAT_OUTLINE_GROUP_GAP_PX + 15 * CHAT_OUTLINE_DOT_ROW_PX,
+      7 * 2 + 2 * CHAT_OUTLINE_CAPSULE_ROW_PX + 15 * CHAT_OUTLINE_DOT_ROW_PX,
     );
 
     // 拖拽扫读坐标命中：超顶夹第 0 项、超底夹末项、每个中心精确命中自身

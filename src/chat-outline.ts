@@ -28,11 +28,8 @@ export const CHAT_OUTLINE_MAX_PAGE_CAPSULES = 4;
 /** 圆点按钮行高（组件写死 h-[11px]：5px 圆点上下各留 3px，相邻圆点净空 6px） */
 export const CHAT_OUTLINE_DOT_ROW_PX = 11;
 
-/** 页胶囊按钮行高（组件写死 h-[16px]：10px 胶囊上下各留 3px） */
+/** 页胶囊按钮行高（组件写死 h-[16px]：10px 胶囊上下各留 3px，胶囊间与胶囊到圆点净空一致为 6px） */
 export const CHAT_OUTLINE_CAPSULE_ROW_PX = 16;
-
-/** 折叠页胶囊与展开圆点之间的分组额外间距（像素），把「历史折叠页」和「当前页」的层级自然拉开 */
-export const CHAT_OUTLINE_GROUP_GAP_PX = 5;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
@@ -378,10 +375,9 @@ export interface OutlineRailSegmentBox {
   top: number;
   height: number;
   centerY: number;
-  gapBefore: number;
 }
 
-/** 统一计算轨道各格的纵向坐标、分组间距与总高，供居中、浮卡对齐与按住拖拽扫读共用 */
+/** 统一计算轨道各格的纵向坐标与总高，供居中、浮卡对齐与按住拖拽扫读共用 */
 export function measureOutlineRailLayout(
   segments: readonly OutlineRailSegment[],
   railPaddingY: number,
@@ -390,10 +386,8 @@ export function measureOutlineRailLayout(
   let y = railPaddingY;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
-    const gapBefore = i > 0 && segments[i - 1]!.kind !== seg.kind ? CHAT_OUTLINE_GROUP_GAP_PX : 0;
-    y += gapBefore;
     const height = seg.kind === "tick" ? CHAT_OUTLINE_DOT_ROW_PX : CHAT_OUTLINE_CAPSULE_ROW_PX;
-    boxes.push({ index: i, top: y, height, centerY: y + height / 2, gapBefore });
+    boxes.push({ index: i, top: y, height, centerY: y + height / 2 });
     y += height;
   }
   return { boxes, totalHeight: y + railPaddingY };

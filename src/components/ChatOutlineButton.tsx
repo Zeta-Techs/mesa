@@ -1,7 +1,7 @@
 /**
  * 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 定稿并深化手感与层次）：
  * - 置于聊天区左缘（隐形热区贴齐最左边、圆点视觉居中于左缘 17–22px 整像素），与右侧滚动条分居两侧互不干扰；
- * - 一轮一颗 5px 圆点（11px 行距），长对话每 15 轮一页，只展开当前页，其余每页一根 3×10px 竖胶囊（与圆点之间留分组空隙）；
+ * - 一轮一颗 5px 圆点（11px 行距），长对话每 15 轮一页，只展开当前页，其余每页一根 3×10px 竖胶囊（胶囊间与胶囊到圆点净空一致为 6px）；
  * - 当前位带柔和光晕与环、已标记用强调色，两者重合时显示「白环包强调色圆心」绝不互相覆盖；
  * - 悬停采用纯 GPU 缩放与相邻 ±1 颗轻磁吸波纹，斜向移入浮卡时用安全三角锥防串台，并支持按住轨道上下拖着扫读、松手直达；
  * - 悬停圆点浮出单卡预览（含右上书签开关），悬停胶囊浮出该页按天归组清单卡（支持一键切看「已标记」）。
@@ -471,7 +471,7 @@ export default function ChatOutlineButton({
       }`}
     >
       {/* 左缘圆点刻度轨：视觉底衬位于 x=7..32px，每格按钮经 ::before 把隐形响应热区无缝贴齐到 x=0；
-          圆点 5px 与胶囊 3px 居中在 25px 宽轨内，所有边缘落在整像素上；胶囊与圆点之间留 5px 分组空隙 */}
+          圆点 5px 与胶囊 3px 居中在 25px 宽轨内，所有边缘落在整像素上；胶囊间、胶囊到圆点与圆点间净空一致为 6px */}
       <div
         ref={railRef}
         role="navigation"
@@ -495,11 +495,9 @@ export default function ChatOutlineButton({
           const dist = safeHoveredIdx !== null ? Math.abs(idx - safeHoveredIdx) : Infinity;
           const isHover = dist === 0;
           const isNeighbor = dist === 1;
-          const hasGroupGap = (railLayout.boxes[idx]?.gapBefore ?? 0) > 0;
-          const groupGapCls = hasGroupGap ? "mt-[5px]" : "";
 
           if (seg.kind === "tick") {
-            // 颜色 + 外环管语义（白光点 = 当前、强调色 = 已标记、白环包强调色圆心 = 当前且已标记），纯 GPU 缩放管悬停与邻点波纹
+            // 颜色 + 细环管语义（柔和亮白点 = 当前、强调色 = 已标记、白细环包强调色圆心 = 当前且已标记），纯 GPU 缩放管悬停与邻点波纹
             const dotState =
               seg.active && seg.marked
                 ? "active-marked"
@@ -513,7 +511,7 @@ export default function ChatOutlineButton({
               dotState === "active-marked"
                 ? "bg-cta ccode-outline-dot-active-marked"
                 : dotState === "active"
-                  ? "bg-l1 ccode-outline-dot-active"
+                  ? "bg-l1/85 ccode-outline-dot-active"
                   : dotState === "marked"
                     ? "bg-cta ccode-outline-dot-marked"
                     : isHover
@@ -530,7 +528,6 @@ export default function ChatOutlineButton({
                 data-outline-turn={seg.item.turn}
                 data-outline-active={seg.active ? "1" : undefined}
                 data-outline-marked={seg.marked ? "1" : undefined}
-                data-outline-group-gap={hasGroupGap ? "1" : undefined}
                 aria-label={`跳到第 ${seg.item.turn} 轮${seg.marked ? "（已标记）" : ""}：${seg.item.label}`}
                 aria-current={seg.active ? "location" : undefined}
                 onMouseEnter={(e) => handleSegmentEnter(idx, e)}
@@ -548,7 +545,7 @@ export default function ChatOutlineButton({
                   }
                   jumpAndClose(seg.item.messageIndex);
                 }}
-                className={`relative flex h-[11px] w-[25px] ${cursorCls} ${groupGapCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
+                className={`relative flex h-[11px] w-[25px] ${cursorCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
               >
                 <span
                   data-outline-dot-state={dotState}
@@ -577,7 +574,6 @@ export default function ChatOutlineButton({
               type="button"
               data-outline-fold={`${seg.startTurn}-${seg.endTurn}`}
               data-fold-side={seg.side}
-              data-outline-group-gap={hasGroupGap ? "1" : undefined}
               aria-label={foldAria}
               onMouseEnter={(e) => handleSegmentEnter(idx, e)}
               onPointerDown={(e) => handleSegmentPointerDown(idx, e)}
@@ -594,7 +590,7 @@ export default function ChatOutlineButton({
                 }
                 jumpAndClose(targetMessageIndexOf(seg));
               }}
-              className={`group/fold relative flex h-[16px] w-[25px] ${cursorCls} ${groupGapCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
+              className={`group/fold relative flex h-[16px] w-[25px] ${cursorCls} items-center justify-center outline-none before:absolute before:inset-y-0 before:-left-[7px] before:right-0 before:content-[''] focus-visible:rounded-sm focus-visible:bg-hover/70`}
             >
               <span className={`ccode-outline-capsule block h-[10px] w-[3px] rounded-full ${capScale} ${capTone}`} />
             </button>
@@ -775,7 +771,7 @@ export function flashOutlineLanding(node: HTMLElement | null) {
     }
   };
   target.addEventListener("animationend", clear, { once: true });
-  outlineLandingTimers.set(target, window.setTimeout(clear, 900));
+  outlineLandingTimers.set(target, window.setTimeout(clear, 2300));
 }
 
 export function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {

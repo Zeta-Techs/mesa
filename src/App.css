@@ -6855,32 +6855,24 @@ select:focus-visible {
   will-change: transform;
 }
 
-/* 当前阅读白点：深色下给一层极克制的仪表微光，浅色下用轻描环避免发糊 */
+/* 当前阅读白点：保持 5px 精致轮廓，仅给极微弱软光，不加厚外圈避免刺眼 */
 .ccode-outline-dot-active {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--color-l1) 18%, transparent),
-    0 0 8px color-mix(in srgb, var(--color-l1) 42%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--color-l1) 18%, transparent);
 }
 [data-theme$="-light"] .ccode-outline-dot-active {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-l1) 16%, transparent);
+  box-shadow: none;
 }
 
-/* 页内 / 页外已标记圆点：柔和强调色微晕，与闲置灰点自然拉开 */
+/* 页内 / 页外已标记圆点：极轻强调色微晕，不额外膨大体积 */
 .ccode-outline-dot-marked {
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--color-cta) 24%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--color-cta) 18%, transparent);
 }
 
-/* 当前阅读位恰好也是已标记轮次：强调色圆心 + 底色留缝 + 清晰 l1 外环，绝不互相吞掉 */
+/* 当前阅读位恰好也是已标记轮次：强调色圆心 + 1px 底色留缝 + 1px 柔和 l1 细环，绝不互相吞掉 */
 .ccode-outline-dot-active-marked {
   box-shadow:
-    0 0 0 1.5px var(--color-chat-canvas),
-    0 0 0 3px var(--color-l1),
-    0 0 9px color-mix(in srgb, var(--color-l1) 38%, transparent);
-}
-[data-theme$="-light"] .ccode-outline-dot-active-marked {
-  box-shadow:
-    0 0 0 1.5px var(--color-chat-canvas),
-    0 0 0 3px var(--color-l1);
+    0 0 0 1px var(--color-chat-canvas),
+    0 0 0 2px color-mix(in srgb, var(--color-l1) 82%, transparent);
 }
 
 @keyframes ccode-outline-card-in {
@@ -6902,10 +6894,15 @@ select:focus-visible {
   0% {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-cta) 0%, transparent);
   }
-  22% {
+  14% {
     box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--color-cta) 70%, transparent),
-      0 0 18px -2px color-mix(in srgb, var(--color-cta) 30%, transparent);
+      0 0 0 1.5px color-mix(in srgb, var(--color-cta) 78%, transparent),
+      0 0 20px -2px color-mix(in srgb, var(--color-cta) 34%, transparent);
+  }
+  62% {
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--color-cta) 72%, transparent),
+      0 0 16px -2px color-mix(in srgb, var(--color-cta) 26%, transparent);
   }
   100% {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-cta) 0%, transparent);
@@ -6913,7 +6910,7 @@ select:focus-visible {
 }
 
 .ccode-outline-land {
-  animation: ccode-outline-land 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: ccode-outline-land 2000ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
