@@ -2909,6 +2909,7 @@ function FilePreviewEditor(
       <ImagePreview
         path={props.path}
         cwdHint={props.root}
+        chatAnnotationScope={props.chatAnnotationScope}
         onEditInChat={
           props.onEditImageInChat ? (mode) => props.onEditImageInChat!(props.path, "", mode) : undefined
         }

@@ -6,6 +6,7 @@ import PreviewErrorState from "./PreviewErrorState";
 import { useFileVersion } from "../file-watch";
 import type { ReviewAnnotate } from "../draft-review";
 import ImageMarkDialog from "./ImageMarkDialog";
+import ImageRegionOverlay from "./ImageRegionOverlay";
 import { formatBytes, imageFitScale } from "../image-view";
 import {
   cachedImageAlpha,
@@ -44,6 +45,7 @@ function ImagePreview({
   cwdHint,
   onAnnotate,
   onEditInChat,
+  chatAnnotationScope = null,
   hideName = false,
   variant = "pane",
   onMeta,
@@ -52,8 +54,10 @@ function ImagePreview({
   cwdHint: string | null;
   /** 审阅：在图上框出问题位置并加一条意见（带红框的图随意见交出去） */
   onAnnotate?: ReviewAnnotate;
-  /** 对话页右栏预览：把当前图送进左侧聊天标注台（annotate = 发给 Agent；edit = 出图改图 / 改示意图） */
+  /** 对话页右栏预览：把当前图送进左侧聊天标注台（annotate = 画笔/裁剪标注台；edit = 出图改图 / 改示意图） */
   onEditInChat?: (mode?: ImageStageMode) => void;
+  /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启图上原位直接拖框批注，不盖住中间聊天记录 */
+  chatAnnotationScope?: string | null;
   /** 外层弹窗标题已显示文件名时隐藏工具条里的重复文件名 */
   hideName?: boolean;
   /** lightbox：看大图灯箱，不画顶上那条、不铺底色（尺寸大小经 onMeta 交给弹窗标题）；pane：文件预览 */
@@ -63,6 +67,11 @@ function ImagePreview({
 }) {
   const [annotating, setAnnotating] = useState(false);
   const [annotateMsg, setAnnotateMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!annotateMsg) return;
+    const t = window.setTimeout(() => setAnnotateMsg(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [annotateMsg]);
   // 读图走聊天同一份缓存（image-cache，二进制通道 + 预解码）：聊天里看过的图首帧就有，宽高也已知，
   // 不再另走 base64 通道重读一遍、先闪「正在加载图片…」（2026-11-24 用户：点开图闪一下再呈现）
   const [url, setUrl] = useState<string | null>(() => cachedImageUrl(path) ?? null);
@@ -78,6 +87,32 @@ function ImagePreview({
   const anchorRef = useRef<{ ix: number; iy: number; px: number; py: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const inlineAnnotating = Boolean(chatAnnotationScope && variant === "pane" && !onAnnotate);
+  useEffect(() => {
+    if (!inlineAnnotating) {
+      setSpaceHeld(false);
+      return;
+    }
+    const onDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "TEXTAREA" || tag === "INPUT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      setSpaceHeld(true);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceHeld(false);
+    };
+    const onBlur = () => setSpaceHeld(false);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [inlineAnnotating]);
   // 磁盘上换了一版（重新出图）：换图，缩放与滚动不动
   const fileVersion = useFileVersion(path);
 
@@ -207,24 +242,35 @@ function ImagePreview({
               )}
               {onEditInChat && !onAnnotate && (
                 <>
-                  {imageStageActions(path).map((action) => (
-                    <button
-                      key={action.mode}
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
-                      onClick={() => onEditInChat(action.mode)}
-                      title={action.title}
-                    >
-                      {action.mode === "annotate" ? (
-                        <SquareDashedMousePointer size={11} strokeWidth={1.8} aria-hidden="true" />
-                      ) : action.label === "出图改图" ? (
-                        <WandSparkles size={11} strokeWidth={1.8} aria-hidden="true" />
-                      ) : (
-                        <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
-                      )}
-                      {action.label}
-                    </button>
-                  ))}
+                  {imageStageActions(path).map((action) => {
+                    const label = inlineAnnotating && action.mode === "annotate" ? "画笔 / 裁剪" : action.label;
+                    const title =
+                      inlineAnnotating && action.mode === "annotate"
+                        ? "打开完整标注台（画笔、箭头、打码、裁剪）；普通框选可直接在下方图片上拖动"
+                        : action.title;
+                    return (
+                      <button
+                        key={action.mode}
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
+                        onClick={() => onEditInChat(action.mode)}
+                        title={title}
+                      >
+                        {action.mode === "annotate" ? (
+                          inlineAnnotating ? (
+                            <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
+                          ) : (
+                            <SquareDashedMousePointer size={11} strokeWidth={1.8} aria-hidden="true" />
+                          )
+                        ) : action.label === "出图改图" ? (
+                          <WandSparkles size={11} strokeWidth={1.8} aria-hidden="true" />
+                        ) : (
+                          <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
+                        )}
+                        {label}
+                      </button>
+                    );
+                  })}
                 </>
               )}
             </span>
@@ -232,6 +278,11 @@ function ImagePreview({
         </div>
       )}
       {annotateMsg && <p className="shrink-0 bg-strip px-3 pb-1.5 text-micro text-l3">{annotateMsg}</p>}
+      {inlineAnnotating && url && !annotateMsg && (
+        <p className="shrink-0 bg-canvas px-3 pt-1.5 text-center text-micro text-l4">
+          拖动框选区域添加批注{overflowing ? " · 按住空格拖动可平移画面" : ""}
+        </p>
+      )}
       {annotating && onAnnotate && url && (
         <ImageMarkDialog
           url={url}
@@ -257,7 +308,13 @@ function ImagePreview({
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={scrollRef}
-            className={`min-h-0 flex-1 overflow-auto ${overflowing ? (dragging ? "cursor-grabbing" : "cursor-grab") : ""}`}
+            className={`min-h-0 flex-1 overflow-auto ${
+              overflowing && (!inlineAnnotating || spaceHeld)
+                ? dragging
+                  ? "cursor-grabbing"
+                  : "cursor-grab"
+                : ""
+            }`}
             onWheel={(e) => {
               if (!pdfWheelShouldZoom(e)) return;
               const factor = pdfWheelZoomFactor(e.deltaY, e.deltaMode);
@@ -267,8 +324,12 @@ function ImagePreview({
             }}
             onPointerDown={(e) => {
               const el = scrollRef.current;
+              const canPan =
+                overflowing &&
+                (e.button === 1 || (e.button === 0 && (!inlineAnnotating || spaceHeld)));
               // 点在滚动条上（target 是滚动框自己）交给原生拖滚动条
-              if (!overflowing || !el || e.button !== 0 || e.target === el) return;
+              if (!canPan || !el || e.target === el) return;
+              e.preventDefault();
               dragRef.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
               el.setPointerCapture(e.pointerId);
               setDragging(true);
@@ -292,28 +353,54 @@ function ImagePreview({
             {/* min-w/h-full + w-max + m-auto：比框小时居中，比框大时从左上角铺开、四边都滚得到；底部留出缩放浮条。
                 宽高已知时等框量好再画，首帧就是最终大小；读不出宽高（svg 等）照旧先画再按 onLoad 定 */}
             <div className="flex min-h-full min-w-full w-max p-3 pb-14">
-              {(!natural || box.w > 0) && (
-                <img
-                  src={url}
-                  alt={basename(path)}
-                  draggable={false}
-                  onLoad={(e) => {
-                    const img = e.currentTarget;
-                    // 没写宽高的 svg 自然尺寸可能是 0：按浏览器默认 300×150 兜底
-                    setNatural({ w: img.naturalWidth || 300, h: img.naturalHeight || 150 });
-                  }}
-                  onDoubleClick={(e) =>
-                    zoom === "fit" ? zoomTo(1, { x: e.clientX, y: e.clientY }) : setZoom("fit")
-                  }
-                  className="m-auto block max-w-none select-none"
-                  style={{
-                    ...(natural
-                      ? { width: natural.w * scale, height: natural.h * scale }
-                      : { maxWidth: "100%", maxHeight: "100%" }),
-                    ...(checker ? CHECKER : {}),
-                  }}
-                />
-              )}
+              {(!natural || box.w > 0) &&
+                (inlineAnnotating && natural ? (
+                  <div
+                    className="relative m-auto shrink-0"
+                    style={{ width: natural.w * scale, height: natural.h * scale }}
+                  >
+                    <img
+                      src={url}
+                      alt={basename(path)}
+                      draggable={false}
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        setNatural({ w: img.naturalWidth || 300, h: img.naturalHeight || 150 });
+                      }}
+                      className="block h-full w-full max-w-none select-none"
+                      style={checker ? CHECKER : undefined}
+                    />
+                    <ImageRegionOverlay
+                      filePath={path}
+                      fileName={basename(path)}
+                      natural={natural}
+                      scope={chatAnnotationScope!}
+                      disabled={spaceHeld}
+                      onHint={(msg) => setAnnotateMsg(msg)}
+                    />
+                  </div>
+                ) : (
+                  <img
+                    src={url}
+                    alt={basename(path)}
+                    draggable={false}
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      // 没写宽高的 svg 自然尺寸可能是 0：按浏览器默认 300×150 兜底
+                      setNatural({ w: img.naturalWidth || 300, h: img.naturalHeight || 150 });
+                    }}
+                    onDoubleClick={(e) =>
+                      zoom === "fit" ? zoomTo(1, { x: e.clientX, y: e.clientY }) : setZoom("fit")
+                    }
+                    className="m-auto block max-w-none select-none"
+                    style={{
+                      ...(natural
+                        ? { width: natural.w * scale, height: natural.h * scale }
+                        : { maxWidth: "100%", maxHeight: "100%" }),
+                      ...(checker ? CHECKER : {}),
+                    }}
+                  />
+                ))}
             </div>
           </div>
           {natural && (

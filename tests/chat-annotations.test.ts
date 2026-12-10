@@ -4,7 +4,11 @@ import {
   annotationImagePaths,
   annotationLocationLabel,
   annotationSummaryText,
+  describeImageRegion,
   formatAnnotationsPayload,
+  groupImageAnnotationBoxes,
+  imageAnnotationsForFile,
+  makeImageAnnotation,
   makeTextAnnotation,
   sanitizeStoredAnnotations,
   textAnnotationsForFile,
@@ -141,4 +145,69 @@ test("useChatAnnotationsStore 按对话作用域增改删清与失败回滚", ()
 
   store.clear(s1);
   store.clear(s2);
+});
+
+test("图片原位区域批注：混合文字+图片统一编号、更新区域同步坐标、按图筛选", () => {
+  const txt = makeTextAnnotation({
+    excerpt: "实验步骤第一段",
+    comment: "补温度条件",
+    fileName: "draft.md",
+    filePath: "/proj/draft.md",
+  });
+  const img1 = makeImageAnnotation({
+    region: { x: 100, y: 50, w: 300, h: 200, width: 1000, height: 500 },
+    comment: "左侧颗粒偏暗",
+    fileName: "sheet.png",
+    filePath: "/proj/figures/sheet.png",
+  });
+  const img2 = makeImageAnnotation({
+    region: { x: 500, y: 250, w: 200, h: 150, width: 1000, height: 500 },
+    comment: "键长拉长",
+    fileName: "sheet.png",
+    filePath: "/proj/figures/sheet.png",
+  });
+
+  assert.equal(describeImageRegion(img1.region!), "横向 10%–40%、纵向 10%–50%");
+  const forSheet = imageAnnotationsForFile([txt, img1, img2], "/proj/figures/sheet.png", "sheet.png");
+  assert.deepEqual(
+    forSheet.map((x) => [x.number, x.annotation.id]),
+    [
+      [2, img1.id],
+      [3, img2.id],
+    ],
+    "图片上展示的编号与混合批注全局 1-based 序号一致",
+  );
+  const grouped = groupImageAnnotationBoxes([txt, img1, img2]);
+  assert.equal(grouped.length, 1, "同一张图的多个框合并为一组导出单张图");
+  assert.deepEqual(
+    grouped[0].marks.map((m) => (m.kind === "box" ? m.n : -1)),
+    [2, 3],
+  );
+
+  const formatted = formatAnnotationsPayload([txt, img1, img2], "");
+  assert.equal(
+    formatted,
+    [
+      "请按以下 3 条批注处理：",
+      "",
+      "1. 《draft.md》",
+      "   > 实验步骤第一段",
+      "   批注：补温度条件",
+      "",
+      "2. 《sheet.png》（图片框 2：横向 10%–40%、纵向 10%–50%）",
+      "   批注：左侧颗粒偏暗",
+      "",
+      "3. 《sheet.png》（图片框 3：横向 50%–70%、纵向 50%–80%）",
+      "   批注：键长拉长",
+    ].join("\n"),
+  );
+
+  const store = useChatAnnotationsStore.getState();
+  const scope = "test-img-region";
+  store.clear(scope);
+  store.add(scope, img1);
+  store.updateRegion(scope, img1.id, { x: 200, y: 100, w: 400, h: 200, width: 1000, height: 500 });
+  const updated = useChatAnnotationsStore.getState().byScope[scope]?.[0];
+  assert.equal(updated?.excerpt, "横向 20%–60%、纵向 20%–60%");
+  store.clear(scope);
 });

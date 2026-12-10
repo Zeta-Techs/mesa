@@ -82,7 +82,8 @@ components/PdfPreview.tsx  # PDF 单页渲染与字节读取（read_pdf_bytes，
 components/PdfContinuousView.tsx # PDF 连续滚动阅读（文件预览、阅读区、办公预览等六处）：查找、高亮与批注、生词、选区浮条、并排对照（PdfParallelBridge），按页缓存尺寸
 components/DocxPreview.tsx # Word 预览（mammoth 渲染，read_docx_bytes）：显示不出来的公式 / 修订 / 批注由 docx_features 数出来提示，可用 Word 打开、图送进聊天标注
 components/XlsxPreview.tsx # 表格预览（read_sheet_preview，32MB 封顶、GBK 等编码后端认）：加载更多、框选、排序、磁盘换版就地重读
-components/ImagePreview.tsx # 图片预览（文件预览 / 灯箱 / 办公预览等）：缩放、框选加意见（ImageMarkDialog）、送进聊天标注台
+components/ImagePreview.tsx # 图片预览（文件预览 / 灯箱 / 办公预览等）：缩放、框选加意见（ImageMarkDialog）、聊天模式右栏集成 ImageRegionOverlay 原位直接拖框就地批注、顶栏区隔「画笔 / 裁剪」与「出图改图」
+components/ImageRegionOverlay.tsx # 右侧图片预览原位拖框批注层（ImagePreview 聊天模式挂载）：在图片上直接拖出蓝色区域框并在框旁就地写批注，汇入聊天框上方统一「N 条批注」待发条；支持点击任意已有框原地修改/单删及拖拽挪位与右下角改尺寸，发送时合并烘焙为单张带匹配编号的标注图发给 Agent
 components/OfficePreviewModal.tsx # 办公文件预览弹层（从手机添加、目标页、评审页）：按类型懒加载各预览、超长只显示前半并明说、用系统应用打开、问 AI
 components/SessionSlimDialog.tsx # 「瘦身会话」确认弹层（SessionsPage）：先说清动什么、不动什么、备份在哪，点了才 session_slim_apply；开着的标签要先关
 components/Modal.tsx       # 全站对话框壳 Modal / 抽屉 Sheet：Esc、遮罩、焦点只给最上层、两档层级（z-40 / z-60）、滚动边界

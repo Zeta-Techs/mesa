@@ -6559,6 +6559,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             <ImagePreview
                               path={preview.path}
                               cwdHint={previewEffectiveRoot}
+                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                               onEditInChat={focusedId ? (mode) => editPreviewImageInChat(preview.path, "", mode) : undefined}
                             />
                           ) : (

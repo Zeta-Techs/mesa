@@ -61,7 +61,7 @@ import SecretInputModal from "./SecretInputModal";
 import ChatImageStage, { MarkupLayer } from "./ChatImageStage";
 import { appendMarkRef, describeBoxes, exportMarkup, nextMarkNumber, type Markup } from "../image-markup";
 import { attachmentLines, composerImageKind, isInspectionImage, schematicSourceOf } from "../chat-image";
-import { cachedImageDims, cachedImageUrl, releaseImageUrl, retainImageUrl } from "../image-cache";
+import { cachedImageDims, cachedImageUrl, loadImageUrl, releaseImageUrl, retainImageUrl } from "../image-cache";
 import { docThumb, docThumbKind, docTypeLabel } from "../doc-thumb";
 import { FileTypeGlyph } from "./FileTypeMark";
 import ProjectFilePicker from "./ProjectFilePicker";
@@ -70,6 +70,7 @@ import {
   EMPTY_ANNOTATIONS,
   annotationImagePaths,
   formatAnnotationsPayload,
+  groupImageAnnotationBoxes,
   useChatAnnotationsStore,
 } from "../chat-annotations";
 import ChatAnnotationTray from "./ChatAnnotationTray";
@@ -1599,6 +1600,7 @@ export default function ChatComposer({
       // 标了的图这时才生成新图（原图不动），落盘到粘贴区，发出去的是新图路径；
       // 接着改的图写成「原图：」「标注图：」行（attachmentLines），不让 Claude Code 当图片附件发给模型
       let paths: string[];
+      let bakedAnnImgs: string[] = [];
       const boxNotes: string[] = [];
       try {
         const lines = await Promise.all(
@@ -1614,6 +1616,17 @@ export default function ChatComposer({
           }),
         );
         paths = lines.flat();
+        const imgGroups = groupImageAnnotationBoxes(pendingAnns, IS_WINDOWS);
+        for (const g of imgGroups) {
+          const existing = cachedImageUrl(g.filePath);
+          const url = existing ?? (await loadImageUrl(g.filePath, cwd));
+          try {
+            const out = await exportMarkup(url, g.filePath, { width: g.width, height: g.height, marks: g.marks });
+            bakedAnnImgs.push(await saveClipboardImage(out.bytes, out.ext));
+          } finally {
+            if (!existing) releaseImageUrl(url);
+          }
+        }
       } catch (reason) {
         setError(`生成标注图失败：${String(reason)}`);
         return;
@@ -1640,7 +1653,7 @@ export default function ChatComposer({
       const boxNoteLine = boxNotes.length > 0 ? `（标注位置：${boxNotes.join("；")}）` : "";
       const bodyWithQuote = quote ? quotePayload(quote, text) : text;
       const bodyWithAnns = pendingAnns.length > 0 ? formatAnnotationsPayload(pendingAnns, bodyWithQuote) : bodyWithQuote;
-      const annImgs = annotationImagePaths(pendingAnns);
+      const annImgs = Array.from(new Set([...bakedAnnImgs, ...annotationImagePaths(pendingAnns)]));
       const joined = [sessionCtx, bodyWithAnns, boxNoteLine, ...annImgs, ...paths]
         .filter(Boolean)
         .join("\n");

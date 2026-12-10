@@ -6,6 +6,7 @@
 
 import { create } from "zustand";
 import { samePath } from "./path-utils.ts";
+import type { Mark } from "./image-markup.ts";
 
 export interface ChatImageRegion {
   /** 框在原图中的像素坐标 */
@@ -79,6 +80,32 @@ export function makeTextAnnotation(opts: {
   };
 }
 
+/** 把原图像素框写成易懂的百分比位置描述（如「横向 18%–45%、纵向 32%–68%」） */
+export function describeImageRegion(region: ChatImageRegion): string {
+  if (region.width <= 0 || region.height <= 0) return "";
+  const pct = (v: number, total: number) => Math.round((Math.min(total, Math.max(0, v)) / total) * 100);
+  return `横向 ${pct(region.x, region.width)}%–${pct(region.x + region.w, region.width)}%、纵向 ${pct(region.y, region.height)}%–${pct(region.y + region.h, region.height)}%`;
+}
+
+/** 构造一条图片原位区域批注（右侧图片预览直接拖框生成） */
+export function makeImageAnnotation(opts: {
+  region: ChatImageRegion;
+  comment: string;
+  fileName: string;
+  filePath: string;
+}): ChatAnnotation {
+  return {
+    id: nextAnnotationId(),
+    kind: "image",
+    fileName: opts.fileName,
+    filePath: opts.filePath,
+    excerpt: describeImageRegion(opts.region),
+    comment: opts.comment.trim(),
+    region: opts.region,
+    createdAt: Date.now(),
+  };
+}
+
 /** 批注条与发给 AI 的来源位置标签（如 `user-guide.md`、`ChatComposer.tsx:120-135`、`paper.pdf · 第 3 页`） */
 export function annotationLocationLabel(ann: Pick<ChatAnnotation, "fileName" | "line" | "endLine" | "page">): string {
   if (ann.page && ann.page > 0) return `${ann.fileName} · 第 ${ann.page} 页`;
@@ -113,12 +140,34 @@ export function textAnnotationsForFile(
   });
 }
 
+/** 挑出属于当前图片文件的原位批注（附带 1-based 全局序号，图上编号与发给 AI 的序号严格一一对应） */
+export function imageAnnotationsForFile(
+  annotations: readonly ChatAnnotation[],
+  filePath: string | null | undefined,
+  fileName: string,
+  isWindows = false,
+): Array<{ annotation: ChatAnnotation; number: number }> {
+  const out: Array<{ annotation: ChatAnnotation; number: number }> = [];
+  annotations.forEach((ann, idx) => {
+    if (ann.kind !== "image" || !ann.region) return;
+    const hit = ann.filePath && filePath ? samePath(ann.filePath, filePath, isWindows) : ann.fileName === fileName;
+    if (hit) out.push({ annotation: ann, number: idx + 1 });
+  });
+  return out;
+}
+
 /** 将待发批注与用户补充正文拼成发给 AI 的清晰指令 */
 export function formatAnnotationsPayload(annotations: readonly ChatAnnotation[], draft: string): string {
   const trimmedDraft = draft.trim();
   if (annotations.length === 0) return trimmedDraft;
   const blocks = annotations.map((ann, idx) => {
     const loc = annotationLocationLabel(ann);
+    if (ann.kind === "image") {
+      const pos = ann.region ? describeImageRegion(ann.region) : ann.excerpt;
+      const lines = [pos ? `${idx + 1}. 《${loc}》（图片框 ${idx + 1}：${pos}）` : `${idx + 1}. 《${loc}》`];
+      if (ann.comment.trim()) lines.push(`   批注：${ann.comment.trim()}`);
+      return lines.join("\n");
+    }
     const lines = [`${idx + 1}. 《${loc}》`];
     if (ann.excerpt) {
       for (const line of ann.excerpt.split("\n")) lines.push(`   > ${line}`);
@@ -131,6 +180,31 @@ export function formatAnnotationsPayload(annotations: readonly ChatAnnotation[],
   const header = `请按以下 ${annotations.length} 条批注处理：`;
   const body = `${header}\n\n${blocks.join("\n\n")}`;
   return trimmedDraft ? `${body}\n\n${trimmedDraft}` : body;
+}
+
+/** 按图片路径分组汇总待烘焙的区域框（图上编号与 formatAnnotationsPayload 的全局 1-based 序号一一对应） */
+export function groupImageAnnotationBoxes(
+  annotations: readonly ChatAnnotation[],
+  isWindows = false,
+): Array<{ filePath: string; width: number; height: number; marks: Mark[] }> {
+  const groups: Array<{ filePath: string; width: number; height: number; marks: Mark[] }> = [];
+  annotations.forEach((ann, idx) => {
+    if (ann.kind !== "image" || !ann.region || !ann.filePath) return;
+    let group = groups.find((g) => samePath(g.filePath, ann.filePath!, isWindows));
+    if (!group) {
+      group = { filePath: ann.filePath, width: ann.region.width, height: ann.region.height, marks: [] };
+      groups.push(group);
+    }
+    group.marks.push({
+      kind: "box",
+      n: idx + 1,
+      x: ann.region.x,
+      y: ann.region.y,
+      w: ann.region.w,
+      h: ann.region.h,
+    });
+  });
+  return groups;
 }
 
 /** 提取图片类批注携带的烘焙图路径（去重保序），发消息时一并附上 */
@@ -180,6 +254,7 @@ interface ChatAnnotationsState {
   byScope: Record<string, ChatAnnotation[]>;
   add: (scope: string, item: ChatAnnotation) => number;
   updateComment: (scope: string, id: string, comment: string) => void;
+  updateRegion: (scope: string, id: string, region: ChatImageRegion) => void;
   remove: (scope: string, id: string) => void;
   clear: (scope: string) => void;
   restore: (scope: string, items: readonly ChatAnnotation[]) => void;
@@ -202,6 +277,17 @@ export const useChatAnnotationsStore = create<ChatAnnotationsState>((set, get) =
       byScope: {
         ...s.byScope,
         [scope]: prev.map((it) => (it.id === id ? { ...it, comment: trimmed } : it)),
+      },
+    }));
+  },
+  updateRegion: (scope, id, region) => {
+    const prev = get().byScope[scope];
+    if (!prev || prev.length === 0) return;
+    const excerpt = describeImageRegion(region);
+    set((s) => ({
+      byScope: {
+        ...s.byScope,
+        [scope]: prev.map((it) => (it.id === id ? { ...it, region, excerpt } : it)),
       },
     }));
   },
