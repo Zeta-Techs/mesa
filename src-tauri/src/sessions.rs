@@ -111,7 +111,7 @@ pub use mesa_session_parse::{
     BlockDto, ChatMessageDto, ConversationPageDto, RelaySegmentRef, SessionMetaDto, TokenUsageDto,
 };
 pub(crate) use mesa_session_parse::{
-    clean_block_text, collect_files, common_secret_token, default_session_source,
+    clean_block_text, clean_model_name, collect_files, common_secret_token, default_session_source,
     ends_with_question, get_str, iso_from_unix, iso_within_secs, mtime_fresh, mtime_iso, now_iso,
     push_tool_result, read_head_only, read_head_tail, read_json_file, read_session_bytes,
     redact_sensitive_text_with, stringify_payload, strip_mesa_launch_pack, strip_project_pack,
@@ -2662,6 +2662,14 @@ pub struct SessionResumeConfigDto {
     pub effort: Option<String>,
     /// 这段对话上次开没开「原生模式」（关掉标签后再从侧栏 / 对话页重开仍记住；未记过为 None，跟全局默认走）
     pub native_mode: Option<bool>,
+    /// 外部官方桌面端发起的会话（如 Antigravity Desktop `~/.gemini/antigravity`）：
+    /// 未记过 Mesa 连接时优先匹配官方账号，不误挂第三方中转网关
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_official: bool,
+    /// 会话文件记下的原始模型名（去 `mesa/` 前缀，如 agy 的 `gemini-4-neon-xhigh`、`claude-opus-5-5-high`），
+    /// 供官方账号带思考档后缀名单精确匹配
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_model: Option<String>,
 }
 
 /// 模型：会话文件里最后一轮实际用的（CLI 里中途 /model 换过的也算），读不到用 Mesa 启动时记下的；
@@ -2691,6 +2699,9 @@ fn session_resume_config_at(
         None
     };
     let mut file_model = crate::usage::last_session_model(agent, file_path, session_id);
+    if file_model.is_none() && agent == "codex" {
+        file_model = crate::usage::last_codex_turn_model(file_path);
+    }
     if agent == "kimi" {
         let config = SessionRoots::current()
             .and_then(|r| fs::read_to_string(r.kimi_code.join("config.toml")).ok())
@@ -2698,6 +2709,18 @@ fn session_resume_config_at(
         file_model = file_model.and_then(|alias| kimi_model_from_alias(&alias, &config));
     }
     let mut model = file_model.or(launch_model.clone());
+    let raw_model = model
+        .as_deref()
+        .map(|m| {
+            let t = m.trim();
+            if agent == "agy" {
+                t.strip_prefix("mesa/").unwrap_or(t).trim()
+            } else {
+                t
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     let mut agy_inferred_effort: Option<String> = None;
     if agent == "agy" {
         model = model.and_then(|m| {
@@ -2723,10 +2746,13 @@ fn session_resume_config_at(
             Some(clean.to_string())
         });
     }
+    let prefer_official = agent == "agy" && is_agy_desktop_session_file(file_path);
     SessionResumeConfigDto {
         model,
         effort: file_effort.or(agy_inferred_effort).or(launch_effort),
         native_mode: native_raw.map(|v| v != 0),
+        prefer_official,
+        raw_model,
     }
 }
 

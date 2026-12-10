@@ -37,7 +37,7 @@ import {
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import ChatEmptyStart from "./ChatEmptyStart";
 import { effortDepth, effortTone } from "../effort-depth";
-import { firstCompleteTurnIndex } from "../conversation-tools";
+import { firstCompleteTurnIndex, sessionUsedModels } from "../conversation-tools";
 import { useAutoLoadOlder, wasPrepended } from "../auto-load-older";
 import { useReadingAnchor } from "../reading-anchor";
 import { resolveChatCwd, starterContextFor } from "../chat-empty-start";
@@ -2248,11 +2248,16 @@ export default function ChatSurface({
     />
   ) : null;
 
+  const sessionLastModel = useMemo(() => {
+    const used = sessionUsedModels(messages);
+    return used.length > 0 ? used[used.length - 1] : null;
+  }, [messages]);
   const modelControl =
     (launchPickOpen || resumePickOpen || launching) && onPickLaunch ? (
       <ChatModelMenu
         kind="launch"
         pick={launchPick!}
+        sessionModel={launchPick?.resumePick ? sessionLastModel : null}
         onAgent={onPickLaunch.agent}
         onProfile={onPickLaunch.profile}
         onModel={onPickLaunch.model}

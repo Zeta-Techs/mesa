@@ -5,6 +5,7 @@ import {
   fittedPtySize,
   lastWriteIsMesas,
   launchPtySize,
+  matchProfileResumeModel,
   resolveActiveSessionHolder,
   resolveResumeLaunch,
   resumeModelChoice,
@@ -309,5 +310,119 @@ test("resolveActiveSessionHolder：liveSessions 残留已关闭标签 id 时标 
       "sess-1",
     ),
     { holder: "tab-new", stale: true },
+  );
+});
+
+test("外部对话恢复（resolveResumeLaunch）：保留会话实际模型并匹配原账号，不误落默认第一个模型", () => {
+  const agyProfiles = [
+    {
+      id: "agy-gw",
+      agent: "agy",
+      baseUrl: "https://relay.example.com",
+      accountType: "api" as const,
+      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+    },
+    {
+      id: "agy-off",
+      agent: "agy",
+      baseUrl: null,
+      accountType: "official" as const,
+      models: ["gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-carbon-high", "claude-opus-5-5-high"],
+    },
+  ];
+  // 1) Antigravity Desktop 外部会话（gemini-4-carbon-high）：优先官方账号 + 精确命中带后缀 slug，effortEmbedded=true 防重复叠档
+  const deskPick = resolveResumeLaunch(
+    agyProfiles,
+    {
+      agentId: "agy",
+      sessionModel: "gemini-4-carbon",
+      sessionRawModel: "gemini-4-carbon-high",
+      preferOfficial: true,
+    },
+    [],
+    "agy-gw",
+  );
+  assert.equal(deskPick.profileId, "agy-off");
+  assert.equal(deskPick.model, "gemini-4-carbon-high");
+  assert.equal(deskPick.effortEmbedded, true);
+
+  // 2) Antigravity CLI 外部会话（gemini-4-carbon-high，非桌面端，默认走中转）：留在中转网关并精确选出 gemini-4-carbon（不误落 gemini-4-neon）
+  const cliPick = resolveResumeLaunch(
+    agyProfiles,
+    {
+      agentId: "agy",
+      sessionModel: "gemini-4-carbon",
+      sessionRawModel: "gemini-4-carbon-high",
+      preferOfficial: false,
+    },
+    [],
+    "agy-gw",
+  );
+  assert.equal(cliPick.profileId, "agy-gw");
+  assert.equal(cliPick.model, "gemini-4-carbon");
+  assert.equal(cliPick.effortEmbedded, undefined);
+
+  // 3) Claude 外部对话（claude-opus-5-5）：上次用的是 GLM，自动匹配含 claude-opus-5-5 的连接，不误显 glm-5.4
+  const claudeProfiles = [
+    { id: "glm", agent: "claude-code", baseUrl: "https://glm.example", accountType: "api" as const, models: ["glm-5.4", "glm-5.3"] },
+    { id: "off", agent: "claude-code", baseUrl: null, accountType: "official" as const, models: ["fable", "opus", "sonnet", "haiku"] },
+    { id: "claude", agent: "claude-code", baseUrl: "https://claude.example", accountType: "api" as const, models: ["claude-opus-5-5", "claude-sonnet-5-5"] },
+  ];
+  const aliases = { "claude-code": { opus: "claude-opus-5-5", fable: "claude-fable-5-2" } };
+  const claudePick = resolveResumeLaunch(
+    claudeProfiles,
+    {
+      agentId: "claude-code",
+      sessionModel: "claude-opus-5-5",
+      sessionRawModel: "claude-opus-5-5",
+      officialAliases: aliases,
+    },
+    [],
+    "glm",
+  );
+  assert.equal(claudePick.profileId, "claude");
+  assert.equal(claudePick.model, "claude-opus-5-5");
+
+  // 4) 仅配有官方账号的 Claude 外部对话：把 claude-opus-5-5 对回官方别名 opus（底栏经 officialModelLabel 展示完整名）
+  const claudeOffPick = resolveResumeLaunch(
+    [claudeProfiles[0], claudeProfiles[1]],
+    {
+      agentId: "claude-code",
+      sessionModel: "claude-opus-5-5",
+      officialAliases: aliases,
+    },
+    [],
+    "glm",
+  );
+  assert.equal(claudeOffPick.profileId, "off");
+  assert.equal(claudeOffPick.model, "opus");
+
+  // 5) 任何连接都不含该模型时，安全回落首个模型，不崩溃
+  const unmatched = resolveResumeLaunch(
+    [claudeProfiles[0]],
+    {
+      agentId: "claude-code",
+      sessionModel: "claude-opus-5-5",
+    },
+    [],
+    "glm",
+  );
+  assert.equal(unmatched.profileId, "glm");
+  assert.equal(unmatched.model, "glm-5.4");
+
+  // 6) matchProfileResumeModel 对空名单官方账号仍守住中转模型护栏
+  assert.equal(
+    matchProfileResumeModel(
+      { agentId: "codex", model: "deepseek-v4" },
+      { models: [], accountType: "official", baseUrl: null },
+    ),
+    undefined,
+  );
+  assert.deepEqual(
+    matchProfileResumeModel(
+      { agentId: "codex", model: "gpt-6.1-sol" },
+      { models: [], accountType: "official", baseUrl: null },
+    ),
+    { model: "gpt-6.1-sol", effortEmbedded: false },
   );
 });

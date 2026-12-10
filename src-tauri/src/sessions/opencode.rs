@@ -453,6 +453,7 @@ pub(super) fn opencode_message(
                 usage: None,
                 id: None,
                 cwd: None,
+                model: None,
             })
         }
         Some("assistant") => {
@@ -480,6 +481,12 @@ pub(super) fn opencode_message(
                     cnum("write"),
                 )
             });
+            let model = clean_model_name(
+                get_str(data, "modelID").or_else(|| {
+                    data.get("model")
+                        .and_then(|m| get_str(m, "modelID").or_else(|| get_str(m, "id")))
+                }),
+            );
             Some(ChatMessageDto {
                 role: "assistant".into(),
                 blocks,
@@ -487,6 +494,7 @@ pub(super) fn opencode_message(
                 usage,
                 id: None,
                 cwd: None,
+                model,
             })
         }
         _ => None,

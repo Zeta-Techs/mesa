@@ -80,9 +80,10 @@ import {
   codexSessionChannelChip,
   pickResumeProfile,
 } from "../resume-profile";
-import { resumeModelChoice } from "../terminal-resume";
+import { matchProfileResumeModel, resumeModelChoice } from "../terminal-resume";
+import { loadOfficialAliases } from "../store";
 import ConversationView from "../components/ConversationView";
-import { firstCompleteTurnIndex } from "../conversation-tools";
+import { firstCompleteTurnIndex, sessionUsedModels } from "../conversation-tools";
 import { useAutoLoadOlder } from "../auto-load-older";
 import { progressiveLimit, useProgressiveRows } from "../progressive-rows";
 import { dragSelection, edgeScrollStep } from "../drag-select";
@@ -680,13 +681,24 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
 
   /** 恢复用的兼容配置（codex 内联 provider 会话只认带 Base URL 的）；
    *  外部恢复命令需要它补 -c provider 定义（定义不含密钥） */
-  function resumeProfile(s: SessionMetaDto) {
+  function resumeProfile(
+    s: SessionMetaDto,
+    hint?: {
+      model?: string | null;
+      rawModel?: string | null;
+      preferOfficial?: boolean;
+      officialAliases?: Record<string, Record<string, string>>;
+    },
+  ) {
     const hidden = appSettings?.hiddenProfiles;
     if (s.profileId && !(hidden ?? []).includes(s.profileId)) {
       const exact = profiles.find((p) => p.id === s.profileId && p.agent === s.agent);
       if (exact) return exact;
     }
-    let wished = localStorage.getItem(`ccode.lastProfile.${s.agent}`);
+    let wished =
+      localStorage.getItem(`ccode.lastProfile.${s.agent}`) ||
+      appSettings?.defaultProfiles?.[s.agent] ||
+      null;
     try {
       const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
         | { agentId?: string; profileId?: string }
@@ -695,25 +707,50 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
     } catch {
       /* 损坏的本地记忆不阻断恢复 */
     }
-    return pickResumeProfile(
-      profiles,
-      s.agent,
-      s.provider,
-      wished,
-      hidden,
-      s.agent === "codex"
-        ? { officialConnected: codexOfficialConnected }
+    const hasHint = Boolean(hint?.model?.trim() || hint?.rawModel?.trim());
+    return pickResumeProfile(profiles, s.agent, s.provider, wished, hidden, {
+      ...(s.agent === "codex" ? { officialConnected: codexOfficialConnected } : {}),
+      preferOfficial: hint?.preferOfficial,
+      matchesModel: hasHint
+        ? (p) =>
+            Boolean(
+              matchProfileResumeModel(
+                {
+                  agentId: s.agent,
+                  model: hint?.model,
+                  rawModel: hint?.rawModel,
+                  officialAliases: hint?.officialAliases,
+                },
+                p,
+              ),
+            )
         : undefined,
-    );
+    });
   }
 
   function resumeBaseUrl(s: SessionMetaDto): string | null {
     return resumeProfile(s)?.baseUrl ?? null;
   }
 
-  function resumeModel(s: SessionMetaDto, sessionModel?: string | null): string | null {
-    const profile = resumeProfile(s);
-    const own = resumeModelChoice(sessionModel, profile);
+  function resumeModel(
+    s: SessionMetaDto,
+    sessionModel?: string | null,
+    opts?: {
+      profile?: ReturnType<typeof resumeProfile>;
+      rawModel?: string | null;
+      officialAliases?: Record<string, Record<string, string>>;
+    },
+  ): { model: string | null; effortEmbedded: boolean } {
+    const profile = opts?.profile !== undefined ? opts.profile : resumeProfile(s);
+    const own = matchProfileResumeModel(
+      {
+        agentId: s.agent,
+        model: sessionModel,
+        rawModel: opts?.rawModel,
+        officialAliases: opts?.officialAliases,
+      },
+      profile,
+    );
     if (own) return own;
     try {
       const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
@@ -724,12 +761,12 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
         (!last.profileId || last.profileId === profile?.id)
       ) {
         const picked = resumeModelChoice(last.model, profile);
-        if (picked) return picked;
+        if (picked) return { model: picked, effortEmbedded: false };
       }
     } catch {
       /* 损坏的本地记忆不阻断恢复 */
     }
-    return profile?.models?.[0] ?? null;
+    return { model: profile?.models?.[0] ?? null, effortEmbedded: false };
   }
 
   /** A2. 复制恢复命令（cc-switch 风格）：粘贴到任意终端即可恢复该会话 */
@@ -779,12 +816,31 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
   /** A3. 在外部终端应用（Ghostty/iTerm/终端）中恢复会话（弹窗确认目录、模型与完全访问权限） */
   async function resumeExternal(s: SessionMetaDto, initialFullAccess?: boolean) {
     try {
-      const config = await invoke<{ model: string | null; effort: string | null }>("session_resume_config", {
-        agent: s.agent,
-        sessionId: s.sessionId,
-        filePath: s.filePath,
-      }).catch(() => null);
-      const prof = resumeProfile(s) ?? null;
+      const [config, officialAliases] = await Promise.all([
+        invoke<{
+          model: string | null;
+          effort: string | null;
+          preferOfficial?: boolean;
+          rawModel?: string | null;
+        }>("session_resume_config", {
+          agent: s.agent,
+          sessionId: s.sessionId,
+          filePath: s.filePath,
+        }).catch(() => null),
+        loadOfficialAliases().catch(() => ({})),
+      ]);
+      const prof =
+        resumeProfile(s, {
+          model: config?.model,
+          rawModel: config?.rawModel,
+          preferOfficial: config?.preferOfficial,
+          officialAliases,
+        }) ?? null;
+      const picked = resumeModel(s, config?.model, {
+        profile: prof,
+        rawModel: config?.rawModel,
+        officialAliases,
+      });
       setExternalDialogTarget({
         kind: "resume",
         agentId: s.agent,
@@ -792,10 +848,10 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
         title: tidySessionTitle(s).title,
         initialCwd: s.cwd ?? s.projectPath,
         profile: prof,
-        initialModel: resumeModel(s, config?.model) ?? null,
-        initialEffort: config?.effort ?? null,
+        initialModel: picked.model,
+        initialEffort: picked.effortEmbedded ? null : (config?.effort ?? null),
         provider: s.provider ?? null,
-        baseUrl: resumeBaseUrl(s) ?? null,
+        baseUrl: prof?.baseUrl ?? null,
         initialFullAccess,
       });
     } catch (e) {
@@ -3150,6 +3206,24 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     ⇄ 接自 {agentLabel(selected.handoffFromAgent)}
                   </span>
                 )}
+                {(() => {
+                  const usedModels = sessionUsedModels(messages);
+                  if (usedModels.length === 0) return null;
+                  const latest = usedModels[usedModels.length - 1];
+                  const extra = usedModels.length - 1;
+                  return (
+                    <span
+                      className="max-w-52 shrink-0 truncate rounded-sm bg-inset px-1.5 py-0.5 font-mono text-micro text-l3"
+                      title={
+                        extra > 0
+                          ? `本对话用过的模型：${usedModels.join(" → ")}`
+                          : `本对话使用模型：${latest}`
+                      }
+                    >
+                      {extra > 0 ? `${latest} +${extra}` : latest}
+                    </span>
+                  );
+                })()}
                 <span
                   className="min-w-0 truncate font-mono text-l4"
                   title={

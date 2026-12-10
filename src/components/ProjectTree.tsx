@@ -158,7 +158,8 @@ import { tidySessionTitle } from "../session-title";
 import { openConversation, openQuickChat, prefetchConversation, scratchDir } from "../quick-chat-launch";
 import { projectResumeProfileId } from "../project-agents";
 import { pickResumeProfile } from "../resume-profile";
-import { resumeModelChoice } from "../terminal-resume";
+import { matchProfileResumeModel, resumeModelChoice } from "../terminal-resume";
+import { loadOfficialAliases } from "../store";
 import { startProjectChat } from "./AskAiModal";
 import { imeBlocksEnter } from "../ime-guard";
 import { compactRelTime, relTime } from "../rel-time";
@@ -854,8 +855,9 @@ export default function ProjectTree({
     initialFullAccess?: boolean,
   ) {
     try {
-      const hidden = useAppStore.getState().settings?.hiddenProfiles;
-      const [run, config, codexStatus] = await Promise.all([
+      const settings = useAppStore.getState().settings;
+      const hidden = settings?.hiddenProfiles;
+      const [run, config, codexStatus, officialAliases] = await Promise.all([
         s.profileId
           ? Promise.resolve(null)
           : invoke<RunDto | null>("run_find", {
@@ -863,7 +865,12 @@ export default function ProjectTree({
               agent: s.agent,
               sessionId: s.sessionId,
             }).catch(() => null),
-        invoke<{ model: string | null; effort: string | null }>("session_resume_config", {
+        invoke<{
+          model: string | null;
+          effort: string | null;
+          preferOfficial?: boolean;
+          rawModel?: string | null;
+        }>("session_resume_config", {
           agent: s.agent,
           sessionId: s.sessionId,
           filePath: s.filePath,
@@ -871,6 +878,7 @@ export default function ProjectTree({
         s.agent === "codex"
           ? invoke<{ connected: boolean }>("official_account_status", { agentId: "codex" }).catch(() => null)
           : Promise.resolve(null),
+        loadOfficialAliases().catch(() => ({})),
       ]);
       const ownId = s.profileId ?? run?.profileId;
       const own =
@@ -879,7 +887,10 @@ export default function ProjectTree({
           : undefined;
       let wishedId = project ? projectResumeProfileId(profiles, project, s.agent) : undefined;
       if (!wishedId) {
-        wishedId = localStorage.getItem(`ccode.lastProfile.${s.agent}`) ?? undefined;
+        wishedId =
+          localStorage.getItem(`ccode.lastProfile.${s.agent}`) ??
+          settings?.defaultProfiles?.[s.agent] ??
+          undefined;
         try {
           const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
             | { agentId?: string; profileId?: string }
@@ -889,16 +900,27 @@ export default function ProjectTree({
           /* 损坏的本地记忆不阻断恢复 */
         }
       }
+      const hasSessionHint = Boolean(config?.model?.trim() || config?.rawModel?.trim());
       const profile =
         own ??
-        pickResumeProfile(
-          profiles,
-          s.agent,
-          s.provider,
-          wishedId,
-          hidden,
-          s.agent === "codex" && codexStatus ? { officialConnected: codexStatus.connected } : undefined,
-        );
+        pickResumeProfile(profiles, s.agent, s.provider, wishedId, hidden, {
+          ...(s.agent === "codex" && codexStatus ? { officialConnected: codexStatus.connected } : {}),
+          preferOfficial: config?.preferOfficial,
+          matchesModel: hasSessionHint
+            ? (p) =>
+                Boolean(
+                  matchProfileResumeModel(
+                    {
+                      agentId: s.agent,
+                      model: config?.model,
+                      rawModel: config?.rawModel,
+                      officialAliases,
+                    },
+                    p,
+                  ),
+                )
+            : undefined,
+        });
       let fallbackModel: string | undefined;
       try {
         const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
@@ -910,7 +932,16 @@ export default function ProjectTree({
       } catch {
         /* 损坏的本地记忆不阻断恢复 */
       }
-      const model = resumeModelChoice(config?.model, profile) ?? fallbackModel ?? profile?.models?.[0] ?? null;
+      const matched = matchProfileResumeModel(
+        {
+          agentId: s.agent,
+          model: config?.model,
+          rawModel: config?.rawModel,
+          officialAliases,
+        },
+        profile,
+      );
+      const model = matched?.model ?? fallbackModel ?? profile?.models?.[0] ?? null;
       setExternalDialogTarget({
         kind: "resume",
         agentId: s.agent,
@@ -919,7 +950,7 @@ export default function ProjectTree({
         initialCwd: s.cwd ?? s.projectPath,
         profile: profile ?? null,
         initialModel: model,
-        initialEffort: config?.effort ?? null,
+        initialEffort: matched?.effortEmbedded ? null : (config?.effort ?? null),
         provider: s.provider ?? null,
         baseUrl: profile?.baseUrl ?? null,
         initialFullAccess,

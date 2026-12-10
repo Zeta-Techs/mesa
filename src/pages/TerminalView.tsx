@@ -199,7 +199,8 @@ import { wireWorkspaceLaunchGuard } from "../pipeline-start";
 import { projectChatLaunch } from "../project-agents";
 import type { DirPick } from "../components/ChatProjectPicker";
 import { skipDisconnectedOfficial } from "../resume-profile";
-import { fittedPtySize } from "../terminal-resume";
+import { fittedPtySize, matchProfileResumeModel } from "../terminal-resume";
+import { cachedOfficialAliases } from "../store";
 import { deferUnlessRemounted } from "../unmount-guard";
 import {
   allowSpawn,
@@ -1214,7 +1215,8 @@ export const TerminalView = memo(function TerminalView({
   selectedProfileRef.current = selectedProfile;
   // 换 profile 时保留了手填模型：说明行据此提示「仍按原样注入」（选中预设即消）
   const [modelKept, setModelKept] = useState(false);
-  // 官方账号：丢掉上次中转留下的 DeepSeek 等模型，避免 -m 进 ChatGPT 通道
+  // 官方账号：丢掉上次中转留下的 DeepSeek 等模型，避免 -m 进 ChatGPT 通道；
+  // 若 cur 是完整型号或基名且能对回官方别名/后缀条目（如 claude-opus-5-5 → opus），保留映射结果
   useEffect(() => {
     if (running || !selectedProfile || selectedProfile.accountType !== "official")
       return;
@@ -1224,7 +1226,13 @@ export const TerminalView = memo(function TerminalView({
       !officialModelAllowed(agentId, cur) ||
       (selectedProfile.models.length > 0 && !selectedProfile.models.includes(cur))
     ) {
-      setModel(selectedProfile.models[0] ?? "");
+      const matched = officialModelAllowed(agentId, cur)
+        ? matchProfileResumeModel(
+            { agentId, model: cur, officialAliases: cachedOfficialAliases() },
+            selectedProfile,
+          )
+        : undefined;
+      setModel(matched?.model ?? selectedProfile.models[0] ?? "");
       setModelKept(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

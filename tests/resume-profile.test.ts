@@ -171,3 +171,48 @@ test("软停用：全被停用时回落含停用项的池，不拦死", () => {
     "p-b",
   );
 });
+
+test("外部官方桌面端会话（preferOfficial）：优先匹配官方账号而非中转网关", () => {
+  const agyProfiles = [
+    { id: "agy-gw", agent: "agy", baseUrl: "https://relay.example.com", accountType: "api" as const },
+    { id: "agy-off", agent: "agy", baseUrl: null, accountType: "official" as const },
+  ];
+  assert.equal(
+    pickResumeProfile(agyProfiles, "agy", null, "agy-gw", [], { preferOfficial: true })?.id,
+    "agy-off",
+  );
+  // 没有官方账号时回落中转，不拦死
+  assert.equal(
+    pickResumeProfile([agyProfiles[0]], "agy", null, "agy-gw", [], { preferOfficial: true })?.id,
+    "agy-gw",
+  );
+});
+
+test("外部会话按模型择优（matchesModel）：wishedId 不含原模型时自动切到支持该模型的兼容连接", () => {
+  const claudeProfiles = [
+    { id: "glm", agent: "claude-code", baseUrl: "https://glm.example", accountType: "api" as const, models: ["glm-5.4"] },
+    { id: "off", agent: "claude-code", baseUrl: null, accountType: "official" as const, models: ["fable", "opus"] },
+    { id: "claude", agent: "claude-code", baseUrl: "https://claude.example", accountType: "api" as const, models: ["claude-opus-5-5"] },
+  ];
+  // wishedId=glm 不含 claude-opus-5-5，官方未确认登录时优先支持该模型的 API 网关
+  assert.equal(
+    pickResumeProfile(claudeProfiles, "claude-code", null, "glm", [], {
+      matchesModel: (p) => p.models.includes("claude-opus-5-5") || p.models.includes("opus"),
+    })?.id,
+    "claude",
+  );
+  // 只有官方账号支持该模型时落到官方账号
+  assert.equal(
+    pickResumeProfile([claudeProfiles[0], claudeProfiles[1]], "claude-code", null, "glm", [], {
+      matchesModel: (p) => p.models.includes("opus"),
+    })?.id,
+    "off",
+  );
+  // wishedId 本身支持该模型时保持 wishedId 不变
+  assert.equal(
+    pickResumeProfile(claudeProfiles, "claude-code", null, "off", [], {
+      matchesModel: (p) => p.models.includes("claude-opus-5-5") || p.models.includes("opus"),
+    })?.id,
+    "off",
+  );
+});

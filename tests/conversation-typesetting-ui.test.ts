@@ -229,3 +229,36 @@ test("最后一条助手消息的操作图标常显并带相对时间，更早�
     await ui.close();
   }
 });
+
+test("助手回复底栏轻标本轮实际所用模型，无模型记录时不占位", async () => {
+  const ui = await mount();
+  try {
+    const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+    const earlier = new Date(Date.now() - 40 * 60_000).toISOString();
+    const msgs = [
+      { role: "user", blocks: [block("text", "一")], timestamp: earlier, usage: null },
+      { role: "assistant", blocks: [block("text", "答一")], timestamp: earlier, usage: null, model: "gemini-4-carbon-high" },
+      { role: "user", blocks: [block("text", "二")], timestamp: recent, usage: null },
+      { role: "assistant", blocks: [block("text", "答二")], timestamp: recent, usage: null, model: "gemini-4-neon-xhigh" },
+    ];
+    await ui.render({ messages: msgs, onForkHere: () => {}, onQuote: () => {} });
+    const pinned = ui.el.querySelector('[data-chat-actions="pinned"]');
+    assert.ok(pinned);
+    assert.equal(pinned.querySelector("[data-chat-model]")?.textContent, "gemini-4-neon-xhigh");
+    assert.equal(pinned.querySelector("[data-chat-model]")?.getAttribute("title"), "本轮由 gemini-4-neon-xhigh 回复");
+    const hoverModels = Array.from(ui.el.querySelectorAll('[data-chat-actions="hover"] [data-chat-model]'));
+    assert.equal(hoverModels.length, 1);
+    assert.equal(hoverModels[0].textContent, "gemini-4-carbon-high");
+
+    // 无 model 字段时不渲染模型标注
+    await ui.render({
+      messages: [
+        { role: "user", blocks: [block("text", "无模型")], timestamp: recent, usage: null },
+        { role: "assistant", blocks: [block("text", "回")], timestamp: recent, usage: null },
+      ],
+    });
+    assert.equal(ui.el.querySelectorAll("[data-chat-model]").length, 0);
+  } finally {
+    await ui.close();
+  }
+});

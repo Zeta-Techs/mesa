@@ -734,6 +734,7 @@ mod tests {
             usage: None,
             id: None,
             cwd: None,
+            model: None,
         }
     }
 

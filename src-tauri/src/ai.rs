@@ -6759,6 +6759,7 @@ ERROR: Your access token could not be refreshed because your refresh token was r
             usage: None,
             id: None,
             cwd: None,
+            model: None,
         }
     }
 

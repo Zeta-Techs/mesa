@@ -13,7 +13,9 @@
  *    静默换成上次的网关。渠道和这条会话不一致时预填绑定、不自动启动。
  */
 
-import { pickResumeProfile } from "./resume-profile.ts";
+import { isOfficialProfile, pickResumeProfile } from "./resume-profile.ts";
+import { officialModelAllowed } from "./model-switch.ts";
+import { matchOfficialModelAlias, type OfficialAliasTable } from "./official-model-names.ts";
 
 export interface HolderTabLike {
   id: string;
@@ -94,17 +96,101 @@ export interface ResumeLaunchRequest {
   provider?: string | null;
   /** 调用方显式指定的配置（runId 恢复带出的原配置） */
   profileId?: string;
+  /** 调用方显式指定的模型（直接保留） */
   model?: string;
+  /** 会话文件记录的上一轮模型（经连接名单 / 官方别名 / 思考档后缀匹配，不命中时才回落连接默认） */
+  sessionModel?: string | null;
+  /** 会话文件原始模型名（如 agy `gemini-4-neon-xhigh`），用于精确命中官方带后缀名单 */
+  sessionRawModel?: string | null;
+  /** 外部官方桌面端会话（如 Antigravity Desktop），无自有 profileId 时优先匹配官方账号 */
+  preferOfficial?: boolean;
+  /** 官方模型别名表（用于把完整模型名对回 `opus` / `flash` 等官方简称） */
+  officialAliases?: OfficialAliasTable | null;
   autoLaunchProfileId?: string | null;
 }
 
 export interface ResumeLaunchPick {
   profileId: string;
   model: string;
+  /** true = 命中带思考档后缀的模型名（如 agy 官方 `gemini-4-neon-xhigh`），调用方不再重复叠加同名 effort */
+  effortEmbedded?: boolean;
   /** true = 原配置失效：只预填不自动启动，UI 需提示用户重选 */
   reselectNeeded: boolean;
   /** 项目默认能显示，但和这条会话上次的 Codex 渠道不同：预填默认，不自动启动 */
   channelChanged?: boolean;
+}
+
+export interface ResumeModelMatch {
+  model: string;
+  effortEmbedded: boolean;
+}
+
+/**
+ * 把会话记录的模型（基础名 + 原始带后缀名）匹配到目标连接的模型名单：
+ * 1) 名单为空：官方账号仍过 `officialModelAllowed` 防中转模型误入，通过即原样返回；
+ * 2) 名单含带后缀原始名（如 agy 官方 `gemini-4-neon-xhigh`）：直接命中并标记 `effortEmbedded`；
+ * 3) 名单含基础名（如中转网关 `gemini-4-neon`、`claude-opus-5-5`）：精确命中；
+ * 4) 官方账号尝试别名反查（如 `claude-opus-5-5` → `opus`、`gemini-3.8-flash` → `flash`）；
+ * 5) agy 官方按 `<base>-*` 匹配同族条目（由外层 effort 覆盖实际档位）。
+ */
+export function matchProfileResumeModel(
+  input: {
+    agentId: string;
+    model?: string | null;
+    rawModel?: string | null;
+    officialAliases?: OfficialAliasTable | null;
+  },
+  profile: {
+    models: readonly string[];
+    accountType?: string | null;
+    baseUrl?: string | null;
+  } | null | undefined,
+): ResumeModelMatch | undefined {
+  const model = input.model?.trim() ?? "";
+  const rawModel = input.rawModel?.trim() ?? "";
+  if (!profile || (!model && !rawModel)) return undefined;
+  const official = isOfficialProfile(profile);
+  const primary = model || rawModel;
+  if (profile.models.length === 0) {
+    if (official && !officialModelAllowed(input.agentId, primary)) return undefined;
+    return { model: primary, effortEmbedded: false };
+  }
+  const findCI = (needle: string) => {
+    const low = needle.toLowerCase();
+    return profile.models.find((m) => m.trim().toLowerCase() === low);
+  };
+  if (rawModel && rawModel.toLowerCase() !== model.toLowerCase()) {
+    const rawHit = findCI(rawModel);
+    if (rawHit) return { model: rawHit, effortEmbedded: true };
+  }
+  if (model) {
+    const hit = findCI(model);
+    if (hit) return { model: hit, effortEmbedded: false };
+  }
+  if (rawModel) {
+    const rawHit = findCI(rawModel);
+    if (rawHit) {
+      return {
+        model: rawHit,
+        effortEmbedded: Boolean(model && rawModel.toLowerCase() !== model.toLowerCase()),
+      };
+    }
+  }
+  if (official) {
+    const aliased = matchOfficialModelAlias(
+      input.agentId,
+      primary,
+      profile.models,
+      input.officialAliases,
+    );
+    if (aliased) return { model: aliased, effortEmbedded: false };
+    if (input.agentId === "agy" && model) {
+      const prefix = `${model.toLowerCase()}-`;
+      const sibling = profile.models.find((m) => m.trim().toLowerCase().startsWith(prefix));
+      if (sibling) return { model: sibling, effortEmbedded: false };
+    }
+  }
+  return undefined;
 }
 
 export function resolveResumeLaunch<
@@ -123,6 +209,29 @@ export function resolveResumeLaunch<
   lastProfileId?: string | null,
 ): ResumeLaunchPick {
   const hidden = hiddenIds ?? [];
+  const hasSessionHint = Boolean(req.sessionModel?.trim() || req.sessionRawModel?.trim());
+  const matchFor = (p: T | null | undefined): ResumeModelMatch | undefined =>
+    hasSessionHint
+      ? matchProfileResumeModel(
+          {
+            agentId: req.agentId,
+            model: req.sessionModel,
+            rawModel: req.sessionRawModel,
+            officialAliases: req.officialAliases,
+          },
+          p,
+        )
+      : undefined;
+  const pickModel = (p: T | null | undefined): { model: string; effortEmbedded?: boolean } => {
+    if (req.model) return { model: req.model };
+    const matched = matchFor(p);
+    if (matched) {
+      return matched.effortEmbedded
+        ? { model: matched.model, effortEmbedded: true }
+        : { model: matched.model };
+    }
+    return { model: p?.models[0] ?? "" };
+  };
   const preferredId = req.autoLaunchProfileId?.trim();
   if (preferredId) {
     const preferred = profiles.find(
@@ -138,7 +247,7 @@ export function resolveResumeLaunch<
       );
       return {
         profileId: preferred.id,
-        model: req.model ?? preferred.models[0] ?? "",
+        ...pickModel(preferred),
         reselectNeeded: false,
         channelChanged: channelPick?.id !== preferred.id,
       };
@@ -151,7 +260,7 @@ export function resolveResumeLaunch<
     if (orig && !hidden.includes(orig.id)) {
       return {
         profileId: orig.id,
-        model: req.model ?? orig.models[0] ?? "",
+        ...pickModel(orig),
         reselectNeeded: false,
       };
     }
@@ -163,10 +272,14 @@ export function resolveResumeLaunch<
     req.provider,
     lastProfileId,
     hiddenIds,
+    {
+      preferOfficial: req.preferOfficial,
+      matchesModel: hasSessionHint ? (p) => Boolean(matchFor(p)) : undefined,
+    },
   );
   return {
     profileId: pick?.id ?? "",
-    model: pick?.models[0] ?? "",
+    ...pickModel(pick),
     reselectNeeded: false,
   };
 }

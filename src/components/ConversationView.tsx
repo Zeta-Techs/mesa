@@ -471,6 +471,12 @@ export default function ConversationView({
       [...sources].reverse().find((src) => src.timestamp)?.timestamp ??
       null;
     const when = align === "left" ? shortWhen(ts, nowMs) : "";
+    const turnModel =
+      align === "left"
+        ? (m.model?.trim() ||
+            [...sources].reverse().find((src) => src.model?.trim())?.model?.trim() ||
+            null)
+        : null;
     const checkpoint =
       align === "right" && onRewindTurn && checkpoints?.length
         ? checkpointForUserTurn(checkpoints, userTurnIndex, text, hasOlder)
@@ -565,13 +571,26 @@ export default function ConversationView({
             <Bookmark size={13} strokeWidth={1.85} fill={isMarked ? "currentColor" : "none"} aria-hidden="true" />
           </button>
         )}
-        {when && (
+        {(when || turnModel) && (
           <span
-            data-chat-time="1"
-            title={absTime(ts) || undefined}
-            className={`ml-1.5 select-none text-xs tabular-nums text-l4 ${secondaryCls}`}
+            data-chat-meta="1"
+            className={`ml-1.5 inline-flex min-w-0 items-center gap-1 select-none text-xs text-l4 ${secondaryCls}`}
           >
-            {when}
+            {when && (
+              <span data-chat-time="1" title={absTime(ts) || undefined} className="shrink-0 tabular-nums">
+                {when}
+              </span>
+            )}
+            {when && turnModel && <span aria-hidden="true">·</span>}
+            {turnModel && (
+              <span
+                data-chat-model="1"
+                title={`本轮由 ${turnModel} 回复`}
+                className="max-w-[16rem] truncate font-mono text-micro"
+              >
+                {turnModel}
+              </span>
+            )}
           </span>
         )}
       </div>

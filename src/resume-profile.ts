@@ -111,7 +111,13 @@ export function pickResumeProfile<
   provider: string | null | undefined,
   wishedId: string | null | undefined,
   hiddenIds?: readonly string[],
-  opts?: { officialConnected?: boolean },
+  opts?: {
+    officialConnected?: boolean;
+    /** 外部官方桌面端会话（如 Antigravity Desktop）：优先匹配官方账号而非中转网关 */
+    preferOfficial?: boolean;
+    /** 按会话实际用过的模型择优：wishedId 不含此模型时，优先挑兼容池里支持它的连接 */
+    matchesModel?: (profile: T) => boolean;
+  },
 ): T | null {
   const all = profiles.filter((p) => p.agent === agentId);
   const gateways = all.filter((p) => !!p.baseUrl?.trim());
@@ -158,6 +164,8 @@ export function pickResumeProfile<
             ? gateways
             : all;
     }
+  } else if (opts?.preferOfficial && officials.length > 0) {
+    compat = officials;
   } else {
     compat = all;
   }
@@ -165,5 +173,14 @@ export function pickResumeProfile<
   const pool = compat.length > 0 ? compat : all;
   const visible = pool.filter((p) => !(hiddenIds ?? []).includes(p.id));
   const finalPool = visible.length > 0 ? visible : pool;
-  return finalPool.find((p) => p.id === wishedId) ?? finalPool[0] ?? null;
+  const wished = wishedId ? finalPool.find((p) => p.id === wishedId) : undefined;
+  if (opts?.matchesModel) {
+    if (wished && opts.matchesModel(wished)) return wished;
+    const matched = finalPool.filter(opts.matchesModel);
+    if (matched.length > 0) {
+      if (opts.preferOfficial || agentId === "codex") return matched[0];
+      return skipDisconnectedOfficial(matched, opts.officialConnected)[0] ?? matched[0];
+    }
+  }
+  return wished ?? finalPool[0] ?? null;
 }

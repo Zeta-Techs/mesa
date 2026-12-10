@@ -151,6 +151,9 @@ pub struct ChatMessageDto {
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// 本条回复实际使用的模型名（来自会话记录；过滤 `<synthetic>` / 内部占位枚举等）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,6 +183,25 @@ pub fn text_block(text: String) -> BlockDto {
     }
 }
 
+/// 规范化会话记录里的模型名：去空白与 `mesa/` 前缀，剔除 `<synthetic>`、空值、`None`、
+/// 内部枚举占位（`MODEL_*`）及 Mesa 合成的 Kimi 占位别名。
+pub fn clean_model_name(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    let trimmed = raw.strip_prefix("mesa/").unwrap_or(raw).trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed == "<synthetic>"
+        || trimmed == "__kimi_env_model__"
+        || (trimmed.starts_with("MODEL_")
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
 pub fn push_tool_result(msgs: &mut Vec<ChatMessageDto>, blocks: Vec<BlockDto>, ts: Option<String>) {
     if let Some(last) = msgs.last_mut() {
         if last.role == "assistant" {
@@ -194,6 +216,7 @@ pub fn push_tool_result(msgs: &mut Vec<ChatMessageDto>, blocks: Vec<BlockDto>, t
         usage: None,
         id: None,
         cwd: None,
+        model: None,
     });
 }
 

@@ -45,7 +45,9 @@ const bundle = await build({
             export const useAppStore = Object.assign((sel) => sel(st()), {
               getState: st,
               setState: (p) => Object.assign(st(), typeof p === "function" ? p(st()) : p),
-            });`,
+            });
+            export const loadOfficialAliases = async () => ({});
+            export const cachedOfficialAliases = () => ({});`,
           loader: "js",
         }));
         b.onLoad({ filter: /^launch$/, namespace: "stub" }, () => ({

@@ -881,6 +881,8 @@ export interface ChatMessageDto {
   id?: string;
   /** 写这条回复时 Agent 所在目录（Claude 每行 cwd，它 cd 过就变）：回复里的相对路径按它解析，没有就用会话目录 */
   cwd?: string;
+  /** 本条回复实际使用的模型名（来自会话记录；工具行 / 未记录时不带） */
+  model?: string | null;
   /** 仅前端乐观消息：上一轮还在生成时发出、CLI 排队待处理（会话文件记下后由解析结果替换，不再带这个标记） */
   queued?: boolean;
 }

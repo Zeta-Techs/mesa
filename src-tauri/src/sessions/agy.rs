@@ -1205,6 +1205,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
     let steps = agy_dedup_steps(lines);
     let mut msgs: Vec<ChatMessageDto> = Vec::new();
     let mut pending_calls: VecDeque<String> = VecDeque::new();
+    let mut current_model: Option<String> = None;
     for v in steps {
         let ts = get_str(&v, "created_at").and_then(agy_normalize_timestamp);
         let step_id = v
@@ -1213,6 +1214,13 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
             .map(|n| n.to_string());
         match get_str(&v, "type") {
             Some("USER_INPUT") => {
+                if let Some(c) = get_str(&v, "content") {
+                    if let Some(next_model) = crate::usage::agy_extract_model_change(c) {
+                        if let Some(clean) = clean_model_name(Some(&next_model)) {
+                            current_model = Some(clean);
+                        }
+                    }
+                }
                 let media_paths = agy_extract_media_paths(&v);
                 let user_text = get_str(&v, "content").and_then(agy_extract_user_text);
                 let Some(text) = agy_merge_media_lines(&media_paths, user_text) else {
@@ -1226,6 +1234,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: step_id,
                     cwd: None,
+                    model: None,
                 });
             }
             Some("PLANNER_RESPONSE") => {
@@ -1273,6 +1282,13 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                     }
                 }
                 if !blocks.is_empty() {
+                    let step_model = get_str(&v, "model")
+                        .filter(|m| !m.is_empty() && !crate::usage::agy_is_model_enum(m))
+                        .map(crate::usage::agy_normalize_model_selection)
+                        .and_then(|m| clean_model_name(Some(&m)));
+                    if let Some(ref m) = step_model {
+                        current_model = Some(m.clone());
+                    }
                     msgs.push(ChatMessageDto {
                         role: "assistant".into(),
                         blocks,
@@ -1280,6 +1296,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                         usage: agy_step_usage(&v),
                         id: step_id,
                         cwd: None,
+                        model: step_model.or_else(|| current_model.clone()),
                     });
                 }
             }
@@ -1602,6 +1619,7 @@ pub(crate) fn agy_parse_fts_db(db_path: &Path, cid: &str) -> Vec<ChatMessageDto>
             usage: None,
             id: Some(step_idx.to_string()),
             cwd: None,
+            model: None,
         })
         .collect()
 }

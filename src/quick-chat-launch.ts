@@ -8,7 +8,7 @@
  * 刻意不做的事：不建项目、不建工作区、不写 `.ccode`、不注册、不选模板、不落 TASK.md；随手聊目录不 git init。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { sessionRuntimeKey, useAppStore } from "./store";
+import { loadOfficialAliases, sessionRuntimeKey, useAppStore } from "./store";
 import { AGENTS, type ConversationPageDto, type ProjectDto, type RunDto, type SessionMetaDto } from "./types";
 import {
   OneShotPrefetch,
@@ -25,7 +25,6 @@ import { resumeAsReadOnly, resumeSessionReuseKey } from "./chat-permission";
 import {
   lastWriteIsMesas,
   resolveActiveSessionHolder,
-  resumeModelChoice,
   resumeProfileChoice,
 } from "./terminal-resume";
 import {
@@ -194,9 +193,17 @@ export async function openChatWithProfile(profile: {
   await openBlankChat(chatChoiceForProfile(profile), true);
 }
 
+type SessionResumeConfig = {
+  model: string | null;
+  effort: string | null;
+  nativeMode?: boolean | null;
+  preferOfficial?: boolean;
+  rawModel?: string | null;
+};
+
 type ResumeLookup = {
   run: RunDto | null;
-  config: { model: string | null; effort: string | null; nativeMode?: boolean | null } | null;
+  config: SessionResumeConfig | null;
   /** 调用方没给项目连接预填时按会话目录现找（工作台「最近对话」、对话页「继续」不知道项目） */
   projects: ProjectDto[];
 };
@@ -220,12 +227,13 @@ async function fetchResumeLookup(s: SessionMetaDto): Promise<ResumeLookup> {
       agent: s.agent,
       sessionId: s.sessionId,
     }).catch(() => null),
-    invoke<{ model: string | null; effort: string | null; nativeMode?: boolean | null }>("session_resume_config", {
+    invoke<SessionResumeConfig>("session_resume_config", {
       agent: s.agent,
       sessionId: s.sessionId,
       filePath: s.filePath,
     }).catch(() => null),
     invoke<ProjectDto[]>("list_projects").catch(() => []),
+    loadOfficialAliases().catch(() => ({})),
   ]);
   return { run, config, projects };
 }
@@ -397,7 +405,6 @@ export function resumeSessionInTerminal(
       profiles,
       hidden: settings?.hiddenProfiles,
     });
-    const chosen = profiles.find((p) => p.id === (choice.profileId ?? choice.autoLaunchProfileId));
     const reuseKey = resumeSessionReuseKey(s, run?.reuseKey);
     const isDiscuss = resumeAsReadOnly(run);
     const isReader = Boolean(s.reader || reuseKey.startsWith("reader:"));
@@ -420,7 +427,9 @@ export function resumeSessionInTerminal(
       runId: run?.id,
       taskId: run?.taskId || undefined,
       ...choice,
-      model: resumeModelChoice(config?.model, chosen),
+      sessionModel: config?.model ?? null,
+      sessionRawModel: config?.rawModel ?? null,
+      preferOfficial: config?.preferOfficial || undefined,
       effort: config?.effort?.trim() || null,
       resumeLazy: opts?.lazy || undefined,
       split: opts?.split || undefined,

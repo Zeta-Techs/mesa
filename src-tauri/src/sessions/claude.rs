@@ -415,6 +415,7 @@ pub(super) fn push_claude_user_string(
                 usage: None,
                 id,
                 cwd: None,
+                model: None,
             });
         }
     } else if !s.trim().is_empty() && !is_claude_interrupt_marker(s) {
@@ -425,6 +426,7 @@ pub(super) fn push_claude_user_string(
             usage: None,
             id,
             cwd: None,
+            model: None,
         });
     }
 }
@@ -637,6 +639,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                 usage: None,
                                 id: get_str(&v, "uuid").map(String::from),
                                 cwd: None,
+                                model: None,
                             });
                         }
                     }
@@ -721,6 +724,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: msg.get("usage").map(claude_usage),
                     id: get_str(&v, "uuid").map(String::from),
                     cwd: get_str(&v, "cwd").map(String::from),
+                    model: clean_model_name(get_str(msg, "model")),
                 });
             }
             _ => {} // summary / ai-title / file-history-snapshot 等非对话类型

@@ -123,6 +123,7 @@ import {
   resumeProfileChoice,
   shouldRelaunchResumeTab,
 } from "../terminal-resume";
+import { cachedOfficialAliases } from "../store";
 import { toast } from "../toast";
 import { CROSS_REVIEW_KEY_PREFIX, crossReviewDoneText } from "../cross-review";
 import type { ChecksDto } from "../research-checks";
@@ -3266,9 +3267,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const launchAgentId = pt.agentId ?? pt.resume?.agentId;
       let profileId = pt.profileId;
       let model = pt.model;
+      let effort = pt.effort ?? null;
       // 列表里点开的对话（resumeLazy）只摆记录、不起进程，发第一句才接回
       let autoStart = (!!pt.resume && !pt.resumeLazy) || !!pt.autoStart;
       if (pt.resume && launchAgentId) {
+        const wishedProfileId =
+          safeLocalGet(`ccode.lastProfile.${pt.resume.agentId}`) ||
+          appSettings?.defaultProfiles?.[pt.resume.agentId] ||
+          null;
         const pick = resolveResumeLaunch(
           profiles,
           {
@@ -3276,13 +3282,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             provider: pt.resume.provider,
             profileId: pt.profileId,
             model: pt.model,
+            sessionModel: pt.sessionModel,
+            sessionRawModel: pt.sessionRawModel,
+            preferOfficial: pt.preferOfficial,
+            officialAliases: cachedOfficialAliases(),
             autoLaunchProfileId: pt.autoLaunchProfileId,
           },
           appSettings?.hiddenProfiles,
-          safeLocalGet(`ccode.lastProfile.${pt.resume.agentId}`),
+          wishedProfileId,
         );
         profileId = pick.profileId;
         model = pick.model;
+        if (pick.effortEmbedded) effort = null;
         if (pick.reselectNeeded) {
           // 原配置已删除/停用：不静默替换成别的——只预填、不自动启动，
           // 由用户在启动栏确认或重选后手动启动
@@ -3345,6 +3356,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       initialAgentId: launchAgentId ?? t.initialAgentId,
                       initialProfileId: profileId || t.initialProfileId,
                       initialModel: model ?? t.initialModel,
+                      ...(pt.resume ? { effort } : {}),
                       // 开工弹层选的权限档：同一工作区的标签复用时也换上（2026-11-06）
                       ...(pt.permissionMode ? { permission: "write_tree" as const, permissionMode: pt.permissionMode } : {}),
                       launchSeed: (t.launchSeed ?? 0) + 1,
@@ -3460,7 +3472,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         permission: pt.permission ?? (pt.readonly ? "discuss" : "write_tree"),
         permissionMode: pt.permissionMode ?? null,
         discussOnly: pt.discussOnly,
-        effort: pt.effort ?? null,
+        effort,
         reuseKey: pt.reuseKey,
         stepName: pt.stepName,
         railStep: pt.railStep,

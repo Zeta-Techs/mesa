@@ -3,6 +3,7 @@ import type { TurnDiffSummary } from "./turn-diff";
 import { safeLocalGet, safeLocalSet } from "./settings-storage";
 import type { ProjectKind } from "./project-kind";
 import { create } from "zustand";
+import type { OfficialAliasTable } from "./official-model-names";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { type Effect } from "@tauri-apps/api/window";
@@ -398,6 +399,12 @@ export interface PendingTerminal {
   agentId?: string;
   profileId?: string;
   model?: string;
+  /** 恢复会话时从会话文件读出的上一轮模型（经目标连接名单 / 官方别名匹配，未命中才回落连接默认） */
+  sessionModel?: string | null;
+  /** 恢复会话时的原始模型名（如 agy `gemini-4-neon-xhigh`），用于精确命中官方带后缀名单 */
+  sessionRawModel?: string | null;
+  /** 外部官方桌面端会话（如 Antigravity Desktop），无自有 profileId 时优先匹配官方账号 */
+  preferOfficial?: boolean;
   /** 建好标签就直接启动（不用再点一次「启动」）。会话恢复隐含为 true。
    *  「快速开聊」2026-10-17 起不置 true：落聊天空态，发第一句时才带着它启动（输入框里还能改选择）。
    *  找不到对应 profile 时自动降级为「只预填、不启动」（见 TerminalView 的 autoStart 守卫）。 */
@@ -1906,3 +1913,29 @@ const NO_HIDDEN_PROFILES: string[] = [];
  *  缺省必须回落到同一个常量——选择器里一律不写 `?? []` / `?? {}`（tests/store-selector-lint 钉住） */
 export const selectHiddenProfiles = (s: AppState): string[] =>
   s.settings?.hiddenProfiles ?? NO_HIDDEN_PROFILES;
+
+const EMPTY_OFFICIAL_ALIASES: OfficialAliasTable = {};
+let officialAliasesCache: OfficialAliasTable | null = null;
+let officialAliasesInflight: Promise<OfficialAliasTable> | null = null;
+
+/** 读取已缓存的官方模型别名表（冷启动前为空表；放 store 避免纯逻辑与菜单 SVG 图标耦合） */
+export function cachedOfficialAliases(): OfficialAliasTable {
+  return officialAliasesCache ?? EMPTY_OFFICIAL_ALIASES;
+}
+
+/** 拉取并缓存官方模型别名表（本地 JSON 读取，并发去重） */
+export function loadOfficialAliases(): Promise<OfficialAliasTable> {
+  if (officialAliasesCache) return Promise.resolve(officialAliasesCache);
+  if (!officialAliasesInflight) {
+    officialAliasesInflight = invoke<OfficialAliasTable>("official_model_aliases")
+      .then((t) => {
+        officialAliasesCache = t ?? EMPTY_OFFICIAL_ALIASES;
+        return officialAliasesCache;
+      })
+      .catch(() => EMPTY_OFFICIAL_ALIASES)
+      .finally(() => {
+        officialAliasesInflight = null;
+      });
+  }
+  return officialAliasesInflight;
+}

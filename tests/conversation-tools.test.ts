@@ -10,6 +10,7 @@ import {
   planEntries,
   problemText,
   segmentContainsIndex,
+  sessionUsedModels,
   turnPlan,
   turnSummary,
   turnToolEntries,
@@ -299,4 +300,20 @@ test("detailTargets：行键 3 不认 31，但认自己和里面的子行", () =
   assert.equal(detailTargets(`${turn}:3`, `${turn}:3`), true);
   assert.equal(detailTargets(`${turn}:3:0`, `${turn}:3`), true);
   assert.equal(detailTargets(`${turn}:1`, `${turn}:10`), false);
+});
+
+test("groupConversationSegments 透传本轮模型名，sessionUsedModels 按出现顺序去重", () => {
+  const messages: ChatMessageDto[] = [
+    msg("user", [text("第一问")]),
+    { ...msg("assistant", [use("Read", { file_path: "/p/a.ts" })]), model: "gemini-4-carbon-high" },
+    msg("user", [result("ok")]),
+    { ...msg("assistant", [text("第一答")]), model: "gemini-4-carbon-high" },
+    msg("user", [text("第二问")]),
+    { ...msg("assistant", [text("第二答")]), model: "gemini-4-neon-xhigh" },
+  ];
+  const segs = groupConversationSegments(messages);
+  const firstTurn = segs.find((s) => s.kind === "turn");
+  assert.ok(firstTurn && firstTurn.kind === "turn");
+  assert.equal(firstTurn.answer?.model, "gemini-4-carbon-high");
+  assert.deepEqual(sessionUsedModels(messages), ["gemini-4-carbon-high", "gemini-4-neon-xhigh"]);
 });

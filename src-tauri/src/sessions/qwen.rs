@@ -244,6 +244,9 @@ pub(super) fn parse_qwen(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: v.get("usageMetadata").map(qwen_usage),
                     id: get_str(&v, "uuid").map(String::from),
                     cwd: None,
+                    model: (role == "assistant")
+                        .then(|| clean_model_name(get_str(&v, "model")))
+                        .flatten(),
                 });
             }
             // 独立 tool_result 记录并入上一条 assistant（视觉跟随调用）

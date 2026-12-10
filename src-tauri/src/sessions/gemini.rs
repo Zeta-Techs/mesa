@@ -309,6 +309,7 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: id.clone(),
                     cwd: None,
+                    model: None,
                 });
                 gemini_upsert(&mut msgs, &mut ids, id, msg);
             }
@@ -347,6 +348,7 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: v.get("tokens").map(gemini_usage),
                     id: id.clone(),
                     cwd: None,
+                    model: clean_model_name(get_str(&v, "model")),
                 });
                 gemini_upsert(&mut msgs, &mut ids, id, msg);
             }

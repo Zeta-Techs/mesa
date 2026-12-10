@@ -285,12 +285,18 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut legacy = Vec::new();
     let mut has_response_message = false;
     let mut last_usage = None;
+    let mut current_model: Option<String> = None;
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         let ts = get_str(&v, "timestamp").map(String::from);
         match get_str(&v, "type") {
+            Some("turn_context") => {
+                if let Some(m) = clean_model_name(v.get("payload").and_then(|p| get_str(p, "model"))) {
+                    current_model = Some(m);
+                }
+            }
             Some("response_item") => {
                 let Some(p) = v.get("payload") else {
                     continue;
@@ -313,6 +319,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 usage: None,
                                 id: get_str(p, "id").map(String::from),
                                 cwd: None,
+                                model: (role == "assistant").then(|| current_model.clone()).flatten(),
                             });
                         }
                     }
@@ -332,6 +339,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                         usage: None,
                         id: get_str(p, "id").map(String::from),
                         cwd: None,
+                        model: current_model.clone(),
                     }),
                     // 思考：别家的思考都进「思考」过程行，Codex 原先整条丢了（2026-10-26 审查：本机 71 条有正文的推理一条没显示）
                     Some("reasoning") => {
@@ -349,6 +357,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 usage: None,
                                 id: get_str(p, "id").map(String::from),
                                 cwd: None,
+                                model: current_model.clone(),
                             });
                         }
                     }
@@ -394,6 +403,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 usage: None,
                                 id: None,
                                 cwd: None,
+                                model: (role == "assistant").then(|| current_model.clone()).flatten(),
                             });
                         }
                     }

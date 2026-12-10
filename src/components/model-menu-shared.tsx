@@ -22,6 +22,7 @@ import type {
   PlanQuotaDto,
   Profile,
 } from "../types";
+import { cachedOfficialAliases, loadOfficialAliases } from "../store";
 import type { OfficialAliasTable } from "../official-model-names";
 import { modelCapsLabel } from "../model-caps-label";
 import { clipBounds, pickPopoverSide, popoverRoom } from "../popover-side";
@@ -42,15 +43,13 @@ import VendorIcon from "./VendorIcon";
 
 /** 官方账号别名 → 本机 CLI 实测的完整型号 */
 export function useOfficialAliases(enabled: boolean): OfficialAliasTable {
-  const [table, setTable] = useState<OfficialAliasTable>({});
+  const [table, setTable] = useState<OfficialAliasTable>(() => cachedOfficialAliases());
   useEffect(() => {
     if (!enabled) return;
     let stale = false;
-    invoke<OfficialAliasTable>("official_model_aliases")
-      .then((t) => {
-        if (!stale) setTable(t);
-      })
-      .catch(() => {});
+    void loadOfficialAliases().then((t) => {
+      if (!stale) setTable(t);
+    });
     return () => {
       stale = true;
     };

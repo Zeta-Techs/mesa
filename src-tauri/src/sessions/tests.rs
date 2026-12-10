@@ -1570,6 +1570,7 @@ fn conversation_hides_turn_aborted_marker() {
             usage: None,
             id: None,
             cwd: None,
+            model: None,
         },
         ChatMessageDto {
             role: "assistant".into(),
@@ -1581,6 +1582,7 @@ fn conversation_hides_turn_aborted_marker() {
             usage: None,
             id: None,
             cwd: None,
+            model: None,
         },
     ];
     redact_conversation(&mut messages);
@@ -3269,7 +3271,125 @@ fn resume_config_prefers_file_model_and_falls_back_to_launch_record() {
     set_session_native_mode_at(&conn, "codex", "x1", false).unwrap();
     let cfg2 = session_resume_config_at(&conn, "codex", "x1", "/no/such/file.jsonl");
     assert_eq!(cfg2.native_mode, Some(false));
+
+    // Codex 仅有 turn_context、尚未写 token_count 时也应读出模型
+    let codex_no_usage = dir.join("x2.jsonl");
+    std::fs::write(
+        &codex_no_usage,
+        r#"{"type":"turn_context","payload":{"model":"gpt-6.1-sol","effort":"medium"}}"#,
+    )
+    .unwrap();
+    let cfg_no_usage = session_resume_config_at(&conn, "codex", "x2", codex_no_usage.to_str().unwrap());
+    assert_eq!(cfg_no_usage.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(cfg_no_usage.raw_model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(cfg_no_usage.effort.as_deref(), Some("medium"));
+    assert!(!cfg_no_usage.prefer_official);
+
+    // Antigravity Desktop 外部对话：标 prefer_official 并保留 raw_model（带思考档后缀）与拆分后的 model + effort
+    let agy_desk_log = dir
+        .join(".gemini")
+        .join("antigravity")
+        .join("brain")
+        .join("8d2d3b6e-0378-40e9-99bd-0afc5f924109")
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript_full.jsonl");
+    std::fs::create_dir_all(agy_desk_log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &agy_desk_log,
+        r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T06:29:40Z","model":"gemini-4-neon-xhigh","input_tokens":100,"output_tokens":20}"#,
+    )
+    .unwrap();
+    let agy_cfg = session_resume_config_at(
+        &conn,
+        "agy",
+        "8d2d3b6e-0378-40e9-99bd-0afc5f924109",
+        agy_desk_log.to_str().unwrap(),
+    );
+    assert!(agy_cfg.prefer_official);
+    assert_eq!(agy_cfg.raw_model.as_deref(), Some("gemini-4-neon-xhigh"));
+    assert_eq!(agy_cfg.model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(agy_cfg.effort.as_deref(), Some("xhigh"));
+
+    // Antigravity CLI 外部对话：不强标 prefer_official
+    let agy_cli_log = dir
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("brain")
+        .join("585cc401-0378-40e9-99bd-0afc5f924109")
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    std::fs::create_dir_all(agy_cli_log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &agy_cli_log,
+        r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T06:29:40Z","model":"mesa/gemini-4-carbon","input_tokens":100,"output_tokens":20}"#,
+    )
+    .unwrap();
+    let cli_cfg = session_resume_config_at(
+        &conn,
+        "agy",
+        "585cc401-0378-40e9-99bd-0afc5f924109",
+        agy_cli_log.to_str().unwrap(),
+    );
+    assert!(!cli_cfg.prefer_official);
+    assert_eq!(cli_cfg.raw_model.as_deref(), Some("gemini-4-carbon"));
+    assert_eq!(cli_cfg.model.as_deref(), Some("gemini-4-carbon"));
+
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn parsers_extract_per_message_model_and_filter_placeholders() {
+    // Claude：正常模型保留，<synthetic> 过滤
+    let claude_msgs = parse_session_lines(
+        "claude-code",
+        &[
+            r#"{"type":"user","timestamp":"2026-12-10T01:00:00Z","message":{"role":"user","content":"hi"}}"#.into(),
+            r#"{"type":"assistant","timestamp":"2026-12-10T01:00:05Z","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"hello"}]}}"#.into(),
+            r#"{"type":"assistant","timestamp":"2026-12-10T01:00:06Z","message":{"model":"<synthetic>","content":[{"type":"text","text":"interrupted"}]}}"#.into(),
+        ],
+    );
+    assert_eq!(claude_msgs[0].model, None);
+    assert_eq!(claude_msgs[1].model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(claude_msgs[2].model, None);
+
+    // Codex：从 turn_context 透传到助手回复
+    let codex_msgs = parse_session_lines(
+        "codex",
+        &[
+            r#"{"type":"turn_context","payload":{"model":"gpt-6.1-sol","effort":"medium"}}"#.into(),
+            r#"{"type":"response_item","timestamp":"2026-12-10T01:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"问"}]}}"#.into(),
+            r#"{"type":"response_item","timestamp":"2026-12-10T01:00:02Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"答"}]}}"#.into(),
+        ],
+    );
+    assert_eq!(codex_msgs[0].model, None);
+    assert_eq!(codex_msgs[1].model.as_deref(), Some("gpt-6.1-sol"));
+
+    // Antigravity：过滤内部占位枚举 MODEL_*，回落 USER_SETTINGS_CHANGE 并优先使用真实 step model
+    let agy_msgs = parse_session_lines(
+        "agy",
+        &[
+            r#"{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-10T01:00:00Z","content":"<USER_REQUEST>\n你好\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 4 Carbon (High). No need to comment.\n</USER_SETTINGS_CHANGE>"}"#.into(),
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T01:00:03Z","model":"MODEL_PLACEHOLDER_M535","content":"第一答"}"#.into(),
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T01:00:09Z","model":"gemini-4-neon-xhigh","content":"第二答"}"#.into(),
+        ],
+    );
+    assert_eq!(agy_msgs[0].model, None);
+    assert_eq!(agy_msgs[1].model.as_deref(), Some("gemini-4-carbon-high"));
+    assert_eq!(agy_msgs[2].model.as_deref(), Some("gemini-4-neon-xhigh"));
+
+    // Gemini / Qwen：按各自顶层 model 提取
+    let gem = parse_session_lines(
+        "gemini",
+        &[r#"{"type":"gemini","timestamp":"2026-12-10T01:00:00Z","model":"gemini-3.8-flash","content":"ok"}"#.into()],
+    );
+    assert_eq!(gem[0].model.as_deref(), Some("gemini-3.8-flash"));
+    let qwen = parse_session_lines(
+        "qwen",
+        &[r#"{"type":"assistant","timestamp":"2026-12-10T01:00:00Z","model":"glm-5.3","message":{"parts":[{"text":"ok"}]}}"#.into()],
+    );
+    assert_eq!(qwen[0].model.as_deref(), Some("glm-5.3"));
 }
 
 #[test]
@@ -4327,6 +4447,7 @@ fn msg(
         usage: None,
         id: None,
         cwd: None,
+        model: None,
     }
 }
 

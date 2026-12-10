@@ -588,7 +588,7 @@ pub(crate) fn agy_is_model_enum(raw: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn agy_extract_model_change(content: &str) -> Option<String> {
+pub(crate) fn agy_extract_model_change(content: &str) -> Option<String> {
     const MARKER: &str = "changed setting `Model Selection` from ";
     let idx = content.find(MARKER)?;
     let rest = &content[idx + MARKER.len()..];

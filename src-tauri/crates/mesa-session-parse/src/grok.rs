@@ -191,6 +191,11 @@ pub fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
                         usage: None,
                         id: None,
                         cwd: None,
+                        model: if role == "assistant" {
+                            clean_model_name(get_str(update, "model"))
+                        } else {
+                            None
+                        },
                     });
                 }
                 break_run = false;
@@ -299,6 +304,11 @@ pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
             usage: None,
             id: None,
             cwd: None,
+            model: if is_assistant {
+                clean_model_name(get_str(&value, "model"))
+            } else {
+                None
+            },
         });
     }
     messages

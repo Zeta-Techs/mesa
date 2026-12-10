@@ -90,6 +90,8 @@ export interface NextLaunchPick {
 type LaunchProps = {
   kind: "launch";
   pick: LaunchPickState;
+  /** 外部/历史对话最后一轮实际用的模型（用于原模型不在当前连接名单时在悬停说明里提示差异） */
+  sessionModel?: string | null;
   onAgent: (id: string) => void;
   onProfile: (id: string) => void;
   onModel: (model: string) => void;
@@ -462,9 +464,19 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
     const noConn = launch.pick.profiles.length === 0;
     label = noConn ? `${agentLabel} · 还没有连接` : chipModel(currentModel) || agentLabel;
     chipEffort = noConn ? null : launch.pick.effort || null;
+    const origModel = launch.sessionModel?.trim() || "";
+    const origLow = origModel.toLowerCase();
+    const shownCombo = chipEffort ? `${label}-${chipEffort}` : label;
+    const origDiffers =
+      Boolean(launch.pick.resumePick && origModel) &&
+      origLow !== currentModel.trim().toLowerCase() &&
+      origLow !== label.trim().toLowerCase() &&
+      origLow !== shownCombo.trim().toLowerCase();
     title = `${agentLabel}${profileId ? ` · ${profileLabel}` : ""}${currentModel ? ` · ${currentModel}` : ""}\n${
       launch.pick.resumePick
-        ? "这段对话上次用的配置；接着聊前可以换配置、模型和思考强度"
+        ? origDiffers
+          ? `原对话使用 ${origModel}；当前连接未直接匹配该模型，接着聊将按这里选的配置发（发出前可改）`
+          : "这段对话上次用的配置；接着聊前可以换配置、模型和思考强度"
         : "选择这次用哪个 Agent、配置、模型和思考强度（发出第一句前都能改）"
     }`;
   } else if (next) {

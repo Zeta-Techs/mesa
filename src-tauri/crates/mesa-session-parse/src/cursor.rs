@@ -158,6 +158,7 @@ pub fn parse_cursor(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: None,
                     cwd: None,
+                    model: None,
                 });
             }
             // 助手正文是否带独立 type 未实证，多候选；tool_call 等事件行不渲染成消息
@@ -172,6 +173,7 @@ pub fn parse_cursor(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: None,
                     cwd: None,
+                    model: clean_model_name(get_str(&v, "model")),
                 });
             }
             _ => {} // tool_call/tool_result/turn_ended/turn_id/message_id 及未知 type 跳过

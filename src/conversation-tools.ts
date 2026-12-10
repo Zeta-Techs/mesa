@@ -203,6 +203,16 @@ export function groupConversationSegments(
     const cut = live ? entries.length - 1 : lastProcess;
     const answerBlocks = entries.slice(cut + 1).map((e) => e.block);
     const answerCwd = answerBlocks.length ? messages[entries[entries.length - 1].index].cwd : undefined;
+    let answerModel: string | undefined;
+    if (answerBlocks.length) {
+      for (let k = end; k >= start; k--) {
+        const m = messages[k].model?.trim();
+        if (m) {
+          answerModel = m;
+          break;
+        }
+      }
+    }
     const asked = start > 0 ? messages[start - 1] : null;
     out.push({
       kind: "turn",
@@ -210,7 +220,14 @@ export function groupConversationSegments(
       end,
       items: buildItems(messages, entries.slice(0, cut + 1), opts.cwd ?? null, opts.isWindows ?? false),
       answer: answerBlocks.length
-        ? { role: "assistant", blocks: answerBlocks, timestamp: messages[end].timestamp, usage: null, ...(answerCwd ? { cwd: answerCwd } : {}) }
+        ? {
+            role: "assistant",
+            blocks: answerBlocks,
+            timestamp: messages[end].timestamp,
+            usage: null,
+            ...(answerCwd ? { cwd: answerCwd } : {}),
+            ...(answerModel ? { model: answerModel } : {}),
+          }
         : null,
       seconds: secondsBetween(asked?.timestamp ?? messages[start].timestamp, messages[end].timestamp),
       live,
@@ -222,6 +239,22 @@ export function groupConversationSegments(
 export function segmentContainsIndex(segment: ConversationSegment, index: number): boolean {
   if (segment.kind === "message") return segment.index === index;
   return index >= segment.start && index <= segment.end;
+}
+
+/** 从消息列表抽出这段对话实际用过的模型（按出现顺序去重；最后一个即最近一轮所用模型） */
+export function sessionUsedModels(messages: readonly ChatMessageDto[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    const name = m.model?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
 }
 
 /** 「12 秒」「4 分 13 秒」「1 小时 5 分」 */

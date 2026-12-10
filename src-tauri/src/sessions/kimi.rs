@@ -220,12 +220,24 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut last_prompt: Option<String> = None; // 用于去掉 append_message 对 prompt 的回显
                                                 // 新协议里 assistant 的输出走 append_loop_event 流式事件；cur 是当前 step 打开的 assistant 消息
     let mut cur: Option<usize> = None;
+    let mut alias_to_model: HashMap<String, String> = HashMap::new();
+    let mut current_model: Option<String> = None;
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         let ts = v.get("time").and_then(kimi_time);
         match get_str(&v, "type") {
+            Some("llm.request") => {
+                if let (Some(alias), Some(model)) = (get_str(&v, "modelAlias"), get_str(&v, "model")) {
+                    if !alias.is_empty() && !model.is_empty() {
+                        alias_to_model.insert(alias.to_string(), model.to_string());
+                    }
+                }
+                if let Some(m) = clean_model_name(get_str(&v, "model")) {
+                    current_model = Some(m);
+                }
+            }
             Some("turn.prompt") => {
                 cur = None;
                 if v.get("origin").and_then(|o| get_str(o, "kind")) != Some("user") {
@@ -241,6 +253,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                         usage: None,
                         id: None,
                         cwd: None,
+                        model: None,
                     });
                     last_prompt = Some(text);
                 }
@@ -259,6 +272,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                             usage: None,
                             id: None,
                             cwd: None,
+                            model: current_model.clone(),
                         });
                         cur = Some(msgs.len() - 1);
                     }
@@ -353,6 +367,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                             usage: None,
                             id: None,
                             cwd: None,
+                            model: None,
                         });
                     }
                     Some("assistant") => {
@@ -369,6 +384,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                             usage: None,
                             id: None,
                             cwd: None,
+                            model: current_model.clone(),
                         });
                     }
                     Some("tool") => {
@@ -394,6 +410,17 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
             Some("usage.record") => {
                 if let Some(u) = v.get("usage").map(kimi_usage) {
                     last_usage = Some(u);
+                }
+                if let Some(alias) = get_str(&v, "model") {
+                    let resolved = alias_to_model.get(alias).map_or(alias, String::as_str);
+                    if let Some(m) = clean_model_name(Some(resolved)) {
+                        current_model = Some(m.clone());
+                        if let Some(last) = msgs.iter_mut().rev().find(|x| x.role == "assistant") {
+                            if last.model.is_none() {
+                                last.model = Some(m);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -595,6 +622,7 @@ pub(super) fn parse_kimi_legacy(lines: &[String]) -> Vec<ChatMessageDto> {
                         usage: None,
                         id: None,
                         cwd: None,
+                        model: None,
                     });
                 }
             }
@@ -611,6 +639,7 @@ pub(super) fn parse_kimi_legacy(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: None,
                     cwd: None,
+                    model: clean_model_name(get_str(&v, "model")),
                 });
             }
             "tool" => {

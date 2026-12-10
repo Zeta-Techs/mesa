@@ -340,7 +340,7 @@ mod tests {
     }
 
     fn msg(role: &str, blocks: Vec<BlockDto>) -> ChatMessageDto {
-        ChatMessageDto { role: role.into(), blocks, timestamp: None, usage: None, id: None, cwd: None }
+        ChatMessageDto { role: role.into(), blocks, timestamp: None, usage: None, id: None, cwd: None, model: None }
     }
 
     #[test]

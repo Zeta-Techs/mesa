@@ -134,6 +134,7 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: get_str(&v, "id").map(String::from),
                     cwd: None,
+                    model: clean_model_name(get_str(&v, "model")),
                 });
                 continue;
             }
@@ -172,6 +173,7 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: None,
                     cwd: None,
+                    model: None,
                 });
             }
             Some("assistant") => {
@@ -185,6 +187,7 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                     usage: None,
                     id: None,
                     cwd: None,
+                    model: clean_model_name(get_str(&v, "model")),
                 });
             }
             _ => {}
