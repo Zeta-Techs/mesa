@@ -55,7 +55,7 @@ import { useAppStore } from "../store";
 import { defaultCommitMessage } from "../git-commit-message";
 import { GitInstallOffer } from "../dep-install";
 import { FileTypeGlyph } from "./FileTypeMark";
-import DiffFileTree, { DIFF_STATUS_TEXT, DiffStatusGlyph, DiffTreeCompactRow } from "./DiffFileTree";
+import DiffFileTree, { DIFF_STATUS_TEXT, DiffActiveFileBar, DiffStatusGlyph, DiffTreeCompactRow } from "./DiffFileTree";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
@@ -1250,9 +1250,13 @@ function GitPanel({
     try {
       const scopeNow = diffScopeRef.current;
       if (scopeNow === "turn") {
-        const detail = turnViewRef.current?.diffs[file.path] ?? { text: "", binary: false, truncated: false };
-        setDiffCache((cur) => ({ ...cur, [file.path]: { detail, hunks: null, hunksStaged: false, loading: false, error: null, sig } }));
-        return;
+        const tv = turnViewRef.current;
+        const needsLive = Boolean(tv && !tv.hasRecordedDiff.has(file.path) && tv.livePaths.has(file.path));
+        if (!needsLive) {
+          const detail = tv?.diffs[file.path] ?? { text: "", binary: false, truncated: false };
+          setDiffCache((cur) => ({ ...cur, [file.path]: { detail, hunks: null, hunksStaged: false, loading: false, error: null, sig } }));
+          return;
+        }
       }
       if (scopeNow === "branch" || scopeNow === "commit") {
         const detail = await invoke<GitFileDiffDto>("git_scoped_file_diff", {
@@ -1520,7 +1524,16 @@ function GitPanel({
       const toOpen = pickBulkExpandPaths(plan.openPaths, BULK_EXPAND_CAP);
       setExpandedPaths(new Set(toOpen));
       setActiveDiffPath(plan.focusPath);
-      setDiffCache(buildTurnDiffCache(plan.view, toOpen));
+      const cachedPaths = toOpen.filter(
+        (p) => plan.view.hasRecordedDiff.has(p) || !plan.view.livePaths.has(p),
+      );
+      setDiffCache(buildTurnDiffCache(plan.view, cachedPaths));
+      for (const p of toOpen) {
+        if (!cachedPaths.includes(p)) {
+          const f = plan.view.files.find((x) => x.path === p);
+          if (f) void loadExpandedDiff(f);
+        }
+      }
       if (plan.focusPath) {
         requestAnimationFrame(() => fileCardRefs.current[plan.focusPath!]?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
       }
@@ -1590,12 +1603,11 @@ function GitPanel({
   const uncommittedSet = new Set((status?.files ?? []).map((file) => file.path));
 
   /** 连续多文件差异流中的单文件行（支持同时展开多个文件从上往下通读） */
-  function renderFullRow(f: GitFileDto, opts?: { basenameOnly?: boolean }) {
+  function renderFullRow(f: GitFileDto) {
     const expanded = expandedPaths.has(f.path);
     const active = activeDiffPath === f.path;
     const canOpen = f.status !== "D";
     const canDiscard = !isHistoryScope && !readOnly && uncommittedSet.has(f.path);
-    const baseName = f.path.split(/[\\/]/).pop() ?? f.path;
     return (
       <div
         key={`${f.status}:${f.path}`}
@@ -1626,21 +1638,13 @@ function GitPanel({
             <span title={statusBadgeTitle(f.status)} className="contents">
               <FileTypeBadge path={f.path} />
             </span>
-            {opts?.basenameOnly ? (
-              <span
-                className={`min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium ${DIFF_STATUS_TEXT[f.status] ?? "text-l1"}`}
-              >
-                {baseName}
-              </span>
-            ) : (
-              <PathLabel path={f.path} status={f.status} />
-            )}
-            {(f.additions !== null || f.deletions !== null) && (
+            <PathLabel path={f.path} status={f.status} />
+            {((f.additions !== null && f.additions > 0) || (f.deletions !== null && f.deletions > 0)) && (
               <span className="shrink-0 font-mono text-micro tabular-nums">
-                {f.additions !== null && (
+                {f.additions !== null && f.additions > 0 && (
                   <span className="text-add">+{f.additions}</span>
                 )}
-                {f.additions !== null && f.deletions !== null && f.deletions > 0 ? " " : ""}
+                {f.additions !== null && f.additions > 0 && f.deletions !== null && f.deletions > 0 ? " " : ""}
                 {f.deletions !== null && f.deletions > 0 && (
                   <span className="text-del">-{f.deletions}</span>
                 )}
@@ -2029,7 +2033,7 @@ function GitPanel({
                   )}
                 </span>
               )}
-              {(status.totalAdd > 0 || status.totalDel > 0) && (
+              {diffScope === "working" && (status.totalAdd > 0 || status.totalDel > 0) && (
                 <span className="ml-auto shrink-0 font-mono text-micro tabular-nums">
                   <span className="text-add">+{status.totalAdd}</span>{" "}
                   <span className="text-del">-{status.totalDel}</span>
@@ -2043,7 +2047,7 @@ function GitPanel({
             git
           </span>
         )}
-        {status?.isRepo && files.length > 0 && (
+        {status?.isRepo && files.length > 0 && fileViewMode !== "tree" && (
           <button
             type="button"
             onClick={() => {
@@ -2057,7 +2061,7 @@ function GitPanel({
             title="按文件名筛选改动列表"
             className={`${
               (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
-              (!inWs && (status.totalAdd > 0 || status.totalDel > 0))
+              (!inWs && diffScope === "working" && (status.totalAdd > 0 || status.totalDel > 0))
                 ? ""
                 : "ml-auto"
             } flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
@@ -2074,16 +2078,16 @@ function GitPanel({
             type="button"
             onClick={toggleFileViewMode}
             aria-pressed={fileViewMode === "tree"}
-            aria-label={fileViewMode === "tree" ? "关闭右侧目录文件树" : "显示右侧目录文件树"}
+            aria-label={fileViewMode === "tree" ? "切回分组列表" : "切回目录文件树"}
             title={
               fileViewMode === "tree"
-                ? "当前为左侧改动 + 右侧目录文件树，点击切回分组列表"
-                : "打开右侧目录文件树（左侧看改动、右侧按文件夹浏览）"
+                ? "当前为目录文件树，点击切回状态分组列表"
+                : "切换到目录文件树视图"
             }
             className={`${
-              files.length > 0 ||
+              (files.length > 0 && fileViewMode !== "tree") ||
               (inWs && (wsDiff!.totalAdd > 0 || wsDiff!.totalDel > 0 || Boolean(onOpenReview))) ||
-              (!inWs && (status.totalAdd > 0 || status.totalDel > 0))
+              (!inWs && diffScope === "working" && (status.totalAdd > 0 || status.totalDel > 0))
                 ? ""
                 : "ml-auto"
             } flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
@@ -2225,9 +2229,11 @@ function GitPanel({
               <button
                 type="button"
                 onClick={returnToAllChanges}
-                className="ml-1 text-l3 underline-offset-2 hover:text-l1 hover:underline"
+                title={status?.isRepo ? "返回所有更改" : "退出本轮视图"}
+                aria-label={status?.isRepo ? "返回所有更改" : "退出本轮视图"}
+                className="ml-0.5 inline-flex size-4 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
               >
-                {status?.isRepo ? "返回所有更改" : "退出"}
+                <X size={11} strokeWidth={2} aria-hidden="true" />
               </button>
             </span>
           )}
@@ -2243,11 +2249,12 @@ function GitPanel({
             {(diffScope === "branch" || diffScope === "commit" || diffScope === "turn") &&
               (viewTotalAdd > 0 || viewTotalDel > 0) && (
                 <span className="font-mono tabular-nums text-l4">
-                  <span className="text-add">+{viewTotalAdd}</span>{" "}
-                  <span className="text-del">-{viewTotalDel}</span>
+                  {viewTotalAdd > 0 && <span className="text-add">+{viewTotalAdd}</span>}
+                  {viewTotalAdd > 0 && viewTotalDel > 0 ? " " : ""}
+                  {viewTotalDel > 0 && <span className="text-del">-{viewTotalDel}</span>}
                 </span>
               )}
-            {files.length > 0 && (
+            {files.length > 0 && (fileViewMode !== "tree" || wide || panelWidth >= 560) && (
               expandedPaths.size > 0 ? (
                 <button
                   type="button"
@@ -2283,7 +2290,7 @@ function GitPanel({
           </div>
         </div>
       )}
-      {status?.isRepo && searchOpen && (
+      {status?.isRepo && searchOpen && fileViewMode !== "tree" && (
         <div className="shrink-0 border-b border-hairline bg-strip/50 px-2.5 py-1.5">
           <div className="relative flex items-center">
             <Search
@@ -2444,17 +2451,69 @@ function GitPanel({
             ? files.filter((f) => f.path.toLowerCase().includes(q))
             : files;
           const fileTree = fileViewMode === "tree" ? buildDiffFileTree(visibleFiles) : null;
-          // 宽栏（≥ 560px）切「左侧连续差异 + 右侧目录文件树」；常规侧栏宽度直接走清爽单栏目录树
+          // 宽栏（≥ 560px）切「左侧连续差异 + 右侧目录文件树」；常规侧栏宽度走「上纯目录树 + 下全宽单文件差异」
           const treeSplit = fileViewMode === "tree" && panelWidth >= 560;
           const useSplitLayout = wide || treeSplit;
-          const treeHeading =
-            diffScope === "turn"
-              ? "本轮改动"
-              : diffScope === "branch"
-                ? "本分支改动"
-                : diffScope === "commit"
-                  ? "本次提交"
-                  : "所有更改";
+          const scopeBusyOrError =
+            (diffScope === "branch" && (branchDiffLoading || Boolean(branchDiffError))) ||
+            (diffScope === "commit" && (commitDiffLoading || Boolean(commitDiffError)));
+
+          if (!useSplitLayout && fileTree && files.length > 0 && !scopeBusyOrError) {
+            const activeFile =
+              (activeDiffPath && files.find((f) => f.path === activeDiffPath)) ||
+              files.find((f) => expandedPaths.has(f.path)) ||
+              null;
+            return (
+              <div className="flex h-full flex-col overflow-hidden">
+                <div
+                  className={`ccode-chat-scroll overflow-y-auto px-2 py-2 ${
+                    activeFile ? "max-h-[42%] shrink-0" : "min-h-0 flex-1"
+                  }`}
+                >
+                  <DiffFileTree
+                    nodes={fileTree}
+                    collapsedDirs={collapsedDirs}
+                    onToggleDir={toggleDirCollapsed}
+                    activeDiffPath={activeFile?.path ?? null}
+                    expandedPaths={expandedPaths}
+                    selectable={!isHistoryScope && !inWs && !readOnly}
+                    selectedPaths={selectedPaths}
+                    onToggleSelect={togglePath}
+                    onSelectFile={(f) => {
+                      if (activeFile?.path === f.path && expandedPaths.has(f.path)) {
+                        toggleDiff(f);
+                      } else {
+                        setActiveDiffPath(f.path);
+                        setExpandedPaths(new Set([f.path]));
+                        const cached = diffCacheRef.current[f.path];
+                        if (!cached || (!cached.loading && cached.sig !== fileChangeSig(f))) {
+                          void loadExpandedDiff(f);
+                        }
+                      }
+                    }}
+                    emptyLabel={`没有匹配「${searchQuery.trim()}」的改动文件`}
+                    showSearch={true}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
+                  />
+                </div>
+                {activeFile && (
+                  <div className="flex min-h-0 flex-1 flex-col border-t border-hairline">
+                    <DiffActiveFileBar
+                      file={activeFile}
+                      onOpenFile={openFileInPane}
+                      onClose={() => toggleDiff(activeFile)}
+                    />
+                    <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-2">
+                      {renderDiffContent(activeFile)}
+                    </div>
+                  </div>
+                )}
+                {renderCommitsDrawer(true)}
+              </div>
+            );
+          }
+
           const mainBody =
             diffScope === "branch" && branchDiffLoading ? (
               <div className="p-3"><LoadingRows compact /></div>
@@ -2490,34 +2549,12 @@ function GitPanel({
                 />
               </div>
             ) : fileTree ? (
-              useSplitLayout ? (
-                visibleFiles.length === 0 ? (
-                  <div className="px-2 py-6 text-center text-xs text-l4">
-                    没有匹配「{searchQuery.trim()}」的改动文件
-                  </div>
-                ) : (
-                  flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
-                )
+              visibleFiles.length === 0 ? (
+                <div className="px-2 py-6 text-center text-xs text-l4">
+                  没有匹配「{searchQuery.trim()}」的改动文件
+                </div>
               ) : (
-                <DiffFileTree
-                  nodes={fileTree}
-                  compact={false}
-                  collapsedDirs={collapsedDirs}
-                  onToggleDir={toggleDirCollapsed}
-                  activeDiffPath={activeDiffPath}
-                  expandedPaths={expandedPaths}
-                  selectable={!isHistoryScope && !inWs && !readOnly}
-                  selectedPaths={selectedPaths}
-                  onToggleSelect={togglePath}
-                  onSelectFile={jumpToFileInStream}
-                  renderFullFileRow={(f) => renderFullRow(f, { basenameOnly: true })}
-                  heading={treeHeading}
-                  groupLabel="已更改的文件"
-                  emptyLabel={files.length === 0 ? "当前视图无改动文件" : `没有匹配「${searchQuery.trim()}」的改动文件`}
-                  showSearch={true}
-                  searchQuery={searchQuery}
-                  onSearchChange={setSearchQuery}
-                />
+                flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
               )
             ) : visibleFiles.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-l4">
@@ -2631,7 +2668,6 @@ function GitPanel({
                         {fileTree ? (
                           <DiffFileTree
                             nodes={fileTree}
-                            compact={true}
                             collapsedDirs={collapsedDirs}
                             onToggleDir={toggleDirCollapsed}
                             activeDiffPath={activeDiffPath}
@@ -2640,8 +2676,6 @@ function GitPanel({
                             selectedPaths={selectedPaths}
                             onToggleSelect={togglePath}
                             onSelectFile={jumpToFileInStream}
-                            heading={treeHeading}
-                            groupLabel="已更改的文件"
                             emptyLabel={files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
                             showSearch={true}
                             searchQuery={searchQuery}

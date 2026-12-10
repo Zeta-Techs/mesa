@@ -1,12 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, ListTree, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Search, X } from "lucide-react";
 import type { GitFileDto } from "../types";
 import type { DiffTreeNode } from "../git-diff-views";
 import { statusBadgeTitle } from "../git-status-groups";
 import { FileTypeGlyph } from "./FileTypeMark";
 import { Checkbox } from "./PageFrame";
 
-/** 改动文件状态色（绿=新增、蓝=修改、红=删除、灰=重命名），与右侧圆角方框状态标一致 */
+/** 改动文件状态色（绿=新增、蓝=修改、红=删除、灰=重命名），与行尾语义状态点一致 */
 export const DIFF_STATUS_TEXT: Record<string, string> = {
   M: "text-link",
   A: "text-ok-text",
@@ -38,7 +37,7 @@ export function DiffStatusGlyph({ status }: { status: string }) {
   );
 }
 
-/** 改动文件树单行（紧凑目录栏与窄栏树共用） */
+/** 改动文件树单行（紧凑目录栏与窄栏树共用，纯 28px 单行不塞重卡片） */
 export function DiffTreeCompactRow({
   file,
   active,
@@ -57,6 +56,8 @@ export function DiffTreeCompactRow({
   onSelect: (file: GitFileDto) => void;
 }) {
   const baseName = file.path.split(/[\\/]/).pop() ?? file.path;
+  const hasAdd = file.additions !== null && file.additions > 0;
+  const hasDel = file.deletions !== null && file.deletions > 0;
   return (
     <div className="my-px flex items-center gap-1">
       {selectable && (
@@ -69,7 +70,7 @@ export function DiffTreeCompactRow({
       <button
         type="button"
         onClick={() => onSelect(file)}
-        title={file.path}
+        title={`${expanded ? "收起" : "展开"} ${file.path} 的差异`}
         className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors ${
           active
             ? "bg-seg-sel/80 text-l1"
@@ -86,14 +87,10 @@ export function DiffTreeCompactRow({
         >
           {baseName}
         </span>
-        {(file.additions !== null || file.deletions !== null) && (
+        {(hasAdd || hasDel) && (
           <span className="flex shrink-0 items-center gap-1 font-mono text-micro tabular-nums">
-            {file.additions !== null && file.additions > 0 && (
-              <span className="text-add">+{file.additions}</span>
-            )}
-            {file.deletions !== null && file.deletions > 0 && (
-              <span className="text-del">-{file.deletions}</span>
-            )}
+            {hasAdd && <span className="text-add">+{file.additions}</span>}
+            {hasDel && <span className="text-del">-{file.deletions}</span>}
           </span>
         )}
         <DiffStatusGlyph status={file.status} />
@@ -103,12 +100,11 @@ export function DiffTreeCompactRow({
 }
 
 /**
- * 改动面板层级目录树（带垂直缩进引导线、专业矢量文件图标、语义状态文件名与圆角方框状态标）：
- * 支持顶部常驻胶囊筛选框、根目录分组折叠、多级目录折叠，并兼容极窄单栏回退。
+ * 改动面板层级目录树（极简零重复标题：顶部唯一胶囊筛选框 + 垂直缩进引导线 + 28px 纯文件行）：
+ * 不再重复叠加「所有更改 / 已更改的文件」外壳标题，也不把差异卡片硬塞进缩进树枝内。
  */
 export default function DiffFileTree({
   nodes,
-  compact,
   collapsedDirs,
   onToggleDir,
   activeDiffPath,
@@ -117,16 +113,12 @@ export default function DiffFileTree({
   selectedPaths,
   onToggleSelect,
   onSelectFile,
-  renderFullFileRow,
-  heading = "所有更改",
-  groupLabel = "已更改的文件",
   emptyLabel = "无匹配文件",
   searchQuery,
   onSearchChange,
   showSearch = false,
 }: {
   nodes: readonly DiffTreeNode<GitFileDto>[];
-  compact: boolean;
   collapsedDirs: ReadonlySet<string>;
   onToggleDir: (dirPath: string) => void;
   activeDiffPath: string | null;
@@ -135,34 +127,25 @@ export default function DiffFileTree({
   selectedPaths: ReadonlySet<string>;
   onToggleSelect: (path: string, checked: boolean) => void;
   onSelectFile: (file: GitFileDto) => void;
-  renderFullFileRow?: (file: GitFileDto) => ReactNode;
-  heading?: string;
-  groupLabel?: string;
   emptyLabel?: string;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
   showSearch?: boolean;
 }) {
-  const [groupOpen, setGroupOpen] = useState(true);
-
   function renderNodes(list: readonly DiffTreeNode<GitFileDto>[]) {
     return list.map((node) => {
       if (node.kind === "file") {
         return (
           <div key={`tf:${node.path}`}>
-            {compact || !renderFullFileRow ? (
-              <DiffTreeCompactRow
-                file={node.file}
-                active={activeDiffPath === node.file.path}
-                expanded={expandedPaths.has(node.file.path)}
-                selectable={selectable}
-                selected={selectedPaths.has(node.file.path)}
-                onToggleSelect={onToggleSelect}
-                onSelect={onSelectFile}
-              />
-            ) : (
-              renderFullFileRow(node.file)
-            )}
+            <DiffTreeCompactRow
+              file={node.file}
+              active={activeDiffPath === node.file.path}
+              expanded={expandedPaths.has(node.file.path)}
+              selectable={selectable}
+              selected={selectedPaths.has(node.file.path)}
+              onToggleSelect={onToggleSelect}
+              onSelect={onSelectFile}
+            />
           </div>
         );
       }
@@ -201,7 +184,7 @@ export default function DiffFileTree({
   return (
     <div data-diff-file-tree="1" className="flex flex-col">
       {showSearch && onSearchChange && (
-        <div className="mb-2 px-0.5">
+        <div className="mb-1.5 px-0.5">
           <div className="relative flex items-center">
             <Search
               size={12.5}
@@ -233,31 +216,60 @@ export default function DiffFileTree({
       {nodes.length === 0 ? (
         <p className="px-2 py-3 text-micro text-l3">{emptyLabel}</p>
       ) : (
-        <div>
-          <div className="mb-1 flex items-center gap-1.5 px-1 text-xs font-medium text-l1">
-            <ListTree size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-            <span className="truncate">{heading}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setGroupOpen((v) => !v)}
-            aria-expanded={groupOpen}
-            className="flex h-6 w-full items-center gap-1.5 rounded-md px-1 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-          >
-            {groupOpen ? (
-              <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-            ) : (
-              <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-            )}
-            <span className="truncate">{groupLabel}</span>
-          </button>
-          {groupOpen && (
-            <div data-tree-guide="1" className="ml-[9px] border-l border-hairline/80 pl-[10px]">
-              {renderNodes(nodes)}
-            </div>
-          )}
-        </div>
+        <div>{renderNodes(nodes)}</div>
       )}
+    </div>
+  );
+}
+
+/** 窄栏上下主从模式下的全宽单文件差异顶条：图标 + 路径 + 增删数 + 打开原文件 + 收起 */
+export function DiffActiveFileBar({
+  file,
+  onOpenFile,
+  onClose,
+}: {
+  file: GitFileDto;
+  onOpenFile: (path: string) => void;
+  onClose: () => void;
+}) {
+  const idx = Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\"));
+  const dir = idx >= 0 ? file.path.slice(0, idx + 1) : "";
+  const base = idx >= 0 ? file.path.slice(idx + 1) : file.path;
+  return (
+    <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-hairline/70 bg-strip/60 px-2.5 text-xs">
+      <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
+        <FileTypeGlyph path={file.path} size={15} />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-sans text-[12.5px]" title={file.path}>
+        {dir && <span className="text-l3">{dir}</span>}
+        <span className={`font-medium ${DIFF_STATUS_TEXT[file.status] ?? "text-l1"}`}>{base}</span>
+      </span>
+      {file.additions !== null && file.additions > 0 && (
+        <span className="shrink-0 font-mono text-micro tabular-nums text-add">+{file.additions}</span>
+      )}
+      {file.deletions !== null && file.deletions > 0 && (
+        <span className="shrink-0 font-mono text-micro tabular-nums text-del">-{file.deletions}</span>
+      )}
+      {file.status !== "D" && (
+        <button
+          type="button"
+          onClick={() => onOpenFile(file.path)}
+          title="在文件面板打开查看 / 编辑"
+          aria-label={`打开 ${file.path}`}
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+        >
+          <FileText size={13} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onClose}
+        title="收起差异详情"
+        aria-label="收起差异详情"
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+      >
+        <X size={13} strokeWidth={1.8} aria-hidden="true" />
+      </button>
     </div>
   );
 }

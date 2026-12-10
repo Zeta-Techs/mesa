@@ -154,6 +154,10 @@ export interface TurnDiffDetailEntry {
 export interface TurnDiffViewData {
   files: GitFileDto[];
   diffs: Record<string, TurnDiffDetailEntry>;
+  /** 本轮内虽无行级工具记录，但当前工作区仍有实时 Git 改动的路径（改动面板可实时拉真实 diff） */
+  livePaths: Set<string>;
+  /** 实际拥有行级工具差异（非空占位）的路径 */
+  hasRecordedDiff: Set<string>;
   totalAdd: number;
   totalDel: number;
 }
@@ -175,26 +179,42 @@ export function formatTurnFileDiffText(file: Pick<TurnFileChange, "diff" | "prev
   return lines.join("\n");
 }
 
-/** 将聊天流「本轮改动」摘要转为右侧改动面板可直接渲染的只读视图（已提交或非 Git 目录也能完整审阅） */
+/** 将聊天流「本轮改动」摘要转为右侧改动面板可直接渲染的只读视图（若文件仍在工作区，自动借用实时行数与真实 Git 差异） */
 export function buildTurnDiffView(
   summary: TurnDiffSummary,
   cwd: string | null,
   isWindows = false,
+  liveFiles: readonly GitFileDto[] = [],
 ): TurnDiffViewData {
+  const same = (a: string, b: string) => pathKey(a, isWindows) === pathKey(b, isWindows);
   const files: GitFileDto[] = [];
   const diffs: Record<string, TurnDiffDetailEntry> = {};
+  const livePaths = new Set<string>();
+  const hasRecordedDiff = new Set<string>();
   const seen = new Set<string>();
+  let totalAdd = 0;
+  let totalDel = 0;
   for (const f of summary.files) {
     const rel =
       turnFileDiffPath(f, cwd, isWindows) ??
       normSep(f.dir ? `${f.dir}${f.name}` : f.name).replace(/^\.\//, "");
     if (!rel || seen.has(rel)) continue;
     seen.add(rel);
+    const live = liveFiles.find((lf) => same(lf.path, rel));
+    const recorded = Boolean(f.diff && f.diff.length > 0);
+    if (recorded) hasRecordedDiff.add(rel);
+    if (live) livePaths.add(rel);
+    const additions =
+      f.added > 0 || f.removed > 0 ? f.added : (live?.additions ?? (f.added > 0 ? f.added : null));
+    const deletions =
+      f.added > 0 || f.removed > 0 ? f.removed : (live?.deletions ?? (f.removed > 0 ? f.removed : null));
+    totalAdd += additions ?? 0;
+    totalDel += deletions ?? 0;
     files.push({
       path: rel,
-      status: f.kind === "write" ? "A" : f.kind === "delete" ? "D" : "M",
-      additions: f.added,
-      deletions: f.removed,
+      status: live?.status ?? (f.kind === "write" ? "A" : f.kind === "delete" ? "D" : "M"),
+      additions,
+      deletions,
     });
     diffs[rel] = {
       text: formatTurnFileDiffText(f),
@@ -202,12 +222,7 @@ export function buildTurnDiffView(
       truncated: false,
     };
   }
-  return {
-    files,
-    diffs,
-    totalAdd: summary.totalAdded,
-    totalDel: summary.totalRemoved,
-  };
+  return { files, diffs, livePaths, hasRecordedDiff, totalAdd, totalDel };
 }
 
 /** 根据当前工作树未提交文件与请求路径，决定跳 live Git 还是切到「本轮改动」快照视图 */
@@ -221,7 +236,7 @@ export function resolveTurnDiffFocus(
   | { mode: "working"; files: GitFileDto[]; focusPath: string }
   | { mode: "turn"; view: TurnDiffViewData; openPaths: string[]; focusPath: string | null } {
   const same = (a: string, b: string) => pathKey(a, isWindows) === pathKey(b, isWindows);
-  const view = buildTurnDiffView(summary, cwd, isWindows);
+  const view = buildTurnDiffView(summary, cwd, isWindows, liveFiles);
   if (reqPath) {
     const live = liveFiles.find((f) => same(f.path, reqPath));
     if (live) return { mode: "working", files: [live], focusPath: live.path };
@@ -234,11 +249,16 @@ export function resolveTurnDiffFocus(
   if (view.files.length > 0 && matched.length === view.files.length) {
     return { mode: "working", files: matched, focusPath: matched[0]!.path };
   }
+  // 只自动展开真正有差异内容（记录差异或实时工作区差异）的文件，绝不把空占位铺满一屏
+  const meaningful = view.files.filter(
+    (f) => view.hasRecordedDiff.has(f.path) || view.livePaths.has(f.path),
+  );
+  const focus = meaningful[0] ?? view.files[0] ?? null;
   return {
     mode: "turn",
     view,
-    openPaths: view.files.map((f) => f.path),
-    focusPath: view.files[0]?.path ?? null,
+    openPaths: (meaningful.length > 0 ? meaningful : focus ? [focus] : []).map((f) => f.path),
+    focusPath: focus?.path ?? null,
   };
 }
 
