@@ -331,20 +331,20 @@ export default function ChatOutlineButton({
             const barCls = seg.marked
               ? seg.active
                 ? isHover
-                  ? "h-[2px] w-[15px] bg-cta"
-                  : "h-[2px] w-3 bg-cta"
+                  ? "h-[2.5px] w-[18px] bg-cta"
+                  : "h-[2.5px] w-[15px] bg-cta"
                 : isHover
-                  ? "h-[1.5px] w-[13px] bg-cta"
-                  : "h-[1.5px] w-1.5 bg-cta"
+                  ? "h-[2px] w-[15px] bg-cta"
+                  : "h-[2px] w-[9px] bg-cta"
               : seg.active
                 ? isHover
-                  ? "h-[2px] w-[15px] bg-l1"
-                  : "h-[2px] w-3 bg-l1"
+                  ? "h-[2.5px] w-[18px] bg-l1"
+                  : "h-[2.5px] w-[15px] bg-l1"
                 : isHover
-                  ? "h-[1.5px] w-[13px] bg-l2"
+                  ? "h-[2px] w-[15px] bg-l2"
                   : cardVisible
-                    ? "h-[1.5px] w-1.5 bg-l4/70 group-hover/rail:bg-l3"
-                    : "h-[1.5px] w-1.5 bg-l4/45 group-hover/rail:bg-l3/80";
+                    ? "h-[2px] w-[9px] bg-l3/85 group-hover/rail:bg-l3"
+                    : "h-[2px] w-[9px] bg-l4/65 group-hover/rail:bg-l3/90";
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -373,10 +373,10 @@ export default function ChatOutlineButton({
           }
 
           const dotCls = isHover
-            ? "bg-l2 opacity-90"
+            ? "bg-l2 opacity-95"
             : cardVisible
-              ? "bg-l3 opacity-65 group-hover/fold:bg-l2 group-hover/fold:opacity-90"
-              : "bg-l4 opacity-45 group-hover/fold:bg-l2 group-hover/fold:opacity-90";
+              ? "bg-l3 opacity-80 group-hover/fold:bg-l2 group-hover/fold:opacity-95"
+              : "bg-l4 opacity-65 group-hover/fold:bg-l2 group-hover/fold:opacity-95";
           const foldAria =
             seg.slotKey === "above"
               ? `更早的 ${seg.items.length} 轮（第 ${seg.startTurn} 至 ${seg.endTurn} 轮）`
@@ -406,11 +406,11 @@ export default function ChatOutlineButton({
                     : seg.items[Math.min(seg.items.length - 1, 4)]!;
                 jumpAndClose(pick.messageIndex);
               }}
-              className="group/fold flex h-[18px] w-6 cursor-pointer flex-col items-start justify-center gap-[2.5px] px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
+              className="group/fold flex h-[22px] w-6 cursor-pointer flex-col items-start justify-center gap-[3.5px] px-0.5 outline-none focus-visible:rounded-sm focus-visible:bg-hover/70"
             >
-              <span className={`ml-[2px] block size-[2px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[2px] block size-[2px] rounded-full transition-all duration-150 ${dotCls}`} />
-              <span className={`ml-[2px] block size-[2px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
+              <span className={`ml-[3px] block size-[3px] rounded-full transition-all duration-150 ${dotCls}`} />
             </button>
           );
         })}

@@ -29,7 +29,7 @@ export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
 export const CHAT_OUTLINE_TICK_ROW_PX = 14;
 
 /** 上下 3 颗微点省略符按钮行高 */
-export const CHAT_OUTLINE_FOLD_ROW_PX = 18;
+export const CHAT_OUTLINE_FOLD_ROW_PX = 22;
 
 /** 问答书签持久化键与 LRU 会话上限 */
 export const CHAT_OUTLINE_MARKS_STORAGE_KEY = "mesa.chat.outline-marks.v1";
