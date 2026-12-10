@@ -16,10 +16,10 @@ import { messageIdentity } from "./chat-navigation.ts";
 export const CHAT_OUTLINE_MIN_TURNS = 4;
 
 /** 不超过此轮数时全部展开为单轮横杠，不做折叠 */
-export const CHAT_OUTLINE_UNFOLD_LIMIT = 18;
+export const CHAT_OUTLINE_UNFOLD_LIMIT = 22;
 
-/** 长对话在当前阅读位置附近展开的横杠数 */
-export const CHAT_OUTLINE_WINDOW_SIZE = 10;
+/** 长对话在当前阅读位置附近展开的详细横杠数 */
+export const CHAT_OUTLINE_WINDOW_SIZE = 20;
 
 /** 远端连续至少这么多未标记轮次才折叠为一块软块；1–2 轮直接画横杠避免碎块 */
 export const CHAT_OUTLINE_MIN_FOLD_RUN = 3;
@@ -309,8 +309,8 @@ export function buildOutlineRailSegments(
   const isMarked = (item: ChatOutlineItem) => Boolean(markedKeys && markedKeys.has(item.markKey));
 
   const safeHeight = viewportHeight > 0 ? viewportHeight : 640;
-  const unfoldLimit = safeHeight < 300 ? 10 : CHAT_OUTLINE_UNFOLD_LIMIT;
-  const windowSize = safeHeight < 300 ? 6 : CHAT_OUTLINE_WINDOW_SIZE;
+  const unfoldLimit = safeHeight < 340 ? 12 : CHAT_OUTLINE_UNFOLD_LIMIT;
+  const windowSize = safeHeight < 340 ? 10 : CHAT_OUTLINE_WINDOW_SIZE;
 
   if (n <= unfoldLimit) {
     return items.map((item, idx) => ({
@@ -510,14 +510,10 @@ export function formatOutlineShortDate(iso: string | null): string {
 }
 
 /**
- * 将折叠软块里的轮次按自然时间段归组（跨天或间隔 ≥ 35 分钟切段，单段超 20 轮柔和细分）；
- * 缺少时间戳时退化为纯轮次区间段（如 `第 1–16 轮`），避免出现空白时间抬头。
+ * 将折叠软块里的轮次按自然日（本机时区同一天）归组；同一天内不再按间隔硬拆成多个时间段；
+ * 缺少时间戳时合并为单一轮次区间段（如 `第 1–16 轮`），避免出现空白时间抬头。
  */
-export function groupOutlineItemsByTime(
-  items: readonly ChatOutlineItem[],
-  gapMs = 35 * 60 * 1000,
-  maxPerGroup = 20,
-): OutlineTimeGroup[] {
+export function groupOutlineItemsByTime(items: readonly ChatOutlineItem[]): OutlineTimeGroup[] {
   if (items.length === 0) return [];
   const parseTs = (iso: string | null): number | null => {
     if (!iso) return null;
@@ -539,32 +535,38 @@ export function groupOutlineItemsByTime(
 
   const groups: ChatOutlineItem[][] = [];
   let cur: ChatOutlineItem[] = [items[0]!];
-  let prevMs = parseTs(items[0]!.timestamp);
+  let curDay: string | null = (() => {
+    const ms = parseTs(items[0]!.timestamp);
+    return ms !== null ? dayKeyOf(ms) : null;
+  })();
 
   for (let i = 1; i < items.length; i++) {
     const next = items[i]!;
     const nextMs = parseTs(next.timestamp);
-    let needSplit = cur.length >= maxPerGroup;
-    if (!needSplit && prevMs !== null && nextMs !== null) {
-      if (dayKeyOf(prevMs) !== dayKeyOf(nextMs) || Math.abs(nextMs - prevMs) >= gapMs) {
-        needSplit = true;
-      }
-    }
-    if (needSplit) {
+    const nextDay = nextMs !== null ? dayKeyOf(nextMs) : null;
+    if (curDay !== null && nextDay !== null && curDay !== nextDay) {
       groups.push(cur);
       cur = [next];
+      curDay = nextDay;
     } else {
       cur.push(next);
+      if (curDay === null && nextDay !== null) curDay = nextDay;
     }
-    prevMs = nextMs;
   }
   groups.push(cur);
 
   return groups.map((bucket) => {
     const first = bucket[0]!;
     const last = bucket[bucket.length - 1]!;
-    const firstMs = parseTs(first.timestamp);
-    const lastMs = parseTs(last.timestamp);
+    let firstMs: number | null = null;
+    let lastMs: number | null = null;
+    for (const it of bucket) {
+      const ms = parseTs(it.timestamp);
+      if (ms !== null) {
+        if (firstMs === null) firstMs = ms;
+        lastMs = ms;
+      }
+    }
     if (firstMs !== null && lastMs !== null) {
       const startHm = hmOf(firstMs);
       const endHm = hmOf(lastMs);

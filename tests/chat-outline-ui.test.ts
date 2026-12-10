@@ -192,20 +192,22 @@ test("ChatOutlineButton folds long chats into pleated slabs split at marked turn
     const mark11 = host.querySelector<HTMLButtonElement>("button[data-outline-turn='11'][data-outline-marked='1']");
     assert.ok(mark11, "第 11 轮应独立暴露为可直接点击的强调色横杠");
 
-    // 聚焦第一块折叠软块（第 1–10 轮）：弹出时间清单卡，支持切换到「全部已标记」
+    // 聚焦第一块折叠软块（第 1–10 轮，全部在同一天）：弹出极简单行时间抬头，不出现冗余「已折叠」与重复日期小节
     await act(async () => {
       folds[0]!.focus();
     });
     const foldCard = host.querySelector("[data-testid='chat-outline-fold-preview']") as HTMLElement | null;
     assert.ok(foldCard, "聚焦折叠软块应弹出该段清单卡");
-    assert.ok((foldCard.textContent ?? "").includes("第 1–10 轮"));
+    const foldText = foldCard.textContent ?? "";
+    assert.ok(foldText.includes("12月9日") && foldText.includes("10 轮"));
+    assert.ok(!foldText.includes("已折叠"), "不应出现冗余的「已折叠」字样");
 
     const markedToggle = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-marked-toggle']");
     assert.ok(markedToggle);
     await act(async () => {
       markedToggle.click();
     });
-    assert.ok((foldCard.textContent ?? "").includes("全部已标记问答"));
+    assert.ok((foldCard.textContent ?? "").includes("已标记 · 2 轮"));
     assert.ok((foldCard.textContent ?? "").includes("第 29 轮讨论要点"));
 
     // 直接点击独立的第 11 轮强调色横杠直达对应消息（messageIndex = 20）

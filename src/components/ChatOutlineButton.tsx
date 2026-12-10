@@ -1,9 +1,9 @@
 /**
  * 长对话左缘「动态折叠刻度轨」与问答书签预览（2026-12-10 方案 A 压页微纹片）：
  * - 置于聊天区左缘，与右侧滚动条彻底分居两侧互不干扰；
- * - ≤ 18 轮展开为一轮一根 10px 横杠；> 18 轮仅在当前阅读位置附近展开横杠，上下远处动态折为
+ * - ≤ 22 轮展开为一轮一根 10px 横杠；> 22 轮在当前阅读位置附近保留 20 根详细横杠，上下远处动态折为
  *   同宽 10px 压页微纹软块，并在每个已标记轮次处干净截断、把标记露为独立强调色横杠直达；
- * - 悬停横杠浮出单卡预览（含右上书签开关），悬停软块浮出按时间段分组的清单卡（支持一键切看「全部已标记」）。
+ * - 悬停横杠浮出单卡预览（含右上书签开关），悬停软块浮出极简按天归组清单卡（支持一键切看「已标记」）。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, Bookmark } from "lucide-react";
@@ -238,6 +238,75 @@ export default function ChatOutlineButton({
 
   const foldedGroups =
     hoveredSeg?.kind === "fold" && !showAllMarked ? groupOutlineItemsByTime(hoveredSeg.items) : [];
+  const foldHeaderText = (() => {
+    if (hoveredSeg?.kind !== "fold") return "";
+    if (showAllMarked) return `已标记 · ${markedItems.length} 轮`;
+    if (foldedGroups.length === 1) {
+      return `${foldedGroups[0]!.title} · ${hoveredSeg.items.length} 轮`;
+    }
+    const firstDate = formatOutlineShortDate(hoveredSeg.items[0]?.timestamp ?? null);
+    const lastDate = formatOutlineShortDate(hoveredSeg.items[hoveredSeg.items.length - 1]?.timestamp ?? null);
+    if (firstDate && lastDate && firstDate !== lastDate) {
+      return `${firstDate} – ${lastDate} · ${hoveredSeg.items.length} 轮`;
+    }
+    return `第 ${hoveredSeg.startTurn}–${hoveredSeg.endTurn} 轮 · ${hoveredSeg.items.length} 轮`;
+  })();
+
+  function renderFoldRow(it: ChatOutlineItem, showDate = false) {
+    const isMarked = Boolean(markedKeys?.has(it.markKey));
+    return (
+      <div
+        key={it.markKey}
+        className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
+      >
+        <button
+          type="button"
+          onClick={() => jumpAndClose(it.messageIndex)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+        >
+          <span
+            className={`w-9 shrink-0 text-xs tabular-nums ${
+              isMarked ? "font-medium text-cta" : "text-l4"
+            }`}
+          >
+            {formatOutlineShortTime(it.timestamp, it.turn)}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-l1">
+            {it.promptPreview}
+          </span>
+          {showDate && formatOutlineShortDate(it.timestamp) && (
+            <span className="shrink-0 text-micro tabular-nums text-l4">
+              {formatOutlineShortDate(it.timestamp)}
+            </span>
+          )}
+        </button>
+        {onToggleMark && (
+          <button
+            type="button"
+            aria-pressed={isMarked}
+            aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
+            title={isMarked ? "取消标记" : "标记这轮"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleMark(it.markKey);
+            }}
+            className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
+              isMarked
+                ? "text-cta opacity-100 hover:bg-cta/12"
+                : "text-l4 opacity-0 hover:bg-hover hover:text-l1 group-hover/row:opacity-100 focus-visible:opacity-100"
+            }`}
+          >
+            <Bookmark
+              size={12}
+              strokeWidth={1.9}
+              fill={isMarked ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -418,140 +487,44 @@ export default function ChatOutlineButton({
             <div
               ref={cardRef}
               role="dialog"
-              aria-label={`第 ${hoveredSeg.startTurn} 至 ${hoveredSeg.endTurn} 轮清单`}
+              aria-label={foldHeaderText || `第 ${hoveredSeg.startTurn} 至 ${hoveredSeg.endTurn} 轮清单`}
               data-testid="chat-outline-fold-preview"
               className="ccode-float-surface ccode-menu-surface flex w-[312px] max-w-[min(19.5rem,60vw)] flex-col overflow-hidden rounded-xl border border-field text-left"
             >
-              <div className="border-b border-hairline px-3.5 pb-2 pt-2.5">
-                <div className="text-xs font-semibold tabular-nums text-l1">
-                  {showAllMarked
-                    ? "全部已标记问答"
-                    : `第 ${hoveredSeg.startTurn}–${hoveredSeg.endTurn} 轮（共 ${hoveredSeg.items.length} 轮）`}
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-micro text-l3">
-                  <span className="truncate tabular-nums">
-                    {showAllMarked
-                      ? `共 ${markedItems.length} 轮已标记`
-                      : `${hoveredSeg.items.length} 轮已折叠`}
-                  </span>
-                  {hasAnyMarked && (
-                    <button
-                      type="button"
-                      data-testid="chat-outline-marked-toggle"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowAllMarked((v) => !v);
-                      }}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium transition-colors ${
-                        showAllMarked
-                          ? "bg-cta/14 text-cta"
-                          : "text-l3 hover:bg-hover hover:text-l1"
-                      }`}
-                    >
-                      <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
-                      {showAllMarked ? "返回这一段" : `全部已标记 (${markedItems.length})`}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="max-h-[292px] overflow-y-auto p-1.5">
-                {showAllMarked ? (
-                  markedItems.map((it) => (
-                    <div
-                      key={it.markKey}
-                      className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => jumpAndClose(it.messageIndex)}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
-                      >
-                        <span className="w-9 shrink-0 text-micro font-semibold tabular-nums text-cta">
-                          {formatOutlineShortTime(it.timestamp, it.turn)}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-l1">{it.promptPreview}</span>
-                        {formatOutlineShortDate(it.timestamp) && (
-                          <span className="shrink-0 text-micro tabular-nums text-l4">
-                            {formatOutlineShortDate(it.timestamp)}
-                          </span>
-                        )}
-                      </button>
-                      {onToggleMark && (
-                        <button
-                          type="button"
-                          aria-label="取消标记这轮问答"
-                          title="取消标记"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleMark(it.markKey);
-                          }}
-                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-cta hover:bg-cta/12"
-                        >
-                          <Bookmark size={12} strokeWidth={2} fill="currentColor" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  foldedGroups.map((group) => (
-                    <div key={`${group.title}-${group.items[0]!.turn}`} className="first:pt-0 pt-1">
-                      <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-micro font-medium tabular-nums text-l3">
-                        <span className="truncate">{group.title}</span>
-                        <span className="shrink-0 text-l4">{group.items.length} 轮</span>
-                      </div>
-                      {group.items.map((it) => {
-                        const isMarked = Boolean(markedKeys?.has(it.markKey));
-                        return (
-                          <div
-                            key={it.markKey}
-                            className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => jumpAndClose(it.messageIndex)}
-                              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
-                            >
-                              <span
-                                className={`w-9 shrink-0 text-micro tabular-nums ${
-                                  isMarked ? "font-semibold text-cta" : "text-l4"
-                                }`}
-                              >
-                                {formatOutlineShortTime(it.timestamp, it.turn)}
-                              </span>
-                              <span className="min-w-0 flex-1 truncate text-xs text-l1">
-                                {it.promptPreview}
-                              </span>
-                            </button>
-                            {onToggleMark && (
-                              <button
-                                type="button"
-                                aria-pressed={isMarked}
-                                aria-label={isMarked ? "取消标记这轮问答" : "标记这轮问答"}
-                                title={isMarked ? "取消标记" : "标记这轮"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleMark(it.markKey);
-                                }}
-                                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
-                                  isMarked
-                                    ? "text-cta opacity-100 hover:bg-cta/12"
-                                    : "text-l4 opacity-0 hover:bg-hover hover:text-l1 group-hover/row:opacity-100 focus-visible:opacity-100"
-                                }`}
-                              >
-                                <Bookmark
-                                  size={12}
-                                  strokeWidth={1.9}
-                                  fill={isMarked ? "currentColor" : "none"}
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))
+              <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-2.5 text-xs tabular-nums text-l3">
+                <span className="min-w-0 truncate">{foldHeaderText}</span>
+                {hasAnyMarked && (
+                  <button
+                    type="button"
+                    data-testid="chat-outline-marked-toggle"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowAllMarked((v) => !v);
+                    }}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium transition-colors ${
+                      showAllMarked
+                        ? "bg-cta/14 text-cta"
+                        : "text-l3 hover:bg-hover hover:text-l1"
+                    }`}
+                  >
+                    <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
+                    {showAllMarked ? "返回" : `已标记 ${markedItems.length}`}
+                  </button>
                 )}
+              </div>
+              <div className="max-h-[304px] overflow-y-auto px-1.5 pb-1.5">
+                {showAllMarked
+                  ? markedItems.map((it) => renderFoldRow(it, true))
+                  : foldedGroups.length <= 1
+                    ? hoveredSeg.items.map((it) => renderFoldRow(it))
+                    : foldedGroups.map((group) => (
+                        <div key={`${group.title}-${group.items[0]!.turn}`} className="pt-1.5 first:pt-0">
+                          <div className="px-2 pb-0.5 pt-1 text-micro tabular-nums text-l3">
+                            {group.title} · {group.items.length} 轮
+                          </div>
+                          {group.items.map((it) => renderFoldRow(it))}
+                        </div>
+                      ))}
               </div>
             </div>
           )}
