@@ -404,3 +404,37 @@ test("本轮改动卡点「审阅 / 对比」：改动已提交或非 Git 目录
     await nonGitView.close();
   }
 });
+
+test("改动文件树默认展示胶囊筛选、垂直缩进引导线、专业文件符号与圆角状态标", async () => {
+  const view = await mountGitPanel({
+    status: {
+      isRepo: true,
+      branch: "main",
+      ahead: 0,
+      behind: 0,
+      files: [
+        { path: "docs/design.md", status: "A", additions: 32, deletions: 0 },
+        { path: "src/components/ChatComposer.tsx", status: "M", additions: 12, deletions: 4 },
+      ],
+      totalAdd: 44,
+      totalDel: 4,
+    },
+  });
+  try {
+    assert.ok(view.host.querySelector("[data-diff-file-tree='1']"), "默认展示层级改动文件树");
+    assert.ok(view.host.querySelector("[data-tree-guide='1']"), "目录展开应绘制垂直缩进引导线");
+    assert.ok(view.host.querySelector("[data-file-symbol='markdown']"), "Markdown 文件应展示 M↓ 专业矢量符号");
+    assert.ok(view.host.querySelector("[data-file-symbol='react']"), "TSX 文件应展示 React 原子矢量符号");
+    const filterInput = view.host.querySelector<HTMLInputElement>('input[aria-label="筛选改动文件"]');
+    assert.ok(filterInput, "文件树顶部应提供常驻筛选输入框");
+    const setter = Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")?.set;
+    await view.act(async () => {
+      setter?.call(filterInput, "ChatComposer");
+      filterInput!.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+    });
+    assert.match(view.host.textContent ?? "", /ChatComposer\.tsx/);
+    assert.doesNotMatch(view.host.textContent ?? "", /design\.md/);
+  } finally {
+    await view.close();
+  }
+});

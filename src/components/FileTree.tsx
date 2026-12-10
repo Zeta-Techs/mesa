@@ -69,9 +69,9 @@ export interface DirEntryDto {
   childCount?: number;
 }
 
-/** git 状态字母配色（M 改 / A·?? 增 / D 删 / R 改名） */
+/** git 状态字母配色（M 蓝改 / A·?? 绿增 / D 红删 / R 灰改名，与改动文件树统一） */
 const STATUS_COLOR: Record<string, string> = {
-  M: "text-warn-text",
+  M: "text-link",
   A: "text-ok-text",
   "??": "text-ok-text",
   D: "text-err-text",
@@ -244,11 +244,21 @@ const FileTreeNode = memo(function FileTreeNode({
             <FolderClosed aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-folder" />
           )
         ) : (
-          <span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-            <FileTypeGlyph path={entry.path} size={13} />
+          <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
+            <FileTypeGlyph path={entry.path} size={15} />
           </span>
         )}
-        <span className={`truncate ${isActive ? "font-medium text-l1" : "text-l2"}`}>{entry.name}</span>
+        <span
+          className={`truncate ${
+            isActive
+              ? "font-medium text-l1"
+              : gitStatus && STATUS_COLOR[gitStatus]
+                ? `font-medium ${STATUS_COLOR[gitStatus]}`
+                : "text-l2"
+          }`}
+        >
+          {entry.name}
+        </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {gitStatus && (
             <span
@@ -267,19 +277,29 @@ const FileTreeNode = memo(function FileTreeNode({
           )}
         </span>
       </div>
-      {entry.isDir && isOpen && !children && (
-        <div
-          className="mx-1.5 flex h-7 items-center"
-          style={{ paddingLeft: 26 + (depth + 1) * 14 }}
-        >
-          <span className="block h-1.5 w-16 animate-pulse rounded-full bg-inset" />
+      {entry.isDir && isOpen && (
+        <div className="relative">
+          {/* 展开目录左侧垂直缩进引导线，精准对齐父目录折叠箭头中心 */}
+          <span
+            aria-hidden="true"
+            data-tree-guide="1"
+            className="pointer-events-none absolute bottom-1 top-0 w-px bg-hairline/75"
+            style={{ left: 20 + depth * 14 }}
+          />
+          {!children ? (
+            <div
+              className="mx-1.5 flex h-7 items-center"
+              style={{ paddingLeft: 26 + (depth + 1) * 14 }}
+            >
+              <span className="block h-1.5 w-16 animate-pulse rounded-full bg-inset" />
+            </div>
+          ) : (
+            children.map((c) => (
+              <FileTreeNode key={c.path} entry={c} depth={depth + 1} ctx={ctx} />
+            ))
+          )}
         </div>
       )}
-      {entry.isDir &&
-        isOpen &&
-        children?.map((c) => (
-          <FileTreeNode key={c.path} entry={c} depth={depth + 1} ctx={ctx} />
-        ))}
     </>
   );
 });
@@ -913,8 +933,8 @@ function FileTree({
                     className="h-3.5 w-3.5 shrink-0 text-folder"
                   />
                 ) : (
-                  <span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                    <FileTypeGlyph path={r.path} size={13} />
+                  <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
+                    <FileTypeGlyph path={r.path} size={15} />
                   </span>
                 )}
                 <span className="truncate">{r.rel}</span>

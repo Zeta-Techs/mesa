@@ -11,7 +11,6 @@ import {
   ChevronsUpDown,
   ClipboardCheck,
   FileText,
-  Folder,
   FolderGit2,
   FolderOpen,
   FolderTree,
@@ -56,6 +55,7 @@ import { useAppStore } from "../store";
 import { defaultCommitMessage } from "../git-commit-message";
 import { GitInstallOffer } from "../dep-install";
 import { FileTypeGlyph } from "./FileTypeMark";
+import DiffFileTree, { DIFF_STATUS_TEXT, DiffStatusGlyph, DiffTreeCompactRow } from "./DiffFileTree";
 import { groupFilesByStatus, statusBadgeTitle } from "../git-status-groups";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
@@ -79,7 +79,6 @@ import {
   pruneExpandedPaths,
   toggleExpandedPath,
   type DiffFileViewMode,
-  type DiffTreeNode,
 } from "../git-diff-views";
 import { buildTurnDiffCache, resolveTurnDiffFocus, type TurnDiffViewData } from "../turn-diff";
 
@@ -364,25 +363,15 @@ function clampRailWidth(desired: number, panelWidth: number): number {
   return Math.max(RAIL_MIN_WIDTH, Math.min(max, Math.round(desired)));
 }
 
-/** 状态 → 文件名单色（v3.92 起替代独立 M/?? 徽标块：状态色直接上到文件名，
-    前缀只剩勾选框 + 类型图标，更清爽；黄=修改 绿=新增 红=删除） */
-const STATUS_TEXT: Record<string, string> = {
-  M: "text-warn-text",
-  A: "text-ok-text",
-  "??": "text-ok-text",
-  D: "text-err-text",
-  R: "text-l3",
-};
-
 /** 路径分级：目录段弱化、文件名加粗（扫视找文件名不费力） */
 function PathLabel({ path, status }: { path: string; status: string }) {
   const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   const dir = idx >= 0 ? path.slice(0, idx + 1) : "";
   const base = idx >= 0 ? path.slice(idx + 1) : path;
   return (
-    <span className="min-w-0 flex-1 truncate font-mono">
-      <span className="text-l4">{dir}</span>
-      <span className={`font-medium ${STATUS_TEXT[status] ?? "text-l1"}`}>
+    <span className="min-w-0 flex-1 truncate font-sans text-[12.5px]">
+      {dir && <span className="text-l3">{dir}</span>}
+      <span className={`font-medium ${DIFF_STATUS_TEXT[status] ?? "text-l1"}`}>
         {base}
       </span>
     </span>
@@ -400,11 +389,11 @@ function formatSize(n: number): string {
   return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-/** 文件类型线条图标（固定识别色，不随主题；与 FileTypeMark 同一套） */
+/** 文件类型符号图标（固定识别色，浅色自动压暗；与 FileTypeMark 同一套） */
 function FileTypeBadge({ path }: { path: string }) {
   return (
     <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
-      <FileTypeGlyph path={path} size={13} />
+      <FileTypeGlyph path={path} size={15} />
     </span>
   );
 }
@@ -570,9 +559,9 @@ function GitPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const [fileViewMode, setFileViewMode] = useState<DiffFileViewMode>(() => {
     try {
-      return localStorage.getItem(DIFF_FILE_VIEW_MODE_KEY) === "tree" ? "tree" : "list";
+      return localStorage.getItem(DIFF_FILE_VIEW_MODE_KEY) === "list" ? "list" : "tree";
     } catch {
-      return "list";
+      return "tree";
     }
   });
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
@@ -1639,7 +1628,7 @@ function GitPanel({
             </span>
             {opts?.basenameOnly ? (
               <span
-                className={`min-w-0 flex-1 truncate font-mono text-xs font-medium ${STATUS_TEXT[f.status] ?? "text-l1"}`}
+                className={`min-w-0 flex-1 truncate font-sans text-[12.5px] font-medium ${DIFF_STATUS_TEXT[f.status] ?? "text-l1"}`}
               >
                 {baseName}
               </span>
@@ -1657,6 +1646,7 @@ function GitPanel({
                 )}
               </span>
             )}
+            <DiffStatusGlyph status={f.status} />
           </button>
           <span className={`${hoverRevealClass} flex shrink-0 items-center gap-0.5`}>
             {canOpen && (
@@ -1704,93 +1694,18 @@ function GitPanel({
 
   /** 分栏模式右栏紧凑文件目录行：点一下自动展开并滚到左侧对应差异卡 */
   function renderCompactRow(f: GitFileDto) {
-    const active = activeDiffPath === f.path;
-    const expanded = expandedPaths.has(f.path);
     return (
-      <div key={`${f.status}:${f.path}`} className="mb-0.5 flex items-center gap-1 last:mb-0">
-        {!isHistoryScope && !inWs && !readOnly && (
-          <Checkbox
-            checked={selectedPaths.has(f.path)}
-            onChange={(checked) => togglePath(f.path, checked)}
-            label={<span className="sr-only">选择 {f.path}</span>}
-          />
-        )}
-        <button
-          type="button"
-          onClick={() => jumpToFileInStream(f)}
-          title={f.path}
-          className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors ${
-            active
-              ? "bg-seg-sel text-l1"
-              : expanded
-                ? "bg-inset/50 text-l1 hover:bg-hover"
-                : "hover:bg-hover"
-          }`}
-        >
-          <span title={statusBadgeTitle(f.status)} className="contents">
-            <FileTypeBadge path={f.path} />
-          </span>
-          <span
-            className={`min-w-0 flex-1 truncate font-mono text-xs font-medium ${STATUS_TEXT[f.status] ?? "text-l2"}`}
-          >
-            {f.path.split(/[\\/]/).pop()}
-          </span>
-          {(f.additions !== null || f.deletions !== null) && (
-            <span className="shrink-0 font-mono text-micro tabular-nums">
-              {f.additions !== null && f.additions > 0 && (
-                <span className="text-add">+{f.additions}</span>
-              )}
-              {f.deletions !== null && f.deletions > 0 && (
-                <span className="ml-0.5 text-del">-{f.deletions}</span>
-              )}
-            </span>
-          )}
-        </button>
-      </div>
+      <DiffTreeCompactRow
+        key={`${f.status}:${f.path}`}
+        file={f}
+        active={activeDiffPath === f.path}
+        expanded={expandedPaths.has(f.path)}
+        selectable={!isHistoryScope && !inWs && !readOnly}
+        selected={selectedPaths.has(f.path)}
+        onToggleSelect={togglePath}
+        onSelect={jumpToFileInStream}
+      />
     );
-  }
-
-  /** 按目录层级递归渲染改动文件树（单子目录已自动合并，支持文件夹折叠） */
-  function renderDiffTree(
-    nodes: readonly DiffTreeNode<GitFileDto>[],
-    compact: boolean,
-    depth = 0,
-  ) {
-    const indentPx = depth * 12;
-    return nodes.map((node) => {
-      if (node.kind === "file") {
-        return (
-          <div key={`tf:${node.path}`} style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}>
-            {compact ? renderCompactRow(node.file) : renderFullRow(node.file, { basenameOnly: true })}
-          </div>
-        );
-      }
-      const collapsed = collapsedDirs.has(node.path);
-      return (
-        <div key={`td:${node.path}`} className="mb-0.5 last:mb-0">
-          <button
-            type="button"
-            onClick={() => toggleDirCollapsed(node.path)}
-            aria-expanded={!collapsed}
-            title={node.path}
-            style={indentPx > 0 ? { paddingLeft: indentPx + 6 } : undefined}
-            className={`flex w-full items-center gap-1.5 rounded-md px-1.5 text-left transition-colors hover:bg-hover ${
-              compact ? "h-7" : "h-7"
-            }`}
-          >
-            <FoldMark open={!collapsed} />
-            <Folder size={12.5} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate font-mono text-micro text-l2">
-              {node.name}
-            </span>
-            <span className="shrink-0 rounded-full bg-inset px-1.5 py-px text-micro tabular-nums text-l4">
-              {node.fileCount}
-            </span>
-          </button>
-          {!collapsed && renderDiffTree(node.children, compact, depth + 1)}
-        </div>
-      );
-    });
   }
 
   /** 竖排可折叠「提交记录」抽屉（含顶部「所有更改」返回入口 + 作者与中文相对时间） */
@@ -2529,9 +2444,17 @@ function GitPanel({
             ? files.filter((f) => f.path.toLowerCase().includes(q))
             : files;
           const fileTree = fileViewMode === "tree" ? buildDiffFileTree(visibleFiles) : null;
-          // 点开「文件树」时只要宽度 ≥ 340px 即直接切为「左侧改动 + 右侧目录文件树」；极窄兜底才回单栏树
-          const treeSplit = fileViewMode === "tree" && (panelWidth === 0 || panelWidth >= 340);
-          const useSplitLayout = treeSplit || wide;
+          // 宽栏（≥ 560px）切「左侧连续差异 + 右侧目录文件树」；常规侧栏宽度直接走清爽单栏目录树
+          const treeSplit = fileViewMode === "tree" && panelWidth >= 560;
+          const useSplitLayout = wide || treeSplit;
+          const treeHeading =
+            diffScope === "turn"
+              ? "本轮改动"
+              : diffScope === "branch"
+                ? "本分支改动"
+                : diffScope === "commit"
+                  ? "本次提交"
+                  : "所有更改";
           const mainBody =
             diffScope === "branch" && branchDiffLoading ? (
               <div className="p-3"><LoadingRows compact /></div>
@@ -2566,16 +2489,40 @@ function GitPanel({
                   }
                 />
               </div>
+            ) : fileTree ? (
+              useSplitLayout ? (
+                visibleFiles.length === 0 ? (
+                  <div className="px-2 py-6 text-center text-xs text-l4">
+                    没有匹配「{searchQuery.trim()}」的改动文件
+                  </div>
+                ) : (
+                  flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
+                )
+              ) : (
+                <DiffFileTree
+                  nodes={fileTree}
+                  compact={false}
+                  collapsedDirs={collapsedDirs}
+                  onToggleDir={toggleDirCollapsed}
+                  activeDiffPath={activeDiffPath}
+                  expandedPaths={expandedPaths}
+                  selectable={!isHistoryScope && !inWs && !readOnly}
+                  selectedPaths={selectedPaths}
+                  onToggleSelect={togglePath}
+                  onSelectFile={jumpToFileInStream}
+                  renderFullFileRow={(f) => renderFullRow(f, { basenameOnly: true })}
+                  heading={treeHeading}
+                  groupLabel="已更改的文件"
+                  emptyLabel={files.length === 0 ? "当前视图无改动文件" : `没有匹配「${searchQuery.trim()}」的改动文件`}
+                  showSearch={true}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                />
+              )
             ) : visibleFiles.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-l4">
                 没有匹配「{searchQuery.trim()}」的改动文件
               </div>
-            ) : fileTree ? (
-              useSplitLayout ? (
-                flattenDiffTreeFiles(fileTree).map((f) => renderFullRow(f))
-              ) : (
-                renderDiffTree(fileTree, false)
-              )
             ) : (
               groupFilesByStatus(visibleFiles).map((group) => (
                 <div key={group.key} className="mt-2.5 first:mt-0">
@@ -2681,12 +2628,29 @@ function GitPanel({
                       className="flex shrink-0 flex-col overflow-hidden"
                     >
                       <div className="ccode-chat-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
-                        {visibleFiles.length === 0 ? (
+                        {fileTree ? (
+                          <DiffFileTree
+                            nodes={fileTree}
+                            compact={true}
+                            collapsedDirs={collapsedDirs}
+                            onToggleDir={toggleDirCollapsed}
+                            activeDiffPath={activeDiffPath}
+                            expandedPaths={expandedPaths}
+                            selectable={!isHistoryScope && !inWs && !readOnly}
+                            selectedPaths={selectedPaths}
+                            onToggleSelect={togglePath}
+                            onSelectFile={jumpToFileInStream}
+                            heading={treeHeading}
+                            groupLabel="已更改的文件"
+                            emptyLabel={files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
+                            showSearch={true}
+                            searchQuery={searchQuery}
+                            onSearchChange={setSearchQuery}
+                          />
+                        ) : visibleFiles.length === 0 ? (
                           <p className="px-2 py-3 text-micro text-l4">
                             {files.length === 0 ? "当前视图无改动文件" : "无匹配文件"}
                           </p>
-                        ) : fileTree ? (
-                          renderDiffTree(fileTree, true)
                         ) : (
                           groupFilesByStatus(visibleFiles).map((group) => (
                             <div key={group.key} className="mt-2 first:mt-0">

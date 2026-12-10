@@ -39,10 +39,14 @@ const GLYPHS: Record<FileGlyph, LucideIcon> = {
   backup: FileClock,
 };
 
-/** 文件类型线条图标：与文件夹图标同一套 Lucide 线条，类型色上在线条上（浅色主题由 .ccode-file-glyph 压暗）；
- *  未收录类型画通用文件图标（l4 灰）。
- *  附件卡、文件选择窗的大号占位也用它（只换 size），不再铺彩色底块。 */
+/**
+ * 全站统一文件类型图标：代码/标记/配置类文件自动使用无底框 IDE 风格专业矢量符号（M↓、React 原子、
+ * TS/JS 与橙色测试标、Rust 齿轮、Python 双蛇、{} 等），办公/科研/媒体与未收录类型沿用语义线条图标；
+ * 浅色主题统一经 .ccode-file-glyph 压暗保对比度。
+ */
 export function FileTypeGlyph({ path, size = 14 }: { path: string; size?: number }) {
+  const symbol = renderDevFileSymbol(path, size);
+  if (symbol) return symbol;
   const icon = fileTypeIcon(path);
   const Icon = icon ? GLYPHS[icon.glyph] : File;
   return (
@@ -56,11 +60,20 @@ export function FileTypeGlyph({ path, size = 14 }: { path: string; size?: number
   );
 }
 
-/** 文件行行首标识：槽宽与文件夹图标同为 14px，同一层的文件名和文件夹名对齐同一列。 */
+/** 文件行行首标识：槽宽 15px，与文件夹图标齐平。 */
 export default function FileTypeMark({ path }: { path: string }) {
   return (
-    <span aria-hidden="true" className="flex w-[14px] shrink-0 justify-center">
-      <FileTypeGlyph path={path} />
+    <span aria-hidden="true" className="flex w-[15px] shrink-0 items-center justify-center">
+      <FileTypeGlyph path={path} size={15} />
+    </span>
+  );
+}
+
+/** 16px 槽位文件符号（供本轮改动卡等大行高文件清单使用） */
+export function FileSymbolMark({ path, size = 16 }: { path: string; size?: number }) {
+  return (
+    <span aria-hidden="true" className="flex w-4 shrink-0 items-center justify-center">
+      <FileTypeGlyph path={path} size={size} />
     </span>
   );
 }
@@ -78,12 +91,8 @@ function glyphStyle(color: string): CSSProperties {
   return { "--file-glyph": color } as CSSProperties;
 }
 
-/**
- * IDE 风格专业文件类型矢量符号（无底框纯色剪影：M↓、React 原子、TS/JS、Rust 齿轮、Python 双蛇、{} 等）：
- * 用于聊天流「本轮改动」这类纯文件清单，识别色走 .ccode-file-glyph 自动适配深浅 14 套主题；
- * 办公/科研与未收录格式平滑回退到 FileTypeGlyph。
- */
-export function FileSymbolMark({ path, size = 16 }: { path: string; size?: number }) {
+/** 命中常见代码/标记/配置后缀时返回无底框 IDE 风格纯矢量符号；未命中返回 null 由 Lucide 线条兜底 */
+function renderDevFileSymbol(path: string, size: number): ReactNode {
   const { name, ext, isTest } = inspectFilePath(path);
   let body: ReactNode = null;
 
@@ -96,7 +105,7 @@ export function FileSymbolMark({ path, size = 16 }: { path: string; size?: numbe
         aria-hidden="true"
         data-file-symbol="markdown"
         className="ccode-file-glyph shrink-0"
-        style={glyphStyle("#519aba")}
+        style={glyphStyle("#52b86a")}
       >
         <path
           fill="currentColor"
@@ -480,9 +489,5 @@ export function FileSymbolMark({ path, size = 16 }: { path: string; size?: numbe
     );
   }
 
-  return (
-    <span aria-hidden="true" className="flex w-4 shrink-0 items-center justify-center">
-      {body ?? <FileTypeGlyph path={path} size={size - 1} />}
-    </span>
-  );
+  return body;
 }
