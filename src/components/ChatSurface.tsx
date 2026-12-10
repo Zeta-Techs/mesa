@@ -8,6 +8,7 @@ import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } fro
 import { createImeLock } from "../ime-guard";
 import ChatSearch from "./ChatSearch";
 import ChatOutlineButton, { useChatOutlineSync, useOutlineMarks } from "./ChatOutlineButton";
+import { useChatCompare } from "./ChatComparePane";
 import {
   CHAT_OUTLINE_MIN_TURNS,
   extractChatOutline,
@@ -268,6 +269,9 @@ export default function ChatSurface({
   onAsideRequestClose,
   onAsideStateChange,
   onAsidePromoteToMain,
+  compareSlot = null,
+  onCompareRequestOpen,
+  onCompareCountChange,
 }: {
   messages: ChatMessageDto[];
   state: "idle" | "detecting" | "linked" | "timeout";
@@ -491,6 +495,12 @@ export default function ChatSurface({
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
   /** 将侧边对话升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
   onAsidePromoteToMain?: (payload: AsidePromotePayload) => void;
+  /** 统一右栏「对照」页签的 portal 宿主 */
+  compareSlot?: HTMLElement | null;
+  /** 点「放到右侧对照」时通知统一右栏打开并切到「对照」页签 */
+  onCompareRequestOpen?: () => void;
+  /** 上报当前对照轮次数供右栏 `+` 菜单展示 */
+  onCompareCountChange?: (count: number) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // 模型菜单底部的「原生模式」开关：这家没点亮（nativeOn 为 null）就不出
@@ -1869,6 +1879,34 @@ export default function ChatSurface({
     onPromoteToMain: onAsidePromoteToMain,
     onReturnFocus: focusMainComposer,
   });
+  const jumpToOutlineTurn = useCallback(
+    (idx: number) => {
+      outlineJumpLockUntilRef.current = performance.now() + 650;
+      setOutlineActiveIndex(idx);
+      focusMessage(idx, "");
+    },
+    [focusMessage, outlineJumpLockUntilRef, setOutlineActiveIndex],
+  );
+  const insertCompareToMain = useCallback(
+    (text: string) => {
+      insertAsideToMain(text);
+      focusMainComposer();
+    },
+    [focusMainComposer, insertAsideToMain],
+  );
+  const compare = useChatCompare({
+    scopeKey: outlineScopeKey,
+    messages,
+    outlineItems,
+    markedKeys: outlineMarkedKeys,
+    cwd,
+    slot: compareSlot,
+    onRequestOpen: onCompareRequestOpen,
+    onCountChange: onCompareCountChange,
+    onToggleMark: toggleOutlineTurnMark,
+    onJumpToTurn: jumpToOutlineTurn,
+    onInsertToMain: insertCompareToMain,
+  });
   const composerCommands = useMemo(
     () => (readOnly ? [...mesaCommands, aside.command] : [...mesaCommands, aside.command, imageGen.command]),
     // command 每次渲染重建，只按它的提示字变
@@ -2362,11 +2400,10 @@ export default function ChatSurface({
           viewportHeight={scrollViewportHeight}
           markedKeys={outlineMarkedKeys}
           onToggleMark={toggleOutlineTurnMark}
-          onJump={(idx) => {
-            outlineJumpLockUntilRef.current = performance.now() + 650;
-            setOutlineActiveIndex(idx);
-            focusMessage(idx, "");
-          }}
+          comparedKeys={compare.comparedKeys}
+          onOpenCompare={compare.openTurn}
+          onOpenCompareMarked={compare.openMarked}
+          onJump={jumpToOutlineTurn}
         />
       )}
       {dropHover && (
@@ -2479,6 +2516,8 @@ export default function ChatSurface({
         turnMarkKeyForIndex={(localIdx) => turnMarkKeyByGlobalIndex.get(firstShown + localIdx) ?? null}
         markedKeys={outlineMarkedKeys}
         onToggleMark={toggleOutlineTurnMark}
+        comparedKeys={compare.comparedKeys}
+        onOpenCompare={compare.openTurn}
         onScrollBottom={scrollBottom}
         nativePlanCard={(() => {
           if (
@@ -2734,6 +2773,7 @@ export default function ChatSurface({
       )}
       </div>
       {aside.pane}
+      {compare.pane}
       {rewindModal && (
         <CheckpointRewindDialog
           checkpoint={rewindModal.checkpoint}

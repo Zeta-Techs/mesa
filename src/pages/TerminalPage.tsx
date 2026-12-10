@@ -549,7 +549,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const rightOpen = rightPane.open;
   const rightActive = rightPane.active;
   useEffect(() => {
-    safeLocalSet(RIGHT_PANE_TABS_KEY, JSON.stringify(rightPane.tabs));
+    // 临时「对照」页签不持久化，重启后不留空标签
+    safeLocalSet(RIGHT_PANE_TABS_KEY, JSON.stringify(rightPane.tabs.filter((t) => t !== "compare")));
   }, [rightPane.tabs]);
   const [bottomTerminalOpen, setBottomTerminalOpen] = useState(false);
   const [auxTermRightSlot, setAuxTermRightSlot] = useState<HTMLDivElement | null>(null);
@@ -784,6 +785,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
     return fn;
   };
+  const [chatCompareSlots, setChatCompareSlots] = useState<Record<string, HTMLElement | null>>({});
+  const chatCompareSlotRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  const chatCompareSlotRefFor = (tabId: string) => {
+    let fn = chatCompareSlotRefs.current.get(tabId);
+    if (!fn) {
+      fn = (el) =>
+        setChatCompareSlots((cur) => ((cur[tabId] ?? null) === el ? cur : { ...cur, [tabId]: el }));
+      chatCompareSlotRefs.current.set(tabId, fn);
+    }
+    return fn;
+  };
+  const [chatCompareCountByTab, setChatCompareCountByTab] = useState<Record<string, number>>({});
+  const reportChatCompareCount = useCallback((tabId: string, count: number) => {
+    setChatCompareCountByTab((cur) => ((cur[tabId] ?? 0) === count ? cur : { ...cur, [tabId]: count }));
+  }, []);
   const [peekLocked, setPeekLocked] = useState<Record<string, boolean>>({});
   const [writableForks, setWritableForks] = useState<Record<string, boolean>>({});
   const [chatBusy, setChatBusy] = useState(false);
@@ -1377,6 +1393,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       previewPort: sortedBgPorts[0]?.port ?? null,
       asideCount: focusedAsideState?.activeThreads ?? 0,
       asideBusy: Boolean(focusedAsideState?.busy),
+      compareCount: focusedId ? (chatCompareCountByTab[focusedId] ?? 0) : 0,
       bgRunCount: bgRuns.length,
       bgPortCount: sortedBgPorts.length,
       subagentCount: sessionWork.subagents.length,
@@ -1393,6 +1410,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       sortedBgPorts,
       focusedAsideState?.activeThreads,
       focusedAsideState?.busy,
+      focusedId,
+      chatCompareCountByTab,
       bgRuns.length,
       sessionWork.subagents.length,
       activeSubagentCount,
@@ -5595,6 +5614,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAsideRequestClose={closeRightPanel}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         onAsidePromoteToMain={(payload) => promoteAsideToMain(t.id, payload)}
+                        compareSlot={!inReader && !splitActive ? (chatCompareSlots[t.id] ?? null) : null}
+                        onCompareRequestOpen={!inReader && !splitActive ? () => openRightModule("compare") : undefined}
+                        onCompareCountChange={(n) => reportChatCompareCount(t.id, n)}
                         searchRequest={chatSearchByTab[t.id] ?? 0}
                         // Mesa 经典单排输入框 + 框下统一控件行：聊天态不外挂底部状态栏，避免开聊后底栏下掉；
                         // 「设置 → 外观 → 底部状态栏」开关控制是否显示分支改动与上下文/额度指示，权限/项目/模型始终留在框下
@@ -6698,6 +6720,43 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 {splitActive
                   ? "分屏模式下侧边对话在对应聊天窗格内叠加显示，按 /btw 即可唤起。"
                   : "侧边对话依附当前聊天记录只读追问，切换到聊天模式即可使用。"}
+              </p>
+              {focusedSurfaceMode !== "chat" && (
+                <button
+                  type="button"
+                  onClick={() => openTabInChatMode(focusedId)}
+                  className="h-7 rounded-md border border-field bg-canvas px-3 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                >
+                  改用聊天模式打开
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 临时「对照」模块（嵌入统一右栏，按标签保活，并排查看与自由复制选定轮次） */}
+        <div className={rightActive === "compare" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          {tabs.map((t) => {
+            const showHost =
+              t.id === focusedId &&
+              (surfaceModeByTab[t.id] ?? defaultSurface) === "chat" &&
+              !splitActive &&
+              !(reader && readerTabId === t.id);
+            return (
+              <div
+                key={`compare-host-${t.id}`}
+                ref={chatCompareSlotRefFor(t.id)}
+                className={showHost ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+              />
+            );
+          })}
+          {(focusedSurfaceMode !== "chat" || splitActive) && (
+            <div className="m-auto flex max-w-[18rem] flex-col items-center gap-2.5 px-4 text-center">
+              <Columns2 size={22} strokeWidth={1.6} className="text-l4" aria-hidden="true" />
+              <p className="text-xs leading-relaxed text-l3">
+                {splitActive
+                  ? "退出分屏后可在右侧并排打开任意几轮问答做对照。"
+                  : "问答对照依附当前聊天记录，切换到聊天模式即可使用。"}
               </p>
               {focusedSurfaceMode !== "chat" && (
                 <button

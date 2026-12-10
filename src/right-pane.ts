@@ -18,7 +18,7 @@ export function isLoopbackPreviewUrl(url: string): boolean {
   }
 }
 
-export type RightPaneModule = "files" | "git" | "terminal" | "preview" | "aside" | "tasks";
+export type RightPaneModule = "files" | "git" | "terminal" | "preview" | "aside" | "compare" | "tasks";
 export type RightPaneActive = RightPaneModule | "empty";
 
 export interface RightPaneState {
@@ -33,7 +33,7 @@ export interface RightPaneState {
 
 export const RIGHT_PANE_TABS_KEY = "ccode.terminal.rightPaneTabs.v1";
 
-const VALID_MODULES = new Set<string>(["files", "git", "terminal", "preview", "aside", "tasks"]);
+const VALID_MODULES = new Set<string>(["files", "git", "terminal", "preview", "aside", "compare", "tasks"]);
 
 export function createInitialRightPaneState(opts?: {
   savedTabs?: readonly string[];

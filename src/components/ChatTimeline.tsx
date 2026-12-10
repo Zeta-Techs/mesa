@@ -293,6 +293,8 @@ interface ChatTimelineProps {
   turnMarkKeyForIndex?: (localIndex: number) => string | null;
   markedKeys?: ReadonlySet<string>;
   onToggleMark?: (markKey: string) => void;
+  comparedKeys?: ReadonlySet<string>;
+  onOpenCompare?: (markKey: string) => void;
 }
 
 export default function ChatTimeline({
@@ -389,6 +391,8 @@ export default function ChatTimeline({
   turnMarkKeyForIndex,
   markedKeys,
   onToggleMark,
+  comparedKeys,
+  onOpenCompare,
 }: ChatTimelineProps) {
   function openFileDefault(file: { path: string; root: string; line: number | null }) {
     if (onOpenFile) {
@@ -598,6 +602,8 @@ export default function ChatTimeline({
               turnMarkKeyForIndex={turnMarkKeyForIndex}
               markedKeys={markedKeys}
               onToggleMark={onToggleMark}
+              comparedKeys={comparedKeys}
+              onOpenCompare={onOpenCompare}
             />
             </ChatCardReplyContext.Provider>
             </ChatStepStartContext.Provider>

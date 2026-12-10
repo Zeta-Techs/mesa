@@ -709,3 +709,103 @@ export function migrateOutlineMarks(
   saveMarkMap(storage, map);
   return merged;
 }
+
+// ===== 右侧临时「对照」面板：提取完整可复制问答与管理对照轮次集合 =====
+
+export interface OutlineTurnContent {
+  turn: number;
+  markKey: string;
+  messageIndex: number;
+  promptText: string;
+  replyMarkdown: string;
+  timestamp: string | null;
+}
+
+/** 从完整消息数组里提取某轮问答的原始提问与完整 Markdown 答复（保留标题/代码/表格/公式，供右侧对照与自由复制） */
+export function extractOutlineTurnContent(
+  messages: readonly ChatMessageDto[],
+  item: ChatOutlineItem,
+): OutlineTurnContent {
+  const assistantBlocks: BlockDto[] = [];
+  for (let i = item.messageIndex + 1; i <= item.endMessageIndex; i++) {
+    const m = messages[i];
+    if (!m || m.role !== "assistant") continue;
+    for (const b of m.blocks) assistantBlocks.push(b);
+  }
+
+  let lastProcess = -1;
+  for (let i = 0; i < assistantBlocks.length; i++) {
+    if (isProcessBlock(assistantBlocks[i]!)) lastProcess = i;
+  }
+
+  const collectText = (from: number): string[] => {
+    const out: string[] = [];
+    for (let i = from; i < assistantBlocks.length; i++) {
+      const b = assistantBlocks[i]!;
+      if (b.kind !== "text") continue;
+      const cleaned = b.text.replace(SYSTEM_TAG_BLOCKS, "").trim();
+      if (cleaned) out.push(cleaned);
+    }
+    return out;
+  };
+
+  const finalParts = collectText(lastProcess + 1);
+  const replyParts = finalParts.length > 0 ? finalParts : collectText(0);
+  return {
+    turn: item.turn,
+    markKey: item.markKey,
+    messageIndex: item.messageIndex,
+    promptText: item.fullText,
+    replyMarkdown: replyParts.join("\n\n"),
+    timestamp: item.timestamp,
+  };
+}
+
+/** 合并加入多条对照轮次键（自动去重并保持原有顺序；无新增时返回原数组引用） */
+export function addCompareKeys(
+  current: readonly string[],
+  incoming: readonly string[],
+): string[] {
+  const seen = new Set(current);
+  const extra: string[] = [];
+  for (const key of incoming) {
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    extra.push(key);
+  }
+  return extra.length === 0 ? (current as string[]) : [...current, ...extra];
+}
+
+/** 从对照集合中移除指定轮次键 */
+export function removeCompareKey(current: readonly string[], key: string): string[] {
+  if (!current.includes(key)) return current as string[];
+  return current.filter((k) => k !== key);
+}
+
+/** 按对话原始轮次先后解析当前对照集合里的完整问答内容（自动过滤已不存在的旧键） */
+export function resolveCompareTurns(
+  messages: readonly ChatMessageDto[],
+  items: readonly ChatOutlineItem[],
+  compareKeys: readonly string[],
+): OutlineTurnContent[] {
+  if (compareKeys.length === 0 || items.length === 0) return [];
+  const wanted = new Set(compareKeys);
+  const out: OutlineTurnContent[] = [];
+  for (const item of items) {
+    if (!wanted.has(item.markKey)) continue;
+    out.push(extractOutlineTurnContent(messages, item));
+  }
+  return out;
+}
+
+/** 格式化单轮对照内容为便于粘贴或填入主输入框的 Markdown 文本 */
+export function formatCompareTurnForCopy(turn: OutlineTurnContent): string {
+  const head = `### 第 ${turn.turn} 轮\n**问**：\n${turn.promptText.trim()}`;
+  const reply = turn.replyMarkdown.trim();
+  return reply ? `${head}\n\n**答**：\n${reply}` : head;
+}
+
+/** 格式化多轮对照内容为整段可复制 Markdown 文本 */
+export function formatCompareTurnsForCopy(turns: readonly OutlineTurnContent[]): string {
+  return turns.map((t) => formatCompareTurnForCopy(t)).join("\n\n---\n\n");
+}

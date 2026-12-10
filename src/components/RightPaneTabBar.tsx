@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
+  Columns2,
   FileDiff,
   FolderTree,
   Globe,
@@ -29,6 +30,7 @@ export interface RightPaneLiveSummary {
   previewPort: number | null;
   asideCount: number;
   asideBusy: boolean;
+  compareCount?: number;
   bgRunCount: number;
   bgPortCount: number;
   subagentCount?: number;
@@ -46,6 +48,7 @@ const MODULE_META: Record<
   files: { label: "文件", icon: FolderTree, hintMac: "⇧⌘E", hintOther: "Ctrl+Shift+E" },
   terminal: { label: "终端", icon: TerminalIcon, hintMac: "⌃`", hintOther: "Ctrl+`" },
   aside: { label: "侧边对话", icon: MessagesSquare, hintMac: "⌘;", hintOther: "Ctrl+;" },
+  compare: { label: "对照", icon: Columns2, hintMac: "", hintOther: "" },
   tasks: { label: "后台任务", icon: Activity, hintMac: "", hintOther: "" },
 };
 
@@ -211,6 +214,14 @@ export default function RightPaneTabBar({
               ) : null,
             )}
             {renderMenuRow(
+              "compare",
+              (summary.compareCount ?? 0) > 0 ? (
+                <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                  {summary.compareCount} 轮
+                </span>
+              ) : null,
+            )}
+            {renderMenuRow(
               "tasks",
               bgActive > 0 ? (
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-ok-text">
@@ -337,7 +348,7 @@ export default function RightPaneTabBar({
             aria-haspopup="menu"
             aria-expanded={plusOpen}
             aria-label="添加右侧面板"
-            title="按需添加工作面板（改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 后台任务）"
+            title="按需添加工作面板（改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 后台任务）"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               plusOpen ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
             }`}

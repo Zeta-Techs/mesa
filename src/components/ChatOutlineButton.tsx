@@ -17,7 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { ArrowDown, Bookmark } from "lucide-react";
+import { ArrowDown, Bookmark, Columns2 } from "lucide-react";
 import {
   buildOutlineRailSegments,
   CHAT_OUTLINE_MIN_TURNS,
@@ -103,6 +103,9 @@ export default function ChatOutlineButton({
   viewportHeight = 0,
   markedKeys,
   onToggleMark,
+  comparedKeys,
+  onOpenCompare,
+  onOpenCompareMarked,
   onJump,
 }: {
   items: readonly ChatOutlineItem[];
@@ -114,6 +117,12 @@ export default function ChatOutlineButton({
   markedKeys?: ReadonlySet<string>;
   /** 切换某轮书签标记状态 */
   onToggleMark?: (markKey: string) => void;
+  /** 当前已放入右侧「对照」面板的轮次键集合 */
+  comparedKeys?: ReadonlySet<string>;
+  /** 将指定轮次临时打开到右侧对照面板 */
+  onOpenCompare?: (markKey: string) => void;
+  /** 一键将所有已标记轮次载入右侧对照面板 */
+  onOpenCompareMarked?: () => void;
   onJump: (messageIndex: number) => void;
 }) {
   const [hoveredSegIdx, setHoveredSegIdx] = useState<number | null>(null);
@@ -398,10 +407,11 @@ export default function ChatOutlineButton({
 
   function renderFoldRow(it: ChatOutlineItem, showDate = false) {
     const isMarked = Boolean(markedKeys?.has(it.markKey));
+    const isCompared = Boolean(comparedKeys?.has(it.markKey));
     return (
       <div
         key={it.markKey}
-        className="group/row flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
+        className="group/row flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-hover"
       >
         <button
           type="button"
@@ -424,6 +434,25 @@ export default function ChatOutlineButton({
             </span>
           )}
         </button>
+        {onOpenCompare && (
+          <button
+            type="button"
+            aria-label={isCompared ? "在右侧对照中查看这轮" : "放到右侧对照"}
+            title={isCompared ? "已在右侧对照中 · 点击打开" : "放到右侧对照"}
+            onClick={(e) => {
+              e.stopPropagation();
+              hidePreviewNow();
+              onOpenCompare(it.markKey);
+            }}
+            className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
+              isCompared
+                ? "text-cta opacity-100 hover:bg-cta/12"
+                : "text-l4 opacity-0 hover:bg-hover hover:text-l1 group-hover/row:opacity-100 focus-visible:opacity-100"
+            }`}
+          >
+            <Columns2 size={12} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        )}
         {onToggleMark && (
           <button
             type="button"
@@ -626,30 +655,62 @@ export default function ChatOutlineButton({
                     {hoveredSeg.item.promptPreview}
                   </p>
                 </button>
-                {onToggleMark && (
-                  <button
-                    type="button"
-                    data-testid="chat-outline-card-mark"
-                    aria-pressed={hoveredSeg.marked}
-                    aria-label={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答"}
-                    title={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答（左侧以强调色直达）"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleMark(hoveredSeg.item.markKey);
-                    }}
-                    className={`-mr-1 -mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-cta ${
-                      hoveredSeg.marked
-                        ? "text-cta hover:bg-cta/12"
-                        : "text-l3 hover:bg-hover hover:text-l1"
-                    }`}
-                  >
-                    <Bookmark
-                      size={13}
-                      strokeWidth={1.9}
-                      fill={hoveredSeg.marked ? "currentColor" : "none"}
-                      aria-hidden="true"
-                    />
-                  </button>
+                {(onOpenCompare || onToggleMark) && (
+                  <div className="-mr-1 -mt-0.5 flex shrink-0 items-center gap-0.5">
+                    {onOpenCompare && (
+                      <button
+                        type="button"
+                        data-testid="chat-outline-card-compare"
+                        aria-label={
+                          comparedKeys?.has(hoveredSeg.item.markKey)
+                            ? "在右侧对照中查看这轮问答"
+                            : "放到右侧对照"
+                        }
+                        title={
+                          comparedKeys?.has(hoveredSeg.item.markKey)
+                            ? "已在右侧对照中 · 点击打开并定位"
+                            : "放到右侧对照（并排查看与复制）"
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          hidePreviewNow();
+                          onOpenCompare(hoveredSeg.item.markKey);
+                        }}
+                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-cta ${
+                          comparedKeys?.has(hoveredSeg.item.markKey)
+                            ? "text-cta hover:bg-cta/12"
+                            : "text-l3 hover:bg-hover hover:text-l1"
+                        }`}
+                      >
+                        <Columns2 size={13} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    )}
+                    {onToggleMark && (
+                      <button
+                        type="button"
+                        data-testid="chat-outline-card-mark"
+                        aria-pressed={hoveredSeg.marked}
+                        aria-label={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答"}
+                        title={hoveredSeg.marked ? "取消标记这轮问答" : "标记这轮问答（左侧以强调色直达）"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMark(hoveredSeg.item.markKey);
+                        }}
+                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-cta ${
+                          hoveredSeg.marked
+                            ? "text-cta hover:bg-cta/12"
+                            : "text-l3 hover:bg-hover hover:text-l1"
+                        }`}
+                      >
+                        <Bookmark
+                          size={13}
+                          strokeWidth={1.9}
+                          fill={hoveredSeg.marked ? "currentColor" : "none"}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {hoveredSeg.item.replyPreview && (
@@ -688,22 +749,40 @@ export default function ChatOutlineButton({
               <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5 pt-2.5 text-xs tabular-nums text-l3">
                 <span className="min-w-0 truncate">{foldHeaderText}</span>
                 {hasAnyMarked && (
-                  <button
-                    type="button"
-                    data-testid="chat-outline-marked-toggle"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowAllMarked((v) => !v);
-                    }}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium transition-colors ${
-                      showAllMarked
-                        ? "bg-cta/14 text-cta"
-                        : "text-l3 hover:bg-hover hover:text-l1"
-                    }`}
-                  >
-                    <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
-                    {showAllMarked ? "返回" : `已标记 ${markedItems.length}`}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onOpenCompareMarked && (
+                      <button
+                        type="button"
+                        data-testid="chat-outline-compare-marked"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          hidePreviewNow();
+                          onOpenCompareMarked();
+                        }}
+                        title="把全部已标记轮次一次放到右侧并排对照"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium text-l3 transition-colors hover:bg-hover hover:text-l1"
+                      >
+                        <Columns2 size={11} strokeWidth={2} aria-hidden="true" />
+                        <span>对照</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="chat-outline-marked-toggle"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowAllMarked((v) => !v);
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium transition-colors ${
+                        showAllMarked
+                          ? "bg-cta/14 text-cta"
+                          : "text-l3 hover:bg-hover hover:text-l1"
+                      }`}
+                    >
+                      <Bookmark size={11} strokeWidth={2} fill="currentColor" aria-hidden="true" />
+                      {showAllMarked ? "返回" : `已标记 ${markedItems.length}`}
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="max-h-[304px] overflow-y-auto px-1.5 pb-1.5">

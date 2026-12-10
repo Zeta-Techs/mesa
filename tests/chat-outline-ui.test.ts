@@ -12,7 +12,8 @@ const bundle = await build({
     contents: `export { act, createElement } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as ChatOutlineButton, flashOutlineLanding } from './src/components/ChatOutlineButton';
-      export { extractChatOutline } from './src/chat-outline';`,
+      export { default as ChatComparePane } from './src/components/ChatComparePane';
+      export { extractChatOutline, resolveCompareTurns } from './src/chat-outline';`,
     resolveDir: process.cwd(),
     loader: "tsx",
   },
@@ -22,18 +23,44 @@ const bundle = await build({
   platform: "node",
   jsx: "automatic",
   external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  plugins: [
+    {
+      name: "stub-chat-markdown",
+      setup(b) {
+        b.onResolve({ filter: /^\.\/ChatMarkdown$/ }, () => ({ path: "stub-md", namespace: "stub" }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+          contents: `import { createElement } from 'react';
+            export default function ChatMarkdown({ text }) {
+              return createElement('div', { 'data-testid': 'stub-markdown' }, text);
+            }`,
+          loader: "js",
+        }));
+      },
+    },
+  ],
 });
 
 const require = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
 new Function("exports", "require", "module", bundle.outputFiles[0]!.text)(mod.exports, require, mod);
-const { act, createElement, createRoot, ChatOutlineButton, flashOutlineLanding, extractChatOutline } = mod.exports as {
+const {
+  act,
+  createElement,
+  createRoot,
+  ChatOutlineButton,
+  ChatComparePane,
+  flashOutlineLanding,
+  extractChatOutline,
+  resolveCompareTurns,
+} = mod.exports as {
   act: (fn: () => void | Promise<void>) => Promise<void>;
   createElement: typeof import("react").createElement;
   createRoot: typeof import("react-dom/client").createRoot;
   ChatOutlineButton: typeof import("../src/components/ChatOutlineButton").default;
+  ChatComparePane: typeof import("../src/components/ChatComparePane").default;
   flashOutlineLanding: typeof import("../src/components/ChatOutlineButton").flashOutlineLanding;
   extractChatOutline: typeof import("../src/chat-outline").extractChatOutline;
+  resolveCompareTurns: typeof import("../src/chat-outline").resolveCompareTurns;
 };
 
 function installDom() {
@@ -348,6 +375,180 @@ test("ChatOutlineButton preserves active indicator on marked turn, shows proximi
     assert.ok(!bubble.classList.contains("ccode-outline-land"));
   } finally {
     await act(async () => root.unmount());
+    cleanup();
+  }
+});
+
+test("ChatOutlineButton triggers compare actions and ChatComparePane renders multi-turn side-by-side comparison with copy/insert/jump/remove", async () => {
+  const { dom, cleanup } = installDom();
+  const host = dom.window.document.getElementById("root")!;
+  const slot = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(slot);
+  const root = createRoot(host);
+
+  const copiedTexts: string[] = [];
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (text: string) => {
+          copiedTexts.push(text);
+        },
+      },
+    },
+  });
+
+  try {
+    const msgs = [];
+    for (let i = 0; i < 20; i++) {
+      msgs.push({
+        id: `c-${i + 1}`,
+        role: "user" as const,
+        timestamp: `2026-12-10T11:${String(i).padStart(2, "0")}:00`,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `对照提问 ${i + 1}` }],
+      });
+      msgs.push({
+        role: "assistant" as const,
+        timestamp: null,
+        usage: null,
+        blocks: [{ kind: "text" as const, text: `对照完整回复 **#${i + 1}**` }],
+      });
+    }
+    const items = extractChatOutline(msgs);
+    const openedCompare: string[] = [];
+    let openedMarkedCount = 0;
+
+    await act(async () => {
+      root.render(
+        createElement(ChatOutlineButton, {
+          items,
+          activeIndex: -1,
+          viewportHeight: 680,
+          markedKeys: new Set(["id:c-2", "id:c-18"]),
+          onToggleMark: () => {},
+          onOpenCompare: (k: string) => openedCompare.push(k),
+          onOpenCompareMarked: () => {
+            openedMarkedCount += 1;
+          },
+          onJump: () => {},
+        }),
+      );
+    });
+
+    // 单卡预览里点「放到右侧对照」会传出 markKey 并自动收起浮卡
+    const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>("button[data-outline-turn]"));
+    await act(async () => {
+      ticks[ticks.length - 1]!.focus();
+    });
+    const cardCompareBtn = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-card-compare']");
+    assert.ok(cardCompareBtn, "单卡预览右上应有「放到右侧对照」按钮");
+    await act(async () => {
+      cardCompareBtn.click();
+    });
+    assert.deepEqual(openedCompare, ["id:c-20"]);
+    assert.equal(host.querySelector("[data-testid='chat-outline-preview']"), null);
+
+    // 折叠胶囊清单卡里点「对照」会一键载入全部已标记轮次
+    const foldBtn = host.querySelector<HTMLButtonElement>("button[data-outline-fold]");
+    assert.ok(foldBtn);
+    await act(async () => {
+      foldBtn.focus();
+    });
+    const foldCompareMarked = host.querySelector<HTMLButtonElement>("[data-testid='chat-outline-compare-marked']");
+    assert.ok(foldCompareMarked, "存在已标记轮次时，清单卡抬头应提供一键「对照」");
+    await act(async () => {
+      foldCompareMarked.click();
+    });
+    assert.equal(openedMarkedCount, 1);
+
+    // ChatComparePane 空态提供一键「载入已标记的 2 轮」；有内容时支持复制、填入主输入框、定位原处与移出
+    const inserted: string[] = [];
+    const jumped: number[] = [];
+    const removed: string[] = [];
+    let loadedMarked = 0;
+    let cleared = 0;
+    const toggledCompare: string[] = [];
+
+    await act(async () => {
+      root.render(
+        createElement(ChatComparePane, {
+          slot,
+          turns: [],
+          allItems: items,
+          markedKeys: new Set(["id:c-2", "id:c-18"]),
+          onToggleCompareKey: (k: string) => toggledCompare.push(k),
+          onAddAllMarked: () => {
+            loadedMarked += 1;
+          },
+          onRemoveKey: (k: string) => removed.push(k),
+          onClearAll: () => {
+            cleared += 1;
+          },
+          onJumpToTurn: (idx: number) => jumped.push(idx),
+          onInsertToMain: (txt: string) => inserted.push(txt),
+        }),
+      );
+    });
+    const emptyLoadBtn = slot.querySelector<HTMLButtonElement>("[data-testid='chat-compare-empty-load-marked']");
+    assert.ok(emptyLoadBtn);
+    await act(async () => {
+      emptyLoadBtn.click();
+    });
+    assert.equal(loadedMarked, 1);
+
+    const turns = resolveCompareTurns(msgs, items, ["id:c-2", "id:c-18"]);
+    await act(async () => {
+      root.render(
+        createElement(ChatComparePane, {
+          slot,
+          turns,
+          allItems: items,
+          markedKeys: new Set(["id:c-2", "id:c-18"]),
+          onToggleCompareKey: (k: string) => toggledCompare.push(k),
+          onAddAllMarked: () => {},
+          onRemoveKey: (k: string) => removed.push(k),
+          onClearAll: () => {
+            cleared += 1;
+          },
+          onJumpToTurn: (idx: number) => jumped.push(idx),
+          onInsertToMain: (txt: string) => inserted.push(txt),
+        }),
+      );
+    });
+
+    assert.equal(slot.querySelectorAll("[data-compare-turn]").length, 2);
+    assert.ok((slot.textContent ?? "").includes("对照完整回复 **#2**"));
+    assert.ok((slot.textContent ?? "").includes("对照完整回复 **#18**"));
+
+    await act(async () => {
+      slot.querySelector<HTMLButtonElement>("[data-compare-copy='2']")!.click();
+      slot.querySelector<HTMLButtonElement>("[data-compare-insert='18']")!.click();
+      slot.querySelector<HTMLButtonElement>("[data-compare-jump='2']")!.click();
+      slot.querySelector<HTMLButtonElement>("[data-compare-remove='2']")!.click();
+      slot.querySelector<HTMLButtonElement>("[data-testid='chat-compare-clear']")!.click();
+    });
+    assert.equal(copiedTexts.length, 1);
+    assert.ok(copiedTexts[0]!.includes("对照提问 2") && copiedTexts[0]!.includes("对照完整回复 **#2**"));
+    assert.equal(inserted.length, 1);
+    assert.ok(inserted[0]!.includes("第 18 轮"));
+    assert.deepEqual(jumped, [2]);
+    assert.deepEqual(removed, ["id:c-2"]);
+    assert.equal(cleared, 1);
+
+    // 顶栏「选轮次」弹层支持多选切换任意轮次
+    await act(async () => {
+      slot.querySelector<HTMLButtonElement>("[data-testid='chat-compare-pick-btn']")!.click();
+    });
+    await act(async () => {
+      slot.querySelector<HTMLButtonElement>("[data-compare-pick-turn='5']")!.click();
+    });
+    assert.deepEqual(toggledCompare, ["id:c-5"]);
+  } finally {
+    await act(async () => root.unmount());
+    if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+    else delete (globalThis as unknown as Record<string, unknown>).navigator;
     cleanup();
   }
 });

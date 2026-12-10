@@ -6868,11 +6868,14 @@ select:focus-visible {
   box-shadow: 0 0 4px color-mix(in srgb, var(--color-cta) 18%, transparent);
 }
 
-/* 当前阅读位恰好也是已标记轮次：强调色圆心 + 1px 底色留缝 + 1px 柔和 l1 细环，绝不互相吞掉 */
+/* 当前阅读位恰好也是已标记轮次：保持 5px 原尺寸不外扩靶心环，将强调色向主白提亮并配极轻柔光 */
 .ccode-outline-dot-active-marked {
-  box-shadow:
-    0 0 0 1px var(--color-chat-canvas),
-    0 0 0 2px color-mix(in srgb, var(--color-l1) 82%, transparent);
+  background-color: color-mix(in oklab, var(--color-cta) 68%, var(--color-l1));
+  box-shadow: 0 0 5px color-mix(in srgb, var(--color-l1) 34%, transparent);
+}
+[data-theme$="-light"] .ccode-outline-dot-active-marked {
+  background-color: color-mix(in oklab, var(--color-cta) 74%, var(--color-l1));
+  box-shadow: none;
 }
 
 @keyframes ccode-outline-card-in {

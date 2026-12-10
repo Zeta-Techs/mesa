@@ -9,6 +9,7 @@ import {
   Circle,
   CircleCheck,
   CircleDot,
+  Columns2,
   Copy,
   FileMinus2,
   FilePlus2,
@@ -365,6 +366,8 @@ export default function ConversationView({
   turnMarkKeyForIndex,
   markedKeys,
   onToggleMark,
+  comparedKeys,
+  onOpenCompare,
 }: {
   messages: ChatMessageDto[];
   /** 正跟着底部（聊天层的贴底状态）：长对话只画视野附近时把那一段钉在末尾（virtual-window.ts tailWindow） */
@@ -411,6 +414,10 @@ export default function ConversationView({
   markedKeys?: ReadonlySet<string>;
   /** 切换某轮问答书签 */
   onToggleMark?: (markKey: string) => void;
+  /** 已放入右侧临时「对照」面板的轮次键集合 */
+  comparedKeys?: ReadonlySet<string>;
+  /** 将当前轮次临时打开到右侧对照面板 */
+  onOpenCompare?: (markKey: string) => void;
 }) {
   const setDiffFocusReq = useAppStore((s) => s.setDiffFocusReq);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -459,14 +466,11 @@ export default function ConversationView({
     if (align === "left") quoteSources.current.set(mk, { sources, text });
     const alwaysVisible = align === "left" && latest && pinLatestActions;
     const markKey =
-      onToggleMark && turnMarkKeyForIndex && typeof localIndex === "number"
+      (onToggleMark || onOpenCompare) && turnMarkKeyForIndex && typeof localIndex === "number"
         ? turnMarkKeyForIndex(localIndex)
         : null;
     const isMarked = Boolean(markKey && markedKeys?.has(markKey));
-    const pinBookmarkOnly = align === "left" && isMarked && !alwaysVisible;
-    const secondaryCls = pinBookmarkOnly
-      ? "opacity-0 pointer-events-none transition-opacity group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
-      : "";
+    const isCompared = Boolean(markKey && comparedKeys?.has(markKey));
     const ts =
       m.timestamp ??
       [...sources].reverse().find((src) => src.timestamp)?.timestamp ??
@@ -484,7 +488,7 @@ export default function ConversationView({
         data-copy-skip=""
         data-chat-actions={alwaysVisible ? "pinned" : "hover"}
         className={`absolute flex items-center gap-0.5 whitespace-nowrap ${
-          alwaysVisible || pinBookmarkOnly
+          alwaysVisible
             ? "opacity-100"
             : "opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100"
         } ${
@@ -493,7 +497,7 @@ export default function ConversationView({
       >
         <button
           type="button"
-          className={`${btn} ${secondaryCls}`}
+          className={btn}
           aria-label={copiedKey === mk ? "已复制" : "复制"}
           title="复制这条的 Markdown 原文；只要文字就先选中，在浮出的小条里点「复制」"
           onClick={() => {
@@ -531,7 +535,7 @@ export default function ConversationView({
         {align === "left" && onForkHere && (
           <button
             type="button"
-            className={`${btn} ${secondaryCls}`}
+            className={btn}
             onClick={() => onForkHere(text)}
             aria-label="从这里分叉"
             title="从这里分叉：另开一段对话，带着到这条回复为止的内容接着聊（原对话不动）"
@@ -540,7 +544,7 @@ export default function ConversationView({
           </button>
         )}
         {align === "left" && onQuote && (
-          <button type="button" className={`${btn} ${secondaryCls}`} aria-label="引用追问" title="引用追问：引用选中文字，未选择时引用整条回复；不会自动发送"
+          <button type="button" className={btn} aria-label="引用追问" title="引用追问：引用选中文字，未选择时引用整条回复；不会自动发送"
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => {
               const selection = window.getSelection();
@@ -548,6 +552,26 @@ export default function ConversationView({
               const selected = selection && selection.rangeCount > 0 && content?.contains(selection.anchorNode) && content.contains(selection.focusNode) ? rangePlainText(selection.getRangeAt(0)) : "";
               onQuote(makeChatQuote(sources, text, selected));
             }}><Quote size={13} strokeWidth={1.8} aria-hidden="true" /></button>
+        )}
+        {markKey && onOpenCompare && (
+          <button
+            type="button"
+            data-testid="chat-turn-compare"
+            aria-label={isCompared ? "在右侧对照中查看这轮问答" : "放到右侧对照"}
+            title={
+              isCompared
+                ? "已在右侧对照中 · 点击打开并定位"
+                : "放到右侧对照：在右栏并排打开这轮问答，方便对照和自由复制"
+            }
+            onClick={() => onOpenCompare(markKey)}
+            className={
+              isCompared
+                ? "inline-flex h-7 w-7 items-center justify-center rounded-md text-cta hover:bg-cta/12 focus-visible:outline-2 focus-visible:outline-cta"
+                : btn
+            }
+          >
+            <Columns2 size={13} strokeWidth={1.85} aria-hidden="true" />
+          </button>
         )}
         {markKey && onToggleMark && (
           <button
@@ -570,7 +594,7 @@ export default function ConversationView({
           <span
             data-chat-time="1"
             title={absTime(ts) || undefined}
-            className={`ml-1.5 select-none text-xs tabular-nums text-l4 ${secondaryCls}`}
+            className="ml-1.5 select-none text-xs tabular-nums text-l4"
           >
             {when}
           </span>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  addCompareKeys,
   buildOutlineRailSegments,
   CHAT_OUTLINE_CAPSULE_ROW_PX,
   CHAT_OUTLINE_DOT_ROW_PX,
@@ -8,9 +9,14 @@ import {
   CHAT_OUTLINE_MAX_PAGE_CAPSULES,
   CHAT_OUTLINE_PAGE_SIZE,
   computeSegmentCardTop,
+  extractOutlineTurnContent,
+  formatCompareTurnForCopy,
+  formatCompareTurnsForCopy,
   isPointerHeadingToCard,
   measureOutlineRailLayout,
   pickSegmentIndexAtY,
+  removeCompareKey,
+  resolveCompareTurns,
   splitOutlinePages,
   extractChatOutline,
   findOutlineTurnIndex,
@@ -364,5 +370,57 @@ describe("chat-outline pure logic & dynamic folding", () => {
     assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 20, y: 80 }, card), false);
     // 未测量或已到达浮卡：不锁定
     assert.equal(isPointerHeadingToCard({ x: 18, y: 180 }, { x: 24, y: 165 }, { left: 0, top: 0, bottom: 0 }), false);
+  });
+
+  it("extracts full markdown turns for right-pane comparison, manages compare keys, and formats clipboard text", () => {
+    const msgs: ChatMessageDto[] = [
+      mk("user", "第一轮问题\n带第二行说明", "2026-12-10T10:00:00", "u-1"),
+      {
+        role: "assistant",
+        timestamp: "2026-12-10T10:00:10",
+        usage: null,
+        blocks: [
+          { kind: "thinking", text: "内部思考不进对照" },
+          { kind: "tool_use", text: "Read plan.md" },
+          { kind: "text", text: "## 方案一\n- 保持干净\n```ts\nconst ok = true;\n```" },
+        ],
+      },
+      mk("user", "第二轮问题", "2026-12-10T10:05:00", "u-2"),
+      {
+        role: "assistant",
+        timestamp: "2026-12-10T10:05:10",
+        usage: null,
+        blocks: [
+          { kind: "text", text: "工具调用前的文字说明" },
+          { kind: "tool_use", text: "Run check" },
+        ],
+      },
+      mk("user", "第三轮问题", "2026-12-10T10:10:00", "u-3"),
+      mk("assistant", "第三轮最终回答", "2026-12-10T10:10:15"),
+    ];
+    const items = extractChatOutline(msgs);
+    const turn1 = extractOutlineTurnContent(msgs, items[0]!);
+    assert.equal(turn1.promptText, "第一轮问题\n带第二行说明");
+    assert.ok(turn1.replyMarkdown.includes("## 方案一") && turn1.replyMarkdown.includes("```ts"));
+
+    // 工具调用后无正文时回退保留该轮已有说明正文
+    const turn2 = extractOutlineTurnContent(msgs, items[1]!);
+    assert.equal(turn2.replyMarkdown, "工具调用前的文字说明");
+
+    // 对照键集合去重、按原对话轮次自然排序并自动忽略失效键
+    let keys = addCompareKeys([], ["id:u-3", "id:u-1", "id:u-3", "id:missing"]);
+    assert.deepEqual(keys, ["id:u-3", "id:u-1", "id:missing"]);
+    const resolved = resolveCompareTurns(msgs, items, keys);
+    assert.deepEqual(
+      resolved.map((t) => t.turn),
+      [1, 3],
+    );
+    const singleCopy = formatCompareTurnForCopy(resolved[0]!);
+    assert.ok(singleCopy.includes("### 第 1 轮") && singleCopy.includes("const ok = true;"));
+    const allCopy = formatCompareTurnsForCopy(resolved);
+    assert.ok(allCopy.includes("---") && allCopy.includes("第三轮最终回答"));
+
+    keys = removeCompareKey(keys, "id:u-1");
+    assert.deepEqual(keys, ["id:u-3", "id:missing"]);
   });
 });
