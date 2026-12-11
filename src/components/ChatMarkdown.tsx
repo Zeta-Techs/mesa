@@ -8,7 +8,7 @@ import { useAppStore } from "../store";
 import { classifyMdHref, fileUrlToPath, mdHrefLine, resolveMdPath } from "../reader";
 import { imageStageActions, type ImageStageMode } from "../chat-image";
 import { chatMarked, renderChatMarkdownHtml } from "../chat-markdown-html";
-import { cachedImageUrl, loadImageUrl, revalidateImageUrl } from "../image-cache";
+import { cachedImageDims, cachedImageUrl, loadImageUrl, revalidateImageUrl } from "../image-cache";
 import { hydrateMdImages } from "../md-image-hydrate";
 import { decorateMdCodeBlocks, decorateMdTables, handleMdCodeCopyClick } from "../md-code-chrome";
 import { renderMathInto } from "../md-math";
@@ -660,6 +660,14 @@ export function ChatImageCard({
   // 2026-11-22 用户拍板：点击对话里的图一律先开真看图灯箱（可 5%–800% 缩放拖拽，不塞进输入框）；
   // 悬停右上角与灯箱顶栏提供显式「标出来问 AI / 出图改图」（示意图为「改示意图」）一键切入标注台。
   const stageActions = imageStageActions(abs);
+  const dims = cachedImageDims(abs);
+  // 缓存中已有预解码宽高：按 max-h-64 (256px) 换算首帧尺寸属性，虚拟窗口滚回来时零高度跳变
+  const imgAttrs = dims && dims.w > 0 && dims.h > 0
+    ? {
+        width: dims.h > 256 ? Math.max(1, Math.round((dims.w * 256) / dims.h)) : dims.w,
+        height: Math.min(256, dims.h),
+      }
+    : undefined;
   return (
     <>
       <div className="group relative my-1 inline-block max-w-full align-top">
@@ -672,6 +680,8 @@ export function ChatImageCard({
           <img
             src={src}
             alt={name}
+            width={imgAttrs?.width}
+            height={imgAttrs?.height}
             decoding="async"
             className="max-h-64 max-w-full rounded-md border border-hairline object-contain"
           />

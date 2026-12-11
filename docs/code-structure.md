@@ -34,7 +34,7 @@ pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列�
 components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，3000 行左右）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、实时思考/正文预览、
-                             # 额度续发与决策卡、底部渐隐与「回到最新」浮钮，并预留 topBar 与 multipartyTimeline 槽位供多人对话接入
+                             # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），并预留 topBar 与 multipartyTimeline 槽位供多人对话接入
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
 components/ChatAnnotationTray.tsx # 聊天输入框上方的统一待发批注折叠条（ChatComposer 挂载）：紧凑展示「N 条批注」与最新摘要，展开后支持逐条行内编辑、定位跳回文件与单条删除，随消息结构化统一发出
@@ -1136,8 +1136,9 @@ session-refresh.ts         # 会话列表刷新协调器 createSessionRefreshCoo
   drag-select.ts             # 按住拖选（dragSelection：按下那行定勾上 / 去掉，锚点到当前行整段改、拖回头的行回到按下前；edgeScrollStep 贴边自动滚）；对话页批量管理在用
   run-caret.ts               # 运行状态光标三态（working 灰色呼吸 / idle 淡灰 / confirm 琥珀）：注意力 → 光标、几个合成取最要紧；Mesa 停下的会话熄掉列表里的旧 live（quietStoppedSessions，store setLiveSession 记停下时刻，2026-10-31）；
                              # 凡说「这段对话的 Agent 现在怎样」都用它，不再画绿点 / 黄点（组件 components/RunCaret.tsx）
-  reading-anchor.ts          # 阅读位置自己锚（useReadingAnchor：对话页 / 聊天层；滚动时记眼睛看着的那块，内容变尺寸就挪回；
+  reading-anchor.ts          # 阅读位置自己锚（useReadingAnchor：对话页 / 聊天层；滚动时 O(1) 热路径记眼睛看着的那块及逻辑消息键，隐藏切回或虚拟窗口回收后优先按逻辑键还原、内容变尺寸绘制前挪回；
                              # 红线：滚动容器 [overflow-anchor:none]，不按 scrollHeight 差值补，不交回浏览器自带锚定）
+  chat-scroll-controller.ts  # 聊天滚动区唯一协调者（useChatScrollController / useChatScrollChrome，2026-12-11）：分离用户向上意图与离底位置（向上滚轮/触控/按键当场脱底不吸回、预约 rAF 贴底二次校验、显式识别 init/prepend/append 杜绝后台补页误报「有新消息」、浮层细粒度订阅零牵连 ChatSurface 重画；tests/chat-scroll-controller.test.ts）
   model-history.ts           # 「这份连接能选哪些模型」：连接名单 + 按 Agent+连接记的手填历史；开聊前选择器、启动栏、模型芯片同源
 model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关 400+ 模型平铺没法选；GatewayLibrary 与连接编辑弹层消费）：vendorOf 从模型 id 推断厂商（openrouter 风格取斜杠前段，否则取开头「字母+数字」段——宁粗勿错，仅用于展示分组）、组内按名排序、「其他」恒末，visibleVendorGroups 支持按厂商筛选＋子串过滤（tests/model-vendors.test.ts）
   image-models.ts            # 出图模型的家族归类、「最新在前」排序、各家推荐、耗时估算与进度（到结果前不满格）、gatewayLabel；纯逻辑

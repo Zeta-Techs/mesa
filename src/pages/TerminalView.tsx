@@ -181,6 +181,7 @@ import {
   rememberChatPermission,
   rememberedFullAccess,
 } from "../chat-permission";
+import type { ConvChangeKind } from "../chat-scroll-controller";
 import {
   cachedConversationPage,
   cachedConversationRest,
@@ -688,6 +689,9 @@ export interface SessionLinkState {
   /** 会话文件同步通道：识别中 / 已监听 / 等待文件 / 签名轮询兜底。 */
   sync: SessionSyncState;
   conv: ChatMessageDto[];
+  /** 最近一次 conv 变动的显式语义（init / prepend / append / replace），供聊天滚动管家精确区分前插与新消息 */
+  convChangeKind?: ConvChangeKind | null;
+  convChangeSeq?: number;
   /** 下一页上界；null = 没有更早的一窗（短会话或压缩包） */
   convCursor: number | null;
   loadingOlder: boolean;
@@ -1743,6 +1747,11 @@ export const TerminalView = memo(function TerminalView({
   const [linkState, setLinkState] = useState<SessionLinkState["state"]>("idle");
   const [syncState, setSyncState] = useState<SessionLinkState["sync"]>("waiting");
   const [conv, setConv] = useState<ChatMessageDto[]>([]);
+  const convRef = useRef<ChatMessageDto[]>(conv);
+  convRef.current = conv;
+  const [convChange, setConvChange] = useState<{ kind: ConvChangeKind | null; seq: number }>({ kind: null, seq: 0 });
+  const markConvChange = (kind: ConvChangeKind) =>
+    setConvChange((cur) => ({ kind, seq: cur.seq + 1 }));
   // 结构化旁路快照（下方「聊天层结构化旁路」一节；前面几个 effect 要用到，所以声明放这里）
   const [channel, setChannel] = useState<ChatChannelSnapshot | null>(null);
   const channelRef = useRef<ChatChannelSnapshot | null>(null);
@@ -1935,6 +1944,7 @@ export const TerminalView = memo(function TerminalView({
       latestWindowRef.current = page.messages;
       convCursorRef.current = page.cursor;
       setConvCursor(page.cursor);
+      markConvChange("init");
       setConv(page.messages);
       setPreviewState("shown");
       if (page.cursor != null) {
@@ -4046,6 +4056,8 @@ export const TerminalView = memo(function TerminalView({
       state: linkState,
       sync: syncState,
       conv,
+      convChangeKind: convChange.kind,
+      convChangeSeq: convChange.seq,
       convCursor,
       loadingOlder,
       pendingReply,
@@ -4087,6 +4099,7 @@ export const TerminalView = memo(function TerminalView({
     syncState,
     agentId,
     conv,
+    convChange,
     convCursor,
     loadingOlder,
     pendingReply,
@@ -5903,7 +5916,11 @@ export const TerminalView = memo(function TerminalView({
           );
         }
       }
-      setConv((prev) => keepSameMessages(prev, mergeConversationPages(olderRef.current, mergedMessages)));
+      const merged = keepSameMessages(convRef.current, mergeConversationPages(olderRef.current, mergedMessages));
+      if (merged !== convRef.current) {
+        markConvChange(convRef.current.length === 0 ? "init" : "append");
+        setConv(merged);
+      }
       const hasNewAssistantText = parsedMessages.some(
         (message) =>
           message.role !== "user" &&
@@ -6068,6 +6085,7 @@ export const TerminalView = memo(function TerminalView({
       olderRef.current = mergeConversationPages(rest.messages, olderRef.current);
       convCursorRef.current = null;
       setConvCursor(null);
+      markConvChange("prepend");
       setConv(mergeConversationPages(olderRef.current, latestWindowRef.current));
     };
     // 已经取回来的（刚看过、点开前等过）当场接上，和最近一页同一帧画出来
@@ -6114,6 +6132,7 @@ export const TerminalView = memo(function TerminalView({
       olderRef.current = mergeConversationPages(page.messages, olderRef.current);
       convCursorRef.current = page.cursor;
       setConvCursor(page.cursor);
+      markConvChange("prepend");
       setConv(
         mergeConversationPages(olderRef.current, latestWindowRef.current),
       );
@@ -6283,6 +6302,7 @@ export const TerminalView = memo(function TerminalView({
     };
     localRecordsRef.current = { file: filePath ?? "", records: [note] };
     convSigRef.current = "";
+    markConvChange("init");
     setConv([note]);
     if (filePath) lockLink(filePath, sessionId ?? "", null);
     else void linkTick();
@@ -6707,7 +6727,10 @@ export const TerminalView = memo(function TerminalView({
     setLinkState("idle");
     setSyncState("waiting");
     // 摆着的记录正转接回：先留在画面上，接上后会话文件刷新会整份替换
-    if (!keepPreviewConvRef.current) setConv([]);
+    if (!keepPreviewConvRef.current) {
+      markConvChange("init");
+      setConv([]);
+    }
     previewSrcRef.current = null;
     // 先启动再发的那一句：「等回复」留着，launch 回来重新登记气泡。原先这里一收，生成中那一行
     // 先出、消失（启动那几百毫秒）、再出——新对话发第一句闪一下（2026-10-26 用户）
@@ -7748,6 +7771,7 @@ export const TerminalView = memo(function TerminalView({
         .map((item) => messageKey(item)),
     );
     pendingUsersRef.current = [...pendingUsersRef.current, message];
+    markConvChange("append");
     setConv((current) => {
       const last = current[current.length - 1];
       const lastText = last?.blocks.map((block) => block.text).join("");
@@ -7763,6 +7787,7 @@ export const TerminalView = memo(function TerminalView({
   /** 先显示了、却没写进终端：把那条气泡撤掉（同一个对象；同文去重时没加进去的不受影响），「等回复」回到发送前 */
   function retractOptimisticUserMessage(message: ChatMessageDto, wasPending: boolean) {
     pendingUsersRef.current = pendingUsersRef.current.filter((m) => m !== message);
+    markConvChange("replace");
     setConv((current) => current.filter((m) => m !== message));
     setPendingReply(wasPending);
   }

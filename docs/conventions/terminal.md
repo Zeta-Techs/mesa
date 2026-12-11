@@ -206,13 +206,12 @@
   ② **聊天内容上屏后不得再改高度**：新加的行内加工 / 卡片第一帧就占好最终尺寸，晚到的只换颜色或内容；能用缓存在第一帧前套上的先查缓存
   （文件链接核实结果记 5 分钟，不是文件的只记 15 秒）。**`dangerouslySetInnerHTML` 的对象必须 `useMemo` 按 html 记住**：React 19 按对象引用比，
   每次重画给新对象就重设 innerHTML，表格壳、高亮、公式、文件链接全被冲掉重做（同日实测切过去后整屏段落被重写两次）。
-  ③ **跟着底时只有往上挪才算人离开**：聊天层 onScroll 里 `followRef = 贴底 || (原本跟底 && scrollTop 没往上走)`——贴底之后上方内容长高
-  （整段接上、虚拟窗口换段）也会发滚动事件，那时离底远了但没往上走，照旧跟底；原先这一下断了跟底，画面停在中间一帧再跳回底。
-  **程序贴底后 1.5 秒内，人没动手（滚轮 / 触摸 / 按键 / 在内容上按下）位置却往上退，算 WKWebView 把刚设的位置退回**（2026-10-28 本机实录：
-  点「回到最新」后十几毫秒被拉回原处），再贴一次、最多 6 次；「回到最新」这类滚动区里的控件带 `data-scroll-control`，按它不算人在看内容
-  （阅读锚点也不因此改成锚住）。自己发出一句强制跟底（`sendFromComposer`）。**切走再切回放回原处**：整层 display:none 时 WebKit 清掉滚动位置
-  并发一次 scroll，聊天层不认这次；`useReadingAnchor` 记下最后看得见时的位置，切回来跟底的贴底、没跟底的放回原处。
-  改聊天区（`ChatSurface` / `ConversationView` / `ChatMarkdown` / `virtual-window.ts` / `reading-anchor.ts`）或加晚到的内容后跑
+  ③ **统一滚动管家与意图优先（2026-12-11，`src/chat-scroll-controller.ts` `useChatScrollController`）**：替代原分散在 `ChatSurface` / `ChatTimeline` 的 5 套滚动状态竞争——
+  向上滚轮（`deltaY < 0`）、触控上滑或向上浏览按键当场切入 `browse` 态零阻力脱底（不再被 56px 磁铁区吸回），仅向下滚回 24px 内且过缓冲期（320ms）、点「回到最新」或发消息才恢复 `follow` 态；
+  预约的下一帧贴底（`rAF`）执行前复查 `mode === "follow"`，绝不强拉已上滑的用户；程序贴底后 1.5 秒无用户输入时的 WKWebView 回弹补贴受 `lastUserUpwardIntentAt` 严控防竞态。
+  数据层显式标注 `convChangeKind`（`init / prepend / append / replace`，`classifyConvTransition` 兜底识别前插），后台自动补齐旧记录不再误报「有新消息」。
+  左缘刻度轨（`ChatOutlineRailHost`）与底部双层平滑渐隐 / 回到最新浮钮（`ChatScrollChrome`）各自独立订阅滚动管家，翻越轮次与阈值零牵连 `ChatSurface` 重画；`useReadingAnchor` 升级为逻辑消息键优先还原 + O(1) 热路径；`renderChatMarkdownHtml` 带 500 条 / 4MB LRU 缓存、`ChatImageCard` 首帧带 `cachedImageDims` 尺寸占位。
+  改聊天区（`ChatSurface` / `ChatTimeline` / `ConversationView` / `ChatMarkdown` / `chat-scroll-controller.ts` / `virtual-window.ts` / `reading-anchor.ts`）或加晚到的内容后跑
   `scripts/chat-layout-measure/run.sh`（本机真实对话、真 WKWebView、逐帧看画上屏的字），`visibleMoves` / `contentJumps` 应为 0。
 - **徽标读会话里的实际档（2026-11-11，`sessions.rs session_permission_mode`、`chat-handoff.ts sessionModeTier`）**：Claude 照旧（首读作基线、变了才跟）；
   Kimi 读 `wire.jsonl` 最后一条 `permission.set_mode`、Codex 读最后一条 `thread_settings_applied` / `turn_context`（后端换算成 ask / auto / full / read-only），

@@ -17,12 +17,42 @@ type Box = { top: number; bottom: number; height: number };
 export type AnchorEl = {
   readonly children: ArrayLike<AnchorEl>;
   getBoundingClientRect(): Box;
+  dataset?: DOMStringMap;
+  closest?: (selector: string) => Element | null;
 };
 
 /** 往里找最多几层 */
 const MAX_DEPTH = 8;
 /** 人刚在聊天区里点过 / 按过键：这时内容变高多半是人展开了什么，跟随底部的也先锚住，不贴底 */
 export const USER_SHIFT_MS = 800;
+
+/** 从选中的锚点元素提取稳定逻辑消息键（节点因隐藏重挂或虚拟窗口回收后仍能找回同一条消息） */
+export function readLogicalAnchorKey(el: Element | null | undefined): string | null {
+  if (!el || typeof el.closest !== "function") return null;
+  const host = el.closest<HTMLElement>("[data-chat-key],[data-outline-msg]");
+  if (!host) return null;
+  if (host.dataset.chatKey) return `chat:${host.dataset.chatKey}`;
+  if (host.dataset.outlineMsg) return `msg:${host.dataset.outlineMsg}`;
+  return null;
+}
+
+/** 根据逻辑消息键在内容根下重新定位消息容器 */
+export function findLogicalAnchor(root: Element, logicalKey: string): Element | null {
+  if (logicalKey.startsWith("chat:")) {
+    const val = logicalKey.slice(5);
+    for (const node of root.querySelectorAll<HTMLElement>("[data-chat-key]")) {
+      if (node.dataset.chatKey === val) return node;
+    }
+    return null;
+  }
+  if (logicalKey.startsWith("msg:")) {
+    const val = logicalKey.slice(4);
+    for (const node of root.querySelectorAll<HTMLElement>("[data-outline-msg]")) {
+      if (node.dataset.outlineMsg === val) return node;
+    }
+  }
+  return null;
+}
 
 /**
  * 第一个底边越过顶线的子元素下标（没有高度的跳过：display:none、空占位）。
@@ -93,26 +123,57 @@ export function useReadingAnchor(
     attachedRef.current = null;
     if (!scroller || !content) return;
 
-    let anchor: { el: Element; top: number } | null = null;
+    let anchor: {
+      el: Element;
+      top: number;
+      logicalKey: string | null;
+      logicalTop: number;
+    } | null = null;
     // 藏起来之前最后一次看得见时的位置：切到终端层 / 别的标签时整层 display:none，WebKit 把 scrollTop 清成 0，
-    // 切回来要放回原处（跟着底部的贴底）——2026-10-28 用户：「从终端页面切回来，聊天的画面又回到上面去了」
+    // 切回来先按逻辑消息键与原锚点还原，找不着才回退像素位置（2026-12-11 升级逻辑位置锚定）
     let lastTop = 0;
     let hidden = false;
     let hint = 0;
     let lastInputAt = Number.NEGATIVE_INFINITY;
     const viewTop = () => scroller.getBoundingClientRect().top + scroller.clientTop;
+    const recordAnchor = (el: Element, top: number) => {
+      const logicalKey = readLogicalAnchorKey(el);
+      const logicalHost = logicalKey ? el.closest<HTMLElement>("[data-chat-key],[data-outline-msg]") : null;
+      anchor = {
+        el,
+        top: el.getBoundingClientRect().top - top,
+        logicalKey,
+        logicalTop: logicalHost ? logicalHost.getBoundingClientRect().top - top : el.getBoundingClientRect().top - top,
+      };
+    };
     const capture = () => {
       // 藏起来的标签量不出位置：留着上次的锚
       if (scroller.clientHeight === 0) return;
       lastTop = scroller.scrollTop;
       const top = viewTop();
+      // 热路径 O(1)：上一次选中的锚点若仍在视口顶线处，直接更新偏移量，省去高刷滚动期间 8 层 DOM 扫描
+      const curAnchor = anchor;
+      if (curAnchor && curAnchor.el.isConnected && content.contains(curAnchor.el)) {
+        const rect = curAnchor.el.getBoundingClientRect();
+        if (rect.height > 0 && rect.top <= top + 2 && rect.bottom > top + 2) {
+          const logicalHost = curAnchor.logicalKey
+            ? curAnchor.el.closest<HTMLElement>("[data-chat-key],[data-outline-msg]")
+            : null;
+          anchor = {
+            ...curAnchor,
+            top: rect.top - top,
+            logicalTop: logicalHost ? logicalHost.getBoundingClientRect().top - top : rect.top - top,
+          };
+          return;
+        }
+      }
       const picked = pickAnchor(content, top, hint);
       if (!picked) {
         anchor = null;
         return;
       }
       hint = picked.rootIndex;
-      anchor = { el: picked.el, top: picked.el.getBoundingClientRect().top - top };
+      recordAnchor(picked.el, top);
     };
     const restore = () => {
       if (scroller.clientHeight === 0) {
@@ -120,7 +181,8 @@ export function useReadingAnchor(
         return;
       }
       const { stickToBottom, onUserShift } = optsRef.current;
-      if (hidden) {
+      const wasHidden = hidden;
+      if (wasHidden) {
         hidden = false;
         if (stickToBottom?.()) {
           scroller.scrollTop = scroller.scrollHeight;
@@ -140,6 +202,14 @@ export function useReadingAnchor(
         const r = a.el.getBoundingClientRect();
         const delta = r.top - viewTop() - a.top;
         if (r.height > 0 && Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
+      } else if (a?.logicalKey) {
+        // 原节点因虚拟窗口回收或切回重挂脱树：按逻辑消息键重新找回，窗口变宽/后台来新消息也不偏移
+        const fallback = findLogicalAnchor(content, a.logicalKey);
+        if (fallback) {
+          const r = fallback.getBoundingClientRect();
+          const delta = r.top - viewTop() - a.logicalTop;
+          if (r.height > 0 && Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
+        }
       }
       capture();
       if (userShift) onUserShift?.();

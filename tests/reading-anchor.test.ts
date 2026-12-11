@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstCrossing, pickAnchor, type AnchorEl } from "../src/reading-anchor.ts";
+import {
+  findLogicalAnchor,
+  firstCrossing,
+  pickAnchor,
+  readLogicalAnchorKey,
+  type AnchorEl,
+} from "../src/reading-anchor.ts";
 
 // 假元素：只有位置和子元素，够选锚用
 function box(top: number, height: number, children: AnchorEl[] = []): AnchorEl & { name?: string } {
@@ -57,4 +63,22 @@ test("唯一的包装层整块在顶线以下：往里找，锚它里面的第�
   const a = box(10, 100, column([50, 50], 10));
   const b = box(110, 100);
   assert.equal(pickAnchor(box(0, 210, [a, b]), 0)?.el, a);
+});
+
+test("逻辑消息键提取与按逻辑键重新定位（节点因隐藏/虚拟窗口脱树后可找回同一消息）", () => {
+  const chatMsg = { dataset: { chatKey: "turn:a:1" } } as unknown as HTMLElement;
+  const userMsg = { dataset: { outlineMsg: "12" } } as unknown as HTMLElement;
+  const childOfChat = { closest: () => chatMsg } as unknown as Element;
+  const childOfUser = { closest: () => userMsg } as unknown as Element;
+
+  assert.equal(readLogicalAnchorKey(childOfChat), "chat:turn:a:1");
+  assert.equal(readLogicalAnchorKey(childOfUser), "msg:12");
+  assert.equal(readLogicalAnchorKey(null), null);
+
+  const root = {
+    querySelectorAll: (sel: string) => (sel === "[data-chat-key]" ? [chatMsg] : [userMsg]),
+  } as unknown as Element;
+  assert.equal(findLogicalAnchor(root, "chat:turn:a:1"), chatMsg);
+  assert.equal(findLogicalAnchor(root, "msg:12"), userMsg);
+  assert.equal(findLogicalAnchor(root, "chat:missing"), null);
 });

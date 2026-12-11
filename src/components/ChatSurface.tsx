@@ -7,7 +7,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
 import { createImeLock } from "../ime-guard";
 import ChatSearch from "./ChatSearch";
-import ChatOutlineButton, { useChatOutlineSync, useOutlineMarks } from "./ChatOutlineButton";
+import { ChatOutlineRailHost, useOutlineMarks, type ChatOutlineHostHandle } from "./ChatOutlineButton";
 import { useChatCompare } from "./ChatComparePane";
 import {
   CHAT_OUTLINE_MIN_TURNS,
@@ -40,12 +40,17 @@ import { splitDocPaths, splitImagePaths } from "../chat-image";
 import ChatEmptyStart from "./ChatEmptyStart";
 import { effortDepth, effortTone } from "../effort-depth";
 import { firstCompleteTurnIndex, sessionUsedModels } from "../conversation-tools";
-import { useAutoLoadOlder, wasPrepended } from "../auto-load-older";
+import { useAutoLoadOlder } from "../auto-load-older";
 import { useReadingAnchor } from "../reading-anchor";
+import {
+  classifyConvTransition,
+  useChatScrollController,
+  type ConvChangeKind,
+} from "../chat-scroll-controller";
 import { resolveChatCwd, starterContextFor } from "../chat-empty-start";
 import { useAppStore } from "../store";
 import { inSessionPermissionSwitch, PERMISSION_CYCLE_ONLY } from "../switch-strategy";
-import ChatTimeline, { nearBottom, STICK_GRACE_MS } from "./ChatTimeline";
+import ChatTimeline from "./ChatTimeline";
 import ChatModelMenu from "./ChatModelMenu";
 import type { NativeModeToggle } from "./ChatBetaBadge";
 import ChatQuotaRing from "./ChatQuotaRing";
@@ -151,6 +156,8 @@ import { approvalRisk } from "../approval-risk";
 
 export default function ChatSurface({
   messages,
+  convChangeKind = null,
+  convChangeSeq = 0,
   state,
   syncState,
   loading,
@@ -275,6 +282,9 @@ export default function ChatSurface({
   onCompareCountChange,
 }: {
   messages: ChatMessageDto[];
+  /** 数据层标注的最近一次消息列表变动语义（init / prepend / append / replace），供滚动管家精准判断 */
+  convChangeKind?: ConvChangeKind | null;
+  convChangeSeq?: number;
   state: "idle" | "detecting" | "linked" | "timeout";
   syncState: SessionSyncState;
   loading: boolean;
@@ -530,21 +540,8 @@ export default function ChatSurface({
     return () => ro.disconnect();
   }, [asideSlot]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollFadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const followRef = useRef(true);
-  // 程序贴底之后一小段（STICK_GRACE_MS）里，人没动手、位置却往上退：是 WKWebView 把刚设的位置退了回去
-  //（2026-10-28 本机实录：点「回到最新」后十几毫秒就被拉回原处），不算人往上翻，再贴一次；有限次数，防止跟浏览器来回拉锯
-  const scrollInputAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const stuckAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const restickRef = useRef(0);
-  const lastScrollTopRef = useRef(0);
-  const [hasNew, setHasNew] = useState(false);
-  // 往上翻了一段：底部正中浮一枚「回到最新」（2026-10-26 用户）。离底一点就冒出来太吵（同日用户：「不要离底立马就显现，
-  // 用户可能需要的时候再显示」），一屏又太晚（同日二改）：离底超过三分之一屏（至少 160px）才出；底下来了新内容另由 hasNew 叫出来
-  const [awayFromBottom, setAwayFromBottom] = useState(false);
-  // 正停在最底（离底不到 2px）：底部渐隐只盖内容栏的 pb-6 留白；一往上翻就换成高的那段，
-  // 字在 48px 里慢慢淡掉，不再在输入框上方剩半截字（2026-10-28 用户：「输入框上面有一条缝」）
-  const [atEnd, setAtEnd] = useState(true);
+  const scrollController = useChatScrollController(scrollRef, { isMac: IS_MAC });
+  const outlineHostRef = useRef<ChatOutlineHostHandle | null>(null);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
   // 回合检查点回退确认弹层与结果提示
@@ -660,11 +657,11 @@ export default function ChatSurface({
   const focusMessage = useCallback((index: number, query: string) => {
     const list = messagesRef.current;
     if (index < 0 || !list[index]) { setFocus(null); return; }
-    followRef.current = false;
+    scrollController.enterBrowse();
     const identity = messageIdentity(list[index]);
     const fromEnd = list.slice(index + 1).filter((message) => messageIdentity(message) === identity).length;
     setFocus((prev) => ({ identity, fromEnd, query, seq: (prev?.seq ?? 0) + 1 }));
-  }, []);
+  }, [scrollController]);
   const outlineItems = useMemo(() => extractChatOutline(messages), [messages]);
   const outlineScopeKey = outlineMarkScopeKey({ sessionId, tabId });
   const { markedKeys: outlineMarkedKeys, toggleMark: toggleOutlineTurnMark } = useOutlineMarks(outlineScopeKey);
@@ -690,8 +687,8 @@ export default function ChatSurface({
   const focusQuery = focus?.query;
   const focusKeywords = useMemo(() => (focusQuery ? [focusQuery] : undefined), [focusQuery]);
   useEffect(() => {
-    if (searchRequest) { followRef.current = false; setSearchOpen(true); }
-  }, [searchRequest]);
+    if (searchRequest) { scrollController.enterBrowse(); setSearchOpen(true); }
+  }, [searchRequest, scrollController]);
   const editImage = useCallback(
     (absPath: string, mode: ImageStageMode = "edit") =>
       setSeedInsert({
@@ -711,8 +708,9 @@ export default function ChatSurface({
     [discussKey, discussProjectRoot, discussStepName],
   );
   const [homeDir, setHomeDir] = useState("");
-  const loadingOlderRef = useRef(false);
   const prevFirstKeyRef = useRef<string | null>(null);
+  const prevLastKeyRef = useRef<string | null>(null);
+  const lastConvChangeSeqRef = useRef(0);
   // 被分页切断的半轮先不显示（它的提问在更早一页里），否则收起行的时长 / 条数会在加载更早一页后变
   const firstShown = firstCompleteTurnIndex(messages, hasOlder, focusIndex);
   const firstShownRef = useRef(firstShown);
@@ -768,59 +766,38 @@ export default function ChatSurface({
     return () => clearTimeout(t);
   }, [attention]);
 
-  function scrollBottom() {
-    const el = scrollRef.current;
-    if (!el) return;
-    followRef.current = true;
-    if (performance.now() - stuckAtRef.current > STICK_GRACE_MS) restickRef.current = 0;
-    stuckAtRef.current = performance.now();
-    setHasNew(false);
-    setAwayFromBottom(false);
-    setAtEnd(true);
-    outlineJumpLockUntilRef.current = 0;
-    setOutlineActiveIndex(-1);
-    el.scrollTop = el.scrollHeight;
-  }
+  const scrollBottom = useCallback(() => {
+    outlineHostRef.current?.reset();
+    scrollController.scrollToBottom({ force: true });
+  }, [scrollController]);
 
   // 阅读位置：上面多了更早一页、图片晚到撑高时把正看着的那行留在原处，跟着底部时贴底（reading-anchor.ts）。
   // 人刚点开了什么（过程、长文）而内容变高：先锚住，再按现在离底多远重算跟不跟
   // 跟着底部时长对话的画面范围钉在末尾（ConversationView → virtual-window.ts tailWindow）；固定函数，不让对话列表白白重画
-  const stickToBottom = useCallback(() => followRef.current, []);
+  const stickToBottom = scrollController.isFollowing;
   useReadingAnchor(scrollRef, {
-    stickToBottom: () => followRef.current,
-    onUserShift: () => {
-      const el = scrollRef.current;
-      if (el) followRef.current = nearBottom(el);
-    },
+    stickToBottom: scrollController.isFollowing,
+    onUserShift: scrollController.syncModeFromPosition,
   });
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const prepended =
-      loadingOlderRef.current &&
-      wasPrepended(prevFirstKeyRef.current, shownMessages.map(chatMessageKey));
-    prevFirstKeyRef.current = shownMessages[0] ? chatMessageKey(shownMessages[0]) : null;
-    // 头部真的多了更早一页：位置由 useReadingAnchor 在绘制前挪回，这次不算「有新消息」。
-    // 等更早一页的途中最新窗口刷新了（只在尾部追加）不算前插，标记留给真前插那次
-    // 跟着底部时前插也照样贴底：不满一屏自动补页（接回旧对话时最新一页常被一条大附件挤得只剩两三条）接上来，
-    // 原先在这里直接返回，停在最上面（2026-10-28 用户：发第一条之后画面跳到上面去了）
-    if (loadingOlderRef.current && prepended) {
-      loadingOlderRef.current = false;
-      if (!followRef.current) return;
-    }
-    // 贴底当帧就贴（不等下一帧）：切到一段刚摆出来的对话时，先画一帧停在最上面、再跳到底，看着是一跳。
-    // 下一帧再补一次，接住这一帧之后才排好版的内容
-    if (followRef.current) {
-      scrollBottom();
-      requestAnimationFrame(scrollBottom);
-    } else setHasNew(true);
+    const nextKeys = shownMessages.map(chatMessageKey);
+    const hasExplicitSeq = convChangeSeq > 0 && convChangeSeq !== lastConvChangeSeqRef.current;
+    if (hasExplicitSeq) lastConvChangeSeqRef.current = convChangeSeq;
+    const kind = classifyConvTransition({
+      explicitKind: hasExplicitSeq ? convChangeKind : null,
+      prevFirstKey: prevFirstKeyRef.current,
+      prevLastKey: prevLastKeyRef.current,
+      nextKeys,
+    });
+    prevFirstKeyRef.current = nextKeys[0] ?? null;
+    prevLastKeyRef.current = nextKeys[nextKeys.length - 1] ?? null;
+    if (nextKeys.length === 0) return;
+    scrollController.handleConvChange(kind);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownMessages]);
-  // 加载结束（loadingOlder 与新消息同一批到）还没前插：这页没带来更早的消息，补偿标记作废
-  useLayoutEffect(() => {
-    if (!loadingOlder) loadingOlderRef.current = false;
-  }, [loadingOlder]);
+  }, [shownMessages, convChangeSeq]);
   // 待发队列里原地编辑结束（保存或取消）后，把焦点还回主输入框
   const acpQueueCount = acpQueue?.items.length ?? 0;
   const acpEditingId = acpQueue?.editingId ?? null;
@@ -915,19 +892,6 @@ export default function ChatSurface({
   // 输入框上方的看图标注台开着时不用居中空态：输入框沉到底，把整块高度让给图（2026-10-23 用户：图太小了）
   const [imageStageOpen, setImageStageOpen] = useState(false);
   const emptyLayout = emptyStart && !imageStageOpen;
-  const {
-    activeIndex: outlineActiveIndex,
-    setActiveIndex: setOutlineActiveIndex,
-    viewportHeight: scrollViewportHeight,
-    jumpLockUntilRef: outlineJumpLockUntilRef,
-    scheduleSync: scheduleOutlineSync,
-  } = useChatOutlineSync({
-    scrollRef,
-    items: outlineItems,
-    indexOffset: firstShown,
-    followRef,
-    measureDep: emptyLayout,
-  });
   // 发送第一句从居中空态沉底时：同步锁住底栏贴着输入框一起滑完 260ms，落地那一帧再无缝交给 TerminalStatusBar，
   // 避免底栏在输入盒刚起步时瞬移到底部并卸载重挂
   const [prevEmptyLayout, setPrevEmptyLayout] = useState(emptyLayout);
@@ -996,11 +960,8 @@ export default function ChatSurface({
   }, [emptyLayout, emptyStart, newChatOverviewOn]);
   async function loadOlder(settle?: () => Promise<void>) {
     if (!onLoadOlder) return;
-    // 人往上翻到顶附近才算不跟底了；还贴着底（刚打开、最新一页不满三屏就自动接更早的）时接上来仍贴底——
-    // 原先一律不跟，切到一段对话先在底部闪一下、接上更早一页后停在上面（2026-10-26 用户）
-    const el = scrollRef.current;
-    if (!el || !nearBottom(el)) followRef.current = false;
-    loadingOlderRef.current = true;
+    // 人往上翻到顶附近才算不跟底了；还贴着底（刚打开、最新一页不满三屏就自动接更早的）时接上来仍贴底
+    if (!scrollController.isFollowing()) scrollController.enterBrowse();
     await onLoadOlder(settle);
   }
   useAutoLoadOlder(scrollRef, {
@@ -1191,9 +1152,8 @@ export default function ChatSurface({
   // 一块一块到的预览匀速放出来（text-reveal.ts）：到一块贴一块看着一顿一顿的；不在生成了一次放完
   const livePreviewText = useRevealedText(livePreview.length > 0 ? livePreview.join("\n") : thinkingPreview, generating);
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && followRef.current && livePreviewText) el.scrollTop = el.scrollHeight;
-  }, [livePreviewText]);
+    if (livePreviewText) scrollController.followIfSticking();
+  }, [livePreviewText, scrollController]);
   // 会话文件追上了（预览全被盖掉，或者新内容进来了）就收；终端渲染与原文对不上的零星几行不再多挂 4 秒
   useEffect(() => {
     if (settling && (livePreview.length === 0 || messages !== settleBase)) setSettling(false);
@@ -1709,9 +1669,8 @@ export default function ChatSurface({
   // 出了新问题就滚到底：卡片贴着输入框，不能藏在视口外
   const decisionKey = decision?.key ?? null;
   useEffect(() => {
-    if (decisionKey) requestAnimationFrame(scrollBottom);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decisionKey]);
+    if (decisionKey) scrollController.scrollToBottom({ force: true, scheduleFollowUp: true });
+  }, [decisionKey, scrollController]);
 
   async function sendFromComposer(text: string): Promise<string | null> {
     if (quotaResume) setQuotaResume(null);
@@ -1774,7 +1733,6 @@ export default function ChatSurface({
     setLastSentAt(Date.now());
     // 自己发一句 = 要看接下来的回复：不管刚才翻到哪里都回到底部、接着跟（同各家聊天应用；2026-10-28 用户：
     // 发第一条之后画面停在上面，还得手拖下来看回复）
-    followRef.current = true;
     scrollBottom();
     return onSend(text);
   }
@@ -1904,11 +1862,10 @@ export default function ChatSurface({
   });
   const jumpToOutlineTurn = useCallback(
     (idx: number) => {
-      outlineJumpLockUntilRef.current = performance.now() + 650;
-      setOutlineActiveIndex(idx);
+      outlineHostRef.current?.lockJump(idx);
       focusMessage(idx, "");
     },
-    [focusMessage, outlineJumpLockUntilRef, setOutlineActiveIndex],
+    [focusMessage],
   );
   const insertCompareToMain = useCallback(
     (text: string) => {
@@ -2413,14 +2370,17 @@ export default function ChatSurface({
         <div aria-hidden="true" data-new-chat-horizon="1" className="ccode-new-chat-horizon" />
       )}
       {searchOpen && <ChatSearch messages={messages} request={searchRequest} hasOlder={hasOlder} loadingOlder={loadingOlder}
-        onLoadOlder={onLoadOlder ? () => { followRef.current = false; void loadOlder(); } : undefined}
+        onLoadOlder={onLoadOlder ? () => { scrollController.enterBrowse(); void loadOlder(); } : undefined}
         onFocus={focusMessage}
         onClose={() => { setSearchOpen(false); setFocus(null); setComposerFocus((value) => value + 1); }} />}
       {!emptyLayout && !searchOpen && outlineItems.length > 0 && (outlineItems.length >= CHAT_OUTLINE_MIN_TURNS || hasAnyOutlineMark) && (
-        <ChatOutlineButton
+        <ChatOutlineRailHost
+          hostRef={outlineHostRef}
+          scrollRef={scrollRef}
+          scrollController={scrollController}
           items={outlineItems}
-          activeIndex={outlineActiveIndex}
-          viewportHeight={scrollViewportHeight}
+          indexOffset={firstShown}
+          measureDep={emptyLayout}
           markedKeys={outlineMarkedKeys}
           onToggleMark={toggleOutlineTurnMark}
           comparedKeys={compare.comparedKeys}
@@ -2445,13 +2405,7 @@ export default function ChatSurface({
       <ChatTimeline
         scrollRef={scrollRef}
         greetRef={greetRef}
-        scrollFadeTimer={scrollFadeTimer}
-        followRef={followRef}
-        scrollInputAtRef={scrollInputAtRef}
-        stuckAtRef={stuckAtRef}
-        restickRef={restickRef}
-        lastScrollTopRef={lastScrollTopRef}
-        outlineJumpLockUntilRef={outlineJumpLockUntilRef}
+        scrollController={scrollController}
         emptyLayout={emptyLayout}
         showOverviewCard={showOverviewCard}
         theme={theme}
@@ -2529,13 +2483,6 @@ export default function ChatSurface({
         helpHere={helpHere}
         onOpenHelpView={setHelpViewReq}
         isNativeRuntime={isNativeRuntime}
-        atEnd={atEnd}
-        awayFromBottom={awayFromBottom}
-        hasNew={hasNew}
-        onAwayFromBottomChange={setAwayFromBottom}
-        onAtEndChange={setAtEnd}
-        onClearHasNew={() => setHasNew(false)}
-        onScheduleOutlineSync={scheduleOutlineSync}
         turnMarkKeyForIndex={(localIdx) => turnMarkKeyByGlobalIndex.get(firstShown + localIdx) ?? null}
         markedKeys={outlineMarkedKeys}
         onToggleMark={toggleOutlineTurnMark}
@@ -2628,7 +2575,6 @@ export default function ChatSurface({
           running && generating && !decision && midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
             ? async (text) => {
                 setLastSentAt(Date.now());
-                followRef.current = true;
                 scrollBottom();
                 return acpQueueActions.sendImmediate!(text);
               }

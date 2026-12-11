@@ -1,7 +1,11 @@
-import { useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown } from "lucide-react";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
+import {
+  useChatScrollChrome,
+  type ChatScrollController,
+} from "../chat-scroll-controller";
 import type { ImageStageMode } from "../chat-image";
 import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } from "./ChatMarkdown";
 import { ChatCardReplyContext } from "./ChatCards";
@@ -33,22 +37,6 @@ import {
 } from "../chat-channel";
 import type { CheckpointEntry } from "../turn-checkpoints";
 import { persistedCurrentTurnCallIds } from "../live-turn";
-
-/** 程序贴底后多久之内，没人动手的往上退算浏览器退回（见 stuckAtRef） */
-export const STICK_GRACE_MS = 1500;
-/** 这段时间里最多再贴几次：贴不住就算了，交给下一次内容变化 */
-const MAX_RESTICK = 6;
-
-/** 离底不到 56px 算贴着底部：跟着新消息走 */
-export function nearBottom(el: HTMLElement): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight < 56;
-}
-
-/** 离底超过三分之一屏（至少 160px）：这时才给「回到最新」浮钮——离底一点点（看一眼上一段）自己滚回去就行，
- *  按钮冒出来反而挡字；翻过三分之一屏多半是在往回找东西了 */
-function farFromBottom(el: HTMLElement): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight > Math.max(160, el.clientHeight / 3);
-}
 
 /** 1234 → 1.2k；千以下原样 */
 function fmtTokens(n: number): string {
@@ -197,6 +185,79 @@ function FirstRunLine({ note, agent }: { note: FirstRunNote; agent: string }) {
   );
 }
 
+/**
+ * 底部渐隐与「回到最新」浮钮（2026-12-11 独立订阅滚动管家）：
+ * 翻越离底阈值或新消息状态变动时仅重画这小块浮层，绝不触发 ChatTimeline / ChatSurface 重画；
+ * 底部渐隐采用固定 48px 容器内双层透明度平滑过渡（150ms），消除离开底部 3px 时遮罩高度骤翻一倍的跳变。
+ */
+const ChatScrollChrome = memo(function ChatScrollChrome({
+  scrollController,
+  generating,
+  onScrollBottom,
+}: {
+  scrollController: ChatScrollController;
+  generating: boolean;
+  onScrollBottom: () => void;
+}) {
+  const { awayFromBottom, atEnd, hasNew } = useChatScrollChrome(scrollController);
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        data-tall={atEnd ? undefined : ""}
+        className="pointer-events-none sticky bottom-0 -mt-12 h-12"
+      >
+        <div
+          className={`ccode-chat-fade absolute inset-x-0 bottom-0 h-6 transition-opacity duration-150 ${
+            atEnd ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <div
+          data-tall=""
+          className={`ccode-chat-fade absolute inset-0 transition-opacity duration-150 ${
+            atEnd ? "opacity-0" : "opacity-100"
+          }`}
+        />
+      </div>
+      {(awayFromBottom || hasNew) && (
+        <div data-scroll-control className="pointer-events-none sticky bottom-3 z-10 h-0">
+          <div className="absolute inset-x-0 bottom-0 flex justify-center">
+            <button
+              type="button"
+              onClick={onScrollBottom}
+              // 光标换队时会探出内容框一点点：Chromium（WebView2）给 button 的 overflow 不是 visible，会冒出滚动条，行内写死
+              style={{ overflow: "visible" }}
+              aria-label={generating ? "回到最新（正在生成）" : hasNew ? "跳到最新消息" : "回到最新"}
+              className={`ccode-float-surface group/jump pointer-events-auto relative flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-hairline text-l2 transition-colors hover:border-field hover:text-l1 ${
+                hasNew && !generating ? "pl-2.5 pr-3" : "w-8"
+              }`}
+            >
+              {generating ? (
+                <>
+                  {/* 生成中：三枚琥珀光标随机变换队形，带呼吸（MesaThinkingDots / App.css .ccode-jump-dots） */}
+                  <MesaThinkingDots className="absolute inset-0 transition-opacity group-hover/jump:opacity-0 group-focus-visible/jump:opacity-0" />
+                  <span className="relative flex size-3.5 items-center justify-center">
+                    <ArrowDown
+                      size={14}
+                      strokeWidth={2}
+                      aria-hidden="true"
+                      className="absolute opacity-0 transition-opacity group-hover/jump:opacity-100 group-focus-visible/jump:opacity-100"
+                    />
+                  </span>
+                </>
+              ) : (
+                <ArrowDown size={14} strokeWidth={2} aria-hidden="true" />
+              )}
+              {/* 字号写在内层：全站 button { font: inherit } 会吞掉按钮上的 text-*，否则跟着聊天字号变大 */}
+              {hasNew && !generating && <span className="text-xs">有新消息</span>}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+});
+
 interface ChatTimelineProps {
   /** 可选顶条槽位（如多人对话成员条），仅挂载时占 32px，单人对话完全不渲染 */
   topBar?: ReactNode;
@@ -206,13 +267,7 @@ interface ChatTimelineProps {
   nativePlanCard?: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
   greetRef: RefObject<HTMLDivElement | null>;
-  scrollFadeTimer: MutableRefObject<ReturnType<typeof setTimeout> | null>;
-  followRef: MutableRefObject<boolean>;
-  scrollInputAtRef: MutableRefObject<number>;
-  stuckAtRef: MutableRefObject<number>;
-  restickRef: MutableRefObject<number>;
-  lastScrollTopRef: MutableRefObject<number>;
-  outlineJumpLockUntilRef: MutableRefObject<number>;
+  scrollController: ChatScrollController;
   emptyLayout: boolean;
   showOverviewCard: boolean;
   theme?: string;
@@ -283,13 +338,6 @@ interface ChatTimelineProps {
   helpHere?: [string, number];
   onOpenHelpView: (root: string) => void;
   isNativeRuntime: boolean;
-  atEnd: boolean;
-  awayFromBottom: boolean;
-  hasNew: boolean;
-  onAwayFromBottomChange: (value: boolean) => void;
-  onAtEndChange: (value: boolean) => void;
-  onClearHasNew: () => void;
-  onScheduleOutlineSync: () => void;
   onScrollBottom: () => void;
   turnMarkKeyForIndex?: (localIndex: number) => string | null;
   markedKeys?: ReadonlySet<string>;
@@ -304,13 +352,7 @@ export default function ChatTimeline({
   nativePlanCard,
   scrollRef,
   greetRef,
-  scrollFadeTimer,
-  followRef,
-  scrollInputAtRef,
-  stuckAtRef,
-  restickRef,
-  lastScrollTopRef,
-  outlineJumpLockUntilRef,
+  scrollController,
   emptyLayout,
   showOverviewCard,
   theme,
@@ -381,13 +423,6 @@ export default function ChatTimeline({
   helpHere,
   onOpenHelpView,
   isNativeRuntime,
-  atEnd,
-  awayFromBottom,
-  hasNew,
-  onAwayFromBottomChange,
-  onAtEndChange,
-  onClearHasNew,
-  onScheduleOutlineSync,
   onScrollBottom,
   turnMarkKeyForIndex,
   markedKeys,
@@ -413,61 +448,18 @@ export default function ChatTimeline({
       {topBar}
       <div
         ref={scrollRef}
-        onWheel={() => {
-          scrollInputAtRef.current = performance.now();
-          outlineJumpLockUntilRef.current = 0;
+        onWheel={(e) => scrollController.onWheel(e.deltaY)}
+        onTouchStart={(e) => {
+          const y = e.touches[0]?.clientY;
+          if (y !== undefined) scrollController.onTouchStart(y);
         }}
-        onTouchStart={() => {
-          scrollInputAtRef.current = performance.now();
-          outlineJumpLockUntilRef.current = 0;
+        onTouchMove={(e) => {
+          const y = e.touches[0]?.clientY;
+          if (y !== undefined) scrollController.onTouchMove(y);
         }}
-        onKeyDown={() => {
-          scrollInputAtRef.current = performance.now();
-          outlineJumpLockUntilRef.current = 0;
-        }}
-        onPointerDown={(e) => {
-          // 「回到最新」浮钮本身不算翻动
-          if (!(e.target as HTMLElement).closest?.("[data-scroll-control]")) {
-            scrollInputAtRef.current = performance.now();
-            outlineJumpLockUntilRef.current = 0;
-          }
-        }}
-        onScroll={() => {
-          const el = scrollRef.current;
-          if (!el) return;
-          // 切到终端层 / 别的标签时整层 display:none，WebKit 把滚动位置清成 0 并发一次 scroll：这不是人翻的，
-          // 跟底与否、「回到最新」都不动（切回来由 useReadingAnchor 放回原处）
-          if (el.clientHeight === 0) return;
-          // 滚动条「闲置淡出」：滚动期间打标，停 0.9s 摘掉（样式见 App.css .ccode-chat-scroll）
-          el.dataset.scrolling = "1";
-          if (scrollFadeTimer.current) clearTimeout(scrollFadeTimer.current);
-          scrollFadeTimer.current = setTimeout(() => {
-            delete el.dataset.scrolling;
-          }, 900);
-          const atBottom = nearBottom(el);
-          // 跟着底时只有往上挪了才算人要离开：贴底之后内容又在上方长高（整段记录接上、窗口换段）也会发一次滚动事件，
-          // 那时离底远了但位置没往上走，照旧跟底——原先这一下就断了跟底，画面停在中间一帧再跳回底（2026-10-26 实测）
-          const now = performance.now();
-          const pulledBack =
-            followRef.current &&
-            !atBottom &&
-            now - stuckAtRef.current < STICK_GRACE_MS &&
-            scrollInputAtRef.current < stuckAtRef.current;
-          if (pulledBack && restickRef.current < MAX_RESTICK) {
-            restickRef.current += 1;
-            requestAnimationFrame(() => {
-              const cur = scrollRef.current;
-              if (cur && followRef.current) cur.scrollTop = cur.scrollHeight;
-            });
-          } else {
-            followRef.current = atBottom || (followRef.current && el.scrollTop >= lastScrollTopRef.current - 1);
-          }
-          lastScrollTopRef.current = el.scrollTop;
-          onAwayFromBottomChange(farFromBottom(el));
-          onAtEndChange(el.scrollHeight - el.scrollTop - el.clientHeight < 2);
-          if (atBottom) onClearHasNew();
-          onScheduleOutlineSync();
-        }}
+        onKeyDown={(e) => scrollController.onKeyDown(e.key)}
+        onPointerDown={(e) => scrollController.onPointerDown(e.target)}
+        onScroll={scrollController.onScroll}
         // 浏览器自带的滚动锚定关掉，由 useReadingAnchor 一家做（两家叠着会补两遍）
         className={
           emptyLayout
@@ -873,60 +865,11 @@ export default function ChatTimeline({
         </div>
         </div>
         {!emptyLayout && (
-          // 对话流底部渐隐（2026-10-22 配色）：字滚到输入框上方时淡进画布，不是一刀切；负边距不占高度，不挡点击。
-          // 挂在滚动区本身（不在内容栏里）：粘底层不能越出所在块的内容框，放在内容栏里时停在底部会落到 pb-6 留白之上、
-          // 正好压在最后一行上（同日用户：「底部隐现的太多了」）。放这里停在底部时先盖住留白，只轻扫「思考中」那一行下缘；
-          // 往上翻时贴边这一段淡得明显（同日用户：「渐隐更突出一点，思考中只底部一点点」；曲线见 App.css .ccode-chat-fade）。
-          // 高度与内容栏 pb-6 相同（2026-10-27 用户：「思考中」遮得太多、底部每次都发糊，贴着输入框还漏一条半透明的字）：
-          // 停在底部时只盖留白、不碰最后一行；往上翻时字在这 24px 里收尽，贴着输入框那一截已是实底，不再透出一条字
-          // 往上翻着时换成 48px 的长渐隐（atEnd）：24px 只够盖住半行，翻上去时贴着输入框总剩一条半截的字（2026-10-28 用户「一条缝」）
-          <div
-            aria-hidden="true"
-            data-tall={atEnd ? undefined : ""}
-            className={`ccode-chat-fade pointer-events-none sticky bottom-0 ${atEnd ? "-mt-6 h-6" : "-mt-12 h-12"}`}
+          <ChatScrollChrome
+            scrollController={scrollController}
+            generating={generating}
+            onScrollBottom={onScrollBottom}
           />
-        )}
-        {!emptyLayout && (awayFromBottom || hasNew) && (
-          // 回到最新（2026-10-26 用户：往上翻找内容时要有个悬浮按钮回到最新）：离底超过三分之一屏，或底下来了新内容才出现。
-          // 零高粘底层挂在滚动区本身，
-          // 按钮浮在可视区底边上方、和对话栏同一条中轴，不占版面（出现 / 收起不推动正文）。
-          // 扁平浮层圆钮（同日四改撤掉立体珠：和全站格格不入）。
-          // 三种样子：生成中 = 三枚琥珀光标随机变换队形并呼吸，鼠标移上去 / 键盘聚焦换成 ↓；
-          // 不在生成、有新消息 = 「↓ 有新消息」小胶囊；只是翻上去了 = 只有 ↓ 的圆钮。
-          // 生成中不写「有新消息」：一直在出字，那句话没有信息量
-          <div data-scroll-control className="pointer-events-none sticky bottom-3 z-10 h-0">
-            <div className="absolute inset-x-0 bottom-0 flex justify-center">
-              <button
-                type="button"
-                onClick={onScrollBottom}
-                // 光标换队时会探出内容框一点点：Chromium（WebView2）给 button 的 overflow 不是 visible，会冒出滚动条，行内写死
-                style={{ overflow: "visible" }}
-                aria-label={generating ? "回到最新（正在生成）" : hasNew ? "跳到最新消息" : "回到最新"}
-                className={`ccode-float-surface group/jump pointer-events-auto relative flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-hairline text-l2 transition-colors hover:border-field hover:text-l1 ${
-                  hasNew && !generating ? "pl-2.5 pr-3" : "w-8"
-                }`}
-              >
-                {generating ? (
-                  <>
-                    {/* 生成中：三枚琥珀光标随机变换队形，带呼吸（MesaThinkingDots / App.css .ccode-jump-dots） */}
-                    <MesaThinkingDots className="absolute inset-0 transition-opacity group-hover/jump:opacity-0 group-focus-visible/jump:opacity-0" />
-                    <span className="relative flex size-3.5 items-center justify-center">
-                      <ArrowDown
-                        size={14}
-                        strokeWidth={2}
-                        aria-hidden="true"
-                        className="absolute opacity-0 transition-opacity group-hover/jump:opacity-100 group-focus-visible/jump:opacity-100"
-                      />
-                    </span>
-                  </>
-                ) : (
-                  <ArrowDown size={14} strokeWidth={2} aria-hidden="true" />
-                )}
-                {/* 字号写在内层：全站 button { font: inherit } 会吞掉按钮上的 text-*，否则跟着聊天字号变大 */}
-                {hasNew && !generating && <span className="text-xs">有新消息</span>}
-              </button>
-            </div>
-          </div>
         )}
       </div>
     </>

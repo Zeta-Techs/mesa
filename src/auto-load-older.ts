@@ -52,7 +52,7 @@ export function canCommitNow(m: {
  * 头部是否多出了更早的消息：上一屏的第一条在新列表里往后挪了。
  * 只看首条是否换了不够——聊天层最新一窗随文件增长整体往后滑，首条会换但没有前插。
  */
-export function wasPrepended(previousFirstKey: string | null, keys: string[]): boolean {
+export function wasPrepended(previousFirstKey: string | null, keys: readonly string[]): boolean {
   if (previousFirstKey == null) return false;
   return keys.indexOf(previousFirstKey) > 0;
 }

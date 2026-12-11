@@ -9,12 +9,14 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type Ref,
   type RefObject,
 } from "react";
 import { ArrowDown, Bookmark, Columns2 } from "lucide-react";
@@ -37,6 +39,7 @@ import {
   type OutlineMessageProbe,
   type OutlineRailSegment,
 } from "../chat-outline";
+import type { ChatScrollController } from "../chat-scroll-controller";
 import MesaThinkingDots from "./MesaThinkingDots";
 
 /** 与轨道容器 py-2 一致（根字号 14px 下 0.5rem = 7px），用于居中与浮卡定位 */
@@ -969,6 +972,96 @@ export function useChatOutlineSync({
   }, [scrollRef, bindScroll, measureDep, scheduleSync]);
 
   return { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef, scheduleSync };
+}
+
+export interface ChatOutlineHostHandle {
+  lockJump: (messageIndex: number) => void;
+  reset: () => void;
+}
+
+/**
+ * 独立承载主聊天层左缘刻度轨与可视位置测量（2026-12-11）：
+ * 订阅滚动管家的 onScrollFrame，翻越问答轮次时仅重画左缘刻度轨本身，不触发 ChatSurface 整页重画。
+ */
+export function ChatOutlineRailHost({
+  scrollRef,
+  scrollController,
+  items,
+  indexOffset,
+  measureDep,
+  markedKeys,
+  onToggleMark,
+  comparedKeys,
+  onOpenCompare,
+  onOpenCompareMarked,
+  onJump,
+  hostRef,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  scrollController: ChatScrollController;
+  items: readonly ChatOutlineItem[];
+  indexOffset: number;
+  measureDep: unknown;
+  markedKeys?: ReadonlySet<string>;
+  onToggleMark?: (markKey: string) => void;
+  comparedKeys?: ReadonlySet<string>;
+  onOpenCompare?: (markKey: string) => void;
+  onOpenCompareMarked?: () => void;
+  onJump: (messageIndex: number) => void;
+  hostRef?: Ref<ChatOutlineHostHandle>;
+}) {
+  const { activeIndex, setActiveIndex, viewportHeight, jumpLockUntilRef, scheduleSync } =
+    useChatOutlineSync({
+      scrollRef,
+      items,
+      indexOffset,
+      followRef: scrollController.followRef,
+      measureDep,
+    });
+
+  useEffect(() => {
+    scrollController.setOnScrollFrame(scheduleSync);
+    scrollController.setOnUserInterruptJump(() => {
+      jumpLockUntilRef.current = 0;
+    });
+    return () => {
+      scrollController.setOnScrollFrame(null);
+      scrollController.setOnUserInterruptJump(null);
+    };
+  }, [scrollController, scheduleSync, jumpLockUntilRef]);
+
+  useImperativeHandle(
+    hostRef,
+    () => ({
+      lockJump: (idx: number) => {
+        jumpLockUntilRef.current = performance.now() + 650;
+        setActiveIndex(idx);
+      },
+      reset: () => {
+        jumpLockUntilRef.current = 0;
+        setActiveIndex(-1);
+      },
+    }),
+    [jumpLockUntilRef, setActiveIndex],
+  );
+
+  return (
+    <ChatOutlineButton
+      items={items}
+      activeIndex={activeIndex}
+      viewportHeight={viewportHeight}
+      markedKeys={markedKeys}
+      onToggleMark={onToggleMark}
+      comparedKeys={comparedKeys}
+      onOpenCompare={onOpenCompare}
+      onOpenCompareMarked={onOpenCompareMarked}
+      onJump={(idx) => {
+        jumpLockUntilRef.current = performance.now() + 650;
+        setActiveIndex(idx);
+        onJump(idx);
+      }}
+    />
+  );
 }
 
 /** 项目群与负责人私聊复用的左缘动态折叠刻度轨（与主聊天层 ChatOutlineButton 同源） */

@@ -5655,6 +5655,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                           sessionByTab[t.id]?.conv ?? [],
                           forkPreview[t.id],
                         )}
+                        convChangeKind={sessionByTab[t.id]?.convChangeKind ?? null}
+                        convChangeSeq={sessionByTab[t.id]?.convChangeSeq ?? 0}
                         state={
                           forkPreview[t.id]?.length && !sessionByTab[t.id]?.conv.length
                             ? "linked"
