@@ -201,11 +201,8 @@
 - **切到一段对话第一帧就是排好的样子，不遮、不先空一帧（2026-10-26 用户：切对话先黑一下，「直接显示新会话不行吗」）**：
   同日早些时候的「排好再露」遮罩（`chat-veil.ts`，透明到尺寸 90ms 不变再淡入）已删——在 Mesa Dev 逐帧实测 6 次切换，出字之后一个字都没动，
   黑的那一下是「新标签先空一帧 + 遮罩」，遮罩本身没有要遮的东西。现在的三条：
-  ① **点开前先取好再切**：侧栏点一段只看的对话，`resumeSessionInTerminal` 和接回身份一起等最近一页记录（`prepareRecord`，最多 350ms），
-  原来的画面留到那一刻；更早的整段不等（同日实测整段要等上百毫秒），鼠标移上去时 `prefetchConversation` 连整段一起预取，摆出最近一页后
-  在后台接上、画面不动。**点下去这一行当场亮**：侧栏先记下点的那段（`pressedChatKey`），等一帧画完（`afterPaint`）再派发切换，
-  正看着的标签跟上后交回它管高亮；没切成（确认框里取消，`onSkipped`）就收回，切成了最多再留 1.5 秒；**标签在绘制前摆**：TerminalView 只看记录的那段 effect 是 `useLayoutEffect`，记录已在缓存（`cachedConversationPage` /
-  `cachedConversationRest`，`VersionedCache.peek`）就同步 setState，第一帧带着整段；不在缓存才走异步、先空着。
+  ① **点开前预取、同帧直切与温热预览池（2026-12-11 优化，消除侧栏先切画布慢半拍及切回丢位）**：
+  侧栏鼠标移到会话上时 `prefetchConversation` 预取接回身份（30s TTL 短时复用，发消息/启动立即 `invalidateResumeLookup`；侧栏已知项目配置时跳过冗余 `list_projects`）与最近一页/更早整段记录。点下去时：① 若该对话仍在最近看过的 4 段只读历史温热预览池（`previewLruRef`，隐藏冻结挂载、零 CLI 进程、不进重启持久化与 `runIdForPath`）或已有活跃标签中，经 `focusTab` + `TerminalPage` `useLayoutEffect` 与侧栏高亮同帧直切；② 未在预览池但预取已命中且无需确认弹窗时，去掉原 `afterPaint()` 两帧人工等待直接同步派发，`TerminalView` 首帧同步用 `cachedConversationPage` / `cachedConversationRest` 初始化 `conv`，消除先空挂一帧再二次重画；③ 冷点击最长等记录 120ms（原 350ms），避免旧画面长时间僵住。同时 `reading-anchor.ts` 维护跨卸载/重挂的会话阅读位置 LRU（上限 64 段）并在隐藏恢复期屏蔽 WebKit `scrollTop=0` 假 scroll、经 `useLayoutEffect` 在首帧绘制前同步落回原阅读消息与偏移。
   ② **聊天内容上屏后不得再改高度**：新加的行内加工 / 卡片第一帧就占好最终尺寸，晚到的只换颜色或内容；能用缓存在第一帧前套上的先查缓存
   （文件链接核实结果记 5 分钟，不是文件的只记 15 秒）。**`dangerouslySetInnerHTML` 的对象必须 `useMemo` 按 html 记住**：React 19 按对象引用比，
   每次重画给新对象就重设 innerHTML，表格壳、高亮、公式、文件链接全被冲掉重做（同日实测切过去后整屏段落被重写两次）。

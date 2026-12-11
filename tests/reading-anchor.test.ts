@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applySavedReadingPosition,
   findLogicalAnchor,
   firstCrossing,
   pickAnchor,
   readLogicalAnchorKey,
+  readSavedReadingPosition,
+  writeSavedReadingPosition,
   type AnchorEl,
 } from "../src/reading-anchor.ts";
 
@@ -81,4 +84,63 @@ test("逻辑消息键提取与按逻辑键重新定位（节点因隐藏/虚拟�
   assert.equal(findLogicalAnchor(root, "chat:turn:a:1"), chatMsg);
   assert.equal(findLogicalAnchor(root, "msg:12"), userMsg);
   assert.equal(findLogicalAnchor(root, "chat:missing"), null);
+});
+
+test("跨会话切回记忆：保存/读取阅读位置，按逻辑键精确落位并在更早历史未到时暂缓", () => {
+  const key = "claude-code\nsess-restore-1";
+  writeSavedReadingPosition(key, {
+    mode: "browse",
+    logicalKey: "chat:turn:mid:answer",
+    logicalTop: -24,
+    scrollTop: 1400,
+  });
+  const saved = readSavedReadingPosition(key);
+  assert.ok(saved);
+  assert.equal(saved.mode, "browse");
+  assert.equal(saved.logicalKey, "chat:turn:mid:answer");
+
+  // 场景 1：长对话更早历史尚未加载进 DOM，且 waitForMore=true → 暂缓落位，避免误回退到顶部
+  const emptyContent = { querySelectorAll: () => [] } as unknown as Element;
+  const scrollerWaiting = {
+    firstElementChild: emptyContent,
+    clientHeight: 600,
+    clientTop: 0,
+    scrollHeight: 2000,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as unknown as HTMLElement;
+  assert.equal(applySavedReadingPosition(scrollerWaiting, saved, true), false);
+  assert.equal(scrollerWaiting.scrollTop, 0);
+
+  // 场景 2：历史补齐后找到目标消息节点 → 按 (r.top - viewTop - logicalTop) 精确调整 scrollTop
+  const targetNode = {
+    dataset: { chatKey: "turn:mid:answer" },
+    getBoundingClientRect: () => ({ top: 920, bottom: 1020, height: 100 }),
+  } as unknown as HTMLElement;
+  const fullContent = {
+    querySelectorAll: (sel: string) => (sel === "[data-chat-key]" ? [targetNode] : []),
+  } as unknown as Element;
+  const scrollerReady = {
+    firstElementChild: fullContent,
+    clientHeight: 600,
+    clientTop: 0,
+    scrollHeight: 4000,
+    scrollTop: 500,
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as unknown as HTMLElement;
+  assert.equal(applySavedReadingPosition(scrollerReady, saved, false), true);
+  // viewTop=100, target.top=920, logicalTop=-24 -> delta = 920 - 100 - (-24) = 844 -> scrollTop = 1344
+  assert.equal(scrollerReady.scrollTop, 1344);
+
+  // 场景 3：已无更早历史且目标键已删改 → 兜底按保存的 scrollTop 落位（封顶于可滚高度）
+  const scrollerFallback = {
+    firstElementChild: emptyContent,
+    clientHeight: 600,
+    clientTop: 0,
+    scrollHeight: 1800,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as unknown as HTMLElement;
+  assert.equal(applySavedReadingPosition(scrollerFallback, saved, false), true);
+  assert.equal(scrollerFallback.scrollTop, 1200);
 });

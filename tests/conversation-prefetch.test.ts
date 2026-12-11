@@ -68,3 +68,20 @@ test("记录页缓存：取回来之后能当场拿到（版本不对、还在�
   await Promise.resolve();
   assert.equal(cache.peek("g", "v"), undefined);
 });
+
+test("接回身份预取（keepAfterTake）：TTL 内可同步 peek 并复用，drop 后立即失效重取", async () => {
+  let now = 0;
+  let calls = 0;
+  const load = () => Promise.resolve(++calls);
+  const cache = new OneShotPrefetch<number>(30_000, () => now, true);
+  cache.prefetch("s1", load);
+  assert.equal(cache.peek("s1"), undefined, "未 resolve 前 peek 为 undefined");
+  assert.equal(await cache.take("s1", load), 1);
+  assert.equal(cache.peek("s1"), 1, "已 resolve 且在 TTL 内可同步命中");
+  assert.equal(await cache.take("s1", load), 1, "TTL 内重复点开直接复用");
+  cache.drop("s1");
+  assert.equal(cache.peek("s1"), undefined, "发送/启动失效后立即清掉");
+  assert.equal(await cache.take("s1", load), 2);
+  now = 30_000;
+  assert.equal(cache.peek("s1"), undefined, "过期后自动失效");
+});

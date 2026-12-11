@@ -288,6 +288,10 @@ export interface ChatScrollController {
   handleConvChange: (kind: ConvChangeKind) => void;
   /** 人刚点开了某块内容导致高度变化，按现离底距离校准是否继续跟随 */
   syncModeFromPosition: () => void;
+  /** 从隐藏切回或重挂恢复阅读位置后，同步最新 scrollTop 与浮层快照（不篡改当前 mode） */
+  syncAfterRestore: () => void;
+  /** 标记滚动区当前处于隐藏/待恢复期，屏蔽 WebKit display:none 归零触发的假 scroll */
+  setHidden: (hidden: boolean) => void;
   /** 绑定在滚动容器上的事件处理器 */
   onWheel: (deltaY: number) => void;
   onTouchStart: (clientY: number) => void;
@@ -313,15 +317,16 @@ function readMetrics(el: HTMLElement): ScrollBoxMetrics {
 
 export function useChatScrollController(
   scrollRef: RefObject<HTMLDivElement | null>,
-  opts: { isMac?: boolean } = {},
+  opts: { isMac?: boolean; initialMode?: ChatScrollMode } = {},
 ): ChatScrollController {
   const isMacRef = useRef(Boolean(opts.isMac));
   isMacRef.current = Boolean(opts.isMac);
 
-  const stateRef = useRef<ChatScrollState>(createScrollState("follow"));
+  const stateRef = useRef<ChatScrollState>(createScrollState(opts.initialMode ?? "follow"));
+  const hiddenRef = useRef(false);
   const chromeRef = useRef<ChatScrollChromeSnapshot>({
     awayFromBottom: false,
-    atEnd: true,
+    atEnd: (opts.initialMode ?? "follow") === "follow",
     hasNew: false,
   });
   const listenersRef = useRef(new Set<() => void>());
@@ -439,6 +444,30 @@ export function useChatScrollController(
     });
   }, [emitChrome, scrollRef]);
 
+  const syncAfterRestore = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    const m = readMetrics(el);
+    stateRef.current = {
+      ...stateRef.current,
+      lastScrollTop: m.scrollTop,
+    };
+    emitChrome({
+      awayFromBottom: isFarFromBottom(m),
+      atEnd: isAtEnd(m),
+      ...(isNearBottom(m) ? { hasNew: false } : {}),
+    });
+    onScrollFrameRef.current?.();
+  }, [emitChrome, scrollRef]);
+
+  const setHidden = useCallback((hidden: boolean) => {
+    hiddenRef.current = hidden;
+    if (hidden && followUpRafRef.current) {
+      cancelAnimationFrame(followUpRafRef.current);
+      followUpRafRef.current = 0;
+    }
+  }, []);
+
   const onWheel = useCallback((deltaY: number) => {
     const now = performance.now();
     onUserInterruptJumpRef.current?.();
@@ -495,7 +524,7 @@ export function useChatScrollController(
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || el.clientHeight === 0) return;
+    if (!el || el.clientHeight === 0 || hiddenRef.current) return;
     // Mac 原生细滚动条自带淡出，无需在每次 scroll 上改 DOM 属性触发样式复查；非 Mac / 自绘条才按需打标
     if (!isMacRef.current) {
       if (!el.dataset.scrolling) el.dataset.scrolling = "1";
@@ -561,6 +590,8 @@ export function useChatScrollController(
       enterBrowse,
       handleConvChange,
       syncModeFromPosition,
+      syncAfterRestore,
+      setHidden,
       onWheel,
       onTouchStart,
       onTouchMove,

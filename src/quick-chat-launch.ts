@@ -207,8 +207,10 @@ type ResumeLookup = {
   /** 调用方没给项目连接预填时按会话目录现找（工作台「最近对话」、对话页「继续」不知道项目） */
   projects: ProjectDto[];
 };
-// 点开对话前要等的两样东西与摆出来的记录页，鼠标移上去就先取（conversation-prefetch.ts）
-const resumeLookups = new OneShotPrefetch<ResumeLookup>(RESUME_LOOKUP_TTL_MS);
+// 点开对话前要等的两样东西与摆出来的记录页，鼠标移上去就先取（conversation-prefetch.ts）。
+// 接回身份开启短时复用（TTL 内复用，发消息/启动接回时经 invalidateResumeLookup 立即失效），
+// 避免来回点同几段历史对话时每次都重新读磁盘 session_resume_config 与 SQLite。
+const resumeLookups = new OneShotPrefetch<ResumeLookup>(RESUME_LOOKUP_TTL_MS, Date.now, true);
 const conversationPages = new VersionedCache<ConversationPageDto>(PAGE_CACHE_LIMIT);
 const conversationRests = new VersionedCache<ConversationPageDto>(REST_CACHE_LIMIT);
 
@@ -220,7 +222,7 @@ export function invalidateResumeLookup(agent: string, sessionId: string): void {
   resumeLookups.drop(`${agent}\n${sessionId}`);
 }
 
-async function fetchResumeLookup(s: SessionMetaDto): Promise<ResumeLookup> {
+async function fetchResumeLookup(s: SessionMetaDto, includeProjects = true): Promise<ResumeLookup> {
   const [run, config, projects] = await Promise.all([
     invoke<RunDto | null>("run_find", {
       reuseKey: null,
@@ -232,7 +234,7 @@ async function fetchResumeLookup(s: SessionMetaDto): Promise<ResumeLookup> {
       sessionId: s.sessionId,
       filePath: s.filePath,
     }).catch(() => null),
-    invoke<ProjectDto[]>("list_projects").catch(() => []),
+    includeProjects ? invoke<ProjectDto[]>("list_projects").catch(() => []) : Promise.resolve<ProjectDto[]>([]),
     loadOfficialAliases().catch(() => ({})),
   ]);
   return { run, config, projects };
@@ -276,8 +278,8 @@ export function cachedConversationRest(agent: string, filePath: string, before: 
   return conversationRests.peek(`${agent}\n${filePath}`, String(before));
 }
 
-/** 只看不接的标签点开前最多为记录多等这么久（ms）：再慢就先切过去，记录到了再摆 */
-const RECORD_WAIT_MS = 350;
+/** 只看不接的标签点开前最多为记录多等这么久（ms）：快盘直接首帧带字，慢盘及时切过去不卡死旧画面 */
+const RECORD_WAIT_MS = 120;
 
 /**
  * 点开前把要摆的最近一页取好，和接回身份一起等：标签一出来第一帧就带着记录，原先的画面一直留到那一刻，
@@ -287,11 +289,6 @@ const RECORD_WAIT_MS = 350;
 function prepareRecord(s: SessionMetaDto): Promise<unknown> {
   const page = conversationPageFor(s.agent, s.filePath, s.updatedAt ?? "").catch(() => null);
   return Promise.race([page, new Promise((r) => setTimeout(r, RECORD_WAIT_MS))]);
-}
-
-/** 等这一帧画出来：侧栏点下去的高亮先上屏，再派发切换（切换那一帧要画整段记录，和高亮挤在一帧里高亮就跟着晚） */
-function afterPaint(): Promise<void> {
-  return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 }
 
 /** 鼠标移到列表里的一段对话上：先把点开要等的东西取回来。Mesa 里已经开着它的不用取（点了只是切过去） */
@@ -309,7 +306,7 @@ export function prefetchConversation(s: SessionMetaDto): void {
   ) {
     return;
   }
-  resumeLookups.prefetch(resumeLookupKey(s), () => fetchResumeLookup(s));
+  resumeLookups.prefetch(resumeLookupKey(s), () => fetchResumeLookup(s, false));
   // 更早的整段也一起取：点开后最近一页一摆出来就能当场接上，不再等它（2026-10-26）
   void conversationPageFor(s.agent, s.filePath, s.updatedAt ?? "")
     .then((page) => (page.cursor != null ? conversationRestFor(s.agent, s.filePath, page.cursor) : null))
@@ -378,22 +375,7 @@ export function resumeSessionInTerminal(
     opts?.onOpened?.();
     return;
   }
-  void (async () => {
-    const [{ run, config, projects }] = await Promise.all([
-      resumeLookups.take(resumeLookupKey(s), () => fetchResumeLookup(s)),
-      opts?.lazy ? prepareRecord(s) : null,
-      opts?.lazy ? afterPaint() : null,
-    ]);
-    if (s.live && !holder && !lastWriteIsMesas(s.updatedAt, run)) {
-      const ok = await confirmDialog(
-        "这段对话可能正在别的终端里运行\n\n两边同时聊，回复会交错写进同一段记录。先在那个终端里退出再继续；刚退出的话可以直接继续。",
-        { confirmText: "仍在 Mesa 里继续", focusCancel: true },
-      );
-      if (!ok) {
-        opts?.onSkipped?.();
-        return;
-      }
-    }
+  const dispatchLookup = ({ run, config, projects }: ResumeLookup) => {
     const { profiles, settings, agents } = useAppStore.getState();
     const choice = resumeProfileChoice({
       agentId: s.agent,
@@ -436,5 +418,42 @@ export function resumeSessionInTerminal(
     });
     setPage("terminal");
     opts?.onOpened?.();
+  };
+
+  // 快路径：预取已就绪且无需弹外部运行确认框时同步派发，侧栏高亮与对话区切入落在同一帧（消除两步延迟感）
+  const lookupKey = resumeLookupKey(s);
+  const needProjects = opts?.preferredProfileId === undefined;
+  const cachedLookup = resumeLookups.peek(lookupKey);
+  const pageWarm = !opts?.lazy || Boolean(cachedConversationPage(s.agent, s.filePath, s.updatedAt ?? ""));
+  if (
+    cachedLookup &&
+    pageWarm &&
+    (!needProjects || cachedLookup.projects.length > 0) &&
+    !(s.live && !holder && !lastWriteIsMesas(s.updatedAt, cachedLookup.run))
+  ) {
+    dispatchLookup(cachedLookup);
+    return;
+  }
+
+  void (async () => {
+    const [lookup] = await Promise.all([
+      resumeLookups.take(lookupKey, () => fetchResumeLookup(s, needProjects)),
+      opts?.lazy && !pageWarm ? prepareRecord(s) : null,
+    ]);
+    const finalLookup =
+      needProjects && lookup.projects.length === 0
+        ? { ...lookup, projects: await invoke<ProjectDto[]>("list_projects").catch(() => []) }
+        : lookup;
+    if (s.live && !holder && !lastWriteIsMesas(s.updatedAt, finalLookup.run)) {
+      const ok = await confirmDialog(
+        "这段对话可能正在别的终端里运行\n\n两边同时聊，回复会交错写进同一段记录。先在那个终端里退出再继续；刚退出的话可以直接继续。",
+        { confirmText: "仍在 Mesa 里继续", focusCancel: true },
+      );
+      if (!ok) {
+        opts?.onSkipped?.();
+        return;
+      }
+    }
+    dispatchLookup(finalLookup);
   })();
 }

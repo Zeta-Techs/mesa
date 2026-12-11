@@ -350,6 +350,7 @@ export default function ConversationView({
   focusIndex = -1,
   focusKeywords,
   focusRequest = 0,
+  restoreAnchorKey,
   working,
   awaiting,
   onEditResend,
@@ -381,6 +382,8 @@ export default function ConversationView({
   /** 搜索关键词，用来在命中消息里标出那一句 */
   focusKeywords?: string[];
   focusRequest?: number;
+  /** 跨切回/重挂恢复阅读位置时钉住目标消息逻辑键（如 chat:...），确保虚拟窗口首帧即画出该段 */
+  restoreAnchorKey?: string | null;
   /** 最后一轮还在生成（聊天层传）：这一轮的过程铺开、不收起，正文不当回答切出去；还没回结果的那一行由 M▁ 领衔 */
   working?: boolean;
   /** 正在等你决定（聊天层有审批 / 确认卡）：还没回结果的那一行 M▁ 锁定琥珀常亮并写「等你决定」 */
@@ -1364,10 +1367,20 @@ export default function ConversationView({
     focusIndex < 0
       ? -1
       : segments.findIndex((seg) => (seg.kind === "turn" ? segmentContainsIndex(seg, focusIndex) : seg.index === focusIndex));
+  const restorePinSegment =
+    pinSegment < 0 && restoreAnchorKey?.startsWith("chat:")
+      ? (() => {
+          const raw = restoreAnchorKey.slice(5);
+          return segments.findIndex((seg, i) => {
+            const sk = segmentKeys[i];
+            return sk === raw || (seg.kind === "turn" && `${sk}:answer` === raw);
+          });
+        })()
+      : -1;
   const view = useVirtualWindow({
     keys: segmentKeys,
     estimate: (i) => estimateSegmentHeight(segments[i]),
-    pin: pinSegment,
+    pin: pinSegment >= 0 ? pinSegment : restorePinSegment,
     stickToTail: stickToBottom,
   });
 

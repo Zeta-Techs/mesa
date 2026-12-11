@@ -330,3 +330,11 @@ test("stepStopTab：只挑这一步工作区里还开着的 AI，忙的优先；
     "idle",
   );
 });
+
+test("runIdForPath：忽略只读温热历史预览标签（preview），不与同目录活跃运行冲突", () => {
+  const dir = "/repo/main";
+  const active = input({ tabId: "t-live", cwd: dir, running: true, runId: "run-live" });
+  const warmPreview = input({ tabId: "t-prev", cwd: dir, running: false, runId: "run-old", preview: true });
+  assert.equal(runIdForPath([active, warmPreview], dir), "run-live");
+  assert.equal(runIdForPath([warmPreview], dir), null);
+});

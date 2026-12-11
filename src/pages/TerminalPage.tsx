@@ -1013,7 +1013,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setFocusedPaneId(null);
       return;
     }
-    const candidate = tabs.find((t) => t.id !== activeId);
+    const candidate = tabs.find((t) => t.id !== activeId && !t.preview);
     if (!candidate) {
       setDeskLauncherOpen(true);
       return;
@@ -2152,6 +2152,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     const snapshots = tabs.flatMap((tab) => {
       if (tab.shellOnly || tab.prefillCommand) return [];
+      // 隐藏在温热缓存里的只读历史预览标签不写入重启持久化，仅保留当前正看着或分屏展示中的那段
+      if (tab.preview && tab.id !== activeId && !extraPaneIds.includes(tab.id)) return [];
       const status = statuses[tab.id];
       const profileId = status?.profileId ?? tab.initialProfileId ?? "";
       const sessionId = status?.sessionId ?? tab.resumeSessionId ?? null;
@@ -2199,7 +2201,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         activeIndex,
       }),
     );
-  }, [activeId, statuses, tabs]);
+  }, [activeId, extraPaneIds, statuses, tabs]);
 
   /** GitPanel 上报改动摘要（页签 +N 徽标与标签条变更芯片共用）；内容没变就不更新（按签名比较，免 8s 轮询空转重渲染） */
   const reportGitTotals = useCallback((t: GitSummary) => {
@@ -3291,7 +3293,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 「开工首跳终端」恰好在终端页首挂载时到达（visited 门控 + setPage 同拍），开发窗口必现。
   // 按对象身份记消费标记：双跑只消费一次，新 pendingTerminal（不同对象）不受影响。
   const consumedPendingRef = useRef<unknown>(null);
-  useEffect(() => {
+  // 用 useLayoutEffect 在浏览器绘制前消费切对话/开聊请求，让侧栏高亮与主聊天区切入落在同一帧
+  useLayoutEffect(() => {
     if (
       (!visible && !pendingTerminal?.background) ||
       !pendingTerminal ||
@@ -3624,7 +3627,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 首页「待你处理」交来的标签激活请求：跳到终端页并激活该标签（已关闭的标签静默忽略）
   const focusTabReq = useAppStore((s) => s.focusTabReq);
   const setFocusTabReq = useAppStore((s) => s.setFocusTabReq);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible || !focusTabReq) return;
     if (tabs.some((t) => t.id === focusTabReq)) activateTab(focusTabReq);
     setFocusTabReq(null);
@@ -4220,18 +4223,19 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [preview, focusedId, statuses],
   );
 
-  // 会话页「进行中」反向跳转：聚焦指定标签
+  // 会话页「进行中」/ 侧栏切已开对话：绘制前同步切换标签，侧栏高亮与会话画布同帧切过去
   const focusTabId = useAppStore((s) => s.focusTabId);
   const focusTab = useAppStore((s) => s.focusTab);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (visible && focusTabId) {
       if (tabs.some((t) => t.id === focusTabId)) {
-        // 从侧栏点一段已经开着的对话：刚才只看没说的那个标签同样收掉（同列表点开）
+        // 从侧栏点一段已经开着的对话：刚才只看没说的那个标签同样交由下方清理/温热缓存池处理
         if (activeId !== focusTabId) dropBlankAfterOpenRef.current = activeId;
         activateTab(focusTabId);
       }
       focusTab(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, focusTabId, tabs, focusTab]);
 
   // 长任务 OS 通知（P3）：attention 跃迁（非→待确认）且窗口未聚焦时发系统通知。
@@ -4482,7 +4486,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       prev.map((t) => (t.preview && statuses[t.id]?.running ? { ...t, preview: undefined } : t)),
     );
   }, [tabs, statuses]);
+  // 温热历史预览池（2026-12-11）：最近看过的最多 4 段只读历史对话保留冻结挂载（零 CLI 进程、不重画），
+  // 侧栏来回切这几段对话实现零 IPC / 零重建秒切并原位保留滚动位置；超出 4 段按 LRU 静默回收，空白新对话仍立即收掉。
+  const previewLruRef = useRef<string[]>([]);
   useEffect(() => {
+    const cur = tabs.find((t) => t.id === activeId);
+    if (cur?.preview) {
+      previewLruRef.current = [cur.id, ...previewLruRef.current.filter((x) => x !== cur.id)];
+    }
     const id = dropBlankAfterOpenRef.current;
     if (!id || activeId === id) return;
     dropBlankAfterOpenRef.current = null;
@@ -4492,8 +4503,32 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       !extraPaneIds.includes(id) &&
       isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
     ) {
-      delete draftByTabRef.current[id];
-      doCloseTab(id);
+      if (tab.preview && tab.resumeSessionId) {
+        previewLruRef.current = [id, ...previewLruRef.current.filter((x) => x !== id)];
+        const liveIds = new Set(tabs.map((t) => t.id));
+        previewLruRef.current = previewLruRef.current.filter((x) => liveIds.has(x));
+        const evictable = previewLruRef.current.filter(
+          (x) =>
+            x !== activeId &&
+            !extraPaneIds.includes(x) &&
+            isThrowawayTab(
+              tabs.find((t) => t.id === x) ?? {},
+              statusesRef.current[x],
+              Boolean(draftByTabRef.current[x]),
+            ),
+        );
+        const PREVIEW_WARM_CAP = 4;
+        if (evictable.length > PREVIEW_WARM_CAP) {
+          for (const oldId of evictable.slice(PREVIEW_WARM_CAP)) {
+            previewLruRef.current = previewLruRef.current.filter((x) => x !== oldId);
+            delete draftByTabRef.current[oldId];
+            doCloseTab(oldId);
+          }
+        }
+      } else {
+        delete draftByTabRef.current[id];
+        doCloseTab(id);
+      }
     } else if (
       tab &&
       !extraPaneIds.includes(id) &&
@@ -4852,7 +4887,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   }, [trustAnswerReq]);
   // 正看着的标签（分屏时是活跃那一栏）：侧栏项目树据此高亮「正在看的这段对话」、默认展开它的文件夹
   const setTerminalActiveTabId = useAppStore((s) => s.setTerminalActiveTabId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setTerminalActiveTabId(focusedId);
   }, [focusedId, setTerminalActiveTabId]);
 

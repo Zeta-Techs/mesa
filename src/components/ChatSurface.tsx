@@ -41,7 +41,7 @@ import ChatEmptyStart from "./ChatEmptyStart";
 import { effortDepth, effortTone } from "../effort-depth";
 import { firstCompleteTurnIndex, sessionUsedModels } from "../conversation-tools";
 import { useAutoLoadOlder } from "../auto-load-older";
-import { useReadingAnchor } from "../reading-anchor";
+import { useReadingAnchor, useSessionReadingRestore } from "../reading-anchor";
 import {
   classifyConvTransition,
   useChatScrollController,
@@ -537,7 +537,12 @@ export default function ChatSurface({
     return () => ro.disconnect();
   }, [asideSlot]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollController = useChatScrollController(scrollRef, { isMac: IS_MAC });
+  const readingSessionKey = sessionId ? `${agentId ?? ""}\n${sessionId}` : (sessionFile ?? null);
+  const readingRestore = useSessionReadingRestore(readingSessionKey);
+  const scrollController = useChatScrollController(scrollRef, {
+    isMac: IS_MAC,
+    initialMode: readingRestore.initialMode,
+  });
   const outlineHostRef = useRef<ChatOutlineHostHandle | null>(null);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
@@ -764,17 +769,19 @@ export default function ChatSurface({
   }, [attention]);
 
   const scrollBottom = useCallback(() => {
+    readingRestore.clearToBottom();
     outlineHostRef.current?.reset();
     scrollController.scrollToBottom({ force: true });
-  }, [scrollController]);
+  }, [readingRestore, scrollController]);
 
-  // 阅读位置：上面多了更早一页、图片晚到撑高时把正看着的那行留在原处，跟着底部时贴底（reading-anchor.ts）。
-  // 人刚点开了什么（过程、长文）而内容变高：先锚住，再按现在离底多远重算跟不跟
-  // 跟着底部时长对话的画面范围钉在末尾（ConversationView → virtual-window.ts tailWindow）；固定函数，不让对话列表白白重画
   const stickToBottom = scrollController.isFollowing;
   useReadingAnchor(scrollRef, {
     stickToBottom: scrollController.isFollowing,
     onUserShift: scrollController.syncModeFromPosition,
+    sessionKey: readingSessionKey,
+    suspendSave: readingRestore.hasPending,
+    onHiddenChange: scrollController.setHidden,
+    onRestoredScroll: scrollController.syncAfterRestore,
   });
 
   useLayoutEffect(() => {
@@ -792,9 +799,15 @@ export default function ChatSurface({
     prevFirstKeyRef.current = nextKeys[0] ?? null;
     prevLastKeyRef.current = nextKeys[nextKeys.length - 1] ?? null;
     if (nextKeys.length === 0) return;
+    if (readingRestore.hasPending()) {
+      if (readingRestore.tryRestore(el, Boolean(loadingOlder || hasOlder))) {
+        scrollController.syncAfterRestore();
+      }
+      return;
+    }
     scrollController.handleConvChange(kind);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownMessages, convChangeSeq]);
+  }, [shownMessages, convChangeSeq, loadingOlder, hasOlder]);
   // 待发队列里原地编辑结束（保存或取消）后，把焦点还回主输入框
   const acpQueueCount = acpQueue?.items.length ?? 0;
   const acpEditingId = acpQueue?.editingId ?? null;
@@ -2377,6 +2390,7 @@ export default function ChatSurface({
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}
+        restoreAnchorKey={readingRestore.anchorKey}
         generating={generating}
         settling={settling}
         attention={attention}

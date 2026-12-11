@@ -82,6 +82,8 @@ export interface RunOverviewInput {
   profileId?: string | null;
   /** 从步骤开的标签（sidebar-chats RailStep）：会话还没认出来时侧栏挂在这一步下面 */
   railStep?: RailStep | null;
+  /** 历史对话只读温热预览标签（尚未启动进程），不参与工作区 runId 归属推断 */
+  preview?: boolean;
 }
 
 /** 一个标签折成 RunOverviewInput。标签刚开、TerminalView 还没上报状态时先用开标签时就知道的（Agent / 目录 / 要接的会话）：
@@ -98,6 +100,7 @@ export function tabRunInput(
     taskId?: string;
     forkSource?: { agent: string; sessionId: string };
     railStep?: RailStep;
+    preview?: boolean;
   },
   status:
     | {
@@ -130,6 +133,7 @@ export function tabRunInput(
     forkOf: tab.forkSource?.sessionId ?? null,
     profileId: status?.profileId ?? null,
     railStep: tab.railStep ?? null,
+    ...(tab.preview ? { preview: true } : {}),
   };
 }
 
@@ -142,7 +146,7 @@ export function runIdForPath(
 ): string | null {
   if (!path.replace(/[\\/]+$/, "")) return null;
   const matches = inputs.filter(
-    (input) => input.runId != null && samePath(input.cwd, path, isWindows),
+    (input) => !input.preview && input.runId != null && samePath(input.cwd, path, isWindows),
   );
   // A path is not a Run identity. Only use this legacy bridge when it is
   // unambiguous; otherwise the review entry must remain explicitly unbound.

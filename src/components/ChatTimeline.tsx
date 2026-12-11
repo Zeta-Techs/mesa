@@ -191,6 +191,7 @@ interface ChatTimelineProps {
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
+  restoreAnchorKey?: string | null;
   generating: boolean;
   settling: boolean;
   attention?: "working" | "confirm" | "done" | null;
@@ -274,6 +275,7 @@ export default function ChatTimeline({
   focusIndex,
   focusKeywords,
   focusSeq,
+  restoreAnchorKey,
   generating,
   settling,
   attention,
@@ -486,6 +488,7 @@ export default function ChatTimeline({
               focusIndex={focusIndex < 0 ? -1 : focusIndex - firstShown}
               focusKeywords={focusKeywords}
               focusRequest={focusSeq}
+              restoreAnchorKey={restoreAnchorKey}
               working={generating || settling}
               awaiting={awaiting}
               expandedCallIds={expandedCallIds}

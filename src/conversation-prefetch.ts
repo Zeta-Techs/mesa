@@ -8,7 +8,7 @@
  * 取数函数由调用方给，本模块只管缓存规则（可单测）。
  */
 
-export const RESUME_LOOKUP_TTL_MS = 10_000;
+export const RESUME_LOOKUP_TTL_MS = 30_000;
 /** 记录页最多留几段（每段几十条消息） */
 export const PAGE_CACHE_LIMIT = 24;
 /** 整段里更早的那部分最多留几段（大的一段几 MB，留最近看过的几段够来回切） */
@@ -16,26 +16,53 @@ export const REST_CACHE_LIMIT = 8;
 
 type Clock = () => number;
 
-/** 用一次就扔、过期作废的预取（接回身份） */
+/** 用一次就扔或短时复用的预取（接回身份）：keepAfterTake=false 为一次性，true 为 TTL 内可复用（启动/发消息由调用方 drop 失效） */
 export class OneShotPrefetch<T> {
-  private entries = new Map<string, { at: number; value: Promise<T> }>();
+  private entries = new Map<string, { at: number; value: Promise<T>; done?: { v: T } }>();
   private ttlMs: number;
   private now: Clock;
+  private keepAfterTake: boolean;
   // 不用构造参数属性：node --test 只剥类型，不认这种要转换的写法
-  constructor(ttlMs: number, now: Clock = Date.now) {
+  constructor(ttlMs: number, now: Clock = Date.now, keepAfterTake = false) {
     this.ttlMs = ttlMs;
     this.now = now;
+    this.keepAfterTake = keepAfterTake;
+  }
+  private store(key: string, load: () => Promise<T>): Promise<T> {
+    const value = load();
+    const entry: { at: number; value: Promise<T>; done?: { v: T } } = { at: this.now(), value };
+    this.entries.set(key, entry);
+    value.then(
+      (v) => {
+        entry.done = { v };
+      },
+      () => {
+        if (this.entries.get(key)?.value === value) this.entries.delete(key);
+      },
+    );
+    return value;
   }
   prefetch(key: string, load: () => Promise<T>): void {
     const hit = this.entries.get(key);
     if (hit && this.now() - hit.at < this.ttlMs) return;
-    this.entries.set(key, { at: this.now(), value: load() });
+    this.store(key, load);
   }
-  /** 有新鲜的就拿走（之后不再给），没有就现取 */
+  /** 已经取回且未过期的同步命中（用于点开侧栏对话时零 await 同步派发） */
+  peek(key: string): T | undefined {
+    const hit = this.entries.get(key);
+    if (!hit) return undefined;
+    if (this.now() - hit.at >= this.ttlMs) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    return hit.done?.v;
+  }
+  /** 有新鲜的就拿走（keepAfterTake=false 时用完即扔，true 时在 TTL 内保留复用），没有就现取 */
   take(key: string, load: () => Promise<T>): Promise<T> {
     const hit = this.entries.get(key);
-    this.entries.delete(key);
+    if (!this.keepAfterTake) this.entries.delete(key);
     if (hit && this.now() - hit.at < this.ttlMs) return hit.value;
+    if (this.keepAfterTake) return this.store(key, load);
     return load();
   }
   drop(key: string): void {

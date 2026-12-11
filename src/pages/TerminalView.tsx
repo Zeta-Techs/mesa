@@ -1739,6 +1739,49 @@ export const TerminalView = memo(function TerminalView({
   }, [visible, primaryFocus, coveredByChat, embedInPeek, onSearchChat, tabId]);
 
   // —— 当前会话联动（SessionLink）：事件驱动刷新，签名轮询仅作兜底 ——
+  // 只看不接的历史对话若在点开前已预取（cachedConversationPage / cachedConversationRest），
+  // 首帧直接同步落进初始 state，避免先空挂一帧再经 useLayoutEffect 触发二次 TerminalPage 整页重画。
+  const previewFilePath = useAppStore((s) =>
+    resumeSessionId && !customRuntimeId
+      ? (s.sessions.find((x) => x.agent === agentId && x.sessionId === resumeSessionId)
+          ?.filePath ?? null)
+      : null,
+  );
+  const previewVersion = useAppStore((s) =>
+    resumeSessionId && !customRuntimeId
+      ? (s.sessions.find((x) => x.agent === agentId && x.sessionId === resumeSessionId)
+          ?.updatedAt ?? "")
+      : "",
+  );
+  const initialPreviewRef = useRef<{
+    src: { agentId: string; filePath: string };
+    conv: ChatMessageDto[];
+    older: ChatMessageDto[];
+    latest: ChatMessageDto[];
+    cursor: number | null;
+    restKey: string | null;
+  } | null | undefined>(undefined);
+  if (initialPreviewRef.current === undefined) {
+    if (visible && previewFilePath && !running && !shellActive) {
+      const ready = cachedConversationPage(agentId, previewFilePath, previewVersion);
+      if (ready) {
+        const rest = ready.cursor != null ? cachedConversationRest(agentId, previewFilePath, ready.cursor) : undefined;
+        initialPreviewRef.current = {
+          src: { agentId, filePath: previewFilePath },
+          conv: rest ? mergeConversationPages(rest.messages, ready.messages) : ready.messages,
+          older: rest ? rest.messages : [],
+          latest: ready.messages,
+          cursor: rest ? null : ready.cursor,
+          restKey: rest ? `${agentId}\n${previewFilePath}` : null,
+        };
+      } else {
+        initialPreviewRef.current = null;
+      }
+    } else {
+      initialPreviewRef.current = null;
+    }
+  }
+  const initPreview = initialPreviewRef.current;
   const [sessionFile, setSessionFile] = useState<string | null>(null);
   const [linkedSessionId, setLinkedSessionId] = useState<string | null>(null);
   const [linkedSessionTitle, setLinkedSessionTitle] = useState<string | null>(
@@ -1746,10 +1789,12 @@ export const TerminalView = memo(function TerminalView({
   );
   const [linkState, setLinkState] = useState<SessionLinkState["state"]>("idle");
   const [syncState, setSyncState] = useState<SessionLinkState["sync"]>("waiting");
-  const [conv, setConv] = useState<ChatMessageDto[]>([]);
+  const [conv, setConv] = useState<ChatMessageDto[]>(() => initPreview?.conv ?? []);
   const convRef = useRef<ChatMessageDto[]>(conv);
   convRef.current = conv;
-  const [convChange, setConvChange] = useState<{ kind: ConvChangeKind | null; seq: number }>({ kind: null, seq: 0 });
+  const [convChange, setConvChange] = useState<{ kind: ConvChangeKind | null; seq: number }>(() =>
+    initPreview ? { kind: "init", seq: 1 } : { kind: null, seq: 0 },
+  );
   const markConvChange = (kind: ConvChangeKind) =>
     setConvChange((cur) => ({ kind, seq: cur.seq + 1 }));
   // 结构化旁路快照（下方「聊天层结构化旁路」一节；前面几个 effect 要用到，所以声明放这里）
@@ -1824,16 +1869,16 @@ export const TerminalView = memo(function TerminalView({
     ]);
   }
   const lastSendAtRef = useRef(0);
-  const olderRef = useRef<ChatMessageDto[]>([]);
-  const latestWindowRef = useRef<ChatMessageDto[]>([]);
+  const olderRef = useRef<ChatMessageDto[]>(initPreview?.older ?? []);
+  const latestWindowRef = useRef<ChatMessageDto[]>(initPreview?.latest ?? []);
   /** 上一次刷新解析出的最新一页（不含本地乐观消息）：算滑出窗口的那几条（slidOutOfWindow） */
   const prevParsedRef = useRef<ChatMessageDto[]>([]);
   /** 已经在后台接齐过更早记录的那份会话（agent + 文件），同一份不重复接 */
-  const restForRef = useRef<string | null>(null);
+  const restForRef = useRef<string | null>(initPreview?.restKey ?? null);
   /** 摆着的记录转接回时，先把已接齐的更早记录留着；接上的正是同一份文件就原样放回，不再从头接一遍 */
   const carryOlderRef = useRef<{ filePath: string; older: ChatMessageDto[] } | null>(null);
-  const convCursorRef = useRef<number | null>(null);
-  const [convCursor, setConvCursor] = useState<number | null>(null);
+  const convCursorRef = useRef<number | null>(initPreview?.cursor ?? null);
+  const [convCursor, setConvCursor] = useState<number | null>(() => initPreview?.cursor ?? null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [pendingReply, setPendingReplyState] = useState(false);
   const pendingReplyRef = useRef(false);
@@ -1893,29 +1938,12 @@ export const TerminalView = memo(function TerminalView({
     hadTurn?: boolean;
   } | null>(null);
   const linkTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  // 只看不接（2026-10-23 侧栏挂对话第一期）：标签带着要接的会话、还没起进程时，先把这段对话从会话文件读出来摆着，
-  // 输入框照常能写，发第一句才接回（sendMessage 的恢复占位分支）。接上之后记录归 SessionLink 管。
-  // 会话文件路径取本机会话列表里的那一条；列表里没有就不摆（退回「这段对话还没接回」）
-  const previewFilePath = useAppStore((s) =>
-    resumeSessionId && !customRuntimeId
-      ? (s.sessions.find((x) => x.agent === agentId && x.sessionId === resumeSessionId)
-          ?.filePath ?? null)
-      : null,
-  );
-  // 记录页按会话更新时间认缓存：鼠标移到侧栏那一行时已经取过、来回切没变过的，点开不再重读（conversation-prefetch.ts）。
-  // 只在第一次摆的时候读它（不进下面 effect 的依赖），列表刷新改了更新时间不触发重摆
-  const previewVersion = useAppStore((s) =>
-    resumeSessionId && !customRuntimeId
-      ? (s.sessions.find((x) => x.agent === agentId && x.sessionId === resumeSessionId)
-          ?.updatedAt ?? "")
-      : "",
-  );
   const previewVersionRef = useRef(previewVersion);
   previewVersionRef.current = previewVersion;
-  const previewSrcRef = useRef<{ agentId: string; filePath: string } | null>(null);
-  // 有记录可摆的标签一开始就算「在读」：第一次上报就不让聊天层画空态（下面的 effect 挂载后才跑，晚一帧）
+  const previewSrcRef = useRef<{ agentId: string; filePath: string } | null>(initPreview?.src ?? null);
+  // 有记录可摆的标签一开始就算「在读」：已同步命中缓存则直接落「已摆出」，不先画一帧空态
   const [previewState, setPreviewState] = useState<"loading" | "shown" | null>(() =>
-    previewFilePath ? "loading" : null,
+    initPreview ? "shown" : previewFilePath ? "loading" : null,
   );
   /** 摆着的记录转接回的那一次 resetLink 不清空对话（见 sendMessage） */
   const keepPreviewConvRef = useRef(false);
@@ -1928,9 +1956,13 @@ export const TerminalView = memo(function TerminalView({
       setPreviewState(null);
       return;
     }
-    // 已经摆过这一份（接回没成功又回到闲置）：不重读
+    // 已经摆过这一份（含首帧同步命中缓存或接回没成功又回到闲置）：不重读，仅补齐尚未加载的更早记录
     if (previewSrcRef.current?.filePath === previewFilePath) {
       setPreviewState("shown");
+      const curSrc = previewSrcRef.current;
+      if (visible && convCursorRef.current != null && !restForRef.current) {
+        void loadRestOfConversation(curSrc, convCursorRef.current, () => !linkCtxRef.current && previewSrcRef.current === curSrc);
+      }
       return;
     }
     // 看到这个标签才读：重启后恢复出一排占位标签时不一次全读
