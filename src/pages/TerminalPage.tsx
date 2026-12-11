@@ -4886,8 +4886,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     tabActionsRef.current.get(trustAnswerReq.tabId)?.answerTrust(trustAnswerReq.accept);
   }, [trustAnswerReq]);
   // 正看着的标签（分屏时是活跃那一栏）：侧栏项目树据此高亮「正在看的这段对话」、默认展开它的文件夹
+  // 用 useEffect：侧栏整棵项目树跟着重算，不挤进切对话那一帧（点下去那行已由 pressedChatKey 先亮）
   const setTerminalActiveTabId = useAppStore((s) => s.setTerminalActiveTabId);
-  useLayoutEffect(() => {
+  useEffect(() => {
     setTerminalActiveTabId(focusedId);
   }, [focusedId, setTerminalActiveTabId]);
 

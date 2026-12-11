@@ -278,8 +278,8 @@ export function cachedConversationRest(agent: string, filePath: string, before: 
   return conversationRests.peek(`${agent}\n${filePath}`, String(before));
 }
 
-/** 只看不接的标签点开前最多为记录多等这么久（ms）：快盘直接首帧带字，慢盘及时切过去不卡死旧画面 */
-const RECORD_WAIT_MS = 120;
+/** 只看不接的标签点开前最多为记录多等这么久（ms）：再慢就先切过去，记录到了再摆（点下去那一行已先亮，等待期间不算没反应） */
+const RECORD_WAIT_MS = 350;
 
 /**
  * 点开前把要摆的最近一页取好，和接回身份一起等：标签一出来第一帧就带着记录，原先的画面一直留到那一刻，
@@ -289,6 +289,14 @@ const RECORD_WAIT_MS = 120;
 function prepareRecord(s: SessionMetaDto): Promise<unknown> {
   const page = conversationPageFor(s.agent, s.filePath, s.updatedAt ?? "").catch(() => null);
   return Promise.race([page, new Promise((r) => setTimeout(r, RECORD_WAIT_MS))]);
+}
+
+/**
+ * 等这一帧画出来：侧栏点下去的高亮先上屏，再派发切换。切换那一帧要挂整段聊天（2026-10-26 实测 100–200ms），
+ * 和高亮挤在同一帧里，点下去就整个没反应直到聊天画完（2026-12-11 去掉它改「同帧直切」后用户反馈延迟感明显变重，恢复）
+ */
+function afterPaint(): Promise<void> {
+  return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 }
 
 /** 鼠标移到列表里的一段对话上：先把点开要等的东西取回来。Mesa 里已经开着它的不用取（点了只是切过去） */
@@ -370,9 +378,14 @@ export function resumeSessionInTerminal(
   );
   if (stale) setLiveSession(s.agent, s.sessionId, null);
   if (holder && !opts?.split) {
-    setPage("terminal");
-    focusTab(holder);
-    opts?.onOpened?.();
+    const switchToHolder = () => {
+      setPage("terminal");
+      focusTab(holder);
+      opts?.onOpened?.();
+    };
+    // 列表点开（lazy）切到已开着 / 温热池里的那段：同样先让点下去的高亮上屏
+    if (opts?.lazy) void afterPaint().then(switchToHolder);
+    else switchToHolder();
     return;
   }
   const dispatchLookup = ({ run, config, projects }: ResumeLookup) => {
@@ -420,7 +433,7 @@ export function resumeSessionInTerminal(
     opts?.onOpened?.();
   };
 
-  // 快路径：预取已就绪且无需弹外部运行确认框时同步派发，侧栏高亮与对话区切入落在同一帧（消除两步延迟感）
+  // 快路径：预取已就绪且无需弹外部运行确认框时不再等任何 IPC，只等点下去的高亮上屏一帧就派发
   const lookupKey = resumeLookupKey(s);
   const needProjects = opts?.preferredProfileId === undefined;
   const cachedLookup = resumeLookups.peek(lookupKey);
@@ -431,7 +444,8 @@ export function resumeSessionInTerminal(
     (!needProjects || cachedLookup.projects.length > 0) &&
     !(s.live && !holder && !lastWriteIsMesas(s.updatedAt, cachedLookup.run))
   ) {
-    dispatchLookup(cachedLookup);
+    if (opts?.lazy) void afterPaint().then(() => dispatchLookup(cachedLookup));
+    else dispatchLookup(cachedLookup);
     return;
   }
 
@@ -439,6 +453,7 @@ export function resumeSessionInTerminal(
     const [lookup] = await Promise.all([
       resumeLookups.take(lookupKey, () => fetchResumeLookup(s, needProjects)),
       opts?.lazy && !pageWarm ? prepareRecord(s) : null,
+      opts?.lazy ? afterPaint() : null,
     ]);
     const finalLookup =
       needProjects && lookup.projects.length === 0
