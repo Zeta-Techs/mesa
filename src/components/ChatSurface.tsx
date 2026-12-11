@@ -73,7 +73,6 @@ import type { PermissionTierId } from "../chat-permission";
 import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
 import { unsyncedMarkdownTail } from "../live-markdown";
 import { CUT_OFF_CONTINUE_TEXT } from "../terminal-tab-persistence";
-import { useRevealedText } from "../text-reveal";
 import { lastContextSnapshot, lastContextTokens, userTextHistory, type MesaCommand } from "../composer-assist";
 import { AGENTS, type ProjectDto } from "../types";
 import type {
@@ -98,8 +97,6 @@ import {
 import {
   chatStatus,
   chatStatusParts,
-  settleStatus,
-  type ShownStatus,
 } from "../chat-status";
 import { confirmChoices } from "../chat-reply";
 import { decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
@@ -977,19 +974,7 @@ export default function ChatSurface({
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const generating =
     loading || (running && attention === "working");
-  // 这一轮已经过去多久：生成开始时起表，每秒走一下，停了清零
-  const [genStartedAt, setGenStartedAt] = useState<number | null>(null);
-  const [, setGenTick] = useState(0);
-  useEffect(() => {
-    setGenStartedAt(generating ? Date.now() : null);
-  }, [generating]);
-  useEffect(() => {
-    if (genStartedAt === null) return;
-    const t = window.setInterval(() => setGenTick((n) => n + 1), 1000);
-    return () => window.clearInterval(t);
-  }, [genStartedAt]);
-  const genElapsed = genStartedAt === null ? 0 : Math.floor((Date.now() - genStartedAt) / 1000);
-  // 「这一轮现在在做什么」（chat-status.ts）：说在做的事，不说阶段；过程里已经在动的那一行不在这里重复
+  // 「这一轮现在在做什么」（chat-status.ts）：说在做的事，不说阶段；高频计时 / 800ms 状态防抖 / 60fps 放字全部隔离在 ChatLiveTail
   const activity = channel?.activity ?? null;
   const activities = channel?.activities ?? null;
   // 旁路直接给了实时思考原文（ACP / Claude 原生 / Codex / Qwen / OpenCode）时，原文整段显示在预览位置（shownThinking），
@@ -1010,42 +995,9 @@ export default function ChatSurface({
   );
   const statusBase = useMemo(() => chatStatus(statusInput), [statusInput]);
   const statusPartsBase = useMemo(() => chatStatusParts(statusInput, statusBase), [statusInput, statusBase]);
-  // 状态字最短停留（settleStatus）：一秒里连跳几条时不跟着闪，停够了换成那一刻最新的一条；每一轮从头算。
-  // 「思考中」与 M▁ 同一帧出（2026-10-26，原先刚发出 1.5 秒只亮光标）
-  const shownStatusRef = useRef<ShownStatus | null>(null);
-  const [shownStatus, setShownStatus] = useState<ShownStatus | null>(null);
-  useEffect(() => {
-    if (!generating) {
-      shownStatusRef.current = null;
-      setShownStatus(null);
-      return;
-    }
-    let timer = 0;
-    const apply = () => {
-      const r = settleStatus(shownStatusRef.current, statusBase, Date.now(), statusPartsBase);
-      if (r.shown !== shownStatusRef.current) {
-        shownStatusRef.current = r.shown;
-        setShownStatus(r.shown);
-      }
-      if (r.retryInMs !== null) timer = window.setTimeout(apply, r.retryInMs);
-    };
-    apply();
-    return () => window.clearTimeout(timer);
-  }, [generating, statusBase, statusPartsBase]);
-  // 刚开始生成、还没排进去的那一帧直接用算出来的（和第一条一样，不必空一帧）
-  const status = shownStatus?.status ?? statusBase;
-  const settledParts = shownStatus?.parts ?? statusPartsBase;
-  const statusText = trustPrompt ? "等你确认是否信任这个目录" : status.text;
-  const statusParts = trustPrompt ? chatStatusParts(statusInput, status, "等你确认是否信任这个目录") : settledParts;
-  const statusMotion = statusParts.motion;
-  // 最近一次「看得见的进展」：新消息、预览出字、旁路换了工具 / 思考 / CLI 自己报的现状。安静满 10 秒才给「看实时输出」
-  const [progressAt, setProgressAt] = useState(() => Date.now());
-  useEffect(() => {
-    setProgressAt(Date.now());
-  }, [messages.length, liveReply, liveThinking, channel?.thinkingLive, activity?.startedAt, thinking, statusLine]);
+  const progressSignal = `${messages.length}|${liveReply?.length ?? 0}:${liveReply?.[liveReply.length - 1]?.length ?? 0}|${liveThinking?.length ?? 0}|${channel?.thinkingLive?.length ?? 0}|${activity?.startedAt ?? 0}|${thinking ?? ""}|${statusLine ?? ""}`;
   // 当前实际是否在跑纯协议运行时（Kimi / Claude / Gemini 等）：没有终端交互画面、不往日志屏敲快捷键
   const isNativeRuntime = Boolean(runtime?.status?.nativeRuntime || nativeRuntimeKind(channel?.kind));
-  const quiet = generating && Date.now() - progressAt >= QUIET_HINT_MS;
   const extraHint = approvalExtraHint(agentId, hooksEnabled);
   const liveReplyCapable = liveReplySupported(agentId ?? "") || channelDeliversLiveText(channel) || isNativeRuntime;
   // 一轮刚结束、会话文件还没把最后一段写进来：预览和展开的过程再留一会儿，追上了（或时限到了，settleHoldMs）再收。
@@ -1132,12 +1084,13 @@ export default function ChatSurface({
   }
   const { livePreview, livePreviewStyled } =
     generating || settling || markdownAwaitingApproval ? previewCandidate : emptyPreview;
-  // 终端里正在想（Grok 的思考框）：正文出来前照终端原样显示在实时预览的位置，竖线、「◆ Thinking…」、折叠的「…」已在读屏时去掉
-  // （2026-10-26 用户：就要原生的思考显示，只把无关的去掉）；正文一出来就让位
-  // 结构化通道（ACP / Claude 原生 / Codex / Qwen / OpenCode）直接给出实时思考原文（channel.thinkingLive），照思考预览框流式显示
-  const shownThinking = liveThinking || (channel?.thinkingLive ?? null);
+  // 终端里正在想（Grok / Kimi 读屏思考框）与原生通道实时思考（channel.thinkingLive）：
+  // 原生通道 Rust 侧（chat_channel.rs）在正文吐字时已主动清空 thinking_live，只有工具结束重新思考时才会再非空，
+  // 因此不再因前面留有一句未落盘开场白（livePreview.length > 0）而把工具后的二次思考吞掉；读屏来源仍保持正文出现后让位。
+  const nativeThinkingActive = Boolean(channel?.thinkingLive);
+  const shownThinking = channel?.thinkingLive ?? liveThinking ?? null;
   const thinkingPreview =
-    livePreview.length === 0 &&
+    (nativeThinkingActive || livePreview.length === 0) &&
     generating &&
     shownThinking &&
     attention !== "confirm" &&
@@ -1147,13 +1100,6 @@ export default function ChatSurface({
     !tuiPanel
       ? shownThinking
       : "";
-  // 实时预览多出一行：贴着底的就当帧跟到底。原先只在消息列表变化时贴底（生成中 700ms 一次的轮询），新出的那一行先落在
-  // 底部留白和渐隐里，等下一次轮询整段才往上跳一行，看着像那一行在原位闪一下才出新内容（2026-10-22 用户 Claude 长回复）
-  // 一块一块到的预览匀速放出来（text-reveal.ts）：到一块贴一块看着一顿一顿的；不在生成了一次放完
-  const livePreviewText = useRevealedText(livePreview.length > 0 ? livePreview.join("\n") : thinkingPreview, generating);
-  useLayoutEffect(() => {
-    if (livePreviewText) scrollController.followIfSticking();
-  }, [livePreviewText, scrollController]);
   // 会话文件追上了（预览全被盖掉，或者新内容进来了）就收；终端渲染与原文对不上的零星几行不再多挂 4 秒
   useEffect(() => {
     if (settling && (livePreview.length === 0 || messages !== settleBase)) setSettling(false);
@@ -2437,17 +2383,15 @@ export default function ChatSurface({
         channel={channel}
         livePreview={livePreview}
         livePreviewMode={livePreviewMode}
-        livePreviewText={livePreviewText}
         livePreviewStyled={livePreviewStyled}
         thinkingPreview={thinkingPreview}
-        statusText={statusText}
-        statusMotion={statusMotion}
-        statusParts={statusParts}
-        genElapsed={genElapsed}
+        statusInput={statusInput}
+        statusBase={statusBase}
+        statusPartsBase={statusPartsBase}
+        progressSignal={progressSignal}
         liveTokens={liveTokens}
         trustPrompt={trustPrompt}
         liveReplyCapable={liveReplyCapable}
-        quiet={quiet}
         onSeedInsert={setSeedInsert}
         onForkFrom={onForkFrom}
         onAskAside={(selected) => aside.seedExcerpt(selected)}
@@ -2767,9 +2711,6 @@ export default function ChatSurface({
     </div>
   );
 }
-
-/** 安静多久才给「看实时输出」 */
-const QUIET_HINT_MS = 10_000;
 
 function agentLabel(agentId: string | null | undefined): string {
   return AGENTS.find((a) => a.id === agentId)?.label ?? "Agent";

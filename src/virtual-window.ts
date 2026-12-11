@@ -15,23 +15,147 @@ import type { ConversationSegment } from "./conversation-tools";
 export const VIRTUAL_MIN_SEGMENTS = 30;
 /** 刚摆出来时先画末尾这么高（px，按估高） */
 const INITIAL_TAIL_PX = 3000;
+/** 跨标签切回 / 重挂复用的实测段高 LRU 上限（按列宽分桶，宽变超 24px 自动失效重测） */
+const MEASURED_CACHE_CAP = 4000;
+const WIDTH_BUCKET_PX = 24;
+const globalMeasuredHeights = new Map<string, { bucket: number; height: number }>();
+
+function readCachedHeight(key: string, bucket: number): number | undefined {
+  const hit = globalMeasuredHeights.get(key);
+  if (!hit || hit.bucket !== bucket) return undefined;
+  globalMeasuredHeights.delete(key);
+  globalMeasuredHeights.set(key, hit);
+  return hit.height;
+}
+
+function writeCachedHeight(key: string, bucket: number, height: number): void {
+  if (!(height > 0)) return;
+  globalMeasuredHeights.delete(key);
+  globalMeasuredHeights.set(key, { bucket, height });
+  if (globalMeasuredHeights.size > MEASURED_CACHE_CAP) {
+    const oldest = globalMeasuredHeights.keys().next().value as string | undefined;
+    if (oldest !== undefined) globalMeasuredHeights.delete(oldest);
+  }
+}
 
 export type VirtualWindow = { start: number; end: number; topPad: number };
 
-/** 按字数粗估一段的高度（px）；画过的用量出来的实高 */
+const IMAGE_LINE_RE = /(?:^|\s)(?:!\[[^\]]*\]\([^)]+\)|(?:\/|~\/|\.\.?\/)?[^\s"'`<>]+\.(?:png|jpe?g|webp|gif|svg))(?:\s|$)/i;
+const DOC_LINE_RE = /^(?:\/|~\/|\.\.?\/|[A-Za-z]:\\).+\.(?:pdf|docx?|xlsx?|pptx?|csv|md|txt)$/i;
+
+/** 估算一段 Markdown 回答的渲染高度（识别围栏代码块、表格、标题、图片与普通折行） */
+function estimateMarkdownHeight(text: string): number {
+  const rawLines = text.split("\n");
+  let px = 0;
+  let inFence = false;
+  let inTable = false;
+  let i = 0;
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+    if (/^ {0,3}(?:`{3,}|~{3,})/.test(line)) {
+      if (!inFence) {
+        inFence = true;
+        px += 48; // 代码块头栏 + 上下边距
+      } else {
+        inFence = false;
+      }
+      inTable = false;
+      i++;
+      continue;
+    }
+    if (inFence) {
+      px += 19 * Math.max(1, Math.ceil(line.length / 72));
+      i++;
+      continue;
+    }
+    if (trimmed.includes("|") && trimmed.split("|").length >= 3) {
+      if (!inTable) {
+        inTable = true;
+        px += 44; // 表头 + 表格边距
+      } else if (!/^\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{0,}:?\s*\|?$/.test(trimmed)) {
+        px += 28;
+      }
+      i++;
+      continue;
+    }
+    inTable = false;
+    if (!trimmed) {
+      px += 10;
+      i++;
+      continue;
+    }
+    if (/^#{1,4}\s/.test(trimmed)) {
+      px += 38;
+      i++;
+      continue;
+    }
+    if (IMAGE_LINE_RE.test(trimmed)) {
+      px += 220;
+      i++;
+      continue;
+    }
+    px += 24 * Math.max(1, Math.ceil(line.length / 48));
+    i++;
+  }
+  return Math.max(24, px);
+}
+
+/**
+ * 向上接画后校正上方占位 topPad（纯函数）：
+ * - 画到了第一段（start === 0）时上方不再留占位；
+ * - 上方还有未画段（start > 0）时绝不提前塌成 0，至少保留未画段的安全滑动余量，
+ *   避免估高偏小时提前撞顶并逼着阅读锚点在惯性滑动中途强写 scrollTop。
+ */
+export function adjustTopPad(input: {
+  start: number;
+  prevTopPad: number;
+  anchorDelta: number;
+  remainingEstimate: number;
+}): number {
+  if (input.start === 0) return 0;
+  const raw = input.prevTopPad - input.anchorDelta;
+  const floor = Math.min(Math.max(1, Math.round(input.remainingEstimate * 0.5)), 240);
+  return Math.max(floor, raw);
+}
+
+/** 按内容结构估算一段的高度（px）；画过的用量出来的实高 */
 export function estimateSegmentHeight(seg: ConversationSegment): number {
-  const lines = (text: string) =>
-    text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 48)), 0);
-  const textLines = (blocks: { kind: string; text: string }[]) =>
-    blocks.filter((b) => b.kind === "text").reduce((n, b) => n + lines(b.text), 0);
+  const textBlocksHeight = (blocks: { kind: string; text: string }[]) =>
+    blocks.filter((b) => b.kind === "text").reduce((n, b) => n + estimateMarkdownHeight(b.text), 0);
   if (seg.kind === "message") {
     const m = seg.message;
     if (m.blocks.length > 0 && m.blocks.every((b) => b.kind === "command" || b.kind === "command_output")) return 40;
-    // 用户长消息收起到约 12 行
-    if (m.role === "user") return 44 + 22 * Math.min(12, Math.max(1, textLines(m.blocks)));
-    return 28 + 24 * Math.max(1, textLines(m.blocks));
+    // 用户长消息收起到约 12 行，并计入整行图片/文档附件卡占位
+    if (m.role === "user") {
+      let textLines = 0;
+      let extraCards = 0;
+      for (const b of m.blocks) {
+        if (b.kind !== "text") continue;
+        for (const l of b.text.split("\n")) {
+          const t = l.trim();
+          if (t && IMAGE_LINE_RE.test(t) && !t.includes(" ")) extraCards += 200;
+          else if (t && DOC_LINE_RE.test(t)) extraCards += 64;
+          else textLines += Math.max(1, Math.ceil(l.length / 48));
+        }
+      }
+      return 44 + 22 * Math.min(12, Math.max(1, textLines)) + extraCards;
+    }
+    return 28 + Math.max(24, textBlocksHeight(m.blocks));
   }
-  return 40 + (seg.answer ? 28 + 24 * Math.max(1, textLines(seg.answer.blocks)) : 0) + (seg.live ? seg.items.length * 26 : 0);
+  const hasEdits =
+    !seg.live &&
+    seg.items.some(
+      (it) =>
+        it.kind === "tool" &&
+        (it.tool.activity.kind === "edit" ||
+          it.tool.activity.kind === "write" ||
+          it.tool.activity.kind === "delete"),
+    );
+  const answerPx = seg.answer ? 28 + Math.max(24, textBlocksHeight(seg.answer.blocks)) : 0;
+  const liveItemsPx = seg.live ? seg.items.length * 32 : 0;
+  const diffCardPx = hasEdits ? 88 : 0;
+  return 40 + answerPx + liveItemsPx + diffCardPx;
 }
 
 /** 刚摆出来：画末尾一段（有要钉住的下标就画它附近） */
@@ -192,12 +316,25 @@ export function useVirtualWindow(opts: {
   optsRef.current = opts;
   const measured = useRef(new Map<string, number>());
   const ratio = useRef(1);
+  const widthBucketRef = useRef(0);
+  const [widthSeq, setWidthSeq] = useState(0);
   const topRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const pendingAnchor = useRef<{ key: string; offset: number } | null>(null);
-  const height = (i: number) =>
-    measured.current.get(optsRef.current.keys[i]) ?? optsRef.current.estimate(i) * ratio.current;
+  const height = (i: number) => {
+    const key = optsRef.current.keys[i];
+    const local = measured.current.get(key);
+    if (local !== undefined) return local;
+    if (widthBucketRef.current > 0) {
+      const cached = readCachedHeight(key, widthBucketRef.current);
+      if (cached !== undefined) {
+        measured.current.set(key, cached);
+        return cached;
+      }
+    }
+    return optsRef.current.estimate(i) * ratio.current;
+  };
 
   const [win, setWin] = useState<VirtualWindow>(() => initialWindow(count, height, pin));
   const [prevKeys, setPrevKeys] = useState(keys);
@@ -259,14 +396,20 @@ export function useVirtualWindow(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 每次画完：量实高、学估高比例，按锚点把上方占位校正到「视野里的字不挪」
+  // 仅在窗口、列表、钉住项或容器宽度变动时量实高与校正占位（2026-12-11 修复无依赖数组导致的每次渲染重复量高）
   useLayoutEffect(() => {
     if (!enabled) return;
     const top = topRef.current;
     if (!top) return;
     if (!scrollerRef.current) scrollerRef.current = scrollParent(top);
+    const sc = scrollerRef.current;
     // 藏起来时量不出实高（全是 0）：不记，免得把估高冲成 0
-    if (scrollerRef.current && scrollerRef.current.clientHeight === 0) return;
+    if (sc && sc.clientHeight === 0) return;
+    const bucket = sc && sc.clientWidth > 0 ? Math.round(sc.clientWidth / WIDTH_BUCKET_PX) : 0;
+    if (bucket > 0 && widthBucketRef.current !== bucket) {
+      if (widthBucketRef.current > 0) measured.current.clear();
+      widthBucketRef.current = bucket;
+    }
     const k = optsRef.current.keys;
     const w = winRef.current;
     const els = renderedElements(top, bottomRef.current);
@@ -279,28 +422,38 @@ export function useVirtualWindow(opts: {
       const key = k[w.start + j];
       if (key === undefined) continue;
       measured.current.set(key, h);
+      if (bucket > 0) writeCachedHeight(key, bucket, h);
       est += optsRef.current.estimate(w.start + j);
       real += h;
     }
     if (est > 0) ratio.current = Math.min(3, Math.max(0.3, real / est));
     const a = pendingAnchor.current;
     pendingAnchor.current = null;
-    let pad = w.topPad;
+    let anchorDelta = 0;
     if (a) {
       const idx = k.indexOf(a.key);
       if (idx >= w.start && idx - w.start < els.length) {
-        pad -= tops[idx - w.start] - top.getBoundingClientRect().top - a.offset;
+        anchorDelta = tops[idx - w.start] - top.getBoundingClientRect().top - a.offset;
       }
     }
-    // 画到了第一段：上方不该再有占位（估高的余差这一下由阅读锚点补回）
-    pad = w.start === 0 ? 0 : Math.max(0, pad);
+    let remainingEstimate = 0;
+    if (w.start > 0 && anchorDelta !== 0) {
+      for (let i = 0; i < w.start; i++) remainingEstimate += height(i);
+    }
+    const pad =
+      w.start === 0
+        ? 0
+        : anchorDelta !== 0
+          ? adjustTopPad({ start: w.start, prevTopPad: w.topPad, anchorDelta, remainingEstimate })
+          : Math.max(0, w.topPad);
     if (Math.abs(pad - w.topPad) >= 0.5) {
       setWin((cur) => ({ ...cur, topPad: pad }));
       return;
     }
     // 窗口还没盖住视野（刚换列表、窗口尺寸变了）：再算一次
     recompute();
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, keys, win.start, win.end, win.topPad, pin, widthSeq]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -308,6 +461,7 @@ export function useVirtualWindow(opts: {
     scrollerRef.current = sc;
     if (!sc) return;
     let frame = 0;
+    let lastW = sc.clientWidth;
     const onScroll = () => {
       if (frame) return;
       frame = requestAnimationFrame(() => {
@@ -315,8 +469,15 @@ export function useVirtualWindow(opts: {
         recompute();
       });
     };
+    const onResize = () => {
+      if (sc.clientWidth > 0 && Math.abs(sc.clientWidth - lastW) >= 2) {
+        lastW = sc.clientWidth;
+        setWidthSeq((n) => n + 1);
+      }
+      onScroll();
+    };
     sc.addEventListener("scroll", onScroll, { passive: true });
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onScroll);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
     ro?.observe(sc);
     return () => {
       sc.removeEventListener("scroll", onScroll);

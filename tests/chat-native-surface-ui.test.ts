@@ -1635,6 +1635,43 @@ test("原生活跃回合实时工具时间线：展开流式输出与行内 diff
   }
 });
 
+test("原生通道工具调用后二次思考不被未落盘前置说明遮挡", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "claude-code",
+            attention: "working",
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "帮我查一下两个模块", toolName: null }], timestamp: null, usage: null },
+            ],
+            liveReply: ["我先看一下这两个文件。"],
+            liveReplySource: "markdown",
+            channel: baseChannel({
+              agent: "claude-code",
+              kind: "claude-native",
+              turn: { seq: 3, status: "running", stopReason: null, startedAt: 300, endedAt: null },
+              thinkingLive: "已经读完第一个文件，接下来分析第二个文件的调用关系。",
+            }),
+          }),
+        ),
+      );
+    });
+    const text = env.rootEl.textContent ?? "";
+    assert.ok(text.includes("我先看一下这两个文件"), "前置说明正文应保留展示");
+    const thinkingEl = env.rootEl.querySelector("[data-live-thinking='1']") as HTMLElement | null;
+    assert.ok(thinkingEl, "原生通道二次思考不应被前置未落盘正文吞掉");
+    assert.ok(thinkingEl.textContent?.includes("已经读完第一个文件"));
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
+
 test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以及 ACP 计划模式无重启按方案开工", async () => {
   const env = mountDom();
   const { createElement, act, ChatSurface } = env;

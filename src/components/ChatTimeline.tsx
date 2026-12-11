@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown } from "lucide-react";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
@@ -17,8 +17,8 @@ import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
 import { useAppStore } from "../store";
 import { isLightTheme } from "../themes";
-import { MesaMark, MesaStatusLead } from "./MesaMark";
-import { LiveScreenPreview, StreamingMarkdown } from "./ChatLivePreview";
+import { MesaMark } from "./MesaMark";
+import ChatLiveTail from "./ChatLiveTail";
 import ChatDecisionCard, { type ChatDecision } from "./ChatDecisionCard";
 import LiveTurnTimeline from "./LiveTurnTimeline";
 import type { ComposerSeed } from "./ChatComposer";
@@ -26,7 +26,7 @@ import type { ConnIssueState, LaunchPickState, QuotaLimitHint } from "../pages/T
 import type { LiveStyledLine } from "../live-reply";
 import type { ChatMessageDto } from "../types";
 import { CHAT_NO_SESSION_TEXT } from "../chat-handoff";
-import type { ChatStatusParts } from "../chat-status";
+import type { ChatStatus, ChatStatusInput, ChatStatusParts } from "../chat-status";
 import type { TrustPrompt } from "../trust-prompt";
 import type { FirstRunNote } from "../terminal-wait";
 import {
@@ -38,115 +38,11 @@ import {
 import type { CheckpointEntry } from "../turn-checkpoints";
 import { persistedCurrentTurnCallIds } from "../live-turn";
 
-/** 1234 → 1.2k；千以下原样 */
-function fmtTokens(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/.0$/, "")}k` : String(n);
-}
-
-function fmtElapsed(sec: number): string {
-  if (sec < 60) return `${sec} 秒`;
-  return `${Math.floor(sec / 60)} 分 ${String(sec % 60).padStart(2, "0")} 秒`;
-}
-
 /**
- * 对话区不陪 ChatSurface 重画（2026-11-25 打点）：实时预览逐帧放字、生成计时每秒一跳，ChatSurface 一直在重画，
- * 原先整段对话（连带每条 Markdown）跟着逐帧重画；props 没变就跳过。queuedNote 里嵌着 action.onClick
+ * 对话区不陪 ChatSurface 重画（2026-11-25 打点）：实时预览逐帧放字、生成计时每秒一跳，
+ * 聊天层高频热区现已迁入 ChatLiveTail，对话区 props 没变即跳过。queuedNote 里嵌着 action.onClick
  */
 const StableConversationView = memoWithLatestFunctions(ConversationView, { queuedNote: 3 });
-
-/** 思考流里的轻量行内粗体（如 Codex 推理摘要 `**小标题**`）：保留原样换行与紧凑行高，不露出裸星号 */
-function renderThinkingInline(text: string): ReactNode {
-  if (!text.includes("**")) return text;
-  const parts: ReactNode[] = [];
-  const re = /\*\*([^\n*]+?)\*\*/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let k = 0;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    parts.push(
-      <strong key={k++} className="font-medium text-l2">
-        {m[1]}
-      </strong>,
-    );
-    last = m.index + m[0].length;
-  }
-  if (last === 0) return text;
-  if (last < text.length) parts.push(text.slice(last));
-  return parts;
-}
-
-/**
- * 实时思考预览（全十家统一，2026-11-27）：默认限高 6 行并自动滚到底展示最新几行（溢出时顶部渐隐），
- * 既能看到思考持续推进又不撑爆对话区；点「展开」随时看当前完整思考原文，正文到来后整体让位。
- */
-function LiveThinkingPreview({
-  text,
-  elapsed,
-  sweep,
-}: {
-  text: string;
-  elapsed: number;
-  sweep: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [overflow, setOverflow] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = boxRef.current;
-    if (!el || expanded) return;
-    if (el.clientHeight > 0) {
-      setOverflow(el.scrollHeight > el.clientHeight + 4);
-      el.scrollTop = el.scrollHeight;
-    } else {
-      // 无布局环境（JSDOM 测试）按行数 / 字数估算是否超过 6 行视窗
-      setOverflow(text.split("\n").length > 6 || text.length > 260);
-    }
-  }, [text, expanded]);
-  const showToggle = overflow || expanded;
-  const clamped = !expanded;
-  return (
-    <div className="mb-2">
-      <div className="mb-1 flex min-w-0 items-center gap-2 text-xs text-l3">
-        <MesaStatusLead text="思考中" motion="thinking" sweep={sweep} />
-        {elapsed >= 10 && (
-          <span className="shrink-0 tabular-nums text-l4" aria-hidden="true">
-            {fmtElapsed(elapsed)}
-          </span>
-        )}
-        {showToggle && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className="shrink-0 text-micro text-l4 hover:text-l2"
-          >
-            {expanded ? "收起" : "展开"}
-          </button>
-        )}
-      </div>
-      <div className="border-l border-hairline pl-3">
-        <div
-          ref={boxRef}
-          className={`ccode-chat-meta whitespace-pre-wrap break-words leading-relaxed text-l3 ${
-            clamped ? `ccode-thinking-window${overflow ? " ccode-thinking-window-fade" : ""}` : ""
-          }`}
-        >
-          {renderThinkingInline(text)}
-        </div>
-        {expanded && overflow && (
-          <button
-            type="button"
-            onClick={() => setExpanded(false)}
-            className="mt-1 text-micro text-l4 hover:text-l2"
-          >
-            收起
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
 
 /** Claude Code 第一次启动时 Mesa 替人走完的两步：一行说明，安全须知原文可展开（不替人看，只是不挡路） */
 function FirstRunLine({ note, agent }: { note: FirstRunNote; agent: string }) {
@@ -299,17 +195,15 @@ interface ChatTimelineProps {
   channel?: ChatChannelSnapshot | null;
   livePreview: string[];
   livePreviewMode: "markdown" | "screen";
-  livePreviewText: string;
   livePreviewStyled: LiveStyledLine[] | null;
   thinkingPreview: string;
-  statusText: string | null;
-  statusMotion: ChatStatusParts["motion"];
-  statusParts: ChatStatusParts;
-  genElapsed: number;
+  statusInput: ChatStatusInput;
+  statusBase: ChatStatus;
+  statusPartsBase: ChatStatusParts;
+  progressSignal: string;
   liveTokens: number | null;
   trustPrompt?: TrustPrompt | null;
   liveReplyCapable: boolean;
-  quiet: boolean;
   onSeedInsert: (seed: string | ComposerSeed | null) => void;
   onForkFrom?: (text: string) => void;
   onAskAside: (selected: string) => void;
@@ -384,17 +278,15 @@ export default function ChatTimeline({
   channel,
   livePreview,
   livePreviewMode,
-  livePreviewText,
   livePreviewStyled,
   thinkingPreview,
-  statusText,
-  statusMotion,
-  statusParts,
-  genElapsed,
+  statusInput,
+  statusBase,
+  statusPartsBase,
+  progressSignal,
   liveTokens,
   trustPrompt,
   liveReplyCapable,
-  quiet,
   onSeedInsert,
   onForkFrom,
   onAskAside,
@@ -570,7 +462,7 @@ export default function ChatTimeline({
                     !channel?.retry &&
                     livePreview.length === 0 &&
                     !thinkingPreview &&
-                    statusText !== null,
+                    (Boolean(trustPrompt) || statusBase.text !== null),
                 )
               }
               // 消息里整行的图片 / 文档路径还原成附件卡，不当文字塞回输入框
@@ -621,246 +513,207 @@ export default function ChatTimeline({
                 cwd={cwd}
               />
             )}
-          {livePreview.length > 0 &&
-            (livePreviewMode === "markdown" ? (
-              <StreamingMarkdown
-                text={livePreviewText}
-                showCaret={generating && !decision}
-                light={isLightTheme(theme)}
-                cwd={cwd}
-                onOpenFile={openFileDefault}
-              />
-            ) : (
-              <LiveScreenPreview
-                styledLines={livePreviewStyled}
-                text={livePreviewText}
-                maxChars={livePreviewText.length}
-                showCaret={generating && !decision}
-                light={isLightTheme(theme)}
-              />
-            ))}
-          {livePreview.length === 0 && thinkingPreview && (
-            <LiveThinkingPreview
-              text={livePreviewText}
-              elapsed={genElapsed}
-              sweep={!trustPrompt}
-            />
-          )}
-          {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}
-          {imageGenProgress}
-          {running && !connIssue && channel?.retry && (
-            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
-              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
-              <span>{channel.retry}</span>
-            </p>
-          )}
-          {running && !generating && !connIssue && channelOutcome(channel) && (
-            channel?.turn?.status === "cancelled" ? (
-              <p role="status" className="mb-2 inline-flex items-center gap-1.5 text-xs text-l3">
-                <span
-                  className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
-                  aria-hidden="true"
-                >
-                  <span className="size-1.5 rounded-xs bg-l3" />
-                </span>
-                <span>{channelOutcome(channel)}</span>
-              </p>
-            ) : (
-              <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
-                <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
-                <span>{channelOutcome(channel)}</span>
-              </p>
-            )
-          )}
-          {running && channel?.connection === "disconnected" && (
-            <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
-              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
-              <span>{channelSourceNote(channel)}</span>
-            </p>
-          )}
-          {firstRunNote && (firstRunNote.theme || firstRunNote.security) && (
-            <FirstRunLine note={firstRunNote} agent={agentDisplayLabel} />
-          )}
-          {quotaLimitHint && !decision && (
-            <div
-              role="status"
-              className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-2.5 py-1.5 text-xs text-l2"
-            >
-              <span className="min-w-0 flex-1 truncate">
-                <span className="font-medium text-caution-text">「{quotaLimitHint.currentName}」</span>
-                额度已满，可换用
-                <span className="mx-1 font-medium text-l1">「{quotaLimitHint.altName}」</span>
-                继续
-                {quotaLimitHint.altUsedPct != null ? (
-                  <span className="ml-1 text-micro text-l4">（已用 {quotaLimitHint.altUsedPct}%）</span>
+          <ChatLiveTail
+            scrollController={scrollController}
+            generating={generating}
+            hasDecision={Boolean(decision)}
+            hasRetry={Boolean(channel?.retry)}
+            hasTrustPrompt={Boolean(trustPrompt)}
+            theme={theme}
+            cwd={cwd}
+            livePreview={livePreview}
+            livePreviewMode={livePreviewMode}
+            livePreviewStyled={livePreviewStyled}
+            thinkingPreview={thinkingPreview}
+            statusInput={statusInput}
+            statusBase={statusBase}
+            statusPartsBase={statusPartsBase}
+            progressSignal={progressSignal}
+            liveTokens={liveTokens}
+            liveReplyCapable={liveReplyCapable}
+            peek={peek}
+            onTogglePeek={onTogglePeek}
+            onOpenFile={openFileDefault}
+            between={
+              <>
+                {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}
+                {imageGenProgress}
+                {running && !connIssue && channel?.retry && (
+                  <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+                    <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                    <span>{channel.retry}</span>
+                  </p>
+                )}
+                {running && !generating && !connIssue && channelOutcome(channel) && (
+                  channel?.turn?.status === "cancelled" ? (
+                    <p role="status" className="mb-2 inline-flex items-center gap-1.5 text-xs text-l3">
+                      <span
+                        className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
+                        aria-hidden="true"
+                      >
+                        <span className="size-1.5 rounded-xs bg-l3" />
+                      </span>
+                      <span>{channelOutcome(channel)}</span>
+                    </p>
+                  ) : (
+                    <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+                      <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                      <span>{channelOutcome(channel)}</span>
+                    </p>
+                  )
+                )}
+                {running && channel?.connection === "disconnected" && (
+                  <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
+                    <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                    <span>{channelSourceNote(channel)}</span>
+                  </p>
+                )}
+                {firstRunNote && (firstRunNote.theme || firstRunNote.security) && (
+                  <FirstRunLine note={firstRunNote} agent={agentDisplayLabel} />
+                )}
+                {quotaLimitHint && !decision && (
+                  <div
+                    role="status"
+                    className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-2.5 py-1.5 text-xs text-l2"
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-medium text-caution-text">「{quotaLimitHint.currentName}」</span>
+                      额度已满，可换用
+                      <span className="mx-1 font-medium text-l1">「{quotaLimitHint.altName}」</span>
+                      继续
+                      {quotaLimitHint.altUsedPct != null ? (
+                        <span className="ml-1 text-micro text-l4">（已用 {quotaLimitHint.altUsedPct}%）</span>
+                      ) : null}
+                    </span>
+                    {quotaLimitHint.canResend && onApplyQuotaSwitch && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyQuotaSwitch(true)}
+                        className="rounded-md border border-cta-bd bg-cta px-2 py-0.5 text-xs font-medium text-cta-text hover:brightness-110"
+                      >
+                        换号重发上一句
+                      </button>
+                    )}
+                    {onApplyQuotaSwitch && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyQuotaSwitch(false)}
+                        className="rounded-md border border-field px-2 py-0.5 text-xs text-l2 hover:bg-hover hover:text-l1"
+                      >
+                        挂接力待发送
+                      </button>
+                    )}
+                    {onDismissQuotaLimitHint && (
+                      <button
+                        type="button"
+                        onClick={onDismissQuotaLimitHint}
+                        aria-label="关闭换号提示"
+                        className="rounded px-1 text-l3 hover:bg-hover hover:text-l1"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
+                {/* 普通对话撞限额/限流后的手动一次性预约续发条：绝不暗中自动开启，须人亲手点击 */}
+                {quotaResume ? (
+                  <div
+                    role="status"
+                    className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-2.5 py-1.5 text-xs text-l2"
+                  >
+                    <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-cta" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate tabular-nums">
+                      已预约{" "}
+                      <span className="font-medium text-l1">
+                        {formatResumeCountdown(quotaResume.targetAtMs, quotaResumeNow)}
+                      </span>
+                      （{formatLocalClock(quotaResume.targetAtMs)}）续发上一句：
+                      <span className="text-l3">「{previewPromptSnippet(quotaResume.prompt)}」</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const p = quotaResume.prompt;
+                        onClearQuotaResume();
+                        onDismissConnIssue?.();
+                        onDismissQuotaLimitHint?.();
+                        void onSend(p);
+                      }}
+                      className="rounded-md border border-field px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      立即续发
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClearQuotaResume}
+                      className="rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      取消预约
+                    </button>
+                  </div>
+                ) : quotaHitActive && lastUserPromptForResume && !generating && !readOnly ? (
+                  <div
+                    role="status"
+                    className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5 text-xs text-l3"
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {detectedResetAtMs
+                        ? `预计 ${formatLocalClock(detectedResetAtMs)} 额度重置（${formatResumeCountdown(detectedResetAtMs, Date.now())}），可预约到点自动续发上一句`
+                        : "撞限额或限流了？可手动预约到点自动续发上一句（仅续发一次）"}
+                    </span>
+                    {detectedResetAtMs ? (
+                      <button
+                        type="button"
+                        onClick={() => onScheduleQuotaResumeAt(detectedResetAtMs)}
+                        className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro font-medium text-l1 transition-colors hover:bg-hover"
+                      >
+                        预约 {formatLocalClock(detectedResetAtMs)} 续发
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onScheduleQuotaResumeAt(Date.now() + 15 * 60_000)}
+                          className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          15 分钟后续发
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onScheduleQuotaResumeAt(Date.now() + 60 * 60_000)}
+                          className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          1 小时后续发
+                        </button>
+                      </>
+                    )}
+                  </div>
                 ) : null}
-              </span>
-              {quotaLimitHint.canResend && onApplyQuotaSwitch && (
-                <button
-                  type="button"
-                  onClick={() => onApplyQuotaSwitch(true)}
-                  className="rounded-md border border-cta-bd bg-cta px-2 py-0.5 text-xs font-medium text-cta-text hover:brightness-110"
-                >
-                  换号重发上一句
-                </button>
-              )}
-              {onApplyQuotaSwitch && (
-                <button
-                  type="button"
-                  onClick={() => onApplyQuotaSwitch(false)}
-                  className="rounded-md border border-field px-2 py-0.5 text-xs text-l2 hover:bg-hover hover:text-l1"
-                >
-                  挂接力待发送
-                </button>
-              )}
-              {onDismissQuotaLimitHint && (
-                <button
-                  type="button"
-                  onClick={onDismissQuotaLimitHint}
-                  aria-label="关闭换号提示"
-                  className="rounded px-1 text-l3 hover:bg-hover hover:text-l1"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          )}
-          {/* 普通对话撞限额/限流后的手动一次性预约续发条：绝不暗中自动开启，须人亲手点击 */}
-          {quotaResume ? (
-            <div
-              role="status"
-              className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-2.5 py-1.5 text-xs text-l2"
-            >
-              <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-cta" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate tabular-nums">
-                已预约{" "}
-                <span className="font-medium text-l1">
-                  {formatResumeCountdown(quotaResume.targetAtMs, quotaResumeNow)}
-                </span>
-                （{formatLocalClock(quotaResume.targetAtMs)}）续发上一句：
-                <span className="text-l3">「{previewPromptSnippet(quotaResume.prompt)}」</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const p = quotaResume.prompt;
-                  onClearQuotaResume();
-                  onDismissConnIssue?.();
-                  onDismissQuotaLimitHint?.();
-                  void onSend(p);
-                }}
-                className="rounded-md border border-field px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                立即续发
-              </button>
-              <button
-                type="button"
-                onClick={onClearQuotaResume}
-                className="rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-              >
-                取消预约
-              </button>
-            </div>
-          ) : quotaHitActive && lastUserPromptForResume && !generating && !readOnly ? (
-            <div
-              role="status"
-              className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5 text-xs text-l3"
-            >
-              <span className="min-w-0 flex-1 truncate">
-                {detectedResetAtMs
-                  ? `预计 ${formatLocalClock(detectedResetAtMs)} 额度重置（${formatResumeCountdown(detectedResetAtMs, Date.now())}），可预约到点自动续发上一句`
-                  : "撞限额或限流了？可手动预约到点自动续发上一句（仅续发一次）"}
-              </span>
-              {detectedResetAtMs ? (
-                <button
-                  type="button"
-                  onClick={() => onScheduleQuotaResumeAt(detectedResetAtMs)}
-                  className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro font-medium text-l1 transition-colors hover:bg-hover"
-                >
-                  预约 {formatLocalClock(detectedResetAtMs)} 续发
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onScheduleQuotaResumeAt(Date.now() + 15 * 60_000)}
-                    className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    15 分钟后续发
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onScheduleQuotaResumeAt(Date.now() + 60 * 60_000)}
-                    className="rounded-md border border-field bg-canvas px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    1 小时后续发
-                  </button>
-                </>
-              )}
-            </div>
-          ) : null}
-          {helpHere && !decision && (
-            <p role="status" className="mb-2 flex items-center gap-2 text-xs text-l2">
-              {/* 不说「AI 写了」：项目根是几段对话共用的，问题未必是眼前这段写的（2026-11-03 用户截图：出图对话下挂着 21 个旧问题） */}
-              <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
-              <span>这个目录里有 {helpHere[1]} 个等你拍板的问题（不回会按兜底继续）</span>
-              <button
-                type="button"
-                onClick={() => onOpenHelpView(helpHere[0])}
-                className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-              >
-                <span className="text-xs">回答</span>
-              </button>
-            </p>
-          )}
-          {decision && (
-            <ChatDecisionCard
-              decision={decision}
-              onOpenTerminal={onOpenTerminal}
-              onPeek={isNativeRuntime ? undefined : onTogglePeek && !peek ? onTogglePeek : undefined}
-              nativeRuntime={isNativeRuntime}
-            />
-          )}
-          {generating &&
-            !decision &&
-            !channel?.retry &&
-            livePreview.length === 0 &&
-            !thinkingPreview &&
-            (statusText !== null ||
-              genElapsed >= 10 ||
-              (liveTokens !== null && liveTokens > 0) ||
-              Boolean(onTogglePeek && !peek && !liveReplyCapable && quiet)) && (
-            // 生成中那一行（2026-10-21 初版，2026-11-15 升级方向 A：光标五态编舞 + 动作合一）：
-            // - 旁路工具、思考摘要、计划步骤或「思考中」由 MesaStatusLead 按结构化语义分层展示；
-            // - 正在跑的工具已落盘进 ConversationView（statusText === null）时，M▁ 直接领衔上方工具行，
-            //   此处不再空挂第二个无字 M▁，仅在满 10 秒 / 有 token 计数 / 需「看实时输出」时补尾注。
-            <div className="mb-2 flex min-w-0 items-center gap-2 text-xs text-l3">
-              {statusText !== null && (
-                <MesaStatusLead text={statusText} motion={statusMotion} parts={statusParts} sweep={!trustPrompt} />
-              )}
-              {genElapsed >= 10 && (
-                <span className="shrink-0 tabular-nums text-l4" aria-hidden="true">
-                  {fmtElapsed(genElapsed)}
-                </span>
-              )}
-              {liveTokens !== null && liveTokens > 0 && (
-                <span className="shrink-0 tabular-nums text-l4" title="终端转圈行里这一轮已经收到的 token 数">
-                  已生成 {fmtTokens(liveTokens)} token
-                </span>
-              )}
-              {/* 聊天层按会话文件同步，一段写完才落盘；有实时预览的家不给（2026-10-17 用户：点开终端比聊天层先显示，体验不好），
-                  别家安静满 10 秒才给 */}
-              {onTogglePeek && !peek && !liveReplyCapable && quiet && (
-                <button
-                  type="button"
-                  onClick={onTogglePeek}
-                  className="shrink-0 rounded-sm px-1 text-l4 underline decoration-dotted underline-offset-2 hover:text-l2"
-                >
-                  看实时输出
-                </button>
-              )}
-            </div>
-          )}
+                {helpHere && !decision && (
+                  <p role="status" className="mb-2 flex items-center gap-2 text-xs text-l2">
+                    {/* 不说「AI 写了」：项目根是几段对话共用的，问题未必是眼前这段写的（2026-11-03 用户截图：出图对话下挂着 21 个旧问题） */}
+                    <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                    <span>这个目录里有 {helpHere[1]} 个等你拍板的问题（不回会按兜底继续）</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenHelpView(helpHere[0])}
+                      className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
+                    >
+                      <span className="text-xs">回答</span>
+                    </button>
+                  </p>
+                )}
+                {decision && (
+                  <ChatDecisionCard
+                    decision={decision}
+                    onOpenTerminal={onOpenTerminal}
+                    onPeek={isNativeRuntime ? undefined : onTogglePeek && !peek ? onTogglePeek : undefined}
+                    nativeRuntime={isNativeRuntime}
+                  />
+                )}
+              </>
+            }
+          />
           {nativePlanCard}
         </div>
         </div>

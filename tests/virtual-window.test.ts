@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  adjustTopPad,
   tailWindow,
   estimateSegmentHeight,
   initialWindow,
@@ -83,4 +84,28 @@ test("跟着底部：窗口钉在末尾，往上画够要求的高度，上方�
   // 不够一屏的对话整段画
   assert.deepEqual(tailWindow(3, h, 5000), { start: 0, end: 3, topPad: 0 });
   assert.deepEqual(tailWindow(0, h, 800), { start: 0, end: 0, topPad: 0 });
+});
+
+test("估高覆盖代码块、Markdown 表格、图片与改动汇总卡", () => {
+  const assistant = (text: string) => ({
+    kind: "message" as const,
+    index: 0,
+    message: { role: "assistant", blocks: [{ kind: "text" as const, text, toolName: null }], timestamp: null, usage: null },
+  });
+  const plain = estimateSegmentHeight(assistant("一句话回复"));
+  const withCode = estimateSegmentHeight(assistant("```ts\nconst a = 1;\nconst b = 2;\n```"));
+  const withTable = estimateSegmentHeight(assistant("| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |"));
+  const withImage = estimateSegmentHeight(assistant("结果如下：\n![chart](fig.png)"));
+  assert.ok(withCode > plain, "含围栏代码块应估高更多");
+  assert.ok(withTable > plain, "含 Markdown 表格应估高更多");
+  assert.ok(withImage > plain + 150, "含图片应预留图片高度");
+});
+
+test("adjustTopPad：上方还有未画段（start > 0）时绝不提前塌成 0；画到首段（start === 0）精确归零", () => {
+  assert.equal(adjustTopPad({ start: 0, prevTopPad: 500, anchorDelta: 1200, remainingEstimate: 0 }), 0);
+  // 正常扣减：剩余足够
+  assert.equal(adjustTopPad({ start: 10, prevTopPad: 3000, anchorDelta: 800, remainingEstimate: 2000 }), 2200);
+  // 估高严重偏低（raw 为负）：仍保留安全滑动余量不塌成 0
+  const floored = adjustTopPad({ start: 10, prevTopPad: 500, anchorDelta: 1200, remainingEstimate: 1000 });
+  assert.ok(floored > 0 && floored <= 240, `start > 0 时应保留非零余量，实际 ${floored}`);
 });
