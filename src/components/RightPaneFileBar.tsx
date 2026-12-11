@@ -67,7 +67,7 @@ export function PreviewBreadcrumbPill({
     <>
       {prefix && (
         <>
-          <span className="min-w-0 truncate text-l4">{prefix}</span>
+          <span className="max-w-[42%] shrink-0 truncate text-l4">{prefix}</span>
           <span className="shrink-0 text-l4/70" aria-hidden="true">
             /
           </span>
@@ -84,7 +84,7 @@ export function PreviewBreadcrumbPill({
     </>
   );
   const cls =
-    "inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-inset/80 px-2 text-xs transition-colors";
+    "inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-inset/80 px-1.5 text-xs transition-colors";
   if (onClick) {
     return (
       <button

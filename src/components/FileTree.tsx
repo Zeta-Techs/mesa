@@ -799,10 +799,10 @@ function FileTree({
             setQuery("");
           }
         }}
-        placeholder={compactHeader ? "筛选文件…" : "搜文件名或后缀（pdf / .docx）"}
+        placeholder={compactHeader ? "筛选文件" : "搜文件名或后缀（pdf / .docx）"}
         aria-label="搜这个目录里的文件"
         className={`w-full rounded-md bg-inset text-xs text-l2 outline-none transition-colors placeholder:text-l3 focus:bg-raised ${
-          compactHeader ? "h-7 pl-6 pr-6" : "h-8 pl-7 pr-7"
+          compactHeader ? (query ? "h-7 pl-6 pr-6" : "h-7 pl-6 pr-2") : "h-8 pl-7 pr-7"
         }`}
       />
       {query && (

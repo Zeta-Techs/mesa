@@ -49,6 +49,7 @@ import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortc
 import ContextMenu from "../components/ContextMenu";
 import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
+import ImagePreview from "../components/ImagePreview";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
 import {
   ChatStopIcon,
@@ -245,7 +246,6 @@ import {
   FILES_TREE_MIN_WIDTH,
   FILES_TREE_WIDTH_KEY,
   fireAttentionNotification,
-  ImagePreview,
   offerAddLitProject,
   pathWithin,
   PdfContinuousView,

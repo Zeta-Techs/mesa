@@ -433,7 +433,6 @@ export async function offerAddLitProject(
 export const DocxPreview = lazy(() => import("../components/DocxPreview"));
 export const SlidesPreview = lazy(() => import("../components/SlidesPreview"));
 export const XlsxPreview = lazy(() => import("../components/XlsxPreview"));
-export const ImagePreview = lazy(() => import("../components/ImagePreview"));
 
 type PtyKind = "agent" | "shell";
 

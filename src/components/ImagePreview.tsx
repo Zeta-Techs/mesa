@@ -470,4 +470,5 @@ function ImagePreview({
   );
 }
 
-export default memo(ImagePreview);
+const MemoImagePreview = memo(ImagePreview);
+export default MemoImagePreview;
