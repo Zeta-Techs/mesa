@@ -122,6 +122,15 @@ pub(crate) fn render_ai_statement(project: &str, records: &[RunRecord]) -> Strin
     text
 }
 
+/// 项目级 AI 使用声明草稿 + 图级合规明细、方法段与代码/源数据可用性声明草稿。
+pub(crate) fn render_ai_statement_for_project(root: &Path, project: &str, records: &[RunRecord]) -> String {
+    let mut text = render_ai_statement(project, records);
+    if let Some(fig_md) = crate::figure_evidence::render_figure_compliance_markdown(root) {
+        text.push_str(&fig_md);
+    }
+    text
+}
+
 fn exports_dir() -> Result<PathBuf, String> {
     let dir = crate::diagnostics::bundle_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
@@ -225,6 +234,13 @@ fn pack_selection(root: &Path) -> (Vec<String>, Vec<String>) {
             data.push(r);
         }
     }
+    // 纳入图级合规与 Source Data 附件（如 figures/style-profile.json、*.xlsx 源数据表、示意图 figure.json/render.json）
+    for extra in crate::figure_evidence::extra_repro_pack_files(root) {
+        if !include.contains(&extra) {
+            include.push(extra);
+        }
+    }
+    include.sort();
     (include, data)
 }
 
@@ -508,6 +524,9 @@ pub(crate) fn render_process_report(root: &Path, details: bool) -> String {
     } else {
         html.push_str(&list);
     }
+    if let Some(fig_html) = crate::figure_evidence::render_figure_evidence_html(root) {
+        html.push_str(&fig_html);
+    }
     if details {
         html.push_str("<h2>任务书与对话原文</h2><p class=\"muted\">按你的选择附上；都已去掉已保存的密钥与常见密钥前缀，超长的截断。</p>");
         for r in &runs {
@@ -544,7 +563,7 @@ pub async fn research_export(path: String, kind: String, details: Option<bool>) 
         let out = match kind.as_str() {
             "ai_statement" => {
                 let out = dir.join(format!("{name}-AI使用声明草稿-{}.md", stamp()));
-                let text = render_ai_statement(&project_name(&root), &read_records_at(&root));
+                let text = render_ai_statement_for_project(&root, &project_name(&root), &read_records_at(&root));
                 crate::storage::atomic_write(&out, redact(&text).as_bytes(), false)?;
                 out
             }
@@ -682,5 +701,35 @@ mod tests {
         assert!(html.contains("找不到这次的对话文件"));
         assert!(html.contains("文末按作者选择附了任务书与对话原文"));
         assert!(!html.contains("；不含对话原文"), "附了原文就不能再说不含");
+    }
+
+    #[test]
+    fn exports_embed_figure_compliance_and_source_data() {
+        let root = temp_root("fig-exports");
+        fs::create_dir_all(root.join("figures/source-data")).unwrap();
+        fs::write(root.join("figures/plot.py"), "print('ok')\n").unwrap();
+        fs::write(root.join("figures/source-data/fig5.xlsx"), b"PK\x03\x04xlsx").unwrap();
+        fs::write(root.join("figures/style-profile.json"), r#"{"theme":{}}"#).unwrap();
+        fs::write(
+            root.join("figures/manifest.json"),
+            r#"{"figures":[{"file":"figures/fig5.svg","script":"figures/plot.py","kind":"data","inputs":[{"path":"data/raw.csv","sha256":"1234abcd"}],"source_data":"figures/source-data/fig5.xlsx","software":{"python":"3.12.0"}}]}"#,
+        )
+        .unwrap();
+
+        let stmt = render_ai_statement_for_project(&root, "电池课题", &[record("r1", "结果分析", "claude-code", &["claude-opus"], "2026-12-10")]);
+        assert!(stmt.contains("图表与图像合规明细"));
+        assert!(stmt.contains("方法部分绘图与图像处理说明草稿"));
+        assert!(stmt.contains("代码与源数据可用性声明草稿"));
+        assert!(stmt.contains("figures/source-data/fig5.xlsx"));
+
+        let out = root.join("pack.zip");
+        write_repro_pack(&root, &out).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        assert!(zip.by_name("figures/source-data/fig5.xlsx").is_ok());
+        assert!(zip.by_name("figures/style-profile.json").is_ok());
+
+        let html = render_process_report(&root, false);
+        assert!(html.contains("图表溯源与图像合规明细"));
+        assert!(html.contains("figures/fig5.svg"));
     }
 }

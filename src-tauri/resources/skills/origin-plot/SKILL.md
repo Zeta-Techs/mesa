@@ -20,6 +20,7 @@ provides: [origin-plot]
 - 平台必须是 Windows 且本机安装 Origin 2021+：按 `C:\Program Files\OriginLab\Origin *\Origin*_64.exe`  glob 找到可执行文件（exe 名随版本变），找不到即停止
 - 主路检测按顺序尝试 `py -3`、`python`、Origin 自带 Python 执行 `import originpro`；都找不到时才转备路。缺包时只报告安装指引，不未经确认修改 Python 环境
 - 检测不过时在报告中写明缺什么、怎么补，然后停止；**不得静默改用 matplotlib 充数**（用户指定 Origin 通常因为有 Origin 工程/格式要求，偷换工具等于没做）
+- **macOS / Linux 跨平台交接（用户明确需要时）**：无法在本机直连 Origin 时，可提示用户用 `figure-forge` 随包的 `scripts/fig_evidence.py source-data --origin-pack <目录>` 导出带 Origin 三行表头（Long Name / Units / Comments）的 UTF-8-BOM CSV、配套期刊 Source Data Excel 与课题组风格参数 `plot-params.json`，拖入 Windows Origin 即可直接成图（明确说明这是数据包交接，不是本机已生成 `.opju`）。
 
 ## 随包驱动脚手架
 

@@ -101,14 +101,15 @@ fn cap_opt(text: &mut Option<String>) {
     }
 }
 
-/// 核验脚本自己产出的文件（mesa_checks / cite_check / fig_lint / schematic_check 写的固定名）。只有这些文件里允许出现「通过」
-const SCRIPT_CHECK_FILES: [&str; 8] = [
+/// 核验脚本自己产出的文件（mesa_checks / cite_check / fig_lint / fig_integrity / schematic_check 写的固定名）。只有这些文件里允许出现「通过」
+const SCRIPT_CHECK_FILES: [&str; 9] = [
     "cite-refs.jsonl",
     "cite-quotes.jsonl",
     "num-check.jsonl",
     "stat-check.jsonl",
     "fig-check.jsonl",
     "fig-lint.jsonl",
+    "fig-integrity.jsonl",
     "cite-docx.jsonl",
     "ms-check.jsonl",
 ];
@@ -869,6 +870,7 @@ mod tests {
         assert_eq!(check_source("pack-pk-1-qc.jsonl"), CheckSource::Pack);
         assert_eq!(check_source("num-check.jsonl"), CheckSource::Script);
         assert_eq!(check_source("fig-lint.jsonl"), CheckSource::Script);
+        assert_eq!(check_source("fig-integrity.jsonl"), CheckSource::Script);
         assert_eq!(check_source("schematic-fig1.jsonl"), CheckSource::Script);
         assert_eq!(check_source("schematic-fig_2.v1.jsonl"), CheckSource::Script);
         assert_eq!(check_source("schematic-.jsonl"), CheckSource::Agent);

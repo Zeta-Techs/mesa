@@ -227,9 +227,9 @@ Mesa 聊天里点这张 PNG「接着改」发来的消息带 `原图：` `图纸
 3. 渲染后 `python3 scripts/overlay.py <原图.png> figures/<图名>/<图名>.png` 出叠图对比与偏差最大的区域，只修对不上的那几处。
 4. 复刻别人已发表的图只作风格参考或附出处，不当原创交付。
 
-## 12. 课题组风格
+## 12. 课题组风格（与数据图共用）
 
-`python3 scripts/style_profile.py figures/ --out figures/style-profile.json` 从项目已有的图（SVG / PNG）归纳常用配色、字体、字号、线宽，写成可直接放进 `theme` 的一块；也可 `python3 scripts/style_profile.py --preset nature-reviews --out figures/style-profile.json` 直接选用顶刊预设。拿给用户确认；用户觉得对，可以在 Mesa 里把它记进项目知识「已定」——你不能自己写项目知识。
+`python3 scripts/style_profile.py figures/ --out figures/style-profile.json --mplstyle figures/group-style.mplstyle` 从项目已有的论文图（SVG / PDF / PNG / JPG）归纳配色、字体、字号、线宽以及数据图边框/刻度/面板字母风格，同时生成示意图可用的 `theme`、数据图可用的 `data_plot` 与 `.mplstyle`；也可 `--preset nature-reviews` 直接选用顶刊预设。用户手调完满意的成品图后，可用 `python3 scripts/style_profile.py <成品图> --update figures/style-profile.json --mplstyle figures/group-style.mplstyle` 反哺更新风格卡。拿给用户确认；用户觉得对，可以在 Mesa 里把它记进项目知识「已定」——你不能自己写项目知识。
 
 ## 红线
 

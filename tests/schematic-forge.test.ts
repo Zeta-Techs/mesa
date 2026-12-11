@@ -579,3 +579,76 @@ test("顶刊门禁与锚点增强：期刊 AI 图像合规拦下、文字密度/
     assert.ok(checks(root).some((i) => i.id === "ELLIPSE-MARGIN-zoom" && i.status === "needs_human"), JSON.stringify(checks(root)));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("style_profile 通用课题组风格卡：提数据图边框/刻度/面板字母、导出 .mplstyle、支持手改成品图 --update 反哺", () => {
+  const root = mkdtempSync(join(tmpdir(), "style-prof-"));
+  try {
+    mkdirSync(join(root, "refs"), { recursive: true });
+    // 1. 一张带全框、朝内刻度、(a) 粗体面板标签与自定义配色的参考 SVG 数据图
+    writeFileSync(
+      join(root, "refs/paper_fig.svg"),
+      [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="89mm" height="65mm" viewBox="0 0 252 184">',
+        '  <rect x="30" y="20" width="200" height="140" fill="none" stroke="#111111" stroke-width="0.8"/>',
+        '  <line x1="30" y1="160" x2="230" y2="160" stroke="#111111" stroke-width="0.8"/>',
+        '  <line x1="30" y1="20" x2="230" y2="20" stroke="#111111" stroke-width="0.8"/>',
+        '  <line x1="30" y1="20" x2="30" y2="160" stroke="#111111" stroke-width="0.8"/>',
+        '  <line x1="230" y1="20" x2="230" y2="160" stroke="#111111" stroke-width="0.8"/>',
+        '  <line x1="80" y1="160" x2="80" y2="155" stroke="#111111" stroke-width="0.7"/>',
+        '  <line x1="130" y1="160" x2="130" y2="155" stroke="#111111" stroke-width="0.7"/>',
+        '  <path d="M 35 140 L 120 80 L 220 40" fill="none" stroke="#1F5A96" stroke-width="1.5"/>',
+        '  <path d="M 35 150 L 120 110 L 220 75" fill="none" stroke="#C94A29" stroke-width="1.5"/>',
+        '  <text x="12" y="16" font-family="Helvetica" font-size="8" font-weight="bold">(a)</text>',
+        '  <text x="110" y="176" font-family="Helvetica" font-size="7.5">Potential (V vs. RHE)</text>',
+        "</svg>",
+      ].join("\n"),
+    );
+
+    const r1 = run(root, "style_profile.py", [
+      "refs/paper_fig.svg", "--out", "figures/style-profile.json", "--mplstyle", "figures/group-style.mplstyle",
+    ]);
+    assert.equal(r1.status, 0, r1.stderr + r1.stdout);
+    const prof = JSON.parse(readFileSync(join(root, "figures/style-profile.json"), "utf8"));
+    assert.equal(prof.data_plot.frame, "full_box");
+    assert.equal(prof.data_plot.tick_direction, "in");
+    assert.equal(prof.data_plot.panel_label_format, "(a)");
+    assert.equal(prof.data_plot.panel_label_bold, true);
+    assert.ok(prof.data_plot.palette.includes("#1F5A96"));
+    assert.ok(prof.data_plot.font_family.includes("Helvetica"));
+    const mpl = readFileSync(join(root, "figures/group-style.mplstyle"), "utf8");
+    assert.match(mpl, /axes\.spines\.top:\s*True/);
+    assert.match(mpl, /xtick\.direction:\s*in/);
+    assert.match(mpl, /svg\.fonttype:\s*none/);
+    assert.match(mpl, /pdf\.fonttype:\s*42/);
+
+    // 2. 用户在 Illustrator 里手调完的成品图（即使同目录有 render.json），通过 --update 反哺风格卡
+    mkdirSync(join(root, "figures/tuned"), { recursive: true });
+    writeFileSync(join(root, "figures/tuned/render.json"), "{}");
+    writeFileSync(
+      join(root, "figures/tuned/fig5.svg"),
+      [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="89mm" height="65mm" viewBox="0 0 252 184">',
+        '  <line x1="30" y1="160" x2="230" y2="160" stroke="#111111" stroke-width="0.7"/>',
+        '  <line x1="30" y1="20" x2="30" y2="160" stroke="#111111" stroke-width="0.7"/>',
+        '  <line x1="80" y1="160" x2="80" y2="165" stroke="#111111" stroke-width="0.7"/>',
+        '  <path d="M 35 140 L 220 40" fill="none" stroke="#228B55" stroke-width="1.6"/>',
+        '  <text x="12" y="16" font-family="Arial" font-size="8" font-weight="bold">a</text>',
+        "</svg>",
+      ].join("\n"),
+    );
+
+    const r2 = run(root, "style_profile.py", [
+      "figures/tuned/fig5.svg", "--update", "figures/style-profile.json", "--mplstyle", "figures/group-style.mplstyle",
+    ]);
+    assert.equal(r2.status, 0, r2.stderr + r2.stdout);
+    const prof2 = JSON.parse(readFileSync(join(root, "figures/style-profile.json"), "utf8"));
+    assert.equal(prof2.data_plot.frame, "open_top_right");
+    assert.equal(prof2.data_plot.tick_direction, "out");
+    assert.equal(prof2.data_plot.panel_label_format, "a");
+    assert.ok(prof2.data_plot.palette.includes("#228B55"));
+    assert.ok(Array.isArray(prof2.updated_from) && prof2.updated_from.some((s: string) => s.includes("fig5.svg")));
+    const mpl2 = readFileSync(join(root, "figures/group-style.mplstyle"), "utf8");
+    assert.match(mpl2, /axes\.spines\.top:\s*False/);
+    assert.match(mpl2, /xtick\.direction:\s*out/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

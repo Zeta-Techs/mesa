@@ -330,3 +330,219 @@ test("fig_lint：pathlib.Path 子目录路径不丢目录，同一张图多格�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("fig_evidence：登记原始输入指纹/决策/面板分类、导出期刊 Source Data Excel 与 Mac Origin 包、自动汇总声明草稿", () => {
+  const root = tmp();
+  try {
+    mkdirSync(join(root, "data"), { recursive: true });
+    mkdirSync(join(root, "figures"), { recursive: true });
+    writeFileSync(join(root, "data/xanes_a.csv"), "Energy (eV),Intensity (a.u.)\n2470.0,0.12\n2472.5,1.04\n");
+    writeFileSync(join(root, "data/xanes_b.csv"), "Time (h),Voltage (V)\n0,2.10\n10,1.95\n");
+    writeFileSync(
+      join(root, "figures/plot_fig5.py"),
+      "open('figures/fig5.svg', 'w').write('<svg>v1</svg>')\n",
+    );
+    writeFileSync(join(root, "figures/fig5.svg"), "<svg>v1</svg>");
+    writeFileSync(join(root, "figures/style-profile.json"), JSON.stringify({ data_plot: { frame: "full_box", tick_direction: "in" } }));
+
+    // 1. 导出期刊 Source Data (.xlsx) + Mac Origin 导入包
+    const sd = run(
+      skill("figure-forge", "fig_evidence.py"),
+      [
+        "source-data", "--root", root, "--figure", "Figure 5",
+        "--out", "figures/source-data/fig5-source-data.xlsx",
+        "--panel", "Fig5a=data/xanes_a.csv",
+        "--panel", "Fig5b=data/xanes_b.csv",
+        "--origin-pack", "output/origin-pack/fig5",
+      ],
+      root,
+    );
+    assert.equal(sd.status, 0, sd.stderr + sd.stdout);
+    assert.ok(existsSync(join(root, "figures/source-data/fig5-source-data.xlsx")));
+    assert.ok(existsSync(join(root, "output/origin-pack/fig5/Fig5a.csv")));
+    assert.ok(existsSync(join(root, "output/origin-pack/fig5/plot-params.json")));
+    assert.ok(existsSync(join(root, "output/origin-pack/fig5/origin-import-guide.md")));
+    // 验证 Origin CSV 带三行头（Long Name / Units / Comments）
+    const originCsvLines = readFileSync(join(root, "output/origin-pack/fig5/Fig5a.csv"), "utf8").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    assert.equal(originCsvLines[0], "Energy,Intensity");
+    assert.equal(originCsvLines[1], "eV,a.u.");
+    assert.equal(originCsvLines[2], "Fig5a,");
+    // 验证 .xlsx 是合法 zip 且包含 README_Metadata、Fig5a、Fig5b 三个工作表
+    const xlsxCheck = spawnSync(python, [
+      "-c",
+      "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); wb=z.read('xl/workbook.xml').decode(); print(all(k in wb for k in ('README_Metadata','Fig5a','Fig5b')))",
+      join(root, "figures/source-data/fig5-source-data.xlsx"),
+    ], { encoding: "utf8" });
+    assert.equal(xlsxCheck.status, 0, xlsxCheck.stderr);
+    assert.equal(xlsxCheck.stdout.trim(), "True");
+
+    // 2. 登记完整证据包到 figures/manifest.json
+    const rec = run(
+      skill("figure-forge", "fig_evidence.py"),
+      [
+        "record", "--root", root,
+        "--file", "figures/fig5.svg",
+        "--script", "figures/plot_fig5.py",
+        "--title", "Figure 5",
+        "--input", "data/xanes_a.csv::raw::Athena export",
+        "--input", "data/xanes_b.csv::raw::cycling curve",
+        "--param", "fit_range=[2468, 2480]",
+        "--param", "normalization=edge_step",
+        "--decision", "拟合区间|2468-2480 eV|避开边前噪声|作者",
+        "--panel", "a:data:data/xanes_a.csv",
+        "--panel", "b:photo:data/sem.tif:crop [0,0,500,500];global contrast",
+        "--source-data", "figures/source-data/fig5-source-data.xlsx",
+        "--ai-role", "plotting_script",
+        "--ai-model", "claude-opus-4",
+      ],
+      root,
+    );
+    assert.equal(rec.status, 0, rec.stderr + rec.stdout);
+    const manifest = JSON.parse(readFileSync(join(root, "figures/manifest.json"), "utf8"));
+    const f5 = manifest.figures[0];
+    assert.equal(f5.inputs.length, 2);
+    assert.match(f5.inputs[0].sha256, /^[0-9a-f]{64}$/);
+    assert.match(f5.output_hashes["figures/fig5.svg"], /^[0-9a-f]{64}$/);
+    assert.deepEqual(f5.params.fit_range, [2468, 2480]);
+    assert.equal(f5.decisions[0].topic, "拟合区间");
+    assert.equal(f5.source_data, "figures/source-data/fig5-source-data.xlsx");
+
+    // 3. 自动汇总声明与方法段草稿
+    const dis = run(skill("figure-forge", "fig_evidence.py"), ["disclose", "--root", root, "--out", "submission/figure-disclosures.md"], root);
+    assert.equal(dis.status, 0, dis.stderr + dis.stdout);
+    const md = readFileSync(join(root, "submission/figure-disclosures.md"), "utf8");
+    assert.match(md, /figures\/fig5\.svg/);
+    assert.match(md, /无（0%）/);
+    assert.match(md, /crop \[0,0,500,500\]/);
+    assert.match(md, /claude-opus-4/);
+    assert.match(md, /Source Data/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("fig_check 证据包与防覆盖：人手改过的图绝不覆盖（--force-rebuild 才重跑），原始数据变更报警，实拍局部 AI 修图拦下", () => {
+  const root = tmp();
+  try {
+    mkdirSync(join(root, "data"), { recursive: true });
+    mkdirSync(join(root, "figures"), { recursive: true });
+    writeFileSync(join(root, "TASK.md"), "去向：投期刊（Nature Energy）\n");
+    writeFileSync(join(root, "data/raw.csv"), "x,y\n1,2\n");
+    writeFileSync(join(root, "figures/make.py"), "open('figures/fig1.svg', 'w').write('<svg>from-script</svg>')\n");
+    writeFileSync(join(root, "figures/fig1.svg"), "<svg>from-script</svg>");
+    writeFileSync(join(root, "figures/bad.svg"), "<svg>bad</svg>");
+
+    // 先按脚本出图状态登记 output_hashes 与 inputs 指纹
+    assert.equal(
+      run(skill("figure-forge", "fig_evidence.py"), [
+        "record", "--root", root, "--file", "figures/fig1.svg", "--script", "figures/make.py",
+        "--input", "data/raw.csv", "--panel", "a:data:data/raw.csv",
+      ], root).status,
+      0,
+    );
+
+    // 模拟用户在 Illustrator 手工精修了 fig1.svg，且原始数据 raw.csv 也发生了改动
+    writeFileSync(join(root, "figures/fig1.svg"), "<svg>human-polished</svg>");
+    writeFileSync(join(root, "data/raw.csv"), "x,y\n1,999\n");
+
+    // 另加一条违规实拍面板（含局部抹除）与未确认期刊政策的 AI 面板
+    const m = JSON.parse(readFileSync(join(root, "figures/manifest.json"), "utf8"));
+    m.figures.push({
+      file: "figures/bad.svg",
+      kind: "photo",
+      panels: [
+        { label: "a", category: "photo", edits: ["inpaint background dust"] },
+        { label: "b", category: "ai_generated", ai_model: "gpt-image" },
+      ],
+    });
+    writeFileSync(join(root, "figures/manifest.json"), JSON.stringify(m));
+
+    const r1 = run(skill("figure-forge", "fig_check.py"), ["--root", root], root);
+    assert.equal(r1.status, 1, r1.stderr + r1.stdout);
+    // 关键：人手改过的 fig1.svg 必须完好保留，未被脚本覆盖！
+    assert.equal(readFileSync(join(root, "figures/fig1.svg"), "utf8"), "<svg>human-polished</svg>");
+    const list1 = items(root, "fig-check.jsonl");
+    assert.equal(byId(list1, "EDITED-figures/fig1.svg")?.status, "needs_human");
+    assert.equal(byId(list1, "INPUT-CHG-figures/fig1.svg")?.status, "needs_human");
+    assert.equal(byId(list1, "PIXEL-PHOTO-figures/bad.svg-a")?.status, "blocked");
+    assert.equal(byId(list1, "AI-POLICY-figures/bad.svg-b")?.status, "blocked");
+
+    // 显式 --force-rebuild 才允许按脚本重跑覆盖
+    run(skill("figure-forge", "fig_check.py"), ["--root", root, "--force-rebuild"], root);
+    assert.equal(readFileSync(join(root, "figures/fig1.svg"), "utf8"), "<svg>from-script</svg>");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const hasPillow = spawnSync(python, ["-c", "import PIL"], { encoding: "utf8", env: pyEnv }).status === 0;
+
+test("fig_integrity：稿件重复引用、逐字节重复、翻转/裁切复用均标待人工核对，同图 manifest 衍生副本不误报", () => {
+  const root = tmp();
+  try {
+    mkdirSync(join(root, "figures/fig1"), { recursive: true });
+    // 1. manifest 登记的同源衍生副本（fig1/fig1.png 与 fig1.png 同字节），不应误报
+    writeFileSync(join(root, "figures/fig1/fig1.png"), "IDENTICAL-SIBLING-BYTES");
+    writeFileSync(join(root, "figures/fig1.png"), "IDENTICAL-SIBLING-BYTES");
+    // 2. 非同源的逐字节重复图（误插）
+    writeFileSync(join(root, "figures/dup_a.png"), "EXACT-DUP-DATA-12345");
+    writeFileSync(join(root, "figures/dup_b.png"), "EXACT-DUP-DATA-12345");
+    writeFileSync(
+      join(root, "figures/manifest.json"),
+      JSON.stringify({
+        figures: [{ file: "figures/fig1/fig1.svg", kind: "schematic", outputs: ["figures/fig1/fig1.png", "figures/fig1.png"] }],
+      }),
+    );
+    writeFileSync(join(root, "manuscript/draft.md"), "![a](../figures/fig1.png)\n![b](../figures/fig1.png)\n");
+
+    if (hasPillow) {
+      // 生成带复杂纹理的显微模拟图、其水平翻转复用版，以及含象限裁剪复用的多联图
+      const mk = spawnSync(python, [
+        "-c",
+        [
+          "import sys, random; from PIL import Image, ImageDraw",
+          "root = sys.argv[1]",
+          "rng = random.Random(42)",
+          "def make_tex(seed):",
+          "    r = random.Random(seed)",
+          "    im = Image.new('L', (200, 200), 120)",
+          "    d = ImageDraw.Draw(im)",
+          "    for _ in range(90):",
+          "        x0, y0 = r.randint(0, 170), r.randint(0, 170)",
+          "        d.ellipse([x0, y0, x0+r.randint(8,36), y0+r.randint(8,36)], fill=r.randint(10,245))",
+          "    return im",
+          "im1 = make_tex(7)",
+          "im1.save(f'{root}/figures/sem_orig.png')",
+          "im1.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(f'{root}/figures/sem_flip.png')",
+          "im_big = Image.new('L', (400, 400), 230)",
+          "im_big.paste(im1, (0, 0))",
+          "im_big.paste(make_tex(99), (200, 0))",
+          "im_big.paste(make_tex(101), (0, 200))",
+          "im_big.paste(make_tex(102), (200, 200))",
+          "im_big.save(f'{root}/figures/panel_crop_reuse.png')",
+          "# 把占位文本 png 也写成真实不同小图，避免 Pillow 报损坏",
+          "make_tex(11).save(f'{root}/figures/fig1/fig1.png')",
+          "import shutil; shutil.copyfile(f'{root}/figures/fig1/fig1.png', f'{root}/figures/fig1.png')",
+          "make_tex(22).save(f'{root}/figures/dup_a.png')",
+          "shutil.copyfile(f'{root}/figures/dup_a.png', f'{root}/figures/dup_b.png')",
+        ].join("\n"),
+        root,
+      ], { encoding: "utf8" });
+      assert.equal(mk.status, 0, mk.stderr);
+    }
+
+    const r = run(skill("figure-forge", "fig_integrity.py"), ["--root", root], root);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const list = items(root, "fig-integrity.jsonl");
+    assert.ok(list.some((i) => i.id === "MS-DUP-figures/fig1.png" && i.status === "needs_human"), JSON.stringify(list));
+    assert.ok(list.some((i) => i.id.startsWith("EXACT-DUP-") && i.title.includes("dup_a.png") && i.title.includes("dup_b.png")), JSON.stringify(list));
+    // manifest 同源副本 fig1/fig1.png 与 fig1.png 绝不能误报重复
+    assert.ok(!list.some((i) => i.title.includes("fig1/fig1.png") && i.title.includes("figures/fig1.png")), JSON.stringify(list));
+    if (hasPillow) {
+      assert.ok(list.some((i) => i.id.startsWith("SIM-FULL-") && i.title.includes("sem_flip.png")), JSON.stringify(list));
+      assert.ok(list.some((i) => i.id.startsWith("SIM-CROP-") && i.title.includes("panel_crop_reuse.png")), JSON.stringify(list));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

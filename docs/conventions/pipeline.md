@@ -121,7 +121,7 @@
   - 其余步骤与跨步骤附属台账 `step-checks.ts`：检索步不重复待确认清单，只核对隐藏在过程组里的 `papers/included.json` JSON 损坏 / id 重号 / 已定条目缺必填字段及 `screening.md` 检索日期；
     数据登记、清洗、实验设计、实验执行核对各自 JSON 台账必填字段、唯一 id、跨步 `same-ids` 对账与失败/待确认项；结果分析核对结果 JSON、`figures/manifest.json` 文件存在性、报告断链图片与引用；
     跨步骤共用 `numbers.json` 数字追溯（与 `num_check.py` 一致）、置信区间算术自洽（与 `stat_check.py` CI 规则一致，合并时自动去重）、`verification-decisions*.md` / `rule-decisions.md` 待裁决提醒及返修意见编号对账（`tests/step-checks.test.ts`）。
-- **三种来源**（`research_record::check_source`，2026-11-03）：内置核验脚本的七个固定文件里才允许「通过」；`pack-` 开头的是任务包脚本，
+- **三种来源**（`research_record::check_source`，2026-11-03，2026-12-10 增 `fig-integrity.jsonl`）：内置核验脚本的九个固定文件（含 `schematic-*.jsonl`）里才允许「通过」；`pack-` 开头的是任务包脚本，
   检查器一律记成 `pack:<文件名>`（不认脚本自报的，防冒用内置脚本名），「通过」降为待你判断、「拦下」照收；其余文件都是 Agent 的判断（同前）。
 - **研究记录**：Run 关闭时（含崩溃补收）由 Mesa 把运行事实追加进项目 `.ccode/record.jsonl`（只追加、按 runId 去重、持 `record.lock`），
   这次工作目录里的核验项存档到 `.ccode/checks/runs/<runId>.jsonl`，并按记录整份重写 `.ccode/ai-usage.md`。登录、Mesa 内部后台调用、
@@ -131,7 +131,7 @@
 - 这几样与 `acceptance-log.jsonl` 同口径：进 `.gitignore`（`LEDGER_IGNORE_PATHS`）、开工 bootstrap 排除、合并闸门双态豁免（`is_accumulation_ledger`）。
 - **核验脚本一览**（都在技能目录里直接调用，不复制进工作区）：`bib-check/cite_check.py`（引用键、DOI、撤稿、原文摘录逐字）、
   `research-writing/num_check.py`（`manuscript/numbers.json` 数字追溯）、`stats-check/stat_check.py`（p 值与统计量、估计值与 CI）、
-  `figure-forge/fig_check.py`（`figures/manifest.json` 逐张重跑）、`endnote-bridge/audit_docx.py cites`（已有 Word + EndNote 稿的引文域体检，
+  `figure-forge/fig_check.py`（`figures/manifest.json` 逐张重跑、原始输入 SHA-256 与面板像素分类核验及人手改稿防覆盖）、`figure-forge/fig_integrity.py`（投稿前防手滑图像重复/翻转/裁切初筛，写 `fig-integrity.jsonl`，不替代 Proofig）、`endnote-bridge/audit_docx.py cites`（已有 Word + EndNote 稿的引文域体检，
   写 `cite-docx.jsonl`；见下条）、`research-writing/ms_check.py`（投稿前检查，review-writing 同带一份：作者名与邮箱、标题编号、图表编号、图注出处、
   重复词与语病、单位 / 连接号 / 英美拼写统一、结论节；只有编号重复跳号与 number-sections 下手写编号拦下，其余待你判断，写 `ms-check.jsonl`）。脚本只拦确定性的不一致；登记文件（evidence / numbers / manifest）
   由干活的 Agent 写，**不得为过核验改结果文件或原文**。拦下的条目进 `verification-decisions.md` 逐条裁决。
@@ -635,8 +635,12 @@
   没出处的标不确定，要么问要么画模糊；画本工作的具体实例，只画手上有的数字。**图上每段科学主张与核心术语须能在 brief / facts 原文找到**，找不到即拦下（2026-11-14 放宽：图内纯化学分子式 / 离子 / 反应式、标准坐标轴物理量、阶段序号免检原文；文字落在局部对比度达标的浅色背板或主视觉底图留白区时不误报 `CROSS` / `ONIMG`；近灰度色块提醒合并为单条 `GRAY-PAIR`；渲染后具备看图能力的模型须执行多模态冷读闭环；`extract_figure.py --erase` 角落抹除上限放宽至 4%）。
 - **核验三档、不打总分**：文字相交、出界、字号低于下限、缺字、关系没画或方向反、位图 ppi 不足判拦下；版面观感项待你判断；
   冷读与科学性永远待你判断。不设模型评分门槛。深度只有草稿 / 标准两档，多构思由一个 Agent 依次出、人挑一次，不默认开并行 agent。
-- **人改过的文件为准（铁律）**：manifest 记输出哈希；人改过 PPTX / SVG 后，AI 只在那份文件上局部改，不从图纸重新生成覆盖，
-  `fig_check` 对它跳过重建并注明；人明说「推倒重来」才回图纸。
+- **人改过的文件为准（铁律）**：示意图由 `render.json`、数据图由 `figures/manifest.json` 的 `output_hashes` 记生成时刻输出哈希；人改过 PPTX / SVG / 数据图输出后，AI 只在其上局部改或保留手工版，不静默重跑覆盖，`fig_check` 跳过重建并标待你判断；人明说「推倒重来」才加 `--force` / `--force-rebuild`。
+- **数据图合规证据包、通用课题组风格卡与图像防重复初筛（2026-12-10 用户拍板全量落地）**：
+  - `figure-forge/scripts/fig_evidence.py`：出图后登记原始数据 SHA-256、处理参数、人工科学决策、逐面板像素来源分类（`data`/`photo`/`reprint`/`schematic`/`ai_generated`，实拍/显微照片严禁局部修图或生成式 AI 改动）、软件版本与输出哈希；按「一图一文件、每面板一页」导出期刊格式 Source Data `.xlsx`（可选 `--origin-pack` 同步导出 Mac 友好 Origin 三行表头 CSV 与风格包）；`disclose` 离线汇总方法段、代码与源数据可用性及逐图 AI 清单草稿，Mesa 桌面端 `research_export.rs` + `figure_evidence.rs` 同步把图级合规明细、方法段、源数据表与风格卡并入「AI 使用声明草稿 / 复现包 / 研究过程报告」。
+  - `style_profile.py` 升级为示意图与数据图通用（随包共享进 `figure-forge`）：支持从 SVG / PDF / PNG 提取边框、刻度朝向、字体字号、线宽、系列配色与面板字母格式，输出统一 `figures/style-profile.json` + `.mplstyle`，并支持 `--update` 从人手精修成品图反哺更新风格卡（不硬拆 `.opju` 私有格式）。
+  - `figure-forge/scripts/fig_integrity.py`：本地投稿前防手滑初筛（重复引用、逐字节重复、8 向感知哈希翻转/缩放与子块裁切复用，自动排除 manifest 同源副本），写 `.ccode/checks/fig-integrity.jsonl`（入 `SCRIPT_CHECK_FILES`），明确声明不替代期刊 Proofig / ImageTwin 专业取证模型。
+  - 科学判断必问、机械排版不问：剔除点、拟合区间、归一化口径、原始数据命名与稿件叙述冲突须停下来问人并记进 `decisions`。
 - **不在 Mesa 里做画图 / SVG 编辑 / 裁图界面**；人在 PPT、WPS、Keynote、Illustrator、Inkscape 里改。
 - **SVG 光栅化走随包 `mesa_helper svg-render`**（resvg），不依赖用户装 LibreOffice / cairo / Chromium。
 - 项目「科研工具」字段 `illustration` 改为「示意图：图纸 / Blender / 不需要」，默认图纸；「数值图：Python / Origin」不变，Origin 不再加投入。

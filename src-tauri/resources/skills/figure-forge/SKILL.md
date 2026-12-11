@@ -19,16 +19,19 @@ provides: [figure-forge]
 
 ## 操作规范
 
-### 1. 画图先立约（每张图动手前）
+### 1. 画图先立约 + 继承课题组风格（每张图动手前）
 
 - 先写一句话论点（这张图要让读者相信什么）；写不出就停下来问/报，不动笔；
 - 每个 panel 对应一个论证问题；重复旁证的 panel 删掉或合并；
 - 能用一句话说清的数据（1-2 个数字）不画图；简单排名优先考虑表格；
-- 按科学论点规划图，不按来源表格一表一图。
+- 按科学论点规划图，不按来源表格一表一图；
+- **第一张图就沿用课题组风格（防返工）**：动手前先查 `figures/style-profile.json` 与 `figures/group-style.mplstyle`。如果还没有，先读项目里已有的论文图（SVG / PDF / PNG），跑随包 `scripts/style_profile.py <参考图或目录> --out figures/style-profile.json --mplstyle figures/group-style.mplstyle` 提取边框（全框/去上右）、刻度朝向、字体字号、线宽、系列配色和面板字母写法，请用户确认一次（没有参考图时可选内置顶刊预设 `--preset nature-reviews`）；确认后本项目每张数据图直接 `plt.style.use("figures/group-style.mplstyle")` 沿用。用户手调完某张满意的成品图后，可跑 `scripts/style_profile.py <成品图> --update figures/style-profile.json --mplstyle figures/group-style.mplstyle` 回写更新风格卡。
 
-### 2. 数字出处先行（correctness）
+### 2. 数字出处先行、科学判断必问与冲突必报（correctness）
 
 - 画图用的数据必须来自项目内已核验的结果或抽取文件（`results/summary.md`、`analysis/`、产物目录，或综述的 `notes/extraction.md`），脚本从文件读数，**不把数字手抄进代码**，更不得为美观调整数据；
+- **涉及科学判断的停下来问，机械排版不问**：剔除哪些数据点、拟合区间怎么取、基线扣除与归一化口径、分段或状态标签怎么定义，由人拍板，并用 `fig_evidence.py record --decision "主题|结论|理由|拍板人"` 记入证据包；字号、对齐、栏宽、导出格式这类机械工作由脚本按风格卡和期刊规格自动处理；
+- **原始数据与稿件说法冲突时主动报告**：原始文件里的样品名、工程名、测试条件、充放电顺序/阶段与稿件叙述对不上时，立刻停下来报给用户核实，绝不悄悄改名硬套；
 - 综述跨文献重绘综合图：每一个数据点都必须取自 `notes/extraction.md`（或精读笔记已核验的原表行），同步输出配对 `figures/<图名>.csv` 留痕（每行含 `bibKey`、体系/材料、指标数值与单位、测试条件如电解液/载量/温度、原文位置页码/表号/图号）；测试条件不可比时用分面、空心/实心标记或子图区分并在图注写明，不跨条件混算排名；图注写 `Data compiled from [@键1; @键2; ...]`（无需转载许可）；
 - 数据文件缺失时停止并说明，不虚构示例数据冒充结果；
 - 摘要统计量与 CI 定义以 stats-check 记录为准，图中误差棒定义与正文一致；
@@ -69,12 +72,16 @@ provides: [figure-forge]
 - 输出文件命名与正文引用一一对应（如 `fig2-ablation.pdf`）；临时中间稿可清理；已接受/发布图按版本留存，新版本不静默覆盖旧证据；
 - 输出文件名与 TASK.md/提货单登记的引用名逐一对账，对不上即报。
 
-### 7. 图登记与重建核验（固定脚本，结果进 Mesa 评审页的核验清单）
+### 7. 图证据包、源数据表与合规核验（固定脚本，结果进 Mesa 评审页的核验清单）
 
-- 每张数据图在 `figures/manifest.json` 登记一行：`{"file": "figures/fig2-ablation.pdf", "script": "figures/make_figures.py", "args": ["fig2"]}`（脚本按扩展名运行：.py / .R / .jl，在工作目录下执行）。示意图、转载图不登记，在 `figures/README.md` 写明来源。
-- 出完图先跑 `scripts/fig_lint.py --root <工作目录>`（画后自检：照常跑登记的脚本、在保存图那一刻查缺字、文字出界或互压、字号低于 5 pt、SVG 转曲、JPEG，并出灰度预览；拦下的改到没有），结果写进 `.ccode/checks/fig-lint.jsonl`。
-- 再跑技能目录里的 `scripts/fig_check.py --root <工作目录> --coverage`（不复制进工作区；`python3` 在 Windows 上换成 `python`）：逐张重跑脚本，失败或没生成登记的文件就拦下；重跑后字节不同（PDF / PNG 常带时间戳）交人目视对比。结果写进 `.ccode/checks/fig-check.jsonl`。
-- 拦下的修到能重跑为止；`--coverage` 列出稿件引用了却没登记脚本的图，数据图补登记，示意图在 README 写明来源。
+- **自动登记每张图的完整证据包**（出图完即跑 `scripts/fig_evidence.py record`，写入 `figures/manifest.json`）：除主图、脚本与参数外，一并自动记下**原始输入文件与 SHA-256 指纹**（`--input`）、**关键科学参数**（`--param` / `--params-json`）、**人工科学决策**（`--decision`）、**逐面板像素来源分类**（`--panel`，分为 `data` / `photo` / `reprint` / `schematic` / `ai_generated`；实拍/显微类只许记录整体对比度、缩放与裁剪，严禁局部抹除/修图/生成式 AI 改动）、**输出文件哈希**（`output_hashes`）与**软件/依赖版本**。
+- **人改过的图不被静默覆盖**：一旦用户在 Illustrator / Origin / PPT 里手工修改了已登记的输出图，`fig_check.py` 比对 `output_hashes` 会自动跳过重建并标注「待你判断」，绝不覆盖用户改稿；只有用户明确要求推倒重来时才加 `--force-rebuild`。
+- **一键导出期刊 Source Data Excel（兼顾 Mac → Origin 交接）**：每张数据图用 `scripts/fig_evidence.py source-data --figure "Figure N" --out figures/source-data/figN-source-data.xlsx --panel "FigNa=..." --file figures/figN.svg` 按「一图一文件、每面板一页」导出源数据表（带 `README_Metadata` 溯源页并自动回写 manifest）；macOS 用户需要把数据带到 Windows Origin 里继续调图时，再加 `--origin-pack output/origin-pack/figN` 同步产出带 Origin 三行表头（Long Name / Units / Comments）的 UTF-8-BOM CSV 与课题组风格参数包。
+- **画后自检与重建核验**：
+  1. 先跑 `scripts/fig_lint.py --root <工作目录>`（查缺字、文字出界或互压、字号低于 5 pt、SVG 转曲、JPEG，出灰度预览），结果写 `.ccode/checks/fig-lint.jsonl`；
+  2. 再跑 `scripts/fig_check.py --root <工作目录> --coverage`（逐张重跑未手改的脚本、核对原始数据指纹与面板像素分类、检查 Source Data 存在性与稿件未登记图），结果写 `.ccode/checks/fig-check.jsonl`；
+  3. 投稿前跑 `scripts/fig_integrity.py --root <工作目录>`（本地防手滑初筛：查稿件重复引用、逐字节重复、明显旋转/翻转/裁切复用，结果写 `.ccode/checks/fig-integrity.jsonl`；本初筛不可替代 Proofig / ImageTwin 等专业图像取证工具）。
+- **从操作记录自动汇总合规声明草稿**：跑 `scripts/fig_evidence.py disclose --root <工作目录> --out submission/figure-disclosures.md`（或在 Mesa 项目设置「研究记录」直接导出 AI 使用声明草稿 / 复现包 / 研究过程报告），由已留存的图表证据与运行记录自动汇总方法段绘图说明、代码与源数据可用性声明以及逐图 AI 使用事实清单，不靠事后回忆。
 
 ## 交付前复查（两层）
 

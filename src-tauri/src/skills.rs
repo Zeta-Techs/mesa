@@ -583,6 +583,9 @@ static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         "scripts/fig_lint.py",
         include_str!("../resources/skills/figure-forge/scripts/fig_lint.py"),
     ),
+    ("figure-forge", "scripts/fig_evidence.py", include_str!("../resources/skills/figure-forge/scripts/fig_evidence.py")),
+    ("figure-forge", "scripts/fig_integrity.py", include_str!("../resources/skills/figure-forge/scripts/fig_integrity.py")),
+    ("figure-forge", "scripts/style_profile.py", include_str!("../resources/skills/schematic-forge/scripts/style_profile.py")),
     (
         "schematic-forge",
         "scripts/figlib.py",

@@ -185,6 +185,7 @@ mod context_breakdown;
 mod reader;
 mod research_quality;
 mod research_record;
+mod figure_evidence;
 mod research_export;
 mod research_profile;
 mod local_stats;

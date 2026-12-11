@@ -2165,11 +2165,17 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   --coverage 列未登记小数与百分数（tests/check-scripts.test.ts）
   （技能脚本）stats-check/scripts/stat_check.py  # 统计自洽：t/F/χ²/r/z 按统计量舍入区间重算双侧 p（纯标准库 Beta / Gamma），估计值在不在自己的 CI；
                              #   只拦算术不一致，不评方法
-  （技能脚本）figure-forge/scripts/fig_check.py  # 图重建：figures/manifest.json 逐张重跑脚本（.py/.R/.jl，5 分钟上限），逐字节一致才通过，
-                             #   字节不同交人目视；--coverage 列稿件引用了却没登记的图
+  （技能脚本）figure-forge/scripts/fig_check.py  # 图重建与证据包核验：figures/manifest.json 逐张重跑未手改的脚本（.py/.R/.jl，5 分钟上限；
+                             #   比对 output_hashes 跳过人手改过的成品防静默覆盖，--force-rebuild 才重跑），核对原始输入 SHA-256、
+                             #   逐面板像素来源分类（禁止实拍照片局部修饰/AI 改动）与源数据表存在性；--coverage 列稿件引用了却没登记的图
   （技能脚本）figure-forge/scripts/fig_lint.py  # 数据图画后自检（2026-11-05）：子进程里给 matplotlib savefig 挂钩子、照常跑 manifest 登记的脚本，
                              #   保存那一刻查缺字（warnings + logging 两路）、文字出界 / 相交（只算真正画出来的刻度标签）、字号下限、SVG 转曲、JPEG，
                              #   灰度预览进 .ccode/checks/fig-lint/；kind=schematic 的登记不归它（fig_check 同样跳过）
+  （技能脚本）figure-forge/scripts/fig_evidence.py  # 数据图证据包、源数据表与声明汇总（2026-12-10）：record 登记原始输入 SHA-256、参数、人工决策、
+                             #   面板来源、软件版本与 output_hashes；source-data 按「一图一文件、每面板一页」导出期刊 .xlsx（无 openpyxl 走标准库 OOXML）
+                             #   并支持 --origin-pack 导出 Mac 友好 Origin 三行表头 CSV 与风格包；disclose 离线汇总方法段、可用性与逐图 AI 清单草稿
+  （技能脚本）figure-forge/scripts/fig_integrity.py  # 投稿前图像防重复初筛（2026-12-10）：查稿件重复引用、SHA-256 完全重复、8 向感知哈希缩放/翻转复用
+                             #   与子块/单图内部象限裁切复用（排除 manifest 同源多格式副本）；结果进 .ccode/checks/fig-integrity.jsonl，明确不替代 Proofig
   （技能脚本）schematic-forge/scripts/  # 科研示意图（2026-11-05，docs/archive/design/design-research-figures.md；2026-11-14 顶刊图层与原语升级；2026-12-07 editorial-indigo 极简白底升级）：figlib.py 图纸读取 /
                              #   内置 6 套顶刊配色（PALETTES，含 editorial-indigo）/ 字体库（系统字体按族名索引、缓存进临时目录）/ 量字排版（中西文分段选字体、显式断行、4% 余量）/
                              #   归一化图像锚点（hero_panel.anchors）/ 二次贝塞尔弯曲与分叉耦合反应箭头 / 参数化科学曲线（energy_steps、volcano_curve、dos_lobe）/
@@ -2180,7 +2186,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   schematic_check.py 三档检查（局部 WCAG / Michelson 对比度达标的浅色背板与主视觉留白区放行 CROSS / ONIMG，纯化学分子式 / 阶段号 /
                              #   标准坐标轴免检 SOURCE，近灰度提醒合并为单条 GRAY-PAIR）；asset_sheet.py 支持无字 2.5D 主视觉底图提示词（hero）、0..1 坐标网格（grid）
                              #   与品红底多图标素材板切分（prompt / split / key）；pptx_edit.py 人改过的 PPTX 局部改；measure_text.py / overlay.py 复刻量字号与叠图比对；
-                             #   style_profile.py 归纳课题组风格与导出顶刊预设（--preset / --list-palettes）；icons/ 89 个多层半透明科研图元 + index.json
+                             #   style_profile.py 通用课题组风格卡（2026-12-10 升级，同时随包进 figure-forge：支持 SVG / PDF / PNG 提边框、刻度、字体、线宽、配色与面板字母，
+                             #   导出统一 theme + data_plot 与 .mplstyle，并支持 --update 从人手精修成品图回写更新）；icons/ 89 个多层半透明科研图元 + index.json
   （技能参考）nsfc-grant-writer/  # 国家自然科学基金通用写作与三专家模拟函评内置技能（2026-12-07，2026-12-10 并入实战经验）：SKILL.md（2026–2027 新提纲硬红线、
                              #   十一项写作法则（含无预实验写法）、零幻觉核验与他稿逐条交叉核验、申请人专属决策红线与【待申请人核定】占位、函评材料禁令、三角色盲审与轻量模式）+
                              #   references/nsfc-2026-templates.md（章节骨架/图表四锚点/风险应对/切割边界表/收尾模板/文献交叉核验台账/AI 使用事实清单）+
@@ -2460,9 +2467,13 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # research_profile_context 单给流程步骤任务书「研究档案（跨项目）」一节；
                              # research_profile_papers 只读各注册项目 included.json / notes/index.json 按 DOI / 题名去重；
                              # research_profile_suggestions 找跨项目 / 反复出现的意见（只提议），research_profile_ignore 记忽略
-  research_export.rs         # 研究记录查看与三个导出（2026-11-02）：research_record_read；research_export(kind) 写「下载/ccode-exports」——
-                             # AI 使用声明草稿（中英，按记录统计工具 / 模型 / 用途）、复现包 zip（代码 / 环境 / 登记文件 / 研究记录与核验存档，
-                             # 数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、核验摘要、人机分工）；不含对话原文
+  figure_evidence.rs         # 图表证据包与合规声明聚合（2026-12-10）：只读 figures/manifest.json、figures/*/render.json 与 blender-manifest.json，
+                             # 与 figure-forge/scripts/fig_evidence.py 同口径；供 research_export 输出逐图合规明细、中英方法段与代码/源数据可用性声明、
+                             # 过程报告图表溯源表及复现包附件（课题组风格卡、图纸与期刊 Source Data 工作簿，带路径穿越校验）
+  research_export.rs         # 研究记录查看与三个导出（2026-11-02，2026-12-10 接入图级证据包）：research_record_read；research_export(kind) 写「下载/ccode-exports」——
+                             # AI 使用声明草稿（中英，按记录与图级证据包统计工具 / 模型 / 用途 / 图表方法段与可用性声明）、复现包 zip（代码 / 环境 / 登记文件 /
+                             # 风格卡 / 源数据表 / 研究记录与核验存档，数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、
+                             # 图表溯源明细、核验摘要、人机分工）；不含对话原文
   local_stats.rs             # 本机使用计数（2026-11-02）：只记次数（研究记录、采纳、核验三档、导出），存配置目录 local-stats.json；
                              # 测试态不落盘；只在反馈弹层用户勾选时随反馈发出
   logbuf.rs                  # 诊断日志环形缓冲
