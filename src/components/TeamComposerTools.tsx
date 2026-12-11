@@ -798,7 +798,7 @@ export function TeamComposerTrailingTools({
           : `语音输入（直接显示在输入框里；也可用 ${IS_MAC ? "连按两下 Fn" : "Win + H"} 系统听写）`
       }
       className={`relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-        dictating ? "bg-hover text-l1" : "text-l4 hover:bg-hover hover:text-l1"
+        dictating ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
       }`}
     >
       {dictating ? (
@@ -823,7 +823,7 @@ export function TeamComposerTrailingTools({
         onClick={onStash}
         title={hasStash ? "暂存当前内容并与暂存草稿互换" : "暂存当前草稿，先插播短句稍后放回"}
         aria-label={hasStash ? "与暂存草稿互换" : "暂存当前草稿"}
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
       >
         <Archive size={13.5} strokeWidth={1.8} aria-hidden="true" />
       </button>

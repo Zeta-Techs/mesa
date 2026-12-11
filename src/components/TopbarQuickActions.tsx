@@ -477,7 +477,7 @@ export default function TopbarQuickActions({
             className={`relative flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               meta.active
                 ? "bg-seg-sel text-l1"
-                : "text-l3 hover:bg-hover hover:text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <Icon size={15} strokeWidth={1.5} aria-hidden="true" />

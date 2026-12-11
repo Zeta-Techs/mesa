@@ -744,3 +744,28 @@ test("代码块三层表面（2026-12-08 方案 A）：深色沉于气泡之下�
   }
   assert.deepEqual(bad, [], bad.join("\n"));
 });
+
+test("顶栏工具图标激活清晰、窗口失焦柔暗，且输入框内图标在 composer 底上过 3:1", () => {
+  // 2026-12-11：修复顶栏按钮常驻偏暗（text-l3）且窗口聚焦无反馈的问题，并锁定输入框内控件对 composer 底的对比度。
+  assert.match(
+    css,
+    /\.ccode-app-shell\[data-window-inactive="true"\] \.ccode-titlebar:not\(\[data-island="expanded"\]\) \.ccode-titlebar-side \{\s*opacity:\s*0\.5\d;/,
+    "缺少窗口失焦时的顶栏柔暗规则",
+  );
+  const appSrc = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(appSrc, /data-window-inactive=\{!appInFront \? "true" : undefined\}/);
+  const composerMixP = Number(
+    /@theme \{[\s\S]*?--color-composer:\s*color-mix\(in oklab,\s*var\(--color-chat-canvas\),\s*var\(--color-l1\)\s*([\d.]+)%\)/.exec(css)?.[1] ?? 0,
+  );
+  assert.ok(composerMixP > 0);
+  const bad: string[] = [];
+  for (const t of THEMES.filter((x) => !x.light)) {
+    const v = { ...tokens(null), ...(t.id === "midnight" ? {} : tokens(t.id)) };
+    const composerBg = mixOklab(v.l1, v.canvas, composerMixP);
+    const cIcon = contrast(v.l2, composerBg);
+    const cEmptySend = contrast(v.l3, composerBg);
+    if (cIcon < 4.5) bad.push(`${t.id}: 输入框 l2 图标对 composer 底仅 ${cIcon.toFixed(2)}:1`);
+    if (cEmptySend < 3.0) bad.push(`${t.id}: 空态发送钮 l3 对 composer 底仅 ${cEmptySend.toFixed(2)}:1`);
+  }
+  assert.deepEqual(bad, [], bad.join("\n"));
+});

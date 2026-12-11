@@ -19,7 +19,6 @@ import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import type { RightPaneActive, RightPaneModule } from "../right-pane";
 import { FileTypeGlyph } from "./FileTypeMark";
-import { iconActionClass } from "./PageFrame";
 
 export interface RightPanePromotedFile {
   path: string;
@@ -473,7 +472,7 @@ export default function RightPaneTabBar({
             aria-label="添加右侧面板"
             title="按需添加工作面板（改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 后台任务）"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-              plusOpen ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+              plusOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <Plus size={14} strokeWidth={1.9} aria-hidden="true" />
@@ -490,7 +489,7 @@ export default function RightPaneTabBar({
             onClick={onPopOutFile}
             title="在新窗口打开：拆成独立系统窗口对照查看（未保存修改自动带过去）"
             aria-label="在新窗口打开"
-            className={iconActionClass}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
           >
             <AppWindow size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -500,7 +499,7 @@ export default function RightPaneTabBar({
           onClick={onToggleExpand}
           title={expanded ? "退出铺满（Esc）" : "右栏铺满（Esc 退出）"}
           aria-label={expanded ? "退出右栏铺满" : "右栏铺满"}
-          className={iconActionClass}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
         >
           {expanded ? (
             <Minimize2 size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -513,7 +512,7 @@ export default function RightPaneTabBar({
           onClick={onClosePane}
           title="收起右栏"
           aria-label="收起右栏"
-          className={iconActionClass}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
         >
           <PanelRightClose size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>

@@ -5217,7 +5217,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }
                 aria-label="工作概览"
                 className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  overviewAnchor ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                  overviewAnchor ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -5238,7 +5238,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }
                 aria-label="多栏协作桌"
                 className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  splitActive ? "bg-seg-sel text-cta" : "text-l3 hover:bg-hover hover:text-l1"
+                  splitActive ? "bg-seg-sel text-cta" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <Columns3 size={15} strokeWidth={1.6} aria-hidden="true" />
@@ -5259,7 +5259,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }
                 aria-label={rightOpen ? "收起右侧工作栏" : "展开右侧工作栏"}
                 className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  rightOpen ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                  rightOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <PanelRight size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -5277,7 +5277,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 title="更多对话操作"
                 aria-label="更多操作"
                 className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  headMenu ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                  headMenu ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <MoreHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />

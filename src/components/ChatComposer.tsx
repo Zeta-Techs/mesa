@@ -333,7 +333,7 @@ function AddMenu({
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
         className={`inline-flex size-7 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-40 ${
-          open ? "bg-hover text-l1" : "text-l3"
+          open ? "bg-hover text-l1" : "text-l2"
         }`}
         title="添加文件、引用项目文件、提示词、技能或 MCP"
         aria-label="添加"

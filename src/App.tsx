@@ -544,7 +544,7 @@ function TopbarHelpControl({
         aria-expanded={open}
         aria-haspopup="menu"
         className={`relative flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-          open ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+          open ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
         }`}
       >
         <CircleHelp size={15} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
@@ -1282,11 +1282,19 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    let cancelled = false;
     const sync = () => setAppInFront(document.hasFocus() && document.visibilityState === "visible");
     window.addEventListener("focus", sync);
     window.addEventListener("blur", sync);
     document.addEventListener("visibilitychange", sync);
+    void getCurrentWindow()
+      .isFocused()
+      .then((focused) => {
+        if (!cancelled) setAppInFront(focused);
+      })
+      .catch(() => {});
     return () => {
+      cancelled = true;
       window.removeEventListener("focus", sync);
       window.removeEventListener("blur", sync);
       document.removeEventListener("visibilitychange", sync);
@@ -2140,7 +2148,9 @@ function App() {
     let timer: number | undefined;
     void getCurrentWindow()
       .onFocusChanged(({ payload: focused }) => {
-        if (cancelled || !focused) return;
+        if (cancelled) return;
+        setAppInFront(focused);
+        if (!focused) return;
         const confirms = useAppStore
           .getState()
           .terminalRunInputs.filter((r) => r.attention === "confirm");
@@ -2649,6 +2659,7 @@ function App() {
           data-nav={collapsed ? "icons" : "expanded"}
           data-chrome={lightChrome ? "light" : "dark"}
           data-nav-hidden={chromeHidden ? "true" : undefined}
+          data-window-inactive={!appInFront ? "true" : undefined}
           /* macOS 全屏：壳改实心底（App.css 同名规则）。全屏空间里窗口后面只剩桌面壁纸，
              材质透上来的就是整面壁纸色 */
           data-fullscreen={macFullscreen ? "true" : undefined}
@@ -2716,7 +2727,7 @@ function App() {
                     onClick={cycleNavState}
                     title={collapsed ? "展开侧栏" : "收起为图标"}
                     aria-label={collapsed ? "展开侧栏" : "收起为图标"}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
                     <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
@@ -2726,7 +2737,7 @@ function App() {
                     title={`搜索对话和项目${keyHint("rail-search")}`}
                     aria-label="搜索对话和项目"
                     aria-haspopup="dialog"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
                   >
                     <NAV_ICONS.search size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
@@ -2736,7 +2747,7 @@ function App() {
                     onClick={() => stepNav(-1)}
                     title={`后退（${IS_MAC ? "⌘[" : "Alt+←"}）`}
                     aria-label="后退"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-30"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
                   >
                     <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
@@ -2746,7 +2757,7 @@ function App() {
                     onClick={() => stepNav(1)}
                     title={`前进（${IS_MAC ? "⌘]" : "Alt+→"}）`}
                     aria-label="前进"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-30"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
                   >
                     <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>

@@ -2189,6 +2189,10 @@ button.ccode-nav-island-announce:hover {
     opacity 120ms var(--ccode-motion-ease),
     visibility 0s linear;
 }
+/* 窗口退到后台时，顶栏图标与标题随原生红绿灯一同柔暗；点回 Mesa 立刻恢复清亮 */
+.ccode-app-shell[data-window-inactive="true"] .ccode-titlebar:not([data-island="expanded"]) .ccode-titlebar-side {
+  opacity: 0.56;
+}
 .ccode-titlebar[data-island="expanded"] .ccode-titlebar-side {
   opacity: 0;
   visibility: hidden;
@@ -3145,15 +3149,15 @@ select:focus-visible {
 }
 /* 没字时保持极静谧的中性轻灰块（不再亮蓝底）；有字时立刻点亮风格 A 克制主题主色 */
 .ccode-send-block[data-state="empty"] {
-  background: color-mix(in srgb, var(--color-l1) 8%, transparent);
-  color: var(--color-l4);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
-  opacity: 0.78;
+  background: color-mix(in srgb, var(--color-l1) 9%, transparent);
+  color: var(--color-l3);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 12%, transparent);
+  opacity: 0.9;
   cursor: not-allowed;
 }
 [data-theme$="-light"] .ccode-send-block[data-state="empty"] {
   background: color-mix(in srgb, var(--color-l1) 6%, transparent);
-  color: var(--color-l4);
+  color: var(--color-l3);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-l1) 10%, transparent);
 }
 .ccode-send-block[data-state="sending"] {
