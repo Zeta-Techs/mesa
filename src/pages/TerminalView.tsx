@@ -818,13 +818,13 @@ export function fireAttentionNotification(
  *  （见 terminal-palettes.ts 的 resolvePaletteId）。 */
 const XTERM_BG_FG: Record<string, { background: string; foreground: string }> =
   {
-    midnight: { background: "#0e0f12", foreground: "#b8bbc4" },
+    midnight: { background: "#101010", foreground: "#bcbcbc" },
     terracotta: { background: "#151514", foreground: "#c1bfba" },
     ayu: { background: "#141413", foreground: "#bebcb6" },
-    mocha: { background: "#131318", foreground: "#bdbecd" },
-    neutral: { background: "#111215", foreground: "#bec1ca" },
-    dracula: { background: "#121319", foreground: "#bcc0d0" },
-    shadcn: { background: "#111319", foreground: "#b8becb" },
+    mocha: { background: "#141416", foreground: "#c0c0c8" },
+    neutral: { background: "#151515", foreground: "#c1c1c1" },
+    dracula: { background: "#131316", foreground: "#bfc1ca" },
+    shadcn: { background: "#131418", foreground: "#bec2cc" },
     "midnight-light": { background: "#fbfbfb", foreground: "#434347" },
     "terracotta-light": { background: "#fefcfa", foreground: "#49423c" },
     "ayu-light": { background: "#fffdfa", foreground: "#483f35" },

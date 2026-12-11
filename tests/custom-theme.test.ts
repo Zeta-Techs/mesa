@@ -112,13 +112,13 @@ test("normalizeCustomTheme：三色齐且合法才过", () => {
   });
 });
 
-test("沉浸黑三色派生为深色，画布保持用户值，文字可读", () => {
+test("默认自定义三色派生为深色，画布与左浅右深方向保持用户值，文字可读", () => {
   const d = deriveThemeTokens(DEFAULT_CUSTOM_THEME);
   assert.equal(d.light, false);
   assert.equal(d.themeId, "custom");
-  assert.equal(d.tokens.canvas, "#131210");
+  assert.equal(d.tokens.canvas, "#151515");
   assert.equal(d.tokens.cta, "#faa8d4");
-  assert.ok(lum(rgb(d.tokens.rail)) < lum(rgb(d.tokens.canvas)));
+  assert.ok(lum(rgb(d.tokens.rail)) > lum(rgb(d.tokens.canvas)));
   assert.ok(contrast(rgb(d.tokens.l1), rgb(d.tokens.canvas)) >= 7);
   assert.ok(contrast(rgb(d.tokens.l2), rgb(d.tokens.canvas)) >= 4.5);
   assert.ok(contrast(rgb(d.tokens["cta-text"]), rgb(d.tokens.cta)) >= 4.5);
@@ -157,14 +157,21 @@ test("浅色纸面派生：rail < canvas < rail2 < strip < inset < raised，选�
   assert.ok(contrast(rgb(t["cta-text"]), rgb(t.cta)) >= 4.5);
 });
 
-test("左栏和画布同色时自动拉开，并给警告", () => {
+test("左栏和画布同色时自动拉开，并给警告；深色自选更暗左栏也保留", () => {
   const d = deriveThemeTokens({
-    rail: "#101218",
-    canvas: "#101218",
+    rail: "#151515",
+    canvas: "#151515",
     accent: "#faa8d4",
   });
-  assert.ok(lum(rgb(d.tokens.rail)) < lum(rgb(d.tokens.canvas)) - 2);
+  assert.ok(lum(rgb(d.tokens.rail)) > lum(rgb(d.tokens.canvas)) + 2);
   assert.ok(d.warnings.some((w) => w.includes("左栏")));
+  const darker = deriveThemeTokens({
+    rail: "#0b0b0b",
+    canvas: "#151515",
+    accent: "#faa8d4",
+  });
+  assert.equal(darker.tokens.rail, "#0b0b0b");
+  assert.equal(darker.warnings.length, 0);
 });
 
 test("高饱和黄强调色仍有可读按钮字", () => {

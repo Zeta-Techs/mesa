@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-11 · 七套深色主题纯中性去蓝并改为「左浅右深」布局
+
+用户并排对照 Mesa 与 Antigravity / Claude / Codex 桌面端后指出 Mesa 深色整体发蓝发闷，且左侧栏比主聊天区更黑与主流桌面端相反，拍板方案 B：① **彻底去蓝偏色**：默认「极简灰蓝」（`neutral`）与「沉浸黑」（`midnight`）全套表面与四级文字归零色偏（`R=G=B`：`neutral` 主画布 `#151515` + 侧栏 `#1e1e1e`，仅钢蓝强调点缀；`midnight` 主画布 `#101010` + 侧栏 `#1b1b1b`），「暮紫」「哥特」「灰蓝正红」同步收轻蓝紫底偏色；② **七套深色统一改为左浅右深**：由 `rail < canvas` 改为 `canvas < rail2 < rail < raised < rail-sel`（同步 `theme-swatch.ts`、`TerminalView.tsx` `XTERM_BG_FG`、`custom-theme.ts` 派生规则与 `index.html` 启动深底），浅色主题仍保留左暗右亮；③ `tests/theme-contrast.test.ts` 新增左浅右深与 `neutral`/`midnight` 零色偏硬断言防回潮。
+
 ### 2026-12-10 · 科研做图可核查合规闭环（证据包、通用课题组风格卡、声明自动汇总与防重复初筛）
 
 用户提出外部审稿人与编辑对科研图的四项核心核查（数据从哪来、做过哪些处理、像素是否被 AI 生成或改动、AI 用在哪些环节），拍板在 Mesa 现有做图技能与研究记录导出的基础上一次性补齐四块能力、不另起炉灶：① **图级证据包与期刊源数据表**：`figure-forge/scripts/fig_evidence.py` 扩展 `figures/manifest.json`（原始输入 SHA-256、处理参数、人工科学决策、逐面板像素来源分类与照片整体操作日志、软件版本、生成时刻 `output_hashes`），并提供按「一图一文件、每面板一页」导出期刊 Source Data `.xlsx`（无 `openpyxl` 时走纯标准库 OOXML）及 `--origin-pack`（Mac 友好 Origin 三行表头 CSV + 风格参数包，不重投入 Origin 私有 `.opju` 解析）；同步在 `fig_check.py` 补齐数据图「人手改过不覆盖」保护、原始输入指纹比对与面板合规校验，并在 `figure-forge/SKILL.md` 写硬科学判断必问与数据/稿件命名冲突必报；② **通用课题组风格卡**：升级 `style_profile.py` 并共享打包进 `figure-forge`，支持从已有 SVG / PDF / PNG 论文图提取数据图边框、刻度朝向、字体字号、线宽、配色与面板字母风格，同时产出 `theme` + `data_plot` 与即载 `.mplstyle`，并用 `--update` 支持人手调优成品图反哺更新风格卡；③ **桌面端导出打通**：新增 `src-tauri/src/figure_evidence.rs` 接入 `research_export.rs`，使项目设置里的 **AI 使用声明草稿 / 复现包 / 研究过程报告** 自动汇总逐图合规表、中英方法段、代码与源数据可用性声明，并将 Source Data 工作簿与风格卡一并打进复现包；④ **投稿前防手滑图像查重**：新增 `figure-forge/scripts/fig_integrity.py`（写 `.ccode/checks/fig-integrity.jsonl` 并纳入 `SCRIPT_CHECK_FILES`），查稿件重复引用、逐字节重复、8 向感知哈希缩放/翻转复用与子块裁切复用，定位明确为防误用初筛、不替代 Proofig / ImageTwin 专业图像取证模型。

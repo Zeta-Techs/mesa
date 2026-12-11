@@ -7,8 +7,8 @@ export const CUSTOM_THEME_ID = "custom";
 export const CUSTOM_LIGHT_THEME_ID = "custom-light";
 
 export const DEFAULT_CUSTOM_THEME: CustomThemeSeeds = {
-  rail: "#0c0b09",
-  canvas: "#131210",
+  rail: "#1e1e1e",
+  canvas: "#151515",
   accent: "#faa8d4",
 };
 
@@ -252,9 +252,9 @@ export function deriveThemeTokens(raw: CustomThemeSeeds): DerivedTheme {
       rail = setLum(rail, Math.max(0, Lc - 10));
       warnings.push("左栏已略微调暗，才能和内容底分开");
     }
-  } else if (lum(rail) >= Lc - 3) {
-    rail = setLum(rail, Math.max(0, Lc - 8));
-    warnings.push("左栏已略微调暗，才能和内容底分开");
+  } else if (Math.abs(lum(rail) - Lc) < 3) {
+    rail = setLum(rail, clampLum(Lc + 8));
+    warnings.push("左栏已略微提亮，才能和内容底分开");
   }
 
   const tokens = light
@@ -272,7 +272,7 @@ export function deriveThemeTokens(raw: CustomThemeSeeds): DerivedTheme {
 function deriveDark(rail: Rgb, canvas: Rgb, accent: Rgb): Record<CustomTokenKey, string> {
   const Lc = lum(canvas);
   const Lr = lum(rail);
-  const rail2 = setLum(mixRgb(rail, canvas, 0.55), clampLum(Math.max(Lr + 4, Lc + 5)));
+  const rail2 = setLum(mixRgb(rail, canvas, 0.55), clampLum(Lc + 5));
   const strip = setLum(canvas, clampLum(Lc + 12));
   const inset = setLum(canvas, clampLum(Lc + 22));
   const raised = setLum(canvas, clampLum(Lc + 36));

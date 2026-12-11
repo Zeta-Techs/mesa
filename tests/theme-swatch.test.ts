@@ -51,10 +51,10 @@ test("PRESET_THEME_SWATCHES 与 App.css 十四套主题逐字一致（单一出�
 test("沉浸黑预览色来自 @theme，不是空块", () => {
   const midnight = parseThemeSwatchesFromCss(css).midnight;
   assert.deepEqual(midnight, {
-    rail: "#070709",
-    canvas: "#0e0f12",
+    rail: "#1b1b1b",
+    canvas: "#101010",
     accent: "#f49ac8",
-    ink: "#e0e2e8",
+    ink: "#e2e2e2",
   });
 });
 

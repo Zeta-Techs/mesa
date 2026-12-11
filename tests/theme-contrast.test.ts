@@ -90,16 +90,28 @@ test("浅色浮起次序：rail < canvas < rail2 < strip < inset < raised", () =
   }
 });
 
-test("深色浮起次序：rail < canvas < rail2 < strip < inset < raised（七套同一顺序）", () => {
-  // 2026-10-24：原先四套 rail2 比画布暗、三套比画布亮，项目页（rail2 底）在不同主题里一会儿沉一会儿浮
+test("深色浮起次序与左浅右深：canvas < rail2 < strip < inset < raised 且 canvas < rail2 < rail < raised < rail-sel（七套同一顺序）", () => {
+  // 2026-12-11 用户拍板方案 B（对照 AGY / Codex / Claude）：深色左侧栏略浅于主画布与项目工作面，
+  // 浮层与侧栏选中态仍亮于侧栏；中性旗舰主题（neutral / midnight）底色与文字四档必须零蓝偏色（R=G=B）。
   for (const { id } of THEMES.filter((t) => !("light" in t))) {
     const t = { ...tokens(null), ...(id === "midnight" ? {} : tokens(id)) };
-    const order = ["rail", "canvas", "rail2", "strip", "inset", "raised"];
+    const order = ["canvas", "rail2", "strip", "inset", "raised"];
     for (let i = 0; i < order.length - 1; i++) {
       assert.ok(
         lum(t[order[i]]) < lum(t[order[i + 1]]),
         `${id}: ${order[i]} 不比 ${order[i + 1]} 暗`,
       );
+    }
+    assert.ok(lum(t.rail) > lum(t.canvas) + 7, `${id}: 深色侧栏应明显略浅于主画布（Δlum=${(lum(t.rail) - lum(t.canvas)).toFixed(1)}）`);
+    assert.ok(lum(t.rail) > lum(t.rail2), `${id}: 深色侧栏应略浅于项目工作面 rail2`);
+    assert.ok(lum(t.rail) < lum(t.raised), `${id}: 深色浮层 raised 应亮于侧栏 rail`);
+    assert.ok(lum(t["rail-sel"]) > lum(t.rail), `${id}: 深色侧栏选中行应亮于侧栏`);
+  }
+  for (const id of ["midnight", "neutral"] as const) {
+    const t = id === "midnight" ? tokens(null) : tokens(id);
+    for (const k of ["canvas", "rail", "rail2", "strip", "inset", "raised", "hairline", "field", "l1", "l2", "l3", "l4"]) {
+      const [r, g, b] = hex2rgb(t[k]);
+      assert.ok(r === g && g === b, `${id}.${k} (${t[k]}) 出现色偏，应保持纯中性 R=G=B`);
     }
   }
 });

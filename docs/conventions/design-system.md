@@ -49,8 +49,8 @@
   照搬第三方配色的主题以强调色为辨识度，文字层级按本节对比度目标调、不追官方字色；底色彩度过高时同样降（暮紫 2026-10-24 用户「太紫了」：
   深色底彩度降到约四分之一（OKLCH C≈0.008，用户追加「底色再去一些紫」）、文字降到四成，浅色底约五成半、文字五成，色相与亮度不动，只留 Mauve 强调色是紫的）。哥特同日同理（用户「底色太紫」）：底色彩度降到约三分之一（C≈0.008），只留 Dracula 粉强调。
   **深色画布亮度同一档**：画布 OKLCH L 约 0.19–0.23；陶土原 L 0.30 整体发灰发亮（用户 2026-10-24），已按其余深色的阶梯步距重排并压到 0.21。
-- 深色浮起结构 **rail < canvas < rail2 < strip < inset < raised**（2026-10-24 七套统一并写成断言：原先四套 rail2 比画布暗、三套比画布亮，
-  项目页 rail2 底在不同主题里时沉时浮；本条取代旧写法「rail/rail2/canvas/inset 逐级变亮」）；文字冷白→灰四档；每主题独立 CTA 强调色（按钮/选中用 `cta`；可操作
+  **2026-12-11 深色主题纯中性去蓝 + 左浅右深校准（用户对照 AGY / Claude / Codex 拍板方案 B）**：消除此前深色主题画布/浮层/白字整体发冷发蓝的问题，并将七套深色主题统一改为「**左侧栏略浅、主聊天画布更深**」（`canvas < rail2 < strip < inset < raised` 且 `canvas < rail2 < rail < raised < rail-sel`），视觉重心自然沉向右侧主内容区。首装默认「极简灰蓝」（`neutral`）与「沉浸黑」（`midnight`）全套底色、边线与四级文字严格归零偏色（`R=G=B`：`neutral` 画布 `#151515` + 侧栏 `#1e1e1e`，仅留钢蓝强调；`midnight` 画布 `#101010` + 侧栏 `#1b1b1b` 对齐 AGY 极深纯墨黑）；「陶土」「琥珀」同步翻转为左浅右深；「暮紫」「哥特」「灰蓝正红」同步大幅收轻蓝紫底偏色并翻转为左浅右深。自定义深色主题（`custom-theme.ts`）同步放行用户自选左浅右深或左深右浅，仅当左栏与画布明度差 `< 3` 时默认略提亮拉开。七套浅色主题保持「左栏略暗、主画布更亮」不变。`tests/theme-contrast.test.ts` 同步锁定左浅右深顺序与 `neutral`/`midnight` 零色偏断言。
+- 深色浮起结构 **canvas < rail2 < strip < inset < raised** 且 **canvas < rail2 < rail < raised < rail-sel**（2026-12-11 校准，取代旧 `rail < canvas < rail2 < strip < inset < raised`；浅色仍保持 `rail < canvas < rail2 < strip < inset < raised`）；文字中性白→灰四档；每主题独立 CTA 强调色（按钮/选中用 `cta`；可操作
   状态如「可合并」用**按钮本身的 cta 高亮**，不另挂 pill；纯状态 pill 用 inset 灰底 + 语义色小圆点）；
   **浅色浮起阶梯必须真的拉得开（v3.85）**：`canvas→strip→inset→raised` 每档亮度差 ≥4，且
   `rail < canvas < rail2 < strip < inset < raised` 次序不得破坏，`rail-sel/seg-sel/hairline/field/bubble`
