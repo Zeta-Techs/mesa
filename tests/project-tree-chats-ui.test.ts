@@ -239,10 +239,12 @@ async function renderTree(
   const { createElement: h, act, createRoot, Tree } = compiled.exports;
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
-  // 桩 store 不订阅：改了桩里的值后 rerender 一遍，组件才读到新值
+  // 桩 store 不订阅：改了桩里的值后 rerender 一遍，组件才读到新值。
+  // 树本体按 props 记忆（切对话时不陪跑），带一个每次都变的 tick 让它真的重画（真 store 靠订阅触发，不需要）
+  let tick = 0;
   const rerender = () =>
     act(async () => {
-      root.render(h(Tree, { selectedRoot: null, active: false, liftCurrent: opts.liftCurrent, onSelect: (p: string) => pages.push(`project:${p}`) }));
+      root.render(h(Tree, { selectedRoot: null, active: false, liftCurrent: opts.liftCurrent, onSelect: (p: string) => pages.push(`project:${p}`), __tick: ++tick }));
     });
   await rerender();
   // 等 list_projects 回来再渲一遍

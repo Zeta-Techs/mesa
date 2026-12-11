@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
   Archive,
@@ -39,6 +39,7 @@ import {
 import { createPortal } from "react-dom";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
+import { memoWithLatestFunctions } from "../stable-props";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
 import AgentIcon from "./AgentIcon";
@@ -209,13 +210,44 @@ const PRESSED_HOLD_MS = 1500;
 const PICK_TOGGLE_KEY = IS_MAC ? "⌘" : "Ctrl";
 const PICK_RANGE_KEY = IS_MAC ? "⇧" : "Shift";
 
-export default function ProjectTree({
+type ProjectTreeProps = {
+  selectedRoot: string | null;
+  active: boolean;
+  liftCurrent?: boolean;
+  onSelect: (repoPath: string) => void;
+  onSearchClosed?: () => void;
+};
+
+const StableProjectTreeBody = memoWithLatestFunctions(ProjectTreeBody);
+
+/**
+ * 侧栏切对话不陪跑（2026-12-11 Mesa Dev 实测）：正看着的标签与开着的标签一变，整棵项目树的派生要全部重算（开发版一次 17–25ms），
+ * 切一次对话要重算两遍，全挤在聊天画出来之前。这两样改用 useDeferredValue 交给树：切换那一帧树原样跳过，
+ * 聊天先上屏，树在随后的低优先级渲染里跟上；点下去那一行的高亮由树内 pressedChatKey 当场给，不受影响
+ */
+export default function ProjectTree(props: ProjectTreeProps) {
+  const terminalRunInputs = useDeferredValue(useAppStore((s) => s.terminalRunInputs));
+  const terminalActiveTabId = useDeferredValue(useAppStore((s) => s.terminalActiveTabId));
+  return (
+    <StableProjectTreeBody
+      {...props}
+      terminalRunInputs={terminalRunInputs}
+      terminalActiveTabId={terminalActiveTabId}
+    />
+  );
+}
+
+function ProjectTreeBody({
   selectedRoot,
   active,
   liftCurrent = false,
   onSelect,
   onSearchClosed,
+  terminalRunInputs,
+  terminalActiveTabId,
 }: {
+  terminalRunInputs: ReturnType<typeof useAppStore.getState>["terminalRunInputs"];
+  terminalActiveTabId: ReturnType<typeof useAppStore.getState>["terminalActiveTabId"];
   selectedRoot: string | null;
   /** 主区此刻就在项目页：当前课题铺选中底；在别的页时只留「当前课题」弱提示（加粗、不铺底），
    *  不和系统段的选中项抢成两处选中 */
@@ -393,7 +425,6 @@ export default function ProjectTree({
   } | null>(null);
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const pathsSig = useAppStore((s) => s.projectPaths.join("\n"));
-  const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
 
   // —— 对话挂在文件夹下面（2026-10-23 侧栏挂对话第一期，纯逻辑 sidebar-chats.ts）——
   // 对话是唯一的对象，每段只归一个文件夹；点一段进运行页能直接写，只看不起进程
@@ -569,7 +600,6 @@ export default function ProjectTree({
   );
   const page = useAppStore((s) => s.page);
   const projectPaths = useAppStore((s) => s.projectPaths);
-  const terminalActiveTabId = useAppStore((s) => s.terminalActiveTabId);
   const [chatOpenPrefs, setChatOpenPrefs] = useState<Record<string, boolean>>(() => {
     try {
       const v: unknown = JSON.parse(localStorage.getItem(CHAT_OPEN_KEY) ?? "{}");
