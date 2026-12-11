@@ -49,7 +49,6 @@ import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortc
 import ContextMenu from "../components/ContextMenu";
 import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
-import { FileTypeGlyph } from "../components/FileTypeMark";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
 import {
   ChatStopIcon,
@@ -84,6 +83,11 @@ import {
   type RightPaneState,
 } from "../right-pane";
 import RightPaneTabBar, { type RightPaneLiveSummary } from "../components/RightPaneTabBar";
+import RightPaneFileBar, {
+  PreviewBreadcrumbPill,
+  PreviewTrailingControls,
+  RightPaneSecondaryFileTabs,
+} from "../components/RightPaneFileBar";
 import RightPaneOverview from "../components/RightPaneOverview";
 import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
@@ -162,8 +166,6 @@ import {
   AppWindow,
   ArrowLeft,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Columns2,
   Columns3,
   Copy,
@@ -173,7 +175,6 @@ import {
   EyeOff,
   FolderOpen,
   FolderPlus,
-  FolderTree,
   GitFork,
   History,
   LayoutList,
@@ -596,22 +597,42 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     return Math.max(RIGHT_PANEL_MIN_WIDTH, width);
   });
   const [rightExpanded, setRightExpanded] = useState(false);
+  const chromeHidden = useAppStore((s) => s.chromeHidden);
+  const [assistantDocked, setAssistantDocked] = useState(false);
   const terminalRootRef = useRef<HTMLDivElement>(null);
-  // 方案 C 单层贯通顶栏：对话标题与右上三键直接 portal 进 App 顶栏槽位，不再在主画布里叠第二层 h-9 栏
+  // 方案 C 单层贯通顶栏：对话标题、右上动作与右栏顶条直接 portal 进 App 42px 顶栏槽位，不再叠第二层栏
   const [titlebarSlots, setTitlebarSlots] = useState<{
     title: HTMLElement | null;
     actions: HTMLElement | null;
-  }>({ title: null, actions: null });
+    rightPane: HTMLElement | null;
+  }>({ title: null, actions: null, rightPane: null });
   useLayoutEffect(() => {
     if (!visible) {
-      setTitlebarSlots((cur) => (cur.title || cur.actions ? { title: null, actions: null } : cur));
+      setTitlebarSlots((cur) =>
+        cur.title || cur.actions || cur.rightPane
+          ? { title: null, actions: null, rightPane: null }
+          : cur,
+      );
       return;
     }
     const title = document.getElementById("ccode-titlebar-chat-title");
     const actions = document.getElementById("ccode-titlebar-chat-actions");
+    const rightPane = document.getElementById("ccode-titlebar-right-pane");
     setTitlebarSlots((cur) =>
-      cur.title === title && cur.actions === actions ? cur : { title, actions },
+      cur.title === title && cur.actions === actions && cur.rightPane === rightPane
+        ? cur
+        : { title, actions, rightPane },
     );
+    const dockEl = document.getElementById("ccode-assistant-dock");
+    if (!dockEl || typeof ResizeObserver === "undefined") {
+      setAssistantDocked(Boolean(dockEl && dockEl.clientWidth > 0));
+      return;
+    }
+    const syncDock = () => setAssistantDocked(dockEl.clientWidth > 0);
+    const ro = new ResizeObserver(syncDock);
+    ro.observe(dockEl);
+    syncDock();
+    return () => ro.disconnect();
   }, [visible]);
   // 两块宽度（run-layout.ts）：右栏宽度是偏好，实际宽度按运行页总宽现算，地方不够时只压右栏
   const [rootWidth, setRootWidth] = useState(() => window.innerWidth);
@@ -1850,11 +1871,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setFilesViewPref("tree");
   }
 
-  /** 关掉预览标签回到树；有未保存改动先确认 */
-  async function closePreviewTab() {
-    await closePreviewItem();
-  }
-
   const [previewMoreMenu, setPreviewMoreMenu] = useState<{ x: number; y: number } | null>(null);
   // 「⋯ 更多菜单」里的沉浸阅读：与文件树 / FilePreviewEditor 同口径，只有 PDF 或配得上 PDF 的 md 才显示
   const previewNotePaired = useNotePaired(
@@ -1928,15 +1944,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }).catch((e) => toast(`无法打开独立窗口：${String(e)}`, "error"));
   }
 
-  /** 文件窗格「树与预览左右并排」开关；右栏还窄时顺手拉宽（并排至少要放下树栏 + 预览栏） */
+  /** 文件窗格「右侧文件树」开关：预览在左、文件树在最右边缘，一点展开/收起；右栏还窄时顺手拉宽 */
   function toggleFilesSplit() {
     const next = !filesSplit;
     setFilesSplit(next);
     safeLocalSet(FILES_SPLIT_KEY, next ? "1" : "0");
+    if (preview) setFilesViewPref("preview");
     if (next && layout.right < filesTreeWidth + FILES_PREVIEW_MIN_WIDTH + 40) expandRight();
   }
 
-  /** 并排时拖树栏右缘调宽（预览栏至少留 FILES_PREVIEW_MIN_WIDTH） */
+  /** 并排时拖最右侧文件树左缘调宽（向左拖拉宽树栏，预览栏至少留 FILES_PREVIEW_MIN_WIDTH） */
   function startFilesTreeResize(event: React.PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -1949,12 +1966,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           Math.min(w, Math.max(FILES_TREE_MIN_WIDTH, layout.right - FILES_PREVIEW_MIN_WIDTH)),
         ),
       );
-    const onMove = (e: PointerEvent) => setFilesTreeWidth(clampW(startWidth + e.clientX - startX));
+    const onMove = (e: PointerEvent) => setFilesTreeWidth(clampW(startWidth + startX - e.clientX));
     const onUp = (e: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
-      const final = clampW(startWidth + e.clientX - startX);
+      const final = clampW(startWidth + startX - e.clientX);
       setFilesTreeWidth(final);
       safeLocalSet(FILES_TREE_WIDTH_KEY, String(final));
     };
@@ -6016,618 +6033,521 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           <span className="absolute inset-y-0 left-0.5 w-0.5 bg-transparent transition-colors group-hover:bg-field" />
         </div>
       )}
-      <div
-        ref={rightPaneRef}
-        style={rightOpen ? { width: layout.right } : undefined}
-        className={
-          rightOpen
-            ? "-mt-px flex min-h-0 shrink-0 flex-col border-l border-hairline bg-strip/60"
-            : "hidden"
-        }
-      >
-        <RightPaneTabBar
-          tabs={rightPane.tabs}
-          active={rightActive}
-          expanded={rightExpanded}
-          summary={rightPaneSummary}
-          onSelectTab={(mod) => openRightModule(mod)}
-          onCloseTab={closeRightModuleTab}
-          onAddModule={(mod) => openRightModule(mod)}
-          onToggleExpand={toggleRightExpanded}
-          onClosePane={closeRightPanel}
-        />
-
-        {/* 空态启动页（所有标签关完或首次空态打开右栏） */}
-        {rightActive === "empty" && (
-          <RightPaneLauncher
-            cwd={activeCwd}
-            cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
+      {(() => {
+        const previewList = openPreviews.length > 0 ? openPreviews : preview ? [preview] : [];
+        const promotedFileTabs =
+          rightPane.tabs.length === 1 &&
+          rightPane.tabs[0] === "files" &&
+          rightActive === "files" &&
+          previewList.length > 0;
+        const rightPaneInTitlebar = Boolean(
+          visible && rightOpen && !chromeHidden && !assistantDocked && titlebarSlots.rightPane,
+        );
+        const selectPromotedFile = (item: { path: string; name: string; root?: string | null }) => {
+          if (preview && samePath(item.path, preview.path, IS_WINDOWS)) {
+            if (previewVersionsPath === item.path) setPreviewVersionsPath(null);
+            setFilesViewPref("preview");
+            return;
+          }
+          openPreview(item.path, item.name, item.root ?? activeCwd);
+        };
+        const rightTabBarNode = (
+          <RightPaneTabBar
+            tabs={rightPane.tabs}
+            active={rightActive}
+            expanded={rightExpanded}
             summary={rightPaneSummary}
-            touchedFiles={sessionTouchedFiles}
-            onOpenModule={(mod) => openRightModule(mod)}
-            onOpenFile={(absPath, name) =>
-              openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))
+            integrated={rightPaneInTitlebar}
+            widthPx={
+              rightPaneInTitlebar
+                ? IS_WINDOWS
+                  ? Math.max(120, layout.right - 138)
+                  : layout.right
+                : undefined
             }
-            onOpenUrl={openPreviewUrl}
+            promotedFiles={previewList}
+            activeFilePath={preview?.path ?? null}
+            dirtyFilePath={preview && previewDirty ? preview.path : null}
+            onSelectFile={selectPromotedFile}
+            onCloseFile={(path) => void closePreviewItem(path)}
+            onPopOutFile={preview ? () => void popOutPreviewToWindow() : undefined}
+            onSelectTab={(mod) => openRightModule(mod)}
+            onCloseTab={closeRightModuleTab}
+            onAddModule={(mod) => openRightModule(mod)}
+            onToggleExpand={toggleRightExpanded}
+            onClosePane={closeRightPanel}
           />
-        )}
-
-        {/* 文件模块：树与多文件预览（支持单看 / 左右并排 / 独立窗口 / 文件版本） */}
-        {(() => {
-          const effectiveFilesTreeWidth = Math.max(
-            FILES_TREE_MIN_WIDTH,
-            Math.min(
-              filesTreeWidth,
-              Math.max(FILES_TREE_MIN_WIDTH, layout.right - FILES_PREVIEW_MIN_WIDTH),
-            ),
-          );
-          const previewKind = preview ? projectFilePreviewKind(preview.path) : null;
-          const previewEffectiveRoot = preview
-            ? previewRoot(preview.path, preview.root ?? activeCwd, IS_WINDOWS)
-            : activeCwd;
-          const isBinaryPreview =
-            previewKind !== null && previewKind !== "text" && previewKind !== "notebook";
-          const showPreviewHeader = Boolean(preview && (filesView === "preview" || filesSideBySide));
-          const previewList = openPreviews.length > 0 ? openPreviews : preview ? [preview] : [];
-          return (
+        );
+        const effectiveFilesTreeWidth = Math.max(
+          FILES_TREE_MIN_WIDTH,
+          Math.min(
+            filesTreeWidth,
+            Math.max(FILES_TREE_MIN_WIDTH, layout.right - FILES_PREVIEW_MIN_WIDTH),
+          ),
+        );
+        const previewKind = preview ? projectFilePreviewKind(preview.path) : null;
+        const previewEffectiveRoot = preview
+          ? previewRoot(preview.path, preview.root ?? activeCwd, IS_WINDOWS)
+          : activeCwd;
+        const isBinaryPreview =
+          previewKind !== null && previewKind !== "text" && previewKind !== "notebook";
+        const openPreviewExternal = () => {
+          if (!preview) return;
+          void invoke("open_in_system", {
+            path: preview.path,
+            root: previewEffectiveRoot,
+          }).catch((e) => toast(String(e), "error"));
+        };
+        const togglePreviewMore = (anchor: { x: number; y: number }) =>
+          setPreviewMoreMenu((cur) => (cur ? null : anchor));
+        const returnFromVersions = () => {
+          if (preview && previewVersionsPath === preview.path) {
+            setPreviewVersionsPath(null);
+          }
+          setFilesViewPref("preview");
+        };
+        return (
+          <>
+            {rightPaneInTitlebar && createPortal(rightTabBarNode, titlebarSlots.rightPane!)}
             <div
+              ref={rightPaneRef}
+              style={rightOpen ? { width: layout.right } : undefined}
               className={
-                rightActive === "files" ? "flex min-h-0 flex-1 flex-col" : "hidden"
+                rightOpen
+                  ? `${rightPaneInTitlebar ? "" : "-mt-px "}flex min-h-0 shrink-0 flex-col border-l border-hairline bg-strip/60`
+                  : "hidden"
               }
             >
-              {showPreviewHeader && preview && (
-                <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline bg-strip px-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (filesSideBySide) {
-                        setFilesSplit(false);
-                        safeLocalSet(FILES_SPLIT_KEY, "0");
-                      }
-                      setFilesViewPref("tree");
-                    }}
-                    aria-pressed={!filesSideBySide && filesView === "tree"}
-                    title={filesSideBySide ? "退出并排，全宽查看文件树" : "返回文件树"}
-                    aria-label={filesSideBySide ? "退出并排，查看文件树" : "返回文件树"}
-                    className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
-                      !filesSideBySide && filesView === "tree"
-                        ? "bg-seg-sel text-l1"
-                        : "text-l3 hover:bg-hover hover:text-l1"
-                    }`}
-                  >
-                    <FolderTree size={13} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
+              {!rightPaneInTitlebar && rightTabBarNode}
 
-                  {previewList.length > 1 ? (
-                    <div
-                      role="tablist"
-                      aria-label="已打开的文件"
-                      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
-                    >
-                      {previewList.map((item) => {
-                        const isActiveFile = samePath(item.path, preview.path, IS_WINDOWS);
-                        return (
-                          <div
-                            key={item.path}
-                            role="tab"
-                            aria-selected={isActiveFile}
-                            className={`group/ftab flex h-6 max-w-[11rem] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-xs transition-colors ${
-                              isActiveFile
-                                ? "border border-field bg-canvas text-l1"
-                                : "text-l3 hover:bg-hover hover:text-l1"
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isActiveFile) {
-                                  if (previewVersionsPath === item.path) setPreviewVersionsPath(null);
-                                  setFilesViewPref("preview");
-                                  return;
-                                }
-                                openPreview(item.path, item.name, item.root ?? activeCwd);
-                              }}
-                              title={item.path}
-                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                            >
-                              <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center">
-                                <FileTypeGlyph path={item.path} size={12} />
-                              </span>
-                              <span className={`min-w-0 truncate ${isActiveFile ? "font-medium" : ""}`}>
-                                {item.name}
-                              </span>
-                              {isActiveFile && previewDirty && (
-                                <span
-                                  className="size-1.5 shrink-0 rounded-full bg-warn-text"
-                                  title="有未保存的修改"
-                                  aria-label="有未保存的修改"
-                                />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void closePreviewItem(item.path);
-                              }}
-                              title={`关闭 ${item.name}`}
-                              aria-label={`关闭 ${item.name}`}
-                              className={`flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 transition-opacity hover:bg-hover hover:text-l1 ${
-                                isActiveFile
-                                  ? "opacity-75 hover:opacity-100"
-                                  : "opacity-0 group-hover/ftab:opacity-100 focus-visible:opacity-100"
-                              }`}
-                            >
-                              <X size={11} strokeWidth={1.8} aria-hidden="true" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <>
-                      <span className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md pl-1.5 pr-1 text-xs text-l1">
-                        <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center">
-                          <FileTypeGlyph path={preview.path} size={13} />
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (previewVersionsPath === preview.path) {
-                              setPreviewVersionsPath(null);
-                            }
-                            setFilesViewPref("preview");
-                          }}
-                          title={
-                            previewVersionsPath === preview.path
-                              ? `${preview.path}（点击返回文件预览）`
-                              : preview.path
-                          }
-                          className="min-w-0 truncate font-medium"
-                        >
-                          {preview.name}
-                        </button>
-                        {previewDirty && (
-                          <span
-                            className="size-1.5 shrink-0 rounded-full bg-warn-text"
-                            title="有未保存的修改"
-                            aria-label="有未保存的修改"
-                          />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void closePreviewTab()}
-                          title="关闭预览，回到文件树"
-                          aria-label="关闭预览"
-                          className="flex size-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
-                        >
-                          <X size={12} strokeWidth={1.8} aria-hidden="true" />
-                        </button>
-                      </span>
-                      {previewFiles.length > 1 && (() => {
-                        const idx = previewFiles.findIndex((f) => samePath(f.path, preview.path, IS_WINDOWS));
-                        return (
-                          <span className="flex shrink-0 items-center gap-0.5 text-micro text-l4">
-                            <button
-                              type="button"
-                              onClick={() => switchPreview(-1)}
-                              disabled={idx <= 0}
-                              aria-label="上一个文件"
-                              className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                              title={IS_MAC ? "上一个文件（⌥↑）" : "上一个文件（Alt+↑）"}
-                            >
-                              <ChevronUp size={12} strokeWidth={1.8} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => switchPreview(1)}
-                              disabled={idx < 0 || idx >= previewFiles.length - 1}
-                              aria-label="下一个文件"
-                              className="flex size-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-l1 disabled:opacity-30"
-                              title={IS_MAC ? "下一个文件（⌥↓）" : "下一个文件（Alt+↓）"}
-                            >
-                              <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
-                            </button>
-                            {idx >= 0 && (
-                              <span className="px-0.5 tabular-nums">
-                                {idx + 1}/{previewFiles.length}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })()}
-                    </>
-                  )}
-
-                  <span className="ml-auto flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => void popOutPreviewToWindow()}
-                      title="在新窗口打开：拆成独立系统窗口对照查看（未保存修改自动带过去）"
-                      aria-label="在新窗口打开"
-                      className="flex size-6 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
-                    >
-                      <AppWindow size={13} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleFilesSplit}
-                      aria-pressed={filesSplit}
-                      title={
-                        filesSplit
-                          ? "树与预览改回一次看一个"
-                          : "树与预览左右并排（左边是树、右边是预览）"
-                      }
-                      aria-label={filesSplit ? "取消左右并排" : "树与预览左右并排"}
-                      className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                        filesSplit ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-                      }`}
-                    >
-                      <Columns2 size={13} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-haspopup="menu"
-                      aria-expanded={previewMoreMenu !== null}
-                      aria-label="更多文件操作"
-                      title="更多操作（文件版本、用系统默认应用打开、复制路径…）"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        setPreviewMoreMenu((cur) => (cur ? null : { x: r.right, y: r.bottom + 4 }));
-                      }}
-                      className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                        previewMoreMenu ? "bg-hover text-l1" : "text-l3 hover:text-l1"
-                      }`}
-                    >
-                      <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  </span>
-                </div>
-              )}
-
-              {previewMoreMenu && preview && (
-                <ContextMenu
-                  x={previewMoreMenu.x}
-                  y={previewMoreMenu.y}
-                  alignRight
-                  onClose={() => setPreviewMoreMenu(null)}
-                  items={[
-                    {
-                      label: rightExpanded ? "退出右栏铺满" : "右栏铺满",
-                      icon: rightExpanded ? Minimize2 : Maximize2,
-                      onSelect: toggleRightExpanded,
-                    },
-                    {
-                      label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本",
-                      icon: History,
-                      onSelect: () => void togglePreviewVersions(),
-                    },
-                    ...(/\.pdf$/i.test(preview.path) || previewNotePaired
-                      ? [
-                          {
-                            label: "沉浸阅读",
-                            icon: BookOpen,
-                            onSelect: () =>
-                              void (/\.pdf$/i.test(preview.path)
-                                ? openReaderForPdf(preview.path)
-                                : openReaderForNote(preview.path)),
-                          },
-                        ]
-                      : []),
-                    { separator: true },
-                    {
-                      label: "用系统默认应用打开",
-                      icon: ExternalLink,
-                      onSelect: () =>
-                        void invoke("open_in_system", {
-                          path: preview.path,
-                          root: previewEffectiveRoot,
-                        }).catch((e) => toast(String(e), "error")),
-                    },
-                    {
-                      label: revealFolderLabel(IS_MAC, IS_WINDOWS),
-                      icon: FolderOpen,
-                      onSelect: () =>
-                        void invoke("reveal_in_folder", { path: preview.path }).catch((e) =>
-                          toast(String(e), "error"),
-                        ),
-                    },
-                    {
-                      label: "复制路径",
-                      icon: Copy,
-                      onSelect: () =>
-                        void navigator.clipboard
-                          .writeText(preview.path)
-                          .catch(() => toast("复制路径失败", "error")),
-                    },
-                  ]}
+              {/* 空态启动页（所有标签关完或首次空态打开右栏） */}
+              {rightActive === "empty" && (
+                <RightPaneLauncher
+                  cwd={activeCwd}
+                  cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
+                  summary={rightPaneSummary}
+                  touchedFiles={sessionTouchedFiles}
+                  onOpenModule={(mod) => openRightModule(mod)}
+                  onOpenFile={(absPath, name) =>
+                    openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))
+                  }
+                  onOpenUrl={openPreviewUrl}
                 />
               )}
 
+              {/* 文件模块：预览居左紧贴聊天、文件树退居最右边缘并支持一键收起 */}
               <div
                 className={
-                  filesSideBySide
-                    ? "flex min-h-0 flex-1 flex-row"
-                    : "flex min-h-0 flex-1 flex-col"
+                  rightActive === "files" ? "flex min-h-0 flex-1 flex-col" : "hidden"
                 }
               >
+                {!promotedFileTabs && preview && previewList.length > 1 && (
+                  <RightPaneSecondaryFileTabs
+                    files={previewList}
+                    activePath={preview.path}
+                    dirty={previewDirty}
+                    onSelect={selectPromotedFile}
+                    onClose={(p) => void closePreviewItem(p)}
+                    onPopOut={() => void popOutPreviewToWindow()}
+                  />
+                )}
+
+                {previewMoreMenu && preview && (
+                  <ContextMenu
+                    x={previewMoreMenu.x}
+                    y={previewMoreMenu.y}
+                    alignRight
+                    onClose={() => setPreviewMoreMenu(null)}
+                    items={[
+                      {
+                        label: "在新窗口打开",
+                        icon: AppWindow,
+                        onSelect: () => void popOutPreviewToWindow(),
+                      },
+                      {
+                        label: rightExpanded ? "退出右栏铺满" : "右栏铺满",
+                        icon: rightExpanded ? Minimize2 : Maximize2,
+                        onSelect: toggleRightExpanded,
+                      },
+                      {
+                        label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本",
+                        icon: History,
+                        onSelect: () => void togglePreviewVersions(),
+                      },
+                      ...(/\.pdf$/i.test(preview.path) || previewNotePaired
+                        ? [
+                            {
+                              label: "沉浸阅读",
+                              icon: BookOpen,
+                              onSelect: () =>
+                                void (/\.pdf$/i.test(preview.path)
+                                  ? openReaderForPdf(preview.path)
+                                  : openReaderForNote(preview.path)),
+                            },
+                          ]
+                        : []),
+                      { separator: true },
+                      {
+                        label: "用系统默认应用打开",
+                        icon: ExternalLink,
+                        onSelect: openPreviewExternal,
+                      },
+                      {
+                        label: revealFolderLabel(IS_MAC, IS_WINDOWS),
+                        icon: FolderOpen,
+                        onSelect: () =>
+                          void invoke("reveal_in_folder", { path: preview.path }).catch((e) =>
+                            toast(String(e), "error"),
+                          ),
+                      },
+                      {
+                        label: "复制路径",
+                        icon: Copy,
+                        onSelect: () =>
+                          void navigator.clipboard
+                            .writeText(preview.path)
+                            .catch(() => toast("复制路径失败", "error")),
+                      },
+                    ]}
+                  />
+                )}
+
                 <div
-                  style={filesSideBySide ? { width: effectiveFilesTreeWidth } : undefined}
                   className={
                     filesSideBySide
-                      ? "relative flex min-h-0 shrink-0 flex-col border-r border-hairline"
-                      : filesView === "tree"
-                        ? "flex min-h-0 flex-1 flex-col"
+                      ? "flex min-h-0 flex-1 flex-row"
+                      : "flex min-h-0 flex-1 flex-col"
+                  }
+                >
+                  {/* 左侧（紧贴聊天）：文件预览区 */}
+                  <div
+                    className={
+                      filesSideBySide || filesView === "preview"
+                        ? "flex min-h-0 min-w-0 flex-1 flex-col"
                         : "hidden"
-                  }
-                >
-                  {filesSideBySide && (
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label="调整文件树宽度"
-                      title="拖动调整树的宽度"
-                      onPointerDown={startFilesTreeResize}
-                      className="group absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize"
-                    >
-                      <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-field" />
-                    </div>
-                  )}
-                  <FileTree
-                    cwd={activeCwd}
-                    showHidden={showHidden}
-                    onShowHidden={setShowHidden}
-                    refreshKey={refreshKey}
-                    activePath={preview?.path ?? null}
-                    watchActive={visible}
-                    onOpenFile={openPreview}
-                    onOpenTerminal={openTerminalAt}
-                    onFsEvent={bumpFsChangeTick}
-                    onRootChange={closePreviewForRootChange}
-                    onRootNavigated={setTreeRoot}
-                    onPathMutated={handleTreePathMutated}
-                    onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
-                    onOpenReader={(path) =>
-                      void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))
                     }
-                    actions={
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setShowHidden((v) => !v)}
-                          title={showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件与缓存目录（. / __pycache__ / node_modules）"}
-                          aria-label={showHidden ? "不显示隐藏文件" : "显示隐藏文件"}
-                          aria-pressed={showHidden}
-                          className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover ${
-                            showHidden ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
-                          }`}
-                        >
-                          {showHidden ? <EyeOff size={14} strokeWidth={1.8} /> : <Eye size={14} strokeWidth={1.8} />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRefreshKey((k) => k + 1)}
-                          title="刷新文件树"
-                          aria-label="刷新文件树"
-                          className={iconActionClass}
-                        >
-                          <RefreshCw size={14} strokeWidth={1.8} />
-                        </button>
-                      </>
-                    }
-                  />
-                </div>
-                <div
-                  className={
-                    filesSideBySide || filesView === "preview"
-                      ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                      : "hidden"
-                  }
-                >
-                  {preview ? (
-                    <Suspense
-                      fallback={
-                        <div className="min-h-0 flex-1 px-4">
-                          <LoadingRows />
-                        </div>
-                      }
-                    >
-                      {previewVersionsPath === preview.path ? (
-                        <FileVersionsPanel
-                          root={previewEffectiveRoot}
-                          path={preview.path}
-                          onClose={() => {
-                            setPreviewVersionsPath(null);
-                            setFilesViewPref("preview");
-                          }}
-                        />
-                      ) : (
-                        <>
-                          {isBinaryPreview && (
-                            <div className="flex h-8 shrink-0 items-center justify-end gap-2 border-b border-hairline bg-strip px-3 text-xs empty:hidden">
-                              {focusedId && isVisualCheckableKind(previewKind) && (
-                                <button
-                                  type="button"
-                                  disabled={visualCheckingPath !== null}
-                                  onClick={() => void runDocVisualCheck(preview.path, previewEffectiveRoot)}
-                                  title="将文档前 8 页渲染为高清图片并交给当前 AI 逐页排查排版、公式、表格与遮挡问题"
-                                  className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
-                                >
-                                  <Eye size={13} strokeWidth={1.8} />
-                                  {visualCheckingPath === preview.path ? "渲染中…" : "视觉自检"}
-                                </button>
-                              )}
-                              {focusedId && isDataPeekPath(preview.path) && (
-                                <button
-                                  type="button"
-                                  disabled={dataPeekingPath !== null}
-                                  onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
-                                  title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
-                                  className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
-                                >
-                                  <Search size={13} strokeWidth={1.8} />
-                                  {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
-                                </button>
-                              )}
-                              <FileVersionsButton
-                                root={previewEffectiveRoot}
-                                path={preview.path}
-                                refreshKey={String(refreshKey)}
-                                variant="toolbar"
-                                onOpen={togglePreviewVersions}
-                              />
-                            </div>
-                          )}
-                          {((visualCheckErr && visualCheckErr.path === preview.path) ||
-                            (dataPeekErr && dataPeekErr.path === preview.path)) && (() => {
-                            const activeErr =
-                              visualCheckErr && visualCheckErr.path === preview.path
-                                ? {
-                                    message: visualCheckErr.message,
-                                    showDiag: isMissingDepVisualError(visualCheckErr.message),
-                                    clear: () => setVisualCheckErr(null),
-                                  }
-                                : {
-                                    message: dataPeekErr!.message,
-                                    showDiag: isMissingDepDataPeekError(dataPeekErr!.message),
-                                    clear: () => setDataPeekErr(null),
-                                  };
-                            return (
-                              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
-                                <span className="min-w-0 flex-1 break-words">{activeErr.message}</span>
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  {activeErr.showDiag && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        useAppStore.getState().setSettingsSectionReq("diag");
-                                        setPage("settings");
-                                      }}
-                                      className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
-                                    >
-                                      去依赖体检
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={activeErr.clear}
-                                    aria-label="关闭提示"
-                                    className="flex h-5 w-5 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
-                                  >
-                                    <X size={12} strokeWidth={1.8} />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          {previewKind === "pdf" ? (
-                            <PdfContinuousView
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                              maxFitMultiplier={1.5}
-                              onAskAi={askAiFromPdf}
-                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
-                              onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
-                              onOrganize={organizePdfExcerpt}
-                              onOpenReader={() => void openReaderForPdf(preview.path)}
-                            />
-                          ) : previewKind === "docx" ? (
-                            <DocxPreview
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                              onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
-                            />
-                          ) : previewKind === "slides" ? (
-                            <SlidesPreview
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                            />
-                          ) : previewKind === "xlsx" ? (
-                            <XlsxPreview
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                              compact
-                            />
-                          ) : previewKind === "legacy-doc" ? (
-                            <UnsupportedPreview
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                              convertible
-                              hint="旧版 Office 或 OpenDocument 文档：用 Word / PowerPoint 另存为 .docx / .pptx 后可以在这里预览。"
-                            />
-                          ) : previewKind === "image" ? (
-                            <ImagePreview
-                              path={preview.path}
-                              cwdHint={previewEffectiveRoot}
-                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
-                              onEditInChat={focusedId ? (mode) => editPreviewImageInChat(preview.path, "", mode) : undefined}
-                            />
-                          ) : (
-                            <FilePreviewEditor
+                  >
+                    {preview ? (
+                      <Suspense
+                        fallback={
+                          <div className="min-h-0 flex-1 px-4">
+                            <LoadingRows />
+                          </div>
+                        }
+                      >
+                        {previewVersionsPath === preview.path ? (
+                          <>
+                            <RightPaneFileBar
                               path={preview.path}
                               root={previewEffectiveRoot}
-                              hideFileName
-                              folderTick={fsChangeTick}
-                              trailing={
-                                <>
-                                  {focusedId && isDataPeekPath(preview.path) && (
+                              dirty={previewDirty}
+                              onBreadcrumbClick={returnFromVersions}
+                              onOpenExternal={openPreviewExternal}
+                              moreOpen={previewMoreMenu !== null}
+                              onToggleMore={togglePreviewMore}
+                              treeVisible={filesSideBySide}
+                              onToggleTree={toggleFilesSplit}
+                            />
+                            <FileVersionsPanel
+                              root={previewEffectiveRoot}
+                              path={preview.path}
+                              onClose={() => {
+                                setPreviewVersionsPath(null);
+                                setFilesViewPref("preview");
+                              }}
+                            />
+                          </>
+                        ) : (
+                          <>
+                            {isBinaryPreview && (
+                              <RightPaneFileBar
+                                path={preview.path}
+                                root={previewEffectiveRoot}
+                                dirty={previewDirty}
+                                isImage={previewKind === "image"}
+                                inlineAnnotating={Boolean(focusedId && focusedSurfaceMode === "chat")}
+                                onEditImageInChat={
+                                  focusedId && previewKind === "image"
+                                    ? (mode) => editPreviewImageInChat(preview.path, "", mode)
+                                    : undefined
+                                }
+                                extraActions={
+                                  <>
+                                    {focusedId && isVisualCheckableKind(previewKind) && (
+                                      <button
+                                        type="button"
+                                        disabled={visualCheckingPath !== null}
+                                        onClick={() => void runDocVisualCheck(preview.path, previewEffectiveRoot)}
+                                        title="将文档前 8 页渲染为高清图片并交给当前 AI 逐页排查排版、公式、表格与遮挡问题"
+                                        className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                      >
+                                        <Eye size={13} strokeWidth={1.8} />
+                                        {visualCheckingPath === preview.path ? "渲染中…" : "视觉自检"}
+                                      </button>
+                                    )}
+                                    {focusedId && isDataPeekPath(preview.path) && (
+                                      <button
+                                        type="button"
+                                        disabled={dataPeekingPath !== null}
+                                        onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
+                                        title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
+                                        className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                      >
+                                        <Search size={13} strokeWidth={1.8} />
+                                        {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
+                                      </button>
+                                    )}
+                                    <FileVersionsButton
+                                      root={previewEffectiveRoot}
+                                      path={preview.path}
+                                      refreshKey={String(refreshKey)}
+                                      variant="toolbar"
+                                      onOpen={togglePreviewVersions}
+                                    />
+                                  </>
+                                }
+                                onOpenExternal={openPreviewExternal}
+                                moreOpen={previewMoreMenu !== null}
+                                onToggleMore={togglePreviewMore}
+                                treeVisible={filesSideBySide}
+                                onToggleTree={toggleFilesSplit}
+                              />
+                            )}
+                            {((visualCheckErr && visualCheckErr.path === preview.path) ||
+                              (dataPeekErr && dataPeekErr.path === preview.path)) && (() => {
+                              const activeErr =
+                                visualCheckErr && visualCheckErr.path === preview.path
+                                  ? {
+                                      message: visualCheckErr.message,
+                                      showDiag: isMissingDepVisualError(visualCheckErr.message),
+                                      clear: () => setVisualCheckErr(null),
+                                    }
+                                  : {
+                                      message: dataPeekErr!.message,
+                                      showDiag: isMissingDepDataPeekError(dataPeekErr!.message),
+                                      clear: () => setDataPeekErr(null),
+                                    };
+                              return (
+                                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
+                                  <span className="min-w-0 flex-1 break-words">{activeErr.message}</span>
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {activeErr.showDiag && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          useAppStore.getState().setSettingsSectionReq("diag");
+                                          setPage("settings");
+                                        }}
+                                        className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                                      >
+                                        去依赖体检
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
-                                      disabled={dataPeekingPath !== null}
-                                      onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
-                                      title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
-                                      className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                      onClick={activeErr.clear}
+                                      aria-label="关闭提示"
+                                      className="flex h-5 w-5 items-center justify-center rounded text-l3 transition-colors hover:bg-hover hover:text-l1"
                                     >
-                                      <Search size={13} strokeWidth={1.8} />
-                                      {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
+                                      <X size={12} strokeWidth={1.8} />
                                     </button>
-                                  )}
-                                  <FileVersionsButton
-                                    root={previewEffectiveRoot}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                            {previewKind === "pdf" ? (
+                              <PdfContinuousView
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                                maxFitMultiplier={1.5}
+                                onAskAi={askAiFromPdf}
+                                chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
+                                onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
+                                onOrganize={organizePdfExcerpt}
+                                onOpenReader={() => void openReaderForPdf(preview.path)}
+                              />
+                            ) : previewKind === "docx" ? (
+                              <DocxPreview
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                                onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
+                              />
+                            ) : previewKind === "slides" ? (
+                              <SlidesPreview
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                              />
+                            ) : previewKind === "xlsx" ? (
+                              <XlsxPreview
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                                compact
+                              />
+                            ) : previewKind === "legacy-doc" ? (
+                              <UnsupportedPreview
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                                convertible
+                                hint="旧版 Office 或 OpenDocument 文档：用 Word / PowerPoint 另存为 .docx / .pptx 后可以在这里预览。"
+                              />
+                            ) : previewKind === "image" ? (
+                              <ImagePreview
+                                path={preview.path}
+                                cwdHint={previewEffectiveRoot}
+                                hideName
+                                hideToolbar
+                                chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
+                                onEditInChat={focusedId ? (mode) => editPreviewImageInChat(preview.path, "", mode) : undefined}
+                              />
+                            ) : (
+                              <FilePreviewEditor
+                                path={preview.path}
+                                root={previewEffectiveRoot}
+                                hideFileName
+                                headerTall
+                                folderTick={fsChangeTick}
+                                leading={
+                                  <PreviewBreadcrumbPill
                                     path={preview.path}
-                                    refreshKey={String(refreshKey)}
-                                    variant="toolbar"
-                                    onOpen={togglePreviewVersions}
+                                    root={previewEffectiveRoot}
+                                    dirty={previewDirty}
                                   />
-                                </>
-                              }
-                              revealLine={
-                                previewReveal && previewReveal.path === preview.path
-                                  ? previewReveal.line
-                                  : null
-                              }
-                              revealNonce={
-                                previewReveal && previewReveal.path === preview.path
-                                  ? previewReveal.nonce
-                                  : undefined
-                              }
-                              onOpenFile={(absPath) =>
-                                openPreview(
-                                  absPath,
-                                  basename(absPath),
-                                  previewRoot(absPath, previewEffectiveRoot, IS_WINDOWS),
-                                )
-                              }
-                              onDirtyChange={setPreviewDirty}
-                              onDiscuss={discussMdExcerpt}
-                              chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
-                              onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
-                              onOpenReader={
-                                /\.(md|markdown)$/i.test(preview.path)
-                                  ? () => void openReaderForNote(preview.path)
-                                  : undefined
-                              }
-                            />
-                          )}
+                                }
+                                trailing={
+                                  <>
+                                    {focusedId && isDataPeekPath(preview.path) && (
+                                      <button
+                                        type="button"
+                                        disabled={dataPeekingPath !== null}
+                                        onClick={() => void runDataPeek(preview.path, previewEffectiveRoot)}
+                                        title="流式只读探查行列数、字段类型、缺失率、数值分布与样例行并发给当前 AI（不改动原文件）"
+                                        className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                      >
+                                        <Search size={13} strokeWidth={1.8} />
+                                        {dataPeekingPath === preview.path ? "探查中…" : "只读探查"}
+                                      </button>
+                                    )}
+                                    <FileVersionsButton
+                                      root={previewEffectiveRoot}
+                                      path={preview.path}
+                                      refreshKey={String(refreshKey)}
+                                      variant="toolbar"
+                                      onOpen={togglePreviewVersions}
+                                    />
+                                    <PreviewTrailingControls
+                                      onOpenExternal={openPreviewExternal}
+                                      moreOpen={previewMoreMenu !== null}
+                                      onToggleMore={togglePreviewMore}
+                                      treeVisible={filesSideBySide}
+                                      onToggleTree={toggleFilesSplit}
+                                    />
+                                  </>
+                                }
+                                revealLine={
+                                  previewReveal && previewReveal.path === preview.path
+                                    ? previewReveal.line
+                                    : null
+                                }
+                                revealNonce={
+                                  previewReveal && previewReveal.path === preview.path
+                                    ? previewReveal.nonce
+                                    : undefined
+                                }
+                                onOpenFile={(absPath) =>
+                                  openPreview(
+                                    absPath,
+                                    basename(absPath),
+                                    previewRoot(absPath, previewEffectiveRoot, IS_WINDOWS),
+                                  )
+                                }
+                                onDirtyChange={setPreviewDirty}
+                                onDiscuss={discussMdExcerpt}
+                                chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
+                                onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
+                                onOpenReader={
+                                  /\.(md|markdown)$/i.test(preview.path)
+                                    ? () => void openReaderForNote(preview.path)
+                                    : undefined
+                                }
+                              />
+                            )}
+                          </>
+                        )}
+                      </Suspense>
+                    ) : null}
+                  </div>
+
+                  {/* 最右侧（窗口外缘）：文件树（预览并排时使用单行 h-9 搜索头与左侧动作条齐平） */}
+                  <div
+                    style={filesSideBySide ? { width: effectiveFilesTreeWidth } : undefined}
+                    className={
+                      filesSideBySide
+                        ? "relative flex min-h-0 shrink-0 flex-col border-l border-hairline"
+                        : filesView === "tree"
+                          ? "flex min-h-0 flex-1 flex-col"
+                          : "hidden"
+                    }
+                  >
+                    {filesSideBySide && (
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="调整文件树宽度"
+                        title="拖动调整文件树宽度"
+                        onPointerDown={startFilesTreeResize}
+                        className="group absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize"
+                      >
+                        <span className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent transition-colors group-hover:bg-field" />
+                      </div>
+                    )}
+                    <FileTree
+                      cwd={activeCwd}
+                      showHidden={showHidden}
+                      onShowHidden={setShowHidden}
+                      refreshKey={refreshKey}
+                      activePath={preview?.path ?? null}
+                      watchActive={visible}
+                      compactHeader={filesSideBySide}
+                      onRefresh={() => setRefreshKey((k) => k + 1)}
+                      onOpenFile={openPreview}
+                      onOpenTerminal={openTerminalAt}
+                      onFsEvent={bumpFsChangeTick}
+                      onRootChange={closePreviewForRootChange}
+                      onRootNavigated={setTreeRoot}
+                      onPathMutated={handleTreePathMutated}
+                      onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
+                      onOpenReader={(path) =>
+                        void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))
+                      }
+                      actions={
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setShowHidden((v) => !v)}
+                            title={showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件与缓存目录（. / __pycache__ / node_modules）"}
+                            aria-label={showHidden ? "不显示隐藏文件" : "显示隐藏文件"}
+                            aria-pressed={showHidden}
+                            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-hover ${
+                              showHidden ? "bg-seg-sel text-l1" : "text-l3 hover:text-l1"
+                            }`}
+                          >
+                            {showHidden ? <EyeOff size={14} strokeWidth={1.8} /> : <Eye size={14} strokeWidth={1.8} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRefreshKey((k) => k + 1)}
+                            title="刷新文件树"
+                            aria-label="刷新文件树"
+                            className={iconActionClass}
+                          >
+                            <RefreshCw size={14} strokeWidth={1.8} />
+                          </button>
                         </>
-                      )}
-                    </Suspense>
-                  ) : null}
+                      }
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })()}
 
         {/* 改动模块（唯一常驻保活实例：支持行级批注回流主对话 + 非 Git 目录本轮修改兜底） */}
         <div
@@ -6825,7 +6745,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               <span className="shrink-0 text-l4">查看</span>
             </button>
           )}
-      </div>
+            </div>
+          </>
+        );
+      })()}
 
       {/* 辅助终端单一保活实例：始终 portal 在同一持久节点内，切右栏/底部停靠仅搬运 DOM 节点，绝不卸载杀掉正在跑的 Shell */}
       {auxTermHost &&

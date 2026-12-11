@@ -209,7 +209,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合（tests/project-peer-coord.test.ts）
   components/ProjectPeerCoordStrip.tsx # 普通项目对话顶部同伴协调提示条（单标签占 0px）：展示文件撞车预警（一键发协调留话/切去该对话）、自动来回满 4 条的留话「接着送」放行与新收信轻提示（tests/project-peer-coord.test.ts）
   components/useProjectPeerCoord.tsx # 同项目多标签协调运行态控制器（自 TerminalPage.tsx 外抽）：监听 `project-mail-wake` 与 `.ccode` 非递归监听实现秒级留话送达、拉取同伴与撞车快照、为先开对话动态注入一次新同伴进场提醒
-  components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「铺满 / 收起」；全关后安静显示「新建工作视图」
+  components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
+  components/RightPaneFileBar.tsx # 运行页右栏第 2 层统一文件上下文条（2026-12-11）：路径面包屑胶囊、图片/文档响应式快捷动作（窄宽自动折叠文字防裁切）、外部打开、更多菜单、右侧文件树开关及多模块并行时的紧凑文件切换条
   components/RightPaneOverview.tsx # 运行页对话顶栏「工作概览」浮层（2026-12-01；2026-12-07 打通外部编辑器自动探测打开、.ccode/settings.toml 项目脚本一键跑/增删、Git 分支原地切换与新建）：零红点替代方案，不展开右栏即可扫览改动增删行、已开文件、监听端口、侧边对话、子 Agent 清单、对话后台任务与后台运行数并一步直达
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换

@@ -23,8 +23,8 @@ function basename(p: string): string {
 }
 
 const MIN_SCALE = 0.05;
-/** 缩放浮条占的高度（含与图的间距） */
-const ZOOM_BAR_ROOM = 44;
+/** 缩放浮条底部预留呼吸空间（浮条平时半透贴底，不再把整张图强行压小） */
+const ZOOM_BAR_ROOM = 16;
 const CHECKER = {
   backgroundImage: "repeating-conic-gradient(var(--color-inset) 0% 25%, transparent 0% 50%)",
   backgroundSize: "16px 16px",
@@ -47,6 +47,7 @@ function ImagePreview({
   onEditInChat,
   chatAnnotationScope = null,
   hideName = false,
+  hideToolbar = false,
   variant = "pane",
   onMeta,
 }: {
@@ -60,6 +61,8 @@ function ImagePreview({
   chatAnnotationScope?: string | null;
   /** 外层弹窗标题已显示文件名时隐藏工具条里的重复文件名 */
   hideName?: boolean;
+  /** 外层宿主已提供统一文件动作条（如运行页右栏 RightPaneFileBar）时隐藏自带顶条，尺寸信息收入底部浮条 */
+  hideToolbar?: boolean;
   /** lightbox：看大图灯箱，不画顶上那条、不铺底色（尺寸大小经 onMeta 交给弹窗标题）；pane：文件预览 */
   variant?: "pane" | "lightbox";
   /** 「1672 × 941 · 2.5 MB」：读出宽高后回报，灯箱写进标题 */
@@ -161,8 +164,10 @@ function ImagePreview({
     return () => ro.disconnect();
   }, [url]);
 
-  // 底部留出缩放浮条的高度，适应时图不被浮条压住
-  const fit = natural ? imageFitScale(natural, { w: box.w, h: box.h - ZOOM_BAR_ROOM }, 24) : 1;
+  // 底部留出适度呼吸空间，默认让图片尽量铺满可用宽度（灯箱模式留 24px 边距）
+  const fit = natural
+    ? imageFitScale(natural, { w: box.w, h: box.h - (variant === "lightbox" ? 44 : ZOOM_BAR_ROOM) }, variant === "lightbox" ? 24 : 16)
+    : 1;
   const scale = zoom === "fit" ? fit : zoom;
 
   // 缩放后按锚点回正：让缩放前指针下的那一点仍在指针下
@@ -211,17 +216,21 @@ function ImagePreview({
   const checker = alpha ?? !/\.jpe?g$/i.test(path);
 
   const zoomBtn = "rounded-full px-2 py-0.5 hover:bg-hover hover:text-l1";
+  const showBuiltInToolbar = !lightbox && !hideToolbar;
   return (
     <div className={`flex min-h-0 flex-1 flex-col ${lightbox ? "" : "bg-canvas"}`}>
-      {!lightbox && (
-        <div className="flex shrink-0 items-center gap-2 bg-strip px-3 py-1.5 text-xs">
+      {showBuiltInToolbar && (
+        <div className="@container/img-bar flex shrink-0 items-center gap-2 border-b border-hairline bg-strip px-3 py-1.5 text-xs">
           {!hideName && (
-            <span className="truncate text-l3" title={path}>
+            <span className="min-w-0 truncate text-l3" title={path}>
               {basename(path)}
             </span>
           )}
           {meta && (
-            <span className="shrink-0 tabular-nums text-l4" title={hideName ? path : undefined}>
+            <span
+              className="hidden shrink-0 tabular-nums text-l4 @[300px]/img-bar:inline"
+              title={hideName ? path : undefined}
+            >
               {meta}
             </span>
           )}
@@ -252,9 +261,10 @@ function ImagePreview({
                       <button
                         key={action.mode}
                         type="button"
-                        className="inline-flex items-center gap-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-field bg-canvas px-1.5 py-0.5 text-l1 transition-colors hover:bg-hover"
                         onClick={() => onEditInChat(action.mode)}
                         title={title}
+                        aria-label={label}
                       >
                         {action.mode === "annotate" ? (
                           inlineAnnotating ? (
@@ -267,7 +277,7 @@ function ImagePreview({
                         ) : (
                           <PenLine size={11} strokeWidth={1.8} aria-hidden="true" />
                         )}
-                        {label}
+                        <span className="hidden @[260px]/img-bar:inline">{label}</span>
                       </button>
                     );
                   })}
@@ -277,12 +287,7 @@ function ImagePreview({
           )}
         </div>
       )}
-      {annotateMsg && <p className="shrink-0 bg-strip px-3 pb-1.5 text-micro text-l3">{annotateMsg}</p>}
-      {inlineAnnotating && url && !annotateMsg && (
-        <p className="shrink-0 bg-canvas px-3 pt-1.5 text-center text-micro text-l4">
-          拖动框选区域添加批注{overflowing ? " · 按住空格拖动可平移画面" : ""}
-        </p>
-      )}
+      {annotateMsg && <p className="shrink-0 bg-strip px-3 py-1 text-micro text-l3">{annotateMsg}</p>}
       {annotating && onAnnotate && url && (
         <ImageMarkDialog
           url={url}
@@ -305,7 +310,14 @@ function ImagePreview({
           <p className="text-sm text-l4">正在加载图片…</p>
         </div>
       ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="@container/img-stage group/img relative flex min-h-0 flex-1 flex-col">
+          {inlineAnnotating && !annotateMsg && !dragging && (
+            <div className="pointer-events-none absolute inset-x-0 top-2.5 z-10 flex justify-center opacity-0 transition-opacity duration-150 group-hover/img:opacity-100">
+              <span className="ccode-float-surface rounded-full border border-field px-2.5 py-0.5 text-micro text-l3">
+                拖动框选区域添加批注{overflowing ? " · 按住空格拖动可平移画面" : ""}
+              </span>
+            </div>
+          )}
           <div
             ref={scrollRef}
             className={`min-h-0 flex-1 overflow-auto ${
@@ -350,13 +362,16 @@ function ImagePreview({
               setDragging(false);
             }}
           >
-            {/* min-w/h-full + w-max + m-auto：比框小时居中，比框大时从左上角铺开、四边都滚得到；底部留出缩放浮条。
-                宽高已知时等框量好再画，首帧就是最终大小；读不出宽高（svg 等）照旧先画再按 onLoad 定 */}
-            <div className="flex min-h-full min-w-full w-max p-3 pb-14">
+            {/* 面板模式贴近上方水平居中展开，避免窄高预览栏里图片浮在正中留大片上下空带；灯箱模式居中展示 */}
+            <div
+              className={`flex min-h-full min-w-full w-max ${
+                lightbox ? "p-3 pb-14" : "items-start justify-center p-3 pb-12"
+              }`}
+            >
               {(!natural || box.w > 0) &&
                 (inlineAnnotating && natural ? (
                   <div
-                    className="relative m-auto shrink-0"
+                    className={`relative shrink-0 ${lightbox ? "m-auto" : "mx-auto"}`}
                     style={{ width: natural.w * scale, height: natural.h * scale }}
                   >
                     <img
@@ -367,7 +382,9 @@ function ImagePreview({
                         const img = e.currentTarget;
                         setNatural({ w: img.naturalWidth || 300, h: img.naturalHeight || 150 });
                       }}
-                      className="block h-full w-full max-w-none select-none"
+                      className={`block h-full w-full max-w-none select-none ${
+                        lightbox ? "" : "rounded-lg ring-1 ring-hairline/50"
+                      }`}
                       style={checker ? CHECKER : undefined}
                     />
                     <ImageRegionOverlay
@@ -392,7 +409,9 @@ function ImagePreview({
                     onDoubleClick={(e) =>
                       zoom === "fit" ? zoomTo(1, { x: e.clientX, y: e.clientY }) : setZoom("fit")
                     }
-                    className="m-auto block max-w-none select-none"
+                    className={`block max-w-none select-none ${
+                      lightbox ? "m-auto" : "mx-auto rounded-lg ring-1 ring-hairline/50"
+                    }`}
                     style={{
                       ...(natural
                         ? { width: natural.w * scale, height: natural.h * scale }
@@ -404,9 +423,20 @@ function ImagePreview({
             </div>
           </div>
           {natural && (
-            // 缩放：底部居中的小浮条（不再挤在顶上那条细条里）
-            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-              <div className="ccode-float-surface pointer-events-auto flex items-center gap-0.5 rounded-full border border-field px-1 py-0.5 text-xs text-l3">
+            // 缩放与尺寸：底部居中轻柔浮条，平时淡化不抢图、悬停显清
+            <div className="pointer-events-none absolute inset-x-0 bottom-2.5 flex justify-center">
+              <div className="ccode-float-surface pointer-events-auto flex items-center gap-0.5 rounded-full border border-field px-1.5 py-0.5 text-xs text-l3 opacity-65 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 group-hover/img:opacity-95">
+                {hideToolbar && meta && (
+                  <>
+                    <span className="hidden shrink-0 px-1.5 text-micro tabular-nums text-l4 @[340px]/img-stage:inline">
+                      {meta}
+                    </span>
+                    <span
+                      className="mx-0.5 hidden h-3.5 w-px bg-hairline @[340px]/img-stage:inline-block"
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
                 <button
                   type="button"
                   className={`${zoomBtn} ${zoom === "fit" ? "text-l1" : ""}`}
@@ -427,7 +457,7 @@ function ImagePreview({
                 <button type="button" className={zoomBtn} onClick={() => zoomTo(scale / 1.25)} title="缩小" aria-label="缩小">
                   −
                 </button>
-                <span className="w-11 text-center font-mono tabular-nums">{Math.round(scale * 100)}%</span>
+                <span className="w-10 text-center font-mono tabular-nums">{Math.round(scale * 100)}%</span>
                 <button type="button" className={zoomBtn} onClick={() => zoomTo(scale * 1.25)} title="放大" aria-label="放大">
                   +
                 </button>

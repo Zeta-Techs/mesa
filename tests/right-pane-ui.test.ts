@@ -10,6 +10,7 @@ const bundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
+      export { default as RightPaneFileBar, formatPreviewBreadcrumb } from './src/components/RightPaneFileBar';
       export { default as RightPaneOverview } from './src/components/RightPaneOverview';
       export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
       export { default as RightPanePreview } from './src/components/RightPanePreview';
@@ -665,6 +666,97 @@ test("RightPanePreview：一键「验收」未配浏览器 MCP 时引导开启 P
     });
     assert.equal(sent.length, 1);
     assert.ok(sent[0].includes("http://localhost:5173") && sent[0].includes("web-verify"));
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneTabBar 单文件模块标签升格 + RightPaneFileBar 路径面包屑与操作条", async () => {
+  const env = setupDom();
+  const { createElement: h, act, createRoot, RightPaneTabBar, RightPaneFileBar, formatPreviewBreadcrumb } =
+    loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+  const events: string[] = [];
+
+  try {
+    // 1. 路径面包屑：随手聊目录写「随手聊」，嵌套目录显示相对目录与文件名
+    assert.deepEqual(
+      formatPreviewBreadcrumb("/Users/u/ccode/scratch/puppy-fishing.jpg", "/Users/u/ccode/scratch"),
+      { prefix: "随手聊", name: "puppy-fishing.jpg" },
+    );
+    assert.deepEqual(
+      formatPreviewBreadcrumb("/repo/figures/ch1/fig1.png", "/repo"),
+      { prefix: "repo / figures / ch1", name: "fig1.png" },
+    );
+
+    // 2. 仅打开「文件」模块且有已打开文件时，顶栏直接升格为文件标签并保留 + 与新窗口入口
+    await act(async () => {
+      root.render(
+        h(RightPaneTabBar, {
+          tabs: ["files"],
+          active: "files",
+          expanded: false,
+          integrated: true,
+          widthPx: 520,
+          summary: SAMPLE_SUMMARY,
+          promotedFiles: [
+            { path: "/repo/a.html", name: "a.html" },
+            { path: "/repo/puppy-fishing.jpg", name: "puppy-fishing.jpg" },
+          ],
+          activeFilePath: "/repo/puppy-fishing.jpg",
+          onSelectFile: (item: { name: string }) => events.push(`file:${item.name}`),
+          onCloseFile: (p: string) => events.push(`closeFile:${p}`),
+          onPopOutFile: () => events.push("popout"),
+          onSelectTab: () => {},
+          onCloseTab: () => {},
+          onAddModule: (id: string) => events.push(`add:${id}`),
+          onToggleExpand: () => events.push("expand"),
+          onClosePane: () => events.push("collapse"),
+        }),
+      );
+    });
+    const doc = env.dom.window.document;
+    const tabs = Array.from(doc.querySelectorAll('[role="tab"]'));
+    assert.equal(tabs.length, 2, "仅开文件模块时直接展示已打开文件标签");
+    assert.ok(tabs[0].textContent?.includes("a.html"));
+    assert.ok(tabs[1].textContent?.includes("puppy-fishing.jpg"));
+    assert.ok(doc.querySelector('button[aria-label="在新窗口打开"]'), "升格文件顶栏保留新窗口打开按钮");
+    assert.ok(doc.querySelector('button[aria-label="添加右侧面板"]'), "升格后仍保留 + 添加模块按钮");
+
+    await act(async () => {
+      (doc.querySelector('button[aria-label="在新窗口打开"]') as HTMLButtonElement).click();
+      (doc.querySelector('button[aria-label="关闭 puppy-fishing.jpg"]') as HTMLButtonElement).click();
+    });
+    assert.deepEqual(events, ["popout", "closeFile:/repo/puppy-fishing.jpg"]);
+
+    // 3. 统一第 2 层文件上下文条（图片模式）：面包屑 + 画笔/裁剪 + 出图改图 + 外部打开 + 文件树开关
+    events.length = 0;
+    await act(async () => {
+      root.render(
+        h(RightPaneFileBar, {
+          path: "/Users/u/ccode/scratch/puppy-fishing.jpg",
+          root: "/Users/u/ccode/scratch",
+          isImage: true,
+          inlineAnnotating: true,
+          onEditImageInChat: (mode?: string) => events.push(`edit:${mode ?? "default"}`),
+          onOpenExternal: () => events.push("external"),
+          moreOpen: false,
+          onToggleMore: () => events.push("more"),
+          treeVisible: true,
+          onToggleTree: () => events.push("toggleTree"),
+        }),
+      );
+    });
+    assert.ok(doc.body.textContent?.includes("随手聊"));
+    assert.ok(doc.body.textContent?.includes("puppy-fishing.jpg"));
+    await act(async () => {
+      (doc.querySelector('button[aria-label="画笔 / 裁剪"]') as HTMLButtonElement).click();
+      (doc.querySelector('button[aria-label="出图改图"]') as HTMLButtonElement).click();
+      (doc.querySelector('button[aria-label="用系统默认应用打开"]') as HTMLButtonElement).click();
+      (doc.querySelector('button[aria-label="收起文件树"]') as HTMLButtonElement).click();
+    });
+    assert.deepEqual(events, ["edit:annotate", "edit:edit", "external", "toggleTree"]);
   } finally {
     await act(async () => root.unmount());
     env.cleanup();

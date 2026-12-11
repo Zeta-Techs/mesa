@@ -2230,6 +2230,10 @@ button.ccode-nav-island-announce:hover {
   border-radius: 6px;
   font-size: var(--text-xs);
 }
+/* Windows 右栏融进 42px 顶栏时，最右自绘窗口按钮顺延右侧面板底色，避免最右 138px 露主画布色块 */
+#ccode-titlebar-right-pane:not(:empty) + .ccode-titlebar-win-controls {
+  background-color: color-mix(in srgb, var(--color-strip) 60%, transparent);
+}
 
 /* 首启提示：挂在标题栏下沿一句说明，首次真正展开过或 3.2 秒后消失。
    岛已收进栏内，提示不能再按岛底边定位（那会盖住栏里的岛），改按栏高往下让 6px。

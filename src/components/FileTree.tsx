@@ -8,12 +8,16 @@ import {
   Check,
   Copy,
   CopyPlus,
+  Eye,
+  EyeOff,
   FilePlus,
   FolderClosed,
   FolderInput,
   FolderOpen,
   FolderPlus,
+  MoreHorizontal,
   Pencil,
+  RefreshCw,
   Search,
   SquareTerminal,
   Trash2,
@@ -418,6 +422,8 @@ function FileTree({
   onShowHidden,
   onPathMutated,
   actions,
+  compactHeader = false,
+  onRefresh,
 }: {
   cwd: string;
   showHidden: boolean;
@@ -446,6 +452,10 @@ function FileTree({
   onPathMutated?: (event: PathMutationEvent) => void;
   /** 栏头行尾的按钮（显示隐藏文件 / 刷新 / 收起，由运行页给） */
   actions?: ReactNode;
+  /** 与左侧预览条并排时使用单行 h-9 搜索栏（目录名由预览面包屑展示，新建/隐藏收入更多菜单） */
+  compactHeader?: boolean;
+  /** 紧凑单行头里的刷新回调 */
+  onRefresh?: () => void;
 }) {
   // 根跟着正看着的那段对话的目录；切到别的对话时换根（未保存的预览可以拦下）
   const [root, setRoot] = useState(cwd);
@@ -472,6 +482,7 @@ function FileTree({
     isDir: boolean;
     isRoot?: boolean;
   } | null>(null);
+  const [compactMenu, setCompactMenu] = useState<{ x: number; y: number } | null>(null);
   // 右键「沉浸阅读」：PDF 永远有；md 笔记配得上本篇 PDF 才有（note-pdf-pair.ts，菜单打开时去问，问到了这一项再出现）
   const menuNotePaired = useNotePaired(menu && !menu.isDir ? menu.path : null, Boolean(onOpenReader));
   const [gitMap, setGitMap] = useState<Record<string, string>>({});
@@ -770,78 +781,140 @@ function FileTree({
     [root, expanded, cache, gitMap, highlight, activePath, load, toggle, visibleFiles, onOpenFile, onOpenTerminal],
   );
 
+  const searchInput = (
+    <div className="relative flex min-w-0 flex-1 items-center">
+      <Search
+        size={compactHeader ? 12 : 13}
+        strokeWidth={1.8}
+        aria-hidden="true"
+        className={`pointer-events-none absolute text-l4 ${compactHeader ? "left-2" : "left-2.5"}`}
+      />
+      <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setQuery("");
+          }
+        }}
+        placeholder={compactHeader ? "筛选文件…" : "搜文件名或后缀（pdf / .docx）"}
+        aria-label="搜这个目录里的文件"
+        className={`w-full rounded-md bg-inset text-xs text-l2 outline-none transition-colors placeholder:text-l3 focus:bg-raised ${
+          compactHeader ? "h-7 pl-6 pr-6" : "h-8 pl-7 pr-7"
+        }`}
+      />
+      {query && (
+        <button
+          type="button"
+          onClick={() => setQuery("")}
+          aria-label="清空搜索"
+          title="清空搜索（Esc）"
+          className={`absolute flex size-5 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1 ${
+            compactHeader ? "right-1" : "right-1.5"
+          }`}
+        >
+          <X size={compactHeader ? 11 : 12} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 栏头：这段对话的目录（在工作区分支里时标「分支」；主仓库是常态，不标——没事不画点）+ 根目录新建 + 行尾动作 */}
-      <div className="flex h-9 shrink-0 items-center gap-1.5 pl-3 pr-1.5" title={root}>
-        <span className="min-w-0 truncate text-xs font-medium text-l1">{rootLabel(root)}</span>
-        {ctx?.kind === "worktree" && (
-          <span
-            className="flex shrink-0 items-center gap-1 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3"
-            title={`工作区「${ctx.workspaceName}」的工作树，改动属于分支 ${ctx.branch}`}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-ok-text" />
-            分支
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => startNameDraft({ kind: "file", dir: root, value: "" })}
-            title="在当前目录新建文件"
-            aria-label="新建文件"
-            className={iconActionClass}
-          >
-            <FilePlus size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => startNameDraft({ kind: "folder", dir: root, value: "" })}
-            title="在当前目录新建文件夹"
-            aria-label="新建文件夹"
-            className={iconActionClass}
-          >
-            <FolderPlus size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
-          {actions}
-        </span>
-      </div>
-      {/* 文件名搜索（对齐全站 searchFieldClass：左侧图标 + 一键清空） */}
-      <div className="shrink-0 px-2 pb-2">
-        <div className="relative flex items-center">
-          <Search
-            size={13}
-            strokeWidth={1.8}
-            aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 text-l4"
-          />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                setQuery("");
-              }
-            }}
-            placeholder="搜文件名或后缀（pdf / .docx）"
-            aria-label="搜这个目录里的文件"
-            className="h-8 w-full rounded-md bg-inset pl-7 pr-7 text-xs text-l2 outline-none transition-colors placeholder:text-l3 focus:bg-raised"
-          />
-          {query && (
+      {compactHeader ? (
+        <div
+          className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline bg-canvas px-2"
+          title={root}
+        >
+          {searchInput}
+          {onRefresh && (
             <button
               type="button"
-              onClick={() => setQuery("")}
-              aria-label="清空搜索"
-              title="清空搜索（Esc）"
-              className="absolute right-1.5 flex size-5 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+              onClick={onRefresh}
+              title="刷新文件树"
+              aria-label="刷新文件树"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
             >
-              <X size={12} strokeWidth={1.8} aria-hidden="true" />
+              <RefreshCw size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
           )}
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={compactMenu !== null}
+            aria-label="文件树更多操作"
+            title="新建文件、新建文件夹或显示隐藏文件"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setCompactMenu((cur) => (cur ? null : { x: r.right, y: r.bottom + 4 }));
+            }}
+            className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover ${
+              compactMenu ? "bg-hover text-l1" : "text-l3 hover:text-l1"
+            }`}
+          >
+            <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+          {compactMenu && (
+            <ContextMenu
+              x={compactMenu.x}
+              y={compactMenu.y}
+              alignRight
+              onClose={() => setCompactMenu(null)}
+              items={[
+                { label: "新建文件", icon: FilePlus, onSelect: () => startNameDraft({ kind: "file", dir: root, value: "" }) },
+                { label: "新建文件夹", icon: FolderPlus, onSelect: () => startNameDraft({ kind: "folder", dir: root, value: "" }) },
+                ...(onShowHidden
+                  ? [
+                      { separator: true as const },
+                      { label: showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件", icon: showHidden ? EyeOff : Eye, onSelect: () => onShowHidden(!showHidden) },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
         </div>
-      </div>
+      ) : (
+        <>
+          {/* 栏头：这段对话的目录（在工作区分支里时标「分支」；主仓库是常态，不标——没事不画点）+ 根目录新建 + 行尾动作 */}
+          <div className="flex h-9 shrink-0 items-center gap-1.5 pl-3 pr-1.5" title={root}>
+            <span className="min-w-0 truncate text-xs font-medium text-l1">{rootLabel(root)}</span>
+            {ctx?.kind === "worktree" && (
+              <span
+                className="flex shrink-0 items-center gap-1 rounded-md bg-inset px-1.5 py-0.5 text-micro text-l3"
+                title={`工作区「${ctx.workspaceName}」的工作树，改动属于分支 ${ctx.branch}`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-ok-text" />
+                分支
+              </span>
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => startNameDraft({ kind: "file", dir: root, value: "" })}
+                title="在当前目录新建文件"
+                aria-label="新建文件"
+                className={iconActionClass}
+              >
+                <FilePlus size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => startNameDraft({ kind: "folder", dir: root, value: "" })}
+                title="在当前目录新建文件夹"
+                aria-label="新建文件夹"
+                className={iconActionClass}
+              >
+                <FolderPlus size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {actions}
+            </span>
+          </div>
+          {/* 文件名搜索（对齐全站 searchFieldClass：左侧图标 + 一键清空） */}
+          <div className="shrink-0 px-2 pb-2">{searchInput}</div>
+        </>
+      )}
       {nameDraft && (
         <div className="mx-2 mb-1.5 flex shrink-0 items-center gap-1 rounded-md border border-field bg-canvas px-2 py-1">
           <span className="max-w-[38%] shrink-0 truncate text-micro text-l4">

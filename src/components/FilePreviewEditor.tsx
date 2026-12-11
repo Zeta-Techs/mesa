@@ -1347,6 +1347,7 @@ function TextFilePreviewEditor({
   trailing,
   hideFileName,
   hideBranchBadge,
+  headerTall,
   folderTick,
   mainRepoIsHome,
   compact,
@@ -1410,6 +1411,8 @@ function TextFilePreviewEditor({
   hideFileName?: boolean;
   /** 外层宿主已明确归属当前审阅分支（如 WorkspaceReviewView）时隐藏重复的「分支 xxx」徽标 */
   hideBranchBadge?: boolean;
+  /** 置于运行页统一右栏时将工具条拉齐到 h-9，与最右侧文件树单行搜索栏齐平 */
+  headerTall?: boolean;
 }) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [monacoEditor, setMonacoEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -2336,8 +2339,8 @@ function TextFilePreviewEditor({
 
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
-      {/* 工具条：h-8 + 底部 hairline 与阅读区三栏的顶条规格统一（栏间严丝合缝） */}
-      {(!hideReadOnlyToolbar || !readOnlyReason || mode === "edit") && <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline bg-strip px-3 text-xs">
+      {/* 工具条：默认 h-8 与阅读区三栏齐平；运行页右栏 headerTall 时对齐 h-9 统一预览条 */}
+      {(!hideReadOnlyToolbar || !readOnlyReason || mode === "edit") && <div className={`flex ${headerTall ? "h-9 bg-canvas px-2.5" : "h-8 bg-strip px-3"} shrink-0 items-center gap-2 border-b border-hairline text-xs`}>
         {leading}
         {!hideFileName && <span className="truncate text-l3">{path.split(/[\\/]/).pop()}</span>}
         {!hideBranchBadge && ctx?.kind === "worktree" && (

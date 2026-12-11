@@ -46,12 +46,12 @@ const YAML = ic("config", "#cc3e44");
 const SHELL = ic("terminal", "#8fbc5a");
 const TEXT = ic("text", "#9c9c9c");
 const CITATION = ic("citation", "#d4a017");
-const IMAGE = ic("image", "#a074c4");
+const IMAGE = ic("image", "#d95b96");
 const WORD = ic("word", "#2b6cb0");
 const SHEET = ic("sheet", "#217346");
 const SLIDES = ic("slides", "#c43e1c");
-const AUDIO = ic("audio", "#c06c9c");
-const VIDEO = ic("video", "#c06c9c");
+const AUDIO = ic("audio", "#2aa198");
+const VIDEO = ic("video", "#6c6ce5");
 const ARCHIVE = ic("archive", "#9c9c9c");
 
 const EXT_ICONS: Record<string, FileTypeIcon> = {

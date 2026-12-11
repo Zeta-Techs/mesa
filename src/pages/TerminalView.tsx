@@ -783,10 +783,10 @@ export const RIGHT_PANEL_MIN_WIDTH = RIGHT_MIN_PX;
 /** 文件窗格「树与预览左右并排」：开关与并排时树栏宽度的本地记忆 */
 export const FILES_SPLIT_KEY = "ccode.terminal.filesSplit";
 export const FILES_TREE_WIDTH_KEY = "ccode.terminal.filesTreeWidth";
-export const FILES_TREE_DEFAULT_WIDTH = 220;
-export const FILES_TREE_MIN_WIDTH = 160;
+export const FILES_TREE_DEFAULT_WIDTH = 184;
+export const FILES_TREE_MIN_WIDTH = 156;
 /** 并排时预览栏至少留这么宽，树栏最宽不挤到它 */
-export const FILES_PREVIEW_MIN_WIDTH = 240;
+export const FILES_PREVIEW_MIN_WIDTH = 260;
 /** 文件窗格里正显示的是树还是预览标签（预览标签只在点开文件后才有） */
 export type FilesView = "tree" | "preview";
 

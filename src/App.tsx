@@ -2769,9 +2769,9 @@ function App() {
             </div>
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-              className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
+              className={`flex h-full min-w-0 flex-1 items-center ${
                 expandedRail
-                  ? `${page === "terminal" ? "pl-4" : page === "sessions" ? "pl-3.5" : "pl-6"} ${
+                  ? `${
                       page === "workspaces"
                         ? "bg-rail2"
                         : page === "terminal"
@@ -2790,9 +2790,21 @@ function App() {
                           ? "border-b border-hairline/40"
                           : ""
                     }`
-                  : "pl-1"
-              } ${IS_WINDOWS ? "pr-0" : "pr-3"}`}
+                  : ""
+              }`}
             >
+              <div
+                data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
+                className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
+                  expandedRail
+                    ? page === "terminal"
+                      ? "pl-4"
+                      : page === "sessions"
+                        ? "pl-3.5"
+                        : "pl-6"
+                    : "pl-1"
+                } ${IS_WINDOWS ? "pr-1" : "pr-3"}`}
+              >
               <div
                 id="ccode-titlebar-chat-title"
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
@@ -2948,7 +2960,13 @@ function App() {
                   className="flex shrink-0 items-center gap-0.5 empty:hidden"
                 />
               </div>
-              {IS_WINDOWS && <WindowControls className="relative z-3 ml-1" />}
+              </div>
+              <div
+                id="ccode-titlebar-right-pane"
+                data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
+                className="ccode-titlebar-side flex h-full shrink-0 items-stretch empty:hidden"
+              />
+              {IS_WINDOWS && <WindowControls className="ccode-titlebar-win-controls relative z-3 shrink-0" />}
             </div>
             {chromeHidden && (
               <TopNavCapsule

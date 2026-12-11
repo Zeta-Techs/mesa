@@ -34,6 +34,13 @@ test("表格、幻灯、音视频与压缩包", () => {
   assert.equal(fileTypeIcon("talk.MP3")?.glyph, "audio");
   assert.equal(fileTypeIcon("demo.mov")?.glyph, "video");
   assert.equal(fileTypeIcon("bundle.zip")?.glyph, "archive");
+  // 图片、音频、视频三类识别色互不撞色，文件树一眼分清
+  const imgColor = fileTypeIcon("a.png")?.color;
+  const audioColor = fileTypeIcon("b.m4a")?.color;
+  const videoColor = fileTypeIcon("c.mp4")?.color;
+  assert.notEqual(imgColor, audioColor);
+  assert.notEqual(imgColor, videoColor);
+  assert.notEqual(audioColor, videoColor);
 });
 
 test("Windows 反斜杠路径与无扩展名/未知类型的兜底", () => {

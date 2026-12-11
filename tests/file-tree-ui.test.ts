@@ -29,7 +29,7 @@ const dirs: Record<string, { name: string; path: string; isDir: boolean }[]> = {
   [`${ROOT}/papers/2026`]: [{ name: "smith.pdf", path: `${ROOT}/papers/2026/smith.pdf`, isDir: false }],
 };
 
-async function renderTree(cwd: string) {
+async function renderTree(cwd: string, extraProps?: Record<string, unknown>) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
@@ -94,6 +94,7 @@ async function renderTree(cwd: string) {
         },
         onOpenTerminal: () => {},
         actions: h("button", { type: "button", "aria-label": "收起文件树" }),
+        ...(extraProps ?? {}),
       }),
     );
   });
@@ -215,6 +216,42 @@ test("栏头支持根目录新建文件/文件夹、当前预览文件常驻高�
       input.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     assert.equal(windowSawEsc, false, "搜索框按 Escape 不冒泡到外层铺满监听");
+  } finally {
+    await view.close();
+  }
+});
+
+test("并排紧凑头（compactHeader）：单行搜索框 + 刷新 + 更多菜单收拢新建与显示隐藏文件", async () => {
+  let refreshed = 0;
+  let toggledHidden: boolean | null = null;
+  const view = await renderTree(ROOT, {
+    compactHeader: true,
+    onRefresh: () => {
+      refreshed += 1;
+    },
+    onShowHidden: (v: boolean) => {
+      toggledHidden = v;
+    },
+  });
+  try {
+    // 紧凑头不再单独占一行渲染目录名标题，搜索框与刷新、更多并排在单行内
+    assert.ok(!view.host.textContent?.startsWith("随手聊"), "紧凑头不另起目录标题行");
+    const refreshBtn = view.host.querySelector<HTMLButtonElement>('button[aria-label="刷新文件树"]');
+    const moreBtn = view.host.querySelector<HTMLButtonElement>('button[aria-label="文件树更多操作"]');
+    assert.ok(refreshBtn && moreBtn, "紧凑头含刷新与更多按钮");
+    await view.act(async () => {
+      refreshBtn!.click();
+      moreBtn!.click();
+    });
+    assert.equal(refreshed, 1);
+    const showHiddenItem = Array.from(view.dom.window.document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("显示隐藏文件"),
+    );
+    assert.ok(showHiddenItem, "更多菜单含显示隐藏文件与新建入口");
+    await view.act(async () => {
+      showHiddenItem!.click();
+    });
+    assert.equal(toggledHidden, true);
   } finally {
     await view.close();
   }
