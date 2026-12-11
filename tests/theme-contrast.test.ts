@@ -769,3 +769,21 @@ test("顶栏工具图标激活清晰、窗口失焦柔暗，且输入框内图�
   }
   assert.deepEqual(bad, [], bad.join("\n"));
 });
+
+test("切换主题同帧无过渡齐步刷新，原生外观延后至首帧绘制后再同步", () => {
+  // 2026-12-11：防回潮「切主题时侧栏先变、画布后变」——根元素挂 data-theme-switching 冻结过渡，
+  // applyTheme 同步写 data-theme 与 .ccode-app-shell[data-chrome]，且在 updateSettings 里先于 set({ settings }) 生效。
+  assert.match(
+    css,
+    /:root\[data-theme-switching\][\s\S]*?transition-duration:\s*0s !important;/,
+    "缺少切主题单帧暂停颜色过渡规则",
+  );
+  const storeSrc = readFileSync(new URL("../src/store.ts", import.meta.url), "utf8");
+  assert.match(storeSrc, /root\.dataset\.themeSwitching = "1";/);
+  assert.match(storeSrc, /shell\.dataset\.chrome = light \? "light" : "dark";/);
+  const updateBlock = /updateSettings:\s*async\s*\(patch\)\s*=>\s*\{[\s\S]*?syncThemeWithSystem\(\)/.exec(storeSrc)?.[0] ?? "";
+  assert.ok(updateBlock, "找不到 updateSettings 定义");
+  const applyPos = updateBlock.lastIndexOf("applyTheme(s.theme");
+  const setPos = updateBlock.indexOf("set({ settings: s })");
+  assert.ok(applyPos > 0 && setPos > applyPos, "updateSettings 须先 applyTheme 再 set({ settings: s })");
+});

@@ -719,6 +719,13 @@ body {
 :root:root {
   color-scheme: dark;
 }
+/* 切主题当下这一帧暂停全站颜色过渡，让侧栏、顶栏、画布与按钮在同一帧齐步切换，不拖尾、不先后跳色 */
+:root[data-theme-switching],
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition-duration: 0s !important;
+}
 :root:root[data-platform="windows"][data-theme$="-light"] {
   color-scheme: light;
 }

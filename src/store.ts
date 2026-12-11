@@ -285,48 +285,128 @@ function syncWindowsMica(light: boolean) {
     });
 }
 
+let lastThemeAppliedKey: string | null = null;
+let lastNativeAppearance: "light" | "dark" | null | undefined;
+let lastMicaLight: boolean | undefined;
+let pendingNativeAppearance: "light" | "dark" | null | undefined;
+let pendingMicaLight: boolean | undefined;
+let themeSwitchRaf1 = 0;
+let themeSwitchRaf2 = 0;
+
+/** 同步系统原生外观与 Windows Mica：仅在极性或跟随状态真实变化时下发，避免同极性切主题反复惊动窗口材质。 */
+function syncNativeWindowAppearance(
+  targetAppearance: "light" | "dark" | null,
+  light: boolean,
+) {
+  if (targetAppearance !== lastNativeAppearance) {
+    lastNativeAppearance = targetAppearance;
+    void getCurrentWebviewWindow()
+      .setTheme(targetAppearance)
+      .catch(() => {});
+  }
+  if (light !== lastMicaLight) {
+    lastMicaLight = light;
+    syncWindowsMica(light);
+  }
+}
+
 /** 运行时切主题：Tailwind v4 @theme 的工具类引用 CSS 变量，覆盖 dataset.theme 即生效；
  *  同时同步原生窗口外观——原生 <select> 下拉/滚动条按 NSWindow appearance 渲染，
  *  只改 CSS 变量时深色主题下弹出的仍是系统浅色列表。
  *
  *  **窗口外观由本函数独占写入**，不要再在别处加 setTheme（App.tsx 一度也写过一次，
  *  两个写手互相覆盖：updateSettings 每次都调本函数，于是调一下「侧栏/顶栏透明度」
- *  就会 深→浅 闪一次）。开机态例外，由 Rust setup 侧先定，见 lib.rs。 */
+ *  就会 深→浅 闪一次）。开机态例外，由 Rust setup 侧先定，见 lib.rs。
+ *
+ *  **帧同步（2026-12-11）**：原生 `setTheme` 走 AppKit 主线程（~1ms 即切走侧栏后的毛玻璃），
+ *  若在 WebKit 重绘新画布前下发且被 React 重渲染或 150ms `transition-colors` 拖住，会出现
+ *  「侧栏先变、画布后变」。因此这里：① 同帧内临时挂 `data-theme-switching` 暂停全站颜色过渡；
+ *  ② 同步改写 `data-theme` 与 `.ccode-app-shell[data-chrome]`；③ 首次开机立刻同步原生外观，
+ *  运行时切换则等 WebKit 绘完新主题首帧后再下发 `setTheme` / Mica（同极性切换则直接跳过）。 */
 export function applyTheme(
   id: string,
   customTheme?: CustomThemeSeeds | null,
   followSystem = false,
 ) {
   const root = document.documentElement;
-  clearCustomThemeVars(root);
-  if (isCustomThemeId(id)) {
-    const derived = deriveThemeTokens(
-      normalizeCustomTheme(customTheme) ?? DEFAULT_CUSTOM_THEME,
-    );
-    root.dataset.theme = derived.themeId;
-    applyCustomThemeVars(root, derived.tokens);
-    // 自定义主题的深浅现算得出（画布亮度），不必再走 id 判定。
-    // 外观必须跟主题走：材质的底色由 NSAppearance 决定，主题浅而材质深时，
-    // 浅色壳那层 78% 罩色压不住近黑的材质，四周缝与圆角处就渗黑边。
-    const light = derived.light;
-    void getCurrentWebviewWindow()
-      .setTheme(light ? "light" : "dark")
-      .catch(() => {});
-    syncWindowsMica(light);
-    return;
-  }
-  const theme = id || DEFAULT_THEME_ID;
-  root.dataset.theme = theme;
-  // 判定走 themes.ts 的 isLightTheme（该文件声明它是「原生窗口外观、终端调色板 twin、
-  // 浅色分支」的单一出处），不要在这里另写后缀判断。
-  const light = isLightTheme(theme);
+  const isCustom = isCustomThemeId(id);
+  const seeds = isCustom
+    ? normalizeCustomTheme(customTheme) ?? DEFAULT_CUSTOM_THEME
+    : null;
+  const derived = isCustom ? deriveThemeTokens(seeds!) : null;
+  const nextTheme = isCustom ? derived!.themeId : id || DEFAULT_THEME_ID;
+  const light = isCustom ? derived!.light : isLightTheme(nextTheme);
   // 跟随系统时窗口外观交还系统（null）：强制外观会让 WebView 的 prefers-color-scheme
   // 也跟着被钉死，再也收不到系统切换。跟随态下 theme 由 syncThemeWithSystem 校正成与
-  // 系统同深浅，材质与主题仍一致；自定义配色不跟随，上面分支照旧强制
-  void getCurrentWebviewWindow()
-    .setTheme(followSystem ? null : light ? "light" : "dark")
-    .catch(() => {});
-  syncWindowsMica(light);
+  // 系统同深浅，材质与主题仍一致；自定义配色不跟随，始终按画布亮度强制外观。
+  const targetAppearance: "light" | "dark" | null = isCustom
+    ? light
+      ? "light"
+      : "dark"
+    : followSystem
+      ? null
+      : light
+        ? "light"
+        : "dark";
+  const appliedKey = isCustom
+    ? `custom:${nextTheme}:${seeds!.rail}:${seeds!.canvas}:${seeds!.accent}`
+    : `preset:${nextTheme}:${followSystem ? 1 : 0}`;
+  const isInitial = lastNativeAppearance === undefined;
+  const domChanged =
+    appliedKey !== lastThemeAppliedKey || root.dataset.theme !== nextTheme;
+  const hasPendingRaf = Boolean(themeSwitchRaf1 || themeSwitchRaf2);
+  const scheduledNative = hasPendingRaf ? pendingNativeAppearance : lastNativeAppearance;
+  const scheduledMica = hasPendingRaf ? pendingMicaLight : lastMicaLight;
+
+  if (!domChanged && targetAppearance === scheduledNative && light === scheduledMica) {
+    return;
+  }
+
+  const hasRaf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function";
+  if (hasRaf) {
+    if (themeSwitchRaf1) window.cancelAnimationFrame(themeSwitchRaf1);
+    if (themeSwitchRaf2) window.cancelAnimationFrame(themeSwitchRaf2);
+    themeSwitchRaf1 = 0;
+    themeSwitchRaf2 = 0;
+  }
+
+  if (domChanged && !isInitial) {
+    root.dataset.themeSwitching = "1";
+  }
+
+  clearCustomThemeVars(root);
+  if (isCustom && derived) {
+    root.dataset.theme = nextTheme;
+    applyCustomThemeVars(root, derived.tokens);
+  } else {
+    root.dataset.theme = nextTheme;
+  }
+  const shell = document.querySelector<HTMLElement>(".ccode-app-shell");
+  if (shell) {
+    shell.dataset.chrome = light ? "light" : "dark";
+  }
+  lastThemeAppliedKey = appliedKey;
+
+  if (isInitial || !hasRaf) {
+    pendingNativeAppearance = undefined;
+    pendingMicaLight = undefined;
+    delete root.dataset.themeSwitching;
+    syncNativeWindowAppearance(targetAppearance, light);
+    return;
+  }
+
+  pendingNativeAppearance = targetAppearance;
+  pendingMicaLight = light;
+  themeSwitchRaf1 = window.requestAnimationFrame(() => {
+    themeSwitchRaf1 = 0;
+    themeSwitchRaf2 = window.requestAnimationFrame(() => {
+      themeSwitchRaf2 = 0;
+      pendingNativeAppearance = undefined;
+      pendingMicaLight = undefined;
+      syncNativeWindowAppearance(targetAppearance, light);
+      delete root.dataset.themeSwitching;
+    });
+  });
 }
 
 /** 系统当前是否深色。只在窗口外观为 null（跟随态）时读得到真实系统值 */
@@ -1675,14 +1755,36 @@ export const useAppStore = create<AppState>((set, get) => {
     const prev = get().settings;
     ensureThemeFollowListener();
     if (prev && sameJsonValue(prev, s)) return;
-    set({ settings: s });
     applyTheme(s.theme, s.customTheme, s.themeFollowSystem === true);
+    set({ settings: s });
     void syncThemeWithSystem().catch(() => {});
   },
   updateSettings: async (patch) => {
-    const s = await invoke<AppSettings>("update_settings", { patch });
-    set({ settings: s });
+    const prev = get().settings;
+    const touchesTheme =
+      patch.theme !== undefined ||
+      patch.customTheme !== undefined ||
+      patch.themeFollowSystem !== undefined;
+    // 主题相关改动先乐观刷 DOM（不占主线程跑 React，让 WebKit 在首个 VSync 里同帧绘出侧栏与画布），
+    // 落盘失败再回滚到旧主题。
+    if (touchesTheme && prev && (patch.theme !== undefined || patch.customTheme !== undefined)) {
+      applyTheme(
+        patch.theme ?? prev.theme,
+        patch.customTheme !== undefined ? patch.customTheme : prev.customTheme,
+        (patch.themeFollowSystem ?? prev.themeFollowSystem) === true,
+      );
+    }
+    let s: AppSettings;
+    try {
+      s = await invoke<AppSettings>("update_settings", { patch });
+    } catch (err) {
+      if (touchesTheme && prev) {
+        applyTheme(prev.theme, prev.customTheme, prev.themeFollowSystem === true);
+      }
+      throw err;
+    }
     applyTheme(s.theme, s.customTheme, s.themeFollowSystem === true);
+    set({ settings: s });
     void syncThemeWithSystem().catch(() => {});
   },
 

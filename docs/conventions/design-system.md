@@ -16,7 +16,7 @@
   **改主题只动这一个文件**，组件里禁散落 hex。主题清单单一出处 `src/themes.ts`（settings.rs KNOWN_THEMES 与
   TerminalPage XTERM_BG_FG 需同步）。设置页主题色卡预览色从 `App.css` 源文本抽（`src/theme-swatch.ts`），
   **禁止**临时改 `document.documentElement.dataset.theme` 再 `getComputedStyle` 读十四套——会逼整页回流，初次进设置卡一下。**切主题同时同步原生窗口外观**（`applyTheme` 调 `setTheme(light/dark)`，
-  浅色判定走 themes.ts 的 `light` 标记）——Windows 原生 `<select>` 下拉、checkbox/radio、日期/数字输入等控件必须跟随主题的 `color-scheme` 渲染；Windows 浅色主题覆盖为 `light`，
+  浅色判定走 themes.ts 的 `light` 标记；**2026-12-11 帧同步**：切换时先挂 `data-theme-switching` 暂停全站 `transition-duration` 并同步改写 `data-theme` 与 `.ccode-app-shell[data-chrome]`，且在 `updateSettings` 中乐观先刷 DOM、等 WebKit 绘完新主题首帧后再按极性变化下发 `setTheme` / Mica，彻底消除「侧栏先变、画布后变」）——Windows 原生 `<select>` 下拉、checkbox/radio、日期/数字输入等控件必须跟随主题的 `color-scheme` 渲染；Windows 浅色主题覆盖为 `light`，
   深色主题保留 `dark`，不得让 Windows 浅色控件落到深色系统样式。**PDF 页宿主是例外**：`[data-page-num]` 锁定
   `color-scheme: only light`（pdf.js 不透明 canvas 在 WebView2 深色文档里会合成白屏，见 conventions/terminal.md v3.154），
   不得把全局 dark color-scheme 套到 PDF canvas 上。macOS 原生窗口仍按 NSWindow appearance 渲染，
