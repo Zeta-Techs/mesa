@@ -465,7 +465,7 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ### 2026-12-11 · 七套深色主题纯中性去蓝并改为「左浅右深」布局
 
-用户并排对照 Mesa 与 Antigravity / Claude / Codex 桌面端后指出 Mesa 深色整体发蓝发闷，且左侧栏比主聊天区更黑与主流桌面端相反，拍板方案 B：① **彻底去蓝偏色**：默认「极简灰蓝」（`neutral`）与「沉浸黑」（`midnight`）全套表面与四级文字归零色偏（`R=G=B`：`neutral` 主画布 `#151515` + 侧栏 `#1e1e1e`，仅钢蓝强调点缀；`midnight` 主画布 `#101010` + 侧栏 `#1b1b1b`），「暮紫」「哥特」「灰蓝正红」同步收轻蓝紫底偏色；② **七套深色统一改为左浅右深**：由 `rail < canvas` 改为 `canvas < rail2 < rail < raised < rail-sel`（同步 `theme-swatch.ts`、`TerminalView.tsx` `XTERM_BG_FG`、`custom-theme.ts` 派生规则与 `index.html` 启动深底），浅色主题仍保留左暗右亮；③ `tests/theme-contrast.test.ts` 新增左浅右深与 `neutral`/`midnight` 零色偏硬断言防回潮。
+用户并排对照 Mesa 与 Antigravity / Claude / Codex 桌面端后指出 Mesa 深色整体发蓝发闷，且左侧栏比主聊天区更黑与主流桌面端相反，拍板方案 B 及柔和耐看校准：① **彻底去蓝偏色并校准整体明度**：默认「极简灰蓝」（`neutral`）与「沉浸黑」（`midnight`）全套表面与四级文字归零色偏（`R=G=B`：`neutral` 主画布 `#181818` 对齐 Codex/Claude 柔和深灰、侧栏 `#1c1c1c` 兼顾 macOS 聚焦毛玻璃不发灰，仅钢蓝强调点缀；`midnight` 主画布 `#101010` + 侧栏 `#161616`），「暮紫」「哥特」「灰蓝正红」同步收轻蓝紫底偏色；② **七套深色统一改为左浅右深**：由 `rail < canvas` 改为 `canvas < rail2 < rail < raised < rail-sel`（同步 `theme-swatch.ts`、`TerminalView.tsx` `XTERM_BG_FG`、`custom-theme.ts` 派生规则与 `index.html` 启动深底），浅色主题仍保留左暗右亮；③ `tests/theme-contrast.test.ts` 新增左浅右深与 `neutral`/`midnight` 零色偏硬断言防回潮。
 
 ### 2026-12-10 · 科研做图可核查合规闭环（证据包、通用课题组风格卡、声明自动汇总与防重复初筛）
 

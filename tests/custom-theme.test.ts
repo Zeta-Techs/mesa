@@ -116,7 +116,7 @@ test("默认自定义三色派生为深色，画布与左浅右深方向保持�
   const d = deriveThemeTokens(DEFAULT_CUSTOM_THEME);
   assert.equal(d.light, false);
   assert.equal(d.themeId, "custom");
-  assert.equal(d.tokens.canvas, "#151515");
+  assert.equal(d.tokens.canvas, "#181818");
   assert.equal(d.tokens.cta, "#faa8d4");
   assert.ok(lum(rgb(d.tokens.rail)) > lum(rgb(d.tokens.canvas)));
   assert.ok(contrast(rgb(d.tokens.l1), rgb(d.tokens.canvas)) >= 7);

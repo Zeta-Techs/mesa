@@ -32,10 +32,10 @@
     "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono",
     Consolas, "Microsoft YaHei", monospace;
 
-  /* 沉浸黑（2026-12-11 纯中性去蓝 + 左浅右深校准：对齐 AGY 极深纯墨黑 #101010 + 略浅侧栏 #1b1b1b，零蓝偏色） */
-  --color-rail: #1b1b1b; /* 应用侧栏（略浅于主画布，视觉重心沉向右区） */
+  /* 沉浸黑（2026-12-11 纯中性去蓝 + 左浅右深校准：对齐 AGY 极深纯墨黑 #101010 + 收紧侧栏 #161616，零蓝偏色） */
+  --color-rail: #161616; /* 应用侧栏（略浅于主画布，macOS 聚焦毛玻璃叠加后落回 ~#1e1e1e 不发灰） */
   --color-canvas: #101010; /* 主内容底（AGY 极深纯中性墨黑） */
-  --color-rail2: #151515; /* 页面左栏 / 项目工作面 */
+  --color-rail2: #141414; /* 页面左栏 / 项目工作面 */
   --color-strip: #1a1a1a; /* 顶栏 / 面板头条 / 输入区 */
   --color-inset: #1f1f1f; /* 卡片 / 结果块（与 strip 拉开一档，梯度不塌） */
   --color-raised: #262626; /* 浮起面板 / 状态 pill 底（纯中性曜石灰，零发蓝） */
@@ -170,65 +170,65 @@
    nav-accent 默认取各主题 CTA 色，保持各自性格 */
 
 [data-theme="terracotta"] {
-  /* 陶土（2026-12-11 左浅右深校准 · 沉稳微暖炭黑）：主画布 #151514、左侧栏提至略浅 #1f1e1d，保留温润炭灰性格；主按钮深墨棕字 6.4:1 */
-  --color-rail: #1f1e1d; --color-rail2: #191918; --color-rail-sel: #31302d;
-  --color-strip: #1e1d1c; --color-canvas: #151514; --color-inset: #242321;
-  --color-raised: #2b2a28;
-  --color-seg-sel: #383734; --color-hairline: #2c2b29; --color-field: #3c3b38;
-  --color-l1: #e6e4e0; --color-l2: #c1bfba; --color-l3: #908e89; --color-l4: #696763;
+  /* 陶土（2026-12-11 柔和通透 + 左浅右深校准）：主画布 #171716、侧栏 #1c1c1b，温润耐看不割裂；主按钮深墨棕字 6.4:1 */
+  --color-rail: #1c1c1b; --color-rail2: #1a1a19; --color-rail-sel: #33322f;
+  --color-strip: #201f1e; --color-canvas: #171716; --color-inset: #262523;
+  --color-raised: #2d2c2a;
+  --color-seg-sel: #3a3936; --color-hairline: #2e2d2b; --color-field: #3f3e3b;
+  --color-l1: #e6e4e0; --color-l2: #c3c1bc; --color-l3: #93918c; --color-l4: #6c6a66;
   --color-cta: #d9825f; --color-cta-text: #1f110a; --color-cta-bd: #99553a;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3f2218;
   --color-cta-pill-text: #f0a787;
   --color-folder: #a89b8e;
-  --color-editor-bg: #151514; --color-editor-fg: #c1bfba; --color-editor-line: #5f5d59;
+  --color-editor-bg: #171716; --color-editor-fg: #c3c1bc; --color-editor-line: #615f5b;
   --color-done: #6d9a6f;
 }
 [data-theme="ayu"] {
-  /* 琥珀（2026-12-11 左浅右深校准 · 纯净黑曜石配琥珀金）：主画布 #141413、左侧栏略浅 #1e1d1c */
-  --color-rail: #1e1d1c; --color-rail2: #181817; --color-rail-sel: #302f2c;
-  --color-strip: #1d1d1b; --color-canvas: #141413; --color-inset: #232220;
-  --color-raised: #2a2926;
-  --color-seg-sel: #373633; --color-hairline: #2b2a27; --color-field: #3b3a36;
-  --color-l1: #e6e4df; --color-l2: #c2c0ba; --color-l3: #918f89; --color-l4: #6a6862;
+  /* 琥珀（2026-12-11 柔和通透 + 左浅右深校准 · 黑曜石配琥珀金）：主画布 #161615、侧栏 #1b1b19 */
+  --color-rail: #1b1b19; --color-rail2: #191918; --color-rail-sel: #32312e;
+  --color-strip: #1f1f1d; --color-canvas: #161615; --color-inset: #252422;
+  --color-raised: #2c2b28;
+  --color-seg-sel: #393835; --color-hairline: #2d2c29; --color-field: #3e3d39;
+  --color-l1: #e6e4df; --color-l2: #c3c1bb; --color-l3: #93918b; --color-l4: #6c6a64;
   --color-cta: #efb238; --color-cta-text: #1c1405; --color-cta-bd: #8f6308;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3b2b0e;
   --color-cta-pill-text: #f8c45c;
   --color-folder: #9c8f78;
-  --color-switch-off: #232220;
-  --color-editor-bg: #141413; --color-editor-fg: #bebcb6; --color-editor-line: #5f5d58;
+  --color-switch-off: #252422;
+  --color-editor-bg: #161615; --color-editor-fg: #c3c1bb; --color-editor-line: #615f5a;
   --color-done: #7fa56a;
 }
 [data-theme="mocha"] {
-  /* 暮紫（2026-12-11 收彩去蓝 + 左浅右深校准）：主画布 #141416、侧栏 #1e1e21，极克制冷暮炭底衬 Catppuccin Mauve */
-  --color-rail: #1e1e21; --color-rail2: #18181b; --color-rail-sel: #303036;
-  --color-strip: #1d1d20; --color-canvas: #141416; --color-inset: #232327;
-  --color-raised: #29292e;
-  --color-seg-sel: #37373e; --color-hairline: #2b2b31; --color-field: #3b3b43;
-  --color-l1: #e5e5ea; --color-l2: #c0c0c8; --color-l3: #90909a; --color-l4: #686872;
+  /* 暮紫（2026-12-11 收彩去蓝 + 柔和左浅右深校准）：主画布 #161619、侧栏 #1b1b1f，极克制冷暮炭衬 Catppuccin Mauve */
+  --color-rail: #1b1b1f; --color-rail2: #19191d; --color-rail-sel: #33333a;
+  --color-strip: #1f1f24; --color-canvas: #161619; --color-inset: #25252a;
+  --color-raised: #2c2c32;
+  --color-seg-sel: #3a3a42; --color-hairline: #2d2d34; --color-field: #3e3e47;
+  --color-l1: #e5e5ea; --color-l2: #c2c2ca; --color-l3: #92929c; --color-l4: #6b6b75;
   --color-cta: #c6a0f6; --color-cta-text: #251738; --color-cta-bd: #7352a0;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #2f2247;
   --color-cta-pill-text: #d3b5fa;
   --color-folder: #9397a8;
-  --color-editor-bg: #141416; --color-editor-fg: #c0c0c8; --color-editor-line: #5d5d66;
+  --color-editor-bg: #161619; --color-editor-fg: #c2c2ca; --color-editor-line: #5f5f68;
   --color-done: #63a48c;
 }
 [data-theme="neutral"] {
-  /* 首装默认「极简灰蓝」（2026-12-11 纯中性去蓝 + 左浅右深校准 · 对齐 Codex / Claude / AGY）：
-     彻底去除表面与文字的蓝灰偏色（R=G=B 纯中性），主画布 #151515、左侧栏略浅 #1e1e1e，仅保留钢蓝作克制强调色 */
-  --color-rail: #1e1e1e; --color-rail2: #191919; --color-rail-sel: #303030;
-  --color-strip: #1d1d1d; --color-canvas: #151515; --color-inset: #232323;
-  --color-raised: #2a2a2a;
-  --color-seg-sel: #373737; --color-hairline: #2b2b2b; --color-field: #3b3b3b;
-  --color-l1: #e5e5e5; --color-l2: #c1c1c1; --color-l3: #909090; --color-l4: #686868;
+  /* 首装默认「极简灰蓝」（2026-12-11 方案 1 · 对齐 Codex / Claude 纯中性柔和深灰）：
+     零偏色纯中性（R=G=B），主画布 #181818（与 Codex 同档、比 Claude 深 1 格）、侧栏 #1c1c1c（聚焦毛玻璃叠完落回柔和深灰不发白），钢蓝仅作克制强调 */
+  --color-rail: #1c1c1c; --color-rail2: #1b1b1b; --color-rail-sel: #333333;
+  --color-strip: #202020; --color-canvas: #181818; --color-inset: #262626;
+  --color-raised: #2d2d2d;
+  --color-seg-sel: #3a3a3a; --color-hairline: #2e2e2e; --color-field: #3f3f3f;
+  --color-l1: #e4e4e4; --color-l2: #c3c3c3; --color-l3: #949494; --color-l4: #6d6d6d;
   --color-cta: #5b93d1; --color-cta-text: #0d1826; --color-cta-bd: #3d6a9c;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #1a2f47;
   --color-cta-pill-text: #8cbbf0;
-  --color-folder: #909090;
-  --color-editor-bg: #151515; --color-editor-fg: #c1c1c1; --color-editor-line: #5d5d5d;
+  --color-folder: #949494;
+  --color-editor-bg: #181818; --color-editor-fg: #c3c3c3; --color-editor-line: #616161;
   --color-done: #5c987a;
   /* 热力图：钢蓝锚点略向白抬至 82%，四档亮度与彩度平滑递进 */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 82%, white);
@@ -238,18 +238,18 @@
   --heat-4: var(--heat-anchor);
 }
 [data-theme="dracula"] {
-  /* 哥特（2026-12-11 收彩去蓝 + 左浅右深校准）：主画布 #131316、侧栏 #1d1e22，极轻冷夜炭衬 Dracula 洋红 */
-  --color-rail: #1d1e22; --color-rail2: #17181b; --color-rail-sel: #303138;
-  --color-strip: #1c1d21; --color-canvas: #131316; --color-inset: #222328;
-  --color-raised: #292a30;
-  --color-seg-sel: #373841; --color-hairline: #2a2b32; --color-field: #3a3c45;
-  --color-l1: #e4e5ea; --color-l2: #bfc1ca; --color-l3: #8f919c; --color-l4: #676974;
+  /* 哥特（2026-12-11 收彩去蓝 + 柔和左浅右深校准）：主画布 #151518、侧栏 #1a1b1f，轻冷夜炭衬 Dracula 洋红 */
+  --color-rail: #1a1b1f; --color-rail2: #18191c; --color-rail-sel: #32333b;
+  --color-strip: #1e1f24; --color-canvas: #151518; --color-inset: #24252b;
+  --color-raised: #2b2c33;
+  --color-seg-sel: #393a43; --color-hairline: #2c2d35; --color-field: #3d3f48;
+  --color-l1: #e4e5ea; --color-l2: #c1c3cc; --color-l3: #92949f; --color-l4: #6a6c77;
   --color-cta: #f06eb8; --color-cta-text: #2f0d22; --color-cta-bd: #a3437a;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3d1931;
   --color-cta-pill-text: #f797cd;
   --color-folder: #848bb0;
-  --color-editor-bg: #131316; --color-editor-fg: #bfc1ca; --color-editor-line: #5c5e68;
+  --color-editor-bg: #151518; --color-editor-fg: #c1c3cc; --color-editor-line: #5f616b;
   --color-done: #54b890;
   /* 热力图：高饱和霓虹洋红（C=0.18）向无彩中性灰收彩至约 0.105，保留哥特色相而不刺眼 */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 58%, #9a9a9a);
@@ -259,18 +259,18 @@
   --heat-4: var(--heat-anchor);
 }
 [data-theme="shadcn"] {
-  /* 灰蓝正红（2026-12-11 收彩去重蓝 + 左浅右深校准）：克制冷石板炭黑 #131418、侧栏 #1d1f25 衬朱红 */
-  --color-rail: #1d1f25; --color-rail2: #17191e; --color-rail-sel: #2f343e;
-  --color-strip: #1c1e24; --color-canvas: #131418; --color-inset: #22252c;
-  --color-raised: #282c34;
-  --color-seg-sel: #363c48; --color-hairline: #2a2e37; --color-field: #3a404c;
-  --color-l1: #e4e6eb; --color-l2: #bec2cc; --color-l3: #8d93a1; --color-l4: #666c7a;
+  /* 灰蓝正红（2026-12-11 收彩去重蓝 + 柔和左浅右深校准）：克制冷石板炭黑 #15161b、侧栏 #1a1c22 衬朱红 */
+  --color-rail: #1a1c22; --color-rail2: #181a20; --color-rail-sel: #313641;
+  --color-strip: #1e2027; --color-canvas: #15161b; --color-inset: #24272f;
+  --color-raised: #2a2e37;
+  --color-seg-sel: #383e4b; --color-hairline: #2c303a; --color-field: #3d4350;
+  --color-l1: #e4e6eb; --color-l2: #c0c4ce; --color-l3: #9096a4; --color-l4: #696f7d;
   --color-cta: #f25555; --color-cta-text: #2e0a0a; --color-cta-bd: #a83232;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #3c1518;
   --color-cta-pill-text: #ff8585;
   --color-folder: #8492ac;
-  --color-editor-bg: #131418; --color-editor-fg: #bec2cc; --color-editor-line: #5b616f;
+  --color-editor-bg: #15161b; --color-editor-fg: #c0c4ce; --color-editor-line: #5d6371;
   --color-done: #4c9d7d;
   /* 热力图：高饱和朱红（C=0.19）向无彩中性灰收彩至约 0.112，避免大面积铺格像报错警报 */
   --heat-anchor: color-mix(in oklab, var(--color-cta) 58%, #9a9a9a);
@@ -515,34 +515,34 @@
   --color-l4: #787878;
 }
 [data-platform="windows"][data-theme="terracotta"] {
-  --color-l2: #d5d3ce;
-  --color-l3: #a3a19b;
-  --color-l4: #7d7b76;
+  --color-l2: #d7d5d0;
+  --color-l3: #a6a49e;
+  --color-l4: #807e79;
 }
 [data-platform="windows"][data-theme="ayu"] {
-  --color-l2: #d5d3cd;
-  --color-l3: #a3a19b;
-  --color-l4: #7d7b75;
+  --color-l2: #d7d5cf;
+  --color-l3: #a6a49e;
+  --color-l4: #807e78;
 }
 [data-platform="windows"][data-theme="mocha"] {
-  --color-l2: #d4d4dc;
-  --color-l3: #a2a2ad;
-  --color-l4: #7b7b86;
+  --color-l2: #d6d6de;
+  --color-l3: #a5a5b0;
+  --color-l4: #7e7e89;
 }
 [data-platform="windows"][data-theme="neutral"] {
-  --color-l2: #d4d4d4;
-  --color-l3: #a2a2a2;
-  --color-l4: #7b7b7b;
+  --color-l2: #d7d7d7;
+  --color-l3: #a7a7a7;
+  --color-l4: #808080;
 }
 [data-platform="windows"][data-theme="dracula"] {
-  --color-l2: #d3d5de;
-  --color-l3: #a1a3af;
-  --color-l4: #7a7c88;
+  --color-l2: #d5d7e0;
+  --color-l3: #a4a6b2;
+  --color-l4: #7d7f8b;
 }
 [data-platform="windows"][data-theme="shadcn"] {
-  --color-l2: #d2d6df;
-  --color-l3: #9fa5b4;
-  --color-l4: #797f8e;
+  --color-l2: #d4d8e1;
+  --color-l3: #a2a8b7;
+  --color-l4: #7c8291;
 }
 
 /* macOS 浅色主题：CoreText 字干渲染比 DirectWrite 重，不需要 Windows 那么深，

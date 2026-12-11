@@ -819,12 +819,12 @@ export function fireAttentionNotification(
 const XTERM_BG_FG: Record<string, { background: string; foreground: string }> =
   {
     midnight: { background: "#101010", foreground: "#bcbcbc" },
-    terracotta: { background: "#151514", foreground: "#c1bfba" },
-    ayu: { background: "#141413", foreground: "#bebcb6" },
-    mocha: { background: "#141416", foreground: "#c0c0c8" },
-    neutral: { background: "#151515", foreground: "#c1c1c1" },
-    dracula: { background: "#131316", foreground: "#bfc1ca" },
-    shadcn: { background: "#131418", foreground: "#bec2cc" },
+    terracotta: { background: "#171716", foreground: "#c3c1bc" },
+    ayu: { background: "#161615", foreground: "#c3c1bb" },
+    mocha: { background: "#161619", foreground: "#c2c2ca" },
+    neutral: { background: "#181818", foreground: "#c3c3c3" },
+    dracula: { background: "#151518", foreground: "#c1c3cc" },
+    shadcn: { background: "#15161b", foreground: "#c0c4ce" },
     "midnight-light": { background: "#fbfbfb", foreground: "#434347" },
     "terracotta-light": { background: "#fefcfa", foreground: "#49423c" },
     "ayu-light": { background: "#fffdfa", foreground: "#483f35" },
