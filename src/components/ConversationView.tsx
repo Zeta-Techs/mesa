@@ -176,7 +176,7 @@ function UserText({ text, cwd, forceOpen }: { text: string; cwd?: string | null;
 /** 展开后的差异 / 输出最多画这么多行，再多写明还剩几行 */
 const DETAIL_LINES = 200;
 
-const ACTIVITY_ICON: Record<ActivityKind, LucideIcon> = {
+export const ACTIVITY_ICON: Record<ActivityKind, LucideIcon> = {
   edit: PencilLine,
   write: FilePlus2,
   delete: FileMinus2,
@@ -363,6 +363,8 @@ export default function ConversationView({
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
+  expandedCallIds,
+  onToggleCallId,
   turnMarkKeyForIndex,
   markedKeys,
   onToggleMark,
@@ -385,6 +387,9 @@ export default function ConversationView({
   awaiting?: boolean;
   /** 底部状态栏已经在单独显示一条 M▁（如计划步骤或流式思考）时，过程行不再重复挂第二个 M▁ */
   suppressLiveMark?: boolean;
+  /** 活跃回合中由用户手动点开的工具 callId 集合（与 LiveTurnTimeline 共享，跨落盘与回合收尾继承展开态） */
+  expandedCallIds?: ReadonlySet<string>;
+  onToggleCallId?: (callId: string) => void;
   /** 用户消息「编辑后重发」：把这句放回输入框（聊天层传；回放页不传 = 不显示） */
   onEditResend?: (text: string) => void;
   /** 助手消息「从这里分叉」：带着到这条为止的对话开分叉标签（聊天层传；回放页不传 = 不显示） */
@@ -829,10 +834,17 @@ export default function ConversationView({
       liveMotion?: StatusCaretMotion;
       /** 对象是文件、能打开：文件名单独成一个链接（点了在右侧预览），行的其余部分照旧展开细节 */
       openTarget?: { title: string; open: () => void } | null;
+      /** 跨落盘共享的展开态（来自 LiveTurnTimeline 同 callId） */
+      openOverride?: boolean;
+      onToggleOverride?: () => void;
       detail?: () => ReactNode;
     },
   ) {
-    const open = expanded.has(key) || Boolean(row.forceOpen);
+    const open = expanded.has(key) || Boolean(row.openOverride) || Boolean(row.forceOpen);
+    const toggleRow = () => {
+      if (row.onToggleOverride) row.onToggleOverride();
+      else toggleExpand(key);
+    };
     const Icon = row.icon;
     // 还没回结果的一行：最后一条在跑的顶层步骤直接由 M▁ 领衔（动作合一，不再下面空挂一行无字 M▁）；
     // 等你决定时 M▁ 锁定琥珀常亮并标「等你决定」；回放里悬着没结果的调用（多半是当时被打断）什么都不标
@@ -887,7 +899,7 @@ export default function ConversationView({
           {row.target}
         </button>
       );
-      const toggle = row.detail ? () => toggleExpand(key) : undefined;
+      const toggle = row.detail ? toggleRow : undefined;
       const lineSplit = toggle ? (
         <div className={`${rowCls} -mx-1.5 w-[calc(100%+0.75rem)] rounded-md px-1.5 hover:bg-hover`}>
           <button type="button" aria-expanded={open} onClick={toggle} className="flex shrink-0 items-center gap-2 text-left">
@@ -935,7 +947,7 @@ export default function ConversationView({
         <button
           type="button"
           aria-expanded={open}
-          onClick={() => toggleExpand(key)}
+          onClick={toggleRow}
           className={`${rowCls} -mx-1.5 w-[calc(100%+0.75rem)] rounded-md px-1.5 text-left hover:bg-hover`}
         >
           {line}
@@ -1016,6 +1028,20 @@ export default function ConversationView({
         </>
       );
     };
+    const callId = t.callId ?? null;
+    const callExpanded = Boolean(callId && expandedCallIds?.has(callId));
+    const toggleCall = callId && onToggleCallId
+      ? () => {
+          const currentlyOpen = expanded.has(key) || callExpanded;
+          if (callExpanded === currentlyOpen) onToggleCallId(callId);
+          setExpanded((prev) => {
+            const next = new Set(prev);
+            if (currentlyOpen) next.delete(key);
+            else next.add(key);
+            return next;
+          });
+        }
+      : undefined;
     const deskCmd = a.kind === "run" ? parseDeskShellCommand(a.command) : null;
     if (deskCmd) {
       const deskVerb =
@@ -1053,6 +1079,8 @@ export default function ConversationView({
         pending,
         isLeadPending,
         liveMotion: activityCaretMotion(a.kind),
+        openOverride: callExpanded,
+        onToggleOverride: toggleCall,
         detail: () => detail(),
       });
     }
@@ -1073,6 +1101,8 @@ export default function ConversationView({
       pending,
       isLeadPending,
       liveMotion: activityCaretMotion(a.kind),
+      openOverride: callExpanded,
+      onToggleOverride: toggleCall,
       openTarget: file && onOpenFile ? { title: `在右侧预览打开 ${file.path}`, open: () => onOpenFile(file) } : null,
       detail: () => <>{detail()}{searching && a.kind !== "run" && a.kind !== "other" && a.kind !== "mcp" && containsSearch(a.input) && <details open><summary>调用参数</summary><OutputView text={prettyInput(a.input)} full /></details>}</>,
     });
@@ -1271,6 +1301,65 @@ export default function ConversationView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [segments],
   );
+  // 回合从 live 切到完成态时：若用户刚才手动点开过本轮某条过程详情（含跨 LiveTurnTimeline 继承的 callId），
+  // 保留这一轮展开不强行收起（2026-12-11 用户拍板）；未手动点开过的轮次照常直接落在收起态。
+  // 同时跟踪 working 布尔翻转与 prevLiveTurns：哪怕首条 assistant 消息在落盘过程中 blocks.length / timestamp 变化导致 turnKey 换了，
+  // 也能按最新一轮的当前 turnKey 精准命中 expandedCallIds。
+  const [prevLiveState, setPrevLiveState] = useState<{ working: boolean; liveTurns: string[] }>({
+    working: Boolean(working),
+    liveTurns: [],
+  });
+  const curWorking = Boolean(working);
+  const curLiveTurns = segments
+    .map((seg, i) => (seg.kind === "turn" && seg.live ? segmentKeys[i] : null))
+    .filter((k): k is string => k !== null);
+  const sameLiveState =
+    prevLiveState.working === curWorking &&
+    prevLiveState.liveTurns.length === curLiveTurns.length &&
+    prevLiveState.liveTurns.every((k, i) => k === curLiveTurns[i]);
+  if (!sameLiveState) {
+    const turnJustEnded = prevLiveState.working && !curWorking;
+    const endedTurns = prevLiveState.liveTurns.filter((k) => !curLiveTurns.includes(k));
+    const candidateIndices = new Set<number>();
+    for (const tk of endedTurns) {
+      const idx = segmentKeys.indexOf(tk);
+      if (idx >= 0) candidateIndices.add(idx);
+    }
+    if (turnJustEnded) {
+      for (let i = segments.length - 1; i >= 0; i--) {
+        const seg = segments[i];
+        if (seg.kind === "turn" && !seg.live) {
+          candidateIndices.add(i);
+          break;
+        }
+      }
+    }
+    if (candidateIndices.size > 0) {
+      const keepOpen: string[] = [];
+      for (const idx of candidateIndices) {
+        const seg = segments[idx];
+        const turnKey = segmentKeys[idx];
+        if (!seg || seg.kind !== "turn" || seg.live || expanded.has(turnKey)) continue;
+        const hasLocalDetail = [...expanded].some((k) => k.startsWith(`${turnKey}:`));
+        const hasCallDetail = Boolean(
+          expandedCallIds &&
+            expandedCallIds.size > 0 &&
+            seg.items.some((it) =>
+              it.kind === "tool"
+                ? Boolean(it.tool.callId && expandedCallIds.has(it.tool.callId))
+                : it.kind === "explore"
+                  ? it.tools.some((t) => Boolean(t.callId && expandedCallIds.has(t.callId)))
+                  : false,
+            ),
+        );
+        if (hasLocalDetail || hasCallDetail) keepOpen.push(turnKey);
+      }
+      if (keepOpen.length > 0) {
+        setExpanded((prev) => new Set([...prev, ...keepOpen]));
+      }
+    }
+    setPrevLiveState({ working: curWorking, liveTurns: curLiveTurns });
+  }
   const pinSegment =
     focusIndex < 0
       ? -1

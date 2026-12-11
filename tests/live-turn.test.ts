@@ -49,6 +49,13 @@ test("buildLiveTimeline：已落盘且无实时富内容时自动让位，保留
   assert.equal(model.orphanSubAgents.length, 1);
   assert.equal(model.orphanSubAgents[0].parentId, "acp-child-sess");
   assert.equal(model.runningCount, 2);
+  assert.equal(model.leadRunningCallId, "task-1", "最末一条进行中的顶层步骤应作为 M▁ 主角");
+
+  const doneOnly = buildLiveTimeline(
+    [tool({ callId: "done-diff", name: "Edit", status: "completed", diff: { path: "a.ts", oldText: "1", newText: "2" } })],
+    new Set(),
+  );
+  assert.equal(doneOnly.leadRunningCallId, null, "无运行中步骤时不应有 M▁ 主角");
 });
 
 test("liveDiffLines 与 liveOutputTailLines 产出差异行并保留尾段行", () => {

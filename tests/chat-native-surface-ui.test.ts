@@ -1629,6 +1629,61 @@ test("原生活跃回合实时工具时间线：展开流式输出与行内 diff
     const detail = timeline.querySelector("[data-live-tool-detail='edit-1']") as HTMLElement | null;
     assert.ok(detail, "点击后应展开实时 diff 详情");
     assert.ok(detail.textContent?.includes("const x = 2;"));
+    // 视觉统一：去掉外层圆角框头栏「实时步骤」，全屏仅留一处 M▁ 领衔正在跑的顶层步骤
+    assert.equal(timeline.textContent?.includes("实时步骤"), false, "实时工具应与过程行统一为平铺样式，不再套独立卡片头");
+    assert.equal(env.rootEl.querySelectorAll(".ccode-status-mark").length, 1, "全屏应仅保留一处 M▁ 主角光标");
+
+    // 模拟 edit-1 落盘并结束本轮：用户刚才手动点开过 edit-1，落盘移交且收尾后应保持展开不强收
+    await act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "claude-code",
+            attention: "done",
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "帮我改代码并跑测试", toolName: null }], timestamp: null, usage: null },
+              {
+                role: "assistant",
+                blocks: [
+                  { kind: "tool_use", text: '{"file_path":"a.ts"}', toolName: "Read", callId: "persisted-1" },
+                  { kind: "tool_use", text: '{"file_path":"src/demo.ts","old_string":"const x = 1;","new_string":"const x = 2;"}', toolName: "Edit", callId: "edit-1" },
+                ],
+                timestamp: "2026-12-11T05:00:00Z",
+                usage: null,
+              },
+              {
+                role: "user",
+                blocks: [
+                  { kind: "tool_result", text: "ok", toolName: null, callId: "persisted-1" },
+                  { kind: "tool_result", text: "ok", toolName: null, callId: "edit-1" },
+                ],
+                timestamp: "2026-12-11T05:00:02Z",
+                usage: null,
+              },
+              {
+                role: "assistant",
+                blocks: [{ kind: "text", text: "已经改好并通过测试。", toolName: null }],
+                timestamp: "2026-12-11T05:00:05Z",
+                usage: null,
+              },
+            ],
+            channel: baseChannel({
+              agent: "claude-code",
+              kind: "claude-native",
+              turn: { seq: 2, status: "completed", stopReason: "end_turn", startedAt: 200, endedAt: 500 },
+              liveTools: [],
+            }),
+          }),
+        ),
+      );
+    });
+    const turnToggle = Array.from(env.rootEl.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("已工作"),
+    );
+    assert.ok(turnToggle, "回合结束后应展示「已工作」汇总头");
+    assert.equal(turnToggle!.getAttribute("aria-expanded"), "true", "用户手动展开过实时工具详情的轮次，结束时应保留展开不强收");
+    assert.ok(env.rootEl.textContent?.includes("const x = 2;"), "已展开的工具差异应无缝继承到落盘过程行");
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();

@@ -23,6 +23,8 @@ export interface LiveTimelineModel {
   items: LiveToolNode[];
   /** 没找到主会话父工具的独立子 Agent 进展组（如 ACP v2 子 sessionId） */
   orphanSubAgents: LiveSubAgentGroup[];
+  /** 当前最末一条正在跑的顶层步骤 callId，供统一 M▁ 单主角光标领衔；无运行中步骤为 null */
+  leadRunningCallId: string | null;
   runningCount: number;
   failedCount: number;
   totalCount: number;
@@ -59,7 +61,14 @@ export function buildLiveTimeline(
   persistedIds: ReadonlySet<string>,
 ): LiveTimelineModel {
   if (!tools || tools.length === 0) {
-    return { items: [], orphanSubAgents: [], runningCount: 0, failedCount: 0, totalCount: 0 };
+    return {
+      items: [],
+      orphanSubAgents: [],
+      leadRunningCallId: null,
+      runningCount: 0,
+      failedCount: 0,
+      totalCount: 0,
+    };
   }
   const topOrder: ChannelLiveTool[] = [];
   const childrenByParent = new Map<string, ChannelLiveTool[]>();
@@ -79,6 +88,7 @@ export function buildLiveTimeline(
   const items: LiveToolNode[] = [];
   let runningCount = 0;
   let failedCount = 0;
+  let leadRunningCallId: string | null = null;
 
   for (const t of topOrder) {
     const children = childrenByParent.get(t.callId) ?? [];
@@ -90,7 +100,10 @@ export function buildLiveTimeline(
       continue;
     }
     items.push({ tool: t, children });
-    if (t.status === "running" || hasActiveChild) runningCount += 1;
+    if (t.status === "running" || hasActiveChild) {
+      runningCount += 1;
+      leadRunningCallId = t.callId;
+    }
     if (t.status === "failed") failedCount += 1;
   }
 
@@ -105,6 +118,7 @@ export function buildLiveTimeline(
   return {
     items,
     orphanSubAgents,
+    leadRunningCallId,
     runningCount,
     failedCount,
     totalCount: items.length + orphanSubAgents.length,

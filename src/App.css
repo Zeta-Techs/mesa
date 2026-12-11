@@ -4803,7 +4803,10 @@ select:focus-visible {
   margin-bottom: 0;
 }
 .ccode-live-md > .ccode-live-md-block + .ccode-live-md-block {
-  margin-top: 0.65em;
+  margin-top: 0.7em;
+}
+.ccode-live-md > .ccode-live-md-block + .ccode-live-md-block:has(> h1, > h2, > h3, > h4) {
+  margin-top: 1.3em;
 }
 .ccode-live-screen > :first-child {
   margin-top: 0;

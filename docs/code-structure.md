@@ -34,7 +34,7 @@ pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列�
 components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2970 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、
-                             # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），并挂载 ChatLiveTail 与多人对话槽位
+                             # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
 components/ChatLiveTail.tsx # 聊天层高频流式热区（2026-12-11 从 ChatSurface / ChatTimeline 外抽）：独立承载 60fps 正文/思考双通道匀速放字、1s 耗时计时与 800ms 状态防抖，AI 每帧吐字不牵连 ChatSurface 与历史对话重画，支持原生通道工具后二次思考与前置正文并存
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
@@ -222,8 +222,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单 / 主对话选区浮条「问侧聊」呼出、ChatMarkdown 渲染、单条/整条带回主输入框、升级为独立主对话标签与按主会话持久化恢复（tests/chat-aside-ui.test.ts）
   components/AcpQueuedBubbles.tsx # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）的 Mesa 侧排队气泡（2026-11-30）：
                              #   挂在 ChatSurface 滚动流最底（当前轮实时回复下方），展示每条待发消息与附件卡、气泡内原地编辑器（IME 护栏、保留出图抬头与附件路径、回合已结束时显示「保存并发送」）、撤回与队首「立即发送 / 发送」
-  components/LiveTurnTimeline.tsx # 原生活跃回合实时工具时间线（2026-11-30）：
-                             #   直接消费 `channel.liveTools` 渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位给 ConversationView
+  components/LiveTurnTimeline.tsx # 原生活跃回合实时工具时间线（2026-11-30；2026-12-11 与过程行视觉统一）：
+                             #   去掉独立圆角框与转圈，直接复用 ConversationView 的平铺过程行、DiffView / OutputView 与 M▁ 五态单主角光标；渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位并经共享 expandedCallIds 跨落盘继承展开态
   components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
   components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗（2026-11-30）：
@@ -936,7 +936,7 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   acp-queue.ts               # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）Mesa 侧发送队列纯状态机（2026-11-30，tests/acp-queue.test.ts）：
                              # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
   live-turn.ts               # 原生活跃回合实时工具时间线纯逻辑（2026-11-30，tests/live-turn.test.ts）：
-                             # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤，复用 lineDiff 与输出尾段截断
+                             # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤并输出 leadRunningCallId 供全屏唯一 M▁ 主角协调，复用 lineDiff 与输出尾段截断
   turn-diff.ts               # 每轮改动摘要卡纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
                              # 聚合已完成助手回合中 edit/write/delete 成功工具，合并同文件多处改动与行数统计
   inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：

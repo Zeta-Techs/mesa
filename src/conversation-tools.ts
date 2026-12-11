@@ -27,6 +27,8 @@ export interface ProcessTool {
   status: ResultStatus;
   index: number;
   resultIndex: number | null;
+  /** 上游工具调用唯一 id（用于跨落盘继承实时步骤的手动展开状态） */
+  callId?: string | null;
 }
 
 export type ProcessItem =
@@ -116,7 +118,14 @@ function buildItems(
       items.push({ kind: "thinking", text: block.text, seconds: secondsBetween(prev, messages[index].timestamp), index });
     } else if (block.kind === "tool_use") {
       const tools = toolActivities(block.toolName, block.text, cwd, isWindows).map(
-        (activity): ProcessTool => ({ activity, result: null, status: "ok", index, resultIndex: null }),
+        (activity): ProcessTool => ({
+          activity,
+          result: null,
+          status: "ok",
+          index,
+          resultIndex: null,
+          ...(block.callId ? { callId: block.callId } : {}),
+        }),
       );
       open.push(tools);
       if (block.callId) byCall.set(block.callId, tools);

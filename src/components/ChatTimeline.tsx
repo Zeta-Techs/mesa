@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown } from "lucide-react";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
@@ -36,7 +36,7 @@ import {
   type ChatChannelSnapshot,
 } from "../chat-channel";
 import type { CheckpointEntry } from "../turn-checkpoints";
-import { persistedCurrentTurnCallIds } from "../live-turn";
+import { buildLiveTimeline, persistedCurrentTurnCallIds } from "../live-turn";
 
 /**
  * 对话区不陪 ChatSurface 重画（2026-11-25 打点）：实时预览逐帧放字、生成计时每秒一跳，
@@ -335,6 +335,40 @@ export default function ChatTimeline({
     });
   }
 
+  // 活跃回合内用户手动展开的工具 callId：在 LiveTurnTimeline 与 ConversationView 之间共享，
+  // 工具落盘移交时原位保持展开，回合结束时也不强收用户正在看的那一轮。
+  const [expandedCallIds, setExpandedCallIds] = useState<Set<string>>(() => new Set());
+  const toggleExpandedCallId = useCallback((callId: string) => {
+    setExpandedCallIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(callId)) next.delete(callId);
+      else next.add(callId);
+      return next;
+    });
+  }, []);
+
+  const awaiting = attention === "confirm" || channel?.turn?.status === "awaiting_approval";
+  const persistedIds = useMemo(
+    () =>
+      (generating || settling) && channel?.connection !== "disconnected" && (channel?.liveTools?.length ?? 0) > 0
+        ? persistedCurrentTurnCallIds(shownMessages)
+        : new Set<string>(),
+    [generating, settling, channel?.connection, channel?.liveTools, shownMessages],
+  );
+  const liveTimelineModel = useMemo(
+    () =>
+      (generating || settling) && channel?.connection !== "disconnected" && (channel?.liveTools?.length ?? 0) > 0
+        ? buildLiveTimeline(channel!.liveTools!, persistedIds)
+        : null,
+    [generating, settling, channel, persistedIds],
+  );
+  // 全屏只留一处 M▁ 主演：当未落盘实时工具行正在跑且未出正文/思考时，由它领衔 M▁，上方已落盘工具与底部状态行同步让位
+  const liveTimelineLeadCallId =
+    liveTimelineModel?.leadRunningCallId &&
+    (awaiting || (generating && !decision && livePreview.length === 0 && !thinkingPreview))
+      ? liveTimelineModel.leadRunningCallId
+      : null;
+
   return (
     <>
       {topBar}
@@ -451,9 +485,12 @@ export default function ChatTimeline({
               focusKeywords={focusKeywords}
               focusRequest={focusSeq}
               working={generating || settling}
-              awaiting={attention === "confirm" || channel?.turn?.status === "awaiting_approval"}
+              awaiting={awaiting}
+              expandedCallIds={expandedCallIds}
+              onToggleCallId={toggleExpandedCallId}
               suppressLiveMark={
                 !generating ||
+                Boolean(liveTimelineLeadCallId) ||
                 livePreview.length > 0 ||
                 Boolean(thinkingPreview) ||
                 Boolean(
@@ -503,16 +540,20 @@ export default function ChatTimeline({
               <PlanCard entries={channelLivePlan(channel)} />
             </div>
           )}
-          {/* 原生活跃回合实时工具时间线（流式输出、ACP diff、子 Agent 折叠进展）：已落盘步骤自动让位 */}
-          {(generating || settling) &&
-            channel?.connection !== "disconnected" &&
-            (channel?.liveTools?.length ?? 0) > 0 && (
-              <LiveTurnTimeline
-                tools={channel!.liveTools!}
-                persistedIds={persistedCurrentTurnCallIds(shownMessages)}
-                cwd={cwd}
-              />
-            )}
+          {/* 原生活跃回合实时工具时间线（与 ConversationView 共用极简平铺行与 M▁ 领衔）：已落盘步骤自动让位，手动展开跨落盘继承 */}
+          {liveTimelineModel && liveTimelineModel.totalCount > 0 && (
+            <LiveTurnTimeline
+              tools={channel!.liveTools!}
+              persistedIds={persistedIds}
+              model={liveTimelineModel}
+              cwd={cwd}
+              leadCallId={liveTimelineLeadCallId}
+              awaiting={awaiting}
+              expandedCallIds={expandedCallIds}
+              onToggleCallId={toggleExpandedCallId}
+              onOpenFile={openFileDefault}
+            />
+          )}
           <ChatLiveTail
             scrollController={scrollController}
             generating={generating}
@@ -534,6 +575,7 @@ export default function ChatTimeline({
             peek={peek}
             onTogglePeek={onTogglePeek}
             onOpenFile={openFileDefault}
+            suppressBottomLead={Boolean(liveTimelineLeadCallId)}
             between={
               <>
                 {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}

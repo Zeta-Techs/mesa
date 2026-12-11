@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-11 · 聊天层滚动管家、热区隔离与活跃回合实时工具统一设计
+
+复盘聊天层切会话定位、生成中向上翻页手感、长对话虚拟窗口与活跃回合展示后，用户拍板分三阶段做根治性收口：① **单一滚动状态机与逻辑阅读锚点**：新增 `chat-scroll-controller.ts` 收口原分散在多处 `ref`/效应里的贴底锁、程序滚动护栏与「有新消息」胶囊，将「向上滑意图（wheel/pointer/key）」与「距底距离」拆清并加 rAF 回验防底部滞回区间把用户拽回；`reading-anchor.ts` 补齐逻辑消息键锚点（切回会话、隐藏恢复或虚拟窗重建不靠易失 DOM 节点），`TerminalView` 显式透传 `convChangeKind` 彻底避免历史补齐误报新消息；② **滚动装饰与 60fps 流式热区彻底隔离**：刻度轨（`ChatOutlineRailHost`）、底部双层 150ms 渐隐 / 回底按钮（`ChatScrollChrome`）与 60fps 正文/思考双通道吐字 + 1s 耗时计时（`ChatLiveTail`）全数移出 `ChatSurface` 渲染主路径，并补齐 Markdown/图片尺寸缓存与 `virtual-window.ts` 精准依赖、富内容估高、按列宽分桶高度复用和防提前撞顶；③ **活跃回合实时工具与过程行彻底合一（用户拍板）**：`LiveTurnTimeline` 去掉外层圆角卡片框与旋转小圈，直接复用 `ConversationView` 的极简平铺过程行、`DiffView` / `OutputView` 与全屏唯一 `M▁` 五态光标领衔，消除工具落盘瞬间的「搬家换皮」；同时通过共享 `expandedCallIds` 跨落盘继承用户手动展开的工具详情，且用户本轮点开过工具详情时，回合结束保留该轮展开不强收（未点开过的仍自动收成「已工作 X 秒」）。细则见 `docs/conventions/terminal.md`。
+
 ### 2026-12-11 · 七套深色主题纯中性去蓝并改为「左浅右深」布局
 
 用户并排对照 Mesa 与 Antigravity / Claude / Codex 桌面端后指出 Mesa 深色整体发蓝发闷，且左侧栏比主聊天区更黑与主流桌面端相反，拍板方案 B 及柔和耐看校准：① **彻底去蓝偏色并校准整体明度**：默认「极简灰蓝」（`neutral`）与「沉浸黑」（`midnight`）全套表面与四级文字归零色偏（`R=G=B`：`neutral` 主画布 `#181818` 对齐 Codex/Claude 柔和深灰、侧栏 `#1c1c1c` 兼顾 macOS 聚焦毛玻璃不发灰，仅钢蓝强调点缀；`midnight` 主画布 `#101010` + 侧栏 `#161616`），「暮紫」「哥特」「灰蓝正红」同步收轻蓝紫底偏色；② **七套深色统一改为左浅右深**：由 `rail < canvas` 改为 `canvas < rail2 < rail < raised < rail-sel`（同步 `theme-swatch.ts`、`TerminalView.tsx` `XTERM_BG_FG`、`custom-theme.ts` 派生规则与 `index.html` 启动深底），浅色主题仍保留左暗右亮；③ `tests/theme-contrast.test.ts` 新增左浅右深与 `neutral`/`midnight` 零色偏硬断言防回潮。
