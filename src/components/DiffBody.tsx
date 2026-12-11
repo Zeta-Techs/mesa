@@ -132,7 +132,7 @@ export default function DiffBody({
                 className={`w-[2px] shrink-0 ${kind === "add" ? "bg-add/85" : kind === "del" ? "bg-del/85" : ""}`}
               />
               <span
-                className="relative shrink-0 select-none pl-1 pr-1.5 text-right text-[11px] text-l4 tabular-nums"
+                className="relative shrink-0 select-none pl-1 pr-1.5 text-right text-micro text-l4 tabular-nums"
                 style={{ width: `calc(${digits}ch + 0.625rem)` }}
               >
                 {n}

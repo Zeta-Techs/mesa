@@ -10,7 +10,7 @@ import { FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
 /** 浮动条里的键盘键帽提示（如 `C`、`⌘L`） */
 export function FloatKeycap({ children }: { children: string }) {
   return (
-    <kbd className="ml-0.5 rounded bg-black/15 px-1 font-sans text-[10px] leading-4 opacity-80">
+    <kbd className="ml-0.5 rounded bg-black/15 px-1 font-sans text-micro leading-4 opacity-80">
       {children}
     </kbd>
   );

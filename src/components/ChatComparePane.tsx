@@ -567,7 +567,7 @@ export default function ChatComparePane({
                       </p>
                     </div>
                     {turn.replyMarkdown ? (
-                      <div className="md-body md-chat select-text text-[13px] leading-relaxed text-l1">
+                      <div className="md-body md-chat select-text text-sm leading-relaxed text-l1">
                         <ChatMarkdown text={turn.replyMarkdown} cwd={cwd} suppressMentionedMedia />
                       </div>
                     ) : (

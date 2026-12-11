@@ -260,13 +260,13 @@ export default function ImageRegionOverlay({
               width: `${(rect.w / natural.w) * 100}%`,
               height: `${(rect.h / natural.h) * 100}%`,
             }}
-            className={`group absolute cursor-move rounded-[3px] border-2 transition-colors ${
+            className={`group absolute cursor-move rounded-sm border-2 transition-colors ${
               selected
                 ? "border-cta bg-cta/20 shadow-[0_0_0_1px_rgba(255,255,255,0.85)]"
                 : "border-cta/85 bg-cta/12 hover:border-cta hover:bg-cta/20"
             }`}
           >
-            <span className="pointer-events-none absolute -left-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full border border-white/90 bg-cta px-1 font-mono text-[10px] font-semibold leading-none text-cta-text shadow-sm">
+            <span className="pointer-events-none absolute -left-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full border border-white/90 bg-cta px-1 font-mono text-micro font-semibold leading-none text-cta-text shadow-sm">
               {number}
             </span>
             <span
@@ -290,7 +290,7 @@ export default function ImageRegionOverlay({
               width: `${(r.w / natural.w) * 100}%`,
               height: `${(r.h / natural.h) * 100}%`,
             }}
-            className="pointer-events-none absolute rounded-[3px] border-2 border-cta bg-cta/18 shadow-[0_0_0_1px_rgba(255,255,255,0.8)]"
+            className="pointer-events-none absolute rounded-sm border-2 border-cta bg-cta/18 shadow-[0_0_0_1px_rgba(255,255,255,0.8)]"
           />
         );
       })()}

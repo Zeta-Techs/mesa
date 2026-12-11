@@ -1439,7 +1439,7 @@ function GitPanel({
         }}
         className={
           expanded
-            ? "mb-2.5 overflow-hidden rounded-[10px] border border-hairline/90 bg-canvas last:mb-0"
+            ? "mb-2.5 overflow-hidden rounded-lg border border-hairline/90 bg-canvas last:mb-0"
             : "mb-1 last:mb-0"
         }
       >
