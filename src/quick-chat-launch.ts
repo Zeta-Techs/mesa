@@ -222,7 +222,7 @@ export function invalidateResumeLookup(agent: string, sessionId: string): void {
   resumeLookups.drop(`${agent}\n${sessionId}`);
 }
 
-async function fetchResumeLookup(s: SessionMetaDto, includeProjects = true): Promise<ResumeLookup> {
+async function fetchResumeLookup(s: SessionMetaDto): Promise<ResumeLookup> {
   const [run, config, projects] = await Promise.all([
     invoke<RunDto | null>("run_find", {
       reuseKey: null,
@@ -234,7 +234,7 @@ async function fetchResumeLookup(s: SessionMetaDto, includeProjects = true): Pro
       sessionId: s.sessionId,
       filePath: s.filePath,
     }).catch(() => null),
-    includeProjects ? invoke<ProjectDto[]>("list_projects").catch(() => []) : Promise.resolve<ProjectDto[]>([]),
+    invoke<ProjectDto[]>("list_projects").catch(() => []),
     loadOfficialAliases().catch(() => ({})),
   ]);
   return { run, config, projects };
@@ -314,7 +314,9 @@ export function prefetchConversation(s: SessionMetaDto): void {
   ) {
     return;
   }
-  resumeLookups.prefetch(resumeLookupKey(s), () => fetchResumeLookup(s, false));
+  // 项目列表必须一起取：侧栏多数项目没给这家绑连接（preferredProfileId 为 undefined），派发时要按项目列表补；
+  // 2026-12-11 曾为省一次查询在预取里跳过它，结果冷点击几乎全落空、点下去后再等两轮后台查询（实测约 70ms 空档）
+  resumeLookups.prefetch(resumeLookupKey(s), () => fetchResumeLookup(s));
   // 更早的整段也一起取：点开后最近一页一摆出来就能当场接上，不再等它（2026-10-26）
   void conversationPageFor(s.agent, s.filePath, s.updatedAt ?? "")
     .then((page) => (page.cursor != null ? conversationRestFor(s.agent, s.filePath, page.cursor) : null))
@@ -435,13 +437,11 @@ export function resumeSessionInTerminal(
 
   // 快路径：预取已就绪且无需弹外部运行确认框时不再等任何 IPC，只等点下去的高亮上屏一帧就派发
   const lookupKey = resumeLookupKey(s);
-  const needProjects = opts?.preferredProfileId === undefined;
   const cachedLookup = resumeLookups.peek(lookupKey);
   const pageWarm = !opts?.lazy || Boolean(cachedConversationPage(s.agent, s.filePath, s.updatedAt ?? ""));
   if (
     cachedLookup &&
     pageWarm &&
-    (!needProjects || cachedLookup.projects.length > 0) &&
     !(s.live && !holder && !lastWriteIsMesas(s.updatedAt, cachedLookup.run))
   ) {
     if (opts?.lazy) void afterPaint().then(() => dispatchLookup(cachedLookup));
@@ -451,15 +451,11 @@ export function resumeSessionInTerminal(
 
   void (async () => {
     const [lookup] = await Promise.all([
-      resumeLookups.take(lookupKey, () => fetchResumeLookup(s, needProjects)),
+      resumeLookups.take(lookupKey, () => fetchResumeLookup(s)),
       opts?.lazy && !pageWarm ? prepareRecord(s) : null,
       opts?.lazy ? afterPaint() : null,
     ]);
-    const finalLookup =
-      needProjects && lookup.projects.length === 0
-        ? { ...lookup, projects: await invoke<ProjectDto[]>("list_projects").catch(() => []) }
-        : lookup;
-    if (s.live && !holder && !lastWriteIsMesas(s.updatedAt, finalLookup.run)) {
+    if (s.live && !holder && !lastWriteIsMesas(s.updatedAt, lookup.run)) {
       const ok = await confirmDialog(
         "这段对话可能正在别的终端里运行\n\n两边同时聊，回复会交错写进同一段记录。先在那个终端里退出再继续；刚退出的话可以直接继续。",
         { confirmText: "仍在 Mesa 里继续", focusCancel: true },
@@ -469,6 +465,6 @@ export function resumeSessionInTerminal(
         return;
       }
     }
-    dispatchLookup(finalLookup);
+    dispatchLookup(lookup);
   })();
 }
