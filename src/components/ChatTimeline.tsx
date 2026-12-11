@@ -116,6 +116,8 @@ const ChatScrollChrome = memo(function ChatScrollChrome({
         />
       </div>
       {(awayFromBottom || hasNew) && (
+        // 回到最新悬浮按钮：生成中 = 三枚琥珀光标呼吸（悬停换 ↓）；
+        // 不在生成且有新消息 = 「↓ 有新消息」小胶囊；只是翻上去了 = 只有 ↓ 的圆钮。
         <div data-scroll-control className="pointer-events-none sticky bottom-3 z-10 h-0">
           <div className="absolute inset-x-0 bottom-0 flex justify-center">
             <button
