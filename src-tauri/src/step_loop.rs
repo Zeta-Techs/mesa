@@ -207,7 +207,18 @@ fn read_chain_at(root: &Path, id: &str) -> ChainState {
         .unwrap_or_default()
 }
 
-/// 在锁里读改写一条链的状态；补料单不存在或 id 不合法报错
+fn read_chain_checked_at(root: &Path, id: &str) -> Result<ChainState, String> {
+    let path = chain_path(root, id);
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ChainState::default()),
+        Err(e) => return Err(format!("读取补料链状态失败，已停止写入：{e}")),
+    };
+    serde_json::from_str::<ChainState>(&text)
+        .map_err(|e| format!("补料链状态文件损坏，已停止写入避免重复开轮：{e}"))
+}
+
+/// 在锁里读改写一条链的状态；补料单不存在、id 不合法或状态文件损坏一律报错（不归零覆盖）
 fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut ChainState) -> R) -> Result<R, String> {
     if !valid_rework_id(id) {
         return Err("补料单 id 不对".into());
@@ -219,7 +230,7 @@ fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut Cha
     let dir = rework_dir(root).join("chain");
     fs::create_dir_all(&dir).map_err(|e| format!("记补料链失败：{e}"))?;
     let _lock = crate::storage::lock_at(&dir.join(".lock"))?;
-    let mut state = read_chain_at(root, id);
+    let mut state = read_chain_checked_at(root, id)?;
     let out = f(&rework, &mut state);
     let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
     crate::profiles::atomic_write(&chain_path(root, id), &text)?;
@@ -981,5 +992,17 @@ mod tests {
         assert_eq!(scope.behind, 2);
         assert_eq!(scope.files, vec!["papers/included.md".to_string()], "下游写作的产物不算上游新增");
         assert!(upstream_new_paths(repo, &wt, "nope").is_none());
+    }
+
+    #[test]
+    fn corrupt_chain_file_fails_closed_instead_of_resetting_and_reclaiming() {
+        let dir = project();
+        let r = create_rework_at(dir.path(), draft()).unwrap();
+        assert!(claim_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        let p = chain_path(dir.path(), &r.id);
+        fs::write(&p, "{corrupted-json").unwrap();
+        let res = claim_chain_at(dir.path(), &r.id, "文献精读与笔记");
+        assert!(res.is_err(), "损坏的补料链状态文件必须 fail-closed 报错，不得归零重认领：{res:?}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{corrupted-json", "损坏文件不得被静默覆盖");
     }
 }
