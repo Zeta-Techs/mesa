@@ -30,6 +30,8 @@ import {
   type DeskPaneSnapshot,
   type DeskReplyItem,
   type SavedDeskPreset,
+  DESK_STALL_WARN_MS,
+  deskStallWarnMsForEffort,
 } from "../src/collab-desk.ts";
 import {
   buildDeskWorktreeBranch,
@@ -507,4 +509,13 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
   assert.ok(summaryMd.includes("$0.48"));
   assert.ok(summaryMd.includes("#1 Agy → Codex"));
   assert.ok(summaryMd.includes("[✅ 机械核验通过 · 验收命令退出码 0]"));
+});
+
+test("deskStallWarnMsForEffort：高思考档按档放大静默预警阈值，避免 xhigh/max 90 秒误报卡死", () => {
+  assert.equal(deskStallWarnMsForEffort(null), DESK_STALL_WARN_MS);
+  assert.equal(deskStallWarnMsForEffort("low"), 90_000);
+  assert.equal(deskStallWarnMsForEffort("medium"), 120_000);
+  assert.equal(deskStallWarnMsForEffort("high"), 240_000);
+  assert.equal(deskStallWarnMsForEffort("xhigh"), 480_000);
+  assert.equal(deskStallWarnMsForEffort("max"), 600_000);
 });

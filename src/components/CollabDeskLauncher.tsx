@@ -565,6 +565,7 @@ export default function CollabDeskLauncher({
                           <option value="medium">中（medium）</option>
                           <option value="high">高（high）</option>
                           <option value="xhigh">极高（xhigh）</option>
+                          <option value="max">最高（max）</option>
                         </select>
                       </label>
                     </div>

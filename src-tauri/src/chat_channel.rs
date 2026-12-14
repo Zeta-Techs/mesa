@@ -5629,6 +5629,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                 cb(crate::project_assistant::StreamUpdate {
                                     text: Some(crate::sessions::redact_sensitive_text_with(&live_text, &secrets)),
                                     step: None,
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                 });
                             }
                         }
@@ -5646,6 +5648,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                 cb(crate::project_assistant::StreamUpdate {
                                     text: Some(String::new()),
                                     step: None,
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                 });
                             }
                         }
@@ -5670,6 +5674,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                     cb(crate::project_assistant::StreamUpdate {
                                         text: None,
                                         step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                     });
                                 }
                             }
@@ -5696,6 +5702,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                     cb(crate::project_assistant::StreamUpdate {
                                         text: None,
                                         step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                     });
                                 }
                             }

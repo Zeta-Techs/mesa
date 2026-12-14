@@ -7,10 +7,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const AI_TIMEOUT: Duration = Duration::from_secs(120);
+#[path = "ai_effort.rs"]
+pub(crate) mod ai_effort;
+
 /// 有人盯着看、能随时点停止的问答（项目助手、研讨，边生成边推）：上面两档改作「连续多久没动静」，
 /// 一直在出字、在查文件就接着等，总时长到这里为止（2026-11-19 用户反馈：慢模型答到一半被两分钟整掐断）
-const WATCHED_CAP: Duration = Duration::from_secs(600);
 const DIFF_CAP: usize = 8 * 1024;
 const USER_TURN_CAP: usize = 800;
 const USER_TITLE_CAP: usize = 4 * 1024;
@@ -1308,12 +1309,13 @@ pub(crate) fn ai_prompt_impl_full(
         } else {
             None
         };
+        let t = ai_effort::timeouts_for_effort(effort, false);
         return crate::direct_llm::run_oneshot_prompt(
             &target,
             fn_key,
             &prompt,
-            if streaming { WATCHED_CAP } else { AI_TIMEOUT },
-            AI_TIMEOUT,
+            if streaming { t.total_cap } else { t.non_streaming_cap },
+            t.idle_cap,
             delta_cb,
             cost_out,
             notify_run_started,
@@ -1373,12 +1375,13 @@ pub(crate) fn ai_prompt_impl_full(
         } else {
             None
         };
+        let t = ai_effort::timeouts_for_effort(effort, false);
         return crate::direct_llm::run_oneshot_prompt(
             &target,
             fn_key,
             &prompt,
-            if streaming { WATCHED_CAP } else { AI_TIMEOUT },
-            AI_TIMEOUT,
+            if streaming { t.total_cap } else { t.non_streaming_cap },
+            t.idle_cap,
             delta_cb,
             cost_out,
             notify_run_started,
@@ -1525,8 +1528,11 @@ pub(crate) fn ai_prompt_impl_full(
         Some(&profile.agent),
         host.as_deref(),
         &mut cmd,
-        if streaming { WATCHED_CAP } else { AI_TIMEOUT },
-        streaming.then_some(AI_TIMEOUT),
+        {
+            let t = ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), false);
+            if streaming { t.total_cap } else { t.non_streaming_cap }
+        },
+        streaming.then_some(ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), false).idle_cap),
         Some(&run.id),
         &mut session_id,
         &mut exit_code,
@@ -1627,7 +1633,6 @@ subagents: []
 ---
 You are a read-only inspector. Never modify files or execute commands.
 ";
-const INSPECT_TIMEOUT: Duration = Duration::from_secs(240);
 
 struct TempFileGuard(PathBuf);
 impl Drop for TempFileGuard {
@@ -1918,8 +1923,11 @@ pub(crate) fn ai_inspect_readonly(
             &dirs,
             prompt.clone(),
             images,
-            if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
-            INSPECT_TIMEOUT,
+            {
+                let t = ai_effort::timeouts_for_effort(effort, true);
+                if streaming { t.total_cap } else { t.non_streaming_cap }
+            },
+            ai_effort::timeouts_for_effort(effort, true).idle_cap,
             update_cb,
             notify_run_started,
         )?;
@@ -1983,7 +1991,10 @@ pub(crate) fn ai_inspect_readonly(
     if profile.agent == "agy" {
         return crate::agy_readonly::inspect_readonly_with_profile(
             profile, model.as_deref(), preferred, effort, project_root, &dirs, &prompt, images,
-            if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT }, INSPECT_TIMEOUT, on_line, notify_run_started,
+            {
+                let t = ai_effort::timeouts_for_effort(effort, true);
+                if streaming { t.total_cap } else { t.non_streaming_cap }
+            }, ai_effort::timeouts_for_effort(effort, true).idle_cap, on_line, notify_run_started,
         );
     }
     let claude_version = (profile.agent == "claude-code").then(|| agents::cli_version("claude-code")).flatten();
@@ -2108,8 +2119,11 @@ pub(crate) fn ai_inspect_readonly(
         Some(&profile.agent),
         host.as_deref(),
         &mut cmd,
-        if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
-        streaming.then_some(INSPECT_TIMEOUT),
+        {
+            let t = ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true);
+            if streaming { t.total_cap } else { t.non_streaming_cap }
+        },
+        streaming.then_some(ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true).idle_cap),
         Some(&run.id),
         &mut session_id,
         &mut exit_code,
@@ -2320,7 +2334,7 @@ fn assistant_agent_args_with_guide(
                 system_prompt.to_string(),
             ]);
             if let Some(sid) = resume_session_id {
-                out.extend(["--resume".into(), sid.to_string()]);
+                out.extend(ai_effort::headless_resume_args("claude-code", sid).ok()?);
             } else if let Some(sid) = new_session_id {
                 out.extend(["--session-id".into(), sid.to_string()]);
             }
@@ -3458,8 +3472,11 @@ fn ai_assistant_acp(
         proposals_path: &req.proposals_path,
         images: &req.images,
         include_guide: req.include_guide,
-        total_cap: if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
-        idle_cap: INSPECT_TIMEOUT,
+        total_cap: {
+            let t = ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true);
+            if streaming { t.total_cap } else { t.non_streaming_cap }
+        },
+        idle_cap: ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true).idle_cap,
     };
     let mut write_msg = |msg: &serde_json::Value| -> Result<(), String> {
         let mut line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
@@ -3737,8 +3754,11 @@ pub(crate) fn ai_assistant_agent(
         Some(&profile.agent),
         host.as_deref(),
         &mut cmd,
-        if streaming { WATCHED_CAP } else { INSPECT_TIMEOUT },
-        streaming.then_some(INSPECT_TIMEOUT),
+        {
+            let t = ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true);
+            if streaming { t.total_cap } else { t.non_streaming_cap }
+        },
+        streaming.then_some(ai_effort::timeouts_for_effort(profile.request_policy.reasoning_effort.as_deref(), true).idle_cap),
         Some(&run.id),
         &mut captured_sid,
         &mut exit_code,

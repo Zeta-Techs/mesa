@@ -20,6 +20,8 @@ export interface GroupOwnerStreamUpdate {
   shortName: string;
   step?: string;
   text?: string;
+  thinkingTokens?: number;
+  rateLimit?: { status?: string; resetsAt?: string; utilizationPct?: number; reason?: string };
 }
 
 export interface GroupAskCancelHandle {

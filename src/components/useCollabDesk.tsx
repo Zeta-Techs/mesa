@@ -47,6 +47,7 @@ interface TabLite {
   initialTitle?: string | null;
   initialCwd?: string | null;
   initialModel?: string | null;
+  effort?: string | null;
   permission?: "discuss" | "write_tree";
   readonly?: boolean;
   permissionMode?: NativePermissionMode | null;
@@ -414,6 +415,7 @@ export function useCollabDesk({
         canCommand: meta?.canCommand ?? idx === 0,
         agentId,
         model,
+        effort: sess?.launchPick?.effort ?? tab?.effort ?? null,
         cwd,
         branch,
         permissionTier,

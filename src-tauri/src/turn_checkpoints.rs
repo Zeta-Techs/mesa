@@ -649,6 +649,7 @@ fn capture_fs(base: &Path, bucket: &Path, cp_id: &str, cwd: &Path) -> Result<usi
     fs::create_dir_all(&bdir).map_err(|e| format!("创建快照存储目录失败：{e}"))?;
 
     let mut file_map = BTreeMap::new();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut modes = BTreeMap::new();
     for (rel, (full, _)) in &found {
         #[cfg(unix)]

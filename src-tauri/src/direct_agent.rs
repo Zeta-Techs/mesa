@@ -780,6 +780,8 @@ fn run_agent_loop(
                     cb(StreamUpdate {
                         text: Some(safe),
                         step: None,
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                     });
                 }
             }
@@ -853,6 +855,8 @@ fn run_agent_loop(
                     cb(StreamUpdate {
                         text: None,
                         step: Some(step_text),
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                     });
                 }
             }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
-  DESK_STALL_WARN_MS,
+  deskStallWarnMsForEffort,
   extractLatestUserPrompt,
   paneActivityFingerprint,
   type DeskActiveDelivery,
@@ -53,7 +53,7 @@ export function useCollabDeskWatchdog({
   onRelaunchPaneModel?: (tabId: string, nextModel: string) => void;
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
-  const paneActivityRef = useRef<Record<string, { sig: string; changedAt: number; busySince: number }>>({});
+  const paneActivityRef = useRef<Record<string, { sig: string; changedAt: number; busySince: number; warnMs: number }>>({});
   const pendingRetryRef = useRef<
     Map<string, { prompt: string; nextModel: string; armedAt: number; sawStopped: boolean }>
   >(new Map());
@@ -73,7 +73,7 @@ export function useCollabDeskWatchdog({
   const syncStalledMap = useCallback((now: number) => {
     const next: Record<string, boolean> = {};
     for (const [tid, act] of Object.entries(paneActivityRef.current)) {
-      if (now - act.changedAt >= DESK_STALL_WARN_MS) {
+      if (now - act.changedAt >= act.warnMs) {
         next[tid] = true;
       }
     }
@@ -117,11 +117,14 @@ export function useCollabDeskWatchdog({
         ch?.turn?.status,
         toolSig,
       );
+      const warnMs = deskStallWarnMsForEffort(snap.effort);
       const prev = nextMap[snap.tabId];
       if (!prev) {
-        nextMap[snap.tabId] = { sig, changedAt: now, busySince: now };
+        nextMap[snap.tabId] = { sig, changedAt: now, busySince: now, warnMs };
       } else if (prev.sig !== sig) {
-        nextMap[snap.tabId] = { sig, changedAt: now, busySince: prev.busySince };
+        nextMap[snap.tabId] = { sig, changedAt: now, busySince: prev.busySince, warnMs };
+      } else if (prev.warnMs !== warnMs) {
+        nextMap[snap.tabId] = { ...prev, warnMs };
       }
     }
     paneActivityRef.current = nextMap;
@@ -129,7 +132,7 @@ export function useCollabDeskWatchdog({
 
     let earliestDelay = Number.POSITIVE_INFINITY;
     for (const act of Object.values(nextMap)) {
-      const rem = act.changedAt + DESK_STALL_WARN_MS - now;
+      const rem = act.changedAt + act.warnMs - now;
       if (rem > 0 && rem < earliestDelay) {
         earliestDelay = rem;
       }
