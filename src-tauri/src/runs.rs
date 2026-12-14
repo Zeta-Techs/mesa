@@ -3375,7 +3375,7 @@ fn query_runs<P: rusqlite::Params>(
         .map(|run| resolve_run_project(conn, run))
         .collect()
 }
-fn get_run_at(conn: &Connection, id: &str) -> Result<Option<RunDto>, String> {
+pub(crate) fn get_run_at(conn: &Connection, id: &str) -> Result<Option<RunDto>, String> {
     let run = conn
         .query_row(
             &format!("SELECT {COLS} FROM runs WHERE id=?1"),
@@ -4345,6 +4345,17 @@ pub(crate) fn has_active_run_in(path: &str) -> Result<bool, String> {
     )?
     .iter()
     .any(|r| crate::paths::path_within(&r.isolation_path, path)))
+}
+
+/// 检查主目录本身是否存在正在执行的可写回合（只读 discuss 与隔离工作副本不拦）
+pub(crate) fn has_active_writable_run_in(path: &str) -> Result<bool, String> {
+    Ok(query_runs(
+        &db()?,
+        "WHERE closed_at IS NULL AND status IN ('starting','running') AND permission != 'discuss'",
+        [],
+    )?
+    .iter()
+    .any(|r| crate::paths::same_path(&r.isolation_path, path)))
 }
 // 仅入口允许用旧键查身份，页面之间绝不传 tabId/reuseKey。
 // 侧栏点开对话要先等它（quick-chat-launch.ts）：放后台线程，不和终端输出抢主线程

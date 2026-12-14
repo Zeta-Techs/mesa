@@ -398,7 +398,7 @@ fn detect_exact_git_root(cwd: &Path) -> Option<PathBuf> {
     }
 }
 
-fn capture_git(repo: &Path) -> Result<(String, usize), String> {
+pub(crate) fn capture_git(repo: &Path) -> Result<(String, usize), String> {
     let idx = temp_git_index_path();
     let add = run_git_cmd(repo, &["add", "-A"], Some(&idx.0), None)?;
     if !add.success {
