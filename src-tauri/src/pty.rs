@@ -1373,13 +1373,9 @@ fn pty_spawn_sync(
     // 聊天出图模式（image_gen_chat.rs）：出图工具按标签找这个对话选的出图模型、记调用。
     // 不复用 CCODE_TAB_ID：那个只在有聊天旁路时注入，这个十家都要
     let image_tab = link_claim_id.as_deref().and_then(crate::image_gen_chat::clean_tab);
-    let desk_token = image_tab
-        .as_deref()
-        .map(|tab| crate::desk_broker::issue_pane_token(tab, opened_id.as_deref()));
-    if let Some(tab) = &image_tab {
+    let desk_token = image_tab.as_deref().map(|t| crate::desk_broker::issue_pane_token(t, opened_id.as_deref()));
+    if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
         channel_env_full.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
-    }
-    if let Some(tok) = &desk_token {
         channel_env_full.push((crate::desk_broker::TOKEN_ENV.to_string(), tok.clone()));
     }
     // 原生模式：PTY 里起 mesa_helper 的 stdio 桥（它再起协议模式的 CLI），首条消息不进参数、由聊天层经通道发
@@ -1429,10 +1425,8 @@ fn pty_spawn_sync(
         if let Some(extra) = &extra_env {
             tui_env.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
-        if let Some(tab) = &image_tab {
+        if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
             tui_env.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
-        }
-        if let Some(tok) = &desk_token {
             tui_env.push((crate::desk_broker::TOKEN_ENV.to_string(), tok.clone()));
         }
         let perm_tier = if discuss { Some("discuss") } else { native_mode };
@@ -1583,10 +1577,8 @@ fn pty_spawn_sync(
         for (k, v) in &channel_env {
             cmd.env(k, v);
         }
-        if let Some(tab) = &image_tab {
+        if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
             cmd.env(crate::image_gen_chat::TAB_ENV, tab);
-        }
-        if let Some(tok) = &desk_token {
             cmd.env(crate::desk_broker::TOKEN_ENV, tok);
         }
         let pty_id = match spawn_tracked(
