@@ -93,39 +93,3 @@ export function buildLatePeerArrivalNotice(
   ];
   return `${lines.join("\n")}\n\n`;
 }
-
-/** 将文件重叠列表按同伴聚合成适合顶条一句话展示的紧凑摘要 */
-export function summarizeOverlapsByPeer(
-  overlaps: readonly PeerFileOverlapDto[],
-): Array<{
-  peerRunId: string;
-  peerLabel: string;
-  peerAgentName: string;
-  files: string[];
-}> {
-  const byPeer = new Map<
-    string,
-    {
-      peerRunId: string;
-      peerLabel: string;
-      peerAgentName: string;
-      files: string[];
-    }
-  >();
-  for (const item of overlaps) {
-    let g = byPeer.get(item.peerRunId);
-    if (!g) {
-      g = {
-        peerRunId: item.peerRunId,
-        peerLabel: item.peerLabel,
-        peerAgentName: item.peerAgentName,
-        files: [],
-      };
-      byPeer.set(item.peerRunId, g);
-    }
-    if (!g.files.includes(item.path)) {
-      g.files.push(item.path);
-    }
-  }
-  return Array.from(byPeer.values());
-}

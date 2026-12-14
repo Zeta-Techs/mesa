@@ -130,16 +130,7 @@ const STEPPER_DOT_PX = 3;
 const STEPPER_DOT_GAP_PX = 7;
 const STEPPER_PITCH_PX = STEPPER_DOT_PX + STEPPER_DOT_GAP_PX;
 const NODE_HALF = 15; // 18px 视觉圆（半径 9）+ 6px 两侧呼吸空档
-export function StepperEndDiamond({ done, className = "" }: { done: boolean; className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`block size-[6px] shrink-0 rotate-45 rounded-[1px] transition-colors duration-300 ${
-        done ? "bg-l3" : "bg-hairline"
-      } ${className}`}
-    />
-  );
-}
+
 
 export function StepperChain({
   dones,

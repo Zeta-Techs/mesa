@@ -6,7 +6,6 @@ import {
   buildConsultAiSynthesisTranscript,
   buildConsultSynthesisMarkdown,
   buildStepConsultRoles,
-  collectStepConsultMaterials,
   extractBlindReviewItems,
   formatBlindReviewFixNotes,
   formatBlindReviewLedgerMarkdown,
@@ -32,7 +31,6 @@ import {
   round1Revealed,
   sameFamilies,
   shortModel,
-  stepConsultQuestion,
   streamMessages,
   toProjectRel,
   usdText,
@@ -289,20 +287,7 @@ test("侧栏挂哪几场研讨：进行中的全列，其余 3 天内的补到 3
   assert.equal(consultCaret({ busy: false, awaiting: true, updatedAt: ago(30) }, now), null);
 });
 
-test("步骤卡研讨问题：没有任务书文件时说预览，不提 TASK.md", () => {
-  assert.match(stepConsultQuestion(4, "综述初稿", "file"), /^第 4 步「综述初稿」：照现在的 TASK\.md 做下去/);
-  const pv = stepConsultQuestion(4, "综述初稿", "preview");
-  assert.ok(!pv.includes("TASK.md"), pv);
-  assert.match(pv, /现在拟的任务书（预览/);
-  assert.ok(!stepConsultQuestion(4, "综述初稿", null).includes("TASK.md"));
-});
 
-test("步骤卡研讨问题：开着工作副本时问这一轮做出来的东西，不再点名开工前的决策项", () => {
-  const q = stepConsultQuestion(4, "综述初稿", "round", ["章节顺序按机理还是按材料体系"]);
-  assert.match(q, /^第 4 步「综述初稿」：照 TASK\.md，这一轮已经做出来的东西里/);
-  assert.match(q, /退回修改时最该让 AI 改哪几处？$/);
-  assert.ok(!q.includes("章节顺序"), q);
-});
 
 test("加进退回意见：一行写完、依据只带核对得上的、请 AI 自己判断", () => {
   const rec = record([]);
@@ -322,12 +307,6 @@ test("加进退回意见：一行写完、依据只带核对得上的、请 AI �
   assert.equal(reviewCarryText(rec, m({ member: "m1", conclusion: "x" })).includes("依据"), false);
 });
 
-test("步骤卡研讨问题：还有没答的决策项时点名列出、问各自怎么定；全答完退回泛问", () => {
-  const q = stepConsultQuestion(4, "综述初稿", "preview", ["章节顺序按机理还是按材料体系", " 图表用量 "]);
-  assert.match(q, /^第 4 步「综述初稿」还没定的几件：① 章节顺序按机理还是按材料体系 ② 图表用量。/);
-  assert.match(q, /照这一步现在拟的任务书（预览，还没开工，见材料），这几件各自怎么定、依据是什么？最该先定哪一件？$/);
-  assert.equal(stepConsultQuestion(4, "综述初稿", "file", []), stepConsultQuestion(4, "综述初稿", "file"));
-});
 
 test("带回商量：写明哪场研讨、谁的结论，自带「我认同、请改任务书」，依据只带核对得上的", () => {
   const rec = record([]);
@@ -405,38 +384,6 @@ test("随手研讨按随手聊目录认", () => {
   assert.equal(isScratchConsult("/u/ccode/scratchpad"), false);
 });
 
-test("buildStepConsultRoles 与 collectStepConsultMaterials：优先拉紧邻下游把关，并收集本步草稿与上游产物", () => {
-  const steps = [
-    { name: "文献检索与筛选", brief: "检索并筛选文献", expectedArtifacts: ["papers/screening.md", "papers/included.json"] },
-    { name: "文献精读与笔记", brief: "逐篇精读并提炼研究空白", expectedArtifacts: ["notes/index.json"] },
-    { name: "综述大纲", brief: "设计章节框架", expectedArtifacts: ["outline.md"] },
-    { name: "综述初稿", brief: "按大纲撰稿", expectedArtifacts: ["manuscript/draft.md"] },
-  ];
-  const roles = buildStepConsultRoles(steps, "文献检索与筛选");
-  assert.deepEqual(
-    roles.map((r) => [r.relation, r.name]),
-    [
-      ["downstream", "精读 · 下游把关"],
-      ["downstream", "大纲 · 下游把关"],
-      ["current", "检索 · 本步方案"],
-    ],
-  );
-  assert.match(roles[0].roleBrief, /文献精读与笔记/);
-  assert.match(roles[0].roleBrief, /notes\/index\.json/);
-
-  const mats = collectStepConsultMaterials({
-    steps,
-    currentStepName: "综述大纲",
-    draftRelPath: ".ccode/drafts/outline.md",
-    hasDraft: true,
-  });
-  assert.deepEqual(mats, [
-    ".ccode/drafts/outline.md",
-    "notes/index.json",
-    "papers/screening.md",
-    "papers/included.json",
-  ]);
-});
 
 test("buildConsultSynthesisMarkdown 与 buildConsultAiSynthesisTranscript：整洁汇总结论、不确定点与溯源记录", () => {
   const m1 = m({

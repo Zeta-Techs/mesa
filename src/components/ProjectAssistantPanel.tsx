@@ -111,14 +111,12 @@ import {
 import {
   assistantDraftKey,
   cancelProjectAssistantAsk,
-  cancelProjectGroupAsk,
   clearProjectAssistantFailed,
   getCachedAssistantMemoryCount,
   getCachedAssistantTurns,
   setCachedAssistantMemoryCount,
   setCachedAssistantTurns,
   startProjectAssistantAsk,
-  startProjectGroupAsk,
   useProjectAssistantInflight,
 } from "../project-assistant-inflight";
 import { safeLocalGet, safeLocalSet } from "../settings-storage";
@@ -204,7 +202,6 @@ export default function ProjectAssistantPanel({
   mentionExpertReq,
   onAssignOwner,
   onAssignExpert,
-  onAskOwners,
   onAskOwner,
   onQuickKickoffOwner,
   onDispatched,
@@ -291,10 +288,8 @@ export default function ProjectAssistantPanel({
   const completedVersionRef = useRef(inflightSnap.completedVersion);
   completedVersionRef.current = inflightSnap.completedVersion;
   const activeAsk = inflightSnap.activeAsk;
-  const ownerAsking = inflightSnap.activeGroupAsk;
   const busy = Boolean(activeAsk);
-  const groupAsking = Boolean(ownerAsking);
-  const anyAsking = busy || groupAsking;
+  const anyAsking = busy;
   const pending = activeAsk?.question ?? null;
   const liveText = activeAsk?.liveText ?? "";
   const liveStep = activeAsk?.liveStep ?? null;
@@ -420,14 +415,13 @@ export default function ProjectAssistantPanel({
     selectedExperts.every((e) => e.canWork) &&
     Boolean(onAssignExpert);
   const canAssignTarget = canAssignOwners || canAssignExperts;
-  const assignCount = canAssignOwners ? selectedOwners.length : selectedExperts.length;
   const ownerLabel = groupMentionLabel(
     selectedOwnerIdxs,
     embeddedOwners ?? [],
     selectedExpertIds,
     embeddedExperts ?? [],
   );
-  const ownerBusy = assigningOwner || groupAsking;
+  const ownerBusy = assigningOwner;
 
   useEffect(() => {
     setSelectedOwnerIdxs([]);
@@ -472,47 +466,10 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  /** 问他（们）：被 @ 的负责人与专家同时只读答一句，托管到外部 store，切去私聊或切项目不串屏不丢进度 */
-  async function submitOwnerAsk() {
-    if (!hasOwnerTarget || !onAskOwners || ownerBusy || !projectPath) return;
-    const text = draft.trim();
-    if (!text) return;
-    const targetPath = projectPath;
-    const stepIdxs = selectedOwners.map((o) => o.stepIndex);
-    const expertIds = selectedExperts.map((e) => e.id);
-    const snapshotTurns = turns;
-    clearComposer();
-    const res = await startProjectGroupAsk({
-      projectPath: targetPath,
-      question: text,
-      names: ownerLabel,
-      runAsk: (onStream, cancelHandle) =>
-        onAskOwners(stepIdxs, text, snapshotTurns, onStream, expertIds, cancelHandle),
-    });
-    if (
-      !res.ok &&
-      !res.cancelled &&
-      projectPathRef.current &&
-      samePath(projectPathRef.current, targetPath, IS_WINDOWS) &&
-      !draftRef.current.trim()
-    ) {
-      setDraft(res.question);
-    }
-  }
-
-  function stopGroupAsk() {
-    const q = cancelProjectGroupAsk(projectPath);
-    if (q && !draftRef.current.trim()) {
-      setDraft(q);
-      window.requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }
-
   function submitComposer() {
     if (voice.dictating) voice.stopDictation(true);
     if (hasOwnerTarget) {
-      if (onAskOwners) void submitOwnerAsk();
-      else void submitOwnerAssign();
+      void submitOwnerAssign();
     } else {
       void send(draft, focus);
     }
@@ -2271,11 +2228,7 @@ export default function ProjectAssistantPanel({
                   voice.dictating
                     ? "正在聆听，请直接说话…"
                     : hasOwnerTarget
-                      ? onAskOwners
-                        ? canAssignTarget
-                          ? `问「${ownerLabel}」，各自只读答一句（回车发送；要直接干活点右边「交给${assignCount > 1 ? "他们" : "他"}做」）…`
-                          : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
-                        : `交代给「${ownerLabel}」干活…`
+                      ? `交代给「${ownerLabel}」干活…`
                       : hasMentionTargets
                         ? "跟项目统筹说，或输入 @ 点名专家…"
                         : mood.restPose === "sleep"
@@ -2376,21 +2329,6 @@ export default function ProjectAssistantPanel({
                 hasStash={Boolean(stash.stashed)}
                 onStash={stash.stashNow}
               />
-              {canAssignTarget && onAskOwners && (
-                <button
-                  type="button"
-                  disabled={ownerBusy || !draft.trim()}
-                  onClick={() => void submitOwnerAssign()}
-                  className={`${ghostActionClass} !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-                  title={
-                    canAssignExperts
-                      ? `直接让「${ownerLabel}」在独立分支或隔离目录并行开跑`
-                      : `写进「${ownerLabel}」的待办箱或直接拉起干活`
-                  }
-                >
-                  交给{assignCount > 1 ? "他们" : "他"}做
-                </button>
-              )}
               {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，统筹或 @成员 在途时变成停止钮 */}
               <button
                 type={anyAsking ? "button" : "submit"}
@@ -2409,17 +2347,15 @@ export default function ProjectAssistantPanel({
                       ? assigningOwner || !draft.trim()
                       : !draft.trim() && images.length === 0
                 }
-                aria-label={anyAsking ? "停止" : hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : "发送"}
+                aria-label={anyAsking ? "停止" : hasOwnerTarget ? "交给他做" : "发送"}
                 title={
                   anyAsking
                     ? "停止这次提问（原问题放回输入框）"
                     : hasOwnerTarget
-                      ? onAskOwners
-                        ? `请「${ownerLabel}」各自只读答一句（Enter）`
-                        : `放入「${ownerLabel}」待办箱`
+                      ? `放入「${ownerLabel}」待办箱`
                       : "Enter 发送 · Shift+Enter 换行"
                 }
-                onClick={anyAsking ? () => (groupAsking ? stopGroupAsk() : stopAsk()) : undefined}
+                onClick={anyAsking ? () => stopAsk() : undefined}
               >
                 <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
                 <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
@@ -2655,28 +2591,6 @@ export default function ProjectAssistantPanel({
                 </Fragment>
               );
             })
-          )}
-          {ownerAsking && (
-            <article className="flex flex-col gap-3" aria-label="负责人正在答">
-              <QuestionBubble text={ownerAsking.question} />
-              <div className="flex min-w-0 items-center gap-2 text-sm text-l3">
-                <MesaStatusLead text={`${ownerAsking.names} 正在答（只读）…`} motion="thinking" sweep />
-              </div>
-              {Object.entries(ownerAsking.streams).map(([idx, s]) => (
-                <div
-                  key={idx}
-                  className="rounded-lg border border-hairline bg-inset/40 px-3 py-2 text-xs text-l2"
-                >
-                  <div className="flex items-center gap-2 text-micro text-l3">
-                    <span className="font-medium text-l1">{s.shortName}</span>
-                    {s.step && <span>· {s.step}</span>}
-                  </div>
-                  {s.text && (
-                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-l2">{s.text}</p>
-                  )}
-                </div>
-              ))}
-            </article>
           )}
           {busy && (
             <article className="flex flex-col gap-3">

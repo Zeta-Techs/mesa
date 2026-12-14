@@ -1729,8 +1729,7 @@ test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对�
     {
       terminalRunInputs: [],
       terminalActiveTabId: null,
-      sessions: stepChats,
-    },
+      sessions: },
     () => [
       {
         repoPath: PROJECT.path,

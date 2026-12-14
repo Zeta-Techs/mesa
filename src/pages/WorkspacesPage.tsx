@@ -92,7 +92,6 @@ import type {
   WorkspaceHealthDto,
   WsSettingsDto,
 } from "../types";
-import { CodingTeamFrame } from "../components/CodingTeamView";
 import CodingProjectView, {
   prefetchCodingOverview,
 } from "../components/CodingProjectView";
@@ -119,9 +118,7 @@ import { hasPipelineGroup } from "../project-group";
 import ProjectTeamPicker from "../components/ProjectTeamPicker";
 import { applyTeamToProject, listSelectableTeams } from "../team-apply";
 import type { ExpertTeamViewModel } from "../expert-teams";
-import ProjectGroupView from "../components/ProjectGroupView";
 import ResearchOverlaysHost from "../components/ResearchOverlaysHost";
-import GoalsTeamView, { GoalsTeamFrame } from "../components/GoalsTeamView";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
 
 /** 保留工作区的合并已完成，且分支尚未产生新的待合并提交。 */
@@ -1729,31 +1726,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const selectedIsChatFolder = Boolean(
     selectedGroup?.project && projectKinds[pathKey(selectedGroup.project.path, IS_WINDOWS)] === "chat",
   );
-  // 办公团与记过目标的无流程科研：「目标」页签是目标条 + 项目对话 + 概况（design-team-project-shell.md §4.1），原页面收进「全部」
-  const selectedGoalsTeam = Boolean(
-    selectedGroup?.project &&
-      !selectedIsChatFolder &&
-      !selectedHasGroup &&
-      (selectedWorkMode === "office" || selectedWorkMode === "research"),
-  );
-  // 编程团：「编程」页签是车道条 + 项目对话 + 概况（同 §4.1），原编程页收进「全部」
-  const selectedCodingTeam = Boolean(
-    selectedGroup?.project && !selectedIsChatFolder && selectedWorkMode === "coding",
-  );
-  // 「目标」「编程」页签中间嵌着项目助手（三种团同一种页面）
-  const teamPageOnTasks = (selectedGoalsTeam || selectedCodingTeam) && selectedSurfaceTab === "tasks";
-  // 项目群 / 负责人私聊 / 团队全高视图直接贴边铺满画布，不再套外圈灰边与大圆角框（2026-12-08 用户拍板）
-  const fullBleedTeamSurface = Boolean(
-    selectedGroup?.project &&
-      !selectedIsChatFolder &&
-      ((selectedHasGroup && selectedSurfaceTab === "group") || teamPageOnTasks),
-  );
-  useEffect(() => {
-    // 切进「项目群」或目标页 / 编程页（中间嵌着项目助手）时收起浮层项目助手抽屉，避免两份项目助手并排（拍板第 67 条）
-    if (visible && (selectedSurfaceTab === "group" || teamPageOnTasks) && assistantOn) {
-      closeAssistant();
-    }
-  }, [visible, selectedSurfaceTab, teamPageOnTasks, assistantOn, closeAssistant]);
+  const fullBleedTeamSurface = false;
   const [identityChrome, setIdentityChrome] = useState<{
     action: ProjectChromeAction;
     token: number;
@@ -1838,11 +1811,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             projectPath: contextProjectPath,
             step: null,
             hasPipelineGroup: selectedHasGroup,
-            embeddedAssistantTab: selectedHasGroup ? "group" : selectedGoalsTeam || selectedCodingTeam ? "tasks" : null,
+            embeddedAssistantTab: null,
           }
         : null,
     );
-  }, [contextProject, contextProjectPath, selectedHasGroup, selectedGoalsTeam, selectedCodingTeam, setContextLabel]);
+  }, [contextProject, contextProjectPath, selectedHasGroup, setContextLabel]);
   const groupKeySignature = groups.map((group) => group.key).join("\n");
   useEffect(() => {
     if (groups.length === 0) {
@@ -1981,7 +1954,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             ? 1
             : 0;
       const hasGroup = hasPipelineGroup(g.project.workMode, gStepCount);
-      tab = hasGroup ? "group" : "tasks";
+      void hasGroup;
+      tab = "tasks";
     } else if (
       focusReq &&
       g.project &&
@@ -1990,18 +1964,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     ) {
       tab = "schedules";
     } else if (focusReq?.focus === "step" && g.project && samePath(focusReq.projectRoot, g.repoPath)) {
-      // P1a：科研项目切到项目群并打开对应负责人的私聊（无步骤项目会自动回落 tasks + focusStepReq）
-      const isResearch = normalizeWorkMode(g.project.workMode) === "research";
-      if (isResearch) {
-        tab = "group";
-        useAppStore.getState().setOwnerDmReq({
-          projectRoot: g.repoPath,
-          stepIndex: focusReq.stepIndex ?? 0,
-          nonce: focusReq.token,
-        });
-      } else {
-        tab = "tasks";
-      }
+      tab = "tasks";
       setFocusStepReq({ stepIndex: focusReq.stepIndex ?? 0, token: focusReq.token });
       useAppStore.getState().setProjectFocusReq(null);
     }
@@ -2460,26 +2423,15 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           hasSteps={selectedHasGroup}
           active={selectedSurfaceTab}
           onChange={selectProjectSurface}
-          framed={teamPageOnTasks}
+          framed={false}
           taskPanel={
             selectedGroup.project && selectedWorkMode === "office" ? (
-              <GoalsTeamView
+              <ProjectUserTasksView
                 project={selectedGroup.project}
-                visible={visible}
                 chromeReq={identityChrome}
-                onProjectChanged={(next) =>
-                  setProjects((current) =>
-                    current.map((item) => (samePath(item.path, next.path) ? next : item)),
-                  )
-                }
-              >
-                <ProjectUserTasksView
-                  project={selectedGroup.project}
-                  chromeReq={identityChrome}
-                  onChromeConsumed={consumeIdentityChrome}
-                  coexistsWithNewChat={visible && selectedSurfaceTab === "tasks"}
-                />
-              </GoalsTeamView>
+                onChromeConsumed={consumeIdentityChrome}
+                coexistsWithNewChat={visible && selectedSurfaceTab === "tasks"}
+              />
             ) : undefined
           }
           trailing={
@@ -2495,8 +2447,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 >
                   进入运行页主对话
                 </button>
-                {selectedSurfaceTab !== "group" && !teamPageOnTasks && (
-                  <button
+                <button
                     type="button"
                     aria-pressed={assistantOn}
                     onClick={() => {
@@ -2516,7 +2467,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                     <MesaBuddyIcon size={14} strokeWidth={1.8} aria-hidden="true" />
                     项目助手
                   </button>
-                )}
                 <button
                   type="button"
                   onClick={() => selectedGroup.project && startProjectChat(selectedGroup.project)}
@@ -2530,25 +2480,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             ) : undefined
           }
         >
-        {selectedGroup.project && selectedHasGroup && selectedSurfaceTab === "group" ? (
-          <ProjectGroupView
-            project={selectedGroup.project}
-            workspaces={selectedGroup.list}
-            refreshToken={refreshToken}
-            onOpenReviewWorkspace={(workspaceId) => {
-              const target = selectedGroup.list.find((w) => w.id === workspaceId);
-              if (target) openReview(target);
-            }}
-            onOpenMembersTab={() => selectProjectSurface("agents")}
-            onRequestChrome={(action) => requestIdentityChrome(action)}
-            onRefreshProject={() => void refresh()}
-            onProjectChanged={(next) =>
-              setProjects((current) =>
-                current.map((item) => (samePath(item.path, next.path) ? next : item)),
-              )
-            }
-          />
-        ) : selectedGroup.project && selectedSurfaceTab === "schedules" ? (
+        {selectedGroup.project && selectedSurfaceTab === "schedules" ? (
           <ProjectSchedulesView
             project={selectedGroup.project}
             focusToken={
@@ -2587,21 +2519,10 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                 ),
               )
             }
-            onOpenGoals={() => selectProjectSurface(selectedHasGroup ? "group" : "tasks")}
+            onOpenGoals={() => selectProjectSurface("tasks")}
             onError={setError}
           />
         ) : selectedWorkMode === "coding" ? (
-          <CodingTeamFrame
-            project={selectedIsChatFolder ? null : selectedGroup.project}
-            repoPath={selectedGroup.repoPath}
-            visible={visible}
-            chromeReq={identityChrome}
-            onProjectChanged={(next) =>
-              setProjects((current) =>
-                current.map((item) => (samePath(item.path, next.path) ? next : item)),
-              )
-            }
-          >
           <CodingProjectView
             project={selectedGroup.project}
             repoPath={selectedGroup.repoPath}
@@ -2611,19 +2532,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onError={setError}
             onNotice={setNotice}
           />
-          </CodingTeamFrame>
         ) : selectedWorkMode === "office" ? null : (
-          <GoalsTeamFrame
-            project={selectedGroup.project}
-            enabled={selectedGoalsTeam}
-            visible={visible}
-            chromeReq={identityChrome}
-            onProjectChanged={(next) =>
-              setProjects((current) =>
-                current.map((item) => (samePath(item.path, next.path) ? next : item)),
-              )
-            }
-          >
           <ProjectGroup
             key={selectedGroup.key}
             project={selectedGroup.project}
@@ -3061,7 +2970,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             );
             }}
           </ProjectGroup>
-          </GoalsTeamFrame>
         )}
         </ProjectSurfaceTabs>
       ) : null}
@@ -3224,7 +3132,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             setNotice(notice);
             if (appliedTeam) {
               // 科研流程团落项目群，项目岗位团落编程/目标协作页
-              const nextSurface = mode === "research" ? "group" : "tasks";
+              const nextSurface = "tasks" as const;
               try {
                 localStorage.setItem(projectSurfaceStorageKey(project.path), nextSurface);
               } catch {
@@ -3263,11 +3171,11 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             setNotice(`${base}${renamed}`);
             // 套用流程后直接落到该项目「项目群」页签
             try {
-              localStorage.setItem(projectSurfaceStorageKey(appliedPath), "group");
+              localStorage.setItem(projectSurfaceStorageKey(appliedPath), "tasks");
             } catch {
               /* 存储不可用只影响本次 */
             }
-            setProjectSurfaceTabs((cur) => ({ ...cur, [appliedPath]: "group" }));
+            setProjectSurfaceTabs((cur) => ({ ...cur, [appliedPath]: "tasks" }));
             useAppStore.getState().bumpProjectsVersion();
             void refresh();
           }}

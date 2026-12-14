@@ -5469,7 +5469,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           onOpenDesk={() => setDeskLauncherOpen(true)}
           onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
         />
-        {peerCoord.stripNode}
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}

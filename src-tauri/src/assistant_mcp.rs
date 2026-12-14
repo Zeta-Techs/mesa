@@ -2243,7 +2243,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 23);
 
         let group = sess
             .handle_message(&json!({
@@ -2725,7 +2725,7 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 21);
         assert!(!names.contains(&"search_guide"));
         assert!(!names.contains(&"read_guide"));
         let denied = no_guide

@@ -207,8 +207,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskMessaging.ts # 协作桌跨栏投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
-  project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合（tests/project-peer-coord.test.ts）
-  components/ProjectPeerCoordStrip.tsx # 普通项目对话顶部同伴协调提示条（单标签占 0px）：展示文件撞车预警（一键发协调留话/切去该对话）、自动来回满 4 条的留话「接着送」放行与新收信轻提示（tests/project-peer-coord.test.ts）
+  project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合
   components/useProjectPeerCoord.tsx # 同项目多标签协调运行态控制器（自 TerminalPage.tsx 外抽）：监听 `project-mail-wake` 与 `.ccode` 非递归监听实现秒级留话送达、拉取同伴与撞车快照、为先开对话动态注入一次新同伴进场提醒
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneFileBar.tsx # 运行页右栏第 2 层统一文件上下文条（2026-12-11）：路径面包屑胶囊、图片/文档响应式快捷动作（窄宽自动折叠文字防裁切）、外部打开、更多菜单、右侧文件树开关及多模块并行时的紧凑文件切换条
@@ -492,14 +491,11 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/ProjectAssistantPanel.tsx # 项目助手抽屉与项目群/编程/目标嵌入主区（2026-12-04 对齐聊天层 UI、2026-12-08 复用 TeamComposerTools 补齐「＋」菜单/随手抓一屏/引用项目文件/提示词/语音输入/草稿暂存/看图标注台与框沿栖息宠物）：bg-chat-canvas、sticky .ccode-chat-fade、.ccode-chat-column、带悬停复制/编辑重发的聊天层气泡、回答底栏快捷操作 + ChatSelectionBar、ComposerAura + .ccode-composer-box、32px 底栏嵌 ChatSlotModelMenu 直写 assistant 槽；保留 @负责人、问他们/交给他们做、@文件、截图与全部派活/补料/知识卡
   components/TeamComposerTools.tsx # 项目群与负责人私聊共用的聊天层输入与浏览工具集（2026-12-08）：「＋」菜单（文件或图片 / 随手抓一屏 / ProjectFilePicker 引用项目文件 / 常用提示词 / 草稿暂存）、语音口述（voice-dictation.ts）、草稿暂存条（composer-drafts.ts）、缩略图与 ChatImageStage 看图标注台（含发送前 exportMarkup 落盘）、ComposerPet 框沿栖息宠物、ChatOutlineButton 左缘提问刻度轨与 ⌘F/Ctrl+F 站内查找；ProjectAssistantPanel 与 OwnerDmView 共用
   components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/archive/design/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
-  components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview；外壳（顶条、文件预览、收起）抽在 OverviewAside.tsx，与目标页共用
-  components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，docs/archive/design/design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 一键「铺满 / 还原」+ 收起钮 + 文件预览，导出 useResizableTeamAside（左缘拖拽调宽 + 双击复原 + 概况/文件双宽记忆，不压窄左侧对话 <360px）；GroupOverviewPane、GoalsOverviewPane、CodingOverviewPane 与 OwnerStationPane 共用
   components/GoalsTeamView.tsx # 目标页（日常工作与岗位并行「项目策划与交付团」，docs/archive/design/design-team-project-shell.md §4.1）：顶上目标条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答与并行派活、底部并行任务实况 SpecialistActivityStrip）+ 右栏 GoalsOverviewPane；原页面收进「全部」
   components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
   components/CodingTeamView.tsx # 编程页（代码项目与岗位并行「软件研发专家团」，docs/archive/design/design-team-project-shell.md §4.1–4.2）：顶上车道条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答、独立 Git 分支并行派活与底部实况 SpecialistActivityStrip）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」
   components/CodingOverviewPane.tsx # 编程页右栏概况：要你（合并冲突去处理 / 等确认去看看 / 有新提交看改动）/ 在做 / 闲着 + 看全部 + 今天花费，外壳用 OverviewAside
   components/RoleTeamWidgets.tsx # 岗位并行「项目专家团」共用组件与状态（2026-12-08）：useRoleTeamState（拉取 .ccode/experts/*.md 与 specialist_tasks、自动认领 run_own、群内 @岗位专家 1 跳问答与 @动手专家直接并行开工）、RoleRosterBar（岗位 Bot 状态条与一键 @/添加专家）与 SpecialistActivityStrip（群聊底部多路并行实况与验收/进分支/看改动/停下/重试）
-  components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
   components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），支持留在群里直接开始第 1 步或进工位细调，可一键「知道了」持久化收起
@@ -643,17 +639,13 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
 project-kind.ts            # 对话文件夹与团项目归类（design-expert-roster 附录 B）：projectKind / projectKindWithoutGoals 按 work_mode 原值 + 步骤数 + 目标数现算 chat / pipeline / coding / goals，不写盘；PROJECT_ENTRY 侧栏入口行（项目群 / 编程 / 目标）；TeamChoice 与 teamChoiceOf / lockTeamFromConfig（chat 不被 normalizeWorkMode 归成科研）（ProjectTree 算好写进 store.projectKinds，WorkspacesPage / ProjectSettingsDrawer / 项目助手拦截读；tests/project-kind.test.ts）
 project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents；2026-12-03 三种团同名同序，其余为 tasks/files/schedules/agents，tasks 名同侧栏入口行「编程 / 目标」，agents 一律「成员」）：projectTaskLabel、PROJECT_AGENTS_LABEL、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
+group-ask.ts               # @ 负责人/专家胶囊文字、多选开合与 MemberReply 契约（tests/group-ask.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/archive/design/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
-group-auto-relay.ts        # 项目群低风险自动接力与封顶纯逻辑（ProjectGroupView 协调器，tests/group-auto-relay.test.ts）：镜像 Rust delegation.rs 封顶（单项目 ≤ 1、跨项目 ≤ 2、单步每日 ≤ 4），过滤本会话新入箱且授权清单允许的待办与交前自查自动返改资格，严禁静默跑重启前旧事或实验/设计类步骤
-goals-team.ts              # 目标页纯逻辑（docs/archive/design/design-team-project-shell.md §4.1）：目标条排序与光标（待验收 / 出错琥珀、在跑呼吸）、概况分段（要你 / 在做 / 没开始 / 做完），只读 task_list 现有记录（tests/goals-team.test.ts）
 coding-team.ts             # 编程页纯逻辑（docs/archive/design/design-team-project-shell.md §4.2）：开工单分支名（branchNameProblem 与 git check-ref-format 常见规则一致、suggestOrderBranch）、车道条与概况分档（在做 / 等确认 / 有提交等你看 / 闲着，合并冲突进要你）、codingDispatchStatus（开工单进展与回音阶段：有新提交 / 说完了没提交 = review，关了没提交 = stopped，补过做完又不领先或工作树没了 = accepted）
 coding-launch.ts           # 编程对话共用入口：gateCodingAutoStart（连接停用 / 删了降为预填）、codingLaunchFor、openCodingLane（同树复用 lane:路径 标签，新分支带目标版背景 + 首句）、openLaneChanges（右栏 Git）、readCodingOverview（4 秒内同仓复用一次 coding_overview）；CodingProjectView 建树 / 进入、开工单派出、进展卡共用
-group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，2026-12-08 统一支持 @负责人 与 @专家）：MemberReply 类型、群里最近几轮摘录 groupTranscript（同一次 @ 问题只写一次、派活回音不带）、@ 胶囊文字与多选开合（tests/group-ask.test.ts；调度器 group-ask-run.ts 直调 Rust group_ask_member 并实时订阅 group-ask-stream-*）
-group-ask-run.ts           # 项目群「问他们」执行：按各位 consult 绑定 > 项目默认解析连接，并发调 chat_ask_aside，答上来的按流程顺序经 assistant_log_append_member 记进群记录，没答上的回失败清单
-owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/archive/design/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx 已对接专属只读命令 owner_dm_chat 与全部留原地干活，内嵌 components/OwnerLiveRunCard.tsx 实时订阅 chat-channel-<tabId> 展示工具流/计划/流式正文与原地审批按钮，另有 OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）
-owner-dm-inflight.ts       # 负责人私聊在途问答托管：按 (项目路径, 步骤名) 独立订阅流式增量并在组件卸载/切换成员后仍完整落盘问答记录、自动草稿与提议卡，重挂视图自动接回流式状态并触发刷新（tests/owner-dm-inflight.test.ts）
+owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/archive/design/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx 已对接专属只读命令 owner_dm_chat 与全部留原地干活，内嵌 components/OwnerLiveRunCard.tsx 实时订阅 chat-channel-<tabId> 展示工具流/计划/流式正文与原地审批按钮，另有 OwnerDmCards.tsx / OwnerStationPane.tsx，）
 project-assistant-inflight.ts # 项目助手统筹提问与项目群 @成员群问的外部在途托管：按项目路径独立隔离流式增量、历史与知识计数缓存，防切项目串屏锁框，群问停止联动 owner_dm_cancel 真杀后台进程并回填原草稿
-owner-inbox.ts             # 负责人岗位行为纯逻辑（P1b，docs/archive/design/design-expert-roster.md §7.2–§7.9、§23 K1/K5）：待办箱 DTO 镜像、同类合轮分组与 §7.3 按件退回验证口径（实验步不合轮）、接着做/新开一轮阈值判定、合轮开场话拼装、固定三段交差说明解析、工位事实计数格式化、K1 待获取三档与纯文本文献传递清单、K5 三大订阅库检索式提取与起手模板（tests/owner-inbox.test.ts / tests/owner-inbox-ui.test.ts）
+owner-inbox.ts             # 负责人岗位行为纯逻辑（P1b，docs/archive/design/design-expert-roster.md §7.2–§7.9、§23 K1/K5）：待办箱 DTO 镜像、同类合轮分组与 §7.3 按件退回验证口径（实验步不合轮）、接着做/新开一轮阈值判定、合轮开场话拼装、固定三段交差说明解析、工位事实计数格式化、K1 待获取三档与纯文本文献传递清单、K5 三大订阅库检索式提取与起手模板（tests/owner-inbox.test.ts / ）
 delegation.ts              # 负责人提单、授权清单与防失控封顶纯逻辑（P2 §8 / §26）：DTO 镜像、三档授权清单元数据、toggleDelegationKind 与专家团「默认能自己办的事」摘要（tests/delegation.test.ts）
 components/DelegationSettings.tsx  # 成员页签「负责人授权清单」面板（P2 §8.3 / §18.3）：老项目一键按推荐开启、暂停自动总开关、默认自己办/默认要你点/永远要你点（锁死）三档与硬封顶说明（tests/delegation-ui.test.ts）
 reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（P3 §9 / §7.7 / K12）：DTO 镜像、INSPECT_AGENTS 四家校验、初稿/定稿自动审触发判定、审稿缓存版本键（tests/reviewer.test.ts）
@@ -663,14 +655,12 @@ experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
 components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts、tests/consult-start-experts-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
-specialist-run.ts          # 单路活真正开工：后端持锁认领 → 走项目助手「另起目标」同一条路（隔离副本 + 无头，退回终端）→ 回填目标 id 或失败原因；停掉时先停后台无头运行
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
                              # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；
                              # createDeferred 撤销窗口（QUEUE_UNDO_MS 5 秒后才送出，挂模块不挂组件，隐藏按请求 id 区分同一 Run 的下一问）（tests/workbench-queue.test.ts）
-  acceptance-text.ts         # 任务简报技能占位格式化：readableBrief 把 {skill:x} 写成「「x」技能」（负责人私聊工位用；tests/acceptance-text.test.ts）
   lit-watch.ts               # 文献雷达纯逻辑：日分组/直链转换/雷达筛选（entryPassesFilter
                              # 与 lit_watch.rs 双端镜像，选了条件但查不到指标不算通过；快筛解读 watchExplainPrompt /
                              # parseWatchExplain 五节学术口径；卡片展开按项目记忆（默认收起）；

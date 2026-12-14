@@ -3,13 +3,12 @@
  * - 按项目路径（`pathKey(projectPath, IS_WINDOWS)`）独立索引在途请求、流式正文、失败回执与问答缓存；
  * - 项目 A 提问途中切到项目 B 时绝不锁死项目 B 的输入框，回包只写进项目 A 的缓存与历史；
  * - 从项目群点进负责人私聊或线程页导致 `<ProjectAssistantPanel embedded />` 卸载后再返回时，无缝接回流式进度与停止钮；
- * - 支持取消统筹提问（`project_assistant_cancel`）与 `@成员` 群问（`owner_dm_cancel` 杀子进程/HTTP 流并丢弃迟到回包）。
+ * - 支持取消统筹提问（`project_assistant_cancel`）。
  */
 import { useCallback, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "./hotkeys";
 import { pathKey } from "./path-utils";
-import { toast } from "./toast";
 import { assistantErrorText, type AssistantIntent } from "./project-assistant";
 import {
   askProjectAssistant,
@@ -19,7 +18,6 @@ import {
 } from "./project-assistant-run";
 import { readComposerDraft, writeComposerDraft } from "./composer-drafts";
 import { resolveTeamImagesForSend, type TeamImageItem } from "./components/TeamComposerTools";
-import type { GroupAskCancelHandle, GroupOwnerStreamUpdate } from "./group-ask-run";
 import type { ProjectDto } from "./types";
 
 export interface AssistantOrchestratorInflight {
@@ -35,13 +33,6 @@ export interface AssistantOrchestratorInflight {
   liveStep: string | null;
 }
 
-export interface AssistantGroupOwnerInflight {
-  askId: string;
-  question: string;
-  names: string;
-  streams: Record<string, { shortName: string; step?: string; text?: string }>;
-}
-
 export interface AssistantFailedState {
   error: string;
   question: string;
@@ -51,7 +42,6 @@ export interface AssistantFailedState {
 
 export interface ProjectAssistantInflightSnapshot {
   activeAsk: AssistantOrchestratorInflight | null;
-  activeGroupAsk: AssistantGroupOwnerInflight | null;
   failed: AssistantFailedState | null;
   freshAt: string | null;
   completedVersion: number;
@@ -59,7 +49,6 @@ export interface ProjectAssistantInflightSnapshot {
 
 const EMPTY_SNAPSHOT: ProjectAssistantInflightSnapshot = Object.freeze({
   activeAsk: null,
-  activeGroupAsk: null,
   failed: null,
   freshAt: null,
   completedVersion: 0,
@@ -68,7 +57,6 @@ const EMPTY_SNAPSHOT: ProjectAssistantInflightSnapshot = Object.freeze({
 const snapshots = new Map<string, ProjectAssistantInflightSnapshot>();
 const listeners = new Map<string, Set<() => void>>();
 const cancelledOrchestratorStreams = new Set<string>();
-const groupCancelHandles = new Map<string, { askId: string; handle: GroupAskCancelHandle }>();
 
 const turnsCache = new Map<string, AssistantTurn[]>();
 const memoryCountCache = new Map<string, number | null>();
@@ -331,118 +319,4 @@ export function cancelProjectAssistantAsk(projectPath: string | null | undefined
     focus: active.focus,
     images: active.images,
   };
-}
-
-/** 发起并托管一轮项目群 `@负责人/@专家` 群问 */
-export async function startProjectGroupAsk(params: {
-  projectPath: string;
-  question: string;
-  names: string;
-  runAsk: (
-    onStream: (update: GroupOwnerStreamUpdate) => void,
-    cancelHandle: GroupAskCancelHandle,
-  ) => Promise<AssistantTurn[]>;
-}): Promise<{ ok: boolean; cancelled: boolean; question: string }> {
-  const key = projKey(params.projectPath);
-  if (!key) return { ok: false, cancelled: false, question: params.question };
-  const cur = getSnapshot(key);
-  if (cur.activeGroupAsk) return { ok: false, cancelled: false, question: params.question };
-
-  const askId = `gask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  const cancelHandle: GroupAskCancelHandle = { cancelled: false, streamIds: new Set() };
-  groupCancelHandles.set(key, { askId, handle: cancelHandle });
-
-  setSnapshot(key, {
-    ...cur,
-    activeGroupAsk: {
-      askId,
-      question: params.question,
-      names: params.names,
-      streams: {},
-    },
-  });
-
-  try {
-    const added = await params.runAsk((up) => {
-      if (cancelHandle.cancelled) return;
-      const snap = getSnapshot(key);
-      if (!snap.activeGroupAsk || snap.activeGroupAsk.askId !== askId) return;
-      const prev = snap.activeGroupAsk.streams[up.key] ?? { shortName: up.shortName };
-      setSnapshot(key, {
-        ...snap,
-        activeGroupAsk: {
-          ...snap.activeGroupAsk,
-          streams: {
-            ...snap.activeGroupAsk.streams,
-            [up.key]: {
-              shortName: up.shortName,
-              step: up.step ?? prev.step,
-              text: typeof up.text === "string" ? up.text : prev.text,
-            },
-          },
-        },
-      });
-    }, cancelHandle);
-
-    if (cancelHandle.cancelled) {
-      return { ok: false, cancelled: true, question: params.question };
-    }
-
-    const latest = getSnapshot(key);
-    if (added.length > 0) {
-      updateCachedAssistantTurns(params.projectPath, (list) => [...list, ...added]);
-      setSnapshot(key, {
-        ...latest,
-        activeGroupAsk: latest.activeGroupAsk?.askId === askId ? null : latest.activeGroupAsk,
-        freshAt: added[added.length - 1]!.at,
-        completedVersion: latest.completedVersion + 1,
-      });
-      return { ok: true, cancelled: false, question: params.question };
-    }
-
-    restoreDraftIfSlotEmpty(params.projectPath, params.question);
-    setSnapshot(key, {
-      ...latest,
-      activeGroupAsk: latest.activeGroupAsk?.askId === askId ? null : latest.activeGroupAsk,
-    });
-    return { ok: false, cancelled: false, question: params.question };
-  } catch (reason) {
-    if (!cancelHandle.cancelled) {
-      restoreDraftIfSlotEmpty(params.projectPath, params.question);
-      toast(`没问成：${String(reason)}`, "error");
-    }
-    const latest = getSnapshot(key);
-    if (latest.activeGroupAsk?.askId === askId) {
-      setSnapshot(key, { ...latest, activeGroupAsk: null });
-    }
-    return { ok: false, cancelled: cancelHandle.cancelled, question: params.question };
-  } finally {
-    if (groupCancelHandles.get(key)?.askId === askId) {
-      groupCancelHandles.delete(key);
-    }
-  }
-}
-
-/** 停止某项目在途的 `@负责人/@专家` 群问，立即终止后台子进程/HTTP 流并丢弃迟到回包 */
-export function cancelProjectGroupAsk(projectPath: string | null | undefined): string | null {
-  const key = projKey(projectPath);
-  if (!key) return null;
-  const snap = getSnapshot(key);
-  const active = snap.activeGroupAsk;
-  if (!active) return null;
-
-  const entry = groupCancelHandles.get(key);
-  if (entry && entry.askId === active.askId) {
-    entry.handle.cancelled = true;
-    for (const sid of entry.handle.streamIds) {
-      void invoke("owner_dm_cancel", { streamId: sid }).catch(() => {});
-      void invoke("project_assistant_cancel", { streamId: sid }).catch(() => {});
-    }
-    entry.handle.streamIds.clear();
-    groupCancelHandles.delete(key);
-  }
-
-  setSnapshot(key, { ...snap, activeGroupAsk: null });
-  restoreDraftIfSlotEmpty(projectPath!, active.question);
-  return active.question;
 }

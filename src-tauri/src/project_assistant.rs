@@ -459,54 +459,7 @@ pub async fn assistant_log_append(project_root: String, question: String, answer
     .map_err(|e| e.to_string())?
 }
 
-/// 项目群里 @ 的负责人只读答完（前端经 chat_ask_aside 问到）：记成一条成员发言，界面与项目助手的上下文都看得到
-#[tauri::command]
-pub async fn assistant_log_append_member(
-    project_root: String,
-    question: String,
-    answer: String,
-    member: MemberReplyDto,
-    cost_usd: Option<f64>,
-) -> Result<AssistantTurnDto, String> {
-    tauri::async_runtime::spawn_blocking(move || append_member_sync(&project_root, &question, &answer, member, cost_usd))
-        .await
-        .map_err(|e| e.to_string())?
-}
 
-fn append_member_sync(
-    project_root: &str,
-    question: &str,
-    answer: &str,
-    member: MemberReplyDto,
-    cost_usd: Option<f64>,
-) -> Result<AssistantTurnDto, String> {
-    let answer = truncate(&crate::sessions::redact_sensitive_text(answer.trim()), ANSWER_CAP);
-    if answer.is_empty() {
-        return Err(format!("「{}」没有回答", member.short_name));
-    }
-    let member = MemberReplyDto {
-        name: truncate(member.name.trim(), 120),
-        short_name: truncate(member.short_name.trim(), 40),
-        model_label: truncate(member.model_label.trim(), 200),
-        how: truncate(member.how.trim(), 20),
-        ask_id: truncate(member.ask_id.trim(), 80),
-        ..member
-    };
-    let turn = AssistantTurnDto {
-        at: now_fixed().to_rfc3339(),
-        question: truncate(&crate::sessions::redact_sensitive_text(question.trim()), FIELD_CAP),
-        answer,
-        connection: member.model_label.clone(),
-        basis: String::new(),
-        cost_usd,
-        dispatched: None,
-        echo_of: None,
-        proposals: None,
-        member: Some(member),
-    };
-    append_turn(project_root, turn.clone())?;
-    Ok(turn)
-}
 
 fn mark_dispatched_sync(project_root: &str, turn_at: &str, record: DispatchRecordDto) -> Result<(), String> {
     let dir = project_dir(project_root)?;
@@ -2961,35 +2914,6 @@ mod tests {
         assert!(!attach_notice(&mut stale, "晚到的提示", now_fixed()));
     }
 
-    #[test]
-    fn member_replies_append_as_member_turns_and_feed_history() {
-        let tmp = std::env::temp_dir().join(format!("mesa-assistant-member-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&tmp).unwrap();
-        let _guard = crate::storage::redirect_config_root(&tmp);
-        let who = |i: u32, short: &str| MemberReplyDto {
-            step_index: i,
-            name: format!("{short}步"),
-            short_name: short.into(),
-            model_label: "Claude Code · glm-5.3".into(),
-            how: "text".into(),
-            ask_id: "ask-1".into(),
-            expert_id: None,
-        };
-        let a = append_member_sync("/p/m", "大家觉得哪里最弱？", " 检索覆盖面还行 ", who(0, "检索"), Some(0.01)).unwrap();
-        append_member_sync("/p/m", "大家觉得哪里最弱？", "精读缺 4 篇全文", who(1, "精读"), None).unwrap();
-        assert_eq!(a.answer, "检索覆盖面还行");
-        assert_eq!(a.connection, "Claude Code · glm-5.3");
-        assert!(append_member_sync("/p/m", "q", "  ", who(2, "大纲"), None).is_err(), "空回答不记");
-        let rows = assistant_log_read_sync("/p/m").unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].member.as_ref().map(|m| m.short_name.as_str()), Some("精读"));
-        assert!(rows.iter().all(|r| r.member.as_ref().is_some_and(|m| m.ask_id == "ask-1")));
-        // 旧记录没有 member 字段照常读
-        let legacy: AssistantTurnDto =
-            serde_json::from_str(r#"{"at":"2026-12-01T00:00:00+08:00","question":"q","answer":"a"}"#).unwrap();
-        assert!(legacy.member.is_none());
-        assert!(!serde_json::to_string(&legacy).unwrap().contains("member"));
-    }
 
     #[test]
     fn records_and_turns_live_per_project_in_config_dir() {
