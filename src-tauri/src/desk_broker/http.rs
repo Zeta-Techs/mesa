@@ -1,9 +1,10 @@
 //! 多栏协作桌本机 HTTP 路由处理（`/list`、`/read`、`/send`），自 `desk_broker.rs` 拆出。
 
+use super::auth::{authenticate_pane_request, ensure_target_allowed, DeskOp};
 use super::cli::url_decode_simple;
 use super::support::{
-    clip_chars, emit_history_entry, git_changes_summary, header_val, json_resp, resolve_caller,
-    resolve_target, SendRequestBody,
+    clip_chars, emit_history_entry, git_changes_summary, header_val, json_resp, resolve_target,
+    SendRequestBody,
 };
 use super::{
     BrokerInner, DeskPaneSnapshot, PendingDelivery, DEFAULT_WAIT_TIMEOUT_SECS, MAX_MESSAGE_CHARS,
@@ -35,45 +36,50 @@ pub(super) fn pane_status_label(p: &DeskPaneSnapshot, verbose_idle: bool) -> &'s
 
 pub(super) fn handle_http_request(
     inner: Arc<Mutex<BrokerInner>>,
-    token: String,
+    wake_token: String,
     rq: tiny_http::Request,
 ) {
-    // 严格校验 Bearer 令牌
-    let auth_ok = header_val(&rq, "Authorization")
-        .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string))
-        .is_some_and(|t| t == token);
-    if !auth_ok {
+    let Some(bearer) = header_val(&rq, "Authorization")
+        .and_then(|v| v.strip_prefix("Bearer ").map(str::trim).map(str::to_string))
+        .filter(|t| !t.is_empty())
+    else {
         let _ = rq.respond(json_resp(
             401,
             serde_json::json!({ "ok": false, "error": "未授权的协作桌请求" }),
         ));
         return;
-    }
+    };
 
-    let caller_tab = header_val(&rq, "X-Mesa-Tab-Id");
-    let caller_cwd = header_val(&rq, "X-Mesa-Cwd");
+    // 服务端彻底忽略客户端自报的 X-Mesa-Tab-Id / X-Mesa-Cwd 请求头，一律按每栏令牌鉴权
     let url = rq.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
 
     match (rq.method(), path) {
-        (tiny_http::Method::Get, "/list") => {
-            handle_list(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
-        }
-        (tiny_http::Method::Get, "/read") => {
-            handle_read(&inner, query, rq);
-        }
-        (tiny_http::Method::Post, "/send") => {
-            handle_send(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
-        }
-        (tiny_http::Method::Post, "/ask") => {
-            super::questions::handle_ask(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
-        }
-        (tiny_http::Method::Post, "/answer") => {
-            super::questions::handle_answer(&inner, caller_tab.as_deref(), caller_cwd.as_deref(), rq);
-        }
         (tiny_http::Method::Post, "/mail-wake") => {
+            if bearer != wake_token {
+                let _ = rq.respond(json_resp(
+                    401,
+                    serde_json::json!({ "ok": false, "error": "未授权的唤醒请求" }),
+                ));
+                return;
+            }
             crate::project_mail::emit_mail_wake();
             let _ = rq.respond(json_resp(200, serde_json::json!({ "ok": true })));
+        }
+        (tiny_http::Method::Get, "/list") => {
+            handle_list(&inner, &bearer, &wake_token, rq);
+        }
+        (tiny_http::Method::Get, "/read") => {
+            handle_read(&inner, &bearer, &wake_token, query, rq);
+        }
+        (tiny_http::Method::Post, "/send") => {
+            handle_send(&inner, &bearer, &wake_token, rq);
+        }
+        (tiny_http::Method::Post, "/ask") => {
+            super::questions::handle_ask(&inner, &bearer, &wake_token, rq);
+        }
+        (tiny_http::Method::Post, "/answer") => {
+            super::questions::handle_answer(&inner, &bearer, &wake_token, rq);
         }
         _ => {
             let _ = rq.respond(json_resp(
@@ -86,19 +92,19 @@ pub(super) fn handle_http_request(
 
 fn handle_list(
     inner: &Mutex<BrokerInner>,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
+    bearer: &str,
+    wake_token: &str,
     rq: tiny_http::Request,
 ) {
     let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.state.active {
-        let _ = rq.respond(json_resp(
-            200,
-            serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
-        ));
-        return;
-    }
-    let me_id = resolve_caller(&guard.state, caller_tab, caller_cwd).map(|p| p.tab_id.clone());
+    let caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::List) {
+        Ok(c) => c,
+        Err((code, msg)) => {
+            let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+            return;
+        }
+    };
+    let me_id = Some(caller.pane.tab_id.clone());
     let panes: Vec<serde_json::Value> = guard
         .state
         .panes
@@ -161,7 +167,13 @@ fn handle_list(
     ));
 }
 
-fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) {
+fn handle_read(
+    inner: &Mutex<BrokerInner>,
+    bearer: &str,
+    wake_token: &str,
+    query: &str,
+    rq: tiny_http::Request,
+) {
     let mut target_q = String::new();
     let mut want_diff = false;
     let mut file_q: Option<String> = None;
@@ -180,13 +192,13 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
     }
     let (alias, cwd, last_reply, status, root_hint) = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.state.active {
-            let _ = rq.respond(json_resp(
-                200,
-                serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
-            ));
-            return;
-        }
+        let caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Read) {
+            Ok(c) => c,
+            Err((code, msg)) => {
+                let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+                return;
+            }
+        };
         let main_cwd = guard
             .state
             .panes
@@ -199,13 +211,19 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
             })
             .map(|p| p.cwd.clone());
         match resolve_target(&guard.state, &target_q) {
-            Ok(p) => (
-                p.alias.clone(),
-                p.cwd.clone(),
-                redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS)),
-                pane_status_label(p, false).to_string(),
-                main_cwd,
-            ),
+            Ok(p) => {
+                if let Err((code, msg)) = ensure_target_allowed(&caller, &p.tab_id) {
+                    let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+                    return;
+                }
+                (
+                    p.alias.clone(),
+                    p.cwd.clone(),
+                    redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS)),
+                    pane_status_label(p, false).to_string(),
+                    main_cwd,
+                )
+            }
             Err(e) => {
                 let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
                 return;
@@ -246,8 +264,8 @@ fn handle_read(inner: &Mutex<BrokerInner>, query: &str, rq: tiny_http::Request) 
 
 fn handle_send(
     inner: &Mutex<BrokerInner>,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
+    bearer: &str,
+    wake_token: &str,
     mut rq: tiny_http::Request,
 ) {
     let mut body_str = String::new();
@@ -313,13 +331,32 @@ fn handle_send(
     let pre_auto_meta = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.state.active && !guard.state.paused && guard.state.mode == "auto" {
-            let from_alias = resolve_caller(&guard.state, caller_tab, caller_cwd)
-                .map(|c| c.alias.clone())
-                .unwrap_or_else(|| "同伴".into());
-            resolve_target(&guard.state, &req_body.target).ok().map(|t| {
-                let ro = classify_readonly_capability(&t.agent_id, &t.permission_tier, t.native_mode);
-                (from_alias, t.alias.clone(), t.agent_id.clone(), t.cwd.clone(), ro)
-            })
+            authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Send)
+                .ok()
+                .and_then(|caller| {
+                    if !guard.state.allow_all_command && !caller.pane.can_command {
+                        return None;
+                    }
+                    resolve_target(&guard.state, &req_body.target).ok().and_then(|t| {
+                        if t.tab_id == caller.pane.tab_id
+                            || ensure_target_allowed(&caller, &t.tab_id).is_err()
+                        {
+                            return None;
+                        }
+                        let ro = classify_readonly_capability(
+                            &t.agent_id,
+                            &t.permission_tier,
+                            t.native_mode,
+                        );
+                        Some((
+                            caller.pane.alias,
+                            t.alias.clone(),
+                            t.agent_id.clone(),
+                            t.cwd.clone(),
+                            ro,
+                        ))
+                    })
+                })
         } else {
             None
         }
@@ -350,13 +387,13 @@ fn handle_send(
         batch_clean,
     ) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.state.active {
-            let _ = rq.respond(json_resp(
-                409,
-                serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
-            ));
-            return;
-        }
+        let caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Send) {
+            Ok(c) => c,
+            Err((code, msg)) => {
+                let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+                return;
+            }
+        };
         if guard.state.paused {
             let _ = rq.respond(json_resp(
                 409,
@@ -379,7 +416,6 @@ fn handle_send(
                 return;
             }
         }
-        let caller = resolve_caller(&guard.state, caller_tab, caller_cwd).cloned();
         let target = match resolve_target(&guard.state, &req_body.target) {
             Ok(t) => t.clone(),
             Err(e) => {
@@ -387,30 +423,23 @@ fn handle_send(
                 return;
             }
         };
-        if let Some(ref c) = caller {
-            if c.tab_id == target.tab_id {
-                let _ = rq.respond(json_resp(
-                    400,
-                    serde_json::json!({ "ok": false, "error": "不能给自己所在栏位发跨栏消息" }),
-                ));
-                return;
-            }
-            if !guard.state.allow_all_command && !c.can_command {
-                let _ = rq.respond(json_resp(
-                    403,
-                    serde_json::json!({
-                        "ok": false,
-                        "error": format!("当前栏「{}」未开启跨栏指挥权，请直接回复你的结论，或由用户在协作桌顶条为你打开指挥权", c.alias),
-                    }),
-                ));
-                return;
-            }
-        } else if !guard.state.allow_all_command {
+        if let Err((code, msg)) = ensure_target_allowed(&caller, &target.tab_id) {
+            let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+            return;
+        }
+        if caller.pane.tab_id == target.tab_id {
+            let _ = rq.respond(json_resp(
+                400,
+                serde_json::json!({ "ok": false, "error": "不能给自己所在栏位发跨栏消息" }),
+            ));
+            return;
+        }
+        if !guard.state.allow_all_command && !caller.pane.can_command {
             let _ = rq.respond(json_resp(
                 403,
                 serde_json::json!({
                     "ok": false,
-                    "error": "无法确认发起栏位身份且协作桌未开启全员互发，已拒绝跨栏发送",
+                    "error": format!("当前栏「{}」未开启跨栏指挥权，请直接回复你的结论，或由用户在协作桌顶条为你打开指挥权", caller.pane.alias),
                 }),
             ));
             return;
@@ -483,11 +512,8 @@ fn handle_send(
             return;
         }
 
-        let from_tab_id = caller.as_ref().map(|c| c.tab_id.clone()).unwrap_or_default();
-        let from_alias = caller
-            .as_ref()
-            .map(|c| c.alias.clone())
-            .unwrap_or_else(|| "同伴".into());
+        let from_tab_id = caller.pane.tab_id.clone();
+        let from_alias = caller.pane.alias.clone();
         let needs_approval = guard.state.mode != "auto";
         let notify_on_finish = !req_body.wait && req_body.notify_on_finish;
         let batch_clean = req_body

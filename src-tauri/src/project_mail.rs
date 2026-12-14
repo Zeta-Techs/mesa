@@ -341,7 +341,7 @@ pub(crate) fn poke_mail_wake_best_effort() {
     let Some(port) = val.get("port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()) else {
         return;
     };
-    let Some(token) = val.get("token").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+    let Some(token) = val.get("wakeToken").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
         return;
     };
     let Ok(addr) = format!("127.0.0.1:{port}").parse::<std::net::SocketAddr>() else {

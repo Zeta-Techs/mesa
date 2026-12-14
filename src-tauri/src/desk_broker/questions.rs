@@ -5,9 +5,8 @@
 //! - 严格复用 `agent_dispatch::ensure_no_embedded_secrets`（HTTP 400 硬拒收密钥），并设每任务最多 3 次提问防死循环；
 //! - 指挥栏可通过 `desk answer [<单号或昵称>] "<答复>"` 作答，用户也可直接在栏头横幅一键输入答复。
 
-use super::support::{
-    clip_chars, emit_history_entry, json_resp, resolve_caller, resolve_target,
-};
+use super::auth::{authenticate_pane_request, ensure_target_allowed, DeskOp};
+use super::support::{clip_chars, emit_history_entry, json_resp, resolve_target};
 use super::{
     BrokerInner, EventEmitter, MAX_MESSAGE_CHARS, UNLIMITED_MAX_ROUNDS,
 };
@@ -88,8 +87,8 @@ fn emit_question_event(emitter: Option<&EventEmitter>, event: &str, payload: ser
 
 pub(super) fn handle_ask(
     inner: &Mutex<BrokerInner>,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
+    bearer: &str,
+    wake_token: &str,
     mut rq: tiny_http::Request,
 ) {
     let mut body_str = String::new();
@@ -129,13 +128,14 @@ pub(super) fn handle_ask(
 
     let (question_id, waiter, target_alias, raised_payload, emitter, desk_id, next_round, from_tab, from_alias, target_tab) = {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.state.active {
-            let _ = rq.respond(json_resp(
-                400,
-                serde_json::json!({ "ok": false, "error": "当前未开启多栏协作桌" }),
-            ));
-            return;
-        }
+        let auth_caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Ask) {
+            Ok(c) => c,
+            Err((code, msg)) => {
+                let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+                return;
+            }
+        };
+        let caller = auth_caller.pane.clone();
         if guard.state.paused {
             let _ = rq.respond(json_resp(
                 409,
@@ -170,13 +170,6 @@ pub(super) fn handle_ask(
             ));
             return;
         }
-        let Some(caller) = resolve_caller(&guard.state, caller_tab, caller_cwd).cloned() else {
-            let _ = rq.respond(json_resp(
-                403,
-                serde_json::json!({ "ok": false, "error": "无法识别发起提问的栏位" }),
-            ));
-            return;
-        };
         if guard.questions.values().any(|q| q.from_tab_id == caller.tab_id) {
             let _ = rq.respond(json_resp(
                 409,
@@ -242,6 +235,10 @@ pub(super) fn handle_ask(
                 400,
                 serde_json::json!({ "ok": false, "error": "不能向当前自己的栏位提问" }),
             ));
+            return;
+        }
+        if let Err((code, msg)) = ensure_target_allowed(&auth_caller, &target.tab_id) {
+            let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
             return;
         }
 
@@ -391,8 +388,8 @@ pub(super) fn handle_ask(
 
 pub(super) fn handle_answer(
     inner: &Mutex<BrokerInner>,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
+    bearer: &str,
+    wake_token: &str,
     mut rq: tiny_http::Request,
 ) {
     let mut body_str = String::new();
@@ -413,21 +410,23 @@ pub(super) fn handle_answer(
             return;
         }
     };
-    let caller_info = {
+    let caller = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-        resolve_caller(&guard.state, caller_tab, caller_cwd)
-            .map(|p| (p.tab_id.clone(), p.alias.clone()))
+        match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Answer) {
+            Ok(c) => c,
+            Err((code, msg)) => {
+                let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+                return;
+            }
+        }
     };
-    let (caller_tid, answered_by) = caller_info
-        .map(|(tid, alias)| (Some(tid), alias))
-        .unwrap_or_else(|| (None, "指挥栏".to_string()));
 
-    match answer_question_in(
+    match answer_question_in_checked(
         inner,
         req_body.question_id.as_deref(),
         &req_body.answer,
-        &answered_by,
-        caller_tid.as_deref(),
+        &caller.pane.alias,
+        Some(&caller),
     ) {
         Ok((qid, to_alias)) => {
             let _ = rq.respond(json_resp(
@@ -439,34 +438,45 @@ pub(super) fn handle_answer(
                 }),
             ));
         }
-        Err(e) => {
+        Err((code, e)) => {
             let _ = rq.respond(json_resp(
-                400,
+                code,
                 serde_json::json!({ "ok": false, "error": e }),
             ));
         }
     }
 }
 
-/// 供 HTTP `/answer` 与前端 Tauri 命令 `desk_answer_question` 共用的统一结案逻辑。
+/// 前端 Tauri 命令 `desk_answer_question`（用户亲自拍板答复）入口。
 pub(super) fn answer_question_in(
     inner: &Mutex<BrokerInner>,
     selector: Option<&str>,
     raw_answer: &str,
     answered_by: &str,
-    caller_tab_id: Option<&str>,
+    _caller_tab_id: Option<&str>,
 ) -> Result<(String, String), String> {
+    answer_question_in_checked(inner, selector, raw_answer, answered_by, None).map_err(|(_, e)| e)
+}
+
+fn answer_question_in_checked(
+    inner: &Mutex<BrokerInner>,
+    selector: Option<&str>,
+    raw_answer: &str,
+    answered_by: &str,
+    auth_caller: Option<&super::auth::AuthenticatedCaller>,
+) -> Result<(String, String), (u16, String)> {
     let trimmed = raw_answer.trim();
     if trimmed.is_empty() {
-        return Err("答复内容不能为空".into());
+        return Err((400, "答复内容不能为空".into()));
     }
-    ensure_no_embedded_secrets(&[("答复内容", trimmed)])?;
+    ensure_no_embedded_secrets(&[("答复内容", trimmed)]).map_err(|e| (400, e))?;
     let clean_answer = redact_sensitive_text(&clip_chars(trimmed, MAX_MESSAGE_CHARS));
+    let caller_tab_id = auth_caller.map(|c| c.pane.tab_id.as_str());
 
     let (q, emitter) = {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.questions.is_empty() {
-            return Err("当前没有待回答的同伴提问".into());
+            return Err((400, "当前没有待回答的同伴提问".into()));
         }
         let sel = selector
             .map(str::trim)
@@ -499,17 +509,34 @@ pub(super) fn answer_question_in(
             } else if g.questions.len() == 1 {
                 g.questions.keys().next().cloned()
             } else {
-                return Err("当前有多条待答提问，请指定提问单号（如 q-xxxxxx）或提问方昵称".into());
+                return Err((400, "当前有多条待答提问，请指定提问单号（如 q-xxxxxx）或提问方昵称".into()));
             }
         };
 
         let Some(qid) = matched_id else {
-            return Err(format!(
-                "找不到待回答的提问「{}」（可能已由用户或同伴回答）",
-                sel.unwrap_or("")
+            return Err((
+                400,
+                format!(
+                    "找不到待回答的提问「{}」（可能已由用户或同伴回答）",
+                    sel.unwrap_or("")
+                ),
             ));
         };
-        let q = g.questions.remove(&qid).ok_or("提问已结案")?;
+        if let Some(caller) = auth_caller {
+            if let Some(q_ref) = g.questions.get(&qid) {
+                if q_ref.from_tab_id == caller.pane.tab_id {
+                    return Err((403, "不能自己答复自己发起的中途提问".into()));
+                }
+                if q_ref.target_tab_id != caller.pane.tab_id
+                    && !caller.pane.can_command
+                    && !g.state.allow_all_command
+                {
+                    return Err((403, "当前栏位不是该提问的受理指挥栏，无权代答".into()));
+                }
+                ensure_target_allowed(caller, &q_ref.from_tab_id)?;
+            }
+        }
+        let q = g.questions.remove(&qid).ok_or_else(|| (400, "提问已结案".into()))?;
         (q, g.emitter.clone())
     };
 

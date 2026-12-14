@@ -1460,8 +1460,9 @@ src-tauri/src/
                              #   include_parent_context=false 时走 execute_aside_standalone（跳过分叉与主对话副本，仅送侧聊历史与当前问题，how="standalone"）；
                              #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
                              #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
-  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 随机 Bearer 令牌（0600 `<config_root>/desk-broker.json`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 5 个 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all）
-  desk_broker/cli.rs         # `mesa_helper desk list|read|send|ask|answer` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
+  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 每栏独立作用域 Bearer 令牌（`MESA_DESK_TOKEN` 仅注进对应子进程，0600 `<config_root>/desk-broker.json` 只落唤醒专用 `wakeToken`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all 等）
+  desk_broker/auth.rs        # 协作桌每栏作用域身份与授权令牌登记表（2026-12-14）：绑定栏位、Run、执行代次、协作桌号、授权修订号、允许操作与目标；重开立即吊销旧代次令牌，服务端彻底无视客户端自报请求头
+  desk_broker/cli.rs         # `mesa_helper desk list|read|send|ask|answer` 子命令客户端（标准库直连 `127.0.0.1`，读取 `MESA_DESK_TOKEN` 鉴权，不受系统代理干扰）
   desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send`、`/ask`、`/answer` 与统一栏位状态文案，自 desk_broker.rs 拆出）
   desk_broker/persistence.rs # 协作桌在途派活单 `0600` 落盘持久化（`<config_root>/desk-deliveries.json`）、关窗/重启后的合并恢复重派与收桌决策纪要按需脱敏保存（`desk_save_summary_note`）
   desk_broker/questions.rs   # 协作桌同伴中途提问与卡壳上报通道（`desk ask` / `desk answer` + `desk_answer_question`，含密钥硬拒收、每任务 3 次提问上限与超时转异步补投）

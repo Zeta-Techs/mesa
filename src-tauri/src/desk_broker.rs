@@ -9,11 +9,13 @@
 //!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 20 次，支持 20 / 50 / 不限）；
 //! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
 
+mod auth;
 mod cli;
 mod http;
 mod persistence;
 mod questions;
 mod support;
+pub(crate) use auth::issue_pane_token;
 pub(crate) use cli::helper_desk_cli;
 pub use persistence::PersistedDeskDeliveryDto;
 #[cfg(test)]
@@ -48,7 +50,7 @@ pub const TOOL_ENV: &str = "MESA_DESK_TOOL";
 pub(crate) fn discovery_file_path() -> Option<PathBuf> {
     discovery_path().ok()
 }
-pub const TAB_ENV: &str = "MESA_DESK_TAB";
+pub const TOKEN_ENV: &str = "MESA_DESK_TOKEN";
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_REPLY_CHARS: usize = 12_000;
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
@@ -203,13 +205,15 @@ struct BrokerInner {
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
     /// 当前协作桌全部关联会话的累计 API 计价花费（美元，来自 `usage::sessions_cost_usd_cached`）
     current_cost_usd: f64,
+    /// 每栏作用域令牌与授权修订号登记表
+    auth: auth::BrokerAuthState,
     emitter: Option<EventEmitter>,
 }
 
 struct BrokerRuntime {
     inner: Arc<Mutex<BrokerInner>>,
     #[cfg(test)]
-    token: String,
+    wake_token: String,
     port: u16,
     stop: Arc<AtomicBool>,
     server: Arc<tiny_http::Server>,
@@ -222,6 +226,7 @@ fn start_broker_with(
     emitter: EventEmitter,
     discovery_override: Option<PathBuf>,
     persist_override: Option<PathBuf>,
+    use_global_tokens: bool,
 ) -> Result<BrokerRuntime, String> {
     let server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|e| format!("启动协作桌本机回环服务失败: {e}"))?;
@@ -231,7 +236,7 @@ fn start_broker_with(
         #[allow(unreachable_patterns)]
         _ => return Err("无法获取协作桌监听端口".into()),
     };
-    let token = format!(
+    let wake_token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
@@ -246,7 +251,7 @@ fn start_broker_with(
             &DiscoveryRecord {
                 pid: std::process::id(),
                 port,
-                token: token.clone(),
+                wake_token: wake_token.clone(),
             },
         )?;
     }
@@ -264,6 +269,7 @@ fn start_broker_with(
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
         current_cost_usd: 0.0,
+        auth: auth::BrokerAuthState::new(use_global_tokens),
         emitter: Some(emitter),
     }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -272,7 +278,7 @@ fn start_broker_with(
     let srv_bg = server.clone();
     let stop_bg = stop.clone();
     let inner_bg = inner.clone();
-    let token_bg = token.clone();
+    let wake_bg = wake_token.clone();
     std::thread::Builder::new()
         .name("mesa-desk-broker".into())
         .spawn(move || {
@@ -280,8 +286,8 @@ fn start_broker_with(
                 match srv_bg.recv_timeout(Duration::from_millis(200)) {
                     Ok(Some(rq)) => {
                         let i = inner_bg.clone();
-                        let t = token_bg.clone();
-                        std::thread::spawn(move || handle_http_request(i, t, rq));
+                        let w = wake_bg.clone();
+                        std::thread::spawn(move || handle_http_request(i, w, rq));
                     }
                     Ok(None) => continue,
                     Err(_) => break,
@@ -293,7 +299,7 @@ fn start_broker_with(
     Ok(BrokerRuntime {
         inner,
         #[cfg(test)]
-        token,
+        wake_token,
         port,
         stop,
         server,
@@ -316,7 +322,7 @@ fn ensure_running(app: &tauri::AppHandle) -> Result<(Arc<Mutex<BrokerInner>>, u1
     let emitter: EventEmitter = Arc::new(move |ev, val| {
         let _ = app_clone.emit(ev, val);
     });
-    let rt = start_broker_with(emitter, None, None)?;
+    let rt = start_broker_with(emitter, None, None, true)?;
     let port = rt.port;
     let inner = rt.inner.clone();
     *guard = Some(rt);
@@ -790,6 +796,8 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
         questions::sweep_orphaned_questions(&mut g.questions, same_desk, &pane_ids, emitter_clone.as_ref());
         g.state = state;
         g.state.round_count = preserved_rounds;
+        let g_ref = &mut *g;
+        g_ref.auth.sync_state(&g_ref.state);
         (
             orphaned,
             same_desk,
@@ -876,7 +884,9 @@ pub async fn desk_sync_state(
             if let Some(ref rt) = *guard {
                 let _ = stop_all_in(&rt.inner, "协作桌已关闭");
                 if let Ok(mut inner) = rt.inner.lock() {
+                    let inner = &mut *inner;
                     inner.state = DeskStateSnapshot::default();
+                    inner.auth.sync_state(&inner.state);
                 }
             }
             return Ok(DeskBrokerInfoDto {
