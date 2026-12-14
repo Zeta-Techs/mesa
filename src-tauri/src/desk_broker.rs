@@ -692,6 +692,7 @@ fn complete_delivery_in(
             d.target_readonly,
             &delta.touched_paths,
             d.verify_approved,
+            delta.scope_verifiable,
         ))
     } else {
         None

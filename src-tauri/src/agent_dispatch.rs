@@ -12,6 +12,7 @@
 use crate::runs::{claim_start, close_run_with_result, format_close_reason, mark_started, open_run_impl, OpenRunInput};
 use crate::sessions::redact_sensitive_text;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -163,11 +164,19 @@ pub(crate) fn ensure_valid_depth(depth: u8) -> Result<(), String> {
     Ok(())
 }
 
+/// 文件内容与元信息指纹（防同字节长度、同秒覆写逃逸）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileFingerprint {
+    pub len: u64,
+    pub mtime_nanos: u128,
+    pub content_digest: [u8; 32],
+}
+
 /// 派发/放行瞬间采集的工作区 Git 基线
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GitChangeBaseline {
     pub head_sha: Option<String>,
-    pub dirty_fingerprints: HashMap<String, (String, Option<(u64, u128)>)>,
+    pub dirty_fingerprints: HashMap<String, (String, Option<FileFingerprint>)>,
 }
 
 /// 本轮相对于派发基线的 Git 增量结果
@@ -177,6 +186,8 @@ pub(crate) struct GitDeltaReport {
     pub touched_paths: Vec<String>,
     /// 脱敏并限长后的可读摘要文本
     pub summary_text: String,
+    /// 工作区是否具备可机验的 Git 基线与状态（非 Git 目录或采集失败时为 false，必须 fail-closed）
+    pub scope_verifiable: bool,
 }
 
 /// 机械核验三态结论（借 Orca：passed / failed / unverifiable）
@@ -222,42 +233,209 @@ fn run_git_ro(dir: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn parse_porcelain_entry(line: &str) -> Option<(String, String)> {
-    let raw = line.trim_end_matches(&['\r', '\n'][..]);
-    if raw.len() < 4 {
-        return None;
+const PORCELAIN_STATUS_ARGS: &[&str] = &[
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "-uall",
+    "--ignored=matching",
+];
+
+fn parse_porcelain_z(raw: &str) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    let mut parts = raw.split('\0');
+    while let Some(rec) = parts.next() {
+        if rec.len() < 4 {
+            continue;
+        }
+        let xy = rec[..2].to_string();
+        let path = rec[3..].replace('\\', "/");
+        let xy_bytes = xy.as_bytes();
+        let is_rename_or_copy = matches!(xy_bytes[0], b'R' | b'C') || matches!(xy_bytes[1], b'R' | b'C');
+        if is_rename_or_copy {
+            // porcelain=v1 -z 下重命名/复制会紧跟一条原路径 NUL 字段，必须消费掉避免错位
+            let _ = parts.next();
+        }
+        if !path.is_empty() {
+            entries.push((xy, path));
+        }
     }
-    let xy = raw[..2].to_string();
-    let rest = raw[3..].trim();
-    let path = rest
-        .rsplit_once(" -> ")
-        .map(|(_, new_p)| new_p)
-        .unwrap_or(rest)
-        .trim_matches('"')
-        .replace('\\', "/");
-    if path.is_empty() {
-        return None;
-    }
-    Some((xy, path))
+    entries
 }
 
-fn file_fingerprint(dir: &Path, rel: &str) -> Option<(u64, u128)> {
-    let meta = fs::metadata(dir.join(rel)).ok()?;
-    let mtime = meta
+fn hash_file_bounded(path: &Path, len: u64) -> Option<[u8; 32]> {
+    use std::io::{Seek, SeekFrom};
+    const FULL_HASH_LIMIT: u64 = 2 * 1024 * 1024;
+    const SAMPLE_CHUNK: usize = 64 * 1024;
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(len.to_le_bytes());
+    if len <= FULL_HASH_LIMIT {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            let n = file.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+    } else {
+        let mut head = vec![0u8; SAMPLE_CHUNK];
+        let nh = file.read(&mut head).ok()?;
+        hasher.update(&head[..nh]);
+        let tail_start = len.saturating_sub(SAMPLE_CHUNK as u64);
+        file.seek(SeekFrom::Start(tail_start)).ok()?;
+        let mut tail = vec![0u8; SAMPLE_CHUNK];
+        let nt = file.read(&mut tail).ok()?;
+        hasher.update(&tail[..nt]);
+    }
+    let out = hasher.finalize();
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&out);
+    Some(arr)
+}
+
+fn is_heavy_ignored_dir(rel: &str) -> bool {
+    let trimmed = rel.trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    matches!(
+        base,
+        ".git" | "node_modules" | "target" | ".venv" | "venv" | "__pycache__" | "dist"
+    )
+}
+
+fn hash_shallow_dir(dir: &Path, rel: &str) -> Option<FileFingerprint> {
+    let full = dir.join(rel.trim_end_matches('/'));
+    let meta = fs::symlink_metadata(&full).ok()?;
+    let mtime_nanos = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    Some((meta.len(), mtime))
+    let mut hasher = Sha256::new();
+    hasher.update(b"dir:");
+    if is_heavy_ignored_dir(rel) {
+        hasher.update(mtime_nanos.to_le_bytes());
+        let out = hasher.finalize();
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(&out);
+        return Some(FileFingerprint {
+            len: 0,
+            mtime_nanos,
+            content_digest: arr,
+        });
+    }
+    // 对非构建缓存类的被忽略目录做浅层有界（深 ≤ 2、至多 256 项）扫描，防止目录内已有文件被同长覆写逃逸
+    let mut stack: Vec<(PathBuf, u8)> = vec![(full, 0)];
+    let mut visited = 0usize;
+    let mut records: Vec<(String, u64, u128, [u8; 32])> = Vec::new();
+    while let Some((cur, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            if visited >= 256 {
+                break;
+            }
+            visited += 1;
+            let p = ent.path();
+            let Ok(m) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            let rel_name = p
+                .strip_prefix(dir)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| ent.file_name().to_string_lossy().into_owned());
+            let mt = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            if m.file_type().is_symlink() {
+                let target = fs::read_link(&p)
+                    .map(|t| t.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let mut sh = Sha256::new();
+                sh.update(b"symlink:");
+                sh.update(target.as_bytes());
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&sh.finalize());
+                records.push((rel_name, 0, mt, arr));
+            } else if m.is_dir() {
+                records.push((rel_name.clone(), 0, mt, [0u8; 32]));
+                if depth < 2 && !is_heavy_ignored_dir(&rel_name) {
+                    stack.push((p, depth + 1));
+                }
+            } else if m.is_file() {
+                let digest = hash_file_bounded(&p, m.len()).unwrap_or([0u8; 32]);
+                records.push((rel_name, m.len(), mt, digest));
+            }
+        }
+    }
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, len, mt, digest) in &records {
+        hasher.update(name.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(len.to_le_bytes());
+        hasher.update(mt.to_le_bytes());
+        hasher.update(digest);
+    }
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&hasher.finalize());
+    Some(FileFingerprint {
+        len: records.len() as u64,
+        mtime_nanos,
+        content_digest: arr,
+    })
+}
+
+fn file_fingerprint(dir: &Path, rel: &str) -> Option<FileFingerprint> {
+    if rel.ends_with('/') {
+        return hash_shallow_dir(dir, rel);
+    }
+    let full = dir.join(rel);
+    let meta = fs::symlink_metadata(&full).ok()?;
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(&full)
+            .map(|t| t.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut h = Sha256::new();
+        h.update(b"symlink:");
+        h.update(target.as_bytes());
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(&h.finalize());
+        return Some(FileFingerprint {
+            len: target.len() as u64,
+            mtime_nanos,
+            content_digest: arr,
+        });
+    }
+    if meta.is_dir() {
+        return hash_shallow_dir(dir, rel);
+    }
+    let content_digest = hash_file_bounded(&full, meta.len())?;
+    Some(FileFingerprint {
+        len: meta.len(),
+        mtime_nanos,
+        content_digest,
+    })
 }
 
 fn is_user_project_path(rel: &str) -> bool {
-    let norm = rel.trim_start_matches("./").replace('\\', "/");
+    let norm = rel.trim_start_matches("./").trim_end_matches('/').replace('\\', "/");
     !norm.is_empty() && norm != ".ccode" && !norm.starts_with(".ccode/")
 }
 
 /// 在真正向目标投递指令的瞬间采集 Git 基线（必须在互斥锁外调用）。
+/// 包含 ignored 文件与内容指纹，防已有脏文件或 gitignored 文件被同状态覆写逃逸。
 pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
     let trimmed = cwd.trim();
     if trimmed.is_empty() {
@@ -267,16 +445,17 @@ pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
     if !dir.is_dir() {
         return None;
     }
-    let status_raw = run_git_ro(&dir, &["status", "--short", "-uall"])?;
+    let status_raw = run_git_ro(&dir, PORCELAIN_STATUS_ARGS)?;
     let head_sha = run_git_ro(&dir, &["rev-parse", "--verify", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let mut dirty_fingerprints = HashMap::new();
-    for line in status_raw.lines() {
-        if let Some((xy, path)) = parse_porcelain_entry(line) {
-            let fp = file_fingerprint(&dir, &path);
-            dirty_fingerprints.insert(path, (xy, fp));
+    for (xy, path) in parse_porcelain_z(&status_raw) {
+        if !is_user_project_path(&path) {
+            continue;
         }
+        let fp = file_fingerprint(&dir, &path);
+        dirty_fingerprints.insert(path, (xy, fp));
     }
     Some(GitChangeBaseline {
         head_sha,
@@ -284,7 +463,7 @@ pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
     })
 }
 
-/// 基于派发基线计算本轮真实增量（同时返回结构化触碰路径列表与可读摘要）。
+/// 基于派发基线计算本轮真实增量（同时返回结构化触碰路径列表、可读摘要与可核验标志）。
 pub(crate) fn compute_git_delta(
     cwd: &str,
     baseline: Option<&GitChangeBaseline>,
@@ -342,44 +521,63 @@ pub(crate) fn compute_git_delta(
         }
     }
 
-    // 2. 工作树 + 暂存区增量
-    if let Some(status_raw) = run_git_ro(&dir, &["status", "--short", "-uall"]) {
-        let mut delta_lines: Vec<String> = Vec::new();
-        let mut delta_paths: Vec<String> = Vec::new();
-        for line in status_raw.lines() {
-            let Some((xy, path)) = parse_porcelain_entry(line) else {
-                continue;
-            };
-            if !is_user_project_path(&path) {
-                continue;
-            }
-            let cur_fp = file_fingerprint(&dir, &path);
-            let unchanged = base
-                .dirty_fingerprints
-                .get(&path)
-                .is_some_and(|(old_xy, old_fp)| old_xy == &xy && old_fp == &cur_fp);
-            if !unchanged {
-                push_touched(&path);
-                delta_lines.push(line.trim_end().to_string());
-                delta_paths.push(path);
-            }
+    // 2. 工作树 + 暂存区 + ignored 文件增量（失败则 fail-closed 标记不可核验）
+    let Some(status_raw) = run_git_ro(&dir, PORCELAIN_STATUS_ARGS) else {
+        return GitDeltaReport {
+            touched_paths: touched,
+            summary_text: String::new(),
+            scope_verifiable: false,
+        };
+    };
+
+    let mut delta_lines: Vec<String> = Vec::new();
+    let mut delta_paths: Vec<String> = Vec::new();
+    let mut seen_cur: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (xy, path) in parse_porcelain_z(&status_raw) {
+        if !is_user_project_path(&path) {
+            continue;
         }
-        if !delta_lines.is_empty() {
-            let mut args: Vec<&str> = if cur_head.is_some() {
-                vec!["diff", "--stat", "HEAD", "--"]
-            } else {
-                vec!["diff", "--stat", "--"]
-            };
-            for p in delta_paths.iter().take(40) {
+        seen_cur.insert(path.clone());
+        let cur_fp = file_fingerprint(&dir, &path);
+        let unchanged = base
+            .dirty_fingerprints
+            .get(&path)
+            .is_some_and(|(old_xy, old_fp)| old_xy == &xy && old_fp == &cur_fp);
+        if !unchanged {
+            push_touched(&path);
+            delta_lines.push(format!("{xy} {path}"));
+            delta_paths.push(path);
+        }
+    }
+    // 基线里存在、现在消失的未跟踪/被忽略文件也视为本轮触碰（防止静默删除）
+    for old_path in base.dirty_fingerprints.keys() {
+        if !seen_cur.contains(old_path) && is_user_project_path(old_path) {
+            push_touched(old_path);
+            delta_lines.push(format!("D  {old_path}"));
+            delta_paths.push(old_path.clone());
+        }
+    }
+    if !delta_lines.is_empty() {
+        let mut args: Vec<&str> = if cur_head.is_some() {
+            vec!["diff", "--stat", "HEAD", "--"]
+        } else {
+            vec!["diff", "--stat", "--"]
+        };
+        for p in delta_paths.iter().take(40) {
+            if !p.ends_with('/') {
                 args.push(p.as_str());
             }
-            let diff_stat = run_git_ro(&dir, &args).unwrap_or_default();
-            let status_part = delta_lines.join("\n");
-            if diff_stat.trim().is_empty() {
-                sections.push(status_part);
-            } else {
-                sections.push(format!("{status_part}\n\n{}", diff_stat.trim()));
-            }
+        }
+        let diff_stat = if args.len() > 4 {
+            run_git_ro(&dir, &args).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let status_part = delta_lines.join("\n");
+        if diff_stat.trim().is_empty() {
+            sections.push(status_part);
+        } else {
+            sections.push(format!("{status_part}\n\n{}", diff_stat.trim()));
         }
     }
 
@@ -391,37 +589,54 @@ pub(crate) fn compute_git_delta(
     GitDeltaReport {
         touched_paths: touched,
         summary_text,
+        scope_verifiable: true,
     }
 }
 
 fn compute_snapshot_summary(dir: &Path) -> GitDeltaReport {
-    let Some(status_out) = run_git_ro(dir, &["status", "--short"]).map(|s| s.trim().to_string())
-    else {
+    let Some(status_raw) = run_git_ro(dir, PORCELAIN_STATUS_ARGS) else {
         return GitDeltaReport::default();
     };
-    if status_out.is_empty() {
-        return GitDeltaReport::default();
+    let entries = parse_porcelain_z(&status_raw);
+    if entries.is_empty() {
+        return GitDeltaReport {
+            touched_paths: Vec::new(),
+            summary_text: String::new(),
+            scope_verifiable: false,
+        };
     }
     let mut touched = Vec::new();
-    for line in status_out.lines() {
-        if let Some((_, p)) = parse_porcelain_entry(line) {
-            if is_user_project_path(&p) && !touched.contains(&p) {
-                touched.push(p);
+    let mut lines = Vec::new();
+    for (xy, p) in entries {
+        if is_user_project_path(&p) {
+            if !touched.contains(&p) {
+                touched.push(p.clone());
+            }
+            if xy != "!!" {
+                lines.push(format!("{xy} {p}"));
             }
         }
     }
+    let status_out = lines.join("\n");
     let diff_stat = run_git_ro(dir, &["diff", "--stat", "HEAD"])
         .or_else(|| run_git_ro(dir, &["diff", "--stat"]))
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     let combined = if diff_stat.is_empty() {
         status_out
+    } else if status_out.is_empty() {
+        diff_stat
     } else {
         format!("{status_out}\n\n{diff_stat}")
     };
     GitDeltaReport {
         touched_paths: touched,
-        summary_text: redact_sensitive_text(&clip_chars(&combined, MAX_DIFF_CHARS)),
+        summary_text: if combined.is_empty() {
+            String::new()
+        } else {
+            redact_sensitive_text(&clip_chars(&combined, MAX_DIFF_CHARS))
+        },
+        scope_verifiable: false,
     }
 }
 
@@ -791,6 +1006,7 @@ pub(crate) fn evaluate_mechanical_verdict(
     readonly: ReadonlyCapability,
     touched_paths: &[String],
     verify_approved: bool,
+    scope_verifiable: bool,
 ) -> MechanicalVerdict {
     let violations = check_scope_violations(touched_paths, scope_rules, readonly);
     let clean_verify = verify_cmd.map(str::trim).filter(|s| !s.is_empty());
@@ -818,6 +1034,17 @@ pub(crate) fn evaluate_mechanical_verdict(
     let has_scope_check = !normalize_scope_rules(scope_rules).is_empty()
         || readonly != ReadonlyCapability::Writable;
     let has_verify_check = clean_verify.is_some();
+
+    // 硬门 1.5（fail-closed）：要求范围或只读校验，但工作区非 Git 目录或基线采集失败时，绝不可误报 passed
+    if has_scope_check && !scope_verifiable {
+        return MechanicalVerdict {
+            status: "unverifiable".into(),
+            header: "[⚪ 机械核验无法完成 · 工作区缺少可机验的 Git 基线（非 Git 目录或状态采集失败），无法确认是否越界]".into(),
+            scope_violations: Vec::new(),
+            verify_exit_code: None,
+            verify_output: String::new(),
+        };
+    }
 
     let mut verify_exit_code = None;
     let mut verify_output = String::new();
@@ -847,7 +1074,10 @@ pub(crate) fn evaluate_mechanical_verdict(
         }
         if let Some(base) = pre_verify_base {
             let post_delta = compute_git_delta(cwd, Some(&base));
-            if !post_delta.touched_paths.is_empty() {
+            if !post_delta.scope_verifiable && has_scope_check {
+                verify_timeout_err =
+                    Some("验收命令执行后无法重新核验工作区 Git 状态，已按安全原则标为无法核验".into());
+            } else if !post_delta.touched_paths.is_empty() {
                 post_verify_violations =
                     check_scope_violations(&post_delta.touched_paths, scope_rules, readonly);
             }
@@ -1119,6 +1349,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
             false,
+            true,
         );
         assert_eq!(unapproved.status, "unverifiable");
         assert_eq!(unapproved.verify_exit_code, None);
@@ -1131,6 +1362,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
             true,
+            true,
         );
         assert_eq!(pass.status, "passed");
         assert_eq!(pass.verify_exit_code, Some(0));
@@ -1142,6 +1374,7 @@ mod tests {
             Some("echo FAIL_REASON && exit 2"),
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            true,
             true,
         );
         assert_eq!(fail_cmd.status, "failed");
@@ -1158,6 +1391,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["src/forbidden.ts".into()],
             true,
+            true,
         );
         assert_eq!(fail_scope.status, "failed");
         assert_eq!(fail_scope.verify_exit_code, None, "越界时必须跳过验收命令");
@@ -1171,6 +1405,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
             false,
+            true,
         );
         assert_eq!(unv.status, "unverifiable");
 
@@ -1262,6 +1497,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["ok.txt".into()],
             false,
+            true,
         );
         assert_eq!(ok_allow.status, "passed");
 
@@ -1273,6 +1509,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &[".ccode/project.toml".into()],
             false,
+            true,
         );
         assert_eq!(tampered.status, "unverifiable");
         assert_eq!(tampered.verify_exit_code, None);
@@ -1285,6 +1522,7 @@ mod tests {
             ReadonlyCapability::Hard,
             &[],
             false,
+            true,
         );
         assert_eq!(ro_blocked.status, "unverifiable");
         assert!(ro_blocked.header.contains("只读栏位"));
@@ -1297,6 +1535,7 @@ mod tests {
             Some(sneaky_cmd),
             ReadonlyCapability::Writable,
             &["ok.txt".into()],
+            true,
             true,
         );
         assert_eq!(post_caught.status, "failed");
@@ -1315,4 +1554,120 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn r17_ignored_file_overwrite_with_same_status_is_detected_as_scope_violation() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mesa-dispatch-r17-ign-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(tmp.join("ignored_dir")).unwrap();
+        let git = crate::agents::resolve_binary("git").expect("git binary");
+        let run_git = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&tmp)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["config", "user.email", "test@mesa.local"]);
+        run_git(&["config", "user.name", "Mesa Test"]);
+        fs::write(tmp.join(".gitignore"), "*.out\nignored_dir/\n").unwrap();
+        fs::write(tmp.join("tracked.txt"), "AAAA\n").unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        // 派发前工作区里已经存在：一个被 gitignore 的文件、一个被忽略目录内文件、一个已有脏改动的跟踪文件
+        fs::write(tmp.join("scratch.out"), "1111\n").unwrap();
+        fs::write(tmp.join("ignored_dir").join("inner.dat"), "XXXX\n").unwrap();
+        fs::write(tmp.join("tracked.txt"), "BBBB\n").unwrap();
+
+        let cwd = tmp.to_string_lossy().into_owned();
+        let base = capture_git_baseline(&cwd).expect("Git 目录应采出基线");
+
+        // 同字节长度、同状态码覆写全部三处（旧实现在同秒且无内容摘要及缺 --ignored 下全部漏检）
+        fs::write(tmp.join("scratch.out"), "2222\n").unwrap();
+        fs::write(tmp.join("ignored_dir").join("inner.dat"), "YYYY\n").unwrap();
+        fs::write(tmp.join("tracked.txt"), "CCCC\n").unwrap();
+
+        let delta = compute_git_delta(&cwd, Some(&base));
+        assert!(delta.scope_verifiable);
+        assert!(
+            delta.touched_paths.iter().any(|p| p == "scratch.out"),
+            "被忽略文件的覆写必须被抓出：{:?}",
+            delta.touched_paths
+        );
+        assert!(
+            delta.touched_paths.iter().any(|p| p.starts_with("ignored_dir")),
+            "被忽略目录内文件的覆写必须被抓出：{:?}",
+            delta.touched_paths
+        );
+        assert!(
+            delta.touched_paths.iter().any(|p| p == "tracked.txt"),
+            "已有脏文件被同长覆写必须被抓出：{:?}",
+            delta.touched_paths
+        );
+
+        let verdict = evaluate_mechanical_verdict(
+            &cwd,
+            &["allowed.txt".into()],
+            None,
+            ReadonlyCapability::Writable,
+            &delta.touched_paths,
+            false,
+            delta.scope_verifiable,
+        );
+        assert_eq!(verdict.status, "failed", "越界覆写绝不可放行：{verdict:?}");
+        assert!(verdict.scope_violations.iter().any(|v| v == "scratch.out"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn r17_non_git_directory_fails_closed_as_unverifiable_never_passed() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mesa-dispatch-r17-nongit-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_string_lossy().into_owned();
+
+        let base = capture_git_baseline(&cwd);
+        assert!(base.is_none(), "非 Git 目录不应返回基线");
+
+        fs::write(tmp.join("secret_write.txt"), "leaked\n").unwrap();
+        let delta = compute_git_delta(&cwd, base.as_ref());
+        assert!(!delta.scope_verifiable, "非 Git 目录必须标为不可核验");
+
+        // 只读栏位 + 非 Git 目录：绝不可误报 passed
+        let ro_verdict = evaluate_mechanical_verdict(
+            &cwd,
+            &[],
+            None,
+            ReadonlyCapability::Hard,
+            &delta.touched_paths,
+            false,
+            delta.scope_verifiable,
+        );
+        assert_eq!(ro_verdict.status, "unverifiable", "非 Git 目录必须 fail-closed：{ro_verdict:?}");
+
+        // 带 --scope + 已批 --verify 的非 Git 目录：范围无法核验时同样必须停在 unverifiable，不跑命令
+        let scoped_verdict = evaluate_mechanical_verdict(
+            &cwd,
+            &["allowed.txt".into()],
+            Some("echo SHOULD_NOT_PASS"),
+            ReadonlyCapability::Writable,
+            &delta.touched_paths,
+            true,
+            delta.scope_verifiable,
+        );
+        assert_eq!(scoped_verdict.status, "unverifiable");
+        assert_eq!(scoped_verdict.verify_exit_code, None);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
+

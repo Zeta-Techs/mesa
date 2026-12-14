@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-15 · M4 长跑托管、边算边写与 SSH 远程执行联合定案
+
+经三方三轮对抗评审并对照 `main@1e333851` 源码逐项核实后定案：① **长跑托管与脱离 Mesa 存活口径**：`HostJob` 作为既有 `runs` 账本的一种执行形态（`task_kind = "host_job"`，`execution_kind` 与 `execution_target` 正交，不建平行页面），由独立轻量监工（`--mesa-hostjob <attempt_id>`，Windows 跑版本化 `ccode/hostjob-shim/<ver>/`）托起真实计算并自持防休眠；资源锁物理隔离于 `ccode/hostjobs/locks/`（永不入 `run-leases/` 清扫），监工与负载靠原生高精度启动时间 + `nonce` + 开机时间核对身份，GUI 永不按库内 PID 直接强杀；`runs::reconcile_stale_runs_detail` 统一排除 `host_job`；退出弹窗明示后台计算将继续运行且不放高危停算按钮。② **零 Token 声明式看守与禁自动补跑口径**：彻底不做任意 `status_probe_cmd`，全部使用 Rust 内置声明式只读探针（新增子进程恒为 0）写入 `probe.jsonl`；弹性间隔仅用于监工内零 Token 规则检查，不挂 `scheduler.rs`，睡眠/重启后凡涉及花 Token 唤醒 AI 一律禁止自动补跑。③ **不可变执行代次、边算边写三级诚实隔离与人工精确清理**：每次执行独占创建 `attempts/<seq>-<uuid>/` 跑冻结脚本副本；跨代复用依 `CheckpointReceipt` + 原生 `clonefile()` / `--reflink=always` + `ArtifactRef` / `attempt_artifact_refs`；无 OS 沙箱带 Shell CLI 诚实降级不冒充硬隔离；仅正向登记的 `ManagedScratch` 经人批 `CleanupPlan` 后精确直删并留不可覆盖 `CleanupReceipt`。④ **SSH 远程执行克制边界**：静态解析 `~/.ssh/config`（≤2 层 `ProxyJump`、拒 `Match exec`/`ProxyCommand`/`Include` 等命令执行字段）并锁定摘要，配 10 秒 POSIX 只读体检与钉死 SHA-256 的 Python 3 标准库远端代理 + 独立远端监工；结果先过 R10 外发检查、拉回 `ccode/remote-inbox/<run_id>/` 后最高标 `node_reported`，经本机独立复核才进唯一签字台。永久不做跨屏鼠标接管（推荐 Deskflow）与常驻剪贴板同步。
+
 ### 2026-12-14 · M2a 合并门方案 ② 窄版安全试合与唯一工作空间收口
 
 按三方对抗共同签字蓝图（Antigravity + Codex + Claude），在保持「绝不丢失、覆盖、暂存或偷提交用户主文件夹未提交改动」底线下落地窄版安全试合（`workspaces/trial_merge.rs`）：主仓有未提交修改时，必须同时通过九条硬前置（零暂存、`--no-renames`/`--raw` 排除符号链接/子模块/模式变更、路径前缀+大小写无关无交集、新增路径不撞磁盘 gitignored 已有文件、实测 `HEAD` 与 `git merge-tree --write-tree` 树差异并纳入冻结派生产物写回路径、主对话无可写轮、锁内 `capture_git` 拍帧与字节级复查、失败路径禁用盲目 `git merge --abort`）才执行合并，任一条不满足立刻退回现行干净门。同步更新 `docs/conventions/product-decisions.md` 口径 C 说明。
