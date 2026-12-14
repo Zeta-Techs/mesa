@@ -3918,33 +3918,32 @@ pub fn close_run_with_result(
     outcome
 }
 pub fn attach_session_impl(id: &str, session_id: &str) -> Result<(), String> {
-    let conn = db()?;
+    attach_session_at(&db()?, id, session_id)
+}
+
+fn attach_session_at(conn: &Connection, id: &str, session_id: &str) -> Result<(), String> {
+    let affected = conn
+        .execute(
+            "UPDATE runs SET session_id=?2 WHERE id=?1 AND session_id IS NULL",
+            params![id, session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if affected > 0 {
+        record_event(conn, id, "run.session_attached", None)?;
+        return Ok(());
+    }
     let existing: Option<Option<String>> = conn
         .query_row("SELECT session_id FROM runs WHERE id=?1", [id], |row| {
             row.get(0)
         })
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some(existing_session) = existing else {
-        return Err("Run 不存在".into());
-    };
-    if let Some(existing_session) = existing_session {
-        if existing_session != session_id {
-            return Err("Run 已绑定另一会话，拒绝改写会话身份".into());
-        }
-        return Ok(());
+    match existing {
+        None => Err("Run 不存在".into()),
+        Some(Some(cur)) if cur == session_id => Ok(()),
+        Some(Some(_)) => Err("Run 已绑定另一会话，拒绝改写会话身份".into()),
+        Some(None) => Err("Run 会话绑定发生并发冲突，请重试".into()),
     }
-    if conn
-        .execute(
-            "UPDATE runs SET session_id=?2 WHERE id=?1 AND session_id IS NULL",
-            params![id, session_id],
-        )
-        .map_err(|e| e.to_string())?
-        > 0
-    {
-        record_event(&conn, id, "run.session_attached", None)?;
-    }
-    Ok(())
 }
 /// 预分配的会话 id 从没落盘（CLI 在第一条消息前就退出了）：恢复时换成新 id 开新会话。
 /// Run 当前的会话是 `old`，或者同样从没落盘（上一次兜底换上的新 id 也没聊就退了，
