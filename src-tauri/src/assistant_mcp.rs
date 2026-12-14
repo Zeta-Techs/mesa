@@ -1516,6 +1516,22 @@ impl McpSession {
         let order_md = format!(
             "# 书面派工交接单：{target}\n\n- 唯一权威方案：`{authority_doc}`\n- 本阶段目标：{goal}\n- 硬停止点：{stop_gate}\n\n## 安全红线与纪律\n{red_block}\n\n## 交付双产物要求\n1. `report.md`：给人看的阶段简报（事实、发现、待决问题）\n2. `summary.json`：给主控与机器核验的结构化验收表（含产出路径与哈希）\n"
         );
+        let write_scope: Vec<String> = args
+            .get("writeScope")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let grant_draft = if write_scope.is_empty() {
+            None
+        } else {
+            Some(crate::grant::Grant::env_compute_draft(write_scope))
+        };
         let summary_tpl = serde_json::json!({
             "schemaVersion": 1,
             "target": target,
@@ -1523,6 +1539,7 @@ impl McpSession {
             "status": "pending",
             "deliverables": [],
             "blockers": [],
+            "grantDraft": grant_draft,
             "selfCheckNote": "由子会话如实填写，不替代 Mesa 独立核验收据"
         });
         let report_tpl = format!("# 阶段简报：{target}\n\n## 已完成事项\n- \n\n## 关键数据与证据路径\n- \n\n## 风险与待人拍板项\n- \n");
@@ -2129,7 +2146,8 @@ pub(crate) fn tool_definitions() -> Value {
                     "goal": { "type": "string", "description": "本阶段明确目标与完成标准" },
                     "authorityDoc": { "type": "string", "description": "唯一权威方案或任务书相对路径（默认 TASK.md）" },
                     "stopGate": { "type": "string", "description": "阶段硬停止点与验收闸门" },
-                    "redLines": { "type": "array", "items": { "type": "string" }, "description": "本阶段必须遵守的红线清单" }
+                    "redLines": { "type": "array", "items": { "type": "string" }, "description": "本阶段必须遵守的红线清单" },
+                    "writeScope": { "type": "array", "items": { "type": "string" }, "description": "可选：配环境跑计算时的限目录写入白名单（自动附带 Grant 底稿）" }
                 },
                 "required": ["target", "goal"]
             }

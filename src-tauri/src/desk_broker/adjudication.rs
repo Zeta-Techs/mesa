@@ -158,8 +158,15 @@ pub(super) fn adjudicate_tier_change_in(
         });
     }
 
-    // R07：待评审子会话只读卡绝不自动恢复可写
-    if pane.review_readonly && req_tier != "discuss" {
+    // R07：按生命周期兼容表判定待评审子会话只读卡，绝不自动恢复可写
+    let membership = evaluate_pane_membership(if pane.review_readonly {
+        "pending_review"
+    } else {
+        "active_writable"
+    });
+    if (!membership.can_write || membership.read_only_card_only || membership.requires_explicit_rework)
+        && req_tier != "discuss"
+    {
         return Ok(TierChangeVerdictDto {
             accepted: false,
             requested: req_tier,

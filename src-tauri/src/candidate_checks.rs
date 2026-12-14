@@ -615,9 +615,17 @@ pub(crate) fn verify_candidate_in_base(
             {
                 sci_diffs.push(diff);
             }
+            let turn_origin = if crate::paths::same_path(
+                &project_root.to_string_lossy(),
+                &candidate_dir.to_string_lossy(),
+            ) {
+                TurnOrigin::MainWritableTurn
+            } else {
+                TurnOrigin::SubSessionCandidate
+            };
             attributed.push(classify_file_attribution(&FileAttributionInput {
                 path: rel,
-                origin: TurnOrigin::SubSessionCandidate,
+                origin: turn_origin,
                 snapshot_before_send: true,
                 dirty_before_turn: false,
                 pre_turn_hash: Some(sha256_hex(before_text.as_bytes())),
@@ -638,9 +646,17 @@ pub(crate) fn verify_candidate_in_base(
             Some(u.path.clone()),
             u.size_bytes.map(|b| format!("文件大小 {b} 字节，超出离线扫描上限，未纳入哈希与核验覆盖")),
         ));
+        let uncovered_origin = if crate::paths::same_path(
+            &project_root.to_string_lossy(),
+            &candidate_dir.to_string_lossy(),
+        ) {
+            TurnOrigin::MainWritableTurn
+        } else {
+            TurnOrigin::SubSessionCandidate
+        };
         attributed.push(classify_file_attribution(&FileAttributionInput {
             path: u.path.clone(),
-            origin: TurnOrigin::SubSessionCandidate,
+            origin: uncovered_origin,
             snapshot_before_send: true,
             dirty_before_turn: false,
             pre_turn_hash: None,

@@ -350,6 +350,9 @@ pub async fn recovery_ticket_resolve(
                     .and_then(|c| crate::runs::get_run_at(&c, &snap.run_id).ok().flatten())
                 {
                     Some(r) if r.closed_at.is_some() => RunLiveness::CompletedOrManuallyRerun,
+                    Some(r) if r.agent != snap.agent_id || r.profile_id != snap.profile_id => {
+                        RunLiveness::GenerationMoved
+                    }
                     _ => RunLiveness::StillInterrupted,
                 };
                 let quota = match crate::subscription_quota::cached_quota_exhaustion_reason(
@@ -357,7 +360,10 @@ pub async fn recovery_ticket_resolve(
                     snap.profile_id.as_deref(),
                 ) {
                     Some(_) => QuotaReadiness::Exhausted,
-                    None => QuotaReadiness::Ready,
+                    None if matches!(snap.agent_id.as_str(), "claude-code" | "codex") => {
+                        QuotaReadiness::Ready
+                    }
+                    None => QuotaReadiness::Unknown,
                 };
                 let (ticket, claimed) = claim_ticket_atomic_in(&base, &ticket_id, wake, liveness, quota)?;
                 Ok(ResolveTicketResultDto {
