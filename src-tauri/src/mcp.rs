@@ -2038,6 +2038,63 @@ fn entry_disabled_externally(agent: &str, name: &str) -> Result<bool, String> {
     }
 }
 
+/// 为 Codex 只读无头调用（先 `-c mcp_servers={}` 清空全部全局 MCP）按显式白名单放回已启用的学术/指定 MCP。
+pub(crate) fn codex_allowed_mcp_override_args(allowed_names: &[String]) -> Vec<String> {
+    if allowed_names.is_empty() {
+        return Vec::new();
+    }
+    let Ok(servers) = read_store() else {
+        return Vec::new();
+    };
+    codex_allowed_mcp_override_args_from(&servers, allowed_names)
+}
+
+pub(crate) fn codex_allowed_mcp_override_args_from(
+    servers: &[McpServerDto],
+    allowed_names: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in servers {
+        if !s.enabled {
+            continue;
+        }
+        if !allowed_names
+            .iter()
+            .any(|n| n.trim().eq_ignore_ascii_case(&s.name))
+        {
+            continue;
+        }
+        if validate_server_name(&s.name).is_err() {
+            continue;
+        }
+        let key = s.name.trim();
+        if s.kind == "remote" {
+            let url = s.url.trim();
+            if !url.is_empty() {
+                if let Ok(url_json) = serde_json::to_string(url) {
+                    out.push("-c".into());
+                    out.push(format!("mcp_servers.{key}.url={url_json}"));
+                }
+            }
+        } else if s.kind == "stdio" {
+            let cmd = s.command.trim();
+            if !cmd.is_empty() {
+                if let Ok(cmd_json) = serde_json::to_string(cmd) {
+                    out.push("-c".into());
+                    out.push(format!("mcp_servers.{key}.command={cmd_json}"));
+                    if !s.args.is_empty() {
+                        if let Ok(args_json) = serde_json::to_string(&s.args) {
+                            out.push("-c".into());
+                            out.push(format!("mcp_servers.{key}.args={args_json}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 // ===== Tauri 命令 =====
 
 #[tauri::command]

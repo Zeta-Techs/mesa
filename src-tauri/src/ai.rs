@@ -1172,6 +1172,11 @@ pub(crate) fn ai_prompt_impl_model(
 pub(crate) fn claude_oneshot_slim_args(claude_version: Option<(u32, u32, u32)>) -> Vec<String> {
     if claude_version.is_some_and(|v| v >= CLAUDE_INSPECT_TOOLS_MIN) {
         vec![
+            "--permission-mode".into(),
+            "dontAsk".into(),
+            "--permission-prompts".into(),
+            "none".into(),
+            "--no-chrome".into(),
             "--tools".into(),
             String::new(),
             "--strict-mcp-config".into(),
@@ -1608,7 +1613,6 @@ pub(crate) fn ai_prompt_impl_full(
 pub(crate) const INSPECT_UNSUPPORTED: &str = "INSPECT_UNSUPPORTED";
 const CLAUDE_INSPECT_TOOLS: &str = "Read Grep Glob";
 const CLAUDE_INSPECT_TOOLS_MIN: (u32, u32, u32) = (2, 1, 186);
-const CLAUDE_INSPECT_DISALLOWED: &str = "Edit Write MultiEdit NotebookEdit Bash PowerShell EnterWorktree WebFetch WebSearch Task";
 const GROK_INSPECT_TOOLS: &str = "read_file,list_dir,grep";
 const KIMI_INSPECT_AGENT_MD: &str = "\
 ---
@@ -1731,6 +1735,10 @@ pub(crate) fn inspect_readonly_args(
 ) -> Option<Vec<String>> {
     match agent {
         "claude-code" => {
+            // 不支持 `--tools` + `--strict-mcp-config` 的旧版/未知版本 Claude 一律拒做只读无头来宾（不降级黑名单）
+            if !claude_version.is_some_and(|v| v >= CLAUDE_INSPECT_TOOLS_MIN) {
+                return None;
+            }
             let mut a: Vec<String> = if stream {
                 claude_stream_args(prompt)
             } else {
@@ -1742,12 +1750,16 @@ pub(crate) fn inspect_readonly_args(
                     "--no-session-persistence".into(),
                 ]
             };
-            a.extend(["--permission-mode".to_string(), "default".into()]);
-            if claude_version.is_some_and(|v| v >= CLAUDE_INSPECT_TOOLS_MIN) {
-                a.extend(["--tools".to_string(), CLAUDE_INSPECT_TOOLS.into(), "--strict-mcp-config".into()]);
-            } else {
-                a.extend(["--disallowedTools".to_string(), CLAUDE_INSPECT_DISALLOWED.into()]);
-            }
+            a.extend([
+                "--permission-mode".to_string(),
+                "dontAsk".into(),
+                "--permission-prompts".into(),
+                "none".into(),
+                "--no-chrome".into(),
+                "--tools".into(),
+                CLAUDE_INSPECT_TOOLS.into(),
+                "--strict-mcp-config".into(),
+            ]);
             for d in extra_dirs {
                 a.push("--add-dir".into());
                 a.push(d.clone());
@@ -1762,6 +1774,10 @@ pub(crate) fn inspect_readonly_args(
                 "--json".into(),
                 "-s".into(),
                 "read-only".into(),
+                "-c".into(),
+                r#"approval_policy="never""#.into(),
+                "-c".into(),
+                "mcp_servers={}".into(),
             ];
             if !images.is_empty() {
                 a.push(format!("--image={}", images.join(",")));
@@ -1806,6 +1822,25 @@ pub(crate) fn inspect_readonly_args(
 }
 
 /// 带图时提示词前面加的一段：Claude / Kimi / Grok 要自己用读文件工具打开（点名路径），Codex 图已附在消息上
+/// 从项目 `.ccode/project.toml` 读取只读阶段允许放回的学术 MCP 白名单（`[readonly] allow_mcps = [...]`）。
+fn load_project_readonly_allow_mcps(project_root: &std::path::Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(project_root.join(".ccode").join("project.toml")) else {
+        return Vec::new();
+    };
+    let Ok(val) = toml::from_str::<toml::Value>(&text) else {
+        return Vec::new();
+    };
+    val.get("readonly")
+        .and_then(|v| v.get("allow_mcps"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(crate) fn image_prompt_note(agent: &str, images: &[String]) -> String {
     if images.is_empty() {
         return String::new();
@@ -1969,6 +2004,16 @@ pub(crate) fn ai_inspect_readonly(
     ) else {
         return Err(format!("{INSPECT_UNSUPPORTED}: {}", profile.agent));
     };
+    // Codex 只读模式默认 `-c mcp_servers={}` 清空全部外部 MCP；若项目档案卡显式声明了只读学术 MCP 白名单，则在 prompt 前放回
+    if profile.agent == "codex" {
+        let allow_mcps = load_project_readonly_allow_mcps(project_root);
+        let restored = crate::mcp::codex_allowed_mcp_override_args(&allow_mcps);
+        if !restored.is_empty() && !args.is_empty() {
+            let prompt_tail = args.pop().unwrap();
+            args.extend(restored);
+            args.push(prompt_tail);
+        }
+    }
     // 问它一句（不打断，2026-11-11）：Claude Code 原生分叉——接上那段会话的记忆另起一份，配 --no-session-persistence 不落盘，
     // 原会话一个字不动；只认 Claude Code（Codex 的 fork 只有交互形态，exec resume 会写回原会话）
     if profile.agent == "claude-code" {
@@ -2260,7 +2305,10 @@ fn assistant_agent_args_with_guide(
                 "--verbose".into(),
                 "--include-partial-messages".into(),
                 "--permission-mode".into(),
-                "default".into(),
+                "dontAsk".into(),
+                "--permission-prompts".into(),
+                "none".into(),
+                "--no-chrome".into(),
                 "--tools".into(),
                 CLAUDE_INSPECT_TOOLS.into(),
                 "--strict-mcp-config".into(),
@@ -2306,6 +2354,8 @@ fn assistant_agent_args_with_guide(
                     "-c".into(),
                     r#"approval_policy="never""#.into(),
                     "-c".into(),
+                    "mcp_servers={}".into(),
+                    "-c".into(),
                     format!("mcp_servers.mesa.command={helper_str}"),
                     "-c".into(),
                     format!("mcp_servers.mesa.args={mcp_args_toml}"),
@@ -2325,6 +2375,8 @@ fn assistant_agent_args_with_guide(
                     "read-only".into(),
                     "-c".into(),
                     r#"approval_policy="never""#.into(),
+                    "-c".into(),
+                    "mcp_servers={}".into(),
                     "-c".into(),
                     format!("mcp_servers.mesa.command={helper_str}"),
                     "-c".into(),
@@ -6466,25 +6518,26 @@ ERROR: Your access token could not be refreshed because your refresh token was r
     #[test]
     fn inspect_readonly_args_are_read_only_and_ephemeral() {
         let claude = inspect_readonly_args("claude-code", "看看", &["/w/a".into()], false, &[], Some((2, 1, 318)), None).unwrap();
-        assert!(claude.windows(2).any(|w| w == ["--permission-mode", "default"]), "不用 plan 档（会写 ~/.claude/plans）");
-        // 新版：白名单正好三样只读工具、不加载 MCP，不再带黑名单
+        assert!(claude.windows(2).any(|w| w == ["--permission-mode", "dontAsk"]), "只读无头一律 dontAsk 禁弹窗");
+        assert!(claude.windows(2).any(|w| w == ["--permission-prompts", "none"]));
+        assert!(claude.iter().any(|a| a == "--no-chrome"));
         assert!(claude.windows(2).any(|w| w == ["--tools", "Read Grep Glob"]));
         assert!(claude.iter().any(|a| a == "--strict-mcp-config"));
         assert!(!claude.iter().any(|a| a == "--disallowedTools"));
-        // 老版本 / 读不到版本：退回黑名单，Windows 的 PowerShell 与建 worktree 也要拿掉
+        // 不支持 `--tools` + `--strict-mcp-config` 的旧版本或未知版本：直接拒绝只读无头来宾，绝不降级黑名单
         for old in [Some((2, 1, 185)), None] {
-            let a = inspect_readonly_args("claude-code", "看看", &[], false, &[], old, None).unwrap();
-            assert!(!a.iter().any(|x| x == "--tools"));
-            let disallowed = a.iter().position(|x| x == "--disallowedTools").map(|i| a[i + 1].clone()).unwrap();
-            for tool in ["Edit", "Write", "Bash", "PowerShell", "EnterWorktree", "WebFetch"] {
-                assert!(disallowed.split(' ').any(|t| t == tool), "{tool} 要拿掉");
-            }
+            assert!(
+                inspect_readonly_args("claude-code", "看看", &[], false, &[], old, None).is_none(),
+                "不支持白名单只读的旧版/未知版本 Claude 应被拒绝"
+            );
         }
         assert!(claude.iter().any(|a| a == "--no-session-persistence"));
         assert!(claude.windows(2).any(|w| w == ["--add-dir", "/w/a"]));
         assert!(!claude.iter().any(|a| a.contains("bypass")));
         let codex = inspect_readonly_args("codex", "看看", &[], false, &[], None, None).unwrap();
         assert!(codex.windows(2).any(|w| w == ["-s", "read-only"]));
+        assert!(codex.windows(2).any(|w| w == ["-c", r#"approval_policy="never""#]));
+        assert!(codex.windows(2).any(|w| w == ["-c", "mcp_servers={}"]));
         assert!(codex.iter().any(|a| a == "--ephemeral"));
         // plan 默认的 -s workspace-write 要被剥掉，只剩只读那一档
         let plan = vec!["-s".to_string(), "workspace-write".to_string()];
@@ -6516,10 +6569,11 @@ ERROR: Your access token could not be refreshed because your refresh token was r
         assert!(image_prompt_note("kimi", &["/t/a.png".into()]).contains("ReadMediaFile 工具"));
         assert!(image_prompt_note("grok", &["/t/a.png".into()]).contains("read_file 工具"));
         assert!(image_prompt_note("codex", &[]).is_empty());
-        let streamed = inspect_readonly_args("claude-code", "看看", &[], true, &[], None, None).unwrap();
+        let streamed = inspect_readonly_args("claude-code", "看看", &[], true, &[], Some((2, 1, 318)), None).unwrap();
         assert!(streamed.windows(2).any(|w| w == ["--output-format", "stream-json"]));
         assert!(streamed.iter().any(|a| a == "--include-partial-messages") && streamed.iter().any(|a| a == "--verbose"));
-        assert!(streamed.windows(2).any(|w| w == ["--permission-mode", "default"]));
+        assert!(streamed.windows(2).any(|w| w == ["--permission-mode", "dontAsk"]));
+        assert!(streamed.iter().any(|a| a == "--no-chrome"));
     }
 
     #[test]
@@ -7459,4 +7513,87 @@ mod assistant_acp_tests {
         assert_eq!(code, Some(42), "必须捕获真实退出码");
         assert!(err.contains("429") || err.contains("限流") || err.contains("rate"), "必须保留真实报错原因: {err}");
     }
+
+    #[test]
+    fn codex_readonly_mcp_isolation_restores_only_declared_academic_mcps() {
+        let servers = vec![
+            crate::mcp::McpServerDto {
+                id: "m1".into(),
+                name: "consensus".into(),
+                kind: "remote".into(),
+                command: String::new(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env: Vec::new(),
+                url: "https://mcp.consensus.app/mcp".into(),
+                headers: Vec::new(),
+                apps: std::collections::HashMap::new(),
+                enabled: true,
+                origin: "ccode".into(),
+                last_check: None,
+                startup_timeout_ms: None,
+            },
+            crate::mcp::McpServerDto {
+                id: "m2".into(),
+                name: "node_repl".into(),
+                kind: "stdio".into(),
+                command: "npx".into(),
+                args: vec!["node-repl".into()],
+                cwd: String::new(),
+                env: Vec::new(),
+                url: String::new(),
+                headers: Vec::new(),
+                apps: std::collections::HashMap::new(),
+                enabled: true,
+                origin: "ccode".into(),
+                last_check: None,
+                startup_timeout_ms: None,
+            },
+        ];
+        let restored = crate::mcp::codex_allowed_mcp_override_args_from(&servers, &["consensus".into()]);
+        assert_eq!(restored, vec!["-c", r#"mcp_servers.consensus.url="https://mcp.consensus.app/mcp""#]);
+
+        // 助手模式：-c mcp_servers={} 必须排在 mcp_servers.mesa.command 之前
+        let asst = super::assistant_agent_args_with_guide(
+            "codex",
+            &[],
+            "sys",
+            "hi",
+            None,
+            None,
+            None,
+            std::path::Path::new("/bin/mesa_helper"),
+            std::path::Path::new("/proj"),
+            std::path::Path::new("/tmp/p.json"),
+            &[],
+            &[],
+            true,
+        )
+        .unwrap();
+        let pos_clear = asst.iter().position(|a| a == "mcp_servers={}").expect("必须先清空全局 MCP");
+        let pos_mesa = asst.iter().position(|a| a.starts_with("mcp_servers.mesa.command=")).expect("必须放回 mesa MCP");
+        assert!(pos_clear < pos_mesa);
+
+        // Claude 助手模式必须用 dontAsk + --permission-prompts none + --no-chrome
+        let claude_asst = super::assistant_agent_args_with_guide(
+            "claude-code",
+            &[],
+            "sys",
+            "hi",
+            None,
+            None,
+            Some(std::path::Path::new("/tmp/mcp.json")),
+            std::path::Path::new("/bin/mesa_helper"),
+            std::path::Path::new("/proj"),
+            std::path::Path::new("/tmp/p.json"),
+            &[],
+            &[],
+            true,
+        )
+        .unwrap();
+        assert!(claude_asst.windows(2).any(|w| w == ["--permission-mode", "dontAsk"]));
+        assert!(claude_asst.windows(2).any(|w| w == ["--permission-prompts", "none"]));
+        assert!(claude_asst.iter().any(|a| a == "--no-chrome"));
+    }
+
 }
