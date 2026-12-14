@@ -217,6 +217,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
+  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14）：承载科研项目的「任务与清单」（R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 带回 / 升为主对话 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（带主对话/仅侧聊开关 + 只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单 / 主对话选区浮条「问侧聊」呼出、ChatMarkdown 渲染、单条/整条带回主输入框、升级为独立主对话标签与按主会话持久化恢复（tests/chat-aside-ui.test.ts）
@@ -1378,6 +1379,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   consult.ts                 # 研讨纯逻辑（2026-11-11）：DTO 类型、INSPECT_AGENTS（镜像 consult.rs）、memberOptions（能看项目按 CLI 外壳定）、pickDefaultMembers（先保证模型族不同）、memberNames（按模型族起名，同族加短模型名）、pickExpertOption（请专家进研讨默认用哪条连接：成员页绑过的优先，否则不同家且能看项目）、contrastRows / round1Revealed / toProjectRel / estimateCost / adoptionReason（提升到研究档案的依据）/ workbenchLiveConsults + liveConsultState（工作台露出）/ stepConsultQuestion（步骤卡预填问题，列没答的决策项）/ discussCarryText（结论带回商量放进输入框的一段）/ initialConsultRoot + isScratchConsult（不放项目的研讨记在随手聊目录，2026-11-24）（tests/consult.test.ts）
   research-profile.ts        # 研究档案纯逻辑（有效条目按分类分组、生效状态、分类例句、文献总表筛选，tests/research-profile.test.ts）
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
+  research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：SignoffTargetLock 对象锁定不随聚焦漂移、R12 保存后待获取文献台账锚定项目根、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
   research-checks.ts         # 核验清单纯逻辑（research_checks_read 的 DTO、三档分组顺序、按钮文案、位置 / 摘录写法、checkConsultSeed（待你判断一条带进研讨的问题与材料）；不汇总打分，tests/research-checks.test.ts）
   research-report.ts         # 研究报告节抽取/相对路径解析（只认显式报告节，不认 TASK 指令或推断结论）
   research-report-load.ts    # 研究文件读取：readResearchFile（256 KB 预览通道）/ readResearchLedger·saveResearchLedger；loadOutlineCheck / outlineThinWithNotes 给大纲核对取数，loadNotesCheck 给精读核对取数，loadDraftCheck / loadStepMesaChecks 给其余各步 Mesa 核对统一取数

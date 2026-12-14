@@ -12,6 +12,7 @@ import {
   type QueueProjectGroup,
   type QueueRow,
 } from "../workbench-queue";
+import { signoffInboxCount } from "../research-signoff";
 import type { InboxItem } from "../store";
 
 /**
@@ -88,6 +89,7 @@ export default function InboxPopover({
   }, [useQueueMode]);
 
   const effectiveTotal = useQueueMode ? flatRows.length : totalCount;
+  const pendingSignoffCount = useQueueMode ? signoffInboxCount(flatRows) : signoffInboxCount(groups.flatMap((g) => g.items));
   const bulkLabel = inboxBulkReadLabel(bulkItems.length, effectiveTotal);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -170,6 +172,11 @@ export default function InboxPopover({
           <span className="rounded-full bg-l1/[0.06] px-1.5 py-px font-mono text-micro font-medium tabular-nums text-l3">
             {effectiveTotal}
           </span>
+          {pendingSignoffCount > 0 && (
+            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-micro font-medium text-amber-600 dark:text-amber-400">
+              待你签 {pendingSignoffCount}
+            </span>
+          )}
           {devPreviewActive && (
             <span className="rounded-full bg-cta-pill px-1.5 py-px text-micro font-normal text-cta-pill-text">
               开发预览

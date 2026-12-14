@@ -22,11 +22,11 @@ export type StepRunStatus =
  *  - 未保存且存在活跃工作副本时：工作副本优先，回落项目根；
  *  - 已保存（done）或无活跃工作副本时：一律以项目根为准（不再误读旧工作副本）。 */
 export function stepDataRoots(
-  ws: { status?: string; worktreePath?: string } | undefined,
+  ws: { status?: string; worktreePath?: string; mergedAt?: string | null } | undefined,
   runStatus: StepRunStatus,
   projectPath: string,
 ): string[] {
-  if (runStatus !== "done" && ws?.status === "active" && ws.worktreePath) {
+  if (runStatus !== "done" && !ws?.mergedAt && ws?.status === "active" && ws.worktreePath) {
     return ws.worktreePath === projectPath ? [projectPath] : [ws.worktreePath, projectPath];
   }
   return [projectPath];

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Activity,
   AppWindow,
+  ClipboardCheck,
   Columns2,
   FileDiff,
   FolderTree,
@@ -58,6 +59,7 @@ const MODULE_META: Record<
   aside: { label: "侧边对话", icon: MessagesSquare, hintMac: "⌘;", hintOther: "Ctrl+;" },
   compare: { label: "对照", icon: Columns2, hintMac: "", hintOther: "" },
   tasks: { label: "后台任务", icon: Activity, hintMac: "", hintOther: "" },
+  research: { label: "科研签字", icon: ClipboardCheck, hintMac: "", hintOther: "" },
 };
 
 const PLUS_MENU_WIDTH = 256;
@@ -258,6 +260,7 @@ export default function RightPaneTabBar({
                 </span>
               ) : null,
             )}
+            {renderMenuRow("research")}
             {renderMenuRow(
               "tasks",
               bgActive > 0 ? (

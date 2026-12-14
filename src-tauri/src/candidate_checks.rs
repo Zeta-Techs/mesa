@@ -68,7 +68,7 @@ impl Default for CandidateScanPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct UncoveredFile {
+pub struct UncoveredFile {
     pub path: String,
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,7 +77,7 @@ pub(crate) struct UncoveredFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CandidateIdentity {
+pub struct CandidateIdentity {
     pub candidate_id: String,
     /// `"git"` | `"non_git"`
     pub kind: String,
@@ -100,7 +100,7 @@ pub(crate) struct CandidateIdentity {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CandidateReceipt {
+pub struct CandidateReceipt {
     pub schema_version: u32,
     /// 权威收据可信级别：仅允许 `"mesa_verified"`
     pub trust_level: String,
@@ -777,6 +777,67 @@ pub(crate) fn verify_merge_candidate_gate(
         None,
         &CandidateScanPolicy::default(),
     )
+}
+
+
+/// 前端签字台触发 Mesa 独立重跑内置核验器并落盘权威收据（R04/R05/R06）
+#[tauri::command]
+pub async fn candidate_verify_run(
+    project_root: String,
+    candidate_dir: String,
+    base_branch: Option<String>,
+    deliverable_rels: Option<Vec<String>>,
+) -> Result<CandidateReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
+        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
+        let base = default_receipt_base()?;
+        let delivs = deliverable_rels.unwrap_or_default();
+        verify_candidate_in_base(
+            &base,
+            &proj,
+            &cand,
+            base_branch.as_deref(),
+            &delivs,
+            &CandidateScanPolicy::default(),
+        )
+    })
+    .await
+    .map_err(|e| format!("核验任务异常：{e}"))?
+}
+
+/// 前端签字台按路径拉取候选与项目根基准版之间的 `.md/.tex/.qmd` 科学结构化差异
+#[tauri::command]
+pub async fn candidate_sci_diff(
+    project_root: String,
+    candidate_dir: String,
+    rel_paths: Vec<String>,
+) -> Result<Vec<FileSciDiff>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
+        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
+        let mut diffs = Vec::new();
+        for raw in rel_paths {
+            let rel = normalize_rel(&raw);
+            if rel.is_empty() || rel.contains("..") {
+                continue;
+            }
+            let target = cand.join(&rel);
+            if sci_doc_kind(&target).is_none() || !target.is_file() {
+                continue;
+            }
+            let after_text = fs::read_to_string(&target).unwrap_or_default();
+            let before_text = if proj != cand {
+                fs::read_to_string(proj.join(&rel)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            diffs.push(compute_sci_diff(Path::new(&rel), &before_text, &after_text));
+        }
+        Ok(diffs)
+    })
+    .await
+    .map_err(|e| format!("科学差异任务异常：{e}"))?
 }
 
 #[cfg(test)]

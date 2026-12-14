@@ -93,6 +93,7 @@ import RightPaneOverview from "../components/RightPaneOverview";
 import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
+import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
 import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
@@ -1394,6 +1395,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [sessionWork.backgroundTasks],
   );
   const [tasksFocus, setTasksFocus] = useState<RightPaneTasksFocus | null>(null);
+  const [asideSignoffNotes, setAsideSignoffNotes] = useState<string[]>([]);
   const openTasksPanel = useCallback(
     (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => {
       setTasksFocus((prev) => ({
@@ -6740,6 +6742,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </div>
           )}
         </div>
+
+        {/* 科研唯一签字台与任务清单模块（M1b） */}
+        {rightActive === "research" && gitPanelCwd && (
+          <RightPaneResearchSignoff
+            projectRoot={gitPanelCwd}
+            activeCwd={gitPanelCwd}
+            asideCarryNotes={asideSignoffNotes}
+            onClearAsideCarryNote={(idx) => setAsideSignoffNotes((prev) => prev.filter((_, i) => i !== idx))}
+            onInsertReworkToChat={focusedId ? (text) => conversationInsert(focusedId, text, { send: false }) : undefined}
+            onOpenWideReview={(path) => { setReviewAction(null); setReviewReturn(null); setReviewPath(path); setReviewRunId(null); }}
+          />
+        )}
 
         {/* 后台任务与本地端口模块 */}
         {rightActive === "tasks" && (
