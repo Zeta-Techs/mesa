@@ -4,6 +4,8 @@ import {
   canSendControlledStop,
   describeHostJobBadge,
   describeIsolationTierBadge,
+  describePreflightBadge,
+  describeRemoteTrustBadge,
   formatBytesCompact,
   formatQuitDialogPlan,
   summarizeHostJobContention,
@@ -95,5 +97,13 @@ describe("host-jobs M4a helpers", () => {
     assert.equal(formatBytesCompact(512), "512 B");
     assert.equal(formatBytesCompact(2048), "2.0 KB");
     assert.equal(formatBytesCompact(5 * 1024 * 1024), "5.0 MB");
+  });
+  it("describes M4c SSH preflight badges and 3-tier remote trust signoff gate", () => {
+    assert.equal(describePreflightBadge("pass").tone, "ok");
+    assert.equal(describePreflightBadge("warn").tone, "warn");
+    assert.equal(describePreflightBadge("block").tone, "danger");
+    assert.equal(describeRemoteTrustBadge("self_reported").canSignoff, false);
+    assert.equal(describeRemoteTrustBadge("node_reported").canSignoff, false);
+    assert.equal(describeRemoteTrustBadge("mesa_reverified").canSignoff, true);
   });
 });

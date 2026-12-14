@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 760 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 767 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -318,6 +318,7 @@ export type MesaCommandName =
   | "host_job_ack_manual_recheck"
   | "host_job_check_writer_isolation"
   | "host_job_create_attempt"
+  | "host_job_diagnose_cli_drift"
   | "host_job_execute_cleanup"
   | "host_job_list"
   | "host_job_plan_cleanup"
@@ -671,6 +672,12 @@ export type MesaCommandName =
   | "slides_outline"
   | "specialist_task_resolve"
   | "spot_check_item"
+  | "ssh_node_import_preview"
+  | "ssh_node_list"
+  | "ssh_node_preflight"
+  | "ssh_node_remove"
+  | "ssh_node_save"
+  | "ssh_remote_inbox_reverify"
   | "start_task_pack_draft"
   | "start_watch_skill_draft"
   | "step_followup_scope"

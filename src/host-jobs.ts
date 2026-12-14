@@ -240,3 +240,79 @@ export function formatBytesCompact(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
+
+export interface SshNodeConfig {
+  nodeId: string;
+  alias: string;
+  hostName: string;
+  user: string;
+  port: number;
+  identityFile: string | null;
+  proxyJumps: string[];
+  remoteOs: string;
+  remoteWorkRoot: string | null;
+  remoteLockDir: string | null;
+  pythonPath: string | null;
+  sourceConfigPath: string | null;
+  sourceConfigSha256: string | null;
+}
+
+export interface SshImportPreviewDto {
+  configPath: string;
+  configSha256: string;
+  nodes: SshNodeConfig[];
+  rejected: { alias: string; reason: string }[];
+}
+
+export type PreflightStatus = "pass" | "warn" | "block" | "unknown";
+
+export interface SshPreflightReport {
+  nodeId: string;
+  overall: PreflightStatus;
+  remoteOs: string;
+  slurmDetected: boolean;
+  slurmWarning: string | null;
+  items: { key: string; status: PreflightStatus; detail: string }[];
+  checkedAt: string;
+  elapsedMs: number;
+}
+
+export interface CliDriftItem {
+  binary: string;
+  status: string;
+  resolvedPath: string | null;
+  candidates: string[];
+  note: string;
+}
+
+export type RemoteTrustTier = "self_reported" | "node_reported" | "mesa_reverified";
+
+export function describePreflightBadge(status: PreflightStatus): {
+  label: string;
+  tone: "ok" | "warn" | "danger" | "muted";
+} {
+  switch (status) {
+    case "pass":
+      return { label: "体检通过", tone: "ok" };
+    case "warn":
+      return { label: "带警告通过", tone: "warn" };
+    case "block":
+      return { label: "阻塞不可用", tone: "danger" };
+    case "unknown":
+      return { label: "状态未知", tone: "muted" };
+  }
+}
+
+export function describeRemoteTrustBadge(tier: RemoteTrustTier): {
+  label: string;
+  canSignoff: boolean;
+} {
+  switch (tier) {
+    case "self_reported":
+      return { label: "仅远端自述（不可签字）", canSignoff: false };
+    case "node_reported":
+      return { label: "远端节点回报（待本机复核）", canSignoff: false };
+    case "mesa_reverified":
+      return { label: "Mesa 本机已复核（可入签字台）", canSignoff: true };
+  }
+}

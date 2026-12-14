@@ -13,12 +13,18 @@ import {
   canSendControlledStop,
   describeHostJobBadge,
   describeIsolationTierBadge,
+  describePreflightBadge,
+  describeRemoteTrustBadge,
   formatBytesCompact,
   summarizeHostJobContention,
   type CleanupPlan,
   type CleanupReceipt,
+  type CliDriftItem,
   type HostJobAttemptDto,
   type ProbeSnapshot,
+  type SshImportPreviewDto,
+  type SshNodeConfig,
+  type SshPreflightReport,
   type WriterIsolationAssessment,
 } from "../host-jobs";
 import { IS_WINDOWS } from "../hotkeys";
@@ -55,6 +61,10 @@ export default function WorkspaceFlowStrip({
   const [launchLabel, setLaunchLabel] = useState("");
   const [isolation, setIsolation] = useState<WriterIsolationAssessment | null>(null);
   const [cleanupPlan, setCleanupPlan] = useState<CleanupPlan | null>(null);
+  const [sshNodes, setSshNodes] = useState<SshNodeConfig[]>([]);
+  const [sshPreview, setSshPreview] = useState<SshImportPreviewDto | null>(null);
+  const [preflight, setPreflight] = useState<SshPreflightReport | null>(null);
+  const [cliDrift, setCliDrift] = useState<CliDriftItem[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -163,6 +173,98 @@ export default function WorkspaceFlowStrip({
     }
   };
 
+
+
+  const loadSshNodes = useCallback(async () => {
+    try {
+      const list = await invoke<SshNodeConfig[]>("ssh_node_list");
+      setSshNodes(list);
+    } catch {
+      setSshNodes([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSshNodes();
+  }, [loadSshNodes]);
+
+  const handleImportSshPreview = async () => {
+    try {
+      const preview = await invoke<SshImportPreviewDto>("ssh_node_import_preview", {
+        configPath: null,
+      });
+      setSshPreview(preview);
+      setStatusNote(
+        `静态解析 ~/.ssh/config 完成：安全可用 ${preview.nodes.length} 个，已拦截高危/不规范 ${preview.rejected.length} 个`,
+      );
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleSaveSshNode = async (node: SshNodeConfig) => {
+    try {
+      const next = await invoke<SshNodeConfig[]>("ssh_node_save", { node });
+      setSshNodes(next);
+      setStatusNote(`已保存静态 SSH 节点「${node.alias}」（源配置摘要已锁定防篡改）`);
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleRemoveSshNode = async (nodeId: string) => {
+    try {
+      const next = await invoke<SshNodeConfig[]>("ssh_node_remove", { nodeId });
+      setSshNodes(next);
+      setStatusNote("已移除 SSH 节点");
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleSshPreflight = async (nodeId: string) => {
+    try {
+      const report = await invoke<SshPreflightReport>("ssh_node_preflight", {
+        nodeId,
+        requiredBins: [],
+        minFreeGb: null,
+      });
+      setPreflight(report);
+      const b = describePreflightBadge(report.overall);
+      setStatusNote(
+        `SSH 10 秒只读体检（${b.label} · ${report.elapsedMs}ms）${report.slurmWarning ? ` · ${report.slurmWarning}` : ""}`,
+      );
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleReverifyRemoteInbox = async (runId: string) => {
+    try {
+      const rec = await invoke<{ trustTier: "self_reported" | "node_reported" | "mesa_reverified"; verificationScope: string }>(
+        "ssh_remote_inbox_reverify",
+        {
+          runId,
+          verificationScope: "local_sha256_and_isolation_reverified",
+        },
+      );
+      const badge = describeRemoteTrustBadge(rec.trustTier);
+      setStatusNote(`远端隔离区复核完成：${badge.label}（${rec.verificationScope}）`);
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleDiagnoseCliDrift = async () => {
+    try {
+      const items = await invoke<CliDriftItem[]>("host_job_diagnose_cli_drift");
+      setCliDrift(items);
+      const warnCount = items.filter((i) => i.status !== "ok").length;
+      setStatusNote(`CLI 路径漂移只读诊断完成：共查 ${items.length} 项，提示 ${warnCount} 项`);
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
 
   const handleCheckIsolation = async () => {
     if (!projectRoot) return;
@@ -478,6 +580,20 @@ export default function WorkspaceFlowStrip({
                 </button>
                 <button
                   type="button"
+                  onClick={() => void handleImportSshPreview()}
+                  className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                >
+                  导入 SSH 节点
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDiagnoseCliDrift()}
+                  className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                >
+                  CLI 路径自检
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleHostJobReconcile()}
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
                 >
@@ -540,6 +656,15 @@ export default function WorkspaceFlowStrip({
                             我已手动处理，重新核对
                           </button>
                         )}
+                        {job.targetKind === "ssh_node" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleReverifyRemoteInbox(job.runId)}
+                            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                          >
+                            复核远端产物
+                          </button>
+                        )}
                         {!job.freezesDestructive && !canSendControlledStop(job) && (
                           <button
                             type="button"
@@ -584,6 +709,82 @@ export default function WorkspaceFlowStrip({
                   >
                     取消
                   </button>
+                </div>
+              </div>
+            )}
+            {sshNodes.length > 0 && (
+              <div className="space-y-1 border-t border-hairline/50 pt-1.5 text-micro">
+                <div className="text-l3">已绑静态 SSH 节点（摘要防篡改 · 10 秒只读体检）</div>
+                {sshNodes.map((n) => (
+                  <div key={n.nodeId} className="flex flex-wrap items-center justify-between gap-2 rounded border border-hairline/60 px-2 py-0.5">
+                    <span className="text-l2">
+                      <strong className="text-l1">{n.alias}</strong> ({n.user ? `${n.user}@` : ""}{n.hostName}:{n.port})
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleSshPreflight(n.nodeId)}
+                        className="rounded border border-hairline px-1.5 py-0.5 text-l2 hover:bg-hover"
+                      >
+                        10秒体检
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveSshNode(n.nodeId)}
+                        className="rounded px-1.5 py-0.5 text-l4 hover:bg-hover hover:text-l1"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {sshPreview && (
+              <div className="space-y-1 rounded border border-hairline/70 bg-rail/25 p-1.5 text-micro">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-l1">
+                    静态解析预览（可用 {sshPreview.nodes.length} · 拦截 {sshPreview.rejected.length}）
+                  </span>
+                  <button type="button" onClick={() => setSshPreview(null)} className="text-l4 hover:text-l1">
+                    关闭
+                  </button>
+                </div>
+                {sshPreview.nodes.map((n) => (
+                  <div key={n.nodeId} className="flex items-center justify-between gap-2">
+                    <span className="text-l2">{n.alias} → {n.hostName}:{n.port}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveSshNode(n)}
+                      className="rounded bg-cta px-1.5 py-0.5 text-cta-text"
+                    >
+                      绑定节点
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {preflight && (
+              <div className="rounded border border-hairline/70 bg-rail/25 px-2 py-1 text-micro text-l2">
+                <strong className="text-l1">{describePreflightBadge(preflight.overall).label}</strong>
+                {" · "}
+                {preflight.items.map((it) => it.detail).join("；")}
+              </div>
+            )}
+            {cliDrift && (
+              <div className="rounded border border-hairline/70 bg-rail/25 px-2 py-1 text-micro text-l2">
+                <div className="flex items-center justify-between">
+                  <strong className="text-l1">CLI 路径漂移只读诊断</strong>
+                  <button type="button" onClick={() => setCliDrift(null)} className="text-l4 hover:text-l1">
+                    关闭
+                  </button>
+                </div>
+                <div className="mt-0.5 flex flex-wrap gap-2">
+                  {cliDrift.map((d) => (
+                    <span key={d.binary} className={d.status === "ok" ? "text-l3" : "text-amber-600 dark:text-amber-400"}>
+                      {d.binary}: {d.status}
+                    </span>
+                  ))}
                 </div>
               </div>
             )}

@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **SSH 远程只读体检、受控执行与可信回收（M4c）**：纯 Rust 静态解析 `~/.ssh/config`（支持 ≤2 跳 `ProxyJump`，拦截 `Match`/`ProxyCommand`/`LocalCommand`/`Include` 及全部转发）并锁定源配置摘要防篡改，运行时生成 `0600` 最小 `-F` 配置；新增 10 秒 POSIX/Windows 只读体检（含 Slurm 集群警告）、钉死 SHA-256 的 Python 3 标准库远端代理（`MESA_READY <nonce>` 哨兵过滤 `.bashrc` 污染、`Start` 按 `attempt_id` 幂等、脱离 SSH 存活）、R10 外发门前移零字节拦截、隔离区 `remote-inbox` 三档信任回收（远端伪造 `mesa_verified` 强制降级 `node_reported`）与只读 CLI 路径漂移诊断（过 R20）
+
 - **边算边写三级隔离、跨代复用与人工精确清理（M4b）**：运行期脚本冻结入 `attempts/<id>/frozen-scripts/`；无系统沙箱带 Shell CLI 诚实降级不冒充硬隔离，活跃计算期间拦截 AI 提交的 `--verify`；新增 `CheckpointReceipt` + 原生 `clonefile()`/`--reflink=always` + `attempt_artifact_refs` 跨代大产物复用与热修补新代次；仅正向登记的 `ManagedScratch` 经人批准 `CleanupPlan` 后逐项复核大小/mtime/inode 与引用互斥精确直删并留不可覆盖 `CleanupReceipt`/`RetainedManifest`；内置「双模型对抗会审」`pack.toml` 模板（过 R17 / R18）
 
 - **本机长跑计算独立托管（M4a）**：新增 `--mesa-hostjob` 独立轻量监工（脱离 Mesa 退出存活、自持防休眠、Windows 走版本化 shim 不锁更新）、不可变执行代次目录 `attempts/<seq>-<uuid>/`、独立永久资源锁 `ccode/hostjobs/locks/` 与原生高精度启动时间防 PID 复用重启对账、`runs` 启动收口排除 `host_job`、声明式只读探针（0 子进程、写 `probe.jsonl`）与零 Token 弹性看守，以及安全退出分列提示与活跃长作业更新阻断（过 R14 / R15 / R16 / R19）

@@ -7,6 +7,8 @@ pub(crate) mod artifacts;
 pub(crate) mod authoring;
 pub(crate) mod identity;
 pub(crate) mod probe;
+pub(crate) mod remote_agent;
+pub(crate) mod remote_ssh;
 pub(crate) mod spec;
 pub(crate) mod supervisor;
 
@@ -14,6 +16,8 @@ pub(crate) mod supervisor;
 mod tests;
 #[cfg(test)]
 mod tests_m4b;
+#[cfg(test)]
+mod tests_m4c;
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -86,6 +90,10 @@ pub struct CreateHostJobReq {
     pub managed_scratch_files: Vec<String>,
     #[serde(default)]
     pub candidate_files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub upload_rel_paths: Vec<String>,
+    #[serde(default)]
+    pub human_approved_remote_node: bool,
 }
 
 /// 开机启动时执行一次零 Token 对账与闲置旧 shim 清理（绝不自动补跑、绝不误标存活长作业为 failed）。
@@ -326,8 +334,37 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
         return Err(e);
     }
 
-    // 3. 本机目标：拉起脱离主程序进程树的独立监工（SSH 目标由 M4c 远端代理接管）
-    if matches!(target, ExecutionTarget::Local) {
+    // 3. 本机目标拉起独立监工；SSH 目标先过摘要锁、R10 外发门与敏感文件过滤（0 字节拦截）
+    if let ExecutionTarget::SshNode { ref node_id } = target {
+        let nodes = remote_ssh::list_saved_ssh_nodes()?;
+        let node = nodes
+            .into_iter()
+            .find(|n| n.node_id == *node_id)
+            .ok_or_else(|| format!("找不到已保存的 SSH 节点：{node_id}"))?;
+        remote_ssh::verify_node_config_integrity(&node)?;
+        remote_ssh::enforce_remote_outbound_gate(
+            Path::new(&project_root),
+            &node,
+            req.human_approved_remote_node,
+        )?;
+        let _safe_uploads =
+            remote_ssh::filter_safe_upload_paths(Path::new(&project_root), &req.upload_rel_paths)?;
+        if node.remote_os.eq_ignore_ascii_case("windows") {
+            let msg = "Windows 远端节点在 M4 当前阶段仅支持只读体检，不自动下发远端长跑作业";
+            let _ = update_attempt_state(&conn, &attempt_id, AttemptState::NeverStarted, None, None, None, msg);
+            return Err(msg.into());
+        }
+        let agent_sha = remote_agent::embedded_remote_agent_sha256();
+        let _ = update_attempt_state(
+            &conn,
+            &attempt_id,
+            AttemptState::Launching,
+            None,
+            None,
+            None,
+            &format!("已通过 R10 外发门与源配置摘要核验（远端代理 SHA256: {}…）", &agent_sha[..12]),
+        );
+    } else if matches!(target, ExecutionTarget::Local) {
         match spawn_detached_supervisor(&attempt_id, &attempt_dir) {
             Ok(sup_pid) => {
                 let _ = update_attempt_state(
@@ -689,4 +726,132 @@ pub async fn host_job_execute_cleanup(
     })
     .await
     .map_err(|e| format!("执行精确清理失败: {e}"))?
+}
+
+/// 经隔离区拉入或复核远端产物（同时串联哨兵解析、路径安全检查与三档可信升级）
+fn reverify_or_ingest_remote_inbox_sync(
+    run_id: &str,
+    verification_scope: &str,
+    raw_sentinel_stdout: Option<&str>,
+    expected_nonce: Option<&str>,
+) -> Result<remote_agent::RemoteInboxRecord, String> {
+    if let (Some(stdout), Some(nonce)) = (raw_sentinel_stdout, expected_nonce) {
+        let resps = remote_agent::parse_sentinel_and_responses(stdout, nonce)?;
+        let mut incoming = Vec::new();
+        for r in resps {
+            if r.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+                continue;
+            }
+            if let (Some(rel), Some(b64)) = (
+                r.get("relPath").and_then(|v| v.as_str()),
+                r.get("contentB64").and_then(|v| v.as_str()),
+            ) {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|e| format!("解码远端产物失败: {e}"))?;
+                incoming.push(remote_agent::IncomingRemoteArtifact {
+                    rel_path: rel.to_string(),
+                    bytes,
+                    claimed_sha256: r
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    claimed_trust: r
+                        .get("trustTier")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                });
+            }
+        }
+        let root = remote_agent::default_remote_inbox_root()?;
+        return remote_agent::ingest_remote_artifacts_to_inbox(
+            &root,
+            run_id,
+            run_id,
+            "ssh-remote",
+            &incoming,
+        );
+    }
+    let safe_run: String = run_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    if safe_run.is_empty() {
+        return Err("run_id 非法".into());
+    }
+    let dir = remote_agent::default_remote_inbox_root()?.join(&safe_run);
+    remote_agent::reverify_remote_inbox_locally(&dir, verification_scope)
+}
+
+#[tauri::command]
+pub async fn ssh_node_import_preview(
+    config_path: Option<String>,
+) -> Result<remote_ssh::SshImportPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        remote_ssh::preview_default_ssh_config(config_path.as_deref())
+    })
+    .await
+    .map_err(|e| format!("静态解析 SSH 配置失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ssh_node_save(
+    node: remote_ssh::SshNodeConfig,
+) -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
+    tauri::async_runtime::spawn_blocking(move || remote_ssh::save_ssh_node(node))
+        .await
+        .map_err(|e| format!("保存 SSH 节点失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ssh_node_list() -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
+    tauri::async_runtime::spawn_blocking(remote_ssh::list_saved_ssh_nodes)
+        .await
+        .map_err(|e| format!("读取 SSH 节点列表失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ssh_node_remove(node_id: String) -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
+    tauri::async_runtime::spawn_blocking(move || remote_ssh::remove_ssh_node(&node_id))
+        .await
+        .map_err(|e| format!("移除 SSH 节点失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ssh_node_preflight(
+    node_id: String,
+    required_bins: Vec<String>,
+    min_free_gb: Option<f64>,
+) -> Result<remote_ssh::SshPreflightReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let nodes = remote_ssh::list_saved_ssh_nodes()?;
+        let node = nodes
+            .into_iter()
+            .find(|n| n.node_id == node_id)
+            .ok_or_else(|| format!("找不到 SSH 节点：{node_id}"))?;
+        remote_ssh::run_ssh_preflight(&node, &required_bins, min_free_gb)
+    })
+    .await
+    .map_err(|e| format!("执行 SSH 10 秒只读体检失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ssh_remote_inbox_reverify(
+    run_id: String,
+    verification_scope: String,
+) -> Result<remote_agent::RemoteInboxRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        reverify_or_ingest_remote_inbox_sync(&run_id, &verification_scope, None, None)
+    })
+    .await
+    .map_err(|e| format!("复核远端隔离区产物失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn host_job_diagnose_cli_drift() -> Result<Vec<remote_ssh::CliDriftItem>, String> {
+    tauri::async_runtime::spawn_blocking(remote_ssh::diagnose_cli_path_drift)
+        .await
+        .map_err(|e| format!("诊断 CLI 路径漂移失败: {e}"))
 }
