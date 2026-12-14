@@ -12,7 +12,8 @@ use super::{
 };
 use crate::agent_dispatch::{
     capture_git_baseline, classify_readonly_capability, ensure_no_embedded_secrets,
-    ensure_valid_depth, normalize_scope_rules, open_dispatch_run_ledger, ReadonlyCapability,
+    ensure_valid_depth, is_verify_in_project_allowlist, normalize_scope_rules,
+    open_dispatch_run_ledger, ReadonlyCapability,
 };
 use crate::sessions::redact_sensitive_text;
 use std::io::Read;
@@ -361,17 +362,28 @@ fn handle_send(
             None
         }
     };
-    let pre_baseline = pre_auto_meta
-        .as_ref()
-        .and_then(|m| capture_git_baseline(&m.3));
-    let pre_run_id = pre_auto_meta.as_ref().and_then(|m| {
-        let perm = if m.4 == ReadonlyCapability::Writable {
-            "write_tree"
-        } else {
-            "discuss"
-        };
-        open_dispatch_run_ledger(&delivery_id, &m.0, &m.1, &m.2, &m.3, perm)
-    });
+    // 持锁外校验项目 `[verify]` 白名单（含只读 git --git-common-dir 解析），绝不在持锁期间跑子进程
+    let pre_verify_allowlisted = match (pre_auto_meta.as_ref(), verify_clean.as_deref()) {
+        (Some(m), Some(cmd)) => is_verify_in_project_allowlist(&m.3, cmd),
+        _ => false,
+    };
+    let pre_auto_will_dispatch = pre_auto_meta.is_some()
+        && (verify_clean.is_none() || pre_verify_allowlisted);
+    let pre_baseline = pre_auto_will_dispatch
+        .then(|| pre_auto_meta.as_ref().and_then(|m| capture_git_baseline(&m.3)))
+        .flatten();
+    let pre_run_id = pre_auto_will_dispatch
+        .then(|| {
+            pre_auto_meta.as_ref().and_then(|m| {
+                let perm = if m.4 == ReadonlyCapability::Writable {
+                    "write_tree"
+                } else {
+                    "discuss"
+                };
+                open_dispatch_run_ledger(&delivery_id, &m.0, &m.1, &m.2, &m.3, perm)
+            })
+        })
+        .flatten();
 
     // 机械护栏校验 + 入队
     let (
@@ -514,7 +526,8 @@ fn handle_send(
 
         let from_tab_id = caller.pane.tab_id.clone();
         let from_alias = caller.pane.alias.clone();
-        let needs_approval = guard.state.mode != "auto";
+        let verify_requires_approval = verify_clean.is_some() && !pre_verify_allowlisted;
+        let needs_approval = guard.state.mode != "auto" || verify_requires_approval;
         let notify_on_finish = !req_body.wait && req_body.notify_on_finish;
         let batch_clean = req_body
             .batch
@@ -549,6 +562,7 @@ fn handle_send(
                     target_readonly,
                     scope: scope_clean.clone(),
                     verify_cmd: verify_clean.clone(),
+                    verify_approved: false,
                     git_baseline: if !needs_approval { pre_baseline } else { None },
                     message: clean_msg.clone(),
                     approved: !needs_approval,

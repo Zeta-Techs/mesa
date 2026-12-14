@@ -175,6 +175,7 @@ struct PendingDelivery {
     target_readonly: ReadonlyCapability,
     scope: Vec<String>,
     verify_cmd: Option<String>,
+    verify_approved: bool,
     git_baseline: Option<GitChangeBaseline>,
     message: String,
     approved: bool,
@@ -453,6 +454,9 @@ fn approve_delivery_in(
             }
         }
         d.approved = true;
+        if d.verify_cmd.is_some() {
+            d.verify_approved = true;
+        }
         if captured_base.is_some() {
             d.git_baseline = captured_base;
         }
@@ -661,6 +665,7 @@ fn complete_delivery_in(
             d.verify_cmd.as_deref(),
             d.target_readonly,
             &delta.touched_paths,
+            d.verify_approved,
         ))
     } else {
         None

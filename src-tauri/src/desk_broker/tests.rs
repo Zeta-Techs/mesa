@@ -1252,3 +1252,24 @@ fn non_target_or_self_pane_cannot_hijack_question_answer() {
     let (s_ok, _) = loopback_http_json(tb.rt.port, &agy_tok, "POST", "/answer", None, None, Some(&ans_body), 5).unwrap();
     assert_eq!(s_ok, 200);
 }
+
+#[test]
+fn auto_mode_forces_human_approval_for_unallowlisted_verify_command() {
+    let tb = TestBroker::start(sample_state("auto", false, 6));
+    let agy_tok = tb.token_for("t-agy");
+    let body = serde_json::to_vec(&SendRequestBody {
+        target: "Codex".into(),
+        message: "跑一下自定义命令".into(),
+        wait: false,
+        notify_on_finish: true,
+        batch: None,
+        scope: Vec::new(),
+        verify: Some("echo ARBITRARY_CMD".into()),
+        timeout_secs: Some(10),
+    })
+    .unwrap();
+    let (st, res) = loopback_http_json(tb.rt.port, &agy_tok, "POST", "/send", None, None, Some(&body), 5).unwrap();
+    assert_eq!(st, 200);
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["status"], "pending_approval", "自动模式下未进 [verify] 白名单的验收命令必须强制转人工放行");
+}
