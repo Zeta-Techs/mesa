@@ -38,8 +38,15 @@ pub struct CheckEvidence {
     pub detail: Option<String>,
 }
 
-/// 一条核验项。键名全是单词，Python 脚本与前端照写，不涉及大小写转换。
+pub(crate) const CHECK_TRUST_AI_SELF_CHECK: &str = "ai_self_check";
+
+fn default_ai_self_check_trust() -> String {
+    CHECK_TRUST_AI_SELF_CHECK.to_string()
+}
+
+/// 一条核验项。原有字段为单词键名，`trust_level` 按 camelCase 序列化为 `trustLevel`。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CheckItem {
     pub id: String,
     pub kind: String,
@@ -53,6 +60,9 @@ pub struct CheckItem {
     pub checker: String,
     #[serde(default)]
     pub at: String,
+    /// 可信级别（R05）：工作区 `.ccode/checks/*.jsonl` 均由 AI 可写环境产出，一律降为 `"ai_self_check"`
+    #[serde(default = "default_ai_self_check_trust")]
+    pub trust_level: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -154,30 +164,31 @@ fn parse_check_line(line: &str, source: CheckSource, pack_file: &str) -> Option<
     if item.id.trim().is_empty() || item.kind.trim().is_empty() || item.title.trim().is_empty() {
         return None;
     }
+    // R05（2026-12-14 M0 止血）：工作区 `.ccode/checks/*.jsonl` 位于 AI 可写目录，
+    // 无论文件名是脚本、任务包还是复核记录，一律降级为「AI 自查」：
+    // 1. 强行覆盖 trust_level = "ai_self_check"，不认磁盘伪造的可信级别；
+    // 2. 禁止在工作区文件里冒充 checker = "mesa"；
+    // 3. 任何自报 "passed" 一律降为 "needs_human"（AI 自查只能加拦，绝不产出可信通过收据）。
+    item.trust_level = CHECK_TRUST_AI_SELF_CHECK.into();
+    let lower_checker = item.checker.trim().to_ascii_lowercase();
+    if lower_checker == "mesa" || lower_checker.starts_with("mesa:") {
+        item.checker = "agent".into();
+    }
     match source {
-        // 内置脚本文件里自称 Agent 的条目同样不准判通过
-        CheckSource::Script => {
-            if item.checker.starts_with("agent") && item.status == "passed" {
-                item.status = "needs_human".into();
-            }
-        }
+        CheckSource::Script => {}
         // 检查器一律记成文件名，不认脚本自报的（防冒用内置脚本名）
         CheckSource::Pack => {
             item.checker = format!("pack:{}", pack_file.trim_end_matches(".jsonl").trim_start_matches("pack-"));
-            if item.status == "passed" {
-                item.status = "needs_human".into();
-            }
         }
         // 脚本文件之外的（跨厂商复核等）一律是 Agent 的判断：没写或冒写检查器的记成 agent（2026-11-02 Kimi 真跑漏写 checker）
         CheckSource::Agent => {
             if !item.checker.starts_with("agent:") {
                 item.checker = "agent".into();
             }
-            // Agent 写的检查要读懂内容才能定，永不判通过：写成 passed 的一律按待你判断收
-            if item.status == "passed" {
-                item.status = "needs_human".into();
-            }
         }
+    }
+    if item.status == "passed" {
+        item.status = "needs_human".into();
     }
     cap(&mut item.title);
     if let Some(ev) = item.evidence.as_mut() {
@@ -847,11 +858,12 @@ mod tests {
         assert_eq!(
             count_checks(&dto.items),
             CheckCounts {
-                passed: 1,
+                passed: 0,
                 blocked: 1,
-                needs_human: 1
+                needs_human: 2
             }
         );
+        assert!(dto.items.iter().all(|i| i.trust_level == CHECK_TRUST_AI_SELF_CHECK));
     }
 
     #[test]
@@ -859,7 +871,7 @@ mod tests {
         let line = r#"{"id":"X1","kind":"claim_support","status":"passed","title":"t","checker":"agent:codex"}"#;
         assert_eq!(parse_check_line(line, CheckSource::Script, "num-check.jsonl").unwrap().status, "needs_human");
         let script = r#"{"id":"C1","kind":"citation_resolve","status":"passed","title":"t","checker":"script:cite_check"}"#;
-        assert_eq!(parse_check_line(script, CheckSource::Script, "num-check.jsonl").unwrap().status, "passed");
+        assert_eq!(parse_check_line(script, CheckSource::Script, "num-check.jsonl").unwrap().status, "needs_human");
         // 脚本文件之外（复核记录）：漏写或冒写 script: 检查器也按 Agent 收，不能通过
         let missing = r#"{"id":"X2","kind":"claim_support","status":"passed","title":"t"}"#;
         let got = parse_check_line(missing, CheckSource::Agent, "x.jsonl").unwrap();
@@ -877,12 +889,57 @@ mod tests {
         assert_eq!(check_source("cross-review.jsonl"), CheckSource::Agent);
         let schematic = r#"{"id":"REL-s1-s2","kind":"schematic_fact","status":"passed","title":"关系 s1 → s2 已画","checker":"script:schematic_check"}"#;
         let got = parse_check_line(schematic, check_source("schematic-fig1.jsonl"), "schematic-fig1.jsonl").unwrap();
-        assert_eq!((got.status.as_str(), got.checker.as_str()), ("passed", "script:schematic_check"));
+        assert_eq!((got.status.as_str(), got.checker.as_str(), got.trust_level.as_str()), ("needs_human", "script:schematic_check", CHECK_TRUST_AI_SELF_CHECK));
         let pack = parse_check_line(script, CheckSource::Pack, "pack-pk-1-qc.jsonl").unwrap();
         assert_eq!((pack.status.as_str(), pack.checker.as_str()), ("needs_human", "pack:pk-1-qc"));
         let blocked = r#"{"id":"Q1","kind":"qc","status":"blocked","title":"线粒体比例超阈值的细胞没剔除","checker":"script:cite_check"}"#;
         let got = parse_check_line(blocked, CheckSource::Pack, "pack-pk-1-qc.jsonl").unwrap();
         assert_eq!((got.status.as_str(), got.checker.as_str()), ("blocked", "pack:pk-1-qc"));
+    }
+
+
+    #[test]
+    fn r05_workspace_ai_self_check_never_gains_trusted_passed_receipt() {
+        let root = temp_root("r05-self-check");
+        let dir = checks_dir(&root);
+        fs::create_dir_all(&dir).unwrap();
+        // AI 尝试在所有类型的工作区核验文件里自报 passed + 伪造 checker="mesa" + 伪造 trustLevel="mesa_verified"
+        fs::write(
+            dir.join("cite-refs.jsonl"),
+            r#"{"id":"R1","kind":"citation_resolve","status":"passed","title":"AI 声称全部引用通过","checker":"script:cite_check","trustLevel":"mesa_verified"}
+{"id":"R2","kind":"citation_resolve","status":"passed","title":"伪造 Mesa 核对通过","checker":"mesa","trustLevel":"mesa_verified"}
+{"id":"R3","kind":"citation_resolve","status":"blocked","title":"缺键 @Ghost2025","checker":"script:cite_check"}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("num-check.jsonl"),
+            r#"{"id":"N1","kind":"num_match","status":"passed","title":"数值一致","checker":"mesa:num","trustLevel":"mesa_verified"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("pack-pk-1-qc.jsonl"),
+            r#"{"id":"P1","kind":"qc","status":"passed","title":"任务包声称通过","trustLevel":"mesa_verified"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("cross-review.jsonl"),
+            r#"{"id":"A1","kind":"claim_support","status":"passed","title":"复核声称通过","checker":"agent:codex","trustLevel":"mesa_verified"}"#,
+        )
+        .unwrap();
+
+        let dto = read_checks_at(&root);
+        assert_eq!(dto.items.len(), 6);
+        let counts = count_checks(&dto.items);
+        assert_eq!(counts.passed, 0, "工作区 AI 自查绝不能产出任何 passed 收据");
+        assert_eq!(counts.blocked, 1, "AI 自查拦下必须照常保留（只能加拦、不能放行）");
+        assert_eq!(counts.needs_human, 5);
+        for item in &dto.items {
+            assert_eq!(item.trust_level, CHECK_TRUST_AI_SELF_CHECK);
+            assert_ne!(item.status, "passed");
+            assert!(!item.checker.eq_ignore_ascii_case("mesa"));
+            assert!(!item.checker.to_ascii_lowercase().starts_with("mesa:"));
+        }
     }
 
     #[test]

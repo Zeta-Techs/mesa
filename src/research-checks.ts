@@ -5,6 +5,7 @@
  */
 
 export type CheckStatus = "passed" | "blocked" | "needs_human";
+export type CheckTrustLevel = "ai_self_check" | "mesa_verified";
 
 export interface CheckItem {
   id: string;
@@ -15,6 +16,8 @@ export interface CheckItem {
   evidence?: { source?: string; quote?: string; page?: number; detail?: string };
   checker?: string;
   at?: string;
+  /** R05：工作区 `.ccode/checks/*.jsonl` 统一标为 `"ai_self_check"`；仅 Mesa 独立核对为 `"mesa_verified"` */
+  trustLevel?: CheckTrustLevel;
 }
 
 export interface ChecksDto {
@@ -105,17 +108,24 @@ export function checkQuoteLine(item: CheckItem): string {
   return item.evidence?.page ? `「${quote}」（标注 p.${item.evidence.page}）` : `「${quote}」`;
 }
 
-/** 这一项是谁查的（2026-11-11 大纲核对）：Mesa 自己数的 / 内置核验脚本 / 任务包脚本 / AI 的判断——机器数清楚的和要读懂内容的分开看 */
+/** R05：仅 Mesa 独立核对项属于可信机器核对；凡标 `ai_self_check` 或来自工作区文件的均属 AI 自查 */
+export function isTrustedMachineCheck(item: CheckItem): boolean {
+  if (item.trustLevel === "mesa_verified") return true;
+  if (item.trustLevel === "ai_self_check") return false;
+  return item.checker === "mesa";
+}
+
+/** 这一项是谁查的（2026-12-14 R05）：Mesa 独立核对与工作区 AI 自查清晰分开，后者绝不冒充可信机器放行凭证 */
 export function checkSourceLabel(item: CheckItem): string {
+  if (isTrustedMachineCheck(item)) return "Mesa 核对";
   const c = item.checker ?? "";
-  if (c === "mesa") return "Mesa 核对";
-  if (c.startsWith("pack:")) return "任务包脚本";
-  if (c.startsWith("agent")) return "AI 判断";
-  return "核验脚本";
+  if (c.startsWith("pack:")) return "AI 自查（任务包脚本）";
+  if (c.startsWith("agent") || c === "" || c === "mesa") return "AI 自查";
+  return "AI 自查（核验脚本）";
 }
 
 export const CHECK_DISCLAIMER =
-  "通过只表示机器能确定的事实成立（如键能解析、原文里有这段话、DOI 指向这篇）；这段话是否支持论断，仍要你判断。";
+  "工作区核验脚本与 AI 检查均属「AI 自查」，不作为可信机器放行凭证；仅标「Mesa 核对」的条目由 Mesa 独立核对，这段话是否支持论断，仍要你判断。";
 
 /**
  * 「请几家研讨这一条」（2026-11-11 研讨二期）：核验清单里待你判断的一条带进研讨——标题、落点、摘录、说明原样写进问题；
