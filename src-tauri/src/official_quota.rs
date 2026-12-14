@@ -148,11 +148,72 @@ fn parse_claude_usage_text<Tz: chrono::TimeZone>(text: &str, now: &chrono::DateT
     out
 }
 
+fn detect_local_iana_tz() -> Option<String> {
+    if let Some(t) = std::env::var("TZ").ok().map(|s| s.trim().trim_start_matches(':').to_string()).filter(|s| !s.is_empty()) {
+        return Some(t);
+    }
+    #[cfg(unix)]
+    if let Ok(link) = std::fs::read_link("/etc/localtime") {
+        if let Some((_, z)) = link.to_string_lossy().split_once("zoneinfo/") {
+            if !z.trim().is_empty() { return Some(z.trim().to_string()); }
+        }
+    }
+    None
+}
+
+fn fixed_tz_offset_secs(label: &str) -> Option<i32> {
+    let low = label.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "utc" | "gmt" | "etc/utc" | "etc/gmt" | "z" => return Some(0),
+        "asia/taipei" | "asia/shanghai" | "asia/chongqing" | "asia/hong_kong" | "asia/macau"
+        | "asia/singapore" | "asia/kuala_lumpur" | "asia/manila" | "asia/makassar"
+        | "australia/perth" | "prc" | "roc" => return Some(8 * 3600),
+        "asia/tokyo" | "asia/seoul" | "asia/jayapura" => return Some(9 * 3600),
+        "asia/bangkok" | "asia/ho_chi_minh" | "asia/saigon" | "asia/jakarta" => return Some(7 * 3600),
+        "asia/kolkata" | "asia/calcutta" => return Some(5 * 3600 + 1800),
+        "asia/dubai" => return Some(4 * 3600),
+        "europe/moscow" | "asia/riyadh" => return Some(3 * 3600),
+        _ => {}
+    }
+    let (rest, invert) = low.strip_prefix("etc/gmt").map(|r| (r, true))
+        .or_else(|| low.strip_prefix("utc").or_else(|| low.strip_prefix("gmt")).map(|r| (r, false)))?;
+    let (sign, digits) = rest.strip_prefix('+').map(|d| (1i32, d)).or_else(|| rest.strip_prefix('-').map(|d| (-1i32, d)))?;
+    let (h, m) = match digits.split_once(':') {
+        Some((hs, ms)) => (hs.parse::<i32>().ok()?, ms.parse::<i32>().ok()?),
+        None => (digits.parse::<i32>().ok()?, 0),
+    };
+    ((0..=14).contains(&h) && (0..=59).contains(&m)).then_some((if invert { -sign } else { sign }) * (h * 3600 + m * 60))
+}
+
+fn parenthesized_tz_matches_local(label: &str, now_offset_secs: i32, local_iana_hint: Option<&str>) -> bool {
+    let trimmed = label.trim();
+    !trimmed.is_empty()
+        && (local_iana_hint.is_some_and(|h| h.trim().eq_ignore_ascii_case(trimmed))
+            || fixed_tz_offset_secs(trimmed).is_some_and(|off| off == now_offset_secs))
+}
+
 /// Claude Code 写的重置时刻（`Dec 1 at 2pm (Asia/Taipei)`、`Dec 7 at 5:30am`、跨年时 `Jan 2, 2027 at 9am`；
-/// 旧版 ICU 用逗号代替 at）→ 毫秒。时刻是本机时区，`now` 给时区和缺省年份；认不出返回 None（不猜）
+/// 旧版 ICU 用逗号代替 at）→ 毫秒。括号内时区与本机不符或无法确认时直接返回 None（绝不臆测本机时区）。
 fn parse_claude_reset<Tz: chrono::TimeZone>(text: &str, now: &chrono::DateTime<Tz>) -> Option<i64> {
-    use chrono::Datelike;
-    let s = text.split(" (").next()?.trim();
+    parse_claude_reset_with_tz(text, now, detect_local_iana_tz().as_deref())
+}
+
+fn parse_claude_reset_with_tz<Tz: chrono::TimeZone>(
+    text: &str,
+    now: &chrono::DateTime<Tz>,
+    local_iana_hint: Option<&str>,
+) -> Option<i64> {
+    use chrono::{Datelike, Offset};
+    let s = if let Some((head, tail)) = text.split_once(" (") {
+        let tz_label = tail.split_once(')')?.0.trim();
+        let now_off = now.offset().fix().local_minus_utc();
+        if !parenthesized_tz_matches_local(tz_label, now_off, local_iana_hint) {
+            return None;
+        }
+        head.trim()
+    } else {
+        text.trim()
+    };
     let (date_part, time_part) = s.split_once(" at ").or_else(|| s.rsplit_once(", "))?;
     let mut it = date_part.split([' ', ',']).filter(|t| !t.is_empty());
     let month = match it.next()?.to_ascii_lowercase().as_str() {
@@ -1154,6 +1215,34 @@ mod tests {
         assert_eq!(parse_claude_reset("Dec 1, 2pm (Asia/Taipei)", &now), Some(at(2026, 12, 1, 14, 0)));
         assert_eq!(parse_claude_reset("tomorrow", &now), None);
         assert_eq!(parse_claude_reset("Dec 1 at 13pm", &now), None);
+    }
+
+
+    #[test]
+    fn claude_reset_time_returns_none_on_foreign_or_ambiguous_parenthesized_tz() {
+        let now = tz8();
+        let at = |y, mo, d, h, mi| now.timezone().with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp_millis();
+        // 同偏移固定时区匹配通过
+        assert_eq!(
+            parse_claude_reset_with_tz("Dec 1 at 2pm (Asia/Taipei)", &now, Some("Asia/Shanghai")),
+            Some(at(2026, 12, 1, 14, 0))
+        );
+        assert_eq!(
+            parse_claude_reset_with_tz("Dec 1 at 2pm (UTC+8)", &now, None),
+            Some(at(2026, 12, 1, 14, 0))
+        );
+        // 异地时区（UTC / Tokyo / 美西 / 未知时区 / 残缺括号）一律返回 None，绝不按本机时区硬套
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (UTC)", &now, Some("Asia/Taipei")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (Asia/Tokyo)", &now, Some("Asia/Taipei")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (America/Los_Angeles)", &now, Some("Asia/Taipei")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (Mars/Olympus)", &now, Some("Asia/Taipei")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (Asia/Taipei", &now, Some("Asia/Taipei")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm ()", &now, Some("Asia/Taipei")), None);
+        // 夏令时区仅在与本机 IANA 标识一致时放行
+        let ny = chrono::FixedOffset::west_opt(5 * 3600).unwrap().with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap();
+        assert!(parse_claude_reset_with_tz("Dec 1 at 2pm (America/New_York)", &ny, Some("America/New_York")).is_some());
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (America/New_York)", &ny, Some("America/Chicago")), None);
+        assert_eq!(parse_claude_reset_with_tz("Dec 1 at 2pm (America/New_York)", &ny, None), None);
     }
 
     #[test]
