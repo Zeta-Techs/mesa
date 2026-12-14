@@ -1922,6 +1922,8 @@ export interface TaskCardDto {
 export interface ProjectConfigReadDto {
   config: ProjectConfigDto;
   warnings: string[];
+  /** 当前 project.toml 内容版本哈希（未建文件时为 "missing"），写回时用于锁内 CAS 防覆盖 */
+  version?: string;
 }
 
 /** append_pipeline_steps 返回：实际追加步数 + 因步骤名重复跳过的步骤名 + 工作区改名明细 */

@@ -30,6 +30,7 @@ async function renderPanel(options: {
   library?: SkillDto[] | Promise<SkillDto[]>;
   libraryError?: boolean;
   saveError?: boolean;
+  saveErrorText?: string;
   picked?: string[] | null;
   entries?: { name: string; isDir: boolean }[];
   onPreviewFile?: (relPath: string) => void;
@@ -57,10 +58,11 @@ async function renderPanel(options: {
     ...options.config,
   };
   const writes: ProjectConfigDto[] = [];
+  const writeVersions: Array<string | null | undefined> = [];
   Object.assign(dom.window, {
     __TAURI_INTERNALS__: {
-      invoke: async (command: string, args: { config?: ProjectConfigDto }) => {
-        if (command === "read_project_config") return { config: disk };
+      invoke: async (command: string, args: { config?: ProjectConfigDto; expectedVersion?: string | null }) => {
+        if (command === "read_project_config") return { config: disk, warnings: [], version: "ver-disk-1" };
         if (command === "list_dir") return options.entries ?? [
           { name: "papers", isDir: true },
           { name: "notes", isDir: true },
@@ -71,10 +73,12 @@ async function renderPanel(options: {
           return options.library ?? skills;
         }
         if (command === "write_project_config") {
+          writeVersions.push(args.expectedVersion);
+          if (options.saveErrorText) throw new Error(options.saveErrorText);
           if (options.saveError) throw new Error("只读项目");
           disk = structuredClone(args.config!);
           writes.push(disk);
-          return;
+          return "ver-disk-2";
         }
         if (command === "plugin:dialog|open") return options.picked ?? null;
         throw new Error(`Unexpected IPC: ${command}`);
@@ -116,7 +120,7 @@ async function renderPanel(options: {
       else Reflect.deleteProperty(globalThis, key);
     }
   };
-  return { dom, host, act, button, click, search, close, writes };
+  return { dom, host, act, button, click, search, close, writes, writeVersions };
 }
 
 test("项目技能：名称/描述搜索、分行呈现、增删只改项目绑定", async () => {
@@ -323,6 +327,23 @@ test("项目规则：待定占位拆分为独立填写行、保留科研工具�
       "遵循既有风格",
       "科研工具/manuscript：word",
     ]);
+  } finally {
+    await panel.close();
+  }
+});
+
+test("写回项目配置时透传读取版本号 expectedVersion，版本冲突时报错不覆盖磁盘", async () => {
+  const panel = await renderPanel({
+    config: { workMode: "office", steps: [] },
+    saveErrorText: "CONFIG_VERSION_CONFLICT: 项目配置已被其他操作更新",
+  });
+  try {
+    await panel.click("技能未添加");
+    await panel.click("从技能库添加");
+    await panel.click("添加技能 lit-search");
+    assert.deepEqual(panel.writeVersions, ["ver-disk-1"]);
+    assert.equal(panel.writes.length, 0);
+    assert.match(panel.host.textContent ?? "", /CONFIG_VERSION_CONFLICT/);
   } finally {
     await panel.close();
   }

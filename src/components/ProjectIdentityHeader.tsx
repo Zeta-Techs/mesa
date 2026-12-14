@@ -163,19 +163,32 @@ export default function ProjectIdentityHeader({
     const topic = topicDraft.trim();
     try {
       const nextCfg = { ...cfg, topic: topic || null };
-      await invoke("write_project_config", {
+      const nextVersion = await invoke<string | undefined>("write_project_config", {
         path: project.path,
         config: nextCfg,
+        expectedVersion: cfgState.read?.version ?? null,
       });
       const nextRead: ProjectConfigReadDto = {
         config: nextCfg,
         warnings: cfgWarnings,
+        version: typeof nextVersion === "string" ? nextVersion : cfgState.read?.version,
       };
       cacheProjectConfig(pathKey(project.path, IS_WINDOWS), nextRead);
       setCfgState({ path: project.path, read: nextRead });
       setEditingTopic(false);
     } catch (reason) {
-      onError(String(reason));
+      const msg = String(reason);
+      if (msg.includes("CONFIG_VERSION_CONFLICT")) {
+        void invoke<ProjectConfigReadDto>("read_project_config", { path: project.path })
+          .then((fresh) => {
+            cacheProjectConfig(pathKey(project.path, IS_WINDOWS), fresh);
+            setCfgState({ path: project.path, read: fresh });
+          })
+          .catch(() => {});
+        onError("项目配置刚在别处被更新，已刷新最新版本号，请再点一次保存（输入的课题内容已保留）");
+      } else {
+        onError(msg);
+      }
     }
   }
 

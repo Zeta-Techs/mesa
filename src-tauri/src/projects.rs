@@ -421,6 +421,8 @@ impl Default for ProjectConfigDto {
 pub struct ProjectConfigReadDto {
     pub config: ProjectConfigDto,
     pub warnings: Vec<String>,
+    /// 当前 `.ccode/project.toml` 内容版本（SHA-256 十六进制，文件尚未创建时为 `"missing"`），供写回 CAS 防并发覆盖
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -2079,22 +2081,38 @@ pub(crate) fn validate_step(
     warnings
 }
 
+pub(crate) const CONFIG_VERSION_MISSING: &str = "missing";
+pub(crate) const CONFIG_VERSION_CONFLICT_PREFIX: &str = "CONFIG_VERSION_CONFLICT";
+
+pub(crate) fn config_version_for_text(text: Option<&str>) -> String {
+    match text {
+        Some(raw) => {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(raw.as_bytes()))
+        }
+        None => CONFIG_VERSION_MISSING.to_string(),
+    }
+}
+
 pub(crate) fn read_config_at(project: &Path) -> ProjectConfigReadDto {
     let path = config_path(project);
     if !path.exists() {
         return ProjectConfigReadDto {
             config: ProjectConfigDto::default(),
             warnings: Vec::new(),
+            version: CONFIG_VERSION_MISSING.to_string(),
         };
     }
     match fs::read_to_string(&path) {
         Ok(text) => {
+            let version = config_version_for_text(Some(&text));
             let (config, warnings) = parse_config(&text);
-            ProjectConfigReadDto { config, warnings }
+            ProjectConfigReadDto { config, warnings, version }
         }
         Err(e) => ProjectConfigReadDto {
             config: ProjectConfigDto::default(),
             warnings: vec![format!("读取 project.toml 失败，已按空配置处理: {e}")],
+            version: String::new(),
         },
     }
 }
@@ -2843,13 +2861,39 @@ pub(crate) fn project_config_lock(root: &Path) -> Result<ProjectConfigGuard, Str
 }
 
 pub(crate) fn write_config_at(project: &Path, config: &ProjectConfigDto) -> Result<(), String> {
+    write_config_at_checked(project, config, None).map(|_| ())
+}
+
+/// 持锁写回 `.ccode/project.toml` 并做可选 CAS 版本比对：须在 `ensure_project_id_at` 之前校验磁盘版本，
+/// 防止新建卡片写 id 造成假冲突；冲突时直接拒写且原文件一字节不动，返回最新版本号供前端更新。
+pub(crate) fn write_config_at_checked(
+    project: &Path,
+    config: &ProjectConfigDto,
+    expected_version: Option<&str>,
+) -> Result<String, String> {
+    let path = config_path(project);
+    if let Some(expected) = expected_version.map(str::trim).filter(|s| !s.is_empty()) {
+        let cur_text = if path.exists() {
+            Some(
+                fs::read_to_string(&path)
+                    .map_err(|e| format!("读取现有 project.toml 失败，已停止写入: {e}"))?,
+            )
+        } else {
+            None
+        };
+        let actual = config_version_for_text(cur_text.as_deref());
+        if actual != expected {
+            return Err(format!(
+                "{CONFIG_VERSION_CONFLICT_PREFIX}: 项目配置已被其他操作更新，请刷新后重试"
+            ));
+        }
+    }
     // 配置写入是档案卡的写时刻：项目目录真实存在时先保证稳定 id（新建卡片不能没有身份）；
     // 目录不存在的是纯拼装调用方（模板渲染/测试），跳过分配。render_config 基于现有文档
     // 增量编辑，id 行在后续改写中天然保留
     if project.is_dir() {
         ensure_project_id_at(project)?;
     }
-    let path = config_path(project);
     let existing = if path.exists() {
         Some(
             fs::read_to_string(&path)
@@ -2862,7 +2906,8 @@ pub(crate) fn write_config_at(project: &Path, config: &ProjectConfigDto) -> Resu
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建 .ccode 目录失败: {e}"))?;
     }
-    crate::profiles::atomic_write(&path, &text)
+    crate::profiles::atomic_write(&path, &text)?;
+    Ok(config_version_for_text(Some(&text)))
 }
 
 /// 改 project.toml 里档案卡 DTO 管不到的段（如 `[group.delegation]` / `[group.reviewer]`）的唯一入口：
@@ -4262,6 +4307,7 @@ pub async fn read_project_config(path: String) -> ProjectConfigReadDto {
     .unwrap_or_else(|_| ProjectConfigReadDto {
         config: ProjectConfigDto::default(),
         warnings: vec!["读取项目配置时发生内部错误".to_string()],
+        version: String::new(),
     })
 }
 
@@ -4291,7 +4337,11 @@ fn validate_step_names(steps: &[StepDto]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn write_project_config(path: String, config: ProjectConfigDto) -> Result<(), String> {
+pub async fn write_project_config(
+    path: String,
+    config: ProjectConfigDto,
+    expected_version: Option<String>,
+) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let project = PathBuf::from(crate::sessions::expand_tilde(&path));
         let _guard = project_config_lock(&project)?;
@@ -4299,7 +4349,7 @@ pub async fn write_project_config(path: String, config: ProjectConfigDto) -> Res
         // 手工改名可造重名。内部模板追加路径自带去重（append 步骤重名跳过），
         // 不走本命令
         validate_step_names(&config.steps)?;
-        write_config_at(&project, &config)
+        write_config_at_checked(&project, &config, expected_version.as_deref())
     })
     .await
     .map_err(|e| format!("写入项目配置失败: {e}"))?

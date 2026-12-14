@@ -155,6 +155,7 @@ export default function GroupWelcomeCard({
       await invoke("write_project_config", {
         path: overview.projectRoot,
         config: { ...read.config, settings: nextSettings },
+        expectedVersion: read.version ?? null,
       });
       toast(`已记下「${q}：${trimmed}」`, "success");
       onSettingsUpdated();

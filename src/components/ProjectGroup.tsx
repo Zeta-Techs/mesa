@@ -504,6 +504,7 @@ export default function ProjectGroup({
   const gitMissing = depCheck?.git.status === "missing" || depCheck?.git.status === "clt_stub";
   const [cfgWarnings, setCfgWarnings] = useState<string[]>([]);
   const [cfgLoadError, setCfgLoadError] = useState<string | null>(null);
+  const cfgVersionRef = useRef<string | null>(null);
 
   /** 从磁盘重读档案卡并同步本地状态：档案卡的唯一读入口。
    *  原先四处各写一遍「read → setCfg + setCfgWarnings」，漏掉 warnings 的那处会让
@@ -514,6 +515,7 @@ export default function ProjectGroup({
       const read = await invoke<ProjectConfigReadDto>("read_project_config", {
         path,
       });
+      cfgVersionRef.current = read.version ?? null;
       setCfg(read.config);
       setCfgWarnings(read.warnings);
       setCfgLoadError(null);
@@ -526,6 +528,7 @@ export default function ProjectGroup({
 
   useEffect(() => {
     if (!project) {
+      cfgVersionRef.current = null;
       setCfg(null);
       setCfgLoadError(null);
       return;
@@ -534,6 +537,7 @@ export default function ProjectGroup({
     invoke<ProjectConfigReadDto>("read_project_config", { path: project.path })
       .then((read) => {
         if (stale) return;
+        cfgVersionRef.current = read.version ?? null;
         setCfg(read.config);
         setCfgWarnings(read.warnings);
         setCfgLoadError(null);
@@ -580,14 +584,26 @@ export default function ProjectGroup({
     };
   }, [project, refreshToken]);
 
-  /** 全量写回 resources/steps（后端保留未知键）；失败只报错不回滚本地状态 */  async function saveConfig(next: ProjectConfigDto): Promise<boolean> {
+  /** 全量写回 resources/steps（后端锁内 CAS 版本比对，保留未知键）；冲突时重读最新配置并保留用户未保存编辑 */
+  async function saveConfig(next: ProjectConfigDto, expectedVersionOverride?: string | null): Promise<boolean> {
     if (!project) return false;
     try {
-      await invoke("write_project_config", { path: project.path, config: next });
+      const nextVersion = await invoke<string | undefined>("write_project_config", {
+        path: project.path,
+        config: next,
+        expectedVersion: expectedVersionOverride !== undefined ? expectedVersionOverride : cfgVersionRef.current,
+      });
+      if (typeof nextVersion === "string" && nextVersion) cfgVersionRef.current = nextVersion;
       setCfg(next);
       return true;
     } catch (reason) {
-      onError(String(reason));
+      const msg = String(reason);
+      if (msg.includes("CONFIG_VERSION_CONFLICT")) {
+        void reloadCfg(project.path);
+        onError("项目配置刚在别处被更新，已自动刷新最新内容，请核对后再点保存（你刚才的编辑未丢失）");
+      } else {
+        onError(msg);
+      }
       return false;
     }
   }
@@ -599,11 +615,12 @@ export default function ProjectGroup({
       const latest = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path });
       const q = settingParts(line).q;
       const settings = latest.config.settings ?? [];
+      cfgVersionRef.current = latest.version ?? null;
       if (settings.some((l) => settingParts(l.trim()).q === q)) {
         setCfg(latest.config);
         return;
       }
-      await saveConfig({ ...latest.config, settings: [...settings, line] });
+      await saveConfig({ ...latest.config, settings: [...settings, line] }, latest.version ?? null);
     } catch (reason) {
       onError(String(reason));
     }
@@ -1233,7 +1250,9 @@ export default function ProjectGroup({
       const steps = out.config.steps.map((s) =>
         withResearchTools(s, researchToolsFromSettings(out.config.settings), out.config.artifactDir, "zotero", skillProvides),
       );
-      await saveConfig({ ...out.config, litSource: "zotero", steps });
+      const latestAfterZotero = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path }).catch(() => null);
+      if (latestAfterZotero?.version) cfgVersionRef.current = latestAfterZotero.version;
+      await saveConfig({ ...out.config, litSource: "zotero", steps }, latestAfterZotero?.version ?? null);
       await syncLitSourceToTaskMds("zotero");
       setZoteroLib(null);
       setZoteroMsg(
@@ -2972,6 +2991,7 @@ export default function ProjectGroup({
             setEditorUpgrade(null);
           }}
           onConfigReload={(read) => {
+            cfgVersionRef.current = read.version ?? null;
             setCfg(read.config);
             setCfgWarnings(read.warnings);
           }}

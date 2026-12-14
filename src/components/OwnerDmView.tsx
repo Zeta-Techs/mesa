@@ -836,8 +836,16 @@ export default function OwnerDmView({
       const nextSteps = cfg.steps.map((s) =>
         withResearchTools(s, tools, cfg.artifactDir, target, skillProvides),
       );
-      const nextCfg: ProjectConfigDto = { ...cfg, litSource: target, steps: nextSteps };
-      await invoke("write_project_config", { path: project.path, config: nextCfg });
+      const latest = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path });
+      const latestSteps = latest.config.steps.map((s) =>
+        withResearchTools(s, researchToolsFromSettings(latest.config.settings), latest.config.artifactDir, target, skillProvides),
+      );
+      const nextCfg: ProjectConfigDto = { ...latest.config, litSource: target, steps: latestSteps };
+      await invoke("write_project_config", {
+        path: project.path,
+        config: nextCfg,
+        expectedVersion: latest.version ?? null,
+      });
       setCfg(nextCfg);
       // 同步已编辑的各步任务书草稿中的「文献来源」段（与旧 ProjectGroup 同口径，单步失败不阻断）
       for (const s of nextSteps) {

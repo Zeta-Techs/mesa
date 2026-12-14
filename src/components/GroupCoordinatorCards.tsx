@@ -112,6 +112,7 @@ export function AppliedSettingsCard({
       await invoke("write_project_config", {
         path: projectPath,
         config: { ...read.config, settings: applied.previousSettings },
+        expectedVersion: read.version ?? null,
       });
       setReverted(true);
       toast("已撤销本次项目全局设定修改", "info");

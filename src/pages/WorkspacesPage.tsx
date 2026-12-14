@@ -373,7 +373,7 @@ function AddProjectModal({
         };
         autoAdded = fresh.length;
         totalResources = next.resources.length;
-        await invoke("write_project_config", { path, config: next });
+        await invoke("write_project_config", { path, config: next, expectedVersion: read.version ?? null });
       } catch (reason) {
         try {
           await invoke("set_work_mode", { projectRoot: path, mode: chosen });

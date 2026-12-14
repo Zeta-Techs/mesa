@@ -243,6 +243,7 @@ export default function ProjectRulesPanel({
           protectedPaths: nextProtected,
           skills: nextSkills,
         },
+        expectedVersion: latest.version ?? null,
       });
       setConfig({
         ...latest.config,
