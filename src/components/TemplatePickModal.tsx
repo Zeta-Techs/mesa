@@ -129,6 +129,7 @@ export default function TemplatePickModal({
       await invoke("write_project_config", {
         path: projectPath,
         config: { ...read.config, topic: t },
+        expectedVersion: read.version ?? null,
       });
     } catch {
       /* 稍后仍可在项目头补 */

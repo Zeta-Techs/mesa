@@ -13,8 +13,18 @@ export const UNLIMITED_DESK_ROUNDS = 999;
 export const DESK_ROUND_CAP_PRESETS = [20, 50, UNLIMITED_DESK_ROUNDS] as const;
 /** 单桌累计 API 花费上限快捷档（0 表示不限，其余为美元） */
 export const DESK_BUDGET_USD_PRESETS = [0, 2, 5, 10] as const;
-/** 目标栏静默超过该时长无新正文/思考/工具进展时亮出急救条（90 秒） */
+/** 默认思考档静默卡死预警基线（90 秒；高思考档通过 deskStallWarnMsForEffort 按档放大） */
 export const DESK_STALL_WARN_MS = 90_000;
+
+/** 按思考档位计算协作桌静默预警阈值，避免 high/xhigh/max 深度思考在 90 秒被误报卡死 */
+export function deskStallWarnMsForEffort(effort?: string | null): number {
+  const norm = (effort ?? "").trim().toLowerCase();
+  if (norm === "max" || norm === "ultra") return 600_000;
+  if (norm === "xhigh" || norm === "extra" || norm === "extra_high") return 480_000;
+  if (norm === "high") return 240_000;
+  if (norm === "medium") return 120_000;
+  return DESK_STALL_WARN_MS;
+}
 /** 多个同伴在短时间内先后完工时合并为一条回信的聚合防抖窗口（1.5 秒） */
 export const DESK_AUTO_REPLY_DEBOUNCE_MS = 1_500;
 /** 自动推送回指挥栏的单条回信正文上限，避免长输出撑爆指挥上下文（完整内容可用 desk read 查阅） */
@@ -51,6 +61,7 @@ export interface DeskPaneSnapshot {
   canCommand: boolean;
   agentId: string;
   model: string;
+  effort?: string | null;
   cwd: string;
   branch: string | null;
   permissionTier?: string;
@@ -63,6 +74,13 @@ export interface DeskPaneSnapshot {
   busy: boolean;
   awaitingConfirm: boolean;
   lastReply: string;
+  visible?: boolean;
+  runId?: string | null;
+  generation?: number;
+  grantRevision?: number;
+  reviewReadonly?: boolean;
+  blindReviewRound?: string | null;
+  blindSubmitted?: boolean;
 }
 
 export interface DeskStateSnapshot {
@@ -74,6 +92,7 @@ export interface DeskStateSnapshot {
   roundCount: number;
   maxRounds: number;
   budgetUsd?: number | null;
+  syncRevision?: number;
   panes: DeskPaneSnapshot[];
 }
 

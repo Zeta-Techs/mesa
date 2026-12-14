@@ -91,10 +91,12 @@ pub(super) fn fast_git_numstat(cwd: &str) -> Option<DeskPaneGitStat> {
 const DISCOVERY_FILE: &str = "desk-broker.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct DiscoveryRecord {
     pub pid: u32,
     pub port: u16,
-    pub token: String,
+    /// 仅限 `POST /mail-wake` 使用的唤醒专用令牌；绝不作为协作桌接口通用令牌
+    pub wake_token: String,
 }
 
 pub(super) fn discovery_path() -> Result<PathBuf, String> {
@@ -317,29 +319,6 @@ pub(super) fn emit_history_entry(
             "finishedAt": unix_ms_now(),
         }),
     );
-}
-
-pub(super) fn resolve_caller<'a>(
-    state: &'a DeskStateSnapshot,
-    caller_tab: Option<&str>,
-    caller_cwd: Option<&str>,
-) -> Option<&'a DeskPaneSnapshot> {
-    if let Some(tid) = caller_tab.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(p) = state.panes.iter().find(|p| p.tab_id == tid) {
-            return Some(p);
-        }
-    }
-    if let Some(cwd) = caller_cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        let hits: Vec<&DeskPaneSnapshot> = state
-            .panes
-            .iter()
-            .filter(|p| !p.cwd.is_empty() && crate::paths::same_path(&p.cwd, cwd))
-            .collect();
-        if hits.len() == 1 {
-            return Some(hits[0]);
-        }
-    }
-    None
 }
 
 pub(super) fn resolve_target<'a>(

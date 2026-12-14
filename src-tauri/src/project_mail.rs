@@ -341,7 +341,7 @@ pub(crate) fn poke_mail_wake_best_effort() {
     let Some(port) = val.get("port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok()) else {
         return;
     };
-    let Some(token) = val.get("token").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+    let Some(token) = val.get("wakeToken").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
         return;
     };
     let Ok(addr) = format!("127.0.0.1:{port}").parse::<std::net::SocketAddr>() else {
@@ -609,20 +609,6 @@ pub async fn mail_send(to_run: String, text: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// 两段工作来回到上限停送后，人在项目群点「接着送」：从现在起重新数
-#[tauri::command]
-pub async fn mail_release(a: String, b: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::storage::config_lock("project-mail")?;
-        let mut state = read_state();
-        state.released.insert(pair_key(&a, &b), crate::sessions::now_iso());
-        write_state(&state)?;
-        emit_mail_wake();
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
 
 #[cfg(test)]
 mod tests {

@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-14 · M2a 合并门方案 ② 窄版安全试合与唯一工作空间收口
+
+按三方对抗共同签字蓝图（Antigravity + Codex + Claude），在保持「绝不丢失、覆盖、暂存或偷提交用户主文件夹未提交改动」底线下落地窄版安全试合（`workspaces/trial_merge.rs`）：主仓有未提交修改时，必须同时通过九条硬前置（零暂存、`--no-renames`/`--raw` 排除符号链接/子模块/模式变更、路径前缀+大小写无关无交集、新增路径不撞磁盘 gitignored 已有文件、实测 `HEAD` 与 `git merge-tree --write-tree` 树差异并纳入冻结派生产物写回路径、主对话无可写轮、锁内 `capture_git` 拍帧与字节级复查、失败路径禁用盲目 `git merge --abort`）才执行合并，任一条不满足立刻退回现行干净门。同步更新 `docs/conventions/product-decisions.md` 口径 C 说明。
+
 ### 2026-12-11 · 聊天层滚动管家、热区隔离与活跃回合实时工具统一设计
 
 复盘聊天层切会话定位、生成中向上翻页手感、长对话虚拟窗口与活跃回合展示后，用户拍板分三阶段做根治性收口：① **单一滚动状态机与逻辑阅读锚点**：新增 `chat-scroll-controller.ts` 收口原分散在多处 `ref`/效应里的贴底锁、程序滚动护栏与「有新消息」胶囊，将「向上滑意图（wheel/pointer/key）」与「距底距离」拆清并加 rAF 回验防底部滞回区间把用户拽回；`reading-anchor.ts` 补齐逻辑消息键锚点（切回会话、隐藏恢复或虚拟窗重建不靠易失 DOM 节点），`TerminalView` 显式透传 `convChangeKind` 彻底避免历史补齐误报新消息；② **滚动装饰与 60fps 流式热区彻底隔离**：刻度轨（`ChatOutlineRailHost`）、底部双层 150ms 渐隐 / 回底按钮（`ChatScrollChrome`）与 60fps 正文/思考双通道吐字 + 1s 耗时计时（`ChatLiveTail`）全数移出 `ChatSurface` 渲染主路径，并补齐 Markdown/图片尺寸缓存与 `virtual-window.ts` 精准依赖、富内容估高、按列宽分桶高度复用和防提前撞顶；③ **活跃回合实时工具与过程行彻底合一（用户拍板）**：`LiveTurnTimeline` 去掉外层圆角卡片框与旋转小圈，直接复用 `ConversationView` 的极简平铺过程行、`DiffView` / `OutputView` 与全屏唯一 `M▁` 五态光标领衔，消除工具落盘瞬间的「搬家换皮」；同时通过共享 `expandedCallIds` 跨落盘继承用户手动展开的工具详情，且用户本轮点开过工具详情时，回合结束保留该轮展开不强收（未点开过的仍自动收成「已工作 X 秒」）。细则见 `docs/conventions/terminal.md`。

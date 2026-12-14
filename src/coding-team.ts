@@ -6,7 +6,6 @@
  * 全取 coding_overview 与开着的对话，不另记状态；合并、推送、开 PR 只给按钮，不自动做（agent-workbench.md §5.4）。
  * 配 tests/coding-team.test.ts。
  */
-import { caretOfAttention, type RunCaretState } from "./run-caret.ts";
 import type { DispatchPhase, DispatchTone } from "./assistant-dispatch.ts";
 
 // ===== 开工单的分支名 =====
@@ -41,122 +40,10 @@ export function suggestOrderBranch(order: { title: string; branch?: string }, no
   return `work/${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
 }
 
-// ===== 车道条与概况 =====
 
-/** 一棵工作树里开着的那段 Agent 对话（只认 Agent，不认 shell） */
+
 export interface LaneLive {
   attention: "done" | "working" | "confirm" | null;
-}
-
-export interface CodingTreeInput {
-  path: string;
-  branch: string;
-  isPrimary: boolean;
-  dirty: boolean;
-  ahead: number;
-  behind?: number;
-  dirtyCount?: number;
-}
-
-export type LaneBucket = "need" | "running" | "idle";
-
-export interface CodingLaneItem {
-  path: string;
-  branch: string;
-  /** 车道名（起过名的用名字，否则分支名） */
-  name: string;
-  bucket: LaneBucket;
-  caret: RunCaretState | null;
-  /** 一句话状态（条上悬停、概况第二行） */
-  statusLabel: string;
-  /** 要你处理的那一下：看改动 / 去看看（进这条分支的对话） */
-  action: "changes" | "enter" | null;
-  actionLabel: string;
-}
-
-function changeLine(t: CodingTreeInput, base: string): string {
-  const parts: string[] = [];
-  if (t.ahead > 0) parts.push(`比 ${base || "基准"} 多 ${t.ahead} 个提交`);
-  if (t.dirty) parts.push(t.dirtyCount ? `${t.dirtyCount} 个文件没提交` : "有没提交的改动");
-  return parts.join("，");
-}
-
-/** 一棵工作树此刻怎样：在做 > 等你确认 > 做完有提交等你看 > 闲着（没提交的改动写在闲着里，不催你） */
-export function laneItem(t: CodingTreeInput, name: string, base: string, live: LaneLive | null): CodingLaneItem {
-  const changes = changeLine(t, base);
-  const common = { path: t.path, branch: t.branch, name: name || t.branch };
-  if (live?.attention === "working") {
-    return { ...common, bucket: "running", caret: "working", statusLabel: changes ? `在做 · ${changes}` : "在做", action: null, actionLabel: "" };
-  }
-  if (live?.attention === "confirm") {
-    return { ...common, bucket: "need", caret: "confirm", statusLabel: "停在等你确认", action: "enter", actionLabel: "去看看" };
-  }
-  if (t.ahead > 0) {
-    return { ...common, bucket: "need", caret: "unread", statusLabel: `做完等你看改动：${changes}`, action: "changes", actionLabel: "看改动" };
-  }
-  return {
-    ...common,
-    bucket: "idle",
-    caret: live ? caretOfAttention(live.attention) : null,
-    statusLabel: changes || (live ? "对话开着，还没有改动" : "还没有改动"),
-    action: null,
-    actionLabel: "",
-  };
-}
-
-const BUCKET_RANK: Record<LaneBucket, number> = { need: 0, running: 1, idle: 2 };
-
-/** 车道条：主仓那份不上条（它是基准的家）；要你的在前、在做的其次、闲着的最后，同档按名字 */
-export function codingLaneItems(
-  trees: readonly CodingTreeInput[],
-  base: string,
-  nameOf: (path: string) => string | null | undefined,
-  liveOf: (path: string) => LaneLive | null,
-): CodingLaneItem[] {
-  return trees
-    .filter((t) => !t.isPrimary && t.branch)
-    .map((t) => laneItem(t, nameOf(t.path) ?? "", base, liveOf(t.path)))
-    .sort((a, b) => BUCKET_RANK[a.bucket] - BUCKET_RANK[b.bucket] || a.name.localeCompare(b.name));
-}
-
-export interface CodingNeedYou {
-  key: string;
-  title: string;
-  detail: string;
-  /** conflict = 去「全部」里处理合并冲突；changes = 看这条分支的改动；enter = 进这条分支的对话 */
-  action: "conflict" | "changes" | "enter";
-  actionLabel: string;
-  path: string | null;
-}
-
-export interface CodingOverview {
-  needYou: CodingNeedYou[];
-  running: CodingLaneItem[];
-  idle: CodingLaneItem[];
-}
-
-/** 右栏概况：要你（合并冲突、等你确认、做完等你看改动）/ 在做 / 闲着 */
-export function codingOverview(items: readonly CodingLaneItem[], merging: { merging: boolean; base: string }): CodingOverview {
-  const needYou: CodingNeedYou[] = [];
-  if (merging.merging) {
-    needYou.push({
-      key: "merge-conflict",
-      title: `合并到 ${merging.base || "基准"} 有冲突`,
-      detail: "还没合完：解决冲突后提交，或者放弃这次合并",
-      action: "conflict",
-      actionLabel: "去处理",
-      path: null,
-    });
-  }
-  for (const it of items) {
-    if (it.bucket !== "need" || !it.action) continue;
-    needYou.push({ key: it.path, title: it.name, detail: it.statusLabel, action: it.action, actionLabel: it.actionLabel, path: it.path });
-  }
-  return {
-    needYou,
-    running: items.filter((it) => it.bucket === "running"),
-    idle: items.filter((it) => it.bucket === "idle"),
-  };
 }
 
 // ===== 派出去的开工单走到哪了 =====

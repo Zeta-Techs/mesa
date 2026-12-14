@@ -764,12 +764,17 @@ export default function KickoffConfirmDialog({
           readonly: false,
           note: "",
         }));
+      const latest = await invoke<{ config: ProjectConfigDto; version?: string }>(
+        "read_project_config",
+        { path: projectPath },
+      );
       await invoke("write_project_config", {
         path: projectPath,
         config: {
-          ...cfgLocal,
-          resources: [...cfgLocal.resources, ...additions],
+          ...latest.config,
+          resources: [...latest.config.resources, ...additions],
         },
+        expectedVersion: latest.version ?? null,
       });
       const read = await invoke<{ config: ProjectConfigDto }>(
         "read_project_config",

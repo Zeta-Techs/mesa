@@ -128,7 +128,10 @@ pub(crate) fn render_ai_statement_for_project(root: &Path, project: &str, record
     if let Some(fig_md) = crate::figure_evidence::render_figure_compliance_markdown(root) {
         text.push_str(&fig_md);
     }
-    text
+    if let Some(cand_md) = crate::candidate_checks::render_candidate_evidence_markdown(root) {
+        text.push_str(&cand_md);
+    }
+    redact(&text)
 }
 
 fn exports_dir() -> Result<PathBuf, String> {
@@ -527,6 +530,9 @@ pub(crate) fn render_process_report(root: &Path, details: bool) -> String {
     if let Some(fig_html) = crate::figure_evidence::render_figure_evidence_html(root) {
         html.push_str(&fig_html);
     }
+    if let Some(cand_html) = crate::candidate_checks::render_candidate_evidence_html(root) {
+        html.push_str(&cand_html);
+    }
     if details {
         html.push_str("<h2>任务书与对话原文</h2><p class=\"muted\">按你的选择附上；都已去掉已保存的密钥与常见密钥前缀，超长的截断。</p>");
         for r in &runs {
@@ -732,4 +738,33 @@ mod tests {
         assert!(html.contains("图表溯源与图像合规明细"));
         assert!(html.contains("figures/fig5.svg"));
     }
+
+    #[test]
+    fn candidate_evidence_export_embeds_verified_receipts_and_redacts_secrets() {
+        let root = temp_root("cand-ev");
+        let rbase = std::env::temp_dir().join(format!("ccode-cand-ev-base-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&rbase).unwrap();
+        fs::write(root.join("draft.md"), "Result p = 0.012, n = 24, key sk-ant-api03-1234567890abcdefghijklmnop\n").unwrap();
+        let receipt = crate::candidate_checks::verify_candidate_in_base(
+            &rbase,
+            &root,
+            &root,
+            None,
+            &[],
+            &crate::candidate_checks::CandidateScanPolicy::default(),
+        )
+        .unwrap();
+        let html = crate::candidate_checks::render_candidate_evidence_html_in_base(&rbase, &root)
+            .expect("应生成候选证据 HTML 表");
+        let md = crate::candidate_checks::render_candidate_evidence_markdown_in_base(&rbase, &root)
+            .expect("应生成候选证据 Markdown 表");
+        let short_id: String = receipt.candidate_id.chars().take(16).collect();
+        assert!(html.contains(&short_id));
+        assert!(md.contains(&short_id));
+        assert!(!html.contains("sk-ant-api03"), "候选证据表绝不带出密钥或旧授权");
+        assert!(!md.contains("sk-ant-api03"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&rbase);
+    }
+
 }

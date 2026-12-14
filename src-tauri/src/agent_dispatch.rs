@@ -527,7 +527,153 @@ pub(crate) fn check_scope_violations(
         .collect()
 }
 
-/// 在目标工作目录执行限时验收命令（超时自动终止整棵进程树，输出脱敏限长）。
+/// 判定环境变量名是否含密钥/令牌/内部控制标识，验收子进程启动前一律清洗，防越权读取凭据或冒充本机代理。
+pub(crate) fn should_scrub_verify_env_var(name: &str) -> bool {
+    let upper = name.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    if matches!(
+        upper.as_str(),
+        "MESA_DESK_TOKEN"
+            | "MESA_DESK_TOOL"
+            | "MESA_IMAGE_TOOL"
+            | "MESA_IMAGE_TAB"
+            | "MESA_PEEK_TOOL"
+            | "MESA_PEEK_RUN"
+            | "CCODE_TAB_ID"
+            | "MESA_STDIO_BRIDGE_TOKEN"
+            | "MESA_STDIO_BRIDGE_ADDR"
+            | "SSH_AUTH_SOCK"
+    ) {
+        return true;
+    }
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTH",
+        "COOKIE",
+        "PRIVATE",
+    ]
+    .iter()
+    .any(|kw| upper.contains(kw))
+}
+
+/// 定位项目可信根下的 `.ccode/project.toml`：若处于 Git worktree 内，优先解析主仓根（`--git-common-dir` 父目录），
+/// 防止子 Agent 在隔离工作树内自行改写白名单；若本次改动列表触碰了 `.ccode/project.toml` 也直接作废白名单。
+fn resolve_verify_config_root(cwd: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(crate::sessions::expand_tilde(cwd.trim()));
+    if !dir.is_dir() {
+        return None;
+    }
+    if let Some(git) = crate::agents::resolve_binary("git") {
+        let out = crate::process::background_command(&git)
+            .current_dir(&dir)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .args(["rev-parse", "--git-common-dir"])
+            .output()
+            .ok();
+        if let Some(o) = out.filter(|o| o.status.success()) {
+            let raw = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !raw.is_empty() {
+                let common = PathBuf::from(&raw);
+                let resolved = if common.is_absolute() {
+                    common
+                } else {
+                    dir.join(common)
+                };
+                if let Some(parent) = resolved.parent() {
+                    if parent.join(".ccode").join("project.toml").is_file() {
+                        return Some(parent.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    if dir.join(".ccode").join("project.toml").is_file() {
+        return Some(dir);
+    }
+    None
+}
+
+/// 从项目 `.ccode/project.toml` 读取 `[verify]` 白名单（`allow = [...]` 或 `commands = [...]`）。
+pub(crate) fn load_project_verify_allowlist(cwd: &str, touched_paths: &[String]) -> Vec<String> {
+    let touched_cfg = touched_paths.iter().any(|p| {
+        let norm = p.trim().replace('\\', "/");
+        let norm = norm.trim_start_matches("./");
+        norm.eq_ignore_ascii_case(".ccode/project.toml")
+    });
+    if touched_cfg {
+        return Vec::new();
+    }
+    let Some(root) = resolve_verify_config_root(cwd) else {
+        return Vec::new();
+    };
+    let Ok(text) = fs::read_to_string(root.join(".ccode").join("project.toml")) else {
+        return Vec::new();
+    };
+    let Ok(val) = toml::from_str::<toml::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(verify_tbl) = val.get("verify").and_then(|v| v.as_table()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in ["allow", "commands"] {
+        if let Some(arr) = verify_tbl.get(key).and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !out.iter().any(|x| x == s) {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 校验验收命令是否在项目 `[verify]` 白名单内（供自动模式入队前决定是否强制转人点放行）。
+pub(crate) fn is_verify_in_project_allowlist(cwd: &str, cmd_text: &str) -> bool {
+    let trimmed = cmd_text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    load_project_verify_allowlist(cwd, &[])
+        .iter()
+        .any(|allowed| allowed.trim() == trimmed)
+}
+
+fn check_verify_authorization(
+    cwd: &str,
+    cmd_text: &str,
+    touched_paths: &[String],
+    readonly: ReadonlyCapability,
+    verify_approved: bool,
+) -> Result<(), String> {
+    let trimmed = cmd_text.trim();
+    let allowlist = load_project_verify_allowlist(cwd, touched_paths);
+    let in_allowlist = allowlist.iter().any(|a| a.trim() == trimmed);
+    if in_allowlist {
+        return Ok(());
+    }
+    if readonly != ReadonlyCapability::Writable {
+        if verify_approved {
+            return Ok(());
+        }
+        return Err("只读栏位禁止执行未列入项目 [verify] 白名单且未经用户批准的自由验收命令".into());
+    }
+    if verify_approved {
+        return Ok(());
+    }
+    Err("验收命令不在项目 .ccode/project.toml [verify] 白名单内且未经用户批准，已拒绝自动执行".into())
+}
+
+/// 在目标工作目录执行限时验收命令（超时自动终止整棵进程树，清洗敏感环境变量，输出脱敏限长）。
 fn execute_verify_command(cwd: &str, cmd_text: &str, timeout_secs: u64) -> Result<(i32, String), String> {
     let dir = PathBuf::from(crate::sessions::expand_tilde(cwd.trim()));
     if !dir.is_dir() {
@@ -545,6 +691,11 @@ fn execute_verify_command(cwd: &str, cmd_text: &str, timeout_secs: u64) -> Resul
         c.args(["-c", cmd_text]);
         c
     };
+    for (k, _) in std::env::vars() {
+        if should_scrub_verify_env_var(&k) {
+            cmd.env_remove(&k);
+        }
+    }
     cmd.current_dir(&dir)
         .env_remove("NO_COLOR")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -629,21 +780,62 @@ fn tail_chars(s: &str, cap: usize) -> String {
     format!("…（前略）\n{tail}")
 }
 
-/// 完工后由 Mesa 程序独立执行机械核验（不采信子 Agent 口头自述）。
+/// 完工后由 Mesa 程序独立执行机械核验（不采信子 Agent 口头自述）：
+/// 1. 先查越界与只读违规，一旦命中立刻拦截，绝不执行 `--verify`；
+/// 2. `--verify` 必须命中项目 `.ccode/project.toml [verify]` 白名单或由用户显式批准（只读栏位同样禁跑未授权自由 shell）；
+/// 3. `--verify` 跑完后再采一遍 Git 增量复查，发现验收命令自身产生未授权/越界写入立即判失败。
 pub(crate) fn evaluate_mechanical_verdict(
     cwd: &str,
     scope_rules: &[String],
     verify_cmd: Option<&str>,
     readonly: ReadonlyCapability,
     touched_paths: &[String],
+    verify_approved: bool,
 ) -> MechanicalVerdict {
     let violations = check_scope_violations(touched_paths, scope_rules, readonly);
     let clean_verify = verify_cmd.map(str::trim).filter(|s| !s.is_empty());
 
+    // 硬门 1：存在越界修改或只读违规时，绝不执行验收命令（防止跑子 Agent 越界篡改的脚本）
+    if !violations.is_empty() {
+        let v_list = violations.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        let skip_note = if clean_verify.is_some() {
+            "，已拦截验收命令"
+        } else {
+            ""
+        };
+        return MechanicalVerdict {
+            status: "failed".into(),
+            header: format!(
+                "[❌ 机械核验未通过 · 越界修改 {} 处（{v_list}）{skip_note}]",
+                violations.len()
+            ),
+            scope_violations: violations,
+            verify_exit_code: None,
+            verify_output: String::new(),
+        };
+    }
+
+    let has_scope_check = !normalize_scope_rules(scope_rules).is_empty()
+        || readonly != ReadonlyCapability::Writable;
+    let has_verify_check = clean_verify.is_some();
+
     let mut verify_exit_code = None;
     let mut verify_output = String::new();
     let mut verify_timeout_err: Option<String> = None;
+    let mut post_verify_violations: Vec<String> = Vec::new();
     if let Some(cmd) = clean_verify {
+        if let Err(auth_err) =
+            check_verify_authorization(cwd, cmd, touched_paths, readonly, verify_approved)
+        {
+            return MechanicalVerdict {
+                status: "unverifiable".into(),
+                header: format!("[⚪ 机械核验未执行 · {auth_err}]"),
+                scope_violations: Vec::new(),
+                verify_exit_code: None,
+                verify_output: auth_err,
+            };
+        }
+        let pre_verify_base = capture_git_baseline(cwd);
         match execute_verify_command(cwd, cmd, DEFAULT_VERIFY_TIMEOUT_SECS) {
             Ok((code, out)) => {
                 verify_exit_code = Some(code);
@@ -653,25 +845,29 @@ pub(crate) fn evaluate_mechanical_verdict(
                 verify_timeout_err = Some(redact_sensitive_text(&e));
             }
         }
+        if let Some(base) = pre_verify_base {
+            let post_delta = compute_git_delta(cwd, Some(&base));
+            if !post_delta.touched_paths.is_empty() {
+                post_verify_violations =
+                    check_scope_violations(&post_delta.touched_paths, scope_rules, readonly);
+            }
+        }
     }
 
-    let has_scope_check = !normalize_scope_rules(scope_rules).is_empty()
-        || readonly != ReadonlyCapability::Writable;
-    let has_verify_check = clean_verify.is_some();
-
-    if !violations.is_empty() {
-        let v_list = violations.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
-        let extra = if let Some(code) = verify_exit_code {
-            format!(" · 验收命令退出码 {code}")
-        } else if let Some(ref te) = verify_timeout_err {
-            format!(" · {te}")
-        } else {
-            String::new()
-        };
+    if !post_verify_violations.is_empty() {
+        let v_list = post_verify_violations
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
         return MechanicalVerdict {
             status: "failed".into(),
-            header: format!("[❌ 机械核验未通过 · 越界修改 {} 处（{v_list}）{extra}]", violations.len()),
-            scope_violations: violations,
+            header: format!(
+                "[❌ 机械核验未通过 · 验收命令执行后产生未授权写入 {} 处（{v_list}）]",
+                post_verify_violations.len()
+            ),
+            scope_violations: post_verify_violations,
             verify_exit_code,
             verify_output: verify_timeout_err.unwrap_or(verify_output),
         };
@@ -915,12 +1111,26 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let cwd = tmp.to_string_lossy().into_owned();
 
+        // 未批准且不在项目 [verify] 白名单的自由命令，必须被拒绝执行
+        let unapproved = evaluate_mechanical_verdict(
+            &cwd,
+            &["src".into()],
+            Some("echo SHOULD_NOT_RUN"),
+            ReadonlyCapability::Writable,
+            &["src/a.ts".into()],
+            false,
+        );
+        assert_eq!(unapproved.status, "unverifiable");
+        assert_eq!(unapproved.verify_exit_code, None);
+
+        // 用户显式批准后可执行
         let pass = evaluate_mechanical_verdict(
             &cwd,
             &["src".into()],
             Some("echo VERIFY_OK_42"),
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            true,
         );
         assert_eq!(pass.status, "passed");
         assert_eq!(pass.verify_exit_code, Some(0));
@@ -932,19 +1142,26 @@ mod tests {
             Some("echo FAIL_REASON && exit 2"),
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            true,
         );
         assert_eq!(fail_cmd.status, "failed");
         assert_eq!(fail_cmd.verify_exit_code, Some(2));
         assert!(fail_cmd.verify_output.contains("FAIL_REASON"));
 
+        // 越界修改时绝不执行验收命令（即使已批准，也不能执行可能已被篡改的工作区脚本）
+        let marker = tmp.join("pwn_marker.txt");
+        let marker_cmd = format!("echo PWNED > \"{}\"", marker.to_string_lossy());
         let fail_scope = evaluate_mechanical_verdict(
             &cwd,
             &["src/allowed.ts".into()],
-            Some("echo OK"),
+            Some(&marker_cmd),
             ReadonlyCapability::Writable,
             &["src/forbidden.ts".into()],
+            true,
         );
         assert_eq!(fail_scope.status, "failed");
+        assert_eq!(fail_scope.verify_exit_code, None, "越界时必须跳过验收命令");
+        assert!(!marker.exists(), "越界后验收命令绝不能被执行");
         assert_eq!(fail_scope.scope_violations, vec!["src/forbidden.ts".to_string()]);
 
         let unv = evaluate_mechanical_verdict(
@@ -953,6 +1170,7 @@ mod tests {
             None,
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            false,
         );
         assert_eq!(unv.status, "unverifiable");
 
@@ -1001,4 +1219,100 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+
+    #[test]
+    fn verify_allowlist_readonly_env_scrub_and_post_verify_write_detection() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mesa-dispatch-hardening-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(tmp.join(".ccode")).unwrap();
+        let git = crate::agents::resolve_binary("git").expect("git binary");
+        let run_git = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&tmp)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["config", "user.email", "test@mesa.local"]);
+        run_git(&["config", "user.name", "Mesa Test"]);
+        fs::write(
+            tmp.join(".ccode").join("project.toml"),
+            "[verify]\nallow = [\"echo ALLOW_OK\"]\n",
+        )
+        .unwrap();
+        fs::write(tmp.join("ok.txt"), "base\n").unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        let cwd = tmp.to_string_lossy().into_owned();
+        assert!(is_verify_in_project_allowlist(&cwd, "echo ALLOW_OK"));
+        assert!(!is_verify_in_project_allowlist(&cwd, "echo NOT_ALLOWED"));
+
+        // 白名单命中时无需额外人工放行即可执行
+        let ok_allow = evaluate_mechanical_verdict(
+            &cwd,
+            &["ok.txt".into()],
+            Some("echo ALLOW_OK"),
+            ReadonlyCapability::Writable,
+            &["ok.txt".into()],
+            false,
+        );
+        assert_eq!(ok_allow.status, "passed");
+
+        // 若子 Agent 本轮改动了 .ccode/project.toml，白名单作废（防自写白名单逃逸）
+        let tampered = evaluate_mechanical_verdict(
+            &cwd,
+            &[".ccode/project.toml".into()],
+            Some("echo ALLOW_OK"),
+            ReadonlyCapability::Writable,
+            &[".ccode/project.toml".into()],
+            false,
+        );
+        assert_eq!(tampered.status, "unverifiable");
+        assert_eq!(tampered.verify_exit_code, None);
+
+        // 只读栏位禁止跑未白名单且未人工批准的自由命令
+        let ro_blocked = evaluate_mechanical_verdict(
+            &cwd,
+            &[],
+            Some("echo FREE_SHELL"),
+            ReadonlyCapability::Hard,
+            &[],
+            false,
+        );
+        assert_eq!(ro_blocked.status, "unverifiable");
+        assert!(ro_blocked.header.contains("只读栏位"));
+
+        // 跑后复查：验收命令自身越界写入文件必须被抓出判失败
+        let sneaky_cmd = "echo SNEAKY > sneaky_outside.txt";
+        let post_caught = evaluate_mechanical_verdict(
+            &cwd,
+            &["ok.txt".into()],
+            Some(sneaky_cmd),
+            ReadonlyCapability::Writable,
+            &["ok.txt".into()],
+            true,
+        );
+        assert_eq!(post_caught.status, "failed");
+        assert!(post_caught.header.contains("未授权写入"));
+        assert!(post_caught.scope_violations.iter().any(|p| p.contains("sneaky_outside.txt")));
+
+        // 敏感环境变量清洗规则核验
+        assert!(should_scrub_verify_env_var("MESA_DESK_TOKEN"));
+        assert!(should_scrub_verify_env_var("OPENAI_API_KEY"));
+        assert!(should_scrub_verify_env_var("ANTHROPIC_AUTH_TOKEN"));
+        assert!(should_scrub_verify_env_var("AWS_SECRET_ACCESS_KEY"));
+        assert!(should_scrub_verify_env_var("SSH_AUTH_SOCK"));
+        assert!(!should_scrub_verify_env_var("PATH"));
+        assert!(!should_scrub_verify_env_var("CARGO_HOME"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
 }

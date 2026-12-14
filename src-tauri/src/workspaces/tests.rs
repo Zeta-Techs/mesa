@@ -1811,7 +1811,8 @@ fn merge_workspace_refuses_dirty_or_wrong_branch_main_repo() {
     let wt = PathBuf::from(&w.worktree_path);
     fs::write(wt.join("x.txt"), "x\n").unwrap();
     commit_all_in_worktree(&wt, "x");
-    // 主仓库有未跟踪文件（fixture 的 .env*）→ 脏，拒绝
+    // 主仓库存在同名冲突未保存文件 x.txt → 不满足安全试合条件，退回干净门拒绝
+    fs::write(fx.repo.join("x.txt"), "local-unsaved\n").unwrap();
     let err = merge_impl(&fx.conn, &w.id, false).unwrap_err();
     assert!(err.contains("没保存的改动"), "{err}");
     assert_eq!(
@@ -1821,6 +1822,7 @@ fn merge_workspace_refuses_dirty_or_wrong_branch_main_repo() {
     );
     assert!(wt.exists());
     // 清掉脏文件但切到别的分支 → 同样拒绝
+    fs::remove_file(fx.repo.join("x.txt")).unwrap();
     sh(&fx.repo, &["add", ".env", ".envrc"]);
     sh(
         &fx.repo,

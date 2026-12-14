@@ -11,31 +11,6 @@ export interface DelegationConfigDto {
   cleanApprovals: Record<string, string[]>;
 }
 
-export interface PendingOrderDto {
-  id: string;
-  at: string;
-  origin: "owner" | "assistant" | "you" | string;
-  fromStep: string;
-  toStep: string;
-  toWorkspaceId: string;
-  toWorkspaceName: string;
-  orderKind: string;
-  topics: string[];
-  reason: string;
-  clues: string;
-  scale?: number | null;
-  chain: string[];
-  reads: string[];
-  gateReason: string;
-  status: "pending" | "approved" | "dismissed" | string;
-  resolvedAt?: string | null;
-}
-
-export interface DelegationPromotionDto {
-  orderKind: string;
-  label: string;
-  threadIds: string[];
-}
 
 export interface DelegationItemMeta {
   kind: string;

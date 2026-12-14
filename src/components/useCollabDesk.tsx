@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../hotkeys";
+import { classifyCacheImpact, isPendingReviewReadonly, requestDeskTierChange, toggleListVsMultiLayout } from "../space-layout";
 import CollabDeskBar, { pendingForTab, questionForTab } from "./CollabDeskBar";
 import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
 import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
@@ -47,10 +48,12 @@ interface TabLite {
   initialTitle?: string | null;
   initialCwd?: string | null;
   initialModel?: string | null;
+  effort?: string | null;
   permission?: "discuss" | "write_tree";
   readonly?: boolean;
   permissionMode?: NativePermissionMode | null;
   nativeMode?: boolean;
+  reviewLifecycle?: string | null;
 }
 
 /**
@@ -128,7 +131,34 @@ export function useCollabDesk({
   prefillToTab: (tabId: string, text: string) => void;
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
-  const deskActive = visiblePaneIds.length >= 2;
+  // M2b（R08 / R13）：协作桌成员名单与当前屏幕可见栏解耦——切回列表视图绝不失活、不丢成员/指挥权/在途投递
+  const [memberPaneIds, setMemberPaneIds] = useState<string[]>(() =>
+    initialPersistedLayout && initialPersistedLayout.paneIds.length >= 2
+      ? initialPersistedLayout.paneIds
+      : [],
+  );
+  const syncRevisionRef = useRef(0);
+
+  useEffect(() => {
+    const liveIds = new Set(tabs.map((t) => t.id));
+    setMemberPaneIds((prev) => {
+      const kept = prev.filter((id) => liveIds.has(id));
+      if (visiblePaneIds.length >= 2) {
+        const merged = [...kept];
+        for (const vid of visiblePaneIds) {
+          if (liveIds.has(vid) && !merged.includes(vid)) merged.push(vid);
+        }
+        if (merged.length === prev.length && merged.every((x, i) => x === prev[i])) return prev;
+        return merged;
+      }
+      if (kept.length === prev.length && kept.every((x, i) => x === prev[i])) return prev;
+      return kept;
+    });
+  }, [tabs, visiblePaneIds]);
+
+  const effectiveMembers = memberPaneIds.length >= 2 ? memberPaneIds : visiblePaneIds;
+  const deskActive = effectiveMembers.length >= 2;
+  const listMode = deskActive && visiblePaneIds.length < 2;
   const [deskId, setDeskId] = useState(() => `desk-${Date.now()}`);
   const [mode, setMode] = useState<DeskMode>(() => initialPersistedLayout?.mode ?? "confirm");
   const [allowAllCommand, setAllowAllCommand] = useState(
@@ -175,8 +205,8 @@ export function useCollabDesk({
   deskIdRef.current = deskId;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const visiblePaneIdsRef = useRef(visiblePaneIds);
-  visiblePaneIdsRef.current = visiblePaneIds;
+  const visiblePaneIdsRef = useRef(effectiveMembers);
+  visiblePaneIdsRef.current = effectiveMembers;
   const activeDeliveriesRef = useRef(activeDeliveries);
   activeDeliveriesRef.current = activeDeliveries;
   const paneMetaRef = useRef(paneMeta);
@@ -306,11 +336,11 @@ export function useCollabDesk({
   }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, budgetUsd, paneWeights, paneMeta]);
 
   // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并清掉已离桌目标栏的陈旧派发
-  const paneIdsKey = visiblePaneIds.join(",");
+  const paneIdsKey = effectiveMembers.join(",");
   useEffect(() => {
     if (!deskActive) return;
     briefedKeyRef.current.clear();
-    const keepSet = new Set(visiblePaneIds);
+    const keepSet = new Set(effectiveMembers);
     setPendingDeliveries((prev) =>
       prev.some((d) => !keepSet.has(d.targetTabId))
         ? prev.filter((d) => keepSet.has(d.targetTabId))
@@ -330,9 +360,9 @@ export function useCollabDesk({
       let changed = false;
       const next = { ...prev };
       const usedAliases = Object.entries(prev)
-        .filter(([id]) => visiblePaneIds.includes(id))
+        .filter(([id]) => effectiveMembers.includes(id))
         .map(([, m]) => m.alias);
-      visiblePaneIds.forEach((tid, idx) => {
+      effectiveMembers.forEach((tid, idx) => {
         if (!next[tid]) {
           const tab = tabs.find((x) => x.id === tid);
           const st = statusesRef.current[tid];
@@ -346,9 +376,9 @@ export function useCollabDesk({
         }
       });
       // 确保至少第 1 栏有指挥权（避免关闭旧左栏后全桌无人可指挥）
-      const anyCommander = visiblePaneIds.some((tid) => next[tid]?.canCommand);
-      if (!anyCommander && visiblePaneIds[0] && next[visiblePaneIds[0]]) {
-        next[visiblePaneIds[0]] = { ...next[visiblePaneIds[0]], canCommand: true };
+      const anyCommander = effectiveMembers.some((tid) => next[tid]?.canCommand);
+      if (!anyCommander && effectiveMembers[0] && next[effectiveMembers[0]]) {
+        next[effectiveMembers[0]] = { ...next[effectiveMembers[0]], canCommand: true };
         changed = true;
       }
       return changed ? next : prev;
@@ -359,7 +389,7 @@ export function useCollabDesk({
   const paneSnapshots: DeskPaneSnapshot[] = useMemo(() => {
     if (!deskActive) return [];
     const seenAliases: string[] = [];
-    return visiblePaneIds.map((tid, idx) => {
+    return effectiveMembers.map((tid, idx) => {
       const tab = tabs.find((x) => x.id === tid);
       const st = statuses[tid];
       const sess = sessionByTab[tid];
@@ -390,8 +420,9 @@ export function useCollabDesk({
           sess?.channel?.turn?.status === "awaiting_approval",
       );
       const branch = meta?.branch ?? autoBranches[tid] ?? null;
+      const reviewReadonly = isPendingReviewReadonly(tab?.reviewLifecycle);
       const permissionTier =
-        tab?.readonly || tab?.permission === "discuss"
+        reviewReadonly || tab?.readonly || tab?.permission === "discuss"
           ? "discuss"
           : (tab?.permissionMode ?? "ask");
       const nativeMode = sess?.channel?.kind
@@ -414,6 +445,7 @@ export function useCollabDesk({
         canCommand: meta?.canCommand ?? idx === 0,
         agentId,
         model,
+        effort: sess?.launchPick?.effort ?? tab?.effort ?? null,
         cwd,
         branch,
         permissionTier,
@@ -426,9 +458,14 @@ export function useCollabDesk({
         busy,
         awaitingConfirm,
         lastReply: extractLatestAssistantReply(sess?.conv ?? []),
+        visible: visiblePaneIds.includes(tid),
+        runId: sess?.sessionId ?? null,
+        generation: 1,
+        grantRevision: 1,
+        reviewReadonly,
       };
     });
-  }, [deskActive, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches]);
+  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches]);
 
   const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
@@ -481,6 +518,7 @@ export function useCollabDesk({
           roundCount,
           maxRounds,
           budgetUsd,
+          syncRevision: ++syncRevisionRef.current,
           panes: paneSnapshotsRef.current,
         }
       : {
@@ -491,6 +529,7 @@ export function useCollabDesk({
           paused: false,
           roundCount: 0,
           maxRounds: DEFAULT_DESK_MAX_ROUNDS,
+          syncRevision: ++syncRevisionRef.current,
           panes: [],
         };
     const delay = deskActive ? 160 : 0;
@@ -551,7 +590,7 @@ export function useCollabDesk({
     getPaneWatchdog,
   } = useCollabDeskWatchdog({
     deskActive,
-    visiblePaneIds,
+    visiblePaneIds: effectiveMembers,
     paneSnapshots,
     statuses,
     sessionByTab,
@@ -792,13 +831,70 @@ export function useCollabDesk({
     setAllowAllCommand((v) => !v);
   }, []);
 
+  const exitDeskHard = useCallback(() => {
+    setMemberPaneIds([]);
+    exitDeskHard();
+  }, [onExitDesk]);
+
+  const handleToggleViewMode = useCallback(() => {
+    const activeTab = visiblePaneIds[0] ?? effectiveMembers[0] ?? "";
+    const currentExtras = visiblePaneIds.slice(1);
+    const res = toggleListVsMultiLayout({
+      memberPaneIds: effectiveMembers,
+      activeId: activeTab,
+      currentExtraPaneIds: currentExtras,
+    });
+    setExtraPaneIds(res.nextExtraPaneIds);
+    setFocusedPaneId(res.nextListMode ? null : activeTab);
+    toast(
+      res.nextListMode
+        ? `已切回列表视图（${res.preservedMembers.length} 位协作桌成员后台保活、在途投递不丢）`
+        : `已恢复多栏协作视图（${res.preservedMembers.length} 位成员）`,
+      "info",
+    );
+  }, [effectiveMembers, visiblePaneIds, setExtraPaneIds, setFocusedPaneId, toast]);
+
+  const adjudicatePaneTierChange = useCallback(
+    async (tabId: string, requestedTier: string, requestedEffort?: string | null) => {
+      const snap = paneSnapshotsRef.current.find((p) => p.tabId === tabId);
+      const badge = classifyCacheImpact({
+        fromEffort: snap?.effort ?? null,
+        toEffort: requestedEffort ?? snap?.effort ?? null,
+        permissionChanged: (snap?.permissionTier ?? "discuss") !== requestedTier,
+      });
+      try {
+        const v = await requestDeskTierChange({
+          tabId,
+          expectedRunId: snap?.runId ?? null,
+          expectedGeneration: snap?.generation ?? 1,
+          expectedGrantRevision: snap?.grantRevision ?? 1,
+          requestedTier,
+          requestedEffort: requestedEffort ?? null,
+          modelChanged: false,
+          acceptanceLocked: false,
+        });
+        toast(
+          v.accepted
+            ? `已原子生效权限 ${v.effective}（${badge.label}）`
+            : v.rejectionReason || "改档被后端拒绝",
+          v.accepted ? "success" : "warning",
+        );
+        return v;
+      } catch (e) {
+        toast(`改档判定失败：${String(e)}`, "error");
+        return null;
+      }
+    },
+    [toast],
+  );
+
   const handleRequestExitDesk = useCallback(() => {
     if (history.length === 0) {
-      onExitDesk();
+      exitDeskHard();
       return;
     }
     setSummaryModal({ open: true, exitMode: true });
-  }, [history.length, onExitDesk]);
+  }, [history.length, exitDeskHard]);
 
   const handleOpenSummaryPreview = useCallback(() => {
     setSummaryModal({ open: true, exitMode: false });
@@ -814,7 +910,7 @@ export function useCollabDesk({
         });
         toast(`已保存协作桌决策纪要：${savedPath}`, "success");
         setSummaryModal({ open: false, exitMode: false });
-        if (shouldExit) onExitDesk();
+        if (shouldExit) exitDeskHard();
       } catch (e) {
         toast(`保存决策纪要失败：${String(e)}`, "error");
       } finally {
@@ -860,7 +956,9 @@ export function useCollabDesk({
 
   const barNode = (
     <CollabDeskBar
-      paneCount={visiblePaneIds.length}
+      paneCount={effectiveMembers.length}
+      listMode={listMode}
+      onToggleViewMode={handleToggleViewMode}
       mode={mode}
       allowAllCommand={allowAllCommand}
       paused={paused}
@@ -1011,5 +1109,7 @@ export function useCollabDesk({
     getPaneBox,
     renderDividers,
     layoutKeyToken,
+    memberPaneIds: effectiveMembers,
+    adjudicatePaneTierChange,
   };
 }

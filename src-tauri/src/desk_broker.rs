@@ -9,11 +9,14 @@
 //!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 20 次，支持 20 / 50 / 不限）；
 //! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
 
+mod adjudication;
+mod auth;
 mod cli;
 mod http;
 mod persistence;
 mod questions;
 mod support;
+pub(crate) use auth::issue_pane_token;
 pub(crate) use cli::helper_desk_cli;
 pub use persistence::PersistedDeskDeliveryDto;
 #[cfg(test)]
@@ -48,7 +51,7 @@ pub const TOOL_ENV: &str = "MESA_DESK_TOOL";
 pub(crate) fn discovery_file_path() -> Option<PathBuf> {
     discovery_path().ok()
 }
-pub const TAB_ENV: &str = "MESA_DESK_TAB";
+pub const TOKEN_ENV: &str = "MESA_DESK_TOKEN";
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_REPLY_CHARS: usize = 12_000;
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
@@ -62,7 +65,7 @@ fn default_true_bool() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeskPaneSnapshot {
     pub tab_id: String,
@@ -96,6 +99,25 @@ pub struct DeskPaneSnapshot {
     pub awaiting_confirm: bool,
     #[serde(default)]
     pub last_reply: String,
+    /// 该成员栏当前是否在多栏视图可见（列表视图下为 false 但进程与投递保活，R08/R13）
+    #[serde(default = "default_true_bool")]
+    pub visible: bool,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub generation: u64,
+    #[serde(default)]
+    pub grant_revision: u64,
+    /// 待评审子会话拉进多栏视图时锁为只读卡（R07）
+    #[serde(default)]
+    pub review_readonly: bool,
+    /// 同轮盲审隔离标识（未提交前禁读同轮同伴回复）
+    #[serde(default)]
+    pub blind_review_round: Option<String>,
+    #[serde(default)]
+    pub blind_submitted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -118,6 +140,9 @@ pub struct DeskStateSnapshot {
     /// 单桌累计 API 花费护栏（美元）；`None` 或 `<= 0` 表示不限
     #[serde(default)]
     pub budget_usd: Option<f64>,
+    /// 单调递增同步版本号，用于拒绝乱序过期覆盖（R08）
+    #[serde(default)]
+    pub sync_revision: u64,
     #[serde(default)]
     pub panes: Vec<DeskPaneSnapshot>,
 }
@@ -143,6 +168,7 @@ impl Default for DeskStateSnapshot {
             round_count: 0,
             max_rounds: default_max_rounds(),
             budget_usd: None,
+            sync_revision: 0,
             panes: Vec::new(),
         }
     }
@@ -173,6 +199,7 @@ struct PendingDelivery {
     target_readonly: ReadonlyCapability,
     scope: Vec<String>,
     verify_cmd: Option<String>,
+    verify_approved: bool,
     git_baseline: Option<GitChangeBaseline>,
     message: String,
     approved: bool,
@@ -203,13 +230,16 @@ struct BrokerInner {
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
     /// 当前协作桌全部关联会话的累计 API 计价花费（美元，来自 `usage::sessions_cost_usd_cached`）
     current_cost_usd: f64,
+    /// 每栏作用域令牌与授权修订号登记表
+    auth: auth::BrokerAuthState,
+    poll_history: HashMap<(String, String), Vec<std::time::Instant>>,
     emitter: Option<EventEmitter>,
 }
 
 struct BrokerRuntime {
     inner: Arc<Mutex<BrokerInner>>,
     #[cfg(test)]
-    token: String,
+    wake_token: String,
     port: u16,
     stop: Arc<AtomicBool>,
     server: Arc<tiny_http::Server>,
@@ -222,6 +252,7 @@ fn start_broker_with(
     emitter: EventEmitter,
     discovery_override: Option<PathBuf>,
     persist_override: Option<PathBuf>,
+    use_global_tokens: bool,
 ) -> Result<BrokerRuntime, String> {
     let server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|e| format!("启动协作桌本机回环服务失败: {e}"))?;
@@ -231,7 +262,7 @@ fn start_broker_with(
         #[allow(unreachable_patterns)]
         _ => return Err("无法获取协作桌监听端口".into()),
     };
-    let token = format!(
+    let wake_token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
@@ -246,7 +277,7 @@ fn start_broker_with(
             &DiscoveryRecord {
                 pid: std::process::id(),
                 port,
-                token: token.clone(),
+                wake_token: wake_token.clone(),
             },
         )?;
     }
@@ -264,6 +295,8 @@ fn start_broker_with(
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
         current_cost_usd: 0.0,
+        auth: auth::BrokerAuthState::new(use_global_tokens),
+        poll_history: HashMap::new(),
         emitter: Some(emitter),
     }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -272,7 +305,7 @@ fn start_broker_with(
     let srv_bg = server.clone();
     let stop_bg = stop.clone();
     let inner_bg = inner.clone();
-    let token_bg = token.clone();
+    let wake_bg = wake_token.clone();
     std::thread::Builder::new()
         .name("mesa-desk-broker".into())
         .spawn(move || {
@@ -280,8 +313,8 @@ fn start_broker_with(
                 match srv_bg.recv_timeout(Duration::from_millis(200)) {
                     Ok(Some(rq)) => {
                         let i = inner_bg.clone();
-                        let t = token_bg.clone();
-                        std::thread::spawn(move || handle_http_request(i, t, rq));
+                        let w = wake_bg.clone();
+                        std::thread::spawn(move || handle_http_request(i, w, rq));
                     }
                     Ok(None) => continue,
                     Err(_) => break,
@@ -293,7 +326,7 @@ fn start_broker_with(
     Ok(BrokerRuntime {
         inner,
         #[cfg(test)]
-        token,
+        wake_token,
         port,
         stop,
         server,
@@ -316,7 +349,7 @@ fn ensure_running(app: &tauri::AppHandle) -> Result<(Arc<Mutex<BrokerInner>>, u1
     let emitter: EventEmitter = Arc::new(move |ev, val| {
         let _ = app_clone.emit(ev, val);
     });
-    let rt = start_broker_with(emitter, None, None)?;
+    let rt = start_broker_with(emitter, None, None, true)?;
     let port = rt.port;
     let inner = rt.inner.clone();
     *guard = Some(rt);
@@ -447,6 +480,9 @@ fn approve_delivery_in(
             }
         }
         d.approved = true;
+        if d.verify_cmd.is_some() {
+            d.verify_approved = true;
+        }
         if captured_base.is_some() {
             d.git_baseline = captured_base;
         }
@@ -655,6 +691,7 @@ fn complete_delivery_in(
             d.verify_cmd.as_deref(),
             d.target_readonly,
             &delta.touched_paths,
+            d.verify_approved,
         ))
     } else {
         None
@@ -754,6 +791,9 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
     let should_pause_flush = state.paused;
     let (orphaned, same_desk, remaining_tabs, max_rounds, round_count, emitter) = {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if adjudication::should_reject_stale_sync(&g.state, &state) {
+            return;
+        }
         let same_desk = g.state.active && g.state.desk_id == state.desk_id;
         // 保留 Rust 侧权威已用轮次（前端调高上限或重置时取前端）
         let preserved_rounds = if same_desk && state.round_count < g.state.round_count {
@@ -790,6 +830,8 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
         questions::sweep_orphaned_questions(&mut g.questions, same_desk, &pane_ids, emitter_clone.as_ref());
         g.state = state;
         g.state.round_count = preserved_rounds;
+        let g_ref = &mut *g;
+        g_ref.auth.sync_state(&g_ref.state);
         (
             orphaned,
             same_desk,
@@ -874,9 +916,26 @@ pub async fn desk_sync_state(
         if !state.active {
             let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref rt) = *guard {
+                let stale = rt
+                    .inner
+                    .lock()
+                    .map(|inner| adjudication::should_reject_stale_sync(&inner.state, &state))
+                    .unwrap_or(false);
+                if stale {
+                    return Ok(DeskBrokerInfoDto {
+                        active: true,
+                        port: Some(rt.port),
+                        tool_path,
+                        pane_branches: HashMap::new(),
+                        pane_stats: HashMap::new(),
+                        cost_usd: None,
+                    });
+                }
                 let _ = stop_all_in(&rt.inner, "协作桌已关闭");
                 if let Ok(mut inner) = rt.inner.lock() {
+                    let inner = &mut *inner;
                     inner.state = DeskStateSnapshot::default();
+                    inner.auth.sync_state(&inner.state);
                 }
             }
             return Ok(DeskBrokerInfoDto {
@@ -1096,3 +1155,22 @@ pub async fn desk_save_summary_note(
 
 #[cfg(test)]
 mod tests;
+
+/// 后端原子改档判定（R07 / R09）：校验 `{runId, generation, grantRevision}`、验收锁与待评审只读卡，返回三级破缓存标注
+#[tauri::command]
+pub async fn desk_adjudicate_tier_change(
+    req: adjudication::TierChangeRequestDto,
+) -> Result<adjudication::TierChangeVerdictDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let inner = {
+            let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().map(|rt| rt.inner.clone())
+        };
+        let Some(inner) = inner else {
+            return Err("协作桌尚未启动，无法进行改档原子判定".into());
+        };
+        adjudication::adjudicate_tier_change_in(&inner, &req)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

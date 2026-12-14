@@ -459,54 +459,7 @@ pub async fn assistant_log_append(project_root: String, question: String, answer
     .map_err(|e| e.to_string())?
 }
 
-/// 项目群里 @ 的负责人只读答完（前端经 chat_ask_aside 问到）：记成一条成员发言，界面与项目助手的上下文都看得到
-#[tauri::command]
-pub async fn assistant_log_append_member(
-    project_root: String,
-    question: String,
-    answer: String,
-    member: MemberReplyDto,
-    cost_usd: Option<f64>,
-) -> Result<AssistantTurnDto, String> {
-    tauri::async_runtime::spawn_blocking(move || append_member_sync(&project_root, &question, &answer, member, cost_usd))
-        .await
-        .map_err(|e| e.to_string())?
-}
 
-fn append_member_sync(
-    project_root: &str,
-    question: &str,
-    answer: &str,
-    member: MemberReplyDto,
-    cost_usd: Option<f64>,
-) -> Result<AssistantTurnDto, String> {
-    let answer = truncate(&crate::sessions::redact_sensitive_text(answer.trim()), ANSWER_CAP);
-    if answer.is_empty() {
-        return Err(format!("「{}」没有回答", member.short_name));
-    }
-    let member = MemberReplyDto {
-        name: truncate(member.name.trim(), 120),
-        short_name: truncate(member.short_name.trim(), 40),
-        model_label: truncate(member.model_label.trim(), 200),
-        how: truncate(member.how.trim(), 20),
-        ask_id: truncate(member.ask_id.trim(), 80),
-        ..member
-    };
-    let turn = AssistantTurnDto {
-        at: now_fixed().to_rfc3339(),
-        question: truncate(&crate::sessions::redact_sensitive_text(question.trim()), FIELD_CAP),
-        answer,
-        connection: member.model_label.clone(),
-        basis: String::new(),
-        cost_usd,
-        dispatched: None,
-        echo_of: None,
-        proposals: None,
-        member: Some(member),
-    };
-    append_turn(project_root, turn.clone())?;
-    Ok(turn)
-}
 
 fn mark_dispatched_sync(project_root: &str, turn_at: &str, record: DispatchRecordDto) -> Result<(), String> {
     let dir = project_dir(project_root)?;
@@ -1658,6 +1611,10 @@ pub struct StreamUpdate {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<crate::ai::ai_effort::StreamRateLimit>,
 }
 
 /// 读 CLI 逐条吐出的 JSON 行，攒出「到此为止的回答」与「正在做的一步」。
@@ -1674,6 +1631,9 @@ pub(crate) struct StreamState {
     secrets: Vec<String>,
     last_text_emit: Option<std::time::Instant>,
     last_step: Option<String>,
+    thinking_tokens: u64,
+    last_thinking_step_tokens: u64,
+    pending_rate_limit: Option<crate::ai::ai_effort::StreamRateLimit>,
 }
 
 impl StreamState {
@@ -1686,6 +1646,9 @@ impl StreamState {
             secrets: crate::profiles::stored_secrets(),
             last_text_emit: None,
             last_step: None,
+            thinking_tokens: 0,
+            last_thinking_step_tokens: 0,
+            pending_rate_limit: None,
         }
     }
 
@@ -1826,6 +1789,25 @@ impl StreamState {
         let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
         let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let mut step: Option<String> = None;
+        if let Some(rl) = crate::ai::ai_effort::extract_rate_limit_event(&v) {
+            self.pending_rate_limit = Some(rl);
+        }
+        if let Some(upd) = crate::ai::ai_effort::extract_thinking_tokens(&v) {
+            match upd {
+                crate::ai::ai_effort::ThinkingTokenUpdate::Delta(d) => {
+                    self.thinking_tokens = self.thinking_tokens.saturating_add(d);
+                }
+                crate::ai::ai_effort::ThinkingTokenUpdate::Absolute(abs) => {
+                    self.thinking_tokens = self.thinking_tokens.max(abs);
+                }
+            }
+            if self.thinking_tokens >= self.last_thinking_step_tokens.saturating_add(800)
+                || (self.last_thinking_step_tokens == 0 && self.thinking_tokens >= 100)
+            {
+                self.last_thinking_step_tokens = self.thinking_tokens;
+                step = Some(crate::ai::ai_effort::format_thinking_step(self.thinking_tokens));
+            }
+        }
         let mut text_changed = false;
         // 一条消息的第一片立刻推（「在想」换成出字要跟手），后面的按 120ms 攒
         let was_empty = self.committed_text.is_empty() && self.text.is_empty();
@@ -2108,7 +2090,8 @@ impl StreamState {
                 || full.is_empty()
                 || was_empty
                 || self.last_text_emit.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_millis(120)));
-        if !text_due && step.is_none() {
+        let rate_limit = self.pending_rate_limit.take();
+        if !text_due && step.is_none() && rate_limit.is_none() {
             return None;
         }
         if text_due {
@@ -2117,6 +2100,8 @@ impl StreamState {
         Some(StreamUpdate {
             text: text_due.then(|| self.redacted(&full)),
             step: step.map(|s| self.redacted(&s)),
+            thinking_tokens: (self.thinking_tokens > 0).then_some(self.thinking_tokens),
+            rate_limit,
         })
     }
 }
@@ -2929,35 +2914,6 @@ mod tests {
         assert!(!attach_notice(&mut stale, "晚到的提示", now_fixed()));
     }
 
-    #[test]
-    fn member_replies_append_as_member_turns_and_feed_history() {
-        let tmp = std::env::temp_dir().join(format!("mesa-assistant-member-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&tmp).unwrap();
-        let _guard = crate::storage::redirect_config_root(&tmp);
-        let who = |i: u32, short: &str| MemberReplyDto {
-            step_index: i,
-            name: format!("{short}步"),
-            short_name: short.into(),
-            model_label: "Claude Code · glm-5.3".into(),
-            how: "text".into(),
-            ask_id: "ask-1".into(),
-            expert_id: None,
-        };
-        let a = append_member_sync("/p/m", "大家觉得哪里最弱？", " 检索覆盖面还行 ", who(0, "检索"), Some(0.01)).unwrap();
-        append_member_sync("/p/m", "大家觉得哪里最弱？", "精读缺 4 篇全文", who(1, "精读"), None).unwrap();
-        assert_eq!(a.answer, "检索覆盖面还行");
-        assert_eq!(a.connection, "Claude Code · glm-5.3");
-        assert!(append_member_sync("/p/m", "q", "  ", who(2, "大纲"), None).is_err(), "空回答不记");
-        let rows = assistant_log_read_sync("/p/m").unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].member.as_ref().map(|m| m.short_name.as_str()), Some("精读"));
-        assert!(rows.iter().all(|r| r.member.as_ref().is_some_and(|m| m.ask_id == "ask-1")));
-        // 旧记录没有 member 字段照常读
-        let legacy: AssistantTurnDto =
-            serde_json::from_str(r#"{"at":"2026-12-01T00:00:00+08:00","question":"q","answer":"a"}"#).unwrap();
-        assert!(legacy.member.is_none());
-        assert!(!serde_json::to_string(&legacy).unwrap().contains("member"));
-    }
 
     #[test]
     fn records_and_turns_live_per_project_in_config_dir() {
@@ -3282,4 +3238,18 @@ mod tests {
         assert_eq!(load_matching_session("/p/s", "claude-code", "p1", Some("m1"), Some("high")), None);
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn stream_state_tracks_thinking_tokens_and_rate_limit_event() {
+        let mut st = StreamState::new("/tmp/proj".into());
+        let rl_line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":"1765700000","utilization":0.82}}"#;
+        let u1 = st.handle_line(rl_line).expect("rate_limit_event emits immediately");
+        assert_eq!(u1.rate_limit.as_ref().and_then(|r| r.utilization_pct), Some(82.0));
+
+        let th_line = r#"{"type":"turn.completed","usage":{"output_tokens_details":{"reasoning_tokens":18400}}}"#;
+        let u2 = st.handle_line(th_line).expect("thinking tokens emits progress");
+        assert_eq!(u2.thinking_tokens, Some(18400));
+        assert!(u2.step.as_deref().unwrap_or("").contains("1.8 万"));
+    }
+
 }

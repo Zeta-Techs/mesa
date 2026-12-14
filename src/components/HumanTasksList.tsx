@@ -288,7 +288,7 @@ export function useHumanTasks({
     if (!registerOffer) return;
     setError(null);
     try {
-      const read = await invoke<{ config: ProjectConfigDto }>(
+      const read = await invoke<{ config: ProjectConfigDto; version?: string }>(
         "read_project_config",
         { path: projectPath },
       );
@@ -310,6 +310,7 @@ export function useHumanTasks({
             ...read.config,
             resources: [...read.config.resources, ...added],
           },
+          expectedVersion: read.version ?? null,
         });
       }
       setNote(

@@ -3341,3 +3341,40 @@ name = "文献检索"
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn write_config_at_checked_enforces_cas_version_and_prevents_stale_overwrite() {
+    let tmp = std::env::temp_dir().join(format!("mesa-cfg-cas-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. 尚无 project.toml 时版本为 "missing"，带 "missing" 首次写入成功并返回真实哈希
+    let r0 = read_config_at(&tmp);
+    assert_eq!(r0.version, CONFIG_VERSION_MISSING);
+    let mut cfg1 = r0.config.clone();
+    cfg1.topic = Some("课题初版".into());
+    let v1 = write_config_at_checked(&tmp, &cfg1, Some(&r0.version)).unwrap();
+    assert_ne!(v1, CONFIG_VERSION_MISSING);
+    assert_eq!(read_config_at(&tmp).version, v1);
+
+    // 2. 写者 A 基于 v1 更新成功 → 推进到 v2
+    let mut cfg_a = cfg1.clone();
+    cfg_a.topic = Some("写者 A 的新课题".into());
+    let v2 = write_config_at_checked(&tmp, &cfg_a, Some(&v1)).unwrap();
+    assert_ne!(v2, v1);
+
+    // 3. 写者 B 仍拿过期版本 v1 尝试写回 → 必须冲突拒写，磁盘仍保留写者 A 的内容
+    let mut cfg_b = cfg1.clone();
+    cfg_b.topic = Some("写者 B 的过期覆盖".into());
+    let err = write_config_at_checked(&tmp, &cfg_b, Some(&v1)).unwrap_err();
+    assert!(err.starts_with(CONFIG_VERSION_CONFLICT_PREFIX), "got: {err}");
+    let after = read_config_at(&tmp);
+    assert_eq!(after.config.topic.as_deref(), Some("写者 A 的新课题"));
+    assert_eq!(after.version, v2);
+
+    // 4. 写者 B 重读 v2 后再写 → 成功
+    let v3 = write_config_at_checked(&tmp, &cfg_b, Some(&after.version)).unwrap();
+    assert_ne!(v3, v2);
+    assert_eq!(read_config_at(&tmp).config.topic.as_deref(), Some("写者 B 的过期覆盖"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

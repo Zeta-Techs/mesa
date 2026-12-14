@@ -593,11 +593,12 @@ async function loadStepNextActionsSnapshot(params: {
 }
 
 async function loadPaywallListSnapshot(projectPath: string, dataWs: WorkspaceDto | undefined): Promise<PaywallListState> {
-  const candidates = dataWs
+  const liveWs = dataWs && dataWs.status === "active" && !dataWs.mergedAt ? dataWs : undefined;
+  const candidates = liveWs
     ? [
         {
-          path: `${dataWs.worktreePath}/papers/to-fetch.md`,
-          root: dataWs.worktreePath,
+          path: `${liveWs.worktreePath}/papers/to-fetch.md`,
+          root: liveWs.worktreePath,
           from: "步骤工作区",
         },
         {

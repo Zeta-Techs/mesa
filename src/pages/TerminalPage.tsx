@@ -93,6 +93,9 @@ import RightPaneOverview from "../components/RightPaneOverview";
 import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
+import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
+import { computeSpaceLayout } from "../space-layout";
 import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
@@ -1394,6 +1397,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [sessionWork.backgroundTasks],
   );
   const [tasksFocus, setTasksFocus] = useState<RightPaneTasksFocus | null>(null);
+  const [asideSignoffNotes, setAsideSignoffNotes] = useState<string[]>([]);
   const openTasksPanel = useCallback(
     (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => {
       setTasksFocus((prev) => ({
@@ -4501,6 +4505,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (
       tab &&
       !extraPaneIds.includes(id) &&
+      !collabDesk.memberPaneIds.includes(id) &&
       isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
     ) {
       if (tab.preview && tab.resumeSessionId) {
@@ -4559,6 +4564,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   doCloseTabRef.current = doCloseTab;
   const extraPaneIdsRef = useRef(extraPaneIds);
   extraPaneIdsRef.current = extraPaneIds;
+  const deskMembersRef = useRef<readonly string[]>([]);
+  deskMembersRef.current = collabDesk.memberPaneIds;
   const collectingExitedRef = useRef(new Set<string>());
   async function collectExitedTab(id: string) {
     const ptyId = statusesRef.current[id]?.ptyId;
@@ -4573,6 +4580,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         !tab ||
         id === activeIdRef.current ||
         extraPaneIdsRef.current.includes(id) ||
+        deskMembersRef.current.includes(id) ||
         draftByTabRef.current[id] ||
         !isExitedAgentTab(tab, statusesRef.current[id])
       )
@@ -5269,7 +5277,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 aria-pressed={splitActive}
                 title={
                   splitActive
-                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏并排）· 点击加栏或调整配置`
+                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏 / 建议上限 ${computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes} 栏）· 点击加栏或调整配置`
                     : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
                 }
                 aria-label="多栏协作桌"
@@ -5454,7 +5462,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           );
         })()}
         {collabDesk.barNode}
-        {peerCoord.stripNode}
+        <WorkspaceFlowStrip
+          cwd={gitPanelCwd ?? null}
+          turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
+          onOpenSignoff={() => openRightModule("research")}
+          onOpenDesk={() => setDeskLauncherOpen(true)}
+          onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
+        />
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}
@@ -6740,6 +6754,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </div>
           )}
         </div>
+
+        {/* 科研唯一签字台与任务清单模块（M1b） */}
+        {rightActive === "research" && gitPanelCwd && (
+          <RightPaneResearchSignoff
+            projectRoot={gitPanelCwd}
+            activeCwd={gitPanelCwd}
+            asideCarryNotes={asideSignoffNotes}
+            onClearAsideCarryNote={(idx) => setAsideSignoffNotes((prev) => prev.filter((_, i) => i !== idx))}
+            onInsertReworkToChat={focusedId ? (text) => conversationInsert(focusedId, text, { send: false }) : undefined}
+            onOpenWideReview={(path) => { setReviewAction(null); setReviewReturn(null); setReviewPath(path); setReviewRunId(null); }}
+          />
+        )}
 
         {/* 后台任务与本地端口模块 */}
         {rightActive === "tasks" && (

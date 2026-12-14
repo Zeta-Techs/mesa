@@ -1675,6 +1675,38 @@ export interface TaskPackDto {
   projectSettings: string[];
   /** 推荐配的 MCP（每条「名字：用途」）：只列给人看，不自动安装（2026-11-04） */
   mcp?: string[];
+  /** M3 统一「我的团」可选成员段（[[members]]） */
+  members?: PackMemberDto[];
+  /** M3 统一「我的团」可选协作桌段（[desk]） */
+  desk?: PackDeskDto | null;
+}
+
+export interface PackMemberDto {
+  id: string;
+  name: string;
+  roleInstruction: string;
+  agentId: string;
+  model: string;
+  effort: string;
+  readonly: boolean;
+  canCommand: boolean;
+}
+
+export interface PackDeskSlotDto {
+  alias: string;
+  agentId: string;
+  profileId: string;
+  model: string;
+  effort: string;
+  canCommand: boolean;
+  readonly: boolean;
+  roleInstruction: string;
+}
+
+export interface PackDeskDto {
+  mode: string;
+  allowAllCommand: boolean;
+  slots: PackDeskSlotDto[];
 }
 
 /** 我的版本基于哪个内置模板；steps 是另存时内置步骤原样，前端拿来算「内置有更新」 */
@@ -1922,6 +1954,8 @@ export interface TaskCardDto {
 export interface ProjectConfigReadDto {
   config: ProjectConfigDto;
   warnings: string[];
+  /** 当前 project.toml 内容版本哈希（未建文件时为 "missing"），写回时用于锁内 CAS 防覆盖 */
+  version?: string;
 }
 
 /** append_pipeline_steps 返回：实际追加步数 + 因步骤名重复跳过的步骤名 + 工作区改名明细 */

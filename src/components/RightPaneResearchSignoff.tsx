@@ -1,0 +1,638 @@
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  ListChecks,
+  Lock,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { IS_WINDOWS } from "../hotkeys";
+import { checkSourceLabel, isTrustedMachineCheck, type CheckItem } from "../research-checks";
+import {
+  acquireResearchPaneMount,
+  bindCandidateToLock,
+  buildBatchReworkOrder,
+  listAsideCarryNotes,
+  removeAsideCarryNote,
+  subscribeAsideCarryNotes,
+  createSignoffTargetLock,
+  isStepSavedToRoot,
+  releaseResearchPaneMount,
+  resolveLedgerReadRoots,
+  resolveLedgerWriteRoot,
+  type CandidateReceiptDto,
+  type FileSciDiffDto,
+  type SignoffTargetLock,
+} from "../research-signoff";
+import { toast } from "../toast";
+import type { ProjectConfigReadDto, WorkspaceDto } from "../types";
+
+type InnerTab = "tasks" | "signoff";
+
+interface ToFetchRow {
+  raw: string;
+  title: string;
+  done: boolean;
+}
+
+function parseSimpleToFetch(text: string): ToFetchRow[] {
+  const rows: ToFetchRow[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.trim().match(/^\d+\.\s*(✓\s*)?(.+)$/);
+    if (!m) continue;
+    rows.push({
+      raw: line.trim(),
+      done: Boolean(m[1]),
+      title: m[2].trim(),
+    });
+  }
+  return rows;
+}
+
+/**
+ * 运行页右栏「科研签字与任务」唯一工作台（M1b，2026-12-14）：
+ * - 任务与清单：读取项目步骤与 `papers/to-fetch.md`（R12：已保存步骤恒锚定项目根台账，绝不回写旧隔离副本）；
+ * - 审阅与签字：打开即锁定 `{ dataWsId, dataWsPath, versionId, candidateId }`，切换其他聊天栏绝不漂移目标；
+ * - 直接调用后端 `candidate_verify_run` + `candidate_sci_diff` 展示 Mesa 权威收据、R04 未覆盖警告与科学差异，
+ *   支持批量返工单（含侧边对话带回意见）及绑定 `expectCandidateId` 采纳合并（R06）。
+ */
+export default function RightPaneResearchSignoff({
+  projectRoot,
+  activeCwd,
+  asideCarryNotes = [],
+  onClearAsideCarryNote,
+  onInsertReworkToChat,
+  onOpenWideReview,
+}: {
+  projectRoot: string;
+  activeCwd: string;
+  asideCarryNotes?: readonly string[];
+  onClearAsideCarryNote?: (index: number) => void;
+  onInsertReworkToChat?: (prompt: string) => void;
+  onOpenWideReview?: (worktreePath: string) => void;
+}) {
+  const [innerTab, setInnerTab] = useState<InnerTab>("signoff");
+  const [mountBlockedBy, setMountBlockedBy] = useState<string | null>(null);
+  const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceDto[]>([]);
+  const [selectedStepName, setSelectedStepName] = useState<string>("");
+
+  // R12：待获取文献清单及其真实落盘根
+  const [toFetchText, setToFetchText] = useState<string | null>(null);
+  const [toFetchRoot, setToFetchRoot] = useState<string>(projectRoot);
+  const [busCarryNotes, setBusCarryNotes] = useState<readonly string[]>(() => listAsideCarryNotes());
+  useEffect(() => subscribeAsideCarryNotes(() => setBusCarryNotes(listAsideCarryNotes())), []);
+  const mergedAsideNotes = useMemo(() => [...asideCarryNotes, ...busCarryNotes], [asideCarryNotes, busCarryNotes]);
+  const [toFetchBusy, setToFetchBusy] = useState(false);
+
+  // 唯一签字台锁定对象：打开/手选步骤后固定，不随 activeCwd 聚焦漂移
+  const [lock, setLock] = useState<SignoffTargetLock | null>(null);
+  const [receipt, setReceipt] = useState<CandidateReceiptDto | null>(null);
+  const [sciDiffs, setSciDiffs] = useState<FileSciDiffDto[]>([]);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [selectedCheckIds, setSelectedCheckIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [reworkNote, setReworkNote] = useState("");
+  const [adopting, setAdopting] = useState(false);
+
+  // 同屏单挂载互锁
+  useEffect(() => {
+    const res = acquireResearchPaneMount(projectRoot, "run-right-pane");
+    setMountBlockedBy(res.granted ? null : res.owner);
+    return () => releaseResearchPaneMount(projectRoot, "run-right-pane");
+  }, [projectRoot]);
+
+  // 加载项目配置与工作区列表
+  async function loadProjectState() {
+    try {
+      const [read, wsList] = await Promise.all([
+        invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }),
+        invoke<WorkspaceDto[]>("list_workspaces").catch(() => [] as WorkspaceDto[]),
+      ]);
+      setCfgRead(read);
+      const mine = wsList.filter(
+        (w) => w.repoPath === projectRoot || w.worktreePath === activeCwd,
+      );
+      setWorkspaces(mine);
+      const firstStep = read.config.steps[0]?.name ?? "当前工作区";
+      setSelectedStepName((prev) => prev || firstStep);
+    } catch {
+      /* 非科研项目或目录不可读时静默留空 */
+    }
+  }
+
+  useEffect(() => {
+    void loadProjectState();
+  }, [projectRoot]);
+
+  const activeStep = useMemo(
+    () => cfgRead?.config.steps.find((s) => s.name === selectedStepName) ?? cfgRead?.config.steps[0] ?? null,
+    [cfgRead, selectedStepName],
+  );
+
+  const activeStepWs = useMemo(() => {
+    if (!activeStep) return workspaces.find((w) => w.status === "active") ?? null;
+    return (
+      workspaces.find((w) => w.name === activeStep.workspaceName && w.status === "active") ??
+      workspaces.find((w) => w.name === activeStep.workspaceName) ??
+      null
+    );
+  }, [activeStep, workspaces]);
+
+  const stepSaved = useMemo(
+    () =>
+      isStepSavedToRoot({
+        workspaceStatus: activeStepWs?.status ?? null,
+        mergedAt: activeStepWs?.mergedAt ?? null,
+      }),
+    [activeStepWs],
+  );
+
+  // 首次锁定签字目标（一旦锁定，切换聊天焦点栏 activeCwd 不会漂移 lock！）
+  useEffect(() => {
+    if (lock && lock.projectRoot === projectRoot) return;
+    const stepName = activeStep?.name ?? "当前候选";
+    setLock(
+      createSignoffTargetLock({
+        projectRoot,
+        stepName,
+        dataWsId: activeStepWs?.id ?? null,
+        dataWsPath: stepSaved ? null : (activeStepWs?.worktreePath ?? null),
+        versionId: activeStepWs?.branch ?? "HEAD",
+        saved: stepSaved,
+      }),
+    );
+  }, [projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
+
+  // R12：按已保存/未保存严格确定 papers/to-fetch.md 的读源顺序与写根目录
+  async function loadToFetchLedger() {
+    const readRoots = resolveLedgerReadRoots({
+      projectRoot,
+      dataWsPath: activeStepWs?.worktreePath ?? null,
+      saved: stepSaved,
+      workspaceStatus: activeStepWs?.status ?? null,
+      mergedAt: activeStepWs?.mergedAt ?? null,
+      isWindows: IS_WINDOWS,
+    });
+    const writeRoot = resolveLedgerWriteRoot({
+      projectRoot,
+      dataWsPath: activeStepWs?.worktreePath ?? null,
+      saved: stepSaved,
+      workspaceStatus: activeStepWs?.status ?? null,
+      mergedAt: activeStepWs?.mergedAt ?? null,
+    });
+    setToFetchRoot(writeRoot);
+    for (const root of readRoots) {
+      try {
+        const res = await invoke<{ text: string }>("read_research_ledger", {
+          path: `${root}/papers/to-fetch.md`,
+          root,
+        });
+        setToFetchText(res.text);
+        return;
+      } catch {
+        /* 尝试下一个候选根 */
+      }
+    }
+    setToFetchText(null);
+  }
+
+  useEffect(() => {
+    void loadToFetchLedger();
+  }, [projectRoot, activeStepWs?.worktreePath, activeStepWs?.mergedAt, stepSaved]);
+
+  async function removeToFetchEntry(title: string) {
+    if (toFetchBusy) return;
+    setToFetchBusy(true);
+    try {
+      // R12：保存后的步骤恒写项目根台账，绝不落进旧隔离副本
+      const targetRoot = resolveLedgerWriteRoot({
+        projectRoot,
+        dataWsPath: activeStepWs?.worktreePath ?? null,
+        saved: stepSaved,
+        workspaceStatus: activeStepWs?.status ?? null,
+        mergedAt: activeStepWs?.mergedAt ?? null,
+      });
+      await invoke<boolean>("drop_fetch_line", {
+        path: `${targetRoot}/papers/to-fetch.md`,
+        root: targetRoot,
+        doi: "",
+        title,
+      });
+      toast("已从项目根待获取清单移除", "info");
+      await loadToFetchLedger();
+    } catch (reason) {
+      toast(`修改待获取清单失败：${String(reason)}`, "error");
+    } finally {
+      setToFetchBusy(false);
+    }
+  }
+
+  function relockToStep(stepName: string) {
+    setSelectedStepName(stepName);
+    const step = cfgRead?.config.steps.find((s) => s.name === stepName);
+    const ws = step
+      ? workspaces.find((w) => w.name === step.workspaceName && w.status === "active") ??
+        workspaces.find((w) => w.name === step.workspaceName) ??
+        null
+      : null;
+    const saved = isStepSavedToRoot({
+      workspaceStatus: ws?.status ?? null,
+      mergedAt: ws?.mergedAt ?? null,
+    });
+    setLock(
+      createSignoffTargetLock({
+        projectRoot,
+        stepName,
+        dataWsId: ws?.id ?? null,
+        dataWsPath: saved ? null : (ws?.worktreePath ?? null),
+        versionId: ws?.branch ?? "HEAD",
+        saved,
+      }),
+    );
+    setReceipt(null);
+    setSciDiffs([]);
+    setSelectedCheckIds(new Set());
+  }
+
+  async function runIndependentVerification() {
+    if (!lock || verifying) return;
+    setVerifying(true);
+    setVerifyError(null);
+    try {
+      const candidateDir = lock.dataWsPath ?? lock.projectRoot;
+      const rec = await invoke<CandidateReceiptDto>("candidate_verify_run", {
+        projectRoot: lock.projectRoot,
+        candidateDir,
+        baseBranch: null,
+        deliverableRels: [],
+      });
+      setReceipt(rec);
+      setLock((cur) => (cur ? bindCandidateToLock(cur, rec.candidateId) : cur));
+      const changedPaths = rec.sciDiffs.map((d) => d.path);
+      if (changedPaths.length > 0) {
+        const diffs = await invoke<FileSciDiffDto[]>("candidate_sci_diff", {
+          projectRoot: lock.projectRoot,
+          candidateDir,
+          relPaths: changedPaths,
+        }).catch(() => rec.sciDiffs);
+        setSciDiffs(diffs);
+      } else {
+        setSciDiffs(rec.sciDiffs);
+      }
+    } catch (reason) {
+      setVerifyError(String(reason));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  function toggleCheck(id: string) {
+    setSelectedCheckIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function sendBatchRework() {
+    if (!lock) return;
+    const picked: CheckItem[] = (receipt?.items ?? []).filter((i) => selectedCheckIds.has(i.id));
+    const order = buildBatchReworkOrder({
+      lock,
+      selectedChecks: picked,
+      manualNote: reworkNote,
+      asideNotes: mergedAsideNotes,
+    });
+    if (!order) {
+      toast("先勾选要修改的核验条目或写一句意见", "info");
+      return;
+    }
+    onInsertReworkToChat?.(order);
+    setReworkNote("");
+    toast("已生成批量返工单并填进对话输入框", "success");
+  }
+
+  async function signAndAdoptCandidate() {
+    if (!lock || !lock.dataWsId || !receipt || adopting) return;
+    setAdopting(true);
+    try {
+      await invoke("merge_workspace", {
+        id: lock.dataWsId,
+        archive: false,
+        expectReviewedSha: lock.versionId,
+        expectDeliveryToken: null,
+        expectCandidateId: receipt.candidateId,
+      });
+      toast("已通过候选身份校验并保存进项目", "success");
+      await loadProjectState();
+    } catch (reason) {
+      toast(String(reason), "error");
+    } finally {
+      setAdopting(false);
+    }
+  }
+
+  const toFetchRows = useMemo(() => (toFetchText ? parseSimpleToFetch(toFetchText) : []), [toFetchText]);
+
+  if (mountBlockedBy) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-l3">
+        <ShieldAlert size={18} className="text-warn-text" />
+        <p>当前项目已在另一处挂载科研签字台（{mountBlockedBy}），已自动防重以避开双写冲突。</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-surface text-xs text-l1">
+      {/* 顶部分段：任务与清单 / 审阅与签字 */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+        <div className="flex items-center gap-1 rounded-md bg-inset p-0.5">
+          <button
+            type="button"
+            onClick={() => setInnerTab("tasks")}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-micro transition-colors ${
+              innerTab === "tasks" ? "bg-canvas font-medium text-l1 shadow-xs" : "text-l3 hover:text-l1"
+            }`}
+          >
+            <ListChecks size={12} />
+            任务与清单
+          </button>
+          <button
+            type="button"
+            onClick={() => setInnerTab("signoff")}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-micro transition-colors ${
+              innerTab === "signoff" ? "bg-canvas font-medium text-l1 shadow-xs" : "text-l3 hover:text-l1"
+            }`}
+          >
+            <ClipboardCheck size={12} />
+            审阅与签字
+          </button>
+        </div>
+        {lock?.dataWsPath && onOpenWideReview && (
+          <button
+            type="button"
+            onClick={() => onOpenWideReview(lock.dataWsPath!)}
+            title="展开宽工作面（多文件差异审阅）"
+            className="inline-flex items-center gap-1 rounded border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+          >
+            <ExternalLink size={11} />
+            宽屏审阅
+          </button>
+        )}
+      </div>
+
+      {innerTab === "tasks" ? (
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <div>
+            <p className="mb-1.5 text-micro font-medium text-l3">科研步骤（点选以切换签字锁定对象）</p>
+            {cfgRead?.config.steps.length ? (
+              <ul className="space-y-1">
+                {cfgRead.config.steps.map((step) => {
+                  const ws = workspaces.find((w) => w.name === step.workspaceName);
+                  const saved = isStepSavedToRoot({
+                    workspaceStatus: ws?.status ?? null,
+                    mergedAt: ws?.mergedAt ?? null,
+                  });
+                  const active = step.name === lock?.stepName;
+                  return (
+                    <li key={step.name}>
+                      <button
+                        type="button"
+                        onClick={() => relockToStep(step.name)}
+                        className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                          active ? "border-accent bg-inset text-l1" : "border-hairline hover:bg-hover text-l2"
+                        }`}
+                      >
+                        <span className="truncate font-medium">{step.name}</span>
+                        <span className="shrink-0 text-micro text-l4">
+                          {saved ? "已保存进项目根" : ws?.status === "active" ? "独立副本进行中" : "未开始"}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-micro text-l4">当前目录尚未配置科研流程步骤。</p>
+            )}
+          </div>
+
+          <div className="border-t border-hairline pt-2.5">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-micro font-medium text-l3">
+                待获取文献清单（写入根：{toFetchRoot === projectRoot ? "项目根台账" : "活跃步骤副本"}）
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadToFetchLedger()}
+                className="text-micro text-l3 hover:text-l1"
+              >
+                刷新
+              </button>
+            </div>
+            {toFetchRows.length === 0 ? (
+              <p className="text-micro text-l4">暂无待获取全文条目。</p>
+            ) : (
+              <ul className="space-y-1">
+                {toFetchRows.slice(0, 30).map((row, i) => (
+                  <li
+                    key={`${row.title}-${i}`}
+                    className="flex items-center justify-between gap-2 rounded border border-hairline px-2 py-1"
+                  >
+                    <span className={`min-w-0 flex-1 truncate ${row.done ? "line-through text-l4" : "text-l1"}`}>
+                      {row.title}
+                    </span>
+                    {!row.done && (
+                      <button
+                        type="button"
+                        disabled={toFetchBusy}
+                        onClick={() => void removeToFetchEntry(row.title)}
+                        className="shrink-0 rounded border border-field px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                      >
+                        移出
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          {/* 对象锁定条（不随当前聚焦栏漂移） */}
+          <div className="rounded-md border border-hairline bg-inset/60 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 font-medium text-l1">
+                <Lock size={11} className="text-l3" />
+                锁定签字对象：{lock?.stepName ?? "未选择"}
+              </span>
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={() => void runIndependentVerification()}
+                className="inline-flex items-center gap-1 rounded border border-field bg-canvas px-2 py-0.5 text-micro text-l1 hover:bg-hover disabled:opacity-50"
+              >
+                <RefreshCw size={11} className={verifying ? "animate-spin" : ""} />
+                {verifying ? "Mesa 独立核验中…" : "独立重跑核验"}
+              </button>
+            </div>
+            <p className="mt-1 font-mono text-micro text-l4">
+              候选指纹：{lock?.candidateId ? lock.candidateId.slice(0, 12) : "待核验"} · 目标：
+              {lock?.dataWsPath ? "隔离副本" : "项目根"}（切换其他对话栏不漂移）
+            </p>
+          </div>
+
+          {verifyError && (
+            <div className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text">
+              核验失败：{verifyError}
+            </div>
+          )}
+
+          {receipt && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between rounded-md border border-hairline px-2.5 py-1.5">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  {receipt.verdict === "all_passed" ? (
+                    <ShieldCheck size={14} className="text-ok-text" />
+                  ) : (
+                    <AlertTriangle size={14} className="text-warn-text" />
+                  )}
+                  {receipt.verdict === "all_passed"
+                    ? "Mesa 独立核验通过"
+                    : receipt.verdict === "incomplete_coverage"
+                      ? "存在未覆盖大文件（未全量通过）"
+                      : receipt.verdict === "blocked"
+                        ? "核验发现拦下项"
+                        : "存在待你判断项"}
+                </span>
+                <span className="text-micro text-l4">
+                  {receipt.trustLevel === "mesa_verified" ? "权威收据 · Mesa 核对" : "AI 自查"}
+                </span>
+              </div>
+
+              {!receipt.coverageComplete && receipt.uncoveredPaths.length > 0 && (
+                <div className="rounded-md border border-warn-border bg-warn-bg/30 px-2.5 py-1.5 text-micro text-warn-text">
+                  以下 {receipt.uncoveredPaths.length} 个文件超出扫描上限未覆盖（R04）：
+                  {receipt.uncoveredPaths.slice(0, 5).map((u) => u.path).join("、")}
+                </div>
+              )}
+
+              {receipt.items.length > 0 && (
+                <ul className="space-y-1">
+                  {receipt.items.map((item) => (
+                    <li key={item.id} className="flex items-start gap-2 rounded border border-hairline px-2 py-1.5">
+                      {item.status !== "passed" && (
+                        <input
+                          type="checkbox"
+                          checked={selectedCheckIds.has(item.id)}
+                          onChange={() => toggleCheck(item.id)}
+                          className="mt-0.5"
+                          aria-label={`勾选返工：${item.title}`}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs text-l1">{item.title}</p>
+                        <p className="text-micro text-l4">
+                          {isTrustedMachineCheck(item) ? "Mesa 核对" : checkSourceLabel(item)}
+                          {item.target?.file ? ` · ${item.target.file}` : ""}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {sciDiffs.length > 0 && (
+                <div className="space-y-1 border-t border-hairline pt-2">
+                  <p className="text-micro font-medium text-l3">科学数值与引用键变动（四段哨兵）</p>
+                  {sciDiffs.map((d) => (
+                    <div key={d.path} className="rounded border border-hairline px-2 py-1 text-micro">
+                      <p className="font-mono text-l2">{d.path}</p>
+                      {d.numbersChanged.map((c, idx) => (
+                        <p key={idx} className="text-warn-text">
+                          L{c.line} 数值变化：{c.before} → {c.after}
+                        </p>
+                      ))}
+                      {d.citationsAdded.length > 0 && (
+                        <p className="text-ok-text">新增引用：{d.citationsAdded.join(", ")}</p>
+                      )}
+                      {d.citationsRemoved.length > 0 && (
+                        <p className="text-err-text">删去引用：{d.citationsRemoved.join(", ")}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 侧边对话带回的意见 */}
+          {mergedAsideNotes.length > 0 && (
+            <div className="space-y-1 rounded-md border border-hairline bg-inset/40 p-2">
+              <p className="text-micro font-medium text-l3">侧边对话带回的意见（将并入批量返工单）</p>
+              {mergedAsideNotes.map((note, idx) => (
+                <div key={idx} className="flex items-start justify-between gap-2 text-micro text-l2">
+                  <span className="min-w-0 flex-1 break-words">{note}</span>
+                  {(idx < asideCarryNotes.length ? Boolean(onClearAsideCarryNote) : true) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (idx < asideCarryNotes.length) onClearAsideCarryNote?.(idx);
+                        else removeAsideCarryNote(idx - asideCarryNotes.length);
+                      }}
+                      className="shrink-0 text-l4 hover:text-l1"
+                    >
+                      移除
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 批量返工单 + 签字采纳 */}
+          <div className="space-y-2 border-t border-hairline pt-2">
+            <textarea
+              value={reworkNote}
+              onChange={(e) => setReworkNote(e.target.value)}
+              rows={2}
+              placeholder="补充返工修改意见（可选）…"
+              className="w-full rounded-md border border-field bg-canvas px-2 py-1.5 text-xs text-l1 placeholder:text-l4 focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={sendBatchRework}
+                className="inline-flex items-center gap-1 rounded-md border border-field px-2.5 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+              >
+                <Send size={11} />
+                生成批量返工单
+              </button>
+              {lock?.dataWsId && receipt && (
+                <button
+                  type="button"
+                  disabled={adopting || receipt.verdict === "blocked"}
+                  onClick={() => void signAndAdoptCandidate()}
+                  className="inline-flex items-center gap-1 rounded-md bg-cta-pill-bg px-2.5 py-1 text-micro font-medium text-cta-pill-text disabled:opacity-50"
+                >
+                  <CheckCircle2 size={11} />
+                  {adopting ? "校验采纳中…" : "签字并保存进项目"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

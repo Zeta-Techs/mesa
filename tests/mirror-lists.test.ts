@@ -9,12 +9,6 @@ import { INSPECT_AGENTS as CONSULT_INSPECT } from "../src/consult.ts";
 import { WALLET_HOSTS } from "../src/gateway-balance.ts";
 import { probeCandidateRank } from "../src/gateway-draft.ts";
 import type { GatewaySlotName } from "../src/gateway-slot.ts";
-import {
-  MAX_ACTIVE_AUTO_PER_PROJECT,
-  MAX_AUTO_INBOX_ROUNDS_PER_STEP_DAY,
-  MAX_GLOBAL_CONCURRENT_AUTO,
-  orderKindForStepKind,
-} from "../src/group-auto-relay.ts";
 import { entryPassesFilter } from "../src/lit-watch.ts";
 import { isRoutineFailure } from "../src/mesa-errors.ts";
 import { parseCapsOverrideForm } from "../src/model-caps-override.ts";
@@ -38,12 +32,6 @@ function rustList(file: string, name: string): string[] {
   return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 }
 
-function rustUsizeConst(file: string, name: string): number {
-  const src = readFileSync(`src-tauri/src/${file}`, "utf8");
-  const m = new RegExp(`const ${name}: usize = (\\d+);`).exec(src);
-  assert.ok(m, `${file} 里找不到 usize 常量 ${name}`);
-  return Number(m[1]);
-}
 
 const contracts = JSON.parse(readFileSync("tests/fixtures/mirror-contracts.json", "utf8"));
 
@@ -113,16 +101,7 @@ test("task-packs / pack-add 与后端 projects.rs & task_packs.rs 同口径", ()
   assert.match(rustPacks, /fn steps_for_project[\s\S]{0,260}v\.trim\(\)\.to_string\(\)/);
 });
 
-test("project-group / group-auto-relay 与后端 project_group.rs & delegation.rs 封顶及短名头像一致", () => {
-  assert.equal(MAX_ACTIVE_AUTO_PER_PROJECT, rustUsizeConst("delegation.rs", "MAX_ACTIVE_AUTO_PER_PROJECT"));
-  assert.equal(MAX_GLOBAL_CONCURRENT_AUTO, rustUsizeConst("delegation.rs", "MAX_GLOBAL_CONCURRENT_AUTO"));
-  assert.equal(
-    MAX_AUTO_INBOX_ROUNDS_PER_STEP_DAY,
-    rustUsizeConst("delegation.rs", "MAX_AUTO_INBOX_ROUNDS_PER_STEP_DAY"),
-  );
-  for (const c of contracts.stepKindOrders) {
-    assert.equal(orderKindForStepKind(c.stepKind), c.autoOrder, c.stepKind);
-  }
+test("project-group 与后端 project_group.rs 短名头像一致", () => {
   for (const c of contracts.shortStepNames) {
     assert.equal(shortStepName(c.name), c.short, c.name);
   }

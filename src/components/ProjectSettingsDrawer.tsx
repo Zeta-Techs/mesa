@@ -383,6 +383,7 @@ function SettingsBasicSection({
       await invoke("write_project_config", {
         path: projectPath,
         config: { ...latest.config, topic: next || null },
+        expectedVersion: latest.version ?? null,
       });
       setTopic(next);
       setEditingTopic(false);

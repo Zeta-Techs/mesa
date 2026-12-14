@@ -2,7 +2,7 @@
 
 use super::questions::{AnswerRequestBody, AskRequestBody, DEFAULT_ASK_TIMEOUT_SECS};
 use super::support::{discovery_path, DiscoveryRecord, SendRequestBody};
-use super::{DEFAULT_WAIT_TIMEOUT_SECS, TAB_ENV};
+use super::{DEFAULT_WAIT_TIMEOUT_SECS, TOKEN_ENV};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -140,16 +140,15 @@ fn read_discovery() -> Result<DiscoveryRecord, String> {
     serde_json::from_str(&raw).map_err(|e| format!("读取协作桌连接信息失败: {e}"))
 }
 
-fn caller_identity() -> (Option<String>, Option<String>) {
-    let tab = std::env::var(TAB_ENV)
+fn pane_token_from_env() -> Result<String, String> {
+    std::env::var(TOKEN_ENV)
         .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var(crate::image_gen_chat::TAB_ENV).ok().filter(|s| !s.trim().is_empty()))
-        .or_else(|| std::env::var("CCODE_TAB_ID").ok().filter(|s| !s.trim().is_empty()));
-    let cwd = std::env::current_dir()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned());
-    (tab, cwd)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "当前终端缺少 Mesa 栏位专属协作令牌（MESA_DESK_TOKEN），请从 Mesa 协作桌内的对话栏位调用"
+                .to_string()
+        })
 }
 
 const DESK_USAGE: &str = "用法（Mesa 多栏协作桌跨栏指挥工具）：
@@ -181,10 +180,16 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (tab_id, cwd) = caller_identity();
+    let pane_token = match pane_token_from_env() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
 
     match sub {
-        "list" => match loopback_http_json(rec.port, &rec.token, "GET", "/list", tab_id.as_deref(), cwd.as_deref(), None, 15) {
+        "list" => match loopback_http_json(rec.port, &pane_token, "GET", "/list", None, None, None, 15) {
             Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 let mode = val.get("mode").and_then(|v| v.as_str()).unwrap_or("confirm");
                 let paused = val.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -314,7 +319,7 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             if let Some(ref f) = file_filter {
                 path.push_str(&format!("&file={}", url_encode_simple(f)));
             }
-            match loopback_http_json(rec.port, &rec.token, "GET", &path, tab_id.as_deref(), cwd.as_deref(), None, 25) {
+            match loopback_http_json(rec.port, &pane_token, "GET", &path, None, None, None, 25) {
                 Ok((_, val)) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                     let alias = val.get("alias").and_then(|v| v.as_str()).unwrap_or(&target);
                     let status = val.get("status").and_then(|v| v.as_str()).unwrap_or("");
@@ -474,11 +479,11 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             };
             match loopback_http_json(
                 rec.port,
-                &rec.token,
+                &pane_token,
                 "POST",
                 "/send",
-                tab_id.as_deref(),
-                cwd.as_deref(),
+                None,
+                None,
                 Some(&body),
                 read_timeout,
             ) {
@@ -587,11 +592,11 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             };
             match loopback_http_json(
                 rec.port,
-                &rec.token,
+                &pane_token,
                 "POST",
                 "/ask",
-                tab_id.as_deref(),
-                cwd.as_deref(),
+                None,
+                None,
                 Some(&body),
                 read_timeout,
             ) {
@@ -669,11 +674,11 @@ pub(crate) fn helper_desk_cli(args: &[String]) -> i32 {
             .unwrap_or_default();
             match loopback_http_json(
                 rec.port,
-                &rec.token,
+                &pane_token,
                 "POST",
                 "/answer",
-                tab_id.as_deref(),
-                cwd.as_deref(),
+                None,
+                None,
                 Some(&body),
                 15,
             ) {

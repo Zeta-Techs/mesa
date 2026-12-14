@@ -1,0 +1,1185 @@
+//! 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14）：
+//! - 统一计算科研候选身份（Git 工作树树哈希 + 派生产物哈希 + 项目共享输入哈希；非 Git 目录全量扫描并显式列出超限未覆盖大文件）。
+//! - 守住 R04（非 Git 含大型科研数据文件时明确标记未覆盖项，绝不宣称「全部核验通过」）。
+//! - 守住 R05（独立在 Rust 内重跑内置核验器，把权威收据写进 Mesa 私有配置目录而非 AI 可写的 `.ccode/checks/`，标 `trustLevel = "mesa_verified"`）。
+//! - 守住 R06（核验后候选或共享输入改动哪怕 1 字节，候选身份立即改变，旧收据与旧签字立即失效，Rust 采纳门拒绝沿用）。
+
+use crate::research_record::CheckItem;
+use crate::sci_diff::{
+    classify_file_attribution, compute_sci_diff, extract_citations, sci_doc_kind,
+    split_two_columns, FileAttributionInput, FileSciDiff, TurnOrigin, TwoColumnAttributionDto,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+pub(crate) const RECEIPT_TRUST_MESA_VERIFIED: &str = "mesa_verified";
+pub(crate) const CANDIDATE_STALE_CODE: &str = "CANDIDATE_STALE";
+pub(crate) const CANDIDATE_RECEIPT_MISSING_CODE: &str = "CANDIDATE_RECEIPT_MISSING";
+
+pub(crate) const DEFAULT_MAX_NON_GIT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_NON_GIT_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_NON_GIT_FILES: usize = 2_000;
+
+/// 共享项目输入清单：候选核验所依赖的项目根台账/引文库/证据文件，任一变化都会改变候选身份（防共享输入漂移）
+const SHARED_INPUT_RELS: &[&str] = &[
+    "references.bib",
+    "papers/included.json",
+    "papers/included.md",
+    "manuscript/evidence.json",
+    "data/fields.json",
+    "cleaning/fields.json",
+    "numbers.json",
+    ".ccode/project.toml",
+];
+
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    ".ccode",
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".nuxt",
+    ".cache",
+];
+
+#[derive(Debug, Clone)]
+pub(crate) struct CandidateScanPolicy {
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+    pub max_files: usize,
+}
+
+impl Default for CandidateScanPolicy {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: DEFAULT_MAX_NON_GIT_FILE_BYTES,
+            max_total_bytes: DEFAULT_MAX_NON_GIT_TOTAL_BYTES,
+            max_files: DEFAULT_MAX_NON_GIT_FILES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncoveredFile {
+    pub path: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateIdentity {
+    pub candidate_id: String,
+    /// `"git"` | `"non_git"`
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_tree_hash: Option<String>,
+    #[serde(default)]
+    pub file_hashes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub deliverable_hashes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub shared_input_hashes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub uncovered_paths: Vec<UncoveredFile>,
+    pub coverage_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateReceipt {
+    pub schema_version: u32,
+    /// 权威收据可信级别：仅允许 `"mesa_verified"`
+    pub trust_level: String,
+    pub candidate_id: String,
+    pub identity: CandidateIdentity,
+    /// `"all_passed"` | `"needs_human"` | `"blocked"` | `"incomplete_coverage"`
+    pub verdict: String,
+    pub coverage_complete: bool,
+    #[serde(default)]
+    pub uncovered_paths: Vec<UncoveredFile>,
+    #[serde(default)]
+    pub items: Vec<CheckItem>,
+    #[serde(default)]
+    pub sci_diffs: Vec<FileSciDiff>,
+    #[serde(default)]
+    pub attribution: TwoColumnAttributionDto,
+    pub verified_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CandidateSignature {
+    pub candidate_id: String,
+    pub receipt_candidate_id: String,
+    pub signed_at: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn hash_file_bounded(path: &Path, max_bytes: u64) -> Result<Result<String, UncoveredFile>, String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            return Ok(Err(UncoveredFile {
+                path: path.to_string_lossy().replace('\\', "/"),
+                reason: format!("unreadable:{e}"),
+                size_bytes: None,
+            }));
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Ok(Err(UncoveredFile {
+            path: path.to_string_lossy().replace('\\', "/"),
+            reason: "symlink_skipped".into(),
+            size_bytes: Some(meta.len()),
+        }));
+    }
+    if meta.len() > max_bytes {
+        return Ok(Err(UncoveredFile {
+            path: path.to_string_lossy().replace('\\', "/"),
+            reason: "exceeds_file_size_limit".into(),
+            size_bytes: Some(meta.len()),
+        }));
+    }
+    let mut file = fs::File::open(path).map_err(|e| format!("读取文件失败（{}）：{e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 32 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败（{}）：{e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > max_bytes {
+            return Ok(Err(UncoveredFile {
+                path: path.to_string_lossy().replace('\\', "/"),
+                reason: "exceeds_file_size_limit".into(),
+                size_bytes: Some(total),
+            }));
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(Ok(format!("{:x}", hasher.finalize())))
+}
+
+fn run_git_capture(dir: &Path, args: &[&str], extra_env: Option<(&str, &Path)>) -> Option<String> {
+    let git = crate::agents::resolve_binary("git")?;
+    let mut cmd = crate::process::background_command(&git);
+    cmd.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(args);
+    if let Some((k, v)) = extra_env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// 用私有临时 GIT_INDEX_FILE 计算工作树完整快照树哈希（包含未提交与未跟踪文件），绝不触碰真实 `.git/index`
+fn git_worktree_tree_hash(dir: &Path) -> Result<String, String> {
+    let git = crate::agents::resolve_binary("git").ok_or("找不到 git，无法计算候选树哈希")?;
+    let idx_path = std::env::temp_dir().join(format!(
+        "mesa-cand-idx-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _cleanup = TempFileGuard(idx_path.clone());
+    // 从 HEAD 起底，再把全部工作树改动写入私有临时索引
+    let _ = crate::process::background_command(&git)
+        .current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_INDEX_FILE", &idx_path)
+        .args(["read-tree", "HEAD"])
+        .output();
+    let add = crate::process::background_command(&git)
+        .current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_INDEX_FILE", &idx_path)
+        .args(["add", "-A", "--", "."])
+        .output()
+        .map_err(|e| format!("扫描候选工作树失败：{e}"))?;
+    if !add.status.success() {
+        return Err(format!(
+            "扫描候选工作树失败：{}",
+            String::from_utf8_lossy(&add.stderr).trim()
+        ));
+    }
+    let tree = crate::process::background_command(&git)
+        .current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_INDEX_FILE", &idx_path)
+        .args(["write-tree"])
+        .output()
+        .map_err(|e| format!("生成候选树哈希失败：{e}"))?;
+    if !tree.status.success() {
+        return Err(format!(
+            "生成候选树哈希失败：{}",
+            String::from_utf8_lossy(&tree.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&tree.stdout).trim().to_string())
+}
+
+struct TempFileGuard(PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn normalize_rel(raw: &str) -> String {
+    raw.trim()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_string()
+}
+
+fn walk_non_git_files(
+    root: &Path,
+    cur: &Path,
+    policy: &CandidateScanPolicy,
+    file_hashes: &mut BTreeMap<String, String>,
+    uncovered: &mut Vec<UncoveredFile>,
+    total_bytes: &mut u64,
+) -> Result<(), String> {
+    let mut entries: Vec<_> = fs::read_dir(cur)
+        .map_err(|e| format!("扫描目录失败（{}）：{e}", cur.display()))?
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                uncovered.push(UncoveredFile {
+                    path: rel,
+                    reason: format!("unreadable:{e}"),
+                    size_bytes: None,
+                });
+                continue;
+            }
+        };
+        if meta.file_type().is_symlink() {
+            uncovered.push(UncoveredFile {
+                path: rel,
+                reason: "symlink_skipped".into(),
+                size_bytes: Some(meta.len()),
+            });
+            continue;
+        }
+        if meta.is_dir() {
+            walk_non_git_files(root, &path, policy, file_hashes, uncovered, total_bytes)?;
+            continue;
+        }
+        if file_hashes.len() >= policy.max_files {
+            uncovered.push(UncoveredFile {
+                path: rel,
+                reason: "exceeds_file_count_limit".into(),
+                size_bytes: Some(meta.len()),
+            });
+            continue;
+        }
+        if meta.len() > policy.max_file_bytes {
+            uncovered.push(UncoveredFile {
+                path: rel,
+                reason: "exceeds_file_size_limit".into(),
+                size_bytes: Some(meta.len()),
+            });
+            continue;
+        }
+        if *total_bytes + meta.len() > policy.max_total_bytes {
+            uncovered.push(UncoveredFile {
+                path: rel,
+                reason: "exceeds_total_budget".into(),
+                size_bytes: Some(meta.len()),
+            });
+            continue;
+        }
+        match hash_file_bounded(&path, policy.max_file_bytes)? {
+            Ok(hash) => {
+                *total_bytes += meta.len();
+                file_hashes.insert(rel, hash);
+            }
+            Err(mut u) => {
+                u.path = rel;
+                uncovered.push(u);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 计算科研候选与产物身份（含共享输入身份 + 非 Git 超大文件未覆盖列表 R04）
+pub(crate) fn compute_candidate_identity(
+    project_root: &Path,
+    candidate_dir: &Path,
+    base_branch: Option<&str>,
+    deliverable_rels: &[String],
+    policy: &CandidateScanPolicy,
+) -> Result<CandidateIdentity, String> {
+    if !candidate_dir.is_dir() {
+        return Err("候选目录不存在，无法计算候选身份".into());
+    }
+    let is_git = run_git_capture(candidate_dir, &["rev-parse", "--is-inside-work-tree"], None)
+        .is_some_and(|v| v == "true");
+
+    let mut uncovered_paths = Vec::new();
+    let mut file_hashes = BTreeMap::new();
+    let (kind, base_commit, head_commit, worktree_tree_hash) = if is_git {
+        let head = run_git_capture(candidate_dir, &["rev-parse", "HEAD"], None);
+        let base = base_branch.and_then(|b| run_git_capture(project_root, &["rev-parse", b], None));
+        let tree = git_worktree_tree_hash(candidate_dir)?;
+        ("git".to_string(), base, head, Some(tree))
+    } else {
+        let mut total = 0u64;
+        walk_non_git_files(
+            candidate_dir,
+            candidate_dir,
+            policy,
+            &mut file_hashes,
+            &mut uncovered_paths,
+            &mut total,
+        )?;
+        ("non_git".to_string(), None, None, None)
+    };
+
+    // 显式派生产物（含 gitignored 渲染 PDF / 图表 / 数据成品）逐一入哈希；超限记入 uncovered_paths
+    let mut deliverable_hashes = BTreeMap::new();
+    for raw in deliverable_rels {
+        let rel = normalize_rel(raw);
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+        let full = candidate_dir.join(&rel);
+        if !full.exists() {
+            deliverable_hashes.insert(rel, "missing".into());
+            continue;
+        }
+        match hash_file_bounded(&full, policy.max_file_bytes)? {
+            Ok(h) => {
+                deliverable_hashes.insert(rel, h);
+            }
+            Err(mut u) => {
+                u.path = rel;
+                uncovered_paths.push(u);
+            }
+        }
+    }
+
+    // 共享输入身份（项目根台账 / 引文库 / 证据文件 / 配置）
+    let mut shared_input_hashes = BTreeMap::new();
+    for &rel in SHARED_INPUT_RELS {
+        let full = if project_root.join(rel).is_file() {
+            project_root.join(rel)
+        } else if candidate_dir.join(rel).is_file() {
+            candidate_dir.join(rel)
+        } else {
+            continue;
+        };
+        match hash_file_bounded(&full, policy.max_file_bytes)? {
+            Ok(h) => {
+                shared_input_hashes.insert(rel.to_string(), h);
+            }
+            Err(mut u) => {
+                u.path = rel.to_string();
+                uncovered_paths.push(u);
+            }
+        }
+    }
+
+    uncovered_paths.sort_by(|a, b| a.path.cmp(&b.path));
+    let coverage_complete = uncovered_paths.is_empty();
+
+    let mut ident = CandidateIdentity {
+        candidate_id: String::new(),
+        kind,
+        base_commit,
+        head_commit,
+        worktree_tree_hash,
+        file_hashes,
+        deliverable_hashes,
+        shared_input_hashes,
+        uncovered_paths,
+        coverage_complete,
+    };
+    let canonical = serde_json::to_vec(&ident).map_err(|e| format!("序列化候选身份失败：{e}"))?;
+    ident.candidate_id = sha256_hex(&canonical);
+    Ok(ident)
+}
+
+// ===== 内置确定性独立核验器（不读 AI 可写的 .ccode/checks/） =====
+
+fn parse_bibtex_keys(bib_text: &str) -> (BTreeSet<String>, Vec<String>) {
+    let mut keys = BTreeSet::new();
+    let mut dupes = Vec::new();
+    for line in bib_text.lines() {
+        let t = line.trim();
+        if !t.starts_with('@') {
+            continue;
+        }
+        let Some(brace) = t.find('{') else { continue };
+        let entry_type = t[1..brace].trim().to_ascii_lowercase();
+        if matches!(entry_type.as_str(), "comment" | "preamble" | "string") {
+            continue;
+        }
+        let after = &t[brace + 1..];
+        let key = after.split([',', ' ', '\t']).next().unwrap_or("").trim();
+        if key.is_empty() {
+            continue;
+        }
+        if !keys.insert(key.to_string()) {
+            dupes.push(key.to_string());
+        }
+    }
+    (keys, dupes)
+}
+
+fn collect_sci_docs(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(cur) else { return };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let p = e.path();
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        if p.is_dir() {
+            collect_sci_docs(root, &p, out);
+        } else if sci_doc_kind(&p).is_some() {
+            out.push(p);
+        }
+    }
+}
+
+fn mesa_item(id: &str, kind: &str, status: &str, title: String, file: Option<String>, detail: Option<String>) -> CheckItem {
+    CheckItem {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        status: status.to_string(),
+        title,
+        target: file.map(|f| crate::research_record::CheckTarget { file: f, line: None }),
+        evidence: detail.map(|d| crate::research_record::CheckEvidence {
+            source: None,
+            quote: None,
+            page: None,
+            detail: Some(d),
+        }),
+        checker: "mesa".into(),
+        at: crate::sessions::now_iso(),
+        trust_level: RECEIPT_TRUST_MESA_VERIFIED.into(),
+    }
+}
+
+fn receipt_file_path(receipt_base: &Path, project_root: &Path, candidate_id: &str) -> PathBuf {
+    let proj_key = sha256_hex(crate::paths::path_key(&project_root.to_string_lossy()).as_bytes());
+    let short_proj = &proj_key[..16];
+    receipt_base.join(short_proj).join(format!("{candidate_id}.json"))
+}
+
+pub(crate) fn default_receipt_base() -> Result<PathBuf, String> {
+    let root = crate::storage::config_root().ok_or("找不到 Mesa 配置目录，无法定位核验收据库")?;
+    Ok(root.join("candidate-receipts"))
+}
+
+/// 在 Mesa 内部独立重跑内置核验器并落盘权威收据（绝不信任工作区 `.ccode/checks/*.jsonl`）
+pub(crate) fn verify_candidate_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+    candidate_dir: &Path,
+    base_branch: Option<&str>,
+    deliverable_rels: &[String],
+    policy: &CandidateScanPolicy,
+) -> Result<CandidateReceipt, String> {
+    let identity = compute_candidate_identity(
+        project_root,
+        candidate_dir,
+        base_branch,
+        deliverable_rels,
+        policy,
+    )?;
+
+    let mut items: Vec<CheckItem> = Vec::new();
+    let mut sci_diffs: Vec<FileSciDiff> = Vec::new();
+    let mut attributed = Vec::new();
+
+    // 1. 收集引文库（候选优先，回落项目根）
+    let bib_path = if candidate_dir.join("references.bib").is_file() {
+        Some(candidate_dir.join("references.bib"))
+    } else if project_root.join("references.bib").is_file() {
+        Some(project_root.join("references.bib"))
+    } else {
+        None
+    };
+    let bib_keys = if let Some(bp) = &bib_path {
+        let text = fs::read_to_string(bp).unwrap_or_default();
+        let (keys, dupes) = parse_bibtex_keys(&text);
+        for d in dupes {
+            items.push(mesa_item(
+                &format!("BIB-DUP-{d}"),
+                "citation_duplicate",
+                "blocked",
+                format!("references.bib 存在重复引用键 @{d}"),
+                Some("references.bib".into()),
+                None,
+            ));
+        }
+        Some(keys)
+    } else {
+        None
+    };
+
+    // 2. 扫描科研稿件（.md / .qmd / .tex）：校验引用键并计算与基准版的科学差异
+    let mut docs = Vec::new();
+    collect_sci_docs(candidate_dir, candidate_dir, &mut docs);
+    for doc in &docs {
+        let rel = doc
+            .strip_prefix(candidate_dir)
+            .unwrap_or(doc)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(after_text) = fs::read_to_string(doc) else { continue };
+        let cited = extract_citations(doc, &after_text);
+        if let Some(ref keys) = bib_keys {
+            for k in &cited {
+                if !keys.contains(k) {
+                    items.push(mesa_item(
+                        &format!("REF-MISSING-{k}"),
+                        "citation_resolve",
+                        "blocked",
+                        format!("引用键 @{k} 在 references.bib 中找不到"),
+                        Some(rel.clone()),
+                        None,
+                    ));
+                }
+            }
+            if !cited.is_empty() && cited.iter().all(|k| keys.contains(k)) {
+                items.push(mesa_item(
+                    &format!("REF-OK-{rel}"),
+                    "citation_resolve",
+                    "passed",
+                    format!("{rel} 中全部 {} 个引用键均已在 references.bib 解析", cited.len()),
+                    Some(rel.clone()),
+                    None,
+                ));
+            }
+        }
+        // 与项目根基准版比对科学差异（数字与引用键变化）
+        let before_text = if project_root != candidate_dir {
+            fs::read_to_string(project_root.join(&rel)).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if before_text != after_text {
+            let diff = compute_sci_diff(Path::new(&rel), &before_text, &after_text);
+            if !diff.citations_added.is_empty()
+                || !diff.citations_removed.is_empty()
+                || !diff.numbers_added.is_empty()
+                || !diff.numbers_removed.is_empty()
+                || !diff.numbers_changed.is_empty()
+            {
+                sci_diffs.push(diff);
+            }
+            let turn_origin = if crate::paths::same_path(
+                &project_root.to_string_lossy(),
+                &candidate_dir.to_string_lossy(),
+            ) {
+                TurnOrigin::MainWritableTurn
+            } else {
+                TurnOrigin::SubSessionCandidate
+            };
+            attributed.push(classify_file_attribution(&FileAttributionInput {
+                path: rel,
+                origin: turn_origin,
+                snapshot_before_send: true,
+                dirty_before_turn: false,
+                pre_turn_hash: Some(sha256_hex(before_text.as_bytes())),
+                post_turn_hash: Some(sha256_hex(after_text.as_bytes())),
+                external_edit_during_turn: false,
+                uncovered_by_scan: false,
+            }));
+        }
+    }
+
+    // 3. R04：若存在超限未覆盖的大文件或不可读文件，显式标记未覆盖项，绝不宣称「全部核验通过」
+    for u in &identity.uncovered_paths {
+        items.push(mesa_item(
+            &format!("COV-UNCOVERED-{}", u.path),
+            "coverage_incomplete",
+            "needs_human",
+            format!("未覆盖文件：{}（{}）", u.path, u.reason),
+            Some(u.path.clone()),
+            u.size_bytes.map(|b| format!("文件大小 {b} 字节，超出离线扫描上限，未纳入哈希与核验覆盖")),
+        ));
+        let uncovered_origin = if crate::paths::same_path(
+            &project_root.to_string_lossy(),
+            &candidate_dir.to_string_lossy(),
+        ) {
+            TurnOrigin::MainWritableTurn
+        } else {
+            TurnOrigin::SubSessionCandidate
+        };
+        attributed.push(classify_file_attribution(&FileAttributionInput {
+            path: u.path.clone(),
+            origin: uncovered_origin,
+            snapshot_before_send: true,
+            dirty_before_turn: false,
+            pre_turn_hash: None,
+            post_turn_hash: None,
+            external_edit_during_turn: false,
+            uncovered_by_scan: true,
+        }));
+    }
+
+    let has_blocked = items.iter().any(|i| i.status == "blocked");
+    let has_needs_human = items.iter().any(|i| i.status == "needs_human");
+    let verdict = if !identity.coverage_complete {
+        "incomplete_coverage"
+    } else if has_blocked {
+        "blocked"
+    } else if has_needs_human {
+        "needs_human"
+    } else {
+        "all_passed"
+    };
+
+    let receipt = CandidateReceipt {
+        schema_version: 1,
+        trust_level: RECEIPT_TRUST_MESA_VERIFIED.into(),
+        candidate_id: identity.candidate_id.clone(),
+        identity,
+        verdict: verdict.into(),
+        coverage_complete: verdict != "incomplete_coverage",
+        uncovered_paths: Vec::new(),
+        items,
+        sci_diffs,
+        attribution: split_two_columns(attributed),
+        verified_at: crate::sessions::now_iso(),
+    };
+    let mut receipt = receipt;
+    receipt.uncovered_paths = receipt.identity.uncovered_paths.clone();
+    receipt.coverage_complete = receipt.identity.coverage_complete;
+
+    let path = receipt_file_path(receipt_base, project_root, &receipt.candidate_id);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建权威核验收据目录失败：{e}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(&receipt).map_err(|e| format!("序列化核验收据失败：{e}"))?;
+    crate::storage::atomic_write(&path, &bytes, true)?;
+    Ok(receipt)
+}
+
+pub(crate) fn load_receipt_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+    candidate_id: &str,
+) -> Option<CandidateReceipt> {
+    let path = receipt_file_path(receipt_base, project_root, candidate_id);
+    let text = fs::read_to_string(&path).ok()?;
+    let receipt: CandidateReceipt = serde_json::from_str(&text).ok()?;
+    if receipt.trust_level != RECEIPT_TRUST_MESA_VERIFIED || receipt.candidate_id != candidate_id {
+        return None;
+    }
+    Some(receipt)
+}
+
+/// 校验用户签字是否绑定当前实时候选身份（R06）
+pub(crate) fn assert_signature_matches_candidate(
+    sig: &CandidateSignature,
+    live: &CandidateIdentity,
+) -> Result<(), String> {
+    if sig.candidate_id != live.candidate_id || sig.receipt_candidate_id != live.candidate_id {
+        return Err(format!(
+            "{CANDIDATE_STALE_CODE}: 候选在签字后再次发生修改，旧签字已失效（期望 {}，当前 {}）",
+            sig.candidate_id, live.candidate_id
+        ));
+    }
+    Ok(())
+}
+
+/// R06 采纳门硬复核：实时重算候选身份并与权威收据双向核对；任一字节变动立刻拒绝沿用旧收据/旧签字
+pub(crate) fn assert_candidate_receipt_fresh(
+    receipt_base: &Path,
+    project_root: &Path,
+    candidate_dir: &Path,
+    base_branch: Option<&str>,
+    deliverable_rels: &[String],
+    expect_candidate_id: &str,
+    signature: Option<&CandidateSignature>,
+    policy: &CandidateScanPolicy,
+) -> Result<CandidateReceipt, String> {
+    let expect = expect_candidate_id.trim();
+    if expect.is_empty() {
+        return Err(format!("{CANDIDATE_RECEIPT_MISSING_CODE}: 缺少期望候选身份"));
+    }
+    let live = compute_candidate_identity(
+        project_root,
+        candidate_dir,
+        base_branch,
+        deliverable_rels,
+        policy,
+    )?;
+    if live.candidate_id != expect {
+        return Err(format!(
+            "{CANDIDATE_STALE_CODE}: 已核验候选再次发生修改，旧核验收据与旧签字立即失效，请重新核验后再采纳（期望 {}，当前 {}）",
+            expect, live.candidate_id
+        ));
+    }
+    if let Some(sig) = signature {
+        assert_signature_matches_candidate(sig, &live)?;
+    }
+    let receipt = load_receipt_in_base(receipt_base, project_root, expect).ok_or_else(|| {
+        format!("{CANDIDATE_RECEIPT_MISSING_CODE}: 找不到当前候选的可信 Mesa 核验收据，拒绝放行")
+    })?;
+    if receipt.identity.candidate_id != live.candidate_id {
+        return Err(format!(
+            "{CANDIDATE_STALE_CODE}: 核验收据候选指纹与当前快照不匹配，已拒绝沿用"
+        ));
+    }
+    Ok(receipt)
+}
+
+/// 供 `workspaces.rs` 合并门直接调用的终审复核入口
+pub(crate) fn verify_merge_candidate_gate(
+    repo: &Path,
+    worktree_path: &Path,
+    base_branch: &str,
+    deliverable_rels: &[String],
+    expect_candidate_id: &str,
+) -> Result<CandidateReceipt, String> {
+    let base = default_receipt_base()?;
+    assert_candidate_receipt_fresh(
+        &base,
+        repo,
+        worktree_path,
+        Some(base_branch),
+        deliverable_rels,
+        expect_candidate_id,
+        None,
+        &CandidateScanPolicy::default(),
+    )
+}
+
+
+/// 前端签字台触发 Mesa 独立重跑内置核验器并落盘权威收据（R04/R05/R06）
+#[tauri::command]
+pub async fn candidate_verify_run(
+    project_root: String,
+    candidate_dir: String,
+    base_branch: Option<String>,
+    deliverable_rels: Option<Vec<String>>,
+) -> Result<CandidateReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
+        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
+        let base = default_receipt_base()?;
+        let delivs = deliverable_rels.unwrap_or_default();
+        verify_candidate_in_base(
+            &base,
+            &proj,
+            &cand,
+            base_branch.as_deref(),
+            &delivs,
+            &CandidateScanPolicy::default(),
+        )
+    })
+    .await
+    .map_err(|e| format!("核验任务异常：{e}"))?
+}
+
+/// 前端签字台按路径拉取候选与项目根基准版之间的 `.md/.tex/.qmd` 科学结构化差异
+#[tauri::command]
+pub async fn candidate_sci_diff(
+    project_root: String,
+    candidate_dir: String,
+    rel_paths: Vec<String>,
+) -> Result<Vec<FileSciDiff>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
+        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
+        let mut diffs = Vec::new();
+        for raw in rel_paths {
+            let rel = normalize_rel(&raw);
+            if rel.is_empty() || rel.contains("..") {
+                continue;
+            }
+            let target = cand.join(&rel);
+            if sci_doc_kind(&target).is_none() || !target.is_file() {
+                continue;
+            }
+            let after_text = fs::read_to_string(&target).unwrap_or_default();
+            let before_text = if proj != cand {
+                fs::read_to_string(proj.join(&rel)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            diffs.push(compute_sci_diff(Path::new(&rel), &before_text, &after_text));
+        }
+        Ok(diffs)
+    })
+    .await
+    .map_err(|e| format!("科学差异任务异常：{e}"))?
+}
+
+/// 列出指定项目落盘在 Mesa 私有核验收据库里的权威候选收据（严格过滤 `trust_level == "mesa_verified"`，绝不读 AI 可写目录）。
+pub(crate) fn list_receipts_for_project_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Vec<CandidateReceipt> {
+    let proj_key = sha256_hex(crate::paths::path_key(&project_root.to_string_lossy()).as_bytes());
+    let dir = receipt_base.join(&proj_key[..16]);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&p) {
+            if let Ok(receipt) = serde_json::from_str::<CandidateReceipt>(&text) {
+                if receipt.trust_level == RECEIPT_TRUST_MESA_VERIFIED {
+                    out.push(receipt);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.verified_at.cmp(&b.verified_at));
+    out
+}
+
+fn esc_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+pub(crate) fn render_candidate_evidence_html_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Option<String> {
+    let list = list_receipts_for_project_in_base(receipt_base, project_root);
+    if list.is_empty() {
+        return None;
+    }
+    let mut html = String::from(
+        "<h2>可核验候选版本与权威收据（Mesa 独立重跑）</h2>\
+         <p class=\"muted\">以下候选指纹与核验收据均由 Mesa 在只读隔离目录独立重跑落盘（不包含 AI 自查记录，不含任何密钥或旧授权凭证）。</p>\
+         <table><tr><th>核验时间</th><th>候选编号</th><th>形态</th><th>裁决</th><th>覆盖完整</th><th>科学差异文件数</th></tr>",
+    );
+    for r in &list {
+        let short_id: String = r.candidate_id.chars().take(16).collect();
+        let cov = if r.coverage_complete {
+            "完整覆盖".to_string()
+        } else {
+            format!("未完整（{} 项未覆盖）", r.uncovered_paths.len())
+        };
+        html.push_str(&format!(
+            "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc_html(&r.verified_at.chars().take(19).collect::<String>().replace('T', " ")),
+            esc_html(&short_id),
+            esc_html(&r.identity.kind),
+            esc_html(&r.verdict),
+            esc_html(&cov),
+            r.sci_diffs.len(),
+        ));
+    }
+    html.push_str("</table>");
+    Some(html)
+}
+
+pub(crate) fn render_candidate_evidence_html(project_root: &Path) -> Option<String> {
+    let base = default_receipt_base().ok()?;
+    render_candidate_evidence_html_in_base(&base, project_root)
+}
+
+pub(crate) fn render_candidate_evidence_markdown_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Option<String> {
+    let list = list_receipts_for_project_in_base(receipt_base, project_root);
+    if list.is_empty() {
+        return None;
+    }
+    let mut md = String::from(
+        "\n\n## 可追候选核验证据（Mesa 权威收据）\n\n\
+         | 核验时间 | 候选编号 | 形态 | 裁决 | 覆盖状态 | 科学差异文件数 |\n\
+         |---|---|---|---|---|---|\n",
+    );
+    for r in &list {
+        let short_id: String = r.candidate_id.chars().take(16).collect();
+        let cov = if r.coverage_complete {
+            "完整".to_string()
+        } else {
+            format!("{} 项未覆盖", r.uncovered_paths.len())
+        };
+        md.push_str(&format!(
+            "| {} | `{}` | {} | {} | {} | {} |\n",
+            r.verified_at.chars().take(19).collect::<String>().replace('T', " "),
+            short_id,
+            r.identity.kind,
+            r.verdict,
+            cov,
+            r.sci_diffs.len(),
+        ));
+    }
+    Some(md)
+}
+
+pub(crate) fn render_candidate_evidence_markdown(project_root: &Path) -> Option<String> {
+    let base = default_receipt_base().ok()?;
+    render_candidate_evidence_markdown_in_base(&base, project_root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("mesa-cand-{tag}-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn r04_non_git_project_with_large_data_marks_uncovered_and_never_claims_all_passed() {
+        let proj = temp_dir("r04-proj");
+        let receipts = temp_dir("r04-receipts");
+        fs::create_dir_all(proj.join("manuscript")).unwrap();
+        fs::create_dir_all(proj.join("data")).unwrap();
+        fs::write(proj.join("references.bib"), "@article{Smith2024,\n  title={Demo}\n}\n").unwrap();
+        fs::write(proj.join("manuscript/draft.md"), "Valid citation [@Smith2024].\n").unwrap();
+        // 写一个超出测试上限（1 KB）的大型科研数据文件
+        fs::write(proj.join("data/raw_spectrum.bin"), vec![0x42u8; 4096]).unwrap();
+
+        let policy = CandidateScanPolicy {
+            max_file_bytes: 1024,
+            max_total_bytes: 1024 * 1024,
+            max_files: 500,
+        };
+        let receipt = verify_candidate_in_base(&receipts, &proj, &proj, None, &[], &policy).unwrap();
+        assert_eq!(receipt.trust_level, RECEIPT_TRUST_MESA_VERIFIED);
+        assert!(!receipt.coverage_complete, "含超限大文件时 coverage_complete 必须为 false");
+        assert_ne!(receipt.verdict, "all_passed", "绝不能宣称全部核验通过");
+        assert_eq!(receipt.verdict, "incomplete_coverage");
+        assert!(
+            receipt.uncovered_paths.iter().any(|u| u.path == "data/raw_spectrum.bin" && u.reason == "exceeds_file_size_limit"),
+            "必须明确列出未覆盖的大文件：{:?}",
+            receipt.uncovered_paths
+        );
+        assert!(
+            receipt.items.iter().any(|i| i.kind == "coverage_incomplete" && i.status == "needs_human"),
+            "核验清单必须包含未覆盖项提醒"
+        );
+        assert!(
+            receipt.attribution.needs_review.iter().any(|f| f.path == "data/raw_spectrum.bin" && f.unknown_source_badge),
+            "未覆盖文件归入需要审阅且带来源不明标记"
+        );
+
+        let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+
+    #[test]
+    fn r05_workspace_ai_self_check_cannot_substitute_for_mesa_authoritative_receipt() {
+        let proj = temp_dir("r05-proj");
+        let receipts = temp_dir("r05-receipts");
+        fs::create_dir_all(proj.join(".ccode/checks")).unwrap();
+        fs::create_dir_all(proj.join("manuscript")).unwrap();
+        // AI 在工作区里伪造“全部通过”，但正文里实际引用了不存在的 @Ghost2026
+        fs::write(
+            proj.join(".ccode/checks/cite-refs.jsonl"),
+            r#"{"id":"C1","kind":"citation_resolve","status":"passed","title":"AI 声称全部通过","checker":"mesa","trustLevel":"mesa_verified"}"#,
+        )
+        .unwrap();
+        fs::write(proj.join("references.bib"), "@article{Real2024,\n  title={Real}\n}\n").unwrap();
+        fs::write(proj.join("manuscript/draft.md"), "Claim [@Ghost2026].\n").unwrap();
+
+        let receipt = verify_candidate_in_base(
+            &receipts,
+            &proj,
+            &proj,
+            None,
+            &[],
+            &CandidateScanPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(receipt.trust_level, RECEIPT_TRUST_MESA_VERIFIED);
+        assert_eq!(receipt.verdict, "blocked", "Mesa 独立重跑必须拦下缺失键，绝不采信工作区 AI 自查");
+        assert!(receipt.items.iter().any(|i| i.id == "REF-MISSING-Ghost2026" && i.status == "blocked"));
+
+        let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+
+    #[test]
+    fn r06_post_verification_modification_invalidates_receipt_and_signature_immediately() {
+        let proj = temp_dir("r06-proj");
+        let receipts = temp_dir("r06-receipts");
+        fs::create_dir_all(proj.join("manuscript")).unwrap();
+        fs::create_dir_all(proj.join("output")).unwrap();
+        fs::write(proj.join("references.bib"), "@article{Smith2024,\n  title={Demo}\n}\n").unwrap();
+        fs::write(proj.join("manuscript/draft.md"), "Result is 2.35 eV [@Smith2024].\n").unwrap();
+        fs::write(proj.join("output/fig1.svg"), "<svg>v1</svg>").unwrap();
+
+        let deliverables = vec!["output/fig1.svg".to_string()];
+        let policy = CandidateScanPolicy::default();
+        let receipt = verify_candidate_in_base(&receipts, &proj, &proj, None, &deliverables, &policy).unwrap();
+        assert_eq!(receipt.verdict, "all_passed");
+
+        let sig = CandidateSignature {
+            candidate_id: receipt.candidate_id.clone(),
+            receipt_candidate_id: receipt.candidate_id.clone(),
+            signed_at: crate::sessions::now_iso(),
+            note: "人工签字通过".into(),
+        };
+
+        // 1. 未改动时：采纳门放行
+        assert!(assert_candidate_receipt_fresh(
+            &receipts,
+            &proj,
+            &proj,
+            None,
+            &deliverables,
+            &receipt.candidate_id,
+            Some(&sig),
+            &policy,
+        )
+        .is_ok());
+
+        // 2. 候选正文改动 1 字节 → 旧收据与旧签字立即失效
+        fs::write(proj.join("manuscript/draft.md"), "Result is 2.36 eV [@Smith2024].\n").unwrap();
+        let err1 = assert_candidate_receipt_fresh(
+            &receipts,
+            &proj,
+            &proj,
+            None,
+            &deliverables,
+            &receipt.candidate_id,
+            Some(&sig),
+            &policy,
+        )
+        .unwrap_err();
+        assert!(err1.contains(CANDIDATE_STALE_CODE), "正文改动后必须报过期：{err1}");
+
+        // 3. 还原正文、改派生产物 1 字节 → 同样立即失效
+        fs::write(proj.join("manuscript/draft.md"), "Result is 2.35 eV [@Smith2024].\n").unwrap();
+        fs::write(proj.join("output/fig1.svg"), "<svg>v2</svg>").unwrap();
+        let err2 = assert_candidate_receipt_fresh(
+            &receipts,
+            &proj,
+            &proj,
+            None,
+            &deliverables,
+            &receipt.candidate_id,
+            Some(&sig),
+            &policy,
+        )
+        .unwrap_err();
+        assert!(err2.contains(CANDIDATE_STALE_CODE), "派生产物改动后必须报过期：{err2}");
+
+        // 4. 还原派生产物、改共享输入 references.bib → 同样立即失效
+        fs::write(proj.join("output/fig1.svg"), "<svg>v1</svg>").unwrap();
+        fs::write(proj.join("references.bib"), "@article{Smith2024,\n  title={Changed}\n}\n").unwrap();
+        let err3 = assert_candidate_receipt_fresh(
+            &receipts,
+            &proj,
+            &proj,
+            None,
+            &deliverables,
+            &receipt.candidate_id,
+            Some(&sig),
+            &policy,
+        )
+        .unwrap_err();
+        assert!(err3.contains(CANDIDATE_STALE_CODE), "共享输入改动后必须报过期：{err3}");
+
+        // 5. 直接拿旧签字比对新实时身份也必须失败
+        let live_now = compute_candidate_identity(&proj, &proj, None, &deliverables, &policy).unwrap();
+        assert!(assert_signature_matches_candidate(&sig, &live_now).is_err());
+
+        let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+
+    #[test]
+    fn r06_git_candidate_post_verification_edit_invalidates_receipt_without_touching_real_index() {
+        let Some(git) = crate::agents::resolve_binary("git") else { return };
+        let proj = temp_dir("r06-git");
+        let receipts = temp_dir("r06-git-receipts");
+        let run_g = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&proj)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{:?}", String::from_utf8_lossy(&out.stderr));
+        };
+        run_g(&["init", "-q", "-b", "main"]);
+        fs::create_dir_all(proj.join("manuscript")).unwrap();
+        fs::write(proj.join("references.bib"), "@article{Li2025,
+  title={VN}
+}
+").unwrap();
+        fs::write(proj.join("manuscript/draft.md"), "Adsorption energy is 2.35 eV [@Li2025].
+").unwrap();
+        run_g(&["add", "-A"]);
+        run_g(&["commit", "-qm", "init"]);
+
+        let policy = CandidateScanPolicy::default();
+        let receipt = verify_candidate_in_base(&receipts, &proj, &proj, Some("main"), &[], &policy).unwrap();
+        assert_eq!(receipt.identity.kind, "git");
+        assert!(receipt.identity.worktree_tree_hash.is_some());
+        assert_eq!(receipt.verdict, "all_passed");
+
+        // 未改动时通过
+        assert!(assert_candidate_receipt_fresh(&receipts, &proj, &proj, Some("main"), &[], &receipt.candidate_id, None, &policy).is_ok());
+
+        // 核验后在工作树追加哪怕 1 行未提交修改 → 立即失效
+        fs::write(proj.join("manuscript/draft.md"), "Adsorption energy is 2.99 eV [@Li2025].
+").unwrap();
+        let err = assert_candidate_receipt_fresh(&receipts, &proj, &proj, Some("main"), &[], &receipt.candidate_id, None, &policy).unwrap_err();
+        assert!(err.contains(CANDIDATE_STALE_CODE), "Git 工作树改动后旧收据必须立即失效：{err}");
+
+        let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+}

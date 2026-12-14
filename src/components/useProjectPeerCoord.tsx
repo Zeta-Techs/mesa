@@ -7,11 +7,9 @@ import {
   buildLatePeerArrivalNotice,
   selectUnannouncedPeers,
   type PeerCoordSnapshotDto,
-  type PeerHeldMailDto,
 } from "../project-peer-coord";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
-import ProjectPeerCoordStrip, { type DeliveredPeerMailNotice } from "./ProjectPeerCoordStrip";
 
 interface TakenMailBatchDto {
   ids: string[];
@@ -55,8 +53,8 @@ export function useProjectPeerCoord({
   surfaceModeRef,
   defaultSurfaceRef,
   fsChangeTick,
-  setActiveId,
-  prefillToTab,
+  setActiveId: _setActiveId,
+  prefillToTab: _prefillToTab,
   toast,
 }: {
   visible: boolean;
@@ -84,8 +82,6 @@ export function useProjectPeerCoord({
   const helpDeliveryTick = useAppStore((s) => s.helpDeliveryTick);
 
   const [snapshot, setSnapshot] = useState<PeerCoordSnapshotDto | null>(null);
-  const [deliveredByTab, setDeliveredByTab] = useState<Record<string, DeliveredPeerMailNotice>>({});
-  const [dismissedSharedRoots, setDismissedSharedRoots] = useState<Record<string, boolean>>({});
   const [wakeTick, setWakeTick] = useState(0);
 
   // 记录每个标签已经向 AI 通报过的同伴 runId，避免每轮重复塞提示词
@@ -166,15 +162,7 @@ export function useProjectPeerCoord({
         if (res.error) {
           await invoke("mail_requeue", { ids: got.ids }).catch(() => {});
         } else if (got.peerSenders.length > 0) {
-          setDeliveredByTab((prev) => ({
-            ...prev,
-            [tabId]: {
-              tabId,
-              senders: got.peerSenders,
-              atMs: Date.now(),
-            },
-          }));
-        }
+          }
       }
     } finally {
       mailBusyRef.current = false;
@@ -279,80 +267,8 @@ export function useProjectPeerCoord({
     return notice ? `${notice}${text}` : text;
   }, [splitActive]);
 
-  const findOpenTabForRun = useCallback(
-    (runId: string): string | null => {
-      for (const [tid, st] of Object.entries(statuses)) {
-        if (st?.runId === runId && tabs.some((t) => t.id === tid)) {
-          return tid;
-        }
-      }
-      return null;
-    },
-    [statuses, tabs],
-  );
-
-  const handleSendCoordNote = useCallback(
-    (peerRunId: string, peerLabel: string, files: readonly string[]) => {
-      const peerTabId = findOpenTabForRun(peerRunId);
-      const fileList = files.slice(0, 4).join("、");
-      const draft = `同项目另一段对话也正在处理 ${fileList}，麻烦先和「${snapshot?.meLabel || "隔壁对话"}」用 peek claim / tell 对齐一下各自负责的文件边界，避免互相覆盖。`;
-      if (peerTabId) {
-        setActiveId(peerTabId);
-        prefillToTab(peerTabId, draft);
-        toast(`已切到「${peerLabel}」并填好边界协调说明，确认后回车即可发送`, "info");
-        return;
-      }
-      void invoke("mail_send", { toRun: peerRunId, text: draft })
-        .then(() => {
-          toast(`已给「${peerLabel}」发出边界协调留话，对方空闲时自动送达`, "success");
-        })
-        .catch((e) => toast(String(e), "warning"));
-    },
-    [findOpenTabForRun, prefillToTab, setActiveId, snapshot?.meLabel, toast],
-  );
-
-  const handleReleaseHeldMail = useCallback(
-    (mail: PeerHeldMailDto) => {
-      void invoke("mail_release", { a: mail.fromRun, b: mail.toRun })
-        .then(() => {
-          toast("已放行协调留话，正在继续投递", "success");
-          void drainMailAndHelp();
-        })
-        .catch((e) => toast(String(e), "warning"));
-    },
-    [drainMailAndHelp, toast],
-  );
-
-  const stripNode =
-    !splitActive && activeProjectRoot ? (
-      <ProjectPeerCoordStrip
-        peers={snapshot?.peers ?? []}
-        overlappingFiles={snapshot?.overlappingFiles ?? []}
-        heldMails={snapshot?.heldMails ?? []}
-        deliveredNotice={deliveredByTab[activeId] ?? null}
-        sharedHintDismissed={Boolean(dismissedSharedRoots[activeProjectRoot])}
-        findOpenTabForRun={findOpenTabForRun}
-        onJumpToTab={(tid) => setActiveId(tid)}
-        onSendCoordNote={handleSendCoordNote}
-        onReleaseHeldMail={handleReleaseHeldMail}
-        onDismissDelivered={() =>
-          setDeliveredByTab((prev) => {
-            const next = { ...prev };
-            delete next[activeId];
-            return next;
-          })
-        }
-        onDismissSharedHint={() =>
-          setDismissedSharedRoots((prev) => ({
-            ...prev,
-            [activeProjectRoot]: true,
-          }))
-        }
-      />
-    ) : null;
 
   return {
-    stripNode,
     wrapOutgoingPrompt,
   };
 }

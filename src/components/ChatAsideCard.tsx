@@ -62,6 +62,7 @@ import {
 } from "../chat-aside";
 import type { MesaCommand } from "../composer-assist";
 import { createImeLock } from "../ime-guard";
+import { formatAsideCarryToSignoff, pushAsideCarryNote } from "../research-signoff";
 import { useAppStore } from "../store";
 import type { ChatMessageDto } from "../types";
 import AgentIcon from "./AgentIcon";
@@ -159,6 +160,7 @@ export function useChatAside({
   onSummaryChange,
   onInsertToMain,
   onPromoteToMain,
+  onCarryToSignoff,
   onReturnFocus,
 }: {
   sessionId: string | null;
@@ -190,6 +192,8 @@ export function useChatAside({
   onInsertToMain: (text: string) => void;
   /** 把当前侧边讨论升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
   onPromoteToMain?: (payload: AsidePromotePayload) => void;
+  /** M1b：将本条侧边复核结论带回科研签字台批注/批量返工单 */
+  onCarryToSignoff?: (note: string) => void;
   /** 收起右侧分栏后把焦点还给主输入框 */
   onReturnFocus: () => void;
 }) {
@@ -727,6 +731,7 @@ export function useChatAside({
       onCollapse={collapsePane}
       onAsk={(q) => void askInThread(activeThread.id, q)}
       onInsertToMain={onInsertToMain}
+      onCarryToSignoff={onCarryToSignoff ?? ((note) => pushAsideCarryNote(note))}
       onPromoteToMain={
         onPromoteToMain
           ? (seedText, title) =>
@@ -927,6 +932,7 @@ function ChatAsidePane({
   onCollapse,
   onAsk,
   onInsertToMain,
+  onCarryToSignoff,
   onPromoteToMain,
 }: {
   agentId: string | null;
@@ -951,6 +957,7 @@ function ChatAsidePane({
   onCollapse: () => void;
   onAsk: (question: string) => void;
   onInsertToMain: (text: string) => void;
+  onCarryToSignoff?: (note: string) => void;
   onPromoteToMain?: (seedText: string, title: string) => void;
 }) {
   // 每条线程各自保留未发送草稿，切页签不丢刚打一半的字
@@ -1323,6 +1330,17 @@ function ChatAsidePane({
                         <CornerDownLeft size={12} strokeWidth={1.8} aria-hidden="true" />
                         <span>带入主输入框</span>
                       </button>
+                      {onCarryToSignoff && (
+                        <button
+                          type="button"
+                          onClick={() => onCarryToSignoff(formatAsideCarryToSignoff({ question: turn.question, answer: turn.answer }))}
+                          title="把这条侧边意见带回右侧科研签字台，返工时一并附给 AI"
+                          aria-label="带回签字台"
+                          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-hover hover:text-l1"
+                        >
+                          <span>带回签字台</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

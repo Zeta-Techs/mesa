@@ -152,7 +152,9 @@ import {
 import {
   checkpointSessionKey,
   countCheckpointUserTurns,
+  isUsablePreSendCheckpoint,
   mergeCheckpoints,
+  PRE_SEND_SNAPSHOT_BUDGET_MS,
   shouldCaptureCheckpointForPrompt,
   type CheckpointEntry,
 } from "../turn-checkpoints";
@@ -1841,21 +1843,31 @@ export const TerminalView = memo(function TerminalView({
     };
   }, [linkedSessionId, tabId]);
 
-  /** 发送前为当前工作区拍摄一帧轻量检查点（失败或超时静默跳过，绝不阻断发送或拖慢气泡上屏） */
-  async function captureTurnCheckpoint(promptText: string, turnIndex: number, maxWaitMs = 400) {
+  /** 发送前在 900ms 同步预算内拍摄检查点；只读讨论跳过（0ms），超时放行且迟到回执永久作废（R03） */
+  async function captureTurnCheckpoint(
+    promptText: string,
+    turnIndex: number,
+    maxWaitMs = PRE_SEND_SNAPSHOT_BUDGET_MS,
+    captureMode: "native_pre_send" | "session_segment" = "native_pre_send",
+  ) {
     if (permission === "discuss") return;
     const dir = cwdRef.current?.trim();
     if (!dir || !shouldCaptureCheckpointForPrompt(promptText)) return;
     const key = checkpointSessionKey({ sessionId: linkedSessionIdRef.current, tabId });
     if (!key) return;
+    let timedOut = false;
+    const budgetMs = maxWaitMs > 0 ? maxWaitMs : PRE_SEND_SNAPSHOT_BUDGET_MS;
     const task = invoke<CheckpointEntry>("checkpoint_capture", {
       sessionKey: key,
       turnIndex,
       label: promptText,
       cwd: dir,
+      budgetMs,
+      captureMode,
     })
       .then((entry) => {
-        if (entry) setCheckpoints((prev) => mergeCheckpoints(prev, [entry]));
+        if (timedOut) return null;
+        if (entry && isUsablePreSendCheckpoint(entry)) setCheckpoints((prev) => mergeCheckpoints(prev, [entry]));
         return entry;
       })
       .catch(() => null);
@@ -1865,7 +1877,7 @@ export const TerminalView = memo(function TerminalView({
     }
     await Promise.race<CheckpointEntry | null>([
       task,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), maxWaitMs)),
+      new Promise<null>((resolve) => setTimeout(() => { timedOut = true; resolve(null); }, maxWaitMs + 50)),
     ]);
   }
   const lastSendAtRef = useRef(0);
@@ -7843,7 +7855,7 @@ export const TerminalView = memo(function TerminalView({
     const turnIndex = convTurnCountRef.current;
     armPtyWorking();
     const shown = showOptimisticUserMessage(item.text, false);
-    await captureTurnCheckpoint(item.text, turnIndex, 400);
+    await captureTurnCheckpoint(item.text, turnIndex, PRE_SEND_SNAPSHOT_BUDGET_MS, "native_pre_send");
     const result = await sendViaChannel(item.text);
     if (result.error) {
       disarmPtyWorking();
@@ -8035,7 +8047,7 @@ export const TerminalView = memo(function TerminalView({
       // 气泡先出、再往终端里写（要等 CLI 能收键、多行正文还要等 0.65 秒才按提交）：输入框一清空，这句就在对话里了，
       // 不留一段「哪儿都看不见」的空当（2026-10-25 用户：发送不够丝滑）。没写进去再撤掉
       const shown = showOptimisticUserMessage(message, queued);
-      await captureTurnCheckpoint(message, turnIndex, 400);
+      await captureTurnCheckpoint(message, turnIndex, PRE_SEND_SNAPSHOT_BUDGET_MS, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
       if (/^[/!]\S/.test(message)) {
         slashBaselineRef.current.set(shown, screenLines());
         slashMenuOwnerRef.current = { sent: shown, at: Date.now() };
@@ -8054,7 +8066,7 @@ export const TerminalView = memo(function TerminalView({
     }
 
     // 冷启动 / 恢复会话：CLI 进程拉起与首轮握手本身需 1~2 秒，检查点与 launch 并行执行，0ms 额外阻塞气泡上屏与建 Run
-    void captureTurnCheckpoint(message, convTurnCountRef.current, 0);
+    void captureTurnCheckpoint(message, convTurnCountRef.current, 0, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
     // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：聊天框继续沿用最后一个会话，而不是启动新上下文。
     if (!running && (shellActive || exited) && lastResumeRef.current) {
       const early = showEarlyBubble(message);

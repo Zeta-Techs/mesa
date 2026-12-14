@@ -30,7 +30,10 @@ import {
   type DeskPaneSnapshot,
   type DeskReplyItem,
   type SavedDeskPreset,
+  DESK_STALL_WARN_MS,
+  deskStallWarnMsForEffort,
 } from "../src/collab-desk.ts";
+import { deskSlotsToPackDesk, mergePackAndLegacyDeskPresets } from "../src/space-layout.ts";
 import {
   buildDeskWorktreeBranch,
   computePaneFlexLayout,
@@ -507,4 +510,47 @@ test("6 项核心 Bug 回归：sinceIndex 防串旧回复、中文分支防撞�
   assert.ok(summaryMd.includes("$0.48"));
   assert.ok(summaryMd.includes("#1 Agy → Codex"));
   assert.ok(summaryMd.includes("[✅ 机械核验通过 · 验收命令退出码 0]"));
+});
+
+test("deskStallWarnMsForEffort：高思考档按档放大静默预警阈值，避免 xhigh/max 90 秒误报卡死", () => {
+  assert.equal(deskStallWarnMsForEffort(null), DESK_STALL_WARN_MS);
+  assert.equal(deskStallWarnMsForEffort("low"), 90_000);
+  assert.equal(deskStallWarnMsForEffort("medium"), 120_000);
+  assert.equal(deskStallWarnMsForEffort("high"), 240_000);
+  assert.equal(deskStallWarnMsForEffort("xhigh"), 480_000);
+  assert.equal(deskStallWarnMsForEffort("max"), 600_000);
+});
+
+test("M3 统一我的团：pack.toml [desk] 优先于旧 localStorage 常用桌并按名去重", () => {
+  const packDesk = deskSlotsToPackDesk("confirm", false, [
+    { alias: "主控", agentId: "claude-code", profileId: "p1", model: "claude-opus-5-5", effort: "high", canCommand: true, readonly: false },
+    { alias: "执行", agentId: "codex", profileId: "p2", model: "gpt-6.2-sol", effort: "max", canCommand: false, readonly: false },
+  ]);
+  const merged = mergePackAndLegacyDeskPresets(
+    [
+      {
+        id: "pk-dft",
+        name: "DFT攻关桌",
+        description: "",
+        version: 1,
+        createdAt: "",
+        updatedAt: "",
+        params: [],
+        steps: [],
+        skills: [],
+        imported: false,
+        scripts: [],
+        projectSettings: [],
+        desk: packDesk,
+      },
+    ],
+    [
+      { id: "legacy-1", name: "DFT攻关桌", mode: "auto", allowAllCommand: true, slots: [] },
+      { id: "legacy-2", name: "旧常用桌", mode: "confirm", allowAllCommand: false, slots: [] },
+    ],
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, "pack:pk-dft");
+  assert.equal(merged[0].slots[1].effort, "max");
+  assert.equal(merged[1].id, "legacy-2");
 });

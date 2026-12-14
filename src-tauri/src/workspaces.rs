@@ -1932,6 +1932,7 @@ fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
 }
 
 /// ensure_no_active_tasks 透传给归档阶段：merge 成功后、worktree remove 前复查运行中任务
+#[cfg(test)]
 fn merge_impl_with_guard(
     conn: &Connection,
     id: &str,
@@ -1939,6 +1940,26 @@ fn merge_impl_with_guard(
     ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
     expect_reviewed_sha: Option<&str>,
     expect_delivery_token: Option<&str>,
+) -> Result<WorkspaceMergeResultDto, String> {
+    merge_impl_with_guard_checked(
+        conn,
+        id,
+        archive,
+        ensure_no_active_tasks,
+        expect_reviewed_sha,
+        expect_delivery_token,
+        None,
+    )
+}
+
+fn merge_impl_with_guard_checked(
+    conn: &Connection,
+    id: &str,
+    archive: bool,
+    ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
+    expect_reviewed_sha: Option<&str>,
+    expect_delivery_token: Option<&str>,
+    expect_candidate_id: Option<&str>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let w = get_workspace(conn, id)?;
     let repo = live_repo_for(&w);
@@ -2156,34 +2177,6 @@ fn merge_impl_with_guard(
             w.base_branch, w.base_branch
         ));
     }
-    let dirty = run_git_porcelain(
-        &repo,
-        &["status", "--porcelain", "--untracked-files=all"],
-        Duration::from_secs(30),
-    )?;
-    let dirty = dirty
-        .lines()
-        .filter(|line| !crate::review_contract::is_untracked_ledger_file(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !dirty.is_empty() {
-        // porcelain 前两列是状态码，第三列起是路径；列出前 5 个帮用户定位
-        let lines: Vec<&str> = dirty.lines().collect();
-        let names = lines
-            .iter()
-            .take(5)
-            .map(|l| l.get(3..).unwrap_or(l))
-            .collect::<Vec<_>>()
-            .join("、");
-        let suffix = if lines.len() > 5 {
-            format!(" 等 {} 个文件", lines.len())
-        } else {
-            String::new()
-        };
-        return Err(format!(
-            "主文件夹里还有没保存的改动（{names}{suffix}），请先在评审页「提交主文件夹的改动…」再保存进项目"
-        ));
-    }
     let uncommitted = run_git(
         Path::new(&w.worktree_path),
         &["diff", "--name-only", "HEAD", "--"],
@@ -2198,6 +2191,34 @@ fn merge_impl_with_guard(
         &repo,
         expect_delivery_token.ok_or("请先打开并核对非 Git 产物评审，再合并")?,
     )?;
+    let copy_paths: Vec<String> = review
+        .files
+        .iter()
+        .filter(|f| f.disposition == "copy")
+        .map(|f| f.path.clone())
+        .collect();
+    let main_writable_busy = crate::runs::has_active_writable_run_in(&repo.to_string_lossy()).unwrap_or(false);
+    let trial_guard = match trial_merge::plan_dirty_merge(
+        &repo,
+        &w.base_branch,
+        &tip,
+        &copy_paths,
+        main_writable_busy,
+    )? {
+        trial_merge::DirtyMergePlan::Clean => None,
+        trial_merge::DirtyMergePlan::SafeTrialMerge(g) => Some(g),
+        trial_merge::DirtyMergePlan::RejectCleanGate(msg) => return Err(msg),
+    };
+    if let Some(cid) = expect_candidate_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let deliverable_rels: Vec<String> = review.files.iter().map(|f| f.path.clone()).collect();
+        crate::candidate_checks::verify_merge_candidate_gate(
+            &repo,
+            Path::new(&w.worktree_path),
+            &w.base_branch,
+            &deliverable_rels,
+            cid,
+        )?;
+    }
 
     // 保护路径：验收合并必须让被保护路径保持主仓原样。git 无法只按路径部分合并，
     // 任务分支改动了被保护路径时拒绝合并并说明，由人先去工作区撤掉这些改动
@@ -2295,10 +2316,18 @@ fn merge_impl_with_guard(
     save_delivery_pending(&w.id, &pending)?;
     // 应用内自动 merge commit 必须绕过用户全局 commit.gpgsign：无头环境调 gpg 会卡住或失败
     let ident = crate::git_info::commit_identity_args(&repo);
+    if let Some(ref guard) = trial_guard {
+        trial_merge::reverify_before_merge(&repo, guard)?;
+    }
     let mut merge_args: Vec<&str> = ident.iter().map(String::as_str).collect();
     merge_args.extend(["-c", "commit.gpgsign=false", "merge", "--no-ff", &tip]);
     let mut log = match run_git(&repo, &merge_args, Duration::from_secs(60)) {
-        Ok(out) => out,
+        Ok(out) => {
+            if let Some(ref guard) = trial_guard {
+                trial_merge::verify_dirty_files_intact(&repo, guard)?;
+            }
+            out
+        }
         Err(e) => {
             let files = run_git(
                 &repo,
@@ -2312,13 +2341,15 @@ fn merge_impl_with_guard(
                 Duration::from_secs(10),
             )
             .is_ok();
-            let abort_note = if merge_in_progress {
+            let abort_note: String = if let Some(ref guard) = trial_guard {
+                trial_merge::recover_failed_dirty_merge(&repo, guard)
+            } else if merge_in_progress {
                 match run_git(&repo, &["merge", "--abort"], Duration::from_secs(30)) {
-                    Ok(_) => "已自动回退，主仓库保持干净",
-                    Err(_) => "自动回退失败，请立即在主仓库执行 git merge --abort",
+                    Ok(_) => "已自动回退，主仓库保持干净".into(),
+                    Err(_) => "自动回退失败，请立即在主仓库执行 git merge --abort".into(),
                 }
             } else {
-                "未进入合并状态，主仓库未留下 merge 过程"
+                "未进入合并状态，主仓库未留下 merge 过程".into()
             };
             if run_git(
                 &repo,
@@ -5047,6 +5078,7 @@ pub async fn merge_workspace(
     archive: bool,
     expect_reviewed_sha: Option<String>,
     expect_delivery_token: Option<String>,
+    expect_candidate_id: Option<String>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let manager = manager.inner().clone();
     let (out, paths) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
@@ -5057,13 +5089,14 @@ pub async fn merge_workspace(
         if archive {
             ensure_idle(&w.worktree_path)?; // 快速预检；归档内部在移除 worktree 前还会复查
         }
-        let out = merge_impl_with_guard(
+        let out = merge_impl_with_guard_checked(
             &conn,
             &id,
             archive,
             &ensure_idle,
             expect_reviewed_sha.as_deref(),
             expect_delivery_token.as_deref(),
+            expect_candidate_id.as_deref(),
         )?;
         Ok((out, (w.worktree_path, w.repo_path, w.name)))
     })
@@ -6386,6 +6419,7 @@ pub async fn read_artifacts_manifest(repo_path: String) -> Result<Vec<ArtifactEn
 }
 
 mod delivery_gc;
+mod trial_merge;
 pub(crate) use delivery_gc::prune_stale_delivery_reviews_at_startup;
 pub mod doctor;
 #[cfg(test)]

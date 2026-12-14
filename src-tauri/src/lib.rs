@@ -184,7 +184,10 @@ mod chat_channel;
 mod context_breakdown;
 mod reader;
 mod research_quality;
+mod candidate_checks;
+mod recovery_tickets;
 mod research_record;
+mod sci_diff;
 mod figure_evidence;
 mod research_export;
 mod research_profile;
@@ -931,6 +934,11 @@ pub fn run() {
             research_quality::research_get_acceptance,
             research_quality::research_upstream_acceptances,
             research_record::research_checks_read,
+            candidate_checks::candidate_verify_run,
+            candidate_checks::candidate_sci_diff,
+            recovery_tickets::recovery_ticket_schedule,
+            recovery_tickets::recovery_ticket_list,
+            recovery_tickets::recovery_ticket_resolve,
             research_record::research_run_producer,
             research_export::research_record_read,
             research_export::research_export,
@@ -1111,7 +1119,6 @@ pub fn run() {
             project_mail::mail_list,
             project_mail::mail_take,
             project_mail::mail_requeue,
-            project_mail::mail_release,
             project_mail::mail_send,
             project_mail::mail_watch_dirs,
             peek::coord::project_peer_coord_snapshot,
@@ -1122,29 +1129,14 @@ pub fn run() {
             project_assistant::project_assistant_cancel,
             project_assistant::assistant_missing_paths,
             project_group::project_group_overview,
-            project_group::project_group_thread,
-            project_group::project_group_close,
-            project_group::project_group_dismiss_welcome,
-            project_group::project_group_dismiss_resumes,
-            project_group::owner_dm_read,
-            project_group::owner_dm_append,
-            project_group::owner_dm_update_card,
-            project_group::owner_dm_clear,
-            project_group::owner_dm_chat,
-            project_group::owner_dm_cancel,
-            project_group::group_ask_member,
             owner_inbox::owner_inbox_list,
             owner_inbox::owner_inbox_add,
             owner_inbox::owner_inbox_claim,
             owner_inbox::owner_inbox_release,
-            owner_inbox::owner_self_check_eval,
             delegation::delegation_read,
             delegation::delegation_write,
             delegation::delegation_activate_recommended,
             delegation::delegation_toggle_paused,
-            delegation::delegation_collect_outbox,
-            delegation::delegation_resolve_pending,
-            delegation::delegation_resolve_promotion,
             reviewer::reviewer_read,
             reviewer::reviewer_run,
             reviewer::reviewer_set_auto,
@@ -1155,11 +1147,7 @@ pub fn run() {
             experts::experts_save,
             experts::experts_delete,
             experts::experts_import_file,
-            experts::specialist_task_list,
-            experts::specialist_task_dispatch,
             experts::specialist_task_resolve,
-            experts::specialist_task_claim_launch,
-            experts::specialist_task_record_launch,
             sleep_guard::sleep_guard_set_interactive,
             consult::consult_create,
             consult::consult_read,
@@ -1179,7 +1167,6 @@ pub fn run() {
             ask_aside::aside_threads_delete,
             consult::consult_delete,
             project_assistant::assistant_log_append,
-            project_assistant::assistant_log_append_member,
             project_assistant::assistant_mark_dispatched,
             project_assistant::assistant_guide_section,
             fan_out::fan_out_plan,
@@ -1434,6 +1421,7 @@ pub fn run() {
             mobile_workbench::mobile_workbench_remove_device,
             mobile_workbench::mobile_workbench_bridge_reply,
             desk_broker::desk_sync_state,
+            desk_broker::desk_adjudicate_tier_change,
             desk_broker::desk_approve_delivery,
             desk_broker::desk_reject_delivery,
             desk_broker::desk_complete_delivery,
