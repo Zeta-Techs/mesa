@@ -1,0 +1,89 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  canSendControlledStop,
+  describeHostJobBadge,
+  formatQuitDialogPlan,
+  summarizeHostJobContention,
+  type HostJobAttemptDto,
+} from "../src/host-jobs.ts";
+
+function makeAttempt(overrides: Partial<HostJobAttemptDto> = {}): HostJobAttemptDto {
+  return {
+    attemptId: "att-1",
+    runId: "run-1",
+    seq: 1,
+    nonce: "n1",
+    specDigest: "d1",
+    projectRoot: "/tmp/p",
+    label: "VN-DFT",
+    state: "running",
+    targetKind: "local",
+    targetNodeId: null,
+    attemptDir: "/tmp/p/attempts/0001-att-1",
+    resourceKeys: ["/tmp/p/dft"],
+    supervisorPid: 100,
+    workloadPid: 200,
+    exitCode: null,
+    reason: "",
+    lastProbeSummary: null,
+    freezesDestructive: false,
+    createdAt: "2026-12-15T00:00:00Z",
+    updatedAt: "2026-12-15T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("host-jobs M4a helpers", () => {
+  it("formatQuitDialogPlan splits continuing compute vs stopping agents and never offers stop-compute", () => {
+    const plan = formatQuitDialogPlan(2, 1, {
+      continuingCount: 1,
+      unknownCount: 1,
+      stopUnconfirmedCount: 0,
+      launchingCount: 0,
+      summaryLine: "1 个后台计算将继续运行，1 个计算状态待确认",
+    });
+    assert.equal(plan.shouldPrompt, true);
+    assert.match(plan.message, /1 个后台计算将继续运行/);
+    assert.match(plan.message, /1 个后台计算状态待确认/);
+    assert.match(plan.message, /2 段对话的 AI与1 个定时\/无头任务将停止/);
+    assert.equal(plan.confirmText, "退出 Mesa（长作业继续）");
+    assert.equal(plan.danger, true);
+
+    const onlyCompute = formatQuitDialogPlan(0, 0, {
+      continuingCount: 2,
+      unknownCount: 0,
+      stopUnconfirmedCount: 0,
+      launchingCount: 0,
+      summaryLine: "2 个后台计算将继续运行",
+    });
+    assert.equal(onlyCompute.shouldPrompt, true);
+    assert.equal(onlyCompute.danger, false);
+    assert.equal(onlyCompute.confirmText, "退出 Mesa（长作业继续）");
+
+    const idle = formatQuitDialogPlan(0, 0, {
+      continuingCount: 0,
+      unknownCount: 0,
+      stopUnconfirmedCount: 0,
+      launchingCount: 0,
+      summaryLine: "",
+    });
+    assert.equal(idle.shouldPrompt, false);
+  });
+
+  it("freezes stop action on unknown/identity_mismatch/stop_unconfirmed and summarizes contention", () => {
+    const running = makeAttempt({ state: "running", freezesDestructive: false });
+    const unknown = makeAttempt({ state: "unknown", freezesDestructive: true });
+    const unconf = makeAttempt({ state: "stop_unconfirmed", freezesDestructive: true });
+    const done = makeAttempt({ state: "succeeded", freezesDestructive: false });
+
+    assert.equal(canSendControlledStop(running), true);
+    assert.equal(canSendControlledStop(unknown), false);
+    assert.equal(canSendControlledStop(unconf), false);
+    assert.equal(canSendControlledStop(done), false);
+
+    assert.equal(describeHostJobBadge("stop_unconfirmed").tone, "danger");
+    assert.equal(summarizeHostJobContention([running, unknown, done]), "长作业运行 1 · 待人工核对 1");
+    assert.equal(summarizeHostJobContention([done]), null);
+  });
+});

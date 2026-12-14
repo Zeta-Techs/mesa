@@ -177,6 +177,11 @@ export async function startAppUpdateInstall(): Promise<void> {
     return;
   }
   try {
+    const hostJobBlock = await invoke<string | null>("host_job_update_block_reason");
+    if (hostJobBlock) {
+      setSnapshot({ installing: false, phase: null, progress: null, error: hostJobBlock });
+      return;
+    }
     const active = await invoke<{ agent: string; taskRef: string | null }[]>(
       "active_background_runs",
     );

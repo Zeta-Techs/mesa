@@ -1372,6 +1372,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
   research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：SignoffTargetLock 对象锁定不随聚焦漂移、R12 保存后待获取文献台账锚定项目根、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
   workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
+  host-jobs.ts               # M4a 本机长跑托管协议类型、退出弹窗分列文案与状态徽章/停机守卫纯逻辑（2026-12-15，tests/host-jobs.test.ts）
   space-layout.ts            # 运行页空间 1/2/3 栏自适应布局、列表↔多栏无损切换（R08/R13）、待评审只读卡（R07）、三级破缓存标注、盲审对照卡与改档原子判定调用（M2b，2026-12-14，tests/space-layout.test.ts）
   research-checks.ts         # 核验清单纯逻辑（research_checks_read 的 DTO、三档分组顺序、按钮文案、位置 / 摘录写法、checkConsultSeed（待你判断一条带进研讨的问题与材料）；不汇总打分，tests/research-checks.test.ts）
   research-report.ts         # 研究报告节抽取/相对路径解析（只认显式报告节，不认 TASK 指令或推断结论）
@@ -1465,6 +1466,7 @@ src-tauri/src/
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   peek/coord.rs              # 同项目多对话文件领地登记（`mesa_helper peek claim`，落盘 `.ccode/local/peer-claims.json`）与跨工作树/同目录文件撞车快照（`project_peer_coord_snapshot`，单对话零 Git 子进程直返）
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一收敛协作桌 `desk`、同项目留话 `tell` 与项目群委派单 `rework` 的含密钥硬拒收、长度/嵌套层数护栏、十家 CLI 硬/软只读能力表、派发基线增量 Git 统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本统一建档与收尾
+  agent_dispatch_git.rs # 跨 Agent 派活的 Git 基线采集与内容指纹增量核对（含 ignored 文件/目录与非 Git 目录 fail-closed，2026-12-15 从 agent_dispatch.rs 拆出）
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
@@ -2157,6 +2159,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
   candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06）
   recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
+  host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 版本化 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；tests.rs 红队矩阵
   workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
   sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。

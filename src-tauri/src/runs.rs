@@ -4095,6 +4095,19 @@ fn task_goal_events_sync(project_root: Option<String>) -> Result<Vec<RunEventDto
     }
 }
 
+/// 选出常规未闭合 Run（显式排除脱离 Mesa 存活的 `task_kind = 'host_job'`，防止重启误标 failed）
+pub(crate) fn open_non_host_job_run_ids_in(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM runs WHERE closed_at IS NULL AND status IN ('starting','running') AND task_kind != 'host_job'")
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ids)
+}
+
 /// 应用启动时收口上次崩溃留下的未闭合 Run；正常运行期间不调用，避免误伤活跃进程。
 pub fn reconcile_stale_runs() -> Result<usize, String> {
     reconcile_stale_runs_detail().map(|(closed, _)| closed)
@@ -4106,15 +4119,7 @@ pub fn reconcile_stale_runs_detail() -> Result<(usize, Vec<String>), String> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let mut stmt = tx
-        .prepare("SELECT id FROM runs WHERE closed_at IS NULL AND status IN ('starting','running')")
-        .map_err(|e| e.to_string())?;
-    let ids: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    drop(stmt);
+    let ids = open_non_host_job_run_ids_in(&tx)?;
     let (closed, busy) = reconcile_ids(&tx, &lease_dir()?, &ids)?;
     tx.commit().map_err(|e| e.to_string())?;
     // 崩溃后补收的 Run 也进研究记录（仍有人持有、没关上的会在函数里按 closed_at 跳过）
@@ -4142,7 +4147,7 @@ pub fn reconcile_busy_later(busy: Vec<String>, delay: std::time::Duration) {
                 .iter()
                 .filter(|id| {
                     tx.query_row(
-                        "SELECT 1 FROM runs WHERE id = ?1 AND closed_at IS NULL AND status IN ('starting','running')",
+                        "SELECT 1 FROM runs WHERE id = ?1 AND closed_at IS NULL AND status IN ('starting','running') AND task_kind != 'host_job'",
                         [id.as_str()],
                         |_| Ok(()),
                     )
@@ -4386,9 +4391,14 @@ pub async fn active_background_runs() -> Result<Vec<RunDto>, String> {
                 }
             }
         }
+        for id in crate::host_jobs::active_blocking_run_ids() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         for id in ids {
             if let Some(run) = get_run_at(&conn, &id)? {
-                if run.runtime == "headless" {
+                if run.runtime == "headless" || run.runtime == "host_job" {
                     out.push(run);
                 }
             }

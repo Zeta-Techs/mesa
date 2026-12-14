@@ -63,6 +63,7 @@ import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
+import { formatQuitDialogPlan, type QuitHostJobSummaryDto } from "./host-jobs";
 import { SystemPermissionDialogHost, systemPermissionDialogOpen } from "./components/SystemPermissionDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -1996,16 +1997,14 @@ function App() {
           const agents = useAppStore
             .getState()
             .terminalRunInputs.filter((r) => r.running).length;
-          const background = await invoke<number>("quit_background_count").catch(() => 0);
-          if (agents > 0 || background > 0) {
-            const parts: string[] = [];
-            if (agents > 0) parts.push(`${agents} 段对话的 AI 还在运行`);
-            if (background > 0) parts.push(`${background} 个后台任务没有结束`);
+          const [background, hostJob] = await Promise.all([
+            invoke<number>("quit_background_count").catch(() => 0),
+            invoke<QuitHostJobSummaryDto>("host_job_quit_summary").catch(() => null),
+          ]);
+          const plan = formatQuitDialogPlan(agents, background, hostJob);
+          if (plan.shouldPrompt) {
             await invoke("show_main_window").catch(() => {});
-            const ok = await confirmDialog(`${parts.join("，")}，退出 Mesa 会停下它们。确认退出？`, {
-              danger: true,
-              confirmText: "退出",
-            });
+            const ok = await confirmDialog(plan.message, { danger: plan.danger, confirmText: plan.confirmText });
             if (!ok) return;
           }
           await invoke("confirm_quit");

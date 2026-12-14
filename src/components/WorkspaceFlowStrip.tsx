@@ -9,6 +9,13 @@ import {
   resolveProjectEntryRoute,
   type RecoveryTicketItem,
 } from "../workspace-flow";
+import {
+  canSendControlledStop,
+  describeHostJobBadge,
+  summarizeHostJobContention,
+  type HostJobAttemptDto,
+  type ProbeSnapshot,
+} from "../host-jobs";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import type { ProjectDto } from "../types";
@@ -38,6 +45,9 @@ export default function WorkspaceFlowStrip({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<ReturnType<typeof buildLazyReceiptCard> | null>(null);
   const [project, setProject] = useState<ProjectDto | null>(null);
+  const [hostJobs, setHostJobs] = useState<HostJobAttemptDto[]>([]);
+  const [launchCmd, setLaunchCmd] = useState("");
+  const [launchLabel, setLaunchLabel] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -86,9 +96,87 @@ export default function WorkspaceFlowStrip({
     }
   }, [projectRoot]);
 
+  const loadHostJobs = useCallback(async () => {
+    if (!projectRoot) {
+      setHostJobs([]);
+      return;
+    }
+    try {
+      const list = await invoke<HostJobAttemptDto[]>("host_job_list", { projectRoot });
+      setHostJobs(list);
+    } catch {
+      setHostJobs([]);
+    }
+  }, [projectRoot]);
+
   useEffect(() => {
     void loadTickets();
-  }, [loadTickets]);
+    void loadHostJobs();
+  }, [loadTickets, loadHostJobs]);
+
+  const hostJobContention = useMemo(() => summarizeHostJobContention(hostJobs), [hostJobs]);
+
+  const handleHostJobReconcile = async () => {
+    try {
+      await invoke<HostJobAttemptDto[]>("host_job_reconcile", { attemptId: null });
+      await loadHostJobs();
+      setStatusNote("已完成长作业零 Token 身份与资源锁对账");
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleHostJobStop = async (attemptId: string) => {
+    try {
+      await invoke<HostJobAttemptDto>("host_job_stop", { attemptId });
+      setStatusNote("已向独立监工发送受控停止信号，等待整棵进程树归零");
+      await loadHostJobs();
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleHostJobProbe = async (attemptId: string) => {
+    try {
+      const snap = await invoke<ProbeSnapshot>("host_job_probe", { attemptId });
+      setStatusNote(snap.headline ? `探针实测（0 子进程）：${snap.headline}` : "探针采样完成（0 子进程）");
+      await loadHostJobs();
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleHostJobManualRecheck = async (attemptId: string) => {
+    try {
+      await invoke<HostJobAttemptDto>("host_job_ack_manual_recheck", { attemptId });
+      setStatusNote("重新核对通过：资源锁已释放且原负载已消失，已解除冻结");
+      await loadHostJobs();
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleHostJobQuickLaunch = async () => {
+    const parts = launchCmd.trim().split(/\s+/).filter(Boolean);
+    if (!projectRoot || parts.length === 0) return;
+    try {
+      await invoke<HostJobAttemptDto>("host_job_create_attempt", {
+        req: {
+          projectRoot,
+          label: launchLabel.trim() || parts[0],
+          command: parts,
+          workingDir: projectRoot,
+          resourceKeys: [projectRoot],
+        },
+      });
+      setLaunchCmd("");
+      setLaunchLabel("");
+      setStatusNote("已通过独立监工拉起本机长作业（退出 Mesa 后将继续运行）");
+      await loadHostJobs();
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
 
   const handleResolveTicket = async (
     ticketId: string,
@@ -184,6 +272,16 @@ export default function WorkspaceFlowStrip({
               <Bell size={11} aria-hidden="true" />
               限流恢复票据 {tickets.length}
             </span>
+          )}
+          {hostJobContention && (
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-micro text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+              title="脱离 Mesa 存活的独立长跑计算状态"
+            >
+              {hostJobContention}
+            </button>
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -308,7 +406,104 @@ export default function WorkspaceFlowStrip({
               </button>
             ))}
           </div>
-          <div className="flex items-center justify-between text-micro text-l4">
+          <div className="space-y-1.5 rounded-lg border border-hairline/70 bg-canvas/50 p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
+              <span className="font-medium text-l1">本机长跑托管（独立监工 · 退出 Mesa 不中断）</span>
+              <button
+                type="button"
+                onClick={() => void handleHostJobReconcile()}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+              >
+                <RefreshCw size={10} aria-hidden="true" />
+                对账刷新
+              </button>
+            </div>
+            {hostJobs.length > 0 && (
+              <div className="space-y-1">
+                {hostJobs.slice(0, 5).map((job) => {
+                  const badge = describeHostJobBadge(job.state);
+                  return (
+                    <div
+                      key={job.attemptId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-hairline/60 px-2 py-1 text-micro"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-l1">
+                          #{job.seq} {job.label}
+                        </span>
+                        <span
+                          className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] ${
+                            badge.tone === "danger"
+                              ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                              : badge.tone === "warn"
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : badge.tone === "ok"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-l1/[0.06] text-l3"
+                          }`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="ml-2 text-l3">{job.lastProbeSummary || job.reason}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleHostJobProbe(job.attemptId)}
+                          className="rounded border border-hairline px-1.5 py-0.5 text-l2 hover:bg-hover"
+                        >
+                          探针
+                        </button>
+                        {canSendControlledStop(job) && (
+                          <button
+                            type="button"
+                            onClick={() => void handleHostJobStop(job.attemptId)}
+                            className="rounded border border-red-500/40 px-1.5 py-0.5 text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                          >
+                            停止
+                          </button>
+                        )}
+                        {job.freezesDestructive && (
+                          <button
+                            type="button"
+                            onClick={() => void handleHostJobManualRecheck(job.attemptId)}
+                            className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-800 hover:bg-amber-500/30 dark:text-amber-200"
+                          >
+                            我已手动处理，重新核对
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={launchLabel}
+                onChange={(e) => setLaunchLabel(e.target.value)}
+                placeholder="作业名（如 DFT-VN）"
+                className="w-32 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l1"
+              />
+              <input
+                type="text"
+                value={launchCmd}
+                onChange={(e) => setLaunchCmd(e.target.value)}
+                placeholder="命令行（如 python run_dft.py）"
+                className="min-w-44 flex-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l1"
+              />
+              <button
+                type="button"
+                onClick={() => void handleHostJobQuickLaunch()}
+                disabled={!launchCmd.trim()}
+                className="rounded bg-cta px-2 py-0.5 text-micro text-cta-text disabled:opacity-40"
+              >
+                启动托管
+              </button>
+            </div>
+          </div>
+                    <div className="flex items-center justify-between text-micro text-l4">
             <span>{continuity.reason}</span>
             <button
               type="button"

@@ -7,6 +7,7 @@ mod file_window;
 pub use mesa_session_parse::dirs;
 mod attach_grants;
 mod agent_dispatch;
+mod agent_dispatch_git;
 mod agent_specs;
 mod cli_verified;
 mod client_open;
@@ -201,6 +202,7 @@ mod runtime;
 mod scheduler;
 mod followup;
 pub mod background_core;
+pub mod host_jobs;
 mod session_search;
 mod session_slim;
 mod session_transfer;
@@ -341,6 +343,7 @@ pub fn run() {
                 Ok((_, busy)) => runs::reconcile_busy_later(busy, std::time::Duration::from_secs(30)),
                 Err(e) => logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}")),
             }
+            host_jobs::reconcile_on_startup();
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
             }
@@ -1431,6 +1434,14 @@ pub fn run() {
             desk_broker::desk_clear_interrupted_deliveries,
             desk_broker::desk_requeue_interrupted_delivery,
             desk_broker::desk_save_summary_note,
+            host_jobs::host_job_create_attempt,
+            host_jobs::host_job_list,
+            host_jobs::host_job_reconcile,
+            host_jobs::host_job_stop,
+            host_jobs::host_job_probe,
+            host_jobs::host_job_ack_manual_recheck,
+            host_jobs::host_job_quit_summary,
+            host_jobs::host_job_update_block_reason,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())
