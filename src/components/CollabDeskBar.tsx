@@ -27,6 +27,7 @@ import {
   type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
+import { buildBlindComparisonCard, type BlindReviewEntry } from "../space-layout";
 
 /**
  * 多栏协作桌顶部控制条（36px，仅在开启协作桌 ≥ 2 栏时渲染，单聊占 0 像素）。
@@ -34,6 +35,9 @@ import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
  */
 export default function CollabDeskBar({
   paneCount,
+  listMode = false,
+  blindEntries = [],
+  onToggleViewMode,
   mode,
   allowAllCommand,
   paused,
@@ -61,6 +65,9 @@ export default function CollabDeskBar({
   onExitDesk,
 }: {
   paneCount: number;
+  listMode?: boolean;
+  blindEntries?: readonly BlindReviewEntry[];
+  onToggleViewMode?: () => void;
   mode: DeskMode;
   allowAllCommand: boolean;
   paused: boolean;
@@ -103,7 +110,19 @@ export default function CollabDeskBar({
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <Columns3 size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
-        <span className="font-medium text-l1">协作桌 · {paneCount} 栏</span>
+        <span className="font-medium text-l1">
+          协作桌 · {paneCount} 位成员{listMode ? "（列表保活）" : ""}
+        </span>
+        {blindEntries.length > 0 && (() => {
+          const card = buildBlindComparisonCard(blindEntries);
+          return (
+            <span className="rounded-full bg-cta-pill px-2 py-0.5 text-micro text-cta-pill-text">
+              {card.unlocked
+                ? `盲审已揭盲（${card.submittedCount}/${card.totalCount}）`
+                : `盲审隔离中（${card.submittedCount}/${card.totalCount}）`}
+            </span>
+          );
+        })()}
         {paused ? (
           <span className="rounded-full border border-warn-bd/60 bg-warn-bg/50 px-2 py-0.5 text-micro text-warn-text">
             已暂停
@@ -364,7 +383,18 @@ export default function CollabDeskBar({
           )}
         </div>
 
-        {/* 退出协作桌（保留全部后台运行的会话，只回到单栏视图） */}
+        {onToggleViewMode && (
+          <button
+            type="button"
+            data-desk-toggle-view="1"
+            onClick={onToggleViewMode}
+            title={listMode ? "一键恢复多栏并排协作视图" : "一键切回列表视图（成员关系与在途跨栏消息后台保活不丢失）"}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/80 px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <span>{listMode ? "恢复多栏" : "列表视图"}</span>
+          </button>
+        )}
+        {/* 退出协作桌（保留全部后台运行的会话，结束本轮多栏协作） */}
         <button
           type="button"
           onClick={onExitDesk}

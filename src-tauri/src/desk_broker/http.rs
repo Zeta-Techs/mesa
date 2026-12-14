@@ -97,7 +97,7 @@ fn handle_list(
     wake_token: &str,
     rq: tiny_http::Request,
 ) {
-    let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
     let caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::List) {
         Ok(c) => c,
         Err((code, msg)) => {
@@ -152,6 +152,17 @@ fn handle_list(
             })
         })
         .collect();
+    let any_peer_busy = guard
+        .state
+        .panes
+        .iter()
+        .any(|p| p.tab_id != caller.pane.tab_id && p.busy);
+    let list_poll_warn = super::adjudication::record_poll_and_warn(
+        &mut guard.poll_history,
+        &caller.pane.tab_id,
+        "__list__",
+        any_peer_busy,
+    );
     let _ = rq.respond(json_resp(
         200,
         serde_json::json!({
@@ -163,6 +174,7 @@ fn handle_list(
             "maxRounds": guard.state.max_rounds,
             "budgetUsd": guard.state.budget_usd,
             "costUsd": (guard.current_cost_usd > 0.0).then_some(guard.current_cost_usd),
+            "shortPollWarning": list_poll_warn,
             "panes": panes,
         }),
     ));
@@ -191,8 +203,8 @@ fn handle_read(
             }
         }
     }
-    let (alias, cwd, last_reply, status, root_hint) = {
-        let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+    let (alias, cwd, last_reply, status, root_hint, poll_warn) = {
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let caller = match authenticate_pane_request(&guard, bearer, wake_token, DeskOp::Read) {
             Ok(c) => c,
             Err((code, msg)) => {
@@ -217,13 +229,23 @@ fn handle_read(
                     let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
                     return;
                 }
-                (
-                    p.alias.clone(),
-                    p.cwd.clone(),
-                    redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS)),
-                    pane_status_label(p, false).to_string(),
-                    main_cwd,
-                )
+                if let Err(blind_msg) = super::adjudication::check_blind_review_read_allowed(&caller.pane, p) {
+                    let _ = rq.respond(json_resp(403, serde_json::json!({ "ok": false, "error": blind_msg })));
+                    return;
+                }
+                let alias_c = p.alias.clone();
+                let cwd_c = p.cwd.clone();
+                let reply_c = redact_sensitive_text(&clip_chars(&p.last_reply, MAX_REPLY_CHARS));
+                let status_c = pane_status_label(p, false).to_string();
+                let target_tab = p.tab_id.clone();
+                let target_busy = p.busy;
+                let warn = super::adjudication::record_poll_and_warn(
+                    &mut guard.poll_history,
+                    &caller.pane.tab_id,
+                    &target_tab,
+                    target_busy,
+                );
+                (alias_c, cwd_c, reply_c, status_c, main_cwd, warn)
             }
             Err(e) => {
                 let _ = rq.respond(json_resp(400, serde_json::json!({ "ok": false, "error": e })));
@@ -259,6 +281,7 @@ fn handle_read(
             "lastReply": last_reply,
             "changedFiles": diff,
             "diffPreview": diff_preview,
+            "shortPollWarning": poll_warn,
         }),
     ));
 }
@@ -437,6 +460,16 @@ fn handle_send(
         };
         if let Err((code, msg)) = ensure_target_allowed(&caller, &target.tab_id) {
             let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+            return;
+        }
+        if target.review_readonly && (verify_clean.is_some() || !scope_clean.is_empty() || target.permission_tier != "discuss") {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!("目标栏「{}」正处于待评审只读卡状态，绝不自动恢复可写权限；请先在签字台显式退回返工", target.alias),
+                }),
+            ));
             return;
         }
         if caller.pane.tab_id == target.tab_id {

@@ -74,6 +74,13 @@ export interface DeskPaneSnapshot {
   busy: boolean;
   awaitingConfirm: boolean;
   lastReply: string;
+  visible?: boolean;
+  runId?: string | null;
+  generation?: number;
+  grantRevision?: number;
+  reviewReadonly?: boolean;
+  blindReviewRound?: string | null;
+  blindSubmitted?: boolean;
 }
 
 export interface DeskStateSnapshot {
@@ -85,6 +92,7 @@ export interface DeskStateSnapshot {
   roundCount: number;
   maxRounds: number;
   budgetUsd?: number | null;
+  syncRevision?: number;
   panes: DeskPaneSnapshot[];
 }
 

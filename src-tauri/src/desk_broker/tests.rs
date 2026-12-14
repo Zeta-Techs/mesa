@@ -25,6 +25,7 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
         round_count: 0,
         max_rounds,
         budget_usd: None,
+        sync_revision: 1,
         panes: vec![
             DeskPaneSnapshot {
                 tab_id: "t-agy".into(),
@@ -44,6 +45,7 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 busy: false,
                 awaiting_confirm: false,
                 last_reply: "方案初稿已完成".into(),
+                ..Default::default()
             },
             DeskPaneSnapshot {
                 tab_id: "t-claude".into(),
@@ -63,6 +65,7 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 busy: false,
                 awaiting_confirm: false,
                 last_reply: "发现边界风险，密钥 sk-ant-api03-1234567890abcdefghijklmnop 绝不回显".into(),
+                ..Default::default()
             },
             DeskPaneSnapshot {
                 tab_id: "t-codex".into(),
@@ -82,6 +85,7 @@ fn sample_state(mode: &str, allow_all: bool, max_rounds: usize) -> DeskStateSnap
                 busy: false,
                 awaiting_confirm: false,
                 last_reply: String::new(),
+                ..Default::default()
             },
         ],
     }

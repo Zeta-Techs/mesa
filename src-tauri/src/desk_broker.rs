@@ -9,6 +9,7 @@
 //!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 20 次，支持 20 / 50 / 不限）；
 //! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
 
+mod adjudication;
 mod auth;
 mod cli;
 mod http;
@@ -64,7 +65,7 @@ fn default_true_bool() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeskPaneSnapshot {
     pub tab_id: String,
@@ -98,6 +99,25 @@ pub struct DeskPaneSnapshot {
     pub awaiting_confirm: bool,
     #[serde(default)]
     pub last_reply: String,
+    /// 该成员栏当前是否在多栏视图可见（列表视图下为 false 但进程与投递保活，R08/R13）
+    #[serde(default = "default_true_bool")]
+    pub visible: bool,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub generation: u64,
+    #[serde(default)]
+    pub grant_revision: u64,
+    /// 待评审子会话拉进多栏视图时锁为只读卡（R07）
+    #[serde(default)]
+    pub review_readonly: bool,
+    /// 同轮盲审隔离标识（未提交前禁读同轮同伴回复）
+    #[serde(default)]
+    pub blind_review_round: Option<String>,
+    #[serde(default)]
+    pub blind_submitted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -120,6 +140,9 @@ pub struct DeskStateSnapshot {
     /// 单桌累计 API 花费护栏（美元）；`None` 或 `<= 0` 表示不限
     #[serde(default)]
     pub budget_usd: Option<f64>,
+    /// 单调递增同步版本号，用于拒绝乱序过期覆盖（R08）
+    #[serde(default)]
+    pub sync_revision: u64,
     #[serde(default)]
     pub panes: Vec<DeskPaneSnapshot>,
 }
@@ -145,6 +168,7 @@ impl Default for DeskStateSnapshot {
             round_count: 0,
             max_rounds: default_max_rounds(),
             budget_usd: None,
+            sync_revision: 0,
             panes: Vec::new(),
         }
     }
@@ -208,6 +232,7 @@ struct BrokerInner {
     current_cost_usd: f64,
     /// 每栏作用域令牌与授权修订号登记表
     auth: auth::BrokerAuthState,
+    poll_history: HashMap<(String, String), Vec<std::time::Instant>>,
     emitter: Option<EventEmitter>,
 }
 
@@ -271,6 +296,7 @@ fn start_broker_with(
         batch_buffers: HashMap::new(),
         current_cost_usd: 0.0,
         auth: auth::BrokerAuthState::new(use_global_tokens),
+        poll_history: HashMap::new(),
         emitter: Some(emitter),
     }));
     let stop = Arc::new(AtomicBool::new(false));
@@ -765,6 +791,9 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
     let should_pause_flush = state.paused;
     let (orphaned, same_desk, remaining_tabs, max_rounds, round_count, emitter) = {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+        if adjudication::should_reject_stale_sync(&g.state, &state) {
+            return;
+        }
         let same_desk = g.state.active && g.state.desk_id == state.desk_id;
         // 保留 Rust 侧权威已用轮次（前端调高上限或重置时取前端）
         let preserved_rounds = if same_desk && state.round_count < g.state.round_count {
@@ -887,6 +916,21 @@ pub async fn desk_sync_state(
         if !state.active {
             let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref rt) = *guard {
+                let stale = rt
+                    .inner
+                    .lock()
+                    .map(|inner| adjudication::should_reject_stale_sync(&inner.state, &state))
+                    .unwrap_or(false);
+                if stale {
+                    return Ok(DeskBrokerInfoDto {
+                        active: true,
+                        port: Some(rt.port),
+                        tool_path,
+                        pane_branches: HashMap::new(),
+                        pane_stats: HashMap::new(),
+                        cost_usd: None,
+                    });
+                }
                 let _ = stop_all_in(&rt.inner, "协作桌已关闭");
                 if let Ok(mut inner) = rt.inner.lock() {
                     let inner = &mut *inner;
@@ -1111,3 +1155,22 @@ pub async fn desk_save_summary_note(
 
 #[cfg(test)]
 mod tests;
+
+/// 后端原子改档判定（R07 / R09）：校验 `{runId, generation, grantRevision}`、验收锁与待评审只读卡，返回三级破缓存标注
+#[tauri::command]
+pub async fn desk_adjudicate_tier_change(
+    req: adjudication::TierChangeRequestDto,
+) -> Result<adjudication::TierChangeVerdictDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let inner = {
+            let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().map(|rt| rt.inner.clone())
+        };
+        let Some(inner) = inner else {
+            return Err("协作桌尚未启动，无法进行改档原子判定".into());
+        };
+        adjudication::adjudicate_tier_change_in(&inner, &req)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

@@ -95,6 +95,7 @@ import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
+import { computeSpaceLayout } from "../space-layout";
 import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
@@ -4504,6 +4505,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (
       tab &&
       !extraPaneIds.includes(id) &&
+      !collabDesk.memberPaneIds.includes(id) &&
       isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
     ) {
       if (tab.preview && tab.resumeSessionId) {
@@ -4562,6 +4564,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   doCloseTabRef.current = doCloseTab;
   const extraPaneIdsRef = useRef(extraPaneIds);
   extraPaneIdsRef.current = extraPaneIds;
+  const deskMembersRef = useRef<readonly string[]>([]);
+  deskMembersRef.current = collabDesk.memberPaneIds;
   const collectingExitedRef = useRef(new Set<string>());
   async function collectExitedTab(id: string) {
     const ptyId = statusesRef.current[id]?.ptyId;
@@ -4576,6 +4580,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         !tab ||
         id === activeIdRef.current ||
         extraPaneIdsRef.current.includes(id) ||
+        deskMembersRef.current.includes(id) ||
         draftByTabRef.current[id] ||
         !isExitedAgentTab(tab, statusesRef.current[id])
       )
@@ -5272,7 +5277,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 aria-pressed={splitActive}
                 title={
                   splitActive
-                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏并排）· 点击加栏或调整配置`
+                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏 / 建议上限 ${computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes} 栏）· 点击加栏或调整配置`
                     : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
                 }
                 aria-label="多栏协作桌"

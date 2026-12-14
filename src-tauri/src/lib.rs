@@ -1442,6 +1442,7 @@ pub fn run() {
             mobile_workbench::mobile_workbench_remove_device,
             mobile_workbench::mobile_workbench_bridge_reply,
             desk_broker::desk_sync_state,
+            desk_broker::desk_adjudicate_tier_change,
             desk_broker::desk_approve_delivery,
             desk_broker::desk_reject_delivery,
             desk_broker::desk_complete_delivery,
