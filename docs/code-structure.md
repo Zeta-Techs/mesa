@@ -218,6 +218,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
   components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14）：承载科研项目的「任务与清单」（R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
+  components/WorkspaceFlowStrip.tsx # 运行页顶部极轻唯一工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14）：承载项目首开引导、智能新开建议与限流恢复票据人工确认/热接棒
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 带回 / 升为主对话 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（带主对话/仅侧聊开关 + 只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单 / 主对话选区浮条「问侧聊」呼出、ChatMarkdown 渲染、单条/整条带回主输入框、升级为独立主对话标签与按主会话持久化恢复（tests/chat-aside-ui.test.ts）
@@ -1380,6 +1381,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   research-profile.ts        # 研究档案纯逻辑（有效条目按分类分组、生效状态、分类例句、文献总表筛选，tests/research-profile.test.ts）
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
   research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：SignoffTargetLock 对象锁定不随聚焦漂移、R12 保存后待获取文献台账锚定项目根、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
+  workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
   research-checks.ts         # 核验清单纯逻辑（research_checks_read 的 DTO、三档分组顺序、按钮文案、位置 / 摘录写法、checkConsultSeed（待你判断一条带进研讨的问题与材料）；不汇总打分，tests/research-checks.test.ts）
   research-report.ts         # 研究报告节抽取/相对路径解析（只认显式报告节，不认 TASK 指令或推断结论）
   research-report-load.ts    # 研究文件读取：readResearchFile（256 KB 预览通道）/ readResearchLedger·saveResearchLedger；loadOutlineCheck / outlineThinWithNotes 给大纲核对取数，loadNotesCheck 给精读核对取数，loadDraftCheck / loadStepMesaChecks 给其余各步 Mesa 核对统一取数
@@ -2162,6 +2164,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # （GitHub commits API 按数据目录查最近 commit，与本地 mtime 比对出 hasUpdate，前端静默失败）
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
   candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06）
+  recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
+  workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
   sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。
                              # 2026-11-03：核验文件分三种来源 CheckSource（内置脚本固定文件 / pack- 任务包脚本：检查器记成文件名、通过降待判断 / 其余 Agent）；

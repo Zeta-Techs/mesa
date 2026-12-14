@@ -1,3 +1,4 @@
+import { openProjectChat } from "../quick-chat-launch";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -2486,6 +2487,14 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             // 停在「项目群」或目标页（中间已嵌着项目助手）时不再重复放右上角「项目助手」抽屉按钮
             selectedGroup.project ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => selectedGroup.project && openProjectChat(selectedGroup.project)}
+                  title="直入运行页主对话工作空间（主对话置顶，右侧可随时打开科研签字台）"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-canvas/80 px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                >
+                  进入运行页主对话
+                </button>
                 {selectedSurfaceTab !== "group" && !teamPageOnTasks && (
                   <button
                     type="button"

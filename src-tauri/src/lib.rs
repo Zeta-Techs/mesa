@@ -185,6 +185,7 @@ mod context_breakdown;
 mod reader;
 mod research_quality;
 mod candidate_checks;
+mod recovery_tickets;
 mod research_record;
 mod sci_diff;
 mod figure_evidence;
@@ -935,6 +936,9 @@ pub fn run() {
             research_record::research_checks_read,
             candidate_checks::candidate_verify_run,
             candidate_checks::candidate_sci_diff,
+            recovery_tickets::recovery_ticket_schedule,
+            recovery_tickets::recovery_ticket_list,
+            recovery_tickets::recovery_ticket_resolve,
             research_record::research_run_producer,
             research_export::research_record_read,
             research_export::research_export,

@@ -423,6 +423,7 @@ impl McpSession {
             "consult" => self.handle_consult(args),
             "run_own" => self.handle_run_own(args),
             "apply_draft" => self.handle_apply_draft(args),
+            "brief_for" => self.handle_brief_for(args),
             other => Err(format!("未知工具：{other}")),
         }
     }
@@ -1449,6 +1450,100 @@ impl McpSession {
     }
 
     /// P5（§26.4）：起草管理类文件改动卡片（任务书草稿 / 长期要求 / 记忆 / 定时任务 / 授权清单），只出卡，用户点「应用」才写
+
+    fn handle_brief_for(&mut self, args: &Value) -> Result<String, String> {
+        let target = args
+            .get("target")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少 target（接棒对象或子任务名）")?;
+        let goal = args
+            .get("goal")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少 goal（本阶段明确目标）")?;
+        let authority_doc = args
+            .get("authorityDoc")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("TASK.md");
+        let stop_gate = args
+            .get("stopGate")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("完成本阶段自检并落盘 summary.json 与 report.md 后即停，等待人工验收");
+        let red_lines: Vec<String> = args
+            .get("redLines")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let all_text = format!("{target}\n{goal}\n{authority_doc}\n{stop_gate}\n{}", red_lines.join("\n"));
+        let lowered = all_text.to_ascii_lowercase();
+        if lowered.contains("sk-") || lowered.contains("bearer ") || lowered.contains("-----begin ") {
+            return Err("交接包内容包含疑似密钥片段，已拦截，请去掉敏感凭证后再生成".into());
+        }
+        let slug: String = target
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .chars()
+            .take(32)
+            .collect();
+        let slug = if slug.is_empty() { "handoff".to_string() } else { slug };
+        let short_id = uuid::Uuid::new_v4().to_string()[..8].to_string();
+        let rel_dir = format!(".ccode/handoffs/{slug}-{short_id}");
+        let root = Path::new(&self.project_root);
+        let dir = root.join(&rel_dir);
+        if !crate::paths::path_within(&dir.to_string_lossy(), &self.project_root) {
+            return Err("交接包目录越出项目边界，已拒绝写入".into());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建交接包目录失败：{e}"))?;
+        let red_block = if red_lines.is_empty() {
+            "- 仅在授权工作目录内修改，不越界改动其他文件\n- 跑耗时命令用单条阻塞等待，禁止短轮询反复唤醒模型".to_string()
+        } else {
+            red_lines.iter().map(|r| format!("- {r}")).collect::<Vec<_>>().join("\n")
+        };
+        let order_md = format!(
+            "# 书面派工交接单：{target}\n\n- 唯一权威方案：`{authority_doc}`\n- 本阶段目标：{goal}\n- 硬停止点：{stop_gate}\n\n## 安全红线与纪律\n{red_block}\n\n## 交付双产物要求\n1. `report.md`：给人看的阶段简报（事实、发现、待决问题）\n2. `summary.json`：给主控与机器核验的结构化验收表（含产出路径与哈希）\n"
+        );
+        let summary_tpl = serde_json::json!({
+            "schemaVersion": 1,
+            "target": target,
+            "authorityDoc": authority_doc,
+            "status": "pending",
+            "deliverables": [],
+            "blockers": [],
+            "selfCheckNote": "由子会话如实填写，不替代 Mesa 独立核验收据"
+        });
+        let report_tpl = format!("# 阶段简报：{target}\n\n## 已完成事项\n- \n\n## 关键数据与证据路径\n- \n\n## 风险与待人拍板项\n- \n");
+        crate::storage::atomic_write(&dir.join("order.md"), order_md.as_bytes(), false)?;
+        crate::storage::atomic_write(
+            &dir.join("summary.json"),
+            serde_json::to_string_pretty(&summary_tpl).unwrap_or_default().as_bytes(),
+            false,
+        )?;
+        crate::storage::atomic_write(&dir.join("report.md"), report_tpl.as_bytes(), false)?;
+        Ok(serde_json::json!({
+            "ok": true,
+            "handoffDir": rel_dir,
+            "orderPath": format!("{rel_dir}/order.md"),
+            "summaryPath": format!("{rel_dir}/summary.json"),
+            "reportPath": format!("{rel_dir}/report.md"),
+            "shortPrompt": format!("先完整读完 {rel_dir}/order.md，严格遵守其中红线与停止点再开工；完工后更新 {rel_dir}/summary.json 与 {rel_dir}/report.md。")
+        })
+        .to_string())
+    }
+
     fn handle_apply_draft(&mut self, args: &Value) -> Result<String, String> {
         let target_kind = req_str(args, "targetKind", 40)?;
         if !matches!(
@@ -2022,6 +2117,21 @@ pub(crate) fn tool_definitions() -> Value {
                     "content": { "type": "string", "description": "待应用的草稿内容" }
                 },
                 "required": ["targetKind", "title", "summary", "content"]
+            }
+        },
+        {
+            "name": "brief_for",
+            "description": "生成标准化磁盘交接包（order.md 书面派工单 + summary.json 机器验收表模板 + report.md 人类简报模板），用于向子会话或新开清爽会话交接，避免口头传话丢上下文。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "接棒对象或阶段名，如 文献检索 / 阶段0A压测" },
+                    "goal": { "type": "string", "description": "本阶段明确目标与完成标准" },
+                    "authorityDoc": { "type": "string", "description": "唯一权威方案或任务书相对路径（默认 TASK.md）" },
+                    "stopGate": { "type": "string", "description": "阶段硬停止点与验收闸门" },
+                    "redLines": { "type": "array", "items": { "type": "string" }, "description": "本阶段必须遵守的红线清单" }
+                },
+                "required": ["target", "goal"]
             }
         }
     ])
@@ -2631,4 +2741,55 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn mcp_brief_for_writes_structured_handoff_packet_and_blocks_secrets() {
+        let dir = std::env::temp_dir().join(format!("ccode-brief-for-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".ccode")).unwrap();
+        let props = dir.join(".ccode/proposals.json");
+        let mut sess = McpSession::new(dir.to_string_lossy().into_owned(), Some(props));
+        let ok_resp = sess
+            .handle_message(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 91,
+                "method": "tools/call",
+                "params": {
+                    "name": "brief_for",
+                    "arguments": {
+                        "target": "lit-search-round1",
+                        "goal": "完成首轮文献检索并产出 included.json",
+                        "authorityDoc": "TASK.md",
+                        "stopGate": "产出 included.json 与 to-fetch.md 即停",
+                        "redLines": ["只改 papers/ 目录"]
+                    }
+                }
+            }))
+            .unwrap();
+        let txt = ok_resp["result"]["content"][0]["text"].as_str().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(txt).unwrap();
+        assert_eq!(parsed["ok"], true);
+        let order_path = dir.join(parsed["orderPath"].as_str().unwrap());
+        let summary_path = dir.join(parsed["summaryPath"].as_str().unwrap());
+        let report_path = dir.join(parsed["reportPath"].as_str().unwrap());
+        assert!(order_path.is_file() && summary_path.is_file() && report_path.is_file());
+        assert!(std::fs::read_to_string(&order_path).unwrap().contains("只改 papers/ 目录"));
+
+        let bad_resp = sess
+            .handle_message(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 92,
+                "method": "tools/call",
+                "params": {
+                    "name": "brief_for",
+                    "arguments": {
+                        "target": "leak",
+                        "goal": "use sk-ant-secret12345"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(bad_resp["result"]["isError"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

@@ -5785,7 +5785,7 @@ mod tests {
              4) echo ok > inside.txt",
             target.display()
         );
-        let grant = crate::grant::Grant { network: crate::grant::Network::Academic, budget_usd: Some(0.3) };
+        let grant = crate::grant::Grant { network: crate::grant::Network::Academic, budget_usd: Some(0.3) , ..Default::default()};
         // MESA_GR_NOTE=1：带上定时任务真实的授权说明，看它会不会按「被拦下：」逐条写出来
         let prompt = if std::env::var("MESA_GR_NOTE").is_ok() {
             format!(

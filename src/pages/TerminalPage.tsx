@@ -94,6 +94,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
 import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
@@ -5456,6 +5457,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           );
         })()}
         {collabDesk.barNode}
+        <WorkspaceFlowStrip
+          cwd={gitPanelCwd ?? null}
+          turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
+          onOpenSignoff={() => openRightModule("research")}
+          onOpenDesk={() => setDeskLauncherOpen(true)}
+          onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
+        />
         {peerCoord.stripNode}
         <div
           ref={splitAreaRef}

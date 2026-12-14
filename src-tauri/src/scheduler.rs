@@ -3686,7 +3686,7 @@ pub(crate) fn resolve_grant_once_sync(
         let base = t.grant.clone().unwrap_or_default();
         t.grant_once = Some(crate::grant::Grant {
             network: crate::grant::Network::Open,
-            budget_usd: base.budget_usd,
+            ..base
         });
         t.grant_request = None;
     })?;
