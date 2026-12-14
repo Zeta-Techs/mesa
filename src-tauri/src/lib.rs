@@ -347,6 +347,9 @@ pub fn run() {
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
             }
+            if let Err(e) = task_packs::seed_builtin_adversarial_review_pack() {
+                logbuf::record("warn", "task_packs", &format!("内置双模型对抗会审模板播种失败: {e}"));
+            }
             // 定时雷达：60s tick 调度，启动首 tick 自动补跑关闭期间漏掉的任务
             tauri::async_runtime::spawn_blocking(|| {
                 if let Err(error) = background_core::start_if_enabled() { logbuf::record("error", "background", &error); }
@@ -1442,6 +1445,9 @@ pub fn run() {
             host_jobs::host_job_ack_manual_recheck,
             host_jobs::host_job_quit_summary,
             host_jobs::host_job_update_block_reason,
+            host_jobs::host_job_check_writer_isolation,
+            host_jobs::host_job_plan_cleanup,
+            host_jobs::host_job_execute_cleanup,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

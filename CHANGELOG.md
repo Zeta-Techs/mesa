@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **边算边写三级隔离、跨代复用与人工精确清理（M4b）**：运行期脚本冻结入 `attempts/<id>/frozen-scripts/`；无系统沙箱带 Shell CLI 诚实降级不冒充硬隔离，活跃计算期间拦截 AI 提交的 `--verify`；新增 `CheckpointReceipt` + 原生 `clonefile()`/`--reflink=always` + `attempt_artifact_refs` 跨代大产物复用与热修补新代次；仅正向登记的 `ManagedScratch` 经人批准 `CleanupPlan` 后逐项复核大小/mtime/inode 与引用互斥精确直删并留不可覆盖 `CleanupReceipt`/`RetainedManifest`；内置「双模型对抗会审」`pack.toml` 模板（过 R17 / R18）
+
 - **本机长跑计算独立托管（M4a）**：新增 `--mesa-hostjob` 独立轻量监工（脱离 Mesa 退出存活、自持防休眠、Windows 走版本化 shim 不锁更新）、不可变执行代次目录 `attempts/<seq>-<uuid>/`、独立永久资源锁 `ccode/hostjobs/locks/` 与原生高精度启动时间防 PID 复用重启对账、`runs` 启动收口排除 `host_job`、声明式只读探针（0 子进程、写 `probe.jsonl`）与零 Token 弹性看守，以及安全退出分列提示与活跃长作业更新阻断（过 R14 / R15 / R16 / R19）
 
 - **修复跨 Agent 派活机械核验越界盲区**：增量采集补齐被 `.gitignore` 忽略文件/目录与已有脏文件的内容指纹比对（防同字节同秒覆写逃逸）及删除检测；非 Git 目录不再误报「通过」，统一如实标为「无法核验」（M4 前导修复）

@@ -3,6 +3,8 @@
 //! - 独立轻量监工（`--mesa-hostjob <attempt_id>`）负责脱离 Mesa 存活、自持防休眠与受控停机；
 //! - 独立永久资源锁（`ccode/hostjobs/locks/`）、不可变执行目录（`attempts/<seq>-<uuid>/`）、声明式只读探针（0 子进程）。
 
+pub(crate) mod artifacts;
+pub(crate) mod authoring;
 pub(crate) mod identity;
 pub(crate) mod probe;
 pub(crate) mod spec;
@@ -10,6 +12,8 @@ pub(crate) mod supervisor;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_m4b;
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -41,6 +45,17 @@ fn launch_update_mutex() -> &'static Mutex<bool> {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReuseArtifactReq {
+    pub source_attempt_id: String,
+    pub rel_path: String,
+    #[serde(default)]
+    pub prefer_cow: bool,
+    #[serde(default)]
+    pub user_approved_copy_budget_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateHostJobReq {
     pub project_root: String,
     pub label: String,
@@ -59,6 +74,18 @@ pub struct CreateHostJobReq {
     pub run_id: Option<String>,
     #[serde(default)]
     pub target_node_id: Option<String>,
+    #[serde(default)]
+    pub freeze_scripts: Vec<String>,
+    #[serde(default)]
+    pub heavy_bins: Vec<String>,
+    #[serde(default)]
+    pub hot_patch_from_attempt_id: Option<String>,
+    #[serde(default)]
+    pub reuse_artifacts: Vec<ReuseArtifactReq>,
+    #[serde(default)]
+    pub managed_scratch_files: Vec<String>,
+    #[serde(default)]
+    pub candidate_files: BTreeMap<String, String>,
 }
 
 /// 开机启动时执行一次零 Token 对账与闲置旧 shim 清理（绝不自动补跑、绝不误标存活长作业为 failed）。
@@ -155,7 +182,7 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
         None => ExecutionTarget::Local,
     };
 
-    let mut conn = open_db()?;
+    let mut conn = artifacts::open_artifacts_db()?;
     let run_id = req
         .run_id
         .as_deref()
@@ -178,7 +205,80 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
                 .join("attempts")
                 .join(&run_id)
         });
-    let attempt_dir = create_exclusive_attempt_dir(&attempts_base, seq, &attempt_id)?;
+    let attempt_dir = if let Some(old_id) = req
+        .hot_patch_from_attempt_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        artifacts::hot_patch_archive_and_alloc_next_dir(
+            &conn,
+            old_id,
+            &attempts_base,
+            seq,
+            &attempt_id,
+            "热修补升级到新不可变执行代次",
+        )?
+    } else {
+        create_exclusive_attempt_dir(&attempts_base, seq, &attempt_id)?
+    };
+
+    // 冻结运行期脚本副本（边算边写不污染在跑脚本）
+    if !req.freeze_scripts.is_empty() {
+        authoring::freeze_scripts_for_attempt(
+            Path::new(&working_dir),
+            &attempt_dir,
+            &attempt_id,
+            &req.freeze_scripts,
+        )?;
+    }
+
+    // 二档代理安全写入候选配置（经 path_within 与活跃计算目录互斥核验）
+    if !req.candidate_files.is_empty() {
+        let protected: Vec<String> = list_attempts(&conn, Some(&project_root))?
+            .into_iter()
+            .filter(|a| a.state.blocks_relaunch_or_update())
+            .map(|a| a.attempt_dir)
+            .collect();
+        for (rel, body) in &req.candidate_files {
+            authoring::proxy_write_candidate_file(&attempt_dir, rel, body.as_bytes(), &protected)?;
+        }
+    }
+
+    // 若声明 heavy_bins，生成防误操作 PATH 提醒桩（明确非硬隔离，仅作提醒）
+    if !req.heavy_bins.is_empty() {
+        let _ = authoring::generate_advisory_heavy_bin_stubs(
+            &attempt_dir.join("advisory-stubs"),
+            &req.heavy_bins,
+        )?;
+    }
+
+    // 跨代次大产物复用（严格校 CheckpointReceipt + 原生 clonefile / ArtifactRef 关联表）
+    for reuse in &req.reuse_artifacts {
+        let src_att = load_attempt_by_id(&conn, &reuse.source_attempt_id)?
+            .ok_or_else(|| format!("复用来源代次不存在：{}", reuse.source_attempt_id))?;
+        artifacts::reuse_artifact_across_attempts(
+            &mut conn,
+            &src_att.attempt_id,
+            Path::new(&src_att.attempt_dir),
+            &attempt_id,
+            &attempt_dir,
+            &reuse.rel_path,
+            reuse.prefer_cow,
+            reuse.user_approved_copy_budget_bytes,
+        )?;
+    }
+
+    // 若声明预先创建的 ManagedScratch 路径，登记入白名单表
+    for scratch_rel in &req.managed_scratch_files {
+        let _ = artifacts::register_managed_scratch(
+            &conn,
+            &attempt_id,
+            &attempt_dir,
+            scratch_rel,
+            "scratch",
+        );
+    }
     let attempt_dir_str = attempt_dir.to_string_lossy().into_owned();
     let resource_keys = normalize_resource_keys(&req.resource_keys, &working_dir);
     let spec_digest = compute_spec_digest(
@@ -521,4 +621,72 @@ pub async fn host_job_update_block_reason() -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(update_block_reason_sync)
         .await
         .map_err(|e| format!("检查更新阻断状态失败: {e}"))?
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriterIsolationReq {
+    pub project_root: String,
+    pub agent_id: String,
+    pub has_verified_os_sandbox: bool,
+    pub sandbox_excludes_active_dirs: bool,
+    pub shell_enabled: bool,
+    #[serde(default)]
+    pub human_override: bool,
+    #[serde(default)]
+    pub verify_cmd: Option<String>,
+    #[serde(default)]
+    pub human_approved_verify: bool,
+}
+
+#[tauri::command]
+pub async fn host_job_check_writer_isolation(
+    req: WriterIsolationReq,
+) -> Result<authoring::WriterIsolationAssessment, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let list = list_attempts_sync(Some(&req.project_root))?;
+        Ok(authoring::assess_writer_isolation(
+            &req.agent_id,
+            req.has_verified_os_sandbox,
+            req.sandbox_excludes_active_dirs,
+            req.shell_enabled,
+            req.human_override,
+            req.verify_cmd.as_deref(),
+            req.human_approved_verify,
+            &list,
+        ))
+    })
+    .await
+    .map_err(|e| format!("检查边算边写隔离失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn host_job_plan_cleanup(attempt_id: String) -> Result<artifacts::CleanupPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = artifacts::open_artifacts_db()?;
+        let att = load_attempt_by_id(&conn, &attempt_id)?.ok_or("找不到指定长作业代次")?;
+        if att.state.blocks_relaunch_or_update() {
+            return Err("该长作业仍在运行或状态待确认，冻结暂存清理".into());
+        }
+        artifacts::build_cleanup_plan(&conn, &att.attempt_id, Path::new(&att.attempt_dir))
+    })
+    .await
+    .map_err(|e| format!("生成清理计划失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn host_job_execute_cleanup(
+    plan: artifacts::CleanupPlan,
+    confirmed_digest: String,
+) -> Result<(artifacts::CleanupReceipt, artifacts::RetainedManifest), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = artifacts::open_artifacts_db()?;
+        let att = load_attempt_by_id(&conn, &plan.attempt_id)?.ok_or("找不到指定长作业代次")?;
+        if att.state.blocks_relaunch_or_update() {
+            return Err("该长作业仍在运行或状态待确认，禁止执行清理".into());
+        }
+        artifacts::execute_cleanup_plan(&conn, &plan, &confirmed_digest)
+    })
+    .await
+    .map_err(|e| format!("执行精确清理失败: {e}"))?
 }

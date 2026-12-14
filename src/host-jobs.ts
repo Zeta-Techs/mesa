@@ -168,3 +168,75 @@ export function summarizeHostJobContention(attempts: HostJobAttemptDto[]): strin
   if (frozen.length > 0) parts.push(`待人工核对 ${frozen.length}`);
   return parts.join(" · ");
 }
+
+export type WriterIsolationTier =
+  | "verified_os_sandbox"
+  | "mesa_proxy_write_only"
+  | "unsandboxed_shell";
+
+export interface WriterIsolationAssessment {
+  tier: WriterIsolationTier;
+  hardIsolated: boolean;
+  activeComputeCount: number;
+  concurrentDispatchAllowed: boolean;
+  effectiveMode: string;
+  verifyAllowed: boolean;
+  verifyBlockReason: string | null;
+  warning: string;
+  activeAttemptDirs: string[];
+}
+
+export interface CleanupPlanItem {
+  relPath: string;
+  absPath: string;
+  category: string;
+  sizeBytes: number;
+  mtimeNanos: string;
+}
+
+export interface CleanupProtectedItem {
+  relPath: string;
+  absPath: string;
+  reason: string;
+}
+
+export interface CleanupPlan {
+  attemptId: string;
+  attemptDir: string;
+  planDigest: string;
+  totalReclaimBytes: number;
+  candidates: CleanupPlanItem[];
+  protected: CleanupProtectedItem[];
+  createdAt: string;
+}
+
+export interface CleanupReceipt {
+  attemptId: string;
+  planDigest: string;
+  executedAt: string;
+  deletedFiles: string[];
+  skippedFiles: CleanupProtectedItem[];
+  reclaimedBytes: number;
+  originalReceiptAnnotation: string;
+}
+
+export function describeIsolationTierBadge(tier: WriterIsolationTier): {
+  label: string;
+  tone: "ok" | "warn" | "danger";
+} {
+  switch (tier) {
+    case "verified_os_sandbox":
+      return { label: "OS 沙箱硬隔离", tone: "ok" };
+    case "mesa_proxy_write_only":
+      return { label: "Mesa 代理安全写入", tone: "warn" };
+    case "unsandboxed_shell":
+      return { label: "无沙箱（降级保护）", tone: "danger" };
+  }
+}
+
+export function formatBytesCompact(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}

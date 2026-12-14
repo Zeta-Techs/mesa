@@ -12,9 +12,14 @@ import {
 import {
   canSendControlledStop,
   describeHostJobBadge,
+  describeIsolationTierBadge,
+  formatBytesCompact,
   summarizeHostJobContention,
+  type CleanupPlan,
+  type CleanupReceipt,
   type HostJobAttemptDto,
   type ProbeSnapshot,
+  type WriterIsolationAssessment,
 } from "../host-jobs";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -48,6 +53,8 @@ export default function WorkspaceFlowStrip({
   const [hostJobs, setHostJobs] = useState<HostJobAttemptDto[]>([]);
   const [launchCmd, setLaunchCmd] = useState("");
   const [launchLabel, setLaunchLabel] = useState("");
+  const [isolation, setIsolation] = useState<WriterIsolationAssessment | null>(null);
+  const [cleanupPlan, setCleanupPlan] = useState<CleanupPlan | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -150,6 +157,58 @@ export default function WorkspaceFlowStrip({
     try {
       await invoke<HostJobAttemptDto>("host_job_ack_manual_recheck", { attemptId });
       setStatusNote("重新核对通过：资源锁已释放且原负载已消失，已解除冻结");
+      await loadHostJobs();
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+
+  const handleCheckIsolation = async () => {
+    if (!projectRoot) return;
+    try {
+      const res = await invoke<WriterIsolationAssessment>("host_job_check_writer_isolation", {
+        req: {
+          projectRoot,
+          agentId: "claude-code",
+          hasVerifiedOsSandbox: !IS_WINDOWS,
+          sandboxExcludesActiveDirs: !IS_WINDOWS,
+          shellEnabled: true,
+          humanOverride: false,
+          verifyCmd: null,
+          humanApprovedVerify: false,
+        },
+      });
+      setIsolation(res);
+      setStatusNote(res.warning);
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handlePlanCleanup = async (attemptId: string) => {
+    try {
+      const plan = await invoke<CleanupPlan>("host_job_plan_cleanup", { attemptId });
+      setCleanupPlan(plan);
+      setStatusNote(
+        `已生成精确清理清单（可释放 ${formatBytesCompact(plan.totalReclaimBytes)}，豁免 ${plan.protected.length} 项），零预先移动，等待你确认`,
+      );
+    } catch (e) {
+      setStatusNote(String(e));
+    }
+  };
+
+  const handleExecuteCleanup = async () => {
+    if (!cleanupPlan) return;
+    try {
+      const [receipt] = await invoke<[CleanupReceipt, unknown]>("host_job_execute_cleanup", {
+        plan: cleanupPlan,
+        confirmedDigest: cleanupPlan.planDigest,
+      });
+      setStatusNote(
+        `精确清理完成：已直删 ${receipt.deletedFiles.length} 个已登记暂存文件（释放 ${formatBytesCompact(receipt.reclaimedBytes)}），原收据未覆盖`,
+      );
+      setCleanupPlan(null);
       await loadHostJobs();
     } catch (e) {
       setStatusNote(String(e));
@@ -409,14 +468,23 @@ export default function WorkspaceFlowStrip({
           <div className="space-y-1.5 rounded-lg border border-hairline/70 bg-canvas/50 p-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
               <span className="font-medium text-l1">本机长跑托管（独立监工 · 退出 Mesa 不中断）</span>
-              <button
-                type="button"
-                onClick={() => void handleHostJobReconcile()}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-              >
-                <RefreshCw size={10} aria-hidden="true" />
-                对账刷新
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCheckIsolation()}
+                  className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                >
+                  边算边写隔离体检
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleHostJobReconcile()}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                >
+                  <RefreshCw size={10} aria-hidden="true" />
+                  对账刷新
+                </button>
+              </div>
             </div>
             {hostJobs.length > 0 && (
               <div className="space-y-1">
@@ -472,10 +540,51 @@ export default function WorkspaceFlowStrip({
                             我已手动处理，重新核对
                           </button>
                         )}
+                        {!job.freezesDestructive && !canSendControlledStop(job) && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePlanCleanup(job.attemptId)}
+                            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
+                          >
+                            清理暂存
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
                 })}
+              </div>
+            )}
+            {isolation && (
+              <div className="rounded border border-hairline/70 bg-rail/30 px-2 py-1 text-micro text-l2">
+                <span className="font-medium text-l1">
+                  {describeIsolationTierBadge(isolation.tier).label}
+                </span>
+                <span className="ml-2">{isolation.warning}</span>
+              </div>
+            )}
+            {cleanupPlan && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-500/5 px-2 py-1 text-micro">
+                <span className="text-l2">
+                  暂存清理计划：待直删 {cleanupPlan.candidates.length} 项（
+                  {formatBytesCompact(cleanupPlan.totalReclaimBytes)}），免疫/跳过 {cleanupPlan.protected.length} 项
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleExecuteCleanup()}
+                    className="rounded bg-cta px-2 py-0.5 text-cta-text"
+                  >
+                    确认精确清理
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCleanupPlan(null)}
+                    className="rounded px-1.5 py-0.5 text-l3 hover:bg-hover"
+                  >
+                    取消
+                  </button>
+                </div>
               </div>
             )}
             <div className="flex flex-wrap items-center gap-1.5">

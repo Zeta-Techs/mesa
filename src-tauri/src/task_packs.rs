@@ -695,6 +695,80 @@ pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, St
         .collect()
 }
 
+
+/// M4b 内置「双模型对抗会审」`pack.toml` 模板（幂等播种：已存在时不覆盖用户改动；不锁死厂商，供人自选双模型盲审）
+pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bool, String> {
+    if list_at(packs).iter().any(|p| p.name == "双模型对抗会审") {
+        return Ok(false);
+    }
+    let extras = SaveExtras {
+        members: Some(vec![
+            PackMemberDto {
+                id: "blind-reviewer-a".into(),
+                name: "盲审专家 A（机理与边界）".into(),
+                role_instruction: "严格只读审查物理/方法假设、边界条件与反例风险；首轮独立作答不看另一专家结论。".into(),
+                agent_id: "claude-code".into(),
+                model: String::new(),
+                effort: "high".into(),
+                readonly: true,
+                can_command: false,
+            },
+            PackMemberDto {
+                id: "blind-reviewer-b".into(),
+                name: "盲审专家 B（工程与复现）".into(),
+                role_instruction: "严格只读审查源码、算力/内存预算、复现脚本与可验证性；首轮独立作答不看另一专家结论。".into(),
+                agent_id: "codex".into(),
+                model: String::new(),
+                effort: "high".into(),
+                readonly: true,
+                can_command: false,
+            },
+        ]),
+        desk: Some(PackDeskDto {
+            mode: "confirm".into(),
+            allow_all_command: false,
+            slots: vec![
+                PackDeskSlotDto {
+                    alias: "盲审专家 A".into(),
+                    agent_id: "claude-code".into(),
+                    profile_id: String::new(),
+                    model: String::new(),
+                    effort: "high".into(),
+                    can_command: false,
+                    readonly: true,
+                    role_instruction: "首轮独立盲审方案的科学假设与遗漏风险，再参与对质收口".into(),
+                },
+                PackDeskSlotDto {
+                    alias: "盲审专家 B".into(),
+                    agent_id: "codex".into(),
+                    profile_id: String::new(),
+                    model: String::new(),
+                    effort: "high".into(),
+                    can_command: false,
+                    readonly: true,
+                    role_instruction: "首轮独立盲审工程边界、脚本与硬件约束，再参与对质收口".into(),
+                },
+            ],
+        }),
+        ..Default::default()
+    };
+    save_with_trigger_at(
+        packs,
+        None,
+        "双模型对抗会审",
+        "两位只读盲审专家分栏独立挑刺，再由主控核实事实并组织多轮对质收口，经唯一签字台定案（模型可按需自选）。",
+        vec![],
+        vec![],
+        &[],
+        extras,
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn seed_builtin_adversarial_review_pack() -> Result<bool, String> {
+    seed_builtin_adversarial_review_pack_at(&packs_root()?)
+}
+
 #[tauri::command]
 pub async fn list_task_packs() -> Result<Vec<TaskPackDto>, String> {
     tauri::async_runtime::spawn_blocking(|| Ok(list_at(&packs_root()?)))
@@ -2399,4 +2473,26 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn builtin_dual_adversarial_review_pack_seeds_idempotently_and_passes_check() {
+        let root = std::env::temp_dir().join(format!("ccode-pack-adv-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(seed_builtin_adversarial_review_pack_at(&root).unwrap());
+        assert!(!seed_builtin_adversarial_review_pack_at(&root).unwrap(), "二次播种应幂等跳过");
+        let packs_now = list_at(&root);
+        let pack = packs_now
+            .into_iter()
+            .find(|p| p.name == "双模型对抗会审")
+            .expect("应成功播种内置双模型对抗会审包");
+        assert_eq!(pack.name, "双模型对抗会审");
+        assert_eq!(pack.members.len(), 2);
+        assert!(pack.members.iter().all(|m| m.readonly));
+        let desk = pack.desk.as_ref().expect("应含双栏盲审 desk 段");
+        assert_eq!(desk.slots.len(), 2);
+        assert!(desk.slots.iter().all(|s| s.readonly));
+        let issues = check_pack(&pack, &[]);
+        assert!(issues.is_empty(), "内置双模型对抗会审包校验应零错误：{issues:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
+
