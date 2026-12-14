@@ -840,6 +840,118 @@ pub async fn candidate_sci_diff(
     .map_err(|e| format!("科学差异任务异常：{e}"))?
 }
 
+/// 列出指定项目落盘在 Mesa 私有核验收据库里的权威候选收据（严格过滤 `trust_level == "mesa_verified"`，绝不读 AI 可写目录）。
+pub(crate) fn list_receipts_for_project_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Vec<CandidateReceipt> {
+    let proj_key = sha256_hex(crate::paths::path_key(&project_root.to_string_lossy()).as_bytes());
+    let dir = receipt_base.join(&proj_key[..16]);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&p) {
+            if let Ok(receipt) = serde_json::from_str::<CandidateReceipt>(&text) {
+                if receipt.trust_level == RECEIPT_TRUST_MESA_VERIFIED {
+                    out.push(receipt);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.verified_at.cmp(&b.verified_at));
+    out
+}
+
+fn esc_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+pub(crate) fn render_candidate_evidence_html_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Option<String> {
+    let list = list_receipts_for_project_in_base(receipt_base, project_root);
+    if list.is_empty() {
+        return None;
+    }
+    let mut html = String::from(
+        "<h2>可核验候选版本与权威收据（Mesa 独立重跑）</h2>\
+         <p class=\"muted\">以下候选指纹与核验收据均由 Mesa 在只读隔离目录独立重跑落盘（不包含 AI 自查记录，不含任何密钥或旧授权凭证）。</p>\
+         <table><tr><th>核验时间</th><th>候选编号</th><th>形态</th><th>裁决</th><th>覆盖完整</th><th>科学差异文件数</th></tr>",
+    );
+    for r in &list {
+        let short_id: String = r.candidate_id.chars().take(16).collect();
+        let cov = if r.coverage_complete {
+            "完整覆盖".to_string()
+        } else {
+            format!("未完整（{} 项未覆盖）", r.uncovered_paths.len())
+        };
+        html.push_str(&format!(
+            "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc_html(&r.verified_at.chars().take(19).collect::<String>().replace('T', " ")),
+            esc_html(&short_id),
+            esc_html(&r.identity.kind),
+            esc_html(&r.verdict),
+            esc_html(&cov),
+            r.sci_diffs.len(),
+        ));
+    }
+    html.push_str("</table>");
+    Some(html)
+}
+
+pub(crate) fn render_candidate_evidence_html(project_root: &Path) -> Option<String> {
+    let base = default_receipt_base().ok()?;
+    render_candidate_evidence_html_in_base(&base, project_root)
+}
+
+pub(crate) fn render_candidate_evidence_markdown_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+) -> Option<String> {
+    let list = list_receipts_for_project_in_base(receipt_base, project_root);
+    if list.is_empty() {
+        return None;
+    }
+    let mut md = String::from(
+        "\n\n## 可追候选核验证据（Mesa 权威收据）\n\n\
+         | 核验时间 | 候选编号 | 形态 | 裁决 | 覆盖状态 | 科学差异文件数 |\n\
+         |---|---|---|---|---|---|\n",
+    );
+    for r in &list {
+        let short_id: String = r.candidate_id.chars().take(16).collect();
+        let cov = if r.coverage_complete {
+            "完整".to_string()
+        } else {
+            format!("{} 项未覆盖", r.uncovered_paths.len())
+        };
+        md.push_str(&format!(
+            "| {} | `{}` | {} | {} | {} | {} |\n",
+            r.verified_at.chars().take(19).collect::<String>().replace('T', " "),
+            short_id,
+            r.identity.kind,
+            r.verdict,
+            cov,
+            r.sci_diffs.len(),
+        ));
+    }
+    Some(md)
+}
+
+pub(crate) fn render_candidate_evidence_markdown(project_root: &Path) -> Option<String> {
+    let base = default_receipt_base().ok()?;
+    render_candidate_evidence_markdown_in_base(&base, project_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

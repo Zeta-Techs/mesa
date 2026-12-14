@@ -4,6 +4,8 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import type { DeskLaunchSlotDraft, DeskMode, SavedDeskPreset } from "./collab-desk";
+import type { PackDeskDto, TaskPackDto } from "./types";
 
 export type SpaceViewMode = "auto" | "list" | "multi";
 
@@ -174,4 +176,68 @@ export function buildBlindComparisonCard(entries: readonly BlindReviewEntry[]): 
 /** 调用 Rust 后端原子改档判定（R07 / R09） */
 export async function requestDeskTierChange(req: TierChangeRequest): Promise<TierChangeVerdict> {
   return invoke<TierChangeVerdict>("desk_adjudicate_tier_change", { req });
+}
+
+/** M3 统一「我的团」：把 pack.toml `[desk]` 段与旧 localStorage 常用桌平滑合并（pack.toml 优先，按名去重） */
+export function mergePackAndLegacyDeskPresets(
+  packs: readonly TaskPackDto[],
+  legacy: readonly SavedDeskPreset[] = [],
+): SavedDeskPreset[] {
+  const fromPacks: SavedDeskPreset[] = [];
+  const seen = new Set<string>();
+  for (const pk of packs) {
+    if (!pk.desk || pk.desk.slots.length < 2) continue;
+    const key = pk.name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    fromPacks.push({
+      id: `pack:${pk.id}`,
+      name: pk.name.trim(),
+      mode: pk.desk.mode === "auto" ? "auto" : "confirm",
+      allowAllCommand: Boolean(pk.desk.allowAllCommand),
+      savedAt: 0,
+      slots: pk.desk.slots.map((sl) => ({
+        alias: sl.alias,
+        roleLabel: sl.alias,
+        roleInstruction: sl.roleInstruction || undefined,
+        canCommand: Boolean(sl.canCommand),
+        permission: sl.readonly ? "discuss" : "ask",
+        agentId: sl.agentId,
+        profileId: sl.profileId,
+        model: sl.model,
+        effort: sl.effort || "",
+        isolateWorktree: false,
+      })),
+    });
+  }
+  const merged = [...fromPacks];
+  for (const item of legacy) {
+    const key = item.name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
+/** 把协作桌栏位草稿转为 pack.toml `[desk]` 段，写入 `config_root/packs/<id>/pack.toml` */
+export function deskSlotsToPackDesk(
+  mode: DeskMode,
+  allowAllCommand: boolean,
+  slots: readonly DeskLaunchSlotDraft[],
+): PackDeskDto {
+  return {
+    mode,
+    allowAllCommand,
+    slots: slots.map((sl) => ({
+      alias: sl.alias,
+      agentId: sl.agentId,
+      profileId: sl.profileId,
+      model: sl.model,
+      effort: sl.effort || "",
+      canCommand: Boolean(sl.canCommand),
+      readonly: sl.permission === "discuss",
+      roleInstruction: sl.roleInstruction || "",
+    })),
+  };
 }

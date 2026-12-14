@@ -160,7 +160,7 @@ export default function WorkspaceFlowStrip({
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles size={13} className="shrink-0 text-cta" aria-hidden="true" />
           <span className="truncate font-medium text-l2">
-            {project.name} · 主对话工作空间
+            {project.name} · {route.workKind === "coding" ? "编程工作空间" : route.workKind === "office" ? "目标工作空间" : "科研主对话工作空间"}
           </span>
           {continuity.recommend === "new_session" && (
             <button

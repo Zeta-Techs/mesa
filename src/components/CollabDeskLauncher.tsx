@@ -4,7 +4,8 @@ import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Us
 import { Modal } from "./Modal";
 import { useAppStore } from "../store";
 import { buildDeskWorktreeBranch } from "../collab-desk-layout";
-import { AGENTS, type ProjectDto } from "../types";
+import { deskSlotsToPackDesk, mergePackAndLegacyDeskPresets } from "../space-layout";
+import { AGENTS, type ProjectDto, type TaskPackDto } from "../types";
 import {
   applySavedPresetToSlots,
   buildPresetDeskSlots,
@@ -94,6 +95,9 @@ export default function CollabDeskLauncher({
     setSavingPreset(false);
     setPresetNameDraft("");
     setSavedPresets(loadSavedDeskPresets());
+    void invoke<TaskPackDto[]>("list_task_packs")
+      .then((packs) => setSavedPresets(mergePackAndLegacyDeskPresets(packs, loadSavedDeskPresets())))
+      .catch(() => {});
     setCwd(defaultCwd);
     setMode(initialMode);
     setAllowAllCommand(initialAllowAll);
@@ -131,7 +135,20 @@ export default function CollabDeskLauncher({
   function handleSaveCurrentPreset() {
     const clean = presetNameDraft.trim();
     if (!clean) return;
-    setSavedPresets(saveDeskPreset(clean, mode, allowAllCommand, slots));
+    void invoke<TaskPackDto>("save_task_pack", {
+      id: null,
+      name: clean,
+      description: `协作桌常用配置（${slots.length} 栏）`,
+      params: [],
+      steps: [],
+      basedOn: null,
+      projectSettings: null,
+      members: null,
+      desk: deskSlotsToPackDesk(mode, allowAllCommand, slots),
+    })
+      .then(() => invoke<TaskPackDto[]>("list_task_packs"))
+      .then((packs) => setSavedPresets(mergePackAndLegacyDeskPresets(packs, loadSavedDeskPresets())))
+      .catch(() => setSavedPresets(saveDeskPreset(clean, mode, allowAllCommand, slots)));
     setSavingPreset(false);
     setPresetNameDraft("");
   }
@@ -348,7 +365,17 @@ export default function CollabDeskLauncher({
                 <button
                   type="button"
                   aria-label={`删除常用桌 ${p.name}`}
-                  onClick={() => setSavedPresets(deleteSavedDeskPreset(p.id))}
+                  onClick={() => {
+                        if (p.id.startsWith("pack:")) {
+                          const pid = p.id.slice(5);
+                          void invoke("delete_task_pack", { id: pid })
+                            .then(() => invoke<TaskPackDto[]>("list_task_packs"))
+                            .then((packs) => setSavedPresets(mergePackAndLegacyDeskPresets(packs, loadSavedDeskPresets())))
+                            .catch(() => {});
+                        } else {
+                          setSavedPresets(deleteSavedDeskPreset(p.id));
+                        }
+                      }}
                   className="border-l border-hairline px-1 py-0.5 text-l4 hover:bg-hover hover:text-warn-text"
                 >
                   <X size={10} strokeWidth={2} aria-hidden="true" />
