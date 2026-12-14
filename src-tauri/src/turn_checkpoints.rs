@@ -46,6 +46,17 @@ const FS_SKIP_DIRS: &[&str] = &[
     ".cache",
 ];
 
+/// M1a（R03）：发送前同步快照等待预算（800ms–1s 折中取 900ms），超时立即放行并永久作废迟到快照
+pub const DEFAULT_PRE_SEND_BUDGET_MS: u64 = 900;
+
+fn default_snapshot_before_send() -> bool {
+    true
+}
+
+fn default_capture_mode() -> String {
+    "native_pre_send".to_string()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointEntryDto {
@@ -58,6 +69,15 @@ pub struct CheckpointEntryDto {
     pub kind: String,
     pub created_at_ms: i64,
     pub file_count: usize,
+    /// 发送前基线是否在同步预算内完成（false 时整轮归入「来源不明」，迟到快照永久作废不回写）
+    #[serde(default = "default_snapshot_before_send")]
+    pub snapshot_before_send: bool,
+    /// `"native_pre_send"` | `"session_segment"`（PTY 整段记录）| `"timeout_discarded"`
+    #[serde(default = "default_capture_mode")]
+    pub capture_mode: String,
+    /// 后台迟到快照是否已被永久作废
+    #[serde(default)]
+    pub discarded_late: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -789,6 +809,7 @@ fn restore_fs(
     Ok(CheckpointRestoreResultDto { restored, deleted })
 }
 
+#[cfg(test)]
 fn capture_in_base(
     base: &Path,
     session_key: &str,
@@ -827,6 +848,9 @@ fn capture_in_base(
         kind,
         created_at_ms: now_ms(),
         file_count,
+        snapshot_before_send: true,
+        capture_mode: default_capture_mode(),
+        discarded_late: false,
     };
 
     let _guard = CHECKPOINT_LOCK
@@ -883,6 +907,9 @@ fn preview_in_base(
     checkpoint_id: &str,
 ) -> Result<CheckpointPreviewDto, String> {
     let (bucket, record) = find_record(base, session_key, checkpoint_id)?;
+    if !record.entry.snapshot_before_send || record.entry.discarded_late {
+        return Err("该回合发送前快照超时作废，没有可回退的基线快照".into());
+    }
     let root = crate::paths::canonicalize_plain(Path::new(&record.entry.cwd))
         .map_err(|e| format!("检查点工作目录不可用：{e}"))?;
     if !root.is_dir() {
@@ -912,6 +939,9 @@ fn restore_in_base(
     checkpoint_id: &str,
 ) -> Result<CheckpointRestoreResultDto, String> {
     let (bucket, record) = find_record(base, session_key, checkpoint_id)?;
+    if !record.entry.snapshot_before_send || record.entry.discarded_late {
+        return Err("该回合发送前快照超时作废，没有可回退的基线快照".into());
+    }
     let root = crate::paths::canonicalize_plain(Path::new(&record.entry.cwd))
         .map_err(|e| format!("检查点工作目录不可用：{e}"))?;
     if !root.is_dir() {
@@ -928,16 +958,201 @@ fn restore_in_base(
     }
 }
 
+fn normalize_capture_mode(raw: Option<&str>) -> String {
+    match raw.map(str::trim) {
+        Some("session_segment") => "session_segment".to_string(),
+        _ => "native_pre_send".to_string(),
+    }
+}
+
+fn persist_record_locked(bucket: &Path, record: CheckpointRecord) -> Result<(), String> {
+    let mut manifest = load_manifest(bucket)?;
+    manifest.records.push(record);
+    if manifest.records.len() > MAX_CHECKPOINTS_PER_SESSION {
+        let excess = manifest.records.len() - MAX_CHECKPOINTS_PER_SESSION;
+        for old in manifest.records.drain(0..excess) {
+            if old.entry.kind == "fs" {
+                let _ = fs::remove_file(bucket.join(format!("{}.json", old.entry.id)));
+            }
+        }
+    }
+    save_manifest(bucket, &manifest)
+}
+
+/// 带同步等待预算的快照捕获（R03 核心实现）：
+/// - 预算内完成：`snapshot_before_send = true`，正常落盘；
+/// - 超出预算：立即在 `CHECKPOINT_LOCK` 下立下作废标志并写入 `snapshot_before_send = false` 审计标记，
+///   立即放行用户发送；后台迟到线程在写盘前持锁复查标志，命中作废则清理临时文件并永久丢弃，绝不回写本轮基线。
+fn capture_with_budget_using<F>(
+    base: &Path,
+    session_key: &str,
+    turn_index: usize,
+    label: &str,
+    cwd: &str,
+    capture_mode: Option<&str>,
+    budget_ms: u64,
+    snap_fn: F,
+) -> Result<CheckpointEntryDto, String>
+where
+    F: FnOnce(&Path, &Path, &str, &Path) -> Result<(String, usize, Option<String>), String>
+        + Send
+        + 'static,
+{
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    let expanded = crate::sessions::expand_tilde(cwd.trim());
+    if expanded.is_empty() {
+        return Err("工作目录为空，无法创建检查点".into());
+    }
+    let root = crate::paths::canonicalize_plain(Path::new(&expanded))
+        .map_err(|e| format!("工作目录无效：{e}"))?;
+    if !root.is_dir() {
+        return Err("工作目录不存在".into());
+    }
+    let bucket = session_bucket_dir(base, session_key)?;
+    let cp_id = format!("cp-{}", uuid::Uuid::new_v4().simple());
+    let mode = normalize_capture_mode(capture_mode);
+    let session_owned = session_key.trim().to_string();
+    let label_clean = sanitize_label(label);
+    let cwd_str = root.to_string_lossy().into_owned();
+
+    let timed_out = std::sync::Arc::new(AtomicBool::new(false));
+    let timed_out_bg = timed_out.clone();
+    let base_bg = base.to_path_buf();
+    let bucket_bg = bucket.clone();
+    let root_bg = root.clone();
+    let cp_id_bg = cp_id.clone();
+    let session_bg = session_owned.clone();
+    let label_bg = label_clean.clone();
+    let cwd_bg = cwd_str.clone();
+    let mode_bg = mode.clone();
+    let (tx, rx) = mpsc::channel::<Result<CheckpointEntryDto, String>>();
+
+    std::thread::spawn(move || {
+        let res = snap_fn(&base_bg, &bucket_bg, &cp_id_bg, &root_bg);
+        let outcome = match res {
+            Ok((kind, file_count, tree_sha)) => {
+                let guard = CHECKPOINT_LOCK.lock().map_err(|_| "检查点锁异常".to_string());
+                match guard {
+                    Ok(_guard) => {
+                        if timed_out_bg.load(Ordering::Acquire) {
+                            if kind == "fs" {
+                                let _ = fs::remove_file(bucket_bg.join(format!("{cp_id_bg}.json")));
+                            }
+                            return;
+                        }
+                        let entry = CheckpointEntryDto {
+                            id: cp_id_bg,
+                            session_key: session_bg,
+                            turn_index,
+                            label: label_bg,
+                            cwd: cwd_bg,
+                            kind,
+                            created_at_ms: now_ms(),
+                            file_count,
+                            snapshot_before_send: true,
+                            capture_mode: mode_bg,
+                            discarded_late: false,
+                        };
+                        persist_record_locked(&bucket_bg, CheckpointRecord { entry: entry.clone(), tree_sha })
+                            .map(|()| entry)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => {
+                if timed_out_bg.load(Ordering::Acquire) {
+                    return;
+                }
+                Err(e)
+            }
+        };
+        let _ = tx.send(outcome);
+    });
+
+    match rx.recv_timeout(std::time::Duration::from_millis(budget_ms)) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _guard = CHECKPOINT_LOCK
+                .lock()
+                .map_err(|_| "检查点锁异常".to_string())?;
+            // 锁内复查：若后台线程刚好在拿锁前 1 微秒已写入完成，直接返回成功结果，避免重复写盘
+            if let Ok(res) = rx.try_recv() {
+                return res;
+            }
+            timed_out.store(true, Ordering::Release);
+            let marker = CheckpointEntryDto {
+                id: cp_id,
+                session_key: session_owned,
+                turn_index,
+                label: label_clean,
+                cwd: cwd_str,
+                kind: if detect_exact_git_root(&root).is_some() { "git".into() } else { "fs".into() },
+                created_at_ms: now_ms(),
+                file_count: 0,
+                snapshot_before_send: false,
+                capture_mode: "timeout_discarded".into(),
+                discarded_late: true,
+            };
+            persist_record_locked(&bucket, CheckpointRecord { entry: marker.clone(), tree_sha: None })?;
+            Ok(marker)
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("检查点快照线程意外中止".into()),
+    }
+}
+
+fn capture_with_budget_in_base(
+    base: &Path,
+    session_key: &str,
+    turn_index: usize,
+    label: &str,
+    cwd: &str,
+    capture_mode: Option<&str>,
+    budget_ms: u64,
+) -> Result<CheckpointEntryDto, String> {
+    capture_with_budget_using(
+        base,
+        session_key,
+        turn_index,
+        label,
+        cwd,
+        capture_mode,
+        budget_ms,
+        |b, bucket, cp_id, root| {
+            if let Some(git_root) = detect_exact_git_root(root) {
+                let (sha, count) = capture_git(&git_root)?;
+                Ok(("git".to_string(), count, Some(sha)))
+            } else {
+                fs::create_dir_all(bucket).map_err(|e| format!("创建会话检查点目录失败：{e}"))?;
+                let count = capture_fs(b, bucket, cp_id, root)?;
+                Ok(("fs".to_string(), count, None))
+            }
+        },
+    )
+}
+
 #[tauri::command]
 pub async fn checkpoint_capture(
     session_key: String,
     turn_index: usize,
     label: String,
     cwd: String,
+    budget_ms: Option<u64>,
+    capture_mode: Option<String>,
 ) -> Result<CheckpointEntryDto, String> {
+    let eff_budget = budget_ms.unwrap_or(DEFAULT_PRE_SEND_BUDGET_MS).clamp(100, 1000);
     tauri::async_runtime::spawn_blocking(move || {
         let base = checkpoints_base_dir()?;
-        capture_in_base(&base, &session_key, turn_index, &label, &cwd)
+        capture_with_budget_in_base(
+            &base,
+            &session_key,
+            turn_index,
+            &label,
+            &cwd,
+            capture_mode.as_deref(),
+            eff_budget,
+        )
     })
     .await
     .map_err(|e| format!("检查点任务异常：{e}"))?
@@ -1213,5 +1428,99 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&work);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn r03_budget_timeout_returns_immediately_and_permanently_discards_late_snapshot() {
+        let base = std::env::temp_dir().join(format!("mesa-r03-base-{}", uuid::Uuid::new_v4().simple()));
+        let work = std::env::temp_dir().join(format!("mesa-r03-work-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("draft.md"), "v1
+").unwrap();
+
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_bg = done.clone();
+        let entry = capture_with_budget_using(
+            &base,
+            "session:r03-timeout",
+            0,
+            "超时快照测试",
+            &work.to_string_lossy(),
+            Some("native_pre_send"),
+            30,
+            move |_b, bucket, cp_id, _root| {
+                std::thread::sleep(std::time::Duration::from_millis(160));
+                fs::create_dir_all(bucket).ok();
+                let _ = fs::write(bucket.join(format!("{cp_id}.json")), "{}");
+                done_bg.store(true, std::sync::atomic::Ordering::Release);
+                Ok(("fs".to_string(), 1, None))
+            },
+        )
+        .unwrap();
+
+        assert!(!entry.snapshot_before_send, "超时必须标 snapshotBeforeSend=false");
+        assert!(entry.discarded_late);
+        assert_eq!(entry.capture_mode, "timeout_discarded");
+
+        // 等后台迟到线程彻底跑完，验证迟到快照被永久作废、没有回写本轮基线，且临时文件已清理
+        for _ in 0..40 {
+            if done.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+
+        let list = list_in_base(&base, "session:r03-timeout").unwrap();
+        assert_eq!(list.len(), 1, "迟到快照不得追加或覆盖生成第二条基线");
+        assert!(!list[0].snapshot_before_send);
+        assert!(list[0].discarded_late);
+        let bucket = session_bucket_dir(&base, "session:r03-timeout").unwrap();
+        assert!(!bucket.join(format!("{}.json", entry.id)).exists(), "迟到的 fs 快照文件必须被清理作废");
+        assert!(preview_in_base(&base, "session:r03-timeout", &entry.id).is_err(), "作废标记不得被当成可回退基线");
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn pre_send_snapshot_within_budget_and_pty_session_segment_mode() {
+        let base = std::env::temp_dir().join(format!("mesa-r03-ok-{}", uuid::Uuid::new_v4().simple()));
+        let work = std::env::temp_dir().join(format!("mesa-r03-okw-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("draft.md"), "hello
+").unwrap();
+
+        let fast = capture_with_budget_in_base(
+            &base,
+            "session:r03-ok",
+            0,
+            "预算内完成",
+            &work.to_string_lossy(),
+            Some("native_pre_send"),
+            900,
+        )
+        .unwrap();
+        assert!(fast.snapshot_before_send);
+        assert!(!fast.discarded_late);
+        assert_eq!(fast.capture_mode, "native_pre_send");
+
+        let pty = capture_with_budget_in_base(
+            &base,
+            "session:r03-ok",
+            1,
+            "PTY 整段记录",
+            &work.to_string_lossy(),
+            Some("session_segment"),
+            900,
+        )
+        .unwrap();
+        assert!(pty.snapshot_before_send);
+        assert_eq!(pty.capture_mode, "session_segment");
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&work);
     }
 }

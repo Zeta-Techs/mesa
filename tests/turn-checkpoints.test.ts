@@ -6,7 +6,9 @@ import {
   checkpointSessionKey,
   countCheckpointUserTurns,
   formatRestoreSummary,
+  isUsablePreSendCheckpoint,
   mergeCheckpoints,
+  PRE_SEND_SNAPSHOT_BUDGET_MS,
   shouldCaptureCheckpointForPrompt,
   userTurnIndexMap,
   type CheckpointEntry,
@@ -113,4 +115,21 @@ test("checkpointActionMeta 与 formatRestoreSummary 输出中文文案", () => {
   assert.equal(checkpointActionMeta("delete").label, "删除新增");
   assert.equal(formatRestoreSummary({ restored: 2, deleted: 1 }), "已恢复 2 个文件，删除 1 个新增文件");
   assert.equal(formatRestoreSummary({ restored: 0, deleted: 0 }), "工作区文件已是该检查点状态");
+});
+
+test("R03：超时作废的快照标记（snapshotBeforeSend=false）不作为可回退基线，预算常量在 800ms–1s 内", () => {
+  assert.ok(PRE_SEND_SNAPSHOT_BUDGET_MS >= 800 && PRE_SEND_SNAPSHOT_BUDGET_MS <= 1000);
+  const timedOut = cp({
+    id: "cp-late",
+    turnIndex: 0,
+    label: "改论文",
+    snapshotBeforeSend: false,
+    captureMode: "timeout_discarded",
+    discardedLate: true,
+  });
+  assert.equal(isUsablePreSendCheckpoint(timedOut), false);
+  assert.equal(checkpointForUserTurn([timedOut], 0, "改论文", false), null);
+  const valid = cp({ id: "cp-ok", turnIndex: 0, label: "改论文", snapshotBeforeSend: true, captureMode: "native_pre_send" });
+  assert.equal(isUsablePreSendCheckpoint(valid), true);
+  assert.equal(checkpointForUserTurn([timedOut, valid], 0, "改论文", false)?.id, "cp-ok");
 });

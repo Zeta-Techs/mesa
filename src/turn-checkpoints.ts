@@ -5,6 +5,11 @@
  */
 import type { ChatMessageDto } from "./types.ts";
 
+/** M1a（R03）：发送前同步快照等待预算（800ms–1s 折中取 900ms） */
+export const PRE_SEND_SNAPSHOT_BUDGET_MS = 900;
+
+export type CheckpointCaptureMode = "native_pre_send" | "session_segment" | "timeout_discarded";
+
 export interface CheckpointEntry {
   id: string;
   sessionKey: string;
@@ -14,6 +19,15 @@ export interface CheckpointEntry {
   kind: "git" | "fs" | string;
   createdAtMs: number;
   fileCount: number;
+  /** 发送前基线是否在同步预算内完成（false 时整轮归入来源不明，迟到快照永久作废） */
+  snapshotBeforeSend?: boolean;
+  captureMode?: CheckpointCaptureMode | string;
+  discardedLate?: boolean;
+}
+
+/** 仅当快照在发送前成功完成且未被超时作废时，才可作为本轮可信基线/回退点 */
+export function isUsablePreSendCheckpoint(cp: CheckpointEntry): boolean {
+  return cp.snapshotBeforeSend !== false && !cp.discardedLate && cp.captureMode !== "timeout_discarded";
 }
 
 export interface CheckpointDiffFile {
@@ -97,9 +111,11 @@ export function checkpointForUserTurn(
   paginated = false,
 ): CheckpointEntry | null {
   if (!checkpoints || checkpoints.length === 0) return null;
+  const usable = checkpoints.filter(isUsablePreSendCheckpoint);
+  if (usable.length === 0) return null;
   if (!paginated && turnIndex !== undefined && turnIndex >= 0) {
     let best: CheckpointEntry | null = null;
-    for (const cp of checkpoints) {
+    for (const cp of usable) {
       if (cp.turnIndex !== turnIndex) continue;
       if (!best || cp.createdAtMs >= best.createdAtMs) best = cp;
     }
@@ -107,7 +123,7 @@ export function checkpointForUserTurn(
   }
   const needle = normalizeLabel(userText);
   if (!needle) return null;
-  const matches = checkpoints.filter((cp) => cp.label && cp.label === needle);
+  const matches = usable.filter((cp) => cp.label && cp.label === needle);
   if (matches.length === 1) return matches[0];
   return null;
 }
