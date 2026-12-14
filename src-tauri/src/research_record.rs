@@ -506,11 +506,30 @@ fn archive_checks(root: &Path, run_id: &str, items: &[CheckItem]) -> Result<(), 
 /// 记一条运行事实（调用方已持 record.lock）。返回是否新写入（同一 runId 的更新不算新写入）。
 /// 同一 runId 已记过时：Run 被接回后又结束（closedAt 变了）就原地换成新的一条，否则不动——
 /// 不然中途被打断记成「失败」的那一步，接回做完后记录还一直写着失败（2026-11-12 HER 综述实证）。
+fn closed_at_is_strictly_newer(prev: Option<&str>, next: Option<&str>) -> bool {
+    let Some(next_s) = next.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(prev_s) = prev.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    if prev_s == next_s {
+        return false;
+    }
+    match (
+        chrono::DateTime::parse_from_rfc3339(prev_s),
+        chrono::DateTime::parse_from_rfc3339(next_s),
+    ) {
+        (Ok(p), Ok(n)) => n > p,
+        _ => next_s > prev_s,
+    }
+}
+
 pub(crate) fn append_run_record_at(root: &Path, record: &RunRecord) -> Result<bool, String> {
     let line = serde_json::to_string(record).map_err(|e| e.to_string())?;
     let existing = read_records_at(root);
     if let Some(old) = existing.iter().find(|r| r.run_id == record.run_id) {
-        if old.closed_at == record.closed_at || record.closed_at.is_none() {
+        if !closed_at_is_strictly_newer(old.closed_at.as_deref(), record.closed_at.as_deref()) {
             return Ok(false);
         }
         replace_run_line(&record_path(root), &record.run_id, &line)?;
@@ -731,6 +750,31 @@ pub async fn last_step_run_cost(
 
 /// Run 结束后调用（best-effort，失败只记日志）：写运行事实、存档核验项、重写 ai-usage.md。
 /// 登录、Mesa 内部的后台调用、没有项目的 Run 不记。
+fn record_run_closed_with(run: &crate::runs::RunDto, root: &Path) -> Result<(), String> {
+    let _lock = crate::storage::lock_at(&record_lock_path(root))?;
+    let existing_old = read_records_at(root)
+        .into_iter()
+        .find(|r| r.run_id == run.id);
+    if let Some(old) = &existing_old {
+        if !closed_at_is_strictly_newer(old.closed_at.as_deref(), run.closed_at.as_deref()) {
+            return Ok(());
+        }
+    }
+    let iso_dir = Path::new(&run.isolation_path);
+    let checks = read_checks_at(iso_dir).items;
+    if !checks.is_empty() || iso_dir.is_dir() {
+        archive_checks(root, &run.id, &checks)?;
+    }
+    let record = build_record(run, root, &checks);
+    let prev_checks = existing_old.map(|r| r.checks);
+    if append_run_record_at(root, &record)? {
+        crate::local_stats::record_run(record.checks);
+    } else if let Some(old_checks) = prev_checks {
+        crate::local_stats::replace_run_checks(old_checks, record.checks);
+    }
+    Ok(())
+}
+
 pub(crate) fn record_run_closed(run_id: &str) {
     let outcome = (|| -> Result<(), String> {
         let Some(run) = crate::runs::run_get_sync(run_id.to_string())? else {
@@ -745,20 +789,7 @@ pub(crate) fn record_run_closed(run_id: &str) {
         if !root.join(".ccode").is_dir() {
             return Ok(());
         }
-        let checks = read_checks_at(Path::new(&run.isolation_path)).items;
-        let _lock = crate::storage::lock_at(&record_lock_path(&root))?;
-        archive_checks(&root, &run.id, &checks)?;
-        let record = build_record(&run, &root, &checks);
-        let prev_checks = read_records_at(&root)
-            .into_iter()
-            .find(|r| r.run_id == record.run_id && r.closed_at != record.closed_at && r.closed_at.is_some())
-            .map(|r| r.checks);
-        if append_run_record_at(&root, &record)? {
-            crate::local_stats::record_run(record.checks);
-        } else if let Some(old_checks) = prev_checks {
-            crate::local_stats::replace_run_checks(old_checks, record.checks);
-        }
-        Ok(())
+        record_run_closed_with(&run, &root)
     })();
     if let Err(error) = outcome {
         crate::logbuf::record(
@@ -1039,6 +1070,76 @@ mod tests {
         let copy = fs::read_to_string(root.join(&task.archived)).unwrap();
         assert!(copy.contains("# 任务书"));
         assert!(!copy.contains("abcdefghijklmnopqrstuvwxyz0123456789"), "存档要脱敏");
+    }
+
+
+    #[test]
+    fn stale_and_duplicate_close_never_regress_record_or_wipe_archived_checks() {
+        let root = temp_root("stale-close");
+        let wt = root.join("wt-gone");
+        fs::create_dir_all(wt.join(".ccode/checks")).unwrap();
+        fs::write(
+            wt.join(".ccode/checks/cite-refs.jsonl"),
+            r#"{"id":"C1","kind":"citation_resolve","status":"blocked","title":"缺键 @X"}"#,
+        )
+        .unwrap();
+
+        // 1. 较新的结束记录写入并存档核验
+        let mut newer = record("r-stale", "研究流程：综述初稿", "claude-code", &["claude-opus"], "2026-11-12");
+        newer.status = "completed".into();
+        newer.closed_at = Some("2026-11-13T19:13:10+08:00".into());
+        assert!(append_run_record_at(&root, &newer).unwrap());
+
+        // 乱序到达的更旧 closed_at 不得覆盖新记录
+        let mut older = newer.clone();
+        older.status = "failed".into();
+        older.closed_at = Some("2026-11-12T15:03:06+08:00".into());
+        assert!(!append_run_record_at(&root, &older).unwrap());
+        let recs = read_records_at(&root);
+        assert_eq!(recs[0].status, "completed", "更旧 closed_at 不得把已完成的记录覆写成 failed");
+        assert_eq!(recs[0].closed_at.as_deref(), Some("2026-11-13T19:13:10+08:00"));
+
+        // 2. record_run_closed 首次存档核验；工作树清理后再收到重复/乱序收尾时，绝不能把已存档的核验删空
+        let run_dto = crate::runs::RunDto {
+            id: "r-archive".into(),
+            task_id: String::new(),
+            project_root: Some(root.to_string_lossy().into_owned()),
+            project_id: None,
+            task_kind: "pipeline_step".into(),
+            task_ref: Some("综述初稿".into()),
+            isolation_path: wt.to_string_lossy().into_owned(),
+            runtime: "local_cli".into(),
+            agent: "claude-code".into(),
+            profile_id: None,
+            permission: "write_tree".into(),
+            reuse_key: None,
+            session_id: None,
+            custom_runtime_id: None,
+            internal: false,
+            created_at: "2026-11-12T08:00:00Z".into(),
+            closed_at: Some("2026-11-13T10:00:00+08:00".into()),
+            status: "completed".into(),
+            exit_code: None,
+            close_reason: None,
+            sentinel: false,
+            capabilities: crate::runtime::capabilities(crate::runtime::RuntimeKind::LocalCli),
+        };
+        record_run_closed_with(&run_dto, &root).unwrap();
+        let archived = checks_dir(&root).join("runs").join("r-archive.jsonl");
+        assert!(archived.is_file(), "首次收尾应存档核验文件");
+        let saved = fs::read_to_string(&archived).unwrap();
+        assert!(saved.contains("缺键 @X"));
+
+        // 模拟工作树已清理，再重放同 closed_at 与更旧 closed_at 收尾
+        fs::remove_dir_all(&wt).unwrap();
+        record_run_closed_with(&run_dto, &root).unwrap();
+        assert!(archived.is_file(), "重复收尾不得清空已存档核验文件");
+        let mut stale_dto = run_dto.clone();
+        stale_dto.status = "failed".into();
+        stale_dto.closed_at = Some("2026-11-12T09:00:00+08:00".into());
+        record_run_closed_with(&stale_dto, &root).unwrap();
+        assert!(archived.is_file(), "乱序更旧收尾不得清空已存档核验文件");
+        assert_eq!(fs::read_to_string(&archived).unwrap(), saved);
     }
 
     /// 真实项目干跑（AGENTS.md「动真实数据先干跑」）：MESA_DRYRUN_ROOT 指向**真实项目的副本**，
