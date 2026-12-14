@@ -2158,6 +2158,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # journal_metrics_status（含 downloadedAt：两份 CSV 取较新 mtime）+ check_journal_metrics_update
                              # （GitHub commits API 按数据目录查最近 commit，与本地 mtime 比对出 hasUpdate，前端静默失败）
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
+  candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06）
+  sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。
                              # 2026-11-03：核验文件分三种来源 CheckSource（内置脚本固定文件 / pack- 任务包脚本：检查器记成文件名、通过降待判断 / 其余 Agent）；
                              # 核验记录与研究记录（2026-11-02）：research_checks_read 读 <工作目录>/.ccode/checks/ 顶层 *.jsonl（三档状态，

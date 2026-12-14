@@ -1932,6 +1932,7 @@ fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
 }
 
 /// ensure_no_active_tasks 透传给归档阶段：merge 成功后、worktree remove 前复查运行中任务
+#[cfg(test)]
 fn merge_impl_with_guard(
     conn: &Connection,
     id: &str,
@@ -1939,6 +1940,26 @@ fn merge_impl_with_guard(
     ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
     expect_reviewed_sha: Option<&str>,
     expect_delivery_token: Option<&str>,
+) -> Result<WorkspaceMergeResultDto, String> {
+    merge_impl_with_guard_checked(
+        conn,
+        id,
+        archive,
+        ensure_no_active_tasks,
+        expect_reviewed_sha,
+        expect_delivery_token,
+        None,
+    )
+}
+
+fn merge_impl_with_guard_checked(
+    conn: &Connection,
+    id: &str,
+    archive: bool,
+    ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
+    expect_reviewed_sha: Option<&str>,
+    expect_delivery_token: Option<&str>,
+    expect_candidate_id: Option<&str>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let w = get_workspace(conn, id)?;
     let repo = live_repo_for(&w);
@@ -2198,6 +2219,16 @@ fn merge_impl_with_guard(
         &repo,
         expect_delivery_token.ok_or("请先打开并核对非 Git 产物评审，再合并")?,
     )?;
+    if let Some(cid) = expect_candidate_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let deliverable_rels: Vec<String> = review.files.iter().map(|f| f.path.clone()).collect();
+        crate::candidate_checks::verify_merge_candidate_gate(
+            &repo,
+            Path::new(&w.worktree_path),
+            &w.base_branch,
+            &deliverable_rels,
+            cid,
+        )?;
+    }
 
     // 保护路径：验收合并必须让被保护路径保持主仓原样。git 无法只按路径部分合并，
     // 任务分支改动了被保护路径时拒绝合并并说明，由人先去工作区撤掉这些改动
@@ -5047,6 +5078,7 @@ pub async fn merge_workspace(
     archive: bool,
     expect_reviewed_sha: Option<String>,
     expect_delivery_token: Option<String>,
+    expect_candidate_id: Option<String>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let manager = manager.inner().clone();
     let (out, paths) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
@@ -5057,13 +5089,14 @@ pub async fn merge_workspace(
         if archive {
             ensure_idle(&w.worktree_path)?; // 快速预检；归档内部在移除 worktree 前还会复查
         }
-        let out = merge_impl_with_guard(
+        let out = merge_impl_with_guard_checked(
             &conn,
             &id,
             archive,
             &ensure_idle,
             expect_reviewed_sha.as_deref(),
             expect_delivery_token.as_deref(),
+            expect_candidate_id.as_deref(),
         )?;
         Ok((out, (w.worktree_path, w.repo_path, w.name)))
     })
