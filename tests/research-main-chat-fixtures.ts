@@ -526,7 +526,7 @@ export function createF1ReviewFixture(opts?: { isWindows?: boolean }): F1ReviewF
       if (cmd === "get_session_conversation_page") {
         return { messages: [], cursor: null, hasMore: false };
       }
-      if (cmd === "to_fetch_progress") {
+      if (cmd === "to_fetch_progress" || cmd === "to_fetch_progress_readonly") {
         const root = String(rawArgs.projectRoot ?? projectRoot);
         const items = (rawArgs.items as { title: string; url: string }[] | undefined) ?? [];
         return matchPapersInDir(root, items);
@@ -596,11 +596,12 @@ export function createF1ReviewFixture(opts?: { isWindows?: boolean }): F1ReviewF
       if (cmd === "list_skills") return [];
       if (cmd === "home_dir") return join(baseDir, "home");
       if (cmd === "workspace_health") {
+        const id = typeof rawArgs.id === "string" ? rawArgs.id : "";
         return {
           uncommitted: false,
           conflict: false,
           staleBase: false,
-          readyToMerge: true,
+          readyToMerge: id ? id === searchWorkspace.id : true,
           worktreeHead: "a".repeat(40),
         };
       }

@@ -71,6 +71,9 @@ const compiledBundle = await build({
       export { openConversation, openProjectChat, openProjectMain, openQuickChat } from "./src/quick-chat-launch";
       export { missingToFetchWithFiles, searchCountLineWithFiles } from "./src/research-report-load";
       export { default as RightPaneResearchSignoff } from "./src/components/RightPaneResearchSignoff";
+      export { default as ResearchChecklistButton } from "./src/components/ResearchChecklistButton";
+      export { default as WorkspaceFlowStrip } from "./src/components/WorkspaceFlowStrip";
+      export { default as RightPaneTasks } from "./src/components/RightPaneTasks";
       export { default as PendingConfirmList } from "./src/components/PendingConfirmList";
       export { default as StepFlow } from "./src/components/StepFlow";
       export { default as ChatSurface } from "./src/components/ChatSurface";
@@ -215,6 +218,9 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     searchCountLineWithFiles: mod.exports
       .searchCountLineWithFiles as typeof import("../src/research-report-load.ts").searchCountLineWithFiles,
     RightPaneResearchSignoff: mod.exports.RightPaneResearchSignoff,
+    ResearchChecklistButton: mod.exports.ResearchChecklistButton,
+    WorkspaceFlowStrip: mod.exports.WorkspaceFlowStrip,
+    RightPaneTasks: mod.exports.RightPaneTasks,
     PendingConfirmList: mod.exports.PendingConfirmList,
     StepFlow: mod.exports.StepFlow,
     ChatSurface: mod.exports.ChatSurface,
@@ -377,12 +383,12 @@ test("【现状 · T04 后改变】右栏「待确认文献 / 待获取全文」
   }
 });
 
-test("【现状 · T05 后改变】同一份 F1 待获取清单在三套口径下数字不一（右栏 11 / StepFlow 9 / 含文件探测 8），且右栏读选中步工作区而非检索步", async () => {
+test("【现状 · T05 后改变】右栏底部内联待获取列表仍用 parseSimpleToFetch（11 条移出 vs StepFlow 9 / 文件探测 8），且随选中步漂移丢失检索步副本（顶部同源汇总已在 T03 固定为 8 篇）", async () => {
   const f1 = createF1ReviewFixture();
   const stub = f1.createTauriInvokeStub();
   const ui = mountUiHarness(stub.invoke);
   try {
-    // 1. 当前聚焦在检索步副本时：三套口径对同一份 F1 to-fetch.md 算出三个不同数字
+    // 1. 当前聚焦在检索步副本时：T03 顶部「等你处理」已按检索步同源显示 8 篇，但底部内联 parseSimpleToFetch 仍列出 11 条「移出」
     await ui.act(async () => {
       ui.root.render(
         ui.createElement(ui.RightPaneResearchSignoff, {
@@ -392,38 +398,42 @@ test("【现状 · T05 后改变】同一份 F1 待获取清单在三套口径�
         }),
       );
     });
-    await ui.flush();
-
-    const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("任务与清单"),
-    )!;
-    await ui.act(async () => tasksTab.click());
+    await ui.flush(4);
 
     const paywallBtnText =
       [...ui.host.querySelectorAll("button")]
         .map((b) => (b.textContent ?? "").trim())
         .find((t) => t.startsWith("待获取全文")) ?? "";
+    assert.match(paywallBtnText, /还缺\s*8\s*篇/);
 
-    // 口径 1：右栏 parseSimpleToFetch 只认 `✓`，不认 `[已补]`、不停在 `---`、不看 papers/、不扣仅摘要 → 11
-    assert.equal(paywallBtnText, "待获取全文 · 还缺 11 篇");
+    const inlineRemoveCount = [...ui.host.querySelectorAll("button")].filter(
+      (b) => (b.textContent ?? "").trim() === "移出",
+    ).length;
+
+    // 口径 1（待 T05 替换）：底部内联 parseSimpleToFetch 只认 `✓`，不认 `[已补]`、不停在 `---`、不看 papers/、不扣仅摘要 → 11
+    assert.equal(inlineRemoveCount, 11);
     // 口径 2：StepFlow 纯文本 missingToFetchCount（未做 papers/ 文件探测）认 `✓` 与 `[已补]` 并停在 `---` → 9
     assert.equal(missingToFetchCount(f1.toFetchText, {}), 9);
     // 口径 3：missingToFetchWithFiles 结合 to_fetch_progress 对照项目根 papers/f1-inc-088.pdf → 真实缺全文 8
     assert.equal(await ui.missingToFetchWithFiles(f1.projectRoot, f1.toFetchText), 8);
 
-    // 2. 右栏切到非检索步（如「文献精读与笔记」）时，loadToFetchLedger 改读该选中步工作区，丢失未合入检索步的 to-fetch.md
+    // 2. 右栏切到非检索步（如「文献精读与笔记」）时：底部内联 loadToFetchLedger 仍改读选中步工作区而丢掉列表，顶部 T03 同源汇总仍锚定 8 篇
     const notesStepBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("文献精读与笔记"),
     )!;
     await ui.act(async () => notesStepBtn.click());
-    await ui.flush();
+    await ui.flush(3);
 
     assert.match(ui.host.textContent ?? "", /暂无待获取全文条目/);
+    const afterSwitchRemoveCount = [...ui.host.querySelectorAll("button")].filter(
+      (b) => (b.textContent ?? "").trim() === "移出",
+    ).length;
+    assert.equal(afterSwitchRemoveCount, 0, "选中精读步后底部内联列表读不到检索步副本");
     const afterSwitchBtnText =
       [...ui.host.querySelectorAll("button")]
         .map((b) => (b.textContent ?? "").trim())
         .find((t) => t.startsWith("待获取全文")) ?? "";
-    assert.equal(afterSwitchBtnText, "待获取全文", "选中精读步后右栏读不到检索步副本，缺全文篇数直接消失");
+    assert.match(afterSwitchBtnText, /还缺\s*8\s*篇/, "T03 顶部同源汇总不受选中步切换影响");
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -738,37 +748,350 @@ test("【T02 · A02】冷启动会话列表延迟时连续点项目名三次：�
   }
 });
 
-test(
-  "【目标 · A05】F1 清单关闭与展开各查看一次：顶栏 3 组，侧栏显示 12 篇待确认、8 篇缺全文、1 份待审报告，重复打开不重复统计",
-  { todo: "待 T03 清单默认视图与 T05 同源计数实现后转为必过" },
-  async () => {
-    const f1 = createF1ReviewFixture();
-    const stub = f1.createTauriInvokeStub();
-    const ui = mountUiHarness(stub.invoke);
-    try {
-      for (const active of [true, false, true]) {
-        await ui.act(async () => {
-          ui.root.render(
-            ui.createElement(ui.RightPaneResearchSignoff, {
-              projectRoot: f1.projectRoot,
-              activeCwd: f1.projectRoot,
-              active,
-            }),
-          );
-        });
-        await ui.flush(4);
+test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票据、运行中长作业、隔离需确认时出单行提示；长作业/限流/SSH/CLI 漂移在右栏「后台任务」全可达；非科研项目保持原样", async () => {
+  const f1 = createF1ReviewFixture();
+  const codingProject = { ...f1.project, id: "p-coding", path: join(f1.baseDir, "code-repo"), name: "编译器工程", workMode: "coding" };
+  let tickets: Array<Record<string, unknown>> = [];
+  let hostJobs: Array<Record<string, unknown>> = [];
+  let isolationRes: Record<string, unknown> | null = null;
+  let sshNodes: Array<Record<string, unknown>> = [];
+  const sampleSshNode = {
+    nodeId: "ssh-hpc-1",
+    alias: "hpc-login",
+    hostName: "hpc.example.edu",
+    port: 22,
+    user: "researcher",
+    identityFile: null,
+    proxyJump: null,
+    configSourcePath: "/Users/u/.ssh/config",
+    configDigest: "sha256:abc",
+  };
+  const stub = f1.createTauriInvokeStub({
+    onInvoke(cmd, args) {
+      if (cmd === "list_projects") return [f1.project, codingProject];
+      if (cmd === "recovery_ticket_list") return structuredClone(tickets);
+      if (cmd === "host_job_list") return structuredClone(hostJobs);
+      if (cmd === "host_job_check_writer_isolation") return isolationRes ? structuredClone(isolationRes) : null;
+      if (cmd === "ssh_node_list") return structuredClone(sshNodes);
+      if (cmd === "ssh_node_import_preview") return { nodes: [sampleSshNode], rejected: [] };
+      if (cmd === "ssh_node_save") {
+        sshNodes = [args.node as Record<string, unknown>];
+        return structuredClone(sshNodes);
       }
-      const text = ui.host.textContent ?? "";
-      assert.match(text, /清单\s*3|3\s*组/, "应展示 3 组待处理事项");
-      assert.match(text, /12\s*篇/, "待确认文献应展示 12 篇");
-      assert.match(text, /8\s*篇/, "待获取全文应按真实缺全文口径展示 8 篇而非 11 篇");
-      assert.match(text, /1\s*份/, "待审检索报告应展示 1 份");
-    } finally {
-      await ui.cleanup();
-      f1.cleanup();
+      if (cmd === "ssh_node_preflight") {
+        return { rawFacts: {}, nodeId: "ssh-hpc-1", overall: "pass", remoteOs: "linux", slurmDetected: false, slurmWarning: null, checkedAt: "2026-12-15T00:00:00Z", elapsedMs: 42, items: [{ key: "disk", status: "pass", detail: "余量充足" }] };
+      }
+      if (cmd === "host_job_diagnose_cli_drift") return [{ binary: "claude", status: "ok", expectedPath: null, currentPath: "/usr/bin/claude", detail: "" }];
+      if (cmd === "host_job_create_attempt") {
+        const req = args.req as { label: string; projectRoot: string; workingDir: string };
+        const created = {
+          attemptId: "att-dft-1", runId: "run-dft-1", seq: 1, nonce: "n1", specDigest: "d1",
+          projectRoot: req.projectRoot, label: req.label, state: "running", targetKind: "local",
+          targetNodeId: null, attemptDir: req.workingDir, resourceKeys: [req.workingDir],
+          supervisorPid: 4321, workloadPid: 4322, exitCode: null, reason: "独立监工运行中",
+          lastProbeSummary: "CPU 98%", freezesDestructive: false,
+          createdAt: "2026-12-15T01:00:00Z", updatedAt: "2026-12-15T01:00:00Z",
+        };
+        hostJobs = [created];
+        return created;
+      }
+      if (cmd === "host_job_stop") {
+        hostJobs = hostJobs.map((j) => ({ ...j, state: "succeeded", reason: "已停止" }));
+        return hostJobs[0] ?? null;
+      }
+      if (cmd === "recovery_ticket_resolve") {
+        const found = tickets[0] ?? { ticketId: args.ticketId, runId: "run-1", agentId: "codex", generation: 1, reason: "429" };
+        tickets = [];
+        return {
+          ticket: found,
+          claimedByCaller: true,
+          hotHandoff: args.action === "hot_handoff" ? { prompt: "承接上一段被限流的检索进展继续核对" } : null,
+        };
+      }
+      return undefined;
+    },
+  });
+  const ui = mountUiHarness(stub.invoke);
+  try {
+    let openedTasks = 0;
+    let openedResearch = 0;
+    let openedDesk = 0;
+    const prefilled: string[] = [];
+
+    // 1. 科研项目常态：顶部 WorkspaceFlowStrip 完全不渲染（无「科研主对话工作空间」、无「工作指引」、无超过 24 轮续聊建议）
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement("div", null,
+          ui.createElement("div", { "data-testid": "top-strip" },
+            ui.createElement(ui.WorkspaceFlowStrip, {
+              cwd: f1.projectRoot, turnCount: 30,
+              focusedAgent: { agentId: "claude-code", shellEnabled: true },
+              onOpenSignoff: () => { openedResearch += 1; },
+              onOpenDesk: () => { openedDesk += 1; },
+              onOpenTasks: () => { openedTasks += 1; },
+              onPrefillPrompt: (t: string) => prefilled.push(t),
+            }),
+          ),
+          ui.createElement("div", { "data-testid": "top-actions" },
+            ui.createElement(ui.ResearchChecklistButton, {
+              cwd: f1.projectRoot,
+              onOpen: () => { openedResearch += 1; },
+            }),
+          ),
+        ),
+      );
+    });
+    await ui.flush(4);
+    const stripBox = ui.host.querySelector("[data-testid='top-strip']")!;
+    assert.equal(stripBox.textContent ?? "", "", "科研主对话常态不得展示顶部工作指引条或续聊建议");
+    assert.equal((ui.host.querySelector("[data-testid='top-actions']")!.textContent ?? "").trim(), "清单 3");
+
+    // 2. 限流恢复票据、运行中长作业、隔离需确认三种情形分别出现单行提示，点击直达右栏「后台任务」
+    tickets = [{
+      ticketId: "tk-1", runId: "run-1", generation: 1, projectRoot: f1.projectRoot,
+      agentId: "codex", resumeAtMs: 0, status: "pending", reason: "429 rate limit",
+      createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z",
+    }];
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.WorkspaceFlowStrip, {
+          key: "ticket-case", cwd: f1.projectRoot, turnCount: 4,
+          onOpenSignoff: () => {}, onOpenDesk: () => {},
+          onOpenTasks: () => { openedTasks += 1; }, onPrefillPrompt: () => {},
+        }),
+      );
+    });
+    await ui.flush(4);
+    assert.match(ui.host.textContent ?? "", /限流恢复票据 1 条待处理/);
+    assert.doesNotMatch(ui.host.textContent ?? "", /工作指引|科研主对话工作空间/);
+    await ui.act(async () => (ui.host.querySelector("button") as HTMLButtonElement).click());
+    assert.equal(openedTasks, 1);
+
+    tickets = [];
+    hostJobs = [{
+      attemptId: "att-1", runId: "run-1", seq: 1, nonce: "n1", specDigest: "d1",
+      projectRoot: f1.projectRoot, label: "DFT-VN", state: "running", targetKind: "local",
+      targetNodeId: null, attemptDir: f1.projectRoot, resourceKeys: [f1.projectRoot],
+      supervisorPid: 100, workloadPid: 101, exitCode: null, reason: "运行中",
+      lastProbeSummary: null, freezesDestructive: false,
+      createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z",
+    }];
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.WorkspaceFlowStrip, {
+          key: "job-case", cwd: f1.projectRoot, turnCount: 4,
+          onOpenSignoff: () => {}, onOpenDesk: () => {},
+          onOpenTasks: () => { openedTasks += 1; }, onPrefillPrompt: () => {},
+        }),
+      );
+    });
+    await ui.flush(4);
+    assert.match(ui.host.textContent ?? "", /长作业运行 1/);
+    await ui.act(async () => (ui.host.querySelector("button") as HTMLButtonElement).click());
+    assert.equal(openedTasks, 2);
+
+    hostJobs = [];
+    isolationRes = {
+      tier: "unsandboxed_shell", hardIsolated: false, activeComputeCount: 1,
+      concurrentDispatchAllowed: false, effectiveMode: "text_only_or_wait",
+      verifyAllowed: true, verifyBlockReason: null, warning: "有 1 个受保护计算在跑",
+      activeAttemptDirs: [f1.projectRoot],
+    };
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.WorkspaceFlowStrip, {
+          key: "iso-case", cwd: f1.projectRoot, turnCount: 4,
+          focusedAgent: { agentId: "claude-code", shellEnabled: true },
+          onOpenSignoff: () => {}, onOpenDesk: () => {},
+          onOpenTasks: () => { openedTasks += 1; }, onPrefillPrompt: () => {},
+        }),
+      );
+    });
+    await ui.flush(4);
+    assert.match(ui.host.textContent ?? "", /边算边写隔离需确认/);
+
+    // 3. 右栏「后台任务」在科研项目下承载长作业启动/停止、限流恢复票据、隔离体检、SSH 导入预检与 CLI 漂移自检
+    tickets = [{
+      ticketId: "tk-2", runId: "run-2", generation: 1, projectRoot: f1.projectRoot,
+      agentId: "codex", resumeAtMs: 0, status: "pending", reason: "429",
+      createdAt: "2026-12-15T00:00:00Z", updatedAt: "2026-12-15T00:00:00Z",
+    }];
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneTasks, {
+          runs: [], ports: [], loading: false, error: null,
+          cwd: f1.projectRoot,
+          focusedAgent: { agentId: "claude-code", shellEnabled: true },
+          onPrefillPrompt: (t: string) => prefilled.push(t),
+          onRefresh: () => {}, onOpenPreviewUrl: () => {},
+        }),
+      );
+    });
+    await ui.flush(4);
+
+    // 限流热接棒
+    const handoffBtn = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("明示热接棒"))!;
+    await ui.act(async () => handoffBtn.click());
+    await ui.flush(2);
+    assert.equal(prefilled.at(-1), "承接上一段被限流的检索进展继续核对");
+
+    // 隔离体检 + SSH 导入绑定与 10 秒体检 + CLI 路径自检
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("边算边写隔离体检"))!).click());
+    await ui.flush(2);
+    assert.match(ui.host.textContent ?? "", /有 1 个受保护计算在跑/);
+
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("导入 SSH 节点"))!).click());
+    await ui.flush(2);
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("绑定节点"))!).click());
+    await ui.flush(2);
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("10秒体检"))!).click());
+    await ui.flush(2);
+    assert.match(ui.host.textContent ?? "", /余量充足/);
+
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("CLI 路径自检"))!).click());
+    await ui.flush(2);
+    assert.match(ui.host.textContent ?? "", /claude: ok/);
+
+    // 启动托管长作业并受控停止
+    const cmdInput = [...ui.host.querySelectorAll("input")].find((i) => i.placeholder.includes("命令行"))!;
+    await ui.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(ui.w.HTMLInputElement.prototype, "value")!.set!;
+      setter.call(cmdInput, "python run_dft.py");
+      cmdInput.dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+      cmdInput.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
+    });
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("启动托管"))!).click());
+    await ui.flush(3);
+    assert.match(ui.host.textContent ?? "", /#1 python/);
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "停止")!).click());
+    await ui.flush(3);
+    assert.match(ui.host.textContent ?? "", /受控停止信号/);
+
+    // 4. 非科研项目（coding）保持原有顶部工作指引条，且顶栏不出现科研「清单」按钮；右栏「开始研究」承接科研引导动作
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement("div", null,
+          ui.createElement(ui.WorkspaceFlowStrip, {
+            key: "coding-strip", cwd: codingProject.path, turnCount: 2,
+            onOpenSignoff: () => {}, onOpenDesk: () => {}, onPrefillPrompt: () => {},
+          }),
+          ui.createElement("div", { "data-testid": "coding-checklist-btn" },
+            ui.createElement(ui.ResearchChecklistButton, { cwd: codingProject.path, onOpen: () => {} }),
+          ),
+          ui.createElement(ui.RightPaneResearchSignoff, {
+            projectRoot: f1.projectRoot, activeCwd: f1.projectRoot, active: true,
+            onPrefillPrompt: (t: string) => prefilled.push(t),
+            onOpenDesk: () => { openedDesk += 1; },
+          }),
+        ),
+      );
+    });
+    await ui.flush(4);
+    assert.match(ui.host.textContent ?? "", /编译器工程 · 编程工作空间/);
+    assert.match(ui.host.textContent ?? "", /工作指引/);
+    assert.equal(ui.host.querySelector("[data-testid='coding-checklist-btn']")!.textContent ?? "", "");
+    assert.match(ui.host.textContent ?? "", /开始研究/);
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("讨论本步任务书"))!).click());
+    assert.match(prefilled.at(-1) ?? "", /任务书目标、边界与交付清单/);
+    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("开启多栏协作桌"))!).click());
+    assert.equal(openedDesk, 1);
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
+
+test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 3」直达「任务与清单」页，侧栏同源展示 12 篇待确认、8 篇缺全文、1 份待审报告，重复打开不重复统计，读取失败不误报 0", async () => {
+  const f1 = createF1ReviewFixture();
+  let progressCalls = 0;
+  let mutatingProgressCalls = 0;
+  let failLedger = false;
+  const stub = f1.createTauriInvokeStub({
+    onInvoke(cmd) {
+      if (cmd === "to_fetch_progress_readonly") progressCalls += 1;
+      if (cmd === "to_fetch_progress") mutatingProgressCalls += 1;
+      if (cmd === "read_research_ledger" && failLedger) {
+        throw new Error("只读权限拒绝访问: papers/included.json");
+      }
+      return undefined;
+    },
+  });
+  const ui = mountUiHarness(stub.invoke);
+  try {
+    let openCalled = 0;
+    for (const active of [true, false, true]) {
+      await ui.act(async () => {
+        ui.root.render(
+          ui.createElement("div", null,
+            ui.createElement("div", { "data-testid": "topbar-btn" },
+              ui.createElement(ui.ResearchChecklistButton, {
+                cwd: f1.projectRoot,
+                active,
+                onOpen: () => { openCalled += 1; },
+              }),
+            ),
+            ui.createElement("div", { "data-testid": "right-pane" },
+              ui.createElement(ui.RightPaneResearchSignoff, {
+                projectRoot: f1.projectRoot,
+                activeCwd: f1.projectRoot,
+                active,
+              }),
+            ),
+          ),
+        );
+      });
+      await ui.flush(4);
     }
-  },
-);
+
+    const topBtnText = (ui.host.querySelector("[data-testid='topbar-btn']")!.textContent ?? "").trim();
+    const paneText = ui.host.querySelector("[data-testid='right-pane']")!.textContent ?? "";
+    assert.equal(topBtnText, "清单 3", "顶栏按钮应按事项组显示「清单 3」");
+    assert.match(paneText, /等你处理.*3\s*组/, "侧栏默认落在「任务与清单」并展示 3 组待处理事项");
+    assert.match(paneText, /12\s*篇/, "待确认文献应展示 12 篇");
+    assert.match(paneText, /还缺\s*8\s*篇/, "待获取全文应按真实缺全文口径展示 8 篇而非 11 篇");
+    assert.match(paneText, /1\s*份/, "待审检索报告应展示 1 份");
+    assert.equal(progressCalls, 1, "顶栏与侧栏关闭再展开共用同源快照，不重复统计");
+    assert.equal(mutatingProgressCalls, 0, "清单计数严禁调用会改文件名与写配置的 to_fetch_progress");
+
+    // 用户先切到「审阅与签字」，再点顶栏「清单 3」：必须直接切回「任务与清单」页签而不是停在签字页
+    const signoffTab = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("审阅与签字"),
+    )!;
+    await ui.act(async () => signoffTab.click());
+    assert.match(ui.host.textContent ?? "", /锁定签字对象/);
+
+    const topBtn = ui.host.querySelector("[data-testid='topbar-btn'] button") as HTMLButtonElement;
+    await ui.act(async () => topBtn.click());
+    assert.equal(openCalled, 1);
+    assert.match(ui.host.textContent ?? "", /等你处理/, "点击顶栏「清单 3」必须直接落回「任务与清单」页");
+
+    // 读取失败时显式呈现「读取失败」状态，绝不静默显示 0；点「重试」恢复后回到 3 组
+    failLedger = true;
+    await ui.act(async () => {
+      ui.useAppStore.getState().bumpHumanTasks();
+    });
+    await ui.flush(4);
+    assert.equal(
+      (ui.host.querySelector("[data-testid='topbar-btn']")!.textContent ?? "").trim(),
+      "清单 · 读取失败",
+    );
+    assert.match(ui.host.textContent ?? "", /读取失败：.*只读权限拒绝访问/);
+
+    failLedger = false;
+    const retryBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("重试"),
+    )!;
+    await ui.act(async () => retryBtn.click());
+    await ui.flush(4);
+    assert.equal(
+      (ui.host.querySelector("[data-testid='topbar-btn']")!.textContent ?? "").trim(),
+      "清单 3",
+    );
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
 
 test(
   "【目标 · A06】主对话输入半句话后点待确认文献：原地开大窗不进 workspaces 页，筛选、纳入、撤销并关窗后保留会话、输入草稿与滚动位置",

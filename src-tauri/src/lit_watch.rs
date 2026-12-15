@@ -1677,7 +1677,7 @@ fn save_and_register_pdf(
 // ===== 待获取清单进度（StepFlow 逐篇「已存 papers」状态）=====
 
 /// 清单条目探针（title 必填；url 是 DOI/链接，供文件名 DOI 兜底匹配）
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToFetchProbe {
     pub title: String,
@@ -1694,6 +1694,20 @@ pub async fn to_fetch_progress(
     items: Vec<ToFetchProbe>,
 ) -> Result<Vec<Option<String>>, String> {
     Ok(to_fetch_progress_inner(Path::new(&project_root), &items))
+}
+
+/// 与 `to_fetch_progress` 同一匹配口径（含 `download_inbox::catch_idents()`），但严格只读：
+/// 不按标题重命名通用文件名的 PDF、不改动项目配置（供对话顶栏与右栏清单计数调用）。
+#[tauri::command]
+pub async fn to_fetch_progress_readonly(
+    project_root: String,
+    items: Vec<ToFetchProbe>,
+) -> Result<Vec<Option<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match_papers_pdfs_readonly(Path::new(&project_root), &items)
+    })
+    .await
+    .map_err(|e| format!("只读核对待获取全文进度失败: {e}"))
 }
 
 /// DOI 归一（口径同 zotero::doi_norm——那边有用户并行改动，此处小复制不碰它）
@@ -4098,6 +4112,94 @@ lone keyword
         save_explain_at(&dir, "perovskite solar cells a review", "新稿").unwrap();
         attach_explains(&dir, &mut entries);
         assert_eq!(entries[0].explain.as_deref(), Some("新稿"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn to_fetch_progress_readonly_matches_same_items_without_renaming_or_touching_config() {
+        let dir = tmpdir("tofetch-readonly");
+        let papers = dir.join("papers");
+        fs::create_dir_all(&papers).unwrap();
+
+        // 1. 通用下载文件名 download-1.pdf（未登记进 project.toml），靠 PDF 头部元数据 DOI 命中
+        let doi_pdf = papers.join("download-1.pdf");
+        fs::write(
+            &doi_pdf,
+            b"%PDF-1.4\n<< /doi (10.1021/acscatal.2c00851) >>\n%%EOF\n",
+        )
+        .unwrap();
+
+        // 2. 通用下载文件名 paper-5.pdf，先登记资源标题以便靠标题命中（原版命中后会把通用名按标题改名并更新 project.toml）
+        let title_pdf = papers.join("paper-5.pdf");
+        fs::write(&title_pdf, b"%PDF-1.4 stub").unwrap();
+        super::register_pdf(
+            &dir,
+            &title_pdf,
+            "Development of a chloride-free dual-salt electrolyte",
+            "10.1016/j.jallcom.2026.190140",
+        )
+        .unwrap();
+
+        let cfg_path = dir.join(".ccode/project.toml");
+        let cfg_bytes_before = fs::read(&cfg_path).unwrap();
+
+        let probes = vec![
+            super::ToFetchProbe {
+                title: "Industrial Alkaline Electrolyzer Catalyst Durability Under High Current"
+                    .into(),
+                url: "https://doi.org/10.1021/acscatal.2c00851".into(),
+            },
+            super::ToFetchProbe {
+                title: "Development of a chloride-free dual-salt electrolyte for magnesium-sulfur batteries"
+                    .into(),
+                url: "https://doi.org/10.1016/j.jallcom.2026.190140".into(),
+            },
+            super::ToFetchProbe {
+                title: "Unmatched Perovskite Degradation Study Without Local Fulltext".into(),
+                url: "https://doi.org/10.1000/unmatched-9999".into(),
+            },
+        ];
+
+        let root_str = dir.to_string_lossy().into_owned();
+        let ro = tauri::async_runtime::block_on(super::to_fetch_progress_readonly(
+            root_str.clone(),
+            probes.clone(),
+        ))
+        .unwrap();
+        assert_eq!(
+            ro,
+            vec![
+                Some("download-1.pdf".to_string()),
+                Some("paper-5.pdf".to_string()),
+                None,
+            ]
+        );
+
+        // 只读版调用后：两份通用文件名原封不动，项目配置文件字节分毫不差，也未产生 pending-registrations.json
+        assert!(doi_pdf.exists(), "只读计数不得重命名 download-1.pdf");
+        assert!(title_pdf.exists(), "只读计数不得重命名 paper-5.pdf");
+        let mut names_after_ro: Vec<String> = fs::read_dir(&papers)
+            .unwrap()
+            .filter_map(|e| e.ok().and_then(|x| x.file_name().into_string().ok()))
+            .collect();
+        names_after_ro.sort();
+        assert_eq!(names_after_ro, vec!["download-1.pdf", "paper-5.pdf"]);
+        assert_eq!(
+            fs::read(&cfg_path).unwrap(),
+            cfg_bytes_before,
+            "只读计数不得改动 .ccode/project.toml 任何字节"
+        );
+        assert!(!dir.join(".ccode/pending-registrations.json").exists());
+
+        // 对同一目录与同一组条目调用原版 to_fetch_progress：命中的条目下标完全一致，且原版确实执行改名与配置写回
+        let rw = tauri::async_runtime::block_on(super::to_fetch_progress(root_str, probes)).unwrap();
+        let ro_matched: Vec<bool> = ro.iter().map(Option::is_some).collect();
+        let rw_matched: Vec<bool> = rw.iter().map(Option::is_some).collect();
+        assert_eq!(ro_matched, vec![true, true, false]);
+        assert_eq!(rw_matched, ro_matched, "只读版与原版匹配到的条目必须完全一致");
+        assert!(!doi_pdf.exists() && !title_pdf.exists(), "原版应已将通用文件名按标题重命名");
+        assert_ne!(fs::read(&cfg_path).unwrap(), cfg_bytes_before);
+
         fs::remove_dir_all(&dir).ok();
     }
 }

@@ -93,6 +93,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import ResearchChecklistButton from "../components/ResearchChecklistButton";
 import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
 import { computeSpaceLayout } from "../space-layout";
@@ -4956,6 +4957,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     return safeListen("ws-archived", () => setWsPillTick((t) => t + 1));
   }, []);
 
+  const focusedRecoveryRun = focusedStatus?.runId && sessionByTab[focusedId]?.quotaLimitHint ? { runId: focusedStatus.runId, agentId: focusedStatus.agentId, profileId: focusedStatus.profileId || null } : undefined;
+  const focusedAgentId = focusedStatus?.agentId || focusedTab?.initialAgentId;
+  const focusedWriterAgent = focusedAgentId ? { agentId: focusedAgentId, shellEnabled: !focusedTab?.readonly && focusedTab?.permission !== "discuss" } : null;
+
   return (
     <div
       ref={terminalRootRef}
@@ -5152,6 +5157,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
           const actionsNode = (
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
+              <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
               <button
                 ref={overviewTriggerRef}
                 type="button"
@@ -5375,20 +5381,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         <WorkspaceFlowStrip
           cwd={resolvedProjectRoot}
           turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
-          recoveryRun={(() => {
-            const status = statuses[focusedId];
-            return status?.runId && sessionByTab[focusedId]?.quotaLimitHint
-              ? { runId: status.runId, agentId: status.agentId, profileId: status.profileId || null }
-              : undefined;
-          })()}
-          focusedAgent={(() => {
-            const agentId = statuses[focusedId]?.agentId || focusedTab?.initialAgentId;
-            return agentId
-              ? { agentId, shellEnabled: !focusedTab?.readonly && focusedTab?.permission !== "discuss" }
-              : null;
-          })()}
+          recoveryRun={focusedRecoveryRun}
+          focusedAgent={focusedWriterAgent}
           onOpenSignoff={() => openRightModule("research")}
           onOpenDesk={() => setDeskLauncherOpen(true)}
+          onOpenTasks={() => openTasksPanel({ filter: "tasks" })}
           onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
         />
         <div
@@ -6696,6 +6693,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             asideCarryNotes={asideSignoffNotes}
             onClearAsideCarryNote={(idx) => setAsideSignoffNotes((prev) => prev.filter((_, i) => i !== idx))}
             onInsertReworkToChat={focusedId ? (text) => conversationInsert(focusedId, text, { send: false }) : undefined}
+            onPrefillPrompt={(text) => prefillToTab(focusedId, text)} onOpenDesk={() => setDeskLauncherOpen(true)}
             onOpenWideReview={(path) => { setReviewAction(null); setReviewReturn(null); setReviewPath(path); setReviewRunId(null); }}
           />}
         </div>
@@ -6710,6 +6708,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             loading={bgTasksLoading}
             error={bgTasksError}
             focusRequest={tasksFocus}
+            cwd={resolvedProjectRoot} focusedAgent={focusedWriterAgent} recoveryRun={focusedRecoveryRun}
+            onPrefillPrompt={(text) => prefillToTab(focusedId, text)} onOpenSignoff={() => openRightModule("research")}
             onRefresh={() => void refreshBackgroundTasks({ showSpinner: true })}
             onOpenPreviewUrl={openPreviewUrl}
           />

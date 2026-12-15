@@ -1333,6 +1333,7 @@ pub fn run() {
             lit_watch::attach_paper_pdf,
             lit_watch::match_dropped_paper,
             lit_watch::to_fetch_progress,
+            lit_watch::to_fetch_progress_readonly,
             inst_access::inst_session_status,
             download_inbox::inst_browser_open,
             download_inbox::inst_browser_cancel,

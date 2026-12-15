@@ -12,6 +12,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { pathWithin, samePath } from "../path-utils";
 import type { CheckpointEntry } from "../turn-checkpoints";
@@ -35,6 +36,8 @@ import {
 import { toast } from "../toast";
 import { useAppStore } from "../store";
 import { isPaywallTaskTitle, isPendingConfirmTaskTitle } from "../step-flow";
+import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-checklist";
+import { buildGuidanceCard } from "../workspace-flow";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
@@ -74,6 +77,8 @@ export default function RightPaneResearchSignoff({
   asideCarryNotes = [],
   onClearAsideCarryNote,
   onInsertReworkToChat,
+  onPrefillPrompt,
+  onOpenDesk,
   onOpenWideReview,
 }: {
   projectRoot: string;
@@ -83,9 +88,15 @@ export default function RightPaneResearchSignoff({
   asideCarryNotes?: readonly string[];
   onClearAsideCarryNote?: (index: number) => void;
   onInsertReworkToChat?: (prompt: string) => void;
+  onPrefillPrompt?: (text: string) => void;
+  onOpenDesk?: () => void;
   onOpenWideReview?: (worktreePath: string) => void;
 }) {
-  const [innerTab, setInnerTab] = useState<InnerTab>("signoff");
+  const [innerTab, setInnerTab] = useState<InnerTab>("tasks");
+  useEffect(() => subscribeResearchPaneTab((tab) => setInnerTab(tab)), []);
+  const { snapshot: checklist, refresh: refreshChecklist } = useResearchChecklist(projectRoot, {
+    enabled: active,
+  });
   const [mountBlockedBy, setMountBlockedBy] = useState<string | null>(null);
   const [loadedProjectRoot, setLoadedProjectRoot] = useState<string | null>(null);
   const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
@@ -247,6 +258,7 @@ export default function RightPaneResearchSignoff({
       });
       toast("已从项目根待获取清单移除", "info");
       await loadToFetchLedger();
+      void refreshChecklist();
     } catch (reason) {
       toast(`修改待获取清单失败：${String(reason)}`, "error");
     } finally {
@@ -363,6 +375,7 @@ export default function RightPaneResearchSignoff({
       setReviewed(null);
       toast("已通过候选身份校验并保存进项目", "success");
       await loadProjectState();
+      void refreshChecklist();
       setLock(null);
     } catch (reason) {
       toast(`保存未完成：${String(reason)}。请核对提交与交付清单后重新核验。`, "error");
@@ -372,7 +385,10 @@ export default function RightPaneResearchSignoff({
   }
 
   const toFetchRows = useMemo(() => (toFetchText ? parseSimpleToFetch(toFetchText) : []), [toFetchText]);
-  const toFetchMissing = toFetchRows.filter((row) => !row.done).length;
+  const guidance = useMemo(
+    () => buildGuidanceCard({ name: "", workMode: "research" }, cfgRead?.config.steps.length ?? 0),
+    [cfgRead?.config.steps.length],
+  );
   // 两份文献清单的大窗口挂在带对应人工事项的那一步步骤卡上（检索步）：找到那一步，跳过去直接打开
   const listStepIndex = (match: (title: string) => boolean) =>
     cfgRead?.config.steps.findIndex((s) => (s.humanTasks ?? []).some((h) => match(h.title))) ?? -1;
@@ -440,35 +456,137 @@ export default function RightPaneResearchSignoff({
 
       {innerTab === "tasks" ? (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-          {(pendingStepIndex >= 0 || paywallStepIndex >= 0) && (
-            <div>
-              <p className="mb-1.5 text-micro font-medium text-l3">文献清单（在大窗口里逐篇操作）</p>
-              <div className="flex flex-wrap gap-1.5">
-                {pendingStepIndex >= 0 && (
+          {/* 同源待处理清单汇总（T03，与顶栏「清单 n」共享同一份检索步派生结果） */}
+          <div className="space-y-1.5 rounded-md border border-hairline bg-inset/40 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-micro font-medium text-l2">等你处理</span>
+              {checklist.status === "loading" ? (
+                <span className="text-micro text-l4">正在读取…</span>
+              ) : checklist.status === "error" ? (
+                <button
+                  type="button"
+                  onClick={() => void refreshChecklist()}
+                  className="inline-flex items-center gap-1 rounded border border-err-border px-1.5 py-0.5 text-micro text-err-text hover:bg-err-bg/40"
+                >
+                  <RefreshCw size={10} aria-hidden="true" />
+                  重试
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-full bg-cta-pill px-2 py-0.5 text-micro font-medium text-cta-pill-text">
+                    {checklist.groupCount} 组
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshChecklist()}
+                    className="text-micro text-l4 hover:text-l1"
+                  >
+                    刷新
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {checklist.status === "error" ? (
+              <div className="rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+                读取失败：{checklist.error}
+              </div>
+            ) : checklist.status === "loading" ? (
+              <p className="text-micro text-l4">正在按检索步核对纳入台账、PDF 全文与待审成果…</p>
+            ) : (
+              <div className="space-y-1">
+                {(checklist.hasPendingTask || pendingStepIndex >= 0) && (
                   <button
                     type="button"
                     onClick={() => openStepList("pending")}
                     title="打开检索步的待确认文献大窗口：逐篇纳入或排除、看摘要、批量筛选"
-                    className="inline-flex items-center gap-1 rounded-md border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-field bg-canvas px-2.5 py-1.5 text-left text-micro text-l2 hover:bg-hover hover:text-l1"
                   >
-                    <Maximize2 size={11} aria-hidden="true" />
-                    待确认文献
+                    <span className="inline-flex items-center gap-1.5 font-medium text-l1">
+                      <Maximize2 size={11} aria-hidden="true" />
+                      待确认文献
+                    </span>
+                    <span className="tabular-nums text-l3">
+                      {checklist.pendingConfirmCount > 0 ? `${checklist.pendingConfirmCount} 篇` : "已清零"}
+                    </span>
                   </button>
                 )}
-                {paywallStepIndex >= 0 && (
+                {(checklist.hasPaywallTask || paywallStepIndex >= 0) && (
                   <button
                     type="button"
                     onClick={() => openStepList("paywall")}
                     title="打开待获取全文大窗口：按影响因子排序、跳过不需要的、拖入已下载的 PDF 自动匹配"
-                    className="inline-flex items-center gap-1 rounded-md border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-field bg-canvas px-2.5 py-1.5 text-left text-micro text-l2 hover:bg-hover hover:text-l1"
                   >
-                    <Maximize2 size={11} aria-hidden="true" />
-                    待获取全文{toFetchMissing > 0 ? ` · 还缺 ${toFetchMissing} 篇` : ""}
+                    <span className="inline-flex items-center gap-1.5 font-medium text-l1">
+                      <Maximize2 size={11} aria-hidden="true" />
+                      待获取全文
+                    </span>
+                    <span className="tabular-nums text-l3">
+                      {checklist.missingFulltextCount > 0 ? `还缺 ${checklist.missingFulltextCount} 篇` : "已齐"}
+                    </span>
                   </button>
                 )}
+                {checklist.reviewCandidateCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = checklist.reviewCandidates[0];
+                      if (first) relockToStep(first.stepName);
+                      setInnerTab("signoff");
+                    }}
+                    title="切换到审阅与签字页核对检索报告及交付物"
+                    className="flex w-full items-center justify-between gap-2 rounded-md border border-field bg-canvas px-2.5 py-1.5 text-left text-micro text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-l1">
+                      <ClipboardCheck size={11} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        待审成果（{checklist.reviewCandidates.map((c) => c.stepName).join("、")}）
+                      </span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-l3">{checklist.reviewCandidateCount} 份</span>
+                  </button>
+                )}
+                {!checklist.hasPendingTask &&
+                  !checklist.hasPaywallTask &&
+                  pendingStepIndex < 0 &&
+                  paywallStepIndex < 0 &&
+                  checklist.reviewCandidateCount === 0 && (
+                    <p className="text-micro text-l4">当前没有待你确认的文献或待审成果。</p>
+                  )}
               </div>
+            )}
+          </div>
+
+          {/* 紧凑「开始研究」入口（T03 自顶部工作指引收拢至此，T06/T07 再迁入聊天卡片） */}
+          <div className="space-y-1.5">
+            <p className="inline-flex items-center gap-1 text-micro font-medium text-l3">
+              <Sparkles size={11} className="text-cta" aria-hidden="true" />
+              开始研究
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {guidance.actions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  title={act.hint}
+                  onClick={() => {
+                    const prefill = onPrefillPrompt ?? onInsertReworkToChat;
+                    if (act.id === "open_signoff") setInnerTab("signoff");
+                    else if (act.id === "open_desk") onOpenDesk?.();
+                    else if (act.id === "discuss_task") {
+                      prefill?.("我们先一起讨论并确认当前课题/步骤的任务书目标、边界与交付清单。");
+                    } else if (act.id === "import_zotero") {
+                      prefill?.("我准备导入 Zotero 已有文献题录，请先检查项目根 papers/ 台账状态并指导下一步。");
+                    }
+                  }}
+                  className="rounded-md border border-hairline bg-canvas px-2 py-1 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
+                >
+                  {act.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
 
           <div>
             <p className="mb-1.5 text-micro font-medium text-l3">科研步骤（点选以切换签字锁定对象）</p>
