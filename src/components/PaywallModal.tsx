@@ -367,7 +367,16 @@ export function PaywallListBody({
         <p className="mb-1 shrink-0 text-micro font-medium text-cta-pill-text">{dropNote}</p>
       )}
       {paywallList.error ? (
-        <p className="text-micro text-l4">{paywallList.error}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2.5 py-1.5 text-micro text-err-text">
+          <span className="min-w-0 flex-1 break-words">{paywallList.error}</span>
+          <button
+            type="button"
+            onClick={() => void controller.loadPaywallList()}
+            className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+          >
+            重试
+          </button>
+        </div>
       ) : paywallList.text == null ? (
         <p className="text-micro text-l4">加载中…</p>
       ) : (
@@ -390,7 +399,7 @@ export function PaywallListBody({
                     已存 {saved} / {activeTotal}
                     <span className="ml-1 text-l4">
                       （还缺 {missing}
-                      {skippedCount > 0 ? ` · 已跳过 ${skippedCount}` : ""}）
+                      {skippedCount > 0 ? ` · 仅摘要 ${skippedCount}` : ""}）
                     </span>
                   </span>
                   <div
@@ -669,16 +678,15 @@ export function PaywallListBody({
                             >
                               仅摘要
                             </span>
-                            {!item.skipped && (
-                              <button
-                                type="button"
-                                className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 hover:bg-hover hover:text-l1"
-                                title="恢复到待获取清单"
-                                onClick={() => toggleSkipToFetchItem(item)}
-                              >
-                                恢复
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              disabled={st?.status === "busy"}
+                              className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                              title="恢复到待获取清单"
+                              onClick={() => toggleSkipToFetchItem(item)}
+                            >
+                              {st?.status === "busy" ? "恢复中…" : "恢复"}
+                            </button>
                           </span>
                         ) : (
                           <span className="flex shrink-0 items-center gap-0.5">
@@ -717,11 +725,12 @@ export function PaywallListBody({
                             </button>
                             <button
                               type="button"
-                              className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 opacity-0 transition-opacity hover:bg-hover hover:text-l1 group-hover/fetch:opacity-100 focus-visible:opacity-100"
-                              title="下不动或不需要全文时跳过，保留仅摘要，不计入缺全文（随时可恢复）"
+                              disabled={st?.status === "busy"}
+                              className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 opacity-0 transition-opacity hover:bg-hover hover:text-l1 group-hover/fetch:opacity-100 focus-visible:opacity-100 disabled:opacity-50"
+                              title="下不动或不需要全文时跳过，写入 [仅摘要] 前缀，不计入缺全文（随时可恢复）"
                               onClick={() => toggleSkipToFetchItem(item)}
                             >
-                              跳过
+                              {st?.status === "busy" ? "保存中…" : "跳过"}
                             </button>
                           </span>
                         )}

@@ -32,7 +32,18 @@ const TAURI_STUB = `
   export async function openPath(p) { globalThis.__rmcExternalCalls?.push({ fn: "openPath", target: p }); }
   export async function openUrl(u) { globalThis.__rmcExternalCalls?.push({ fn: "openUrl", target: u }); }
   export async function revealItemInDir(p) { globalThis.__rmcExternalCalls?.push({ fn: "revealItemInDir", target: p }); }
-  export async function listen() { return () => {}; }
+  export async function listen(event, cb) {
+    if (globalThis.__rmcEventListeners) {
+      let set = globalThis.__rmcEventListeners.get(event);
+      if (!set) {
+        set = new Set();
+        globalThis.__rmcEventListeners.set(event, set);
+      }
+      set.add(cb);
+      return () => set.delete(cb);
+    }
+    return () => {};
+  }
   export async function emitTo() {}
   const regDrop = async (cb) => { globalThis.__rmcDragDropListeners?.add(cb); return () => globalThis.__rmcDragDropListeners?.delete(cb); };
   export function getCurrentWindow() { return { listen: async () => () => {}, onFocusChanged: async () => () => {} }; }
@@ -141,6 +152,7 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
   const g = globalThis as Record<string, unknown>;
   const saved: Array<[string, PropertyDescriptor | undefined]> = [];
   const dragDropListeners = new Set<(event: { payload: DragDropPayload }) => void>();
+  const eventListeners = new Map<string, Set<(event: { event: string; payload: unknown }) => void>>();
   const externalCalls: Array<{ fn: string; target: string }> = [];
 
   class StubDOMMatrix {
@@ -169,7 +181,9 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     cancelAnimationFrame: (id: number) => clearTimeout(id),
     DOMMatrix: StubDOMMatrix, IS_REACT_ACT_ENVIRONMENT: true,
     __rmcInvoke: async (cmd: string, args: Record<string, unknown> = {}) => await invokeImpl(cmd, args),
-    __rmcDragDropListeners: dragDropListeners, __rmcExternalCalls: externalCalls,
+    __rmcDragDropListeners: dragDropListeners,
+    __rmcEventListeners: eventListeners,
+    __rmcExternalCalls: externalCalls,
   };
   for (const [k, v] of Object.entries(bindings)) {
     saved.push([k, Object.getOwnPropertyDescriptor(g, k)]);
@@ -234,6 +248,13 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     emitDragDrop(payload: DragDropPayload) {
       for (const listener of [...dragDropListeners]) {
         listener({ payload });
+      }
+    },
+    emitTauriEvent(event: string, payload: unknown) {
+      const listeners = eventListeners.get(event);
+      if (!listeners) return;
+      for (const listener of [...listeners]) {
+        listener({ event, payload });
       }
     },
     async cleanup() {
@@ -398,12 +419,12 @@ test("【T04b · 原地打开与零绕行】右栏「待确认文献」与「待
   }
 });
 
-test("【现状 · T05 后改变】右栏底部内联待获取列表仍用 parseSimpleToFetch（11 条移出 vs StepFlow 9 / 文件探测 8），且随选中步漂移丢失检索步副本（顶部同源汇总已在 T03 固定为 8 篇）", async () => {
+test("【T05 · 同源计数与检索步锚定】右栏顶部汇总、底部内联待获取列表与文件探测口径一致为 8 篇，且右栏选中精读步时读源与移出写根仍锚定检索步副本", async () => {
   const f1 = createF1ReviewFixture();
   const stub = f1.createTauriInvokeStub();
   const ui = mountUiHarness(stub.invoke);
   try {
-    // 1. 当前聚焦在检索步副本时：T03 顶部「等你处理」已按检索步同源显示 8 篇，但底部内联 parseSimpleToFetch 仍列出 11 条「移出」
+    // 1. 当前聚焦在检索步副本时：顶部「等你处理」、底部内联「移出」列表与 missingToFetchWithFiles 全部同源为 8 篇
     await ui.act(async () => {
       ui.root.render(
         ui.createElement(ui.RightPaneResearchSignoff, {
@@ -424,31 +445,40 @@ test("【现状 · T05 后改变】右栏底部内联待获取列表仍用 parse
     const inlineRemoveCount = [...ui.host.querySelectorAll("button")].filter(
       (b) => (b.textContent ?? "").trim() === "移出",
     ).length;
-
-    // 口径 1（待 T05 替换）：底部内联 parseSimpleToFetch 只认 `✓`，不认 `[已补]`、不停在 `---`、不看 papers/、不扣仅摘要 → 11
-    assert.equal(inlineRemoveCount, 11);
-    // 口径 2：StepFlow 纯文本 missingToFetchCount（未做 papers/ 文件探测）认 `✓` 与 `[已补]` 并停在 `---` → 9
-    assert.equal(missingToFetchCount(f1.toFetchText, {}), 9);
-    // 口径 3：missingToFetchWithFiles 结合 to_fetch_progress 对照项目根 papers/f1-inc-088.pdf → 真实缺全文 8
+    assert.equal(inlineRemoveCount, 8, "底部内联待获取列表应扣除 ✓、[已补]、已落盘 PDF 并停在 --- 分隔线前，精确列出 8 条待补");
     assert.equal(await ui.missingToFetchWithFiles(f1.projectRoot, f1.toFetchText), 8);
 
-    // 2. 右栏切到非检索步（如「文献精读与笔记」）时：底部内联 loadToFetchLedger 仍改读选中步工作区而丢掉列表，顶部 T03 同源汇总仍锚定 8 篇
+    // 2. 右栏切到非检索步（如「文献精读与笔记」）时：签字锁定对象切到精读步，但底部内联待获取列表与移出写根仍锚定检索步副本
     const notesStepBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("文献精读与笔记"),
     )!;
     await ui.act(async () => notesStepBtn.click());
     await ui.flush(3);
 
-    assert.match(ui.host.textContent ?? "", /暂无待获取全文条目/);
-    const afterSwitchRemoveCount = [...ui.host.querySelectorAll("button")].filter(
+    const afterSwitchRemoveBtns = [...ui.host.querySelectorAll("button")].filter(
       (b) => (b.textContent ?? "").trim() === "移出",
-    ).length;
-    assert.equal(afterSwitchRemoveCount, 0, "选中精读步后底部内联列表读不到检索步副本");
-    const afterSwitchBtnText =
+    );
+    assert.equal(afterSwitchRemoveBtns.length, 8, "选中精读步后底部内联列表仍按检索步读源保持 8 条待获取");
+    assert.match(ui.host.textContent ?? "", /待获取文献清单（写入根：活跃步骤副本）/);
+
+    // 3. 在选中「文献精读与笔记」的状态下点击「移出」：必须写进检索步副本而非精读副本或项目根，且三处数字同步变为 7
+    const notesHasToFetchBefore = stub.calls.filter((c) => c.cmd === "drop_fetch_line").length;
+    assert.equal(notesHasToFetchBefore, 0);
+    await ui.act(async () => afterSwitchRemoveBtns[0]!.click());
+    await ui.flush(4);
+
+    const dropCalls = stub.calls.filter((c) => c.cmd === "drop_fetch_line");
+    assert.equal(dropCalls.length, 1);
+    assert.equal(resolve(String(dropCalls[0]!.args.root)), resolve(f1.searchWorktreePath), "移出写根必须锚定检索步活跃副本而非精读步");
+    const afterRemoveBtns = [...ui.host.querySelectorAll("button")].filter(
+      (b) => (b.textContent ?? "").trim() === "移出",
+    );
+    assert.equal(afterRemoveBtns.length, 7);
+    const updatedPaywallBtnText =
       [...ui.host.querySelectorAll("button")]
         .map((b) => (b.textContent ?? "").trim())
         .find((t) => t.startsWith("待获取全文")) ?? "";
-    assert.match(afterSwitchBtnText, /还缺\s*8\s*篇/, "T03 顶部同源汇总不受选中步切换影响");
+    assert.match(updatedPaywallBtnText, /还缺\s*7\s*篇/);
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -515,13 +545,17 @@ test("【T02 · A03】随手聊、编程项目、日常工作项目、普通子�
   }
 });
 
-test("【现状 · T05 后改变】StepFlow 待获取全文大窗点「跳过」只写 localStorage，不写进 papers/to-fetch.md", async () => {
+test("【T05 · 仅摘要落盘与旧 localStorage 只读兼容】StepFlow 待获取全文大窗点「跳过 / 恢复」写入 papers/to-fetch.md 的 [仅摘要] 前缀，旧 localStorage 只读兼容且加载不自动迁移、后续不再写入", async () => {
   const f1 = createF1ReviewFixture();
   const stub = f1.createTauriInvokeStub();
   const ui = mountUiHarness(stub.invoke);
   try {
     const toFetchAbs = join(f1.searchWorktreePath, "papers", "to-fetch.md");
     const hashBefore = sha256File(toFetchAbs);
+    const legacyKey = `ccode.toFetchSkipped.v1:${f1.projectRoot}`;
+    // 预埋一条旧版 localStorage 记录：加载时必须只读兼容显示为仅摘要，且不得自动写盘迁移
+    ui.w.localStorage.setItem(legacyKey, JSON.stringify(["doi:10.1000/f1-inc-096"]));
+    const rawStorageBefore = ui.w.localStorage.getItem(legacyKey);
 
     ui.useAppStore.setState({
       page: "workspaces",
@@ -551,33 +585,57 @@ test("【现状 · T05 后改变】StepFlow 待获取全文大窗点「跳过」
     await ui.act(async () => inlinePaywallToggle.click());
     await ui.flush(4);
 
-    const enlargeBtn = [...ui.host.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("放大") && !(b.textContent ?? "").includes("放大筛选"),
+    const enlargeBtn = [...ui.host.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").includes("放大") && !(b.textContent ?? "").includes("放大筛选"),
     )!;
     await ui.act(async () => enlargeBtn.click());
     await ui.flush(4);
 
-    const paywallDialog = ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
-    const skipButtons = [...paywallDialog.querySelectorAll("button")].filter(
+    // 1. 加载阶段：旧 localStorage 里的 096 只读兼容计为仅摘要（还缺 7 篇 · 仅摘要 1），盘上 to-fetch.md 哈希未动
+    assert.equal(sha256File(toFetchAbs), hashBefore, "加载时严禁自动把旧 localStorage 标记迁移写盘");
+    const paywallDialog = () => ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
+    assert.match(paywallDialog().textContent ?? "", /待获取全文清单（还缺\s*7\s*篇）/);
+    assert.match(paywallDialog().textContent ?? "", /仅摘要\s*1/);
+
+    const skipButtons = [...paywallDialog().querySelectorAll("button")].filter(
       (b) => (b.textContent ?? "").trim() === "跳过",
     );
-    assert.ok(skipButtons.length >= 8, `待获取全文大窗应渲染至少 8 个「跳过」按钮，实际 ${skipButtons.length}`);
+    assert.equal(skipButtons.length, 7, "除旧 localStorage 兼容的 1 篇外应渲染 7 个「跳过」按钮");
 
+    // 2. 点击第 1 篇缺全文（f1-inc-089）的「跳过」：调后端 set_fetch_abstract_only 写进 papers/to-fetch.md，不再写 localStorage
     stub.calls.length = 0;
     await ui.act(async () => skipButtons[0]!.click());
-    await ui.flush(2);
+    await ui.flush(4);
 
-    // 1. localStorage 写入了 ccode.toFetchSkipped.v1:<projectRoot>
-    const skipped = readToFetchSkipped(f1.projectRoot);
-    assert.equal(skipped.has("doi:10.1000/f1-inc-089"), true);
-
-    // 2. 未触发任何后端台账写命令，盘上 papers/to-fetch.md 哈希原封未动且不含 [仅摘要]
-    const writeCalls = stub.calls.filter((c) =>
-      ["save_research_ledger", "drop_fetch_line", "write_file"].includes(c.cmd),
+    assert.equal(
+      ui.w.localStorage.getItem(legacyKey),
+      rawStorageBefore,
+      "此后不再向 localStorage 写入新的跳过标记",
     );
-    assert.deepEqual(writeCalls, []);
-    assert.equal(sha256File(toFetchAbs), hashBefore);
-    assert.doesNotMatch(readFileSync(toFetchAbs, "utf8"), /\[仅摘要\]/);
+    assert.equal(readToFetchSkipped(f1.projectRoot).has("doi:10.1000/f1-inc-089"), false);
+
+    const abstractOnlyCalls = stub.calls.filter((c) => c.cmd === "set_fetch_abstract_only");
+    assert.equal(abstractOnlyCalls.length, 1);
+    assert.equal(abstractOnlyCalls[0]!.args.abstractOnly, true);
+    assert.notEqual(sha256File(toFetchAbs), hashBefore);
+    assert.match(
+      readFileSync(toFetchAbs, "utf8"),
+      /4\.\s*\[仅摘要\]\s*Alkaline Non-Precious Catalyst Stability Study 089/,
+    );
+    assert.match(paywallDialog().textContent ?? "", /待获取全文清单（还缺\s*6\s*篇）/);
+    assert.match(paywallDialog().textContent ?? "", /仅摘要\s*2/);
+
+    // 3. 点击刚落盘为 [仅摘要] 的 f1-inc-089 上的「恢复」：从 papers/to-fetch.md 移除 [仅摘要] 前缀
+    const row089 = [...paywallDialog().querySelectorAll("li[data-to-fetch-line]")].find((li) =>
+      (li.textContent ?? "").includes("Stability Study 089"),
+    )!;
+    const restore089Btn = [...row089.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "恢复",
+    )!;
+    await ui.act(async () => restore089Btn.click());
+    await ui.flush(4);
+    assert.doesNotMatch(readFileSync(toFetchAbs, "utf8"), /\[仅摘要\].*Stability Study 089/);
+    assert.match(paywallDialog().textContent ?? "", /待获取全文清单（还缺\s*7\s*篇）/);
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -1823,203 +1881,426 @@ test("【T04b · A08】F3 清单读到一半切到同名步骤的项目 B、旧�
   }
 });
 
-test(
-  "【目标 · A09】F3 四种工作区状态分别打开与编辑清单：未合入写对应副本，已保存写项目根，归档未采纳不当作已完成且旧副本哈希不变",
-  { todo: "待 T04/T05 区分归档未采纳状态并接通原地清单四态哈希写入验证后转为必过" },
-  async () => {
-    const f3 = createF3WorkspacesFixture();
-    let currentWs = f3.projectA.cases.activeUnmerged.workspace;
-    const ui = mountUiHarness(async (cmd, args) => {
-      if (cmd === "read_project_config") return structuredClone(f3.projectA.configRead);
-      if (cmd === "list_workspaces") return [structuredClone(currentWs)];
-      if (cmd === "read_research_ledger") {
-        const abs = resolve(String(args.path ?? ""));
-        return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-f3" };
-      }
-      if (cmd === "drop_fetch_line") {
-        const abs = resolve(String(args.path ?? ""));
-        const title = String(args.title ?? "").trim();
-        const next = readFileSync(abs, "utf8").split("\n").filter((l) => !(title && l.includes(title))).join("\n");
-        writeFileSync(abs, next, "utf8");
-        return true;
-      }
-      return null;
+test("【T05 · A09】F3 四种工作区状态分别打开与编辑清单：未合入写对应副本，已保存写项目根，归档未采纳不当作已完成且旧副本哈希不变", async () => {
+  const f3 = createF3WorkspacesFixture();
+  let currentWs = f3.projectA.cases.activeUnmerged.workspace;
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "read_project_config") return structuredClone(f3.projectA.configRead);
+    if (cmd === "list_workspaces") return [structuredClone(currentWs)];
+    if (cmd === "workspace_health") {
+      return {
+        uncommitted: false,
+        ahead: currentWs.mergedAt ? 0 : 1,
+        behind: 0,
+        conflict: false,
+        conflictFiles: [],
+        mainOffBase: false,
+        mainDirty: false,
+        staleBase: false,
+        readyToMerge: !currentWs.mergedAt && currentWs.status === "active",
+      };
+    }
+    if (cmd === "to_fetch_progress" || cmd === "to_fetch_progress_readonly") return [];
+    if (cmd === "read_research_ledger") {
+      const abs = resolve(String(args.path ?? ""));
+      return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-f3" };
+    }
+    if (cmd === "drop_fetch_line") {
+      const abs = resolve(String(args.path ?? ""));
+      const title = String(args.title ?? "").trim();
+      const next = readFileSync(abs, "utf8")
+        .split("\n")
+        .filter((l) => !(title && l.includes(title)))
+        .join("\n");
+      writeFileSync(abs, next, "utf8");
+      return true;
+    }
+    return null;
+  });
+  try {
+    // 1. 活跃未合入：步骤展示为「独立副本进行中」，编辑只写对应副本，项目根哈希不变
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: currentWs.worktreePath,
+          active: true,
+        }),
+      );
     });
-    try {
-      // 1. 活跃未合入：编辑只写对应副本，项目根哈希不变
-      await ui.act(async () => {
-        ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: currentWs.worktreePath, active: true }));
-      });
-      await ui.flush(4);
-      await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("任务与清单"))!).click());
-      await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "移出")!).click());
-      await ui.flush(3);
-      assert.deepEqual(hashLedgerFiles(f3.projectA.root), f3.projectA.rootCorpus.initialHashes, "未合入时编辑清单不得污染项目根");
-      assert.notEqual(
-        hashLedgerFiles(currentWs.worktreePath)["papers/to-fetch.md"],
-        f3.projectA.cases.activeUnmerged.corpus.initialHashes["papers/to-fetch.md"],
-      );
-
-      // 2. 已保存保留副本 & 已保存并归档：编辑均只写项目根，两份旧副本哈希保持不变
-      for (const savedKey of ["savedKeepCopy", "savedArchived"] as const) {
-        currentWs = f3.projectA.cases[savedKey].workspace;
-        await ui.act(async () => {
-          ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: f3.projectA.root, active: false }));
-        });
-        await ui.act(async () => {
-          ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: f3.projectA.root, active: true }));
-        });
-        await ui.flush(4);
-        const rmBtn = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "移出");
-        if (rmBtn) await ui.act(async () => rmBtn.click());
-        await ui.flush(3);
-        assert.deepEqual(
-          hashLedgerFiles(currentWs.worktreePath),
-          f3.projectA.cases[savedKey].corpus.initialHashes,
-          `${f3.projectA.cases[savedKey].label} 的旧副本哈希必须保持原样`,
-        );
-      }
-
-      // 3. 归档未采纳（status=archived, mergedAt=null）：不当作已完成，且旧副本哈希不变
-      const unadopted = f3.projectA.cases.archivedUnadopted;
-      currentWs = unadopted.workspace;
-      await ui.act(async () => {
-        ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: f3.projectA.root, active: false }));
-      });
-      await ui.act(async () => {
-        ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: f3.projectA.root, active: true }));
-      });
-      await ui.flush(4);
-      assert.doesNotMatch(
-        ui.host.textContent ?? "",
-        /已保存进项目根/,
-        "归档未采纳（status=archived, mergedAt=null）不得当作已保存完成展示",
-      );
-      assert.deepEqual(hashLedgerFiles(unadopted.workspace.worktreePath), unadopted.corpus.initialHashes);
-    } finally {
-      await ui.cleanup();
-      f3.cleanup();
-    }
-  },
-);
-
-test(
-  "【目标 · A10】F1→F2 完成 8 纳入、4 排除、6 份全文、2 份仅摘要：仅摘要落盘 to-fetch.md，两处计数同步为 104 纳入 / 102 全文 / 2 仅摘要 / 0 缺全文，报告未审时仍有 1 组",
-  { todo: "待 T05 实现仅摘要落盘 [仅摘要] 前缀与两处计数同源回流后转为必过" },
-  async () => {
-    const f1 = createF1ReviewFixture();
-    // 先把 12 篇待定更新为 8 纳入（均补齐全文 PDF）+ 4 排除，再给原 8 篇缺全文中的 6 篇补入 PDF
-    for (let i = 0; i < 12; i += 1) {
-      const rec = f1.pendingRecords[i]!;
-      if (i < 8) {
-        rec.decision = "included";
-        const pdfName = `${rec.id}.pdf`;
-        rec.pdf = `papers/${pdfName}`;
-        writeFileSync(join(f1.projectRoot, "papers", pdfName), "%PDF-1.4\n%%EOF\n", "utf8");
-      } else {
-        rec.decision = "excluded";
-      }
-    }
-    for (let i = 0; i < 6; i += 1) {
-      const miss = f1.missingRecords[i]!;
-      writeFileSync(join(f1.projectRoot, "papers", `${miss.id}.pdf`), "%PDF-1.4\n%%EOF\n", "utf8");
-    }
-    writeFileSync(
-      join(f1.searchWorktreePath, "papers", "included.json"),
-      `${JSON.stringify(f1.records, null, 2)}\n`,
-      "utf8",
+    await ui.flush(4);
+    await ui.act(async () =>
+      ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("任务与清单"))!).click(),
+    );
+    assert.match(ui.host.textContent ?? "", /独立副本进行中/);
+    await ui.act(async () =>
+      ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "移出")!).click(),
+    );
+    await ui.flush(4);
+    assert.deepEqual(hashLedgerFiles(f3.projectA.root), f3.projectA.rootCorpus.initialHashes, "未合入时编辑清单不得污染项目根");
+    assert.notEqual(
+      hashLedgerFiles(currentWs.worktreePath)["papers/to-fetch.md"],
+      f3.projectA.cases.activeUnmerged.corpus.initialHashes["papers/to-fetch.md"],
     );
 
-    const stub = f1.createTauriInvokeStub();
-    const ui = mountUiHarness(stub.invoke);
-    try {
+    // 2. 已保存保留副本 & 已保存并归档：步骤展示为「已采纳」，编辑均只写项目根，两份旧副本哈希保持不变
+    const rootFetchHashBeforeSaved = hashLedgerFiles(f3.projectA.root)["papers/to-fetch.md"];
+    for (const savedKey of ["savedKeepCopy", "savedArchived"] as const) {
+      currentWs = f3.projectA.cases[savedKey].workspace;
       await ui.act(async () => {
         ui.root.render(
+          ui.createElement(ui.RightPaneResearchSignoff, {
+            projectRoot: f3.projectA.root,
+            activeCwd: f3.projectA.root,
+            active: false,
+          }),
+        );
+      });
+      await ui.act(async () => {
+        ui.root.render(
+          ui.createElement(ui.RightPaneResearchSignoff, {
+            projectRoot: f3.projectA.root,
+            activeCwd: f3.projectA.root,
+            active: true,
+          }),
+        );
+      });
+      await ui.flush(5);
+      assert.match(ui.host.textContent ?? "", /已采纳/);
+      const rmBtn = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "移出");
+      assert.ok(rmBtn, `${f3.projectA.cases[savedKey].label} 应读项目根待获取条目`);
+      await ui.act(async () => rmBtn!.click());
+      await ui.flush(4);
+      assert.deepEqual(
+        hashLedgerFiles(currentWs.worktreePath),
+        f3.projectA.cases[savedKey].corpus.initialHashes,
+        `${f3.projectA.cases[savedKey].label} 的旧副本哈希必须保持原样`,
+      );
+    }
+    assert.notEqual(
+      hashLedgerFiles(f3.projectA.root)["papers/to-fetch.md"],
+      rootFetchHashBeforeSaved,
+      "已保存步骤编辑清单应落入项目根 papers/to-fetch.md",
+    );
+
+    // 3. 归档未采纳（status=archived, mergedAt=null）：展示「归档未采纳」，不当作已完成，且旧副本哈希不变
+    const unadopted = f3.projectA.cases.archivedUnadopted;
+    currentWs = unadopted.workspace;
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: f3.projectA.root,
+          active: false,
+        }),
+      );
+    });
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: f3.projectA.root,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(5);
+    assert.doesNotMatch(
+      ui.host.textContent ?? "",
+      /已保存进项目根|已采纳/,
+      "归档未采纳（status=archived, mergedAt=null）不得当作已保存/已采纳完成展示",
+    );
+    assert.match(ui.host.textContent ?? "", /归档未采纳/);
+    assert.deepEqual(hashLedgerFiles(unadopted.workspace.worktreePath), unadopted.corpus.initialHashes);
+  } finally {
+    await ui.cleanup();
+    f3.cleanup();
+  }
+});
+
+test("【T05 · A10】F1→F2 完成 8 纳入、4 排除、6 份全文、2 份仅摘要：仅摘要落盘 to-fetch.md，两处计数同步为 104 纳入 / 102 全文 / 2 仅摘要 / 0 缺全文，报告未审时仍有 1 组，且事件与运行结束自动刷新", async () => {
+  const f1 = createF1ReviewFixture();
+  // 先把 12 篇待定更新为 8 纳入（均补齐全文 PDF）+ 4 排除，再给原 8 篇缺全文中的 5 篇先补入 PDF，第 6 篇通过 inst-papers-changed 模拟外部补入
+  for (let i = 0; i < 12; i += 1) {
+    const rec = f1.pendingRecords[i]!;
+    if (i < 8) {
+      rec.decision = "included";
+      const pdfName = `${rec.id}.pdf`;
+      rec.pdf = `papers/${pdfName}`;
+      writeFileSync(join(f1.projectRoot, "papers", pdfName), "%PDF-1.4\n%%EOF\n", "utf8");
+    } else {
+      rec.decision = "excluded";
+    }
+  }
+  for (let i = 0; i < 5; i += 1) {
+    const miss = f1.missingRecords[i]!;
+    writeFileSync(join(f1.projectRoot, "papers", `${miss.id}.pdf`), "%PDF-1.4\n%%EOF\n", "utf8");
+  }
+  writeFileSync(
+    join(f1.searchWorktreePath, "papers", "included.json"),
+    `${JSON.stringify(f1.records, null, 2)}\n`,
+    "utf8",
+  );
+
+  const stub = f1.createTauriInvokeStub();
+  const ui = mountUiHarness(stub.invoke);
+  try {
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(
+          "div",
+          null,
+          ui.createElement(
+            "div",
+            { "data-testid": "a10-topbar" },
+            ui.createElement(ui.ResearchChecklistButton, {
+              cwd: f1.projectRoot,
+              active: true,
+              onOpen: () => {},
+            }),
+          ),
           ui.createElement(ui.RightPaneResearchSignoff, {
             projectRoot: f1.projectRoot,
             activeCwd: f1.projectRoot,
             active: true,
           }),
+        ),
+      );
+    });
+    await ui.flush(5);
+    assert.match(ui.host.textContent ?? "", /还缺\s*3\s*篇/);
+
+    // 1. 第 6 篇全文（f1-inc-094）落入 papers/ 并推送 inst-papers-changed：无需手工刷新即自动从还缺 3 篇降为还缺 2 篇
+    writeFileSync(join(f1.projectRoot, "papers", `${f1.missingRecords[5]!.id}.pdf`), "%PDF-1.4\n%%EOF\n", "utf8");
+    await ui.act(async () => {
+      ui.emitTauriEvent("inst-papers-changed", { projectRoot: f1.projectRoot });
+    });
+    await ui.flush(5);
+    assert.match(ui.host.textContent ?? "", /还缺\s*2\s*篇/);
+
+    // 2. 原地打开待获取全文大窗，将剩余 2 篇（f1-inc-095、f1-inc-096）点击「跳过」标为仅摘要并关闭大窗
+    const openPaywallBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("待获取全文"),
+    )!;
+    await ui.act(async () => openPaywallBtn.click());
+    await ui.flush(5);
+
+    const dialog = () => ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
+    for (let round = 0; round < 2; round += 1) {
+      const skipBtn = [...dialog().querySelectorAll("button")].find(
+        (b) => (b.textContent ?? "").trim() === "跳过",
+      )!;
+      await ui.act(async () => skipBtn.click());
+      await ui.flush(4);
+    }
+    const closeBtn = [...dialog().querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "关闭",
+    )!;
+    await ui.act(async () => closeBtn.click());
+    await ui.flush(4);
+
+    // 3. 核对盘上 to-fetch.md 已写入 2 处 [仅摘要]，未污染 localStorage，且顶栏与右栏及 StepFlow 统计行完全同源
+    const toFetchOnDisk = readFileSync(join(f1.searchWorktreePath, "papers", "to-fetch.md"), "utf8");
+    assert.equal((toFetchOnDisk.match(/\[仅摘要\]/g) ?? []).length, 2, "2 篇仅摘要决定应写入 to-fetch.md 文件前缀");
+    assert.equal(readToFetchSkipped(f1.projectRoot).size, 0, "不得再向 localStorage 写入仅摘要标记");
+
+    const topBtnText = (ui.host.querySelector("[data-testid='a10-topbar']")!.textContent ?? "").trim();
+    assert.equal(topBtnText, "清单 1", "待确认与缺全文均清零、检索报告未审时顶栏应显示「清单 1」");
+
+    const text = ui.host.textContent ?? "";
+    assert.doesNotMatch(text, /还缺\s*[1-9]\d*\s*篇/, "缺全文应已清零");
+    assert.match(text, /纳入\s*104\s*篇/);
+    assert.match(text, /全文\s*102/);
+    assert.match(text, /仅摘要\s*2/, "2 篇仅摘要应单独列出");
+    assert.match(text, /1\s*组/, "检索报告未审时右栏汇总应保留 1 组");
+
+    const stepLineParts = await ui.searchCountLineWithFiles(
+      f1.projectRoot,
+      readFileSync(join(f1.searchWorktreePath, "papers", "included.json"), "utf8"),
+      [f1.searchWorktreePath, f1.projectRoot],
+    );
+    assert.deepEqual(stepLineParts, ["纳入 104 篇（综述 12）", "已有全文 102", "仅摘要 2"]);
+
+    // 4. 模拟检索工作区后台 Agent 会话运行结束（working -> done）且盘上台账被 Agent 新增 1 条待获取：自动触发清单重算
+    ui.useAppStore.setState({
+      terminalRunInputs: [
+        {
+          tabId: "tab-bg-search",
+          title: "文献检索",
+          agentId: "claude-code",
+          model: "sonnet",
+          cwd: f1.searchWorktreePath,
+          running: true,
+          shell: false,
+          attention: "working",
+        },
+      ],
+    });
+    writeFileSync(
+      join(f1.searchWorktreePath, "papers", "to-fetch.md"),
+      toFetchOnDisk.replace(
+        "\n---\n",
+        "\n12. Extra Industrial Stack Paper — Joule (2025) — https://doi.org/10.1000/f1-extra-097\n\n---\n",
+      ),
+      "utf8",
+    );
+    await ui.act(async () => {
+      ui.useAppStore.setState({
+        terminalRunInputs: [
+          {
+            tabId: "tab-bg-search",
+            title: "文献检索",
+            agentId: "claude-code",
+            model: "sonnet",
+            cwd: f1.searchWorktreePath,
+            running: true,
+            shell: false,
+            attention: "done",
+          },
+        ],
+      });
+    });
+    await ui.flush(5);
+    assert.equal(
+      (ui.host.querySelector("[data-testid='a10-topbar']")!.textContent ?? "").trim(),
+      "清单 2",
+      "对话运行结束后应自动重算清单并识别新增的 1 篇缺全文（事项组 1 → 2）",
+    );
+    assert.match(ui.host.textContent ?? "", /还缺\s*1\s*篇/);
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
+
+test("【T05 · A11】F3 模拟清单缺失、超大题录截断、解析失败、只读报错与 RIS 局部写入失败：不误报 0 或完成，明确指出失败文件并仅重试失败项", async () => {
+  const f3 = createF3WorkspacesFixture();
+  const activeWs = f3.projectA.cases.activeUnmerged.workspace;
+  let mode: "missing" | "truncated" | "corrupt" | "readonly" | "ris-fail" | "ok" = "missing";
+  let clearedCount = 0;
+  const savedFiles: string[] = [];
+  const ui = mountUiHarness(async (cmd, args) => {
+    const p = String(args.path ?? "");
+    if (cmd === "read_project_config") return structuredClone(f3.projectA.configRead);
+    if (cmd === "list_workspaces") return [structuredClone(activeWs)];
+    if (cmd === "workspace_health") {
+      return {
+        uncommitted: false,
+        ahead: 1,
+        behind: 0,
+        conflict: false,
+        conflictFiles: [],
+        mainOffBase: false,
+        mainDirty: false,
+        staleBase: false,
+        readyToMerge: true,
+      };
+    }
+    if (cmd === "to_fetch_progress" || cmd === "to_fetch_progress_readonly") return [];
+    if (cmd === "list_dir") return [];
+    if (cmd === "journal_metrics_status") return { available: false, journalCount: 0 };
+    if (cmd === "read_research_ledger") {
+      if (mode === "missing") throw new Error("清单文件缺失: papers/to-fetch.md");
+      if (mode === "truncated") {
+        return {
+          text: "[",
+          truncated: true,
+          revision: null,
+          readOnlyReason: "超大题录文件超过上限: papers/included.json",
+        };
+      }
+      if (mode === "corrupt" && p.endsWith("included.json")) {
+        return { text: "{broken-json", truncated: false, revision: "rev-corrupt", readOnlyReason: null };
+      }
+      const abs = resolve(p);
+      return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-1" };
+    }
+    if (cmd === "save_research_ledger") {
+      if (mode === "readonly") throw new Error("只读权限拒绝写入: papers/included.json");
+      if (mode === "ris-fail" && p.endsWith("to-fetch.ris")) {
+        throw new Error("RIS 写入失败: papers/to-fetch.ris");
+      }
+      savedFiles.push(p.replace(/\\/g, "/").split("/papers/")[1] ?? p);
+      writeFileSync(resolve(p), String(args.content ?? args.text ?? ""), "utf8");
+      return "rev-2";
+    }
+    return null;
+  });
+  try {
+    // 1. 清单缺失：顶栏汇总与底部内联区均不得误报为「暂无 / 0 篇」，须指出失败文件并提供重试
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: activeWs.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(4);
+    const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("任务与清单"),
+    );
+    if (tasksTab) await ui.act(async () => tasksTab.click());
+    assert.doesNotMatch(ui.host.textContent ?? "", /暂无待获取全文条目/, "台账缺失时严禁误报为 0 篇或暂无");
+    assert.match(ui.host.textContent ?? "", /papers\/to-fetch\.md/);
+    assert.ok([...ui.host.querySelectorAll("button")].some((b) => (b.textContent ?? "").includes("重试")));
+
+    // 2. 超大题录截断 / JSON 解析失败 / 只读 / RIS 局部写失败：均单独显示失败原因与重试，且不得提前触发 onCleared
+    for (const nextMode of ["truncated", "corrupt", "readonly", "ris-fail"] as const) {
+      mode = nextMode;
+      savedFiles.length = 0;
+      await ui.act(async () => {
+        ui.root.render(
+          ui.createElement(ui.PendingConfirmList, {
+            worktreePath: activeWs.worktreePath,
+            projectRoot: f3.projectA.root,
+            refreshKey: nextMode,
+            onCleared: () => {
+              clearedCount += 1;
+            },
+          }),
         );
       });
       await ui.flush(4);
-
-      // 剩余 2 篇（f1-inc-095、f1-inc-096）标记仅摘要后应落盘进 papers/to-fetch.md，且右栏显示 0 缺全文 / 2 仅摘要 / 1 组待审报告
-      const toFetchOnDisk = readFileSync(join(f1.searchWorktreePath, "papers", "to-fetch.md"), "utf8");
-      assert.match(toFetchOnDisk, /\[仅摘要\]/, "仅摘要决定应写入 to-fetch.md 文件前缀而非仅留 localStorage");
-      const text = ui.host.textContent ?? "";
-      assert.doesNotMatch(text, /还缺\s*[1-9]\d*\s*篇/, "缺全文应已清零");
-      assert.match(text, /仅摘要\s*2/, "2 篇仅摘要应单独列出");
-      assert.match(text, /清单\s*1|1\s*组/, "检索报告未审时清单顶栏仍应保留 1 组");
-    } finally {
-      await ui.cleanup();
-      f1.cleanup();
-    }
-  },
-);
-
-test(
-  "【目标 · A11】F3 模拟清单缺失、超大题录截断、只读报错与 RIS 写入失败：不误报 0 或完成，明确指出失败文件并支持仅重试失败项",
-  { todo: "待 T05 实现台账读取错误态区分与关联 RIS/to-fetch 局部写失败可重试后转为必过" },
-  async () => {
-    const f3 = createF3WorkspacesFixture();
-    const activeWs = f3.projectA.cases.activeUnmerged.workspace;
-    let mode: "missing" | "truncated" | "readonly" | "ris-fail" = "missing";
-    let clearedCount = 0;
-    const ui = mountUiHarness(async (cmd, args) => {
-      const p = String(args.path ?? "");
-      if (cmd === "read_project_config") return structuredClone(f3.projectA.configRead);
-      if (cmd === "list_workspaces") return [structuredClone(activeWs)];
-      if (cmd === "list_dir") return [];
-      if (cmd === "journal_metrics_status") return { available: false, journalCount: 0 };
-      if (cmd === "read_research_ledger") {
-        if (mode === "missing") throw new Error("清单文件缺失: papers/to-fetch.md");
-        if (mode === "truncated") return { text: "[", truncated: true, revision: null, readOnlyReason: "超大题录文件超过上限: papers/included.json" };
-        const abs = resolve(p);
-        return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-1" };
+      if (nextMode === "truncated" || nextMode === "corrupt") {
+        assert.match(ui.host.textContent ?? "", /papers\/included\.json/);
+        assert.doesNotMatch(ui.host.textContent ?? "", /清单是空的/);
+        assert.ok([...ui.host.querySelectorAll("button")].some((b) => (b.textContent ?? "").includes("重试")));
       }
-      if (cmd === "save_research_ledger") {
-        if (mode === "readonly") throw new Error("只读权限拒绝写入: papers/included.json");
-        if (mode === "ris-fail" && p.endsWith(".ris")) throw new Error("RIS 写入失败: papers/to-fetch.ris");
-        writeFileSync(resolve(p), String(args.content ?? args.text ?? ""), "utf8");
-        return "rev-2";
-      }
-      return null;
-    });
-    try {
-      // 1. 清单缺失：不得误报为「暂无 / 0 篇」，须指出失败文件并提供重试
-      await ui.act(async () => {
-        ui.root.render(ui.createElement(ui.RightPaneResearchSignoff, { projectRoot: f3.projectA.root, activeCwd: activeWs.worktreePath, active: true }));
-      });
+      const includeBtn = [...ui.host.querySelectorAll("button")].find(
+        (b) => (b.textContent ?? "").trim() === "纳入",
+      );
+      if (includeBtn) await ui.act(async () => includeBtn.click());
       await ui.flush(4);
-      const tasksTab = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("任务与清单"));
-      if (tasksTab) await ui.act(async () => tasksTab.click());
-      assert.doesNotMatch(ui.host.textContent ?? "", /暂无待获取全文条目/, "台账缺失时严禁误报为 0 篇或暂无");
-      assert.match(ui.host.textContent ?? "", /papers\/to-fetch\.md/);
-      assert.ok([...ui.host.querySelectorAll("button")].some((b) => (b.textContent ?? "").includes("重试")));
-
-      // 2. 超大题录截断 / 只读 / RIS 局部写失败：均不得提前触发 onCleared 冒充完成
-      for (const nextMode of ["truncated", "readonly", "ris-fail"] as const) {
-        mode = nextMode;
-        await ui.act(async () => {
-          ui.root.render(
-            ui.createElement(ui.PendingConfirmList, {
-              worktreePath: activeWs.worktreePath,
-              projectRoot: f3.projectA.root,
-              refreshKey: nextMode,
-              onCleared: () => { clearedCount += 1; },
-            }),
-          );
-        });
-        await ui.flush(4);
-        const includeBtn = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "纳入");
-        if (includeBtn) await ui.act(async () => includeBtn.click());
-        await ui.flush(3);
-      }
-      assert.equal(clearedCount, 0, "截断、只读或 RIS 局部写失败时均不得提前宣告人工事项完成");
-    } finally {
-      await ui.cleanup();
-      f3.cleanup();
     }
-  },
-);
+    assert.equal(clearedCount, 0, "截断、解析失败、只读或 RIS 局部写失败时均不得提前宣告人工事项完成");
+
+    // 3. RIS 局部写失败恢复验证：已成功写入 included.json / included.md / endnote-import.ris / to-fetch.md，仅 papers/to-fetch.ris 失败；
+    //    点「重试失败项」时只重试 papers/to-fetch.ris，已成功文件绝不重复写
+    assert.deepEqual(
+      savedFiles,
+      ["included.json", "included.md", "endnote-import.ris", "to-fetch.md"],
+      "首次纳入应完成其余台账并精确停在失败的 to-fetch.ris",
+    );
+    assert.match(ui.host.textContent ?? "", /papers\/to-fetch\.ris/);
+    const retryFailedBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("重试失败项"),
+    );
+    assert.ok(retryFailedBtn, "局部写失败必须提供「重试失败项」按钮");
+
+    mode = "ok";
+    savedFiles.length = 0;
+    await ui.act(async () => retryFailedBtn!.click());
+    await ui.flush(4);
+    assert.deepEqual(
+      savedFiles,
+      ["to-fetch.ris"],
+      "点重试只允许补写刚才失败的 papers/to-fetch.ris，已成功项不重复写入",
+    );
+    assert.doesNotMatch(ui.host.textContent ?? "", /关联文件写入未完成/);
+  } finally {
+    await ui.cleanup();
+    f3.cleanup();
+  }
+});

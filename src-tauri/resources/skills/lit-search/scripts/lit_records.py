@@ -919,11 +919,16 @@ def md_line(rec):
 
 TO_FETCH_DONE_PREFIX = re.compile(r"^(?:\[|【)\s*已补[^\]】]*(?:\]|】)\s*")
 TO_FETCH_SKIPPED_PREFIX = re.compile(r"^(?:\[|【)\s*(?:跳过|仅摘要)[^\]】]*(?:\]|】)\s*")
+TO_FETCH_DIVIDER = re.compile(r"^(?:-{3,}|\*{3,}|_{3,})$")
+
+
+def _norm_title_key(title):
+    return re.sub(r"\W+", "", (title or "").casefold())
 
 
 def read_previous_fetch(path):
-    """已有 to-fetch.md 的编号与勾选：编号不重排，补到全文的保留「✓」；
-    与前端 src/step-flow.ts parseToFetchItems 及后端 workspaces.rs to_fetch_entries_in 三端同口径：
+    """已有 to-fetch.md 的编号、勾选与仅摘要标记：编号不重排，补到全文的保留「✓」，仅摘要/跳过的记住 skipped；
+    与前端 src/step-flow.ts parseToFetchItems 及后端 fs_tree.rs / workspaces.rs 三端同口径：
     - 遇到分隔线（--- / *** / ___）即止（后面是线索段不算待获取）；
     - 兼容 N. / N、 / N) 编号与 [已补 …] / [跳过 …] / [仅摘要 …] 前缀。"""
     order = []
@@ -931,19 +936,49 @@ def read_previous_fetch(path):
         return order
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         s = line.strip()
-        if order and re.match(r"^(?:-{3,}|\*{3,}|_{3,})$", s):
+        if order and TO_FETCH_DIVIDER.match(s):
             break
         m = re.match(r"\s*(\d+)[.、)]\s+(✓\s*)?(.*)$", line)
         if m:
-            body = m.group(3).strip()
+            body = re.sub(r"^(?:\[\s*\]|【\s*】)\s*", "", m.group(3).strip()).strip()
             done = bool(m.group(2))
-            if TO_FETCH_DONE_PREFIX.match(body):
-                done = True
-                body = TO_FETCH_DONE_PREFIX.sub("", body).strip()
-            body = TO_FETCH_SKIPPED_PREFIX.sub("", body).strip()
+            skipped = False
+            while True:
+                if body.startswith("✓"):
+                    done = True
+                    body = body[1:].strip()
+                elif TO_FETCH_DONE_PREFIX.match(body):
+                    done = True
+                    body = TO_FETCH_DONE_PREFIX.sub("", body).strip()
+                elif TO_FETCH_SKIPPED_PREFIX.match(body):
+                    skipped = True
+                    body = TO_FETCH_SKIPPED_PREFIX.sub("", body).strip()
+                else:
+                    break
+            if done:
+                skipped = False
             if body:
-                order.append((int(m.group(1)), done, body))
+                order.append((int(m.group(1)), done, body, skipped))
     return order
+
+
+def read_fetch_tail(path):
+    """to-fetch.md 条目之后若有 --- / *** / ___ 分隔的待跟进引用线索段，重写时原样保留在末尾且不计入待获取。"""
+    if not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    seen_entry = False
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if not seen_entry and re.match(r"^(?:\d+[.、)]|[-*+])\s+", s):
+            seen_entry = True
+            continue
+        if seen_entry and TO_FETCH_DIVIDER.match(s):
+            tail = lines[i:]
+            while tail and not tail[-1].strip():
+                tail.pop()
+            return tail
+    return []
 
 
 ADDED_NOTE = re.compile(r"^(\d{4}-\d{2}-\d{2}) 新加：第 (.+) 篇。$")
@@ -968,14 +1003,22 @@ def added_notes(path, previous, rows):
     上一版没有编号（首次生成）时不写——全都是新的（2026-11-10 HER：退回修改后分不出哪些是意见新增的）。"""
     keep = []
     if path.is_file():
-        keep = [l for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if ADDED_NOTE.match(l.strip())]
+        seen_entry = False
+        for l in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = l.strip()
+            if seen_entry and TO_FETCH_DIVIDER.match(s):
+                break
+            if re.match(r"^(?:\d+[.、)]|[-*+])\s+", s):
+                seen_entry = True
+            if ADDED_NOTE.match(s):
+                keep.append(l)
     if previous:
-        prev_dois = {bare_doi(text) for _, _, text in previous if bare_doi(text)}
-        prev_titles = {re.sub(r"\W+", "", text.rsplit(" — ", 1)[0].casefold()) for _, _, text in previous}
+        prev_dois = {bare_doi(text) for _, _, text, _ in previous if bare_doi(text)}
+        prev_titles = {_norm_title_key(text.rsplit(" — ", 1)[0]) for _, _, text, _ in previous}
         fresh = []
-        for n, rec, _ in rows:
+        for n, rec, _, _ in rows:
             doi = record_doi(rec)
-            tkey = re.sub(r"\W+", "", ris_value(rec.get("title")).casefold())
+            tkey = _norm_title_key(ris_value(rec.get("title")))
             seen = (doi in prev_dois) if doi else (bool(tkey) and tkey in prev_titles)
             if not seen:
                 fresh.append(n)
@@ -986,40 +1029,50 @@ def added_notes(path, previous, rows):
 
 
 def fetch_list(records, root, previous):
-    """待获取：已纳入且没有全文的。上一版里有的按原编号排前面；新进的接在后面。"""
+    """待获取：已纳入且没有全文的。上一版里有的按原编号排前面（保留 ✓ 与仅摘要状态）；新进的接在后面。"""
     want = [r for r in records if decision_of(r) == "included" and not existing_pdf(r, root)]
     # 首次生成时有全文的不进待获取；上一版里已列的保留原编号（补到全文的打 ✓）
     have_pdf = {id(r) for r in records if decision_of(r) == "included" and existing_pdf(r, root)}
     by_doi = {record_doi(r): r for r in records if decision_of(r) == "included" and record_doi(r)}
-    by_title = {re.sub(r"\W+", "", ris_value(r.get("title")).casefold()): r for r in records if decision_of(r) == "included"}
+    by_title = {}
+    for r in records:
+        if decision_of(r) == "included":
+            tk = _norm_title_key(ris_value(r.get("title")))
+            if tk:
+                by_title[tk] = r
     rows, used = [], set()
-    checked_any = any(done for _, done, _ in previous)
-    for number, done, text in previous:
+    checked_any = any(done or skipped for _, done, _, skipped in previous)
+    for number, done, text, skipped in previous:
         doi = bare_doi(text)
         rec = by_doi.get(doi) if doi else None
         if rec is None:
-            rec = by_title.get(re.sub(r"\W+", "", text.rsplit(" — ", 1)[0].casefold()))
+            tk = _norm_title_key(text.rsplit(" — ", 1)[0])
+            rec = by_title.get(tk) if tk else None
+        if rec is None and " — " in text:
+            tk_head = _norm_title_key(text.split(" — ", 1)[0])
+            rec = by_title.get(tk_head) if tk_head else None
         if rec is None or id(rec) in used:
             continue  # 已不在纳入名单：去掉这一行（人在 Mesa 里移出的）
         if not checked_any and not done and id(rec) in have_pdf:
             continue  # 还没开始手工勾选下载进度且本篇已有全文（如 Zotero 附件），不留在待获取里
         used.add(id(rec))
-        # 人或精读步勾过的保留（他们放进来的 PDF 名字不一定是这里的命名）
-        rows.append((number, rec, done or id(rec) in have_pdf))
+        is_done = done or id(rec) in have_pdf
+        # 人或精读步勾过的保留（他们放进来的 PDF 名字不一定是这里的命名）；已有全文的不再带仅摘要标记
+        rows.append((number, rec, is_done, skipped and not is_done))
     for rec in want:
         if id(rec) not in used:
             used.add(id(rec))
-            rows.append((None, rec, False))
+            rows.append((None, rec, False, False))
     if not checked_any:
-        # 还没人开始补全文：重新从 1 连续编号
-        return [(i + 1, rec, done) for i, (_, rec, done) in enumerate(rows)]
-    top = max([n for n, _, _ in rows if n is not None] or [0])
+        # 还没人开始补全文或标仅摘要：重新从 1 连续编号
+        return [(i + 1, rec, done, skipped) for i, (_, rec, done, skipped) in enumerate(rows)]
+    top = max([n for n, _, _, _ in rows if n is not None] or [0])
     out = []
-    for n, rec, done in rows:
+    for n, rec, done, skipped in rows:
         if n is None:
             top += 1
             n = top
-        out.append((n, rec, done))
+        out.append((n, rec, done, skipped))
     return out
 
 
@@ -1133,22 +1186,28 @@ def cmd_write(args):
     md += ["", "## 待确认清单", ""]
     md += [md_line(r) for r in pending] or ["（无）"]
     atomic_write(out_dir / "included.md", "\n".join(md) + "\n")
-    previous = read_previous_fetch(out_dir / "to-fetch.md")
+    fetch_path = out_dir / "to-fetch.md"
+    previous = read_previous_fetch(fetch_path)
+    tail = read_fetch_tail(fetch_path)
     rows = fetch_list(records, root, previous)
-    notes = added_notes(out_dir / "to-fetch.md", previous, rows)
+    notes = added_notes(fetch_path, previous, rows)
     if rows:
+        open_count = sum(1 for _, _, d, s in rows if not d and not s)
         fetch = ["# 待获取全文", "",
-                 f"已纳入、还没有全文的 {sum(1 for _, _, d in rows if not d)} 篇。顺序与 papers/to-fetch.ris、papers/endnote-import.ris 一致；补到全文后在编号后加 ✓，编号不重排。", ""]
+                 f"已纳入、还没有全文的 {open_count} 篇。顺序与 papers/to-fetch.ris、papers/endnote-import.ris 一致；补到全文后在编号后加 ✓，编号不重排。", ""]
         if notes:
             fetch += notes + [""]
-        for n, rec, done in rows:
+        for n, rec, done, skipped in rows:
             doi = record_doi(rec)
             ident = doi or (as_text(rec.get("url")) if meaningful(rec.get("url")) else as_text(rec.get("id")))
-            fetch.append(f"{n}. {'✓ ' if done else ''}{ris_value(rec.get('title'))} — {ident}")
+            prefix = "✓ " if done else ("[仅摘要] " if skipped else "")
+            fetch.append(f"{n}. {prefix}{ris_value(rec.get('title'))} — {ident}")
     else:
         fetch = ["# 待获取全文", "", "无待获取：已纳入的篇目都有全文。"]
-    atomic_write(out_dir / "to-fetch.md", "\n".join(fetch) + "\n")
-    listed = [rec for _, rec, _ in rows]
+    if tail:
+        fetch += [""] + tail
+    atomic_write(fetch_path, "\n".join(fetch) + "\n")
+    listed = [rec for _, rec, _, _ in rows]
     atomic_write(out_dir / "to-fetch.ris", ris_file(listed, "zotero"), newline="")
     atomic_write(out_dir / "endnote-import.ris", ris_file(listed, "endnote"), newline="")
     print(f"已写 included.md（纳入 {len(included)}、待确认 {len(pending)}）、to-fetch.md 与两份 RIS（{len(listed)} 条，同序）。")
@@ -1256,15 +1315,15 @@ def cmd_check(args):
     if not fetch_path.is_file():
         errors.append("没有 papers/to-fetch.md")
     pending_dois = {record_doi(r) for r in pending if record_doi(r)}
-    fetch_dois = [bare_doi(text) for _, _, text in previous]
+    fetch_dois = [bare_doi(text) for _, _, text, _ in previous]
     for doi in fetch_dois:
         if doi and doi in pending_dois:
             errors.append(f"to-fetch.md 里有待确认篇目 {doi}：待确认的不进待获取")
-    numbers = [n for n, _, _ in previous]
+    numbers = [n for n, _, _, _ in previous]
     if len(set(numbers)) != len(numbers):
         errors.append("to-fetch.md 编号有重复")
-    fetch_titles = {re.sub(r"\W+", "", text.rsplit(" — ", 1)[0].casefold()) for _, _, text in previous}
-    fetch_tails = {text.rsplit(" — ", 1)[-1].strip() for _, _, text in previous}
+    fetch_titles = {_norm_title_key(text.rsplit(" — ", 1)[0]) for _, _, text, _ in previous}
+    fetch_tails = {text.rsplit(" — ", 1)[-1].strip() for _, _, text, _ in previous}
     for rec in included:
         if existing_pdf(rec, root):
             continue

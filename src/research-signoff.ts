@@ -139,6 +139,43 @@ export function isStepSavedToRoot(opts: {
 }
 
 /**
+ * 步骤采纳展示四态（T05，验收 A09）：
+ * - 与 `isStepSavedToRoot`（写根护栏）严格分离：`status = "archived"` 且 `mergedAt` 为空时，
+ *   写根仍回落项目根（不往已归档旧副本里写），但展示态必须明确标为「归档未采纳」，绝不当成已完成。
+ */
+export type StepAdoptionDisplayState =
+  | "adopted"
+  | "active_worktree"
+  | "archived_unadopted"
+  | "not_started";
+
+export function deriveStepAdoptionDisplay(opts: {
+  seedComplete?: boolean;
+  runStatus?: string | null;
+  workspaceStatus?: string | null;
+  mergedAt?: string | null;
+}): StepAdoptionDisplayState {
+  if (opts.seedComplete || opts.runStatus === "done") return "adopted";
+  if (opts.mergedAt && opts.mergedAt.trim().length > 0) return "adopted";
+  if (opts.workspaceStatus === "active") return "active_worktree";
+  if (opts.workspaceStatus) return "archived_unadopted";
+  return "not_started";
+}
+
+export function stepAdoptionDisplayLabel(state: StepAdoptionDisplayState): string {
+  switch (state) {
+    case "adopted":
+      return "已采纳";
+    case "active_worktree":
+      return "独立副本进行中";
+    case "archived_unadopted":
+      return "归档未采纳";
+    case "not_started":
+      return "未开始";
+  }
+}
+
+/**
  * R12 台账唯一写根目录：
  * - 步骤已保存 / 已合并 / 工作区已归档 / 无独立工作副本 → 恒返回 `projectRoot`（项目根台账）；
  * - 仅未保存且仍活跃的隔离副本才写入 `dataWsPath`。

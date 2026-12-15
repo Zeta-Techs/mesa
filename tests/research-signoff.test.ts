@@ -5,12 +5,15 @@ import {
   bindCandidateToLock,
   buildBatchReworkOrder,
   createSignoffTargetLock,
+  deriveStepAdoptionDisplay,
   formatAsideCarryToSignoff,
   isSignoffInboxItem,
+  isStepSavedToRoot,
   releaseResearchPaneMount,
   resolveLedgerReadRoots,
   resolveLedgerWriteRoot,
   signoffInboxCount,
+  stepAdoptionDisplayLabel,
 } from "../src/research-signoff.ts";
 import { stepDataRoots } from "../src/step-flow.ts";
 import { inboxCategoryOf } from "../src/inbox.ts";
@@ -106,4 +109,45 @@ test("批量返工单汇总勾选核验项、侧边带回意见与手工补充�
   assert.equal(inboxCategoryOf("signoff:ws-1"), "signoff");
   assert.equal(isSignoffInboxItem({ key: "signoff:ws-1" }), true);
   assert.equal(signoffInboxCount([{ key: "signoff:1" }, { key: "ready:2" }, { key: "lit:3" }]), 2);
+});
+
+test("T05 / A09：步骤采纳展示四态与 R12 写根护栏严格分离（归档未采纳写根回项目根，但展示为归档未采纳）", () => {
+  // 1. 归档未采纳（status=archived, mergedAt=null）：写根护栏为 true（回退项目根），展示态为 archived_unadopted
+  assert.equal(isStepSavedToRoot({ workspaceStatus: "archived", mergedAt: null }), true);
+  assert.equal(
+    deriveStepAdoptionDisplay({ workspaceStatus: "archived", mergedAt: null }),
+    "archived_unadopted",
+  );
+  assert.equal(
+    stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ workspaceStatus: "archived", mergedAt: null })),
+    "归档未采纳",
+  );
+
+  // 2. 已采纳保留副本 & 已采纳并归档 & seedComplete：展示均为「已采纳」
+  assert.equal(
+    stepAdoptionDisplayLabel(
+      deriveStepAdoptionDisplay({ workspaceStatus: "active", mergedAt: "2026-12-14T10:00:00Z" }),
+    ),
+    "已采纳",
+  );
+  assert.equal(
+    stepAdoptionDisplayLabel(
+      deriveStepAdoptionDisplay({ workspaceStatus: "archived", mergedAt: "2026-12-14T10:00:00Z" }),
+    ),
+    "已采纳",
+  );
+  assert.equal(
+    stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ seedComplete: true, workspaceStatus: null })),
+    "已采纳",
+  );
+
+  // 3. 活跃未合入 & 未开始
+  assert.equal(
+    stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ workspaceStatus: "active", mergedAt: null })),
+    "独立副本进行中",
+  );
+  assert.equal(
+    stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ workspaceStatus: null, mergedAt: null })),
+    "未开始",
+  );
 });

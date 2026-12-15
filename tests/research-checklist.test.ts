@@ -66,8 +66,18 @@ test("deriveResearchChecklist：F1 综述数据精确产出 3 组（12 篇待确
 
     assert.equal(snap.status, "ready");
     assert.equal(snap.groupCount, 3);
+    assert.equal(snap.includedCount, 96);
+    assert.equal(snap.fulltextCount, 88);
+    assert.equal(snap.abstractOnlyCount, 0);
     assert.equal(snap.pendingConfirmCount, 12);
     assert.equal(snap.missingFulltextCount, 8);
+    assert.equal(snap.toFetchEntries.length, 11, "应停在 --- 分隔线前，不含跟进引用线索");
+    assert.equal(
+      snap.toFetchEntries.filter((e) => !e.done && !e.skipped).length,
+      8,
+      "待获取内联条目未完成数必须与 missingFulltextCount 完全一致",
+    );
+    assert.equal(snap.toFetchWriteRoot, f1.searchWorktreePath);
     assert.equal(snap.reviewCandidateCount, 1);
     assert.equal(snap.reviewCandidates[0]?.workspaceId, f1.searchWorkspace.id);
     assert.equal(snap.reviewCandidates[0]?.stepName, "文献检索与筛选");
@@ -93,6 +103,7 @@ test("deriveResearchChecklist：F1 综述数据精确产出 3 组（12 篇待确
     });
     assert.equal(afterClear.pendingConfirmCount, 0);
     assert.equal(afterClear.missingFulltextCount, 0);
+    assert.equal(afterClear.abstractOnlyCount, 8);
     assert.equal(afterClear.reviewCandidateCount, 1);
     assert.equal(afterClear.groupCount, 1);
   } finally {

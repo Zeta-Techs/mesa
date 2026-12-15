@@ -551,14 +551,93 @@ export function createF1ReviewFixture(opts?: { isWindows?: boolean }): F1ReviewF
       if (cmd === "drop_fetch_line") {
         const abs = resolve(String(rawArgs.path ?? ""));
         if (!existsSync(abs)) throw new Error(`文件不存在: ${abs}`);
+        const doi = String(rawArgs.doi ?? "").trim().replace(/^doi:\s*/i, "").toLowerCase();
         const title = String(rawArgs.title ?? "").trim();
         const next = readFileSync(abs, "utf8")
           .split("\n")
-          .filter((line) => !(title && line.includes(title)))
+          .filter((line) => {
+            const lower = line.toLowerCase();
+            const hit = (doi && lower.includes(doi)) || (title && line.includes(title));
+            return !hit;
+          })
           .join("\n");
         writeLf(abs, next);
         revisions.set(abs, `rev-${revCounter++}`);
         return true;
+      }
+      if (cmd === "set_fetch_abstract_only") {
+        const abs = resolve(String(rawArgs.path ?? ""));
+        const rootDir = resolve(String(rawArgs.root ?? projectRoot));
+        if (!abs.toLowerCase().startsWith(rootDir.toLowerCase())) {
+          throw new Error("路径超出项目根目录，拒绝读写");
+        }
+        if (!existsSync(abs)) throw new Error(`文件不存在: ${abs}`);
+        const expected = String(rawArgs.expectedRevision ?? "");
+        if (!expected || expected !== revOf(abs)) {
+          throw new Error("文件已被 Agent 或其他程序修改，未覆盖磁盘内容。请重新打开清单再改。");
+        }
+        const rawDoi = String(rawArgs.doi ?? "").trim();
+        const doiMatch = rawDoi.match(/10\.\d{4,9}\/\S+/i);
+        const targetDoi = doiMatch
+          ? doiMatch[0].replace(/[?#].*$/, "").replace(/[.,;)]+$/g, "").toLowerCase()
+          : "";
+        const normTitle = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+        const targetTitleNorm = normTitle(String(rawArgs.title ?? ""));
+        const abstractOnly = Boolean(rawArgs.abstractOnly);
+        const lines = readFileSync(abs, "utf8").split("\n");
+        let seenEntry = false;
+        let afterDivider = false;
+        let matched = false;
+        const nextLines = lines.map((line) => {
+          if (matched || afterDivider) return line;
+          const trimmed = line.trim();
+          if (seenEntry && /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+            afterDivider = true;
+            return line;
+          }
+          const m = /^(\s*(?:\d+[.、)]\s+|[-*+]\s+))(✓\s*)?(.*)$/.exec(line);
+          if (!m) return line;
+          seenEntry = true;
+          if (m[2]) return line;
+          let body = (m[3] ?? "").trim();
+          if (/^(?:\[|【)\s*已补[^\]】]*(?:\]|】)/.test(body)) return line;
+          body = body.replace(/^(?:(?:\[|【)\s*(?:仅摘要|跳过)[^\]】]*(?:\]|】)\s*)+/, "");
+          const lineDoiMatch = body.match(/10\.\d{4,9}\/\S+/i);
+          const lineDoi = lineDoiMatch
+            ? lineDoiMatch[0].replace(/[?#].*$/, "").replace(/[.,;)]+$/g, "").toLowerCase()
+            : "";
+          const titleSeg = body.split(/\s+—\s+|\s+--\s+/)[0] ?? body;
+          const hit =
+            targetDoi && lineDoi
+              ? targetDoi === lineDoi
+              : Boolean(targetTitleNorm && normTitle(titleSeg) === targetTitleNorm);
+          if (!hit) return line;
+          matched = true;
+          return abstractOnly ? `${m[1]}[仅摘要] ${body}` : `${m[1]}${body}`;
+        });
+        if (!matched) {
+          throw new Error("待获取清单中未找到对应条目");
+        }
+        let updated = nextLines.join("\n");
+        updated = updated.replace(/还没有全文的 \d+ 篇/, () => {
+          let seen = false;
+          let open = 0;
+          for (const l of nextLines) {
+            const t = l.trim();
+            if (seen && /^(?:-{3,}|\*{3,}|_{3,})$/.test(t)) break;
+            const em = /^(\d+[.、)]\s+)(✓\s*)?(.*)$/.exec(t);
+            if (!em) continue;
+            seen = true;
+            const b = (em[3] ?? "").trim();
+            if (em[2] || /^(?:\[|【)\s*(?:已补|仅摘要|跳过)/.test(b)) continue;
+            open += 1;
+          }
+          return `还没有全文的 ${open} 篇`;
+        });
+        writeLf(abs, updated);
+        const nextRev = `rev-${revCounter++}`;
+        revisions.set(abs, nextRev);
+        return { text: updated, truncated: false, revision: nextRev, readOnlyReason: null };
       }
       if (cmd === "list_dir") {
         const dir = resolve(String(rawArgs.path ?? projectRoot));

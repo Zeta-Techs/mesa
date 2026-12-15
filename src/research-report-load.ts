@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { extractResearchSections, researchAbsolutePath, researchRelativePath, type ResearchReport, type ResearchReportKind } from "./research-report";
 import type { DirEntryDto } from "./components/FileTree";
 import { searchPdfProbes, searchProgress, searchProgressParts } from "./notes-progress";
-import { missingToFetchCount, parseToFetchItems, readToFetchSkipped, toFetchItemKey } from "./step-flow";
+import { computeMissingFulltextCount } from "./research-checklist";
+import { parseToFetchItems, readToFetchSkipped, toFetchItemKey } from "./step-flow";
 import { checkOutline, outlineThinStatus, type OutlineCheckResult } from "./outline-check";
 import { checkNotes, type NoteFile } from "./notes-check";
 import {
@@ -46,12 +47,29 @@ async function probePapers(projectRoot: string, items: { title: string; url: str
 }
 
 /** 检索篇数一行：台账没记 pdf、但 papers/ 里已经有的也算已有全文（PDF 下在项目根，所以对照 projectRoot）；
- *  用户在待获取清单标为跳过/仅摘要的单独列「仅摘要 N」，与待获取清单「还缺」同口径。 */
-export async function searchCountLineWithFiles(projectRoot: string, includedText: string): Promise<string[] | null> {
+ *  用户在待获取清单标为跳过/仅摘要（含 `papers/to-fetch.md` 的 `[仅摘要]`/`[跳过]` 前缀与旧 localStorage 只读兼容）
+ *  的单独列「仅摘要 N」，与待获取清单「还缺」同口径。 */
+export async function searchCountLineWithFiles(
+  projectRoot: string,
+  includedText: string,
+  readRoots?: readonly string[],
+): Promise<string[] | null> {
   const probes = searchPdfProbes(includedText);
-  const names = await probePapers(projectRoot, probes);
+  const roots = readRoots && readRoots.length > 0 ? readRoots : [projectRoot];
+  const [names, toFetchText] = await Promise.all([
+    probePapers(projectRoot, probes),
+    firstOptional(roots, "papers/to-fetch.md"),
+  ]);
   const found = new Set(probes.flatMap((p, i) => (names[i] ? [p.id] : [])));
   const skippedKeys = readToFetchSkipped(projectRoot);
+  if (toFetchText) {
+    for (const item of parseToFetchItems(toFetchText)) {
+      if (!item.done && item.skipped) {
+        const key = toFetchItemKey(item);
+        if (key) skippedKeys.add(key);
+      }
+    }
+  }
   const skippedCount =
     skippedKeys.size > 0
       ? probes.filter((p, i) => !names[i] && skippedKeys.has(toFetchItemKey(p))).length
@@ -60,15 +78,11 @@ export async function searchCountLineWithFiles(projectRoot: string, includedText
   return p ? searchProgressParts(p, skippedCount) : null;
 }
 
-/** 待获取还缺几篇：去掉已勾 ✓ 的、papers/ 里已经有的、以及用户跳过/仅摘要的（不是清单总条数） */
+/** 待获取还缺几篇：去掉已勾 ✓ 的、papers/ 里已经有的、以及用户跳过/仅摘要的（与清单快照同源调用 computeMissingFulltextCount） */
 export async function missingToFetchWithFiles(projectRoot: string, toFetchText: string): Promise<number> {
   const items = parseToFetchItems(toFetchText).filter((it) => !it.done);
   const names = await probePapers(projectRoot, items);
-  const doneByLine: Record<number, string> = {};
-  items.forEach((it, i) => {
-    if (names[i]) doneByLine[it.line] = names[i] as string;
-  });
-  return missingToFetchCount(toFetchText, doneByLine, readToFetchSkipped(projectRoot));
+  return computeMissingFulltextCount(toFetchText, names, readToFetchSkipped(projectRoot));
 }
 
 /** 大纲核对的取数（outline-check.ts 只算）：outline.md 取第一处有的（工作副本优先）；笔记索引、引文库几处都读、按键合并

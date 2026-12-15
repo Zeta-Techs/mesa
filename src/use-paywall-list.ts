@@ -11,10 +11,14 @@ import {
   type JournalMetricsStatusDto,
 } from "./lit-watch";
 import { classifyToFetchItems, type FetchPriorityTier } from "./owner-inbox";
+import { commitProjectLedger } from "./ledger-commit";
 import { samePath } from "./path-utils";
 import { pollEvery } from "./polling";
+import { isBenignMissingLedgerError } from "./research-checklist";
+import { isStepSavedToRoot, resolveLedgerWriteRoot } from "./research-signoff";
 import { safeListen } from "./safe-listen";
 import {
+  doiFromToFetchUrl,
   isToFetchSkipped,
   missingToFetchCount,
   parseToFetchItems,
@@ -25,13 +29,13 @@ import {
   toFetchItemKey,
   toFetchSavedCount,
   toFetchSkippedCount,
-  writeToFetchSkipped,
   type PaywallStepTarget,
   type ToFetchItem,
 } from "./step-flow";
 import { matchesPriorityFetch } from "./step-next-actions";
 import { useAppStore } from "./store";
 import { toast } from "./toast";
+import { notifyProjectChecklistChanged } from "./use-research-checklist";
 import type {
   ProjectConfigReadDto,
   WorkspaceDriftDto,
@@ -132,6 +136,8 @@ export interface PaywallListState {
   text: string | null;
   error: string | null;
   from: string | null;
+  root?: string | null;
+  revision?: string | null;
 }
 
 export interface PaywallPriorityFilter {
@@ -153,7 +159,11 @@ const sameStringRecord = (a: Record<number, string>, b: Record<number, string>) 
 };
 
 const samePaywallList = (a: PaywallListState, b: PaywallListState) =>
-  a.text === b.text && a.error === b.error && a.from === b.from;
+  a.text === b.text &&
+  a.error === b.error &&
+  a.from === b.from &&
+  (a.root ?? null) === (b.root ?? null) &&
+  (a.revision ?? null) === (b.revision ?? null);
 
 export function cachedPaywallMetricsFor(text: string | null): Map<number, JournalMetricsDto | null> {
   const out = new Map<number, JournalMetricsDto | null>();
@@ -193,19 +203,51 @@ export async function loadPaywallListSnapshot(
       ];
   for (const c of candidates) {
     try {
-      const p = await invoke<{ text: string }>("read_research_ledger", {
+      const p = await invoke<{
+        text: string;
+        truncated?: boolean;
+        revision?: string | null;
+        readOnlyReason?: string | null;
+      }>("read_research_ledger", {
         path: c.path,
         root: c.root,
       });
-      return { text: p.text, error: null, from: c.from };
-    } catch {
-      // 试下一个位置
+      if (p.truncated || p.readOnlyReason) {
+        return {
+          text: null,
+          error: p.readOnlyReason || `待获取清单文件超过大小上限被截断：${c.path}`,
+          from: c.from,
+          root: c.root,
+          revision: null,
+        };
+      }
+      return {
+        text: p.text,
+        error: null,
+        from: c.from,
+        root: c.root,
+        revision: p.revision ?? null,
+      };
+    } catch (err) {
+      if (!isBenignMissingLedgerError(err)) {
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        return {
+          text: null,
+          error: msg.trim() || `读取待获取清单失败：${c.path}`,
+          from: c.from,
+          root: c.root,
+          revision: null,
+        };
+      }
+      // 良性不存在时尝试下一个候选根
     }
   }
   return {
     text: null,
     error: "还没找到 papers/to-fetch.md——agent 筛完会在步骤工作区生成缺全文清单（评审合并后进项目根）",
     from: null,
+    root: null,
+    revision: null,
   };
 }
 
@@ -510,6 +552,12 @@ export function usePaywallList({
     items: [],
   });
   toFetchProbeRef.current = { text: paywallList.text, items: toFetchItems };
+  const paywallListRef = useRef(paywallList);
+  paywallListRef.current = paywallList;
+  const toFetchBusyRef = useRef(toFetchBusy);
+  toFetchBusyRef.current = toFetchBusy;
+  const toFetchSkippedRef = useRef(toFetchSkipped);
+  toFetchSkippedRef.current = toFetchSkipped;
 
   const verifyCanWrite = useCallback(async (expectedGen: number, expectedProject: string) => {
     if (!mountedRef.current || expectedGen !== sessionGenRef.current) return false;
@@ -641,38 +689,123 @@ export function usePaywallList({
     }
   }, []);
 
-  const applySkipToggle = useCallback((targetProject: string, key: string) => {
-    setToFetchSkipped((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-        toast("已恢复到待获取清单", "info");
-      } else {
-        next.add(key);
-        toast("已跳过，保留仅摘要（不计入缺全文，随时可恢复）", "info");
-      }
-      writeToFetchSkipped(targetProject, next);
-      return next;
-    });
-    onChangedRef.current?.();
-  }, []);
-
   const toggleSkipToFetchItem = useCallback(
     (item: ToFetchItem) => {
       const key = toFetchItemKey(item);
       const targetProject = projectPathRef.current;
       if (!key || !targetProject) return;
+      if (toFetchBusyRef.current[item.line]?.status === "busy") return;
       const gen = sessionGenRef.current;
-      if (!beforeWriteRef.current) {
-        applySkipToggle(targetProject, key);
-        return;
-      }
-      void verifyCanWrite(gen, targetProject).then((ok) => {
-        if (!ok) return;
-        applySkipToggle(targetProject, key);
-      });
+      const currentlySkipped = isToFetchSkipped(item, toFetchSkippedRef.current);
+      const nextAbstractOnly = !currentlySkipped;
+
+      void (async () => {
+        if (!(await verifyCanWrite(gen, targetProject))) return;
+        const ws = dataWsRef.current;
+        const savedToRoot = isStepSavedToRoot({
+          workspaceStatus: ws?.status ?? null,
+          mergedAt: ws?.mergedAt ?? null,
+        });
+        const writeRoot = resolveLedgerWriteRoot({
+          projectRoot: targetProject,
+          dataWsPath: ws?.worktreePath ?? null,
+          saved: savedToRoot,
+          workspaceStatus: ws?.status ?? null,
+          mergedAt: ws?.mergedAt ?? null,
+        });
+        const cleanRoot = writeRoot.replace(/[\\/]+$/, "");
+        const targetFilePath = `${cleanRoot}/papers/to-fetch.md`;
+
+        setToFetchBusy((cur) => ({ ...cur, [item.line]: { status: "busy" } }));
+        try {
+          let expectedRevision =
+            paywallListRef.current.root &&
+            samePath(paywallListRef.current.root, writeRoot, IS_WINDOWS)
+              ? (paywallListRef.current.revision ?? null)
+              : null;
+          if (!expectedRevision) {
+            const latest = await invoke<{
+              text: string;
+              truncated?: boolean;
+              revision?: string | null;
+              readOnlyReason?: string | null;
+            }>("read_research_ledger", {
+              path: targetFilePath,
+              root: writeRoot,
+            });
+            if (!mountedRef.current || gen !== sessionGenRef.current) return;
+            if (!samePath(projectPathRef.current, targetProject, IS_WINDOWS)) return;
+            if (latest.truncated || latest.readOnlyReason || !latest.revision) {
+              throw new Error(latest.readOnlyReason || "无法读取待获取清单版本号，拒绝覆盖写入");
+            }
+            expectedRevision = latest.revision;
+          }
+
+          const updated = await invoke<{
+            text: string;
+            truncated: boolean;
+            revision: string | null;
+          }>("set_fetch_abstract_only", {
+            path: targetFilePath,
+            root: writeRoot,
+            doi: doiFromToFetchUrl(item.url) ?? item.url ?? "",
+            title: item.title,
+            abstractOnly: nextAbstractOnly,
+            expectedRevision,
+          });
+          if (!mountedRef.current || gen !== sessionGenRef.current) return;
+          if (!samePath(projectPathRef.current, targetProject, IS_WINDOWS)) return;
+
+          const nextState: PaywallListState = {
+            text: updated.text,
+            error: null,
+            from: samePath(writeRoot, targetProject, IS_WINDOWS) ? "项目根" : "步骤工作区",
+            root: writeRoot,
+            revision: updated.revision ?? null,
+          };
+          const cacheKey = `${targetProject}\n${ws?.worktreePath ?? ""}`;
+          paywallListCache.set(cacheKey, nextState);
+          paywallListCache.set(targetProject, nextState);
+          setPaywallList(nextState);
+          setToFetchBusy((cur) => {
+            if (!(item.line in cur)) return cur;
+            const next = { ...cur };
+            delete next[item.line];
+            return next;
+          });
+          // 若该条来自旧 localStorage 只读兼容标记且本次点了「恢复」，同步清掉内存态（不写回 localStorage）
+          if (!nextAbstractOnly && toFetchSkippedRef.current.has(key)) {
+            setToFetchSkipped((prev) => {
+              if (!prev.has(key)) return prev;
+              const next = new Set(prev);
+              next.delete(key);
+              return next;
+            });
+          }
+          if (savedToRoot && samePath(writeRoot, targetProject, IS_WINDOWS)) {
+            void commitProjectLedger(targetProject, ["papers/to-fetch.md"]);
+          }
+          toast(
+            nextAbstractOnly
+              ? "已标为仅摘要并写入待获取清单（不计入缺全文，随时可恢复）"
+              : "已恢复到待获取清单",
+            "info",
+          );
+          notifyProjectChecklistChanged(targetProject);
+          onChangedRef.current?.();
+        } catch (err) {
+          if (!mountedRef.current || gen !== sessionGenRef.current) return;
+          if (!samePath(projectPathRef.current, targetProject, IS_WINDOWS)) return;
+          const note = err instanceof Error ? err.message : String(err);
+          setToFetchBusy((cur) => ({
+            ...cur,
+            [item.line]: { status: "error", note },
+          }));
+          toast(`修改仅摘要标记失败：${note}`, "error");
+        }
+      })();
     },
-    [applySkipToggle, verifyCanWrite],
+    [verifyCanWrite],
   );
 
   const matchDroppedPdf = useCallback(
@@ -698,6 +831,7 @@ export function usePaywallList({
         if (!mountedRef.current || gen !== sessionGenRef.current) return;
         setDropNote(`已对上并保存：${res.name}`);
         refreshToFetchProgress();
+        notifyProjectChecklistChanged(targetProject);
         onChangedRef.current?.();
       } catch (e) {
         if (mountedRef.current && gen === sessionGenRef.current) {
@@ -732,6 +866,7 @@ export function usePaywallList({
           [item.line]: { status: "ok", note: `已关联：${res.name}` },
         }));
         refreshToFetchProgress();
+        notifyProjectChecklistChanged(targetProject);
         onChangedRef.current?.();
       } catch (e) {
         if (mountedRef.current && gen === sessionGenRef.current) {

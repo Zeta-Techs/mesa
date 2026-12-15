@@ -7,14 +7,22 @@
  * - 同时提供科研主对话顶部异常单行提示纯判定 `deriveResearchTopAlert`（常态返回 null）。
  */
 import type { HostJobAttemptDto, WriterIsolationAssessment } from "./host-jobs.ts";
+import { searchPdfProbes, searchProgress } from "./notes-progress.ts";
 import { samePath } from "./path-utils.ts";
-import { isStepSavedToRoot, resolveLedgerReadRoots } from "./research-signoff.ts";
+import {
+  isStepSavedToRoot,
+  resolveLedgerReadRoots,
+  resolveLedgerWriteRoot,
+} from "./research-signoff.ts";
 import { parseIncludedRecords } from "./screening-review.ts";
 import {
   isPaywallTaskTitle,
   isPendingConfirmTaskTitle,
+  isToFetchSkipped,
   missingToFetchCount,
   parseToFetchItems,
+  toFetchItemKey,
+  toFetchSkippedCount,
 } from "./step-flow.ts";
 import type { ProjectStepDto, WorkspaceDto } from "./types.ts";
 import type { RecoveryTicketItem } from "./workspace-flow.ts";
@@ -57,13 +65,18 @@ export function resolveSearchStepWorkspace(
   );
 }
 
-/** 计算检索步台账的读取候选根顺序（未合入活跃副本读 `[worktree, projectRoot]`，已保存/归档只读 `[projectRoot]`） */
+/** 计算检索步台账的读取候选根顺序与唯一写入根（未合入活跃副本读 `[worktree, projectRoot]` 且写 `worktree`；已保存/归档只读写 `projectRoot`） */
 export function resolveSearchStepReadRoots(input: {
   projectRoot: string;
   step: Pick<ProjectStepDto, "workspaceName">;
   workspaces: readonly WorkspaceDto[];
   isWindows?: boolean;
-}): { searchWorkspace: WorkspaceDto | null; readRoots: string[]; savedToRoot: boolean } {
+}): {
+  searchWorkspace: WorkspaceDto | null;
+  readRoots: string[];
+  writeRoot: string;
+  savedToRoot: boolean;
+} {
   const isWindows = input.isWindows ?? false;
   const searchWorkspace = resolveSearchStepWorkspace(
     input.step,
@@ -75,6 +88,13 @@ export function resolveSearchStepReadRoots(input: {
     workspaceStatus: searchWorkspace?.status ?? null,
     mergedAt: searchWorkspace?.mergedAt ?? null,
   });
+  const writeRoot = resolveLedgerWriteRoot({
+    projectRoot: input.projectRoot,
+    dataWsPath: searchWorkspace?.worktreePath ?? null,
+    saved: savedToRoot,
+    workspaceStatus: searchWorkspace?.status ?? null,
+    mergedAt: searchWorkspace?.mergedAt ?? null,
+  });
   const readRoots = resolveLedgerReadRoots({
     projectRoot: input.projectRoot,
     dataWsPath: searchWorkspace?.worktreePath ?? null,
@@ -83,7 +103,7 @@ export function resolveSearchStepReadRoots(input: {
     mergedAt: searchWorkspace?.mergedAt ?? null,
     isWindows,
   });
-  return { searchWorkspace, readRoots, savedToRoot };
+  return { searchWorkspace, readRoots, writeRoot, savedToRoot };
 }
 
 /**
@@ -94,7 +114,7 @@ export function resolveSearchStepReadRoots(input: {
 export function isBenignMissingLedgerError(reason: unknown): boolean {
   const msg = reason instanceof Error ? reason.message : String(reason ?? "");
   if (!msg) return false;
-  if (/权限|拒绝访问|Access is denied|Permission denied|超出项目根|超过.*MB|截断|损坏|清单文件缺失/i.test(msg)) {
+  if (/权限|拒绝访问|Access is denied|Permission denied|超出项目根|超过.*MB|超过.*KB|截断|损坏|清单文件缺失/i.test(msg)) {
     return false;
   }
   return /文件不存在|No such file|cannot find the (?:file|path)|系统找不到|ENOENT/i.test(msg);
@@ -115,12 +135,18 @@ export function computeMissingFulltextCount(
   return missingToFetchCount(toFetchText, doneByLine, skippedKeys);
 }
 
-function validateIncludedJsonSyntax(text: string): string | null {
+export function validateIncludedJsonSyntax(text: string): string | null {
   try {
     const parsed: unknown = JSON.parse(text);
     if (Array.isArray(parsed)) return null;
-    if (parsed && typeof parsed === "object") return null;
-    return "papers/included.json 格式无效";
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      if (["records", "items", "papers", "entries", "included"].some((k) => Array.isArray(obj[k]))) {
+        return null;
+      }
+      if (Object.keys(obj).length === 0) return null;
+    }
+    return "解析 papers/included.json 失败：顶层不是题录数组";
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     return `解析 papers/included.json 失败：${detail}`;
@@ -134,6 +160,16 @@ export interface ReviewableCandidateSummary {
   worktreePath: string;
 }
 
+export interface ChecklistToFetchEntry {
+  line: number;
+  title: string;
+  url: string;
+  venue: string;
+  done: boolean;
+  matchedPdf: string | null;
+  skipped: boolean;
+}
+
 export interface ResearchChecklistSnapshot {
   status: "loading" | "ready" | "error";
   projectRoot: string;
@@ -143,12 +179,26 @@ export interface ResearchChecklistSnapshot {
   hasPaywallTask: boolean;
   searchWorkspaceId: string | null;
   searchWorktreePath: string | null;
+  searchWorkspaceStatus: string | null;
+  searchWorkspaceMergedAt: string | null;
+  /** R12 检索步待获取清单唯一写入根目录 */
+  toFetchWriteRoot: string;
   /** 顶栏事项组数（0..3） */
   groupCount: number;
+  /** 已纳入文献总篇数 */
+  includedCount: number;
+  /** 已有 PDF 全文篇数 */
+  fulltextCount: number;
+  /** 标记为仅摘要（含 `[仅摘要]`/`[跳过]` 前缀与旧 localStorage 只读兼容）篇数 */
+  abstractOnlyCount: number;
   /** 待确认文献篇数 */
   pendingConfirmCount: number;
   /** 待获取全文还缺篇数 */
   missingFulltextCount: number;
+  /** 是否已存在 `papers/to-fetch.md` */
+  hasToFetchFile: boolean;
+  /** 检索步 `papers/to-fetch.md` 同源解析列表（停在 `---` 分隔线前，已结合 `papers/` 只读探测结果） */
+  toFetchEntries: ChecklistToFetchEntry[];
   /** 待审成果份数 */
   reviewCandidateCount: number;
   reviewCandidates: ReviewableCandidateSummary[];
@@ -166,9 +216,17 @@ export function createLoadingChecklistSnapshot(projectRoot: string): ResearchChe
     hasPaywallTask: false,
     searchWorkspaceId: null,
     searchWorktreePath: null,
+    searchWorkspaceStatus: null,
+    searchWorkspaceMergedAt: null,
+    toFetchWriteRoot: projectRoot,
     groupCount: 0,
+    includedCount: 0,
+    fulltextCount: 0,
+    abstractOnlyCount: 0,
     pendingConfirmCount: 0,
     missingFulltextCount: 0,
+    hasToFetchFile: false,
+    toFetchEntries: [],
     reviewCandidateCount: 0,
     reviewCandidates: [],
     error: null,
@@ -195,9 +253,11 @@ export interface DeriveResearchChecklistInput {
   includedJsonText: string | null;
   /** 从检索步读源读取到的 `papers/to-fetch.md` 文本（尚未生成时传 null） */
   toFetchText: string | null;
-  /** `to_fetch_progress` 对 `parseToFetchItems(toFetchText).filter(i => !i.done)` 的逐项匹配结果 */
+  /** `to_fetch_progress_readonly` 对 `parseToFetchItems(toFetchText).filter(i => !i.done)` 的逐项匹配结果 */
   matchedPaperFiles?: readonly (string | null | undefined)[];
-  /** 用户标记「仅摘要 / 跳过」的键集合 */
+  /** `included.json` 中未填 `pdf` 字段但在项目根 `papers/` 下探测到全文的条目 id 集合 */
+  foundIncludedIds?: ReadonlySet<string>;
+  /** 用户标记「仅摘要 / 跳过」的旧 localStorage 只读兼容键集合 */
   skippedKeys?: ReadonlySet<string>;
   /** 上游读取阶段捕获的错误（非空时直接产出 error 状态，不降级为 0） */
   readError?: string | null;
@@ -216,14 +276,47 @@ export function deriveResearchChecklist(
   }
 
   const match = findLiteratureSearchStep(input.steps);
-  const searchWs = match
-    ? resolveSearchStepWorkspace(match.step, input.workspaces, input.projectRoot, isWindows)
+  const searchRoots = match
+    ? resolveSearchStepReadRoots({
+        projectRoot: input.projectRoot,
+        step: match.step,
+        workspaces: input.workspaces,
+        isWindows,
+      })
     : null;
+  const searchWs = searchRoots?.searchWorkspace ?? null;
+  const toFetchWriteRoot = searchRoots?.writeRoot ?? input.projectRoot;
 
   if (input.includedJsonText != null) {
     const syntaxErr = validateIncludedJsonSyntax(input.includedJsonText);
     if (syntaxErr) return createErrorChecklistSnapshot(input.projectRoot, syntaxErr);
   }
+
+  const parsedToFetch = input.toFetchText != null ? parseToFetchItems(input.toFetchText) : [];
+  const unchecked = parsedToFetch.filter((it) => !it.done);
+  const doneByLine: Record<number, string> = {};
+  const matchedToFetchKeys = new Set<string>();
+  unchecked.forEach((it, idx) => {
+    const hit = (input.matchedPaperFiles ?? [])[idx];
+    if (hit) {
+      doneByLine[it.line] = hit;
+      const k = toFetchItemKey(it);
+      if (k) matchedToFetchKeys.add(k);
+    }
+  });
+
+  const effectiveFoundIds = new Set<string>(input.foundIncludedIds ?? []);
+  if (input.includedJsonText != null && matchedToFetchKeys.size > 0) {
+    for (const p of searchPdfProbes(input.includedJsonText)) {
+      const k = toFetchItemKey(p);
+      if (k && matchedToFetchKeys.has(k)) effectiveFoundIds.add(p.id);
+    }
+  }
+
+  const searchProg =
+    input.includedJsonText != null
+      ? searchProgress(input.includedJsonText, effectiveFoundIds)
+      : null;
 
   const pendingConfirmCount =
     match?.hasPendingTask && input.includedJsonText != null
@@ -232,12 +325,28 @@ export function deriveResearchChecklist(
 
   const missingFulltextCount =
     match?.hasPaywallTask && input.toFetchText != null
-      ? computeMissingFulltextCount(
-          input.toFetchText,
-          input.matchedPaperFiles ?? [],
-          input.skippedKeys,
-        )
+      ? missingToFetchCount(input.toFetchText, doneByLine, input.skippedKeys)
       : 0;
+
+  const abstractOnlyCount =
+    match?.hasPaywallTask && input.toFetchText != null
+      ? toFetchSkippedCount(parsedToFetch, doneByLine, input.skippedKeys)
+      : 0;
+
+  const toFetchEntries: ChecklistToFetchEntry[] = parsedToFetch.map((it) => {
+    const matchedPdf = doneByLine[it.line] ?? null;
+    const done = it.done || Boolean(matchedPdf);
+    const skipped = !done && isToFetchSkipped(it, input.skippedKeys);
+    return {
+      line: it.line,
+      title: it.title,
+      url: it.url,
+      venue: it.venue,
+      done,
+      matchedPdf,
+      skipped,
+    };
+  });
 
   const mineActiveUnmerged = input.workspaces.filter(
     (w) => samePath(w.repoPath, input.projectRoot, isWindows) && w.status === "active" && !w.mergedAt,
@@ -270,9 +379,17 @@ export function deriveResearchChecklist(
     hasPaywallTask: match?.hasPaywallTask ?? false,
     searchWorkspaceId: searchWs?.id ?? null,
     searchWorktreePath: searchWs?.worktreePath ?? null,
+    searchWorkspaceStatus: searchWs?.status ?? null,
+    searchWorkspaceMergedAt: searchWs?.mergedAt ?? null,
+    toFetchWriteRoot,
     groupCount,
+    includedCount: searchProg?.included ?? 0,
+    fulltextCount: searchProg?.withPdf ?? 0,
+    abstractOnlyCount,
     pendingConfirmCount,
     missingFulltextCount,
+    hasToFetchFile: input.toFetchText != null,
+    toFetchEntries,
     reviewCandidateCount,
     reviewCandidates,
     error: null,

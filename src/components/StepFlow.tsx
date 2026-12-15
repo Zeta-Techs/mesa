@@ -579,7 +579,7 @@ export async function prefetchStepFlowCaches(params: {
           try {
             const file = await readResearchLedger(root, "papers/included.json");
             if (file.truncated) continue;
-            parts = await searchCountLineWithFiles(projectPath, file.text).catch(() => null);
+            parts = await searchCountLineWithFiles(projectPath, file.text, stepRoots).catch(() => null);
             break;
           } catch {
             /* 试下一处 */
@@ -3974,8 +3974,8 @@ export default function StepFlow({
             roots={stepRoots}
             live={runStatus === "active"}
             rel="papers/included.json"
-            line={(text) => searchCountLineWithFiles(projectPath, text)}
-            refreshKey={`${ledgerRefreshKey}|${Object.keys(toFetchDone).length}|${toFetchSkipped.size}`}
+            line={(text) => searchCountLineWithFiles(projectPath, text, stepRoots)}
+            refreshKey={`${ledgerRefreshKey}|${Object.keys(toFetchDone).length}|${paywallSkippedCount}`}
             onChange={setAgentProgress}
           />
         )}

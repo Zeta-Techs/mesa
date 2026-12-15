@@ -633,8 +633,8 @@ fn drop_fetch_line_sync(path: &str, root: &str, doi: &str, title: &str) -> Resul
     Ok(true)
 }
 
-/// 开头那句「已纳入、还没有全文的 N 篇」按剩下没打 ✓ 的条目重算——只删行不改数，
-/// 清单就成了「16 篇」下面列 9 行（2026-10-23 HER 检索步人审排除 7 篇后实证）。
+/// 开头那句「已纳入、还没有全文的 N 篇」按分隔线前剩下未打 ✓、未标 `[已补]`、未标 `[仅摘要]/[跳过]` 的条目重算——
+/// 只删行或改 `[仅摘要]` 不改数，清单头就会与底下真实待补条目脱节（2026-10-23 HER 检索步实证，T05 补齐仅摘要与分隔线口径）。
 /// 拼法与 lit_records.py write 同一句；找不到这句（老清单、人改过）原样返回。
 fn recount_fetch_header(text: &str) -> String {
     const HEAD: &str = "还没有全文的 ";
@@ -646,17 +646,319 @@ fn recount_fetch_header(text: &str) -> String {
     if digits == 0 || !text[start + digits..].starts_with(" 篇") {
         return text.to_string();
     }
-    let open = text
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            let n = line.chars().take_while(|c| c.is_ascii_digit()).count();
-            n > 0
-                && line[n..].starts_with('.')
-                && !line[n + 1..].trim_start().starts_with('✓')
-        })
-        .count();
+    let mut seen_entry = false;
+    let mut open = 0usize;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if seen_entry && is_fetch_section_divider(trimmed) {
+            break;
+        }
+        let Some(parsed) = parse_fetch_entry_line(raw) else {
+            continue;
+        };
+        seen_entry = true;
+        if !parsed.done && !parsed.skipped {
+            open += 1;
+        }
+    }
     format!("{}{}{}", &text[..start], open, &text[start + digits..])
+}
+
+fn is_fetch_section_divider(trimmed: &str) -> bool {
+    trimmed.len() >= 3
+        && (trimmed.bytes().all(|b| b == b'-')
+            || trimmed.bytes().all(|b| b == b'*')
+            || trimmed.bytes().all(|b| b == b'_'))
+}
+
+fn extract_canonical_doi(segment: &str) -> Option<String> {
+    let lower = segment.to_ascii_lowercase();
+    let mut search = lower.as_str();
+    while let Some(at) = search.find("10.") {
+        let candidate = &search[at..];
+        let after_prefix = &candidate[3..];
+        let digits = after_prefix
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if (4..=9).contains(&digits) && after_prefix[digits..].starts_with('/') {
+            let token_end = candidate
+                .find(|c: char| c.is_whitespace())
+                .unwrap_or(candidate.len());
+            let mut doi = &candidate[..token_end];
+            if let Some(q) = doi.find(['?', '#']) {
+                doi = &doi[..q];
+            }
+            doi = doi.trim_end_matches(['.', ',', ';', ')', '）', ']', '】']);
+            if doi.len() > 3 + digits + 1 {
+                return Some(doi.to_string());
+            }
+        }
+        search = &after_prefix[digits.max(1)..];
+    }
+    None
+}
+
+fn fetch_segment_looks_like_link(seg: &str) -> bool {
+    let lower = seg.trim().to_ascii_lowercase();
+    lower.contains("http://") || lower.contains("https://") || extract_canonical_doi(seg).is_some()
+}
+
+fn find_fetch_separator(s: &str) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while i < s.len() {
+        let ch = s[i..].chars().next()?;
+        if !ch.is_whitespace() {
+            i += ch.len_utf8();
+            continue;
+        }
+        let ws_start = i;
+        let after_ws = s[i..].trim_start();
+        let j = s.len() - after_ws.len();
+        let dash_len = if after_ws.starts_with('—') {
+            '—'.len_utf8()
+        } else if after_ws.starts_with("--") {
+            2
+        } else {
+            0
+        };
+        if dash_len > 0 {
+            let after_dash = &after_ws[dash_len..];
+            let ws2 = after_dash.len() - after_dash.trim_start().len();
+            if ws2 > 0 {
+                return Some((ws_start, j + dash_len + ws2));
+            }
+        }
+        i = j.max(i + ch.len_utf8());
+    }
+    None
+}
+
+fn normalize_fetch_title(title: &str) -> String {
+    title.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+fn strip_one_bracket_tag<'a>(s: &'a str, prefixes: &[&str], allow_empty: bool) -> Option<&'a str> {
+    let trimmed = s.trim_start();
+    let (rest, close_char) = trimmed
+        .strip_prefix('[')
+        .map(|r| (r, ']'))
+        .or_else(|| trimmed.strip_prefix('【').map(|r| (r, '】')))?;
+    let close_idx = rest.find(close_char)?;
+    let tag = rest[..close_idx].trim();
+    if !((allow_empty && tag.is_empty()) || prefixes.iter().any(|p| tag.starts_with(p))) {
+        return None;
+    }
+    Some(rest[close_idx + close_char.len_utf8()..].trim_start())
+}
+
+struct ParsedFetchEntry<'a> {
+    indent: &'a str,
+    marker: &'a str,
+    clean_body: &'a str,
+    title: &'a str,
+    doi: Option<String>,
+    done: bool,
+    skipped: bool,
+}
+
+fn parse_fetch_entry_line(raw_no_eol: &str) -> Option<ParsedFetchEntry<'_>> {
+    let trimmed_start = raw_no_eol.trim_start();
+    let indent = &raw_no_eol[..raw_no_eol.len() - trimmed_start.len()];
+    let trimmed = trimmed_start.trim_end();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let digits = trimmed.len() - trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let punct_end = if digits > 0 {
+        trimmed[digits..].chars().next().filter(|c| matches!(c, '.' | '、' | ')')).map(|c| digits + c.len_utf8())
+    } else {
+        trimmed.chars().next().filter(|c| matches!(c, '-' | '*' | '+')).map(char::len_utf8)
+    };
+    let (marker, mut rest, has_marker) = match punct_end {
+        Some(end) if trimmed[end..].len() > trimmed[end..].trim_start().len() => {
+            let ws_len = trimmed[end..].len() - trimmed[end..].trim_start().len();
+            (&trimmed[..end + ws_len], &trimmed[end + ws_len..], true)
+        }
+        _ => ("", trimmed, false),
+    };
+    let mut done = false;
+    if let Some(after_check) = rest.strip_prefix('✓') {
+        done = true;
+        rest = after_check.trim_start();
+    }
+    if let Some(after_box) = strip_one_bracket_tag(rest, &[], true) {
+        rest = after_box;
+    }
+    while let Some(after_done) = strip_one_bracket_tag(rest, &["已补"], false) {
+        done = true;
+        rest = after_done;
+    }
+    let mut skipped = false;
+    while let Some(after_skip) = strip_one_bracket_tag(rest, &["仅摘要", "跳过"], false) {
+        skipped = true;
+        rest = after_skip;
+    }
+    let clean_body = rest.trim();
+    if clean_body.is_empty() {
+        return None;
+    }
+    let mut seg_starts = vec![0usize];
+    let mut seg_ends = Vec::new();
+    let mut cursor = 0usize;
+    while let Some((sep_start, sep_end)) = find_fetch_separator(&clean_body[cursor..]) {
+        seg_ends.push(cursor + sep_start);
+        cursor += sep_end;
+        seg_starts.push(cursor);
+    }
+    seg_ends.push(clean_body.len());
+    let mut link_hit = None;
+    for idx in 1..seg_starts.len() {
+        let seg = &clean_body[seg_starts[idx]..seg_ends[idx]];
+        if fetch_segment_looks_like_link(seg) {
+            link_hit = Some((idx, extract_canonical_doi(seg)));
+            break;
+        }
+    }
+    if link_hit.is_none() && !has_marker {
+        return None;
+    }
+    let title_end = link_hit.as_ref().map_or(clean_body.len(), |(idx, _)| seg_ends[idx - 1]);
+    let title = clean_body[..title_end].trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(ParsedFetchEntry { indent, marker, clean_body, title, doi: link_hit.and_then(|(_, d)| d), done, skipped })
+}
+
+/// 按 DOI 或规范化标题给 `papers/to-fetch.md` 中某条待获取文献加上或移除 `[仅摘要]` 前缀（T05，验收 A10）：
+/// - 限定在 `root` 内且目标文件必须为 `papers/to-fetch.md`；
+/// - 写前持 `PREVIEW_SAVE_LOCK` + `config_lock("preview-save")` 校验 `expected_revision`，防并发覆写；
+/// - 遇到首个条目后的 `---` 分隔线即停读，不误改下方的「待跟进引用线索」；
+/// - 写回前调用 `recount_fetch_header` 同步更新文件头「还没有全文的 N 篇」。
+fn set_fetch_abstract_only_sync(
+    path: &str,
+    root: &str,
+    doi: &str,
+    title: &str,
+    abstract_only: bool,
+    expected_revision: &str,
+) -> Result<FilePreviewDto, String> {
+    let (path_c, root_c) = ledger_target(path, root)?;
+    if path_c.file_name().and_then(|n| n.to_str()) != Some("to-fetch.md") {
+        return Err("只能改 papers/to-fetch.md".into());
+    }
+    let target_doi = extract_canonical_doi(doi);
+    let target_title_norm = normalize_fetch_title(title);
+    if target_doi.is_none() && target_title_norm.is_empty() {
+        return Err("缺少待匹配的 DOI 或标题".into());
+    }
+
+    let _guard = PREVIEW_SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_guard = crate::storage::config_lock("preview-save")?;
+    let current = read_capped_sync(
+        &path_c.to_string_lossy(),
+        &root_c.to_string_lossy(),
+        LEDGER_CAP,
+        false,
+    )?;
+    if let Some(reason) = current.read_only_reason {
+        return Err(reason);
+    }
+    if expected_revision.trim().is_empty()
+        || current.revision.as_deref() != Some(expected_revision)
+    {
+        return Err(
+            "文件已被 Agent 或其他程序修改，未覆盖磁盘内容。请重新打开清单再改。".into(),
+        );
+    }
+
+    let mut out = String::with_capacity(current.text.len() + 24);
+    let mut seen_entry = false;
+    let mut after_divider = false;
+    let mut matched = false;
+
+    for chunk in current.text.split_inclusive('\n') {
+        let (raw_no_eol, eol) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+
+        if !matched && !after_divider {
+            let trimmed = raw_no_eol.trim();
+            if seen_entry && is_fetch_section_divider(trimmed) {
+                after_divider = true;
+                out.push_str(chunk);
+                continue;
+            }
+            if let Some(entry) = parse_fetch_entry_line(raw_no_eol) {
+                seen_entry = true;
+                let hit = match (&target_doi, &entry.doi) {
+                    (Some(want), Some(have)) => want == have,
+                    (Some(_), None) | (None, _) => {
+                        !target_title_norm.is_empty()
+                            && normalize_fetch_title(entry.title) == target_title_norm
+                    }
+                };
+                if hit && !entry.done {
+                    matched = true;
+                    if abstract_only {
+                        out.push_str(&format!(
+                            "{}{}[仅摘要] {}{}",
+                            entry.indent, entry.marker, entry.clean_body, eol
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{}{}{}{}",
+                            entry.indent, entry.marker, entry.clean_body, eol
+                        ));
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push_str(chunk);
+    }
+
+    if !matched {
+        return Err("待获取清单中未找到对应条目".into());
+    }
+
+    let updated = recount_fetch_header(&out);
+    crate::profiles::atomic_write(&path_c, &updated)?;
+    Ok(FilePreviewDto {
+        revision: Some(preview_revision(updated.as_bytes())),
+        text: updated,
+        truncated: false,
+        read_only_reason: None,
+        encoding: None,
+    })
+}
+
+#[tauri::command]
+pub async fn set_fetch_abstract_only(
+    path: String,
+    root: String,
+    doi: String,
+    title: String,
+    abstract_only: bool,
+    expected_revision: String,
+) -> Result<FilePreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_fetch_abstract_only_sync(
+            &path,
+            &root,
+            &doi,
+            &title,
+            abstract_only,
+            &expected_revision,
+        )
+    })
+    .await
+    .map_err(|e| format!("改写待获取仅摘要标记失败: {e}"))?
 }
 
 #[tauri::command]
@@ -876,6 +1178,176 @@ mod tests {
         assert!(text.contains("2. ✓ B"), "已打勾的不算、编号不重排");
         // 找不到那句的老清单原样只删行
         assert_eq!(recount_fetch_header("1. A\n2. B\n"), "1. A\n2. B\n");
+    }
+
+    #[test]
+    fn set_fetch_abstract_only_covers_doi_title_bounds_revision_and_header() {
+        let dir = tmpdir("fetch-abstract-only");
+        let outside = tmpdir("fetch-outside");
+        fs::create_dir_all(dir.join("papers")).unwrap();
+        fs::create_dir_all(outside.join("papers")).unwrap();
+        let path = dir.join("papers/to-fetch.md");
+        let outside_path = outside.join("papers/to-fetch.md");
+        let initial = concat!(
+            "# 待获取全文\n\n",
+            "已纳入、还没有全文的 3 篇。顺序与 papers/to-fetch.ris 一致；补到全文后在编号后加 ✓，编号不重排。\n\n",
+            "1. ✓ Already Saved Paper — Nat. Catal. (2025) — https://doi.org/10.1000/done-1\n",
+            "2. [已补 2026-12-14] Patched Paper — Joule (2025) — https://doi.org/10.1000/done-2\n",
+            "3. Alkaline NiMo — Part I: Durability — JACS (2025) — https://doi.org/10.1000/pay-1\n",
+            "4. 无链接专著章节（高温电解槽传质边界）\n",
+            "5. Bare Format Paper — ACS Catal. (2024) — 10.1000/pay-3\n\n",
+            "---\n\n",
+            "## 待跟进引用线索\n\n",
+            "1. Follow-up Clue Paper — https://doi.org/10.1000/clue-only\n",
+        );
+        fs::write(&path, initial).unwrap();
+        fs::write(&outside_path, initial).unwrap();
+
+        let read0 = read_research_ledger_sync(path.to_str().unwrap(), dir.to_str().unwrap()).unwrap();
+        let rev0 = read0.revision.unwrap();
+
+        // 1. DOI 匹配加 `[仅摘要]` 前缀 + 文件头计数由 3 重算为 2（标题内含 ` — ` 不丢字）
+        let res1 = set_fetch_abstract_only_sync(
+            path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "https://DOI.org/10.1000/PAY-1.",
+            "",
+            true,
+            &rev0,
+        )
+        .unwrap();
+        let rev1 = res1.revision.unwrap();
+        assert_ne!(rev1, rev0);
+        assert!(res1.text.contains("还没有全文的 2 篇。"), "{}", res1.text);
+        assert!(
+            res1.text.contains("3. [仅摘要] Alkaline NiMo — Part I: Durability — JACS (2025) — https://doi.org/10.1000/pay-1"),
+            "{}",
+            res1.text
+        );
+
+        // 2. 规范化标题匹配（忽略标点、空格与括号差异）加 `[仅摘要]` 前缀 + 文件头计数由 2 重算为 1
+        let res2 = set_fetch_abstract_only_sync(
+            path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "",
+            "无链接专著章节: 高温电解槽 传质边界!",
+            true,
+            &rev1,
+        )
+        .unwrap();
+        let rev2 = res2.revision.unwrap();
+        assert!(res2.text.contains("还没有全文的 1 篇。"), "{}", res2.text);
+        assert!(
+            res2.text.contains("4. [仅摘要] 无链接专著章节（高温电解槽传质边界）"),
+            "{}",
+            res2.text
+        );
+
+        // 3. 去前缀（恢复待获取）+ 文件头计数由 1 回到 2
+        let res3 = set_fetch_abstract_only_sync(
+            path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "doi:10.1000/pay-1",
+            "Alkaline NiMo — Part I: Durability",
+            false,
+            &rev2,
+        )
+        .unwrap();
+        let rev3 = res3.revision.unwrap();
+        assert!(res3.text.contains("还没有全文的 2 篇。"), "{}", res3.text);
+        assert!(
+            res3.text.contains("\n3. Alkaline NiMo — Part I: Durability — JACS (2025) — https://doi.org/10.1000/pay-1\n"),
+            "{}",
+            res3.text
+        );
+        assert!(!res3.text.contains("3. [仅摘要]"));
+
+        // 4. 分隔线 `---` 之后的待跟进引用线索不参与匹配与改写
+        let clue_err = set_fetch_abstract_only_sync(
+            path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "10.1000/clue-only",
+            "Follow-up Clue Paper",
+            true,
+            &rev3,
+        )
+        .unwrap_err();
+        assert!(clue_err.contains("未找到"), "{clue_err}");
+
+        // 5. 版本不符（旧 revision）拒绝改写且磁盘内容保持原样
+        let disk_before_conflict = fs::read_to_string(&path).unwrap();
+        let conflict_err = set_fetch_abstract_only_sync(
+            path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "10.1000/pay-3",
+            "Bare Format Paper",
+            true,
+            &rev0,
+        )
+        .unwrap_err();
+        assert!(conflict_err.contains("已被 Agent 或其他程序修改"), "{conflict_err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), disk_before_conflict);
+
+        // 6. 路径越界（超出 root 或 `..` 穿越）拒绝改写
+        let out_err = set_fetch_abstract_only_sync(
+            outside_path.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            "10.1000/pay-1",
+            "",
+            true,
+            &rev3,
+        )
+        .unwrap_err();
+        assert!(out_err.contains("根目录之外") || out_err.contains("超出项目根目录"), "{out_err}");
+
+        let parent_traversal = format!("{}/../{}/papers/to-fetch.md", dir.display(), outside.file_name().unwrap().to_string_lossy());
+        let trav_err = set_fetch_abstract_only_sync(
+            &parent_traversal,
+            dir.to_str().unwrap(),
+            "10.1000/pay-1",
+            "",
+            true,
+            &rev3,
+        )
+        .unwrap_err();
+        assert!(trav_err.contains("超出项目根目录"), "{trav_err}");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn recount_fetch_header_matches_dirty_cases_contract() {
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/research-dirty-cases.json"))
+                .unwrap();
+        let md = raw["toFetch"]["markdown"].as_str().unwrap();
+        let expected = raw["toFetch"]["expectedMissingWithoutExtraSkips"].as_u64().unwrap();
+
+        let recounted = recount_fetch_header(md);
+        assert!(
+            recounted.contains(&format!("还没有全文的 {expected} 篇。")),
+            "原夹具重算应与 TS / Python 同为 {expected} 篇：{recounted}"
+        );
+
+        // lit_records.py write 重写后的规范化形态（[已补]→✓、[跳过]→[仅摘要]、保留 --- 线索段）同样保持一致
+        let rewritten = concat!(
+            "# 待获取全文\n\n",
+            "已纳入、还没有全文的 99 篇。顺序与 papers/to-fetch.ris、papers/endnote-import.ris 一致；补到全文后在编号后加 ✓，编号不重排。\n\n",
+            "1. ✓ Done One — 10.1000/one\n",
+            "2. ✓ Done Two — 10.1000/two\n",
+            "3. [仅摘要] Mega Review — 10.1021/acs.chemrev.3c00005\n",
+            "4. [仅摘要] Huge OER — 10.1000/four\n",
+            "5. Real Missing — 10.1002/smll.202408571\n\n",
+            "---\n\n",
+            "## 待跟进引用线索\n",
+            "- Trailing Clue — 10.1000/clue\n",
+        );
+        let recounted_rewritten = recount_fetch_header(rewritten);
+        assert!(
+            recounted_rewritten.contains(&format!("还没有全文的 {expected} 篇。")),
+            "重写形态重算应与 lit_records.py write 同为 {expected} 篇：{recounted_rewritten}"
+        );
     }
 
     #[test]

@@ -1343,6 +1343,7 @@ pub fn run() {
             inst_access::inst_capture_session,
             inst_access::inst_clear_session,
             fs_tree::drop_fetch_line,
+            fs_tree::set_fetch_abstract_only,
             fs_tree::drop_ris_record,
             fs_tree::read_research_ledger,
             step_loop::rework_create,

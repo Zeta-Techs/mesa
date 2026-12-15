@@ -601,6 +601,10 @@ export function isToFetchSkipped(
 
 const TO_FETCH_SKIPPED_STORE_PREFIX = "ccode.toFetchSkipped.v1:";
 
+/**
+ * 旧版 localStorage 跳过标记只读兼容（T05 起仅摘要决定统一落盘进 `papers/to-fetch.md` 的 `[仅摘要]` 前缀，
+ * 此处仅只读兼容历史记录，不在加载时自动迁移写盘，后续也不再写入 localStorage）。
+ */
 export function readToFetchSkipped(projectPath: string): Set<string> {
   try {
     const raw = localStorage.getItem(`${TO_FETCH_SKIPPED_STORE_PREFIX}${projectPath}`);
@@ -609,20 +613,6 @@ export function readToFetchSkipped(projectPath: string): Set<string> {
     return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
-  }
-}
-
-export function writeToFetchSkipped(
-  projectPath: string,
-  keys: ReadonlySet<string>,
-): void {
-  try {
-    localStorage.setItem(
-      `${TO_FETCH_SKIPPED_STORE_PREFIX}${projectPath}`,
-      JSON.stringify([...keys]),
-    );
-  } catch {
-    /* 隐私模式或空间满时静默退化 */
   }
 }
 

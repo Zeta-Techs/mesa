@@ -19,24 +19,32 @@ import { pathWithin, samePath } from "../path-utils";
 import type { CheckpointEntry } from "../turn-checkpoints";
 import { IS_WINDOWS } from "../hotkeys";
 import { checkSourceLabel, isTrustedMachineCheck, type CheckItem } from "../research-checks";
+import { commitProjectLedger } from "../ledger-commit";
+import {
+  findLiteratureSearchStep,
+  resolveSearchStepReadRoots,
+  resolveSearchStepWorkspace,
+  type ChecklistToFetchEntry,
+} from "../research-checklist";
 import {
   acquireResearchPaneMount,
   bindCandidateToLock,
   buildBatchReworkOrder,
+  deriveStepAdoptionDisplay,
   listAsideCarryNotes,
   removeAsideCarryNote,
   subscribeAsideCarryNotes,
   createSignoffTargetLock,
   isStepSavedToRoot,
   releaseResearchPaneMount,
-  resolveLedgerReadRoots,
-  resolveLedgerWriteRoot,
+  stepAdoptionDisplayLabel,
   type CandidateReceiptDto,
   type SignoffTargetLock,
 } from "../research-signoff";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
 import {
+  doiFromToFetchUrl,
   isPaywallTaskTitle,
   isPendingConfirmTaskTitle,
   type PaywallStepTarget,
@@ -49,26 +57,6 @@ import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmM
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
-
-interface ToFetchRow {
-  raw: string;
-  title: string;
-  done: boolean;
-}
-
-function parseSimpleToFetch(text: string): ToFetchRow[] {
-  const rows: ToFetchRow[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.trim().match(/^\d+\.\s*(✓\s*)?(.+)$/);
-    if (!m) continue;
-    rows.push({
-      raw: line.trim(),
-      done: Boolean(m[1]),
-      title: m[2].trim(),
-    });
-  }
-  return rows;
-}
 
 /**
  * 运行页右栏「科研签字与任务」唯一工作台（M1b，2026-12-14）：
@@ -101,20 +89,32 @@ export default function RightPaneResearchSignoff({
   onOpenWideReview?: (worktreePath: string) => void;
 }) {
   const [innerTab, setInnerTab] = useState<InnerTab>("tasks");
-  useEffect(() => subscribeResearchPaneTab((tab) => setInnerTab(tab)), []);
+  const innerTabRef = useRef<InnerTab>(innerTab);
+  innerTabRef.current = innerTab;
   const { snapshot: checklist, refresh: refreshChecklist } = useResearchChecklist(projectRoot, {
     enabled: active,
   });
+  const checklistRef = useRef(checklist);
+  checklistRef.current = checklist;
+  const refreshChecklistRef = useRef(refreshChecklist);
+  refreshChecklistRef.current = refreshChecklist;
+  useEffect(
+    () =>
+      subscribeResearchPaneTab((tab) => {
+        const wasSignoff = innerTabRef.current === "signoff";
+        setInnerTab(tab);
+        if (tab === "tasks" && wasSignoff) {
+          void refreshChecklistRef.current();
+        }
+      }),
+    [],
+  );
   const [mountBlockedBy, setMountBlockedBy] = useState<string | null>(null);
   const [loadedProjectRoot, setLoadedProjectRoot] = useState<string | null>(null);
-  const [settledProjectRoot, setSettledProjectRoot] = useState<string | null>(null);
   const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceDto[]>([]);
   const [selectedStepName, setSelectedStepName] = useState<string>("");
 
-  // R12：待获取文献清单及其真实落盘根
-  const [toFetchText, setToFetchText] = useState<string | null>(null);
-  const [toFetchRoot, setToFetchRoot] = useState<string>(projectRoot);
   const [busCarryNotes, setBusCarryNotes] = useState<readonly string[]>(() => listAsideCarryNotes());
   useEffect(() => subscribeAsideCarryNotes(() => setBusCarryNotes(listAsideCarryNotes())), []);
   const mergedAsideNotes = useMemo(() => [...asideCarryNotes, ...busCarryNotes], [asideCarryNotes, busCarryNotes]);
@@ -142,7 +142,8 @@ export default function RightPaneResearchSignoff({
   const pendingOpenSeqRef = useRef(0);
   const paywallOpenSeqRef = useRef(0);
   const projectLoadSeqRef = useRef(0);
-  const toFetchLoadSeqRef = useRef(0);
+  const toFetchWriteSeqRef = useRef(0);
+  const verifySeqRef = useRef(0);
   const currentProjectRootRef = useRef(projectRoot);
   currentProjectRootRef.current = projectRoot;
   const loadedProjectRootRef = useRef<string | null>(null);
@@ -158,20 +159,19 @@ export default function RightPaneResearchSignoff({
     pendingOpenSeqRef.current += 1;
     paywallOpenSeqRef.current += 1;
     projectLoadSeqRef.current += 1;
-    toFetchLoadSeqRef.current += 1;
+    toFetchWriteSeqRef.current += 1;
+    verifySeqRef.current += 1;
     setPendingModalOpen(false);
     setPendingTarget(null);
     setPaywallModalOpen(false);
     setPaywallTarget(null);
     if (projectChanged) {
       setLoadedProjectRoot(null);
-      setSettledProjectRoot(null);
       setCfgRead(null);
       setWorkspaces([]);
       setSelectedStepName("");
-      setToFetchText(null);
-      setToFetchRoot(projectRoot);
       setToFetchBusy(false);
+      setVerifying(false);
       setLock(null);
       setReceipt(null);
       setReviewed(null);
@@ -183,7 +183,8 @@ export default function RightPaneResearchSignoff({
       pendingOpenSeqRef.current += 1;
       paywallOpenSeqRef.current += 1;
       projectLoadSeqRef.current += 1;
-      toFetchLoadSeqRef.current += 1;
+      toFetchWriteSeqRef.current += 1;
+      verifySeqRef.current += 1;
     };
   }, [projectRoot]);
 
@@ -222,7 +223,6 @@ export default function RightPaneResearchSignoff({
       ]);
       if (isStale()) return;
       if (!read?.config) {
-        setSettledProjectRoot(targetProject);
         return;
       }
       const wsList = Array.isArray(rawWsList) ? rawWsList : [];
@@ -238,11 +238,26 @@ export default function RightPaneResearchSignoff({
       );
       setSelectedStepName((prev) => (sameLoaded && prev ? prev : initialStep?.name || "当前工作区"));
       setLoadedProjectRoot(targetProject);
-      setSettledProjectRoot(targetProject);
+
+      // 若后台工作区已合并/归档或切换为新副本，与当前缓存的清单工作区快照不一致时主动重算（不产生多余重复探测）
+      const searchMatch = findLiteratureSearchStep(read.config.steps);
+      const liveSearchWs = searchMatch
+        ? resolveSearchStepWorkspace(searchMatch.step, mine, targetProject, IS_WINDOWS)
+        : null;
+      const snap = checklistRef.current;
+      if (
+        snap.status === "ready" &&
+        samePath(snap.projectRoot, targetProject, IS_WINDOWS) &&
+        ((snap.searchWorkspaceId ?? null) !== (liveSearchWs?.id ?? null) ||
+          (snap.searchWorkspaceStatus ?? null) !== (liveSearchWs?.status ?? null) ||
+          (snap.searchWorkspaceMergedAt ?? null) !== (liveSearchWs?.mergedAt ?? null) ||
+          (snap.searchWorktreePath ?? null) !== (liveSearchWs?.worktreePath ?? null))
+      ) {
+        void refreshChecklistRef.current();
+      }
     } catch (reason) {
       if (!isStale()) {
         setLoadError(`无法加载项目与工作区：${String(reason)}`);
-        setSettledProjectRoot(targetProject);
       }
     }
   }
@@ -296,6 +311,20 @@ export default function RightPaneResearchSignoff({
     [activeStepWs],
   );
 
+  const lockedStepAdoption = useMemo(() => {
+    const lockedStep =
+      projectCfgRead?.config.steps.find((s) => s.name === (lock?.stepName ?? activeStep?.name)) ??
+      activeStep;
+    const ws = lockedStep
+      ? resolveSearchStepWorkspace(lockedStep, projectWorkspaces, projectRoot, IS_WINDOWS)
+      : activeStepWs;
+    return deriveStepAdoptionDisplay({
+      seedComplete: lockedStep?.seedComplete,
+      workspaceStatus: ws?.status ?? null,
+      mergedAt: ws?.mergedAt ?? null,
+    });
+  }, [projectCfgRead, lock?.stepName, activeStep, projectWorkspaces, projectRoot, activeStepWs]);
+
   // 首次锁定签字目标（一旦锁定，切换聊天焦点栏 activeCwd 不会漂移 lock！）
   useEffect(() => {
     if (!loadedProjectRoot || !samePath(loadedProjectRoot, projectRoot, IS_WINDOWS)) return;
@@ -313,84 +342,70 @@ export default function RightPaneResearchSignoff({
     );
   }, [loadedProjectRoot, projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
 
-  // R12：按已保存/未保存严格确定 papers/to-fetch.md 的读源顺序与写根目录（带代次防跨项目迟到响应串数据，A08）
-  async function loadToFetchLedger() {
-    const targetProject = projectRoot;
-    const seq = ++toFetchLoadSeqRef.current;
-    const isStale = () =>
-      seq !== toFetchLoadSeqRef.current ||
-      !samePath(currentProjectRootRef.current, targetProject, IS_WINDOWS);
-    const readRoots = resolveLedgerReadRoots({
-      projectRoot: targetProject,
-      dataWsPath: activeStepWs?.worktreePath ?? null,
-      saved: stepSaved,
-      workspaceStatus: activeStepWs?.status ?? null,
-      mergedAt: activeStepWs?.mergedAt ?? null,
-      isWindows: IS_WINDOWS,
-    });
-    const writeRoot = resolveLedgerWriteRoot({
-      projectRoot: targetProject,
-      dataWsPath: activeStepWs?.worktreePath ?? null,
-      saved: stepSaved,
-      workspaceStatus: activeStepWs?.status ?? null,
-      mergedAt: activeStepWs?.mergedAt ?? null,
-    });
-    setToFetchRoot(writeRoot);
-    for (const root of readRoots) {
-      try {
-        const res = await invoke<{ text: string } | null>("read_research_ledger", {
-          path: `${root}/papers/to-fetch.md`,
-          root,
-        });
-        if (isStale()) return;
-        if (res && typeof res.text === "string") {
-          setToFetchText(res.text);
-          return;
-        }
-      } catch {
-        if (isStale()) return;
-        /* 尝试下一个候选根 */
-      }
+  // R12 + T05：待获取清单写入根始终锚定检索步（绝不随右栏当前选中的精读/写作步漂移）
+  const searchWriteRoot = useMemo(() => {
+    const steps = projectCfgRead?.config.steps ?? [];
+    const searchMatch = findLiteratureSearchStep(steps);
+    if (searchMatch) {
+      return resolveSearchStepReadRoots({
+        projectRoot,
+        step: searchMatch.step,
+        workspaces: projectWorkspaces,
+        isWindows: IS_WINDOWS,
+      }).writeRoot;
     }
-    if (!isStale()) {
-      setToFetchText(null);
-    }
-  }
+    return samePath(checklist.projectRoot, projectRoot, IS_WINDOWS)
+      ? checklist.toFetchWriteRoot
+      : projectRoot;
+  }, [projectCfgRead, projectRoot, projectWorkspaces, checklist.projectRoot, checklist.toFetchWriteRoot]);
 
-  const projectSettled = Boolean(
-    settledProjectRoot && samePath(settledProjectRoot, projectRoot, IS_WINDOWS),
-  );
-  useEffect(() => {
-    if (!active || !projectSettled) return;
-    void loadToFetchLedger();
-  }, [active, projectSettled, projectRoot, activeStepWs?.worktreePath, activeStepWs?.mergedAt, stepSaved]);
-
-  async function removeToFetchEntry(title: string) {
+  async function removeToFetchEntry(entry: ChecklistToFetchEntry) {
     if (toFetchBusy) return;
     const writingProject = projectRoot;
+    const seq = ++toFetchWriteSeqRef.current;
+    const isStale = () =>
+      seq !== toFetchWriteSeqRef.current ||
+      !samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS);
     setToFetchBusy(true);
     try {
-      if (!samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) return;
-      // R12：保存后的步骤恒写项目根台账，绝不落进旧隔离副本
-      const targetRoot = resolveLedgerWriteRoot({
-        projectRoot: writingProject,
-        dataWsPath: activeStepWs?.worktreePath ?? null,
-        saved: stepSaved,
-        workspaceStatus: activeStepWs?.status ?? null,
-        mergedAt: activeStepWs?.mergedAt ?? null,
-      });
+      const [liveCfg, rawWsList] = await Promise.all([
+        invoke<ProjectConfigReadDto | null>("read_project_config", { path: writingProject }),
+        invoke<WorkspaceDto[] | null>("list_workspaces"),
+      ]);
+      if (isStale()) return;
+      const liveSteps = liveCfg?.config?.steps ?? projectCfgRead?.config.steps ?? [];
+      const liveMine = (Array.isArray(rawWsList) ? rawWsList : projectWorkspaces).filter((w) =>
+        samePath(w.repoPath, writingProject, IS_WINDOWS),
+      );
+      const searchMatch = findLiteratureSearchStep(liveSteps);
+      const resolved = searchMatch
+        ? resolveSearchStepReadRoots({
+            projectRoot: writingProject,
+            step: searchMatch.step,
+            workspaces: liveMine,
+            isWindows: IS_WINDOWS,
+          })
+        : { writeRoot: writingProject, savedToRoot: true };
+      const targetRoot = resolved.writeRoot;
       await invoke<boolean>("drop_fetch_line", {
-        path: `${targetRoot}/papers/to-fetch.md`,
+        path: `${targetRoot.replace(/[\\/]+$/, "")}/papers/to-fetch.md`,
         root: targetRoot,
-        doi: "",
-        title,
+        doi: doiFromToFetchUrl(entry.url) ?? "",
+        title: entry.title,
       });
-      if (!samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) return;
-      toast("已从项目根待获取清单移除", "info");
-      await loadToFetchLedger();
-      void refreshChecklist();
+      if (isStale()) return;
+      if (resolved.savedToRoot && samePath(targetRoot, writingProject, IS_WINDOWS)) {
+        void commitProjectLedger(writingProject, ["papers/to-fetch.md"]);
+      }
+      toast(
+        samePath(targetRoot, writingProject, IS_WINDOWS)
+          ? "已从项目根待获取清单移除"
+          : "已从检索工作区待获取清单移除",
+        "info",
+      );
+      await refreshChecklist();
     } catch (reason) {
-      if (samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) {
+      if (!isStale()) {
         toast(`修改待获取清单失败：${String(reason)}`, "error");
       }
     } finally {
@@ -401,14 +416,14 @@ export default function RightPaneResearchSignoff({
   }
 
   function relockToStep(stepName: string) {
-    if (verifying || adopting) return;
+    if (adopting) return;
+    verifySeqRef.current += 1;
+    setVerifying(false);
     setVerifyError(null);
     setSelectedStepName(stepName);
     const step = projectCfgRead?.config.steps.find((s) => s.name === stepName);
     const ws = step
-      ? projectWorkspaces.find((w) => w.name === step.workspaceName && w.status === "active") ??
-        projectWorkspaces.find((w) => w.name === step.workspaceName) ??
-        null
+      ? resolveSearchStepWorkspace(step, projectWorkspaces, projectRoot, IS_WINDOWS)
       : null;
     const saved = isStepSavedToRoot({
       workspaceStatus: ws?.status ?? null,
@@ -431,6 +446,11 @@ export default function RightPaneResearchSignoff({
 
   async function runIndependentVerification() {
     if (!lock || verifying || adopting) return;
+    const verifyProject = projectRoot;
+    const seq = ++verifySeqRef.current;
+    const isStale = () =>
+      seq !== verifySeqRef.current ||
+      !samePath(currentProjectRootRef.current, verifyProject, IS_WINDOWS);
     setReceipt(null);
     setReviewed(null);
     setVerifying(true);
@@ -439,10 +459,12 @@ export default function RightPaneResearchSignoff({
       const candidateDir = lock.dataWsPath ?? lock.projectRoot;
       const ws = workspaces.find((w) => w.id === lock.dataWsId && !lock.saved);
       const health = ws && await invoke<WorkspaceHealthDto>("workspace_health", { id: ws.id });
+      if (isStale()) return;
       if (health?.uncommitted) throw new Error("工作区还有未提交改动。请先提交，再独立重跑核验。");
       const sha = health?.worktreeHead ?? null;
       if (ws && !/^[0-9a-f]{40}$/i.test(sha ?? "")) throw new Error("无法读取工作区的提交 SHA，请检查 Git 状态。");
       const delivery = ws && await invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: ws.id });
+      if (isStale()) return;
       const checkpoint = checkpoints?.[checkpoints.length - 1];
       const rec = await invoke<CandidateReceiptDto>("candidate_verify_run", {
         projectRoot: lock.projectRoot,
@@ -452,14 +474,15 @@ export default function RightPaneResearchSignoff({
         checkpointSessionKey: checkpoint?.sessionKey ?? null,
         checkpointId: checkpoint?.id ?? null,
       });
+      if (isStale()) return;
       if (sha && rec.identity.headCommit !== sha) throw new Error("核验期间工作区提交发生变化，请重新核验。");
       if (sha && delivery) setReviewed({ sha, token: delivery.token });
       setReceipt(rec);
       setLock(bindCandidateToLock(lock, rec.candidateId, sha));
     } catch (reason) {
-      setVerifyError(String(reason));
+      if (!isStale()) setVerifyError(String(reason));
     } finally {
-      setVerifying(false);
+      if (!isStale()) setVerifying(false);
     }
   }
 
@@ -518,7 +541,6 @@ export default function RightPaneResearchSignoff({
     }
   }
 
-  const toFetchRows = useMemo(() => (toFetchText ? parseSimpleToFetch(toFetchText) : []), [toFetchText]);
   const guidance = useMemo(
     () => buildGuidanceCard({ name: "", workMode: "research" }, projectCfgRead?.config.steps.length ?? 0),
     [projectCfgRead?.config.steps.length],
@@ -558,7 +580,6 @@ export default function RightPaneResearchSignoff({
       return;
     }
     void refreshChecklist();
-    void loadToFetchLedger();
     useAppStore.getState().bumpHumanTasks();
   }
 
@@ -599,7 +620,6 @@ export default function RightPaneResearchSignoff({
       return;
     }
     void refreshChecklist();
-    void loadToFetchLedger();
     useAppStore.getState().bumpHumanTasks();
   }
 
@@ -651,7 +671,11 @@ export default function RightPaneResearchSignoff({
         <div className="flex items-center gap-1 rounded-md bg-inset p-0.5">
           <button
             type="button"
-            onClick={() => setInnerTab("tasks")}
+            onClick={() => {
+              const wasSignoff = innerTabRef.current === "signoff";
+              setInnerTab("tasks");
+              if (wasSignoff) void refreshChecklist();
+            }}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-micro transition-colors ${
               innerTab === "tasks" ? "bg-canvas font-medium text-l1 shadow-xs" : "text-l3 hover:text-l1"
             }`}
@@ -724,6 +748,13 @@ export default function RightPaneResearchSignoff({
               <p className="text-micro text-l4">正在按检索步核对纳入台账、PDF 全文与待审成果…</p>
             ) : (
               <div className="space-y-1">
+                {checklist.includedCount > 0 && (
+                  <p className="tabular-nums text-micro text-l3">
+                    纳入 {checklist.includedCount} 篇 · 全文 {checklist.fulltextCount}
+                    {checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}
+                    {checklist.missingFulltextCount > 0 ? ` · 缺全文 ${checklist.missingFulltextCount}` : ""}
+                  </p>
+                )}
                 {(checklist.hasPendingTask || pendingStepIndex >= 0) && (
                   <button
                     type="button"
@@ -752,7 +783,9 @@ export default function RightPaneResearchSignoff({
                       待获取全文
                     </span>
                     <span className="tabular-nums text-l3">
-                      {checklist.missingFulltextCount > 0 ? `还缺 ${checklist.missingFulltextCount} 篇` : "已齐"}
+                      {checklist.missingFulltextCount > 0
+                        ? `还缺 ${checklist.missingFulltextCount} 篇${checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}`
+                        : `已齐${checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}`}
                     </span>
                   </button>
                 )}
@@ -822,8 +855,9 @@ export default function RightPaneResearchSignoff({
             {projectCfgRead?.config.steps.length ? (
               <ul className="space-y-1">
                 {projectCfgRead.config.steps.map((step) => {
-                  const ws = projectWorkspaces.find((w) => w.name === step.workspaceName);
-                  const saved = isStepSavedToRoot({
+                  const ws = resolveSearchStepWorkspace(step, projectWorkspaces, projectRoot, IS_WINDOWS);
+                  const adoption = deriveStepAdoptionDisplay({
+                    seedComplete: step.seedComplete,
                     workspaceStatus: ws?.status ?? null,
                     mergedAt: ws?.mergedAt ?? null,
                   });
@@ -839,7 +873,7 @@ export default function RightPaneResearchSignoff({
                       >
                         <span className="truncate font-medium">{step.name}</span>
                         <span className="shrink-0 text-micro text-l4">
-                          {saved ? "已保存进项目根" : ws?.status === "active" ? "独立副本进行中" : "未开始"}
+                          {stepAdoptionDisplayLabel(adoption)}
                         </span>
                       </button>
                     </li>
@@ -854,33 +888,59 @@ export default function RightPaneResearchSignoff({
           <div className="border-t border-hairline pt-2.5">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-micro font-medium text-l3">
-                待获取文献清单（写入根：{samePath(toFetchRoot, projectRoot, IS_WINDOWS) ? "项目根台账" : "活跃步骤副本"}）
+                待获取文献清单（写入根：{samePath(searchWriteRoot, projectRoot, IS_WINDOWS) ? "项目根台账" : "活跃步骤副本"}）
               </span>
               <button
                 type="button"
-                onClick={() => void loadToFetchLedger()}
+                onClick={() => void refreshChecklist()}
                 className="text-micro text-l3 hover:text-l1"
               >
                 刷新
               </button>
             </div>
-            {toFetchRows.length === 0 ? (
+            {checklist.status === "loading" ? (
+              <p className="text-micro text-l4">正在读取待获取全文清单…</p>
+            ) : checklist.status === "error" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+                <span className="min-w-0 flex-1 break-words">读取失败：{checklist.error}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshChecklist()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+                >
+                  <RefreshCw size={10} aria-hidden="true" />
+                  重试
+                </button>
+              </div>
+            ) : checklist.toFetchEntries.length === 0 ? (
               <p className="text-micro text-l4">暂无待获取全文条目。</p>
             ) : (
               <ul className="space-y-1">
-                {toFetchRows.slice(0, 30).map((row, i) => (
+                {checklist.toFetchEntries.slice(0, 30).map((row) => (
                   <li
-                    key={`${row.title}-${i}`}
+                    key={`${row.line}-${row.title}`}
                     className="flex items-center justify-between gap-2 rounded border border-hairline px-2 py-1"
                   >
-                    <span className={`min-w-0 flex-1 truncate ${row.done ? "line-through text-l4" : "text-l1"}`}>
+                    <span
+                      className={`min-w-0 flex-1 truncate ${
+                        row.done ? "line-through text-l4" : row.skipped ? "text-l4" : "text-l1"
+                      }`}
+                    >
                       {row.title}
                     </span>
-                    {!row.done && (
+                    {row.done ? (
+                      <span className="shrink-0 text-micro text-done">
+                        {row.matchedPdf ? "✓ 已存" : "✓"}
+                      </span>
+                    ) : row.skipped ? (
+                      <span className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l4">
+                        仅摘要
+                      </span>
+                    ) : (
                       <button
                         type="button"
                         disabled={toFetchBusy}
-                        onClick={() => void removeToFetchEntry(row.title)}
+                        onClick={() => void removeToFetchEntry(row)}
                         className="shrink-0 rounded border border-field px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
                       >
                         移出
@@ -913,8 +973,18 @@ export default function RightPaneResearchSignoff({
             </div>
             <p className="mt-1 font-mono text-micro text-l4">
               候选指纹：{lock?.candidateId ? lock.candidateId.slice(0, 12) : "待核验"} · 目标：
-              {lock?.dataWsPath ? "隔离副本" : "项目根"}（切换其他对话栏不漂移）
+              {lockedStepAdoption === "archived_unadopted"
+                ? "归档未采纳候选（只读，未合入项目根）"
+                : lock?.dataWsPath
+                  ? "隔离副本"
+                  : "项目根"}
+              （切换其他对话栏不漂移）
             </p>
+            {lockedStepAdoption === "archived_unadopted" && (
+              <p className="mt-1 text-micro text-warn-text">
+                该步骤副本已归档但尚未正式采纳，仅支持只读查看，不当作已完成且不会向旧副本写入。
+              </p>
+            )}
           </div>
 
           {loadError && (
@@ -1064,7 +1134,7 @@ export default function RightPaneResearchSignoff({
                 <Send size={11} />
                 生成批量返工单
               </button>
-              {lock?.dataWsId && receipt && (
+              {lock?.dataWsId && receipt && lockedStepAdoption !== "archived_unadopted" && (
                 <button
                   type="button"
                   disabled={adopting || verifying || !reviewed || receipt.verdict === "blocked"}
