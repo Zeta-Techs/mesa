@@ -436,6 +436,7 @@ components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板
                              #   综述回路三期：清单里有人标过类型时，作者行后加类型小标签（点一下综述→研究论文→其他），只改 included.json 的 kind（patchIncludedKind）
   components/PendingConfirmModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「文献清单 · 核对待确认篇目」大窗组件（T04a，2026-12-15）：统一封装 Modal、PendingConfirmList、批量纳入页脚与 useHumanTasks 自动勾选，支持 loadPendingConfirmTarget 实时目标解析、切项目自动关窗及写入前重验
   components/PaywallModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「待获取全文清单」正文（PaywallListBody）、学校图书馆访问按钮（PaywallInstAccessButtons）与大窗组件（T04b，2026-12-15）：支持关键词搜索、仅看未下、三档优先级筛选与文献传递清单复制、按影响因子/新加排序、出版社官网、复制 DOI、手动关联与拖入 PDF 自动匹配、跳过（仅摘要）及滚动/焦点记忆；大窗打开期间声明独占拖放仲裁，切项目自动关窗并在写入前重验检索步目标
+  components/ZoteroImportPanel.tsx # 项目页（ProjectGroup）与主对话（ResearchMainStartCard S03、RightPaneResearchSignoff「清单 → 导入文献资料」）共用的 Zotero 与本地资料原地导入界面（T07，2026-12-16）：提供 ZoteroLibraryModal、ZoteroImportStatusNotice、ZoteroSyncRetryNotice、ResearchMaterialsImportModal 与行内面板，支持按分类或整库（先展示条目范围二次确认）只读导入、自定义数据目录与链接附件基目录、缺全文标题展开列表、无库三出口回退及本地目录只读登记/题录文件导入
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
 components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：二审/三审展示上一轮逐条验改清单（已核勾选、直跳改动 Diff、未改好一键退回），本轮批注支持结构化卡片清单与纯文本切换、行内编辑/删除、点击跳回原文，底部凸显「换一家模型干净改」
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
@@ -1379,6 +1380,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   research-checklist.ts      # 科研主对话「清单」事项组派生与顶部异常单行提示纯逻辑（T03/T05，2026-12-15，tests/research-checklist.test.ts）：固定按检索步定位台账读源与 R12 写根、同源计算纳入/全文/仅摘要/缺全文/待确认/待审成果及分隔线前待获取条目列表、显式保留读取与语法失败态，以及限流票据/活跃或异常长作业/隔离需确认单行提示判定
   use-research-checklist.ts  # 科研主对话「清单」按项目去重加载与订阅 Hook（T03/T05，2026-12-15，tests/research-main-chat-baseline.test.ts）：顶栏「清单 n」与右栏「任务与清单」共享同一份快照缓存，合并同项目并发请求并丢弃迟到响应，在清单写入、inst-papers-changed、对话运行结束等时机自动重算，并提供 requestResearchPaneTab 一击切回「任务与清单」子页签
   use-paywall-list.ts        # 待获取全文清单状态、快照缓存、期刊影响因子查询、仅摘要文件落盘（调 set_fetch_abstract_only 读写 [仅摘要] 前缀并只读兼容旧 localStorage）、拖入/关联 PDF 匹配与滚动焦点记忆 Hook（T04b/T05，2026-12-15）：提供 loadPaywallTarget 实时检索步定位、按代次丢弃跨项目迟到响应及写入前目标重验
+  use-zotero-import.ts       # Zotero 只读进料与本地目录/题录导入共用状态动作 Hook（T07，2026-12-16，tests/research-main-chat-import-ui.test.ts）：统一封装探测、选数据目录与链接附件基目录、整库范围确认、导入后基于磁盘最新配置的 CAS 步骤工具适配（至多重试 3 次，绝不回写导入前旧快照）、逐步记录 TASK.md 同步成败并支持仅对失败步或未完成同步单独重试，以及本地目录只读资源发现登记与检索结果文件导入
   drag-drop-arbitration.ts   # 窗口级整窗拖放独占仲裁纯逻辑（T04b，2026-12-15，tests/drag-drop-arbitration.test.ts）：上层大窗打开期间通过 claimExclusiveDragDrop 声明独占其命中区域，ChatSurface / TerminalView / ProjectFilesView / HumanTasksList / PaywallListBody 五处监听经 canHandleDragDrop 统一仲裁，避免大窗拖入 PDF 同时落入底层聊天附件栏
   workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
   host-jobs.ts               # M4a 本机长跑托管协议类型、退出弹窗分列文案与状态徽章/停机守卫纯逻辑（2026-12-15，tests/host-jobs.test.ts）
@@ -2243,6 +2245,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # endnote_library_choices：「选这个 EndNote 库」的候选（Windows 读 EndNote 最近打开的库登记、macOS 问 Spotlight 家目录里的 .enl（打开过的按上次打开排前）+ 文稿/桌面顶层 .enl），只列不挑
   zotero.rs                  # Zotero 进料口（只读适配器，§10「否决 Zotero 式文献库」）：读本机库（zotero_inspect / zotero_import，read_items_with_base）转成流水线产物；
                              #   进库走 RIS / BibTeX 原生导入（zotero_open_import / zotero_open_papers），不往 Zotero 写库
+  zotero/import_ledger.rs    # Zotero 导入批次台账（.ccode/local/zotero-imports.json）与幂等落盘子模块（T07，2026-12-16）：同一库、同一分类（或整库）且同一组条目 key 已导入过时不重复生成批次文件或登记资源并返回 alreadyImported 标记（补设链接附件基目录解析出新全文时就地升级原批次），0 条可导入报错且零文件落盘，同时汇总缺全文条目标题列表
   library_attach.rs          # 「同步到文献库」三档（只导条目 / 带 PDF / 带 PDF 和笔记，2026-11-10）：按引文库每条的键找全文（included.json 的 pdf 字段 →
                              #   lit_watch::match_papers_pdfs_readonly，待获取清单同口径的只读版）与精读笔记（notes/index.json 的 bibKey 或 id），
                              #   写临时 JSON 交 bridge.py / zotero_rtf.py --attach 写 L1（全文）、N1（Zotero 笔记 HTML）、RN（EndNote 研究笔记，摊成一段）；

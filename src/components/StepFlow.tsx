@@ -59,6 +59,7 @@ import {
   type StepFlowNode,
 } from "../step-flow";
 import { stepFillsAnySlot, useSkillProvides, type SkillProvides } from "../skill-slots.ts";
+import { LIT_SOURCE_CHOICES, type LitSourceChoice } from "../setting-choices";
 import {
   RESEARCH_TOOL_FIELDS,
   type ResearchToolField,
@@ -881,44 +882,21 @@ const PENDING_HINT = "待确认点纳入或排除。已纳入不想要就点移�
 const PENDING_DONE_HINT =
   "待确认都定了，这一项已自动勾上。已纳入的仍可移出：移出会从纳入清单、待获取和两份 RIS 里拿掉，已写的笔记和引文留着，要到精读那一步清。";
 
-const LIT_SOURCES: {
-  id: string;
-  label: string;
-  hint: string;
-  /** 选完之后要做的事（链接文案）；null = 不需要准备什么 */
-  action: string | null;
-  /** 落点聚焦：到「文献与数据」后高亮哪个入口 */
-  focus?: "zotero" | "files";
-}[] = [
-  {
-    id: "search",
-    label: "让 Agent 检索",
-    hint: "不用准备，开工即检索。",
-    action: "去补几篇 →",
-    focus: "files",
-  },
-  {
-    id: "zotero",
-    label: "我有 Zotero 库",
-    hint: "读你的 Zotero 库；文献留在原处不搬走。",
-    action: "去导入 Zotero 库 →",
-    focus: "zotero",
-  },
-  {
-    id: "endnote",
-    label: "我有 EndNote 库",
-    hint: "把 EndNote 导出的 XML 或 RIS 放进项目，开工时解析。不读 .enl。",
-    action: "去放入 EndNote 题录 →",
-    focus: "files",
-  },
-  {
-    id: "folder",
-    label: "我已有 PDF / 题录",
-    hint: "PDF 或 RIS/XML 放进项目，开工时写成题录。不必安装 Zotero 或 EndNote。",
-    action: "去放入题录 / PDF →",
-    focus: "files",
-  },
-];
+const STEP_FLOW_LIT_SOURCE_META: Record<
+  LitSourceChoice["id"],
+  { hint: string; action: string | null; focus?: "zotero" | "files" }
+> = {
+  search: { hint: "不用准备，开工即检索。", action: "去补几篇 →", focus: "files" },
+  zotero: { hint: "读你的 Zotero 库；文献留在原处不搬走。", action: "去导入 Zotero 库 →", focus: "zotero" },
+  endnote: { hint: "把 EndNote 导出的 XML 或 RIS 放进项目，开工时解析。不读 .enl。", action: "去放入 EndNote 题录 →", focus: "files" },
+  folder: { hint: "PDF 或 RIS/XML 放进项目，开工时写成题录。不必安装 Zotero 或 EndNote。", action: "去放入题录 / PDF →", focus: "files" },
+};
+
+const LIT_SOURCES = LIT_SOURCE_CHOICES.map((c) => ({
+  id: c.id,
+  label: c.label,
+  ...STEP_FLOW_LIT_SOURCE_META[c.id],
+}));
 
 /** 人工事项说明短于这个字数才直接写在行下，再长收进「怎么做」 */
 const GUIDANCE_INLINE_MAX = 40;

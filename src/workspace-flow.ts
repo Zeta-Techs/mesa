@@ -103,8 +103,8 @@ export function buildGuidanceCard(project: Pick<ProjectDto, "name" | "workMode">
     actions.push(
       {
         id: "import_zotero",
-        label: "导入 Zotero / 文献库",
-        hint: "把已有题录放进项目根台账，后续步骤自动沿用",
+        label: "导入文献资料",
+        hint: "原地从 Zotero 库按分类只读导入，或登记本地 PDF 目录与题录文件",
       },
       {
         id: "open_signoff",

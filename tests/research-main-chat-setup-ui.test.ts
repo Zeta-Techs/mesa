@@ -751,12 +751,32 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
       "已选的用途应写入全局设定",
     );
 
-    // S04 前半：设定卡收起，原位置切换为「要先讨论检索范围和筛选标准吗？」，按钮只有「一起讨论」和「稍后」
+    // S03 → S04：因选了「我有 Zotero 库」，设定卡收起后先出 S03 原地导入卡；点「暂时跳过」零写盘切换到 S04 讨论邀请卡
     assert.equal(ui0.host.querySelector("[data-research-main-settings]"), null);
+    const s03Card = ui0.host.querySelector(
+      "[data-research-main-import='zotero']",
+    ) as HTMLElement | null;
+    assert.ok(s03Card, "选「我有 Zotero 库」应用成功后应先出 S03 原地导入卡");
+    assert.equal(
+      ui0.host.querySelector("[data-research-main-invite='1']"),
+      null,
+      "S03 未完成或未跳过前暂不展示 S04 讨论邀请",
+    );
+    const skipS03Btn = [...s03Card!.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "暂时跳过",
+    )!;
+    await ui0.act(async () => skipS03Btn.click());
+    await ui0.flush(2);
+    assert.equal(
+      f0.calls.filter((c) => c.cmd === "write_project_config").length,
+      0,
+      "S03 点「暂时跳过」不得产生额外配置写入",
+    );
+
     const inviteCard = ui0.host.querySelector(
       "[data-research-main-invite='1']",
     ) as HTMLElement | null;
-    assert.ok(inviteCard, "应用成功后原位置应切换为讨论邀请卡");
+    assert.ok(inviteCard, "跳过 S03 后原位置应切换为讨论邀请卡");
     assert.match(inviteCard!.textContent ?? "", /要先讨论检索范围和筛选标准吗？/);
     const inviteButtons = [...inviteCard!.querySelectorAll("button")].map((b) =>
       (b.textContent ?? "").trim(),

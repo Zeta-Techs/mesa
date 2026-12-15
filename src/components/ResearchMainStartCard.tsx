@@ -55,6 +55,7 @@ import {
   secondaryActionClass,
 } from "./PageFrame";
 import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFieldRow";
+import ZoteroImportPanel from "./ZoteroImportPanel";
 
 const PRIMARY_TEMPLATE_ID_SET = new Set<string>(
   MAIN_CHAT_PRIMARY_STARTERS.map((item) => item.templateId),
@@ -120,6 +121,8 @@ export default function ResearchMainStartCard({
   const applyingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [alreadyAppliedMsg, setAlreadyAppliedMsg] = useState<string | null>(null);
+  const [importStage, setImportStage] = useState<"zotero" | "local" | null>(null);
+  const [importCompleted, setImportCompleted] = useState(false);
   const [invitation, setInvitation] = useState<PostApplyInviteState | null>(null);
   const [finished, setFinished] = useState(false);
   const loadSeqRef = useRef(0);
@@ -139,6 +142,8 @@ export default function ResearchMainStartCard({
     setFollowUps({});
     setError(null);
     setAlreadyAppliedMsg(null);
+    setImportStage(null);
+    setImportCompleted(false);
     setInvitation(null);
     setFinished(false);
     setBusy(null);
@@ -215,7 +220,7 @@ export default function ResearchMainStartCard({
   const showCard =
     Boolean(eligibleProject) &&
     !finished &&
-    (Boolean(invitation) || hasExistingSteps === false);
+    (Boolean(importStage) || Boolean(invitation) || hasExistingSteps === false);
 
   useEffect(() => {
     onActiveChange?.(showCard || isPendingMainCheck);
@@ -362,7 +367,15 @@ export default function ResearchMainStartCard({
 
       const effectiveTopic = (topicArg ?? existingSavedTopic).trim();
       const invite = buildPostApplyInvitation(steps[0], effectiveTopic);
+      const nextImportStage: "zotero" | "local" | null =
+        chosenLitSource === "zotero"
+          ? "zotero"
+          : chosenLitSource === "folder"
+            ? "local"
+            : null;
       setSelectedTpl(null);
+      setImportStage(nextImportStage);
+      setImportCompleted(false);
       setInvitation({
         templateName: tpl.name,
         question: invite.question,
@@ -434,47 +447,69 @@ export default function ResearchMainStartCard({
     }
   }
 
-  // S04：应用成功后的讨论邀请（只给「一起讨论」与「稍后」，预览任务书与直接开工归 T08/T09）
-  if (invitation) {
+  // S03 + S04：选 Zotero 或本地资料时先出 S03 原地导入，导入完成或点击跳过后再展示 S04 讨论邀请
+  if (importStage || invitation) {
+    const showInviteNow = Boolean(invitation) && (!importStage || importCompleted);
     return (
-      <section
-        data-research-main-invite="1"
-        aria-label="研究任务讨论邀请"
-        className="mx-auto w-full max-w-[40rem] rounded-2xl ccode-well px-4 py-3.5"
-      >
-        <div className="flex flex-col gap-2.5">
-          <div>
-            <p className="text-sm font-medium text-l1">{invitation.question}</p>
-            <p className="mt-0.5 text-xs leading-5 text-l3">
-              已按「{invitation.templateName}」准备好研究步骤。点「一起讨论」会把开场白填入下方输入框，你可以补充后再发送。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const prompt = invitation.openerPrompt;
-                setInvitation(null);
-                setFinished(true);
-                onSeedInsert(prompt);
-              }}
-              className={primaryActionClass}
-            >
-              一起讨论
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setInvitation(null);
-                setFinished(true);
-              }}
-              className={secondaryActionClass}
-            >
-              稍后
-            </button>
-          </div>
-        </div>
-      </section>
+      <div className="mx-auto w-full max-w-[40rem] space-y-3">
+        {importStage && (
+          <ZoteroImportPanel
+            projectPath={eligibleProject.path}
+            initialMode={importStage}
+            onSkip={() => {
+              setImportStage(null);
+              setImportCompleted(false);
+            }}
+            onImported={() => {
+              setImportCompleted(true);
+            }}
+          />
+        )}
+        {showInviteNow && invitation && (
+          <section
+            data-research-main-invite="1"
+            aria-label="研究任务讨论邀请"
+            className="w-full rounded-2xl ccode-well px-4 py-3.5"
+          >
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <p className="text-sm font-medium text-l1">{invitation.question}</p>
+                <p className="mt-0.5 text-xs leading-5 text-l3">
+                  已按「{invitation.templateName}」准备好研究步骤。点「一起讨论」会把开场白填入下方输入框，你可以补充后再发送。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prompt = invitation.openerPrompt;
+                    setImportStage(null);
+                    setImportCompleted(false);
+                    setInvitation(null);
+                    setFinished(true);
+                    onSeedInsert(prompt);
+                  }}
+                  className={primaryActionClass}
+                >
+                  一起讨论
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportStage(null);
+                    setImportCompleted(false);
+                    setInvitation(null);
+                    setFinished(true);
+                  }}
+                  className={secondaryActionClass}
+                >
+                  稍后
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
     );
   }
 

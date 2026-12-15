@@ -54,6 +54,7 @@ import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-
 import { buildGuidanceCard } from "../workspace-flow";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
+import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
@@ -139,6 +140,7 @@ export default function RightPaneResearchSignoff({
   const [paywallModalOpen, setPaywallModalOpen] = useState(false);
   const [paywallTarget, setPaywallTarget] = useState<PaywallStepTarget | null>(null);
   const [paywallSyncTick, setPaywallSyncTick] = useState(0);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const pendingOpenSeqRef = useRef(0);
   const paywallOpenSeqRef = useRef(0);
   const projectLoadSeqRef = useRef(0);
@@ -165,6 +167,7 @@ export default function RightPaneResearchSignoff({
     setPendingTarget(null);
     setPaywallModalOpen(false);
     setPaywallTarget(null);
+    setImportModalOpen(false);
     if (projectChanged) {
       setLoadedProjectRoot(null);
       setCfgRead(null);
@@ -198,6 +201,7 @@ export default function RightPaneResearchSignoff({
       setPendingTarget(null);
       setPaywallModalOpen(false);
       setPaywallTarget(null);
+      setImportModalOpen(false);
     }
   }, [currentPage]);
 
@@ -839,7 +843,7 @@ export default function RightPaneResearchSignoff({
                     else if (act.id === "discuss_task") {
                       prefill?.("我们先一起讨论并确认当前课题/步骤的任务书目标、边界与交付清单。");
                     } else if (act.id === "import_zotero") {
-                      prefill?.("我准备导入 Zotero 已有文献题录，请先检查项目根 papers/ 台账状态并指导下一步。");
+                      setImportModalOpen(true);
                     }
                   }}
                   className="rounded-md border border-hairline bg-canvas px-2 py-1 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
@@ -1168,6 +1172,16 @@ export default function RightPaneResearchSignoff({
         onOpenPdf={(path) => void openPdfInChatRightPane(path, "paywall")}
         onChanged={() => void syncAfterPaywallChange(paywallTarget?.projectRoot ?? projectRoot)}
         onClose={closePaywallInPlace}
+      />
+      <ResearchMaterialsImportModal
+        open={importModalOpen}
+        projectPath={projectRoot}
+        initialMode={projectCfgRead?.config.litSource === "folder" ? "local" : "zotero"}
+        onClose={() => setImportModalOpen(false)}
+        onImported={() => {
+          void loadProjectState();
+          void refreshChecklist();
+        }}
       />
     </div>
   );
