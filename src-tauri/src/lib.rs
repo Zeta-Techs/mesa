@@ -223,6 +223,7 @@ mod session_secrets;
 mod system_permissions;
 mod task_drafts;
 mod main_chat_receipts;
+mod review_records;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -950,6 +951,7 @@ pub fn run() {
             research_quality::research_upstream_acceptances,
             research_record::research_checks_read,
             candidate_checks::candidate_verify_run,
+            candidate_checks::probe_candidate_live,
             recovery_tickets::recovery_ticket_schedule,
             recovery_tickets::recovery_ticket_list,
             recovery_tickets::recovery_ticket_resolve,
@@ -1218,6 +1220,13 @@ pub fn run() {
             main_chat_receipts::record_main_chat_receipts,
             main_chat_receipts::list_main_chat_receipts,
             main_chat_receipts::main_chat_state_delta,
+            review_records::read_review_record,
+            review_records::record_review_version,
+            review_records::upsert_review_annotation,
+            review_records::update_review_annotations_batch,
+            review_records::delete_review_annotation,
+            review_records::mark_review_annotations_sent,
+            review_records::save_review_send_draft,
             projects::list_task_cards,
             projects::create_task_card,
             projects::rename_task_card,

@@ -4682,6 +4682,14 @@ fn load_delivery_review(id: &str, token: &str) -> Result<DeliverableReviewDto, S
     Ok(review)
 }
 
+pub(crate) fn live_untracked_deliverable_paths(workspace_id: &str) -> Result<Vec<String>, String> {
+    let w = get_workspace(&db()?, workspace_id)?;
+    let repo = live_repo_for(&w);
+    let wt = Path::new(&w.worktree_path);
+    let tracked = tracked_delivery_paths(wt)?;
+    Ok(delivery_paths(wt, &repo)?.into_iter().filter(|p| !tracked.contains(p)).collect())
+}
+
 fn check_delivery_review(
     w: &WorkspaceDto,
     repo: &Path,

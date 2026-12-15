@@ -414,6 +414,8 @@ export function DeliveryReviewPane({
   empty,
   onAnnotate,
   quotes,
+  revealLine = null,
+  revealNonce = 0,
 }: {
   root: string;
   paths: readonly string[];
@@ -424,6 +426,9 @@ export function DeliveryReviewPane({
   onAnnotate?: ReviewAnnotate;
   /** 意见栏里已引用过的文字：正文里把这些段落标出来 */
   quotes?: readonly ReviewQuote[];
+  /** 点击批注回到原文相应位置时的目标行号与触发计数 */
+  revealLine?: number | null;
+  revealNonce?: number;
 }) {
   const [query, setQuery] = useState("");
   const [listOpen, setListOpen] = useState(true);
@@ -481,6 +486,8 @@ export function DeliveryReviewPane({
       )}
       <div
         data-review-doc
+        data-active-review-file={current}
+        data-revealed-line={revealLine ?? ""}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overscroll-none"
       >
         <ReviewQuotesContext.Provider value={quotes ?? NO_QUOTES}>
@@ -488,6 +495,8 @@ export function DeliveryReviewPane({
             key={current}
             path={absUnderRoot(root, current)}
             root={root}
+            revealLine={revealLine}
+            revealNonce={revealNonce}
             hideBranchBadge
             leading={
               paths.length > 1 && !listOpen ? (
@@ -523,7 +532,12 @@ export function DeliveryReviewPane({
                 <AppWindow size={13} strokeWidth={1.8} />
               </button>
             }
-            onAnnotate={onAnnotate}
+            onAnnotate={
+              onAnnotate
+                ? (text, rawFile, comment, markPath) =>
+                    onAnnotate(text, current || rawFile, comment, markPath)
+                : undefined
+            }
             hideVersions
           />
         </ReviewQuotesContext.Provider>

@@ -3585,3 +3585,247 @@ fn archive_ignores_untracked_review_notes_in_legacy_repo() {
     assert_eq!(get_workspace(&fx.conn, &w.id).unwrap().status, "archived");
     assert!(!wt.exists());
 }
+
+#[test]
+fn a27_post_verify_new_worktree_commit_rejects_old_candidate_until_reverified() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore env"]);
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "lit-search").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("papers")).unwrap();
+    fs::write(wt.join("papers/screening.md"), "Initial report [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "search v1");
+
+    let rev1 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let tip1 = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rec1 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(rec1.verdict, "all_passed");
+
+    // 情况 1：核验后工作树产生新提交
+    fs::write(wt.join("papers/screening.md"), "Updated report v2 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "search v2");
+    let tip2 = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    assert_ne!(tip1, tip2);
+
+    // 即使携带新 tip2 与新产物快照，只要仍用旧 expect_candidate_id（rec1），采纳门必须拒绝
+    let rev2 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let err = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip2),
+        Some(&rev2.token),
+        Some(&rec1.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "新提交后旧候选收据必须被采纳门拒绝：{err}"
+    );
+    assert!(!fx.repo.join("papers/screening.md").exists());
+
+    // 重新核验产出新候选 rec2 后，采纳门放行
+    let rec2 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec1.candidate_id, rec2.candidate_id);
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip2),
+        Some(&rev2.token),
+        Some(&rec2.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert!(fx.repo.join("papers/screening.md").is_file());
+    let _ = rev1;
+}
+
+#[test]
+fn a27_post_verify_non_git_deliverable_change_rejects_old_candidate_until_reverified() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\noutput/\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore output"]);
+
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "polish").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("manuscript")).unwrap();
+    fs::write(wt.join("manuscript/draft.md"), "Polished claim [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "polish v1");
+
+    // 写入 gitignored 的非 Git 派生产物
+    fs::create_dir_all(wt.join("output")).unwrap();
+    fs::write(wt.join("output/review-final.pdf"), b"rendered-pdf-v1").unwrap();
+
+    let tip = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rev1 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let deliv_rels: Vec<String> = rev1.files.iter().map(|f| f.path.clone()).collect();
+    assert!(deliv_rels.iter().any(|p| p == "output/review-final.pdf"));
+
+    let rec1 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &deliv_rels,
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(rec1.verdict, "all_passed");
+
+    // 情况 2：Git HEAD 完全不变，仅 gitignored 非 Git 成果内容改动
+    fs::write(wt.join("output/review-final.pdf"), b"rendered-pdf-v2-changed").unwrap();
+    let rev2 = freeze_deliverables(&w, &fx.repo).unwrap();
+
+    // 即使产物重新冻结拿到新 token，只要未重新核验仍传旧 rec1.candidate_id，采纳门必须拒绝
+    let err = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev2.token),
+        Some(&rec1.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "非 Git 成果变化后旧候选必须被采纳门拒绝：{err}"
+    );
+    assert!(!fx.repo.join("output/review-final.pdf").exists());
+
+    // 重新核验拿到新候选 rec2 后放行，合入新版非 Git 成果
+    let deliv_rels2: Vec<String> = rev2.files.iter().map(|f| f.path.clone()).collect();
+    let rec2 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &deliv_rels2,
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec1.candidate_id, rec2.candidate_id);
+
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev2.token),
+        Some(&rec2.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert_eq!(
+        fs::read(fx.repo.join("output/review-final.pdf")).unwrap(),
+        b"rendered-pdf-v2-changed"
+    );
+}
+
+#[test]
+fn a27_mismatched_stale_candidate_id_rejected_when_newer_candidate_exists() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore env"]);
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "draft").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("manuscript")).unwrap();
+    fs::write(wt.join("manuscript/draft.md"), "Draft round 1 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "draft r1");
+
+    let rec_old = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+
+    // 工作树推进到新版且新版已核验（rec_latest 收据已落盘），但旧审阅锁仍尝试传入旧 expect_candidate_id
+    fs::write(wt.join("manuscript/draft.md"), "Draft round 2 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "draft r2");
+    let tip_latest = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rev_latest = freeze_deliverables(&w, &fx.repo).unwrap();
+    let rec_latest = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec_old.candidate_id, rec_latest.candidate_id);
+
+    // 情况 3：传入的候选 id（rec_old 或任意不一致候选）与最新候选不一致 → 采纳门硬拒
+    let err_stale = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip_latest),
+        Some(&rev_latest.token),
+        Some(&rec_old.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err_stale.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "传入不一致旧候选 id 必须被采纳门拒绝：{err_stale}"
+    );
+    assert!(!fx.repo.join("manuscript/draft.md").exists());
+
+    // 绑定最新候选 id（rec_latest）后采纳门放行
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip_latest),
+        Some(&rev_latest.token),
+        Some(&rec_latest.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("manuscript/draft.md")).unwrap(),
+        "Draft round 2 [@Li2025].\n"
+    );
+}

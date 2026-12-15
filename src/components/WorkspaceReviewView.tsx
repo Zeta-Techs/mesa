@@ -49,7 +49,6 @@ import {
   type OwnerInboxItemDto,
 } from "../owner-inbox";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
-import { shortStepName } from "../project-group";
 import { stepSlotKey, taskBindingLaunch } from "../project-agents";
 import { REVIEW_SAVE, reviewSavePrimaryLabel } from "../review-save-copy";
 import WatchRunReview from "./WatchRunReview";
@@ -57,6 +56,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  AlertTriangle,
   Archive,
   ArrowLeft,
   ArrowRight,
@@ -134,9 +134,11 @@ import type {
 import { usePolling } from "../polling";
 import { CHECK_BATCH_LEAD, checkBatchNote, checkChipText, checkConsultSeed, checkNoted, checkReviewNote, countChecks, type CheckItem, type ChecksDto } from "../research-checks";
 import ReviewAskAiMenu, { type ReviewAskAiItem } from "./ReviewAskAiMenu";
+import { findQuoteRange } from "../review-marks";
 import { readStoredNotes, REVIEW_NOTES_EVENT, storeNotes } from "../review-notes";
 import { parseReviewItems, readResolvedReviewKeys, type ReviewNoteItem } from "../review-checklist";
 import ReviewNotesSidebar from "./ReviewNotesSidebar";
+import ReviewSendBackPanel from "./ReviewSendBackPanel";
 import {
   ChangeTree,
   ConflictFileSection,
@@ -152,6 +154,9 @@ import {
   type ConflictContentDto,
   type UnmergedDto,
 } from "./WorkspaceReviewSubpanes";
+import { formatCombinedReviewNotesMd, type ReviewAnnotation } from "../review-annotations";
+import { formatReviewingHeaderTitle } from "../review-lock";
+import { useResearchReviewSession } from "../use-research-review-session";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathWithin, samePath } from "../path-utils";
 import CoachTip from "./CoachTip";
@@ -548,9 +553,39 @@ function LiveWorkspaceReviewView({
   /** 人在这次评审里亲手点过文件（之后不再自动改选）；自动选时用的评审类型 */
   const userPickedRef = useRef(false);
   const autoPickKindRef = useRef<string | null>(null);
+  const researchLockedRef = useRef(false);
+  const probeLiveDriftRef = useRef<() => Promise<unknown>>(async () => null);
+  const [revealTarget, setRevealTarget] = useState<{
+    file: string;
+    line: number | null;
+    nonce: number;
+  } | null>(null);
 
   const refresh = useCallback(
-    async (quiet = false, skipDeliveryFreeze = false) => {
+    async (
+      quiet = false,
+      skipDeliveryFreeze = false,
+      forceReloadLocked = false,
+    ): Promise<{
+      diff: WorkspaceDiffDto | null;
+      health: WorkspaceHealthDto | null;
+      delivery: WorkspaceDeliverableReviewDto | null;
+    }> => {
+      // T12 / A26：已锁定科研审阅对象后，后台轮询或普通刷新只做只读漂移探测，绝不静默切换当前所审视图与快照
+      if (researchLockedRef.current && !forceReloadLocked) {
+        if (!quiet) setRefreshing(true);
+        try {
+          await probeLiveDriftRef.current();
+          if (!quiet) setEvidenceTick((value) => value + 1);
+        } finally {
+          if (!quiet) setRefreshing(false);
+        }
+        return {
+          diff: null,
+          health: null,
+          delivery: deliveryReviewRef.current,
+        };
+      }
       const seq = ++refreshSeqRef.current;
       if (!quiet) setRefreshing(true);
       try {
@@ -558,26 +593,35 @@ function LiveWorkspaceReviewView({
           invoke<WorkspaceDiffDto>("workspace_diff", { worktreePath }),
           invoke<GitStatusDto>("git_status", { cwd: worktreePath }),
         ]);
-        if (seq !== refreshSeqRef.current) return;
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         if (!nextDiff.inWorkspace) throw new Error("该目录不属于活动工作区或 Run 隔离树");
-        // 先把改动清单交给页面，稿件可以先开始读；健康度、冲突、产物冻结三路并行随后补上
-        // （2026-10-24：三段串行时 HER 初稿要等 2 秒多才出页面）。保存进项目仍要等冻结完成。
         if (!quiet) {
           setDiff(nextDiff);
           setLoadedDiffPath(worktreePath);
           setStatus(nextStatus);
           setLoading(false);
         }
+        let frozenDelivery: WorkspaceDeliverableReviewDto | null = deliveryReviewRef.current;
         const freezing =
           !nextDiff.reviewOnly && !skipDeliveryFreeze && (!quiet || !deliveryReviewRef.current)
-            ? invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: nextDiff.workspaceId }).then(
+            ? invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", {
+                id: nextDiff.workspaceId,
+              }).then(
                 (review) => {
                   if (seq !== refreshSeqRef.current) return;
-                  deliveryReviewRef.current = review; setDeliveryReview(review); setDeliveryError(null);
+                  frozenDelivery = review;
+                  deliveryReviewRef.current = review;
+                  setDeliveryReview(review);
+                  setDeliveryError(null);
                 },
                 (reason) => {
                   if (seq !== refreshSeqRef.current) return;
-                  deliveryReviewRef.current = null; setDeliveryReview(null); setDeliveryError(String(reason));
+                  frozenDelivery = null;
+                  deliveryReviewRef.current = null;
+                  setDeliveryReview(null);
+                  setDeliveryError(String(reason));
                 },
               )
             : Promise.resolve();
@@ -591,7 +635,9 @@ function LiveWorkspaceReviewView({
                 id: nextDiff.workspaceId,
               }),
             ]);
-        if (seq !== refreshSeqRef.current) return;
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         const signature = JSON.stringify({
           files: nextDiff.files,
           status: nextStatus.files,
@@ -601,10 +647,8 @@ function LiveWorkspaceReviewView({
           signatureRef.current = signature;
           setRevision((value) => value + 1);
         } else if (!quiet) {
-          // 手动点「刷新」时哪怕只有 .gitignore 里的 .ccode/checks/*.jsonl 变了，也重读核验与引用健康，不重挂载正文预览
           setEvidenceTick((value) => value + 1);
         }
-        // 健康度与冲突状态一拿到就更新（不等大文件 SHA-256 冻结跑完），右上角按钮文案即时落定；可点击性仍由 deliveryReview 门控
         setDiff(nextDiff);
         setLoadedDiffPath(worktreePath);
         setStatus(nextStatus);
@@ -614,7 +658,7 @@ function LiveWorkspaceReviewView({
         reviewedShaRef.current = freezeReviewedSha(
           reviewedShaRef.current,
           nextHealth?.worktreeHead,
-          !quiet,
+          !quiet || forceReloadLocked,
         );
         setUnmerged(nextUnmerged);
         if (nextUnmerged.merging && nextUnmerged.files.length > 0) {
@@ -624,10 +668,13 @@ function LiveWorkspaceReviewView({
         }
         if (!quiet) setError(null);
         await freezing;
+        return { diff: nextDiff, health: nextHealth, delivery: frozenDelivery };
       } catch (reason) {
-        if (seq !== refreshSeqRef.current) return;
-        // 静默轮询失败不覆盖用户正在看的错误，避免留下清不掉的粘性横幅
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         if (!quiet) setError(String(reason));
+        return { diff: null, health: null, delivery: deliveryReviewRef.current };
       } finally {
         if (seq === refreshSeqRef.current) {
           setLoading(false);
@@ -1122,9 +1169,66 @@ function LiveWorkspaceReviewView({
     void saveDistillNote(true);
   }
 
-  /** 划选追加到意见框。不写盘，退回时才和手写意见一起落 review-notes。 */
+  const producerInfo = producer
+    ? { ...producer, profile: (profiles ?? []).find((p) => p.id === producer.profileId) ?? null }
+    : null;
+  const reviewerChoices = reviewerOptions(profiles ?? [], hiddenProfiles, producerInfo);
+  const agentLabelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
+  const crossReviewer =
+    (reviewerKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === reviewerKey) : undefined) ??
+    pickCrossReviewer(profiles ?? [], hiddenProfiles, producerInfo);
+  const crossReviewerLabel = crossReviewer ? agentLabelOf(crossReviewer.agentId) : "";
+  const returnBy = returnByKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === returnByKey) ?? null : null;
+
+  const hasUncommitted = commitWorthyFiles(status?.files ?? []).length > 0;
+
+  const reviewSession = useResearchReviewSession({
+    worktreePath,
+    runId: runId ?? researchRunId,
+    researchContext,
+    readOnlyRunReview,
+    diff: currentDiff,
+    health: loadedHealthPath === worktreePath ? health : null,
+    deliveryReview,
+    hasUncommitted,
+    mergedAt,
+    reviewNotes,
+    setReviewNotes,
+    writingHits,
+    reviewerChoices,
+    profiles: profiles ?? [],
+    confirmFn: confirmDialog,
+    onReloadLatestSnapshot: useCallback(() => refresh(false, false, true), [refresh]),
+    onDispatchedReturn: useCallback(
+      (returnReq) => {
+        setPendingTerminal({ ...returnReq });
+        setPage("terminal");
+        onClose();
+      },
+      [onClose, setPage, setPendingTerminal],
+    ),
+    onOpenSidebar: useCallback(() => setNotesOpen(true), []),
+  });
+
+  researchLockedRef.current = Boolean(
+    reviewSession.isResearchReview && reviewSession.reviewLock && !mergeDone,
+  );
+  probeLiveDriftRef.current = reviewSession.probeLiveDrift;
+
+  const combinedReviewQuotes = useMemo(
+    () =>
+      reviewSession.isResearchReview
+        ? [...reviewSession.structuredReviewQuotes, ...reviewQuotes]
+        : reviewQuotes,
+    [reviewQuotes, reviewSession.isResearchReview, reviewSession.structuredReviewQuotes],
+  );
+
+  /** 划选追加批注：科研工作区写项目根结构化批注台账，其余工作区保持原本地意见框 */
   const addAnnotation = useCallback<ReviewAnnotate>(
     (excerpt, fileName, comment, markPath) => {
+      if (reviewSession.isResearchReview) {
+        return reviewSession.addSelectionAnnotation(excerpt, fileName, comment, markPath);
+      }
       const quote = excerpt.trim();
       if (!quote) return "先划一段文字";
       setReviewNotes((notes) =>
@@ -1133,17 +1237,29 @@ function LiveWorkspaceReviewView({
       setNotesOpen(true);
       return null;
     },
-    [],
+    [reviewSession],
   );
 
-  /** 核验清单一条加进意见（写成能照着改的一句），并打开意见栏 */
-  const addCheckNote = useCallback((item: Parameters<typeof checkReviewNote>[0]) => {
-    setReviewNotes((notes) => appendReviewLine(notes, checkReviewNote(item)));
-    setNotesOpen(true);
-  }, []);
+  /** 核验清单一条加进意见 */
+  const addCheckNote = useCallback(
+    (item: Parameters<typeof checkReviewNote>[0]) => {
+      if (reviewSession.isResearchReview) {
+        reviewSession.addCheckStructuredAnnotation(item);
+        return;
+      }
+      setReviewNotes((notes) => appendReviewLine(notes, checkReviewNote(item)));
+      setNotesOpen(true);
+    },
+    [reviewSession],
+  );
 
   async function returnToAgent(rewrite: boolean) {
     if (!wsRow || returnBusy) return;
+    if (!rewrite && reviewSession.isResearchReview) {
+      setNotesOpen(true);
+      reviewSession.setSendBackOpen(true);
+      return;
+    }
     const notes = reviewNotes.trim();
     if (
       rewrite &&
@@ -1163,16 +1279,25 @@ function LiveWorkspaceReviewView({
         if (got === null) return;
         incoming = got;
       }
+      const activeStructured = reviewSession.annotations.filter((a) => a.status !== "resolved");
       const stored =
-        notes ||
-        writingHits.map((hit) => `- ${hit.label}`).join("\n") ||
-        "按评审意见修改本步产物。";
+        reviewSession.isResearchReview && (activeStructured.length > 0 || notes)
+          ? formatCombinedReviewNotesMd({
+              stepName: researchContext?.step.name,
+              workspaceName: wsRow.name,
+              versionNumber: reviewSession.versionNumber,
+              candidateId: reviewSession.reviewLock?.candidateId,
+              headCommit: reviewSession.reviewLock?.headCommit,
+              annotations: activeStructured,
+              overallNotes: notes,
+            })
+          : notes ||
+            writingHits.map((hit) => `- ${hit.label}`).join("\n") ||
+            "按评审意见修改本步产物。";
       await invoke("write_review_notes", {
         worktreePath,
         content: stored,
       });
-      // B1：步骤槽绑定优先于 wsLast 预填（rewrite 新会话分支生效；resume 分支以
-      // 会话为准）。现读注册表（reader 槽同款口径），读不到按未绑定回落
       let stepL: { agentId: string; profileId: string; model: string } | null = null;
       const stepCtx = researchContext?.step;
       if (stepCtx && repoPath) {
@@ -1199,7 +1324,6 @@ function LiveWorkspaceReviewView({
         ...returnReq,
       });
       setPage("terminal");
-      // 意见已经写进 .ccode/review-notes.md 交出去了：本机草稿清掉，下次进来显示成「上次退回的意见」
       setReviewNotes("");
       setNotesOpen(false);
       onClose();
@@ -1209,17 +1333,6 @@ function LiveWorkspaceReviewView({
       setReturnBusy(false);
     }
   }
-
-  const producerInfo = producer
-    ? { ...producer, profile: (profiles ?? []).find((p) => p.id === producer.profileId) ?? null }
-    : null;
-  const reviewerChoices = reviewerOptions(profiles ?? [], hiddenProfiles, producerInfo);
-  const agentLabelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
-  const crossReviewer =
-    (reviewerKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === reviewerKey) : undefined) ??
-    pickCrossReviewer(profiles ?? [], hiddenProfiles, producerInfo);
-  const crossReviewerLabel = crossReviewer ? agentLabelOf(crossReviewer.agentId) : "";
-  const returnBy = returnByKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === returnByKey) ?? null : null;
 
   /** 请另一家复核：同一工作副本里另开一个标签，用另一家 Agent 只读复核，结果写进核验清单 */
   async function startCrossReview() {
@@ -1367,9 +1480,6 @@ function LiveWorkspaceReviewView({
   const allConflictContentsLoaded =
     conflictFiles.length > 0 &&
     conflictFiles.every((path) => !!conflictContents[path]);
-  // 与「保存进项目」实际提交的同口径：退回意见 review-notes.md 不进提交，只剩它时不算有未提交改动
-  // （2026-11-11 HER：保存成功后按钮仍是「提交并保存进项目」，再点报「健康检查未通过」）
-  const hasUncommitted = commitWorthyFiles(status?.files ?? []).length > 0;
   const hasCommitted = (health?.ahead ?? 0) > 0;
   const hasTaskChanges = (diff?.files.length ?? 0) > 0;
   const hardBlocked = blockers.length > 0;
@@ -1379,14 +1489,19 @@ function LiveWorkspaceReviewView({
     !readOnlyRunReview &&
     !hasUncommitted &&
     (loadedDiffPath !== worktreePath || loadedHealthPath !== worktreePath || wsLoadedPath !== worktreePath);
-  const primaryLabel = reviewSavePrimaryLabel({
-    hasUncommitted,
-    hasCommitted,
-    mergedAt,
-    checking: checkingSaveState,
-  });
+  const primaryLabel =
+    reviewSession.needsReverify && !checkingSaveState
+      ? "需重新核验"
+      : reviewSavePrimaryLabel({
+          hasUncommitted,
+          hasCommitted,
+          mergedAt,
+          checking: checkingSaveState,
+        });
   const canPrimary =
     !busy &&
+    !reviewSession.verifying &&
+    !reviewSession.needsReverify &&
     !hardBlocked && !deliveryError && !!deliveryReview &&
     // 提交信息可留空（v3.97）：finish 里留空走本地默认信息，按钮不再因空信息变灰
     (hasUncommitted || hasCommitted);
@@ -1858,14 +1973,21 @@ function LiveWorkspaceReviewView({
         latest.worktreeHead,
       );
     }
+    const lockedCand = reviewSession.isResearchReview ? reviewSession.reviewLock?.candidateId : null;
+    const lockedToken = reviewSession.isResearchReview ? reviewSession.reviewLock?.deliveryToken : null;
+    const lockedSha =
+      !opts.committedHash && reviewSession.isResearchReview
+        ? reviewSession.reviewLock?.headCommit
+        : null;
     const merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", {
       id: diff.workspaceId,
       archive,
-      expectDeliveryToken: deliveryReviewRef.current?.token ?? null,
-      expectCandidateId: deliveryReviewRef.current?.candidateId ?? null,
+      expectDeliveryToken: lockedToken ?? deliveryReviewRef.current?.token ?? null,
+      expectCandidateId: lockedCand ?? deliveryReviewRef.current?.candidateId ?? null,
       ...gitAdmissionPayload({
         retry: false,
         reviewedSha:
+          lockedSha ??
           reviewedShaRef.current ??
           latest.worktreeHead ??
           health?.worktreeHead ??
@@ -2034,6 +2156,10 @@ function LiveWorkspaceReviewView({
     const commitFiles = commitWorthyFiles(current.files);
     const shouldCommit = commitFiles.length > 0;
     const shouldMerge = mode === "merge" || mode === "merge-archive";
+    if (shouldMerge && reviewSession.needsReverify) {
+      setError(`需重新核验：${reviewSession.reverifyReason || "候选已变化"}`);
+      return;
+    }
     if (shouldMerge && !deliveryReviewRef.current) { setError(REVIEW_SAVE.needDelivery); return; }
     const shouldArchive = mode === "archive";
     const archive = mode === "merge-archive";
@@ -2106,7 +2232,7 @@ function LiveWorkspaceReviewView({
       } else {
         setResult("改动已提交，可继续审阅或稍后保存进项目");
       }
-      await refresh(false, shouldMerge);
+      await refresh(false, shouldMerge, true);
     } catch (reason) {
       const raw = String(reason);
       const prefix =
@@ -2215,9 +2341,13 @@ function LiveWorkspaceReviewView({
           onAddAll={
             contentReview && !mergeDone
               ? (items) => {
+                  if (reviewSession.isResearchReview) {
+                    reviewSession.addCheckBatchStructuredAnnotations(items);
+                    setNotesOpen(true);
+                    return;
+                  }
                   setReviewNotes((notes) => {
                     const block = checkBatchNote(items.filter((item) => !checkNoted(notes, item)));
-                    // 开头那句「请逐条判断」已经在了就不再写一遍
                     return appendReviewLine(
                       notes,
                       notes.includes(CHECK_BATCH_LEAD) ? block.split("\n").slice(1).join("\n") : block,
@@ -2227,7 +2357,11 @@ function LiveWorkspaceReviewView({
                 }
               : undefined
           }
-          isNoted={(item) => checkNoted(reviewNotes, item)}
+          isNoted={(item) =>
+            reviewSession.isResearchReview
+              ? reviewSession.isCheckStructuredNoted(item)
+              : checkNoted(reviewNotes, item)
+          }
           onConsult={
             activeContext && !mergeDone
               ? (item) => {
@@ -2345,6 +2479,44 @@ function LiveWorkspaceReviewView({
     }
   }
 
+  /** 结构化行级批注点击定位：切回目标文件与页签，触发行号定位并滚动至对应摘录位置（A26） */
+  function locateStructuredAnnotation(ann: ReviewAnnotation) {
+    const rawFile = ann.filePath?.replace(/\\/g, "/");
+    if (!rawFile) return;
+    const normPaths = displayedPaths.map((p) => p.replace(/\\/g, "/"));
+    const matched =
+      normPaths.find((p) => p === rawFile) ??
+      normPaths.find((p) => p.endsWith(`/${rawFile}`)) ??
+      normPaths.find((p) => p.split("/").pop() === rawFile.split("/").pop()) ??
+      rawFile;
+    locateCheck({ target: { file: matched, line: ann.anchor.line ?? undefined } });
+    setRevealTarget((prev) => ({
+      file: matched,
+      line: ann.anchor.line ?? null,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    const quote = ann.anchor.quote.trim();
+    if (quote && !/^图\s+|^PDF\s+/.test(quote)) {
+      let tries = 0;
+      const attempt = () => {
+        const docHost = document.querySelector<HTMLElement>("[data-review-doc]");
+        if (docHost) {
+          const range = findQuoteRange(docHost, quote);
+          const el = range?.startContainer?.parentElement;
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+          }
+          if (revealSectionText(docHost, quote.slice(0, 60))) return;
+        }
+        if (++tries <= 15) {
+          window.setTimeout(attempt, 80);
+        }
+      };
+      window.setTimeout(attempt, 40);
+    }
+  }
+
 
   return (
     <div data-surface="canvas" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-canvas">
@@ -2375,15 +2547,30 @@ function LiveWorkspaceReviewView({
                 : undefined
             }
           >
-            <span className="shrink-0 text-sm font-medium text-l1">
-              {conflictMode || health?.conflict ? "解决冲突" : "审阅"}
-            </span>
-            <span className="text-l4">/</span>
-            <span className="truncate text-sm text-l2">
-              {researchContext?.step && diff?.workspaceName
-                ? `${shortStepName(researchContext.step.name)} · ${diff.workspaceName}`
-                : (diff?.workspaceName ?? "加载中")}
-            </span>
+            {!conflictMode && !health?.conflict && reviewSession.isResearchReview && researchContext?.step ? (
+              <span
+                data-review-lock-title
+                data-locked-workspace-id={reviewSession.reviewLock?.dataWsId ?? ""}
+                data-locked-candidate-id={reviewSession.reviewLock?.candidateId ?? ""}
+                data-locked-head={reviewSession.reviewLock?.headCommit ?? ""}
+                className="truncate text-sm font-medium text-l1"
+              >
+                {formatReviewingHeaderTitle(
+                  researchContext.step.name,
+                  reviewSession.versionNumber,
+                )}
+              </span>
+            ) : (
+              <>
+                <span className="shrink-0 text-sm font-medium text-l1">
+                  {conflictMode || health?.conflict ? "解决冲突" : "审阅"}
+                </span>
+                <span className="text-l4">/</span>
+                <span className="truncate text-sm text-l2">
+                  {diff?.workspaceName ?? "加载中"}
+                </span>
+              </>
+            )}
             {diff && !conflictMode && !hasUncommitted && (
               <span className="hidden shrink-0 items-center gap-1.5 text-micro text-l4 xl:inline-flex">
                 <span>·</span>
@@ -2474,8 +2661,16 @@ function LiveWorkspaceReviewView({
                   className="flex h-8 items-center gap-1.5 rounded-sm border border-field px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1"
                 >
                   退回修改…
-                  {reviewNotes.trim() && (
-                    <span className="tabular-nums text-l4">{parseReviewItems(reviewNotes).length}</span>
+                  {reviewSession.isResearchReview ? (
+                    reviewSession.annotations.filter((a) => a.status !== "resolved").length > 0 && (
+                      <span className="tabular-nums text-l4">
+                        {reviewSession.annotations.filter((a) => a.status !== "resolved").length}
+                      </span>
+                    )
+                  ) : (
+                    reviewNotes.trim() && (
+                      <span className="tabular-nums text-l4">{parseReviewItems(reviewNotes).length}</span>
+                    )
                   )}
                   {unresolvedLastNotes > 0 && (
                     <span className="rounded-full bg-warn px-1.5 py-px text-micro tabular-nums text-warn-text">
@@ -2567,7 +2762,13 @@ function LiveWorkspaceReviewView({
                   type="button"
                   onClick={() => void finish("merge")}
                   disabled={!canPrimary}
-                  title={hardBlocked ? blockerPrimaryText(blockers) : REVIEW_SAVE.localOnlyHint}
+                  title={
+                    reviewSession.needsReverify
+                      ? `需重新核验：${reviewSession.reverifyReason || "候选已变化"}`
+                      : hardBlocked
+                        ? blockerPrimaryText(blockers)
+                        : REVIEW_SAVE.localOnlyHint
+                  }
                   className="min-w-32 rounded-l border border-cta-bd bg-cta px-3 py-1.5 text-sm text-cta-text hover:brightness-110 disabled:opacity-50"
                 >
                   {busy ? "处理中…" : primaryLabel}
@@ -2989,7 +3190,7 @@ function LiveWorkspaceReviewView({
                     onCommitted={() => {
                       setMainCommitOpen(false);
                       setResult("主文件夹的改动已保存到项目历史");
-                      void refresh();
+                      void refresh(false, false, true);
                     }}
                     onCancel={() => setMainCommitOpen(false)}
                   />
@@ -2999,6 +3200,39 @@ function LiveWorkspaceReviewView({
           </div>
         )}
       </header>
+
+      {reviewSession.isResearchReview && !mergeDone && (reviewSession.drift.drifted || reviewSession.needsReverify) && (
+        <div
+          role="status"
+          aria-label="审阅对象变化提醒"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-warn/35 px-3 py-1.5 text-xs text-warn-text"
+        >
+          <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {reviewSession.drift.drifted
+              ? `审阅对象已变化（${reviewSession.drift.reason}） · 需重新核验`
+              : `需重新核验${reviewSession.reverifyReason ? `（${reviewSession.reverifyReason}）` : ""}`}
+          </span>
+          {reviewSession.drift.drifted && (
+            <button
+              type="button"
+              disabled={reviewSession.verifying}
+              onClick={() => void reviewSession.loadNewVersion()}
+              className="shrink-0 rounded-sm border border-field bg-canvas px-2 py-0.5 text-xs text-l1 hover:bg-hover disabled:opacity-50"
+            >
+              载入新版本
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={reviewSession.verifying}
+            onClick={() => void reviewSession.reverifyCandidate()}
+            className="shrink-0 rounded-sm border border-cta-bd bg-cta px-2.5 py-0.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
+          >
+            {reviewSession.verifying ? "核验中…" : "重新核验"}
+          </button>
+        </div>
+      )}
 
       {!diff?.reviewOnly && deliveryError && <p role="alert" className="px-3 py-2 text-xs text-err-text">非 Git 产物未能冻结：{deliveryError}。请刷新评审后再保存进项目。</p>}
       {/* 固定副本清单：点条目看的就是「保存进项目」会带回的那一版。
@@ -3350,7 +3584,9 @@ function LiveWorkspaceReviewView({
             onSelect={() => {}}
             empty="还没有筛选记录。"
             onAnnotate={!mergeDone ? addAnnotation : undefined}
-            quotes={reviewQuotes}
+            quotes={combinedReviewQuotes}
+            revealLine={revealTarget?.file === "papers/screening.md" ? revealTarget.line : null}
+            revealNonce={revealTarget?.nonce ?? 0}
           />
         )}
         {contentReady && !showGitFiles && screeningReview && reviewPane !== "process" && researchContext?.root === worktreePath && (
@@ -3413,7 +3649,14 @@ function LiveWorkspaceReviewView({
                 : "没有稿件或笔记。"
             }
             onAnnotate={!mergeDone ? addAnnotation : undefined}
-            quotes={reviewQuotes}
+            quotes={combinedReviewQuotes}
+            revealLine={
+              revealTarget &&
+              revealTarget.file === ((activePath && deliveryPaths.includes(activePath) ? activePath : deliveryPaths[0]) ?? null)
+                ? revealTarget.line
+                : null
+            }
+            revealNonce={revealTarget?.nonce ?? 0}
           />
         )}
         <div className={`flex min-h-0 flex-1 ${showGitFiles ? "" : "hidden"}`}>
@@ -3705,12 +3948,20 @@ function LiveWorkspaceReviewView({
             returnBy={returnBy}
             returnByKey={returnByKey}
             onChangeReturnByKey={setReturnByKey}
-            returnBusy={returnBusy}
+            returnBusy={returnBusy || reviewSession.sendBackBusy}
             canSubmit={Boolean(wsRow)}
             onReturn={(rewrite) => void returnToAgent(rewrite)}
             onClose={() => setNotesOpen(false)}
             onLocateItem={locateReviewItem}
             onUnresolvedCountChange={setUnresolvedLastNotes}
+            structuredMode={reviewSession.isResearchReview}
+            annotations={reviewSession.annotations}
+            onLocateAnnotation={locateStructuredAnnotation}
+            onUpdateAnnotationComment={reviewSession.updateAnnotationComment}
+            onToggleAnnotationResolved={reviewSession.toggleAnnotationResolved}
+            onDeleteAnnotation={reviewSession.deleteAnnotation}
+            onImportAsideNote={(note) => reviewSession.importAsideNote(note, activePath)}
+            onOpenSendBackPanel={() => reviewSession.setSendBackOpen(true)}
           />
         )}
         </div>
@@ -3740,7 +3991,7 @@ function LiveWorkspaceReviewView({
                         },
                       ]
                     : []),
-                  ...(!hardBlocked
+                  ...(!hardBlocked && !reviewSession.needsReverify
                     ? [
                         {
                           icon: GitMerge,
@@ -3960,6 +4211,31 @@ function LiveWorkspaceReviewView({
             {error && <InlineNotice tone="err" className="mb-3">{error}</InlineNotice>}
           </form>
         </Modal>
+      )}
+      {reviewSession.isResearchReview && researchContext && (
+        <ReviewSendBackPanel
+          open={reviewSession.sendBackOpen}
+          lock={reviewSession.reviewLock}
+          stepName={researchContext.step.name}
+          versionNumber={reviewSession.versionNumber}
+          targetKind={reviewSession.sendTargetKind}
+          onChangeTargetKind={reviewSession.setSendTargetKind}
+          reviewerChoices={reviewerChoices}
+          selectedFreshOption={reviewSession.selectedFreshOption}
+          selectedFreshKey={reviewSession.freshOptionKey}
+          onChangeFreshKey={reviewSession.setFreshOptionKey}
+          originalSessionSummary={reviewSession.originalSessionSummary}
+          annotationsToSend={reviewSession.annotationsToSend}
+          alreadySentToTarget={reviewSession.alreadySentToTarget}
+          overallNotes={reviewNotes}
+          draftForCurrentTarget={reviewSession.currentTargetDraft}
+          onChangeDraft={reviewSession.updateCurrentTargetDraft}
+          alreadyDispatchedSameBatch={reviewSession.alreadyDispatchedSameBatch}
+          busy={reviewSession.sendBackBusy}
+          error={reviewSession.sendBackError}
+          onConfirm={() => void reviewSession.confirmSendBack()}
+          onClose={() => reviewSession.setSendBackOpen(false)}
+        />
       )}
     </div>
   );

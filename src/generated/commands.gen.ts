@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 776 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 784 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -170,6 +170,7 @@ export type MesaCommandName =
   | "delete_project_run_script"
   | "delete_project_sessions"
   | "delete_prompt"
+  | "delete_review_annotation"
   | "delete_schedule"
   | "delete_session"
   | "delete_skill"
@@ -409,6 +410,7 @@ export type MesaCommandName =
   | "mail_watch_dirs"
   | "main_chat_state_delta"
   | "mark_handoff"
+  | "mark_review_annotations_sent"
   | "match_dropped_paper"
   | "mcp_command_path_status"
   | "mcp_distribution_status"
@@ -476,6 +478,7 @@ export type MesaCommandName =
   | "preview_task_pack_import"
   | "probe_blender_mcp_setup"
   | "probe_browser_mcp_setup"
+  | "probe_candidate_live"
   | "probe_gateway_slot"
   | "probe_node_mcp_setup"
   | "profile_terminal_command"
@@ -527,6 +530,7 @@ export type MesaCommandName =
   | "read_project_memory"
   | "read_project_status"
   | "read_research_ledger"
+  | "read_review_record"
   | "read_sheet_preview"
   | "read_skill_md"
   | "read_task_draft"
@@ -542,6 +546,7 @@ export type MesaCommandName =
   | "rebuild_tray"
   | "rebuild_usage_index"
   | "record_main_chat_receipts"
+  | "record_review_version"
   | "record_session_fork"
   | "recovery_ticket_list"
   | "recovery_ticket_resolve"
@@ -624,6 +629,7 @@ export type MesaCommandName =
   | "save_prompt"
   | "save_reader_capture"
   | "save_research_ledger"
+  | "save_review_send_draft"
   | "save_task_pack"
   | "save_terminal_replay"
   | "save_watch_explain"
@@ -726,12 +732,14 @@ export type MesaCommandName =
   | "update_agents_batch"
   | "update_lit_watch_filter"
   | "update_profile"
+  | "update_review_annotations_batch"
   | "update_schedule"
   | "update_settings"
   | "update_skill_content"
   | "update_step_skills"
   | "updater_write"
   | "upsert_project_run_scripts"
+  | "upsert_review_annotation"
   | "usage_activity"
   | "usage_activity_agents"
   | "usage_by_gateway"

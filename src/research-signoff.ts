@@ -7,6 +7,7 @@
  */
 import type { CheckItem } from "./research-checks.ts";
 import { normSep, samePath } from "./path-utils.ts";
+import type { SignoffTargetLock } from "./review-lock.ts";
 
 export interface UncoveredFileDto {
   path: string;
@@ -77,52 +78,20 @@ export interface CandidateReceiptDto {
   verifiedAt: string;
 }
 
-/** 签字台锁定对象：打开即固化，切换聊天焦点栏不得漂移目标 */
-export interface SignoffTargetLock {
-  readonly projectRoot: string;
-  readonly stepName: string;
-  readonly dataWsId: string | null;
-  readonly dataWsPath: string | null;
-  readonly versionId: string;
-  readonly candidateId: string | null;
-  readonly saved: boolean;
-  readonly lockedAt: number;
-}
-
-export function createSignoffTargetLock(opts: {
-  projectRoot: string;
-  stepName: string;
-  dataWsId?: string | null;
-  dataWsPath?: string | null;
-  versionId?: string | null;
-  candidateId?: string | null;
-  saved?: boolean;
-  nowMs?: number;
-}): SignoffTargetLock {
-  return Object.freeze({
-    projectRoot: opts.projectRoot,
-    stepName: opts.stepName,
-    dataWsId: opts.dataWsId?.trim() || null,
-    dataWsPath: opts.dataWsPath?.trim() || null,
-    versionId: opts.versionId?.trim() || "head",
-    candidateId: opts.candidateId?.trim() || null,
-    saved: Boolean(opts.saved),
-    lockedAt: opts.nowMs ?? Date.now(),
-  });
-}
-
-/** 用最新核验产出的权威候选指纹更新锁定对象（仅绑定同一项目与步骤，绝不改写 dataWs / projectRoot） */
-export function bindCandidateToLock(
-  lock: SignoffTargetLock,
-  candidateId: string,
-  versionId?: string | null,
-): SignoffTargetLock {
-  return Object.freeze({
-    ...lock,
-    candidateId: candidateId.trim() || lock.candidateId,
-    versionId: versionId?.trim() || lock.versionId,
-  });
-}
+export {
+  bindCandidateToLock,
+  compareReviewLock,
+  createSignoffTargetLock,
+  extractDeliverableHashes,
+  formatReviewingHeaderTitle,
+  type BindCandidateLockExtras,
+  type CreateSignoffTargetLockOptions,
+  type DeliverableHashSource,
+  type LiveReviewStateProbe,
+  type ReviewDriftKind,
+  type ReviewLockComparison,
+  type SignoffTargetLock,
+} from "./review-lock.ts";
 
 /** R12 核心规则：判断步骤是否已保存进项目（含 runStatus=done、工作区已合并或已归档） */
 export function isStepSavedToRoot(opts: {

@@ -44,6 +44,11 @@ import { projectAgentLaunch, projectAssistantLaunch } from "../project-agents";
 import { AGENTS, type ProjectConfigReadDto, type ProjectDto, type WorkspaceDto } from "../types";
 import { pickStepWorkspace } from "../step-round";
 import { appendStoredNote } from "../review-notes";
+import {
+  notifyReviewAnnotationsChanged,
+  reviewWorkspaceSlug,
+  type ReviewRecordDto,
+} from "../review-annotations";
 import { CATEGORY_EXAMPLES } from "../research-profile";
 import { IS_WINDOWS } from "../hotkeys";
 
@@ -279,7 +284,13 @@ export default function ConsultView({
   const metaStep = record?.meta.step ?? null;
   /** 不放项目的研讨（2026-11-24）：没有项目知识、项目助手、研究记录可接，结论只复制带走 */
   const scratch = isScratchConsult(projectRoot, IS_WINDOWS);
-  const [stepRound, setStepRound] = useState<{ step: string; worktreePath: string | null } | null>(null);
+  const [stepRound, setStepRound] = useState<{
+    step: string;
+    worktreePath: string | null;
+    repoPath: string | null;
+    workspaceId: string | null;
+    workspaceName: string | null;
+  } | null>(null);
   useEffect(() => {
     if (!metaStep) return;
     let stale = false;
@@ -288,9 +299,19 @@ export default function ConsultView({
       invoke<WorkspaceDto[]>("list_workspaces").catch(() => [] as WorkspaceDto[]),
     ]).then(([cfg, list]) => {
       if (stale) return;
+      const ownerWs = list.find((w) => w.worktreePath === projectRoot);
+      const effectiveRepo = ownerWs?.repoPath || projectRoot;
       const step = cfg?.config.steps.find((s) => s.name === metaStep);
-      const ws = step ? pickStepWorkspace(list, projectRoot, step) : undefined;
-      setStepRound({ step: metaStep, worktreePath: ws?.status === "active" ? ws.worktreePath : null });
+      const ws =
+        (step ? pickStepWorkspace(list, effectiveRepo, step) : undefined) ??
+        list.find((w) => w.status === "active" && (w.name === step?.workspaceName || w.name === metaStep));
+      setStepRound({
+        step: metaStep,
+        worktreePath: ws?.status === "active" ? ws.worktreePath : null,
+        repoPath: ws?.repoPath ?? effectiveRepo,
+        workspaceId: ws?.id ?? null,
+        workspaceName: ws?.name ?? step?.workspaceName ?? null,
+      });
     });
     return () => {
       stale = true;
@@ -462,6 +483,37 @@ export default function ConsultView({
     }
   }
 
+  function persistConsultCarryToReview(lines: readonly string[], firstRefPath?: string | null) {
+    if (!record || !roundPath || !stepRound) return;
+    const worktreePath = roundPath;
+    const targetRepo = stepRound.repoPath || projectRoot;
+    const slug = reviewWorkspaceSlug(record.meta.step ?? "", stepRound.workspaceName ?? "");
+    void (async () => {
+      try {
+        for (const line of lines) {
+          await invoke<ReviewRecordDto>("upsert_review_annotation", {
+            projectRoot: targetRepo,
+            workspaceSlug: slug,
+            workspaceId: stepRound.workspaceId,
+            workspaceName: stepRound.workspaceName,
+            stepName: record.meta.step ?? null,
+            worktreePath,
+            annotation: {
+              filePath: firstRefPath ?? "",
+              fileVersion: "",
+              anchor: { quote: "", prefix: "", suffix: "" },
+              comment: line,
+              source: "aside",
+            },
+          });
+        }
+        notifyReviewAnnotationsChanged({ projectRoot: targetRepo, workspaceSlug: slug });
+      } catch {
+        for (const line of lines) appendStoredNote(worktreePath, line);
+      }
+    })();
+  }
+
   function pushLedgerFixesToReturnNotes() {
     if (!record || !roundPath) return;
     const lines = formatBlindReviewFixNotes(record, ledgerItems);
@@ -469,9 +521,9 @@ export default function ConsultView({
       toast("没有标为「必改」的条目", "info");
       return;
     }
-    for (const line of lines) appendStoredNote(roundPath, line);
+    persistConsultCarryToReview(lines);
     const worktreePath = roundPath;
-    toast(`已把 ${lines.length} 条盲审必改项加进「${record.meta.step}」退回意见`, "success", {
+    toast(`已把 ${lines.length} 条盲审必改项加入「${record.meta.step}」本次审阅`, "success", {
       actions: [
         {
           label: "去评审",
@@ -598,18 +650,20 @@ export default function ConsultView({
     }
   }
 
-  /** 「加进退回意见」（这一步开着工作副本时）：结论写成一行追加进评审页意见栏，点「退回修改…」时随意见交给那一轮 AI；
-   *  不写任何文件，不替人退回 */
+  /** 「加入本次审阅 / 加进退回意见」（这一步开着工作副本时）：写入项目根结构化审阅批注条目（来源 aside），
+   *  仅在用户显式点击时归入本次审阅，不改写工作副本文件、不替人自动发回 */
   function addToReturnNotes(target: ConsultMessage | readonly ConsultMessage[]) {
     if (!roundPath) return;
     const lines = Array.isArray(target)
       ? reviewCarrySummaryLines(record!, target)
       : [reviewCarryText(record!, target as ConsultMessage)];
     if (lines.length === 0) return;
-    for (const line of lines) appendStoredNote(roundPath, line);
+    const singleMsg = Array.isArray(target) ? null : (target as ConsultMessage);
+    const firstOkRef = singleMsg?.refs.find((r) => r.state === "ok")?.path ?? null;
+    persistConsultCarryToReview(lines, firstOkRef);
     const worktreePath = roundPath;
     const countText = lines.length > 1 ? ` ${lines.length} 条结论` : "";
-    toast(`已把${countText}加进「${record!.meta.step}」的退回意见，评审时点「退回修改…」一起交给 AI`, "success", {
+    toast(`已把${countText}加入「${record!.meta.step}」本次审阅，审阅时点「退回修改」核对后一起交给 AI`, "success", {
       actions: [
         {
           label: "去评审",

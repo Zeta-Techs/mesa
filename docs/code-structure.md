@@ -55,10 +55,10 @@ components/GitPanel.tsx    # 改动面板（TerminalPage 右栏 / SessionsPage /
 components/GitWorktreeMergeBar.tsx # 独立分支工作树合回条（挂载在 GitPanel 顶部）：复用 coding_merge_into_base / coding_remove_worktree / git_abort_merge，提供一键合回主分支、合并后顺手清理临时工作树与分支、以及冲突时一键让 AI 解冲突或撤销合并（tests/collab-desk-ui.test.ts）
                              # AI 写提交信息（ai_commit_message）、提交与推送、合并冲突态（git_abort_merge）、提货单登记（register_artifact）、图片改动双栏（ImagePairView）
 components/ImagePairView.tsx # 图片改动左右对比（GitPanel / WorkspaceReviewView）：git_image_pair 取基准版与当前版，棋盘格底；isImagePath 与后端 git_info::is_image_path 同一清单
-components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，3900+ 行）：工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
+components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4200+ 行）：科研步骤与右栏签字台共用统一审阅锁（正在审阅 · <步骤名> v<n>，后台变化仅出漂移提醒与「载入新版本 / 重新核验」不静默换视图，过期候选禁用保存）、工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
                              # 冲突文件、台账机械比对建议（conflict_hint）、基础检查（check_citation_health / research_checks_read）、科研验收（ResearchAcceptancePanel）、
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
-components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
+components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane，透传 revealLine/revealNonce 与完整相对路径批注）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
 components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，2700+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工宿主 KickoffHost（useStepKickoff）、
@@ -448,7 +448,8 @@ components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板
   components/PaywallModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「待获取全文清单」正文（PaywallListBody）、学校图书馆访问按钮（PaywallInstAccessButtons）与大窗组件（T04b，2026-12-15）：支持关键词搜索、仅看未下、三档优先级筛选与文献传递清单复制、按影响因子/新加排序、出版社官网、复制 DOI、手动关联与拖入 PDF 自动匹配、跳过（仅摘要）及滚动/焦点记忆；大窗打开期间声明独占拖放仲裁，切项目自动关窗并在写入前重验检索步目标
   components/ZoteroImportPanel.tsx # 项目页（ProjectGroup）与主对话（ResearchMainStartCard S03、RightPaneResearchSignoff「清单 → 导入文献资料」）共用的 Zotero 与本地资料原地导入界面（T07，2026-12-16）：提供 ZoteroLibraryModal、ZoteroImportStatusNotice、ZoteroSyncRetryNotice、ResearchMaterialsImportModal 与行内面板，支持按分类或整库（先展示条目范围二次确认）只读导入、自定义数据目录与链接附件基目录、缺全文标题展开列表、无库三出口回退及本地目录只读登记/题录文件导入
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
-components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：二审/三审展示上一轮逐条验改清单（已核勾选、直跳改动 Diff、未改好一键退回），本轮批注支持结构化卡片清单与纯文本切换、行内编辑/删除、点击跳回原文，底部凸显「换一家模型干净改」
+components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：科研步骤展示项目根结构化行级批注（正文划选/核验清单/侧聊显式「加入本次审阅」三来源、待发送/已发送/已处理/需重新定位四状态、点击直跳原文行号）并保留「总体意见」框，编程等工作区维持结构化卡片清单与纯文本双视图及上一轮逐条验改勾选
+components/ReviewSendBackPanel.tsx # 科研步骤发回修改前核对与防重面板（T12，WorkspaceReviewView 挂）：核对目标会话（默认原执行会话，可切新开会话选连接并附最小交接简报）、待发批注清单（文件/版本哈希/定位片段）与当前候选版本 v 号，双目标附言草稿独立保存切换不串，已发批次幂等防重
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
   components/ProjectFilesView.tsx # 项目面「文件」页：左目录树右预览（v3.231 三态合一）。watch_dir/fs-changed 自动跟上
 components/FileKindFilters.tsx  # 文件页类型筛选胶囊（ProjectFilesView 唯一消费者）：全/文档/表格/幻灯/PDF/图片/其他带计数（OFFICE_FILTERS 在 work-mode.ts），「最近修改」是与类型筛选互斥的单选；只写字不画图标（2026-10-26 用户拍板：类型图标行与页面图标同形、一排里图标和字混着认不准）
@@ -731,6 +732,8 @@ expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEM
                              # 阅读会话复用键 readerReuseKey（按篇：`reader:<项目根>\n<PDF>`，与 runs.rs reader_pdf_of_key 双端镜像）
                              # 与这篇以前的精读对话 readerSessionFor（再点精读接回它，2026-11-06）（tests/reader.test.ts）
   draft-review.ts            # 写作步评审机械红线（摘要待核实/G编号/待绘制/叠号）、划选批注追加（含图的标注图路径）与退回提示词
+  review-lock.ts             # 统一审阅锁与实时漂移比对纯逻辑（T12，WorkspaceReviewView 与 RightPaneResearchSignoff 共用 SignoffTargetLock）：createSignoffTargetLock、bindCandidateToLock、extractDeliverableHashes、formatReviewingHeaderTitle（正在审阅 · <步骤名> v<n>）与 compareReviewLock 三类核验后变化判定（tests/research-main-chat-review-ui.test.ts）
+  review-annotations.ts      # 结构化行级审阅批注模型、定位片段构造与无猜测重定位、退回 Markdown 拼装及发回防重纯逻辑（T12）：reviewWorkspaceSlug 与后端 projects::draft_step_slug 双端镜像（共读 tests/fixtures/review-workspace-slugs.json）、sha256HexUtf8、buildAnnotationAnchor、relocateAnnotation（唯一命中更新行号、上下文消歧、0 命中或多命中标 needs_relocate）、formatCombinedReviewNotesMd 与 coalesceReviewSendBack 在途合并防重（tests/research-main-chat-review-ui.test.ts）
   review-marks.ts            # 审阅「已加过意见的段落」高亮（2026-11-13）：意见栏引文（reviewNoteQuotes 解析）→ 正文 Range 反查（空白折叠、跨块补空格），CSS 自定义高亮标出、不改正文 DOM（tests/review-marks.test.ts）
   review-notes.ts            # 评审退回意见的本机存放（按工作副本）；研讨页「加进退回意见」追加后发事件让开着的评审页读回
   review-checklist.ts        # 评审退回意见的结构化解析（划字/框图/机检/手动批注）、行内修改/删除与上一轮逐条验改勾选持久化（tests/review-checklist.test.ts）
@@ -1392,7 +1395,8 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   consult.ts                 # 研讨纯逻辑（2026-11-11）：DTO 类型、INSPECT_AGENTS（镜像 consult.rs）、memberOptions（能看项目按 CLI 外壳定）、pickDefaultMembers（先保证模型族不同）、memberNames（按模型族起名，同族加短模型名）、pickExpertOption（请专家进研讨默认用哪条连接：成员页绑过的优先，否则不同家且能看项目）、contrastRows / round1Revealed / toProjectRel / estimateCost / adoptionReason（提升到研究档案的依据）/ workbenchLiveConsults + liveConsultState（工作台露出）/ stepConsultQuestion（步骤卡预填问题，列没答的决策项）/ discussCarryText（结论带回商量放进输入框的一段）/ initialConsultRoot + isScratchConsult（不放项目的研讨记在随手聊目录，2026-11-24）（tests/consult.test.ts）
   research-profile.ts        # 研究档案纯逻辑（有效条目按分类分组、生效状态、分类例句、文献总表筛选，tests/research-profile.test.ts）
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
-  research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：SignoffTargetLock 对象锁定不随聚焦漂移、R12 保存后待获取文献台账锚定项目根（isStepSavedToRoot）与步骤采纳四态展示（deriveStepAdoptionDisplay 区分已采纳与归档未采纳）、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
+  research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：转出 review-lock.ts 统一 SignoffTargetLock、R12 保存后待获取文献台账锚定项目根（isStepSavedToRoot）与步骤采纳四态展示（deriveStepAdoptionDisplay 区分已采纳与归档未采纳）、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
+  use-research-review-session.ts # 科研工作区统一审阅会话 Hook（T12，WorkspaceReviewView 唯一消费者）：固化审阅锁与候选版本序号、后台只读探测实时漂移（probe_candidate_live）与重新核验、读写项目根结构化批注并自动跑文件变更重定位、双目标附言草稿隔离、relay_prepare 最小交接简报单次缓存与现有退回通道防重投递
   research-checklist.ts      # 科研主对话「清单」事项组派生与顶部异常单行提示纯逻辑（T03/T05，2026-12-15，tests/research-checklist.test.ts）：固定按检索步定位台账读源与 R12 写根、同源计算纳入/全文/仅摘要/缺全文/待确认/待审成果及分隔线前待获取条目列表、显式保留读取与语法失败态，以及限流票据/活跃或异常长作业/隔离需确认单行提示判定
   use-research-checklist.ts  # 科研主对话「清单」按项目去重加载与订阅 Hook（T03/T05，2026-12-15，tests/research-main-chat-baseline.test.ts）：顶栏「清单 n」与右栏「任务与清单」共享同一份快照缓存，合并同项目并发请求并丢弃迟到响应，在清单写入、inst-papers-changed、对话运行结束等时机自动重算，并提供 requestResearchPaneTab 一击切回「任务与清单」子页签
   use-paywall-list.ts        # 待获取全文清单状态、快照缓存、期刊影响因子查询、仅摘要文件落盘（调 set_fetch_abstract_only 读写 [仅摘要] 前缀并只读兼容旧 localStorage）、拖入/关联 PDF 匹配与滚动焦点记忆 Hook（T04b/T05，2026-12-15）：提供 loadPaywallTarget 实时检索步定位、按代次丢弃跨项目迟到响应及写入前目标重验
@@ -2184,7 +2188,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # journal_metrics_status（含 downloadedAt：两份 CSV 取较新 mtime）+ check_journal_metrics_update
                              # （GitHub commits API 按数据目录查最近 commit，与本地 mtime 比对出 hasUpdate，前端静默失败）
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
-  candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06）
+  candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14；T12 补只读实况探测 probe_candidate_live）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06 / A27）
   recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
   host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 按版本和二进制摘要选用 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；authoring.rs 边算边写三级诚实隔离、冻结脚本副本与防误操作 PATH 提醒桩；artifacts.rs CheckpointReceipt 校验、原生 clonefile/reflink、attempt_artifact_refs 关联表与 ManagedScratch 人工精确清理；remote_ssh.rs 纯 Rust 静态 ~/.ssh/config 解析、源配置摘要锁、0600 最小 -F 配置、10 秒只读体检、跳板别名展开与 CLI 漂移诊断；remote_agent.rs 在测试中验证远端代理协议和 remote-inbox 复核，远端托管待实机联调；tests.rs / tests_m4b.rs / tests_m4c.rs 全套红队矩阵（R14–R20）
   workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
@@ -2320,6 +2324,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   runs/goal_storage.rs       # 普通目标副本的显式清理：归档、项目成果与接受账本不在删除范围（两步各需确认）
   task_drafts.rs             # 步骤任务书草稿读写、改动历史快照与撤销、模型提议逐条裁决与工作区执行版只读查看（T08b，自 projects.rs 外抽）：read_task_draft / write_task_draft（带可选 source 同锁记快照）、task_draft_history（最近 50 份快照与 external 外部改写补记）、undo_task_draft（带 expected_revision CAS 连续回退）、read_task_proposals / resolve_task_proposal（模型写 .ccode/local/task-proposals/<slug>.json，采用/忽略/撤回状态旁路写 .state.json，before 不匹配零写入）、read_workspace_task_md（校验已登记工作树与固定根下 TASK.md 只读）
   main_chat_receipts.rs      # 科研主对话回执台账与脱敏状态增量（T11）：项目锁内读改写 .ccode/local/main-chat-receipts.json（最多保留最近 200 条，符号链接越界保护），提供 record_main_chat_receipts（按幂等键去重入账返回新增项）、list_main_chat_receipts（分页或按 after_seq 读取）与 main_chat_state_delta（生成经 sessions::redact_sensitive_text 脱敏并截断的〔Mesa 状态〕抬头，同时将涵盖条目标记为 notified_at 不重复附带）
+  review_records.rs          # 科研工作区结构化行级审阅批注、候选版本序号与发回记录台账（T12）：在 project_config_lock 内经符号链接越界校验与 atomic_write 读改写项目根 .ccode/local/review-records/<工作区 slug>.json（绝不写进 AI 可写工作副本，slug 复用 projects::draft_step_slug），提供 read_review_record、record_review_version、upsert_review_annotation、update_review_annotations_batch、delete_review_annotation、mark_review_annotations_sent 与 save_review_send_draft
   task_review.rs             # 普通目标评审证据（规格 conventions/review-freeze.md）：开工基线哈希、
                              # 收尾冻结 payload 副本（拒绝改写）、采纳三向判定（项目现读 vs 基线 vs 冻结内容，
                              # 删除永不写回、>64MB 不自动采纳）；纯文件事实不碰数据库，编排在 runs.rs

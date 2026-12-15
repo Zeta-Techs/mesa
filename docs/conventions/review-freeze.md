@@ -7,7 +7,7 @@
 ## 适用范围与边界
 
 - 只覆盖普通目标链路：`task_prepare_run` / `task_output_changes` / `task_adopt_outputs`。
-- 科研 worktree 评审与编程 lane 走 Git，不在本机制内；定时巡检沿用 `watch_review.rs`
+- 科研 worktree 评审与编程 lane 走 Git，不在本机制内（其中科研步骤审阅与右栏签字台共用 `review-lock.ts` 的 `SignoffTargetLock`、`workspace_review_deliverables` 非 Git 交付快照与 `candidate_checks.rs` 的 `mesa_verified` 候选收据门，后台经只读 `probe_candidate_live` 检测新提交/非 Git 成果变化/候选变化并要求重新核验而不静默换版，结构化行级批注存项目根 `.ccode/local/review-records/<工作区 slug>.json`）；定时巡检沿用 `watch_review.rs`
   基线文件 + 技能产出契约冻结（两套机制同构，不合并实现）。
 - 有冻结证据即可审，失败/停止的部分成果也可采纳；无冻结证据的旧 Run 仍要求 completed。
 - 目标已接受后，Run 退出不得把目标改回待验收/失败/停止；只有用户显式返修才重新进入 running。

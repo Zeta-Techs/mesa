@@ -856,6 +856,82 @@ pub(crate) fn passed_merge_candidate_id(
         .map(|r| r.candidate_id)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateLiveProbeDto {
+    pub candidate_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_commit: Option<String>,
+    #[serde(default)]
+    pub deliverable_hashes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_verified_candidate_id: Option<String>,
+    pub has_receipt_for_live: bool,
+}
+
+pub(crate) fn probe_candidate_live_in_base(
+    receipt_base: &Path,
+    project_root: &Path,
+    candidate_dir: &Path,
+    base_branch: Option<&str>,
+    deliverable_rels: &[String],
+) -> Result<CandidateLiveProbeDto, String> {
+    let live = compute_candidate_identity(
+        project_root,
+        candidate_dir,
+        base_branch,
+        deliverable_rels,
+        &CandidateScanPolicy::default(),
+    )?;
+    let receipts = list_receipts_for_project_in_base(receipt_base, project_root);
+    let latest_verified_candidate_id = receipts.last().map(|r| r.candidate_id.clone());
+    let has_receipt_for_live =
+        load_receipt_in_base(receipt_base, project_root, &live.candidate_id).is_some();
+    Ok(CandidateLiveProbeDto {
+        candidate_id: live.candidate_id,
+        head_commit: live.head_commit,
+        deliverable_hashes: live.deliverable_hashes,
+        latest_verified_candidate_id,
+        has_receipt_for_live,
+    })
+}
+
+/// 只读探测当前候选实时身份、非 Git 产物指纹与最新权威核验收据状态（不创建/淘汰产物快照，也不写收据）。
+#[tauri::command]
+pub async fn probe_candidate_live(
+    project_root: String,
+    candidate_dir: String,
+    workspace_id: Option<String>,
+    base_branch: Option<String>,
+    deliverable_rels: Option<Vec<String>>,
+) -> Result<CandidateLiveProbeDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
+        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
+        let base = default_receipt_base()?;
+        let mut rels_set: BTreeSet<String> = deliverable_rels
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| normalize_rel(&p))
+            .filter(|p| !p.is_empty())
+            .collect();
+        if let Some(ws_id) = workspace_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(extra) = crate::workspaces::live_untracked_deliverable_paths(ws_id) {
+                for p in extra {
+                    let norm = normalize_rel(&p);
+                    if !norm.is_empty() {
+                        rels_set.insert(norm);
+                    }
+                }
+            }
+        }
+        let rels: Vec<String> = rels_set.into_iter().collect();
+        probe_candidate_live_in_base(&base, &proj, &cand, base_branch.as_deref(), &rels)
+    })
+    .await
+    .map_err(|e| format!("探测候选实时状态失败：{e}"))?
+}
+
 #[tauri::command]
 pub async fn candidate_verify_run(
     project_root: String,

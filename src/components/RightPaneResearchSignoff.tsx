@@ -21,6 +21,7 @@ import {
   bindCandidateToLock,
   buildBatchReworkOrder,
   deriveStepAdoptionDisplay,
+  extractDeliverableHashes,
   listAsideCarryNotes,
   removeAsideCarryNote,
   subscribeAsideCarryNotes,
@@ -474,7 +475,13 @@ export default function RightPaneResearchSignoff({
       if (sha && rec.identity.headCommit !== sha) throw new Error("核验期间工作区提交发生变化，请重新核验。");
       if (sha && delivery) setReviewed({ sha, token: delivery.token });
       setReceipt(rec);
-      setLock(bindCandidateToLock(lock, rec.candidateId, sha));
+      setLock(
+        bindCandidateToLock(lock, rec.candidateId, sha, {
+          headCommit: sha,
+          deliveryToken: delivery?.token ?? null,
+          deliverableHashes: extractDeliverableHashes(delivery?.files, rec.identity.deliverableHashes),
+        }),
+      );
     } catch (reason) {
       if (!isStale()) setVerifyError(String(reason));
     } finally {
