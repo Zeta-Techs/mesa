@@ -983,9 +983,6 @@ interface AppState {
   /** 研讨结论「带回商量」（2026-11-11）：进那个项目、聚焦那一步，由步骤卡照「继续讨论」原路接回商量，
    *  text 放进聊天输入框、不发送（人改了再发）。StepFlow 认步骤名消费并清空 */
   discussCarryReq: { projectRoot: string; stepName: string; text: string; token: number } | null;
-  /** 主对话右栏「待确认文献 / 待获取全文」直达：跳到该步骤卡并直接打开对应大窗口（StepFlow 挂载时消费） */
-  stepListOpenReq: { projectRoot: string; stepName: string; list: "pending" | "paywall"; token: number } | null;
-  setStepListOpenReq: (req: AppState["stepListOpenReq"]) => void;
   setDiscussCarryReq: (req: { projectRoot: string; stepName: string; text: string; token: number } | null) => void;
   /** 商量任务书的对话里点「开始」（2026-11-12）：进那个项目、聚焦那一步，步骤卡照「开始」按钮打开开工确认。
    *  StepFlow 认步骤名消费并清空；这一步已经开工了就只聚焦，不另开 */
@@ -1492,8 +1489,6 @@ export const useAppStore = create<AppState>((set, get) => {
   clearConsultReq: () => set({ consultReq: null }),
   discussCarryReq: null,
   setDiscussCarryReq: (req) => set({ discussCarryReq: req }),
-  stepListOpenReq: null,
-  setStepListOpenReq: (req) => set({ stepListOpenReq: req }),
   stepStartReq: null,
   setStepStartReq: (req) => set({ stepStartReq: req }),
   consultOpen: null,

@@ -97,6 +97,7 @@ import {
   FILE_TREE_WIDTH_KEY,
   parseFileTreeWidth,
 } from "../file-tree-width";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { DragDropEvent } from "@tauri-apps/api/webview";
 import {
@@ -1307,6 +1308,10 @@ export default function ProjectFilesView({
         return;
       }
       if (p.type !== "over" && p.type !== "drop") return;
+      if (!canHandleDragDrop(p.position)) {
+        setDropDir(null);
+        return;
+      }
       const hit = dropTargetAt(p.position.x, p.position.y, "[data-drop-dir], [data-files-drop-zone]");
       const dir = hit ? (hit.getAttribute("data-drop-dir") ?? projectPath) : null;
       if (p.type === "over") {

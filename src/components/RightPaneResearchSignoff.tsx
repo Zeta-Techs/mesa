@@ -39,10 +39,12 @@ import { useAppStore } from "../store";
 import {
   isPaywallTaskTitle,
   isPendingConfirmTaskTitle,
+  type PaywallStepTarget,
   type PendingConfirmStepTarget,
 } from "../step-flow";
 import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-checklist";
 import { buildGuidanceCard } from "../workspace-flow";
+import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
@@ -105,6 +107,7 @@ export default function RightPaneResearchSignoff({
   });
   const [mountBlockedBy, setMountBlockedBy] = useState<string | null>(null);
   const [loadedProjectRoot, setLoadedProjectRoot] = useState<string | null>(null);
+  const [settledProjectRoot, setSettledProjectRoot] = useState<string | null>(null);
   const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceDto[]>([]);
   const [selectedStepName, setSelectedStepName] = useState<string>("");
@@ -129,23 +132,58 @@ export default function RightPaneResearchSignoff({
   const [reworkNote, setReworkNote] = useState("");
   const [adopting, setAdopting] = useState(false);
 
-  // T04a：主对话原地打开「待确认文献」大窗（不跳 workspaces 页，不发 stepListOpenReq）
+  // T04a / T04b：主对话原地打开「待确认文献」与「待获取全文」大窗（不跳 workspaces 页）
   const [pendingModalOpen, setPendingModalOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<PendingConfirmStepTarget | null>(null);
   const [pendingSyncTick, setPendingSyncTick] = useState(0);
+  const [paywallModalOpen, setPaywallModalOpen] = useState(false);
+  const [paywallTarget, setPaywallTarget] = useState<PaywallStepTarget | null>(null);
+  const [paywallSyncTick, setPaywallSyncTick] = useState(0);
   const pendingOpenSeqRef = useRef(0);
+  const paywallOpenSeqRef = useRef(0);
+  const projectLoadSeqRef = useRef(0);
+  const toFetchLoadSeqRef = useRef(0);
   const currentProjectRootRef = useRef(projectRoot);
   currentProjectRootRef.current = projectRoot;
+  const loadedProjectRootRef = useRef<string | null>(null);
+  loadedProjectRootRef.current = loadedProjectRoot;
   const currentPage = useAppStore((s) => s.page);
   const prevPageRef = useRef(currentPage);
+  const prevProjectRootRef = useRef(projectRoot);
 
-  // 切换项目或卸载时立即关闭旧可写大窗并作废在途打开请求
+  // 切换项目或卸载时立即关闭旧可写大窗、清空旧项目视图并作废全部在途读写请求（A08）
   useEffect(() => {
+    const projectChanged = !samePath(prevProjectRootRef.current, projectRoot, IS_WINDOWS);
+    prevProjectRootRef.current = projectRoot;
     pendingOpenSeqRef.current += 1;
+    paywallOpenSeqRef.current += 1;
+    projectLoadSeqRef.current += 1;
+    toFetchLoadSeqRef.current += 1;
     setPendingModalOpen(false);
     setPendingTarget(null);
+    setPaywallModalOpen(false);
+    setPaywallTarget(null);
+    if (projectChanged) {
+      setLoadedProjectRoot(null);
+      setSettledProjectRoot(null);
+      setCfgRead(null);
+      setWorkspaces([]);
+      setSelectedStepName("");
+      setToFetchText(null);
+      setToFetchRoot(projectRoot);
+      setToFetchBusy(false);
+      setLock(null);
+      setReceipt(null);
+      setReviewed(null);
+      setVerifyError(null);
+      setLoadError(null);
+      setSelectedCheckIds(new Set());
+    }
     return () => {
       pendingOpenSeqRef.current += 1;
+      paywallOpenSeqRef.current += 1;
+      projectLoadSeqRef.current += 1;
+      toFetchLoadSeqRef.current += 1;
     };
   }, [projectRoot]);
 
@@ -154,8 +192,11 @@ export default function RightPaneResearchSignoff({
     if (prevPageRef.current !== currentPage) {
       prevPageRef.current = currentPage;
       pendingOpenSeqRef.current += 1;
+      paywallOpenSeqRef.current += 1;
       setPendingModalOpen(false);
       setPendingTarget(null);
+      setPaywallModalOpen(false);
+      setPaywallTarget(null);
     }
   }, [currentPage]);
 
@@ -168,22 +209,41 @@ export default function RightPaneResearchSignoff({
 
   // 加载项目配置与工作区列表
   async function loadProjectState(cancelled = () => false) {
+    const targetProject = projectRoot;
+    const seq = ++projectLoadSeqRef.current;
+    const isStale = () =>
+      cancelled() ||
+      seq !== projectLoadSeqRef.current ||
+      !samePath(currentProjectRootRef.current, targetProject, IS_WINDOWS);
     try {
-      const [read, wsList] = await Promise.all([
-        invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }),
-        invoke<WorkspaceDto[]>("list_workspaces"),
+      const [read, rawWsList] = await Promise.all([
+        invoke<ProjectConfigReadDto | null>("read_project_config", { path: targetProject }),
+        invoke<WorkspaceDto[] | null>("list_workspaces"),
       ]);
-      if (cancelled()) return;
+      if (isStale()) return;
+      if (!read?.config) {
+        setSettledProjectRoot(targetProject);
+        return;
+      }
+      const wsList = Array.isArray(rawWsList) ? rawWsList : [];
       setLoadError(null);
       setCfgRead(read);
-      const mine = wsList.filter((w) => samePath(w.repoPath, projectRoot, IS_WINDOWS));
+      const mine = wsList.filter((w) => samePath(w.repoPath, targetProject, IS_WINDOWS));
       setWorkspaces(mine);
       const focused = mine.find((w) => w.status === "active" && pathWithin(activeCwd, w.worktreePath, IS_WINDOWS));
       const initialStep = read.config.steps.find((s) => s.workspaceName === focused?.name) ?? read.config.steps[0];
-      setSelectedStepName((prev) => prev || initialStep?.name || "当前工作区");
-      setLoadedProjectRoot(projectRoot);
+      const sameLoaded = Boolean(
+        loadedProjectRootRef.current &&
+          samePath(loadedProjectRootRef.current, targetProject, IS_WINDOWS),
+      );
+      setSelectedStepName((prev) => (sameLoaded && prev ? prev : initialStep?.name || "当前工作区"));
+      setLoadedProjectRoot(targetProject);
+      setSettledProjectRoot(targetProject);
     } catch (reason) {
-      if (!cancelled()) setLoadError(`无法加载项目与工作区：${String(reason)}`);
+      if (!isStale()) {
+        setLoadError(`无法加载项目与工作区：${String(reason)}`);
+        setSettledProjectRoot(targetProject);
+      }
     }
   }
 
@@ -197,19 +257,35 @@ export default function RightPaneResearchSignoff({
     return () => { cancelled = true; };
   }, [projectRoot, active, projectsVersion]);
 
+  const projectCfgRead =
+    loadedProjectRoot && samePath(loadedProjectRoot, projectRoot, IS_WINDOWS) ? cfgRead : null;
+  const projectWorkspaces = useMemo(
+    () => workspaces.filter((w) => samePath(w.repoPath, projectRoot, IS_WINDOWS)),
+    [workspaces, projectRoot],
+  );
+
   const activeStep = useMemo(
-    () => cfgRead?.config.steps.find((s) => s.name === selectedStepName) ?? cfgRead?.config.steps[0] ?? null,
-    [cfgRead, selectedStepName],
+    () =>
+      projectCfgRead?.config.steps.find((s) => s.name === selectedStepName) ??
+      projectCfgRead?.config.steps[0] ??
+      null,
+    [projectCfgRead, selectedStepName],
   );
 
   const activeStepWs = useMemo(() => {
-    if (!activeStep) return workspaces.find((w) => w.status === "active" && pathWithin(activeCwd, w.worktreePath, IS_WINDOWS)) ?? null;
+    if (!activeStep) {
+      return (
+        projectWorkspaces.find(
+          (w) => w.status === "active" && pathWithin(activeCwd, w.worktreePath, IS_WINDOWS),
+        ) ?? null
+      );
+    }
     return (
-      workspaces.find((w) => w.name === activeStep.workspaceName && w.status === "active") ??
-      workspaces.find((w) => w.name === activeStep.workspaceName) ??
+      projectWorkspaces.find((w) => w.name === activeStep.workspaceName && w.status === "active") ??
+      projectWorkspaces.find((w) => w.name === activeStep.workspaceName) ??
       null
     );
-  }, [activeStep, workspaces, activeCwd]);
+  }, [activeStep, projectWorkspaces, activeCwd]);
 
   const stepSaved = useMemo(
     () =>
@@ -237,10 +313,15 @@ export default function RightPaneResearchSignoff({
     );
   }, [loadedProjectRoot, projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
 
-  // R12：按已保存/未保存严格确定 papers/to-fetch.md 的读源顺序与写根目录
+  // R12：按已保存/未保存严格确定 papers/to-fetch.md 的读源顺序与写根目录（带代次防跨项目迟到响应串数据，A08）
   async function loadToFetchLedger() {
+    const targetProject = projectRoot;
+    const seq = ++toFetchLoadSeqRef.current;
+    const isStale = () =>
+      seq !== toFetchLoadSeqRef.current ||
+      !samePath(currentProjectRootRef.current, targetProject, IS_WINDOWS);
     const readRoots = resolveLedgerReadRoots({
-      projectRoot,
+      projectRoot: targetProject,
       dataWsPath: activeStepWs?.worktreePath ?? null,
       saved: stepSaved,
       workspaceStatus: activeStepWs?.status ?? null,
@@ -248,7 +329,7 @@ export default function RightPaneResearchSignoff({
       isWindows: IS_WINDOWS,
     });
     const writeRoot = resolveLedgerWriteRoot({
-      projectRoot,
+      projectRoot: targetProject,
       dataWsPath: activeStepWs?.worktreePath ?? null,
       saved: stepSaved,
       workspaceStatus: activeStepWs?.status ?? null,
@@ -257,30 +338,42 @@ export default function RightPaneResearchSignoff({
     setToFetchRoot(writeRoot);
     for (const root of readRoots) {
       try {
-        const res = await invoke<{ text: string }>("read_research_ledger", {
+        const res = await invoke<{ text: string } | null>("read_research_ledger", {
           path: `${root}/papers/to-fetch.md`,
           root,
         });
-        setToFetchText(res.text);
-        return;
+        if (isStale()) return;
+        if (res && typeof res.text === "string") {
+          setToFetchText(res.text);
+          return;
+        }
       } catch {
+        if (isStale()) return;
         /* 尝试下一个候选根 */
       }
     }
-    setToFetchText(null);
+    if (!isStale()) {
+      setToFetchText(null);
+    }
   }
 
+  const projectSettled = Boolean(
+    settledProjectRoot && samePath(settledProjectRoot, projectRoot, IS_WINDOWS),
+  );
   useEffect(() => {
+    if (!active || !projectSettled) return;
     void loadToFetchLedger();
-  }, [projectRoot, activeStepWs?.worktreePath, activeStepWs?.mergedAt, stepSaved]);
+  }, [active, projectSettled, projectRoot, activeStepWs?.worktreePath, activeStepWs?.mergedAt, stepSaved]);
 
   async function removeToFetchEntry(title: string) {
     if (toFetchBusy) return;
+    const writingProject = projectRoot;
     setToFetchBusy(true);
     try {
+      if (!samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) return;
       // R12：保存后的步骤恒写项目根台账，绝不落进旧隔离副本
       const targetRoot = resolveLedgerWriteRoot({
-        projectRoot,
+        projectRoot: writingProject,
         dataWsPath: activeStepWs?.worktreePath ?? null,
         saved: stepSaved,
         workspaceStatus: activeStepWs?.status ?? null,
@@ -292,13 +385,18 @@ export default function RightPaneResearchSignoff({
         doi: "",
         title,
       });
+      if (!samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) return;
       toast("已从项目根待获取清单移除", "info");
       await loadToFetchLedger();
       void refreshChecklist();
     } catch (reason) {
-      toast(`修改待获取清单失败：${String(reason)}`, "error");
+      if (samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) {
+        toast(`修改待获取清单失败：${String(reason)}`, "error");
+      }
     } finally {
-      setToFetchBusy(false);
+      if (samePath(currentProjectRootRef.current, writingProject, IS_WINDOWS)) {
+        setToFetchBusy(false);
+      }
     }
   }
 
@@ -306,10 +404,10 @@ export default function RightPaneResearchSignoff({
     if (verifying || adopting) return;
     setVerifyError(null);
     setSelectedStepName(stepName);
-    const step = cfgRead?.config.steps.find((s) => s.name === stepName);
+    const step = projectCfgRead?.config.steps.find((s) => s.name === stepName);
     const ws = step
-      ? workspaces.find((w) => w.name === step.workspaceName && w.status === "active") ??
-        workspaces.find((w) => w.name === step.workspaceName) ??
+      ? projectWorkspaces.find((w) => w.name === step.workspaceName && w.status === "active") ??
+        projectWorkspaces.find((w) => w.name === step.workspaceName) ??
         null
       : null;
     const saved = isStepSavedToRoot({
@@ -422,12 +520,12 @@ export default function RightPaneResearchSignoff({
 
   const toFetchRows = useMemo(() => (toFetchText ? parseSimpleToFetch(toFetchText) : []), [toFetchText]);
   const guidance = useMemo(
-    () => buildGuidanceCard({ name: "", workMode: "research" }, cfgRead?.config.steps.length ?? 0),
-    [cfgRead?.config.steps.length],
+    () => buildGuidanceCard({ name: "", workMode: "research" }, projectCfgRead?.config.steps.length ?? 0),
+    [projectCfgRead?.config.steps.length],
   );
-  // 两份文献清单的大窗口挂在带对应人工事项的那一步步骤卡上（检索步）：找到那一步，跳过去直接打开
+  // 两份文献清单的大窗口定位到带对应人工事项的检索步，直接在当前对话页原地打开
   const listStepIndex = (match: (title: string) => boolean) =>
-    cfgRead?.config.steps.findIndex((s) => (s.humanTasks ?? []).some((h) => match(h.title))) ?? -1;
+    projectCfgRead?.config.steps.findIndex((s) => (s.humanTasks ?? []).some((h) => match(h.title))) ?? -1;
   const pendingStepIndex = listStepIndex(isPendingConfirmTaskTitle);
   const paywallStepIndex = listStepIndex(isPaywallTaskTitle);
 
@@ -472,8 +570,51 @@ export default function RightPaneResearchSignoff({
     void syncAfterPendingConfirmChange(closingRoot);
   }
 
-  async function openPdfInChatRightPane(pdfPath: string) {
-    const ownerRoot = pendingTarget?.projectRoot ?? projectRoot;
+  async function openPaywallInPlace() {
+    const openingRoot = projectRoot;
+    const seq = ++paywallOpenSeqRef.current;
+    try {
+      const target = await loadPaywallTarget(openingRoot);
+      if (seq !== paywallOpenSeqRef.current) return;
+      if (!samePath(currentProjectRootRef.current, openingRoot, IS_WINDOWS)) return;
+      if (!target) {
+        toast("当前项目未找到带待获取全文事项的检索步骤", "info");
+        return;
+      }
+      setPaywallTarget(target);
+      setPaywallModalOpen(true);
+    } catch (reason) {
+      if (seq !== paywallOpenSeqRef.current) return;
+      if (!samePath(currentProjectRootRef.current, openingRoot, IS_WINDOWS)) return;
+      toast(`读取待获取全文目标失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function syncAfterPaywallChange(expectedRoot: string) {
+    if (!samePath(currentProjectRootRef.current, expectedRoot, IS_WINDOWS)) return;
+    try {
+      const live = await loadPaywallTarget(expectedRoot);
+      if (!samePath(currentProjectRootRef.current, expectedRoot, IS_WINDOWS) || !live) return;
+    } catch {
+      return;
+    }
+    void refreshChecklist();
+    void loadToFetchLedger();
+    useAppStore.getState().bumpHumanTasks();
+  }
+
+  function closePaywallInPlace() {
+    const closingRoot = paywallTarget?.projectRoot ?? projectRoot;
+    setPaywallModalOpen(false);
+    setPaywallTarget(null);
+    setPaywallSyncTick((t) => t + 1);
+    void syncAfterPaywallChange(closingRoot);
+  }
+
+  async function openPdfInChatRightPane(pdfPath: string, source: "pending" | "paywall") {
+    const ownerRoot =
+      (source === "paywall" ? paywallTarget?.projectRoot : pendingTarget?.projectRoot) ??
+      projectRoot;
     if (!samePath(currentProjectRootRef.current, ownerRoot, IS_WINDOWS)) return;
     const absPath = /^(?:[a-zA-Z]:[\\/]|\/)/.test(pdfPath)
       ? pdfPath
@@ -481,24 +622,17 @@ export default function RightPaneResearchSignoff({
     const externalOpen = await invoke<boolean>("file_viewer_is_open").catch(() => false);
     if (!samePath(currentProjectRootRef.current, ownerRoot, IS_WINDOWS)) return;
     if (externalOpen) {
-      await openFileInWindow({ projectRoot: ownerRoot, path: absPath, from: "待确认的文献" });
+      await openFileInWindow({
+        projectRoot: ownerRoot,
+        path: absPath,
+        from: source === "paywall" ? "待获取清单" : "待确认的文献",
+      });
       return;
     }
-    closePendingConfirmInPlace();
+    if (source === "paywall") closePaywallInPlace();
+    else closePendingConfirmInPlace();
     const { root, name } = resolveFileWindowTarget({ projectRoot: ownerRoot, path: absPath });
     useAppStore.getState().setPreviewReq({ path: absPath, name, root });
-  }
-
-  function openStepList(list: "paywall") {
-    const stepIndex = paywallStepIndex;
-    const step = cfgRead?.config.steps[stepIndex];
-    if (!step) return;
-    const store = useAppStore.getState();
-    const token = Date.now();
-    store.setStepListOpenReq({ projectRoot, stepName: step.name, list, token });
-    store.setSelectProjectReq(projectRoot);
-    store.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    store.setPage("workspaces");
   }
 
   if (mountBlockedBy) {
@@ -609,8 +743,8 @@ export default function RightPaneResearchSignoff({
                 {(checklist.hasPaywallTask || paywallStepIndex >= 0) && (
                   <button
                     type="button"
-                    onClick={() => openStepList("paywall")}
-                    title="打开待获取全文大窗口：按影响因子排序、跳过不需要的、拖入已下载的 PDF 自动匹配"
+                    onClick={() => void openPaywallInPlace()}
+                    title="原地打开检索步的待获取全文大窗口：按影响因子排序、跳过不需要的、拖入已下载的 PDF 自动匹配"
                     className="flex w-full items-center justify-between gap-2 rounded-md border border-field bg-canvas px-2.5 py-1.5 text-left text-micro text-l2 hover:bg-hover hover:text-l1"
                   >
                     <span className="inline-flex items-center gap-1.5 font-medium text-l1">
@@ -685,10 +819,10 @@ export default function RightPaneResearchSignoff({
 
           <div>
             <p className="mb-1.5 text-micro font-medium text-l3">科研步骤（点选以切换签字锁定对象）</p>
-            {cfgRead?.config.steps.length ? (
+            {projectCfgRead?.config.steps.length ? (
               <ul className="space-y-1">
-                {cfgRead.config.steps.map((step) => {
-                  const ws = workspaces.find((w) => w.name === step.workspaceName);
+                {projectCfgRead.config.steps.map((step) => {
+                  const ws = projectWorkspaces.find((w) => w.name === step.workspaceName);
                   const saved = isStepSavedToRoot({
                     workspaceStatus: ws?.status ?? null,
                     mergedAt: ws?.mergedAt ?? null,
@@ -951,9 +1085,19 @@ export default function RightPaneResearchSignoff({
         target={pendingTarget}
         refreshKey={`chat:${pendingSyncTick}`}
         reverifyBeforeWrite
-        onOpenPdf={(path) => void openPdfInChatRightPane(path)}
+        onOpenPdf={(path) => void openPdfInChatRightPane(path, "pending")}
         onChanged={() => void syncAfterPendingConfirmChange(pendingTarget?.projectRoot ?? projectRoot)}
         onClose={closePendingConfirmInPlace}
+      />
+      <PaywallModal
+        open={paywallModalOpen}
+        projectRoot={projectRoot}
+        target={paywallTarget}
+        refreshKey={`chat:${paywallSyncTick}`}
+        reverifyBeforeWrite
+        onOpenPdf={(path) => void openPdfInChatRightPane(path, "paywall")}
+        onChanged={() => void syncAfterPaywallChange(paywallTarget?.projectRoot ?? projectRoot)}
+        onClose={closePaywallInPlace}
       />
     </div>
   );

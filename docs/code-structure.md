@@ -216,7 +216,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
-  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03 默认落「任务与清单」并同源消费 useResearchChecklist；T04a 待确认文献原地开 PendingConfirmModal 且点 PDF 走聊天右栏文件）：承载科研项目的「任务与清单」（顶部「等你处理」事项组汇总、「开始研究」快捷入口及 R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
+  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03 默认落「任务与清单」并同源消费 useResearchChecklist；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目取消在途读写并丢弃迟到响应）：承载科研项目的「任务与清单」（顶部「等你处理」事项组汇总、「开始研究」快捷入口及 R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
   components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」事项组按钮（T03，2026-12-15）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
   components/HostJobsPanel.tsx # 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点导入体检、CLI 路径漂移自检及可选限流恢复票据面板（T03 自 WorkspaceFlowStrip 外抽，2026-12-15）：非科研项目挂在顶部工作指引展开区，科研项目挂在右栏「后台任务」
   components/WorkspaceFlowStrip.tsx # 运行页顶部工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14；T03 收起科研常驻条）：编程与日常目标项目保留折叠式工作指引、智能新开建议、限流恢复票据与 HostJobsPanel；科研项目常态不渲染，仅在存在限流票据、运行/异常长作业或边算边写隔离需确认时显示单行提示直达右栏「后台任务」
@@ -433,6 +433,7 @@ components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板
   components/PendingConfirmList.tsx # 检索步文献清单：待确认纳入/排除/原地一键撤销、已纳入移出、已排除恢复；行上现查 IF/分区/TOP；支持 beforeWrite 写入前目标重验与切项目迟到响应丢弃；
                              #   综述回路三期：清单里有人标过类型时，作者行后加类型小标签（点一下综述→研究论文→其他），只改 included.json 的 kind（patchIncludedKind）
   components/PendingConfirmModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「文献清单 · 核对待确认篇目」大窗组件（T04a，2026-12-15）：统一封装 Modal、PendingConfirmList、批量纳入页脚与 useHumanTasks 自动勾选，支持 loadPendingConfirmTarget 实时目标解析、切项目自动关窗及写入前重验
+  components/PaywallModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「待获取全文清单」正文（PaywallListBody）、学校图书馆访问按钮（PaywallInstAccessButtons）与大窗组件（T04b，2026-12-15）：支持关键词搜索、仅看未下、三档优先级筛选与文献传递清单复制、按影响因子/新加排序、出版社官网、复制 DOI、手动关联与拖入 PDF 自动匹配、跳过（仅摘要）及滚动/焦点记忆；大窗打开期间声明独占拖放仲裁，切项目自动关窗并在写入前重验检索步目标
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
 components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：二审/三审展示上一轮逐条验改清单（已核勾选、直跳改动 Diff、未改好一键退回），本轮批注支持结构化卡片清单与纯文本切换、行内编辑/删除、点击跳回原文，底部凸显「换一家模型干净改」
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
@@ -1375,6 +1376,8 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：SignoffTargetLock 对象锁定不随聚焦漂移、R12 保存后待获取文献台账锚定项目根、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
   research-checklist.ts      # 科研主对话「清单」事项组派生与顶部异常单行提示纯逻辑（T03，2026-12-15，tests/research-checklist.test.ts）：固定按检索步定位台账读源、复用 parseIncludedRecords 与 parseToFetchItems/missingToFetchCount 计算待确认/缺全文/待审成果三组数字、显式保留读取失败态，以及限流票据/活跃或异常长作业/隔离需确认单行提示判定
   use-research-checklist.ts  # 科研主对话「清单」按项目去重加载与订阅 Hook（T03，2026-12-15，tests/research-main-chat-baseline.test.ts）：顶栏「清单 n」与右栏「任务与清单」共享同一份快照缓存，并提供 requestResearchPaneTab 一击切回「任务与清单」子页签
+  use-paywall-list.ts        # 待获取全文清单状态、快照缓存、期刊影响因子查询、拖入/关联 PDF 匹配与滚动焦点记忆 Hook（T04b 自 StepFlow.tsx 外抽，2026-12-15）：提供 loadPaywallTarget 实时检索步定位、按代次丢弃跨项目迟到响应及写入前目标重验
+  drag-drop-arbitration.ts   # 窗口级整窗拖放独占仲裁纯逻辑（T04b，2026-12-15，tests/drag-drop-arbitration.test.ts）：上层大窗打开期间通过 claimExclusiveDragDrop 声明独占其命中区域，ChatSurface / TerminalView / ProjectFilesView / HumanTasksList / PaywallListBody 五处监听经 canHandleDragDrop 统一仲裁，避免大窗拖入 PDF 同时落入底层聊天附件栏
   workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
   host-jobs.ts               # M4a 本机长跑托管协议类型、退出弹窗分列文案与状态徽章/停机守卫纯逻辑（2026-12-15，tests/host-jobs.test.ts）
   space-layout.ts            # 运行页空间 1/2/3 栏自适应布局、列表↔多栏无损切换（R08/R13）、待评审只读卡（R07）、三级破缓存标注、盲审对照卡与改档原子判定调用（M2b，2026-12-14，tests/space-layout.test.ts）

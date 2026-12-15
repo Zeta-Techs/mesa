@@ -506,7 +506,7 @@ cargo test project_assistant
 
 | 现状基线（已在 `tests/research-main-chat-baseline.test.ts` 钉死） | 何时改变 |
 |---|---|
-| 右栏「待确认文献 / 待获取全文」按钮点击后写入 `stepListOpenReq`、`selectProjectReq`、`projectFocusReq` 并调用 `setPage("workspaces")` 跳去项目档案页 | **T04a 已改变「待确认文献」**：项目页 `StepFlow` 与聊天页 `RightPaneResearchSignoff` 共用 `PendingConfirmModal`，聊天点「待确认文献」原地开大窗（不切 `workspaces`、不发 `stepListOpenReq`，点 PDF 进聊天右栏「文件」，A06 已转必过）；**「待获取全文」留待 T04b** 原地开大窗并移除 `stepListOpenReq` |
+| 右栏「待确认文献 / 待获取全文」按钮点击后写入 `stepListOpenReq`、`selectProjectReq`、`projectFocusReq` 并调用 `setPage("workspaces")` 跳去项目档案页 | **T04a / T04b 已全部改变**：项目页 `StepFlow` 与聊天页 `RightPaneResearchSignoff` 共用 `PendingConfirmModal` 与 `PaywallModal`（含 `PaywallListBody` 及上层弹窗独占拖放仲裁），聊天点「待确认文献」与「待获取全文」均原地开大窗（不切 `workspaces`，`stepListOpenReq` 已移除，点 PDF 进聊天右栏「文件」，切项目立即关窗并丢弃迟到读写响应；A06、A07、A08 已转必过） |
 | 同一份 F1 `papers/to-fetch.md` 在三套口径下数字不一（右栏 `parseSimpleToFetch` 算得 11、StepFlow 纯文本 `missingToFetchCount` 算得 9、`missingToFetchWithFiles` 对照 `papers/` 算得 8），且右栏读取「当前选中步」工作区而非检索步，切到精读步即漏读未合入检索副本 | **T05**（统一同源口径并固定锚定检索步读源后改变） |
 | `openProjectMain` 在 `run_list` 失败（被 `.catch(() => [])` 吞成空数组）或冷启动 `sessions` 尚未扫描完时均直接新建空白主对话；连续点击项目名未合并在途请求，会发出多次 `run_list` 与新建请求 | **T02 已改变**：按 `pathKey` 合并同项目在途请求直至派发完成，多条 `project-main:` 记录按 `createdAt` 取最近一段；内存 `sessions` 未命中时复用在途 `loadSessions(false)` 等扫描完再判；读取失败不建空白主对话，弹单条带「重试」按钮的错误提示（A02、A03 已转必过） |
 | StepFlow 待获取全文大窗点「跳过」只写 `ccode.toFetchSkipped.v1:<项目根>` 的 `localStorage`，不触发后端写命令、不改盘上 `papers/to-fetch.md` | **T05**（通过后端命令写入 `to-fetch.md` 的 `[仅摘要]` 前缀并兼容旧 `localStorage` 后改变） |

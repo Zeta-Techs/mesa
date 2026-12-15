@@ -85,6 +85,7 @@ import type {
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { draftKeyFor } from "../composer-drafts";
 import { abbrevHome, pathWithin, samePath } from "../path-utils";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { dropHitsRect } from "../terminal-input";
 import {
   approvalExtraHint,
@@ -835,11 +836,11 @@ export default function ChatSurface({
       };
       const p = event.payload;
       if (p.type === "enter" || p.type === "over") {
-        if (!cancelled) setDropHover(hits(p.position));
+        if (!cancelled) setDropHover(canHandleDragDrop(p.position) && hits(p.position));
         return;
       }
       if (!cancelled) setDropHover(false);
-      if (p.type !== "drop" || !hits(p.position)) return;
+      if (p.type !== "drop" || !canHandleDragDrop(p.position) || !hits(p.position)) return;
       const paths = p.paths.filter((x) => x.length > 0);
       if (paths.length === 0) return;
       // 拖进来的成附件卡（同「+ → 文件或图片」，图片和 PDF 带缩略图），发送时一行一个路径

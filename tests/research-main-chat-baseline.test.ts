@@ -76,6 +76,7 @@ const compiledBundle = await build({
       export { default as RightPaneTasks } from "./src/components/RightPaneTasks";
       export { default as PendingConfirmList } from "./src/components/PendingConfirmList";
       export { default as PendingConfirmModal } from "./src/components/PendingConfirmModal";
+      export { default as PaywallModal } from "./src/components/PaywallModal";
       export { default as StepFlow } from "./src/components/StepFlow";
       export { default as ChatSurface } from "./src/components/ChatSurface";
     `,
@@ -224,6 +225,7 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     RightPaneTasks: mod.exports.RightPaneTasks,
     PendingConfirmList: mod.exports.PendingConfirmList,
     PendingConfirmModal: mod.exports.PendingConfirmModal,
+    PaywallModal: mod.exports.PaywallModal,
     StepFlow: mod.exports.StepFlow,
     ChatSurface: mod.exports.ChatSurface,
     setInvoke(next: (cmd: string, args: Record<string, unknown>) => Promise<unknown> | unknown) {
@@ -327,17 +329,18 @@ test("A01 数据基线：F3 工作区夹具构造同名「文献检索」步、�
 // 二、现状基线用例（必须全部通过，每条标明在哪个任务后改变）
 // ============================================================================
 
-test("【现状 · T04b 后改变】右栏「待确认文献」已在 T04a 改为当前页原地开大窗；「待获取全文」按钮当前仍设置 stepListOpenReq 并切到 workspaces 页", async () => {
+test("【T04b · 原地打开与零绕行】右栏「待确认文献」与「待获取全文」均在当前聊天页原地打开大窗，不切 workspaces 页且 store 已移除 stepListOpenReq", async () => {
   const f1 = createF1ReviewFixture();
   const stub = f1.createTauriInvokeStub();
   const ui = mountUiHarness(stub.invoke);
   try {
     ui.useAppStore.setState({
       page: "terminals",
-      stepListOpenReq: null,
       selectProjectReq: null,
       projectFocusReq: null,
     });
+    assert.equal("stepListOpenReq" in ui.useAppStore.getState(), false);
+    assert.equal("setStepListOpenReq" in ui.useAppStore.getState(), false);
 
     await ui.act(async () => {
       ui.root.render(
@@ -350,7 +353,7 @@ test("【现状 · T04b 后改变】右栏「待确认文献」已在 T04a 改�
     });
     await ui.flush(4);
 
-    // 1. T04a 已改变：「待确认文献」直接在当前聊天页原地打开大窗，不改 page、不发 stepListOpenReq
+    // 1. 「待确认文献」直接在当前聊天页原地打开大窗，不改 page、不发项目聚焦请求
     const pendingBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("待确认文献"),
     )!;
@@ -360,29 +363,35 @@ test("【现状 · T04b 后改变】右栏「待确认文献」已在 T04a 改�
     const afterPending = ui.useAppStore.getState();
     assert.equal(afterPending.page, "terminals");
     assert.equal(afterPending.selectProjectReq, null);
-    assert.equal(afterPending.stepListOpenReq, null);
     assert.equal(afterPending.projectFocusReq, null);
     assert.match(ui.w.document.body.textContent ?? "", /文献清单 · 核对待确认篇目/);
 
-    const doneBtn = [...ui.w.document.body.querySelectorAll("button")].find(
+    const doneBtn = [...ui.w.document.body.querySelectorAll("[role='dialog'] button")].find(
       (b) => (b.textContent ?? "").trim() === "完成",
     )!;
     await ui.act(async () => doneBtn.click());
     await ui.flush(3);
 
-    // 2. 待 T04b 改变：「待获取全文」仍走 stepListOpenReq + setPage("workspaces")
+    // 2. 「待获取全文」同样直接在当前聊天页原地打开大窗，不改 page、不发项目聚焦请求
     const paywallBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("待获取全文"),
     )!;
     await ui.act(async () => paywallBtn.click());
+    await ui.flush(5);
 
     const afterPaywall = ui.useAppStore.getState();
-    assert.equal(afterPaywall.page, "workspaces");
-    assert.equal(afterPaywall.selectProjectReq, f1.projectRoot);
-    assert.equal(afterPaywall.stepListOpenReq?.list, "paywall");
-    assert.equal(afterPaywall.stepListOpenReq?.stepName, "文献检索与筛选");
-    assert.equal(afterPaywall.projectFocusReq?.focus, "step");
-    assert.equal(afterPaywall.projectFocusReq?.stepIndex, 0);
+    assert.equal(afterPaywall.page, "terminals");
+    assert.equal(afterPaywall.selectProjectReq, null);
+    assert.equal(afterPaywall.projectFocusReq, null);
+    const paywallDialog = ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
+    assert.match(paywallDialog.textContent ?? "", /待获取全文清单（还缺\s*8\s*篇）/);
+
+    const closeBtn = [...paywallDialog.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "关闭",
+    )!;
+    await ui.act(async () => closeBtn.click());
+    await ui.flush(3);
+    assert.equal(ui.useAppStore.getState().page, "terminals");
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -518,12 +527,6 @@ test("【现状 · T05 后改变】StepFlow 待获取全文大窗点「跳过」
       page: "workspaces",
       selectProjectReq: null,
       projectFocusReq: null,
-      stepListOpenReq: {
-        projectRoot: f1.projectRoot,
-        stepName: f1.steps[0]!.name,
-        list: "paywall",
-        token: 1,
-      },
     });
 
     await ui.act(async () => {
@@ -532,7 +535,7 @@ test("【现状 · T05 后改变】StepFlow 待获取全文大窗点「跳过」
           projectPath: f1.projectRoot,
           step: f1.steps[0]!,
           ws: f1.searchWorkspace,
-          runStatus: "pending",
+          runStatus: "review",
           hasDraft: false,
           draft: { relPath: ".ccode/drafts/lit-search.md", exists: false, text: null },
           onSeed() {},
@@ -540,9 +543,22 @@ test("【现状 · T05 后改变】StepFlow 待获取全文大窗点「跳过」
         }),
       );
     });
-    await ui.flush(6);
+    await ui.flush(5);
 
-    const skipButtons = [...ui.w.document.body.querySelectorAll("button")].filter(
+    const inlinePaywallToggle = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("待获取"),
+    )!;
+    await ui.act(async () => inlinePaywallToggle.click());
+    await ui.flush(4);
+
+    const enlargeBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("放大") && !(b.textContent ?? "").includes("放大筛选"),
+    )!;
+    await ui.act(async () => enlargeBtn.click());
+    await ui.flush(4);
+
+    const paywallDialog = ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
+    const skipButtons = [...paywallDialog.querySelectorAll("button")].filter(
       (b) => (b.textContent ?? "").trim() === "跳过",
     );
     assert.ok(skipButtons.length >= 8, `待获取全文大窗应渲染至少 8 个「跳过」按钮，实际 ${skipButtons.length}`);
@@ -1106,7 +1122,6 @@ test("【T04a · A06】主对话输入半句话后点待确认文献：原地开
   try {
     ui.useAppStore.setState({
       page: "terminals",
-      stepListOpenReq: null,
       previewReq: null,
       projectFilePane: null,
     });
@@ -1153,7 +1168,7 @@ test("【T04a · A06】主对话输入半句话后点待确认文献：原地开
     await ui.flush(5);
 
     assert.equal(ui.useAppStore.getState().page, "terminals", "点开待确认文献严禁切去 workspaces 页");
-    assert.equal(ui.useAppStore.getState().stepListOpenReq ?? null, null, "不应再投递绕行项目档案的 stepListOpenReq");
+    assert.equal("stepListOpenReq" in ui.useAppStore.getState(), false, "不应再存在绕行项目档案的 stepListOpenReq");
     const dialog = () => ui.w.document.body.querySelector("[role='dialog']")!;
     assert.match(dialog().textContent ?? "", /文献清单 · 核对待确认篇目/);
     assert.match(dialog().textContent ?? "", /Borderline Alkaline NiMo Electrode Durability Candidate 01/);
@@ -1254,7 +1269,6 @@ test("【T04a · 共用组件与写入护栏】StepFlow 与聊天共用 PendingC
       page: "workspaces",
       selectProjectReq: null,
       projectFocusReq: null,
-      stepListOpenReq: { projectRoot: f1.projectRoot, stepName: f1.steps[0]!.name, list: "pending", token: 1 },
     });
     await ui1.act(async () => {
       ui1.root.render(
@@ -1270,8 +1284,23 @@ test("【T04a · 共用组件与写入护栏】StepFlow 与聊天共用 PendingC
         }),
       );
     });
-    await ui1.flush(6);
-    const stepFlowDialog = ui1.w.document.body.querySelector("[role='dialog']")!;
+    await ui1.flush(5);
+    let enlargePendingBtn = [...ui1.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("放大筛选"),
+    );
+    if (!enlargePendingBtn) {
+      const unfoldPendingBtn = [...ui1.host.querySelectorAll("button")].find((b) =>
+        (b.textContent ?? "").includes("文献清单"),
+      )!;
+      await ui1.act(async () => unfoldPendingBtn.click());
+      await ui1.flush(2);
+      enlargePendingBtn = [...ui1.host.querySelectorAll("button")].find((b) =>
+        (b.textContent ?? "").includes("放大筛选"),
+      );
+    }
+    await ui1.act(async () => enlargePendingBtn!.click());
+    await ui1.flush(4);
+    const stepFlowDialog = ui1.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
     assert.match(stepFlowDialog.textContent ?? "", /文献清单 · 核对待确认篇目/);
     assert.match(stepFlowDialog.textContent ?? "", /纳入其余 12 篇待确认/);
     const closeStepFlowBtn = [...stepFlowDialog.querySelectorAll("button")].find(
@@ -1415,182 +1444,384 @@ test("【T04a · 共用组件与写入护栏】StepFlow 与聊天共用 PendingC
   }
 });
 
-test(
-  "【目标 · A07】主对话原地打开待获取全文大窗并拖入 PDF：可按影响因子排序、看出版社、无自动登录购买，且独占拖放仲裁使聊天附件栏不出现该 PDF",
-  { todo: "待 T04b 抽出待获取全文原地大窗并加入上层弹窗独占拖放仲裁后转为必过" },
-  async () => {
-    const f1 = createF1ReviewFixture();
-    const droppedPdf = join(f1.baseDir, "f1-inc-089-downloaded.pdf");
-    writeFileSync(droppedPdf, "%PDF-1.4\n%%EOF\n", "utf8");
-    let matchedCount = 0;
-    const stub = f1.createTauriInvokeStub({
-      onInvoke(cmd) {
-        if (cmd === "match_dropped_paper") {
-          matchedCount += 1;
-          return { name: "f1-inc-089-downloaded.pdf", matchedTitle: f1.missingRecords[0]!.title };
-        }
-        return undefined;
-      },
+test("【T04b · A07】主对话原地打开待获取全文大窗并拖入 PDF：可按影响因子排序、看出版社、无自动登录购买，返回保留原筛选与焦点，且独占拖放仲裁使 match_dropped_paper 仅触发一次、聊天附件栏不出现该 PDF", async () => {
+  const f1 = createF1ReviewFixture();
+  const droppedPdf = join(f1.baseDir, "f1-inc-089-downloaded.pdf");
+  const afterClosePdf = join(f1.baseDir, "chat-only-note.pdf");
+  writeFileSync(droppedPdf, "%PDF-1.4\n%%EOF\n", "utf8");
+  writeFileSync(afterClosePdf, "%PDF-1.4\n%%EOF\n", "utf8");
+  let matchedCount = 0;
+  const stub = f1.createTauriInvokeStub({
+    onInvoke(cmd) {
+      if (cmd === "match_dropped_paper") {
+        matchedCount += 1;
+        writeFileSync(join(f1.projectRoot, "papers", "f1-inc-089.pdf"), "%PDF-1.4\n%%EOF\n", "utf8");
+        return { name: "f1-inc-089.pdf", matchedTitle: f1.missingRecords[0]!.title };
+      }
+      return undefined;
+    },
+  });
+  const ui = mountUiHarness(stub.invoke);
+  try {
+    ui.useAppStore.setState({
+      page: "terminals",
+      selectProjectReq: null,
+      projectFocusReq: null,
+      previewReq: null,
+      projectFilePane: null,
     });
-    const ui = mountUiHarness(stub.invoke);
-    try {
-      ui.useAppStore.setState({
-        page: "terminals",
-        stepListOpenReq: {
-          projectRoot: f1.projectRoot,
-          stepName: f1.steps[0]!.name,
-          list: "paywall",
-          token: 1,
-        },
-      });
 
-      // 同屏挂载主聊天 ChatSurface 与待获取全文大窗宿主，复现整窗 onDragDropEvent 双监听场景
-      await ui.act(async () => {
-        ui.root.render(
+    // 同屏挂载顶栏「清单 3」、主聊天 ChatSurface 与右栏 RightPaneResearchSignoff，复现整窗 onDragDropEvent 多监听场景
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(
+          "div",
+          null,
           ui.createElement(
             "div",
-            null,
-            ui.createElement(ui.ChatSurface, {
-              messages: [], state: "linked", syncState: "watching", loading: false, active: true,
-              agentId: "claude-code", cwd: f1.projectRoot, running: true, canResume: false, attention: "idle",
-              readOnly: false, readonlySupported: true, skills: [], mcps: [],
-              onSend: async () => null, onAllowWrite: () => {}, onOpenTerminal: () => {},
-              onInterrupt: () => {}, onApprovalKey: () => {},
-              hooksEnabled: false, ptyQuiet: true, nativeOn: true, onNativeToggle: () => {},
-              tabId: "tab-f1-main", sessionId: f1.mainSession.sessionId, hasStatusBar: false,
-            }),
-            ui.createElement(ui.RightPaneResearchSignoff, {
-              projectRoot: f1.projectRoot, activeCwd: f1.projectRoot, active: true,
+            { "data-testid": "topbar" },
+            ui.createElement(ui.ResearchChecklistButton, {
+              cwd: f1.projectRoot,
+              active: true,
+              onOpen: () => {},
             }),
           ),
-        );
-      });
-      await ui.flush(4);
-
-      const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
-        (b.textContent ?? "").includes("任务与清单"),
+          ui.createElement(ui.ChatSurface, {
+            messages: [], state: "linked", syncState: "watching", loading: false, active: true,
+            agentId: "claude-code", cwd: f1.projectRoot, running: true, canResume: false, attention: "idle",
+            readOnly: false, readonlySupported: true, skills: [], mcps: [],
+            onSend: async () => null, onAllowWrite: () => {}, onOpenTerminal: () => {},
+            onInterrupt: () => {}, onApprovalKey: () => {},
+            hooksEnabled: false, ptyQuiet: true, nativeOn: true, onNativeToggle: () => {},
+            tabId: "tab-f1-main", sessionId: f1.mainSession.sessionId, hasStatusBar: false,
+          }),
+          ui.createElement(ui.RightPaneResearchSignoff, {
+            projectRoot: f1.projectRoot, activeCwd: f1.projectRoot, active: true,
+          }),
+        ),
       );
-      if (tasksTab) await ui.act(async () => tasksTab.click());
-      const paywallBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+    });
+    await ui.flush(5);
+
+    // 1. 经顶栏「清单 3」落到「任务与清单」，再点「待获取全文」原地打开大窗
+    const topChecklistBtn = ui.host.querySelector("[data-testid='topbar'] button") as HTMLButtonElement;
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    await ui.act(async () => topChecklistBtn.click());
+
+    const paywallBtn = () =>
+      [...ui.host.querySelectorAll("button")].find((b) =>
         (b.textContent ?? "").includes("待获取全文"),
       )!;
-      await ui.act(async () => paywallBtn.click());
-      await ui.flush(5);
+    await ui.act(async () => paywallBtn().click());
+    await ui.flush(6);
 
-      assert.equal(ui.useAppStore.getState().page, "terminals", "点缺全文应在当前聊天原地打开大窗");
+    assert.equal(ui.useAppStore.getState().page, "terminals", "点缺全文应在当前聊天原地打开大窗");
+    const activeDialog = () =>
+      ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)")!;
+    assert.match(activeDialog().textContent ?? "", /待获取全文清单（还缺\s*8\s*篇）/);
+    assert.match(activeDialog().textContent ?? "", /IF\s+\d+\.\d/, "应展示期刊影响因子标签");
+    assert.ok(
+      [...activeDialog().querySelectorAll("button")].some((b) => (b.textContent ?? "").trim() === "官网"),
+      "未获取条目应提供出版社「官网」入口",
+    );
+    assert.ok(
+      [...activeDialog().querySelectorAll("button")].some((b) => (b.textContent ?? "").trim() === "访问方式"),
+      "大窗页脚应提供机构访问方式入口",
+    );
 
-      // 拖入已下载的 PDF 到大窗区域
-      await ui.act(async () => {
-        ui.emitDragDrop({
-          type: "drop",
-          position: { x: 400, y: 300 },
-          paths: [droppedPdf],
-        });
+    // 2. 切换按影响因子从高到低排序，并点击一篇聚焦记录行位置
+    const sortSelect = activeDialog().querySelector("select") as HTMLSelectElement;
+    await ui.act(async () => {
+      sortSelect.value = "if-desc";
+      sortSelect.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
+    });
+    await ui.flush(2);
+    const orderedRows = [...activeDialog().querySelectorAll("li[data-to-fetch-line]")];
+    assert.match(
+      orderedRows[0]?.textContent ?? "",
+      /Stability Study 096/,
+      "按影响因子降序排序后，IF 最高的 096 应排到最前",
+    );
+
+    const focusRowBtn = orderedRows[0]!.querySelector("button") as HTMLButtonElement;
+    await ui.act(async () => focusRowBtn.click());
+    await ui.flush(1);
+    const focusedLine = orderedRows[0]!.getAttribute("data-to-fetch-line");
+    assert.ok(focusedLine);
+
+    // 3. 拖入已下载的 PDF（含 over + drop）：独占仲裁确保仅 match_dropped_paper 触发一次，聊天附件栏不出现该文件
+    await ui.act(async () => {
+      ui.emitDragDrop({
+        type: "over",
+        position: { x: 400, y: 300 },
+        paths: [droppedPdf],
       });
-      await ui.flush(4);
+    });
+    assert.doesNotMatch(ui.host.textContent ?? "", /松开添加/, "上层大窗占用期间聊天区不得弹出松开添加蒙层");
 
-      assert.equal(matchedCount, 1, "待获取全文大窗应原地接收并匹配拖入的 PDF");
-      assert.equal(
-        stub.calls.some((c) => /^inst_/.test(c.cmd)),
-        false,
-        "不得自动触发机构登录或购买请求",
-      );
-      const chatAttachmentLeak = (ui.host.textContent ?? "").includes("f1-inc-089-downloaded.pdf");
-      assert.equal(chatAttachmentLeak, false, "上层大窗占用拖放时，聊天输入框附件栏不得出现该 PDF");
-    } finally {
-      await ui.cleanup();
-      f1.cleanup();
+    await ui.act(async () => {
+      ui.emitDragDrop({
+        type: "drop",
+        position: { x: 400, y: 300 },
+        paths: [droppedPdf],
+      });
+    });
+    await ui.flush(6);
+
+    assert.equal(matchedCount, 1, "待获取全文大窗应原地接收且仅触发 match_dropped_paper 一次");
+    assert.equal(
+      stub.calls.filter((c) => c.cmd === "match_dropped_paper").length,
+      1,
+      "后端 match_dropped_paper 命令只允许被调用一次",
+    );
+    assert.equal(
+      stub.calls.some((c) => /^inst_/.test(c.cmd)),
+      false,
+      "不得自动触发机构登录或购买请求",
+    );
+    const chatAttachmentLeak =
+      (ui.host.textContent ?? "").includes("f1-inc-089-downloaded.pdf") ||
+      (ui.host.textContent ?? "").includes("f1-inc-089.pdf");
+    assert.equal(chatAttachmentLeak, false, "上层大窗占用拖放时，聊天输入框附件栏不得出现该 PDF");
+    assert.match(activeDialog().textContent ?? "", /已对上并保存：f1-inc-089\.pdf/);
+    assert.match(activeDialog().textContent ?? "", /还缺\s*7/);
+
+    // 4. 从大窗点已存 PDF 进聊天右栏「文件」预览，再重开待获取全文：保留先前的 IF 降序筛选与焦点行
+    const savedRowBtn = [...activeDialog().querySelectorAll("li[data-to-fetch-line] button")].find((b) =>
+      (b.textContent ?? "").includes("Stability Study 088"),
+    )!;
+    await ui.act(async () => savedRowBtn.click());
+    await ui.flush(4);
+    assert.equal(ui.useAppStore.getState().page, "terminals");
+    assert.equal(ui.useAppStore.getState().previewReq?.name, "f1-inc-088.pdf");
+    assert.match(ui.host.textContent ?? "", /还缺\s*7\s*篇/);
+
+    // 关窗后拖放占用已释放：此时向聊天区拖入普通 PDF 应正常进入聊天附件栏
+    await ui.act(async () => {
+      ui.emitDragDrop({
+        type: "drop",
+        position: { x: 400, y: 300 },
+        paths: [afterClosePdf],
+      });
+    });
+    await ui.flush(3);
+    assert.equal(matchedCount, 1, "大窗关闭后拖入聊天区的文件不得再触发待获取匹配");
+    assert.equal((ui.host.textContent ?? "").includes("chat-only-note.pdf"), true, "大窗释放占用后聊天拖放附件恢复正常");
+
+    // 重新打开待获取全文大窗：原排序（if-desc）与刚才点开的焦点行（088）完整保留
+    await ui.act(async () => paywallBtn().click());
+    await ui.flush(5);
+    const reopenedSelect = activeDialog().querySelector("select") as HTMLSelectElement;
+    assert.equal(reopenedSelect.value, "if-desc", "返回重开后应保留原影响因子降序排序");
+    const reopenedRows = [...activeDialog().querySelectorAll("li[data-to-fetch-line]")];
+    assert.match(reopenedRows[0]?.textContent ?? "", /Stability Study 096/);
+    const spotlightRow = activeDialog().querySelector("li.ring-cta-bd");
+    assert.match(spotlightRow?.textContent ?? "", /Stability Study 088/, "返回重开后应保留上次聚焦行高亮");
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
+
+test("【T04b · A08】F3 清单读到一半切到同名步骤的项目 B、旧项目 A 响应迟到：不串数据、不误开窗、不响应旧项目写操作", async () => {
+  const f3 = createF3WorkspacesFixture();
+  const droppedPdf = join(f3.baseDir, "a08-late-drop.pdf");
+  writeFileSync(droppedPdf, "%PDF-1.4\n%%EOF\n", "utf8");
+
+  let resolveSlowLedgerA!: (value: { text: string; truncated: boolean; revision: string }) => void;
+  const slowLedgerA = new Promise<{ text: string; truncated: boolean; revision: string }>((r) => {
+    resolveSlowLedgerA = r;
+  });
+  let gateConfigA: Promise<void> | null = null;
+  let matchDroppedCalls = 0;
+
+  const ui = mountUiHarness(async (cmd, args) => {
+    const p = String(args.path ?? "");
+    if (cmd === "read_project_config") {
+      if (p.includes("项目 A") && gateConfigA) await gateConfigA;
+      return p.includes("项目 B")
+        ? structuredClone(f3.projectB.configRead)
+        : structuredClone(f3.projectA.configRead);
     }
-  },
-);
+    if (cmd === "list_workspaces") {
+      return [
+        structuredClone(f3.projectA.cases.activeUnmerged.workspace),
+        structuredClone(f3.projectB.activeWorkspace),
+      ];
+    }
+    if (cmd === "workspace_health") {
+      return {
+        uncommitted: false, ahead: 1, behind: 0, conflict: false, conflictFiles: [],
+        mainOffBase: false, mainDirty: false, staleBase: false, readyToMerge: true,
+      };
+    }
+    if (cmd === "workspace_drift") return null;
+    if (cmd === "to_fetch_progress" || cmd === "to_fetch_progress_readonly") return [];
+    if (cmd === "journal_metrics_status") return { available: false, journalCount: 0 };
+    if (cmd === "match_dropped_paper") {
+      matchDroppedCalls += 1;
+      return { name: "a08-late-drop.pdf", matchedTitle: "late" };
+    }
+    if (cmd === "read_research_ledger") {
+      if (p.includes("项目 A") && slowLedgerGateOpen === false) return await slowLedgerA;
+      const abs = resolve(p);
+      return {
+        text: readFileSync(abs, "utf8"),
+        truncated: false,
+        revision: p.includes("项目 A") ? "rev-a-live" : "rev-b-1",
+      };
+    }
+    return null;
+  });
+  let slowLedgerGateOpen = false;
 
-test(
-  "【目标 · A08】F3 清单读到一半切到同名步骤的项目 B、旧项目 A 响应迟到：不串数据、不误开窗、不响应旧项目写操作",
-  { todo: "待 T04/T05 为台账读取与可写弹窗补齐切项目取消与迟到响应丢弃后转为必过" },
-  async () => {
-    const f3 = createF3WorkspacesFixture();
-    let resolveSlowLedgerA!: (value: { text: string; truncated: boolean; revision: string }) => void;
-    const slowLedgerA = new Promise<{ text: string; truncated: boolean; revision: string }>((r) => {
-      resolveSlowLedgerA = r;
+  try {
+    // 1. 不串数据：先打开项目 A，使其 read_research_ledger 处于在途挂起态，再切到同名步骤的项目 B
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: f3.projectA.cases.activeUnmerged.workspace.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(2);
+
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectB.root,
+          activeCwd: f3.projectB.activeWorkspace.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(4);
+
+    const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("任务与清单"),
+    );
+    if (tasksTab) await ui.act(async () => tasksTab.click());
+    assert.match(ui.host.textContent ?? "", /PROJ-B-ACTIVE-UNMERGED/);
+
+    // 此时旧项目 A 的慢台账响应迟到返回——严禁覆盖当前项目 B 的清单
+    slowLedgerGateOpen = true;
+    await ui.act(async () => {
+      resolveSlowLedgerA({
+        text: f3.projectA.cases.activeUnmerged.corpus.toFetchText,
+        truncated: false,
+        revision: "rev-a-late",
+      });
+    });
+    await ui.flush(4);
+
+    assert.doesNotMatch(
+      ui.host.textContent ?? "",
+      /PROJ-A-ACTIVE-UNMERGED/,
+      "迟到的旧项目 A 台账响应不得串进项目 B 视图",
+    );
+    assert.match(ui.host.textContent ?? "", /PROJ-B-ACTIVE-UNMERGED/);
+
+    // 2. 不误开窗：切回项目 A 后点「待获取全文」，在其目标重验挂起途中切去项目 B，迟到返回不得弹出项目 A 大窗
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: f3.projectA.cases.activeUnmerged.workspace.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(4);
+
+    let releaseOpenTargetA!: () => void;
+    gateConfigA = new Promise<void>((r) => {
+      releaseOpenTargetA = r;
+    });
+    const paywallBtnA = () =>
+      [...ui.host.querySelectorAll("button")].find((b) =>
+        (b.textContent ?? "").includes("待获取全文"),
+      )!;
+    await ui.act(async () => {
+      paywallBtnA().click();
     });
 
-    const ui = mountUiHarness(async (cmd, args) => {
-      const p = String(args.path ?? "");
-      if (cmd === "read_project_config") {
-        return p.includes("项目 B")
-          ? structuredClone(f3.projectB.configRead)
-          : structuredClone(f3.projectA.configRead);
-      }
-      if (cmd === "list_workspaces") {
-        return [
-          structuredClone(f3.projectA.cases.activeUnmerged.workspace),
-          structuredClone(f3.projectB.activeWorkspace),
-        ];
-      }
-      if (cmd === "read_research_ledger") {
-        if (p.includes("项目 A")) return await slowLedgerA;
-        return {
-          text: f3.projectB.activeCorpus.toFetchText,
-          truncated: false,
-          revision: "rev-b-1",
-        };
-      }
-      return null;
+    gateConfigA = null;
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectB.root,
+          activeCwd: f3.projectB.activeWorkspace.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(3);
+    await ui.act(async () => {
+      releaseOpenTargetA();
+    });
+    await ui.flush(4);
+    assert.equal(
+      ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)"),
+      null,
+      "切项目后旧项目的迟到开窗请求不得误弹出大窗",
+    );
+
+    // 3. 不响应旧项目写操作：在项目 A 打开待获取全文大窗，触发拖入写入前重验挂起期间切到项目 B，旧大窗立即关闭且零写入
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectA.root,
+          activeCwd: f3.projectA.cases.activeUnmerged.workspace.worktreePath,
+          active: true,
+        }),
+      );
+    });
+    await ui.flush(4);
+    await ui.act(async () => paywallBtnA().click());
+    await ui.flush(5);
+    assert.ok(ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)"));
+
+    let releaseWriteCheckA!: () => void;
+    gateConfigA = new Promise<void>((r) => {
+      releaseWriteCheckA = r;
+    });
+    await ui.act(async () => {
+      ui.emitDragDrop({
+        type: "drop",
+        position: { x: 400, y: 300 },
+        paths: [droppedPdf],
+      });
     });
 
-    try {
-      // 1. 先打开项目 A，使其 read_research_ledger 处于在途挂起态
-      await ui.act(async () => {
-        ui.root.render(
-          ui.createElement(ui.RightPaneResearchSignoff, {
-            projectRoot: f3.projectA.root,
-            activeCwd: f3.projectA.cases.activeUnmerged.workspace.worktreePath,
-            active: true,
-          }),
-        );
-      });
-      await ui.flush(2);
-
-      // 2. 立即切到拥有同名「文献检索」步的项目 B（项目 B 立即返回）
-      await ui.act(async () => {
-        ui.root.render(
-          ui.createElement(ui.RightPaneResearchSignoff, {
-            projectRoot: f3.projectB.root,
-            activeCwd: f3.projectB.activeWorkspace.worktreePath,
-            active: true,
-          }),
-        );
-      });
-      await ui.flush(4);
-
-      const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
-        (b.textContent ?? "").includes("任务与清单"),
+    gateConfigA = null;
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(ui.RightPaneResearchSignoff, {
+          projectRoot: f3.projectB.root,
+          activeCwd: f3.projectB.activeWorkspace.worktreePath,
+          active: true,
+        }),
       );
-      if (tasksTab) await ui.act(async () => tasksTab.click());
-      assert.match(ui.host.textContent ?? "", /PROJ-B-ACTIVE-UNMERGED/);
+    });
+    await ui.flush(3);
+    assert.equal(
+      ui.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)"),
+      null,
+      "切项目后旧项目的待获取全文大窗应立即关闭",
+    );
 
-      // 3. 此时旧项目 A 的慢响应迟到返回——严禁覆盖当前项目 B 的清单！
-      await ui.act(async () => {
-        resolveSlowLedgerA({
-          text: f3.projectA.cases.activeUnmerged.corpus.toFetchText,
-          truncated: false,
-          revision: "rev-a-late",
-        });
-      });
-      await ui.flush(4);
-
-      assert.doesNotMatch(
-        ui.host.textContent ?? "",
-        /PROJ-A-ACTIVE-UNMERGED/,
-        "迟到的旧项目 A 台账响应不得串进项目 B 视图",
-      );
-      assert.match(ui.host.textContent ?? "", /PROJ-B-ACTIVE-UNMERGED/);
-    } finally {
-      await ui.cleanup();
-      f3.cleanup();
-    }
-  },
-);
+    await ui.act(async () => {
+      releaseWriteCheckA();
+    });
+    await ui.flush(4);
+    assert.equal(matchDroppedCalls, 0, "切项目后的迟到写入重验返回后严禁再调用 match_dropped_paper");
+  } finally {
+    await ui.cleanup();
+    f3.cleanup();
+  }
+});
 
 test(
   "【目标 · A09】F3 四种工作区状态分别打开与编辑清单：未合入写对应副本，已保存写项目根，归档未采纳不当作已完成且旧副本哈希不变",

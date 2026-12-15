@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Checkbox, InlineNotice } from "./PageFrame";
 import { open } from "@tauri-apps/plugin-dialog";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type {
   HumanTaskStateDto,
@@ -127,9 +128,17 @@ export function useHumanTasks({
     }
     const unlisten = getCurrentWebviewWindow().onDragDropEvent((event) => {
       if (event.payload.type === "over") {
+        if (!canHandleDragDrop(event.payload.position)) {
+          setDropHover(null);
+          return;
+        }
         const row = hitRow(event.payload.position.x, event.payload.position.y);
         setDropHover(row?.dataset.humanTask ?? null);
       } else if (event.payload.type === "drop") {
+        if (!canHandleDragDrop(event.payload.position)) {
+          setDropHover(null);
+          return;
+        }
         const row = hitRow(event.payload.position.x, event.payload.position.y);
         setDropHover(null);
         const title = row?.dataset.humanTask;

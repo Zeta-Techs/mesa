@@ -571,6 +571,14 @@ export function createF1ReviewFixture(opts?: { isWindows?: boolean }): F1ReviewF
         }));
       }
       if (cmd === "journal_metrics_status") return { available: true, journalCount: 8 };
+      if (cmd === "lookup_journal_metrics") {
+        const queries = (rawArgs.queries as { venue?: string; doi?: string }[] | undefined) ?? [];
+        return queries.map((_q, idx) => ({
+          impactFactor: (12.0 + idx * 2.5).toFixed(1),
+          casQuartile: (idx % 2) + 1,
+          top: idx >= queries.length - 4,
+        }));
+      }
       if (cmd === "journal_metrics_lookup") {
         const names = (rawArgs.journals as string[] | undefined) ?? [];
         return Object.fromEntries(

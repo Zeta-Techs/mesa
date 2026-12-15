@@ -139,6 +139,64 @@ export function resolvePendingConfirmStepTarget(input: {
   };
 }
 
+export interface PaywallStepTarget {
+  projectRoot: string;
+  stepName: string;
+  workspaceName: string;
+  runStatus: StepRunStatus;
+  /** 未保存步骤（runStatus !== "done"）下的活跃工作区；已保存步骤（runStatus === "done"）为 undefined */
+  dataWs: WorkspaceDto | undefined;
+  commitToProject: boolean;
+  paywallTaskTitle: string | null;
+}
+
+/**
+ * 按与项目页 StepFlow 及 `resolvePendingConfirmStepTarget` 完全一致的规则定位检索步待获取全文清单目标：
+ * - `runStatus` 由 `deriveStepStatus` → `stepStatusToRunStatus` 派生；
+ * - `activeWs` 只取同项目且 `status === "active"` 的同名工作区；
+ * - `dataWs = runStatus === "done" ? undefined : activeWs`，`commitToProject = runStatus === "done"`。
+ */
+export function resolvePaywallStepTarget(input: {
+  projectRoot: string;
+  steps: readonly ProjectStepDto[];
+  workspaces: readonly WorkspaceDto[];
+  health: Record<string, WorkspaceHealthDto | undefined>;
+  drift?: Record<string, WorkspaceDriftDto | undefined>;
+  liveInputs?: RunOverviewInput[];
+  stepName?: string;
+  isWindows?: boolean;
+}): PaywallStepTarget | null {
+  const isWindows = input.isWindows ?? false;
+  const step = input.stepName
+    ? input.steps.find((s) => s.name === input.stepName)
+    : input.steps.find((s) => (s.humanTasks ?? []).some((h) => isPaywallTaskTitle(h.title)));
+  if (!step) return null;
+  const paywallTask = (step.humanTasks ?? []).find((h) => isPaywallTaskTitle(h.title));
+  if (!input.stepName && !paywallTask) return null;
+  const mine = input.workspaces.filter((w) => samePath(w.repoPath, input.projectRoot, isWindows));
+  const st = deriveStepStatus(
+    step,
+    mine,
+    input.health,
+    input.drift ?? {},
+    input.liveInputs ?? [],
+    isWindows,
+  );
+  const runStatus = stepStatusToRunStatus(st.key);
+  const activeWs = mine.find((w) => w.name === step.workspaceName && w.status === "active");
+  const commitToProject = runStatus === "done";
+  const dataWs = commitToProject ? undefined : activeWs;
+  return {
+    projectRoot: input.projectRoot,
+    stepName: step.name,
+    workspaceName: step.workspaceName,
+    runStatus,
+    dataWs,
+    commitToProject,
+    paywallTaskTitle: paywallTask?.title ?? null,
+  };
+}
+
 /** 某步骤台账/产物的唯一读源顺序（单一出处，消除 StepFlow / TaskCardsSection 分散判断）：
  *  - 未保存且存在活跃工作副本时：工作副本优先，回落项目根；
  *  - 已保存（done）或无活跃工作副本时：一律以项目根为准（不再误读旧工作副本）。 */

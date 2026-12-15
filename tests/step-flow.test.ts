@@ -11,6 +11,7 @@ import {
   isToFetchSkipped,
   missingToFetchCount,
   parseToFetchItems,
+  resolvePaywallStepTarget,
   resolvePendingConfirmStepTarget,
   reviewActionVisible,
   pickDiscussResume,
@@ -806,4 +807,78 @@ test("deriveStepStatus / resolvePendingConfirmStepTarget：项目页与聊天页
   assert.equal(unadoptedTarget?.runStatus, "pending");
   assert.equal(unadoptedTarget?.commitToProject, false);
   assert.equal(unadoptedTarget?.dataWs, undefined);
+});
+
+test("resolvePaywallStepTarget：定位待获取全文检索步并按未保存/已保存派生与 StepFlow 一致的 dataWs 和 commitToProject", () => {
+  const searchStep: ProjectStepDto = {
+    name: "文献检索与筛选",
+    workspaceName: "lit-search",
+    prompt: "检索并筛选",
+    humanTasks: [{ title: "下载付费墙文献全文", timing: "after" }],
+  };
+  const notesStep: ProjectStepDto = {
+    name: "文献精读与笔记",
+    workspaceName: "lit-notes",
+    prompt: "精读",
+  };
+  const baseWs: WorkspaceDto = {
+    id: "ws-paywall",
+    repoPath: "/proj/a",
+    repoName: "A",
+    name: "lit-search",
+    branch: "mesa/lit-search",
+    worktreePath: "/proj/a/.worktrees/lit-search",
+    baseBranch: "main",
+    portBase: 18000,
+    status: "active",
+    createdAt: "2026-12-14T00:00:00Z",
+    archivedAt: null,
+    mergedAt: null,
+    staleUpstream: null,
+    setupResult: null,
+  };
+  const cleanHealth: WorkspaceHealthDto = {
+    uncommitted: false,
+    ahead: 0,
+    behind: 0,
+    conflict: false,
+    conflictFiles: [],
+    mainOffBase: false,
+    mainDirty: false,
+    staleBase: false,
+    readyToMerge: false,
+  };
+
+  const activeTarget = resolvePaywallStepTarget({
+    projectRoot: "/proj/a",
+    steps: [notesStep, searchStep],
+    workspaces: [baseWs],
+    health: { "ws-paywall": { ...cleanHealth, ahead: 1, readyToMerge: true } },
+  });
+  assert.equal(activeTarget?.stepName, "文献检索与筛选");
+  assert.equal(activeTarget?.runStatus, "review");
+  assert.equal(activeTarget?.commitToProject, false);
+  assert.equal(activeTarget?.dataWs?.worktreePath, baseWs.worktreePath);
+  assert.equal(activeTarget?.paywallTaskTitle, "下载付费墙文献全文");
+
+  const savedWs: WorkspaceDto = { ...baseWs, mergedAt: "2026-12-14T10:00:00Z" };
+  const savedTarget = resolvePaywallStepTarget({
+    projectRoot: "/proj/a",
+    steps: [notesStep, searchStep],
+    workspaces: [savedWs],
+    health: { "ws-paywall": cleanHealth },
+  });
+  assert.equal(savedTarget?.runStatus, "done");
+  assert.equal(savedTarget?.commitToProject, true);
+  assert.equal(savedTarget?.dataWs, undefined);
+
+  assert.equal(
+    resolvePaywallStepTarget({
+      projectRoot: "/proj/a",
+      steps: [notesStep],
+      workspaces: [],
+      health: {},
+    }),
+    null,
+  );
 });

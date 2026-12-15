@@ -38,6 +38,7 @@ import {
   pickAlternateAccountForLimit,
 } from "../official-accounts";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { monoFallbackStack, terminalFontStack } from "../terminal-font";
 import { sendSystemNotification } from "../system-notification";
 import { installDomScrollRowReuse } from "../terminal-row-reuse";
@@ -4849,7 +4850,7 @@ export const TerminalView = memo(function TerminalView({
     // 拖放监听按各自坐标域区分，互不拦截）；多路径 shell 转义后空格拼接，
     // 不换行——只进输入框，避免误执行
     const unlistenDrop = getCurrentWebviewWindow().onDragDropEvent((event) => {
-      if (event.payload.type !== "drop") return;
+      if (event.payload.type !== "drop" || !canHandleDragDrop(event.payload.position)) return;
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0) return; // display:none 的隐藏标签 rect 全 0
       const scale = window.devicePixelRatio || 1;

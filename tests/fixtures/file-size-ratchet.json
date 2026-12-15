@@ -82,7 +82,7 @@
     "src/components/ReaderOverlay.tsx": 3000,
     "src/components/RightPaneOverview.tsx": 3000,
     "src/components/ScheduleSection.tsx": 3000,
-    "src/components/StepFlow.tsx": 6900,
+    "src/components/StepFlow.tsx": 5750,
     "src/components/TaskCardsSection.tsx": 3000,
     "src/components/TerminalStatusBar.tsx": 3000,
     "src/components/WorkspaceReviewView.tsx": 5050,
