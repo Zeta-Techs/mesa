@@ -497,4 +497,23 @@ cargo test project_assistant
 3. 研讨并入协作桌「独立会审」（一位主控 + 两位盲审，12-15 已定）。旧研讨入口在 T16 验收后退，历史记录保留可读。
 4. 专家团 / 负责人界面改为研究模板与协作预设。绑定槽不动，授权清单、每天最多 3 张自动单等上限原样挂到「任务级偏好」。
 
+### R0 基线记录
+
+- **用例与夹具文件**：
+  - `tests/research-main-chat-fixtures.ts`：按 §11 在系统临时目录派生 F1、F3 夹具与绑定磁盘读写的 Tauri `invoke` 桩（不改 `tests/fixtures/`，用完即删）。
+  - `tests/research-main-chat-baseline.test.ts`：包含 A01 夹具自检、5 条必过现状基线用例，以及 8 条以 `node:test` `todo` 挂载真实断言的目标行为用例（覆盖 A02、A05、A06、A07 含拖放仲裁、A08、A09、A10、A11 的可自动化部分）。
+- **现状基线与改变时点**：
+
+| 现状基线（已在 `tests/research-main-chat-baseline.test.ts` 钉死） | 何时改变 |
+|---|---|
+| 右栏「待确认文献 / 待获取全文」按钮点击后写入 `stepListOpenReq`、`selectProjectReq`、`projectFocusReq` 并调用 `setPage("workspaces")` 跳去项目档案页 | **T04**（T04a / T04b 原地开大窗并移除绕行请求后改变） |
+| 同一份 F1 `papers/to-fetch.md` 在三套口径下数字不一（右栏 `parseSimpleToFetch` 算得 11、StepFlow 纯文本 `missingToFetchCount` 算得 9、`missingToFetchWithFiles` 对照 `papers/` 算得 8），且右栏读取「当前选中步」工作区而非检索步，切到精读步即漏读未合入检索副本 | **T05**（统一同源口径并固定锚定检索步读源后改变） |
+| `openProjectMain` 在 `run_list` 失败（被 `.catch(() => [])` 吞成空数组）或冷启动 `sessions` 尚未扫描完时均直接新建空白主对话；连续点击项目名未合并在途请求，会发出多次 `run_list` 与新建请求 | **T02**（等待会话扫描、合并并发点击、区分未找到与读取失败并提供重试后改变） |
+| StepFlow 待获取全文大窗点「跳过」只写 `ccode.toFetchSkipped.v1:<项目根>` 的 `localStorage`，不触发后端写命令、不改盘上 `papers/to-fetch.md` | **T05**（通过后端命令写入 `to-fetch.md` 的 `[仅摘要]` 前缀并兼容旧 `localStorage` 后改变） |
+| `resolveLedgerReadRoots / resolveLedgerWriteRoot` 在 F3 四种工作区状态（仅活跃未合入写副本并按 `[副本, 项目根]` 读；已保存保留副本、已保存并归档、归档未采纳均写项目根且只读 `[项目根]`）及中文、空格、盘符大小写、跨盘工作区路径变体下严格隔离 | **T05 后保持不变**（R12 读写根护栏长期保留；右栏将「归档未采纳」误显为「已保存进项目根」与迟到台账响应串项目的问题在 T04/T05 按 A08、A09 修正） |
+
+- **F1 / F3 构造方式**：
+  - **F1（`createF1ReviewFixture`）**：`mkdtempSync` 下创建项目根 `alkaline-her-review`（`.ccode/project.toml` + `papers/` 下 88 份最小 PDF `f1-inc-001.pdf`～`f1-inc-088.pdf`）、活跃未合入且 `readyToMerge=true` 的检索工作区 `worktrees/lit-search`（1 份待审报告 `papers/screening.md`，无额外收件箱待办；`papers/included.json` 共 312 条 = 96 `included` + 204 `excluded` + 12 `pending` 含 4 篇未报告测试时长；`papers/to-fetch.md` 含 1 条 `✓`、1 条 `[已补]`、1 条已落盘 `papers/f1-inc-088.pdf` 但未打勾、8 条真缺全文，以及 `---` 分隔线后 1 条跟进引用线索）和活跃精读工作区 `worktrees/lit-notes`，配齐主对话历史 `RunDto` / `SessionMetaDto`。
+  - **F3（`createF3WorkspacesFixture`）**：在含中文与空格的临时目录下建立均含同名「文献检索」（`workspaceName="lit-search"`）步骤的项目 A 与项目 B；项目 A 同时准备项目根及 `activeUnmerged`（活跃未合入）、`savedKeepCopy`（已保存保留副本）、`savedArchived`（已保存并归档）、`archivedUnadopted`（归档未采纳）四个工作区目录，项目 B 准备项目根与活跃副本，7 处目录各自写入带唯一标签的 6 件台账文件并记录初始 SHA-256 哈希，另导出正反斜杠、Windows 盘符大小写翻转与跨盘工作区路径样本。
+
 
