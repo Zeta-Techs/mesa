@@ -32,6 +32,7 @@ import {
   type SignoffTargetLock,
 } from "../research-signoff";
 import { toast } from "../toast";
+import { useAppStore } from "../store";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
@@ -104,6 +105,7 @@ export default function RightPaneResearchSignoff({
   const sciDiffs = receipt?.sciDiffs ?? [];
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCheckIds, setSelectedCheckIds] = useState<ReadonlySet<string>>(() => new Set());
   const [reworkNote, setReworkNote] = useState("");
   const [adopting, setAdopting] = useState(false);
@@ -123,6 +125,7 @@ export default function RightPaneResearchSignoff({
         invoke<WorkspaceDto[]>("list_workspaces"),
       ]);
       if (cancelled()) return;
+      setLoadError(null);
       setCfgRead(read);
       const mine = wsList.filter((w) => samePath(w.repoPath, projectRoot, IS_WINDOWS));
       setWorkspaces(mine);
@@ -131,16 +134,19 @@ export default function RightPaneResearchSignoff({
       setSelectedStepName((prev) => prev || initialStep?.name || "当前工作区");
       setLoadedProjectRoot(projectRoot);
     } catch (reason) {
-      if (!cancelled()) setVerifyError(`无法加载项目与工作区：${String(reason)}`);
+      if (!cancelled()) setLoadError(`无法加载项目与工作区：${String(reason)}`);
     }
   }
 
+  // 每次切回本栏或项目登记变化都重读步骤与工作区：后开的步骤副本、刚保存的步骤要能立刻看到；
+  // 已锁定的签字对象不受重读影响（锁只在为空时才建）
+  const projectsVersion = useAppStore((s) => s.projectsVersion);
   useEffect(() => {
-    if (!active || loadedProjectRoot) return;
+    if (!active) return;
     let cancelled = false;
     void loadProjectState(() => cancelled);
     return () => { cancelled = true; };
-  }, [projectRoot, active, loadedProjectRoot]);
+  }, [projectRoot, active, projectsVersion]);
 
   const activeStep = useMemo(
     () => cfgRead?.config.steps.find((s) => s.name === selectedStepName) ?? cfgRead?.config.steps[0] ?? null,
@@ -248,6 +254,7 @@ export default function RightPaneResearchSignoff({
 
   function relockToStep(stepName: string) {
     if (verifying || adopting) return;
+    setVerifyError(null);
     setSelectedStepName(stepName);
     const step = cfgRead?.config.steps.find((s) => s.name === stepName);
     const ws = step
@@ -513,6 +520,12 @@ export default function RightPaneResearchSignoff({
               {lock?.dataWsPath ? "隔离副本" : "项目根"}（切换其他对话栏不漂移）
             </p>
           </div>
+
+          {loadError && (
+            <div className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text">
+              {loadError}
+            </div>
+          )}
 
           {verifyError && (
             <div className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text">
