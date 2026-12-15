@@ -647,6 +647,8 @@ impl McpSession {
         }
 
         let root = Path::new(&self.project_root);
+        // 读-改-写档案卡持项目配置锁，防与编辑器保存等并发写互相覆盖
+        let cfg_guard = crate::projects::project_config_lock(root)?;
         let mut cfg = crate::projects::read_config_at(root).config;
         let previous_settings = cfg.settings.clone();
 
@@ -695,6 +697,7 @@ impl McpSession {
         }
 
         crate::projects::write_config_at(root, &cfg)?;
+        drop(cfg_guard);
 
         match &mut self.proposals.settings_applied {
             Some(prev) => {

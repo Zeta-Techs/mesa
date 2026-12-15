@@ -633,7 +633,11 @@ fn register_at(
     }
     let id = match toml_id {
         Some(pid) => pid,
-        None => ensure_project_id_at(path)?,
+        None => {
+            // 补 id 是档案卡读改写：与编辑器保存同持项目配置锁，锁内复查防并发各写一个 id
+            let _guard = project_config_lock(path)?;
+            ensure_project_id_at(path)?
+        }
     };
     // 重复注册：保留 created_at，更新 name 与 last_opened_at
     conn.execute(
@@ -2839,27 +2843,6 @@ fn read_project_status_sync(path: String) -> Result<ProjectStatusDto, String> {
     Ok(read_project_status_at(&root))
 }
 
-static PROJECT_CONFIG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub(crate) struct ProjectConfigGuard {
-    _process: std::sync::MutexGuard<'static, ()>,
-    _file: fs::File,
-}
-
-pub(crate) fn project_config_lock(root: &Path) -> Result<ProjectConfigGuard, String> {
-    let process = PROJECT_CONFIG_MUTEX.lock().map_err(|_| "项目配置锁失效")?;
-    let canonical = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
-    let key = format!(
-        "project-{:x}",
-        md5::compute(crate::paths::path_key(&canonical.to_string_lossy()))
-    );
-    let file = crate::storage::config_lock(&key)?;
-    Ok(ProjectConfigGuard {
-        _process: process,
-        _file: file,
-    })
-}
-
 pub(crate) fn write_config_at(project: &Path, config: &ProjectConfigDto) -> Result<(), String> {
     write_config_at_checked(project, config, None).map(|_| ())
 }
@@ -3025,6 +3008,8 @@ pub async fn append_step_draft(
     tauri::async_runtime::spawn_blocking(move || {
         let root =
             ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
+        // 草稿读-改-写与任务书保存串行，防两路追加互相覆盖
+        let _guard = project_config_lock(&root)?;
         append_step_draft_at(&root, &step_name, &heading, &content)
     })
     .await
@@ -3237,6 +3222,7 @@ pub(crate) fn create_task_card_at(
     if name.is_empty() {
         return Err("卡片名不能为空".into());
     }
+    let _guard = project_config_lock(root)?;
     let mut tasks = task_cards_at(root);
     if tasks.iter().any(|t| t.name == name) {
         return Err(format!("已存在同名卡片「{name}」"));
@@ -3261,6 +3247,7 @@ fn rename_task_card_at(root: &Path, task_id: &str, new_name: &str) -> Result<(),
     if new_name.is_empty() {
         return Err("卡片名不能为空".into());
     }
+    let _guard = project_config_lock(root)?;
     let mut tasks = task_cards_at(root);
     if tasks.iter().any(|t| t.id != task_id && t.name == new_name) {
         return Err(format!("已存在同名卡片「{new_name}」"));
@@ -3273,6 +3260,7 @@ fn rename_task_card_at(root: &Path, task_id: &str, new_name: &str) -> Result<(),
 }
 
 fn delete_task_card_at(root: &Path, task_id: &str) -> Result<(), String> {
+    let _guard = project_config_lock(root)?;
     let mut tasks = task_cards_at(root);
     let before = tasks.len();
     tasks.retain(|t| t.id != task_id);
@@ -4443,10 +4431,11 @@ pub async fn update_lit_watch_filter(
     tauri::async_runtime::spawn_blocking(move || {
         let root =
             ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        // 读-改-原子写；全空筛选归一为 None（toml 不留空段）
-        let mut cfg = read_config_at(&root).config;
-        cfg.lit_watch_filter = filter.filter(|f| !f.is_inert());
-        write_config_at(&root, &cfg)
+        // 持锁读-改-原子写；全空筛选归一为 None（toml 不留空段）
+        update_config_at(&root, |cfg| {
+            cfg.lit_watch_filter = filter.filter(|f| !f.is_inert());
+            Ok((true, ()))
+        })
     })
     .await
     .map_err(|e| format!("更新文献筛选失败: {e}"))?
@@ -4459,28 +4448,29 @@ pub(crate) fn update_step_skills_at(
     step_name: &str,
     skills: Vec<String>,
 ) -> Result<(), String> {
-    let mut cfg = read_config_at(root).config;
-    let step = cfg
-        .steps
-        .iter_mut()
-        .find(|s| s.name == step_name)
-        .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
-    let previous = step.skills.clone();
-    // 归一：去空白、去空项、保序去重
-    let mut seen = std::collections::HashSet::new();
-    step.skills = skills
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && seen.insert(s.clone()))
-        .collect();
-    step.required_skills
-        .retain(|skill| step.skills.contains(skill));
-    for skill in &step.skills {
-        if !previous.contains(skill) && !step.required_skills.contains(skill) {
-            step.required_skills.push(skill.clone());
+    update_config_at(root, |cfg| {
+        let step = cfg
+            .steps
+            .iter_mut()
+            .find(|s| s.name == step_name)
+            .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
+        let previous = step.skills.clone();
+        // 归一：去空白、去空项、保序去重
+        let mut seen = std::collections::HashSet::new();
+        step.skills = skills
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+            .collect();
+        step.required_skills
+            .retain(|skill| step.skills.contains(skill));
+        for skill in &step.skills {
+            if !previous.contains(skill) && !step.required_skills.contains(skill) {
+                step.required_skills.push(skill.clone());
+            }
         }
-    }
-    write_config_at(root, &cfg)
+        Ok((true, ()))
+    })
 }
 
 #[tauri::command]
@@ -4743,6 +4733,8 @@ pub async fn write_task_draft(
     tauri::async_runtime::spawn_blocking(move || {
         let root =
             ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
+        // revision 比对与写回在同一把锁内完成，CAS 才成立
+        let _guard = project_config_lock(&root)?;
         write_task_draft_at(&root, &step_name, &content, expected_revision.as_deref())
     })
     .await
@@ -5436,20 +5428,22 @@ pub(crate) fn append_pipeline_steps_at_with_submission(
 /// 选 true：同时清空步骤表（否则步进器还在），投稿元数据一并拿掉；
 /// 资源、笔记、课题主题、工作区目录都不动。
 pub(crate) fn set_pipeline_opt_out_at(root: &Path, opt_out: bool) -> Result<(), String> {
-    let mut cfg = read_config_at(root).config;
-    cfg.pipeline_opt_out = opt_out;
-    if opt_out {
-        cfg.steps.clear();
-        cfg.submission_mode = None;
-        cfg.submission_round = None;
-    }
-    write_config_at(root, &cfg)
+    update_config_at(root, |cfg| {
+        cfg.pipeline_opt_out = opt_out;
+        if opt_out {
+            cfg.steps.clear();
+            cfg.submission_mode = None;
+            cfg.submission_round = None;
+        }
+        Ok((true, ()))
+    })
 }
 
 pub(crate) fn set_work_mode_at(root: &Path, mode: &str) -> Result<(), String> {
-    let mut cfg = read_config_at(root).config;
-    cfg.work_mode = normalize_work_mode(mode);
-    write_config_at(root, &cfg)
+    update_config_at(root, |cfg| {
+        cfg.work_mode = normalize_work_mode(mode);
+        Ok((true, ()))
+    })
 }
 
 #[tauri::command]
@@ -5472,6 +5466,9 @@ pub async fn set_pipeline_opt_out(project_root: String, opt_out: bool) -> Result
     .await
     .map_err(|e| format!("更新研究流程标记失败: {e}"))?
 }
+
+mod config_lock;
+pub(crate) use config_lock::{project_config_lock, update_config_at};
 
 #[cfg(test)]
 mod tests;

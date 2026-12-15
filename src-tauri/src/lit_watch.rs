@@ -1468,14 +1468,13 @@ pub(crate) fn replay_pending_registrations(root: &Path) {
         return;
     }
     let result = (|| -> Result<(), String> {
-        let mut cfg = crate::projects::read_config_at(root).config;
-        let mut changed = false;
-        for row in &rows {
-            changed |= upsert_paper_resource(&mut cfg, &row.path, &row.name, &row.note, true);
-        }
-        if changed {
-            crate::projects::write_config_at(root, &cfg)?;
-        }
+        crate::projects::update_config_at(root, |cfg| {
+            let mut changed = false;
+            for row in &rows {
+                changed |= upsert_paper_resource(cfg, &row.path, &row.name, &row.note, true);
+            }
+            Ok((changed, ()))
+        })?;
         // 回放成功即清账（目标 PDF 已不在的行也一并清——upsert 只是无害的清单行）
         write_text_inside(root, PENDING_REGISTRATIONS_REL, "[]\n")?;
         Ok(())
@@ -1509,16 +1508,15 @@ fn register_pdf(
         stem.clone()
     };
     let note = doi_note(doi);
-    let mut cfg = crate::projects::read_config_at(root).config;
-    let changed = upsert_paper_resource(&mut cfg, &rel, &display, &note, is_usable_paper_title(identity));
-    if changed {
-        // 相位感知（2026-10-13）：项目有 active/creating 工作区（流程进行中）时不写
-        // project.toml——那会弄脏主仓拦住合并；改记 gitignored 待登记台账，收尾回放。
-        if crate::workspaces::project_has_active_workspace(root) {
-            defer_pdf_registration(root, &rel, &display, &note)?;
-        } else {
-            crate::projects::write_config_at(root, &cfg)?;
-        }
+    // 相位感知（2026-10-13）：项目有 active/creating 工作区（流程进行中）时不写
+    // project.toml——那会弄脏主仓拦住合并；改记 gitignored 待登记台账，收尾回放。
+    let defer = crate::workspaces::project_has_active_workspace(root);
+    let needs_defer = crate::projects::update_config_at(root, |cfg| {
+        let changed = upsert_paper_resource(cfg, &rel, &display, &note, is_usable_paper_title(identity));
+        Ok((changed && !defer, changed && defer))
+    })?;
+    if needs_defer {
+        defer_pdf_registration(root, &rel, &display, &note)?;
     }
     Ok(DownloadedPaperDto {
         path: target.to_string_lossy().into_owned(),
@@ -1620,18 +1618,17 @@ fn rename_generic_duplicate(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut cfg = crate::projects::read_config_at(root).config;
-    let mut changed = false;
-    for r in cfg.resources.iter_mut() {
-        if r.path == old_rel {
-            r.path = new_rel.clone();
-            r.name = new_stem.clone();
-            changed = true;
+    crate::projects::update_config_at(root, |cfg| {
+        let mut changed = false;
+        for r in cfg.resources.iter_mut() {
+            if r.path == old_rel {
+                r.path = new_rel.clone();
+                r.name = new_stem.clone();
+                changed = true;
+            }
         }
-    }
-    if changed {
-        crate::projects::write_config_at(root, &cfg)?;
-    }
+        Ok((changed, ()))
+    })?;
     Ok(Some(target))
 }
 

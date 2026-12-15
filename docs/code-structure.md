@@ -2158,6 +2158,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
   host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 按版本和二进制摘要选用 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；authoring.rs 边算边写三级诚实隔离、冻结脚本副本与防误操作 PATH 提醒桩；artifacts.rs CheckpointReceipt 校验、原生 clonefile/reflink、attempt_artifact_refs 关联表与 ManagedScratch 人工精确清理；remote_ssh.rs 纯 Rust 静态 ~/.ssh/config 解析、源配置摘要锁、0600 最小 -F 配置、10 秒只读体检、跳板别名展开与 CLI 漂移诊断；remote_agent.rs 在测试中验证远端代理协议和 remote-inbox 复核，远端托管待实机联调；tests.rs / tests_m4b.rs / tests_m4c.rs 全套红队矩阵（R14–R20）
   workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
+  projects/config_lock.rs   # 项目档案卡写锁（2026-12-15 自 projects.rs 外抽）：project_config_lock 进程互斥 + OS 文件锁；update_config_at 持锁读-改-写，lit_watch / 项目助手改设置 / 步骤技能 / 工作方式等档案卡写回统一走它，调用方不得已持锁
   sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。
                              # 2026-11-03：核验文件分三种来源 CheckSource（内置脚本固定文件 / pack- 任务包脚本：检查器记成文件名、通过降待判断 / 其余 Agent）；
