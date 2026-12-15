@@ -6,6 +6,7 @@
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "./hotkeys.ts";
+import { samePath } from "./path-utils.ts";
 import { openPeerCount } from "./peek.ts";
 import { appendUpstreamAcceptance, type UpstreamAcceptance } from "./research-acceptance.ts";
 import { resolveSearchStepWorkspace } from "./research-checklist.ts";
@@ -18,6 +19,7 @@ import {
 } from "./step-decisions.ts";
 import { renderTaskMd, type UpstreamStepDecisions } from "./task-md.ts";
 import { ensureDiscussSections, upsertPendingSettingsSection } from "./task-md-sections.ts";
+import { lineDiff } from "./tool-activity.ts";
 import type {
   ArtifactEntryDto,
   KnowledgeForAiDto,
@@ -47,6 +49,48 @@ export interface PreviewTaskDraftResult {
   revision: string | null;
   /** true = 磁盘上已有非空且非桩稿的正文；false = 当前返回的是模板只读拼装稿 */
   hasBody: boolean;
+}
+
+export interface TaskDraftHistoryEntryDto {
+  id: string;
+  seq: number;
+  createdAt: string;
+  /** `seed` | `manual` | `override` | `adopt` | `withdraw` | `undo` | `external` */
+  source: string;
+  revision: string | null;
+  proposalId?: string | null;
+  proposalReason?: string | null;
+  restoredFromSeq?: number | null;
+}
+
+export interface TaskDraftHistoryDto {
+  entries: TaskDraftHistoryEntryDto[];
+  canUndo: boolean;
+  currentRevision: string | null;
+  previousText: string | null;
+}
+
+export interface TaskProposalDto {
+  id: string;
+  section: string;
+  op: "add" | "replace" | "remove";
+  before?: string | null;
+  after?: string | null;
+  reason: string;
+  createdAt: string;
+  status: "pending" | "adopted" | "ignored" | "withdrawn";
+  updatedAt?: string | null;
+}
+
+export interface ResolveTaskProposalResultDto {
+  draft: TaskDraftDto;
+  proposals: TaskProposalDto[];
+  history: TaskDraftHistoryDto;
+}
+
+export interface UndoTaskDraftResultDto {
+  draft: TaskDraftDto;
+  history: TaskDraftHistoryDto;
 }
 
 /** 兜底草稿相对路径（仅在测试桩未返回 `relPath` 时回退，正式后端一律以 `TaskDraftDto.relPath` 为准） */
@@ -312,6 +356,7 @@ export async function seedTaskDraftIfEmpty(
     stepName: step.name,
     content: ensureDiscussSections(resolveTaskMdSource(raw, assembled)),
     expectedRevision: cur?.revision ?? null,
+    source: "seed",
   });
   if (saved?.relPath) {
     opts?.onResolvedRelPath?.(saved.relPath);
@@ -447,4 +492,75 @@ export function summarizeTaskDraftForRead(markdown: string): {
     summaryMarkdown: picked.join("\n").trim(),
     truncated: skippedSections > 0,
   };
+}
+
+/** 任务书历史记录来源的中文展示标签 */
+export function formatTaskHistorySourceLabel(source: string): string {
+  switch (source) {
+    case "seed":
+      return "初始化草稿";
+    case "manual":
+      return "手动保存";
+    case "override":
+      return "冲突覆盖";
+    case "adopt":
+      return "采用提议";
+    case "withdraw":
+      return "撤回提议";
+    case "undo":
+      return "撤销";
+    case "external":
+      return "对话直接写入";
+    default:
+      return source;
+  }
+}
+
+/** 定位步骤当前未合入的活跃工作区（存在且根下有 `TASK.md` 时，右栏区分「执行中的版本」与「下轮草稿」） */
+export function findActiveExecutingWorkspace(
+  step: Pick<ProjectStepDto, "name" | "workspaceName">,
+  workspaces: readonly WorkspaceDto[],
+  projectRoot: string,
+  isWindows = false,
+): WorkspaceDto | null {
+  const targetWsName = (step.workspaceName?.trim() || step.name.trim());
+  if (!targetWsName) return null;
+  return (
+    workspaces.find(
+      (w) =>
+        samePath(w.repoPath, projectRoot, isWindows) &&
+        w.name === targetWsName &&
+        w.status === "active" &&
+        !w.mergedAt,
+    ) ?? null
+  );
+}
+
+/** 计算最近一次快照与上一份快照之间的行级差异（只高亮最近一次变化） */
+export function computeRecentSnapshotChanges(
+  previousText: string | null | undefined,
+  currentText: string,
+): {
+  addedLines: string[];
+  removedLines: string[];
+} {
+  if (previousText == null) {
+    return { addedLines: [], removedLines: [] };
+  }
+  const normPrev = previousText.replace(/\r\n?/g, "\n");
+  const normCurr = currentText.replace(/\r\n?/g, "\n");
+  if (normPrev === normCurr) {
+    return { addedLines: [], removedLines: [] };
+  }
+  const diff = lineDiff(normPrev, normCurr, { context: 0 });
+  const addedLines: string[] = [];
+  const removedLines: string[] = [];
+  for (const item of diff) {
+    if (item.op === "+" && item.text.trim().length > 0) {
+      addedLines.push(item.text);
+    } else if (item.op === "-" && item.text.trim().length > 0) {
+      removedLines.push(item.text);
+    }
+  }
+  return { addedLines, removedLines };
 }

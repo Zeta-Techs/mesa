@@ -221,6 +221,7 @@ mod official_login;
 mod screen_capture;
 mod session_secrets;
 mod system_permissions;
+mod task_drafts;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -1098,7 +1099,7 @@ pub fn run() {
             projects::read_project_status,
             projects::write_project_config,
             projects::update_step_skills,
-            projects::read_task_draft,
+            task_drafts::read_task_draft,
             projects::append_step_draft,
             projects::discover_resources,
             projects::ensure_git_repo,
@@ -1207,7 +1208,12 @@ pub fn run() {
             coding::coding_open_pr,
             coding::git_is_repo,
             projects::fuse_card_into_draft,
-            projects::write_task_draft,
+            task_drafts::write_task_draft,
+            task_drafts::task_draft_history,
+            task_drafts::undo_task_draft,
+            task_drafts::read_task_proposals,
+            task_drafts::resolve_task_proposal,
+            task_drafts::read_workspace_task_md,
             projects::list_task_cards,
             projects::create_task_card,
             projects::rename_task_card,

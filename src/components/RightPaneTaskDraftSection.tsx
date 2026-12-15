@@ -3,26 +3,36 @@ import { invoke } from "@tauri-apps/api/core";
 import { FileText, MessageCircle, Pencil, RefreshCw } from "lucide-react";
 import { discussOpeningPrompt } from "../discuss-prompt";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathKey, pathWithin, samePath } from "../path-utils";
 import { isSettingPlaceholder } from "../project-context";
+import type { RunOverviewInput } from "../run-overview";
 import { isTaskMdStub } from "../step-decisions";
+import { useAppStore } from "../store";
 import {
+  computeRecentSnapshotChanges,
   fallbackDraftRelPath,
+  findActiveExecutingWorkspace,
   notifyTaskDraftChanged,
   pickFocusTaskDraftStep,
   previewTaskDraft,
   seedTaskDraftIfEmpty,
   subscribeTaskDraftChanged,
   summarizeTaskDraftForRead,
+  type ResolveTaskProposalResultDto,
+  type TaskDraftHistoryDto,
+  type TaskProposalDto,
+  type UndoTaskDraftResultDto,
 } from "../task-draft-ops";
 import type { ProjectConfigDto, TaskDraftDto, WorkspaceDto } from "../types";
+import { useTaskDraftEditor } from "../use-task-draft-editor";
 import ChatMarkdown from "./ChatMarkdown";
 import { confirmDialog } from "./ConfirmDialog";
 import { primaryActionClass, secondaryActionClass } from "./PageFrame";
-import TaskDraftConflictCompare, {
-  isTaskDraftConflictError,
-  type TaskDraftConflictState,
-} from "./TaskDraftConflictCompare";
+import TaskDraftConflictCompare from "./TaskDraftConflictCompare";
+import {
+  TaskDraftProposalsHistoryPanel,
+  TaskDraftRecentDiffStrip,
+} from "./TaskDraftProposalsHistory";
 
 interface ReadSnapshot {
   stepName: string;
@@ -40,17 +50,41 @@ interface EditSnapshot {
   revision: string | null;
   fromTemplate: boolean;
   previewMode: boolean;
-  saving: boolean;
-  error: string | null;
+}
+
+type TaskbookViewTab = "executing" | "draft";
+
+function formatInvokeError(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  return String(reason ?? "操作失败");
+}
+
+function collectBusyProjectRunTokens(
+  inputs: readonly RunOverviewInput[],
+  projectRoot: string,
+): Set<string> {
+  const tokens = new Set<string>();
+  const pKey = pathKey(projectRoot, IS_WINDOWS);
+  const mainPrefix = `project-main:${pKey}`;
+  for (const r of inputs) {
+    if (!r.running || r.shell) continue;
+    const belongs =
+      Boolean(r.reuseKey && r.reuseKey.startsWith(mainPrefix)) ||
+      Boolean(r.cwd && pathWithin(r.cwd, projectRoot, IS_WINDOWS));
+    if (!belongs) continue;
+    tokens.add(`proc:${r.tabId}`);
+    if (r.attention === "working") {
+      tokens.add(`turn:${r.tabId}`);
+    }
+  }
+  return tokens;
 }
 
 /**
- * 主对话右栏「任务与清单」内页的「任务书」阅读与编辑区块（T08a，对应 §06.B，验收 A18）：
- * - 默认定位当前焦点步骤（套完模板即 S04 邀请卡所在的 `steps[0]`，否则为第一个未开工步骤），支持按需切步查看；
- * - 草稿尚未生成时显示「尚未生成，点一起讨论或编辑时生成」，读取与展开预览全程 0 次写盘；
- * - 已有正文时默认展示简洁阅读版，可一键展开/收起完整 `TASK.md`；
- * - 点「编辑」进入内联编辑态，保存携带读取时的 `expectedRevision` 走 `write_task_draft` CAS；
- *   若另一窗口已先行修改，保留用户本地文字并弹出 `TaskDraftConflictCompare` 左右差异对照。
+ * 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、模型提议裁决、改动历史与双版本标签区块（T08a / T08b，验收 A18、A19）：
+ * - 焦点步骤有未合入活跃工作区且工作区根下存在 `TASK.md` 时，展示「执行中的版本」（只读）与「下轮草稿」（可编辑，绝不改工作区 `TASK.md`）双标签；
+ * - 模型推断与额外边界经 `.ccode/local/task-proposals/<工作区名>.json` 展示为「提议修改」（原文与建议左右对照），支持逐条采用、忽略、撤回；
+ * - 每次写入与外部模型直接改写均记录历史快照，支持连续 CAS 撤销，并在阅读版按快照差异轻微高亮最近一次变化。
  */
 export default function RightPaneTaskDraftSection({
   projectRoot,
@@ -79,6 +113,14 @@ export default function RightPaneTaskDraftSection({
     return defaultFocusStep;
   }, [steps, manualStepName, defaultFocusStep]);
 
+  const activeWorkspace = useMemo(
+    () =>
+      focusStep
+        ? findActiveExecutingWorkspace(focusStep, workspaces, projectRoot, IS_WINDOWS)
+        : null,
+    [focusStep, workspaces, projectRoot],
+  );
+
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [readSnap, setReadSnap] = useState<ReadSnapshot | null>(null);
@@ -87,19 +129,55 @@ export default function RightPaneTaskDraftSection({
   const [discussBusy, setDiscussBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const [executingTaskMd, setExecutingTaskMd] = useState<string | null>(null);
+  const [executingExpanded, setExecutingExpanded] = useState(false);
+  const [viewTab, setViewTab] = useState<TaskbookViewTab>("draft");
+
+  const [proposals, setProposals] = useState<TaskProposalDto[]>([]);
+  const [proposalsError, setProposalsError] = useState<string | null>(null);
+  const [proposalBusyId, setProposalBusyId] = useState<string | null>(null);
+
+  const [historySnap, setHistorySnap] = useState<TaskDraftHistoryDto | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [undoBusy, setUndoBusy] = useState(false);
+
   const [editSnap, setEditSnap] = useState<EditSnapshot | null>(null);
-  const [conflict, setConflict] = useState<TaskDraftConflictState | null>(null);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [loadingDisk, setLoadingDisk] = useState(false);
 
   const currentProjectRef = useRef(projectRoot);
   currentProjectRef.current = projectRoot;
   const prevProjectRef = useRef(projectRoot);
   const editSnapRef = useRef(editSnap);
   editSnapRef.current = editSnap;
+  const focusStepRef = useRef(focusStep);
+  focusStepRef.current = focusStep;
+  const activeWsRef = useRef(activeWorkspace);
+  activeWsRef.current = activeWorkspace;
+  const hadExecutingForStepRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
   const fullSeqRef = useRef(0);
-  const saveSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+
+  const editor = useTaskDraftEditor({
+    projectRoot,
+    onSaved: ({ stepName, submittedText, saved }) => {
+      const trimmed = submittedText.trim();
+      const hasBody = Boolean(trimmed && !isTaskMdStub(trimmed));
+      const stepMeta = steps.find((s) => s.name === stepName) ?? {
+        name: stepName,
+        workspaceName: "",
+      };
+      setReadSnap({
+        stepName,
+        relPath: saved?.relPath || readSnap?.relPath || fallbackDraftRelPath(stepMeta),
+        rawText: submittedText,
+        fullText: null,
+        revision: saved?.revision ?? null,
+        hasBody,
+      });
+      setEditSnap(null);
+      void refreshHistoryAndProposalsOnly(stepName);
+    },
+  });
 
   // 切换项目时立即清空旧项目编辑态与在途读写请求
   useEffect(() => {
@@ -107,23 +185,66 @@ export default function RightPaneTaskDraftSection({
       prevProjectRef.current = projectRoot;
       loadSeqRef.current += 1;
       fullSeqRef.current += 1;
-      saveSeqRef.current += 1;
+      mutationSeqRef.current += 1;
+      hadExecutingForStepRef.current = null;
+      editor.resetEditorConflict();
       setManualStepName(null);
       setReadSnap(null);
       setLoadError(null);
       setActionError(null);
       setExpanded(false);
+      setExecutingTaskMd(null);
+      setExecutingExpanded(false);
+      setViewTab("draft");
+      setProposals([]);
+      setProposalsError(null);
+      setProposalBusyId(null);
+      setHistorySnap(null);
+      setHistoryOpen(false);
+      setUndoBusy(false);
       setEditSnap(null);
-      setConflict(null);
-      setCompareOpen(false);
       setLoading(false);
       setLoadingFull(false);
       setDiscussBusy(false);
     }
-  }, [projectRoot]);
+  }, [projectRoot, editor]);
 
-  async function loadDraftReadState(targetStepName: string) {
+  async function refreshHistoryAndProposalsOnly(targetStepName: string) {
     const targetProject = projectRoot;
+    const isStale = () =>
+      !samePath(currentProjectRef.current, targetProject, IS_WINDOWS) ||
+      focusStepRef.current?.name !== targetStepName;
+
+    const [histRes, propRes] = await Promise.allSettled([
+      invoke<TaskDraftHistoryDto | null>("task_draft_history", {
+        projectRoot: targetProject,
+        stepName: targetStepName,
+      }),
+      invoke<TaskProposalDto[] | null>("read_task_proposals", {
+        projectRoot: targetProject,
+        stepName: targetStepName,
+      }),
+    ]);
+    if (isStale()) return;
+
+    if (histRes.status === "fulfilled" && histRes.value && Array.isArray(histRes.value.entries)) {
+      setHistorySnap(histRes.value);
+    }
+    if (propRes.status === "fulfilled") {
+      setProposals(Array.isArray(propRes.value) ? propRes.value : []);
+      setProposalsError(null);
+    } else {
+      setProposals([]);
+      setProposalsError(formatInvokeError(propRes.reason));
+    }
+  }
+
+  async function loadDraftReadState(
+    targetStepName: string,
+    wsOverride?: WorkspaceDto | null,
+  ) {
+    const targetProject = projectRoot;
+    const targetWs = wsOverride !== undefined ? wsOverride : activeWsRef.current;
     const seq = ++loadSeqRef.current;
     const isStale = () =>
       seq !== loadSeqRef.current ||
@@ -131,11 +252,34 @@ export default function RightPaneTaskDraftSection({
     setLoading(true);
     setLoadError(null);
     try {
-      const cur = await invoke<TaskDraftDto | null>("read_task_draft", {
-        projectRoot: targetProject,
-        stepName: targetStepName,
-      });
+      const [draftRes, histRes, propRes, wsTaskRes] = await Promise.allSettled([
+        invoke<TaskDraftDto | null>("read_task_draft", {
+          projectRoot: targetProject,
+          stepName: targetStepName,
+        }),
+        invoke<TaskDraftHistoryDto | null>("task_draft_history", {
+          projectRoot: targetProject,
+          stepName: targetStepName,
+        }),
+        invoke<TaskProposalDto[] | null>("read_task_proposals", {
+          projectRoot: targetProject,
+          stepName: targetStepName,
+        }),
+        targetWs
+          ? invoke<string | null>("read_workspace_task_md", {
+              worktreePath: targetWs.worktreePath,
+            })
+          : Promise.resolve(null),
+      ]);
       if (isStale()) return;
+
+      if (draftRes.status === "rejected") {
+        setLoadError(formatInvokeError(draftRes.reason));
+        setLoading(false);
+        return;
+      }
+
+      const cur = draftRes.value;
       const rawText = cur?.text ?? "";
       const trimmed = rawText.trim();
       const hasBody = Boolean(trimmed && !isTaskMdStub(trimmed));
@@ -154,23 +298,87 @@ export default function RightPaneTaskDraftSection({
         revision: cur?.revision ?? null,
         hasBody,
       });
+
+      if (
+        histRes.status === "fulfilled" &&
+        histRes.value &&
+        Array.isArray(histRes.value.entries)
+      ) {
+        setHistorySnap(histRes.value);
+      } else {
+        setHistorySnap(null);
+      }
+
+      if (propRes.status === "fulfilled") {
+        setProposals(Array.isArray(propRes.value) ? propRes.value : []);
+        setProposalsError(null);
+      } else {
+        setProposals([]);
+        setProposalsError(formatInvokeError(propRes.reason));
+      }
+
+      const nextWsMd =
+        wsTaskRes.status === "fulfilled" &&
+        typeof wsTaskRes.value === "string" &&
+        wsTaskRes.value.trim().length > 0
+          ? wsTaskRes.value
+          : null;
+      setExecutingTaskMd(nextWsMd);
+      if (nextWsMd !== null) {
+        if (
+          hadExecutingForStepRef.current !== targetStepName &&
+          !editSnapRef.current
+        ) {
+          hadExecutingForStepRef.current = targetStepName;
+          setViewTab("executing");
+        }
+      } else {
+        if (hadExecutingForStepRef.current === targetStepName) {
+          hadExecutingForStepRef.current = null;
+        }
+        setViewTab("draft");
+      }
+
       setLoading(false);
     } catch (reason) {
       if (isStale()) return;
-      setLoadError(String(reason));
+      setLoadError(formatInvokeError(reason));
       setLoading(false);
     }
   }
 
-  // 只读加载当前焦点步骤草稿；处于编辑态时不自动覆盖用户的本地编辑文字与原始 revision
+  // 只读加载当前焦点步骤草稿、提议、历史及工作区执行版；处于编辑态时不冲掉用户本地编辑文字与原始 revision
   useEffect(() => {
     if (!active || !focusStep) return;
-    if (editSnapRef.current && editSnapRef.current.stepName === focusStep.name) return;
-    void loadDraftReadState(focusStep.name);
+    if (editSnapRef.current && editSnapRef.current.stepName === focusStep.name) {
+      if (activeWorkspace) {
+        const targetProject = projectRoot;
+        const targetStep = focusStep.name;
+        void invoke<string | null>("read_workspace_task_md", {
+          worktreePath: activeWorkspace.worktreePath,
+        })
+          .then((txt) => {
+            if (
+              !samePath(currentProjectRef.current, targetProject, IS_WINDOWS) ||
+              focusStepRef.current?.name !== targetStep
+            ) {
+              return;
+            }
+            setExecutingTaskMd(
+              typeof txt === "string" && txt.trim().length > 0 ? txt : null,
+            );
+          })
+          .catch(() => {});
+      } else {
+        setExecutingTaskMd(null);
+      }
+      return;
+    }
+    void loadDraftReadState(focusStep.name, activeWorkspace);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, projectRoot, focusStep?.name]);
+  }, [active, projectRoot, focusStep?.name, activeWorkspace?.id, activeWorkspace?.worktreePath]);
 
-  // 订阅同进程内主对话播种或其他编辑器保存后的轻量刷新（编辑态期间绝不冲掉本地文字或 revision）
+  // 订阅同进程内主对话播种或其他编辑器保存后的轻量刷新
   useEffect(
     () =>
       subscribeTaskDraftChanged((changedRoot, changedStep) => {
@@ -184,9 +392,29 @@ export default function RightPaneTaskDraftSection({
     [active, focusStep?.name],
   );
 
+  // 对话回合结束时（模型刚写完结论或提议文件）自动刷新只读状态，零轮询、零模型调用
+  useEffect(() => {
+    if (!active || !focusStep) return;
+    let prevBusy = collectBusyProjectRunTokens(
+      useAppStore.getState().terminalRunInputs,
+      projectRoot,
+    );
+    return useAppStore.subscribe((state, prevState) => {
+      if (state.terminalRunInputs === prevState.terminalRunInputs) return;
+      const nextBusy = collectBusyProjectRunTokens(state.terminalRunInputs, projectRoot);
+      const finished = [...prevBusy].some((tok) => !nextBusy.has(tok));
+      prevBusy = nextBusy;
+      if (finished && !editSnapRef.current && focusStepRef.current) {
+        void loadDraftReadState(focusStepRef.current.name);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, projectRoot, focusStep?.name]);
+
   // 展开全文时按需只读拼装动态段（0 写盘）
   useEffect(() => {
-    if (!active || !expanded || !focusStep || !cfg || editSnap) return;
+    const showingDraft = executingTaskMd === null || viewTab === "draft";
+    if (!active || !showingDraft || !expanded || !focusStep || !cfg || editSnap) return;
     if (readSnap?.stepName === focusStep.name && readSnap.fullText !== null) return;
     const targetProject = projectRoot;
     const step = focusStep;
@@ -227,19 +455,35 @@ export default function RightPaneTaskDraftSection({
         ) {
           return;
         }
-        setActionError(`读取完整任务书预览失败：${String(reason)}`);
+        setActionError(`读取完整任务书预览失败：${formatInvokeError(reason)}`);
         setLoadingFull(false);
       });
-  }, [active, expanded, focusStep, cfg, projectRoot, editSnap, readSnap]);
+  }, [active, executingTaskMd, viewTab, expanded, focusStep, cfg, projectRoot, editSnap, readSnap]);
 
   const conciseView = useMemo(
     () => summarizeTaskDraftForRead(readSnap?.rawText ?? ""),
     [readSnap?.rawText],
   );
 
+  const executingConciseView = useMemo(
+    () => summarizeTaskDraftForRead(executingTaskMd ?? ""),
+    [executingTaskMd],
+  );
+
+  const recentChanges = useMemo(() => {
+    if (!historySnap || historySnap.entries.length < 2 || !readSnap) {
+      return { addedLines: [], removedLines: [] };
+    }
+    return computeRecentSnapshotChanges(historySnap.previousText, readSnap.rawText);
+  }, [historySnap, readSnap]);
+
   if (!cfg || !focusStep) {
     return null;
   }
+
+  const hasDualTabs = executingTaskMd !== null;
+  const effectiveTab: TaskbookViewTab = hasDualTabs ? viewTab : "draft";
+  const latestHistoryEntry = historySnap?.entries[0] ?? null;
 
   async function handleStepSelect(nextStepName: string) {
     if (nextStepName === focusStep?.name) return;
@@ -253,12 +497,31 @@ export default function RightPaneTaskDraftSection({
         return;
       }
     }
+    hadExecutingForStepRef.current = null;
+    editor.resetEditorConflict();
     setEditSnap(null);
-    setConflict(null);
-    setCompareOpen(false);
     setExpanded(false);
+    setExecutingExpanded(false);
     setActionError(null);
     setManualStepName(nextStepName);
+  }
+
+  async function handleSwitchViewTab(nextTab: TaskbookViewTab) {
+    if (nextTab === effectiveTab) return;
+    if (nextTab === "executing" && editSnap) {
+      if (
+        editSnap.text !== editSnap.initialText &&
+        !(await confirmDialog("下轮草稿有未保存的改动，确定放弃并切去查看执行中的版本？", {
+          danger: true,
+          confirmText: "放弃改动",
+        }))
+      ) {
+        return;
+      }
+      editor.resetEditorConflict();
+      setEditSnap(null);
+    }
+    setViewTab(nextTab);
   }
 
   async function handleDiscussInMainChat() {
@@ -291,7 +554,7 @@ export default function RightPaneTaskDraftSection({
       onPrefillPrompt?.(prompt);
     } catch (reason) {
       if (samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) {
-        setActionError(`任务书草稿生成失败：${String(reason)}`);
+        setActionError(`任务书草稿生成失败：${formatInvokeError(reason)}`);
       }
     } finally {
       if (samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) {
@@ -305,8 +568,8 @@ export default function RightPaneTaskDraftSection({
     const targetProject = projectRoot;
     const step = focusStep;
     setActionError(null);
-    setConflict(null);
-    setCompareOpen(false);
+    editor.resetEditorConflict();
+    setViewTab("draft");
     try {
       const loaded = await previewTaskDraft(targetProject, step, cfg);
       if (!samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) return;
@@ -317,12 +580,10 @@ export default function RightPaneTaskDraftSection({
         revision: loaded.revision,
         fromTemplate: !loaded.hasBody,
         previewMode: false,
-        saving: false,
-        error: null,
       });
     } catch (reason) {
       if (samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) {
-        setActionError(`打开任务书编辑器失败：${String(reason)}`);
+        setActionError(`打开任务书编辑器失败：${formatInvokeError(reason)}`);
       }
     }
   }
@@ -338,102 +599,14 @@ export default function RightPaneTaskDraftSection({
     ) {
       return;
     }
+    editor.resetEditorConflict();
     setEditSnap(null);
-    setConflict(null);
-    setCompareOpen(false);
-  }
-
-  async function fetchLatestDiskForConflict(stepName: string, reconflicted: boolean) {
-    const targetProject = projectRoot;
-    setLoadingDisk(true);
-    try {
-      const latest = await invoke<TaskDraftDto | null>("read_task_draft", {
-        projectRoot: targetProject,
-        stepName,
-      });
-      if (!samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) return;
-      setConflict({
-        diskText: latest?.text ?? "",
-        diskRevision: latest?.revision ?? null,
-        diskExists: latest?.text != null,
-        reconflicted,
-      });
-    } catch (reason) {
-      if (samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) {
-        setEditSnap((prev) =>
-          prev ? { ...prev, error: `读取磁盘最新版本失败：${String(reason)}` } : prev,
-        );
-      }
-    } finally {
-      if (samePath(currentProjectRef.current, targetProject, IS_WINDOWS)) {
-        setLoadingDisk(false);
-      }
-    }
-  }
-
-  async function submitSave(expectedRevision: string | null, fromOverwrite: boolean) {
-    if (!editSnap || editSnap.saving) return;
-    const targetProject = projectRoot;
-    const stepName = editSnap.stepName;
-    const submitted = editSnap.text;
-    const seq = ++saveSeqRef.current;
-    const isStale = () =>
-      seq !== saveSeqRef.current ||
-      !samePath(currentProjectRef.current, targetProject, IS_WINDOWS);
-    setEditSnap({ ...editSnap, saving: true, error: null });
-    try {
-      const saved = await invoke<TaskDraftDto>("write_task_draft", {
-        projectRoot: targetProject,
-        stepName,
-        content: submitted,
-        expectedRevision,
-      });
-      if (isStale()) return;
-      const trimmed = submitted.trim();
-      const hasBody = Boolean(trimmed && !isTaskMdStub(trimmed));
-      const stepMeta = steps.find((s) => s.name === stepName) ?? {
-        name: stepName,
-        workspaceName: "",
-      };
-      setReadSnap({
-        stepName,
-        relPath: saved?.relPath || readSnap?.relPath || fallbackDraftRelPath(stepMeta),
-        rawText: submitted,
-        fullText: null,
-        revision: saved?.revision ?? null,
-        hasBody,
-      });
-      setConflict(null);
-      setCompareOpen(false);
-      setEditSnap(null);
-      notifyTaskDraftChanged(targetProject, stepName);
-    } catch (reason) {
-      if (isStale()) return;
-      if (isTaskDraftConflictError(reason)) {
-        setEditSnap((prev) => (prev ? { ...prev, saving: false, error: null } : prev));
-        if (fromOverwrite) setCompareOpen(true);
-        await fetchLatestDiskForConflict(stepName, fromOverwrite);
-      } else {
-        setEditSnap((prev) =>
-          prev ? { ...prev, saving: false, error: String(reason) } : prev,
-        );
-      }
-    }
-  }
-
-  async function handleToggleCompare() {
-    if (!conflict || !editSnap) return;
-    const nextOpen = !compareOpen;
-    setCompareOpen(nextOpen);
-    if (nextOpen) {
-      await fetchLatestDiskForConflict(editSnap.stepName, Boolean(conflict.reconflicted));
-    }
   }
 
   function handleDiscardAndLoadDisk() {
-    if (!conflict || !editSnap) return;
-    const nextText = conflict.diskText;
-    const nextRev = conflict.diskRevision;
+    if (!editor.conflict || !editSnap) return;
+    const nextText = editor.conflict.diskText;
+    const nextRev = editor.conflict.diskRevision;
     const trimmed = nextText.trim();
     const hasBody = Boolean(trimmed && !isTaskMdStub(trimmed));
     setEditSnap({
@@ -442,8 +615,6 @@ export default function RightPaneTaskDraftSection({
       text: nextText,
       revision: nextRev,
       fromTemplate: !hasBody,
-      saving: false,
-      error: null,
     });
     setReadSnap((prev) =>
       prev
@@ -456,8 +627,123 @@ export default function RightPaneTaskDraftSection({
           }
         : prev,
     );
-    setConflict(null);
-    setCompareOpen(false);
+    editor.resetEditorConflict();
+  }
+
+  function applyUpdatedDraftFromBackend(stepName: string, draft: TaskDraftDto) {
+    const rawText = draft.text ?? "";
+    const trimmed = rawText.trim();
+    const hasBody = Boolean(trimmed && !isTaskMdStub(trimmed));
+    fullSeqRef.current += 1;
+    setReadSnap({
+      stepName,
+      relPath:
+        draft.relPath ||
+        readSnap?.relPath ||
+        fallbackDraftRelPath(
+          steps.find((s) => s.name === stepName) ?? {
+            name: stepName,
+            workspaceName: "",
+          },
+        ),
+      rawText,
+      fullText: null,
+      revision: draft.revision ?? null,
+      hasBody,
+    });
+  }
+
+  async function handleResolveProposal(
+    proposalId: string,
+    action: "adopt" | "ignore" | "withdraw",
+  ) {
+    if (!focusStep || proposalBusyId || undoBusy) return;
+    const targetProject = projectRoot;
+    const stepName = focusStep.name;
+    const seq = ++mutationSeqRef.current;
+    const isStale = () =>
+      seq !== mutationSeqRef.current ||
+      !samePath(currentProjectRef.current, targetProject, IS_WINDOWS) ||
+      focusStepRef.current?.name !== stepName;
+
+    setProposalBusyId(proposalId);
+    setActionError(null);
+    try {
+      const res = await invoke<ResolveTaskProposalResultDto>("resolve_task_proposal", {
+        projectRoot: targetProject,
+        stepName,
+        proposalId,
+        action,
+        expectedRevision: readSnap?.revision ?? null,
+      });
+      if (isStale()) return;
+      if (res?.draft) {
+        applyUpdatedDraftFromBackend(stepName, res.draft);
+      }
+      if (Array.isArray(res?.proposals)) {
+        setProposals(res.proposals);
+        setProposalsError(null);
+      }
+      if (res?.history && Array.isArray(res.history.entries)) {
+        setHistorySnap(res.history);
+      }
+      if (action !== "ignore") {
+        notifyTaskDraftChanged(targetProject, stepName);
+      }
+    } catch (reason) {
+      if (!isStale()) {
+        setActionError(formatInvokeError(reason));
+      }
+    } finally {
+      if (!isStale()) {
+        setProposalBusyId(null);
+      }
+    }
+  }
+
+  async function handleUndoDraft() {
+    if (!focusStep || undoBusy || proposalBusyId) return;
+    const targetProject = projectRoot;
+    const stepName = focusStep.name;
+    const seq = ++mutationSeqRef.current;
+    const isStale = () =>
+      seq !== mutationSeqRef.current ||
+      !samePath(currentProjectRef.current, targetProject, IS_WINDOWS) ||
+      focusStepRef.current?.name !== stepName;
+
+    setUndoBusy(true);
+    setActionError(null);
+    try {
+      const res = await invoke<UndoTaskDraftResultDto>("undo_task_draft", {
+        projectRoot: targetProject,
+        stepName,
+        expectedRevision: readSnap?.revision ?? null,
+      });
+      if (isStale()) return;
+      if (res?.draft) {
+        applyUpdatedDraftFromBackend(stepName, res.draft);
+      }
+      if (res?.history && Array.isArray(res.history.entries)) {
+        setHistorySnap(res.history);
+      }
+      // 撤销可能跨过某条提议的采用/撤回记录，同步刷新提议状态
+      const latestProps = await invoke<TaskProposalDto[] | null>("read_task_proposals", {
+        projectRoot: targetProject,
+        stepName,
+      }).catch(() => null);
+      if (!isStale() && Array.isArray(latestProps)) {
+        setProposals(latestProps);
+      }
+      notifyTaskDraftChanged(targetProject, stepName);
+    } catch (reason) {
+      if (!isStale()) {
+        setActionError(formatInvokeError(reason));
+      }
+    } finally {
+      if (!isStale()) {
+        setUndoBusy(false);
+      }
+    }
   }
 
   return (
@@ -488,7 +774,22 @@ export default function RightPaneTaskDraftSection({
           )}
         </div>
 
-        {!editSnap && (
+        {!editSnap && effectiveTab === "executing" && hasDualTabs && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="rounded bg-inset px-1.5 py-0.5 text-micro text-l3">
+              只读 · 工作区执行中
+            </span>
+            <button
+              type="button"
+              onClick={() => setExecutingExpanded((v) => !v)}
+              className="rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+            >
+              {executingExpanded ? "收起全文" : "展开全文"}
+            </button>
+          </div>
+        )}
+
+        {!editSnap && effectiveTab === "draft" && (
           <div className="flex flex-wrap items-center gap-1">
             {onPrefillPrompt && (
               <button
@@ -516,9 +817,57 @@ export default function RightPaneTaskDraftSection({
               <Pencil size={10} aria-hidden="true" />
               编辑
             </button>
+            <button
+              type="button"
+              aria-label="刷新任务书"
+              title="刷新任务书与提议状态"
+              disabled={loading}
+              onClick={() => void loadDraftReadState(focusStep.name)}
+              className="inline-flex items-center rounded border border-field bg-canvas p-1 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+            >
+              <RefreshCw size={10} aria-hidden="true" />
+            </button>
           </div>
         )}
       </div>
+
+      {hasDualTabs && (
+        <div
+          role="tablist"
+          aria-label="任务书版本切换"
+          data-taskbook-tabs="1"
+          className="flex items-center gap-1 rounded border border-hairline bg-canvas p-0.5 text-micro"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === "executing"}
+            data-taskbook-tab="executing"
+            onClick={() => void handleSwitchViewTab("executing")}
+            className={`flex-1 rounded px-2 py-1 font-medium transition-colors ${
+              effectiveTab === "executing"
+                ? "bg-inset text-l1"
+                : "text-l3 hover:bg-hover hover:text-l2"
+            }`}
+          >
+            执行中的版本
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === "draft"}
+            data-taskbook-tab="draft"
+            onClick={() => void handleSwitchViewTab("draft")}
+            className={`flex-1 rounded px-2 py-1 font-medium transition-colors ${
+              effectiveTab === "draft"
+                ? "bg-inset text-l1"
+                : "text-l3 hover:bg-hover hover:text-l2"
+            }`}
+          >
+            下轮草稿
+          </button>
+        </div>
+      )}
 
       {actionError && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
@@ -533,7 +882,23 @@ export default function RightPaneTaskDraftSection({
         </div>
       )}
 
-      {editSnap ? (
+      {effectiveTab === "executing" && executingTaskMd !== null ? (
+        <div data-taskbook-executing-view="1" className="space-y-1.5">
+          <div className="max-h-72 overflow-y-auto rounded border border-hairline bg-canvas px-2.5 py-2">
+            <ChatMarkdown
+              text={
+                executingExpanded
+                  ? executingTaskMd
+                  : executingConciseView.summaryMarkdown || executingTaskMd
+              }
+              suppressMentionedMedia
+            />
+          </div>
+          <p className="text-micro text-l4">
+            当前工作区正在按此版本执行；切换到「下轮草稿」修改不会影响本轮已启动工作区。
+          </p>
+        </div>
+      ) : editSnap ? (
         <div data-taskbook-editor="1" className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-micro text-l3">
@@ -569,22 +934,29 @@ export default function RightPaneTaskDraftSection({
             />
           )}
 
-          {conflict && (
+          {editor.conflict && (
             <TaskDraftConflictCompare
               localText={editSnap.text}
-              conflict={conflict}
-              compareOpen={compareOpen}
-              busy={editSnap.saving}
-              loadingDisk={loadingDisk}
-              onToggleCompare={() => void handleToggleCompare()}
-              onOverwriteWithMine={() => void submitSave(conflict.diskRevision, true)}
+              conflict={editor.conflict}
+              compareOpen={editor.compareOpen}
+              busy={editor.saving}
+              loadingDisk={editor.loadingDisk}
+              onToggleCompare={() => void editor.toggleCompare(editSnap.stepName)}
+              onOverwriteWithMine={() =>
+                void editor.submitSave({
+                  stepName: editSnap.stepName,
+                  content: editSnap.text,
+                  expectedRevision: editor.conflict?.diskRevision ?? null,
+                  fromOverwrite: true,
+                })
+              }
               onDiscardAndLoadDisk={handleDiscardAndLoadDisk}
             />
           )}
 
-          {editSnap.error && (
+          {editor.saveError && (
             <p role="alert" className="text-micro text-err-text">
-              {editSnap.error}
+              {editor.saveError}
             </p>
           )}
 
@@ -599,14 +971,21 @@ export default function RightPaneTaskDraftSection({
             <button
               type="button"
               disabled={
-                editSnap.saving ||
-                Boolean(conflict) ||
+                editor.saving ||
+                Boolean(editor.conflict) ||
                 (!editSnap.fromTemplate && editSnap.text === editSnap.initialText)
               }
-              onClick={() => void submitSave(editSnap.revision, false)}
+              onClick={() =>
+                void editor.submitSave({
+                  stepName: editSnap.stepName,
+                  content: editSnap.text,
+                  expectedRevision: editSnap.revision,
+                  fromOverwrite: false,
+                })
+              }
               className={primaryActionClass}
             >
-              {editSnap.saving ? "保存中…" : "保存"}
+              {editor.saving ? "保存中…" : "保存"}
             </button>
           </div>
         </div>
@@ -625,11 +1004,22 @@ export default function RightPaneTaskDraftSection({
           </button>
         </div>
       ) : (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {!readSnap?.hasBody && (
             <p data-taskbook-empty="1" className="text-micro text-l3">
               尚未生成，点一起讨论或编辑时生成
             </p>
+          )}
+
+          {latestHistoryEntry && (
+            <TaskDraftRecentDiffStrip
+              latestSource={latestHistoryEntry.source}
+              addedLines={recentChanges.addedLines}
+              removedLines={recentChanges.removedLines}
+              canUndo={Boolean(historySnap?.canUndo)}
+              undoBusy={undoBusy}
+              onUndo={() => void handleUndoDraft()}
+            />
           )}
 
           {expanded ? (
@@ -656,6 +1046,19 @@ export default function RightPaneTaskDraftSection({
               </div>
             )
           )}
+
+          <TaskDraftProposalsHistoryPanel
+            proposals={proposals}
+            proposalsError={proposalsError}
+            proposalBusyId={proposalBusyId}
+            historySnap={historySnap}
+            historyOpen={historyOpen}
+            undoBusy={undoBusy}
+            onToggleHistory={() => setHistoryOpen((v) => !v)}
+            onRetryProposals={() => void refreshHistoryAndProposalsOnly(focusStep.name)}
+            onResolveProposal={(id, action) => void handleResolveProposal(id, action)}
+            onUndo={() => void handleUndoDraft()}
+          />
         </div>
       )}
     </section>

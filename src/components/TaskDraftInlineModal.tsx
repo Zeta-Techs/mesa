@@ -3,14 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { marked } from "marked";
 import { sanitizeDocumentHtml } from "../document-html";
 import { renderMathInto } from "../md-math";
-import { notifyTaskDraftChanged } from "../task-draft-ops";
 import type { TaskDraftDto } from "../types";
+import { useTaskDraftEditor } from "../use-task-draft-editor";
 import { confirmDialog } from "./ConfirmDialog";
 import { primaryActionClass, secondaryActionClass } from "./PageFrame";
-import TaskDraftConflictCompare, {
-  isTaskDraftConflictError,
-  type TaskDraftConflictState,
-} from "./TaskDraftConflictCompare";
+import TaskDraftConflictCompare from "./TaskDraftConflictCompare";
 
 export interface TaskDraftInlineModalProps {
   open: boolean;
@@ -29,8 +26,7 @@ export interface TaskDraftInlineModalProps {
 /**
  * 步骤任务书（TASK.md）原地预览与编辑弹层（自 `StepFlow.tsx` 外抽，主对话 S04 只读预览与项目页内联编辑共用）：
  * - `readOnly=true` 时仅渲染组装后的 TASK.md Markdown，关闭后零落盘（A17）；
- * - 编辑态保存携带读取时的 `expectedRevision` 走 `write_task_draft` CAS；若遇另一窗口并发改写，
- *   保留本地文字并接入 `TaskDraftConflictCompare` 左右差异对照（A18）。
+ * - 编辑态保存与多窗口并发冲突处理经 `useTaskDraftEditor` 与右栏共用（A18）。
  */
 export default function TaskDraftInlineModal({
   open,
@@ -51,26 +47,44 @@ export default function TaskDraftInlineModal({
     text: string;
     revision: string | null;
     fromTemplate: boolean;
-    saving: boolean;
-    error: string | null;
+    loadError: string | null;
   } | null>(null);
-  const [conflict, setConflict] = useState<TaskDraftConflictState | null>(null);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [loadingDisk, setLoadingDisk] = useState(false);
+  const draftEditRef = useRef(draftEdit);
+  draftEditRef.current = draftEdit;
   const loadSeqRef = useRef(0);
+
+  const editor = useTaskDraftEditor({
+    projectRoot: projectPath,
+    onSaved: ({ submittedText, saved }) => {
+      onDraftChanged?.();
+      const latestText = draftEditRef.current?.text;
+      if (latestText !== undefined && latestText !== submittedText) {
+        setDraftEdit((s) =>
+          s
+            ? {
+                ...s,
+                origin: submittedText,
+                revision: saved?.revision ?? null,
+                loadError: null,
+              }
+            : s,
+        );
+      } else {
+        onClose();
+      }
+    },
+  });
 
   async function loadContent() {
     const seq = ++loadSeqRef.current;
     setLoading(true);
-    setConflict(null);
-    setCompareOpen(false);
+    editor.resetEditorConflict();
     setDraftEdit({
       origin: "",
       text: "",
       revision: null,
       fromTemplate: false,
-      saving: false,
-      error: null,
+      loadError: null,
     });
     try {
       if (onLoadTaskMd) {
@@ -81,8 +95,7 @@ export default function TaskDraftInlineModal({
           text: loaded.text,
           revision: loaded.revision,
           fromTemplate: !draftHasBody,
-          saving: false,
-          error: null,
+          loadError: null,
         });
         setLoading(false);
         return;
@@ -98,8 +111,7 @@ export default function TaskDraftInlineModal({
         text,
         revision: cur?.revision ?? null,
         fromTemplate: !text.trim(),
-        saving: false,
-        error: null,
+        loadError: null,
       });
       setLoading(false);
     } catch (reason) {
@@ -109,8 +121,7 @@ export default function TaskDraftInlineModal({
         text: "",
         revision: null,
         fromTemplate: false,
-        saving: false,
-        error: String(reason),
+        loadError: String(reason),
       });
       setLoading(false);
     }
@@ -119,9 +130,8 @@ export default function TaskDraftInlineModal({
   useEffect(() => {
     if (!open) {
       loadSeqRef.current += 1;
+      editor.resetEditorConflict();
       setDraftEdit(null);
-      setConflict(null);
-      setCompareOpen(false);
       setLoading(false);
       return;
     }
@@ -153,82 +163,10 @@ export default function TaskDraftInlineModal({
     if (draftHtmlRef.current && draftHtml) void renderMathInto(draftHtmlRef.current);
   }, [draftHtml]);
 
-  async function fetchLatestDiskForConflict(reconflicted: boolean) {
-    setLoadingDisk(true);
-    try {
-      const latest = await invoke<TaskDraftDto | null>("read_task_draft", {
-        projectRoot: projectPath,
-        stepName,
-      });
-      setConflict({
-        diskText: latest?.text ?? "",
-        diskRevision: latest?.revision ?? null,
-        diskExists: latest?.text != null,
-        reconflicted,
-      });
-    } catch (reason) {
-      setDraftEdit((s) => (s ? { ...s, error: `读取磁盘最新版本失败：${String(reason)}` } : s));
-    } finally {
-      setLoadingDisk(false);
-    }
-  }
-
-  async function submitSave(expectedRevision: string | null, fromOverwrite: boolean) {
-    if (readOnly || !draftEdit || draftEdit.saving) return;
-    const submitted = draftEdit.text;
-    setDraftEdit({ ...draftEdit, saving: true, error: null });
-    try {
-      const saved = await invoke<{ relPath: string; revision: string | null }>("write_task_draft", {
-        projectRoot: projectPath,
-        stepName,
-        content: submitted,
-        expectedRevision,
-      });
-      setConflict(null);
-      setCompareOpen(false);
-      notifyTaskDraftChanged(projectPath, stepName);
-      onDraftChanged?.();
-      setDraftEdit((s) => {
-        if (!s) return s;
-        if (s.text !== submitted) {
-          return {
-            ...s,
-            origin: submitted,
-            revision: saved?.revision ?? null,
-            saving: false,
-            error: null,
-          };
-        }
-        return s;
-      });
-      // 提交期间未继续敲字则保存完关闭弹层
-      if (draftEdit.text === submitted) {
-        onClose();
-      }
-    } catch (reason) {
-      if (isTaskDraftConflictError(reason)) {
-        setDraftEdit((s) => (s ? { ...s, saving: false, error: null } : s));
-        if (fromOverwrite) setCompareOpen(true);
-        await fetchLatestDiskForConflict(fromOverwrite);
-      } else {
-        setDraftEdit((s) => (s ? { ...s, saving: false, error: String(reason) } : s));
-      }
-    }
-  }
-
-  async function handleToggleCompare() {
-    if (!conflict) return;
-    const nextOpen = !compareOpen;
-    setCompareOpen(nextOpen);
-    if (nextOpen) {
-      await fetchLatestDiskForConflict(Boolean(conflict.reconflicted));
-    }
-  }
-
   function handleDiscardAndLoadDisk() {
-    if (!conflict) return;
-    const nextText = conflict.diskText;
-    const nextRev = conflict.diskRevision;
+    if (!editor.conflict) return;
+    const nextText = editor.conflict.diskText;
+    const nextRev = editor.conflict.diskRevision;
     setDraftEdit((s) =>
       s
         ? {
@@ -237,13 +175,11 @@ export default function TaskDraftInlineModal({
             text: nextText,
             revision: nextRev,
             fromTemplate: !nextText.trim(),
-            saving: false,
-            error: null,
+            loadError: null,
           }
         : s,
     );
-    setConflict(null);
-    setCompareOpen(false);
+    editor.resetEditorConflict();
   }
 
   async function requestClose() {
@@ -275,6 +211,8 @@ export default function TaskDraftInlineModal({
   }, [open, readOnly, draftEdit?.text, draftEdit?.origin]);
 
   if (!open || !draftEdit) return null;
+
+  const displayError = editor.saveError ?? draftEdit.loadError;
 
   return (
     <div
@@ -313,9 +251,9 @@ export default function TaskDraftInlineModal({
           <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border border-field bg-canvas text-xs text-l3">
             正在读取…
           </div>
-        ) : readOnly && draftEdit.error ? (
+        ) : readOnly && draftEdit.loadError ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-md border border-err-border bg-err-bg/30 p-4 text-xs text-err-text">
-            <p>读取任务书预览失败：{draftEdit.error}</p>
+            <p>读取任务书预览失败：{draftEdit.loadError}</p>
             <button
               type="button"
               onClick={() => void loadContent()}
@@ -343,15 +281,22 @@ export default function TaskDraftInlineModal({
           />
         )}
 
-        {!readOnly && conflict && (
+        {!readOnly && editor.conflict && (
           <TaskDraftConflictCompare
             localText={draftEdit.text}
-            conflict={conflict}
-            compareOpen={compareOpen}
-            busy={draftEdit.saving}
-            loadingDisk={loadingDisk}
-            onToggleCompare={() => void handleToggleCompare()}
-            onOverwriteWithMine={() => void submitSave(conflict.diskRevision, true)}
+            conflict={editor.conflict}
+            compareOpen={editor.compareOpen}
+            busy={editor.saving}
+            loadingDisk={editor.loadingDisk}
+            onToggleCompare={() => void editor.toggleCompare(stepName)}
+            onOverwriteWithMine={() =>
+              void editor.submitSave({
+                stepName,
+                content: draftEdit.text,
+                expectedRevision: editor.conflict?.diskRevision ?? null,
+                fromOverwrite: true,
+              })
+            }
             onDiscardAndLoadDisk={handleDiscardAndLoadDisk}
           />
         )}
@@ -380,9 +325,9 @@ export default function TaskDraftInlineModal({
               在终端里打开
             </button>
           )}
-          {!readOnly && draftEdit.error && (
+          {!readOnly && displayError && (
             <span className="min-w-0 flex-1 truncate text-micro text-err-text">
-              {draftEdit.error}
+              {displayError}
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -406,13 +351,20 @@ export default function TaskDraftInlineModal({
                 <button
                   type="button"
                   disabled={
-                    draftEdit.saving ||
-                    Boolean(conflict) ||
+                    editor.saving ||
+                    Boolean(editor.conflict) ||
                     draftEdit.text === draftEdit.origin
                   }
-                  onClick={() => void submitSave(draftEdit.revision, false)}
+                  onClick={() =>
+                    void editor.submitSave({
+                      stepName,
+                      content: draftEdit.text,
+                      expectedRevision: draftEdit.revision,
+                      fromOverwrite: false,
+                    })
+                  }
                   title={
-                    conflict
+                    editor.conflict
                       ? "请先通过上方「对照」选择覆盖或载入磁盘版"
                       : draftEdit.text === draftEdit.origin
                         ? "没有改动"
@@ -420,7 +372,7 @@ export default function TaskDraftInlineModal({
                   }
                   className={primaryActionClass}
                 >
-                  {draftEdit.saving ? "保存中…" : "保存"}
+                  {editor.saving ? "保存中…" : "保存"}
                 </button>
               </>
             )}

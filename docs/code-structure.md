@@ -219,9 +219,10 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
   components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03/T05 默认落「任务与清单」并同源消费 useResearchChecklist，顶部汇总与底部内联待获取列表统一锚定检索步读源与 R12 写根，步骤状态区分已采纳/独立副本进行中/归档未采纳/未开始，归档未采纳副本只读展示；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目/切步骤取消在途读写并丢弃迟到响应；T08a 挂载 RightPaneTaskDraftSection 承载焦点步骤任务书阅读与编辑）：承载科研项目的「任务与清单」与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
-  components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读与编辑区块（T08a，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘，已有正文默认展示简洁阅读版并可展开完整 TASK.md，编辑保存走 CAS 并在并发冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts）
-  components/TaskDraftConflictCompare.tsx # 任务书多窗口并发编辑冲突提示与左右按行差异对照组件（T08a，RightPaneTaskDraftSection 与 TaskDraftInlineModal 共用）：复用 tool-activity.ts 的 lineDiff 并排标出「你的版本」与「磁盘最新版本」差异，仅提供「用我的版本覆盖」（带最新磁盘 revision 走 CAS，再变则重进对照）与「放弃我的改动，载入磁盘版」，杜绝静默覆盖
-  components/TaskDraftInlineModal.tsx # 步骤任务书（TASK.md）原地只读预览与内联编辑弹层（自 StepFlow 外抽，ResearchMainStartCard S04 只读预览与 StepFlow 内联编辑共用，T08a）：支持 Markdown/公式渲染、未保存关闭确认与保存 CAS 冲突对照
+  components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、模型提议裁决、改动历史与双版本标签区块（T08a / T08b，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘；焦点步骤活跃工作区根下存在 TASK.md 时展示「执行中的版本」（只读）与「下轮草稿」（可编辑且绝不改工作区 TASK.md）双标签；接入 TaskDraftProposalsHistory 展示模型提议裁决、改动历史与最近一次快照差异高亮，编辑保存经 use-task-draft-editor 走 CAS 并在冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-taskbook-history-ui.test.ts）
+  components/TaskDraftProposalsHistory.tsx # 右栏任务书的最近一次改动行级轻微高亮条（TaskDraftRecentDiffStrip）、模型提议列表（原文与建议左右对照、逐条采用/忽略/撤回及损坏 JSON 报错重试）与可展开改动历史面板（显示来源、时间、提议理由并支持连续 CAS 撤销，T08b）
+  components/TaskDraftConflictCompare.tsx # 任务书多窗口并发编辑冲突提示与左右按行差异对照组件（T08a / T08b，导出 TaskDraftSideBySideTable 供冲突对照与模型提议「原文 / 建议」对照共用）：复用 tool-activity.ts 的 lineDiff 并排标出差异，仅提供「用我的版本覆盖」（带最新磁盘 revision 走 CAS，再变则重进对照）与「放弃我的改动，载入磁盘版」，杜绝静默覆盖
+  components/TaskDraftInlineModal.tsx # 步骤任务书（TASK.md）原地只读预览与内联编辑弹层（自 StepFlow 外抽，ResearchMainStartCard S04 只读预览与 StepFlow 内联编辑共用，T08a / T08b）：支持 Markdown/公式渲染、未保存关闭确认，并复用 use-task-draft-editor 共用保存与冲突对照状态机
   components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」事项组按钮（T03，2026-12-15）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
   components/HostJobsPanel.tsx # 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点导入体检、CLI 路径漂移自检及可选限流恢复票据面板（T03 自 WorkspaceFlowStrip 外抽，2026-12-15）：非科研项目挂在顶部工作指引展开区，科研项目挂在右栏「后台任务」
   components/WorkspaceFlowStrip.tsx # 运行页顶部工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14；T03 收起科研常驻条）：编程与日常目标项目保留折叠式工作指引、智能新开建议、限流恢复票据与 HostJobsPanel；科研项目常态不渲染，仅在存在限流票据、运行/异常长作业或边算边写隔离需确认时显示单行提示直达右栏「后台任务」
@@ -608,8 +609,9 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              # 保护文件夹勾选（验收写回保持原样，不是另存副本；tests/project-tasks.test.ts）
   project-agents.ts          # 项目 Agents 名册：每家默认配置 / 项目选用的模型 / 项目默认 / 声明步骤归属
                              # （不自动分派；tests/project-agents.test.ts）
-  discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、答清楚直接记下接着问、不问模板已定的流程；支持独立商量标签与主对话原地讨论 surface="main-chat" 两种收尾指引及课题主题带入）与按步骤工作区名的提问方向 DISCUSS_FOCUS（只进开场指令，不上步骤卡）；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
-  task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，仅空稿/桩稿写入并返回是否写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤选择（pickFocusTaskDraftStep）与简洁阅读摘要（summarizeTaskDraftForRead），支持注入 invoke 单测（tests/task-draft-ops.test.ts）
+  discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、用户明确结论记进已定方向、模型自身推断/额外边界/跨步骤规则变更一律写进 .ccode/local/task-proposals/<工作区名>.json 由人采用才入任务书；支持独立商量标签与主对话原地讨论 surface="main-chat" 两种收尾指引及课题主题带入）、提议相对路径 draftProposalRelPath 与按步骤工作区名的提问方向 DISCUSS_FOCUS；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
+  task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，带 source="seed" 写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤与活跃执行工作区定位（pickFocusTaskDraftStep / findActiveExecutingWorkspace）、简洁阅读摘要（summarizeTaskDraftForRead）及最近一次快照差异行提取（computeRecentSnapshotChanges）（tests/task-draft-ops.test.ts）
+  use-task-draft-editor.ts   # 任务书草稿保存与多窗口 CAS 冲突处理共用 Hook（T08b，RightPaneTaskDraftSection 与 TaskDraftInlineModal 共用）：封装 expectedRevision 提交、冲突时最新磁盘版拉取、覆盖保存（source="override"）与切项目代次丢弃
   discuss-step-start.ts      # 商量对话回复里的「开始」点了 → 按复用键认项目与任务书、反查步骤，经 stepStartReq 让 StepFlow 打开开工确认（不替人开工）
   setting-choices.ts         # 模板全局设定的填写形态与主对话设定分区：短选项判定为点选（parseSettingLine）、选项白话说明与追问合并、四项文献来源 LIT_SOURCE_CHOICES、主对话首屏入口 MAIN_CHAT_PRIMARY_STARTERS、首屏四项/更多设定拆分 partitionMainChatSettings 与应用后讨论邀请 buildPostApplyInvitation（tests/setting-choices.test.ts）
   project-doctor.ts          # 项目体检前端纯逻辑：DoctorReport 类型、拦人的排前、goto 出口白话（gotoHint）、评审页已有入口的状态码（REVIEW_HANDLED_CODES）、
@@ -1668,10 +1670,9 @@ src-tauri/src/
                              # 改路径不建新行；write_config_at 保证卡片带 id；list 回填旧行）、
                              # update_step_skills（步骤推荐技能读-改-原子写）、append_pipeline_steps_at（apply_pipeline_template 追加用：重名跳过、全跳过不落盘、
                              # 追加成功自动清 pipeline_opt_out）、set_pipeline_opt_out（「不使用研究流程」显式标记读-改-原子写）、
-                             # 任务书草稿（read_task_draft/append_step_draft，
-                             # .ccode/drafts/）、旧简报一次性并入草稿（list_legacy_briefs）、
+                             # 任务书草稿路径清洗（draft_step_slug / draft_rel_path，append_step_draft；任务书整份读写、提议与历史快照已外抽至 task_drafts.rs）、旧简报一次性并入草稿（list_legacy_briefs）、
                              # 任务卡 kind（idea/draft，旧卡按 step 推断）、fuse_card_into_draft（想法卡会话 ×
-                             # 当前步骤草稿 → AI 融合稿，出站 redact_and_cap 不写盘）+ write_task_draft（确认后整份落盘）、
+                             # 当前步骤草稿 → AI 融合稿，出站 redact_and_cap 不写盘）、
                              # update_lit_watch_filter（雷达筛选读-改-原子写，全空归一 None）、
                              # 验收接受账本（.ccode/acceptance-log.jsonl append-only，按 run_id 去重幂等；
                              #   目标页只读展示最近若干条；task_list 默认不含归档，task_unarchive 恢复）
@@ -2307,6 +2308,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 预览/采纳绑定冻结快照（失败清理只删本次新建目录 cleanup_failed_prepare）
                              # 新建/编辑目标共用 normalize_goal_scope / normalize_goal_launch；task_update 只改未跑过的 pending 目标
   runs/goal_storage.rs       # 普通目标副本的显式清理：归档、项目成果与接受账本不在删除范围（两步各需确认）
+  task_drafts.rs             # 步骤任务书草稿读写、改动历史快照与撤销、模型提议逐条裁决与工作区执行版只读查看（T08b，自 projects.rs 外抽）：read_task_draft / write_task_draft（带可选 source 同锁记快照）、task_draft_history（最近 50 份快照与 external 外部改写补记）、undo_task_draft（带 expected_revision CAS 连续回退）、read_task_proposals / resolve_task_proposal（模型写 .ccode/local/task-proposals/<slug>.json，采用/忽略/撤回状态旁路写 .state.json，before 不匹配零写入）、read_workspace_task_md（校验已登记工作树与固定根下 TASK.md 只读）
   task_review.rs             # 普通目标评审证据（规格 conventions/review-freeze.md）：开工基线哈希、
                              # 收尾冻结 payload 副本（拒绝改写）、采纳三向判定（项目现读 vs 基线 vs 冻结内容，
                              # 删除永不写回、>64MB 不自动采纳）；纯文件事实不碰数据库，编排在 runs.rs

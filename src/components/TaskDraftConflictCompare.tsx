@@ -109,6 +109,112 @@ export function buildTaskDraftSideBySideDiff(
   };
 }
 
+/** 左右双栏行级差异渲染表（冲突对照与模型提议「原文 / 建议」对照共用） */
+export function TaskDraftSideBySideTable({
+  leftText,
+  rightText,
+  leftTitle,
+  rightTitle,
+  rightMissingLabel,
+  maxHeightClass = "max-h-56",
+}: {
+  leftText: string;
+  rightText: string;
+  leftTitle: string;
+  rightTitle: string;
+  rightMissingLabel?: string | null;
+  maxHeightClass?: string;
+}) {
+  const summary = useMemo(
+    () => buildTaskDraftSideBySideDiff(leftText, rightText),
+    [leftText, rightText],
+  );
+
+  return (
+    <div className="overflow-hidden rounded border border-hairline bg-canvas">
+      <div className="grid grid-cols-2 border-b border-hairline bg-inset/60 text-micro font-medium">
+        <div
+          data-compare-side="mine"
+          className="flex items-center justify-between gap-1 border-r border-hairline px-2 py-1 text-l1"
+        >
+          <span>{leftTitle}</span>
+          <span className="tabular-nums text-l3">差异 {summary.changedLeftLines} 行</span>
+        </div>
+        <div
+          data-compare-side="disk"
+          className="flex items-center justify-between gap-1 px-2 py-1 text-l1"
+        >
+          <span>{rightTitle}</span>
+          <span className="tabular-nums text-l3">
+            {rightMissingLabel ?? `差异 ${summary.changedRightLines} 行`}
+          </span>
+        </div>
+      </div>
+
+      {summary.coarse && (
+        <p className="border-b border-hairline bg-inset/30 px-2 py-1 text-micro text-l3">
+          两份文本篇幅改动较大，已按整段差异列出。
+        </p>
+      )}
+
+      <div className={`${maxHeightClass} overflow-auto font-mono text-micro leading-5`}>
+        {summary.rows.length === 0 ? (
+          <p className="px-2.5 py-2 text-l3">两份版本内容均为空。</p>
+        ) : (
+          summary.rows.map((row, idx) => (
+            <div
+              key={idx}
+              data-diff-changed={
+                row.leftKind !== "same" || row.rightKind !== "same" ? "1" : undefined
+              }
+              className="grid grid-cols-2 border-b border-hairline/50 last:border-b-0"
+            >
+              <div
+                className={`flex min-w-0 border-r border-hairline/70 px-1.5 py-0.5 ${
+                  row.leftKind === "changed"
+                    ? "bg-cta/12 text-l1"
+                    : row.leftKind === "empty"
+                      ? "bg-inset/40 text-l4"
+                      : "text-l2"
+                }`}
+              >
+                <span className="w-6 shrink-0 select-none pr-1 text-right tabular-nums text-l4">
+                  {row.leftNo ?? ""}
+                </span>
+                <span className="w-3 shrink-0 select-none text-center text-l3">
+                  {row.leftKind === "changed" ? "−" : " "}
+                </span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">
+                  {row.leftText}
+                </span>
+              </div>
+              <div
+                className={`flex min-w-0 px-1.5 py-0.5 ${
+                  row.rightKind === "changed"
+                    ? "bg-warn-bg/35 text-l1"
+                    : row.rightKind === "empty"
+                      ? "bg-inset/40 text-l4"
+                      : "text-l2"
+                }`}
+              >
+                <span className="w-6 shrink-0 select-none pr-1 text-right tabular-nums text-l4">
+                  {row.rightNo ?? ""}
+                </span>
+                <span className="w-3 shrink-0 select-none text-center text-l3">
+                  {row.rightKind === "changed" ? "+" : " "}
+                </span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">
+                  {row.rightText}
+                </span>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * 任务书多窗口并发编辑冲突提示与左右差异对照组件（T08a，验收 A18，`RightPaneTaskDraftSection` 与 `StepFlow` 内联编辑器共用）：
  * - 后端因 revision 不一致拒写时保留用户本地编辑文字，绝不静默做最后写入者覆盖；
@@ -134,11 +240,6 @@ export default function TaskDraftConflictCompare({
   onOverwriteWithMine: () => void;
   onDiscardAndLoadDisk: () => void;
 }) {
-  const summary = useMemo(
-    () => buildTaskDraftSideBySideDiff(localText, conflict.diskText),
-    [localText, conflict.diskText],
-  );
-
   return (
     <div
       role="alert"
@@ -169,87 +270,13 @@ export default function TaskDraftConflictCompare({
 
       {compareOpen && (
         <div data-task-draft-compare-view="1" className="space-y-2">
-          <div className="overflow-hidden rounded border border-hairline bg-canvas">
-            <div className="grid grid-cols-2 border-b border-hairline bg-inset/60 text-micro font-medium">
-              <div
-                data-compare-side="mine"
-                className="flex items-center justify-between gap-1 border-r border-hairline px-2 py-1 text-l1"
-              >
-                <span>你的版本</span>
-                <span className="tabular-nums text-l3">差异 {summary.changedLeftLines} 行</span>
-              </div>
-              <div
-                data-compare-side="disk"
-                className="flex items-center justify-between gap-1 px-2 py-1 text-l1"
-              >
-                <span>磁盘最新版本</span>
-                <span className="tabular-nums text-l3">
-                  {conflict.diskExists ? `差异 ${summary.changedRightLines} 行` : "磁盘无文件"}
-                </span>
-              </div>
-            </div>
-
-            {summary.coarse && (
-              <p className="border-b border-hairline bg-inset/30 px-2 py-1 text-micro text-l3">
-                两份文本篇幅改动较大，已按整段差异列出。
-              </p>
-            )}
-
-            <div className="max-h-56 overflow-auto font-mono text-micro leading-5">
-              {summary.rows.length === 0 ? (
-                <p className="px-2.5 py-2 text-l3">两份版本内容均为空。</p>
-              ) : (
-                summary.rows.map((row, idx) => (
-                  <div
-                    key={idx}
-                    data-diff-changed={
-                      row.leftKind !== "same" || row.rightKind !== "same" ? "1" : undefined
-                    }
-                    className="grid grid-cols-2 border-b border-hairline/50 last:border-b-0"
-                  >
-                    <div
-                      className={`flex min-w-0 border-r border-hairline/70 px-1.5 py-0.5 ${
-                        row.leftKind === "changed"
-                          ? "bg-cta/12 text-l1"
-                          : row.leftKind === "empty"
-                            ? "bg-inset/40 text-l4"
-                            : "text-l2"
-                      }`}
-                    >
-                      <span className="w-6 shrink-0 select-none pr-1 text-right tabular-nums text-l4">
-                        {row.leftNo ?? ""}
-                      </span>
-                      <span className="w-3 shrink-0 select-none text-center text-l3">
-                        {row.leftKind === "changed" ? "−" : " "}
-                      </span>
-                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">
-                        {row.leftText}
-                      </span>
-                    </div>
-                    <div
-                      className={`flex min-w-0 px-1.5 py-0.5 ${
-                        row.rightKind === "changed"
-                          ? "bg-warn-bg/35 text-l1"
-                          : row.rightKind === "empty"
-                            ? "bg-inset/40 text-l4"
-                            : "text-l2"
-                      }`}
-                    >
-                      <span className="w-6 shrink-0 select-none pr-1 text-right tabular-nums text-l4">
-                        {row.rightNo ?? ""}
-                      </span>
-                      <span className="w-3 shrink-0 select-none text-center text-l3">
-                        {row.rightKind === "changed" ? "+" : " "}
-                      </span>
-                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">
-                        {row.rightText}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <TaskDraftSideBySideTable
+            leftText={localText}
+            rightText={conflict.diskText}
+            leftTitle="你的版本"
+            rightTitle="磁盘最新版本"
+            rightMissingLabel={conflict.diskExists ? null : "磁盘无文件"}
+          />
 
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button

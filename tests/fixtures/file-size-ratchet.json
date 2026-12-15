@@ -37,7 +37,7 @@
     "src-tauri/src/profiles.rs": 3000,
     "src-tauri/src/project_assistant.rs": 3000,
     "src-tauri/src/project_group.rs": 3500,
-    "src-tauri/src/projects.rs": 5500,
+    "src-tauri/src/projects.rs": 5425,
     "src-tauri/src/pty.rs": 3150,
     "src-tauri/src/reader.rs": 3000,
     "src-tauri/src/runs.rs": 4850,

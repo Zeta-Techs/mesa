@@ -2880,49 +2880,6 @@ fn fuse_prompt_branches_on_draft_presence() {
     }
 }
 
-#[test]
-fn write_task_draft_at_writes_atomically() {
-    let dir = temp_dir("writedraft");
-    let root = dir.join("proj");
-    write(
-        &config_path(&root),
-        "[[steps]]\nname = \"检索筛选\"\nworkspace_name = \"lit\"\n",
-    );
-    let saved =
-        write_task_draft_at(&root, "检索筛选", "# 任务书草稿：检索筛选\n", None).unwrap();
-    let path = root.join(&saved.rel_path);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "# 任务书草稿：检索筛选\n"
-    );
-    assert!(saved.revision.is_some());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn write_task_draft_rejects_stale_revision_and_keeps_disk() {
-    let dir = temp_dir("writedraft-rev");
-    let root = dir.join("proj");
-    write(
-        &config_path(&root),
-        "[[steps]]\nname = \"检索筛选\"\nworkspace_name = \"lit\"\n",
-    );
-    let first = write_task_draft_at(&root, "检索筛选", "v1\n", None).unwrap();
-    let err = write_task_draft_at(&root, "检索筛选", "v2\n", Some("deadbeef")).unwrap_err();
-    assert!(err.contains("未覆盖"), "{err}");
-    assert_eq!(
-        fs::read_to_string(root.join(&first.rel_path)).unwrap(),
-        "v1\n"
-    );
-    let second =
-        write_task_draft_at(&root, "检索筛选", "v2\n", first.revision.as_deref()).unwrap();
-    assert_eq!(
-        fs::read_to_string(root.join(&second.rel_path)).unwrap(),
-        "v2\n"
-    );
-    std::fs::remove_dir_all(&dir).ok();
-}
-
 // ===== 任务卡（[[tasks]]） =====
 
 #[test]

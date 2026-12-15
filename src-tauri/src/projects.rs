@@ -1,6 +1,5 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2929,7 +2928,7 @@ pub(crate) fn edit_project_toml_at(
 /// 而它来自 PipelineEditor 的裸输入框。含 `: ? * |` 时在 Windows 上落盘直接
 /// os error 123，「聊想法 / 评审沉淀 / 融合进任务书」在该步骤永久不可用；
 /// `../../evil` 更会写到项目根之外（这一条 macOS 同样中招）。
-pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
+pub(crate) fn draft_step_slug(step_name: &str, workspace_name: &str) -> String {
     let raw = if !workspace_name.trim().is_empty() {
         workspace_name
     } else {
@@ -2950,51 +2949,12 @@ pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
         .collect();
     // 再过一道通用落盘校验兜底（保留设备名、尾部点/空格）；全非法时回落固定名，
     // 不让整条草稿链路因为一个名字失败
-    let base = crate::paths::sanitize_fs_name(&narrowed).unwrap_or_else(|_| "draft".to_string());
+    crate::paths::sanitize_fs_name(&narrowed).unwrap_or_else(|_| "draft".to_string())
+}
+
+pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
+    let base = draft_step_slug(step_name, workspace_name);
     format!(".ccode/drafts/{base}.md")
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskDraftDto {
-    /// 相对项目根路径（正斜杠）
-    pub rel_path: String,
-    /// 草稿全文；不存在为 null
-    pub text: Option<String>,
-    /// 完整 UTF-8 内容的 SHA-256；文件不存在为 null，保存必须带回同一版本
-    pub revision: Option<String>,
-}
-
-fn draft_revision(text: Option<&str>) -> Option<String> {
-    text.map(|t| format!("{:x}", Sha256::digest(t.as_bytes())))
-}
-
-/// 读步骤任务书草稿（list 口径无门槛：非项目/无草稿返回 text=null）
-#[tauri::command]
-pub async fn read_task_draft(
-    project_root: String,
-    step_name: String,
-) -> Result<TaskDraftDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = fs::canonicalize(crate::sessions::expand_tilde(&project_root))
-            .map_err(|e| format!("项目目录无效: {e}"))?;
-        let cfg = read_config_at(&root).config;
-        let step = cfg
-            .steps
-            .iter()
-            .find(|s| s.name == step_name)
-            .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
-        let rel = draft_rel_path(&step.name, &step.workspace_name);
-        let text = fs::read_to_string(root.join(&rel)).ok();
-        let revision = draft_revision(text.as_deref());
-        Ok(TaskDraftDto {
-            rel_path: rel,
-            text,
-            revision,
-        })
-    })
-    .await
-    .map_err(|e| format!("读取任务书草稿失败: {e}"))?
 }
 
 /// 评审沉淀追加进下一步草稿（读-改-原子写；不存在则以标题头新建）
@@ -3031,7 +2991,8 @@ pub(crate) fn append_step_draft_at(
         .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
     let rel = draft_rel_path(&step.name, &step.workspace_name);
     let path = root.join(&rel);
-    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let existing_opt = fs::read_to_string(&path).ok();
+    let existing = existing_opt.as_deref().unwrap_or_default();
     let body = if existing.trim().is_empty() {
         format!("# 任务书草稿：{}\n", step.name)
     } else {
@@ -3047,6 +3008,13 @@ pub(crate) fn append_step_draft_at(
         fs::create_dir_all(parent).map_err(|e| format!("创建草稿目录失败: {e}"))?;
     }
     crate::profiles::atomic_write(&path, &next)?;
+    let _ = crate::task_drafts::record_external_step_draft_append_in_lock(
+        root,
+        &step.name,
+        &step.workspace_name,
+        existing_opt.as_deref(),
+        &next,
+    );
     Ok(rel)
 }
 
@@ -4686,59 +4654,6 @@ pub async fn fuse_card_into_draft(
     })
     .await
     .map_err(|e| format!("融合进任务书失败: {e}"))?
-}
-
-fn write_task_draft_at(
-    root: &Path,
-    step_name: &str,
-    content: &str,
-    expected_revision: Option<&str>,
-) -> Result<TaskDraftDto, String> {
-    let cfg = read_config_at(root).config;
-    let step = cfg
-        .steps
-        .iter()
-        .find(|s| s.name == step_name)
-        .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
-    let rel = draft_rel_path(&step.name, &step.workspace_name);
-    let path = root.join(&rel);
-    let current = fs::read_to_string(&path).ok();
-    let current_rev = draft_revision(current.as_deref());
-    if current_rev.as_deref() != expected_revision {
-        return Err(
-            "任务书已被 Agent 或其他程序修改，未覆盖磁盘内容。请先保留本次编辑，再重新打开对比。"
-                .into(),
-        );
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建草稿目录失败: {e}"))?;
-    }
-    crate::profiles::atomic_write(&path, content)?;
-    Ok(TaskDraftDto {
-        rel_path: rel,
-        text: Some(content.to_string()),
-        revision: draft_revision(Some(content)),
-    })
-}
-
-/// 整份覆盖写任务书草稿（融合稿确认落盘用；读-改-原子写同 drafts 口径：路径单一出处
-/// draft_rel_path，atomic_write，父目录缺失自动建）。保存必须携带读取时的 revision。
-#[tauri::command]
-pub async fn write_task_draft(
-    project_root: String,
-    step_name: String,
-    content: String,
-    expected_revision: Option<String>,
-) -> Result<TaskDraftDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root =
-            ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        // revision 比对与写回在同一把锁内完成，CAS 才成立
-        let _guard = project_config_lock(&root)?;
-        write_task_draft_at(&root, &step_name, &content, expected_revision.as_deref())
-    })
-    .await
-    .map_err(|e| format!("写入任务书草稿失败: {e}"))?
 }
 
 /// 一键开步（§11.4 P1b）：把步骤简报落成工作区 TASK.md。

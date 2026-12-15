@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 768 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 773 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -528,9 +528,11 @@ export type MesaCommandName =
   | "read_sheet_preview"
   | "read_skill_md"
   | "read_task_draft"
+  | "read_task_proposals"
   | "read_text_document"
   | "read_third_party_notices"
   | "read_watch_skill_draft"
+  | "read_workspace_task_md"
   | "reader_for_note"
   | "reader_paper_title"
   | "reader_tl_cache_load"
@@ -577,6 +579,7 @@ export type MesaCommandName =
   | "research_tool_preflight"
   | "research_upstream_acceptances"
   | "resolve_mcp_command_fix"
+  | "resolve_task_proposal"
   | "restore_global_backup"
   | "restore_original_backup"
   | "restore_workspace"
@@ -687,6 +690,7 @@ export type MesaCommandName =
   | "task_cleanup"
   | "task_create"
   | "task_delete"
+  | "task_draft_history"
   | "task_freeze_large_outputs"
   | "task_freeze_turn"
   | "task_get"
@@ -710,6 +714,7 @@ export type MesaCommandName =
   | "to_fetch_progress_readonly"
   | "top_sessions"
   | "unbind_split_merge"
+  | "undo_task_draft"
   | "uninstall_mesa"
   | "unpin_session"
   | "unwatch_dir"
