@@ -84,6 +84,8 @@ Host *
     let mut node_with_path = node.clone();
     node_with_path.identity_file = Some("-identity".into());
     assert!(verify_node_config_integrity(&node_with_path).is_err());
+    node_with_path.source_config_path = None;
+    node_with_path.source_config_sha256 = None;
     node_with_path.identity_file = Some(r"C:\keys\private key".into());
     assert!(write_minimal_ssh_config(&dir, &node_with_path).is_ok());
     for id in ["", "..", "group/node", r"group\node"] {
@@ -257,9 +259,10 @@ fn r20_outbound_gate_zero_bytes_remote_inbox_forged_trust_downgrade_and_prefligh
     assert!(blocked.contains(OUTBOUND_GATE_BLOCKED), "{blocked}");
     assert!(enforce_remote_outbound_gate(&proj, trusted, None).is_ok());
     let legacy: super::CreateHostJobReq = serde_json::from_value(serde_json::json!({
-        "projectRoot": proj, "label": "fixture", "command": ["unused"], "humanApprovedRemoteNode": true
+        "projectRoot": proj, "label": "fixture", "command": ["unused"], "targetNodeId": "trusted-node"
     })).unwrap();
-    assert!(legacy.remote_outbound_approval.is_none());
+    let error = super::create_attempt_sync(legacy).unwrap_err();
+    assert!(error.contains("SSH 远端托管执行尚未完成真机全链路闭环"));
     let mut approval = RemoteOutboundApproval {
         node_id: rogue.node_id.clone(),
         host_name: rogue.host_name.clone(),
@@ -372,4 +375,19 @@ fn r20_outbound_gate_zero_bytes_remote_inbox_forged_trust_downgrade_and_prefligh
     let _ = default_remote_inbox_root();
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn expands_two_bound_proxy_jump_aliases() {
+    let dir = tmp_dir("proxy-aliases");
+    let cfg = dir.join("config");
+    let raw = "Host target\n HostName remote.example\n ProxyJump jump-one\nHost jump-one\n HostName bastion.example\n User relay\n ProxyJump jump-two\nHost jump-two\n HostName gateway.example\n Port 2202\n";
+    fs::write(&cfg, raw).unwrap();
+    let nodes = parse_static_ssh_config(raw, &cfg.to_string_lossy()).unwrap();
+    let target = nodes.nodes.iter().find(|n| n.alias == "target").unwrap();
+    let minimal = write_minimal_ssh_config(&dir, target).unwrap();
+    let text = fs::read_to_string(minimal).unwrap();
+    assert!(text.contains("Host jump-one\n  HostName bastion.example"));
+    assert!(text.contains("Host jump-two\n  HostName gateway.example\n  Port 2202"));
+    let _ = fs::remove_dir_all(dir);
 }

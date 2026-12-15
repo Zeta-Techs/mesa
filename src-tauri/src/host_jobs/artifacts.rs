@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::authoring::{bytes_to_hex, is_link_or_reparse_point};
 use super::identity::write_json_atomic;
-use super::spec::{create_exclusive_attempt_dir, update_attempt_state, AttemptState};
+use super::spec::{load_attempt_by_id, AttemptSpec, AttemptState};
 
 /// 跨平台物理文件身份（设备/卷号 + inode/文件索引 + 硬链接计数），用于防硬链与删除前防替换核验
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,7 +350,7 @@ fn restore_write_bit_only_on_copy(copy_path: &Path) {
 /// 3. 常规只读检查点优先原生 CoW（若 `prefer_cow`），否则登记只读 `ArtifactRef` 并写入 `attempt_artifact_refs` 事务关联表防上游被清理误删。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reuse_artifact_across_attempts(
-    conn: &mut Connection,
+    conn: &Connection,
     source_attempt_id: &str,
     source_attempt_dir: &Path,
     consumer_attempt_id: &str,
@@ -362,7 +362,7 @@ pub(crate) fn reuse_artifact_across_attempts(
     let (_receipt, entry, src_path) =
         validate_checkpoint_for_reuse(source_attempt_dir, source_attempt_id, rel_artifact)?;
     let dst_path = safe_join_inside_attempt(consumer_attempt_dir, &entry.rel_path)?;
-    let src_abs = crate::paths::path_key(&src_path.to_string_lossy());
+    let src_abs = crate::paths::path_key_folded(&src_path.to_string_lossy());
 
     let (reuse_mode, consumer_path_str) = if entry.requires_inplace_write {
         // 原地可写检查点严禁只读引用
@@ -391,27 +391,25 @@ pub(crate) fn reuse_artifact_across_attempts(
     };
 
     let ref_id = format!("aref-{}", uuid::Uuid::new_v4().simple());
-    let now = Utc::now().to_rfc3339();
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    tx.execute(
-        "INSERT INTO attempt_artifact_refs
-            (id, consumer_attempt_id, source_attempt_id, source_rel_path, source_abs_path, source_sha256, reuse_mode, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            ref_id,
-            consumer_attempt_id,
-            source_attempt_id,
-            entry.rel_path,
-            src_abs,
-            entry.sha256,
-            reuse_mode,
-            now,
-        ],
-    )
-    .map_err(|e| format!("写入 attempt_artifact_refs 失败: {e}"))?;
-    tx.commit().map_err(|e| e.to_string())?;
+    if reuse_mode == "readonly_ref" {
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO attempt_artifact_refs
+                (id, consumer_attempt_id, source_attempt_id, source_rel_path, source_abs_path, source_sha256, reuse_mode, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                ref_id,
+                consumer_attempt_id,
+                source_attempt_id,
+                entry.rel_path,
+                src_abs,
+                entry.sha256,
+                reuse_mode,
+                now,
+            ],
+        )
+        .map_err(|e| format!("写入 attempt_artifact_refs 失败: {e}"))?;
+    }
 
     Ok(ArtifactReuseResult {
         ref_id,
@@ -425,36 +423,37 @@ pub(crate) fn reuse_artifact_across_attempts(
     })
 }
 
-/// 热修补升级到不可变新代次（不改名旧目录，仅在账本标记旧代次 `archived` 并独占创建新代次目录）
-pub(crate) fn hot_patch_archive_and_alloc_next_dir(
-    conn: &Connection,
+/// 在新代次的写事务中封存已结束的同一作业代次。
+pub(crate) fn hot_patch_archive(
+    tx: &Transaction<'_>,
     old_attempt_id: &str,
-    attempts_base: &Path,
-    new_seq: u32,
-    new_attempt_id: &str,
-    reason: &str,
-) -> Result<PathBuf, String> {
-    update_attempt_state(
-        conn,
-        old_attempt_id,
-        AttemptState::Archived,
-        None,
-        None,
-        None,
-        reason,
-    )?;
-    create_exclusive_attempt_dir(attempts_base, new_seq, new_attempt_id)
+    next: &AttemptSpec,
+) -> Result<(), String> {
+    let old = load_attempt_by_id(tx, old_attempt_id)?.ok_or("找不到热修补来源代次")?;
+    if old.run_id != next.run_id || old.seq + 1 != next.seq
+        || !crate::paths::same_path(&old.project_root, &next.project_root)
+    {
+        return Err("热修补来源须是当前项目同一作业的上一代次".into());
+    }
+    if !old.state.is_terminal() || old.state.freezes_destructive_actions() {
+        return Err("热修补来源仍在运行或已冻结，请先核对并结束原代次".into());
+    }
+    tx.execute(
+        "UPDATE run_execution_attempts SET state=?2, reason=?3, updated_at=?4 WHERE attempt_id=?1",
+        params![old_attempt_id, AttemptState::Archived.as_str(), "热修补升级到新不可变执行代次", Utc::now().to_rfc3339()],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// 永久免疫清理的关键收据/元数据文件名
-fn is_immutable_receipt_or_meta(rel: &str) -> bool {
+pub(super) fn is_immutable_receipt_or_meta(rel: &str) -> bool {
     let lower = rel.trim().replace('\\', "/").to_ascii_lowercase();
     let lower = lower
         .split('/')
         .filter(|s| !matches!(*s, "" | "."))
         .collect::<Vec<_>>()
         .join("/");
-    lower.starts_with("frozen-scripts/")
+    lower == "frozen-scripts" || lower.starts_with("frozen-scripts/")
         || matches!(
             lower.as_str(),
             "spec.json"
@@ -484,10 +483,10 @@ pub(crate) fn register_managed_scratch(
     if ident.nlink > 1 {
         return Err(format!("硬链接文件（nlink={}）不可登记为可删暂存：{clean}", ident.nlink));
     }
-    let abs_key = crate::paths::path_key(&abs.to_string_lossy());
+    let abs_key = crate::paths::path_key_folded(&abs.to_string_lossy());
     let now = Utc::now().to_rfc3339();
     conn.execute(
-        "INSERT OR REPLACE INTO managed_scratch_registry
+        "INSERT OR IGNORE INTO managed_scratch_registry
             (id, attempt_id, rel_path, abs_path, category, registered_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
@@ -501,6 +500,54 @@ pub(crate) fn register_managed_scratch(
     )
     .map_err(|e| format!("登记 ManagedScratch 失败: {e}"))?;
     Ok(())
+}
+
+pub(crate) fn register_declared_scratch(
+    conn: &Connection,
+    attempt_id: &str,
+    dir: &Path,
+    globs: &[String],
+) -> Result<(), String> {
+    if globs.is_empty() {
+        return Ok(());
+    }
+    let patterns: Vec<_> = globs.iter().map(|g| g.trim().replace('\\', "/")).collect();
+    for rel in collect_retained_relative_files(dir) {
+        if !is_immutable_receipt_or_meta(&rel)
+            && patterns.iter().any(|pattern| matches_scratch_glob(&rel, pattern))
+            && safe_join_inside_attempt(dir, &rel).ok()
+                .and_then(|p| query_os_file_identity(&p).ok()).is_some_and(|id| id.nlink == 1)
+        {
+            register_managed_scratch(conn, attempt_id, dir, &rel, "scratch")?;
+        }
+    }
+    Ok(())
+}
+
+fn matches_scratch_glob(path: &str, pattern: &str) -> bool {
+    let path = crate::paths::path_key(path);
+    let pattern = crate::paths::path_key(pattern.trim_start_matches("./"));
+    let parts: Vec<_> = pattern.split('/').collect();
+    let mut matched = vec![false; parts.len() + 1];
+    matched[0] = true;
+    for segment in path.split('/') {
+        for (i, pat) in parts.iter().enumerate() {
+            if *pat == "**" && matched[i] {
+                matched[i + 1] = true;
+            }
+        }
+        for (i, pat) in parts.iter().enumerate().rev() {
+            matched[i + 1] = if *pat == "**" { matched[i] || matched[i + 1] }
+                else { matched[i] && super::probe::wildcard_match_name(segment, pat) };
+        }
+        matched[0] = false;
+    }
+    for (i, pat) in parts.iter().enumerate() {
+        if *pat == "**" && matched[i] {
+            matched[i + 1] = true;
+        }
+    }
+    matched[parts.len()]
 }
 
 /// 生成人工确认清理计划 `CleanupPlan`（零预先移动、零文件修改；自动排除所有被 `attempt_artifact_refs` 引用的上游文件）
@@ -548,8 +595,8 @@ pub(crate) fn build_cleanup_plan(
         if !abs.exists() {
             continue;
         }
-        let abs_key = crate::paths::path_key(&abs.to_string_lossy());
-        if abs_key != stored_abs {
+        let abs_key = crate::paths::path_key_folded(&abs.to_string_lossy());
+        if abs_key != crate::paths::path_key_folded(&stored_abs) {
             protected.push(CleanupProtectedItem {
                 rel_path,
                 abs_path: abs.to_string_lossy().into_owned(),
@@ -633,7 +680,13 @@ pub(crate) fn execute_cleanup_plan(
     let attempt_dir = Path::new(trusted_attempt_dir);
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(|e| format!("无法锁定暂存登记和产物引用: {e}"))?;
-    let mut registered_paths = HashSet::new();
+    let mut stmt = tx.prepare("SELECT abs_path FROM managed_scratch_registry WHERE attempt_id=?1")
+        .map_err(|e| e.to_string())?;
+    let registered_paths: HashSet<_> = stmt.query_map([&plan.attempt_id], |row| {
+        let path: String = row.get(0)?;
+        Ok(crate::paths::path_key_folded(&path))
+    }).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    drop(stmt);
     for item in &plan.candidates {
         if is_immutable_receipt_or_meta(&item.rel_path) {
             continue;
@@ -641,16 +694,9 @@ pub(crate) fn execute_cleanup_plan(
         let Ok(abs) = safe_join_inside_attempt(attempt_dir, &item.rel_path) else {
             continue;
         };
-        let abs_key = crate::paths::path_key(&abs.to_string_lossy());
-        let registered: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM managed_scratch_registry WHERE attempt_id = ?1 AND abs_path = ?2)",
-            params![plan.attempt_id, abs_key],
-            |row| row.get(0),
-        ).map_err(|e| e.to_string())?;
-        if !registered {
+        if !registered_paths.contains(&crate::paths::path_key_folded(&abs.to_string_lossy())) {
             return Err(format!("清理候选未登记为暂存：{}", item.rel_path));
         }
-        registered_paths.insert(abs_key);
     }
     let receipt_path = safe_join_inside_attempt(attempt_dir, "cleanup_receipt.json")?;
     let manifest_path = safe_join_inside_attempt(attempt_dir, "retained_manifest.json")?;
@@ -678,7 +724,7 @@ pub(crate) fn execute_cleanup_plan(
                 continue;
             }
         };
-        let abs_key = crate::paths::path_key(&abs.to_string_lossy());
+        let abs_key = crate::paths::path_key_folded(&abs.to_string_lossy());
         if !registered_paths.contains(&abs_key) {
             skipped_files.push(CleanupProtectedItem {
                 rel_path: item.rel_path.clone(),
@@ -780,18 +826,20 @@ fn find_referencing_consumer(
 ) -> Result<Option<String>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT consumer_attempt_id FROM attempt_artifact_refs
-             WHERE source_attempt_id = ?1 AND source_abs_path = ?2 LIMIT 1",
+            "SELECT consumer_attempt_id, source_abs_path FROM attempt_artifact_refs
+             WHERE source_attempt_id = ?1 AND reuse_mode IN ('readonly_ref','hardlink')",
         )
         .map_err(|e| e.to_string())?;
-    let mut rows = stmt
-        .query_map(params![source_attempt_id, abs_key], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    match rows.next() {
-        Some(Ok(c)) => Ok(Some(c)),
-        Some(Err(e)) => Err(e.to_string()),
-        None => Ok(None),
+    let rows = stmt.query_map(params![source_attempt_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }).map_err(|e| e.to_string())?;
+    for row in rows {
+        let (consumer, source) = row.map_err(|e| e.to_string())?;
+        if crate::paths::path_key_folded(&source) == abs_key {
+            return Ok(Some(consumer));
+        }
     }
+    Ok(None)
 }
 
 fn compute_plan_digest(attempt_id: &str, attempt_dir: &str, items: &[CleanupPlanItem]) -> String {
@@ -799,7 +847,7 @@ fn compute_plan_digest(attempt_id: &str, attempt_dir: &str, items: &[CleanupPlan
     h.update(b"mesa-cleanup-plan-v2\0");
     h.update(attempt_id.as_bytes());
     h.update([0]);
-    h.update(crate::paths::path_key(attempt_dir).as_bytes());
+    h.update(crate::paths::path_key_folded(attempt_dir).as_bytes());
     h.update([0]);
     for it in items {
         h.update(it.rel_path.as_bytes());
@@ -850,6 +898,14 @@ fn safe_join_inside_attempt(attempt_dir: &Path, rel: &str) -> Result<PathBuf, St
         return Err("路径越出代次目录边界".into());
     }
     Ok(cur)
+}
+
+pub(crate) fn discard_unreserved_attempt(dir: &Path) {
+    #[cfg(windows)]
+    for rel in collect_retained_relative_files(dir) {
+        restore_write_bit_only_on_copy(&dir.join(rel));
+    }
+    let _ = fs::remove_dir_all(dir);
 }
 
 fn collect_retained_relative_files(attempt_dir: &Path) -> Vec<String> {

@@ -343,7 +343,8 @@ export default function ChatSurface({
     permission: (
       permission: "discuss" | "write_tree",
       mode?: NativePermissionMode | null,
-    ) => void;
+      chosen?: "discuss" | NativePermissionMode,
+    ) => void | boolean | Promise<boolean>;
     /** 「最近用过」的一套搭配：Agent + 连接 + 模型 + 思考档一起换 */
     combo?: (combo: LaunchCombo) => void;
   };
@@ -400,7 +401,7 @@ export default function ChatSurface({
   /** 运行中换权限：停下 Agent、带新权限接回原会话（标签动作 restartWithPermission） */
   onRestartPermission?: () => void;
   /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令，返回 false 表示切换失败 */
-  onInlinePermission?: (tier: "ask" | "auto" | "full") => Promise<boolean> | void;
+  onInlinePermission?: (tier: "ask" | "auto" | "full", adjudicated?: boolean) => Promise<boolean> | void;
   /** 斜杠面板上半组「Mesa」操作（新对话、压缩、分叉、看改动、导出、打开终端） */
   mesaCommands?: MesaCommand[];
   /** 外部送进来的一段话、引用或要标注的图（终端/右栏选中文字或图片）：edit/annotate 打开看图标注台；quote 挂到上方引用条；send=true 直接发 */
@@ -1904,17 +1905,18 @@ export default function ChatSurface({
     clearPreview: clearComposerMeter,
   } = useComposerMeterPreview();
   const pickPermission = onPickLaunch
-    ? (
+    ? async (
         permission: "discuss" | "write_tree",
         mode?: NativePermissionMode | null,
         chosen?: "discuss" | NativePermissionMode,
       ) => {
-        onPickLaunch.permission(permission, mode);
+        if (await onPickLaunch.permission(permission, mode, chosen) === false) return false;
         // 人亲手选的档按连接记：完全访问记下，之后这条连接开的对话默认完全访问；换成别的档（含会话内切回无启动参数的请求批准）就忘掉
         if (launchPick && launchPick.rememberPermission) {
           rememberChatPermission(launchPick.profileId, permission, chosen === "discuss" ? null : (chosen ?? mode));
         }
         if (permission === "write_tree" && mode === "full" && permTier !== "full") setFullPickSeq((n) => n + 1);
+        return true;
       }
     : undefined;
   // ⇧Tab 轮换权限：只在开聊前（开聊后换档要重开，留给菜单里那条确认）
@@ -2064,7 +2066,7 @@ export default function ChatSurface({
         editable={launchPickOpen || resumePickOpen || (!running && canResume)}
         onPermission={pickPermission}
         live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
-        inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: onInlinePermission } : null}
+        inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: (tier) => onInlinePermission(tier, true) } : null}
         cycleOnly={PERMISSION_CYCLE_ONLY.has(launchPick.agentId)}
         flash={toneFlash}
         align="left"

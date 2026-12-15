@@ -16,7 +16,7 @@ mod http;
 mod persistence;
 mod questions;
 mod support;
-pub(crate) use auth::issue_pane_token;
+pub(crate) use auth::{issue_pane_token, PaneGrantPolicy};
 pub(crate) use cli::helper_desk_cli;
 pub use persistence::PersistedDeskDeliveryDto;
 #[cfg(test)]
@@ -789,7 +789,7 @@ fn complete_delivery_in(
     Ok(())
 }
 
-fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
+fn sync_state_in(inner: &Mutex<BrokerInner>, mut state: DeskStateSnapshot) {
     let should_pause_flush = state.paused;
     let (orphaned, same_desk, remaining_tabs, max_rounds, round_count, emitter) = {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -830,6 +830,22 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, state: DeskStateSnapshot) {
         }
         let emitter_clone = g.emitter.clone();
         questions::sweep_orphaned_questions(&mut g.questions, same_desk, &pane_ids, emitter_clone.as_ref());
+        if same_desk {
+            for pane in &mut state.panes {
+                if let Some(previous) = g.state.panes.iter().find(|p| p.tab_id == pane.tab_id
+                    && p.run_id == pane.run_id && p.generation == pane.generation)
+                {
+                    if previous.grant_revision > pane.grant_revision {
+                        pane.grant_revision = previous.grant_revision;
+                        pane.permission_tier.clone_from(&previous.permission_tier);
+                        pane.effort.clone_from(&previous.effort);
+                    }
+                }
+                if pane.review_readonly {
+                    pane.permission_tier = "discuss".into();
+                }
+            }
+        }
         g.state = state;
         g.state.round_count = preserved_rounds;
         let g_ref = &mut *g;
@@ -954,7 +970,15 @@ pub async fn desk_sync_state(
         let mut session_pairs: Vec<(String, String)> = Vec::new();
         // 同一次同步里共享同一目录的多栏只算一次 git_numstat，避免重复读缓存或起子进程
         let mut cwd_stat_memo: HashMap<String, Option<DeskPaneGitStat>> = HashMap::new();
+        let runs = state.panes.iter().any(|pane| pane.run_id.is_some())
+            .then(crate::runs::db).transpose()?;
         for p in &mut state.panes {
+            if let (Some(conn), Some(run_id)) = (&runs, &p.run_id) {
+                p.review_readonly |= crate::runs::run_has_pending_review(conn, run_id)?;
+            }
+            if p.review_readonly {
+                p.permission_tier = "discuss".into();
+            }
             if p.quota_blocked.as_deref().map(str::trim).unwrap_or("").is_empty() {
                 p.quota_blocked = crate::subscription_quota::cached_quota_exhaustion_reason(
                     &p.agent_id,
@@ -1155,9 +1179,6 @@ pub async fn desk_save_summary_note(
 
 // ===== mesa_helper desk 客户端拆至 desk_broker/cli.rs =====
 
-#[cfg(test)]
-mod tests;
-
 /// 后端原子改档判定（R07 / R09）：校验 `{runId, generation, grantRevision}`、验收锁与待评审只读卡，返回三级破缓存标注
 #[tauri::command]
 pub async fn desk_adjudicate_tier_change(
@@ -1176,3 +1197,6 @@ pub async fn desk_adjudicate_tier_change(
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[cfg(test)]
+mod tests;

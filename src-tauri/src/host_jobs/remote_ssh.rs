@@ -4,13 +4,18 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Component;
 use std::time::{Duration, Instant};
 
-use super::authoring::{is_link_or_reparse_point, sha256_hex};
+use super::authoring::sha256_hex;
+#[cfg(test)]
+use super::authoring::is_link_or_reparse_point;
 use super::identity::{hostjob_root_dir, write_json_atomic};
+#[cfg(test)]
 use crate::ask_aside::{load_outbound_policy, OutboundPolicy, OUTBOUND_GATE_BLOCKED};
 
 const MAX_PROXY_JUMP_HOPS: usize = 2;
@@ -64,6 +69,7 @@ pub struct SshNodeConfig {
     pub source_config_sha256: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteOutboundApproval {
@@ -428,6 +434,7 @@ pub(crate) fn verify_node_config_integrity(node: &SshNodeConfig) -> Result<(), S
         if !preview.nodes.iter().any(|source| {
             source.alias == node.alias && source.host_name == node.host_name
                 && source.user == node.user && source.port == node.port
+                && source.proxy_jumps == node.proxy_jumps && source.identity_file == node.identity_file
         }) {
             return Err("SSH 节点的别名或连接参数与源配置不一致，请重新导入".into());
         }
@@ -442,46 +449,70 @@ pub(crate) fn write_minimal_ssh_config(
 ) -> Result<PathBuf, String> {
     verify_node_config_integrity(node)?;
     fs::create_dir_all(dir).map_err(|e| format!("创建最小 SSH 配置目录失败: {e}"))?;
-    let cfg_path = dir.join(format!("ssh-{}-{}.cfg", node.node_id, std::process::id()));
+    let cfg_path = dir.join(format!("ssh-{}-{}.cfg", node.node_id, uuid::Uuid::new_v4().simple()));
+    let mut content = String::from(
+        "Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n  ForwardAgent no\n  ForwardX11 no\n  PermitLocalCommand no\n  ClearAllForwardings yes\n  ConnectTimeout 10\n  ServerAliveInterval 15\n  ServerAliveCountMax 3\n",
+    );
+    let preview = node.source_config_path.as_deref().filter(|_| !node.proxy_jumps.is_empty())
+        .map(|src| {
+            let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
+            if node.source_config_sha256.as_deref() != Some(sha256_hex(raw.as_bytes()).as_str()) {
+                return Err("SSH 源配置已变化，请重新导入".into());
+            }
+            parse_static_ssh_config(&raw, src)
+        }).transpose()?;
+    append_ssh_host(&mut content, "mesa-target", node);
+    append_jump_hosts(&mut content, node, preview.as_ref(), 0, &mut vec![node.alias.as_str()])?;
+    crate::storage::atomic_write(&cfg_path, content.as_bytes(), true)?;
+    Ok(cfg_path)
+}
 
-    let mut content = String::new();
-    content.push_str("Host mesa-target\n");
-    content.push_str(&format!("  HostName {}\n", node.host_name.trim()));
-    if !node.user.trim().is_empty() {
-        content.push_str(&format!("  User {}\n", node.user.trim()));
+fn append_ssh_host(content: &mut String, alias: &str, node: &SshNodeConfig) {
+    content.push_str(&format!("Host {alias}\n  HostName {}\n  Port {}\n", node.host_name, node.port));
+    if !node.user.is_empty() {
+        content.push_str(&format!("  User {}\n", node.user));
     }
-    content.push_str(&format!("  Port {}\n", node.port));
-    if let Some(id_file) = node.identity_file.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        content.push_str(&format!("  IdentityFile \"{}\"\n", id_file.replace('\\', "\\\\")));
-        content.push_str("  IdentitiesOnly yes\n");
+    if let Some(id_file) = node.identity_file.as_deref() {
+        content.push_str(&format!("  IdentityFile \"{}\"\n  IdentitiesOnly yes\n", id_file.replace('\\', "\\\\")));
     }
     if !node.proxy_jumps.is_empty() {
         content.push_str(&format!("  ProxyJump {}\n", node.proxy_jumps.join(",")));
     }
-    content.push_str("  BatchMode yes\n");
-    content.push_str("  StrictHostKeyChecking yes\n");
-    content.push_str("  ForwardAgent no\n");
-    content.push_str("  ForwardX11 no\n");
-    content.push_str("  PermitLocalCommand no\n");
-    content.push_str("  ClearAllForwardings yes\n");
-    content.push_str("  ConnectTimeout 10\n");
-    content.push_str("  ServerAliveInterval 15\n");
-    content.push_str("  ServerAliveCountMax 3\n");
+}
 
-    {
-        let mut f = File::create(&cfg_path).map_err(|e| format!("写入最小 SSH 配置失败: {e}"))?;
-        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+fn append_jump_hosts<'a>(
+    content: &mut String,
+    node: &SshNodeConfig,
+    preview: Option<&'a SshImportPreviewDto>,
+    depth: usize,
+    stack: &mut Vec<&'a str>,
+) -> Result<(), String> {
+    if depth + node.proxy_jumps.len() > MAX_PROXY_JUMP_HOPS {
+        return Err("SSH ProxyJump 链超出 2 跳上限".into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600));
+    let Some(preview) = preview else { return Ok(()) };
+    for (index, hop) in node.proxy_jumps.iter().enumerate() {
+        let alias = hop.rsplit('@').next().unwrap_or(hop).split(':').next().unwrap_or(hop);
+        if stack.iter().any(|a| a.eq_ignore_ascii_case(alias)) {
+            return Err(format!("SSH ProxyJump 出现循环：{alias}"));
+        }
+        if let Some(rejected) = preview.rejected.iter().find(|r| r.alias.eq_ignore_ascii_case(alias)) {
+            return Err(format!("SSH 跳板 {alias} 的配置未通过安全校验：{}", rejected.reason));
+        }
+        if let Some(jump) = preview.nodes.iter().find(|n| n.alias.eq_ignore_ascii_case(alias)) {
+            verify_node_config_integrity(jump)?;
+            append_ssh_host(content, &jump.alias, jump);
+            stack.push(&jump.alias);
+            append_jump_hosts(content, jump, Some(preview), depth + index + 1, stack)?;
+            stack.pop();
+        }
     }
-    Ok(cfg_path)
+    Ok(())
 }
 
 /// R10 统一外发门前移：上传任何项目载荷前校验 `.ccode/project.toml` 外发策略；
 /// 受限项目未把该 SSH 节点列入白名单时直接硬拦，确保项目载荷外发字节数恒为 0。
+#[cfg(test)]
 pub(crate) fn enforce_remote_outbound_gate(
     project_root: &Path,
     node: &SshNodeConfig,
@@ -523,6 +554,7 @@ pub(crate) fn enforce_remote_outbound_gate(
 }
 
 /// 过滤待上传载荷路径清单：严禁携带 `.env` / `keys.json` / `.ccode/local` / `.git` / 越界路径 / 符号链接。
+#[cfg(test)]
 pub(crate) fn filter_safe_upload_paths(
     project_root: &Path,
     requested_rel_paths: &[String],
@@ -780,7 +812,6 @@ pub(crate) fn run_ssh_preflight(
 ) -> Result<SshPreflightReport, String> {
     let started = Instant::now();
     let tmp_dir = hostjob_root_dir()?.join("ssh-runtime");
-    let cfg = write_minimal_ssh_config(&tmp_dir, node)?;
     let ssh_bin = crate::agents::resolve_binary("ssh").ok_or("本机未找到 ssh 客户端")?;
 
     let remote_cmd = if node.remote_os.eq_ignore_ascii_case("windows") {
@@ -796,6 +827,7 @@ pub(crate) fn run_ssh_preflight(
         )
     };
 
+    let cfg = write_minimal_ssh_config(&tmp_dir, node)?;
     let mut cmd = crate::process::background_command(&ssh_bin);
     cmd.args(["-F"])
         .arg(&cfg)
@@ -809,53 +841,70 @@ pub(crate) fn run_ssh_preflight(
         format!("拉起 ssh 只读体检失败: {e}")
     })?;
     let pid = child.id();
+    let stdout = drain_preflight_pipe(child.stdout.take());
+    let stderr = drain_preflight_pipe(child.stderr.take());
     let cap = Duration::from_secs(PREFLIGHT_TIMEOUT_SECS);
-    let timed_out = loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break false,
-            Ok(None) => {
-                if started.elapsed() >= cap {
-                    crate::pty::kill_process_tree(pid);
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break true;
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if started.elapsed() < cap => std::thread::sleep(Duration::from_millis(50)),
+            other => {
+                crate::pty::kill_process_tree(pid);
+                let _ = child.kill();
+                break Err(match other {
+                    Err(e) => format!("等待 SSH 只读体检失败：{e}"),
+                    _ => format!("只读体检超过 {PREFLIGHT_TIMEOUT_SECS} 秒，已终止"),
+                });
             }
-            Err(_) => break true,
         }
     };
     let _ = fs::remove_file(&cfg);
-
-    if timed_out {
-        return Ok(SshPreflightReport {
-            node_id: node.node_id.clone(),
-            overall: PreflightStatus::Unknown,
-            remote_os: node.remote_os.clone(),
-            slurm_detected: false,
-            slurm_warning: None,
-            raw_facts: BTreeMap::new(),
-            items: vec![PreflightCheckItem {
-                key: "timeout".into(),
-                status: PreflightStatus::Unknown,
-                detail: format!("只读体检超过 {PREFLIGHT_TIMEOUT_SECS} 秒墙钟预算，已终止并标为未知"),
-            }],
-            checked_at: Utc::now().to_rfc3339(),
-            elapsed_ms: started.elapsed().as_millis() as u64,
-        });
+    let remaining = || cap.saturating_sub(started.elapsed());
+    let stderr = stderr.recv_timeout(remaining()).unwrap_or_default();
+    let stdout = stdout.recv_timeout(remaining());
+    let elapsed = started.elapsed().as_millis() as u64;
+    if let (Ok(status), Ok(stdout)) = (&status, stdout) {
+        if status.success() {
+            return Ok(evaluate_preflight_kv(node, &stdout, required_bins, min_free_gb, elapsed));
+        }
     }
+    let mut detail = match status {
+        Ok(status) if status.success() => "SSH 体检输出未在 10 秒内关闭".into(),
+        Ok(status) => format!("SSH 只读体检失败（退出状态 {status}）"),
+        Err(reason) => reason,
+    };
+    if !stderr.trim().is_empty() {
+        detail.push_str("，");
+        detail.push_str(&crate::sessions::redact_sensitive_text(stderr.trim()));
+    }
+    Ok(SshPreflightReport {
+        node_id: node.node_id.clone(),
+        overall: PreflightStatus::Unknown,
+        remote_os: node.remote_os.clone(),
+        slurm_detected: false,
+        slurm_warning: None,
+        raw_facts: BTreeMap::new(),
+        items: vec![PreflightCheckItem { key: "ssh".into(), status: PreflightStatus::Unknown, detail }],
+        checked_at: Utc::now().to_rfc3339(),
+        elapsed_ms: elapsed,
+    })
+}
 
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("读取只读体检输出失败: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    Ok(evaluate_preflight_kv(
-        node,
-        &stdout,
-        required_bins,
-        min_free_gb,
-        started.elapsed().as_millis() as u64,
-    ))
+fn drain_preflight_pipe(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 { break; }
+                let keep = n.min(8192usize.saturating_sub(bytes.len()));
+                bytes.extend_from_slice(&buf[..keep]);
+            }
+        }
+        let _ = sender.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    receiver
 }
 
 /// 节点持久化清单（`<ccode>/hostjobs/ssh-nodes.json`，0600 原子写）
@@ -864,6 +913,11 @@ fn nodes_store_path() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn list_saved_ssh_nodes() -> Result<Vec<SshNodeConfig>, String> {
+    let _lock = crate::storage::config_lock("ssh-nodes")?;
+    read_saved_ssh_nodes()
+}
+
+fn read_saved_ssh_nodes() -> Result<Vec<SshNodeConfig>, String> {
     let p = nodes_store_path()?;
     if !p.is_file() {
         return Ok(Vec::new());
@@ -874,7 +928,8 @@ pub(crate) fn list_saved_ssh_nodes() -> Result<Vec<SshNodeConfig>, String> {
 
 pub(crate) fn save_ssh_node(node: SshNodeConfig) -> Result<Vec<SshNodeConfig>, String> {
     verify_node_config_integrity(&node)?;
-    let mut list = list_saved_ssh_nodes()?;
+    let _lock = crate::storage::config_lock("ssh-nodes")?;
+    let mut list = read_saved_ssh_nodes()?;
     if let Some(slot) = list.iter_mut().find(|n| n.node_id == node.node_id) {
         *slot = node;
     } else {
@@ -885,7 +940,8 @@ pub(crate) fn save_ssh_node(node: SshNodeConfig) -> Result<Vec<SshNodeConfig>, S
 }
 
 pub(crate) fn remove_ssh_node(node_id: &str) -> Result<Vec<SshNodeConfig>, String> {
-    let mut list = list_saved_ssh_nodes()?;
+    let _lock = crate::storage::config_lock("ssh-nodes")?;
+    let mut list = read_saved_ssh_nodes()?;
     list.retain(|n| n.node_id != node_id);
     write_json_atomic(&nodes_store_path()?, &list)?;
     Ok(list)
@@ -913,11 +969,17 @@ pub(crate) fn preview_default_ssh_config(custom_path: Option<&str>) -> Result<Ss
 
 /// 只读 CLI 路径漂移诊断（不改任何 CLI 配置文件，只报告可信安装位置是否搬家或出现多副本冲突）
 pub(crate) fn diagnose_cli_path_drift() -> Vec<CliDriftItem> {
-    let binaries = ["codex", "claude", "gemini", "git", "python3", "ssh"];
+    let binaries = ["codex", "claude", "gemini", "git", "python", "ssh"];
     let mut out = Vec::with_capacity(binaries.len());
     for bin in binaries {
-        let primary = crate::agents::resolve_binary(bin);
-        let all: Vec<String> = crate::agents::resolve_binary_all(bin)
+        let (primary, candidates) = if bin == "python" {
+            let primary = crate::dep_check::usable_python();
+            let candidates = primary.iter().cloned().collect::<Vec<_>>();
+            (primary, candidates)
+        } else {
+            (crate::agents::resolve_binary(bin), crate::agents::resolve_binary_all(bin))
+        };
+        let all: Vec<String> = candidates
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();

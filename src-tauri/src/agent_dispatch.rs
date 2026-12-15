@@ -410,6 +410,20 @@ pub(crate) fn is_verify_in_project_allowlist(cwd: &str, cmd_text: &str) -> bool 
         .any(|allowed| allowed.trim() == trimmed)
 }
 
+pub(crate) fn check_host_job_verify_gate(cwd: &str) -> Result<(), String> {
+    let project = crate::projects::project_root_containing(cwd).or_else(|| {
+        resolve_verify_config_root(cwd).map(|p| {
+            crate::paths::canonicalize_plain(&p).unwrap_or(p).to_string_lossy().into_owned()
+        })
+    });
+    let active = crate::host_jobs::active_blocking_run_ids(Some(project.as_deref().unwrap_or(cwd)))?;
+    if active.is_empty() {
+        Ok(())
+    } else {
+        Err("项目有本地长作业仍在计算或待确认，已拦截 AI 提交的 --verify。请等待作业结束，或由你明确批准这条验收命令。".into())
+    }
+}
+
 fn check_verify_authorization(
     cwd: &str,
     cmd_text: &str,
@@ -418,6 +432,9 @@ fn check_verify_authorization(
     readonly: ReadonlyCapability,
     verify_approved: bool,
 ) -> Result<(), String> {
+    if !verify_approved {
+        check_host_job_verify_gate(cwd)?;
+    }
     let trimmed = cmd_text.trim();
     let allowlist = load_project_verify_allowlist(cwd, touched_paths, touched_project_toml);
     let in_allowlist = allowlist.iter().any(|a| a.trim() == trimmed);

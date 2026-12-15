@@ -1036,7 +1036,7 @@ function EditScheduleModal({
     let stale = false;
     void invoke<{ summary: string; enforced: boolean }>("grant_preview", {
       agent: previewAgent,
-      grant: { network: grantNetwork, budgetUsd: Number(grantBudget) > 0 ? Number(grantBudget) : null },
+      grant: { ...schedule.grant, network: grantNetwork, budgetUsd: Number(grantBudget) > 0 ? Number(grantBudget) : null },
     }).then(
       (p) => {
         if (!stale) setGrantPreview(p);
@@ -1096,7 +1096,7 @@ function EditScheduleModal({
               : { disableFollowup: true }
             : {}),
           timeoutMinutes,
-          grant: { network: grantNetwork, budgetUsd: Number(grantBudget) > 0 ? Number(grantBudget) : null },
+          grant: { ...schedule.grant, network: grantNetwork, budgetUsd: Number(grantBudget) > 0 ? Number(grantBudget) : null },
           // 清空运行配置/模型必须发空串：后端 Option<Option> 语义下显式 null ≡ 缺失 ≡ 不改，
           // 发 null 会让「选回自动」静默失效（行内改口径早已是空串，这里对齐）
           profileId,

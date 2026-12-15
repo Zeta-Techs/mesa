@@ -7,6 +7,7 @@ pub(crate) mod artifacts;
 pub(crate) mod authoring;
 pub(crate) mod identity;
 pub(crate) mod probe;
+#[cfg(test)]
 pub(crate) mod remote_agent;
 pub(crate) mod remote_ssh;
 pub(crate) mod spec;
@@ -32,7 +33,7 @@ use identity::{
 };
 use probe::{read_latest_probe_headline, run_probes_bounded, ProbeSnapshot, ProbeSpec};
 use spec::{
-    compute_quit_summary, compute_spec_digest, create_exclusive_attempt_dir, list_attempts,
+    compute_quit_summary, compute_spec_digest, create_exclusive_attempt_dir, list_attempts, list_open_attempts,
     load_attempt_by_id, next_seq_for_run, normalize_resource_keys, open_db, reserve_attempt_in_db,
     update_attempt_state, AttemptSpec, AttemptState, ExecutionKind, ExecutionTarget,
     HostJobAttemptDto, QuitHostJobSummaryDto,
@@ -91,74 +92,87 @@ pub struct CreateHostJobReq {
     #[serde(default)]
     pub candidate_files: BTreeMap<String, String>,
     #[serde(default)]
-    pub upload_rel_paths: Vec<String>,
-    #[serde(default)]
-    pub remote_outbound_approval: Option<remote_ssh::RemoteOutboundApproval>,
+    pub managed_scratch_globs: Vec<String>,
 }
 
 /// 开机启动时执行一次零 Token 对账与闲置旧 shim 清理（绝不自动补跑、绝不误标存活长作业为 failed）。
 pub fn reconcile_on_startup() {
-    match reconcile_attempts_sync(None) {
-        Ok(list) => {
-            prune_unused_shims_from_attempts(&list);
-        }
-        Err(e) => {
-            crate::logbuf::record("warn", "host_jobs", &format!("启动对账长作业失败: {e}"));
-        }
+    let result = (|| {
+        let _guard = lock_launch_update()?;
+        let conn = open_db()?;
+        let list = reconcile_open_local_attempts(&conn, None)?;
+        prune_unused_shims_from_attempts(&list);
+        Ok::<_, String>(())
+    })();
+    if let Err(e) = result {
+        crate::logbuf::record("warn", "host_jobs", &format!("启动对账长作业失败: {e}"));
     }
 }
 
-/// 供 `runs::active_background_runs` 汇总所有活跃/启动中/停止未确认/未知状态的本地长作业 run_id。
-pub(crate) fn active_blocking_run_ids() -> Vec<String> {
-    let Ok(conn) = open_db() else {
-        return Vec::new();
-    };
-    let Ok(list) = list_attempts(&conn, None) else {
-        return Vec::new();
-    };
-    let mut ids = Vec::new();
-    for a in list {
-        if a.target_kind == "local" && a.state.blocks_relaunch_or_update() && !ids.contains(&a.run_id) {
-            ids.push(a.run_id);
-        }
-    }
-    ids
-}
-
-/// 供 `window_close::native_quit_confirm` 和前端退出弹窗统一口径读取本地长作业摘要。
-pub(crate) fn quit_summary_sync() -> QuitHostJobSummaryDto {
-    let Ok(conn) = open_db() else {
-        return QuitHostJobSummaryDto::default();
-    };
-    let Ok(list) = list_attempts(&conn, None) else {
-        return QuitHostJobSummaryDto::default();
-    };
-    compute_quit_summary(&list)
-}
-
-/// 检查是否存在阻断软件更新/卸载的本地长作业（与新作业启动共享互斥锁防竞态）。
-pub(crate) fn update_block_reason_sync() -> Result<Option<String>, String> {
-    let _guard = launch_update_mutex()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let list = reconcile_attempts_sync(None)?;
-    let blocking: Vec<&HostJobAttemptDto> = list
-        .iter()
-        .filter(|a| a.target_kind == "local" && a.state.blocks_relaunch_or_update())
+pub(crate) fn active_blocking_run_ids(project_root: Option<&str>) -> Result<Vec<String>, String> {
+    let _guard = lock_launch_update()?;
+    let conn = open_db()?;
+    let mut ids: Vec<_> = reconcile_open_local_attempts(&conn, project_root)?
+        .into_iter()
+        .map(|a| a.run_id)
         .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+pub(crate) fn quit_summary_sync() -> QuitHostJobSummaryDto {
+    let result = (|| {
+        let _guard = lock_launch_update()?;
+        let conn = open_db()?;
+        Ok::<_, String>(compute_quit_summary(&reconcile_open_local_attempts(&conn, None)?))
+    })();
+    result.unwrap_or_else(|e| QuitHostJobSummaryDto {
+        unknown_count: 1,
+        summary_line: format!("长作业状态核对失败：{e}"),
+        ..Default::default()
+    })
+}
+
+fn lock_launch_update() -> Result<std::sync::MutexGuard<'static, bool>, String> {
+    launch_update_mutex().lock().map_err(|_| "长作业启动锁异常".into())
+}
+
+pub(crate) fn update_block_reason_sync() -> Result<Option<String>, String> {
+    let _guard = lock_launch_update()?;
+    block_reason_locked()
+}
+
+fn block_reason_locked() -> Result<Option<String>, String> {
+    let conn = open_db()?;
+    let blocking = reconcile_open_local_attempts(&conn, None)?;
     if blocking.is_empty() {
         return Ok(None);
     }
-    let names: Vec<&str> = blocking
-        .iter()
-        .take(3)
+    let names: Vec<_> = blocking.iter().take(3)
         .map(|a| if a.label.is_empty() { a.attempt_id.as_str() } else { a.label.as_str() })
         .collect();
     Ok(Some(format!(
-        "当前有 {} 个本地长作业处于活跃、启动中、停止未确认或状态未知（{}），已默认阻止自动更新/卸载，请等待结束或人工核对后再更新。",
-        blocking.len(),
-        names.join("、")
+        "当前有 {} 个本地长作业处于活跃或待确认状态（{}），请等待结束或人工核对后再更新或卸载 Mesa。",
+        blocking.len(), names.join("、")
     )))
+}
+
+pub(crate) fn begin_app_change() -> Result<(), String> {
+    let mut updating = lock_launch_update()?;
+    if *updating {
+        return Err("正在更新或卸载 Mesa".into());
+    }
+    if let Some(reason) = block_reason_locked()? {
+        return Err(reason);
+    }
+    *updating = true;
+    Ok(())
+}
+
+pub(crate) fn end_app_change() -> Result<(), String> {
+    *lock_launch_update()? = false;
+    Ok(())
 }
 
 fn canonicalize_attempts_base(path: &Path) -> Result<PathBuf, String> {
@@ -174,9 +188,13 @@ fn canonicalize_attempts_base(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, String> {
-    let _guard = launch_update_mutex()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let updating = lock_launch_update()?;
+    if *updating {
+        return Err("正在更新或卸载 Mesa，暂时无法启动长作业".into());
+    }
+    if req.target_node_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+        return Err("SSH 远端托管执行尚未完成真机全链路闭环，当前已开放静态导入、10 秒只读体检与路径诊断".into());
+    }
 
     if req.command.is_empty() || req.command[0].trim().is_empty() {
         return Err("启动命令不能为空".into());
@@ -195,12 +213,7 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
         return Err("工作目录不存在".into());
     }
 
-    let target = match req.target_node_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(node_id) => ExecutionTarget::SshNode {
-            node_id: node_id.to_string(),
-        },
-        None => ExecutionTarget::Local,
-    };
+    let target = ExecutionTarget::Local;
 
     let run_id = req.run_id.unwrap_or_else(|| format!("hj-{}", uuid::Uuid::new_v4().simple()));
     if run_id.is_empty() || !run_id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
@@ -228,166 +241,128 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
         config_root.join("hostjobs").join("attempts").join(&run_id)
     };
 
-    let remote_node = if let ExecutionTarget::SshNode { node_id } = &target {
-        let node = remote_ssh::list_saved_ssh_nodes()?
-            .into_iter()
-            .find(|n| n.node_id == *node_id)
-            .ok_or_else(|| format!("找不到已保存的 SSH 节点：{node_id}"))?;
-        remote_ssh::verify_node_config_integrity(&node)?;
-        remote_ssh::enforce_remote_outbound_gate(
-            Path::new(&project_root),
-            &node,
-            req.remote_outbound_approval.as_ref(),
-        )?;
-        remote_ssh::filter_safe_upload_paths(Path::new(&project_root), &req.upload_rel_paths)?;
-        Some(node)
-    } else {
-        None
-    };
-
     let mut conn = artifacts::open_artifacts_db()?;
-    let seq = next_seq_for_run(&conn, &run_id)?;
+    let open_attempts = reconcile_open_local_attempts(&conn, None)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("开启长作业代次事务失败: {e}"))?;
+    let seq = next_seq_for_run(&tx, &run_id)?;
     let attempt_id = format!("att-{}", uuid::Uuid::new_v4().simple());
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let attempt_dir = if let Some(old_id) = req
-        .hot_patch_from_attempt_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        artifacts::hot_patch_archive_and_alloc_next_dir(
-            &conn,
-            old_id,
-            &attempts_base,
+    let attempt_dir = create_exclusive_attempt_dir(&attempts_base, seq, &attempt_id)?;
+
+    let prepared = (|| {
+        let mut command = req.command;
+        let mut env_overrides = req.env_overrides;
+        // 冻结运行期脚本副本（边算边写不污染在跑脚本）
+        if !req.freeze_scripts.is_empty() {
+            let manifest = authoring::freeze_scripts_for_attempt(
+                Path::new(&working_dir),
+                &attempt_dir,
+                &attempt_id,
+                &req.freeze_scripts,
+            )?;
+            let frozen_dir = attempt_dir.join("frozen-scripts");
+            env_overrides.insert("MESA_FROZEN_SCRIPTS_DIR".into(), frozen_dir.to_string_lossy().into_owned());
+            for arg in &mut command {
+                let spelling = arg.replace('\\', "/");
+                let rel = spelling.trim_start_matches("./");
+                if !arg.starts_with('-') {
+                    if let Some(path) = manifest.files.keys().find(|p| {
+                        crate::paths::same_path(p.trim_start_matches("./"), rel)
+                    }) {
+                        *arg = crate::paths::strip_verbatim(frozen_dir.join(path)).to_string_lossy().into_owned();
+                    }
+                }
+            }
+        }
+
+        // 二档代理安全写入候选配置（经 path_within 与活跃计算目录互斥核验）
+        if !req.candidate_files.is_empty() {
+            let protected: Vec<String> = open_attempts.iter()
+                .flat_map(|a| std::iter::once(&a.attempt_dir).chain(&a.resource_keys))
+                .cloned()
+                .collect();
+            for (rel, body) in &req.candidate_files {
+                authoring::proxy_write_candidate_file(&attempt_dir, rel, body.as_bytes(), &protected)?;
+            }
+        }
+
+        // 若声明 heavy_bins，生成防误操作 PATH 提醒桩（明确非硬隔离，仅作提醒）
+        if !req.heavy_bins.is_empty() {
+            let stubs = authoring::generate_advisory_heavy_bin_stubs(
+                &attempt_dir.join("advisory-stubs"),
+                &req.heavy_bins,
+            )?;
+            let inherited = crate::process::child_path().or_else(|| std::env::var_os("PATH"));
+            let configured = env_overrides.remove("PATH").map(std::ffi::OsString::from).or(inherited);
+            let paths = configured.as_deref().map(std::env::split_paths).into_iter().flatten();
+            let path = std::env::join_paths(std::iter::once(PathBuf::from(stubs.stub_dir)).chain(paths))
+                .map_err(|e| format!("构造重型命令提醒桩 PATH 失败: {e}"))?;
+            env_overrides.insert("PATH".into(), path.into_string().map_err(|_| "PATH 包含无效字符")?);
+        }
+
+        // 跨代次大产物复用（严格校 CheckpointReceipt + 原生 clonefile / ArtifactRef 关联表）
+        for reuse in &req.reuse_artifacts {
+            let src_att = load_attempt_by_id(&tx, &reuse.source_attempt_id)?
+                .ok_or_else(|| format!("复用来源代次不存在：{}", reuse.source_attempt_id))?;
+            artifacts::reuse_artifact_across_attempts(
+                &tx,
+                &src_att.attempt_id,
+                Path::new(&src_att.attempt_dir),
+                &attempt_id,
+                &attempt_dir,
+                &reuse.rel_path,
+                reuse.prefer_cow,
+                reuse.user_approved_copy_budget_bytes,
+            )?;
+        }
+
+        let attempt_dir_str = attempt_dir.to_string_lossy().into_owned();
+        let resource_keys = normalize_resource_keys(&req.resource_keys, &working_dir);
+        let spec_digest = compute_spec_digest(
+            &command,
+            &working_dir,
+            &attempt_dir_str,
+            &resource_keys,
+            &target,
+            &env_overrides,
+        );
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let spec = AttemptSpec {
+            run_id: run_id.clone(),
+            attempt_id: attempt_id.clone(),
             seq,
-            &attempt_id,
-            "热修补升级到新不可变执行代次",
-        )?
-    } else {
-        create_exclusive_attempt_dir(&attempts_base, seq, &attempt_id)?
-    };
-
-    // 冻结运行期脚本副本（边算边写不污染在跑脚本）
-    if !req.freeze_scripts.is_empty() {
-        authoring::freeze_scripts_for_attempt(
-            Path::new(&working_dir),
-            &attempt_dir,
-            &attempt_id,
-            &req.freeze_scripts,
-        )?;
-    }
-
-    // 二档代理安全写入候选配置（经 path_within 与活跃计算目录互斥核验）
-    if !req.candidate_files.is_empty() {
-        let protected: Vec<String> = list_attempts(&conn, Some(&project_root))?
-            .into_iter()
-            .filter(|a| a.state.blocks_relaunch_or_update())
-            .map(|a| a.attempt_dir)
-            .collect();
-        for (rel, body) in &req.candidate_files {
-            authoring::proxy_write_candidate_file(&attempt_dir, rel, body.as_bytes(), &protected)?;
-        }
-    }
-
-    // 若声明 heavy_bins，生成防误操作 PATH 提醒桩（明确非硬隔离，仅作提醒）
-    if !req.heavy_bins.is_empty() {
-        let _ = authoring::generate_advisory_heavy_bin_stubs(
-            &attempt_dir.join("advisory-stubs"),
-            &req.heavy_bins,
-        )?;
-    }
-
-    // 跨代次大产物复用（严格校 CheckpointReceipt + 原生 clonefile / ArtifactRef 关联表）
-    for reuse in &req.reuse_artifacts {
-        let src_att = load_attempt_by_id(&conn, &reuse.source_attempt_id)?
-            .ok_or_else(|| format!("复用来源代次不存在：{}", reuse.source_attempt_id))?;
-        artifacts::reuse_artifact_across_attempts(
-            &mut conn,
-            &src_att.attempt_id,
-            Path::new(&src_att.attempt_dir),
-            &attempt_id,
-            &attempt_dir,
-            &reuse.rel_path,
-            reuse.prefer_cow,
-            reuse.user_approved_copy_budget_bytes,
-        )?;
-    }
-
-    // 若声明预先创建的 ManagedScratch 路径，登记入白名单表
-    for scratch_rel in &req.managed_scratch_files {
-        let _ = artifacts::register_managed_scratch(
-            &conn,
-            &attempt_id,
-            &attempt_dir,
-            scratch_rel,
-            "scratch",
-        );
-    }
-    let attempt_dir_str = attempt_dir.to_string_lossy().into_owned();
-    let resource_keys = normalize_resource_keys(&req.resource_keys, &working_dir);
-    let spec_digest = compute_spec_digest(
-        &req.command,
-        &working_dir,
-        &attempt_dir_str,
-        &resource_keys,
-        &target,
-        &req.env_overrides,
-    );
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let spec = AttemptSpec {
-        run_id: run_id.clone(),
-        attempt_id: attempt_id.clone(),
-        seq,
-        nonce: nonce.clone(),
-        project_root: project_root.clone(),
-        label: if req.label.trim().is_empty() {
-            "长跑计算作业".into()
-        } else {
-            req.label.trim().to_string()
-        },
-        execution_kind: ExecutionKind::HostJob,
-        execution_target: target.clone(),
-        command: req.command,
-        env_overrides: req.env_overrides,
-        working_dir,
-        attempt_dir: attempt_dir_str.clone(),
-        resource_keys: resource_keys.clone(),
-        probe_specs: req.probe_specs,
-        spec_digest: spec_digest.clone(),
-        created_at_ms: now_ms,
-        stop_grace_ms: None,
-    };
-
-    // 1. 先在 SQLite 事务内检查冲突并落 launching 意图（避免未记账的野进程）
-    if let Err(e) = reserve_attempt_in_db(&mut conn, &spec) {
-        let _ = fs::remove_dir_all(&attempt_dir);
+            nonce: nonce.clone(),
+            project_root: project_root.clone(),
+            label: if req.label.trim().is_empty() {
+                "长跑计算作业".into()
+            } else {
+                req.label.trim().to_string()
+            },
+            execution_kind: ExecutionKind::HostJob,
+            execution_target: target.clone(),
+            command,
+            env_overrides,
+            working_dir,
+            attempt_dir: attempt_dir_str.clone(),
+            resource_keys: resource_keys.clone(),
+            probe_specs: req.probe_specs,
+            spec_digest: spec_digest.clone(),
+            created_at_ms: now_ms,
+            stop_grace_ms: None,
+            managed_scratch_globs: req.managed_scratch_files.into_iter()
+                .chain(req.managed_scratch_globs).collect(),
+        };
+        write_json_atomic(&attempt_dir.join("spec.json"), &spec)?;
+        reserve_attempt_in_db(&tx, &spec, req.hot_patch_from_attempt_id.as_deref())?;
+        tx.commit().map_err(|e| format!("提交长作业代次事务失败: {e}"))
+    })();
+    if let Err(e) = prepared {
+        artifacts::discard_unreserved_attempt(&attempt_dir);
         return Err(e);
     }
 
-    // 2. 原子写 spec.json 到不可变代次目录
-    if let Err(e) = write_json_atomic(&attempt_dir.join("spec.json"), &spec) {
-        let _ = update_attempt_state(&conn, &attempt_id, AttemptState::NeverStarted, None, None, None, &e);
-        return Err(e);
-    }
-
-    // 3. 本机目标拉起独立监工；SSH 目标先过摘要锁、R10 外发门与敏感文件过滤（0 字节拦截）
-    if let Some(node) = remote_node {
-        if node.remote_os.eq_ignore_ascii_case("windows") {
-            let msg = "Windows 远端节点在 M4 当前阶段仅支持只读体检，不自动下发远端长跑作业";
-            let _ = update_attempt_state(&conn, &attempt_id, AttemptState::NeverStarted, None, None, None, msg);
-            return Err(msg.into());
-        }
-        let agent_sha = remote_agent::embedded_remote_agent_sha256();
-        let _ = update_attempt_state(
-            &conn,
-            &attempt_id,
-            AttemptState::Launching,
-            None,
-            None,
-            None,
-            &format!("已通过 R10 外发门与源配置摘要核验（远端代理 SHA256: {}…）", &agent_sha[..12]),
-        );
-    } else if matches!(target, ExecutionTarget::Local) {
+    {
         match spawn_detached_supervisor(&attempt_id, &attempt_dir) {
             Ok(sup_pid) => {
                 let _ = update_attempt_state(
@@ -425,6 +400,13 @@ fn reconcile_one_in_db(
     conn: &rusqlite::Connection,
     attempt: &HostJobAttemptDto,
 ) -> Result<HostJobAttemptDto, String> {
+    if attempt.target_kind == "ssh_node" && attempt.state == AttemptState::Launching
+        && attempt.supervisor_pid.is_none() && attempt.workload_pid.is_none()
+    {
+        update_attempt_state(conn, &attempt.attempt_id, AttemptState::NeverStarted,
+            None, None, None, "旧版 SSH 托管占位记录未启动远端负载")?;
+        return load_attempt_by_id(conn, &attempt.attempt_id)?.ok_or("读取长作业状态失败".into());
+    }
     if attempt.target_kind != "local" || attempt.state.is_terminal() {
         let mut out = attempt.clone();
         out.last_probe_summary = read_latest_probe_headline(Path::new(&attempt.attempt_dir));
@@ -493,7 +475,22 @@ fn reconcile_one_in_db(
     Ok(refreshed)
 }
 
+fn reconcile_open_local_attempts(
+    conn: &rusqlite::Connection,
+    project_root: Option<&str>,
+) -> Result<Vec<HostJobAttemptDto>, String> {
+    let mut open = Vec::new();
+    for attempt in list_open_attempts(conn, project_root)? {
+        let attempt = reconcile_one_in_db(conn, &attempt)?;
+        if attempt.state.blocks_relaunch_or_update() {
+            open.push(attempt);
+        }
+    }
+    Ok(open)
+}
+
 fn reconcile_attempts_sync(attempt_id: Option<&str>) -> Result<Vec<HostJobAttemptDto>, String> {
+    let _guard = lock_launch_update()?;
     let conn = open_db()?;
     let items = if let Some(id) = attempt_id.filter(|s| !s.trim().is_empty()) {
         match load_attempt_by_id(&conn, id)? {
@@ -501,7 +498,7 @@ fn reconcile_attempts_sync(attempt_id: Option<&str>) -> Result<Vec<HostJobAttemp
             None => return Err("找不到指定长作业记录".into()),
         }
     } else {
-        list_attempts(&conn, None)?
+        return reconcile_open_local_attempts(&conn, None);
     };
     let mut out = Vec::with_capacity(items.len());
     for item in &items {
@@ -511,16 +508,20 @@ fn reconcile_attempts_sync(attempt_id: Option<&str>) -> Result<Vec<HostJobAttemp
 }
 
 fn list_attempts_sync(project_root: Option<&str>) -> Result<Vec<HostJobAttemptDto>, String> {
+    let _guard = lock_launch_update()?;
     let conn = open_db()?;
-    let items = list_attempts(&conn, project_root)?;
-    let mut out = Vec::with_capacity(items.len());
-    for item in &items {
-        out.push(reconcile_one_in_db(&conn, item)?);
+    let mut out = reconcile_open_local_attempts(&conn, project_root)?;
+    for mut item in list_attempts(&conn, project_root)? {
+        if item.state.is_terminal() {
+            item.last_probe_summary = read_latest_probe_headline(Path::new(&item.attempt_dir));
+            out.push(item);
+        }
     }
     Ok(out)
 }
 
 fn stop_attempt_sync(attempt_id: &str) -> Result<HostJobAttemptDto, String> {
+    let _guard = lock_launch_update()?;
     let conn = open_db()?;
     let current = load_attempt_by_id(&conn, attempt_id)?.ok_or("长作业不存在")?;
     let reconciled = reconcile_one_in_db(&conn, &current)?;
@@ -549,14 +550,32 @@ fn stop_attempt_sync(attempt_id: &str) -> Result<HostJobAttemptDto, String> {
 
 /// 人工处理异常/未知状态后的显式「我已手动处理，重新核对」：仅在资源锁已释放且原负载确已消失时解除冻结。
 fn ack_manual_recheck_sync(attempt_id: &str) -> Result<HostJobAttemptDto, String> {
+    let _guard = lock_launch_update()?;
     let conn = open_db()?;
     let current = load_attempt_by_id(&conn, attempt_id)?.ok_or("长作业不存在")?;
+    if !current.state.freezes_destructive_actions() {
+        return Err("只有状态待确认的长作业可以人工解除冻结".into());
+    }
     let locks_dir = hostjob_locks_dir()?;
     let lock_state = probe_resource_locks_held(&locks_dir, &current.resource_keys);
     if !matches!(lock_state, identity::LockProbeState::AllFree) {
         return Err("重新核对未通过：目标资源锁仍被占用，请确认对应计算进程已完全退出后再试".into());
     }
     let attempt_dir = Path::new(&current.attempt_dir);
+    let exit = fs::read(attempt_dir.join("exit.json"));
+    match exit {
+        Ok(bytes) => {
+            let receipt: ExitReceipt = serde_json::from_slice(&bytes).map_err(|e| format!("无法读取退出回执：{e}"))?;
+            if receipt.attempt_id != current.attempt_id || receipt.nonce != current.nonce
+                || receipt.spec_digest != current.spec_digest
+            {
+                return Err("退出回执与当前长作业代次不符".into());
+            }
+            ensure_descendants_gone(&receipt, query_native_process_identity)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && current.state != AttemptState::StopUnconfirmed => {}
+        Err(e) => return Err(format!("无法核对退出回执：{e}")),
+    }
     if let Ok(raw) = fs::read_to_string(attempt_dir.join("identity.json")) {
         if let Ok(id) = serde_json::from_str::<IdentityRecord>(&raw) {
             if let (Some(wpid), Some(wstart)) = (id.workload_pid, id.workload_start.as_ref()) {
@@ -587,7 +606,20 @@ fn ack_manual_recheck_sync(attempt_id: &str) -> Result<HostJobAttemptDto, String
     load_attempt_by_id(&conn, attempt_id)?.ok_or("读取长作业状态失败".into())
 }
 
+fn ensure_descendants_gone(
+    receipt: &ExitReceipt,
+    query: impl Fn(u32) -> Option<identity::NativeProcessIdentity>,
+) -> Result<(), String> {
+    for descendant in &receipt.remaining_descendants {
+        if let Some(pid) = descendant.live_pid(&query) {
+            return Err(format!("重新核对未通过：退出回执中的进程 PID {pid} 仍存活，禁止解除冻结"));
+        }
+    }
+    Ok(())
+}
+
 fn probe_attempt_sync(attempt_id: &str) -> Result<ProbeSnapshot, String> {
+    let _guard = lock_launch_update()?;
     let conn = open_db()?;
     let attempt = load_attempt_by_id(&conn, attempt_id)?.ok_or("长作业不存在")?;
     let attempt_dir = Path::new(&attempt.attempt_dir);
@@ -683,6 +715,11 @@ pub async fn host_job_update_block_reason() -> Result<Option<String>, String> {
         .map_err(|e| format!("检查更新阻断状态失败: {e}"))?
 }
 
+#[tauri::command]
+pub async fn host_job_finish_update() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(end_app_change).await.map_err(|e| e.to_string())?
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WriterIsolationReq {
@@ -723,12 +760,26 @@ pub async fn host_job_check_writer_isolation(
 #[tauri::command]
 pub async fn host_job_plan_cleanup(attempt_id: String) -> Result<artifacts::CleanupPlan, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_launch_update()?;
         let conn = artifacts::open_artifacts_db()?;
+        reconcile_open_local_attempts(&conn, None)?;
         let att = load_attempt_by_id(&conn, &attempt_id)?.ok_or("找不到指定长作业代次")?;
         if att.state.blocks_relaunch_or_update() {
             return Err("该长作业仍在运行或状态待确认，冻结暂存清理".into());
         }
-        artifacts::build_cleanup_plan(&conn, &att.attempt_id, Path::new(&att.attempt_dir))
+        let dir = Path::new(&att.attempt_dir);
+        match fs::read(dir.join("spec.json")) {
+            Ok(bytes) => {
+                let spec: AttemptSpec = serde_json::from_slice(&bytes).map_err(|e| format!("读取长作业规格失败：{e}"))?;
+                if spec.attempt_id != att.attempt_id || spec.nonce != att.nonce || spec.spec_digest != att.spec_digest {
+                    return Err("暂存登记的长作业规格不匹配".into());
+                }
+                artifacts::register_declared_scratch(&conn, &att.attempt_id, dir, &spec.managed_scratch_globs)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("读取长作业规格失败：{e}")),
+        }
+        artifacts::build_cleanup_plan(&conn, &att.attempt_id, dir)
     })
     .await
     .map_err(|e| format!("生成清理计划失败: {e}"))?
@@ -740,6 +791,7 @@ pub async fn host_job_execute_cleanup(
     confirmed_digest: String,
 ) -> Result<(artifacts::CleanupReceipt, artifacts::RetainedManifest), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_launch_update()?;
         let conn = artifacts::open_artifacts_db()?;
         let att = load_attempt_by_id(&conn, &plan.attempt_id)?.ok_or("找不到指定长作业代次")?;
         if att.state.blocks_relaunch_or_update() {
@@ -749,63 +801,6 @@ pub async fn host_job_execute_cleanup(
     })
     .await
     .map_err(|e| format!("执行精确清理失败: {e}"))?
-}
-
-/// 经隔离区拉入或复核远端产物（同时串联哨兵解析、路径安全检查与三档可信升级）
-fn reverify_or_ingest_remote_inbox_sync(
-    run_id: &str,
-    verification_scope: &str,
-    raw_sentinel_stdout: Option<&str>,
-    expected_nonce: Option<&str>,
-) -> Result<remote_agent::RemoteInboxRecord, String> {
-    if let (Some(stdout), Some(nonce)) = (raw_sentinel_stdout, expected_nonce) {
-        let resps = remote_agent::parse_sentinel_and_responses(stdout, nonce)?;
-        let mut incoming = Vec::new();
-        for r in resps {
-            if r.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-                continue;
-            }
-            if let (Some(rel), Some(b64)) = (
-                r.get("relPath").and_then(|v| v.as_str()),
-                r.get("contentB64").and_then(|v| v.as_str()),
-            ) {
-                use base64::Engine;
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(b64)
-                    .map_err(|e| format!("解码远端产物失败: {e}"))?;
-                incoming.push(remote_agent::IncomingRemoteArtifact {
-                    rel_path: rel.to_string(),
-                    bytes,
-                    claimed_sha256: r
-                        .get("sha256")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    claimed_trust: r
-                        .get("trustTier")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
-                });
-            }
-        }
-        let root = remote_agent::default_remote_inbox_root()?;
-        return remote_agent::ingest_remote_artifacts_to_inbox(
-            &root,
-            run_id,
-            run_id,
-            "ssh-remote",
-            &incoming,
-        );
-    }
-    let safe_run: String = run_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .collect();
-    if safe_run.is_empty() {
-        return Err("run_id 非法".into());
-    }
-    let dir = remote_agent::default_remote_inbox_root()?.join(&safe_run);
-    remote_agent::reverify_remote_inbox_locally(&dir, verification_scope)
 }
 
 #[tauri::command]
@@ -858,18 +853,6 @@ pub async fn ssh_node_preflight(
     })
     .await
     .map_err(|e| format!("执行 SSH 10 秒只读体检失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn ssh_remote_inbox_reverify(
-    run_id: String,
-    verification_scope: String,
-) -> Result<remote_agent::RemoteInboxRecord, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        reverify_or_ingest_remote_inbox_sync(&run_id, &verification_scope, None, None)
-    })
-    .await
-    .map_err(|e| format!("复核远端隔离区产物失败: {e}"))?
 }
 
 #[tauri::command]

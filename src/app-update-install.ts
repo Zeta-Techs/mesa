@@ -176,6 +176,7 @@ export async function startAppUpdateInstall(): Promise<void> {
     runDevPreviewInstall();
     return;
   }
+  installInFlight = true;
   try {
     const hostJobBlock = await invoke<string | null>("host_job_update_block_reason");
     if (hostJobBlock) {
@@ -195,8 +196,11 @@ export async function startAppUpdateInstall(): Promise<void> {
       );
       if (!ok) return;
     }
-  } catch {
-    // 查询失败不拦更新：用户主动点的安装，别因诊断性查询挂掉主流程
+  } catch (e) {
+    setSnapshot({ installing: false, phase: null, progress: null, error: "无法核对更新阻断状态：" + String(e) });
+    return;
+  } finally {
+    installInFlight = false;
   }
   installInFlight = true;
   setSnapshot({
@@ -237,7 +241,12 @@ export async function startAppUpdateInstall(): Promise<void> {
     await invoke("prepare_app_exit");
     stopped = true;
     // Windows 上 install 拉起安装包后进程就退出，走不到 relaunch
-    await update.install();
+    try {
+      await update.install();
+    } catch (error) {
+      await invoke("host_job_finish_update");
+      throw error;
+    }
     setSnapshot({ phase: "restarting" });
     // 重启是先起新进程再退旧进程：先放掉单实例锁，否则新进程以为已有 Mesa 在开、自己退出
     await invoke("release_single_instance");

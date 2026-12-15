@@ -155,7 +155,14 @@ pub async fn uninstall_mesa() -> Result<UninstallResultDto, String> {
             .collect();
         // 先整体预检再动手（含停独立后台）：终端阻塞时必须真做到「这次什么都没动」
         ensure_not_blocked(&plans)?;
-        crate::background_core::stop_for_exit()?;
+        if let Some(reason) = crate::host_jobs::update_block_reason_sync()? {
+            return Err(reason);
+        }
+        crate::host_jobs::begin_app_change()?;
+        if let Err(e) = crate::background_core::stop_for_exit() {
+            let _ = crate::host_jobs::end_app_change();
+            return Err(e);
+        }
         let mut result = UninstallResultDto {
             trashed: Vec::new(),
             missing: Vec::new(),
@@ -186,6 +193,9 @@ pub async fn uninstall_mesa() -> Result<UninstallResultDto, String> {
                 result.deferred.len()
             ),
         );
+        if !result.errors.is_empty() && result.trashed.is_empty() {
+            crate::host_jobs::end_app_change()?;
+        }
         Ok(result)
     })
     .await

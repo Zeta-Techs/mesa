@@ -171,12 +171,13 @@ fn tickets_path(base: &Path) -> PathBuf {
     base.join(TICKETS_FILE)
 }
 
-fn load_tickets_unlocked(base: &Path) -> Vec<RecoveryTicketDto> {
+fn load_tickets_unlocked(base: &Path) -> Result<Vec<RecoveryTicketDto>, String> {
     let p = tickets_path(base);
-    let Ok(text) = fs::read_to_string(&p) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&text).unwrap_or_default()
+    match fs::read_to_string(p) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("解析恢复票据失败：{e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("读取恢复票据失败：{e}")),
+    }
 }
 
 fn save_tickets_unlocked(base: &Path, list: &[RecoveryTicketDto]) -> Result<(), String> {
@@ -196,8 +197,9 @@ pub(crate) fn schedule_ticket_in(
     handoff_order_path: Option<String>,
     reason: &str,
 ) -> Result<RecoveryTicketDto, String> {
-    let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut list = load_tickets_unlocked(base);
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
     let now = crate::sessions::now_iso();
     // 同 {run_id, generation} 的旧 pending 票据直接刷新，防止重复建票
     if let Some(existing) = list
@@ -235,7 +237,7 @@ pub(crate) fn schedule_ticket_in(
     Ok(ticket)
 }
 
-/// 原子领取票据：仅当 `status == "pending"` 且 R11 评估允许时才置为 `"claimed"`，并发下严格单胜出者。
+/// 原子领取票据：仅当 `status == "pending"` 且 R11 评估允许时才完结为 `"resumed"`，并发下严格单胜出者。
 pub(crate) fn claim_ticket_atomic_in(
     base: &Path,
     ticket_id: &str,
@@ -243,17 +245,21 @@ pub(crate) fn claim_ticket_atomic_in(
     liveness: RunLiveness,
     quota: QuotaReadiness,
 ) -> Result<(RecoveryTicketDto, bool), String> {
-    let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut list = load_tickets_unlocked(base);
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
     let idx = list
         .iter()
         .position(|t| t.ticket_id == ticket_id)
         .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
+    if list[idx].status == "pending" && list[idx].resume_at_ms > chrono::Utc::now().timestamp_millis() {
+        return Err("恢复票据尚未到预约时间".into());
+    }
     let eval = evaluate_due_ticket(&list[idx], wake, liveness, quota);
     let now = crate::sessions::now_iso();
     let claimed = match eval {
         TicketEvaluation::AllowClaim => {
-            list[idx].status = "claimed".into();
+            list[idx].status = "resumed".into();
             list[idx].updated_at = now;
             true
         }
@@ -290,6 +296,11 @@ pub async fn recovery_ticket_schedule(
 ) -> Result<RecoveryTicketDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = default_store_base()?;
+        let conn = crate::runs::db()?;
+        let run = crate::runs::get_run_at(&conn, run_id.trim())?.ok_or("找不到原对话运行记录")?;
+        if run.agent != agent_id || run.profile_id != profile_id {
+            return Err("原对话的连接已变化，请重新核对后预约".into());
+        }
         schedule_ticket_in(
             &base,
             run_id.trim(),
@@ -312,12 +323,18 @@ pub async fn recovery_ticket_list(
 ) -> Result<Vec<RecoveryTicketDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = default_store_base()?;
-        let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let mut list = load_tickets_unlocked(&base);
+        let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+        let _file = crate::storage::config_lock("recovery-tickets")?;
+        let mut list = load_tickets_unlocked(&base)?;
         if let Some(root) = project_root.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             list.retain(|t| crate::paths::same_path(&t.project_root, root));
         }
         list.retain(|t| matches!(t.status.as_str(), "pending" | "downgraded_manual" | "claimed"));
+        for ticket in &mut list {
+            if ticket.status == "claimed" {
+                ticket.status = "downgraded_manual".into();
+            }
+        }
         Ok(list)
     })
     .await
@@ -339,8 +356,9 @@ pub async fn recovery_ticket_resolve(
                 let wake = wake_context.unwrap_or(WakeContext::OnTime);
                 // 查运行时状态：如果原 run 已经关闭则视为人工完成/重跑，立即作废
                 let snap = {
-                    let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-                    load_tickets_unlocked(&base)
+                    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+                    let _file = crate::storage::config_lock("recovery-tickets")?;
+                    load_tickets_unlocked(&base)?
                         .into_iter()
                         .find(|t| t.ticket_id == ticket_id)
                         .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?
@@ -353,16 +371,18 @@ pub async fn recovery_ticket_resolve(
                     Some(r) if r.agent != snap.agent_id || r.profile_id != snap.profile_id => {
                         RunLiveness::GenerationMoved
                     }
-                    _ => RunLiveness::StillInterrupted,
+                    Some(_) => RunLiveness::StillInterrupted,
+                    None => RunLiveness::CompletedOrManuallyRerun,
                 };
-                let quota = match crate::subscription_quota::cached_quota_exhaustion_reason(
+                if snap.resume_at_ms > chrono::Utc::now().timestamp_millis() {
+                    return Err("恢复票据尚未到预约时间".into());
+                }
+                let quota = match crate::subscription_quota::cached_quota_readiness(
                     &snap.agent_id,
                     snap.profile_id.as_deref(),
                 ) {
-                    Some(_) => QuotaReadiness::Exhausted,
-                    None if matches!(snap.agent_id.as_str(), "claude-code" | "codex") => {
-                        QuotaReadiness::Ready
-                    }
+                    Some(Some(_)) => QuotaReadiness::Exhausted,
+                    Some(None) => QuotaReadiness::Ready,
                     None => QuotaReadiness::Unknown,
                 };
                 let (ticket, claimed) = claim_ticket_atomic_in(&base, &ticket_id, wake, liveness, quota)?;
@@ -379,12 +399,16 @@ pub async fn recovery_ticket_resolve(
                     .filter(|s| !s.is_empty())
                     .ok_or("热接棒需要指定备选 Agent")?
                     .to_string();
-                let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-                let mut list = load_tickets_unlocked(&base);
+                let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+                let _file = crate::storage::config_lock("recovery-tickets")?;
+                let mut list = load_tickets_unlocked(&base)?;
                 let idx = list
                     .iter()
                     .position(|t| t.ticket_id == ticket_id)
                     .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
+                if !matches!(list[idx].status.as_str(), "pending" | "downgraded_manual" | "claimed") {
+                    return Err("该恢复票据已处理".into());
+                }
                 let packet = build_hot_handoff_packet(&list[idx], &to_agent, backup_profile_id);
                 list[idx].status = "resumed".into();
                 list[idx].reason = format!("已明示热接棒给 {to_agent}");
@@ -398,8 +422,9 @@ pub async fn recovery_ticket_resolve(
                 })
             }
             "dismiss" => {
-                let _g = store_lock().lock().unwrap_or_else(|e| e.into_inner());
-                let mut list = load_tickets_unlocked(&base);
+                let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+                let _file = crate::storage::config_lock("recovery-tickets")?;
+                let mut list = load_tickets_unlocked(&base)?;
                 let idx = list
                     .iter()
                     .position(|t| t.ticket_id == ticket_id)
@@ -535,8 +560,8 @@ mod tests {
         )
         .unwrap();
         assert!(won1 && !won2, "同一恢复票据并发竞争只能有唯一胜出者");
-        assert_eq!(first.status, "claimed");
-        assert_eq!(second.status, "claimed");
+        assert_eq!(first.status, "resumed");
+        assert_eq!(second.status, "resumed");
 
         let pkt = build_hot_handoff_packet(&t_ok, "claude-code", Some("prof-opus".into()));
         assert!(pkt.prompt.contains("dft-0a/order.md"));

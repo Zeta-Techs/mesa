@@ -268,7 +268,14 @@ fn shutdown_for_exit(app: &tauri::AppHandle) {
 /// Windows 上更新插件拉起安装包后直接 process::exit——两条路都等不到 ExitRequested 里的收尾线程
 #[tauri::command]
 async fn prepare_app_exit(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(background_core::stop_for_exit).await.map_err(|error| error.to_string())??;
+    tauri::async_runtime::spawn_blocking(|| {
+        host_jobs::begin_app_change()?;
+        if let Err(e) = background_core::stop_for_exit() {
+            let _ = host_jobs::end_app_change();
+            return Err(e);
+        }
+        Ok::<_, String>(())
+    }).await.map_err(|error| error.to_string())??;
     if EXIT_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return Ok(()); // 已在收尾（正常退出进行中或已收过）
     }
@@ -343,7 +350,7 @@ pub fn run() {
                 Ok((_, busy)) => runs::reconcile_busy_later(busy, std::time::Duration::from_secs(30)),
                 Err(e) => logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}")),
             }
-            host_jobs::reconcile_on_startup();
+            std::thread::spawn(host_jobs::reconcile_on_startup);
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
             }
@@ -1444,6 +1451,7 @@ pub fn run() {
             host_jobs::host_job_ack_manual_recheck,
             host_jobs::host_job_quit_summary,
             host_jobs::host_job_update_block_reason,
+            host_jobs::host_job_finish_update,
             host_jobs::host_job_check_writer_isolation,
             host_jobs::host_job_plan_cleanup,
             host_jobs::host_job_execute_cleanup,
@@ -1452,7 +1460,6 @@ pub fn run() {
             host_jobs::ssh_node_list,
             host_jobs::ssh_node_remove,
             host_jobs::ssh_node_preflight,
-            host_jobs::ssh_remote_inbox_reverify,
             host_jobs::host_job_diagnose_cli_drift,
             prepare_app_exit,
         ])

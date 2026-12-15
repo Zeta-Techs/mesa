@@ -55,6 +55,7 @@ interface TabLite {
   permissionMode?: NativePermissionMode | null;
   nativeMode?: boolean;
   reviewLifecycle?: string | null;
+  runId?: string | null;
 }
 
 /**
@@ -141,6 +142,9 @@ export function useCollabDesk({
       : [],
   );
   const syncRevisionRef = useRef(0);
+  const [grants, setGrants] = useState<Record<string, {
+    deskId: string; generation: number; runId: string | null; revision: number; tier: string;
+  }>>({});
 
   useEffect(() => {
     const liveIds = new Set(tabs.map((t) => t.id));
@@ -314,16 +318,16 @@ export function useCollabDesk({
     void invoke("desk_clear_interrupted_deliveries", { ids: null }).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!deskActive) return;
+    if (!deskActive || listMode) return;
     setPaneWeights((prev) =>
       prev.length === visiblePaneIds.length ? prev : equalPaneWeights(visiblePaneIds.length),
     );
     setZoomedTabId((cur) => (cur && visiblePaneIds.includes(cur) ? cur : null));
-  }, [deskActive, visiblePaneIds]);
+  }, [deskActive, listMode, visiblePaneIds]);
 
   // 持久化当前活跃协作桌布局元数据（不含任何密钥或聊天正文），关窗或热重启自动原地复桌
   useEffect(() => {
-    if (!deskActive) return;
+    if (!deskActive || listMode) return;
     const keptMeta: Record<string, Omit<DeskPaneConfig, "tabId">> = {};
     for (const tid of visiblePaneIds) {
       if (paneMeta[tid]) keptMeta[tid] = paneMeta[tid];
@@ -337,7 +341,7 @@ export function useCollabDesk({
       paneWeights: normalizePaneWeights(paneWeights, visiblePaneIds.length),
       paneMeta: keptMeta,
     });
-  }, [deskActive, visiblePaneIds, mode, allowAllCommand, maxRounds, budgetUsd, paneWeights, paneMeta]);
+  }, [deskActive, listMode, visiblePaneIds, mode, allowAllCommand, maxRounds, budgetUsd, paneWeights, paneMeta]);
 
   // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并清掉已离桌目标栏的陈旧派发
   const paneIdsKey = effectiveMembers.join(",");
@@ -427,10 +431,14 @@ export function useCollabDesk({
       );
       const branch = meta?.branch ?? autoBranches[tid] ?? null;
       const reviewReadonly = isPendingReviewReadonly(tab?.reviewLifecycle);
+      const runId = st?.runId ?? tab?.runId ?? null;
+      const generation = st?.startedAt ?? 1;
+      const saved = grants[tid];
+      const grant = saved?.deskId === deskId && saved.generation === generation && saved.runId === runId ? saved : null;
       const permissionTier =
-        reviewReadonly || tab?.readonly || tab?.permission === "discuss"
+        reviewReadonly || tab?.readonly
           ? "discuss"
-          : (tab?.permissionMode ?? "ask");
+          : (grant?.tier ?? (tab?.permission === "discuss" ? "discuss" : tab?.permissionMode ?? "ask"));
       const nativeMode = sess?.channel?.kind
         ? ["acp", "claude-native", "codex", "opencode", "qwen"].includes(sess.channel.kind)
         : tab?.nativeMode !== false;
@@ -467,13 +475,13 @@ export function useCollabDesk({
         awaitingConfirm,
         lastReply: extractLatestAssistantReply(sess?.conv ?? []),
         visible: visiblePaneIds.includes(tid),
-        runId: sess?.sessionId ?? null,
-        generation: 1,
-        grantRevision: 1,
+        runId,
+        generation,
+        grantRevision: grant?.revision ?? 1,
         reviewReadonly,
       };
     });
-  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches, deskId, blindRevealed]);
+  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches, deskId, blindRevealed, grants]);
 
   const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
@@ -504,6 +512,11 @@ export function useCollabDesk({
         p.cwd,
         p.branch,
         p.permissionTier,
+        p.visible,
+        p.runId,
+        p.generation,
+        p.grantRevision,
+        p.reviewReadonly,
         p.nativeMode,
         p.isolatedWorktree,
         p.profileId,
@@ -874,6 +887,9 @@ export function useCollabDesk({
   const adjudicatePaneTierChange = useCallback(
     async (tabId: string, requestedTier: string, requestedEffort?: string | null) => {
       const snap = paneSnapshotsRef.current.find((p) => p.tabId === tabId);
+      if (!snap) return false;
+      const generation = snap.generation ?? 1;
+      const runId = snap.runId ?? null;
       const badge = classifyCacheImpact({
         fromEffort: snap?.effort ?? null,
         toEffort: requestedEffort ?? snap?.effort ?? null,
@@ -882,27 +898,33 @@ export function useCollabDesk({
       try {
         const v = await requestDeskTierChange({
           tabId,
-          expectedRunId: snap?.runId ?? null,
-          expectedGeneration: snap?.generation ?? 1,
+          expectedRunId: runId,
+          expectedGeneration: generation,
           expectedGrantRevision: snap?.grantRevision ?? 1,
           requestedTier,
           requestedEffort: requestedEffort ?? null,
           modelChanged: false,
           acceptanceLocked: false,
         });
+        if (v.accepted) {
+          setGrants((previous) => ({
+            ...previous,
+            [tabId]: { deskId, generation, runId, revision: v.newGrantRevision, tier: v.effective },
+          }));
+        }
         toast(
           v.accepted
             ? `已原子生效权限 ${v.effective}（${badge.label}）`
             : v.rejectionReason || "改档被后端拒绝",
           v.accepted ? "success" : "warning",
         );
-        return v;
+        return v.accepted;
       } catch (e) {
         toast(`改档判定失败：${String(e)}`, "error");
-        return null;
+        return false;
       }
     },
-    [toast],
+    [deskId, toast],
   );
 
   const handleRequestExitDesk = useCallback(() => {

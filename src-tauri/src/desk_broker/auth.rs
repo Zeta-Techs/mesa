@@ -18,11 +18,30 @@ pub(super) enum DeskOp {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct PaneGrantPolicy {
-    pub bound_desk_id: Option<String>,
-    pub allowed_ops: Option<Vec<DeskOp>>,
-    pub allowed_targets: Option<Vec<String>>,
-    pub pinned_grant_revision: Option<u64>,
+pub(crate) struct PaneGrantPolicy {
+    pub(super) bound_desk_id: Option<String>,
+    pub(super) allowed_ops: Option<Vec<DeskOp>>,
+    pub(super) allowed_targets: Option<Vec<String>>,
+    pub(super) pinned_grant_revision: Option<u64>,
+    pub(super) bound_cwd: Option<String>,
+}
+
+impl PaneGrantPolicy {
+    pub(crate) fn for_launch(cwd: &str, permission_mode: Option<&str>, discuss: bool, readonly: Option<bool>) -> Self {
+        let readonly = readonly.unwrap_or(false);
+        let mut ops = vec![DeskOp::List, DeskOp::Read];
+        if !readonly {
+            ops.extend([DeskOp::Ask, DeskOp::Answer]);
+            if !discuss && matches!(permission_mode.unwrap_or("ask"), "ask" | "auto" | "full") {
+                ops.push(DeskOp::Send);
+            }
+        }
+        Self {
+            bound_cwd: Some(cwd.to_string()),
+            allowed_ops: Some(ops),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -102,11 +121,11 @@ static GLOBAL_PANE_TOKENS: LazyLock<Mutex<PaneTokenRegistry>> =
     LazyLock::new(|| Mutex::new(PaneTokenRegistry::default()));
 
 /// 由 `pty.rs` 在拉起各栏 Agent 进程前签发该栏专属令牌；同栏重开时自动递增代次并吊销旧令牌。
-pub(crate) fn issue_pane_token(tab_id: &str, run_id: Option<&str>) -> String {
+pub(crate) fn issue_pane_token(tab_id: &str, run_id: Option<&str>, policy: PaneGrantPolicy) -> String {
     let mut reg = GLOBAL_PANE_TOKENS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (token, _) = reg.issue(tab_id, run_id, PaneGrantPolicy::default());
+    let (token, _) = reg.issue(tab_id, run_id, policy);
     token
 }
 
@@ -194,7 +213,7 @@ fn role_fingerprint(state: &DeskStateSnapshot, p: &DeskPaneSnapshot) -> String {
 #[derive(Debug, Clone)]
 pub(super) struct AuthenticatedCaller {
     pub pane: DeskPaneSnapshot,
-    pub allowed_targets: Option<Vec<String>>,
+    pub(super) allowed_targets: Option<Vec<String>>,
 }
 
 /// 统一按每栏作用域 Bearer 令牌鉴权（彻底无视客户端自报请求头）。
@@ -226,6 +245,17 @@ pub(super) fn authenticate_pane_request(
     else {
         return Err((403, "当前栏位不在本协作桌成员列表中，已拒绝访问".into()));
     };
+    if grant.policy.bound_cwd.as_deref().is_some_and(|cwd| !crate::paths::same_path(cwd, &pane.cwd))
+        || grant.run_id.as_deref().zip(pane.run_id.as_deref()).is_some_and(|(issued, current)| issued != current)
+    {
+        return Err((401, "栏位执行目录或运行已变化，旧令牌已失效".into()));
+    }
+    if pane.review_readonly && !matches!(op, DeskOp::List | DeskOp::Read) {
+        return Err((403, "该栏位正在待评审，只允许读取协作桌".into()));
+    }
+    if grant.policy.bound_cwd.is_some() && pane.permission_tier == "discuss" && op == DeskOp::Send {
+        return Err((403, "只讨论栏位无权派发执行指令".into()));
+    }
     if let Some(pinned_rev) = grant.policy.pinned_grant_revision {
         let live_rev = guard.auth.grant_revision(&pane.tab_id);
         if live_rev != pinned_rev {
@@ -237,7 +267,6 @@ pub(super) fn authenticate_pane_request(
             return Err((403, "当前栏位令牌未被授予此协作桌操作权限".into()));
         }
     }
-    let _ = (&grant.run_id, grant.generation);
     Ok(AuthenticatedCaller {
         pane,
         allowed_targets: grant.policy.allowed_targets,
@@ -254,4 +283,15 @@ pub(super) fn ensure_target_allowed(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn issued_pane_token_carries_launch_permissions_and_directory() {
+    let token = issue_pane_token("auth-policy-test", Some("r1"),
+        PaneGrantPolicy::for_launch("/work/project", Some("ask"), false, Some(true)));
+    let actual = GLOBAL_PANE_TOKENS.lock().unwrap().resolve(&token).unwrap();
+    assert_eq!(actual.policy.bound_cwd.as_deref(), Some("/work/project"));
+    assert_eq!(actual.policy.allowed_ops, Some(vec![DeskOp::List, DeskOp::Read]));
+    assert_eq!(actual.run_id.as_deref(), Some("r1"));
 }

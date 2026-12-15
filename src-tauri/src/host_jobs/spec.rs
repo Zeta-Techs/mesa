@@ -1,7 +1,7 @@
 //! M4a 长跑托管规格、不可变代次目录、资源键冲突判定与窄表账本。
 
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -161,6 +161,8 @@ pub struct AttemptSpec {
     pub created_at_ms: i64,
     #[serde(default)]
     pub stop_grace_ms: Option<u64>,
+    #[serde(default)]
+    pub managed_scratch_globs: Vec<String>,
 }
 
 /// 前端展示用长作业摘要 DTO
@@ -409,28 +411,35 @@ pub(crate) fn open_db() -> Result<Connection, String> {
 
 /// 在单次 SQLite IMMEDIATE 事务内检查跨 Run/UUID 的逻辑资源冲突，并原子写入 `launching` 意图与对应 `runs` 记录。
 pub(crate) fn reserve_attempt_in_db(
-    conn: &mut Connection,
+    tx: &rusqlite::Transaction<'_>,
     spec: &AttemptSpec,
+    hot_patch_from: Option<&str>,
 ) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| format!("开启事务失败: {e}"))?;
+    if next_seq_for_run(tx, &spec.run_id)? != spec.seq {
+        return Err("长作业代次已变化，请重新启动".into());
+    }
+    if let Some(old_id) = hot_patch_from {
+        super::artifacts::hot_patch_archive(tx, old_id, spec)?;
+    }
 
     // 检查所有非终态（含 launching / running / stopping / stop_unconfirmed / unknown / identity_mismatch）是否占用冲突资源
     {
         let mut stmt = tx
             .prepare(
-                "SELECT attempt_id, label, state, resource_keys_json FROM run_execution_attempts
+                "SELECT attempt_id, label, state, resource_keys_json, run_id FROM run_execution_attempts
                  WHERE state IN ('launching','running','stopping','stop_unconfirmed','identity_mismatch','unknown')",
             )
             .map_err(|e| e.to_string())?;
-        let rows: Vec<(String, String, String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        let rows: Vec<(String, String, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .map_err(|e| e.to_string())?
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
 
-        for (other_id, other_label, other_state, keys_json) in rows {
+        for (other_id, other_label, other_state, keys_json, other_run_id) in rows {
+            if other_run_id == spec.run_id {
+                return Err(format!("长作业仍有活跃或待确认代次 {other_id}"));
+            }
             let other_keys: Vec<String> = serde_json::from_str(&keys_json).unwrap_or_default();
             for new_k in &spec.resource_keys {
                 for old_k in &other_keys {
@@ -446,14 +455,24 @@ pub(crate) fn reserve_attempt_in_db(
         }
     }
 
+    let existing_project = tx.query_row(
+        "SELECT project_root FROM runs WHERE id=?1", [&spec.run_id],
+        |row| row.get::<_, Option<String>>(0),
+    ).optional().map_err(|e| e.to_string())?;
+    if existing_project.is_some_and(|root| root.is_none_or(|root| !crate::paths::same_path(&root, &spec.project_root))) {
+        return Err("运行编号已被其他项目占用".into());
+    }
     let now = Utc::now().to_rfc3339();
     let keys_json = serde_json::to_string(&spec.resource_keys).unwrap_or_else(|_| "[]".into());
 
     // 写入统一 runs 账本（task_kind = 'host_job'，与普通运行同源但被 reconcile_stale_runs_detail 排除）
-    tx.execute(
-        "INSERT OR IGNORE INTO runs
+    let reserved = tx.execute(
+        "INSERT INTO runs
             (id, project_root, task_kind, task_ref, isolation_path, runtime, agent, permission, status, created_at)
-         VALUES (?1, ?2, 'host_job', ?3, ?4, 'host_job', 'mesa-hostjob', 'host_job', 'running', ?5)",
+         VALUES (?1, ?2, 'host_job', ?3, ?4, 'host_job', 'mesa-hostjob', 'host_job', 'running', ?5)
+         ON CONFLICT(id) DO UPDATE SET status='running', isolation_path=excluded.isolation_path,
+             exit_code=NULL, close_reason=NULL, closed_at=NULL
+         WHERE runs.task_kind='host_job'",
         params![
             spec.run_id,
             spec.project_root,
@@ -463,6 +482,9 @@ pub(crate) fn reserve_attempt_in_db(
         ],
     )
     .map_err(|e| format!("写入 runs 账本失败: {e}"))?;
+    if reserved != 1 {
+        return Err("运行编号已被其他任务占用".into());
+    }
 
     tx.execute(
         "INSERT INTO run_execution_attempts
@@ -487,7 +509,7 @@ pub(crate) fn reserve_attempt_in_db(
     )
     .map_err(|e| format!("写入 run_execution_attempts 失败: {e}"))?;
 
-    tx.commit().map_err(|e| format!("提交事务失败: {e}"))
+    Ok(())
 }
 
 pub(crate) fn next_seq_for_run(conn: &Connection, run_id: &str) -> Result<u32, String> {
@@ -510,13 +532,14 @@ pub(crate) fn update_attempt_state(
     exit_code: Option<i32>,
     reason: &str,
 ) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let now = Utc::now().to_rfc3339();
     let closed_at = if state.is_terminal() {
         Some(now.clone())
     } else {
         None
     };
-    conn.execute(
+    let updated = tx.execute(
         "UPDATE run_execution_attempts
          SET state = ?2,
              supervisor_pid = COALESCE(?3, supervisor_pid),
@@ -525,7 +548,7 @@ pub(crate) fn update_attempt_state(
              reason = ?6,
              updated_at = ?7,
              closed_at = COALESCE(?8, closed_at)
-         WHERE attempt_id = ?1",
+         WHERE attempt_id = ?1 AND state NOT IN ('succeeded','failed','interrupted','never_started','archived')",
         params![
             attempt_id,
             state.as_str(),
@@ -540,20 +563,20 @@ pub(crate) fn update_attempt_state(
     .map_err(|e| format!("更新长作业状态失败: {e}"))?;
 
     // 同步主 runs 账本的完结状态（仅在终态时关闭 run）
-    if state.is_terminal() {
+    if updated != 0 && state.is_terminal() {
         let run_status = match state {
-            AttemptState::Succeeded => "succeeded",
-            AttemptState::Archived => "succeeded",
+            AttemptState::Succeeded | AttemptState::Archived => "completed",
             _ => "failed",
         };
-        let _ = conn.execute(
-            "UPDATE runs SET status = ?2, exit_code = COALESCE(?3, exit_code), close_reason = ?4, closed_at = COALESCE(closed_at, ?5)
+        tx.execute(
+            "UPDATE runs SET status = ?2, exit_code = ?3, close_reason = ?4, closed_at = ?5
              WHERE id = (SELECT run_id FROM run_execution_attempts WHERE attempt_id = ?1)
+               AND isolation_path = (SELECT attempt_dir FROM run_execution_attempts WHERE attempt_id = ?1)
                AND task_kind = 'host_job'",
             params![attempt_id, run_status, exit_code, reason, now],
-        );
+        ).map_err(|e| format!("同步 runs 完结状态失败: {e}"))?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub(crate) fn load_attempt_by_id(
@@ -582,30 +605,49 @@ pub(crate) fn list_attempts(
     conn: &Connection,
     project_root: Option<&str>,
 ) -> Result<Vec<HostJobAttemptDto>, String> {
-    let mut out = Vec::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT attempt_id, run_id, seq, nonce, spec_digest, project_root, label, state,
-                    target_kind, target_node_id, attempt_dir, resource_keys_json,
-                    supervisor_pid, workload_pid, exit_code, reason, created_at, updated_at
-             FROM run_execution_attempts
-             ORDER BY created_at DESC, seq DESC
-             LIMIT 200",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], map_attempt_row)
-        .map_err(|e| e.to_string())?;
-    for r in rows {
-        let dto = r.map_err(|e| e.to_string())?;
-        if let Some(filter_root) = project_root.filter(|s| !s.trim().is_empty()) {
-            if !crate::paths::same_path(&dto.project_root, filter_root) {
-                continue;
+    query_attempts(conn, project_root, false)
+}
+
+pub(crate) fn list_open_attempts(
+    conn: &Connection,
+    project_root: Option<&str>,
+) -> Result<Vec<HostJobAttemptDto>, String> {
+    query_attempts(conn, project_root, true)
+}
+
+fn query_attempts(
+    conn: &Connection,
+    project_root: Option<&str>,
+    open_only: bool,
+) -> Result<Vec<HostJobAttemptDto>, String> {
+    let roots = if let Some(root) = project_root.filter(|s| !s.trim().is_empty()) {
+        let mut stmt = conn.prepare("SELECT DISTINCT project_root FROM run_execution_attempts")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        let mut matching = Vec::new();
+        for row in rows {
+            let stored = row.map_err(|e| e.to_string())?;
+            if crate::paths::same_path(&stored, root) {
+                matching.push(stored);
             }
         }
-        out.push(dto);
-    }
-    Ok(out)
+        Some(serde_json::to_string(&matching).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let mut stmt = conn.prepare(
+        "SELECT attempt_id, run_id, seq, nonce, spec_digest, project_root, label, state,
+                target_kind, target_node_id, attempt_dir, resource_keys_json,
+                supervisor_pid, workload_pid, exit_code, reason, created_at, updated_at
+         FROM run_execution_attempts
+         WHERE (?1 IS NULL OR project_root IN (SELECT value FROM json_each(?1)))
+           AND (NOT ?2 OR state NOT IN ('succeeded','failed','interrupted','never_started','archived'))
+         ORDER BY created_at DESC, seq DESC
+         LIMIT CASE WHEN ?2 THEN -1 ELSE 200 END",
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![roots, open_only], map_attempt_row)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 fn map_attempt_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostJobAttemptDto> {

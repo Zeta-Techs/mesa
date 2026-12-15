@@ -1410,8 +1410,11 @@ impl McpSession {
             })
             .unwrap_or_default();
         let all_text = format!("{target}\n{goal}\n{authority_doc}\n{stop_gate}\n{}", red_lines.join("\n"));
-        let lowered = all_text.to_ascii_lowercase();
-        if lowered.contains("sk-") || lowered.contains("bearer ") || lowered.contains("-----begin ") {
+        if crate::sessions::redact_sensitive_text(&all_text) != all_text
+            || all_text.to_ascii_uppercase().lines().any(|line| {
+                line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----")
+            })
+        {
             return Err("交接包内容包含疑似密钥片段，已拦截，请去掉敏感凭证后再生成".into());
         }
         let slug: String = target
@@ -2643,8 +2646,8 @@ mod tests {
                 "params": {
                     "name": "brief_for",
                     "arguments": {
-                        "target": "lit-search-round1",
-                        "goal": "完成首轮文献检索并产出 included.json",
+                        "target": "task-1",
+                        "goal": "检查 disk-space 和 ask-ai，产出 included.json",
                         "authorityDoc": "TASK.md",
                         "stopGate": "产出 included.json 与 to-fetch.md 即停",
                         "redLines": ["只改 papers/ 目录"]
@@ -2661,21 +2664,28 @@ mod tests {
         assert!(order_path.is_file() && summary_path.is_file() && report_path.is_file());
         assert!(std::fs::read_to_string(&order_path).unwrap().contains("只改 papers/ 目录"));
 
-        let bad_resp = sess
-            .handle_message(&serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": 92,
-                "method": "tools/call",
-                "params": {
-                    "name": "brief_for",
-                    "arguments": {
-                        "target": "leak",
-                        "goal": "use sk-ant-secret12345"
+        for secret in [
+            "sk-ant-secret12345",
+            "ghp_example123456789",
+            "AKIAEXAMPLE123456789",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.signature",
+        ] {
+            let bad_resp = sess
+                .handle_message(&serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 92,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "brief_for",
+                        "arguments": {
+                            "target": "leak",
+                            "goal": format!("use {secret}")
+                        }
                     }
-                }
-            }))
-            .unwrap();
-        assert_eq!(bad_resp["result"]["isError"], true);
+                }))
+                .unwrap();
+            assert_eq!(bad_resp["result"]["isError"], true);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

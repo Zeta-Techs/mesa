@@ -105,13 +105,13 @@ pub fn compute_effective_caps(agent: &str, g: &Grant, write_dirs: &[String], win
         "claude-code" => g.network != Network::Open && !windows,
         _ => false,
     };
-    let mcp_whitelist_enforced = g.allowed_mcps.is_some() && matches!(agent, "codex" | "claude-code");
+    let mcp_whitelist_enforced = agent == "codex" && g.allowed_mcps.as_ref().is_some_and(Vec::is_empty);
     EffectiveCaps {
         sandbox_write_enforced,
         network_enforced,
         mcp_whitelist_enforced,
-        provider_locked: g.provider_lock.as_deref().is_some_and(|p| !p.trim().is_empty()),
-        effective_write_dirs: dirs,
+        provider_locked: false,
+        effective_write_dirs: if sandbox_write_enforced { dirs } else { Vec::new() },
     }
 }
 
@@ -388,6 +388,15 @@ mod tests {
         assert!(caps.sandbox_write_enforced);
         assert!(caps.mcp_whitelist_enforced);
         assert_eq!(caps.effective_write_dirs.len(), 2);
+
+        let mut configured = draft;
+        configured.allowed_mcps = Some(vec!["allowlisted".into()]);
+        configured.provider_lock = Some("provider".into());
+        for agent in ["codex", "claude-code"] {
+            let caps = compute_effective_caps(agent, &configured, &dirs(), false);
+            assert!(!caps.mcp_whitelist_enforced);
+            assert!(!caps.provider_locked);
+        }
     }
 
 }

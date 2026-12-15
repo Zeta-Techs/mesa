@@ -951,6 +951,7 @@ fn restore_in_base(
 fn normalize_capture_mode(raw: Option<&str>) -> String {
     match raw.map(str::trim) {
         Some("session_segment") => "session_segment".to_string(),
+        Some("after_send") => "after_send".into(),
         _ => "native_pre_send".to_string(),
     }
 }
@@ -1042,12 +1043,14 @@ where
                             kind,
                             created_at_ms: now_ms(),
                             file_count,
-                            snapshot_before_send: true,
+                            snapshot_before_send: mode_bg != "after_send",
                             capture_mode: mode_bg,
                             discarded_late: false,
                         };
-                        persist_record_locked(&bucket_bg, CheckpointRecord { entry: entry.clone(), tree_sha, dirty_before_send })
-                            .map(|()| entry)
+                        let outcome = persist_record_locked(&bucket_bg, CheckpointRecord { entry: entry.clone(), tree_sha, dirty_before_send })
+                            .map(|()| entry);
+                        let _ = tx.send(outcome);
+                        return;
                     }
                     Err(e) => Err(e),
                 }
@@ -1079,7 +1082,7 @@ where
                 turn_index,
                 label: label_clean,
                 cwd: cwd_str,
-                kind: if detect_exact_git_root(&root).is_some() { "git".into() } else { "fs".into() },
+                kind: "fs".into(),
                 created_at_ms: now_ms(),
                 file_count: 0,
                 snapshot_before_send: false,

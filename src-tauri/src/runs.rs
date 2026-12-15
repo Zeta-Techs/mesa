@@ -3267,6 +3267,14 @@ pub(crate) fn goal_text(task_id: &str) -> Option<String> {
     (!body.is_empty()).then(|| format!("# 目标：{}\n\n{}\n", task.name.trim(), body))
 }
 
+pub(crate) fn run_has_pending_review(conn: &Connection, run_id: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs JOIN tasks ON runs.task_id=tasks.id
+         WHERE runs.id=?1 AND tasks.status='pending_review' AND tasks.archived_at IS NULL)",
+        [run_id], |row| row.get(0),
+    ).map_err(|e| e.to_string())
+}
+
 pub(crate) fn task_get_sync(id: String) -> Result<Option<TaskDto>, String> {
     let conn = db()?;
     let task = conn
@@ -4391,7 +4399,7 @@ pub async fn active_background_runs() -> Result<Vec<RunDto>, String> {
                 }
             }
         }
-        for id in crate::host_jobs::active_blocking_run_ids() {
+        for id in crate::host_jobs::active_blocking_run_ids(None)? {
             if !ids.contains(&id) {
                 ids.push(id);
             }

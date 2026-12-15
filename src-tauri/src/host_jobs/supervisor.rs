@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::identity::{
     acquire_resource_locks, current_boot_id, hostjob_control_dir, hostjob_index_dir,
     hostjob_locks_dir, hostjob_root_dir, query_native_process_identity, stop_signal_path,
-    write_json_atomic, ExitReceipt, IdentityRecord, NativeProcessIdentity, PlatformTimeKind,
+    write_json_atomic, ExitReceipt, IdentityRecord, NativeProcessIdentity, PlatformTimeKind, RemainingProcess,
 };
 use super::probe::{
     append_probe_jsonl_ring, run_probes_bounded, AdaptiveWatchdog, ProbeSpec, PROBE_RING_MAX_LINES,
@@ -140,22 +140,21 @@ pub(crate) fn prepare_supervisor_executable() -> Result<(PathBuf, String), Strin
 
     #[cfg(windows)]
     {
-        if let Some(cfg_root) = crate::storage::config_root() {
-            let shim_dir = cfg_root.join("hostjob-shim").join(&version);
-            if fs::create_dir_all(&shim_dir).is_ok() {
-                let shim_exe = shim_dir.join("mesa-hostjob.exe");
-                let need_copy = match (fs::metadata(&cur_exe), fs::metadata(&shim_exe)) {
-                    (Ok(src), Ok(dst)) => src.len() != dst.len(),
-                    (Ok(_), Err(_)) => true,
-                    _ => false,
-                };
-                if !need_copy || fs::copy(&cur_exe, &shim_exe).is_ok() {
-                    return Ok((shim_exe, version));
-                }
-            }
+        let cfg = crate::storage::config_root().ok_or("无法确定监工 shim 目录")?;
+        let _lock = crate::storage::config_lock("hostjob-shim")?;
+        let (_, digest) = super::artifacts::compute_file_sha256(&cur_exe)?;
+        let version = format!("{version}-{}", &digest[..12]);
+        let shim_dir = cfg.join("hostjob-shim").join(&version);
+        fs::create_dir_all(&shim_dir).map_err(|e| format!("创建监工 shim 目录失败: {e}"))?;
+        let shim = shim_dir.join("mesa-hostjob.exe");
+        if !shim.is_file() {
+            let tmp = shim.with_extension("tmp");
+            fs::copy(&cur_exe, &tmp).map_err(|e| format!("复制监工 shim 失败: {e}"))?;
+            crate::storage::replace(&tmp, &shim)?;
         }
+        Ok((shim, version))
     }
-
+    #[cfg(not(windows))]
     Ok((cur_exe, version))
 }
 
@@ -175,7 +174,8 @@ pub(crate) fn prune_unused_shims(
             continue;
         }
         let name = ent.file_name().to_string_lossy().into_owned();
-        if name == current_version || active_versions.contains(&name) {
+        if name == current_version || name.strip_prefix(current_version).is_some_and(|s| s.starts_with('-'))
+            || active_versions.contains(&name) {
             continue;
         }
         if fs::remove_dir_all(&path).is_ok() {
@@ -372,7 +372,9 @@ pub(crate) fn run_supervisor_in_dirs(
         attempt_id: spec.attempt_id.clone(),
         nonce: spec.nonce.clone(),
         spec_digest: spec.spec_digest.clone(),
-        shim_version: env!("CARGO_PKG_VERSION").to_string(),
+        shim_version: std::env::current_exe().ok()
+            .and_then(|p| p.parent()?.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
         boot_id: sup_id.boot_id.clone(),
         supervisor_pid: sup_pid,
         supervisor_start: sup_id.start_token.clone(),
@@ -404,6 +406,8 @@ pub(crate) fn run_supervisor_in_dirs(
 
     // 追踪所有观察到的子孙进程及其高精度启动令牌（防 MPI 守护进程逃逸进程组，同时绝不误杀 PID 复用进程）
     let mut tracked_descendants: BTreeMap<u32, NativeProcessIdentity> = BTreeMap::new();
+    let mut processes = sysinfo::System::new();
+    let mut last_scan = None::<Instant>;
     let mut watchdog = AdaptiveWatchdog::new();
     let mut last_probe: Option<Instant> = None;
     let mut last_hb = Instant::now();
@@ -413,7 +417,10 @@ pub(crate) fn run_supervisor_in_dirs(
 
     let (outcome, exit_code, reason, remaining_descendants) = loop {
         // 周期刷新子孙进程快照
-        collect_descendants(workload_pid, &mut tracked_descendants);
+        if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) || stop_file.exists() {
+            collect_descendants(&mut processes, workload_id.as_ref(), &mut tracked_descendants);
+            last_scan = Some(Instant::now());
+        }
         let all_pids: Vec<u32> = std::iter::once(workload_pid)
             .chain(tracked_descendants.keys().copied())
             .collect();
@@ -428,7 +435,7 @@ pub(crate) fn run_supervisor_in_dirs(
                 &tracked_descendants,
                 stop_grace,
             );
-            if remaining.is_empty() {
+            if remaining.is_empty() && job_is_drained(workload_job.as_ref()) {
                 break (
                     "stopped".to_string(),
                     child.try_wait().ok().flatten().and_then(|s| s.code()),
@@ -442,7 +449,7 @@ pub(crate) fn run_supervisor_in_dirs(
                 format!(
                     "停止后仍有 {} 个子孙进程未确认退出（PID: {:?}），资源锁保持警戒未放行重开",
                     remaining.len(),
-                    remaining
+                    remaining.iter().map(|p| p.pid).collect::<Vec<_>>()
                 ),
                 remaining,
             );
@@ -452,8 +459,13 @@ pub(crate) fn run_supervisor_in_dirs(
         match child.try_wait() {
             Ok(Some(status)) => {
                 let code = status.code();
-                let remaining = verify_tracked_descendants_drained(&tracked_descendants, Duration::from_millis(600));
-                if !remaining.is_empty() {
+                #[allow(unused_mut)]
+                let mut remaining = verify_tracked_descendants_drained(&tracked_descendants, Duration::from_millis(600));
+                #[cfg(windows)]
+                if let Some(job) = workload_job.as_ref() {
+                    remaining.extend(job.identities());
+                }
+                if !remaining.is_empty() || !job_is_drained(workload_job.as_ref()) {
                     // 逃逸守护进程未随主进程退出：记入 remaining，按 stop_unconfirmed 防重开撞车
                     break (
                         "stop_unconfirmed".to_string(),
@@ -461,7 +473,7 @@ pub(crate) fn run_supervisor_in_dirs(
                         format!(
                             "主进程已退出但检测到 {} 个逃逸子进程仍存活（PID: {:?}），已阻止同资源重开",
                             remaining.len(),
-                            remaining
+                            remaining.iter().map(|p| p.pid).collect::<Vec<_>>()
                         ),
                         remaining,
                     );
@@ -531,6 +543,17 @@ pub(crate) fn run_supervisor_in_dirs(
     };
 
     // 5. 先落 exit.json，再封存不可变代次目录，最后退出释放防休眠与资源锁
+    #[cfg(windows)]
+    let remaining_descendants = {
+        let mut remaining = remaining_descendants;
+        if let Some(job) = workload_job.as_ref() {
+            remaining.extend(job.identities());
+        }
+        remaining.sort_by_key(|p| p.pid);
+        remaining.dedup_by_key(|p| p.pid);
+        remaining
+    };
+    let outcome = if remaining_descendants.is_empty() { outcome } else { "stop_unconfirmed".into() };
     let receipt = ExitReceipt {
         attempt_id: spec.attempt_id.clone(),
         nonce: spec.nonce.clone(),
@@ -539,13 +562,43 @@ pub(crate) fn run_supervisor_in_dirs(
         outcome,
         reason,
         finished_at_ms: chrono::Utc::now().timestamp_millis(),
-        remaining_descendants,
+        remaining_descendants: remaining_descendants.into_iter().map(RemainingProcess::Identified).collect(),
     };
-    let _ = write_json_atomic(&attempt_dir.join("exit.json"), &receipt);
+    let path = attempt_dir.join("exit.json");
+    if receipt.outcome == "stop_unconfirmed" {
+        // 仍有进程时持续持有 OS 锁和 Job Object，并重试写入退出回执。
+        let mut written = false;
+        loop {
+            if !written {
+                written = write_json_atomic(&path, &receipt).is_ok();
+            }
+            let alive = receipt.remaining_descendants.iter()
+                .any(|p| p.live_pid(query_native_process_identity).is_some());
+            #[cfg(windows)]
+            let alive = alive || workload_job.as_ref().is_some_and(|job| job.has_processes());
+            if written && !alive {
+                break;
+            }
+            let _ = child.try_wait();
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    } else {
+        write_json_atomic(&path, &receipt)?;
+    }
     let _ = seal_attempt_dir_readonly(attempt_dir);
     drop(workload_job);
     drop(sleep_guard);
     Ok(())
+}
+
+fn job_is_drained(job: Option<&WorkloadJobGuard>) -> bool {
+    #[cfg(windows)]
+    return job.is_none_or(|job| !job.has_processes());
+    #[cfg(not(windows))]
+    {
+        let _ = job;
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -606,6 +659,34 @@ impl WorkloadJobGuard {
         }
     }
 
+    fn has_processes(&self) -> bool {
+        use windows_sys::Win32::System::JobObjects::{
+            QueryInformationJobObject, JobObjectBasicAccountingInformation, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation,
+                &mut info as *mut _ as _, std::mem::size_of_val(&info) as u32, std::ptr::null_mut())
+        };
+        ok == 0 || info.ActiveProcesses != 0
+    }
+
+    fn identities(&self) -> Vec<NativeProcessIdentity> {
+        use windows_sys::Win32::System::JobObjects::{QueryInformationJobObject, JobObjectBasicProcessIdList};
+        let mut info = vec![0usize; 1025];
+        let ok = unsafe {
+            QueryInformationJobObject(self.0, JobObjectBasicProcessIdList,
+                info.as_mut_ptr().cast(), (info.len() * std::mem::size_of::<usize>()) as u32,
+                std::ptr::null_mut())
+        };
+        if ok == 0 {
+            return Vec::new();
+        }
+        info[1..].iter().filter_map(|&pid| {
+            u32::try_from(pid).ok().filter(|&p| p != 0).and_then(query_native_process_identity)
+        }).collect()
+    }
+
     fn terminate_all(&self) {
         unsafe {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
@@ -642,12 +723,20 @@ fn spawn_managed_workload(
         .try_clone()
         .map_err(|e| format!("复制日志句柄失败: {e}"))?;
 
-    let mut cmd = Command::new(prog);
+    let program = resolve_workload_program(prog, spec);
+    let mut cmd = Command::new(program);
+    // Rust 的 Windows Command 会按批处理路径安全地调用 cmd.exe。
+
     cmd.args(args)
         .current_dir(&spec.working_dir)
         .env("MESA_ATTEMPT_DIR", attempt_dir)
         .env("MESA_ATTEMPT_ID", &spec.attempt_id)
         .env_remove("NO_COLOR")
+        .env_remove("PWD")
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("TERM_PROGRAM", "Mesa")
+        .env("PYTHONIOENCODING", std::env::var_os("PYTHONIOENCODING").unwrap_or_else(|| "utf-8".into()))
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
         .stderr(Stdio::from(stderr_file));
@@ -703,13 +792,51 @@ fn spawn_managed_workload(
     }
 }
 
-fn collect_descendants(root_pid: u32, tracked: &mut BTreeMap<u32, NativeProcessIdentity>) {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, false);
-    let mut parents: HashSet<u32> = HashSet::new();
-    parents.insert(root_pid);
-    for pid in tracked.keys() {
-        parents.insert(*pid);
+fn resolve_workload_program(prog: &str, spec: &AttemptSpec) -> PathBuf {
+    let path = Path::new(prog);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if path.components().count() > 1 {
+        return Path::new(&spec.working_dir).join(path);
+    }
+    if let Some(paths) = spec.env_overrides.iter().find_map(|(k, v)| {
+        (k == "PATH" || cfg!(windows) && k.eq_ignore_ascii_case("PATH")).then_some(v)
+    }) {
+        for dir in std::env::split_paths(paths) {
+            let candidate = Path::new(&spec.working_dir).join(dir).join(prog);
+            if candidate.is_file() {
+                return candidate;
+            }
+            if cfg!(windows) && path.extension().is_none() {
+                for suffix in ["exe", "cmd", "bat", "com"] {
+                    let candidate = candidate.with_extension(suffix);
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+    crate::agents::resolve_binary(prog).unwrap_or_else(|| path.to_path_buf())
+}
+
+fn collect_descendants(
+    sys: &mut sysinfo::System,
+    root: Option<&NativeProcessIdentity>,
+    tracked: &mut BTreeMap<u32, NativeProcessIdentity>,
+) {
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let is_current = |expected: &NativeProcessIdentity| {
+        sys.process(sysinfo::Pid::from_u32(expected.pid)).is_some()
+            && query_native_process_identity(expected.pid).is_some_and(|live| {
+                live.matches_expected(expected.pid, &expected.start_token, &expected.exe_path, &expected.boot_id)
+            })
+    };
+    tracked.retain(|_, expected| is_current(expected));
+    let mut parents: HashSet<_> = tracked.keys().copied().collect();
+    if let Some(root) = root.filter(|root| is_current(root)) {
+        parents.insert(root.pid);
     }
     let mut added = true;
     while added {
@@ -719,16 +846,16 @@ fn collect_descendants(root_pid: u32, tracked: &mut BTreeMap<u32, NativeProcessI
             if parents.contains(&pid) {
                 continue;
             }
-            if let Some(ppid) = proc_info.parent().map(|p| p.as_u32()) {
-                if parents.contains(&ppid) {
-                    parents.insert(pid);
-                    added = true;
-                    if let Some(id) = query_native_process_identity(pid) {
-                        if id.start_token.is_high_precision() {
-                            tracked.insert(pid, id);
-                        }
-                    }
-                }
+            let Some(parent) = proc_info.parent().map(|p| p.as_u32()) else { continue };
+            if !parents.contains(&parent) {
+                continue;
+            }
+            let Some(id) = query_native_process_identity(pid) else { continue };
+            let Some(expected_parent) = tracked.get(&parent).or(root.filter(|r| r.pid == parent)) else { continue };
+            if id.start_token.is_high_precision() && is_current(expected_parent) {
+                tracked.insert(pid, id);
+                parents.insert(pid);
+                added = true;
             }
         }
     }
@@ -740,7 +867,7 @@ fn stop_workload_tree(
     job: Option<&WorkloadJobGuard>,
     tracked_descendants: &BTreeMap<u32, NativeProcessIdentity>,
     grace: Duration,
-) -> Vec<u32> {
+) -> Vec<NativeProcessIdentity> {
     let root_pid = child.id();
 
     #[cfg(unix)]
@@ -752,8 +879,10 @@ fn stop_workload_tree(
         const SIGTERM: i32 = 15;
         const SIGKILL: i32 = 9;
         // 先优雅停整个进程组（setsid 后 pgid == root_pid）
-        unsafe {
-            let _ = kill(-(root_pid as i32), SIGTERM);
+        if matches!(child.try_wait(), Ok(None)) {
+            unsafe {
+                let _ = kill(-(root_pid as i32), SIGTERM);
+            }
         }
         let deadline = Instant::now() + grace;
         while Instant::now() < deadline {
@@ -796,7 +925,7 @@ fn stop_workload_tree(
         } else {
             let _ = child.kill();
         }
-        let _ = child.wait();
+        let _ = child.try_wait();
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -808,6 +937,10 @@ fn stop_workload_tree(
 
     // 核验归零（含主进程与所有已追踪子孙）
     let mut remaining = verify_tracked_descendants_drained(tracked_descendants, Duration::from_millis(500));
+    #[cfg(windows)]
+    if let Some(job) = job {
+        remaining.extend(job.identities());
+    }
     if let Some(expected_root) = workload_id {
         if let Some(live) = query_native_process_identity(root_pid) {
             if live.matches_expected(
@@ -815,9 +948,9 @@ fn stop_workload_tree(
                 &expected_root.start_token,
                 &expected_root.exe_path,
                 &expected_root.boot_id,
-            ) && !remaining.contains(&root_pid)
+            ) && !remaining.iter().any(|p| p.pid == root_pid)
             {
-                remaining.push(root_pid);
+                remaining.push(live);
             }
         }
     }
@@ -827,7 +960,7 @@ fn stop_workload_tree(
 fn verify_tracked_descendants_drained(
     tracked: &BTreeMap<u32, NativeProcessIdentity>,
     wait_window: Duration,
-) -> Vec<u32> {
+) -> Vec<NativeProcessIdentity> {
     if tracked.is_empty() {
         return Vec::new();
     }
@@ -837,7 +970,7 @@ fn verify_tracked_descendants_drained(
         for (pid, expected) in tracked {
             if let Some(live) = query_native_process_identity(*pid) {
                 if live.matches_expected(*pid, &expected.start_token, &expected.exe_path, &expected.boot_id) {
-                    alive.push(*pid);
+                    alive.push(live);
                 }
             }
         }

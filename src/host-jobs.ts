@@ -4,6 +4,34 @@
  * - 统一退出弹窗口径（绝不在退出窗提供高危「停算并退出」键）、状态徽章与受控停机守卫。
  */
 
+export function tokenizeShellCommand(input: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quote: "'" | '"' | null = null;
+  let started = false;
+  for (let index = 0; index < input.length; index++) {
+    const ch = input[index];
+    if (ch === quote) {
+      quote = null;
+    } else if (!quote && (ch === '"' || ch === "'")) {
+      quote = ch;
+    } else if (!quote && /\s/.test(ch)) {
+      if (started) tokens.push(token);
+      token = "";
+      started = false;
+      continue;
+    } else if (ch === "\\" && quote !== "'" && input[index + 1] === quote) {
+      token += input[++index];
+    } else {
+      token += ch;
+    }
+    started = true;
+  }
+  if (quote) throw new Error("启动命令中的引号未闭合");
+  if (started) tokens.push(token);
+  return tokens;
+}
+
 export type AttemptState =
   | "launching"
   | "running"
@@ -268,6 +296,7 @@ export interface SshImportPreviewDto {
 export type PreflightStatus = "pass" | "warn" | "block" | "unknown";
 
 export interface SshPreflightReport {
+  rawFacts: Record<string, string>;
   nodeId: string;
   overall: PreflightStatus;
   remoteOs: string;
@@ -286,8 +315,6 @@ export interface CliDriftItem {
   note: string;
 }
 
-export type RemoteTrustTier = "self_reported" | "node_reported" | "mesa_reverified";
-
 export function describePreflightBadge(status: PreflightStatus): {
   label: string;
   tone: "ok" | "warn" | "danger" | "muted";
@@ -301,19 +328,5 @@ export function describePreflightBadge(status: PreflightStatus): {
       return { label: "阻塞不可用", tone: "danger" };
     case "unknown":
       return { label: "状态未知", tone: "muted" };
-  }
-}
-
-export function describeRemoteTrustBadge(tier: RemoteTrustTier): {
-  label: string;
-  canSignoff: boolean;
-} {
-  switch (tier) {
-    case "self_reported":
-      return { label: "仅远端自述（不可签字）", canSignoff: false };
-    case "node_reported":
-      return { label: "远端节点回报（待本机复核）", canSignoff: false };
-    case "mesa_reverified":
-      return { label: "Mesa 本机已复核（可入签字台）", canSignoff: true };
   }
 }

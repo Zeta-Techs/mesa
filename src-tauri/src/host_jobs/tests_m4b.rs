@@ -2,7 +2,7 @@
 
 use super::artifacts::{
     build_cleanup_plan, compute_file_sha256, ensure_artifacts_schema, execute_cleanup_plan,
-    hot_patch_archive_and_alloc_next_dir, register_managed_scratch, reuse_artifact_across_attempts,
+    register_managed_scratch, reuse_artifact_across_attempts,
     validate_checkpoint_for_reuse, CheckpointArtifactEntry, CheckpointReceipt,
 };
 use super::authoring::{
@@ -337,6 +337,9 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     )
     .unwrap();
     assert!(matches!(copied.reuse_mode.as_str(), "cow_clone" | "explicit_physical_copy"));
+    let refs: usize = conn.query_row("SELECT count(*) FROM attempt_artifact_refs WHERE id=?1",
+        [&copied.ref_id], |row| row.get(0)).unwrap();
+    assert_eq!(refs, 0);
     assert!(!fs::metadata(&copied.consumer_path).unwrap().permissions().readonly(), "克隆/副本应可写");
     assert!(fs::metadata(&rw_ckpt).unwrap().permissions().readonly(), "源件绝不可恢复写权限");
 
@@ -385,10 +388,6 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     assert!(retained.retained_files.iter().any(|f| f == "POSCAR_original.vasp"));
     assert!(retained.retained_files.iter().any(|f| f == "charge.dat"));
 
-    // 3. 热修补归档旧代次并独占创建新代次目录（物理零改名）
-    let att19 = hot_patch_archive_and_alloc_next_dir(&conn, "att-18", &attempts_base, 19, "att-19", "热修补参数").unwrap();
-    assert!(att18.is_dir() && att19.is_dir(), "旧代次物理零改名，新代次独占创建");
-
     // 还原只读权限再删临时目录
     for f in [&ro_ckpt, &rw_ckpt] {
         if let Ok(m) = fs::metadata(f) {
@@ -398,4 +397,22 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
         }
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn late_scratch_is_registered_idempotently_and_receipts_stay_protected() {
+    let conn = mem_db();
+    let dir = tmp_dir("late-scratch");
+    fs::create_dir_all(dir.join("tmp")).unwrap();
+    fs::write(dir.join("tmp/work.tmp"), b"scratch").unwrap();
+    fs::write(dir.join("exit.json"), b"receipt").unwrap();
+    let patterns = vec!["tmp/**/*.tmp".into(), "exit.json".into()];
+    for _ in 0..2 {
+        super::artifacts::register_declared_scratch(&conn, "late-scratch", &dir, &patterns).unwrap();
+    }
+    let plan = build_cleanup_plan(&conn, "late-scratch", &dir).unwrap();
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].rel_path, "tmp/work.tmp");
+    assert!(proxy_write_candidate_file(&dir, "./exit.json", b"overwrite", &[]).is_err());
+    let _ = fs::remove_dir_all(dir);
 }

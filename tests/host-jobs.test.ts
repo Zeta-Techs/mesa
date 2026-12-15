@@ -5,7 +5,7 @@ import {
   describeHostJobBadge,
   describeIsolationTierBadge,
   describePreflightBadge,
-  describeRemoteTrustBadge,
+  tokenizeShellCommand,
   formatBytesCompact,
   formatQuitDialogPlan,
   summarizeHostJobContention,
@@ -98,12 +98,14 @@ describe("host-jobs M4a helpers", () => {
     assert.equal(formatBytesCompact(2048), "2.0 KB");
     assert.equal(formatBytesCompact(5 * 1024 * 1024), "5.0 MB");
   });
-  it("describes M4c SSH preflight badges and 3-tier remote trust signoff gate", () => {
+  it("describes M4c SSH preflight badges", () => {
     assert.equal(describePreflightBadge("pass").tone, "ok");
     assert.equal(describePreflightBadge("warn").tone, "warn");
     assert.equal(describePreflightBadge("block").tone, "danger");
-    assert.equal(describeRemoteTrustBadge("self_reported").canSignoff, false);
-    assert.equal(describeRemoteTrustBadge("node_reported").canSignoff, false);
-    assert.equal(describeRemoteTrustBadge("mesa_reverified").canSignoff, true);
+  });
+  it("tokenizes quoted Windows paths and arguments without running a shell", () => {
+    assert.deepEqual(tokenizeShellCommand(String.raw`"C:\Program Files\Python\python.exe" 'my scripts/job.py' "" --name="two words"`),
+      [String.raw`C:\Program Files\Python\python.exe`, "my scripts/job.py", "", "--name=two words"]);
+    assert.throws(() => tokenizeShellCommand('python "path'), /引号未闭合/);
   });
 });

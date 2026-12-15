@@ -1373,7 +1373,8 @@ fn pty_spawn_sync(
     // 聊天出图模式（image_gen_chat.rs）：出图工具按标签找这个对话选的出图模型、记调用。
     // 不复用 CCODE_TAB_ID：那个只在有聊天旁路时注入，这个十家都要
     let image_tab = link_claim_id.as_deref().and_then(crate::image_gen_chat::clean_tab);
-    let desk_token = image_tab.as_deref().map(|t| crate::desk_broker::issue_pane_token(t, opened_id.as_deref()));
+    let desk_policy = crate::desk_broker::PaneGrantPolicy::for_launch(&cwd, permission_mode.as_deref(), discuss, readonly);
+    let desk_token = image_tab.as_deref().map(|t| crate::desk_broker::issue_pane_token(t, opened_id.as_deref(), desk_policy));
     if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
         channel_env_full.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
         channel_env_full.push((crate::desk_broker::TOKEN_ENV.to_string(), tok.clone()));

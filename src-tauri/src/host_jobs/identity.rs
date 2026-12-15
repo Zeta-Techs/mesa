@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::spec::{lock_file_name_for_key, AttemptState, HostJobAttemptDto};
@@ -50,7 +49,7 @@ impl NativeProcessIdentity {
         if self.start_token != *expected_start {
             return false;
         }
-        if !expected_boot_id.is_empty() && !self.boot_id.is_empty() && self.boot_id != expected_boot_id {
+        if !expected_boot_id.is_empty() && !self.boot_id.is_empty() && !same_boot_id(&self.boot_id, expected_boot_id) {
             return false;
         }
         if !expected_exe.is_empty() && !self.exe_path.is_empty() {
@@ -94,7 +93,28 @@ pub struct ExitReceipt {
     pub reason: String,
     pub finished_at_ms: i64,
     #[serde(default)]
-    pub remaining_descendants: Vec<u32>,
+    pub remaining_descendants: Vec<RemainingProcess>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RemainingProcess {
+    Identified(NativeProcessIdentity),
+    LegacyPid(u32),
+}
+
+impl RemainingProcess {
+    pub(crate) fn live_pid(&self, query: impl FnOnce(u32) -> Option<NativeProcessIdentity>) -> Option<u32> {
+        match self {
+            Self::Identified(expected) => query(expected.pid).filter(|live| {
+                !live.start_token.is_high_precision()
+                    || !expected.start_token.is_high_precision()
+                    || live.start_token == expected.start_token
+                        && same_boot_id(&live.boot_id, &expected.boot_id)
+            }).map(|live| live.pid),
+            Self::LegacyPid(pid) => query(*pid).map(|live| live.pid),
+        }
+    }
 }
 
 /// 独立永久锁目录：`ccode/hostjobs/locks/`（与 `run-leases/` 物理隔离，锁文件不写内容、永不删除）
@@ -152,15 +172,19 @@ pub(crate) fn acquire_resource_locks(
             .write(true)
             .open(&path)
             .map_err(|e| format!("打开资源锁文件失败（{}）: {e}", path.display()))?;
-        match file.try_lock() {
-            Ok(()) => held.push(file),
-            Err(fs::TryLockError::WouldBlock) => {
-                drop(held);
-                return Ok(None);
-            }
-            Err(fs::TryLockError::Error(e)) => {
-                drop(held);
-                return Err(format!("资源锁检查异常（{}）: {e}", path.display()));
+        for retry in 0..=5 {
+            match file.try_lock() {
+                Ok(()) => {
+                    held.push(file);
+                    break;
+                }
+                Err(fs::TryLockError::WouldBlock) if retry < 5 => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(format!("资源锁检查异常（{}）: {e}", path.display()));
+                }
             }
         }
     }
@@ -190,7 +214,7 @@ pub(crate) fn probe_resource_locks_held(
             Ok(f) => f,
             Err(e) => return LockProbeState::Error(format!("打开资源锁失败: {e}")),
         };
-        match file.try_lock() {
+        match file.try_lock_shared() {
             Ok(()) => drop(file),
             Err(fs::TryLockError::WouldBlock) => return LockProbeState::AnyHeld,
             Err(fs::TryLockError::Error(e)) => {
@@ -203,36 +227,14 @@ pub(crate) fn probe_resource_locks_held(
 
 /// 原子写 JSON 文件（先写同目录临时文件再 rename，Unix 设 0600）
 pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, val: &T) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
     let bytes = serde_json::to_vec_pretty(val).map_err(|e| format!("序列化失败: {e}"))?;
-    {
-        let mut f = File::create(&tmp).map_err(|e| format!("创建临时文件失败: {e}"))?;
-        f.write_all(&bytes).map_err(|e| format!("写入临时文件失败: {e}"))?;
-        let _ = f.sync_all();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    if let Err(e) = fs::rename(&tmp, path) {
-        // Windows 目标存在时 rename 可能失败，退一步覆盖写
-        #[cfg(windows)]
-        {
-            if path.exists() {
-                let _ = fs::remove_file(path);
-                if fs::rename(&tmp, path).is_ok() {
-                    return Ok(());
-                }
-            }
-        }
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("原子落盘失败（{}）: {e}", path.display()));
-    }
-    Ok(())
+    crate::storage::atomic_write(path, &bytes, true)
+}
+
+pub(crate) fn same_boot_id(a: &str, b: &str) -> bool {
+    a == b || (cfg!(any(windows, target_os = "macos"))
+        && a.parse::<u64>().ok().zip(b.parse::<u64>().ok())
+            .is_some_and(|(a, b)| a.abs_diff(b) <= 2))
 }
 
 pub(crate) fn current_boot_id() -> String {
@@ -490,6 +492,36 @@ pub(crate) fn reconcile_attempt_facts(
         };
     }
 
+    if let Some(ex) = valid_exit.filter(|ex| {
+        ex.outcome == "stop_unconfirmed"
+            || !matches!(lock_state, LockProbeState::Error(_))
+                && (ex.outcome == "launch_failed" || matches!(lock_state, LockProbeState::AllFree))
+    }) {
+        let st = match ex.outcome.as_str() {
+            "succeeded" => AttemptState::Succeeded,
+            "stopped" => AttemptState::Interrupted,
+            "stop_unconfirmed" => AttemptState::StopUnconfirmed,
+            "launch_failed" => AttemptState::NeverStarted,
+            _ => AttemptState::Failed,
+        };
+        return ReconcileDecision {
+            new_state: st,
+            reason: ex.reason.clone(),
+            allow_destructive_actions: false,
+            allow_relaunch: st.is_terminal(),
+            supervisor_pid: valid_identity.map(|i| i.supervisor_pid),
+            workload_pid: valid_identity.and_then(|i| i.workload_pid),
+            exit_code: ex.exit_code,
+        };
+    }
+
+    let in_grace = matches!(attempt.state, AttemptState::Launching | AttemptState::Stopping)
+        && now_ms.saturating_sub(created_at_ms) < LAUNCHING_GRACE_MS;
+    let startup_state = if stop_signal_exists || attempt.state == AttemptState::Stopping {
+        AttemptState::Stopping
+    } else {
+        AttemptState::Launching
+    };
     match lock_state {
         LockProbeState::Error(err) => ReconcileDecision {
             new_state: AttemptState::Unknown,
@@ -502,11 +534,10 @@ pub(crate) fn reconcile_attempt_facts(
         },
         LockProbeState::AnyHeld => {
             let Some(id) = valid_identity else {
-                if attempt.state == AttemptState::Launching
-                    && now_ms.saturating_sub(created_at_ms) < LAUNCHING_GRACE_MS
+                if in_grace
                 {
                     return ReconcileDecision {
-                        new_state: AttemptState::Launching,
+                        new_state: startup_state,
                         reason: "监工已持锁启动中，等待写入身份凭证".into(),
                         allow_destructive_actions: false,
                         allow_relaunch: false,
@@ -588,28 +619,9 @@ pub(crate) fn reconcile_attempt_facts(
             }
         }
         LockProbeState::AllFree => {
-            if let Some(ex) = valid_exit {
-                let (st, allow_relaunch) = match ex.outcome.as_str() {
-                    "succeeded" => (AttemptState::Succeeded, true),
-                    "stopped" => (AttemptState::Interrupted, true),
-                    "stop_unconfirmed" => (AttemptState::StopUnconfirmed, false),
-                    "launch_failed" => (AttemptState::NeverStarted, true),
-                    _ => (AttemptState::Failed, true),
-                };
-                return ReconcileDecision {
-                    new_state: st,
-                    reason: ex.reason.clone(),
-                    allow_destructive_actions: false,
-                    allow_relaunch,
-                    supervisor_pid: valid_identity.map(|i| i.supervisor_pid),
-                    workload_pid: valid_identity.and_then(|i| i.workload_pid),
-                    exit_code: ex.exit_code,
-                };
-            }
-
             if let Some(id) = valid_identity {
                 // 主机已重启过：原进程不可能继续存活
-                if !current_boot_id.is_empty() && !id.boot_id.is_empty() && id.boot_id != current_boot_id {
+                if !current_boot_id.is_empty() && !id.boot_id.is_empty() && !same_boot_id(&id.boot_id, current_boot_id) {
                     return ReconcileDecision {
                         new_state: AttemptState::Interrupted,
                         reason: "检测到主机已重启，原长作业已中断（未自动补跑）".into(),
@@ -638,7 +650,10 @@ pub(crate) fn reconcile_attempt_facts(
                         };
                     }
                     // 若存在同 PID 进程但启动时间或路径不同 → PID 复用（R14），绝不发送任何信号
-                    if live_w.pid == wpid {
+                    if live_w.pid == wpid
+                        && live_w.start_token.is_high_precision() && wstart.is_high_precision()
+                        && live_w.start_token != *wstart
+                    {
                         return ReconcileDecision {
                             new_state: AttemptState::Interrupted,
                             reason: "原监工异常退出且原进程编号已被其他程序复用，未发送任何停止信号".into(),
@@ -651,6 +666,17 @@ pub(crate) fn reconcile_attempt_facts(
                     }
                 }
 
+                if live_workload.is_some() {
+                    return ReconcileDecision {
+                        new_state: AttemptState::Unknown,
+                        reason: "监工已退出，负载身份仍待人工确认".into(),
+                        allow_destructive_actions: false,
+                        allow_relaunch: false,
+                        supervisor_pid: Some(id.supervisor_pid),
+                        workload_pid: id.workload_pid,
+                        exit_code: None,
+                    };
+                }
                 return ReconcileDecision {
                     new_state: AttemptState::Interrupted,
                     reason: "监工异常退出且未见原负载存活（未自动补跑）".into(),
@@ -663,11 +689,10 @@ pub(crate) fn reconcile_attempt_facts(
             }
 
             // 既无锁也无 identity.json：处于 launching 宽限期内继续等，超时标 NeverStarted
-            if attempt.state == AttemptState::Launching
-                && now_ms.saturating_sub(created_at_ms) < LAUNCHING_GRACE_MS
+            if in_grace
             {
                 return ReconcileDecision {
-                    new_state: AttemptState::Launching,
+                    new_state: startup_state,
                     reason: "监工启动宽限期内，暂不判定失败或允许重开".into(),
                     allow_destructive_actions: false,
                     allow_relaunch: false,

@@ -233,6 +233,8 @@ fn run_proc_stats(tracked_pids: &[u32]) -> ProbeSample {
     let spids: Vec<sysinfo::Pid> = tracked_pids.iter().map(|p| sysinfo::Pid::from_u32(*p)).collect();
     let mut sys = sysinfo::System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&spids), true);
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(Duration::from_millis(150)));
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&spids), true);
     let mut alive = 0usize;
     let mut rss_bytes: u64 = 0;
     let mut cpu_pct: f32 = 0.0;
@@ -448,7 +450,7 @@ fn run_file_stat(root: &Path, glob: &str, started: Instant) -> ProbeSample {
     }
 }
 
-fn wildcard_match_name(name: &str, pat: &str) -> bool {
+pub(super) fn wildcard_match_name(name: &str, pat: &str) -> bool {
     if pat == "*" {
         return true;
     }

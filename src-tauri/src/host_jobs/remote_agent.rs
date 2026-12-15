@@ -48,10 +48,14 @@ pub struct RemoteInboxRecord {
     pub ingested_at: String,
 }
 
-/// 嵌入的零第三方依赖 Python 3 标准库远端代理源码（以 `python3 -I -` 隔离启动，仅暴露 8 个窄操作）
+/// 嵌入的零第三方依赖 Python 3 标准库远端代理源码（以临时脚本文件或 `python3 -I -c <source>` 隔离启动，保留 stdin 用于 JSON-RPC，仅暴露 8 个窄操作）
 pub(crate) const EMBEDDED_REMOTE_AGENT_PY: &str = r#"import base64, errno, hashlib, json, os, pathlib, shutil, signal, stat, subprocess, sys, time
 
 PROTO_VER = 1
+MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
+MAX_MANIFEST_ITEMS = 4096
+MAX_MANIFEST_BYTES = 512 * 1024 * 1024
+CHILDREN = {}
 ALLOWED_OPS = {
     "Hello",
     "Preflight",
@@ -70,12 +74,29 @@ def safe_rel(base: pathlib.Path, rel: str) -> pathlib.Path:
     parts = pathlib.PurePosixPath(clean).parts
     if any(p in ("..", ".") or ":" in p for p in parts):
         raise ValueError("unsafe path segment")
-    if parts[0].lower() == ".git":
+    if not parts or parts[0].lower() == ".git":
         raise ValueError("forbidden .git path")
-    target = base.joinpath(*parts)
-    if target.is_symlink():
-        raise ValueError("symlink rejected")
+    if not parts or base.parent.is_symlink() or base.is_symlink():
+        raise ValueError("symlink or empty path rejected")
+    target = base
+    for part in parts:
+        target = target / part
+        if target.is_symlink():
+            raise ValueError("symlink rejected")
     return target
+
+def bounded_artifact(path: pathlib.Path) -> bytes:
+    if not path.is_file() or path.stat().st_size > MAX_ARTIFACT_BYTES:
+        raise ValueError("artifact is not a regular file or exceeds 32 MiB")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as stream:
+        mode = os.fstat(stream.fileno()).st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError("artifact is not a regular file")
+        data = stream.read(MAX_ARTIFACT_BYTES + 1)
+    if len(data) > MAX_ARTIFACT_BYTES:
+        raise ValueError("artifact exceeds 32 MiB")
+    return data
 
 def verify_private_lock_dir(lock_dir: pathlib.Path) -> dict:
     lock_dir.mkdir(parents=True, exist_ok=True)
@@ -160,6 +181,7 @@ def handle_req(req: dict, state_root: pathlib.Path) -> dict:
             )
         with open(log_path, "ab") as lf:
             proc = subprocess.Popen(cmd, stdout=lf, stderr=lf, **kwargs)
+        CHILDREN[attempt_id] = proc
         ident = {
             "attemptId": attempt_id,
             "nonce": nonce,
@@ -178,6 +200,11 @@ def handle_req(req: dict, state_root: pathlib.Path) -> dict:
             return {"ok": True, "state": "never_started"}
         ident = json.loads(id_file.read_text(encoding="utf-8"))
         pid = int(ident.get("pid", 0))
+        proc = CHILDREN.get(attempt_id)
+        if proc is not None:
+            code = proc.poll()
+            return {"ok": True, "state": "running" if code is None else "exited",
+                    "exitCode": code, "identity": ident}
         alive = False
         if pid > 0:
             try:
@@ -206,18 +233,29 @@ def handle_req(req: dict, state_root: pathlib.Path) -> dict:
         if not att_dir.is_dir():
             return {"ok": True, "files": [], "trustTier": "node_reported"}
         out = []
-        for p in sorted(att_dir.rglob("*")):
+        total = 0
+        if att_dir.is_symlink() or attempts_root.is_symlink():
+            raise ValueError("symlink rejected")
+        for p in att_dir.rglob("*"):
             if p.is_symlink() or not p.is_file():
                 continue
+            if len(out) >= MAX_MANIFEST_ITEMS:
+                raise ValueError("manifest exceeds file limit")
             rel = p.relative_to(att_dir).as_posix()
-            raw = p.read_bytes()
+            src = safe_rel(att_dir, rel)
+            if total + src.stat().st_size > MAX_MANIFEST_BYTES:
+                raise ValueError("manifest exceeds byte limit")
+            raw = bounded_artifact(src)
+            total += len(raw)
+            if total > MAX_MANIFEST_BYTES:
+                raise ValueError("manifest exceeds byte limit")
             out.append({"relPath": rel, "sizeBytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
-        return {"ok": True, "files": out, "trustTier": "node_reported"}
+        return {"ok": True, "files": sorted(out, key=lambda item: item["relPath"]), "trustTier": "node_reported"}
 
     if op == "FetchArtifact":
         rel = str(req.get("relPath", ""))
         src = safe_rel(att_dir, rel)
-        raw = src.read_bytes()
+        raw = bounded_artifact(src)
         return {
             "ok": True,
             "relPath": rel,

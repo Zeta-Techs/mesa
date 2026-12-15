@@ -118,9 +118,19 @@ pub(crate) fn freeze_scripts_for_attempt(
         }
         fs::write(&dst, &bytes).map_err(|e| format!("写入冻结脚本失败（{clean}）: {e}"))?;
         if let Ok(m) = fs::metadata(&dst) {
-            let mut perms = m.permissions();
-            perms.set_readonly(true);
-            let _ = fs::set_permissions(&dst, perms);
+            #[cfg(unix)]
+            let perms = {
+                use std::os::unix::fs::PermissionsExt;
+                fs::Permissions::from_mode(final_meta.permissions().mode() & 0o555)
+            };
+            #[cfg(not(unix))]
+            let perms = {
+                let mut perms = m.permissions();
+                perms.set_readonly(true);
+                perms
+            };
+            let _ = m;
+            fs::set_permissions(&dst, perms).map_err(|e| format!("锁定冻结脚本失败: {e}"))?;
         }
 
         agg.update(clean.as_bytes());
@@ -257,6 +267,9 @@ pub(crate) fn proxy_write_candidate_file(
     if clean.is_empty() || clean.starts_with('/') {
         return Err("代理写入路径必须为非空相对路径".into());
     }
+    if super::artifacts::is_immutable_receipt_or_meta(&clean) {
+        return Err("代理写入禁止覆盖核心收据或冻结脚本".into());
+    }
     let rel = Path::new(&clean);
     for comp in rel.components() {
         if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
@@ -290,12 +303,7 @@ pub(crate) fn proxy_write_candidate_file(
             ));
         }
     }
-    let tmp = cur.with_extension(format!("mesa-proxy-tmp-{}", uuid::Uuid::new_v4().simple()));
-    fs::write(&tmp, content).map_err(|e| format!("写临时代理文件失败: {e}"))?;
-    if fs::rename(&tmp, &cur).is_err() {
-        let _ = fs::remove_file(&cur);
-        fs::rename(&tmp, &cur).map_err(|e| format!("落盘代理文件失败: {e}"))?;
-    }
+    crate::storage::atomic_write(&cur, content, true)?;
     Ok(cur)
 }
 

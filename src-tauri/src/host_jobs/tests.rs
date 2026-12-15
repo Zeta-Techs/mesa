@@ -354,16 +354,45 @@ fn r15_startup_crash_windows_resource_overlap_and_lock_isolation() {
         spec_digest: compute_spec_digest(&[], "", "", &keys1, &ExecutionTarget::Local, &BTreeMap::new()),
         created_at_ms: 1000,
         stop_grace_ms: None,
+        managed_scratch_globs: Vec::new(),
     };
-    reserve_attempt_in_db(&mut conn, &spec1).unwrap();
+    fn reserve(conn: &mut Connection, spec: &AttemptSpec, old: Option<&str>) -> Result<(), String> {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        reserve_attempt_in_db(&tx, spec, old)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+    reserve(&mut conn, &spec1, None).unwrap();
 
     // 第二个不同 Run/UUID 指向后代目录且大小写不同 → 必须拒绝！
     let mut spec2 = spec1.clone();
     spec2.run_id = "run-b".into();
     spec2.attempt_id = "att-b".into();
     spec2.resource_keys = normalize_resource_keys(&["c:/lab/dft/casea/substep".into()], "C:\\Lab");
-    let conflict_err = reserve_attempt_in_db(&mut conn, &spec2).unwrap_err();
+    let conflict_err = reserve(&mut conn, &spec2, None).unwrap_err();
     assert!(conflict_err.contains("冲突") || conflict_err.contains("重叠"), "{conflict_err}");
+
+    let mut next = spec1.clone();
+    next.attempt_id = "att-a-next".into();
+    next.attempt_dir = dir.join("attempts/next").to_string_lossy().into_owned();
+    next.seq = 2;
+    for state in [AttemptState::Running, AttemptState::StopUnconfirmed] {
+        super::spec::update_attempt_state(&conn, &spec1.attempt_id, state, None, None, None, "test").unwrap();
+        assert!(reserve(&mut conn, &next, Some(&spec1.attempt_id)).is_err());
+        assert_eq!(super::spec::load_attempt_by_id(&conn, &spec1.attempt_id).unwrap().unwrap().state, state);
+    }
+    super::spec::update_attempt_state(&conn, &spec1.attempt_id, AttemptState::Succeeded, None, None, Some(0), "done").unwrap();
+    conn.execute("UPDATE runs SET closed_at='first-close' WHERE id=?1", [&spec1.run_id]).unwrap();
+    reserve(&mut conn, &next, Some(&spec1.attempt_id)).unwrap();
+    let row = |conn: &Connection| conn.query_row(
+        "SELECT status, isolation_path, closed_at FROM runs WHERE id='run-a'", [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
+    ).unwrap();
+    assert_eq!(row(&conn), ("running".into(), next.attempt_dir.clone(), None));
+    assert_eq!(super::spec::list_open_attempts(&conn, None).unwrap()[0].attempt_id, next.attempt_id);
+    super::spec::update_attempt_state(&conn, &next.attempt_id, AttemptState::Succeeded, None, None, Some(0), "done").unwrap();
+    let (status, _, closed_at) = row(&conn);
+    assert_eq!(status, "completed");
+    assert!(closed_at.is_some_and(|value| value != "first-close"));
 
     // 5. 独立锁目录隔离验证：即使把 prune_stale_run_leases_in 跑在 hostjobs/locks/ 上，64 位 SHA-256 锁文件永不被删
     let locks_dir = dir.join("hostjobs").join("locks");
@@ -413,7 +442,7 @@ fn r16_live_supervisor_tree_stop_quit_summary_watchdog_zero_ai_and_shim_prune() 
         outcome: "stop_unconfirmed".into(),
         reason: "逃逸子进程未归零".into(),
         finished_at_ms: 90_000,
-        remaining_descendants: vec![7777],
+        remaining_descendants: vec![super::identity::RemainingProcess::LegacyPid(7777)],
     };
     let dec_unconf = reconcile_attempt_facts(
         &sample_attempt(AttemptState::Stopping),
@@ -482,6 +511,7 @@ fn r16_live_supervisor_tree_stop_quit_summary_watchdog_zero_ai_and_shim_prune() 
         spec_digest: spec_digest.clone(),
         created_at_ms: chrono::Utc::now().timestamp_millis(),
         stop_grace_ms: Some(400),
+        managed_scratch_globs: Vec::new(),
     };
     write_json_atomic(&attempt_dir.join("spec.json"), &spec).unwrap();
 
@@ -664,4 +694,39 @@ fn r16_reconcile_stale_runs_excludes_host_job() {
     let ids = crate::runs::open_non_host_job_run_ids_in(&conn).unwrap();
     assert_eq!(ids, vec!["normal-stale".to_string()], "host_job 绝不可进入常规 stale 收口名单");
     let _ = current_boot_id();
+}
+
+#[test]
+fn manual_recheck_requires_all_receipted_descendants_to_exit() {
+    let expected = NativeProcessIdentity {
+        pid: 42, start_token: PlatformTimeKind::LinuxStartTicks(10),
+        exe_path: String::new(), boot_id: "boot".into(),
+    };
+    let receipt = ExitReceipt {
+        attempt_id: "a".into(), nonce: "n".into(), spec_digest: "d".into(), exit_code: None,
+        outcome: "stop_unconfirmed".into(), reason: "test".into(), finished_at_ms: 0,
+        remaining_descendants: vec![super::identity::RemainingProcess::Identified(expected.clone())],
+    };
+    assert!(super::ensure_descendants_gone(&receipt, |_| Some(expected.clone())).is_err());
+    let reused = NativeProcessIdentity { start_token: PlatformTimeKind::LinuxStartTicks(11), ..expected };
+    assert!(super::ensure_descendants_gone(&receipt, |_| Some(reused.clone())).is_ok());
+    assert!(super::ensure_descendants_gone(&receipt, |_| None).is_ok());
+}
+
+#[test]
+fn stopping_before_identity_preserves_grace_and_launch_failure_closes_under_held_lock() {
+    let attempt = sample_attempt(AttemptState::Stopping);
+    let within_grace = reconcile_attempt_facts(
+        &attempt, 1000, &LockProbeState::AllFree, None, None, true, None, None, "boot", 1900,
+    );
+    assert_eq!(within_grace.new_state, AttemptState::Stopping);
+    let receipt = ExitReceipt {
+        attempt_id: attempt.attempt_id.clone(), nonce: attempt.nonce.clone(),
+        spec_digest: attempt.spec_digest.clone(), exit_code: None, outcome: "launch_failed".into(),
+        reason: "lock contention".into(), finished_at_ms: 1400, remaining_descendants: Vec::new(),
+    };
+    let failed = reconcile_attempt_facts(
+        &attempt, 1000, &LockProbeState::AnyHeld, None, Some(&receipt), true, None, None, "boot", 1900,
+    );
+    assert_eq!(failed.new_state, AttemptState::NeverStarted);
 }

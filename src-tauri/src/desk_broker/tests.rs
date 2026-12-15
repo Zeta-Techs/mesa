@@ -1183,6 +1183,7 @@ fn scoped_token_enforces_desk_id_grant_revision_ops_targets_and_membership() {
             allowed_ops: Some(vec![auth::DeskOp::List, auth::DeskOp::Read]),
             allowed_targets: Some(vec!["t-claude".into()]),
             pinned_grant_revision: Some(rev),
+            ..Default::default()
         },
     );
 

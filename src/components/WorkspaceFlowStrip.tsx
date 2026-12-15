@@ -14,9 +14,9 @@ import {
   describeHostJobBadge,
   describeIsolationTierBadge,
   describePreflightBadge,
-  describeRemoteTrustBadge,
   formatBytesCompact,
   summarizeHostJobContention,
+  tokenizeShellCommand,
   type CleanupPlan,
   type CleanupReceipt,
   type CliDriftItem,
@@ -34,6 +34,7 @@ import type { ProjectDto } from "../types";
 interface WorkspaceFlowStripProps {
   cwd: string | null;
   turnCount: number;
+  recoveryRun?: { runId: string; agentId: string; profileId: string | null };
   onOpenSignoff: () => void;
   onOpenDesk: () => void;
   onPrefillPrompt: (text: string) => void;
@@ -47,6 +48,7 @@ interface WorkspaceFlowStripProps {
 export default function WorkspaceFlowStrip({
   cwd,
   turnCount,
+  recoveryRun,
   onOpenSignoff,
   onOpenDesk,
   onPrefillPrompt,
@@ -130,6 +132,23 @@ export default function WorkspaceFlowStrip({
     void loadTickets();
     void loadHostJobs();
   }, [loadTickets, loadHostJobs]);
+
+  const activeHostJobs = hostJobs.some((job) =>
+    job.state === "launching" || job.state === "running" || job.state === "stopping"
+  );
+  useEffect(() => {
+    if (!activeHostJobs) return;
+    const timer = window.setInterval(() => void loadHostJobs(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [activeHostJobs, loadHostJobs]);
+
+  const [ticketNow, setTicketNow] = useState(Date.now);
+  useEffect(() => {
+    if (!tickets.length) return;
+    setTicketNow(Date.now());
+    const timer = window.setInterval(() => setTicketNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [tickets.length]);
 
   const hostJobContention = useMemo(() => summarizeHostJobContention(hostJobs), [hostJobs]);
 
@@ -239,22 +258,6 @@ export default function WorkspaceFlowStrip({
     }
   };
 
-  const handleReverifyRemoteInbox = async (runId: string) => {
-    try {
-      const rec = await invoke<{ trustTier: "self_reported" | "node_reported" | "mesa_reverified"; verificationScope: string }>(
-        "ssh_remote_inbox_reverify",
-        {
-          runId,
-          verificationScope: "local_sha256_and_isolation_reverified",
-        },
-      );
-      const badge = describeRemoteTrustBadge(rec.trustTier);
-      setStatusNote(`远端隔离区复核完成：${badge.label}（${rec.verificationScope}）`);
-    } catch (e) {
-      setStatusNote(String(e));
-    }
-  };
-
   const handleDiagnoseCliDrift = async () => {
     try {
       const items = await invoke<CliDriftItem[]>("host_job_diagnose_cli_drift");
@@ -273,8 +276,8 @@ export default function WorkspaceFlowStrip({
         req: {
           projectRoot,
           agentId: "claude-code",
-          hasVerifiedOsSandbox: !IS_WINDOWS,
-          sandboxExcludesActiveDirs: !IS_WINDOWS,
+          hasVerifiedOsSandbox: false,
+          sandboxExcludesActiveDirs: false,
           shellEnabled: true,
           humanOverride: false,
           verifyCmd: null,
@@ -318,9 +321,9 @@ export default function WorkspaceFlowStrip({
   };
 
   const handleHostJobQuickLaunch = async () => {
-    const parts = launchCmd.trim().split(/\s+/).filter(Boolean);
-    if (!projectRoot || parts.length === 0) return;
     try {
+      const parts = tokenizeShellCommand(launchCmd);
+      if (!projectRoot || parts.length === 0) return;
       await invoke<HostJobAttemptDto>("host_job_create_attempt", {
         req: {
           projectRoot,
@@ -364,12 +367,12 @@ export default function WorkspaceFlowStrip({
           buildLazyReceiptCard({
             runId: res.ticket.runId,
             title: `${res.ticket.agentId} 恢复票据已核验`,
-            summary: res.claimedByCaller ? "已核实状态并领取恢复票据，零额外消耗。" : res.ticket.reason,
+            summary: res.claimedByCaller ? "已核实当前额度，恢复票据已完结。" : res.ticket.reason,
           }),
         );
         setStatusNote(
           res.claimedByCaller
-            ? "已核实状态并领取恢复票据，可继续执行"
+            ? "额度核实通过，可以回到原对话继续"
             : res.ticket.reason || "已转为人工确认",
         );
       } else {
@@ -381,20 +384,20 @@ export default function WorkspaceFlowStrip({
     }
   };
 
-  const handleScheduleDemoTicket = async () => {
-    if (!projectRoot) return;
+  const handleScheduleTicket = async () => {
+    if (!projectRoot || !recoveryRun) return;
     try {
       await invoke("recovery_ticket_schedule", {
-        runId: `manual-${Date.now()}`,
+        runId: recoveryRun.runId,
         generation: 1,
         projectRoot,
-        agentId: "codex",
-        profileId: null,
+        agentId: recoveryRun.agentId,
+        profileId: recoveryRun.profileId,
         resumeAtMs: Date.now() + 30 * 60_000,
         handoffOrderPath: null,
         reason: "用户手动预约限流恢复确认",
       });
-      setStatusNote("已登记受控限流恢复票据（到期需准点且余量就绪才允许继续）");
+      setStatusNote("已预约 30 分钟后核实当前对话的额度");
       await loadTickets();
     } catch (e) {
       setStatusNote(String(e));
@@ -504,12 +507,16 @@ export default function WorkspaceFlowStrip({
                   {t.agentId}（代次 {t.generation} · {t.status === "downgraded_manual" ? "需人工确认" : "待恢复"}）
                 </span>
                 <span className="ml-2 text-l3">{t.reason}</span>
+                <span className="ml-2 text-l3">
+                  {t.resumeAtMs > ticketNow ? "还需约 " + Math.ceil((t.resumeAtMs - ticketNow) / 60_000) + " 分钟" : "已到预约时间"}
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => void handleResolveTicket(t.ticketId, "claim")}
-                  className="rounded bg-cta px-2 py-0.5 text-cta-text hover:opacity-90"
+                  disabled={t.status !== "pending" || t.resumeAtMs > ticketNow}
+                  className="rounded bg-cta px-2 py-0.5 text-cta-text hover:opacity-90 disabled:opacity-40"
                 >
                   核实后继续
                 </button>
@@ -656,15 +663,7 @@ export default function WorkspaceFlowStrip({
                             我已手动处理，重新核对
                           </button>
                         )}
-                        {job.targetKind === "ssh_node" && (
-                          <button
-                            type="button"
-                            onClick={() => void handleReverifyRemoteInbox(job.runId)}
-                            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-                          >
-                            复核远端产物
-                          </button>
-                        )}
+
                         {!job.freezesDestructive && !canSendControlledStop(job) && (
                           <button
                             type="button"
@@ -712,6 +711,7 @@ export default function WorkspaceFlowStrip({
                 </div>
               </div>
             )}
+            <p className="text-micro text-l3">当前支持静态导入、10 秒只读体检与 CLI 路径诊断。远端长作业托管将在 Linux 实机联调后开放。</p>
             {sshNodes.length > 0 && (
               <div className="space-y-1 border-t border-hairline/50 pt-1.5 text-micro">
                 <div className="text-l3">已绑静态 SSH 节点（摘要防篡改 · 10 秒只读体检）</div>
@@ -815,14 +815,14 @@ export default function WorkspaceFlowStrip({
           </div>
                     <div className="flex items-center justify-between text-micro text-l4">
             <span>{continuity.reason}</span>
-            <button
+            {recoveryRun && <button
               type="button"
-              onClick={() => void handleScheduleDemoTicket()}
+              onClick={() => void handleScheduleTicket()}
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
             >
               <RefreshCw size={10} aria-hidden="true" />
-              预约限流恢复提醒
-            </button>
+              30 分钟后核实额度
+            </button>}
           </div>
         </div>
       )}

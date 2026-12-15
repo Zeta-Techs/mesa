@@ -1863,7 +1863,7 @@ export const TerminalView = memo(function TerminalView({
       label: promptText,
       cwd: dir,
       budgetMs,
-      captureMode,
+      captureMode: maxWaitMs <= 0 ? "after_send" : captureMode,
     })
       .then((entry) => {
         if (timedOut) return null;

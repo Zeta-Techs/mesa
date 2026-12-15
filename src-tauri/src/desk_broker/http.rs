@@ -387,7 +387,13 @@ fn handle_send(
     };
     // 持锁外校验项目 `[verify]` 白名单（含只读 git --git-common-dir 解析），绝不在持锁期间跑子进程
     let pre_verify_allowlisted = match (pre_auto_meta.as_ref(), verify_clean.as_deref()) {
-        (Some(m), Some(cmd)) => is_verify_in_project_allowlist(&m.3, cmd),
+        (Some(m), Some(cmd)) => {
+            if let Err(reason) = crate::agent_dispatch::check_host_job_verify_gate(&m.3) {
+                let _ = rq.respond(json_resp(409, serde_json::json!({ "ok": false, "error": reason })));
+                return;
+            }
+            is_verify_in_project_allowlist(&m.3, cmd)
+        },
         _ => false,
     };
     let pre_auto_will_dispatch = pre_auto_meta.is_some()

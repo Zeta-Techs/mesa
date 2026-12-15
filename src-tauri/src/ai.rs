@@ -2543,6 +2543,7 @@ pub(crate) fn assistant_tier1_supported(agent: &str) -> bool {
 }
 
 const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
+    "brief_for",
     "project_overview",
     "group_status",
     "step_detail",

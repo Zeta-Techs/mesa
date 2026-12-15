@@ -282,6 +282,7 @@ export type {
 } from "./TerminalView";
 
 interface Tab {
+  reviewLifecycle?: string | null;
   id: string;
   /** 兜底空标签：不继承「上次启动」记录（关闭最后标签时使用） */
   skipSeed?: boolean;
@@ -2912,7 +2913,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   const collabDesk = useCollabDesk({
     visiblePaneIds,
-    tabs,
+    tabs: tabs.map((tab) => {
+      const cwd = statuses[tab.id]?.cwd || tab.initialCwd;
+      const runId = statuses[tab.id]?.runId ?? tab.runId;
+      const reviewing = reviewPath && (
+        (reviewRunId && reviewRunId === runId) || (cwd && pathWithin(cwd, reviewPath))
+      );
+      return reviewing ? { ...tab, reviewLifecycle: "pending_review" } : tab;
+    }),
     statuses,
     sessionByTab,
     activeCwd,
@@ -4606,7 +4614,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const idleSinceRef = useRef<Record<string, number>>({});
   const idleTickRef = useRef<() => void>(() => {});
   idleTickRef.current = () => {
-    const kept = new Set<string>([activeId, ...extraPaneIds]);
+    const kept = new Set<string>([activeId, ...extraPaneIds, ...collabDesk.memberPaneIds]);
     for (const [id, has] of Object.entries(draftByTabRef.current)) if (has) kept.add(id);
     const { since, stop } = idleStopPass({
       tabs,
@@ -5367,6 +5375,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         <WorkspaceFlowStrip
           cwd={resolvedProjectRoot}
           turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
+          recoveryRun={(() => {
+            const status = statuses[focusedId];
+            return status?.runId && sessionByTab[focusedId]?.quotaLimitHint
+              ? { runId: status.runId, agentId: status.agentId, profileId: status.profileId || null }
+              : undefined;
+          })()}
           onOpenSignoff={() => openRightModule("research")}
           onOpenDesk={() => setDeskLauncherOpen(true)}
           onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
@@ -5666,7 +5680,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             setTabs((prev) =>
                               prev.map((x) => (x.id === t.id ? { ...x, effort: lv || null } : x)),
                             ),
-                          permission: (perm, mode) =>
+                          permission: async (perm, mode, chosen) => {
+                            if (collabDesk.memberPaneIds.includes(t.id)
+                              && !await collabDesk.adjudicatePaneTierChange(t.id, chosen ?? (perm === "discuss" ? "discuss" : mode ?? "ask"))) {
+                              return false;
+                            }
                             setTabs((prev) =>
                               prev.map((x) =>
                                 x.id === t.id
@@ -5678,7 +5696,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                     }
                                   : x,
                               ),
-                            ),
+                            );
+                            return true;
+                          },
                           // 「最近用过」的搭配：Agent / 连接 / 模型写进标签的启动栏，思考档是标签级的本次选择
                           combo: (c) => {
                             tabActionsRef.current.get(t.id)?.applyLaunchCombo(c);
@@ -5790,9 +5810,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             0,
                           )
                         }
-                        onInlinePermission={(tier) =>
-                          tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier)
-                        }
+                        onInlinePermission={async (tier, adjudicated) => {
+                          if (!adjudicated && collabDesk.memberPaneIds.includes(t.id)
+                            && !await collabDesk.adjudicatePaneTierChange(t.id, tier)) return false;
+                          return (await tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier)) ?? false;
+                        }}
                         onAnswerMenu={(i, opts) => {
                           tabActionsRef.current.get(t.id)?.answerMenu(i, opts);
                         }}
