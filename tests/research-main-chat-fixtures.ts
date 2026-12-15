@@ -511,9 +511,21 @@ export function createF1ReviewFixture(opts?: { isWindows?: boolean }): F1ReviewF
         if (custom !== undefined) return custom;
       }
       if (cmd === "list_projects") return [project];
+      if (cmd === "list_sessions") return [structuredClone(mainSession)];
       if (cmd === "read_project_config") return structuredClone(configRead);
       if (cmd === "list_workspaces") return structuredClone(workspaces);
       if (cmd === "run_list") return structuredClone(runs);
+      if (cmd === "run_find") {
+        const hit = runs.find(
+          (r) =>
+            (rawArgs.reuseKey && r.reuseKey === rawArgs.reuseKey) ||
+            (r.agent === rawArgs.agent && r.sessionId === rawArgs.sessionId),
+        );
+        return structuredClone(hit ?? null);
+      }
+      if (cmd === "get_session_conversation_page") {
+        return { messages: [], cursor: null, hasMore: false };
+      }
       if (cmd === "to_fetch_progress") {
         const root = String(rawArgs.projectRoot ?? projectRoot);
         const items = (rawArgs.items as { title: string; url: string }[] | undefined) ?? [];

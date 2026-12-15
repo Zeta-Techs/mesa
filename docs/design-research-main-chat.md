@@ -508,7 +508,7 @@ cargo test project_assistant
 |---|---|
 | 右栏「待确认文献 / 待获取全文」按钮点击后写入 `stepListOpenReq`、`selectProjectReq`、`projectFocusReq` 并调用 `setPage("workspaces")` 跳去项目档案页 | **T04**（T04a / T04b 原地开大窗并移除绕行请求后改变） |
 | 同一份 F1 `papers/to-fetch.md` 在三套口径下数字不一（右栏 `parseSimpleToFetch` 算得 11、StepFlow 纯文本 `missingToFetchCount` 算得 9、`missingToFetchWithFiles` 对照 `papers/` 算得 8），且右栏读取「当前选中步」工作区而非检索步，切到精读步即漏读未合入检索副本 | **T05**（统一同源口径并固定锚定检索步读源后改变） |
-| `openProjectMain` 在 `run_list` 失败（被 `.catch(() => [])` 吞成空数组）或冷启动 `sessions` 尚未扫描完时均直接新建空白主对话；连续点击项目名未合并在途请求，会发出多次 `run_list` 与新建请求 | **T02**（等待会话扫描、合并并发点击、区分未找到与读取失败并提供重试后改变） |
+| `openProjectMain` 在 `run_list` 失败（被 `.catch(() => [])` 吞成空数组）或冷启动 `sessions` 尚未扫描完时均直接新建空白主对话；连续点击项目名未合并在途请求，会发出多次 `run_list` 与新建请求 | **T02 已改变**：按 `pathKey` 合并同项目在途请求直至派发完成，多条 `project-main:` 记录按 `createdAt` 取最近一段；内存 `sessions` 未命中时复用在途 `loadSessions(false)` 等扫描完再判；读取失败不建空白主对话，弹单条带「重试」按钮的错误提示（A02、A03 已转必过） |
 | StepFlow 待获取全文大窗点「跳过」只写 `ccode.toFetchSkipped.v1:<项目根>` 的 `localStorage`，不触发后端写命令、不改盘上 `papers/to-fetch.md` | **T05**（通过后端命令写入 `to-fetch.md` 的 `[仅摘要]` 前缀并兼容旧 `localStorage` 后改变） |
 | `resolveLedgerReadRoots / resolveLedgerWriteRoot` 在 F3 四种工作区状态（仅活跃未合入写副本并按 `[副本, 项目根]` 读；已保存保留副本、已保存并归档、归档未采纳均写项目根且只读 `[项目根]`）及中文、空格、盘符大小写、跨盘工作区路径变体下严格隔离 | **T05 后保持不变**（R12 读写根护栏长期保留；右栏将「归档未采纳」误显为「已保存进项目根」与迟到台账响应串项目的问题在 T04/T05 按 A08、A09 修正） |
 

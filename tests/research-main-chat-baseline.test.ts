@@ -13,9 +13,11 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { buildAppInboxItems } from "../src/inbox-aggregate.ts";
+import { starterContextFor } from "../src/chat-empty-start.ts";
 import { isSignoffInboxItem, resolveLedgerReadRoots, resolveLedgerWriteRoot, signoffInboxCount } from "../src/research-signoff.ts";
 import { parseIncludedRecords } from "../src/screening-review.ts";
 import { missingToFetchCount, readToFetchSkipped, stepDataRoots } from "../src/step-flow.ts";
+import { buildGuidanceCard, resolveProjectEntryRoute } from "../src/workspace-flow.ts";
 import { createF1ReviewFixture, createF3WorkspacesFixture, hashLedgerFiles, sha256File, type F3WorkspaceStateKey } from "./research-main-chat-fixtures.ts";
 
 const TAURI_STUB = `
@@ -65,7 +67,8 @@ const compiledBundle = await build({
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
       export { useAppStore } from "./src/store";
-      export { openProjectMain } from "./src/quick-chat-launch";
+      export { subscribeToasts } from "./src/toast";
+      export { openConversation, openProjectChat, openProjectMain, openQuickChat } from "./src/quick-chat-launch";
       export { missingToFetchWithFiles, searchCountLineWithFiles } from "./src/research-report-load";
       export { default as RightPaneResearchSignoff } from "./src/components/RightPaneResearchSignoff";
       export { default as PendingConfirmList } from "./src/components/PendingConfirmList";
@@ -145,6 +148,10 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     inverse() { return this; }
   }
 
+  Object.defineProperty(w.navigator, "platform", {
+    value: process.platform === "win32" ? "Win32" : "MacIntel",
+    configurable: true,
+  });
   const bindings: Record<string, unknown> = {
     window: w, document: w.document, navigator: w.navigator, HTMLElement: w.HTMLElement,
     HTMLButtonElement: w.HTMLButtonElement, HTMLTextAreaElement: w.HTMLTextAreaElement,
@@ -198,7 +205,11 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     createElement: mod.exports.createElement as typeof import("react").createElement,
     act: mod.exports.act as typeof import("react").act,
     useAppStore: mod.exports.useAppStore as typeof import("../src/store.ts").useAppStore,
+    subscribeToasts: mod.exports.subscribeToasts as typeof import("../src/toast.ts").subscribeToasts,
     openProjectMain: mod.exports.openProjectMain as typeof import("../src/quick-chat-launch.ts").openProjectMain,
+    openProjectChat: mod.exports.openProjectChat as typeof import("../src/quick-chat-launch.ts").openProjectChat,
+    openQuickChat: mod.exports.openQuickChat as typeof import("../src/quick-chat-launch.ts").openQuickChat,
+    openConversation: mod.exports.openConversation as typeof import("../src/quick-chat-launch.ts").openConversation,
     missingToFetchWithFiles: mod.exports
       .missingToFetchWithFiles as typeof import("../src/research-report-load.ts").missingToFetchWithFiles,
     searchCountLineWithFiles: mod.exports
@@ -419,80 +430,60 @@ test("【现状 · T05 后改变】同一份 F1 待获取清单在三套口径�
   }
 });
 
-test("【现状 · T02 后改变】openProjectMain 在 run_list 失败或会话列表尚未扫描完时均新建空白主对话，且连点会发出多次请求", async () => {
+test("【T02 · A03】随手聊、编程项目、日常工作项目、普通子会话与终端模式走 openQuickChat / openProjectMain / openProjectChat 时路由与复用键不变", async () => {
   const f1 = createF1ReviewFixture();
-  const stub = f1.createTauriInvokeStub();
+  const codingProject = { ...f1.project, id: "p-coding", path: join(f1.baseDir, "code-repo"), name: "编译器工程", workMode: "coding" };
+  const officeProject = { ...f1.project, id: "p-office", path: join(f1.baseDir, "daily-office"), name: "组会周报", workMode: "office" };
+  const projects = [f1.project, codingProject, officeProject];
+  const stub = f1.createTauriInvokeStub({
+    onInvoke(cmd, args) {
+      if (cmd === "ensure_scratch_dir") return join(f1.baseDir, "ccode", "scratch");
+      if (cmd === "list_projects") return projects;
+      if (cmd === "run_list" && args.projectRoot !== f1.projectRoot) return [];
+      if (cmd === "run_find" && args.sessionId === "sess-sub-term") return null;
+      return undefined;
+    },
+  });
   const ui = mountUiHarness(stub.invoke);
   try {
-    // 1. run_list 失败被 .catch(() => []) 吞掉，直接新建空白主对话
-    ui.useAppStore.setState({
-      page: "workspaces",
-      terminalRunInputs: [],
-      sessions: [f1.mainSession],
-      pendingTerminal: null,
-    });
-    ui.setInvoke(async (cmd, args) => {
-      if (cmd === "run_list") throw new Error("数据库繁忙");
-      return stub.invoke(cmd, args);
-    });
-    await ui.openProjectMain(f1.project);
-    const pendingOnErr = ui.useAppStore.getState().pendingTerminal;
-    assert.ok(pendingOnErr, "现状下 run_list 报错仍会写入 pendingTerminal 新建空白主对话");
-    assert.equal(pendingOnErr?.autoStart, false);
-    assert.equal(pendingOnErr?.resumeSessionId, undefined);
+    // 1. 随手聊（含终端工作界面）：走 quickchat:<uuid>，不强制覆写 surface，目录归 general
+    await ui.openQuickChat();
+    const quickPending = ui.useAppStore.getState().pendingTerminal;
+    assert.equal(quickPending?.title, "随手聊");
+    assert.match(quickPending?.reuseKey ?? "", /^quickchat:/);
+    assert.equal(quickPending?.surface, undefined, "随手聊不强制切 chat，保留终端模式设置");
+    assert.equal(starterContextFor(quickPending?.cwd ?? "", projects, f1.isWindows), "general");
 
-    // 2. 冷启动会话列表尚未扫描完（sessions 为空），即使 run_list 返回原主会话也会新建空白主对话
-    ui.useAppStore.setState({
-      page: "workspaces",
-      terminalRunInputs: [],
-      sessions: [],
-      sessionsLoading: true,
-      pendingTerminal: null,
-    });
-    ui.setInvoke(stub.invoke);
-    await ui.openProjectMain(f1.project);
-    const pendingBeforeScan = ui.useAppStore.getState().pendingTerminal;
-    assert.ok(pendingBeforeScan, "现状下 sessions 未扫完会直接新建空白主对话");
-    assert.equal(pendingBeforeScan?.resumeSessionId, undefined);
+    // 2. 编程项目与日常工作项目主入口：workKind 分别为 coding / office，不产出科研专属动作或 research 上下文
+    for (const [proj, expectedKind, expectedCtx] of [
+      [codingProject, "coding", "coding"],
+      [officeProject, "office", "office"],
+    ] as const) {
+      ui.useAppStore.setState({ pendingTerminal: null, terminalRunInputs: [] });
+      assert.equal(resolveProjectEntryRoute(proj).workKind, expectedKind);
+      assert.equal(starterContextFor(proj.path, projects, f1.isWindows), expectedCtx);
+      const card = buildGuidanceCard(proj, 0);
+      assert.equal(card.actions.some((a) => a.id === "import_zotero" || a.id === "open_signoff"), false);
+      const ok = await ui.openProjectMain(proj);
+      assert.equal(ok, true);
+      assert.equal(ui.useAppStore.getState().page, "terminal");
+      assert.match(ui.useAppStore.getState().pendingTerminal?.reuseKey ?? "", /^project-main:/);
+    }
 
-    // 3. 连点三次项目名：在标签尚未落进 terminalRunInputs 时并发发出 3 次 run_list 请求与 3 次 setPendingTerminal
-    let runListCalls = 0;
-    let pendingCount = 0;
-    let releaseRunList!: () => void;
-    const gate = new Promise<void>((r) => {
-      releaseRunList = r;
-    });
-    ui.useAppStore.setState({
-      page: "workspaces",
-      terminalRunInputs: [],
-      sessions: [],
-      pendingTerminal: null,
-    });
-    const unsub = ui.useAppStore.subscribe((state, prev) => {
-      if (state.pendingTerminal && state.pendingTerminal !== prev.pendingTerminal) {
-        pendingCount += 1;
-      }
-    });
-    ui.setInvoke(async (cmd, args) => {
-      if (cmd === "run_list") {
-        runListCalls += 1;
-        await gate;
-        return structuredClone(f1.runs);
-      }
-      return stub.invoke(cmd, args);
-    });
+    // 3. 科研项目内的普通子会话（项目行「＋ 新对话」）与终端模式历史子会话恢复：绝不占用 project-main:，不强制覆盖终端模式 surface
+    ui.useAppStore.setState({ pendingTerminal: null });
+    ui.openProjectChat(f1.project, false);
+    const subBlank = ui.useAppStore.getState().pendingTerminal;
+    assert.match(subBlank?.reuseKey ?? "", /^project-chat:research:/);
+    assert.equal(subBlank?.surface, undefined, "普通子会话不强制覆写 surface='chat'");
 
-    const clicks = Promise.all([
-      ui.openProjectMain(f1.project),
-      ui.openProjectMain(f1.project),
-      ui.openProjectMain(f1.project),
-    ]);
-    releaseRunList();
-    await clicks;
-    unsub();
-
-    assert.equal(runListCalls, 3, "现状下尚未合并并发点击，三次连点发出 3 次 run_list");
-    assert.equal(pendingCount, 3, "三次连点重复触发 3 次新建主对话请求");
+    ui.useAppStore.setState({ pendingTerminal: null });
+    const subSession = { ...f1.mainSession, sessionId: "sess-sub-term", title: "跑脚本子会话" };
+    await new Promise<void>((r) => ui.openConversation(subSession, { onOpened: r, onSkipped: r }));
+    const subResumed = ui.useAppStore.getState().pendingTerminal;
+    assert.equal(subResumed?.resume?.sessionId, "sess-sub-term");
+    assert.equal(subResumed?.reuseKey?.startsWith("project-main:"), false);
+    assert.equal(subResumed?.surface, undefined, "恢复普通子会话不强制切回 chat 模式");
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -597,65 +588,33 @@ test("【现状 · T05 后不变】resolveLedgerReadRoots / resolveLedgerWriteRo
     const savedKeep = f3.projectA.cases.savedKeepCopy.workspace;
     assert.deepEqual(stepDataRoots(savedKeep, "review", rootA), [rootA]);
 
-    // 真实临时目录的盘符大小写翻转与正反斜杠变体（Windows 本机直接验真盘符翻转）
     if (f3.pathVariants.realFlippedDriveRoot) {
       assert.deepEqual(
         resolveLedgerReadRoots({
-          projectRoot: rootA,
-          dataWsPath: f3.pathVariants.realFlippedDriveRoot.replace(/\\/g, "/"),
-          saved: false,
-          workspaceStatus: "active",
-          mergedAt: null,
-          isWindows: true,
+          projectRoot: rootA, dataWsPath: f3.pathVariants.realFlippedDriveRoot.replace(/\\/g, "/"),
+          saved: false, workspaceStatus: "active", mergedAt: null, isWindows: true,
         }),
         [rootA],
         "同一项目根仅盘符大小写与斜杠方向不同时应折叠去重为单一根",
       );
     }
 
-    // 显式 Windows 样本（中文 + 空格 + 盘符大小写差异 + 跨盘步骤工作区，三平台 CI 同口径）
     const win = f3.pathVariants.windowsSamples;
     assert.deepEqual(
-      resolveLedgerReadRoots({
-        projectRoot: win.upperDriveRoot,
-        dataWsPath: win.lowerDriveSlashSameRoot,
-        saved: false,
-        workspaceStatus: "active",
-        mergedAt: null,
-        isWindows: true,
-      }),
+      resolveLedgerReadRoots({ projectRoot: win.upperDriveRoot, dataWsPath: win.lowerDriveSlashSameRoot, saved: false, workspaceStatus: "active", mergedAt: null, isWindows: true }),
       [win.upperDriveRoot],
     );
     assert.equal(
-      resolveLedgerWriteRoot({
-        projectRoot: win.upperDriveRoot,
-        dataWsPath: win.lowerDriveChildWorktree,
-        saved: false,
-        workspaceStatus: "active",
-        mergedAt: null,
-      }),
+      resolveLedgerWriteRoot({ projectRoot: win.upperDriveRoot, dataWsPath: win.lowerDriveChildWorktree, saved: false, workspaceStatus: "active", mergedAt: null }),
       win.lowerDriveChildWorktree,
     );
     assert.deepEqual(
-      resolveLedgerReadRoots({
-        projectRoot: win.upperDriveRoot,
-        dataWsPath: win.crossDriveWorktree,
-        saved: false,
-        workspaceStatus: "active",
-        mergedAt: null,
-        isWindows: true,
-      }),
+      resolveLedgerReadRoots({ projectRoot: win.upperDriveRoot, dataWsPath: win.crossDriveWorktree, saved: false, workspaceStatus: "active", mergedAt: null, isWindows: true }),
       [win.crossDriveWorktree, win.upperDriveRoot],
       "活跃未合入的跨盘工作区（D:\\ → C:\\）必须优先读跨盘副本再回退项目根",
     );
     assert.equal(
-      resolveLedgerWriteRoot({
-        projectRoot: win.upperDriveRoot,
-        dataWsPath: win.crossDriveWorktree,
-        saved: true,
-        workspaceStatus: "active",
-        mergedAt: "2026-12-14T12:00:00Z",
-      }),
+      resolveLedgerWriteRoot({ projectRoot: win.upperDriveRoot, dataWsPath: win.crossDriveWorktree, saved: true, workspaceStatus: "active", mergedAt: "2026-12-14T12:00:00Z" }),
       win.upperDriveRoot,
       "跨盘工作区一旦保存合入后，写根必须切回项目根",
     );
@@ -668,58 +627,116 @@ test("【现状 · T05 后不变】resolveLedgerReadRoots / resolveLedgerWriteRo
 // 三、目标行为用例（先标 todo，挂载真实目标断言；T02–T05 完成后逐条去掉 todo 转为必过）
 // ============================================================================
 
-test(
-  "【目标 · A02】冷启动会话列表延迟时连续点项目名三次：只恢复原主会话一次且不建空白主对话；run_list 失败提供重试不误建空会话",
-  { todo: "待 T02 实现 openProjectMain 扫描等待、并发合并与失败可重试后转为必过" },
-  async () => {
-    const f1 = createF1ReviewFixture();
-    const stub = f1.createTauriInvokeStub();
-    const ui = mountUiHarness(stub.invoke);
-    try {
-      let runListCalls = 0;
-      ui.useAppStore.setState({
-        page: "workspaces",
-        terminalRunInputs: [],
-        sessions: [],
-        sessionsLoading: true,
-        pendingTerminal: null,
-      });
-      ui.setInvoke(async (cmd, args) => {
-        if (cmd === "run_list") {
-          runListCalls += 1;
-          return structuredClone(f1.runs);
-        }
-        return stub.invoke(cmd, args);
-      });
+test("【T02 · A02】冷启动会话列表延迟时连续点项目名三次：合并请求并只恢复最近原主会话一次；读取失败不建空白主对话并提供可点击重试", async () => {
+  const f1 = createF1ReviewFixture();
+  const olderMainRun = {
+    ...f1.mainRun,
+    id: "run-f1-main-older",
+    sessionId: "sess-f1-older",
+    createdAt: "2026-12-10T08:00:00Z",
+  };
+  const olderMainSession = {
+    ...f1.mainSession,
+    sessionId: "sess-f1-older",
+    title: "旧主对话",
+  };
+  const otherProject = {
+    ...f1.project,
+    id: "proj-other",
+    path: join(f1.baseDir, "other-project"),
+    name: "并行另一课题",
+  };
+  const stub = f1.createTauriInvokeStub();
+  const ui = mountUiHarness(stub.invoke);
+  const notices: Array<{ message: string; tone: string; actions?: Array<{ label: string; onClick: () => void }> }> = [];
+  const unsubToast = ui.subscribeToasts((n) => notices.push(n));
+  try {
+    // 1. 冷启动会话扫描尚在途中时连点三次 + 故意以 [旧记录, 新记录] 顺序返回 run_list + 另一项目并发打开互不阻塞
+    let runListCallsF1 = 0;
+    let listSessionsCalls = 0;
+    let pendingSetCount = 0;
+    let releaseScan!: () => void;
+    const scanGate = new Promise<void>((r) => {
+      releaseScan = r;
+    });
+    ui.useAppStore.setState({
+      page: "workspaces",
+      terminalRunInputs: [],
+      sessions: [],
+      pendingTerminal: null,
+    });
+    const unsubPending = ui.useAppStore.subscribe((st, prev) => {
+      if (st.pendingTerminal && st.pendingTerminal !== prev.pendingTerminal) pendingSetCount += 1;
+    });
+    ui.setInvoke(async (cmd, args) => {
+      if (cmd === "run_list") {
+        if (args.projectRoot === otherProject.path) return [];
+        runListCallsF1 += 1;
+        return [structuredClone(olderMainRun), structuredClone(f1.mainRun)];
+      }
+      if (cmd === "list_sessions") {
+        listSessionsCalls += 1;
+        await scanGate;
+        return [structuredClone(olderMainSession), structuredClone(f1.mainSession)];
+      }
+      return stub.invoke(cmd, args);
+    });
 
-      const tripleClick = Promise.all([
-        ui.openProjectMain(f1.project),
-        ui.openProjectMain(f1.project),
-        ui.openProjectMain(f1.project),
-      ]);
-      // 模拟冷启动会话扫描稍后完成
-      await Promise.resolve();
-      ui.useAppStore.setState({ sessions: [f1.mainSession], sessionsLoading: false });
-      await tripleClick;
+    // 先启动冷启动在途会话扫描，再并发三连点项目 F1；同时点另一个项目应立即返回不阻塞
+    const bootScan = ui.useAppStore.getState().loadSessions(false);
+    const tripleClick = Promise.all([
+      ui.openProjectMain(f1.project),
+      ui.openProjectMain(f1.project.path),
+      ui.openProjectMain(f1.project),
+    ]);
+    assert.equal(await ui.openProjectMain(otherProject), true, "不同项目的在途请求互不阻塞");
+    ui.useAppStore.setState({ pendingTerminal: null });
+    pendingSetCount = 0;
 
-      assert.equal(runListCalls, 1, "连续三次点击必须共用同一个在途请求");
-      const restored = ui.useAppStore.getState().pendingTerminal;
-      assert.equal(restored?.resumeSessionId, f1.mainSession.sessionId, "应接回既有主会话而非新建空白会话");
+    releaseScan();
+    const results = await tripleClick;
+    await bootScan;
+    unsubPending();
 
-      // run_list 失败时不得静默吞错开空白主对话
-      ui.useAppStore.setState({ terminalRunInputs: [], pendingTerminal: null });
-      ui.setInvoke(async (cmd, args) => {
-        if (cmd === "run_list") throw new Error("读取运行记录失败");
-        return stub.invoke(cmd, args);
-      });
-      await assert.rejects(() => ui.openProjectMain(f1.project), /读取运行记录失败|重试/);
-      assert.equal(ui.useAppStore.getState().pendingTerminal, null);
-    } finally {
-      await ui.cleanup();
-      f1.cleanup();
-    }
-  },
-);
+    assert.deepEqual(results, [true, true, true]);
+    assert.equal(runListCallsF1, 1, "同一项目三次并发点击必须共用一次 run_list");
+    assert.equal(listSessionsCalls, 1, "必须复用冷启动在途会话扫描，不重复强制全量扫描");
+    assert.equal(pendingSetCount, 1, "只派发一次主会话恢复，不额外新建空白主会话");
+    const restored = ui.useAppStore.getState().pendingTerminal;
+    assert.equal(restored?.resume?.sessionId, f1.mainSession.sessionId, "多条主对话记录时按时间恢复最近一段");
+    assert.equal(restored?.reuseKey, f1.mainRun.reuseKey);
+    assert.equal(restored?.surface, "chat");
+
+    // 2. run_list 读取失败：绝不新建空白主对话，弹出单条带「重试」按钮的错误提示；点击「重试」恢复成功后接回原主会话
+    notices.length = 0;
+    ui.useAppStore.setState({ terminalRunInputs: [], pendingTerminal: null });
+    let shouldFail = true;
+    let retryRunCalls = 0;
+    ui.setInvoke(async (cmd, args) => {
+      if (cmd === "run_list") {
+        if (shouldFail) throw new Error("读取运行记录失败");
+        retryRunCalls += 1;
+      }
+      return stub.invoke(cmd, args);
+    });
+    const failedOk = await ui.openProjectMain(f1.project);
+    assert.equal(failedOk, false);
+    assert.equal(ui.useAppStore.getState().pendingTerminal, null, "读取失败时严禁误建空白主对话");
+    assert.equal(notices.length, 1, "只弹一条带重试动作的错误提示");
+    assert.match(notices[0]!.message, /读取运行记录失败/);
+    const retryAction = notices[0]!.actions?.find((a) => a.label === "重试");
+    assert.ok(retryAction, "错误提示必须提供「重试」按钮");
+    shouldFail = false;
+    retryAction!.onClick();
+    assert.equal(await ui.openProjectMain(f1.project), true);
+    assert.equal(retryRunCalls, 1, "点重试触发的在途请求与后续等待合并为同一次");
+    assert.equal(ui.useAppStore.getState().pendingTerminal?.resume?.sessionId, f1.mainSession.sessionId);
+  } finally {
+    unsubToast();
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
 
 test(
   "【目标 · A05】F1 清单关闭与展开各查看一次：顶栏 3 组，侧栏显示 12 篇待确认、8 篇缺全文、1 份待审报告，重复打开不重复统计",

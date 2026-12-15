@@ -1179,13 +1179,15 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # 满 30 分钟（IDLE_STOP_MS）该收哪些（idleStopPass 维护开始空闲时刻）；纯终端 / 步骤 / 车道 / 阅读 / 自定义运行时不收
                              # （tests/idle-stop.test.ts；TerminalPage 每分钟一检）；Agent 退出、退回 shell 的普通对话（isExitedAgentTab / exitedCollectPass，
                              # 退回满 EXITED_GRACE_MS）切走时与每分钟检查时收，shell 里有命令在跑（pty_shell_busy）不收（10-26）
-  quick-chat.ts              # 快速开聊纯逻辑：默认选择 pickQuickChatDefault（记住的 → 同家另一条 → 上次启动 → 装了的第一家）、
+  quick-chat.ts              # 快速开聊与主对话恢复纯逻辑：默认选择 pickQuickChatDefault（记住的 → 同家另一条 → 上次启动 → 装了的第一家）、
                              # 空白标签 isBlankChatTab（再点只复用没说过话的）、新对话入口的复用键 isNewChatKey（quickchat: / 项目 ＋ 的 <类型>:<项目>:project:<uuid>）、
+                             # 项目主对话复用键与恢复判定 projectMainReuseKey / isProjectMainKeyFor / pickLatestProjectMainRun / decideProjectMainAction（按 createdAt 取最近一段、区分等待扫描/恢复/新建/读取失败）、
                              # Windows 上 Codex 在主目录启动前要不要确认 codexSandboxCoversHome（完全访问不提醒）、
                              # 连接页「新对话」chatChoiceForProfile（点哪条用哪条，模型取名单第一个，不看记住的默认）、
                              # 随手聊目录 isScratchCwd、从列表点开对话时能顺手收掉的标签 isThrowawayTab（只看没说 / 空白新对话、输入框没字）
                              # （tests/quick-chat.test.ts；随手聊历史列表 10-23 撤，挂进侧栏 sidebar-chats.ts）
   quick-chat-launch.ts       # 快速开聊派发入口 openQuickChat（不弹窗，四个入口共用；每个标签自带 quickchat:<uuid> 复用键 + reuseBlank）、
+                             # openProjectMain（打开/恢复项目主对话：按项目合并在途请求、冷启动复用在途 loadSessions 等待扫描、读取失败弹带「重试」提示且不误建空白主对话）、
                              # openChatWithProfile（连接页行上「新对话」：同一落点但点名要这条连接，reseedBlank 把已有空白标签的输入框改过去）、
                              # saveQuickChatChoice（随手聊发第一句后记 Agent/连接/模型/思考档，不记文件夹和权限）、scratchDir（随手聊目录绝对路径，缓存；研讨不放项目时用）、
                              # openConversation（列表里点一段对话：侧栏项目树 / 工作台 / 对话页「继续」——resumeLazy 只看不起进程、

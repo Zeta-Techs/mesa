@@ -1047,7 +1047,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           onDone={(path) => {
             const applied = existingProjectTeam;
             setExistingProjectTeam(null);
-            if (!applied.deskPaneCount) void openProjectMain(path).catch((reason) => setError(String(reason)));
+            if (!applied.deskPaneCount) void openProjectMain(path);
           }}
         />
       )}

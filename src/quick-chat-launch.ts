@@ -33,10 +33,13 @@ import {
   QUICK_CHAT_KEY_PREFIX,
   pickQuickChatDefault,
   chatChoiceForProfile,
+  decideProjectMainAction,
+  projectMainReuseKey,
   profileCanAutoStart,
   sessionDisplayTitle,
   type QuickChatChoice,
 } from "./quick-chat";
+import { dismissToast, toast } from "./toast";
 
 const CHOICE_KEY = "ccode.quickChat";
 /** 原弹层「每次都先问我」的两个键：弹层没了，打开快速开聊时顺手清掉 */
@@ -149,34 +152,185 @@ export async function openQuickChat(
   await openBlankChat(quickChatDefaultPick(), false, prompt);
 }
 
+const inFlightProjectMain = new Map<string, Promise<boolean>>();
+
+function formatLaunchError(reason: unknown): string {
+  if (reason instanceof Error) return reason.message.trim() || "未知错误";
+  return String(reason ?? "").trim() || "未知错误";
+}
+
+function openConversationAndWait(s: SessionMetaDto): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    openConversation(s, { onOpened: done, onSkipped: done });
+  });
+}
+
+function reportProjectMainError(project: ProjectDto | string, toastKey: string, reason: string): void {
+  toast(`打开项目主对话失败：${reason}`, "error", {
+    key: toastKey,
+    sticky: true,
+    actions: [
+      {
+        label: "重试",
+        primary: true,
+        onClick: () => {
+          void openProjectMain(project);
+        },
+      },
+    ],
+  });
+}
+
+async function runOpenProjectMain(project: ProjectDto | string, toastKey: string): Promise<boolean> {
+  let target: ProjectDto;
+  if (typeof project === "string") {
+    let list: ProjectDto[];
+    try {
+      const raw = await invoke<ProjectDto[] | null>("list_projects");
+      list = Array.isArray(raw) ? raw : [];
+    } catch (reason) {
+      reportProjectMainError(project, toastKey, formatLaunchError(reason));
+      return false;
+    }
+    const found = list.find((p) => samePath(p.path, project, IS_WINDOWS));
+    if (!found) {
+      reportProjectMainError(project, toastKey, "找不到这个项目");
+      return false;
+    }
+    target = found;
+  } else {
+    target = project;
+  }
+
+  const route = resolveProjectEntryRoute(target);
+  const initialState = useAppStore.getState();
+  const preCheck = decideProjectMainAction({
+    projectPath: target.path,
+    isWindows: IS_WINDOWS,
+    openTabs: initialState.terminalRunInputs,
+    pendingReuseKey: initialState.pendingTerminal?.reuseKey,
+    runs: null,
+    sessions: initialState.sessions,
+    sessionsScanned: false,
+  });
+  if (preCheck.kind === "focus_tab") {
+    initialState.setPage(route.page);
+    initialState.focusTab(preCheck.tabId);
+    dismissToast(toastKey);
+    return true;
+  }
+  if (preCheck.kind === "pending_launch") {
+    initialState.setPage(route.page);
+    dismissToast(toastKey);
+    return true;
+  }
+
+  let runs: RunDto[] = [];
+  let readError: string | null = null;
+  try {
+    const rawRuns = await invoke<RunDto[] | null>("run_list", { projectRoot: target.path });
+    runs = Array.isArray(rawRuns) ? rawRuns : [];
+  } catch (reason) {
+    readError = formatLaunchError(reason);
+  }
+
+  const afterRunsState = useAppStore.getState();
+  let decision = decideProjectMainAction({
+    projectPath: target.path,
+    isWindows: IS_WINDOWS,
+    openTabs: afterRunsState.terminalRunInputs,
+    pendingReuseKey: afterRunsState.pendingTerminal?.reuseKey,
+    runs,
+    sessions: afterRunsState.sessions,
+    sessionsScanned: false,
+    readError,
+  });
+
+  if (decision.kind === "await_sessions") {
+    let scanError: string | null = null;
+    try {
+      await useAppStore.getState().loadSessions(false);
+    } catch (reason) {
+      scanError = formatLaunchError(reason);
+    }
+    const afterScanState = useAppStore.getState();
+    decision = decideProjectMainAction({
+      projectPath: target.path,
+      isWindows: IS_WINDOWS,
+      openTabs: afterScanState.terminalRunInputs,
+      pendingReuseKey: afterScanState.pendingTerminal?.reuseKey,
+      runs,
+      sessions: afterScanState.sessions,
+      sessionsScanned: true,
+      readError: scanError,
+    });
+  }
+
+  switch (decision.kind) {
+    case "focus_tab": {
+      const cur = useAppStore.getState();
+      cur.setPage(route.page);
+      cur.focusTab(decision.tabId);
+      dismissToast(toastKey);
+      return true;
+    }
+    case "pending_launch":
+      useAppStore.getState().setPage(route.page);
+      dismissToast(toastKey);
+      return true;
+    case "resume_session":
+      dismissToast(toastKey);
+      await openConversationAndWait(decision.session);
+      return true;
+    case "create_blank":
+      dismissToast(toastKey);
+      openProjectChat(target, true);
+      return true;
+    case "error":
+    case "await_sessions":
+      reportProjectMainError(
+        project,
+        toastKey,
+        decision.kind === "error" ? decision.reason : "会话列表尚未就绪",
+      );
+      return false;
+  }
+}
+
+/**
+ * 打开或恢复项目主对话（侧栏点项目名、顶栏项目芯片、⌘K、专家团、项目页「进入运行页主对话」共用）：
+ * - 按 `pathKey(path, IS_WINDOWS)` 合并同项目在途请求，直到恢复/创建派发完成后才释放；不同项目互不阻塞；
+ * - 命中主对话运行记录但内存 `sessions` 尚未扫到时，先复用在途 `loadSessions(false)` 等扫描完再判断；
+ * - 读取失败时不误建空白主对话，弹出带「重试」按钮的错误提示并返回 `false`。
+ */
+export function openProjectMain(project: ProjectDto | string): Promise<boolean> {
+  const rawPath = typeof project === "string" ? project : project.path;
+  const key = pathKey(rawPath, IS_WINDOWS);
+  const toastKey = `open-project-main:${key || "unknown"}`;
+  if (key) {
+    const existing = inFlightProjectMain.get(key);
+    if (existing) return existing;
+  }
+  const task = runOpenProjectMain(project, toastKey).finally(() => {
+    if (key && inFlightProjectMain.get(key) === task) {
+      inFlightProjectMain.delete(key);
+    }
+  });
+  if (key) inFlightProjectMain.set(key, task);
+  return task;
+}
+
 /** 在某个项目里开一段新对话（侧栏项目行 ＋、项目页「＋ 新对话」）。2026-10-24 用户：点了 ＋ 不该自己开跑——
  *  原先带着项目说明当第一句直接启动，Agent 不等人开口就开始翻项目；同一项目再点 ＋ 还会切回旧标签、把说明再发一遍。
  *  现在和快速开聊一样：空白输入框，文件夹就是这个项目，用谁按项目「对话」槽 > 项目默认（projectChatLaunch），
  *  都没设退回快速开聊的默认；发第一句才启动，项目说明（项目设置里的对话注入）由 TerminalView 发第一句时附在前面。
  *  每次都是新对话：只复用这个项目里还没说过话的那个 */
-export async function openProjectMain(project: ProjectDto | string): Promise<void> {
-  const target = typeof project === "string"
-    ? (await invoke<ProjectDto[]>("list_projects")).find((p) => samePath(p.path, project, IS_WINDOWS))
-    : project;
-  if (!target) throw new Error("找不到这个项目");
-  const route = resolveProjectEntryRoute(target);
-  const reuseKey = `project-main:${pathKey(target.path, IS_WINDOWS)}`;
-  const st = useAppStore.getState();
-  const open = st.terminalRunInputs.find((tab) => tab.reuseKey === reuseKey);
-  if (open) {
-    st.setPage(route.page);
-    st.focusTab(open.tabId);
-    return;
-  }
-  const runs = await invoke<RunDto[]>("run_list", { projectRoot: target.path }).catch(() => []);
-  const run = runs.find((r) => r.reuseKey === reuseKey && r.sessionId);
-  const session = run && useAppStore.getState().sessions.find((s) =>
-    s.agent === run.agent && s.sessionId === run.sessionId && s.alive,
-  );
-  if (session) openConversation(session);
-  else openProjectChat(target, true);
-}
-
 export function openProjectChat(project: ProjectDto, main = false): void {
   const mode = normalizeWorkMode(project.workMode);
   const kind = mode === "coding" || mode === "office" ? mode : "research";
@@ -201,7 +355,7 @@ export function openProjectChat(project: ProjectDto, main = false): void {
     model: pick.model,
     effort: bound?.effort ?? null,
     ...(main
-      ? { surface: "chat", permissionMode: route.permissionMode, reuseKey: `project-main:${pathKey(project.path, IS_WINDOWS)}` }
+      ? { surface: "chat", permissionMode: route.permissionMode, reuseKey: projectMainReuseKey(project.path, IS_WINDOWS) }
       : { ...permSeed, reuseKey: `${prefix}${crypto.randomUUID()}`, reuseBlank: prefix }),
     autoStart: false,
   });
@@ -498,5 +652,9 @@ export function resumeSessionInTerminal(
       }
     }
     dispatchLookup(finalLookup);
-  })();
+  })().catch((reason) => {
+    // 查运行记录或确认框出错时按「跳过」收尾，调用方（如 openProjectMain 的在途锁）不会一直挂着；留日志便于排查
+    console.error("恢复会话失败", reason);
+    opts?.onSkipped?.();
+  });
 }

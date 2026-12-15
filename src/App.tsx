@@ -169,7 +169,7 @@ import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 
 // 页面懒加载：首屏只拉当前页 chunk，其余页首次访问时才加载
 function openProject(path: string) {
-  void openProjectMain(path).catch((reason) => toast(`打开项目失败：${String(reason)}`, "error"));
+  void openProjectMain(path);
 }
 
 const ProfilesPage = lazy(() => import("./pages/ProfilesPage"));

@@ -42,7 +42,7 @@ export async function listSelectableTeams(
 export async function openPackDesk(pack: TaskPackDto, project?: ProjectDto | string): Promise<void> {
   const [preset] = mergePackAndLegacyDeskPresets([pack]);
   if (!preset) throw new Error("协作桌至少需要两栏");
-  if (project) await openProjectMain(project);
+  if (project && !(await openProjectMain(project))) return;
   const st = useAppStore.getState();
   const cwd = typeof project === "string" ? project : project?.path ?? "~";
   st.setDeskPresetReq({ preset, cwd });
