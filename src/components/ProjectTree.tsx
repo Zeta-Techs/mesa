@@ -894,7 +894,7 @@ export default function ProjectTree({
             {
               label: `移出「${s.stepName}」`,
               icon: ListX,
-              title: "不再挂在这一步下面，回到课题的对话里；对话本身不动。想放回去，按住它拖到那一步上",
+              title: "不再记在这一步名下，回到课题的普通对话里；对话本身不动",
               onSelect: () => void moveChatToStep(s, null),
             },
           ]
@@ -1515,7 +1515,6 @@ export default function ProjectTree({
           // 不按修饰键点下去 = 打开这一段，同时清掉多选
           onPointerDown={(e) => {
             if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) clearPicked();
-            // 按住拖到课题下某一步的组头上松手 = 放进那一步（点一下照旧打开）
           }}
           onClick={(e) => {
             // ⌘ 点（Windows 上 Ctrl；Mac 上 Ctrl 点是右键）加进 / 拿出，⇧ 点整段选上：只选不开

@@ -11,9 +11,9 @@ export function teamChoiceHint(mode: TeamChoice, team: ExpertTeamViewModel | nul
     return `${team.members.length} 位岗位专家：${names}；${lane}。`;
   }
   if (mode === "research") {
-    if (!team) return "每一步配一位负责人，建好后进入项目群。";
+    if (!team) return "每一步配一位负责人，建好后进入主对话。";
     const chain = team.members.map((m) => m.shortName).join(" → ");
-    return `${team.members.length} 位负责人：${chain}；建好后进入项目群。`;
+    return `${team.members.length} 位负责人：${chain}；建好后进入主对话。`;
   }
   const card = NO_PIPELINE_CARDS.find((c) => c.workMode === mode);
   const tail = mode === "chat" ? "。" : "；项目页含进度条与项目助手。";
