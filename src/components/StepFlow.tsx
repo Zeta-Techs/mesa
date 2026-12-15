@@ -3092,6 +3092,21 @@ export default function StepFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startReq?.token, step.name, projectPath]);
 
+  // 主对话右栏「待确认文献 / 待获取全文」直达（2026-12-15）：项目页聚焦到这一步后直接打开对应大窗口
+  // 等切到项目页、选项目与聚焦步骤都处理完再开；请求留到关窗才清，步骤卡切换期间重挂载也能再打开
+  const listOpenReq = useAppStore((s) => s.stepListOpenReq);
+  const listNavSettled = useAppStore(
+    (s) => s.page === "workspaces" && !s.selectProjectReq && !s.projectFocusReq,
+  );
+  useEffect(() => {
+    if (!listOpenReq || !listNavSettled) return;
+    if (listOpenReq.stepName !== step.name || !samePath(listOpenReq.projectRoot, projectPath, IS_WINDOWS)) return;
+    if (listOpenReq.list === "pending") setPendingModalOpen(true);
+    else openPaywallModal();
+    // openPaywallModal 每次渲染重建，只按请求令牌翻转
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listOpenReq?.token, listNavSettled, step.name, projectPath]);
+
   /** TASK.md 就地预览/编辑（本页弹层，v3.90 起与「预览 TASK.md」入口合一——不再有「草稿」概念）：
    *  内容经 onLoadTaskMd 加载：已有编辑内容读文件，否则给模板拼装（只读展示不落盘，纯看不留痕，
    *  discuss 节点完成口径不受影响）；保存才经 write_task_draft 落地。
@@ -6449,6 +6464,7 @@ export default function StepFlow({
               onClose={() => {
                 setPendingModalOpen(false);
                 setPendingModalSyncTick((t) => t + 1);
+                useAppStore.getState().setStepListOpenReq(null);
               }}
               footer={
                 <>
@@ -6468,6 +6484,7 @@ export default function StepFlow({
                     onClick={() => {
                       setPendingModalOpen(false);
                       setPendingModalSyncTick((t) => t + 1);
+                      useAppStore.getState().setStepListOpenReq(null);
                     }}
                     className={primaryActionClass}
                   >
@@ -6511,18 +6528,27 @@ export default function StepFlow({
                   : "待获取全文清单"
               }
               description="可按影响因子排序、只看未下、跳过不需要全文的篇目、复制 DOI 或直接拖入已下载的 PDF 自动匹配进 papers/。"
-              onClose={() => setPaywallModalOpen(false)}
+              onClose={() => {
+                setPaywallModalOpen(false);
+                useAppStore.getState().setStepListOpenReq(null);
+              }}
               footer={
                 <>
                   {/* 工位里不摊行内清单，学校登录跟着清单进大窗口 */}
                   {humanOnly && (
                     <span className="mr-auto inline-flex flex-wrap items-center gap-2">
-                      {renderInstAccessButtons(() => setPaywallModalOpen(false))}
+                      {renderInstAccessButtons(() => {
+                        setPaywallModalOpen(false);
+                        useAppStore.getState().setStepListOpenReq(null);
+                      })}
                     </span>
                   )}
                   <button
                     type="button"
-                    onClick={() => setPaywallModalOpen(false)}
+                    onClick={() => {
+                      setPaywallModalOpen(false);
+                      useAppStore.getState().setStepListOpenReq(null);
+                    }}
                     className={primaryActionClass}
                   >
                     关闭

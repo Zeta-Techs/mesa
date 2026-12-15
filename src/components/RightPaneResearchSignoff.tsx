@@ -7,6 +7,7 @@ import {
   ExternalLink,
   ListChecks,
   Lock,
+  Maximize2,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -33,6 +34,7 @@ import {
 } from "../research-signoff";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
+import { isPaywallTaskTitle, isPendingConfirmTaskTitle } from "../step-flow";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
@@ -370,6 +372,23 @@ export default function RightPaneResearchSignoff({
   }
 
   const toFetchRows = useMemo(() => (toFetchText ? parseSimpleToFetch(toFetchText) : []), [toFetchText]);
+  const toFetchMissing = toFetchRows.filter((row) => !row.done).length;
+  // 两份文献清单的大窗口挂在带对应人工事项的那一步步骤卡上（检索步）：找到那一步，跳过去直接打开
+  const listStepIndex = (match: (title: string) => boolean) =>
+    cfgRead?.config.steps.findIndex((s) => (s.humanTasks ?? []).some((h) => match(h.title))) ?? -1;
+  const pendingStepIndex = listStepIndex(isPendingConfirmTaskTitle);
+  const paywallStepIndex = listStepIndex(isPaywallTaskTitle);
+  function openStepList(list: "pending" | "paywall") {
+    const stepIndex = list === "pending" ? pendingStepIndex : paywallStepIndex;
+    const step = cfgRead?.config.steps[stepIndex];
+    if (!step) return;
+    const store = useAppStore.getState();
+    const token = Date.now();
+    store.setStepListOpenReq({ projectRoot, stepName: step.name, list, token });
+    store.setSelectProjectReq(projectRoot);
+    store.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
+    store.setPage("workspaces");
+  }
 
   if (mountBlockedBy) {
     return (
@@ -421,6 +440,36 @@ export default function RightPaneResearchSignoff({
 
       {innerTab === "tasks" ? (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          {(pendingStepIndex >= 0 || paywallStepIndex >= 0) && (
+            <div>
+              <p className="mb-1.5 text-micro font-medium text-l3">文献清单（在大窗口里逐篇操作）</p>
+              <div className="flex flex-wrap gap-1.5">
+                {pendingStepIndex >= 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openStepList("pending")}
+                    title="打开检索步的待确认文献大窗口：逐篇纳入或排除、看摘要、批量筛选"
+                    className="inline-flex items-center gap-1 rounded-md border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    <Maximize2 size={11} aria-hidden="true" />
+                    待确认文献
+                  </button>
+                )}
+                {paywallStepIndex >= 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openStepList("paywall")}
+                    title="打开待获取全文大窗口：按影响因子排序、跳过不需要的、拖入已下载的 PDF 自动匹配"
+                    className="inline-flex items-center gap-1 rounded-md border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
+                  >
+                    <Maximize2 size={11} aria-hidden="true" />
+                    待获取全文{toFetchMissing > 0 ? ` · 还缺 ${toFetchMissing} 篇` : ""}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div>
             <p className="mb-1.5 text-micro font-medium text-l3">科研步骤（点选以切换签字锁定对象）</p>
             {cfgRead?.config.steps.length ? (
