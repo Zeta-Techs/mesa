@@ -23,6 +23,10 @@ pub(super) struct TrialMergeGuard {
     pub pre_merge_head: String,
     pub pre_merge_tree: String,
     pub dirty_snapshots: Vec<DirtyFileSnapshot>,
+    /// 本次合并会改写的路径（已核实与脏路径不相交）；失败回退时按原 HEAD 还原
+    pub merge_paths: Vec<String>,
+    /// 其中由合并新增、原 HEAD 没有的路径；失败回退时删掉合并写出的副本
+    pub added_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -389,6 +393,8 @@ fn plan_dirty_merge_inner(
         pre_merge_head,
         pre_merge_tree,
         dirty_snapshots,
+        merge_paths: effective_paths.into_iter().collect(),
+        added_paths: added_paths.into_iter().collect(),
     }))
 }
 
@@ -456,6 +462,39 @@ pub(super) fn verify_dirty_files_intact(
     Ok(())
 }
 
+/// 把合并触及的路径还原为原 HEAD（索引已 reset 到原 HEAD）；返回是否全部还原成功
+fn restore_merge_paths(repo: &Path, guard: &TrialMergeGuard) -> bool {
+    if guard.merge_paths.is_empty() {
+        return true;
+    }
+    let mut ls_args = vec!["--literal-pathspecs", "ls-files", "-z", "--"];
+    ls_args.extend(guard.merge_paths.iter().map(String::as_str));
+    let Ok(tracked_raw) = run_git(repo, &ls_args, Duration::from_secs(15)) else {
+        return false;
+    };
+    let tracked: BTreeSet<String> = tracked_raw
+        .split('\0')
+        .map(normalize_rel)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut ok = true;
+    if !tracked.is_empty() {
+        let mut co_args = vec!["--literal-pathspecs", "checkout-index", "-f", "--"];
+        co_args.extend(tracked.iter().map(String::as_str));
+        ok &= run_git(repo, &co_args, Duration::from_secs(30)).is_ok();
+    }
+    for added in &guard.added_paths {
+        if tracked.contains(added) {
+            continue;
+        }
+        let full = repo.join(added);
+        if full.symlink_metadata().is_ok_and(|m| m.is_file()) && fs::remove_file(&full).is_err() {
+            ok = false;
+        }
+    }
+    ok
+}
+
 /// 前置 9：脏主仓试合失败时绝不盲目执行 `git merge --abort`（防覆写用户原有改动），
 /// 改为只清理 MERGE_* 元数据、重置索引回原 HEAD，并逐字节保活原未保存文件。
 pub(super) fn recover_failed_dirty_merge(repo: &Path, guard: &TrialMergeGuard) -> String {
@@ -469,12 +508,17 @@ pub(super) fn recover_failed_dirty_merge(repo: &Path, guard: &TrialMergeGuard) -
     for marker in ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "ORIG_HEAD"] {
         let _ = fs::remove_file(git_dir.join(marker));
     }
-    let _ = run_git(
+    let mut restored_all = run_git(
         repo,
         &["read-tree", "--reset", &guard.pre_merge_head],
         Duration::from_secs(15),
-    );
-    let mut restored_all = true;
+    )
+    .is_ok();
+    // 合并失败前可能已把分支内容写进工作区：这些路径与原脏文件不相交，按原 HEAD 还原，
+    // 合并新增而原 HEAD 没有的文件删掉，主文件夹不留半截合并内容
+    if restored_all && !restore_merge_paths(repo, guard) {
+        restored_all = false;
+    }
     for snap in &guard.dirty_snapshots {
         let full = repo.join(&snap.rel_path);
         if snap.existed {
@@ -637,10 +681,16 @@ mod tests {
             pre_merge_head: run_git(&dir, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap(),
             pre_merge_tree: crate::turn_checkpoints::capture_git(&dir).unwrap().0,
             dirty_snapshots: snapshot_dirty_files(&dir, &["README.md".into()]).unwrap(),
+            merge_paths: vec![".gitignore".into(), "chapters/sec2.md".into()],
+            added_paths: vec!["chapters/sec2.md".into()],
         };
         let git_dir = dir.join(".git");
         fs::write(git_dir.join("MERGE_HEAD"), format!("{tip}\n")).unwrap();
         fs::write(dir.join("README.md"), "corrupted during failed merge\n").unwrap();
+        // 合并中途已写进工作区的分支内容：改过的已跟踪文件与新增文件
+        fs::write(dir.join(".gitignore"), "half merged\n").unwrap();
+        fs::create_dir_all(dir.join("chapters")).unwrap();
+        fs::write(dir.join("chapters/sec2.md"), "new section 2\n").unwrap();
 
         let note = recover_failed_dirty_merge(&dir, &guard);
         assert!(note.contains("未执行破坏性 merge --abort"), "{note}");
@@ -650,6 +700,12 @@ mod tests {
             precious,
             "失败恢复绝不得丢失用户原有未保存修改"
         );
+        assert_eq!(
+            fs::read_to_string(dir.join(".gitignore")).unwrap(),
+            "ignored_out.txt\n",
+            "合并写进工作区的已跟踪文件应还原为原 HEAD"
+        );
+        assert!(!dir.join("chapters/sec2.md").exists(), "合并新增的文件应删掉");
         let _ = fs::remove_dir_all(&dir);
     }
 }
