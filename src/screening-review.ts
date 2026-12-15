@@ -1138,23 +1138,45 @@ export function patchIncludedMd(
   return kept.join("\n");
 }
 
+function splitToFetchMainAndTail(md: string): { head: string; tail: string } {
+  const lines = md.split(/\r?\n/);
+  let seenEntry = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (!seenEntry && /^(?:\d+[.、)]|[-*+])\s+/.test(trimmed)) {
+      seenEntry = true;
+      continue;
+    }
+    if (seenEntry && /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      return {
+        head: lines.slice(0, i).join("\n"),
+        tail: lines.slice(i).join("\n"),
+      };
+    }
+  }
+  return { head: md, tail: "" };
+}
+
 export function alreadyInToFetch(
   md: string,
   row: Pick<IncludedRecord, "title" | "id" | "url">,
 ): boolean {
+  const { head } = splitToFetchMainAndTail(md);
   const doi = doiToken(row.id, row.url);
-  if (doi && md.includes(doi)) return true;
-  return Boolean(row.title) && md.includes(row.title);
+  if (doi && head.includes(doi)) return true;
+  return Boolean(row.title) && head.includes(row.title);
 }
 
 export function appendToFetchEntry(md: string, row: IncludedRecord): string {
   if (alreadyInToFetch(md, row)) return md;
-  const numbered = md.match(/^\s*\d+\.\s/gm);
+  const { head, tail } = splitToFetchMainAndTail(md);
+  const numbered = head.match(/^\s*\d+\.\s/gm);
   const n = (numbered?.length ?? 0) + 1;
   const doi = doiToken(row.id, row.url) || row.url || row.id;
   const line = `${n}. ${row.title} — ${doi}`;
-  if (!md.trim()) return `# 待获取全文\n\n${line}\n`;
-  return `${md.replace(/\s*$/, "")}\n${line}\n`;
+  if (!head.trim()) return `# 待获取全文\n\n${line}\n`;
+  const nextHead = `${head.replace(/\s*$/, "")}\n${line}`;
+  return tail ? `${nextHead}\n\n${tail.replace(/\s*$/, "")}\n` : `${nextHead}\n`;
 }
 
 /** 精读索引里这篇已经写了笔记路径。读不到索引、或 notePath 为空，都不算有笔记。 */

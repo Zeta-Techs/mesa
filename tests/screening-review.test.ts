@@ -321,6 +321,16 @@ test("纳入 JSON 计数与待拍板去重", () => {
     url: "https://doi.org/10.0/bbb",
   });
   assert.match(fetchMd, /2\. New Paper — /);
+  const withClues = appendToFetchEntry(
+    "# 待获取全文\n\n1. Old — 10.0/aaa\n\n---\n\n## 待跟进引用线索\n\n1. Clue — 10.0/ccc\n",
+    {
+      ...emptyRecord,
+      id: "doi:10.0/bbb",
+      title: "New Paper",
+      url: "https://doi.org/10.0/bbb",
+    },
+  );
+  assert.match(withClues, /1\. Old — 10\.0\/aaa\n2\. New Paper — https:\/\/doi\.org\/10\.0\/bbb\n\n---\n\n## 待跟进引用线索/);
   assert.equal(
     appendToFetchEntry(fetchMd, {
       ...emptyRecord,
