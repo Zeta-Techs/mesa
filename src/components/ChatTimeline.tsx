@@ -11,10 +11,12 @@ import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } f
 import { ChatCardReplyContext } from "./ChatCards";
 import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
+import { stripMesaStatePrompt } from "../chat-relay";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
 import { InlineTaskBlocksHost } from "./InlineTaskBlock";
 import { ResearchKickoffStatusCards } from "./KickoffHost";
+import MainChatReceiptCards from "./MainChatReceiptCards";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
@@ -194,6 +196,7 @@ interface ChatTimelineProps {
   tabId?: string | null;
   reuseKey?: string | null;
   permTier?: string | null;
+  active?: boolean;
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
@@ -281,6 +284,7 @@ export default function ChatTimeline({
   tabId,
   reuseKey,
   permTier,
+  active = true,
   focusIndex,
   focusKeywords,
   focusSeq,
@@ -354,8 +358,13 @@ export default function ChatTimeline({
   const [researchStartActive, setResearchStartActive] = useState(false);
   const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
   const [inlineTasksActive, setInlineTasksActive] = useState(false);
+  const [receiptCardsActive, setReceiptCardsActive] = useState(false);
   const emptyHasCard =
-    showOverviewCard || researchStartActive || kickoffCardsActive || inlineTasksActive;
+    showOverviewCard ||
+    researchStartActive ||
+    kickoffCardsActive ||
+    inlineTasksActive ||
+    receiptCardsActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -395,6 +404,13 @@ export default function ChatTimeline({
         tabId={tabId}
         reuseKey={reuseKey}
         onActiveChange={setKickoffCardsActive}
+      />
+      <MainChatReceiptCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onActiveChange={setReceiptCardsActive}
       />
       <div
         ref={scrollRef}
@@ -539,9 +555,10 @@ export default function ChatTimeline({
               // 消息里整行的图片 / 文档路径还原成附件卡，不当文字塞回输入框
               onEditResend={(raw) => {
                 // 出图模式发的那句：去掉 Mesa 写的那一行，出图胶囊重新打开
-                const gen = splitImageGenDirective(raw);
+                const withoutState = stripMesaStatePrompt(raw);
+                const gen = splitImageGenDirective(withoutState);
                 if (gen) onEnableImageGen();
-                const text = gen ? gen.said : raw;
+                const text = gen ? gen.said : withoutState;
                 const split = splitImagePaths(text);
                 const docs = splitDocPaths(split.text);
                 onSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });

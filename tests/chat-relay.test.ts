@@ -8,6 +8,7 @@ import {
   relayAgentRows,
   relayModeRows,
   splitRelayPrompt,
+  stripMesaStatePrompt,
   type RelayOptionDto,
 } from "../src/chat-relay.ts";
 
@@ -106,4 +107,16 @@ test("用过的家：默认接回在前；建议新开时新开在前并写原�
   assert.equal(rec[0].mode, "new");
   assert.equal(rec[0].note, "原来那段上下文已用 82%");
   assert.deepEqual(relayModeRows(opt({ resumable: false, recommendNew: true, reason: "原来那段的记录已不在" })).map((m) => m.mode), ["new"]);
+});
+
+// 与 main_chat_receipts.rs 共读：〔Mesa 状态〕抬头前端折叠与后端标题清洗（strip_mesa_launch_pack）剥法一致
+const stateCases: { name: string; text: string; said: string }[] = JSON.parse(
+  readFileSync("tests/fixtures/mesa-state-prompts.json", "utf8"),
+);
+
+test("状态抬头两端剥法一致", () => {
+  assert.ok(stateCases.length > 0);
+  for (const c of stateCases) {
+    assert.equal(stripMesaStatePrompt(c.text), c.said, c.name);
+  }
 });

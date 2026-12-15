@@ -119,6 +119,7 @@ export type InlineTaskStatusKind =
   | "saved"
   | "failed"
   | "stopped"
+  | "unknown"
   | "ended";
 
 export interface InlineTaskDisplayStatus {
@@ -126,6 +127,22 @@ export interface InlineTaskDisplayStatus {
   label: string;
   /** 是否存在正在运行的执行写者 */
   active: boolean;
+  /** 停止 / 失败 / 状态未知时的可验证凭据依据 */
+  basis?: string | null;
+}
+
+const UNVERIFIED_INLINE_CRASH_RE =
+  /异常退出.*未能正常收尾|状态未知|未找到退出凭据|unverified/i;
+
+function inlineRunVerifiedBasis(run: RunDto): string | null {
+  const reason = run.closeReason?.trim() ?? "";
+  const hasVerifiedReason = reason.length > 0 && !UNVERIFIED_INLINE_CRASH_RE.test(reason);
+  const hasExitCode = run.exitCode !== null && run.exitCode !== undefined;
+  if (!hasVerifiedReason && !hasExitCode) return null;
+  const parts: string[] = [];
+  if (hasVerifiedReason) parts.push(reason);
+  if (hasExitCode) parts.push(`退出码 ${run.exitCode}`);
+  return parts.join(" · ");
 }
 
 export function deriveInlineTaskStatus(input: {
@@ -135,6 +152,8 @@ export function deriveInlineTaskStatus(input: {
   latestRun?: RunDto | null;
   workspace?: WorkspaceDto | null;
   health?: Pick<WorkspaceHealthDto, "readyToMerge" | "conflict"> | null;
+  /** 无前端标签时对未收尾 `local_cli` Run 探测 `pty_id_for_run` 的结果：`false` 表示进程已不在 */
+  ptyAlive?: boolean | null;
   isWindows?: boolean;
 }): InlineTaskDisplayStatus {
   const isWindows = input.isWindows ?? false;
@@ -159,6 +178,14 @@ export function deriveInlineTaskStatus(input: {
     !run.closedAt &&
     (run.status === "created" || run.status === "starting" || run.status === "running")
   ) {
+    if (input.ptyAlive === false) {
+      return {
+        kind: "unknown",
+        label: "状态未知 · 可核对",
+        active: false,
+        basis: "未检测到运行中进程，且运行记录尚未写入退出凭据",
+      };
+    }
     if (run.status === "created" || run.status === "starting") {
       return { kind: "preparing", label: "准备中", active: true };
     }
@@ -173,10 +200,28 @@ export function deriveInlineTaskStatus(input: {
   }
   if (run) {
     if (run.status === "failed") {
-      return { kind: "failed", label: "失败", active: false };
+      const basis = inlineRunVerifiedBasis(run);
+      if (!basis) {
+        return {
+          kind: "unknown",
+          label: "状态未知 · 可核对",
+          active: false,
+          basis: run.closeReason?.trim() || "缺少退出码或失败凭据",
+        };
+      }
+      return { kind: "failed", label: "失败", active: false, basis };
     }
     if (run.status === "stopped") {
-      return { kind: "stopped", label: "已停止", active: false };
+      const basis = inlineRunVerifiedBasis(run);
+      if (!basis) {
+        return {
+          kind: "unknown",
+          label: "状态未知 · 可核对",
+          active: false,
+          basis: "运行已中断，未记录退出码或停止原因",
+        };
+      }
+      return { kind: "stopped", label: "已停止", active: false, basis };
     }
     if (run.status === "completed" || run.closedAt) {
       return { kind: "ended", label: "执行结束", active: false };

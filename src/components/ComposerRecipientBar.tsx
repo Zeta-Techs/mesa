@@ -29,10 +29,20 @@ import {
   type RecipientRuntimeEnv,
 } from "../composer-recipient";
 import { IS_WINDOWS } from "../hotkeys";
+import {
+  composeMesaStatePrompt,
+  shouldAttachMesaStateDelta,
+  type MainChatStateDeltaDto,
+} from "../main-chat-followup";
 import { pathWithin, samePath } from "../path-utils";
 import { isProjectMainKeyFor } from "../quick-chat";
 import { useAppStore } from "../store";
-import type { RunDto, WorkspaceDto } from "../types";
+import type { ProjectDto, RunDto, WorkspaceDto } from "../types";
+import { resolveProjectEntryRoute } from "../workspace-flow";
+import {
+  awaitInFlightMainChatFollowup,
+  notifyMainChatStateDeltaConsumed,
+} from "./MainChatReceiptCards";
 
 export interface UseChatComposerRecipientOptions {
   tabId?: string | null;
@@ -49,6 +59,8 @@ export interface ChatComposerRecipientBinding {
   draftKey: string | null;
   bar: ReactNode;
   sendToTask: (text: string) => Promise<string | null>;
+  /** 科研主对话发言前向后端拉取脱敏 `〔Mesa 状态〕` 增量并前置拼接；非科研主对话或斜杠命令原样返回 */
+  prepareMainSendText: (text: string) => Promise<string>;
 }
 
 export function useChatComposerRecipient({
@@ -392,10 +404,39 @@ export function useChatComposerRecipient({
       </div>
     ) : null;
 
+  const prepareMainSendText = useCallback(
+    async (text: string): Promise<string> => {
+      if (!mainChatScopeRoot) return text;
+      if (!shouldAttachMesaStateDelta({ isResearchMainChat: true, text })) {
+        return text;
+      }
+      const rawProjects = await invoke<ProjectDto[] | null>("list_projects").catch(() => null);
+      const hit = (Array.isArray(rawProjects) ? rawProjects : []).find((p) =>
+        samePath(p.path, mainChatScopeRoot, IS_WINDOWS),
+      );
+      if (!hit || resolveProjectEntryRoute(hit).workKind !== "research") {
+        return text;
+      }
+
+      await awaitInFlightMainChatFollowup(mainChatScopeRoot);
+      const delta = await invoke<MainChatStateDeltaDto | null>("main_chat_state_delta", {
+        projectRoot: mainChatScopeRoot,
+        untilSeq: null,
+      }).catch(() => null);
+      if (!delta?.text?.trim()) {
+        return text;
+      }
+      notifyMainChatStateDeltaConsumed(mainChatScopeRoot, delta.notifiedSeqs ?? []);
+      return composeMesaStatePrompt(delta.text, text);
+    },
+    [mainChatScopeRoot],
+  );
+
   return {
     isTaskTarget: state.kind === "task" && state.target !== null,
     draftKey: effectiveDraftKey,
     bar,
     sendToTask,
+    prepareMainSendText,
   };
 }

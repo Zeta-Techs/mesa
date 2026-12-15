@@ -41,7 +41,7 @@ import { checkpointForUserTurn, userTurnIndexMap, type CheckpointEntry } from ".
 import { rangePlainText } from "../chat-copy";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitLaunchPrompt } from "../project-context";
-import { splitRelayPrompt } from "../chat-relay";
+import { splitMesaStatePrompt, splitRelayPrompt, stripMesaStatePrompt } from "../chat-relay";
 import { splitImageGenDirective } from "../chat-image-gen";
 import ChatRelayCard from "./ChatRelayCard";
 import { flashOutlineLanding } from "./ChatOutlineButton";
@@ -466,8 +466,8 @@ export default function ConversationView({
   ) {
     const text = m.blocks
       .filter((b) => b.kind === "text")
-      // 用户那句前面的接力抬头不复制、不放回输入框
-      .map((b) => (m.role === "user" ? (splitRelayPrompt(b.text)?.said ?? b.text) : b.text))
+      // 用户那句前面的接力抬头与主对话状态增量抬头不复制、不放回输入框
+      .map((b) => (m.role === "user" ? stripMesaStatePrompt(splitRelayPrompt(b.text)?.said ?? b.text) : b.text))
       .join("\n\n")
       .trim();
     if (!text) return null;
@@ -737,9 +737,12 @@ export default function ConversationView({
     // 接力抬头（换一家接着做时 Mesa 写在这句前面）不当人话：卡画在气泡外面（ChatRelayCard），这里只留人话
     const relay = isUser ? splitRelayPrompt(b.text) : null;
     const afterRelay = relay ? relay.said : afterPack;
+    // 主对话状态增量抬头（发这句时 Mesa 在前面附带的后台回执摘要）不当人话渲染，折叠为一个小标记
+    const mesaState = isUser ? splitMesaStatePrompt(afterRelay) : null;
+    const afterMesaState = mesaState ? mesaState.said : afterRelay;
     // 出图模式发的：Mesa 写在前面的那一行（点名出图模型）画成一行小字，不当人话（chat-image-gen.ts）
-    const imageGen = isUser ? splitImageGenDirective(afterRelay) : null;
-    const said = imageGen ? imageGen.said : afterRelay;
+    const imageGen = isUser ? splitImageGenDirective(afterMesaState) : null;
+    const said = imageGen ? imageGen.said : afterMesaState;
     const { text: bodyText, images } = splitImagePaths(said);
     const imageRow = images.map((p) => (
       <ChatImageCard key={p} path={p} cwd={base} />
@@ -749,6 +752,8 @@ export default function ConversationView({
       const { text: userText, docs } = splitDocPaths(bodyText);
       const packKey = `${key}:pack`;
       const packOpen = forceOpen || expanded.has(packKey);
+      const stateKey = `${key}:mesa-state`;
+      const stateOpen = forceOpen || expanded.has(stateKey);
       return (
         <div key={key} className="my-1">
           {pack && (
@@ -762,6 +767,35 @@ export default function ConversationView({
                 {packOpen ? "收起项目说明" : "已附项目说明"}
               </button>
               {packOpen && <div className="mt-1 whitespace-pre-wrap break-words text-l3">{pack}</div>}
+            </div>
+          )}
+          {mesaState && (
+            <div
+              data-mesa-state-marker="1"
+              className={bodyText ? "mb-1 ccode-chat-meta text-l4" : "ccode-chat-meta text-l4"}
+            >
+              <button
+                type="button"
+                data-mesa-state-toggle="1"
+                aria-expanded={stateOpen}
+                onClick={() => toggleExpand(stateKey)}
+                title="Mesa 随本句自动附带的项目最新回执增量：Agent 可据此了解后台进展，不作为你的原话渲染"
+                className="inline-flex items-center gap-1 rounded bg-inset/80 px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                <span>
+                  {stateOpen
+                    ? "收起 Mesa 状态"
+                    : `〔Mesa 状态〕已附 ${mesaState.count} 条进展`}
+                </span>
+              </button>
+              {stateOpen && (
+                <div
+                  data-mesa-state-detail="1"
+                  className="mt-1 whitespace-pre-wrap break-words rounded border border-hairline/70 bg-inset/50 px-2 py-1 text-micro text-l3"
+                >
+                  {mesaState.rawBlock}
+                </div>
+              )}
             </div>
           )}
           {imageGen && (

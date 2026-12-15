@@ -222,6 +222,7 @@ mod screen_capture;
 mod session_secrets;
 mod system_permissions;
 mod task_drafts;
+mod main_chat_receipts;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -1214,6 +1215,9 @@ pub fn run() {
             task_drafts::read_task_proposals,
             task_drafts::resolve_task_proposal,
             task_drafts::read_workspace_task_md,
+            main_chat_receipts::record_main_chat_receipts,
+            main_chat_receipts::list_main_chat_receipts,
+            main_chat_receipts::main_chat_state_delta,
             projects::list_task_cards,
             projects::create_task_card,
             projects::rename_task_card,

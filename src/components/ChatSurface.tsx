@@ -25,7 +25,7 @@ import {
 } from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
-import { relayChipText, type RelayTarget } from "../chat-relay";
+import { relayChipText, stripMesaStatePrompt, type RelayTarget } from "../chat-relay";
 import ChatComposer, { useFlashOnSeq, type ComposerNotice, type ComposerSeed } from "./ChatComposer";
 import { useChatComposerRecipient } from "./ComposerRecipientBar";
 import { coldCacheAt, coldCacheHint, idleLabel, lastMessageAt } from "../prompt-cache";
@@ -1698,7 +1698,8 @@ export default function ChatSurface({
     // 自己发一句 = 要看接下来的回复：不管刚才翻到哪里都回到底部、接着跟（同各家聊天应用；2026-10-28 用户：
     // 发第一条之后画面停在上面，还得手拖下来看回复）
     scrollBottom();
-    return onSend(text);
+    const outgoing = await recipient.prepareMainSendText(text);
+    return onSend(outgoing);
   }
   sendFromComposerRef.current = sendFromComposer;
 
@@ -1777,9 +1778,10 @@ export default function ChatSurface({
         summary = formatRestoreSummary(res);
       }
       if (restoreToComposer && userText) {
-        const gen = splitImageGenDirective(userText);
+        const withoutState = stripMesaStatePrompt(userText);
+        const gen = splitImageGenDirective(withoutState);
         if (gen) imageGen.composer.setOn(true);
-        const text = gen ? gen.said : userText;
+        const text = gen ? gen.said : withoutState;
         const split = splitImagePaths(text);
         const docs = splitDocPaths(split.text);
         setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
@@ -2397,6 +2399,7 @@ export default function ChatSurface({
         tabId={tabId}
         reuseKey={reuseKey}
         permTier={permTier}
+        active={active}
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}
@@ -2545,7 +2548,8 @@ export default function ChatSurface({
             ? async (text) => {
                 setLastSentAt(Date.now());
                 scrollBottom();
-                return acpQueueActions.sendImmediate!(text);
+                const outgoing = await recipient.prepareMainSendText(text);
+                return acpQueueActions.sendImmediate!(outgoing);
               }
             : null
         }

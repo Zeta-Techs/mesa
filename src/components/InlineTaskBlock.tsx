@@ -15,6 +15,7 @@ import {
   ExternalLink,
   MessageSquarePlus,
   Play,
+  RefreshCw,
   Square,
 } from "lucide-react";
 import {
@@ -56,6 +57,7 @@ import {
   type WorkspaceHealthDto,
 } from "../types";
 import ConversationView from "./ConversationView";
+import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import {
   NoticeBar,
   compactPrimaryActionClass,
@@ -75,6 +77,7 @@ function statusBadgeToneClass(kind: InlineTaskStatusKind): string {
     case "running":
       return "bg-cta-pill text-cta-pill-text";
     case "awaiting":
+    case "unknown":
       return "bg-warn-bg/50 text-warn-text";
     case "review":
     case "saved":
@@ -249,6 +252,9 @@ function InlineTaskBlockCard({
   const [workspace, setWorkspace] = useState<WorkspaceDto | null>(null);
   const [health, setHealth] = useState<WorkspaceHealthDto | null>(null);
   const [latestRun, setLatestRun] = useState<RunDto | null>(null);
+  const [ptyAlive, setPtyAlive] = useState<boolean | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifySummary, setVerifySummary] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const [olderMessages, setOlderMessages] = useState<ChatMessageDto[]>([]);
   const [pageCursor, setPageCursor] = useState<number | null>(null);
@@ -291,9 +297,10 @@ function InlineTaskBlockCard({
         latestRun,
         workspace,
         health,
+        ptyAlive,
         isWindows: IS_WINDOWS,
       }),
-    [block.worktreePath, block.reuseKey, terminalRunInputs, latestRun, workspace, health],
+    [block.worktreePath, block.reuseKey, terminalRunInputs, latestRun, workspace, health, ptyAlive],
   );
 
   const refreshHeaderFacts = useCallback(async (): Promise<RunDto | null> => {
@@ -322,7 +329,36 @@ function InlineTaskBlockCard({
       )
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
     const headRun = matchingRuns[0] ?? null;
-    if (!unmountedRef.current) setLatestRun(headRun);
+    let nextPtyAlive: boolean | null = null;
+    if (
+      headRun &&
+      !headRun.closedAt &&
+      (headRun.status === "created" ||
+        headRun.status === "starting" ||
+        headRun.status === "running") &&
+      headRun.runtime !== "headless"
+    ) {
+      const hasLive = useAppStore
+        .getState()
+        .terminalRunInputs.some(
+          (r) =>
+            !r.preview &&
+            r.running &&
+            !r.shell &&
+            ((block.reuseKey && r.reuseKey === block.reuseKey) ||
+              (r.cwd && pathWithin(r.cwd, block.worktreePath, IS_WINDOWS))),
+        );
+      if (!hasLive) {
+        const livePty = await invoke<{ ptyId?: string } | null>("pty_id_for_run", {
+          runId: headRun.id,
+        }).catch(() => null);
+        nextPtyAlive = Boolean(livePty?.ptyId);
+      }
+    }
+    if (!unmountedRef.current) {
+      setLatestRun(headRun);
+      setPtyAlive(nextPtyAlive);
+    }
     return headRun;
   }, [block.projectRoot, block.worktreePath, block.reuseKey]);
 
@@ -588,6 +624,40 @@ function InlineTaskBlockCard({
             <Play size={11} className="mr-1" aria-hidden="true" />
             继续
           </button>
+          {status.kind === "unknown" && (
+            <button
+              type="button"
+              data-inline-task-verify={block.stepName}
+              disabled={verifying}
+              onClick={() => {
+                if (verifying) return;
+                setVerifying(true);
+                void (async () => {
+                  try {
+                    const headRun = await refreshHeaderFacts();
+                    const meta = await resolveTaskSessionMeta(headRun);
+                    const tail = meta
+                      ? await invoke<string | null>("session_tail_state", {
+                          agent: meta.agent,
+                          filePath: meta.filePath,
+                        }).catch(() => null)
+                      : null;
+                    if (!unmountedRef.current) {
+                      setVerifySummary(
+                        `已核对：${tail ? `会话尾部状态 ${tail}` : "未读到会话尾部活动"} · 未自动重跑`,
+                      );
+                    }
+                  } finally {
+                    if (!unmountedRef.current) setVerifying(false);
+                  }
+                })();
+              }}
+              className={secondaryActionClass}
+            >
+              <RefreshCw size={11} className="mr-1" aria-hidden="true" />
+              {verifying ? "核对中…" : "核对"}
+            </button>
+          )}
           <button
             type="button"
             data-inline-task-enter={block.stepName}
@@ -601,7 +671,11 @@ function InlineTaskBlockCard({
             <button
               type="button"
               data-inline-task-stop={block.stepName}
-              onClick={() => void stopTaskExecution(block.worktreePath, latestRun)}
+              onClick={() =>
+                void stopTaskExecution(block.worktreePath, latestRun).then(() =>
+                  triggerMainChatFollowupCheck(block.projectRoot),
+                )
+              }
               className={secondaryActionClass}
             >
               <Square size={10} className="mr-1" aria-hidden="true" />
@@ -623,6 +697,16 @@ function InlineTaskBlockCard({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-hairline/60 bg-inset/30 px-3.5 py-1.5 text-micro text-l3">
         <span>执行者：{executorText}</span>
         <span className="break-all font-mono">独立工作区：{block.worktreePath}</span>
+        {status.basis && (
+          <span data-inline-task-basis="1" className="text-l2">
+            依据：{status.basis}
+          </span>
+        )}
+        {verifySummary && (
+          <span data-inline-task-verify-note="1" className="text-l2">
+            {verifySummary}
+          </span>
+        )}
       </div>
 
       {revisit.activeNote && (
