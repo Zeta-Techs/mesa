@@ -55,9 +55,10 @@ components/GitPanel.tsx    # 改动面板（TerminalPage 右栏 / SessionsPage /
 components/GitWorktreeMergeBar.tsx # 独立分支工作树合回条（挂载在 GitPanel 顶部）：复用 coding_merge_into_base / coding_remove_worktree / git_abort_merge，提供一键合回主分支、合并后顺手清理临时工作树与分支、以及冲突时一键让 AI 解冲突或撤销合并（tests/collab-desk-ui.test.ts）
                              # AI 写提交信息（ai_commit_message）、提交与推送、合并冲突态（git_abort_merge）、提货单登记（register_artifact）、图片改动双栏（ImagePairView）
 components/ImagePairView.tsx # 图片改动左右对比（GitPanel / WorkspaceReviewView）：git_image_pair 取基准版与当前版，棋盘格底；isImagePath 与后端 git_info::is_image_path 同一清单
-components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4700+ 行）：工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
+components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，3900+ 行）：工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
                              # 冲突文件、台账机械比对建议（conflict_hint）、基础检查（check_citation_health / research_checks_read）、科研验收（ResearchAcceptancePanel）、
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
+components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
 components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，2700+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工宿主 KickoffHost（useStepKickoff）、
