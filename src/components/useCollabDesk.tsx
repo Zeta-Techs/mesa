@@ -833,7 +833,7 @@ export function useCollabDesk({
 
   const exitDeskHard = useCallback(() => {
     setMemberPaneIds([]);
-    exitDeskHard();
+    onExitDesk();
   }, [onExitDesk]);
 
   const handleToggleViewMode = useCallback(() => {
@@ -917,7 +917,7 @@ export function useCollabDesk({
         setSavingSummary(false);
       }
     },
-    [activeCwd, onExitDesk, toast],
+    [activeCwd, exitDeskHard, toast],
   );
 
   const summaryMarkdown = useMemo(
@@ -1018,7 +1018,7 @@ export function useCollabDesk({
         onClose={() => setSummaryModal({ open: false, exitMode: false })}
         onExitWithoutSave={() => {
           setSummaryModal({ open: false, exitMode: false });
-          onExitDesk();
+          exitDeskHard();
         }}
         onSave={handleSaveSummaryNote}
         onCopySuccess={() => toast("已复制本桌决策纪要到剪贴板", "info")}

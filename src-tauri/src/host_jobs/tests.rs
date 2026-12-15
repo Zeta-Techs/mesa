@@ -30,6 +30,46 @@ fn tmp_dir(tag: &str) -> PathBuf {
     p
 }
 
+#[test]
+fn probes_reject_drive_globs_and_redact_nested_json_strings() {
+    let dir = tmp_dir("probe-boundaries");
+    let fake_token = "sk-example-fixture-only-0123456789";
+    fs::write(
+        dir.join("data.json"),
+        serde_json::json!({ "nested": [{ "api_key": fake_token }], "count": 3 }).to_string(),
+    ).unwrap();
+    let snapshot = run_probes_bounded(&dir, &[
+        ProbeSpec::FileStat { glob: "C:/Windows/*".into() },
+        ProbeSpec::JsonField { path: "data.json".into(), pointer: "".into() },
+    ], &[]);
+    assert!(!snapshot.samples[0].ok);
+    let json = &snapshot.samples[1];
+    assert!(json.ok);
+    assert_eq!(json.value["count"], 3);
+    assert!(json.value["nested"][0]["api_key"].as_str().unwrap().contains("已隐藏密钥"));
+    assert!(!serde_json::to_string(json).unwrap().contains(fake_token));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn create_attempt_rejects_invalid_run_id_and_escaping_attempt_base() {
+    let dir = tmp_dir("attempt-boundaries");
+    let project = dir.join("project");
+    fs::create_dir(&project).unwrap();
+    let mut req: super::CreateHostJobReq = serde_json::from_value(serde_json::json!({
+        "projectRoot": project,
+        "label": "fixture",
+        "command": ["unused"],
+        "runId": "../evil"
+    })).unwrap();
+    assert!(super::create_attempt_sync(req.clone()).unwrap_err().contains("run_id"));
+    req.run_id = Some("valid_id".into());
+    req.attempts_base_dir = Some(dir.join("outside").to_string_lossy().into_owned());
+    assert!(super::create_attempt_sync(req).unwrap_err().contains("代次根目录必须位于"));
+    assert!(!dir.join("outside").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn sample_attempt(state: AttemptState) -> HostJobAttemptDto {
     HostJobAttemptDto {
         attempt_id: "att-1".into(),

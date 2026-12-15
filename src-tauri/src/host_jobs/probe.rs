@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::authoring::is_link_or_reparse_point;
 use super::spec::AttemptState;
 
 const MAX_TAIL_BYTES: usize = 64 * 1024;
@@ -116,7 +117,7 @@ pub(crate) fn safe_resolve_regular_file(
                 cur.push(seg);
                 let meta = fs::symlink_metadata(&cur)
                     .map_err(|e| format!("探针目标不可读: {e}"))?;
-                if meta.file_type().is_symlink() {
+                if is_link_or_reparse_point(&meta) {
                     return Err("探针拒绝读取符号链接以防目录逃逸".into());
                 }
             }
@@ -153,7 +154,9 @@ fn open_regular_nonblocking(path: &Path) -> Result<File, String> {
         const O_NOFOLLOW_FLAG: i32 = {
             #[cfg(target_os = "macos")]
             { 0x0100 }
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+            { 0x8000 }
+            #[cfg(all(target_os = "linux", not(any(target_arch = "aarch64", target_arch = "arm"))))]
             { 0x20000 }
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             { 0 }
@@ -172,7 +175,7 @@ fn open_regular_nonblocking(path: &Path) -> Result<File, String> {
     #[cfg(not(unix))]
     {
         let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if is_link_or_reparse_point(&meta) || !meta.file_type().is_file() {
             return Err("拒绝打开非普通文件".into());
         }
         File::open(path).map_err(|e| format!("打开探针文件失败: {e}"))
@@ -355,7 +358,10 @@ fn simple_pattern_match(line: &str, pattern: &str) -> bool {
 
 fn run_file_stat(root: &Path, glob: &str, started: Instant) -> ProbeSample {
     let trimmed = glob.trim().replace('\\', "/");
-    if trimmed.is_empty() || trimmed.contains("..") || trimmed.starts_with('/') {
+    let path = Path::new(&trimmed);
+    if trimmed.is_empty() || trimmed.contains([':', '\0']) || trimmed.contains("..")
+        || path.has_root() || path.components().any(|c| matches!(c, Component::Prefix(_)))
+    {
         return ProbeSample {
             kind: "file_stat".into(),
             ok: false,
@@ -389,7 +395,7 @@ fn run_file_stat(root: &Path, glob: &str, started: Instant) -> ProbeSample {
                     value: serde_json::json!({ "count": 0, "totalBytes": 0 }),
                 };
             };
-            if m.file_type().is_symlink() || !m.is_dir() {
+            if is_link_or_reparse_point(&m) || !m.is_dir() {
                 return ProbeSample {
                     kind: "file_stat".into(),
                     ok: false,
@@ -401,6 +407,14 @@ fn run_file_stat(root: &Path, glob: &str, started: Instant) -> ProbeSample {
         cur
     };
 
+    if !crate::paths::path_within_path(&target_dir, &root_canon) && !target_dir.starts_with(&root_canon) {
+        return ProbeSample {
+            kind: "file_stat".into(),
+            ok: false,
+            summary: "file_stat 目标越出允许目录".into(),
+            value: serde_json::Value::Null,
+        };
+    }
     let Ok(rd) = fs::read_dir(&target_dir) else {
         return ProbeSample {
             kind: "file_stat".into(),
@@ -420,7 +434,7 @@ fn run_file_stat(root: &Path, glob: &str, started: Instant) -> ProbeSample {
             continue;
         }
         if let Ok(m) = fs::symlink_metadata(ent.path()) {
-            if !m.file_type().is_symlink() && m.file_type().is_file() {
+            if !is_link_or_reparse_point(&m) && m.file_type().is_file() {
                 count += 1;
                 total_bytes = total_bytes.saturating_add(m.len());
             }
@@ -466,6 +480,16 @@ fn wildcard_match_name(name: &str, pat: &str) -> bool {
         rest = &rest[pos + mid.len()..];
     }
     true
+}
+
+fn redact_json_value(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => Value::String(crate::sessions::redact_sensitive_text(s)),
+        Value::Array(items) => Value::Array(items.iter().map(redact_json_value).collect()),
+        Value::Object(fields) => Value::Object(fields.iter().map(|(k, v)| (k.clone(), redact_json_value(v))).collect()),
+        _ => value.clone(),
+    }
 }
 
 fn run_json_field(root: &Path, path: &str, pointer: &str, started: Instant) -> ProbeSample {
@@ -528,12 +552,13 @@ fn run_json_field(root: &Path, path: &str, pointer: &str, started: Instant) -> P
     };
     match parsed.pointer(&ptr) {
         Some(v) => {
-            let txt = crate::sessions::redact_sensitive_text(&v.to_string());
+            let value = redact_json_value(v);
+            let txt = crate::sessions::redact_sensitive_text(&value.to_string());
             ProbeSample {
                 kind: "json_field".into(),
                 ok: true,
                 summary: format!("{pointer} = {}", txt.chars().take(120).collect::<String>()),
-                value: v.clone(),
+                value,
             }
         }
         None => ProbeSample {
@@ -558,7 +583,7 @@ fn run_disk_free(root: &Path, path: &str) -> ProbeSample {
     let canon_key = crate::paths::path_key(&canon.to_string_lossy());
     for d in disks.list() {
         let mp = crate::paths::path_key(&d.mount_point().to_string_lossy());
-        if canon_key.starts_with(&mp) {
+        if canon_key.strip_prefix(&mp).is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || mp.ends_with('/')) {
             let mlen = mp.len();
             if best.is_none_or(|(bl, _, _)| mlen > bl) {
                 best = Some((mlen, d.available_space(), d.total_space()));

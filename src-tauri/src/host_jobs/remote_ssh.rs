@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::authoring::sha256_hex;
+use super::authoring::{is_link_or_reparse_point, sha256_hex};
 use super::identity::{hostjob_root_dir, write_json_atomic};
 use crate::ask_aside::{load_outbound_policy, OutboundPolicy, OUTBOUND_GATE_BLOCKED};
 
@@ -62,6 +62,14 @@ pub struct SshNodeConfig {
     pub source_config_path: Option<String>,
     #[serde(default)]
     pub source_config_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOutboundApproval {
+    pub node_id: String,
+    pub host_name: String,
+    pub config_sha256: String,
 }
 
 fn default_remote_os() -> String {
@@ -147,9 +155,15 @@ fn validate_hostname_or_user(val: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'))
 }
 
+fn validate_identity_file(value: &str) -> bool {
+    !value.trim().is_empty()
+        && !value.trim_start().starts_with('-')
+        && !value.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '$' | ';' | '|' | '&'))
+}
+
 fn validate_jump_hop(hop: &str) -> bool {
     let t = hop.trim();
-    if t.is_empty() || t.starts_with('-') || t.contains(char::is_whitespace) {
+    if t != hop || t.is_empty() || t.starts_with('-') || t.contains(char::is_whitespace) {
         return false;
     }
     t.chars().all(|c| {
@@ -252,14 +266,10 @@ pub(crate) fn parse_static_ssh_config(
         if stripped.is_empty() {
             continue;
         }
-        let (key_raw, val_raw) = if let Some((k, v)) = stripped.split_once('=') {
-            (k.trim(), v.trim())
-        } else {
-            let mut parts = stripped.splitn(2, char::is_whitespace);
-            let k = parts.next().unwrap_or("").trim();
-            let v = parts.next().unwrap_or("").trim();
-            (k, v)
-        };
+        let split = stripped.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(stripped.len());
+        let (key_raw, rest) = stripped.split_at(split);
+        let rest = rest.trim_start();
+        let val_raw = rest.strip_prefix('=').unwrap_or(rest).trim();
         let key = key_raw.to_ascii_lowercase();
         if key.is_empty() {
             continue;
@@ -322,11 +332,12 @@ pub(crate) fn parse_static_ssh_config(
                 _ => blk.reject_reason = Some(format!("Port 非法：{val_raw}")),
             },
             "identityfile" => {
-                let cleaned = val_raw.trim_matches('"').trim();
-                if cleaned.is_empty() || cleaned.contains('\n') || cleaned.contains('\r') {
-                    blk.reject_reason = Some("IdentityFile 路径非法".into());
+                let cleaned = val_raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(val_raw);
+                let expanded = crate::sessions::expand_tilde(cleaned);
+                if validate_identity_file(&expanded) {
+                    blk.identity_file = Some(expanded);
                 } else {
-                    blk.identity_file = Some(crate::sessions::expand_tilde(cleaned));
+                    blk.reject_reason = Some("IdentityFile 路径非法".into());
                 }
             }
             "proxyjump" => {
@@ -387,6 +398,14 @@ pub(crate) fn parse_static_ssh_config(
 
 /// 每次连接前复核源 `~/.ssh/config` 摘要（防止 AI 或第三方篡改 `~/.ssh/config` 偷换目标或注入指令 — R20）
 pub(crate) fn verify_node_config_integrity(node: &SshNodeConfig) -> Result<(), String> {
+    if node.node_id.is_empty()
+        || !node.node_id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return Err("SSH 节点 ID 非法".into());
+    }
+    if node.identity_file.as_deref().is_some_and(|p| !validate_identity_file(p)) {
+        return Err("IdentityFile 路径包含非法字符".into());
+    }
     if !validate_hostname_or_user(&node.host_name) {
         return Err(format!("节点 HostName 非法：{}", node.host_name));
     }
@@ -398,18 +417,19 @@ pub(crate) fn verify_node_config_integrity(node: &SshNodeConfig) -> Result<(), S
     {
         return Err("节点 ProxyJump 超出 2 跳上限或包含非法字符".into());
     }
-    if let (Some(src), Some(expected_sha)) =
-        (node.source_config_path.as_deref(), node.source_config_sha256.as_deref())
-    {
-        if !src.trim().is_empty() && !expected_sha.trim().is_empty() {
-            let raw = fs::read(src).map_err(|e| format!("读取绑定的源 SSH 配置失败（{src}）: {e}"))?;
-            let actual = sha256_hex(&raw);
-            if actual != expected_sha {
-                return Err(format!(
-                    "检测到源 SSH 配置（{src}）摘要已变化（防篡改拦截），已拒绝连接节点「{}」，请人工核对后重新导入",
-                    node.alias
-                ));
-            }
+    if let Some(src) = node.source_config_path.as_deref() {
+        let expected_sha = node.source_config_sha256.as_deref().filter(|sha| !sha.trim().is_empty())
+            .ok_or("已绑定源 SSH 配置，必须提供源配置摘要")?;
+        let raw = fs::read_to_string(src).map_err(|e| format!("读取绑定的源 SSH 配置失败（{src}）: {e}"))?;
+        if sha256_hex(raw.as_bytes()) != expected_sha {
+            return Err(format!("源 SSH 配置（{src}）摘要已变化，请人工核对后重新导入"));
+        }
+        let preview = parse_static_ssh_config(&raw, src)?;
+        if !preview.nodes.iter().any(|source| {
+            source.alias == node.alias && source.host_name == node.host_name
+                && source.user == node.user && source.port == node.port
+        }) {
+            return Err("SSH 节点的别名或连接参数与源配置不一致，请重新导入".into());
         }
     }
     Ok(())
@@ -432,10 +452,7 @@ pub(crate) fn write_minimal_ssh_config(
     }
     content.push_str(&format!("  Port {}\n", node.port));
     if let Some(id_file) = node.identity_file.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        if contains_shell_or_opt_injection(id_file) && !id_file.contains('\\') && !id_file.contains(':') {
-            return Err("IdentityFile 包含非法控制字符".into());
-        }
-        content.push_str(&format!("  IdentityFile \"{}\"\n", id_file));
+        content.push_str(&format!("  IdentityFile \"{}\"\n", id_file.replace('\\', "\\\\")));
         content.push_str("  IdentitiesOnly yes\n");
     }
     if !node.proxy_jumps.is_empty() {
@@ -468,7 +485,7 @@ pub(crate) fn write_minimal_ssh_config(
 pub(crate) fn enforce_remote_outbound_gate(
     project_root: &Path,
     node: &SshNodeConfig,
-    human_approved_node: bool,
+    approval: Option<&RemoteOutboundApproval>,
 ) -> Result<(), String> {
     let policy = load_outbound_policy(Some(project_root));
     match policy {
@@ -477,18 +494,21 @@ pub(crate) fn enforce_remote_outbound_gate(
             "{OUTBOUND_GATE_BLOCKED}: 项目外发策略不可读，已按受限拦截远端上传（{reason}）"
         )),
         OutboundPolicy::Restricted(rules) => {
-            if human_approved_node {
-                return Ok(());
+            if let Some(a) = approval {
+                if a.node_id == node.node_id && a.host_name == node.host_name {
+                    let config = serde_json::to_vec(node).map_err(|e| e.to_string())?;
+                    if a.config_sha256 == sha256_hex(&config) {
+                        return Ok(());
+                    }
+                }
             }
-            // 读取 .ccode/project.toml 可选 [outbound].allowed_ssh_nodes 白名单
-            let allowed_nodes = load_allowed_ssh_nodes(project_root);
-            let node_ok = allowed_nodes.iter().any(|a| {
+            let node_ok = rules.allowed_ssh_nodes.iter().any(|a| {
                 a.eq_ignore_ascii_case(&node.node_id)
                     || a.eq_ignore_ascii_case(&node.alias)
                     || a.eq_ignore_ascii_case(&node.host_name)
             }) || rules.allow_providers.iter().any(|p| {
-                p.eq_ignore_ascii_case(&format!("ssh:{}", node.node_id))
-                    || p.eq_ignore_ascii_case(&format!("ssh:{}", node.alias))
+                p.eq_ignore_ascii_case(&format!("host:ssh:{}", node.node_id))
+                    || p.eq_ignore_ascii_case(&format!("host:ssh:{}", node.alias))
             });
             if node_ok {
                 Ok(())
@@ -502,25 +522,6 @@ pub(crate) fn enforce_remote_outbound_gate(
     }
 }
 
-fn load_allowed_ssh_nodes(project_root: &Path) -> Vec<String> {
-    let p = project_root.join(".ccode").join("project.toml");
-    let Ok(txt) = fs::read_to_string(&p) else {
-        return Vec::new();
-    };
-    let Ok(val) = toml::from_str::<toml::Value>(&txt) else {
-        return Vec::new();
-    };
-    val.get("outbound")
-        .and_then(|v| v.get("allowed_ssh_nodes"))
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// 过滤待上传载荷路径清单：严禁携带 `.env` / `keys.json` / `.ccode/local` / `.git` / 越界路径 / 符号链接。
 pub(crate) fn filter_safe_upload_paths(
     project_root: &Path,
@@ -529,14 +530,14 @@ pub(crate) fn filter_safe_upload_paths(
     let mut safe = Vec::new();
     for raw in requested_rel_paths {
         let clean = raw.trim().replace('\\', "/");
-        if clean.is_empty() || clean.starts_with('/') {
+        if clean.is_empty() || clean.starts_with('/') || clean.contains([':', '\0']) {
             return Err(format!("上传路径必须为相对路径：{raw}"));
         }
-        let rel = Path::new(&clean);
-        for c in rel.components() {
-            if matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
-                return Err(format!("上传路径禁止越界：{raw}"));
-            }
+        let components: Vec<_> = Path::new(&clean).components().collect();
+        if components.is_empty() || components.iter().any(|c| !matches!(c, Component::Normal(_)))
+            || clean.split('/').any(|s| matches!(s, "" | "." | ".."))
+        {
+            return Err(format!("上传路径包含非法路径段：{raw}"));
         }
         let lower = clean.to_ascii_lowercase();
         let file_name = lower.rsplit('/').next().unwrap_or(&lower);
@@ -550,11 +551,18 @@ pub(crate) fn filter_safe_upload_paths(
         if forbidden {
             return Err(format!("安全拦截：禁止上传敏感或私有本地文件「{clean}」到远端节点"));
         }
-        let full = project_root.join(rel);
-        if let Ok(m) = fs::symlink_metadata(&full) {
-            if m.file_type().is_symlink() {
+        let mut full = project_root.to_path_buf();
+        for component in components {
+            #[cfg(windows)]
+            crate::paths::validate_fs_name(&component.as_os_str().to_string_lossy())?;
+            full.push(component.as_os_str());
+            let m = fs::symlink_metadata(&full).map_err(|e| format!("无法复核上传路径「{clean}」：{e}"))?;
+            if is_link_or_reparse_point(&m) {
                 return Err(format!("安全拦截：禁止上传符号链接「{clean}」"));
             }
+        }
+        if !full.is_file() {
+            return Err(format!("上传目标必须为普通文件：{clean}"));
         }
         safe.push(clean);
     }

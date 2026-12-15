@@ -691,6 +691,7 @@ fn complete_delivery_in(
             d.verify_cmd.as_deref(),
             d.target_readonly,
             &delta.touched_paths,
+            delta.touched_project_toml,
             d.verify_approved,
             delta.scope_verifiable,
         ))

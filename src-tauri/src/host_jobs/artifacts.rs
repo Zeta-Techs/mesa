@@ -2,14 +2,15 @@
 //! 热修补新代次与正向登记 `ManagedScratch` 人工精确清理（零预先移动、永不覆盖原收据，过 R18）。
 
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use super::authoring::bytes_to_hex;
+use super::authoring::{bytes_to_hex, is_link_or_reparse_point};
 use super::identity::write_json_atomic;
 use super::spec::{create_exclusive_attempt_dir, update_attempt_state, AttemptState};
 
@@ -153,7 +154,7 @@ pub(crate) fn open_artifacts_db() -> Result<Connection, String> {
 /// 查询文件原生身份与硬链接计数（Unix `MetadataExt`；Windows 极简 `extern "system"` 调 `GetFileInformationByHandle`，零新依赖）
 pub(crate) fn query_os_file_identity(path: &Path) -> Result<OsFileIdentity, String> {
     let sm = fs::symlink_metadata(path).map_err(|e| format!("读取文件元信息失败: {e}"))?;
-    if sm.file_type().is_symlink() {
+    if is_link_or_reparse_point(&sm) {
         return Err("拒绝符号链接文件".into());
     }
     if !sm.file_type().is_file() {
@@ -448,6 +449,11 @@ pub(crate) fn hot_patch_archive_and_alloc_next_dir(
 /// 永久免疫清理的关键收据/元数据文件名
 fn is_immutable_receipt_or_meta(rel: &str) -> bool {
     let lower = rel.trim().replace('\\', "/").to_ascii_lowercase();
+    let lower = lower
+        .split('/')
+        .filter(|s| !matches!(*s, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/");
     lower.starts_with("frozen-scripts/")
         || matches!(
             lower.as_str(),
@@ -519,7 +525,7 @@ pub(crate) fn build_cleanup_plan(
     let mut protected = Vec::new();
     let mut total_bytes = 0u64;
 
-    for (rel_path, _stored_abs, category) in rows {
+    for (rel_path, stored_abs, category) in rows {
         if is_immutable_receipt_or_meta(&rel_path) {
             protected.push(CleanupProtectedItem {
                 rel_path: rel_path.clone(),
@@ -543,6 +549,14 @@ pub(crate) fn build_cleanup_plan(
             continue;
         }
         let abs_key = crate::paths::path_key(&abs.to_string_lossy());
+        if abs_key != stored_abs {
+            protected.push(CleanupProtectedItem {
+                rel_path,
+                abs_path: abs.to_string_lossy().into_owned(),
+                reason: "当前路径与暂存登记不一致".into(),
+            });
+            continue;
+        }
         if let Some(consumer) = find_referencing_consumer(conn, attempt_id, &abs_key)? {
             protected.push(CleanupProtectedItem {
                 rel_path,
@@ -588,10 +602,11 @@ pub(crate) fn build_cleanup_plan(
         });
     }
 
-    let plan_digest = compute_plan_digest(attempt_id, &candidates);
+    let attempt_dir = attempt_dir.to_string_lossy().into_owned();
+    let plan_digest = compute_plan_digest(attempt_id, &attempt_dir, &candidates);
     Ok(CleanupPlan {
         attempt_id: attempt_id.to_string(),
-        attempt_dir: attempt_dir.to_string_lossy().into_owned(),
+        attempt_dir,
         plan_digest,
         total_reclaim_bytes: total_bytes,
         candidates,
@@ -604,14 +619,41 @@ pub(crate) fn build_cleanup_plan(
 /// 落盘独立 `cleanup_receipt.json` 与 `retained_manifest.json`，永不覆盖原始核验收据。
 pub(crate) fn execute_cleanup_plan(
     conn: &Connection,
+    trusted_attempt_dir: &str,
     plan: &CleanupPlan,
     confirmed_digest: &str,
 ) -> Result<(CleanupReceipt, RetainedManifest), String> {
-    let expected = compute_plan_digest(&plan.attempt_id, &plan.candidates);
+    if !crate::paths::same_path(&plan.attempt_dir, trusted_attempt_dir) {
+        return Err("清理计划目录与登记的代次目录不一致".into());
+    }
+    let expected = compute_plan_digest(&plan.attempt_id, trusted_attempt_dir, &plan.candidates);
     if confirmed_digest.trim() != expected || plan.plan_digest != expected {
         return Err("清理计划摘要（plan_digest）校验不通过，拒绝执行删除".into());
     }
-    let attempt_dir = Path::new(&plan.attempt_dir);
+    let attempt_dir = Path::new(trusted_attempt_dir);
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        .map_err(|e| format!("无法锁定暂存登记和产物引用: {e}"))?;
+    let mut registered_paths = HashSet::new();
+    for item in &plan.candidates {
+        if is_immutable_receipt_or_meta(&item.rel_path) {
+            continue;
+        }
+        let Ok(abs) = safe_join_inside_attempt(attempt_dir, &item.rel_path) else {
+            continue;
+        };
+        let abs_key = crate::paths::path_key(&abs.to_string_lossy());
+        let registered: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM managed_scratch_registry WHERE attempt_id = ?1 AND abs_path = ?2)",
+            params![plan.attempt_id, abs_key],
+            |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if !registered {
+            return Err(format!("清理候选未登记为暂存：{}", item.rel_path));
+        }
+        registered_paths.insert(abs_key);
+    }
+    let receipt_path = safe_join_inside_attempt(attempt_dir, "cleanup_receipt.json")?;
+    let manifest_path = safe_join_inside_attempt(attempt_dir, "retained_manifest.json")?;
     let mut deleted_files = Vec::new();
     let mut skipped_files = plan.protected.clone();
     let mut reclaimed_bytes = 0u64;
@@ -637,8 +679,16 @@ pub(crate) fn execute_cleanup_plan(
             }
         };
         let abs_key = crate::paths::path_key(&abs.to_string_lossy());
+        if !registered_paths.contains(&abs_key) {
+            skipped_files.push(CleanupProtectedItem {
+                rel_path: item.rel_path.clone(),
+                abs_path: item.abs_path.clone(),
+                reason: "删除前复核发现登记路径发生变化".into(),
+            });
+            continue;
+        }
         // 删前二次事务查询引用表（挡住批准后到删除前并发新增的 Attempt 18 引用！）
-        if let Some(consumer) = find_referencing_consumer(conn, &plan.attempt_id, &abs_key)? {
+        if let Some(consumer) = find_referencing_consumer(&tx, &plan.attempt_id, &abs_key)? {
             skipped_files.push(CleanupProtectedItem {
                 rel_path: item.rel_path.clone(),
                 abs_path: item.abs_path.clone(),
@@ -698,6 +748,7 @@ pub(crate) fn execute_cleanup_plan(
         deleted_files.push(item.rel_path.clone());
         reclaimed_bytes = reclaimed_bytes.saturating_add(item.size_bytes);
     }
+    tx.commit().map_err(|e| e.to_string())?;
 
     let now = Utc::now().to_rfc3339();
     let receipt = CleanupReceipt {
@@ -717,8 +768,8 @@ pub(crate) fn execute_cleanup_plan(
     };
 
     // 写入独立清理收据与保留清单，绝不覆写 checkpoint_receipt.json
-    write_json_atomic(&attempt_dir.join("cleanup_receipt.json"), &receipt)?;
-    write_json_atomic(&attempt_dir.join("retained_manifest.json"), &retained)?;
+    write_json_atomic(&receipt_path, &receipt)?;
+    write_json_atomic(&manifest_path, &retained)?;
     Ok((receipt, retained))
 }
 
@@ -743,10 +794,12 @@ fn find_referencing_consumer(
     }
 }
 
-fn compute_plan_digest(attempt_id: &str, items: &[CleanupPlanItem]) -> String {
+fn compute_plan_digest(attempt_id: &str, attempt_dir: &str, items: &[CleanupPlanItem]) -> String {
     let mut h = Sha256::new();
-    h.update(b"mesa-cleanup-plan-v1\0");
+    h.update(b"mesa-cleanup-plan-v2\0");
     h.update(attempt_id.as_bytes());
+    h.update([0]);
+    h.update(crate::paths::path_key(attempt_dir).as_bytes());
     h.update([0]);
     for it in items {
         h.update(it.rel_path.as_bytes());
@@ -763,8 +816,12 @@ fn compute_plan_digest(attempt_id: &str, items: &[CleanupPlanItem]) -> String {
 
 fn safe_join_inside_attempt(attempt_dir: &Path, rel: &str) -> Result<PathBuf, String> {
     let clean = rel.trim().replace('\\', "/");
-    if clean.is_empty() || clean.starts_with('/') {
+    if clean.is_empty() || clean.starts_with('/') || clean.contains(':') {
         return Err("产物路径必须为非空相对路径".into());
+    }
+    let root_meta = fs::symlink_metadata(attempt_dir).map_err(|e| e.to_string())?;
+    if !root_meta.is_dir() || is_link_or_reparse_point(&root_meta) {
+        return Err("代次目录必须为普通目录".into());
     }
     let root_canon = fs::canonicalize(attempt_dir)
         .map_err(|e| format!("无法规范化代次目录: {e}"))?;
@@ -773,11 +830,16 @@ fn safe_join_inside_attempt(attempt_dir: &Path, rel: &str) -> Result<PathBuf, St
     for comp in rel_p.components() {
         match comp {
             Component::Normal(seg) => {
+                #[cfg(windows)]
+                crate::paths::validate_fs_name(&seg.to_string_lossy())?;
                 cur.push(seg);
-                if let Ok(m) = fs::symlink_metadata(&cur) {
-                    if m.file_type().is_symlink() {
+                match fs::symlink_metadata(&cur) {
+                    Ok(m) if is_link_or_reparse_point(&m) => {
                         return Err("路径包含符号链接，已拒绝".into());
                     }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.to_string()),
                 }
             }
             Component::CurDir => {}
@@ -802,7 +864,7 @@ fn collect_retained_relative_files(attempt_dir: &Path) -> Vec<String> {
             let Ok(m) = fs::symlink_metadata(&p) else {
                 continue;
             };
-            if m.file_type().is_symlink() {
+            if is_link_or_reparse_point(&m) {
                 continue;
             }
             if m.is_dir() {

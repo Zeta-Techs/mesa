@@ -239,10 +239,14 @@ fn spawn_detached_binary(exe: &Path, args: &[&str]) -> Result<u32, String> {
                 Ok(())
             });
         }
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("脱离主程序启动独立监工失败: {e}"))?;
-        Ok(child.id())
+        let pid = child.id();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(pid)
     }
     #[cfg(not(any(windows, unix)))]
     {
@@ -401,7 +405,7 @@ pub(crate) fn run_supervisor_in_dirs(
     // 追踪所有观察到的子孙进程及其高精度启动令牌（防 MPI 守护进程逃逸进程组，同时绝不误杀 PID 复用进程）
     let mut tracked_descendants: BTreeMap<u32, NativeProcessIdentity> = BTreeMap::new();
     let mut watchdog = AdaptiveWatchdog::new();
-    let mut last_probe = Instant::now() - Duration::from_secs(10);
+    let mut last_probe: Option<Instant> = None;
     let mut last_hb = Instant::now();
     let mut last_watchdog = Instant::now();
     let mut last_wall_epoch = chrono::Utc::now().timestamp();
@@ -486,14 +490,14 @@ pub(crate) fn run_supervisor_in_dirs(
         }
 
         // 1–3s 声明式只读探针写入环形文件 probe.jsonl（0 子进程、不写 SQLite）
-        if last_probe.elapsed() >= Duration::from_millis(PROBE_INTERVAL_MS) {
+        if last_probe.is_none_or(|last| last.elapsed() >= Duration::from_millis(PROBE_INTERVAL_MS)) {
             let snap = run_probes_bounded(attempt_dir, &effective_probes, &all_pids);
             let lower_hl = snap.headline.to_ascii_lowercase();
             if lower_hl.contains("converg") || snap.headline.contains("收敛") {
                 watchdog.set_near_convergence(true);
             }
             let _ = append_probe_jsonl_ring(&probe_path, &snap, PROBE_RING_MAX_LINES);
-            last_probe = Instant::now();
+            last_probe = Some(Instant::now());
         }
 
         // 零 Token 弹性看守节奏 + 睡眠跳变感知（睡醒只做 1 次零 Token 复评，严禁唤醒 AI）
@@ -741,6 +745,7 @@ fn stop_workload_tree(
 
     #[cfg(unix)]
     {
+        let _ = job;
         extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
         }

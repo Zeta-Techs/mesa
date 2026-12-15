@@ -192,6 +192,7 @@ export interface CleanupPlanItem {
   category: string;
   sizeBytes: number;
   mtimeNanos: string;
+  fileIdentity: { volumeId: number; fileIndex: number; nlink: number };
 }
 
 export interface CleanupProtectedItem {

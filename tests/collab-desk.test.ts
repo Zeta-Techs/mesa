@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   applySavedPresetToSlots,
   buildDeskBriefingPrompt,
@@ -45,6 +46,14 @@ import {
   resizeAdjacentPanes,
 } from "../src/collab-desk-layout.ts";
 import type { CodingOverviewDto, PortInfoDto, Profile } from "../src/types.ts";
+
+test("协作桌三条退出路径均清空成员并调用外部退出回调", () => {
+  const source = readFileSync(new URL("../src/components/useCollabDesk.tsx", import.meta.url), "utf8");
+  assert.match(source, /const exitDeskHard = useCallback\(\(\) => \{\s*setMemberPaneIds\(\[\]\);\s*onExitDesk\(\);\s*\}, \[onExitDesk\]\);/);
+  assert.match(source, /if \(history\.length === 0\) \{\s*exitDeskHard\(\);/);
+  assert.match(source, /if \(shouldExit\) exitDeskHard\(\);/);
+  assert.match(source, /onExitWithoutSave=\{\(\) => \{\s*setSummaryModal\([^;]+\);\s*exitDeskHard\(\);/);
+});
 
 const PANES: DeskPaneSnapshot[] = [
   {

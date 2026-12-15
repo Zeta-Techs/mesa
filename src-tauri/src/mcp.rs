@@ -72,6 +72,9 @@ pub struct McpServerDto {
     /// 但保留 apps 映射，重新启用时按原样重投；旧清单无此字段，serde 默认 true
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 用户级清单显式声明该 MCP 可在只读会话中启用。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly: bool,
     /// 来源标记：ccode = 本应用新建；imported:<agent> = 从该 agent 收编；imported:json = 粘贴导入。
     /// 旧清单无此字段反序列化为空串 = 来源未知，删除分流按收编条目对待（宁可少删不可错删）
     #[serde(default)]
@@ -1781,6 +1784,7 @@ fn reverse_entry(agent: &str, name: &str, v: &serde_json::Value) -> McpServerDto
         enabled: true,
         // 来源由调用方标记（import_mcp_from_agent / parse_pasted），此处一律未知
         origin: String::new(),
+        readonly: false,
         startup_timeout_ms: parse_startup_timeout_ms(v),
         last_check: None,
     };
@@ -2038,7 +2042,7 @@ fn entry_disabled_externally(agent: &str, name: &str) -> Result<bool, String> {
     }
 }
 
-/// 为 Codex 只读无头调用（先 `-c mcp_servers={}` 清空全部全局 MCP）按显式白名单放回已启用的学术/指定 MCP。
+/// 项目白名单只能从用户级清单中选择已启用且受信任的只读 MCP。
 pub(crate) fn codex_allowed_mcp_override_args(allowed_names: &[String]) -> Vec<String> {
     if allowed_names.is_empty() {
         return Vec::new();
@@ -2055,40 +2059,27 @@ pub(crate) fn codex_allowed_mcp_override_args_from(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for s in servers {
-        if !s.enabled {
-            continue;
-        }
-        if !allowed_names
-            .iter()
-            .any(|n| n.trim().eq_ignore_ascii_case(&s.name))
+        let key = s.name.trim();
+        let name = key.to_ascii_lowercase();
+        let builtin_academic = s.kind == "remote" && matches!(
+            (name.as_str(), s.url.trim()),
+            ("consensus", "https://mcp.consensus.app/mcp") | ("undermind", "https://mcp.undermind.ai/mcp")
+        );
+        if !s.enabled || !matches!(s.kind.as_str(), "remote" | "stdio")
+            || matches!(name.as_str(), "filesystem" | "shell" | "bash" | "github" | "terminal" | "playwright")
+            || !(builtin_academic || s.readonly)
+            || validate_server_name(key).is_err()
+            || !allowed_names.iter().any(|n| n.trim().eq_ignore_ascii_case(key))
         {
             continue;
         }
-        if validate_server_name(&s.name).is_err() {
+        let Ok(entry) = entry_toml(s) else {
             continue;
-        }
-        let key = s.name.trim();
-        if s.kind == "remote" {
-            let url = s.url.trim();
-            if !url.is_empty() {
-                if let Ok(url_json) = serde_json::to_string(url) {
-                    out.push("-c".into());
-                    out.push(format!("mcp_servers.{key}.url={url_json}"));
-                }
-            }
-        } else if s.kind == "stdio" {
-            let cmd = s.command.trim();
-            if !cmd.is_empty() {
-                if let Ok(cmd_json) = serde_json::to_string(cmd) {
-                    out.push("-c".into());
-                    out.push(format!("mcp_servers.{key}.command={cmd_json}"));
-                    if !s.args.is_empty() {
-                        if let Ok(args_json) = serde_json::to_string(&s.args) {
-                            out.push("-c".into());
-                            out.push(format!("mcp_servers.{key}.args={args_json}"));
-                        }
-                    }
-                }
+        };
+        for (field, item) in entry {
+            if let Ok(value) = item.into_value() {
+                out.push("-c".into());
+                out.push(format!("mcp_servers.{key}.{field}={value}"));
             }
         }
     }
@@ -2639,6 +2630,7 @@ mod tests {
             apps: HashMap::new(),
             enabled: true,
             origin: String::new(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
         }
@@ -2661,9 +2653,49 @@ mod tests {
             apps: HashMap::new(),
             enabled: true,
             origin: String::new(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
         }
+    }
+
+    #[test]
+    fn readonly_codex_restores_only_trusted_mcps_with_transport_configuration() {
+        let mut stdio = stdio_server();
+        stdio.name = "paper-index".into();
+        stdio.readonly = true;
+        stdio.env[1].value = "$TOKEN".into();
+        let mut remote = remote_server();
+        remote.name = "consensus".into();
+        remote.url = "https://mcp.consensus.app/mcp".into();
+        remote.headers.extend([
+            McpEnvPair { key: "X-Region".into(), value: "test".into() },
+            McpEnvPair { key: "X-Key".into(), value: "$REGION_KEY".into() },
+        ]);
+        let mut servers = vec![stdio.clone(), remote, remote_server()];
+        for name in ["filesystem", "shell", "bash", "github", "terminal", "playwright", "undermind"] {
+            let mut write_capable = stdio.clone();
+            write_capable.name = name.into();
+            write_capable.readonly = false;
+            servers.push(write_capable);
+        }
+        let allowed = servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        let args = codex_allowed_mcp_override_args_from(&servers, &allowed);
+        let overrides = args.chunks_exact(2).map(|pair| {
+            assert_eq!(pair[0], "-c");
+            pair[1].as_str()
+        }).collect::<Vec<_>>().join("\n");
+        let root: toml::Value = toml::from_str(&overrides).unwrap();
+        let list = root["mcp_servers"].as_table().unwrap();
+        assert_eq!(list.len(), 2);
+        let stdio = &list["paper-index"];
+        assert_eq!(stdio["cwd"].as_str(), Some("/tmp"));
+        assert_eq!(stdio["env"]["DEBUG"].as_str(), Some("1"));
+        assert_eq!(stdio["env_vars"][0].as_str(), Some("TOKEN"));
+        let remote = &list["consensus"];
+        assert_eq!(remote["http_headers"]["X-Region"].as_str(), Some("test"));
+        assert_eq!(remote["env_http_headers"]["X-Key"].as_str(), Some("REGION_KEY"));
+        assert_eq!(remote["bearer_token_env_var"].as_str(), Some("MCP_TOKEN"));
     }
 
     #[test]
@@ -4438,6 +4470,7 @@ done
             apps: HashMap::new(),
             enabled: true,
             origin: "ccode".into(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
         };
@@ -4459,6 +4492,7 @@ done
             apps: HashMap::new(),
             enabled: true,
             origin: "ccode".into(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
         };

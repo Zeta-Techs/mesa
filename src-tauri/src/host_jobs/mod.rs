@@ -93,7 +93,7 @@ pub struct CreateHostJobReq {
     #[serde(default)]
     pub upload_rel_paths: Vec<String>,
     #[serde(default)]
-    pub human_approved_remote_node: bool,
+    pub remote_outbound_approval: Option<remote_ssh::RemoteOutboundApproval>,
 }
 
 /// 开机启动时执行一次零 Token 对账与闲置旧 shim 清理（绝不自动补跑、绝不误标存活长作业为 failed）。
@@ -161,6 +161,18 @@ pub(crate) fn update_block_reason_sync() -> Result<Option<String>, String> {
     )))
 }
 
+fn canonicalize_attempts_base(path: &Path) -> Result<PathBuf, String> {
+    match fs::canonicalize(path) {
+        Ok(path) => Ok(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err() => {
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| e.to_string())?;
+            let name = path.file_name().ok_or_else(|| e.to_string())?;
+            Ok(canonicalize_attempts_base(parent)?.join(name))
+        }
+        Err(e) => Err(format!("无法复核代次根目录: {e}")),
+    }
+}
+
 fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, String> {
     let _guard = launch_update_mutex()
         .lock()
@@ -190,29 +202,53 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
         None => ExecutionTarget::Local,
     };
 
+    let run_id = req.run_id.unwrap_or_else(|| format!("hj-{}", uuid::Uuid::new_v4().simple()));
+    if run_id.is_empty() || !run_id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+        return Err("长作业 run_id 仅允许 ASCII 字母、数字、下划线和短横线".into());
+    }
+    let config_root = crate::storage::config_root().ok_or("无法确定平台配置目录")?;
+    let attempts_base = if let Some(base) = &req.attempts_base_dir {
+        let requested = PathBuf::from(crate::sessions::expand_tilde(base.trim()));
+        if !requested.is_absolute() || requested.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err("代次根目录必须为不含父级段的绝对路径".into());
+        }
+        let requested = canonicalize_attempts_base(&requested)?;
+        let project = fs::canonicalize(&project_root).map_err(|e| e.to_string())?;
+        let config = canonicalize_attempts_base(&config_root)?;
+        let inside = |root: &Path| {
+            crate::paths::path_within_path(&requested, root)
+                && (cfg!(windows) || requested.starts_with(root))
+                || root == Path::new("/") && requested.starts_with(root)
+        };
+        if !inside(&project) && !inside(&config) {
+            return Err("代次根目录必须位于项目目录或 Mesa 配置目录内".into());
+        }
+        requested
+    } else {
+        config_root.join("hostjobs").join("attempts").join(&run_id)
+    };
+
+    let remote_node = if let ExecutionTarget::SshNode { node_id } = &target {
+        let node = remote_ssh::list_saved_ssh_nodes()?
+            .into_iter()
+            .find(|n| n.node_id == *node_id)
+            .ok_or_else(|| format!("找不到已保存的 SSH 节点：{node_id}"))?;
+        remote_ssh::verify_node_config_integrity(&node)?;
+        remote_ssh::enforce_remote_outbound_gate(
+            Path::new(&project_root),
+            &node,
+            req.remote_outbound_approval.as_ref(),
+        )?;
+        remote_ssh::filter_safe_upload_paths(Path::new(&project_root), &req.upload_rel_paths)?;
+        Some(node)
+    } else {
+        None
+    };
+
     let mut conn = artifacts::open_artifacts_db()?;
-    let run_id = req
-        .run_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("hj-{}", uuid::Uuid::new_v4().simple()));
     let seq = next_seq_for_run(&conn, &run_id)?;
     let attempt_id = format!("att-{}", uuid::Uuid::new_v4().simple());
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-
-    let attempts_base = req
-        .attempts_base_dir
-        .as_deref()
-        .map(|s| PathBuf::from(crate::sessions::expand_tilde(s.trim())))
-        .unwrap_or_else(|| {
-            crate::storage::config_root()
-                .unwrap_or_else(std::env::temp_dir)
-                .join("hostjobs")
-                .join("attempts")
-                .join(&run_id)
-        });
     let attempt_dir = if let Some(old_id) = req
         .hot_patch_from_attempt_id
         .as_deref()
@@ -335,20 +371,7 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
     }
 
     // 3. 本机目标拉起独立监工；SSH 目标先过摘要锁、R10 外发门与敏感文件过滤（0 字节拦截）
-    if let ExecutionTarget::SshNode { ref node_id } = target {
-        let nodes = remote_ssh::list_saved_ssh_nodes()?;
-        let node = nodes
-            .into_iter()
-            .find(|n| n.node_id == *node_id)
-            .ok_or_else(|| format!("找不到已保存的 SSH 节点：{node_id}"))?;
-        remote_ssh::verify_node_config_integrity(&node)?;
-        remote_ssh::enforce_remote_outbound_gate(
-            Path::new(&project_root),
-            &node,
-            req.human_approved_remote_node,
-        )?;
-        let _safe_uploads =
-            remote_ssh::filter_safe_upload_paths(Path::new(&project_root), &req.upload_rel_paths)?;
+    if let Some(node) = remote_node {
         if node.remote_os.eq_ignore_ascii_case("windows") {
             let msg = "Windows 远端节点在 M4 当前阶段仅支持只读体检，不自动下发远端长跑作业";
             let _ = update_attempt_state(&conn, &attempt_id, AttemptState::NeverStarted, None, None, None, msg);
@@ -722,7 +745,7 @@ pub async fn host_job_execute_cleanup(
         if att.state.blocks_relaunch_or_update() {
             return Err("该长作业仍在运行或状态待确认，禁止执行清理".into());
         }
-        artifacts::execute_cleanup_plan(&conn, &plan, &confirmed_digest)
+        artifacts::execute_cleanup_plan(&conn, &att.attempt_dir, &plan, &confirmed_digest)
     })
     .await
     .map_err(|e| format!("执行精确清理失败: {e}"))?

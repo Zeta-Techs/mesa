@@ -359,8 +359,12 @@ fn resolve_verify_config_root(cwd: &str) -> Option<PathBuf> {
 }
 
 /// 从项目 `.ccode/project.toml` 读取 `[verify]` 白名单（`allow = [...]` 或 `commands = [...]`）。
-pub(crate) fn load_project_verify_allowlist(cwd: &str, touched_paths: &[String]) -> Vec<String> {
-    let touched_cfg = touched_paths.iter().any(|p| {
+pub(crate) fn load_project_verify_allowlist(
+    cwd: &str,
+    touched_paths: &[String],
+    touched_project_toml: bool,
+) -> Vec<String> {
+    let touched_cfg = touched_project_toml || touched_paths.iter().any(|p| {
         let norm = p.trim().replace('\\', "/");
         let norm = norm.trim_start_matches("./");
         norm.eq_ignore_ascii_case(".ccode/project.toml")
@@ -401,7 +405,7 @@ pub(crate) fn is_verify_in_project_allowlist(cwd: &str, cmd_text: &str) -> bool 
     if trimmed.is_empty() {
         return false;
     }
-    load_project_verify_allowlist(cwd, &[])
+    load_project_verify_allowlist(cwd, &[], false)
         .iter()
         .any(|allowed| allowed.trim() == trimmed)
 }
@@ -410,11 +414,12 @@ fn check_verify_authorization(
     cwd: &str,
     cmd_text: &str,
     touched_paths: &[String],
+    touched_project_toml: bool,
     readonly: ReadonlyCapability,
     verify_approved: bool,
 ) -> Result<(), String> {
     let trimmed = cmd_text.trim();
-    let allowlist = load_project_verify_allowlist(cwd, touched_paths);
+    let allowlist = load_project_verify_allowlist(cwd, touched_paths, touched_project_toml);
     let in_allowlist = allowlist.iter().any(|a| a.trim() == trimmed);
     if in_allowlist {
         return Ok(());
@@ -542,12 +547,14 @@ fn tail_chars(s: &str, cap: usize) -> String {
 /// 1. 先查越界与只读违规，一旦命中立刻拦截，绝不执行 `--verify`；
 /// 2. `--verify` 必须命中项目 `.ccode/project.toml [verify]` 白名单或由用户显式批准（只读栏位同样禁跑未授权自由 shell）；
 /// 3. `--verify` 跑完后再采一遍 Git 增量复查，发现验收命令自身产生未授权/越界写入立即判失败。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn evaluate_mechanical_verdict(
     cwd: &str,
     scope_rules: &[String],
     verify_cmd: Option<&str>,
     readonly: ReadonlyCapability,
     touched_paths: &[String],
+    touched_project_toml: bool,
     verify_approved: bool,
     scope_verifiable: bool,
 ) -> MechanicalVerdict {
@@ -595,7 +602,7 @@ pub(crate) fn evaluate_mechanical_verdict(
     let mut post_verify_violations: Vec<String> = Vec::new();
     if let Some(cmd) = clean_verify {
         if let Err(auth_err) =
-            check_verify_authorization(cwd, cmd, touched_paths, readonly, verify_approved)
+            check_verify_authorization(cwd, cmd, touched_paths, touched_project_toml, readonly, verify_approved)
         {
             return MechanicalVerdict {
                 status: "unverifiable".into(),
@@ -812,6 +819,26 @@ pub(crate) fn record_completed_dispatch_run_ledger(
 mod tests {
     use super::*;
 
+    fn write_fixture_head(dir: &std::path::Path, parent: Option<&str>) {
+        let git = crate::agents::resolve_binary("git").expect("git binary");
+        let run = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let tree = run(&["write-tree"]);
+        let mut args = vec!["commit-tree", &tree, "-m", "fixture"];
+        if let Some(parent) = parent {
+            args.extend(["-p", parent]);
+        }
+        let head = run(&args);
+        run(&["update-ref", "HEAD", &head]);
+    }
+
     #[test]
     fn secret_guardrail_rejects_api_keys_and_allows_clean_instructions() {
         assert!(ensure_no_embedded_secrets(&[
@@ -892,6 +919,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
             false,
+            false,
             true,
         );
         assert_eq!(unapproved.status, "unverifiable");
@@ -904,6 +932,7 @@ mod tests {
             Some("echo VERIFY_OK_42"),
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            false,
             true,
             true,
         );
@@ -917,6 +946,7 @@ mod tests {
             Some("echo FAIL_REASON && exit 2"),
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            false,
             true,
             true,
         );
@@ -933,6 +963,7 @@ mod tests {
             Some(&marker_cmd),
             ReadonlyCapability::Writable,
             &["src/forbidden.ts".into()],
+            false,
             true,
             true,
         );
@@ -947,6 +978,7 @@ mod tests {
             None,
             ReadonlyCapability::Writable,
             &["src/a.ts".into()],
+            false,
             false,
             true,
         );
@@ -979,7 +1011,7 @@ mod tests {
         run(&["config", "core.quotepath", "true"]);
         fs::write(tmp.join("base.md"), "base\n").unwrap();
         run(&["add", "base.md"]);
-        run(&["commit", "-q", "-m", "init"]);
+        write_fixture_head(&tmp, None);
 
         let cwd = tmp.to_string_lossy().into_owned();
         let base = capture_git_baseline(&cwd).unwrap();
@@ -1026,7 +1058,7 @@ mod tests {
         .unwrap();
         fs::write(tmp.join("ok.txt"), "base\n").unwrap();
         run_git(&["add", "-A"]);
-        run_git(&["commit", "-q", "-m", "init"]);
+        write_fixture_head(&tmp, None);
 
         let cwd = tmp.to_string_lossy().into_owned();
         assert!(is_verify_in_project_allowlist(&cwd, "echo ALLOW_OK"));
@@ -1040,22 +1072,44 @@ mod tests {
             ReadonlyCapability::Writable,
             &["ok.txt".into()],
             false,
+            false,
             true,
         );
         assert_eq!(ok_allow.status, "passed");
 
-        // 若子 Agent 本轮改动了 .ccode/project.toml，白名单作废（防自写白名单逃逸）
+        let cfg_path = tmp.join(".ccode/project.toml");
+        let original_cfg = fs::read_to_string(&cfg_path).unwrap();
+        let base = capture_git_baseline(&cwd).unwrap();
+        let marker = tmp.join("verify-marker.txt");
+        let verify_cmd = "echo VERIFY_RAN > verify-marker.txt";
+        fs::write(&cfg_path, format!("[verify]\nallow = [\"echo ALLOW_OK\", {verify_cmd:?}]\n")).unwrap();
+        assert!(is_verify_in_project_allowlist(&cwd, verify_cmd));
+        let delta = compute_git_delta(&cwd, Some(&base));
+        assert!(delta.scope_verifiable);
+        assert!(delta.touched_project_toml);
+        assert!(delta.touched_paths.is_empty());
         let tampered = evaluate_mechanical_verdict(
             &cwd,
-            &[".ccode/project.toml".into()],
-            Some("echo ALLOW_OK"),
+            &[],
+            Some(verify_cmd),
             ReadonlyCapability::Writable,
-            &[".ccode/project.toml".into()],
+            &delta.touched_paths,
+            delta.touched_project_toml,
             false,
-            true,
+            delta.scope_verifiable,
         );
         assert_eq!(tampered.status, "unverifiable");
         assert_eq!(tampered.verify_exit_code, None);
+        assert!(!marker.exists());
+        // 工作树恢复原内容时，仍需识别已经暂存的改动。
+        run_git(&["add", ".ccode/project.toml"]);
+        fs::write(&cfg_path, &original_cfg).unwrap();
+        assert!(compute_git_delta(&cwd, Some(&base)).touched_project_toml);
+        write_fixture_head(&tmp, base.head_sha.as_deref());
+        run_git(&["add", ".ccode/project.toml"]);
+        let changed = capture_git_baseline(&cwd).unwrap();
+        write_fixture_head(&tmp, changed.head_sha.as_deref());
+        assert!(compute_git_delta(&cwd, Some(&base)).touched_project_toml);
 
         // 只读栏位禁止跑未白名单且未人工批准的自由命令
         let ro_blocked = evaluate_mechanical_verdict(
@@ -1064,6 +1118,7 @@ mod tests {
             Some("echo FREE_SHELL"),
             ReadonlyCapability::Hard,
             &[],
+            false,
             false,
             true,
         );
@@ -1078,6 +1133,7 @@ mod tests {
             Some(sneaky_cmd),
             ReadonlyCapability::Writable,
             &["ok.txt".into()],
+            false,
             true,
             true,
         );
@@ -1120,7 +1176,7 @@ mod tests {
         fs::write(tmp.join(".gitignore"), "*.out\nignored_dir/\n").unwrap();
         fs::write(tmp.join("tracked.txt"), "AAAA\n").unwrap();
         run_git(&["add", "-A"]);
-        run_git(&["commit", "-q", "-m", "init"]);
+        write_fixture_head(&tmp, None);
 
         // 派发前工作区里已经存在：一个被 gitignore 的文件、一个被忽略目录内文件、一个已有脏改动的跟踪文件
         fs::write(tmp.join("scratch.out"), "1111\n").unwrap();
@@ -1160,6 +1216,7 @@ mod tests {
             ReadonlyCapability::Writable,
             &delta.touched_paths,
             false,
+            false,
             delta.scope_verifiable,
         );
         assert_eq!(verdict.status, "failed", "越界覆写绝不可放行：{verdict:?}");
@@ -1193,6 +1250,7 @@ mod tests {
             ReadonlyCapability::Hard,
             &delta.touched_paths,
             false,
+            false,
             delta.scope_verifiable,
         );
         assert_eq!(ro_verdict.status, "unverifiable", "非 Git 目录必须 fail-closed：{ro_verdict:?}");
@@ -1204,6 +1262,7 @@ mod tests {
             Some("echo SHOULD_NOT_PASS"),
             ReadonlyCapability::Writable,
             &delta.touched_paths,
+            false,
             true,
             delta.scope_verifiable,
         );

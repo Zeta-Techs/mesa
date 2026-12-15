@@ -8,6 +8,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_DIFF_CHARS: usize = 3500;
+const PROJECT_TOML: &str = ".ccode/project.toml";
+const PROJECT_TOML_PATHSPEC: &str = ":(top,icase).ccode/project.toml";
 
 fn clip_chars(s: &str, cap: usize) -> String {
     let trimmed = s.trim();
@@ -31,6 +33,7 @@ pub(crate) struct FileFingerprint {
 pub(crate) struct GitChangeBaseline {
     pub head_sha: Option<String>,
     pub dirty_fingerprints: HashMap<String, (String, Option<FileFingerprint>)>,
+    project_toml: (Option<FileFingerprint>, String),
 }
 
 /// 本轮相对于派发基线的 Git 增量结果
@@ -38,6 +41,7 @@ pub(crate) struct GitChangeBaseline {
 pub(crate) struct GitDeltaReport {
     /// 本轮新增提交、暂存或工作树新触碰的相对路径（去重、不含 `.ccode/` 与派发前未动的旧脏文件）
     pub touched_paths: Vec<String>,
+    pub touched_project_toml: bool,
     /// 脱敏并限长后的可读摘要文本
     pub summary_text: String,
     /// 工作区是否具备可机验的 Git 基线与状态（非 Git 目录或采集失败时为 false，必须 fail-closed）
@@ -261,6 +265,12 @@ fn is_user_project_path(rel: &str) -> bool {
     !norm.is_empty() && norm != ".ccode" && !norm.starts_with(".ccode/")
 }
 
+fn project_toml_snapshot(dir: &Path) -> Option<(Option<FileFingerprint>, String)> {
+    let root = run_git_ro(dir, &["rev-parse", "--show-toplevel"])?;
+    let staged = run_git_ro(dir, &["ls-files", "--stage", "--", PROJECT_TOML_PATHSPEC])?;
+    Some((file_fingerprint(Path::new(root.trim()), PROJECT_TOML), staged))
+}
+
 /// 在真正向目标投递指令的瞬间采集 Git 基线（必须在互斥锁外调用）。
 /// 包含 ignored 文件与内容指纹，防已有脏文件或 gitignored 文件被同状态覆写逃逸。
 pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
@@ -273,6 +283,7 @@ pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
         return None;
     }
     let status_raw = run_git_ro(&dir, PORCELAIN_STATUS_ARGS)?;
+    let project_toml = project_toml_snapshot(&dir)?;
     let head_sha = run_git_ro(&dir, &["rev-parse", "--verify", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -287,6 +298,7 @@ pub(crate) fn capture_git_baseline(cwd: &str) -> Option<GitChangeBaseline> {
     Some(GitChangeBaseline {
         head_sha,
         dirty_fingerprints,
+        project_toml,
     })
 }
 
@@ -320,6 +332,14 @@ pub(crate) fn compute_git_delta(
     let cur_head = run_git_ro(&dir, &["rev-parse", "--verify", "HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let mut touched_project_toml = project_toml_snapshot(&dir).as_ref() != Some(&base.project_toml);
+    if cur_head != base.head_sha {
+        touched_project_toml |= cur_head.as_ref().is_none_or(|head| {
+            let range = base.head_sha.as_ref().map_or_else(|| head.clone(), |old| format!("{old}..{head}"));
+            run_git_ro(&dir, &["log", "--format=%H", "--full-history", "-n", "1", &range, "--", PROJECT_TOML_PATHSPEC])
+                .is_none_or(|log| !log.trim().is_empty())
+        });
+    }
     if let (Some(old_sha), Some(new_sha)) = (base.head_sha.as_deref(), cur_head.as_deref()) {
         if old_sha != new_sha {
             let range = format!("{old_sha}..{new_sha}");
@@ -352,6 +372,7 @@ pub(crate) fn compute_git_delta(
     let Some(status_raw) = run_git_ro(&dir, PORCELAIN_STATUS_ARGS) else {
         return GitDeltaReport {
             touched_paths: touched,
+            touched_project_toml,
             summary_text: String::new(),
             scope_verifiable: false,
         };
@@ -415,6 +436,7 @@ pub(crate) fn compute_git_delta(
     };
     GitDeltaReport {
         touched_paths: touched,
+        touched_project_toml,
         summary_text,
         scope_verifiable: true,
     }
@@ -427,9 +449,8 @@ fn compute_snapshot_summary(dir: &Path) -> GitDeltaReport {
     let entries = parse_porcelain_z(&status_raw);
     if entries.is_empty() {
         return GitDeltaReport {
-            touched_paths: Vec::new(),
-            summary_text: String::new(),
-            scope_verifiable: false,
+            touched_project_toml: true,
+            ..GitDeltaReport::default()
         };
     }
     let mut touched = Vec::new();
@@ -458,6 +479,7 @@ fn compute_snapshot_summary(dir: &Path) -> GitDeltaReport {
     };
     GitDeltaReport {
         touched_paths: touched,
+        touched_project_toml: true,
         summary_text: if combined.is_empty() {
             String::new()
         } else {

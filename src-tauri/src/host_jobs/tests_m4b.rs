@@ -28,6 +28,58 @@ fn tmp_dir(tag: &str) -> PathBuf {
     p
 }
 
+#[test]
+fn cleanup_rejects_plan_for_different_attempt_directory() {
+    let dir = tmp_dir("cleanup-directory");
+    let conn = mem_db();
+    let mut plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
+    plan.attempt_dir = dir.join("elsewhere").to_string_lossy().into_owned();
+    let err = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap_err();
+    assert!(err.contains("代次目录不一致"));
+    assert!(!dir.join("cleanup_receipt.json").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cleanup_rejects_candidate_without_matching_registry_entry() {
+    let dir = tmp_dir("cleanup-registry");
+    let conn = mem_db();
+    fs::write(dir.join("scratch.txt"), "fixture").unwrap();
+    register_managed_scratch(&conn, "att-1", &dir, "scratch.txt", "scratch").unwrap();
+    let plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
+    assert_eq!(plan.candidates.len(), 1);
+    conn.execute("UPDATE managed_scratch_registry SET attempt_id = 'att-2'", []).unwrap();
+    let err = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap_err();
+    assert!(err.contains("候选未登记"));
+    assert!(dir.join("scratch.txt").is_file());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cleanup_protects_receipt_and_frozen_script_path_aliases() {
+    let dir = tmp_dir("cleanup-protected");
+    let conn = mem_db();
+    fs::create_dir(dir.join("frozen-scripts")).unwrap();
+    for path in ["./checkpoint_receipt.json", "./frozen-scripts/run.py", "frozen-scripts//manifest.json"] {
+        let file = dir.join(path);
+        fs::write(&file, "immutable").unwrap();
+        let err = register_managed_scratch(&conn, "att-1", &dir, path, "scratch").unwrap_err();
+        assert!(err.contains("永久免疫"));
+        let key = crate::paths::canonical_path_key(&file.to_string_lossy());
+        conn.execute(
+            "INSERT INTO managed_scratch_registry VALUES (?1, 'att-1', ?1, ?2, 'scratch', 'fixture')",
+            rusqlite::params![path, key],
+        ).unwrap();
+    }
+    let plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
+    assert!(plan.candidates.is_empty());
+    assert_eq!(plan.protected.len(), 3);
+    let (receipt, _) = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap();
+    assert!(receipt.deleted_files.is_empty());
+    assert_eq!(fs::read_to_string(dir.join("checkpoint_receipt.json")).unwrap(), "immutable");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn mem_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
@@ -312,11 +364,12 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     fs::write(&scratch_swapped, b"REPLACED_AFTER_APPROVAL_LONGER_PAYLOAD").unwrap();
 
     // 摘要错误拒绝执行
-    assert!(execute_cleanup_plan(&conn, &plan, "wrong-digest").is_err());
+    assert!(execute_cleanup_plan(&conn, &att17.to_string_lossy(), &plan, "wrong-digest").is_err());
 
     // 正确摘要执行：仅 scratch_tmp.wfc 被精确直删；charge.dat（被引用）与 scratch_swap.wfc（已替换）被拦下保留；
     // 未登记的 POSCAR_original.vasp 与 unknown_notes.txt 永久免疫；原 checkpoint_receipt.json 逐字节未动！
-    let (cleanup_rec, retained) = execute_cleanup_plan(&conn, &plan, &plan.plan_digest).unwrap();
+    let (cleanup_rec, retained) =
+        execute_cleanup_plan(&conn, &att17.to_string_lossy(), &plan, &plan.plan_digest).unwrap();
     assert_eq!(cleanup_rec.deleted_files, vec!["scratch_tmp.wfc".to_string()]);
     assert!(!scratch_ok.exists());
     assert!(scratch_raced_ref.exists(), "被 Attempt 18 引用的上游产物绝不可被删");

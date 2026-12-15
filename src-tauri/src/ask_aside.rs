@@ -590,6 +590,7 @@ pub(crate) struct OutboundPolicyRules {
     pub allow_hosts: Vec<String>,
     pub allow_profile_ids: Vec<String>,
     pub allow_gateway_ids: Vec<String>,
+    pub allowed_ssh_nodes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -816,7 +817,11 @@ pub(crate) fn parse_outbound_policy_toml(text: &str) -> Result<OutboundPolicy, S
         || bool_flag(security, "confidential")
         || mode_restricted;
 
-    let has_allowlist = !allow_providers.is_empty()
+    let allowed_ssh_nodes = outbound
+        .map(|tbl| read_toml_string_list(tbl, "allowed_ssh_nodes"))
+        .unwrap_or_default();
+    let has_allowlist = !allowed_ssh_nodes.is_empty()
+        || !allow_providers.is_empty()
         || !allow_hosts.is_empty()
         || !allow_profile_ids.is_empty()
         || !allow_gateway_ids.is_empty();
@@ -841,6 +846,7 @@ pub(crate) fn parse_outbound_policy_toml(text: &str) -> Result<OutboundPolicy, S
         allow_hosts,
         allow_profile_ids,
         allow_gateway_ids,
+        allowed_ssh_nodes,
     }))
 }
 
@@ -850,32 +856,8 @@ fn resolve_project_config_path(cwd: Option<&Path>) -> Option<PathBuf> {
         return None;
     }
     // 处于 Git worktree 内时优先读主仓 `.ccode/project.toml`，防止隔离副本弱化项目外发策略
-    if let Some(git) = crate::agents::resolve_binary("git") {
-        let out = crate::process::background_command(&git)
-            .current_dir(dir)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .args(["rev-parse", "--git-common-dir"])
-            .output()
-            .ok();
-        if let Some(o) = out.filter(|o| o.status.success()) {
-            let raw = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if !raw.is_empty() {
-                let common = PathBuf::from(&raw);
-                let resolved = if common.is_absolute() {
-                    common
-                } else {
-                    dir.join(common)
-                };
-                if let Some(parent) = resolved.parent() {
-                    let cfg = parent.join(".ccode").join("project.toml");
-                    if cfg.is_file() {
-                        return Some(cfg);
-                    }
-                }
-            }
-        }
-    }
-    for ancestor in dir.ancestors() {
+    let repo_root = crate::coding::repo_path_for_worktree(&dir.to_string_lossy()).map(PathBuf::from);
+    for ancestor in repo_root.as_deref().unwrap_or(dir).ancestors() {
         let cfg = ancestor.join(".ccode").join("project.toml");
         if cfg.is_file() {
             return Some(cfg);

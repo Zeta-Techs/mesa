@@ -58,6 +58,14 @@ pub struct AdvisoryStubPack {
 
 pub(crate) const ADVISORY_HEAVY_BIN_EXIT_CODE: i32 = 97;
 
+pub(super) fn is_link_or_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x0400 != 0 {
+        return true;
+    }
+    meta.file_type().is_symlink()
+}
+
 /// 把本次计算依赖的脚本冻结复制到 `<attempt_dir>/frozen-scripts/` 并去写权限、算 SHA-256 锁定。
 /// 后续边算边写改工作区源码不会污染正在跑的脚本副本。
 pub(crate) fn freeze_scripts_for_attempt(
@@ -92,7 +100,7 @@ pub(crate) fn freeze_scripts_for_attempt(
                 cur.push(seg);
                 let meta = fs::symlink_metadata(&cur)
                     .map_err(|e| format!("读取脚本失败（{clean}）: {e}"))?;
-                if meta.file_type().is_symlink() {
+                if is_link_or_reparse_point(&meta) {
                     return Err(format!("冻结脚本拒绝跟随符号链接：{clean}"));
                 }
             }
@@ -263,7 +271,7 @@ pub(crate) fn proxy_write_candidate_file(
         if let Component::Normal(seg) = comp {
             cur.push(seg);
             if let Ok(meta) = fs::symlink_metadata(&cur) {
-                if meta.file_type().is_symlink() {
+                if is_link_or_reparse_point(&meta) {
                     return Err("代理写入拒绝穿过或覆写符号链接".into());
                 }
             } else if idx + 1 < components.len() {

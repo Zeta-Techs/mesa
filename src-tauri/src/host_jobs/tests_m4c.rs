@@ -8,7 +8,7 @@ use super::remote_agent::{
 use super::remote_ssh::{
     diagnose_cli_path_drift, enforce_remote_outbound_gate, evaluate_preflight_kv,
     filter_safe_upload_paths, parse_static_ssh_config, verify_node_config_integrity,
-    write_minimal_ssh_config, PreflightStatus,
+    write_minimal_ssh_config, PreflightStatus, RemoteOutboundApproval,
 };
 use crate::ask_aside::OUTBOUND_GATE_BLOCKED;
 use std::fs;
@@ -75,12 +75,84 @@ Host *
     assert!(min_txt.contains("ClearAllForwardings yes"));
     assert!(min_txt.contains("ProxyJump bastion1,bastion2"));
 
+    for c in ['\n', '\r', '\0', '\t', '"', '\'', '\x60', '$', ';', '|', '&'] {
+        let mut invalid = node.clone();
+        invalid.identity_file = Some(format!(r"C:\keys\id{c}suffix"));
+        assert!(verify_node_config_integrity(&invalid).unwrap_err().contains("IdentityFile"));
+        assert!(write_minimal_ssh_config(&dir, &invalid).is_err());
+    }
+    let mut node_with_path = node.clone();
+    node_with_path.identity_file = Some("-identity".into());
+    assert!(verify_node_config_integrity(&node_with_path).is_err());
+    node_with_path.identity_file = Some(r"C:\keys\private key".into());
+    assert!(write_minimal_ssh_config(&dir, &node_with_path).is_ok());
+    for id in ["", "..", "group/node", r"group\node"] {
+        let mut invalid = node.clone();
+        invalid.node_id = id.into();
+        assert!(verify_node_config_integrity(&invalid).is_err());
+        assert!(write_minimal_ssh_config(&dir, &invalid).is_err());
+    }
+    for digest in [None, Some(String::new())] {
+        let mut invalid = node.clone();
+        invalid.source_config_sha256 = digest;
+        assert!(verify_node_config_integrity(&invalid).unwrap_err().contains("必须提供源配置摘要"));
+    }
+    for invalid in [
+        super::remote_ssh::SshNodeConfig { host_name: "wrong.example".into(), ..node.clone() },
+        super::remote_ssh::SshNodeConfig { user: "other".into(), ..node.clone() },
+        super::remote_ssh::SshNodeConfig { port: node.port + 1, ..node.clone() },
+    ] {
+        assert!(verify_node_config_integrity(&invalid).is_err());
+    }
+
     // 模拟 AI 或第三方篡改 ~/.ssh/config：摘要失效立即硬拦！
     fs::write(&cfg_path, format!("{raw}\n# tampered by rogue agent\n")).unwrap();
     let tamper_err = verify_node_config_integrity(node).unwrap_err();
     assert!(tamper_err.contains("摘要已变化"), "篡改源配置必须被摘要锁拦下：{tamper_err}");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ssh_parser_splits_directive_before_equals_in_value() {
+    let preview = parse_static_ssh_config(
+        "Host proxy\n  ProxyCommand placeholder -o setting=value\nHost match\n  Match host=example\nHost safe\n  HostName = safe.example\n  User=reader\n",
+        "fixture",
+    ).unwrap();
+    assert_eq!(preview.nodes.len(), 1);
+    assert_eq!(preview.nodes[0].host_name, "safe.example");
+    assert_eq!(preview.nodes[0].user, "reader");
+    assert!(preview.rejected[0].reason.contains("ProxyCommand"));
+    assert!(preview.rejected[1].reason.contains("Match"));
+}
+
+#[test]
+fn ssh_outbound_policy_uses_main_repository_in_linked_worktree() {
+    let dir = tmp_dir("r10-worktree");
+    let repo = dir.join("repo");
+    let worktree = dir.join("worktree");
+    fs::create_dir_all(repo.join(".ccode")).unwrap();
+    let git = crate::agents::resolve_binary("git").unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::process::background_command(&git)
+            .current_dir(&repo)
+            .args(["-c", "user.name=Mesa Test", "-c", "user.email=test@mesa.local"])
+            .args(args)
+            .output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run(&["init", "-q"]);
+    let tree = run(&["write-tree"]);
+    let head = run(&["commit-tree", &tree, "-m", "fixture"]);
+    run(&["worktree", "add", "--detach", "--no-checkout", &worktree.to_string_lossy(), &head]);
+    fs::write(repo.join(".ccode/project.toml"), "[outbound]\nallowed_ssh_nodes = ['approved']\n").unwrap();
+    fs::create_dir_all(worktree.join(".ccode")).unwrap();
+    fs::write(worktree.join(".ccode/project.toml"), "[outbound]\nallowed_ssh_nodes = ['other']\n").unwrap();
+    let preview = parse_static_ssh_config("Host approved\nHost other\n", "fixture").unwrap();
+    assert!(enforce_remote_outbound_gate(&worktree, &preview.nodes[0], None).is_ok());
+    assert!(enforce_remote_outbound_gate(&worktree, &preview.nodes[1], None).unwrap_err().contains(OUTBOUND_GATE_BLOCKED));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -168,7 +240,7 @@ fn r20_outbound_gate_zero_bytes_remote_inbox_forged_trust_downgrade_and_prefligh
     fs::create_dir_all(proj.join(".ccode")).unwrap();
     fs::write(
         proj.join(".ccode/project.toml"),
-        "[outbound]\nmode = \"restricted\"\nallowed_ssh_nodes = [\"trusted-node\"]\n",
+        "[outbound]\nallowed_ssh_nodes = [\"trusted-node\"]\n",
     )
     .unwrap();
 
@@ -181,15 +253,56 @@ fn r20_outbound_gate_zero_bytes_remote_inbox_forged_trust_downgrade_and_prefligh
     let trusted = &preview.nodes[1];
 
     // R10 拦截未列入白名单的节点（0 字节外发），放行白名单节点
-    let blocked = enforce_remote_outbound_gate(&proj, rogue, false).unwrap_err();
+    let blocked = enforce_remote_outbound_gate(&proj, rogue, None).unwrap_err();
     assert!(blocked.contains(OUTBOUND_GATE_BLOCKED), "{blocked}");
-    assert!(enforce_remote_outbound_gate(&proj, trusted, false).is_ok());
+    assert!(enforce_remote_outbound_gate(&proj, trusted, None).is_ok());
+    let legacy: super::CreateHostJobReq = serde_json::from_value(serde_json::json!({
+        "projectRoot": proj, "label": "fixture", "command": ["unused"], "humanApprovedRemoteNode": true
+    })).unwrap();
+    assert!(legacy.remote_outbound_approval.is_none());
+    let mut approval = RemoteOutboundApproval {
+        node_id: rogue.node_id.clone(),
+        host_name: rogue.host_name.clone(),
+        config_sha256: "other".into(),
+    };
+    assert!(enforce_remote_outbound_gate(&proj, rogue, Some(&approval)).is_err());
+    approval.config_sha256 = super::authoring::sha256_hex(&serde_json::to_vec(rogue).unwrap());
+    assert!(enforce_remote_outbound_gate(&proj, rogue, Some(&approval)).is_ok());
+    approval.host_name = "other.example".into();
+    assert!(enforce_remote_outbound_gate(&proj, rogue, Some(&approval)).is_err());
+    approval.host_name.clone_from(&rogue.host_name);
+    approval.node_id = "other-id".into();
+    assert!(enforce_remote_outbound_gate(&proj, rogue, Some(&approval)).is_err());
+
+    fs::write(proj.join(".ccode/project.toml"), "[outbound]\nallow_providers = [\"ssh:ssh-trusted-node\"]\n").unwrap();
+    assert!(enforce_remote_outbound_gate(&proj, trusted, None).is_ok());
+    assert!(enforce_remote_outbound_gate(&proj, rogue, None).is_err());
 
     // 敏感本地文件严禁进入上传清单
     assert!(filter_safe_upload_paths(&proj, &[".env".into()]).is_err());
     assert!(filter_safe_upload_paths(&proj, &["keys.json".into()]).is_err());
     assert!(filter_safe_upload_paths(&proj, &[".ccode/local/secret.md".into()]).is_err());
+    for path in [".", "./.git/config", ".ccode//local/x"] {
+        assert!(filter_safe_upload_paths(&proj, &[path.into()]).is_err());
+    }
+    fs::create_dir(proj.join("inputs")).unwrap();
+    fs::write(proj.join("inputs/structure.cif"), "fixture").unwrap();
     assert!(filter_safe_upload_paths(&proj, &["inputs/structure.cif".into()]).is_ok());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(proj.join("inputs"), proj.join("linked")).unwrap();
+        assert!(filter_safe_upload_paths(&proj, &["linked/structure.cif".into()]).is_err());
+    }
+    #[cfg(windows)]
+    {
+        let output = crate::process::background_command("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(proj.join("linked"))
+            .arg(proj.join("inputs"))
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(filter_safe_upload_paths(&proj, &["linked/structure.cif".into()]).is_err());
+    }
 
     // 隔离区回收：拒绝穿越、ADS、.git、大小写碰撞；远端伪造 mesa_verified 强制钳制到 NodeReported
     let inbox_root = dir.join("remote-inbox");

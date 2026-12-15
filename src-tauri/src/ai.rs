@@ -7551,6 +7551,7 @@ mod assistant_acp_tests {
                 enabled: true,
                 origin: "ccode".into(),
                 last_check: None,
+                readonly: false,
                 startup_timeout_ms: None,
             },
             crate::mcp::McpServerDto {
@@ -7567,6 +7568,7 @@ mod assistant_acp_tests {
                 enabled: true,
                 origin: "ccode".into(),
                 last_check: None,
+                readonly: false,
                 startup_timeout_ms: None,
             },
         ];
