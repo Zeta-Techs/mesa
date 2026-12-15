@@ -31,8 +31,9 @@ pages/StatsPage.tsx        # 用量页（App page==="stats"）：get_usage_stats
 pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列表与当前项目主区、添加 / 新建项目（顶上 ProjectTeamPicker 选请谁来做，研究流程团注册后 team-apply 套上；register_project、默认位置、云同步盘提示 cloud_sync_provider）、
                              # 工作方式切换 set_work_mode、按工作方式挂 ProjectGroup（科研）/ CodingProjectView（编程）/ 办公视图、模板选择 TemplatePickModal、
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
-components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2970 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
-                             # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
+components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2746 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
+                             # 拖放附件、只读分叉与「先出方案」只读（方案就绪卡已外抽至 NativePlanReadyCard.tsx）、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
+components/NativePlanReadyCard.tsx # 原生模式（Codex / ACP）先出方案收尾方案卡（自 ChatSurface.tsx 外抽）：展示章节数与无重启切出先出方案开工动作（帮我批准 / 请求批准 / 继续讨论），支持展开章节逐段批注并一键打包发回修改方案
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、主对话后台开工状态卡挂载（ResearchKickoffStatusCards）与同一时间线就地任务块挂载（InlineTaskBlocksHost，均仅 UI 状态不写 CLI 会话文件）、
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
 components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a/T09）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试，「直接开始」经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
