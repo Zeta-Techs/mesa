@@ -823,7 +823,7 @@ pub(crate) fn verify_merge_candidate_gate(
     expect_candidate_id: &str,
 ) -> Result<CandidateReceipt, String> {
     let base = default_receipt_base()?;
-    assert_candidate_receipt_fresh(
+    let receipt = assert_candidate_receipt_fresh(
         &base,
         repo,
         worktree_path,
@@ -832,7 +832,12 @@ pub(crate) fn verify_merge_candidate_gate(
         expect_candidate_id,
         None,
         &CandidateScanPolicy::default(),
-    )
+    )?;
+    // 拦下项是硬门：签字台按钮禁用只是界面，后端合并门同样拒绝，不靠前端把关
+    if receipt.verdict == "blocked" {
+        return Err("Mesa 独立核验发现拦下项，处理后重新核验才能保存进项目".into());
+    }
+    Ok(receipt)
 }
 
 
