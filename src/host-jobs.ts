@@ -32,6 +32,17 @@ export function tokenizeShellCommand(input: string): string[] {
   return tokens;
 }
 
+/** 长作业工作目录：项目根下的相对子目录（空 = 项目根）；拒绝绝对路径与 `..` 越出项目 */
+export function resolveLaunchDir(projectRoot: string, subdir: string): string {
+  const rel = subdir.trim().replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
+  if (!rel) return projectRoot;
+  if (/^([a-zA-Z]:|\/)/.test(rel) || rel.split("/").some((seg) => seg === "..")) {
+    throw new Error("工作子目录请填项目内的相对路径，如 runs/dft-01");
+  }
+  const sep = projectRoot.includes("\\") && !projectRoot.includes("/") ? "\\" : "/";
+  return `${projectRoot.replace(/[\\/]+$/, "")}${sep}${rel.split("/").filter(Boolean).join(sep)}`;
+}
+
 export type AttemptState =
   | "launching"
   | "running"

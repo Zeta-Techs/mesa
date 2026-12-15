@@ -15,6 +15,7 @@ import {
   describeIsolationTierBadge,
   describePreflightBadge,
   formatBytesCompact,
+  resolveLaunchDir,
   summarizeHostJobContention,
   tokenizeShellCommand,
   type CleanupPlan,
@@ -35,6 +36,8 @@ interface WorkspaceFlowStripProps {
   cwd: string | null;
   turnCount: number;
   recoveryRun?: { runId: string; agentId: string; profileId: string | null };
+  /** 当前聚焦对话的 Agent 与是否能跑任意 Shell（只讨论 / 只读对话为 false）；隔离体检按它判档 */
+  focusedAgent?: { agentId: string; shellEnabled: boolean } | null;
   onOpenSignoff: () => void;
   onOpenDesk: () => void;
   onPrefillPrompt: (text: string) => void;
@@ -49,6 +52,7 @@ export default function WorkspaceFlowStrip({
   cwd,
   turnCount,
   recoveryRun,
+  focusedAgent,
   onOpenSignoff,
   onOpenDesk,
   onPrefillPrompt,
@@ -61,6 +65,7 @@ export default function WorkspaceFlowStrip({
   const [hostJobs, setHostJobs] = useState<HostJobAttemptDto[]>([]);
   const [launchCmd, setLaunchCmd] = useState("");
   const [launchLabel, setLaunchLabel] = useState("");
+  const [launchSubdir, setLaunchSubdir] = useState("");
   const [isolation, setIsolation] = useState<WriterIsolationAssessment | null>(null);
   const [cleanupPlan, setCleanupPlan] = useState<CleanupPlan | null>(null);
   const [sshNodes, setSshNodes] = useState<SshNodeConfig[]>([]);
@@ -88,6 +93,14 @@ export default function WorkspaceFlowStrip({
   }, [cwd]);
 
   const projectRoot = project?.path ?? "";
+  // 换项目时清掉上一个项目的提示、隔离判定、清理清单与回执，免得把别的项目状态带过来
+  useEffect(() => {
+    setStatusNote(null);
+    setIsolation(null);
+    setCleanupPlan(null);
+    setLastReceipt(null);
+    setLaunchSubdir("");
+  }, [projectRoot]);
   const route = useMemo(() => (project ? resolveProjectEntryRoute(project) : null), [project]);
   const guidance = useMemo(() => (project ? buildGuidanceCard(project, 0) : null), [project]);
   const continuity = useMemo(
@@ -158,7 +171,7 @@ export default function WorkspaceFlowStrip({
       await loadHostJobs();
       setStatusNote("已完成长作业零 Token 身份与资源锁对账");
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -168,7 +181,7 @@ export default function WorkspaceFlowStrip({
       setStatusNote("已向独立监工发送受控停止信号，等待整棵进程树归零");
       await loadHostJobs();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -178,7 +191,7 @@ export default function WorkspaceFlowStrip({
       setStatusNote(snap.headline ? `探针实测（0 子进程）：${snap.headline}` : "探针采样完成（0 子进程）");
       await loadHostJobs();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -188,7 +201,7 @@ export default function WorkspaceFlowStrip({
       setStatusNote("重新核对通过：资源锁已释放且原负载已消失，已解除冻结");
       await loadHostJobs();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -217,7 +230,7 @@ export default function WorkspaceFlowStrip({
         `静态解析 ~/.ssh/config 完成：安全可用 ${preview.nodes.length} 个，已拦截高危/不规范 ${preview.rejected.length} 个`,
       );
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -227,7 +240,7 @@ export default function WorkspaceFlowStrip({
       setSshNodes(next);
       setStatusNote(`已保存静态 SSH 节点「${node.alias}」（源配置摘要已锁定防篡改）`);
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -237,7 +250,7 @@ export default function WorkspaceFlowStrip({
       setSshNodes(next);
       setStatusNote("已移除 SSH 节点");
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -254,7 +267,7 @@ export default function WorkspaceFlowStrip({
         `SSH 10 秒只读体检（${b.label} · ${report.elapsedMs}ms）${report.slurmWarning ? ` · ${report.slurmWarning}` : ""}`,
       );
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -265,20 +278,24 @@ export default function WorkspaceFlowStrip({
       const warnCount = items.filter((i) => i.status !== "ok").length;
       setStatusNote(`CLI 路径漂移只读诊断完成：共查 ${items.length} 项，提示 ${warnCount} 项`);
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
   const handleCheckIsolation = async () => {
     if (!projectRoot) return;
+    if (!focusedAgent?.agentId) {
+      setStatusNote("先在主对话里选中一段对话，再检查它的边算边写隔离");
+      return;
+    }
     try {
       const res = await invoke<WriterIsolationAssessment>("host_job_check_writer_isolation", {
         req: {
           projectRoot,
-          agentId: "claude-code",
+          agentId: focusedAgent.agentId,
           hasVerifiedOsSandbox: false,
           sandboxExcludesActiveDirs: false,
-          shellEnabled: true,
+          shellEnabled: focusedAgent.shellEnabled,
           humanOverride: false,
           verifyCmd: null,
           humanApprovedVerify: false,
@@ -287,7 +304,7 @@ export default function WorkspaceFlowStrip({
       setIsolation(res);
       setStatusNote(res.warning);
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -299,7 +316,7 @@ export default function WorkspaceFlowStrip({
         `已生成精确清理清单（可释放 ${formatBytesCompact(plan.totalReclaimBytes)}，豁免 ${plan.protected.length} 项），零预先移动，等待你确认`,
       );
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -316,7 +333,7 @@ export default function WorkspaceFlowStrip({
       setCleanupPlan(null);
       await loadHostJobs();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -324,21 +341,24 @@ export default function WorkspaceFlowStrip({
     try {
       const parts = tokenizeShellCommand(launchCmd);
       if (!projectRoot || parts.length === 0) return;
+      const workingDir = resolveLaunchDir(projectRoot, launchSubdir);
       await invoke<HostJobAttemptDto>("host_job_create_attempt", {
         req: {
           projectRoot,
           label: launchLabel.trim() || parts[0],
           command: parts,
-          workingDir: projectRoot,
-          resourceKeys: [projectRoot],
+          workingDir,
+          // 只锁作业所在目录：不相交的子目录可并行，父子目录仍由后端登记时判冲突
+          resourceKeys: [workingDir],
         },
       });
       setLaunchCmd("");
       setLaunchLabel("");
+      setLaunchSubdir("");
       setStatusNote("已通过独立监工拉起本机长作业（退出 Mesa 后将继续运行）");
       await loadHostJobs();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -380,7 +400,7 @@ export default function WorkspaceFlowStrip({
       }
       await loadTickets();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -400,7 +420,7 @@ export default function WorkspaceFlowStrip({
       setStatusNote("已预约 30 分钟后核实当前对话的额度");
       await loadTickets();
     } catch (e) {
-      setStatusNote(String(e));
+      setStatusNote(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -795,6 +815,14 @@ export default function WorkspaceFlowStrip({
                 onChange={(e) => setLaunchLabel(e.target.value)}
                 placeholder="作业名（如 DFT-VN）"
                 className="w-32 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l1"
+              />
+              <input
+                type="text"
+                value={launchSubdir}
+                onChange={(e) => setLaunchSubdir(e.target.value)}
+                placeholder="子目录（可空）"
+                title="作业在这个子目录里运行并只占用它；不填则占用整个项目，同一项目不能再启动别的长作业"
+                className="w-40 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l1"
               />
               <input
                 type="text"

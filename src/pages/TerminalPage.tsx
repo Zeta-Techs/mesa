@@ -5381,6 +5381,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               ? { runId: status.runId, agentId: status.agentId, profileId: status.profileId || null }
               : undefined;
           })()}
+          focusedAgent={(() => {
+            const agentId = statuses[focusedId]?.agentId || focusedTab?.initialAgentId;
+            return agentId
+              ? { agentId, shellEnabled: !focusedTab?.readonly && focusedTab?.permission !== "discuss" }
+              : null;
+          })()}
           onOpenSignoff={() => openRightModule("research")}
           onOpenDesk={() => setDeskLauncherOpen(true)}
           onPrefillPrompt={(text) => prefillToTab(focusedId, text)}

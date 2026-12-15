@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   canSendControlledStop,
@@ -9,6 +9,7 @@ import {
   formatBytesCompact,
   formatQuitDialogPlan,
   summarizeHostJobContention,
+  resolveLaunchDir,
   type HostJobAttemptDto,
 } from "../src/host-jobs.ts";
 
@@ -108,4 +109,13 @@ describe("host-jobs M4a helpers", () => {
       [String.raw`C:\Program Files\Python\python.exe`, "my scripts/job.py", "", "--name=two words"]);
     assert.throws(() => tokenizeShellCommand('python "path'), /引号未闭合/);
   });
+});
+
+test("长作业工作子目录：空为项目根，相对子目录按项目根的分隔符拼接，绝对路径与 .. 拒绝", () => {
+  assert.equal(resolveLaunchDir("/lab/proj", ""), "/lab/proj");
+  assert.equal(resolveLaunchDir("/lab/proj/", "./runs/dft-01/"), "/lab/proj/runs/dft-01");
+  assert.equal(resolveLaunchDir("C:\\lab\\proj", "runs\\dft-01"), "C:\\lab\\proj\\runs\\dft-01");
+  assert.throws(() => resolveLaunchDir("/lab/proj", "../other"));
+  assert.throws(() => resolveLaunchDir("/lab/proj", "/etc"));
+  assert.throws(() => resolveLaunchDir("C:\\lab\\proj", "D:\\x"));
 });
