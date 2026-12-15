@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-16 · 主对话正式开工共用宿主、按项目步骤防重与缺任务书工作区就地恢复
+
+在科研主对话重设计 R2 收尾（T09）中落地从主对话与右栏发起正式开工的四条硬约束：① **单一开工宿主与全门槛同源**：自 `ProjectGroup.tsx` 外抽 `use-step-kickoff.ts` 与 `KickoffHost.tsx`，主对话 S04「直接开始」、右栏任务书「开工」与项目页步骤卡统一经过 `KickoffHost` → `KickoffConfirmDialog` → `startPipelineStep`（主对话无预热 `workspace_health` 时由宿主在开弹层前主动探测活跃工作区健康以同源计算 `unsavedUpstreamSteps`），「新对话执行」「继续原任务」「在原工作区补写任务书并继续」均不绕过决策硬拦/软暂停、上游未保存门与研究工具预检；② **按「项目 + 步骤」在途防重**：模块级在途表以 `pathKey(projectPath, isWindows) + "::" + (workspaceName || stepName)` 为键合并并发请求，同 tick 双击确认共用同一 Promise，只调一次 `create_workspace`；③ **缺 `TASK.md` 工作区就地恢复与失败可定位**：开工前探测同名未合入 `active` 工作区——若工作树根下无 `TASK.md`（`read_workspace_task_md` 为空），切为「在原工作区补写任务书并继续」并经 `startPipelineStep({ existingWorkspace })` 跳过 `create_workspace` 直接补写 `TASK.md` 后启动，写盘失败绝不拉起 Agent/标签且报错携带 `worktreePath`、界面提供「打开工作区目录」（`reveal_in_folder`）与「重试补写」；④ **后台开标签留在主对话与纯界面状态卡**：主对话/右栏开工派发 `PendingTerminal` 带 `background: true`（`TerminalPage` 已在聊天页时保持当前主对话 activeId 不切走），主对话时间线上方展示可收起的 Mesa 状态卡（标明工作区路径与「进入对话」切换按钮，仅存前端内存、绝不写入 CLI `.jsonl` 会话文件或伪装成模型输出）并自动刷新研究清单。
+
 ### 2026-12-16 · 任务书模型提议旁路裁决、改动历史快照与执行中/下轮草稿隔离
 
 在科研主对话重设计 R2（T08b）中定下任务书持续维护的四条硬规则：① **人话直写与模型推断分流**：讨论任务书时，用户明确说出的结论仍由模型写入草稿「已定方向 / 待拍板」；模型自己的推断、额外边界或跨步骤规则变更严禁直写 `TASK.md`，统一写入 `.ccode/local/task-proposals/<工作区名>.json`（主对话与独立商量标签开场白同口径），采用/忽略/撤回状态旁路落 `<工作区名>.state.json`（不改模型原文件），由后端在 `project_config_lock` 内带 `expected_revision` CAS 套用或逆操作（`before` 不匹配零写入）；② **同锁历史快照与连续撤销**：新建独立模块 `src-tauri/src/task_drafts.rs`，每次经 Mesa 写任务书（播种、手动保存、冲突覆盖、采用、撤回、撤销）均在同一把锁内向 `.ccode/local/task-history/<工作区名>/` 存快照（每步封顶 50 份，超出仅裁剪自身目录最旧快照），右栏读取发现磁盘版本偏离末尾快照时自动补记 `external` 并仅轻微高亮最近一次差异，撤销携带当前 revision 走 CAS 且通过 `restored_from_seq` 锚点支持连续回退；③ **执行中版本与下轮草稿物理隔离**：焦点步骤有未合入活跃工作区且根下存在 `TASK.md` 时，右栏区分只读的「执行中的版本」（经校验已登记工作树与固定文件名的 `read_workspace_task_md` 读取）与可编辑的「下轮草稿」，修改草稿绝不触碰活跃工作区 `TASK.md`。

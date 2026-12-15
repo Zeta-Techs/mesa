@@ -13,6 +13,7 @@ import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from ".
 import { splitImageGenDirective } from "../chat-image-gen";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
+import { ResearchKickoffStatusCards } from "./KickoffHost";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
@@ -348,7 +349,8 @@ export default function ChatTimeline({
   // 工具落盘移交时原位保持展开，回合结束时也不强收用户正在看的那一轮。
   const [expandedCallIds, setExpandedCallIds] = useState<Set<string>>(() => new Set());
   const [researchStartActive, setResearchStartActive] = useState(false);
-  const emptyHasCard = showOverviewCard || researchStartActive;
+  const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
+  const emptyHasCard = showOverviewCard || researchStartActive || kickoffCardsActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -383,6 +385,12 @@ export default function ChatTimeline({
   return (
     <>
       {topBar}
+      <ResearchKickoffStatusCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        onActiveChange={setKickoffCardsActive}
+      />
       <div
         ref={scrollRef}
         onWheel={(e) => scrollController.onWheel(e.deltaY)}
@@ -455,7 +463,7 @@ export default function ChatTimeline({
                   onActiveChange={setResearchStartActive}
                 />
               )}
-              {showOverviewCard && !researchStartActive && <NewChatOverviewCard />}
+              {showOverviewCard && !researchStartActive && !kickoffCardsActive && <NewChatOverviewCard />}
             </div>
           )}
           {state === "idle" && messages.length === 0 ? (

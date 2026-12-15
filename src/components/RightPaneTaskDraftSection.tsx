@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FileText, MessageCircle, Pencil, RefreshCw } from "lucide-react";
+import { FileText, MessageCircle, Pencil, Play, RefreshCw } from "lucide-react";
 import { discussOpeningPrompt } from "../discuss-prompt";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, pathWithin, samePath } from "../path-utils";
 import { isSettingPlaceholder } from "../project-context";
+import { resolveSearchStepWorkspace } from "../research-checklist";
+import { deriveStepAdoptionDisplay } from "../research-signoff";
 import type { RunOverviewInput } from "../run-overview";
 import { isTaskMdStub } from "../step-decisions";
 import { useAppStore } from "../store";
@@ -25,8 +27,10 @@ import {
 } from "../task-draft-ops";
 import type { ProjectConfigDto, TaskDraftDto, WorkspaceDto } from "../types";
 import { useTaskDraftEditor } from "../use-task-draft-editor";
+import { useStepKickoff } from "../use-step-kickoff";
 import ChatMarkdown from "./ChatMarkdown";
 import { confirmDialog } from "./ConfirmDialog";
+import KickoffHost from "./KickoffHost";
 import { primaryActionClass, secondaryActionClass } from "./PageFrame";
 import TaskDraftConflictCompare from "./TaskDraftConflictCompare";
 import {
@@ -477,11 +481,46 @@ export default function RightPaneTaskDraftSection({
     return computeRecentSnapshotChanges(historySnap.previousText, readSnap.rawText);
   }, [historySnap, readSnap]);
 
+  const stepWs = useMemo(
+    () =>
+      focusStep
+        ? resolveSearchStepWorkspace(focusStep, workspaces, projectRoot, IS_WINDOWS)
+        : null,
+    [focusStep, workspaces, projectRoot],
+  );
+  const stepAdoption = useMemo(
+    () =>
+      focusStep
+        ? deriveStepAdoptionDisplay({
+            seedComplete: focusStep.seedComplete,
+            workspaceStatus: stepWs?.status ?? null,
+            mergedAt: stepWs?.mergedAt ?? null,
+          })
+        : "not_started",
+    [focusStep, stepWs],
+  );
+
+  const kickoff = useStepKickoff({
+    projectPath: projectRoot,
+    cfg,
+    workspaces,
+    background: true,
+    onKickoffSucceeded: () => {
+      if (focusStepRef.current) {
+        void loadDraftReadState(focusStepRef.current.name);
+      }
+    },
+  });
+
   if (!cfg || !focusStep) {
     return null;
   }
 
   const hasDualTabs = executingTaskMd !== null;
+  const canKickoffFocusStep =
+    !hasDualTabs &&
+    (stepAdoption === "not_started" ||
+      (stepAdoption === "active_worktree" && !loading && executingTaskMd === null));
   const effectiveTab: TaskbookViewTab = hasDualTabs ? viewTab : "draft";
   const latestHistoryEntry = historySnap?.entries[0] ?? null;
 
@@ -498,6 +537,7 @@ export default function RightPaneTaskDraftSection({
       }
     }
     hadExecutingForStepRef.current = null;
+    kickoff.closeS07();
     editor.resetEditorConflict();
     setEditSnap(null);
     setExpanded(false);
@@ -791,6 +831,17 @@ export default function RightPaneTaskDraftSection({
 
         {!editSnap && effectiveTab === "draft" && (
           <div className="flex flex-wrap items-center gap-1">
+            {canKickoffFocusStep && (
+              <button
+                type="button"
+                disabled={kickoff.startingIndex !== null}
+                onClick={() => void kickoff.openS07Choice({ stepName: focusStep.name })}
+                className="inline-flex items-center gap-1 rounded border border-cta-bd bg-cta/15 px-1.5 py-0.5 text-micro font-medium text-l1 hover:bg-cta/25 disabled:opacity-50"
+              >
+                <Play size={10} aria-hidden="true" />
+                开工
+              </button>
+            )}
             {onPrefillPrompt && (
               <button
                 type="button"
@@ -881,6 +932,8 @@ export default function RightPaneTaskDraftSection({
           </button>
         </div>
       )}
+
+      <KickoffHost controller={kickoff} compact />
 
       {effectiveTab === "executing" && executingTaskMd !== null ? (
         <div data-taskbook-executing-view="1" className="space-y-1.5">

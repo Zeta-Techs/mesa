@@ -66,6 +66,8 @@ import {
 import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFieldRow";
 import ZoteroImportPanel from "./ZoteroImportPanel";
+import KickoffHost from "./KickoffHost";
+import { useStepKickoff } from "../use-step-kickoff";
 
 const PRIMARY_TEMPLATE_ID_SET = new Set<string>(
   MAIN_CHAT_PRIMARY_STARTERS.map((item) => item.templateId),
@@ -271,6 +273,19 @@ export default function ResearchMainStartCard({
     }
     return map;
   }, [parsedSettings, answers]);
+
+  const kickoff = useStepKickoff({
+    projectPath: eligibleProject?.path ?? cwd ?? "",
+    project: eligibleProject,
+    background: true,
+    onKickoffSucceeded: () => {
+      setPreviewOpen(false);
+      setImportStage(null);
+      setImportCompleted(false);
+      setInvitation(null);
+      setFinished(true);
+    },
+  });
 
   if (!showCard || !eligibleProject) return null;
 
@@ -489,7 +504,12 @@ export default function ResearchMainStartCard({
       litSource: "search",
       workMode: "research",
     };
-    const step = cfg.steps[0] ?? inv.firstStep;
+    const step =
+      (inv.firstStep?.name
+        ? cfg.steps.find((s) => s.name === inv.firstStep?.name)
+        : undefined) ??
+      cfg.steps[0] ??
+      inv.firstStep;
     return { cfg, step };
   }
 
@@ -603,6 +623,19 @@ export default function ResearchMainStartCard({
                 </button>
                 <button
                   type="button"
+                  disabled={discussBusy || kickoff.startingIndex !== null}
+                  onClick={() =>
+                    void kickoff.openS07Choice({
+                      stepIndex: 0,
+                      stepName: invitation.firstStep?.name,
+                    })
+                  }
+                  className={secondaryActionClass}
+                >
+                  直接开始
+                </button>
+                <button
+                  type="button"
                   disabled={discussBusy}
                   onClick={() => {
                     setPreviewOpen(false);
@@ -616,6 +649,7 @@ export default function ResearchMainStartCard({
                   稍后
                 </button>
               </div>
+              <KickoffHost controller={kickoff} />
             </div>
             <TaskDraftInlineModal
               open={previewOpen}

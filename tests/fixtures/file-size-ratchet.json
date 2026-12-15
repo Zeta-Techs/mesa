@@ -76,7 +76,7 @@
     "src/components/ProjectAgentsView.tsx": 3000,
     "src/components/ProjectAssistantPanel.tsx": 2950,
     "src/components/ProjectFilesView.tsx": 3000,
-    "src/components/ProjectGroup.tsx": 2950,
+    "src/components/ProjectGroup.tsx": 2820,
     "src/components/ProjectTree.tsx": 4450,
     "src/components/ProjectUserTasksView.tsx": 3000,
     "src/components/ReaderOverlay.tsx": 3000,

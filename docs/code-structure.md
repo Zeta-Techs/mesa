@@ -33,9 +33,9 @@ pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列�
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
 components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2970 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
-components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、
+components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、主对话后台开工状态卡挂载（ResearchKickoffStatusCards，仅 UI 状态不写 CLI 会话文件）、
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
-components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts）
+components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a/T09）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试，「直接开始」经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
 components/ChatLiveTail.tsx # 聊天层高频流式热区（2026-12-11 从 ChatSurface / ChatTimeline 外抽）：独立承载 60fps 正文/思考双通道匀速放字、1s 耗时计时与 800ms 状态防抖，AI 每帧吐字不牵连 ChatSurface 与历史对话重画，支持原生通道工具后二次思考与前置正文并存
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
@@ -56,7 +56,7 @@ components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4700+ 
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
-components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，3000+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工确认 KickoffConfirmDialog、
+components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，2700+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工宿主 KickoffHost（useStepKickoff）、
                              # 资源发现与导入（discover_resources / import_human_deliverable / Zotero 进料）、恢复工作区、不使用研究流程（set_pipeline_opt_out）、任务包草稿
 components/ResearchOverlaysHost.tsx # 科研项目在项目群/文件/定时任务/成员页签下挂载项目设置抽屉、流程编辑器与历史记录的轻量宿主（替代旧 `<ProjectGroup surfaceHidden>`，零步骤与 Git 后台轮询）
 components/TaskCardsSection.tsx # 步骤卡（ProjectGroup）：一步的状态、继续 / 新开一轮 / 回头组（补料、跟进）、聊想法与方案研讨、接力（relay_prepare）、内置技能更新提示、
@@ -65,8 +65,9 @@ components/StepFlow.tsx    # 步骤内协同流程线（TaskCardsSection，6700+
                              # （to_fetch_progress）、学校图书馆下载（inst_browser_open）、Zotero / EndNote 进出、研究台账与项目知识、保存后可做；节点就绪口径在 step-node-actions.ts
 components/HumanTasksList.tsx # 人工事项清单与共享逻辑 useHumanTasks（KickoffConfirmDialog / StepFlow；OwnerStationPane 只取状态计数，`acceptDrops: false` 免得和嵌着的流程线重复接拖放）：勾选状态、拖文件交付（import_human_deliverable，扩展名分类与后端
                              # classify_extension 同口径）、检索结果固定落点 SEARCH_IMPORTS_DIR、RegisterOfferRow 顺手登记资源
-components/KickoffConfirmDialog.tsx # 开工确认弹层（ProjectGroup，1600+ 行）：读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
+components/KickoffConfirmDialog.tsx # 开工确认弹层（KickoffHost 唯一挂载，主对话 / 右栏 / ProjectGroup 共用，1600+ 行）：支持常规开工、缺 TASK.md 的「在原工作区补写任务书并继续」与已有会话的「继续原任务」三态（保留决策门、上游未保存门与研究工具预检），读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
                              # 上次花费、未提交改动软门、人工事项、技能与工具预检（ResearchToolPreflight / FigureVisionNotice）、上游验收提醒（research-acceptance.ts）
+components/KickoffHost.tsx  # 正式开工共用宿主与主对话后台开工状态卡（T09，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 挂载 KickoffHost，ChatTimeline 挂载 ResearchKickoffStatusCards）：原地渲染 S07 执行位置选择（「新对话执行」附步骤理由 /「继续原任务」/「在原工作区补写任务书并继续」/「稍后」）、TASK.md 写盘失败定位条（「打开工作区目录」reveal_in_folder +「重试补写」）、Portal 挂载 KickoffConfirmDialog，以及不写 CLI 会话文件的可收起 Mesa 状态卡（「进入对话」切到后台任务标签；tests/research-main-chat-kickoff-ui.test.ts）
 components/ResearchToolPreflight.tsx # 开工前只读检查本步技能与外部工具（research_tool_preflight）：全就绪一行小字，不就绪可就地分发；不拦开工的提醒只一行
 components/FigureVisionNotice.tsx # 开工弹层「技能」行下一行小字：步骤要拼图而所选模型看不了图（model_capabilities）时提醒，不拦开工
 components/StepSkillsChips.tsx # 步骤技能胶囊（KickoffConfirmDialog / PipelineEditor）：挂载 / 必需 / 可选、推荐 MCP 标记，可编辑时从已安装技能里选
@@ -219,7 +220,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
   components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03/T05 默认落「任务与清单」并同源消费 useResearchChecklist，顶部汇总与底部内联待获取列表统一锚定检索步读源与 R12 写根，步骤状态区分已采纳/独立副本进行中/归档未采纳/未开始，归档未采纳副本只读展示；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目/切步骤取消在途读写并丢弃迟到响应；T08a 挂载 RightPaneTaskDraftSection 承载焦点步骤任务书阅读与编辑）：承载科研项目的「任务与清单」与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
-  components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、模型提议裁决、改动历史与双版本标签区块（T08a / T08b，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘；焦点步骤活跃工作区根下存在 TASK.md 时展示「执行中的版本」（只读）与「下轮草稿」（可编辑且绝不改工作区 TASK.md）双标签；接入 TaskDraftProposalsHistory 展示模型提议裁决、改动历史与最近一次快照差异高亮，编辑保存经 use-task-draft-editor 走 CAS 并在冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-taskbook-history-ui.test.ts）
+  components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、开工、模型提议裁决、改动历史与双版本标签区块（T08a / T08b / T09，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘；焦点步骤未开工或活跃工作区缺 TASK.md 时提供「开工」按钮（经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话）；焦点步骤活跃工作区根下存在 TASK.md 时展示「执行中的版本」（只读）与「下轮草稿」（可编辑且绝不改工作区 TASK.md）双标签；接入 TaskDraftProposalsHistory 展示模型提议裁决、改动历史与最近一次快照差异高亮，编辑保存经 use-task-draft-editor 走 CAS 并在冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-taskbook-history-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
   components/TaskDraftProposalsHistory.tsx # 右栏任务书的最近一次改动行级轻微高亮条（TaskDraftRecentDiffStrip）、模型提议列表（原文与建议左右对照、逐条采用/忽略/撤回及损坏 JSON 报错重试）与可展开改动历史面板（显示来源、时间、提议理由并支持连续 CAS 撤销，T08b）
   components/TaskDraftConflictCompare.tsx # 任务书多窗口并发编辑冲突提示与左右按行差异对照组件（T08a / T08b，导出 TaskDraftSideBySideTable 供冲突对照与模型提议「原文 / 建议」对照共用）：复用 tool-activity.ts 的 lineDiff 并排标出差异，仅提供「用我的版本覆盖」（带最新磁盘 revision 走 CAS，再变则重进对照）与「放弃我的改动，载入磁盘版」，杜绝静默覆盖
   components/TaskDraftInlineModal.tsx # 步骤任务书（TASK.md）原地只读预览与内联编辑弹层（自 StepFlow 外抽，ResearchMainStartCard S04 只读预览与 StepFlow 内联编辑共用，T08a / T08b）：支持 Markdown/公式渲染、未保存关闭确认，并复用 use-task-draft-editor 共用保存与冲突对照状态机
@@ -572,7 +573,7 @@ pipeline-step-draft.ts     # 研究流程编辑器的步骤草稿与写回口径
                              #   lit-notes 工作区名或挂 lit-notes 技能的步骤；工作区没在跑时调用方写项目根 notes/excerpts.md）
   task-md.ts                 # TASK.md 拼装纯函数（项目根/产物目录绝对路径）；pipeline-start 再导出
 task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTaskMd 模板拼装与就地同步 upsert 共用）：zotero/endnote/folder 才有段（search/空＝默认从零系统检索，不必写），把检索步定性成「盘点＋查漏补缺」并立三条执行纪律、置于简报之前；upsertLitSourceSection 项目配置改文献来源后同步进已存任务书（内容文件一旦编辑就是快照，这段是改变检索性质的硬前提必须跟配置走；search 时删段、无变化原样返回不写盘）；upsertPendingSettingsSection「待确认的全局设定」跟项目规则走、已填的删掉（ProjectGroup / TaskCardsSection 消费；tests/task-md-lit-source.test.ts）
-  pipeline-start.ts          # 一键开步共享链路（renderTaskMd/gatherTaskMdExtras 单一出处，弹层预览与落盘共用）；
+  pipeline-start.ts          # 一键开步共享链路（renderTaskMd/gatherTaskMdExtras 单一出处，弹层预览与落盘共用；支持 existingWorkspace 在已有未合入工作区就地补写 TASK.md 并启动而不重复 create_workspace，写盘失败绝不启动 Agent 且报错附带工作树路径）；
                              # 工作区→终端交接单一出处 buildWorkspaceTerminalRequest（reuseKey 找回同工作区标签 +
                              # 无 prompt 时 resume 最近会话；步骤绑定换了 Agent 则不接回，见 keepWorkspaceResume）
   goal-run.ts                # 普通目标/「验收后写入」共享启动链（审计 §4.10）：prepareGoalRun 先拼上下文
@@ -612,6 +613,7 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
   discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、用户明确结论记进已定方向、模型自身推断/额外边界/跨步骤规则变更一律写进 .ccode/local/task-proposals/<工作区名>.json 由人采用才入任务书；支持独立商量标签与主对话原地讨论 surface="main-chat" 两种收尾指引及课题主题带入）、提议相对路径 draftProposalRelPath 与按步骤工作区名的提问方向 DISCUSS_FOCUS；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
   task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，带 source="seed" 写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤与活跃执行工作区定位（pickFocusTaskDraftStep / findActiveExecutingWorkspace）、简洁阅读摘要（summarizeTaskDraftForRead）及最近一次快照差异行提取（computeRecentSnapshotChanges）（tests/task-draft-ops.test.ts）
   use-task-draft-editor.ts   # 任务书草稿保存与多窗口 CAS 冲突处理共用 Hook（T08b，RightPaneTaskDraftSection 与 TaskDraftInlineModal 共用）：封装 expectedRevision 提交、冲突时最新磁盘版拉取、覆盖保存（source="override"）与切项目代次丢弃
+  use-step-kickoff.ts        # 科研步骤正式开工共用状态与动作 Hook（T09，自 ProjectGroup 外抽，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 共用）：模块级按「项目路径 + 步骤工作区名」在途表 coalesceStepKickoff 合并同 tick 双击不重复 create_workspace；开工前探测已有未合入工作区与 TASK.md / 可恢复会话（evaluateStepRecoveryProbe → deriveS07KickoffOptions）及按步骤类型生成「新对话执行」推荐理由（recommendNewChatReason）；主动补齐上游工作区健康探测以统一计算 unsavedUpstreamSteps，主对话/右栏确认后以 background: true 开后台标签留在主对话、登记仅存在于前端内存的可收起 Mesa 状态卡并刷新研究清单（tests/research-main-chat-kickoff-ui.test.ts）
   discuss-step-start.ts      # 商量对话回复里的「开始」点了 → 按复用键认项目与任务书、反查步骤，经 stepStartReq 让 StepFlow 打开开工确认（不替人开工）
   setting-choices.ts         # 模板全局设定的填写形态与主对话设定分区：短选项判定为点选（parseSettingLine）、选项白话说明与追问合并、四项文献来源 LIT_SOURCE_CHOICES、主对话首屏入口 MAIN_CHAT_PRIMARY_STARTERS、首屏四项/更多设定拆分 partitionMainChatSettings 与应用后讨论邀请 buildPostApplyInvitation（tests/setting-choices.test.ts）
   project-doctor.ts          # 项目体检前端纯逻辑：DoctorReport 类型、拦人的排前、goto 出口白话（gotoHint）、评审页已有入口的状态码（REVIEW_HANDLED_CODES）、

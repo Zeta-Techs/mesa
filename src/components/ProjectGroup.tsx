@@ -40,7 +40,8 @@ import ProjectUserTasksView from "./ProjectUserTasksView";
 import ProjectSettingsDrawer from "./ProjectSettingsDrawer";
 import SavePackForm from "./SavePackForm";
 import PackDraftsDialog from "./PackDraftsDialog";
-import KickoffConfirmDialog from "./KickoffConfirmDialog";
+import KickoffHost from "./KickoffHost";
+import { useStepKickoff } from "../use-step-kickoff";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import {
   Checkbox,
@@ -61,7 +62,6 @@ import { settingParts } from "../project-context";
 import { LIT_SOURCE_CHOICES, SETTING_NOTES, parseSettingLine } from "../setting-choices";
 import { loopHint, reworkPath, reworkWaiting, type ReworkDto } from "../step-loop";
 import { stepKind } from "../step-kind";
-import { startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
 import type { KickoffLaunch } from "../kickoff-launch";
 import { userWorkDirtyFiles } from "../git-status-groups";
 import {
@@ -76,12 +76,9 @@ import { stepperStatusText } from "../stepper-status";
 import { failureSnippet, latestRunFailure } from "../run-failure";
 import { latestStepSessionRun, stepSessionTail } from "../session-tail";
 import { pathWithin } from "../path-utils";
-import { unsavedUpstreamSteps } from "../kickoff-inputs";
 import { beginAskAi } from "./AskAiModal";
 import { importedScriptsNote } from "../task-packs";
 import { addPackToProject } from "../pack-add";
-import { FANOUT_STORAGE_PREFIX } from "../fan-out";
-import { openTerminalInTurn } from "../terminal-queue";
 import { toast } from "../toast";
 import {
   projectAgentPrefs,
@@ -599,12 +596,20 @@ export default function ProjectGroup({
   }
 
   // ===== 研究流程 strip =====
-  const [starting, setStarting] = useState<number | null>(null);
-  // 开工确认弹层（v3.64）：步进器大圆与卡片「开工」的唯一开工入口
-  const [kickoff, setKickoff] = useState<{
-    index: number;
-    originCardId: string | null;
-  } | null>(null);
+  const kickoff = useStepKickoff({
+    projectPath,
+    project,
+    cfg,
+    onCfgChange: setCfg,
+    workspaces,
+    health,
+    drift,
+    onRefresh,
+    onOpenTerminal,
+    onError,
+    background: false,
+    pageVisible,
+  });
   // 主仓未提交改动数（null = 非 git 仓库/读取失败）：卡片区提醒行用，进项目详情读一次不轮询
   const [mainDirty, setMainDirty] = useState<number | null>(null);
   const [stepMenu, setStepMenu] = useState<{
@@ -673,66 +678,10 @@ export default function ProjectGroup({
   const [packDrafts, setPackDrafts] = useState<"new" | "list" | null>(null);
   const [packDraftCount, setPackDraftCount] = useState(0);
 
-  /** 一键开步（§11.3 机制三）：invoke 链路在 pipeline-start.ts 与评审「开始下一步」共用，此处只管组件态。
-   *  v3.64 起「开工」为两步：先开 KickoffConfirmDialog（TASK.md 预览编辑，任务书草稿优先），
-   *  确认后本函数才执行建工作区链路；taskMdOverride = 弹层编辑区的最终内容 */
-  async function runStartStep(
-    index: number,
-    taskMdOverride?: string,
-    launch?: KickoffLaunch | null,
-    decisionPauseAcknowledged = false,
-    intakeBridge?: IntakeBridgeDecision,
-    fanOut = false,
-  ) {
-    if (!project || !cfg) return;
-    const step = cfg.steps[index];
-    setStarting(index);
-    try {
-      await startPipelineStep({
-        projectPath: project.path,
-        step,
-        cfg,
-        taskMdOverride,
-        decisionPauseAcknowledged,
-        launch,
-        intakeBridge,
-        fanOut,
-        onError,
-        // 分几路：各路标签依次开，收尾一路记进 localStorage，终端页数到各路做完标记后开
-        onOpenLanes: async (lanes, pending) => {
-          await onRefresh();
-          try {
-            localStorage.setItem(`${FANOUT_STORAGE_PREFIX}${pending.worktreePath}`, JSON.stringify(pending));
-          } catch {
-            /* 存不下就不自动开收尾，人在各路做完后自己开 */
-          }
-          useAppStore.getState().setPage("terminal");
-          let opened = 0;
-          for (const req of lanes) if (await openTerminalInTurn(req)) opened += 1;
-          toast(
-            opened === lanes.length
-              ? `「${step.name}」分成 ${lanes.length} 路同时做，各路做完 Mesa 会再开一路收尾。`
-              : `「${step.name}」分 ${lanes.length} 路，只开起来 ${opened} 路；没开的那几路到对话页重新开工这一步再勾分路。`,
-            opened === lanes.length ? "info" : "warning",
-          );
-        },
-        // 刷新先于跳终端：run 脚本写入在工作区行刷新之前，「运行脚本」菜单当次即可见
-        onOpenTerminal: async (ws, initialPrompt, opts) => {
-          await onRefresh();
-          onOpenTerminal(ws, initialPrompt, opts);
-        },
-      });
-    } catch (reason) {
-      onError(String(reason));
-    } finally {
-      setStarting(null);
-    }
-  }
-
-  /** 「开工」第一步：打开确认弹层（originCardId = 卡片开工的出处卡；步进器大圆为 null） */
+  /** 「开工」第一步：经共用开工宿主打开确认弹层（originCardId = 卡片开工的出处卡；步进器大圆为 null） */
   function startStep(index: number, originCardId: string | null = null) {
     if (!project || !cfg) return;
-    setKickoff({ index, originCardId });
+    kickoff.startStep(index, originCardId);
   }
 
   async function restoreWs(ws: WorkspaceDto) {
@@ -1555,7 +1504,6 @@ export default function ProjectGroup({
       setEditorOpen(false);
       setSettingsOpen(false);
       setHistoryOpen(false);
-      setKickoff(null);
       return;
     }
     if (!becameVisible || focusStepKey === null) return;
@@ -2068,7 +2016,7 @@ export default function ProjectGroup({
                         }
                         circleLabel={`${step.name}：${statusLabel}`}
                         circleDisabled={false}
-                        pulsing={starting === i}
+                        pulsing={kickoff.startingIndex === i}
                         selected={selected}
                         onCircleClick={() => onCircleClick(i)}
                       />
@@ -2776,40 +2724,7 @@ export default function ProjectGroup({
         />
       )}
       <ZoteroLibraryModal controller={zotero} />
-      {/* 开工确认弹层：确认后才走建工作区链路（runStartStep） */}
-      {kickoff && project && cfg && cfg.steps[kickoff.index] && (
-        <KickoffConfirmDialog
-          projectPath={project.path}
-          step={cfg.steps[kickoff.index]}
-          cfg={cfg}
-          taskBindings={project.taskBindings ?? null}
-          defaultPresets={project.defaultPresets ?? null}
-          {...projectAgentPrefs(project)}
-          originCardId={kickoff.originCardId}
-          busy={starting !== null}
-          onCancel={() => setKickoff(null)}
-          onConfirm={(taskMd, launch, decisionPauseAcknowledged, intake, fanOut) => {
-            const index = kickoff.index;
-            setKickoff(null);
-            void runStartStep(index, taskMd, launch, decisionPauseAcknowledged, intake, fanOut);
-          }}
-          onCfgChange={(next) => setCfg(next)}
-          unsavedUpstream={unsavedUpstreamSteps(cfg.steps, kickoff.index, (i) => {
-            const st = statusAt(i);
-            return st ? { key: st.key, worktreePath: st.ws?.worktreePath ?? null } : null;
-          })}
-          onOpenUpstreamReview={(upstream) => {
-            setKickoff(null);
-            setWorkspaceReviewRequest({
-              worktreePath: upstream.worktreePath,
-              runId: runIdForPath(terminalRunInputs, upstream.worktreePath, IS_WINDOWS),
-              action: upstream.status === "blocked" ? "resolve-conflict" : undefined,
-              requestId: crypto.randomUUID(),
-            });
-            setPage("terminal");
-          }}
-        />
-      )}
+      <KickoffHost controller={kickoff} />
     </section>
   );
 }

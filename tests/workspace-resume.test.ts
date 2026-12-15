@@ -196,3 +196,18 @@ test("去终端看看 / 回答：这一步有对话还在跑时认出它（交�
   assert.deepEqual(pickLiveWorkspaceSession(sessions, "lit-search", "/repo/"), { agentId: "claude-code", sessionId: "s-live" });
   assert.equal(pickLiveWorkspaceSession([session({ sessionId: "s-old" })], "lit-search", "/repo"), null);
 });
+
+test("Windows 路径方言：盘符大小写与正反斜杠差异通过 isWindows=true 统一匹配", () => {
+  const winSess = [
+    session({ sessionId: "s-win", projectPath: "C:\\Users\\Alice\\Repo\\" }),
+    session({ sessionId: "s-win-live", projectPath: "c:/users/alice/repo", live: true }),
+  ];
+  assert.deepEqual(
+    pickLiveWorkspaceSession(winSess, "lit-search", "C:/Users/Alice/Repo", true),
+    { agentId: "claude-code", sessionId: "s-win-live" },
+  );
+  assert.deepEqual(
+    pickWorkspaceResume([winSess[0]!], "lit-search", "c:\\users\\alice\\repo", true),
+    { agentId: "claude-code", sessionId: "s-win" },
+  );
+});

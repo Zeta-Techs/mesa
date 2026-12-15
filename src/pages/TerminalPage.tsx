@@ -3548,6 +3548,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             : [...prev, splitTargetId],
         );
         setFocusedPaneId(splitTargetId);
+      } else if (pt.background && prevActiveId && tabId && prevActiveId !== tabId) {
+        setActiveId(prevActiveId);
       } else if (pt.resumeLazy && prevActiveId && prevActiveId !== tabId) {
         dropBlankAfterOpenRef.current = prevActiveId;
       }

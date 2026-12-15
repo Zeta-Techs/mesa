@@ -66,7 +66,7 @@ const bundled = await build({
         b.onLoad({ filter: /.*/, namespace: "urlstub" }, () => ({ loader: "js", contents: "export default ''" }));
         b.onResolve({ filter: /\.svg\?raw$/ }, (a) => ({ path: a.path, namespace: "svgraw" }));
         b.onLoad({ filter: /.*/, namespace: "svgraw" }, () => ({ loader: "js", contents: `export default "<svg></svg>"` }));
-        b.onResolve({ filter: /ConfirmDialog$/ }, (a) => ({ path: a.path, namespace: "confirmstub" }));
+        b.onResolve({ filter: /\/ConfirmDialog$/ }, (a) => ({ path: a.path, namespace: "confirmstub" }));
         b.onLoad({ filter: /.*/, namespace: "confirmstub" }, () => ({
           loader: "js",
           contents: `
