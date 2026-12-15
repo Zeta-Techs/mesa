@@ -216,7 +216,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
-  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03 默认落「任务与清单」并同源消费 useResearchChecklist）：承载科研项目的「任务与清单」（顶部「等你处理」事项组汇总、「开始研究」快捷入口及 R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
+  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03 默认落「任务与清单」并同源消费 useResearchChecklist；T04a 待确认文献原地开 PendingConfirmModal 且点 PDF 走聊天右栏文件）：承载科研项目的「任务与清单」（顶部「等你处理」事项组汇总、「开始研究」快捷入口及 R12 已保存步骤台账锚定项目根）与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
   components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」事项组按钮（T03，2026-12-15）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
   components/HostJobsPanel.tsx # 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点导入体检、CLI 路径漂移自检及可选限流恢复票据面板（T03 自 WorkspaceFlowStrip 外抽，2026-12-15）：非科研项目挂在顶部工作指引展开区，科研项目挂在右栏「后台任务」
   components/WorkspaceFlowStrip.tsx # 运行页顶部工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14；T03 收起科研常驻条）：编程与日常目标项目保留折叠式工作指引、智能新开建议、限流恢复票据与 HostJobsPanel；科研项目常态不渲染，仅在存在限流票据、运行/异常长作业或边算边写隔离需确认时显示单行提示直达右栏「后台任务」
@@ -430,8 +430,9 @@ components/WatchRunReview.tsx  # 定时雷达单次运行评审（WorkspaceRevie
   components/HandbackPanels.tsx # 定稿步「打开清单 / 打开填写」展开的面板：许可清单一篇一行（文章页、状态下拉即存、原图文件夹），投稿声明一节一框离开即存
 components/ResearchToolFields.tsx  # 步骤编辑器里的科研工具下拉组（PipelineEditor 唯一消费者）：稿件载体/文献库等 select（Zotero 与 EndNote 二选一的白话说明在此），字段表与默认值单一出处 research-tool-fields.ts / research-tools.ts；折叠态已选过非默认交付自动展开，不把既有选择藏起来（tests/research-tool-ui.test.ts 经 PipelineEditor）
 components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板更新」：选模板 → 每步列改了哪几项、看差异（中文字段、不露 JSON）→ 勾选换成新版只改草稿，保存才写进项目（tests/template-upgrade-ui.test.ts）
-  components/PendingConfirmList.tsx # 检索步文献清单：待确认纳入/排除、已纳入移出、已排除恢复；行上现查 IF/分区/TOP；
+  components/PendingConfirmList.tsx # 检索步文献清单：待确认纳入/排除/原地一键撤销、已纳入移出、已排除恢复；行上现查 IF/分区/TOP；支持 beforeWrite 写入前目标重验与切项目迟到响应丢弃；
                              #   综述回路三期：清单里有人标过类型时，作者行后加类型小标签（点一下综述→研究论文→其他），只改 included.json 的 kind（patchIncludedKind）
+  components/PendingConfirmModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「文献清单 · 核对待确认篇目」大窗组件（T04a，2026-12-15）：统一封装 Modal、PendingConfirmList、批量纳入页脚与 useHumanTasks 自动勾选，支持 loadPendingConfirmTarget 实时目标解析、切项目自动关窗及写入前重验
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
 components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：二审/三审展示上一轮逐条验改清单（已核勾选、直跳改动 Diff、未改好一键退回），本轮批注支持结构化卡片清单与纯文本切换、行内编辑/删除、点击跳回原文，底部凸显「换一家模型干净改」
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
@@ -741,7 +742,7 @@ document-html.ts           # DOMPurify 文档清洗：sanitizeDocumentHtml（md 
   task-cards.ts              # 任务卡纯逻辑：按步骤分桶/卡片排序/会话按卡分组/卡片 kind（idea 想法卡 / draft 讨论卡）过滤；
                              # 「＋ 话题」占位按当前步骤给例子（ideaTopicPlaceholder，综述大纲不写对照实验）
                              # （tests/task-cards.test.ts）
-  step-flow.ts               # 步骤内协同流程线纯逻辑：种子→before→agent→during→after→评审节点链
+  step-flow.ts               # 步骤内协同流程线与步骤运行态推导纯逻辑：种子→before→agent→during→after→评审节点链，deriveStepStatus / stepStatusToRunStatus / resolvePendingConfirmStepTarget 供项目页（ProjectGroup / StepFlow）与聊天页原地文献清单共用
   step-next-actions.ts       # 步骤收尾「下一步建议」导航卡纯逻辑（.ccode/next-actions.json 解析、主线动作随状态切换、优先补全文匹配）
 citation-style-choice.ts   # 流程线「更换引用样式」纯逻辑（StepFlow 唯一消费）：样式族闭集（编号方括号/编号上标/作者-年）与各形 ask 文案、按期刊重排指令（先读作者须知再对照 references.bib 里该刊近作，不一致停下来问不猜）、styleFamilyOf 按 csl 判定核对换的样式落没落、target-journal.md 读写与「沿用已定」唯一来源 parseTargetJournal、topJournals；旧任务名「填写引用样式」照认（isCitationStyleTask，step-node-actions 也用）。格式只在定稿步定，起草步固定编号制（tests/citation-style-choice.test.ts）
 step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 消费；从组件里 190 行 switch 抽出——「给不给入口」是行为不是版式，改错用户只看到按钮消失不报错，付费墙/EndNote 入口都这么坏过）：stepNodeAction 按节点 kind 走有序判据——去笔记夹、资料库同步刻意排在就绪门之前（未就绪按钮在但灰着占位，普通 after 事项未就绪干脆不出现，重排会抹掉这层语义）；stepNodeReady 就绪口径三处共用（给入口/压暗/说明文字），分叉会出现压暗行里躺着可点按钮；文献类交付（落点 papers/）统一引到「文献与数据」按来源高亮进料口；行内点选与域稿不交文件、AI 写好人来填的给「打开/交给 AI」（2026-10-24）（tests/step-node-actions.test.ts）

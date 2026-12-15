@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildStepFlow,
   demoReadPaperResource,
+  deriveStepStatus,
   discussChatLabel,
   doiFromToFetchUrl,
   isEndnoteTaskTitle,
@@ -10,8 +11,10 @@ import {
   isToFetchSkipped,
   missingToFetchCount,
   parseToFetchItems,
+  resolvePendingConfirmStepTarget,
   reviewActionVisible,
   pickDiscussResume,
+  stepStatusToRunStatus,
   stripOptionalTitlePrefix,
   recalledToFetchDone,
   rememberToFetchDone,
@@ -20,7 +23,7 @@ import {
   toFetchSavedCount,
   toFetchSkippedCount,
 } from "../src/step-flow.ts";
-import type { HumanTaskStateDto, ProjectStepDto } from "../src/types.ts";
+import type { HumanTaskStateDto, ProjectStepDto, WorkspaceDto, WorkspaceHealthDto } from "../src/types.ts";
 
 function ht(partial: Partial<HumanTaskStateDto>): HumanTaskStateDto {
   return {
@@ -696,4 +699,111 @@ test("待获取清单跳过/仅摘要：支持本机跳过集与 [跳过]/[仅�
   // 后来如果第 1 条的 PDF 落进了 papers/，自动算已存，不再算跳过
   assert.equal(toFetchSkippedCount(items, { 1: "Mega Review.pdf" }, skipped), 1);
   assert.equal(missingToFetchCount(md, { 1: "Mega Review.pdf" }, skipped), 1);
+});
+
+test("deriveStepStatus / resolvePendingConfirmStepTarget：项目页与聊天页共用同一推导，区分未保存与已保存的 commitToProject 和 dataWs", () => {
+  const searchStep: ProjectStepDto = {
+    name: "文献检索与筛选",
+    workspaceName: "lit-search",
+    prompt: "检索并筛选",
+    humanTasks: [{ title: "核对待确认篇目", timing: "after" }],
+  };
+  const baseWs: WorkspaceDto = {
+    id: "ws-1",
+    repoPath: "/proj/a",
+    repoName: "A",
+    name: "lit-search",
+    branch: "mesa/lit-search",
+    worktreePath: "/proj/a/.worktrees/lit-search",
+    baseBranch: "main",
+    portBase: 18000,
+    status: "active",
+    createdAt: "2026-12-14T00:00:00Z",
+    archivedAt: null,
+    mergedAt: null,
+    staleUpstream: null,
+    setupResult: null,
+  };
+  const cleanHealth: WorkspaceHealthDto = {
+    uncommitted: false,
+    ahead: 0,
+    behind: 0,
+    conflict: false,
+    conflictFiles: [],
+    mainOffBase: false,
+    mainDirty: false,
+    staleBase: false,
+    readyToMerge: false,
+  };
+
+  // 1. 活跃未合入（ahead > 0 待评审）：runStatus = "review"，commitToProject = false，dataWs 指向活跃副本
+  const activeTarget = resolvePendingConfirmStepTarget({
+    projectRoot: "/proj/a",
+    steps: [searchStep],
+    workspaces: [baseWs],
+    health: { "ws-1": { ...cleanHealth, ahead: 1, readyToMerge: true } },
+  });
+  assert.equal(activeTarget?.runStatus, "review");
+  assert.equal(activeTarget?.commitToProject, false);
+  assert.equal(activeTarget?.dataWs?.worktreePath, baseWs.worktreePath);
+  assert.equal(activeTarget?.pendingTaskTitle, "核对待确认篇目");
+
+  // 2. 已保存保留副本（status=active, mergedAt!=null, ahead=0, uncommitted=false）：runStatus = "done"，commitToProject = true，dataWs = undefined
+  const savedKeepWs: WorkspaceDto = { ...baseWs, mergedAt: "2026-12-14T09:00:00Z" };
+  const savedKeepTarget = resolvePendingConfirmStepTarget({
+    projectRoot: "/proj/a",
+    steps: [searchStep],
+    workspaces: [savedKeepWs],
+    health: { "ws-1": cleanHealth },
+  });
+  assert.equal(savedKeepTarget?.runStatus, "done");
+  assert.equal(savedKeepTarget?.commitToProject, true);
+  assert.equal(savedKeepTarget?.dataWs, undefined);
+
+  // 3. 已保存保留副本里开启新一轮且产生了新改动（uncommitted=true）：回到 active，commitToProject = false，dataWs 重新指向该活跃副本
+  const newRoundTarget = resolvePendingConfirmStepTarget({
+    projectRoot: "/proj/a",
+    steps: [searchStep],
+    workspaces: [savedKeepWs],
+    health: { "ws-1": { ...cleanHealth, uncommitted: true } },
+  });
+  assert.equal(newRoundTarget?.runStatus, "active");
+  assert.equal(newRoundTarget?.commitToProject, false);
+  assert.equal(newRoundTarget?.dataWs?.id, "ws-1");
+
+  // 4. 已保存并归档（status=archived, mergedAt!=null）：runStatus = "done"，commitToProject = true，dataWs = undefined
+  const savedArchivedWs: WorkspaceDto = {
+    ...baseWs,
+    status: "archived",
+    mergedAt: "2026-12-14T10:00:00Z",
+    archivedAt: "2026-12-14T10:05:00Z",
+  };
+  const savedArchivedTarget = resolvePendingConfirmStepTarget({
+    projectRoot: "/proj/a",
+    steps: [searchStep],
+    workspaces: [savedArchivedWs],
+    health: {},
+  });
+  assert.equal(savedArchivedTarget?.runStatus, "done");
+  assert.equal(savedArchivedTarget?.commitToProject, true);
+  assert.equal(savedArchivedTarget?.dataWs, undefined);
+
+  // 5. 归档未采纳（status=archived, mergedAt=null）：runStatus = "pending"，commitToProject = false，dataWs = undefined
+  const archivedUnadoptedWs: WorkspaceDto = {
+    ...baseWs,
+    status: "archived",
+    mergedAt: null,
+    archivedAt: "2026-12-14T11:00:00Z",
+  };
+  const unadoptedSt = deriveStepStatus(searchStep, [archivedUnadoptedWs], {});
+  assert.equal(stepStatusToRunStatus(unadoptedSt.key), "pending");
+  const unadoptedTarget = resolvePendingConfirmStepTarget({
+    projectRoot: "/proj/a",
+    steps: [searchStep],
+    workspaces: [archivedUnadoptedWs],
+    health: {},
+  });
+  assert.equal(unadoptedTarget?.runStatus, "pending");
+  assert.equal(unadoptedTarget?.commitToProject, false);
+  assert.equal(unadoptedTarget?.dataWs, undefined);
 });

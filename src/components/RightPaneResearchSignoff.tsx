@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { openFileInWindow, resolveFileWindowTarget } from "../file-window-open";
 import { pathWithin, samePath } from "../path-utils";
 import type { CheckpointEntry } from "../turn-checkpoints";
 import { IS_WINDOWS } from "../hotkeys";
@@ -35,9 +36,14 @@ import {
 } from "../research-signoff";
 import { toast } from "../toast";
 import { useAppStore } from "../store";
-import { isPaywallTaskTitle, isPendingConfirmTaskTitle } from "../step-flow";
+import {
+  isPaywallTaskTitle,
+  isPendingConfirmTaskTitle,
+  type PendingConfirmStepTarget,
+} from "../step-flow";
 import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-checklist";
 import { buildGuidanceCard } from "../workspace-flow";
+import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
@@ -122,6 +128,36 @@ export default function RightPaneResearchSignoff({
   const [selectedCheckIds, setSelectedCheckIds] = useState<ReadonlySet<string>>(() => new Set());
   const [reworkNote, setReworkNote] = useState("");
   const [adopting, setAdopting] = useState(false);
+
+  // T04a：主对话原地打开「待确认文献」大窗（不跳 workspaces 页，不发 stepListOpenReq）
+  const [pendingModalOpen, setPendingModalOpen] = useState(false);
+  const [pendingTarget, setPendingTarget] = useState<PendingConfirmStepTarget | null>(null);
+  const [pendingSyncTick, setPendingSyncTick] = useState(0);
+  const pendingOpenSeqRef = useRef(0);
+  const currentProjectRootRef = useRef(projectRoot);
+  currentProjectRootRef.current = projectRoot;
+  const currentPage = useAppStore((s) => s.page);
+  const prevPageRef = useRef(currentPage);
+
+  // 切换项目或卸载时立即关闭旧可写大窗并作废在途打开请求
+  useEffect(() => {
+    pendingOpenSeqRef.current += 1;
+    setPendingModalOpen(false);
+    setPendingTarget(null);
+    return () => {
+      pendingOpenSeqRef.current += 1;
+    };
+  }, [projectRoot]);
+
+  // 切走当前页面时立即关闭旧可写大窗
+  useEffect(() => {
+    if (prevPageRef.current !== currentPage) {
+      prevPageRef.current = currentPage;
+      pendingOpenSeqRef.current += 1;
+      setPendingModalOpen(false);
+      setPendingTarget(null);
+    }
+  }, [currentPage]);
 
   // 同屏单挂载互锁
   useEffect(() => {
@@ -394,8 +430,67 @@ export default function RightPaneResearchSignoff({
     cfgRead?.config.steps.findIndex((s) => (s.humanTasks ?? []).some((h) => match(h.title))) ?? -1;
   const pendingStepIndex = listStepIndex(isPendingConfirmTaskTitle);
   const paywallStepIndex = listStepIndex(isPaywallTaskTitle);
-  function openStepList(list: "pending" | "paywall") {
-    const stepIndex = list === "pending" ? pendingStepIndex : paywallStepIndex;
+
+  async function openPendingConfirmInPlace() {
+    const openingRoot = projectRoot;
+    const seq = ++pendingOpenSeqRef.current;
+    try {
+      const target = await loadPendingConfirmTarget(openingRoot);
+      if (seq !== pendingOpenSeqRef.current) return;
+      if (!samePath(currentProjectRootRef.current, openingRoot, IS_WINDOWS)) return;
+      if (!target) {
+        toast("当前项目未找到带待确认文献事项的检索步骤", "info");
+        return;
+      }
+      setPendingTarget(target);
+      setPendingModalOpen(true);
+    } catch (reason) {
+      if (seq !== pendingOpenSeqRef.current) return;
+      if (!samePath(currentProjectRootRef.current, openingRoot, IS_WINDOWS)) return;
+      toast(`读取待确认文献目标失败：${String(reason)}`, "error");
+    }
+  }
+
+  async function syncAfterPendingConfirmChange(expectedRoot: string) {
+    if (!samePath(currentProjectRootRef.current, expectedRoot, IS_WINDOWS)) return;
+    try {
+      const live = await loadPendingConfirmTarget(expectedRoot);
+      if (!samePath(currentProjectRootRef.current, expectedRoot, IS_WINDOWS) || !live) return;
+    } catch {
+      return;
+    }
+    void refreshChecklist();
+    void loadToFetchLedger();
+    useAppStore.getState().bumpHumanTasks();
+  }
+
+  function closePendingConfirmInPlace() {
+    const closingRoot = pendingTarget?.projectRoot ?? projectRoot;
+    setPendingModalOpen(false);
+    setPendingTarget(null);
+    setPendingSyncTick((t) => t + 1);
+    void syncAfterPendingConfirmChange(closingRoot);
+  }
+
+  async function openPdfInChatRightPane(pdfPath: string) {
+    const ownerRoot = pendingTarget?.projectRoot ?? projectRoot;
+    if (!samePath(currentProjectRootRef.current, ownerRoot, IS_WINDOWS)) return;
+    const absPath = /^(?:[a-zA-Z]:[\\/]|\/)/.test(pdfPath)
+      ? pdfPath
+      : `${ownerRoot.replace(/[\\/]+$/, "")}/${pdfPath.replace(/^[\\/]+/, "")}`;
+    const externalOpen = await invoke<boolean>("file_viewer_is_open").catch(() => false);
+    if (!samePath(currentProjectRootRef.current, ownerRoot, IS_WINDOWS)) return;
+    if (externalOpen) {
+      await openFileInWindow({ projectRoot: ownerRoot, path: absPath, from: "待确认的文献" });
+      return;
+    }
+    closePendingConfirmInPlace();
+    const { root, name } = resolveFileWindowTarget({ projectRoot: ownerRoot, path: absPath });
+    useAppStore.getState().setPreviewReq({ path: absPath, name, root });
+  }
+
+  function openStepList(list: "paywall") {
+    const stepIndex = paywallStepIndex;
     const step = cfgRead?.config.steps[stepIndex];
     if (!step) return;
     const store = useAppStore.getState();
@@ -498,8 +593,8 @@ export default function RightPaneResearchSignoff({
                 {(checklist.hasPendingTask || pendingStepIndex >= 0) && (
                   <button
                     type="button"
-                    onClick={() => openStepList("pending")}
-                    title="打开检索步的待确认文献大窗口：逐篇纳入或排除、看摘要、批量筛选"
+                    onClick={() => void openPendingConfirmInPlace()}
+                    title="原地打开检索步的待确认文献大窗口：逐篇纳入或排除、看摘要、批量筛选与一键撤销"
                     className="flex w-full items-center justify-between gap-2 rounded-md border border-field bg-canvas px-2.5 py-1.5 text-left text-micro text-l2 hover:bg-hover hover:text-l1"
                   >
                     <span className="inline-flex items-center gap-1.5 font-medium text-l1">
@@ -850,6 +945,16 @@ export default function RightPaneResearchSignoff({
           </div>
         </div>
       )}
+      <PendingConfirmModal
+        open={pendingModalOpen}
+        projectRoot={projectRoot}
+        target={pendingTarget}
+        refreshKey={`chat:${pendingSyncTick}`}
+        reverifyBeforeWrite
+        onOpenPdf={(path) => void openPdfInChatRightPane(path)}
+        onChanged={() => void syncAfterPendingConfirmChange(pendingTarget?.projectRoot ?? projectRoot)}
+        onClose={closePendingConfirmInPlace}
+      />
     </div>
   );
 }

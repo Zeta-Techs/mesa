@@ -151,6 +151,7 @@ import {
 } from "../academic-mcp";
 import { CARSI_URL, instOpenTarget, type FetchedFulltextDto } from "../inst-access";
 import PendingConfirmList, { type PendingConfirmHandle } from "./PendingConfirmList";
+import PendingConfirmModal from "./PendingConfirmModal";
 import ReviewDecisionList, {
   type ReviewDecisionMeta,
   type ReviewDecisionOpenFileReq,
@@ -1871,7 +1872,6 @@ export default function StepFlow({
   );
   const [pendingModalOpen, setPendingModalOpen] = useState(false);
   const [pendingModalSyncTick, setPendingModalSyncTick] = useState(0);
-  const pendingModalRef = useRef<PendingConfirmHandle>(null);
   const [paywallModalOpen, setPaywallModalOpen] = useState(false);
   const [paywallQuery, setPaywallQuery] = useState("");
   const [paywallOnlyMissing, setPaywallOnlyMissing] = useState(false);
@@ -6450,72 +6450,37 @@ export default function StepFlow({
           </div>
         </div>
       )}
+      <PendingConfirmModal
+        open={pendingModalOpen}
+        projectRoot={projectPath}
+        target={{
+          projectRoot: projectPath,
+          stepName: step.name,
+          workspaceName: step.workspaceName,
+          runStatus,
+          dataWs,
+          commitToProject: runStatus === "done",
+          pendingTaskTitle:
+            step.humanTasks?.find((h) => isPendingConfirmTaskTitle(h.title))?.title ?? null,
+        }}
+        refreshKey={`${ledgerRefreshKey}:${pendingModalSyncTick}`}
+        onMeta={setPendingMeta}
+        onOpenPdf={(path) =>
+          void showProjectFile({ projectRoot: projectPath, path, from: "待确认的文献" })
+        }
+        onChanged={() => {
+          onChanged?.();
+          void loadPaywallList();
+        }}
+        onClose={() => {
+          setPendingModalOpen(false);
+          setPendingModalSyncTick((t) => t + 1);
+          useAppStore.getState().setStepListOpenReq(null);
+        }}
+      />
       {typeof document !== "undefined" &&
         createPortal(
           <>
-            <Modal
-              open={pendingModalOpen}
-              size="xl"
-              overflow="hidden"
-              panelClassName="!max-w-[min(90vw,1080px)] h-[min(86vh,860px)]"
-              contentClassName="flex flex-1 flex-col overflow-hidden"
-              title="文献清单 · 核对待确认篇目"
-              description="支持关键词搜索、快捷筛选、按住 Shift 区间连选、原地看摘要与一键撤销；改动实时写入清单。"
-              onClose={() => {
-                setPendingModalOpen(false);
-                setPendingModalSyncTick((t) => t + 1);
-                useAppStore.getState().setStepListOpenReq(null);
-              }}
-              footer={
-                <>
-                  {pendingMeta.count > 0 && (
-                    <button
-                      type="button"
-                      disabled={pendingMeta.busy}
-                      onClick={() => pendingModalRef.current?.includeAll()}
-                      className={secondaryActionClass}
-                      title={`只把剩余 ${pendingMeta.count} 篇待确认改为纳入（已排除的篇目不受影响）`}
-                    >
-                      {pendingMeta.busy ? "纳入中…" : `纳入其余 ${pendingMeta.count} 篇待确认`}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingModalOpen(false);
-                      setPendingModalSyncTick((t) => t + 1);
-                      useAppStore.getState().setStepListOpenReq(null);
-                    }}
-                    className={primaryActionClass}
-                  >
-                    完成
-                  </button>
-                </>
-              }
-            >
-              {pendingModalOpen && (
-                <PendingConfirmList
-                  ref={pendingModalRef}
-                  fill
-                  onMeta={setPendingMeta}
-                  refreshKey={`${ledgerRefreshKey}:${pendingModalSyncTick}`}
-                  worktreePath={dataWs?.worktreePath}
-                  projectRoot={projectPath}
-                  commitToProject={runStatus === "done"}
-                  onOpenPdf={(path) =>
-                    void showProjectFile({ projectRoot: projectPath, path, from: "待确认的文献" })
-                  }
-                  onChanged={() => {
-                    onChanged?.();
-                    void loadPaywallList();
-                  }}
-                  onCleared={() => {
-                    const title = step.humanTasks?.find((h) => isPendingConfirmTaskTitle(h.title))?.title;
-                    if (title) void checkPendingConfirmIfOpen(title);
-                  }}
-                />
-              )}
-            </Modal>
             <Modal
               open={paywallModalOpen}
               size="xl"

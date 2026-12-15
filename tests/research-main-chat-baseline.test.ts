@@ -75,6 +75,7 @@ const compiledBundle = await build({
       export { default as WorkspaceFlowStrip } from "./src/components/WorkspaceFlowStrip";
       export { default as RightPaneTasks } from "./src/components/RightPaneTasks";
       export { default as PendingConfirmList } from "./src/components/PendingConfirmList";
+      export { default as PendingConfirmModal } from "./src/components/PendingConfirmModal";
       export { default as StepFlow } from "./src/components/StepFlow";
       export { default as ChatSurface } from "./src/components/ChatSurface";
     `,
@@ -222,6 +223,7 @@ function mountUiHarness(invokeImpl: (cmd: string, args: Record<string, unknown>)
     WorkspaceFlowStrip: mod.exports.WorkspaceFlowStrip,
     RightPaneTasks: mod.exports.RightPaneTasks,
     PendingConfirmList: mod.exports.PendingConfirmList,
+    PendingConfirmModal: mod.exports.PendingConfirmModal,
     StepFlow: mod.exports.StepFlow,
     ChatSurface: mod.exports.ChatSurface,
     setInvoke(next: (cmd: string, args: Record<string, unknown>) => Promise<unknown> | unknown) {
@@ -325,7 +327,7 @@ test("A01 数据基线：F3 工作区夹具构造同名「文献检索」步、�
 // 二、现状基线用例（必须全部通过，每条标明在哪个任务后改变）
 // ============================================================================
 
-test("【现状 · T04 后改变】右栏「待确认文献 / 待获取全文」按钮当前会设置 stepListOpenReq 并切到 workspaces 页", async () => {
+test("【现状 · T04b 后改变】右栏「待确认文献」已在 T04a 改为当前页原地开大窗；「待获取全文」按钮当前仍设置 stepListOpenReq 并切到 workspaces 页", async () => {
   const f1 = createF1ReviewFixture();
   const stub = f1.createTauriInvokeStub();
   const ui = mountUiHarness(stub.invoke);
@@ -346,28 +348,29 @@ test("【现状 · T04 后改变】右栏「待确认文献 / 待获取全文」
         }),
       );
     });
-    await ui.flush();
+    await ui.flush(4);
 
-    const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("任务与清单"),
-    )!;
-    await ui.act(async () => tasksTab.click());
-
+    // 1. T04a 已改变：「待确认文献」直接在当前聊天页原地打开大窗，不改 page、不发 stepListOpenReq
     const pendingBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("待确认文献"),
     )!;
     await ui.act(async () => pendingBtn.click());
+    await ui.flush(4);
 
     const afterPending = ui.useAppStore.getState();
-    assert.equal(afterPending.page, "workspaces");
-    assert.equal(afterPending.selectProjectReq, f1.projectRoot);
-    assert.equal(afterPending.stepListOpenReq?.projectRoot, f1.projectRoot);
-    assert.equal(afterPending.stepListOpenReq?.stepName, "文献检索与筛选");
-    assert.equal(afterPending.stepListOpenReq?.list, "pending");
-    assert.equal(afterPending.projectFocusReq?.focus, "step");
-    assert.equal(afterPending.projectFocusReq?.stepIndex, 0);
+    assert.equal(afterPending.page, "terminals");
+    assert.equal(afterPending.selectProjectReq, null);
+    assert.equal(afterPending.stepListOpenReq, null);
+    assert.equal(afterPending.projectFocusReq, null);
+    assert.match(ui.w.document.body.textContent ?? "", /文献清单 · 核对待确认篇目/);
 
-    ui.useAppStore.setState({ page: "terminals", stepListOpenReq: null });
+    const doneBtn = [...ui.w.document.body.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "完成",
+    )!;
+    await ui.act(async () => doneBtn.click());
+    await ui.flush(3);
+
+    // 2. 待 T04b 改变：「待获取全文」仍走 stepListOpenReq + setPage("workspaces")
     const paywallBtn = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("待获取全文"),
     )!;
@@ -375,8 +378,11 @@ test("【现状 · T04 后改变】右栏「待确认文献 / 待获取全文」
 
     const afterPaywall = ui.useAppStore.getState();
     assert.equal(afterPaywall.page, "workspaces");
+    assert.equal(afterPaywall.selectProjectReq, f1.projectRoot);
     assert.equal(afterPaywall.stepListOpenReq?.list, "paywall");
     assert.equal(afterPaywall.stepListOpenReq?.stepName, "文献检索与筛选");
+    assert.equal(afterPaywall.projectFocusReq?.focus, "step");
+    assert.equal(afterPaywall.projectFocusReq?.stepIndex, 0);
   } finally {
     await ui.cleanup();
     f1.cleanup();
@@ -1093,59 +1099,321 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
   }
 });
 
-test(
-  "【目标 · A06】主对话输入半句话后点待确认文献：原地开大窗不进 workspaces 页，筛选、纳入、撤销并关窗后保留会话、输入草稿与滚动位置",
-  { todo: "待 T04a 抽出待确认文献原地大窗并移除 setPage('workspaces') 跳转后转为必过" },
-  async () => {
-    const f1 = createF1ReviewFixture();
-    const stub = f1.createTauriInvokeStub();
-    const ui = mountUiHarness(stub.invoke);
-    try {
-      ui.useAppStore.setState({ page: "terminals", stepListOpenReq: null });
-      await ui.act(async () => {
-        ui.root.render(
+test("【T04a · A06】主对话输入半句话后点待确认文献：原地开大窗不进 workspaces 页，筛选、纳入、撤销、点开 PDF 进聊天右栏文件，关窗后保留输入草稿与滚动位置并刷新计数", async () => {
+  const f1 = createF1ReviewFixture();
+  const stub = f1.createTauriInvokeStub();
+  const ui = mountUiHarness(stub.invoke);
+  try {
+    ui.useAppStore.setState({
+      page: "terminals",
+      stepListOpenReq: null,
+      previewReq: null,
+      projectFilePane: null,
+    });
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(
+          "div",
+          null,
           ui.createElement(
             "div",
-            null,
-            ui.createElement("textarea", {
-              "aria-label": "主对话输入框",
-              defaultValue: "帮我先核对工业电流密度下的",
-            }),
-            ui.createElement(ui.RightPaneResearchSignoff, {
-              projectRoot: f1.projectRoot,
-              activeCwd: f1.projectRoot,
+            { "data-testid": "topbar" },
+            ui.createElement(ui.ResearchChecklistButton, {
+              cwd: f1.projectRoot,
               active: true,
+              onOpen: () => {},
             }),
           ),
+          ui.createElement("textarea", {
+            "aria-label": "主对话输入框",
+            defaultValue: "帮我先核对工业电流密度下的",
+          }),
+          ui.createElement(ui.RightPaneResearchSignoff, {
+            projectRoot: f1.projectRoot,
+            activeCwd: f1.projectRoot,
+            active: true,
+          }),
+        ),
+      );
+    });
+    await ui.flush(4);
+
+    const composer = ui.host.querySelector("textarea") as HTMLTextAreaElement;
+    ui.host.scrollTop = 240;
+
+    // 1. 先经顶栏「清单 3」定位到「任务与清单」，再点「待确认文献」原地打开大窗
+    const topChecklistBtn = ui.host.querySelector("[data-testid='topbar'] button") as HTMLButtonElement;
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    await ui.act(async () => topChecklistBtn.click());
+
+    const pendingBtn = [...ui.host.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("待确认文献"),
+    )!;
+    await ui.act(async () => pendingBtn.click());
+    await ui.flush(5);
+
+    assert.equal(ui.useAppStore.getState().page, "terminals", "点开待确认文献严禁切去 workspaces 页");
+    assert.equal(ui.useAppStore.getState().stepListOpenReq ?? null, null, "不应再投递绕行项目档案的 stepListOpenReq");
+    const dialog = () => ui.w.document.body.querySelector("[role='dialog']")!;
+    assert.match(dialog().textContent ?? "", /文献清单 · 核对待确认篇目/);
+    assert.match(dialog().textContent ?? "", /Borderline Alkaline NiMo Electrode Durability Candidate 01/);
+
+    // 2. 关键词筛选 → 逐篇纳入 → 一键撤销（验证磁盘 included.json 实时写入与回退）
+    const searchInput = [...dialog().querySelectorAll("input")].find((i) =>
+      i.placeholder.includes("搜标题"),
+    )!;
+    await ui.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(ui.w.HTMLInputElement.prototype, "value")!.set!;
+      setter.call(searchInput, "Candidate 01");
+      searchInput.dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+      searchInput.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
+    });
+    await ui.flush(2);
+    assert.match(dialog().textContent ?? "", /待确认 1 \/ 12/);
+
+    const includeOneBtn = [...dialog().querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "纳入",
+    )!;
+    await ui.act(async () => includeOneBtn.click());
+    await ui.flush(4);
+    assert.match(dialog().textContent ?? "", /✓ 已纳入/);
+    const jsonAbs = join(f1.searchWorktreePath, "papers", "included.json");
+    assert.equal(
+      parseIncludedRecords(readFileSync(jsonAbs, "utf8")).filter((r) => r.decision === "pending").length,
+      11,
+    );
+
+    const undoBtn = [...dialog().querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "撤销",
+    )!;
+    await ui.act(async () => undoBtn.click());
+    await ui.flush(4);
+    assert.equal(
+      parseIncludedRecords(readFileSync(jsonAbs, "utf8")).filter((r) => r.decision === "pending").length,
+      12,
+      "点撤销后应恢复回 12 篇待确认",
+    );
+
+    // 3. 重置筛选后从大窗点开已有 PDF：走聊天右栏 previewReq（文件模块），不切页、不写项目页 projectFilePane
+    const resetFilterBtn = [...dialog().querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("重置筛选"),
+    )!;
+    await ui.act(async () => resetFilterBtn.click());
+    await ui.flush(2);
+    const expandIncludedBtn = [...dialog().querySelectorAll("button")].find((b) =>
+      /展开其余|高确定性|边界篇优先/.test(b.textContent ?? ""),
+    );
+    if (expandIncludedBtn && (expandIncludedBtn.textContent ?? "").includes("边界篇优先")) {
+      await ui.act(async () => expandIncludedBtn.click());
+      await ui.flush(2);
+    }
+    const pdfTitleBtn = [...dialog().querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("Alkaline Non-Precious Catalyst Stability Study 001"),
+    )!;
+    await ui.act(async () => pdfTitleBtn.click());
+    await ui.flush(3);
+    assert.equal(ui.useAppStore.getState().page, "terminals", "从大窗点开 PDF 不得切去项目页");
+    assert.equal(ui.useAppStore.getState().projectFilePane ?? null, null);
+    assert.equal(ui.useAppStore.getState().previewReq?.name, "f1-inc-001.pdf");
+    assert.equal(ui.useAppStore.getState().previewReq?.root, f1.projectRoot);
+
+    // 4. 再次原地打开、纳入 1 篇后点「完成」关窗：保留输入草稿与滚动位置，顶栏与右栏计数同步刷新为 11 篇待确认
+    await ui.act(async () => pendingBtn.click());
+    await ui.flush(5);
+    const firstIncludeBtn = [...dialog().querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "纳入",
+    )!;
+    await ui.act(async () => firstIncludeBtn.click());
+    await ui.flush(4);
+    const finishBtn = [...dialog().querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "完成",
+    )!;
+    await ui.act(async () => finishBtn.click());
+    await ui.flush(5);
+
+    assert.equal(ui.useAppStore.getState().page, "terminals");
+    assert.equal(composer.value, "帮我先核对工业电流密度下的");
+    assert.equal(ui.host.scrollTop, 240);
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    assert.match(ui.host.textContent ?? "", /待确认文献11\s*篇/);
+    assert.match(ui.host.textContent ?? "", /还缺\s*9\s*篇/);
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
+
+test("【T04a · 共用组件与写入护栏】StepFlow 与聊天共用 PendingConfirmModal；未保存/已保存 commitToProject 精准分流；切项目关闭旧大窗且丢弃迟到响应零写入", async () => {
+  const f1 = createF1ReviewFixture();
+  const f3 = createF3WorkspacesFixture();
+  const f1Stub = f1.createTauriInvokeStub();
+  const ui1 = mountUiHarness(f1Stub.invoke);
+  try {
+    // 1. StepFlow（项目页）与 RightPaneResearchSignoff（聊天页）打开的是同一个 PendingConfirmModal 结构与勾选链路
+    ui1.useAppStore.setState({
+      page: "workspaces",
+      selectProjectReq: null,
+      projectFocusReq: null,
+      stepListOpenReq: { projectRoot: f1.projectRoot, stepName: f1.steps[0]!.name, list: "pending", token: 1 },
+    });
+    await ui1.act(async () => {
+      ui1.root.render(
+        ui1.createElement(ui1.StepFlow, {
+          projectPath: f1.projectRoot,
+          step: f1.steps[0]!,
+          ws: f1.searchWorkspace,
+          runStatus: "review",
+          hasDraft: false,
+          draft: { relPath: ".ccode/drafts/lit-search.md", exists: false, text: null },
+          onSeed() {},
+          onStart() {},
+        }),
+      );
+    });
+    await ui1.flush(6);
+    const stepFlowDialog = ui1.w.document.body.querySelector("[role='dialog']")!;
+    assert.match(stepFlowDialog.textContent ?? "", /文献清单 · 核对待确认篇目/);
+    assert.match(stepFlowDialog.textContent ?? "", /纳入其余 12 篇待确认/);
+    const closeStepFlowBtn = [...stepFlowDialog.querySelectorAll("button")].find(
+      (b) => (b.textContent ?? "").trim() === "完成",
+    )!;
+    await ui1.act(async () => closeStepFlowBtn.click());
+    await ui1.flush(2);
+
+    // 2. F3 未保存步骤（commitToProject=false）vs 已保存步骤（commitToProject=true）的写入根与自动提交行为
+    let activeCaseWs = f3.projectA.cases.activeUnmerged.workspace;
+    const commitCalls: Array<{ projectRoot: string; paths: string[] }> = [];
+    let gateWriteCheck: Promise<void> | null = null;
+    const ui3 = mountUiHarness(async (cmd, args) => {
+      const p = String(args.path ?? "");
+      if (cmd === "list_projects") return [f3.projectA.project, f3.projectB.project];
+      if (cmd === "read_project_config") {
+        if (gateWriteCheck) await gateWriteCheck;
+        return p.includes("项目 B")
+          ? structuredClone(f3.projectB.configRead)
+          : structuredClone(f3.projectA.configRead);
+      }
+      if (cmd === "list_workspaces") {
+        return [structuredClone(activeCaseWs), structuredClone(f3.projectB.activeWorkspace)];
+      }
+      if (cmd === "workspace_health") {
+        const id = String(args.id ?? "");
+        const isSaved = id === f3.projectA.cases.savedKeepCopy.workspace.id;
+        return {
+          uncommitted: false, ahead: isSaved ? 0 : 1, behind: 0, conflict: false, conflictFiles: [],
+          mainOffBase: false, mainDirty: false, staleBase: false, readyToMerge: !isSaved,
+        };
+      }
+      if (cmd === "workspace_drift") return null;
+      if (cmd === "list_dir" || cmd === "list_human_task_states") return [];
+      if (cmd === "journal_metrics_status") return { available: false, journalCount: 0 };
+      if (cmd === "read_research_ledger" || cmd === "read_file_preview") {
+        const abs = resolve(p);
+        if (!readFileSync(abs, "utf8")) return null;
+        return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-f3" };
+      }
+      if (cmd === "save_research_ledger") {
+        writeFileSync(resolve(p), String(args.content ?? args.text ?? ""), "utf8");
+        return "rev-f3-next";
+      }
+      if (cmd === "commit_project_ledger") {
+        commitCalls.push({ projectRoot: String(args.projectRoot), paths: (args.paths as string[]) ?? [] });
+        return null;
+      }
+      return null;
+    });
+    try {
+      // 2a. 未保存步骤（activeUnmerged）：只写工作区副本，不调用 commit_project_ledger，项目根哈希不变
+      await ui3.act(async () => {
+        ui3.root.render(
+          ui3.createElement(ui3.RightPaneResearchSignoff, {
+            projectRoot: f3.projectA.root, activeCwd: f3.projectA.root, active: true,
+          }),
         );
       });
-      await ui.flush(4);
-
-      const composer = ui.host.querySelector("textarea") as HTMLTextAreaElement;
-      ui.host.scrollTop = 240;
-
-      const tasksTab = [...ui.host.querySelectorAll("button")].find((b) =>
-        (b.textContent ?? "").includes("任务与清单"),
-      );
-      if (tasksTab) await ui.act(async () => tasksTab.click());
-
-      const pendingBtn = [...ui.host.querySelectorAll("button")].find((b) =>
-        (b.textContent ?? "").includes("待确认文献"),
+      await ui3.flush(4);
+      const openBtn = () => [...ui3.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("待确认文献"))!;
+      await ui3.act(async () => openBtn().click());
+      await ui3.flush(5);
+      const incBtn1 = [...ui3.w.document.body.querySelectorAll("[role='dialog'] button")].find(
+        (b) => (b.textContent ?? "").trim() === "纳入",
       )!;
-      await ui.act(async () => pendingBtn.click());
-      await ui.flush(4);
+      await ui3.act(async () => incBtn1.click());
+      await ui3.flush(4);
+      assert.equal(commitCalls.length, 0, "未保存步骤 commitToProject=false，不得自动向主仓提交台账");
+      assert.deepEqual(hashLedgerFiles(f3.projectA.root), f3.projectA.rootCorpus.initialHashes);
+      assert.notEqual(
+        hashLedgerFiles(f3.projectA.cases.activeUnmerged.workspace.worktreePath)["papers/included.json"],
+        f3.projectA.cases.activeUnmerged.corpus.initialHashes["papers/included.json"],
+      );
+      await ui3.act(async () =>
+        ([...ui3.w.document.body.querySelectorAll("[role='dialog'] button")].find((b) => (b.textContent ?? "").trim() === "完成")!).click(),
+      );
+      await ui3.flush(3);
 
-      assert.equal(ui.useAppStore.getState().page, "terminals", "点开待确认文献严禁切去 workspaces 页");
-      assert.equal(ui.useAppStore.getState().stepListOpenReq ?? null, null, "不应再投递绕行项目档案的 stepListOpenReq");
-      assert.match(ui.w.document.body.textContent ?? "", /Borderline Alkaline NiMo Electrode Durability Candidate 01/);
-      assert.equal(composer.value, "帮我先核对工业电流密度下的");
-      assert.equal(ui.host.scrollTop, 240);
+      // 2b. 已保存步骤（savedKeepCopy）：写项目根并触发 commit_project_ledger，旧保留副本哈希原封不动
+      activeCaseWs = f3.projectA.cases.savedKeepCopy.workspace;
+      await ui3.act(async () => openBtn().click());
+      await ui3.flush(5);
+      const incBtn2 = [...ui3.w.document.body.querySelectorAll("[role='dialog'] button")].find(
+        (b) => (b.textContent ?? "").trim() === "纳入",
+      )!;
+      await ui3.act(async () => incBtn2.click());
+      await ui3.flush(4);
+      assert.equal(commitCalls.length, 1, "已保存步骤 commitToProject=true，写后应自动提交项目根台账");
+      assert.equal(commitCalls[0]?.projectRoot, f3.projectA.root);
+      assert.deepEqual(
+        hashLedgerFiles(f3.projectA.cases.savedKeepCopy.workspace.worktreePath),
+        f3.projectA.cases.savedKeepCopy.corpus.initialHashes,
+      );
+
+      // 3. 切项目防误写：在项目 A 大窗里点击「纳入」触发写入前重验挂起期间切到项目 B，旧大窗立即关闭且迟到重验返回后零写入
+      const hashesABeforeSwitch = hashLedgerFiles(f3.projectA.root);
+      const hashesBBeforeSwitch = hashLedgerFiles(f3.projectB.activeWorkspace.worktreePath);
+      let releaseWriteCheck!: () => void;
+      gateWriteCheck = new Promise<void>((r) => {
+        releaseWriteCheck = r;
+      });
+      const incBtn3 = [...ui3.w.document.body.querySelectorAll("[role='dialog'] button")].find(
+        (b) => (b.textContent ?? "").trim() === "纳入",
+      )!;
+      await ui3.act(async () => {
+        incBtn3.click();
+      });
+      // 写入重验在途时切到项目 B：旧大窗必须立即关闭
+      gateWriteCheck = null;
+      await ui3.act(async () => {
+        ui3.root.render(
+          ui3.createElement(ui3.RightPaneResearchSignoff, {
+            projectRoot: f3.projectB.root, activeCwd: f3.projectB.root, active: true,
+          }),
+        );
+      });
+      await ui3.flush(3);
+      assert.equal(
+        ui3.w.document.body.querySelector("[role='dialog']:not(.ccode-exiting)"),
+        null,
+        "切项目后旧可写大窗应立即关闭",
+      );
+      await ui3.act(async () => {
+        releaseWriteCheck();
+      });
+      await ui3.flush(4);
+      assert.deepEqual(hashLedgerFiles(f3.projectA.root), hashesABeforeSwitch, "切项目后的迟到写入重验严禁再改写项目 A");
+      assert.deepEqual(
+        hashLedgerFiles(f3.projectB.activeWorkspace.worktreePath),
+        hashesBBeforeSwitch,
+        "切项目后的旧请求严禁串写项目 B",
+      );
     } finally {
-      await ui.cleanup();
-      f1.cleanup();
+      await ui3.cleanup();
     }
-  },
-);
+  } finally {
+    await ui1.cleanup();
+    f1.cleanup();
+    f3.cleanup();
+  }
+});
 
 test(
   "【目标 · A07】主对话原地打开待获取全文大窗并拖入 PDF：可按影响因子排序、看出版社、无自动登录购买，且独占拖放仲裁使聊天附件栏不出现该 PDF",

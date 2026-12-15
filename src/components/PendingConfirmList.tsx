@@ -57,7 +57,15 @@ import {
   newFirst,
   newRecordKeys,
 } from "../screening-review";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import { InlineNotice } from "./PageFrame";
+
+class StalePendingWriteAbort extends Error {
+  constructor() {
+    super("stale-pending-target");
+  }
+}
 
 /** 读台账：工作区优先、项目根兜底。走台账通道整份读——预览通道 256 KB 截断后
  *  这里曾把「文件太大」当成「文件不存在」，两百篇的清单显示「还没有 included.json」。 */
@@ -122,6 +130,12 @@ export default forwardRef<PendingConfirmHandle, {
   refreshKey?: string;
   /** 这一步已保存进项目、清单直接写项目根时为 true：每次改完把动到的台账提交进项目，免得项目一直是脏的 */
   commitToProject?: boolean;
+  /** 每次写入前向宿主重验当前项目与检索步写入目标；返回 false 时放弃本次写入 */
+  beforeWrite?: (ctx: {
+    projectRoot: string;
+    worktreePath: string | null;
+    writeRoot: string;
+  }) => Promise<boolean> | boolean;
 }>(function PendingConfirmList({
   worktreePath,
   projectRoot,
@@ -132,6 +146,7 @@ export default forwardRef<PendingConfirmHandle, {
   fill = false,
   refreshKey,
   commitToProject = false,
+  beforeWrite,
 }, ref) {
   const roots = [...new Set([worktreePath, projectRoot].filter((p): p is string => Boolean(p)))];
   const [error, setError] = useState<string | null>(null);
@@ -197,33 +212,37 @@ export default forwardRef<PendingConfirmHandle, {
   const [restoredHere, setRestoredHere] = useState<Set<string>>(new Set());
   // 这次动作写过项目根的哪些台账（commitToProject 时动作收尾一并提交）
   const touchedRef = useRef<Set<string>>(new Set());
+  const sessionEpochRef = useRef(0);
+  const loadedCacheKeyRef = useRef<string>(cached ? cacheKey : "");
+  const beforeWriteRef = useRef(beforeWrite);
+  beforeWriteRef.current = beforeWrite;
   const onClearedRef = useRef(onCleared);
   onClearedRef.current = onCleared;
   const recordsRef = useRef(records);
   recordsRef.current = records;
 
   async function load() {
+    const epoch = sessionEpochRef.current;
+    const targetCacheKey = cacheKey;
     setError(null);
     setSettled(new Map());
     setRemovedHere(new Set());
     setRestoredHere(new Set());
     const json = await readFirst(roots, "papers/included.json");
+    if (epoch !== sessionEpochRef.current) return;
     if (!json) {
+      loadedCacheKeyRef.current = targetCacheKey;
       setRecords([]);
       setError("还没有纳入清单，AI 筛完才有。");
       return;
     }
-    setJsonRoot(json.root);
-    setJsonText(json.file.text);
-    setJsonRevision(json.file.revision);
-    setRecords(parseIncludedRecords(json.file.text));
+    const parsed = parseIncludedRecords(json.file.text);
     const base = sameRoot(json.root, projectRoot)
       ? null
       : await readResearchLedger(projectRoot, "papers/included.json").catch(() => null);
-    setNewKeys(newRecordKeys(parseIncludedRecords(json.file.text), base && !base.truncated ? base.text : null));
+    if (epoch !== sessionEpochRef.current) return;
     const md = await readFirst([json.root, ...roots], "papers/included.md");
-    setMdText(md?.file.text ?? null);
-    setMdRevision(md?.file.revision ?? null);
+    if (epoch !== sessionEpochRef.current) return;
     const listed = await Promise.all(
       roots.map((dir) =>
         invoke<DirEntryDto[]>("list_dir", {
@@ -233,6 +252,7 @@ export default forwardRef<PendingConfirmHandle, {
         }).catch(() => [] as DirEntryDto[]),
       ),
     );
+    if (epoch !== sessionEpochRef.current) return;
     const pdfs: { name: string; path: string }[] = [];
     const seen = new Set<string>();
     for (const entries of listed) {
@@ -243,18 +263,27 @@ export default forwardRef<PendingConfirmHandle, {
         pdfs.push({ name: entry.name, path: entry.path });
       }
     }
+    loadedCacheKeyRef.current = targetCacheKey;
+    setJsonRoot(json.root);
+    setJsonText(json.file.text);
+    setJsonRevision(json.file.revision);
+    setRecords(parsed);
+    setNewKeys(newRecordKeys(parsed, base && !base.truncated ? base.text : null));
+    setMdText(md?.file.text ?? null);
+    setMdRevision(md?.file.revision ?? null);
     setPdfFiles(pdfs);
-    if (pendingConfirmCleared(parseIncludedRecords(json.file.text))) onClearedRef.current?.();
-    void loadMetrics(parseIncludedRecords(json.file.text));
+    if (pendingConfirmCleared(parsed)) onClearedRef.current?.();
+    void loadMetrics(parsed, epoch);
   }
 
-  async function loadMetrics(rows: IncludedRecord[]) {
+  async function loadMetrics(rows: IncludedRecord[], epoch = sessionEpochRef.current) {
     const needsRemote = rows.some(
       (row) => (!row.source || row.source === "待补") && Boolean(doiToken(row.id, row.url)),
     );
     if (needsRemote) setMetricsLoading(true);
     try {
       const status = await invoke<JournalMetricsStatusDto>("journal_metrics_status");
+      if (epoch !== sessionEpochRef.current) return;
       setMetricsReady(status.available);
       setMetricsAutoPreparing(Boolean(status.downloading));
       if (status.available) void checkMetricsUpdate();
@@ -279,14 +308,15 @@ export default forwardRef<PendingConfirmHandle, {
         const found = await invoke<(JournalMetricsDto | null)[]>("lookup_journal_metrics", {
           queries: pending.map((row) => row.query),
         });
+        if (epoch !== sessionEpochRef.current) return;
         rememberJournalMetrics(pending.map((row) => row.query), found);
         pending.forEach((row, index) => next.set(row.key, found[index] ?? null));
       }
       setMetrics(next);
     } catch {
-      setMetricsReady(null);
+      if (epoch === sessionEpochRef.current) setMetricsReady(null);
     } finally {
-      setMetricsLoading(false);
+      if (epoch === sessionEpochRef.current) setMetricsLoading(false);
     }
   }
 
@@ -320,11 +350,18 @@ export default forwardRef<PendingConfirmHandle, {
   }
 
   useEffect(() => {
+    sessionEpochRef.current += 1;
+    return () => {
+      sessionEpochRef.current += 1;
+    };
+  }, [worktreePath, projectRoot, commitToProject]);
+
+  useEffect(() => {
     void load();
   }, [worktreePath, projectRoot, refreshKey]);
 
   useEffect(() => {
-    if (records == null) return;
+    if (records == null || loadedCacheKeyRef.current !== cacheKey) return;
     pendingConfirmCache.set(cacheKey, {
       records,
       newKeys,
@@ -362,20 +399,45 @@ export default forwardRef<PendingConfirmHandle, {
     onMeta?.({ count: pending.length, busy: includingAll || busyKey != null });
   }, [pending.length, includingAll, busyKey]);
 
-  const sameRoot = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "");
+  const sameRoot = (a: string, b: string) => samePath(a, b, IS_WINDOWS);
+  async function assertWriteTargetValid(epoch: number) {
+    if (epoch !== sessionEpochRef.current) throw new StalePendingWriteAbort();
+    const validRoot =
+      sameRoot(jsonRoot, projectRoot) || (Boolean(worktreePath) && sameRoot(jsonRoot, worktreePath!));
+    if (!validRoot) throw new StalePendingWriteAbort();
+    if (beforeWriteRef.current) {
+      const ok = await beforeWriteRef.current({
+        projectRoot,
+        worktreePath: worktreePath ?? null,
+        writeRoot: jsonRoot,
+      });
+      if (!ok || epoch !== sessionEpochRef.current) throw new StalePendingWriteAbort();
+    }
+  }
   /** 写台账并记下写过哪份（只记写在项目根的） */
-  async function save(root: string, rel: string, text: string, revision: string): Promise<string> {
+  async function save(
+    root: string,
+    rel: string,
+    text: string,
+    revision: string,
+    epoch = sessionEpochRef.current,
+  ): Promise<string> {
+    if (epoch !== sessionEpochRef.current) throw new StalePendingWriteAbort();
     const next = await saveResearchLedger(root, rel, text, revision);
+    if (epoch !== sessionEpochRef.current) throw new StalePendingWriteAbort();
     if (sameRoot(root, projectRoot)) touchedRef.current.add(rel);
     return next;
   }
   /** 动作收尾：已保存的步骤把这次写过的台账提交进项目；失败只提示，不撤销已经做完的改动 */
-  async function commitTouched() {
+  async function commitTouched(epoch = sessionEpochRef.current) {
     const touched = [...touchedRef.current];
     touchedRef.current = new Set();
+    if (epoch !== sessionEpochRef.current) return;
     if (!commitToProject || touched.length === 0) return;
     const note = await commitProjectLedger(projectRoot, touched);
-    if (note) setError((prev) => (prev ? `${prev}${note}` : note));
+    if (note && epoch === sessionEpochRef.current) {
+      setError((prev) => (prev ? `${prev}${note}` : note));
+    }
   }
 
   async function appendImport(rows: IncludedRecord[]) {
@@ -413,7 +475,9 @@ export default forwardRef<PendingConfirmHandle, {
     command: "drop_fetch_line" | "drop_ris_record",
     rel: string,
     row: IncludedRecord,
+    epoch = sessionEpochRef.current,
   ): Promise<"ok" | "missing" | "failed"> {
+    if (epoch !== sessionEpochRef.current) throw new StalePendingWriteAbort();
     try {
       await invoke<boolean>(command, {
         path: researchAbsolutePath(jsonRoot, rel),
@@ -466,12 +530,14 @@ export default forwardRef<PendingConfirmHandle, {
 
   async function removeRow(row: IncludedRecord) {
     if (!jsonRevision) return;
+    const epoch = sessionEpochRef.current;
     const key = includedRecordKey(row);
     setBusyKey(key);
     setError(null);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = patchIncludedJson(jsonText, key, "excluded", removeReason(row.reason));
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       const nextRecords = parseIncludedRecords(nextJson);
@@ -487,36 +553,51 @@ export default forwardRef<PendingConfirmHandle, {
           patchIncludedMd(mdText, row.title, "excluded", includedMdLine(row)),
           parseIncludedRecords(nextJson),
         );
-        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision);
+        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision, epoch);
         setMdText(nextMd);
         setMdRevision(nextMdRev);
       }
       const dropped = await dropScreeningCopies([row]);
       const leftover = await leftoverNote(row);
       const bits = [dropped, leftover ?? ""].filter(Boolean);
-      if (bits.length > 0) setError(bits.join(""));
-      onChanged?.();
-      if (pendingConfirmCleared(nextRecords)) onClearedRef.current?.();
+      if (bits.length > 0 && epoch === sessionEpochRef.current) setError(bits.join(""));
+      if (epoch === sessionEpochRef.current) {
+        onChanged?.();
+        if (pendingConfirmCleared(nextRecords)) onClearedRef.current?.();
+      }
     } catch (reason) {
-      setError(String(reason));
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(String(reason));
+      }
     } finally {
-      await commitTouched();
-      setBusyKey(null);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setBusyKey(null);
     }
   }
 
-  async function restoreRow(row: IncludedRecord) {
+  async function restoreRow(row: IncludedRecord, fromSettledUndo = false) {
     if (!jsonRevision) return;
+    const epoch = sessionEpochRef.current;
     const key = includedRecordKey(row);
     setBusyKey(key);
     setError(null);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = patchIncludedJson(jsonText, key, "pending", restorePendingReason(row.reason));
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       setRecords(parseIncludedRecords(nextJson));
-      setRestoredHere((prev) => new Set(prev).add(key));
+      if (fromSettledUndo) {
+        setSettled((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Map(prev);
+          next.delete(key);
+          return next;
+        });
+      } else {
+        setRestoredHere((prev) => new Set(prev).add(key));
+      }
       setRemovedHere((prev) => {
         if (!prev.has(key)) return prev;
         const next = new Set(prev);
@@ -528,48 +609,59 @@ export default forwardRef<PendingConfirmHandle, {
           patchIncludedMd(mdText, row.title, "pending", includedMdLine(row)),
           parseIncludedRecords(nextJson),
         );
-        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision);
+        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision, epoch);
         setMdText(nextMd);
         setMdRevision(nextMdRev);
       }
-      onChanged?.();
+      if (fromSettledUndo && row.decision === "included") {
+        await dropScreeningCopies([row]);
+      }
+      if (epoch === sessionEpochRef.current) onChanged?.();
     } catch (reason) {
-      setError(String(reason));
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(String(reason));
+      }
     } finally {
-      await commitTouched();
-      setBusyKey(null);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setBusyKey(null);
     }
   }
 
   /** 改一篇的类型（综述回路三期 §7.1）：只写 included.json 的 kind，清单与 RIS 不变 */
   async function patchKind(row: IncludedRecord, kind: "review" | "research" | "other") {
     if (!jsonRevision) return;
+    const epoch = sessionEpochRef.current;
     const key = includedRecordKey(row);
     setBusyKey(key);
     setError(null);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = patchIncludedKind(jsonText, key, kind);
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       setRecords(parseIncludedRecords(nextJson));
     } catch (reason) {
-      setError(`改类型失败：${String(reason)}`);
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(`改类型失败：${String(reason)}`);
+      }
     } finally {
-      await commitTouched();
-      setBusyKey(null);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setBusyKey(null);
     }
   }
 
   async function confirmRow(row: IncludedRecord, decision: "included" | "excluded", fromUndoRemove = false) {
     if (!jsonRevision) return;
+    const epoch = sessionEpochRef.current;
     const key = includedRecordKey(row);
     setBusyKey(key);
     setError(null);
     const reason = confirmReason(decision, row.reason);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = patchIncludedJson(jsonText, key, decision, reason);
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       if (fromUndoRemove) {
@@ -585,10 +677,10 @@ export default forwardRef<PendingConfirmHandle, {
       setRecords(parseIncludedRecords(nextJson));
       if (mdText != null && mdRevision) {
         const nextMd = syncIncludedSummary(
-        patchIncludedMd(mdText, row.title, decision, includedMdLine(row)),
-        parseIncludedRecords(nextJson),
-      );
-        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision);
+          patchIncludedMd(mdText, row.title, decision, includedMdLine(row)),
+          parseIncludedRecords(nextJson),
+        );
+        const nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, mdRevision, epoch);
         setMdText(nextMd);
         setMdRevision(nextMdRev);
       }
@@ -596,21 +688,27 @@ export default forwardRef<PendingConfirmHandle, {
         await appendImport([row]);
         const fetch = await readFirst([jsonRoot, ...roots], "papers/to-fetch.md");
         if (!fetch?.file.revision) {
-          setError("已纳入，但没有可写入的 to-fetch.md，无法追加待获取。");
+          if (epoch === sessionEpochRef.current) {
+            setError("已纳入，但没有可写入的 to-fetch.md，无法追加待获取。");
+          }
         } else {
           const nextFetch = appendToFetchEntry(fetch.file.text, row);
           if (nextFetch !== fetch.file.text) {
-            await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision);
+            await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision, epoch);
           }
         }
       }
-      onChanged?.();
-      if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      if (epoch === sessionEpochRef.current) {
+        onChanged?.();
+        if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      }
     } catch (reason) {
-      setError(String(reason));
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(String(reason));
+      }
     } finally {
-      await commitTouched();
-      setBusyKey(null);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setBusyKey(null);
     }
   }
 
@@ -621,23 +719,25 @@ export default forwardRef<PendingConfirmHandle, {
     confirmBulkRemove = false,
   ) {
     if (!jsonRevision || rows.length === 0) return;
+    const epoch = sessionEpochRef.current;
     if (confirmBulkRemove && rows.length > 5) {
       const ok = await confirmDialog(
         `确定把选中的 ${rows.length} 篇已纳入文献移出清单吗？移出后会移到最下方的「已排除」，随时可以恢复；已有笔记和引文不动。`,
         { confirmText: `移出这 ${rows.length} 篇` },
       );
-      if (!ok) return;
+      if (!ok || epoch !== sessionEpochRef.current) return;
     }
     setIncludingAll(true);
     setError(null);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = patchIncludedJsonMany(
         jsonText,
         rows.map((row) => includedRecordKey(row)),
         decision,
         reasonFor,
       );
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       setRecords(parseIncludedRecords(nextJson));
@@ -649,7 +749,7 @@ export default forwardRef<PendingConfirmHandle, {
           nextMd = patchIncludedMd(nextMd, row.title, decision, includedMdLine(row));
         }
         nextMd = syncIncludedSummary(nextMd, parseIncludedRecords(nextJson));
-        nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, nextMdRev);
+        nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, nextMdRev, epoch);
         setMdText(nextMd);
         setMdRevision(nextMdRev);
       }
@@ -659,39 +759,47 @@ export default forwardRef<PendingConfirmHandle, {
           await appendImport(missing);
           const fetch = await readFirst([jsonRoot, ...roots], "papers/to-fetch.md");
           if (!fetch?.file.revision) {
-            setError("已纳入，但没有可写入的 to-fetch.md，缺 PDF 的篇目没进待获取。");
+            if (epoch === sessionEpochRef.current) {
+              setError("已纳入，但没有可写入的 to-fetch.md，缺 PDF 的篇目没进待获取。");
+            }
           } else {
             let nextFetch = fetch.file.text;
             for (const row of missing) nextFetch = appendToFetchEntry(nextFetch, row);
             if (nextFetch !== fetch.file.text) {
-              await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision);
+              await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision, epoch);
             }
           }
         }
       }
       if (decision === "excluded") {
         const note = await dropScreeningCopies(rows);
-        if (note) setError(note);
+        if (note && epoch === sessionEpochRef.current) setError(note);
       }
-      setPicked(new Set());
-      setPickedIncluded(new Set());
-      onChanged?.();
-      if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      if (epoch === sessionEpochRef.current) {
+        setPicked(new Set());
+        setPickedIncluded(new Set());
+        onChanged?.();
+        if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      }
     } catch (reason) {
-      setError(String(reason));
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(String(reason));
+      }
     } finally {
-      await commitTouched();
-      setIncludingAll(false);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setIncludingAll(false);
     }
   }
 
   async function includeAll() {
     if (!jsonRevision || pending.length === 0) return;
+    const epoch = sessionEpochRef.current;
     setIncludingAll(true);
     setError(null);
     try {
+      await assertWriteTargetValid(epoch);
       const nextJson = includeAllPendingJson(jsonText);
-      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision);
+      const nextJsonRev = await save(jsonRoot, "papers/included.json", nextJson, jsonRevision, epoch);
       setJsonText(nextJson);
       setJsonRevision(nextJsonRev);
       setRecords(parseIncludedRecords(nextJson));
@@ -703,7 +811,7 @@ export default forwardRef<PendingConfirmHandle, {
           nextMd = patchIncludedMd(nextMd, row.title, "included", includedMdLine(row));
         }
         nextMd = syncIncludedSummary(nextMd, parseIncludedRecords(nextJson));
-        nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, nextMdRev);
+        nextMdRev = await save(jsonRoot, "papers/included.md", nextMd, nextMdRev, epoch);
         setMdText(nextMd);
         setMdRevision(nextMdRev);
       }
@@ -712,26 +820,32 @@ export default forwardRef<PendingConfirmHandle, {
         await appendImport(missing);
         const fetch = await readFirst([jsonRoot, ...roots], "papers/to-fetch.md");
         if (!fetch?.file.revision) {
-          setError("已全部纳入，但没有可写入的 to-fetch.md，缺 PDF 的篇目没进待获取。");
+          if (epoch === sessionEpochRef.current) {
+            setError("已全部纳入，但没有可写入的 to-fetch.md，缺 PDF 的篇目没进待获取。");
+          }
         } else {
           let nextFetch = fetch.file.text;
           for (const row of missing) nextFetch = appendToFetchEntry(nextFetch, row);
           if (nextFetch !== fetch.file.text) {
-            await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision);
+            await save(fetch.root, "papers/to-fetch.md", nextFetch, fetch.file.revision, epoch);
           }
         }
       }
-      onChanged?.();
-      toast(
-        `已纳入其余 ${pending.length} 篇待确认${excluded.length > 0 ? `（已排除的 ${excluded.length} 篇未变动）` : ""}`,
-        "success",
-      );
-      if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      if (epoch === sessionEpochRef.current) {
+        onChanged?.();
+        toast(
+          `已纳入其余 ${pending.length} 篇待确认${excluded.length > 0 ? `（已排除的 ${excluded.length} 篇未变动）` : ""}`,
+          "success",
+        );
+        if (pendingConfirmCleared(parseIncludedRecords(nextJson))) onClearedRef.current?.();
+      }
     } catch (reason) {
-      setError(String(reason));
+      if (!(reason instanceof StalePendingWriteAbort) && epoch === sessionEpochRef.current) {
+        setError(String(reason));
+      }
     } finally {
-      await commitTouched();
-      setIncludingAll(false);
+      await commitTouched(epoch);
+      if (epoch === sessionEpochRef.current) setIncludingAll(false);
     }
   }
 
@@ -1269,6 +1383,15 @@ export default forwardRef<PendingConfirmHandle, {
                       className="rounded-sm border border-field px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
                     >
                       {busyKey === key ? "处理中…" : kept ? "改为排除" : "改为纳入"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyKey === key || includingAll}
+                      onClick={() => void restoreRow(row, true)}
+                      title="撤销本次判定，退回待确认"
+                      className="rounded-sm border border-field px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                    >
+                      撤销
                     </button>
                   </div>,
                   null,

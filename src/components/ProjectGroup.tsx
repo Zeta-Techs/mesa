@@ -66,7 +66,12 @@ import type { KickoffLaunch } from "../kickoff-launch";
 import { upsertLitSourceSection, upsertPendingSettingsSection } from "../task-md-sections";
 import { isTaskMdStub } from "../step-decisions";
 import { userWorkDirtyFiles } from "../git-status-groups";
-import { demoReadPaperResource } from "../step-flow";
+import {
+  demoReadPaperResource,
+  deriveStepStatus,
+  stepStatusToRunStatus,
+  type StepStatusKey,
+} from "../step-flow";
 import { useSkillProvides } from "../skill-slots.ts";
 import { stepAttention } from "../run-overview";
 import { stepperStatusText } from "../stepper-status";
@@ -88,8 +93,6 @@ import {
 } from "../project-agents";
 import {
   runIdForPath,
-  stepHeldActiveByAgent,
-  type RunOverviewInput,
 } from "../run-overview";
 import type {
   DiscoveredResourceDto,
@@ -281,15 +284,6 @@ function wsLastConfig(
   }
 }
 
-/** 步骤状态：从绑定工作区（steps[].workspaceName 匹配工作区名）的 health/drift 派生，纯展示无双状态机 */
-type StepStatusKey =
-  | "pending"
-  | "active"
-  | "review"
-  | "blocked"
-  | "done"
-  | "checking";
-
 /** 状态文字只进悬浮 tooltip（白话双层），圆上不再直接显示 */
 const STEP_STATUS_LABEL: Record<StepStatusKey, string> = {
   pending: "待开始",
@@ -315,48 +309,6 @@ function stepCircleClass(key: StepStatusKey): string {
   if (key === "active" || key === "checking") return "bg-cta";
   // 待开始：实心灰圆
   return "bg-l4";
-}
-
-function deriveStepStatus(
-  step: ProjectStepDto,
-  workspaces: WorkspaceDto[],
-  health: Record<string, WorkspaceHealthDto>,
-  drift: Record<string, WorkspaceDriftDto>,
-  liveInputs: RunOverviewInput[] = [],
-): { key: StepStatusKey; ws?: WorkspaceDto } {
-  const ws = workspaces.find((w) => w.name === step.workspaceName);
-  // 预置完成（示例课题检索步）：主仓已有产物、尚未建工作区 → 视为已完成。
-  // 真建了工作区后以工作区状态为准。
-  if (step.seedComplete && (!ws || ws.status === "archived")) {
-    return { key: "done", ws };
-  }
-  // 保存进项目后又归档（评审「保存并归档」）：成果已在项目里，算完成——原先判成待开始，
-  // 回看时面板全没了、主按钮变「恢复工作区」、默认聚焦被拉回来（2026-11-05 用户反馈「回去前面的面板就没有了」）
-  if (ws && ws.status === "archived" && ws.mergedAt) return { key: "done", ws };
-  // 没保存过就归档：视为待开始，行内给出「恢复」入口
-  if (!ws || ws.status === "archived") return { key: "pending", ws };
-  const h = health[ws.id];
-  const d = drift[ws.id];
-  if (d?.canResolveMerge === true || h?.conflict === true) {
-    return { key: "blocked", ws };
-  }
-  // 衔接工作区「已合并」规则：merged_at 置位、没有新的待合并提交、也没有没提交的改动。
-  // 有没提交的改动（保存后在面板里改了、AI 又写了文件）不算完成：落到下面「进行中」，评审入口重新出现，
-  // 否则这些改动既看不到也进不了项目（2026-11-05 排查）
-  const savedAndClean = ws.status === "active" && !!ws.mergedAt && h?.ahead === 0 && !h?.uncommitted;
-  // 已经有待评审提交（ahead > 0）或已保存干净时：只在 Agent 真在出字 / 等确认（busy）时按在「进行中」；
-  // CLI 说完提交后停在提示符上不算还在做，立刻进入「待评审」，不再把已完成补料卡死在「进行中 / 出错了」。
-  const canLeaveActive = savedAndClean || (h != null && h.ahead > 0);
-  if (stepHeldActiveByAgent(ws.worktreePath, canLeaveActive, liveInputs, IS_WINDOWS)) {
-    return { key: "active", ws };
-  }
-  if (savedAndClean) return { key: "done", ws };
-  // 状态还没读回来：保存过的先按完成显示，不让「继续 / 去评审」闪出来又收回
-  if (!h) return { key: ws.mergedAt ? "done" : "checking", ws };
-  // 有待合并提交就是待评审；未提交改动（纳入/排除等）不得把「去评审」打回进行中
-  if (h.ahead > 0) return { key: "review", ws };
-  if (h.uncommitted) return { key: "active", ws };
-  return { key: "active", ws };
 }
 
 /**
@@ -1526,7 +1478,7 @@ export default function ProjectGroup({
   const stepStatuses = useMemo(
     () =>
       (cfg?.steps ?? []).map((s) =>
-        deriveStepStatus(s, workspaces, health, drift, terminalRunInputs),
+        deriveStepStatus(s, workspaces, health, drift, terminalRunInputs, IS_WINDOWS),
       ),
     [cfg, workspaces, health, drift, terminalRunInputs],
   );
@@ -1542,6 +1494,7 @@ export default function ProjectGroup({
           health,
           drift,
           terminalRunInputs,
+          IS_WINDOWS,
         )
       : null);
   /** 资源构成一句话（折叠态也让人知道里面有什么）：按类型计数，零资源时明说扫过了 */
@@ -1811,11 +1764,7 @@ export default function ProjectGroup({
     if (!cfg || !focusStepName) return undefined;
     const i = cfg.steps.findIndex((s) => s.name === focusStepName);
     const st = i >= 0 ? stepStatuses[i] : undefined;
-    if (!st) return undefined;
-    if (st.key === "done") return "done" as const;
-    if (st.key === "review" || st.key === "blocked") return "review" as const;
-    if (st.key === "active" || st.key === "checking") return "active" as const;
-    return "pending" as const;
+    return st ? stepStatusToRunStatus(st.key) : undefined;
   })();
   // 聚焦步骤的完整快照：聚焦头部状态短语 + 流程线动作入口（恢复工作区/冲突意图）共用
   const focusDesc = (() => {
