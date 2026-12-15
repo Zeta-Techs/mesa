@@ -28,6 +28,7 @@ import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
 import { relayChipText, type RelayTarget } from "../chat-relay";
 import ChatComposer, { useFlashOnSeq, type ComposerNotice, type ComposerSeed } from "./ChatComposer";
+import { useChatComposerRecipient } from "./ComposerRecipientBar";
 import { coldCacheAt, coldCacheHint, idleLabel, lastMessageAt } from "../prompt-cache";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
 import ContextRing, { contextFmtTokens } from "./ContextRing";
@@ -83,7 +84,6 @@ import type {
   SkillDto,
 } from "../types";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
-import { draftKeyFor } from "../composer-drafts";
 import { abbrevHome, pathWithin, samePath } from "../path-utils";
 import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { dropHitsRect } from "../terminal-input";
@@ -1637,6 +1637,7 @@ export default function ChatSurface({
   }, [decisionKey, scrollController]);
 
   async function sendFromComposer(text: string): Promise<string | null> {
+    if (recipient.isTaskTarget) return recipient.sendToTask(text);
     if (quotaResume) setQuotaResume(null);
     // 方案确认开着时（终端菜单或原生模式 ExitPlanMode），输入框里写的是对方案的意见：
     // 走方案卡的改方案出口，不让回车误触发「开工」或把意见当普通消息绕过审批
@@ -1899,6 +1900,7 @@ export default function ChatSurface({
       ? effectivePermissionTier(launchPick.permission, launchPick.permissionMode, launchPick.permissionNote)
       : null;
   const composerTone = permTier === "full" ? "full" : permTier === "discuss" || readOnly ? "discuss" : null;
+  const recipient = useChatComposerRecipient({ tabId, sessionId, reuseKey, cwd, permTier, readOnly, onRequestFocus: focusMainComposer });
   // 权限字平时灰；人亲手切到完全访问时与输入框上沿细线同一下亮 caution（2026-10-23 用户）。
   // 只认人换档：切换对话、刚打开时档位读进来都不亮（2026-10-25 用户：每切一段对话都亮很难看）
   const [fullPickSeq, setFullPickSeq] = useState(0);
@@ -2395,6 +2397,7 @@ export default function ChatSurface({
         cwd={cwd}
         tabId={tabId}
         reuseKey={reuseKey}
+        permTier={permTier}
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}
@@ -2514,7 +2517,8 @@ export default function ChatSurface({
         skills={skills}
         mcps={mcps}
         onSend={sendFromComposer}
-        draftKey={draftKeyFor({ sessionId, tabId })}
+        draftKey={recipient.draftKey}
+        recipientBar={recipient.bar}
         annotationScope={tabId}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (

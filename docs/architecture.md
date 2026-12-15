@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-16 · 科研主对话同一时间线就地任务块、输入框收件人路由与四态回访防双写
+
+在科研主对话重设计 R3 首项（T10）中定下就地执行、跨会话收件人路由与历史回访的三条硬规则：① **「在这里做」与「新对话执行」同源隔离执行、仅分展示**：正式步骤一律走同一套 `KickoffConfirmDialog` → `startPipelineStep`（`background: true` 在独立工作区运行真实执行会话，绝不偷改主对话 CLI 工作目录或权限），S07 按步骤类型纯函数标出推荐项（批量检索/精读、长计算、独立评审推荐「新对话执行」，其余推荐「在这里做」）；「在这里做」在主对话时间线插入纯前端内存持有的 `InlineTaskBlock`（绝不写入主对话 CLI 会话文件），通过 `session_file_sig` 门控限频只读拉取 `get_session_conversation_page` / `get_session_conversation_rest` 并复用 `ConversationView`（默认展示最近 4 条可展开全部，收起态停止正文拉取仅更新头部真实派生状态，禁编百分比）；② **输入框收件人显式路由与状态变化重确认**：纯状态机 `composer-recipient.ts` 默认绑定主对话，点「补充要求」后显式挂出可移除的「发给 · <步骤名>」标记并派生独立 `draftKey` 实现两边草稿物理隔离；发送走 `sendToWorkspace` 单次后台投递且未勾「持续和这个任务聊」时下一微拍自动回主对话；一旦检测到任务已结束、项目已切换或主对话权限已变化，保留输入框文字并将标记置为「需重新确认」，用户确认前严禁发出或静默落回当前焦点模型；③ **四态回访继续与严禁第二写者**：任务块与右栏清单「正在进行」共用 `decideTaskRevisit` 纯判定——同一工作区执行仍活跃（存活非 shell 标签、`session.live` 或未关闭 `RunDto`）时只展开现有任务块、零新建请求；已关闭且记录完整时接回原会话；已归档或会话文件不可恢复（含换绑 Agent）时先展示含时间的一句话依据，用户点「带交接单另开」确认并经二次并发重验无活跃写者后，才调用 `relay_prepare` / `build_handoff_brief` 生成 `.ccode/handoff-*.md` 脱敏交接简报启动新会话。
+
 ### 2026-12-16 · 主对话正式开工共用宿主、按项目步骤防重与缺任务书工作区就地恢复
 
 在科研主对话重设计 R2 收尾（T09）中落地从主对话与右栏发起正式开工的四条硬约束：① **单一开工宿主与全门槛同源**：自 `ProjectGroup.tsx` 外抽 `use-step-kickoff.ts` 与 `KickoffHost.tsx`，主对话 S04「直接开始」、右栏任务书「开工」与项目页步骤卡统一经过 `KickoffHost` → `KickoffConfirmDialog` → `startPipelineStep`（主对话无预热 `workspace_health` 时由宿主在开弹层前主动探测活跃工作区健康以同源计算 `unsavedUpstreamSteps`），「新对话执行」「继续原任务」「在原工作区补写任务书并继续」均不绕过决策硬拦/软暂停、上游未保存门与研究工具预检；② **按「项目 + 步骤」在途防重**：模块级在途表以 `pathKey(projectPath, isWindows) + "::" + (workspaceName || stepName)` 为键合并并发请求，同 tick 双击确认共用同一 Promise，只调一次 `create_workspace`；③ **缺 `TASK.md` 工作区就地恢复与失败可定位**：开工前探测同名未合入 `active` 工作区——若工作树根下无 `TASK.md`（`read_workspace_task_md` 为空），切为「在原工作区补写任务书并继续」并经 `startPipelineStep({ existingWorkspace })` 跳过 `create_workspace` 直接补写 `TASK.md` 后启动，写盘失败绝不拉起 Agent/标签且报错携带 `worktreePath`、界面提供「打开工作区目录」（`reveal_in_folder`）与「重试补写」；④ **后台开标签留在主对话与纯界面状态卡**：主对话/右栏开工派发 `PendingTerminal` 带 `background: true`（`TerminalPage` 已在聊天页时保持当前主对话 activeId 不切走），主对话时间线上方展示可收起的 Mesa 状态卡（标明工作区路径与「进入对话」切换按钮，仅存前端内存、绝不写入 CLI `.jsonl` 会话文件或伪装成模型输出）并自动刷新研究清单。

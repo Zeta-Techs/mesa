@@ -13,6 +13,7 @@ import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from ".
 import { splitImageGenDirective } from "../chat-image-gen";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
+import { InlineTaskBlocksHost } from "./InlineTaskBlock";
 import { ResearchKickoffStatusCards } from "./KickoffHost";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -192,6 +193,7 @@ interface ChatTimelineProps {
   cwd?: string | null;
   tabId?: string | null;
   reuseKey?: string | null;
+  permTier?: string | null;
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
@@ -278,6 +280,7 @@ export default function ChatTimeline({
   cwd,
   tabId,
   reuseKey,
+  permTier,
   focusIndex,
   focusKeywords,
   focusSeq,
@@ -350,7 +353,9 @@ export default function ChatTimeline({
   const [expandedCallIds, setExpandedCallIds] = useState<Set<string>>(() => new Set());
   const [researchStartActive, setResearchStartActive] = useState(false);
   const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
-  const emptyHasCard = showOverviewCard || researchStartActive || kickoffCardsActive;
+  const [inlineTasksActive, setInlineTasksActive] = useState(false);
+  const emptyHasCard =
+    showOverviewCard || researchStartActive || kickoffCardsActive || inlineTasksActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -563,6 +568,14 @@ export default function ChatTimeline({
           )}
           {/* 多人对话只读成员问答（计划条 + 成员冒泡，仅挂入成员并有问答时渲染） */}
           {multipartyTimeline}
+          <InlineTaskBlocksHost
+            cwd={cwd}
+            tabId={tabId}
+            reuseKey={reuseKey}
+            permTier={permTier}
+            readOnly={readOnly}
+            onActiveChange={setInlineTasksActive}
+          />
           {/* 原生 ACP 实时计划进度（plan / plan_update）：当前轮未落盘前直接画在实时回复上方 */}
           {(generating || settling) && channelLivePlan(channel).length > 0 && (
             <div data-live-channel-plan="1">

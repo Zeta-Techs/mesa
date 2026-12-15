@@ -1,0 +1,401 @@
+/**
+ * 主对话输入框上方「发给 · <步骤名>」收件人标记条与薄接入控制器
+ * （T10，对应 docs/design-research-main-chat.md §05「输入框路由」，验收 A22）：
+ * - 按收件人派生隔离的 `draftKey` 交给 `ChatComposer`，切换收件人时自动落盘并恢复对应草稿，互不串稿；
+ * - 发送时走 `sendToWorkspace(..., { background: true })`，只投递一次，主对话 CLI 零接收；
+ * - 未勾选「持续和这个任务聊」时发送成功后下一微拍自动切回「主对话」（先让 `ChatComposer` 清空已发任务草稿，再恢复主对话原草稿）；
+ * - 当目标任务已结束、项目已切换或主对话权限已变化时，保留文字并将标记置为「需重新确认」，未经确认严禁发出或静默落回当前焦点模型。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { AlertTriangle, Send, X } from "lucide-react";
+import { sendToWorkspace } from "../assistant-dispatch";
+import { draftKeyFor } from "../composer-drafts";
+import {
+  clearTaskRecipient,
+  composerDraftKeyForRecipient,
+  composerRecipientScopeKey,
+  confirmRecipientCurrentEnv,
+  deriveRecipientTaskEnded,
+  evaluateRecipientValidity,
+  formatComposerPermissionSig,
+  getScopedComposerRecipient,
+  getScopedRecipientFocusSeq,
+  INITIAL_COMPOSER_RECIPIENT_STATE,
+  resolveComposerSendDecision,
+  setTaskRecipientSticky,
+  subscribeScopedComposerRecipient,
+  updateScopedComposerRecipient,
+  type RecipientRuntimeEnv,
+} from "../composer-recipient";
+import { IS_WINDOWS } from "../hotkeys";
+import { pathWithin, samePath } from "../path-utils";
+import { isProjectMainKeyFor } from "../quick-chat";
+import { useAppStore } from "../store";
+import type { RunDto, WorkspaceDto } from "../types";
+
+export interface UseChatComposerRecipientOptions {
+  tabId?: string | null;
+  sessionId?: string | null;
+  reuseKey?: string | null;
+  cwd?: string | null;
+  permTier?: string | null;
+  readOnly?: boolean;
+  onRequestFocus?: () => void;
+}
+
+export interface ChatComposerRecipientBinding {
+  isTaskTarget: boolean;
+  draftKey: string | null;
+  bar: ReactNode;
+  sendToTask: (text: string) => Promise<string | null>;
+}
+
+export function useChatComposerRecipient({
+  tabId = null,
+  sessionId = null,
+  reuseKey = null,
+  cwd = null,
+  permTier = null,
+  readOnly = false,
+  onRequestFocus,
+}: UseChatComposerRecipientOptions): ChatComposerRecipientBinding {
+  const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
+  const storeReuseKey = useMemo(
+    () => (tabId ? (terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null),
+    [tabId, terminalRunInputs],
+  );
+  const effectiveReuseKey = reuseKey ?? storeReuseKey;
+
+  // 提取当前标签绑定的主对话项目根（即使后续 cwd 切到了别的项目，也能靠 project-main 键或激活时的 target 识别项目切换）
+  const mainChatScopeRoot = useMemo(() => {
+    if (effectiveReuseKey && effectiveReuseKey.startsWith("project-main:")) {
+      if (cwd && isProjectMainKeyFor(effectiveReuseKey, cwd, IS_WINDOWS)) {
+        return cwd;
+      }
+    }
+    return null;
+  }, [effectiveReuseKey, cwd]);
+
+  const [boundScopeKey, setBoundScopeKey] = useState<string>("");
+  useEffect(() => {
+    const nextScope = composerRecipientScopeKey(mainChatScopeRoot, IS_WINDOWS);
+    if (nextScope) {
+      setBoundScopeKey(nextScope);
+    }
+  }, [mainChatScopeRoot]);
+
+  const activeScopeKey =
+    composerRecipientScopeKey(mainChatScopeRoot, IS_WINDOWS) || boundScopeKey;
+
+  const [, setTick] = useState(0);
+  const lastFocusSeqRef = useRef(0);
+  const focusCbRef = useRef(onRequestFocus);
+  focusCbRef.current = onRequestFocus;
+
+  useEffect(() => {
+    if (!activeScopeKey) return;
+    lastFocusSeqRef.current = getScopedRecipientFocusSeq(activeScopeKey);
+    return subscribeScopedComposerRecipient(activeScopeKey, () => {
+      setTick((t) => t + 1);
+      const nextFocusSeq = getScopedRecipientFocusSeq(activeScopeKey);
+      if (nextFocusSeq !== lastFocusSeqRef.current) {
+        lastFocusSeqRef.current = nextFocusSeq;
+        focusCbRef.current?.();
+      }
+    });
+  }, [activeScopeKey]);
+
+  const state = activeScopeKey
+    ? getScopedComposerRecipient(activeScopeKey)
+    : INITIAL_COMPOSER_RECIPIENT_STATE;
+
+  const [probedTaskFact, setProbedTaskFact] = useState<{
+    worktreePath: string;
+    workspaceArchivedOrMerged: boolean;
+    latestClosedRunId: string | null;
+    hasOpenRun: boolean;
+  } | null>(null);
+
+  // 选中任务收件人或运行输入变化时，后台校验一次工作区与 Run 状态以即时刷新「需重新确认」标记
+  const targetWorktreePath = state.target?.worktreePath ?? "";
+  const targetProjectRoot = state.target?.projectRoot ?? "";
+  useEffect(() => {
+    if (state.kind !== "task" || !targetWorktreePath || !targetProjectRoot) {
+      setProbedTaskFact(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null),
+      invoke<RunDto[] | null>("run_list", { projectRoot: targetProjectRoot }).catch(() => null),
+    ]).then(([rawWs, rawRuns]) => {
+      if (cancelled) return;
+      const ws =
+        (Array.isArray(rawWs) ? rawWs : []).find((w) =>
+          samePath(w.worktreePath, targetWorktreePath, IS_WINDOWS),
+        ) ?? null;
+      const runs = (Array.isArray(rawRuns) ? rawRuns : [])
+        .filter((r) => !r.internal && samePath(r.isolationPath, targetWorktreePath, IS_WINDOWS))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      const head = runs[0] ?? null;
+      setProbedTaskFact({
+        worktreePath: targetWorktreePath,
+        workspaceArchivedOrMerged: Boolean(
+          ws && (ws.status === "archived" || Boolean(ws.mergedAt)),
+        ),
+        latestClosedRunId: head?.closedAt ? head.id : null,
+        hasOpenRun: Boolean(
+          head &&
+            !head.closedAt &&
+            (head.status === "created" ||
+              head.status === "starting" ||
+              head.status === "running"),
+        ),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.kind, targetWorktreePath, targetProjectRoot, terminalRunInputs]);
+
+  const currentPermission = formatComposerPermissionSig({ permTier, readOnly });
+
+  const liveTabActive = useMemo(() => {
+    if (!state.target) return false;
+    return terminalRunInputs.some(
+      (r) =>
+        !r.preview &&
+        r.running &&
+        !r.shell &&
+        pathWithin(r.cwd, state.target!.worktreePath, IS_WINDOWS),
+    );
+  }, [terminalRunInputs, state.target]);
+
+  const runtimeEnv = useMemo<RecipientRuntimeEnv>(() => {
+    if (state.kind !== "task" || !state.target) {
+      return {
+        currentProjectRoot: cwd,
+        currentPermission,
+        taskEnded: false,
+      };
+    }
+    const matchingFact =
+      probedTaskFact && samePath(probedTaskFact.worktreePath, state.target.worktreePath, IS_WINDOWS)
+        ? probedTaskFact
+        : null;
+    const currentlyActive = liveTabActive || Boolean(matchingFact?.hasOpenRun);
+    const taskEnded = deriveRecipientTaskEnded({
+      target: state.target,
+      currentlyActive,
+      workspaceArchivedOrMerged: matchingFact?.workspaceArchivedOrMerged ?? false,
+      latestClosedRunId: matchingFact?.latestClosedRunId ?? null,
+    });
+    return {
+      currentProjectRoot: cwd,
+      currentPermission,
+      taskEnded,
+    };
+  }, [state, cwd, currentPermission, probedTaskFact, liveTabActive]);
+
+  const validity = useMemo(
+    () => evaluateRecipientValidity(state, runtimeEnv, IS_WINDOWS),
+    [state, runtimeEnv],
+  );
+
+  const baseDraftKey = draftKeyFor({ sessionId, tabId });
+  const effectiveDraftKey = composerDraftKeyForRecipient(baseDraftKey, state, IS_WINDOWS);
+
+  const handleClear = useCallback(() => {
+    if (!activeScopeKey) return;
+    updateScopedComposerRecipient(activeScopeKey, () => clearTaskRecipient(), {
+      requestFocus: true,
+    });
+  }, [activeScopeKey]);
+
+  const handleToggleSticky = useCallback(
+    (checked: boolean) => {
+      if (!activeScopeKey) return;
+      updateScopedComposerRecipient(activeScopeKey, (prev) =>
+        setTaskRecipientSticky(prev, checked),
+      );
+    },
+    [activeScopeKey],
+  );
+
+  const handleConfirmRevalidation = useCallback(() => {
+    if (!activeScopeKey) return;
+    updateScopedComposerRecipient(
+      activeScopeKey,
+      (prev) => confirmRecipientCurrentEnv(prev, runtimeEnv, IS_WINDOWS),
+      { requestFocus: true },
+    );
+  }, [activeScopeKey, runtimeEnv]);
+
+  const sendToTask = useCallback(
+    async (text: string): Promise<string | null> => {
+      if (!activeScopeKey) return "当前未绑定主对话收件人作用域";
+      const curState = getScopedComposerRecipient(activeScopeKey);
+      if (curState.kind !== "task" || !curState.target) {
+        return "收件人已变更，请重试";
+      }
+      const target = curState.target;
+
+      // 发送瞬间强制重读工作区与运行状态，严防过期快照漏过「任务已结束」检查
+      const [rawWs, rawRuns] = await Promise.all([
+        invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null),
+        invoke<RunDto[] | null>("run_list", { projectRoot: target.projectRoot }).catch(() => null),
+      ]);
+      const wsList = Array.isArray(rawWs) ? rawWs : [];
+      const ws =
+        wsList.find((w) => samePath(w.worktreePath, target.worktreePath, IS_WINDOWS)) ??
+        wsList.find(
+          (w) =>
+            samePath(w.repoPath, target.projectRoot, IS_WINDOWS) &&
+            w.name === target.workspaceName &&
+            w.status === "active",
+        ) ??
+        null;
+
+      const runs = (Array.isArray(rawRuns) ? rawRuns : [])
+        .filter((r) => !r.internal && samePath(r.isolationPath, target.worktreePath, IS_WINDOWS))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      const headRun = runs[0] ?? null;
+
+      const liveInputs = useAppStore.getState().terminalRunInputs;
+      const nowLiveTab = liveInputs.some(
+        (r) =>
+          !r.preview &&
+          r.running &&
+          !r.shell &&
+          pathWithin(r.cwd, target.worktreePath, IS_WINDOWS),
+      );
+      const hasOpenRun = Boolean(
+        headRun &&
+          !headRun.closedAt &&
+          (headRun.status === "created" ||
+            headRun.status === "starting" ||
+            headRun.status === "running"),
+      );
+      const workspaceArchivedOrMerged = Boolean(
+        !ws || ws.status === "archived" || Boolean(ws.mergedAt),
+      );
+      const latestClosedRunId = headRun?.closedAt ? headRun.id : null;
+
+      setProbedTaskFact({
+        worktreePath: target.worktreePath,
+        workspaceArchivedOrMerged,
+        latestClosedRunId,
+        hasOpenRun,
+      });
+
+      const freshEnv: RecipientRuntimeEnv = {
+        currentProjectRoot: cwd,
+        currentPermission,
+        taskEnded: deriveRecipientTaskEnded({
+          target,
+          currentlyActive: nowLiveTab || hasOpenRun,
+          workspaceArchivedOrMerged,
+          latestClosedRunId,
+        }),
+      };
+
+      const decision = resolveComposerSendDecision(curState, freshEnv, IS_WINDOWS);
+      if (decision.route === "block_reconfirm") {
+        return decision.message;
+      }
+      if (decision.route !== "task") {
+        return "收件人路由状态异常，请重新确认";
+      }
+      if (!ws) {
+        return `未找到「${target.stepName}」对应的任务工作区，请先核对任务状态`;
+      }
+
+      await sendToWorkspace(target.projectRoot, ws, target.stepName, text, {
+        background: true,
+      });
+
+      // 延后一微拍切回主对话：保证 ChatComposer 先对当前任务 draftKey 执行 clearComposerDraft，再恢复主对话原草稿
+      const nextAfterSend = decision.nextStateAfterSend;
+      queueMicrotask(() => {
+        updateScopedComposerRecipient(activeScopeKey, () => nextAfterSend);
+      });
+      return null;
+    },
+    [activeScopeKey, cwd, currentPermission],
+  );
+
+  const bar =
+    state.kind === "task" && state.target ? (
+      <div
+        data-composer-recipient-bar="1"
+        data-recipient-needs-reconfirm={validity.needsReconfirm ? "1" : undefined}
+        role="region"
+        aria-label={`当前消息收件人：${state.target.stepName}`}
+        className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+          validity.needsReconfirm
+            ? "border-warn-border bg-warn-bg/30 text-l1"
+            : "border-cta-bd/60 bg-inset/80 text-l2"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {validity.needsReconfirm ? (
+            <AlertTriangle size={13} className="shrink-0 text-warn-text" aria-hidden="true" />
+          ) : (
+            <Send size={12} className="shrink-0 text-cta-pill-text" aria-hidden="true" />
+          )}
+          <span data-recipient-chip="1" className="truncate font-medium text-l1">
+            发给 · {state.target.stepName}
+          </span>
+          {validity.needsReconfirm && (
+            <span
+              data-recipient-reconfirm-badge="1"
+              className="rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text"
+            >
+              需重新确认（{validity.reasonLabels.join("、")}）
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {validity.needsReconfirm && (
+            <button
+              type="button"
+              data-recipient-reconfirm-btn="1"
+              onClick={handleConfirmRevalidation}
+              className="rounded-md border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text hover:brightness-105"
+            >
+              确认继续发送
+            </button>
+          )}
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-micro text-l3 select-none hover:text-l1">
+            <input
+              type="checkbox"
+              data-recipient-sticky="1"
+              checked={state.sticky}
+              onChange={(e) => handleToggleSticky(e.target.checked)}
+              className="size-3.5 accent-[var(--color-cta)]"
+            />
+            <span>持续和这个任务聊</span>
+          </label>
+          <button
+            type="button"
+            data-recipient-clear="1"
+            aria-label="移除任务收件人，回到主对话"
+            title="回到主对话（保留两边草稿）"
+            onClick={handleClear}
+            className="inline-flex size-5 items-center justify-center rounded hover:bg-hover text-l3 hover:text-l1"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  return {
+    isTaskTarget: state.kind === "task" && state.target !== null,
+    draftKey: effectiveDraftKey,
+    bar,
+    sendToTask,
+  };
+}

@@ -1,18 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  AlertTriangle,
-  CheckCircle2,
-  ClipboardCheck,
-  ExternalLink,
-  ListChecks,
-  Lock,
-  Maximize2,
-  RefreshCw,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
+  AlertTriangle, CheckCircle2, ClipboardCheck, ExternalLink, ListChecks,
+  Lock, Maximize2, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles,
 } from "lucide-react";
 import { openFileInWindow, resolveFileWindowTarget } from "../file-window-open";
 import { pathWithin, samePath } from "../path-utils";
@@ -54,6 +44,7 @@ import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-
 import { buildGuidanceCard } from "../workspace-flow";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
+import { ChecklistInProgressSection } from "./InlineTaskBlock";
 import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
@@ -825,6 +816,7 @@ export default function RightPaneResearchSignoff({
             )}
           </div>
 
+          <ChecklistInProgressSection projectRoot={projectRoot} cfg={projectCfgRead?.config ?? null} workspaces={projectWorkspaces} />
           <RightPaneTaskDraftSection
             projectRoot={projectRoot}
             cfg={projectCfgRead?.config ?? null}

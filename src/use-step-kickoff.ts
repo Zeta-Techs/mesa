@@ -37,10 +37,16 @@ import {
   pickWorkspaceResume,
   shouldResumeWorkspaceSession,
 } from "./workspace-resume";
+import {
+  recommendStepExecutionPlacement,
+  removeInlineTaskBlockForStep,
+  upsertInlineTaskBlock,
+  type StepExecutionPlacement,
+} from "./task-revisit";
 
 export type KickoffDialogMode = "start" | "repair" | "resume";
 
-export type S07OptionId = "new_chat" | "resume_task" | "repair_task_md" | "later";
+export type S07OptionId = "inline_here" | "new_chat" | "resume_task" | "repair_task_md" | "later";
 
 export interface S07KickoffOption {
   id: S07OptionId;
@@ -109,6 +115,7 @@ export interface KickoffDialogState {
   index: number;
   originCardId: string | null;
   mode: KickoffDialogMode;
+  placement?: StepExecutionPlacement;
   existingWorkspace: WorkspaceDto | null;
   cfgOverride?: ProjectConfigDto | null;
   projectOverride?: ProjectDto | null;
@@ -253,11 +260,10 @@ export function evaluateStepRecoveryProbe(input: {
 }
 
 /**
- * 派生 S07「开工方式」当前可用选项（纯函数，T09 不展示「在这里做」）：
+ * 派生 S07「开工方式」当前可用选项（纯函数，T10 启用「在这里做」与「新对话执行」按 §05 推荐）：
  * - 活跃工作区存在但缺 `TASK.md`：只给「在原工作区补写任务书并继续」+「稍后」；
  * - 活跃工作区已有运行中的对话（`liveSession`）：只给「继续原任务」+「稍后」（禁止同一工作区并发双写）；
- * - 活跃工作区有 `TASK.md` 且有可恢复会话（`resumableSession`）：给「新对话执行」（默认推荐）+「继续原任务」+「稍后」；
- * - 其余未开工态：给「新对话执行」（默认推荐，带步骤类型理由）+「稍后」。
+ * - 其余可开工/可接回态：同时展示「在这里做」与「新对话执行」（按 `recommendStepExecutionPlacement` 标出推荐项），有 `resumableSession` 时附「继续原任务」，最后为「稍后」。
  */
 export function deriveS07KickoffOptions(
   step: Pick<ProjectStepDto, "name" | "workspaceName" | "skills" | "expectedArtifacts">,
@@ -288,10 +294,29 @@ export function deriveS07KickoffOptions(
       { id: "later", label: "稍后" },
     ];
   }
-  const reason = recommendNewChatReason(step, provides);
+  const placement = recommendStepExecutionPlacement(step, provides);
+  const inlineOpt: S07KickoffOption = {
+    id: "inline_here",
+    label: "在这里做",
+    description: placement.inlineDescription,
+    recommended: placement.recommended === "inline_here",
+  };
+  const newChatOpt: S07KickoffOption = {
+    id: "new_chat",
+    label: "新对话执行",
+    description:
+      placement.recommended === "new_chat"
+        ? recommendNewChatReason(step, provides)
+        : placement.newChatReason,
+    recommended: placement.recommended === "new_chat",
+  };
+  const primaryPair =
+    placement.recommended === "inline_here"
+      ? [inlineOpt, newChatOpt]
+      : [newChatOpt, inlineOpt];
   if (probe.activeWorkspace && probe.hasWorkspaceTaskMd && probe.resumableSession) {
     return [
-      { id: "new_chat", label: "新对话执行", description: reason, recommended: true },
+      ...primaryPair,
       {
         id: "resume_task",
         label: "继续原任务",
@@ -301,10 +326,7 @@ export function deriveS07KickoffOptions(
       { id: "later", label: "稍后" },
     ];
   }
-  return [
-    { id: "new_chat", label: "新对话执行", description: reason, recommended: true },
-    { id: "later", label: "稍后" },
-  ];
+  return [...primaryPair, { id: "later", label: "稍后" }];
 }
 
 // ===== 主对话 Mesa 开工状态卡内存状态（绝不写入 CLI 会话文件，不伪装模型回答） =====
@@ -354,6 +376,17 @@ export function dismissMesaKickoffStatusCard(projectRoot: string, cardId: string
     key,
     cur.filter((c) => c.id !== cardId),
   );
+  notifyStatusCardListeners();
+}
+
+function clearMesaKickoffStatusCardForStep(projectRoot: string, stepName: string): void {
+  const key = pathKey(projectRoot, IS_WINDOWS);
+  if (!key) return;
+  const cur = statusCardsByProject.get(key);
+  if (!cur) return;
+  const next = cur.filter((c) => c.stepName !== stepName);
+  if (next.length === cur.length) return;
+  statusCardsByProject.set(key, next);
   notifyStatusCardListeners();
 }
 
@@ -726,11 +759,14 @@ export function useStepKickoff({
           : optionId === "resume_task"
             ? "resume"
             : "start";
+      const placement: StepExecutionPlacement =
+        optionId === "inline_here" ? "inline_here" : "new_chat";
       setS07State(null);
       setDialogState({
         index: chosenS07.stepIndex,
         originCardId: null,
         mode,
+        placement,
         existingWorkspace: chosenS07.probe.activeWorkspace,
         cfgOverride: chosenS07.cfg,
         projectOverride: chosenS07.project,
@@ -748,6 +784,7 @@ export function useStepKickoff({
       step: ProjectStepDto;
       activeCfg: ProjectConfigDto;
       mode: KickoffDialogMode;
+      placement?: StepExecutionPlacement;
       existingWorkspace: WorkspaceDto | null;
       taskMd: string;
       launch: KickoffLaunch | null;
@@ -761,6 +798,7 @@ export function useStepKickoff({
         step,
         activeCfg,
         mode,
+        placement = "new_chat",
         existingWorkspace,
         taskMd,
         launch,
@@ -931,14 +969,29 @@ export function useStepKickoff({
               const finalWs: WorkspaceDto = launchedWs;
               const finalReuseKey = launchedReuseKey || workspaceReuseKey(finalWs);
               if (background) {
-                recordMesaKickoffStatusCard({
-                  projectRoot: targetProject,
-                  stepName: step.name,
-                  workspaceName: finalWs.name,
-                  worktreePath: finalWs.worktreePath,
-                  reuseKey: finalReuseKey,
-                  kind: "started",
-                });
+                if (placement === "inline_here") {
+                  clearMesaKickoffStatusCardForStep(targetProject, step.name);
+                  upsertInlineTaskBlock({
+                    projectRoot: targetProject,
+                    stepName: step.name,
+                    workspaceName: finalWs.name,
+                    worktreePath: finalWs.worktreePath,
+                    reuseKey: finalReuseKey,
+                    agentId: launch?.agentId ?? null,
+                    model: launch?.model ?? null,
+                    expanded: true,
+                  });
+                } else {
+                  removeInlineTaskBlockForStep(targetProject, step.name);
+                  recordMesaKickoffStatusCard({
+                    projectRoot: targetProject,
+                    stepName: step.name,
+                    workspaceName: finalWs.name,
+                    worktreePath: finalWs.worktreePath,
+                    reuseKey: finalReuseKey,
+                    kind: "started",
+                  });
+                }
               }
               setTaskWriteFailure(null);
               notifyProjectChecklistChanged(targetProject);
@@ -1021,6 +1074,7 @@ export function useStepKickoff({
         step,
         activeCfg,
         mode: dialogState.mode,
+        placement: dialogState.placement,
         existingWorkspace: dialogState.existingWorkspace,
         taskMd,
         launch,

@@ -600,6 +600,7 @@ export default function ChatComposer({
   onEmptySlideSettled,
   draftKey = null,
   annotationScope = null,
+  recipientBar = null,
   queueTray = null,
   onEditLatestQueued = null,
   onImmediateSend = null,
@@ -619,6 +620,8 @@ export default function ChatComposer({
   draftKey?: string | null;
   /** 统一待发批注池的归属作用域（对话 tabId；缺省回落 draftKey） */
   annotationScope?: string | null;
+  /** 停靠在输入框正上方的收件人路由标记条（如「发给 · <步骤名>」） */
+  recipientBar?: ReactNode;
   /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
   queueTray?: ReactNode;
   /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
@@ -1810,7 +1813,7 @@ export default function ChatComposer({
                 awaiting={Boolean(petAwaiting)}
                 effortHigh={effortTone === "high" || effortTone === "extra"}
                 effortTone={effortTone}
-                yielding={Boolean(meterPreview || queueTray || quote || annotations.length > 0 || petYielding)}
+                yielding={Boolean(meterPreview || recipientBar || queueTray || quote || annotations.length > 0 || petYielding)}
                 onDisable={() => {
                   void useAppStore
                     .getState()
@@ -1822,6 +1825,7 @@ export default function ChatComposer({
           }
           above={
             <>
+              {recipientBar}
               {queueTray}
               <TeamComposerStashBar
                 stashed={stashedDraft}

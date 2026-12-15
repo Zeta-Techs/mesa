@@ -689,7 +689,7 @@ test("【T09 单测】use-step-kickoff：防重键与同 tick 在途合并、恢
     assert.notEqual(rSearch, rNotes);
     assert.notEqual(rNotes, rWriting);
 
-    // 4. 恢复判定与 S07 可用选项（绝不出现「在这里做」）
+    // 4. 恢复判定与 S07 可用选项（T10 起同时提供「新对话执行」与「在这里做」，按步骤类型标推荐）
     const wsActive: WorkspaceDto = {
       id: "ws-1",
       repoPath: "C:\\Proj\\Alpha",
@@ -718,14 +718,12 @@ test("【T09 单测】use-step-kickoff：防重键与同 tick 在途合并、恢
     const optsFresh = ui.deriveS07KickoffOptions(searchStep, probeFresh);
     assert.deepEqual(
       optsFresh.map((o: { id: string }) => o.id),
-      ["new_chat", "later"],
+      ["new_chat", "inline_here", "later"],
     );
     assert.equal(optsFresh[0].recommended, true);
     assert.equal(optsFresh[0].description, "检索会产生较多中间记录，建议单独开一段对话");
-    assert.equal(
-      optsFresh.some((o: { label: string }) => o.label.includes("在这里做")),
-      false,
-    );
+    assert.equal(optsFresh[1].label, "在这里做");
+    assert.equal(optsFresh[1].recommended, false);
 
     const probeMissingTaskMd = ui.evaluateStepRecoveryProbe({
       projectPath: "c:/proj/alpha",
@@ -785,7 +783,7 @@ test("【T09 单测】use-step-kickoff：防重键与同 tick 在途合并、恢
     const optsResumable = ui.deriveS07KickoffOptions(searchStep, probeResumable);
     assert.deepEqual(
       optsResumable.map((o: { id: string }) => o.id),
-      ["new_chat", "resume_task", "later"],
+      ["new_chat", "inline_here", "resume_task", "later"],
     );
 
     const probeLive = ui.evaluateStepRecoveryProbe({
@@ -869,7 +867,7 @@ test("【T09 · A20】门槛不能绕：主对话 S04「直接开始」（含「
 
     assert.ok(ui1.body.querySelector("[data-s07-kickoff-choice='1']"), "点击直接开始后原地展开 S07");
     assert.equal(ui1.useAppStore.getState().page, "terminal", "不跳去项目页");
-    assert.equal(findButton(ui1.body, /在这里做/), null, "T09 不展示「在这里做」");
+    assert.ok(findButton(ui1.body, /在这里做/), "T10 起 S07 同时提供「在这里做」");
 
     const newChatBtn = ui1.body.querySelector(
       "[data-s07-option='new_chat']",
