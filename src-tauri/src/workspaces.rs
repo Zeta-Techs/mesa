@@ -6411,6 +6411,16 @@ pub async fn register_artifact(
     name: String,
     artifact_path: String,
 ) -> Result<ArtifactEntryDto, String> {
+    tauri::async_runtime::spawn_blocking(move || register_artifact_sync(worktree_path, name, artifact_path))
+        .await
+        .map_err(|e| format!("登记产物失败: {e}"))?
+}
+
+fn register_artifact_sync(
+    worktree_path: String,
+    name: String,
+    artifact_path: String,
+) -> Result<ArtifactEntryDto, String> {
     let worktree = PathBuf::from(&worktree_path);
     // produced_by 取注册工作区名；查不到（普通仓库面板）回落目录名
     let produced_by = db()
@@ -6435,7 +6445,9 @@ pub async fn register_artifact(
 
 #[tauri::command]
 pub async fn read_artifacts_manifest(repo_path: String) -> Result<Vec<ArtifactEntryDto>, String> {
-    Ok(read_artifacts_manifest_impl(Path::new(&repo_path)))
+    tauri::async_runtime::spawn_blocking(move || read_artifacts_manifest_impl(Path::new(&repo_path)))
+        .await
+        .map_err(|e| format!("读取产物清单失败: {e}"))
 }
 
 mod delivery_gc;
