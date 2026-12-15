@@ -88,7 +88,9 @@ pub(crate) fn normalize_claim_path(raw: &str, project_root: &Path) -> Result<Str
 
     let root_str = project_root.to_string_lossy();
     let candidate = Path::new(trimmed);
-    let rel = if candidate.is_absolute() {
+    // Windows 上 `/repo/x` 这种无盘符的根路径 is_absolute 为假，不能当相对路径拼进项目
+    let rooted = candidate.is_absolute() || trimmed.starts_with('/') || trimmed.starts_with('\\');
+    let rel = if rooted {
         if !crate::paths::path_within(trimmed, &root_str) {
             return Err(format!("路径「{trimmed}」不在当前项目目录内"));
         }
