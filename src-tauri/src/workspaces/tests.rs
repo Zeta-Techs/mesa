@@ -3321,9 +3321,11 @@ fn stale_index_lock_is_reported_and_cleared_on_request() {
     fs::write(wt.join("x.txt"), "x\n").unwrap();
     commit_all_in_worktree(&wt, "x");
     let lock = fx.repo.join(".git/index.lock");
+    // 刚出现的锁：git 可能正在用，不算残留、也不删。
+    // 每次判断前重写一遍刷新 mtime：满载并行跑时两步之间可能已过 30 秒，不能靠墙钟
     fs::write(&lock, "").unwrap();
-    // 刚出现的锁：git 可能正在用，不算残留、也不删
     assert!(!health_impl(&fx.conn, &w.id).unwrap().stale_lock);
+    fs::write(&lock, "").unwrap();
     repair_main_impl(&fx.conn, &w.id, "clear_lock").unwrap();
     assert!(lock.exists());
     age_file(&lock);

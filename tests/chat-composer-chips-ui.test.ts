@@ -3170,7 +3170,10 @@ test("新对话概览卡热力图：点击有记录方块展开当日对话，�
 
     // 点击仍在本机的活对话：直接走 openConversation 进聊天页（terminal），不进对话管理页
     await ui.click("固态电解质界面综述");
-    await ui.act(async () => new Promise((r) => setTimeout(r, 30)));
+    // 打开会话走异步链：按状态轮询（最多 2 秒），不靠固定 30ms，满载 CI 下也稳
+    for (let i = 0; i < 100 && ui.useAppStore.getState().page !== "terminal"; i++) {
+      await ui.act(async () => new Promise((r) => setTimeout(r, 20)));
+    }
     assert.equal(ui.useAppStore.getState().page, "terminal");
     assert.equal(ui.useAppStore.getState().pendingTerminal?.resume?.sessionId, "s-day-1");
 

@@ -3361,7 +3361,6 @@ pub(crate) fn owner_dm_memory_snippet(project_root: &Path, step_name: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_assistant::DispatchRecordDto;
     use crate::step_loop::{ChainStart, ChainState, ReworkDraft};
 
     struct TempProj(PathBuf);
