@@ -553,8 +553,8 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
     assert.equal(applied!.args.projectRoot, "/Users/t/Documents/电催化论文");
     assert.equal(
       ui.dom.window.localStorage.getItem("ccode.projectSurface./Users/t/Documents/电催化论文"),
-      "group",
-      "落到项目群页签",
+      "tasks",
+      "旧项目群页签已退休，归一化落到流程页签",
     );
 
     // 默认新建是普通项目工作区：专家团收起为一行轻入口，可展开再点「先不用」收回

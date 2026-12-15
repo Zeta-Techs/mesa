@@ -623,7 +623,7 @@ export default function WorkspaceFlowStrip({
                           #{job.seq} {job.label}
                         </span>
                         <span
-                          className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] ${
+                          className={`ml-1.5 rounded px-1.5 py-0.5 text-micro ${
                             badge.tone === "danger"
                               ? "bg-red-500/15 text-red-600 dark:text-red-400"
                               : badge.tone === "warn"
