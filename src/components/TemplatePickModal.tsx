@@ -2,7 +2,11 @@ import { packDeskPaneCount } from "../expert-teams";
 import { openPackDesk } from "../team-apply";
 import { DEFAULT_RESEARCH_TOOLS, researchToolsFromSettings, settingsWithResearchTools, withResearchTools } from "../research-tools";
 import { confirmDialog } from "./ConfirmDialog";
-import { conflictingTemplateSteps, renameConflictingSteps } from "../pipeline-append";
+import {
+  conflictingTemplateSteps,
+  isTemplateAlreadyApplied,
+  renameConflictingSteps,
+} from "../pipeline-append";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -25,11 +29,9 @@ import {
   NoticeBar,
 } from "./PageFrame";
 import { Modal } from "./Modal";
+import TemplateSettingFieldRow from "./TemplateSettingFieldRow";
 import {
-  SETTING_FOLLOW_UPS,
-  SETTING_NOTES,
   answerWithFollowUp,
-  customPlaceholderFor,
   isSettingOptionHidden,
   parseSettingLine,
 } from "../setting-choices";
@@ -38,8 +40,8 @@ import {
  * 「套一整套流程」选择层（v3.79；2026-11-08 起不在注册后自动弹，由无流程科研项目的目标空态打开）：
  * 选项 = 内置六套模板（名称 + 一句话说明 + 步骤数），选中即把模板步骤追加进
  * project.toml（apply_pipeline_template：重名跳过、全跳过不落盘、顺带清 pipeline_opt_out）；
- * 新科研项目注册时已写 pipeline_opt_out，这里不再给「不使用研究流程」；「先不套」只关闭（已填的课题主题照样落盘）。
- * 课题主题只在本层顶部填（科研流程开工才写进 TASK.md），不在「添加项目」弹窗。
+ * 新科研项目注册时已写 pipeline_opt_out，这里不再给「不使用研究流程」；「先不套」/ 关闭只收起弹窗，不落盘（A12）。
+ * 课题主题只在明确应用模板时一并写入 project.toml（科研流程开工才写进 TASK.md），不在「添加项目」弹窗。
  *
  * v3.90 第二屏「全局设定」：模板带 projectSettings（贯穿全程的决定）时，
  * 选中模板先进入填写屏——注册当下正是人最有耐心的时刻，只预填空答案等人
@@ -47,10 +49,6 @@ import {
  * 留空仍写入「名称：（提示）」占位，人在项目设置的规则里改，或让「跟 AI 商量一下」逐项问完再改。占位不进 TASK.md。
  * 2026-09-14：设定屏只填全局设定。稿件载体问在会换正式稿的步骤；库交付/Origin/Blender 问在用得上的那一步。
  */
-/** 设定选项按钮：与新建项目「工作方式」卡片同一套选中样式 */
-function choiceClass(on: boolean): string {
-  return `rounded-lg border transition-colors ${on ? "border-cta-bd bg-cta/15" : "border-field hover:bg-hover"}`;
-}
 
 export default function TemplatePickModal({
   projectPath,
@@ -60,14 +58,16 @@ export default function TemplatePickModal({
 }: {
   projectPath: string;
   projectName: string;
-  /** 「先不套」/遮罩点击：不写流程标记；已填的课题主题会落盘 */
+  /** 「先不套」/遮罩点击/Esc：取消不落盘（不写流程标记、也不写课题主题） */
   onClose: () => void;
   /** 模板步骤追加成功：携带结果供页面刷新与成功提示 */
   onApplied: (result: AppendStepsResultDto, templateName: string) => void;
 }) {
-  // 追加中的模板 id（防连击）；失败留在弹层内报错可换选/重试
+  // 追加中的模板 id（UI 禁用态）+ 同步 ref 锁（防同帧连击发出两次请求，A13）
   const [busy, setBusy] = useState<string | null>(null);
+  const applyingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [alreadyAppliedNotice, setAlreadyAppliedNotice] = useState<string | null>(null);
   // 第二屏：选中的带全局设定模板 + 逐条答案（下标对齐 tpl.projectSettings）
   const [settingsTpl, setSettingsTpl] = useState<PipelineTemplateDef | null>(
     null,
@@ -120,34 +120,16 @@ export default function TemplatePickModal({
     };
   }, [projectPath]);
 
-  async function persistTopicIfFilled() {
-    const t = topic.trim();
-    if (!t) return;
-    try {
-      const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-        path: projectPath,
-      });
-      if ((read.config.topic ?? "").trim() === t) return;
-      await invoke("write_project_config", {
-        path: projectPath,
-        config: { ...read.config, topic: t },
-        expectedVersion: read.version ?? null,
-      });
-    } catch {
-      /* 稍后仍可在项目头补 */
-    }
-  }
-
-  async function closeLater() {
-    if (busy) return;
-    await persistTopicIfFilled();
+  function closeLater() {
+    if (applyingRef.current || busy) return;
     onClose();
   }
 
   /** 选中模板：有全局设定建议项先进填写屏，否则直接应用 */
   function pick(templateId: string) {
     const tpl = PIPELINE_TEMPLATES.find((t) => t.id === templateId);
-    if (!tpl || busy) return;
+    if (!tpl || applyingRef.current || busy) return;
+    setAlreadyAppliedNotice(null);
     if (tpl.id === "submission-rebuttal") {
       setSubmissionTpl(tpl);
       setSubmissionMode("initial");
@@ -167,24 +149,41 @@ export default function TemplatePickModal({
   }
 
   async function apply(tpl: PipelineTemplateDef, filled?: string[]) {
-    if (busy) return;
+    if (applyingRef.current || busy) return;
+    applyingRef.current = true;
     setBusy(tpl.id);
     setError(null);
+    setAlreadyAppliedNotice(null);
     try {
       const mode = tpl.id === "submission-rebuttal" ? submissionMode : undefined;
       const round = Math.max(1, Math.floor(submissionRound));
       const submission = tpl.id === "submission-rebuttal";
       const projectSettings = settingsWithResearchTools(settingsForTemplateApply(tpl, filled), tools);
       const current = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
+      const rawSteps = pipelineStepsForTemplate(tpl, mode ?? "initial", round);
+      if (isTemplateAlreadyApplied(current.config.steps, rawSteps)) {
+        setAlreadyAppliedNotice(`该项目已套用「${tpl.name}」，无需重复添加步骤。`);
+        applyingRef.current = false;
+        setBusy(null);
+        return;
+      }
       if (current.config.steps.length && JSON.stringify(researchToolsFromSettings(current.config.settings)) !== JSON.stringify(tools)) {
         throw new Error("已有流程的工具选择请在「编辑研究流程」统一修改，再追加模板；未改变现有步骤");
       }
-      let steps = pipelineStepsForTemplate(tpl, mode ?? "initial", round).map((s) => withResearchTools(s, tools, current.config.artifactDir, current.config.litSource));
+      let steps = rawSteps.map((s) => withResearchTools(s, tools, current.config.artifactDir, current.config.litSource));
       const conflicts = conflictingTemplateSteps(current.config.steps, steps);
       if (conflicts.length) {
-        if (!(await confirmDialog(`已有同名步骤：${conflicts.join("、")}。保留旧的，新的改名追加？`, { confirmText: "改名追加" }))) { setBusy(null); return; }
+        if (!(await confirmDialog(`已有同名步骤：${conflicts.join("、")}。保留旧的，新的改名追加？`, { confirmText: "改名追加" }))) {
+          applyingRef.current = false;
+          setBusy(null);
+          return;
+        }
         steps = renameConflictingSteps(current.config.steps, steps, tpl.name);
       }
+      const existingSavedTopic = current.config.topic?.trim() ?? "";
+      const topicArg = existingSavedTopic && !topicEditedRef.current
+        ? null
+        : (topic.trim() || null);
       const res = await invoke<AppendStepsResultDto>(
         "apply_pipeline_template",
         {
@@ -192,7 +191,7 @@ export default function TemplatePickModal({
           steps,
           projectSettings,
           strategy: "append",
-          topic: topic.trim() || null,
+          topic: topicArg,
           submissionMode: submission ? mode ?? "initial" : null,
           submissionRound: submission && mode === "revision" ? round : null,
         },
@@ -200,12 +199,13 @@ export default function TemplatePickModal({
       onApplied(res, tpl.name);
     } catch (reason) {
       setError(String(reason));
+      applyingRef.current = false;
       setBusy(null);
     }
   }
 
   async function applyPack(pack: TaskPackDto) {
-    if (busy) return;
+    if (applyingRef.current || busy) return;
     if (packDeskPaneCount(pack)) {
       try {
         await openPackDesk(pack, projectPath);
@@ -218,17 +218,22 @@ export default function TemplatePickModal({
 
     const note = importedScriptsNote(pack);
     if (note && !(await confirmDialog(note, { confirmText: "看过了，继续" }))) return;
+    applyingRef.current = true;
     setBusy(pack.id);
     setError(null);
+    setAlreadyAppliedNotice(null);
     try {
       const current = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
       if (current.config.steps.length && JSON.stringify(researchToolsFromSettings(current.config.settings)) !== JSON.stringify(tools)) {
         throw new Error("已有流程的工具选择请在「编辑研究流程」统一修改，再追加；未改变现有步骤");
       }
-      const res = await addPackToProject({ projectPath, pack, tools, topic, scriptsReviewed: Boolean(note) });
+      const existingSavedTopic = current.config.topic?.trim() ?? "";
+      const effectiveTopic = existingSavedTopic && !topicEditedRef.current ? existingSavedTopic : topic;
+      const res = await addPackToProject({ projectPath, pack, tools, topic: effectiveTopic, scriptsReviewed: Boolean(note) });
       onApplied({ appended: res.appended, skipped: res.skipped, renamed: res.renamed }, pack.name);
     } catch (reason) {
       setError(String(reason));
+      applyingRef.current = false;
       setBusy(null);
     }
   }
@@ -264,6 +269,11 @@ export default function TemplatePickModal({
 
   const footer = (
     <>
+      {alreadyAppliedNotice && (
+        <NoticeBar tone="warn" className="mb-1 w-full">
+          {alreadyAppliedNotice}
+        </NoticeBar>
+      )}
       {error && <NoticeBar tone="err" className="mb-1 w-full">{error}</NoticeBar>}
       {submissionTpl ? (
         <div className="flex w-full items-center justify-between gap-2">
@@ -273,6 +283,7 @@ export default function TemplatePickModal({
             onClick={() => {
               setSubmissionTpl(null);
               setError(null);
+              setAlreadyAppliedNotice(null);
             }}
             className={quietActionClass}
           >
@@ -306,6 +317,7 @@ export default function TemplatePickModal({
             onClick={() => {
               setSettingsTpl(null);
               setError(null);
+              setAlreadyAppliedNotice(null);
             }}
             className={quietActionClass}
           >
@@ -478,120 +490,23 @@ export default function TemplatePickModal({
           /* 第二屏只填全局设定。文献来源在检索步；稿件载体/库交付/Origin/Blender
              在用得上的那一步问，不挡在创建屏。 */
           <div className="space-y-2">
-              {parsedSettings.map(({ q, hint, options }, i) => {
-                const notes = SETTING_NOTES[q];
-                const followUp = SETTING_FOLLOW_UPS[q];
-                const value = answers[i] ?? "";
-                const visibleOptions = options
-                  ? options.filter((opt) => !isSettingOptionHidden(q, opt, answersByQ))
-                  : null;
-                const custom =
-                  visibleOptions !== null &&
-                  (customOpen[i] || (value !== "" && !visibleOptions.includes(value)));
-                return (
-                  <div key={q} className="rounded-xl ccode-well px-3 py-2.5">
-                    <span className="mb-1.5 block text-xs font-medium text-l1">{q}</span>
-                    {visibleOptions ? (
-                      <div
-                        className={notes ? "grid grid-cols-2 gap-1.5" : "flex flex-wrap gap-1.5"}
-                        role="group"
-                        aria-label={q}
-                      >
-                        {visibleOptions.map((opt) => {
-                          const on = !custom && value === opt;
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() => {
-                                setCustomOpen((prev) => ({ ...prev, [i]: false }));
-                                updateSettingAnswer(i, on ? "" : opt);
-                              }}
-                              className={`${choiceClass(on)} ${
-                                notes
-                                  ? "flex flex-col justify-start px-3 py-2 text-left"
-                                  : `h-8 px-3 text-center whitespace-nowrap text-sm ${
-                                      on ? "font-medium text-l1" : "text-l2 hover:text-l1"
-                                    }`
-                              }`}
-                            >
-                              {notes ? (
-                                <>
-                                  <span className="block text-sm font-medium text-l1">{opt}</span>
-                                  {notes.options[opt] && (
-                                    <span className="mt-0.5 block text-xs leading-5 text-l3">
-                                      {notes.options[opt]}
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                opt
-                              )}
-                            </button>
-                          );
-                        })}
-                        {!notes?.closed && (
-                          <button
-                            type="button"
-                            aria-pressed={custom}
-                            onClick={() => {
-                              setCustomOpen((prev) => ({ ...prev, [i]: !custom }));
-                              if (!custom || visibleOptions.includes(value)) updateSettingAnswer(i, "");
-                            }}
-                            className={`${choiceClass(custom)} ${
-                              notes
-                                ? "col-span-2 flex flex-col justify-start px-3 py-2 text-left"
-                                : `h-8 px-3 text-center whitespace-nowrap text-sm ${
-                                    custom ? "font-medium text-l1" : "text-l3 hover:text-l1"
-                                  }`
-                            }`}
-                          >
-                            {notes ? (
-                              <>
-                                <span
-                                  className={`block text-sm font-medium ${custom ? "text-l1" : "text-l2"}`}
-                                >
-                                  {notes.custom?.label ?? "其他…"}
-                                </span>
-                                {notes.custom?.note && (
-                                  <span className="mt-0.5 block text-xs leading-5 text-l3">
-                                    {notes.custom.note}
-                                  </span>
-                                )}
-                              </>
-                            ) : (
-                              "其他…"
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    ) : null}
-                    {(visibleOptions === null || custom) && (
-                      <input
-                        className={`${fieldClass}${visibleOptions ? " mt-2" : ""}`}
-                        value={value}
-                        placeholder={visibleOptions ? customPlaceholderFor(q) : hint}
-                        autoFocus={custom}
-                        onChange={(e) => updateSettingAnswer(i, e.target.value)}
-                      />
-                    )}
-                    {followUp && !custom && value === followUp.option && (
-                      <label className="mt-2 block">
-                        <span className="mb-1 block text-xs text-l3">{followUp.label}</span>
-                        <input
-                          className={fieldClass}
-                          value={followUps[i] ?? ""}
-                          placeholder={followUp.placeholder}
-                          onChange={(e) =>
-                            setFollowUps((prev) => ({ ...prev, [i]: e.target.value }))
-                          }
-                        />
-                      </label>
-                    )}
-                  </div>
-                );
-              })}
+            {parsedSettings.map((field, i) => (
+              <TemplateSettingFieldRow
+                key={field.q}
+                field={field}
+                value={answers[i] ?? ""}
+                answersByQ={answersByQ}
+                customOpen={Boolean(customOpen[i])}
+                followUpValue={followUps[i] ?? ""}
+                onToggleCustom={(nextOpen) =>
+                  setCustomOpen((prev) => ({ ...prev, [i]: nextOpen }))
+                }
+                onChangeValue={(nextVal) => updateSettingAnswer(i, nextVal)}
+                onChangeFollowUp={(nextFu) =>
+                  setFollowUps((prev) => ({ ...prev, [i]: nextFu }))
+                }
+              />
+            ))}
           </div>
         ) : (
           <>

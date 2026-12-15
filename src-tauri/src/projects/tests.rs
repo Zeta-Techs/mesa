@@ -3378,3 +3378,114 @@ fn write_config_at_checked_enforces_cas_version_and_prevents_stale_overwrite() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn apply_template_with_lit_source_preserves_topic_and_rolls_back_on_error() {
+    let dir = temp_dir("apply-lit-source-rollback");
+    let root = dir.join("proj");
+    write(
+        &config_path(&root),
+        "id = \"00000000-0000-4000-8000-000000000601\"\npipeline_opt_out = true\ntopic = \"已存课题主题\"\nsettings = [\"去向：（投期刊 / 课程作业）\"]\n",
+    );
+    let initial_raw = fs::read_to_string(config_path(&root)).unwrap();
+
+    // 1. 非法 lit_source：必须直接报错，磁盘 project.toml 保持原样
+    let err_bad_lit = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![StepDto {
+            name: "文献检索与筛选".into(),
+            workspace_name: "lit-search".into(),
+            ..StepDto::default()
+        }],
+        vec!["去向：投期刊".into()],
+        "append",
+        Some("试图覆盖的主题".into()),
+        None,
+        None,
+        Some("invalid-source"),
+    )
+    .unwrap_err();
+    assert!(err_bad_lit.contains("文献来源取值无效"), "got: {err_bad_lit}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), initial_raw);
+
+    // 2. 第 2 步含非法 `#`（第 1 步已在内存中 push）：失败时磁盘仍保持原样
+    let err_bad_step = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![
+            StepDto {
+                name: "文献检索与筛选".into(),
+                workspace_name: "lit-search".into(),
+                ..StepDto::default()
+            },
+            StepDto {
+                name: "非法#步骤".into(),
+                workspace_name: "bad".into(),
+                ..StepDto::default()
+            },
+        ],
+        vec!["去向：投期刊".into()],
+        "append",
+        Some("试图覆盖的主题".into()),
+        None,
+        None,
+        Some("zotero"),
+    )
+    .unwrap_err();
+    assert!(err_bad_step.contains("不能包含 #"), "got: {err_bad_step}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), initial_raw);
+
+    // 3. 正常应用（topic 传 None = 用户未改动已有主题）：步骤、设定、文献来源与清 pipeline_opt_out 同一次原子写入，保留已存主题
+    let ok = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![StepDto {
+            name: "文献检索与筛选".into(),
+            workspace_name: "lit-search".into(),
+            expected_artifacts: vec!["papers/included.json".into()],
+            ..StepDto::default()
+        }],
+        vec!["去向：投期刊".into()],
+        "append",
+        None,
+        None,
+        None,
+        Some("zotero"),
+    )
+    .unwrap();
+    assert_eq!(ok.appended, 1);
+    let after = read_config_at(&root).config;
+    assert_eq!(after.steps.len(), 1);
+    assert_eq!(after.topic.as_deref(), Some("已存课题主题"));
+    assert_eq!(after.lit_source, "zotero");
+    assert!(!after.pipeline_opt_out);
+    assert_eq!(after.settings, vec!["去向：投期刊".to_string()]);
+
+    // 4. 后续追加第 2 步同名但交付不相容：报错回滚，已落盘配置一字不变
+    let snapshot_after_ok = fs::read_to_string(config_path(&root)).unwrap();
+    let err_conflict = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![
+            StepDto {
+                name: "文献精读与笔记".into(),
+                workspace_name: "lit-notes".into(),
+                ..StepDto::default()
+            },
+            StepDto {
+                name: "文献检索与筛选".into(),
+                workspace_name: "lit-search".into(),
+                expected_artifacts: vec!["papers/extra-conflict.md".into()],
+                ..StepDto::default()
+            },
+        ],
+        vec!["综述深度：严格检索档".into()],
+        "append",
+        Some("不该写入的主题".into()),
+        None,
+        None,
+        Some("endnote"),
+    )
+    .unwrap_err();
+    assert!(err_conflict.contains("交付不同"), "got: {err_conflict}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), snapshot_after_ok);
+
+    let _ = fs::remove_dir_all(&dir);
+}

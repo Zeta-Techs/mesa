@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAIN_CHAT_PRIMARY_STARTERS,
   answerWithFollowUp,
+  buildPostApplyInvitation,
   customPlaceholderFor,
   isSettingOptionHidden,
   parseSettingLine,
+  partitionMainChatSettings,
 } from "../src/setting-choices.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 
@@ -51,4 +54,38 @@ test("自定义输入框按题给针对性提示，未配置时回落默认提�
   assert.match(customPlaceholderFor("文献数据抽取表"), /催化剂/);
   assert.match(customPlaceholderFor("综述角度"), /原位表征/);
   assert.equal(customPlaceholderFor("未知题"), "写你自己的答案");
+});
+
+test("主对话设定卡分区：首屏四项覆盖内置模板，英文综述锁定英文且折叠其余五项进更多设定", () => {
+  assert.deepEqual(
+    MAIN_CHAT_PRIMARY_STARTERS.map((s) => ({ label: s.label, badge: s.badge ?? null })),
+    [
+      { label: "撰写综述", badge: "英文" },
+      { label: "研究论文", badge: null },
+      { label: "数据分析", badge: null },
+      { label: "处理已有稿件", badge: null },
+    ],
+  );
+  const review = PIPELINE_TEMPLATES.find((t) => t.id === "review")!;
+  const reviewPart = partitionMainChatSettings(
+    review.id,
+    review.projectSettings!.map(parseSettingLine),
+  );
+  assert.equal(reviewPart.fixedEnglish, true);
+  assert.equal(reviewPart.purposeIndex, 0);
+  assert.equal(reviewPart.languageIndex, -1);
+  assert.deepEqual(reviewPart.moreIndices, [1, 2, 3, 4, 5]);
+
+  const paper = PIPELINE_TEMPLATES.find((t) => t.id === "research-paper")!;
+  const paperFields = paper.projectSettings!.map(parseSettingLine);
+  const paperPart = partitionMainChatSettings(paper.id, paperFields);
+  assert.equal(paperPart.fixedEnglish, false);
+  assert.equal(paperFields[paperPart.purposeIndex]?.q, "目标期刊");
+  assert.equal(paperFields[paperPart.languageIndex]?.q, "语种");
+  assert.equal(paperPart.moreIndices.length, 3);
+
+  const inviteLit = buildPostApplyInvitation(review.steps[0], "碱性电解水催化剂");
+  assert.equal(inviteLit.question, "要先讨论检索范围和筛选标准吗？");
+  assert.match(inviteLit.openerPrompt, /碱性电解水催化剂/);
+  assert.match(inviteLit.openerPrompt, /检索范围/);
 });

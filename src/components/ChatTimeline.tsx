@@ -13,6 +13,7 @@ import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from ".
 import { splitImageGenDirective } from "../chat-image-gen";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
+import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
 import { useAppStore } from "../store";
@@ -188,6 +189,8 @@ interface ChatTimelineProps {
   sendFromCard: (text: string) => Promise<string | null>;
   stickToBottom: () => boolean;
   cwd?: string | null;
+  tabId?: string | null;
+  reuseKey?: string | null;
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
@@ -272,6 +275,8 @@ export default function ChatTimeline({
   sendFromCard,
   stickToBottom,
   cwd,
+  tabId,
+  reuseKey,
   focusIndex,
   focusKeywords,
   focusSeq,
@@ -342,6 +347,8 @@ export default function ChatTimeline({
   // 活跃回合内用户手动展开的工具 callId：在 LiveTurnTimeline 与 ConversationView 之间共享，
   // 工具落盘移交时原位保持展开，回合结束时也不强收用户正在看的那一轮。
   const [expandedCallIds, setExpandedCallIds] = useState<Set<string>>(() => new Set());
+  const [researchStartActive, setResearchStartActive] = useState(false);
+  const emptyHasCard = showOverviewCard || researchStartActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -393,7 +400,7 @@ export default function ChatTimeline({
         // 浏览器自带的滚动锚定关掉，由 useReadingAnchor 一家做（两家叠着会补两遍）
         className={
           emptyLayout
-            ? showOverviewCard
+            ? emptyHasCard
               ? "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
               : "relative z-10 min-h-0 flex-[0.75_1_0]"
             : "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
@@ -410,7 +417,7 @@ export default function ChatTimeline({
             <div
               ref={greetRef}
               className={`mx-auto flex w-full flex-col gap-3 ${
-                showOverviewCard
+                emptyHasCard
                   ? "max-w-[40rem] pb-8 pt-6"
                   : "mt-auto max-w-[45rem] pb-5"
               }`}
@@ -424,7 +431,7 @@ export default function ChatTimeline({
                   />
                   <span>{chatGreeting(new Date().getHours())}</span>
                 </div>
-                {!launchPick?.resumeSessionId && (
+                {!launchPick?.resumeSessionId && !researchStartActive && (
                   <button
                     type="button"
                     onClick={() => {
@@ -439,7 +446,16 @@ export default function ChatTimeline({
                   </button>
                 )}
               </div>
-              {showOverviewCard && <NewChatOverviewCard />}
+              {!launchPick?.resumeSessionId && (
+                <ResearchMainStartCard
+                  cwd={cwd}
+                  tabId={tabId}
+                  reuseKey={reuseKey}
+                  onSeedInsert={onSeedInsert}
+                  onActiveChange={setResearchStartActive}
+                />
+              )}
+              {showOverviewCard && !researchStartActive && <NewChatOverviewCard />}
             </div>
           )}
           {state === "idle" && messages.length === 0 ? (

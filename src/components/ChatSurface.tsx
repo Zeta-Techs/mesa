@@ -264,6 +264,7 @@ export default function ChatSurface({
   onOpenGit,
   onEmptySlideChange,
   tabId = null,
+  reuseKey = null,
   sessionId = null,
   sessionFile = null,
   asideSlot = null,
@@ -490,6 +491,8 @@ export default function ChatSurface({
   onEmptySlideChange?: (sliding: boolean) => void;
   /** 这个标签（出图模式按它记这个对话选的出图模型、认出图工具的调用） */
   tabId?: string | null;
+  /** 标签复用键（识别 `project-main:` 主对话与普通子会话，不在普通子会话误插科研设定卡） */
+  reuseKey?: string | null;
   /** 已关联的会话：标签从侧栏重开时按它找回这个对话选过的出图模型，以及侧边提问上下文 */
   sessionId?: string | null;
   /** 已关联的会话文件路径：聊天页「问它一句」直读原记录，免等扫描缓存 */
@@ -2390,6 +2393,8 @@ export default function ChatSurface({
         sendFromCard={sendFromCard}
         stickToBottom={stickToBottom}
         cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}

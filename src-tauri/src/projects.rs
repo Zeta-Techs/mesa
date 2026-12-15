@@ -5175,6 +5175,21 @@ pub(crate) fn apply_pipeline_template_at(
     submission_mode: Option<&str>,
     submission_round: Option<u32>,
 ) -> Result<AppendStepsResultDto, String> {
+    apply_pipeline_template_at_with_lit_source(
+        root, steps, project_settings, strategy, topic, submission_mode, submission_round, None,
+    )
+}
+
+pub(crate) fn apply_pipeline_template_at_with_lit_source(
+    root: &Path,
+    steps: Vec<ProjectStepDto>,
+    project_settings: Vec<String>,
+    strategy: &str,
+    topic: Option<String>,
+    submission_mode: Option<&str>,
+    submission_round: Option<u32>,
+    lit_source: Option<&str>,
+) -> Result<AppendStepsResultDto, String> {
     if steps.is_empty() {
         return Err("没有可应用的步骤（模板为空）".into());
     }
@@ -5185,6 +5200,10 @@ pub(crate) fn apply_pipeline_template_at(
         if !SUBMISSION_MODES.contains(&mode) {
             return Err(format!("投稿分支取值无效：{mode}"));
         }
+    }
+    let normalized_lit_source = lit_source.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(src) = normalized_lit_source.filter(|src| !LIT_SOURCES.contains(src)) {
+        return Err(format!("文献来源取值无效：{src}"));
     }
     let _guard = project_config_lock(root)?;
     let mut cfg = read_config_at(root).config;
@@ -5316,11 +5335,15 @@ pub(crate) fn apply_pipeline_template_at(
             cfg.topic = Some(topic);
         }
     }
+    if let Some(src) = normalized_lit_source {
+        cfg.lit_source = src.to_string();
+    }
     // 选择模板或写入模板附带元数据都意味着启用研究流程；普通追加全部跳过且无元数据时
     // 保留原文件，避免把一次无效操作伪装成成功写入。
     let template_selected = strategy == "replace"
         || result.appended > 0
         || submission_mode.is_some()
+        || normalized_lit_source.is_some()
         || has_settings
         || has_topic;
     if template_selected {
@@ -5369,11 +5392,12 @@ pub async fn apply_pipeline_template(
     topic: Option<String>,
     submission_mode: Option<String>,
     submission_round: Option<u32>,
+    lit_source: Option<String>,
 ) -> Result<AppendStepsResultDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root =
             ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        apply_pipeline_template_at(
+        apply_pipeline_template_at_with_lit_source(
             &root,
             steps,
             project_settings,
@@ -5381,6 +5405,7 @@ pub async fn apply_pipeline_template(
             topic,
             submission_mode.as_deref(),
             submission_round,
+            lit_source.as_deref(),
         )
     })
     .await

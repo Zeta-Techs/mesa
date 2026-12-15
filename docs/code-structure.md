@@ -33,8 +33,9 @@ pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列�
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
 components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2970 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
                              # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
-components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、
+components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
+components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用，成功后原地切换讨论邀请预填输入框（tests/research-main-chat-setup-ui.test.ts）
 components/ChatLiveTail.tsx # 聊天层高频流式热区（2026-12-11 从 ChatSurface / ChatTimeline 外抽）：独立承载 60fps 正文/思考双通道匀速放字、1s 耗时计时与 800ms 状态防抖，AI 每帧吐字不牵连 ChatSurface 与历史对话重画，支持原生通道工具后二次思考与前置正文并存
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
                              # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
@@ -70,7 +71,8 @@ components/ResearchToolPreflight.tsx # 开工前只读检查本步技能与外�
 components/FigureVisionNotice.tsx # 开工弹层「技能」行下一行小字：步骤要拼图而所选模型看不了图（model_capabilities）时提醒，不拦开工
 components/StepSkillsChips.tsx # 步骤技能胶囊（KickoffConfirmDialog / PipelineEditor）：挂载 / 必需 / 可选、推荐 MCP 标记，可编辑时从已安装技能里选
 components/PipelineEditor.tsx # 研究流程编辑器（ProjectGroup）：逐步改简报、输入、人工事项、决策暂停策略、技能；从模板 / 我的任务追加（apply_pipeline_template）；草稿口径在 pipeline-step-draft.ts
-components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template
+components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（共用 TemplateSettingFieldRow，投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template；关闭/先不套零落盘，同步锁防连点且已套过同模板提示已套用不重复追加
+components/TemplateSettingFieldRow.tsx # 模板全局设定单行控件（TemplatePickModal 与 ResearchMainStartCard 共用）：短选项胶囊/带说明卡片、非封闭题「其他…」自填输入与命中项追问框
 components/FuseDraftModal.tsx # 把一张想法卡融进任务书草稿（TaskCardsSection）：fuse_card_into_draft 用「结论提炼」连接提炼要点，追加不覆盖（append_step_draft）
 components/ArtifactChecklist.tsx # 产物清单（ProjectGroup / StepFlow / 评审页 / 收尾包等六处）：按步骤的 expectedArtifacts（loadArtifactRows）列已产出 / 尚未产出、行内预览、系统应用打开、OS 级拖出（DragOutHandle）
 components/AcceptanceLogList.tsx # 项目设置里的验收记录（ProjectSettingsDrawer）：科研 / 编程 / 目标共用的只读账本列表
@@ -155,7 +157,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              # SpotCheckPanel（抽查核对档的部件：useSpotCheck 状态 hook（当前篇/已看/解析缓存/问题单）、
                              #   SpotCheckStrip 顶栏下切篇条、SpotAbstractPane 无 PDF 时中栏摘要、SpotCheckPanel 右栏问题单与两个收尾按钮）、
                              # TemplatePickModal（「套一整套流程」选择层，由无流程科研项目的目标空态经 WorkspacesPage 打开，
-                             # 注册后不再自动弹：顶部课题主题 + 六套内置模板 + 我的任务 + 全局设定屏；唯一出口「先不套」只关、已填主题仍落盘）、
+                             # 注册后不再自动弹：顶部课题主题 + 六套内置模板 + 我的任务 + 全局设定屏；「先不套」/关闭零落盘，课题主题仅在应用时一并写入）、
                              # CodingProjectView（编程左分支地图右会话可收：基准作根、工作树/未检出分支经轨道挂主干；工作树事后分组、行内图标动作）、
                              # FuseDraftModal（「◈ 融合进任务书」预览编辑弹层：AI 融合稿可改后确认才写草稿）、
                              # TerminalStatusBar（终端底部常驻状态栏：未启动只留状态点 + 📂 目录胶囊；
@@ -556,7 +558,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   分档/活跃/峰值/连续随胶囊重算，streak 限所选年）；
                              #   数据自持（usage_activity 全历史非零日，refreshKey 由页级刷新驱动）
   pipeline-presets.ts        # 内置流水线模板 PIPELINE_TEMPLATES（六套，含 v3.97「LaTeX 论文」）；分路声明 LIT_NOTES_FANOUT（精读）/ DATA_CLEAN_FANOUT（清洗按数据集，2026-11-04）；
-pipeline-append.ts         # 「＋ 从模板追加」冲突判定（PipelineEditor / TemplatePickModal 消费，与后端 apply_pipeline_template 追加同口径）：同名步骤交付相容（expectedArtifacts 被旧步包含）可直接复用，不相容的 renameConflictingSteps 改名「步骤名（模板名）·N」防撞名——显示名不等于步骤身份（tests/research-tools.test.ts）
+pipeline-append.ts         # 「＋ 从模板追加」冲突与防重判定（PipelineEditor / TemplatePickModal / ResearchMainStartCard 消费，与后端 apply_pipeline_template 追加同口径）：isTemplateAlreadyApplied 识别已套用过同一模板避免重复追加或误弹改名；同名步骤交付相容（expectedArtifacts 被旧步包含）可直接复用，不相容的 renameConflictingSteps 改名「步骤名（模板名）·N」防撞名——显示名不等于步骤身份（tests/pipeline-append.test.ts）
 pipeline-upgrade.ts        # 模板升级候选 pipelineUpgradeCandidates：名称与工作区名同时一致才配对，两边先过 canonicalStep（编辑器保存口径）再逐字段比，写法差异不算更新；describeUpgradeField 把差异翻成中文「原来 → 新版」/ 去掉新增 / 简报按行比。只提出候选、不自动改写已有项目（TemplateUpgradePanel 与项目页提示消费；tests/pipeline-upgrade.test.ts）
 pipeline-step-draft.ts     # 研究流程编辑器的步骤草稿与写回口径 toDraft / toStep（PipelineEditor 拆出）：编辑器不改的字段（谁来做 role、分路 fanOut、任务包溯源 / 参数 / 核验）必须原样带回，漏带 = 一保存就丢；canonicalStep = 来回一趟，模板更新比较用
                              #   bestTemplateMatch（项目不记模板 id，按步骤名+工作区名对上最多、至少两步）+ templateUpdateNotice（按项目研究工具 withResearchTools 换算后比，签名供「不用了」，tests/pipeline-upgrade.test.ts）
@@ -604,7 +606,7 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              # （不自动分派；tests/project-agents.test.ts）
   discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、答清楚直接记下接着问、不问模板已定的流程）与按步骤工作区名的提问方向 DISCUSS_FOCUS（只进开场指令，不上步骤卡）；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
   discuss-step-start.ts      # 商量对话回复里的「开始」点了 → 按复用键认项目与任务书、反查步骤，经 stepStartReq 让 StepFlow 打开开工确认（不替人开工）
-  setting-choices.ts         # 模板全局设定的填写形态：短选项判定为点选（parseSettingLine）、选项白话说明与小字注、选某项时的追问并进同一行答案
+  setting-choices.ts         # 模板全局设定的填写形态与主对话设定分区：短选项判定为点选（parseSettingLine）、选项白话说明与追问合并、四项文献来源 LIT_SOURCE_CHOICES、主对话首屏入口 MAIN_CHAT_PRIMARY_STARTERS、首屏四项/更多设定拆分 partitionMainChatSettings 与应用后讨论邀请 buildPostApplyInvitation（tests/setting-choices.test.ts）
   project-doctor.ts          # 项目体检前端纯逻辑：DoctorReport 类型、拦人的排前、goto 出口白话（gotoHint）、评审页已有入口的状态码（REVIEW_HANDLED_CODES）、
                              #   同一入口 5 秒内过过闸门不重跑（开一轮编排连过几道闸门）；tests/project-doctor.test.ts
   project-context.ts         # 项目环境包：名称/规则/顶层文件地图（启动注入）；包与第一句的拼接 composeLaunchPrompt / 拆开 splitLaunchPrompt
