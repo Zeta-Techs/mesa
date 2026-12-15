@@ -29,6 +29,7 @@ pub(super) struct TrialMergeGuard {
 pub(super) enum DirtyMergePlan {
     Clean,
     SafeTrialMerge(TrialMergeGuard),
+    Eligible,
     RejectCleanGate(String),
 }
 
@@ -168,6 +169,23 @@ pub(super) fn plan_dirty_merge(
     tip: &str,
     deliverable_copy_paths: &[String],
     active_writable_in_main: bool,
+) -> Result<DirtyMergePlan, String> {
+    plan_dirty_merge_inner(repo, base_branch, tip, deliverable_copy_paths, active_writable_in_main, true)
+}
+
+pub(super) fn dirty_merge_eligible(
+    repo: &Path, base_branch: &str, tip: &str, deliverable_copy_paths: &[String],
+    active_writable_in_main: bool,
+) -> bool {
+    matches!(
+        plan_dirty_merge_inner(repo, base_branch, tip, deliverable_copy_paths, active_writable_in_main, false),
+        Ok(DirtyMergePlan::Eligible)
+    )
+}
+
+fn plan_dirty_merge_inner(
+    repo: &Path, base_branch: &str, tip: &str, deliverable_copy_paths: &[String],
+    active_writable_in_main: bool, capture: bool,
 ) -> Result<DirtyMergePlan, String> {
     let porcelain = run_git_porcelain(
         repo,
@@ -352,6 +370,10 @@ pub(super) fn plan_dirty_merge(
                 &format!("待合并新增文件「{ap}」在主文件夹磁盘已存在（可能是被忽略的派生产物），为防覆盖退回干净门"),
             )));
         }
+    }
+
+    if !capture {
+        return Ok(DirtyMergePlan::Eligible);
     }
 
     // 前置 8：锁内采原脏文件字节快照并调用 capture_git 拍帧兜底
@@ -557,6 +579,11 @@ mod tests {
         assert!(paths_overlap_or_prefix("chapters/sec2.md", "chapters"));
         assert!(paths_overlap_or_prefix("Chapters/Sec2.md", "chapters/sec2.md"));
         assert!(!paths_overlap_or_prefix("user_notes.md", "chapters/sec2.md"));
+
+        assert!(dirty_merge_eligible(&dir, "main", &tip, &[], false));
+        assert!(!dirty_merge_eligible(&dir, "main", &tip, &[], true));
+        assert!(!dirty_merge_eligible(&dir, "main", &tip, &["user_notes.md".into()], false));
+        assert_eq!(fs::read_to_string(dir.join("user_notes.md")).unwrap(), original);
 
         // 2. 主对话可写轮进行中 → 禁合并
         let blocked_turn = plan_dirty_merge(&dir, "main", &tip, &[], true).unwrap();

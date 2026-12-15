@@ -6,6 +6,7 @@ import {
   decideSessionContinuity,
   formatHandoffBrief,
   resolveProjectEntryRoute,
+  resolveProjectRoot,
 } from "../src/workspace-flow.ts";
 
 test("唯一工作空间路由：科研/编程/目标项目统一进入运行页且主对话默认 ask 档", () => {
@@ -54,4 +55,11 @@ test("智能续聊与新开判断 + 书面交接单格式化", () => {
   });
   assert.ok(brief.includes("禁止短轮询"));
   assert.ok(brief.includes("仅写 03_DFT预计算/"));
+});
+
+test("项目根解析支持步骤工作树、Windows 路径方言和嵌套项目", () => {
+  const workspaces = [{ repoPath: "C:/Lab", worktreePath: "D:/Steps/Extract" }];
+  assert.equal(resolveProjectRoot("d:\\steps\\extract\\papers", [], workspaces, true), "C:/Lab");
+  assert.equal(resolveProjectRoot("C:/Lab/Study/notes", ["C:/Lab", "C:/Lab/Study"], workspaces, true), "C:/Lab/Study");
+  assert.equal(resolveProjectRoot("D:/Steps/Extract-old", [], workspaces, true), null);
 });

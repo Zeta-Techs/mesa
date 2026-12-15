@@ -186,21 +186,27 @@ export function mergePackAndLegacyDeskPresets(
   const fromPacks: SavedDeskPreset[] = [];
   const seen = new Set<string>();
   for (const pk of packs) {
-    if (!pk.desk || pk.desk.slots.length < 2) continue;
+    const desk = pk.desk ?? (pk.steps.length === 0 && pk.members && pk.members.length >= 2 ? {
+      mode: "confirm",
+      allowAllCommand: false,
+      slots: pk.members.map((m) => ({ ...m, alias: m.name, profileId: "" })),
+    } : null);
+    if (!desk || desk.slots.length < 2) continue;
     const key = pk.name.trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
     fromPacks.push({
       id: `pack:${pk.id}`,
       name: pk.name.trim(),
-      mode: pk.desk.mode === "auto" ? "auto" : "confirm",
-      allowAllCommand: Boolean(pk.desk.allowAllCommand),
+      mode: desk.mode === "auto" ? "auto" : "confirm",
+      allowAllCommand: Boolean(desk.allowAllCommand),
       savedAt: 0,
-      slots: pk.desk.slots.map((sl) => ({
+      slots: desk.slots.map((sl) => ({
         alias: sl.alias,
         roleLabel: sl.alias,
         roleInstruction: sl.roleInstruction || undefined,
         canCommand: Boolean(sl.canCommand),
+        blind: sl.blind,
         permission: sl.readonly ? "discuss" : "ask",
         agentId: sl.agentId,
         profileId: sl.profileId,
@@ -236,6 +242,7 @@ export function deskSlotsToPackDesk(
       model: sl.model,
       effort: sl.effort || "",
       canCommand: Boolean(sl.canCommand),
+      blind: sl.blind,
       readonly: sl.permission === "discuss",
       roleInstruction: sl.roleInstruction || "",
     })),

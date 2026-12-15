@@ -100,7 +100,6 @@ export default function ProjectSurfaceTabs({
   }
 
   const labels: Record<ProjectSurfaceTab, string> = {
-    group: "项目群",
     tasks: projectTaskLabel(project.workMode),
     schedules: "定时任务",
     files: "文件",
@@ -183,7 +182,7 @@ export default function ProjectSurfaceTabs({
       {barHost === undefined ? (
         <div
           className={`flex shrink-0 flex-wrap items-center gap-2 text-xs ${
-            active === "group" || framed ? "border-b border-hairline px-6 py-1.5" : "mb-3"
+            framed ? "border-b border-hairline px-6 py-1.5" : "mb-3"
           }`}
         >
           {bar}
@@ -199,7 +198,7 @@ export default function ProjectSurfaceTabs({
           setScrolled((prev) => (prev === next ? prev : next));
         }}
         className={
-          active === "group" || framed
+          framed
             ? "flex min-h-0 flex-1 flex-col overflow-hidden"
             : "min-h-0 flex-1 overflow-auto pt-0.5 pb-6"
         }

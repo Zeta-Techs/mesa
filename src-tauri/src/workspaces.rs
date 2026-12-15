@@ -1547,8 +1547,9 @@ pub struct WsHealthDto {
     pub conflict_files: Vec<String>,
     /// 主仓库未停在基准分支（本地合并前置条件之一；原为 merge 时才校验，前置到健康度）
     pub main_off_base: bool,
-    /// 主仓库有未提交改动（本地合并会被拒）
+    /// 主仓库有未提交改动
     pub main_dirty: bool,
+    pub trial_merge_eligible: bool,
     /// 冲突现场已落后基准（MERGE_HEAD ≠ 基准分支 tip）：继续按旧两侧选边是解过期冲突，
     /// 收件箱据此提示「需重新同步」（评审层 unmerged_with_base 的同口径前置）
     pub stale_base: bool,
@@ -1825,6 +1826,21 @@ pub(crate) fn health_impl(conn: &Connection, id: &str) -> Result<WsHealthDto, St
     let (stale_lock, main_unfinished) = main_state?;
     let main_off_base = main_branch.as_deref().is_some_and(|cur| cur != w.base_branch);
     let main_branch = main_branch.unwrap_or_default();
+    let otherwise_ready = ahead > 0 && !uncommitted && conflict == Some(false)
+        && !main_off_base && !gitdir_detached && !stale_lock && main_unfinished.is_none()
+        && unfinished_operation(&wt).is_none();
+    let trial_merge_eligible = main_dirty && otherwise_ready && worktree_head.as_ref().is_some_and(|tip| {
+        let paths = delivery_paths(&wt, &repo);
+        let tracked = tracked_delivery_paths(&wt);
+        let busy = crate::runs::has_active_writable_run_in(&w.repo_path).unwrap_or(true);
+        match (paths, tracked) {
+            (Ok(paths), Ok(tracked)) => {
+                let copy_paths: Vec<_> = paths.into_iter().filter(|p| !tracked.contains(p)).collect();
+                trial_merge::dirty_merge_eligible(&repo, &w.base_branch, tip, &copy_paths, busy)
+            }
+            _ => false,
+        }
+    });
     Ok(WsHealthDto {
         uncommitted,
         ahead,
@@ -1834,14 +1850,8 @@ pub(crate) fn health_impl(conn: &Connection, id: &str) -> Result<WsHealthDto, St
         main_off_base,
         main_dirty,
         stale_base,
-        ready_to_merge: ahead > 0
-            && !uncommitted
-            && conflict == Some(false)
-            && !main_off_base
-            && !main_dirty
-            && !gitdir_detached
-            && !stale_lock
-            && main_unfinished.is_none(),
+        trial_merge_eligible,
+        ready_to_merge: otherwise_ready && (!main_dirty || trial_merge_eligible),
         worktree_head,
         gitdir_detached,
         ledger_pending: crate::review_contract::pending_needs_attention(id)
@@ -2208,6 +2218,7 @@ fn merge_impl_with_guard_checked(
         trial_merge::DirtyMergePlan::Clean => None,
         trial_merge::DirtyMergePlan::SafeTrialMerge(g) => Some(g),
         trial_merge::DirtyMergePlan::RejectCleanGate(msg) => return Err(msg),
+        trial_merge::DirtyMergePlan::Eligible => return Err("安全试合并缺少执行快照".into()),
     };
     if let Some(cid) = expect_candidate_id.map(str::trim).filter(|s| !s.is_empty()) {
         let deliverable_rels: Vec<String> = review.files.iter().map(|f| f.path.clone()).collect();
@@ -4162,6 +4173,8 @@ pub struct DeliverableReviewDto {
     pub project_root: String,
     pub payload_dir: String,
     pub files: Vec<FrozenDeliverable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4528,6 +4541,7 @@ fn freeze_deliverables_at(
             project_root: crate::projects::canonical_key(repo),
             payload_dir: dir.join("payload").to_string_lossy().into_owned(),
             files: Vec::new(),
+            candidate_id: None,
         };
         let mut total = 0u64;
         for path in delivery_paths(worktree, repo)? {
@@ -4818,7 +4832,13 @@ pub async fn workspace_review_deliverables(id: String) -> Result<DeliverableRevi
                 }
             }
         }
-        freeze_deliverables(&w, &live_repo_for(&w))
+        let repo = live_repo_for(&w);
+        let mut review = freeze_deliverables(&w, &repo)?;
+        let rels = review.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        review.candidate_id = crate::candidate_checks::passed_merge_candidate_id(
+            &repo, Path::new(&w.worktree_path), &w.base_branch, &rels,
+        );
+        Ok(review)
     })
     .await
     .map_err(|e| e.to_string())?

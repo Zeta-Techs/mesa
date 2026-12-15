@@ -37,6 +37,9 @@ export default function CollabDeskBar({
   paneCount,
   listMode = false,
   blindEntries = [],
+  blindRevealed = false,
+  onRevealBlind,
+  singleModelWarning = false,
   onToggleViewMode,
   mode,
   allowAllCommand,
@@ -67,6 +70,9 @@ export default function CollabDeskBar({
   paneCount: number;
   listMode?: boolean;
   blindEntries?: readonly BlindReviewEntry[];
+  blindRevealed?: boolean;
+  onRevealBlind?: () => void;
+  singleModelWarning?: boolean;
   onToggleViewMode?: () => void;
   mode: DeskMode;
   allowAllCommand: boolean;
@@ -111,18 +117,30 @@ export default function CollabDeskBar({
       <div className="flex min-w-0 items-center gap-1.5">
         <Columns3 size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
         <span className="font-medium text-l1">
-          协作桌 · {paneCount} 位成员{listMode ? "（列表保活）" : ""}
+          协作桌 · {paneCount} 栏{listMode ? "（列表保活）" : ""}
         </span>
         {blindEntries.length > 0 && (() => {
           const card = buildBlindComparisonCard(blindEntries);
           return (
-            <span className="rounded-full bg-cta-pill px-2 py-0.5 text-micro text-cta-pill-text">
-              {card.unlocked
-                ? `盲审已揭盲（${card.submittedCount}/${card.totalCount}）`
-                : `盲审隔离中（${card.submittedCount}/${card.totalCount}）`}
-            </span>
+            <>
+              {blindRevealed ? (
+                <details>
+                  <summary className="cursor-pointer text-micro text-cta">查看盲审对照</summary>
+                  {card.items.map((item) => (
+                    <p key={item.tabId} className="max-w-prose whitespace-pre-wrap text-micro">
+                      <strong>{item.alias}</strong> {item.visibleSummary}
+                    </p>
+                  ))}
+                </details>
+              ) : (
+                <button type="button" disabled={!card.unlocked} onClick={onRevealBlind} className="rounded-full bg-cta-pill px-2 py-0.5 text-micro text-cta-pill-text disabled:opacity-70">
+                  {card.unlocked ? "揭晓盲审结果" : `盲审隔离中（${card.submittedCount}/${card.totalCount}）`}
+                </button>
+              )}
+            </>
           );
         })()}
+        {singleModelWarning && <span className="text-micro text-warn-text">单模型降级提醒：盲审两席使用同一家 CLI</span>}
         {paused ? (
           <span className="rounded-full border border-warn-bd/60 bg-warn-bg/50 px-2 py-0.5 text-micro text-warn-text">
             已暂停

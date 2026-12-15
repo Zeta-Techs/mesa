@@ -113,6 +113,8 @@ struct CheckpointRecord {
     /// Git 模式下保存的 tree 对象哈希
     #[serde(default)]
     tree_sha: Option<String>,
+    #[serde(default)]
+    dirty_before_send: Option<bool>,
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -142,6 +144,10 @@ impl Drop for TempFileGuard {
         let _ = fs::remove_file(PathBuf::from(lock));
     }
 }
+
+mod attribution;
+pub(crate) use attribution::candidate_checkpoint;
+use attribution::find_record;
 
 use crate::util::{now_ms, sha256_hex};
 
@@ -861,6 +867,7 @@ fn capture_in_base(
     manifest.records.push(CheckpointRecord {
         entry: entry.clone(),
         tree_sha,
+        dirty_before_send: None,
     });
     // 超过上限时裁剪最旧记录，同时删掉对应 fs 快照文件
     if manifest.records.len() > MAX_CHECKPOINTS_PER_SESSION {
@@ -882,24 +889,6 @@ fn list_in_base(base: &Path, session_key: &str) -> Result<Vec<CheckpointEntryDto
         .map_err(|_| "检查点锁异常".to_string())?;
     let manifest = load_manifest(&bucket)?;
     Ok(manifest.records.into_iter().map(|r| r.entry).collect())
-}
-
-fn find_record(
-    base: &Path,
-    session_key: &str,
-    checkpoint_id: &str,
-) -> Result<(PathBuf, CheckpointRecord), String> {
-    let bucket = session_bucket_dir(base, session_key)?;
-    let _guard = CHECKPOINT_LOCK
-        .lock()
-        .map_err(|_| "检查点锁异常".to_string())?;
-    let manifest = load_manifest(&bucket)?;
-    let record = manifest
-        .records
-        .into_iter()
-        .find(|r| r.entry.id == checkpoint_id)
-        .ok_or_else(|| "找不到对应的检查点记录".to_string())?;
-    Ok((bucket, record))
 }
 
 fn preview_in_base(
@@ -1031,6 +1020,7 @@ where
     let (tx, rx) = mpsc::channel::<Result<CheckpointEntryDto, String>>();
 
     std::thread::spawn(move || {
+        let dirty_before_send = attribution::git_dirty_before_send(&root_bg);
         let res = snap_fn(&base_bg, &bucket_bg, &cp_id_bg, &root_bg);
         let outcome = match res {
             Ok((kind, file_count, tree_sha)) => {
@@ -1056,7 +1046,7 @@ where
                             capture_mode: mode_bg,
                             discarded_late: false,
                         };
-                        persist_record_locked(&bucket_bg, CheckpointRecord { entry: entry.clone(), tree_sha })
+                        persist_record_locked(&bucket_bg, CheckpointRecord { entry: entry.clone(), tree_sha, dirty_before_send })
                             .map(|()| entry)
                     }
                     Err(e) => Err(e),
@@ -1096,7 +1086,7 @@ where
                 capture_mode: "timeout_discarded".into(),
                 discarded_late: true,
             };
-            persist_record_locked(&bucket, CheckpointRecord { entry: marker.clone(), tree_sha: None })?;
+            persist_record_locked(&bucket, CheckpointRecord { entry: marker.clone(), tree_sha: None, dirty_before_send: None })?;
             Ok(marker)
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("检查点快照线程意外中止".into()),

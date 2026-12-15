@@ -1018,7 +1018,7 @@ fn health_ignores_tracked_ledger_on_first_porcelain_line() {
 }
 
 #[test]
-fn health_ready_then_dirty_then_conflicting() {
+fn health_allows_disjoint_dirty_main_and_blocks_overlap_or_conflict() {
     let Some(fx) = Fixture::new() else { return };
     // 主仓库保持干净（把 fixture 里未跟踪的 .env* 提交掉，否则 main_dirty 不 ready）
     sh(&fx.repo, &["add", ".env", ".envrc"]);
@@ -1041,26 +1041,35 @@ fn health_ready_then_dirty_then_conflicting() {
         "merge-tree 探测应为干净（git 2.55）"
     );
     assert!(h.ready_to_merge);
-    // 主仓库未提交改动 → 不再 ready（删文件恢复干净，不影响后面 behind 计数）
-    fs::write(fx.repo.join("main-dirty.txt"), "x\n").unwrap();
+    // 主仓原改动与工作区提交不相交，可以进入安全试合并。
+    let local_draft = fx.repo.join("main-dirty.txt");
+    fs::write(&local_draft, "x\n").unwrap();
     let h = health_impl(&fx.conn, &w.id).unwrap();
-    assert!(h.main_dirty);
-    assert!(!h.ready_to_merge);
-    fs::remove_file(fx.repo.join("main-dirty.txt")).unwrap();
+    assert!(h.main_dirty && h.trial_merge_eligible && h.ready_to_merge);
+    assert_eq!(fs::read_to_string(&local_draft).unwrap(), "x\n");
+    fs::remove_file(&local_draft).unwrap();
+
+    // 同名未跟踪文件会被工作区提交覆盖，预判必须拦截。
+    let overlap = fx.repo.join("feature.txt");
+    fs::write(&overlap, "本地草稿\n").unwrap();
+    let h = health_impl(&fx.conn, &w.id).unwrap();
+    assert!(h.main_dirty && !h.trial_merge_eligible && !h.ready_to_merge);
+    assert_eq!(fs::read_to_string(&overlap).unwrap(), "本地草稿\n");
+    fs::remove_file(&overlap).unwrap();
     // 未提交改动 → 不再 ready
     fs::write(wt.join("feature.txt"), "v2\n").unwrap();
     let h = health_impl(&fx.conn, &w.id).unwrap();
     assert!(h.uncommitted);
     assert!(!h.ready_to_merge);
     commit_all_in_worktree(&wt, "v2");
-    // 主仓库推进同一文件的同一行并推到 origin → behind + 冲突探测命中
+    // 主仓库推进同一文件的同一行并更新本地远端跟踪引用 → behind + 冲突探测命中
     fs::write(fx.repo.join("feature.txt"), "main 版本\n").unwrap();
     sh(&fx.repo, &["add", "feature.txt"]);
     sh(
         &fx.repo,
         &["-c", "commit.gpgsign=false", "commit", "-m", "主线改动"],
     );
-    sh(&fx.repo, &["push", "origin", "main"]);
+    sh(&fx.repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let h = health_impl(&fx.conn, &w.id).unwrap();
     assert_eq!(h.behind, 1);
     assert_eq!(h.conflict, Some(true), "同一文件同一行应探出冲突");

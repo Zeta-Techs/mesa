@@ -1,3 +1,4 @@
+import { openProjectMain } from "../quick-chat-launch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../store";
 import { openNewProject } from "../project-add";
-import { applyTeamToProject, readTeamTarget, type TeamTargetDto } from "../team-apply";
+import { applyTeamToProject, openPackDesk, readTeamTarget, type TeamTargetDto } from "../team-apply";
 import { teamChoiceOf } from "../project-kind";
 import { samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
@@ -340,20 +341,17 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
   /** 「用这个团开项目」：打开同一个新建项目弹框，预选对应类型与这一套团 */
   function openTeamNewProject(team: ExpertTeamViewModel) {
+    if (team.deskPaneCount && team.pack) {
+      void openPackDesk(team.pack, useAppStore.getState().contextLabel?.projectPath ?? undefined)
+        .catch((reason) => setError(String(reason)));
+      return;
+    }
     openNewProject({
       workMode: team.source === "role" ? (team.workMode ?? "office") : "research",
       teamId: team.id,
       submissionMode,
       submissionRound,
     });
-  }
-
-  function enterProjectAfterTeam(projectPath: string, team: ExpertTeamViewModel) {
-    const st = useAppStore.getState();
-    st.setProjectSurfaceReq(team.source === "role" ? "tasks" : "group");
-    st.setOwnerDmReq(null);
-    st.setSelectProjectReq(projectPath);
-    st.setPage("workspaces");
   }
 
   async function applyToTarget(team: ExpertTeamViewModel) {
@@ -372,7 +370,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       );
       if (done) {
         setTeamTarget(null);
-        enterProjectAfterTeam(hit.path, team);
+        if (!team.deskPaneCount) await openProjectMain(hit);
       }
     } catch (reason) {
       setError(String(reason));
@@ -385,7 +383,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     <PageFrame width="wide" fill>
       <PageHeader
         title="专家团"
-        meta="科研按阶段接力、项目按岗位并行；请进项目后，每位成员都会出现在你的项目群里各司其职"
+        meta="科研按阶段接力、项目按岗位并行，也可按模板开启多栏协作桌"
       />
 
       {/* §25.4 首次使用引导：只在还没有任何项目时出现 */}
@@ -693,7 +691,9 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
+                  selectedTeam.deskPaneCount ? (
+                    <p className="mt-3 text-xs font-medium text-l2">协作桌 · {selectedTeam.deskPaneCount} 栏</p>
+                  ) : <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
                     <div className="px-1">
                       <div className="text-sm font-semibold tabular-nums text-l1">
                         {selectedTeam.members.length} 位
@@ -1012,7 +1012,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     onClick={() => void applyToTarget(selectedTeam)}
                     className={`${primaryActionClass} w-full`}
                   >
-                    请进「{teamTarget.name}」
+                    {selectedTeam.deskPaneCount ? "开启协作桌" : `请进「${teamTarget.name}」`}
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -1021,7 +1021,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       onClick={() => openTeamNewProject(selectedTeam)}
                       className={`${primaryActionClass} flex-1`}
                     >
-                      用这个团开项目
+                      {selectedTeam.deskPaneCount ? "开启协作桌" : "用这个团开项目"}
                     </button>
                     <button
                       type="button"
@@ -1047,7 +1047,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           onDone={(path) => {
             const applied = existingProjectTeam;
             setExistingProjectTeam(null);
-            enterProjectAfterTeam(path, applied);
+            if (!applied.deskPaneCount) void openProjectMain(path).catch((reason) => setError(String(reason)));
           }}
         />
       )}

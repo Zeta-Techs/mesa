@@ -1,3 +1,5 @@
+import { packDeskPaneCount } from "../expert-teams";
+import { openPackDesk } from "../team-apply";
 import { DEFAULT_RESEARCH_TOOLS, researchToolsFromSettings, settingsWithResearchTools, withResearchTools } from "../research-tools";
 import { confirmDialog } from "./ConfirmDialog";
 import { conflictingTemplateSteps, renameConflictingSteps } from "../pipeline-append";
@@ -204,6 +206,16 @@ export default function TemplatePickModal({
 
   async function applyPack(pack: TaskPackDto) {
     if (busy) return;
+    if (packDeskPaneCount(pack)) {
+      try {
+        await openPackDesk(pack, projectPath);
+        onClose();
+      } catch (reason) {
+        setError(String(reason));
+      }
+      return;
+    }
+
     const note = importedScriptsNote(pack);
     if (note && !(await confirmDialog(note, { confirmText: "看过了，继续" }))) return;
     setBusy(pack.id);
@@ -672,7 +684,7 @@ export default function TemplatePickModal({
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-semibold text-l1">{p.name}</span>
                           <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro font-medium text-l3">
-                            {p.steps.length} 步{p.params.length > 0 ? ` · ${p.params.length} 个参数` : ""}
+                            {packDeskPaneCount(p) ? `协作桌 · ${packDeskPaneCount(p)} 栏` : `${p.steps.length} 步`}{p.params.length > 0 ? ` · ${p.params.length} 个参数` : ""}
                           </span>
                           {p.imported && <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro text-l3">导入</span>}
                           <span className="ml-auto shrink-0 text-xs text-l4 transition-colors group-hover:text-l1">

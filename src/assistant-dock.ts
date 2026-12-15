@@ -40,7 +40,6 @@ const PAGE_LABEL: Record<string, string> = {
 };
 
 function tabLabel(tab: ProjectSurfaceTab, workMode: string | null | undefined): string {
-  if (tab === "group") return "项目群";
   if (tab === "tasks") return projectTaskLabel(workMode);
   if (tab === "schedules") return "定时任务";
   if (tab === "files") return "文件";

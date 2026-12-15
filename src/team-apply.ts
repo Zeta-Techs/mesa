@@ -8,6 +8,8 @@ import {
   buildRoleTeams,
   type ExpertTeamViewModel,
 } from "./expert-teams";
+import { openProjectMain } from "./quick-chat-launch";
+import { mergePackAndLegacyDeskPresets } from "./space-layout";
 import { addPackToProject } from "./pack-add";
 import { importedScriptsNote } from "./task-packs";
 import { confirmDialog } from "./components/ConfirmDialog";
@@ -37,6 +39,16 @@ export async function listSelectableTeams(
   ];
 }
 
+export async function openPackDesk(pack: TaskPackDto, project?: ProjectDto | string): Promise<void> {
+  const [preset] = mergePackAndLegacyDeskPresets([pack]);
+  if (!preset) throw new Error("协作桌至少需要两栏");
+  if (project) await openProjectMain(project);
+  const st = useAppStore.getState();
+  const cwd = typeof project === "string" ? project : project?.path ?? "~";
+  st.setDeskPresetReq({ preset, cwd });
+  st.setPage("terminal");
+}
+
 /**
  * 把一个科研流程团或岗位并行项目专家团请进项目（专家团页、侧栏「请专家团进来…」、新建项目弹框共用）：
  * - 岗位并行团（source = "role"）：按需切换 coding/office（研发团确保初始化 git），把岗位 Bot 写入 .ccode/experts/（不覆盖已有同名自定义修改）；
@@ -50,6 +62,10 @@ export async function applyTeamToProject(
   submissionRound: number,
   opts: { quiet?: boolean } = {},
 ): Promise<boolean> {
+  if (team.deskPaneCount && team.pack) {
+    await openPackDesk(team.pack, p);
+    return true;
+  }
   if (team.source === "role") {
     const targetMode = team.workMode === "coding" ? "coding" : "office";
     if (targetMode === "coding") {

@@ -20,7 +20,6 @@ import {
   type AssistantTargetResolution,
 } from "./assistant-dock";
 import { LAST_PROJECT_KEY } from "./start-page";
-import { pathKey } from "./path-utils";
 import { IS_WINDOWS } from "./hotkeys";
 
 export async function runAssistantAction(
@@ -204,19 +203,9 @@ export function toastNoAssistantProject(reason: "no-project" | "no-team"): void 
   );
 }
 
-/** 快捷键 / 命令面板：正在项目页看的项目中间嵌着项目助手（项目群、目标页）时切到那个页签、把对话放到前面；其余开合右侧项目助手 */
+/** 快捷键 / 命令面板：开合右侧项目助手 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
-  const embeddedTab = st.contextLabel?.embeddedAssistantTab ?? (st.contextLabel?.hasPipelineGroup ? "group" : null);
-  const viewingPath = st.contextLabel?.projectPath ?? null;
-  const viewingIsTeam =
-    !!viewingPath && st.projectKinds[pathKey(viewingPath, IS_WINDOWS)] !== "chat";
-  if (st.page === "workspaces" && embeddedTab && viewingPath && viewingIsTeam) {
-    if (st.assistantReq) st.closeAssistant();
-    st.setProjectSurfaceReq(embeddedTab);
-    st.setEmbeddedAskReq({ path: viewingPath, nonce: Date.now() });
-    return;
-  }
   if (st.assistantReq) {
     st.closeAssistant();
     return;

@@ -10,13 +10,11 @@ import { sessionExcludedFromProjectList } from "./session-filter.ts";
 import { caretOfAttention, strongestCaret, withUnread, type RunCaretState } from "./run-caret.ts";
 import { unreadKeyOf } from "./chat-unread.ts";
 import { tidySessionTitle } from "./session-title.ts";
-import { roundCauseLabel, type RoundCause } from "./step-loop.ts";
 
 /** 每个文件夹下最多列几段，更早的走「全部 N 条」进对话页 */
 export const SIDEBAR_CHAT_LIMIT = 5;
 
 /** 专家团项目（已常驻「项目群」+ 全部专家行）下面默认列几段最近对话，点「显示更多」展开 */
-export const SIDEBAR_GROUP_CHAT_LIMIT = 3;
 
 /** 随手聊在展开偏好里的键（项目用 pathKey） */
 export const SCRATCH_FOLDER_KEY = "scratch";
@@ -231,18 +229,18 @@ export function parseProjectChatPins(raw: string | null): ProjectChatPins {
 }
 
 /** 这段眼下在不在项目内置顶里 */
-export function isProjectPinned(s: SessionMetaDto, pins: ProjectChatPins): boolean {
+export function isProjectPinned(s: SessionMetaDto, pins: ProjectChatPins, autoPinSteps = true): boolean {
   const key = `${s.agent}\n${s.sessionId}`;
-  return s.stepName ? !pins.dropped.includes(key) : pins.pinned.includes(key);
+  return autoPinSteps && s.stepName ? !pins.dropped.includes(key) : pins.pinned.includes(key);
 }
 
 /** 在项目里置顶 / 取消：流程对话改 dropped，其余改 pinned（新置顶的排在最后） */
-export function toggleProjectChatPin(pins: ProjectChatPins, s: SessionMetaDto): ProjectChatPins {
+export function toggleProjectChatPin(pins: ProjectChatPins, s: SessionMetaDto, autoPinSteps = true): ProjectChatPins {
   const key = `${s.agent}\n${s.sessionId}`;
-  const on = isProjectPinned(s, pins);
+  const on = isProjectPinned(s, pins, autoPinSteps);
   const pinned = pins.pinned.filter((k) => k !== key);
   const dropped = pins.dropped.filter((k) => k !== key);
-  if (s.stepName) return { pinned, dropped: on ? [...dropped, key] : dropped };
+  if (autoPinSteps && s.stepName) return { pinned, dropped: on ? [...dropped, key] : dropped };
   return { pinned: on ? pinned : [...pinned, key], dropped };
 }
 
@@ -666,6 +664,7 @@ export interface OpenTabRow {
   forkParentKey: string | null;
   /** 从步骤开的（终端除外）：挂进那一步的组里，不放文件夹最上面；不是为 null */
   step: OpenTabStep | null;
+  main?: boolean;
 }
 
 /** 从复用键和开标签时带的步骤认角色（同后端 runs.rs step_role_of）：`discuss:` 商量、`#lane-<k>` 第 k 路，
@@ -708,13 +707,15 @@ export function openTabRows(input: {
     if (r.sessionId && input.listed.has(`${r.agentId}\n${r.sessionId}`)) continue;
     const reader = (r.reuseKey ?? "").startsWith("reader:");
     if (reader && input.showReader && !input.showReader(input.folderOf(r.cwd))) continue;
-    if (!r.running && !r.shell && r.tabId !== input.focusedTabId) continue;
+    const main = r.reuseKey?.startsWith("project-main:");
+    if (!main && !r.running && !r.shell && r.tabId !== input.focusedTabId) continue;
     const step = r.shell ? null : openTabStep(r.railStep, r.reuseKey);
     if (step && input.showSteps && !input.showSteps(input.folderOf(r.cwd))) continue;
     const kind: OpenTabKind = r.shell ? "terminal" : r.running || r.sessionId ? "chat" : "new";
     const title = r.title.trim();
-    const label =
-      kind === "new"
+    const label = main
+      ? "主对话"
+      : kind === "new"
         ? "新对话"
         : kind === "terminal"
           ? title && title !== "终端"
@@ -731,6 +732,7 @@ export function openTabRows(input: {
       folderKey: input.folderOf(r.cwd),
       forkParentKey: r.forkOf ? `${r.agentId}\n${r.forkOf}` : null,
       step,
+      ...(main ? { main: true } : {}),
     });
   }
   return out;
@@ -814,200 +816,4 @@ export function railNavIndex(key: string, current: number, count: number): numbe
   if (key === "ArrowDown") return current < 0 ? 0 : Math.min(count - 1, current + 1);
   if (key === "ArrowUp") return current < 0 ? count - 1 : Math.max(0, current - 1);
   return null;
-}
-
-// ===== 流程对话按步骤分组（2026-11-10 用户拍板：长标题 + 行尾步骤名一窄就截断、分路几段认不出是第几路）=====
-
-/** 一行流程对话：label = 侧栏写的角色名（商量任务书 / 执行任务书 / 第 k 路 / 收尾 / 补料轮、跟进轮…）；null = 认不出角色或人改过名，照旧写标题 */
-export interface StepChatRow {
-  row: ForkRow;
-  label: string | null;
-  done: boolean;
-}
-
-export interface StepChatGroup {
-  /** 分组键：步骤名 */
-  step: string;
-  /** 第几步（1 起）；档案卡里已经没有这一步时为 null，排最后 */
-  index: number | null;
-  /** 分路外、开分路之前的行：商量在前，其余按开的先后 */
-  rows: StepChatRow[];
-  /** 分路子组：各路按路号，收尾放最后；没开过分路为 null */
-  lanes: { rows: StepChatRow[]; total: number; done: number } | null;
-  /** 分路之后才开的行（补料轮、跟进轮…），画在分路子组下面，保持先后顺序 */
-  after: StepChatRow[];
-  /** 开着、会话还没认出来的标签（2026-11-12 用户：点「与 AI 商量一下」侧栏不能立马挂到这一步下面）：
-   *  商量的放组首（head），分路与收尾进分路子组（lanes），其余放组尾（tail，认出来后也落在最后） */
-  tabs: { head: StepTabRow[]; lanes: StepTabRow[]; tail: StepTabRow[] };
-  /** 从这一步发起的研讨（id，按传入先后）：画在组尾（2026-11-20 用户：在步骤里发起的研讨要挂在这一步下面） */
-  consults: string[];
-}
-
-/** 步骤组里一个还没认出会话的标签；label 同 StepChatRow（认出来后那一行写的名字，位置也不挪）；null = 照写标签标题 */
-export interface StepTabRow {
-  tab: OpenTabRow;
-  label: string | null;
-}
-
-// 「执行任务书」与「商量任务书」成对（2026-11-10 用户：「名字叫干活太草率了吧」）
-const ROLE_NAME: Record<string, string> = { discuss: "商量任务书", work: "执行任务书", merge: "收尾" };
-
-function mmdd(at: string | null | undefined): string {
-  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(at ?? "");
-  return m ? `${m[1]}-${m[2]}` : "";
-}
-
-const ROUND_CAUSES = new Set<string>(["rework", "followup", "fresh", "comments", "catchup", "inbox"]);
-
-/** 一段流程对话在侧栏写什么：人改过名的照写（null），分路写「第 k 路」，开轮开的写起因（同「这一步的几轮」：补料轮 / 跟进轮…），
- *  其余按角色；认不出的 null（2026-11-10 用户：解冲突后的跟进轮写成第二个「收尾」，「名字还叫收尾吗」） */
-export function stepRoleLabel(s: SessionMetaDto): string | null {
-  if (s.titleByUser) return null;
-  if (s.stepRole === "lane") return s.laneNo ? `第 ${s.laneNo} 路` : null;
-  if (s.stepRole === "round") return s.roundKind && ROUND_CAUSES.has(s.roundKind) ? roundCauseLabel(s.roundKind as RoundCause) : null;
-  return (s.stepRole && ROLE_NAME[s.stepRole]) || null;
-}
-
-/** 项目内置顶里的流程对话按步骤分组（输入：splitProjectPinned 的 pinned 套上 ForkRow）；没有步骤名的（人手钉的）原样留在 manual。
- *  同一步里同一种角色不止一段（退回后重写、商量了两回）的，各自后面接开的日期「 · MM-DD」。
- *  tabs：这个文件夹里开着、带步骤、会话还没认出来的标签（openTabRows 里 step 非空的），这一步还没有对话也照样建组。
- *  consults：这个课题里带步骤名的研讨，挂进那一步（这一步还没有对话也建组）；没步骤名的不收，调用方照旧单列 */
-export function groupStepChats(
-  rows: readonly ForkRow[],
-  tabs: readonly OpenTabRow[] = [],
-  consults: readonly { id: string; step?: string | null }[] = [],
-): { groups: StepChatGroup[]; manual: ForkRow[] } {
-  const byStep = new Map<string, ForkRow[]>();
-  const manual: ForkRow[] = [];
-  for (const r of rows) {
-    const step = r.s.stepName;
-    if (!step) {
-      manual.push(r);
-      continue;
-    }
-    byStep.set(step, [...(byStep.get(step) ?? []), r]);
-  }
-  const tabsOf = new Map<string, OpenTabRow[]>();
-  for (const t of tabs) {
-    if (!t.step) continue;
-    tabsOf.set(t.step.name, [...(tabsOf.get(t.step.name) ?? []), t]);
-    if (!byStep.has(t.step.name)) byStep.set(t.step.name, []);
-  }
-  const consultsOf = new Map<string, string[]>();
-  for (const c of consults) {
-    const step = c.step?.trim();
-    if (!step) continue;
-    consultsOf.set(step, [...(consultsOf.get(step) ?? []), c.id]);
-    if (!byStep.has(step)) byStep.set(step, []);
-  }
-  const created = (r: ForkRow) => r.s.createdAt ?? r.s.updatedAt ?? "";
-  const groups: StepChatGroup[] = [];
-  for (const [step, list] of byStep) {
-    const lanesRaw = list.filter((r) => r.s.stepRole === "lane" && r.s.laneNo);
-    const merges = lanesRaw.length > 0 ? list.filter((r) => r.s.stepRole === "merge") : [];
-    const rest = list.filter((r) => !lanesRaw.includes(r) && !merges.includes(r));
-    const order = (r: ForkRow) => (r.s.stepRole === "discuss" ? 0 : 1);
-    rest.sort((a, b) => order(a) - order(b) || (created(a) < created(b) ? -1 : created(a) > created(b) ? 1 : 0));
-    lanesRaw.sort((a, b) => (a.s.laneNo ?? 0) - (b.s.laneNo ?? 0) || (created(a) < created(b) ? -1 : 1));
-    // 同角色多条按跨日拼「 · MM-DD」，同一天撞名时自动带序号「 #1 · MM-DD」「 #2 · MM-DD」（按先后排序）
-    const roleCount = new Map<string, number>();
-    const roleDayCount = new Map<string, number>();
-    for (const r of rest) {
-      const l = stepRoleLabel(r.s);
-      if (!l) continue;
-      roleCount.set(l, (roleCount.get(l) ?? 0) + 1);
-      const day = mmdd(created(r));
-      const dk = `${l}\n${day}`;
-      roleDayCount.set(dk, (roleDayCount.get(dk) ?? 0) + 1);
-    }
-    const roleDaySeq = new Map<string, number>();
-    const labelOf = new Map<ForkRow, string | null>();
-    for (const r of rest) {
-      const l = stepRoleLabel(r.s);
-      if (!l || (roleCount.get(l) ?? 0) <= 1) {
-        labelOf.set(r, l);
-        continue;
-      }
-      const day = mmdd(created(r));
-      const dk = `${l}\n${day}`;
-      const seq = (roleDaySeq.get(dk) ?? 0) + 1;
-      roleDaySeq.set(dk, seq);
-      const sameDayDup = (roleDayCount.get(dk) ?? 0) > 1;
-      if (day) {
-        labelOf.set(r, sameDayDup ? `${l} #${seq} · ${day}` : `${l} · ${day}`);
-      } else {
-        labelOf.set(r, `${l} #${seq}`);
-      }
-    }
-    const toRow = (r: ForkRow): StepChatRow => ({
-      row: r,
-      label: labelOf.has(r) ? labelOf.get(r)! : stepRoleLabel(r.s),
-      done: r.s.stepRole === "lane" && Boolean(r.s.laneDone),
-    });
-    const stepTabs = tabsOf.get(step) ?? [];
-    const laneTabs = stepTabs.filter((t) => t.step!.kind === "lane").sort((a, b) => a.step!.laneNo! - b.step!.laneNo!);
-    const laneNos = new Set([...lanesRaw.map((r) => r.s.laneNo), ...laneTabs.map((t) => t.step!.laneNo)]);
-    const doneNos = new Set(lanesRaw.filter((r) => r.s.laneDone).map((r) => r.s.laneNo));
-    const hasLanes = laneNos.size > 0;
-    // 干活那一段：这一步还没有干活 / 分路 / 开轮的对话时是首轮「执行任务书」，之后开的认不出起因（补料 / 跟进…），先写「新一轮」
-    let worked = list.some((r) => r.s.stepRole && r.s.stepRole !== "discuss");
-    const tabRows: StepChatGroup["tabs"] = { head: [], lanes: [], tail: [] };
-    for (const t of stepTabs) {
-      const k = t.step!;
-      if (k.kind === "discuss") tabRows.head.push({ tab: t, label: ROLE_NAME.discuss });
-      else if (k.kind === "merge" && hasLanes) tabRows.lanes.push({ tab: t, label: ROLE_NAME.merge });
-      else if (k.kind === "work" || k.kind === "merge") {
-        tabRows.tail.push({ tab: t, label: worked ? "新一轮" : ROLE_NAME.work });
-        worked = true;
-      } else if (k.kind === "other") tabRows.tail.push({ tab: t, label: null });
-    }
-    tabRows.lanes.unshift(...laneTabs.map((t) => ({ tab: t, label: `第 ${t.step!.laneNo} 路` })));
-    const index =
-      list.map((r) => r.s.stepIndex).find((i): i is number => typeof i === "number") ??
-      stepTabs.map((t) => t.step!.index).find((i): i is number => typeof i === "number") ??
-      null;
-    // 分路之后开的（补料轮、跟进轮…）画在分路子组下面，不然排在「分 N 路」上面，先后颠倒
-    const firstLane = lanesRaw.length > 0 ? lanesRaw.map(created).sort()[0] : null;
-    const isAfter = (r: ForkRow) => firstLane !== null && r.s.stepRole !== "discuss" && created(r) > firstLane;
-    groups.push({
-      step,
-      index,
-      rows: rest.filter((r) => !isAfter(r)).map(toRow),
-      after: rest.filter(isAfter).map(toRow),
-      lanes: hasLanes ? { rows: [...lanesRaw, ...merges].map(toRow), total: laneNos.size, done: doneNos.size } : null,
-      tabs: tabRows,
-      consults: consultsOf.get(step) ?? [],
-    });
-  }
-  groups.sort((a, b) => (a.index ?? 1e9) - (b.index ?? 1e9) || a.step.localeCompare(b.step));
-  return { groups, manual };
-}
-
-/** 圈号：1–20 用 ①…⑳，再往后写数字 */
-export function circledIndex(n: number | null): string {
-  if (n == null) return "";
-  return n >= 1 && n <= 20 ? String.fromCodePoint(0x2460 + n - 1) : `${n}.`;
-}
-
-/** 步骤组的默认开合：看着的那段或在跑的那段所在的组开着；都没有时开最近动过的那一组 */
-export function defaultOpenStep(
-  groups: readonly StepChatGroup[],
-  isHot: (s: SessionMetaDto) => boolean,
-  /** 还没认出会话的标签算不算看着 / 在跑；刚开的标签所在的组也要开着 */
-  isHotTab: (t: OpenTabRow) => boolean = () => false,
-  /** 这一步发起的研讨算不算看着 / 在答 */
-  isHotConsult: (id: string) => boolean = () => false,
-): string | null {
-  const all = (g: StepChatGroup) => [...g.rows, ...(g.lanes?.rows ?? []), ...g.after].map((r) => r.row.s);
-  const tabsOf = (g: StepChatGroup) => [...g.tabs.head, ...g.tabs.lanes, ...g.tabs.tail].map((t) => t.tab);
-  const hot = groups.find((g) => all(g).some(isHot) || tabsOf(g).some(isHotTab) || g.consults.some(isHotConsult));
-  if (hot) return hot.step;
-  let best: { step: string; at: string } | null = null;
-  for (const g of groups) {
-    for (const s of all(g)) {
-      const at = s.updatedAt ?? s.createdAt ?? "";
-      if (!best || at > best.at) best = { step: g.step, at };
-    }
-  }
-  return best?.step ?? null;
 }

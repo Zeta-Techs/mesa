@@ -12,6 +12,8 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { pathWithin, samePath } from "../path-utils";
+import type { CheckpointEntry } from "../turn-checkpoints";
 import { IS_WINDOWS } from "../hotkeys";
 import { checkSourceLabel, isTrustedMachineCheck, type CheckItem } from "../research-checks";
 import {
@@ -27,11 +29,10 @@ import {
   resolveLedgerReadRoots,
   resolveLedgerWriteRoot,
   type CandidateReceiptDto,
-  type FileSciDiffDto,
   type SignoffTargetLock,
 } from "../research-signoff";
 import { toast } from "../toast";
-import type { ProjectConfigReadDto, WorkspaceDto } from "../types";
+import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
 
@@ -59,12 +60,14 @@ function parseSimpleToFetch(text: string): ToFetchRow[] {
  * 运行页右栏「科研签字与任务」唯一工作台（M1b，2026-12-14）：
  * - 任务与清单：读取项目步骤与 `papers/to-fetch.md`（R12：已保存步骤恒锚定项目根台账，绝不回写旧隔离副本）；
  * - 审阅与签字：打开即锁定 `{ dataWsId, dataWsPath, versionId, candidateId }`，切换其他聊天栏绝不漂移目标；
- * - 直接调用后端 `candidate_verify_run` + `candidate_sci_diff` 展示 Mesa 权威收据、R04 未覆盖警告与科学差异，
+ * - 直接调用后端 `candidate_verify_run` 展示 Mesa 权威收据、R04 未覆盖警告与科学差异，
  *   支持批量返工单（含侧边对话带回意见）及绑定 `expectCandidateId` 采纳合并（R06）。
  */
 export default function RightPaneResearchSignoff({
   projectRoot,
   activeCwd,
+  active,
+  checkpoints,
   asideCarryNotes = [],
   onClearAsideCarryNote,
   onInsertReworkToChat,
@@ -72,6 +75,8 @@ export default function RightPaneResearchSignoff({
 }: {
   projectRoot: string;
   activeCwd: string;
+  active: boolean;
+  checkpoints?: readonly CheckpointEntry[];
   asideCarryNotes?: readonly string[];
   onClearAsideCarryNote?: (index: number) => void;
   onInsertReworkToChat?: (prompt: string) => void;
@@ -79,6 +84,7 @@ export default function RightPaneResearchSignoff({
 }) {
   const [innerTab, setInnerTab] = useState<InnerTab>("signoff");
   const [mountBlockedBy, setMountBlockedBy] = useState<string | null>(null);
+  const [loadedProjectRoot, setLoadedProjectRoot] = useState<string | null>(null);
   const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceDto[]>([]);
   const [selectedStepName, setSelectedStepName] = useState<string>("");
@@ -94,7 +100,8 @@ export default function RightPaneResearchSignoff({
   // 唯一签字台锁定对象：打开/手选步骤后固定，不随 activeCwd 聚焦漂移
   const [lock, setLock] = useState<SignoffTargetLock | null>(null);
   const [receipt, setReceipt] = useState<CandidateReceiptDto | null>(null);
-  const [sciDiffs, setSciDiffs] = useState<FileSciDiffDto[]>([]);
+  const [reviewed, setReviewed] = useState<{ sha: string; token: string } | null>(null);
+  const sciDiffs = receipt?.sciDiffs ?? [];
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [selectedCheckIds, setSelectedCheckIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -109,27 +116,31 @@ export default function RightPaneResearchSignoff({
   }, [projectRoot]);
 
   // 加载项目配置与工作区列表
-  async function loadProjectState() {
+  async function loadProjectState(cancelled = () => false) {
     try {
       const [read, wsList] = await Promise.all([
         invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }),
-        invoke<WorkspaceDto[]>("list_workspaces").catch(() => [] as WorkspaceDto[]),
+        invoke<WorkspaceDto[]>("list_workspaces"),
       ]);
+      if (cancelled()) return;
       setCfgRead(read);
-      const mine = wsList.filter(
-        (w) => w.repoPath === projectRoot || w.worktreePath === activeCwd,
-      );
+      const mine = wsList.filter((w) => samePath(w.repoPath, projectRoot, IS_WINDOWS));
       setWorkspaces(mine);
-      const firstStep = read.config.steps[0]?.name ?? "当前工作区";
-      setSelectedStepName((prev) => prev || firstStep);
-    } catch {
-      /* 非科研项目或目录不可读时静默留空 */
+      const focused = mine.find((w) => w.status === "active" && pathWithin(activeCwd, w.worktreePath, IS_WINDOWS));
+      const initialStep = read.config.steps.find((s) => s.workspaceName === focused?.name) ?? read.config.steps[0];
+      setSelectedStepName((prev) => prev || initialStep?.name || "当前工作区");
+      setLoadedProjectRoot(projectRoot);
+    } catch (reason) {
+      if (!cancelled()) setVerifyError(`无法加载项目与工作区：${String(reason)}`);
     }
   }
 
   useEffect(() => {
-    void loadProjectState();
-  }, [projectRoot]);
+    if (!active || loadedProjectRoot) return;
+    let cancelled = false;
+    void loadProjectState(() => cancelled);
+    return () => { cancelled = true; };
+  }, [projectRoot, active, loadedProjectRoot]);
 
   const activeStep = useMemo(
     () => cfgRead?.config.steps.find((s) => s.name === selectedStepName) ?? cfgRead?.config.steps[0] ?? null,
@@ -137,13 +148,13 @@ export default function RightPaneResearchSignoff({
   );
 
   const activeStepWs = useMemo(() => {
-    if (!activeStep) return workspaces.find((w) => w.status === "active") ?? null;
+    if (!activeStep) return workspaces.find((w) => w.status === "active" && pathWithin(activeCwd, w.worktreePath, IS_WINDOWS)) ?? null;
     return (
       workspaces.find((w) => w.name === activeStep.workspaceName && w.status === "active") ??
       workspaces.find((w) => w.name === activeStep.workspaceName) ??
       null
     );
-  }, [activeStep, workspaces]);
+  }, [activeStep, workspaces, activeCwd]);
 
   const stepSaved = useMemo(
     () =>
@@ -156,7 +167,8 @@ export default function RightPaneResearchSignoff({
 
   // 首次锁定签字目标（一旦锁定，切换聊天焦点栏 activeCwd 不会漂移 lock！）
   useEffect(() => {
-    if (lock && lock.projectRoot === projectRoot) return;
+    if (!loadedProjectRoot || !samePath(loadedProjectRoot, projectRoot, IS_WINDOWS)) return;
+    if (lock && samePath(lock.projectRoot, projectRoot, IS_WINDOWS)) return;
     const stepName = activeStep?.name ?? "当前候选";
     setLock(
       createSignoffTargetLock({
@@ -168,7 +180,7 @@ export default function RightPaneResearchSignoff({
         saved: stepSaved,
       }),
     );
-  }, [projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
+  }, [loadedProjectRoot, projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
 
   // R12：按已保存/未保存严格确定 papers/to-fetch.md 的读源顺序与写根目录
   async function loadToFetchLedger() {
@@ -235,6 +247,7 @@ export default function RightPaneResearchSignoff({
   }
 
   function relockToStep(stepName: string) {
+    if (verifying || adopting) return;
     setSelectedStepName(stepName);
     const step = cfgRead?.config.steps.find((s) => s.name === stepName);
     const ws = step
@@ -257,35 +270,37 @@ export default function RightPaneResearchSignoff({
       }),
     );
     setReceipt(null);
-    setSciDiffs([]);
+    setReviewed(null);
     setSelectedCheckIds(new Set());
   }
 
   async function runIndependentVerification() {
-    if (!lock || verifying) return;
+    if (!lock || verifying || adopting) return;
+    setReceipt(null);
+    setReviewed(null);
     setVerifying(true);
     setVerifyError(null);
     try {
       const candidateDir = lock.dataWsPath ?? lock.projectRoot;
+      const ws = workspaces.find((w) => w.id === lock.dataWsId && !lock.saved);
+      const health = ws && await invoke<WorkspaceHealthDto>("workspace_health", { id: ws.id });
+      if (health?.uncommitted) throw new Error("工作区还有未提交改动。请先提交，再独立重跑核验。");
+      const sha = health?.worktreeHead ?? null;
+      if (ws && !/^[0-9a-f]{40}$/i.test(sha ?? "")) throw new Error("无法读取工作区的提交 SHA，请检查 Git 状态。");
+      const delivery = ws && await invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: ws.id });
+      const checkpoint = checkpoints?.[checkpoints.length - 1];
       const rec = await invoke<CandidateReceiptDto>("candidate_verify_run", {
         projectRoot: lock.projectRoot,
         candidateDir,
-        baseBranch: null,
-        deliverableRels: [],
+        baseBranch: ws?.baseBranch ?? null,
+        deliverableRels: delivery?.files.map((file) => file.path) ?? [],
+        checkpointSessionKey: checkpoint?.sessionKey ?? null,
+        checkpointId: checkpoint?.id ?? null,
       });
+      if (sha && rec.identity.headCommit !== sha) throw new Error("核验期间工作区提交发生变化，请重新核验。");
+      if (sha && delivery) setReviewed({ sha, token: delivery.token });
       setReceipt(rec);
-      setLock((cur) => (cur ? bindCandidateToLock(cur, rec.candidateId) : cur));
-      const changedPaths = rec.sciDiffs.map((d) => d.path);
-      if (changedPaths.length > 0) {
-        const diffs = await invoke<FileSciDiffDto[]>("candidate_sci_diff", {
-          projectRoot: lock.projectRoot,
-          candidateDir,
-          relPaths: changedPaths,
-        }).catch(() => rec.sciDiffs);
-        setSciDiffs(diffs);
-      } else {
-        setSciDiffs(rec.sciDiffs);
-      }
+      setLock(bindCandidateToLock(lock, rec.candidateId, sha));
     } catch (reason) {
       setVerifyError(String(reason));
     } finally {
@@ -321,20 +336,27 @@ export default function RightPaneResearchSignoff({
   }
 
   async function signAndAdoptCandidate() {
-    if (!lock || !lock.dataWsId || !receipt || adopting) return;
+    if (!lock?.dataWsId || !receipt || !reviewed || adopting || verifying) return;
     setAdopting(true);
     try {
-      await invoke("merge_workspace", {
+      const health = await invoke<WorkspaceHealthDto>("workspace_health", { id: lock.dataWsId });
+      if (health.uncommitted) throw new Error("工作区还有未提交改动，请提交后重新核验。");
+      if (health.worktreeHead !== reviewed.sha) throw new Error("工作区提交已变，请重新核验当前候选。");
+      const result = await invoke<WorkspaceMergeResultDto>("merge_workspace", {
         id: lock.dataWsId,
         archive: false,
-        expectReviewedSha: lock.versionId,
-        expectDeliveryToken: null,
+        expectReviewedSha: reviewed.sha,
+        expectDeliveryToken: reviewed.token,
         expectCandidateId: receipt.candidateId,
       });
+      if (result.failedPhase || !result.merged || result.ledgerWritten === false) throw new Error(result.message);
+      setReceipt(null);
+      setReviewed(null);
       toast("已通过候选身份校验并保存进项目", "success");
       await loadProjectState();
+      setLock(null);
     } catch (reason) {
-      toast(String(reason), "error");
+      toast(`保存未完成：${String(reason)}。请核对提交与交付清单后重新核验。`, "error");
     } finally {
       setAdopting(false);
     }
@@ -429,7 +451,7 @@ export default function RightPaneResearchSignoff({
           <div className="border-t border-hairline pt-2.5">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-micro font-medium text-l3">
-                待获取文献清单（写入根：{toFetchRoot === projectRoot ? "项目根台账" : "活跃步骤副本"}）
+                待获取文献清单（写入根：{samePath(toFetchRoot, projectRoot, IS_WINDOWS) ? "项目根台账" : "活跃步骤副本"}）
               </span>
               <button
                 type="button"
@@ -478,7 +500,7 @@ export default function RightPaneResearchSignoff({
               </span>
               <button
                 type="button"
-                disabled={verifying}
+                disabled={!lock || verifying || adopting}
                 onClick={() => void runIndependentVerification()}
                 className="inline-flex items-center gap-1 rounded border border-field bg-canvas px-2 py-0.5 text-micro text-l1 hover:bg-hover disabled:opacity-50"
               >
@@ -519,6 +541,15 @@ export default function RightPaneResearchSignoff({
                   {receipt.trustLevel === "mesa_verified" ? "权威收据 · Mesa 核对" : "AI 自查"}
                 </span>
               </div>
+
+              <p className="text-micro text-l3">
+                发送前快照：{receipt.attribution.snapshotBeforeSend ? "已取得" : "缺失或不适用于当前候选"} ·
+                发送前脏改动：{receipt.attribution.dirtyBeforeTurn == null ? "未知" : receipt.attribution.dirtyBeforeTurn ? "有" : "无"} ·
+                运行期间外部改动：{receipt.attribution.externalEditDuringTurn == null ? "无独立监测证据" : receipt.attribution.externalEditDuringTurn ? "已检测到" : "未检测到"}
+              </p>
+              {[...receipt.attribution.needsReview, ...receipt.attribution.humanOnlyGray].map((file) => (
+                <p key={file.path} className="break-words text-micro text-l3">{file.path} · {file.reason}</p>
+              ))}
 
               {!receipt.coverageComplete && receipt.uncoveredPaths.length > 0 && (
                 <div className="rounded-md border border-warn-border bg-warn-bg/30 px-2.5 py-1.5 text-micro text-warn-text">
@@ -563,6 +594,12 @@ export default function RightPaneResearchSignoff({
                           L{c.line} 数值变化：{c.before} → {c.after}
                         </p>
                       ))}
+                      {d.numbersAdded.length > 0 && (
+                        <p className="text-ok-text">新增数值：{d.numbersAdded.map((n) => n.raw).join("、")}</p>
+                      )}
+                      {d.numbersRemoved.length > 0 && (
+                        <p className="text-err-text">删去数值：{d.numbersRemoved.map((n) => n.raw).join("、")}</p>
+                      )}
                       {d.citationsAdded.length > 0 && (
                         <p className="text-ok-text">新增引用：{d.citationsAdded.join(", ")}</p>
                       )}
@@ -621,7 +658,7 @@ export default function RightPaneResearchSignoff({
               {lock?.dataWsId && receipt && (
                 <button
                   type="button"
-                  disabled={adopting || receipt.verdict === "blocked"}
+                  disabled={adopting || verifying || !reviewed || receipt.verdict === "blocked"}
                   onClick={() => void signAndAdoptCandidate()}
                   className="inline-flex items-center gap-1 rounded-md bg-cta-pill-bg px-2.5 py-1 text-micro font-medium text-cta-pill-text disabled:opacity-50"
                 >

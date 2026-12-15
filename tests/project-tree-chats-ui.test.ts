@@ -355,7 +355,7 @@ test("「显示更多」在原地多列、列完了出「收起」；节头 ⋯ 
   }
 });
 
-test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名只开合，编程团进项目页走「编程」入口行（附录 B）", async () => {
+test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名进入主对话，文件夹图标单独开合", async () => {
   const view = await renderTree();
   try {
     await view.act(async () => view.button("在「综述流程测试」里开新对话").click());
@@ -364,24 +364,14 @@ test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 open
     assert.equal(start.length, 2, "不再有 ⌘ 点先选 Agent 的参数：Agent 在输入框里选");
     await view.act(async () => view.button("开一段新的随手聊").click());
     assert.ok(view.calls.some((c) => c[0] === "openQuickChat"));
-    // 对话文件夹（没请团的科研项目、也没记过目标）：点名字只开合，没有项目页
-    assert.ok(view.chatGroup("综述流程测试"));
     await view.act(async () => view.button("综述流程测试").click());
-    assert.equal(view.chatGroup("综述流程测试"), null, "点名字收起");
-    assert.ok(!view.pages.includes(`project:${PROJECT.path}`), "不进项目页");
-    // 编程团：点名字展开并记进展开偏好，不进项目页；进项目页走第一行「编程」
-    assert.equal(view.chatGroup("Ccode"), null);
+    assert.ok(view.pages.includes(`project:${PROJECT.path}`));
+    assert.ok(view.chatGroup("综述流程测试"));
     await view.act(async () => view.button("Ccode").click());
-    assert.ok(view.chatGroup("Ccode"), "点名字后它的对话展开了");
-    assert.ok(!view.pages.includes("project:/work/code"));
-    assert.equal(
-      JSON.parse(globalThis.localStorage.getItem("ccode.projectTreeChats") ?? "{}")["/work/code"],
-      true,
-    );
-    await view.act(async () => view.button("项目群").click());
-    assert.ok(view.pages.includes("project:/work/code"), "入口行进项目页");
-    // 再点名字收起
-    await view.act(async () => view.button("Ccode").click());
+    assert.ok(view.pages.includes("project:/work/code"));
+    assert.ok(view.chatGroup("Ccode"));
+    assert.equal(view.host.querySelector("[data-rail-entry-row]"), null);
+    await view.act(async () => view.button("收起「Ccode」的对话").click());
     assert.equal(view.chatGroup("Ccode"), null);
   } finally {
     await view.close();
@@ -427,8 +417,7 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     assert.equal(view.chatGroup("Ccode"), null, "再点收起");
     await view.act(async () => chevron.click());
     assert.ok(view.chatGroup("Ccode"));
-    // 项目专家团 / 编程项目第一行统一是「项目群」入口行，下面才是对话
-    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "项目群还没有对话");
+    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "还没有对话");
   } finally {
     await view.close();
   }
@@ -1332,44 +1321,21 @@ test("分叉标签还没认出新会话时挂在原对话下面，标题去掉�
   }
 });
 
-test("项目内置顶：流程对话按步骤分组、每行写角色，组头开合；⋯ 能取消，普通对话能人手钉进来（2026-11-10，取代 11-05 行尾写步骤名）", async () => {
+test("项目内对话平铺，步骤对话可手动置顶", async () => {
   const view = await renderTree({
     sessions: [
       ...reviewChats,
       session({ sessionId: "st2", customTitle: "1101|研究|综述大纲", stepName: "综述大纲", stepIndex: 2, stepRole: "discuss", createdAt: "2026-10-02T00:00:00Z", updatedAt: "2026-10-02T00:00:00Z" }),
-      session({ sessionId: "st1", customTitle: "1101|研究|文献检索", stepName: "文献检索", stepIndex: 1, stepRole: "work", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-03T00:00:00Z" }),
+      session({ sessionId: "st1", customTitle: "1101|研究|文献检索", stepName: "文献检索", stepIndex: 1, stepRole: "work", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-11-20T00:00:00Z" }),
     ],
   }, undefined, { storage: { "ccode.projectShowStepChats": JSON.stringify(["/work/review"]) } });
   try {
-    const titles = () =>
-      Array.from(view.chatGroup("综述流程测试")!.querySelectorAll("[data-chat-key]")).map((b) => b.textContent?.trim());
-    const pinnedTitles = () =>
-      Array.from(view.host.querySelectorAll('[aria-label="综述流程测试 里置顶的对话"] [data-chat-key]')).map((b) => b.textContent?.trim());
-    const header = (step: string) =>
-      Array.from(view.host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")).find((b) => b.textContent?.includes(step))!;
-    // 组头写第几步和步骤名；默认只开最近动过的那一组，行名写角色、不写长标题与行尾步骤名
-    // 组头只写圈号和步骤名，不写段数（2026-11-10 用户：「3 段 6 段删了」）
-    // 2026-11-11 起步骤号单占定宽一格、步骤名另一格（组里对话标题与步骤名的字左对齐），两格之间不再有空格字符
-    const head1 = Array.from(header("文献检索").querySelectorAll("span")).map((s) => s.textContent?.trim()).filter(Boolean);
-    assert.deepEqual(head1.slice(0, 2), ["①", "文献检索"]);
-    assert.equal((header("文献检索").textContent ?? "").trim(), "①文献检索", "组头只有圈号和步骤名，不写段数");
-    assert.match(header("综述大纲").textContent ?? "", /②\s*综述大纲/);
-    assert.equal(header("综述大纲").getAttribute("aria-expanded"), "false");
-    assert.deepEqual(pinnedTitles(), ["执行任务书"]);
-    assert.ok(view.button("执行任务书").getAttribute("title")?.includes("文献检索"), "完整标题留在悬停里");
-    assert.equal(view.host.querySelector('[aria-label="综述流程测试 里置顶的对话"] [data-chat-origin]'), null, "不再挂行尾步骤名");
-    await view.act(async () => header("综述大纲").click());
-    assert.deepEqual(pinnedTitles(), ["执行任务书", "商量任务书"]);
-    assert.equal(titles().length, 7, "两组都开着：2 段流程对话 + 下面照旧列 5 段");
-    assert.deepEqual(JSON.parse(localStorage.getItem("ccode.railStepGroups")!), { "/work/review\n综述大纲": true });
-    await view.act(async () => view.button("「执行任务书」的更多操作").click());
-    await view.act(async () => view.button("取消项目内置顶").click());
-    assert.deepEqual(pinnedTitles(), ["商量任务书"]);
-    assert.deepEqual(JSON.parse(localStorage.getItem("ccode.projectChatPins")!), { pinned: [], dropped: ["claude-code\nst1"] });
-    await view.act(async () => view.button("「镁硫电池第5篇精读」的更多操作").click());
+    const group = view.chatGroup("综述流程测试")!;
+    assert.ok(Array.from(group.querySelectorAll("[data-chat-key]")).some((row) => row.getAttribute("data-chat-key") === "claude-code\nst1"));
+    assert.equal(group.querySelector("[data-step-drop]"), null);
+    await view.act(async () => view.button("「文献检索」的更多操作").click());
     await view.act(async () => view.button("在项目里置顶").click());
-    assert.deepEqual(pinnedTitles(), ["商量任务书", "镁硫电池第5篇精读"]);
-    assert.ok(view.button("镁硫电池第5篇精读").parentElement?.querySelector("[data-project-pin]"), "人手钉的行尾一枚图钉");
+    assert.equal(group.querySelector("[data-chat-key]")?.getAttribute("data-chat-key"), "claude-code\nst1");
   } finally {
     await view.close();
   }
@@ -1462,7 +1428,7 @@ test("不放项目的研讨挂在「随手聊」下面，课题下不出现（20
   }
 });
 
-test("从步骤发起的研讨挂进那一步的组里，在答时那一组自己展开；没步骤名的照旧单列（2026-11-20 用户）", async () => {
+test("步骤研讨与其他研讨同列在项目下", async () => {
   const now = Date.now();
   const consult = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
     id,
@@ -1485,14 +1451,10 @@ test("从步骤发起的研讨挂进那一步的组里，在答时那一组自�
     await view.act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    const stepGroup = view.host.querySelector('[role="group"][aria-label="文献检索"]')!;
-    assert.ok(stepGroup, "这一步还没有对话也为研讨建组");
-    assert.equal(stepGroup.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"), "true", "研讨在答，组自己开着");
-    assert.match(stepGroup.textContent ?? "", /照现在的检索式够不够/);
-    assert.ok(stepGroup.querySelector("button[data-step-drop]"), "组头是拖对话的落点");
-    const loose = view.host.querySelector('[aria-label="综述流程测试 里置顶的对话"]')!;
-    assert.ok(!(loose.textContent ?? "").includes("随便问问"), "没步骤名的研讨不进步骤组");
-    assert.match(view.chatGroup("综述流程测试")!.textContent ?? "", /随便问问/);
+    const group = view.chatGroup("综述流程测试")!;
+    assert.equal(group.querySelector("[data-step-drop]"), null);
+    assert.match(group.textContent ?? "", /照现在的检索式够不够/);
+    assert.match(group.textContent ?? "", /随便问问/);
   } finally {
     await view.close();
   }
@@ -1520,7 +1482,7 @@ test("记出来的步骤归属可从 ⋯「移出」，接力对话各段一起�
     ],
   }, undefined, { storage: { "ccode.projectShowStepChats": JSON.stringify(["/work/review"]) } });
   try {
-    await view.act(async () => view.button("「商量任务书」的更多操作").click());
+    await view.act(async () => view.button("「商量检索式」的更多操作").click());
     await view.act(async () => view.button("移出「文献检索」").click());
     await view.act(async () => {
       await new Promise((r) => setTimeout(r, 0));
@@ -1532,7 +1494,7 @@ test("记出来的步骤归属可从 ⋯「移出」，接力对话各段一起�
         ["set_session_step", { agent: "claude-code", sessionId: "A", stepName: null }],
       ],
     );
-    await view.act(async () => view.button("「执行任务书」的更多操作").click());
+    await view.act(async () => view.button("「执行」的更多操作").click());
     assert.ok(
       !Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.trim().startsWith("移出「")),
       "工作区里的对话步骤由工作区定，不给移",
@@ -1617,8 +1579,8 @@ test("侧栏行尾微标：接力对话、分支工作树与 PDF 沉浸精读均
     assert.match(wtBtn.title, /工作树：feat-auth/);
 
     // 科研步骤自带的隔离工作区不应重复挂分支微标
-    const stepBtn = view.button("执行任务书");
-    assert.equal(stepBtn.parentElement?.querySelector("[data-worktree-mark]"), null, "流程步骤对话已归在步骤组下，不重复挂工作树微标");
+    const stepBtn = view.button("文献检索执行");
+    assert.equal(stepBtn.parentElement?.querySelector("[data-worktree-mark]"), null, "流程步骤对话不重复挂工作树微标");
 
     // 3. 科研 PDF 沉浸精读对话
     const readerBtn = findRow("精读 Smith 2024");
@@ -1694,7 +1656,7 @@ test("收起项目文件夹时，已展开的随手聊保持默认 5 段不自�
   }
 });
 
-test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对应专家下可折叠展开，零散对话单列不重复", async () => {
+test("旧科研项目只列对话，省去项目群和负责人行", async () => {
   const stepChats = [
     session({
       sessionId: "st-1",
@@ -1729,7 +1691,8 @@ test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对�
     {
       terminalRunInputs: [],
       terminalActiveTabId: null,
-      sessions: },
+      sessions: stepChats,
+    },
     () => [
       {
         repoPath: PROJECT.path,
@@ -1764,82 +1727,14 @@ test("专家团项目侧栏常驻显示全部专家，步骤对话归属到对�
   try {
     const group = view.chatGroup("综述流程测试")!;
     assert.ok(group, "展开的专家团项目应可见");
-    const ownerRows = Array.from(group.querySelectorAll<HTMLElement>("[data-rail-owner-row]"));
-    assert.equal(ownerRows.length, 3, "闲置时也应常驻列出全部 3 位步骤专家，不再忽隐忽现");
-    assert.match(ownerRows[0].title, /已保存/, "已保存步骤专家行应标出已保存状态");
-
-    // 专家名下的步骤对话默认折叠，只在专家名旁亮出极简折叠小箭头（无胶囊/无数字）；不和下方零散对话重复
-    const searchToggle = group.querySelector<HTMLButtonElement>(
-      `[data-owner-chat-toggle="${PROJECT.path}#0"]`,
-    )!;
-    assert.ok(searchToggle, "有对话的专家应展示简约折叠小箭头");
-    assert.equal(searchToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(searchToggle.textContent?.trim(), "", "极简折叠箭头不带胶囊与数字");
-    assert.match(searchToggle.getAttribute("aria-label") ?? "", /2 段对话/);
-    assert.equal(
-      group.querySelector(`[data-owner-chat-toggle="${PROJECT.path}#2"]`),
-      null,
-      "没有历史对话的专家不显示多余折叠钮",
-    );
-
-    const looseRowsBefore = Array.from(group.querySelectorAll<HTMLElement>("[data-chat-key]"));
-    assert.equal(looseRowsBefore.length, 1, "默认折叠时只露出不属于任何专家的 1 段零散对话");
-    assert.match(looseRowsBefore[0].textContent ?? "", /课题整体思路随手问/);
-
-    // 点击「检索」旁的圆钮展开名下 2 段对话
-    await view.act(async () => searchToggle.click());
-    assert.equal(searchToggle.getAttribute("aria-expanded"), "true");
-    const searchList = group.querySelector<HTMLElement>(
-      `[data-owner-chat-list="${PROJECT.path}#0"]`,
-    )!;
-    assert.ok(searchList, "展开后在「检索」正下方渲染其专属对话组");
-    const searchChats = Array.from(searchList.querySelectorAll<HTMLElement>("[data-chat-key]"));
-    assert.equal(searchChats.length, 2, "应列出「检索」名下的全部 2 段对话");
-    assert.match(searchChats[0].textContent ?? "", /检索清单补料/, "按最近时间倒序并清洗前缀");
-    assert.match(searchChats[1].textContent ?? "", /检索筛选执行复盘/);
-
-    // 再点一次收起
-    await view.act(async () => searchToggle.click());
-    assert.equal(
-      group.querySelector(`[data-owner-chat-list="${PROJECT.path}#0"]`),
-      null,
-      "再点圆钮应收起该专家名下对话",
-    );
-
-    // 「项目群」文字旁自带同款极简小箭头：默认展开全部专家，点击可整组收起并记住本机状态，且不把专家对话冲进「其他对话」
-    const groupToggle = group.querySelector<HTMLButtonElement>(
-      `[data-group-owners-toggle="${PROJECT.path}"]`,
-    )!;
-    assert.ok(groupToggle, "项目群行文字旁应有收起/展开步骤负责人的极简小箭头");
-    assert.equal(groupToggle.getAttribute("aria-expanded"), "true");
-    assert.equal(groupToggle.textContent?.trim(), "", "小箭头不带胶囊与数字");
-
-    await view.act(async () => groupToggle.click());
-    assert.equal(groupToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(
-      group.querySelectorAll("[data-rail-owner-row]").length,
-      0,
-      "收起后全部步骤专家行应隐藏",
-    );
-    assert.equal(
-      group.querySelectorAll("[data-chat-key]").length,
-      1,
-      "收起专家列表后仍只显示原来的零散其他对话，不重复倒灌专家对话",
-    );
-    assert.deepEqual(
-      JSON.parse(localStorage.getItem("ccode.sidebarGroupOwnersCollapsed") ?? "[]"),
-      [PROJECT.path],
-      "收起状态应持久记在本机",
-    );
-
-    // 再点小箭头恢复展开全部步骤专家
-    await view.act(async () => groupToggle.click());
-    assert.equal(groupToggle.getAttribute("aria-expanded"), "true");
-    assert.equal(
-      group.querySelectorAll("[data-rail-owner-row]").length,
-      3,
-      "再次点击应恢复展开全部 3 位步骤专家",
-    );
+    for (const selector of ["[data-rail-group-row]", "[data-rail-entry-row]", "[data-rail-owner-row]"]) {
+      assert.equal(group.querySelector(selector), null);
+    }
+    const rows = Array.from(group.querySelectorAll("[data-chat-key]"));
+    assert.equal(rows.length, 4);
+    for (const title of ["课题整体思路随手问", "检索清单补料", "检索筛选执行复盘"]) {
+      assert.equal(rows.filter((row) => row.textContent?.includes(title)).length, 1);
+    }
   } finally {
     await view.close();
   }

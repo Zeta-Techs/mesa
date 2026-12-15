@@ -415,13 +415,15 @@ impl McpSession {
             "propose_memory" => self.handle_propose_memory(args),
             "update_project_settings" => self.handle_update_project_settings(args),
             "suggest_actions" => self.handle_suggest_actions(args),
-            "delegate" => self.handle_delegate(args),
+            "delegate" | "run_own" => Ok(json!({
+                "status": "retired",
+                "message": "项目群认领与审批队列已退休。请用 brief_for 写标准交接单，或从主对话新开子会话、开启多栏协作。"
+            }).to_string()),
             "ask" => self.handle_ask(args),
             "task_status" => self.handle_task_status(args),
             "stop" => self.handle_stop(args),
             "propose_expert" => self.handle_propose_expert(args),
             "consult" => self.handle_consult(args),
-            "run_own" => self.handle_run_own(args),
             "apply_draft" => self.handle_apply_draft(args),
             "brief_for" => self.handle_brief_for(args),
             other => Err(format!("未知工具：{other}")),
@@ -787,57 +789,6 @@ impl McpSession {
     }
 
     /// P2（§26.4）：项目助手派活/补料，走与负责人完全同一套授权清单、密钥扫描与封顶闸门
-    fn handle_delegate(&mut self, args: &Value) -> Result<String, String> {
-        let to = req_str(args, "to", 120)?;
-        let topics = str_vec(args, "topics", 12);
-        if topics.is_empty() {
-            return Err("topics 至少包含一条要办的内容".into());
-        }
-        let reason = req_str(args, "reason", 1000)?;
-        let clues = opt_str(args, "clues", 1000).unwrap_or_default();
-        let scale = args.get("scale").and_then(|v| v.as_u64()).map(|n| n as u32);
-        let reads = str_vec(args, "reads", 20);
-        let root = Path::new(&self.project_root);
-        let workspaces = crate::workspaces::list_workspaces_sync().unwrap_or_default();
-        let provides: std::collections::HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
-            .into_iter()
-            .filter(|s| !s.provides.is_empty())
-            .map(|s| (s.name, s.provides))
-            .collect();
-        match crate::delegation::submit_delegated_order_at(
-            root,
-            "assistant",
-            "项目助手",
-            None,
-            &to,
-            topics,
-            reason,
-            clues,
-            scale,
-            reads,
-            &workspaces,
-            &provides,
-            None,
-        )? {
-            Ok(rw) => serde_json::to_string_pretty(&json!({
-                "status": "dispatched",
-                "id": rw.id,
-                "toStep": rw.draft.to_step,
-                "auto": true,
-                "message": "已按项目授权清单自动发出并写入目标负责人待办箱"
-            }))
-            .map_err(|e| e.to_string()),
-            Err(po) => serde_json::to_string_pretty(&json!({
-                "status": "pending_approval",
-                "id": po.id,
-                "toStep": po.to_step,
-                "gateReason": po.gate_reason,
-                "message": "未在自动授权范围内或达到封顶，已送入项目群「等你的事」等待用户批准"
-            }))
-            .map_err(|e| e.to_string()),
-        }
-    }
-
     /// P2（§26.4；2026-12-08 升级实名冒泡）：项目统筹向步骤负责人或项目专家问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）。
     /// 默认 `mode="instant"`：若能解析到该成员的直连按量接口，当场带上对方上下文只读快问，并写入 `proposals.member_voices`
     /// 让前端直接以对方头像与名义冒泡展示原话；否则步骤负责人（或显式 `mode="inbox"`）降级写入其待办箱。
@@ -1422,34 +1373,6 @@ impl McpSession {
     }
 
     /// P5（§26.4 / §26.5）：项目助手开一路「助手的活」（assistant#work 隔离副本单路，同时最多 1 路）
-    fn handle_run_own(&self, args: &Value) -> Result<String, String> {
-        let title = req_str(args, "title", 120)?;
-        let instructions = req_str(args, "instructions", 4000)?;
-        let deliver = opt_str(args, "deliver", 200);
-        // 交给已请进项目的流程外专家（expert 写专家 id）；不写 = 助手自己的活
-        let slot = match opt_str(args, "expert", 60) {
-            Some(id) => format!("expert:{}", crate::experts::sanitize_expert_id(&id)?),
-            None => "assistant#work".to_string(),
-        };
-        let root = Path::new(&self.project_root);
-        let task = crate::experts::dispatch_specialist_task_at(root, &slot, title, instructions, deliver)?;
-        let message = if slot.starts_with("expert:") {
-            "已登记，还没开工：Mesa 会在项目群里出「待你确认开工」卡，等用户在卡上点确认开工才建分支或隔离副本；不要对用户说已经在做了，进度以项目群那张卡为准"
-        } else {
-            "已登记，还没开工：Mesa 在项目群里认领后才在隔离副本里开跑（用户开着 Mesa 时一般几秒内），做完进待验收、用户验收才写回。不要对用户说已经在做了；进度以项目群那张卡为准"
-        };
-        serde_json::to_string_pretty(&json!({
-            "ok": true,
-            "id": task.id,
-            "ownerSlot": task.owner_slot,
-            "owner": task.owner_name,
-            "title": task.title,
-            "message": message
-        }))
-        .map_err(|e| e.to_string())
-    }
-
-    /// P5（§26.4）：起草管理类文件改动卡片（任务书草稿 / 长期要求 / 记忆 / 定时任务 / 授权清单），只出卡，用户点「应用」才写
 
     fn handle_brief_for(&mut self, args: &Value) -> Result<String, String> {
         let target = args
@@ -2027,7 +1950,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "delegate",
-            "description": "向某一步负责人发出补料或跟进委派单。严格遵守项目授权清单、密钥拦截与每日/并发封顶：清单内且未撞封顶的自动写入目标待办箱，其余转入项目群「等你的事」待用户批准。",
+            "description": "旧项目群队列已退休。请用 brief_for 生成交接单，或从主对话开子会话或多栏协作。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2108,7 +2031,7 @@ pub(crate) fn tool_definitions() -> Value {
         },
         {
             "name": "run_own",
-            "description": "当任务不属于任何步骤（如项目汇总、研究过程报告、跨步一致性核对、脚本查数据）时，在隔离副本开一路单路活：默认是「助手的活」，写 expert 则交给已请进项目的流程外专家（只读顾问不能派）。同一位同时最多 1 路；登记后由 Mesa 开跑，做完进待验收、用户验收后才写回。",
+            "description": "旧项目群队列已退休。请用 brief_for 生成交接单，或从主对话开子会话或多栏协作。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2367,7 +2290,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_p2_delegate_ask_task_status_and_stop_respect_delegation_gates() {
+    fn mcp_p2_retired_delegate_and_ask() {
         let tmp = std::env::temp_dir().join(format!("mesa-mcp-p2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
@@ -2396,7 +2319,7 @@ mod tests {
 
         let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), None);
 
-        // 未配置授权清单的老项目：delegate 必须进入 pending_approval
+        // 退休入口返回交接指引且不写队列
         let d1 = sess
             .handle_message(&json!({
                 "jsonrpc": "2.0",
@@ -2414,20 +2337,9 @@ mod tests {
             .unwrap();
         assert_eq!(d1["result"]["isError"], false);
         let d1_val: Value = serde_json::from_str(d1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(d1_val["status"], "pending_approval");
-        let po_id = d1_val["id"].as_str().unwrap().to_string();
-
-        // task_status 可查待批单简明状态
-        let st = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 31,
-                "method": "tools/call",
-                "params": { "name": "task_status", "arguments": { "id": po_id } }
-            }))
-            .unwrap();
-        assert_eq!(st["result"]["isError"], false);
-        assert!(st["result"]["content"][0]["text"].as_str().unwrap().contains("\"pending_order\""));
+        assert_eq!(d1_val["status"], "retired");
+        assert!(d1_val["message"].as_str().unwrap().contains("brief_for"));
+        assert!(!tmp.join(".ccode/local").exists());
 
         // ask 命中疑似密钥必须报错拒收
         let ask_bad = sess
@@ -2550,14 +2462,14 @@ mod tests {
     }
 
     #[test]
-    fn mcp_p5_run_own_enforces_single_lane_and_apply_draft_never_mutates_project_files() {
+    fn mcp_p5_retired_run_own_and_apply_draft_never_mutate_project_files() {
         let tmp = std::env::temp_dir().join(format!("mesa-mcp-p5-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let props = tmp.join("proposals.json");
         let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
 
-        // 第一路 run_own 成功
+        // 旧 run_own 返回交接指引
         let r1 = sess
             .handle_message(&json!({
                 "jsonrpc": "2.0",
@@ -2575,51 +2487,8 @@ mod tests {
             .unwrap();
         assert_eq!(r1["result"]["isError"], false);
         let r1_text = r1["result"]["content"][0]["text"].as_str().unwrap_or("");
-        assert!(r1_text.contains("一般几秒内"), "assistant#work 维持原有回执口径");
-
-        // 派给可写专家：回执必须明确说明「等用户在卡上点确认开工」，不得写「几秒内开跑」
-        std::fs::create_dir_all(tmp.join(".ccode/experts")).unwrap();
-        std::fs::write(
-            tmp.join(".ccode/experts/dev.md"),
-            "---\nid: dev\nname: 全栈开发\nrole: specialist\npermission: work\nsummary: 写代码\nboundary: 独立分支\n---\n按要求实现并补测试。\n",
-        )
-        .unwrap();
-        let r_exp = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 501,
-                "method": "tools/call",
-                "params": {
-                    "name": "run_own",
-                    "arguments": {
-                        "expert": "dev",
-                        "title": "补齐导出接口",
-                        "instructions": "在新分支实现 CSV 导出"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(r_exp["result"]["isError"], false);
-        let r_exp_text = r_exp["result"]["content"][0]["text"].as_str().unwrap_or("");
-        assert!(r_exp_text.contains("等用户在卡上点确认开工"), "{r_exp_text}");
-        assert!(!r_exp_text.contains("几秒内"), "{r_exp_text}");
-
-        // 同时开第二路必须被 1 路上限拦下（§26.5）
-        let r2 = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 51,
-                "method": "tools/call",
-                "params": {
-                    "name": "run_own",
-                    "arguments": {
-                        "title": "第二路并行的活",
-                        "instructions": "尝试并发"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(r2["result"]["isError"], true);
+        assert_eq!(serde_json::from_str::<Value>(r1_text).unwrap()["status"], "retired");
+        assert!(!tmp.join(".ccode").exists());
 
         // apply_draft 只写提案卡，不直接改项目文件
         let a1 = sess

@@ -1,4 +1,4 @@
-import { openProjectChat } from "../quick-chat-launch";
+import { openProjectMain } from "../quick-chat-launch";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -109,6 +109,7 @@ import { GitInstallOffer } from "../dep-install";
 import {
   DEFAULT_PROJECT_SURFACE_TAB,
   defaultProjectSurfaceTab,
+  normalizeProjectSurfaceTab,
   projectSurfaceStorageKey,
   projectSurfaceTabsForMode,
   readProjectSurfaceTab,
@@ -407,6 +408,7 @@ function AddProjectModal({
         false,
         appliedTeam,
       );
+      if (shouldApplyTeam && team?.deskPaneCount) useAppStore.getState().setPage("terminal");
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -1767,14 +1769,14 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     try {
       localStorage.setItem(
         projectSurfaceStorageKey(selectedProjectPath),
-        projectSurfaceReq,
+        normalizeProjectSurfaceTab(projectSurfaceReq),
       );
     } catch {
       /* 存储不可用只影响本次页签 */
     }
     setProjectSurfaceTabs((current) => ({
       ...current,
-      [selectedProjectPath]: projectSurfaceReq,
+      [selectedProjectPath]: normalizeProjectSurfaceTab(projectSurfaceReq),
     }));
     setProjectSurfaceReq(null);
   }, [projectSurfaceReq, selectedProjectPath, setProjectSurfaceReq]);
@@ -1795,7 +1797,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     if (!samePath(filePreviewReq.projectRoot, selectedProjectPath)) return;
     selectProjectSurface("files");
   }, [filePreviewReq, selectedProjectPath]);
-  // 顶栏上下文镜像（v3.88）：本页是唯一写入方，顶栏跨页只读消费，不新增任何请求
+  // 顶栏读取当前可见页的项目上下文。
   const setContextLabel = useAppStore((s) => s.setContextLabel);
   const contextProject = selectedGroup
     ? (selectedGroup.project?.name ?? pathBaseName(selectedGroup.repoPath))
@@ -1804,18 +1806,17 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     ? (selectedGroup.project?.path ?? selectedGroup.repoPath)
     : null;
   useEffect(() => {
+    if (!visible) return;
     setContextLabel(
       contextProject
         ? {
             project: contextProject,
             projectPath: contextProjectPath,
             step: null,
-            hasPipelineGroup: selectedHasGroup,
-            embeddedAssistantTab: null,
           }
         : null,
     );
-  }, [contextProject, contextProjectPath, selectedHasGroup, setContextLabel]);
+  }, [contextProject, contextProjectPath, visible, setContextLabel]);
   const groupKeySignature = groups.map((group) => group.key).join("\n");
   useEffect(() => {
     if (groups.length === 0) {
@@ -2273,7 +2274,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {/* 课题列表已上移侧栏项目树（ProjectTree）：本页只保留选中课题的详情 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <PageFrame width="fluid" surface="workspace" fill bleed={fullBleedTeamSurface}>
-      {selectedGroup && !selectedIsChatFolder && (
+      {selectedGroup && (
         <ProjectIdentityHeader
           project={selectedGroup.project}
           repoPath={selectedGroup.repoPath}
@@ -2373,49 +2374,6 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             </div>
           }
         />
-      ) : selectedGroup?.project && selectedIsChatFolder ? (
-        <EmptyState
-          title={`「${selectedGroup.project.name}」只装对话`}
-          detail="还没请专家团的文件夹没有项目页，它的对话都在左侧栏里。想要项目群、编程或目标页，请一个专家团进来。"
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => selectedGroup.project && startProjectChat(selectedGroup.project)}
-                className={primaryActionClass}
-              >
-                新对话
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const st = useAppStore.getState();
-                  if (!selectedGroup.project) return;
-                  st.setTeamTargetProject({
-                    path: selectedGroup.project.path,
-                    name: selectedGroup.project.name,
-                  });
-                  st.setPage("workbench");
-                }}
-                className={secondaryActionClass}
-              >
-                请专家团进来…
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  selectedGroup.project &&
-                  useAppStore
-                    .getState()
-                    .setProjectSettingsReq({ path: selectedGroup.project.path, nonce: Date.now() })
-                }
-                className={secondaryActionClass}
-              >
-                项目设置…
-              </button>
-            </div>
-          }
-        />
       ) : selectedGroup ? (
         <ProjectSurfaceTabs
           barHost={projectTabsSlot}
@@ -2425,7 +2383,50 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           onChange={selectProjectSurface}
           framed={false}
           taskPanel={
-            selectedGroup.project && selectedWorkMode === "office" ? (
+            selectedGroup.project && selectedIsChatFolder ? (
+            <EmptyState
+              title={`「${selectedGroup.project.name}」只装对话`}
+              detail="从左侧栏进入主对话。要添加工作流程或成员，可以请一个专家团进来。"
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectedGroup.project && startProjectChat(selectedGroup.project)}
+                    className={primaryActionClass}
+                  >
+                    新对话
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const st = useAppStore.getState();
+                      if (!selectedGroup.project) return;
+                      st.setTeamTargetProject({
+                        path: selectedGroup.project.path,
+                        name: selectedGroup.project.name,
+                      });
+                      st.setPage("workbench");
+                    }}
+                    className={secondaryActionClass}
+                  >
+                    请专家团进来…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      selectedGroup.project &&
+                      useAppStore
+                        .getState()
+                        .setProjectSettingsReq({ path: selectedGroup.project.path, nonce: Date.now() })
+                    }
+                    className={secondaryActionClass}
+                  >
+                    项目设置…
+                  </button>
+                </div>
+              }
+            />
+            ) : selectedGroup.project && selectedWorkMode === "office" ? (
               <ProjectUserTasksView
                 project={selectedGroup.project}
                 chromeReq={identityChrome}
@@ -2441,7 +2442,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               <>
                 <button
                   type="button"
-                  onClick={() => selectedGroup.project && openProjectChat(selectedGroup.project)}
+                  onClick={() => selectedGroup.project && void openProjectMain(selectedGroup.project)}
                   title="直入运行页主对话工作空间（主对话置顶，右侧可随时打开科研签字台）"
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-hairline bg-canvas/80 px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
                 >
@@ -3089,7 +3090,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               setProjects((prev) => [next, ...prev.filter((p) => !samePath(p.path, next.path))]);
               s.setProjectPaths([next.path, ...s.projectPaths.filter((p) => !samePath(p, next.path))]);
               s.bumpProjectsVersion();
-              startProjectChat(next);
+              void openProjectMain(next);
               void refresh();
               return;
             }
@@ -3142,6 +3143,8 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             }
             if (pickTemplateNow) {
               setTemplatePick({ path: project.path, name: project.name });
+            } else if (!useAppStore.getState().deskPresetReq) {
+              void openProjectMain(next);
             }
             void refresh();
           }}

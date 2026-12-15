@@ -1148,6 +1148,7 @@ export interface WorkspaceHealthDto {
   mainOffBase: boolean;
   /** 主仓库有未提交改动 */
   mainDirty: boolean;
+  trialMergeEligible?: boolean;
   /** 冲突现场已落后基准（MERGE_HEAD ≠ 基准 tip），需重新同步后再选边 */
   staleBase: boolean;
   readyToMerge: boolean;
@@ -1206,6 +1207,7 @@ export interface GitCommitResultDto {
 
 /** 本地合并/归档的分阶段结果；归档失败时 merged 仍为 true。 */
 export interface WorkspaceDeliverableReviewDto {
+  candidateId?: string;
   token: string;
   workspaceId: string;
   projectRoot: string;
@@ -1690,6 +1692,7 @@ export interface PackMemberDto {
   effort: string;
   readonly: boolean;
   canCommand: boolean;
+  blind?: boolean;
 }
 
 export interface PackDeskSlotDto {
@@ -1699,6 +1702,7 @@ export interface PackDeskSlotDto {
   model: string;
   effort: string;
   canCommand: boolean;
+  blind?: boolean;
   readonly: boolean;
   roleInstruction: string;
 }

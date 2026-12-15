@@ -3150,7 +3150,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                   <button
                     type="button"
                     className="shrink-0 rounded-sm bg-cta-pill px-1.5 py-0.5 text-cta-pill-text transition-colors hover:brightness-110"
-                    title={`回到「${selected.stepName}」的负责人私聊页`}
+                    title={`回到「${selected.stepName}」的流程步骤`}
                     onClick={() => {
                       const root = selected.projectPath;
                       const stepName = selected.stepName;
@@ -3166,22 +3166,20 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                               (wsName && st.workspaceName === wsName),
                           );
                           const st = useAppStore.getState();
-                          st.setProjectSurfaceReq("group");
                           if (idx >= 0) {
-                            st.setOwnerDmReq({ projectRoot: root, stepIndex: idx, nonce: Date.now() });
+                            st.setProjectFocusReq({ projectRoot: root, focus: "step", stepIndex: idx, token: Date.now() });
                           }
                           st.setSelectProjectReq(root);
                           st.setPage("workspaces");
                         })
                         .catch(() => {
                           const st = useAppStore.getState();
-                          st.setProjectSurfaceReq("group");
                           st.setSelectProjectReq(root);
                           st.setPage("workspaces");
                         });
                     }}
                   >
-                    去负责人页
+                    查看流程步骤
                   </button>
                 )}
                 {selected.forkedFrom && (

@@ -405,7 +405,6 @@ export default function ConsultView({
     const s = useAppStore.getState();
     const token = Date.now();
     s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
     s.setSelectProjectReq(projectRoot);
     s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
     s.setPage("workspaces");
@@ -423,7 +422,6 @@ export default function ConsultView({
     }
     const s = useAppStore.getState();
     const token = Date.now();
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
     s.setSelectProjectReq(projectRoot);
     s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
     s.setPage("workspaces");
@@ -501,7 +499,6 @@ export default function ConsultView({
     const s = useAppStore.getState();
     const token = Date.now();
     s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
     s.setSelectProjectReq(projectRoot);
     s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
     s.setPage("workspaces");

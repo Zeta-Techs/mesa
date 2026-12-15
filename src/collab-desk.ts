@@ -40,6 +40,7 @@ export interface DeskPaneConfig {
   /** 用户是否手工改过昵称（未手改时，开局前换 Agent 自动跟着换默认简称） */
   customAlias?: boolean;
   canCommand: boolean;
+  blind?: boolean;
   branch?: string | null;
   /** 可选：来自攻关编队的该栏岗位职责说明（首句自动带入一次） */
   roleInstruction?: string | null;
@@ -670,6 +671,7 @@ export interface DeskLaunchSlotDraft {
   /** 可选：来自专家团预设的该栏岗位职责说明 */
   roleInstruction?: string;
   canCommand: boolean;
+  blind?: boolean;
   permission: "discuss" | "ask" | "auto";
   agentId: string;
   profileId: string;
@@ -692,6 +694,7 @@ export interface SavedDeskPreset {
     roleLabel: string;
     roleInstruction?: string;
     canCommand: boolean;
+    blind?: boolean;
     permission: "discuss" | "ask" | "auto";
     agentId: string;
     profileId: string;
@@ -1085,22 +1088,35 @@ export function applySavedPresetToSlots(
   profiles: readonly Profile[],
 ): DeskLaunchSlotDraft[] {
   const usable = profiles.filter((p) => !p.slotMissing);
+  const usedBlindAgents = new Set<string>();
+  const usedBlindModels = new Set<string>();
   return preset.slots.slice(0, MAX_DESK_PANES).map((s, idx) => {
-    const matched =
+    let matched =
       usable.find((p) => p.id === s.profileId) ??
       usable.find((p) => p.agent === s.agentId) ??
       usable[idx % Math.max(1, usable.length)] ??
       null;
-    const model =
+    if (s.blind && matched && usedBlindAgents.has(matched.agent)) {
+      matched = usable.find((p) => !usedBlindAgents.has(p.agent)) ?? matched;
+    }
+    if (s.blind && matched) usedBlindAgents.add(matched.agent);
+    let model =
       matched && s.model && matched.models.includes(s.model)
         ? s.model
-        : s.model || matched?.models?.[0] || "";
+        : matched?.models?.[0] || s.model || "";
+    if (s.blind && matched) {
+      if (usedBlindModels.has(model)) {
+        model = matched.models.find((option) => !usedBlindModels.has(option)) ?? model;
+      }
+      usedBlindModels.add(model);
+    }
     return {
       id: `saved-${idx}-${Date.now().toString(36)}`,
       alias: s.alias,
       roleLabel: s.roleLabel,
       roleInstruction: s.roleInstruction,
-      canCommand: s.canCommand,
+      canCommand: !s.blind && s.canCommand,
+      blind: s.blind,
       permission: s.permission,
       agentId: matched?.agent ?? s.agentId,
       profileId: matched?.id ?? "",

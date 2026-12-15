@@ -38,10 +38,37 @@ export interface FileSciDiffDto {
   numbersChanged: NumericChangeDto[];
 }
 
+interface AttributedFileDto {
+  path: string;
+  bucket: "explicit_human" | "main_agent" | "sub_session_candidate" | "mixed_or_unknown";
+  uiGroup: "needs_review" | "human_only_gray";
+  unknownSourceBadge: boolean;
+  reason: string;
+}
+
 export interface CandidateReceiptDto {
   schemaVersion: number;
   trustLevel: "mesa_verified" | string;
   candidateId: string;
+  identity: {
+    candidateId: string;
+    kind: string;
+    baseCommit?: string;
+    headCommit?: string;
+    worktreeTreeHash?: string;
+    fileHashes: Record<string, string>;
+    deliverableHashes: Record<string, string>;
+    sharedInputHashes: Record<string, string>;
+    uncoveredPaths: UncoveredFileDto[];
+    coverageComplete: boolean;
+  };
+  attribution: {
+    snapshotBeforeSend?: boolean;
+    dirtyBeforeTurn?: boolean | null;
+    externalEditDuringTurn?: boolean | null;
+    needsReview: AttributedFileDto[];
+    humanOnlyGray: AttributedFileDto[];
+  };
   verdict: "all_passed" | "needs_human" | "blocked" | "incomplete_coverage" | string;
   coverageComplete: boolean;
   uncoveredPaths: UncoveredFileDto[];

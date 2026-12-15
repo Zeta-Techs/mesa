@@ -1,7 +1,6 @@
 /** 项目页页签：旧项目群重壳退休后，所有项目统一为「工作面 / 文件 / 定时任务 / 成员」，
  *  主工作空间迁至运行页主对话 + 右栏唯一签字台；旧 localStorage 里的 "group" 自动平滑归一化到 "tasks"。 */
 export type ProjectSurfaceTab =
-  | "group"
   | "tasks"
   | "schedules"
   | "files"

@@ -60,6 +60,7 @@ pub struct PackMemberDto {
     pub effort: String,
     pub readonly: bool,
     pub can_command: bool,
+    pub blind: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
@@ -71,6 +72,7 @@ pub struct PackDeskSlotDto {
     pub model: String,
     pub effort: String,
     pub can_command: bool,
+    pub blind: bool,
     pub readonly: bool,
     pub role_instruction: String,
 }
@@ -303,6 +305,7 @@ fn render_pack(pack: &TaskPackDto) -> Result<String, String> {
             }
             t["readonly"] = value(m.readonly);
             t["can_command"] = value(m.can_command);
+            t["blind"] = value(m.blind);
             ms.push(t);
         }
         doc["members"] = Item::ArrayOfTables(ms);
@@ -329,6 +332,7 @@ fn render_pack(pack: &TaskPackDto) -> Result<String, String> {
                     st["effort"] = value(&sl.effort);
                 }
                 st["can_command"] = value(sl.can_command);
+                st["blind"] = value(sl.blind);
                 st["readonly"] = value(sl.readonly);
                 if !sl.role_instruction.is_empty() {
                     st["role_instruction"] = value(&sl.role_instruction);
@@ -438,6 +442,7 @@ fn parse_pack(text: &str, dir: &Path) -> Result<TaskPackDto, String> {
                             effort: gs("effort"),
                             readonly: gb("readonly"),
                             can_command: gb("can_command"),
+                            blind: gb("blind"),
                         }
                     })
                     .collect()
@@ -462,6 +467,7 @@ fn parse_pack(text: &str, dir: &Path) -> Result<TaskPackDto, String> {
                                 model: gs("model"),
                                 effort: gs("effort"),
                                 can_command: gb("can_command"),
+                                blind: gb("blind"),
                                 readonly: gb("readonly"),
                                 role_instruction: gs("role_instruction"),
                             }
@@ -529,6 +535,24 @@ pub(crate) fn save_with_trigger_at(
     skill_dirs: &[(String, PathBuf)],
     extras: SaveExtras,
 ) -> Result<TaskPackDto, String> {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    let saved = save_with_trigger_locked(root, id, name, description, params, steps, skill_dirs, extras)?;
+    if saved.name == BUILTIN_REVIEW_NAME {
+        set_builtin_review_deleted(root, false)?;
+    }
+    Ok(saved)
+}
+
+fn save_with_trigger_locked(
+    root: &Path,
+    id: Option<&str>,
+    name: &str,
+    description: &str,
+    params: Vec<StepParamDto>,
+    steps: Vec<StepDto>,
+    skill_dirs: &[(String, PathBuf)],
+    extras: SaveExtras,
+) -> Result<TaskPackDto, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("任务名不能为空".into());
@@ -549,7 +573,6 @@ pub(crate) fn save_with_trigger_at(
             }
         }
     }
-    let _lock = crate::storage::config_lock("task-packs")?;
     fs::create_dir_all(root).map_err(|e| format!("建任务包目录失败：{e}"))?;
     let existing = match id {
         Some(id) => Some(read_pack_at(root, id)?),
@@ -696,13 +719,54 @@ pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, St
 }
 
 
+const BUILTIN_REVIEW_NAME: &str = "双模型对抗会审";
+const BUILTIN_REVIEW_ID: &str = "pk-builtin-adversarial-review";
+
+fn builtin_review_deleted(root: &Path) -> Result<bool, String> {
+    match fs::read_to_string(root.join(".deleted-builtins.json")) {
+        Ok(raw) => serde_json::from_str::<Vec<String>>(&raw)
+            .map(|ids| ids.iter().any(|id| id == BUILTIN_REVIEW_ID))
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn set_builtin_review_deleted(root: &Path, deleted: bool) -> Result<(), String> {
+    let path = root.join(".deleted-builtins.json");
+    if deleted {
+        crate::profiles::atomic_write(&path, &serde_json::json!([BUILTIN_REVIEW_ID]).to_string())
+    } else if path.exists() {
+        crate::profiles::atomic_write(&path, "[]")
+    } else {
+        Ok(())
+    }
+}
+
 /// M4b 内置「双模型对抗会审」`pack.toml` 模板（幂等播种：已存在时不覆盖用户改动；不锁死厂商，供人自选双模型盲审）
 pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bool, String> {
-    if list_at(packs).iter().any(|p| p.name == "双模型对抗会审") {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    if builtin_review_deleted(packs)? {
+        return Ok(false);
+    }
+    let existing = list_at(packs).into_iter().find(|p| p.name == BUILTIN_REVIEW_NAME);
+    if existing.as_ref().is_some_and(|p| {
+        !(p.version == 1 && !p.imported && p.steps.is_empty() && p.desk.as_ref().is_some_and(|d| {
+            d.slots.len() == 2 && d.slots[0].alias == "盲审专家 A" && d.slots[1].alias == "盲审专家 B"
+        }))
+    }) {
         return Ok(false);
     }
     let extras = SaveExtras {
         members: Some(vec![
+            PackMemberDto {
+                id: "adjudicator".into(),
+                name: "主控裁决".into(),
+                role_instruction: "向两席发送同一份任务，等双方交卷揭晓后核实分歧并给出裁决。".into(),
+                agent_id: "codex".into(),
+                can_command: true,
+                ..Default::default()
+            },
             PackMemberDto {
                 id: "blind-reviewer-a".into(),
                 name: "盲审专家 A（机理与边界）".into(),
@@ -712,6 +776,7 @@ pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bo
                 effort: "high".into(),
                 readonly: true,
                 can_command: false,
+                blind: true,
             },
             PackMemberDto {
                 id: "blind-reviewer-b".into(),
@@ -722,6 +787,7 @@ pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bo
                 effort: "high".into(),
                 readonly: true,
                 can_command: false,
+                blind: true,
             },
         ]),
         desk: Some(PackDeskDto {
@@ -729,12 +795,20 @@ pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bo
             allow_all_command: false,
             slots: vec![
                 PackDeskSlotDto {
+                    alias: "主控裁决".into(),
+                    agent_id: "codex".into(),
+                    can_command: true,
+                    role_instruction: "向两席派发同一份任务，揭晓后核实分歧并给出裁决。".into(),
+                    ..Default::default()
+                },
+                PackDeskSlotDto {
                     alias: "盲审专家 A".into(),
                     agent_id: "claude-code".into(),
                     profile_id: String::new(),
                     model: String::new(),
                     effort: "high".into(),
                     can_command: false,
+                    blind: true,
                     readonly: true,
                     role_instruction: "首轮独立盲审方案的科学假设与遗漏风险，再参与对质收口".into(),
                 },
@@ -745,6 +819,7 @@ pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bo
                     model: String::new(),
                     effort: "high".into(),
                     can_command: false,
+                    blind: true,
                     readonly: true,
                     role_instruction: "首轮独立盲审工程边界、脚本与硬件约束，再参与对质收口".into(),
                 },
@@ -752,10 +827,10 @@ pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bo
         }),
         ..Default::default()
     };
-    save_with_trigger_at(
+    save_with_trigger_locked(
         packs,
-        None,
-        "双模型对抗会审",
+        existing.as_ref().map(|p| p.id.as_str()),
+        BUILTIN_REVIEW_NAME,
         "两位只读盲审专家分栏独立挑刺，再由主控核实事实并组织多轮对质收口，经唯一签字台定案（模型可按需自选）。",
         vec![],
         vec![],
@@ -863,16 +938,34 @@ pub async fn save_task_pack(
     .map_err(|e| e.to_string())?
 }
 
+fn delete_pack_at(
+    root: &Path,
+    id: &str,
+    remove: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    let dir = pack_dir(root, id)?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    let builtin = read_pack_at(root, id)?.name == BUILTIN_REVIEW_NAME;
+    if builtin {
+        set_builtin_review_deleted(root, true)?;
+    }
+    if let Err(err) = remove(&dir) {
+        if builtin {
+            set_builtin_review_deleted(root, false)?;
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// 删包走回收站（可反悔）；已加进项目的步骤不受影响（项目自带参数与步骤）
 #[tauri::command]
 pub async fn delete_task_pack(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::storage::config_lock("task-packs")?;
-        let dir = pack_dir(&packs_root()?, &id)?;
-        if !dir.exists() {
-            return Ok(());
-        }
-        crate::projects::trash_delete_retry(&dir, "任务包")
+        delete_pack_at(&packs_root()?, &id, |dir| crate::projects::trash_delete_retry(dir, "任务包"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1045,7 +1138,7 @@ fn issue(level: &str, step: Option<&str>, message: impl Into<String>) -> PackIss
 const STEP_TEXT_WARN: usize = 6000;
 const STEP_TEXT_BLOCK: usize = 12000;
 
-const PACK_KEYS: [&str; 4] = ["pack", "params", "steps", "trigger"];
+const PACK_KEYS: [&str; 6] = ["pack", "params", "steps", "trigger", "members", "desk"];
 const CHECK_KEYS: [&str; 4] = ["name", "skill", "script", "description"];
 const TRIGGER_KEYS: [&str; 11] = ["name", "kind", "skill", "frequency", "weekday", "interval_hours", "hour", "minute", "folder", "exts", "mode"];
 const META_KEYS: [&str; 9] = ["id", "name", "description", "version", "created_at", "updated_at", "imported", "project_settings", "mcp"];
@@ -1070,6 +1163,31 @@ fn check_structure(value: &toml::Value) -> Vec<PackIssueDto> {
     };
     let Some(root) = value.as_table() else { return out };
     unknown(&mut out, None, root, &PACK_KEYS, "pack.toml 顶层");
+    let mut table_list = |value: &toml::Value, keys: &[&str], label: &str| {
+        match value.as_array() {
+            Some(items) => for item in items {
+                if let Some(table) = item.as_table() {
+                    unknown(&mut out, None, table, keys, label);
+                } else {
+                    out.push(issue("block", None, format!("{label}的条目必须是表")));
+                }
+            },
+            None => out.push(issue("block", None, format!("{label}必须是表数组"))),
+        }
+    };
+    if let Some(members) = root.get("members") {
+        table_list(members, &["id", "name", "role_instruction", "agent_id", "model", "effort", "readonly", "can_command", "blind"], "[[members]]");
+    }
+    if let Some(slots) = root.get("desk").and_then(|d| d.get("slots")) {
+        table_list(slots, &["alias", "agent_id", "profile_id", "model", "effort", "readonly", "can_command", "role_instruction", "blind"], "[[desk.slots]]");
+    }
+    if let Some(desk) = root.get("desk") {
+        if let Some(table) = desk.as_table() {
+            unknown(&mut out, None, table, &["mode", "allow_all_command", "slots"], "[desk]");
+        } else {
+            out.push(issue("block", None, "[desk] 必须是表"));
+        }
+    }
     if let Some(meta) = root.get("pack").and_then(|v| v.as_table()) {
         unknown(&mut out, None, meta, &META_KEYS, "[pack] ");
     }
@@ -1489,7 +1607,7 @@ pub(crate) fn install_draft_at(
         pack.params,
         pack.steps,
         &skill_dirs,
-        SaveExtras { trigger: pack.trigger, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), fresh: true, ..Default::default() },
+        SaveExtras { trigger: pack.trigger, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), members: Some(pack.members), desk: pack.desk, fresh: true, ..Default::default() },
     )?;
     let _ = fs::remove_dir_all(&dir);
     Ok(saved)
@@ -2433,6 +2551,7 @@ mod tests {
                 effort: "high".into(),
                 readonly: true,
                 can_command: false,
+                blind: false,
             }]),
             desk: Some(PackDeskDto {
                 mode: "confirm".into(),
@@ -2445,6 +2564,7 @@ mod tests {
                         model: "claude-opus-5-5".into(),
                         effort: "high".into(),
                         can_command: true,
+                        blind: false,
                         readonly: false,
                         role_instruction: "统筹分工".into(),
                     },
@@ -2455,6 +2575,7 @@ mod tests {
                         model: "gpt-6.2-sol".into(),
                         effort: "max".into(),
                         can_command: false,
+                        blind: false,
                         readonly: false,
                         role_instruction: "按派工单跑计算".into(),
                     },
@@ -2485,11 +2606,31 @@ mod tests {
             .find(|p| p.name == "双模型对抗会审")
             .expect("应成功播种内置双模型对抗会审包");
         assert_eq!(pack.name, "双模型对抗会审");
-        assert_eq!(pack.members.len(), 2);
-        assert!(pack.members.iter().all(|m| m.readonly));
+        assert_eq!(pack.members.len(), 3);
+        assert_eq!(pack.members.iter().filter(|m| m.blind && m.readonly && !m.can_command).count(), 2);
         let desk = pack.desk.as_ref().expect("应含双栏盲审 desk 段");
-        assert_eq!(desk.slots.len(), 2);
-        assert!(desk.slots.iter().all(|s| s.readonly));
+        assert_eq!(desk.slots.len(), 3);
+        assert!(desk.slots[0].can_command && !desk.slots[0].blind);
+        assert!(desk.slots[1..].iter().all(|s| s.blind && s.readonly && !s.can_command));
+        let raw = render_pack(&pack).unwrap();
+        assert!(check_structure(&toml::from_str(&raw).unwrap()).is_empty());
+        let project = root.join("project");
+        let draft = start_draft_at(&project, &pack.name, "").unwrap();
+        fs::write(draft_dir(&project, &draft.id).unwrap().join(PACK_FILE), raw).unwrap();
+        let installed = install_draft_at(&project, &root.join("installed"), &draft.id, None, &[], &[]).unwrap();
+        assert_eq!(installed.members, pack.members);
+        assert_eq!(installed.desk, pack.desk);
+        let archive = root.join("review.zip");
+        let imports = root.join("imports");
+        export_at(&root, &pack.id, &archive).unwrap();
+        let preview = preview_import_at(&imports, &archive, &[], &|_| None).unwrap();
+        assert!(blocked(&preview.issues).is_none());
+        delete_pack_at(&root, &pack.id, |dir| fs::remove_dir_all(dir).map_err(|e| e.to_string())).unwrap();
+        assert!(!seed_builtin_adversarial_review_pack_at(&root).unwrap());
+        let restored = install_import_at(&imports, &root, &preview.token, None, &[]).unwrap();
+        assert_eq!(restored.desk, pack.desk);
+        assert_eq!(restored.members, pack.members);
+        assert!(!builtin_review_deleted(&root).unwrap());
         let issues = check_pack(&pack, &[]);
         assert!(issues.is_empty(), "内置双模型对抗会审包校验应零错误：{issues:?}");
         let _ = fs::remove_dir_all(&root);

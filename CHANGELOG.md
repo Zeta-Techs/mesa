@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- 侧栏项目、顶栏项目芯片、命令面板与专家团统一进入项目主对话，项目行菜单提供「项目档案与设置」。
+- 科研签字台在步骤工作树中定位项目根，切换右栏保留签字进度，采纳时校验提交、交付清单和候选指纹。
+- 评审页允许符合九闸条件的工作区安全试合并。双模型对抗会审支持主控裁决、两席独立盲审与单模型降级提示。
+
 - **SSH 远程只读体检、受控执行与可信回收（M4c）**：纯 Rust 静态解析 `~/.ssh/config`（支持 ≤2 跳 `ProxyJump`，拦截 `Match`/`ProxyCommand`/`LocalCommand`/`Include` 及全部转发）并锁定源配置摘要防篡改，运行时生成 `0600` 最小 `-F` 配置；新增 10 秒 POSIX/Windows 只读体检（含 Slurm 集群警告）、钉死 SHA-256 的 Python 3 标准库远端代理（`MESA_READY <nonce>` 哨兵过滤 `.bashrc` 污染、`Start` 按 `attempt_id` 幂等、脱离 SSH 存活）、R10 外发门前移零字节拦截、隔离区 `remote-inbox` 三档信任回收（远端伪造 `mesa_verified` 强制降级 `node_reported`）与只读 CLI 路径漂移诊断（过 R20）
 
 - **边算边写三级隔离、跨代复用与人工精确清理（M4b）**：运行期脚本冻结入 `attempts/<id>/frozen-scripts/`；无系统沙箱带 Shell CLI 诚实降级不冒充硬隔离，活跃计算期间拦截 AI 提交的 `--verify`；新增 `CheckpointReceipt` + 原生 `clonefile()`/`--reflink=always` + `attempt_artifact_refs` 跨代大产物复用与热修补新代次；仅正向登记的 `ManagedScratch` 经人批准 `CleanupPlan` 后逐项复核大小/mtime/inode 与引用互斥精确直删并留不可覆盖 `CleanupReceipt`/`RetainedManifest`；内置「双模型对抗会审」`pack.toml` 模板（过 R17 / R18）

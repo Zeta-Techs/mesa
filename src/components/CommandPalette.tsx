@@ -1,3 +1,4 @@
+import { openProjectMain } from "../quick-chat-launch";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -498,9 +499,7 @@ export default function CommandPalette({
             },
             icon: icon(FolderClosed),
             run: () => {
-              const s = useAppStore.getState();
-              s.setSelectProjectReq(p.path);
-              s.setPage("workspaces");
+              void openProjectMain(p);
             },
           })),
           // 「运行」不列（2026-10-24 用户：和侧栏统一）：PAGE_HOTKEY_DEFS 里本就没有它，回到对话点侧栏里那一段

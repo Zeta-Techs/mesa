@@ -941,7 +941,6 @@ pub fn run() {
             research_quality::research_upstream_acceptances,
             research_record::research_checks_read,
             candidate_checks::candidate_verify_run,
-            candidate_checks::candidate_sci_diff,
             recovery_tickets::recovery_ticket_schedule,
             recovery_tickets::recovery_ticket_list,
             recovery_tickets::recovery_ticket_resolve,

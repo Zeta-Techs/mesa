@@ -563,3 +563,28 @@ test("M3 统一我的团：pack.toml [desk] 优先于旧 localStorage 常用桌�
   assert.equal(merged[0].slots[1].effort, "max");
   assert.equal(merged[1].id, "legacy-2");
 });
+
+test("盲审预设保留只读席，并优先给两席分配不同 CLI", () => {
+  const slot = { roleLabel: "", profileId: "", model: "", isolateWorktree: false };
+  const preset: SavedDeskPreset = {
+    id: "blind-review",
+    name: "双模型对抗会审",
+    mode: "confirm",
+    allowAllCommand: false,
+    savedAt: 0,
+    slots: [
+      { ...slot, alias: "主控", agentId: "codex", canCommand: true, permission: "ask" },
+      { ...slot, alias: "评审 A", agentId: "claude-code", canCommand: false, blind: true, permission: "discuss" },
+      { ...slot, alias: "评审 B", agentId: "claude-code", canCommand: false, blind: true, permission: "discuss" },
+    ],
+  };
+  const codex = { id: "codex-default", agent: "codex", models: ["gpt"] } as Profile;
+  const claude = { id: "claude-default", agent: "claude-code", models: ["opus"] } as Profile;
+  const slots = applySavedPresetToSlots(preset, [codex, claude]);
+  assert.equal(slots[0].canCommand, true);
+  assert.deepEqual(slots.slice(1).map((s) => [s.agentId, s.blind, s.canCommand, s.permission]), [
+    ["claude-code", true, false, "discuss"],
+    ["codex", true, false, "discuss"],
+  ]);
+  assert.deepEqual(applySavedPresetToSlots(preset, [codex]).map((s) => s.agentId), ["codex", "codex", "codex"]);
+});

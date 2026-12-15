@@ -130,6 +130,7 @@ export function loadPersistedDeskLayout(
             customAlias: Boolean(m.customAlias),
             canCommand: Boolean(m.canCommand),
             branch: typeof m.branch === "string" ? m.branch : null,
+            blind: m.blind === true,
             roleInstruction: typeof m.roleInstruction === "string" ? m.roleInstruction : null,
           };
         }

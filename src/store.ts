@@ -435,21 +435,6 @@ function ensureThemeFollowListener() {
     .addEventListener("change", () => void syncThemeWithSystem().catch(() => {}));
 }
 
-/** 从某位步骤负责人私聊/评审进入终端时记下的原路返回目标（不进重启持久化白名单） */
-export interface TerminalOwnerReturn {
-  projectRoot: string;
-  stepIndex: number;
-  shortName: string;
-}
-
-/** 侧栏读项目档案卡时汇总的流程负责人索引（键 = pathKey）：供终端页顶栏原路返回负责人私聊/项目群 */
-export interface ProjectOwnerEntry {
-  stepIndex: number;
-  name: string;
-  shortName: string;
-  workspaceName: string;
-}
-
 /** 工作区页 → 终端页的交接：新开一个标签，预填 cwd + 注入 env（如端口段） */
 export interface PendingTerminal {
   cwd: string;
@@ -549,8 +534,6 @@ export interface PendingTerminal {
   /** 与 resume 配合（2026-10-23 侧栏挂对话）：只打开这段对话、先把记录摆出来，不起进程；发第一句才接回。
       列表里点对话（侧栏项目树、工作台、对话页「继续」）都走这条 */
   resumeLazy?: boolean;
-  /** 从某位步骤负责人私聊/评审切入终端时附带：终端页顶栏显示「← {shortName}」一键原路返回 */
-  ownerReturn?: TerminalOwnerReturn;
   /** 后台静默拉起标签（负责人私聊原地开工/自动接力用）：消费时不切离当前页面，留在私聊里原地看运行态 */
   background?: boolean;
 }
@@ -770,9 +753,6 @@ export interface ContextLabel {
   project: string;
   projectPath?: string | null;
   step: string | null;
-  hasPipelineGroup?: boolean;
-  /** 这个项目的哪个页签中间嵌着项目助手（项目群 group、目标页 tasks）；没有为 null。⌘J 据此切过去 */
-  embeddedAssistantTab?: ProjectSurfaceTab | null;
 }
 
 
@@ -842,6 +822,8 @@ interface AppState {
   exitChromeHidden: () => void;
   toggleChromeHidden: () => void;
   /** 待消费的终端启动请求；终端页可见时消费并清空 */
+  deskPresetReq: { preset: import("./collab-desk").SavedDeskPreset; cwd: string } | null;
+  setDeskPresetReq: (req: AppState["deskPresetReq"]) => void;
   pendingTerminal: PendingTerminal | null;
   setPendingTerminal: (p: PendingTerminal | null) => void;
   /** 流程线「配置学术检索 MCP」跳过来：MCP 页打开对应预设表单后清空 */
@@ -1057,12 +1039,6 @@ interface AppState {
    *  只读消费，不新增轮询——数据本就在工作区页手里；projectPath 供工作台按路径归属（同名项目不猜名字） */
   contextLabel: ContextLabel | null;
   setContextLabel: (v: ContextLabel | null) => void;
-  /** 项目页中间嵌着项目助手的那个项目（项目群、目标页；design-team-project-shell.md §4.3）：项目页在前台时由那一页登记。
-   *  openAssistant 打到这个项目时不开浮层，改发 embeddedAskReq 给中间那份，免得两份并排、一句问两遍 */
-  embeddedAssistantPath: string | null;
-  setEmbeddedAssistantPath: (path: string | null) => void;
-  embeddedAskReq: { path: string; question?: string; focus?: { title: string; detail: string; runId?: string | null } | null; nonce: number } | null;
-  setEmbeddedAskReq: (req: AppState["embeddedAskReq"]) => void;
   /** 目标条 / 概况点一个目标 → 「全部」页展开那个目标的详情（ProjectUserTasksView 消费并清空） */
   goalFocusReq: { projectRoot: string; taskId: string; token: number } | null;
   setGoalFocusReq: (req: { projectRoot: string; taskId: string; token: number } | null) => void;
@@ -1082,21 +1058,12 @@ interface AppState {
   /** 进项目页时切到指定页签（侧栏旧「定时巡检」→ 项目「定时任务」） */
   projectSurfaceReq: ProjectSurfaceTab | null;
   setProjectSurfaceReq: (tab: ProjectSurfaceTab | null) => void;
-  /** P1a：打开指定步骤负责人的私聊视图（侧栏负责人行 / 步进器 / 跨页跳步共享） */
-  ownerDmReq: { projectRoot: string; stepIndex: number; nonce: number } | null;
-  setOwnerDmReq: (req: { projectRoot: string; stepIndex: number; nonce: number } | null) => void;
-  /** 当前正在查看的负责人私聊（供侧栏高亮当前负责人行） */
-  activeOwnerDm: { projectRoot: string; stepIndex: number } | null;
-  setActiveOwnerDm: (cur: { projectRoot: string; stepIndex: number } | null) => void;
   /** K2 防睡眠是否在生效（App 常驻的 useSleepGuardSync 写，运行活动芯片读） */
   sleepGuardActive: boolean;
   setSleepGuardActive: (active: boolean) => void;
   /** 各项目归哪一种（对话文件夹 / 研究流程团 / 编程团 / 办公团，project-kind.ts）：键 = pathKey；侧栏读档案卡时现算写入 */
   projectKinds: Record<string, ProjectKind>;
   setProjectKinds: (kinds: Record<string, ProjectKind>) => void;
-  /** 各研究流程项目的步骤负责人列表：键 = pathKey；侧栏读档案卡时顺带写入，供终端页顶栏一键回到负责人私聊 */
-  projectOwners: Record<string, ProjectOwnerEntry[]>;
-  setProjectOwners: (owners: Record<string, ProjectOwnerEntry[]>) => void;
   /** 「请专家团进来…」：专家团页按这个项目给团卡出「请进「X」」（附录 B） */
   teamTargetProject: { path: string; name: string } | null;
   setTeamTargetProject: (target: { path: string; name: string } | null) => void;
@@ -1371,6 +1338,8 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       return { ...s, ...next };
     }),
+  deskPresetReq: null,
+  setDeskPresetReq: (req) => set({ deskPresetReq: req }),
   pendingTerminal: null,
   setPendingTerminal: (p) => set({ pendingTerminal: p }),
   pendingMcpPreset: null,
@@ -1620,10 +1589,6 @@ export const useAppStore = create<AppState>((set, get) => {
   setArtifactCheckReq: (id) => set({ artifactCheckReq: id }),
   contextLabel: null,
   setContextLabel: (v) => set({ contextLabel: v }),
-  embeddedAssistantPath: null,
-  setEmbeddedAssistantPath: (path) => set({ embeddedAssistantPath: path }),
-  embeddedAskReq: null,
-  setEmbeddedAskReq: (req) => set({ embeddedAskReq: req }),
   goalFocusReq: null,
   setGoalFocusReq: (req) => set({ goalFocusReq: req }),
   codingLaneReq: null,
@@ -1633,16 +1598,10 @@ export const useAppStore = create<AppState>((set, get) => {
   setProjectFocusReq: (req) => set({ projectFocusReq: req }),
   projectSurfaceReq: null,
   setProjectSurfaceReq: (tab) => set({ projectSurfaceReq: tab }),
-  ownerDmReq: null,
-  setOwnerDmReq: (req) => set({ ownerDmReq: req }),
-  activeOwnerDm: null,
-  setActiveOwnerDm: (cur) => set({ activeOwnerDm: cur }),
   sleepGuardActive: false,
   setSleepGuardActive: (active) => set({ sleepGuardActive: active }),
   projectKinds: {},
   setProjectKinds: (kinds) => set({ projectKinds: kinds }),
-  projectOwners: {},
-  setProjectOwners: (owners) => set({ projectOwners: owners }),
   teamTargetProject: null,
   setTeamTargetProject: (target) => set({ teamTargetProject: target }),
   projectSettingsReq: null,
@@ -1655,15 +1614,6 @@ export const useAppStore = create<AppState>((set, get) => {
       return;
     }
     safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
-    const st0 = get();
-    if (
-      st0.page === "workspaces" &&
-      st0.embeddedAssistantPath &&
-      pathKey(st0.embeddedAssistantPath, IS_WINDOWS) === pathKey(path, IS_WINDOWS)
-    ) {
-      set((st) => ({ embeddedAskReq: { path, question, focus: focus ?? null, nonce: (st.embeddedAskReq?.nonce ?? 0) + 1 } }));
-      return;
-    }
     set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" }));
   },
   closeAssistant: () => set({ assistantReq: null }),

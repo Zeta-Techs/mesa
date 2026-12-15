@@ -31,6 +31,7 @@ import {
   type DeskPendingQuestion,
   type DeskStateSnapshot,
   type PersistedDeskDeliveryDto,
+  type SavedDeskPreset,
 } from "../collab-desk";
 import {
   equalPaneWeights,
@@ -71,6 +72,7 @@ export function useCollabDesk({
   activeCwd,
   initialPersistedLayout,
   launcherOpen,
+  presetRequest,
   onOpenLauncher,
   onCloseLauncher,
   onExitDesk,
@@ -99,6 +101,7 @@ export function useCollabDesk({
   activeCwd: string;
   initialPersistedLayout?: PersistedDeskLayout | null;
   launcherOpen: boolean;
+  presetRequest?: { preset: SavedDeskPreset; cwd: string } | null;
   onOpenLauncher: () => void;
   onCloseLauncher: () => void;
   onExitDesk: () => void;
@@ -245,6 +248,7 @@ export function useCollabDesk({
   const prevActiveRef = useRef(deskActive && Boolean(initialPersistedLayout));
   useEffect(() => {
     if (deskActive && !prevActiveRef.current) {
+      setBlindRevealed(false);
       setDeskId(`desk-${Date.now()}`);
       setPaused(false);
       setRoundCount(0);
@@ -376,9 +380,10 @@ export function useCollabDesk({
         }
       });
       // 确保至少第 1 栏有指挥权（避免关闭旧左栏后全桌无人可指挥）
-      const anyCommander = effectiveMembers.some((tid) => next[tid]?.canCommand);
-      if (!anyCommander && effectiveMembers[0] && next[effectiveMembers[0]]) {
-        next[effectiveMembers[0]] = { ...next[effectiveMembers[0]], canCommand: true };
+      const anyCommander = effectiveMembers.some((tid) => next[tid]?.canCommand && !next[tid]?.blind);
+      const fallback = effectiveMembers.find((tid) => next[tid] && !next[tid].blind);
+      if (!anyCommander && fallback) {
+        next[fallback] = { ...next[fallback], canCommand: true };
         changed = true;
       }
       return changed ? next : prev;
@@ -386,6 +391,7 @@ export function useCollabDesk({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deskActive, paneIdsKey]);
 
+  const [blindRevealed, setBlindRevealed] = useState(false);
   const paneSnapshots: DeskPaneSnapshot[] = useMemo(() => {
     if (!deskActive) return [];
     const seenAliases: string[] = [];
@@ -442,7 +448,9 @@ export function useCollabDesk({
       return {
         tabId: tid,
         alias,
-        canCommand: meta?.canCommand ?? idx === 0,
+        canCommand: !meta?.blind && (meta?.canCommand ?? idx === 0),
+        blindReviewRound: meta?.blind ? deskId : null,
+        blindSubmitted: Boolean(meta?.blind && blindRevealed),
         agentId,
         model,
         effort: sess?.launchPick?.effort ?? tab?.effort ?? null,
@@ -465,7 +473,7 @@ export function useCollabDesk({
         reviewReadonly,
       };
     });
-  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches]);
+  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches, deskId, blindRevealed]);
 
   const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
@@ -489,6 +497,8 @@ export function useCollabDesk({
         p.tabId,
         p.alias,
         p.canCommand,
+        p.blindReviewRound,
+        p.blindSubmitted,
         p.agentId,
         p.model,
         p.cwd,
@@ -653,6 +663,7 @@ export function useCollabDesk({
         tabId: string;
         alias: string;
         canCommand: boolean;
+        blind?: boolean;
         branch?: string | null;
         roleInstruction?: string | null;
       }>,
@@ -679,7 +690,8 @@ export function useCollabDesk({
         for (const e of entries) {
           next[e.tabId] = {
             alias: e.alias,
-            canCommand: e.canCommand,
+            canCommand: !e.blind && e.canCommand,
+            blind: e.blind,
             branch: e.branch ?? null,
             roleInstruction: e.roleInstruction ?? null,
           };
@@ -715,7 +727,7 @@ export function useCollabDesk({
     setAllowAllCommand(false);
     setPaneMeta((prev) => {
       const cur = prev[tabId] ?? { alias: "对话", canCommand: false, branch: null };
-      return { ...prev, [tabId]: { ...cur, canCommand: !cur.canCommand } };
+      return cur.blind ? prev : { ...prev, [tabId]: { ...cur, canCommand: !cur.canCommand } };
     });
   }, []);
 
@@ -794,6 +806,11 @@ export function useCollabDesk({
   const manualForward = useCallback(
     (fromTabId: string, targetTabId: string, action: "send" | "prefill", intent: "review" | "work" | "plain") => {
       const fromSnap = paneSnapshotsRef.current.find((p) => p.tabId === fromTabId);
+      const targetSnap = paneSnapshotsRef.current.find((p) => p.tabId === targetTabId);
+      if (fromSnap?.blindReviewRound && targetSnap?.blindReviewRound && !fromSnap.blindSubmitted) {
+        toast("两席交卷并揭晓后，才能把结果转给另一位盲审专家。", "info");
+        return;
+      }
       const reply = fromSnap?.lastReply ?? "";
       if (!reply) {
         toast("当前栏位还没有可转发的助手回复", "warning");
@@ -828,7 +845,7 @@ export function useCollabDesk({
   }, []);
 
   const handleToggleAllowAll = useCallback(() => {
-    setAllowAllCommand((v) => !v);
+    if (!paneSnapshotsRef.current.some((pane) => pane.blindReviewRound)) setAllowAllCommand((v) => !v);
   }, []);
 
   const exitDeskHard = useCallback(() => {
@@ -954,9 +971,20 @@ export function useCollabDesk({
     [paneSnapshots],
   );
 
+  const blindPanes = paneSnapshots.filter((p) => p.blindReviewRound);
+  const blindEntries = blindPanes.map((pane) => ({
+    tabId: pane.tabId,
+    alias: pane.alias,
+    submitted: Boolean(pane.lastReply && !pane.busy),
+    summary: pane.lastReply,
+  }));
   const barNode = (
     <CollabDeskBar
       paneCount={effectiveMembers.length}
+      blindEntries={blindEntries}
+      blindRevealed={blindRevealed}
+      onRevealBlind={() => setBlindRevealed(true)}
+      singleModelWarning={blindPanes.length >= 2 && new Set(blindPanes.map((pane) => pane.agentId)).size < 2}
       listMode={listMode}
       onToggleViewMode={handleToggleViewMode}
       mode={mode}
@@ -990,8 +1018,9 @@ export function useCollabDesk({
   const launcherNode = (
     <>
       <CollabDeskLauncher
-        open={launcherOpen}
-        defaultCwd={activeCwd}
+        open={launcherOpen || Boolean(presetRequest)}
+        defaultCwd={presetRequest?.cwd ?? activeCwd}
+        initialPreset={presetRequest?.preset}
         openTabs={openTabRows}
         currentPaneIds={visiblePaneIds}
         initialMode={mode}

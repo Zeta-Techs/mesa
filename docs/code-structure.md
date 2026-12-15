@@ -164,7 +164,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              #   聊天变体留左右两格 chatMetaRef 给 ChatSurface portal 挂「权限 · 项目 | 模型」，2026-10-23） 等
   App.tsx                    # 应用壳：标题栏（收件箱/帮助/命令面板）、三段式侧栏（快速入口/项目树/系统段）、主区 page 驱动挂载、
                              #   全局快捷键、启动过渡、跨实例同步、通知、确认框宿主。侧栏顶部（2026-10-27 用户拍板）：无品牌行，收展钮与「搜索对话和项目」放大镜在标题栏左组（红绿灯右边，openRailSearch 置 store 的 railSearchReq，
-                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N / 专家团 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂对话与在办负责人行），
+                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N / 专家团 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂主对话与历史对话），
                              #   底部挂载各家额度圆环条（RailQuotaStrip）与「设置与工具」单入口弹出菜单（连接 / 技能 / MCP / 用量 / 设置聊天层悬浮大窗 / 帮助 / 反馈，2026-12-04）；收起态=图标条（项目树不可用，展开后才有）。
                              #   主区：page==="workbench" 显示专家团页（ExpertTeamsPage）、page==="workspaces" 显示选中课题详情（选中经 selectProjectReq
                              #   一次性请求由项目页消费——与收件箱/对话页/统计页跳转同一条链，禁再拿它当持久选中态渲染）。
@@ -637,8 +637,8 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              # （macOverlayPadClass / useMacFullscreen；tests/mac-titlebar.test.ts）；
                              # useMacFullscreenState 另给「全屏动画中」：原生预告先翻状态，onResized 查询经 resolveFullscreen 对账
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
-project-kind.ts            # 对话文件夹与团项目归类（design-expert-roster 附录 B）：projectKind / projectKindWithoutGoals 按 work_mode 原值 + 步骤数 + 目标数现算 chat / pipeline / coding / goals，不写盘；PROJECT_ENTRY 侧栏入口行（项目群 / 编程 / 目标）；TeamChoice 与 teamChoiceOf / lockTeamFromConfig（chat 不被 normalizeWorkMode 归成科研）（ProjectTree 算好写进 store.projectKinds，WorkspacesPage / ProjectSettingsDrawer / 项目助手拦截读；tests/project-kind.test.ts）
-project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents；2026-12-03 三种团同名同序，其余为 tasks/files/schedules/agents，tasks 名同侧栏入口行「编程 / 目标」，agents 一律「成员」）：projectTaskLabel、PROJECT_AGENTS_LABEL、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
+project-kind.ts            # 项目类型现算、项目类型选项与档案卡锁定规则（tests/project-kind.test.ts）
+project-surface.ts         # 项目档案页签闭集与持久化。旧 group 值回落到 tasks（tests/project-surface.test.ts）
 group-ask.ts               # @ 负责人/专家胶囊文字、多选开合与 MemberReply 契约（tests/group-ask.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/archive/design/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
 coding-team.ts             # 编程页纯逻辑（docs/archive/design/design-team-project-shell.md §4.2）：开工单分支名（branchNameProblem 与 git check-ref-format 常见规则一致、suggestOrderBranch）、车道条与概况分档（在做 / 等确认 / 有提交等你看 / 闲着，合并冲突进要你）、codingDispatchStatus（开工单进展与回音阶段：有新提交 / 说完了没提交 = review，关了没提交 = stopped，补过做完又不领先或工作树没了 = accepted）
@@ -839,8 +839,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；失败只回 error 由入口写在卡片里；先 download 再存回放 + prepare_app_exit 收尾，最后 install + relaunch；模块级闸防双下载
   diagnostics.ts             # 前端诊断：WebGL 探针/软件渲染判定、monaco 取消拒绝识别、诊断包前端采集；应用日志展示纯逻辑（UTC→本机时间、错误/警告短标、计数、复制文本）（tests/diagnostics.test.ts）
                              # （tests/app-update.test.ts）；真正 check()/安装在 store.ts
-  chat-step-drag.ts          # 侧栏把对话拖进某一步的纯逻辑（2026-11-20，tests/chat-step-drag.test.ts）：能不能拖（工作区 / 精读 / 内部对话不给）、⋯ 能不能移出、
-                             #   拖时补出还没有对话的步骤落点、接力对话各段一起写（stepWriteTargets）；落库走 sessions::set_session_step
+  chat-step-drag.ts          # 对话菜单移出步骤与接力会话归属更新（tests/chat-step-drag.test.ts）
   chat-relay.ts              # 聊天里换一家接着做（docs/archive/design/design-chat-relay.md）：接力抬头拆分（splitRelayPrompt / userSaid，与 relay_brief.rs 共读 tests/fixtures/relay-prompts.json）、
                              #   换配置层接力组两层（relayAgentRows 一家一行 → relayModeRows 用过的那家「接回 / 新开」）、输入框上那条 notice 文案
   chat-handoff.ts            # 聊天⇄终端交接：卡住时的一句话 CHAT_NO_SESSION_TEXT、斜杠会不会打开选择器、
@@ -1162,9 +1161,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # （sidebarChatTitle）、单个文件夹列几段（folderChatLimit：固定默认最多 5 段 + 手动 extra，2026-12-04 取消按空位自动补满；expandedExtra：
                              # 「显示更多」在眼下段数上多 10 段）、开着但列表里还没有的标签挂到哪（openTabRows，10-24）、
                              # 置顶对话（CHAT_PINS_KEY / parseChatPins / toggleChatPin / pinnedChats，10-24，localStorage，与「保留」快照无关；多选一起钉 pinPicked，10-27）、项目内置顶（PROJECT_CHAT_PINS_KEY / parseProjectChatPins / isProjectPinned / toggleProjectChatPin / splitProjectPinned：stepName 非空的流程对话自动钉、人手取消记 dropped，别的人手钉记 pinned；课题最上面全列、不进默认 5 段限额，11-05）、分叉挂在原对话下面（forkParentKey 认 forkedFrom 与同家接力 handoffFrom*、nestForks 一家子按最近那段排、foldForks 收起不列但留正看着的，FORK_FOLDS_KEY，10-31）、多选（nextPicked：⌘ 点加减、⇧ 点从起点整段换上，10-27）、
-                             # 流程对话按步骤分组（groupStepChats / stepRoleLabel / circledIndex / defaultOpenStep，2026-11-10：组头「② 步骤名」，
-                             #   行名按角色「商量任务书 / 执行任务书 / 第 k 路 / 收尾」，开轮开的按起因写「补料轮 / 跟进轮…」（后端 runs::round_kind_of 按 step-rounds.jsonl 认），分路后开的排在子组下面，分路收进「分 N 路 · x/N 做完」子组，同角色多段接「 · MM-DD」，人改过名的照写标题）、
-                             # 侧栏键盘走（railNavIndex，10-24）、多选提醒贴哪（nudgeAnchor，10-27；何时出在 coach-tips.ts）
+                             # 项目内对话平铺，主对话与人手置顶的对话排在前面
                              # （tests/sidebar-chats.test.ts；界面 ProjectTree，tests/project-tree-chats-ui.test.ts）
   coach-tips.ts              # 一次性提醒气泡的登记与规矩（2026-10-27）：各条出过记 localStorage、一次打开 Mesa 最多主动出一条（followUp 不占）；
                              # 该不该出的计数纯函数：noteSingleAct（多选 B）、noteChatOpen（来回点两段 → ⌃Tab）、noteRepeat（鼠标关对话 → ⌘W、>_ 来回切 → 聊天 / 终端切换键）（tests/coach-tips.test.ts）
@@ -2362,6 +2359,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   step_rounds_at / round_changes 只留作测试读取轮次的工具）；
                              #   step_followup_scope 只读算基准分支在本工作区之后改过的文件（HEAD...base）。恢复 / 并入 / 开对话复用已有命令，本文件不做 git 写
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
+  turn_checkpoints/attribution.rs # 检查点查找与签字台候选的发送前事实，按工作目录和回合绑定
   turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
                              #   子模块 delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、

@@ -153,6 +153,12 @@ pub fn classify_file_attribution(input: &FileAttributionInput) -> AttributedFile
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TwoColumnAttributionDto {
+    #[serde(default)]
+    pub snapshot_before_send: bool,
+    #[serde(default)]
+    pub dirty_before_turn: Option<bool>,
+    #[serde(default)]
+    pub external_edit_during_turn: Option<bool>,
     pub needs_review: Vec<AttributedFile>,
     pub human_only_gray: Vec<AttributedFile>,
 }

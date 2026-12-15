@@ -46,6 +46,7 @@ function agentLabel(agentId: string): string {
 export default function CollabDeskLauncher({
   open,
   defaultCwd,
+  initialPreset,
   openTabs,
   currentPaneIds,
   initialMode,
@@ -55,6 +56,7 @@ export default function CollabDeskLauncher({
 }: {
   open: boolean;
   defaultCwd: string;
+  initialPreset?: SavedDeskPreset;
   openTabs: readonly { id: string; title: string; agentId?: string | null; cwd?: string | null }[];
   currentPaneIds: readonly string[];
   initialMode: DeskMode;
@@ -63,6 +65,7 @@ export default function CollabDeskLauncher({
   onLaunch: (plan: DeskLaunchPlan) => Promise<void> | void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
+  const agents = useAppStore((s) => s.agents);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
 
   const [tab, setTab] = useState<LauncherTab>("preset3");
@@ -102,7 +105,13 @@ export default function CollabDeskLauncher({
     setMode(initialMode);
     setAllowAllCommand(initialAllowAll);
 
-    if (tab === "tactical") {
+    if (initialPreset) {
+      const installed = usableProfiles.filter((p) => agents.some((a) => a.id === p.agent && a.binaryPath));
+      setTab(initialPreset.slots.length === 2 ? "preset2" : "preset3");
+      setSlots(applySavedPresetToSlots(initialPreset, agents.length > 0 ? installed : usableProfiles));
+      setMode(initialPreset.mode);
+      setAllowAllCommand(initialPreset.allowAllCommand);
+    } else if (tab === "tactical") {
       setSlots(buildTacticalDeskSlots(selectedPresetId, usableProfiles));
     } else {
       setSlots(buildPresetDeskSlots(usableProfiles, tab === "preset2" ? 2 : 3));
@@ -117,7 +126,7 @@ export default function CollabDeskLauncher({
     };
     // 仅打开时重置
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialPreset]);
 
   function switchTab(next: LauncherTab) {
     setTab(next);
@@ -156,7 +165,8 @@ export default function CollabDeskLauncher({
   function handleApplySavedPreset(preset: SavedDeskPreset) {
     setMode(preset.mode);
     setAllowAllCommand(preset.allowAllCommand);
-    setSlots(applySavedPresetToSlots(preset, usableProfiles));
+    const installed = usableProfiles.filter((p) => agents.some((a) => a.id === p.agent && a.binaryPath));
+    setSlots(applySavedPresetToSlots(preset, preset.slots.some((s) => s.blind) && agents.length > 0 ? installed : usableProfiles));
     if (tab === "existing") setTab("preset3");
   }
 
@@ -475,6 +485,7 @@ export default function CollabDeskLauncher({
                     </span>
                     <button
                       type="button"
+                      disabled={slot.blind}
                       onClick={() => updateSlot(slot.id, { canCommand: !slot.canCommand })}
                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-micro transition-colors ${
                         slot.canCommand
@@ -483,7 +494,7 @@ export default function CollabDeskLauncher({
                       }`}
                     >
                       <Crown size={10.5} strokeWidth={1.9} aria-hidden="true" />
-                      <span>{slot.canCommand ? "有跨栏指挥权" : "接收指令"}</span>
+                      <span>{slot.blind ? "独立盲审" : slot.canCommand ? "有跨栏指挥权" : "接收指令"}</span>
                     </button>
                     <label className="ml-auto inline-flex items-center gap-1.5 text-micro text-l3">
                       <input
@@ -755,6 +766,7 @@ export async function executeDeskLaunch(
         tabId: string;
         alias: string;
         canCommand: boolean;
+        blind?: boolean;
         branch?: string | null;
         roleInstruction?: string | null;
       }>,
@@ -782,12 +794,17 @@ export async function executeDeskLaunch(
 
   const slots = plan.slots ?? [];
   if (slots.length < 2) return;
+  const blindSlots = slots.filter((slot) => slot.blind);
+  if (blindSlots.length >= 2 && new Set(blindSlots.map((slot) => slot.agentId)).size < 2) {
+    ctx.toast("单模型降级提醒：两席盲审使用同一家 CLI，可在开桌前修改连接与模型。", "warning");
+  }
   const now = new Date();
   const createdIds: string[] = [];
   const entries: Array<{
     tabId: string;
     alias: string;
     canCommand: boolean;
+    blind?: boolean;
     branch?: string | null;
     roleInstruction?: string | null;
   }> = [];
@@ -823,15 +840,16 @@ export async function executeDeskLaunch(
       model: slot.model || undefined,
       effort: slot.effort || null,
       title: slot.alias.trim(),
-      permission: slot.permission === "discuss" ? "discuss" : "write_tree",
-      permissionMode: slot.permission === "discuss" ? null : slot.permission,
+      permission: slot.blind || slot.permission === "discuss" ? "discuss" : "write_tree",
+      permissionMode: slot.blind || slot.permission === "discuss" ? null : slot.permission,
       nativeMode: true,
     });
     createdIds.push(tid);
     entries.push({
       tabId: tid,
       alias: slot.alias.trim(),
-      canCommand: slot.canCommand,
+      canCommand: !slot.blind && slot.canCommand,
+      blind: slot.blind,
       branch: slotBranch,
       roleInstruction: slot.roleInstruction ?? null,
     });
@@ -840,5 +858,5 @@ export async function executeDeskLaunch(
   ctx.setActiveId(createdIds[0]);
   ctx.setExtraPaneIds(createdIds.slice(1));
   ctx.setFocusedPaneId(createdIds[0]);
-  ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
+  ctx.applyPaneMetaBatch(entries, plan.mode, blindSlots.length === 0 && plan.allowAllCommand);
 }

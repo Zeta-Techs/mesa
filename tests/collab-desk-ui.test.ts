@@ -874,3 +874,31 @@ test("CollabDeskSummaryModal 支持编辑纪要、不保存直接退出与点保
     await act(async () => root.unmount());
   });
 });
+
+test("两位盲审交卷后可揭晓对照，单模型提示始终可见", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar } = mod;
+    const root = createRoot(rootEl);
+    const entries = [
+      { tabId: "a", alias: "评审 A", submitted: true, summary: "结论 A" },
+      { tabId: "b", alias: "评审 B", submitted: false, summary: "结论 B" },
+    ];
+    let revealed = false;
+    const render = () => root.render(createElement(CollabDeskBar, {
+      paneCount: 3, mode: "confirm", allowAllCommand: false, paused: false,
+      roundCount: 0, maxRounds: 20, pendingCount: 0, activeDeliveries: [],
+      blindEntries: entries, blindRevealed: revealed, singleModelWarning: true,
+      onRevealBlind: () => { revealed = true; render(); },
+    }));
+    await act(async () => render());
+    const bar = doc.querySelector("[data-collab-desk-bar]")!;
+    assert.match(bar.textContent ?? "", /单模型降级提醒/);
+    assert.ok(Array.from(bar.querySelectorAll("button")).find((b) => b.textContent?.includes("盲审隔离中"))?.disabled);
+    assert.ok(!bar.textContent?.includes("结论 A"));
+    entries[1].submitted = true;
+    await act(async () => render());
+    await act(async () => Array.from(bar.querySelectorAll("button")).find((b) => b.textContent === "揭晓盲审结果")!.click());
+    assert.match(bar.textContent ?? "", /结论 A.*结论 B/);
+    await act(async () => root.unmount());
+  });
+});

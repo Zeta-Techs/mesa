@@ -2,7 +2,8 @@
  * 唯一工作空间主对话流、引导卡、0-token 惰性回执卡、智能续聊/新开判断与交接包预览（M2a-2 / M2a-3，2026-12-14）。
  */
 
-import type { ProjectDto } from "./types.ts";
+import { pathKey, pathWithin } from "./path-utils.ts";
+import type { ProjectDto, WorkspaceDto } from "./types.ts";
 
 export interface ProjectEntryRoute {
   page: "terminal";
@@ -72,6 +73,20 @@ export function resolveProjectEntryRoute(project: Pick<ProjectDto, "workMode">):
     pinMainConversation: true,
     workKind,
   };
+}
+
+export function resolveProjectRoot(
+  cwd: string,
+  projects: readonly string[],
+  workspaces: readonly Pick<WorkspaceDto, "repoPath" | "worktreePath">[],
+  isWindows: boolean,
+): string | null {
+  const roots = [
+    ...workspaces.map((w) => ({ path: w.worktreePath, root: w.repoPath })),
+    ...[...projects, ...workspaces.map((w) => w.repoPath)].map((p) => ({ path: p, root: p })),
+  ];
+  return roots.filter(({ path }) => pathWithin(cwd, path, isWindows))
+    .sort((a, b) => pathKey(b.path, isWindows).length - pathKey(a.path, isWindows).length)[0]?.root ?? null;
 }
 
 /** 首开项目的轻量引导卡：讨论任务书、导入文献、打开签字台或开启多栏协作 */

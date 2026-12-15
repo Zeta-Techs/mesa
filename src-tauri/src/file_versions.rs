@@ -1259,6 +1259,7 @@ mod tests {
         fn review(&self, path: &str, bytes: &[u8]) -> crate::workspaces::DeliverableReviewDto {
             self.write(&format!("frozen/{path}"), bytes);
             crate::workspaces::DeliverableReviewDto {
+                candidate_id: None,
                 token: uuid::Uuid::new_v4().to_string(),
                 workspace_id: "step".into(),
                 project_root: self.root.to_string_lossy().into_owned(),

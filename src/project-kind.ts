@@ -1,13 +1,11 @@
 /**
  * 项目分「对话文件夹」与「团项目」（design-expert-roster 附录 B，2026-12-03 用户定）：
  * - chat：没请专家团，像普通客户端的项目，只装对话、没有项目页、不出项目助手；
- * - pipeline：研究流程团（科研 + 有步骤），入口「项目群」；
- * - coding：编程团（原编程项目页），入口「编程」；
- * - goals：办公团（原办公项目页）；没套流程但记过目标的科研项目也按它显示（同一份目标数据），入口「目标」。
+ * - pipeline：研究流程团（科研 + 有步骤）；
+ * - coding：编程团（原编程项目页）；
+ * - goals：办公团（原办公项目页）；没套流程但记过目标的科研项目也按它显示（同一份目标数据）。
  * 老项目只在显示时按现有数据现算，不改注册数据、不写盘。
  */
-
-import type { ProjectSurfaceTab } from "./project-surface.ts";
 
 export type ProjectKind = "chat" | "pipeline" | "coding" | "goals";
 
@@ -37,13 +35,6 @@ export function projectKindWithoutGoals(input: {
   }
   return null;
 }
-
-/** 团项目在侧栏的第一行入口：点名字只开合，进项目页统一走「项目群」（2026-12-08 用户拍板 A） */
-export const PROJECT_ENTRY: Record<Exclude<ProjectKind, "chat">, { label: string; surface: ProjectSurfaceTab }> = {
-  pipeline: { label: "项目群", surface: "group" },
-  coding: { label: "项目群", surface: "tasks" },
-  goals: { label: "项目群", surface: "tasks" },
-};
 
 /** 新建项目与项目设置里的「项目类型」选项（work_mode 原值；2026-12-06 默认普通项目、按需请专家团，不再主动推编程/工作模式） */
 export type TeamChoice = "chat" | "research" | "coding" | "office";

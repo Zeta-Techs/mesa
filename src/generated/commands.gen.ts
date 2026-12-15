@@ -60,7 +60,6 @@ export type MesaCommandName =
   | "build_info"
   | "cancel_agent_update"
   | "cancel_schedule_run"
-  | "candidate_sci_diff"
   | "candidate_verify_run"
   | "capture_screen_context"
   | "chat_ask_aside"

@@ -518,6 +518,15 @@ pub(crate) fn default_receipt_base() -> Result<PathBuf, String> {
 }
 
 /// 在 Mesa 内部独立重跑内置核验器并落盘权威收据（绝不信任工作区 `.ccode/checks/*.jsonl`）
+fn baseline_sci_text(project: &Path, candidate: &Path, rel: &str) -> Option<String> {
+    if crate::paths::same_path(&project.to_string_lossy(), &candidate.to_string_lossy()) {
+        run_git_capture(candidate, &["show", &format!("HEAD:{rel}")], None)
+    } else {
+        fs::read_to_string(project.join(rel)).ok()
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn verify_candidate_in_base(
     receipt_base: &Path,
     project_root: &Path,
@@ -525,6 +534,13 @@ pub(crate) fn verify_candidate_in_base(
     base_branch: Option<&str>,
     deliverable_rels: &[String],
     policy: &CandidateScanPolicy,
+) -> Result<CandidateReceipt, String> {
+    verify_candidate_with_checkpoint(receipt_base, project_root, candidate_dir, base_branch, deliverable_rels, policy, None)
+}
+
+fn verify_candidate_with_checkpoint(
+    receipt_base: &Path, project_root: &Path, candidate_dir: &Path, base_branch: Option<&str>,
+    deliverable_rels: &[String], policy: &CandidateScanPolicy, checkpoint: Option<(String, Option<bool>)>,
 ) -> Result<CandidateReceipt, String> {
     let identity = compute_candidate_identity(
         project_root,
@@ -600,13 +616,10 @@ pub(crate) fn verify_candidate_in_base(
             }
         }
         // 与项目根基准版比对科学差异（数字与引用键变化）
-        let before_text = if project_root != candidate_dir {
-            fs::read_to_string(project_root.join(&rel)).unwrap_or_default()
-        } else {
-            String::new()
-        };
-        if before_text != after_text {
-            let diff = compute_sci_diff(Path::new(&rel), &before_text, &after_text);
+        let baseline = baseline_sci_text(project_root, candidate_dir, &rel);
+        let before_text = baseline.as_deref().unwrap_or_default();
+        if before_text.trim_end() != after_text.trim_end() {
+            let diff = compute_sci_diff(Path::new(&rel), before_text, &after_text);
             if !diff.citations_added.is_empty()
                 || !diff.citations_removed.is_empty()
                 || !diff.numbers_added.is_empty()
@@ -623,16 +636,38 @@ pub(crate) fn verify_candidate_in_base(
             } else {
                 TurnOrigin::SubSessionCandidate
             };
-            attributed.push(classify_file_attribution(&FileAttributionInput {
-                path: rel,
+            let mut file = classify_file_attribution(&FileAttributionInput {
+                path: rel.clone(),
                 origin: turn_origin,
-                snapshot_before_send: true,
+                snapshot_before_send: false,
                 dirty_before_turn: false,
-                pre_turn_hash: Some(sha256_hex(before_text.as_bytes())),
+                pre_turn_hash: None,
                 post_turn_hash: Some(sha256_hex(after_text.as_bytes())),
                 external_edit_during_turn: false,
                 uncovered_by_scan: false,
-            }));
+            });
+            if let Some((tree, Some(dirty))) = &checkpoint {
+                let before_turn = run_git_capture(candidate_dir, &["show", &format!("{tree}:{rel}")], None);
+                if !dirty && before_turn.is_some() {
+                    file = classify_file_attribution(&FileAttributionInput {
+                        path: file.path,
+                        origin: turn_origin,
+                        snapshot_before_send: true,
+                        dirty_before_turn: false,
+                        pre_turn_hash: before_turn.map(|text| sha256_hex(text.trim().as_bytes())),
+                        post_turn_hash: Some(sha256_hex(after_text.trim().as_bytes())),
+                        external_edit_during_turn: false,
+                        uncovered_by_scan: false,
+                    });
+                    file.reason.push_str("；暂无独立证据区分回合内的外部修改");
+                } else {
+                    file.reason = "已找到发送前快照，现有证据不足以区分原有改动与回合内修改，需审阅".into();
+                }
+            }
+            if baseline.is_none() {
+                file.reason.push_str("。未找到基准文本，科学差异以空文本为起点");
+            }
+            attributed.push(file);
         }
     }
 
@@ -688,7 +723,12 @@ pub(crate) fn verify_candidate_in_base(
         uncovered_paths: Vec::new(),
         items,
         sci_diffs,
-        attribution: split_two_columns(attributed),
+        attribution: TwoColumnAttributionDto {
+            snapshot_before_send: checkpoint.is_some(),
+            dirty_before_turn: checkpoint.and_then(|(_, dirty)| dirty),
+            external_edit_during_turn: None,
+            ..split_two_columns(attributed)
+        },
         verified_at: crate::sessions::now_iso(),
     };
     let mut receipt = receipt;
@@ -797,63 +837,48 @@ pub(crate) fn verify_merge_candidate_gate(
 
 
 /// 前端签字台触发 Mesa 独立重跑内置核验器并落盘权威收据（R04/R05/R06）
+pub(crate) fn passed_merge_candidate_id(
+    repo: &Path, worktree: &Path, base_branch: &str, deliverables: &[String],
+) -> Option<String> {
+    let base = default_receipt_base().ok()?;
+    let head = run_git_capture(worktree, &["rev-parse", "HEAD"], None)?;
+    let receipts = list_receipts_for_project_in_base(&base, repo);
+    if !receipts.iter().any(|r| r.verdict == "all_passed" && r.identity.head_commit.as_deref() == Some(&head)) {
+        return None;
+    }
+    let live = compute_candidate_identity(repo, worktree, Some(base_branch), deliverables, &CandidateScanPolicy::default()).ok()?;
+    receipts.into_iter().find(|r| r.verdict == "all_passed" && r.candidate_id == live.candidate_id)
+        .map(|r| r.candidate_id)
+}
+
 #[tauri::command]
 pub async fn candidate_verify_run(
     project_root: String,
     candidate_dir: String,
     base_branch: Option<String>,
     deliverable_rels: Option<Vec<String>>,
+    checkpoint_session_key: Option<String>,
+    checkpoint_id: Option<String>,
 ) -> Result<CandidateReceipt, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
         let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
         let base = default_receipt_base()?;
         let delivs = deliverable_rels.unwrap_or_default();
-        verify_candidate_in_base(
+        let checkpoint = checkpoint_session_key.as_deref().zip(checkpoint_id.as_deref())
+            .and_then(|(key, id)| crate::turn_checkpoints::candidate_checkpoint(&cand, key, id));
+        verify_candidate_with_checkpoint(
             &base,
             &proj,
             &cand,
             base_branch.as_deref(),
             &delivs,
             &CandidateScanPolicy::default(),
+            checkpoint,
         )
     })
     .await
     .map_err(|e| format!("核验任务异常：{e}"))?
-}
-
-/// 前端签字台按路径拉取候选与项目根基准版之间的 `.md/.tex/.qmd` 科学结构化差异
-#[tauri::command]
-pub async fn candidate_sci_diff(
-    project_root: String,
-    candidate_dir: String,
-    rel_paths: Vec<String>,
-) -> Result<Vec<FileSciDiff>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let proj = PathBuf::from(crate::sessions::expand_tilde(&project_root));
-        let cand = PathBuf::from(crate::sessions::expand_tilde(&candidate_dir));
-        let mut diffs = Vec::new();
-        for raw in rel_paths {
-            let rel = normalize_rel(&raw);
-            if rel.is_empty() || rel.contains("..") {
-                continue;
-            }
-            let target = cand.join(&rel);
-            if sci_doc_kind(&target).is_none() || !target.is_file() {
-                continue;
-            }
-            let after_text = fs::read_to_string(&target).unwrap_or_default();
-            let before_text = if proj != cand {
-                fs::read_to_string(proj.join(&rel)).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            diffs.push(compute_sci_diff(Path::new(&rel), &before_text, &after_text));
-        }
-        Ok(diffs)
-    })
-    .await
-    .map_err(|e| format!("科学差异任务异常：{e}"))?
 }
 
 /// 列出指定项目落盘在 Mesa 私有核验收据库里的权威候选收据（严格过滤 `trust_level == "mesa_verified"`，绝不读 AI 可写目录）。
@@ -1169,6 +1194,7 @@ mod tests {
         assert_eq!(receipt.identity.kind, "git");
         assert!(receipt.identity.worktree_tree_hash.is_some());
         assert_eq!(receipt.verdict, "all_passed");
+        assert!(receipt.sci_diffs.is_empty(), "同目录未改动时不应将 HEAD 数值报为新增");
 
         // 未改动时通过
         assert!(assert_candidate_receipt_fresh(&receipts, &proj, &proj, Some("main"), &[], &receipt.candidate_id, None, &policy).is_ok());
@@ -1176,6 +1202,13 @@ mod tests {
         // 核验后在工作树追加哪怕 1 行未提交修改 → 立即失效
         fs::write(proj.join("manuscript/draft.md"), "Adsorption energy is 2.99 eV [@Li2025].
 ").unwrap();
+        let changed = verify_candidate_in_base(&receipts, &proj, &proj, Some("main"), &[], &policy).unwrap();
+        assert_eq!(changed.sci_diffs[0].numbers_changed[0].before, "2.35 eV");
+        assert_eq!(changed.sci_diffs[0].numbers_changed[0].after, "2.99 eV");
+        assert!(!changed.attribution.snapshot_before_send);
+        assert_eq!(changed.attribution.dirty_before_turn, None);
+        assert_eq!(changed.attribution.external_edit_during_turn, None);
+        assert!(changed.attribution.needs_review[0].unknown_source_badge);
         let err = assert_candidate_receipt_fresh(&receipts, &proj, &proj, Some("main"), &[], &receipt.candidate_id, None, &policy).unwrap_err();
         assert!(err.contains(CANDIDATE_STALE_CODE), "Git 工作树改动后旧收据必须立即失效：{err}");
 

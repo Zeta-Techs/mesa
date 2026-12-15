@@ -122,3 +122,13 @@ test("buildRoleTeams：项目专家团含研发与策划交付两套并行岗位
     }
   }
 });
+
+test("没有步骤的协作桌模板按栏位计数", () => {
+  const slot = { alias: "评审", agentId: "codex", profileId: "", model: "", effort: "", canCommand: false, readonly: true, roleInstruction: "", blind: true };
+  const pack = {
+    id: "desk-test", name: "双模型对抗会审", description: "", params: [], steps: [],
+    desk: { mode: "confirm", allowAllCommand: false, slots: [{ ...slot, alias: "主控", canCommand: true, readonly: false, blind: false }, slot, slot] },
+  } as TaskPackDto;
+  assert.equal(buildPackTeam(pack).deskPaneCount, 3);
+  assert.equal(buildPackTeam({ ...pack, desk: null }).deskPaneCount, 0);
+});

@@ -19,6 +19,8 @@ import {
 } from "./conversation-prefetch";
 import { projectChatLaunch, sessionProjectResumeProfileId } from "./project-agents";
 import { IS_WINDOWS } from "./hotkeys";
+import { pathKey, samePath } from "./path-utils";
+import { resolveProjectEntryRoute } from "./workspace-flow";
 import { normalizeWorkMode, projectChatReuseKey } from "./work-mode";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { resumeAsReadOnly, resumeSessionReuseKey } from "./chat-permission";
@@ -152,7 +154,30 @@ export async function openQuickChat(
  *  现在和快速开聊一样：空白输入框，文件夹就是这个项目，用谁按项目「对话」槽 > 项目默认（projectChatLaunch），
  *  都没设退回快速开聊的默认；发第一句才启动，项目说明（项目设置里的对话注入）由 TerminalView 发第一句时附在前面。
  *  每次都是新对话：只复用这个项目里还没说过话的那个 */
-export function openProjectChat(project: ProjectDto): void {
+export async function openProjectMain(project: ProjectDto | string): Promise<void> {
+  const target = typeof project === "string"
+    ? (await invoke<ProjectDto[]>("list_projects")).find((p) => samePath(p.path, project, IS_WINDOWS))
+    : project;
+  if (!target) throw new Error("找不到这个项目");
+  const route = resolveProjectEntryRoute(target);
+  const reuseKey = `project-main:${pathKey(target.path, IS_WINDOWS)}`;
+  const st = useAppStore.getState();
+  const open = st.terminalRunInputs.find((tab) => tab.reuseKey === reuseKey);
+  if (open) {
+    st.setPage(route.page);
+    st.focusTab(open.tabId);
+    return;
+  }
+  const runs = await invoke<RunDto[]>("run_list", { projectRoot: target.path }).catch(() => []);
+  const run = runs.find((r) => r.reuseKey === reuseKey && r.sessionId);
+  const session = run && useAppStore.getState().sessions.find((s) =>
+    s.agent === run.agent && s.sessionId === run.sessionId && s.alive,
+  );
+  if (session) openConversation(session);
+  else openProjectChat(target, true);
+}
+
+export function openProjectChat(project: ProjectDto, main = false): void {
   const mode = normalizeWorkMode(project.workMode);
   const kind = mode === "coding" || mode === "office" ? mode : "research";
   const { profiles, setPendingTerminal, setPage } = useAppStore.getState();
@@ -166,6 +191,7 @@ export function openProjectChat(project: ProjectDto): void {
         ? { permission: "write_tree" as const, permissionMode: presetTier }
         : {};
   const prefix = `${projectChatReuseKey(kind, project.path)}:`;
+  const route = resolveProjectEntryRoute(project);
   setPendingTerminal({
     cwd: project.path,
     extraEnv: {},
@@ -174,12 +200,12 @@ export function openProjectChat(project: ProjectDto): void {
     profileId: pick.profileId,
     model: pick.model,
     effort: bound?.effort ?? null,
-    ...permSeed,
+    ...(main
+      ? { surface: "chat", permissionMode: route.permissionMode, reuseKey: `project-main:${pathKey(project.path, IS_WINDOWS)}` }
+      : { ...permSeed, reuseKey: `${prefix}${crypto.randomUUID()}`, reuseBlank: prefix }),
     autoStart: false,
-    reuseKey: `${prefix}${crypto.randomUUID()}`,
-    reuseBlank: prefix,
   });
-  setPage("terminal");
+  setPage(route.page);
 }
 
 /** 连接页「新对话」：用点的这条连接开空白对话，输入框里写着的就是它，发一句话看有没有回复，用来快速检查连接可不可用。
@@ -400,9 +426,10 @@ export function resumeSessionInTerminal(
       profiles,
       hidden: settings?.hiddenProfiles,
     });
-    const reuseKey = resumeSessionReuseKey(s, run?.reuseKey);
+    const main = run?.reuseKey?.startsWith("project-main:") === true;
+    const reuseKey = main ? run?.reuseKey ?? undefined : resumeSessionReuseKey(s, run?.reuseKey);
     const isDiscuss = resumeAsReadOnly(run);
-    const isReader = Boolean(s.reader || reuseKey.startsWith("reader:"));
+    const isReader = Boolean(s.reader || reuseKey?.startsWith("reader:"));
     const readerAsk =
       !isDiscuss && isReader && agents.find((a) => a.id === s.agent)?.permissionModes.includes("ask");
     setPendingTerminal({
@@ -418,6 +445,7 @@ export function resumeSessionInTerminal(
       // 先出方案按 permission: "discuss" 接回（后端据此注入只读/计划参数），不置 readonly 锁：
       // readonly 仅留给只读分叉与聊想法，普通先出方案对话应继续展示四档权限菜单与方案卡
       ...(isDiscuss ? { permission: "discuss" as const } : {}),
+      ...(main ? { surface: "chat" as const, permissionMode: "ask" as const } : {}),
       ...(readerAsk ? { permissionMode: "ask" as const } : {}),
       runId: run?.id,
       taskId: run?.taskId || undefined,

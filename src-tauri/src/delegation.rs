@@ -776,40 +776,6 @@ fn default_chain_between(
         .collect()
 }
 
-pub(crate) fn submit_delegated_order_at(
-    root: &Path,
-    origin: &str,
-    from_step: &str,
-    sender_idx: Option<usize>,
-    to_query: &str,
-    topics: Vec<String>,
-    reason: String,
-    clues: String,
-    scale: Option<u32>,
-    reads: Vec<String>,
-    workspaces: &[WorkspaceDto],
-    provides: &HashMap<String, Vec<String>>,
-    global_active_override: Option<usize>,
-) -> Result<Result<ReworkDto, PendingOrderDto>, String> {
-    submit_delegated_order_with_contract_at(
-        root,
-        origin,
-        from_step,
-        sender_idx,
-        to_query,
-        topics,
-        reason,
-        clues,
-        scale,
-        reads,
-        Vec::new(),
-        None,
-        workspaces,
-        provides,
-        global_active_override,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn submit_delegated_order_with_contract_at(
     root: &Path,
@@ -1609,7 +1575,7 @@ mod tests {
     }
 
     fn submit_auto(root: &Path, from: &str, sender_idx: Option<usize>, to: &str) -> Result<ReworkDto, PendingOrderDto> {
-        submit_delegated_order_at(
+        submit_delegated_order_with_contract_at(
             root,
             if sender_idx.is_some() { "owner" } else { "assistant" },
             from,
@@ -1620,6 +1586,8 @@ mod tests {
             String::new(),
             None,
             Vec::new(),
+            Vec::new(),
+            None,
             &[ws_for(root, "lit-search", &root.join("wt-search"))],
             &HashMap::new(),
             Some(0),

@@ -30,7 +30,7 @@ import { onAction, registerActionTypes } from "@tauri-apps/plugin-notification";
 import { sendSystemNotification } from "./system-notification";
 import { LIT_WATCH_SLOT } from "./skill-slots.ts";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { openQuickChat } from "./quick-chat-launch";
+import { openProjectMain, openQuickChat } from "./quick-chat-launch";
 import {
   LAST_PLACE_KEY,
   LAST_PROJECT_KEY,
@@ -137,7 +137,6 @@ import { Modal } from "./components/Modal";
 import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
 import { openNewProject } from "./project-add";
-import { samePath } from "./path-utils";
 import { RunActivityButton, useSleepGuardSync } from "./components/RunActivity";
 import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
@@ -169,6 +168,10 @@ import { browserIdleScheduler, preloadInIdle } from "./idle-preload";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 
 // 页面懒加载：首屏只拉当前页 chunk，其余页首次访问时才加载
+function openProject(path: string) {
+  void openProjectMain(path).catch((reason) => toast(`打开项目失败：${String(reason)}`, "error"));
+}
+
 const ProfilesPage = lazy(() => import("./pages/ProfilesPage"));
 const McpPage = lazy(() => import("./pages/McpPage"));
 const SessionsPage = lazy(() => import("./pages/SessionsPage"));
@@ -2447,47 +2450,28 @@ function App() {
       isWindows: IS_WINDOWS,
     });
     if (action.kind === "last-chat") store.setPage("terminal");
-    else if (action.kind === "project") {
-      if (action.path) {
-        store.setSelectProjectReq(action.path);
-        if (action.ownerStepIndex != null) {
-          store.setProjectSurfaceReq("group");
-          store.setOwnerDmReq({
-            projectRoot: action.path,
-            stepIndex: action.ownerStepIndex,
-            nonce: Date.now(),
-          });
-        }
-      }
-      store.setPage("workspaces");
-    } else if (action.kind === "new-chat") void openQuickChat();
+    else if (action.kind === "project" && action.path) openProject(action.path);
+    else if (action.kind === "new-chat") void openQuickChat();
   }, []);
-  // P1w §25.5：记住「上次待的地方」（某个项目群、负责人私聊或对话页），供下次启动直接回来
-  const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
   useEffect(() => {
     if (!startActionAppliedRef.current) return;
     try {
       if (page === "terminal") {
-        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace({ kind: "chat" }));
+        const st = useAppStore.getState();
+        const main = st.terminalRunInputs.find((t) => t.tabId === st.terminalActiveTabId && t.reuseKey?.startsWith("project-main:"));
+        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace(main
+          ? { kind: "project", path: main.cwd }
+          : { kind: "chat" }));
       } else if (page === "workspaces" && contextLabel?.projectPath) {
-        const ownerIdx =
-          activeOwnerDm &&
-          samePath(activeOwnerDm.projectRoot, contextLabel.projectPath, IS_WINDOWS)
-            ? activeOwnerDm.stepIndex
-            : null;
-        localStorage.setItem(
-          LAST_PLACE_KEY,
-          serializeLastPlace({
-            kind: "project",
-            path: contextLabel.projectPath,
-            ownerStepIndex: ownerIdx,
-          }),
-        );
+        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace({
+          kind: "project", path: contextLabel.projectPath, ownerStepIndex: null,
+        }));
       }
     } catch {
       /* 隐私模式写不进只影响下次启动 */
     }
-  }, [page, contextLabel?.projectPath, activeOwnerDm]);
+  }, [page, contextLabel?.projectPath, terminalActiveTabId]);
+
   // 兜底：2.5s 硬顶先放行（数据没就位）或设置晚到时，在这里补定
   useEffect(() => {
     if (settings && (bootDataReady || bootCapReached)) applyStartAction();
@@ -2766,11 +2750,7 @@ function App() {
                 <TitlebarProjectChip
                   name={contextLabel?.project ?? null}
                   path={contextLabel?.projectPath ?? null}
-                  onProjectPage={page === "workspaces"}
-                  onSelect={(repoPath) => {
-                    useAppStore.getState().setSelectProjectReq(repoPath);
-                    setPage("workspaces");
-                  }}
+                  onSelect={openProject}
                 />
               )}
               {shellPlacement.activity === "titlebar" && (
@@ -3004,10 +2984,7 @@ function App() {
                   selectedRoot={contextLabel?.projectPath ?? null}
                   active={page === "workspaces"}
                   onSearchClosed={() => setRailSearchHost(false)}
-                  onSelect={(repoPath) => {
-                    useAppStore.getState().setSelectProjectReq(repoPath);
-                    setPage("workspaces");
-                  }}
+                  onSelect={openProject}
                 />
               </div>
             )}
@@ -3023,10 +3000,7 @@ function App() {
                     selectedRoot={contextLabel?.projectPath ?? null}
                     active={page === "workspaces"}
                     liftCurrent
-                    onSelect={(repoPath) => {
-                      useAppStore.getState().setSelectProjectReq(repoPath);
-                      setPage("workspaces");
-                    }}
+                    onSelect={openProject}
                   />
                 </div>
               </RailPeek>
@@ -3169,11 +3143,8 @@ function App() {
                   <div className="flex min-h-0 flex-1 flex-col pt-1">
                     <ProjectTree
                       selectedRoot={contextLabel?.projectPath ?? null}
-                      active={page === "workspaces"}
-                      onSelect={(repoPath) => {
-                        useAppStore.getState().setSelectProjectReq(repoPath);
-                        setPage("workspaces");
-                      }}
+                      active={page === "workspaces" || page === "terminal"}
+                      onSelect={openProject}
                     />
                   </div>
                 )}

@@ -1,3 +1,4 @@
+import { packDeskPaneCount } from "../expert-teams";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -204,7 +205,7 @@ export default function MyPacksSection({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 truncate text-sm font-semibold text-l1">{p.name}</span>
                 <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro font-medium text-l3">
-                  {p.steps.length} 步{p.params.length > 0 ? ` · ${p.params.length} 个参数` : ""}
+                  {packDeskPaneCount(p) ? `协作桌 · ${packDeskPaneCount(p)} 栏` : `${p.steps.length} 步`}{p.params.length > 0 ? ` · ${p.params.length} 个参数` : ""}
                 </span>
                 {p.imported && (
                   <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro text-l3" title="从别人的 zip 导入；第一次加进项目前会再问一次">

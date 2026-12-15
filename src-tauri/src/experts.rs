@@ -917,83 +917,6 @@ fn append_specialist_task_at(root: &Path, item: &SpecialistTaskDto) -> Result<()
     writeln!(f, "{line}").map_err(|e| format!("写单路任务记录失败：{e}"))
 }
 
-pub(crate) fn dispatch_specialist_task_at(
-    root: &Path,
-    owner_slot: &str,
-    title: String,
-    instructions: String,
-    deliver: Option<String>,
-) -> Result<SpecialistTaskDto, String> {
-    let title = title.trim().to_string();
-    let instructions = instructions.trim().to_string();
-    if title.is_empty() || instructions.is_empty() {
-        return Err("单路任务标题与说明均不能为空".into());
-    }
-    if redact_sensitive_text(&title) != title
-        || redact_sensitive_text(&instructions) != instructions
-        || deliver.as_deref().is_some_and(|d| redact_sensitive_text(d) != d)
-    {
-        return Err("单路任务正文命中疑似密钥或令牌，按合规红线已拒收".into());
-    }
-
-    let owner_name = if owner_slot == "assistant#work" {
-        "项目助手（动手）".to_string()
-    } else if let Some(eid) = owner_slot.strip_prefix("expert:") {
-        let clean_id = sanitize_expert_id(eid)?;
-        let experts = list_experts_at(root);
-        let Some(exp) = experts.into_iter().find(|e| e.id == clean_id) else {
-            return Err(format!("项目里还没有名为「{clean_id}」的流程外专家"));
-        };
-        if !expert_can_modify_files(&exp) {
-            return Err(format!("「{}」是只读顾问，不能派发动手任务（请改为只读问答或研讨）", exp.name));
-        }
-        exp.name
-    } else {
-        return Err(format!("不支持的派活对象槽位：{owner_slot}"));
-    };
-
-    let lock_path = root.join(SPECIALIST_TASKS_LOCK_REL);
-    if let Some(p) = lock_path.parent() {
-        let _ = fs::create_dir_all(p);
-    }
-    let _lock = crate::storage::lock_at(&lock_path)?;
-
-    let existing = list_specialist_tasks_at(root);
-    let active_same = existing
-        .iter()
-        .filter(|t| t.owner_slot == owner_slot && t.status == "active")
-        .count();
-    if active_same >= 1 {
-        return Err(format!(
-            "「{owner_name}」当前已有 1 路单路任务在办（上限 1 路），请等验收或停掉后再派下一路"
-        ));
-    }
-
-    let item = SpecialistTaskDto {
-        id: format!(
-            "sp-{:x}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ),
-        at: crate::sessions::now_iso(),
-        owner_slot: owner_slot.to_string(),
-        owner_name,
-        title,
-        instructions,
-        deliver: deliver.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        status: "active".into(),
-        resolved_at: None,
-        goal_task_id: None,
-        launch_claimed_at: None,
-        launch_error: None,
-        goal_status: None,
-    };
-    append_specialist_task_at(root, &item)?;
-    Ok(item)
-}
-
 pub(crate) fn resolve_specialist_task_at(
     root: &Path,
     task_id: &str,
@@ -1217,33 +1140,6 @@ developer_instructions = "指出混杂偏倚与盲法缺失。"
             },
         )
         .unwrap();
-
-        // 2) 只读顾问不能派发动手任务；流程外专家支持单路（上限 1 路）
-        let adv = builtin_catalog().into_iter().find(|e| e.role == "advisor").unwrap();
-        let spec = builtin_catalog().into_iter().find(|e| e.role == "specialist").unwrap();
-        save_expert_at(&d.0, adv.clone(), false).unwrap();
-        save_expert_at(&d.0, spec.clone(), false).unwrap();
-
-        assert!(
-            dispatch_specialist_task_at(&d.0, &format!("expert:{}", adv.id), "改文件".into(), "尝试".into(), None).is_err(),
-            "只读顾问绝不能派发动手任务"
-        );
-        let t1 = dispatch_specialist_task_at(
-            &d.0,
-            &format!("expert:{}", spec.id),
-            "专题补充调研".into(),
-            "检索 2025 年最新综述".into(),
-            Some("output/extra.md".into()),
-        )
-        .unwrap();
-        assert!(
-            dispatch_specialist_task_at(&d.0, &format!("expert:{}", spec.id), "第二路".into(), "并发".into(), None).is_err(),
-            "流程外专家单路任务同时最多 1 路"
-        );
-        resolve_specialist_task_at(&d.0, &t1.id, "done").unwrap();
-        assert!(
-            dispatch_specialist_task_at(&d.0, &format!("expert:{}", spec.id), "第二路".into(), "完结后再派".into(), None).is_ok()
-        );
 
         // 3) 定时雷达跑完自动写入检索负责人待办箱（去重）
         let delivered = crate::scheduler::deliver_schedule_result_to_member_inbox(

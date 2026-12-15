@@ -1214,8 +1214,9 @@ function LiveWorkspaceReviewView({
         path,
         skip,
       });
-      deliveryReviewRef.current = next;
-      setDeliveryReview(next);
+      const updated = { ...next, candidateId: next.candidateId ?? review.candidateId };
+      deliveryReviewRef.current = updated;
+      setDeliveryReview(updated);
       setDeliveryError(null);
     } catch (reason) {
       setDeliveryError(String(reason));
@@ -1987,13 +1988,7 @@ function LiveWorkspaceReviewView({
 
   /** 跳回项目群并直接打开下一步负责人的私聊，免去回到项目群再找人的多一步 */
   function openNextStepOwnerDm(target: { projectPath: string; stepIndex: number }) {
-    const st = useAppStore.getState();
-    st.setProjectSurfaceReq("group");
-    st.setOwnerDmReq({
-      projectRoot: target.projectPath,
-      stepIndex: target.stepIndex,
-      nonce: Date.now(),
-    });
+    useAppStore.getState().setProjectFocusReq({ projectRoot: target.projectPath, focus: "step", stepIndex: target.stepIndex, token: Date.now() });
     setSelectProjectReq(target.projectPath);
     setPage("workspaces");
     setNextStep(null);
@@ -2137,15 +2132,6 @@ function LiveWorkspaceReviewView({
       );
       setPendingTerminal({
         ...returnReq,
-        ...(researchContext
-          ? {
-              ownerReturn: {
-                projectRoot: researchContext.root,
-                stepIndex: Math.max(0, researchContext.stepNo - 1),
-                shortName: shortStepName(researchContext.step.name),
-              },
-            }
-          : {}),
       });
       setPage("terminal");
       // 意见已经写进 .ccode/review-notes.md 交出去了：本机草稿清掉，下次进来显示成「上次退回的意见」
@@ -2190,15 +2176,6 @@ function LiveWorkspaceReviewView({
         profileId: crossReviewer.profileId,
         model: crossReviewer.model,
         autoLaunchProfileId: undefined,
-        ...(researchContext
-          ? {
-              ownerReturn: {
-                projectRoot: researchContext.root,
-                stepIndex: Math.max(0, researchContext.stepNo - 1),
-                shortName: shortStepName(researchContext.step.name),
-              },
-            }
-          : {}),
       });
       setPage("terminal");
       onClose();
@@ -2820,6 +2797,7 @@ function LiveWorkspaceReviewView({
       id: diff.workspaceId,
       archive,
       expectDeliveryToken: deliveryReviewRef.current?.token ?? null,
+      expectCandidateId: deliveryReviewRef.current?.candidateId ?? null,
       ...gitAdmissionPayload({
         retry: false,
         reviewedSha:
@@ -4517,7 +4495,11 @@ function LiveWorkspaceReviewView({
                     ].join(" ")}
                   />
                   <span>
-                    {hardBlocked ? blockerPrimaryText(blockers) : REVIEW_SAVE.footerReady}
+                    {hardBlocked
+                      ? blockerPrimaryText(blockers)
+                      : health?.mainDirty && health.trialMergeEligible
+                        ? "主文件夹有未保存改动，将自动走 9 闸安全试合并"
+                        : REVIEW_SAVE.footerReady}
                   </span>
                 </div>
               )}

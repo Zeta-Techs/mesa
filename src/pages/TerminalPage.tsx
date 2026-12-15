@@ -23,7 +23,6 @@ import {
   sessionRuntimeKey,
   useAppStore,
   type PendingTerminal,
-  type TerminalOwnerReturn,
 } from "../store";
 import type { ProjectSurfaceTab } from "../project-surface";
 import {
@@ -94,6 +93,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
 import { computeSpaceLayout } from "../space-layout";
 import RightPaneTasks, {
@@ -168,7 +168,6 @@ import { runtimeModelSwitch } from "../model-switch";
 import {
   Activity,
   AppWindow,
-  ArrowLeft,
   BookOpen,
   Columns2,
   Columns3,
@@ -336,8 +335,6 @@ interface Tab {
   restored?: boolean;
   /** 上次退出 Mesa 时这一轮做到一半（QUIT_CUT_OFF_STORAGE_KEY）：输入框上挂一行，接回或人收起后清掉 */
   cutOff?: boolean;
-  /** 从某位步骤负责人私聊/评审进入时附带的原路返回目标（不进重启持久化白名单） */
-  ownerReturn?: TerminalOwnerReturn;
   /** 复用键（pendingTerminal.reuseKey 透传）：同 key 的重复开聊请求切换到本标签。
       仅内存标记，不进重启持久化白名单（恢复出的占位标签不参与复用——会话已断，新开更诚实） */
   reuseKey?: string;
@@ -517,6 +514,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     initialState.extraPaneIds.length > 0 ? initialState.activeId : null,
   );
   const [deskLauncherOpen, setDeskLauncherOpen] = useState(false);
+  const deskPresetReq = useAppStore((s) => s.deskPresetReq);
   // 各标签的当前对话数据（TerminalView 轮询后镜像上来）
   const [sessionByTab, setSessionByTab] = useState<
     Record<string, SessionLinkState>
@@ -832,12 +830,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [gitTotals, setGitTotals] = useState<GitSummary | null>(null);
   // 中带「可合并」状态 pill（P1b 参考图 2）：当前项目可合并工作区名列表，空 = 不显示
   const [mergeReadyWs, setMergeReadyWs] = useState<string[]>([]);
-  // 当前标签对应的项目根与工作区名：与侧栏已读的 projectOwners 拼出「← 某负责人 / ← 项目群」原路返回胶囊，零额外 IPC
-  const [activeOwnerContext, setActiveOwnerContext] = useState<{
-    projectRoot: string;
-    workspaceName: string | null;
-  } | null>(null);
-  const projectOwners = useAppStore((s) => s.projectOwners);
   // pill 刷新信号：工作区归档事件（合并保留工作区的场景走 reviewPath 关闭触发刷新）
   const [wsPillTick, setWsPillTick] = useState(0);
   const [preview, setPreview] = useState<{
@@ -920,6 +912,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       未分叉时为 null 回落 activeCwd（v3.82 口径：「我在看哪个目录，改动就显示哪个」） */
   const [treeRoot, setTreeRoot] = useState<string | null>(null);
   const gitPanelCwd = treeRoot ?? activeCwd;
+  const [terminalProjects, setTerminalProjects] = useState<ProjectDto[]>([]);
   const [codingOverviews, setCodingOverviews] = useState<CodingOverviewDto[]>(
     [],
   );
@@ -927,13 +920,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
-      .then((list) =>
-        Promise.all(
+      .then((list) => {
+        if (!cancelled) setTerminalProjects(list);
+        return Promise.all(
           list
             .filter((p) => normalizeWorkMode(p.workMode) === "coding")
             .map((p) => loadCodingOverview(p.path).catch(() => null)),
-        ),
-      )
+        );
+      })
       .then((rows) => {
         if (cancelled) return;
         setCodingOverviews(rows.filter((r): r is CodingOverviewDto => !!r));
@@ -2093,6 +2087,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         cur.state === s.state &&
         cur.sync === s.sync &&
         cur.conv === s.conv &&
+        cur.checkpoints === s.checkpoints &&
         cur.pendingReply === s.pendingReply &&
         cur.convCursor === s.convCursor &&
         cur.loadingOlder === s.loadingOlder &&
@@ -2869,7 +2864,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       preview?: boolean;
       resumeToTerminal?: boolean;
       nativeMode?: boolean;
-      ownerReturn?: TerminalOwnerReturn;
     }): string => {
       const t: Tab = {
         id: crypto.randomUUID(),
@@ -2900,7 +2894,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         taskId: init?.taskId,
         preview: init?.preview,
         resumeToTerminal: init?.resumeToTerminal,
-        ownerReturn: init?.ownerReturn,
         ...(init?.shellOnly || init?.customRuntimeId
           ? {}
           : {
@@ -2925,8 +2918,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     activeCwd,
     initialPersistedLayout: initialState.deskLayout,
     launcherOpen: deskLauncherOpen,
+    presetRequest: deskPresetReq,
     onOpenLauncher: () => setDeskLauncherOpen(true),
-    onCloseLauncher: () => setDeskLauncherOpen(false),
+    onCloseLauncher: () => {
+      setDeskLauncherOpen(false);
+      useAppStore.getState().setDeskPresetReq(null);
+    },
     onExitDesk: toggleSplit,
     onSwitchPaneTab: switchPaneTab,
     onClosePaneAt: closePaneAt,
@@ -3378,10 +3375,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const key = pt.reuseKey;
           setTabs((prev) => prev.map((t) => (t.id === existing.id && !t.reuseKey ? { ...t, reuseKey: key } : t)));
         }
-        if (pt.ownerReturn) {
-          const ret = pt.ownerReturn;
-          setTabs((prev) => prev.map((t) => (t.id === existing.id ? { ...t, ownerReturn: ret } : t)));
-        }
         const prompt = pt.initialPrompt?.trim();
         if (prompt) {
           pendingChatInjectRef.current = { tabId: existing.id, prompt };
@@ -3533,7 +3526,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         preview: isLazyHistory || undefined,
         resumeToTerminal: resumeToTerminal || undefined,
         nativeMode: plannedNative,
-        ownerReturn: pt.ownerReturn,
       });
       // 从列表点开一段对话：刚才看着的那个标签若只是看了没说 / 还没说过话的空白新对话、输入框没字，切走后收掉
       // （等新标签切到前台再关，见 dropBlankAfterOpenRef）。
@@ -4506,6 +4498,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       tab &&
       !extraPaneIds.includes(id) &&
       !collabDesk.memberPaneIds.includes(id) &&
+      !tab.reuseKey?.startsWith("project-main:") &&
       isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
     ) {
       if (tab.preview && tab.resumeSessionId) {
@@ -4655,7 +4648,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 网页重载（开发热更新）时进程还活着的照旧接回（pty_id_for_run 认得出）。
   // 退出时做到一半的（cutOff）留着：那一行「还没做完」要人看见
   useEffect(() => {
-    const others = initialState.tabs.filter((t) => t.restored && !t.cutOff && t.id !== initialState.activeId);
+    const others = initialState.tabs.filter((t) => t.restored && !t.cutOff && t.id !== initialState.activeId && !t.reuseKey?.startsWith("project-main:"));
     if (others.length === 0) return;
     let cancelled = false;
     void (async () => {
@@ -4900,57 +4893,30 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setTerminalActiveTabId(focusedId);
   }, [focusedId, setTerminalActiveTabId]);
 
-  // 可合并 pill 数据：归属口径与 ProjectRail 一致（cwd 落工作树→其 repo；落 repo→该仓；
-  // 注册项目兜底），健康检查只对当前项目的活跃工作区做（同工作区页 Promise.all 模式）
+  const [workspaceList, setWorkspaceList] = useState<WorkspaceDto[]>([]);
+  const projectPaths = useAppStore((s) => s.projectPaths);
+  const resolvedProjectRoot = resolveProjectRoot(activeCwd, projectPaths, workspaceList, IS_WINDOWS);
+  useEffect(() => {
+    if (!visible) return;
+    const project = terminalProjects.find((p) => resolvedProjectRoot && samePath(p.path, resolvedProjectRoot, IS_WINDOWS));
+    useAppStore.getState().setContextLabel(project ? { project: project.name, projectPath: project.path, step: null } : null);
+  }, [resolvedProjectRoot, terminalProjects, visible]);
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void invoke<WorkspaceDto[]>("list_workspaces").then((rows) => {
+      if (!cancelled) setWorkspaceList(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [visible, refreshKey, reviewPath, wsPillTick]);
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
     void (async () => {
       try {
-        const active = (await invoke<WorkspaceDto[]>("list_workspaces")).filter(
-          (w) => w.status === "active",
-        );
-        let root: string | null = null;
-        let matchedWsName: string | null = null;
-        for (const w of active) {
-          if (pathWithin(activeCwd, w.worktreePath)) {
-            root = w.repoPath;
-            matchedWsName = w.name;
-            break;
-          }
-        }
-        if (!root) {
-          for (const w of active) {
-            if (pathWithin(activeCwd, w.repoPath)) {
-              root = w.repoPath;
-              break;
-            }
-          }
-        }
-        if (!root) {
-          const projects = await invoke<ProjectDto[]>("list_projects").catch(
-            () => [] as ProjectDto[],
-          );
-          for (const p of projects) {
-            if (pathWithin(activeCwd, p.path)) {
-              root = p.path;
-              break;
-            }
-          }
-        }
-        if (!cancelled) {
-          setActiveOwnerContext(
-            root ? { projectRoot: root, workspaceName: matchedWsName } : null,
-          );
-        }
-        const rootPath = root;
-        const candidates = rootPath
-          ? active.filter(
-              (w) =>
-                pathWithin(w.repoPath, rootPath) &&
-                pathWithin(rootPath, w.repoPath),
-            )
-          : [];
+        const candidates = resolvedProjectRoot ? workspaceList.filter((w) =>
+          w.status === "active" && samePath(w.repoPath, resolvedProjectRoot, IS_WINDOWS),
+        ) : [];
         const names = (
           await Promise.all(
             candidates.map(async (w) => {
@@ -4969,14 +4935,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       } catch {
         if (!cancelled) {
           setMergeReadyWs([]);
-          setActiveOwnerContext(null);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeCwd, visible, refreshKey, fsChangeTick, reviewPath, wsPillTick]);
+  }, [resolvedProjectRoot, workspaceList, visible, fsChangeTick]);
 
   // 工作区归档后刷新 pill（工作区集合已变）
   useEffect(() => {
@@ -5015,44 +4980,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const p = tabProgress[focusedId];
           const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
 
-          // 专家团原路返回胶囊：优先用切入标签时记下的 ownerReturn，否则按工作区目录反查侧栏已读的 projectOwners
-          const backOwnerTarget: {
-            projectRoot: string;
-            stepIndex: number | null;
-            label: string;
-            title: string;
-          } | null = (() => {
-            if (focusedTab?.ownerReturn) {
-              const r = focusedTab.ownerReturn;
-              return {
-                projectRoot: r.projectRoot,
-                stepIndex: r.stepIndex,
-                label: `${r.shortName}负责人`,
-                title: `回到「${r.shortName}」负责人私聊`,
-              };
-            }
-            if (!activeOwnerContext) return null;
-            const owners = projectOwners[pathKey(activeOwnerContext.projectRoot, IS_WINDOWS)];
-            if (!owners || owners.length === 0) return null;
-            if (activeOwnerContext.workspaceName) {
-              const hit = owners.find((o) => o.workspaceName === activeOwnerContext.workspaceName);
-              if (hit) {
-                return {
-                  projectRoot: activeOwnerContext.projectRoot,
-                  stepIndex: hit.stepIndex,
-                  label: `${hit.shortName}负责人`,
-                  title: `回到「${hit.name}」负责人私聊`,
-                };
-              }
-            }
-            return {
-              projectRoot: activeOwnerContext.projectRoot,
-              stepIndex: null,
-              label: "项目群",
-              title: "回到项目群",
-            };
-          })();
-
           const titleNode = (
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
@@ -5060,31 +4987,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 portaledHead ? "h-full" : "h-8 px-1.5"
               }`}
             >
-              {backOwnerTarget && (
-                <button
-                  type="button"
-                  title={backOwnerTarget.title}
-                  onClick={() => {
-                    const st = useAppStore.getState();
-                    st.setProjectSurfaceReq("group");
-                    st.setOwnerDmReq(
-                      backOwnerTarget.stepIndex !== null
-                        ? {
-                            projectRoot: backOwnerTarget.projectRoot,
-                            stepIndex: backOwnerTarget.stepIndex,
-                            nonce: Date.now(),
-                          }
-                        : null,
-                    );
-                    st.setSelectProjectReq(backOwnerTarget.projectRoot);
-                    st.setPage("workspaces");
-                  }}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-hairline bg-inset/70 px-2 text-micro font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-                >
-                  <ArrowLeft size={11} strokeWidth={1.9} aria-hidden="true" />
-                  <span className="max-w-[96px] truncate">{backOwnerTarget.label}</span>
-                </button>
-              )}
               <span
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`min-w-0 truncate ${
@@ -5463,7 +5365,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         })()}
         {collabDesk.barNode}
         <WorkspaceFlowStrip
-          cwd={gitPanelCwd ?? null}
+          cwd={resolvedProjectRoot}
           turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
           onOpenSignoff={() => openRightModule("research")}
           onOpenDesk={() => setDeskLauncherOpen(true)}
@@ -6756,16 +6658,19 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         </div>
 
         {/* 科研唯一签字台与任务清单模块（M1b） */}
-        {rightActive === "research" && gitPanelCwd && (
-          <RightPaneResearchSignoff
-            projectRoot={gitPanelCwd}
-            activeCwd={gitPanelCwd}
+        <div hidden={rightActive !== "research"} className={rightActive === "research" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+          {resolvedProjectRoot && <RightPaneResearchSignoff
+            key={pathKey(resolvedProjectRoot, IS_WINDOWS)}
+            projectRoot={resolvedProjectRoot}
+            active={rightActive === "research" && visible}
+            activeCwd={activeCwd}
+            checkpoints={focusedSessionLink?.checkpoints}
             asideCarryNotes={asideSignoffNotes}
             onClearAsideCarryNote={(idx) => setAsideSignoffNotes((prev) => prev.filter((_, i) => i !== idx))}
             onInsertReworkToChat={focusedId ? (text) => conversationInsert(focusedId, text, { send: false }) : undefined}
             onOpenWideReview={(path) => { setReviewAction(null); setReviewReturn(null); setReviewPath(path); setReviewRunId(null); }}
-          />
-        )}
+          />}
+        </div>
 
         {/* 后台任务与本地端口模块 */}
         {rightActive === "tasks" && (
