@@ -2,7 +2,7 @@ import { researchToolContractMatches } from "./research-tools";
 import { appendUpstreamAcceptance, type UpstreamAcceptance } from "./research-acceptance";
 import { invoke } from "@tauri-apps/api/core";
 import { isGitMissingError } from "./dep-check";
-import { decisionGate, orderedAnswers, parseDecisions, resolveTaskMdSource } from "./step-decisions";
+import { decisionGate, resolveTaskMdSource } from "./step-decisions";
 import {
   keepWorkspaceResume,
   pickLiveWorkspaceSession,
@@ -10,8 +10,8 @@ import {
   shouldResumeWorkspaceSession,
 } from "./workspace-resume";
 import { DEFAULT_KICKOFF_PROMPT } from "./pipeline-presets";
-import { renderTaskMd, type UpstreamStepDecisions } from "./task-md";
-import { openPeerCount } from "./peek";
+import { renderTaskMd } from "./task-md";
+import { gatherTaskMdExtras } from "./task-draft-ops";
 import { fanOutSummary, laneReuseKey, lanePrompt, mergePrompt, type FanOutPending } from "./fan-out";
 import { IS_WINDOWS } from "./hotkeys";
 import {
@@ -21,147 +21,19 @@ import {
   workspaceLaunchChain,
   type ProjectDefaultPresets,
 } from "./project-agents";
-export { renderTaskMd };
+export { gatherTaskMdExtras, renderTaskMd };
 import { loadKickoffPermission, pickKickoffPermission, type KickoffLaunch, type KickoffPermission } from "./kickoff-launch";
 import type { PendingTerminal } from "./store";
 import type { RailStep } from "./sidebar-chats.ts";
 import type {
-  ArtifactEntryDto,
   BootstrapCommitDto,
   EnsureGitDto,
   ProjectConfigDto,
-  KnowledgeForAiDto,
   FanOutPlanDto,
   ProjectStepDto,
-  RunDto,
   SessionMetaDto,
-  SkillDto,
   WorkspaceDto,
 } from "./types";
-
-/** TASK.md 的提货单/技能元数据收集（best-effort，失败回落空）：开工确认弹层预览与实际开工共用 */
-export async function gatherTaskMdExtras(
-  projectPath: string,
-  step: ProjectStepDto,
-  allSteps?: readonly ProjectStepDto[],
-): Promise<{
-  artifacts: ArtifactEntryDto[];
-  skillMeta: Record<string, string> | undefined;
-  providesByName: Record<string, string[]> | undefined;
-  decisions: { q: string; answer: string }[];
-  upstreamDecisions: UpstreamStepDecisions[];
-  upstream: UpstreamAcceptance[];
-  ledger: string[];
-  /** 研究档案（跨项目，设置里关掉时为空） */
-  profile: string;
-  /** 同项目还开着的其他工作数 */
-  peers: number;
-}> {
-  // 提货单：项目根已有上一步产物清单时带进 TASK.md（读取失败不阻断）
-  let artifacts: ArtifactEntryDto[] = [];
-  try {
-    artifacts = await invoke<ArtifactEntryDto[]>("read_artifacts_manifest", {
-      repoPath: projectPath,
-    });
-  } catch {
-    /* 清单缺失或后端未就绪时跳过提货单段 */
-  }
-  // 步骤挂载技能（RX3b）：skills 非空时读库元数据渲染「本步骤推荐技能」段，
-  // best-effort——库读取失败只列技能名，不阻断开步
-  let skillMeta: Record<string, string> | undefined;
-  let providesByName: Record<string, string[]> | undefined;
-  if (step.skills.length > 0) {
-    try {
-      const lib = await invoke<SkillDto[]>("list_skills");
-      skillMeta = Object.fromEntries(
-        lib.map((skill) => [skill.name, skill.description]),
-      );
-      providesByName = Object.fromEntries(
-        lib.map((skill) => [skill.name, skill.provides ?? []]),
-      );
-    } catch {
-      /* 技能库不可读时只列技能名 */
-    }
-  }
-  // 已定方向：答案存在任务书草稿里，拼装时读出来渲染成一段（读失败只是不带这段，不阻断开步）
-  let decisions: { q: string; answer: string }[] = [];
-  try {
-    const d = await invoke<{ relPath: string; text: string | null }>(
-      "read_task_draft",
-      { projectRoot: projectPath, stepName: step.name },
-    );
-    decisions = orderedAnswers(
-      step.decisions ?? [],
-      parseDecisions(d?.text ?? ""),
-    );
-  } catch {
-    /* 草稿不可读时跳过「已定方向」段 */
-  }
-  const upstreamDecisions: UpstreamStepDecisions[] = [];
-  if (allSteps && allSteps.length > 0) {
-    const idx = allSteps.findIndex((s) => s.name === step.name);
-    const prior = idx > 0 ? allSteps.slice(0, idx) : [];
-    for (const prev of prior) {
-      try {
-        const d = await invoke<{ relPath: string; text: string | null }>(
-          "read_task_draft",
-          { projectRoot: projectPath, stepName: prev.name },
-        );
-        const items = orderedAnswers(
-          prev.decisions ?? [],
-          parseDecisions(d?.text ?? ""),
-        );
-        if (items.length > 0) {
-          upstreamDecisions.push({ stepName: prev.name, items });
-        }
-      } catch {
-        /* 单步草稿读取失败跳过 */
-      }
-    }
-  }
-  const upstream = await invoke<UpstreamAcceptance[]>("research_upstream_acceptances", { projectRoot: projectPath, stepName: step.name });
-  // 项目知识：后端 project_memory_for_ai 算的那一份（已定 / 不做优先、按字数上限），与开对话、项目助手同一份（读失败只是不带这段）
-  let ledger: string[] = [];
-  try {
-    ledger = (await invoke<KnowledgeForAiDto>("project_memory_for_ai", { path: projectPath })).lines;
-  } catch {
-    /* 项目知识不可读时跳过 */
-  }
-  // 同项目还开着的其他工作（2026-11-03 看一眼）：有才在任务书里带「同项目的其他工作」一节，顺序推进的步骤不占篇幅
-  let peers = 0;
-  try {
-    const runs = await invoke<RunDto[]>("run_list", { projectRoot: projectPath });
-    peers = openPeerCount(runs);
-  } catch {
-    /* 读不到运行记录时不带这一节 */
-  }
-  // 研究档案：和开对话附带的长期知识同一份（设置「研究档案」关掉时后端给空串）
-  let profile = "";
-  try {
-    profile = await invoke<string>("research_profile_context");
-  } catch {
-    /* 读不到就不带 */
-  }
-  return { artifacts, skillMeta, providesByName, decisions, upstreamDecisions, upstream, ledger, peers, profile };
-}
-
-/** 只读预览用的一步到位拼装（步骤级「预览 TASK.md」入口）：与开工落盘同一出处
- *  （gatherTaskMdExtras + renderTaskMd），禁复制第二份拼装逻辑 */
-export async function buildTaskMdPreview(
-  projectPath: string,
-  step: ProjectStepDto,
-  cfg: ProjectConfigDto,
-): Promise<string> {
-  const { artifacts, skillMeta, providesByName, decisions, upstreamDecisions, upstream, ledger, peers, profile } = await gatherTaskMdExtras(
-    projectPath,
-    step,
-    cfg.steps,
-  );
-  return appendUpstreamAcceptance(
-    renderTaskMd(step, cfg, projectPath, artifacts, skillMeta, providesByName, decisions, IS_WINDOWS, ledger, peers, profile, upstreamDecisions),
-    upstream,
-  );
-}
 
 /** 开工接驳决定（2026-10-13 双台账拍板）：accepted 且 paths 非空时，把积累面
  *  （流程正典清单 + 用户笔记，见 kickoff-dirty-gate 的接驳面判定）随开工提交进基准分支。

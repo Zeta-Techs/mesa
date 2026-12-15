@@ -88,12 +88,11 @@ import {
   topicCardsForStep,
   unstartedSeeds,
 } from "../task-cards";
-import { buildTaskMdPreview, buildWorkspaceTerminalRequest } from "../pipeline-start";
+import { buildWorkspaceTerminalRequest } from "../pipeline-start";
+import { previewTaskDraft, seedTaskDraftIfEmpty } from "../task-draft-ops";
 import {
   CONTINUE_RESUME_PROMPT,
   CONTINUE_STEP_PROMPT,
-  isTaskMdStub,
-  resolveTaskMdSource,
 } from "../step-decisions";
 import { DEFAULT_KICKOFF_PROMPT } from "../pipeline-presets";
 import { continueRoute, pickWorkspaceResume } from "../workspace-resume";
@@ -118,11 +117,9 @@ import type {
   ProjectConfigDto,
   ProjectStepDto,
   TaskCardDto,
-  TaskDraftDto,
   WorkspaceDto,
 } from "../types";
 import { isSettingPlaceholder } from "../project-context";
-import { ensureDiscussSections, upsertPendingSettingsSection } from "../task-md-sections";
 import { researchToolAskFieldsForStep, researchToolsFromSettings, type ResearchTools } from "../research-tools";
 import { stepFillsAnySlot, useSkillProvides } from "../skill-slots.ts";
 import { statusBadgeTitle, userWorkDirtyFiles } from "../git-status-groups";
@@ -1764,55 +1761,21 @@ export default function TaskCardsSection({
     return Boolean(ws && pickWorkspaceResume(sessions, ws.name, ws.repoPath));
   }
 
-  /** 「跟 AI 商量一下」开聊前的草稿播种（v3.90）：空/仅决策答案/仅评审沉淀的草稿
-   *  先灌入当前模板拼装（沉淀段接到后面）——商量的产出就是最终落盘的 TASK.md，
-   *  从零起草会把简报/预期产物/提货单丢掉。
-   *  决策答案不丢：buildTaskMdPreview 的「已定方向」段本就解析自草稿（gatherTaskMdExtras）。
-   *  已有正文草稿时不覆盖，agent 接着它改 */
+  /** 「跟 AI 商量一下」开聊前的草稿播种（v3.90，抽出至 task-draft-ops.ts 与主对话共用） */
   async function seedDraftForChat() {
     const step = focusStepDto;
     if (!step) return;
-    const cur = await invoke<TaskDraftDto>(
-      "read_task_draft",
-      { projectRoot: projectPath, stepName: step.name },
-    );
-    const raw = cur?.text?.trim() ?? "";
-    if (raw && !isTaskMdStub(raw)) return;
-    const assembled = await buildTaskMdPreview(projectPath, step, cfg);
-    await invoke("write_task_draft", {
-      projectRoot: projectPath,
-      stepName: step.name,
-      content: ensureDiscussSections(resolveTaskMdSource(raw, assembled)),
-      expectedRevision: cur?.revision ?? null,
-    });
-    onDraftChanged?.();
+    if (await seedTaskDraftIfEmpty(projectPath, step, cfg)) {
+      onDraftChanged?.();
+    }
   }
 
-  /** 「预览/编辑 TASK.md」的统一加载（v3.90：入口合一，不再有「草稿」概念）：
-   *  有可执行正文读文件全文；否则给模板拼装并接上评审沉淀（只读展示不落盘——
-   *  纯看不留痕，保存才经 write_task_draft 落地；与 seedDraftForChat 同一出处） */
+  /** 「预览/编辑 TASK.md」统一只读加载（抽出至 task-draft-ops.ts，纯看不落盘） */
   async function loadTaskMdForStep(): Promise<{ text: string; revision: string | null }> {
     const step = focusStepDto;
     if (!step) return { text: "", revision: null };
-    const cur = await invoke<TaskDraftDto>(
-      "read_task_draft",
-      { projectRoot: projectPath, stepName: step.name },
-    );
-    const raw = cur?.text?.trim() ?? "";
-    const assembled = await buildTaskMdPreview(projectPath, step, cfg);
-    if (raw && !isTaskMdStub(raw)) {
-      return {
-        text: upsertPendingSettingsSection(
-          resolveTaskMdSource(cur?.text ?? "", assembled),
-          cfg.settings ?? [],
-        ),
-        revision: cur?.revision ?? null,
-      };
-    }
-    return {
-      text: resolveTaskMdSource(raw, assembled),
-      revision: cur?.revision ?? null,
-    };
+    const { text, revision } = await previewTaskDraft(projectPath, step, cfg);
+    return { text, revision };
   }
 
   /** 想法卡行（想法区）：主按钮 = 只读纯聊「聊想法」；「◈ 沉淀进任务书」只在开工前渲染

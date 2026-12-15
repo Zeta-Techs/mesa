@@ -20,20 +20,17 @@ import { Modal } from "./Modal";
 import { consultNudgeSeen, discussNudgeSeen, markConsultNudgeSeen, markDiscussNudgeSeen } from "../coach-tips";
 import { discussOpeningPrompt, discussReuseKey } from "../discuss-prompt";
 import { toast } from "../toast";
-import { sanitizeDocumentHtml } from "../document-html";
 import { useCallback, useRef, useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { marked } from "marked";
-import { renderMathInto } from "../md-math";
+import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import { useAppStore } from "../store";
 import { stepStopTab } from "../run-overview";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { absoluteResourcePath } from "./ArtifactChecklist";
-import { confirmDialog } from "./ConfirmDialog";
 import {
   Checkbox,
   FoldMark,
@@ -1185,8 +1182,6 @@ export default function StepFlow({
     text: string;
     status: DecisionStatus | "";
   } | null>(null);
-  // 草稿弹层的呈现方式：编辑（textarea，主用途）/ 预览（渲染 markdown，长草稿好读）
-  const [draftPreview, setDraftPreview] = useState(false);
 
   /** 落盘一批答案：读-改-写整份草稿（write_task_draft 是整份覆盖），
    *  批量入参让「全部用推荐值」只写一次，也少一次与 Agent 并发改草稿的窗口 */
@@ -2311,128 +2306,8 @@ export default function StepFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startReq?.token, step.name, projectPath]);
 
-  /** TASK.md 就地预览/编辑（本页弹层，v3.90 起与「预览 TASK.md」入口合一——不再有「草稿」概念）：
-   *  内容经 onLoadTaskMd 加载：已有编辑内容读文件，否则给模板拼装（只读展示不落盘，纯看不留痕，
-   *  discuss 节点完成口径不受影响）；保存才经 write_task_draft 落地。
-   *  仍保留「在终端里打开」作为逃生口（要看 diff/用编辑器时） */
-  const [draftEdit, setDraftEdit] = useState<{
-    /** 打开时读到的原文，用来判断是否有未保存改动 */
-    origin: string;
-    text: string;
-    revision: string | null;
-    /** true = 还没有编辑内容，显示的是模板拼装（保存才创建文件）；「在终端里打开」此时无文件可开 */
-    fromTemplate: boolean;
-    saving: boolean;
-    error: string | null;
-  } | null>(null);
-  // 渲染在 draftEdit 声明之后：useMemo 读它，提前声明会踩 TDZ
-  const draftHtml = useMemo(
-    () =>
-      draftEdit?.text
-        ? sanitizeDocumentHtml(
-            marked.parse(draftEdit.text, {
-              gfm: true,
-              breaks: false,
-              async: false,
-            }) as string,
-          )
-        : "",
-    [draftEdit?.text],
-  );
-  // TASK.md 预览的公式升级（与文件预览阅读版式同一口径；无公式不加载 katex）
-  const draftHtmlRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (draftHtmlRef.current) void renderMathInto(draftHtmlRef.current);
-  }, [draftHtml]);
-
-  async function openDraftInline() {
-    setDraftEdit({ origin: "", text: "", revision: null, fromTemplate: false, saving: false, error: null });
-    try {
-      if (onLoadTaskMd) {
-        const loaded = await onLoadTaskMd();
-        setDraftEdit({
-          origin: loaded.text,
-          text: loaded.text,
-          revision: loaded.revision,
-          fromTemplate: !draftHasBody,
-          saving: false,
-          error: null,
-        });
-        return;
-      }
-      // 无加载回调的兜底（StepFlow 目前仅卡片区使用，正常不会走到）
-      const cur = await invoke<{ relPath: string; text: string | null; revision: string | null }>(
-        "read_task_draft",
-        { projectRoot: projectPath, stepName: step.name },
-      );
-      const text = cur?.text ?? "";
-      setDraftEdit({ origin: text, text, revision: cur?.revision ?? null, fromTemplate: !text.trim(), saving: false, error: null });
-    } catch (reason) {
-      setDraftEdit({
-        origin: "",
-        text: "",
-        revision: null,
-        fromTemplate: false,
-        saving: false,
-        error: String(reason),
-      });
-    }
-  }
-
-  async function saveDraftInline() {
-    if (!draftEdit || draftEdit.saving) return;
-    const submitted = draftEdit.text;
-    const expected = draftEdit.revision;
-    setDraftEdit({ ...draftEdit, saving: true, error: null });
-    try {
-      const saved = await invoke<{ relPath: string; revision: string | null }>("write_task_draft", {
-        projectRoot: projectPath,
-        stepName: step.name,
-        content: submitted,
-        expectedRevision: expected,
-      });
-      onDraftChanged?.();
-      setDraftEdit((s) => {
-        if (!s) return s;
-        if (s.text !== submitted) {
-          return { ...s, origin: submitted, revision: saved.revision, saving: false, error: null };
-        }
-        return null;
-      });
-    } catch (reason) {
-      setDraftEdit((s) =>
-        s ? { ...s, saving: false, error: String(reason) } : s,
-      );
-    }
-  }
-
-  /** 关闭前守一道：有未保存改动时确认，避免误点背景丢掉手写的内容 */
-  async function closeDraftInline() {
-    if (!draftEdit) return;
-    if (
-      draftEdit.text !== draftEdit.origin &&
-      !(await confirmDialog("TASK.md 有未保存的改动，确定放弃？", {
-        danger: true,
-        confirmText: "放弃改动",
-      }))
-    )
-      return;
-    setDraftEdit(null);
-  }
-
-  /** Esc 关闭草稿弹层（与 DigestPicker 同口径；有未保存改动时走同一道确认） */
-  useEffect(() => {
-    if (!draftEdit) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        void closeDraftInline();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftEdit?.text, draftEdit?.origin]);
+  /** TASK.md 就地预览/编辑弹层开关（实现与 CAS 冲突对照外抽至 TaskDraftInlineModal.tsx） */
+  const [draftModalOpen, setDraftModalOpen] = useState(false);
 
   /** 在终端页打开草稿（原行为，保留为逃生口） */
   function openDraft() {
@@ -2843,7 +2718,7 @@ export default function StepFlow({
     <button
       type="button"
       disabled={!draft}
-      onClick={() => void openDraftInline()}
+      onClick={() => setDraftModalOpen(true)}
       title={
         runStatus !== "pending"
           ? "查看这一步的任务书草稿（当前轮已开工：这里改的只对重开生效；要让正在跑的这一轮改做法，点「回到对话」或评审「退回修改」）"
@@ -5152,103 +5027,17 @@ export default function StepFlow({
         />
       )}
       {error && <InlineNotice tone="err" size="micro" className="mt-1 pl-1" onDismiss={clearError}>{error}</InlineNotice>}
-      {/* TASK.md 就地编辑弹层：不跳终端页。背景点击在有未保存改动时会先确认 */}
-      {draftEdit && (
-        <div
-          className="ccode-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => void closeDraftInline()}
-        >
-          <div
-            className="ccode-float-surface flex h-[70vh] w-full max-w-2xl flex-col rounded-md border border-field p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-3 flex shrink-0 items-baseline gap-2">
-              <h2 className="shrink-0 text-base font-semibold text-l1">
-                TASK.md：{step.name}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setDraftPreview((v) => !v)}
-                title={
-                  draftPreview ? "回到编辑" : "看渲染后的排版（长文档好读）"
-                }
-                className="ml-auto shrink-0 self-center rounded-sm border border-field px-1.5 py-0.5 text-xs text-l3 hover:bg-hover hover:text-l1"
-              >
-                {draftPreview ? "编辑" : "预览"}
-              </button>
-            </div>
-            {draftPreview ? (
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border border-field bg-canvas">
-                <div
-                  ref={draftHtmlRef}
-                  className="md-body px-4 py-3"
-                  dangerouslySetInnerHTML={{ __html: draftHtml }}
-                />
-              </div>
-            ) : (
-              <textarea
-                value={draftEdit.text}
-                onChange={(e) =>
-                  setDraftEdit((s) => (s ? { ...s, text: e.target.value } : s))
-                }
-                spellCheck={false}
-                className="min-h-0 flex-1 resize-none rounded-md border border-field bg-canvas p-3 font-mono text-xs leading-5 text-l2 outline-none focus:border-cta-bd"
-              />
-            )}
-            <p className="mt-2 shrink-0 text-micro text-l4">
-              {runStatus !== "pending"
-                ? "注意：这一步已开工，此处保存只更新下次重开用的任务书草稿，正在运行的工作区看不到；要让当前这一轮 AI 调整做法，请点「回到对话」或评审里的「退回修改」。"
-                : draftEdit.fromTemplate
-                  ? "当前是模板默认拼装，还没改过；保存后开工就以这份为准。"
-                  : "开工时这份内容将落成工作区的 TASK.md（项目规则、文献来源、项目知识等动态小节会自动同步）。"}
-            </p>
-            <div className="mt-3 flex shrink-0 items-center gap-2">
-              {!draftEdit.fromTemplate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftEdit(null);
-                    openDraft();
-                  }}
-                  title="改用终端页打开（要看改动对比或用编辑器时）"
-                  className="rounded-sm px-2 py-1.5 text-micro text-l4 hover:bg-hover hover:text-l2"
-                >
-                  在终端里打开
-                </button>
-              )}
-              {draftEdit.error && (
-                <span className="min-w-0 flex-1 truncate text-micro text-err-text">
-                  {draftEdit.error}
-                </span>
-              )}
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void closeDraftInline()}
-                  className={secondaryActionClass}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    draftEdit.saving || draftEdit.text === draftEdit.origin
-                  }
-                  onClick={() => void saveDraftInline()}
-                  title={
-                    draftEdit.text === draftEdit.origin
-                      ? "没有改动"
-                      : "保存为开工用的 TASK.md 内容"
-                  }
-                  className={primaryActionClass}
-                >
-                  {draftEdit.saving ? "保存中…" : "保存"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <TaskDraftInlineModal
+        open={draftModalOpen}
+        projectPath={projectPath}
+        stepName={step.name}
+        runStatus={runStatus}
+        draftHasBody={draftHasBody}
+        onLoadTaskMd={onLoadTaskMd}
+        onDraftChanged={onDraftChanged}
+        onOpenInTerminal={openDraft}
+        onClose={() => setDraftModalOpen(false)}
+      />
       <PendingConfirmModal
         open={pendingModalOpen}
         projectRoot={projectPath}

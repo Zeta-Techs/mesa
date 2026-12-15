@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { discussOpeningPrompt } from "../discuss-prompt";
 import { packDeskPaneCount } from "../expert-teams";
 import { IS_WINDOWS } from "../hotkeys";
 import { addPackToProject } from "../pack-add";
 import { samePath } from "../path-utils";
+import { isSettingPlaceholder } from "../project-context";
 import {
   conflictingTemplateSteps,
   isTemplateAlreadyApplied,
@@ -36,12 +38,19 @@ import {
   partitionMainChatSettings,
 } from "../setting-choices";
 import { useAppStore } from "../store";
+import {
+  fallbackDraftRelPath,
+  previewTaskDraft,
+  seedTaskDraftIfEmpty,
+} from "../task-draft-ops";
 import { importedScriptsNote } from "../task-packs";
 import { openPackDesk } from "../team-apply";
 import type {
   AppendStepsResultDto,
+  ProjectConfigDto,
   ProjectConfigReadDto,
   ProjectDto,
+  ProjectStepDto,
   TaskPackDto,
 } from "../types";
 import { resolveProjectEntryRoute } from "../workspace-flow";
@@ -54,6 +63,7 @@ import {
   quietActionClass,
   secondaryActionClass,
 } from "./PageFrame";
+import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFieldRow";
 import ZoteroImportPanel from "./ZoteroImportPanel";
 
@@ -64,7 +74,9 @@ const PRIMARY_TEMPLATE_ID_SET = new Set<string>(
 interface PostApplyInviteState {
   templateName: string;
   question: string;
-  openerPrompt: string;
+  fallbackPrompt: string;
+  firstStep: ProjectStepDto | undefined;
+  topic: string;
 }
 
 /**
@@ -124,6 +136,10 @@ export default function ResearchMainStartCard({
   const [importStage, setImportStage] = useState<"zotero" | "local" | null>(null);
   const [importCompleted, setImportCompleted] = useState(false);
   const [invitation, setInvitation] = useState<PostApplyInviteState | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [discussBusy, setDiscussBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const discussingRef = useRef(false);
   const [finished, setFinished] = useState(false);
   const loadSeqRef = useRef(0);
 
@@ -145,6 +161,10 @@ export default function ResearchMainStartCard({
     setImportStage(null);
     setImportCompleted(false);
     setInvitation(null);
+    setPreviewOpen(false);
+    setDiscussBusy(false);
+    setInviteError(null);
+    discussingRef.current = false;
     setFinished(false);
     setBusy(null);
     applyingRef.current = false;
@@ -379,8 +399,11 @@ export default function ResearchMainStartCard({
       setInvitation({
         templateName: tpl.name,
         question: invite.question,
-        openerPrompt: invite.openerPrompt,
+        fallbackPrompt: invite.openerPrompt,
+        firstStep: steps[0],
+        topic: effectiveTopic,
       });
+      setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
       setBusy(null);
@@ -434,8 +457,11 @@ export default function ResearchMainStartCard({
       setInvitation({
         templateName: pack.name,
         question: invite.question,
-        openerPrompt: invite.openerPrompt,
+        fallbackPrompt: invite.openerPrompt,
+        firstStep: pack.steps[0],
+        topic: effectiveTopic,
       });
+      setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
       setBusy(null);
@@ -447,9 +473,74 @@ export default function ResearchMainStartCard({
     }
   }
 
+  async function resolveInviteConfigAndStep(
+    projectPath: string,
+    inv: PostApplyInviteState,
+  ): Promise<{ cfg: ProjectConfigDto; step: ProjectStepDto | undefined }> {
+    const latest = await invoke<ProjectConfigReadDto | null>("read_project_config", {
+      path: projectPath,
+    });
+    const cfg: ProjectConfigDto = latest?.config ?? {
+      topic: inv.topic || undefined,
+      settings: [],
+      artifactDir: "artifacts",
+      resources: [],
+      steps: inv.firstStep ? [inv.firstStep] : [],
+      litSource: "search",
+      workMode: "research",
+    };
+    const step = cfg.steps[0] ?? inv.firstStep;
+    return { cfg, step };
+  }
+
+  async function startDiscussInMainChat(inv: PostApplyInviteState) {
+    if (!eligibleProject || discussingRef.current || discussBusy) return;
+    discussingRef.current = true;
+    setDiscussBusy(true);
+    setInviteError(null);
+    const projectPath = eligibleProject.path;
+    try {
+      const { cfg, step } = await resolveInviteConfigAndStep(projectPath, inv);
+      if (!samePath(eligibleProject.path, projectPath, IS_WINDOWS)) return;
+      let prompt = inv.fallbackPrompt;
+      if (step) {
+        let relPath = fallbackDraftRelPath(step);
+        await seedTaskDraftIfEmpty(projectPath, step, cfg, {
+          onResolvedRelPath: (p) => {
+            if (p) relPath = p;
+          },
+        });
+        const effectiveTopic = (cfg.topic ?? inv.topic ?? "").trim();
+        prompt = discussOpeningPrompt({
+          stepName: step.name,
+          relPath,
+          workspaceName: step.workspaceName,
+          openSettings: (cfg.settings ?? []).filter((line) => isSettingPlaceholder(line)),
+          projectSettings: cfg.settings ?? [],
+          seeds: step.discussionSeeds,
+          surface: "main-chat",
+          topic: effectiveTopic || null,
+        });
+      }
+      setPreviewOpen(false);
+      setImportStage(null);
+      setImportCompleted(false);
+      setInvitation(null);
+      setFinished(true);
+      discussingRef.current = false;
+      setDiscussBusy(false);
+      onSeedInsert(prompt);
+    } catch (reason) {
+      setInviteError(`任务书准备失败：${String(reason)}`);
+      discussingRef.current = false;
+      setDiscussBusy(false);
+    }
+  }
+
   // S03 + S04：选 Zotero 或本地资料时先出 S03 原地导入，导入完成或点击跳过后再展示 S04 讨论邀请
   if (importStage || invitation) {
     const showInviteNow = Boolean(invitation) && (!importStage || importCompleted);
+    const inviteStepName = invitation?.firstStep?.name?.trim() || "第一步";
     return (
       <div className="mx-auto w-full max-w-[40rem] space-y-3">
         {importStage && (
@@ -475,27 +566,46 @@ export default function ResearchMainStartCard({
               <div>
                 <p className="text-sm font-medium text-l1">{invitation.question}</p>
                 <p className="mt-0.5 text-xs leading-5 text-l3">
-                  已按「{invitation.templateName}」准备好研究步骤。点「一起讨论」会把开场白填入下方输入框，你可以补充后再发送。
+                  已按「{invitation.templateName}」准备好研究步骤。可以先只读预览任务书（不生成草稿文件），点「一起讨论」时才初始化任务书草稿并把开场白填入下方输入框。
                 </p>
               </div>
+              {inviteError && (
+                <NoticeBar tone="err">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{inviteError}</span>
+                    <button
+                      type="button"
+                      disabled={discussBusy}
+                      onClick={() => void startDiscussInMainChat(invitation)}
+                      className={quietActionClass}
+                    >
+                      重试
+                    </button>
+                  </div>
+                </NoticeBar>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const prompt = invitation.openerPrompt;
-                    setImportStage(null);
-                    setImportCompleted(false);
-                    setInvitation(null);
-                    setFinished(true);
-                    onSeedInsert(prompt);
-                  }}
+                  disabled={discussBusy}
+                  onClick={() => void startDiscussInMainChat(invitation)}
                   className={primaryActionClass}
                 >
-                  一起讨论
+                  {discussBusy ? "准备中…" : "一起讨论"}
                 </button>
                 <button
                   type="button"
+                  disabled={discussBusy}
+                  onClick={() => setPreviewOpen(true)}
+                  className={secondaryActionClass}
+                >
+                  预览任务书
+                </button>
+                <button
+                  type="button"
+                  disabled={discussBusy}
                   onClick={() => {
+                    setPreviewOpen(false);
                     setImportStage(null);
                     setImportCompleted(false);
                     setInvitation(null);
@@ -507,6 +617,22 @@ export default function ResearchMainStartCard({
                 </button>
               </div>
             </div>
+            <TaskDraftInlineModal
+              open={previewOpen}
+              readOnly
+              projectPath={eligibleProject.path}
+              stepName={inviteStepName}
+              onLoadTaskMd={async () => {
+                const { cfg, step } = await resolveInviteConfigAndStep(
+                  eligibleProject.path,
+                  invitation,
+                );
+                if (!step) return { text: "", revision: null };
+                const loaded = await previewTaskDraft(eligibleProject.path, step, cfg);
+                return { text: loaded.text, revision: loaded.revision };
+              }}
+              onClose={() => setPreviewOpen(false)}
+            />
           </section>
         )}
       </div>

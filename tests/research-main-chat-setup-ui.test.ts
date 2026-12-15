@@ -783,22 +783,22 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
     );
     assert.deepEqual(
       inviteButtons,
-      ["一起讨论", "稍后"],
-      "T06 只展示「一起讨论」与「稍后」，不放尚未实现的预览任务书/直接开始按钮",
+      ["一起讨论", "预览任务书", "稍后"],
+      "S04 邀请卡展示「一起讨论」「预览任务书」「稍后」（T08a 已接入只读预览）",
     );
 
-    // 点「一起讨论」：开场白预填进主对话输入框，不自动发送
+    // 点「一起讨论」：播种任务书草稿并把主对话版开场白预填进输入框，不自动发送
     const discussBtn = [...inviteCard!.querySelectorAll("button")].find(
       (b) => (b.textContent ?? "").trim() === "一起讨论",
     )!;
     await ui0.act(async () => discussBtn.click());
-    await ui0.flush(3);
+    await ui0.flush(4);
 
     assert.equal(ui0.host.querySelector("[data-research-main-invite]"), null);
     assert.equal(sentCount, 0, "点「一起讨论」只预填输入框，不得自动发送");
     const composer = ui0.host.querySelector("textarea") as HTMLTextAreaElement;
     assert.match(composer.value, /碱性电解水非贵金属催化剂长期稳定性/);
-    assert.match(composer.value, /检索范围/);
+    assert.match(composer.value, /在主对话里继续/);
   } finally {
     await ui0.cleanup();
     f0.cleanup();

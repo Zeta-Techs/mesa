@@ -54,6 +54,7 @@ import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-
 import { buildGuidanceCard } from "../workspace-flow";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
+import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
 import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
@@ -823,6 +824,14 @@ export default function RightPaneResearchSignoff({
               </div>
             )}
           </div>
+
+          <RightPaneTaskDraftSection
+            projectRoot={projectRoot}
+            cfg={projectCfgRead?.config ?? null}
+            workspaces={projectWorkspaces}
+            active={active && innerTab === "tasks"}
+            onPrefillPrompt={onPrefillPrompt ?? onInsertReworkToChat}
+          />
 
           {/* 紧凑「开始研究」入口（T03 自顶部工作指引收拢至此，T06/T07 再迁入聊天卡片） */}
           <div className="space-y-1.5">
