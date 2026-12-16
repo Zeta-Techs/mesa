@@ -23,6 +23,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
+import { buildUnifiedScheduleTodoAndDiagReport } from "../inbox-aggregate";
 import { samePath } from "../path-utils";
 import {
   buildOverviewActionReceiptInput,
@@ -663,6 +664,14 @@ export default function ProjectOverviewPane({
     const targetRunId =
       subView.runId ?? sched?.history.find((r) => r.status === "ok")?.runId ?? null;
     const targetRunRec = sched?.history.find((r) => r.runId === targetRunId) ?? null;
+    const schedTransparency = sched
+      ? buildUnifiedScheduleTodoAndDiagReport({
+          inboxItems: [],
+          mainChatReceiptRunIds: targetRunId ? [targetRunId] : [],
+          schedules: [sched],
+          timeZone: model.timeZone,
+        }).scheduleOverviews[0] ?? null
+      : null;
 
     return (
       <div
@@ -699,6 +708,16 @@ export default function ProjectOverviewPane({
                     下次：{formatNextRunWithTimeZone(sched.nextRunAt, model.timeZone, sched.enabled)}
                   </span>
                 </div>
+                {schedTransparency && (
+                  <div
+                    data-testid="overview-schedule-transparency"
+                    className="mt-1.5 space-y-0.5 text-micro text-l3"
+                  >
+                    <div>执行环境：{schedTransparency.environmentLabel}</div>
+                    <div>补跑规则：{schedTransparency.catchupRuleLabel}</div>
+                    <div>计费规则：{schedTransparency.feeRuleLabel}</div>
+                  </div>
+                )}
                 {missed && (
                   <div
                     data-testid="overview-schedule-missed-box"

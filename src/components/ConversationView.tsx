@@ -72,6 +72,11 @@ import { makeChatQuote, type ChatQuote } from "../chat-navigation";
 import { absTime, shortWhen } from "../rel-time";
 import { parseDeskDecoratedUserText } from "../collab-desk";
 import { parseDeskShellCommand } from "../collab-desk-layout";
+import {
+  buildRetryDraftWithTailErrorBudget,
+  detectConnectionFailureRecoveryAction,
+  foldLogKeepHeadAndTail,
+} from "../log-tail-excerpt";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -229,22 +234,55 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
   );
 }
 
-/** 命令与输出 / 工具结果：等宽、可滚动，太长截断并写明 */
+/** 命令与输出 / 工具结果：等宽、可滚动；超长时折叠态同时保留开头与末尾关键错误行并标明省略量（R28 / M17），支持展开全部与整段复制 */
 export function OutputView({ command, text, full = false, searchHit = false }: { command?: string | null; text?: string | null; full?: boolean; searchHit?: boolean }) {
+  const [manualFull, setManualFull] = useState(false);
+  const [copiedFull, setCopiedFull] = useState(false);
   const body = text ?? "";
-  const lines = body.split("\n");
-  const cut = !full && lines.length > DETAIL_LINES ? lines.slice(0, DETAIL_LINES).join("\n") : body;
+  const folded = useMemo(() => foldLogKeepHeadAndTail(body, { maxCollapsedLines: DETAIL_LINES }), [body]);
+  const showFull = full || manualFull || !folded.collapsed;
+  const shownText = showFull ? body : folded.displayText;
+
   return (
     <div className="ccode-chat-code max-h-80 overflow-auto rounded-md border border-hairline bg-inset px-2.5 py-2 font-mono">
       {command && <div className="whitespace-pre-wrap break-all text-l2">$ {command}</div>}
       {/* text 不传（审批卡只看命令）就不画结果那一栏 */}
       {text === undefined ? null : body.trim() ? (
-        <div data-search-block={searchHit || undefined} className={`whitespace-pre-wrap break-all text-l3 ${command ? "mt-1.5" : ""}`}>{cut}</div>
+        <div data-search-block={searchHit || undefined} className={`whitespace-pre-wrap break-all text-l3 ${command ? "mt-1.5" : ""}`}>{shownText}</div>
       ) : (
         <div className={`text-l4 ${command ? "mt-1.5" : ""}`}>{text === null ? "还没有结果" : "没有输出"}</div>
       )}
-      {!full && lines.length > DETAIL_LINES && (
-        <div className="mt-1 text-l4">还有 {lines.length - DETAIL_LINES} 行没画出来</div>
+      {!full && folded.collapsed && (
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline/60 pt-1 text-micro text-l4">
+          <span>
+            {manualFull
+              ? `已展开全部 ${folded.totalLines} 行`
+              : `已保留首尾错误与输出，中间省略 ${folded.omittedLineCount} 行`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-log-toggle-full="1"
+              onClick={() => setManualFull((v) => !v)}
+              className="rounded px-1 text-l2 hover:bg-hover hover:text-l1"
+            >
+              {manualFull ? "收起中间段" : "展开全部"}
+            </button>
+            <button
+              type="button"
+              data-log-copy-full="1"
+              onClick={() => {
+                void navigator.clipboard?.writeText(body).then(() => {
+                  setCopiedFull(true);
+                  setTimeout(() => setCopiedFull(false), 1500);
+                });
+              }}
+              className="rounded px-1 text-l2 hover:bg-hover hover:text-l1"
+            >
+              {copiedFull ? "已复制全文" : "复制全文"}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1032,12 +1070,49 @@ export default function ConversationView({
           </>
         );
       }
-      if (a.kind === "run") return <>
-        <OutputView command={a.command} text={t.result} full={searching} searchHit={resultHit} />
-        <details open={searching && containsSearch(a.input)} className="mt-1 text-xs text-l3"><summary className="min-h-7 cursor-pointer">调用参数</summary><OutputView text={prettyInput(a.input)} full={searching} /></details>
-        {t.status === "failed" && onEditResend && <button type="button" className="min-h-7 rounded-md px-1 text-xs text-l2 hover:bg-hover"
-          onClick={() => onEditResend(`请检查这条失败命令的原因，确认影响后再决定是否重试：\n\n${a.command ?? a.target}\n\n失败输出：\n${(t.result ?? "").slice(0, 4000)}`)}>让它检查后重试</button>}
-      </>;
+      if (a.kind === "run") {
+        const connFixHint =
+          t.status === "failed" ? detectConnectionFailureRecoveryAction(t.result) : null;
+        return (
+          <>
+            <OutputView command={a.command} text={t.result} full={searching} searchHit={resultHit} />
+            <details open={searching && containsSearch(a.input)} className="mt-1 text-xs text-l3">
+              <summary className="min-h-7 cursor-pointer">调用参数</summary>
+              <OutputView text={prettyInput(a.input)} full={searching} />
+            </details>
+            {t.status === "failed" && (onEditResend || connFixHint) && (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                {onEditResend && (
+                  <button
+                    type="button"
+                    className="min-h-7 rounded-md px-1.5 text-xs text-l2 hover:bg-hover hover:text-l1"
+                    onClick={() => {
+                      const draft = buildRetryDraftWithTailErrorBudget({
+                        commandOrTarget: a.command ?? a.target,
+                        rawOutput: t.result,
+                      });
+                      onEditResend(draft.promptText);
+                    }}
+                  >
+                    让它检查后重试
+                  </button>
+                )}
+                {connFixHint && (
+                  <button
+                    type="button"
+                    data-fix-connection-from-log="1"
+                    title={connFixHint.tailErrorLine}
+                    className="min-h-7 rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2 text-xs text-warn-text hover:brightness-105"
+                    onClick={() => useAppStore.getState().setPage(connFixHint.fixDestination)}
+                  >
+                    去连接页修连接后继续
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        );
+      }
       if (a.kind === "other" || a.kind === "mcp") {
         const resultImages = extractToolResultImagePaths(t.result);
         return (

@@ -922,7 +922,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # 任务包前端纯逻辑：applyStepParams（拼任务书 / 显示时 {param:键} 换取值，未填写明缺哪项）、parameterize（另存时把值改成参数，长的先换，
                              # machine: 验收行不动）、nextParamKey；替换范围与 task_packs.rs step_texts 一致（tests/task-packs.test.ts）
   inbox.ts                   # 收件箱分类胶囊纯逻辑（net: = 线路，route-watch 现算合并）：key 前缀→类别、分组、help dismiss 签名、人工请求通知 edge-trigger（tests/inbox.test.ts）；
-  inbox-aggregate.ts         # 全局「待处理」收件箱纯聚合逻辑（冲突/待确认/外部活跃会话/文献雷达/定时任务/待评审/待核验/人工请求/技能适配/配置故障/缺失 Git），供 useAppInbox 消费（tests/inbox-aggregate.test.ts）
+  inbox-aggregate.ts         # 全局「待处理」收件箱纯聚合逻辑（冲突/待确认/外部活跃会话/文献雷达/定时任务/待评审/待核验/人工请求/技能适配/配置故障/缺失 Git，含同一轮定时运行跨雷达/产物/工作树与主对话回执单待办去重，R28 / V28A），供 useAppInbox 与 ProjectOverviewPane 消费（tests/inbox-aggregate.test.ts）
+  log-tail-excerpt.ts        # 超长输出首尾保留折叠（foldLogKeepHeadAndTail）、失败命令重试草稿独立尾部错误预算（buildRetryDraftWithTailErrorBudget）、末行连接/鉴权故障回修跳转识别（detectConnectionFailureRecoveryAction）与诊断样本敏感字段递归清洗（sanitizeDiagnosticSamplePayload，R28 / V28A、V28B，关闭 M17；tests/inbox-aggregate.test.ts）
   components/useAppInbox.ts  # App 级零 DOM 全局待处理订阅 Hook：经单次 Rust 命令 `app_inbox_snapshot` 与事件驱动维护 store.inboxItems/helpPending 与隐藏窗人工请求通知，彻底替代开机强制隐藏挂载 WorkspacesPage
                              #   sched: = 「定时任务」类（其他巡检待评审 / 自动暂停，不进一键已读；2026-10-23）；
                              #   phone: 类别（从手机添加还没处理的）与 update: 一样由 store.ts visibleInboxItems 现算合并

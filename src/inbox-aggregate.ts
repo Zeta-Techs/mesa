@@ -15,7 +15,8 @@ import {
   litInboxCandidates,
   litInboxForRegisteredProjects,
 } from "./lit-watch.ts";
-import { samePath } from "./path-utils.ts";
+import { sanitizeDiagnosticSamplePayload } from "./log-tail-excerpt.ts";
+import { pathKey, samePath } from "./path-utils.ts";
 import {
   buildRunOverview,
   runIdForPath,
@@ -23,7 +24,11 @@ import {
   workspaceReviewInboxEligible,
   type RunOverviewInput,
 } from "./run-overview.ts";
-import { scheduleInboxCandidates } from "./schedule-tasks.ts";
+import {
+  describeScheduleExecutionTransparency,
+  evaluateScheduleNoAutoRebillGuard,
+  scheduleInboxCandidates,
+} from "./schedule-tasks.ts";
 import type { InboxItem, SkillAdaptJob } from "./store.ts";
 import type {
   HelpRequestDto,
@@ -70,6 +75,7 @@ export interface BuildAppInboxInput {
   profiles: readonly Profile[];
   depCheck: DepCheckDto | null;
   isWindows: boolean;
+  nowMs?: number;
 }
 
 /** 汇总全站 11 类待处理事项为统一的 `InboxItem[]`（尚未过 inboxDismissed 过滤） */
@@ -85,15 +91,35 @@ export function buildAppInboxItems(input: BuildAppInboxInput): InboxItem[] {
     profiles,
     depCheck,
     isWindows,
+    nowMs,
   } = input;
 
   const active = snapshot.workspaces.filter((w) => w.status !== "archived");
   const health = snapshot.health;
   const projects = snapshot.projects;
   const runItems = buildRunOverview([...terminalRunInputs]).items;
-  const litCandidates = litInboxCandidates(snapshot.schedules);
+  const litCandidates = litInboxCandidates(snapshot.schedules, nowMs);
   const schedCandidates = scheduleInboxCandidates(snapshot.schedules);
   const depItem = depInboxItem(depCheck);
+  // R28（V28A）：同一轮定时运行（相同 runId 或同一隔离工作树 isolationPath）在雷达命中、定时产物与工作区待评审间只计 1 个待办
+  const claimedScheduleRunKeys = new Set<string>();
+  const claimedScheduleWorktrees = new Set<string>();
+  const claimScheduledRunOnce = (
+    scheduleId: string,
+    runId?: string | null,
+    isolationPath?: string | null,
+  ): boolean => {
+    const cleanRun = runId?.trim() || "";
+    const cleanIso = isolationPath?.trim() ? pathKey(isolationPath.trim(), isWindows) : "";
+    if (cleanRun && claimedScheduleRunKeys.has(`run:${cleanRun}`)) return false;
+    if (cleanIso && claimedScheduleWorktrees.has(cleanIso)) return false;
+    const schedSlotKey = `sched:${scheduleId}:${cleanRun || cleanIso}`;
+    if ((cleanRun || cleanIso) && claimedScheduleRunKeys.has(schedSlotKey)) return false;
+    if (cleanRun) claimedScheduleRunKeys.add(`run:${cleanRun}`);
+    if (cleanIso) claimedScheduleWorktrees.add(cleanIso);
+    if (cleanRun || cleanIso) claimedScheduleRunKeys.add(schedSlotKey);
+    return true;
+  };
 
   return [
     ...active
@@ -154,7 +180,9 @@ export function buildAppInboxItems(input: BuildAppInboxInput): InboxItem[] {
       litCandidates,
       projects.map((p) => p.path),
       isWindows,
-    ).map((c): InboxItem => {
+    )
+      .filter((c) => claimScheduledRunOnce(c.scheduleId, c.runId, c.isolationPath))
+      .map((c): InboxItem => {
       const projectName =
         projects.find((p) => samePath(p.path, c.projectRoot, isWindows))?.name ??
         pathBaseName(c.projectRoot);
@@ -181,6 +209,11 @@ export function buildAppInboxItems(input: BuildAppInboxInput): InboxItem[] {
     }),
     ...schedCandidates
       .filter((c) => projects.some((p) => samePath(p.path, c.projectRoot, isWindows)))
+      .filter((c) =>
+        c.kind === "review"
+          ? claimScheduledRunOnce(c.scheduleId, c.runId, c.isolationPath)
+          : true,
+      )
       .map((c): InboxItem => {
         const projectName =
           projects.find((p) => samePath(p.path, c.projectRoot, isWindows))?.name ??
@@ -219,8 +252,10 @@ export function buildAppInboxItems(input: BuildAppInboxInput): InboxItem[] {
         };
       }),
     ...active
-      .filter((w) =>
-        workspaceReviewInboxEligible({
+      .filter(
+        (w) =>
+          !claimedScheduleWorktrees.has(pathKey(w.worktreePath, isWindows)) &&
+          workspaceReviewInboxEligible({
           readyToMerge: health[w.id]?.readyToMerge,
           conflict: health[w.id]?.conflict,
           agentBusy: workspaceAgentBusy(
@@ -303,3 +338,77 @@ export function buildAppInboxItems(input: BuildAppInboxInput): InboxItem[] {
       : []),
   ];
 }
+
+/**
+ * R28（V28A / V28B）：跨主对话回执卡与全局通知收件箱统一去重计数——同一轮定时运行在主对话与通知只计 1 个待办，
+ * 附带计划透明摘要与诊断样本脱敏快照。
+ */
+export function buildUnifiedScheduleTodoAndDiagReport(input: {
+  inboxItems: readonly InboxItem[];
+  mainChatReceiptRunIds: readonly string[];
+  schedules: readonly ScheduleDto[];
+  rawDiagnosticSample?: Record<string, unknown>;
+  now?: Date;
+  timeZone?: string;
+}): {
+  uniqueTodoKeys: string[];
+  scheduleOverviews: ReturnType<typeof describeScheduleExecutionTransparency>[];
+  noRebillOnDuplicateNotification: ReturnType<typeof evaluateScheduleNoAutoRebillGuard>;
+  sanitizedDiagnosticSample: Record<string, unknown>;
+} {
+  const seenRunIds = new Set<string>();
+  const uniqueTodoKeys: string[] = [];
+  const isoToRunId = new Map<string, string>();
+  for (const s of input.schedules) {
+    for (const r of s.history ?? []) {
+      if (r.isolationPath && r.runId) {
+        isoToRunId.set(pathKey(r.isolationPath, false), r.runId);
+        isoToRunId.set(pathKey(r.isolationPath, true), r.runId);
+      }
+    }
+  }
+
+  for (const item of input.inboxItems) {
+    if (item.action.type === "review") {
+      const resolvedRunId =
+        item.action.runId ||
+        (item.action.worktreePath ? isoToRunId.get(pathKey(item.action.worktreePath, false)) : undefined) ||
+        (item.action.worktreePath ? isoToRunId.get(pathKey(item.action.worktreePath, true)) : undefined);
+      if (resolvedRunId) {
+        if (seenRunIds.has(resolvedRunId)) continue;
+        seenRunIds.add(resolvedRunId);
+      }
+    }
+    uniqueTodoKeys.push(item.key);
+  }
+
+  for (const rid of input.mainChatReceiptRunIds) {
+    const clean = rid.trim();
+    if (!clean || seenRunIds.has(clean)) continue;
+    seenRunIds.add(clean);
+    uniqueTodoKeys.push(`main-receipt:${clean}`);
+  }
+
+  const scheduleOverviews = input.schedules.map((s) =>
+    describeScheduleExecutionTransparency(s, {
+      now: input.now,
+      timeZone: input.timeZone,
+    }),
+  );
+
+  const noRebillOnDuplicateNotification = evaluateScheduleNoAutoRebillGuard({
+    trigger: "duplicate_notification",
+    candidateSlotOrRunId: input.mainChatReceiptRunIds[0] ?? "slot-0",
+    alreadyBilledIds: seenRunIds,
+  });
+
+  return {
+    uniqueTodoKeys,
+    scheduleOverviews,
+    noRebillOnDuplicateNotification,
+    sanitizedDiagnosticSample: sanitizeDiagnosticSamplePayload(
+      input.rawDiagnosticSample ?? {},
+    ),
+  };
+}
+

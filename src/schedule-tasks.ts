@@ -351,3 +351,102 @@ export function lastRunAction(r: RunRecordDto): "review" | "process" | null {
   return null;
 }
 
+export interface ScheduleExecutionTransparency {
+  environmentLabel: string;
+  nextRunWithTzLabel: string;
+  catchupRuleLabel: string;
+  feeRuleLabel: string;
+}
+
+/** R28（V28A）：概览与跨项目计划统一标明执行环境、带时区下次时间、睡眠/关机补跑规则与计费方式。 */
+export function describeScheduleExecutionTransparency(
+  s: ScheduleDto,
+  opts?: { now?: Date; timeZone?: string },
+): ScheduleExecutionTransparency {
+  const net = s.grant?.network ?? "academic";
+  const environmentLabel =
+    net === "mesa_only"
+      ? "本机隔离工作树（不访问外部网络）"
+      : net === "open"
+        ? "本机隔离工作树 · 开放网络授权"
+        : "本机隔离工作树 · 仅限学术公开数据源";
+
+  const tz = opts?.timeZone?.trim() || "本地时区";
+  const nextLabel = nextRunLabel(s, opts?.now ?? new Date());
+  const nextRunWithTzLabel = nextLabel ? `${nextLabel}（${tz}）` : "未排期（已停用或仅手动）";
+
+  const skipUnreviewed = s.skipIfUnreviewed !== false;
+  const catchupRuleLabel = skipUnreviewed
+    ? "睡眠或关机漏跑仅补跑最近 1 次；上一轮产物未审阅时跳过不堆叠"
+    : "睡眠或关机漏跑仅补跑最近 1 次；早于最近一次的漏跑仅作记录不补跑";
+
+  const budgetUsd = s.grant?.budgetUsd;
+  const usesAi = Boolean(s.profileId || s.model || s.skill !== "event-log-only");
+  const feeRuleLabel = !usesAi
+    ? "不调用 AI（$0.00）"
+    : typeof budgetUsd === "number" && budgetUsd > 0
+      ? `按所选连接计费（单次花费上限 $${budgetUsd.toFixed(2)}，失败或睡眠不自动重付费）`
+      : "按所选连接计费（失败、断网或重复通知不自动重付费）";
+
+  return {
+    environmentLabel,
+    nextRunWithTzLabel,
+    catchupRuleLabel,
+    feeRuleLabel,
+  };
+}
+
+export type ScheduleAbnormalTrigger =
+  | "sleep_wake"
+  | "network_restored"
+  | "duplicate_notification"
+  | "duplicate_approval"
+  | "background_failed";
+
+/**
+ * R28（V28B）：睡眠唤醒（同一槽位已计费或待审未决）、断网恢复、重复通知、重复审批或后台失败均绝不自动二次计费重跑。
+ */
+export function evaluateScheduleNoAutoRebillGuard(input: {
+  trigger: ScheduleAbnormalTrigger;
+  candidateSlotOrRunId: string;
+  alreadyBilledIds: ReadonlySet<string>;
+  hasUnreviewedPriorRun?: boolean;
+}): {
+  allowPaidLaunch: boolean;
+  extraPaidRuns: 0;
+  reason: string;
+} {
+  if (input.alreadyBilledIds.has(input.candidateSlotOrRunId)) {
+    return {
+      allowPaidLaunch: false,
+      extraPaidRuns: 0,
+      reason: `运行或槽位 ${input.candidateSlotOrRunId} 已执行过，忽略 ${input.trigger}，不重复计费`,
+    };
+  }
+  if (
+    input.trigger === "duplicate_notification" ||
+    input.trigger === "duplicate_approval" ||
+    input.trigger === "background_failed" ||
+    input.trigger === "network_restored"
+  ) {
+    return {
+      allowPaidLaunch: false,
+      extraPaidRuns: 0,
+      reason: `事件 ${input.trigger} 不触发自动重跑计费，保留失败/待处理状态供人工决定`,
+    };
+  }
+  if (input.trigger === "sleep_wake" && input.hasUnreviewedPriorRun) {
+    return {
+      allowPaidLaunch: false,
+      extraPaidRuns: 0,
+      reason: "睡眠唤醒检测到上一轮产物尚未审阅，已按补跑规则跳过且不产生费用",
+    };
+  }
+  return {
+    allowPaidLaunch: false,
+    extraPaidRuns: 0,
+    reason: "未获得新槽位触发许可，不自动扣费运行",
+  };
+}
+
+
