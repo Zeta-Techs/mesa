@@ -527,7 +527,7 @@ fn db_at(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn db() -> Result<Connection, String> {
+pub(crate) fn db() -> Result<Connection, String> {
     db_at(&app_db_path()?)
 }
 
@@ -1118,7 +1118,7 @@ fn purge_project_traces_impl(conn: &Connection, path: &Path) -> Result<String, S
 
 // ===== 档案卡 .ccode/project.toml =====
 
-fn config_path(project: &Path) -> PathBuf {
+pub(crate) fn config_path(project: &Path) -> PathBuf {
     project.join(".ccode").join("project.toml")
 }
 
@@ -2574,7 +2574,8 @@ pub(crate) fn append_project_memory_at(
 #[tauri::command]
 pub async fn read_project_memory(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(crate::sessions::expand_tilde(&path));
+        let raw = PathBuf::from(crate::sessions::expand_tilde(&path));
+        let root = crate::project_memory::lifecycle::resolve_or_keep_project_root(&raw)?;
         crate::project_memory::context_at(&root)
     })
     .await
@@ -4195,6 +4196,16 @@ pub(crate) fn set_session_injection_at(
     let template = template.trim();
     let _guard = project_config_lock(root)?;
     let mut cfg = read_config_at(root).config;
+    if template.is_empty() {
+        if let Some(prev) = cfg
+            .session_injection_template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let _ = crate::project_memory::lifecycle::backup_custom_session_template(root, prev);
+        }
+    }
     cfg.session_injection_mode = if mode == "auto" {
         None
     } else {

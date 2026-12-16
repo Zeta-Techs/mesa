@@ -96,3 +96,234 @@ test("项目知识：新增时依据选填默认人工直接录入；非科研�
     for (const [key, descriptor] of restore) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
   }
 });
+
+test("R10 (V10A/V10B)：待确认提议、冲突并排三选一、6000 字省略明细与撤回影响提示", async () => {
+  const compiled = await build({
+    stdin: {
+      contents: `
+        export {createElement, act} from 'react';
+        export {createRoot} from 'react-dom/client';
+        export {default as Panel} from './src/components/ProjectMemoryPanel';
+        export {default as ProjectInjectionPanel} from './src/components/ProjectInjectionPanel';
+        export * as lifecycle from './src/project-memory-lifecycle';
+      `,
+      resolveDir: process.cwd(),
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  });
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  let disk: any = {
+    revision: "abcdef1234567890",
+    legacyText: "",
+    historyBackupsCount: 2,
+    entries: [
+      {
+        meta: {
+          id: "m-keep",
+          createdAt: "2026-12-16T10:00:00Z",
+          goalName: "已定",
+          sourceVersion: "chat:turn-3",
+          state: "active",
+          replaces: null,
+          reason: "人工确认",
+        },
+        text: "测试时长口径 → 至少 24 小时",
+        stalePaths: [],
+      },
+      {
+        meta: {
+          id: "m-omitted",
+          createdAt: "2026-12-16T09:00:00Z",
+          goalName: "人工维护",
+          sourceVersion: null,
+          state: "active",
+          replaces: null,
+          reason: "早期备注",
+        },
+        text: "补充记录：低温电解液黏度实验仅作附录对照",
+        stalePaths: [],
+      },
+    ],
+    candidates: [
+      {
+        id: "mc-conflict",
+        createdAt: "2026-12-16T11:00:00Z",
+        updatedAt: "2026-12-16T11:00:00Z",
+        text: "测试时长口径 → 放宽至 10 小时",
+        goalName: "已定",
+        scope: "project",
+        sourceLabel: "当前对话",
+        sourceVersion: "chat:turn-8",
+        status: "pending",
+        conflict: {
+          targetKind: "memory",
+          targetId: "m-keep",
+          existingText: "测试时长口径 → 至少 24 小时",
+          existingSource: "项目长期知识（已定 · chat:turn-3）",
+        },
+        affectedArtifacts: ["papers/included.json"],
+      },
+    ],
+  };
+
+  const resolvedCalls: any[] = [];
+  let savedInjection: { mode: string; template: string } | null = null;
+  let backupTpl: string | null = "旧自定义背景模板：{{课题主题}}";
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async (command: string, args: any) => {
+        if (command === "project_memory_read") return disk;
+        if (command === "project_memory_for_ai") {
+          return {
+            revision: disk.revision,
+            included: 1,
+            omitted: 1,
+            stale: 0,
+            omittedIds: ["m-omitted"],
+            omittedItems: [
+              {
+                id: "m-omitted",
+                goalName: "人工维护",
+                preview: "补充记录：低温电解液黏度实验仅作附录对照",
+              },
+            ],
+            lines: ["已定：测试时长口径 → 至少 24 小时（来源版本：chat:turn-3）"],
+          };
+        }
+        if (command === "project_memory_resolve_candidate") {
+          resolvedCalls.push(args.input);
+          disk = { ...disk, revision: "fedcba0987654321", candidates: [] };
+          return {
+            document: disk,
+            candidate: { id: args.input.candidateId, status: "turn_only" },
+            turnOnlyText:
+              args.input.resolution === "this_turn_only" ? args.input.editedText : null,
+            updatedRules: null,
+            affectedArtifacts: ["papers/included.json"],
+          };
+        }
+        if (command === "read_project_config") {
+          return {
+            config: {
+              topic: "HER",
+              settings: ["只写中文"],
+              sessionInjectionMode: savedInjection?.mode ?? "auto",
+              sessionInjectionTemplate: savedInjection?.template ?? "",
+            },
+            warnings: [],
+          };
+        }
+        if (command === "project_get_session_injection_backup") return backupTpl;
+        if (command === "project_set_session_injection") {
+          savedInjection = { mode: args.mode, template: args.template };
+          return null;
+        }
+        throw new Error(`Unexpected IPC: ${command}`);
+      },
+    },
+  });
+
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", compiled.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    mod,
+    mod.exports,
+  );
+  const { createElement: h, act, createRoot, Panel, ProjectInjectionPanel, lifecycle } =
+    mod.exports;
+
+  // 纯逻辑核验：off 模式下六类对话通道均不自动附带项目记忆，显式定时步骤目标不受影响
+  for (const ch of [
+    "normal_session",
+    "main_chat",
+    "aside_chat",
+    "relay_handoff",
+    "independent_review",
+    "project_assistant",
+  ] as const) {
+    assert.equal(lifecycle.channelAutoAttachesProjectMemory(ch, "off"), false, ch);
+  }
+  assert.equal(lifecycle.channelAutoAttachesProjectMemory("scheduled_goal", "off"), true);
+  assert.equal(
+    lifecycle.evaluateLockedRulesBudget(["规则".repeat(2400)]).overBudget,
+    true,
+  );
+
+  let turnOnlyReceived = "";
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(Panel, {
+            projectPath: "/project-a",
+            defaultOpen: true,
+            onTurnOnlyDecision: (txt: string) => {
+              turnOnlyReceived = txt;
+            },
+          }),
+          h(ProjectInjectionPanel, {
+            projectPath: "/project-a",
+            projectName: "HER综述",
+            defaultOpen: true,
+          }),
+        ),
+      ),
+    );
+
+    const text = host.textContent!;
+    assert.match(text, /v-abcdef12/, "显示当前知识短版本号");
+    assert.match(text, /chat:turn-3/, "显示已确认条目来源版本");
+    assert.match(text, /已省略条目：补充记录：低温电解液黏度实验仅作附录对照/, "6000 字截取列出被省略的具体条目");
+    assert.match(text, /新提议（存在冲突）/, "冲突候选并排展示现有决定与新提议");
+    assert.match(text, /papers\/included\.json/, "提示可能受影响的已验收成果位置");
+
+    const turnOnlyBtn = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "仅本轮例外",
+    )!;
+    await act(async () => turnOnlyBtn.click());
+    assert.equal(resolvedCalls.length, 1);
+    assert.equal(resolvedCalls[0].resolution, "this_turn_only");
+    assert.equal(resolvedCalls[0].expectedRevision, "abcdef1234567890");
+    assert.equal(turnOnlyReceived, "测试时长口径 → 放宽至 10 小时");
+
+    // 验证自定义模板备份可一键恢复，且明确区分三类附带来源边界
+    assert.match(host.textContent!, /CLI 自行读取目录规则/);
+    const restoreBtn = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "恢复上次自定义模板",
+    )!;
+    await act(async () => restoreBtn.click());
+    assert.deepEqual(savedInjection, {
+      mode: "custom",
+      template: "旧自定义背景模板：{{课题主题}}",
+    });
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of restore) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

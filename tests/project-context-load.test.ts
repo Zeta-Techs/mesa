@@ -15,12 +15,14 @@ import {
 interface HostState {
   config: Record<string, unknown>;
   failConfig: boolean;
+  failMemory: boolean;
   profile: string;
 }
 
 const state: HostState = {
   config: {},
   failConfig: false,
+  failMemory: false,
   profile: "",
 };
 
@@ -39,10 +41,15 @@ function baseConfig(overrides: Record<string, unknown> = {}) {
 
 async function bundleLoader(): Promise<{
   loadProjectContextPack: (input: Record<string, unknown>) => Promise<string>;
+  loadProjectContextPackDetailed: (input: Record<string, unknown>) => Promise<{
+    text: string;
+    memoryLoadError: string | null;
+    lockedRulesWarning: string | null;
+  }>;
 }> {
   const bundle = await build({
     stdin: {
-      contents: `export {loadProjectContextPack} from './src/project-context-load';`,
+      contents: `export {loadProjectContextPack, loadProjectContextPackDetailed} from './src/project-context-load';`,
       resolveDir: process.cwd(),
       loader: "ts",
     },
@@ -82,6 +89,11 @@ async function bundleLoader(): Promise<{
   );
   return compiled.exports as unknown as {
     loadProjectContextPack: (input: Record<string, unknown>) => Promise<string>;
+    loadProjectContextPackDetailed: (input: Record<string, unknown>) => Promise<{
+      text: string;
+      memoryLoadError: string | null;
+      lockedRulesWarning: string | null;
+    }>;
   };
 }
 
@@ -98,6 +110,7 @@ const host = {
           { name: "README.md", isDir: false },
         ];
       case "read_project_memory":
+        if (state.failMemory) throw new Error("项目知识条目损坏");
         return "记忆内容";
       case "research_profile_context":
         return state.profile;
@@ -233,5 +246,22 @@ test("research profile reaches session and goal packs as its own section after p
     assert.doesNotMatch(await loadProjectContextPack({ ...LOAD_INPUT, kind: "session" }), /研究者档案/);
   } finally {
     state.profile = "";
+  }
+});
+
+test("R10 (V10B)：项目知识读取失败绝不静默伪装为空记忆，超长锁定规则提前给出预算警告", async () => {
+  const { loadProjectContextPackDetailed } = await bundleLoader();
+  state.config = baseConfig({ settings: ["硬性规则".repeat(1200)] });
+  state.failMemory = true;
+  try {
+    const detailed = await loadProjectContextPackDetailed({
+      ...LOAD_INPUT,
+      kind: "session",
+    });
+    assert.match(detailed.memoryLoadError ?? "", /项目知识条目损坏/);
+    assert.match(detailed.text, /项目长期知识读取失败（未按「无记忆」处理/);
+    assert.match(detailed.lockedRulesWarning ?? "", /已超出单次建议预算/);
+  } finally {
+    state.failMemory = false;
   }
 });

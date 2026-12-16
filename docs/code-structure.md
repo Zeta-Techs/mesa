@@ -553,7 +553,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/MobileWorkbenchCard.tsx # 设置 → AI 与 Agent →「手机工作台（端到端加密 PWA）」：127.0.0.1 本机服务开关与预览、Cloudflare Tunnel 一键自动下载与开关 / Tailscale CLI 诊断与手机节点离线提示及专属 HTTPS 端口一键开关 / 自定义 HTTPS 隧道配置、5 分钟一次性二维码配对与最多 8 台设备管理；底部嵌入 GuestSharePanel 管理单项目只读围观链接与批注队列
   components/GuestSharePanel.tsx # 给导师/同门的「只读围观链接」管理段（2026-12-07，嵌于 MobileWorkbenchCard）：创建/撤销单项目带有效期只读链接、一次性展示完整链接、审阅访客批注队列并一键「复制给 AI / 忽略」；纯逻辑在 guest-share.ts
   components/FeishuSettingsCard.tsx # 设置 → AI 与 Agent →「手机上的项目助手（飞书）」：App ID / Secret、打开、立即重连、测试连接、发测试卡片自检、绑定 6 位码倒计时与复制、步骤与目标通知 / 夜间免打扰开关、一键复制权限配置 JSON
-  components/RememberCard.tsx # 项目助手起草的「以后照这样办」：可改，点「记进项目知识」才 project_memory_update add；已记过同一句显示已记下
+  components/RememberCard.tsx # 对话与项目助手起草的「记下这个决定？」卡片（R10）：支持选范围（本项目 / 仅这轮）及「记进项目知识 / 改成项目规则 / 暂不保存」，命中现有规则或记忆冲突时并排展示并提供「从下轮替换 / 仅本轮例外 / 保留原决定」
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
   components/ConsultView.tsx  # 研讨回放（2026-11-11）：useConsult（consult_read + consult-event 事件：started/done/idle 重读、step/text 只更新进行中）；第一轮并排卡片（有人还在答时只写「已答完 · 等其他几家」）、各家结论对照条（原话、不判谁对）、交叉与追问流、点名胶囊输入框；记进项目知识复用 RememberCard，起草派活单经 openAssistant 交给项目助手；MemberAvatar = 成员所选模型的厂商图标
   components/ProjectSettingsHost.tsx # 没有项目页的对话文件夹的项目设置抽屉唯一挂载处（挂 App）：消费 store.projectSettingsReq（侧栏 ⋯「项目设置…」、兜底卡），list_projects 找到项目后开 ProjectSettingsDrawer，对话文件夹多挂「用哪家 Agent」（ProjectAgentsView chatOnly）与「定时任务」（ProjectSchedulesView chatOnly）两节
@@ -579,8 +579,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   ② SettingsRulesSection「AI 规则与项目记忆」（ProjectRulesPanel + ProjectMemoryPanel + ProjectInjectionPanel）+
                              #   ③ children 模式专属（科研的研究流程 + 文献与数据）+
                              #   ④ SettingsRecordsAndManageSection「记录与管理」（只读验收记录 AcceptanceLogList + 研究记录与导出 ResearchRecordPanel + 从 Mesa 移除）（tests/project-settings-drawer-ui.test.ts）
-  components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文）：开启=auto / 关闭=off（兼容盘上旧 custom 提示一键切自动），保存走 project_set_session_injection 单键原子写 + saveChain 串行化
-  components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）——人工新增时确认依据选填（默认「人工直接录入」）、修订/作废必填依据并保留历史、revision 乐观锁；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
+  components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文；R10 补切走前自定义模板自动备份与「恢复上次自定义模板」、锁定规则超预算提示、知识读取失败告警及三类附带边界说明）：保存走 project_set_session_injection 单键原子写 + saveChain 串行化
+  components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）与待确认候选（project_memory_resolve_candidate）——按「本次带入 → 待确认（含并排冲突三选一）→ 已确认 / 需复核 → 历史」分层展示来源版本、6000 字截取被省略条目明细及撤回后需人工复核的已验收成果；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
   components/ProjectRulesPanel.tsx  # 项目设置「规则」面板：待填设定项拆分为独立输入框、隐藏保留科研工具机器键、检测仓库根 AGENTS.md/CLAUDE.md 并提供一键预览；无流程科研与工作项目提供保护路径勾选与项目技能池（编程与有流程科研不展示技能池）（tests/project-rules-panel.test.ts）
   components/ActivityHeatmap.tsx  # 用量页「活跃度」热力图区块（2026-10-12）：真 table role=grid + CSS 格子（几何全在
                              #   App.css .ccode-heat*，档位色 --heat-1..4 令牌）；去年同月 1 日到今天、与 range 解耦；
@@ -1406,9 +1406,10 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                                     # 存进笔记 / 问这段 / 重译 / 重试；译文按段落哈希缓存（内存 + 项目 .ccode/reader-translations/，已存的读完才开翻）（tests/reader-parallel-ui.test.ts）
   acceptance-log.ts          # 验收账本文案：kind → 人话（进主仓 ≠ 科学验收）；acceptanceEntryRow = 设置抽屉验收记录一行
                              #   （lit-watch→文献雷达、版本短号进悬浮、系统备注「定时巡检采纳」不重复；AcceptanceLogList 渲染）
-  project-context-load.ts    # 启动环境说明拼装：读档案卡和顶层目录，失败仍返回能用的短包；
-                             #   session 包按档案卡对话注入配置分叉（off=空串 / 其余=自动生成，兼容旧 custom 模板渲染）；
+  project-context-load.ts    # 启动环境说明拼装：读档案卡和顶层目录（loadProjectContextPack / loadProjectContextPackDetailed）；
+                             #   session 包按档案卡对话注入配置分叉（off=空串 / 其余=自动生成，兼容旧 custom 模板渲染），知识读取失败显式标注不伪装为空记忆，超长锁定规则提前返回预算警告；
                              #   sessionOverride 只给设置面板预览用，开对话一律读盘
+  project-memory-lifecycle.ts # 项目记忆与规则生命周期纯逻辑（R10）：五类信息边界、五段生命周期分组（本次带入/已确认/待确认/需复核/历史）、6000 字截取省略明细、锁定规则预算评估与六类会话通道 off 模式隔离矩阵（tests/project-memory-panel.test.ts）
   step-kind.ts               # 步骤类型（2026-11-06 流程贯通推到全部模板）：stepKind 按技能槽与专属产物归 search / notes / outline / clean / design / experiment / analysis /
                              #   writing / final / other；ROUND_CLAUSE 回头 / 跟进开场话按类补的做法、chainDefaultOff（实验默认不进链）（tests/step-kind.test.ts）
   notes-progress.ts          # 精读进度：notes/index.json 按 reviewStatus=reviewed（旧索引的 done/read 同义）数已写笔记、按 fulltextStatus 分全文/仅摘要，
@@ -1747,8 +1748,9 @@ src-tauri/src/
                              #   commit_bootstrap_at 前调 upgrade_at；新建档案卡 stamp_current。改项目结构必加一级 + tests/fixtures/projects/ 样本
   project_memory.rs          # 项目知识 .ccode/memory.md：结构化块只记人工确认（revision 比对 + active/superseded/revoked 状态机；
                              # 作废/替代条目不注入，Agent 结论不自动采纳；原文历史保留并留备份）；
-                             # knowledge_for_ai = 交给 AI 的唯一一份（已定 / 不做优先、6000 字封顶、omittedIds、待重新确认只汇一句），
+                             # knowledge_for_ai = 交给 AI 的唯一一份（已定 / 不做优先、6000 字封顶、带来源版本与 omittedItems/staleItems 明细、待重新确认只汇一句），
                              # context_at（开对话 / 目标冻结）与 project_memory_for_ai（任务书 / 项目助手 / 设置预览）都走它
+  project_memory/lifecycle.rs # 项目记忆与规则生命周期扩展（R10）：子目录与隔离 Git 工作树按真实路径与 project_id 反查所属主项目根（防同名项目串入）、.ccode/local/memory-candidates.json 待确认提议与记忆/规则双向冲突并排裁决（仅本轮例外/从下轮替换/保留原决定/改成项目规则防双存）、撤回受影响成果只读扫描、自定义背景模板备份恢复与 session_auto_context_allowed
   pty.rs                     # PtyManager：spawn_tracked 公共拉起，agent/shell 复用；pty_shell_busy = 退回的 shell 里有没有命令在跑（unix 前台进程组 / Windows 子进程）；
                              #   开 PTY 用前端传入的 cols/rows（缺省 24×80），避免 resume 先窄后宽把旧帧留进滚动记录；
                              # terminal_link_target = 终端相对路径点击的终审（cwd 拼 + ~ 展开 + 存在性）；

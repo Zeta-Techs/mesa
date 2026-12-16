@@ -5,15 +5,21 @@ import {
   normalizeSessionInjectionMode,
   type SessionInjectionMode,
 } from "../project-context";
-import { loadProjectContextPack } from "../project-context-load";
+import { loadProjectContextPackDetailed } from "../project-context-load";
+import {
+  channelAutoAttachesProjectMemory,
+  CONTEXT_DELIVERY_BOUNDARIES,
+  evaluateLockedRulesBudget,
+} from "../project-memory-lifecycle";
 import type { ProjectConfigReadDto } from "../types";
 import {
   FoldMark,
+  InlineNotice,
   Toggle,
   ghostActionClass,
 } from "./PageFrame";
 
-/** 新对话附带项目背景（原「项目说明」三态模板，2026-11-16 简化为自动开关 + 全文预览）：
+/** 新对话附带项目背景（原「项目说明」三态模板，2026-11-16 简化为自动开关 + 全文预览；R10 补自定义模板备份恢复、规则超限预警与三类附带边界说明）：
  *  在项目里开对话时附在第一句前面的背景说明（目录、课题主题/简介、项目规则、长期知识、已验收成果）。
  *  开启 = 自动按当前数据拼装（首行固定，聊天自动折成「已附项目说明」）；关闭 = 只发用户输入。
  *  开工任务书 / 验收写入 / 编程目标包不受这里控制。 */
@@ -37,6 +43,9 @@ export default function ProjectInjectionPanel({
   const [open, setOpen] = useState(defaultOpen);
   const [mode, setMode] = useState<SessionInjectionMode>("auto");
   const [templateDraft, setTemplateDraft] = useState("");
+  const [backupTemplate, setBackupTemplate] = useState<string | null>(null);
+  const [rulesWarning, setRulesWarning] = useState<string | null>(null);
+  const [memoryLoadWarning, setMemoryLoadWarning] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -52,7 +61,7 @@ export default function ProjectInjectionPanel({
       const seq = ++previewSeqRef.current;
       setPreviewLoading(true);
       try {
-        const value = await loadProjectContextPack({
+        const detailed = await loadProjectContextPackDetailed({
           name: projectName,
           path: projectPath,
           workMode,
@@ -60,7 +69,9 @@ export default function ProjectInjectionPanel({
           sessionOverride: { mode: nextMode, template: nextTemplate },
         });
         if (seq !== previewSeqRef.current) return;
-        setPreview(value);
+        setPreview(detailed.text);
+        setRulesWarning(detailed.lockedRulesWarning);
+        setMemoryLoadWarning(detailed.memoryLoadError);
         setError(null);
       } catch (reason) {
         if (seq !== previewSeqRef.current) return;
@@ -80,7 +91,9 @@ export default function ProjectInjectionPanel({
     touchedRef.current = false;
     invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath })
       .then((read) => {
-        if (stale || touchedRef.current) return;
+        if (stale) return;
+        setRulesWarning(evaluateLockedRulesBudget(read.config.settings).warning);
+        if (touchedRef.current) return;
         setMode(normalizeSessionInjectionMode(read.config.sessionInjectionMode));
         setTemplateDraft(read.config.sessionInjectionTemplate ?? "");
       })
@@ -95,6 +108,19 @@ export default function ProjectInjectionPanel({
       stale = true;
     };
   }, [onError, projectPath]);
+
+  useEffect(() => {
+    if (!open) return;
+    let stale = false;
+    invoke<string | null>("project_get_session_injection_backup", { path: projectPath })
+      .then((bak) => {
+        if (!stale) setBackupTemplate(typeof bak === "string" && bak.trim() ? bak.trim() : null);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [open, projectPath]);
 
   useEffect(() => {
     if (!open || !previewOpen) return;
@@ -131,10 +157,20 @@ export default function ProjectInjectionPanel({
   const summaryLabel = !enabled ? "不附带" : mode === "custom" ? "开启（旧模板）" : "自动附带";
 
   function handleToggle(nextChecked: boolean) {
+    if (mode === "custom" && templateDraft.trim()) {
+      setBackupTemplate(templateDraft.trim());
+    }
     const nextMode: SessionInjectionMode = nextChecked ? "auto" : "off";
     setMode(nextMode);
     setTemplateDraft("");
     save(nextMode, "");
+  }
+
+  function handleRestoreCustomBackup() {
+    if (!backupTemplate) return;
+    setMode("custom");
+    setTemplateDraft(backupTemplate);
+    save("custom", backupTemplate);
   }
 
   return (
@@ -165,7 +201,7 @@ export default function ProjectInjectionPanel({
           </div>
           {mode === "custom" && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md ccode-well px-2.5 py-1.5 text-micro text-l3">
-              <span>当前沿用旧版自定义模板；切换为自动生成可随最新规则与知识实时更新。</span>
+              <span>当前沿用旧版自定义模板；切换为自动生成前会自动备份原模板，随时可恢复。</span>
               <button
                 type="button"
                 className={ghostActionClass}
@@ -175,6 +211,32 @@ export default function ProjectInjectionPanel({
               </button>
             </div>
           )}
+          {mode !== "custom" && backupTemplate && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md ccode-well px-2.5 py-1.5 text-micro text-l3">
+              <span>已备份你此前的自定义背景模板。</span>
+              <button
+                type="button"
+                className={ghostActionClass}
+                onClick={handleRestoreCustomBackup}
+              >
+                恢复上次自定义模板
+              </button>
+            </div>
+          )}
+          {rulesWarning && <InlineNotice tone="warn">{rulesWarning}</InlineNotice>}
+          {memoryLoadWarning && (
+            <InlineNotice tone="err">
+              项目长期知识读取异常（不会按「无记忆」静默略过）：{memoryLoadWarning}
+            </InlineNotice>
+          )}
+          <div className="rounded-md ccode-well px-2.5 py-2 text-micro leading-5 text-l3">
+            {CONTEXT_DELIVERY_BOUNDARIES.map((b) => (
+              <p key={b.source}>
+                <span className="font-medium text-l2">{b.label}：</span>
+                {b.detail}
+              </p>
+            ))}
+          </div>
           <div>
             <div className="flex items-center gap-1">
               <button
@@ -209,7 +271,12 @@ export default function ProjectInjectionPanel({
                   </pre>
                 ) : (
                   <p className="rounded-md ccode-well p-2 text-micro text-l3">
-                    （已关闭：新建对话只发送你输入的内容）
+                    （已关闭：新建对话只发送你输入的内容
+                    {!channelAutoAttachesProjectMemory("normal_session", "off") &&
+                    !channelAutoAttachesProjectMemory("project_assistant", "off")
+                      ? "；普通新会话、侧聊、接力、会审与助手均不自动注入项目背景，主动引用的资料与 CLI 目录规则仍按各自范围生效"
+                      : ""}
+                    ）
                   </p>
                 )}
               </div>

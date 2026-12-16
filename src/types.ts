@@ -1067,19 +1067,70 @@ export interface ProjectMemoryDocumentDto {
   revision: string;
   legacyText: string;
   entries: {
-    meta: { id: string; createdAt: string; goalName: string; state: string; reason: string };
+    meta: {
+      id: string;
+      createdAt: string;
+      goalName: string;
+      sourceVersion?: string | null;
+      state: string;
+      replaces?: string | null;
+      reason: string;
+    };
     text: string;
     stalePaths: string[];
   }[];
+  projectId?: string | null;
+  projectRoot?: string;
+  candidates?: {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    text: string;
+    goalName: string;
+    scope: "project" | "turn_only";
+    sourceLabel: string;
+    sourceVersion?: string | null;
+    status: string;
+    conflict?: {
+      targetKind: "memory" | "rule";
+      targetId: string | null;
+      existingText: string;
+      existingSource: string;
+    } | null;
+    affectedArtifacts?: string[];
+    resolvedReason?: string | null;
+  }[];
+  historyBackupsCount?: number;
+  affectedArtifacts?: string[];
 }
 
 /** 项目知识交给 AI 的那一份（project_memory_for_ai；任务书、开对话、项目助手、设置里的预览同一份） */
 export interface KnowledgeForAiDto {
+  revision?: string;
   lines: string[];
   included: number;
   omitted: number;
   omittedIds: string[];
   stale: number;
+  includedItems?: {
+    id: string;
+    goalName: string;
+    text: string;
+    sourceVersion?: string | null;
+    reason: string;
+    createdAt: string;
+  }[];
+  omittedItems?: {
+    id: string;
+    goalName: string;
+    preview: string;
+  }[];
+  staleItems?: {
+    id: string;
+    goalName: string;
+    preview: string;
+    stalePaths: string[];
+  }[];
 }
 
 /** 人工请求里的一个选项（「A：选项 —— 后果」） */

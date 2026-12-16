@@ -15,6 +15,7 @@ import {
 import { acceptedGoalOutputs, isDeclaredTask } from "./project-tasks";
 import { IS_WINDOWS } from "./hotkeys";
 import { classifyMainChatCliMcp } from "./main-chat-actions";
+import { evaluateLockedRulesBudget } from "./project-memory-lifecycle";
 import { isProjectMainKeyFor } from "./quick-chat";
 import type { ProjectConfigReadDto, ProjectStatusDto, RunDto, SkillDto, TaskDto } from "./types";
 import { openPeerCount } from "./peek";
@@ -52,6 +53,8 @@ async function gatherPack(input: PackRequest) {
   // 对话注入三态只管 session 包（2026-10-16 拍板）；档案卡读不到时按 auto 走现状
   let injectionMode: SessionInjectionMode = "auto";
   let injectionTemplate = "";
+  let configLoadError: string | null = null;
+  let memoryLoadError: string | null = null;
   try {
     const read = await invoke<ProjectConfigReadDto>("read_project_config", {
       path: input.path,
@@ -76,7 +79,8 @@ async function gatherPack(input: PackRequest) {
         ? (read.config.skills ?? [])
         : [];
   } catch (error) {
-    if (isGoal) throw new Error(`无法确认项目规则，未启动：${String(error)}`);
+    configLoadError = String(error);
+    if (isGoal) throw new Error(`无法确认项目规则，未启动：${configLoadError}`);
     /* 普通会话仍可在用户指定目录开始 */
   }
   try {
@@ -91,13 +95,21 @@ async function gatherPack(input: PackRequest) {
   } catch {
     /* 列目录失败时地图为空 */
   }
+  const effectiveSessionMode = input.sessionOverride
+    ? input.sessionOverride.mode
+    : injectionMode;
   let accepted: { name: string; outputs: string[]; note?: string }[] = [];
   let openGoals: string[] = [];
   let memory = "";
-  try {
-    memory = await invoke<string>("read_project_memory", { path: input.path });
-  } catch (error) {
-    if (isGoal) throw new Error(`无法读取项目知识，未启动：${String(error)}`);
+  if (isGoal || effectiveSessionMode !== "off") {
+    try {
+      memory = await invoke<string>("read_project_memory", { path: input.path });
+    } catch (error) {
+      memoryLoadError = String(error);
+      if (isGoal) throw new Error(`无法读取项目知识，未启动：${memoryLoadError}`);
+      // R10：加载失败不等于没有记忆，必须显式标明读取异常，防止把损坏或读取失败静默当作零记忆
+      memory = `- ⚠ 项目长期知识读取失败（未按「无记忆」处理，请先在项目设置「项目长期知识」中核查）：${memoryLoadError}`;
+    }
   }
   // 研究档案（设置里关掉时后端给空串）；读不到只是不带这段
   const profile = await invoke<string>("research_profile_context").catch(() => "");
@@ -197,15 +209,49 @@ async function gatherPack(input: PackRequest) {
     injectionMode = input.sessionOverride.mode;
     injectionTemplate = input.sessionOverride.template.trim();
   }
-  return { isGoal, packInput, injectionMode, injectionTemplate };
+  const lockedRulesBudget = evaluateLockedRulesBudget(settings);
+  return {
+    isGoal,
+    packInput,
+    injectionMode,
+    injectionTemplate,
+    configLoadError,
+    memoryLoadError,
+    lockedRulesWarning: lockedRulesBudget.warning,
+  };
 }
 
-/** 读档案卡和顶层目录，拼启动用的环境说明。失败时仍返回能用的短包。 */
-export async function loadProjectContextPack(input: PackRequest): Promise<string> {
-  const { isGoal, packInput, injectionMode, injectionTemplate } = await gatherPack(input);
+export interface DetailedProjectContextPack {
+  text: string;
+  injectionMode: SessionInjectionMode;
+  configLoadError: string | null;
+  memoryLoadError: string | null;
+  lockedRulesWarning: string | null;
+}
+
+export async function loadProjectContextPackDetailed(
+  input: PackRequest,
+): Promise<DetailedProjectContextPack> {
+  const {
+    isGoal,
+    packInput,
+    injectionMode,
+    injectionTemplate,
+    configLoadError,
+    memoryLoadError,
+    lockedRulesWarning,
+  } = await gatherPack(input);
   // 对话注入三态：off = 不注入；custom = 按模板（空模板 fail-open 回自动）。
   // goal 包（开工任务书/验收后写入/编程车道目标）不经过这里，保持验收合同行。
-  if (!isGoal && injectionMode === "off") return "";
+  if (!isGoal && injectionMode === "off") {
+    return {
+      text: "",
+      injectionMode,
+      configLoadError,
+      memoryLoadError,
+      lockedRulesWarning,
+    };
+  }
   const basePack =
     !isGoal && injectionMode === "custom" && injectionTemplate
       ? renderSessionInjection(injectionTemplate, packInput)
@@ -220,7 +266,13 @@ export async function loadProjectContextPack(input: PackRequest): Promise<string
         isProjectMainKeyFor(input.reuseKey, input.path, IS_WINDOWS),
     );
   if (!isResearchMainChat) {
-    return basePack;
+    return {
+      text: basePack,
+      injectionMode,
+      configLoadError,
+      memoryLoadError,
+      lockedRulesWarning,
+    };
   }
 
   const cliMode = classifyMainChatCliMcp(input.agentId ?? "", Boolean(input.native));
@@ -230,6 +282,22 @@ export async function loadProjectContextPack(input: PackRequest): Promise<string
     native: cliMode === "acp_session_mcp" || Boolean(input.native),
   }).catch(() => null);
   const trimmedProgress = typeof mainProgress === "string" ? mainProgress.trim() : "";
-  if (!trimmedProgress) return basePack;
-  return basePack ? `${basePack}\n\n${trimmedProgress}` : trimmedProgress;
+  const text = !trimmedProgress
+    ? basePack
+    : basePack
+      ? `${basePack}\n\n${trimmedProgress}`
+      : trimmedProgress;
+  return {
+    text,
+    injectionMode,
+    configLoadError,
+    memoryLoadError,
+    lockedRulesWarning,
+  };
+}
+
+/** 读档案卡和顶层目录，拼启动用的环境说明。失败时仍返回能用的短包。 */
+export async function loadProjectContextPack(input: PackRequest): Promise<string> {
+  const detailed = await loadProjectContextPackDetailed(input);
+  return detailed.text;
 }
