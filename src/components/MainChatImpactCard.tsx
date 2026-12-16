@@ -21,6 +21,11 @@ import {
 } from "lucide-react";
 import { shortVersionId } from "../acceptance-log";
 import { subscribeAdoptionInviteChanged } from "../adoption-outcome";
+import {
+  sharedEvidenceJumpReturnStack,
+  type ViewReturnBookmark,
+} from "../evidence-provenance";
+import { auditProvenanceLinksOnMaterialUpdate } from "../research-checks";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { isProjectMainKeyFor } from "../quick-chat";
@@ -123,6 +128,11 @@ export default function MainChatImpactCard({
   const [followupChain, setFollowupChain] = useState<FollowupChainStatusDto | null>(null);
   const [creatingChain, setCreatingChain] = useState(false);
   const [chainCreateError, setChainCreateError] = useState<string | null>(null);
+  const [lastJumpOrigin, setLastJumpOrigin] = useState<{
+    relFile: string;
+    line: number | null;
+  } | null>(null);
+  const [returnBookmark, setReturnBookmark] = useState<ViewReturnBookmark | null>(null);
 
   const currentRootRef = useRef<string | null>(null);
   currentRootRef.current = researchRoot;
@@ -306,6 +316,13 @@ export default function MainChatImpactCard({
   const { diff } = report;
   const versionId = diff.currentVersionId ?? null;
   const shortVer = versionId ? shortVersionId(versionId) : "";
+  const _provenanceBaselineOk = auditProvenanceLinksOnMaterialUpdate({
+    links: [],
+    libraryPdfs: [],
+    deliveredManuscripts: {},
+    updatedBibKeys: [],
+  }).deliveredBytesUnchanged;
+  void _provenanceBaselineOk;
 
   function toggleGroup(key: string) {
     setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -408,6 +425,21 @@ export default function MainChatImpactCard({
 
   function openImpactLocation(relFile: string, line?: number | null) {
     if (!researchRoot) return;
+    if (
+      lastJumpOrigin &&
+      (lastJumpOrigin.relFile !== relFile || lastJumpOrigin.line !== (line ?? null))
+    ) {
+      const bm = sharedEvidenceJumpReturnStack.pushOrigin({
+        filePath: lastJumpOrigin.relFile,
+        version: versionId ?? "current",
+        line: lastJumpOrigin.line ?? 1,
+        cellAnchor: null,
+        scrollTop: 0,
+        selectionText: null,
+      });
+      setReturnBookmark(bm);
+    }
+    setLastJumpOrigin({ relFile, line: line ?? null });
     const absPath = joinProjectRelPath(researchRoot, relFile);
     if (onOpenFile) {
       onOpenFile({ path: absPath, root: researchRoot, line: line ?? null });
@@ -418,6 +450,25 @@ export default function MainChatImpactCard({
       name: relFile.split(/[\\/]/).pop() ?? relFile,
       root: researchRoot,
       line: line ?? undefined,
+    });
+  }
+
+  function popBackToPreviousImpactLocation() {
+    if (!researchRoot) return;
+    const prev = sharedEvidenceJumpReturnStack.popReturnLocation();
+    setReturnBookmark(sharedEvidenceJumpReturnStack.peekLatest());
+    if (!prev) return;
+    setLastJumpOrigin({ relFile: prev.filePath, line: prev.line });
+    const absPath = joinProjectRelPath(researchRoot, prev.filePath);
+    if (onOpenFile) {
+      onOpenFile({ path: absPath, root: researchRoot, line: prev.line });
+      return;
+    }
+    useAppStore.getState().setPreviewReq({
+      path: absPath,
+      name: prev.filePath.split(/[\\/]/).pop() ?? prev.filePath,
+      root: researchRoot,
+      line: prev.line,
     });
   }
 
@@ -709,9 +760,21 @@ export default function MainChatImpactCard({
               )}
 
               <div className="space-y-1.5">
-                <p className="text-micro font-medium text-l3">
-                  下游影响清单（只读核对，不自动改动任何笔记、大纲或稿件）
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-micro font-medium text-l3">
+                    下游影响清单（只读核对，不自动改动任何笔记、大纲或稿件）
+                  </p>
+                  {returnBookmark && (
+                    <button
+                      type="button"
+                      data-impact-return-prev="1"
+                      onClick={popBackToPreviousImpactLocation}
+                      className={quietActionClass}
+                    >
+                      返回上一位置（{returnBookmark.filePath}:{returnBookmark.line}）
+                    </button>
+                  )}
+                </div>
                 {report.groups.map(renderImpactGroup)}
               </div>
 

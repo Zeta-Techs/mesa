@@ -4,6 +4,17 @@
  * blocked 是机器确定有问题；needs_human 要人看。这里不做任何汇总打分、不把待你判断折进通过。
  */
 
+import {
+  createEvidenceProvenanceRegistry,
+  EVIDENCE_DEPTH_LABELS,
+  evaluateEvidenceProvenanceFreshness,
+  planNewMaterialArrivalWithoutAutoRewrite,
+  type EvidenceDepthLevel,
+  type EvidenceFreshnessVerdict,
+  type LibraryPdfAssetSnapshot,
+  type ProvenanceLinkRecord,
+} from "./evidence-provenance.ts";
+
 export type CheckStatus = "passed" | "blocked" | "needs_human";
 export type CheckTrustLevel = "ai_self_check" | "mesa_verified";
 
@@ -13,7 +24,14 @@ export interface CheckItem {
   status: CheckStatus;
   title: string;
   target?: { file: string; line?: number };
-  evidence?: { source?: string; quote?: string; page?: number; detail?: string };
+  evidence?: {
+    source?: string;
+    quote?: string;
+    page?: number;
+    detail?: string;
+    depth?: EvidenceDepthLevel;
+    boundVersion?: string;
+  };
   checker?: string;
   at?: string;
   /** R05：工作区 `.ccode/checks/*.jsonl` 统一标为 `"ai_self_check"`；仅 Mesa 独立核对为 `"mesa_verified"` */
@@ -139,6 +157,9 @@ export function checkConsultSeed(item: CheckItem): { question: string; materials
   if (quote) lines.push(`原文摘录：${quote}`);
   if (item.evidence?.detail) lines.push(`说明：${item.evidence.detail}`);
   if (item.evidence?.source) lines.push(`来源：${item.evidence.source}`);
+  if (item.evidence?.depth) {
+    lines.push(`证据深度：${EVIDENCE_DEPTH_LABELS[item.evidence.depth]}`);
+  }
   lines.push("", "这一处的论断有没有被摘录或原文撑住？要不要改、怎么改？各自说理由；判断由我来定。");
   const materials: { path: string; range: string }[] = [];
   const file = item.target?.file?.trim();
@@ -149,4 +170,38 @@ export function checkConsultSeed(item: CheckItem): { question: string; materials
   const src = item.evidence?.source?.trim();
   if (src && /\.[A-Za-z0-9]{1,8}$/.test(src) && !/^[a-z]+:\/\//i.test(src) && src !== file) materials.push({ path: src, range: "" });
   return { question: lines.join("\n"), materials };
+}
+
+/** R27：核对单条证据绑定版本、同名 PDF、缺页与仅摘要越界，并在新材料到达时保持正式稿零自动改写。 */
+export function auditProvenanceLinksOnMaterialUpdate(input: {
+  links: readonly ProvenanceLinkRecord[];
+  libraryPdfs: readonly LibraryPdfAssetSnapshot[];
+  deliveredManuscripts: Readonly<Record<string, string>>;
+  updatedBibKeys: readonly string[];
+  isWindows?: boolean;
+}): {
+  verdicts: { linkId: string; verdict: EvidenceFreshnessVerdict }[];
+  affectedAnchorIds: string[];
+  deliveredBytesUnchanged: true;
+} {
+  const reg = createEvidenceProvenanceRegistry();
+  for (const l of input.links) reg.registerLink(l);
+  const verdicts = input.links.map((link) => ({
+    linkId: link.linkId,
+    verdict: evaluateEvidenceProvenanceFreshness({
+      link,
+      libraryPdfs: input.libraryPdfs,
+      isWindows: input.isWindows,
+    }),
+  }));
+  const impact = planNewMaterialArrivalWithoutAutoRewrite({
+    deliveredManuscripts: input.deliveredManuscripts,
+    registry: reg,
+    updatedBibKeys: input.updatedBibKeys,
+  });
+  return {
+    verdicts,
+    affectedAnchorIds: impact.affectedAnchors.map((a) => a.anchorId),
+    deliveredBytesUnchanged: impact.deliveredBytesUnchanged,
+  };
 }
