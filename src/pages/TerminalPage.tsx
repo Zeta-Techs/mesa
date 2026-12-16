@@ -235,6 +235,8 @@ import type { PdfActionResult } from "../components/PdfPreview";
 import { FileVersionsButton } from "../components/FileVersions";
 import { FileVersionsPanel } from "../components/FileVersions";
 import { useProjectPeerCoord } from "../components/useProjectPeerCoord";
+import CollabMenuButton from "../components/CollabMenuButton";
+import { UndeliveredMessagesBanner } from "../components/IndependentReviewPanel";
 import {
   TerminalView,
   agentLabel,
@@ -5044,9 +5046,15 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 ]
               : []),
             {
-              label: collabDesk.inCurrentScope ? "重新配置协作桌…" : "多栏协作桌…",
+              label: "独立会审…",
               icon: Columns3,
-              title: "并排开 2～3 个完整独立对话（各自完整输入框）并支持跨栏指挥",
+              title: "默认一位主持 + 两位固定只读评审，首轮盲审隔离互不可见",
+              onSelect: () => collabDesk.openPrimaryActionModal("independent-review"),
+            },
+            {
+              label: collabDesk.inCurrentScope ? "协作预设与常用桌…" : "多栏协作预设…",
+              icon: Columns3,
+              title: "查看预设编队与常用协作桌配置",
               onSelect: () => setDeskLauncherOpen(true),
             },
             ...(collabDesk.inCurrentScope
@@ -5145,27 +5153,28 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                data-desk-open-btn="1"
-                onClick={() => {
+              <CollabMenuButton
+                inCurrentScope={collabDesk.inCurrentScope}
+                visiblePaneCount={visiblePaneIds.length}
+                memberCount={collabDesk.memberPaneIds.length}
+                maxVisiblePanes={
+                  computeSpaceLayout({
+                    viewportWidth: window.innerWidth,
+                    rightPaneOpen: rightOpen,
+                    memberCount: collabDesk.memberPaneIds.length,
+                  }).maxVisiblePanes
+                }
+                reviewRecordCount={collabDesk.reviewRecordCount}
+                activeReviewStageLabel={collabDesk.activeReviewStageLabel}
+                onBeforeOpen={() => {
                   setOverviewAnchor(null);
                   setHeadMenu(null);
-                  setDeskLauncherOpen(true);
                 }}
-                aria-pressed={collabDesk.inCurrentScope}
-                title={
-                  collabDesk.inCurrentScope
-                    ? `多栏协作桌（当前可见 ${visiblePaneIds.length} 栏 / 共 ${collabDesk.memberPaneIds.length} 位成员 / 建议上限 ${computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes} 栏）· 点击加栏或调整配置`
-                    : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
-                }
-                aria-label="多栏协作桌"
-                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  collabDesk.inCurrentScope ? "bg-seg-sel text-cta" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <Columns3 size={15} strokeWidth={1.6} aria-hidden="true" />
-              </button>
+                onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
+                onOpenPresetsLauncher={() => setDeskLauncherOpen(true)}
+                onOpenReviewPanel={collabDesk.openReviewPanel}
+                onExitDesk={collabDesk.requestExitDesk}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -5341,6 +5350,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           );
         })()}
         {collabDesk.barNode}
+        <UndeliveredMessagesBanner
+          records={peerCoord.undeliveredMails}
+          onDismiss={peerCoord.dismissUndeliveredMail}
+        />
         <WorkspaceFlowStrip
           cwd={resolvedProjectRoot}
           turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}

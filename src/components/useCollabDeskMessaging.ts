@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   type Dispatch,
   type MutableRefObject,
@@ -9,10 +10,12 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { IS_WINDOWS } from "../hotkeys";
+import type { DeskPaneGitStat } from "../collab-desk-layout";
 import type { SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildPaneRoleBriefing,
   countAssistantReplies,
+  DEFAULT_DESK_MAX_ROUNDS,
   DESK_AUTO_REPLY_DEBOUNCE_MS,
   extractLatestAssistantReply,
   formatDeskAutoReplyMessage,
@@ -21,6 +24,7 @@ import {
   formatIncomingDeskMessage,
   type DeskActiveDelivery,
   type DeskHistoryEntry,
+  type DeskMode,
   type DeskPaneConfig,
   type DeskPaneSnapshot,
   type DeskPendingDelivery,
@@ -28,7 +32,12 @@ import {
   type DeskQuestionLateAnswerPayload,
   type DeskReplyItem,
   type DeskReplyReadyPayload,
+  type DeskStateSnapshot,
 } from "../collab-desk";
+import {
+  markUnifiedDeliveryOutcome,
+  type UnifiedMessageRecordDto,
+} from "../independent-review";
 
 /**
  * 多栏协作桌跨栏消息投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook
@@ -55,6 +64,7 @@ export function useCollabDeskMessaging({
   setHistory,
   setRoundCount,
   setStatRefreshSeq,
+  onDeliveryOutcome,
   toast,
 }: {
   deskActive: boolean;
@@ -77,8 +87,10 @@ export function useCollabDeskMessaging({
   setHistory: Dispatch<SetStateAction<DeskHistoryEntry[]>>;
   setRoundCount: Dispatch<SetStateAction<number>>;
   setStatRefreshSeq: Dispatch<SetStateAction<number>>;
+  onDeliveryOutcome?: (record: UnifiedMessageRecordDto) => void;
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
+  const dispatchedMsgIdsRef = useRef<Set<string>>(new Set());
   const deliveredReplyIdsRef = useRef<Set<string>>(new Set());
   const replyBufferRef = useRef<Map<string, { batch?: string | null; items: DeskReplyItem[] }>>(
     new Map(),
@@ -94,12 +106,18 @@ export function useCollabDeskMessaging({
   }, []);
 
   const resetDeliveredReplies = useCallback(() => {
+    dispatchedMsgIdsRef.current.clear();
     deliveredReplyIdsRef.current.clear();
     clearReplyBuffers();
   }, [clearReplyBuffers]);
 
   const dispatchToTarget = useCallback(
-    (ev: DeskPendingDelivery) => {
+    (ev: DeskPendingDelivery & { messageId?: string }) => {
+      const msgKey = (ev.messageId ?? ev.deliveryId ?? "").trim();
+      if (msgKey) {
+        if (dispatchedMsgIdsRef.current.has(msgKey)) return;
+        dispatchedMsgIdsRef.current.add(msgKey);
+      }
       setPendingDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
       setRoundCount((c) => Math.max(c, ev.roundNumber));
 
@@ -141,22 +159,70 @@ export function useCollabDeskMessaging({
         roleBriefedRef.current.add(ev.targetTabId);
         payloadToSend = `${buildPaneRoleBriefing(ev.targetAlias, targetMeta.roleInstruction)}${formatted}`;
       }
+      const fallbackMeta: UnifiedMessageRecordDto | null = msgKey
+        ? {
+            messageId: msgKey,
+            deskId: ev.deskId || deskIdRef.current,
+            fromSession: ev.fromTabId,
+            fromTabId: ev.fromTabId,
+            fromLabel: ev.fromAlias,
+            toSession: ev.targetTabId,
+            toTabId: ev.targetTabId,
+            toLabel: ev.targetAlias,
+            channel: "desk",
+            status: "pending_approval",
+            textPreview: ev.message.slice(0, 200),
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }
+        : null;
       void sendRawRef.current(ev.targetTabId, payloadToSend).then((err) => {
         if (err) {
           setActiveDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
+          const failReason = `目标栏「${ev.targetAlias}」未能接收消息：${err}`;
+          if (msgKey) {
+            void markUnifiedDeliveryOutcome(msgKey, "undelivered", failReason, fallbackMeta)
+              .then((rec) => {
+                if (rec && rec.messageId) onDeliveryOutcome?.(rec);
+                else if (fallbackMeta) {
+                  onDeliveryOutcome?.({
+                    ...fallbackMeta,
+                    status: "undelivered",
+                    failureReason: failReason,
+                  });
+                }
+              })
+              .catch(() => {
+                if (fallbackMeta) {
+                  onDeliveryOutcome?.({
+                    ...fallbackMeta,
+                    status: "undelivered",
+                    failureReason: failReason,
+                  });
+                }
+              });
+          }
           if (shouldTrack && !completedIdsRef.current.has(ev.deliveryId)) {
             completedIdsRef.current.add(ev.deliveryId);
             void invoke("desk_complete_delivery", {
               deliveryId: ev.deliveryId,
               replyText: "",
-              error: `目标栏「${ev.targetAlias}」未能接收消息：${err}`,
+              error: failReason,
             }).catch(() => {});
           }
+        } else if (msgKey) {
+          void markUnifiedDeliveryOutcome(msgKey, "delivered", null, fallbackMeta)
+            .then((rec) => {
+              if (rec && rec.messageId) onDeliveryOutcome?.(rec);
+            })
+            .catch(() => {});
         }
       });
     },
     [
       completedIdsRef,
+      deskIdRef,
+      onDeliveryOutcome,
       paneMetaRef,
       roleBriefedRef,
       sendRawRef,
@@ -390,4 +456,168 @@ export function useCollabDeskMessaging({
     clearReplyBuffers,
     resetDeliveredReplies,
   };
+}
+
+/** 将最新协作桌快照同步到 Rust `desk_broker.rs`，并刷回各栏分支、改动统计与累计 API 花费 */
+export function useCollabDeskBrokerSync({
+  deskActive,
+  deskId,
+  mode,
+  allowAllCommand,
+  paused,
+  roundCount,
+  maxRounds,
+  budgetUsd,
+  statRefreshSeq,
+  fsChangeTick,
+  paneSnapshots,
+  paneSnapshotsRef,
+  syncRevisionRef,
+  setDeskCostUsd,
+  setAutoBranches,
+  setPaneStats,
+}: {
+  deskActive: boolean;
+  deskId: string;
+  mode: DeskMode;
+  allowAllCommand: boolean;
+  paused: boolean;
+  roundCount: number;
+  maxRounds: number;
+  budgetUsd: number | null;
+  statRefreshSeq: number;
+  fsChangeTick: number;
+  paneSnapshots: readonly DeskPaneSnapshot[];
+  paneSnapshotsRef: MutableRefObject<DeskPaneSnapshot[]>;
+  syncRevisionRef: MutableRefObject<number>;
+  setDeskCostUsd: Dispatch<SetStateAction<number | null>>;
+  setAutoBranches: Dispatch<SetStateAction<Record<string, string>>>;
+  setPaneStats: Dispatch<SetStateAction<Record<string, DeskPaneGitStat>>>;
+}) {
+  const syncSignature = useMemo(() => {
+    if (!deskActive) return "inactive";
+    return JSON.stringify({
+      deskId,
+      mode,
+      allowAllCommand,
+      paused,
+      roundCount,
+      maxRounds,
+      budgetUsd,
+      statRefreshSeq,
+      fsChangeTick,
+      panes: paneSnapshots.map((p) => [
+        p.tabId,
+        p.alias,
+        p.canCommand,
+        p.blindReviewRound,
+        p.blindSubmitted,
+        p.agentId,
+        p.model,
+        p.cwd,
+        p.branch,
+        p.permissionTier,
+        p.visible,
+        p.runId,
+        p.generation,
+        p.grantRevision,
+        p.reviewReadonly,
+        p.nativeMode,
+        p.isolatedWorktree,
+        p.profileId,
+        p.sessionId,
+        p.quotaBlocked,
+        p.running,
+        p.busy,
+        p.awaitingConfirm,
+        p.busy ? -1 : p.lastReply.length,
+      ]),
+    });
+  }, [
+    deskActive,
+    deskId,
+    mode,
+    allowAllCommand,
+    paused,
+    roundCount,
+    maxRounds,
+    budgetUsd,
+    statRefreshSeq,
+    fsChangeTick,
+    paneSnapshots,
+  ]);
+
+  useEffect(() => {
+    const state: DeskStateSnapshot = deskActive
+      ? {
+          active: true,
+          deskId,
+          mode,
+          allowAllCommand,
+          paused,
+          roundCount,
+          maxRounds,
+          budgetUsd,
+          syncRevision: ++syncRevisionRef.current,
+          panes: paneSnapshotsRef.current,
+        }
+      : {
+          active: false,
+          deskId: "",
+          mode: "confirm",
+          allowAllCommand: false,
+          paused: false,
+          roundCount: 0,
+          maxRounds: DEFAULT_DESK_MAX_ROUNDS,
+          syncRevision: ++syncRevisionRef.current,
+          panes: [],
+        };
+    const delay = deskActive ? 160 : 0;
+    const t = window.setTimeout(() => {
+      void invoke<{
+        paneBranches?: Record<string, string>;
+        paneStats?: Record<string, DeskPaneGitStat>;
+        costUsd?: number | null;
+      }>("desk_sync_state", { state })
+        .then((info) => {
+          if (!deskActive) return;
+          setDeskCostUsd(
+            typeof info?.costUsd === "number" && info.costUsd > 0 ? info.costUsd : null,
+          );
+          const map = info?.paneBranches;
+          if (map) {
+            setAutoBranches((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const [k, v] of Object.entries(map)) {
+                if (v && next[k] !== v) {
+                  next[k] = v;
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
+          if (info?.paneStats) {
+            const nextStats = info.paneStats;
+            setPaneStats((prev) => {
+              const prevKeys = Object.keys(prev);
+              const nextKeys = Object.keys(nextStats);
+              if (
+                prevKeys.length === nextKeys.length &&
+                nextKeys.every(
+                  (k) => prev[k]?.add === nextStats[k]?.add && prev[k]?.del === nextStats[k]?.del,
+                )
+              ) {
+                return prev;
+              }
+              return nextStats;
+            });
+          }
+        })
+        .catch(() => {});
+    }, delay);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncSignature]);
 }

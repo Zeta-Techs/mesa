@@ -587,9 +587,13 @@ export function buildDeskPaneSnapshots(input: {
   tabs: readonly DeskSnapshotTabInput[];
   statuses: Record<string, DeskSnapshotStatusInput | undefined>;
   sessionByTab: Record<string, DeskSnapshotSessionInput | undefined>;
-  paneMeta: Record<string, Omit<DeskPaneConfig, "tabId"> | undefined>;
+  paneMeta: Record<
+    string,
+    (Omit<DeskPaneConfig, "tabId"> & { blindReviewId?: string | null }) | undefined
+  >;
   autoBranches: Record<string, string | undefined>;
   grants: Record<string, DeskSavedGrant | undefined>;
+  submittedReviewerTabIds?: ReadonlySet<string>;
 }): DeskPaneSnapshot[] {
   if (!input.deskActive) return [];
   const seenAliases: string[] = [];
@@ -649,18 +653,23 @@ export function buildDeskPaneSnapshots(input: {
       connIssue: sess?.connIssue ?? null,
       quotaLimitHint: sess?.quotaLimitHint ?? null,
     });
+    const explicitReviewId = meta?.blindReviewId?.trim() || null;
+    const isIndependentReviewer = Boolean(explicitReviewId);
+    const effectivePermissionTier = isIndependentReviewer ? "discuss" : permissionTier;
     return {
       tabId: tid,
       alias,
-      canCommand: !meta?.blind && (meta?.canCommand ?? idx === 0),
-      blindReviewRound: meta?.blind ? input.deskId : null,
-      blindSubmitted: Boolean(meta?.blind && input.blindRevealed),
+      canCommand: !meta?.blind && !isIndependentReviewer && (meta?.canCommand ?? idx === 0),
+      blindReviewRound: explicitReviewId ?? (meta?.blind ? input.deskId : null),
+      blindSubmitted: isIndependentReviewer
+        ? Boolean(input.submittedReviewerTabIds?.has(tid))
+        : Boolean(meta?.blind && input.blindRevealed),
       agentId,
       model,
       effort: sess?.launchPick?.effort ?? tab?.effort ?? null,
       cwd,
       branch,
-      permissionTier,
+      permissionTier: effectivePermissionTier,
       nativeMode,
       isolatedWorktree,
       profileId,

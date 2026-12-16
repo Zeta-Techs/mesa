@@ -12,6 +12,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Scale,
   ShieldCheck,
   SlidersHorizontal,
   Square,
@@ -31,6 +32,12 @@ import {
   type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
+import { UndeliveredMessagesBanner } from "./IndependentReviewPanel";
+import {
+  reviewStageLabel,
+  type IndependentReviewRecordDto,
+  type UnifiedMessageRecordDto,
+} from "../independent-review";
 import { buildBlindComparisonCard, type BlindReviewEntry, type SpaceViewMode } from "../space-layout";
 
 export interface DeskHiddenMemberItem {
@@ -57,6 +64,10 @@ export default function CollabDeskBar({
   blindRevealed = false,
   onRevealBlind,
   singleModelWarning = false,
+  activeReview = null,
+  onOpenReviewPanel,
+  undeliveredRecords = [],
+  onDismissUndelivered,
   onToggleViewMode,
   onChangeViewMode,
   onSelectHiddenMember,
@@ -98,6 +109,10 @@ export default function CollabDeskBar({
   blindRevealed?: boolean;
   onRevealBlind?: () => void;
   singleModelWarning?: boolean;
+  activeReview?: IndependentReviewRecordDto | null;
+  onOpenReviewPanel?: () => void;
+  undeliveredRecords?: readonly UnifiedMessageRecordDto[];
+  onDismissUndelivered?: (messageId: string) => void;
   onToggleViewMode?: () => void;
   onChangeViewMode?: (mode: SpaceViewMode) => void;
   onSelectHiddenMember?: (tabId: string) => void;
@@ -221,7 +236,30 @@ export default function CollabDeskBar({
             )}
           </div>
         )}
-        {blindEntries.length > 0 && (() => {
+        {activeReview ? (() => {
+          const submittedCount = activeReview.ledger.filter((e) => e.status === "submitted").length;
+          const totalReviewers = activeReview.members.filter((m) => m.role === "reviewer").length;
+          const isLimited = Boolean(activeReview.outcome?.isLimitedOpinion);
+          return (
+            <button
+              type="button"
+              data-desk-active-review={activeReview.reviewId}
+              onClick={() => onOpenReviewPanel?.()}
+              title="点击查看独立会审意见台账、授权推进阶段或查阅结构化结果"
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium transition-colors ${
+                isLimited
+                  ? "border-warn-bd/70 bg-warn-bg/60 text-warn-text hover:brightness-105"
+                  : "border-cta/45 bg-cta/12 text-cta hover:bg-cta/18"
+              }`}
+            >
+              <Scale size={11} strokeWidth={1.9} aria-hidden="true" />
+              <span>
+                独立会审 · {isLimited ? "有限意见" : reviewStageLabel(activeReview.stage)}（
+                {submittedCount}/{totalReviewers}）
+              </span>
+            </button>
+          );
+        })() : blindEntries.length > 0 && (() => {
           const card = buildBlindComparisonCard(blindEntries);
           return (
             <>
@@ -242,7 +280,9 @@ export default function CollabDeskBar({
             </>
           );
         })()}
-        {singleModelWarning && <span className="text-micro text-warn-text">单模型降级提醒：盲审两席使用同一家 CLI</span>}
+        {(singleModelWarning || activeReview?.singleVendorWarning) && (
+          <span className="text-micro text-warn-text">单模型降级提醒：盲审两席使用同一家 CLI</span>
+        )}
         {paused ? (
           <span className="rounded-full border border-warn-bd/60 bg-warn-bg/50 px-2 py-0.5 text-micro text-warn-text">
             已暂停
@@ -619,6 +659,14 @@ export default function CollabDeskBar({
               <span>忽略清理</span>
             </button>
           )}
+        </div>
+      )}
+      {undeliveredRecords.length > 0 && (
+        <div className="basis-full">
+          <UndeliveredMessagesBanner
+            records={undeliveredRecords}
+            onDismiss={onDismissUndelivered}
+          />
         </div>
       )}
     </div>

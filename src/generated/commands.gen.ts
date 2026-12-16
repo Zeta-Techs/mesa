@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 793 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 803 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -349,6 +349,12 @@ export type MesaCommandName =
   | "import_skills_from_dir"
   | "import_skills_from_github"
   | "import_skills_from_zip"
+  | "independent_review_advance_stage"
+  | "independent_review_check_forward"
+  | "independent_review_create"
+  | "independent_review_list"
+  | "independent_review_record_submission"
+  | "independent_review_save_outcome"
   | "inspect_step_inputs"
   | "inst_browser_cancel"
   | "inst_browser_open"
@@ -733,6 +739,10 @@ export type MesaCommandName =
   | "top_sessions"
   | "unbind_split_merge"
   | "undo_task_draft"
+  | "unified_delivery_list"
+  | "unified_delivery_mark_outcome"
+  | "unified_delivery_send"
+  | "unified_delivery_withdraw"
   | "uninstall_mesa"
   | "unpin_session"
   | "unwatch_dir"

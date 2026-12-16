@@ -219,8 +219,13 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：按 tabId 查找成员快照渲染栏头与状态竖条、核对待放行接收会话代次、实时同步全桌快照到 Rust `desk_broker.rs`、监听跨栏事件投递真实会话并在完工后回传回复（tests/research-collab-desk-layout-ui.test.ts）
   components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局及隐藏成员聚焦唤醒子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskLayout.ts # 协作桌成员名单与窗口自适应布局同步子 Hook（T15，自 useCollabDesk.tsx 拆出）：接入 computeSpaceLayout 与窗口宽度监听派生可见栏数与「另有 N 位」隐藏成员，维护项目作用域隔离与真实成员持久化，执行纯粹的结束协作、调换列序与显式加入/移出（tests/research-collab-desk-layout-ui.test.ts）
-  components/useCollabDeskMessaging.ts # 协作桌跨栏投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDeskMessaging.ts # 协作桌快照同步（useCollabDeskBrokerSync）、跨栏投递去重、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
+  independent-review.ts      # 独立会审与跨会话统一送达纯逻辑与类型契约（T16a）：项目内候选对话过滤（默认锚定当前主对话、不预勾其他项目）、异构厂商双只读评审选型与单模型降级提醒、20 轮上限钳制、首轮盲审与模型邀请提示词构造，以及与 Rust `desk_broker/review.rs`、`unified_delivery.rs` 同口径共读 `tests/fixtures/independent-review-cases.json` 的意见台账摘要（first_valid_wins 去重、迟到、缺席、有限意见与禁声称共识清洗）和唯一通道选择器（tests/research-independent-review-ui.test.ts）
+  components/CollabMenuButton.tsx # 对话顶栏「协作」下拉菜单按钮与协作弹窗集中宿主（CollabDeskModalsHost，T16a）：主动作收敛为「加入已有对话 / 邀请新模型 / 独立会审」三项，次级位置保留「预设与常用桌…」及历史「会审记录与结果」查看入口（tests/research-independent-review-ui.test.ts）
+  components/IndependentReviewModal.tsx # 「协作」三项主动作发起表单弹窗（T16a）：加入本项目已有对话、邀请新模型（列明问题、共享材料、模型、读写范围、轮数与停止条件）与发起独立会审（默认当前主对话主持 + 两位固定只读评审，勾选项目内共享文件，受 20 轮与花费上限约束）（tests/research-independent-review-ui.test.ts）
+  components/IndependentReviewPanel.tsx # 独立会审意见台账、阶段授权推进、结构化结果卡与跨会话统一送达状态查看面板及「未送达」告警横幅（UndeliveredMessagesBanner，T16a）：首轮盲审期间遮蔽意见防交叉泄露，支持授权进入质疑或汇总、展示稳定编号建议修改与引用证据，缺席或仅一方完成时醒目标注「有限意见」与缺席者且不渲染共识区块（tests/research-independent-review-ui.test.ts）
+  components/useIndependentReview.ts # 独立会审运行期回合完成/中断自动入账、持久化记录恢复与统一送达前端协调子 Hook（T16a，自 useCollabDesk.tsx 拆出）（tests/research-independent-review-ui.test.ts）
   project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合
   components/useProjectPeerCoord.tsx # 同项目多标签协调运行态控制器（自 TerminalPage.tsx 外抽）：监听 `project-mail-wake` 与 `.ccode` 非递归监听实现秒级留话送达、拉取同伴与撞车快照、为先开对话动态注入一次新同伴进场提醒
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
@@ -1505,7 +1510,10 @@ src-tauri/src/
   desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send`、`/ask`、`/answer` 与统一栏位状态文案，自 desk_broker.rs 拆出）
   desk_broker/persistence.rs # 协作桌在途派活单 `0600` 落盘持久化（`<config_root>/desk-deliveries.json`）、关窗/重启后的合并恢复重派与收桌决策纪要按需脱敏保存（`desk_save_summary_note`）
   desk_broker/questions.rs   # 协作桌同伴中途提问与卡壳上报通道（`desk ask` / `desk answer` + `desk_answer_question`，含密钥硬拒收、每任务 3 次提问上限与超时转异步补投）
+  desk_broker/review.rs      # 独立会审本体、意见台账（first_valid_wins 去重、阶段推进后迟到、中断缺席且丢弃半截残留）、有限意见与禁声称共识硬护栏、结构化结果卡（共识/分歧/证据/带稳定 ID 的建议修改）及项目根 `.ccode/local/independent-reviews.json` 脱敏持久化命令（T16a，验收 A35）
+  desk_broker/review_barrier.rs # 独立会审运行期内存首轮盲审隔离屏障（拦截用户授权前跨栏互读及主持转发同伴意见）、评审席固定只读改档拒绝与协作桌统一送达入队/撤回桥接（T16a，自 desk_broker/review.rs 拆出）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
+  unified_delivery.rs        # 跨会话消息统一身份（messageId + 发送方 + 接收方 + 唯一通道 `desk` / `project_mail`）与单通道送达状态机（待放行 / 已送达 / 未送达 + 脱敏原因 / 已撤回）：同协作桌成员只走桌内投递、否则同项目走项目内传话，按 messageId 幂等防双发，送达失败明确标 `undelivered` 且绝不改走另一通道重发，撤回同步联动 `mail-state.json`（T16a）
   peek/coord.rs              # 同项目多对话文件领地登记（`mesa_helper peek claim`，落盘 `.ccode/local/peer-claims.json`）与跨工作树/同目录文件撞车快照（`project_peer_coord_snapshot`，单对话零 Git 子进程直返）
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一收敛协作桌 `desk`、同项目留话 `tell` 与项目群委派单 `rework` 的含密钥硬拒收、长度/嵌套层数护栏、十家 CLI 硬/软只读能力表、派发基线增量 Git 统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本统一建档与收尾
   agent_dispatch_git.rs # 跨 Agent 派活的 Git 基线采集与内容指纹增量核对（含 ignored 文件/目录与非 Git 目录 fail-closed，2026-12-15 从 agent_dispatch.rs 拆出）

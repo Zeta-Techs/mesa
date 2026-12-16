@@ -1,20 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../hotkeys";
+import { pathWithin, samePath } from "../path-utils";
+import { useAppStore } from "../store";
 import {
   buildDeskPaneSnapshots,
   isDeliveryTargetSessionMatch,
   type DeskSavedGrant,
 } from "../collab-desk-membership";
+import {
+  checkIndependentReviewForwardAllowed,
+  reviewStageLabel,
+  type UnifiedMessageRecordDto,
+} from "../independent-review";
 import { classifyCacheImpact, requestDeskTierChange } from "../space-layout";
 import CollabDeskBar, { pendingForTab, questionForTab } from "./CollabDeskBar";
 import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
-import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
-import CollabDeskSummaryModal from "./CollabDeskSummaryModal";
+import { executeDeskLaunch } from "./CollabDeskLauncher";
+import { CollabDeskModalsHost } from "./CollabMenuButton";
+import { UndeliveredMessagesBanner } from "./IndependentReviewPanel";
 import { useCollabDeskGrid } from "./useCollabDeskGrid";
 import { useCollabDeskLayout } from "./useCollabDeskLayout";
-import { useCollabDeskMessaging } from "./useCollabDeskMessaging";
+import {
+  useCollabDeskBrokerSync,
+  useCollabDeskMessaging,
+} from "./useCollabDeskMessaging";
 import { useCollabDeskWatchdog } from "./useCollabDeskWatchdog";
+import { useIndependentReview } from "./useIndependentReview";
 import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildDeskBriefingPrompt,
@@ -33,7 +45,6 @@ import {
   type DeskPaneSnapshot,
   type DeskPendingDelivery,
   type DeskPendingQuestion,
-  type DeskStateSnapshot,
   type PersistedDeskDeliveryDto,
   type SavedDeskPreset,
 } from "../collab-desk";
@@ -64,13 +75,21 @@ interface TabLite {
   reuseKey?: string | null;
 }
 
-/**
- * 多栏协作桌控制器 Hook（挂在 TerminalPage，避免继续撑大 6900+ 行的 TerminalPage.tsx）：
- * - 维护协作桌控制状态（放行/自动档、指挥权、暂停、轮次上限、每栏昵称）；
- * - 实时同步全桌快照到 Rust `desk_broker.rs`；
- * - 监听 `desk:delivery-pending` / `desk:deliver`，把跨栏指令立刻投递进目标真实对话；
- * - 盯住目标栏回合完成，第一时间抽取真实最终回复并回传 `desk_complete_delivery` 唤醒指挥栏。
- */
+type DeskPaneMetaEntry = Omit<DeskPaneConfig, "tabId"> & { blindReviewId?: string | null };
+type AddDeskTabFn = (init: {
+  cwd?: string;
+  agentId?: string;
+  profileId?: string;
+  model?: string;
+  effort?: string | null;
+  title?: string;
+  permission?: "discuss" | "write_tree";
+  readonly?: boolean;
+  permissionMode?: NativePermissionMode | null;
+  nativeMode?: boolean;
+}) => string;
+
+/** 多栏协作桌控制器 Hook（挂在 TerminalPage，同步全桌快照、跨栏投递、独立会审与统一送达）。 */
 export function useCollabDesk({
   activeId,
   focusedId,
@@ -128,17 +147,7 @@ export function useCollabDesk({
   onInterruptPane?: (tabId: string) => void;
   onRelaunchPaneModel?: (tabId: string, nextModel: string) => void;
   getPaneModels?: (tabId: string) => readonly string[];
-  addTab: (init: {
-    cwd?: string;
-    agentId?: string;
-    profileId?: string;
-    model?: string;
-    effort?: string | null;
-    title?: string;
-    permission?: "discuss" | "write_tree";
-    permissionMode?: NativePermissionMode | null;
-    nativeMode?: boolean;
-  }) => string;
+  addTab: AddDeskTabFn;
   setActiveId: (id: string) => void;
   setExtraPaneIds: (ids: string[]) => void;
   setFocusedPaneId: (id: string | null) => void;
@@ -163,15 +172,23 @@ export function useCollabDesk({
     () => initialPersistedLayout?.budgetUsd ?? null,
   );
   const [deskCostUsd, setDeskCostUsd] = useState<number | null>(null);
-  const [paneMeta, setPaneMeta] = useState<Record<string, Omit<DeskPaneConfig, "tabId">>>(
+  const [paneMeta, setPaneMeta] = useState<Record<string, DeskPaneMetaEntry>>(
     () => initialPersistedLayout?.paneMeta ?? {},
   );
   const [paneWeights, setPaneWeights] = useState<number[]>(() =>
-    normalizePaneWeights(
-      initialPersistedLayout?.paneWeights,
-      Math.max(2, visiblePaneIds.length),
-    ),
+    normalizePaneWeights(initialPersistedLayout?.paneWeights, Math.max(2, visiblePaneIds.length)),
   );
+  const projectPaths = useAppStore((s) => s.projectPaths);
+  const effectiveProjectRoot = useMemo(() => {
+    if (!activeCwd || activeCwd === "~") return null;
+    let best: string | null = null;
+    for (const p of projectPaths) {
+      if (samePath(activeCwd, p, IS_WINDOWS) || pathWithin(activeCwd, p, IS_WINDOWS)) {
+        if (!best || p.length > best.length) best = p;
+      }
+    }
+    return best ?? activeCwd;
+  }, [activeCwd, projectPaths]);
 
   const {
     deskState,
@@ -250,6 +267,7 @@ export function useCollabDesk({
   statusesRef.current = statuses;
   const sendRawRef = useRef(sendRawToTab);
   sendRawRef.current = sendRawToTab;
+  const deliveryOutcomeRef = useRef<((rec: UnifiedMessageRecordDto) => void) | null>(null);
 
   const { clearReplyBuffers, resetDeliveredReplies } = useCollabDeskMessaging({
     deskActive,
@@ -272,6 +290,7 @@ export function useCollabDesk({
     setHistory,
     setRoundCount,
     setStatRefreshSeq,
+    onDeliveryOutcome: (rec) => deliveryOutcomeRef.current?.(rec),
     toast,
   });
 
@@ -404,6 +423,9 @@ export function useCollabDesk({
   }, [deskActive, paneIdsKey]);
 
   const [blindRevealed, setBlindRevealed] = useState(false);
+  const [submittedReviewerTabs, setSubmittedReviewerTabs] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const paneSnapshots: DeskPaneSnapshot[] = useMemo(
     () =>
       buildDeskPaneSnapshots({
@@ -419,6 +441,7 @@ export function useCollabDesk({
         paneMeta,
         autoBranches,
         grants,
+        submittedReviewerTabIds: submittedReviewerTabs,
       }),
     [
       deskActive,
@@ -433,130 +456,29 @@ export function useCollabDesk({
       paneMeta,
       autoBranches,
       grants,
+      submittedReviewerTabs,
     ],
   );
 
   paneSnapshotsRef.current = paneSnapshots;
-
-  // 把最新协作桌状态同步给 Rust `desk_broker.rs`：
-  // - 栏位运行中（busy）不因流式正文长度变化高频同步，只在回合结束（busy 变 false）后一次性送出最终回复；
-  // - 完工事件（statRefreshSeq）与文件监听（fsChangeTick）按需拉新 `+add -del` 徽章，静置不漏刷也不空跑。
-  const syncSignature = useMemo(() => {
-    if (!deskActive) return "inactive";
-    return JSON.stringify({
-      deskId,
-      mode,
-      allowAllCommand,
-      paused,
-      roundCount,
-      maxRounds,
-      budgetUsd,
-      statRefreshSeq,
-      fsChangeTick,
-      panes: paneSnapshots.map((p) => [
-        p.tabId,
-        p.alias,
-        p.canCommand,
-        p.blindReviewRound,
-        p.blindSubmitted,
-        p.agentId,
-        p.model,
-        p.cwd,
-        p.branch,
-        p.permissionTier,
-        p.visible,
-        p.runId,
-        p.generation,
-        p.grantRevision,
-        p.reviewReadonly,
-        p.nativeMode,
-        p.isolatedWorktree,
-        p.profileId,
-        p.sessionId,
-        p.quotaBlocked,
-        p.running,
-        p.busy,
-        p.awaitingConfirm,
-        p.busy ? -1 : p.lastReply.length,
-      ]),
-    });
-  }, [deskActive, deskId, mode, allowAllCommand, paused, roundCount, maxRounds, budgetUsd, statRefreshSeq, fsChangeTick, paneSnapshots]);
-
-  useEffect(() => {
-    const state: DeskStateSnapshot = deskActive
-      ? {
-          active: true,
-          deskId,
-          mode,
-          allowAllCommand,
-          paused,
-          roundCount,
-          maxRounds,
-          budgetUsd,
-          syncRevision: ++syncRevisionRef.current,
-          panes: paneSnapshotsRef.current,
-        }
-      : {
-          active: false,
-          deskId: "",
-          mode: "confirm",
-          allowAllCommand: false,
-          paused: false,
-          roundCount: 0,
-          maxRounds: DEFAULT_DESK_MAX_ROUNDS,
-          syncRevision: ++syncRevisionRef.current,
-          panes: [],
-        };
-    const delay = deskActive ? 160 : 0;
-    const t = window.setTimeout(() => {
-      void invoke<{
-        paneBranches?: Record<string, string>;
-        paneStats?: Record<string, DeskPaneGitStat>;
-        costUsd?: number | null;
-      }>("desk_sync_state", { state })
-        .then((info) => {
-          if (!deskActive) return;
-          if (typeof info?.costUsd === "number" && info.costUsd > 0) {
-            setDeskCostUsd(info.costUsd);
-          } else {
-            setDeskCostUsd(null);
-          }
-          const map = info?.paneBranches;
-          if (map) {
-            setAutoBranches((prev) => {
-              let changed = false;
-              const next = { ...prev };
-              for (const [k, v] of Object.entries(map)) {
-                if (v && next[k] !== v) {
-                  next[k] = v;
-                  changed = true;
-                }
-              }
-              return changed ? next : prev;
-            });
-          }
-          if (info?.paneStats) {
-            const nextStats = info.paneStats;
-            setPaneStats((prev) => {
-              const prevKeys = Object.keys(prev);
-              const nextKeys = Object.keys(nextStats);
-              if (
-                prevKeys.length === nextKeys.length &&
-                nextKeys.every(
-                  (k) => prev[k]?.add === nextStats[k]?.add && prev[k]?.del === nextStats[k]?.del,
-                )
-              ) {
-                return prev;
-              }
-              return nextStats;
-            });
-          }
-        })
-        .catch(() => {});
-    }, delay);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [syncSignature]);
+  useCollabDeskBrokerSync({
+    deskActive,
+    deskId,
+    mode,
+    allowAllCommand,
+    paused,
+    roundCount,
+    maxRounds,
+    budgetUsd,
+    statRefreshSeq,
+    fsChangeTick,
+    paneSnapshots,
+    paneSnapshotsRef,
+    syncRevisionRef,
+    setDeskCostUsd,
+    setAutoBranches,
+    setPaneStats,
+  });
 
   const {
     resetWatchdog,
@@ -629,14 +551,18 @@ export function useCollabDesk({
         alias: string;
         canCommand: boolean;
         blind?: boolean;
+        blindReviewId?: string | null;
         branch?: string | null;
         roleInstruction?: string | null;
       }>,
       nextMode: DeskMode,
       nextAllowAll: boolean,
       cwdHint?: string | null,
+      explicitDeskId?: string | null,
     ) => {
-      setDeskId(`desk-${Date.now()}`);
+      prevActiveRef.current = true;
+      setBlindRevealed(false);
+      setDeskId(explicitDeskId || `desk-${Date.now()}`);
       setMode(nextMode);
       setAllowAllCommand(nextAllowAll);
       setPaused(false);
@@ -651,6 +577,7 @@ export function useCollabDesk({
       briefedKeyRef.current.clear();
       roleBriefedRef.current.clear();
       completedIdsRef.current.clear();
+      resetDeliveredReplies();
       setPaneMeta((prev) => {
         const next = { ...prev };
         for (const e of entries) {
@@ -658,18 +585,16 @@ export function useCollabDesk({
             alias: e.alias,
             canCommand: !e.blind && e.canCommand,
             blind: e.blind,
+            blindReviewId: e.blindReviewId ?? null,
             branch: e.branch ?? null,
             roleInstruction: e.roleInstruction ?? null,
           };
         }
         return next;
       });
-      launchDesk(
-        entries.map((e) => e.tabId),
-        cwdHint ?? activeCwd,
-      );
+      launchDesk(entries.map((e) => e.tabId), cwdHint ?? activeCwd);
     },
-    [activeCwd, launchDesk],
+    [activeCwd, launchDesk, resetDeliveredReplies],
   );
 
   const renamePane = useCallback(
@@ -803,13 +728,12 @@ export function useCollabDesk({
         return;
       }
       const text = buildManualForwardText(fromSnap?.alias ?? "同伴", reply, intent);
-      if (action === "prefill") {
-        prefillToTab(targetTabId, text);
-      } else {
-        void sendRawRef.current(targetTabId, text).then((err) => {
-          if (err) toast(`转发失败：${err}`, "error");
-        });
-      }
+      void checkIndependentReviewForwardAllowed(deskIdRef.current, fromTabId, targetTabId, text)
+        .then(() => {
+          if (action === "prefill") prefillToTab(targetTabId, text);
+          else void sendRawRef.current(targetTabId, text).then((err) => err && toast(`转发失败：${err}`, "error"));
+        })
+        .catch((err) => toast(String(err), "warning"));
     },
     [prefillToTab, toast],
   );
@@ -821,8 +745,43 @@ export function useCollabDesk({
         title: statuses[t.id]?.title ?? t.initialTitle ?? "终端",
         agentId: sessionByTab[t.id]?.agentId ?? statuses[t.id]?.agentId ?? t.initialAgentId,
         cwd: statuses[t.id]?.cwd ?? t.initialCwd,
+        runId: statuses[t.id]?.runId ?? t.runId ?? null,
+        reuseKey: t.reuseKey ?? null,
       })),
     [tabs, statuses, sessionByTab],
+  );
+
+  const indReview = useIndependentReview({
+    projectRoot: effectiveProjectRoot,
+    activeCwd,
+    deskActive,
+    deskId,
+    inCurrentScope,
+    memberPaneIds: effectiveMembers,
+    openTabRows,
+    statuses,
+    sessionByTab,
+    addTab,
+    setChatSurfaceForTabs,
+    joinMember,
+    applyPaneMetaBatch,
+    changeMaxRounds,
+    changeBudgetUsd,
+    handleChangeViewMode,
+    sendRawToTab,
+    toast,
+  });
+  deliveryOutcomeRef.current = indReview.recordDeliveryOutcomeLocal;
+  useEffect(() => {
+    setSubmittedReviewerTabs(indReview.submittedReviewerTabIds);
+  }, [indReview.submittedReviewerTabIds]);
+
+  const interruptPaneAndRecord = useCallback(
+    (tabId: string) => {
+      indReview.notifyTabInterrupted(tabId);
+      handleInterruptPane(tabId);
+    },
+    [handleInterruptPane, indReview],
   );
 
   // 切换「先放行 / 自动」仅改 Rust 放行门控，绝不清空 briefedKeyRef（避免给用户下一句重复注入简报）
@@ -978,8 +937,10 @@ export function useCollabDesk({
     [paneSnapshots, focusedId],
   );
 
-  const blindPanes = paneSnapshots.filter((p) => p.blindReviewRound);
-  const blindEntries = blindPanes.map((pane) => ({
+  const legacyBlindPanes = paneSnapshots.filter(
+    (p) => p.blindReviewRound && !p.blindReviewRound.startsWith("rev-"),
+  );
+  const blindEntries = legacyBlindPanes.map((pane) => ({
     tabId: pane.tabId,
     alias: pane.alias,
     submitted: Boolean(pane.lastReply && !pane.busy),
@@ -991,7 +952,14 @@ export function useCollabDesk({
       blindEntries={blindEntries}
       blindRevealed={blindRevealed}
       onRevealBlind={() => setBlindRevealed(true)}
-      singleModelWarning={blindPanes.length >= 2 && new Set(blindPanes.map((pane) => pane.agentId)).size < 2}
+      singleModelWarning={
+        legacyBlindPanes.length >= 2 &&
+        new Set(legacyBlindPanes.map((pane) => pane.agentId)).size < 2
+      }
+      activeReview={indReview.activeReview}
+      onOpenReviewPanel={() => indReview.setPanelOpen(true)}
+      undeliveredRecords={indReview.visibleUndelivered}
+      onDismissUndelivered={indReview.dismissUndelivered}
       listMode={listMode}
       viewMode={deskState.viewMode}
       hiddenMembers={hiddenMemberItems}
@@ -1006,7 +974,7 @@ export function useCollabDesk({
       onSelectHiddenMember={handleRevealHiddenMember}
       onJoinCurrentTab={handleJoinCurrentTab}
       onStopFocusedTask={
-        onInterruptPane && focusedSnap ? () => handleInterruptPane(focusedSnap.tabId) : undefined
+        onInterruptPane && focusedSnap ? () => interruptPaneAndRecord(focusedSnap.tabId) : undefined
       }
       mode={mode}
       allowAllCommand={allowAllCommand}
@@ -1034,52 +1002,72 @@ export function useCollabDesk({
       onOpenSummary={handleOpenSummaryPreview}
       onExitDesk={handleRequestExitDesk}
     />
+  ) : indReview.visibleUndelivered.length > 0 ? (
+    <UndeliveredMessagesBanner
+      records={indReview.visibleUndelivered}
+      onDismiss={indReview.dismissUndelivered}
+    />
   ) : null;
 
   const launcherNode = (
-    <>
-      <CollabDeskLauncher
-        open={launcherOpen || Boolean(presetRequest)}
-        defaultCwd={presetRequest?.cwd ?? activeCwd}
-        initialPreset={presetRequest?.preset}
-        openTabs={openTabRows}
-        currentPaneIds={
-          inCurrentScope && effectiveMembers.length >= 2
-            ? effectiveMembers
-            : activeId
-              ? [activeId]
-              : []
-        }
-        initialMode={mode}
-        initialAllowAll={allowAllCommand}
-        onClose={onCloseLauncher}
-        onLaunch={(plan) =>
-          executeDeskLaunch(plan, {
-            openTabs: openTabRows,
-            addTab,
-            setActiveId,
-            setExtraPaneIds,
-            setFocusedPaneId,
-            setChatSurfaceForTabs,
-            applyPaneMetaBatch,
-            toast,
-          })
-        }
-      />
-      <CollabDeskSummaryModal
-        open={summaryModal.open}
-        initialMarkdown={summaryMarkdown}
-        exitMode={summaryModal.exitMode}
-        saving={savingSummary}
-        onClose={() => setSummaryModal({ open: false, exitMode: false })}
-        onExitWithoutSave={() => {
-          setSummaryModal({ open: false, exitMode: false });
-          exitDeskHard();
-        }}
-        onSave={handleSaveSummaryNote}
-        onCopySuccess={() => toast("已复制本桌决策纪要到剪贴板", "info")}
-      />
-    </>
+    <CollabDeskModalsHost
+      launcherOpen={launcherOpen || Boolean(presetRequest)}
+      defaultCwd={presetRequest?.cwd ?? activeCwd}
+      initialPreset={presetRequest?.preset}
+      openTabs={openTabRows}
+      currentPaneIds={
+        inCurrentScope && effectiveMembers.length >= 2
+          ? effectiveMembers
+          : activeId
+            ? [activeId]
+            : []
+      }
+      initialMode={mode}
+      initialAllowAll={allowAllCommand}
+      onCloseLauncher={onCloseLauncher}
+      onLaunchPreset={(plan) =>
+        executeDeskLaunch(plan, {
+          openTabs: openTabRows,
+          addTab,
+          setActiveId,
+          setExtraPaneIds,
+          setFocusedPaneId,
+          setChatSurfaceForTabs,
+          applyPaneMetaBatch,
+          toast,
+        })
+      }
+      summaryOpen={summaryModal.open}
+      summaryExitMode={summaryModal.exitMode}
+      summaryMarkdown={summaryMarkdown}
+      savingSummary={savingSummary}
+      onCloseSummary={() => setSummaryModal({ open: false, exitMode: false })}
+      onExitWithoutSave={() => {
+        setSummaryModal({ open: false, exitMode: false });
+        exitDeskHard();
+      }}
+      onSaveSummary={handleSaveSummaryNote}
+      onCopySummarySuccess={() => toast("已复制本桌决策纪要到剪贴板", "info")}
+      primaryModalOpen={indReview.modalState.open}
+      primaryAction={indReview.modalState.action}
+      projectRoot={effectiveProjectRoot}
+      anchorTabId={focusedId || activeId}
+      currentDeskMemberIds={inCurrentScope ? effectiveMembers : []}
+      onChangePrimaryAction={indReview.openPrimaryActionModal}
+      onClosePrimaryModal={indReview.closePrimaryActionModal}
+      onSubmitJoinExisting={indReview.handleJoinExisting}
+      onSubmitInviteModel={indReview.handleInviteModel}
+      onSubmitIndependentReview={indReview.handleStartIndependentReview}
+      reviewPanelOpen={indReview.panelOpen}
+      reviewRecords={indReview.reviews}
+      selectedReviewId={indReview.selectedReviewId}
+      deliveries={indReview.deliveries}
+      onSelectReview={indReview.setSelectedReviewId}
+      onCloseReviewPanel={() => indReview.setPanelOpen(false)}
+      onAuthorizeStage={indReview.handleAuthorizeStage}
+      onSaveOutcome={indReview.handleSaveOutcome}
+      onWithdrawDelivery={indReview.handleWithdrawDelivery}
+    />
   );
 
   const renderPaneHead = (tabId: string, paneIdx: number, focused: boolean) => {
@@ -1128,7 +1116,7 @@ export function useCollabDesk({
         onRejectDelivery={rejectDelivery}
         onAnswerQuestion={answerQuestion}
         onForwardQuestionToAgent={forwardQuestionToCommander}
-        onInterruptPane={onInterruptPane ? () => handleInterruptPane(tabId) : undefined}
+        onInterruptPane={onInterruptPane ? () => interruptPaneAndRecord(tabId) : undefined}
         onSwitchModelRetry={
           onRelaunchPaneModel ? (nextModel) => handleSwitchModelRetry(tabId, nextModel) : undefined
         }
@@ -1173,8 +1161,17 @@ export function useCollabDesk({
     inCurrentScope,
     removeMember,
     joinSplitTabs,
-    interruptPane: handleInterruptPane,
+    interruptPane: interruptPaneAndRecord,
     requestExitDesk: handleRequestExitDesk,
     adjudicatePaneTierChange,
+    openPrimaryActionModal: indReview.openPrimaryActionModal,
+    openReviewPanel: () => indReview.setPanelOpen(true),
+    reviewRecordCount: indReview.reviews.length,
+    activeReview: indReview.activeReview,
+    activeReviewStageLabel: indReview.activeReview
+      ? reviewStageLabel(indReview.activeReview.stage)
+      : null,
+    sendUnifiedMessage: indReview.sendUnifiedMessage,
+    deliveries: indReview.deliveries,
   };
 }

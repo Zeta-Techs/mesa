@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Users, X, Zap } from "lucide-react";
 import { Modal } from "./Modal";
 import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, samePath } from "../path-utils";
+import { filterProjectCandidateTabs } from "../independent-review";
 import { useAppStore } from "../store";
 import { buildDeskWorktreeBranch } from "../collab-desk-layout";
 import { deskSlotsToPackDesk, mergePackAndLegacyDeskPresets } from "../space-layout";
@@ -87,6 +87,15 @@ export default function CollabDeskLauncher({
     () => profiles.filter((p) => !p.slotMissing),
     [profiles],
   );
+  const candidateExistingTabs = useMemo(() => {
+    if (!defaultCwd || defaultCwd === "~") return openTabs;
+    return filterProjectCandidateTabs(
+      openTabs,
+      defaultCwd,
+      currentPaneIds[0] ?? openTabs[0]?.id ?? null,
+      IS_WINDOWS,
+    );
+  }, [openTabs, defaultCwd, currentPaneIds]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,17 +129,18 @@ export default function CollabDeskLauncher({
     }
     const sameProjectTabs =
       defaultCwd && defaultCwd !== "~"
-        ? openTabs.filter(
-            (t) =>
-              currentPaneIds.includes(t.id) ||
-              (Boolean(t.cwd) &&
-                (samePath(t.cwd!, defaultCwd, IS_WINDOWS) ||
-                  pathWithin(t.cwd!, defaultCwd, IS_WINDOWS))),
+        ? filterProjectCandidateTabs(
+            openTabs,
+            defaultCwd,
+            currentPaneIds[0] ?? null,
+            IS_WINDOWS,
           )
         : openTabs;
+    const sameProjectIdSet = new Set(sameProjectTabs.map((t) => t.id));
+    const currentInProject = currentPaneIds.filter((id) => sameProjectIdSet.has(id));
     const seed =
-      currentPaneIds.length >= 2
-        ? [...currentPaneIds]
+      currentInProject.length >= 2
+        ? [...currentInProject]
         : sameProjectTabs.slice(0, Math.min(3, sameProjectTabs.length)).map((t) => t.id);
     setPickedTabIds(seed);
     return () => {
@@ -635,12 +645,12 @@ export default function CollabDeskLauncher({
               勾选 2～{MAX_DESK_PANES} 段已打开的对话并排放入协作桌（保持原进程不重启，第 1 勾选的默认为主指挥）：
             </p>
             <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas/50 p-1.5">
-              {openTabs.length < 2 ? (
+              {candidateExistingTabs.length < 2 ? (
                 <p className="py-6 text-center text-xs text-l4">
-                  当前打开的对话不足 2 段，请切到「3 栏经典桌」或「2 栏商讨桌」一键新建。
+                  当前项目打开的对话不足 2 段，请切到「3 栏经典桌」或「2 栏商讨桌」一键新建。
                 </p>
               ) : (
-                openTabs.map((t) => {
+                candidateExistingTabs.map((t) => {
                   const idx = pickedTabIds.indexOf(t.id);
                   const checked = idx >= 0;
                   return (

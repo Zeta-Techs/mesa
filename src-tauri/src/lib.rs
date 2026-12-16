@@ -119,6 +119,7 @@ pub fn helper_desk(args: &[String]) -> i32 {
 mod codex_continuity;
 mod delegation;
 mod desk_broker;
+mod unified_delivery;
 mod experts;
 mod reviewer;
 mod sleep_guard;
@@ -1475,6 +1476,16 @@ pub fn run() {
             desk_broker::desk_clear_interrupted_deliveries,
             desk_broker::desk_requeue_interrupted_delivery,
             desk_broker::desk_save_summary_note,
+            desk_broker::review::independent_review_create,
+            desk_broker::review::independent_review_list,
+            desk_broker::review::independent_review_record_submission,
+            desk_broker::review::independent_review_advance_stage,
+            desk_broker::review::independent_review_save_outcome,
+            desk_broker::review::independent_review_check_forward,
+            unified_delivery::unified_delivery_send,
+            unified_delivery::unified_delivery_mark_outcome,
+            unified_delivery::unified_delivery_withdraw,
+            unified_delivery::unified_delivery_list,
             host_jobs::host_job_create_attempt,
             host_jobs::host_job_list,
             host_jobs::host_job_reconcile,

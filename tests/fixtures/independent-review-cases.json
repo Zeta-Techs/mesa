@@ -1,0 +1,151 @@
+{
+  "_doc": "T16a 独立会审意见台账（去重、迟到、缺席、有限意见与禁声称共识）及跨会话统一送达（唯一通道选择、messageId 去重、失败不改道）前后端共读测试向量。Rust 为权威实现，前端镜像函数必须完全对齐。",
+  "opinionPolicy": "first_valid_wins",
+  "maxReviewRounds": 20,
+  "opinionLedgerCases": [
+    {
+      "id": "both_submitted_clean",
+      "description": "两位只读评审均在首轮盲审阶段正常交卷，无缺席，允许归纳共识与分歧",
+      "reviewerSlots": [
+        { "slotId": "reviewer_a", "alias": "评审 A", "model": "claude-opus-4-6" },
+        { "slotId": "reviewer_b", "alias": "评审 B", "model": "gpt-5.4" }
+      ],
+      "events": [
+        { "stage": "round1_blind", "slotId": "reviewer_a", "kind": "reply", "text": "建议补充 500 mA/cm2 工业电流密度下的 1000h 寿命门槛（证据：TASK.md:14）。" },
+        { "stage": "round1_blind", "slotId": "reviewer_b", "kind": "reply", "text": "同意纳入工业级电流密度，但建议把测试时长底线设为 500h（证据：papers/screening.md:28）。" }
+      ],
+      "advanceTo": "synthesizing",
+      "rawSummaryDraft": "两位评审就聚焦工业电流密度达成共识，但在最短测试时长门槛（1000h vs 500h）存在分歧。",
+      "expected": {
+        "submittedCount": 2,
+        "isLimitedOpinion": false,
+        "canClaimConsensus": true,
+        "statusLabel": "独立会审完成",
+        "absentAliases": [],
+        "slotStatuses": {
+          "reviewer_a": "submitted",
+          "reviewer_b": "submitted"
+        },
+        "duplicateCounts": {
+          "reviewer_a": 0,
+          "reviewer_b": 0
+        },
+        "summaryMustNotContainConsensus": false
+      }
+    },
+    {
+      "id": "duplicate_and_late_reply",
+      "description": "A35：B 重复回信两次只计首次正式意见；用户推进到汇总后 A 才回复，标迟到且不计入本轮结论，结果标有限意见且无达成共识字样",
+      "reviewerSlots": [
+        { "slotId": "reviewer_a", "alias": "评审 A", "model": "claude-opus-4-6" },
+        { "slotId": "reviewer_b", "alias": "评审 B", "model": "gpt-5.4" }
+      ],
+      "events": [
+        { "stage": "round1_blind", "slotId": "reviewer_b", "kind": "reply", "text": "首次独立评审意见：仅纳入碱性体系非贵金属析氢与析氧双功能催化剂（证据：TASK.md:9）。" },
+        { "stage": "round1_blind", "slotId": "reviewer_b", "kind": "reply", "text": "第二次重复回信：试图覆盖或追加算第二票。" },
+        { "stage": "synthesizing", "slotId": "reviewer_a", "kind": "reply", "text": "汇总阶段开启后才迟到的回复：建议把质子交换膜也并进来。" }
+      ],
+      "advanceTo": "synthesizing",
+      "rawSummaryDraft": "双方已达成共识：聚焦碱性体系双功能催化剂。",
+      "expected": {
+        "submittedCount": 1,
+        "isLimitedOpinion": true,
+        "canClaimConsensus": false,
+        "statusLabel": "有限意见",
+        "absentAliases": ["评审 A"],
+        "slotStatuses": {
+          "reviewer_a": "late",
+          "reviewer_b": "submitted"
+        },
+        "retainedOpinionSubstring": {
+          "reviewer_b": "首次独立评审意见"
+        },
+        "duplicateCounts": {
+          "reviewer_a": 0,
+          "reviewer_b": 1
+        },
+        "summaryMustNotContainConsensus": true
+      }
+    },
+    {
+      "id": "interrupted_reviewer_absent",
+      "description": "A35：一位评审中途中断（带半截残留文字），另一位正常提交 → 中断者标缺席并丢弃半截文字，结果标有限意见、列出缺席者、绝不出现达成共识",
+      "reviewerSlots": [
+        { "slotId": "reviewer_a", "alias": "评审 A", "model": "claude-opus-4-6" },
+        { "slotId": "reviewer_b", "alias": "评审 B", "model": "gemini-3.1-pro" }
+      ],
+      "events": [
+        { "stage": "round1_blind", "slotId": "reviewer_a", "kind": "interrupted", "text": "半截未完成的残留输出不应被当成意见", "reason": "会话中断" },
+        { "stage": "round1_blind", "slotId": "reviewer_b", "kind": "reply", "text": "检索式缺少 NiFe-LDH 稳定性同义词（证据：papers/included.md:42）。" }
+      ],
+      "advanceTo": "completed",
+      "rawSummaryDraft": "评审达成共识认为应补充 NiFe-LDH 关键词。",
+      "expected": {
+        "submittedCount": 1,
+        "isLimitedOpinion": true,
+        "canClaimConsensus": false,
+        "statusLabel": "有限意见",
+        "absentAliases": ["评审 A"],
+        "slotStatuses": {
+          "reviewer_a": "absent",
+          "reviewer_b": "submitted"
+        },
+        "duplicateCounts": {
+          "reviewer_a": 0,
+          "reviewer_b": 0
+        },
+        "summaryMustNotContainConsensus": true
+      }
+    }
+  ],
+  "unifiedChannelCases": [
+    {
+      "id": "same_desk_and_same_project_uses_desk_only",
+      "deskActive": true,
+      "deskMemberTabIds": ["t-main", "t-rev-a", "t-rev-b"],
+      "deskMemberRunIds": ["run-main", "run-rev-a", "run-rev-b"],
+      "senderTabId": "t-main",
+      "senderRunId": "run-main",
+      "recipientTabId": "t-rev-a",
+      "recipientRunId": "run-rev-a",
+      "sameProject": true,
+      "expectedChannel": "desk"
+    },
+    {
+      "id": "same_project_not_both_on_desk_uses_project_mail",
+      "deskActive": true,
+      "deskMemberTabIds": ["t-main", "t-rev-a"],
+      "deskMemberRunIds": ["run-main", "run-rev-a"],
+      "senderTabId": "t-main",
+      "senderRunId": "run-main",
+      "recipientTabId": "t-other-step",
+      "recipientRunId": "run-other-step",
+      "sameProject": true,
+      "expectedChannel": "project_mail"
+    },
+    {
+      "id": "desk_inactive_same_project_uses_project_mail",
+      "deskActive": false,
+      "deskMemberTabIds": [],
+      "deskMemberRunIds": [],
+      "senderTabId": "t-main",
+      "senderRunId": "run-main",
+      "recipientTabId": "t-step-2",
+      "recipientRunId": "run-step-2",
+      "sameProject": true,
+      "expectedChannel": "project_mail"
+    },
+    {
+      "id": "cross_project_not_on_desk_rejected",
+      "deskActive": false,
+      "deskMemberTabIds": [],
+      "deskMemberRunIds": [],
+      "senderTabId": "t-proj-a",
+      "senderRunId": "run-proj-a",
+      "recipientTabId": "t-proj-b",
+      "recipientRunId": "run-proj-b",
+      "sameProject": false,
+      "expectedChannel": null
+    }
+  ]
+}

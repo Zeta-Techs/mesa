@@ -229,9 +229,30 @@ fn handle_read(
                     let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
                     return;
                 }
-                if let Err(blind_msg) = super::adjudication::check_blind_review_read_allowed(&caller.pane, p) {
-                    let _ = rq.respond(json_resp(403, serde_json::json!({ "ok": false, "error": blind_msg })));
-                    return;
+                match super::review_barrier::check_independent_review_read_allowed(
+                    &guard.state.desk_id,
+                    &caller.pane,
+                    p,
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if let Err(blind_msg) =
+                            super::adjudication::check_blind_review_read_allowed(&caller.pane, p)
+                        {
+                            let _ = rq.respond(json_resp(
+                                403,
+                                serde_json::json!({ "ok": false, "error": blind_msg }),
+                            ));
+                            return;
+                        }
+                    }
+                    Err(rev_msg) => {
+                        let _ = rq.respond(json_resp(
+                            403,
+                            serde_json::json!({ "ok": false, "error": rev_msg }),
+                        ));
+                        return;
+                    }
                 }
                 let alias_c = p.alias.clone();
                 let cwd_c = p.cwd.clone();
@@ -468,6 +489,18 @@ fn handle_send(
             let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
             return;
         }
+        if super::review_barrier::is_independent_reviewer_readonly_pane(&guard.state.desk_id, &target)
+            && (verify_clean.is_some() || !scope_clean.is_empty() || target.permission_tier != "discuss")
+        {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!("目标栏「{}」为独立会审只读评审席，拒绝附带写文件范围或执行验证命令", target.alias),
+                }),
+            ));
+            return;
+        }
         if target.review_readonly && (verify_clean.is_some() || !scope_clean.is_empty() || target.permission_tier != "discuss") {
             let _ = rq.respond(json_resp(
                 403,
@@ -482,6 +515,20 @@ fn handle_send(
             let _ = rq.respond(json_resp(
                 400,
                 serde_json::json!({ "ok": false, "error": "不能给自己所在栏位发跨栏消息" }),
+            ));
+            return;
+        }
+        if let Err(barrier_err) = super::review_barrier::check_and_record_review_send_barrier(
+            &guard.state.desk_id,
+            &caller.pane,
+            &target,
+            &clean_msg,
+            // Agent 自己发的消息一律不算「首轮问题」：首轮问题只由 Mesa 下发
+            false,
+        ) {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({ "ok": false, "error": barrier_err }),
             ));
             return;
         }
