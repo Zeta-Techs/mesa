@@ -11,7 +11,7 @@ export const DEFAULT_PROJECT_SURFACE_TAB: ProjectSurfaceTab = "tasks";
 export function projectTaskLabel(workMode?: string | null): string {
   if (workMode === "coding") return "编程";
   if (workMode === "office") return "目标";
-  return "流程";
+  return "高级流程";
 }
 
 export const PROJECT_AGENTS_LABEL = "成员";
@@ -24,9 +24,14 @@ export function defaultProjectSurfaceTab(
 }
 
 export function projectSurfaceTabsForMode(
-  _workMode?: string | null,
+  workMode?: string | null,
   _hasSteps?: boolean,
 ): ProjectSurfaceTab[] {
+  const normalized = (workMode ?? "").trim().toLowerCase();
+  if (normalized === "research") {
+    // T19b：科研项目日常文件统一归入主对话右栏「文件」与宽屏预览，项目管理页仅保留「高级流程 / 定时任务 / 任务偏好」
+    return ["tasks", "schedules", "agents"];
+  }
   return ["tasks", "files", "schedules", "agents"];
 }
 

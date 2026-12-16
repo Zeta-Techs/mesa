@@ -35,6 +35,8 @@ import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import { computeAnchoredMenuPos } from "../context-menu";
 import { confirmDialog } from "../components/ConfirmDialog";
 import ProjectGroup from "../components/ProjectGroup";
+import ResearchAdvancedFlowGate from "../components/ResearchAdvancedFlowGate";
+import { navigateToProjectDestination } from "../project-route";
 import ArtifactChecklist, {
   type ArtifactChecklistMeta,
 } from "../components/ArtifactChecklist";
@@ -1766,20 +1768,21 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   // 切页与请求同一批写进 store，普通 effect 在首帧绘制之后才换项目 / 页签，旧画面先露一帧
   useLayoutEffect(() => {
     if (!projectSurfaceReq || !selectedProjectPath) return;
+    const normalized = normalizeProjectSurfaceTab(projectSurfaceReq, selectedWorkMode);
     try {
       localStorage.setItem(
         projectSurfaceStorageKey(selectedProjectPath),
-        normalizeProjectSurfaceTab(projectSurfaceReq),
+        normalized,
       );
     } catch {
       /* 存储不可用只影响本次页签 */
     }
     setProjectSurfaceTabs((current) => ({
       ...current,
-      [selectedProjectPath]: normalizeProjectSurfaceTab(projectSurfaceReq),
+      [selectedProjectPath]: normalized,
     }));
     setProjectSurfaceReq(null);
-  }, [projectSurfaceReq, selectedProjectPath, setProjectSurfaceReq]);
+  }, [projectSurfaceReq, selectedProjectPath, selectedWorkMode, setProjectSurfaceReq]);
   function selectProjectSurface(tab: ProjectSurfaceTab) {
     if (!selectedProjectPath) return;
     try {
@@ -1795,8 +1798,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!filePreviewReq || !selectedProjectPath) return;
     if (!samePath(filePreviewReq.projectRoot, selectedProjectPath)) return;
+    if (selectedWorkMode === "research") {
+      const req = filePreviewReq;
+      setFilePreviewReq(null);
+      void navigateToProjectDestination({
+        projectRoot: req.projectRoot,
+        focus: "files",
+        filePath: req.path,
+      });
+      return;
+    }
     selectProjectSurface("files");
-  }, [filePreviewReq, selectedProjectPath]);
+  }, [filePreviewReq, selectedProjectPath, selectedWorkMode, setFilePreviewReq]);
   // 顶栏读取当前可见页的项目上下文。
   const setContextLabel = useAppStore((s) => s.setContextLabel);
   const contextProject = selectedGroup
@@ -2534,6 +2547,12 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onNotice={setNotice}
           />
         ) : selectedWorkMode === "office" ? null : (
+          <ResearchAdvancedFlowGate
+            key={`gate:${selectedGroup.key}`}
+            projectPath={selectedGroup.repoPath}
+            projectName={selectedGroup.repoName}
+            forceOpen={focusStepReq != null}
+          >
           <ProjectGroup
             key={selectedGroup.key}
             project={selectedGroup.project}
@@ -2971,6 +2990,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             );
             }}
           </ProjectGroup>
+          </ResearchAdvancedFlowGate>
         )}
         </ProjectSurfaceTabs>
       ) : null}

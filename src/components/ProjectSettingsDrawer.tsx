@@ -19,6 +19,7 @@ import { useAppStore } from "../store";
 import { normalizeWorkMode, type WorkMode } from "../work-mode";
 import { TEAM_CHOICE_LABEL, teamChoiceOf, type ProjectKind, type TeamChoice } from "../project-kind";
 import { pathKey } from "../path-utils";
+import { requestAdvancedFlowOpen } from "../advanced-flow-gate";
 import { IS_WINDOWS } from "../hotkeys";
 import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
@@ -578,6 +579,30 @@ function SettingsBasicSection({
             <span className="text-micro text-l4">只换项目页，不改动磁盘文件</span>
           </div>
         </div>
+
+        {team === "research" && (
+          <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
+            <span className="text-xs text-l3">高级流程编辑（步骤模板、交付合同与副本恢复）</span>
+            <button
+              type="button"
+              data-testid="drawer-open-advanced-flow"
+              className={rowActionClass}
+              onClick={() => {
+                requestAdvancedFlowOpen(projectPath, IS_WINDOWS);
+                const st = useAppStore.getState() as {
+                  setSelectProjectReq?: (p: string) => void;
+                  setProjectSurfaceReq?: (t: "tasks") => void;
+                  setPage: (p: "workspaces") => void;
+                };
+                st.setSelectProjectReq?.(projectPath);
+                st.setProjectSurfaceReq?.("tasks");
+                st.setPage("workspaces");
+              }}
+            >
+              打开高级流程编辑…
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

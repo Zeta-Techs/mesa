@@ -95,6 +95,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
 import ProjectOverviewPane from "../components/ProjectOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
 import { resolveProjectRoot } from "../workspace-flow";
@@ -192,7 +193,7 @@ import {
   PanelTopOpen,
   Pencil,
   RefreshCw,
-  Search,
+  Search, SlidersHorizontal,
   Sparkles,
   SquareArrowOutUpRight,
   MoreHorizontal,
@@ -5136,6 +5137,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       void invoke("reveal_in_folder", { path: activeCwd }).catch((e) =>
                         toast(String(e), "error"),
                       ),
+                  },
+                ]
+              : []),
+            ...(resolvedProjectRoot
+              ? [
+                  {
+                    label: "高级流程与项目设置",
+                    icon: SlidersHorizontal,
+                    title: "打开本项目的步骤流程编辑、任务级偏好与高级项目设置",
+                    onSelect: () => openAdvancedProjectFlowSettings(resolvedProjectRoot),
                   },
                 ]
               : []),
