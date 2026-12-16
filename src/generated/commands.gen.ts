@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 843 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 848 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -268,6 +268,7 @@ export type MesaCommandName =
   | "forget_active_global"
   | "fork_agent_instruction_version"
   | "freeze_reading_list_intake"
+  | "freeze_task_instruction_snapshot"
   | "fs_apply_move_with_rewrites"
   | "fs_create_dir"
   | "fs_create_file"
@@ -293,6 +294,7 @@ export type MesaCommandName =
   | "get_session_conversation_page"
   | "get_session_conversation_rest"
   | "get_settings"
+  | "get_task_instruction_snapshot"
   | "get_usage_stats"
   | "git_abort_merge"
   | "git_branch_diff_summary"
@@ -551,6 +553,7 @@ export type MesaCommandName =
   | "pty_write"
   | "pty_write_submit"
   | "purge_project_traces"
+  | "queue_task_instruction_supplement"
   | "quit_ack"
   | "quit_background_count"
   | "read_acceptance_log"
@@ -583,6 +586,7 @@ export type MesaCommandName =
   | "rebuild_tray"
   | "rebuild_usage_index"
   | "record_adoption_invite"
+  | "record_instruction_delivery"
   | "record_main_chat_action_outcome"
   | "record_main_chat_receipts"
   | "record_review_version"
@@ -808,6 +812,7 @@ export type MesaCommandName =
   | "usage_unpriced_models"
   | "validate_global_profile"
   | "validate_profile"
+  | "verify_instruction_delivery_before_retry"
   | "watch_dir"
   | "watch_file"
   | "watch_run_decide"

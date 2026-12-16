@@ -7,6 +7,8 @@ import type { PendingTerminal } from "./store";
 import { loadProjectContextPack } from "./project-context-load";
 import { composeLaunchPrompt } from "./project-context";
 import { continueGoalPrompt } from "./project-tasks";
+import { freezeTaskInstructionSnapshot } from "./instruction-layering";
+import type { ProjectConfigReadDto } from "./types";
 
 export interface GoalRunInput {
   projectName: string;
@@ -46,6 +48,30 @@ export async function prepareGoalRun(
     pack,
     input.goalLine ?? continueGoalPrompt(goal, input.feedback ?? ""),
   );
+  const cfgRead = await invoke<ProjectConfigReadDto>("read_project_config", {
+    path: input.projectPath,
+  }).catch(() => null);
+  const lockedRules = (cfgRead?.config?.settings ?? []).filter((line) =>
+    /不得|严禁|必须|务必|禁止/.test(line),
+  );
+  // 开工前先做必需规则冲突与越权门禁校验（冲突时直接拦截，不产生付费 Run）
+  await freezeTaskInstructionSnapshot({
+    runId: `preflight:${input.task.id}`,
+    taskId: input.task.id,
+    projectRoot: input.projectPath,
+    agent: input.agent,
+    profileId: input.profileId,
+    lockedRules,
+    taskInstructions: goal,
+    turnInstructions: input.feedback ?? null,
+    runtimePermission: input.task.reviewRequired ? "write_tree" : "discuss",
+    allowedWriteRoots: input.task.outputPaths ?? [],
+    requestedWritePaths: input.task.reviewRequired ? (input.task.outputPaths ?? []) : [],
+    reuseExisting: false,
+    blockOnConflict: true,
+  }).catch((err) => {
+    if (String(err).includes("指令冲突或越权已拦截")) throw err;
+  });
   const run = await invoke<RunDto>("task_prepare_run", {
     input: {
       taskId: input.task.id,
@@ -56,6 +82,21 @@ export async function prepareGoalRun(
       contextText: prompt,
     },
   });
+  // 按真实 run.id 冻结有效指令版本（运行期间后续修改 Agent/个人指令只用于新开，本任务保留原快照：V14A）
+  await freezeTaskInstructionSnapshot({
+    runId: run.id,
+    taskId: input.task.id,
+    projectRoot: input.projectPath,
+    agent: input.agent,
+    profileId: input.profileId,
+    lockedRules,
+    taskInstructions: goal,
+    turnInstructions: input.feedback ?? null,
+    runtimePermission: input.task.reviewRequired ? "write_tree" : "discuss",
+    allowedWriteRoots: input.task.outputPaths ?? [],
+    reuseExisting: true,
+    blockOnConflict: false,
+  }).catch(() => null);
   return { run, prompt };
 }
 

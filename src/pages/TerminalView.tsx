@@ -43,6 +43,7 @@ import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { monoFallbackStack, terminalFontStack } from "../terminal-font";
 import { sendSystemNotification } from "../system-notification";
 import { installDomScrollRowReuse } from "../terminal-row-reuse";
+import { finalizeSupplementDeliveryOutcome, prepareResumeTurnWithInstructionLedger } from "../instruction-layering";
 import { installTrackpadWheelCoalescing } from "../terminal-wheel-scroll";
 import {
   dropHitsRect,
@@ -7802,30 +7803,24 @@ export const TerminalView = memo(function TerminalView({
 
     // 冷启动 / 恢复会话：CLI 进程拉起与首轮握手本身需 1~2 秒，检查点与 launch 并行执行，0ms 额外阻塞气泡上屏与建 Run
     void captureTurnCheckpoint(message, convTurnCountRef.current, 0, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
-    // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：聊天框继续沿用最后一个会话，而不是启动新上下文。
+    // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：沿用最后会话，发送前核对断线未知状态与待发单次下一轮补充说明（R14）
     if (!running && (shellActive || exited) && lastResumeRef.current) {
+      const resumeRunId = runIdRef.current ?? runId ?? initialRunId ?? null;
+      const resumeMode = nativeModeRef.current ? "native_resume" : "pty_resume";
+      const prep = await prepareResumeTurnWithInstructionLedger({ agent: agentId, sessionId: lastResumeRef.current, sessionFilePath: sessionFile, runId: resumeRunId, channelMode: resumeMode, userMessage: message });
+      if (prep.holdError) return { error: prep.holdError };
       const early = showEarlyBubble(message);
       liveHoldRef.current = true;
       const res = await launch(lastResumeRef.current, { prompt: "" }).finally(endEarlyBubbleLaunch);
-      if (!res) {
-        early.retract();
-        return { error: launchCancelRef.current ?? error ?? "恢复会话失败，请切到终端检查" };
-      }
+      if (!res) { early.retract(); return { error: launchCancelRef.current ?? error ?? "恢复会话失败，请切到终端检查" }; }
       early.reRegister();
-      // 恢复启动要经历进程引导/会话回放（可能还有信任提示）：等一拍再写，
-      // 否则正文+提交键落在尚未就绪的 TUI 上，表现为消息躺在输入框里没发出去（原生模式不打字，改由 deliverAfterRelaunch 等通道）
-      if (!channelOwnsSend(message)) await new Promise((r) => setTimeout(r, 1200));
+      if (!channelOwnsSend(prep.outboundMessage)) await new Promise((r) => setTimeout(r, 1200));
       if (!mountedRef.current) return { error: null };
-      if (ptyIdRef.current !== res.ptyId) {
-        early.retract();
-        return { error: "终端已重新启动，这句没有发出，请再发一次" };
-      }
+      if (ptyIdRef.current !== res.ptyId) { early.retract(); return { error: "终端已重新启动，这句没有发出，请再发一次" }; }
       armPtyWorking();
-      const result = await deliverAfterRelaunch(res.ptyId, message);
-      if (result.error) {
-        disarmPtyWorking();
-        early.retract();
-      }
+      const result = await deliverAfterRelaunch(res.ptyId, prep.outboundMessage);
+      void finalizeSupplementDeliveryOutcome({ agent: agentId, sessionId: lastResumeRef.current, runId: resumeRunId, supplementDigest: prep.supplementDigest, channelMode: resumeMode, sendError: result.error });
+      if (result.error) { disarmPtyWorking(); early.retract(); }
       return result;
     }
 

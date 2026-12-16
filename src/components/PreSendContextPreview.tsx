@@ -13,8 +13,14 @@ import {
   type PreSendAttachmentSummary,
 } from "../pre-send-preview";
 import type { LinkedSessionRef } from "../session-mention";
-import type { KnowledgeForAiDto } from "../types";
+import type { KnowledgeForAiDto, ProjectConfigReadDto } from "../types";
 import type { DirEntryDto } from "./FileTree";
+import {
+  emptyInstructionStore,
+  type AgentInstructionStoreDto,
+} from "../agent-instructions";
+import type { StructuredPreferenceKey } from "../instruction-layering";
+import InstructionLayerPreviewCard from "./InstructionLayerPreviewCard";
 
 export default function PreSendContextPreview({
   open,
@@ -35,6 +41,7 @@ export default function PreSendContextPreview({
   quarantinedCrossProjectItems,
   enabledSkillsCount,
   enabledMcpsCount,
+  activeRunId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -54,11 +61,17 @@ export default function PreSendContextPreview({
   quarantinedCrossProjectItems: readonly string[];
   enabledSkillsCount: number;
   enabledMcpsCount: number;
+  activeRunId?: string | null;
 }) {
   const [pack, setPack] = useState<DetailedProjectContextPack | null>(null);
   const [memForAi, setMemForAi] = useState<KnowledgeForAiDto | null>(null);
   const [hasProfile, setHasProfile] = useState(false);
   const [repoDocs, setRepoDocs] = useState<string[]>([]);
+  const [instStore, setInstStore] = useState<AgentInstructionStoreDto>(() =>
+    emptyInstructionStore(),
+  );
+  const [projectSettings, setProjectSettings] = useState<string[]>([]);
+  const [ignoredPrefs, setIgnoredPrefs] = useState<StructuredPreferenceKey[]>([]);
 
   const effectiveRoot = projectRoot || cwd;
 
@@ -69,6 +82,12 @@ export default function PreSendContextPreview({
       setMemForAi(null);
       setHasProfile(false);
       setRepoDocs([]);
+      setProjectSettings([]);
+      void invoke<AgentInstructionStoreDto>("get_agent_instructions")
+        .then((dto) => {
+          if (dto) setInstStore(dto);
+        })
+        .catch(() => {});
       return;
     }
     let stale = false;
@@ -99,12 +118,18 @@ export default function PreSendContextPreview({
             .map((e) => e.name),
         )
         .catch(() => [] as string[]),
-    ]).then(([nextPack, nextMem, nextProf, nextDocs]) => {
+      invoke<AgentInstructionStoreDto>("get_agent_instructions").catch(() => null),
+      invoke<ProjectConfigReadDto>("read_project_config", { path: effectiveRoot })
+        .then((r) => r?.config?.settings ?? [])
+        .catch(() => [] as string[]),
+    ]).then(([nextPack, nextMem, nextProf, nextDocs, nextInst, nextSettings]) => {
       if (stale) return;
       setPack(nextPack);
       setMemForAi(nextMem);
       setHasProfile(nextProf);
       setRepoDocs(nextDocs);
+      if (nextInst) setInstStore(nextInst);
+      setProjectSettings(Array.isArray(nextSettings) ? nextSettings : []);
     });
     return () => {
       stale = true;
@@ -229,6 +254,58 @@ export default function PreSendContextPreview({
               </li>
             ))}
           </ul>
+        </div>
+
+        <div className="border-t border-hairline pt-2">
+          <InstructionLayerPreviewCard
+            layerInput={{
+              personalText: instStore.personalDefault,
+              agentText: agentId ? (instStore.agents[agentId]?.body ?? "") : "",
+              agentVersionId: agentId ? (instStore.agents[agentId]?.activeVersionId ?? null) : null,
+              inheritPersonal: agentId ? (instStore.agents[agentId]?.inheritPersonal ?? true) : true,
+              projectName: effectiveRoot
+                ? effectiveRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "当前项目"
+                : null,
+              projectRules: projectSettings.filter((s) => !/不得|严禁|必须|务必|禁止/.test(s)),
+              lockedRules: projectSettings.filter((s) => /不得|严禁|必须|务必|禁止/.test(s)),
+              turnInstructions: draftText,
+              referenceMaterials: [
+                ...(quote
+                  ? [
+                      {
+                        label: quote.sourceLabel || "引用摘录",
+                        kind: "excerpt" as const,
+                        detail: "选区引用",
+                        snippet: quote.text,
+                      },
+                    ]
+                  : []),
+                ...linkedSessions.map((ls) => ({
+                  label: ls.title,
+                  kind: "history" as const,
+                  detail: "跨会话引用摘要",
+                  snippet: ls.excerpt ?? "",
+                })),
+                ...attachments.map((att) => ({
+                  label: att.path.split(/[\\/]/).pop() || att.path,
+                  kind: "file" as const,
+                  detail: att.isImage ? "图像附件" : "文件路径引用",
+                })),
+              ],
+              runtimeExecution: {
+                permission: tone === "discuss" ? "discuss" : tone === "full" ? "full" : "write_tree",
+                allowedWriteRoots: tone === "discuss" ? [] : [effectiveRoot || "."],
+                networkAllowed: tone === "full",
+              },
+            }}
+            ignoredPreferenceKeys={ignoredPrefs}
+            onToggleIgnorePreference={(key) =>
+              setIgnoredPrefs((prev) =>
+                prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+              )
+            }
+            activeRunId={activeRunId ?? null}
+          />
         </div>
       </div>
     </section>

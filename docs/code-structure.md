@@ -397,7 +397,9 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
   prompts.ts                 # 常用提示词纯逻辑（2026-10-30）：promptLabel（没名称拿正文首行）/ promptPreview / filterPrompts（名称前缀优先，/ 面板用）/
                              #   applyPrompt（/ 时整段替换，「+」时空框直填、有字另起一行）/ moveId；tests/prompts.test.ts
   agent-instructions.ts      # 十家 Agent 独立指令编辑、版本行级对比与通道投递分级纯逻辑（R13）：与 agent_instructions.rs 共读 tests/fixtures/agent-instruction-channels.json，零费用本地组合预览、四档左栏筛选与提示词不可提权提醒（tests/agent-instructions.test.ts）
-  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」三栏工作台（R13）：左列按已安装/已配置/需修复/全部筛选十家 Agent，中列独立编辑个人默认/Agent 指令/连接级策略及版本保存/比较/复制新版本/重置上一版与严格系统级开关，右列按连接/路径/项目零费用展示四态落点预览与标明计费的「用示例试跑」
+  instruction-layering.ts    # 七层指令叠加（个人→Agent→连接→项目→角色→任务→本轮）、结构化偏好优先级与本轮忽略、必需规则冲突与越权零扩权核查、双项目同角色差异对比及任务冻结快照/断线重试核查客户端（R14；tests/project-agents.test.ts）
+  components/InstructionLayerPreviewCard.tsx # 七层指令叠加、结构化偏好勾选忽略、运行中任务冻结快照/下一轮补充说明与双项目同角色差异预览卡片（R14，复用于 Agent 指令页与发送前预览）
+  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」三栏工作台（R13 / R14）：左列按已安装/已配置/需修复/全部筛选十家 Agent，中列独立编辑个人默认/Agent 指令/连接级策略及版本保存/比较/复制新版本/重置上一版与严格系统级开关，右列按连接/路径/项目/角色零费用展示四态落点、七层叠加与双项目同角色对比及标明计费的「用示例试跑」
   prompt-store.ts            # 常用提示词界面状态（独立 zustand，全应用一份）：首次用到才 list_prompts、增删改排走后端再替换；管理弹窗开关 + 带输入框原文的 draft
   components/PromptManager.tsx # 常用提示词管理弹窗（App 全局一处；入口：聊天输入框「+」组头「管理」/「把输入框存成提示词」）：列表 ↑↓/编辑/删除，编辑就地换表单
   components/PhoneDropDialog.tsx # 从手机添加弹层（App 全局一处；入口：聊天输入框「+」/ ⌘K / 收件箱「手机」）：二维码（后端 SVG，
@@ -2529,6 +2531,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   prompts.rs                 # 常用提示词（2026-10-30）：配置根 prompts.json 的增删改排（storage::atomic_write + config_lock("prompts")）；正文只去首尾空行、
                              #   上限 20000 字 / 名称 60 字 / 500 条；不写任何 CLI 配置目录
   agent_instructions.rs      # 十家 Agent 独立指令库、版本历史与通道投递分级（R13）：独立落盘配置根 agent-instructions.json（零触碰 CLI 原生配置目录、不改写 CODEX_BASE_INSTRUCTIONS），支持个人默认、十家独立指令与版本管理、连接级继承/追加/停用、十家×四路径落点诚实分类（system_append / first_message / cli_managed / unverified）及严格系统级启动门禁
+  agent_instructions/layering.rs # 七层指令快照冻结、单次「下一轮补充说明」生命周期与断线恢复前原生会话送达核查（R14）：独立落盘配置根 instruction-runtime-ledger.json（零触碰 CLI 目录），按 run_id 冻结任务启动有效指令版本、按 session_id 及 session_forks 继承链去重，断线 unknown 先查原生会话记录防重发与防重复付费启动，必需规则冲突或越权诉求不扩大运行时能力
   phone_drop.rs              # 从手机添加（2026-10-20，docs/archive/design/design-phone-drop.md；安全口径 safety.md 同名条）：人点了才在各张局域网
                              #   网卡的私网 IPv4 上同端口起 tiny_http 收件服务（单线程轮询；令牌在路径、Host 校验、错令牌/未知路径同一个 404、只收不出），
                              #   2026-10-21 记住这台手机：/p/<配对令牌>/ 扫码即配对（pair）→ /d/<设备令牌>/ 主屏网页；配对簿

@@ -286,6 +286,9 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
       host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.disabled,
       true,
     );
+    // R14 七层指令叠加预览卡已在同面板渲染且显示真实执行层边界
+    assert.ok(host.querySelector("[data-instruction-layer-preview]"));
+    assert.ok(host.querySelector("[data-effective-runtime-scope]"));
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

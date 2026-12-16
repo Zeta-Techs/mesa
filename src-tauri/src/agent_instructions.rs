@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod layering;
+
 pub const KNOWN_INSTRUCTION_AGENTS: [&str; 10] = [
     "claude-code",
     "codex",
@@ -201,7 +203,7 @@ fn store_path_in(root: &Path) -> PathBuf {
     root.join("agent-instructions.json")
 }
 
-fn default_store_path() -> Result<PathBuf, String> {
+pub(super) fn default_store_path() -> Result<PathBuf, String> {
     let root = crate::storage::config_root().ok_or("无法确定配置目录")?;
     Ok(store_path_in(&root))
 }

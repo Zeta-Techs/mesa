@@ -24,6 +24,12 @@ import {
   type InstructionPathKind,
 } from "../agent-instructions";
 import AgentIcon from "./AgentIcon";
+import InstructionLayerPreviewCard, {
+  type RoleOptionForPreview,
+} from "./InstructionLayerPreviewCard";
+import type { ExpertDto } from "../experts";
+import type { StructuredPreferenceKey } from "../instruction-layering";
+import type { ProjectConfigReadDto } from "../types";
 import {
   InlineNotice,
   primaryActionClass,
@@ -31,6 +37,23 @@ import {
   secondaryActionClass,
   surfaceFieldClass,
 } from "./PageFrame";
+
+const FALLBACK_PREVIEW_ROLES: readonly RoleOptionForPreview[] = [
+  {
+    id: "evidence-auditor",
+    name: "原文与证据核对",
+    permission: "discuss",
+    scopeDirs: [],
+    instructions: "独立核对文中统计量与来源，输出原句、页码与不确定性；输出格式：Markdown 表格。",
+  },
+  {
+    id: "table-curator",
+    name: "主表与单位整理",
+    permission: "specialist",
+    scopeDirs: ["analysis"],
+    instructions: "统一主表单位并输出修订草稿；只改隔离目录内表格。",
+  },
+];
 
 const SAMPLE_TRIAL_PROMPT =
   "请简短说明你收到的回答规范与输出格式要求（无需调用外部工具或读写项目文件）。";
@@ -92,6 +115,15 @@ export function AgentInstructionEditorPanel({
   const [connDraft, setConnDraft] = useState("");
 
   const [selectedProjectPath, setSelectedProjectPath] = useState<string>("");
+  const [compareProjectPath, setCompareProjectPath] = useState<string>("");
+  const [selectedRoleId, setSelectedRoleId] = useState<string>("");
+  const [roleOptions, setRoleOptions] = useState<RoleOptionForPreview[]>(() => [
+    ...FALLBACK_PREVIEW_ROLES,
+  ]);
+  const [projectRulesByPath, setProjectRulesByPath] = useState<
+    Record<string, { rules: string[]; locked: string[] }>
+  >({});
+  const [ignoredPrefs, setIgnoredPrefs] = useState<StructuredPreferenceKey[]>([]);
   const [selectedPathKind, setSelectedPathKind] = useState<InstructionPathKind>("new_chat");
 
   useEffect(() => {
@@ -126,6 +158,56 @@ export function AgentInstructionEditorPanel({
       alive = false;
     };
   }, [projectsProp]);
+
+  useEffect(() => {
+    const paths = [selectedProjectPath, compareProjectPath].filter(Boolean);
+    if (paths.length === 0) {
+      setRoleOptions([...FALLBACK_PREVIEW_ROLES]);
+      return;
+    }
+    let alive = true;
+    void Promise.all([
+      selectedProjectPath
+        ? invoke<ExpertDto[]>("experts_list", { projectRoot: selectedProjectPath }).catch(
+            () => [] as ExpertDto[],
+          )
+        : Promise.resolve([] as ExpertDto[]),
+      ...paths.map((p) =>
+        invoke<ProjectConfigReadDto>("read_project_config", { path: p })
+          .then((r) => ({ path: p, settings: r?.config?.settings ?? [] }))
+          .catch(() => ({ path: p, settings: [] as string[] })),
+      ),
+    ]).then(([experts, ...cfgRows]) => {
+      if (!alive) return;
+      if (Array.isArray(experts) && experts.length > 0) {
+        setRoleOptions(
+          experts.map((e) => ({
+            id: e.id,
+            name: e.name,
+            permission: e.role === "specialist" ? "specialist" : e.permission,
+            scopeDirs: e.scopeDirs,
+            instructions: e.instructions,
+          })),
+        );
+      } else {
+        setRoleOptions([...FALLBACK_PREVIEW_ROLES]);
+      }
+      if (cfgRows.length > 0) {
+        setProjectRulesByPath((prev) => {
+          const next = { ...prev };
+          for (const row of cfgRows) {
+            const locked = row.settings.filter((s) => /不得|严禁|必须|务必|禁止/.test(s));
+            const rules = row.settings.filter((s) => !locked.includes(s));
+            next[row.path] = { rules, locked };
+          }
+          return next;
+        });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selectedProjectPath, compareProjectPath]);
 
   const currentRecord = useMemo(
     () => storeDto.agents[selectedAgent] ?? emptyAgentInstructionRecord(selectedAgent),
@@ -222,6 +304,14 @@ export function AgentInstructionEditorPanel({
   const selectedProject: ProjectDto | null = useMemo(
     () => projects.find((p) => p.path === selectedProjectPath) ?? null,
     [projects, selectedProjectPath],
+  );
+  const compareProject: ProjectDto | null = useMemo(
+    () => projects.find((p) => p.path === compareProjectPath) ?? null,
+    [projects, compareProjectPath],
+  );
+  const selectedRole: RoleOptionForPreview | null = useMemo(
+    () => roleOptions.find((r) => r.id === selectedRoleId) ?? null,
+    [roleOptions, selectedRoleId],
   );
 
   const directApiEligible = useMemo(() => {
@@ -827,6 +917,40 @@ export function AgentInstructionEditorPanel({
               ))}
             </select>
           </label>
+          <label className="space-y-0.5">
+            <span className="block text-micro text-l3">预览角色职责</span>
+            <select
+              data-preview-role-select="1"
+              value={selectedRoleId}
+              onChange={(e) => setSelectedRoleId(e.target.value)}
+              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
+            >
+              <option value="">不挂角色（常规对话）</option>
+              {roleOptions.map((role) => (
+                <option key={role.id} value={role.id}>
+                  {role.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-0.5">
+            <span className="block text-micro text-l3">对照第二项目（同角色差异）</span>
+            <select
+              data-compare-project-select="1"
+              value={compareProjectPath}
+              onChange={(e) => setCompareProjectPath(e.target.value)}
+              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
+            >
+              <option value="">不对照其他项目</option>
+              {projects
+                .filter((p) => p.path !== selectedProjectPath)
+                .map((proj) => (
+                  <option key={proj.path} value={proj.path}>
+                    {proj.name}
+                  </option>
+                ))}
+            </select>
+          </label>
         </div>
 
         {/* 当前选定路径真实落点与三层可观测说明 */}
@@ -894,6 +1018,80 @@ export function AgentInstructionEditorPanel({
             ))}
           </div>
         </div>
+
+        {/* 七层叠加、偏好优先级、越权核查与双项目同角色差异预览（R14 · V14A / V14B） */}
+        <InstructionLayerPreviewCard
+          layerInput={{
+            personalText: personalDraft,
+            agentText: agentDraft,
+            agentVersionId: currentRecord.activeVersionId,
+            inheritPersonal,
+            connectionMode: connMode,
+            connectionText: connDraft,
+            connectionName: selectedProfile?.name ?? null,
+            projectName: selectedProject?.name ?? null,
+            projectRules: selectedProject
+              ? (projectRulesByPath[selectedProject.path]?.rules ?? [])
+              : [],
+            lockedRules: selectedProject
+              ? (projectRulesByPath[selectedProject.path]?.locked ?? [])
+              : [],
+            roleId: selectedRole?.id ?? null,
+            roleName: selectedRole?.name ?? null,
+            rolePermission: selectedRole?.permission ?? null,
+            roleScopeDirs: selectedRole?.scopeDirs ?? [],
+            roleInstructions: selectedRole?.instructions ?? null,
+            runtimeExecution: {
+              permission: selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+              allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+              networkAllowed: false,
+            },
+          }}
+          ignoredPreferenceKeys={ignoredPrefs}
+          onToggleIgnorePreference={(key) =>
+            setIgnoredPrefs((prev) =>
+              prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+            )
+          }
+          compareConfig={
+            selectedRole && selectedProject && compareProject
+              ? {
+                  store: {
+                    ...storeDto,
+                    personalDefault: personalDraft,
+                    agents: {
+                      ...storeDto.agents,
+                      [selectedAgent]: {
+                        ...currentRecord,
+                        body: agentDraft,
+                        inheritPersonal,
+                      },
+                    },
+                  },
+                  agent: selectedAgent,
+                  profileId: selectedProfile?.id ?? null,
+                  connectionName: selectedProfile?.name ?? null,
+                  role: selectedRole,
+                  projectA: {
+                    projectName: selectedProject.name,
+                    projectRules: projectRulesByPath[selectedProject.path]?.rules ?? [],
+                    lockedRules: projectRulesByPath[selectedProject.path]?.locked ?? [],
+                    runtimePermission:
+                      selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+                    allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+                  },
+                  projectB: {
+                    projectName: compareProject.name,
+                    projectRules: projectRulesByPath[compareProject.path]?.rules ?? [],
+                    lockedRules: projectRulesByPath[compareProject.path]?.locked ?? [],
+                    runtimePermission:
+                      selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+                    allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+                  },
+                }
+              : null
+          }
+        />
 
         {/* 最终分段合并文本预览 */}
         <div className="space-y-1">
