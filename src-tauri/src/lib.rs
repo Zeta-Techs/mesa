@@ -1188,6 +1188,8 @@ pub fn run() {
             consult::consult_delete,
             project_assistant::assistant_log_append,
             project_assistant::assistant_mark_dispatched,
+            project_assistant::assistant_claim_dispatch,
+            project_assistant::assistant_resolve_dispatch_claim,
             project_assistant::assistant_guide_section,
             fan_out::fan_out_plan,
             fan_out::fan_out_done,

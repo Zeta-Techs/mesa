@@ -13,7 +13,8 @@ import { samePath } from "./path-utils";
 import { IS_WINDOWS } from "./hotkeys";
 import { resolveTurnParts } from "./project-assistant";
 import { desktopOnlyNote, opAllowed } from "./assistant-ops";
-import { dispatchWorkOrder, type DispatchRecord } from "./assistant-dispatch";
+import { dispatchWorkOrder } from "./assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "./assistant-dispatch-claim";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { ProjectConfigReadDto, ProjectDto } from "./types";
 
@@ -23,7 +24,9 @@ interface MobileDispatchEvent {
   turnAt: string;
 }
 
-async function handleDispatchRequest(payload: MobileDispatchEvent): Promise<{ ok: boolean; message: string }> {
+async function handleMobileDispatchRequest(
+  payload: MobileDispatchEvent,
+): Promise<{ ok: boolean; message: string }> {
   if (!opAllowed("dispatch", "phone")) {
     return { ok: false, message: desktopOnlyNote("派出去") };
   }
@@ -49,23 +52,18 @@ async function handleDispatchRequest(payload: MobileDispatchEvent): Promise<{ ok
   if (!order) {
     return { ok: false, message: "那一轮里没有可派出的任务单" };
   }
-  // 手机上派：不自动触发需要桌面确认的工作副本合并，confirm 固定 null
-  const result = await dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null });
-  const record: DispatchRecord = {
-    at: new Date().toISOString(),
-    target: order.target,
-    step: order.step,
-    title: order.title,
-    mode: result.mode,
-    mailId: result.mailId ?? null,
-    taskId: result.taskId ?? null,
-    worktreePath: result.worktreePath ?? null,
-    note: result.note,
-    baseAhead: result.baseAhead ?? null,
-  };
-  await invoke("assistant_mark_dispatched", { projectRoot: project.path, turnAt: turn.at, record }).catch(() => {});
-  useAppStore.getState().bumpAssistantEchoTick();
-  return { ok: true, message: `${result.note}。做完了我会告诉你。` };
+  // 手机上派：先原子领取再单次执行；不自动触发需要桌面确认的工作副本合并/恢复（confirm 固定 null）
+  const outcome = await executeClaimedWorkOrderDispatch({
+    projectRoot: project.path,
+    turnAt: turn.at,
+    source: "phone",
+    order,
+    runDispatch: () => dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null }),
+  });
+  if (outcome.record || outcome.state === "dispatched") {
+    useAppStore.getState().bumpAssistantEchoTick();
+  }
+  return { ok: outcome.ok, message: outcome.message };
 }
 
 /** 启动手机工作台事件桥；返回取消订阅函数 */
@@ -84,7 +82,7 @@ export async function startMobileWorkbenchBridge(): Promise<() => void> {
   const offDispatch = await listen<MobileDispatchEvent>("mobile-workbench-dispatch", (ev) => {
     const payload = ev.payload;
     if (!payload?.reqId) return;
-    void handleDispatchRequest(payload)
+    void handleMobileDispatchRequest(payload)
       .then((res) =>
         invoke("mobile_workbench_bridge_reply", {
           reqId: payload.reqId,

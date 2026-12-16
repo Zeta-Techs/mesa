@@ -5,9 +5,11 @@ import {
   buildGuidanceCard,
   buildLazyReceiptCard,
   decideSessionContinuity,
+  describeRecoveryTicketStatus,
   formatHandoffBrief,
   resolveProjectEntryRoute,
   type RecoveryTicketItem,
+  type RecoveryTicketResolveAction,
 } from "../workspace-flow";
 import {
   summarizeHostJobContention,
@@ -179,7 +181,7 @@ export default function WorkspaceFlowStrip({
 
   const handleResolveTicket = async (
     ticketId: string,
-    action: "claim" | "dismiss" | "hot_handoff",
+    action: RecoveryTicketResolveAction,
     backupAgent?: string,
   ) => {
     try {
@@ -196,7 +198,13 @@ export default function WorkspaceFlowStrip({
       });
       if (res.hotHandoff?.prompt) {
         onPrefillPrompt(res.hotHandoff.prompt);
-        setStatusNote(`已生成热接棒交接句并填入输入框（${backupAgent}）`);
+        setStatusNote(
+          `已填入热接棒交接草稿（${backupAgent}）：发送后点「确认已接手」结案，取消发送仍保留此恢复票据`,
+        );
+      } else if (action === "cancel_handoff") {
+        setStatusNote("已取消热接棒草稿，恢复票据仍保留可随时继续");
+      } else if (action === "confirm_handoff") {
+        setStatusNote("已确认热接棒接手，恢复票据已完结");
       } else if (action === "claim") {
         setLastReceipt(
           buildLazyReceiptCard({
@@ -357,7 +365,7 @@ export default function WorkspaceFlowStrip({
             >
               <div className="min-w-0">
                 <span className="font-medium text-l1">
-                  {t.agentId}（代次 {t.generation} · {t.status === "downgraded_manual" ? "需人工确认" : "待恢复"}）
+                  {t.agentId}（代次 {t.generation} · {describeRecoveryTicketStatus(t)}）
                 </span>
                 <span className="ml-2 text-l3">{t.reason}</span>
                 <span className="ml-2 text-l3">
@@ -367,27 +375,67 @@ export default function WorkspaceFlowStrip({
                 </span>
               </div>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleResolveTicket(t.ticketId, "claim")}
-                  disabled={t.status !== "pending" || t.resumeAtMs > ticketNow}
-                  className="rounded bg-cta px-2 py-0.5 text-cta-text hover:opacity-90 disabled:opacity-40"
-                >
-                  核实后继续
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleResolveTicket(
-                      t.ticketId,
-                      "hot_handoff",
-                      t.agentId === "codex" ? "claude-code" : "codex",
-                    )
-                  }
-                  className="rounded border border-hairline px-2 py-0.5 text-l2 hover:bg-hover"
-                >
-                  明示热接棒
-                </button>
+                {t.status === "draft_prepared" ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleResolveTicket(
+                          t.ticketId,
+                          "confirm_handoff",
+                          t.preparedHandoffAgent ?? undefined,
+                        )
+                      }
+                      className="rounded bg-cta px-2 py-0.5 text-cta-text hover:opacity-90"
+                    >
+                      确认已接手
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveTicket(t.ticketId, "cancel_handoff")}
+                      className="rounded border border-hairline px-2 py-0.5 text-l2 hover:bg-hover"
+                    >
+                      取消草稿
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleResolveTicket(
+                          t.ticketId,
+                          "hot_handoff",
+                          t.preparedHandoffAgent ?? (t.agentId === "codex" ? "claude-code" : "codex"),
+                        )
+                      }
+                      className="rounded border border-hairline px-2 py-0.5 text-l3 hover:bg-hover"
+                    >
+                      重填草稿
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveTicket(t.ticketId, "claim")}
+                      disabled={t.status !== "pending" || t.resumeAtMs > ticketNow}
+                      className="rounded bg-cta px-2 py-0.5 text-cta-text hover:opacity-90 disabled:opacity-40"
+                    >
+                      核实后继续
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleResolveTicket(
+                          t.ticketId,
+                          "hot_handoff",
+                          t.agentId === "codex" ? "claude-code" : "codex",
+                        )
+                      }
+                      className="rounded border border-hairline px-2 py-0.5 text-l2 hover:bg-hover"
+                    >
+                      明示热接棒
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleResolveTicket(t.ticketId, "dismiss")}

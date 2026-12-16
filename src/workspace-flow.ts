@@ -48,6 +48,13 @@ export interface HandoffBriefInput {
   redLines?: readonly string[];
 }
 
+export type RecoveryTicketResolveAction =
+  | "claim"
+  | "dismiss"
+  | "hot_handoff"
+  | "cancel_handoff"
+  | "confirm_handoff";
+
 export interface RecoveryTicketItem {
   ticketId: string;
   runId: string;
@@ -57,10 +64,30 @@ export interface RecoveryTicketItem {
   profileId?: string | null;
   resumeAtMs: number;
   handoffOrderPath?: string | null;
-  status: "pending" | "claimed" | "resumed" | "downgraded_manual" | "invalidated" | "dismissed" | string;
+  status:
+    | "pending"
+    | "claimed"
+    | "draft_prepared"
+    | "resumed"
+    | "downgraded_manual"
+    | "invalidated"
+    | "dismissed"
+    | string;
+  preparedHandoffAgent?: string | null;
+  preparedHandoffAt?: string | null;
   reason: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export function describeRecoveryTicketStatus(ticket: Pick<RecoveryTicketItem, "status" | "preparedHandoffAgent">): string {
+  if (ticket.status === "draft_prepared") {
+    return ticket.preparedHandoffAgent
+      ? `热接棒草稿已填（${ticket.preparedHandoffAgent}）`
+      : "热接棒草稿已填";
+  }
+  if (ticket.status === "downgraded_manual") return "需人工确认";
+  return "待恢复";
 }
 
 /** 唯一工作空间入口路由：科研/编程/目标项目统一进入运行页，主对话置顶且默认 ask 档 */

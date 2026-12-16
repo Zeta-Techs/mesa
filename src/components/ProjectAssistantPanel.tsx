@@ -86,6 +86,7 @@ import GuideSectionModal from "./GuideSectionModal";
 import { Modal } from "./Modal";
 import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import type { DispatchRecord, DispatchResult } from "../assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "../assistant-dispatch-claim";
 import {
   briefLines,
   goalReviewPrereadFocus,
@@ -682,21 +683,39 @@ export default function ProjectAssistantPanel({
       el.style.height = `${el.scrollHeight}px`;
     });
   }
-  // 派活单派出去后记到那一轮上（后端问答记录），卡片据此跟进度、不重复派；项目快照据此告诉项目助手派过什么
+  // 派活单先原子领取再单次执行并落盘，防手机端与桌面端同时点击同一张单子双双拉起运行（R32）
   async function dispatch(turnAt: string, order: WorkOrder) {
-    const result = await onDispatch(order);
-    await saveDispatched(turnAt, {
-      at: new Date().toISOString(),
-      target: order.target,
-      step: order.step,
-      title: order.title,
-      mode: result.mode,
-      mailId: result.mailId ?? null,
-      taskId: result.taskId ?? null,
-      worktreePath: result.worktreePath ?? null,
-      note: result.note,
-      baseAhead: result.baseAhead ?? null,
+    if (!projectPath) {
+      const result = await onDispatch(order);
+      await saveDispatched(turnAt, {
+        at: new Date().toISOString(),
+        target: order.target,
+        step: order.step,
+        title: order.title,
+        mode: result.mode,
+        mailId: result.mailId ?? null,
+        taskId: result.taskId ?? null,
+        worktreePath: result.worktreePath ?? null,
+        note: result.note,
+        baseAhead: result.baseAhead ?? null,
+      });
+      return;
+    }
+    const outcome = await executeClaimedWorkOrderDispatch({
+      projectRoot: projectPath,
+      turnAt,
+      source: "desktop",
+      order,
+      runDispatch: () => onDispatch(order),
     });
+    if (outcome.record) {
+      const rec = outcome.record;
+      setTurns((list) => list.map((t) => (t.at === turnAt ? { ...t, dispatched: rec } : t)));
+      onDispatched?.();
+    }
+    if (!outcome.ok) {
+      throw new Error(outcome.message);
+    }
   }
   /** 派出去的单子记在那一轮上（派活单、补料单共用；不再派第二次，回音巡视按它补进展） */
   async function saveDispatched(turnAt: string, record: DispatchRecord) {

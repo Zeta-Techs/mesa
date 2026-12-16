@@ -16,6 +16,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod dispatch_claim;
+pub use dispatch_claim::{ClaimDispatchOutcomeDto, DispatchClaimDto};
+pub(crate) use dispatch_claim::mark_claim_timeout_for_project;
+
 const DIR: &str = "project-assistant";
 const ERRORS_FILE: &str = "mesa-errors.jsonl";
 const LOG_FILE: &str = "assistant.jsonl";
@@ -575,6 +579,44 @@ pub async fn assistant_mark_dispatched(project_root: String, turn_at: String, re
     tauri::async_runtime::spawn_blocking(move || mark_dispatched_sync(&project_root, &turn_at, record))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// 跨端派活单先原子领取占位，并发竞争下严格单胜出（R32 / V32A / V32B）
+#[tauri::command]
+pub async fn assistant_claim_dispatch(
+    project_root: String,
+    turn_at: String,
+    source: String,
+) -> Result<ClaimDispatchOutcomeDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch_claim::claim_dispatch_sync(&project_root, &turn_at, &source)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 收口派活单领取状态（`dispatched` / `abort_before_launch` / `pending_verify`）
+#[tauri::command]
+pub async fn assistant_resolve_dispatch_claim(
+    project_root: String,
+    turn_at: String,
+    operation_id: String,
+    resolution: String,
+    record: Option<DispatchRecordDto>,
+    error: Option<String>,
+) -> Result<DispatchClaimDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch_claim::resolve_dispatch_claim_sync(
+            &project_root,
+            &turn_at,
+            &operation_id,
+            &resolution,
+            record,
+            error,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 说明书某一节的原文（项目助手「依据」里点小节名，在应用里打开那一节，不跳 GitHub；随应用打包，版本对得上、离线也能看）：

@@ -49,6 +49,7 @@ import {
   getInFlightStepKickoff,
   type StepKickoffOutcome,
 } from "./use-step-kickoff";
+import { PreLaunchDispatchAbortError } from "./assistant-dispatch-claim";
 import type { CodingOpDto, ProjectConfigDto, ProjectConfigReadDto, ProjectDto, ProjectMailDto, ProjectStepDto, RunDto, SkillDto, TaskDto, TaskPackDto, WorkspaceDto } from "./types";
 
 export interface DispatchResult {
@@ -118,7 +119,7 @@ async function dispatchAsBranch(
 ): Promise<DispatchResult> {
   const branch = (order.branch ?? "").trim() || suggestOrderBranch(order);
   const problem = branchNameProblem(branch);
-  if (problem) throw new Error(`${problem}：在卡片上「改一改」换个分支名再派`);
+  if (problem) throw new PreLaunchDispatchAbortError(`${problem}：在卡片上「改一改」换个分支名再派`);
   const r = await invoke<CodingOpDto>("coding_create_worktree", { repoPath, branch, source: { kind: "fromBase" } });
   if (!r.ok) {
     if (r.code === "branch_exists") {
@@ -174,7 +175,7 @@ export async function stepWorkspace(
 ) {
   const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
   const step = read.config.steps[n - 1];
-  if (!step) throw new Error(`这个项目没有第 ${n} 步了`);
+  if (!step) throw new PreLaunchDispatchAbortError(`这个项目没有第 ${n} 步了`);
   const workspaces = await invoke<WorkspaceDto[]>("list_workspaces");
   const ws = workspaces.find(
     (w) => w.status !== "archived" && w.name === step.workspaceName && samePath(w.repoPath, projectPath, IS_WINDOWS),
@@ -185,20 +186,20 @@ export async function stepWorkspace(
   );
   if (archived) {
     if (!opts?.confirmRestore) {
-      throw new Error(`第 ${n} 步「${step.name}」的工作副本已归档：请先在桌面项目页恢复工作副本后再派`);
+      throw new PreLaunchDispatchAbortError(`第 ${n} 步「${step.name}」的工作副本已归档：请先在桌面项目页恢复工作副本后再派`);
     }
     const ok = await opts.confirmRestore(
       `第 ${n} 步「${step.name}」的工作副本已归档。现在恢复它并把这张派活单送进去？`,
       { confirmText: "恢复并派出" },
     );
-    if (!ok) throw new Error("已取消：工作副本仍保持归档");
+    if (!ok) throw new PreLaunchDispatchAbortError("已取消：工作副本仍保持归档");
     await invoke("restore_workspace", { id: archived.id });
     const reloaded = await invoke<WorkspaceDto[]>("list_workspaces");
     const restored = reloaded.find((w) => w.id === archived.id && w.status !== "archived");
     if (!restored) throw new Error(`第 ${n} 步「${step.name}」的工作副本没恢复成功，请到项目页重试`);
     return { step, ws: restored };
   }
-  throw new Error(`第 ${n} 步还没开工作副本：先在项目页开始这一步`);
+  throw new PreLaunchDispatchAbortError(`第 ${n} 步还没开工作副本：先在项目页开始这一步`);
 }
 
 /** 那个目录里开着、正在干活或等着的 AI（不是回落的 shell）的运行 id */
@@ -444,7 +445,7 @@ async function dispatchToStep(
   const n = order.step ?? 0;
   const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath });
   const targetStep = read.config.steps[n - 1];
-  if (!targetStep) throw new Error(`这个项目没有第 ${n} 步了`);
+  if (!targetStep) throw new PreLaunchDispatchAbortError(`这个项目没有第 ${n} 步了`);
   const workspaces = await invoke<WorkspaceDto[]>("list_workspaces");
   const hasAnyWs = workspaces.some(
     (w) => w.name === targetStep.workspaceName && samePath(w.repoPath, projectPath, IS_WINDOWS),
@@ -528,7 +529,7 @@ export async function sendToWorkspace(
       }
     } else {
       const got = await bringLatest(ws, label, confirm, "接着做");
-      if (got === null) throw new Error(refused);
+      if (got === null) throw new PreLaunchDispatchAbortError(refused);
       text = withLatestNote(text, got);
     }
     const mailId = await invoke<string>("mail_send", { toRun: liveRun, text });
@@ -536,7 +537,7 @@ export async function sendToWorkspace(
   }
   if (opts.latest) {
     const got = await bringLatest(ws, label, confirm, "接着做");
-    if (got === null) throw new Error(refused);
+    if (got === null) throw new PreLaunchDispatchAbortError(refused);
     message = withLatestNote(message, got);
   }
   const { profiles, setPendingTerminal, setPage } = useAppStore.getState();
@@ -564,13 +565,13 @@ async function dispatchAsGoal(
   taskSkills: readonly string[],
   goalLaunch: { profileId: string; model?: string | null } | null,
 ): Promise<DispatchResult> {
-  if (!project) throw new Error("这个目录还没添加成项目，记不了目标");
-  if (project.workMode === "coding") throw new Error("编程项目按分支开工：到项目页从基准开一条分支来做");
+  if (!project) throw new PreLaunchDispatchAbortError("这个目录还没添加成项目，记不了目标");
+  if (project.workMode === "coding") throw new PreLaunchDispatchAbortError("编程项目按分支开工：到项目页从基准开一条分支来做");
   const profile = goalLaunch
     ? useAppStore.getState().profiles.find((p) => p.id === goalLaunch.profileId)
     : projectDefaultProfile(project);
   if (!profile) {
-    throw new Error(
+    throw new PreLaunchDispatchAbortError(
       goalLaunch
         ? "指定的连接不在了：到成员页重新给这一格选连接"
         : "还没有可用连接：先到连接页配一个，或在项目的成员页里定默认",
