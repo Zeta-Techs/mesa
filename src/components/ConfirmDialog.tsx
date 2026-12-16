@@ -148,8 +148,12 @@ export function ConfirmDialogHost() {
       if (req.focusCancel) cancelRef.current?.focus();
       else confirmRef.current?.focus();
     });
+    const cancelRaf =
+      typeof cancelAnimationFrame === "function"
+        ? cancelAnimationFrame
+        : window.cancelAnimationFrame?.bind(window);
     return () => {
-      cancelAnimationFrame(rafId);
+      cancelRaf?.(rafId);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("compositionstart", imeLock.onCompositionStart, true);
       window.removeEventListener("compositionend", imeLock.onCompositionEnd, true);
