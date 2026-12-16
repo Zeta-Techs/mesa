@@ -4179,6 +4179,7 @@ fn rewrite_frontmatter_name(full_md: &str, name: &str) -> String {
     body
 }
 
+pub mod distribution;
 pub mod optimize_review;
 
 #[cfg(test)]

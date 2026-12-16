@@ -820,7 +820,8 @@ step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 
                              #   demoReadPaperResource：「开读这一篇」仅示例课题精读步，普通模板只显示「开始」；
                              #   tests/step-flow.test.ts）
   skill-conflicts.ts         # 技能接口对账纯逻辑：产物冲突（skillOutputConflicts，outputs 两两相交）+
-skill-install.ts           # 就地把库里技能装给一家 Agent（上手向导「装给 X」装全部内置、开工弹层「现在装上」装本步缺的）：planSkillInstall 分没启用 / 副本过期 / 库里没有三类，runSkillInstall 逐个 apply_skill / resync_skill_copies；只在人点按钮后调用（tests/skill-install.test.ts）
+skill-install.ts           # 技能导入只读预检摘要、逐目标回执汇总与就地安装/单目标精确修复纯逻辑及 IPC 封装（R16）：planSkillInstall 分没启用 / 副本过期 / 库里没有三类，runSkillInstall 修复漂移副本时仅重写目标 Agent（不波及其他副本）；提供导入预检、目标形态探查与选择性修复客户端（tests/skill-install.test.ts）
+  components/SkillImportAndTargetPanel.tsx # 技能导入前只读检视面板（说明、脚本清单、依赖状态、同名与自建冲突，0 脚本执行）与技能详情区逐目标形态校验/单副本选择性修复及逐目标回执卡片（R16 · V16A/V16B）
 skill-diff.ts              # 内置技能「本机与新版对照」diff（SkillsPage 消费）：换行统一 LF 再比（Windows 本机副本常是 CRLF，不统一整份都算改了），复用 tool-activity 的 lineDiff，中间连续未改行折「⋯」、改动前后各留 2 行 ctx；无增删返回空不画（tests/skill-diff.test.ts）
                              # 跨步骤链路（skillChainWarnings：inputs 找供给/outputs 对账预期产物，
                              # 支持 * 通配与目录/文件互含，推断接口打标；多阶段技能按 stageOutputs 只比本阶段文件；tests/skill-conflicts.test.ts）
@@ -1900,6 +1901,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   拷进 <config>/ccode/skill-optimize/<名>/（按技能 id 认，未验收再开一轮沿用最早底稿），list 现算
                              #   optimizeReview；skill_optimize_review 出改前改后对照；finish_skill_optimize 保留 / 撤回（撤回先把
                              #   改后版本进 skill-backups），两者都按 SKILL.md 刷简介并 resync 复制件；删技能顺手清底稿；
+                             #   skills/distribution.rs = 技能导入只读预检、五类来源与逐目标分发形态核查及单副本选择性修复（R16）：
+                             #   preview_skill_import 静态列出说明/脚本/依赖/冲突（0 脚本执行），inspect_skill_targets 区分链接/副本/断链/用户自建同名与项目选用，
+                             #   distribute_or_repair_skill_targets 仅修复选中副本并保护同名自建目录不覆盖；
                              #   apps 表是创建时快照，
                              #   list 时现算补齐注册表新 agent 的缺键（否则一键应用永远漏新 agent，不写盘）；
                              #   contentDigest = 库目录清单哈希（与漂移检测同口径），项目上下文/执行快照按它记技能版本；内置技能种子（seed_builtin_skills：

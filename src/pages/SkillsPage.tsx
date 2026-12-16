@@ -82,6 +82,11 @@ import type {
   SkillUpdateDto,
 } from "../types";
 import { groupByUsage, usageGroupOf } from "../skill-list-display";
+import { previewSkillImport, type SkillImportPreviewDto } from "../skill-install";
+import {
+  SkillImportPreviewPanel,
+  SkillTargetDistributionCard,
+} from "../components/SkillImportAndTargetPanel";
 
 /** 行首图标按用途取（与连接页、MCP 页行首 16px 线条图标同口径）；没登记的用拼图 */
 const USAGE_ICONS: Record<string, LucideIcon> = {
@@ -262,6 +267,7 @@ function ImportModal({
   const [renameTargets, setRenameTargets] = useState<Record<string, string>>(
     {},
   );
+  const [importPreview, setImportPreview] = useState<SkillImportPreviewDto | null>(null);
 
   function summary(value: SkillImportResultDto): string {
     const parts = [
@@ -338,7 +344,17 @@ function ImportModal({
   async function pickDir() {
     const path = await open({ directory: true, multiple: false });
     if (!path) return;
-    await run("import_skills_from_dir", { path });
+    setBusy(true);
+    setError(null);
+    try {
+      const prev = await previewSkillImport("dir", path);
+      setImportPreview(prev);
+      setResult(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function pickZip() {
@@ -347,7 +363,17 @@ function ImportModal({
       filters: [{ name: "ZIP", extensions: ["zip"] }],
     });
     if (!path) return;
-    await run("import_skills_from_zip", { path });
+    setBusy(true);
+    setError(null);
+    try {
+      const prev = await previewSkillImport("zip", path);
+      setImportPreview(prev);
+      setResult(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -462,7 +488,23 @@ function ImportModal({
             </div>
           </div>
         )}
-        {busy && tab !== "github" && !result && (
+        {importPreview && tab !== "github" && (
+          <SkillImportPreviewPanel
+            preview={importPreview}
+            busy={busy}
+            onCancelPreview={() => setImportPreview(null)}
+            onConfirmImport={(resolutions) => {
+              const cmd =
+                importPreview.sourceKind === "zip"
+                  ? "import_skills_from_zip"
+                  : "import_skills_from_dir";
+              const path = importPreview.sourcePath;
+              setImportPreview(null);
+              void run(cmd, { path }, Object.keys(resolutions).length > 0 ? resolutions : null);
+            }}
+          />
+        )}
+        {busy && tab !== "github" && !result && !importPreview && (
           <p className="mt-2 text-xs text-l3">导入中…</p>
         )}
         {result && (
@@ -2855,6 +2897,15 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 })}
               </div>
             </div>
+
+            <SkillTargetDistributionCard
+              skillId={preview.skill.id}
+              refreshToken={`${preview.skill.contentDigest ?? ""}:${JSON.stringify(preview.skill.apps)}:${(preview.skill.staleCopies ?? []).join(",")}`}
+              onAfterMutate={(headline) => {
+                setNotice(headline);
+                void refresh();
+              }}
+            />
 
             {/* 卡片 ③：SKILL.md 正文 */}
             <div className="ccode-well rounded-xl border border-hairline p-3.5">
