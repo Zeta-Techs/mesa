@@ -2799,7 +2799,7 @@ fn create_dir_sync(root: &str, name: &str) -> Result<String, String> {
 
 fn create_file_sync(root: &str, name: &str) -> Result<String, String> {
     let name = name.trim();
-    crate::paths::validate_fs_name(name).map_err(|e| format!("文件名无效（{e}）"))?;
+    material_ops::ensure_creatable_text_filename(name)?;
     let file = PathBuf::from(expand_tilde(root)).join(name);
     if !lexical_in_root(&file.to_string_lossy(), root) {
         return Err("路径超出项目根目录，拒绝创建".into());
@@ -3618,3 +3618,6 @@ mod system_dir_tests {
         assert!(!is_protected_str(&temp.join("ccode-ai-1234").to_string_lossy()));
     }
 }
+
+mod material_ops;
+pub use material_ops::*;

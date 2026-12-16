@@ -49,6 +49,7 @@ import ContextMenu from "../components/ContextMenu";
 import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
+import type { SaveAsTargetSeed } from "../components/FileMaterialModal";
 import ImagePreview from "../components/ImagePreview";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
 import {
@@ -1195,11 +1196,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 终端选中文字交给对话（「Mesa内嵌终端优化」会话的右键菜单 / 选区浮条调 onConversationInsert）：
   // 这个标签在聊天层 → 进聊天输入框（send=true 直接发）；在终端层 → bracketed paste 写进 TUI 输入行，send 时补回车
   const [chatInsertByTab, setChatInsertByTab] = useState<
-    Record<
-      string,
-      { text: string; send: boolean; token: number; edit?: string; annotate?: string; quote?: ChatQuote }
-    >
+    Record<string, { text: string; send: boolean; token: number; paths?: readonly string[]; edit?: string; annotate?: string; quote?: ChatQuote }>
   >({});
+  const [previewSaveAsReq, setPreviewSaveAsReq] = useState<SaveAsTargetSeed | null>(null);
   const [chatSearchByTab, setChatSearchByTab] = useState<Record<string, number>>({});
   const openChatSearch = useCallback((id: string) => setChatSearchByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })), []);
   const [chatAsideToggleByTab, setChatAsideToggleByTab] = useState<Record<string, number>>({});
@@ -1262,6 +1261,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     },
     [],
   );
+  const attachFilesToActiveChat = useCallback((paths: string[]) => {
+    if (!focusedId || paths.length === 0) return;
+    if ((surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current) === "chat") {
+      setChatInsertByTab((prev) => ({ ...prev, [focusedId]: { text: "", send: false, token: Date.now(), paths } }));
+    } else {
+      conversationInsert(focusedId, `${paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ")} `, { send: false });
+    }
+  }, [focusedId, conversationInsert]);
 
   // 后台运行与本地监听端口统一分源轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
   const anyTabRunning = useMemo(
@@ -6133,32 +6140,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     alignRight
                     onClose={() => setPreviewMoreMenu(null)}
                     items={[
+                      { label: "在新窗口打开", icon: AppWindow, onSelect: () => void popOutPreviewToWindow() },
+                      ...(focusedId ? [{ label: "加入本次对话", icon: MessagesSquare, onSelect: () => attachFilesToActiveChat([preview.path]) }] : []),
                       {
-                        label: "在新窗口打开",
-                        icon: AppWindow,
-                        onSelect: () => void popOutPreviewToWindow(),
+                        label: "另存为…",
+                        icon: Download,
+                        onSelect: () => setPreviewSaveAsReq({
+                          srcPath: preview.path,
+                          suggestedName: basename(preview.path) || "copy.md",
+                          defaultDir: pathWithinDialect(preview.path, activeCwd, IS_WINDOWS) ? (parentDir(preview.path) ?? activeCwd) : activeCwd,
+                          textOverride: null,
+                        }),
                       },
-                      {
-                        label: rightExpanded ? "退出右栏铺满" : "右栏铺满",
-                        icon: rightExpanded ? Minimize2 : Maximize2,
-                        onSelect: toggleRightExpanded,
-                      },
-                      {
-                        label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本",
-                        icon: History,
-                        onSelect: () => void togglePreviewVersions(),
-                      },
+                      { label: rightExpanded ? "退出右栏铺满" : "右栏铺满", icon: rightExpanded ? Minimize2 : Maximize2, onSelect: toggleRightExpanded },
+                      { label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本", icon: History, onSelect: () => void togglePreviewVersions() },
                       ...(/\.pdf$/i.test(preview.path) || previewNotePaired
-                        ? [
-                            {
-                              label: "沉浸阅读",
-                              icon: BookOpen,
-                              onSelect: () =>
-                                void (/\.pdf$/i.test(preview.path)
-                                  ? openReaderForPdf(preview.path)
-                                  : openReaderForNote(preview.path)),
-                            },
-                          ]
+                        ? [{ label: "沉浸阅读", icon: BookOpen, onSelect: () => void (/\.pdf$/i.test(preview.path) ? openReaderForPdf(preview.path) : openReaderForNote(preview.path)) }]
                         : []),
                       { separator: true },
                       {
@@ -6489,6 +6486,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       onRootChange={closePreviewForRootChange}
                       onRootNavigated={setTreeRoot}
                       onPathMutated={handleTreePathMutated}
+                      onAttachToChat={focusedId ? attachFilesToActiveChat : null}
+                      saveAsRequest={previewSaveAsReq}
+                      onClearSaveAsRequest={() => setPreviewSaveAsReq(null)}
                       onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
                       onOpenReader={(path) =>
                         void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))

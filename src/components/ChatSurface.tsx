@@ -417,6 +417,7 @@ export default function ChatSurface({
     text: string;
     send: boolean;
     token: number;
+    paths?: readonly string[];
     edit?: string;
     annotate?: string;
     quote?: ChatQuote;
@@ -1713,10 +1714,15 @@ export default function ChatSurface({
   const externalToken = externalInsert?.token ?? null;
   useEffect(() => {
     if (!externalInsert) return;
-    if (externalInsert.edit || externalInsert.annotate || externalInsert.quote) {
+    if (
+      externalInsert.edit ||
+      externalInsert.annotate ||
+      externalInsert.quote ||
+      (externalInsert.paths && externalInsert.paths.length > 0)
+    ) {
       setSeedInsert({
         text: externalInsert.text,
-        paths: [],
+        paths: externalInsert.paths ? [...externalInsert.paths] : [],
         ...(externalInsert.edit ? { edit: externalInsert.edit } : {}),
         ...(externalInsert.annotate ? { annotate: externalInsert.annotate } : {}),
         ...(externalInsert.quote ? { quote: externalInsert.quote } : {}),

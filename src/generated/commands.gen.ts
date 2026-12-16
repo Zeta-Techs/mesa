@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 817 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 824 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -266,11 +266,16 @@ export type MesaCommandName =
   | "freeze_reading_list_intake"
   | "fs_create_dir"
   | "fs_create_file"
+  | "fs_create_file_with_content"
   | "fs_delete_path"
   | "fs_duplicate_path"
+  | "fs_execute_material_import"
   | "fs_import_paths"
+  | "fs_inspect_external_links"
+  | "fs_inspect_import_sources"
   | "fs_move_path"
   | "fs_rename_path"
+  | "fs_save_as_file"
   | "fuse_card_into_draft"
   | "gateway_balance_overview"
   | "gemini_use_api_key_auth"
@@ -508,7 +513,9 @@ export type MesaCommandName =
   | "project_memory_read"
   | "project_memory_update"
   | "project_peer_coord_snapshot"
+  | "project_relocate_resource"
   | "project_set_session_injection"
+  | "project_unlink_resource"
   | "prune_orphan_worktrees"
   | "prune_terminal_replays"
   | "pty_ack"
