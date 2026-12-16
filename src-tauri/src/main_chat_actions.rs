@@ -873,7 +873,6 @@ fn sync_channel_proposals_in_lock(root: &Path, state: &mut PersistedActionStateF
     Ok(changed)
 }
 
-#[cfg(test)]
 pub(crate) fn ingest_proposals_at(root: &Path, items: Vec<RawMainChatProposal>) -> Result<Vec<MainChatActionCardDto>, String> {
     let _guard = crate::projects::project_config_lock(root)?;
     let mut state = read_state_file_at(root);

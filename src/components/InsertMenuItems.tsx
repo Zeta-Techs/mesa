@@ -9,6 +9,12 @@ import {
   type LoadedSessionToolSnapshot,
   type SessionToolsClassification,
 } from "../tool-library";
+import {
+  inspectSessionBuiltinTools,
+  submitSessionProposalPreview,
+  summarizeBuiltinToolMenuState,
+  type BuiltinToolMenuDisplayState,
+} from "../session-builtin-tools";
 
 const sessionLoadedToolMap = new Map<string, LoadedSessionToolSnapshot>();
 
@@ -57,6 +63,8 @@ export default function InsertMenuItems({
   onConfirmReloaded?: () => void;
 }) {
   const [liveClass, setLiveClass] = useState<SessionToolsClassification | null>(null);
+  const [builtinMenu, setBuiltinMenu] = useState<BuiltinToolMenuDisplayState | null>(null);
+  const [builtinPreviewMsg, setBuiltinPreviewMsg] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   const sessionKey =
@@ -85,6 +93,16 @@ export default function InsertMenuItems({
         sessionLoadedToolMap.set(sessionKey, buildLoadedToolSnapshot(firstPass));
       }
       setLiveClass(firstPass);
+      void inspectSessionBuiltinTools({
+        projectRoot: liveContext.cwd,
+        agentId,
+        nativeChannel: false,
+        purpose: liveContext.isReadOnly ? "readonly_discuss" : "main_chat",
+      })
+        .then((rep) => {
+          if (!stale) setBuiltinMenu(summarizeBuiltinToolMenuState(rep, raw.mcps));
+        })
+        .catch(() => {});
     });
     return () => {
       stale = true;
@@ -300,6 +318,66 @@ export default function InsertMenuItems({
           {isolationNotices.map((n) => (
             <p key={n.mcpId}>{n.notice}</p>
           ))}
+        </li>
+      )}
+
+      {builtinMenu && (
+        <li
+          data-builtin-session-tools="1"
+          className="mt-1 space-y-1 border-t border-hairline px-2 py-1.5 text-micro"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="font-medium text-l3">
+              Mesa 内置动作（独立于外部 MCP，提案无自动批准权）
+            </span>
+            <span className="rounded bg-inset px-1 py-px text-l4">
+              {builtinMenu.nativeToolsMounted ? "来源：Mesa 内置" : "兼容预览 / 人工入口"}
+            </span>
+          </div>
+          {builtinMenu.nativeToolsMounted ? (
+            <div className="flex flex-wrap gap-1">
+              {[...builtinMenu.enabledReadonly.slice(0, 3), ...builtinMenu.enabledProposals.slice(0, 3)].map(
+                (tool) => (
+                  <button
+                    key={tool.name}
+                    type="button"
+                    onClick={() => {
+                      if (tool.requiresUserApproval && liveContext?.cwd) {
+                        void submitSessionProposalPreview({
+                          projectRoot: liveContext.cwd,
+                          entryChannel: "native_mcp",
+                          callerOrigin: "host_builtin",
+                          provenance: "user_turn",
+                          rawActionOrTool: tool.name,
+                          title: tool.label,
+                          proposedChanges: `准备发起「${tool.label}」待确认提案预览`,
+                        }).then((res) => setBuiltinPreviewMsg(res.message)).catch(() => {});
+                      } else {
+                        onSkill(tool.label);
+                      }
+                    }}
+                    className="rounded border border-hairline bg-canvas px-1.5 py-0.5 text-l2 hover:bg-hover"
+                    title={`${tool.description}（${
+                      tool.requiresUserApproval ? "仅生成待确认提案卡" : "纯只读查询"
+                    }）`}
+                  >
+                    {tool.label}
+                  </button>
+                ),
+              )}
+            </div>
+          ) : (
+            <p className="text-l4">
+              当前通道未直接挂载原生临时工具；可由纯文本草案转入同一提案预览，或直接使用
+              {builtinMenu.primaryManualFallback}。
+            </p>
+          )}
+          {builtinMenu.collisionNotices.map((c) => (
+            <p key={`${c.externalServerName}:${c.collidedName}`} className="text-warn-text">
+              {c.sourceBadge}：{c.resolutionNote}
+            </p>
+          ))}
+          {builtinPreviewMsg && <p className="text-ok-text">{builtinPreviewMsg}</p>}
         </li>
       )}
 

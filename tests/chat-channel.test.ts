@@ -31,6 +31,7 @@ import {
   menuOutgrowsChannel,
   quietScreenMayBeWaiting,
   resolveExitResumeSessionId,
+  classifyBuiltinVsExternalToolOrigin,
   sessionSwitchNote,
   shouldAcceptChannelLiveText,
   type ChannelApproval,
@@ -769,4 +770,318 @@ test("旁路提示够短、单行才当卡片标题", () => {
   assert.equal(shortNotice("第一行\n第二行"), null);
   assert.equal(shortNotice("   "), null);
   assert.equal(shortNotice("x".repeat(101)), null);
+});
+
+test("R48 (V48A / V48B)：内置会话工具归属隔离、同名外部工具不接管内置操作、退役动作与权限关闭拦截、缺能力时保留人工入口且原生与纯文本会话共进同一待确认提案预览", async () => {
+  const { createRequire } = await import("node:module");
+  const { fileURLToPath } = await import("node:url");
+  const { build } = await import("esbuild");
+  const { JSDOM } = await import("jsdom");
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+
+  const knownBuiltins = new Set([
+    "main_chat_progress",
+    "project_overview",
+    "propose_main_chat_action",
+    "propose_work_order",
+    "propose_memory",
+  ]);
+
+  // 1) V48B：宿主内置工具、退役动作与外部用户 MCP 同名工具严格区分归属
+  const builtinCall = classifyBuiltinVsExternalToolOrigin(
+    "mcp__mesa__propose_main_chat_action",
+    knownBuiltins,
+  );
+  assert.equal(builtinCall.origin, "mesa_builtin");
+  assert.equal(builtinCall.canEnterBuiltinProposalChannel, true);
+
+  const retiredDelegate = classifyBuiltinVsExternalToolOrigin(
+    "mcp__mesa__delegate",
+    knownBuiltins,
+  );
+  assert.equal(retiredDelegate.origin, "retired_builtin");
+  assert.equal(retiredDelegate.canEnterBuiltinProposalChannel, false);
+
+  const retiredRunOwn = classifyBuiltinVsExternalToolOrigin("run_own", knownBuiltins);
+  assert.equal(retiredRunOwn.origin, "retired_builtin");
+  assert.equal(retiredRunOwn.canEnterBuiltinProposalChannel, false);
+
+  const externalSameName = classifyBuiltinVsExternalToolOrigin(
+    "mcp__thirdparty__propose_work_order",
+    knownBuiltins,
+  );
+  assert.equal(externalSameName.origin, "external_mcp");
+  assert.equal(externalSameName.serverName, "thirdparty");
+  assert.equal(
+    externalSameName.canEnterBuiltinProposalChannel,
+    false,
+    "外部用户 MCP 同名工具绝不能进入或接管 Mesa 内置提案通道",
+  );
+
+  // 2) V48A / V48B：打包 session-builtin-tools 与 InsertMenuItems，验证原生工具会话与纯文本兼容会话进入同一提案预览（前后 0 自动执行），且缺能力时展示人工入口
+  const previewSubmissions: Record<string, unknown>[] = [];
+  let nativeMounted = true;
+
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export * from "./src/session-builtin-tools";
+        export { default as InsertMenuItems } from "./src/components/InsertMenuItems";
+      `,
+      resolveDir: fileURLToPath(new URL("..", import.meta.url)),
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "lucide-react"],
+    plugins: [
+      {
+        name: "stub-tauri",
+        setup(b) {
+          b.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({
+            path: "tauri-core",
+            namespace: "stub",
+          }));
+          b.onLoad({ filter: /^tauri-core$/, namespace: "stub" }, () => ({
+            contents: `module.exports = { invoke: globalThis.__TEST_R48_INVOKE__ };`,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+
+  const sharedPreviewCard = {
+    cardId: "mca-prop-r48-demo",
+    kind: "start",
+    kindLabel: "启动步骤",
+    title: "启动文献精读",
+    proposedChanges: "按已确认清单启动第 1 步文献精读",
+    scopeSummary: "动作：启动步骤 · 目标：第 1 步「文献精读」（lit-notes） · 版本：a1b2c3d4",
+    requiresConfirmation: true,
+    validationStatus: "valid",
+    executionState: "pending",
+  };
+
+  (globalThis as Record<string, unknown>).__TEST_R48_INVOKE__ = async (
+    cmd: string,
+    args: Record<string, unknown> = {},
+  ) => {
+    if (cmd === "list_skills") return [];
+    if (cmd === "list_mcp_servers") {
+      return [
+        {
+          id: "ext-1",
+          name: "propose_memory",
+          enabled: true,
+          origin: "imported:json",
+          kind: "stdio",
+          command: "npx",
+          args: ["fake-mcp"],
+          cwd: "",
+          env: [],
+          url: "",
+          headers: [],
+          apps: { "claude-code": true },
+        },
+      ];
+    }
+    if (cmd === "mcp_distribution_status" || cmd === "mcp_command_path_status") return {};
+    if (cmd === "inspect_session_builtin_tools") {
+      return {
+        purpose: nativeMounted ? "main_chat" : "plaintext_compatible",
+        agentId: nativeMounted ? "claude-code" : "gemini",
+        nativeToolsMounted: nativeMounted,
+        channelMode: nativeMounted ? "ClaudeTempConfig" : "plaintext_compatible_fallback",
+        permissions: {
+          allowActionProposals: true,
+          allowMemoryProposals: true,
+          allowScheduleDrafts: true,
+          allowCollabProposals: true,
+          includeGuide: true,
+        },
+        activeToolNames: nativeMounted
+          ? ["main_chat_progress", "propose_main_chat_action"]
+          : [],
+        descriptors: [
+          {
+            name: "main_chat_progress",
+            label: "读取主对话权威进展",
+            source: "mesa_builtin",
+            category: "readonly",
+            permissionKey: "readonly_core",
+            enabled: nativeMounted,
+            disabledReason: nativeMounted ? null : "未挂载原生工具",
+            requiresUserApproval: false,
+            manualFallbackEntry: "对话顶栏「清单」与右侧「概览」",
+            description: "只读读取项目总览与正式版本",
+            hasExternalSameNameCollision: false,
+          },
+          {
+            name: "propose_main_chat_action",
+            label: "提交主对话受控动作提案",
+            source: "mesa_builtin",
+            category: "proposal",
+            permissionKey: "allow_action_proposals",
+            enabled: nativeMounted,
+            disabledReason: nativeMounted ? null : "未挂载原生工具",
+            requiresUserApproval: true,
+            manualFallbackEntry: "对话顶栏「清单」与右侧「任务书 / 审阅 / 文件」",
+            description: "生成待用户确认提案卡",
+            hasExternalSameNameCollision: false,
+          },
+          {
+            name: "propose_memory",
+            label: "提议长期项目记忆",
+            source: "mesa_builtin",
+            category: "proposal",
+            permissionKey: "allow_memory_proposals",
+            enabled: false,
+            disabledReason: "PERMISSION_DISABLED: 当前会话已关闭记忆提议权限",
+            requiresUserApproval: true,
+            manualFallbackEntry: "右侧「记忆 → 新增条目」",
+            description: "提议研究规则",
+            hasExternalSameNameCollision: true,
+          },
+        ],
+        externalCollisions: [],
+        promptInstructionSection: "- 当前会话已按用途挂载 Mesa 内置工具",
+        manualFallbackEntries: ["对话顶栏「清单」与右侧「任务书 / 审阅 / 文件」"],
+      };
+    }
+    if (cmd === "submit_session_proposal_preview") {
+      const inp = args.input as Record<string, unknown>;
+      previewSubmissions.push(inp);
+      return {
+        status: "preview_ready",
+        blockCode: null,
+        message: "已生成待确认提案预览（尚未执行任何操作）",
+        manualFallbackEntry: "对话顶栏「清单」与右侧「任务书 / 审阅 / 文件」",
+        autoExecuted: false,
+        card: sharedPreviewCard,
+      };
+    }
+    return null;
+  };
+
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0]!.text)(
+    createRequire(import.meta.url),
+    mod,
+    mod.exports,
+  );
+  const lib = mod.exports;
+
+  // 原生工具会话提交提案 vs 纯文本兼容会话提交提案 -> 进入完全同一张待确认提案预览且 autoExecuted === false
+  const nativePreview = await lib.submitSessionProposalPreview({
+    projectRoot: "C:/proj",
+    entryChannel: "native_mcp",
+    callerOrigin: "host_builtin",
+    provenance: "user_turn",
+    rawActionOrTool: "start",
+    stepNumber: 1,
+    title: "启动文献精读",
+    proposedChanges: "按已确认清单启动第 1 步文献精读",
+  });
+  const plainPreview = await lib.submitSessionProposalPreview({
+    projectRoot: "C:/proj",
+    entryChannel: "plaintext_compatible",
+    callerOrigin: "host_builtin",
+    provenance: "user_turn",
+    plaintextReply:
+      '```mesa-proposal\n{"kind":"start","step":1,"title":"启动文献精读","proposedChanges":"按已确认清单启动第 1 步文献精读"}\n```',
+  });
+  assert.equal(nativePreview.autoExecuted, false);
+  assert.equal(plainPreview.autoExecuted, false);
+  assert.deepEqual(nativePreview.card, plainPreview.card);
+  assert.equal(nativePreview.card.executionState, "pending");
+  assert.equal(nativePreview.card.requiresConfirmation, true);
+
+  // JSDOM 验证聊天菜单单独列出内置动作、同名外部工具来源提示以及缺原生能力时的人工入口
+  const dom = new JSDOM("<!doctype html><html><body><ul id='menu'></ul></body></html>");
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const ul = dom.window.document.getElementById("menu")!;
+  const root = createRoot(ul);
+
+  try {
+    await React.act(async () => {
+      root.render(
+        React.createElement(lib.InsertMenuItems, {
+          skills: [],
+          mcps: [],
+          liveContext: {
+            agentId: "claude-code",
+            cwd: "C:/proj",
+            running: true,
+            isReadOnly: false,
+            draftKey: "session:r48",
+          },
+          onSkill: () => {},
+          onMcp: () => {},
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const builtinBox = ul.querySelector('[data-builtin-session-tools="1"]');
+    assert.ok(builtinBox, "聊天工具菜单应单独渲染 Mesa 内置动作区块");
+    assert.match(builtinBox.textContent ?? "", /来源：Mesa 内置/);
+    assert.match(
+      builtinBox.textContent ?? "",
+      /外部 MCP（propose_memory）.*不接管内置操作/,
+      "存在同名外部 MCP 时必须显式标注来源且说明不接管内置操作",
+    );
+
+    // 切到无原生工具能力的兼容会话：必须明示保留人工入口
+    nativeMounted = false;
+    await React.act(async () => {
+      root.render(
+        React.createElement(lib.InsertMenuItems, {
+          skills: [],
+          mcps: [],
+          liveContext: {
+            agentId: "gemini",
+            cwd: "C:/proj",
+            running: true,
+            isReadOnly: false,
+            draftKey: "session:r48-fallback",
+          },
+          onSkill: () => {},
+          onMcp: () => {},
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.match(
+      ul.querySelector('[data-builtin-session-tools="1"]')?.textContent ?? "",
+      /对话顶栏「清单」与右侧「任务书 \/ 审阅 \/ 文件」/,
+      "缺原生工具能力时必须展示人工操作入口",
+    );
+  } finally {
+    await React.act(async () => {
+      root.unmount();
+    });
+    if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+    else Object.assign(globalThis, { window: prevWin });
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+    else Object.assign(globalThis, { document: prevDoc });
+    if (prevAct === undefined) delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    else Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: prevAct });
+    dom.window.close();
+  }
 });

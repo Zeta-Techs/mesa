@@ -424,8 +424,12 @@ pub(crate) fn file_tool_definitions() -> Vec<ToolDef> {
     ]
 }
 
-fn assistant_mcp_tool_definitions(include_guide: bool) -> Vec<ToolDef> {
-    let raw = crate::assistant_mcp::tool_definitions_for(include_guide);
+fn assistant_mcp_tool_definitions_for_session(
+    mode: crate::assistant_mcp::McpMode,
+    include_guide: bool,
+    perms: &crate::session_builtin_tools::SessionBuiltinPermissionsDto,
+) -> Vec<ToolDef> {
+    let raw = crate::assistant_mcp::tool_definitions_for_session(mode, include_guide, perms);
     let Some(arr) = raw.as_array() else {
         return Vec::new();
     };
@@ -692,7 +696,11 @@ fn run_agent_loop(
 
     let mut tools = file_tool_definitions();
     if let Some(ref m) = mcp {
-        tools.extend(assistant_mcp_tool_definitions(m.include_guide()));
+        tools.extend(assistant_mcp_tool_definitions_for_session(
+            m.mode(),
+            m.include_guide(),
+            m.permissions(),
+        ));
     }
     tools.extend(extra_tools);
 

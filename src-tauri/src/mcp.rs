@@ -469,6 +469,9 @@ fn validate_server_name(name: &str) -> Result<(), String> {
     if name.contains('_') {
         return Err("名称不要含下划线（gemini 的策略引擎按下划线切分，会静默失效）".into());
     }
+    if crate::session_builtin_tools::is_reserved_builtin_mcp_name(name) {
+        return Err("「mesa」与「mesa-assistant」为内置会话工具保留名称，请为外部 MCP 服务换一个名称".into());
+    }
     Ok(())
 }
 

@@ -52,6 +52,7 @@ mod relay_facts;
 mod research_followup;
 mod research_impact;
 mod review_writeback;
+mod session_builtin_tools;
 mod hooks;
 mod html_preview;
 mod inbox_snapshot;
@@ -1320,6 +1321,8 @@ pub fn run() {
             skills::project_binding::mutate_project_tool_bindings,
             skills::upgrade_impact::preview_tool_upgrade_or_delete_impact,
             skills::upgrade_impact::apply_selective_tool_upgrade_or_unbind,
+            session_builtin_tools::inspect_session_builtin_tools,
+            session_builtin_tools::submit_session_proposal_preview,
             usage::rebuild_usage_index,
             usage::cost_accounting::summarize_sessions_cost,
             usage::get_usage_stats,

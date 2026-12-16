@@ -2417,9 +2417,12 @@ pub(crate) fn is_assistant_proposal_tool(name: &str) -> bool {
         .unwrap_or(name);
     matches!(
         norm,
-        "propose_work_order"
+        "propose_main_chat_action"
+            | "propose_work_order"
             | "propose_rework"
             | "propose_memory"
+            | "propose_expert"
+            | "apply_draft"
             | "update_project_settings"
             | "suggest_actions"
     )

@@ -643,6 +643,7 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
   components/ToolLibraryHeaderBar.tsx # 工具库统一顶栏：技能与 MCP 服务页签互切、共用目标 Agent/来源/当前项目筛选器与一键重置筛选，以及从对话跳入修复依赖后的「返回刚才的对话」提示横幅（R18）
   project-tool-binding.ts    # 项目按版本选用工具与职责客户端：请求序号门控 createBindingRequestGate（丢弃迟到旧响应防覆盖新选择）、按修改项增量提交绑定、升级/删除依赖影响预览及部分失败草稿保留 retainUnfinishedProjectSelection（R19 · V19A/V19B；tests/project-tool-binding.test.ts）
   components/ProjectToolBindingModal.tsx # 项目步骤与版本按项挂载弹层（并发冲突保留草稿待核对）及工具升级/删除依赖影响预览与选择性升级、多版本并存边界提示、删除前一键解绑弹层（R19）
+  session-builtin-tools.ts   # 会话内置工具（Mesa 内置只读与待确认提案动作）客户端与外部同名工具来源区分辅助（R48 · V48A/V48B；tests/chat-channel.test.ts）
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
@@ -1975,6 +1976,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   internal_sessions.rs       # Mesa 内部对话保留期清理：统计 / 立即清理 / 开机后台每日一次；只删 internal + ccode-ai 临时目录或雷达隔离目录 + 未保留
                              # + 定时历史没引用（scheduler::referenced_sessions，「看过程」要用；2026-10-23），
                              # 永久删除、用量行保留；顺扫 ~/.claude/projects 下 ccode-ai 空壳目录（2026-10-17）
+  session_builtin_tools.rs   # 把内置工具接入当前会话（R48 · V48A/V48B）：按会话用途（assistant/main_chat/readonly_discuss/plaintext_compatible）与细粒度权限开关开放最小可调用集合，由单一注册表 1:1 驱动 tools/list、direct_agent 工具集、模型提示说明与处理器拦截；原生工具会话与纯文本兼容会话共进同一 MainChatActionCardDto 待确认提案预览（0 自动执行），硬性拦截退役动作（delegate/run_own）、外部用户 MCP 同名接管、已关闭权限及文献/外部文件提示词注入指令并保留人工入口
   usage.rs                   # 用量统计（§6.11）：usage 事件提取、usage_daily 按天聚合、任务成本归因、订阅口径、
                              # 子模块 usage/indexing.rs（全量增量重建、批量 seen:% 预加载与单会话状态栏增量刷新 refresh_single_session_in，
                              #   共用 usage_write_lock 写锁与单会话原子事务）；

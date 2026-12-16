@@ -245,6 +245,8 @@ pub(crate) enum McpMode {
     Assistant,
     /// 科研项目主对话（`project-main:`）：仅开放只读查询工具与受控提议工具，写状态/写盘/发消息/花钱工具一律隐藏并拒接
     MainChat,
+    /// 只读讨论 / 侧聊 / 独立会审会话（R48）：默认仅开放纯只读查询工具集
+    ReadOnlyDiscuss,
 }
 
 /// 主对话模式下禁止暴露、禁止直接执行的写状态 / 写盘 / 跨会话发消息 / 花钱工具清单（A32）。
@@ -267,6 +269,7 @@ pub(crate) struct McpSession {
     mode: McpMode,
     channel_token: Option<String>,
     sub_cost_usd: f64,
+    permissions: crate::session_builtin_tools::SessionBuiltinPermissionsDto,
 }
 
 impl McpSession {
@@ -290,6 +293,31 @@ impl McpSession {
         mode: McpMode,
         channel_token: Option<String>,
     ) -> Self {
+        let mut perms = if mode == McpMode::ReadOnlyDiscuss {
+            crate::session_builtin_tools::SessionBuiltinPermissionsDto::for_readonly_discuss()
+        } else {
+            crate::session_builtin_tools::SessionBuiltinPermissionsDto::default()
+        };
+        perms.include_guide = include_guide;
+        Self::new_with_session_policy(
+            project_root,
+            proposals_path,
+            include_guide,
+            mode,
+            channel_token,
+            perms,
+        )
+    }
+
+    pub(crate) fn new_with_session_policy(
+        project_root: String,
+        proposals_path: Option<PathBuf>,
+        include_guide: bool,
+        mode: McpMode,
+        channel_token: Option<String>,
+        mut permissions: crate::session_builtin_tools::SessionBuiltinPermissionsDto,
+    ) -> Self {
+        permissions.include_guide = include_guide && permissions.include_guide;
         let existing = if mode == McpMode::Assistant {
             proposals_path
                 .as_ref()
@@ -303,10 +331,11 @@ impl McpSession {
             project_root: expand_tilde(project_root.trim()),
             proposals_path,
             proposals: existing,
-            include_guide,
+            include_guide: permissions.include_guide,
             mode,
             channel_token,
             sub_cost_usd: 0.0,
+            permissions,
         }
     }
 
@@ -316,6 +345,14 @@ impl McpSession {
 
     pub(crate) fn include_guide(&self) -> bool {
         self.include_guide
+    }
+
+    pub(crate) fn mode(&self) -> McpMode {
+        self.mode
+    }
+
+    pub(crate) fn permissions(&self) -> &crate::session_builtin_tools::SessionBuiltinPermissionsDto {
+        &self.permissions
     }
 
     fn flush_proposals(&self) -> Result<(), String> {
@@ -365,7 +402,7 @@ impl McpSession {
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": { "tools": tool_definitions_for_mode(self.mode, self.include_guide) }
+                "result": { "tools": tool_definitions_for_session(self.mode, self.include_guide, &self.permissions) }
             })),
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -392,10 +429,26 @@ impl McpSession {
     }
 
     pub(crate) fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
-        if self.mode == McpMode::MainChat {
+        let purpose = match self.mode {
+            McpMode::Assistant => crate::session_builtin_tools::SessionToolPurpose::Assistant,
+            McpMode::MainChat => crate::session_builtin_tools::SessionToolPurpose::MainChat,
+            McpMode::ReadOnlyDiscuss => {
+                crate::session_builtin_tools::SessionToolPurpose::ReadonlyDiscuss
+            }
+        };
+        if !matches!(name, "delegate" | "run_own") {
+            let check =
+                crate::session_builtin_tools::evaluate_tool_enabled(name, purpose, &self.permissions);
+            if let Err(reason) = check {
+                if reason.starts_with("PERMISSION_DISABLED:") || reason.starts_with("PURPOSE_READONLY:") {
+                    return Err(reason);
+                }
+            }
+        }
+        if matches!(self.mode, McpMode::MainChat | McpMode::ReadOnlyDiscuss) {
             if MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name) {
                 return Err(format!(
-                    "主对话模式仅开放只读诊断与受控提议工具，拒绝直接执行「{name}」"
+                    "主对话与只读会话仅开放只读诊断与受控提议工具，拒绝直接执行「{name}」"
                 ));
             }
             match name {
@@ -2040,24 +2093,35 @@ pub(crate) fn sanitize_rel_path(raw: &str) -> Option<String> {
     Some(p)
 }
 
+#[cfg(test)]
 pub(crate) fn tool_definitions_for(include_guide: bool) -> Value {
     tool_definitions_for_mode(McpMode::Assistant, include_guide)
 }
 
+#[cfg(test)]
 pub(crate) fn tool_definitions_for_mode(mode: McpMode, include_guide: bool) -> Value {
+    let mut perms = if mode == McpMode::ReadOnlyDiscuss {
+        crate::session_builtin_tools::SessionBuiltinPermissionsDto::for_readonly_discuss()
+    } else {
+        crate::session_builtin_tools::SessionBuiltinPermissionsDto::default()
+    };
+    perms.include_guide = include_guide;
+    tool_definitions_for_session(mode, include_guide, &perms)
+}
+
+pub(crate) fn tool_definitions_for_session(
+    mode: McpMode,
+    include_guide: bool,
+    perms: &crate::session_builtin_tools::SessionBuiltinPermissionsDto,
+) -> Value {
     let mut defs = tool_definitions();
+    let purpose = match mode {
+        McpMode::Assistant => crate::session_builtin_tools::SessionToolPurpose::Assistant,
+        McpMode::MainChat => crate::session_builtin_tools::SessionToolPurpose::MainChat,
+        McpMode::ReadOnlyDiscuss => crate::session_builtin_tools::SessionToolPurpose::ReadonlyDiscuss,
+    };
     if let Some(arr) = defs.as_array_mut() {
-        if !include_guide {
-            arr.retain(|item| {
-                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                name != "search_guide" && name != "read_guide"
-            });
-        }
         if mode == McpMode::MainChat {
-            arr.retain(|item| {
-                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                !MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name)
-            });
             arr.insert(
                 0,
                 json!({
@@ -2089,6 +2153,18 @@ pub(crate) fn tool_definitions_for_mode(mode: McpMode, include_guide: bool) -> V
                 }
             }));
         }
+        let mut effective_perms = perms.clone();
+        effective_perms.include_guide = include_guide && perms.include_guide;
+        arr.retain(|item| {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if matches!(mode, McpMode::MainChat | McpMode::ReadOnlyDiscuss)
+                && MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name)
+            {
+                return false;
+            }
+            crate::session_builtin_tools::evaluate_tool_enabled(name, purpose, &effective_perms)
+                .is_ok()
+        });
     }
     defs
 }
