@@ -11,9 +11,9 @@ use super::{
     MAX_REPLY_CHARS, MAX_WAIT_TIMEOUT_SECS, UNLIMITED_MAX_ROUNDS,
 };
 use crate::agent_dispatch::{
-    capture_git_baseline, classify_readonly_capability, ensure_no_embedded_secrets,
-    ensure_valid_depth, is_verify_in_project_allowlist, normalize_scope_rules,
-    open_dispatch_run_ledger, ReadonlyCapability,
+    capture_git_baseline, check_delegation_hierarchy_and_escalation, classify_readonly_capability,
+    ensure_no_embedded_secrets, ensure_valid_depth, is_verify_in_project_allowlist,
+    normalize_scope_rules, open_dispatch_run_ledger, ReadonlyCapability,
 };
 use crate::sessions::redact_sensitive_text;
 use std::io::Read;
@@ -557,6 +557,42 @@ fn handle_send(
                 serde_json::json!({
                     "ok": false,
                     "error": format!("当前栏「{}」未开启跨栏指挥权，请直接回复你的结论，或由用户在协作桌顶条为你打开指挥权", caller.pane.alias),
+                }),
+            ));
+            return;
+        }
+        let caller_has_active_inbound = guard.deliveries.values().any(|d| {
+            d.desk_id == guard.state.desk_id
+                && d.target_tab_id == caller.pane.tab_id
+                && d.from_tab_id != target.tab_id
+        });
+        let caller_has_top_level_command = caller.pane.can_command
+            || (guard.state.allow_all_command && !caller_has_active_inbound);
+        if let Err(deleg_err) = check_delegation_hierarchy_and_escalation(
+            caller_has_top_level_command,
+            caller_has_active_inbound,
+            &caller.pane.permission_tier,
+            &target.permission_tier,
+            &clean_msg,
+        ) {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({ "ok": false, "error": deleg_err }),
+            ));
+            return;
+        }
+        let duplicate_in_flight = guard.deliveries.values().any(|d| {
+            d.desk_id == guard.state.desk_id
+                && d.from_tab_id == caller.pane.tab_id
+                && d.target_tab_id == target.tab_id
+                && d.message == clean_msg
+        });
+        if duplicate_in_flight {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({
+                    "ok": false,
+                    "error": "检测到同一收件人相同内容的重复派发仍在处理中，已拦截重复请求并保留原投递记录",
                 }),
             ));
             return;

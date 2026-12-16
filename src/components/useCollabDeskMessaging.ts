@@ -39,6 +39,16 @@ import {
   markUnifiedDeliveryOutcome,
   type UnifiedMessageRecordDto,
 } from "../independent-review";
+import {
+  approveConditionalRelayAdoption,
+  createConditionalRelayPlan,
+  deskPermissionRank,
+  evaluateDesignatedHostRouting,
+  recordConditionalUpstreamDelivery,
+  validateControlledDeskDispatch,
+  type ConditionalRelayPlan,
+  type DeskPermissionTier,
+} from "../collab-controlled-dispatch";
 
 /**
  * 多栏协作桌跨栏消息投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook
@@ -92,6 +102,8 @@ export function useCollabDeskMessaging({
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
   const dispatchedMsgIdsRef = useRef<Set<string>>(new Set());
+  const unknownReceiptTargetTabsRef = useRef<Set<string>>(new Set());
+  const conditionalRelayPlanRef = useRef<ConditionalRelayPlan | null>(null);
   const deliveredReplyIdsRef = useRef<Set<string>>(new Set());
   const inFlightReplyTabsRef = useRef<Set<string>>(new Set());
   const replyBufferRef = useRef<Map<string, { batch?: string | null; items: DeskReplyItem[] }>>(
@@ -110,6 +122,8 @@ export function useCollabDeskMessaging({
 
   const resetDeliveredReplies = useCallback(() => {
     dispatchedMsgIdsRef.current.clear();
+    unknownReceiptTargetTabsRef.current.clear();
+    conditionalRelayPlanRef.current = null;
     deliveredReplyIdsRef.current.clear();
     clearReplyBuffers();
   }, [clearReplyBuffers]);
@@ -117,6 +131,55 @@ export function useCollabDeskMessaging({
   const dispatchToTarget = useCallback(
     (ev: DeskPendingDelivery & { messageId?: string }) => {
       const msgKey = (ev.messageId ?? ev.deliveryId ?? "").trim();
+      const senderSnap = paneSnapshotsRef.current.find((s) => s.tabId === ev.fromTabId);
+      const targetSnap = paneSnapshotsRef.current.find((s) => s.tabId === ev.targetTabId);
+      const hostSnap = paneSnapshotsRef.current.find((s) => s.canCommand);
+      if (hostSnap && conditionalRelayPlanRef.current) {
+        const hostCheck = evaluateDesignatedHostRouting({
+          designatedHostTabId: hostSnap.tabId,
+          fromTabId: ev.fromTabId,
+          toTabId: ev.targetTabId,
+          isReplyToHost: ev.targetTabId === hostSnap.tabId,
+        });
+        if (!hostCheck.allowed) {
+          toast(hostCheck.reason ?? "受指定主持规则拦截，已暂停本次派发", "warning");
+          return;
+        }
+      }
+      if (senderSnap && targetSnap) {
+        const fromTier = (senderSnap.permissionTier ?? "ask") as DeskPermissionTier;
+        const toTier = (targetSnap.permissionTier ?? "ask") as DeskPermissionTier;
+        const hasInbound = activeDeliveriesRef_hasInbound(
+          activeDeliveries,
+          ev.fromTabId,
+          ev.targetTabId,
+        );
+        const check = validateControlledDeskDispatch({
+          dispatchId: msgKey || ev.deliveryId,
+          fromTabId: ev.fromTabId,
+          fromIsDesignatedHost: Boolean(senderSnap.canCommand),
+          fromHasActiveInboundDelegation: hasInbound,
+          fromPermissionTier: deskPermissionRank(fromTier) >= 0 ? fromTier : "ask",
+          allowAllCommand: true,
+          toTabId: ev.targetTabId,
+          toPermissionTier: toTier,
+          toRequiresIsolatedWorktree: false,
+          toIsolatedWorktreeReady: Boolean(targetSnap.isolatedWorktree ?? true),
+          allowedMaterials: ev.scope ?? [],
+          targetDirectory: targetSnap.cwd || "",
+          message: ev.message,
+          roundCount: Math.max(0, ev.roundNumber - 1),
+          maxRounds: ev.maxRounds,
+          budgetUsd: null,
+          currentCostUsd: 0,
+          alreadyDispatchedIds: dispatchedMsgIdsRef.current,
+          unknownReceiptTargetTabs: unknownReceiptTargetTabsRef.current,
+        });
+        if (!check.allowed) {
+          toast(check.reason ?? "受控派发校验未通过，已暂停该动作并保留证据", "warning");
+          return;
+        }
+      }
       if (msgKey) {
         if (dispatchedMsgIdsRef.current.has(msgKey)) return;
         dispatchedMsgIdsRef.current.add(msgKey);
@@ -229,16 +292,19 @@ export function useCollabDeskMessaging({
       });
     },
     [
+      activeDeliveries,
       completedIdsRef,
       deskIdRef,
       onDeliveryOutcome,
       paneMetaRef,
+      paneSnapshotsRef,
       roleBriefedRef,
       sendRawRef,
       sessionByTabRef,
       setActiveDeliveries,
       setPendingDeliveries,
       setRoundCount,
+      toast,
     ],
   );
 
@@ -485,10 +551,66 @@ export function useCollabDeskMessaging({
     }
   }, [activeDeliveries, completedIdsRef, sessionByTab, setActiveDeliveries, statuses]);
 
+  const bindConditionalRelayPlan = useCallback(
+    (input: Parameters<typeof createConditionalRelayPlan>[0]) => {
+      const next = createConditionalRelayPlan(input);
+      conditionalRelayPlanRef.current = next;
+      return next;
+    },
+    [],
+  );
+
+  const recordRelaySeatOpinion = useCallback(
+    (
+      seatId: string,
+      opinions: Parameters<typeof recordConditionalUpstreamDelivery>[2],
+    ) => {
+      if (!conditionalRelayPlanRef.current) return null;
+      const next = recordConditionalUpstreamDelivery(
+        conditionalRelayPlanRef.current,
+        seatId,
+        opinions,
+      );
+      conditionalRelayPlanRef.current = next;
+      return next;
+    },
+    [],
+  );
+
+  const confirmRelayHumanAdoption = useCallback(
+    (
+      adoptedOpinionIds: readonly string[],
+      currentMaterials: Parameters<typeof approveConditionalRelayAdoption>[0]["currentMaterials"],
+    ) => {
+      if (!conditionalRelayPlanRef.current) return null;
+      const next = approveConditionalRelayAdoption({
+        plan: conditionalRelayPlanRef.current,
+        adoptedOpinionIds,
+        currentMaterials,
+      });
+      conditionalRelayPlanRef.current = next;
+      return next;
+    },
+    [],
+  );
+
   return {
     clearReplyBuffers,
     resetDeliveredReplies,
+    bindConditionalRelayPlan,
+    recordRelaySeatOpinion,
+    confirmRelayHumanAdoption,
   };
+}
+
+function activeDeliveriesRef_hasInbound(
+  activeDeliveries: readonly DeskActiveDelivery[],
+  callerTabId: string,
+  targetTabId: string,
+): boolean {
+  return activeDeliveries.some(
+    (d) => d.targetTabId === callerTabId && d.fromTabId !== targetTabId,
+  );
 }
 
 /** 将最新协作桌快照同步到 Rust `desk_broker.rs`，并刷回各栏分支、改动统计与累计 API 花费 */

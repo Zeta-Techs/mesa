@@ -6,6 +6,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { filterProjectCandidateTabs } from "../independent-review";
 import { useAppStore } from "../store";
 import { buildDeskWorktreeBranch } from "../collab-desk-layout";
+import { auditLayoutSwitchDecoupling } from "../collab-controlled-dispatch";
 import { deskSlotsToPackDesk, mergePackAndLegacyDeskPresets } from "../space-layout";
 import { AGENTS, type ProjectDto, type TaskPackDto } from "../types";
 import {
@@ -48,6 +49,8 @@ export interface DeskPausedSlot {
 export interface DeskLaunchResult {
   launched: DeskLaunchedEntry[];
   pausedSlots: DeskPausedSlot[];
+  /** 条件接力席位（如 C 等待 A、B 交付且经人具体采纳后再启动，首轮启动运行数为 0：R24 · V24A） */
+  deferredSlots?: DeskLaunchSlotDraft[];
 }
 
 export interface DeskLaunchPlan {
@@ -61,6 +64,8 @@ export interface DeskLaunchPlan {
   alreadyLaunched?: readonly DeskLaunchedEntry[];
   /** 用户对特定席位显式二次确认「共享目录可写」的 slot.id 白名单 */
   explicitSharedWriteSlotIds?: readonly string[];
+  /** 标记为条件接力等待人工采纳后再拉起的 slot.id 集合（首轮不调用 addTab、不启动付费运行） */
+  deferredUntilAdoptionSlotIds?: readonly string[];
 }
 
 function agentLabel(agentId: string): string {
@@ -964,13 +969,35 @@ export async function executeDeskLaunch(
       };
     });
     ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand, plan.cwd);
-    return { launched: entries, pausedSlots: [] };
+    const snap = entries.map((e) => ({
+      tabId: e.tabId,
+      alias: e.alias,
+      canCommand: e.canCommand,
+      permissionTier: "ask" as const,
+      cwd: e.cwd,
+      isolatedWorktree: false,
+      draftText: "",
+      queuedCount: 0,
+      awaitingApprovalRequestId: null,
+      runCount: 1,
+    }));
+    void auditLayoutSwitchDecoupling({
+      beforePanes: snap,
+      afterPanes: snap,
+      visibleTabIdsAfter: entries.map((e) => e.tabId),
+      newRunsTriggered: 0,
+      extraGrantsIssued: 0,
+    });
+    return { launched: entries, pausedSlots: [], deferredSlots: [] };
   }
 
   const priorLaunched = plan.alreadyLaunched ? [...plan.alreadyLaunched] : [];
-  const slots = plan.slots ?? [];
+  const deferredIdSet = new Set(plan.deferredUntilAdoptionSlotIds ?? []);
+  const allPlanSlots = plan.slots ?? [];
+  const deferredSlots = allPlanSlots.filter((s) => deferredIdSet.has(s.id));
+  const slots = allPlanSlots.filter((s) => !deferredIdSet.has(s.id));
   if (slots.length === 0 || (priorLaunched.length === 0 && slots.length < 2)) {
-    return { launched: priorLaunched, pausedSlots: [] };
+    return { launched: priorLaunched, pausedSlots: [], deferredSlots };
   }
   const blindSlots = slots.filter((slot) => slot.blind);
   if (
@@ -1076,5 +1103,5 @@ export async function executeDeskLaunch(
       plan.cwd,
     );
   }
-  return { launched: allEntries, pausedSlots };
+  return { launched: allEntries, pausedSlots, deferredSlots };
 }

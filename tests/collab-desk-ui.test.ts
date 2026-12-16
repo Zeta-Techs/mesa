@@ -1107,6 +1107,57 @@ test("【R03 · V03A/V03B · M02】executeDeskLaunch 与 CollabDeskLauncher：�
       "改为只读加入后共享目录可写启动次数仍严格为 0",
     );
 
+    // R24 / V24A：条件接力席位（deferredUntilAdoptionSlotIds）在首轮开桌时不启动新运行，只启动 A、B 两席等待人工采纳
+    addedTabs.length = 0;
+    const deferredRes = await executeDeskLaunch(
+      {
+        kind: "slots",
+        cwd: "/repo/main",
+        mode: "confirm",
+        allowAllCommand: false,
+        deferredUntilAdoptionSlotIds: ["slot-c"],
+        slots: [
+          {
+            id: "slot-a",
+            alias: "原文核查",
+            roleLabel: "只读核查",
+            agentId: "claude-code",
+            profileId: "p1",
+            model: "claude-sonnet-4",
+            canCommand: true,
+            permission: "discuss",
+            isolateWorktree: false,
+          },
+          {
+            id: "slot-b",
+            alias: "统计复核",
+            roleLabel: "只读核查",
+            agentId: "codex",
+            profileId: "p2",
+            model: "gpt-5.4",
+            canCommand: false,
+            permission: "discuss",
+            isolateWorktree: false,
+          },
+          {
+            id: "slot-c",
+            alias: "表格整理",
+            roleLabel: "条件接力写入",
+            agentId: "codex",
+            profileId: "p2",
+            model: "gpt-5.4",
+            canCommand: false,
+            permission: "ask",
+            isolateWorktree: true,
+          },
+        ],
+      },
+      makeCtx(),
+    );
+    assert.equal(addedTabs.length, 2, "首轮仅启动 A、B 两席，条件接力席 C 启动数为 0");
+    assert.equal(deferredRes.deferredSlots?.length, 1);
+    assert.equal(deferredRes.deferredSlots?.[0]?.alias, "表格整理");
+
     await act(async () => root.unmount());
   });
 });

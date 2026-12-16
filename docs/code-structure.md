@@ -318,6 +318,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   team-apply.ts              # 研究流程团与项目专家团请进项目单一出处（2026-12-04 从专家团页抽出，R22 升级）：applyTeamToProject / executeConfirmedFlowTemplateChange（经独立比较确认后变更研究流程，空项目或不支持零副作用）/ listSelectableTeams（tests/workspaces-select.test.ts、tests/expert-teams-ui.test.ts）
   expert-team-actions.ts     # 专家团库按目标/职责/交付物检索与分类筛选、技能/MCP 依赖缺项核查，以及「临时使用」「保存到项目」「变更研究流程」三项互不越界独立动作与新旧流程并排比较纯逻辑（R22 / V22A / V22B）（tests/expert-teams.test.ts、tests/expert-teams-ui.test.ts）
   expert-preset-version.ts   # 专家角色契约（所需输入/停止询问条件/依赖技能）往返编码、同一 Agent 双职责指令差异预览与同模型族相关性标注、无密/无项目正文/无授权预设导出与导入重选本机连接、项目固定版本升级本地差异保留及批量套用逐席回执与仅重试未完成项纯逻辑（R23 / V23A / V23B）（tests/project-agents.test.ts、tests/project-agents-ui.test.ts）
+  collab-controlled-dispatch.ts # 多会话列表↔并排布局与执行解耦审计、受控跨栏派发校验（指定收件人/材料版本/单层委派/权限不扩张/预算轮次/投递未知单动作暂停）及「分头 + 指定主持 + 条件接力（等待人工采纳再启动下游）」状态机（R24 / V24A / V24B）（tests/collab-desk.test.ts、tests/collab-desk-ui.test.ts）
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
   project-lifecycle.ts       # 项目新建、仅打开（零写盘）、登记为项目与重新定位纯逻辑（R06 / V06A / V06B）：目录预检归一化、目标路径与按需模板影响预览、路径别名复用、复制项目身份冲突与零写盘打开请求构造（tests/workspace-resume.test.ts）
   project-exit-transfer.ts   # 项目归档、退出分层管理、受控复制、跨盘搬迁与跨机移交试读纯逻辑及 DTO（R09 / V09A / V09B）：三档复制范围与默认排除项、云同步目录识别（与 projects/exit_transfer.rs 镜像）、活跃/归档分组分流及移动/回收站门禁判定（tests/session-transfer.test.ts）
