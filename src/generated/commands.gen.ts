@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 848 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 851 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -372,6 +372,7 @@ export type MesaCommandName =
   | "independent_review_preview_writeback"
   | "independent_review_record_submission"
   | "independent_review_save_outcome"
+  | "inspect_gateway_consumers"
   | "inspect_project_dir"
   | "inspect_project_exit_status"
   | "inspect_project_transfer_import"
@@ -603,6 +604,7 @@ export type MesaCommandName =
   | "release_session_claim"
   | "release_single_instance"
   | "relocate_project"
+  | "remove_gateway_with_options"
   | "remove_note_annotation"
   | "remove_project"
   | "remove_reading_list_entry"
@@ -754,6 +756,7 @@ export type MesaCommandName =
   | "step_followup_scope"
   | "step_round_record"
   | "submit_feedback"
+  | "summarize_sessions_cost"
   | "task_adopt_outputs"
   | "task_cleanup"
   | "task_create"

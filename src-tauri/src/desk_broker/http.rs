@@ -174,6 +174,8 @@ fn handle_list(
             "maxRounds": guard.state.max_rounds,
             "budgetUsd": guard.state.budget_usd,
             "costUsd": (guard.current_cost_usd > 0.0).then_some(guard.current_cost_usd),
+            "costPartial": guard.has_unpriced_api_usage,
+            "unpricedModels": guard.unpriced_models,
             "shortPollWarning": list_poll_warn,
             "panes": panes,
         }),
@@ -472,6 +474,23 @@ fn handle_send(
                         "error": format!(
                             "本桌累计 API 花费已达预算护栏（${:.2} / ${:.2}），已停止继续派活；请先向用户汇报进展，或由用户在顶条调高花费上限",
                             guard.current_cost_usd, cap
+                        ),
+                    }),
+                ));
+                return;
+            }
+            if guard.has_unpriced_api_usage {
+                let missing = if guard.unpriced_models.is_empty() {
+                    "未知模型".to_string()
+                } else {
+                    guard.unpriced_models.join("、")
+                };
+                let _ = rq.respond(json_resp(
+                    429,
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!(
+                            "本桌已开启花费护栏（上限 ${cap:.2}），但存在缺少价格配置的按量模型（{missing}）；缺价格不记作免费，已暂停自动派活，请在设置中补齐自定义定价或由用户确认调整上限"
                         ),
                     }),
                 ));

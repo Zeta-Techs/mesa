@@ -310,6 +310,8 @@ mod tests {
             question_counts: HashMap::new(),
             batch_buffers: HashMap::new(),
             current_cost_usd: 0.0,
+            has_unpriced_api_usage: false,
+            unpriced_models: Vec::new(),
             auth: super::super::auth::BrokerAuthState::new(false),
             poll_history: HashMap::new(),
             emitter: None,

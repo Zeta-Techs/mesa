@@ -32,6 +32,7 @@ import {
   type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
+import type { CostAccountingSummaryDto } from "../cost-accounting";
 import { UndeliveredMessagesBanner } from "./IndependentReviewPanel";
 import {
   reviewStageLabel,
@@ -80,6 +81,7 @@ export default function CollabDeskBar({
   maxRounds,
   budgetUsd = null,
   costUsd = null,
+  costSummary = null,
   pendingCount,
   openQuestions = [],
   interruptedDeliveries = [],
@@ -125,6 +127,7 @@ export default function CollabDeskBar({
   maxRounds: number;
   budgetUsd?: number | null;
   costUsd?: number | null;
+  costSummary?: CostAccountingSummaryDto | null;
   pendingCount: number;
   openQuestions?: readonly DeskPendingQuestion[];
   interruptedDeliveries?: readonly PersistedDeskDeliveryDto[];
@@ -150,7 +153,11 @@ export default function CollabDeskBar({
   if (paneCount < 2) return null;
   const activeOne = activeDeliveries[0] ?? null;
   const isUnlimited = maxRounds >= UNLIMITED_DESK_ROUNDS;
-  const overBudget = Boolean(budgetUsd && budgetUsd > 0 && costUsd != null && costUsd >= budgetUsd);
+  const overBudget = Boolean(
+    budgetUsd &&
+      budgetUsd > 0 &&
+      ((costUsd != null && costUsd >= budgetUsd) || costSummary?.costPartial),
+  );
   const nearCap = (!isUnlimited && roundCount >= maxRounds) || overBudget;
 
   return (
@@ -411,11 +418,15 @@ export default function CollabDeskBar({
               {isUnlimited ? " 次" : `/${maxRounds} 次`}
               {costUsd != null && costUsd > 0
                 ? budgetUsd && budgetUsd > 0
-                  ? ` · $${costUsd.toFixed(2)}/$${budgetUsd}`
-                  : ` · $${costUsd.toFixed(2)}`
-                : budgetUsd && budgetUsd > 0
-                  ? ` · 限$${budgetUsd}`
-                  : ""}
+                  ? ` · ${costSummary?.costPartial ? "≥" : ""}$${costUsd.toFixed(2)}/$${budgetUsd}`
+                  : ` · ${costSummary?.costPartial ? "≥" : ""}$${costUsd.toFixed(2)}`
+                : costSummary?.pricingCompleteness === "all_unknown"
+                  ? budgetUsd && budgetUsd > 0
+                    ? ` · 价格未知/限$${budgetUsd}`
+                    : " · 价格未知"
+                  : budgetUsd && budgetUsd > 0
+                    ? ` · 限$${budgetUsd}`
+                    : ""}
             </span>
           </button>
           {historyOpen && (
@@ -424,6 +435,7 @@ export default function CollabDeskBar({
               maxRounds={maxRounds}
               budgetUsd={budgetUsd}
               costUsd={costUsd}
+              costSummary={costSummary}
               onChangeMaxRounds={onChangeMaxRounds}
               onChangeBudgetUsd={onChangeBudgetUsd}
               onFocusPane={(tid) => onFocusPane?.(tid)}

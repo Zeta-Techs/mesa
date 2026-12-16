@@ -480,7 +480,7 @@ struct RunDonePayload {
 
 // ===== 存储 =====
 
-fn schedules_path() -> Result<PathBuf, String> {
+pub(crate) fn schedules_path() -> Result<PathBuf, String> {
     // 与 config_dir()/ccode 同一处；走 config_root 是为了测试能重定向，不碰真实的定时任务
     let dir = crate::storage::config_root().ok_or("无法确定平台配置目录")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;

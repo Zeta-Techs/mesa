@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { CostAccountingSummaryDto } from "../cost-accounting";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathWithin, samePath } from "../path-utils";
 import { useAppStore } from "../store";
@@ -172,6 +173,7 @@ export function useCollabDesk({
     () => initialPersistedLayout?.budgetUsd ?? null,
   );
   const [deskCostUsd, setDeskCostUsd] = useState<number | null>(null);
+  const [deskCostSummary, setDeskCostSummary] = useState<CostAccountingSummaryDto | null>(null);
   const [paneMeta, setPaneMeta] = useState<Record<string, DeskPaneMetaEntry>>(
     () => initialPersistedLayout?.paneMeta ?? {},
   );
@@ -307,6 +309,7 @@ export function useCollabDesk({
       setOpenQuestions([]);
       setActiveDeliveries([]);
       setDeskCostUsd(null);
+      setDeskCostSummary(null);
       setHistory([]);
       setAutoBranches({});
       setZoomedTabId(null);
@@ -318,6 +321,7 @@ export function useCollabDesk({
       setOpenQuestions([]);
       setActiveDeliveries([]);
       setDeskCostUsd(null);
+      setDeskCostSummary(null);
       setHistory([]);
       setAutoBranches({});
       setZoomedTabId(null);
@@ -476,6 +480,7 @@ export function useCollabDesk({
     paneSnapshotsRef,
     syncRevisionRef,
     setDeskCostUsd,
+    setDeskCostSummary,
     setAutoBranches,
     setPaneStats,
   });
@@ -572,6 +577,7 @@ export function useCollabDesk({
       setOpenQuestions([]);
       setActiveDeliveries([]);
       setDeskCostUsd(null);
+      setDeskCostSummary(null);
       setHistory([]);
       setAutoBranches({});
       briefedKeyRef.current.clear();
@@ -663,6 +669,7 @@ export function useCollabDesk({
       setOpenQuestions([]);
       setActiveDeliveries([]);
       setDeskCostUsd(null);
+      setDeskCostSummary(null);
       clearReplyBuffers();
       void invoke("desk_stop_all", { reason: "用户点击了协作桌总暂停" }).catch(() => {});
     }
@@ -878,9 +885,10 @@ export function useCollabDesk({
             history,
             roundCount,
             costUsd: deskCostUsd,
+            costSummary: deskCostSummary,
           })
         : "",
-    [summaryModal.open, paneSnapshots, history, roundCount, deskCostUsd],
+    [summaryModal.open, paneSnapshots, history, roundCount, deskCostUsd, deskCostSummary],
   );
 
   const {
@@ -985,6 +993,7 @@ export function useCollabDesk({
       maxRounds={maxRounds}
       budgetUsd={budgetUsd}
       costUsd={deskCostUsd}
+      costSummary={deskCostSummary}
       pendingCount={pendingDeliveries.length}
       openQuestions={openQuestions}
       interruptedDeliveries={interruptedDeliveries}

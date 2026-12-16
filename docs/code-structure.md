@@ -534,6 +534,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # 「用这个网关的连接」：onAddConnection / onEditProfile 交给 ProfilesPage 开添加 / 编辑连接弹层（库内不再自建绑定）；
   components/GatewayAutoConfig.tsx # 网关库「一键配置各 CLI」弹窗（Modal，挂在 GatewayLibrary 的 PagePanel 里——主内容区 inert）：每个已装 CLI 一行、名单一个模型一个槽（ModelSlot：平铺模型名、超 4 个收「+N」；可搜索换 / 去掉 / ＋ / 设为默认，弹出层 portal 到 body、捕获阶段收 Esc 与点外）→ 逐条 bindGateway 带逐家进度动画，可选写 defaultProfiles；只建连接不写 CLI 文件
                              # initialNew = 打开即进新建表单；新建保存后「用这个网关的连接」滚进视野，改已有网关保存弹 toast
+  components/GatewayDeleteImpactModal.tsx # 网关库移除前全消费者影响确认与迁移弹窗（R15）：逐项列出受影响的 Agent 连接、内置 AI 直连、出图默认网关、项目岗位绑定、目标任务与定时计划，支持迁移至其他网关后再删，依赖源扫描失败时显示未知并保留原连接
   components/HoverTip.tsx      # 应用内 tooltip 共享件（v3.93 提取自 ProjectGroup）：useHoverTip + HoverTip，
                              # portal 到 body（免疫祖先 opacity/transform 的 fixed 包含块问题）、滚动/缩放即关、
                              # up 参数支持锚点上方弹出（行内动作栏 tooltip 专用）；PageFrame 的 RowAction 内置上方 tooltip
@@ -1277,7 +1278,8 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              #   留久了会分裂出新 Run）；记录页 VersionedCache 按会话 updatedAt 认，24 段 LRU；peek 取已回来的现成结果（tests/conversation-prefetch.test.ts）
   confirm-dialog.ts          # 确认框键盘语义：Esc 取消（组词期忽略），普通框 Enter 激活焦点钮，危险框（danger）仅在确认钮已获焦且非连发、非组词时才响应 Enter（tests/confirm-dialog.test.ts）
   custom-runtime.ts          # 自定义运行时默认 cwd：仅空目录/scratch 启用（tests/custom-runtime.test.ts）
-  unbind-impact.ts           # 解绑/删网关前「会怎样」文案（定时任务/项目/目标；连接页解绑与网关库「解绑并删除」共用，tests/unbind-impact.test.ts）
+  unbind-impact.ts           # 解绑连接与移除网关前消费者清点、迁移与依赖扫描失败保护（R15）：统一覆盖 Agent 连接、内置 AI 直连（gw:*）、出图默认网关、项目默认/岗位绑定、目标任务与定时计划，扫描失败显式标「未知」并保留原连接（tests/unbind-impact.test.ts）
+  cost-accounting.ts         # 用量统计、协作桌与任务摘要的统一费用拆账展示格式化与 IPC 调用封装（R15）：拆分按量已计价、官方订阅额度内与缺价格未知范围（缺价格绝不记作免费，tests/unbind-impact.test.ts）
   gateway-slot.ts            # Agent→协议槽与目录刷新优先槽（与 slot_for_agent 双端镜像，tests/gateway-slot.test.ts）
   gateway-option.ts          # 网关选择器行（主机/协议槽/模型数，同址补密钥尾号）+ addConnectionDefaults（「＋ 添加连接」默认：
                              #   没有连接在用的网关取最后建的、预选「选用已有网关」；Agent 挑已装且网关填了其协议槽的，
@@ -1649,6 +1651,7 @@ src-tauri/src/
                              # 期望值人工核对过二进制（不是跑一遍录下来）；golden_file_is_self_consistent
                              #   要求 id 唯一、why 非空、至少一条期望——防「加了一例但什么都没断」。
   profiles.rs                # 网关+绑定：gateways.json / bindings.json；keys.json 键=网关 id（0600）；
+  profiles/gateway_impact.rs # 网关移除前全量实际消费者枚举、一键迁移改绑与依赖扫描失败保护（R15）：统一扫描 bindings.json、settings.json（内置 AI 直连 gw:* 与出图默认网关）、app.db（projects/tasks）与 schedules.json，任一源读取失败标记 unknown 并拒绝删除保留原网关与密钥
                              # list 物化成 Profile 视图（binding id 复用旧 profile id）；删除绑定=解绑不清密钥；
                              # 绑定级 api_backend 字段（grok 专用，仅设为全局写 [model.*] 消费；闭集校验 +
                              #   导出/导入 v2 随绑定走、非 grok 导入丢弃）；
@@ -1958,6 +1961,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   usage.rs                   # 用量统计（§6.11）：usage 事件提取、usage_daily 按天聚合、任务成本归因、订阅口径、
                              # 子模块 usage/indexing.rs（全量增量重建、批量 seen:% 预加载与单会话状态栏增量刷新 refresh_single_session_in，
                              #   共用 usage_write_lock 写锁与单会话原子事务）；
+  usage/cost_accounting.rs   # 统计页、多栏协作桌与任务会话的统一费用拆账（R15）：共用用户 pricing.json 与汇率链，严格分离官方订阅额度内（official!=0）、按量已计价与缺价格未知范围（缺价格绝不记作免费，供预算护栏阻断未知计价续派）
                              # 复用提取器给接着聊取会话最后一轮的模型 last_session_model / Codex 思考档 last_codex_effort（2026-10-24）、
                              # model_input_prices（同一条定价链取输入单价，网关库一键配置认名字看不出的轻量档）、
                              # rebuild_locked 进程互斥（与单会话刷新共用写锁，防并发交错写翻倍，

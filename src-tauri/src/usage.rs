@@ -12,6 +12,8 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
+pub mod cost_accounting;
+
 const LIST_CAP: usize = 20;
 // v5：usage_daily 增加 workspace 列（工作区成本归因）。扫描时 worktree 会话的项目路径
 // 已被改写成真实仓库路径，工作区归属信息无法仅靠既有索引在查询时反推，必须建索引时落库，
@@ -1943,44 +1945,33 @@ fn cost_of(acc: &TokenAcc, price: Price) -> f64 {
         / 1_000_000.0
 }
 
-/// 几段会话一共花了多少（事件规则每周花费上限用，2026-11-04）：先增量建一次索引，再按会话合计，查不到价的不计
+/// 几段会话一共花了多少（事件规则每周花费上限用，2026-11-04）：先增量建一次索引，再按会话合计（遵循用户 pricing.json 且排除官方订阅）
 pub(crate) fn sessions_cost_usd(sessions: &[(String, String)]) -> f64 {
     if sessions.is_empty() {
         return 0.0;
     }
     let _ = rebuild_locked();
     let Ok(conn) = usage_db() else { return 0.0 };
-    sessions
-        .iter()
-        .filter_map(|(agent, sid)| session_usage_from(&conn, agent, sid).ok())
-        .map(|u| u.cost_usd)
-        .sum()
+    let (chain, rate) = pricing_table_and_rate();
+    cost_accounting::sessions_cost_summary_from(&conn, sessions, &chain, rate)
+        .ok()
+        .and_then(|s| s.api_cost_usd)
+        .unwrap_or(0.0)
 }
 
-/// 从已有用量索引直接合计几段会话的花费（美元），不触发全量扫描；全部未命中定价表或为 0 时返回 None
+/// 从已有用量索引直接合计几段会话的按量 API 花费（美元，加载用户 pricing.json 且排除官方订阅），全部未命中定价表或为 0 时返回 None
 pub(crate) fn sessions_cost_usd_cached(sessions: &[(String, String)]) -> Option<f64> {
-    if sessions.is_empty() {
-        return None;
-    }
-    let conn = usage_db().ok()?;
-    let mut total = 0.0;
-    let mut priced = false;
-    for (agent, sid) in sessions {
-        if let Ok(u) = session_usage_from(&conn, agent, sid) {
-            if u.priced && u.cost_usd > 0.0 {
-                total += u.cost_usd;
-                priced = true;
-            }
-        }
-    }
-    (priced && total > 0.0).then_some(total)
+    cost_accounting::sessions_cost_summary_cached(sessions)
+        .and_then(|s| s.api_cost_usd)
+        .filter(|&v| v > 0.0)
 }
 
-/// 一段会话的花费（美元）；没有一个模型能计价时返回 None（「没记录就不写」，不报 0）
+/// 一段会话的花费（美元，加载用户 pricing.json 且排除官方订阅）；没有一个按量模型能计价时返回 None（「没记录就不写」，不报 0）
 pub(crate) fn session_cost_priced(agent: &str, session_id: &str) -> Option<f64> {
     let _ = rebuild_locked();
     let conn = usage_db().ok()?;
-    let u = session_usage_from(&conn, agent, session_id).ok()?;
+    let (chain, _) = pricing_table_and_rate();
+    let u = cost_accounting::session_usage_with_chain(&conn, agent, session_id, &chain).ok()?;
     (u.priced && u.cost_usd > 0.0).then_some(u.cost_usd)
 }
 
@@ -2710,57 +2701,23 @@ pub struct SessionUsageDto {
     pub cache_read: u64,
     pub cache_write: u64,
     pub cost_usd: f64,
-    /// 至少一个模型命中定价表（费用才有意义；全未命中时前端只显示 token）
+    /// 至少一个按量模型命中定价表（费用才有意义；全未命中或全订阅时前端不把 0 当免费）
     pub priced: bool,
+    /// 是否混有缺少价格的按量模型（V15B：缺价格不记作免费）
+    pub cost_partial: bool,
+    /// 其中官方订阅账号（official != 0）的输入+输出 token
+    pub official_tokens: u64,
 }
 
-/// 按 session 聚合用量（查询本体，测试可注入内存库）；费用按模型分组各自计价再合计
+/// 按 session 聚合用量（内置定价链版本，供与宿主无关的纯内存单测调用）
+#[cfg(test)]
 fn session_usage_from(
     conn: &Connection,
     agent: &str,
     session_id: &str,
 ) -> Result<SessionUsageDto, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT model, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(cache_write_1h)
-             FROM usage_daily WHERE agent = ?1 AND session_id = ?2 GROUP BY model",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(rusqlite::params![agent, session_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
     let pricing = load_pricing(None);
-    let mut out = SessionUsageDto::default();
-    for row in rows {
-        let (model, i, o, cr, cw, cw1h) = row.map_err(|e| e.to_string())?;
-        out.input += i as u64;
-        out.output += o as u64;
-        out.cache_read += cr as u64;
-        out.cache_write += cw as u64;
-        if let Some(price) = full_price_of(&model, &pricing) {
-            out.priced = true;
-            out.cost_usd += cost_of(
-                &TokenAcc {
-                    input: i as u64,
-                    output: o as u64,
-                    cache_read: cr as u64,
-                    cache_write: cw as u64,
-                    cache_write_1h: cw1h as u64,
-                },
-                price,
-            );
-        }
-    }
-    Ok(out)
+    cost_accounting::session_usage_with_chain(conn, agent, session_id, &pricing)
 }
 
 /// 一个会话用过的模型（研究记录用）：只查已索引的 usage_daily，不触发重建；查不到给空
@@ -2789,7 +2746,8 @@ pub async fn session_usage(agent: String, session_id: String) -> Result<SessionU
         if let Some(s) = session {
             refresh_single_session_in(&conn, &s, None)?;
         }
-        session_usage_from(&conn, &agent, &session_id)
+        let (chain, _) = pricing_table_and_rate();
+        cost_accounting::session_usage_with_chain(&conn, &agent, &session_id, &chain)
     })
     .await
     .map_err(|e| e.to_string())?

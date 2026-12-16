@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+pub mod gateway_impact;
+
 const KEYRING_SERVICE: &str = "ccode";
 
 /// 账号类型（P1a）：api = 端点+密钥注入；official = CLI 官方账号登录，
@@ -1525,7 +1527,9 @@ impl ProfileStore {
         crate::model_registry::purge_relay_for_gateway(id);
         let gw_ref = crate::direct_llm::make_direct_gateway_id(id);
         crate::settings::clear_profile_refs(&gw_ref);
+        crate::settings::clear_image_gen_gateway_ref(id);
         crate::projects::clear_project_default_profile(&gw_ref);
+        crate::runs::clear_task_profile_refs(&gw_ref);
         Ok(())
     }
 

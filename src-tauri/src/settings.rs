@@ -930,7 +930,7 @@ fn detect_outbound_proxy_inner() -> Result<Vec<OutboundProxyCandidateDto>, Strin
     Ok(out)
 }
 
-fn settings_path() -> Result<PathBuf, String> {
+pub(crate) fn settings_path() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()
         .ok_or("无法确定平台配置目录")?
         .join("ccode")
@@ -938,7 +938,7 @@ fn settings_path() -> Result<PathBuf, String> {
 }
 
 /// 缺失用默认；损坏/不可读必须保留原件，禁止下一次保存静默重置。
-fn read_checked(path: &Path) -> Result<AppSettingsDto, String> {
+pub(crate) fn read_checked(path: &Path) -> Result<AppSettingsDto, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| {
             format!(
@@ -960,7 +960,7 @@ fn read_from(path: &Path) -> AppSettingsDto {
     }
 }
 
-fn write_to(path: &Path, settings: &AppSettingsDto) -> Result<(), String> {
+pub(crate) fn write_to(path: &Path, settings: &AppSettingsDto) -> Result<(), String> {
     read_checked(path)?;
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     let res = crate::profiles::atomic_write(path, &text);
@@ -1480,6 +1480,16 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
 pub(crate) fn clear_profile_refs(id: &str) {
     let Ok(path) = settings_path() else { return };
     clear_profile_refs_at(&path, id);
+}
+
+pub(crate) fn clear_image_gen_gateway_ref(gateway_id: &str) {
+    let Ok(path) = settings_path() else { return };
+    let mut cur = read_from(&path);
+    if cur.image_gen_gateway_id.as_deref() == Some(gateway_id) {
+        cur.image_gen_gateway_id = None;
+        cur.image_gen_model = None;
+        let _ = write_to(&path, &cur);
+    }
 }
 
 /// 同上的路径可注入版（单测用）；失败只记日志不否决删除

@@ -177,6 +177,8 @@ pub struct DeskBrokerInfoDto {
     pub pane_branches: HashMap<String, String>,
     pub pane_stats: HashMap<String, DeskPaneGitStat>,
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_summary: Option<crate::usage::cost_accounting::CostAccountingSummaryDto>,
 }
 
 #[derive(Debug, Clone)]
@@ -222,8 +224,11 @@ struct BrokerInner {
     question_counts: HashMap<String, usize>,
     /// 按 `(desk_id, from_tab_id, batch)` 暂存同批并行任务已完工回信，齐活后合并一次唤醒指挥栏
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
-    /// 当前协作桌全部关联会话的累计 API 计价花费（美元，来自 `usage::sessions_cost_usd_cached`）
+    /// 当前协作桌全部关联会话的累计按量 API 计价花费（美元，与统计页同口径）
     current_cost_usd: f64,
+    /// 当前协作桌是否存在缺少定价的按量 API 模型（V15B：缺价格不记作免费，开启花费上限时拦截自动继续派活）
+    has_unpriced_api_usage: bool,
+    unpriced_models: Vec<String>,
     /// 每栏作用域令牌与授权修订号登记表
     auth: auth::BrokerAuthState,
     poll_history: HashMap<(String, String), Vec<std::time::Instant>>,
@@ -289,6 +294,8 @@ fn start_broker_with(
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
         current_cost_usd: 0.0,
+        has_unpriced_api_usage: false,
+        unpriced_models: Vec::new(),
         auth: auth::BrokerAuthState::new(use_global_tokens),
         poll_history: HashMap::new(),
         emitter: Some(emitter),
@@ -948,6 +955,7 @@ pub async fn desk_sync_state(
                         pane_branches: HashMap::new(),
                         pane_stats: HashMap::new(),
                         cost_usd: None,
+                        cost_summary: None,
                     });
                 }
                 let _ = stop_all_in(&rt.inner, "协作桌已关闭");
@@ -964,6 +972,7 @@ pub async fn desk_sync_state(
                 pane_branches: HashMap::new(),
                 pane_stats: HashMap::new(),
                 cost_usd: None,
+                cost_summary: None,
             });
         }
         let mut pane_branches = HashMap::new();
@@ -1011,20 +1020,16 @@ pub async fn desk_sync_state(
                 }
             }
         }
-        let cost_opt = crate::usage::sessions_cost_usd_cached(&session_pairs);
+        let summary_opt = crate::usage::cost_accounting::sessions_cost_summary_cached(&session_pairs);
+        let cost_opt = summary_opt.as_ref().and_then(|s| s.api_cost_usd).filter(|&v| v > 0.0);
         let (inner, port) = ensure_running(&app)?;
         if let Ok(mut g) = inner.lock() {
-            g.current_cost_usd = cost_opt.unwrap_or(0.0);
+            g.current_cost_usd = summary_opt.as_ref().and_then(|s| s.api_cost_usd).unwrap_or(0.0);
+            g.has_unpriced_api_usage = summary_opt.as_ref().is_some_and(|s| s.cost_partial);
+            g.unpriced_models = summary_opt.as_ref().map(|s| s.unpriced_models.clone()).unwrap_or_default();
         }
         sync_state_in(&inner, state);
-        Ok(DeskBrokerInfoDto {
-            active: true,
-            port: Some(port),
-            tool_path,
-            pane_branches,
-            pane_stats,
-            cost_usd: cost_opt,
-        })
+        Ok(DeskBrokerInfoDto { active: true, port: Some(port), tool_path, pane_branches, pane_stats, cost_usd: cost_opt, cost_summary: summary_opt })
     })
     .await
     .map_err(|e| e.to_string())?

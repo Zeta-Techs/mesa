@@ -6,6 +6,7 @@
 
 import type { ChatMessageDto, Profile } from "./types.ts";
 import { PEER_ARRIVAL_BLOCK_RE } from "./project-peer-coord.ts";
+import { formatCostAccountingBreakdown, type CostAccountingSummaryDto } from "./cost-accounting.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
@@ -1130,21 +1131,18 @@ export function applySavedPresetToSlots(
   });
 }
 
-/**
- * 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。
- */
+/** 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。 */
 export function buildDeskSummaryMarkdown(opts: {
-  panes: readonly DeskPaneSnapshot[];
-  history: readonly DeskHistoryEntry[];
-  roundCount: number;
-  costUsd?: number | null;
-  now?: Date;
+  panes: readonly DeskPaneSnapshot[]; history: readonly DeskHistoryEntry[]; roundCount: number;
+  costUsd?: number | null; costSummary?: CostAccountingSummaryDto | null; now?: Date;
 }): string {
   const d = opts.now ?? new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const ts = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const costNote =
-    opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
+  const breakdown = opts.costSummary ? formatCostAccountingBreakdown(opts.costSummary) : null;
+  const costNote = breakdown
+    ? ` · ${[breakdown.apiLabel, breakdown.officialLabel, breakdown.unknownWarning].filter(Boolean).join(" / ")}`
+    : opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
 
   const lines: string[] = [
     "# 多栏协作桌决策与验收纪要",

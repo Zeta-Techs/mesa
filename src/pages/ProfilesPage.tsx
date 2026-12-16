@@ -4532,17 +4532,22 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   }
 
   async function onDelete(p: Profile) {
-    // 定时任务把 profile_id 当硬绑定（scheduler 里缺失即停、拒绝静默改投别的连接），
-    // 解绑前必须把这些任务摊给用户看——否则只会在下次运行时炸在日志里。
-    const affected = await invoke<ScheduleDto[]>("list_schedules")
-      .then((all) => all.filter((s) => s.profileId === p.id))
-      .catch(() => [] as ScheduleDto[]);
+    // 依赖扫描失败绝不当作 0 引用放行（R15 / V15B）：任一扫描失败立即报未知并保留原连接。
+    let affected: ScheduleDto[];
+    let refs: UnbindRefs;
+    try {
+      const [allSchedules, usageRefs] = await Promise.all([
+        invoke<ScheduleDto[]>("list_schedules"),
+        invoke<UnbindRefs>("profile_usage_refs", { id: p.id }),
+      ]);
+      affected = allSchedules.filter((s) => s.profileId === p.id);
+      refs = usageRefs;
+    } catch (e) {
+      setError(`依赖影响范围：未知（无法核实项目、目标或定时任务引用：${String(e)}），已保留原连接`);
+      return;
+    }
     const warn = scheduleWarnText(affected);
-    // 删连接清点（W2b）：把「删了会怎样」说在事前——项目侧引用会被级联清理、
-    // 目标回落项目默认、定时按上句 fail-loud。数不出来（命令失败）不拦删除。
-    const usageWarn = await invoke<UnbindRefs>("profile_usage_refs", { id: p.id })
-      .then((refs) => usageWarnText(refs))
-      .catch(() => "");
+    const usageWarn = usageWarnText(refs);
     if (
       !(await confirmDialog(
         `解绑「${p.name}」？\n\n网关和密钥保留。${usageWarn}${warn}`,

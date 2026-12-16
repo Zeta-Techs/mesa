@@ -1044,6 +1044,30 @@ fn quota_exhausted_target_and_desk_usd_budget_guardrails_block_dispatch() {
     .unwrap();
     assert_eq!(c_budget, 429);
     assert!(r_budget["error"].as_str().unwrap().contains("$2.15 / $2.00"));
+
+    // 4. R15 / V15B：已计价金额尚未超限（$0.00 < $5.00），但存在缺少价格的按量模型时，缺价格不记作免费，同样 429 拦截
+    {
+        let mut g = tb.rt.inner.lock().unwrap();
+        g.state.budget_usd = Some(5.0);
+        g.current_cost_usd = 0.0;
+        g.has_unpriced_api_usage = true;
+        g.unpriced_models = vec!["lab-unpriced-70b".into()];
+    }
+    let (c_unknown, r_unknown) = loopback_http_json(
+        tb.rt.port,
+        &tb.token_for("t-agy"),
+        "POST",
+        "/send",
+        Some("t-agy"),
+        None,
+        Some(&send_claude),
+        5,
+    )
+    .unwrap();
+    assert_eq!(c_unknown, 429);
+    let err_msg = r_unknown["error"].as_str().unwrap();
+    assert!(err_msg.contains("缺价格不记作免费"));
+    assert!(err_msg.contains("lab-unpriced-70b"));
 }
 
 #[test]

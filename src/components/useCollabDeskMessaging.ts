@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { IS_WINDOWS } from "../hotkeys";
 import type { DeskPaneGitStat } from "../collab-desk-layout";
+import type { CostAccountingSummaryDto } from "../cost-accounting";
 import type { SessionLinkState, TabStatus } from "../pages/TerminalPage";
 import {
   buildPaneRoleBriefing,
@@ -506,6 +507,7 @@ export function useCollabDeskBrokerSync({
   paneSnapshotsRef,
   syncRevisionRef,
   setDeskCostUsd,
+  setDeskCostSummary,
   setAutoBranches,
   setPaneStats,
 }: {
@@ -523,6 +525,7 @@ export function useCollabDeskBrokerSync({
   paneSnapshotsRef: MutableRefObject<DeskPaneSnapshot[]>;
   syncRevisionRef: MutableRefObject<number>;
   setDeskCostUsd: Dispatch<SetStateAction<number | null>>;
+  setDeskCostSummary?: Dispatch<SetStateAction<CostAccountingSummaryDto | null>>;
   setAutoBranches: Dispatch<SetStateAction<Record<string, string>>>;
   setPaneStats: Dispatch<SetStateAction<Record<string, DeskPaneGitStat>>>;
 }) {
@@ -610,12 +613,14 @@ export function useCollabDeskBrokerSync({
         paneBranches?: Record<string, string>;
         paneStats?: Record<string, DeskPaneGitStat>;
         costUsd?: number | null;
+        costSummary?: CostAccountingSummaryDto | null;
       }>("desk_sync_state", { state })
         .then((info) => {
           if (!deskActive) return;
           setDeskCostUsd(
             typeof info?.costUsd === "number" && info.costUsd > 0 ? info.costUsd : null,
           );
+          setDeskCostSummary?.(info?.costSummary ?? null);
           const map = info?.paneBranches;
           if (map) {
             setAutoBranches((prev) => {
