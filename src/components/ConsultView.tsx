@@ -8,6 +8,7 @@ import RememberCard from "./RememberCard";
 import ContextMenu from "./ContextMenu";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
+import { navigateToProjectDestination } from "../project-route";
 import type { VendorId } from "../vendor-icon";
 import {
   BLIND_DECISION_LABEL,
@@ -417,35 +418,23 @@ export default function ConsultView({
       ? discussCarrySummaryText(record!, target)
       : discussCarryText(record!, target as ConsultMessage);
     if (!text) return;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了，复制结论自己贴过去吧`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+      carryText: text,
+    });
   }
 
-  /** 直接跳进该步骤负责人私聊（写完任务书后一键去开工） */
+  /** 直接跳进该步骤任务书与主对话（写完任务书后一键去开工） */
   async function openStepDm() {
     const stepName = record?.meta.step;
     if (!stepName) return;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+    });
   }
 
   function openDraftSynthesisPanel() {
@@ -542,18 +531,12 @@ export default function ConsultView({
     const stepName = record.meta.step;
     const md = formatBlindReviewLedgerMarkdown(record, ledgerItems);
     const text = `请按以下盲审修改台账逐条落实「必改」项；标「待我拍板」的项只列可选方案不代填，标「保留原写法」的项不动：\n\n${md}`;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+      carryText: text,
+    });
   }
 
   function sendLedgerToAssistant() {

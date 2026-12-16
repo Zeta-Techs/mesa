@@ -27,6 +27,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import { stepStopTab } from "../run-overview";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -1135,8 +1136,6 @@ export default function StepFlow({
   const setPage = useAppStore((s) => s.setPage);
   const setPreviewReq = useAppStore((s) => s.setPreviewReq);
   const setPendingMcpPreset = useAppStore((s) => s.setPendingMcpPreset);
-  const setFilePreviewReq = useAppStore((s) => s.setFilePreviewReq);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   // 这一步的工作副本里 AI 问了还没处理完的（2026-11-02）：动作前面给「回答问题」，点了弹全局卡片
   const asking = useAppStore((s) => (ws ? (s.helpPending[ws.worktreePath] ?? 0) : 0));
   const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
@@ -1931,13 +1930,11 @@ export default function StepFlow({
   function openContinueNotes() {
     if (runStatus !== "done") return;
     const notesDir = `${projectPath.replace(/[\\/]+$/, "")}/notes`;
-    setSelectProjectReq(projectPath);
-    setFilePreviewReq({
+    void navigateToProjectDestination({
       projectRoot: projectPath,
-      path: notesDir,
-      token: Date.now(),
+      focus: "files",
+      filePath: notesDir,
     });
-    setPage("workspaces");
   }
 
   function openPaywallModal() {

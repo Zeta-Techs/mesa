@@ -5,7 +5,7 @@ import { GitBranch, Send, X } from "lucide-react";
 import { compactFieldClass, FoldMark, ghostActionClass, primaryActionClass, secondaryActionClass } from "./PageFrame";
 import { dispatchStatus, type DispatchRecord, type DispatchTone } from "../assistant-dispatch";
 import { relTime } from "../rel-time";
-import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import SavePackModal from "./SavePackModal";
 import OrderScheduleRow from "./OrderScheduleRow";
 import { BUILTIN_TASKS, builtinTaskMethod, findBuiltinTask } from "../builtin-tasks";
@@ -209,10 +209,10 @@ export default function WorkOrderCard({
   // 定时（2026-11-08 改一键建成、先不启用，OrderScheduleRow）：「改一改」进这个项目的「定时任务」页签
   function openSchedules() {
     if (!projectPath) return;
-    const s = useAppStore.getState();
-    s.setSelectProjectReq(projectPath);
-    s.setProjectFocusReq({ projectRoot: projectPath, focus: "schedule", token: Date.now() });
-    s.setPage("workspaces");
+    void navigateToProjectDestination({
+      projectRoot: projectPath,
+      focus: "schedules",
+    });
   }
 
   async function copyGoalText() {

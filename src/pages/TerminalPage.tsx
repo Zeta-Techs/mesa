@@ -47,6 +47,7 @@ import { markCoachTipSeen } from "../coach-tips";
 import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortcut-nudges";
 import ContextMenu from "../components/ContextMenu";
 import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
 import ImagePreview from "../components/ImagePreview";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
@@ -77,6 +78,7 @@ import {
   RIGHT_PANE_TABS_KEY,
   setTerminalDockMode,
   sortPreviewPorts,
+  subscribeRightPaneModuleRequest,
   toggleRightPaneModule,
   toggleRightPaneOpen,
   type RightPaneModule,
@@ -691,6 +693,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setRightPane((prev) => openRightPaneModule(prev, id));
     safeLocalSet("ccode.terminal.rightOpen", "1");
   }, []);
+  useEffect(() => subscribeRightPaneModuleRequest(openRightModule), [openRightModule]);
 
   const closeRightModuleTab = useCallback((id: RightPaneModule) => {
     setRightPane((prev) => closeRightPaneModule(prev, id));
@@ -1539,10 +1542,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         return;
       }
       try {
-        await invoke("register_project", { path: dir, name });
+        const reg = await invoke<ProjectDto | null>("register_project", { path: dir, name });
         void useAppStore.getState().loadProjects();
-        useAppStore.getState().setSelectProjectReq(dir);
-        useAppStore.getState().setPage("workspaces");
+        void openProjectMain(reg ?? dir);
       } catch (e) {
         void alertDialog(`转为项目失败：${String(e)}`);
       }

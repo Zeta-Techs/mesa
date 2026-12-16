@@ -737,3 +737,20 @@ export function extractSessionWorkItems(
 
   return { subagents, backgroundTasks };
 }
+
+type RightPaneModuleListener = (id: RightPaneModule) => void;
+const rightPaneModuleListeners = new Set<RightPaneModuleListener>();
+
+/** 跨页面请求运行页展开并切换到指定右栏模块（如概览、清单、文件、后台任务）。 */
+export function requestRightPaneModule(id: RightPaneModule): void {
+  for (const fn of rightPaneModuleListeners) {
+    fn(id);
+  }
+}
+
+export function subscribeRightPaneModuleRequest(listener: RightPaneModuleListener): () => void {
+  rightPaneModuleListeners.add(listener);
+  return () => {
+    rightPaneModuleListeners.delete(listener);
+  };
+}

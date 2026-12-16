@@ -637,6 +637,18 @@ export interface SkillAdaptJob {
   opened: boolean;
 }
 
+export interface InboxProjectNavRequest {
+  projectRoot?: string | null;
+  workspaceId?: string | null;
+  focus: "overview" | "schedules" | "signoff";
+}
+
+let inboxProjectNavigator: ((req: InboxProjectNavRequest) => void) | null = null;
+
+export function registerInboxProjectNavigator(fn: (req: InboxProjectNavRequest) => void): void {
+  inboxProjectNavigator = fn;
+}
+
 /** 收件箱条目动作统一派发（工作区页 strip 与 App 标题栏收件箱共用） */
 export function runInboxAction(item: InboxItem) {
   const s = useAppStore.getState();
@@ -708,30 +720,46 @@ export function runInboxAction(item: InboxItem) {
     s.setSkillAdaptOpenId(item.action.skillId);
     s.setPage("skills");
   } else if (item.action.type === "artifacts") {
-    s.setArtifactCheckReq(item.action.workspaceId);
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ workspaceId: item.action.workspaceId, focus: "signoff" });
+    } else {
+      s.setArtifactCheckReq(item.action.workspaceId);
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "project") {
-    s.setSelectProjectReq(item.action.projectRoot);
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: item.action.projectRoot, focus: "overview" });
+    } else {
+      s.setSelectProjectReq(item.action.projectRoot);
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "litWatch") {
     const act = item.action;
-    s.setSelectProjectReq(act.projectRoot);
-    s.setProjectFocusReq({
-      projectRoot: act.projectRoot,
-      focus: "lit",
-      token: Date.now(),
-    });
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: act.projectRoot, focus: "schedules" });
+    } else {
+      s.setSelectProjectReq(act.projectRoot);
+      s.setProjectFocusReq({
+        projectRoot: act.projectRoot,
+        focus: "lit",
+        token: Date.now(),
+      });
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "schedules") {
-    // 定时任务条目（自动暂停 / 其他巡检待评审之外的去处）：进项目「定时任务」页签
+    // 定时任务条目（自动暂停 / 其他巡检待评审之外的去处）：科研进概览定时区，编程/办公进定时页签
     const act = item.action;
-    s.setSelectProjectReq(act.projectRoot);
-    s.setProjectFocusReq({
-      projectRoot: act.projectRoot,
-      focus: "schedule",
-      token: Date.now(),
-    });
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: act.projectRoot, focus: "schedules" });
+    } else {
+      s.setSelectProjectReq(act.projectRoot);
+      s.setProjectFocusReq({
+        projectRoot: act.projectRoot,
+        focus: "schedule",
+        token: Date.now(),
+      });
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "assistant") {
     s.openAssistant(item.action.projectRoot);
   } else if (item.action.type === "help") {

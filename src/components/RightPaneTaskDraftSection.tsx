@@ -6,6 +6,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { pathKey, pathWithin, samePath } from "../path-utils";
 import { isSettingPlaceholder } from "../project-context";
 import { resolveSearchStepWorkspace } from "../research-checklist";
+import { toast } from "../toast";
 import { deriveStepAdoptionDisplay } from "../research-signoff";
 import type { RunOverviewInput } from "../run-overview";
 import { isTaskMdStub } from "../step-decisions";
@@ -511,6 +512,47 @@ export default function RightPaneTaskDraftSection({
       }
     },
   });
+
+  const projectFocusReq = useAppStore((s) => s.projectFocusReq);
+  const carryReq = useAppStore((s) => s.discussCarryReq);
+  const startReq = useAppStore((s) => s.stepStartReq);
+
+  useEffect(() => {
+    if (!projectFocusReq || projectFocusReq.focus !== "step" || steps.length === 0) return;
+    if (!samePath(projectFocusReq.projectRoot, projectRoot, IS_WINDOWS)) return;
+    const targetStep = steps[projectFocusReq.stepIndex ?? -1];
+    useAppStore.getState().setProjectFocusReq(null);
+    if (targetStep) setManualStepName(targetStep.name);
+  }, [projectFocusReq, projectRoot, steps]);
+
+  useEffect(() => {
+    if (!carryReq || steps.length === 0) return;
+    if (!samePath(carryReq.projectRoot, projectRoot, IS_WINDOWS)) return;
+    const hit = steps.find((s) => s.name === carryReq.stepName);
+    useAppStore.getState().setDiscussCarryReq(null);
+    if (hit) setManualStepName(hit.name);
+    if (carryReq.text) onPrefillPrompt?.(carryReq.text);
+  }, [carryReq, projectRoot, steps, onPrefillPrompt]);
+
+  useEffect(() => {
+    if (!startReq || steps.length === 0) return;
+    if (!samePath(startReq.projectRoot, projectRoot, IS_WINDOWS)) return;
+    const hit = steps.find((s) => s.name === startReq.stepName);
+    useAppStore.getState().setStepStartReq(null);
+    if (!hit) return;
+    setManualStepName(hit.name);
+    const ws = workspaces.find((w) => w.name === hit.workspaceName);
+    const adoptState = deriveStepAdoptionDisplay({
+      seedComplete: hit.seedComplete,
+      workspaceStatus: ws?.status ?? null,
+      mergedAt: ws?.mergedAt ?? null,
+    });
+    if (adoptState === "not_started") {
+      void kickoff.openS07Choice({ stepName: hit.name });
+    } else {
+      toast(`「${hit.name}」已在推进或已完成，可在右侧任务书核对当前状态`, "info");
+    }
+  }, [startReq, projectRoot, steps, workspaces, kickoff]);
 
   if (!cfg || !focusStep) {
     return null;

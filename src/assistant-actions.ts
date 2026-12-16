@@ -21,6 +21,7 @@ import {
 } from "./assistant-dock";
 import { LAST_PROJECT_KEY } from "./start-page";
 import { IS_WINDOWS } from "./hotkeys";
+import { navigateToProjectDestination } from "./project-route";
 
 export async function runAssistantAction(
   action: AssistantAction,
@@ -41,13 +42,12 @@ export async function runAssistantAction(
   };
   switch (action.kind) {
     case "step":
-      st.setProjectFocusReq({
+      leave();
+      await navigateToProjectDestination({
         projectRoot: path,
         focus: "step",
         stepIndex: Math.max(0, (action.step ?? 1) - 1),
-        token: Date.now(),
       });
-      toProject();
       return;
     case "mail": {
       try {
@@ -87,19 +87,25 @@ export async function runAssistantAction(
       toast("已切到项目任务页，拆法需求已复制到剪贴板", "info");
       return;
     case "project":
+      leave();
       if (action.text.startsWith("goal:")) {
         const taskId = action.text.slice(5).trim();
-        if (taskId) {
-          st.setTaskReviewReq({ projectRoot: path, taskId });
-        }
-      } else if (action.text === "schedule") {
-        st.setProjectFocusReq({ projectRoot: path, focus: "schedule", token: Date.now() });
+        await navigateToProjectDestination({
+          projectRoot: path,
+          focus: "goal",
+          taskId: taskId || null,
+        });
+        return;
       }
-      toProject();
+      if (action.text === "schedule") {
+        await navigateToProjectDestination({ projectRoot: path, focus: "schedules" });
+        return;
+      }
+      await navigateToProjectDestination({ projectRoot: path, focus: "overview" });
       return;
     case "agents":
-      st.setProjectSurfaceReq("agents");
-      toProject();
+      leave();
+      await navigateToProjectDestination({ projectRoot: path, focus: "agents" });
       return;
     case "profiles":
       leave();

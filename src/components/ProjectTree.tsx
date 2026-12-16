@@ -2156,12 +2156,12 @@ export default function ProjectTree({
     const pinned = isPinned(pins, row.repoPath, IS_WINDOWS);
     return [
       ...(row.project ? [{
-        label: "项目档案与设置",
+        label: "项目管理与高级设置",
         icon: Settings,
         onSelect: () => {
           const st = useAppStore.getState();
           st.setSelectProjectReq(row.repoPath);
-          st.setProjectSurfaceReq("files");
+          st.setProjectSurfaceReq("tasks");
           st.setPage("workspaces");
         },
       }] : []),

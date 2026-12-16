@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../settings-storage";
 import { AGENTS } from "../types";
 import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import type {
   Gateway,
   GatewayBalanceDto,
@@ -2359,7 +2360,6 @@ function DistList({
 
 export default function StatsPage({ visible }: { visible: boolean }) {
   const setPage = useAppStore((s) => s.setPage);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   const setOpenSessionReq = useAppStore((s) => s.setOpenSessionReq);
   const setSessionScopeReq = useAppStore((s) => s.setSessionScopeReq);
   const sessions = useAppStore((s) => s.sessions);
@@ -2893,8 +2893,10 @@ export default function StatsPage({ visible }: { visible: boolean }) {
           ...costCell(p.official, p.costUsd, p.costPartial),
           onOpen: canJump
             ? () => {
-                setSelectProjectReq(p.projectPath);
-                setPage("workspaces");
+                void navigateToProjectDestination({
+                  projectRoot: p.projectPath,
+                  focus: "overview",
+                });
               }
             : undefined,
           openTitle: canJump ? "打开这个项目" : undefined,

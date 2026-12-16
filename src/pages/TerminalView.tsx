@@ -24,6 +24,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
 import type { ComboSurfaceDto, EffortUnavailableReason } from "../types";
 
@@ -8432,8 +8433,7 @@ export const TerminalView = memo(function TerminalView({
           try {
             await invoke("register_project", { path: dir, name });
             void useAppStore.getState().loadProjects();
-            useAppStore.getState().setSelectProjectReq(dir);
-            useAppStore.getState().setPage("workspaces");
+            void navigateToProjectDestination({ projectRoot: dir, focus: "main" });
           } catch (e) {
             void alertDialog(`转为项目失败：${String(e)}`);
           }

@@ -5,6 +5,7 @@ import ScreeningReviewPanel from "./ScreeningReviewPanel";
 import ReviewerGroupPanel from "./ReviewerGroupPanel";
 import RememberRuleCard from "./RememberRuleCard";
 import SavePackModal from "./SavePackModal";
+import { navigateToProjectDestination } from "../project-route";
 import { researchReportPatterns, reproductionEntrypoints } from "../research-report";
 import { readResearchFile } from "../research-report-load";
 import { type PostSaveFollowupSummary } from "../step-next-actions";
@@ -495,8 +496,6 @@ function LiveWorkspaceReviewView({
   const [returnByKey, setReturnByKey] = useState("");
   const [crossBusy, setCrossBusy] = useState(false);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
-  const setFilePreviewReq = useAppStore((s) => s.setFilePreviewReq);
   const [reviewPane, setReviewPane] = useState<ReviewPane>("content");
   const refreshSeqRef = useRef(0);
   const [message, setMessage] = useState("");
@@ -1054,12 +1053,14 @@ function LiveWorkspaceReviewView({
     };
   }, [mergeDone, diff, skillProvides]);
 
-  /** 跳回项目群并直接打开下一步负责人的私聊，免去回到项目群再找人的多一步 */
+  /** 跳回主对话并直接聚焦下一步任务书，免去回到旧项目页再找步骤 */
   function openNextStepOwnerDm(target: { projectPath: string; stepIndex: number }) {
-    useAppStore.getState().setProjectFocusReq({ projectRoot: target.projectPath, focus: "step", stepIndex: target.stepIndex, token: Date.now() });
-    setSelectProjectReq(target.projectPath);
-    setPage("workspaces");
     setNextStep(null);
+    void navigateToProjectDestination({
+      projectRoot: target.projectPath,
+      focus: "step",
+      stepIndex: target.stepIndex,
+    });
   }
 
   /** 把手写备注附进下一步任务书草稿（.ccode/drafts/<步骤>.md，不存在则新建）。
@@ -1096,17 +1097,14 @@ function LiveWorkspaceReviewView({
     }
   }
 
-  /** 回到刚保存的那一步，直接查看已展开的「后续建议」与「保存后可做」（不被自动切到下一步藏掉） */
+  /** 回到刚保存的那一步，直接查看右侧清单与任务书中的后续建议 */
   function goSavedStepFollowup() {
     if (!savedFollowup) return;
-    useAppStore.getState().setProjectFocusReq({
+    void navigateToProjectDestination({
       projectRoot: savedFollowup.projectPath,
       focus: "step",
       stepIndex: savedFollowup.stepIndex,
-      token: Date.now(),
     });
-    setSelectProjectReq(savedFollowup.projectPath);
-    setPage("workspaces");
   }
 
   /** 「去下一步」：合并成功后把用户直接带到下一步负责人的私聊，先看任务书/决定/人工事项，
@@ -3577,13 +3575,11 @@ function LiveWorkspaceReviewView({
               pane="list"
               onOpenPdf={(path) => {
                 const projectRoot = researchContext.workspace.repoPath;
-                setSelectProjectReq(projectRoot);
-                setFilePreviewReq({
+                void navigateToProjectDestination({
                   projectRoot,
-                  path,
-                  token: Date.now(),
+                  focus: "files",
+                  filePath: path,
                 });
-                setPage("workspaces");
               }}
             />
           </div>

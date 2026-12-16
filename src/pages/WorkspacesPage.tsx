@@ -3094,7 +3094,9 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               void refresh();
               return;
             }
-            useAppStore.getState().setPage("workspaces");
+            if (pickTemplateNow) {
+              useAppStore.getState().setPage("workspaces");
+            }
             setFreshProjectPath(project.path);
             // 先落进列表再选中：分组表由 projects 派生，反了会被空表 effect
             // 重置成原来的第一项（示例课题创建已经踩过同一坑）

@@ -33,6 +33,7 @@ import { DiffView } from "../components/ConversationView";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { navigateToProjectDestination } from "../project-route";
 import { invalidateSkillProvides } from "../skill-slots.ts";
 import { AGENTS } from "../types";
 import { useAppStore } from "../store";
@@ -2007,7 +2008,6 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
   const [skillUsage, setSkillUsage] = useState<
     { projectPath: string; projectName: string; step: string }[] | null
   >(null);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
 
   useEffect(() => {
     if (!preview) {
@@ -2753,10 +2753,13 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectProjectReq(u.projectPath);
-                            setPage("workspaces");
+                            void navigateToProjectDestination({
+                              projectRoot: u.projectPath,
+                              focus: "step",
+                              stepName: u.step,
+                            });
                           }}
-                          title={`到项目页查看 ${u.projectName}`}
+                          title={`在主对话查看 ${u.projectName} · ${u.step}`}
                           className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-inset/70 px-2 py-1 text-left text-micro hover:bg-hover"
                         >
                           <span className="shrink-0 text-l3">{u.projectName}</span>
