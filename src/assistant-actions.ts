@@ -10,7 +10,14 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { beginAskAi } from "./components/AskAiModal";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "./project-agents";
-import { liveRunIn, stepWorkspace } from "./assistant-dispatch";
+import { liveRunsIn, stepWorkspace } from "./assistant-dispatch";
+import {
+  buildFactualProgressSnapshot,
+  evaluateConvergedActionGate,
+  executeClaimedOriginalContinuation,
+  isYesterdayProgressQuery,
+  resolveOriginalAssigneeContinuation,
+} from "./assistant-main-bridge";
 import {
   assistantActionId,
   extractReferencedPaths,
@@ -55,6 +62,11 @@ export async function runAssistantAction(
   ) {
     return;
   }
+  const gate = evaluateConvergedActionGate(action.kind, "desktop");
+  if (!gate.allowed) {
+    toast(gate.nextStep, "info");
+    return;
+  }
   const st = useAppStore.getState();
   const { path, project } = ctx;
   // 常驻侧栏不挡页面：跳过去时留着它，边看边对照；浮层抽屉照旧先收起（2026-11-05）
@@ -77,8 +89,33 @@ export async function runAssistantAction(
       return;
     case "mail": {
       try {
-        const { ws } = await stepWorkspace(path, action.step ?? 0);
-        const run = liveRunIn(ws.worktreePath);
+        const { step, ws } = await stepWorkspace(path, action.step ?? 0);
+        const candidates = liveRunsIn(ws.worktreePath).map((r, idx) => ({
+          assigneeId: r.runId,
+          displayName: r.title || step.name,
+          kind: "step" as const,
+          stepIndex: Math.max(0, (action.step ?? 1) - 1),
+          worktreePath: ws.worktreePath,
+          runId: r.runId,
+          running: true,
+          permissionTier: "write_tree",
+          lastActiveAt: `live-${idx}`,
+        }));
+        if (candidates.length === 0) {
+          toast(`第 ${action.step} 步现在没有开着的 AI，留话送不到；在这一步点「继续」接回来再说`, "info");
+          return;
+        }
+        const plan = resolveOriginalAssigneeContinuation({
+          projectRoot: path,
+          channel: "desktop",
+          candidates,
+          isWindows: IS_WINDOWS,
+        });
+        if (!plan.ok) {
+          toast(`${plan.reason}。${plan.nextStep}`, "info");
+          return;
+        }
+        const run = plan.reusedRunId;
         if (!run) {
           toast(`第 ${action.step} 步现在没有开着的 AI，留话送不到；在这一步点「继续」接回来再说`, "info");
           return;
@@ -87,6 +124,32 @@ export async function runAssistantAction(
           confirmText: "留话",
         });
         if (!ok) return;
+        if (turn?.at) {
+          const claimed = await executeClaimedOriginalContinuation({
+            projectRoot: path,
+            turnAt: turn.at,
+            source: "desktop",
+            instruction: action.text,
+            plan,
+            order: {
+              target: "step",
+              step: action.step,
+              title: `给第 ${action.step} 步留话`,
+              task: action.text,
+              done: "",
+            },
+            sendMailToExistingRun: async (rid, txt) => ({
+              mailId: await invoke<string>("mail_send", { toRun: rid, text: txt }),
+            }),
+            resumeClosedAssignee: async () => ({ worktreePath: ws.worktreePath }),
+          });
+          if (!claimed.ok) {
+            toast(claimed.claimResult?.message || claimed.nextStep || "留话状态待核对", "info");
+            return;
+          }
+          toast(`已留话给第 ${action.step} 步的 AI`, "success");
+          return;
+        }
         await invoke<string>("mail_send", { toRun: run, text: action.text });
         toast(`已留话给第 ${action.step} 步的 AI`, "success");
       } catch (reason) {
@@ -252,6 +315,23 @@ export function askInMainChat(
   if (combined) {
     requestMainChatPrefill(path, combined, IS_WINDOWS);
   }
+  const progressSnap =
+    question && isYesterdayProgressQuery(question)
+      ? buildFactualProgressSnapshot({
+          projectRoot: path,
+          events: focus?.title
+            ? [
+                {
+                  id: focus.runId || "recent-focus",
+                  kind: "step_work",
+                  title: focus.title,
+                  summary: focus.detail || "",
+                  at: new Date().toISOString(),
+                },
+              ]
+            : [],
+        })
+      : null;
   void navigateToProjectDestination({ projectRoot: path, focus: "main" }).then((plan) => {
     if (plan.kind === "open_main_chat") {
       toast(
@@ -260,6 +340,25 @@ export function askInMainChat(
         {
           key: `assistant-main-chat:${path}`,
           actions: [
+            ...(progressSnap
+              ? [
+                  {
+                    label: progressSnap.returnTarget.buttonLabel,
+                    onClick: () => {
+                      void navigateToProjectDestination({
+                        projectRoot: progressSnap.returnTarget.projectRoot,
+                        focus: progressSnap.returnTarget.focus,
+                        ...(progressSnap.returnTarget.stepIndex != null
+                          ? { stepIndex: progressSnap.returnTarget.stepIndex }
+                          : {}),
+                        ...(progressSnap.returnTarget.taskId
+                          ? { taskId: progressSnap.returnTarget.taskId }
+                          : {}),
+                      });
+                    },
+                  },
+                ]
+              : []),
             {
               label: "历史助手记录",
               onClick: () => useAppStore.getState().openAssistantHistory(path),

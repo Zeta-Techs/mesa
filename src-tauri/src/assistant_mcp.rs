@@ -1155,18 +1155,46 @@ impl McpSession {
         let root = Path::new(&self.project_root);
         let cfg = crate::projects::read_config_at(root).config;
         let Some((step_idx, step)) = crate::delegation::resolve_target_step(&cfg.steps, &to) else {
-            // 非步骤名：尝试匹配本项目已请入的岗位专家（支持项目专家团 / 顾问实名发言）
+            // 非步骤名：尝试匹配本项目已请入的岗位专家（支持项目专家团 / 顾问实名发言；多位同名专家硬性阻断代选）
             let experts = crate::experts::list_experts_at(root);
-            let exact = experts
+            let by_id: Vec<_> = experts
                 .iter()
-                .find(|e| e.id.eq_ignore_ascii_case(&to) || e.name.trim() == to);
-            let picked = exact.or_else(|| {
-                let fuzzy: Vec<_> = experts
-                    .iter()
-                    .filter(|e| e.name.contains(&to) || to.contains(e.name.trim()))
-                    .collect();
-                if fuzzy.len() == 1 { Some(fuzzy[0]) } else { None }
-            });
+                .filter(|e| e.id.eq_ignore_ascii_case(&to))
+                .collect();
+            let picked = if by_id.len() == 1 {
+                Some(by_id[0])
+            } else {
+                let exact_name: Vec<_> = experts.iter().filter(|e| e.name.trim() == to).collect();
+                if exact_name.len() > 1 {
+                    let choices = exact_name
+                        .iter()
+                        .map(|e| format!("{}[id:{}]", e.name, e.id))
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    return Err(format!(
+                        "项目内存在 {} 位同名专家「{to}」（{choices}），请使用唯一专家 id 指定收件人，系统不会自动代选或广播",
+                        exact_name.len()
+                    ));
+                } else if exact_name.len() == 1 {
+                    Some(exact_name[0])
+                } else {
+                    let fuzzy: Vec<_> = experts
+                        .iter()
+                        .filter(|e| e.name.contains(&to) || to.contains(e.name.trim()))
+                        .collect();
+                    if fuzzy.len() > 1 {
+                        let choices = fuzzy
+                            .iter()
+                            .map(|e| format!("{}[id:{}]", e.name, e.id))
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        return Err(format!(
+                            "「{to}」同时匹配到多位专家（{choices}），请写明具体专家名称或唯一 id，系统不会自动代选或广播"
+                        ));
+                    }
+                    fuzzy.first().copied()
+                }
+            };
             let Some(expert) = picked else {
                 return Err(format!("找不到目标成员「{to}」（请写步骤名或项目专家名称）"));
             };
@@ -1890,8 +1918,27 @@ pub(crate) fn find_consult_expert(
     if matches!(name, "审稿人" | "reviewer") {
         return Ok(None);
     }
-    if let Some(e) = experts.iter().find(|e| e.name == name || e.id == name) {
-        return Ok(Some(e.clone()));
+    let by_id: Vec<_> = experts
+        .iter()
+        .filter(|e| e.id.eq_ignore_ascii_case(name))
+        .collect();
+    if by_id.len() == 1 {
+        return Ok(Some(by_id[0].clone()));
+    }
+    let by_name: Vec<_> = experts.iter().filter(|e| e.name.trim() == name).collect();
+    if by_name.len() > 1 {
+        let choices = by_name
+            .iter()
+            .map(|e| format!("{}[id:{}]", e.name, e.id))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
+            "项目里存在 {} 位同名专家「{name}」（{choices}），请指定唯一专家标识（id），系统不会自动代选或广播",
+            by_name.len()
+        ));
+    }
+    if by_name.len() == 1 {
+        return Ok(Some(by_name[0].clone()));
     }
     if experts.is_empty() {
         return Err(format!("项目里还没有专家，没有「{name}」；可以先请审稿人看，或请用户在成员页添加专家"));
@@ -2859,6 +2906,15 @@ mod tests {
         let err = find_consult_expert(&roster, "作图顾问").unwrap_err();
         assert!(err.contains("统计顾问"), "{err}");
         assert!(find_consult_expert(&[], "作图顾问").unwrap_err().contains("还没有专家"));
+
+        // R26 / V26B：存在多位同名专家时严禁静默代选第一位，必须列出唯一 id 引导消歧
+        let dup_roster = vec![
+            expert("method-a", "方法学顾问"),
+            expert("method-b", "方法学顾问"),
+        ];
+        let dup_err = find_consult_expert(&dup_roster, "方法学顾问").unwrap_err();
+        assert!(dup_err.contains("同名专家") && dup_err.contains("method-a") && dup_err.contains("method-b"), "{dup_err}");
+        assert_eq!(find_consult_expert(&dup_roster, "method-b").unwrap().unwrap().id, "method-b");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

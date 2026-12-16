@@ -476,3 +476,297 @@ test("R04 V04A：助手动作按规范化动作 ID 幂等去重，且全部动�
     );
   }
 });
+
+test("R26 / V26A：询问昨天进度组装本地事实快照并定位原任务，请原人继续优先复用存活运行且跨端原子领取只产生单动作", async () => {
+  const {
+    buildFactualProgressSnapshot,
+    executeClaimedOriginalContinuation,
+    isYesterdayProgressQuery,
+    resolveOriginalAssigneeContinuation,
+  } = await import("../src/assistant-main-bridge.ts");
+
+  assert.equal(isYesterdayProgressQuery("我昨天做到哪里了？"), true);
+  assert.equal(isYesterdayProgressQuery("上次进度停在哪一步"), true);
+  assert.equal(isYesterdayProgressQuery("电流密度的定义是什么"), false);
+
+  const snap = buildFactualProgressSnapshot({
+    projectRoot: "/proj/her",
+    events: [
+      {
+        id: "ev-1",
+        kind: "adoption_receipt",
+        title: "已采纳文献检索清单",
+        summary: "保存 42 篇纳入记录",
+        at: "2026-12-16T18:20:00Z",
+        stepIndex: 0,
+        stepName: "文献检索",
+        sourcePath: "papers/included.json",
+      },
+      {
+        id: "ev-2",
+        kind: "step_work",
+        title: "结构化精读进行中",
+        summary: "已完成前 15 篇条件提取",
+        at: "2026-12-16T21:45:00Z",
+        stepIndex: 1,
+        stepName: "结构化精读",
+        worktreePath: "/proj/her-wt-reading",
+        sourcePath: "notes/index.json",
+      },
+    ],
+  });
+  assert.equal(snap.hasFacts, true);
+  assert.equal(snap.returnTarget.focus, "step");
+  assert.equal(snap.returnTarget.stepIndex, 1);
+  assert.match(snap.returnTarget.buttonLabel, /回到原步骤：结构化精读/);
+
+  // 原负责人运行仍存活 -> 优先复用既有运行（reuse_existing_run），spawnNewRun=false
+  const plan = resolveOriginalAssigneeContinuation({
+    projectRoot: "/proj/her",
+    recipientQuery: "原来那位",
+    channel: "desktop",
+    candidates: [
+      {
+        assigneeId: "step-2",
+        displayName: "结构化精读",
+        kind: "step",
+        stepIndex: 1,
+        worktreePath: "/proj/her-wt-reading",
+        runId: "run-live-77",
+        running: true,
+        permissionTier: "write_tree",
+        profileOnline: true,
+        lastActiveAt: "2026-12-16T21:45:00Z",
+      },
+    ],
+  });
+  assert.equal(plan.ok, true);
+  if (plan.ok) {
+    assert.equal(plan.mode, "reuse_existing_run");
+    assert.equal(plan.reusedRunId, "run-live-77");
+    assert.equal(plan.spawnNewRun, false);
+  }
+
+  // 桌面与手机端同时点击「请原人继续」：通过 R32 operationId 原子认领，端间只产生 1 次留话动作
+  let claimed = false;
+  let resolvedRecord: any = null;
+  const mailSent: Array<{ runId: string; text: string }> = [];
+  const fakeClaimInvoke = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    if (cmd === "assistant_claim_dispatch") {
+      if (!claimed) {
+        claimed = true;
+        return {
+          acquired: true,
+          claim: {
+            operationId: "dc-r26-001",
+            projectRoot: String(args?.projectRoot ?? ""),
+            turnAt: String(args?.turnAt ?? ""),
+            source: String(args?.source ?? "desktop"),
+            state: "claimed",
+            claimedAt: "2026-12-17T00:00:00Z",
+            updatedAt: "2026-12-17T00:00:00Z",
+          },
+        } as T;
+      }
+      return {
+        acquired: false,
+        claim: {
+          operationId: "dc-r26-001",
+          projectRoot: String(args?.projectRoot ?? ""),
+          turnAt: String(args?.turnAt ?? ""),
+          source: "desktop",
+          state: resolvedRecord ? "dispatched" : "claimed",
+          claimedAt: "2026-12-17T00:00:00Z",
+          updatedAt: "2026-12-17T00:00:01Z",
+          record: resolvedRecord,
+        },
+      } as T;
+    }
+    if (cmd === "assistant_resolve_dispatch_claim") {
+      resolvedRecord = args?.record ?? null;
+      return {
+        operationId: "dc-r26-001",
+        projectRoot: String(args?.projectRoot ?? ""),
+        turnAt: String(args?.turnAt ?? ""),
+        source: "desktop",
+        state: "dispatched",
+        claimedAt: "2026-12-17T00:00:00Z",
+        updatedAt: "2026-12-17T00:00:01Z",
+        record: resolvedRecord,
+      } as T;
+    }
+    throw new Error(`unexpected cmd ${cmd}`);
+  };
+
+  const baseOrder = {
+    target: "step" as const,
+    step: 2,
+    title: "继续精读后 10 篇",
+    task: "继续处理剩余纳入文献",
+    done: "更新 notes/index.json",
+  };
+  const [desktopRes, phoneRes] = await Promise.all([
+    executeClaimedOriginalContinuation({
+      projectRoot: "/proj/her",
+      turnAt: "2026-12-17T00:00:00Z",
+      source: "desktop",
+      instruction: "继续处理剩余纳入文献",
+      plan,
+      order: baseOrder,
+      invokeFn: fakeClaimInvoke,
+      sendMailToExistingRun: async (runId, text) => {
+        mailSent.push({ runId, text });
+        return { mailId: "mail-1" };
+      },
+      resumeClosedAssignee: async () => ({}),
+    }),
+    executeClaimedOriginalContinuation({
+      projectRoot: "/proj/her",
+      turnAt: "2026-12-17T00:00:00Z",
+      source: "phone",
+      instruction: "继续处理剩余纳入文献",
+      plan,
+      order: baseOrder,
+      invokeFn: fakeClaimInvoke,
+      sendMailToExistingRun: async (runId, text) => {
+        mailSent.push({ runId, text });
+        return { mailId: "mail-2" };
+      },
+      resumeClosedAssignee: async () => ({}),
+    }),
+  ]);
+  assert.equal(mailSent.length, 1, "跨端并发触发只产生 1 个动作");
+  assert.equal(mailSent[0]!.runId, "run-live-77");
+  assert.equal(Number(desktopRes.executedByCaller) + Number(phoneRes.executedByCaller), 1);
+});
+
+test("R26 / V26B：退役工具、同名收件人、权限不足、离线或状态未知时只给可执行下一步，绝不广播或虚报开工", async () => {
+  const {
+    evaluateConvergedActionGate,
+    resolveOriginalAssigneeContinuation,
+  } = await import("../src/assistant-main-bridge.ts");
+
+  // 1. 退役工具（delegate / run_own / consult_create）
+  for (const retired of ["delegate", "run_own", "consult_create"]) {
+    const g = evaluateConvergedActionGate(retired, "desktop");
+    assert.equal(g.allowed, false);
+    assert.equal(g.failureCode, "retired_tool");
+    assert.equal(g.claimedStarted, false);
+    assert.ok(g.nextStep.length > 8);
+  }
+
+  // 2. 同名收件人歧义（两位同名「方法学顾问」）：不广播、不盲猜第一位
+  const dup = resolveOriginalAssigneeContinuation({
+    projectRoot: "/proj/her",
+    recipientQuery: "方法学顾问",
+    channel: "desktop",
+    candidates: [
+      {
+        assigneeId: "adv-1",
+        displayName: "方法学顾问",
+        kind: "advisor",
+        runId: "run-adv-1",
+        running: true,
+        permissionTier: "discuss",
+        lastActiveAt: "2026-12-16T20:00:00Z",
+      },
+      {
+        assigneeId: "adv-2",
+        displayName: "方法学顾问",
+        kind: "advisor",
+        runId: "run-adv-2",
+        running: true,
+        permissionTier: "discuss",
+        lastActiveAt: "2026-12-16T19:00:00Z",
+      },
+    ],
+  });
+  assert.equal(dup.ok, false);
+  if (!dup.ok) {
+    assert.equal(dup.failureCode, "ambiguous_recipient");
+    assert.equal(dup.launchedRuns, 0);
+    assert.equal(dup.claimedStarted, false);
+    assert.equal(dup.ambiguousCandidates?.length, 2);
+    assert.match(dup.nextStep, /不会群发广播/);
+  }
+
+  // 3. 权限不足（手机端触发桌面专属动作 & 只读会话请求写盘）
+  const phoneGate = evaluateConvergedActionGate("review", "phone");
+  assert.equal(phoneGate.allowed, false);
+  assert.equal(phoneGate.failureCode, "insufficient_permission");
+
+  const roWrite = resolveOriginalAssigneeContinuation({
+    projectRoot: "/proj/her",
+    explicitAssigneeId: "adv-1",
+    channel: "desktop",
+    requiresWrite: true,
+    candidates: [
+      {
+        assigneeId: "adv-1",
+        displayName: "方法学顾问",
+        kind: "advisor",
+        runId: "run-adv-1",
+        running: true,
+        permissionTier: "discuss",
+        lastActiveAt: "2026-12-16T20:00:00Z",
+      },
+    ],
+  });
+  assert.equal(roWrite.ok, false);
+  if (!roWrite.ok) {
+    assert.equal(roWrite.failureCode, "insufficient_permission");
+    assert.equal(roWrite.launchedRuns, 0);
+  }
+
+  // 4. 连接离线或配额受阻
+  const offline = resolveOriginalAssigneeContinuation({
+    projectRoot: "/proj/her",
+    explicitAssigneeId: "step-1",
+    channel: "desktop",
+    candidates: [
+      {
+        assigneeId: "step-1",
+        displayName: "文献检索",
+        kind: "step",
+        runId: "run-1",
+        running: false,
+        permissionTier: "write_tree",
+        profileOnline: false,
+        profileBlockedReason: "登录令牌已过期",
+        lastActiveAt: "2026-12-16T18:00:00Z",
+      },
+    ],
+  });
+  assert.equal(offline.ok, false);
+  if (!offline.ok) {
+    assert.equal(offline.failureCode, "connection_offline");
+    assert.equal(offline.launchedRuns, 0);
+    assert.match(offline.nextStep, /连接管理/);
+  }
+
+  // 5. 状态未知（pending_verify）不自动重发
+  const unknownState = resolveOriginalAssigneeContinuation({
+    projectRoot: "/proj/her",
+    explicitAssigneeId: "step-1",
+    channel: "desktop",
+    previousClaimState: "pending_verify",
+    previousOperationId: "dc-unknown-9",
+    candidates: [
+      {
+        assigneeId: "step-1",
+        displayName: "文献检索",
+        kind: "step",
+        runId: "run-1",
+        running: true,
+        permissionTier: "write_tree",
+        lastActiveAt: "2026-12-16T18:00:00Z",
+      },
+    ],
+  });
+  assert.equal(unknownState.ok, false);
+  if (!unknownState.ok) {
+    assert.equal(unknownState.failureCode, "delivery_state_unknown");
+    assert.equal(unknownState.launchedRuns, 0);
+    assert.match(unknownState.nextStep, /不会自动补发/);
+  }
+});

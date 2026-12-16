@@ -882,7 +882,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   project-file-pane.ts       # 文件栏纯逻辑：宽度 360–960、dockedFilePaneWidth（主区留 520 即可按剩余宽度收窄并排停靠，保笔记本屏幕常驻不关）、dockOccupant（与项目助手轮流谁在前）、neighborFile（↑↓）、filePaneShouldClose（只在项目页换项目时收、脏不收）；versions 请求只切展示模式不改现稿（tests/project-file-pane.test.ts）
   assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05；12-04 补 resolveAssistantTarget）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、resolveAssistantTarget / LAST_ASSISTANT_PROJECT_KEY（按当前对话 cwd / 项目页 / 历史记录解析团项目并过滤纯对话文件夹）、assistantProjectDisplayName、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
   session-tail.ts            # 某一步最近那段对话里 AI 最后说的话（find_session + get_session_conversation_page 最后一页），aiReportsFailure 标出错；30 秒缓存
-  assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
+  assistant-main-bridge.ts   # 项目助手与主对话贯通桥接纯逻辑（R26）：收敛动作注册表与退役工具拦截（delegate / run_own / consult_create）、昨日/最近进度本地事实快照与原任务返回定位、请原人继续优先复用存活运行（结合 R32 operationId 跨端单次认领）及同名收件人歧义/权限不足/离线/状态未知五类边界可执行下一步指引（tests/project-assistant.test.ts）
+  assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn / liveRunsIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话（同工作副本多活跃运行防串人拦截）、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
                              # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本）；全走已有入口；
                              # 编程项目的新目标 = 开工单（mode branch）：coding_create_worktree 从基准开分支 + coding_upsert_lane 车道名 + openCodingLane 首句发单子；进展走 codingDispatchStatus；
                              # v2：依据材料作 inputPaths、技能只留已装的、resolveBasedOn 取内置科研任务 / 我的任务的做法，科研项目附科研通则

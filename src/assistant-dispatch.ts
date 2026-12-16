@@ -202,12 +202,26 @@ export async function stepWorkspace(
   throw new PreLaunchDispatchAbortError(`第 ${n} 步还没开工作副本：先在项目页开始这一步`);
 }
 
-/** 那个目录里开着、正在干活或等着的 AI（不是回落的 shell）的运行 id */
+/** 列出指定工作目录内所有正在运行（非回落 shell）的去重 AI 运行实例（R26：用于复用原运行与同名多实例歧义核查） */
+export function liveRunsIn(
+  worktreePath: string,
+): Array<{ runId: string; title: string; cwd: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ runId: string; title: string; cwd: string }> = [];
+  for (const r of useAppStore.getState().terminalRunInputs) {
+    if (!r.running || r.shell || !r.runId) continue;
+    if (!pathWithin(r.cwd, worktreePath, IS_WINDOWS)) continue;
+    if (seen.has(r.runId)) continue;
+    seen.add(r.runId);
+    out.push({ runId: r.runId, title: r.title ?? "", cwd: r.cwd });
+  }
+  return out;
+}
+
+/** 那个目录里唯一开着、正在干活或等着的 AI（不是回落的 shell）的运行 id；若并存多段不同运行则返回 null 以防误投 */
 export function liveRunIn(worktreePath: string): string | null {
-  const live = useAppStore
-    .getState()
-    .terminalRunInputs.find((r) => r.running && !r.shell && !!r.runId && pathWithin(r.cwd, worktreePath, IS_WINDOWS));
-  return live?.runId ?? null;
+  const runs = liveRunsIn(worktreePath);
+  return runs.length === 1 ? runs[0]!.runId : null;
 }
 
 export type GroupStepKickoffResult =
@@ -515,7 +529,13 @@ export async function sendToWorkspace(
   const refused = opts.confirm === null
     ? `没派出去：「${label}」的工作副本里有没提交的文件，要在桌面的 Mesa 里确认一起提交后才能并入新内容`
     : "没派出去：工作副本里有没提交的文件，你选了先不提交";
-  const liveRun = liveRunIn(ws.worktreePath);
+  const liveRuns = liveRunsIn(ws.worktreePath);
+  if (liveRuns.length > 1) {
+    throw new PreLaunchDispatchAbortError(
+      `「${label}」工作副本内同时开启了 ${liveRuns.length} 段活跃对话（${liveRuns.map((r) => r.title || r.runId.slice(0, 8)).join("、")}），为防止串人未自动群发或代选；请直接在目标对话标签中继续`,
+    );
+  }
+  const liveRun = liveRuns.length === 1 ? liveRuns[0]!.runId : null;
   if (liveRun) {
     let text = message;
     if (!opts.latest) {
