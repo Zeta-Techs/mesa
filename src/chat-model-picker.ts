@@ -9,6 +9,10 @@ import type { LaunchCombo } from "./launch-combos.ts";
 import { resolveChatQuotaView, walletRingRemainPct, type ChatQuotaTone } from "./chat-quota.ts";
 import { formatBalanceAmount } from "./gateway-balance.ts";
 import { connectionModels } from "./model-history.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileChatCandidate,
+} from "./chat-model-eligibility.ts";
 import { vendorForOfficialAgent, vendorForProfile, type VendorId } from "./vendor-icon.ts";
 import { AGENTS } from "./types.ts";
 import type {
@@ -391,6 +395,7 @@ export function searchPickerEntries(input: {
   for (const p of input.profiles) {
     if (hidden.has(p.id)) continue;
     if (allowed && !allowed.has(p.agent)) continue;
+    if (!isProfileChatCandidate(p, { hiddenProfileIds: input.hiddenProfiles })) continue;
     const extraModels =
       p.agent === input.currentAgentId && p.id === input.currentProfileId && input.currentModels
         ? input.currentModels
@@ -398,7 +403,9 @@ export function searchPickerEntries(input: {
     const baseModels = extraModels.length > 0 ? [...extraModels, ...p.models] : p.models;
     const history = input.readHistory ? input.readHistory(p.agent, p.id) : [];
     const models = connectionModels(baseModels, history);
-    const list = models.length > 0 ? models : [""];
+    const elig = chatEligibleModelsForProfile({ models });
+    if (elig.hasOnlyNonChatModels) continue;
+    const list = elig.usesDefaultModel ? [""] : elig.models;
     const agentLabel = labelOf(p.agent);
 
     for (const m of list) {

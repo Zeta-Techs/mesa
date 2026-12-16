@@ -500,9 +500,9 @@ components/ResourceListSection.tsx  # 项目卡资源面板（ProjectGroup，默
   toast.ts                   # 右下角浮动提示总线：toast(msg, tone, { actions, sticky, key }) / dismissToast(key)；带动作按钮、
 exit-animation.ts          # 弹层退场与折叠动效（apple-motion 手感批 2026-10-12，约束 design-system「动效口径」）：useExitRender（open→false 后保持挂载 150ms 播 ccode-exiting 逆向退场、退场中重开取消卸载、closeNow 给 commit 路径选中即散）、useAnimatedDismiss（父级控制挂载的弹层把纯 dismiss 推迟成先退场再 onClose）、PageFrame Collapse 五阶段（0fr/1fr 行轨、open 停稳不裁切焦点环）；reduced-motion 时长取 0 立即卸载不留静态残影（Modal/命令面板/右键菜单/抽屉/灵动岛组件等共用；tests/exit-animation.test.ts）
                              #   常驻不自动消失、同 key 顶替旧的（上手引导「下一步」只留一条）。ToastHost 渲染，满员先挤会自动消失的
-  onboarding.ts              # 上手引导纯逻辑（2026-10-20；2026-10-29 改三步）：三步表（connect / chat / project）与文案、完成判定（全由数据现算）、connectStage（接上 AI 一屏的子阶段）、stepTransitionDir（切步方向）、
+  onboarding.ts              # 上手引导纯逻辑（2026-10-20；2026-10-29 改三步；R12 接入真实四态）：三步表（connect / chat / project）与文案、完成判定（支持按连接四态校验本机可启动与已收到真实回复，排除外部历史与中断回复）、connectStage、stepTransitionDir、
                              #   试聊场景预设（ONBOARDING_CHAT_STARTERS）、已有网关兼容匹配（compatibleGatewaysForAgent）、进度/当前步、新完成集合、首次判定、完成提示与「两个小提示」、localStorage ccode.onboarding 存取（tests/onboarding.test.ts）
-  components/OnboardingWizard.tsx # 全屏上手向导：覆盖标题栏的全窗口层（首帧实底 + 内容微上浮入场、方向感知切步过渡、跳转动作 closeNow 无叠影；Esc 避让展开下拉），三屏；接上 AI 一屏按数据落到「装 Agent（双列 AgentIcon 卡 + 复制命令 + 手动重检 + Node 一键装）/ 选官方账号或 API Key（GatewayQuickForm，支持展开安装其他 Agent）/ 连接已添加（可展开与收起再接一个）」，连接已添加时按需出 BuiltinSkillsCard；聊第一句支持切换连接、三套场景试问与就地改句发送；项目一屏三张整卡按回答排（tests/onboarding-ui.test.ts）
+  components/OnboardingWizard.tsx # 全屏上手向导：覆盖标题栏的全窗口层（首帧实底 + 内容微上浮入场、方向感知切步过渡、跳转动作 closeNow 无叠影；Esc 避让展开下拉），三屏；接上 AI 首屏提供免账号「先打开本地资料」入口并按数据落到「装 Agent / 选官方账号或 API Key / 连接就绪或待补齐四态展示（ConnectionReadinessStrip + 就地修复）」，连接已添加时按需出 BuiltinSkillsCard；聊第一句自动避开仅出图/探测失败/缺账号连接，仅在点击发送后发起请求；项目一屏按回答排卡（tests/onboarding-ui.test.ts）
   connect-official.ts        # 向导的官方账号接入：probeOfficial（只读 official_account_status，ready / login / none）、connectOfficialAccount（一键加官方连接）、startOfficialLogin（开终端登录标签）
   components/OnboardingGuide.tsx # 上手引导外壳：OnboardingHost（App 根部；首次判定、新装自动弹向导一次、窗口回前台重检已装 CLI 并复探官方账号、步骤完成提示与小提示）+ useOnboardingRail / OnboardingRing（平滑过渡进度环，侧栏行点开向导）+ openOnboardingGuide（帮助菜单 / ⌘K）
 components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：前端崩溃时显示错误栈而不是整窗白屏（webview 没有控制台可看的定位手段），componentDidCatch 经 log_event 落应用日志；「尝试恢复」清错误态重渲染
@@ -1206,6 +1206,8 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   image-models.ts            # 出图模型的家族归类、「最新在前」排序、各家推荐、耗时估算与进度（到结果前不满格）、gatewayLabel；纯逻辑
   model-kinds.ts             # 模型分类（出图/视频/向量/重排/语音/审核 = 不能对话）+ isImageGenModel；与 image_gen.rs 镜像，
                              #   两侧测试共读 tests/fixtures/model-kinds.json。连接目录面板隐藏、对话菜单置灰、启动栏过滤都用它
+  chat-model-eligibility.ts  # 统一聊天模型资格筛选与连接四态就绪纯逻辑（R12）：主聊、侧聊、交叉复核与独立会审共用 splitChatModels 前置筛选（chatEligibleModelsForProfile / isProfileChatCandidate / isProfileAutoDefaultEligible）、首个可对话槽索引（firstChatModelIndex）与连接四态推导（已配置 / 本机可启动 / 最近成功 / 未知，区分真实回复、探测通过、外部旧历史与首条中断）（tests/cross-review.test.ts、tests/onboarding.test.ts）
+  components/ConnectionReadinessStrip.tsx # 连接四态就绪徽标条（R12）：在上手向导与连接页统一呈现「已配置 / 本机可启动 / 最近成功或未知」、模型用途、计费方式及针对性修复动作按钮
   tui-menu.ts                # 认屏上的 TUI 选择菜单（parseTuiMenu / sameTuiMenu / menuEchoesText）：切换命令后 5 秒、启动后 20 秒、
                              # 以及这一轮没结束前都扫屏，切换确认与七家工具审批按原文给按钮；剥方框边与滚动条、Grok 单选改写成序号行、
                              # 没有 ❯、当前项只靠序号颜色的编号菜单（OpenCode，colorMarkedMenu，要有按键提示且恰好一行颜色不同）、

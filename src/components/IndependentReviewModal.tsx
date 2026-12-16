@@ -10,6 +10,7 @@ import { AGENTS, type ProjectConfigReadDto, type ProjectStepDto, type TaskDraftD
 import {
   clampIndependentReviewRounds,
   DEFAULT_INDEPENDENT_REVIEW_ROUNDS,
+  eligibleIndependentReviewProfiles,
   filterProjectCandidateTabs,
   isSingleVendorReviewers,
   MAX_INDEPENDENT_REVIEW_ROUNDS,
@@ -17,6 +18,10 @@ import {
   type CollabCandidateTabRow,
   type PickedReviewerDraft,
 } from "../independent-review";
+import {
+  chatEligibleModelsForProfile,
+  explainNoChatCandidate,
+} from "../chat-model-eligibility";
 
 export type CollabPrimaryAction = "join-existing" | "invite-model" | "independent-review";
 
@@ -140,7 +145,36 @@ export default function IndependentReviewModal({
   onSubmitIndependentReview: (plan: StartIndependentReviewPlan) => Promise<void> | void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
-  const usableProfiles = useMemo(() => profiles.filter((p) => !p.slotMissing), [profiles]);
+  const hiddenProfiles = useAppStore((s) => s.settings?.hiddenProfiles);
+  const agents = useAppStore((s) => s.agents);
+  const officialProbe = useAppStore((s) => s.onboardingOfficial);
+  const installedAgentIds = useMemo(
+    () =>
+      Array.isArray(agents) && agents.length > 0
+        ? agents.filter((a) => Boolean(a.binaryPath)).map((a) => a.id)
+        : null,
+    [agents],
+  );
+  const usableProfiles = useMemo(
+    () =>
+      eligibleIndependentReviewProfiles(profiles, {
+        hiddenProfileIds: hiddenProfiles ?? [],
+        installedAgentIds,
+        officialProbe,
+      }),
+    [profiles, hiddenProfiles, installedAgentIds, officialProbe],
+  );
+  const noCandidateReason = useMemo(
+    () =>
+      usableProfiles.length === 0
+        ? explainNoChatCandidate(profiles, {
+            hiddenProfileIds: hiddenProfiles ?? [],
+            installedAgentIds,
+            officialProbe,
+          })
+        : null,
+    [usableProfiles.length, profiles, hiddenProfiles, installedAgentIds, officialProbe],
+  );
 
   const projectTabs = useMemo(
     () => filterProjectCandidateTabs(openTabs, projectRoot, anchorTabId, IS_WINDOWS),
@@ -210,7 +244,7 @@ export default function IndependentReviewModal({
       usableProfiles.find((p) => p.agent !== anchorRow?.agentId) ?? usableProfiles[0] ?? null;
     setInviteProfileId(inviteProf?.id ?? "");
     setInviteAgentId(inviteProf?.agent ?? "claude-code");
-    setInviteModel(inviteProf?.models?.[0] ?? "");
+    setInviteModel(inviteProf ? (chatEligibleModelsForProfile(inviteProf).models[0] ?? "") : "");
     setInviteReadonly(true);
     setMaxRounds(DEFAULT_INDEPENDENT_REVIEW_ROUNDS);
     setBudgetUsd(5);
@@ -305,7 +339,7 @@ export default function IndependentReviewModal({
     const patch = {
       profileId: prof.id,
       agentId: prof.agent,
-      model: prof.models?.[0] ?? "",
+      model: chatEligibleModelsForProfile(prof).models[0] ?? "",
     };
     if (which === "A") setReviewerA((prev) => ({ ...prev, ...patch }));
     else setReviewerB((prev) => ({ ...prev, ...patch }));
@@ -709,6 +743,16 @@ export default function IndependentReviewModal({
               )}
             </div>
 
+            {noCandidateReason && (
+              <div
+                role="alert"
+                data-review-no-candidate="1"
+                className="rounded-lg border border-warn-bd/60 bg-warn-bg/35 px-3 py-2 text-micro text-warn-text"
+              >
+                {noCandidateReason}
+              </div>
+            )}
+
             {action === "independent-review" ? (
               <div className="space-y-2.5">
                 {singleVendorWarning && (
@@ -731,7 +775,7 @@ export default function IndependentReviewModal({
                   ] as const
                 ).map(({ key, label, state, setState }) => {
                   const prof = usableProfiles.find((p) => p.id === state.profileId) ?? null;
-                  const models = prof?.models ?? [];
+                  const models = prof ? chatEligibleModelsForProfile(prof).models : [];
                   return (
                     <div
                       key={key}
@@ -825,7 +869,7 @@ export default function IndependentReviewModal({
                         if (!prof) return;
                         setInviteProfileId(prof.id);
                         setInviteAgentId(prof.agent);
-                        setInviteModel(prof.models?.[0] ?? "");
+                        setInviteModel(chatEligibleModelsForProfile(prof).models[0] ?? "");
                       }}
                       className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
                     >

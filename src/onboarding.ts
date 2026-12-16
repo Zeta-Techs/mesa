@@ -11,11 +11,20 @@
 import { AGENT_PROTOCOLS } from "./types.ts";
 import { slotForAgent, type GatewaySlotName } from "./gateway-slot.ts";
 import { modelKind } from "./model-kinds.ts";
+import {
+  evaluateConnectionReadiness,
+  type ChatProfileLike,
+  type ConnectionReadiness,
+} from "./chat-model-eligibility.ts";
 
 export type OnboardingStepId = "connect" | "chat" | "project";
 
 /** 小提示的确认键：终端那条用户真切过一次终端也记 */
 export type OnboardingAckId = "terminal" | "naming";
+
+/** 已装 Agent 的官方账号探测结果：ready = 已登录（可一键接入），login = 还没登录，none = 这家没有官方账号登录方式；
+ *  没探到（还在读）的 Agent 不在表里 */
+export type OnboardingOfficialProbe = Record<string, "ready" | "login" | "none">;
 
 /** 推导完成状态用的事实，全部来自 store 里已有的数据 */
 export type OnboardingFacts = {
@@ -29,11 +38,17 @@ export type OnboardingFacts = {
   projectCount: number;
   /** 已装好且官方账号已登录的 Agent id（只在还没有连接时探测）：有就能一键接入，不必建网关 */
   officialReady?: readonly string[];
+  /** 已配置的连接明细：传入时按真实四态区分已配置、本机可启动、最近成功回复与未知（R12 / M13） */
+  profiles?: readonly ChatProfileLike[];
+  /** 官方账号探测状态表 */
+  officialProbe?: OnboardingOfficialProbe;
+  /** 每条 Mesa 连接最近收到真实回复（output > 0）的时间戳；外部历史不计入 */
+  verifiedReplyAtByProfile?: Readonly<Record<string, string>>;
+  /** 发起过会话但首条回复中断（output <= 0）的连接 ID */
+  interruptedProfileIds?: readonly string[];
+  /** 外部终端产生的历史会话数（profileId 为空） */
+  externalHistoryCount?: number;
 };
-
-/** 已装 Agent 的官方账号探测结果：ready = 已登录（可一键接入），login = 还没登录，none = 这家没有官方账号登录方式；
- *  没探到（还在读）的 Agent 不在表里 */
-export type OnboardingOfficialProbe = Record<string, "ready" | "login" | "none">;
 
 /** unset = 还没判定过；active = 引导进行中；dismissed = 用户收起或老用户；done = 全部完成 */
 export type OnboardingStatus = "unset" | "active" | "dismissed" | "done";
@@ -90,11 +105,60 @@ export function stepById(id: OnboardingStepId): OnboardingStep {
   return ONBOARDING_STEPS.find((s) => s.id === id)!;
 }
 
+/** 按向导当前事实计算单条连接的四态就绪信息（已配置 / 本机可启动 / 最近成功 / 未知） */
+export function onboardingProfileReadiness(
+  facts: OnboardingFacts,
+  profile: ChatProfileLike,
+): ConnectionReadiness {
+  const probe = facts.officialProbe?.[profile.agent];
+  const officialConnected =
+    profile.accountType === "official"
+      ? probe === "ready"
+        ? true
+        : probe === "login"
+          ? false
+          : facts.officialReady?.includes(profile.agent)
+            ? true
+            : null
+      : null;
+  const verifiedReplyAt = facts.verifiedReplyAtByProfile?.[profile.id] ?? null;
+  return evaluateConnectionReadiness(profile, {
+    installedAgents: facts.profiles ? facts.installedAgents : null,
+    officialConnected,
+    verifiedReplyAt,
+    interruptedAttempt: facts.interruptedProfileIds?.includes(profile.id) ?? false,
+    hasExternalHistoryOnly:
+      (facts.externalHistoryCount ?? 0) > 0 && !verifiedReplyAt,
+  });
+}
+
+/** 汇总向导内所有已配置连接的四态就绪列表 */
+function onboardingReadinessList(
+  facts: OnboardingFacts,
+): { profile: ChatProfileLike; readiness: ConnectionReadiness }[] {
+  return (facts.profiles ?? []).map((profile) => ({
+    profile,
+    readiness: onboardingProfileReadiness(facts, profile),
+  }));
+}
+
 export function isStepDone(id: OnboardingStepId, facts: OnboardingFacts): boolean {
   switch (id) {
     case "connect":
+      if (facts.profiles) {
+        return onboardingReadinessList(facts).some(
+          (item) => item.readiness.launchable === "yes",
+        );
+      }
       return facts.profileCount > 0;
     case "chat":
+      if (facts.verifiedReplyAtByProfile !== undefined || facts.profiles !== undefined) {
+        const verifiedMap = facts.verifiedReplyAtByProfile ?? {};
+        if (facts.profiles) {
+          return facts.profiles.some((p) => Boolean(verifiedMap[p.id]));
+        }
+        return Object.keys(verifiedMap).length > 0;
+      }
       return facts.userSessionCount > 0;
     case "project":
       return facts.projectCount > 0;

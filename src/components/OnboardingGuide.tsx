@@ -14,6 +14,7 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from "../onboarding";
+import { deriveSessionVerificationFacts } from "../chat-model-eligibility";
 const OnboardingWizard = lazy(() =>
   import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })),
 );
@@ -32,8 +33,8 @@ const labelOf = (agentId: string | undefined) =>
 /** 由 store 里已有的数据现算；agents 为空 = 连接数据还没到，不判定 */
 export function useOnboardingFacts(): OnboardingFacts | null {
   const agents = useAppStore((s) => s.agents);
-  const gatewayCount = useAppStore((s) => s.gateways.length);
-  const profileCount = useAppStore((s) => s.profiles.length);
+  const gateways = useAppStore((s) => s.gateways);
+  const profiles = useAppStore((s) => s.profiles);
   // 取引用、在 memo 里数：选择器里现数会在每次 store 更新时把整份会话表扫一遍
   const sessions = useAppStore((s) => s.sessions);
   const projectCount = useAppStore((s) => s.projectPaths.length);
@@ -41,15 +42,34 @@ export function useOnboardingFacts(): OnboardingFacts | null {
   return useMemo(() => {
     if (agents.length === 0) return null;
     const installed = new Set(agents.filter((a) => a.binaryPath).map((a) => a.id));
+    const gwById = new Map(gateways.map((g) => [g.id, g]));
+    const sessionVerify = deriveSessionVerificationFacts(sessions);
     return {
       installedAgents: AGENTS.map((a) => a.id as string).filter((id) => installed.has(id)),
-      gatewayCount,
-      profileCount,
-      userSessionCount: sessions.filter((session) => !session.internal).length,
+      gatewayCount: gateways.length,
+      profileCount: profiles.length,
+      userSessionCount: sessionVerify.userSessionCount,
       projectCount,
       officialReady: Object.keys(official).filter((id) => official[id] === "ready"),
+      profiles: profiles.map((p) => ({
+        id: p.id,
+        agent: p.agent,
+        name: p.name,
+        models: p.models,
+        accountType: p.accountType,
+        hasKey: p.hasKey,
+        noAuth: p.gatewayId ? Boolean(gwById.get(p.gatewayId)?.noAuth) : false,
+        slotMissing: p.slotMissing,
+        connectionStatus: p.connectionStatus,
+        modelSyncStatus: p.modelSyncStatus,
+        lastUsedAt: p.lastUsedAt,
+      })),
+      officialProbe: official,
+      verifiedReplyAtByProfile: sessionVerify.verifiedReplyAtByProfile,
+      interruptedProfileIds: sessionVerify.interruptedProfileIds,
+      externalHistoryCount: sessionVerify.externalHistoryCount,
     };
-  }, [agents, gatewayCount, profileCount, sessions, projectCount, official]);
+  }, [agents, gateways, profiles, sessions, projectCount, official]);
 }
 
 /** 帮助菜单 / 命令面板「上手引导」：弹出向导。点过「不再显示」的只是回来看看，不把侧栏那一行和右下角提示
@@ -144,7 +164,12 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
   // 引导进行中、还没有连接时，或向导开着时：探测已装 Agent 的官方账号登录状态（只读 auth 文件）；
   // 窗口回前台先刷新已装 Agent 检测（外部终端刚装完 CLI 切回来即自动认出），再复查官方账号登录态
   const probeKey =
-    ready && facts && (wizardOpen || (state.status === "active" && facts.profileCount === 0))
+    ready &&
+    facts &&
+    (wizardOpen ||
+      (state.status === "active" &&
+        (facts.profileCount === 0 ||
+          Boolean(facts.profiles?.some((p) => p.accountType === "official")))))
       ? facts.installedAgents.join(",")
       : null;
   useEffect(() => {

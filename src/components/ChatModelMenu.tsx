@@ -22,6 +22,7 @@ import { useMenuKeyNav } from "../menu-key-nav";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
 import { connectionModels, readModelHistory } from "../model-history";
 import { nonChatReason } from "../model-kinds";
+import { firstChatModelIndex } from "../chat-model-eligibility";
 import { IS_MAC } from "../hotkeys";
 import { safeLocalGet } from "../settings-storage";
 import { profileQuotaKind } from "../chat-quota";
@@ -904,7 +905,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   async function handleSwitchRuntimeConnection(targetProfile: Profile) {
     if (!switchConn || runtime?.busy) return;
     const cur = currentModel.trim();
-    const fallback = cur && !targetProfile.models.includes(cur) && targetProfile.models[0] ? targetProfile.models[0] : null;
+    const firstChatIdx = firstChatModelIndex(targetProfile.models);
+    const fallbackChat = firstChatIdx >= 0 ? targetProfile.models[firstChatIdx] : null;
+    const fallback = cur && !targetProfile.models.includes(cur) ? fallbackChat : null;
     const ok = await confirmDialog(
       `换到「${targetProfile.name}」接着这段对话？\n\nMesa 会停下 ${agentLabel}，换成这条连接后接回原来这段对话，聊过的内容不会丢。${
         fallback ? `\n\n这条连接里没有 ${cur}，会改用 ${fallback}。` : ""

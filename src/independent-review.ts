@@ -7,6 +7,11 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { pathWithin, samePath } from "./path-utils.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileChatCandidate,
+  type ChatCandidateFilterOptions,
+} from "./chat-model-eligibility.ts";
 import type { TaskDraftHistoryDto } from "./task-draft-ops.ts";
 import type { Profile, TaskDraftDto } from "./types.ts";
 
@@ -362,19 +367,34 @@ export function isSingleVendorReviewers(
   return a === b;
 }
 
+/** 筛出独立会审与协作邀请可复用的可对话连接（与主聊、侧聊、交叉复核同源：V12A / V12B / M09） */
+export function eligibleIndependentReviewProfiles<
+  P extends Pick<Profile, "id" | "agent" | "name" | "models"> & {
+    accountType?: "api" | "official" | string;
+    hasKey?: boolean;
+    noAuth?: boolean;
+    slotMissing?: boolean;
+    connectionStatus?: string;
+    modelSyncStatus?: string;
+  },
+>(profiles: readonly P[], opts?: ChatCandidateFilterOptions): P[] {
+  return profiles.filter((p) => isProfileChatCandidate(p, opts));
+}
+
 /**
  * 为独立会审挑选默认两位只读评审模型：
- * 优先跨不同厂商且尽量避开主持厂商，连接不足时回退已有连接并标记 `singleVendorWarning`。
+ * 优先跨不同厂商且尽量避开主持厂商，统一排除仅出图/向量连接与不可启动连接，首项取首个可对话模型。
  */
 export function pickDefaultIndependentReviewers(
   profiles: readonly Profile[],
   hostAgentId?: string | null,
+  filterOpts?: ChatCandidateFilterOptions,
 ): {
   reviewerA: PickedReviewerDraft;
   reviewerB: PickedReviewerDraft;
   singleVendorWarning: boolean;
 } {
-  const usable = profiles.filter((p) => !p.slotMissing);
+  const usable = eligibleIndependentReviewProfiles(profiles, filterOpts);
   const hostNorm = (hostAgentId ?? "").trim().toLowerCase();
 
   const pickFirst = (excludeAgents: ReadonlySet<string>, fallbackIdx: number): Profile | null => {
@@ -401,13 +421,13 @@ export function pickDefaultIndependentReviewers(
       alias: "评审 A",
       agentId: agentA,
       profileId: profA?.id ?? "",
-      model: profA?.models?.[0] ?? "",
+      model: profA ? (chatEligibleModelsForProfile(profA).models[0] ?? "") : "",
     },
     reviewerB: {
       alias: "评审 B",
       agentId: agentB,
       profileId: profB?.id ?? "",
-      model: profB?.models?.[0] ?? "",
+      model: profB ? (chatEligibleModelsForProfile(profB).models[0] ?? "") : "",
     },
     singleVendorWarning: isSingleVendorReviewers(agentA, agentB),
   };

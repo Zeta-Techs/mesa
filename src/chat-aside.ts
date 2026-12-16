@@ -8,10 +8,21 @@
  */
 import type { ChatMessageDto, Profile } from "./types.ts";
 import { userSaid } from "./chat-relay.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileChatCandidate,
+  type ChatCandidateFilterOptions,
+} from "./chat-model-eligibility.ts";
 
 /** 模型选择器只需要连接的这几个字段（也方便纯逻辑单测构造精简样本） */
 export type AsideProfileLike = Pick<Profile, "id" | "agent" | "name" | "models"> & {
   lastUsedAt?: string | null;
+  accountType?: "api" | "official" | string;
+  hasKey?: boolean;
+  noAuth?: boolean;
+  slotMissing?: boolean;
+  connectionStatus?: string;
+  modelSyncStatus?: string;
 };
 
 /** 支持进程级只读无头调用的 5 家 Agent（与 src-tauri/src/ask_aside.rs NATIVE_INSPECT_AGENTS 同口径） */
@@ -145,23 +156,25 @@ export function displayAsideAgent(agentId: string | null | undefined): string {
 
 /**
  * 整理侧边提问模型选择器列表：
- * - 跳过停用连接与本机未安装对应 CLI 的连接；
- * - 支持进程级只读查文件的 4 家排在前面，其余按最近使用时间排在后面；
- * - 每条连接按其模型名单展开（空名单给一项「默认模型」）。
+ * - 与主聊、交叉复核、独立会审共用 `isProfileChatCandidate` + `chatEligibleModelsForProfile`（V12A / M09）；
+ * - 跳过停用、未安装 CLI、缺密钥/探测失败及仅含出图/向量等非对话模型的连接；
+ * - 支持进程级只读查文件的 Agent 排在前面，其余按最近使用时间排在后面；
+ * - 每条连接仅展开可对话模型（空名单给一项「默认模型」）。
  */
 export function buildAsideModelGroups(
   profiles: readonly AsideProfileLike[],
   hiddenProfileIds: readonly string[],
   installedAgentIds: readonly string[] | null,
+  extraFilter?: Omit<ChatCandidateFilterOptions, "hiddenProfileIds" | "installedAgentIds">,
 ): AsideModelGroup[] {
-  const hidden = new Set(hiddenProfileIds);
-  const installed = installedAgentIds ? new Set(installedAgentIds) : null;
   const nativeSet = new Set<string>(ASIDE_NATIVE_AGENTS);
-  const eligible = profiles.filter((p) => {
-    if (hidden.has(p.id)) return false;
-    if (installed && !installed.has(p.agent)) return false;
-    return true;
-  });
+  const eligible = profiles.filter((p) =>
+    isProfileChatCandidate(p, {
+      ...extraFilter,
+      hiddenProfileIds,
+      installedAgentIds,
+    }),
+  );
   const sorted = [...eligible].sort((a, b) => {
     const aNative = nativeSet.has(a.agent) ? 0 : 1;
     const bNative = nativeSet.has(b.agent) ? 0 : 1;
@@ -172,11 +185,10 @@ export function buildAsideModelGroups(
     return a.name.localeCompare(b.name, "zh-Hans-CN");
   });
   return sorted.map((p) => {
-    const models = p.models.map((m) => m.trim()).filter(Boolean);
-    const options: AsideModelOption[] =
-      models.length > 0
-        ? models.map((m) => ({ profileId: p.id, model: m, label: m }))
-        : [{ profileId: p.id, model: null, label: "默认模型" }];
+    const elig = chatEligibleModelsForProfile(p);
+    const options: AsideModelOption[] = elig.usesDefaultModel
+      ? [{ profileId: p.id, model: null, label: "默认模型" }]
+      : elig.models.map((m) => ({ profileId: p.id, model: m, label: m }));
     return {
       profileId: p.id,
       profileName: p.name,
@@ -188,19 +200,27 @@ export function buildAsideModelGroups(
   });
 }
 
-/** 校验本地记住的侧边提问模型是否仍有效：连接被删回退自动跟随，模型被删回退该连接默认 */
+/** 校验本地记住的侧边提问模型是否仍有效：连接被删或不可对话回退自动跟随，非对话或已删模型回退首个可对话模型 */
 export function resolveAsideModelOverride(
   saved: AsideModelOverride | null,
   profiles: readonly AsideProfileLike[],
 ): AsideModelOverride | null {
   if (!saved || !saved.profileId) return null;
   const prof = profiles.find((p) => p.id === saved.profileId);
-  if (!prof) return null;
+  if (!prof || !isProfileChatCandidate(prof)) return null;
+  const elig = chatEligibleModelsForProfile(prof);
+  if (elig.hasOnlyNonChatModels) return null;
   if (!saved.model) return { profileId: prof.id, model: null };
-  if (prof.models.length === 0 || prof.models.includes(saved.model)) {
+  if (elig.usesDefaultModel) {
+    const check = chatEligibleModelsForProfile({ models: [saved.model] });
+    return check.hasOnlyNonChatModels
+      ? { profileId: prof.id, model: null }
+      : { profileId: prof.id, model: saved.model };
+  }
+  if (elig.models.includes(saved.model)) {
     return { profileId: prof.id, model: saved.model };
   }
-  return { profileId: prof.id, model: prof.models[0] ?? null };
+  return { profileId: prof.id, model: elig.models[0] ?? null };
 }
 
 /** 创建一条新的空白侧边提问线程 */

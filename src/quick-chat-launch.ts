@@ -117,17 +117,22 @@ async function openBlankChat(
 
 /** 快速开聊默认用谁（pickQuickChatDefault）；项目里开新对话、项目没设默认时也退回它 */
 function quickChatDefaultPick(): QuickChatChoice & { agentId: string } {
-  const { profiles, settings, agents } = useAppStore.getState();
+  const { profiles, settings, agents, onboardingOfficial } = useAppStore.getState();
   const hidden = new Set(settings?.hiddenProfiles ?? []);
   const agentOrder = AGENTS.map((a) => a.id);
   const installedSet = new Set((agents ?? []).filter((a) => a.binaryPath).map((a) => a.id));
+  const installed = agentOrder.filter((id) => installedSet.has(id));
   return pickQuickChatDefault({
     remembered: loadChoice(),
     lastLaunch: loadLastLaunch(),
     usable: (profiles ?? [])
-      .filter((p) => profileCanAutoStart(p, hidden.has(p.id)))
+      .filter((p) =>
+        profileCanAutoStart(p, hidden.has(p.id), {
+          officialProbe: onboardingOfficial,
+        }),
+      )
       .map((p) => ({ id: p.id, agent: p.agent, models: p.models })),
-    installed: agentOrder.filter((id) => installedSet.has(id)),
+    installed,
     agentOrder,
   });
 }

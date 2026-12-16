@@ -4,26 +4,42 @@
  *  运行页标签条与它的「+」2026-10-24 撤掉，新开只走侧栏「新对话」与项目行 ＋。 */
 import type { SessionMetaDto } from "./types";
 import { pathKey } from "./path-utils.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileAutoDefaultEligible,
+  type ChatCandidateFilterOptions,
+} from "./chat-model-eligibility.ts";
 
-/** 快速开聊的自动路径只使用明确可启动的配置；未知状态放行，避免旧数据被误拦。 */
+/** 快速开聊的自动路径只使用明确可启动且具备可对话模型的配置；只有出图/向量模型、缺密钥/账号或探测失败一律不选为默认（V12B）。 */
 export function profileCanAutoStart(
   profile: {
+    id?: string;
+    agent?: string;
+    models?: readonly string[] | null;
+    accountType?: "api" | "official" | string;
+    hasKey?: boolean;
+    noAuth?: boolean;
     slotMissing?: boolean;
     connectionStatus?: string;
     modelSyncStatus?: string;
   },
   hidden = false,
+  opts?: Omit<ChatCandidateFilterOptions, "hiddenProfileIds">,
 ): boolean {
-  if (hidden || profile.slotMissing) return false;
-  return (
-    ![
-      "gateway_missing",
-      "slot_missing",
-      "credential_missing",
-      "probe_failed",
-      "model_unsynced",
-    ].includes(profile.connectionStatus ?? "") &&
-    profile.modelSyncStatus !== "missing"
+  if (hidden) return false;
+  return isProfileAutoDefaultEligible(
+    {
+      id: profile.id ?? "_",
+      agent: profile.agent ?? "_",
+      models: profile.models,
+      accountType: profile.accountType,
+      hasKey: profile.hasKey,
+      noAuth: profile.noAuth,
+      slotMissing: profile.slotMissing,
+      connectionStatus: profile.connectionStatus,
+      modelSyncStatus: profile.modelSyncStatus,
+    },
+    opts,
   );
 }
 
@@ -48,7 +64,8 @@ export function chatChoiceForProfile(profile: {
   agent: string;
   models?: readonly string[] | null;
 }): QuickChatChoice & { agentId: string; profileId: string } {
-  const model = profile.models?.find((m) => m.trim()) ?? undefined;
+  const elig = chatEligibleModelsForProfile({ models: profile.models });
+  const model = elig.models[0] ?? undefined;
   return {
     agentId: profile.agent,
     profileId: profile.id,
@@ -74,14 +91,18 @@ export function pickQuickChatDefault(input: {
   /** 全部 Agent，按界面顺序（都没装时取第一家） */
   agentOrder: readonly string[];
 }): QuickChatChoice & { agentId: string } {
-  const { remembered, lastLaunch, usable, installed, agentOrder } = input;
+  const { remembered, lastLaunch, installed, agentOrder } = input;
+  const usable = input.usable.filter((p) => !chatEligibleModelsForProfile(p).hasOnlyNonChatModels);
   const exact = usable.find(
     (p) => p.id === remembered.profileId && p.agent === remembered.agentId,
   );
   if (exact) {
+    const elig = chatEligibleModelsForProfile(exact);
+    const remModel = remembered.model?.trim() ?? "";
+    const remIsChat =
+      Boolean(remModel) && !chatEligibleModelsForProfile({ models: [remModel] }).hasOnlyNonChatModels;
     const keepModel =
-      Boolean(remembered.model) &&
-      (exact.models.length === 0 || exact.models.includes(remembered.model!));
+      remIsChat && (elig.usesDefaultModel || elig.models.includes(remModel));
     return {
       agentId: exact.agent,
       profileId: exact.id,

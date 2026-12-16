@@ -1,6 +1,14 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { contextLabel } from "../model-caps-label";
 import { isImageGenModel, modelKind, nonChatReason, splitChatModels } from "../model-kinds";
+import {
+  chatEligibleModelsForProfile,
+  deriveSessionVerificationFacts,
+  evaluateConnectionReadiness,
+  firstChatModelIndex,
+  isProfileAutoDefaultEligible,
+} from "../chat-model-eligibility";
+import { ConnectionReadinessStrip } from "../components/ConnectionReadinessStrip";
 import ImageGenPanel, { setImageGenModel } from "../components/ImageGenPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { scheduleWarnText, usageWarnText, type UnbindRefs } from "../unbind-impact";
@@ -767,9 +775,15 @@ export function ProfileModal({
         }
       }
       if (!form.models.some((m) => m.trim()) && res.models.length > 0) {
-        setForm((f) => ({ ...f, models: [res.models[0]] }));
-        setPickerOpen(true);
-        if (!autoNote) autoNote = " · 已默认选中第一个模型，可再调整";
+        const { chat: chatCandidates } = splitChatModels(res.models);
+        if (chatCandidates.length > 0) {
+          setForm((f) => ({ ...f, models: [chatCandidates[0]!] }));
+          setPickerOpen(true);
+          if (!autoNote) autoNote = " · 已默认选中第一个可对话模型，可再调整";
+        } else {
+          setPickerOpen(true);
+          if (!autoNote) autoNote = " · 目录仅含出图或向量等非对话模型，未自动设为聊天默认";
+        }
       }
       setTestResult({
         ok: true,
@@ -931,14 +945,22 @@ export function ProfileModal({
     const beforeProfileIds = new Set(useAppStore.getState().profiles.map((p) => p.id));
     const applyCreatedDefault = async (agentId: string, explicitId?: string) => {
       if (initial || !makeDefaultOnCreate) return;
-      const createdId =
-        explicitId ??
-        useAppStore
-          .getState()
-          .profiles.find((p) => !beforeProfileIds.has(p.id) && p.agent === agentId)?.id;
-      if (!createdId) return;
-      const cur = { ...(useAppStore.getState().settings?.defaultProfiles ?? {}) };
-      cur[agentId] = createdId;
+      if (testResult?.ok === false) return;
+      const storeNow = useAppStore.getState();
+      const createdProf = explicitId
+        ? storeNow.profiles.find((p) => p.id === explicitId)
+        : storeNow.profiles.find((p) => !beforeProfileIds.has(p.id) && p.agent === agentId);
+      if (!createdProf) return;
+      if (
+        !isProfileAutoDefaultEligible(
+          { ...createdProf, noAuth: input.noAuth },
+          { officialProbe: storeNow.onboardingOfficial },
+        )
+      ) {
+        return;
+      }
+      const cur = { ...(storeNow.settings?.defaultProfiles ?? {}) };
+      cur[agentId] = createdProf.id;
       await updateModalSettings({ defaultProfiles: cur }).catch(() => {});
     };
     try {
@@ -1860,7 +1882,7 @@ export function ProfileModal({
                 const manualSlot = pickerModels.length === 0 || manualSlotOpen;
                 if (manualSlot && (slots.length === 0 || slots[slots.length - 1].trim() !== ""))
                   slots.push("");
-                const firstFilled = slots.findIndex((m) => m.trim());
+                const firstChatFilled = firstChatModelIndex(slots);
                 const claudeMapped = form.agent === "claude-code" && form.accountType === "api";
                 if (slots.length === 0) return null;
                 const draggable = filled > 1;
@@ -1888,8 +1910,11 @@ export function ProfileModal({
                       </div>
                     )}
                     {slots.map((m, i) => {
-                      const isTrailingEmpty = !m.trim() && i === slots.length - 1;
-                      const isPrimary = i === firstFilled && !claudeMapped && Boolean(m.trim());
+                      const trimmedModel = m.trim();
+                      const nonChat = nonChatReason(trimmedModel);
+                      const isTrailingEmpty = !trimmedModel && i === slots.length - 1;
+                      const isPrimary =
+                        i === firstChatFilled && !claudeMapped && Boolean(trimmedModel) && !nonChat;
                       // 只有填了模型的行参与拖动；位置按已填行数，空行不算
                       const rank = m.trim() ? ++filledRank : -1;
                       const rowDrag = rank >= 0 ? modelDrag.dragSortStyle("models", String(rank), rank) : null;
@@ -1961,20 +1986,20 @@ export function ProfileModal({
                             value={m}
                             onChange={(e) => setModelSlot(i, e.target.value)}
                           />
-                          {nonChatReason(m.trim()) && (
+                          {nonChat && (
                             <span
                               className="shrink-0 text-micro text-caution-text"
-                              title={nonChatReason(m.trim()) ?? undefined}
+                              title={nonChat ?? undefined}
                             >
                               不能对话
                             </span>
                           )}
-                          {claudeMapped ? null : isPrimary ? (
+                          {claudeMapped || nonChat ? null : isPrimary ? (
                             <span className="shrink-0 rounded-full bg-cta-pill px-2 py-px text-micro text-cta-pill-text">
                               默认启动
                             </span>
                           ) : (
-                            m.trim() && (
+                            trimmedModel && (
                               <button
                                 type="button"
                                 onClick={() => setDefaultModel(m)}
@@ -4791,10 +4816,23 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   /** 设为该 Agent 的默认配置（settings.defaultProfiles 整图覆盖；再点一次取消） */
   async function toggleDefaultProfile(profile: Profile) {
     const cur = { ...(settings?.defaultProfiles ?? {}) };
-    if (cur[profile.agent] === profile.id) delete cur[profile.agent];
-    else cur[profile.agent] = profile.id;
+    if (cur[profile.agent] === profile.id) {
+      delete cur[profile.agent];
+    } else {
+      if (chatEligibleModelsForProfile(profile).hasOnlyNonChatModels) {
+        toast("这条连接仅绑定了出图或非对话模型，不能设为聊天默认", "warning");
+        return;
+      }
+      cur[profile.agent] = profile.id;
+    }
     await updateSettings({ defaultProfiles: cur });
   }
+  const sessions = useAppStore((s) => s.sessions);
+  const sessionVerify = useMemo(() => deriveSessionVerificationFacts(sessions), [sessions]);
+  const installedAgentIdList = useMemo(
+    () => agents.filter((a) => Boolean(a.binaryPath)).map((a) => a.id),
+    [agents],
+  );
   const liveSessions = useAppStore((s) => s.liveSessions);
   const runningAgents = new Set(
     Object.keys(liveSessions).map((k) => k.split("\n")[0]),
@@ -5703,6 +5741,25 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               : null);
                           const imageOnly =
                             profile.models.length > 0 && profile.models.every((m) => modelKind(m) !== "chat");
+                          const primaryChatModelIdx = firstChatModelIndex(profile.models);
+                          const rowReadiness = evaluateConnectionReadiness(
+                            { ...profile, noAuth: gw?.noAuth },
+                            {
+                              installedAgents: agents.length > 0 ? installedAgentIdList : null,
+                              officialConnected:
+                                profile.accountType === "official"
+                                  ? officialBindSt
+                                    ? officialBindSt.connected
+                                    : (officialStatus[profile.agent]?.connected ?? null)
+                                  : null,
+                              verifiedReplyAt: sessionVerify.verifiedReplyAtByProfile[profile.id] ?? null,
+                              interruptedAttempt: sessionVerify.interruptedProfileIds.includes(profile.id),
+                              hasExternalHistoryOnly:
+                                sessionVerify.externalHistoryCount > 0 &&
+                                !sessionVerify.verifiedReplyAtByProfile[profile.id],
+                              hidden,
+                            },
+                          );
                           const imageGenPick = imageOnly ? (profile.models.find(isImageGenModel) ?? null) : null;
                           // 已经是出图模型了：不再给按钮，状态改说「已作出图模型」
                           const imageGenDone =
@@ -5774,7 +5831,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     nameSuffix
                                       ? `${profile.name}（同一 Agent 下有同名连接，这里补上首个模型 ${nameSuffix} 区分；可在「编辑」里改名）`
                                       : profile.name
-                                  }\n${lastUsedTip}`}
+                                  }\n${rowReadiness.configuredLabel} · ${rowReadiness.launchableLabel} · ${rowReadiness.verificationLabel}\n${rowReadiness.modelPurposeLabel} · ${rowReadiness.billingLabel}\n${lastUsedTip}`}
                                 >
                                   {profile.name}
                                   {nameSuffix && (
@@ -5873,18 +5930,18 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                           <span
                                             key={m}
                                             className={`font-mono text-micro ${
-                                              i === 0 ? "shrink-0" : "min-w-0 truncate"
+                                              i === primaryChatModelIdx ? "shrink-0" : "min-w-0 truncate"
                                             } ${
                                               goneModels.includes(m)
                                                 ? "text-warn-text line-through"
-                                                : i === 0
+                                                : i === primaryChatModelIdx
                                                   ? "rounded-md border border-hairline bg-inset px-1.5 py-0.5 text-l1"
                                                   : "text-l3"
                                             }`}
                                             title={
                                               goneModels.includes(m)
                                                 ? `${m}：已不在网关的模型目录里，点「编辑」去掉或换一个`
-                                                : i === 0
+                                                : i === primaryChatModelIdx
                                                   ? `${label.tip}（启动默认模型）`
                                                   : label.tip
                                             }
@@ -5912,6 +5969,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                       </span>
                                     )}
                                   </span>
+                              </span>
+                              {/* 第三行：四态就绪摘要（已配置 · 本机可启动 · 最近成功/未知） */}
+                              <span className="col-start-2 row-start-3 mt-1 min-w-0 @min-[60rem]/rows:col-span-2">
+                                <ConnectionReadinessStrip readiness={rowReadiness} compact />
                               </span>
                             {/* 状态列：只说要人处理的例外（2026-10-31）。测试通过 / 未测试不写字，悬停出「测试」，点了就地测，
                                 通过亮 3 秒收起、失败留着，点一下重测 */}

@@ -119,3 +119,105 @@ test("复核说完的提示：数复核方记的条目，全是无法判断时�
   assert.match(crossReviewDoneText([x("无法判断：未找到正文")]), /1 条「无法判断」/);
   assert.equal(crossReviewDoneText([x("[@A] 不支持：…"), x("无法判断：…")]), "复核说完了：核验清单里多了 2 条待你判断");
 });
+
+test("R12 / M09 / V12A / V12B：统一聊天模型资格筛选，主聊、侧聊、交叉复核与独立会审候选一致", async () => {
+  const { buildAsideModelGroups } = await import("../src/chat-aside.ts");
+  const { searchPickerEntries } = await import("../src/chat-model-picker.ts");
+  const { eligibleIndependentReviewProfiles, pickDefaultIndependentReviewers } = await import(
+    "../src/independent-review.ts"
+  );
+  const { profileCanAutoStart, chatChoiceForProfile } = await import("../src/quick-chat.ts");
+  const typeProfiles = [
+    // 首项为出图、第二项为对话模型（M09）
+    {
+      ...p("p-mixed", "codex", "2026-12-10", ["gpt-image-2.5", "gpt-6-astra"]),
+      hasKey: true,
+      connectionStatus: "ready",
+    },
+    // 全向量（0 个对话模型，绝不回退默认空模型，也不选为聊天默认 V12B）
+    {
+      ...p("p-vec", "claude-code", "2026-12-11", ["text-embedding-3-large", "bge-reranker-v2-m3"]),
+      hasKey: true,
+      connectionStatus: "ready",
+    },
+    // 纯出图
+    {
+      ...p("p-img", "claude-code", "2026-12-12", ["flux.1-pro"]),
+      hasKey: true,
+      connectionStatus: "ready",
+    },
+    // 探测失败（V12B：不进候选、不选为默认）
+    {
+      ...p("p-fail", "kimi", "2026-12-13", ["kimi-k2.5"]),
+      hasKey: true,
+      connectionStatus: "probe_failed",
+    },
+    // 官方账号空目录（保留默认空模型）
+    {
+      ...p("p-off", "claude-code", "2026-12-09", [], "official"),
+      hasKey: false,
+      connectionStatus: "official",
+    },
+    // 维护级手填模型
+    {
+      ...p("p-manual", "gemini", "2026-12-01", ["my-lab-chat-v1"]),
+      hasKey: true,
+      connectionStatus: "untested",
+    },
+  ];
+
+  // 1. 交叉复核候选：先过滤出图/向量再构建，首项出图时自动落到 gpt-6-astra，全向量/纯出图/探测失败均被剔除
+  const crOpts = reviewerOptions(typeProfiles, [], { agent: "kimi", models: ["kimi-k2"] });
+  assert.deepEqual(
+    crOpts.map((o) => `${o.profileId}:${o.model}`),
+    ["p-mixed:gpt-6-astra", "p-off:", "p-manual:my-lab-chat-v1"],
+  );
+  assert.equal(
+    pickCrossReviewer(typeProfiles, [], { agent: "claude-code", models: ["claude-opus-4"] })?.model,
+    "gpt-6-astra",
+  );
+
+  // 2. 混合 40 项以上：先过滤非对话模型再截断 40 项，不会让前排非对话模型挤占 40 项配额
+  const manyMixed = p("p-45", "codex", "2026-12-15", [
+    "gpt-image-1",
+    "dall-e-3",
+    "text-embedding-3-small",
+    "whisper-large-v3",
+    "sora-2",
+    ...Array.from({ length: 45 }, (_, i) => `gpt-5-chat-${i + 1}`),
+  ]);
+  const capped = reviewerOptions([manyMixed], [], null);
+  assert.equal(capped.length, 40);
+  assert.equal(capped[0]?.model, "gpt-5-chat-1");
+  assert.equal(capped[39]?.model, "gpt-5-chat-40");
+
+  // 3. 主聊、侧聊、独立会审候选集合严格一致（V12A）
+  const asideGroups = buildAsideModelGroups(typeProfiles as never, [], null);
+  const indProfiles = eligibleIndependentReviewProfiles(typeProfiles as never);
+  const mainSearchHits = searchPickerEntries({
+    query: "p-",
+    profiles: typeProfiles.map((x) => ({ ...x, name: x.id })) as never,
+    currentAgentId: "claude-code",
+  });
+  const expectedIds = ["p-mixed", "p-off", "p-manual"].sort();
+  assert.deepEqual(asideGroups.map((g) => g.profileId).sort(), expectedIds);
+  assert.deepEqual(indProfiles.map((x) => x.id).sort(), expectedIds);
+  assert.deepEqual([...new Set(mainSearchHits.map((h) => h.profileId))].sort(), expectedIds);
+
+  // 侧聊 p-mixed 只展开 gpt-6-astra，不含 gpt-image-2.5
+  assert.deepEqual(
+    asideGroups.find((g) => g.profileId === "p-mixed")?.options.map((o) => o.model),
+    ["gpt-6-astra"],
+  );
+  // 独立会审默认选中可对话模型 gpt-6-astra，不选首项出图模型
+  const indDefaults = pickDefaultIndependentReviewers(typeProfiles as never, "claude-code");
+  assert.equal(indDefaults.reviewerA.profileId, "p-mixed");
+  assert.equal(indDefaults.reviewerA.model, "gpt-6-astra");
+
+  // 快速开聊自动默认：纯出图、全向量、探测失败均返回 false（V12B），首项出图的连接取首个可对话模型
+  assert.equal(profileCanAutoStart(typeProfiles[0]!), true);
+  assert.equal(profileCanAutoStart(typeProfiles[1]!), false);
+  assert.equal(profileCanAutoStart(typeProfiles[2]!), false);
+  assert.equal(profileCanAutoStart(typeProfiles[3]!), false);
+  assert.equal(chatChoiceForProfile(typeProfiles[0]!).model, "gpt-6-astra");
+});

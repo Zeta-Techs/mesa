@@ -33,6 +33,7 @@ import {
   connectStage,
   officialShortcutLabel,
   ONBOARDING_CHAT_STARTERS,
+  onboardingProfileReadiness,
   onboardingProgress,
   ONBOARDING_STEPS,
   SAMPLE_PROMPT,
@@ -42,6 +43,13 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from "../onboarding";
+import {
+  explainNoChatCandidate,
+  isProfileAutoDefaultEligible,
+  type ChatProfileLike,
+  type ConnectionRepairActionKind,
+} from "../chat-model-eligibility";
+import { ConnectionReadinessStrip } from "./ConnectionReadinessStrip";
 import AgentIcon from "./AgentIcon";
 import { MesaMark } from "./MesaMark";
 import WindowControls from "./WindowControls";
@@ -259,6 +267,7 @@ export function OnboardingWizard({ facts }: { facts: OnboardingFacts }) {
                 )}
                 {view === "chat" && (
                   <ChatScreen
+                    facts={facts}
                     done={viewDone}
                     connected={facts.profileCount > 0}
                     onConnect={() => pickView("connect")}
@@ -451,6 +460,60 @@ function SuccessCard({
   );
 }
 
+function repairButtonMeta(
+  action: ConnectionRepairActionKind | null,
+  agentLabel: string,
+): string | null {
+  switch (action) {
+    case "install_cli":
+      return `去安装 ${agentLabel}`;
+    case "login_official":
+      return `去登录 ${agentLabel}`;
+    case "edit_models":
+      return "去连接页改模型";
+    case "retest_or_edit":
+    case "edit_connection":
+    case "enable_or_edit":
+      return "去连接页修复";
+    default:
+      return null;
+  }
+}
+
+function LocalMaterialsFirstBar({
+  onLeave,
+  disabled,
+}: {
+  onLeave: (action: () => void) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div
+      data-onboarding-local-first="1"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-inset/50 px-4 py-2.5 text-xs"
+    >
+      <span className="text-l3">
+        手头已有文献、数据或文稿文件夹？无需先配账号，可先直接打开查看资料。
+      </span>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() =>
+          onLeave(() => {
+            const s = useAppStore.getState();
+            s.setPage("workspaces");
+            s.setAddProjectOpenReq(Date.now());
+          })
+        }
+        className="inline-flex items-center gap-1 font-medium text-cta hover:underline disabled:opacity-50"
+      >
+        <FolderOpen size={13} aria-hidden="true" />
+        <span>先打开本地资料</span>
+      </button>
+    </div>
+  );
+}
+
 /* ---------- 第一屏：接上 AI ---------- */
 
 function ConnectScreen({
@@ -466,42 +529,151 @@ function ConnectScreen({
   const profiles = useAppStore((s) => s.profiles);
   // 做完了回来看：结果在上，原来的接入流程收在「再接一个」里，点开可再走一遍，也能随时收起
   const [again, setAgain] = useState(false);
+
+  const openProfilesPage = () =>
+    onLeave(() => {
+      useAppStore.getState().setPage("profiles");
+    });
+
   if (stage === "done") {
     const skillAgents = [...new Set(profiles.map((p) => p.agent))].filter((a) =>
       facts.installedAgents.includes(a),
     );
+    const readinessRows = profiles.map((p, idx) => {
+      const asLike: ChatProfileLike =
+        facts.profiles?.find((fp) => fp.id === p.id) ?? {
+          id: p.id ?? `${p.agent}-${idx}`,
+          agent: p.agent,
+          name: p.name,
+          models: p.models,
+          accountType: p.accountType,
+          hasKey: p.hasKey,
+          slotMissing: p.slotMissing,
+          connectionStatus: p.connectionStatus,
+          modelSyncStatus: p.modelSyncStatus,
+        };
+      return {
+        profile: p,
+        asLike,
+        readiness: onboardingProfileReadiness(facts, asLike),
+      };
+    });
+    const allUnlaunchable =
+      Boolean(facts.profiles) &&
+      readinessRows.length > 0 &&
+      readinessRows.every((r) => r.readiness.launchable === "no");
+
+    const runRepair = (agent: string, action: ConnectionRepairActionKind | null) => {
+      if (action === "install_cli") {
+        setAgain(true);
+        return;
+      }
+      if (action === "login_official") {
+        onLeave(() => {
+          void startOfficialLogin(agent);
+        });
+        return;
+      }
+      openProfilesPage();
+    };
+
     return (
       <div className="space-y-4">
-        <SuccessCard
-          title={
-            profiles.length > 1
-              ? `已添加 ${profiles.length} 条连接`
-              : `${labelOf(profiles[0]?.agent ?? "")} 连接已添加`
-          }
-          detail="连接配置已就绪；下一步发一句话，确认 AI 能正常回复。"
-        >
-          {profiles.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {profiles.slice(0, 6).map((p, idx) => (
-                <span
-                  key={p.id ?? `${p.agent}-${idx}`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-raised px-2.5 py-1 text-micro text-l2"
-                >
-                  <AgentIcon agent={p.agent} label={labelOf(p.agent)} size={13} />
-                  <span>
-                    {labelOf(p.agent)}
-                    {p.name ? ` · ${p.name}` : ""}
-                  </span>
-                </span>
-              ))}
-              {profiles.length > 6 && (
-                <span className="inline-flex items-center rounded-full bg-raised px-2 py-1 text-micro text-l3">
-                  +{profiles.length - 6}
-                </span>
-              )}
+        {facts.projectCount === 0 && <LocalMaterialsFirstBar onLeave={onLeave} />}
+        {allUnlaunchable ? (
+          <Card className="space-y-3">
+            <div role="status" className="space-y-1">
+              <p className="text-sm font-medium text-l1">
+                连接配置已保存，但当前尚不能在本机直接启动对话
+              </p>
+              <p className="text-xs leading-5 text-l3">
+                已按真实状态拆分显示配置、本机可执行文件与回复验证情况；请按对应提示补装 CLI、登录账号或修复连接。
+              </p>
             </div>
-          )}
-        </SuccessCard>
+            <div className="space-y-2.5">
+              {readinessRows.slice(0, 6).map(({ profile: p, asLike, readiness }) => {
+                const aLabel = labelOf(p.agent);
+                return (
+                  <div
+                    key={asLike.id}
+                    className="space-y-1.5 rounded-lg border border-hairline bg-canvas/60 p-2.5"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-l1">
+                      <AgentIcon agent={p.agent} label={aLabel} size={14} />
+                      <span>
+                        {aLabel}
+                        {p.name ? ` · ${p.name}` : ""}
+                      </span>
+                    </div>
+                    <ConnectionReadinessStrip
+                      readiness={readiness}
+                      repairLabel={repairButtonMeta(readiness.repairAction, aLabel)}
+                      onRepair={() => runRepair(p.agent, readiness.repairAction)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        ) : (
+          <SuccessCard
+            title={
+              profiles.length > 1
+                ? `已添加 ${profiles.length} 条连接`
+                : `${labelOf(profiles[0]?.agent ?? "")} 连接已添加`
+            }
+            detail="连接配置已就绪；下一步发一句话，确认 AI 能正常回复。"
+          >
+            {profiles.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {profiles.slice(0, 6).map((p, idx) => (
+                  <span
+                    key={p.id ?? `${p.agent}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-raised px-2.5 py-1 text-micro text-l2"
+                  >
+                    <AgentIcon agent={p.agent} label={labelOf(p.agent)} size={13} />
+                    <span>
+                      {labelOf(p.agent)}
+                      {p.name ? ` · ${p.name}` : ""}
+                    </span>
+                  </span>
+                ))}
+                {profiles.length > 6 && (
+                  <span className="inline-flex items-center rounded-full bg-raised px-2 py-1 text-micro text-l3">
+                    +{profiles.length - 6}
+                  </span>
+                )}
+              </div>
+            )}
+            {facts.profiles && readinessRows.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {readinessRows.slice(0, 4).map(({ profile: p, asLike, readiness }) => {
+                  const aLabel = labelOf(p.agent);
+                  return (
+                    <div key={asLike.id} className="space-y-1">
+                      {readinessRows.length > 1 && (
+                        <span className="block text-micro text-l3">
+                          {aLabel}
+                          {p.name ? ` · ${p.name}` : ""}
+                        </span>
+                      )}
+                      <ConnectionReadinessStrip
+                        readiness={readiness}
+                        compact
+                        repairLabel={repairButtonMeta(readiness.repairAction, aLabel)}
+                        onRepair={
+                          readiness.repairAction
+                            ? () => runRepair(p.agent, readiness.repairAction)
+                            : null
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </SuccessCard>
+        )}
         {skillAgents.map((agent) => (
           <BuiltinSkillsCard key={agent} agent={agent} onBusyChange={onBusyChange} />
         ))}
@@ -528,7 +700,8 @@ function ConnectScreen({
             <span className="text-l3">换一家 Agent、另一个服务商，或改用官方账号</span>
           </div>
           <Collapse open={again} className="pt-1">
-            {facts.installedAgents.length ? (
+            {facts.installedAgents.length &&
+            !readinessRows.some((r) => r.readiness.repairAction === "install_cli") ? (
               <ChooseStage
                 facts={facts}
                 onBusyChange={onBusyChange}
@@ -536,17 +709,26 @@ function ConnectScreen({
                 onDone={() => setAgain(false)}
               />
             ) : (
-              <InstallStage onBusyChange={onBusyChange} onLeave={onLeave} />
+              <InstallStage
+                excludeIds={facts.installedAgents}
+                onBusyChange={onBusyChange}
+                onLeave={onLeave}
+              />
             )}
           </Collapse>
         </div>
       </div>
     );
   }
-  return stage === "install" ? (
-    <InstallStage onBusyChange={onBusyChange} onLeave={onLeave} />
-  ) : (
-    <ChooseStage facts={facts} onBusyChange={onBusyChange} onLeave={onLeave} />
+  return (
+    <div className="space-y-4">
+      {facts.projectCount === 0 && <LocalMaterialsFirstBar onLeave={onLeave} />}
+      {stage === "install" ? (
+        <InstallStage onBusyChange={onBusyChange} onLeave={onLeave} />
+      ) : (
+        <ChooseStage facts={facts} onBusyChange={onBusyChange} onLeave={onLeave} />
+      )}
+    </div>
   );
 }
 
@@ -1198,11 +1380,13 @@ function ChooseStage({
 /* ---------- 第二屏：聊第一句 ---------- */
 
 function ChatScreen({
+  facts,
   done,
   connected,
   onConnect,
   onLeave,
 }: {
+  facts: OnboardingFacts;
   done: boolean;
   connected: boolean;
   onConnect: () => void;
@@ -1210,8 +1394,42 @@ function ChatScreen({
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const [pickedProfileId, setPickedProfileId] = useState<string | null>(null);
+  const installedFilter = facts.profiles ? facts.installedAgents : null;
+  const toProfileLike = (p: (typeof profiles)[number], idx = 0): ChatProfileLike =>
+    facts.profiles?.find((fp) => fp.id === p.id) ?? {
+      id: p.id ?? `${p.agent}-${idx}`,
+      agent: p.agent,
+      name: p.name,
+      models: p.models,
+      accountType: p.accountType,
+      hasKey: p.hasKey,
+      slotMissing: p.slotMissing,
+      connectionStatus: p.connectionStatus,
+      modelSyncStatus: p.modelSyncStatus,
+    };
+
+  const autoDefaultProfile = profiles.find((p, idx) =>
+    isProfileAutoDefaultEligible(toProfileLike(p, idx), {
+      installedAgentIds: installedFilter,
+      officialProbe: facts.officialProbe,
+    }),
+  );
+  // 只有出图模型、缺账号、未装对应 CLI 或探测失败时不自动选为聊天默认（V12B）；无精简 stub 时回落首项仅限未提供 facts.profiles 的单测
   const chosenProfile =
-    (pickedProfileId ? profiles.find((p) => p.id === pickedProfileId) : undefined) ?? profiles[0];
+    (pickedProfileId ? profiles.find((p) => p.id === pickedProfileId) : undefined) ??
+    autoDefaultProfile ??
+    (facts.profiles ? undefined : profiles[0]);
+
+  const chosenReadiness = chosenProfile
+    ? onboardingProfileReadiness(facts, toProfileLike(chosenProfile))
+    : null;
+  const noEligibleNote =
+    !autoDefaultProfile && profiles.length > 0
+      ? explainNoChatCandidate(
+          profiles.map((p, idx) => toProfileLike(p, idx)),
+          { installedAgentIds: installedFilter, officialProbe: facts.officialProbe },
+        )
+      : null;
 
   const [starterId, setStarterId] = useState<OnboardingChatStarter["id"] | null>("overview");
   const [promptText, setPromptText] = useState(SAMPLE_PROMPT);
@@ -1232,11 +1450,30 @@ function ChatScreen({
   const targetProfile = chosenProfile?.id
     ? { id: chosenProfile.id, agent: chosenProfile.agent, models: chosenProfile.models }
     : undefined;
+  const sendBlocked = !chosenProfile || chosenReadiness?.launchable === "no";
 
   const sendPrompt = () => {
+    if (sendBlocked) return;
     const text = promptText.trim() || SAMPLE_PROMPT;
     onLeave(() => {
       void openQuickChat(text, targetProfile);
+    });
+  };
+
+  const handleChosenRepair = () => {
+    if (!chosenProfile || !chosenReadiness) return;
+    if (chosenReadiness.repairAction === "install_cli") {
+      onConnect();
+      return;
+    }
+    if (chosenReadiness.repairAction === "login_official") {
+      onLeave(() => {
+        void startOfficialLogin(chosenProfile.agent);
+      });
+      return;
+    }
+    onLeave(() => {
+      useAppStore.getState().setPage("profiles");
     });
   };
 
@@ -1293,6 +1530,21 @@ function ChatScreen({
           </div>
         )}
 
+        {noEligibleNote && (
+          <InlineNotice tone="warn">{noEligibleNote}</InlineNotice>
+        )}
+
+        {facts.profiles && chosenProfile && chosenReadiness && (
+          <ConnectionReadinessStrip
+            readiness={chosenReadiness}
+            repairLabel={repairButtonMeta(
+              chosenReadiness.repairAction,
+              labelOf(chosenProfile.agent),
+            )}
+            onRepair={chosenReadiness.repairAction ? handleChosenRepair : null}
+          />
+        )}
+
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="试问场景">
             <Sparkles size={12} className="mr-0.5 text-l4" aria-hidden="true" />
@@ -1342,12 +1594,18 @@ function ChatScreen({
           可以直接修改上面的句子再点发送（{IS_MAC ? "⌘Enter" : "Ctrl+Enter"}），AI 有回复就说明连接通了。
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={primaryActionClass} onClick={sendPrompt}>
+          <button
+            type="button"
+            className={primaryActionClass}
+            disabled={sendBlocked}
+            onClick={sendPrompt}
+          >
             {done ? "再发一次试试" : "发这一句试试"}
           </button>
           <button
             type="button"
             className={quietActionClass}
+            disabled={sendBlocked}
             onClick={() =>
               onLeave(() => {
                 void openQuickChat(undefined, targetProfile);

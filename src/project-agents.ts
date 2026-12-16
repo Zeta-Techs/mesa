@@ -11,6 +11,10 @@ import {
   directGatewaySlotProfiles,
   type AiGatewayChoiceSource,
 } from "./ai-profile-choice.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileAutoDefaultEligible,
+} from "./chat-model-eligibility.ts";
 
 export type AgentCatalogItem = { id: string; label: string };
 
@@ -155,7 +159,9 @@ export function buildProjectAgentRoster(input: {
     const profiles = visibleProfiles
       .filter((profile) => profile.agent === agentId)
       .flatMap((profile) => {
-        const models = profile.models.length > 0 ? profile.models : [""];
+        const elig = chatEligibleModelsForProfile(profile);
+        if (elig.hasOnlyNonChatModels) return [];
+        const models = elig.usesDefaultModel ? [""] : elig.models;
         return models.map((modelId) => choiceFor(profile, modelId));
       });
     const boundId = defaults[agentId] ?? "";
@@ -220,15 +226,21 @@ export function currentProfileLine(
   return selectedProjectAgentProfile(row)?.modelLine ?? null;
 }
 
-/** 记下的模型还在这条连接的名单里就用它，否则用名单第一个。 */
+/** 记下的模型还在这条连接的可对话名单里就用它，否则用名单首个可对话模型（绝不回退出图/向量等非对话模型：V12B / M09）。 */
 export function resolveProfileModel(
   models: readonly string[] | null | undefined,
   wanted?: string | null,
 ): string {
-  const list = models ?? [];
+  const elig = chatEligibleModelsForProfile({ models });
+  if (elig.hasOnlyNonChatModels) return "";
   const model = wanted?.trim() ?? "";
-  if (model && list.includes(model)) return model;
-  return list[0] ?? "";
+  if (model) {
+    const check = chatEligibleModelsForProfile({ models: [model] });
+    if (!check.hasOnlyNonChatModels && (elig.usesDefaultModel || elig.models.includes(model))) {
+      return model;
+    }
+  }
+  return elig.models[0] ?? "";
 }
 
 /** 项目 Agents 页为这家绑定的配置；空 = 未绑定，继续会话走原 Run / 上次使用。 */
@@ -278,7 +290,17 @@ export function projectDefaultPreset(
  *  绑定已删则回落该 Agent 第一条。未设项目默认返回 null，由调用方去弹层选。
  *  传了 defaultPresets 时一并带上这家的思考强度与权限预设 */
 export function projectAgentLaunch(
-  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  profiles: readonly {
+    id: string;
+    agent: string;
+    models?: readonly string[];
+    accountType?: "api" | "official" | string;
+    hasKey?: boolean;
+    noAuth?: boolean;
+    slotMissing?: boolean;
+    connectionStatus?: string;
+    modelSyncStatus?: string;
+  }[],
   defaultAgent?: string | null,
   defaultProfiles?: Record<string, string> | null,
   defaultModels?: Record<string, string> | null,
@@ -289,7 +311,11 @@ export function projectAgentLaunch(
   const forAgent = profiles.filter((p) => p.agent === agent);
   if (forAgent.length === 0) return null;
   const bound = defaultProfiles?.[agent]?.trim() ?? "";
-  const profile = (bound && forAgent.find((p) => p.id === bound)) || forAgent[0]!;
+  const explicitBound = bound ? forAgent.find((p) => p.id === bound) : undefined;
+  const autoFallback = forAgent.find((p) => isProfileAutoDefaultEligible(p));
+  const profile = explicitBound || autoFallback;
+  if (!profile) return null;
+  if (chatEligibleModelsForProfile(profile).hasOnlyNonChatModels) return null;
   return {
     agentId: agent,
     profileId: profile.id,
