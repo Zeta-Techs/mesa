@@ -13,6 +13,13 @@ import {
   isProfileChatCandidate,
   type ChatCandidateFilterOptions,
 } from "./chat-model-eligibility.ts";
+import {
+  formatAsideSourceLabel,
+  formatSelectionForAsideWithSource,
+  type AsideSourceProvenance,
+} from "./aside-fork-relay.ts";
+
+export type { AsideSourceProvenance };
 
 /** 模型选择器只需要连接的这几个字段（也方便纯逻辑单测构造精简样本） */
 export type AsideProfileLike = Pick<Profile, "id" | "agent" | "name" | "models"> & {
@@ -102,6 +109,10 @@ export interface AsideThread {
   error: AsideError | null;
   /** 是否附带主对话上下文（默认 true；false = 独立快问，省上下文且不串话题） */
   includeParentContext?: boolean;
+  /** 线程独立选定的连接与模型（R21 · V21A：同一 PDF 多条侧聊各自独立选模，null/未设表示自动跟随） */
+  modelOverride?: AsideModelOverride | null;
+  /** 发起本线程时的文档/PDF/对话选区来源锚点（R21 · V21A / V21B） */
+  source?: AsideSourceProvenance | null;
 }
 
 /** 与后端 ask_aside::PersistedAsideThreadDto 一一对应的落盘结构 */
@@ -110,6 +121,8 @@ export interface PersistedAsideThreadDto {
   title: string;
   turns: AsideTurn[];
   includeParentContext: boolean;
+  modelOverride?: AsideModelOverride | null;
+  source?: AsideSourceProvenance | null;
 }
 
 export interface AsideTurnPayload {
@@ -134,6 +147,10 @@ export interface AsidePromotePayload {
   title: string;
   seedText: string;
   modelOverride: AsideModelOverride | null;
+  originThreadId?: string;
+  source?: AsideSourceProvenance | null;
+  parentAgentId?: string | null;
+  parentSessionId?: string | null;
 }
 
 const AGENT_LABELS: Record<string, string> = {
@@ -223,8 +240,15 @@ export function resolveAsideModelOverride(
   return { profileId: prof.id, model: elig.models[0] ?? null };
 }
 
-/** 创建一条新的空白侧边提问线程 */
-export function createAsideThread(id: string, includeParentContext = true): AsideThread {
+/** 创建一条新的空白侧边提问线程（支持按线程预设独立模型与来源锚点） */
+export function createAsideThread(
+  id: string,
+  includeParentContext = true,
+  opts?: {
+    modelOverride?: AsideModelOverride | null;
+    source?: AsideSourceProvenance | null;
+  },
+): AsideThread {
   return {
     id,
     title: ASIDE_NEW_THREAD_TITLE,
@@ -234,6 +258,8 @@ export function createAsideThread(id: string, includeParentContext = true): Asid
     streamingStep: null,
     error: null,
     includeParentContext,
+    ...(opts?.modelOverride !== undefined ? { modelOverride: opts.modelOverride } : {}),
+    ...(opts?.source ? { source: opts.source } : {}),
   };
 }
 
@@ -260,7 +286,7 @@ export function buildAsideStorageKey(
   return null;
 }
 
-/** 过滤出可持久化的非空侧边线程（空白未问答线程不落盘） */
+/** 过滤出可持久化的非空侧边线程（空白未问答线程不落盘；保留每条线程独立的模型与来源锚点） */
 export function toPersistedAsideThreads(threads: readonly AsideThread[]): PersistedAsideThreadDto[] {
   const out: PersistedAsideThreadDto[] = [];
   for (const t of threads) {
@@ -271,6 +297,8 @@ export function toPersistedAsideThreads(threads: readonly AsideThread[]): Persis
       title: t.title,
       turns: validTurns,
       includeParentContext: threadIncludesParentContext(t),
+      ...(t.modelOverride ? { modelOverride: t.modelOverride } : {}),
+      ...(t.source ? { source: t.source } : {}),
     });
   }
   return out;
@@ -291,6 +319,8 @@ export function hydratePersistedAsideThreads(persisted: readonly PersistedAsideT
       streamingStep: null,
       error: null,
       includeParentContext: t.includeParentContext !== false,
+      ...(t.modelOverride ? { modelOverride: t.modelOverride } : {}),
+      ...(t.source ? { source: t.source } : {}),
     });
   }
   return out;
@@ -442,17 +472,21 @@ function clipText(raw: string, maxChars: number): string {
   return `${chars.slice(0, maxChars).join("")}…`;
 }
 
-/** 把整条侧边对话的结论整理成可填进主输入框的参考段落（不自动发送） */
-export function formatAsideThreadForMain(thread: Pick<AsideThread, "title" | "turns">): string {
+/** 把整条侧边对话的结论整理成可填进主输入框的参考段落（保留来源位置与摘录，不自动发送） */
+export function formatAsideThreadForMain(
+  thread: Pick<AsideThread, "title" | "turns" | "source">,
+): string {
   const valid = thread.turns.filter((t) => t.question.trim() && t.answer.trim());
   if (valid.length === 0) return "";
+  const srcLoc = formatAsideSourceLabel(thread.source);
+  const srcLine = srcLoc ? `\n**来源**：${srcLoc}` : "";
   if (valid.length === 1) {
     const only = valid[0]!;
-    return `以下是刚才在侧边对话里确认过的内容，供主对话参考：\n\n**问**：${only.question.trim()}\n\n${only.answer.trim()}`;
+    return `以下是刚才在侧边对话里确认过的内容，供主对话参考：${srcLine}\n\n**问**：${only.question.trim()}\n\n${only.answer.trim()}`;
   }
   const heading = thread.title.trim() && thread.title !== ASIDE_NEW_THREAD_TITLE
-    ? `以下是刚才在侧边对话「${thread.title.trim()}」里核对过的结论，供主对话参考：`
-    : "以下是刚才在侧边对话里核对过的结论，供主对话参考：";
+    ? `以下是刚才在侧边对话「${thread.title.trim()}」里核对过的结论，供主对话参考：${srcLine}`
+    : `以下是刚才在侧边对话里核对过的结论，供主对话参考：${srcLine}`;
   const blocks = valid.map((t, idx) => {
     const isLast = idx === valid.length - 1;
     const answer = isLast ? clipText(t.answer, 4000) : clipText(t.answer, 600);
@@ -461,27 +495,33 @@ export function formatAsideThreadForMain(thread: Pick<AsideThread, "title" | "tu
   return `${heading}\n\n${blocks.join("\n\n")}`;
 }
 
-/** 把侧边对话整理成新开主对话的起手背景（填入新标签输入框，不自动发送） */
-export function formatAsideThreadForPromote(thread: Pick<AsideThread, "title" | "turns">): string {
+/** 把侧边对话整理成新开主对话的起手背景（附带原侧聊与文档来源溯源头，填入新标签输入框，不自动发送） */
+export function formatAsideThreadForPromote(
+  thread: Pick<AsideThread, "id" | "title" | "turns" | "source">,
+): string {
   const valid = thread.turns.filter((t) => t.question.trim() && t.answer.trim());
   if (valid.length === 0) return "";
+  const srcLoc = formatAsideSourceLabel(thread.source);
+  const traceParts = [
+    thread.id ? `线程 ${thread.id}` : "",
+    srcLoc ? `来源 ${srcLoc}` : "",
+  ].filter(Boolean);
+  const traceHead =
+    traceParts.length > 0 ? `〔源自侧边对话 · ${traceParts.join(" · ")}〕\n` : "";
   const blocks = valid.map((t, idx) => {
     const isLast = idx === valid.length - 1;
     const answer = isLast ? clipText(t.answer, 4000) : clipText(t.answer, 800);
     return `**问**：${clipText(t.question, 400)}\n${answer}`;
   });
-  return `以下是刚才在侧边对话里讨论过的背景，请在这个主对话里接手继续推进：\n\n${blocks.join("\n\n")}\n\n`;
+  return `${traceHead}以下是刚才在侧边对话里讨论过的背景，请在这个主对话里接手继续推进：\n\n${blocks.join("\n\n")}\n\n`;
 }
 
-/** 把主对话中划选的文字包装成侧边对话的引文草稿，光标停在末尾等用户输入具体问题 */
-export function formatSelectionForAside(excerpt: string): string {
-  const clipped = clipText(excerpt, 1500);
-  if (!clipped) return "";
-  const quoted = clipped
-    .split(/\r?\n/)
-    .map((line) => (line.trim() ? `> ${line}` : ">"))
-    .join("\n");
-  return `关于主对话里的这段内容：\n${quoted}\n\n`;
+/** 把划选的文字（可选带 PDF 页码/文件来源）包装成侧边对话的引文草稿，光标停在末尾等用户输入具体问题 */
+export function formatSelectionForAside(
+  excerpt: string,
+  source?: AsideSourceProvenance | null,
+): string {
+  return formatSelectionForAsideWithSource(excerpt, source);
 }
 
 /** 裁剪送给后端的单条线程追问历史，只保留最近 ASIDE_HISTORY_LIMIT 轮有效问答 */

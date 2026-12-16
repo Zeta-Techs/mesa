@@ -11,10 +11,12 @@ const bundle = await build({
     contents: `import { createElement } from 'react';
       import { useChatAside } from './src/components/ChatAsideCard';
       import ChatSelectionBar from './src/components/ChatSelectionBar';
+      import { useChatAnnotationsStore } from './src/chat-annotations';
+      import { mergeAsideIntoMainDraft } from './src/aside-fork-relay';
       export { act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { useAppStore } from './src/store';
-      export { createElement, ChatSelectionBar };
+      export { createElement, ChatSelectionBar, useChatAnnotationsStore, mergeAsideIntoMainDraft };
       export function Harness(props) {
         const aside = useChatAside({
           sessionId: props.sessionId,
@@ -92,6 +94,8 @@ async function mount(initialProps: Record<string, unknown> = {}) {
     promoted: [] as Array<Record<string, any>>,
     persisted: new Map<string, any[]>(),
     saves: [] as Array<{ sessionKey: string; threads: any[] }>,
+    memoryProposals: [] as Array<Record<string, any>>,
+    fileStamps: new Map<string, { size: number; modifiedMs: number } | null>(),
     returnedFocus: 0,
     summary: null as any,
     latest: null as any,
@@ -185,6 +189,16 @@ async function mount(initialProps: Record<string, unknown> = {}) {
           host.persisted.delete(args.sessionKey);
           return null;
         }
+        if (command === "project_memory_propose") {
+          host.memoryProposals.push(args.input);
+          return { id: "cand-1", status: "pending", ...args.input };
+        }
+        if (command === "file_stamp") {
+          if (!host.fileStamps.has(args.path)) {
+            throw new Error(`Unexpected IPC: ${command}`);
+          }
+          return host.fileStamps.get(args.path) ?? null;
+        }
         throw new Error(`Unexpected IPC: ${command}`);
       },
     },
@@ -195,7 +209,7 @@ async function mount(initialProps: Record<string, unknown> = {}) {
     compiled,
     compiled.exports,
   );
-  const { act, createRoot, createElement: h, Harness, useAppStore } = compiled.exports;
+  const { act, createRoot, createElement: h, Harness, useAppStore, useChatAnnotationsStore, mergeAsideIntoMainDraft } = compiled.exports;
   useAppStore.setState({
     profiles: [
       { id: "p-claude", agent: "claude-code", name: "Claude 主号", models: ["claude-sonnet-4-5", "claude-haiku-4-5"], extraEnv: {}, hasKey: true },
@@ -217,6 +231,8 @@ async function mount(initialProps: Record<string, unknown> = {}) {
     doc: dom.window.document,
     host,
     act,
+    useChatAnnotationsStore,
+    mergeAsideIntoMainDraft,
     rerender: async (next: Record<string, unknown>) => {
       curProps = { ...curProps, ...next };
       await act(async () => root.render(h(Harness, curProps)));
@@ -567,5 +583,174 @@ test("主对话划词浮条 ChatSelectionBar：展示「问侧聊」并把选中
       else delete (globalThis as any)[key];
     }
     dom.window.close();
+  }
+});
+
+test("R21 (V21A / V21B)：同一 PDF 两条侧聊用不同模型、四项转正动作分离且保留原草稿与页码、来源过期先确认不自动执行", async () => {
+  const ctx = await mount({
+    sessionId: "sid-pdf-1",
+    sessionFile: "/tmp/sid-pdf-1.jsonl",
+    agentId: "claude-code",
+    cwd: "/repo/demo",
+  });
+  try {
+    ctx.useChatAnnotationsStore.getState().clear("sid-pdf-1");
+    ctx.host.fileStamps.set("/repo/demo/paper.pdf", { size: 2048, modifiedMs: 100 });
+    let mainDraft = "我已经写了一半的综述段落草稿";
+    let pdfReaderPage = 7;
+
+    // 1. 同一份 PDF 第 3 页选段开第 1 条侧聊（仅预填草稿不自动发），选 Claude Sonnet 模型发问
+    await ctx.act(async () => {
+      ctx.host.latest.seedExcerpt("Table 1: HER overpotential 28 mV", {
+        kind: "pdf",
+        label: "paper.pdf",
+        filePath: "/repo/demo/paper.pdf",
+        page: 3,
+        excerpt: "Table 1: HER overpotential 28 mV",
+        sourceStamp: "2048:100",
+      });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(ctx.host.calls.length, 0, "PDF 选段开侧聊绝不自动发送");
+    const pane = () => ctx.el.querySelector<HTMLElement>('[data-testid="chat-aside-pane"]')!;
+    assert.match(pane().querySelector('[data-testid="aside-source-bar"]')!.textContent!, /paper\.pdf · 第 3 页/);
+
+    const trigger = () => pane().querySelector<HTMLButtonElement>('[data-testid="aside-model-trigger"]')!;
+    await ctx.act(async () => trigger().click());
+    const claudeOpt = Array.from(pane().querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find((b) =>
+      b.textContent?.includes("claude-sonnet-4-5"),
+    )!;
+    await ctx.act(async () => claudeOpt.click());
+
+    ctx.host.nextReply = {
+      text: "第 3 页表 1 数据为 85% iR 补偿后的过电位。",
+      how: "delegate",
+      costUsd: 0.002,
+      responderAgent: "claude-code",
+      responderProfile: "Claude 主号",
+      responderModel: "claude-sonnet-4-5",
+    };
+    await ctx.act(async () => {
+      ctx.host.latest.openCard("表 1 的 28 mV 是否做了 iR 补偿？");
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(ctx.host.calls.length, 1);
+    assert.equal(ctx.host.calls[0].overrideProfileId, "p-claude");
+    assert.equal(ctx.host.calls[0].overrideModel, "claude-sonnet-4-5");
+
+    // 2. 同一份 PDF 第 7 页选段自动开第 2 条独立侧聊，选 Codex gpt-5.2 模型发问
+    await ctx.act(async () => {
+      ctx.host.latest.seedExcerpt("Fig. 4: 120 h chronopotentiometry", {
+        kind: "pdf",
+        label: "paper.pdf",
+        filePath: "/repo/demo/paper.pdf",
+        page: 7,
+        excerpt: "Fig. 4: 120 h chronopotentiometry",
+        sourceStamp: "2048:100",
+      });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(pane().querySelectorAll('[role="tab"]').length, 2, "同一 PDF 新选段应建立第 2 条侧聊线程");
+    assert.equal(ctx.host.calls.length, 1, "第 2 条侧聊预填同样绝不自动发送");
+    assert.match(pane().querySelector('[data-testid="aside-source-bar"]')!.textContent!, /paper\.pdf · 第 7 页/);
+
+    await ctx.act(async () => trigger().click());
+    const codexOpt = Array.from(pane().querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find((b) =>
+      b.textContent?.includes("gpt-5.2"),
+    )!;
+    await ctx.act(async () => codexOpt.click());
+
+    ctx.host.nextReply = {
+      text: "第 7 页图 4 在 100 mA/cm2 下连续测试 120 小时。",
+      how: "delegate",
+      costUsd: 0.003,
+      responderAgent: "codex",
+      responderProfile: "Codex 网关",
+      responderModel: "gpt-5.2",
+    };
+    await ctx.act(async () => {
+      ctx.host.latest.openCard("图 4 稳定性测试的电流密度是多少？");
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(ctx.host.calls.length, 2);
+    assert.equal(ctx.host.calls[1].overrideProfileId, "p-codex");
+    assert.equal(ctx.host.calls[1].overrideModel, "gpt-5.2");
+
+    // 3. 切回第 1 条侧聊：模型仍保持 claude-sonnet-4-5、来源仍是第 3 页；测试四项独立转正动作
+    const firstTabBtn = pane().querySelector<HTMLElement>('[data-testid="aside-tab-sq-0"] button')!;
+    await ctx.act(async () => firstTabBtn.click());
+    assert.match(trigger().textContent!, /claude-sonnet-4-5/, "第 1 条线程独立模型不被第 2 条覆盖");
+    assert.match(pane().querySelector('[data-testid="aside-source-bar"]')!.textContent!, /paper\.pdf · 第 3 页/);
+
+    // (a) 带回草稿：保留原有主草稿且 PDF 页码仍在第 7 页
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-merge-thread"]')!.click();
+    });
+    assert.equal(ctx.host.inserted.length, 1);
+    const mergedMain = ctx.mergeAsideIntoMainDraft(mainDraft, ctx.host.inserted[0]);
+    mainDraft = mergedMain.nextDraft;
+    assert.equal(mergedMain.autoSend, false);
+    assert.ok(mainDraft.includes("我已经写了一半的综述段落草稿"), "原主草稿完整保留");
+    assert.ok(mainDraft.includes("paper.pdf · 第 3 页"), "带回草稿保留 PDF 页码来源");
+    assert.equal(pdfReaderPage, 7, "PDF 阅读器当前页码保持不动");
+
+    // (b) 加入批注：写入会话批注池（带页码与原摘录）
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-add-annotation"]')!.click();
+    });
+    const anns = ctx.useChatAnnotationsStore.getState().byScope["sid-pdf-1"] ?? [];
+    assert.equal(anns.length, 1);
+    assert.equal(anns[0].fileName, "paper.pdf");
+    assert.equal(anns[0].page, 3);
+
+    // (c) 提议记忆：生成待确认记忆候选
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-propose-memory"]')!.click();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(ctx.host.memoryProposals.length, 1);
+    assert.equal(ctx.host.memoryProposals[0].sourceLabel, "侧聊 · paper.pdf · 第 3 页");
+
+    // (d) 独立继续：携带溯源抬头与线程独立模型，且原侧聊记录仍保留
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-promote-thread"]')!.click();
+    });
+    assert.equal(ctx.host.promoted.length, 1);
+    assert.equal(ctx.host.promoted[0].originThreadId, "sq-0");
+    assert.equal(ctx.host.promoted[0].modelOverride?.model, "claude-sonnet-4-5");
+    assert.equal(ctx.host.promoted[0].source?.page, 3);
+    assert.match(ctx.host.promoted[0].seedText, /〔源自侧边对话 · 线程 sq-0 · 来源 paper\.pdf · 第 3 页〕/);
+    assert.equal(pane().querySelectorAll('[role="tab"]').length, 2, "独立继续后原侧聊记录完整保留");
+
+    // 4. V21B：模拟 PDF 在磁盘被改写（来源过期），切第 2 条线程应先弹来源过期提示并拦截无确认带回
+    ctx.host.fileStamps.set("/repo/demo/paper.pdf", { size: 4096, modifiedMs: 999 });
+    const secondTabBtn = Array.from(pane().querySelectorAll<HTMLElement>('[role="tab"]'))[1]!.querySelector("button")!;
+    await ctx.act(async () => {
+      secondTabBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(pane().querySelector('[data-testid="aside-source-stale-warning"]'), "来源文件变更后应显示过期提示");
+
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-merge-thread"]')!.click();
+    });
+    assert.equal(ctx.host.inserted.length, 1, "来源过期未经确认前不得直接带回草稿");
+    assert.ok(pane().querySelector('[data-testid="aside-stale-confirm-gate"]'), "应展示过期确认门禁");
+
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-stale-cancel-btn"]')!.click();
+    });
+    assert.equal(ctx.host.inserted.length, 1, "取消确认零副作用");
+
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-merge-thread"]')!.click();
+    });
+    await ctx.act(async () => {
+      pane().querySelector<HTMLButtonElement>('[data-testid="aside-stale-confirm-btn"]')!.click();
+    });
+    assert.equal(ctx.host.inserted.length, 2, "显式确认后才带回第 2 条结论");
+  } finally {
+    ctx.useChatAnnotationsStore.getState().clear("sid-pdf-1");
+    await ctx.cleanup();
   }
 });

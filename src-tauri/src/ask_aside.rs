@@ -175,6 +175,37 @@ pub struct PersistedAsideTurnDto {
     pub responder_model: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideModelOverrideDto {
+    pub profile_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideSourceDto {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub excerpt: String,
+    #[serde(default)]
+    pub source_stamp: Option<String>,
+    #[serde(default)]
+    pub parent_agent_id: Option<String>,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedAsideThreadDto {
@@ -183,6 +214,10 @@ pub struct PersistedAsideThreadDto {
     pub turns: Vec<PersistedAsideTurnDto>,
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<PersistedAsideModelOverrideDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PersistedAsideSourceDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2097,11 +2132,39 @@ fn sanitize_persisted_threads(threads: Vec<PersistedAsideThreadDto>) -> Vec<Pers
             turns.drain(0..drain);
         }
         let title = crate::sessions::redact_sensitive_text(&clip_chars(&t.title, MAX_PERSISTED_TITLE_CHARS));
+        let model_override = t.model_override.and_then(|m| {
+            let pid = clip_chars(m.profile_id.trim(), 120);
+            if pid.is_empty() {
+                None
+            } else {
+                Some(PersistedAsideModelOverrideDto {
+                    profile_id: pid,
+                    model: m.model.map(|s| clip_chars(s.trim(), 120)).filter(|s| !s.is_empty()),
+                })
+            }
+        });
+        let source = t.source.map(|s| PersistedAsideSourceDto {
+            kind: match s.kind.as_str() {
+                "pdf" | "file" | "chat" => s.kind,
+                _ => "chat".into(),
+            },
+            label: crate::sessions::redact_sensitive_text(&clip_chars(s.label.trim(), 160)),
+            file_path: s.file_path.map(|p| clip_chars(p.trim(), 512)).filter(|p| !p.is_empty()),
+            page: s.page.filter(|p| *p > 0),
+            line: s.line.filter(|l| *l > 0),
+            end_line: s.end_line.filter(|l| *l > 0),
+            excerpt: crate::sessions::redact_sensitive_text(&clip_chars(s.excerpt.trim(), 2000)),
+            source_stamp: s.source_stamp.map(|v| clip_chars(v.trim(), 120)).filter(|v| !v.is_empty()),
+            parent_agent_id: s.parent_agent_id.map(|v| clip_chars(v.trim(), 64)).filter(|v| !v.is_empty()),
+            parent_session_id: s.parent_session_id.map(|v| clip_chars(v.trim(), 160)).filter(|v| !v.is_empty()),
+        });
         cleaned.push(PersistedAsideThreadDto {
             id,
             title: if title.is_empty() { "侧边提问".into() } else { title },
             turns,
             include_parent_context: t.include_parent_context,
+            model_override,
+            source,
         });
     }
     if cleaned.len() > MAX_PERSISTED_THREADS {
@@ -2474,6 +2537,8 @@ mod tests {
                 title: "空线程应被过滤".into(),
                 turns: vec![],
                 include_parent_context: true,
+                model_override: None,
+                source: None,
             },
             PersistedAsideThreadDto {
                 id: "sq-1".into(),
@@ -2489,6 +2554,8 @@ mod tests {
                     responder_model: Some("claude-sonnet-4-5".into()),
                 }],
                 include_parent_context: false,
+                model_override: None,
+                source: None,
             },
         ];
 
@@ -2641,6 +2708,95 @@ mod tests {
             prod.matches("crate::chat_channel::codex_ephemeral_fork_ask(").count(),
             1,
             "生产代码只允许在受门控的 try_codex_app_server_fork 中调用 codex_ephemeral_fork_ask"
+        );
+    }
+
+    #[test]
+    fn r21_persisted_threads_preserve_per_thread_model_and_redact_pdf_source() {
+        let input = vec![
+            PersistedAsideThreadDto {
+                id: "sq-1".into(),
+                title: "PDF 表 1 核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-1".into(),
+                    question: "单位是 mmol 还是 mol？".into(),
+                    answer: "原文第 3 页写明 mmol/L。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.002),
+                    responder_agent: Some("claude-code".into()),
+                    responder_profile: Some("Claude 主号".into()),
+                    responder_model: Some("claude-sonnet-4-5".into()),
+                }],
+                include_parent_context: true,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-claude".into(),
+                    model: Some("claude-sonnet-4-5".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(3),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Table 1 concentration sk-ant-api03-1234567890abcdef1234567890abcdef".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+            PersistedAsideThreadDto {
+                id: "sq-2".into(),
+                title: "PDF 方法段核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-2".into(),
+                    question: "对照组样本量？".into(),
+                    answer: "n = 24。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.001),
+                    responder_agent: Some("codex".into()),
+                    responder_profile: Some("Codex 网关".into()),
+                    responder_model: Some("gpt-5.2".into()),
+                }],
+                include_parent_context: false,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-codex".into(),
+                    model: Some("gpt-5.2".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(7),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Control group n = 24".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+        ];
+        let cleaned = sanitize_persisted_threads(input);
+        assert_eq!(cleaned.len(), 2);
+        assert_eq!(
+            cleaned[0].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("claude-sonnet-4-5")
+        );
+        assert_eq!(
+            cleaned[1].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("gpt-5.2")
+        );
+        assert_eq!(cleaned[0].source.as_ref().and_then(|s| s.page), Some(3));
+        assert_eq!(cleaned[1].source.as_ref().and_then(|s| s.page), Some(7));
+        assert!(
+            !cleaned[0]
+                .source
+                .as_ref()
+                .unwrap()
+                .excerpt
+                .contains("sk-ant-api03-1234567890abcdef"),
+            "持久化侧聊来源摘录必须经 Rust 层脱敏"
         );
     }
 

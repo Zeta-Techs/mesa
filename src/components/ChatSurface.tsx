@@ -17,6 +17,7 @@ import { locateChatQuote, messageIdentity, type ChatQuote } from "../chat-naviga
 import type { ImageStageMode } from "../chat-image";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
+import type { AsideAskSeedRequest, AsideSourceProvenance } from "../aside-fork-relay";
 import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
 import {
   extractLastUserPrompt,
@@ -278,6 +279,7 @@ export default function ChatSurface({
   onAsideRequestClose,
   onAsideStateChange,
   onAsidePromoteToMain,
+  onAsideJumpToSource,
   compareSlot = null,
   onCompareRequestOpen,
   onCompareCountChange,
@@ -515,8 +517,8 @@ export default function ChatSurface({
   asideEmbedded?: boolean;
   /** 嵌入模式下统一右栏当前是否处于「侧边对话」页签 */
   asideEmbeddedOpen?: boolean;
-  /** 外部发往侧边对话的提问请求（如从辅助终端选区「问侧边对话」） */
-  asideAskRequest?: { text: string; seq: number } | null;
+  /** 外部发往侧边对话的提问或带来源选段预填请求 */
+  asideAskRequest?: AsideAskSeedRequest | null;
   /** 侧边对话主动打开（如 /btw）时通知统一右栏打开并切到「侧边对话」 */
   onAsideRequestOpen?: () => void;
   /** 侧边对话主动收起（如 Esc）时通知统一右栏 */
@@ -525,6 +527,8 @@ export default function ChatSurface({
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
   /** 将侧边对话升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
   onAsidePromoteToMain?: (payload: AsidePromotePayload) => void;
+  /** 侧聊来源条点「回原文」跳回对应 PDF 页码或文件 */
+  onAsideJumpToSource?: (source: AsideSourceProvenance) => void;
   /** 统一右栏「对照」页签的 portal 宿主 */
   compareSlot?: HTMLElement | null;
   /** 点「放到右侧对照」时通知统一右栏打开并切到「对照」页签 */
@@ -1788,11 +1792,13 @@ export default function ChatSurface({
     embedded: asideEmbedded,
     embeddedOpen: asideEmbeddedOpen,
     askRequest: asideAskRequest,
+    annotationScope: tabId ?? sessionId ?? null,
     onRequestOpen: onAsideRequestOpen,
     onRequestClose: onAsideRequestClose,
     onSummaryChange: onAsideStateChange,
     onInsertToMain: insertAsideToMain,
     onPromoteToMain: onAsidePromoteToMain,
+    onJumpToSource: onAsideJumpToSource,
     onReturnFocus: focusMainComposer,
   });
   const jumpToOutlineTurn = useCallback(
@@ -2403,7 +2409,7 @@ export default function ChatSurface({
         liveReplyCapable={liveReplyCapable}
         onSeedInsert={setSeedInsert}
         onForkFrom={onForkFrom}
-        onAskAside={(selected) => aside.seedExcerpt(selected)}
+        onAskAside={(selected) => aside.seedExcerpt(selected, { kind: "chat", label: "主对话", excerpt: selected })}
         checkpoints={checkpoints}
         hasOlder={hasOlder}
         readOnly={readOnly}

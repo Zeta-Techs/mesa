@@ -67,6 +67,10 @@ export interface TabStatus {
   modelSeen: string | null;
   /** 本次进程的开工弹层思考档覆盖；没有为 null */
   effortOverride: string | null;
+  /** 是否只读讨论会话（R21：同目录单写者并发守卫与权限变化比对使用） */
+  readonly?: boolean;
+  /** 当前原生权限档位（ask / auto / full） */
+  permissionMode?: NativePermissionMode | null;
 }
 
 /** TerminalView 暴露给父级的动作表（查找图标 / 聊天发送 / 改目录等；回调经 ref 转发，始终最新） */

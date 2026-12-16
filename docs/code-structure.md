@@ -215,7 +215,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   （tests/chat-image-gen-ui.test.ts）
   components/ChatOutlineButton.tsx # 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 定稿并精修）：满 4 轮或有标记时在聊天区左缘（隐形热区贴齐 x=0、避开右侧滚动条）出现；一轮一颗 5px 圆点（柔和白点 = 当前、强调色 = 已标记、提亮强调色 = 当前且已标记保持 5px 零靶心外扩；GPU 缩放 + ±1 邻点轻磁吸波纹），长对话只展开当前页、其余每页一根 3×10px 竖胶囊（胶囊间与胶囊到圆点净空一致为 6px），页外标记独立亮在胶囊内侧；斜向移入浮卡用安全三角锥防串台，支持按住轨道上下拖着扫读、松手直达并经 flashOutlineLanding 给目标气泡约 2s 落点柔光提示；单卡与清单卡均支持一键「放到右侧对照」及「对照已标记」；导出 useOutlineMarks / flashOutlineLanding 供主聊天与项目群/私聊复用（tests/chat-outline-ui.test.ts）
   components/ChatComparePane.tsx # 聊天层右侧临时「对照」页签与 useChatCompare（2026-12-10 方案 A）：经 compareSlot portal 嵌入统一右栏（按需临时打开、不持久占栏），并排展示选定的 1～N 轮完整问答（复用 ChatMarkdown 保留代码块/表格/公式、支持自由划词复制），提供选轮次多选、一键载入全部已标记、整组/单轮复制、填入主输入框、定位原处与移出对照（tests/chat-outline-ui.test.ts）
-  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
+  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；R21 升级按线程独立选模型、PDF/文件来源锚点与过期确认门禁及「带回草稿 / 加入批注 / 提议记忆 / 独立继续」四项转正动作）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮），支持主对话与 PDF 选区「问侧聊」带来源预填草稿（不自动发送）及一键「回原文」（tests/chat-aside-ui.test.ts）
   collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、异步完工自动回信格式化与 90s 卡死检测指纹、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
   collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌成员与视图偏好元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
   collab-desk-membership.ts  # 多栏协作桌成员变更与布局变更分离纯逻辑（T15）：成员名单仅由显式动作（开桌、加入对话、分屏组入、移出、结束协作及标签永久关闭）更新，布局动作（列表/多栏切换、调换列序、切入隐藏成员、窗口缩放、切项目）仅改 `viewMode`/`paneOrder`；含项目作用域隔离判定、可见栏与隐藏成员派生、纯粹结束协作状态变换及按 `tabId + runId + generation + grantRevision` 绑定的全桌快照构建与待放行身份校验（tests/research-collab-desk-layout-ui.test.ts）
@@ -995,9 +995,11 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   overview-actions.ts        # 工作概览快捷动作纯逻辑（tests/overview-actions.test.ts）：pickPreferredEditor（记住上次外部编辑器）、validateBranchName / filterGitBranches（分支过滤与合法性校验）、validateRunScriptDraft（项目脚本表单校验）
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
-                             #   上下文开关与持久化转换（threadIncludesParentContext / buildAsideStorageKey / toPersistedAsideThreads / hydratePersistedAsideThreads / maxAsideThreadSeq）、
-                             #   交接文案拼装（formatAsideThreadForMain / formatAsideThreadForPromote / formatSelectionForAside）、
+                             #   上下文开关、按线程独立模型与来源锚点持久化转换（threadIncludesParentContext / buildAsideStorageKey / toPersistedAsideThreads / hydratePersistedAsideThreads / maxAsideThreadSeq）、
+                             #   带来源与溯源抬头的交接文案拼装（formatAsideThreadForMain / formatAsideThreadForPromote / formatSelectionForAside）、
                              #   侧边独立模型选择（buildAsideModelGroups / resolveAsideModelOverride）、canAskAside、asideMethodHint、asideModeBadge 与兜底记录拼接 buildFallbackTranscript
+  aside-fork-relay.ts        # 侧聊来源锚点与四项转正动作、原生分叉 vs「依据交接摘要新开」规划、接力预检及同目录单写者守卫纯逻辑（R21，tests/chat-aside.test.ts / tests/chat-aside-ui.test.ts）：
+                             #   formatAsideSourceLabel、isAsideSourceStale、mergeAsideIntoMainDraft、buildAsideAnnotationPayload、buildAsideMemoryProposalInput、recordAsidePromotion / findAsidePromotionOrigin 升级溯源台账、checkSingleWriterGuard、describePermissionTransition、planForkExecution / extractHandoffBriefManifest / formatHandoffSummaryForkDraft 与 evaluateRelayPreflight
   chat-cards.ts              # 聊天层 ```mesa-card 围栏切分、10 类卡片 JSON 严格校验（fail-closed 回退原 Markdown；safeCardUrl 仅放行 http/https）与交互表单回传文案拼装 formatCardFormReply（tests/chat-cards.test.ts）
   visual-reply.ts            # 对话内嵌交互式 HTML/SVG 围栏识别与沙盒文档拼装（splitVisualBlocks / buildVisualSandboxDocument）、对比表智能数值排序/筛选/Markdown 导出与图表 CSV 导出（tests/visual-reply.test.ts）
   chat-reply.ts              # 聊天长回复按小标题分段（带级别；识别代码围栏；有 ## 时冒号行不当标题）、正文里像文件路径的段（fileRefPath /

@@ -43,6 +43,7 @@ import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { monoFallbackStack, terminalFontStack } from "../terminal-font";
 import { sendSystemNotification } from "../system-notification";
 import { installDomScrollRowReuse } from "../terminal-row-reuse";
+import { checkSingleWriterGuard } from "../aside-fork-relay";
 import { finalizeSupplementDeliveryOutcome, prepareResumeTurnWithInstructionLedger } from "../instruction-layering";
 import { installTrackpadWheelCoalescing } from "../terminal-wheel-scroll";
 import {
@@ -3764,6 +3765,8 @@ export const TerminalView = memo(function TerminalView({
       effortSeen,
       modelSeen,
       effortOverride: effortOverride?.trim() || null,
+      readonly: Boolean(readonly || permission === "discuss"),
+      permissionMode: permissionMode ?? null,
     };
     const key = JSON.stringify(s);
     if (key !== lastReportRef.current) {
@@ -7925,6 +7928,10 @@ export const TerminalView = memo(function TerminalView({
     }
     if (attention === "working" || pendingReplyRef.current) {
       return { error: "等这一轮结束再换" };
+    }
+    if (!readonly && permission !== "discuss") {
+      const wg = checkSingleWriterGuard({ targetCwd: cwd, sessions: useAppStore.getState().terminalRunInputs.map((r) => ({ id: r.tabId, cwd: r.cwd, running: r.running, shell: r.shell, readonly: r.readonly, title: r.title })), excludeTabId: tabId, isWindows: IS_WINDOWS });
+      if (wg.blocked && wg.reason) return { error: wg.reason };
     }
     if (!profiles.some((p) => p.id === target.profileId)) {
       return { error: `${agentLabel(target.agentId)} 的这条连接已不在，请重选` };

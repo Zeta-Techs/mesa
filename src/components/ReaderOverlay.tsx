@@ -149,6 +149,7 @@ export default function ReaderOverlay({
   onSpotSend,
   onSpotAllClear,
   onNotePathChange,
+  onAskAside,
 }: {
   pdfPath: string;
   projectRoot: string;
@@ -195,6 +196,8 @@ export default function ReaderOverlay({
   onSpotAllClear?: () => Promise<string | null>;
   /** 配套笔记路径就绪/切换时上报给 TerminalPage，供聊天懒启动首句自动拼入阅读上下文 */
   onNotePathChange?: (notePath: string | null) => void;
+  /** PDF 划选「问侧聊」带页码与文件来源打开侧边对话草稿（不自动发送） */
+  onAskAside?: (text: string, page: number, fileName: string, filePath: string) => void;
 }) {
   const spot = useSpotCheck(spotCheck);
   const spotMode = Boolean(spotCheck);
@@ -1617,6 +1620,7 @@ export default function ReaderOverlay({
               path={pdfPath}
               cwdHint={projectRoot}
               onAskAi={spotMode ? addPdfIssue : askAiFromPdf}
+              onAskAside={spotMode ? undefined : onAskAside}
               askAs={spotMode ? SPOT_PDF_ASK : undefined}
               onBack={onClose}
               onCaptureAgent={spotMode ? undefined : captureToAgent}

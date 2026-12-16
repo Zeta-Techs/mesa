@@ -35,10 +35,26 @@ import {
 } from "../hotkeys";
 import type { TerminalProgress } from "../terminal-notify";
 import { forkChatMessages, forkPreviewCovered, sessionModeTier } from "../chat-handoff";
+import {
+  buildHandoffForkConfirmPrompt,
+  checkSingleWriterGuard,
+  describePermissionTransition,
+  extractHandoffBriefManifest,
+  findAsidePromotionOrigin,
+  formatAsideSourceLabel,
+  formatHandoffSummaryForkDraft,
+  normalizePermissionTier,
+  planForkExecution,
+  recordAsidePromotion,
+  toRelativeBriefPath,
+  type AsideAskSeedRequest,
+  type AsideSourceProvenance,
+} from "../aside-fork-relay";
+import { fileStamp, stampKey } from "../file-watch";
 import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
 import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
-import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
+import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
 import { normalizeWorkMode } from "../work-mode";
@@ -1205,10 +1221,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const openChatSearch = useCallback((id: string) => setChatSearchByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })), []);
   const [chatAsideToggleByTab, setChatAsideToggleByTab] = useState<Record<string, number>>({});
   const [chatAsideStateByTab, setChatAsideStateByTab] = useState<Record<string, AsidePaneSummary>>({});
-  const [chatAsideAskByTab, setChatAsideAskByTab] = useState<
-    Record<string, { text: string; seq: number }>
-  >({});
+  const [chatAsideAskByTab, setChatAsideAskByTab] = useState<Record<string, AsideAskSeedRequest>>({});
   const asideAskSeqRef = useRef(1);
+  const asideReturnToFilesRef = useRef(false);
   const [auxRunRequest, setAuxRunRequest] = useState<{
     name: string;
     command: string;
@@ -1233,9 +1248,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (!tabId) return;
       openRightModule("aside");
       const seq = asideAskSeqRef.current++;
-      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq } }));
+      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq, mode: "ask" } }));
     },
     [openRightModule],
+  );
+  const seedSideChatFromPdf = useCallback(
+    async (tabId: string, text: string, page: number, fileName: string, filePath: string) => {
+      if (!tabId) return;
+      const stamp = stampKey(await fileStamp(filePath, activeCwd));
+      asideReturnToFilesRef.current = true;
+      openRightModule("aside");
+      const seq = asideAskSeqRef.current++;
+      const source: AsideSourceProvenance = { kind: "pdf", label: fileName, filePath, page, excerpt: text, sourceStamp: stamp };
+      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq, mode: "seed", source } }));
+    },
+    [activeCwd, openRightModule],
   );
   const reportChatAsideState = useCallback((id: string, next: AsidePaneSummary) => {
     setChatAsideStateByTab((prev) => {
@@ -2867,189 +2894,107 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   });
   deskWrapRef.current = collabDesk.wrapOutgoingPrompt;
 
-  function relativeBriefPath(filePath: string, cwd: string): string {
-    // Tauri 在 Windows 返回反斜杠（偶尔带 \\?\ 前缀）路径；prompt 中统一用 `/`。
-    // 落在 cwd 内才截成相对路径（方言层比较：Windows 不分大小写），超出时保留原路径
-    const normalize = (value: string) =>
-      normSep(stripVerbatim(value)).replace(/\/+$/, "");
-    const root = normalize(cwd);
-    const target = normalize(filePath);
-    return target !== root && pathWithinDialect(target, root, IS_WINDOWS)
-      ? target.slice(root.length + 1)
-      : target;
-  }
+  const buildActiveWriterSessions = () =>
+    tabs.map((x) => ({
+      id: x.id,
+      cwd: statuses[x.id]?.cwd ?? x.initialCwd,
+      running: Boolean(statuses[x.id]?.running),
+      shell: Boolean(statuses[x.id]?.shell),
+      readonly: Boolean(statuses[x.id]?.readonly ?? x.readonly ?? x.permission === "discuss"),
+      title: statuses[x.id]?.title ?? x.initialTitle,
+    }));
 
-  /** untilText：聊天层「从这里分叉」——简报只取到这条助手回复为止（后端按正文认） */
   async function forkChat(fromTabId = focusedId, untilText?: string) {
     const source = sessionByTab[fromTabId];
     const status = statuses[fromTabId];
     if (!source?.file || !source.sessionId || !source.agentId || !status) return;
     const fromTab = tabs.find((t) => t.id === fromTabId);
     await forkSession(
-      {
-        agentId: source.agentId,
-        sessionId: source.sessionId,
-        file: source.file,
-        title: source.title,
-        cwd: status.cwd,
-        profileId: status.profileId,
-        model: status.model,
-        nativeMode: fromTab?.nativeMode,
-      },
+      { agentId: source.agentId, sessionId: source.sessionId, file: source.file, title: source.title, cwd: status.cwd, profileId: status.profileId, model: status.model, nativeMode: fromTab?.nativeMode, readonly: status.readonly ?? fromTab?.readonly, permission: fromTab?.permission, permissionMode: status.permissionMode },
       untilText,
     );
   }
 
-  /** 把右侧侧边对话升级为新的独立主对话标签：保留同工作目录与连接/模型，把讨论背景填入新标签输入框（不自动发送） */
   function promoteAsideToMain(fromTabId: string, payload: AsidePromotePayload) {
     const fromTab = tabs.find((t) => t.id === fromTabId);
     const st = statuses[fromTabId];
     const cwd = st?.cwd ?? fromTab?.initialCwd ?? undefined;
-    const pickedProf = payload.modelOverride?.profileId
-      ? profiles.find((p) => p.id === payload.modelOverride!.profileId)
-      : undefined;
+    const pickedProf = payload.modelOverride?.profileId ? profiles.find((p) => p.id === payload.modelOverride!.profileId) : undefined;
     const agentId = pickedProf?.agent ?? st?.agentId ?? fromTab?.initialAgentId ?? undefined;
     const profileId = pickedProf?.id ?? st?.profileId ?? fromTab?.initialProfileId ?? undefined;
-    const model = pickedProf
-      ? (payload.modelOverride?.model ?? undefined)
-      : (st?.model ?? fromTab?.initialModel ?? undefined);
+    const model = pickedProf ? (payload.modelOverride?.model ?? undefined) : (st?.model ?? fromTab?.initialModel ?? undefined);
+    const activeWriter = checkSingleWriterGuard({ targetCwd: cwd, sessions: buildActiveWriterSessions(), isWindows: IS_WINDOWS });
     const newId = addTab({
-      cwd,
-      title: payload.title || "侧边对话升级",
-      agentId,
-      profileId,
-      model,
-      autoStart: false,
-      nativeMode: fromTab?.nativeMode,
+      cwd, title: payload.title || "侧边对话升级", agentId, profileId, model, autoStart: false,
+      ...(activeWriter.blocked ? { readonly: true, permission: "discuss" as const } : {}), nativeMode: fromTab?.nativeMode,
     });
+    recordAsidePromotion({
+      promotionId: `ap-${Date.now()}-${newId}`, newTabId: newId, originThreadId: payload.originThreadId ?? "sq-0",
+      originTitle: payload.title || "侧边对话升级", parentAgentId: payload.parentAgentId ?? st?.agentId ?? fromTab?.initialAgentId ?? null,
+      parentSessionId: payload.parentSessionId ?? sessionByTab[fromTabId]?.sessionId ?? null, source: payload.source ?? null,
+      promotedProfileId: profileId ?? null, promotedModel: model ?? null, createdAt: new Date().toISOString(),
+    });
+    const traced = findAsidePromotionOrigin({ newTabId: newId });
+    const permWarn = activeWriter.blocked ? describePermissionTransition(normalizePermissionTier({ readonly: st?.readonly ?? fromTab?.readonly, permission: fromTab?.permission, permissionMode: st?.permissionMode }), "discuss") : null;
+    if (activeWriter.blocked) toast(permWarn || "当前目录已有可写会话运行，新会话已设为只读讨论草稿，避免双写冲突", "info");
+    else if (traced?.source) toast(`已从侧聊独立继续（可回溯来源：${formatAsideSourceLabel(traced.source)}）`, "info");
     setSurfaceModeByTab((prev) => ({ ...prev, [newId]: "chat" }));
-    setChatInsertByTab((prev) => ({
-      ...prev,
-      [newId]: { text: payload.seedText, send: false, token: Date.now() },
-    }));
+    setChatInsertByTab((prev) => ({ ...prev, [newId]: { text: payload.seedText, send: false, token: Date.now() } }));
   }
 
-  /** 分叉的本体：只要会话记录就能分（侧栏 / 对话页 ⋯ 不必先把它开成标签，2026-10-31）。
-   *  整段分叉、这家 CLI 有原生分叉（handoff_targets.nativeFork）：用 CLI 自己的 fork 把整段对话复制成新会话，
-   *  带全部上下文、权限照常，开出来就接着聊（2026-10-31 用户：照 Claude 客户端的 fork）。
-   *  「从这里分叉」（untilText，截到某条回复）或这家没有原生分叉：写到那里为止的简报另开一段同家对话，先出方案。
-   *  两种都在标签认出新会话后登记分叉（record_session_fork），侧栏把它挂在原对话下面 */
   async function forkSession(
     source: {
-      agentId: string;
-      sessionId: string;
-      file: string;
-      title?: string | null;
-      cwd: string;
-      profileId?: string | null;
-      model?: string | null;
-      provider?: string | null;
-      nativeMode?: boolean;
+      agentId: string; sessionId: string; file: string; title?: string | null; cwd: string;
+      profileId?: string | null; model?: string | null; provider?: string | null; nativeMode?: boolean;
+      readonly?: boolean; permission?: "discuss" | "write_tree" | null; permissionMode?: string | null;
     },
     untilText?: string,
   ) {
     setChatBusy(true);
     try {
-      // 先挑连接再写简报：没连接时别在项目里留一份没人读的简报
       const hidden = useAppStore.getState().settings?.hiddenProfiles ?? [];
-      const own = source.profileId
-        ? profiles.find((p) => p.id === source.profileId && p.agent === source.agentId && !hidden.includes(p.id))
-        : undefined;
-      const profileId =
-        own?.id ??
-        pickResumeProfile(profiles, source.agentId, source.provider, null, hidden)?.id ??
-        profiles.find((p) => p.agent === source.agentId)?.id;
-      if (!profileId) {
-        throw new Error(`找不到 ${agentLabel(source.agentId)} 的连接配置，请先在连接页创建或恢复配置`);
-      }
-      const savedConfig =
-        typeof source.nativeMode === "boolean"
-          ? null
-          : await invoke<{ nativeMode?: boolean | null }>("session_resume_config", {
-              agent: source.agentId,
-              sessionId: source.sessionId,
-              filePath: source.file,
-            }).catch(() => null);
-      const inheritedNative =
-        typeof source.nativeMode === "boolean"
-          ? source.nativeMode
-          : typeof savedConfig?.nativeMode === "boolean"
-            ? savedConfig.nativeMode
-            : undefined;
+      const own = source.profileId ? profiles.find((p) => p.id === source.profileId && p.agent === source.agentId && !hidden.includes(p.id)) : undefined;
+      const profileId = own?.id ?? pickResumeProfile(profiles, source.agentId, source.provider, null, hidden)?.id ?? profiles.find((p) => p.agent === source.agentId)?.id;
+      if (!profileId) throw new Error(`找不到 ${agentLabel(source.agentId)} 的连接配置，请先在连接页创建或恢复配置`);
+      const savedConfig = typeof source.nativeMode === "boolean" ? null : await invoke<{ nativeMode?: boolean | null }>("session_resume_config", { agent: source.agentId, sessionId: source.sessionId, filePath: source.file }).catch(() => null);
+      const inheritedNative = typeof source.nativeMode === "boolean" ? source.nativeMode : typeof savedConfig?.nativeMode === "boolean" ? savedConfig.nativeMode : undefined;
       const chosenAcct = profiles.find((p) => p.id === profileId)?.accountType ?? null;
-      const forkWillRunNative =
-        Boolean(inheritedNative ?? true) &&
-        nativeModeAllowed(source.agentId, chosenAcct) &&
-        nativeRuntime(source.agentId);
-      const target = await invoke<HandoffTargetDto[]>("handoff_targets")
-        .then((targets) => targets.find((t) => t.id === source.agentId))
-        .catch(() => undefined);
-      // 纯协议原生模式里只有 Claude 认 --fork-session；ACP 协议各家（CodeBuddy / Grok 等）不吃终端分叉参数，
-      // 走简报分叉既保留原生模式又带完整上下文
-      if (untilText == null && target?.nativeFork && (!forkWillRunNative || source.agentId === "claude-code")) {
+      const forkWillRunNative = Boolean(inheritedNative ?? true) && nativeModeAllowed(source.agentId, chosenAcct) && nativeRuntime(source.agentId);
+      const target = await invoke<HandoffTargetDto[]>("handoff_targets").then((targets) => targets.find((t) => t.id === source.agentId)).catch(() => undefined);
+      const plan = planForkExecution({
+        agentId: source.agentId, agentLabel: agentLabel(source.agentId), untilText, targetNativeFork: target?.nativeFork, forkWillRunNative,
+        cwd: source.cwd, sourcePermission: normalizePermissionTier({ readonly: source.readonly, permission: source.permission, permissionMode: source.permissionMode }),
+        activeSessions: buildActiveWriterSessions(), isWindows: IS_WINDOWS,
+      });
+      if (plan.mode === "native_fork") {
+        if (plan.requiresPreflightConfirm) {
+          const ok = await confirmDialog(`${plan.modeBadge}确认\n\n${plan.warnings.join("\n")}`, { confirmText: "继续创建草稿会话", cancelText: "取消" });
+          if (!ok) return null;
+        }
         const forkTabId = addTab({
-          cwd: source.cwd,
-          // 同 Claude 客户端：分出来的那段先沿用原标题，侧栏挂在原对话下面
-          title: source.title || "分叉的对话",
-          agentId: source.agentId,
-          profileId,
-          model: source.model ?? undefined,
-          forkSessionId: source.sessionId,
-          forkSource: { agent: source.agentId, sessionId: source.sessionId },
-          autoStart: true,
-          nativeMode: inheritedNative,
+          cwd: source.cwd, title: source.title || "分叉的对话", agentId: source.agentId, profileId, model: source.model ?? undefined,
+          forkSessionId: source.sessionId, forkSource: { agent: source.agentId, sessionId: source.sessionId },
+          ...(plan.targetPermission === "discuss" ? { readonly: true, permission: "discuss" as const } : {}), autoStart: plan.autoStart, nativeMode: inheritedNative,
         });
         setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
-        // 分出来的新会话发第一句才落盘（Claude 等），之前聊天层没东西可画、只剩一片空白（2026-10-31 用户实测「黑屏」）：
-        // 先把原对话最近一页摆上，新会话的记录出来就换成它
-        void invoke<ConversationPageDto>("get_session_conversation_page", {
-          agent: source.agentId,
-          filePath: source.file,
-          before: null,
-          around: null,
-        })
-          .then((page) => setForkPreview((prev) => ({ ...prev, [forkTabId]: page.messages })))
-          .catch(() => {});
+        void invoke<ConversationPageDto>("get_session_conversation_page", { agent: source.agentId, filePath: source.file, before: null, around: null })
+          .then((page) => setForkPreview((prev) => ({ ...prev, [forkTabId]: page.messages }))).catch(() => {});
         return forkTabId;
       }
-      const brief = await invoke<{ filePath: string; summary: string }>(
-        "build_handoff_brief",
-        {
-          agent: source.agentId,
-          sessionId: source.sessionId,
-          filePath: source.file,
-          cwd: source.cwd,
-          title: source.title ?? null,
-          targetPath: null,
-          untilText: untilText ?? null,
-        },
-      );
-      await invoke("mark_handoff", {
-        targetAgent: source.agentId,
-        targetCwd: source.cwd,
-        fromAgent: source.agentId,
-        fromSessionId: source.sessionId,
+      const brief = await invoke<{ filePath: string; summary: string }>("build_handoff_brief", {
+        agent: source.agentId, sessionId: source.sessionId, filePath: source.file, cwd: source.cwd, title: source.title ?? null, targetPath: null, untilText: untilText ?? null,
       });
-      const prompt = `读 ${relativeBriefPath(brief.filePath, source.cwd)} 分叉简报，在此基础上继续完成任务`;
-      const promptSupported = target ? target.promptSupported : source.agentId !== "kimi";
+      const briefRelPath = toRelativeBriefPath(brief.filePath, source.cwd, IS_WINDOWS);
+      const manifest = extractHandoffBriefManifest(brief.summary);
+      if (!(await confirmDialog(buildHandoffForkConfirmPrompt(plan, manifest), { confirmText: "新开摘要会话", cancelText: "取消" }))) return null;
+      await invoke("mark_handoff", { targetAgent: source.agentId, targetCwd: source.cwd, fromAgent: source.agentId, fromSessionId: source.sessionId });
+      const draft = formatHandoffSummaryForkDraft({ briefRelPath, sourceTitle: source.title, manifest });
       const forkTabId = addTab({
-        cwd: source.cwd,
-        title: `分叉 · ${source.title || "当前对话"}`,
-        agentId: source.agentId,
-        profileId,
-        model: source.model ?? undefined,
-        initialPrompt: prompt,
-        readonly: true,
-        permission: "discuss",
-        forkSource: { agent: source.agentId, sessionId: source.sessionId },
-        autoStart: true,
-        nativeMode: inheritedNative,
+        cwd: source.cwd, title: `依据交接摘要新开 · ${source.title || "当前对话"}`, agentId: source.agentId, profileId, model: source.model ?? undefined,
+        readonly: true, permission: "discuss", forkSource: { agent: source.agentId, sessionId: source.sessionId }, autoStart: false, nativeMode: inheritedNative,
       });
-      // 不支持启动注入的 CLI（终端模式 Kimi）落到终端等输入框就绪自动写；纯协议原生模式经通道发，直接落聊天页
-      setSurfaceModeByTab((prev) => ({
-        ...prev,
-        [forkTabId]: forkWillRunNative || promptSupported !== false ? "chat" : "terminal",
-      }));
+      setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
+      setChatInsertByTab((prev) => ({ ...prev, [forkTabId]: { text: draft, send: false, token: Date.now() } }));
       return forkTabId;
     } catch (e) {
       void alertDialog(`分叉失败：${String(e)}`);
@@ -5623,9 +5568,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         }
                         asideAskRequest={chatAsideAskByTab[t.id] ?? null}
                         onAsideRequestOpen={() => openRightModule("aside")}
-                        onAsideRequestClose={closeRightPanel}
+                        onAsideRequestClose={() => { if (asideReturnToFilesRef.current && preview) { asideReturnToFilesRef.current = false; openRightModule("files"); } else closeRightPanel(); }}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         onAsidePromoteToMain={(payload) => promoteAsideToMain(t.id, payload)}
+                        onAsideJumpToSource={(src) => { if (src.filePath) { asideReturnToFilesRef.current = false; openPreview(src.filePath, src.label, previewRoot(src.filePath, activeCwd, IS_WINDOWS)); openRightModule("files"); } }}
                         compareSlot={!inReader && !splitActive ? (chatCompareSlots[t.id] ?? null) : null}
                         onCompareRequestOpen={!inReader && !splitActive ? () => openRightModule("compare") : undefined}
                         onCompareCountChange={(n) => reportChatCompareCount(t.id, n)}
@@ -6352,6 +6298,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 cwdHint={previewEffectiveRoot}
                                 maxFitMultiplier={1.5}
                                 onAskAi={askAiFromPdf}
+                                onAskAside={focusedId && focusedSurfaceMode === "chat" ? (txt, pg, fn, fp) => void seedSideChatFromPdf(focusedId, txt, pg, fn, fp) : undefined}
                                 chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                                 onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
                                 onOrganize={organizePdfExcerpt}
@@ -6876,6 +6823,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             spotCheck={reader.spotCheck ?? null}
             onSpotSend={sendSpotCheck}
             onSpotAllClear={clearSpotCheck}
+            onAskAside={readerTabId ? (txt, pg, fn, fp) => void seedSideChatFromPdf(readerTabId, txt, pg, fn, fp) : undefined}
           />
         </Suspense>
       )}
