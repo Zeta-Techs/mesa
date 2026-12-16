@@ -142,8 +142,9 @@ export function isThrowawayTab(
   tab: { resumeSessionId?: string | null; reuseKey?: string; preview?: boolean },
   status: { alive?: boolean; running?: boolean; sessionId?: string | null } | null | undefined,
   hasDraft: boolean,
+  hasQueued = false,
 ): boolean {
-  if (hasDraft || status?.alive || status?.running) return false;
+  if (hasDraft || hasQueued || status?.alive || status?.running) return false;
   if (tab.preview && tab.resumeSessionId) return true;
   return isNewChatKey(tab.reuseKey) && isBlankChatTab(tab, status);
 }

@@ -17,6 +17,16 @@ export interface RailSearchChat<T> {
   folder: string;
   updatedAt: string | null;
   state?: RunCaretState | null;
+  /** 是否置顶（跨项目置顶或项目内置顶） */
+  pinned?: boolean;
+  /** 是否已归档会话 */
+  archived?: boolean;
+  /** 待发队列消息数 */
+  queuedCount?: number;
+  /** 待发队列是否已暂停 */
+  queuePaused?: boolean;
+  /** 是否处于已停止/中断未完态 */
+  stopped?: boolean;
   data: T;
 }
 
@@ -27,7 +37,15 @@ export interface RailSearchProject<T> {
   data: T;
 }
 
-export type RailSearchFilter = "all" | "working" | "confirm" | "unread";
+export type RailSearchFilter =
+  | "all"
+  | "working"
+  | "confirm"
+  | "queued"
+  | "stopped"
+  | "pinned"
+  | "archived"
+  | "unread";
 
 export type RailSearchHit<C, P> =
   | { kind: "chat"; item: RailSearchChat<C> }
@@ -50,18 +68,40 @@ function byRecent<C>(a: RailSearchChat<C>, b: RailSearchChat<C>): number {
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
+function matchesChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, hasQuery: boolean): boolean {
+  const isArchived = Boolean(c.archived);
+  switch (filter) {
+    case "archived":
+      return isArchived;
+    case "all":
+      // 无关键词默认列日常最近未归档对话；输入关键词时一并允许跨项目搜出已归档对话
+      return hasQuery ? true : !isArchived;
+    case "pinned":
+      return !isArchived && Boolean(c.pinned);
+    case "queued":
+      return !isArchived && (c.queuedCount ?? 0) > 0;
+    case "stopped":
+      return !isArchived && Boolean(c.stopped || ((c.queuedCount ?? 0) > 0 && c.queuePaused));
+    case "working":
+    case "confirm":
+    case "unread":
+      return !isArchived && c.state === filter;
+  }
+}
+
 export function railSearch<C, P>(
   chats: readonly RailSearchChat<C>[],
   projects: readonly RailSearchProject<P>[],
   query: string,
   filter: RailSearchFilter = "all",
 ): RailSearchHit<C, P>[] {
-  const seen = new Set<string>();
-  const unique = chats.filter((c) =>
-    (filter === "all" || c.state === filter) && !seen.has(c.key) && (seen.add(c.key), true),
-  );
   const tokens = tokensOf(query);
-  if (tokens.length === 0) {
+  const hasQuery = tokens.length > 0;
+  const seen = new Set<string>();
+  const unique = chats.filter(
+    (c) => matchesChatFilter(c, filter, hasQuery) && !seen.has(c.key) && (seen.add(c.key), true),
+  );
+  if (!hasQuery) {
     return [...unique]
       .sort(byRecent)
       .slice(0, RAIL_SEARCH_RECENT)
@@ -75,9 +115,13 @@ export function railSearch<C, P>(
     .map(({ p }) => ({ kind: "project" as const, item: p }));
   const chatHits = unique
     .filter((c) => matchesAll([c.fullTitle, c.folder], tokens))
-    // 标题里就命中的排在只有文件夹名命中的前面，同档按最近
-    .map((c) => ({ c, byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1 }))
-    .sort((a, b) => a.byTitle - b.byTitle || byRecent(a.c, b.c))
+    // 未归档排在已归档前面，标题命中排在仅文件夹命中前面，同档按最近
+    .map((c) => ({
+      c,
+      byArchived: c.archived ? 1 : 0,
+      byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1,
+    }))
+    .sort((a, b) => a.byArchived - b.byArchived || a.byTitle - b.byTitle || byRecent(a.c, b.c))
     .slice(0, RAIL_SEARCH_MAX_CHATS)
     .map(({ c }) => ({ kind: "chat" as const, item: c }));
   return [...projectHits, ...chatHits];

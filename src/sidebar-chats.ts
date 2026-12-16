@@ -479,6 +479,11 @@ export interface ChatRunInput {
   attention: "done" | "working" | "confirm" | null;
   /** 分叉标签的原会话 id（run-overview forkOf） */
   forkOf?: string | null;
+  /** 待发队列条数与暂停态（R20） */
+  queuedCount?: number;
+  queuePaused?: boolean;
+  cutOff?: boolean;
+  inSplitView?: boolean;
 }
 
 /** 行尾的运行状态光标（run-caret.ts）；null = 没开着 */
@@ -708,10 +713,11 @@ export function openTabRows(input: {
     const reader = (r.reuseKey ?? "").startsWith("reader:");
     if (reader && input.showReader && !input.showReader(input.folderOf(r.cwd))) continue;
     const main = r.reuseKey?.startsWith("project-main:");
-    if (!main && !r.running && !r.shell && r.tabId !== input.focusedTabId) continue;
+    const hasPendingQueue = (r.queuedCount ?? 0) > 0;
+    if (!main && !r.running && !r.shell && !hasPendingQueue && !r.cutOff && r.tabId !== input.focusedTabId) continue;
     const step = r.shell ? null : openTabStep(r.railStep, r.reuseKey);
     if (step && input.showSteps && !input.showSteps(input.folderOf(r.cwd))) continue;
-    const kind: OpenTabKind = r.shell ? "terminal" : r.running || r.sessionId ? "chat" : "new";
+    const kind: OpenTabKind = r.shell ? "terminal" : r.running || r.sessionId || hasPendingQueue || r.cutOff ? "chat" : "new";
     const title = r.title.trim();
     const label = main
       ? "主对话"

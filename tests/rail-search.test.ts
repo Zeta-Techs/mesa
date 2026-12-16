@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RAIL_SEARCH_RECENT, railSearch, type RailSearchChat, type RailSearchProject } from "../src/rail-search.ts";
+import {
+  deriveSessionExecutionState,
+  describeSessionArchiveImpact,
+  planCloseViewOutcome,
+} from "../src/session-tree-queue.ts";
 
 const chat = (key: string, title: string, folder: string, updatedAt: string | null): RailSearchChat<null> => ({
   key,
@@ -77,4 +82,76 @@ test("状态筛选与关键词同时生效；状态筛选不混入项目，未�
   assert.deepEqual(railSearch(list, PROJECTS, "ccode", "unread").map((h) => h.item.key), ["c"]);
   assert.deepEqual(railSearch(list, PROJECTS, "动画", "unread"), []);
   assert.equal(railSearch(list, PROJECTS, "", "all").length, 4);
+});
+
+test("R20 (V20A / V20B)：会话搜索覆盖置顶、已归档、待发、已停、等确认与运行中筛选，且关闭视图与停止执行、归档严格分离", () => {
+  const rich: RailSearchChat<null>[] = [
+    { ...CHATS[0], state: "working", queuedCount: 2 },
+    { ...CHATS[1], state: "confirm", pinned: true },
+    { ...CHATS[2], queuedCount: 1, queuePaused: true, stopped: true },
+    { ...CHATS[3], archived: true },
+  ];
+
+  // 默认无关键词「全部」不混入已归档噪音；有关键词时跨项目搜出未归档在前、已归档在后
+  assert.deepEqual(railSearch(rich, PROJECTS, "", "all").map((h) => h.item.key), ["b", "c", "a"]);
+  assert.deepEqual(railSearch(rich, [], "整理数据", "all").map((h) => h.item.key), ["d"]);
+  assert.deepEqual(railSearch(rich, PROJECTS, "", "archived").map((h) => h.item.key), ["d"]);
+  assert.deepEqual(railSearch(rich, PROJECTS, "", "pinned").map((h) => h.item.key), ["b"]);
+  assert.deepEqual(railSearch(rich, PROJECTS, "", "queued").map((h) => h.item.key), ["c", "a"]);
+  assert.deepEqual(railSearch(rich, PROJECTS, "", "stopped").map((h) => h.item.key), ["c"]);
+
+  // 状态派生：正在执行与待发并存不混淆；停止后标「已停 + 待发 N」；等确认独立标出
+  const busyQueued = deriveSessionExecutionState({
+    running: true,
+    shell: false,
+    attention: "working",
+    queuedCount: 2,
+    queuePaused: false,
+  });
+  assert.deepEqual(busyQueued.badges.map((b) => b.label), ["正在执行", "待发 2"]);
+
+  const stoppedQueued = deriveSessionExecutionState({
+    running: false,
+    shell: true,
+    attention: null,
+    queuedCount: 1,
+    queuePaused: true,
+  });
+  assert.deepEqual(stoppedQueued.badges.map((b) => b.label), ["已停", "待发 1"]);
+
+  const waitingConfirm = deriveSessionExecutionState({
+    running: true,
+    shell: false,
+    attention: "confirm",
+    queuedCount: 0,
+  });
+  assert.deepEqual(waitingConfirm.badges.map((b) => b.label), ["等确认"]);
+
+  // 关闭视图绝不停止后台执行或丢弃待发队列；归档在有运行/待确认/待发时明确列出影响
+  assert.deepEqual(
+    planCloseViewOutcome({ inSplitView: true, isRunning: true, hasPendingQueue: true, hasDraft: false }),
+    { action: "detach_split_pane", stopsExecution: false, discardsQueue: false },
+  );
+  assert.deepEqual(
+    planCloseViewOutcome({ inSplitView: false, isRunning: true, hasPendingQueue: false, hasDraft: false }),
+    { action: "leave_active_view_keep_background", stopsExecution: false, discardsQueue: false },
+  );
+  assert.deepEqual(
+    planCloseViewOutcome({ inSplitView: false, isRunning: false, hasPendingQueue: false, hasDraft: false }),
+    { action: "close_idle_tab", stopsExecution: false, discardsQueue: false },
+  );
+  assert.equal(
+    describeSessionArchiveImpact({ title: "空闲旧对话", running: false, awaitingConfirm: false, queuedCount: 0 }),
+    null,
+  );
+  const impact = describeSessionArchiveImpact({
+    title: "表2核查",
+    running: true,
+    awaitingConfirm: false,
+    queuedCount: 2,
+    hasDraft: true,
+  });
+  assert.match(impact ?? "", /AI 正在执行/);
+  assert.match(impact ?? "", /2 条待发消息/);
+  assert.match(impact ?? "", /未发送的草稿/);
 });

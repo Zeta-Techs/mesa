@@ -121,7 +121,14 @@ export default function RailSearchPalette<C, P>({
       </div>
       <div role="group" aria-label="对话状态筛选" className="-ml-2.5 flex shrink-0 flex-wrap gap-1 py-2">
         {([
-          ["all", "全部"], ["working", "运行中"], ["confirm", "等确认"], ["unread", "未读"],
+          ["all", "全部"],
+          ["working", "运行中"],
+          ["confirm", "等确认"],
+          ["queued", "待发"],
+          ["stopped", "已停"],
+          ["pinned", "置顶"],
+          ["archived", "已归档"],
+          ["unread", "未读"],
         ] as const).map(([value, label]) => (
           <button
             key={value}
@@ -130,7 +137,9 @@ export default function RailSearchPalette<C, P>({
             onClick={() => { setFilter(value); setIndex(0); inputRef.current?.focus(); }}
             className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs ${filter === value ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover"}`}
           >
-            {value !== "all" && <RunCaret state={value} decorative />}
+            {(value === "working" || value === "confirm" || value === "unread") && (
+              <RunCaret state={value} decorative />
+            )}
             <span className="text-xs">{label}</span>
           </button>
         ))}
@@ -176,6 +185,30 @@ export default function RailSearchPalette<C, P>({
                 />
                 <span className="min-w-0 shrink truncate text-sm">{title}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-l4">{sub}</span>
+                {hit.kind === "chat" && (
+                  <span className="flex shrink-0 items-center gap-1">
+                    {hit.item.state === "confirm" && (
+                      <span className="rounded bg-warn-text/15 px-1.5 py-0.5 text-micro text-warn-text">等确认</span>
+                    )}
+                    {hit.item.state === "working" && (
+                      <span className="rounded bg-ok-text/15 px-1.5 py-0.5 text-micro text-ok-text">正在执行</span>
+                    )}
+                    {Boolean(hit.item.stopped || ((hit.item.queuedCount ?? 0) > 0 && hit.item.queuePaused)) && (
+                      <span className="rounded bg-hover px-1.5 py-0.5 text-micro text-l3">已停</span>
+                    )}
+                    {(hit.item.queuedCount ?? 0) > 0 && (
+                      <span className="rounded bg-cta/15 px-1.5 py-0.5 text-micro text-cta-pill-text">
+                        待发 {hit.item.queuedCount}
+                      </span>
+                    )}
+                    {hit.item.pinned && (
+                      <span className="rounded bg-hover px-1.5 py-0.5 text-micro text-l3">置顶</span>
+                    )}
+                    {hit.item.archived && (
+                      <span className="rounded bg-hover px-1.5 py-0.5 text-micro text-l4">已归档</span>
+                    )}
+                  </span>
+                )}
                 {selected ? (
                   <CornerDownLeft size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
                 ) : (

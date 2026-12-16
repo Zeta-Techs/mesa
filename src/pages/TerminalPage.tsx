@@ -142,6 +142,8 @@ import type { ImageStageMode } from "../chat-image";
 import { CROSS_REVIEW_KEY_PREFIX, crossReviewDoneText } from "../cross-review";
 import type { ChecksDto } from "../research-checks";
 import { EXITED_GRACE_MS, exitedCollectPass, idleStopPass, isExitedAgentTab } from "../idle-stop";
+import { hasPendingAcpQueue } from "../acp-queue";
+import { buildProtectedTabSet, planCloseViewOutcome, salvageUnrecoverableQueueToDraft, sameSessionLinkReport, subscribeSessionLifecycleAction } from "../session-tree-queue";
 import { closeAsksFirst } from "../run-caret";
 import { runLayout } from "../run-layout";
 import { sidebarChatTitle, type RailStep } from "../sidebar-chats";
@@ -2020,53 +2022,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }
 
+  const sessionByTabRef = useRef(sessionByTab);
+  sessionByTabRef.current = sessionByTab;
   const reportSession = useCallback((id: string, s: SessionLinkState) => {
-    setSessionByTab((prev) => {
-      const cur = prev[id];
-      if (
-        cur &&
-        cur.file === s.file &&
-        cur.sessionId === s.sessionId &&
-        cur.title === s.title &&
-        cur.agentId === s.agentId &&
-        cur.state === s.state &&
-        cur.sync === s.sync &&
-        cur.conv === s.conv &&
-        cur.checkpoints === s.checkpoints &&
-        cur.pendingReply === s.pendingReply &&
-        cur.convCursor === s.convCursor &&
-        cur.loadingOlder === s.loadingOlder &&
-        cur.confirmDetail === s.confirmDetail &&
-        cur.trustPrompt === s.trustPrompt &&
-        cur.menuPrompt === s.menuPrompt &&
-        cur.liveReply === s.liveReply &&
-        cur.liveReplySource === s.liveReplySource &&
-        cur.liveReplyStyled === s.liveReplyStyled &&
-        cur.liveTokens === s.liveTokens &&
-        cur.liveThinking === s.liveThinking &&
-        cur.promptSuggestion === s.promptSuggestion &&
-        cur.tuiPanel === s.tuiPanel &&
-        cur.tuiNotice === s.tuiNotice &&
-        cur.waitScreen === s.waitScreen &&
-        cur.firstRunNote === s.firstRunNote &&
-        cur.launchFailure === s.launchFailure &&
-        cur.launchBlock === s.launchBlock &&
-        cur.specialScreen === s.specialScreen &&
-        cur.connIssue === s.connIssue &&
-        cur.grokLoginStuck === s.grokLoginStuck &&
-        cur.ptyQuiet === s.ptyQuiet &&
-        cur.stalled === s.stalled &&
-        cur.launchPick === s.launchPick &&
-        // 换 Agent 选中的接力目标：不比它，选了之后输入框上方那行和模型芯片要等别的字段变（发第一句）才刷新
-        cur.relay === s.relay &&
-        cur.skills === s.skills &&
-        cur.mcps === s.mcps &&
-        cur.channel === s.channel
-      ) {
-        return prev;
-      }
-      return { ...prev, [id]: s };
-    });
+    setSessionByTab((prev) => (sameSessionLinkReport(prev[id], s) ? prev : { ...prev, [id]: s }));
   }, []);
 
   /** 成功拉起新 PTY 后，占位标签转为普通运行标签。 */
@@ -4333,6 +4292,26 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const ok = await confirmDialog(formatTabCloseWarning(reasons), { danger: true });
       if (!ok) return;
     }
+    const tab = tabsRef.current.find((t) => t.id === id);
+    const effectiveSessionId = link?.sessionId ?? s?.sessionId ?? tab?.resumeSessionId ?? null;
+    const queuedItems = link?.acpQueue?.items ?? [];
+    if (queuedItems.length > 0 && !effectiveSessionId) {
+      const saveAsDraft = await confirmDialog(
+        `这段新对话尚未生成可恢复的会话记录，关闭后原队列无法按会话找回。\n\n要把这 ${queuedItems.length} 条待发消息保存为输入草稿吗？`,
+        { confirmText: "保存为草稿", cancelText: "放弃并关闭" },
+      );
+      if (saveAsDraft) {
+        const remaining = tabsRef.current.filter((t) => t.id !== id);
+        const fallback = remaining[remaining.length - 1];
+        const merged = salvageUnrecoverableQueueToDraft({
+          targetTabId: fallback?.id ?? null,
+          targetSessionId: fallback ? (sessionByTabRef.current[fallback.id]?.sessionId ?? statusesRef.current[fallback.id]?.sessionId ?? fallback.resumeSessionId ?? null) : null,
+          projectRoot: s?.cwd ?? tab?.initialCwd ?? resolvedProjectRoot,
+          items: queuedItems,
+        });
+        if (fallback && merged) prefillToTab(fallback.id, merged);
+      }
+    }
     void invoke("drop_terminal_replay", { tabId: id }).catch(() => {});
     doCloseTab(id);
   }
@@ -4451,7 +4430,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       !extraPaneIds.includes(id) &&
       !collabDesk.memberPaneIds.includes(id) &&
       !tab.reuseKey?.startsWith("project-main:") &&
-      isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
+      isThrowawayTab(
+        tab,
+        statusesRef.current[id],
+        Boolean(draftByTabRef.current[id]),
+        hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue),
+      )
     ) {
       if (tab.preview && tab.resumeSessionId) {
         previewLruRef.current = [id, ...previewLruRef.current.filter((x) => x !== id)];
@@ -4466,6 +4450,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               tabs.find((t) => t.id === x) ?? {},
               statusesRef.current[x],
               Boolean(draftByTabRef.current[x]),
+              hasPendingAcpQueue(sessionByTabRef.current[x]?.acpQueue),
             ),
         );
         const PREVIEW_WARM_CAP = 4;
@@ -4485,6 +4470,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       !extraPaneIds.includes(id) &&
       !collabDesk.memberPaneIds.includes(id) &&
       !draftByTabRef.current[id] &&
+      !hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue) &&
       isExitedAgentTab(tab, statusesRef.current[id]) &&
       Date.now() - (exitedSinceRef.current[id] ?? Date.now()) >= EXITED_GRACE_MS
     ) {
@@ -4529,6 +4515,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         extraPaneIdsRef.current.includes(id) ||
         deskMembersRef.current.includes(id) ||
         draftByTabRef.current[id] ||
+        hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue) ||
         !isExitedAgentTab(tab, statusesRef.current[id])
       )
         return;
@@ -4555,13 +4542,37 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeTabReq]);
 
+  useEffect(() => subscribeSessionLifecycleAction((req) => {
+    if (!tabsRef.current.some((t) => t.id === req.tabId)) return;
+    if (req.kind === "stop_execution") { tabActionsRef.current.get(req.tabId)?.stop(); return; }
+    const st = statusesRef.current[req.tabId];
+    const decision = planCloseViewOutcome({
+      inSplitView: extraPaneIdsRef.current.includes(req.tabId),
+      isRunning: Boolean(st?.running && !st?.shell),
+      hasPendingQueue: hasPendingAcpQueue(sessionByTabRef.current[req.tabId]?.acpQueue),
+      hasDraft: Boolean(draftByTabRef.current[req.tabId]),
+    });
+    if (decision.action === "detach_split_pane") {
+      setExtraPaneIds((prev) => prev.filter((x) => x !== req.tabId));
+      if (focusedIdRef.current === req.tabId) setFocusedPaneId(activeIdRef.current);
+    } else if (decision.action === "leave_active_view_keep_background") {
+      const other = tabsRef.current.find((t) => t.id !== req.tabId);
+      if (other) activateTabRef.current(other.id);
+      else {
+        const blank: Tab = { id: crypto.randomUUID(), skipSeed: true, nativeMode: openSurfaceDefault(useAppStore.getState().settings?.openSurface) === "chat" };
+        setTabs((prev) => [...prev, blank]); setActiveId(blank.id);
+      }
+    } else doCloseTabRef.current(req.tabId);
+  }), []);
+
   // 空闲对话的后台进程自动收（idle-stop.ts）：回完话、你也没在看的普通对话，空闲满 30 分钟停掉进程、收掉标签，
   // 记录还在侧栏，再点开发一句就接回。每分钟看一次，一次收一个（doCloseTab 读当次渲染的 tabs，连收会互相覆盖）
   const idleSinceRef = useRef<Record<string, number>>({});
   const idleTickRef = useRef<() => void>(() => {});
   idleTickRef.current = () => {
-    const kept = new Set<string>([activeId, ...extraPaneIds, ...collabDesk.memberPaneIds]);
-    for (const [id, has] of Object.entries(draftByTabRef.current)) if (has) kept.add(id);
+    const queueByTab: Record<string, SessionLinkState["acpQueue"] | undefined> = {};
+    for (const [id, snap] of Object.entries(sessionByTabRef.current)) queueByTab[id] = snap?.acpQueue;
+    const kept = buildProtectedTabSet({ activeId, extraPaneIds, collabMemberIds: collabDesk.memberPaneIds, draftByTab: draftByTabRef.current, queueByTab });
     const { since, stop } = idleStopPass({
       tabs,
       statuses,
@@ -4820,15 +4831,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     });
   };
   const blockerSig = tabs.map((t) => JSON.stringify(blockerOf(t))).join("\u0002");
+  const queueSig = tabs.map((t) => `${sessionByTab[t.id]?.acpQueue?.items.length ?? 0}:${sessionByTab[t.id]?.acpQueue?.paused ? 1 : 0}:${extraPaneIds.includes(t.id) ? 1 : 0}`).join("\u0002");
   const runInputs: RunOverviewInput[] = useMemo(
     () =>
       tabs.map((t) => {
         const input = tabRunInput(t, statuses[t.id]);
         const blocker = blockerOf(t);
-        return blocker ? { ...input, blocker } : input;
+        const q = sessionByTab[t.id]?.acpQueue;
+        const queuedCount = q?.items.length ?? 0;
+        return {
+          ...input,
+          ...(blocker ? { blocker } : {}),
+          ...(queuedCount > 0 ? { queuedCount, queuePaused: Boolean(q?.paused) } : {}),
+          ...(t.cutOff ? { cutOff: true } : {}),
+          ...(extraPaneIds.includes(t.id) ? { inSplitView: true } : {}),
+        };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tabs, statuses, blockerSig],
+    [tabs, statuses, blockerSig, queueSig],
   );
   useEffect(() => {
     setTerminalRunInputs(runInputs);

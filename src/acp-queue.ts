@@ -7,6 +7,7 @@
 
 import { docPathFromLine, imagePathFromLine, labeledImageFromLine } from "./chat-image.ts";
 import { splitImageGenDirective } from "./chat-image-gen.ts";
+import { pathKey } from "./path-utils.ts";
 
 /** 当前实时通道是否启用 Mesa 侧可编辑 / 可撤回排队队列 */
 export function supportsMesaQueue(
@@ -55,6 +56,260 @@ export function emptyAcpQueue(): AcpQueueState {
     sendingNowId: null,
     editingId: null,
   };
+}
+
+/** 队列中是否存在待保护状态（排队消息、已暂停待发、正在原地编辑或正在等待打断后立即发送） */
+export function hasPendingAcpQueue(state: AcpQueueState | null | undefined): boolean {
+  if (!state) return false;
+  return (
+    state.items.length > 0 ||
+    state.sendingNowId !== null ||
+    state.editingId !== null
+  );
+}
+
+/** 待发队列绑定的唯一会话归属身份：防跨项目、跨会话或恢复状态未知时误补发 */
+export interface AcpQueueOwner {
+  projectKey: string;
+  agentId: string;
+  sessionId: string | null;
+  tabId: string;
+}
+
+export interface KeyValueStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+export const ACP_QUEUE_STORAGE_KEY = "ccode.acpQueue.v1";
+const ACP_QUEUE_STORAGE_CAP = 64;
+
+interface PersistedBoundAcpQueueRecord {
+  owner: AcpQueueOwner;
+  state: AcpQueueState;
+  dispatchedIds: string[];
+  updatedAt: number;
+}
+
+function normalizeQueueProjectKey(raw: string | null | undefined, isWindows = false): string {
+  const trimmed = (raw ?? "").trim();
+  return trimmed ? pathKey(trimmed, isWindows) : "scratch";
+}
+
+export function buildAcpQueueBindingKey(owner: AcpQueueOwner, isWindows = false): string {
+  const proj = normalizeQueueProjectKey(owner.projectKey, isWindows);
+  const agent = (owner.agentId || "unknown").trim().toLowerCase();
+  const sid = owner.sessionId?.trim();
+  return sid
+    ? `${proj}\n${agent}\nsession:${sid}`
+    : `${proj}\n${agent}\ntab:${owner.tabId}`;
+}
+
+function readPersistedQueueMap(
+  storage: KeyValueStorageLike | null | undefined,
+): Record<string, PersistedBoundAcpQueueRecord> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(ACP_QUEUE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, PersistedBoundAcpQueueRecord>;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedQueueMap(
+  storage: KeyValueStorageLike | null | undefined,
+  map: Record<string, PersistedBoundAcpQueueRecord>,
+): void {
+  if (!storage) return;
+  try {
+    const entries = Object.entries(map);
+    if (entries.length === 0) {
+      if (storage.removeItem) storage.removeItem(ACP_QUEUE_STORAGE_KEY);
+      else storage.setItem(ACP_QUEUE_STORAGE_KEY, "{}");
+      return;
+    }
+    const trimmed = entries
+      .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+      .slice(0, ACP_QUEUE_STORAGE_CAP);
+    storage.setItem(ACP_QUEUE_STORAGE_KEY, JSON.stringify(Object.fromEntries(trimmed)));
+  } catch {
+    /* localStorage 配额满或不可写时退回当前内存态 */
+  }
+}
+
+/** 持久化当前会话绑定的发送队列；队列清空后移除对应槽位，避免残留陈旧记录 */
+export function persistBoundAcpQueue(
+  storage: KeyValueStorageLike | null | undefined,
+  owner: AcpQueueOwner,
+  state: AcpQueueState,
+  dispatchedIds: ReadonlySet<string> | readonly string[] = [],
+  isWindows = false,
+  now = Date.now(),
+): void {
+  if (!storage) return;
+  const key = buildAcpQueueBindingKey(owner, isWindows);
+  const map = readPersistedQueueMap(storage);
+  if (!hasPendingAcpQueue(state)) {
+    if (key in map) {
+      delete map[key];
+      writePersistedQueueMap(storage, map);
+    }
+    return;
+  }
+  const normalizedDispatched = Array.from(dispatchedIds).slice(-64);
+  map[key] = {
+    owner: {
+      projectKey: normalizeQueueProjectKey(owner.projectKey, isWindows),
+      agentId: owner.agentId,
+      sessionId: owner.sessionId?.trim() || null,
+      tabId: owner.tabId,
+    },
+    state: {
+      items: state.items.map((item) => ({ id: item.id, text: item.text, createdAt: item.createdAt })),
+      paused: state.paused,
+      sendingNowId: state.sendingNowId,
+      editingId: state.editingId,
+    },
+    dispatchedIds: normalizedDispatched,
+    updatedAt: now,
+  };
+  writePersistedQueueMap(storage, map);
+}
+
+/** 新建会话首次落盘拿到真实 sessionId 时，将同标签队列绑定从 tabId 迁至 sessionId，不跨项目不串会话 */
+export function promoteAcpQueueBindingToSession(
+  storage: KeyValueStorageLike | null | undefined,
+  prevOwner: AcpQueueOwner,
+  sessionId: string,
+  isWindows = false,
+): AcpQueueOwner {
+  const sid = sessionId.trim();
+  const nextOwner: AcpQueueOwner = { ...prevOwner, sessionId: sid || null };
+  if (!storage || !sid || prevOwner.sessionId?.trim() === sid) return nextOwner;
+  const oldKey = buildAcpQueueBindingKey({ ...prevOwner, sessionId: null }, isWindows);
+  const newKey = buildAcpQueueBindingKey(nextOwner, isWindows);
+  if (oldKey === newKey) return nextOwner;
+  const map = readPersistedQueueMap(storage);
+  const rec = map[oldKey];
+  if (!rec) return nextOwner;
+  delete map[oldKey];
+  map[newKey] = { ...rec, owner: { ...rec.owner, sessionId: sid } };
+  writePersistedQueueMap(storage, map);
+  return nextOwner;
+}
+
+export type AcpQueueHydrateReason = "switch_return" | "restart" | "stop" | "unknown_recovery";
+
+/**
+ * 按精确归属身份水合待发队列：
+ * - `switch_return`（同一运行期切项目后回来）：完整恢复原排队/编辑/暂停状态与已发送去重集；
+ * - `restart` / `stop` / `unknown_recovery`（重启、手动停止或恢复未知）：无 sessionId 的临时标签绝不跨重启盲绑；
+ *   有明确 sessionId 的会话强制置 `paused: true`，必须由用户确认后才发送，绝不自动补发。
+ */
+export function hydrateBoundAcpQueue(
+  storage: KeyValueStorageLike | null | undefined,
+  owner: AcpQueueOwner,
+  opts?: { reason?: AcpQueueHydrateReason; isWindows?: boolean },
+): { state: AcpQueueState; dispatchedIds: string[]; boundOwner: AcpQueueOwner | null } {
+  const reason = opts?.reason ?? "restart";
+  const isWindows = opts?.isWindows ?? false;
+  if (!storage) return { state: emptyAcpQueue(), dispatchedIds: [], boundOwner: null };
+  if (reason !== "switch_return" && !owner.sessionId?.trim()) {
+    return { state: emptyAcpQueue(), dispatchedIds: [], boundOwner: null };
+  }
+  const key = buildAcpQueueBindingKey(owner, isWindows);
+  const rec = readPersistedQueueMap(storage)[key];
+  if (!rec || !Array.isArray(rec.state?.items) || rec.state.items.length === 0) {
+    return { state: emptyAcpQueue(), dispatchedIds: [], boundOwner: null };
+  }
+  const dispatchedSet = new Set(Array.isArray(rec.dispatchedIds) ? rec.dispatchedIds : []);
+  const remaining = rec.state.items.filter((item) => item && typeof item.id === "string" && !dispatchedSet.has(item.id));
+  if (remaining.length === 0) {
+    return { state: emptyAcpQueue(), dispatchedIds: [...dispatchedSet], boundOwner: rec.owner };
+  }
+  const forcePause = reason !== "switch_return";
+  return {
+    state: {
+      items: remaining,
+      paused: forcePause ? true : Boolean(rec.state.paused),
+      sendingNowId: forcePause ? null : rec.state.sendingNowId ?? null,
+      editingId: forcePause ? null : rec.state.editingId ?? null,
+    },
+    dispatchedIds: [...dispatchedSet],
+    boundOwner: rec.owner,
+  };
+}
+
+/**
+ * 出队发送前的硬性归属与恢复确定性校验（V20B）：
+ * 停止、恢复未知、切换了项目/Agent 或当前会话 ID 与入队归属不一致时一律阻断出队，绝不向其他会话补发。
+ */
+export function canDrainBoundAcpQueue(
+  boundOwner: AcpQueueOwner | null | undefined,
+  target: {
+    projectKey: string;
+    agentId: string;
+    sessionId: string | null;
+    tabId: string;
+    recoveryStatus?: "verified" | "unknown" | "stopped";
+  },
+  isWindows = false,
+): { allowed: true } | { allowed: false; reason: string } {
+  if (!boundOwner) return { allowed: false, reason: "missing_owner" };
+  if (target.recoveryStatus === "unknown" || target.recoveryStatus === "stopped") {
+    return { allowed: false, reason: `recovery_${target.recoveryStatus}` };
+  }
+  if (
+    normalizeQueueProjectKey(boundOwner.projectKey, isWindows) !==
+    normalizeQueueProjectKey(target.projectKey, isWindows)
+  ) {
+    return { allowed: false, reason: "project_mismatch" };
+  }
+  if ((boundOwner.agentId || "").trim().toLowerCase() !== (target.agentId || "").trim().toLowerCase()) {
+    return { allowed: false, reason: "agent_mismatch" };
+  }
+  const boundSid = boundOwner.sessionId?.trim() || null;
+  const targetSid = target.sessionId?.trim() || null;
+  if (boundSid) {
+    if (targetSid !== boundSid) return { allowed: false, reason: "session_mismatch" };
+    return { allowed: true };
+  }
+  if (target.tabId !== boundOwner.tabId) {
+    return { allowed: false, reason: "tab_mismatch" };
+  }
+  return { allowed: true };
+}
+
+/** 单次派发原子认领：同一消息 ID 最多只能成功认领发送 1 次，杜绝切项目返回或重复 TurnEnd 双重补发（V20A） */
+export function claimSingleAcpQueueDispatch(
+  dispatchedIds: Set<string>,
+  item: AcpQueueItem | null | undefined,
+): boolean {
+  if (!item || !item.id || dispatchedIds.has(item.id)) return false;
+  dispatchedIds.add(item.id);
+  return true;
+}
+
+/** 发送失败并退回队首暂停后释放认领锁，允许用户修复后手动重发 */
+export function releaseFailedAcpQueueDispatch(dispatchedIds: Set<string>, itemId: string): void {
+  dispatchedIds.delete(itemId);
+}
+
+/** 关闭无法按会话 ID 恢复的标签前，将待发队列无损拼回输入草稿（M06） */
+export function mergeAcpQueueIntoDraftText(
+  existingDraft: string,
+  items: readonly Pick<AcpQueueItem, "text">[],
+): string {
+  const parts = [
+    existingDraft.trim(),
+    ...items.map((item) => item.text.trim()).filter(Boolean),
+  ].filter(Boolean);
+  return parts.join("\n\n");
 }
 
 let seqCounter = 0;

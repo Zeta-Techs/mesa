@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { IDLE_STOP_MS, idleEligible, idleStopPass, isPlainChatTab, EXITED_GRACE_MS, exitedCollectPass, isExitedAgentTab } from "../src/idle-stop.ts";
+import { emptyAcpQueue, enqueueAcpPrompt, pauseAcpQueue, requestSendNowAcpPrompt, startEditAcpPrompt } from "../src/acp-queue.ts";
+import { isThrowawayTab } from "../src/quick-chat.ts";
+import { buildProtectedTabSet } from "../src/session-tree-queue.ts";
 
 const idle = { running: true, shell: false, attention: "done" as const };
 
@@ -87,4 +90,81 @@ test("退回 shell 满一小会儿、没人看着才收；正看着 / 输入框�
     now: 1000 + 2 * EXITED_GRACE_MS,
   });
   assert.deepEqual(Object.keys(resumed.since), ["b"], "a 接回了，下次退出重新计时");
+});
+
+test("R20 (V20B / M06)：推进 31 分钟空闲回收与退出回收均保护排队/暂停/编辑/立即发送队列标签，真正空闲标签照常回收", () => {
+  const queued = enqueueAcpPrompt(emptyAcpQueue(), "待发 1", 100, "q1");
+  const paused = pauseAcpQueue(queued);
+  const editing = startEditAcpPrompt(queued, "q1");
+  const sendingNow = requestSendNowAcpPrompt(queued, "q1");
+
+  const tabs = [
+    { id: "t-queued" },
+    { id: "t-paused" },
+    { id: "t-editing" },
+    { id: "t-sending" },
+    { id: "t-truly-idle" },
+  ];
+  const statuses = {
+    "t-queued": { ...idle, queuedCount: 1 },
+    "t-paused": { ...idle, queuedCount: 1 },
+    "t-editing": { ...idle, queuedCount: 1 },
+    "t-sending": { ...idle, queuedCount: 1 },
+    "t-truly-idle": idle,
+  };
+  const kept = buildProtectedTabSet({
+    activeId: "t-active-other",
+    extraPaneIds: [],
+    collabMemberIds: [],
+    draftByTab: {},
+    queueByTab: {
+      "t-queued": queued,
+      "t-paused": paused,
+      "t-editing": editing,
+      "t-sending": sendingNow,
+      "t-truly-idle": emptyAcpQueue(),
+    },
+  });
+
+  const t0 = 10_000;
+  const p1 = idleStopPass({ tabs, statuses, kept, since: {}, now: t0 });
+  const p2 = idleStopPass({
+    tabs,
+    statuses,
+    kept,
+    since: p1.since,
+    now: t0 + 31 * 60 * 1000,
+  });
+  assert.deepEqual(p2.stop, ["t-truly-idle"], "推进 31 分钟后仅真正无队列无草稿的空闲标签被回收");
+
+  // 退回 shell 的已退出标签同样共享队列保留条件
+  const exitedStatuses = {
+    "t-paused": { running: false, shell: true, sessionId: "s-paused", queuedCount: 1 },
+    "t-truly-idle": { running: false, shell: true, sessionId: "s-idle", queuedCount: 0 },
+  };
+  const ex1 = exitedCollectPass({
+    tabs: [{ id: "t-paused" }, { id: "t-truly-idle" }],
+    statuses: exitedStatuses,
+    kept,
+    since: {},
+    now: t0,
+  });
+  const ex2 = exitedCollectPass({
+    tabs: [{ id: "t-paused" }, { id: "t-truly-idle" }],
+    statuses: exitedStatuses,
+    kept,
+    since: ex1.since,
+    now: t0 + EXITED_GRACE_MS + 1000,
+  });
+  assert.deepEqual(ex2.collect, ["t-truly-idle"]);
+
+  // 一次性预览/空白标签淘汰同样不误收含待发队列的标签
+  assert.equal(
+    isThrowawayTab({ reuseKey: "quickchat:1" }, { running: false, alive: false, sessionId: null }, false, true),
+    false,
+  );
+  assert.equal(
+    isThrowawayTab({ reuseKey: "quickchat:1" }, { running: false, alive: false, sessionId: null }, false, false),
+    true,
+  );
 });

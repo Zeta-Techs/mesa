@@ -1005,8 +1005,10 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 确认按钮是否给出（tests/chat-reply.test.ts）
   mid-turn-send.ts           # 生成中再发一句：各家 CLI 把这句插进这一轮还是排到轮后、「立即发送」按哪个键（Esc / 回车 / Ctrl+S），
                              # 原生 ACP 七家走 `mesa_queue`（Mesa 侧队列），排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
-  acp-queue.ts               # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）Mesa 侧发送队列纯状态机（2026-11-30，tests/acp-queue.test.ts）：
-                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
+  acp-queue.ts               # 原生 ACP 七家与三家原生通道 Mesa 侧发送队列纯状态机（2026-11-30 / R20 扩展，tests/acp-queue.test.ts）：
+                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、会话归属持久化与重启/停止强制暂停、canDrainBoundAcpQueue 防跨会话补发、claimSingleAcpQueueDispatch 单次发送去重、失败插回队首及原地编辑 payload 拆分还原
+  session-tree-queue.ts      # 会话树状态分级、reportSession 队列同步与关闭视图/停止执行/归档分离纯逻辑（R20，tests/acp-queue.test.ts / tests/idle-stop.test.ts / tests/rail-search.test.ts）：
+                             # sameSessionLinkReport（纳入 acpQueue 即时刷新）、buildProtectedTabSet 空闲与退出回收共享队列保留保护、deriveSessionExecutionState（等确认/正在执行/待发/已停显式徽标）、planCloseViewOutcome / describeSessionArchiveImpact 与未落盘队列转存输入草稿
   live-turn.ts               # 原生活跃回合实时工具时间线纯逻辑（2026-11-30，tests/live-turn.test.ts）：
                              # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤并输出 leadRunningCallId 供全屏唯一 M▁ 主角协调，复用 lineDiff 与输出尾段截断
   turn-diff.ts               # 每轮改动摘要卡纯逻辑（2026-11-30，tests/turn-diff.test.ts）：

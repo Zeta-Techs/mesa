@@ -162,22 +162,11 @@ import { createMainChatSessionBinding, extractBoundProjectRootFromReuseKey, tran
 import { normalizeWorkMode } from "../work-mode";
 import { exitCodeClause, exitCodeSummary, exitToneClass } from "../exit-code";
 import {
-  cancelEditAcpPrompt,
-  clearSendingNowAcpPrompt,
-  commitEditAcpPrompt,
-  decideAcpQueueOnTurnEnd,
-  emptyAcpQueue,
-  enqueueAcpPrompt,
-  pauseAcpQueue,
-  popAcpPromptNow,
-  requestSendNowAcpPrompt,
-  restoreFailedAcpDispatch,
-  startEditAcpPrompt,
-  supportsMesaQueue,
-  supportsMesaQueueSteer,
-  withdrawAcpPrompt,
-  type AcpQueueItem,
-  type AcpQueueState,
+  canDrainBoundAcpQueue, cancelEditAcpPrompt, claimSingleAcpQueueDispatch, clearSendingNowAcpPrompt, commitEditAcpPrompt,
+  decideAcpQueueOnTurnEnd, emptyAcpQueue, enqueueAcpPrompt, hydrateBoundAcpQueue, pauseAcpQueue, persistBoundAcpQueue,
+  popAcpPromptNow, promoteAcpQueueBindingToSession, releaseFailedAcpQueueDispatch, requestSendNowAcpPrompt,
+  restoreFailedAcpDispatch, startEditAcpPrompt, supportsMesaQueue, supportsMesaQueueSteer, withdrawAcpPrompt,
+  type AcpQueueItem, type AcpQueueOwner, type AcpQueueState,
 } from "../acp-queue";
 import {
   checkpointSessionKey,
@@ -1531,42 +1520,42 @@ export const TerminalView = memo(function TerminalView({
   const channelSeqSeenRef = useRef(0);
   const channelEndHandledRef = useRef<number | null>(null);
   // 原生 ACP 模式的 Mesa 侧发送队列（回合进行中暂存，回合结束后自动按序发出；发出前可原地编辑、撤回与立即发送）
-  const [acpQueue, setAcpQueueState] = useState<AcpQueueState>(emptyAcpQueue);
+  const queueDispatchedIdsRef = useRef<Set<string>>(new Set());
+  const queueOwnerRef = useRef<AcpQueueOwner>({ projectKey: cwd, agentId, sessionId: resumeSessionId ?? null, tabId });
+  const [acpQueue, setAcpQueueState] = useState<AcpQueueState>(() => {
+    const hydrated = hydrateBoundAcpQueue(typeof localStorage !== "undefined" ? localStorage : null, { projectKey: cwd, agentId, sessionId: resumeSessionId ?? null, tabId }, { reason: restored ? "restart" : "switch_return", isWindows: IS_WINDOWS });
+    hydrated.dispatchedIds.forEach((id) => queueDispatchedIdsRef.current.add(id));
+    if (hydrated.boundOwner) queueOwnerRef.current = hydrated.boundOwner;
+    return hydrated.state;
+  });
   const acpQueueRef = useRef<AcpQueueState>(acpQueue);
   /** 已调 chat_channel_send 发往 ACP、还没收到对应 TurnStart/TurnEnd 快照的极短窗口（<150ms） */
   const acpSendingRef = useRef(false);
   /** 「立即发送」发出 session/cancel 后的超时兜底句柄 */
   const acpSendNowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   function clearAcpSendNowTimer() {
-    if (acpSendNowTimerRef.current) {
-      clearTimeout(acpSendNowTimerRef.current);
-      acpSendNowTimerRef.current = null;
-    }
+    if (acpSendNowTimerRef.current) { clearTimeout(acpSendNowTimerRef.current); acpSendNowTimerRef.current = null; }
   }
+  const currentQueueOwner = (): AcpQueueOwner => ({ projectKey: cwdRef.current || cwd, agentId: launchAgentRef.current || agentId, sessionId: linkedSessionIdRef.current ?? resumeSessionId ?? null, tabId });
   function setAcpQueue(next: AcpQueueState) {
     if (!next.sendingNowId) clearAcpSendNowTimer();
-    acpQueueRef.current = next;
-    setAcpQueueState(next);
+    if (next.items.length > 0 && acpQueueRef.current.items.length === 0) queueOwnerRef.current = currentQueueOwner();
+    acpQueueRef.current = next; setAcpQueueState(next);
+    persistBoundAcpQueue(typeof localStorage !== "undefined" ? localStorage : null, queueOwnerRef.current, next, queueDispatchedIdsRef.current, IS_WINDOWS);
   }
   // 本对话回合工作区检查点（每发一轮前拍轻量快照，支持用户在历史用户气泡上预览差异并回退文件）
   const [checkpoints, setCheckpoints] = useState<CheckpointEntry[]>([]);
-  const convTurnCountRef = useRef(0);
-  convTurnCountRef.current = countCheckpointUserTurns(conv);
-  const linkedSessionIdRef = useRef<string | null>(linkedSessionId);
-  linkedSessionIdRef.current = linkedSessionId;
+  const convTurnCountRef = useRef(0); convTurnCountRef.current = countCheckpointUserTurns(conv);
+  const linkedSessionIdRef = useRef<string | null>(linkedSessionId); linkedSessionIdRef.current = linkedSessionId;
   useEffect(() => {
+    if (linkedSessionId) queueOwnerRef.current = promoteAcpQueueBindingToSession(typeof localStorage !== "undefined" ? localStorage : null, queueOwnerRef.current, linkedSessionId, IS_WINDOWS);
     const key = checkpointSessionKey({ sessionId: linkedSessionId, tabId });
     if (!key) return;
     let stale = false;
     void invoke<CheckpointEntry[]>("checkpoint_list", { sessionKey: key })
-      .then((list) => {
-        if (stale || !Array.isArray(list)) return;
-        setCheckpoints((prev) => mergeCheckpoints(prev, list));
-      })
+      .then((list) => { if (!stale && Array.isArray(list)) setCheckpoints((prev) => mergeCheckpoints(prev, list)); })
       .catch(() => undefined);
-    return () => {
-      stale = true;
-    };
+    return () => { stale = true; };
   }, [linkedSessionId, tabId]);
 
   /** 发送前在 900ms 同步预算内拍摄检查点；只读讨论跳过（0ms），超时放行且迟到回执永久作废（R03） */
@@ -6278,6 +6267,10 @@ export const TerminalView = memo(function TerminalView({
           ) {
             return;
           }
+          if (!canDrainBoundAcpQueue(queueOwnerRef.current, { ...currentQueueOwner(), recoveryStatus: linkState === "detecting" ? "unknown" : "verified" }, IS_WINDOWS).allowed) {
+            setAcpQueue(pauseAcpQueue(acpQueueRef.current));
+            return;
+          }
           const { nextState, dispatch } = decideAcpQueueOnTurnEnd(acpQueueRef.current, endStatus, {
             suppressAutoDrain: nativeSwitchPendingRef.current,
           });
@@ -7331,6 +7324,7 @@ export const TerminalView = memo(function TerminalView({
   }, [running, shellActive, exited]);
 
   async function stop() {
+    if (acpQueueRef.current.items.length > 0) setAcpQueue(pauseAcpQueue(acpQueueRef.current));
     const id = ptyIdRef.current;
     if (!id) return;
     try {
@@ -7572,6 +7566,11 @@ export const TerminalView = memo(function TerminalView({
 
   /** 把已出队的原生队列消息真正发出去；失败时插回队首并暂停，绝不丢用户写的话 */
   async function dispatchAcpQueuedItem(item: AcpQueueItem) {
+    if (!canDrainBoundAcpQueue(queueOwnerRef.current, currentQueueOwner(), IS_WINDOWS).allowed) {
+      setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
+      return;
+    }
+    if (!claimSingleAcpQueueDispatch(queueDispatchedIdsRef.current, item)) return;
     const currentPtyId = ptyIdRef.current;
     if (
       ptyKindRef.current !== "agent" ||
@@ -7581,6 +7580,7 @@ export const TerminalView = memo(function TerminalView({
       // 进程已退出或未连上时，交由 sendMessage 走常规恢复会话路径
       const res = await sendMessage(item.text);
       if (res.error) {
+        releaseFailedAcpQueueDispatch(queueDispatchedIdsRef.current, item.id);
         setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
         toast(res.error, "error");
       }
@@ -7594,6 +7594,7 @@ export const TerminalView = memo(function TerminalView({
     if (result.error) {
       disarmPtyWorking();
       retractOptimisticUserMessage(shown, false);
+      releaseFailedAcpQueueDispatch(queueDispatchedIdsRef.current, item.id);
       setAcpQueue(restoreFailedAcpDispatch(acpQueueRef.current, item));
       toast(result.error, "error");
     }
