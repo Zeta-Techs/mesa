@@ -1026,6 +1026,22 @@ pub(crate) fn build_main_chat_progress_context_at(root: &Path, has_mcp: bool) ->
     if let Some(topic) = ov.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         lines.push(format!("- 研究课题：{topic}"));
     }
+    if let Ok(vdiff) = crate::research_impact::compute_version_diff_at(root, None, None) {
+        if vdiff.mode == "candidate_vs_formal" {
+            lines.push(format!(
+                "- 正式文献清单：已保存纳入 {} 篇（{}；采纳前下游步骤仍以正式清单 {} 篇为准）",
+                vdiff.formal_count, vdiff.headline, vdiff.formal_count
+            ));
+        } else if vdiff.mode == "formal_vs_previous" && vdiff.freshness == "compared" {
+            lines.push(format!("- 正式文献清单：{}", vdiff.headline));
+        } else if vdiff.mode == "formal_vs_previous" && vdiff.freshness == "unknown" {
+            lines.push(format!(
+                "- 正式文献清单：当前纳入 {} 篇（无法判断是否最新：{}）",
+                vdiff.formal_count,
+                vdiff.freshness_reason.as_deref().unwrap_or("缺少上一版正式清单记录")
+            ));
+        }
+    }
     if !ov.steps.is_empty() {
         lines.push("### 流程步骤与正式版本".into());
         for s in &ov.steps {

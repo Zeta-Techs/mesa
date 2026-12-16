@@ -20,6 +20,7 @@ import {
   validateIncludedJsonSyntax,
   type ResearchChecklistSnapshot,
 } from "./research-checklist";
+import { fetchResearchVersionDiff, type ResearchVersionDiffDto } from "./research-impact";
 import type { RunOverviewInput } from "./run-overview";
 import { safeListen } from "./safe-listen";
 import { parseToFetchItems, readToFetchSkipped, toFetchItemKey } from "./step-flow";
@@ -113,9 +114,9 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
     samePath(w.repoPath, projectRoot, IS_WINDOWS),
   );
 
-  const activeUnmerged = projectWorkspaces.filter((w) => w.status === "active" && !w.mergedAt);
+  const activeWorkspaces = projectWorkspaces.filter((w) => w.status === "active");
   const healthPairs = await Promise.all(
-    activeUnmerged.map(async (ws) => {
+    activeWorkspaces.map(async (ws) => {
       const h = await invoke<WorkspaceHealthDto | null>("workspace_health", { id: ws.id });
       return [ws.id, h ?? undefined] as const;
     }),
@@ -126,9 +127,12 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
   const searchMatch = findLiteratureSearchStep(steps);
 
   let includedJsonText: string | null = null;
+  let formalIncludedJsonText: string | null = null;
+  let versionDiff: ResearchVersionDiffDto | null = null;
   let toFetchText: string | null = null;
   let matchedPaperFiles: (string | null)[] = [];
   const foundIncludedIds = new Set<string>();
+  const formalFoundIncludedIds = new Set<string>();
 
   if (searchMatch) {
     const { searchWorkspace, readRoots } = resolveSearchStepReadRoots({
@@ -137,32 +141,66 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
       workspaces: projectWorkspaces,
       isWindows: IS_WINDOWS,
     });
+    const searchWsHealth = searchWorkspace ? healthByWsId[searchWorkspace.id] : undefined;
+    const isReopenedUnmergedCandidate = Boolean(
+      searchWorkspace &&
+        searchWorkspace.status === "active" &&
+        searchWorkspace.mergedAt &&
+        ((searchWsHealth?.ahead ?? 0) > 0 || Boolean(searchWsHealth?.uncommitted)),
+    );
+    const effectiveReadRoots =
+      isReopenedUnmergedCandidate && searchWorkspace
+        ? [searchWorkspace.worktreePath, projectRoot]
+        : readRoots;
+    const hasActiveCandidateWs = Boolean(
+      searchWorkspace &&
+        searchWorkspace.status === "active" &&
+        !samePath(searchWorkspace.worktreePath, projectRoot, IS_WINDOWS) &&
+        (!searchWorkspace.mergedAt || isReopenedUnmergedCandidate),
+    );
     const searchFinished = Boolean(
       searchWorkspace &&
-        (searchWorkspace.mergedAt || healthByWsId[searchWorkspace.id]?.readyToMerge),
+        (searchWorkspace.mergedAt || searchWsHealth?.readyToMerge),
     );
-    const [inc, fetchMd] = await Promise.all([
+    const [inc, fetchMd, formalInc, backendDiff] = await Promise.all([
       searchMatch.hasPendingTask || searchMatch.hasPaywallTask
         ? readLedgerFromRoots(
-            readRoots,
+            effectiveReadRoots,
             "papers/included.json",
             searchMatch.hasPendingTask && searchFinished,
           )
         : Promise.resolve(null),
       searchMatch.hasPaywallTask
-        ? readLedgerFromRoots(readRoots, "papers/to-fetch.md", searchFinished)
+        ? readLedgerFromRoots(effectiveReadRoots, "papers/to-fetch.md", searchFinished)
+        : Promise.resolve(null),
+      hasActiveCandidateWs
+        ? readLedgerFromRoots([projectRoot], "papers/included.json", false)
+        : Promise.resolve(null),
+      hasActiveCandidateWs && searchWorkspace
+        ? fetchResearchVersionDiff(projectRoot, {
+            stepName: searchMatch.step.name,
+            candidateWorktreePath: searchWorkspace.worktreePath,
+          }).catch(() => null)
         : Promise.resolve(null),
     ]);
     includedJsonText = inc;
+    formalIncludedJsonText = formalInc;
+    versionDiff = backendDiff;
     toFetchText = fetchMd;
 
     if (includedJsonText != null) {
       const syntaxErr = validateIncludedJsonSyntax(includedJsonText);
       if (syntaxErr) throw new Error(syntaxErr);
     }
+    if (formalIncludedJsonText != null) {
+      const formalSyntaxErr = validateIncludedJsonSyntax(formalIncludedJsonText);
+      if (formalSyntaxErr) throw new Error(formalSyntaxErr);
+    }
 
     const unchecked = toFetchText != null ? parseToFetchItems(toFetchText).filter((it) => !it.done) : [];
     const incProbes = includedJsonText != null ? searchPdfProbes(includedJsonText) : [];
+    const formalProbes =
+      formalIncludedJsonText != null ? searchPdfProbes(formalIncludedJsonText) : [];
     const probeItems: { title: string; url: string }[] = [];
     const keyToIdx = new Map<string, number>();
     const registerProbe = (item: { title: string; url: string }): number => {
@@ -177,6 +215,7 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
 
     const uncheckedIdx = unchecked.map(registerProbe);
     const incProbeIdx = incProbes.map(registerProbe);
+    const formalProbeIdx = formalProbes.map(registerProbe);
 
     if (probeItems.length > 0) {
       const probed = await invoke<(string | null)[] | null>("to_fetch_progress_readonly", {
@@ -188,6 +227,9 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
       incProbes.forEach((p, i) => {
         if (safeProbed[incProbeIdx[i]!]) foundIncludedIds.add(p.id);
       });
+      formalProbes.forEach((p, i) => {
+        if (safeProbed[formalProbeIdx[i]!]) formalFoundIncludedIds.add(p.id);
+      });
     }
   }
 
@@ -197,9 +239,12 @@ async function fetchChecklistForProject(projectRoot: string): Promise<ResearchCh
     workspaces: projectWorkspaces,
     healthByWsId,
     includedJsonText,
+    formalIncludedJsonText,
+    versionDiff,
     toFetchText,
     matchedPaperFiles,
     foundIncludedIds,
+    formalFoundIncludedIds,
     skippedKeys: readToFetchSkipped(projectRoot),
     isWindows: IS_WINDOWS,
   });

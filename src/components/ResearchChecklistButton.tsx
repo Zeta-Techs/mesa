@@ -58,17 +58,23 @@ export default function ResearchChecklistButton({
 
   const isError = snapshot.status === "error";
   const isLoading = snapshot.status === "loading";
+  const candDiff = snapshot.status === "ready" && snapshot.candidateDiff?.hasChanges ? snapshot.candidateDiff : null;
+  const diffSuffix = candDiff
+    ? ` · 正式纳入 ${snapshot.includedCount} 篇（${candDiff.summaryText}）`
+    : "";
   const title = isError
     ? `读取科研清单失败：${snapshot.error ?? "点击打开任务与清单重试"}`
     : isLoading
       ? "正在读取科研项目待处理清单…"
       : snapshot.groupCount > 0
-        ? `待处理清单共 ${snapshot.groupCount} 组（待确认 ${snapshot.pendingConfirmCount} 篇 · 缺全文 ${snapshot.missingFulltextCount} 篇 · 待审 ${snapshot.reviewCandidateCount} 份）`
-        : "科研任务与清单（当前无待处理事项组）";
+        ? `待处理清单共 ${snapshot.groupCount} 组（待确认 ${snapshot.pendingConfirmCount} 篇 · 缺全文 ${snapshot.missingFulltextCount} 篇 · 待审 ${snapshot.reviewCandidateCount} 份）${diffSuffix}`
+        : `科研任务与清单（当前无待处理事项组）${diffSuffix}`;
 
   return (
     <button
       type="button"
+      data-checklist-formal-count={snapshot.status === "ready" ? String(snapshot.includedCount) : undefined}
+      data-checklist-candidate-diff={candDiff ? candDiff.summaryText : undefined}
       onClick={() => {
         requestResearchPaneTab("tasks");
         onOpen();
@@ -93,6 +99,14 @@ export default function ResearchChecklistButton({
       <span>
         {isError ? "清单 · 读取失败" : isLoading ? "清单 …" : `清单 ${snapshot.groupCount}`}
       </span>
+      {candDiff && (
+        <span data-checklist-btn-diff="1" className="tabular-nums opacity-85">
+          · 正式 {snapshot.includedCount}
+          {candDiff.addedCount > 0 && candDiff.completedCount === 0 && candDiff.removedCount === 0
+            ? `（+${candDiff.addedCount} 待审）`
+            : "（候选待审）"}
+        </span>
+      )}
     </button>
   );
 }

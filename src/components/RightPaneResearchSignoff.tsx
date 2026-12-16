@@ -868,10 +868,18 @@ export default function RightPaneResearchSignoff({
             ) : (
               <div className="space-y-1">
                 {checklist.includedCount > 0 && (
-                  <p className="tabular-nums text-micro text-l3">
+                  <p data-rightpane-formal-count={String(checklist.includedCount)} className="tabular-nums text-micro text-l3">
                     纳入 {checklist.includedCount} 篇 · 全文 {checklist.fulltextCount}
                     {checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}
                     {checklist.missingFulltextCount > 0 ? ` · 缺全文 ${checklist.missingFulltextCount}` : ""}
+                  </p>
+                )}
+                {checklist.candidateDiff?.hasChanges && (
+                  <p
+                    data-rightpane-candidate-diff="1"
+                    className="rounded border border-warn-border/60 bg-warn-bg/30 px-2 py-1 tabular-nums text-micro text-warn-text"
+                  >
+                    {checklist.candidateDiff.summaryText}
                   </p>
                 )}
                 {(checklist.hasPendingTask || pendingStepIndex >= 0) && (

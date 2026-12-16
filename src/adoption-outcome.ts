@@ -27,6 +27,7 @@ import {
   resolveSearchStepWorkspace,
   validateIncludedJsonSyntax,
 } from "./research-checklist.ts";
+import { notifyResearchImpactChanged } from "./research-impact.ts";
 import { deriveStepAdoptionDisplay } from "./research-signoff.ts";
 import {
   isToFetchSkipped,
@@ -1028,6 +1029,7 @@ export async function finalizeResearchAdoption(
       invite: inviteInput,
     }).catch(() => null);
     notifyAdoptionInviteChanged(params.projectRoot);
+    notifyResearchImpactChanged(params.projectRoot);
   }
 
   return {

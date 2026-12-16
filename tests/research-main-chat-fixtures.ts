@@ -1058,3 +1058,994 @@ export function createF3WorkspacesFixture(): F3WorkspacesFixture {
     cleanup: () => rmSync(baseDir, { recursive: true, force: true }),
   };
 }
+
+// ============================================================================
+// F2 补料与下游影响夹具（§11 F2，供 T17a A37 / A38 与 T17b 复用）
+// ============================================================================
+
+import {
+  compareIncludedRecords,
+  formatCandidateDiffHeadline,
+  normalizeBareDoi,
+  parseNormalizedIncludedRecords,
+  type ImpactFollowupOptionDto,
+  type ImpactGroupDto,
+  type ImpactItemDto,
+  type ImpactLocationDto,
+  type ResearchImpactReportDto,
+  type ResearchVersionDiffDto,
+} from "../src/research-impact.ts";
+
+export interface F2SupplementFixture {
+  baseDir: string;
+  projectRoot: string;
+  searchWorktreePath: string;
+  cliSessionFilePath: string;
+  isWindows: boolean;
+  project: ProjectDto;
+  configRead: ProjectConfigReadDto;
+  steps: ProjectStepDto[];
+  searchWorkspace: WorkspaceDto;
+  notesWorkspace: WorkspaceDto;
+  outlineWorkspace: WorkspaceDto;
+  draftWorkspace: WorkspaceDto;
+  workspaces: WorkspaceDto[];
+  mainRun: RunDto;
+  mainSession: SessionMetaDto;
+  shaL1: string;
+  shaL2: string;
+  gitHistoryIncludedBySha: Map<string, string>;
+  /** 计算项目根下所有非台账业务文件（笔记/引文库/大纲/稿件）与 CLI 会话文件的 SHA-256 快照 */
+  hashDownstreamAndSessionFiles: () => Record<string, string>;
+  /** 模拟审阅通过并正式采纳当前检索候选副本进项目根（切换正式清单并登记 L2 验收账本） */
+  adoptSearchCandidate: (opts?: { omitGitCommit?: boolean; omitAcceptanceLog?: boolean }) => void;
+  createTauriInvokeStub: (overrides?: {
+    onInvoke?: (cmd: string, args: Record<string, unknown>) => unknown;
+  }) => {
+    calls: Array<{ cmd: string; args: Record<string, unknown> }>;
+    invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  };
+  cleanup: () => void;
+}
+
+function lineMentionsKey(line: string, bibKey: string): boolean {
+  if (!bibKey) return false;
+  const escaped = bibKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?:^|[^A-Za-z0-9])@${escaped}(?![A-Za-z0-9_:-]|\\.[A-Za-z0-9_:-])`);
+  return re.test(line);
+}
+
+export function createF2SupplementFixture(opts?: {
+  scenario?: "a37" | "a38";
+  isWindows?: boolean;
+}): F2SupplementFixture {
+  const scenario = opts?.scenario ?? "a37";
+  const isWindows = opts?.isWindows ?? process.platform === "win32";
+  const baseDir = mkdtempSync(join(tmpdir(), `mesa-rmc-f2-${scenario}-`));
+  const projectRoot = join(baseDir, "alkaline-her-f2-review");
+  const searchWorktreePath = join(baseDir, "worktrees", "lit-search");
+  const notesWorktreePath = join(baseDir, "worktrees", "lit-notes");
+  const outlineWorktreePath = join(baseDir, "worktrees", "outline");
+  const draftWorktreePath = join(baseDir, "worktrees", "draft");
+  const cliSessionFilePath = join(baseDir, "cli-sessions", "main-chat-f2.jsonl");
+
+  mkdirSync(join(projectRoot, "papers"), { recursive: true });
+  mkdirSync(join(projectRoot, "notes"), { recursive: true });
+  mkdirSync(join(projectRoot, "manuscript"), { recursive: true });
+  mkdirSync(join(searchWorktreePath, "papers"), { recursive: true });
+
+  writeLf(
+    cliSessionFilePath,
+    '{"role":"user","content":"先看工业电流密度下的长期稳定性文献进展"}\n',
+  );
+
+  const sharedFixtureRaw = JSON.parse(
+    readFileSync(join(process.cwd(), "tests", "fixtures", "research-impact-f2.json"), "utf8"),
+  ) as {
+    cases: Array<{
+      name: string;
+      base?: Array<Record<string, unknown>>;
+      inheritBaseFrom?: string;
+      baseOverrides?: Array<Record<string, unknown>>;
+      targetDropBaseIds?: string[];
+      targetAppend: Array<Record<string, unknown>>;
+    }>;
+  };
+  const a37Case = sharedFixtureRaw.cases.find((c) => c.name === "a37_supplement_104_to_119")!;
+  const chosenCase =
+    scenario === "a38"
+      ? sharedFixtureRaw.cases.find((c) => c.name === "a38_complete_remove_and_ambiguity")!
+      : a37Case;
+
+  const baseRecords = structuredClone(a37Case.base ?? []);
+  for (const ov of chosenCase.baseOverrides ?? []) {
+    const idx = baseRecords.findIndex((r) => r.id === ov.id);
+    if (idx >= 0) baseRecords[idx] = structuredClone(ov);
+  }
+  const dropSet = new Set(chosenCase.targetDropBaseIds ?? []);
+  const targetRecords = [
+    ...baseRecords.filter((r) => !dropSet.has(String(r.id ?? ""))),
+    ...structuredClone(chosenCase.targetAppend),
+  ];
+
+  // L1：102 份全文 PDF 已落盘，2 份（f2-abs-103、f2-abs-104）批准仅摘要
+  for (const rec of baseRecords) {
+    if (typeof rec.pdf === "string" && rec.pdf.trim()) {
+      writeLf(join(projectRoot, ...rec.pdf.split("/")), MINIMAL_PDF);
+    }
+  }
+  if (scenario === "a38") {
+    // A38：给原本仅摘要的两篇补上真实 PDF，新增篇目 PDF 也落入 papers/
+    writeLf(join(projectRoot, "papers", "f2-abs-103.pdf"), MINIMAL_PDF);
+    writeLf(join(projectRoot, "papers", "f2-abs-104.pdf"), MINIMAL_PDF);
+  }
+  for (const rec of chosenCase.targetAppend) {
+    if (typeof rec.pdf === "string" && rec.pdf.trim()) {
+      writeLf(join(projectRoot, ...rec.pdf.split("/")), MINIMAL_PDF);
+    }
+  }
+
+  const l1JsonText = `${JSON.stringify(baseRecords, null, 2)}\n`;
+  const l2JsonText = `${JSON.stringify(targetRecords, null, 2)}\n`;
+  const l1ToFetchMd = [
+    "# 待获取全文清单",
+    "",
+    "1. [仅摘要] Paywalled Industrial Stack Degradation 103 — Nat. Energy (2025) — https://doi.org/10.1000/f2-abs-103",
+    "2. [仅摘要] Paywalled Diaphragm Ohmic Drop Analysis 104 — Joule (2025) — https://doi.org/10.1000/f2-abs-104",
+    "",
+  ].join("\n");
+
+  writeLf(join(projectRoot, "papers", "included.json"), l1JsonText);
+  writeLf(join(projectRoot, "papers", "to-fetch.md"), l1ToFetchMd);
+  writeLf(join(searchWorktreePath, "papers", "included.json"), l2JsonText);
+  writeLf(
+    join(searchWorktreePath, "papers", "to-fetch.md"),
+    scenario === "a38" ? "# 待获取全文清单\n\n（已全部补齐）\n" : l1ToFetchMd,
+  );
+  writeLf(
+    join(searchWorktreePath, "papers", "screening.md"),
+    "# 文献检索与筛选报告\n\n## 补料轮（2026-12-16）\n\n质量状态：已生成待审\n检索日期：2026-12-16\n",
+  );
+
+  // 下游已消费 L1 的精读索引、笔记、引文库、大纲与初稿
+  const notesIndexRows = baseRecords
+    .filter((r) => r.decision === "included")
+    .map((r) => {
+      const id = String(r.id ?? "");
+      const bibKey = String(r.bibKey ?? "");
+      const isAbs = id === "f2-abs-103" || id === "f2-abs-104";
+      const notePath =
+        id === "f2-inc-050"
+          ? "notes/050-nimo-dissolution.md"
+          : id === "f2-abs-103"
+            ? "notes/103-stack-degradation.md"
+            : id === "f2-abs-104"
+              ? "notes/104-ohmic-drop.md"
+              : "";
+      return {
+        id,
+        bibKey,
+        fulltextStatus: isAbs ? "abstract-only" : "fulltext",
+        reviewStatus: notePath ? "reviewed" : "pending",
+        skimmed: !notePath,
+        notePath,
+      };
+    });
+  writeLf(join(projectRoot, "notes", "index.json"), `${JSON.stringify(notesIndexRows, null, 2)}\n`);
+  writeLf(
+    join(projectRoot, "notes", "050-nimo-dissolution.md"),
+    "# Alkaline NiMo Dissolution Mechanism 050\n\n- 引用键：[@Her2025_050]\n- 主要结论：工业高碱度下钼酸盐溶出速率。\n",
+  );
+  writeLf(
+    join(projectRoot, "notes", "103-stack-degradation.md"),
+    "# Paywalled Industrial Stack Degradation 103\n\n> 仅摘要·待全文\n- 引用键：[@HerAbs2025_103]\n",
+  );
+  writeLf(
+    join(projectRoot, "notes", "104-ohmic-drop.md"),
+    "# Paywalled Diaphragm Ohmic Drop Analysis 104\n\n> 仅摘要·待全文\n- 引用键：[@HerAbs2025_104]\n",
+  );
+  writeLf(
+    join(projectRoot, "notes", "handoff.md"),
+    "# 写作约束\n\n- [@HerAbs2025_103] 与 [@HerAbs2025_104] 仅摘要，不得写成已确立定量结论。\n",
+  );
+  writeLf(
+    join(projectRoot, "references.bib"),
+    [
+      "@article{Her2025_001,",
+      "  title = {Alkaline Catalyst Stability Study 001},",
+      "  doi = {10.1000/f2-inc-001}",
+      "}",
+      "@article{Her2025_050,",
+      "  title = {Alkaline NiMo Dissolution Mechanism 050},",
+      "  doi = {10.1000/f2-inc-050}",
+      "}",
+      "@article{HerAbs2025_103,",
+      "  title = {Paywalled Industrial Stack Degradation 103},",
+      "  doi = {10.1000/f2-abs-103}",
+      "}",
+      "@article{HerAbs2025_104,",
+      "  title = {Paywalled Diaphragm Ohmic Drop Analysis 104},",
+      "  doi = {10.1000/f2-abs-104}",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeLf(
+    join(projectRoot, "outline.md"),
+    [
+      "# 碱性电解水非贵金属催化剂长期稳定性综述大纲",
+      "",
+      "## 定框架记录",
+      "",
+      "## 3.2 工业电流密度下的活性位溶出机理",
+      "- 拟引用（可写）：[@Her2025_001; @Her2025_050]",
+      "- 拟引用（线索）：[@HerAbs2025_103]",
+      "",
+      "## 覆盖检查",
+      "| 节 | 可写正文篇数 | 仅线索篇数 | 最新一篇年份 | 判断 | 建议 |",
+      "|---|---|---|---|---|---|",
+      "| 3.2 | 2 | 1 | 2025 | 够 | — |",
+      "",
+    ].join("\n"),
+  );
+  writeLf(
+    join(projectRoot, "manuscript", "draft.md"),
+    [
+      "# Long-Term Durability of Non-Precious Alkaline Water Electrolysis Catalysts",
+      "",
+      "## 3.2 Active-Site Leaching at Industrial Current Density",
+      "High-current durability benchmarks confirm structural reconstruction [@Her2025_001].",
+      "Molybdate leaching under concentrated KOH was quantified in detail [@Her2025_050].",
+      "The abstract reports stack voltage drift over 2000 h [@HerAbs2025_103] [待核实].",
+      "",
+    ].join("\n"),
+  );
+
+  const shaL1 = "1111111111111111111111111111111111111104";
+  const shaL2 = "2222222222222222222222222222222222220119";
+  const gitHistoryIncludedBySha = new Map<string, string>([[shaL1, l1JsonText]]);
+
+  const writeAcceptanceEntries = (entries: Array<Record<string, unknown>>) => {
+    writeLf(
+      join(projectRoot, ".ccode", "acceptance-log.jsonl"),
+      entries.map((e) => JSON.stringify(e)).join("\n") + (entries.length ? "\n" : ""),
+    );
+  };
+  const l1LogEntry = {
+    kind: "pipeline_merge",
+    goalName: "lit-search / mesa/ws-f2-search",
+    sceneRef: "ws-f2-search",
+    decidedAt: "2026-12-15T10:00:00Z",
+    versionId: shaL1,
+    reviewedSha: shaL1,
+    paths: ["papers/included.json", "papers/to-fetch.md"],
+  };
+  writeAcceptanceEntries([l1LogEntry]);
+
+  const reviewTemplate = PIPELINE_TEMPLATES.find((t) => t.id === "review")!;
+  const steps: ProjectStepDto[] = structuredClone(reviewTemplate.steps);
+
+  const project: ProjectDto = {
+    id: "00000000-0000-4000-8000-0000000000f2",
+    path: projectRoot,
+    name: "碱性电解水综述 F2",
+    createdAt: "2026-12-14T08:00:00Z",
+    lastOpenedAt: "2026-12-16T08:00:00Z",
+    workMode: "research",
+    defaultAgent: "claude-code",
+    defaultProfiles: { "claude-code": "p-claude" },
+  };
+  const configRead: ProjectConfigReadDto = {
+    config: {
+      topic: "碱性电解水非贵金属催化剂工业电流密度长期稳定性综述",
+      settings: ["综述深度：标准检索档", "写作语言：英文"],
+      artifactDir: "artifacts",
+      resources: [],
+      steps,
+      litSource: "zotero",
+      workMode: "research",
+    },
+    warnings: [],
+    version: "v-f2-1",
+  };
+
+  const searchWorkspace: WorkspaceDto = {
+    id: "ws-f2-search",
+    repoPath: projectRoot,
+    repoName: project.name,
+    name: "lit-search",
+    branch: "mesa/ws-f2-search",
+    worktreePath: searchWorktreePath,
+    baseBranch: "main",
+    portBase: 18500,
+    status: "active",
+    createdAt: "2026-12-15T08:00:00Z",
+    archivedAt: null,
+    mergedAt: null,
+    staleUpstream: null,
+    setupResult: null,
+    projectId: project.id,
+  };
+  const notesWorkspace: WorkspaceDto = {
+    id: "ws-f2-notes",
+    repoPath: projectRoot,
+    repoName: project.name,
+    name: "lit-notes",
+    branch: "mesa/ws-f2-notes",
+    worktreePath: notesWorktreePath,
+    baseBranch: "main",
+    portBase: 18510,
+    status: "archived",
+    createdAt: "2026-12-15T11:00:00Z",
+    archivedAt: "2026-12-15T13:00:00Z",
+    mergedAt: "2026-12-15T13:00:00Z",
+    staleUpstream: null,
+    setupResult: null,
+    projectId: project.id,
+  };
+  const outlineWorkspace: WorkspaceDto = {
+    id: "ws-f2-outline",
+    repoPath: projectRoot,
+    repoName: project.name,
+    name: "outline",
+    branch: "mesa/ws-f2-outline",
+    worktreePath: outlineWorktreePath,
+    baseBranch: "main",
+    portBase: 18520,
+    status: "archived",
+    createdAt: "2026-12-15T14:00:00Z",
+    archivedAt: "2026-12-15T16:00:00Z",
+    mergedAt: "2026-12-15T16:00:00Z",
+    staleUpstream: null,
+    setupResult: null,
+    projectId: project.id,
+  };
+  const draftWorkspace: WorkspaceDto = {
+    id: "ws-f2-draft",
+    repoPath: projectRoot,
+    repoName: project.name,
+    name: "draft",
+    branch: "mesa/ws-f2-draft",
+    worktreePath: draftWorktreePath,
+    baseBranch: "main",
+    portBase: 18530,
+    status: "archived",
+    createdAt: "2026-12-15T17:00:00Z",
+    archivedAt: "2026-12-15T20:00:00Z",
+    mergedAt: "2026-12-15T20:00:00Z",
+    staleUpstream: null,
+    setupResult: null,
+    projectId: project.id,
+  };
+  const workspaces: WorkspaceDto[] = [
+    searchWorkspace,
+    notesWorkspace,
+    outlineWorkspace,
+    draftWorkspace,
+  ];
+
+  const mainKey = `project-main:${pathKey(projectRoot, isWindows)}`;
+  const mainRun: RunDto = {
+    id: "run-f2-main",
+    agent: "claude-code",
+    profileId: "p-claude",
+    projectId: project.id,
+    projectRoot,
+    workspaceId: null,
+    isolation: "root",
+    isolationPath: projectRoot,
+    runtime: "local_cli",
+    reuseKey: mainKey,
+    sessionId: "sess-f2-main",
+    status: "running",
+    createdAt: "2026-12-16T08:00:00Z",
+    closedAt: null,
+    exitCode: null,
+    summary: "碱性电解水综述主对话",
+    internal: false,
+    taskKind: "chat",
+  };
+  const mainSession: SessionMetaDto = {
+    agent: "claude-code",
+    id: "sess-f2-main",
+    title: "碱性电解水综述 F2",
+    projectPath: projectRoot,
+    createdAt: "2026-12-16T08:00:00Z",
+    updatedAt: "2026-12-16T08:05:00Z",
+    messageCount: 2,
+    filePath: cliSessionFilePath,
+    workspace: null,
+    internal: false,
+    handoffFromAgent: null,
+    handoffFromSession: null,
+    taskId: null,
+    taskName: null,
+  };
+
+  function hashDownstreamAndSessionFiles(): Record<string, string> {
+    const trackedRel = [
+      "notes/index.json",
+      "notes/050-nimo-dissolution.md",
+      "notes/103-stack-degradation.md",
+      "notes/104-ohmic-drop.md",
+      "notes/handoff.md",
+      "references.bib",
+      "outline.md",
+      "manuscript/draft.md",
+    ];
+    const out: Record<string, string> = {
+      __cliSession: sha256File(cliSessionFilePath),
+    };
+    for (const rel of trackedRel) {
+      const abs = join(projectRoot, ...rel.split("/"));
+      if (existsSync(abs)) out[rel] = sha256File(abs);
+    }
+    return out;
+  }
+
+  function adoptSearchCandidate(adoptOpts?: {
+    omitGitCommit?: boolean;
+    omitAcceptanceLog?: boolean;
+  }) {
+    const candInc = readFileSync(join(searchWorktreePath, "papers", "included.json"), "utf8");
+    const candFetch = readFileSync(join(searchWorktreePath, "papers", "to-fetch.md"), "utf8");
+    writeLf(join(projectRoot, "papers", "included.json"), candInc);
+    writeLf(join(projectRoot, "papers", "to-fetch.md"), candFetch);
+    searchWorkspace.status = "archived";
+    searchWorkspace.archivedAt = "2026-12-16T10:00:00Z";
+    searchWorkspace.mergedAt = "2026-12-16T10:00:00Z";
+    if (!adoptOpts?.omitGitCommit) {
+      gitHistoryIncludedBySha.set(shaL2, candInc);
+      gitHistoryIncludedBySha.set(`${shaL2}^1`, l1JsonText);
+    }
+    if (adoptOpts?.omitAcceptanceLog) {
+      writeAcceptanceEntries([]);
+    } else {
+      writeAcceptanceEntries([
+        l1LogEntry,
+        {
+          kind: "pipeline_merge",
+          goalName: "lit-search / mesa/ws-f2-search",
+          sceneRef: "ws-f2-search",
+          decidedAt: "2026-12-16T10:00:00Z",
+          versionId: shaL2,
+          reviewedSha: shaL2,
+          paths: ["papers/included.json", "papers/to-fetch.md"],
+        },
+      ]);
+    }
+  }
+
+  function computeVersionDiffFromDisk(): ResearchVersionDiffDto {
+    const formalPath = join(projectRoot, "papers", "included.json");
+    const formalText = existsSync(formalPath) ? readFileSync(formalPath, "utf8") : null;
+    const hasActiveCand =
+      searchWorkspace.status === "active" &&
+      !searchWorkspace.mergedAt &&
+      existsSync(join(searchWorktreePath, "papers", "included.json"));
+
+    const probeFoundIds = (jsonText: string): Set<string> => {
+      const recs = parseNormalizedIncludedRecords(jsonText, { onlyIncluded: true }) ?? [];
+      const missing = recs.filter((r) => !r.hasFulltext);
+      const hits = matchPapersInDir(
+        projectRoot,
+        missing.map((r) => ({
+          title: r.title,
+          url: r.doi ? `https://doi.org/${r.doi}` : "",
+        })),
+      );
+      const ids = new Set<string>();
+      missing.forEach((r, idx) => {
+        if (hits[idx] && r.id) ids.add(r.id);
+      });
+      return ids;
+    };
+
+    if (hasActiveCand) {
+      const candText = readFileSync(join(searchWorktreePath, "papers", "included.json"), "utf8");
+      const candRecs =
+        parseNormalizedIncludedRecords(candText, {
+          onlyIncluded: true,
+          foundFulltextIds: probeFoundIds(candText),
+        }) ?? [];
+      if (!formalText) {
+        return {
+          mode: "no_formal_baseline",
+          freshness: "no_baseline",
+          freshnessLabel: "尚无正式版本",
+          formalCount: 0,
+          candidateCount: candRecs.length,
+          added: [],
+          completed: [],
+          removed: [],
+          unchangedCount: 0,
+          ambiguous: [],
+          hasChanges: false,
+          headline: `首轮候选 ${candRecs.length} 篇待审`,
+        };
+      }
+      const formalRecs =
+        parseNormalizedIncludedRecords(formalText, { onlyIncluded: true }) ?? [];
+      const cmp = compareIncludedRecords(formalRecs, candRecs);
+      const hasChanges =
+        cmp.added.length > 0 ||
+        cmp.completed.length > 0 ||
+        cmp.removed.length > 0 ||
+        cmp.ambiguous.length > 0;
+      return {
+        mode: "candidate_vs_formal",
+        freshness: "candidate_pending",
+        freshnessLabel: "候选待审（下游仍用正式版本）",
+        stepName: steps[0]?.name ?? null,
+        workspaceName: searchWorkspace.name,
+        candidateWorktreePath: searchWorktreePath,
+        formalCount: formalRecs.length,
+        candidateCount: candRecs.length,
+        added: cmp.added,
+        completed: cmp.completed,
+        removed: cmp.removed,
+        unchangedCount: cmp.unchangedCount,
+        ambiguous: cmp.ambiguous,
+        hasChanges,
+        headline: formatCandidateDiffHeadline(formalRecs.length, candRecs.length, cmp),
+      };
+    }
+
+    if (!formalText) {
+      return {
+        mode: "no_formal_baseline",
+        freshness: "no_baseline",
+        freshnessLabel: "尚无正式版本",
+        formalCount: 0,
+        added: [],
+        completed: [],
+        removed: [],
+        unchangedCount: 0,
+        ambiguous: [],
+        hasChanges: false,
+        headline: "尚无正式清单",
+      };
+    }
+
+    const currentRecs =
+      parseNormalizedIncludedRecords(formalText, {
+        onlyIncluded: true,
+        foundFulltextIds: probeFoundIds(formalText),
+      }) ?? [];
+    const logPath = join(projectRoot, ".ccode", "acceptance-log.jsonl");
+    const logLines = existsSync(logPath)
+      ? readFileSync(logPath, "utf8")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+          .filter((e) => e.kind === "pipeline_merge")
+      : [];
+
+    if (logLines.length === 0) {
+      return {
+        mode: "formal_vs_previous",
+        freshness: "unknown",
+        freshnessLabel: "无法判断是否最新",
+        freshnessReason:
+          "未找到验收保存记录（.ccode/acceptance-log.jsonl 中无该步骤的合并记录），无法读取上一版正式清单",
+        stepName: steps[0]?.name ?? null,
+        workspaceName: searchWorkspace.name,
+        formalCount: currentRecs.length,
+        added: [],
+        completed: [],
+        removed: [],
+        unchangedCount: 0,
+        ambiguous: [],
+        hasChanges: false,
+        headline: "无法判断是否最新",
+      };
+    }
+
+    const latest = logLines[logLines.length - 1]!;
+    const latestSha = String(latest.versionId ?? "");
+    if (!gitHistoryIncludedBySha.has(latestSha) && logLines.length >= 2) {
+      return {
+        mode: "formal_vs_previous",
+        freshness: "unknown",
+        freshnessLabel: "无法判断是否最新",
+        freshnessReason: `Git 历史中找不到验收记录指向的提交 ${latestSha.slice(0, 8)}，无法读取上一版正式清单`,
+        stepName: steps[0]?.name ?? null,
+        workspaceName: searchWorkspace.name,
+        formalCount: currentRecs.length,
+        currentVersionId: latestSha,
+        added: [],
+        completed: [],
+        removed: [],
+        unchangedCount: 0,
+        ambiguous: [],
+        hasChanges: false,
+        headline: "无法判断是否最新",
+      };
+    }
+
+    if (logLines.length === 1 && !gitHistoryIncludedBySha.has(`${latestSha}^1`)) {
+      return {
+        mode: "initial_formal",
+        freshness: "initial",
+        freshnessLabel: "首个正式版本",
+        formalCount: currentRecs.length,
+        currentVersionId: latestSha,
+        added: [],
+        completed: [],
+        removed: [],
+        unchangedCount: currentRecs.length,
+        ambiguous: [],
+        hasChanges: false,
+        headline: `首个正式清单已保存（共 ${currentRecs.length} 篇）`,
+      };
+    }
+
+    const prevSha =
+      (gitHistoryIncludedBySha.has(`${latestSha}^1`) ? `${latestSha}^1` : null) ??
+      String(logLines[logLines.length - 2]?.versionId ?? "");
+    const prevRaw = gitHistoryIncludedBySha.get(prevSha);
+    if (!prevRaw) {
+      return {
+        mode: "formal_vs_previous",
+        freshness: "unknown",
+        freshnessLabel: "无法判断是否最新",
+        freshnessReason: `无法从 Git 历史读取上一版 papers/included.json（提交 ${prevSha.slice(0, 8)} 对象缺失）`,
+        formalCount: currentRecs.length,
+        currentVersionId: latestSha,
+        added: [],
+        completed: [],
+        removed: [],
+        unchangedCount: 0,
+        ambiguous: [],
+        hasChanges: false,
+        headline: "无法判断是否最新",
+      };
+    }
+
+    const prevRecs = parseNormalizedIncludedRecords(prevRaw, { onlyIncluded: true }) ?? [];
+    const cmp = compareIncludedRecords(prevRecs, currentRecs);
+    const parts = [
+      `新增 ${cmp.added.length}`,
+      `补齐 ${cmp.completed.length}`,
+      `删除 ${cmp.removed.length}`,
+    ];
+    if (cmp.ambiguous.length > 0) parts.push(`需你确认 ${cmp.ambiguous.length}`);
+    return {
+      mode: "formal_vs_previous",
+      freshness: "compared",
+      freshnessLabel: "已对比上一正式版本",
+      stepName: steps[0]?.name ?? null,
+      workspaceName: searchWorkspace.name,
+      formalCount: currentRecs.length,
+      previousFormalCount: prevRecs.length,
+      currentVersionId: latestSha,
+      previousVersionId: prevSha,
+      added: cmp.added,
+      completed: cmp.completed,
+      removed: cmp.removed,
+      unchangedCount: cmp.unchangedCount,
+      ambiguous: cmp.ambiguous,
+      hasChanges:
+        cmp.added.length > 0 ||
+        cmp.completed.length > 0 ||
+        cmp.removed.length > 0 ||
+        cmp.ambiguous.length > 0,
+      headline: `正式清单 ${prevRecs.length} → ${currentRecs.length}：${parts.join("、")}`,
+    };
+  }
+
+  function computeDownstreamImpactFromDisk(): ResearchImpactReportDto {
+    const diff = computeVersionDiffFromDisk();
+    if (diff.mode !== "formal_vs_previous" || diff.freshness !== "compared") {
+      return {
+        diff,
+        hasDownstreamArtifacts: true,
+        reuseUnchangedNote: null,
+        groups: [],
+        followupOptions: [],
+        stateDeltaSummary: diff.headline,
+      };
+    }
+
+    const indexRaw = readFileSync(join(projectRoot, "notes", "index.json"), "utf8");
+    const indexArr = JSON.parse(indexRaw) as Array<Record<string, unknown>>;
+    const bibRaw = readFileSync(join(projectRoot, "references.bib"), "utf8");
+    const outlineRaw = readFileSync(join(projectRoot, "outline.md"), "utf8");
+    const draftRaw = readFileSync(join(projectRoot, "manuscript", "draft.md"), "utf8");
+
+    const scanLines = (rel: string, content: string, bibKey: string, doi: string): ImpactLocationDto[] => {
+      const doiNorm = normalizeBareDoi(doi);
+      const out: ImpactLocationDto[] = [];
+      content.split(/\r?\n/).forEach((ln, idx) => {
+        if (
+          (bibKey && lineMentionsKey(ln, bibKey)) ||
+          (doiNorm && ln.toLowerCase().includes(doiNorm))
+        ) {
+          out.push({ file: rel, line: idx + 1, exists: true, snippet: ln.trim() });
+        }
+      });
+      return out;
+    };
+
+    const notesItems: ImpactItemDto[] = [];
+    diff.added.forEach((a, idx) => {
+      notesItems.push({
+        id: `notes:added:${a.recordKey}:${idx}`,
+        category: "notes",
+        changeKind: "added_need_read",
+        recordKey: a.recordKey,
+        bibKey: a.bibKey || null,
+        title: `新增待补读：《${a.title}》`,
+        basis: `记录 ${a.recordKey} 为本轮新纳入文献（papers/included.json${a.sourceLine ? ` 第 ${a.sourceLine} 行` : ""}），尚未建立精读笔记`,
+        advisoryOnly: false,
+        locations: [{ file: "papers/included.json", line: a.sourceLine ?? 1, exists: true, snippet: a.title }],
+      });
+    });
+
+    diff.completed.forEach((c, idx) => {
+      const rec = c.target;
+      const idxHit = indexArr.find(
+        (r) => r.id === rec.id || r.id === c.base.id || (rec.bibKey && r.bibKey === rec.bibKey),
+      );
+      const notePath = typeof idxHit?.notePath === "string" ? idxHit.notePath : "";
+      const locs: ImpactLocationDto[] = [{ file: "notes/index.json", line: 1, exists: true }];
+      if (notePath) {
+        locs.push({
+          file: notePath,
+          line: 1,
+          exists: existsSync(join(projectRoot, ...notePath.split("/"))),
+        });
+      }
+      notesItems.push({
+        id: `notes:completed:${rec.recordKey}:${idx}`,
+        category: "notes",
+        changeKind: "completed_need_reread",
+        recordKey: rec.recordKey,
+        bibKey: rec.bibKey || c.base.bibKey || null,
+        title: `补齐全文待补读复核：《${rec.title}》`,
+        basis: `记录 ${rec.recordKey} 原为仅摘要，现已补齐全文（${rec.pdf}，按 ${c.matchedBy} 匹配）${notePath ? `；需在原笔记 ${notePath} 上补读并复核证据` : ""}`,
+        advisoryOnly: false,
+        locations: locs,
+      });
+    });
+
+    const outlineItems: ImpactItemDto[] = [];
+    const manuscriptItems: ImpactItemDto[] = [];
+
+    diff.removed.forEach((rem, idx) => {
+      const idxHit = indexArr.find((r) => r.id === rem.id || (rem.bibKey && r.bibKey === rem.bibKey));
+      const bibKey = rem.bibKey || (typeof idxHit?.bibKey === "string" ? idxHit.bibKey : "");
+      const notePath = typeof idxHit?.notePath === "string" ? idxHit.notePath : "";
+      const locs: ImpactLocationDto[] = [];
+      if (idxHit) locs.push({ file: "notes/index.json", line: 1, exists: true });
+      if (notePath) {
+        locs.push({
+          file: notePath,
+          line: 1,
+          exists: existsSync(join(projectRoot, ...notePath.split("/"))),
+        });
+      }
+      bibRaw.split(/\r?\n/).forEach((ln, lineIdx) => {
+        if (bibKey && ln.includes(`{${bibKey},`)) {
+          locs.push({ file: "references.bib", line: lineIdx + 1, exists: true, snippet: ln.trim() });
+        }
+      });
+      if (locs.length > 0) {
+        notesItems.push({
+          id: `notes:removed:${rem.recordKey}:${idx}`,
+          category: "notes",
+          changeKind: "removed_residual",
+          recordKey: rem.recordKey,
+          bibKey: bibKey || null,
+          title: `已删除记录残留笔记与引文：《${rem.title}》`,
+          basis: `记录 ${rem.recordKey} 已从正式清单移出，仍保留 ${locs.map((l) => l.file).join("、")}`,
+          advisoryOnly: false,
+          locations: locs,
+        });
+      }
+
+      const outlineHits = scanLines("outline.md", outlineRaw, bibKey, rem.doi);
+      if (outlineHits.length > 0) {
+        outlineItems.push({
+          id: `outline:removed:${rem.recordKey}`,
+          category: "outline",
+          changeKind: "removed_citation",
+          recordKey: rem.recordKey,
+          bibKey: bibKey || null,
+          title: `大纲仍引用已删除记录 @${bibKey}（outline.md）`,
+          basis: `已从正式清单移出的记录 ${rem.recordKey}（@${bibKey}）在 outline.md ${outlineHits.map((h) => `第 ${h.line} 行`).join("、")} 出现引用`,
+          advisoryOnly: false,
+          locations: outlineHits,
+        });
+      }
+
+      const msHits = scanLines("manuscript/draft.md", draftRaw, bibKey, rem.doi);
+      if (msHits.length > 0) {
+        manuscriptItems.push({
+          id: `manuscript:removed:${rem.recordKey}`,
+          category: "manuscript",
+          changeKind: "removed_citation",
+          recordKey: rem.recordKey,
+          bibKey: bibKey || null,
+          title: `稿件仍引用已删除记录 @${bibKey}（manuscript/draft.md）`,
+          basis: `已从正式清单移出的记录 ${rem.recordKey}（@${bibKey}）在 manuscript/draft.md ${msHits.map((h) => `第 ${h.line} 行`).join("、")} 出现引用；系统不会静默改稿`,
+          advisoryOnly: false,
+          locations: msHits,
+        });
+      }
+    });
+
+    if (diff.added.length > 0 || diff.completed.length > 0) {
+      outlineItems.push({
+        id: "outline:advisory:outline.md",
+        category: "outline",
+        changeKind: "manual_review_advisory",
+        title: "建议人工复核大纲章节覆盖（outline.md）",
+        basis: "新增或补齐文献读完后可能改变相关小节的证据分布，建议人工复核大纲（系统不对文字结论的科学影响做机械判定）",
+        advisoryOnly: true,
+        locations: [{ file: "outline.md", line: 9, exists: true }],
+      });
+      manuscriptItems.push({
+        id: "manuscript:advisory:manuscript/draft.md",
+        category: "manuscript",
+        changeKind: "manual_review_advisory",
+        title: "建议人工复核稿件结论与引用（manuscript/draft.md）",
+        basis: "新笔记可能涉及的稿件结论仅建议人工复核；系统不对文字结论的科学影响做机械判定，也不会未经授权改写初稿",
+        advisoryOnly: true,
+        locations: [{ file: "manuscript/draft.md", line: 1, exists: true }],
+      });
+    }
+
+    const groups: ImpactGroupDto[] = [
+      {
+        key: "notes",
+        label: "精读笔记",
+        summary: `新增 ${diff.added.length} 篇待补读；其余 ${diff.unchangedCount} 篇复用既有笔记`,
+        items: notesItems,
+      },
+      {
+        key: "outline",
+        label: "大纲",
+        summary: outlineItems.some((i) => !i.advisoryOnly)
+          ? "定位到已删除记录在大纲中的引用行号"
+          : "建议补读后人工复核大纲章节覆盖",
+        items: outlineItems,
+      },
+      {
+        key: "manuscript",
+        label: "稿件",
+        summary: manuscriptItems.some((i) => !i.advisoryOnly)
+          ? "定位到已删除记录在稿件中的引用行号，不自动改稿"
+          : "新笔记可能涉及的结论建议人工复核",
+        items: manuscriptItems,
+      },
+    ];
+
+    const followupOptions: ImpactFollowupOptionDto[] = [];
+    if (diff.added.length > 0) {
+      followupOptions.push({
+        id: "read_added",
+        label: `精读新增 ${diff.added.length} 篇`,
+        description: `仅补读新纳入的 ${diff.added.length} 篇，其余 ${diff.unchangedCount} 篇未变文献复用既有笔记`,
+        defaultChecked: true,
+        targetStepName: steps[1]?.name ?? null,
+      });
+    }
+    if (diff.completed.length > 0) {
+      followupOptions.push({
+        id: "reread_completed",
+        label: `补读并复核 ${diff.completed.length} 篇`,
+        description: "对原本仅摘要、现已补到全文的文献补读正文并复核既有证据",
+        defaultChecked: true,
+        targetStepName: steps[1]?.name ?? null,
+      });
+    }
+    followupOptions.push(
+      {
+        id: "check_outline",
+        label: "检查大纲",
+        description: "核对大纲中受影响的引用键与章节覆盖（默认不自动勾选）",
+        defaultChecked: false,
+        targetStepName: steps[2]?.name ?? null,
+      },
+      {
+        id: "check_draft_citations",
+        label: "检查初稿引用",
+        description: "核对初稿中的受影响引用键与待复核段落（默认不自动勾选，绝不静默改稿）",
+        defaultChecked: false,
+        targetStepName: steps[3]?.name ?? null,
+      },
+    );
+
+    const reuseUnchangedNote =
+      diff.unchangedCount > 0
+        ? `其余 ${diff.unchangedCount} 篇未变文献直接复用既有笔记，无需重读`
+        : null;
+
+    return {
+      diff,
+      hasDownstreamArtifacts: true,
+      reuseUnchangedNote,
+      groups,
+      followupOptions,
+      stateDeltaSummary: `${diff.headline}${reuseUnchangedNote ? `（${reuseUnchangedNote}）` : ""}`,
+    };
+  }
+
+  function createTauriInvokeStub(overrides?: {
+    onInvoke?: (cmd: string, args: Record<string, unknown>) => unknown;
+  }) {
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const invoke = async (cmd: string, rawArgs: Record<string, unknown> = {}): Promise<unknown> => {
+      calls.push({ cmd, args: rawArgs });
+      if (overrides?.onInvoke) {
+        const custom = await overrides.onInvoke(cmd, rawArgs);
+        if (custom !== undefined) return custom;
+      }
+      if (cmd === "list_projects") return [structuredClone(project)];
+      if (cmd === "list_sessions") return [structuredClone(mainSession)];
+      if (cmd === "read_project_config") return structuredClone(configRead);
+      if (cmd === "list_workspaces") return structuredClone(workspaces);
+      if (cmd === "run_list") return [structuredClone(mainRun)];
+      if (cmd === "research_version_diff") return computeVersionDiffFromDisk();
+      if (cmd === "research_downstream_impact") return computeDownstreamImpactFromDisk();
+      if (cmd === "to_fetch_progress" || cmd === "to_fetch_progress_readonly") {
+        const root = String(rawArgs.projectRoot ?? projectRoot);
+        const items = (rawArgs.items as { title: string; url: string }[] | undefined) ?? [];
+        return matchPapersInDir(root, items);
+      }
+      if (cmd === "read_research_ledger" || cmd === "read_file_preview") {
+        const abs = resolve(String(rawArgs.path ?? ""));
+        if (!existsSync(abs)) throw new Error(`文件不存在: ${abs}`);
+        return { text: readFileSync(abs, "utf8"), truncated: false, revision: "rev-f2", readOnlyReason: null };
+      }
+      if (cmd === "workspace_health") {
+        const id = typeof rawArgs.id === "string" ? rawArgs.id : "";
+        const isUnmergedSearch =
+          id === searchWorkspace.id && searchWorkspace.status === "active" && !searchWorkspace.mergedAt;
+        return {
+          uncommitted: false,
+          ahead: isUnmergedSearch ? 1 : 0,
+          conflict: false,
+          staleBase: false,
+          readyToMerge: isUnmergedSearch,
+          worktreeHead: "b".repeat(40),
+        };
+      }
+      if (cmd === "get_session_conversation_page") {
+        return { messages: [], cursor: null, hasMore: false };
+      }
+      if (cmd === "home_dir") return join(baseDir, "home");
+      if (cmd === "cli_default_permission") return { tier: null };
+      if (cmd === "combo_surface") return {};
+      if (cmd === "git_status") return { isRepo: true, files: [] };
+      return /exist|list|files|refs|paths|search/i.test(cmd) ? [] : null;
+    };
+    return { calls, invoke };
+  }
+
+  return {
+    baseDir,
+    projectRoot,
+    searchWorktreePath,
+    cliSessionFilePath,
+    isWindows,
+    project,
+    configRead,
+    steps,
+    searchWorkspace,
+    notesWorkspace,
+    outlineWorkspace,
+    draftWorkspace,
+    workspaces,
+    mainRun,
+    mainSession,
+    shaL1,
+    shaL2,
+    gitHistoryIncludedBySha,
+    hashDownstreamAndSessionFiles,
+    adoptSearchCandidate,
+    createTauriInvokeStub,
+    cleanup: () => rmSync(baseDir, { recursive: true, force: true }),
+  };
+}

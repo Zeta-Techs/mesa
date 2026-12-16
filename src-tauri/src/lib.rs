@@ -49,6 +49,7 @@ pub(crate) use mesa_session_parse::util;
 mod relay;
 mod relay_brief;
 mod relay_facts;
+mod research_impact;
 mod review_writeback;
 mod hooks;
 mod html_preview;
@@ -1233,6 +1234,8 @@ pub fn run() {
             main_chat_actions::record_main_chat_action_outcome,
             main_chat_actions::dismiss_main_chat_action_card,
             main_chat_handoff::main_chat_handoff_items,
+            research_impact::research_version_diff,
+            research_impact::research_downstream_impact,
             review_records::read_review_record,
             review_records::record_review_version,
             review_records::upsert_review_annotation,

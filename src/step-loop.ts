@@ -4,6 +4,12 @@
 
 import { KEEP_WORKING_CLAUSE } from "./step-decisions.ts";
 import { sectionTableRows } from "./notes-progress.ts";
+import {
+  extractRecordsArray,
+  findMatchingRecordByPriority,
+  normalizeBareDoi,
+  parseNormalizedIncludedRecords,
+} from "./research-impact.ts";
 
 export interface ReworkDraft {
   fromStep: string;
@@ -262,91 +268,76 @@ function joinRoot(root: string, rel: string): string {
   return `${root.replace(/[\\/]+$/, "")}${sep}${sep === "\\" ? rel.replace(/\//g, "\\") : rel}`;
 }
 
-/** 精读跟进的增量：纳入里**索引还没有这一行**的 id（上游新加的篇）。索引里记了 pending 的不算——
- *  那是只速读过、等大纲点名精读的研究论文（综述精读第一轮，2026-11-05）或缺全文的篇，跟进不顺带把它们全读了。
+/** 精读跟进的增量：纳入里**索引还没有这一行**的 id（上游新加的篇，与后端 `research_impact` 共用 `id → doi → bibKey` 判定口径）。
+ *  索引里记了 pending 的不算——那是只速读过、等大纲点名精读的研究论文（综述精读第一轮，2026-11-05）或缺全文的篇，跟进不顺带把它们全读了。
  *  读不懂的 JSON 返回 null（界面改按文件列表说）。 */
 export function notesFollowupIds(includedText: string, indexText: string | null): string[] | null {
-  let included: unknown;
-  try {
-    included = JSON.parse(includedText);
-  } catch {
-    return null;
-  }
-  const rows = recordsOf(included);
-  if (!rows) return null;
-  const listed = new Set<string>();
-  if (indexText) {
-    try {
-      for (const row of recordsOf(JSON.parse(indexText)) ?? []) {
-        const r = row as Record<string, unknown>;
-        if (typeof r.id === "string") listed.add(r.id);
-      }
-    } catch {
-      /* 索引坏了：当成都没写，增量 = 全部纳入，由人在确认框里看到数字再决定 */
-    }
-  }
+  const includedRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: true });
+  if (!includedRows) return null;
+  const indexRows =
+    indexText != null
+      ? (parseNormalizedIncludedRecords(indexText, { onlyIncluded: false }) ?? [])
+      : [];
   const out: string[] = [];
-  for (const row of rows) {
-    const r = row as Record<string, unknown>;
-    const decision = typeof r.decision === "string" ? r.decision.trim().toLowerCase() : "";
-    if (decision !== "included" && decision !== "include") continue;
-    if (typeof r.id === "string" && !listed.has(r.id)) out.push(r.id);
+  for (const row of includedRows) {
+    const key = row.id || row.bibKey || row.doi;
+    if (!key) continue;
+    if (!findMatchingRecordByPriority(row, indexRows)) {
+      out.push(key);
+    }
   }
   return out;
 }
 
-/** 精读这边还留着、检索那边已经排除的篇（2026-11-10 用户拍板「从根本上改对」）：笔记索引里还有它，
- *  或引文库里还有它的 DOI。跟进时交给 AI 从写作约束、可写点清单、索引里撤掉（引文库由 lit_records.py bib 移出）。 */
+/** 精读这边还留着、检索那边已经排除或移出的篇（与后端 `research_impact` 共用 `id → doi → bibKey` 比对口径）：
+ *  笔记索引里还有它，或引文库里还有它的 DOI / 引用键。跟进时交给 AI 从写作约束、可写点清单、索引里撤掉（引文库由 lit_records.py bib 移出）。 */
 export function notesDroppedIds(includedText: string, indexText: string | null, bibText: string | null): string[] {
-  let rows: unknown[] | null = null;
-  try {
-    rows = recordsOf(JSON.parse(includedText));
-  } catch {
-    return [];
-  }
-  if (!rows) return [];
-  const listed = new Set<string>();
-  if (indexText) {
-    try {
-      for (const row of recordsOf(JSON.parse(indexText)) ?? []) {
-        const r = row as Record<string, unknown>;
-        if (typeof r.id === "string") listed.add(r.id);
-      }
-    } catch {
-      /* 索引坏了：只按引文库认 */
-    }
-  }
+  const allRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: false });
+  if (!allRows) return [];
+  const indexRows =
+    indexText != null
+      ? (parseNormalizedIncludedRecords(indexText, { onlyIncluded: false }) ?? [])
+      : [];
   const bib = (bibText ?? "").toLowerCase();
   const out: string[] = [];
-  for (const row of rows) {
-    const r = row as Record<string, unknown>;
-    const decision = typeof r.decision === "string" ? r.decision.trim().toLowerCase() : "";
-    if (decision !== "excluded" && decision !== "exclude") continue;
-    if (typeof r.id !== "string") continue;
-    const doi = bareDoi(typeof r.doi === "string" && r.doi ? r.doi : r.id);
-    if (listed.has(r.id) || (doi && bib.includes(doi))) out.push(r.id);
-  }
-  return out;
-}
+  const seen = new Set<string>();
 
-function bareDoi(raw: string): string {
-  const m = /10\.\d{4,9}\/[^\s"<>{}]+/.exec(raw.toLowerCase());
-  return m ? m[0].replace(/[.,;)]+$/, "") : "";
-}
-
-function recordsOf(parsed: unknown): unknown[] | null {
-  if (Array.isArray(parsed)) return parsed;
-  if (parsed && typeof parsed === "object") {
-    for (const key of ["records", "items", "papers", "entries", "notes"]) {
-      const value = (parsed as Record<string, unknown>)[key];
-      if (Array.isArray(value)) return value;
+  // 1. 清单中显式标为 excluded、但索引或 references.bib 仍留着的记录
+  for (const row of allRows) {
+    if (row.decision !== "excluded" && row.decision !== "exclude") continue;
+    const key = row.id || row.bibKey || row.doi;
+    if (!key || seen.has(key)) continue;
+    const doi = row.doi || normalizeBareDoi(row.id);
+    const inIndex = findMatchingRecordByPriority(row, indexRows) !== null;
+    const inBib =
+      Boolean(doi && bib.includes(doi)) ||
+      Boolean(row.bibKey && bib.includes(`{${row.bibKey.toLowerCase()},`));
+    if (inIndex || inBib) {
+      seen.add(key);
+      out.push(key);
     }
   }
-  return null;
+
+  // 2. 从纳入清单中直接删除（既不在 included 也不在 pending / excluded）、但笔记索引中仍残留的记录
+  const activePool = allRows.filter(
+    (r) => r.decision !== "excluded" && r.decision !== "exclude",
+  );
+  for (const idxRow of indexRows) {
+    const key = idxRow.id || idxRow.bibKey || idxRow.doi;
+    if (!key || seen.has(key)) continue;
+    if (
+      findMatchingRecordByPriority(idxRow, activePool) === null &&
+      findMatchingRecordByPriority(idxRow, allRows) === null
+    ) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
 }
 
 /** 补读候选（2026-11-10 HER 实测：缺全文的篇按摘要写了笔记，人后来在官网下到了全文，没有入口让 AI 回头补读）：
- *  索引里 fulltextStatus 为 abstract-only / unavailable 的篇，带上纳入清单里的标题与 DOI，交 to_fetch_progress 对照 papers/ 有没有全文。
+ *  索引里 fulltextStatus 为 abstract-only / unavailable 的篇，按 `id → doi → bibKey` 关联纳入清单里的标题与 DOI，交 to_fetch_progress 对照 papers/ 有没有全文。
  *  读不懂的 JSON 返回 null（不给入口） */
 export interface CatchUpProbe {
   id: string;
@@ -362,38 +353,30 @@ export interface CatchUpProbe {
 }
 
 export function catchUpProbes(includedText: string, indexText: string): CatchUpProbe[] | null {
-  let index: unknown[] | null;
-  let included: unknown[] | null;
-  try {
-    index = recordsOf(JSON.parse(indexText));
-    included = recordsOf(JSON.parse(includedText));
-  } catch {
-    return null;
-  }
-  if (!index || !included) return null;
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const row of included) {
-    const r = row as Record<string, unknown>;
-    if (typeof r.id === "string") byId.set(r.id, r);
-  }
+  const indexRows = parseNormalizedIncludedRecords(indexText, { onlyIncluded: false });
+  const includedRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: false });
+  if (!indexRows || !includedRows) return null;
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const out: CatchUpProbe[] = [];
-  for (const row of index) {
-    const r = row as Record<string, unknown>;
-    if (!["abstract-only", "unavailable"].includes(str(r.fulltextStatus)) || !str(r.id)) continue;
+  for (const idxRow of indexRows) {
+    const r = idxRow.raw;
+    if (!["abstract-only", "unavailable"].includes(str(r.fulltextStatus)) || !idxRow.id) continue;
     const siOnly = r.supportingInfoOnly === true;
     const siFile = str(r.supportingInfoFile) || str(r.supportingInfoPdf);
     // 已核实为仅 Supporting Information 且未指定排除文件名时，不再反复拿同一份 SI 催用户补读
     if (siOnly && !siFile) continue;
-    const paper = byId.get(str(r.id));
-    const doi = str(paper?.doi);
+    const matched = findMatchingRecordByPriority(idxRow, includedRows);
+    const paper = matched?.raw;
+    const rawDoi = str(paper?.doi);
     const kind = str(r.kind) || str(paper?.kind);
     out.push({
-      id: str(r.id),
+      id: idxRow.id,
       bibKey: str(r.bibKey),
       notePath: str(r.notePath),
       title: str(paper?.title),
-      url: doi ? `https://doi.org/${doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}` : str(paper?.url),
+      url: rawDoi
+        ? `https://doi.org/${rawDoi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`
+        : str(paper?.url),
       ...(kind ? { kind } : {}),
       ...(r.skimmed === true ? { skimmed: true } : {}),
       ...(siFile ? { supportingInfoFile: siFile.replace(/^papers[\\/]/i, "") } : {}),
@@ -928,7 +911,7 @@ export function parseOutlineChaptersForRework(outline: string): OutlineChapterCh
 export function parsePendingFulltextForRework(indexJson: string, includedJson?: string | null): PendingFulltextChoice[] {
   let idx: unknown[] | null = null;
   try {
-    idx = recordsOf(JSON.parse(indexJson));
+    idx = extractRecordsArray(JSON.parse(indexJson));
   } catch {
     return [];
   }
@@ -936,7 +919,7 @@ export function parsePendingFulltextForRework(indexJson: string, includedJson?: 
   const metaByKey = new Map<string, { author: string; year: string; venue: string; title: string }>();
   if (includedJson) {
     try {
-      const inc = recordsOf(JSON.parse(includedJson));
+      const inc = extractRecordsArray(JSON.parse(includedJson));
       for (const row of inc ?? []) {
         const r = row as Record<string, unknown>;
         const id = typeof r.id === "string" ? r.id.trim().toLowerCase() : "";

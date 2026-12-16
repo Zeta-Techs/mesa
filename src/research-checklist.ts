@@ -10,6 +10,12 @@ import type { HostJobAttemptDto, WriterIsolationAssessment } from "./host-jobs.t
 import { searchPdfProbes, searchProgress } from "./notes-progress.ts";
 import { samePath } from "./path-utils.ts";
 import {
+  compareIncludedRecords,
+  formatCandidateDiffHeadline,
+  parseNormalizedIncludedRecords,
+  type ResearchVersionDiffDto,
+} from "./research-impact.ts";
+import {
   isStepSavedToRoot,
   resolveLedgerReadRoots,
   resolveLedgerWriteRoot,
@@ -170,6 +176,18 @@ export interface ChecklistToFetchEntry {
   skipped: boolean;
 }
 
+export interface ChecklistCandidateDiffSummary {
+  formalCount: number;
+  candidateCount: number;
+  addedCount: number;
+  completedCount: number;
+  removedCount: number;
+  unchangedCount: number;
+  ambiguousCount: number;
+  hasChanges: boolean;
+  summaryText: string;
+}
+
 export interface ResearchChecklistSnapshot {
   status: "loading" | "ready" | "error";
   projectRoot: string;
@@ -185,7 +203,7 @@ export interface ResearchChecklistSnapshot {
   toFetchWriteRoot: string;
   /** 顶栏事项组数（0..3） */
   groupCount: number;
-  /** 已纳入文献总篇数 */
+  /** 已纳入文献总篇数（已有正式清单时恒锚定项目根正式版本，采纳前绝不提前变成候选数） */
   includedCount: number;
   /** 已有 PDF 全文篇数 */
   fulltextCount: number;
@@ -195,6 +213,8 @@ export interface ResearchChecklistSnapshot {
   pendingConfirmCount: number;
   /** 待获取全文还缺篇数 */
   missingFulltextCount: number;
+  /** 采纳前候选副本相对项目根正式清单的差异摘要（尚无正式基线或无活跃候选时为 null） */
+  candidateDiff: ChecklistCandidateDiffSummary | null;
   /** 是否已存在 `papers/to-fetch.md` */
   hasToFetchFile: boolean;
   /** 检索步 `papers/to-fetch.md` 同源解析列表（停在 `---` 分隔线前，已结合 `papers/` 只读探测结果） */
@@ -225,6 +245,7 @@ export function createLoadingChecklistSnapshot(projectRoot: string): ResearchChe
     abstractOnlyCount: 0,
     pendingConfirmCount: 0,
     missingFulltextCount: 0,
+    candidateDiff: null,
     hasToFetchFile: false,
     toFetchEntries: [],
     reviewCandidateCount: 0,
@@ -248,15 +269,24 @@ export interface DeriveResearchChecklistInput {
   projectRoot: string;
   steps: readonly ProjectStepDto[];
   workspaces: readonly WorkspaceDto[];
-  healthByWsId: Record<string, { readyToMerge?: boolean; conflict?: boolean | null } | undefined>;
-  /** 从检索步读源读取到的 `papers/included.json` 文本（尚未生成时传 null） */
+  healthByWsId: Record<
+    string,
+    { readyToMerge?: boolean; conflict?: boolean | null; ahead?: number; uncommitted?: boolean } | undefined
+  >;
+  /** 从检索步当前活跃读源读取到的 `papers/included.json` 文本（尚未生成时传 null） */
   includedJsonText: string | null;
+  /** 从项目根读取到的正式 `papers/included.json` 文本（用于补料轮采纳前锚定正式篇数与计算候选差异；无活跃未合入副本或尚未首次采纳时可省） */
+  formalIncludedJsonText?: string | null;
+  /** 后端 `research_version_diff` 返回的权威版本差异（有则优先采用，缺省时按共读比对核心派生） */
+  versionDiff?: ResearchVersionDiffDto | null;
   /** 从检索步读源读取到的 `papers/to-fetch.md` 文本（尚未生成时传 null） */
   toFetchText: string | null;
   /** `to_fetch_progress_readonly` 对 `parseToFetchItems(toFetchText).filter(i => !i.done)` 的逐项匹配结果 */
   matchedPaperFiles?: readonly (string | null | undefined)[];
   /** `included.json` 中未填 `pdf` 字段但在项目根 `papers/` 下探测到全文的条目 id 集合 */
   foundIncludedIds?: ReadonlySet<string>;
+  /** 正式 `papers/included.json` 在项目根 `papers/` 下探测到全文的条目 id 集合 */
+  formalFoundIncludedIds?: ReadonlySet<string>;
   /** 用户标记「仅摘要 / 跳过」的旧 localStorage 只读兼容键集合 */
   skippedKeys?: ReadonlySet<string>;
   /** 上游读取阶段捕获的错误（非空时直接产出 error 状态，不降级为 0） */
@@ -291,6 +321,10 @@ export function deriveResearchChecklist(
     const syntaxErr = validateIncludedJsonSyntax(input.includedJsonText);
     if (syntaxErr) return createErrorChecklistSnapshot(input.projectRoot, syntaxErr);
   }
+  if (input.formalIncludedJsonText != null) {
+    const formalSyntaxErr = validateIncludedJsonSyntax(input.formalIncludedJsonText);
+    if (formalSyntaxErr) return createErrorChecklistSnapshot(input.projectRoot, formalSyntaxErr);
+  }
 
   const parsedToFetch = input.toFetchText != null ? parseToFetchItems(input.toFetchText) : [];
   const unchecked = parsedToFetch.filter((it) => !it.done);
@@ -317,6 +351,79 @@ export function deriveResearchChecklist(
     input.includedJsonText != null
       ? searchProgress(input.includedJsonText, effectiveFoundIds)
       : null;
+
+  const searchWsHealth = searchWs ? input.healthByWsId[searchWs.id] : undefined;
+  const hasActiveCandidateSearchWs = Boolean(
+    searchWs &&
+      searchWs.status === "active" &&
+      !samePath(searchWs.worktreePath, input.projectRoot, isWindows) &&
+      (!searchWs.mergedAt ||
+        (searchWsHealth?.ahead ?? 0) > 0 ||
+        Boolean(searchWsHealth?.uncommitted)),
+  );
+
+  const formalProg =
+    input.formalIncludedJsonText != null
+      ? searchProgress(
+          input.formalIncludedJsonText,
+          input.formalFoundIncludedIds ?? effectiveFoundIds,
+        )
+      : null;
+
+  let candidateDiff: ChecklistCandidateDiffSummary | null = null;
+  if (input.versionDiff && input.versionDiff.mode === "candidate_vs_formal") {
+    const vd = input.versionDiff;
+    candidateDiff = {
+      formalCount: vd.formalCount,
+      candidateCount: vd.candidateCount ?? vd.formalCount,
+      addedCount: vd.added.length,
+      completedCount: vd.completed.length,
+      removedCount: vd.removed.length,
+      unchangedCount: vd.unchangedCount,
+      ambiguousCount: vd.ambiguous.length,
+      hasChanges: vd.hasChanges,
+      summaryText: vd.headline,
+    };
+  } else if (
+    hasActiveCandidateSearchWs &&
+    input.formalIncludedJsonText != null &&
+    input.includedJsonText != null
+  ) {
+    const baseRecs = parseNormalizedIncludedRecords(input.formalIncludedJsonText, {
+      onlyIncluded: true,
+      foundFulltextIds: input.formalFoundIncludedIds ?? effectiveFoundIds,
+    });
+    const candRecs = parseNormalizedIncludedRecords(input.includedJsonText, {
+      onlyIncluded: true,
+      foundFulltextIds: effectiveFoundIds,
+    });
+    if (baseRecs && candRecs) {
+      const cmp = compareIncludedRecords(baseRecs, candRecs);
+      const hasChanges =
+        cmp.added.length > 0 ||
+        cmp.completed.length > 0 ||
+        cmp.removed.length > 0 ||
+        cmp.ambiguous.length > 0;
+      candidateDiff = {
+        formalCount: cmp.baseCount,
+        candidateCount: cmp.targetCount,
+        addedCount: cmp.added.length,
+        completedCount: cmp.completed.length,
+        removedCount: cmp.removed.length,
+        unchangedCount: cmp.unchangedCount,
+        ambiguousCount: cmp.ambiguous.length,
+        hasChanges,
+        summaryText: formatCandidateDiffHeadline(cmp.baseCount, cmp.targetCount, cmp),
+      };
+    }
+  }
+
+  const effectiveIncludedCount = candidateDiff
+    ? candidateDiff.formalCount
+    : (formalProg?.included ?? searchProg?.included ?? 0);
+  const effectiveFulltextCount = formalProg
+    ? formalProg.withPdf
+    : (searchProg?.withPdf ?? 0);
 
   const pendingConfirmCount =
     match?.hasPendingTask && input.includedJsonText != null
@@ -348,9 +455,13 @@ export function deriveResearchChecklist(
     };
   });
 
-  const mineActiveUnmerged = input.workspaces.filter(
-    (w) => samePath(w.repoPath, input.projectRoot, isWindows) && w.status === "active" && !w.mergedAt,
-  );
+  const mineActiveUnmerged = input.workspaces.filter((w) => {
+    if (!samePath(w.repoPath, input.projectRoot, isWindows) || w.status !== "active") {
+      return false;
+    }
+    if (!w.mergedAt) return true;
+    return (input.healthByWsId[w.id]?.ahead ?? 0) > 0;
+  });
   const reviewCandidates: ReviewableCandidateSummary[] = [];
   for (const ws of mineActiveUnmerged) {
     const h = input.healthByWsId[ws.id];
@@ -383,11 +494,12 @@ export function deriveResearchChecklist(
     searchWorkspaceMergedAt: searchWs?.mergedAt ?? null,
     toFetchWriteRoot,
     groupCount,
-    includedCount: searchProg?.included ?? 0,
-    fulltextCount: searchProg?.withPdf ?? 0,
+    includedCount: effectiveIncludedCount,
+    fulltextCount: effectiveFulltextCount,
     abstractOnlyCount,
     pendingConfirmCount,
     missingFulltextCount,
+    candidateDiff,
     hasToFetchFile: input.toFetchText != null,
     toFetchEntries,
     reviewCandidateCount,

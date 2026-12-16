@@ -18,6 +18,7 @@ import { InlineTaskBlocksHost } from "./InlineTaskBlock";
 import { ResearchKickoffStatusCards } from "./KickoffHost";
 import MainChatActionCards from "./MainChatActionCards";
 import MainChatAdoptionInviteCard from "./MainChatAdoptionInviteCard";
+import MainChatImpactCard from "./MainChatImpactCard";
 import MainChatReceiptCards from "./MainChatReceiptCards";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -363,6 +364,7 @@ export default function ChatTimeline({
   const [receiptCardsActive, setReceiptCardsActive] = useState(false);
   const [actionCardsActive, setActionCardsActive] = useState(false);
   const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
+  const [impactCardActive, setImpactCardActive] = useState(false);
   const emptyHasCard =
     showOverviewCard ||
     researchStartActive ||
@@ -370,7 +372,8 @@ export default function ChatTimeline({
     inlineTasksActive ||
     receiptCardsActive ||
     actionCardsActive ||
-    adoptionInviteActive;
+    adoptionInviteActive ||
+    impactCardActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -435,6 +438,14 @@ export default function ChatTimeline({
         active={active}
         onSeedInsert={onSeedInsert}
         onActiveChange={setAdoptionInviteActive}
+      />
+      <MainChatImpactCard
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onOpenFile={openFileDefault}
+        onActiveChange={setImpactCardActive}
       />
       <div
         ref={scrollRef}
