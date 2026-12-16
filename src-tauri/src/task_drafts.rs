@@ -36,7 +36,7 @@ pub struct TaskDraftHistoryEntryDto {
     pub id: String,
     pub seq: u64,
     pub created_at: String,
-    /// `seed` / `manual` / `override` / `adopt` / `withdraw` / `undo` / `external`
+    /// `seed` / `manual` / `override` / `adopt` / `withdraw` / `undo` / `external` / `review`
     pub source: String,
     pub revision: Option<String>,
     #[serde(default)]
@@ -45,6 +45,10 @@ pub struct TaskDraftHistoryEntryDto {
     pub proposal_reason: Option<String>,
     #[serde(default)]
     pub restored_from_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestion_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,9 +95,9 @@ pub struct UndoTaskDraftResultDto {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TaskHistoryIndex {
-    next_seq: u64,
-    entries: Vec<TaskDraftHistoryEntryDto>,
+pub(crate) struct TaskHistoryIndex {
+    pub(crate) next_seq: u64,
+    pub(crate) entries: Vec<TaskDraftHistoryEntryDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -120,7 +124,7 @@ pub(crate) fn draft_revision(text: Option<&str>) -> Option<String> {
     text.map(|t| format!("{:x}", Sha256::digest(t.as_bytes())))
 }
 
-fn ensure_no_symlink_along(root: &Path, relative: &str) -> Result<(), String> {
+pub(crate) fn ensure_no_symlink_along(root: &Path, relative: &str) -> Result<(), String> {
     let mut path = root.to_path_buf();
     for part in Path::new(relative).components() {
         if matches!(part, Component::ParentDir) {
@@ -134,7 +138,7 @@ fn ensure_no_symlink_along(root: &Path, relative: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_step_paths(root: &Path, step_name: &str) -> Result<(String, String), String> {
+pub(crate) fn resolve_step_paths(root: &Path, step_name: &str) -> Result<(String, String), String> {
     let cfg = crate::projects::read_config_at(root).config;
     let step = cfg
         .steps
@@ -156,7 +160,7 @@ fn is_safe_snapshot_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn read_history_index(root: &Path, slug: &str) -> TaskHistoryIndex {
+pub(crate) fn read_history_index(root: &Path, slug: &str) -> TaskHistoryIndex {
     let Ok(bytes) = fs::read(root.join(history_index_rel(slug))) else {
         return TaskHistoryIndex { next_seq: 1, entries: Vec::new() };
     };
@@ -178,7 +182,7 @@ fn write_history_index(root: &Path, slug: &str, index: &TaskHistoryIndex) -> Res
     crate::profiles::atomic_write(&path, &body)
 }
 
-fn read_snapshot_text(root: &Path, slug: &str, id: &str) -> Result<String, String> {
+pub(crate) fn read_snapshot_text(root: &Path, slug: &str, id: &str) -> Result<String, String> {
     if !is_safe_snapshot_id(id) {
         return Err("历史快照编号无效".into());
     }
@@ -188,7 +192,7 @@ fn read_snapshot_text(root: &Path, slug: &str, id: &str) -> Result<String, Strin
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_snapshot_in_lock(
+pub(crate) fn append_snapshot_with_meta_in_lock(
     root: &Path,
     slug: &str,
     index: &mut TaskHistoryIndex,
@@ -197,6 +201,8 @@ fn append_snapshot_in_lock(
     proposal_id: Option<String>,
     proposal_reason: Option<String>,
     restored_from_seq: Option<u64>,
+    review_id: Option<String>,
+    suggestion_ids: Vec<String>,
 ) -> Result<(), String> {
     if index.next_seq == 0 { index.next_seq = 1; }
     let seq = index.next_seq;
@@ -213,6 +219,7 @@ fn append_snapshot_in_lock(
     index.entries.push(TaskDraftHistoryEntryDto {
         id, seq, created_at: crate::sessions::now_iso(), source: source.to_string(),
         revision: draft_revision(Some(content)), proposal_id, proposal_reason, restored_from_seq,
+        review_id, suggestion_ids,
     });
 
     if index.entries.len() > MAX_HISTORY_SNAPSHOTS {
@@ -230,8 +237,24 @@ fn append_snapshot_in_lock(
     write_history_index(root, slug, index)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn append_snapshot_in_lock(
+    root: &Path,
+    slug: &str,
+    index: &mut TaskHistoryIndex,
+    content: &str,
+    source: &str,
+    proposal_id: Option<String>,
+    proposal_reason: Option<String>,
+    restored_from_seq: Option<u64>,
+) -> Result<(), String> {
+    append_snapshot_with_meta_in_lock(
+        root, slug, index, content, source, proposal_id, proposal_reason, restored_from_seq, None, Vec::new(),
+    )
+}
+
 /// 在写入新版本前确保磁盘上已有的旧版本已在历史中留底（兼容历史目录建立前的既有草稿与外部直接改写）。
-fn ensure_disk_baseline_in_lock(
+pub(crate) fn ensure_disk_baseline_in_lock(
     root: &Path,
     slug: &str,
     index: &mut TaskHistoryIndex,
@@ -275,7 +298,7 @@ fn compute_can_undo(entries: &[TaskDraftHistoryEntryDto]) -> bool {
     entries.iter().any(|e| e.seq < anchor)
 }
 
-fn build_history_dto(
+pub(crate) fn build_history_dto(
     root: &Path,
     slug: &str,
     index: &TaskHistoryIndex,
@@ -476,7 +499,8 @@ pub(crate) fn undo_task_draft_at(
     }
     crate::profiles::atomic_write(&draft_path, &restored_text)?;
 
-    // 若本次撤销越过了某条提议的采用或撤回记录，同步修正旁边 `.state.json` 状态，不改模型写的 `.json`。
+    // 若本次撤销越过了某条提议的采用或撤回记录，同步修正旁边 `.state.json` 状态，不改模型写的 `.json`；
+    // 若撤销的是独立会审写回（`review`），同步回退会审记录中的已采纳标记。
     if let Some(ref entry) = undone_entry {
         if let Some(ref pid) = entry.proposal_id {
             if entry.source == "adopt" || entry.source == "withdraw" {
@@ -497,14 +521,25 @@ pub(crate) fn undo_task_draft_at(
                 write_proposal_states(root, &slug, &states)?;
             }
         }
+        if entry.source == "review" {
+            if let Some(ref rev_id) = entry.review_id {
+                crate::review_writeback::revert_adopted_review_suggestions_in_lock(
+                    root,
+                    rev_id,
+                    &entry.suggestion_ids,
+                );
+            }
+        }
     }
 
     let next_anchor = target.restored_from_seq.unwrap_or(target.seq);
-    append_snapshot_in_lock(
+    append_snapshot_with_meta_in_lock(
         root, &slug, &mut index, &restored_text, "undo",
         undone_entry.as_ref().and_then(|e| e.proposal_id.clone()),
         undone_entry.as_ref().and_then(|e| e.proposal_reason.clone()),
         Some(next_anchor),
+        undone_entry.as_ref().and_then(|e| e.review_id.clone()),
+        undone_entry.as_ref().map(|e| e.suggestion_ids.clone()).unwrap_or_default(),
     )?;
     let next_rev = draft_revision(Some(&restored_text));
     let history = build_history_dto(root, &slug, &index, next_rev.clone());
@@ -548,24 +583,81 @@ fn optional_string_field(
     obj: &serde_json::Map<String, Value>,
     field: &str,
     idx_1: usize,
-    id: &str,
+    id_hint: Option<&str>,
 ) -> Result<Option<String>, String> {
+    let label = match id_hint {
+        Some(id) => format!("第 {idx_1} 条提议（id={id}）"),
+        None => format!("第 {idx_1} 条提议"),
+    };
     match obj.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(format!(
-            "第 {idx_1} 条提议（id={id}）的字段 `{field}` 类型错误（必须是字符串或省略）"
+            "{label} 的字段 `{field}` 类型错误（必须是字符串或省略）"
         )),
     }
 }
 
-fn normalize_section_heading_title(raw: &str) -> String {
+pub(crate) fn normalize_section_heading_title(raw: &str) -> String {
     let trimmed = raw.trim();
     trimmed
         .strip_prefix("##")
         .map(str::trim)
         .unwrap_or(trimmed)
         .to_string()
+}
+
+/// 校验单条任务书修改字段（模型提议 `.json` 与独立会审结构化建议共用同一口径）。
+pub(crate) fn validate_task_edit_fields(
+    obj: &serde_json::Map<String, Value>,
+    idx_1: usize,
+    id_hint: Option<&str>,
+) -> Result<(String, String, Option<String>, Option<String>, String), String> {
+    let label = match id_hint {
+        Some(id) => format!("第 {idx_1} 条提议（id={id}）"),
+        None => format!("第 {idx_1} 条提议"),
+    };
+    let raw_section = require_non_empty_string_field(obj, "section", idx_1, id_hint)?;
+    let section = normalize_section_heading_title(&raw_section);
+    if section.is_empty() {
+        return Err(format!("{label} 的字段 `section` 缺少有效的二级标题名"));
+    }
+    let op = require_non_empty_string_field(obj, "op", idx_1, id_hint)?
+        .trim()
+        .to_string();
+    let before = optional_string_field(obj, "before", idx_1, id_hint)?;
+    let after = optional_string_field(obj, "after", idx_1, id_hint)?;
+    let op_label = match id_hint {
+        Some(id) => format!("第 {idx_1} 条提议（id={id}，op={op}）"),
+        None => format!("第 {idx_1} 条提议（op={op}）"),
+    };
+    match op.as_str() {
+        "add" => {
+            if after.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                return Err(format!("{op_label} 缺少非空的 `after` 字段"));
+            }
+        }
+        "replace" => {
+            if before.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                return Err(format!("{op_label} 缺少非空的 `before` 字段"));
+            }
+            if after.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                return Err(format!("{op_label} 缺少非空的 `after` 字段"));
+            }
+        }
+        "remove" => {
+            if before.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                return Err(format!("{op_label} 缺少非空的 `before` 字段"));
+            }
+        }
+        _ => {
+            return Err(format!(
+                "{label} 的 `op` 无效（`{op}`，仅支持 add / replace / remove）"
+            ));
+        }
+    }
+    let reason = require_non_empty_string_field(obj, "reason", idx_1, id_hint)?;
+    Ok((section, op, before, after, reason))
 }
 
 fn parse_proposals_at(root: &Path, slug: &str) -> Result<Vec<ValidatedProposal>, String> {
@@ -600,52 +692,7 @@ fn parse_proposals_at(root: &Path, slug: &str) -> Result<Vec<ValidatedProposal>,
         if !seen_ids.insert(id.clone()) {
             return Err(format!("第 {idx_1} 条提议（id={id}）与前面条目的 id 重复"));
         }
-        let raw_section = require_non_empty_string_field(obj, "section", idx_1, Some(&id))?;
-        let section = normalize_section_heading_title(&raw_section);
-        if section.is_empty() {
-            return Err(format!(
-                "第 {idx_1} 条提议（id={id}）的字段 `section` 缺少有效的二级标题名"
-            ));
-        }
-        let op = require_non_empty_string_field(obj, "op", idx_1, Some(&id))?
-            .trim()
-            .to_string();
-        let before = optional_string_field(obj, "before", idx_1, &id)?;
-        let after = optional_string_field(obj, "after", idx_1, &id)?;
-        match op.as_str() {
-            "add" => {
-                if after.as_deref().map(str::trim).unwrap_or("").is_empty() {
-                    return Err(format!(
-                        "第 {idx_1} 条提议（id={id}，op=add）缺少非空的 `after` 字段"
-                    ));
-                }
-            }
-            "replace" => {
-                if before.as_deref().map(str::trim).unwrap_or("").is_empty() {
-                    return Err(format!(
-                        "第 {idx_1} 条提议（id={id}，op=replace）缺少非空的 `before` 字段"
-                    ));
-                }
-                if after.as_deref().map(str::trim).unwrap_or("").is_empty() {
-                    return Err(format!(
-                        "第 {idx_1} 条提议（id={id}，op=replace）缺少非空的 `after` 字段"
-                    ));
-                }
-            }
-            "remove" => {
-                if before.as_deref().map(str::trim).unwrap_or("").is_empty() {
-                    return Err(format!(
-                        "第 {idx_1} 条提议（id={id}，op=remove）缺少非空的 `before` 字段"
-                    ));
-                }
-            }
-            _ => {
-                return Err(format!(
-                    "第 {idx_1} 条提议（id={id}）的 `op` 无效（`{op}`，仅支持 add / replace / remove）"
-                ));
-            }
-        }
-        let reason = require_non_empty_string_field(obj, "reason", idx_1, Some(&id))?;
+        let (section, op, before, after, reason) = validate_task_edit_fields(obj, idx_1, Some(&id))?;
         let created_at = require_non_empty_string_field(obj, "createdAt", idx_1, Some(&id))?;
 
         out.push(ValidatedProposal {
@@ -716,7 +763,7 @@ pub async fn read_task_proposals(
     .map_err(|e| format!("读取任务书提议失败: {e}"))?
 }
 
-fn split_normalized_lines(text: &str) -> Vec<String> {
+pub(crate) fn split_normalized_lines(text: &str) -> Vec<String> {
     let norm = text.replace("\r\n", "\n").replace('\r', "\n");
     let stripped = norm.strip_suffix('\n').unwrap_or(&norm);
     if stripped.is_empty() {
@@ -726,7 +773,7 @@ fn split_normalized_lines(text: &str) -> Vec<String> {
     }
 }
 
-fn locate_h2_section_bounds(lines: &[String], section_title: &str) -> Option<(usize, usize)> {
+pub(crate) fn locate_h2_section_bounds(lines: &[String], section_title: &str) -> Option<(usize, usize)> {
     let heading = format!("## {}", section_title.trim());
     let start = lines.iter().position(|line| line.trim() == heading)?;
     let mut end = lines.len();
@@ -739,7 +786,7 @@ fn locate_h2_section_bounds(lines: &[String], section_title: &str) -> Option<(us
     Some((start, end))
 }
 
-fn find_unique_subslice(haystack: &[String], needle: &[String]) -> Result<usize, &'static str> {
+pub(crate) fn find_unique_subslice(haystack: &[String], needle: &[String]) -> Result<usize, &'static str> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return Err("not_found");
     }

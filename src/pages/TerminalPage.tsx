@@ -5166,6 +5166,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }
                 reviewRecordCount={collabDesk.reviewRecordCount}
                 activeReviewStageLabel={collabDesk.activeReviewStageLabel}
+                legacyConsultCount={collabDesk.legacyConsultCount}
                 onBeforeOpen={() => {
                   setOverviewAnchor(null);
                   setHeadMenu(null);
@@ -5173,6 +5174,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
                 onOpenPresetsLauncher={() => setDeskLauncherOpen(true)}
                 onOpenReviewPanel={collabDesk.openReviewPanel}
+                onOpenConsultHistory={collabDesk.openConsultHistory}
                 onExitDesk={collabDesk.requestExitDesk}
               />
               <button

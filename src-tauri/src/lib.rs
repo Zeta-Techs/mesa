@@ -49,6 +49,7 @@ pub(crate) use mesa_session_parse::util;
 mod relay;
 mod relay_brief;
 mod relay_facts;
+mod review_writeback;
 mod hooks;
 mod html_preview;
 mod inbox_snapshot;
@@ -1482,6 +1483,8 @@ pub fn run() {
             desk_broker::review::independent_review_advance_stage,
             desk_broker::review::independent_review_save_outcome,
             desk_broker::review::independent_review_check_forward,
+            review_writeback::independent_review_preview_writeback,
+            review_writeback::independent_review_apply_writeback,
             unified_delivery::unified_delivery_send,
             unified_delivery::unified_delivery_mark_outcome,
             unified_delivery::unified_delivery_withdraw,

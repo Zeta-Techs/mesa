@@ -769,6 +769,8 @@ export function useCollabDesk({
     changeBudgetUsd,
     handleChangeViewMode,
     sendRawToTab,
+    prefillToTab,
+    fallbackMainTabId: focusedId || activeId,
     toast,
   });
   deliveryOutcomeRef.current = indReview.recordDeliveryOutcomeLocal;
@@ -1067,6 +1069,10 @@ export function useCollabDesk({
       onAuthorizeStage={indReview.handleAuthorizeStage}
       onSaveOutcome={indReview.handleSaveOutcome}
       onWithdrawDelivery={indReview.handleWithdrawDelivery}
+      onInsertToMainComposer={indReview.handleInsertToMainComposer}
+      onReviewUpdated={indReview.upsertReviewInState}
+      consultHistoryOpen={indReview.consultHistoryOpen}
+      onCloseConsultHistory={() => indReview.setConsultHistoryOpen(false)}
     />
   );
 
@@ -1166,6 +1172,8 @@ export function useCollabDesk({
     adjudicatePaneTierChange,
     openPrimaryActionModal: indReview.openPrimaryActionModal,
     openReviewPanel: () => indReview.setPanelOpen(true),
+    openConsultHistory: () => indReview.setConsultHistoryOpen(true),
+    legacyConsultCount: indReview.legacyConsultCount,
     reviewRecordCount: indReview.reviews.length,
     activeReview: indReview.activeReview,
     activeReviewStageLabel: indReview.activeReview

@@ -122,7 +122,7 @@ pub struct ReviewerEvidenceDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewSuggestionDto {
-    /// 稳定建议 ID（如 `<reviewId>-sug-1`），供后续 T16b 逐项写回任务书复用
+    /// 稳定建议 ID（同一场会审重算结果 ID 不变），供逐项写回任务书复用
     pub id: String,
     pub title: String,
     pub detail: String,
@@ -130,6 +130,18 @@ pub struct ReviewSuggestionDto {
     pub source_reviewers: Vec<String>,
     #[serde(default)]
     pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<crate::review_writeback::ReviewSuggestionEditDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopted_revision: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptedReviewSuggestionDto {
+    pub suggestion_id: String,
+    pub adopted_revision: String,
+    pub adopted_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -170,6 +182,12 @@ pub struct IndependentReviewRecordDto {
     /// `"first_valid_wins"`
     pub opinion_policy: String,
     pub single_vendor_warning: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_step: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted_suggestions: Vec<AdoptedReviewSuggestionDto>,
     pub members: Vec<ReviewMemberDto>,
     pub ledger: Vec<ReviewerLedgerEntryDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,9 +198,9 @@ pub struct IndependentReviewRecordDto {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReviewLedgerFile {
+pub(crate) struct ReviewLedgerFile {
     #[serde(default)]
-    reviews: Vec<IndependentReviewRecordDto>,
+    pub(crate) reviews: Vec<IndependentReviewRecordDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +216,8 @@ pub struct IndependentReviewCreateInputDto {
     pub max_rounds: Option<usize>,
     #[serde(default)]
     pub budget_usd: Option<f64>,
+    #[serde(default)]
+    pub target_step: Option<String>,
     pub members: Vec<ReviewMemberInputDto>,
 }
 
@@ -252,7 +272,7 @@ pub(super) fn load_review_record_for_barrier(
     file.reviews.into_iter().find(|r| r.review_id == review_id)
 }
 
-fn resolve_project_root(project_root: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_project_root(project_root: &str) -> Result<PathBuf, String> {
     let trimmed = project_root.trim();
     if trimmed.is_empty() {
         return Err("项目路径不能为空".into());
@@ -302,7 +322,7 @@ fn sanitize_shared_files(files: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn read_reviews_file(root: &Path) -> Result<ReviewLedgerFile, String> {
+pub(crate) fn read_reviews_file(root: &Path) -> Result<ReviewLedgerFile, String> {
     ensure_no_symlink_along(root, INDEPENDENT_REVIEWS_REL)?;
     let path = root.join(INDEPENDENT_REVIEWS_REL);
     if !path.exists() {
@@ -315,7 +335,7 @@ fn read_reviews_file(root: &Path) -> Result<ReviewLedgerFile, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("解析独立会审记录失败: {e}"))
 }
 
-fn write_reviews_file(root: &Path, file: &ReviewLedgerFile) -> Result<(), String> {
+pub(crate) fn write_reviews_file(root: &Path, file: &ReviewLedgerFile) -> Result<(), String> {
     ensure_no_symlink_along(root, INDEPENDENT_REVIEWS_REL)?;
     let path = root.join(INDEPENDENT_REVIEWS_REL);
     if let Some(parent) = path.parent() {
@@ -343,9 +363,15 @@ pub fn sanitize_limited_opinion_text(text: &str) -> String {
     out
 }
 
-fn redact_record(rec: &IndependentReviewRecordDto) -> IndependentReviewRecordDto {
+pub(crate) fn redact_record(rec: &IndependentReviewRecordDto) -> IndependentReviewRecordDto {
     let mut out = rec.clone();
     out.question = redact_sensitive_text(&out.question);
+    out.target_step = out
+        .target_step
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(redact_sensitive_text);
     for m in &mut out.members {
         m.alias = redact_sensitive_text(&m.alias);
     }
@@ -355,6 +381,7 @@ fn redact_record(rec: &IndependentReviewRecordDto) -> IndependentReviewRecordDto
         e.late_text = e.late_text.as_deref().map(redact_sensitive_text);
         e.absent_reason = e.absent_reason.as_deref().map(redact_sensitive_text);
     }
+    let adopted_list = out.adopted_suggestions.clone();
     if let Some(ref mut outcome) = out.outcome {
         let limited = outcome.is_limited_opinion;
         let clean = |s: &str| {
@@ -391,6 +418,16 @@ fn redact_record(rec: &IndependentReviewRecordDto) -> IndependentReviewRecordDto
                 .iter()
                 .map(|s| redact_sensitive_text(s))
                 .collect();
+            if let Some(ref mut ed) = sg.edit {
+                ed.section = redact_sensitive_text(&ed.section);
+                ed.before = ed.before.as_deref().map(redact_sensitive_text);
+                ed.after = ed.after.as_deref().map(&clean);
+                ed.reason = clean(&ed.reason);
+            }
+            sg.adopted_revision = adopted_list
+                .iter()
+                .find(|a| a.suggestion_id == sg.id)
+                .map(|a| a.adopted_revision.clone());
         }
         outcome.summary_text = clean(&outcome.summary_text);
     }
@@ -445,50 +482,7 @@ fn extract_evidences_from_opinion(
     out
 }
 
-fn extract_default_suggestions(
-    review_id: &str,
-    submitted: &[&ReviewerLedgerEntryDto],
-    evidences: &[ReviewerEvidenceDto],
-    is_limited: bool,
-) -> Vec<ReviewSuggestionDto> {
-    let mut out = Vec::new();
-    let mut idx = 0usize;
-    for entry in submitted {
-        for raw_line in entry.opinion_text.lines() {
-            let trimmed = raw_line
-                .trim()
-                .trim_start_matches(|c: char| matches!(c, '-' | '*' | '•') || c.is_ascii_digit() || c == '.' || c == '、')
-                .trim();
-            if trimmed.chars().count() < 6 {
-                continue;
-            }
-            idx += 1;
-            let clean_line = if is_limited {
-                sanitize_limited_opinion_text(trimmed)
-            } else {
-                redact_sensitive_text(trimmed)
-            };
-            let ev_refs: Vec<String> = evidences
-                .iter()
-                .filter(|ev| ev.reviewer_alias == entry.alias)
-                .map(|ev| format!("{}:{}", ev.file, ev.location))
-                .collect();
-            out.push(ReviewSuggestionDto {
-                id: format!("{review_id}-sug-{idx}"),
-                title: clip_chars(&clean_line, 48),
-                detail: clean_line,
-                source_reviewers: vec![entry.alias.clone()],
-                evidence_refs: ev_refs,
-            });
-            if out.len() >= 8 {
-                return out;
-            }
-        }
-    }
-    out
-}
-
-/// 根据当前意见台账与可选自定义汇总输入，计算权威会审结果卡（含有限意见与禁声称共识硬护栏）。
+/// 根据当前意见台账与可选自定义汇总输入，计算权威会审结果卡（含结构化修改解析、有限意见与禁声称共识硬护栏）。
 pub fn derive_outcome_from_ledger(
     rec: &IndependentReviewRecordDto,
     custom: Option<&ReviewOutcomeInputDto>,
@@ -589,6 +583,18 @@ pub fn derive_outcome_from_ledger(
                 } else {
                     sg.id.trim().to_string()
                 };
+                let adopted_revision = rec
+                    .adopted_suggestions
+                    .iter()
+                    .find(|a| a.suggestion_id == id)
+                    .map(|a| a.adopted_revision.clone());
+                let edit = sg.edit.as_ref().map(|ed| crate::review_writeback::ReviewSuggestionEditDto {
+                    section: redact_sensitive_text(&ed.section),
+                    op: ed.op.clone(),
+                    before: ed.before.as_deref().map(redact_sensitive_text),
+                    after: ed.after.as_deref().map(&clean_fn),
+                    reason: clean_fn(&ed.reason),
+                });
                 ReviewSuggestionDto {
                     id,
                     title: clean_fn(&sg.title),
@@ -603,10 +609,18 @@ pub fn derive_outcome_from_ledger(
                         .iter()
                         .map(|s| redact_sensitive_text(s))
                         .collect(),
+                    edit,
+                    adopted_revision,
                 }
             })
             .collect(),
-        None => extract_default_suggestions(&rec.review_id, &submitted_entries, &evidences, is_limited),
+        None => crate::review_writeback::extract_suggestions_from_submitted(
+            &rec.review_id,
+            &submitted_entries,
+            &evidences,
+            &rec.adopted_suggestions,
+            is_limited,
+        ),
     };
 
     let consensus = if is_limited {
@@ -798,6 +812,22 @@ pub fn create_independent_review_at(
         });
     }
 
+    let _guard = crate::projects::project_config_lock(&root)?;
+    let target_step = input
+        .target_step
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let baseline_revision = match target_step.as_deref() {
+        Some(step_name) => {
+            let draft = crate::task_drafts::read_task_draft_at(&root, step_name)?;
+            let _ = crate::review_writeback::ensure_current_draft_snapshot_in_lock(&root, step_name);
+            draft.revision
+        }
+        None => None,
+    };
+
     let record = redact_record(&IndependentReviewRecordDto {
         review_id,
         desk_id,
@@ -809,6 +839,9 @@ pub fn create_independent_review_at(
         stage: "round1_blind".into(),
         opinion_policy: "first_valid_wins".into(),
         single_vendor_warning,
+        target_step,
+        baseline_revision,
+        adopted_suggestions: Vec::new(),
         members,
         ledger,
         outcome: None,
@@ -816,7 +849,6 @@ pub fn create_independent_review_at(
         updated_at: now,
     });
 
-    let _guard = crate::projects::project_config_lock(&root)?;
     let mut file = read_reviews_file(&root)?;
     file.reviews.retain(|r| r.review_id != record.review_id);
     file.reviews.insert(0, record.clone());

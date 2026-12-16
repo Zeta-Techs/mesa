@@ -59,12 +59,14 @@ export interface TaskDraftHistoryEntryDto {
   id: string;
   seq: number;
   createdAt: string;
-  /** `seed` | `manual` | `override` | `adopt` | `withdraw` | `undo` | `external` */
+  /** `seed` | `manual` | `override` | `adopt` | `withdraw` | `undo` | `external` | `review` */
   source: string;
   revision: string | null;
   proposalId?: string | null;
   proposalReason?: string | null;
   restoredFromSeq?: number | null;
+  reviewId?: string | null;
+  suggestionIds?: string[];
 }
 
 export interface TaskDraftHistoryDto {
@@ -523,6 +525,8 @@ export function formatTaskHistorySourceLabel(source: string): string {
       return "撤销";
     case "external":
       return "对话直接写入";
+    case "review":
+      return "会审写回";
     default:
       return source;
   }

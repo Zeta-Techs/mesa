@@ -4,7 +4,8 @@ import { AlertTriangle, FileText, Lock, Scale, UserPlus, Users } from "lucide-re
 import { Modal } from "./Modal";
 import { IS_WINDOWS } from "../hotkeys";
 import { useAppStore } from "../store";
-import { AGENTS } from "../types";
+import { pickFocusTaskDraftStep } from "../task-draft-ops";
+import { AGENTS, type ProjectConfigReadDto, type ProjectStepDto, type TaskDraftDto, type WorkspaceDto } from "../types";
 import {
   clampIndependentReviewRounds,
   DEFAULT_INDEPENDENT_REVIEW_ROUNDS,
@@ -42,6 +43,7 @@ export interface StartIndependentReviewPlan {
   hostTabId: string;
   question: string;
   sharedFiles: string[];
+  targetStep: string | null;
   reviewerA: PickedReviewerDraft;
   reviewerB: PickedReviewerDraft;
   maxRounds: number;
@@ -179,6 +181,8 @@ export default function IndependentReviewModal({
     profileId: "",
     model: "",
   });
+  const [projectSteps, setProjectSteps] = useState<ProjectStepDto[]>([]);
+  const [targetStep, setTargetStep] = useState<string>("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,16 +216,49 @@ export default function IndependentReviewModal({
     setBackgroundListMode(false);
 
     let alive = true;
-    if (projectRoot) {
-      void discoverShareableProjectFiles(projectRoot).then((files) => {
+    if (projectRoot && projectRoot !== "~") {
+      void Promise.all([
+        discoverShareableProjectFiles(projectRoot),
+        invoke<ProjectConfigReadDto | null>("read_project_config", { path: projectRoot }).catch(
+          () => null,
+        ),
+        invoke<WorkspaceDto[]>("list_workspaces").catch(() => []),
+      ]).then(async ([files, cfgRead, wsList]) => {
         if (!alive) return;
-        setAvailableFiles(files);
-        const defaultChecked = files.filter((f) =>
-          /^(TASK\.md|papers\/included\.md|papers\/screening\.md)$/i.test(f),
+        const steps = Array.isArray(cfgRead?.config?.steps) ? cfgRead!.config.steps : [];
+        const workspaces = Array.isArray(wsList) ? wsList : [];
+        setProjectSteps(steps);
+        const focus = pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS);
+        const initialStep = focus?.name ?? steps[0]?.name ?? "";
+        setTargetStep(initialStep);
+
+        let nextFiles = [...files];
+        let draftRelToCheck: string | null = null;
+        if (initialStep) {
+          const draft = await invoke<TaskDraftDto | null>("read_task_draft", {
+            projectRoot,
+            stepName: initialStep,
+          }).catch(() => null);
+          if (!alive) return;
+          if (draft?.relPath && draft.text != null) {
+            const rel = draft.relPath.replace(/\\/g, "/");
+            if (!nextFiles.includes(rel)) {
+              nextFiles = [rel, ...nextFiles];
+            }
+            draftRelToCheck = rel;
+          }
+        }
+        setAvailableFiles(nextFiles);
+        const defaultChecked = nextFiles.filter(
+          (f) =>
+            f === draftRelToCheck ||
+            /^(TASK\.md|papers\/included\.md|papers\/screening\.md)$/i.test(f),
         );
         setSharedFiles(defaultChecked);
       });
     } else {
+      setProjectSteps([]);
+      setTargetStep("");
       setAvailableFiles([]);
       setSharedFiles([]);
     }
@@ -338,6 +375,7 @@ export default function IndependentReviewModal({
         hostTabId: hostTabId || defaultAnchorId,
         question: cleanQ,
         sharedFiles,
+        targetStep: targetStep.trim() ? targetStep.trim() : null,
         reviewerA: { ...reviewerA, alias: reviewerA.alias.trim() || "评审 A" },
         reviewerB: { ...reviewerB, alias: reviewerB.alias.trim() || "评审 B" },
         maxRounds: clampIndependentReviewRounds(maxRounds),
@@ -558,6 +596,44 @@ export default function IndependentReviewModal({
                 </select>
               </label>
             </div>
+
+            {/* 独立会审绑定目标任务书（可选「不针对任务书」） */}
+            {action === "independent-review" && (
+              <label className="block space-y-1">
+                <span className="block text-xs font-medium text-l1">
+                  针对任务书（默认取当前步骤，也可改为不针对任务书）
+                </span>
+                <select
+                  data-review-target-step-select="1"
+                  value={targetStep}
+                  onChange={(e) => {
+                    const nextStep = e.target.value;
+                    setTargetStep(nextStep);
+                    if (nextStep && projectRoot && projectRoot !== "~") {
+                      void invoke<TaskDraftDto | null>("read_task_draft", {
+                        projectRoot,
+                        stepName: nextStep,
+                      })
+                        .then((draft) => {
+                          if (!draft?.relPath || draft.text == null) return;
+                          const rel = draft.relPath.replace(/\\/g, "/");
+                          setAvailableFiles((prev) => (prev.includes(rel) ? prev : [rel, ...prev]));
+                          setSharedFiles((prev) => (prev.includes(rel) ? prev : [rel, ...prev]));
+                        })
+                        .catch(() => {});
+                    }
+                  }}
+                  className="h-8 w-full rounded-lg border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
+                >
+                  <option value="">不针对任务书（建议仅支持放进主对话输入框）</option>
+                  {projectSteps.map((step) => (
+                    <option key={step.name} value={step.name}>
+                      {step.name} 任务书
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             {/* 问题输入 */}
             <label className="block space-y-1">

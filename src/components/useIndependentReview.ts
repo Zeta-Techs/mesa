@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { ConsultListItem } from "../consult";
 import {
   countAssistantReplies,
   extractLatestAssistantReply,
   type DeskMode,
 } from "../collab-desk";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import {
   advanceIndependentReviewStage,
   buildInitialBlindReviewPrompt,
@@ -67,6 +71,8 @@ export function useIndependentReview({
   changeBudgetUsd,
   handleChangeViewMode,
   sendRawToTab,
+  prefillToTab,
+  fallbackMainTabId,
   toast,
 }: {
   projectRoot: string | null;
@@ -111,6 +117,8 @@ export function useIndependentReview({
   changeBudgetUsd: (nextUsd: number | null) => void;
   handleChangeViewMode: (mode: SpaceViewMode) => void;
   sendRawToTab: (tabId: string, text: string) => Promise<string | null>;
+  prefillToTab?: (tabId: string, text: string) => void;
+  fallbackMainTabId?: string;
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
   const [modalState, setModalState] = useState<{
@@ -118,6 +126,8 @@ export function useIndependentReview({
     action: CollabPrimaryAction;
   }>({ open: false, action: "independent-review" });
   const [panelOpen, setPanelOpen] = useState(false);
+  const [consultHistoryOpen, setConsultHistoryOpen] = useState(false);
+  const [legacyConsultCount, setLegacyConsultCount] = useState(0);
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
   const [reviews, setReviews] = useState<IndependentReviewRecordDto[]>([]);
   const [deliveries, setDeliveries] = useState<UnifiedMessageRecordDto[]>([]);
@@ -168,6 +178,29 @@ export function useIndependentReview({
   useEffect(() => {
     void refreshDeliveries();
   }, [refreshDeliveries]);
+
+  useEffect(() => {
+    const root = (projectRoot ?? "").trim();
+    if (!root || root === "~") {
+      setLegacyConsultCount(0);
+      return;
+    }
+    let alive = true;
+    void invoke<ConsultListItem[]>("consult_list", { projectRoots: [root] })
+      .then((list) => {
+        if (!alive) return;
+        const count = Array.isArray(list)
+          ? list.filter((c) => !c.projectRoot || samePath(c.projectRoot, root, IS_WINDOWS)).length
+          : 0;
+        setLegacyConsultCount(count);
+      })
+      .catch(() => {
+        if (alive) setLegacyConsultCount(0);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [projectRoot]);
 
   const activeReview = useMemo(() => {
     if (reviews.length === 0) return null;
@@ -525,6 +558,7 @@ export function useIndependentReview({
         sharedFiles: plan.sharedFiles,
         maxRounds: safeRounds,
         budgetUsd: plan.budgetUsd,
+        targetStep: plan.targetStep ?? null,
         members: [
           {
             slotId: "host",
@@ -631,6 +665,7 @@ export function useIndependentReview({
             question: plan.question,
             reviewerAlias: plan.reviewerA.alias,
             sharedFiles: plan.sharedFiles,
+            targetStep: plan.targetStep,
           }),
         },
         {
@@ -641,6 +676,7 @@ export function useIndependentReview({
             question: plan.question,
             reviewerAlias: plan.reviewerB.alias,
             sharedFiles: plan.sharedFiles,
+            targetStep: plan.targetStep,
           }),
         },
       ];
@@ -778,12 +814,36 @@ export function useIndependentReview({
     [deliveries, dismissedUndeliveredIds],
   );
 
+  const handleInsertToMainComposer = useCallback(
+    (review: IndependentReviewRecordDto, text: string) => {
+      if (!prefillToTab) return;
+      const hostTab = review.members.find((m) => m.role === "host")?.tabId ?? null;
+      const openIds = new Set(openTabRows.map((t) => t.id));
+      const projectMainTab =
+        openTabRows.find((t) => Boolean(t.reuseKey && t.reuseKey.startsWith("project-main:")))?.id ??
+        null;
+      const targetTabId =
+        (hostTab && openIds.has(hostTab) ? hostTab : null) ??
+        projectMainTab ??
+        fallbackMainTabId ??
+        openTabRows[0]?.id ??
+        null;
+      if (!targetTabId) return;
+      prefillToTab(targetTabId, text);
+      toast("已放进主对话输入框（未发送，核对后可发送）", "info");
+    },
+    [fallbackMainTabId, openTabRows, prefillToTab, toast],
+  );
+
   return {
     modalState,
     openPrimaryActionModal,
     closePrimaryActionModal,
     panelOpen,
     setPanelOpen,
+    consultHistoryOpen,
+    setConsultHistoryOpen,
+    legacyConsultCount,
     selectedReviewId,
     setSelectedReviewId,
     reviews,
@@ -793,6 +853,8 @@ export function useIndependentReview({
     visibleUndelivered,
     refreshReviews,
     refreshDeliveries,
+    upsertReviewInState,
+    handleInsertToMainComposer,
     handleJoinExisting,
     handleInviteModel,
     handleStartIndependentReview,

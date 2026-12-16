@@ -7,7 +7,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { pathWithin, samePath } from "./path-utils.ts";
-import type { Profile } from "./types.ts";
+import type { TaskDraftHistoryDto } from "./task-draft-ops.ts";
+import type { Profile, TaskDraftDto } from "./types.ts";
 
 export const MAX_INDEPENDENT_REVIEW_ROUNDS = 20;
 export const DEFAULT_INDEPENDENT_REVIEW_ROUNDS = 6;
@@ -83,12 +84,28 @@ export interface ReviewerEvidenceDto {
   excerpt: string;
 }
 
+export interface ReviewSuggestionEditDto {
+  section: string;
+  op: "add" | "replace" | "remove";
+  before?: string | null;
+  after?: string | null;
+  reason: string;
+}
+
+export interface AdoptedReviewSuggestionDto {
+  suggestionId: string;
+  adoptedRevision: string;
+  adoptedAt: string;
+}
+
 export interface ReviewSuggestionDto {
   id: string;
   title: string;
   detail: string;
   sourceReviewers: string[];
   evidenceRefs: string[];
+  edit?: ReviewSuggestionEditDto | null;
+  adoptedRevision?: string | null;
 }
 
 export interface IndependentReviewOutcomeDto {
@@ -115,6 +132,9 @@ export interface IndependentReviewRecordDto {
   stage: IndependentReviewStage | string;
   opinionPolicy: string;
   singleVendorWarning: boolean;
+  targetStep?: string | null;
+  baselineRevision?: string | null;
+  adoptedSuggestions?: AdoptedReviewSuggestionDto[];
   members: ReviewMemberDto[];
   ledger: ReviewerLedgerEntryDto[];
   outcome?: IndependentReviewOutcomeDto | null;
@@ -129,7 +149,72 @@ export interface IndependentReviewCreateInputDto {
   sharedFiles: string[];
   maxRounds?: number;
   budgetUsd?: number | null;
+  targetStep?: string | null;
   members: ReviewMemberInputDto[];
+}
+
+export interface ReviewWritebackOverrideDto {
+  suggestionId: string;
+  edit: ReviewSuggestionEditDto;
+}
+
+export interface ReviewWritebackPreviewInputDto {
+  projectRoot: string;
+  reviewId: string;
+  suggestionIds: string[];
+  overrides?: ReviewWritebackOverrideDto[];
+}
+
+export interface WritebackDiffLineDto {
+  kind: "context" | "add" | "remove" | string;
+  text: string;
+}
+
+export interface ReviewWritebackItemPreviewDto {
+  suggestionId: string;
+  title: string;
+  sourceReviewers: string[];
+  effectiveEdit: ReviewSuggestionEditDto;
+  isOverridden: boolean;
+  status: "applicable" | "conflict" | "already_adopted" | string;
+  conflictReason?: string | null;
+  adoptedRevision?: string | null;
+  currentSectionBody?: string | null;
+}
+
+export interface ReviewWritebackPreviewDto {
+  reviewId: string;
+  targetStep: string;
+  draftRelPath: string;
+  baselineRevision: string | null;
+  currentRevision: string | null;
+  baselineChanged: boolean;
+  baselineSnapshotFound: boolean;
+  baselineMissingReason?: string | null;
+  baselineText?: string | null;
+  currentText?: string | null;
+  baselineDiffLines: WritebackDiffLineDto[];
+  items: ReviewWritebackItemPreviewDto[];
+  mergedPreviewText?: string | null;
+}
+
+export interface ReviewWritebackConfirmItemDto {
+  suggestionId: string;
+  edit: ReviewSuggestionEditDto;
+}
+
+export interface ReviewWritebackApplyInputDto {
+  projectRoot: string;
+  reviewId: string;
+  expectedRevision: string | null;
+  confirmedItems: ReviewWritebackConfirmItemDto[];
+}
+
+export interface ReviewWritebackApplyResultDto {
+  draft: TaskDraftDto;
+  history: TaskDraftHistoryDto;
+  review: IndependentReviewRecordDto;
+  appliedSuggestionIds: string[];
 }
 
 export interface ReviewSubmissionInputDto {
@@ -328,25 +413,61 @@ export function pickDefaultIndependentReviewers(
   };
 }
 
-/** 构造独立会审首轮盲审独立提示词（只含问题与授权共享材料，严守只读与首轮隔离） */
+/** 构造独立会审首轮盲审独立提示词（只含问题与授权共享材料，严守只读与首轮隔离，并约定末尾 `mesa-task-edits` 结构化修改块） */
 export function buildInitialBlindReviewPrompt(input: {
   question: string;
   reviewerAlias: string;
   sharedFiles: readonly string[];
+  targetStep?: string | null;
 }): string {
   const filesBlock =
     input.sharedFiles.length > 0
       ? `可查阅的项目共享材料（仅限以下文件，只读核查）：\n${input.sharedFiles.map((f) => `- ${f}`).join("\n")}`
       : "可查阅材料：仅基于以下问题与任务范围做独立评估（未额外勾选共享文件）。";
+  const targetStepLine = input.targetStep?.trim()
+    ? `目标任务书：步骤「${input.targetStep.trim()}」（你提出的任务书条目修改将供用户逐条勾选核对后写回该步草稿）`
+    : null;
   return [
     `【独立会审 · 首轮盲审（${input.reviewerAlias} · 只读权限）】`,
     `会审问题：${input.question.trim()}`,
+    ...(targetStepLine ? [targetStepLine] : []),
     filesBlock,
     "评审要求：",
     "1. 当前处于第一轮盲审隔离阶段，请独立给出你的审阅判断，不要尝试读取其他评审席位的内容，也不要修改任何项目文件；",
     "2. 指出问题或提出修改建议时，请明确标注依据所在的文件与行号/段落位置（例如 `TASK.md:14`）；",
-    "3. 请按「核心判断」「具体证据」「逐条修改建议」简明作答。",
+    "3. 请按「核心判断」「具体证据」「逐条修改建议」简明作答；",
+    "4. 若你有针对任务书二级标题（`## 小节名`）的具体修改建议，请在回复最末尾附上固定标记代码块 `mesa-task-edits`（JSON 数组，每项字段为 `section / op / before / after / reason`，其中 `op` 取 `add`、`replace` 或 `remove`；若无结构化修改可省略该代码块）。最小示例：",
+    "```mesa-task-edits",
+    "[",
+    '  {',
+    '    "section": "检索范围",',
+    '    "op": "replace",',
+    '    "before": "- 年限：近 10 年",',
+    '    "after": "- 年限：2018–2026 年",',
+    '    "reason": "聚焦近 8 年工业电流密度体系"',
+    '  }',
+    "]",
+    "```",
   ].join("\n");
+}
+
+/** 将单条会审建议格式化为可放进主对话输入框讨论（不自动发送）的文本 */
+export function formatReviewSuggestionForComposer(
+  question: string,
+  sg: ReviewSuggestionDto,
+): string {
+  const who = sg.sourceReviewers.length > 0 ? sg.sourceReviewers.join("、") : "会审评审";
+  const refs = sg.evidenceRefs.length > 0 ? `\n依据：${sg.evidenceRefs.join("；")}` : "";
+  if (sg.edit) {
+    const opLabel =
+      sg.edit.op === "add" ? "新增" : sg.edit.op === "replace" ? "替换" : "删除";
+    return [
+      `独立会审（${question.trim().slice(0, 48)}）中 ${who} 的建议（[## ${sg.edit.section}] ${opLabel}）：${sg.edit.reason}`,
+      ...(sg.edit.before ? [`原文：${sg.edit.before}`] : []),
+      ...(sg.edit.after ? [`建议改为：${sg.edit.after}`] : []),
+    ].join("\n") + refs;
+  }
+  return `独立会审（${question.trim().slice(0, 48)}）中 ${who} 的建议：${sg.detail.trim()}${refs}`;
 }
 
 /** 构造「邀请新模型」首条协作说明（列明问题、可共享材料、读写范围、轮数与停止条件，不强制编程角色） */
@@ -612,4 +733,16 @@ export async function listUnifiedDeliveries(
     projectRoot: projectRoot ?? null,
     deskId: deskId ?? null,
   });
+}
+
+export async function previewIndependentReviewWriteback(
+  input: ReviewWritebackPreviewInputDto,
+): Promise<ReviewWritebackPreviewDto> {
+  return invoke<ReviewWritebackPreviewDto>("independent_review_preview_writeback", { input });
+}
+
+export async function applyIndependentReviewWriteback(
+  input: ReviewWritebackApplyInputDto,
+): Promise<ReviewWritebackApplyResultDto> {
+  return invoke<ReviewWritebackApplyResultDto>("independent_review_apply_writeback", { input });
 }

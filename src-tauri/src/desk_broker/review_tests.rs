@@ -178,6 +178,7 @@ fn opinion_ledger_matches_shared_fixture_for_dedupe_late_absent_and_limited_opin
             shared_files: vec!["TASK.md".into(), "papers/screening.md".into()],
             max_rounds: Some(6),
             budget_usd: Some(5.0),
+            target_step: None,
             members,
         })
         .unwrap();
@@ -314,6 +315,7 @@ fn reviewer_readonly_is_enforced_on_creation_and_runtime_tier_change() {
         shared_files: Vec::new(),
         max_rounds: Some(6),
         budget_usd: None,
+        target_step: None,
         members: bad_members,
     })
     .unwrap_err();
@@ -327,6 +329,7 @@ fn reviewer_readonly_is_enforced_on_creation_and_runtime_tier_change() {
         shared_files: Vec::new(),
         max_rounds: Some(25),
         budget_usd: None,
+        target_step: None,
         members: sample_members("t-h", "t-a", "t-b"),
     })
     .unwrap_err();
@@ -340,6 +343,7 @@ fn reviewer_readonly_is_enforced_on_creation_and_runtime_tier_change() {
         shared_files: vec!["TASK.md".into()],
         max_rounds: Some(8),
         budget_usd: Some(2.0),
+        target_step: None,
         members: sample_members("t-h", "t-a", "t-b"),
     })
     .unwrap();
@@ -403,6 +407,7 @@ fn round1_blind_barrier_blocks_peer_reads_and_host_forwarding_over_http_until_au
         shared_files: vec!["TASK.md".into()],
         max_rounds: Some(6),
         budget_usd: None,
+        target_step: None,
         members: sample_members("t-host-b", "t-rev-a1", "t-rev-b1"),
     })
     .unwrap();
@@ -570,6 +575,7 @@ fn review_persistence_redacts_secrets_and_survives_reload() {
         shared_files: vec!["TASK.md".into()],
         max_rounds: Some(4),
         budget_usd: None,
+        target_step: None,
         members: sample_members("t-h2", "t-a2", "t-b2"),
     })
     .unwrap();

@@ -4,17 +4,21 @@ import {
   CheckCircle2,
   Clock,
   EyeOff,
+  FileDiff,
   FileSearch,
   Lock,
+  MessageSquarePlus,
   Scale,
   Send,
   X,
   XCircle,
 } from "lucide-react";
 import { Modal } from "./Modal";
+import ReviewWritebackModal from "./ReviewWritebackModal";
 import {
   deliveryStatusLabel,
   evaluateOpinionLedgerSummary,
+  formatReviewSuggestionForComposer,
   ledgerStatusBadge,
   reviewStageLabel,
   sanitizeLimitedOpinionText,
@@ -85,6 +89,7 @@ export function UndeliveredMessagesBanner({
  */
 export default function IndependentReviewPanel({
   open,
+  projectRoot = null,
   records,
   selectedReviewId,
   deliveries = [],
@@ -93,8 +98,11 @@ export default function IndependentReviewPanel({
   onAuthorizeStage,
   onSaveOutcome,
   onWithdrawDelivery,
+  onInsertToMainComposer,
+  onReviewUpdated,
 }: {
   open: boolean;
+  projectRoot?: string | null;
   records: readonly IndependentReviewRecordDto[];
   selectedReviewId: string | null;
   deliveries?: readonly UnifiedMessageRecordDto[];
@@ -110,6 +118,8 @@ export default function IndependentReviewPanel({
     markCompleted: boolean,
   ) => Promise<void> | void;
   onWithdrawDelivery?: (messageId: string) => Promise<void> | void;
+  onInsertToMainComposer?: (review: IndependentReviewRecordDto, text: string) => void;
+  onReviewUpdated?: (updated: IndependentReviewRecordDto) => void;
 }) {
   const active =
     records.find((r) => r.reviewId === selectedReviewId) ?? records[0] ?? null;
@@ -117,6 +127,13 @@ export default function IndependentReviewPanel({
   const [busy, setBusy] = useState(false);
   const [summaryDraft, setSummaryDraft] = useState("");
   const [divergenceDraft, setDivergenceDraft] = useState("");
+  const [checkedSuggestionIds, setCheckedSuggestionIds] = useState<string[]>([]);
+  const [writebackOpen, setWritebackOpen] = useState(false);
+
+  useEffect(() => {
+    setCheckedSuggestionIds([]);
+    setWritebackOpen(false);
+  }, [active?.reviewId]);
 
   useEffect(() => {
     if (!active?.outcome) {
@@ -147,6 +164,15 @@ export default function IndependentReviewPanel({
   const reviewerTotal = active
     ? active.members.filter((m) => m.role === "reviewer").length
     : 0;
+  const hasTargetTaskbook = Boolean(active?.targetStep && active.targetStep.trim());
+
+  function toggleSuggestionCheck(suggestionId: string) {
+    setCheckedSuggestionIds((prev) =>
+      prev.includes(suggestionId)
+        ? prev.filter((id) => id !== suggestionId)
+        : [...prev, suggestionId],
+    );
+  }
 
   async function runAction(fn: () => Promise<void> | void) {
     if (busy) return;
@@ -227,6 +253,16 @@ export default function IndependentReviewPanel({
               <span>
                 共享材料：
                 {active.sharedFiles.length > 0 ? active.sharedFiles.join("、") : "仅问题正文"}
+              </span>
+              <span
+                data-review-target-badge={hasTargetTaskbook ? active.targetStep! : "none"}
+                className="rounded bg-canvas px-1.5 py-0.5 font-medium text-l2"
+              >
+                {hasTargetTaskbook
+                  ? `目标任务书：${active.targetStep}${
+                      active.baselineRevision ? `（基线 ${active.baselineRevision.slice(0, 8)}）` : ""
+                    }`
+                  : "不针对任务书"}
               </span>
             </div>
             {active.singleVendorWarning && (
@@ -477,37 +513,119 @@ export default function IndependentReviewPanel({
                 )}
               </div>
 
-              {/* 建议修改（逐条稳定 ID，供 T16b 写回任务书复用；本任务只展示与保存） */}
-              <div data-review-suggestions-section="1" className="space-y-1.5">
-                <div className="flex items-center justify-between">
+              {/* 建议修改（逐条稳定 ID：带 edit 且绑定目标任务书时支持勾选预览写回；其余支持放进主对话输入框） */}
+              <div data-review-suggestions-section="1" className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-l1">
-                    建议修改（共 {outcome.suggestions.length} 条，已分配稳定编号）
+                    建议修改（共 {outcome.suggestions.length} 条）
                   </span>
-                  <span className="text-micro text-l4">已保存进会审记录（暂不改动任务书）</span>
+                  {hasTargetTaskbook && outcome.suggestions.some((s) => Boolean(s.edit)) ? (
+                    <button
+                      type="button"
+                      data-review-open-writeback="1"
+                      disabled={checkedSuggestionIds.length === 0}
+                      onClick={() => setWritebackOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text hover:brightness-105 disabled:opacity-45"
+                    >
+                      <FileDiff size={11.5} />
+                      <span>预览写回（{checkedSuggestionIds.length}）</span>
+                    </button>
+                  ) : (
+                    <span className="text-micro text-l4">
+                      {hasTargetTaskbook
+                        ? "当前建议无结构化修改块，可放进主对话输入框讨论"
+                        : "不针对任务书：建议仅支持放进主对话输入框（不自动发送）"}
+                    </span>
+                  )}
                 </div>
+
                 {outcome.suggestions.length === 0 ? (
-                  <p className="text-micro text-l4">暂无结构化修改建议条目。</p>
+                  <p className="text-micro text-l4">暂无修改建议条目。</p>
                 ) : (
-                  <div className="space-y-1">
-                    {outcome.suggestions.map((sg) => (
-                      <div
-                        key={sg.id}
-                        data-review-suggestion-id={sg.id}
-                        className="rounded-lg border border-hairline bg-inset/30 px-2.5 py-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-l1">
-                            {isLimited ? sanitizeLimitedOpinionText(sg.title) : sg.title}
-                          </span>
-                          <span className="shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono text-micro text-l4">
-                            #{sg.id}
-                          </span>
+                  <div className="space-y-1.5">
+                    {outcome.suggestions.map((sg) => {
+                      const adoptedEntry = active.adoptedSuggestions?.find(
+                        (a) => a.suggestionId === sg.id,
+                      );
+                      const adoptedRev = adoptedEntry?.adoptedRevision ?? sg.adoptedRevision ?? null;
+                      const canWriteback = hasTargetTaskbook && Boolean(sg.edit);
+                      const checked = canWriteback && checkedSuggestionIds.includes(sg.id);
+
+                      return (
+                        <div
+                          key={sg.id}
+                          data-review-suggestion-id={sg.id}
+                          className="space-y-1 rounded-lg border border-hairline bg-inset/30 px-2.5 py-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              {canWriteback && (
+                                <input
+                                  type="checkbox"
+                                  data-review-suggestion-check={sg.id}
+                                  checked={checked}
+                                  onChange={() => toggleSuggestionCheck(sg.id)}
+                                  aria-label={`勾选写回建议 ${sg.id}`}
+                                  className="accent-cta"
+                                />
+                              )}
+                              <span className="truncate font-medium text-l1">
+                                {isLimited ? sanitizeLimitedOpinionText(sg.title) : sg.title}
+                              </span>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {sg.edit && (
+                                <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-micro text-l3">
+                                  ## {sg.edit.section} ·{" "}
+                                  {sg.edit.op === "add"
+                                    ? "新增"
+                                    : sg.edit.op === "replace"
+                                      ? "替换"
+                                      : "删除"}
+                                </span>
+                              )}
+                              {adoptedRev && (
+                                <span
+                                  data-review-suggestion-adopted={sg.id}
+                                  className="rounded-full bg-done/15 px-2 py-0.5 text-micro font-medium text-done"
+                                >
+                                  已采纳（{adoptedRev.slice(0, 8)}）
+                                </span>
+                              )}
+                              {onInsertToMainComposer && (
+                                <button
+                                  type="button"
+                                  data-review-insert-composer={sg.id}
+                                  onClick={() =>
+                                    onInsertToMainComposer(
+                                      active,
+                                      formatReviewSuggestionForComposer(active.question, sg),
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+                                >
+                                  <MessageSquarePlus size={10.5} />
+                                  <span>放进主对话输入框</span>
+                                </button>
+                              )}
+                              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-micro text-l4">
+                                #{sg.id}
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="text-micro text-l2">
+                            {isLimited ? sanitizeLimitedOpinionText(sg.detail) : sg.detail}
+                          </p>
+                          {sg.edit?.after && (
+                            <p className="truncate rounded bg-canvas/80 px-2 py-1 font-mono text-micro text-l3">
+                              建议内容：{sg.edit.after}
+                            </p>
+                          )}
                         </div>
-                        <p className="mt-0.5 text-micro text-l2">
-                          {isLimited ? sanitizeLimitedOpinionText(sg.detail) : sg.detail}
-                        </p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -610,6 +728,18 @@ export default function IndependentReviewPanel({
               </div>
             </div>
           )}
+          <ReviewWritebackModal
+            open={writebackOpen}
+            projectRoot={(projectRoot || active.projectRoot || "").trim()}
+            review={active}
+            initialSuggestionIds={checkedSuggestionIds}
+            onClose={() => setWritebackOpen(false)}
+            onApplied={(updated, appliedIds) => {
+              onReviewUpdated?.(updated);
+              setCheckedSuggestionIds((prev) => prev.filter((id) => !appliedIds.includes(id)));
+              setWritebackOpen(false);
+            }}
+          />
         </div>
       )}
     </Modal>

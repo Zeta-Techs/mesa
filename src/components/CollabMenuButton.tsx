@@ -3,6 +3,7 @@ import {
   Columns2,
   Columns3,
   FileText,
+  History,
   Scale,
   SlidersHorizontal,
   UserPlus,
@@ -17,6 +18,7 @@ import IndependentReviewModal, {
   type StartIndependentReviewPlan,
 } from "./IndependentReviewModal";
 import IndependentReviewPanel from "./IndependentReviewPanel";
+import { LegacyConsultHistoryModal } from "./ReviewWritebackModal";
 import type { SavedDeskPreset } from "../collab-desk";
 import type {
   CollabCandidateTabRow,
@@ -38,9 +40,11 @@ export default function CollabMenuButton({
   maxVisiblePanes,
   reviewRecordCount = 0,
   activeReviewStageLabel = null,
+  legacyConsultCount = 0,
   onOpenPrimaryAction,
   onOpenPresetsLauncher,
   onOpenReviewPanel,
+  onOpenConsultHistory,
   onExitDesk,
   onBeforeOpen,
 }: {
@@ -50,9 +54,11 @@ export default function CollabMenuButton({
   maxVisiblePanes: number;
   reviewRecordCount?: number;
   activeReviewStageLabel?: string | null;
+  legacyConsultCount?: number;
   onOpenPrimaryAction: (action: CollabPrimaryAction) => void;
   onOpenPresetsLauncher: () => void;
   onOpenReviewPanel?: () => void;
+  onOpenConsultHistory?: () => void;
   onExitDesk?: () => void;
   onBeforeOpen?: () => void;
 }) {
@@ -192,6 +198,26 @@ export default function CollabMenuButton({
               </button>
             )}
 
+            {onOpenConsultHistory && (
+              <button
+                type="button"
+                role="menuitem"
+                data-collab-open-consult-history="1"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenConsultHistory();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <History size={13} strokeWidth={1.8} className="shrink-0" />
+                <span className="flex-1 truncate">
+                  {legacyConsultCount > 0
+                    ? `历史研讨记录（${legacyConsultCount}）`
+                    : "历史研讨记录"}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               role="menuitem"
@@ -266,6 +292,10 @@ export function CollabDeskModalsHost({
   onAuthorizeStage,
   onSaveOutcome,
   onWithdrawDelivery,
+  onInsertToMainComposer,
+  onReviewUpdated,
+  consultHistoryOpen = false,
+  onCloseConsultHistory,
 }: {
   launcherOpen: boolean;
   defaultCwd: string;
@@ -310,6 +340,10 @@ export function CollabDeskModalsHost({
     markCompleted: boolean,
   ) => Promise<void> | void;
   onWithdrawDelivery: (messageId: string) => Promise<void> | void;
+  onInsertToMainComposer?: (review: IndependentReviewRecordDto, text: string) => void;
+  onReviewUpdated?: (updated: IndependentReviewRecordDto) => void;
+  consultHistoryOpen?: boolean;
+  onCloseConsultHistory?: () => void;
 }) {
   return (
     <>
@@ -351,6 +385,7 @@ export function CollabDeskModalsHost({
       />
       <IndependentReviewPanel
         open={reviewPanelOpen}
+        projectRoot={projectRoot}
         records={reviewRecords}
         selectedReviewId={selectedReviewId}
         deliveries={deliveries}
@@ -359,6 +394,13 @@ export function CollabDeskModalsHost({
         onAuthorizeStage={onAuthorizeStage}
         onSaveOutcome={onSaveOutcome}
         onWithdrawDelivery={onWithdrawDelivery}
+        onInsertToMainComposer={onInsertToMainComposer}
+        onReviewUpdated={onReviewUpdated}
+      />
+      <LegacyConsultHistoryModal
+        open={consultHistoryOpen}
+        projectRoot={projectRoot}
+        onClose={() => onCloseConsultHistory?.()}
       />
     </>
   );
