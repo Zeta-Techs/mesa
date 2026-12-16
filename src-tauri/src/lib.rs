@@ -223,6 +223,7 @@ mod session_secrets;
 mod system_permissions;
 mod task_drafts;
 mod main_chat_receipts;
+mod main_chat_actions;
 mod review_records;
 mod task_review;
 mod tray;
@@ -1223,6 +1224,11 @@ pub fn run() {
             main_chat_receipts::record_adoption_invite,
             main_chat_receipts::get_active_adoption_invite,
             main_chat_receipts::resolve_adoption_invite,
+            main_chat_actions::main_chat_project_context,
+            main_chat_actions::list_main_chat_action_cards,
+            main_chat_actions::prepare_main_chat_action_execution,
+            main_chat_actions::record_main_chat_action_outcome,
+            main_chat_actions::dismiss_main_chat_action_card,
             review_records::read_review_record,
             review_records::record_review_version,
             review_records::upsert_review_annotation,

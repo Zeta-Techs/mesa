@@ -40,9 +40,16 @@ const ALLOWED_RECEIPT_KINDS: &[&str] = &[
     "adopted",
     "adopt_partial",
     "adopt_failed",
+    "action_executed",
 ];
 
-const ALLOWED_SOURCE_KINDS: &[&str] = &["task_block", "checklist", "workspace", "help"];
+const ALLOWED_SOURCE_KINDS: &[&str] = &[
+    "task_block",
+    "checklist",
+    "workspace",
+    "help",
+    "action_card",
+];
 const ALLOWED_ADOPTION_FACT_KINDS: &[&str] = &["search", "artifacts"];
 const ALLOWED_ADOPTION_HANDLED_ACTIONS: &[&str] = &["discuss", "kickoff", "later"];
 
@@ -248,6 +255,7 @@ fn receipt_kind_tag<'a>(kind: &'a str, title: &str) -> &'a str {
         "adopted" => "已保存",
         "adopt_partial" => "登记未完",
         "adopt_failed" => "未保存",
+        "action_executed" => "已执行操作",
         _ => "进展",
     }
 }

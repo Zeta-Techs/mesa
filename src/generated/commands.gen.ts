@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 787 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 792 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -199,6 +199,7 @@ export type MesaCommandName =
   | "discover_mcp_servers"
   | "discover_resources"
   | "discover_unmanaged"
+  | "dismiss_main_chat_action_card"
   | "docx_comments_import"
   | "docx_features"
   | "download_journal_metrics"
@@ -377,6 +378,7 @@ export type MesaCommandName =
   | "list_included_entries"
   | "list_legacy_briefs"
   | "list_listening_ports"
+  | "list_main_chat_action_cards"
   | "list_main_chat_receipts"
   | "list_mcp_env_secrets"
   | "list_mcp_servers"
@@ -409,6 +411,7 @@ export type MesaCommandName =
   | "mail_send"
   | "mail_take"
   | "mail_watch_dirs"
+  | "main_chat_project_context"
   | "main_chat_state_delta"
   | "mark_handoff"
   | "mark_review_annotations_sent"
@@ -472,6 +475,7 @@ export type MesaCommandName =
   | "plan_quota_overview"
   | "plan_use_reset_card"
   | "prepare_app_exit"
+  | "prepare_main_chat_action_execution"
   | "preview_builtin_skill_update"
   | "preview_effect"
   | "preview_launch_plan"
@@ -547,6 +551,7 @@ export type MesaCommandName =
   | "rebuild_tray"
   | "rebuild_usage_index"
   | "record_adoption_invite"
+  | "record_main_chat_action_outcome"
   | "record_main_chat_receipts"
   | "record_review_version"
   | "record_session_fork"

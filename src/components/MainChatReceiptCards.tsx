@@ -130,6 +130,8 @@ function receiptBadgeLabel(entry: MainChatReceiptDto): string {
       return "登记未完";
     case "adopt_failed":
       return "未保存";
+    case "action_executed":
+      return "已执行操作";
     default:
       return "状态更新";
   }
@@ -145,6 +147,7 @@ function receiptBadgeTone(kind: MainChatReceiptKind): string {
     case "completed":
     case "review_ready":
     case "adopted":
+    case "action_executed":
       return "bg-ok-bg/40 text-ok-text";
     case "failed":
     case "adopt_failed":

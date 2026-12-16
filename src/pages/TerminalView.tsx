@@ -8015,6 +8015,7 @@ export const TerminalView = memo(function TerminalView({
         workMode: normalizeWorkMode(project.workMode),
         writeReview: false,
         kind: "session",
+        reuseKey, agentId, native: nativeModeRef.current,
       });
     } catch {
       return "";

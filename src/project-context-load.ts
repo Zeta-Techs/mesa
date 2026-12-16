@@ -14,6 +14,8 @@ import {
 } from "./project-context";
 import { acceptedGoalOutputs, isDeclaredTask } from "./project-tasks";
 import { IS_WINDOWS } from "./hotkeys";
+import { classifyMainChatCliMcp } from "./main-chat-actions";
+import { isProjectMainKeyFor } from "./quick-chat";
 import type { ProjectConfigReadDto, ProjectStatusDto, RunDto, SkillDto, TaskDto } from "./types";
 import { openPeerCount } from "./peek";
 
@@ -30,6 +32,12 @@ type PackRequest = {
   kind?: ContextPackKind;
   /** 设置面板预览用：按面板里还没保存的档位/模板渲染（只管 session 包，所见即所得） */
   sessionOverride?: { mode: SessionInjectionMode; template: string };
+  /** 会话复用键（识别科研项目 `project-main:` 主对话以附带权威进展摘要、已确认知识与单列待重新确认） */
+  reuseKey?: string | null;
+  /** 当前选择的 Agent CLI 标识（区分已挂临时 MCP 与回落说明包） */
+  agentId?: string | null;
+  /** 当前会话是否启用原生协议模式 */
+  native?: boolean;
 };
 
 /** 读档案卡、顶层目录、长期知识与验收状态，备好拼包的原料（失败时尽量返回能用的短包原料）。 */
@@ -198,8 +206,30 @@ export async function loadProjectContextPack(input: PackRequest): Promise<string
   // 对话注入三态：off = 不注入；custom = 按模板（空模板 fail-open 回自动）。
   // goal 包（开工任务书/验收后写入/编程车道目标）不经过这里，保持验收合同行。
   if (!isGoal && injectionMode === "off") return "";
-  if (!isGoal && injectionMode === "custom" && injectionTemplate) {
-    return renderSessionInjection(injectionTemplate, packInput);
+  const basePack =
+    !isGoal && injectionMode === "custom" && injectionTemplate
+      ? renderSessionInjection(injectionTemplate, packInput)
+      : renderProjectContextPack(packInput);
+
+  const isResearchMainChat =
+    !isGoal &&
+    (packInput.workMode ?? "research") === "research" &&
+    Boolean(
+      input.reuseKey &&
+        input.reuseKey.startsWith("project-main:") &&
+        isProjectMainKeyFor(input.reuseKey, input.path, IS_WINDOWS),
+    );
+  if (!isResearchMainChat) {
+    return basePack;
   }
-  return renderProjectContextPack(packInput);
+
+  const cliMode = classifyMainChatCliMcp(input.agentId ?? "", Boolean(input.native));
+  const mainProgress = await invoke<string | null>("main_chat_project_context", {
+    projectRoot: input.path,
+    agentId: input.agentId ?? null,
+    native: cliMode === "acp_session_mcp" || Boolean(input.native),
+  }).catch(() => null);
+  const trimmedProgress = typeof mainProgress === "string" ? mainProgress.trim() : "";
+  if (!trimmedProgress) return basePack;
+  return basePack ? `${basePack}\n\n${trimmedProgress}` : trimmedProgress;
 }

@@ -44,6 +44,11 @@ import { stepDispatchStatus } from "./assistant-echo";
 import { openCodingLane, readCodingOverview } from "./coding-launch";
 import { branchNameProblem, codingDispatchStatus, suggestOrderBranch } from "./coding-team";
 import { confirmDialog } from "./components/ConfirmDialog";
+import {
+  coalesceStepKickoff,
+  getInFlightStepKickoff,
+  type StepKickoffOutcome,
+} from "./use-step-kickoff";
 import type { CodingOpDto, ProjectConfigDto, ProjectConfigReadDto, ProjectDto, ProjectMailDto, ProjectStepDto, RunDto, SkillDto, TaskDto, TaskPackDto, WorkspaceDto } from "./types";
 
 export interface DispatchResult {
@@ -208,10 +213,49 @@ export type GroupStepKickoffResult =
   | { launched: true; worktreePath: string; note: string }
   | { launched: false; reason: "decision_gate" | "no_profile" | "failed"; note: string; missing?: string[] };
 
+function mapStepKickoffOutcomeToGroupResult(
+  outcome: StepKickoffOutcome,
+  ownerLabel: string,
+  missing?: string[],
+): GroupStepKickoffResult {
+  if (outcome.ok && outcome.worktreePath) {
+    return {
+      launched: true,
+      worktreePath: outcome.worktreePath,
+      note: `已直接启动「${ownerLabel}」开工，可在群聊下方查看实时进展`,
+    };
+  }
+  const msg = outcome.error || "";
+  if (msg.startsWith("no_profile:")) {
+    return {
+      launched: false,
+      reason: "no_profile",
+      note: msg.slice("no_profile:".length),
+    };
+  }
+  const isGateErr =
+    msg.startsWith("decision_gate:") ||
+    msg.includes("硬暂停") ||
+    msg.includes("未授权决策") ||
+    msg.includes("只允许准备") ||
+    msg.includes("未拍板项");
+  return {
+    launched: false,
+    reason: isGateErr ? "decision_gate" : "failed",
+    ...(missing && missing.length > 0 ? { missing } : {}),
+    note: msg.startsWith("decision_gate:")
+      ? msg.slice("decision_gate:".length)
+      : isGateErr
+        ? msg || `「${ownerLabel}」还有开工前必选项未确认`
+        : msg || `「${ownerLabel}」没能启动，请点成员名进工位查看详情`,
+  };
+}
+
 /**
- * 在项目群里直接拉起一个尚未开工的步骤（2026-12-08）：
- * 复用与负责人私聊完全相同的成员连接解析塔、决策门禁检查、待办箱认领与 startPipelineStep 链路，
- * 支持 background=true 留在项目群原地开跑；遇到未答必选项或未配连接时安全回落而不强行绕过门禁。
+ * 在项目群里直接拉起一个尚未开工的步骤（2026-12-08；T14a 接入 T09 `coalesceStepKickoff` 防重）：
+ * - 与主对话开工共用按「项目路径 + 步骤工作区名」的 `inFlightStepKickoffs` 在途合并表，同一 tick 同时触发只建一个工作区；
+ * - 复用与负责人私聊完全相同的成员连接解析塔、决策门禁检查、待办箱认领与 startPipelineStep 链路；
+ * - 支持 background=true 留在项目群原地开跑；遇到未答必选项或未配连接时安全回落而不强行绕过门禁。
  */
 export async function kickoffUnstartedStepFromGroup(input: {
   projectPath: string;
@@ -223,152 +267,170 @@ export async function kickoffUnstartedStepFromGroup(input: {
 }): Promise<GroupStepKickoffResult> {
   const { projectPath, project, step, cfg, instruction, background = true } = input;
   const ownerLabel = shortStepName(step.name);
-  const state = useAppStore.getState();
-  const hidden = selectHiddenProfiles(state);
-  const visibleProfiles = state.profiles.filter((p) => !hidden.includes(p.id));
-  const projectDefaultLaunch = projectAgentLaunch(
-    visibleProfiles,
-    project?.defaultAgent,
-    project?.defaultProfiles,
-    project?.defaultModels,
-    project?.defaultPresets,
-  );
-  const slot = stepSlotKey(step.name);
-  const hasMember = Boolean(project?.taskBindings?.[slot]);
-  const resolved = resolveMemberTaskLaunchWithSource(
-    visibleProfiles,
-    hasMember ? { [slot]: project!.taskBindings![slot] } : {},
-    step.name,
-    "lane",
-    projectDefaultLaunch,
-    project?.defaultPresets,
-  );
-  const rawLaunch = resolved.launch;
-  if (!rawLaunch?.profileId) {
-    return {
-      launched: false,
-      reason: "no_profile",
-      note: `还没给「${ownerLabel}」配好可用的 AI 连接，请先到成员页或连接页选一条`,
-    };
-  }
-  const chosenLaunch: KickoffLaunch = {
-    agentId: rawLaunch.agentId,
-    profileId: rawLaunch.profileId,
-    model: rawLaunch.model,
-    effort: rawLaunch.effort,
-    permissionMode:
-      rawLaunch.permissionTier && rawLaunch.permissionTier !== "discuss"
-        ? rawLaunch.permissionTier
-        : undefined,
-  };
 
-  let draftText = "";
-  try {
-    const d = await invoke<{ text?: string | null }>("read_task_draft", {
-      projectRoot: projectPath,
-      stepName: step.name,
-    });
-    draftText = d?.text ?? "";
-  } catch {
-    /* 无草稿按空文本检查 */
-  }
-  const gate = decisionGate(step, draftText);
-  if (gate.blocked || gate.needsAck) {
-    return {
-      launched: false,
-      reason: "decision_gate",
-      missing: gate.missing,
-      note: `「${ownerLabel}」还有未拍板项（${gate.missing.join("、") || "开工前确认"}），需先确认后再开工`,
-    };
+  // 若主对话或另一处开工宿主已有同项目同步骤的在途请求，直接复用同一 Promise，绝不二次 create_workspace
+  const existingInFlight = getInFlightStepKickoff(projectPath, step, IS_WINDOWS);
+  if (existingInFlight) {
+    const shared = await existingInFlight;
+    return mapStepKickoffOutcomeToGroupResult(shared, ownerLabel);
   }
 
-  const stepKey = step.workspaceName || step.name;
-  const inboxItems = await invoke<OwnerInboxItemDto[]>("owner_inbox_list", {
-    projectRoot: projectPath,
-    stepKey,
-  }).catch(() => [] as OwnerInboxItemDto[]);
-  const batch = selectBatchableInboxItems(inboxItems, stepKind(step, {}));
-  const inboxIds = batch && batch.items.length > 0 ? batch.items.map((i) => i.id) : [];
-  const roundId = `group-kickoff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  let claimedItems: OwnerInboxItemDto[] = [];
-  let claimed = false;
-  let launchedWs: WorkspaceDto | null = null;
-  let softErr: string | null = null;
+  let gateMissing: string[] | undefined;
+  const outcome = await coalesceStepKickoff(
+    projectPath,
+    step,
+    async (): Promise<StepKickoffOutcome> => {
+      const state = useAppStore.getState();
+      const hidden = selectHiddenProfiles(state);
+      const visibleProfiles = state.profiles.filter((p) => !hidden.includes(p.id));
+      const projectDefaultLaunch = projectAgentLaunch(
+        visibleProfiles,
+        project?.defaultAgent,
+        project?.defaultProfiles,
+        project?.defaultModels,
+        project?.defaultPresets,
+      );
+      const slot = stepSlotKey(step.name);
+      const hasMember = Boolean(project?.taskBindings?.[slot]);
+      const resolved = resolveMemberTaskLaunchWithSource(
+        visibleProfiles,
+        hasMember ? { [slot]: project!.taskBindings![slot] } : {},
+        step.name,
+        "lane",
+        projectDefaultLaunch,
+        project?.defaultPresets,
+      );
+      const rawLaunch = resolved.launch;
+      if (!rawLaunch?.profileId) {
+        return {
+          ok: false,
+          mode: "start",
+          error: `no_profile:还没给「${ownerLabel}」配好可用的 AI 连接，请先到成员页或连接页选一条`,
+        };
+      }
+      const chosenLaunch: KickoffLaunch = {
+        agentId: rawLaunch.agentId,
+        profileId: rawLaunch.profileId,
+        model: rawLaunch.model,
+        effort: rawLaunch.effort,
+        permissionMode:
+          rawLaunch.permissionTier && rawLaunch.permissionTier !== "discuss"
+            ? rawLaunch.permissionTier
+            : undefined,
+      };
 
-  try {
-    if (inboxIds.length > 0) {
-      const res = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
+      let draftText = "";
+      try {
+        const d = await invoke<{ text?: string | null }>("read_task_draft", {
+          projectRoot: projectPath,
+          stepName: step.name,
+        });
+        draftText = d?.text ?? "";
+      } catch {
+        /* 无草稿按空文本检查 */
+      }
+      const gate = decisionGate(step, draftText);
+      if (gate.blocked || gate.needsAck) {
+        gateMissing = gate.missing;
+        return {
+          ok: false,
+          mode: "start",
+          error: `decision_gate:「${ownerLabel}」还有未拍板项（${gate.missing.join("、") || "开工前确认"}），需先确认后再开工`,
+        };
+      }
+
+      const stepKey = step.workspaceName || step.name;
+      const inboxItems = await invoke<OwnerInboxItemDto[]>("owner_inbox_list", {
         projectRoot: projectPath,
         stepKey,
-        itemIds: inboxIds,
-        roundId,
-      });
-      claimedItems = Array.isArray(res) ? res : [];
-      claimed = claimedItems.length > 0;
-    }
-    const claimedIds = claimedItems.map((i) => i.id);
-    const inboxPromptAddendum =
-      claimedItems.length > 0
-        ? buildInboxRoundPrompt(step.name, claimedItems, { mode: "fresh" })
-        : "";
-    await startPipelineStep({
-      projectPath,
-      step,
-      cfg,
-      launch: chosenLaunch,
-      onError: (msg) => {
-        softErr = msg;
-      },
-      onOpenTerminal: async (ws, initialPrompt, openOpts) => {
-        const sections = [initialPrompt ?? DEFAULT_KICKOFF_PROMPT];
-        if (instruction?.trim()) {
-          sections.push(`【你在项目群里直接交代的重点】\n${instruction.trim()}`);
+      }).catch(() => [] as OwnerInboxItemDto[]);
+      const batch = selectBatchableInboxItems(inboxItems, stepKind(step, {}));
+      const inboxIds = batch && batch.items.length > 0 ? batch.items.map((i) => i.id) : [];
+      const roundId = `group-kickoff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      let claimedItems: OwnerInboxItemDto[] = [];
+      let claimed = false;
+      let launchedWs: WorkspaceDto | null = null;
+      let softErr: string | null = null;
+
+      try {
+        if (inboxIds.length > 0) {
+          const res = await invoke<OwnerInboxItemDto[]>("owner_inbox_claim", {
+            projectRoot: projectPath,
+            stepKey,
+            itemIds: inboxIds,
+            roundId,
+          });
+          claimedItems = Array.isArray(res) ? res : [];
+          claimed = claimedItems.length > 0;
         }
-        if (inboxPromptAddendum) {
-          sections.push(inboxPromptAddendum);
-        }
-        const mergedPrompt = sections.join("\n\n---\n");
-        const req = await buildWorkspaceTerminalRequest(ws, mergedPrompt, {
-          autoStart: true,
-          stepLaunch: openOpts?.launch ?? chosenLaunch,
+        const claimedIds = claimedItems.map((i) => i.id);
+        const inboxPromptAddendum =
+          claimedItems.length > 0
+            ? buildInboxRoundPrompt(step.name, claimedItems, { mode: "fresh" })
+            : "";
+        await startPipelineStep({
+          projectPath,
+          step,
+          cfg,
+          launch: chosenLaunch,
+          onError: (msg) => {
+            softErr = msg;
+          },
+          onOpenTerminal: async (ws, initialPrompt, openOpts) => {
+            const sections = [initialPrompt ?? DEFAULT_KICKOFF_PROMPT];
+            if (instruction?.trim()) {
+              sections.push(`【你在项目群里直接交代的重点】\n${instruction.trim()}`);
+            }
+            if (inboxPromptAddendum) {
+              sections.push(inboxPromptAddendum);
+            }
+            const mergedPrompt = sections.join("\n\n---\n");
+            const req = await buildWorkspaceTerminalRequest(ws, mergedPrompt, {
+              autoStart: true,
+              stepLaunch: openOpts?.launch ?? chosenLaunch,
+            });
+            const st = useAppStore.getState();
+            st.setPendingTerminal({ ...req, ...(background ? { background: true } : {}) });
+            if (!background) st.setPage("terminal");
+            launchedWs = ws;
+            if (claimedIds.length > 0) {
+              await recordRound(projectPath, ws, step.name, "inbox", undefined, claimedIds);
+            }
+          },
         });
-        const st = useAppStore.getState();
-        st.setPendingTerminal({ ...req, ...(background ? { background: true } : {}) });
-        if (!background) st.setPage("terminal");
-        launchedWs = ws;
-        if (claimedIds.length > 0) {
-          await recordRound(projectPath, ws, step.name, "inbox", undefined, claimedIds);
+        if (!launchedWs) {
+          if (claimed) {
+            await invoke("owner_inbox_release", { projectRoot: projectPath, stepKey, roundId }).catch(() => {});
+          }
+          return {
+            ok: false,
+            mode: "start",
+            error: softErr || `「${ownerLabel}」没能启动，请点成员名进工位查看详情`,
+          };
         }
-      },
-    });
-    if (!launchedWs) {
-      if (claimed) {
-        await invoke("owner_inbox_release", { projectRoot: projectPath, stepKey, roundId }).catch(() => {});
+        const wsRef: WorkspaceDto = launchedWs;
+        return {
+          ok: true,
+          mode: "start",
+          worktreePath: wsRef.worktreePath,
+        };
+      } catch (reason) {
+        if (claimed && !launchedWs) {
+          await invoke("owner_inbox_release", { projectRoot: projectPath, stepKey, roundId }).catch(() => {});
+        }
+        const msg = String(reason);
+        const isGateErr = msg.includes("硬暂停") || msg.includes("未授权决策") || msg.includes("只允许准备");
+        return {
+          ok: false,
+          mode: "start",
+          error: isGateErr ? `「${ownerLabel}」还有开工前必选项未确认` : `启动「${ownerLabel}」失败：${msg}`,
+        };
       }
-      return {
-        launched: false,
-        reason: "failed",
-        note: softErr || `「${ownerLabel}」没能启动，请点成员名进工位查看详情`,
-      };
-    }
-    const wsRef: WorkspaceDto = launchedWs;
-    return {
-      launched: true,
-      worktreePath: wsRef.worktreePath,
-      note: `已直接启动「${ownerLabel}」开工，可在群聊下方查看实时进展`,
-    };
-  } catch (reason) {
-    if (claimed && !launchedWs) {
-      await invoke("owner_inbox_release", { projectRoot: projectPath, stepKey, roundId }).catch(() => {});
-    }
-    const msg = String(reason);
-    const isGateErr = msg.includes("硬暂停") || msg.includes("未授权决策") || msg.includes("只允许准备");
-    return {
-      launched: false,
-      reason: isGateErr ? "decision_gate" : "failed",
-      note: isGateErr ? `「${ownerLabel}」还有开工前必选项未确认` : `启动「${ownerLabel}」失败：${msg}`,
-    };
-  }
+    },
+    IS_WINDOWS,
+  );
+
+  return mapStepKickoffOutcomeToGroupResult(outcome, ownerLabel, gateMissing);
 }
 
 async function dispatchToStep(

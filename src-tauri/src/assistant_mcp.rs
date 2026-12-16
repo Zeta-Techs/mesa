@@ -218,11 +218,33 @@ impl AssistantProposalsDto {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpMode {
+    /// 项目助手（桌面抽屉、手机工作台、诊断）：保留原有全部工具与 `AssistantProposalsDto` 协议
+    Assistant,
+    /// 科研项目主对话（`project-main:`）：仅开放只读查询工具与受控提议工具，写状态/写盘/发消息/花钱工具一律隐藏并拒接
+    MainChat,
+}
+
+/// 主对话模式下禁止暴露、禁止直接执行的写状态 / 写盘 / 跨会话发消息 / 花钱工具清单（A32）。
+pub(crate) const MAIN_CHAT_FORBIDDEN_TOOLS: &[&str] = &[
+    "update_project_settings",
+    "stop",
+    "apply_draft",
+    "ask",
+    "consult",
+    "run_own",
+    "delegate",
+    "brief_for",
+];
+
 pub(crate) struct McpSession {
     project_root: String,
     proposals_path: Option<PathBuf>,
     proposals: AssistantProposalsDto,
     include_guide: bool,
+    mode: McpMode,
+    channel_token: Option<String>,
     sub_cost_usd: f64,
 }
 
@@ -237,16 +259,32 @@ impl McpSession {
         proposals_path: Option<PathBuf>,
         include_guide: bool,
     ) -> Self {
-        let existing = proposals_path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<AssistantProposalsDto>(&s).ok())
-            .unwrap_or_default();
+        Self::new_with_mode(project_root, proposals_path, include_guide, McpMode::Assistant, None)
+    }
+
+    pub(crate) fn new_with_mode(
+        project_root: String,
+        proposals_path: Option<PathBuf>,
+        include_guide: bool,
+        mode: McpMode,
+        channel_token: Option<String>,
+    ) -> Self {
+        let existing = if mode == McpMode::Assistant {
+            proposals_path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|s| serde_json::from_str::<AssistantProposalsDto>(&s).ok())
+                .unwrap_or_default()
+        } else {
+            AssistantProposalsDto::default()
+        };
         Self {
             project_root: expand_tilde(project_root.trim()),
             proposals_path,
             proposals: existing,
             include_guide,
+            mode,
+            channel_token,
             sub_cost_usd: 0.0,
         }
     }
@@ -260,6 +298,9 @@ impl McpSession {
     }
 
     fn flush_proposals(&self) -> Result<(), String> {
+        if self.mode == McpMode::MainChat {
+            return Ok(());
+        }
         let Some(ref path) = self.proposals_path else {
             return Ok(());
         };
@@ -303,7 +344,7 @@ impl McpSession {
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": { "tools": tool_definitions_for(self.include_guide) }
+                "result": { "tools": tool_definitions_for_mode(self.mode, self.include_guide) }
             })),
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -330,6 +371,31 @@ impl McpSession {
     }
 
     pub(crate) fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
+        if self.mode == McpMode::MainChat {
+            if MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name) {
+                return Err(format!(
+                    "主对话模式仅开放只读诊断与受控提议工具，拒绝直接执行「{name}」"
+                ));
+            }
+            match name {
+                "main_chat_progress" => {
+                    return crate::main_chat_actions::build_main_chat_progress_context_at(
+                        Path::new(&self.project_root),
+                        true,
+                    );
+                }
+                "propose_main_chat_action" => return self.handle_main_chat_propose_action(args),
+                "propose_work_order"
+                | "propose_rework"
+                | "propose_memory"
+                | "propose_expert"
+                | "suggest_actions" => {
+                    let res = self.call_legacy_proposal_in_main_chat(name, args)?;
+                    return Ok(res);
+                }
+                _ => {}
+            }
+        }
         match name {
             "project_overview" => {
                 let ov = assistant_state::project_overview(&self.project_root)?;
@@ -439,6 +505,215 @@ impl McpSession {
             .map(|p| p.work_mode)
             .unwrap_or_else(|| "research".into());
         (cfg.steps.len() as u32, mode)
+    }
+
+    fn append_main_chat_raw_proposal(
+        &self,
+        raw: crate::main_chat_actions::RawMainChatProposal,
+    ) -> Result<(), String> {
+        let Some(ref path) = self.proposals_path else {
+            return Ok(());
+        };
+        crate::main_chat_actions::append_proposal_to_channel_file(
+            path,
+            self.channel_token.as_deref(),
+            raw,
+        )
+    }
+
+    fn handle_main_chat_propose_action(&mut self, args: &Value) -> Result<String, String> {
+        let raw_kind = req_str(args, "kind", 64)?;
+        let title = opt_str(args, "title", 120).unwrap_or_else(|| raw_kind.clone());
+        let proposed_changes = opt_str(args, "proposedChanges", 2000)
+            .or_else(|| opt_str(args, "summary", 2000))
+            .unwrap_or_else(|| title.clone());
+        let target_ref = opt_str(args, "targetRef", 260);
+        let source_revision = opt_str(args, "sourceRevision", 128);
+        let step_number = args
+            .get("step")
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=64).contains(n))
+            .map(|n| n as u32);
+        let round = args
+            .get("round")
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=999).contains(n))
+            .map(|n| n as u32);
+        let project_ref = opt_str(args, "projectRef", 512)
+            .unwrap_or_else(|| self.project_root.clone());
+        let payload = args.get("payload").cloned();
+
+        let pid = uuid::Uuid::new_v4().simple().to_string();
+        self.append_main_chat_raw_proposal(crate::main_chat_actions::RawMainChatProposal {
+            proposal_id: pid.clone(),
+            channel_token: String::new(),
+            raw_kind: raw_kind.clone(),
+            project_ref,
+            target_ref,
+            step_number,
+            source_revision,
+            round,
+            title: title.clone(),
+            proposed_changes,
+            payload,
+            created_at: String::new(),
+        })?;
+        let whitelisted =
+            crate::main_chat_actions::normalize_whitelisted_action_kind(&raw_kind).is_some();
+        Ok(json!({
+            "ok": true,
+            "proposalId": pid,
+            "whitelisted": whitelisted,
+            "message": if whitelisted {
+                "已提交受控动作提议，Mesa 校验通过后将在主对话显示原生操作卡，待用户确认后执行。"
+            } else {
+                "该动作不在 Mesa 主对话受控白名单内，界面将仅显示「这个操作 Mesa 不代办」说明卡，不会自动执行。"
+            }
+        })
+        .to_string())
+    }
+
+    fn call_legacy_proposal_in_main_chat(
+        &mut self,
+        name: &str,
+        args: &Value,
+    ) -> Result<String, String> {
+        let reply = match name {
+            "propose_work_order" => self.handle_propose_work_order(args)?,
+            "propose_rework" => self.handle_propose_rework(args)?,
+            "propose_memory" => self.handle_propose_memory(args)?,
+            "propose_expert" => self.handle_propose_expert(args)?,
+            "suggest_actions" => self.handle_suggest_actions(args)?,
+            _ => return Err(format!("不支持的主对话提议工具：{name}")),
+        };
+        let pid_base = uuid::Uuid::new_v4().simple().to_string();
+        match name {
+            "propose_work_order" => {
+                if let Some(order) = self.proposals.work_order.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "start".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: order.step.map(|n| n.to_string()),
+                            step_number: order.step,
+                            source_revision: None,
+                            round: Some(1),
+                            title: order.title.clone(),
+                            proposed_changes: order.task.clone(),
+                            payload: serde_json::to_value(&order).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_rework" => {
+                if let Some(rw) = self.proposals.rework_order.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_rework".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: Some(rw.to_step.to_string()),
+                            step_number: Some(rw.to_step),
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("退回第 {} 步补充", rw.to_step),
+                            proposed_changes: format!("{}（{}）", rw.reason, rw.topics.join("；")),
+                            payload: serde_json::to_value(&rw).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_memory" => {
+                let items = std::mem::take(&mut self.proposals.memories);
+                if !items.is_empty() {
+                    let joined = items
+                        .iter()
+                        .map(|m| m.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("；");
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_memory".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: None,
+                            step_number: None,
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("记入项目长期知识（{} 条）", items.len()),
+                            proposed_changes: joined,
+                            payload: Some(json!({ "subKind": "memory", "items": items })),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_expert" => {
+                if let Some(exp) = self.proposals.proposed_expert.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_expert".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: Some(exp.id.clone()),
+                            step_number: None,
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("邀请「{}」加入项目", exp.name),
+                            proposed_changes: exp.summary.clone(),
+                            payload: serde_json::to_value(&exp).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "suggest_actions" => {
+                let acts = std::mem::take(&mut self.proposals.actions);
+                for (idx, act) in acts.into_iter().enumerate() {
+                    let mapped = match act.kind.as_str() {
+                        "review" => "review",
+                        "discuss" => "draft",
+                        "consult" => "collaborate",
+                        "schedule" => "schedule_draft",
+                        "step" | "project" => "view",
+                        other => other,
+                    };
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: format!("{pid_base}-{idx}"),
+                            channel_token: String::new(),
+                            raw_kind: mapped.to_string(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: act.step.map(|n| n.to_string()),
+                            step_number: act.step,
+                            source_revision: None,
+                            round: Some(1),
+                            title: if act.label.trim().is_empty() {
+                                format!("打开{}", act.kind)
+                            } else {
+                                act.label.clone()
+                            },
+                            proposed_changes: if act.text.trim().is_empty() {
+                                act.label.clone()
+                            } else {
+                                act.text.clone()
+                            },
+                            payload: serde_json::to_value(&act).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        Ok(reply)
     }
 
     fn handle_propose_work_order(&mut self, args: &Value) -> Result<String, String> {
@@ -1744,13 +2019,53 @@ pub(crate) fn sanitize_rel_path(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn tool_definitions_for(include_guide: bool) -> Value {
+    tool_definitions_for_mode(McpMode::Assistant, include_guide)
+}
+
+pub(crate) fn tool_definitions_for_mode(mode: McpMode, include_guide: bool) -> Value {
     let mut defs = tool_definitions();
-    if !include_guide {
-        if let Some(arr) = defs.as_array_mut() {
+    if let Some(arr) = defs.as_array_mut() {
+        if !include_guide {
             arr.retain(|item| {
                 let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 name != "search_guide" && name != "read_guide"
             });
+        }
+        if mode == McpMode::MainChat {
+            arr.retain(|item| {
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                !MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name)
+            });
+            arr.insert(
+                0,
+                json!({
+                    "name": "main_chat_progress",
+                    "description": "读取当前科研项目的权威本地进展快照：项目总览、各步骤当前状态、已保存正式版本与仅摘要引用边界、最近任务回执、已确认长期知识与单列的「待重新确认」记录。回答「项目进展到哪了」或核对既有决定前优先调用。",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }),
+            );
+            arr.push(json!({
+                "name": "propose_main_chat_action",
+                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": ["view", "draft", "update_task_book", "import", "start", "revisit", "collaborate", "propose_rework", "review", "schedule_draft"],
+                            "description": "受控动作种类（仅限 10 类白名单）"
+                        },
+                        "targetRef": { "type": "string", "description": "目标步骤名称 / 工作区名（如 lit-notes）或项目内相对文件路径（可选）" },
+                        "step": { "type": "integer", "description": "目标步骤序号（从 1 开始，可选）" },
+                        "sourceRevision": { "type": "string", "description": "当前依据的目标版本指纹（可选；省略时由 Mesa 自动锁定当前实时版本）" },
+                        "round": { "type": "integer", "description": "所属轮次（默认 1，可选）" },
+                        "title": { "type": "string", "description": "卡片简短标题（如 启动文献精读）" },
+                        "proposedChanges": { "type": "string", "description": "写明具体要做什么、对哪一步或哪个文件、哪一版" },
+                        "payload": { "type": "object", "description": "可选附加结构化字段（如更新任务书的建议片段或讨论问题）" }
+                    },
+                    "required": ["kind", "title", "proposedChanges"]
+                }
+            }));
         }
     }
     defs
@@ -2084,7 +2399,7 @@ pub(crate) fn tool_definitions() -> Value {
     ])
 }
 
-/// `mesa_helper assistant-mcp --project <path> [--proposals <file>]` 入口
+/// `mesa_helper assistant-mcp --project <path> [--proposals <file>] [--mode assistant|main-chat] [--channel-token <tok>]` 入口
 pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("--probe") {
         println!("ok");
@@ -2093,6 +2408,8 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     let mut project_root: Option<String> = None;
     let mut proposals_path: Option<PathBuf> = None;
     let mut include_guide = true;
+    let mut mode = McpMode::Assistant;
+    let mut channel_token: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -2102,6 +2419,16 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
             }
             "--proposals" => {
                 proposals_path = args.get(i + 1).map(PathBuf::from);
+                i += 2;
+            }
+            "--mode" => {
+                if args.get(i + 1).map(String::as_str) == Some("main-chat") {
+                    mode = McpMode::MainChat;
+                }
+                i += 2;
+            }
+            "--channel-token" => {
+                channel_token = args.get(i + 1).cloned();
                 i += 2;
             }
             "--no-guide" => {
@@ -2115,7 +2442,8 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
         eprintln!("缺少 --project 参数");
         return 2;
     };
-    let mut session = McpSession::new_with_options(root, proposals_path, include_guide);
+    let mut session =
+        McpSession::new_with_mode(root, proposals_path, include_guide, mode, channel_token);
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -2692,4 +3020,103 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn main_chat_mode_excludes_and_rejects_all_write_and_paid_tools_while_keeping_assistant_intact() {
+        let dir = std::env::temp_dir().join(format!("mesa-mcp-mainchat-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".ccode")).unwrap();
+        std::fs::write(
+            dir.join(".ccode/project.toml"),
+            "work_mode = \"research\"\n\n[[steps]]\nname = \"文献精读\"\nworkspace_name = \"lit-notes\"\nprompt = \"p\"\n",
+        )
+        .unwrap();
+        let channel_file = dir.join("channel-proposals.json");
+
+        // 1. 主对话模式：列出的工具绝不含写状态、写盘、发消息与花钱工具
+        let mut main_sess = McpSession::new_with_mode(
+            dir.to_string_lossy().into_owned(),
+            Some(channel_file.clone()),
+            true,
+            McpMode::MainChat,
+            Some("chan-secret-1".into()),
+        );
+        let list_resp = main_sess
+            .handle_message(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+            .unwrap();
+        let names: Vec<&str> = list_resp["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        for forbidden in MAIN_CHAT_FORBIDDEN_TOOLS {
+            assert!(
+                !names.contains(forbidden),
+                "主对话模式 tools/list 不得包含写/发消息/花钱工具: {forbidden}"
+            );
+            let call_resp = main_sess
+                .handle_message(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": { "name": forbidden, "arguments": {} }
+                }))
+                .unwrap();
+            assert_eq!(
+                call_resp["result"]["isError"], true,
+                "主对话模式直接调用 {forbidden} 必须返回拒绝"
+            );
+            assert!(
+                call_resp["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("拒绝直接执行"),
+                "拒绝文案应明确说明边界: {forbidden}"
+            );
+        }
+        assert!(names.contains(&"main_chat_progress"));
+        assert!(names.contains(&"project_overview"));
+        assert!(names.contains(&"project_knowledge"));
+        assert!(names.contains(&"propose_main_chat_action"));
+        assert!(names.contains(&"propose_memory"));
+
+        // 2. 主对话调用 propose_main_chat_action 只写带签发 token 的通道文件，不改动项目文件
+        let prop_resp = main_sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_main_chat_action",
+                    "arguments": {
+                        "kind": "start",
+                        "targetRef": "lit-notes",
+                        "step": 1,
+                        "title": "启动文献精读",
+                        "proposedChanges": "按任务书在工作区启动文献精读"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(prop_resp["result"]["isError"], false);
+        let written: Vec<crate::main_chat_actions::RawMainChatProposal> =
+            serde_json::from_str(&std::fs::read_to_string(&channel_file).unwrap()).unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].channel_token, "chan-secret-1");
+        assert_eq!(written[0].raw_kind, "start");
+
+        // 3. 项目助手默认模式照旧包含全部原有工具，零回归
+        let asst_defs = tool_definitions_for(true);
+        let asst_names: Vec<&str> = asst_defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(asst_names.contains(&"update_project_settings"));
+        assert!(asst_names.contains(&"apply_draft"));
+        assert!(asst_names.contains(&"ask"));
+        assert!(asst_names.contains(&"consult"));
+        assert!(!asst_names.contains(&"propose_main_chat_action"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -16,6 +16,7 @@ import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
 import { InlineTaskBlocksHost } from "./InlineTaskBlock";
 import { ResearchKickoffStatusCards } from "./KickoffHost";
+import MainChatActionCards from "./MainChatActionCards";
 import MainChatAdoptionInviteCard from "./MainChatAdoptionInviteCard";
 import MainChatReceiptCards from "./MainChatReceiptCards";
 import ResearchMainStartCard from "./ResearchMainStartCard";
@@ -360,6 +361,7 @@ export default function ChatTimeline({
   const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
   const [inlineTasksActive, setInlineTasksActive] = useState(false);
   const [receiptCardsActive, setReceiptCardsActive] = useState(false);
+  const [actionCardsActive, setActionCardsActive] = useState(false);
   const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
   const emptyHasCard =
     showOverviewCard ||
@@ -367,6 +369,7 @@ export default function ChatTimeline({
     kickoffCardsActive ||
     inlineTasksActive ||
     receiptCardsActive ||
+    actionCardsActive ||
     adoptionInviteActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
@@ -414,6 +417,16 @@ export default function ChatTimeline({
         reuseKey={reuseKey}
         active={active}
         onActiveChange={setReceiptCardsActive}
+      />
+      <MainChatActionCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        generating={generating}
+        onOpenFile={openFileDefault}
+        onSeedInsert={onSeedInsert}
+        onActiveChange={setActionCardsActive}
       />
       <MainChatAdoptionInviteCard
         cwd={cwd}

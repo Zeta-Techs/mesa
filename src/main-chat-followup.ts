@@ -53,13 +53,15 @@ export type MainChatReceiptKind =
   | "unknown_status"
   | "adopted"
   | "adopt_partial"
-  | "adopt_failed";
+  | "adopt_failed"
+  | "action_executed";
 
 export type MainChatReceiptSourceKind =
   | "task_block"
   | "checklist"
   | "workspace"
-  | "help";
+  | "help"
+  | "action_card";
 
 export interface MainChatReceiptInputDto {
   idempotencyKey: string;
