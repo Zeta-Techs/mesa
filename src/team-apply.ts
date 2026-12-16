@@ -8,23 +8,23 @@ import {
   buildRoleTeams,
   type ExpertTeamViewModel,
 } from "./expert-teams";
+import {
+  buildFlowTemplateComparison,
+  buildSelectableTeamRoleSeats,
+  executeSaveRolesToProject,
+  type FlowTemplateComparison,
+} from "./expert-team-actions";
+import type { ExpertDto } from "./experts";
 import { openProjectMain } from "./quick-chat-launch";
 import { mergePackAndLegacyDeskPresets } from "./space-layout";
 import { addPackToProject } from "./pack-add";
 import { importedScriptsNote } from "./task-packs";
 import { confirmDialog } from "./components/ConfirmDialog";
 import type { SubmissionMode } from "./pipeline-presets";
-import type { ProjectConfigReadDto, ProjectDto, TaskPackDto } from "./types";
+import type { ProjectDto, TaskPackDto } from "./types";
 
 /** 要请专家团进去的项目：带上它已有几步流程（有就先确认替换） */
 export type TeamTargetDto = ProjectDto & { stepCount: number };
-
-export async function readTeamTarget(p: ProjectDto): Promise<TeamTargetDto> {
-  const read = await invoke<ProjectConfigReadDto>("read_project_config", { path: p.path }).catch(
-    () => null,
-  );
-  return { ...p, stepCount: read?.config.steps.length ?? 0 };
-}
 
 /** 能请的全部专家团：科研流程团 + 项目岗位团 + 我的团（新建项目弹框使用） */
 export async function listSelectableTeams(
@@ -62,6 +62,7 @@ export async function applyTeamToProject(
   submissionRound: number,
   opts: { quiet?: boolean } = {},
 ): Promise<boolean> {
+  if (!p?.path?.trim()) return false;
   if (team.deskPaneCount && team.pack) {
     await openPackDesk(team.pack, p);
     return true;
@@ -82,23 +83,24 @@ export async function applyTeamToProject(
     if (teamChoiceOf(p.workMode) !== targetMode) {
       await invoke("set_work_mode", { projectRoot: p.path, mode: targetMode });
     }
-    const existing = await invoke<{ id: string }[]>("experts_list", {
+    const existing = await invoke<ExpertDto[]>("experts_list", {
       projectRoot: p.path,
-    }).catch(() => [] as { id: string }[]);
-    const existingIds = new Set(existing.map((e) => e.id));
-    for (const exp of team.roleExperts ?? []) {
-      if (existingIds.has(exp.id)) continue;
-      try {
+    }).catch(() => [] as ExpertDto[]);
+    const seatKeys = buildSelectableTeamRoleSeats(team).map((s) => s.seatKey);
+    await executeSaveRolesToProject({
+      team,
+      projects: [p],
+      targetProjectPath: p.path,
+      selectedSeatKeys: seatKeys,
+      existingExperts: existing,
+      saveOne: async (draft) => {
         await invoke("experts_save", {
           projectRoot: p.path,
-          draft: exp,
+          draft,
           replace: false,
         });
-      } catch (reason) {
-        // 达到每项目 6 位上限或单条冲突时不阻断已成功落盘的成员
-        if (String(reason).includes("上限")) break;
-      }
-    }
+      },
+    });
     useAppStore.getState().bumpProjectsVersion();
     if (!opts.quiet) toast(`已把「${team.name}」请进「${p.name}」`, "success");
     return true;
@@ -117,29 +119,70 @@ export async function applyTeamToProject(
   if (scriptsNote && !(await confirmDialog(scriptsNote, { confirmText: "看过了，继续" }))) {
     return false;
   }
+  const comparison = buildFlowTemplateComparison({
+    team,
+    projects: [p],
+    targetProject: p,
+    currentConfig: null,
+  });
+  return executeConfirmedFlowTemplateChange({
+    team,
+    targetProject: p,
+    comparison,
+    submissionMode,
+    submissionRound,
+    scriptsReviewed: Boolean(scriptsNote),
+    quiet: opts.quiet,
+  });
+}
+
+/**
+ * 经独立模板比较弹层确认后执行研究流程变更（R22 · V22B）：
+ * - 不支持、空项目或导入脚本未勾选复核时一律返回 false，零新任务、零隐式 set_work_mode、零成员堆积。
+ */
+export async function executeConfirmedFlowTemplateChange(input: {
+  team: ExpertTeamViewModel;
+  targetProject: Pick<ProjectDto, "path" | "name" | "workMode"> | null;
+  comparison: FlowTemplateComparison;
+  submissionMode: SubmissionMode;
+  submissionRound: number;
+  scriptsReviewed: boolean;
+  quiet?: boolean;
+}): Promise<boolean> {
+  if (!input.comparison.supported || !input.targetProject?.path?.trim()) {
+    return false;
+  }
+  if (input.comparison.scriptsReviewNotice && !input.scriptsReviewed) {
+    return false;
+  }
+  const p = input.targetProject;
   if (teamChoiceOf(p.workMode) === "chat") {
     await invoke("set_work_mode", { projectRoot: p.path, mode: "research" });
   }
-  if (team.source === "pack" && team.pack) {
+  if (input.team.source === "pack" && input.team.pack) {
     await addPackToProject({
       projectPath: p.path,
-      pack: team.pack,
-      values: Object.fromEntries(team.pack.params.map((x) => [x.key, x.value])),
+      pack: input.team.pack,
+      values: Object.fromEntries(input.team.pack.params.map((x) => [x.key, x.value])),
       withTrigger: false,
-      scriptsReviewed: Boolean(scriptsNote),
+      scriptsReviewed: input.scriptsReviewed,
     });
   } else {
     await invoke("apply_pipeline_template", {
       projectRoot: p.path,
-      steps: team.steps,
-      projectSettings: team.projectSettings,
+      steps: input.team.steps,
+      projectSettings: input.team.projectSettings,
       strategy: "replace",
       topic: null,
-      submissionMode: team.builtin?.id === "submission-rebuttal" ? submissionMode : null,
-      submissionRound: team.builtin?.id === "submission-rebuttal" ? submissionRound : null,
+      submissionMode:
+        input.team.builtin?.id === "submission-rebuttal" ? input.submissionMode : null,
+      submissionRound:
+        input.team.builtin?.id === "submission-rebuttal" ? input.submissionRound : null,
     });
   }
   useAppStore.getState().bumpProjectsVersion();
-  if (!opts.quiet) toast(`已把「${team.name}」请进「${p.name}」`, "success");
+  if (!input.quiet) {
+    toast(`已将「${p.name}」的研究流程更新为「${input.team.name}」`, "success");
+  }
   return true;
 }

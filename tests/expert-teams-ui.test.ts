@@ -18,6 +18,9 @@ const bundle = await build({
       export { default as InboxPopover } from './src/components/InboxPopover';
       export { buildDecisionQueue, groupQueueRowsByProject } from './src/workbench-queue';
       export { useAppStore } from './src/store';
+      export { consumeMainChatPrefill } from './src/main-chat-prefill';
+      export { consumeIndependentReviewSeed } from './src/independent-review-seed';
+      export { getToolLibrarySharedFilter } from './src/tool-library';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -426,4 +429,266 @@ test("InboxPopover（P1w 拍板队列模式）：按项目分组、行内允许/
       root.unmount();
     });
   });
+});
+
+test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依赖缺项直达工具库，以及临时使用/保存岗位/变更研究流程三动作互不越界", async () => {
+  const calls: Array<{ cmd: string; args: any }> = [];
+  let projectsState: Array<Record<string, any>> = [
+    {
+      path: "/Users/tester/HER",
+      name: "HER",
+      workMode: "research",
+      pinned: false,
+      lastOpenedAt: "2026-12-10T00:00:00Z",
+    },
+  ];
+  let expertsState: Array<Record<string, any>> = [
+    {
+      id: "research-analyst",
+      name: "资料调研",
+      role: "specialist",
+      permission: "work",
+      summary: "自定义保留的本地调研岗位",
+      boundary: "只在隔离副本产出",
+      deliver: "调研笔记",
+      scopeDirs: [],
+      instructions: "自定义指令",
+    },
+  ];
+
+  await withDom(
+    async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "list_projects") return projectsState;
+      if (cmd === "list_task_packs") return [];
+      if (cmd === "list_skills") return [{ id: "lit-search", name: "文献检索" }];
+      if (cmd === "list_mcp_servers") return [];
+      if (cmd === "experts_list") return expertsState;
+      if (cmd === "experts_save") {
+        expertsState = [...expertsState, args.draft];
+        return args.draft;
+      }
+      if (cmd === "read_project_config") {
+        return {
+          config: {
+            workMode: "research",
+            topic: "HER 电催化综述",
+            resources: [],
+            steps: [{ name: "文献检索与筛选", brief: "检索", expectedArtifacts: ["papers/included.json"] }],
+            settings: [],
+          },
+          warnings: [],
+        };
+      }
+      if (cmd === "apply_pipeline_template") return null;
+      if (cmd === "set_work_mode") return null;
+      return null;
+    },
+    async ({ doc, rootEl, mod, win }) => {
+      const {
+        createElement,
+        act,
+        createRoot,
+        ExpertTeamsPage,
+        useAppStore,
+        consumeMainChatPrefill,
+        consumeIndependentReviewSeed,
+        getToolLibrarySharedFilter,
+      } = mod;
+      useAppStore.getState().setProjectPaths(["/Users/tester/HER"]);
+      useAppStore.getState().setPage("teams");
+      const root = createRoot(rootEl);
+
+      await act(async () => {
+        root.render(createElement(ExpertTeamsPage));
+      });
+      await flush(act);
+
+      // 1. 依赖缺项提示与「查看所需工具」跳转
+      const depEl = doc.querySelector('[data-testid="team-dependency-summary"]')!;
+      assert.ok(depEl, "右栏应列出真实依赖与未配置缺项");
+      assert.match(depEl.textContent ?? "", /未配置/);
+      const toolsBtn = doc.querySelector<HTMLButtonElement>('[data-testid="team-open-required-tools"]')!;
+      await act(async () => {
+        toolsBtn.click();
+      });
+      assert.equal(useAppStore.getState().page, "skills");
+      assert.equal(getToolLibrarySharedFilter().attentionOnly, true);
+      useAppStore.getState().setPage("teams");
+
+      // 2. 按交付物检索 + 窄屏进入详情再点「返回列表」保留搜索词与筛选态
+      const builtinFilter = doc.querySelector<HTMLButtonElement>('[data-testid="expert-team-filter-builtin"]')!;
+      await act(async () => {
+        builtinFilter.click();
+      });
+      const searchInput = doc.querySelector<HTMLInputElement>('[data-testid="expert-team-search-input"]')!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+        setter.call(searchInput, "对比表");
+        searchInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+        searchInput.dispatchEvent(new win.Event("change", { bubbles: true }));
+      });
+      await flush(act);
+
+      const visibleCards = Array.from(doc.querySelectorAll<HTMLButtonElement>("[data-team-card]"));
+      assert.equal(visibleCards.length, 1, "按交付物「对比表」检索应精准命中项目策划与交付团");
+      assert.equal(visibleCards[0].getAttribute("data-team-card"), "role:project-delivery");
+      await act(async () => {
+        visibleCards[0].click();
+      });
+      assert.equal(
+        doc.querySelector("[data-narrow-pane]")?.getAttribute("data-narrow-pane"),
+        "detail",
+      );
+      const backBtn = doc.querySelector<HTMLButtonElement>('[data-testid="expert-team-back-to-list"]')!;
+      await act(async () => {
+        backBtn.click();
+      });
+      assert.equal(
+        doc.querySelector("[data-narrow-pane]")?.getAttribute("data-narrow-pane"),
+        "list",
+      );
+      assert.equal(searchInput.value, "对比表", "窄屏返回列表后必须保留搜索词");
+      assert.equal(builtinFilter.getAttribute("aria-pressed"), "true", "窄屏返回列表后必须保留分类筛选");
+
+      // 3. V22A 动作一：「临时使用」两位核查 -> 项目岗位、流程、计划与项目类型零改动
+      calls.length = 0;
+      const tempBtn = doc.querySelector<HTMLButtonElement>('[data-testid="team-action-temporary-use"]')!;
+      await act(async () => {
+        tempBtn.click();
+      });
+      await flush(act);
+      assert.ok(doc.querySelector('[data-testid="temporary-team-use-modal"]'));
+      const confirmTempBtn = doc.querySelector<HTMLButtonElement>('[data-testid="confirm-temporary-team-use"]')!;
+      await act(async () => {
+        confirmTempBtn.click();
+      });
+      await flush(act);
+      for (const forbidden of [
+        "experts_save",
+        "apply_pipeline_template",
+        "set_work_mode",
+        "create_schedule",
+        "update_schedule",
+        "task_create",
+      ]) {
+        assert.equal(
+          calls.filter((c) => c.cmd === forbidden).length,
+          0,
+          `临时使用不得触发 ${forbidden}`,
+        );
+      }
+      const prefill = consumeMainChatPrefill("/Users/tester/HER");
+      assert.ok(prefill && prefill.includes("临时借用"), "应向目标项目主对话写入一次性确认草稿");
+      const reviewSeed = consumeIndependentReviewSeed("/Users/tester/HER");
+      assert.ok(reviewSeed && reviewSeed.question.includes("项目策划与交付团"));
+      useAppStore.getState().setPage("teams");
+
+      // 4. V22A 动作二：「保存到项目」 -> 仅写新岗位（保留已有同名自定义岗位），不改流程且不启动对话
+      calls.length = 0;
+      const saveRolesBtn = doc.querySelector<HTMLButtonElement>('[data-testid="team-action-save-roles"]')!;
+      await act(async () => {
+        saveRolesBtn.click();
+      });
+      await flush(act);
+      assert.ok(doc.querySelector('[data-testid="save-roles-to-project-modal"]'));
+      const confirmSaveBtn = doc.querySelector<HTMLButtonElement>('[data-testid="confirm-save-roles"]')!;
+      await act(async () => {
+        confirmSaveBtn.click();
+      });
+      await flush(act);
+      const savedCalls = calls.filter((c) => c.cmd === "experts_save");
+      assert.equal(savedCalls.length, 3, "4 位岗位中已有 1 位同名保留，仅新增其余 3 位");
+      assert.equal(calls.filter((c) => c.cmd === "apply_pipeline_template").length, 0);
+      assert.equal(calls.filter((c) => c.cmd === "set_work_mode").length, 0);
+      assert.equal(useAppStore.getState().page, "teams", "保存岗位不得自动启动或切去对话页");
+      // 关闭保存弹框
+      const closeSaveBtn = Array.from(
+        doc.querySelector('[data-testid="save-roles-to-project-modal"]')!.querySelectorAll("button"),
+      ).find((b) => b.textContent?.trim() === "完成")!;
+      await act(async () => {
+        closeSaveBtn.click();
+      });
+
+      // 5. V22B 不支持场景：对无流程岗位团点「变更研究流程」 -> 显式标不支持且确认按钮禁用（0 副作用）
+      calls.length = 0;
+      const changeFlowBtn = doc.querySelector<HTMLButtonElement>('[data-testid="team-action-change-flow"]')!;
+      await act(async () => {
+        changeFlowBtn.click();
+      });
+      await flush(act);
+      assert.ok(doc.querySelector('[data-testid="flow-compare-unsupported"]'));
+      assert.equal(
+        doc.querySelector<HTMLButtonElement>('[data-testid="confirm-change-research-flow"]')!.disabled,
+        true,
+      );
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="cancel-change-research-flow"]')!.click();
+      });
+      assert.equal(
+        calls.filter((c) =>
+          ["apply_pipeline_template", "set_work_mode", "experts_save", "task_create"].includes(c.cmd),
+        ).length,
+        0,
+      );
+
+      // 6. V22B 独立模板比较与取消零副作用：清空搜索选「科研论文」点「变更研究流程」 -> 展示并排比较 -> 取消零写入
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+        setter.call(searchInput, "");
+        searchInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+        searchInput.dispatchEvent(new win.Event("change", { bubbles: true }));
+      });
+      await flush(act);
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-team-card="builtin:research-paper"]')!.click();
+      });
+      await flush(act);
+      calls.length = 0;
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="team-action-change-flow"]')!.click();
+      });
+      await flush(act);
+      const cmpGrid = doc.querySelector('[data-testid="flow-compare-grid"]')!;
+      assert.ok(cmpGrid, "变更研究流程前必须展示旧新模板独立并排比较");
+      assert.match(cmpGrid.textContent ?? "", /当前流程（1 步）/);
+      assert.match(cmpGrid.textContent ?? "", /新模板「科研论文」/);
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="cancel-change-research-flow"]')!.click();
+      });
+      assert.equal(
+        calls.filter((c) =>
+          ["apply_pipeline_template", "set_work_mode", "experts_save", "task_create"].includes(c.cmd),
+        ).length,
+        0,
+        "取消比较不得产生新任务、隐式变更或成员堆积",
+      );
+
+      // 7. V22B 空项目列表零副作用
+      projectsState = [];
+      calls.length = 0;
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="team-action-change-flow"]')!.click();
+      });
+      await flush(act);
+      assert.ok(doc.querySelector('[data-testid="flow-compare-unsupported"]'));
+      assert.equal(
+        doc.querySelector<HTMLButtonElement>('[data-testid="confirm-change-research-flow"]')!.disabled,
+        true,
+      );
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="cancel-change-research-flow"]')!.click();
+      });
+      assert.equal(
+        calls.filter((c) =>
+          ["apply_pipeline_template", "set_work_mode", "experts_save", "task_create"].includes(c.cmd),
+        ).length,
+        0,
+      );
+
+      await act(async () => {
+        root.unmount();
+      });
+    },
+  );
 });

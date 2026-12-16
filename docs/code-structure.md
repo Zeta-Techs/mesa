@@ -315,7 +315,8 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   components/shortcut-nudges.tsx # 用鼠标做了本有快捷键的事时提醒快捷键：关对话到第 2 段 → ⌘W / Ctrl+Shift+W（侧栏 × / ⋯ 与对话头 ⋯ 共用一份计数，确认框开着不出）；对话头 >_ 聊天 ↔ 终端点到第 3 下 → 切换快捷键（tests/shortcut-nudges-ui.test.ts）
   components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts
   order-schedule.ts          # 派活单「定时」一栏 → 定时任务周期（parseOrderCadence：每周X / 每天 / 工作日 / 每 N 小时 + 时刻，认不出回落每周一 9:00 标 guessed）+ cadenceLabel（tests/order-schedule.test.ts）
-  team-apply.ts              # 研究流程团请进项目单一出处（2026-12-04 从专家团页抽出）：applyTeamToProject（对话文件夹先改科研、已有流程先确认替换、导入团脚本先给人看）/ readTeamTarget / listResearchTeams（内置 + 我的团，新建弹窗「流程」下拉用）（tests/workspaces-select.test.ts）
+  team-apply.ts              # 研究流程团与项目专家团请进项目单一出处（2026-12-04 从专家团页抽出，R22 升级）：applyTeamToProject / executeConfirmedFlowTemplateChange（经独立比较确认后变更研究流程，空项目或不支持零副作用）/ listSelectableTeams（tests/workspaces-select.test.ts、tests/expert-teams-ui.test.ts）
+  expert-team-actions.ts     # 专家团库按目标/职责/交付物检索与分类筛选、技能/MCP 依赖缺项核查，以及「临时使用」「保存到项目」「变更研究流程」三项互不越界独立动作与新旧流程并排比较纯逻辑（R22 / V22A / V22B）（tests/expert-teams.test.ts、tests/expert-teams-ui.test.ts）
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
   project-lifecycle.ts       # 项目新建、仅打开（零写盘）、登记为项目与重新定位纯逻辑（R06 / V06A / V06B）：目录预检归一化、目标路径与按需模板影响预览、路径别名复用、复制项目身份冲突与零写盘打开请求构造（tests/workspace-resume.test.ts）
   project-exit-transfer.ts   # 项目归档、退出分层管理、受控复制、跨盘搬迁与跨机移交试读纯逻辑及 DTO（R09 / V09A / V09B）：三档复制范围与默认排除项、云同步目录识别（与 projects/exit_transfer.rs 镜像）、活跃/归档分组分流及移动/回收站门禁判定（tests/session-transfer.test.ts）
@@ -721,6 +722,7 @@ components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」�
 components/ProjectLifecycleModalBody.tsx # 新建项目 / 仅打开（零写盘）/ 登记为项目弹窗主体（R06 / V06A / V06B，自 WorkspacesPage 外抽）：联动 inspect_project_dir 只读预检、模板影响预览、路径别名回原主对话、复制身份分流及新建取消空幽灵目录清理（tests/workspace-resume.test.ts、tests/workspaces-select.test.ts）
 components/ProjectExitTransferModal.tsx  # 项目归档与恢复、三档复制项目、跨盘复制校验移动、跨机移交包导出预览、新目录「先试读」导入恢复与危险区移到回收站统一交互弹窗及设置分区动作组（ProjectExitManageActions，R09 / V09A / V09B）（tests/session-transfer.test.ts）
 components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
+components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项独立动作弹层（R22 / V22A / V22B）：临时使用确认弹层（仅向主对话填入一次性核查草稿，零项目配置写入）、保存岗位到项目弹层（逐席写入 .ccode/experts 保留已有同名岗位、零自动开聊）与变更研究流程独立并排比较弹层（取消/不支持/空项目零副作用）（tests/expert-teams-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）

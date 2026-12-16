@@ -1,7 +1,7 @@
-import { openProjectMain } from "../quick-chat-launch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ArrowLeft,
   BarChart3,
   BookmarkPlus,
   BookOpen,
@@ -14,16 +14,24 @@ import {
   FlaskConical,
   FolderPlus,
   GraduationCap,
+  Search,
   Send,
   ShieldCheck,
   Users,
+  Wrench,
 } from "lucide-react";
 import { useAppStore } from "../store";
 import { openNewProject } from "../project-add";
-import { applyTeamToProject, openPackDesk, readTeamTarget, type TeamTargetDto } from "../team-apply";
-import { teamChoiceOf } from "../project-kind";
-import { samePath } from "../path-utils";
-import { IS_WINDOWS } from "../hotkeys";
+import { openPackDesk } from "../team-apply";
+import { updateToolLibrarySharedFilter } from "../tool-library";
+import {
+  filterAndSearchExpertTeams,
+  inspectTeamDependencies,
+  readRecentExpertTeamIds,
+  type TeamIndependentActionKind,
+  type TeamSourceFilter,
+} from "../expert-team-actions";
+import { TeamIndependentActionModal } from "../components/TeamActionModals";
 import {
   buildBuiltinTeams,
   buildPackTeam,
@@ -71,15 +79,16 @@ import {
 } from "../pipeline-presets";
 import { basedOnFor, builtinKey, builtinUpdate, currentBuiltinSteps, rebased } from "../pack-builtin";
 import type {
-  ProjectDto,
+  McpServerDto,
   ProjectStepDto,
+  SkillDto,
   TaskPackDto,
 } from "../types";
 import MyPacksSection from "../components/MyPacksSection";
-import { Modal } from "../components/Modal";
 import { confirmDialog } from "../components/ConfirmDialog";
 import {
   compactPrimaryActionClass,
+  fieldClass,
   NoticeBar,
   PageFrame,
   PageHeader,
@@ -88,124 +97,12 @@ import {
   secondaryActionClass,
 } from "../components/PageFrame";
 
-/**
- * 「请进已有项目」选择弹框（§25.3 #3）：
- * 无流程的科研项目直接套上；已有流程的先确认替换（保留课题主题与资料登记）。
- */
-function ApplyTeamToExistingModal({
-  team,
-  submissionMode,
-  submissionRound,
-  onClose,
-  onDone,
-}: {
-  team: ExpertTeamViewModel;
-  submissionMode: SubmissionMode;
-  submissionRound: number;
-  onClose: () => void;
-  onDone: (projectPath: string) => void;
-}) {
-  const [projects, setProjects] = useState<TeamTargetDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyPath, setBusyPath] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stale = false;
-    invoke<ProjectDto[]>("list_projects")
-      .then(async (list) => {
-        const fit = list.filter((p) => {
-          const choice = teamChoiceOf(p.workMode);
-          if (team.source === "role") {
-            return choice === "chat" || choice === (team.workMode ?? "office");
-          }
-          return choice === "research" || choice === "chat";
-        });
-        const enriched = await Promise.all(fit.map(readTeamTarget));
-        if (!stale) setProjects(enriched);
-      })
-      .catch((r) => {
-        if (!stale) setError(String(r));
-      })
-      .finally(() => {
-        if (!stale) setLoading(false);
-      });
-    return () => {
-      stale = true;
-    };
-  }, []);
-
-  async function applyTo(p: TeamTargetDto) {
-    if (busyPath) return;
-    setBusyPath(p.path);
-    setError(null);
-    try {
-      if (await applyTeamToProject(team, p, submissionMode, submissionRound)) onDone(p.path);
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusyPath(null);
-    }
-  }
-
-  return (
-    <Modal open title={`把「${team.name}」请进已有项目`} onClose={onClose} size="md">
-      <div className="space-y-3 text-xs">
-        {error && <NoticeBar tone="err">{error}</NoticeBar>}
-        {loading ? (
-          <p className="py-4 text-center text-l4">正在读取项目…</p>
-        ) : projects.length === 0 ? (
-          <p className="py-4 text-center text-l3">
-            还没有能请研究流程团的项目。可以直接点「用这个团开项目」新建一个。
-          </p>
-        ) : (
-          <ul className="max-h-72 space-y-1.5 overflow-auto">
-            {projects.map((p) => (
-              <li
-                key={p.path}
-                className="flex items-center justify-between gap-2 rounded-lg border border-hairline px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-l1">{p.name}</p>
-                  <p className="truncate text-micro text-l4">
-                    {team.source === "role"
-                      ? "请入后将添加本团岗位专家（不覆盖已有同名修改）"
-                      : p.stepCount > 0
-                        ? `已有 ${p.stepCount} 步流程（将确认后替换）`
-                        : "还没有流程，可直接套用"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busyPath !== null}
-                  onClick={() => void applyTo(p)}
-                  className={
-                    team.source !== "role" && p.stepCount > 0
-                      ? secondaryActionClass
-                      : compactPrimaryActionClass
-                  }
-                >
-                  {busyPath === p.path
-                    ? "请入中…"
-                    : team.source === "role"
-                      ? "请入"
-                      : p.stepCount > 0
-                        ? "替换"
-                        : "套用"}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex justify-end pt-1">
-          <button type="button" onClick={onClose} className={secondaryActionClass}>
-            关闭
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
+const SOURCE_FILTERS: readonly { key: TeamSourceFilter; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "builtin", label: "内置" },
+  { key: "mine", label: "我的" },
+  { key: "recent", label: "最近" },
+];
 
 /**
  * 专家团页（P1w，docs/design-expert-roster.md §25，取代旧工作台页；2026-12-04 方向 A 改版）：
@@ -216,18 +113,28 @@ function ApplyTeamToExistingModal({
  */
 export default function ExpertTeamsPage({ visible = true }: { visible?: boolean }) {
   const projectPaths = useAppStore((s) => s.projectPaths);
-  // 从侧栏对话文件夹点「请专家团进来…」过来：右栏底栏操作直接请进这个文件夹
+  const setPage = useAppStore((s) => s.setPage);
+  // 从侧栏对话文件夹点「请专家团进来…」过来：右栏底栏三项独立动作预选这个文件夹
   const teamTarget = useAppStore((s) => s.teamTargetProject);
   const setTeamTarget = useAppStore((s) => s.setTeamTargetProject);
-  const [targetBusy, setTargetBusy] = useState(false);
+  const activeContextProjectPath = useAppStore((s) => s.contextLabel?.projectPath ?? null);
   const [submissionMode, setSubmissionMode] = useState<SubmissionMode>("initial");
   const [submissionRound, setSubmissionRound] = useState(1);
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
   const [currents, setCurrents] = useState<Record<string, ProjectStepDto[]>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<TeamSourceFilter>("all");
+  const [recentTeamIds, setRecentTeamIds] = useState<string[]>(() => readRecentExpertTeamIds());
+  const [narrowPane, setNarrowPane] = useState<"list" | "detail">("list");
+  const [installedSkills, setInstalledSkills] = useState<SkillDto[] | null>(null);
+  const [installedMcps, setInstalledMcps] = useState<McpServerDto[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [existingProjectTeam, setExistingProjectTeam] = useState<ExpertTeamViewModel | null>(null);
+  const [activeActionModal, setActiveActionModal] = useState<{
+    action: TeamIndependentActionKind;
+    team: ExpertTeamViewModel;
+  } | null>(null);
   /** 右栏展开看细节的那位负责人（换团就收起） */
   const [openMember, setOpenMember] = useState<number | null>(null);
   /** 右栏底部两项通用治理说明默认折叠为一行，避免挤占成员与全程设定版面 */
@@ -244,13 +151,52 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     () => [...builtinTeams, ...roleTeams, ...packTeams],
     [builtinTeams, roleTeams, packTeams],
   );
+  const searchMatches = useMemo(
+    () =>
+      filterAndSearchExpertTeams({
+        teams: allTeams,
+        query: searchQuery,
+        sourceFilter,
+        recentTeamIds,
+      }),
+    [allTeams, searchQuery, sourceFilter, recentTeamIds],
+  );
+  const matchById = useMemo(
+    () => new Map(searchMatches.map((m) => [m.team.id, m])),
+    [searchMatches],
+  );
+  const visibleBuiltinTeams = useMemo(
+    () => builtinTeams.filter((t) => matchById.has(t.id)),
+    [builtinTeams, matchById],
+  );
+  const visibleRoleTeams = useMemo(
+    () => roleTeams.filter((t) => matchById.has(t.id)),
+    [roleTeams, matchById],
+  );
+  const visiblePacks = useMemo(
+    () => packs.filter((p) => matchById.has(`pack:${p.id}`)),
+    [packs, matchById],
+  );
   const selectedTeam = useMemo(() => {
     if (selectedId) {
-      const hit = allTeams.find((t) => t.id === selectedId);
-      if (hit) return hit;
+      const filteredHit = searchMatches.find((m) => m.team.id === selectedId);
+      if (filteredHit) return filteredHit.team;
+      const anyHit = allTeams.find((t) => t.id === selectedId);
+      if (anyHit && searchMatches.length === 0) return anyHit;
     }
-    return allTeams[0] ?? null;
-  }, [allTeams, selectedId]);
+    return searchMatches[0]?.team ?? allTeams[0] ?? null;
+  }, [allTeams, searchMatches, selectedId]);
+  const depReport = useMemo(
+    () =>
+      selectedTeam
+        ? inspectTeamDependencies({
+            team: selectedTeam,
+            installedSkills,
+            installedMcps,
+          })
+        : null,
+    [selectedTeam, installedSkills, installedMcps],
+  );
 
   const loadPacks = useCallback(async () => {
     const list = await invoke<TaskPackDto[]>("list_task_packs").catch(() => [] as TaskPackDto[]);
@@ -334,9 +280,55 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     }
   }
 
+  useEffect(() => {
+    if (!visible) return;
+    let stale = false;
+    invoke<SkillDto[] | null>("list_skills")
+      .then((res) => {
+        if (!stale) setInstalledSkills(Array.isArray(res) ? res : null);
+      })
+      .catch(() => {
+        if (!stale) setInstalledSkills(null);
+      });
+    invoke<McpServerDto[] | null>("list_mcp_servers")
+      .then((res) => {
+        if (!stale) setInstalledMcps(Array.isArray(res) ? res : null);
+      })
+      .catch(() => {
+        if (!stale) setInstalledMcps(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [visible]);
+
   function selectTeam(id: string) {
     setSelectedId(id);
     setOpenMember(null);
+    setNarrowPane("detail");
+  }
+
+  function openRequiredTools(team: ExpertTeamViewModel) {
+    const dep = inspectTeamDependencies({
+      team,
+      installedSkills,
+      installedMcps,
+    });
+    const preferMcp =
+      dep.missingSkills.length === 0 &&
+      dep.requiredSkills.length === 0 &&
+      dep.recommendedMcps.length > 0;
+    const focusKeyword =
+      dep.missingSkills[0] ??
+      dep.missingMcps[0] ??
+      dep.requiredSkills[0] ??
+      dep.recommendedMcps[0] ??
+      "";
+    updateToolLibrarySharedFilter({
+      query: focusKeyword,
+      attentionOnly: dep.missingSkills.length > 0 || dep.missingMcps.length > 0,
+    });
+    setPage(preferMcp ? "mcp" : "skills");
   }
 
   /** 「用这个团开项目」：打开同一个新建项目弹框，预选对应类型与这一套团 */
@@ -352,31 +344,6 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       submissionMode,
       submissionRound,
     });
-  }
-
-  async function applyToTarget(team: ExpertTeamViewModel) {
-    if (!teamTarget || targetBusy) return;
-    setTargetBusy(true);
-    setError(null);
-    try {
-      const list = await invoke<ProjectDto[]>("list_projects");
-      const hit = list.find((p) => samePath(p.path, teamTarget.path, IS_WINDOWS));
-      if (!hit) throw new Error(`没找到「${teamTarget.name}」，它可能已从 Mesa 移除`);
-      const done = await applyTeamToProject(
-        team,
-        await readTeamTarget(hit),
-        submissionMode,
-        submissionRound,
-      );
-      if (done) {
-        setTeamTarget(null);
-        if (!team.deskPaneCount) await openProjectMain(hit);
-      }
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setTargetBusy(false);
-    }
   }
 
   return (
@@ -408,9 +375,51 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-4 shrink-0" onDismiss={() => setTeamTarget(null)}>
-          正在给「{teamTarget.name}」请专家团：点左边的团查看成员，在右栏底部点「请进「{teamTarget.name}」」。不请就关掉这条，项目照旧。
+          正在为「{teamTarget.name}」挑选专家或模板：点左边的团查看职责，在右栏底部分别选择「临时使用」「保存到项目」或「变更研究流程」。关掉本条项目照旧。
         </NoticeBar>
       )}
+
+      {/* 顶栏检索与分类筛选：按研究目标、职责与交付物检索，窄屏从详情返回列表完整保留筛选态 */}
+      <div
+        data-testid="expert-team-search-bar"
+        className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5"
+      >
+        <div className="relative min-w-[220px] flex-1 sm:max-w-md">
+          <Search
+            size={13}
+            strokeWidth={1.8}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-l4"
+          />
+          <input
+            type="search"
+            data-testid="expert-team-search-input"
+            aria-label="搜索专家、职责、交付物"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="搜索专家、研究目标、职责或交付物…"
+            className={`${fieldClass} pl-8`}
+          />
+        </div>
+        <div className="inline-flex items-center gap-1 rounded-lg bg-inset p-0.5 text-micro">
+          {SOURCE_FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              data-testid={`expert-team-filter-${f.key}`}
+              aria-pressed={sourceFilter === f.key}
+              onClick={() => setSourceFilter(f.key)}
+              className={`h-6 rounded-md px-2.5 transition-colors ${
+                sourceFilter === f.key
+                  ? "bg-seg-sel font-medium text-l1"
+                  : "text-l3 hover:text-l1"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {error && (
         <NoticeBar tone="err" className="mb-4 shrink-0" onDismiss={() => setError(null)}>
@@ -423,22 +432,50 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
         </NoticeBar>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-5 lg:flex-row lg:overflow-hidden lg:pb-0">
-        {/* 左列：独立滚动的双列内置团（3×2）+ 我的团；留 2px 内边距防选中外环被滚动盒裁边 */}
-        <div className="ccode-team-list-col min-w-0 flex-1 space-y-6 px-0.5 pt-0.5 lg:min-h-0 lg:overflow-y-auto lg:pb-6 lg:pr-1">
+      <div
+        data-narrow-pane={narrowPane}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-5 lg:flex-row lg:overflow-hidden lg:pb-0"
+      >
+        {/* 左列：独立滚动的双列内置团（3×2）+ 我的团；窄屏切详情时隐藏但保留状态 */}
+        <div
+          className={`ccode-team-list-col min-w-0 flex-1 space-y-6 px-0.5 pt-0.5 lg:block lg:min-h-0 lg:overflow-y-auto lg:pb-6 lg:pr-1 ${
+            narrowPane === "detail" ? "hidden" : "block"
+          }`}
+        >
+          {searchMatches.length === 0 && (
+            <div
+              data-testid="expert-team-empty-search"
+              className="rounded-xl border border-hairline bg-inset/40 px-4 py-6 text-center text-xs text-l3"
+            >
+              没有匹配当前筛选与交付物关键词的专家团。
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSourceFilter("all");
+                }}
+                className="ml-2 font-medium text-cta underline"
+              >
+                清除筛选
+              </button>
+            </div>
+          )}
+
           {/* 1. 科研专家团（按阶段接力的 6 套研究流程） */}
+          {(sourceFilter === "all" || sourceFilter === "builtin" || visibleBuiltinTeams.length > 0) && (
           <section aria-label="科研专家团">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">科研专家团</h2>
-              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程模板 · 按阶段接力 · 点选查看职责与协作预设</span>
+              <span className="text-micro text-l4">{visibleBuiltinTeams.length} 套研究流程模板 · 按阶段接力 · 点选查看职责与协作预设</span>
             </div>
             <ul className="ccode-team-grid">
-              {builtinTeams.map((team) => {
+              {visibleBuiltinTeams.map((team) => {
                 const selected = team.id === selectedTeam?.id;
                 const isSub = team.builtin?.id === "submission-rebuttal";
                 const TeamIcon = teamIconOf(team);
                 const shownMembers = team.members.slice(0, MAX_TEAM_CHIPS);
                 const extraCount = team.members.length - shownMembers.length;
+                const hit = matchById.get(team.id);
                 return (
                   <li key={team.id} className="min-w-0">
                     <button
@@ -472,6 +509,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           <p className="mt-0.5 truncate text-xs text-l3" title={team.deliverableSummary}>
                             {teamTagline(team)}
                           </p>
+                          {searchQuery.trim() && (hit?.matchedDeliverables.length ?? 0) > 0 && (
+                            <p className="mt-1 truncate text-micro text-ok-text">
+                              交付：{hit!.matchedDeliverables.slice(0, 2).join("、")}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -518,21 +560,24 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               })}
             </ul>
           </section>
+          )}
 
           {/* 2. 项目专家团（按岗位并行分工：软件研发 / 项目策划与交付） */}
+          {(sourceFilter === "all" || sourceFilter === "builtin" || visibleRoleTeams.length > 0) && (
           <section aria-label="项目专家团">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">项目专家团</h2>
               <span className="text-micro text-l4">
-                {roleTeams.length} 套并行岗位团 · 按岗位分工同时干活
+                {visibleRoleTeams.length} 套并行岗位团 · 按岗位分工同时干活
               </span>
             </div>
             <ul className="ccode-team-grid">
-              {roleTeams.map((team) => {
+              {visibleRoleTeams.map((team) => {
                 const selected = team.id === selectedTeam?.id;
                 const TeamIcon = teamIconOf(team);
                 const workCount = team.members.filter((m) => m.expertRole === "specialist").length;
                 const advCount = team.members.length - workCount;
+                const hit = matchById.get(team.id);
                 return (
                   <li key={team.id} className="min-w-0">
                     <button
@@ -561,6 +606,11 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           <p className="mt-0.5 truncate text-xs text-l3" title={team.description}>
                             {teamTagline(team)}
                           </p>
+                          {searchQuery.trim() && (hit?.matchedDeliverables.length ?? 0) > 0 && (
+                            <p className="mt-1 truncate text-micro text-ok-text">
+                              交付：{hit!.matchedDeliverables.slice(0, 2).join("、")}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="mt-3 flex flex-wrap items-center border-t border-hairline/70 pt-2.5 text-micro leading-5 text-l2">
@@ -590,14 +640,16 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               })}
             </ul>
           </section>
+          )}
 
           {/* 3. 我的团（复用 MyPacksSection，点卡片即可切到右栏预览团档案） */}
+          {(sourceFilter === "all" || sourceFilter === "mine" || visiblePacks.length > 0) && (
           <section aria-label="我的团">
             <MyPacksSection
               title="我的团"
               emptyText="还没有。选一套科研团在右栏点「另存为我的版本」；别人导出的团点右边「导入…」。"
               className=""
-              packs={packs}
+              packs={visiblePacks}
               currents={currents}
               reload={reloadPacks}
               applying={false}
@@ -612,13 +664,31 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               onNotice={setNotice}
             />
           </section>
+          )}
         </div>
 
         {/* 右栏：常驻团档案，宽屏自然填满页头以下视口高度、内部独立滚动，主操作始终稳贴底边 */}
         {selectedTeam && (
-          <div className="flex w-full shrink-0 flex-col pt-0.5 lg:h-full lg:min-h-0 lg:w-[350px] lg:pb-5 xl:w-[396px]">
-            <div className="mb-2.5 flex shrink-0 items-baseline justify-between gap-2">
-              <h2 className="text-micro font-medium text-l3">团档案</h2>
+          <div
+            className={`w-full shrink-0 flex-col pt-0.5 lg:flex lg:h-full lg:min-h-0 lg:w-[360px] lg:pb-5 xl:w-[404px] ${
+              narrowPane === "list" ? "hidden lg:flex" : "flex"
+            }`}
+          >
+            <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {narrowPane === "detail" && (
+                  <button
+                    type="button"
+                    data-testid="expert-team-back-to-list"
+                    onClick={() => setNarrowPane("list")}
+                    className={`${rowActionClass} gap-1 lg:hidden`}
+                  >
+                    <ArrowLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+                    返回列表
+                  </button>
+                )}
+                <h2 className="text-micro font-medium text-l3">团档案</h2>
+              </div>
               <span className="text-micro text-l4">
                 {selectedTeam.source === "pack"
                   ? "我的团"
@@ -1001,54 +1071,124 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     </div>
                   )}
                 </section>
+
+                {/* 依赖与执行影响清单：列出真实技能/外部工具依赖缺项，提供直达工具库入口 */}
+                {depReport && (
+                  <section
+                    data-testid="team-dependency-summary"
+                    className="space-y-2 border-t border-hairline pt-3 text-micro"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-l3">
+                        需要 {depReport.requiredSkills.length} 项技能
+                        {depReport.missingSkills.length > 0
+                          ? ` · ${depReport.missingSkills.length} 项未配置（${depReport.missingSkills.join("、")}）`
+                          : ""}
+                        {depReport.recommendedMcps.length > 0
+                          ? ` · ${depReport.recommendedMcps.length} 个外部工具${
+                              depReport.missingMcps.length > 0
+                                ? `（${depReport.missingMcps.length} 个未配置）`
+                                : ""
+                            }`
+                          : ""}
+                        {depReport.requiresGitBranchIsolation ? " · 需 Git 独立分支" : ""}
+                      </span>
+                      {(depReport.requiredSkills.length > 0 ||
+                        depReport.recommendedMcps.length > 0) && (
+                        <button
+                          type="button"
+                          data-testid="team-open-required-tools"
+                          onClick={() => openRequiredTools(selectedTeam)}
+                          className={`${rowActionClass} shrink-0 gap-1 whitespace-nowrap`}
+                        >
+                          <Wrench size={11} strokeWidth={1.8} aria-hidden="true" />
+                          查看所需工具
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
               </div>
 
-              {/* 底部固定操作栏：内置团与我的团统一收口在此 */}
-              <div className="shrink-0 border-t border-hairline bg-strip/70 px-4 py-3">
-                {teamTarget ? (
-                  <button
-                    type="button"
-                    disabled={targetBusy}
-                    onClick={() => void applyToTarget(selectedTeam)}
-                    className={`${primaryActionClass} w-full`}
-                  >
-                    {selectedTeam.deskPaneCount ? "开启协作桌" : `请进「${teamTarget.name}」`}
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
+              {/* 底部固定操作栏：新开项目与「请进已有项目」三项互不越界独立动作分开 */}
+              <div className="shrink-0 space-y-2 border-t border-hairline bg-strip/70 px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => openTeamNewProject(selectedTeam)}
+                  className={`${primaryActionClass} w-full`}
+                >
+                  {selectedTeam.deskPaneCount ? "开启协作桌" : "用这个团开项目"}
+                </button>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-micro text-l4">
+                    <span>
+                      请进已有项目
+                      {teamTarget ? `（目标：${teamTarget.name}）` : ""}
+                    </span>
+                    <span>三个动作互不越界</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
-                      onClick={() => openTeamNewProject(selectedTeam)}
-                      className={`${primaryActionClass} flex-1`}
+                      data-testid="team-action-temporary-use"
+                      onClick={() =>
+                        setActiveActionModal({ action: "temporary_use", team: selectedTeam })
+                      }
+                      title="仅借用所选职责生成主对话一次性核查确认草稿，不改岗位、流程、计划与项目类型"
+                      className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
-                      {selectedTeam.deskPaneCount ? "开启协作桌" : "用这个团开项目"}
+                      临时使用
                     </button>
                     <button
                       type="button"
-                      onClick={() => setExistingProjectTeam(selectedTeam)}
-                      className={`${secondaryActionClass} shrink-0`}
+                      data-testid="team-action-save-roles"
+                      onClick={() =>
+                        setActiveActionModal({
+                          action: "save_roles_to_project",
+                          team: selectedTeam,
+                        })
+                      }
+                      title="仅把勾选岗位保存到项目专家名册，不改流程、不自动启动对话"
+                      className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
-                      请进已有项目
+                      保存到项目
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="team-action-change-flow"
+                      onClick={() =>
+                        setActiveActionModal({
+                          action: "change_research_flow",
+                          team: selectedTeam,
+                        })
+                      }
+                      title="独立并排比较旧新流程步骤与交付物，确认后才替换研究流程"
+                      className={`${secondaryActionClass} justify-center px-2 text-micro`}
+                    >
+                      变更研究流程
                     </button>
                   </div>
-                )}
+                </div>
               </div>
             </aside>
           </div>
         )}
       </div>
 
-      {existingProjectTeam && (
-        <ApplyTeamToExistingModal
-          team={existingProjectTeam}
+      {activeActionModal && (
+        <TeamIndependentActionModal
+          action={activeActionModal.action}
+          team={activeActionModal.team}
+          preferredProjectPath={teamTarget?.path ?? activeContextProjectPath}
           submissionMode={submissionMode}
           submissionRound={submissionRound}
-          onClose={() => setExistingProjectTeam(null)}
-          onDone={(path) => {
-            const applied = existingProjectTeam;
-            setExistingProjectTeam(null);
-            if (!applied.deskPaneCount) void openProjectMain(path);
+          onClose={() => setActiveActionModal(null)}
+          onNotice={(msg) => {
+            setNotice(msg);
+            if (teamTarget) setTeamTarget(null);
           }}
+          onError={setError}
+          onRecentRecorded={setRecentTeamIds}
         />
       )}
     </PageFrame>
