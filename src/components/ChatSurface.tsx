@@ -143,11 +143,11 @@ import {
 } from "../chat-channel";
 import { supportsMesaQueue, supportsMesaQueueSteer, type AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
-import CheckpointRewindDialog from "./CheckpointRewindDialog";
+import CheckpointRewindDialog, { useCheckpointRewind } from "./CheckpointRewindDialog";
 import {
-  formatRestoreSummary,
   type CheckpointEntry,
   type CheckpointPreview,
+  type CheckpointRestoreOptions,
   type CheckpointRestoreResult,
 } from "../turn-checkpoints";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
@@ -463,7 +463,10 @@ export default function ChatSurface({
   checkpoints?: readonly CheckpointEntry[] | null;
   /** 可选自定义预览/回退注入（未传时直调 Tauri checkpoint_preview / checkpoint_restore） */
   onPreviewCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointPreview>;
-  onRestoreCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointRestoreResult>;
+  onRestoreCheckpoint?: (
+    cp: CheckpointEntry,
+    options?: CheckpointRestoreOptions,
+  ) => Promise<CheckpointRestoreResult>;
   /** 终端里「在等你」的那一块（terminal-wait.ts waitScreenOf）；noInputBox = 这家有画面布局表且屏上没有它的输入框 */
   waitScreen?: (WaitScreen & { noInputBox: boolean }) | null;
   /** 通用卡上的按键：照这家的口径写进终端（标签动作 pressWaitKey） */
@@ -557,58 +560,6 @@ export default function ChatSurface({
   const outlineHostRef = useRef<ChatOutlineHostHandle | null>(null);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
-  // 回合检查点回退确认弹层与结果提示
-  const [rewindModal, setRewindModal] = useState<{
-    checkpoint: CheckpointEntry;
-    userText: string;
-    loading: boolean;
-    preview: CheckpointPreview | null;
-    error: string | null;
-    restoring: boolean;
-    restoreToComposer: boolean;
-  } | null>(null);
-  const [rewindNotice, setRewindNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!rewindNotice) return;
-    const t = window.setTimeout(() => setRewindNotice(null), 5000);
-    return () => window.clearTimeout(t);
-  }, [rewindNotice]);
-
-  const openRewindDialog = useCallback(
-    (checkpoint: CheckpointEntry, userText: string) => {
-      setRewindModal({
-        checkpoint,
-        userText,
-        loading: true,
-        preview: null,
-        error: null,
-        restoring: false,
-        restoreToComposer: true,
-      });
-      const loader = onPreviewCheckpoint
-        ? onPreviewCheckpoint(checkpoint)
-        : invoke<CheckpointPreview>("checkpoint_preview", {
-            sessionKey: checkpoint.sessionKey,
-            checkpointId: checkpoint.id,
-          });
-      void loader
-        .then((preview) => {
-          setRewindModal((cur) =>
-            cur && cur.checkpoint.id === checkpoint.id
-              ? { ...cur, loading: false, preview, error: null }
-              : cur,
-          );
-        })
-        .catch((err) => {
-          setRewindModal((cur) =>
-            cur && cur.checkpoint.id === checkpoint.id
-              ? { ...cur, loading: false, error: `无法预览检查点差异：${String(err)}` }
-              : cur,
-          );
-        });
-    },
-    [onPreviewCheckpoint],
-  );
 
   // 输入框当前的字（不进 state，打字不重画）：空态「请几家研讨」带过去当问题
   const draftTextRef = useRef("");
@@ -1774,40 +1725,25 @@ export default function ChatSurface({
     attention,
   });
   const imageMissNotice = imageGen.missedNotice((said) => setSeedInsert({ text: said, paths: [] }));
-  async function confirmRewind() {
-    if (!rewindModal || rewindModal.loading || rewindModal.restoring) return;
-    const { checkpoint, userText, preview, restoreToComposer } = rewindModal;
-    const hasFileDiff = !preview || preview.files.length > 0;
-    if (hasFileDiff && generating) return;
-    setRewindModal((cur) => (cur ? { ...cur, restoring: true, error: null } : null));
-    try {
-      let summary = "";
-      if (hasFileDiff) {
-        const res = onRestoreCheckpoint
-          ? await onRestoreCheckpoint(checkpoint)
-          : await invoke<CheckpointRestoreResult>("checkpoint_restore", {
-              sessionKey: checkpoint.sessionKey,
-              checkpointId: checkpoint.id,
-            });
-        summary = formatRestoreSummary(res);
-      }
-      if (restoreToComposer && userText) {
-        const withoutState = stripMesaStatePrompt(userText);
-        const gen = splitImageGenDirective(withoutState);
-        if (gen) imageGen.composer.setOn(true);
-        const text = gen ? gen.said : withoutState;
-        const split = splitImagePaths(text);
-        const docs = splitDocPaths(split.text);
-        setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
-      }
-      setRewindModal(null);
-      if (summary) setRewindNotice(summary);
-    } catch (err) {
-      setRewindModal((cur) =>
-        cur ? { ...cur, restoring: false, error: `回退工作区文件失败：${String(err)}` } : null,
-      );
-    }
-  }
+  const rewind = useCheckpointRewind({
+    generating,
+    onPreviewCheckpoint,
+    onRestoreCheckpoint,
+    onRestoreTextToComposer: (userText) => {
+      const withoutState = stripMesaStatePrompt(userText);
+      const gen = splitImageGenDirective(withoutState);
+      if (gen) imageGen.composer.setOn(true);
+      const text = gen ? gen.said : withoutState;
+      const split = splitImagePaths(text);
+      const docs = splitDocPaths(split.text);
+      setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
+    },
+  });
+  const openRewindDialog = rewind.openDialog;
+  const rewindNotice = rewind.notice;
+  const setRewindNotice = (v: string | null) => {
+    if (v === null) rewind.clearNotice();
+  };
   // 侧边「问它一句（不打断）」（ChatAsideCard.tsx）：不打断主对话、不覆盖主框草稿、支持 10 家 Agent 与卡内连续追问
   const asideProfileId = runtime?.status?.profileId ?? launchPick?.profileId ?? null;
   const asideModel =
@@ -2767,21 +2703,25 @@ export default function ChatSurface({
       </div>
       {aside.pane}
       {compare.pane}
-      {rewindModal && (
+      {rewind.modalState && (
         <CheckpointRewindDialog
-          checkpoint={rewindModal.checkpoint}
-          userText={rewindModal.userText}
-          loading={rewindModal.loading}
-          preview={rewindModal.preview}
-          error={rewindModal.error}
-          restoring={rewindModal.restoring}
+          checkpoint={rewind.modalState.checkpoint}
+          userText={rewind.modalState.userText}
+          loading={rewind.modalState.loading}
+          preview={rewind.modalState.preview}
+          selectedPaths={rewind.modalState.selectedPaths}
+          error={rewind.modalState.error}
+          partialFailures={rewind.modalState.partialFailures}
+          lastBackupId={rewind.modalState.lastBackupId}
+          restoring={rewind.modalState.restoring}
           generating={generating}
-          restoreToComposer={rewindModal.restoreToComposer}
-          onToggleRestoreToComposer={(checked) =>
-            setRewindModal((cur) => (cur ? { ...cur, restoreToComposer: checked } : null))
-          }
-          onConfirm={() => void confirmRewind()}
-          onClose={() => setRewindModal(null)}
+          restoreToComposer={rewind.modalState.restoreToComposer}
+          onToggleSelectPath={rewind.toggleSelectPath}
+          onToggleSelectAll={rewind.toggleSelectAll}
+          onRefreshPreview={rewind.refreshPreview}
+          onToggleRestoreToComposer={rewind.setRestoreToComposer}
+          onConfirm={() => void rewind.confirmRewind()}
+          onClose={rewind.closeDialog}
         />
       )}
     </div>

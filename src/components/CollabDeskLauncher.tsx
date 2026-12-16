@@ -26,6 +26,30 @@ import type { NativePermissionMode } from "../pages/TerminalPage";
 
 type LauncherTab = "preset3" | "preset2" | "tactical" | "existing";
 
+export interface DeskLaunchedEntry {
+  slotId: string;
+  slotIndex: number;
+  tabId: string;
+  alias: string;
+  canCommand: boolean;
+  blind?: boolean;
+  branch?: string | null;
+  roleInstruction?: string | null;
+  cwd: string;
+  permission: "discuss" | "write_tree";
+}
+
+export interface DeskPausedSlot {
+  slotIndex: number;
+  slot: DeskLaunchSlotDraft;
+  reason: string;
+}
+
+export interface DeskLaunchResult {
+  launched: DeskLaunchedEntry[];
+  pausedSlots: DeskPausedSlot[];
+}
+
 export interface DeskLaunchPlan {
   kind: "slots" | "existing";
   cwd: string;
@@ -33,6 +57,10 @@ export interface DeskLaunchPlan {
   allowAllCommand: boolean;
   slots?: DeskLaunchSlotDraft[];
   existingTabIds?: string[];
+  /** 重试或单席补启动时传入已成功启动的席位，保证绝不重复拉起已启动栏 */
+  alreadyLaunched?: readonly DeskLaunchedEntry[];
+  /** 用户对特定席位显式二次确认「共享目录可写」的 slot.id 白名单 */
+  explicitSharedWriteSlotIds?: readonly string[];
 }
 
 function agentLabel(agentId: string): string {
@@ -64,7 +92,7 @@ export default function CollabDeskLauncher({
   initialMode: DeskMode;
   initialAllowAll: boolean;
   onClose: () => void;
-  onLaunch: (plan: DeskLaunchPlan) => Promise<void> | void;
+  onLaunch: (plan: DeskLaunchPlan) => Promise<DeskLaunchResult | void> | DeskLaunchResult | void;
 }) {
   const profiles = useAppStore((s) => s.profiles);
   const agents = useAppStore((s) => s.agents);
@@ -82,6 +110,8 @@ export default function CollabDeskLauncher({
   const [pickedTabIds, setPickedTabIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [launchedEntries, setLaunchedEntries] = useState<DeskLaunchedEntry[]>([]);
+  const [pausedSlots, setPausedSlots] = useState<DeskPausedSlot[]>([]);
 
   const usableProfiles = useMemo(
     () => profiles.filter((p) => !p.slotMissing),
@@ -106,6 +136,8 @@ export default function CollabDeskLauncher({
       })
       .catch(() => {});
     setError(null);
+    setLaunchedEntries([]);
+    setPausedSlots([]);
     setSavingPreset(false);
     setPresetNameDraft("");
     setSavedPresets(loadSavedDeskPresets());
@@ -241,14 +273,65 @@ export default function CollabDeskLauncher({
     }
     setSubmitting(true);
     try {
-      await onLaunch({
+      const res = await onLaunch({
         kind: "slots",
         cwd,
         mode,
         allowAllCommand,
         slots,
       });
+      if (res && res.pausedSlots.length > 0) {
+        setLaunchedEntries(res.launched);
+        setPausedSlots(res.pausedSlots);
+        return;
+      }
       onClose();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResolvePausedSlot(
+    paused: DeskPausedSlot,
+    resolution: "retry" | "readonly" | "confirm-shared",
+  ) {
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const targetSlot: DeskLaunchSlotDraft =
+        resolution === "readonly"
+          ? { ...paused.slot, isolateWorktree: false, permission: "discuss" }
+          : resolution === "confirm-shared"
+            ? { ...paused.slot, isolateWorktree: false }
+            : { ...paused.slot, isolateWorktree: true };
+      const res = await onLaunch({
+        kind: "slots",
+        cwd,
+        mode,
+        allowAllCommand,
+        slots: [targetSlot],
+        alreadyLaunched: launchedEntries,
+        explicitSharedWriteSlotIds:
+          resolution === "confirm-shared" ? [paused.slot.id] : undefined,
+      });
+      const nextLaunched = res ? res.launched : launchedEntries;
+      const retryStillPaused = res?.pausedSlots ?? [];
+      const remaining = pausedSlots
+        .filter((item) => item.slot.id !== paused.slot.id)
+        .concat(
+          retryStillPaused.map((item) => ({
+            ...item,
+            slotIndex: paused.slotIndex,
+          })),
+        );
+      setLaunchedEntries(nextLaunched);
+      setPausedSlots(remaining);
+      if (remaining.length === 0) {
+        onClose();
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -279,17 +362,19 @@ export default function CollabDeskLauncher({
               onClick={onClose}
               className="rounded-md border border-hairline px-3 py-1.5 text-xs text-l2 hover:bg-hover hover:text-l1"
             >
-              取消
+              {pausedSlots.length > 0 && launchedEntries.length > 0 ? "保留已启动栏并关闭" : "取消"}
             </button>
-            <button
-              type="button"
-              disabled={submitting || (tab === "existing" && pickedTabIds.length < 2)}
-              onClick={() => void handleSubmit()}
-              data-desk-launch-submit="1"
-              className="rounded-md border border-cta-bd bg-cta px-3.5 py-1.5 text-xs font-medium text-cta-text hover:brightness-105 disabled:opacity-45"
-            >
-              {submitting ? "正在布桌…" : "开启协作桌"}
-            </button>
+            {pausedSlots.length === 0 && (
+              <button
+                type="button"
+                disabled={submitting || (tab === "existing" && pickedTabIds.length < 2)}
+                onClick={() => void handleSubmit()}
+                data-desk-launch-submit="1"
+                className="rounded-md border border-cta-bd bg-cta px-3.5 py-1.5 text-xs font-medium text-cta-text hover:brightness-105 disabled:opacity-45"
+              >
+                {submitting ? "正在布桌…" : "开启协作桌"}
+              </button>
+            )}
           </div>
         </div>
       }
@@ -750,6 +835,67 @@ export default function CollabDeskLauncher({
           </div>
         </div>
 
+        {pausedSlots.length > 0 && (
+          <div
+            data-desk-paused-panel="1"
+            className="space-y-2.5 rounded-xl border border-warn-bd/60 bg-warn-bg/30 p-3 text-xs"
+          >
+            <div className="font-medium text-warn-text">
+              部分席位的独立工作目录创建失败，已暂停启动该席（未降级为共享目录可写）
+            </div>
+            {launchedEntries.length > 0 && (
+              <p className="text-micro text-l3">
+                已就绪席位：{launchedEntries.map((e) => `${e.alias}（${e.cwd}）`).join("、")}。重试或关闭不会重新打开已启动席位。
+              </p>
+            )}
+            <div className="space-y-2">
+              {pausedSlots.map((item) => (
+                <div
+                  key={item.slot.id}
+                  data-desk-paused-slot={item.slot.id}
+                  className="rounded-lg border border-hairline bg-canvas p-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-l1">
+                      第 {item.slotIndex + 1} 栏 · {item.slot.alias}
+                    </span>
+                    <span className="text-micro text-warn-text">原因：{item.reason}</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      data-desk-paused-action="retry"
+                      onClick={() => void handleResolvePausedSlot(item, "retry")}
+                      className="rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text hover:brightness-105 disabled:opacity-45"
+                    >
+                      重试独立目录
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      data-desk-paused-action="readonly"
+                      onClick={() => void handleResolvePausedSlot(item, "readonly")}
+                      className="rounded-md border border-field bg-canvas px-2.5 py-1 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
+                    >
+                      改为只读加入
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      data-desk-paused-action="confirm-shared"
+                      onClick={() => void handleResolvePausedSlot(item, "confirm-shared")}
+                      className="rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2.5 py-1 text-micro text-warn-text hover:brightness-105 disabled:opacity-45"
+                    >
+                      确认共享目录可写
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {error && (
           <p role="alert" className="rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-3 py-2 text-xs text-warn-text">
             {error}
@@ -798,65 +944,100 @@ export async function executeDeskLaunch(
     ) => void;
     toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
   },
-): Promise<void> {
+  ): Promise<DeskLaunchResult> {
   if (plan.kind === "existing" && plan.existingTabIds && plan.existingTabIds.length >= 2) {
     const ids = plan.existingTabIds;
     const aliases: string[] = [];
-    const entries = ids.map((tid, idx) => {
+    const entries: DeskLaunchedEntry[] = ids.map((tid, idx) => {
       const t = ctx.openTabs.find((x) => x.id === tid);
       const alias = defaultPaneAlias(t?.agentId, t?.title, aliases);
       aliases.push(alias);
-      return { tabId: tid, alias, canCommand: idx === 0, branch: null };
+      return {
+        slotId: tid,
+        slotIndex: idx,
+        tabId: tid,
+        alias,
+        canCommand: idx === 0,
+        branch: null,
+        cwd: plan.cwd || "~",
+        permission: "write_tree",
+      };
     });
     ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand, plan.cwd);
-    return;
+    return { launched: entries, pausedSlots: [] };
   }
 
+  const priorLaunched = plan.alreadyLaunched ? [...plan.alreadyLaunched] : [];
   const slots = plan.slots ?? [];
-  if (slots.length < 2) return;
+  if (slots.length === 0 || (priorLaunched.length === 0 && slots.length < 2)) {
+    return { launched: priorLaunched, pausedSlots: [] };
+  }
   const blindSlots = slots.filter((slot) => slot.blind);
-  if (blindSlots.length >= 2 && new Set(blindSlots.map((slot) => slot.agentId)).size < 2) {
+  if (
+    priorLaunched.length === 0 &&
+    blindSlots.length >= 2 &&
+    new Set(blindSlots.map((slot) => slot.agentId)).size < 2
+  ) {
     ctx.toast("单模型降级提醒：两席盲审使用同一家 CLI，可在开桌前修改连接与模型。", "warning");
   }
+  const explicitSharedSet = new Set(plan.explicitSharedWriteSlotIds ?? []);
   const now = new Date();
-  const prepared: Array<{ slot: DeskLaunchSlotDraft; slotCwd: string; slotBranch: string | null }> = [];
+  const prepared: Array<{
+    slot: DeskLaunchSlotDraft;
+    slotIndex: number;
+    slotCwd: string;
+    slotBranch: string | null;
+  }> = [];
+  const pausedSlots: DeskPausedSlot[] = [];
+
   for (let idx = 0; idx < slots.length; idx += 1) {
     const slot = slots[idx]!;
-    let slotCwd = plan.cwd || "~";
+    const slotIndex = priorLaunched.length + idx;
+    let slotCwd = (plan.cwd || "").trim() || "~";
     let slotBranch: string | null = null;
-    if (slot.isolateWorktree && slotCwd && slotCwd !== "~") {
-      const branch = buildDeskWorktreeBranch(slot.alias, idx, now);
+    if (slot.isolateWorktree && !explicitSharedSet.has(slot.id)) {
+      if (!slotCwd || slotCwd === "~") {
+        const reason = "当前未选定可创建独立工作树的项目目录";
+        pausedSlots.push({ slotIndex, slot, reason });
+        ctx.toast(`「${slot.alias}」未启动：${reason}`, "warning");
+        continue;
+      }
+      const branch = buildDeskWorktreeBranch(slot.alias, slotIndex, now);
       try {
-        const op = await invoke<{ ok: boolean; message?: string; worktree?: { path: string; branch?: string } | null }>(
-          "coding_create_worktree",
-          {
-            repoPath: slotCwd,
-            branch,
-            source: { kind: "fromBase" },
-          },
-        );
-        if (op.ok && op.worktree?.path) {
-          slotCwd = op.worktree.path;
-          slotBranch = op.worktree.branch ?? branch;
+        const op = await invoke<{
+          ok: boolean;
+          message?: string;
+          worktree?: { path?: string | null; branch?: string | null } | null;
+        }>("coding_create_worktree", {
+          repoPath: slotCwd,
+          branch,
+          source: { kind: "fromBase" },
+        });
+        const wtPath = op?.worktree?.path?.trim() ?? "";
+        if (op?.ok && wtPath) {
+          slotCwd = wtPath;
+          slotBranch = op.worktree?.branch ?? branch;
         } else {
-          ctx.toast(`「${slot.alias}」未建独立分支，改为共享主目录：${op.message || "非 Git 仓库"}`, "info");
+          const reason = op?.message?.trim() || "无法在该目录创建独立 Git 工作树";
+          pausedSlots.push({ slotIndex, slot, reason });
+          ctx.toast(`「${slot.alias}」独立目录创建失败，已暂停启动该栏：${reason}`, "warning");
+          continue;
         }
-      } catch {
-        // 非 Git 仓库静默留在当前目录
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err || "创建独立工作树异常");
+        pausedSlots.push({ slotIndex, slot, reason });
+        ctx.toast(`「${slot.alias}」独立目录创建失败，已暂停启动该栏：${reason}`, "warning");
+        continue;
       }
     }
-    prepared.push({ slot, slotCwd, slotBranch });
+    prepared.push({ slot, slotIndex, slotCwd, slotBranch });
   }
+
   const createdIds: string[] = [];
-  const entries: Array<{
-    tabId: string;
-    alias: string;
-    canCommand: boolean;
-    blind?: boolean;
-    branch?: string | null;
-    roleInstruction?: string | null;
-  }> = [];
-  for (const { slot, slotCwd, slotBranch } of prepared) {
+  const newEntries: DeskLaunchedEntry[] = [];
+  for (const { slot, slotIndex, slotCwd, slotBranch } of prepared) {
+    const effPermission: "discuss" | "write_tree" =
+      slot.blind || slot.permission === "discuss" ? "discuss" : "write_tree";
     const tid = ctx.addTab({
       cwd: slotCwd,
       agentId: slot.agentId,
@@ -864,20 +1045,36 @@ export async function executeDeskLaunch(
       model: slot.model || undefined,
       effort: slot.effort || null,
       title: slot.alias.trim(),
-      permission: slot.blind || slot.permission === "discuss" ? "discuss" : "write_tree",
+      permission: effPermission,
       permissionMode: slot.blind || slot.permission === "discuss" ? null : slot.permission,
       nativeMode: true,
     });
     createdIds.push(tid);
-    entries.push({
+    newEntries.push({
+      slotId: slot.id,
+      slotIndex,
       tabId: tid,
       alias: slot.alias.trim(),
       canCommand: !slot.blind && slot.canCommand,
       blind: slot.blind,
       branch: slotBranch,
       roleInstruction: slot.roleInstruction ?? null,
+      cwd: slotCwd,
+      permission: effPermission,
     });
   }
-  ctx.setChatSurfaceForTabs(createdIds);
-  ctx.applyPaneMetaBatch(entries, plan.mode, blindSlots.length === 0 && plan.allowAllCommand, plan.cwd);
+  if (createdIds.length > 0) {
+    ctx.setChatSurfaceForTabs(createdIds);
+  }
+  const allEntries = [...priorLaunched, ...newEntries];
+  const anyBlind = allEntries.some((e) => Boolean(e.blind));
+  if (allEntries.length >= 2) {
+    ctx.applyPaneMetaBatch(
+      allEntries,
+      plan.mode,
+      !anyBlind && plan.allowAllCommand,
+      plan.cwd,
+    );
+  }
+  return { launched: allEntries, pausedSlots };
 }

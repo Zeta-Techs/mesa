@@ -9,7 +9,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import CollabDeskLauncher, { type DeskLaunchPlan } from "./CollabDeskLauncher";
+import CollabDeskLauncher, { type DeskLaunchPlan, type DeskLaunchResult } from "./CollabDeskLauncher";
 import CollabDeskSummaryModal from "./CollabDeskSummaryModal";
 import IndependentReviewModal, {
   type CollabPrimaryAction,
@@ -305,7 +305,7 @@ export function CollabDeskModalsHost({
   initialMode: "confirm" | "auto";
   initialAllowAll: boolean;
   onCloseLauncher: () => void;
-  onLaunchPreset: (plan: DeskLaunchPlan) => Promise<void> | void;
+  onLaunchPreset: (plan: DeskLaunchPlan) => Promise<DeskLaunchResult | void> | DeskLaunchResult | void;
   summaryOpen: boolean;
   summaryExitMode: boolean;
   summaryMarkdown: string;

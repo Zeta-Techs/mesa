@@ -220,7 +220,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px，切到其他项目自动隐藏）：展示实时跨栏指挥动态、「另有 N 位」后台运行成员切换菜单、同项目非成员「加入协作」与单栏「停止任务」、列表视图/恢复多栏切换（列表态常显协作进行中与轮次/花费）、派活先放行/自动切换、轮次上限与往来记录浮层、总暂停及独立的「结束协作」（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
   components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、相邻栏位调换位置、单栏忙碌「停止任务」、显式从协作桌移出、一键把最新回复转给同伴栏，以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
-  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」（默认仅预勾当前项目已开对话），内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
+  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」（默认仅预勾当前项目已开对话），内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式；勾选独立工作树的席位在创建失败时严格暂停该席启动（不回退共享目录可写），提供单席重试、改为只读加入与确认共享目录可写三种恢复出口（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskSummaryModal.tsx # 多栏协作桌「收桌决策纪要」预览与按需保存弹窗：自动汇总各栏分工、跨栏指令、机械核验结果与改动清单，支持编辑、一键复制与点保存脱敏写入 `.ccode/local/desk-notes/`（tests/collab-desk-ui.test.ts）
   components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：按 tabId 查找成员快照渲染栏头与状态竖条、核对待放行接收会话代次、实时同步全桌快照到 Rust `desk_broker.rs`、监听跨栏事件投递真实会话并在完工后回传回复（tests/research-collab-desk-layout-ui.test.ts）
   components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局及隐藏成员聚焦唤醒子 Hook（自 useCollabDesk.tsx 拆出）
@@ -260,8 +260,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   去掉独立圆角框与转圈，直接复用 ConversationView 的平铺过程行、DiffView / OutputView 与 M▁ 五态单主角光标；渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位并经共享 expandedCallIds 跨落盘继承展开态
   components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
-  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗（2026-11-30）：
-                             #   展示 checkpoint_preview 差异文件清单（恢复修改 / 找回已删 / 删除新增）、声明不改写 CLI 原始对话记录、生成中禁用确认，并可选同时把原提问放回输入框修改
+  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03）：
+                             #   展示带磁盘文件指纹的 checkpoint_preview 差异文件清单（支持按文件勾选恢复子集）、绑定预览凭据提交回退并在外部编辑导致预览过期时拦截提示「重新预览最新差异」、展示回退前可恢复备份回执与部分失败明细，并可选同时把原提问放回输入框修改
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -2442,7 +2442,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   step_followup_scope 只读算基准分支在本工作区之后改过的文件（HEAD...base）。恢复 / 并入 / 开对话复用已有命令，本文件不做 git 写
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
   turn_checkpoints/attribution.rs # 检查点查找与签字台候选的发送前事实，按工作目录和回合绑定
-  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
+  turn_checkpoints/restore.rs # 检查点预览当前磁盘 SHA-256 指纹与 previewToken 计算、恢复前预期预览凭据重验、选定文件子集过滤、回退前安全备份（_restore_backups/receipt.json）以及 Git / 非 Git 按目标恢复与部分失败核算（R03）
+  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30 / R03，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单、非 Git blob 与回退前安全备份（_restore_backups）存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；预览计算当前磁盘 SHA-256 指纹与 previewToken，恢复前重验同目录活动写者与完整预览指纹（外部改写或新增文件零修改中止）、支持选定文件子集恢复、留存可查备份回执并精确核算部分写入失败；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z，非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
                              #   子模块 delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
