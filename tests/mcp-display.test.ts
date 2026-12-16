@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  appendMcpArg,
+  buildMcpServerFromForm,
+  formatMcpCommandPreview,
+  moveMcpArg,
+  parsePastedMcpArgsInput,
+  removeMcpArgAt,
+  updateMcpArgAt,
+} from "../src/mcp-args.ts";
 import {
   isAdoptedMcp,
   mcpCheckAtLabel,
@@ -315,4 +329,336 @@ test("MCP 引用名：Bearer 内嵌与整值，去重保序", () => {
   assert.equal(mcpSecretFieldLabel("MY_TOKEN"), "MY_TOKEN");
   assert.match(mcpSecretPlaceholder("···Y41"), /已保存 ···Y41/);
   assert.match(mcpSecretPlaceholder(), /粘贴密钥/);
+});
+
+test("R17 (V17A)：参数按数组编辑与重命名保存——Windows 空格路径、中文空格、空参数、引号、只读属性与未知扩展字段往返一致", () => {
+  const complexArgs = [
+    "C:\\Program Files\\Mesa MCP\\server.exe",
+    "--title=电催化 综述",
+    "",
+    '--filter="alpha beta"',
+  ];
+
+  // JSON 数组与带引号命令行粘贴均保留 Windows 反斜杠、空格与空串
+  assert.deepEqual(
+    parsePastedMcpArgsInput(JSON.stringify(complexArgs)),
+    complexArgs,
+  );
+  assert.deepEqual(
+    parsePastedMcpArgsInput(`"C:\\Program Files\\Mesa MCP\\server.exe" "--title=电催化 综述" ""`),
+    ["C:\\Program Files\\Mesa MCP\\server.exe", "--title=电催化 综述", ""],
+  );
+
+  // 数组增删改排保持元素无损
+  let edited = appendMcpArg(complexArgs, "--extra");
+  edited = updateMcpArgAt(edited, 4, "--extra=1");
+  edited = moveMcpArg(edited, 4, -1);
+  edited = removeMcpArgAt(edited, 3);
+  assert.deepEqual(edited, complexArgs);
+  assert.match(formatMcpCommandPreview("node", complexArgs), /""/);
+
+  // 只改名称后，args 数组、readonly 与 extraFields 未知字段 100% 原样保留
+  const existing = {
+    id: "mcp-1",
+    name: "paper-tools",
+    kind: "stdio" as const,
+    command: "C:\\Program Files\\nodejs\\node.exe",
+    args: complexArgs,
+    cwd: "D:\\Projects\\综述 课题",
+    env: [{ key: "API_TOKEN", value: "${API_TOKEN}" }],
+    url: "",
+    headers: [],
+    apps: { "claude-code": true, gemini: true },
+    enabled: true,
+    origin: "imported:gemini",
+    readonly: true,
+    startupTimeoutMs: 15_000,
+    lastCheck: { at: "2026-12-16T00:00:00Z", ok: true, latencyMs: 42, error: null },
+    extraFields: { alwaysAllow: ["search_papers"], trust: true },
+  };
+
+  const saved = buildMcpServerFromForm(existing, {
+    name: "paper-tools-v2",
+    kind: existing.kind,
+    command: existing.command,
+    args: existing.args,
+    cwd: existing.cwd,
+    env: existing.env,
+    url: existing.url,
+    headers: existing.headers,
+    timeoutText: "15",
+    readonly: Boolean(existing.readonly),
+    extraFields: existing.extraFields,
+  });
+
+  assert.equal(saved.name, "paper-tools-v2");
+  assert.deepEqual(saved.args, complexArgs);
+  assert.equal(saved.readonly, true);
+  assert.deepEqual(saved.extraFields, { alwaysAllow: ["search_papers"], trust: true });
+  assert.deepEqual(saved.apps, { "claude-code": true, gemini: true });
+});
+
+test("R17 UI (V17A / V17B)：参数数组编辑器、目标脱敏差异预览、同名配置同秒独立备份还原（外部修改先拦截）与零秘密模板导出", async () => {
+  const targetFiles: Record<string, string> = {
+    gemini: '{"theme":"external-user-edit"}',
+    qwen: '{"theme":"qwen-after-write"}',
+  };
+  let geminiExternalBlocked = true;
+
+  const prevHost = (globalThis as Record<string, unknown>).__r17McpHost;
+  (globalThis as Record<string, unknown>).__r17McpHost = {
+    invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "preview_mcp_target_diff") {
+        return {
+          agent: String(args.agent),
+          targetPath: "/tmp/.claude.json",
+          existsOnDisk: true,
+          currentSha256: "sha-1",
+          externallyModified: false,
+          managedBlockedReason: null,
+          beforeRedacted: '{\n  "mcpServers": {}\n}',
+          afterRedacted: '{\n  "mcpServers": {\n    "lit": { "env": { "API_KEY": "${API_KEY}" } }\n  }\n}',
+          changed: true,
+        };
+      }
+      if (cmd === "list_mcp_config_backups") {
+        return [
+          {
+            versionId: "gemini-2026-12-17T02-00-00Z-0001-aaaa1111",
+            agent: "gemini",
+            fileName: "settings.json",
+            targetPath: "/tmp/.gemini/settings.json",
+            backupFile: "gemini__settings.json.2026-12-17T02-00-00Z-0001.bak",
+            createdAt: "2026-12-17T02:00:00Z",
+            preWriteSha256: "g-pre",
+            postWriteSha256: "g-post",
+          },
+          {
+            versionId: "qwen-2026-12-17T02-00-00Z-0002-bbbb2222",
+            agent: "qwen",
+            fileName: "settings.json",
+            targetPath: "/tmp/.qwen/settings.json",
+            backupFile: "qwen__settings.json.2026-12-17T02-00-00Z-0002.bak",
+            createdAt: "2026-12-17T02:00:00Z",
+            preWriteSha256: "q-pre",
+            postWriteSha256: "q-post",
+          },
+        ];
+      }
+      if (cmd === "restore_mcp_config_backup") {
+        const vid = String(args.versionId);
+        const force = Boolean(args.forceOverwriteExternal);
+        if (vid.startsWith("gemini-") && geminiExternalBlocked && !force) {
+          throw new Error("EXTMOD_RESTORE:gemini 的配置文件在备份后已被外部修改，已保留当前配置未覆盖");
+        }
+        if (vid.startsWith("qwen-")) {
+          targetFiles.qwen = '{"theme":"qwen-original"}';
+          return {
+            versionId: vid,
+            agent: "qwen",
+            fileName: "settings.json",
+            targetPath: "/tmp/.qwen/settings.json",
+            backupFile: "qwen__settings.json.bak",
+            createdAt: "2026-12-17T02:00:00Z",
+            preWriteSha256: "q-pre",
+            postWriteSha256: "q-post",
+          };
+        }
+        targetFiles.gemini = '{"theme":"gemini-original"}';
+        return {
+          versionId: vid,
+          agent: "gemini",
+          fileName: "settings.json",
+          targetPath: "/tmp/.gemini/settings.json",
+          backupFile: "gemini__settings.json.bak",
+          createdAt: "2026-12-17T02:00:00Z",
+          preWriteSha256: "g-pre",
+          postWriteSha256: "g-post",
+        };
+      }
+      if (cmd === "export_mcp_server_template") {
+        return JSON.stringify(
+          {
+            mcpServers: {
+              "paper-tools": {
+                command: "node",
+                args: ["C:\\Program Files\\Mesa MCP\\srv.js", ""],
+                env: { API_KEY: "${API_KEY}" },
+                readonly: true,
+                alwaysAllow: ["search"],
+              },
+            },
+          },
+          null,
+          2,
+        );
+      }
+      throw new Error(`unexpected invoke: ${cmd}`);
+    },
+  };
+
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export { McpArgsArrayEditor, McpConfigSafetyDrawer } from "./src/components/McpArgsAndSafetyPanel";
+      `,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "lucide-react"],
+    plugins: [
+      {
+        name: "r17-stub",
+        setup(b) {
+          b.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, (args) => ({
+            path: args.path,
+            namespace: "r17-stub",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "r17-stub" }, () => ({
+            contents: `export const invoke = (cmd, args) => globalThis.__r17McpHost.invoke(cmd, args);`,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "http://localhost/",
+  });
+  const g = globalThis as Record<string, unknown>;
+  const saved = {
+    window: g.window,
+    document: g.document,
+    navigator: g.navigator,
+    HTMLElement: g.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT,
+  };
+  g.window = dom.window;
+  g.document = dom.window.document;
+  Object.defineProperty(g, "navigator", { value: dom.window.navigator, configurable: true });
+  g.HTMLElement = dom.window.HTMLElement;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const mod = { exports: {} as Record<string, unknown> };
+    new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+      createRequire(import.meta.url),
+      mod,
+      mod.exports,
+    );
+    const { McpArgsArrayEditor, McpConfigSafetyDrawer } = mod.exports as {
+      McpArgsArrayEditor: React.ComponentType<Record<string, unknown>>;
+      McpConfigSafetyDrawer: React.ComponentType<Record<string, unknown>>;
+    };
+
+    const container = dom.window.document.getElementById("root")!;
+    const root = createRoot(container);
+
+    // 1. 参数数组编辑器：空参数、Windows 空格路径与未知字段保留展示
+    await act(async () => {
+      root.render(
+        React.createElement(McpArgsArrayEditor, {
+          args: ["C:\\Program Files\\Mesa MCP\\srv.js", ""],
+          readonly: true,
+          extraFields: { alwaysAllow: ["search"] },
+          onChangeArgs: () => {},
+          onChangeReadonly: () => {},
+        }),
+      );
+    });
+    assert.match(container.textContent ?? "", /空参数/);
+    assert.match(container.textContent ?? "", /alwaysAllow/);
+
+    // 2. 备份与还原：同名同秒两份 settings.json 备份可独立还原，外部修改默认拦截保留原配置
+    const serverFixture = {
+      id: "mcp-1",
+      name: "paper-tools",
+      kind: "stdio",
+      command: "node",
+      args: ["C:\\Program Files\\Mesa MCP\\srv.js", ""],
+      cwd: "",
+      env: [{ key: "API_KEY", value: "${API_KEY}" }],
+      url: "",
+      headers: [],
+      apps: { gemini: true, qwen: true },
+      enabled: true,
+      readonly: true,
+      origin: "imported:gemini",
+    };
+    let lastNotice = "";
+    await act(async () => {
+      root.render(
+        React.createElement(McpConfigSafetyDrawer, {
+          server: serverFixture,
+          onAfterRestore: (m: string) => {
+            lastNotice = m;
+          },
+        }),
+      );
+    });
+
+    const bakBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("配置备份与还原"),
+    )!;
+    await act(async () => {
+      bakBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const qwenRow = container.querySelector(
+      '[data-mcp-backup-version="qwen-2026-12-17T02-00-00Z-0002-bbbb2222"]',
+    )!;
+    await act(async () => {
+      (qwenRow.querySelector("button") as HTMLButtonElement).click();
+    });
+    assert.equal(targetFiles.qwen, '{"theme":"qwen-original"}');
+    assert.equal(targetFiles.gemini, '{"theme":"external-user-edit"}', "还原 Qwen 不影响同名 Gemini");
+    assert.match(lastNotice, /已还原 Qwen Code/);
+
+    // 点击已被外部修改的 Gemini 备份：先拦截并保留 external-user-edit
+    const geminiRow = container.querySelector(
+      '[data-mcp-backup-version="gemini-2026-12-17T02-00-00Z-0001-aaaa1111"]',
+    )!;
+    await act(async () => {
+      (geminiRow.querySelector("button") as HTMLButtonElement).click();
+    });
+    assert.equal(targetFiles.gemini, '{"theme":"external-user-edit"}', "外部改动未确认前保持不变");
+    assert.match(container.textContent ?? "", /已被外部修改/);
+
+    // 3. 导出无密钥模板：零秘密值泄露
+    const tplBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("导出无密钥模板"),
+    )!;
+    await act(async () => {
+      tplBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const tplText = container.querySelector('[data-mcp-redacted-template="1"]')?.textContent ?? "";
+    assert.match(tplText, /\$\{API_KEY\}/);
+    assert.doesNotMatch(tplText, /sk-live/);
+    geminiExternalBlocked = false;
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    g.window = saved.window;
+    g.document = saved.document;
+    if (saved.navigator !== undefined) {
+      Object.defineProperty(g, "navigator", { value: saved.navigator, configurable: true });
+    }
+    g.HTMLElement = saved.HTMLElement;
+    g.IS_REACT_ACT_ENVIRONMENT = saved.IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as Record<string, unknown>).__r17McpHost = prevHost;
+    dom.window.close();
+  }
 });

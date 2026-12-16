@@ -2189,11 +2189,15 @@ export interface McpServerDto {
   /** 来源标记：ccode = 本应用新建；imported:<agent> = 收编；imported:json = 粘贴导入；
    *  空串 = 旧数据来源未知，删除分流按收编条目对待（mcp.rs） */
   origin: string;
+  /** 是否允许在只读讨论或只读会审会话中启用（用户级清单显式声明） */
+  readonly?: boolean;
   /** 慢启动 server 的启动超时声明（毫秒，可空）：收编 codex/grok 的 startup_timeout_sec
    *  自动带入，也可在编辑表单手调；只被体检消费（按 8–30s clamp 生效） */
   startupTimeoutMs?: number | null;
   /** 最近一次体检沉淀（单条/批量检测都会更新，随清单落盘） */
   lastCheck?: McpLastCheckDto | null;
+  /** 收编或粘贴导入时携带的未知扩展属性（编辑改名与重投时原样保留） */
+  extraFields?: Record<string, unknown>;
 }
 
 /** 相对路径命令的修复候选（resolve_mcp_command_fix）：

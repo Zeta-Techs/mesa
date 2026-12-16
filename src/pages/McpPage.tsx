@@ -104,6 +104,15 @@ import {
   type NodeMcpProbe,
   type ResolvedMcpSetup,
 } from "../mcp-presets";
+import {
+  buildMcpServerFromForm,
+  cloneMcpArgs,
+  formatMcpCommandPreview,
+} from "../mcp-args";
+import {
+  McpArgsArrayEditor,
+  McpConfigSafetyDrawer,
+} from "../components/McpArgsAndSafetyPanel";
 
 /** 行首健康状态点（v3.93）：未检测不渲染（无状态不渲染状态点）；检测过 = 绿/红点 + 延迟，
  *  悬浮看 detail/error 全文，点击重新检测。↯ 行内测试与这里是同一触发。
@@ -212,12 +221,14 @@ const EMPTY_FORM = {
   name: "",
   kind: "stdio" as "stdio" | "remote",
   command: "",
-  argsText: "", // 空格分隔
+  args: [] as string[],
   cwd: "",
   env: [] as McpEnvPair[],
   url: "",
   headers: [] as McpEnvPair[],
   timeoutText: "", // 启动超时（秒），可空
+  readonly: false,
+  extraFields: {} as Record<string, unknown>,
 };
 
 type Form = typeof EMPTY_FORM;
@@ -227,7 +238,7 @@ function formFrom(s: McpServerDto): Form {
     name: s.name,
     kind: s.kind,
     command: s.command,
-    argsText: s.args.join(" "),
+    args: cloneMcpArgs(s.args),
     cwd: s.cwd,
     env: s.env.map((p) => ({ ...p })),
     url: s.url,
@@ -235,6 +246,8 @@ function formFrom(s: McpServerDto): Form {
     timeoutText: s.startupTimeoutMs
       ? String(Math.round(s.startupTimeoutMs / 1000))
       : "",
+    readonly: Boolean(s.readonly),
+    extraFields: { ...(s.extraFields ?? {}) },
   };
 }
 
@@ -245,7 +258,7 @@ function formFromApplied(p: AppliedMcpPreset): Form {
     name: p.name,
     kind: p.kind,
     command: p.command,
-    argsText: p.args.join(" "),
+    args: cloneMcpArgs(p.args),
     env: p.env.map((x) => ({ ...x })),
     url: p.url,
     headers: p.headers.map((x) => ({ ...x })),
@@ -682,7 +695,6 @@ export default function McpPage({ visible }: { visible: boolean }) {
     setError(null);
     const f = modal.form;
     try {
-      const timeoutSecs = parseFloat(f.timeoutText.trim());
       let envPairs = f.env.filter((p) => p.key.trim());
       if (envPairs.some((p) => p.value.includes(BROWSER_CAPTURES_TOKEN))) {
         try {
@@ -693,27 +705,12 @@ export default function McpPage({ visible }: { visible: boolean }) {
         }
         envPairs = envPairs.filter((p) => !p.value.includes(BROWSER_CAPTURES_TOKEN));
       }
-      const server: McpServerDto = {
-        id: modal.id ?? "",
-        name: f.name.trim(),
-        kind: f.kind,
-        command: f.command.trim(),
-        args: f.argsText.split(/\s+/).filter(Boolean),
-        cwd: f.cwd.trim(),
-        env: envPairs,
-        url: f.url.trim(),
-        headers: f.headers.filter((p) => p.key.trim()),
-        apps: {},
-        // 新建默认启用；编辑时后端会以开关命令为准覆盖此值（编辑不夹带）
-        enabled: true,
-        // 来源标记同理：新建后端强制写 "ccode"，编辑保留库中旧值，前端传值一律被忽略
-        origin: "",
-        // 启动超时（秒→毫秒）：空/非法值 = 不声明，体检维持 8s 上限
-        startupTimeoutMs:
-          f.kind === "stdio" && Number.isFinite(timeoutSecs) && timeoutSecs > 0
-            ? Math.round(timeoutSecs * 1000)
-            : null,
-      };
+      const existing = modal.id ? servers.find((x) => x.id === modal.id) ?? null : null;
+      const server: McpServerDto = buildMcpServerFromForm(
+        existing ? { ...existing, id: modal.id! } : null,
+        f,
+        envPairs,
+      );
       const envSecrets: Record<string, string> = {};
       for (const [name, value] of Object.entries(modal.secretDrafts ?? {})) {
         const trimmed = value.trim();
@@ -1614,7 +1611,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
                       </div>
                       <div className="mt-2 break-all rounded-lg bg-inset/75 px-3 py-2 font-mono text-xs leading-5 text-l1">
                         {s.kind === "stdio"
-                          ? `${s.command} ${s.args.join(" ")}`.trim()
+                          ? formatMcpCommandPreview(s.command, s.args)
                           : s.url}
                       </div>
                       {cmdPathStatus[s.id] === "relative" && (
@@ -1843,6 +1840,13 @@ export default function McpPage({ visible }: { visible: boolean }) {
                         })}
                       </div>
                     </div>
+                    <McpConfigSafetyDrawer
+                      server={s}
+                      onAfterRestore={(msg) => {
+                        toast(msg);
+                        void load();
+                      }}
+                    />
                   </div>
                 )}
               </li>
@@ -1857,16 +1861,11 @@ export default function McpPage({ visible }: { visible: boolean }) {
         const secretNames = mcpEnvRefNames([...modal.form.env, ...modal.form.headers]);
         const formPreview =
           modal.form.kind === "stdio"
-            ? shortenCommand(
-                modal.form.command.trim(),
-                modal.form.argsText.split(/\s+/).filter(Boolean),
-              )
+            ? shortenCommand(modal.form.command.trim(), modal.form.args)
             : modal.form.url.trim();
         const formFullCommand =
           modal.form.kind === "stdio"
-            ? [modal.form.command.trim(), modal.form.argsText.trim()]
-                .filter(Boolean)
-                .join(" ")
+            ? formatMcpCommandPreview(modal.form.command.trim(), modal.form.args)
             : modal.form.url.trim();
         const partitioned = modal.setup ? partitionMcpSetupSteps(modal.setup.steps) : null;
         const totalSteps = modal.setup?.steps.length ?? 0;
@@ -1964,25 +1963,17 @@ export default function McpPage({ visible }: { visible: boolean }) {
                     />
                   </label>
                 </div>
-                <label className="block">
-                  <span className="mb-1 block text-xs text-l3">参数（空格分隔）</span>
-                  <textarea
-                    rows={2}
-                    spellCheck={false}
-                    className={`${fieldClass} resize-y font-mono text-xs leading-5`}
-                    placeholder="如 -y @scope/server"
-                    value={modal.form.argsText}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.preventDefault();
-                    }}
-                    onChange={(e) =>
-                      setModal({
-                        ...modal,
-                        form: { ...modal.form, argsText: e.target.value },
-                      })
-                    }
-                  />
-                </label>
+                <McpArgsArrayEditor
+                  args={modal.form.args}
+                  readonly={modal.form.readonly}
+                  extraFields={modal.form.extraFields}
+                  onChangeArgs={(args) =>
+                    setModal({ ...modal, form: { ...modal.form, args } })
+                  }
+                  onChangeReadonly={(readonly) =>
+                    setModal({ ...modal, form: { ...modal.form, readonly } })
+                  }
+                />
                 <label className="block">
                   <span className="mb-1 block text-xs text-l3">工作目录（可空）</span>
                   <input
@@ -2007,6 +1998,19 @@ export default function McpPage({ visible }: { visible: boolean }) {
               </>
             ) : (
               <>
+                <label className="flex items-center gap-2 rounded-lg border border-hairline bg-inset/40 px-2.5 py-1.5 text-xs text-l2">
+                  <input
+                    type="checkbox"
+                    checked={modal.form.readonly}
+                    onChange={(e) =>
+                      setModal({
+                        ...modal,
+                        form: { ...modal.form, readonly: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>允许在只读讨论与独立会审会话中启用（只读安全属性）</span>
+                </label>
                 <label className="block">
                   <span className="mb-1 block text-xs text-l3">URL</span>
                   <input

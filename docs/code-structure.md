@@ -637,6 +637,8 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
                              # （isAdoptedMcp/mcpDeleteImpact/mcpOriginLabel，tests/mcp-display.test.ts）+
                              # 分发状态徽标 mcpDistBadge（modified/missing/disabled_externally 三异常态文案与识别色）+
                              # 命令路径告警徽标 mcpCmdPathBadge（relative/missing）与收编解析附注 mcpPathResolveNote
+  mcp-args.ts                # MCP 参数数组无损编辑、只读与未知字段合并保留、目标脱敏配置差异预览及按目标+版本唯一备份还原客户端（R17 · V17A/V17B；tests/mcp-display.test.ts）
+  components/McpArgsAndSafetyPanel.tsx # MCP 逐项参数数组编辑器（保留空格路径/中文/空参数/引号/只读属性与扩展字段）与行内目标配置差异预览、同名同秒唯一备份还原（含外部修改保护）及无密钥模板导出面板（R17）
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
@@ -1944,6 +1946,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   结果带 status 细分闭集 handshake/reachable/auth/not_found/error——401/403/404 判失败）；
                              #   明文密钥安全闸（审计收口 2026-09-08）：保存/粘贴导入/分发一律拒绝，只接受 $VAR 引用，
                              #   历史明文条目不删不崩但编辑/分发被拦至改成引用，移除方向不拦；
+                             #   mcp/config_safety.rs = R17 按 (agent, versionId) 唯一目标配置备份还原（解决同名 settings.json/mcp.json 同秒碰撞，还原前核查外部编辑）、
+                             #   未知扩展字段与 readonly 属性往返保留、目标配置脱敏差异预览及零秘密值可分享模板导出；
                              #   重命名受保护迁移（新名写好后移除各 agent 旧名条目）；
                              #   codex stdio env 改名引用（TARGET=${SOURCE}）明确拒写；
                              #   origin 来源标记（ccode/imported:<agent>/imported:json，空串=未知按收编对待；

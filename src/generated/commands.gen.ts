@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 855 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 859 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -230,6 +230,7 @@ export type MesaCommandName =
   | "export_diagnostics_bundle"
   | "export_effective_config"
   | "export_gateways_v2"
+  | "export_mcp_server_template"
   | "export_project_transfer_bundle"
   | "export_session_markdown"
   | "export_sessions"
@@ -410,6 +411,7 @@ export type MesaCommandName =
   | "list_listening_ports"
   | "list_main_chat_action_cards"
   | "list_main_chat_receipts"
+  | "list_mcp_config_backups"
   | "list_mcp_env_secrets"
   | "list_mcp_servers"
   | "list_model_capability_overrides"
@@ -511,6 +513,7 @@ export type MesaCommandName =
   | "preview_builtin_skill_update"
   | "preview_effect"
   | "preview_launch_plan"
+  | "preview_mcp_target_diff"
   | "preview_profile_global"
   | "preview_project_transfer_export"
   | "preview_skill_import"
@@ -650,6 +653,7 @@ export type MesaCommandName =
   | "resolve_mcp_command_fix"
   | "resolve_task_proposal"
   | "restore_global_backup"
+  | "restore_mcp_config_backup"
   | "restore_original_backup"
   | "restore_workspace"
   | "resume_external_terminal"

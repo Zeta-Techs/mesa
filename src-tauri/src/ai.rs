@@ -7552,6 +7552,7 @@ mod assistant_acp_tests {
                 last_check: None,
                 readonly: false,
                 startup_timeout_ms: None,
+                extra_fields: serde_json::Map::new(),
             },
             crate::mcp::McpServerDto {
                 id: "m2".into(),
@@ -7569,6 +7570,7 @@ mod assistant_acp_tests {
                 last_check: None,
                 readonly: false,
                 startup_timeout_ms: None,
+                extra_fields: serde_json::Map::new(),
             },
         ];
         let restored = crate::mcp::codex_allowed_mcp_override_args_from(&servers, &["consensus".into()]);
