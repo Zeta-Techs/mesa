@@ -68,10 +68,11 @@ function HotkeyCapture({
   useEffect(() => {
     if (!listening) return;
     const onKey = (e: KeyboardEvent) => {
-      // 录制期间吞掉全部按键：防默认行为（如 ⌘K 的浏览器动作）与全局快捷键触发
+      // 输入法选词中放行给输入法，不吞掉组词按键；非组词态下录制期间吞掉全部按键防默认行为与全局触发
+      if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const d = captureDecision(e, conflictsWith);
+      const d = captureDecision(e, conflictsWith, { isMac: IS_MAC });
       if (d.action === "cancel") {
         setCapturing(null);
         setConflict(false);
@@ -185,19 +186,22 @@ export function HotkeysSection({
     "";
   const pageCombos = PAGE_HOTKEY_DEFS.map((p) => pageCombo(p.id));
   // 存量撞车（录制时会拒，但重排前存下的旧绑定会撞）：页面八条只在总开关开着时参与，关着它们本就不生效
-  const clashes = hotkeyClashes([
-    ...(pageSwitchOn
-      ? PAGE_HOTKEY_DEFS.map((p) => ({ id: p.id, label: p.label, combo: pageCombo(p.id) }))
-      : []),
-    { id: "newChat", label: "新对话", combo: newChat },
-    { id: "newProject", label: "新项目", combo: newProject },
-    { id: "railSearch", label: "搜索对话和项目", combo: railSearch },
-    { id: "assistant", label: "项目助手", combo: assistant },
-    { id: "focusRail", label: "在侧栏里选对话", combo: focusRail },
-    { id: "toggleSurface", label: "聊天 / 终端", combo: toggleSurface },
-    { id: "palette", label: "命令面板", combo: palette },
-    { id: "chrome", label: "隐藏侧栏", combo: chrome },
-  ]);
+  const clashes = hotkeyClashes(
+    [
+      ...(pageSwitchOn
+        ? PAGE_HOTKEY_DEFS.map((p) => ({ id: p.id, label: p.label, combo: pageCombo(p.id) }))
+        : []),
+      { id: "newChat", label: "新对话", combo: newChat },
+      { id: "newProject", label: "新项目", combo: newProject },
+      { id: "railSearch", label: "搜索对话和项目", combo: railSearch },
+      { id: "assistant", label: "项目助手", combo: assistant },
+      { id: "focusRail", label: "在侧栏里选对话", combo: focusRail },
+      { id: "toggleSurface", label: "聊天 / 终端", combo: toggleSurface },
+      { id: "palette", label: "命令面板", combo: palette },
+      { id: "chrome", label: "隐藏侧栏", combo: chrome },
+    ],
+    { isMac: IS_MAC, includeFixed: true },
+  );
 
   return (
     <>

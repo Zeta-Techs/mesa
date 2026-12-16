@@ -25,7 +25,14 @@ import appIconDark from "../assets/app-icon/dark.png";
 import appIconLight from "../assets/app-icon/light.png";
 import { NAV_BOTTOM, NAV_GROUPS } from "../navigation";
 import { NAV_ICONS } from "../navigation-icons";
-import { resolveSettingSection, searchSettings, type SettingSectionId } from "../settings-search.ts";
+import {
+  focusSettingControlInContainer,
+  parseSettingTargetReq,
+  resolveSettingSection,
+  searchSettingControls,
+  searchSettings,
+  type SettingSectionId,
+} from "../settings-search.ts";
 import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import type { LogEntryDto as LogEntry } from "../types";
@@ -464,13 +471,48 @@ export default function SettingsPage({
       /* 私密模式等场景写不进就算了，不影响当次会话 */
     }
   }, [activeSection]);
-  /** 设置页搜索：只筛左侧分区，不做逐行高亮（见 settings-search.ts 的说明） */
+  /** 设置页搜索：同时匹配分区与具体设置控件，选中后展开、滚动并聚焦目标控件（R29 / M14） */
   const [sectionQuery, setSectionQuery] = useState("");
+  const [pendingControlFocus, setPendingControlFocus] = useState<string | null>(null);
+  const preSearchPositionRef = useRef<{ section: SettingSectionId; scrollTop: number } | null>(null);
+  const updateSectionQuery = (next: string) => {
+    if (!sectionQuery.trim() && next.trim()) {
+      preSearchPositionRef.current = {
+        section: activeSection,
+        scrollTop: contentRef.current?.scrollTop ?? 0,
+      };
+    } else if (!next.trim()) {
+      preSearchPositionRef.current = null;
+    }
+    setSectionQuery(next);
+  };
   /** 命中的分区 id（按相关度）。空查询 = 全部。 */
   const matchedSections = useMemo(
     () => searchSettings(sectionQuery).map((hit) => hit.id),
     [sectionQuery],
   );
+  const matchedControls = useMemo(
+    () =>
+      searchSettingControls(sectionQuery, {
+        platform: IS_MAC ? "macos" : IS_WINDOWS ? "windows" : "linux",
+        isDev: import.meta.env.DEV,
+      }).slice(0, 8),
+    [sectionQuery],
+  );
+  const jumpToSettingControl = (sectionId: SettingSectionId, controlTitle: string | null) => {
+    setActiveSection(sectionId);
+    if (controlTitle) setPendingControlFocus(controlTitle);
+  };
+  const restorePreSearchPosition = () => {
+    const saved = preSearchPositionRef.current;
+    preSearchPositionRef.current = null;
+    setSectionQuery("");
+    if (!saved) return;
+    setActiveSection(saved.section);
+    requestAnimationFrame(() => {
+      if (contentRef.current) contentRef.current.scrollTop = saved.scrollTop;
+    });
+  };
   const contentRef = useRef<HTMLDivElement>(null);
   const storageState = useSettingsStorage(visible, activeSection === "storage");
   // 数值输入的本地草稿（失焦/回车才提交，避免每击键一次 IPC）
@@ -542,7 +584,7 @@ export default function SettingsPage({
     }
   }
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || pendingControlFocus) return;
     const el = contentRef.current;
     if (!el) return;
     if (mode === "modal") {
@@ -553,7 +595,17 @@ export default function SettingsPage({
     // 整页模式只在内容顶已滚到吸顶页头底下时才拉回（64px = scroll-mt-16）：窄宽度下分区栏在内容上方，
     // 无条件拉回会一打开就把分区栏滚出视口
     if (el.getBoundingClientRect().top < 64) el.scrollIntoView({ block: "start", inline: "nearest" });
-  }, [activeSection, visible, mode]);
+  }, [activeSection, visible, mode, pendingControlFocus]);
+
+  useEffect(() => {
+    if (!visible || !pendingControlFocus) return;
+    const targetTitle = pendingControlFocus;
+    const frame = requestAnimationFrame(() => {
+      focusSettingControlInContainer(contentRef.current, targetTitle);
+      setPendingControlFocus(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible, activeSection, pendingControlFocus]);
 
   useEffect(() => {
     if (!visible) return;
@@ -1037,12 +1089,15 @@ export default function SettingsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, activeSection]);
 
-  // 收件箱 dep: 条目等外部请求：选中目标分区（消费后清空请求；兼容旧 "update" → "about"）
+  // 收件箱 dep: 条目与命令面板设置搜索等外部请求：选中目标分区并可选直达具体控件
   useEffect(() => {
     if (!visible || !settingsSectionReq) return;
-    const target = resolveSettingSection(settingsSectionReq);
+    const target = parseSettingTargetReq(settingsSectionReq);
     setSettingsSectionReq(null);
-    if (target) setActiveSection(target);
+    if (target) {
+      setActiveSection(target.sectionId);
+      if (target.controlTitle) setPendingControlFocus(target.controlTitle);
+    }
   }, [visible, settingsSectionReq, setSettingsSectionReq]);
 
   // 有可用更新且用户还停在默认「外观」时切到「更新与关于」分区，避免导航里的更新提示被忽略。
@@ -1184,7 +1239,7 @@ export default function SettingsPage({
 
       <Section id="appearance" active={activeSection}>
         {/* 主题卡：内置十四套按深浅两排成对 →「我的配色」同一网格（另存色卡 + 自定义入口）→ 选中时展开调色条 */}
-        <div className="mb-4">
+        <div data-setting-control="主题与配色" className="mb-4">
           <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
             <h3 className="text-xs font-semibold tracking-wide text-l2">主题与配色</h3>
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-l2">
@@ -3227,9 +3282,16 @@ export default function SettingsPage({
   );
 
   const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if ((event.key === "Enter" || event.key === "ArrowDown") && matchedSections.length > 0) {
-      event.preventDefault();
-      setActiveSection(matchedSections[0]);
+    if (event.key === "Enter" || event.key === "ArrowDown") {
+      if (matchedControls.length > 0) {
+        event.preventDefault();
+        jumpToSettingControl(matchedControls[0].sectionId, matchedControls[0].title);
+        return;
+      }
+      if (matchedSections.length > 0) {
+        event.preventDefault();
+        setActiveSection(matchedSections[0]);
+      }
     }
   };
 
@@ -3309,8 +3371,44 @@ export default function SettingsPage({
       const ranked = matchedSections
         .map((id) => SETTING_NAV.find((nav) => nav.id === id))
         .filter((nav): nav is (typeof SETTING_NAV)[number] => Boolean(nav));
+      const canReturn =
+        Boolean(preSearchPositionRef.current) &&
+        preSearchPositionRef.current?.section !== activeSection;
       return (
         <>
+          {canReturn && (
+            <button
+              type="button"
+              onClick={restorePreSearchPosition}
+              className="mx-1 mt-1.5 flex h-7 w-[calc(100%-0.5rem)] items-center justify-between rounded-md border border-hairline bg-strip/60 px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span className="truncate">返回搜索前位置</span>
+              <span className="shrink-0 text-l4">
+                {SETTING_NAV.find((n) => n.id === preSearchPositionRef.current?.section)?.label}
+              </span>
+            </button>
+          )}
+          {matchedControls.length > 0 && (
+            <div className="min-w-0">
+              <p className="px-2.5 pb-1 pt-2.5 text-micro font-medium text-l4">
+                直达设置项
+              </p>
+              <ul className="flex flex-col gap-0.5">
+                {matchedControls.map((ctrl) => (
+                  <li key={ctrl.id} className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => jumpToSettingControl(ctrl.sectionId, ctrl.title)}
+                      className="flex w-full min-w-0 flex-col rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
+                    >
+                      <span className="truncate text-xs font-medium text-l1">{ctrl.title}</span>
+                      <span className="truncate text-micro text-l4">{ctrl.pathLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {ranked.length > 0 ? (
             <div className="min-w-0">
               <p className="px-2.5 pb-1 pt-2.5 text-micro font-medium text-l4">
@@ -3372,7 +3470,7 @@ export default function SettingsPage({
           <div className="shrink-0 px-3 pb-1.5 pt-3">
             <PaneSearch
               value={sectionQuery}
-              onChange={setSectionQuery}
+              onChange={updateSectionQuery}
               onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"
@@ -3483,7 +3581,7 @@ export default function SettingsPage({
           <nav aria-label="设置分区" className="rounded-xl bg-rail2/65 p-1.5 pb-3">
             <PaneSearch
               value={sectionQuery}
-              onChange={setSectionQuery}
+              onChange={updateSectionQuery}
               onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"

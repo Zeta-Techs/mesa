@@ -320,7 +320,7 @@ export default function ResearchProfileSection() {
       )}
 
       {/* 新增条目卡 */}
-      <div className="mt-6">
+      <div data-setting-control="记一条新习惯" className="mt-6">
         <div className="mb-2 px-0.5">
           <h3 className="text-xs font-semibold tracking-wide text-l2">记一条新习惯</h3>
         </div>
