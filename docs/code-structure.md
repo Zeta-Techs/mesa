@@ -639,6 +639,8 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
                              # 命令路径告警徽标 mcpCmdPathBadge（relative/missing）与收编解析附注 mcpPathResolveNote
   mcp-args.ts                # MCP 参数数组无损编辑、只读与未知字段合并保留、目标脱敏配置差异预览及按目标+版本唯一备份还原客户端（R17 · V17A/V17B；tests/mcp-display.test.ts）
   components/McpArgsAndSafetyPanel.tsx # MCP 逐项参数数组编辑器（保留空格路径/中文/空参数/引号/只读属性与扩展字段）与行内目标配置差异预览、同名同秒唯一备份还原（含外部修改保护）及无密钥模板导出面板（R17）
+  tool-library.ts            # 工具库共用范围筛选（关键词/目标 Agent/来源/当前项目/需处理）、从对话跳去修复依赖再返回原输入框选区与附件的往返上下文及当前会话工具真实可用性分级（可调用/待重载/缺项/仅项目推荐/无法会话级强隔离）（R18 · V18A/V18B；tests/tool-library.test.ts）
+  components/ToolLibraryHeaderBar.tsx # 工具库统一顶栏：技能与 MCP 服务页签互切、共用目标 Agent/来源/当前项目筛选器与一键重置筛选，以及从对话跳入修复依赖后的「返回刚才的对话」提示横幅（R18）
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）

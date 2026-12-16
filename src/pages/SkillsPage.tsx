@@ -87,6 +87,15 @@ import {
   SkillImportPreviewPanel,
   SkillTargetDistributionCard,
 } from "../components/SkillImportAndTargetPanel";
+import ToolLibraryHeaderBar from "../components/ToolLibraryHeaderBar";
+import {
+  filterSkillsBySharedScope,
+  getToolLibrarySharedFilter,
+  registerToolLibraryPageNavigator,
+  resetToolLibrarySharedFilter,
+  subscribeToolLibraryFilter,
+  updateToolLibrarySharedFilter,
+} from "../tool-library";
 
 /** 行首图标按用途取（与连接页、MCP 页行首 16px 线条图标同口径）；没登记的用拼图 */
 const USAGE_ICONS: Record<string, LucideIcon> = {
@@ -2044,7 +2053,32 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
   ).length;
   // 技能一多（内置 14 + 自建 + GitHub 导入）就只能靠肉眼在分组里找（v3.88 补搜索）。
   // 范围 = 名称 + 描述 + 分类 + 来源，正文搜索留二期（要后端支持）
-  const [query, setQuery] = useState("");
+  const [sharedFilter, setSharedFilter] = useState(getToolLibrarySharedFilter);
+  const [toolProjects, setToolProjects] = useState<ProjectDto[]>([]);
+  const [projectSkillNames, setProjectSkillNames] = useState<Set<string> | null>(null);
+  useEffect(() => subscribeToolLibraryFilter(setSharedFilter), []);
+  useEffect(() => {
+    if (!visible) return;
+    registerToolLibraryPageNavigator((p) => setPage(p));
+    void invoke<ProjectDto[]>("list_projects").then(setToolProjects).catch(() => {});
+  }, [visible, setPage]);
+  useEffect(() => {
+    if (sharedFilter.projectPath === "all") {
+      setProjectSkillNames(null);
+      return;
+    }
+    let stale = false;
+    void invoke<ProjectConfigReadDto>("read_project_config", { path: sharedFilter.projectPath })
+      .then((res) => {
+        if (stale) return;
+        const set = new Set<string>(res.config.skills ?? []);
+        for (const st of res.config.steps ?? []) for (const s of st.skills ?? []) set.add(s);
+        setProjectSkillNames(set);
+      })
+      .catch(() => { if (!stale) setProjectSkillNames(null); });
+    return () => { stale = true; };
+  }, [sharedFilter.projectPath]);
+  const query = sharedFilter.query;
   // 「哪些步骤在用」反查（v3.88）：打开预览时扫一次已注册项目的 project.toml，
   // null = 查询中。纯读，不轮询；单个项目读失败静默跳过（未注册/档案卡缺失是常态）
   const [skillUsage, setSkillUsage] = useState<
@@ -2093,15 +2127,17 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     builtinUpdates.includes(sk.name);
   const attentionCount = skills.filter(skillNeedsAttention).length;
   const q = query.trim().toLowerCase();
-  const matched = skills.filter((sk) => {
-    if (statusFilter === "applied" && !Object.values(sk.apps).some(Boolean)) return false;
-    if (statusFilter === "attention" && !skillNeedsAttention(sk)) return false;
-    if (!q) return true;
-    return [sk.name, sk.description, sk.category ?? "", sk.source ?? ""]
-      .join("\n")
-      .toLowerCase()
-      .includes(q);
-  });
+  const hasActiveScopeFilter =
+    Boolean(q) ||
+    statusFilter !== "all" ||
+    sharedFilter.targetAgent !== "all" ||
+    sharedFilter.sourceFilter !== "all" ||
+    sharedFilter.projectPath !== "all";
+  const matched = filterSkillsBySharedScope(
+    skills,
+    { ...sharedFilter, attentionOnly: sharedFilter.attentionOnly || statusFilter === "attention" },
+    { projectSkillNames, needsAttention: skillNeedsAttention },
+  ).filter((sk) => statusFilter !== "applied" || Object.values(sk.apps).some(Boolean));
 
   return (
     <div className="relative flex h-full">
@@ -2138,6 +2174,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
               </>
             }
           />
+          <ToolLibraryHeaderBar
+            activeTab="skills"
+            projects={toolProjects}
+            onSwitchTab={(t) => setPage(t === "skills" ? "skills" : "mcp")}
+          />
           {!loading && skills.length > 0 && (
             <PageToolbar>
               <SegTabs
@@ -2162,7 +2203,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 ]}
               />
               <div className="ml-auto flex items-center gap-2">
-                {(q || statusFilter !== "all") && (
+                {hasActiveScopeFilter && (
                   <span className="shrink-0 text-micro tabular-nums text-l4">
                     {matched.length} / {skills.length}
                   </span>
@@ -2170,7 +2211,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 <PaneSearch
                   className="w-60 max-w-full"
                   value={query}
-                  onChange={setQuery}
+                  onChange={(v) => updateToolLibrarySharedFilter({ query: v })}
                   placeholder="搜索技能（名称 / 描述 / 分类）"
                   label="搜索技能"
                 />
@@ -2345,7 +2386,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setQuery("");
+                        resetToolLibrarySharedFilter();
                         setStatusFilter("all");
                       }}
                       className={secondaryActionClass}

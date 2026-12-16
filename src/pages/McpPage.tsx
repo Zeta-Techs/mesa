@@ -40,6 +40,7 @@ import type {
   McpHealthDto,
   McpOauthAgentDto,
   McpServerDto,
+  ProjectDto,
 } from "../types";
 import { confirmDialog } from "../components/ConfirmDialog";
 import ContextMenu from "../components/ContextMenu";
@@ -113,6 +114,15 @@ import {
   McpArgsArrayEditor,
   McpConfigSafetyDrawer,
 } from "../components/McpArgsAndSafetyPanel";
+import ToolLibraryHeaderBar from "../components/ToolLibraryHeaderBar";
+import {
+  filterMcpsBySharedScope,
+  getToolLibrarySharedFilter,
+  registerToolLibraryPageNavigator,
+  resetToolLibrarySharedFilter,
+  subscribeToolLibraryFilter,
+  updateToolLibrarySharedFilter,
+} from "../tool-library";
 
 /** 行首健康状态点（v3.93）：未检测不渲染（无状态不渲染状态点）；检测过 = 绿/红点 + 延迟，
  *  悬浮看 detail/error 全文，点击重新检测。↯ 行内测试与这里是同一触发。
@@ -1248,8 +1258,17 @@ export default function McpPage({ visible }: { visible: boolean }) {
     }
   }
 
+  const setPage = useAppStore((s) => s.setPage);
+  const [sharedFilter, setSharedFilter] = useState(getToolLibrarySharedFilter);
+  const [toolProjects, setToolProjects] = useState<ProjectDto[]>([]);
+  useEffect(() => subscribeToolLibraryFilter(setSharedFilter), []);
+  useEffect(() => {
+    if (!visible) return;
+    registerToolLibraryPageNavigator((p) => setPage(p));
+    void invoke<ProjectDto[]>("list_projects").then(setToolProjects).catch(() => {});
+  }, [visible, setPage]);
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "attention">("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const searchQuery = sharedFilter.query;
 
   function serverHasAttention(s: McpServerDto): boolean {
     if (!s.enabled) return false;
@@ -1267,18 +1286,16 @@ export default function McpPage({ visible }: { visible: boolean }) {
 
   const enabledCount = servers.filter((s) => s.enabled).length;
   const attentionCount = servers.filter(serverHasAttention).length;
-  const qNorm = searchQuery.trim().toLowerCase();
-  const filteredServers = servers.filter((s) => {
-    if (statusFilter === "enabled" && !s.enabled) return false;
-    if (statusFilter === "attention" && !serverHasAttention(s)) return false;
-    if (!qNorm) return true;
-    const cmdText = s.kind === "stdio" ? `${s.command} ${s.args.join(" ")}` : s.url;
-    return (
-      s.name.toLowerCase().includes(qNorm) ||
-      s.kind.toLowerCase().includes(qNorm) ||
-      cmdText.toLowerCase().includes(qNorm)
-    );
-  });
+  const hasActiveScopeFilter =
+    Boolean(searchQuery.trim()) ||
+    statusFilter !== "all" ||
+    sharedFilter.targetAgent !== "all" ||
+    sharedFilter.sourceFilter !== "all";
+  const filteredServers = filterMcpsBySharedScope(
+    servers,
+    { ...sharedFilter, attentionOnly: sharedFilter.attentionOnly || statusFilter === "attention" },
+    { needsAttention: serverHasAttention },
+  ).filter((s) => statusFilter !== "enabled" || s.enabled);
 
   const anyModalOpen = Boolean(modal || deleteTarget || fixTarget || discoverOpen || pasteOpen);
 
@@ -1318,6 +1335,11 @@ export default function McpPage({ visible }: { visible: boolean }) {
           </>
         }
       />
+      <ToolLibraryHeaderBar
+        activeTab="mcp"
+        projects={toolProjects}
+        onSwitchTab={(t) => setPage(t === "skills" ? "skills" : "mcp")}
+      />
       {servers.length > 0 && (
         <PageToolbar>
           <SegTabs
@@ -1342,14 +1364,14 @@ export default function McpPage({ visible }: { visible: boolean }) {
             ]}
           />
           <div className="ml-auto flex items-center gap-2">
-            {(searchQuery.trim() || statusFilter !== "all") && (
+            {hasActiveScopeFilter && (
               <span className="shrink-0 text-micro tabular-nums text-l4">
                 {filteredServers.length} / {servers.length}
               </span>
             )}
             <PaneSearch
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={(v) => updateToolLibrarySharedFilter({ query: v })}
               placeholder="搜索 MCP 名称或命令…"
               label="搜索 MCP"
               className="w-60 max-w-full"
@@ -1401,7 +1423,7 @@ export default function McpPage({ visible }: { visible: boolean }) {
               className={secondaryActionClass}
               onClick={() => {
                 setStatusFilter("all");
-                setSearchQuery("");
+                resetToolLibrarySharedFilter();
               }}
             >
               显示全部

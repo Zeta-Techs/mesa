@@ -54,7 +54,7 @@ import {
 } from "../slash-commands";
 import { imeBlocksEnter } from "../ime-guard";
 import { escInterruptSafe } from "../agent-caps";
-import InsertMenuItems from "./InsertMenuItems";
+import InsertMenuItems, { type InsertMenuLiveContext } from "./InsertMenuItems";
 import ImageModelMark from "./ImageModelMark";
 import { usePhoneDropStore } from "../phone-drop-store";
 import type { PhoneItem } from "../phone-drop";
@@ -284,29 +284,25 @@ function AddMenu({
   onStash = null,
   preSendPreviewOpen = false,
   onTogglePreSendPreview = null,
+  liveToolContext = null,
 }: {
   skills: SkillDto[];
   mcps: McpServerDto[];
   disabled: boolean;
-  /** 有工作目录才能引用项目文件 */
   canMention: boolean;
   onInsert: (text: string) => void;
   onPickFiles: () => void;
-  /** 「随手抓屏」：收起窗口框选屏幕/应用窗口，截图与窗口来源一起附进输入框 */
   onScreenCapture: () => void;
   capturingScreen?: boolean;
-  /** 「注入临时口令」：防泄露口令输入弹层，明文不进对话记录 */
   onInjectSecret: () => void;
   onMention: () => void;
-  /** 「引用历史对话」：在输入框补入 @ 并拉起历史对话检索 */
   onMentionSession: () => void;
-  /** 「从手机添加」：扫码传照片 / 文件 / 一句话，收到的直接附到这个输入框 */
   onPhone: () => void;
-  /** 常用提示词（2026-10-30）：点名字填进输入框；canSavePrompt = 输入框里有字，可「存成提示词」 */
   prompts: readonly PromptItem[];
   onPrompt: (p: PromptItem) => void;
   onManagePrompts: (saveCurrent: boolean) => void;
   canSavePrompt: boolean;
+  liveToolContext?: InsertMenuLiveContext | null;
   /** 出图模式开关（没有就不出这一项） */
   imageGen?: { on: boolean; model: string | null; toggle: () => void } | null;
   /** 侧边「问它一句（不打断）」入口（没有就不出这一项） */
@@ -567,6 +563,7 @@ function AddMenu({
             <InsertMenuItems
               skills={skills}
               mcps={mcps}
+              liveContext={liveToolContext}
               onSkill={(name) => {
                 setOpen(false);
                 onInsert(`使用 ${name} 技能：`);
@@ -1077,6 +1074,11 @@ export default function ChatComposer({
   });
   const stashedDraft = stash.stashed;
   const stashCurrentDraft = stash.stashNow;
+  useEffect(() => {
+    const onRet = (ev: Event) => { const d = (ev as CustomEvent<{ draftKey: string | null; selectionStart: number; selectionEnd: number }>).detail; if (!d || (d.draftKey && d.draftKey !== (draftKey ?? null))) return; requestAnimationFrame(() => { ref.current?.focus(); ref.current?.setSelectionRange(d.selectionStart, d.selectionEnd); }); };
+    window.addEventListener("ccode:tool-fix-returned", onRet);
+    return () => window.removeEventListener("ccode:tool-fix-returned", onRet);
+  }, [draftKey]);
 
   const { dictating, toggleDictation: startDictation, stopDictation } = useTeamComposerVoice({
     valueRef,
@@ -2285,6 +2287,7 @@ export default function ChatComposer({
               onStash={stashCurrentDraft}
               preSendPreviewOpen={preSendPreviewOpen}
               onTogglePreSendPreview={() => setPreSendPreviewOpen((v) => !v)}
+              liveToolContext={{ agentId, cwd, running: !isFirstTurn, isReadOnly: tone === "discuss", draftKey, getSnapshot: () => ({ text: value, selectionStart: selectionRef.current?.start ?? value.length, selectionEnd: selectionRef.current?.end ?? value.length, attachmentPaths: attachments.map((a) => a.path) }) }}
             />
             {imageGen?.on && imageGen.pill}
           </span>

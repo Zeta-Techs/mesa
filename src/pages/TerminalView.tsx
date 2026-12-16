@@ -194,6 +194,7 @@ import { shouldDeferTerminal, stripAnsiLog } from "../tab-surface";
 import { confirmDialog, alertDialog } from "../components/ConfirmDialog";
 import ContextMenu from "../components/ContextMenu";
 import InsertMenuItems from "../components/InsertMenuItems";
+import { classifySessionTools, fetchSessionToolRawCatalog, registerToolLibraryPageNavigator } from "../tool-library";
 import {
   detectEffortInOutput,
   detectModelInOutput,
@@ -2240,22 +2241,19 @@ export const TerminalView = memo(function TerminalView({
     );
   }
 
-  // 当前 Agent 已启用的技能数与清单（技能页开关同步）+ 已分发的 MCP server（MCP 页开关同步）
+  // 当前 Agent 真实可用技能与 MCP（R18：关闭总开关、外部删除或缺路径的服务立即移出可调用项）
   useEffect(() => {
-    invoke<SkillDto[]>("list_skills")
-      .then((all) => {
-        const mine = all.filter((s) => s.apps[agentId]);
-        setAgentSkills(mine);
-        setSkillCount(mine.length);
-      })
-      .catch(() => {
-        setAgentSkills([]);
-        setSkillCount(0);
-      });
-    invoke<McpServerDto[]>("list_mcp_servers")
-      .then((all) => setAgentMcps(all.filter((s) => s.apps[agentId])))
-      .catch(() => setAgentMcps([]));
-  }, [agentId]);
+    registerToolLibraryPageNavigator((p) => setPage(p));
+    let stale = false;
+    void fetchSessionToolRawCatalog(cwd).then((raw) => {
+      if (stale) return;
+      const cls = classifySessionTools({ agentId, sessionRunning: false, skills: raw.skills, mcps: raw.mcps, mcpDistStatus: raw.mcpDistStatus, mcpCmdPathStatus: raw.mcpCmdPathStatus });
+      setAgentSkills(cls.callableSkills.map((x) => x.skill));
+      setSkillCount(cls.callableSkills.length);
+      setAgentMcps(cls.callableMcps.map((x) => x.mcp));
+    });
+    return () => { stale = true; };
+  }, [agentId, cwd, setPage]);
 
   /** 一键使用技能：运行中注入当前终端输入框（不自动发送）；未启动写进首条指令 */
   function useSkill(name: string) {
