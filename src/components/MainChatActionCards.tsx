@@ -14,6 +14,11 @@ import { runAssistantAction } from "../assistant-actions";
 import { addProjectKnowledge } from "../assistant-desk";
 import { discussOpeningPrompt } from "../discuss-prompt";
 import { IS_WINDOWS } from "../hotkeys";
+import {
+  buildReviewProposalFromActionCard,
+  latestUserTurnBlocksLaunch,
+  sharedMainChatReviewProposalGate,
+} from "../main-chat-review-proposal";
 import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
@@ -57,6 +62,7 @@ import { resolveProjectEntryRoute } from "../workspace-flow";
 import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
+import MainChatReviewProposalCard from "./MainChatReviewProposalCard";
 import ScheduleDraftCard from "./ScheduleDraftCard";
 import {
   primaryActionClass,
@@ -294,9 +300,29 @@ export default function MainChatActionCards({
       kickoff.startingIndex !== null,
   );
 
+  const userBlocksAutoReviewCard = useMemo(
+    () => latestUserTurnBlocksLaunch(messages ?? []),
+    [messages],
+  );
+
+  const visibleCards = useMemo(() => {
+    const convId = tabId ?? effectiveReuseKey ?? "main";
+    return cards.filter((card) => {
+      const isCollabReview =
+        card.kind === "collaborate" &&
+        card.rawKind !== "propose_expert" &&
+        card.validationStatus === "valid" &&
+        card.executionState === "pending";
+      if (!isCollabReview) return true;
+      if (generating || userBlocksAutoReviewCard) return false;
+      const draft = buildReviewProposalFromActionCard(card, convId);
+      return !sharedMainChatReviewProposalGate.isSuppressed(draft);
+    });
+  }, [cards, tabId, effectiveReuseKey, generating, userBlocksAutoReviewCard]);
+
   useEffect(() => {
-    onActiveChange?.(cards.length > 0 || Boolean(userScheduleIntent) || kickoffFlowOpen);
-  }, [cards.length, userScheduleIntent, kickoffFlowOpen, onActiveChange]);
+    onActiveChange?.(visibleCards.length > 0 || Boolean(userScheduleIntent) || kickoffFlowOpen);
+  }, [visibleCards.length, userScheduleIntent, kickoffFlowOpen, onActiveChange]);
 
   const openCurrentStateOnly = useCallback(
     (card: MainChatActionCardDto) => {
@@ -683,7 +709,7 @@ export default function MainChatActionCards({
     return null;
   }
 
-  if (cards.length === 0 && !userScheduleIntent) {
+  if (visibleCards.length === 0 && !userScheduleIntent) {
     return <KickoffHost controller={kickoff} />;
   }
 
@@ -703,7 +729,7 @@ export default function MainChatActionCards({
               onDismissed={() => setIntentDismissTick((t) => t + 1)}
             />
           )}
-          {cards.map((card) => {
+          {visibleCards.map((card) => {
             if (card.kind === "schedule_draft" && card.validationStatus === "valid") {
               return (
                 <ScheduleDraftCard
@@ -723,6 +749,41 @@ export default function MainChatActionCards({
                     setCards((prev) =>
                       prev.map((c) => (c.cardId === updated.cardId ? updated : c)),
                     );
+                  }}
+                />
+              );
+            }
+            if (
+              card.kind === "collaborate" &&
+              card.rawKind !== "propose_expert" &&
+              card.validationStatus === "valid" &&
+              card.executionState === "pending"
+            ) {
+              return (
+                <MainChatReviewProposalCard
+                  key={card.cardId}
+                  card={card}
+                  conversationId={tabId ?? effectiveReuseKey ?? "main"}
+                  busy={busyCardIds.has(card.cardId)}
+                  errorText={cardErrors[card.cardId]}
+                  onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
+                  onConfirm={(editedProposal) => {
+                    const selectedMaterials = editedProposal.materials
+                      .filter((m) => m.selected)
+                      .map((m) => m.path)
+                      .filter(Boolean);
+                    const updatedCard: MainChatActionCardDto = {
+                      ...card,
+                      proposedChanges: editedProposal.question,
+                      payload: {
+                        ...(card.payload ?? {}),
+                        revision: editedProposal.revision,
+                        seats: editedProposal.seats,
+                        materials: selectedMaterials,
+                        access: editedProposal.accessScope,
+                      },
+                    };
+                    void handleExecuteCard(updatedCard);
                   }}
                 />
               );

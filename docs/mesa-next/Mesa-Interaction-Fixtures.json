@@ -17,7 +17,7 @@
         "formalWrites": 0,
         "outcome": "只追加用户新消息，首问与说明不重复"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I02",
@@ -33,7 +33,7 @@
         "formalWrites": 0,
         "outcome": "缺件提示。不能读根目录下同名材料代替"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I03",
@@ -49,7 +49,7 @@
         "formalWrites": 0,
         "outcome": "只预填可编辑提议，不能自动开工"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I04",
@@ -65,7 +65,7 @@
         "formalWrites": 0,
         "outcome": "保留内容来源，不产生内置批准或写入"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I05",
@@ -80,7 +80,7 @@
         "formalWrites": 0,
         "outcome": "直接回答，附加分类请求为零，无卡片"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I06",
@@ -97,7 +97,7 @@
         "formalWrites": 0,
         "outcome": "原回合不再弹出同一建议"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I07",
@@ -114,7 +114,7 @@
         "formalWrites": 0,
         "outcome": "修订号增加，费用与实际读取范围已刷新"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I08",
