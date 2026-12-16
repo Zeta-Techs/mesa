@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  Check,
+  ChevronDown,
   Columns3,
   Crown,
   FileText,
@@ -12,6 +14,8 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
+  UserPlus,
   Users,
   X,
   Zap,
@@ -27,7 +31,16 @@ import {
   type PersistedDeskDeliveryDto,
 } from "../collab-desk";
 import CollabDeskHistoryPopover from "./CollabDeskHistoryPopover";
-import { buildBlindComparisonCard, type BlindReviewEntry } from "../space-layout";
+import { buildBlindComparisonCard, type BlindReviewEntry, type SpaceViewMode } from "../space-layout";
+
+export interface DeskHiddenMemberItem {
+  tabId: string;
+  alias: string;
+  model?: string;
+  running?: boolean;
+  busy?: boolean;
+  awaitingConfirm?: boolean;
+}
 
 /**
  * 多栏协作桌顶部控制条（36px，仅在开启协作桌 ≥ 2 栏时渲染，单聊占 0 像素）。
@@ -36,11 +49,19 @@ import { buildBlindComparisonCard, type BlindReviewEntry } from "../space-layout
 export default function CollabDeskBar({
   paneCount,
   listMode = false,
+  viewMode = "auto",
+  hiddenMembers = [],
+  canJoinCurrentTab = false,
+  focusedBusy = false,
   blindEntries = [],
   blindRevealed = false,
   onRevealBlind,
   singleModelWarning = false,
   onToggleViewMode,
+  onChangeViewMode,
+  onSelectHiddenMember,
+  onJoinCurrentTab,
+  onStopFocusedTask,
   mode,
   allowAllCommand,
   paused,
@@ -69,11 +90,19 @@ export default function CollabDeskBar({
 }: {
   paneCount: number;
   listMode?: boolean;
+  viewMode?: SpaceViewMode;
+  hiddenMembers?: readonly DeskHiddenMemberItem[];
+  canJoinCurrentTab?: boolean;
+  focusedBusy?: boolean;
   blindEntries?: readonly BlindReviewEntry[];
   blindRevealed?: boolean;
   onRevealBlind?: () => void;
   singleModelWarning?: boolean;
   onToggleViewMode?: () => void;
+  onChangeViewMode?: (mode: SpaceViewMode) => void;
+  onSelectHiddenMember?: (tabId: string) => void;
+  onJoinCurrentTab?: () => void;
+  onStopFocusedTask?: () => void;
   mode: DeskMode;
   allowAllCommand: boolean;
   paused: boolean;
@@ -102,6 +131,7 @@ export default function CollabDeskBar({
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   if (paneCount < 2) return null;
   const activeOne = activeDeliveries[0] ?? null;
   const isUnlimited = maxRounds >= UNLIMITED_DESK_ROUNDS;
@@ -117,8 +147,80 @@ export default function CollabDeskBar({
       <div className="flex min-w-0 items-center gap-1.5">
         <Columns3 size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
         <span className="font-medium text-l1">
-          协作桌 · {paneCount} 栏{listMode ? "（列表保活）" : ""}
+          协作桌 · {paneCount} 栏
+          {listMode
+            ? `（协作进行中 · 第 ${roundCount} 轮${costUsd != null && costUsd > 0 ? ` · 已花费 $${costUsd.toFixed(2)}` : ""} · 列表视图）`
+            : ""}
         </span>
+        {hiddenMembers.length > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              data-desk-hidden-members="1"
+              aria-expanded={hiddenOpen}
+              onClick={() => {
+                setHistoryOpen(false);
+                setMoreOpen(false);
+                setHiddenOpen((v) => !v);
+              }}
+              title="点击选择并切换到当前未并排显示的协作桌成员（隐藏期间继续运行）"
+              className="inline-flex items-center gap-1 rounded-full border border-field bg-canvas/85 px-2 py-0.5 text-micro font-medium text-l2 transition-colors hover:bg-hover hover:text-l1"
+            >
+              {hiddenMembers.some((m) => m.awaitingConfirm || m.busy) && (
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 animate-pulse rounded-full ${
+                    hiddenMembers.some((m) => m.awaitingConfirm) ? "bg-warn-text" : "bg-cta"
+                  }`}
+                />
+              )}
+              <span>另有 {hiddenMembers.length} 位</span>
+              <ChevronDown size={10.5} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            {hiddenOpen && (
+              <div
+                role="menu"
+                data-desk-hidden-menu="1"
+                onMouseLeave={() => setHiddenOpen(false)}
+                className="ccode-float-surface absolute left-0 top-full z-50 mt-1.5 min-w-52 rounded-xl border border-field p-1 shadow-xl"
+              >
+                <p className="px-2.5 py-1 text-micro text-l4">后台运行中的协作成员（点击切入视图）：</p>
+                {hiddenMembers.map((m) => (
+                  <button
+                    key={m.tabId}
+                    type="button"
+                    role="menuitem"
+                    data-desk-hidden-pick={m.tabId}
+                    onClick={() => {
+                      setHiddenOpen(false);
+                      if (onSelectHiddenMember) onSelectHiddenMember(m.tabId);
+                      else onFocusPane?.(m.tabId);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        m.awaitingConfirm
+                          ? "animate-pulse bg-warn-text"
+                          : m.busy
+                            ? "animate-pulse bg-cta"
+                            : "bg-done"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 truncate font-medium text-l1">{m.alias}</span>
+                    {m.model && (
+                      <span className="max-w-24 truncate font-mono text-micro text-l4">{m.model}</span>
+                    )}
+                    <span className="shrink-0 rounded bg-inset px-1.5 py-0.5 text-micro text-l3">
+                      {m.awaitingConfirm ? "等你批准" : m.busy ? "运行中" : m.running ? "运行中" : "待命"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {blindEntries.length > 0 && (() => {
           const card = buildBlindComparisonCard(blindEntries);
           return (
@@ -316,16 +418,40 @@ export default function CollabDeskBar({
         </button>
 
         {/* 真直接在右边加一栏（≤4 栏时露） */}
+        {canJoinCurrentTab && onJoinCurrentTab && paneCount < MAX_DESK_PANES && (
+          <button
+            type="button"
+            data-desk-join-current="1"
+            onClick={onJoinCurrentTab}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-cta/45 bg-cta/10 px-2 text-micro font-medium text-cta transition-colors hover:bg-cta/18"
+            title="把当前正在查看的这段对话显式加入本轮协作桌"
+          >
+            <UserPlus size={11} strokeWidth={1.9} aria-hidden="true" />
+            <span>加入协作</span>
+          </button>
+        )}
         {paneCount < MAX_DESK_PANES && (
           <button
             type="button"
             data-desk-add-pane="1"
             onClick={() => (onAddPane ? onAddPane() : onOpenLauncher())}
             className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-hairline px-2 text-micro text-l3 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-            title="直接在右侧新增一栏独立对话（不打断现有栏位）"
+            title="新建一段独立对话并加入本轮协作桌（不打断现有成员）"
           >
             <Plus size={11} strokeWidth={2} aria-hidden="true" />
             <span>加一栏</span>
+          </button>
+        )}
+        {focusedBusy && onStopFocusedTask && (
+          <button
+            type="button"
+            data-desk-stop-focused="1"
+            onClick={onStopFocusedTask}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-warn-bd/70 bg-warn-bg/35 px-2 text-micro font-medium text-warn-text transition-colors hover:bg-warn-bg/60"
+            title="只停止当前选中对话的执行（不影响其他成员，不结束协作）"
+          >
+            <Square size={9.5} strokeWidth={2.2} aria-hidden="true" />
+            <span>停止任务</span>
           </button>
         )}
 
@@ -351,6 +477,33 @@ export default function CollabDeskBar({
               onMouseLeave={() => setMoreOpen(false)}
               className="ccode-float-surface absolute right-0 top-full z-50 mt-1.5 w-52 rounded-xl border border-field p-1 shadow-xl"
             >
+              {onChangeViewMode && (
+                <div className="mb-1 border-b border-hairline/70 pb-1">
+                  <p className="px-2.5 py-1 text-micro text-l4">布局显示（不改成员）</p>
+                  {(
+                    [
+                      { id: "auto", label: "按窗口宽度自动" },
+                      { id: "multi", label: "固定多栏并排" },
+                      { id: "list", label: "单栏列表视图" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitem"
+                      data-desk-view-mode={opt.id}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onChangeViewMode(opt.id);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <span>{opt.label}</span>
+                      {viewMode === opt.id && <Check size={12} strokeWidth={2.1} className="text-cta" />}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -406,21 +559,27 @@ export default function CollabDeskBar({
             type="button"
             data-desk-toggle-view="1"
             onClick={onToggleViewMode}
-            title={listMode ? "一键恢复多栏并排协作视图" : "一键切回列表视图（成员关系与在途跨栏消息后台保活不丢失）"}
+            title={
+              listMode
+                ? "仅切回多栏并排布局（成员、输入草稿、权限与在途消息保持不变）"
+                : "仅切换为单栏列表布局（不结束协作，所有成员、输入草稿与在途消息后台保持运行）"
+            }
             className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/80 px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
           >
             <span>{listMode ? "恢复多栏" : "列表视图"}</span>
           </button>
         )}
-        {/* 退出协作桌（保留全部后台运行的会话，结束本轮多栏协作） */}
+        {/* 结束协作（仅解除协作关系回到单栏，保留全部会话在侧栏继续运行，不开新分屏、不停进程） */}
         <button
           type="button"
+          data-desk-exit="1"
           onClick={onExitDesk}
-          aria-label="退出协作桌"
-          title="退出多栏并排，回到单栏视图（所有对话保持打开不关闭）"
-          className="inline-flex size-6 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
+          aria-label="结束协作"
+          title="结束本轮协作关系并回到单栏（所有对话保留在侧栏继续运行，不关闭会话、不停止任务）"
+          className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro text-l3 transition-colors hover:border-warn-bd hover:bg-warn-bg/30 hover:text-warn-text"
         >
-          <X size={13} strokeWidth={1.8} aria-hidden="true" />
+          <X size={11.5} strokeWidth={1.8} aria-hidden="true" />
+          <span>结束协作</span>
         </button>
       </div>
 

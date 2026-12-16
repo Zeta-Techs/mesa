@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Users, X, Zap } from "lucide-react";
 import { Modal } from "./Modal";
+import { IS_WINDOWS } from "../hotkeys";
+import { pathWithin, samePath } from "../path-utils";
 import { useAppStore } from "../store";
 import { buildDeskWorktreeBranch } from "../collab-desk-layout";
 import { deskSlotsToPackDesk, mergePackAndLegacyDeskPresets } from "../space-layout";
@@ -116,10 +118,20 @@ export default function CollabDeskLauncher({
     } else {
       setSlots(buildPresetDeskSlots(usableProfiles, tab === "preset2" ? 2 : 3));
     }
+    const sameProjectTabs =
+      defaultCwd && defaultCwd !== "~"
+        ? openTabs.filter(
+            (t) =>
+              currentPaneIds.includes(t.id) ||
+              (Boolean(t.cwd) &&
+                (samePath(t.cwd!, defaultCwd, IS_WINDOWS) ||
+                  pathWithin(t.cwd!, defaultCwd, IS_WINDOWS))),
+          )
+        : openTabs;
     const seed =
       currentPaneIds.length >= 2
         ? [...currentPaneIds]
-        : openTabs.slice(0, Math.min(3, openTabs.length)).map((t) => t.id);
+        : sameProjectTabs.slice(0, Math.min(3, sameProjectTabs.length)).map((t) => t.id);
     setPickedTabIds(seed);
     return () => {
       alive = false;
@@ -772,6 +784,7 @@ export async function executeDeskLaunch(
       }>,
       mode: DeskMode,
       allowAll: boolean,
+      cwdHint?: string | null,
     ) => void;
     toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
   },
@@ -785,10 +798,7 @@ export async function executeDeskLaunch(
       aliases.push(alias);
       return { tabId: tid, alias, canCommand: idx === 0, branch: null };
     });
-    ctx.setActiveId(ids[0]);
-    ctx.setExtraPaneIds(ids.slice(1));
-    ctx.setFocusedPaneId(ids[0]);
-    ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand);
+    ctx.applyPaneMetaBatch(entries, plan.mode, plan.allowAllCommand, plan.cwd);
     return;
   }
 
@@ -799,15 +809,7 @@ export async function executeDeskLaunch(
     ctx.toast("单模型降级提醒：两席盲审使用同一家 CLI，可在开桌前修改连接与模型。", "warning");
   }
   const now = new Date();
-  const createdIds: string[] = [];
-  const entries: Array<{
-    tabId: string;
-    alias: string;
-    canCommand: boolean;
-    blind?: boolean;
-    branch?: string | null;
-    roleInstruction?: string | null;
-  }> = [];
+  const prepared: Array<{ slot: DeskLaunchSlotDraft; slotCwd: string; slotBranch: string | null }> = [];
   for (let idx = 0; idx < slots.length; idx += 1) {
     const slot = slots[idx]!;
     let slotCwd = plan.cwd || "~";
@@ -833,6 +835,18 @@ export async function executeDeskLaunch(
         // 非 Git 仓库静默留在当前目录
       }
     }
+    prepared.push({ slot, slotCwd, slotBranch });
+  }
+  const createdIds: string[] = [];
+  const entries: Array<{
+    tabId: string;
+    alias: string;
+    canCommand: boolean;
+    blind?: boolean;
+    branch?: string | null;
+    roleInstruction?: string | null;
+  }> = [];
+  for (const { slot, slotCwd, slotBranch } of prepared) {
     const tid = ctx.addTab({
       cwd: slotCwd,
       agentId: slot.agentId,
@@ -855,8 +869,5 @@ export async function executeDeskLaunch(
     });
   }
   ctx.setChatSurfaceForTabs(createdIds);
-  ctx.setActiveId(createdIds[0]);
-  ctx.setExtraPaneIds(createdIds.slice(1));
-  ctx.setFocusedPaneId(createdIds[0]);
-  ctx.applyPaneMetaBatch(entries, plan.mode, blindSlots.length === 0 && plan.allowAllCommand);
+  ctx.applyPaneMetaBatch(entries, plan.mode, blindSlots.length === 0 && plan.allowAllCommand, plan.cwd);
 }

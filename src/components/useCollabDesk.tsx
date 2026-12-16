@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../hotkeys";
-import { classifyCacheImpact, isPendingReviewReadonly, requestDeskTierChange, toggleListVsMultiLayout } from "../space-layout";
+import {
+  buildDeskPaneSnapshots,
+  isDeliveryTargetSessionMatch,
+  type DeskSavedGrant,
+} from "../collab-desk-membership";
+import { classifyCacheImpact, requestDeskTierChange } from "../space-layout";
 import CollabDeskBar, { pendingForTab, questionForTab } from "./CollabDeskBar";
 import CollabDeskPaneHead, { CollabDeskSlimStrip } from "./CollabDeskPaneHead";
 import CollabDeskLauncher, { executeDeskLaunch } from "./CollabDeskLauncher";
 import CollabDeskSummaryModal from "./CollabDeskSummaryModal";
 import { useCollabDeskGrid } from "./useCollabDeskGrid";
+import { useCollabDeskLayout } from "./useCollabDeskLayout";
 import { useCollabDeskMessaging } from "./useCollabDeskMessaging";
 import { useCollabDeskWatchdog } from "./useCollabDeskWatchdog";
 import type { NativePermissionMode, SessionLinkState, TabStatus } from "../pages/TerminalPage";
@@ -18,8 +24,6 @@ import {
   dedupeDeskAlias,
   DEFAULT_DESK_MAX_ROUNDS,
   defaultPaneAlias,
-  detectPaneQuotaBlock,
-  extractLatestAssistantReply,
   formatDeskQuestionForCommander,
   MAX_DESK_PANES,
   type DeskActiveDelivery,
@@ -37,11 +41,12 @@ import {
   equalPaneWeights,
   findPaneListeningPort,
   normalizePaneWeights,
-  savePersistedDeskLayout,
   type DeskPaneGitStat,
   type PersistedDeskLayout,
 } from "../collab-desk-layout";
-import type { PortInfoDto } from "../types";
+import type { CodingOverviewDto, PortInfoDto } from "../types";
+
+const EMPTY_USED_TABS: ReadonlySet<string> = new Set();
 
 interface TabLite {
   id: string;
@@ -56,6 +61,7 @@ interface TabLite {
   nativeMode?: boolean;
   reviewLifecycle?: string | null;
   runId?: string | null;
+  reuseKey?: string | null;
 }
 
 /**
@@ -66,19 +72,22 @@ interface TabLite {
  * - 盯住目标栏回合完成，第一时间抽取真实最终回复并回传 `desk_complete_delivery` 唤醒指挥栏。
  */
 export function useCollabDesk({
+  activeId,
+  focusedId,
   visiblePaneIds,
   tabs,
   statuses,
   sessionByTab,
   activeCwd,
+  codingOverviews = [],
+  rightPaneOpen = false,
+  rightPaneWidth,
   initialPersistedLayout,
   launcherOpen,
   presetRequest,
   onOpenLauncher,
   onCloseLauncher,
   onExitDesk,
-  onSwitchPaneTab,
-  onClosePaneAt,
   onInspectPaneBranch,
   bgPorts = [],
   fsChangeTick = 0,
@@ -95,19 +104,22 @@ export function useCollabDesk({
   prefillToTab,
   toast,
 }: {
+  activeId: string;
+  focusedId: string;
   visiblePaneIds: readonly string[];
   tabs: readonly TabLite[];
   statuses: Record<string, TabStatus>;
   sessionByTab: Record<string, SessionLinkState>;
   activeCwd: string;
+  codingOverviews?: readonly CodingOverviewDto[];
+  rightPaneOpen?: boolean;
+  rightPaneWidth?: number;
   initialPersistedLayout?: PersistedDeskLayout | null;
   launcherOpen: boolean;
   presetRequest?: { preset: SavedDeskPreset; cwd: string } | null;
   onOpenLauncher: () => void;
   onCloseLauncher: () => void;
   onExitDesk: () => void;
-  onSwitchPaneTab: (paneIdx: number, nextTabId: string) => void;
-  onClosePaneAt: (tabId: string) => void;
   onInspectPaneBranch: (tabId: string) => void;
   bgPorts?: readonly PortInfoDto[];
   /** 文件监听/提交后递增，静置协作桌据此顺手刷新 `+增 -删` 徽章而无需定时空跑 */
@@ -135,37 +147,8 @@ export function useCollabDesk({
   prefillToTab: (tabId: string, text: string) => void;
   toast: (msg: string, tone?: "info" | "success" | "warning" | "error") => void;
 }) {
-  // M2b（R08 / R13）：协作桌成员名单与当前屏幕可见栏解耦——切回列表视图绝不失活、不丢成员/指挥权/在途投递
-  const [memberPaneIds, setMemberPaneIds] = useState<string[]>(() =>
-    initialPersistedLayout && initialPersistedLayout.paneIds.length >= 2
-      ? initialPersistedLayout.paneIds
-      : [],
-  );
   const syncRevisionRef = useRef(0);
-  const [grants, setGrants] = useState<Record<string, {
-    deskId: string; generation: number; runId: string | null; revision: number; tier: string;
-  }>>({});
-
-  useEffect(() => {
-    const liveIds = new Set(tabs.map((t) => t.id));
-    setMemberPaneIds((prev) => {
-      const kept = prev.filter((id) => liveIds.has(id));
-      if (visiblePaneIds.length >= 2) {
-        const merged = [...kept];
-        for (const vid of visiblePaneIds) {
-          if (liveIds.has(vid) && !merged.includes(vid)) merged.push(vid);
-        }
-        if (merged.length === prev.length && merged.every((x, i) => x === prev[i])) return prev;
-        return merged;
-      }
-      if (kept.length === prev.length && kept.every((x, i) => x === prev[i])) return prev;
-      return kept;
-    });
-  }, [tabs, visiblePaneIds]);
-
-  const effectiveMembers = memberPaneIds.length >= 2 ? memberPaneIds : visiblePaneIds;
-  const deskActive = effectiveMembers.length >= 2;
-  const listMode = deskActive && visiblePaneIds.length < 2;
+  const [grants, setGrants] = useState<Record<string, DeskSavedGrant>>({});
   const [deskId, setDeskId] = useState(() => `desk-${Date.now()}`);
   const [mode, setMode] = useState<DeskMode>(() => initialPersistedLayout?.mode ?? "confirm");
   const [allowAllCommand, setAllowAllCommand] = useState(
@@ -189,6 +172,46 @@ export function useCollabDesk({
       Math.max(2, visiblePaneIds.length),
     ),
   );
+
+  const {
+    deskState,
+    projection,
+    launchDesk,
+    joinMember,
+    joinSplitTabs,
+    removeMember,
+    exitDeskHard,
+    handleToggleViewMode,
+    handleChangeViewMode,
+    handleSwapPanes,
+    handleRevealHiddenMember,
+  } = useCollabDeskLayout({
+    activeId,
+    focusedId,
+    visiblePaneIds,
+    tabs,
+    statuses,
+    codingOverviews,
+    rightPaneOpen,
+    rightPaneWidth,
+    initialPersistedLayout,
+    mode,
+    allowAllCommand,
+    maxRounds,
+    budgetUsd,
+    paneWeights,
+    paneMeta,
+    setActiveId,
+    setExtraPaneIds,
+    setFocusedPaneId,
+    onExitDesk,
+    toast,
+  });
+
+  const effectiveMembers = deskState.memberPaneIds;
+  const deskActive = projection.deskExists;
+  const inCurrentScope = projection.inCurrentScope;
+  const listMode = deskActive && projection.space.listMode;
   const [zoomedTabId, setZoomedTabId] = useState<string | null>(null);
   const [autoBranches, setAutoBranches] = useState<Record<string, string>>({});
   const [paneStats, setPaneStats] = useState<Record<string, DeskPaneGitStat>>({});
@@ -212,10 +235,13 @@ export function useCollabDesk({
   deskIdRef.current = deskId;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const visiblePaneIdsRef = useRef(effectiveMembers);
-  visiblePaneIdsRef.current = effectiveMembers;
+  const memberPaneIdsRef = useRef(effectiveMembers);
+  memberPaneIdsRef.current = effectiveMembers;
+  const pendingDeliveriesRef = useRef(pendingDeliveries);
+  pendingDeliveriesRef.current = pendingDeliveries;
   const activeDeliveriesRef = useRef(activeDeliveries);
   activeDeliveriesRef.current = activeDeliveries;
+  const paneSnapshotsRef = useRef<DeskPaneSnapshot[]>([]);
   const paneMetaRef = useRef(paneMeta);
   paneMetaRef.current = paneMeta;
   const sessionByTabRef = useRef(sessionByTab);
@@ -229,7 +255,8 @@ export function useCollabDesk({
     deskActive,
     deskIdRef,
     pausedRef,
-    visiblePaneIdsRef,
+    memberPaneIdsRef,
+    paneSnapshotsRef,
     paneMetaRef,
     roleBriefedRef,
     completedIdsRef,
@@ -277,7 +304,6 @@ export function useCollabDesk({
       setZoomedTabId(null);
       briefedKeyRef.current.clear();
       clearReplyBuffers();
-      savePersistedDeskLayout(null);
     }
     prevActiveRef.current = deskActive;
   }, [deskActive, clearReplyBuffers, resetDeliveredReplies]);
@@ -318,30 +344,12 @@ export function useCollabDesk({
     void invoke("desk_clear_interrupted_deliveries", { ids: null }).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!deskActive || listMode) return;
+    if (!deskActive || !inCurrentScope || listMode || visiblePaneIds.length < 2) return;
     setPaneWeights((prev) =>
       prev.length === visiblePaneIds.length ? prev : equalPaneWeights(visiblePaneIds.length),
     );
     setZoomedTabId((cur) => (cur && visiblePaneIds.includes(cur) ? cur : null));
-  }, [deskActive, listMode, visiblePaneIds]);
-
-  // 持久化当前活跃协作桌布局元数据（不含任何密钥或聊天正文），关窗或热重启自动原地复桌
-  useEffect(() => {
-    if (!deskActive || listMode) return;
-    const keptMeta: Record<string, Omit<DeskPaneConfig, "tabId">> = {};
-    for (const tid of visiblePaneIds) {
-      if (paneMeta[tid]) keptMeta[tid] = paneMeta[tid];
-    }
-    savePersistedDeskLayout({
-      paneIds: [...visiblePaneIds],
-      mode,
-      allowAllCommand,
-      maxRounds,
-      budgetUsd,
-      paneWeights: normalizePaneWeights(paneWeights, visiblePaneIds.length),
-      paneMeta: keptMeta,
-    });
-  }, [deskActive, listMode, visiblePaneIds, mode, allowAllCommand, maxRounds, budgetUsd, paneWeights, paneMeta]);
+  }, [deskActive, inCurrentScope, listMode, visiblePaneIds]);
 
   // 栏位集合变化时，为新入桌的栏位补默认昵称与指挥权（左栏默认主指挥），并清掉已离桌目标栏的陈旧派发
   const paneIdsKey = effectiveMembers.join(",");
@@ -396,94 +404,38 @@ export function useCollabDesk({
   }, [deskActive, paneIdsKey]);
 
   const [blindRevealed, setBlindRevealed] = useState(false);
-  const paneSnapshots: DeskPaneSnapshot[] = useMemo(() => {
-    if (!deskActive) return [];
-    const seenAliases: string[] = [];
-    return effectiveMembers.map((tid, idx) => {
-      const tab = tabs.find((x) => x.id === tid);
-      const st = statuses[tid];
-      const sess = sessionByTab[tid];
-      const isRunning = Boolean(st?.running);
-      // 未启动（开局前）优先读 launchPick（在空栏右下角换 Agent / 换模型立刻生效）；
-      // 运行中（中途换模型）优先读实时观测 modelSeen / status.model / launchModel
-      const agentId = isRunning
-        ? (st?.agentId ?? sess?.agentId ?? tab?.initialAgentId ?? "claude-code")
-        : (sess?.launchPick?.agentId ?? sess?.agentId ?? st?.agentId ?? tab?.initialAgentId ?? "claude-code");
-      const meta = paneMeta[tid];
-      const autoAlias = defaultPaneAlias(agentId, st?.title ?? tab?.initialTitle, seenAliases);
-      const alias =
-        !isRunning && !meta?.customAlias && sess?.launchPick?.agentId && sess.launchPick.agentId !== tab?.initialAgentId
-          ? autoAlias
-          : (meta?.alias || autoAlias);
-      seenAliases.push(alias);
-      const model = isRunning
-        ? (st?.modelSeen || st?.model || st?.launchModel || sess?.launchPick?.model || tab?.initialModel || "")
-        : (sess?.launchPick?.model || st?.model || st?.launchModel || tab?.initialModel || "");
-      const cwd = st?.cwd ?? tab?.initialCwd ?? "";
-      const busy = Boolean(
-        st?.attention === "working" ||
-          sess?.pendingReply ||
-          sess?.channel?.turn?.status === "running",
-      );
-      const awaitingConfirm = Boolean(
-        st?.attention === "confirm" ||
-          sess?.channel?.turn?.status === "awaiting_approval",
-      );
-      const branch = meta?.branch ?? autoBranches[tid] ?? null;
-      const reviewReadonly = isPendingReviewReadonly(tab?.reviewLifecycle);
-      const runId = st?.runId ?? tab?.runId ?? null;
-      const generation = st?.startedAt ?? 1;
-      const saved = grants[tid];
-      const grant = saved?.deskId === deskId && saved.generation === generation && saved.runId === runId ? saved : null;
-      const permissionTier =
-        reviewReadonly || tab?.readonly
-          ? "discuss"
-          : (grant?.tier ?? (tab?.permission === "discuss" ? "discuss" : tab?.permissionMode ?? "ask"));
-      const nativeMode = sess?.channel?.kind
-        ? ["acp", "claude-native", "codex", "opencode", "qwen"].includes(sess.channel.kind)
-        : tab?.nativeMode !== false;
-      const isolatedWorktree = Boolean(
-        meta?.branch || (branch && branch.startsWith("desk/")),
-      );
-      const profileId = isRunning
-        ? (st?.profileId || null)
-        : (sess?.launchPick?.profileId || st?.profileId || null);
-      const sessionId = sess?.sessionId ?? st?.sessionId ?? null;
-      const quotaBlocked = detectPaneQuotaBlock({
-        connIssue: sess?.connIssue ?? null,
-        quotaLimitHint: sess?.quotaLimitHint ?? null,
-      });
-      return {
-        tabId: tid,
-        alias,
-        canCommand: !meta?.blind && (meta?.canCommand ?? idx === 0),
-        blindReviewRound: meta?.blind ? deskId : null,
-        blindSubmitted: Boolean(meta?.blind && blindRevealed),
-        agentId,
-        model,
-        effort: sess?.launchPick?.effort ?? tab?.effort ?? null,
-        cwd,
-        branch,
-        permissionTier,
-        nativeMode,
-        isolatedWorktree,
-        profileId,
-        sessionId,
-        quotaBlocked,
-        running: isRunning,
-        busy,
-        awaitingConfirm,
-        lastReply: extractLatestAssistantReply(sess?.conv ?? []),
-        visible: visiblePaneIds.includes(tid),
-        runId,
-        generation,
-        grantRevision: grant?.revision ?? 1,
-        reviewReadonly,
-      };
-    });
-  }, [deskActive, effectiveMembers, visiblePaneIds, tabs, statuses, sessionByTab, paneMeta, autoBranches, deskId, blindRevealed, grants]);
+  const paneSnapshots: DeskPaneSnapshot[] = useMemo(
+    () =>
+      buildDeskPaneSnapshots({
+        deskActive,
+        inCurrentScope,
+        deskId,
+        blindRevealed,
+        memberPaneIds: effectiveMembers,
+        visiblePaneIds,
+        tabs,
+        statuses,
+        sessionByTab,
+        paneMeta,
+        autoBranches,
+        grants,
+      }),
+    [
+      deskActive,
+      inCurrentScope,
+      deskId,
+      blindRevealed,
+      effectiveMembers,
+      visiblePaneIds,
+      tabs,
+      statuses,
+      sessionByTab,
+      paneMeta,
+      autoBranches,
+      grants,
+    ],
+  );
 
-  const paneSnapshotsRef = useRef(paneSnapshots);
   paneSnapshotsRef.current = paneSnapshots;
 
   // 把最新协作桌状态同步给 Rust `desk_broker.rs`：
@@ -635,7 +587,7 @@ export function useCollabDesk({
   // 带有专家团岗位说明的非指挥栏，首次收到用户消息时也附带 1 行岗位职责。
   const wrapOutgoingPrompt = useCallback(
     (tabId: string, rawText: string): string => {
-      if (!deskActive) return rawText;
+      if (!deskActive || !inCurrentScope) return rawText;
       const snaps = paneSnapshotsRef.current;
       const meSnap = snaps.find((p) => p.tabId === tabId);
       if (!meSnap) return rawText;
@@ -667,7 +619,7 @@ export function useCollabDesk({
       if (meta?.roleInstruction) roleBriefedRef.current.add(tabId);
       return `${brief}${rawText}`;
     },
-    [deskActive, deskId, mode, allowAllCommand],
+    [deskActive, inCurrentScope, deskId, mode, allowAllCommand],
   );
 
   const applyPaneMetaBatch = useCallback(
@@ -682,6 +634,7 @@ export function useCollabDesk({
       }>,
       nextMode: DeskMode,
       nextAllowAll: boolean,
+      cwdHint?: string | null,
     ) => {
       setDeskId(`desk-${Date.now()}`);
       setMode(nextMode);
@@ -711,8 +664,12 @@ export function useCollabDesk({
         }
         return next;
       });
+      launchDesk(
+        entries.map((e) => e.tabId),
+        cwdHint ?? activeCwd,
+      );
     },
-    [],
+    [activeCwd, launchDesk],
   );
 
   const renamePane = useCallback(
@@ -754,17 +711,24 @@ export function useCollabDesk({
     setPaused(false);
   }, []);
 
-  // 真在当前协作桌右侧新增一栏独立对话（保留现有各栏完全不动）
+  // 真在当前协作桌显式新增一位成员对话（保留现有各栏与成员完全不动）
   const addOnePane = useCallback(() => {
-    if (visiblePaneIds.length >= MAX_DESK_PANES) return;
+    if (effectiveMembers.length >= MAX_DESK_PANES) return;
     const newId = addTab({
       cwd: activeCwd || "~",
       nativeMode: true,
     });
     setChatSurfaceForTabs([newId]);
-    setExtraPaneIds([...visiblePaneIds.slice(1), newId]);
-    setFocusedPaneId(newId);
-  }, [activeCwd, addTab, setChatSurfaceForTabs, setExtraPaneIds, setFocusedPaneId, visiblePaneIds]);
+    joinMember(newId, activeCwd);
+  }, [activeCwd, addTab, effectiveMembers.length, joinMember, setChatSurfaceForTabs]);
+
+  const handleJoinCurrentTab = useCallback(() => {
+    if (!activeId || effectiveMembers.includes(activeId) || effectiveMembers.length >= MAX_DESK_PANES) {
+      return;
+    }
+    joinMember(activeId, activeCwd);
+    toast("已将当前对话加入协作桌", "success");
+  }, [activeCwd, activeId, effectiveMembers, joinMember, toast]);
 
   const togglePause = useCallback(() => {
     const next = !pausedRef.current;
@@ -779,18 +743,27 @@ export function useCollabDesk({
     }
   }, [clearReplyBuffers]);
 
-  const approveDelivery = useCallback((deliveryId: string, editedMessage?: string) => {
-    void invoke("desk_approve_delivery", {
-      deliveryId,
-      editedMessage: editedMessage ?? null,
-    }).catch((e) => toast(`放行失败：${String(e)}`, "error"));
-  }, [toast]);
-
   const rejectDelivery = useCallback((deliveryId: string) => {
     setPendingDeliveries((prev) => prev.filter((d) => d.deliveryId !== deliveryId));
     setRoundCount((c) => Math.max(0, c - 1));
     void invoke("desk_reject_delivery", { deliveryId, reason: null }).catch(() => {});
   }, []);
+
+  const approveDelivery = useCallback((deliveryId: string, editedMessage?: string) => {
+    const pending = pendingDeliveriesRef.current.find((d) => d.deliveryId === deliveryId);
+    if (pending) {
+      const targetSnap = paneSnapshotsRef.current.find((p) => p.tabId === pending.targetTabId);
+      if (!targetSnap || !isDeliveryTargetSessionMatch(pending, targetSnap)) {
+        rejectDelivery(deliveryId);
+        toast("接收会话已变更运行身份或代次，旧待放行指令已拒绝，请重新派发", "warning");
+        return;
+      }
+    }
+    void invoke("desk_approve_delivery", {
+      deliveryId,
+      editedMessage: editedMessage ?? null,
+    }).catch((e) => toast(`放行失败：${String(e)}`, "error"));
+  }, [rejectDelivery, toast]);
 
   const answerQuestion = useCallback(
     (questionId: string, answer: string) => {
@@ -860,29 +833,6 @@ export function useCollabDesk({
   const handleToggleAllowAll = useCallback(() => {
     if (!paneSnapshotsRef.current.some((pane) => pane.blindReviewRound)) setAllowAllCommand((v) => !v);
   }, []);
-
-  const exitDeskHard = useCallback(() => {
-    setMemberPaneIds([]);
-    onExitDesk();
-  }, [onExitDesk]);
-
-  const handleToggleViewMode = useCallback(() => {
-    const activeTab = visiblePaneIds[0] ?? effectiveMembers[0] ?? "";
-    const currentExtras = visiblePaneIds.slice(1);
-    const res = toggleListVsMultiLayout({
-      memberPaneIds: effectiveMembers,
-      activeId: activeTab,
-      currentExtraPaneIds: currentExtras,
-    });
-    setExtraPaneIds(res.nextExtraPaneIds);
-    setFocusedPaneId(res.nextListMode ? null : activeTab);
-    toast(
-      res.nextListMode
-        ? `已切回列表视图（${res.preservedMembers.length} 位协作桌成员后台保活、在途投递不丢）`
-        : `已恢复多栏协作视图（${res.preservedMembers.length} 位成员）`,
-      "info",
-    );
-  }, [effectiveMembers, visiblePaneIds, setExtraPaneIds, setFocusedPaneId, toast]);
 
   const adjudicatePaneTierChange = useCallback(
     async (tabId: string, requestedTier: string, requestedEffort?: string | null) => {
@@ -979,18 +929,53 @@ export function useCollabDesk({
     renderDividers,
     layoutKeyToken,
   } = useCollabDeskGrid({
-    deskActive,
+    deskActive: deskActive && inCurrentScope,
     visiblePaneIds,
     paneWeights,
     setPaneWeights,
     zoomedTabId,
     setZoomedTabId,
     setFocusedPaneId,
+    onRevealHidden: handleRevealHiddenMember,
   });
 
   const awaitingPanes = useMemo(
     () => paneSnapshots.filter((p) => p.awaitingConfirm).map((p) => ({ tabId: p.tabId, alias: p.alias })),
     [paneSnapshots],
+  );
+
+  const hiddenMemberItems = useMemo(
+    () =>
+      projection.hiddenMemberIds
+        .map((tid) => paneSnapshots.find((p) => p.tabId === tid))
+        .filter((p): p is DeskPaneSnapshot => Boolean(p))
+        .map((p) => ({
+          tabId: p.tabId,
+          alias: p.alias,
+          model: p.model,
+          running: p.running,
+          busy: p.busy,
+          awaitingConfirm: p.awaitingConfirm,
+        })),
+    [projection.hiddenMemberIds, paneSnapshots],
+  );
+
+  const memberTabRows = useMemo(
+    () =>
+      effectiveMembers.map((tid) => {
+        const snap = paneSnapshots.find((p) => p.tabId === tid);
+        const tab = tabs.find((x) => x.id === tid);
+        return {
+          id: tid,
+          title: snap?.alias ?? statuses[tid]?.title ?? tab?.initialTitle ?? "对话",
+        };
+      }),
+    [effectiveMembers, paneSnapshots, statuses, tabs],
+  );
+
+  const focusedSnap = useMemo(
+    () => paneSnapshots.find((p) => p.tabId === focusedId) ?? null,
+    [paneSnapshots, focusedId],
   );
 
   const blindPanes = paneSnapshots.filter((p) => p.blindReviewRound);
@@ -1000,7 +985,7 @@ export function useCollabDesk({
     submitted: Boolean(pane.lastReply && !pane.busy),
     summary: pane.lastReply,
   }));
-  const barNode = (
+  const barNode = inCurrentScope ? (
     <CollabDeskBar
       paneCount={effectiveMembers.length}
       blindEntries={blindEntries}
@@ -1008,7 +993,21 @@ export function useCollabDesk({
       onRevealBlind={() => setBlindRevealed(true)}
       singleModelWarning={blindPanes.length >= 2 && new Set(blindPanes.map((pane) => pane.agentId)).size < 2}
       listMode={listMode}
+      viewMode={deskState.viewMode}
+      hiddenMembers={hiddenMemberItems}
+      canJoinCurrentTab={
+        Boolean(activeId) &&
+        !effectiveMembers.includes(activeId) &&
+        effectiveMembers.length < MAX_DESK_PANES
+      }
+      focusedBusy={Boolean(focusedSnap?.busy)}
       onToggleViewMode={handleToggleViewMode}
+      onChangeViewMode={handleChangeViewMode}
+      onSelectHiddenMember={handleRevealHiddenMember}
+      onJoinCurrentTab={handleJoinCurrentTab}
+      onStopFocusedTask={
+        onInterruptPane && focusedSnap ? () => handleInterruptPane(focusedSnap.tabId) : undefined
+      }
       mode={mode}
       allowAllCommand={allowAllCommand}
       paused={paused}
@@ -1035,7 +1034,7 @@ export function useCollabDesk({
       onOpenSummary={handleOpenSummaryPreview}
       onExitDesk={handleRequestExitDesk}
     />
-  );
+  ) : null;
 
   const launcherNode = (
     <>
@@ -1044,7 +1043,13 @@ export function useCollabDesk({
         defaultCwd={presetRequest?.cwd ?? activeCwd}
         initialPreset={presetRequest?.preset}
         openTabs={openTabRows}
-        currentPaneIds={visiblePaneIds}
+        currentPaneIds={
+          inCurrentScope && effectiveMembers.length >= 2
+            ? effectiveMembers
+            : activeId
+              ? [activeId]
+              : []
+        }
         initialMode={mode}
         initialAllowAll={allowAllCommand}
         onClose={onCloseLauncher}
@@ -1078,16 +1083,19 @@ export function useCollabDesk({
   );
 
   const renderPaneHead = (tabId: string, paneIdx: number, focused: boolean) => {
-    const snap = paneSnapshots[paneIdx];
-    const usedSet = new Set(visiblePaneIds);
+    const snap = paneSnapshots.find((p) => p.tabId === tabId);
     const wd = getPaneWatchdog(tabId, Boolean(snap?.busy), Boolean(snap?.awaitingConfirm));
+    const swapTarget =
+      visiblePaneIds.length >= 2
+        ? visiblePaneIds[paneIdx === 0 ? 1 : paneIdx - 1]
+        : undefined;
     return (
       <CollabDeskPaneHead
         tabId={tabId}
         paneIndex={paneIdx}
         focused={focused}
         alias={snap?.alias ?? (statuses[tabId]?.title || `栏 ${paneIdx + 1}`)}
-        canCommand={snap?.canCommand ?? paneIdx === 0}
+        canCommand={snap?.canCommand ?? false}
         allowAllCommand={allowAllCommand}
         branch={snap?.branch ?? null}
         gitStat={paneStats[tabId] ?? null}
@@ -1100,15 +1108,16 @@ export function useCollabDesk({
         zoomed={zoomedTabId === tabId}
         currentModel={snap?.model ?? ""}
         availableModels={getPaneModels ? getPaneModels(tabId) : []}
-        allTabs={openTabRows}
-        usedTabIds={usedSet}
+        allTabs={memberTabRows}
+        usedTabIds={EMPTY_USED_TABS}
         peers={paneSnapshots
           .filter((p) => p.tabId !== tabId)
           .map((p) => ({ tabId: p.tabId, alias: p.alias }))}
         hasLatestReply={Boolean(snap?.lastReply)}
         pendingDelivery={pendingForTab(pendingDeliveries, tabId)}
         pendingQuestion={questionForTab(openQuestions, tabId)}
-        onSelectTab={(nextId) => onSwitchPaneTab(paneIdx, nextId)}
+        onSelectTab={(nextId) => handleSwapPanes(tabId, nextId)}
+        onSwapPane={swapTarget ? () => handleSwapPanes(tabId, swapTarget) : undefined}
         onRenameAlias={(nextAlias) => renamePane(tabId, nextAlias)}
         onToggleCommand={() => togglePaneCommand(tabId)}
         onToggleZoom={() => toggleZoomPane(tabId)}
@@ -1125,19 +1134,19 @@ export function useCollabDesk({
         }
         onInspectBranch={() => onInspectPaneBranch(tabId)}
         onOpenPort={onOpenPort}
-        onClosePane={() => onClosePaneAt(tabId)}
+        onClosePane={() => removeMember(tabId)}
       />
     );
   };
 
   const renderSlimStrip = (tabId: string, paneIdx: number) => {
-    const snap = paneSnapshots[paneIdx];
+    const snap = paneSnapshots.find((p) => p.tabId === tabId);
     const wd = getPaneWatchdog(tabId, Boolean(snap?.busy), Boolean(snap?.awaitingConfirm));
     return (
       <CollabDeskSlimStrip
         tabId={tabId}
         alias={snap?.alias ?? (statuses[tabId]?.title || `栏 ${paneIdx + 1}`)}
-        canCommand={allowAllCommand || (snap?.canCommand ?? paneIdx === 0)}
+        canCommand={allowAllCommand || (snap?.canCommand ?? false)}
         busy={Boolean(snap?.busy)}
         awaitingConfirm={Boolean(snap?.awaitingConfirm)}
         stalled={wd.stalled}
@@ -1161,6 +1170,11 @@ export function useCollabDesk({
     renderDividers,
     layoutKeyToken,
     memberPaneIds: effectiveMembers,
+    inCurrentScope,
+    removeMember,
+    joinSplitTabs,
+    interruptPane: handleInterruptPane,
+    requestExitDesk: handleRequestExitDesk,
     adjudicatePaneTierChange,
   };
 }

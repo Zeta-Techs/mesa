@@ -19,7 +19,7 @@ export default function CollabDeskSummaryModal({
 }: {
   open: boolean;
   initialMarkdown: string;
-  /** true = 点「退出协作桌」时触发（提供「不保存直接退出」与「保存并退出」）；false = 从顶条 ⋯ 随时打开预览 */
+  /** true = 点「结束协作」时触发（提供「不保存直接退出」与「保存并退出」）；false = 从顶条 ⋯ 随时打开预览 */
   exitMode: boolean;
   saving?: boolean;
   onClose: () => void;

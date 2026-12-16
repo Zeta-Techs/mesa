@@ -209,14 +209,16 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/ChatComparePane.tsx # 聊天层右侧临时「对照」页签与 useChatCompare（2026-12-10 方案 A）：经 compareSlot portal 嵌入统一右栏（按需临时打开、不持久占栏），并排展示选定的 1～N 轮完整问答（复用 ChatMarkdown 保留代码块/表格/公式、支持自由划词复制），提供选轮次多选、一键载入全部已标记、整组/单轮复制、填入主输入框、定位原处与移出对照（tests/chat-outline-ui.test.ts）
   components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
   collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、异步完工自动回信格式化与 90s 卡死检测指纹、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
-  collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌布局元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
-  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与本桌往来记录浮层、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
+  collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌成员与视图偏好元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
+  collab-desk-membership.ts  # 多栏协作桌成员变更与布局变更分离纯逻辑（T15）：成员名单仅由显式动作（开桌、加入对话、分屏组入、移出、结束协作及标签永久关闭）更新，布局动作（列表/多栏切换、调换列序、切入隐藏成员、窗口缩放、切项目）仅改 `viewMode`/`paneOrder`；含项目作用域隔离判定、可见栏与隐藏成员派生、纯粹结束协作状态变换及按 `tabId + runId + generation + grantRevision` 绑定的全桌快照构建与待放行身份校验（tests/research-collab-desk-layout-ui.test.ts）
+  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px，切到其他项目自动隐藏）：展示实时跨栏指挥动态、「另有 N 位」后台运行成员切换菜单、同项目非成员「加入协作」与单栏「停止任务」、列表视图/恢复多栏切换（列表态常显协作进行中与轮次/花费）、派活先放行/自动切换、轮次上限与往来记录浮层、总暂停及独立的「结束协作」（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
-  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
-  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」，内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
+  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、相邻栏位调换位置、单栏忙碌「停止任务」、显式从协作桌移出、一键把最新回复转给同伴栏，以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
+  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」（默认仅预勾当前项目已开对话），内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskSummaryModal.tsx # 多栏协作桌「收桌决策纪要」预览与按需保存弹窗：自动汇总各栏分工、跨栏指令、机械核验结果与改动清单，支持编辑、一键复制与点保存脱敏写入 `.ccode/local/desk-notes/`（tests/collab-desk-ui.test.ts）
-  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` / `desk:question-raised` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
-  components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：按 tabId 查找成员快照渲染栏头与状态竖条、核对待放行接收会话代次、实时同步全桌快照到 Rust `desk_broker.rs`、监听跨栏事件投递真实会话并在完工后回传回复（tests/research-collab-desk-layout-ui.test.ts）
+  components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局及隐藏成员聚焦唤醒子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDeskLayout.ts # 协作桌成员名单与窗口自适应布局同步子 Hook（T15，自 useCollabDesk.tsx 拆出）：接入 computeSpaceLayout 与窗口宽度监听派生可见栏数与「另有 N 位」隐藏成员，维护项目作用域隔离与真实成员持久化，执行纯粹的结束协作、调换列序与显式加入/移出（tests/research-collab-desk-layout-ui.test.ts）
   components/useCollabDeskMessaging.ts # 协作桌跨栏投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
   project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合
@@ -1412,7 +1414,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   drag-drop-arbitration.ts   # 窗口级整窗拖放独占仲裁纯逻辑（T04b，2026-12-15，tests/drag-drop-arbitration.test.ts）：上层大窗打开期间通过 claimExclusiveDragDrop 声明独占其命中区域，ChatSurface / TerminalView / ProjectFilesView / HumanTasksList / PaywallListBody 五处监听经 canHandleDragDrop 统一仲裁，避免大窗拖入 PDF 同时落入底层聊天附件栏
   workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
   host-jobs.ts               # M4a 本机长跑托管协议类型、退出弹窗分列文案与状态徽章/停机守卫纯逻辑（2026-12-15，tests/host-jobs.test.ts）
-  space-layout.ts            # 运行页空间 1/2/3 栏自适应布局、列表↔多栏无损切换（R08/R13）、待评审只读卡（R07）、三级破缓存标注、盲审对照卡与改档原子判定调用（M2b，2026-12-14，tests/space-layout.test.ts）
+  space-layout.ts            # 运行页空间 1/2/3 栏自适应布局（支持 SpaceViewMode auto/list/multi，手动选列表或多栏优先、窗口宽度仅在 auto 决定）、列表↔多栏无损切换（R08/R13）、待评审只读卡（R07）、三级破缓存标注、盲审对照卡与改档原子判定调用（M2b/T15，tests/space-layout.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   research-checks.ts         # 核验清单纯逻辑（research_checks_read 的 DTO、三档分组顺序、按钮文案、位置 / 摘录写法、checkConsultSeed（待你判断一条带进研讨的问题与材料）；不汇总打分，tests/research-checks.test.ts）
   research-report.ts         # 研究报告节抽取/相对路径解析（只认显式报告节，不认 TASK 指令或推断结论）
   research-report-load.ts    # 研究文件读取：readResearchFile（256 KB 预览通道）/ readResearchLedger·saveResearchLedger；loadOutlineCheck / outlineThinWithNotes 给大纲核对取数，loadNotesCheck 给精读核对取数，loadDraftCheck / loadStepMesaChecks 给其余各步 Mesa 核对统一取数

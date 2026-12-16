@@ -104,6 +104,8 @@ export interface DeskPendingDelivery {
   fromAlias: string;
   targetTabId: string;
   targetAlias: string;
+  targetRunId?: string | null;
+  targetGeneration?: number | null;
   message: string;
   scope?: string[];
   verify?: string | null;
@@ -1168,18 +1170,10 @@ export function buildDeskSummaryMarkdown(opts: {
   } else {
     for (const h of opts.history) {
       lines.push(`- **#${h.roundNumber} ${h.fromAlias} → ${h.targetAlias}**（状态：${h.status}）`);
-      if (h.messagePreview?.trim()) {
-        lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
-      }
-      if (h.verdictHeader?.trim()) {
-        lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
-      }
-      if (h.changedFiles?.trim()) {
-        lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
-      }
-      if (h.replyPreview?.trim()) {
-        lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
-      }
+      if (h.messagePreview?.trim()) lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
+      if (h.verdictHeader?.trim()) lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
+      if (h.changedFiles?.trim()) lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
+      if (h.replyPreview?.trim()) lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
     }
   }
 

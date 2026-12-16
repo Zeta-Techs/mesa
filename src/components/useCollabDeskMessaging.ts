@@ -22,6 +22,7 @@ import {
   type DeskActiveDelivery,
   type DeskHistoryEntry,
   type DeskPaneConfig,
+  type DeskPaneSnapshot,
   type DeskPendingDelivery,
   type DeskPendingQuestion,
   type DeskQuestionLateAnswerPayload,
@@ -37,7 +38,8 @@ export function useCollabDeskMessaging({
   deskActive,
   deskIdRef,
   pausedRef,
-  visiblePaneIdsRef,
+  memberPaneIdsRef,
+  paneSnapshotsRef,
   paneMetaRef,
   roleBriefedRef,
   completedIdsRef,
@@ -58,7 +60,8 @@ export function useCollabDeskMessaging({
   deskActive: boolean;
   deskIdRef: MutableRefObject<string>;
   pausedRef: MutableRefObject<boolean>;
-  visiblePaneIdsRef: MutableRefObject<readonly string[]>;
+  memberPaneIdsRef: MutableRefObject<readonly string[]>;
+  paneSnapshotsRef: MutableRefObject<readonly DeskPaneSnapshot[]>;
   paneMetaRef: MutableRefObject<Record<string, Omit<DeskPaneConfig, "tabId">>>;
   roleBriefedRef: MutableRefObject<Set<string>>;
   completedIdsRef: MutableRefObject<Set<string>>;
@@ -173,7 +176,7 @@ export function useCollabDeskMessaging({
       }
       const entry = replyBufferRef.current.get(toTabId);
       if (!entry || entry.items.length === 0) return;
-      if (pausedRef.current || !visiblePaneIdsRef.current.includes(toTabId)) {
+      if (pausedRef.current || !memberPaneIdsRef.current.includes(toTabId)) {
         replyBufferRef.current.delete(toTabId);
         return;
       }
@@ -195,18 +198,25 @@ export function useCollabDeskMessaging({
         }
       });
     },
-    [pausedRef, sendRawRef, sessionByTabRef, statusesRef, toast, visiblePaneIdsRef],
+    [pausedRef, sendRawRef, sessionByTabRef, statusesRef, toast, memberPaneIdsRef],
   );
 
   useEffect(() => {
     if (!deskActive) return;
     const stopPending = safeListen<DeskPendingDelivery>("desk:delivery-pending", (e) => {
       const p = e.payload;
-      setRoundCount((c) => Math.max(c, p.roundNumber));
+      const targetSnap = paneSnapshotsRef.current.find((s) => s.tabId === p.targetTabId);
+      const stamped: DeskPendingDelivery = {
+        ...p,
+        targetRunId: p.targetRunId !== undefined ? p.targetRunId : (targetSnap?.runId ?? null),
+        targetGeneration:
+          p.targetGeneration != null ? p.targetGeneration : (targetSnap?.generation ?? 1),
+      };
+      setRoundCount((c) => Math.max(c, stamped.roundNumber));
       setPendingDeliveries((prev) =>
-        prev.some((x) => x.deliveryId === p.deliveryId) ? prev : [...prev, p],
+        prev.some((x) => x.deliveryId === stamped.deliveryId) ? prev : [...prev, stamped],
       );
-      toast(`「${p.fromAlias}」向「${p.targetAlias}」发来跨栏指令，等待你放行`, "info");
+      toast(`「${stamped.fromAlias}」向「${stamped.targetAlias}」发来跨栏指令，等待你放行`, "info");
     });
     const stopDeliver = safeListen<DeskPendingDelivery>("desk:deliver", (e) => {
       dispatchToTarget(e.payload);
@@ -299,6 +309,7 @@ export function useCollabDeskMessaging({
     deskIdRef,
     dispatchToTarget,
     flushAutoReply,
+    paneSnapshotsRef,
     pausedRef,
     sendRawRef,
     setHistory,

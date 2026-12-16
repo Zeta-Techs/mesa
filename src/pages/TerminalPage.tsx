@@ -102,7 +102,7 @@ import RightPaneTasks, {
   type RightPaneTasksFocus,
 } from "../components/RightPaneTasks";
 import { useCollabDesk } from "../components/useCollabDesk";
-import { MAX_DESK_PANES, sanitizeDeskPaneIds } from "../collab-desk";
+import { sanitizeDeskPaneIds } from "../collab-desk";
 import { findWorktreeForCwd, loadPersistedDeskLayout } from "../collab-desk-layout";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
@@ -996,60 +996,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   /** 并排：树和预览同时显示（没有预览时就是整栏树，并排无从谈起） */
   const filesSideBySide = filesSplit && !!preview;
 
-  /** 标签激活：多栏时点到已在其他栏的标签则直接聚焦或与首栏互换 */
+  /** 标签激活：多栏时点到当前已并排显示的栏位仅移动焦点，不打乱列序 */
   function activateTab(id: string) {
-    if (splitActive && extraPaneIds.includes(id)) {
-      setExtraPaneIds((prev) => prev.map((x) => (x === id ? activeId : x)));
+    if (splitActive && visiblePaneIds.includes(id)) {
+      setFocusedPaneId(id);
+      return;
     }
     setActiveId(id);
     setFocusedPaneId(id);
   }
 
-  /** 分屏 / 协作桌开关：开启时默认并入第一个非活跃标签；已有分屏则退回单栏（所有会话保留不关） */
-  function toggleSplit() {
-    if (splitActive) {
-      setExtraPaneIds([]);
-      setFocusedPaneId(null);
-      return;
-    }
-    const candidate = tabs.find((t) => t.id !== activeId && !t.preview);
-    if (!candidate) {
-      setDeskLauncherOpen(true);
-      return;
-    }
-    setExtraPaneIds([candidate.id]);
-    setFocusedPaneId(activeId);
-  }
-
-  /** 从协作桌 / 分屏收起某一栏（对话标签本身留在侧栏不关闭） */
-  function closePaneAt(tabId: string) {
-    if (!splitActive) return;
-    if (tabId === activeId) {
-      const [nextMain, ...rest] = extraPaneIds.filter((x) => x !== tabId);
-      if (nextMain) setActiveId(nextMain);
-      setExtraPaneIds(rest);
-      setFocusedPaneId(nextMain ?? null);
-      return;
-    }
-    const rest = extraPaneIds.filter((x) => x !== tabId);
-    setExtraPaneIds(rest);
-    if (focusedPaneId === tabId) setFocusedPaneId(activeId);
-  }
-
-  /** 切换某一栏承载的已开对话 */
-  function switchPaneTab(paneIdx: number, nextTabId: string) {
-    if (!nextTabId) return;
-    if (paneIdx === 0) {
-      if (extraPaneIds.includes(nextTabId)) {
-        setExtraPaneIds((prev) => prev.map((x) => (x === nextTabId ? activeId : x)));
-      }
-      setActiveId(nextTabId);
-      setFocusedPaneId(nextTabId);
-      return;
-    }
-    setExtraPaneIds((prev) => prev.map((x, i) => (i === paneIdx - 1 ? nextTabId : x)));
-    setFocusedPaneId(nextTabId);
-  }
+  /** 结束协作或收起分屏的纯粹出口：仅收回额外栏回到单栏，绝不挑新标签开分屏或弹启动器 */
+  const exitCollabSplit = useCallback(() => {
+    setExtraPaneIds([]);
+    setFocusedPaneId(null);
+  }, []);
 
   /** 研讨结论「带回商量」落到终端模式时，等目标标签 PTY 起来再以 bracketed paste 填入终端输入框 */
   const pendingTerminalPasteRef = useRef<{ tabId: string; text: string } | null>(null);
@@ -2913,6 +2874,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   );
 
   const collabDesk = useCollabDesk({
+    activeId,
+    focusedId,
     visiblePaneIds,
     tabs: tabs.map((tab) => {
       const cwd = statuses[tab.id]?.cwd || tab.initialCwd;
@@ -2925,6 +2888,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     statuses,
     sessionByTab,
     activeCwd,
+    codingOverviews,
+    rightPaneOpen: rightOpen,
+    rightPaneWidth: layout.right,
     initialPersistedLayout: initialState.deskLayout,
     launcherOpen: deskLauncherOpen,
     presetRequest: deskPresetReq,
@@ -2933,9 +2899,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       setDeskLauncherOpen(false);
       useAppStore.getState().setDeskPresetReq(null);
     },
-    onExitDesk: toggleSplit,
-    onSwitchPaneTab: switchPaneTab,
-    onClosePaneAt: closePaneAt,
+    onExitDesk: exitCollabSplit,
     onInspectPaneBranch: (tabId) => {
       setFocusedPaneId(tabId);
       openRightModule("git");
@@ -3542,12 +3506,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (pt.split && prevActiveId && tabId && prevActiveId !== tabId) {
         const splitTargetId = tabId;
         setActiveId(prevActiveId);
-        setExtraPaneIds((prev) =>
-          prev.includes(splitTargetId) || prev.length >= MAX_DESK_PANES - 1
-            ? prev
-            : [...prev, splitTargetId],
-        );
-        setFocusedPaneId(splitTargetId);
+        collabDesk.joinSplitTabs(prevActiveId, splitTargetId);
       } else if (pt.background && prevActiveId && tabId && prevActiveId !== tabId) {
         setActiveId(prevActiveId);
       } else if (pt.resumeLazy && prevActiveId && prevActiveId !== tabId) {
@@ -4520,6 +4479,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           (x) =>
             x !== activeId &&
             !extraPaneIds.includes(x) &&
+            !collabDesk.memberPaneIds.includes(x) &&
             isThrowawayTab(
               tabs.find((t) => t.id === x) ?? {},
               statusesRef.current[x],
@@ -4541,6 +4501,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     } else if (
       tab &&
       !extraPaneIds.includes(id) &&
+      !collabDesk.memberPaneIds.includes(id) &&
       !draftByTabRef.current[id] &&
       isExitedAgentTab(tab, statusesRef.current[id]) &&
       Date.now() - (exitedSinceRef.current[id] ?? Date.now()) >= EXITED_GRACE_MS
@@ -5083,18 +5044,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 ]
               : []),
             {
-              label: splitActive ? "重新配置协作桌…" : "多栏协作桌…",
+              label: collabDesk.inCurrentScope ? "重新配置协作桌…" : "多栏协作桌…",
               icon: Columns3,
               title: "并排开 2～3 个完整独立对话（各自完整输入框）并支持跨栏指挥",
               onSelect: () => setDeskLauncherOpen(true),
             },
-            ...(splitActive
+            ...(collabDesk.inCurrentScope
               ? [
                   {
-                    label: "退出协作桌",
+                    label: "结束协作",
                     icon: Columns2,
-                    title: "回到单段对话视图（所有对话保持打开）",
-                    onSelect: toggleSplit,
+                    title: "结束本轮协作关系并回到单栏（所有对话保留在侧栏继续运行）",
+                    onSelect: () => collabDesk.requestExitDesk(),
                   },
                 ]
               : []),
@@ -5192,15 +5153,15 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   setHeadMenu(null);
                   setDeskLauncherOpen(true);
                 }}
-                aria-pressed={splitActive}
+                aria-pressed={collabDesk.inCurrentScope}
                 title={
-                  splitActive
-                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏 / 建议上限 ${computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes} 栏）· 点击加栏或调整配置`
+                  collabDesk.inCurrentScope
+                    ? `多栏协作桌（当前可见 ${visiblePaneIds.length} 栏 / 共 ${collabDesk.memberPaneIds.length} 位成员 / 建议上限 ${computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes} 栏）· 点击加栏或调整配置`
                     : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
                 }
                 aria-label="多栏协作桌"
                 className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  splitActive ? "bg-seg-sel text-cta" : "text-l2 hover:bg-hover hover:text-l1"
+                  collabDesk.inCurrentScope ? "bg-seg-sel text-cta" : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
                 <Columns3 size={15} strokeWidth={1.6} aria-hidden="true" />
@@ -5717,7 +5678,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAnswerTrust={(accept) => {
                           tabActionsRef.current.get(t.id)?.answerTrust(accept);
                         }}
-                        onInterrupt={() => chatInterrupt(t.id)}
+                        onInterrupt={() =>
+                          collabDesk.memberPaneIds.includes(t.id)
+                            ? collabDesk.interruptPane(t.id)
+                            : chatInterrupt(t.id)
+                        }
                         onSendNow={(keys) => tabActionsRef.current.get(t.id)?.writePty(keys)}
                         acpQueue={sessionByTab[t.id]?.acpQueue ?? null}
                         checkpoints={sessionByTab[t.id]?.checkpoints ?? null}
@@ -6561,7 +6526,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               for (const pid of visiblePaneIds) {
                 const pCwd = statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd;
                 if (pCwd && pathWithin(pCwd, wtPath)) {
-                  if (splitActive) closePaneAt(pid);
+                  if (collabDesk.memberPaneIds.includes(pid)) collabDesk.removeMember(pid);
                   setTabs((prev) => prev.map((x) => (x.id === pid ? { ...x, initialCwd: repoPath } : x)));
                 }
               }

@@ -47,12 +47,15 @@ import {
 } from "../src/collab-desk-layout.ts";
 import type { CodingOverviewDto, PortInfoDto, Profile } from "../src/types.ts";
 
-test("协作桌三条退出路径均清空成员并调用外部退出回调", () => {
-  const source = readFileSync(new URL("../src/components/useCollabDesk.tsx", import.meta.url), "utf8");
-  assert.match(source, /const exitDeskHard = useCallback\(\(\) => \{\s*setMemberPaneIds\(\[\]\);\s*onExitDesk\(\);\s*\}, \[onExitDesk\]\);/);
-  assert.match(source, /if \(history\.length === 0\) \{\s*exitDeskHard\(\);/);
-  assert.match(source, /if \(shouldExit\) exitDeskHard\(\);/);
-  assert.match(source, /onExitWithoutSave=\{\(\) => \{\s*setSummaryModal\([^;]+\);\s*exitDeskHard\(\);/);
+test("协作桌三条退出路径均清空成员并调用纯粹退出回调（不走 toggleSplit）", () => {
+  const deskSource = readFileSync(new URL("../src/components/useCollabDesk.tsx", import.meta.url), "utf8");
+  const layoutSource = readFileSync(new URL("../src/components/useCollabDeskLayout.ts", import.meta.url), "utf8");
+  const pageSource = readFileSync(new URL("../src/pages/TerminalPage.tsx", import.meta.url), "utf8");
+  assert.match(layoutSource, /const exitDeskHard = useCallback\(\(\) => \{[\s\S]*?computeExitDeskOutcome[\s\S]*?setDeskState\(outcome\.nextState\);[\s\S]*?onExitDesk\(\);\s*\},/);
+  assert.match(deskSource, /if \(history\.length === 0\) \{\s*exitDeskHard\(\);/);
+  assert.match(deskSource, /if \(shouldExit\) exitDeskHard\(\);/);
+  assert.match(deskSource, /onExitWithoutSave=\{\(\) => \{\s*setSummaryModal\([^;]+\);\s*exitDeskHard\(\);/);
+  assert.match(pageSource, /onExitDesk:\s*exitCollabSplit/);
 });
 
 const PANES: DeskPaneSnapshot[] = [
