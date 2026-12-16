@@ -124,6 +124,12 @@ function receiptBadgeLabel(entry: MainChatReceiptDto): string {
       return entry.title.includes("已停止") ? "已停止" : "失败";
     case "unknown_status":
       return "状态未知 · 可核对";
+    case "adopted":
+      return "已保存";
+    case "adopt_partial":
+      return "登记未完";
+    case "adopt_failed":
+      return "未保存";
     default:
       return "状态更新";
   }
@@ -134,11 +140,14 @@ function receiptBadgeTone(kind: MainChatReceiptKind): string {
     case "awaiting_answer":
     case "conflict":
     case "unknown_status":
+    case "adopt_partial":
       return "bg-warn-bg/45 text-warn-text";
     case "completed":
     case "review_ready":
+    case "adopted":
       return "bg-ok-bg/40 text-ok-text";
     case "failed":
+    case "adopt_failed":
       return "bg-err-bg/45 text-err-text";
     default:
       return "bg-inset text-l3";
@@ -399,6 +408,7 @@ export default function MainChatReceiptCards({
         ptyAliveByRunId,
         hasTaskMdByWsId,
         observedUnmergedWsIds: observedUnmergedRef.current,
+        existingReceipts: persisted,
         isWindows: IS_WINDOWS,
       });
 
@@ -761,7 +771,12 @@ export default function MainChatReceiptCards({
         handleJumpToSource(entry);
         return;
       }
-      if (entry.kind === "review_ready" && entry.worktreePath) {
+      if (
+        (entry.kind === "review_ready" ||
+          entry.kind === "adopt_partial" ||
+          entry.kind === "adopt_failed") &&
+        entry.worktreePath
+      ) {
         useAppStore.getState().setWorkspaceReviewRequest({
           worktreePath: entry.worktreePath,
           runId: entry.runId ?? null,
@@ -811,7 +826,12 @@ export default function MainChatReceiptCards({
       case "unknown_status":
         return verifyingSeq === entry.seq ? "核对中…" : "核对";
       case "completed":
+      case "adopted":
         return "查看结果";
+      case "adopt_partial":
+        return "去补记验收";
+      case "adopt_failed":
+        return "去审阅处理";
       case "failed":
         return "查看任务";
       default:
@@ -900,7 +920,9 @@ export default function MainChatReceiptCards({
                       data-receipt-badge="1"
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium ${receiptBadgeTone(entry.kind)}`}
                     >
-                      {entry.kind === "completed" || entry.kind === "review_ready" ? (
+                      {entry.kind === "completed" ||
+                      entry.kind === "review_ready" ||
+                      entry.kind === "adopted" ? (
                         <CheckCircle2 size={11} aria-hidden="true" />
                       ) : entry.kind === "awaiting_answer" ? (
                         <HelpCircle size={11} aria-hidden="true" />
@@ -924,6 +946,7 @@ export default function MainChatReceiptCards({
                       className={
                         entry.kind === "awaiting_answer" ||
                         entry.kind === "review_ready" ||
+                        entry.kind === "adopt_partial" ||
                         entry.kind === "conflict" ||
                         entry.kind === "unknown_status"
                           ? compactPrimaryActionClass

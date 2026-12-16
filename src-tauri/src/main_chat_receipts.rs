@@ -15,9 +15,12 @@ use std::path::{Component, Path, PathBuf};
 use crate::sessions;
 
 const MAIN_CHAT_RECEIPTS_REL: &str = ".ccode/local/main-chat-receipts.json";
+const ADOPTION_INVITES_REL: &str = ".ccode/local/adoption-invites.json";
 
 /// 每个项目回执台账保留的最近条目数硬上限。
 pub const MAX_MAIN_CHAT_RECEIPTS: usize = 200;
+/// 每个项目保留的采纳与下一步邀请记录硬上限。
+const MAX_ADOPTION_INVITES: usize = 64;
 /// 额外保留最近已见幂等键环大小，防止超过 200 条后旧事件重推再次入账。
 const MAX_SEEN_IDEMPOTENCY_KEYS: usize = 512;
 /// 单次附带给模型的 `〔Mesa 状态〕` 增量文字字节上限（UTF-8 字符边界安全截断）。
@@ -34,9 +37,14 @@ const ALLOWED_RECEIPT_KINDS: &[&str] = &[
     "failed",
     "conflict",
     "unknown_status",
+    "adopted",
+    "adopt_partial",
+    "adopt_failed",
 ];
 
 const ALLOWED_SOURCE_KINDS: &[&str] = &["task_block", "checklist", "workspace", "help"];
+const ALLOWED_ADOPTION_FACT_KINDS: &[&str] = &["search", "artifacts"];
+const ALLOWED_ADOPTION_HANDLED_ACTIONS: &[&str] = &["discuss", "kickoff", "later"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +245,9 @@ fn receipt_kind_tag<'a>(kind: &'a str, title: &str) -> &'a str {
         }
         "conflict" => "有冲突",
         "unknown_status" => "状态未知",
+        "adopted" => "已保存",
+        "adopt_partial" => "登记未完",
+        "adopt_failed" => "未保存",
         _ => "进展",
     }
 }
@@ -526,6 +537,348 @@ pub async fn main_chat_state_delta(
     })
     .await
     .map_err(|e| format!("生成主对话状态增量失败: {e}"))?
+}
+
+// ===== T13 采纳成功正式版本与 S11 下一步邀请持久化（.ccode/local/adoption-invites.json） =====
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptionSavedFactsDto {
+    pub kind: String,
+    #[serde(default)]
+    pub included_count: Option<u64>,
+    #[serde(default)]
+    pub fulltext_count: Option<u64>,
+    #[serde(default)]
+    pub abstract_only_count: Option<u64>,
+    #[serde(default)]
+    pub missing_fulltext_count: Option<u64>,
+    #[serde(default)]
+    pub abstract_only_titles: Vec<String>,
+    #[serde(default)]
+    pub artifact_facts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptionInviteInputDto {
+    pub invite_id: String,
+    pub version_id: String,
+    #[serde(default)]
+    pub version_number: Option<u32>,
+    #[serde(default)]
+    pub saved_at: Option<String>,
+    pub saved_step_name: String,
+    #[serde(default)]
+    pub saved_workspace_name: Option<String>,
+    #[serde(default)]
+    pub next_step_name: Option<String>,
+    #[serde(default)]
+    pub next_workspace_name: Option<String>,
+    pub facts: AdoptionSavedFactsDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptionInviteDto {
+    pub invite_id: String,
+    pub version_id: String,
+    #[serde(default)]
+    pub version_number: Option<u32>,
+    pub saved_at: String,
+    pub saved_step_name: String,
+    #[serde(default)]
+    pub saved_workspace_name: Option<String>,
+    #[serde(default)]
+    pub next_step_name: Option<String>,
+    #[serde(default)]
+    pub next_workspace_name: Option<String>,
+    pub facts: AdoptionSavedFactsDto,
+    #[serde(default)]
+    pub handled_action: Option<String>,
+    #[serde(default)]
+    pub handled_at: Option<String>,
+}
+
+impl AdoptionInviteDto {
+    pub(crate) fn formal_result_version(&self) -> String {
+        match self.version_number.filter(|v| *v >= 1) {
+            Some(v) => format!("v{v} · {}", self.version_id),
+            None => self.version_id.clone(),
+        }
+    }
+
+    pub(crate) fn format_upstream_scope(&self) -> String {
+        if self.facts.kind == "search" && self.facts.included_count.unwrap_or(0) > 0 {
+            let inc = self.facts.included_count.unwrap_or(0);
+            let ft = self.facts.fulltext_count.unwrap_or(0);
+            let abs = self.facts.abstract_only_count.unwrap_or(0);
+            let mut scope = format!("正式版本已保存：纳入 {inc} 篇，其中 {ft} 篇有全文");
+            if abs > 0 {
+                scope.push_str(&format!(
+                    "、{abs} 篇仅摘要；以下 {abs} 篇只有摘要，只能引用摘要层面的结论"
+                ));
+                if !self.facts.abstract_only_titles.is_empty() {
+                    scope.push_str(&format!("（{}）", self.facts.abstract_only_titles.join("；")));
+                }
+            }
+            return scope;
+        }
+        if !self.facts.artifact_facts.is_empty() {
+            return format!("正式版本已保存：{}", self.facts.artifact_facts.join("；"));
+        }
+        "正式版本已保存进项目".into()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdoptionInviteLedgerFile {
+    #[serde(default)]
+    entries: Vec<AdoptionInviteDto>,
+}
+
+fn read_invites_at(root: &Path) -> Result<AdoptionInviteLedgerFile, String> {
+    ensure_no_symlink_along(root, ADOPTION_INVITES_REL)?;
+    let path = root.join(ADOPTION_INVITES_REL);
+    if !path.exists() {
+        return Ok(AdoptionInviteLedgerFile::default());
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("读取下一步邀请记录失败: {e}"))?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(AdoptionInviteLedgerFile::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("解析下一步邀请记录失败: {e}"))
+}
+
+fn write_invites_at(root: &Path, ledger: &AdoptionInviteLedgerFile) -> Result<(), String> {
+    ensure_no_symlink_along(root, ADOPTION_INVITES_REL)?;
+    let path = root.join(ADOPTION_INVITES_REL);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建下一步邀请记录目录失败: {e}"))?;
+    }
+    let body = serde_json::to_string_pretty(ledger).map_err(|e| e.to_string())?;
+    crate::profiles::atomic_write(&path, &body)
+}
+
+fn redact_invite_dto(entry: &AdoptionInviteDto) -> AdoptionInviteDto {
+    let mut out = entry.clone();
+    out.saved_step_name = sessions::redact_sensitive_text(&out.saved_step_name);
+    out.next_step_name = out
+        .next_step_name
+        .as_deref()
+        .map(sessions::redact_sensitive_text);
+    out.facts.abstract_only_titles = out
+        .facts
+        .abstract_only_titles
+        .iter()
+        .map(|t| sessions::redact_sensitive_text(t))
+        .collect();
+    out.facts.artifact_facts = out
+        .facts
+        .artifact_facts
+        .iter()
+        .map(|t| sessions::redact_sensitive_text(t))
+        .collect();
+    out
+}
+
+pub(crate) fn record_adoption_invite_at(
+    root: &Path,
+    raw: AdoptionInviteInputDto,
+) -> Result<AdoptionInviteDto, String> {
+    let invite_id = raw.invite_id.trim().to_string();
+    if invite_id.is_empty() {
+        return Err("下一步邀请标识不能为空".into());
+    }
+    let version_id = raw.version_id.trim().to_string();
+    if version_id.is_empty() {
+        return Err("正式版本号不能为空".into());
+    }
+    let saved_step_name = raw.saved_step_name.trim().to_string();
+    if saved_step_name.is_empty() {
+        return Err("已保存步骤名不能为空".into());
+    }
+    let fact_kind = raw.facts.kind.trim();
+    if !ALLOWED_ADOPTION_FACT_KINDS.contains(&fact_kind) {
+        return Err(format!("不支持的成果事实类型: {fact_kind}"));
+    }
+
+    let _guard = crate::projects::project_config_lock(root)?;
+    let mut ledger = read_invites_at(root)?;
+    if let Some(existing) = ledger.entries.iter().find(|e| e.invite_id == invite_id) {
+        return Ok(redact_invite_dto(existing));
+    }
+
+    let now = sessions::now_iso();
+    let saved_at = raw
+        .saved_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or(now);
+
+    let entry = AdoptionInviteDto {
+        invite_id,
+        version_id,
+        version_number: raw.version_number.filter(|v| *v >= 1),
+        saved_at,
+        saved_step_name: sessions::redact_sensitive_text(&saved_step_name),
+        saved_workspace_name: raw
+            .saved_workspace_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        next_step_name: raw
+            .next_step_name
+            .map(|s| sessions::redact_sensitive_text(s.trim()))
+            .filter(|s| !s.is_empty()),
+        next_workspace_name: raw
+            .next_workspace_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        facts: AdoptionSavedFactsDto {
+            kind: fact_kind.to_string(),
+            included_count: raw.facts.included_count,
+            fulltext_count: raw.facts.fulltext_count,
+            abstract_only_count: raw.facts.abstract_only_count,
+            missing_fulltext_count: raw.facts.missing_fulltext_count,
+            abstract_only_titles: raw
+                .facts
+                .abstract_only_titles
+                .into_iter()
+                .map(|t| sessions::redact_sensitive_text(t.trim()))
+                .filter(|t| !t.is_empty())
+                .collect(),
+            artifact_facts: raw
+                .facts
+                .artifact_facts
+                .into_iter()
+                .map(|t| sessions::redact_sensitive_text(t.trim()))
+                .filter(|t| !t.is_empty())
+                .collect(),
+        },
+        handled_action: None,
+        handled_at: None,
+    };
+
+    ledger.entries.push(entry.clone());
+    if ledger.entries.len() > MAX_ADOPTION_INVITES {
+        let drop_count = ledger.entries.len() - MAX_ADOPTION_INVITES;
+        ledger.entries.drain(0..drop_count);
+    }
+    write_invites_at(root, &ledger)?;
+    Ok(redact_invite_dto(&entry))
+}
+
+pub(crate) fn get_active_adoption_invite_at(
+    root: &Path,
+) -> Result<Option<AdoptionInviteDto>, String> {
+    let _guard = crate::projects::project_config_lock(root)?;
+    let ledger = read_invites_at(root)?;
+    let Some(latest) = ledger.entries.last() else {
+        return Ok(None);
+    };
+    if latest
+        .next_step_name
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        && latest.handled_action.is_none()
+    {
+        Ok(Some(redact_invite_dto(latest)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) fn resolve_adoption_invite_at(
+    root: &Path,
+    invite_id: &str,
+    action: &str,
+) -> Result<Option<AdoptionInviteDto>, String> {
+    let clean_id = invite_id.trim();
+    if clean_id.is_empty() {
+        return Err("下一步邀请标识不能为空".into());
+    }
+    let clean_action = action.trim();
+    if !ALLOWED_ADOPTION_HANDLED_ACTIONS.contains(&clean_action) {
+        return Err(format!("不支持的邀请处理动作: {clean_action}"));
+    }
+    let _guard = crate::projects::project_config_lock(root)?;
+    let mut ledger = read_invites_at(root)?;
+    let Some(entry) = ledger
+        .entries
+        .iter_mut()
+        .rev()
+        .find(|e| e.invite_id == clean_id)
+    else {
+        return Ok(None);
+    };
+    if entry.handled_action.is_none() {
+        entry.handled_action = Some(clean_action.to_string());
+        entry.handled_at = Some(sessions::now_iso());
+        let cloned = redact_invite_dto(entry);
+        write_invites_at(root, &ledger)?;
+        return Ok(Some(cloned));
+    }
+    Ok(Some(redact_invite_dto(entry)))
+}
+
+pub(crate) fn latest_adoption_for_step_at(
+    root: &Path,
+    step_name: &str,
+    workspace_name: &str,
+) -> Option<AdoptionInviteDto> {
+    let ledger = read_invites_at(root).ok()?;
+    ledger
+        .entries
+        .iter()
+        .rev()
+        .find(|e| {
+            e.saved_step_name == step_name
+                || (!workspace_name.is_empty()
+                    && e.saved_workspace_name.as_deref() == Some(workspace_name))
+        })
+        .map(redact_invite_dto)
+}
+
+#[tauri::command]
+pub async fn record_adoption_invite(
+    project_root: String,
+    invite: AdoptionInviteInputDto,
+) -> Result<AdoptionInviteDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = resolve_project_root(&project_root)?;
+        record_adoption_invite_at(&root, invite)
+    })
+    .await
+    .map_err(|e| format!("记录下一步邀请失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_active_adoption_invite(
+    project_root: String,
+) -> Result<Option<AdoptionInviteDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = resolve_project_root(&project_root)?;
+        get_active_adoption_invite_at(&root)
+    })
+    .await
+    .map_err(|e| format!("读取下一步邀请失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn resolve_adoption_invite(
+    project_root: String,
+    invite_id: String,
+    action: String,
+) -> Result<Option<AdoptionInviteDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = resolve_project_root(&project_root)?;
+        resolve_adoption_invite_at(&root, &invite_id, &action)
+    })
+    .await
+    .map_err(|e| format!("更新下一步邀请处理状态失败: {e}"))?
 }
 
 #[cfg(test)]
@@ -838,6 +1191,113 @@ mod tests {
             mesa_session_parse::strip_mesa_launch_pack(&composed),
             "请先帮我核对文献精读的状态"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t13_adoption_receipt_kinds_and_persistent_invite_lifecycle() {
+        let dir = temp_project_dir("t13-adopt");
+        let added = record_main_chat_receipts_at(
+            &dir,
+            vec![
+                sample_input(
+                    "proj::ws:lit-search::adopt_failed::fail:verify_blocked:t1",
+                    "adopt_failed",
+                    "文献检索",
+                    "「文献检索」未保存进项目（核验阻断）",
+                    "候选存在阻塞项，未写入项目",
+                ),
+                sample_input(
+                    "proj::ws:lit-search::adopt_partial::partial:abc12345:ledger",
+                    "adopt_partial",
+                    "文献检索",
+                    "「文献检索」文件已进入项目，验收记录未写下",
+                    "Git 已合入，验收台账未写下，可点击补记验收记录重试",
+                ),
+                sample_input(
+                    "proj::ws:lit-search::adopted::ver:abc12345",
+                    "adopted",
+                    "文献检索",
+                    "「文献检索」已保存 · v2 · abc12345",
+                    "纳入 104 篇，其中 102 篇有全文、2 篇仅摘要",
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(added.len(), 3);
+        let delta = main_chat_state_delta_at(&dir, None).unwrap();
+        assert!(delta.text.contains("[未保存]"), "{}", delta.text);
+        assert!(delta.text.contains("[登记未完]"), "{}", delta.text);
+        assert!(delta.text.contains("[已保存]"), "{}", delta.text);
+
+        let inv = record_adoption_invite_at(
+            &dir,
+            AdoptionInviteInputDto {
+                invite_id: "文献检索::abc1234567890".into(),
+                version_id: "abc1234567890".into(),
+                version_number: Some(2),
+                saved_at: Some("2026-12-16T07:00:00Z".into()),
+                saved_step_name: "文献检索".into(),
+                saved_workspace_name: Some("lit-search".into()),
+                next_step_name: Some("文献精读".into()),
+                next_workspace_name: Some("lit-notes".into()),
+                facts: AdoptionSavedFactsDto {
+                    kind: "search".into(),
+                    included_count: Some(104),
+                    fulltext_count: Some(102),
+                    abstract_only_count: Some(2),
+                    missing_fulltext_count: Some(0),
+                    abstract_only_titles: vec![
+                        "Operando NiFe LDH durability".into(),
+                        "Industrial alkaline HER degradation".into(),
+                    ],
+                    artifact_facts: Vec::new(),
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(inv.formal_result_version(), "v2 · abc1234567890");
+        assert!(inv.format_upstream_scope().contains("只能引用摘要层面的结论"));
+
+        // 关窗重开（重新读取磁盘）：邀请仍在且内容一致
+        let active = get_active_adoption_invite_at(&dir).unwrap().unwrap();
+        assert_eq!(active.invite_id, "文献检索::abc1234567890");
+        assert_eq!(active.facts.included_count, Some(104));
+        assert_eq!(active.facts.abstract_only_titles.len(), 2);
+
+        // 用户点「稍后」标记已处理后，再次读取不再弹出；重复记录同一 invite_id 也不重置已处理状态
+        let resolved = resolve_adoption_invite_at(&dir, &active.invite_id, "later")
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.handled_action.as_deref(), Some("later"));
+        assert!(get_active_adoption_invite_at(&dir).unwrap().is_none());
+
+        let replay = record_adoption_invite_at(
+            &dir,
+            AdoptionInviteInputDto {
+                invite_id: "文献检索::abc1234567890".into(),
+                version_id: "abc1234567890".into(),
+                version_number: Some(2),
+                saved_at: Some("2026-12-16T07:00:00Z".into()),
+                saved_step_name: "文献检索".into(),
+                saved_workspace_name: Some("lit-search".into()),
+                next_step_name: Some("文献精读".into()),
+                next_workspace_name: Some("lit-notes".into()),
+                facts: AdoptionSavedFactsDto {
+                    kind: "search".into(),
+                    included_count: Some(104),
+                    fulltext_count: Some(102),
+                    abstract_only_count: Some(2),
+                    missing_fulltext_count: Some(0),
+                    abstract_only_titles: Vec::new(),
+                    artifact_facts: Vec::new(),
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(replay.handled_action.as_deref(), Some("later"));
+        assert!(get_active_adoption_invite_at(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

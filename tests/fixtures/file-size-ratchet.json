@@ -85,7 +85,7 @@
     "src/components/StepFlow.tsx": 5550,
     "src/components/TaskCardsSection.tsx": 2750,
     "src/components/TerminalStatusBar.tsx": 3000,
-    "src/components/WorkspaceReviewView.tsx": 4300,
+    "src/components/WorkspaceReviewView.tsx": 4250,
     "src/im-bridge.ts": 3000,
     "src/live-reply.ts": 3000,
     "src/pages/McpPage.tsx": 3000,

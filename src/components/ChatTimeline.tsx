@@ -16,6 +16,7 @@ import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
 import { InlineTaskBlocksHost } from "./InlineTaskBlock";
 import { ResearchKickoffStatusCards } from "./KickoffHost";
+import MainChatAdoptionInviteCard from "./MainChatAdoptionInviteCard";
 import MainChatReceiptCards from "./MainChatReceiptCards";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -359,12 +360,14 @@ export default function ChatTimeline({
   const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
   const [inlineTasksActive, setInlineTasksActive] = useState(false);
   const [receiptCardsActive, setReceiptCardsActive] = useState(false);
+  const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
   const emptyHasCard =
     showOverviewCard ||
     researchStartActive ||
     kickoffCardsActive ||
     inlineTasksActive ||
-    receiptCardsActive;
+    receiptCardsActive ||
+    adoptionInviteActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -411,6 +414,14 @@ export default function ChatTimeline({
         reuseKey={reuseKey}
         active={active}
         onActiveChange={setReceiptCardsActive}
+      />
+      <MainChatAdoptionInviteCard
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onSeedInsert={onSeedInsert}
+        onActiveChange={setAdoptionInviteActive}
       />
       <div
         ref={scrollRef}

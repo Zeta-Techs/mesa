@@ -816,46 +816,99 @@ fn upstream_acceptances_at(
         .position(|s| s.name == step_name)
         .ok_or("步骤不存在")?;
     let records = load_acceptances(root)?;
+    let merge_logs = crate::projects::read_acceptance_log_at(root);
     let mut out = Vec::new();
     for step in &cfg.steps[..index] {
-        let Some(record) = records.iter().rev().find(|r| r.step_name == step.name) else {
-            continue;
-        };
-        let mut changed_files = Vec::new();
-        let mut bytes = 0u64;
-        if record.files.len() > 200 {
-            return Err("上游验收文件超过核验预算".into());
-        }
-        for file in &record.files {
-            let relative = file.path.replace('\\', "/");
-            let safe = !Path::new(&relative).is_absolute()
-                && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
-            let matches = safe
-                && crate::paths::canonicalize_plain(&root.join(&relative))
-                    .ok()
-                    .filter(|p| crate::paths::path_within_path(p, root))
-                    .filter(|p| {
-                        fs::metadata(p).is_ok_and(|m| {
-                            bytes = bytes.saturating_add(m.len());
-                            m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
-                        })
-                    })
-                    .and_then(|p| sha256_file(&p).ok())
-                    .is_some_and(|revision| revision == file.revision);
-            if !matches {
-                changed_files.push(file.path.clone());
+        let latest_invite = crate::main_chat_receipts::latest_adoption_for_step_at(
+            root,
+            &step.name,
+            &step.workspace_name,
+        );
+        if let Some(record) = records.iter().rev().find(|r| r.step_name == step.name) {
+            let mut changed_files = Vec::new();
+            let mut bytes = 0u64;
+            if record.files.len() > 200 {
+                return Err("上游验收文件超过核验预算".into());
             }
+            for file in &record.files {
+                let relative = file.path.replace('\\', "/");
+                let safe = !Path::new(&relative).is_absolute()
+                    && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
+                let matches = safe
+                    && crate::paths::canonicalize_plain(&root.join(&relative))
+                        .ok()
+                        .filter(|p| crate::paths::path_within_path(p, root))
+                        .filter(|p| {
+                            fs::metadata(p).is_ok_and(|m| {
+                                bytes = bytes.saturating_add(m.len());
+                                m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
+                            })
+                        })
+                        .and_then(|p| sha256_file(&p).ok())
+                        .is_some_and(|revision| revision == file.revision);
+                if !matches {
+                    changed_files.push(file.path.clone());
+                }
+            }
+            out.push(UpstreamAcceptance {
+                step_name: record.step_name.clone(),
+                verdict: record.verdict.clone(),
+                conclusion_scope: record.conclusion_scope.clone(),
+                open_blockers: record.open_blockers.clone(),
+                created_at: record.created_at.clone(),
+                result_version: record
+                    .result_version
+                    .clone()
+                    .or_else(|| latest_invite.as_ref().map(|inv| inv.formal_result_version())),
+                valid: !record.files.is_empty() && changed_files.is_empty(),
+                changed_files,
+            });
+            continue;
         }
-        out.push(UpstreamAcceptance {
-            step_name: record.step_name.clone(),
-            verdict: record.verdict.clone(),
-            conclusion_scope: record.conclusion_scope.clone(),
-            open_blockers: record.open_blockers.clone(),
-            created_at: record.created_at.clone(),
-            result_version: record.result_version.clone(),
-            valid: !record.files.is_empty() && changed_files.is_empty(),
-            changed_files,
-        });
+        if let Some(inv) = latest_invite {
+            let mut changed_files = Vec::new();
+            // 与人工验收同口径：找不到这次合入的台账、或台账里没有可核对的文件指纹，都算依据缺失
+            let mut checked = 0usize;
+            if let Some(fact) = merge_logs.iter().rev().find(|e| {
+                e.kind == crate::review_contract::KIND_PIPELINE_MERGE
+                    && e.version_id == inv.version_id
+            }) {
+                let mut bytes = 0u64;
+                for fp in &fact.content_fingerprints {
+                    if let Some(expected_sha) = fp.sha256.as_deref().filter(|s| !s.is_empty()) {
+                        checked += 1;
+                        let relative = fp.path.replace('\\', "/");
+                        let safe = !Path::new(&relative).is_absolute()
+                            && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
+                        let matches = safe
+                            && crate::paths::canonicalize_plain(&root.join(&relative))
+                                .ok()
+                                .filter(|p| crate::paths::path_within_path(p, root))
+                                .filter(|p| {
+                                    fs::metadata(p).is_ok_and(|m| {
+                                        bytes = bytes.saturating_add(m.len());
+                                        m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
+                                    })
+                                })
+                                .and_then(|p| sha256_file(&p).ok())
+                                .is_some_and(|revision| revision == expected_sha);
+                        if !matches {
+                            changed_files.push(fp.path.clone());
+                        }
+                    }
+                }
+            }
+            out.push(UpstreamAcceptance {
+                step_name: step.name.clone(),
+                verdict: "accept".into(),
+                conclusion_scope: inv.format_upstream_scope(),
+                open_blockers: Vec::new(),
+                created_at: inv.saved_at.clone(),
+                result_version: Some(inv.formal_result_version()),
+                valid: checked > 0 && changed_files.is_empty(),
+                changed_files,
+            });
+        }
     }
     Ok(out)
 }
@@ -984,6 +1037,43 @@ mod tests {
         assert_eq!(current[0].verdict, "return");
         fs::write(root.join("report.md"), "changed").unwrap();
         assert!(!upstream_acceptances_at(&root, "初稿").unwrap()[0].valid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn adoption_without_merge_ledger_is_not_valid_upstream_evidence() {
+        let root = std::env::temp_dir().join(format!("mesa-upstream-adopt-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join(".ccode")).unwrap();
+        fs::write(
+            root.join(".ccode/project.toml"),
+            "[[steps]]\nname = \"检索\"\n[[steps]]\nname = \"精读\"\n",
+        )
+        .unwrap();
+        let root = crate::paths::canonicalize_plain(&root).unwrap();
+        crate::main_chat_receipts::record_adoption_invite_at(
+            &root,
+            crate::main_chat_receipts::AdoptionInviteInputDto {
+                invite_id: "inv-1".into(),
+                version_id: "a1b2c3d4e5f6".into(),
+                version_number: Some(2),
+                saved_at: Some("2026-12-16T07:30:00Z".into()),
+                saved_step_name: "检索".into(),
+                saved_workspace_name: None,
+                next_step_name: Some("精读".into()),
+                next_workspace_name: None,
+                facts: crate::main_chat_receipts::AdoptionSavedFactsDto {
+                    kind: "search".into(),
+                    included_count: Some(104),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        // 只有保存记录、没有可核对的合入台账：带上正式版本，但不能当作依据一致
+        let rows = upstream_acceptances_at(&root, "精读").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].result_version.is_some());
+        assert!(!rows[0].valid);
         fs::remove_dir_all(root).unwrap();
     }
 

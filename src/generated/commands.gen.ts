@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 784 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 787 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -272,6 +272,7 @@ export type MesaCommandName =
   | "fuse_card_into_draft"
   | "gateway_balance_overview"
   | "gemini_use_api_key_auth"
+  | "get_active_adoption_invite"
   | "get_app_log"
   | "get_project_agent_binding"
   | "get_project_default_presets"
@@ -545,6 +546,7 @@ export type MesaCommandName =
   | "reader_tl_cache_put"
   | "rebuild_tray"
   | "rebuild_usage_index"
+  | "record_adoption_invite"
   | "record_main_chat_receipts"
   | "record_review_version"
   | "record_session_fork"
@@ -586,6 +588,7 @@ export type MesaCommandName =
   | "research_source"
   | "research_tool_preflight"
   | "research_upstream_acceptances"
+  | "resolve_adoption_invite"
   | "resolve_mcp_command_fix"
   | "resolve_task_proposal"
   | "restore_global_backup"

@@ -41,6 +41,10 @@ export interface TaskDraftOpsOptions {
   isWindows?: boolean;
   /** 可选回传后端解析出的草稿相对路径（避免调用方为拿 `relPath` 再多发一次 `read_task_draft`） */
   onResolvedRelPath?: (relPath: string) => void;
+  /** 可选补充上游验收条目（如 T13 刚保存步骤的正式版本记录，当 `research_upstream_acceptances` 未覆盖同名步骤时合并带入 `appendUpstreamAcceptance`） */
+  extraUpstream?: readonly UpstreamAcceptance[];
+  /** 可选在模板拼装后附加固定说明段（如 T13 S11 讨论下一步任务书时附带正式版本、计数与仅摘要可用边界） */
+  postAssemble?: (markdown: string) => string;
 }
 
 export interface PreviewTaskDraftResult {
@@ -207,7 +211,16 @@ export async function gatherTaskMdExtras(
     projectRoot: projectPath,
     stepName: step.name,
   });
-  const upstream = Array.isArray(rawUpstream) ? rawUpstream : [];
+  const baseUpstream = Array.isArray(rawUpstream) ? rawUpstream : [];
+  const existingNames = new Set(baseUpstream.map((u) => u.stepName));
+  const mergedUpstream: UpstreamAcceptance[] = [...baseUpstream];
+  for (const extra of opts?.extraUpstream ?? []) {
+    if (!existingNames.has(extra.stepName)) {
+      existingNames.add(extra.stepName);
+      mergedUpstream.push(extra);
+    }
+  }
+  const upstream = mergedUpstream;
 
   // 项目知识：后端 project_memory_for_ai 算的那一份（已定 / 不做优先、按字数上限），与开对话、项目助手同一份（读失败只是不带这段）
   let ledger: string[] = [];
@@ -270,23 +283,22 @@ export async function buildTaskMdPreview(
     peers,
     profile,
   } = await gatherTaskMdExtras(projectPath, step, cfg.steps, opts);
-  return appendUpstreamAcceptance(
-    renderTaskMd(
-      step,
-      cfg,
-      projectPath,
-      artifacts,
-      skillMeta,
-      providesByName,
-      decisions,
-      isWin,
-      ledger,
-      peers,
-      profile,
-      upstreamDecisions,
-    ),
-    upstream,
+  const baseRendered = renderTaskMd(
+    step,
+    cfg,
+    projectPath,
+    artifacts,
+    skillMeta,
+    providesByName,
+    decisions,
+    isWin,
+    ledger,
+    peers,
+    profile,
+    upstreamDecisions,
   );
+  const withPost = opts?.postAssemble ? opts.postAssemble(baseRendered) : baseRendered;
+  return appendUpstreamAcceptance(withPost, upstream);
 }
 
 /**

@@ -50,7 +50,10 @@ export type MainChatReceiptKind =
   | "review_ready"
   | "failed"
   | "conflict"
-  | "unknown_status";
+  | "unknown_status"
+  | "adopted"
+  | "adopt_partial"
+  | "adopt_failed";
 
 export type MainChatReceiptSourceKind =
   | "task_block"
@@ -260,7 +263,9 @@ export function reconcileDisconnectedTaskState(input: {
 export type FollowupWsHealthInput = Pick<
   WorkspaceHealthDto,
   "conflict" | "conflictFiles" | "staleBase" | "readyToMerge" | "ahead" | "uncommitted"
->;
+> & {
+  ledgerPending?: boolean;
+};
 
 export interface MainChatFollowupSnapshot {
   projectRoot: string;
@@ -280,6 +285,8 @@ export interface MainChatFollowupSnapshot {
   hasTaskMdByWsId?: Readonly<Record<string, boolean | undefined>>;
   /** 本次会话中曾观察到处于未合并/活跃运行中的工作区 id 集合（用于识别新合并保存事件而不刷历史旧步） */
   observedUnmergedWsIds?: ReadonlySet<string>;
+  /** 台账中已入账的回执条目（当 T13 已写入显式 `adopted` / `adopt_partial` 回执时不再重复派生旧 `completed` 保存卡） */
+  existingReceipts?: readonly Pick<MainChatReceiptDto, "kind" | "workspaceName" | "worktreePath">[];
   isWindows?: boolean;
   nowIso?: string;
 }
@@ -498,9 +505,20 @@ export function deriveMainChatFollowupEvents(
       continue;
     }
 
-    // 已合并工作区：仅在本次跟进周期内由未合并态新转入已合并时补发一张「已保存」完成回执，不重放历史旧步
+    // 已合并工作区：仅在本次跟进周期内由未合并态新转入已合并、且无显式 T13 `adopted` / `adopt_partial` 回执或待补账标记时补发一张完成回执
     if (ws.mergedAt) {
-      if (snapshot.observedUnmergedWsIds?.has(ws.id)) {
+      const wsHealth = snapshot.healthByWsId[ws.id];
+      const hasExplicitAdoptionReceipt = (snapshot.existingReceipts ?? []).some(
+        (r) =>
+          (r.kind === "adopted" || r.kind === "adopt_partial") &&
+          ((r.workspaceName && r.workspaceName === ws.name) ||
+            (r.worktreePath && samePath(r.worktreePath, ws.worktreePath, isWindows))),
+      );
+      if (
+        snapshot.observedUnmergedWsIds?.has(ws.id) &&
+        !hasExplicitAdoptionReceipt &&
+        !wsHealth?.ledgerPending
+      ) {
         events.push({
           idempotencyKey: buildReceiptIdempotencyKey({
             projectRoot: snapshot.projectRoot,
@@ -529,8 +547,10 @@ export function deriveMainChatFollowupEvents(
         worktreePath: ws.worktreePath,
         runId: headRun?.id ?? null,
         active: false,
-        headlineStatus: "completed",
-        basis: `已于 ${formatFollowupTimestamp(ws.mergedAt) || ws.mergedAt} 保存`,
+        headlineStatus: wsHealth?.ledgerPending ? "review_ready" : "completed",
+        basis: wsHealth?.ledgerPending
+          ? "文件已进入项目，验收记录待补记"
+          : `已于 ${formatFollowupTimestamp(ws.mergedAt) || ws.mergedAt} 保存`,
       });
       continue;
     }

@@ -7,14 +7,7 @@ import RememberRuleCard from "./RememberRuleCard";
 import SavePackModal from "./SavePackModal";
 import { researchReportPatterns, reproductionEntrypoints } from "../research-report";
 import { readResearchFile } from "../research-report-load";
-import {
-  nextActionStepSlug,
-  parseStepNextActions,
-  readNextActionChecks,
-  stepAfterSaveLabels,
-  summarizePostSaveFollowup,
-  type PostSaveFollowupSummary,
-} from "../step-next-actions";
+import { type PostSaveFollowupSummary } from "../step-next-actions";
 import {
   blockerPrimaryText,
   groupReviewFiles,
@@ -59,7 +52,6 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   GitBranch,
@@ -70,8 +62,6 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
-  StickyNote,
-  CircleCheck,
   CircleX,
 } from "lucide-react";
 import { IS_MAC } from "../hotkeys";
@@ -94,12 +84,22 @@ import {
 } from "./PageFrame";
 import { Modal } from "./Modal";
 import {
+  finalizeResearchAdoption,
+  loadPostMergeNextAndFollowup,
+  retryResearchAdoptionLedger,
+} from "../adoption-outcome";
+import {
   freezeReviewedSha,
   reviewedShaAfterCommit,
   gitAdmissionPayload,
-  mergeAdmissionText,
   deliveryFollowupText,
 } from "../acceptance-log";
+import { notifyProjectChecklistChanged } from "../use-research-checklist";
+import {
+  WorkspaceReviewPostMergeBar,
+  type PartialAdoptionOutcome,
+} from "./AdoptionOutcomeBanners";
+import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import { defaultCommitMessage } from "../git-commit-message";
 import { commitWorthyFiles } from "../git-status-groups";
 import {
@@ -254,6 +254,11 @@ function LiveWorkspaceReviewView({
   const [mergeDone, setMergeDone] = useState(false);
   const [ledgerPending, setLedgerPending] = useState(false);
   const [mergeVersionId, setMergeVersionId] = useState<string | null>(null);
+  const [partialOutcome, setPartialOutcome] = useState<PartialAdoptionOutcome | null>(null);
+  const partialOutcomeRef = useRef<PartialAdoptionOutcome | null>(null);
+  partialOutcomeRef.current = partialOutcome;
+  const [partialRetryBusy, setPartialRetryBusy] = useState(false);
+  const [partialRetryError, setPartialRetryError] = useState<string | null>(null);
   const reviewedShaRef = useRef<string | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<WorkspaceDeliverableReviewDto | null>(null);
   const deliveryReviewRef = useRef<WorkspaceDeliverableReviewDto | null>(null);
@@ -654,7 +659,7 @@ function LiveWorkspaceReviewView({
         setStatus(nextStatus);
         setHealth(nextHealth);
         setLoadedHealthPath(worktreePath);
-        setLedgerPending(nextHealth?.ledgerPending === true);
+        setLedgerPending(Boolean(nextHealth?.ledgerPending === true || partialOutcomeRef.current));
         reviewedShaRef.current = freezeReviewedSha(
           reviewedShaRef.current,
           nextHealth?.worktreeHead,
@@ -732,6 +737,10 @@ function LiveWorkspaceReviewView({
     setMergeDone(false);
     setLedgerPending(false);
     setMergeVersionId(null);
+    partialOutcomeRef.current = null;
+    setPartialOutcome(null);
+    setPartialRetryBusy(false);
+    setPartialRetryError(null);
     reviewedShaRef.current = null;
     deliveryReviewRef.current = null; setDeliveryReview(null); setDeliveryError(null); setDeliveryPreview(null); setDeliveryFollowup("");
     setNextStep(null);
@@ -1019,80 +1028,27 @@ function LiveWorkspaceReviewView({
   useEffect(() => {
     if (!mergeDone || !diff) {
       setSavedFollowup(null);
+      setNextStep(null);
       return;
     }
     let stale = false;
-    void (async () => {
-      try {
-        const list = await invoke<WorkspaceDto[]>("list_workspaces");
-        const current = list.find((w) => w.id === diff.workspaceId);
-        if (!current) throw new Error("工作区记录缺失");
-        const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-          path: current.repoPath,
-        });
-        const steps = read.config.steps;
-        const index = steps.findIndex(
-          (s) => s.workspaceName === current.name,
-        );
-        const taken = new Set(
-          list
-            .filter((w) => w.repoPath === current.repoPath)
-            .map((w) => w.name),
-        );
-        const next =
-          index >= 0
-            ? steps.slice(index + 1).find((s) => !taken.has(s.workspaceName))
-            : undefined;
-        let followup: {
-          stepIndex: number;
-          projectPath: string;
-          summary: PostSaveFollowupSummary;
-        } | null = null;
-        if (index >= 0) {
-          const savedStep = steps[index];
-          const slug = nextActionStepSlug(savedStep.workspaceName || current.name || savedStep.name);
-          let parsed = null;
-          const candidates = [
-            ...(slug ? [{ root: current.repoPath, rel: `.ccode/step-next/${slug}.json` }] : []),
-            { root: current.worktreePath, rel: ".ccode/next-actions.json" },
-          ];
-          for (const c of candidates) {
-            try {
-              const res = await readResearchFile(c.root, c.rel);
-              parsed = parseStepNextActions(res.text);
-              if (parsed) break;
-            } catch {
-              /* 无此文件继续试下一路 */
-            }
-          }
-          const summary = summarizePostSaveFollowup({
-            stepName: savedStep.name,
-            nextActions: parsed,
-            doneIds: readNextActionChecks(current.repoPath, savedStep.name),
-            afterSaveLabels: stepAfterSaveLabels(savedStep, skillProvides),
-          });
-          if (summary) {
-            followup = { stepIndex: index, projectPath: current.repoPath, summary };
-          }
-        }
+    void loadPostMergeNextAndFollowup({
+      workspaceId: diff.workspaceId,
+      skillProvides,
+      readFile: readResearchFile,
+    })
+      .then((res) => {
         if (!stale) {
-          const nextIndex = next
-            ? steps.findIndex((s) => s.workspaceName === next.workspaceName && s.name === next.name)
-            : -1;
-          setNextStep(
-            next && nextIndex >= 0
-              ? { step: next, stepIndex: nextIndex, cfg: read.config, projectPath: current.repoPath }
-              : null,
-          );
-          setSavedFollowup(followup);
+          setNextStep(res.nextStep);
+          setSavedFollowup(res.followup);
         }
-      } catch {
+      })
+      .catch(() => {
         if (!stale) {
           setNextStep(null);
           setSavedFollowup(null);
         }
-      }
-    })();
+      });
     return () => {
       stale = true;
     };
@@ -1495,7 +1451,7 @@ function LiveWorkspaceReviewView({
       : reviewSavePrimaryLabel({
           hasUncommitted,
           hasCommitted,
-          mergedAt,
+          mergedAt: ledgerPending || partialOutcome ? null : mergedAt,
           checking: checkingSaveState,
         });
   const canPrimary =
@@ -1965,7 +1921,26 @@ function LiveWorkspaceReviewView({
     if (!latest.readyToMerge) {
       const reasons = blockerText(latest);
       if (latest.uncommitted) reasons.unshift("任务里还有没保存的改动");
-      throw new Error(opts.healthFail(reasons.join("；") || "健康检查未通过"));
+      const failText = opts.healthFail(reasons.join("；") || "健康检查未通过");
+      if (researchContext) {
+        await finalizeResearchAdoption({
+          projectRoot: researchContext.workspace.repoPath,
+          stepName: researchContext.step.name,
+          workspaceId: diff.workspaceId,
+          workspaceName: researchContext.workspace.name,
+          worktreePath,
+          runId: runId ?? researchRunId,
+          versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+          mergeError: failText,
+          fallbackPhase: latest.conflict
+            ? "conflict"
+            : latest.mainDirty
+              ? "main_dirty"
+              : "precheck",
+        });
+        void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+      }
+      throw new Error(failText);
     }
     if (opts.committedHash) {
       reviewedShaRef.current = reviewedShaAfterCommit(
@@ -1979,7 +1954,7 @@ function LiveWorkspaceReviewView({
       !opts.committedHash && reviewSession.isResearchReview
         ? reviewSession.reviewLock?.headCommit
         : null;
-    const merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", {
+    const mergeArgs = {
       id: diff.workspaceId,
       archive,
       expectDeliveryToken: lockedToken ?? deliveryReviewRef.current?.token ?? null,
@@ -1993,20 +1968,78 @@ function LiveWorkspaceReviewView({
           health?.worktreeHead ??
           null,
       }),
-    });
-    setDeliveryFollowup(deliveryFollowupText(merged.salvage));
-    if (merged.failedPhase) throw new Error(merged.message);
-    if (merged.merged && merged.ledgerWritten === false) {
-      setLedgerPending(true);
-      setMergeDone(true);
+    };
+    if (!researchContext) {
+      const merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", mergeArgs);
+      setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+      if (merged.failedPhase) throw new Error(merged.message);
+      if (merged.merged && merged.ledgerWritten === false) {
+        setLedgerPending(true);
+        setMergeDone(true);
+        setMergeVersionId(merged.versionId ?? null);
+        setError(null);
+        setResult(null);
+        return merged;
+      }
+      setLedgerPending(false);
       setMergeVersionId(merged.versionId ?? null);
-      setError(null);
-      setResult(null);
+      setResult(merged.message);
+      setMergedAt(new Date().toISOString());
+      setMergeDone(true);
+      setConflictFiles([]);
+      setConflictContents({});
+      setConflictContentErrors({});
+      setConflictChoices({});
+      setConflictAdvice({});
       return merged;
     }
+
+    let merged: WorkspaceMergeResultDto | null = null;
+    let mergeErr: unknown = null;
+    try {
+      merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", mergeArgs);
+    } catch (err) {
+      mergeErr = err;
+    }
+    if (merged) {
+      setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+    }
+    const report = await finalizeResearchAdoption({
+      projectRoot: researchContext.workspace.repoPath,
+      stepName: researchContext.step.name,
+      workspaceId: diff.workspaceId,
+      workspaceName: researchContext.workspace.name,
+      worktreePath,
+      runId: runId ?? researchRunId,
+      versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+      mergeResult: merged,
+      mergeError: mergeErr,
+    });
+    void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+    if (report.outcome.status === "failed") {
+      partialOutcomeRef.current = null;
+      setPartialOutcome(null);
+      setLedgerPending(false);
+      setMergeDone(false);
+      throw new Error(`${report.outcome.headline}：${report.outcome.reason}`);
+    }
+    if (report.outcome.status === "partial") {
+      partialOutcomeRef.current = report.outcome;
+      setPartialOutcome(report.outcome);
+      setPartialRetryError(null);
+      setLedgerPending(true);
+      setMergeDone(false);
+      setMergeVersionId(report.outcome.versionId);
+      setError(null);
+      setResult(null);
+      return merged!;
+    }
+    partialOutcomeRef.current = null;
+    setPartialOutcome(null);
+    setPartialRetryError(null);
     setLedgerPending(false);
-    setMergeVersionId(merged.versionId ?? null);
-    setResult(merged.message);
+    setMergeVersionId(report.outcome.versionId);
+    setResult(report.outcome.headline);
     setMergedAt(new Date().toISOString());
     setMergeDone(true);
     setConflictFiles([]);
@@ -2014,7 +2047,45 @@ function LiveWorkspaceReviewView({
     setConflictContentErrors({});
     setConflictChoices({});
     setConflictAdvice({});
-    return merged;
+    notifyProjectChecklistChanged(researchContext.workspace.repoPath);
+    return merged!;
+  }
+
+  async function retryResearchPartialLedger() {
+    if (!diff || !researchContext || partialRetryBusy) return;
+    setPartialRetryBusy(true);
+    setPartialRetryError(null);
+    try {
+      const report = await retryResearchAdoptionLedger({
+        projectRoot: researchContext.workspace.repoPath,
+        stepName: researchContext.step.name,
+        workspaceId: diff.workspaceId,
+        workspaceName: researchContext.workspace.name,
+        worktreePath,
+        runId: runId ?? researchRunId,
+        versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+        expectCandidateId: deliveryReviewRef.current?.candidateId ?? null,
+      });
+      void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+      if (report.outcome.status === "succeeded") {
+        partialOutcomeRef.current = null;
+        setPartialOutcome(null);
+        setLedgerPending(false);
+        setError(null);
+        setMergeVersionId(report.outcome.versionId);
+        setResult(report.outcome.headline);
+        setMergedAt(new Date().toISOString());
+        setMergeDone(true);
+        notifyProjectChecklistChanged(researchContext.workspace.repoPath);
+      } else if (report.outcome.status === "partial") {
+        partialOutcomeRef.current = report.outcome;
+        setPartialOutcome(report.outcome);
+      } else {
+        setPartialRetryError(report.outcome.reason);
+      }
+    } finally {
+      setPartialRetryBusy(false);
+    }
   }
 
   async function finishConflict(mergeAfter: boolean) {
@@ -3365,178 +3436,61 @@ function LiveWorkspaceReviewView({
         </div>
       )}
       {deliveryFollowup && <InlineNotice tone="warn" className="px-3 py-2">{deliveryFollowup}</InlineNotice>}
-      {ledgerPending && diff && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-err-text">
-          <span className="min-w-0 truncate">
-            ✗ {REVIEW_SAVE.ledgerPending}
-          </span>
-          <button
-            type="button"
-            className={secondaryActionClass}
-            onClick={() => {
-              void invoke<WorkspaceMergeResultDto>("merge_workspace", {
-                id: diff.workspaceId,
-                archive: false,
-                ...gitAdmissionPayload({ retry: true }),
-              }).then((merged) => {
-                setDeliveryFollowup(deliveryFollowupText(merged.salvage));
-                if (merged.ledgerWritten) {
-                  setLedgerPending(false);
-                  setError(null);
-                  setMergeVersionId(merged.versionId ?? mergeVersionId);
-                  setResult(merged.message);
-                  setMergedAt(new Date().toISOString());
-                } else {
-                  setError(merged.message);
-                }
-              }).catch((reason) => setError(String(reason)));
-            }}
-          >
-            继续接收 / 补记验收
-          </button>
-        </div>
-      )}
-      {result && !ledgerPending && (
-        <div className="shrink-0 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
-          <div className="flex flex-wrap items-center gap-2">
-            <CircleCheck size={13} strokeWidth={1.9} className="shrink-0 text-ok-text" aria-hidden="true" />
-            <span
-              className="min-w-0 truncate"
-              title={mergeDone ? result : undefined}
-            >
-              {mergeDone
-                ? mergeAdmissionText({
-                    ledgerWritten: true,
-                    versionId: mergeVersionId,
-                  })
-                : result}
-            </span>
-            {mergeDone && savedFollowup && (
-              <button
-                type="button"
-                onClick={goSavedStepFollowup}
-                title={`回到「${savedFollowup.summary.stepName}」查看：${savedFollowup.summary.summaryText}`}
-                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-field bg-surface px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
-              >
-                先看本步收尾（{savedFollowup.summary.totalCount}）
-              </button>
-            )}
-            {mergeDone && nextStep && (
-              <button
-                type="button"
-                disabled={distillBusy}
-                onClick={() => void goNextStep()}
-                title={`到项目页看「${nextStep.step.name}」这一步，准备好了点「开始」`}
-                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-              >
-                <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
-                {distillText.trim()
-                  ? `保存备注并去下一步：${nextStep.step.name}`
-                  : `去下一步：${nextStep.step.name}`}
-              </button>
-            )}
-            {mergeDone && nextStep && (
-              <button
-                type="button"
-                aria-expanded={distillOpen}
-                onClick={() => {
-                  setDistillError(null);
-                  setDistillOpen((v) => !v);
-                }}
-                title={`给「${nextStep.step.name}」留几句嘱咐（选填），会附进下一步任务书`}
-                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
-                  distillOpen
-                    ? "border-field bg-seg-sel text-l1"
-                    : "border-transparent text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <StickyNote size={13} strokeWidth={1.8} aria-hidden="true" />
-                {distillOpen ? "收起备注" : distillMsg ? "再补一条备注" : "给下一步留备注"}
-              </button>
-            )}
-          </div>
-          {mergeDone && savedFollowup && (
-            <p className="mt-1 pl-[21px] text-micro text-l3">
-              「{savedFollowup.summary.stepName}」{savedFollowup.summary.summaryText}；即使先去下一步，顶部也会保留回看入口。
-            </p>
-          )}
-        </div>
-      )}
-      {distillOpen && mergeDone && nextStep && (
-        <form
-          onSubmit={submitDistill}
-          className="shrink-0 border-b border-hairline bg-inset px-3 py-2.5"
-        >
-          <div className="max-w-3xl rounded-lg border border-hairline bg-canvas/70 p-2.5">
-            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-l1">
-                写给「{nextStep.step.name}」的备注（选填）
-              </span>
-              <span className="text-micro text-l4">
-                会附进下一步任务书；没有可直接去下一步
-              </span>
-            </div>
-            {distillError && (
-              <p role="alert" className="mb-1.5 flex items-center gap-1.5 text-xs text-err-text">
-                <CircleX size={13} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
-                <span>{distillError}</span>
-              </p>
-            )}
-            <textarea
-              className="w-full rounded-md border border-field bg-canvas px-2.5 py-2 text-xs leading-relaxed text-l1 outline-none placeholder:text-l4 focus:border-cta-bd"
-              rows={3}
-              placeholder="例如：优先精读哪几篇、哪些边缘文献仅作对照、需要注意的实验条件或口径…"
-              value={distillText}
-              onChange={(e) => {
-                setDistillText(e.target.value);
-                if (distillError) setDistillError(null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void saveDistillNote(true);
-                }
-              }}
-              autoFocus
-            />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="submit"
-                disabled={distillBusy || !distillText.trim()}
-                className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-              >
-                <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
-                {distillBusy ? "保存中…" : "保存并去下一步"}
-              </button>
-              <button
-                type="button"
-                disabled={distillBusy || !distillText.trim()}
-                onClick={() => void saveDistillNote(false)}
-                className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-surface px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
-              >
-                仅保存
-              </button>
-              <button
-                type="button"
-                disabled={distillBusy}
-                onClick={() => setDistillOpen(false)}
-                className="inline-flex h-7 items-center justify-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
-              >
-                取消
-              </button>
-              <span className="ml-auto hidden text-micro text-l4 sm:inline">
-                {IS_MAC ? "⌘" : "Ctrl"} + Enter 保存并去下一步
-              </span>
-            </div>
-          </div>
-        </form>
-      )}
-      {distillMsg && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
-          <CircleCheck size={13} strokeWidth={1.9} className="shrink-0 text-ok-text" aria-hidden="true" />
-          <span className="min-w-0 truncate" title={distillMsg}>{distillMsg}</span>
-        </div>
-      )}
+      <WorkspaceReviewPostMergeBar
+        isResearchReview={Boolean(researchContext)}
+        projectRoot={researchContext?.workspace.repoPath ?? repoPath ?? ""}
+        partialOutcome={partialOutcome}
+        partialRetryBusy={partialRetryBusy}
+        partialRetryError={partialRetryError}
+        onRetryPartialLedger={() => void retryResearchPartialLedger()}
+        ledgerPending={ledgerPending}
+        hasDiff={Boolean(diff)}
+        onCodingRetryLedger={() => {
+          if (!diff) return;
+          void invoke<WorkspaceMergeResultDto>("merge_workspace", {
+            id: diff.workspaceId,
+            archive: false,
+            ...gitAdmissionPayload({ retry: true }),
+          })
+            .then((merged) => {
+              setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+              if (merged.ledgerWritten) {
+                setLedgerPending(false);
+                setError(null);
+                setMergeVersionId(merged.versionId ?? mergeVersionId);
+                setResult(merged.message);
+                setMergedAt(new Date().toISOString());
+              } else {
+                setError(merged.message);
+              }
+            })
+            .catch((reason) => setError(String(reason)));
+        }}
+        result={result}
+        mergeDone={mergeDone}
+        mergeVersionId={mergeVersionId}
+        savedFollowup={savedFollowup}
+        onGoSavedStepFollowup={goSavedStepFollowup}
+        nextStepName={nextStep?.step.name ?? null}
+        onGoNextStep={() => void goNextStep()}
+        distillOpen={distillOpen}
+        onToggleDistill={() => {
+          setDistillError(null);
+          setDistillOpen((v) => !v);
+        }}
+        distillText={distillText}
+        onChangeDistillText={(val) => {
+          setDistillText(val);
+          if (distillError) setDistillError(null);
+        }}
+        distillBusy={distillBusy}
+        distillError={distillError}
+        distillMsg={distillMsg}
+        onSaveDistillNote={(andGoNext) => void saveDistillNote(andGoNext)}
+        onSubmitDistill={submitDistill}
+        onCloseDistill={() => setDistillOpen(false)}
+        isMac={IS_MAC}
+      />
       {error && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
           <CircleX size={13} strokeWidth={1.9} className="shrink-0 text-err-text" aria-hidden="true" />
