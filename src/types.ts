@@ -1595,6 +1595,8 @@ export interface ProjectDto {
       permissionTier?: "discuss" | "ask" | "auto" | "full" | null;
     }
   >;
+  /** R09：项目归档时间（ISO）；非空表示已从常用项目收起，仍可搜索与只读浏览，恢复时不自启付费计划 */
+  archivedAt?: string | null;
 }
 
 /** 档案卡 .ccode/project.toml 的资源条目 */

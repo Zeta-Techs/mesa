@@ -42,6 +42,9 @@ pub struct ProjectDto {
     /// 单独指一条连接+模型。槽位是稳定 key（reader = 沉浸阅读会话），按需扩展。
     #[serde(default)]
     pub task_bindings: BTreeMap<String, ProjectAgentBinding>,
+    /// R09：项目归档时间（ISO-8601）；Some = 从侧栏常用项目收起，仍可搜索与只读浏览，恢复时不自动重启付费计划。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
 }
 
 /// 项目默认的预设：思考强度跟连接走（档名由 combo_surface 给），权限只收写树三档——
@@ -506,6 +509,10 @@ pub(super) fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE projects ADD COLUMN id TEXT", [])
             .map_err(|e| format!("升级 projects 表失败: {e}"))?;
     }
+    if !columns.iter().any(|c| c == "archived_at") {
+        conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("升级 projects 表失败: {e}"))?;
+    }
     Ok(())
 }
 
@@ -639,7 +646,7 @@ fn attach_work_mode(mut p: ProjectDto) -> ProjectDto {
 pub(crate) fn list_projects_in(conn: &Connection) -> Result<Vec<ProjectDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT path, name, created_at, last_opened_at, default_agent, default_profiles, id, default_models, task_bindings, default_presets FROM projects
+            "SELECT path, name, created_at, last_opened_at, default_agent, default_profiles, id, default_models, task_bindings, default_presets, archived_at FROM projects
              ORDER BY last_opened_at DESC, path ASC",
         )
         .map_err(|e| format!("读取项目列表失败: {e}"))?;
@@ -657,6 +664,7 @@ pub(crate) fn list_projects_in(conn: &Connection) -> Result<Vec<ProjectDto>, Str
                 default_models: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
                 task_bindings: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
                 default_presets: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                archived_at: r.get(10)?,
             })
         })
         .map_err(|e| format!("读取项目列表失败: {e}"))?;
@@ -858,7 +866,7 @@ pub(crate) fn registered_path_keys() -> Result<Vec<String>, String> {
 }
 
 /// 只删注册记录，磁盘上的项目目录一概不动
-fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
+pub(super) fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
     let key = canonical_key(path);
     conn.execute("DELETE FROM projects WHERE path=?1", params![key])
         .map_err(|e| format!("移除项目注册失败: {e}"))?;
@@ -872,7 +880,7 @@ fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
 }
 
 /// 是否在 projects 表有注册记录（读取失败按未注册处理，防护宁严勿宽）
-fn is_registered_at(conn: &Connection, path: &Path) -> bool {
+pub(super) fn is_registered_at(conn: &Connection, path: &Path) -> bool {
     let key = canonical_key(path);
     conn.query_row(
         "SELECT COUNT(*) FROM projects WHERE path=?1",
@@ -939,7 +947,7 @@ pub(crate) fn trash_delete_retry(path: &Path, what: &str) -> Result<(), String> 
     ))
 }
 
-fn guard_project_dir(dir: &Path) -> Result<(), String> {
+pub(super) fn guard_project_dir(dir: &Path) -> Result<(), String> {
     // 两侧都归一到 canonicalize 口径再比。调用方（:464 / :501）传进来的是 canonicalize
     // 过的路径，Windows 上带 `\\?\` verbatim 前缀，而 home_dir()/document_dir() 是普通形式，
     // 只归一一侧就永远比不中、这两道闸静默失效（workspaces.rs:3156 同款修法）。
@@ -979,7 +987,7 @@ fn guard_project_dir(dir: &Path) -> Result<(), String> {
 /// 返回 (清掉的行数, warnings)。行数为 0 时调用方不提这件事：
 /// 三张表都是懒建的（用户没勾过人工事项就没有 human_task_checks），
 /// 表不存在 = 本来就没有痕迹，不是错误。
-fn cleanup_project_db_traces(
+pub(super) fn cleanup_project_db_traces(
     conn: &Connection,
     dir: &Path,
     task_ids: &[String],
@@ -1023,7 +1031,7 @@ fn cleanup_project_db_traces(
 /// 人工事项/卡片勾选痕迹。定时任务由 remove_project_at 顺带清。
 /// 只在 fs::canonicalize 报 NotFound 时才进这条路——目录都没了，worktree/分支没有可操作
 /// 对象，只能清库。权限/IO 错误由调用方报错，不误判成「目录不在」（磁盘上可能还有文件）。
-fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<String, String> {
+pub(super) fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<String, String> {
     // 工作区行按 repo_path 匹配删除。workspaces_of_repo 对缺失目录用原样路径比对，
     // 与落库时的 canonical_key 口径一致（canonicalize 失败才回落原样）。
     let workspaces = crate::workspaces::workspaces_of_repo(conn, path)?;
@@ -1051,43 +1059,7 @@ fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<Str
 /// 工作区任一删除失败即中止，已删的不回滚（错误信息由 workspaces 层说明已删哪些）。
 /// 目录已不在磁盘上时降级为只清库（注册记录 + 工作区行 + 痕迹），报「目录不在」而非 os error 2。
 fn delete_project_dir_impl(conn: &Connection, path: &Path) -> Result<String, String> {
-    let dir = match fs::canonicalize(path) {
-        Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return cleanup_records_for_missing_dir(conn, path);
-        }
-        // 权限不足/IO 错误时磁盘上可能仍有文件，按「目录不在」降级会留孤儿数据
-        Err(e) => return Err(format!("无法访问项目目录（未做清理）: {e}")),
-    };
-    if !dir.is_dir() {
-        return Err("目标不是目录，拒绝删除".to_string());
-    }
-    // Mesa 项目判定：档案卡、注册记录、工作区记录三者有其一
-    let has_card = config_path(&dir).exists();
-    let has_workspaces = !crate::workspaces::workspaces_of_repo(conn, &dir)?.is_empty();
-    if !has_card && !is_registered_at(conn, &dir) && !has_workspaces {
-        return Err(
-            "该目录不是 Mesa 项目（无 .ccode/project.toml、注册或工作区记录），拒绝删除"
-                .to_string(),
-        );
-    }
-    guard_project_dir(&dir)?;
-    // 卡片 id 必须在目录还在时读出来：删完 .ccode/project.toml 就没地方查了
-    let task_ids: Vec<String> = task_cards_at(&dir).into_iter().map(|c| c.id).collect();
-    let deleted = crate::workspaces::delete_workspaces_for_repo(conn, &dir)?;
-    // 主目录走系统回收站可反悔；工作区 worktree/分支属 git 元数据，回收站管不了，仍为彻底删除
-    trash_delete_retry(&dir, "")?;
-    remove_project_at(conn, &dir)?;
-    let (_, warn) = cleanup_project_db_traces(conn, &dir, &task_ids);
-    let tail = warn.first().map(|w| format!("；{w}")).unwrap_or_default();
-    if deleted.is_empty() {
-        Ok(format!("目录已移入回收站，注册记录已删除{tail}"))
-    } else {
-        Ok(format!(
-            "目录已移入回收站，已删除 {} 个工作区{tail}",
-            deleted.len()
-        ))
-    }
+    exit_transfer::delete_project_dir_with_trash_fn(conn, path, |dir| trash_delete_retry(dir, ""))
 }
 
 /// 清除 Mesa 痕迹（中间档：保留项目文件夹与用户的全部文件，其余 Mesa 痕迹清掉）：
@@ -5286,9 +5258,13 @@ pub async fn set_pipeline_opt_out(project_root: String, opt_out: bool) -> Result
 }
 
 mod config_lock;
+mod exit_transfer;
 mod lifecycle;
+mod transfer_bundle;
 pub(crate) use config_lock::{project_config_lock, update_config_at};
+pub use exit_transfer::*;
 pub use lifecycle::*;
+pub use transfer_bundle::*;
 
 #[cfg(test)]
 mod tests;

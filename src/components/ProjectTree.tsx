@@ -41,6 +41,13 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
+import {
+  isProjectArchived,
+  splitArchivedProjects,
+  type ProjectArchiveReceiptDto,
+  type ProjectExitModalMode,
+} from "../project-exit-transfer";
+import { ProjectExitTransferModal } from "./ProjectExitTransferModal";
 import AgentIcon from "./AgentIcon";
 import { ChatStopIcon } from "./PageFrame";
 import {
@@ -1122,10 +1129,26 @@ export default function ProjectTree({
     ];
   }, [projects, repos]);
 
+  const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
+  const [exitModalReq, setExitModalReq] = useState<{
+    mode: ProjectExitModalMode;
+    path: string;
+    name: string;
+  } | null>(null);
   const grouped = useMemo(() => {
-    const { pinned, rest } = splitPinned(rows, pins, IS_WINDOWS);
+    const partitioned = splitArchivedProjects(
+      rows.map((r) => ({ row: r, archivedAt: r.project?.archivedAt ?? null })),
+    );
+    const activeRows = partitioned.active.map((x) => x.row);
+    const archivedRows = applyOrder(
+      partitioned.archived.map((x) => x.row),
+      order,
+      (r) => r.repoPath,
+      IS_WINDOWS,
+    );
+    const { pinned, rest } = splitPinned(activeRows, pins, IS_WINDOWS);
     // 不再按科研 / 编程 / 工作分组（2026-10-23 照 Claude 客户端侧栏）：置顶的在前，其余按最近打开 / 拖过的顺序，
-    // 没添加到 Mesa 的仓库沉底
+    // 没添加到 Mesa 的仓库沉底；已归档项目默认收起在最底部折叠组，搜索框仍可直接搜出
     return {
       pinned,
       projects: applyOrder(
@@ -1135,6 +1158,7 @@ export default function ProjectTree({
         IS_WINDOWS,
       ),
       unregistered: rest.filter((r) => !r.project),
+      archived: archivedRows,
     };
   }, [rows, pins, order]);
 
@@ -2298,6 +2322,39 @@ export default function ProjectTree({
         },
       },
       { separator: true },
+      ...(row.project
+        ? [
+            isProjectArchived(row.project)
+              ? {
+                  label: "恢复为活跃项目",
+                  icon: Archive,
+                  title: "放回常用项目列表；原已暂停的定时计划保持暂停不会自行重启",
+                  onSelect: () => {
+                    void invoke<ProjectArchiveReceiptDto>("set_project_archived", {
+                      path: row.repoPath,
+                      archived: false,
+                      pauseSchedules: false,
+                    })
+                      .then((receipt) => {
+                        toast(receipt.scheduleResumeNote ?? "已恢复为活跃项目");
+                        reload();
+                      })
+                      .catch((e) => toast(`恢复项目失败：${String(e)}`, "error"));
+                  },
+                }
+              : {
+                  label: "归档项目…",
+                  icon: Archive,
+                  title: "从常用项目收起，仍可搜索与只读浏览，可一并暂停定时计划",
+                  onSelect: () =>
+                    setExitModalReq({
+                      mode: "archive",
+                      path: row.repoPath,
+                      name: row.project!.name,
+                    }),
+                },
+          ]
+        : []),
       {
         label: "从 Mesa 移除",
         icon: FolderMinus,
@@ -2983,9 +3040,43 @@ export default function ProjectTree({
                 </div>
               );
             })}
+            {grouped.archived.length > 0 && (
+              <div className="pt-3" data-rail-archived-projects>
+                <button
+                  type="button"
+                  aria-expanded={archivedProjectsOpen}
+                  onClick={() => setArchivedProjectsOpen((v) => !v)}
+                  className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-micro font-medium text-l4 transition-colors hover:bg-hover hover:text-l2"
+                >
+                  {archivedProjectsOpen ? (
+                    <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>已归档项目（{grouped.archived.length}）</span>
+                </button>
+                {archivedProjectsOpen && (
+                  <div className="pt-1 opacity-85">
+                    {grouped.archived.map((r, i, rest) =>
+                      renderRow(r, i, "archived", rest.map((x) => x.repoPath), false),
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
+      <ProjectExitTransferModal
+        mode={exitModalReq?.mode ?? null}
+        projectPath={exitModalReq?.path ?? ""}
+        projectName={exitModalReq?.name ?? ""}
+        onClose={() => setExitModalReq(null)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          reload();
+        }}
+      />
 
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {picked.size > 0 ? `已选 ${picked.size} 段对话` : "未选择对话"}

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, PackageOpen } from "lucide-react";
 import { confirmDialog } from "./ConfirmDialog";
+import { ProjectExitTransferModal } from "./ProjectExitTransferModal";
 import { type DepCheckDto } from "../dep-check";
 import type { ExpertTeamViewModel } from "../expert-teams";
 import { IS_WINDOWS } from "../hotkeys";
@@ -82,6 +83,7 @@ export default function ProjectLifecycleModalBody({
   const [parent, setParent] = useState("");
   const [syncProvider, setSyncProvider] = useState<string | null>(null);
   const [createdPath, setCreatedPath] = useState<string | null>(null);
+  const [importBundleOpen, setImportBundleOpen] = useState(false);
   const path = pickedPath ?? createdPath ?? "";
   const [homeDir, setHomeDir] = useState("");
   const [inspection, setInspection] = useState<ProjectDirInspectionDto | null>(null);
@@ -577,19 +579,30 @@ export default function ProjectLifecycleModalBody({
 
         <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
           {creating && !createdPath && onPickExisting && (
-            <button
-              type="button"
-              className={`${quietActionClass} -ml-3 mr-auto gap-1.5`}
-              title="文献、数据或稿子已经在一个文件夹里：选它仅打开浏览或登记成项目"
-              onClick={() =>
-                void open({ directory: true, multiple: false }).then((dir) => {
-                  if (typeof dir === "string" && dir.trim()) onPickExisting(dir, { mode, teamId });
-                })
-              }
-            >
-              <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
-              添加已有文件夹…
-            </button>
+            <div className="-ml-3 mr-auto flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                className={`${quietActionClass} gap-1.5`}
+                title="文献、数据或稿子已经在一个文件夹里：选它仅打开浏览或登记成项目"
+                onClick={() =>
+                  void open({ directory: true, multiple: false }).then((dir) => {
+                    if (typeof dir === "string" && dir.trim()) onPickExisting(dir, { mode, teamId });
+                  })
+                }
+              >
+                <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+                添加已有文件夹…
+              </button>
+              <button
+                type="button"
+                className={`${quietActionClass} gap-1.5`}
+                title="从其他电脑导出的 .ccode-project.zip 移交包：先只读试读校验完整性，再恢复到新目录"
+                onClick={() => setImportBundleOpen(true)}
+              >
+                <PackageOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+                导入移交包…
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -631,6 +644,19 @@ export default function ProjectLifecycleModalBody({
           </button>
         </div>
       </form>
+      <ProjectExitTransferModal
+        mode={importBundleOpen ? "import" : null}
+        projectPath=""
+        projectName=""
+        onClose={() => setImportBundleOpen(false)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          useAppStore.getState().bumpProjectsVersion();
+          if (ev?.activeProject) {
+            onRegistered(ev.activeProject, { added: 0, total: 0 }, "chat", true);
+          }
+        }}
+      />
     </Modal>
   );
 }

@@ -317,6 +317,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   team-apply.ts              # 研究流程团请进项目单一出处（2026-12-04 从专家团页抽出）：applyTeamToProject（对话文件夹先改科研、已有流程先确认替换、导入团脚本先给人看）/ readTeamTarget / listResearchTeams（内置 + 我的团，新建弹窗「流程」下拉用）（tests/workspaces-select.test.ts）
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
   project-lifecycle.ts       # 项目新建、仅打开（零写盘）、登记为项目与重新定位纯逻辑（R06 / V06A / V06B）：目录预检归一化、目标路径与按需模板影响预览、路径别名复用、复制项目身份冲突与零写盘打开请求构造（tests/workspace-resume.test.ts）
+  project-exit-transfer.ts   # 项目归档、退出分层管理、受控复制、跨盘搬迁与跨机移交试读纯逻辑及 DTO（R09 / V09A / V09B）：三档复制范围与默认排除项、云同步目录识别（与 projects/exit_transfer.rs 镜像）、活跃/归档分组分流及移动/回收站门禁判定（tests/session-transfer.test.ts）
   rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
                              #   （2026-10-23 照 Claude 客户端侧栏，不再按工作方式分组；置顶 / 课题 / 未添加三段，段内可拖动排序）
                              #   （注册项目 + list_workspaces 推导的「未添加」仓库段；重拉触发=store.projectsVersion 管理动作代数
@@ -704,6 +705,7 @@ components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期�
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、禁止键剥除文案、标识去重、领域锚点拼装与 AI 起草提示词/解析（tests/experts.test.ts）
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
 components/ProjectLifecycleModalBody.tsx # 新建项目 / 仅打开（零写盘）/ 登记为项目弹窗主体（R06 / V06A / V06B，自 WorkspacesPage 外抽）：联动 inspect_project_dir 只读预检、模板影响预览、路径别名回原主对话、复制身份分流及新建取消空幽灵目录清理（tests/workspace-resume.test.ts、tests/workspaces-select.test.ts）
+components/ProjectExitTransferModal.tsx  # 项目归档与恢复、三档复制项目、跨盘复制校验移动、跨机移交包导出预览、新目录「先试读」导入恢复与危险区移到回收站统一交互弹窗及设置分区动作组（ProjectExitManageActions，R09 / V09A / V09B）（tests/session-transfer.test.ts）
 components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
@@ -2204,6 +2206,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 跨轮记忆 .ccode/watch/<id>/memory.md（seed_memory 新者为准、adopt_memory 采纳带回、schedule_memory_read/write）；
                              # run_schedule_now(note)；每任务 timeout_minutes；草稿 .schedule.json 周期建议（read_schedule_suggestion 闭集校验，
                              # commit_watch_skill_draft 收人确认的周期）
+  scheduler/project_ops.rs   # 项目归档、搬迁与跨机移交对 schedules.json 的联动操作（R09，自 scheduler.rs 外抽）：按项目统计启用/暂停计划、归档显式暂停计划（恢复绝不自动重启）、搬迁同步更新 project_root 及跨机移交包暂停态计划导出/导入
   followup.rs                # 跟进授权限额与 mesa-receipt 闭集校验、仅补闭合 fence 的确定性格式修补，不调 AI 或执行工具
   background_core.rs         # 同二进制 --mesa-core 无窗口独立定时核心：默认关闭、OS 单实例锁、私有启停/手动启动/取消记录，退出等执行与调度收尾
   lit_watch.rs               # 文献雷达应用层（v3.95）：巡检产物解析 DTO（notes/inbox.md 有效文献块含 watch-run 批次标记日期、上限 500 条；
@@ -2241,6 +2244,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
   projects/config_lock.rs   # 项目档案卡写锁（2026-12-15 自 projects.rs 外抽）：project_config_lock 进程互斥 + OS 文件锁；update_config_at 持锁读-改-写，lit_watch / 项目助手改设置 / 步骤技能 / 工作方式等档案卡写回统一走它，调用方不得已持锁
   projects/lifecycle.rs     # 项目目录只读预检 inspect_project_dir、带复制身份策略的登记 register_with_policy_at、身份核验重定位 relocate_project 与新建取消空目录清理 cleanup_empty_new_project_dir（R06 / V06A / V06B）
+  projects/exit_transfer.rs # 项目退出状态预检、归档与恢复（归档可选暂停计划、恢复绝不自行重启付费计划）、三档受控复制（铸造新 id 并排除私密记录）、跨盘安全移动（写者与嵌套子项目门禁、复制-SHA256逐项校验-切登记-中断零丢源）及回收站失败零降级保护（R09 / V09A / V09B）
+  projects/transfer_bundle.rs # 项目跨机移交包导出预览与打包（mesa-project-transfer.json 校验清单、分项授权、外部引用仅留清单、出站脱敏）及新目录「先试读」恢复（零写盘 SHA-256 完整性核对、单独标出不可续聊会话项、随包计划保持暂停不自启、缺凭据不自动调用）（R09 / V09A / V09B）
   sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。
                              # 2026-11-03：核验文件分三种来源 CheckSource（内置脚本固定文件 / pack- 任务包脚本：检查器记成文件名、通过降待判断 / 其余 Agent）；

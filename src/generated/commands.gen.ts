@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 826 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 834 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -32,6 +32,7 @@ export type MesaCommandName =
   | "apply_hunk"
   | "apply_pipeline_template"
   | "apply_profile_global"
+  | "apply_project_transfer_import"
   | "apply_skill"
   | "apply_skill_update"
   | "archive_workspace"
@@ -150,6 +151,7 @@ export type MesaCommandName =
   | "consult_stop"
   | "context_breakdown"
   | "copy_profile_to_agent"
+  | "copy_project_to_dir"
   | "create_paused_schedule"
   | "create_pr"
   | "create_profile"
@@ -227,6 +229,7 @@ export type MesaCommandName =
   | "export_diagnostics_bundle"
   | "export_effective_config"
   | "export_gateways_v2"
+  | "export_project_transfer_bundle"
   | "export_session_markdown"
   | "export_sessions"
   | "export_skills"
@@ -366,6 +369,8 @@ export type MesaCommandName =
   | "independent_review_record_submission"
   | "independent_review_save_outcome"
   | "inspect_project_dir"
+  | "inspect_project_exit_status"
+  | "inspect_project_transfer_import"
   | "inspect_step_inputs"
   | "inst_browser_cancel"
   | "inst_browser_open"
@@ -452,6 +457,7 @@ export type MesaCommandName =
   | "model_capabilities"
   | "model_db_status"
   | "model_input_prices"
+  | "move_project_dir"
   | "new_external_terminal"
   | "normalize_pack_steps"
   | "office_converter"
@@ -498,6 +504,7 @@ export type MesaCommandName =
   | "preview_effect"
   | "preview_launch_plan"
   | "preview_profile_global"
+  | "preview_project_transfer_export"
   | "preview_task_pack_import"
   | "probe_blender_mcp_setup"
   | "probe_browser_mcp_setup"
@@ -706,6 +713,7 @@ export type MesaCommandName =
   | "set_model_capability_override"
   | "set_pipeline_opt_out"
   | "set_project_agent_binding"
+  | "set_project_archived"
   | "set_project_default_agent"
   | "set_project_default_preset"
   | "set_project_default_profile"

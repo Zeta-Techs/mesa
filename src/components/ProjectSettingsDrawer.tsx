@@ -10,6 +10,12 @@ import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import ProjectRulesPanel from "./ProjectRulesPanel";
 import { confirmDialog } from "./ConfirmDialog";
 import {
+  ProjectExitManageActions,
+  ProjectExitTransferModal,
+} from "./ProjectExitTransferModal";
+import type { ProjectExitModalMode } from "../project-exit-transfer";
+import { toast } from "../toast";
+import {
   SegTabs,
   compactFieldClass,
   ghostActionClass,
@@ -678,6 +684,7 @@ function SettingsRecordsAndManageSection({
   const [acceptLog, setAcceptLog] = useState<AcceptanceLogEntryDto[]>([]);
   const [removing, setRemoving] = useState(false);
   const [relocating, setRelocating] = useState(false);
+  const [exitModalMode, setExitModalMode] = useState<ProjectExitModalMode | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -774,7 +781,28 @@ function SettingsRecordsAndManageSection({
             {removing ? "移除中…" : "从 Mesa 移除"}
           </button>
         </div>
+        <ProjectExitManageActions
+          projectPath={projectPath}
+          projectName={projectName}
+          actionBtnClass={ghostActionClass}
+          dangerBtnClass={dangerGhostClass}
+          onOpenMode={setExitModalMode}
+        />
       </div>
+      <ProjectExitTransferModal
+        mode={exitModalMode}
+        projectPath={projectPath}
+        projectName={projectName}
+        onClose={() => setExitModalMode(null)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          useAppStore.getState().bumpProjectsVersion();
+          onProjectChanged?.();
+          if (ev?.closedProject || ev?.activeProject) {
+            onClose();
+          }
+        }}
+      />
     </section>
   );
 }

@@ -5165,5 +5165,8 @@ fn ensure_schedule_skill_distributed_sync(
     Ok(profile.agent)
 }
 
+mod project_ops;
+pub(crate) use project_ops::*;
+
 #[cfg(test)]
 mod tests;

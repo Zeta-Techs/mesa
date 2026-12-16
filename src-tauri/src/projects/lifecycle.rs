@@ -85,8 +85,8 @@ fn ensure_writable_for_registration(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 为复制出来的项目目录生成全新的独立身份 `id`（仅在用户明确选择「作为新副本登记」时持配置锁调用）。
-fn mint_fresh_project_id_at(project: &Path) -> Result<String, String> {
+/// 为复制出来的项目目录生成全新的独立身份 `id`（仅在用户明确选择「作为新副本登记」或复制项目时持配置锁调用）。
+pub(super) fn mint_fresh_project_id_at(project: &Path) -> Result<String, String> {
     if !project.is_dir() {
         return Err("项目目录不存在，无法分配新项目身份".into());
     }
@@ -295,10 +295,10 @@ pub(crate) fn inspect_project_dir_in(conn: &Connection, path: &Path) -> ProjectD
     }
 }
 
-fn load_registered_dto(conn: &Connection, key: &str) -> Result<ProjectDto, String> {
+pub(super) fn load_registered_dto(conn: &Connection, key: &str) -> Result<ProjectDto, String> {
     let row = conn
         .query_row(
-            "SELECT path, name, created_at, last_opened_at, default_agent, id FROM projects WHERE path=?1",
+            "SELECT path, name, created_at, last_opened_at, default_agent, id, archived_at FROM projects WHERE path=?1",
             params![key],
             |r| {
                 Ok((
@@ -308,6 +308,7 @@ fn load_registered_dto(conn: &Connection, key: &str) -> Result<ProjectDto, Strin
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(6)?,
                 ))
             },
         )
@@ -324,10 +325,11 @@ fn load_registered_dto(conn: &Connection, key: &str) -> Result<ProjectDto, Strin
         default_models: project_string_map(conn, &row.0, "default_models"),
         default_presets: project_default_presets(conn, &row.0),
         task_bindings: project_task_bindings(conn, &row.0),
+        archived_at: row.6,
     }))
 }
 
-fn update_related_tables_for_relocation(
+pub(super) fn update_related_tables_for_relocation(
     tx: &rusqlite::Transaction<'_>,
     pid: &str,
     old_path: &str,
