@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connIssueDecision, grokLoginDecision, replyEndsWithQuestion } from "../src/chat-decision.ts";
+import {
+  beginDecisionDelivery,
+  completeDecisionDelivery,
+  connIssueDecision,
+  createDecisionDeliveryState,
+  grokLoginDecision,
+  replyEndsWithQuestion,
+  syncDecisionDeliveryKey,
+  timeoutDecisionDelivery,
+} from "../src/chat-decision.ts";
 import type { ConnIssueState } from "../src/pages/TerminalPage.tsx";
 
 function issue(over: Partial<ConnIssueState> = {}): ConnIssueState {
@@ -120,4 +129,51 @@ test("replyEndsWithQuestion：回复以问句收尾才算，只是问你一句�
   assert.equal(replyEndsWithQuestion([msg("assistant", ["text", "要删吗?"], ["tool_use", "{}"])]), false);
   assert.equal(replyEndsWithQuestion([msg("assistant", ["text", "已经写好了。"])]), false);
   assert.equal(replyEndsWithQuestion([]), false);
+});
+
+test("R04 V04A/V04B：四态投递状态机防连点、真实确认后送达、超时/切请求丢弃迟到回执", () => {
+  const s0 = createDecisionDeliveryState("native-plan:req-1");
+  const b1 = beginDecisionDelivery(s0, "已把意见交回去，它在改方案");
+  assert.equal(b1.accepted, true);
+  assert.equal(b1.next.status, "sending");
+
+  // 发送中重复点击被拦截
+  const dup = beginDecisionDelivery(b1.next, "已把意见交回去，它在改方案");
+  assert.equal(dup.accepted, false);
+
+  // 投递返回 false：进入 failed，不显示送达回执，且允许用户编辑后重试
+  const failed = completeDecisionDelivery(b1.next, "native-plan:req-1", b1.attemptId, false, "通道断开");
+  assert.equal(failed.matched, true);
+  assert.equal(failed.delivered, false);
+  assert.equal(failed.next.status, "failed");
+  assert.equal(failed.next.receipt, null);
+  assert.match(failed.next.error ?? "", /通道断开/);
+
+  // 重试并发呆超时：随后到达的迟到 true 回执不得伪造已送达
+  const b2 = beginDecisionDelivery(failed.next, "已把意见交回去，它在改方案");
+  assert.equal(b2.accepted, true);
+  const timedOut = timeoutDecisionDelivery(b2.next, "native-plan:req-1", b2.attemptId);
+  assert.equal(timedOut.status, "failed");
+  assert.match(timedOut.error ?? "", /超时/);
+  const lateAfterTimeout = completeDecisionDelivery(timedOut, "native-plan:req-1", b2.attemptId, true);
+  assert.equal(lateAfterTimeout.matched, false);
+  assert.equal(lateAfterTimeout.delivered, false);
+  assert.equal(lateAfterTimeout.next.status, "failed");
+
+  // 发送中途原请求失效切换为 req-2：保留未送达提醒，旧 req-1 迟到确认一律丢弃
+  const b3 = beginDecisionDelivery(timedOut, "已把意见交回去，它在改方案");
+  const switched = syncDecisionDeliveryKey(b3.next, "native-plan:req-2", true);
+  assert.equal(switched.status, "idle");
+  assert.match(switched.staleNotice ?? "", /原请求已变化.*不会自动重发/);
+  const lateAfterSwitch = completeDecisionDelivery(switched, "native-plan:req-1", b3.attemptId, true);
+  assert.equal(lateAfterSwitch.matched, false);
+  assert.equal(lateAfterSwitch.delivered, false);
+
+  // 在新请求 req-2 人工确认后真实成功：进入 delivered 并附带单条回执
+  const b4 = beginDecisionDelivery(switched, "已把意见交回去，它在改方案");
+  const ok = completeDecisionDelivery(b4.next, "native-plan:req-2", b4.attemptId, true);
+  assert.equal(ok.matched, true);
+  assert.equal(ok.delivered, true);
+  assert.equal(ok.next.status, "delivered");
+  assert.equal(ok.next.receipt, "已把意见交回去，它在改方案");
 });

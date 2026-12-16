@@ -241,7 +241,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
-  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
+  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel；R04 分源消费 runsState/portsState 展示最后成功时间与显式重试）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
+  components/useScopedBackgroundTasks.ts # 工作台后台任务与监听端口分源轮询 Hook（自 TerminalPage.tsx 外抽，R04 / M08）：接入 background-tasks-state 按项目作用域与请求代次独立维护任务与端口快照，切项目隔离旧缓存并丢弃乱序响应
   components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03/T05 默认落「任务与清单」并同源消费 useResearchChecklist，顶部汇总与底部内联待获取列表统一锚定检索步读源与 R12 写根，步骤状态区分已采纳/独立副本进行中/归档未采纳/未开始，归档未采纳副本只读展示；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目/切步骤取消在途读写并丢弃迟到响应；T08a 挂载 RightPaneTaskDraftSection 承载焦点步骤任务书阅读与编辑；T10 挂载 ChecklistInProgressSection 承载「正在进行」四态继续回访）：承载科研项目的「任务与清单」与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
   components/RightPaneSignoffParts.tsx # 右栏签字台子组件（自 RightPaneResearchSignoff 外抽）：SignoffCandidateReceiptView（权威核验收据、四段哨兵科学差异与侧聊带回意见）与 RightPaneSignoffTabBody（签字采纳内页）
   components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、开工、模型提议裁决、改动历史与双版本标签区块（T08a / T08b / T09，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘；焦点步骤未开工或活跃工作区缺 TASK.md 时提供「开工」按钮（经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话）；焦点步骤活跃工作区根下存在 TASK.md 时展示「执行中的版本」（只读）与「下轮草稿」（可编辑且绝不改工作区 TASK.md）双标签；接入 TaskDraftProposalsHistory 展示模型提议裁决、改动历史与最近一次快照差异高亮，编辑保存经 use-task-draft-editor 走 CAS 并在冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-taskbook-history-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
@@ -1231,6 +1232,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   run-layout.ts              # 运行页两块宽度（2026-10-24，文件树并进右栏后由三块变两块）：对话 ≥ 360、右栏默认 460 / ≥ 360，偏好与实际分开，不够时只压右栏
                              # （runLayout；tests/run-layout.test.ts）
   right-pane.ts              # 统一右侧工作栏（Scheme D，2026-12-01）纯状态逻辑：按需动态标签开合/切换/全关回空态、辅助终端右栏⇄底栏停靠切换、空态启动页输入分类（:PORT/localhost/URL vs 文件搜索）、文件树噪音目录过滤、会话工具调用改过文件提取（BlockDto tool_use）、Diff 行级批注格式化与端口归属排序（tests/right-pane.test.ts、tests/right-pane-ui.test.ts）
+  background-tasks-state.ts  # 后台任务与本地监听端口分源查询状态机（R04 / M08）：分别维护任务与端口的最后成功列表、成功时间戳与失败信息，单路失败保留 lastGood 且不影响另一路，双路失败禁止误显零任务，按项目作用域键与请求序号隔离切项目及乱序慢响应（tests/background-tasks-panel.test.ts）
   idle-stop.ts               # 空闲对话的后台进程自动收（2026-10-24 用户拍板 A）：普通对话（isPlainChatTab）Agent 回完话、没在看、输入框没字，
                              # 满 30 分钟（IDLE_STOP_MS）该收哪些（idleStopPass 维护开始空闲时刻）；纯终端 / 步骤 / 车道 / 阅读 / 自定义运行时不收
                              # （tests/idle-stop.test.ts；TerminalPage 每分钟一检）；Agent 退出、退回 shell 的普通对话（isExitedAgentTab / exitedCollectPass，

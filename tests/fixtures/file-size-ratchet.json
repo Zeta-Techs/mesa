@@ -94,7 +94,7 @@
     "src/pages/SettingsPage.tsx": 4050,
     "src/pages/SkillsPage.tsx": 3300,
     "src/pages/StatsPage.tsx": 3650,
-    "src/pages/TerminalPage.tsx": 7000,
+    "src/pages/TerminalPage.tsx": 6965,
     "src/pages/TerminalView.tsx": 9430,
     "src/pages/WorkspacesPage.tsx": 3350,
     "src/pipeline-presets.ts": 3000,

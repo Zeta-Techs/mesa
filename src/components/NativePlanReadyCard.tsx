@@ -26,7 +26,7 @@ export default function NativePlanReadyCard({
   canAuto: boolean;
   canAsk: boolean;
   onStart: (tier: "auto" | "ask") => Promise<void>;
-  onRevise: (text: string) => void;
+  onRevise: (text: string) => void | string | null | Promise<string | null | void>;
   onDismiss: () => void;
 }) {
   const sections = useMemo(() => splitPlanSections(planText), [planText]);
@@ -35,21 +35,30 @@ export default function NativePlanReadyCard({
   const [secDraft, setSecDraft] = useState("");
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
   const [startingTier, setStartingTier] = useState<"auto" | "ask" | null>(null);
+  const [revising, setRevising] = useState(false);
+  const [reviseError, setReviseError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const secImeRef = useRef(createImeLock());
-  useEffect(() => () => secImeRef.current.dispose(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      secImeRef.current.dispose();
+    };
+  }, []);
 
   async function handleStart(tier: "auto" | "ask") {
-    if (startingTier) return;
+    if (startingTier || revising) return;
     setStartingTier(tier);
     try {
       await onStart(tier);
     } finally {
-      setStartingTier(null);
+      if (mountedRef.current) setStartingTier(null);
     }
   }
 
   function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
-    if (!secDraft.trim()) return;
+    if (!secDraft.trim() || revising) return;
     setAnnotations((prev) => [
       ...prev,
       {
@@ -61,15 +70,31 @@ export default function NativePlanReadyCard({
     ]);
     setSecDraft("");
     setActiveSec(null);
+    setReviseError(null);
   }
 
-  function submitAnnotations() {
-    if (annotations.length === 0) return;
+  async function submitAnnotations() {
+    if (annotations.length === 0 || revising || startingTier) return;
     const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
     if (!text) return;
-    onRevise(text);
-    setAnnotations([]);
-    setAnnotateOpen(false);
+    setRevising(true);
+    setReviseError(null);
+    try {
+      const err = await Promise.resolve(onRevise(text));
+      if (!mountedRef.current) return;
+      if (typeof err === "string" && err.trim()) {
+        setReviseError(err.trim());
+        return;
+      }
+      setAnnotations([]);
+      setAnnotateOpen(false);
+    } catch (reason) {
+      if (mountedRef.current) {
+        setReviseError(reason instanceof Error ? reason.message : String(reason));
+      }
+    } finally {
+      if (mountedRef.current) setRevising(false);
+    }
   }
 
   return (
@@ -186,19 +211,26 @@ export default function NativePlanReadyCard({
                 <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
                 <button
                   type="button"
-                  onClick={submitAnnotations}
-                  className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
+                  disabled={revising || Boolean(startingTier)}
+                  onClick={() => void submitAnnotations()}
+                  className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  按批注改方案
+                  {revising ? "正在送达…" : "按批注改方案"}
                 </button>
                 <button
                   type="button"
+                  disabled={revising || Boolean(startingTier)}
                   onClick={() => setAnnotations([])}
-                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2 disabled:opacity-40"
                 >
                   清空
                 </button>
               </div>
+              {reviseError && (
+                <div role="alert" className="mb-1 text-micro text-err-text">
+                  {reviseError}
+                </div>
+              )}
               <ul className="space-y-1">
                 {annotations.map((a) => (
                   <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">

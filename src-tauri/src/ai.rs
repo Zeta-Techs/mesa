@@ -2558,13 +2558,11 @@ const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
     "propose_memory",
     "update_project_settings",
     "suggest_actions",
-    "delegate",
     "ask",
     "task_status",
     "stop",
     "propose_expert",
     "consult",
-    "run_own",
     "apply_draft",
 ];
 

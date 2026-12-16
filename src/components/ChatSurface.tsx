@@ -1333,31 +1333,29 @@ export default function ChatSurface({
                     description: "日常操作自动放行，有风险才问你",
                     primary: true,
                     receipt: "已开工，日常操作自动放行",
-                    onClick: () => {
-                      void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return;
+                    onClick: () =>
+                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
+                        if (ok === false) return false;
                         onPlanLeft?.("auto");
                         onInlinePermission?.("auto");
-                      });
-                    },
+                        return true;
+                      }),
                   },
                   {
                     label: "按方案开工（每次问我）",
                     description: "改文件、跑命令前都先问你",
                     primary: false,
                     receipt: "已开工，改文件、跑命令前会先问你",
-                    onClick: () => {
-                      void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return;
+                    onClick: () =>
+                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
+                        if (ok === false) return false;
                         onPlanLeft?.("ask");
-                      });
-                    },
+                        return true;
+                      }),
                   },
                 ],
             others: [],
-            onRevise: (feedback: string) => {
-              void onChannelReply?.(nativePlanId, "deny", undefined, feedback);
-            },
+            onRevise: (feedback: string) => onChannelReply?.(nativePlanId, "deny", undefined, feedback),
             reviseReceipt: "已把意见交回去，它在改方案",
           },
         }
@@ -1394,7 +1392,7 @@ export default function ChatSurface({
           risk: channelRisk.notes,
           lockOnReply: true,
           onReplyText: denyWithText
-            ? (text: string) => void onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
+            ? (text: string) => onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
             : null,
           options: channelChoices.map((c) => ({
             label: c.label,
@@ -1601,19 +1599,34 @@ export default function ChatSurface({
     if (decision?.plan?.onRevise) {
       const t = planFeedbackText(text);
       if (!t) return "写下要改哪里";
-      decision.plan.onRevise(t);
+      try {
+        const ok = await Promise.resolve(decision.plan.onRevise(t));
+        if (ok === false) return "未能把方案修改意见送到，原内容已保留，请核对后重发";
+      } catch (err) {
+        return `未能把方案修改意见送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 原生 Claude 审批开着时，输入框里写的话 = 带着这句拒绝（它照着换做法），不当新消息绕过这一问
     if (decision?.onReplyText) {
-      decision.onReplyText(text);
+      try {
+        const ok = await Promise.resolve(decision.onReplyText(text));
+        if (ok === false) return "未能把拒绝说明送到，原内容已保留，请核对后重发";
+      } catch (err) {
+        return `未能把拒绝说明送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 卡片上的选项带序号时，输入框里只打一个序号 = 选那一项（2026-10-28 用户截图：连接出错卡上想选第 1 项，打了「1」「2」
     // 却当成消息发给了一条钥匙已被拒的连接）。序号超出范围、或带别的字，照旧当回复发出
     const picked = decision && decisionShowsNumbers(decision) ? /^\s*([1-9])\s*$/.exec(text) : null;
     if (picked && decision!.options[Number(picked[1]) - 1]) {
-      decision!.options[Number(picked[1]) - 1].onClick();
+      try {
+        const ok = await Promise.resolve(decision!.options[Number(picked[1]) - 1].onClick());
+        if (ok === false) return "未能送到，请核对后重试";
+      } catch (err) {
+        return `未能送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 提问表单开着时（终端读屏或原生模式 AskUserQuestion / Codex requestUserInput），输入框里写的就是当前题的自由回答；
@@ -2467,9 +2480,7 @@ export default function ChatSurface({
                 onPlanLeft?.(tier);
                 void sendFromComposer("按上面的方案开始实施。");
               }}
-              onRevise={(text) => {
-                void sendFromComposer(text);
-              }}
+              onRevise={(text) => sendFromComposer(text)}
               onDismiss={() => setAcpPlanDismissed(planKey)}
             />
           );

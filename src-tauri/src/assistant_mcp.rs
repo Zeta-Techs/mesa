@@ -15,7 +15,7 @@ use crate::assistant_state;
 use crate::project_assistant::{guide_search, guide_section, missing_paths_sync};
 use crate::sessions::expand_tilde;
 
-const ALLOWED_ACTIONS: &[&str] = &[
+pub(crate) const ALLOWED_ACTIONS: &[&str] = &[
     "step",
     "review",
     "project",
@@ -29,6 +29,25 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "consult",
     "report_mesa_bug",
 ];
+
+/// 生成与前端 `assistantActionId` 双端一致的规范化动作 ID，用于按动作 ID 幂等去重。
+pub(crate) fn canonical_action_id(kind: &str, step: Option<u32>, text: &str) -> String {
+    let k = kind.trim();
+    let t = text.trim();
+    if k == "schedule" || (k == "project" && t == "schedule") {
+        return "act:project:schedule".into();
+    }
+    if k == "report_mesa_bug" {
+        return "act:report".into();
+    }
+    if k == "project" && t.starts_with("goal:") {
+        return format!("act:project:{t}");
+    }
+    if matches!(k, "step" | "review" | "mail") {
+        return format!("act:{k}:{}", step.unwrap_or(0));
+    }
+    format!("act:{k}")
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +126,8 @@ pub struct ProposedMemoryDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposedActionDto {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<u32>,
@@ -1049,13 +1070,14 @@ impl McpSession {
                 .chars()
                 .take(40)
                 .collect::<String>();
-            let dup = out
-                .iter()
-                .any(|a: &ProposedActionDto| a.kind == kind && a.step == step);
+            let normalized_step = matches!(kind, "step" | "review" | "mail").then_some(step).flatten();
+            let id = canonical_action_id(kind, normalized_step, &text);
+            let dup = out.iter().any(|a: &ProposedActionDto| a.id == id);
             if !dup {
                 out.push(ProposedActionDto {
+                    id,
                     kind: kind.to_string(),
-                    step: matches!(kind, "step" | "review" | "mail").then_some(step).flatten(),
+                    step: normalized_step,
                     text,
                     label,
                 });
@@ -2270,22 +2292,6 @@ pub(crate) fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "delegate",
-            "description": "旧项目群队列已退休。请用 brief_for 生成交接单，或从主对话开子会话或多栏协作。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "to": { "type": "string", "description": "目标步骤名称或简称（如 文献检索与筛选 / 检索）" },
-                    "topics": { "type": "array", "items": { "type": "string" }, "description": "要补或要办的具体条目" },
-                    "reason": { "type": "string", "description": "原因与依据" },
-                    "clues": { "type": "string", "description": "关键词或参考线索（可省）" },
-                    "scale": { "type": "integer", "description": "大致篇数或规模上限（可省）" },
-                    "reads": { "type": "array", "items": { "type": "string" }, "description": "顺带精读的既有文献条目（可省）" }
-                },
-                "required": ["to", "topics", "reason"]
-            }
-        },
-        {
             "name": "ask",
             "description": "请某位步骤负责人或项目专家直接在群里实名发一句只读意见（不带密钥、同日封顶 4 条）。默认 instant 会以对方上下文只读作答并自动以对方头像冒泡展示在群里，你只需简短串场或收口、无需复述原话；若仅需留言给步骤负责人下一轮干活参考，可传 mode=\"inbox\"。",
             "inputSchema": {
@@ -2348,20 +2354,6 @@ pub(crate) fn tool_definitions() -> Value {
                     "dryRun": { "type": "boolean", "description": "仅检查将选中的跨厂商连接而不发起调用（可省）" }
                 },
                 "required": ["question"]
-            }
-        },
-        {
-            "name": "run_own",
-            "description": "旧项目群队列已退休。请用 brief_for 生成交接单，或从主对话开子会话或多栏协作。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string", "description": "简短任务标题" },
-                    "instructions": { "type": "string", "description": "要查或要汇总的具体说明" },
-                    "deliver": { "type": "string", "description": "预期产出文件路径（可省）" },
-                    "expert": { "type": "string", "description": "交给哪位流程外专家（专家 id，可省；省略 = 助手自己做）" }
-                },
-                "required": ["title", "instructions"]
             }
         },
         {
@@ -2500,7 +2492,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 23);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
 
         let group = sess
             .handle_message(&json!({
@@ -2928,7 +2920,7 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 19);
         assert!(!names.contains(&"search_guide"));
         assert!(!names.contains(&"read_guide"));
         let denied = no_guide
@@ -3116,7 +3108,73 @@ mod tests {
         assert!(asst_names.contains(&"apply_draft"));
         assert!(asst_names.contains(&"ask"));
         assert!(asst_names.contains(&"consult"));
+        assert!(!asst_names.contains(&"delegate"), "已退役的 delegate 不得再暴露给 tools/list");
+        assert!(!asst_names.contains(&"run_own"), "已退役的 run_own 不得再暴露给 tools/list");
         assert!(!asst_names.contains(&"propose_main_chat_action"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_exposed_tools_and_actions_have_active_handlers_and_dedupe_by_action_id() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-audit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let props = tmp.join("proposals.json");
+        let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
+
+        for mode in [McpMode::Assistant, McpMode::MainChat] {
+            let mut mode_sess =
+                McpSession::new_with_mode(tmp.to_string_lossy().into_owned(), None, true, mode, None);
+            let defs = tool_definitions_for_mode(mode, true);
+            let names: Vec<&str> = defs
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t.get("name").and_then(Value::as_str))
+                .collect();
+            assert!(!names.contains(&"delegate"));
+            assert!(!names.contains(&"run_own"));
+            for name in names {
+                let probe = mode_sess.call_tool(name, &json!({}));
+                if let Err(e) = &probe {
+                    assert!(
+                        !e.starts_with("未知工具："),
+                        "暴露工具 {name} 缺少真实处理器：{e}"
+                    );
+                } else if let Ok(ok_text) = &probe {
+                    assert!(
+                        !ok_text.contains("\"status\":\"retired\"") && !ok_text.contains("\"status\": \"retired\""),
+                        "暴露工具 {name} 落到了已退役分支"
+                    );
+                }
+            }
+        }
+
+        // 等价定时跳转（kind=schedule 与 kind=project,text=schedule）按动作 ID 幂等去重为单条
+        let res = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "suggest_actions",
+                    "arguments": {
+                        "actions": [
+                            { "kind": "schedule" },
+                            { "kind": "project", "text": "schedule" },
+                            { "kind": "project", "text": "goal:g-1" },
+                            { "kind": "project", "text": "goal:g-1" }
+                        ]
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(res["result"]["isError"], false);
+        let saved: AssistantProposalsDto =
+            serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
+        assert_eq!(saved.actions.len(), 2);
+        assert_eq!(saved.actions[0].id, "act:project:schedule");
+        assert_eq!(saved.actions[1].id, "act:project:goal:g-1");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

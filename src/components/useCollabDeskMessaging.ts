@@ -92,6 +92,7 @@ export function useCollabDeskMessaging({
 }) {
   const dispatchedMsgIdsRef = useRef<Set<string>>(new Set());
   const deliveredReplyIdsRef = useRef<Set<string>>(new Set());
+  const inFlightReplyTabsRef = useRef<Set<string>>(new Set());
   const replyBufferRef = useRef<Map<string, { batch?: string | null; items: DeskReplyItem[] }>>(
     new Map(),
   );
@@ -103,6 +104,7 @@ export function useCollabDeskMessaging({
     }
     replyTimersRef.current.clear();
     replyBufferRef.current.clear();
+    inFlightReplyTabsRef.current.clear();
   }, []);
 
   const resetDeliveredReplies = useCallback(() => {
@@ -155,8 +157,10 @@ export function useCollabDeskMessaging({
       );
       const targetMeta = paneMetaRef.current[ev.targetTabId];
       let payloadToSend = formatted;
-      if (targetMeta?.roleInstruction && !roleBriefedRef.current.has(ev.targetTabId)) {
-        roleBriefedRef.current.add(ev.targetTabId);
+      const needsRoleBrief = Boolean(
+        targetMeta?.roleInstruction && !roleBriefedRef.current.has(ev.targetTabId),
+      );
+      if (needsRoleBrief && targetMeta?.roleInstruction) {
         payloadToSend = `${buildPaneRoleBriefing(ev.targetAlias, targetMeta.roleInstruction)}${formatted}`;
       }
       const fallbackMeta: UnifiedMessageRecordDto | null = msgKey
@@ -178,6 +182,7 @@ export function useCollabDeskMessaging({
         : null;
       void sendRawRef.current(ev.targetTabId, payloadToSend).then((err) => {
         if (err) {
+          if (msgKey) dispatchedMsgIdsRef.current.delete(msgKey);
           setActiveDeliveries((prev) => prev.filter((d) => d.deliveryId !== ev.deliveryId));
           const failReason = `目标栏「${ev.targetAlias}」未能接收消息：${err}`;
           if (msgKey) {
@@ -210,12 +215,15 @@ export function useCollabDeskMessaging({
               error: failReason,
             }).catch(() => {});
           }
-        } else if (msgKey) {
-          void markUnifiedDeliveryOutcome(msgKey, "delivered", null, fallbackMeta)
-            .then((rec) => {
-              if (rec && rec.messageId) onDeliveryOutcome?.(rec);
-            })
-            .catch(() => {});
+        } else {
+          if (needsRoleBrief) roleBriefedRef.current.add(ev.targetTabId);
+          if (msgKey) {
+            void markUnifiedDeliveryOutcome(msgKey, "delivered", null, fallbackMeta)
+              .then((rec) => {
+                if (rec && rec.messageId) onDeliveryOutcome?.(rec);
+              })
+              .catch(() => {});
+          }
         }
       });
     },
@@ -250,17 +258,34 @@ export function useCollabDeskMessaging({
       const sess = sessionByTabRef.current[toTabId];
       const nonNativeBusy =
         !sess?.channel && Boolean(st?.attention === "working" || sess?.pendingReply);
-      if (nonNativeBusy) {
+      if (nonNativeBusy || inFlightReplyTabsRef.current.has(toTabId)) {
         const retryTimer = window.setTimeout(() => flushAutoReply(toTabId), 1200);
         replyTimersRef.current.set(toTabId, retryTimer);
         return;
       }
-      replyBufferRef.current.delete(toTabId);
-      const text = formatDeskAutoReplyMessage(entry.items, entry.batch);
-      if (!text) return;
+      const snapshotItems = [...entry.items];
+      const sentIds = new Set(snapshotItems.map((it) => it.deliveryId).filter(Boolean));
+      const text = formatDeskAutoReplyMessage(snapshotItems, entry.batch);
+      if (!text) {
+        replyBufferRef.current.delete(toTabId);
+        return;
+      }
+      inFlightReplyTabsRef.current.add(toTabId);
       void sendRawRef.current(toTabId, text).then((err) => {
+        inFlightReplyTabsRef.current.delete(toTabId);
         if (err) {
-          toast(`自动把同桌回信送回指挥栏失败：${err}`, "warning");
+          // 投递失败时保留待发回信缓冲、不标记已送达，也不自动死循环重发
+          toast(`自动把同桌回信送回指挥栏失败（待发内容已保留）：${err}`, "warning");
+          return;
+        }
+        for (const id of sentIds) deliveredReplyIdsRef.current.add(id);
+        const latest = replyBufferRef.current.get(toTabId);
+        if (!latest) return;
+        const remaining = latest.items.filter((it) => !sentIds.has(it.deliveryId));
+        if (remaining.length === 0) {
+          replyBufferRef.current.delete(toTabId);
+        } else {
+          replyBufferRef.current.set(toTabId, { batch: latest.batch, items: remaining });
         }
       });
     },
@@ -306,13 +331,20 @@ export function useCollabDeskMessaging({
     const stopReplyReady = safeListen<DeskReplyReadyPayload>("desk:reply-ready", (e) => {
       const p = e.payload;
       if (!p || p.deskId !== deskIdRef.current || pausedRef.current || !p.toTabId) return;
+      const prevBuf = replyBufferRef.current.get(p.toTabId);
+      const bufferedIds = new Set((prevBuf?.items ?? []).map((it) => it.deliveryId));
       const freshItems = (p.items ?? []).filter((it) => {
-        if (!it?.deliveryId || deliveredReplyIdsRef.current.has(it.deliveryId)) return false;
-        deliveredReplyIdsRef.current.add(it.deliveryId);
+        if (
+          !it?.deliveryId ||
+          deliveredReplyIdsRef.current.has(it.deliveryId) ||
+          bufferedIds.has(it.deliveryId)
+        ) {
+          return false;
+        }
+        bufferedIds.add(it.deliveryId);
         return true;
       });
       if (freshItems.length === 0) return;
-      const prevBuf = replyBufferRef.current.get(p.toTabId);
       const mergedItems = prevBuf ? [...prevBuf.items, ...freshItems] : freshItems;
       replyBufferRef.current.set(p.toTabId, {
         batch: p.batch ?? prevBuf?.batch ?? null,

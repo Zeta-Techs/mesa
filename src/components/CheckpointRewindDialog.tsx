@@ -287,7 +287,7 @@ export default function CheckpointRewindDialog({
     ? "正在回退…"
     : (noFileDiff || noSelectedFiles) && restoreToComposer
       ? "把这句放回输入框"
-      : `确认回退已选文件（${selectedSet.size}）`;
+      : `确认回退文件（${selectedSet.size}）`;
 
   return (
     <div
@@ -329,7 +329,7 @@ export default function CheckpointRewindDialog({
 
         <div className="space-y-3 px-4 py-3 text-xs">
           <p className="rounded-md border border-hairline bg-inset px-2.5 py-1.5 text-l3">
-            仅恢复你勾选的工作区文件并自动留存回退前备份，不改写各家 CLI 原始对话记录，也不改动 Git 暂存区、分支或提交历史。
+            仅恢复工作区文件，不改写各家 CLI 的原始对话记录，自动留存回退前备份，也不改动 Git 暂存区、分支或提交历史。
           </p>
 
           {generating && !noFileDiff && !noSelectedFiles && (

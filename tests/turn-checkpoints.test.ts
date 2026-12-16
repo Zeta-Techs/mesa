@@ -292,7 +292,7 @@ test("【R03 · V03A/V03B · M03】CheckpointRewindDialog 与 useCheckpointRewin
 
     // 第一次点击确认：后端检测到预览过期（pt1:v1）拒绝回退，弹窗不关闭且不误填输入框，展示「重新预览最新差异」
     const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("确认回退已选文件（1）"),
+      b.textContent?.includes("确认回退文件（1）"),
     )!;
     await act(async () => confirmBtn.click());
     assert.equal(restoreCalls.length, 1);
@@ -310,7 +310,7 @@ test("【R03 · V03A/V03B · M03】CheckpointRewindDialog 与 useCheckpointRewin
       host.querySelector<HTMLInputElement>('input[aria-label="选择 b.md"]')!.click();
     });
     const confirmBtn2 = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("确认回退已选文件（1）"),
+      b.textContent?.includes("确认回退文件（1）"),
     )!;
     await act(async () => confirmBtn2.click());
 

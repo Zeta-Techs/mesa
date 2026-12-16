@@ -430,3 +430,49 @@ test("MCP 起草的专家卡与改动卡进到这一轮：记忆类并进「记�
     previousSettings: ["去向：待定"],
   });
 });
+
+test("R04 V04A：助手动作按规范化动作 ID 幂等去重，且全部动作种类均对应真实处理器", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { assistantActionId } = await import("../src/project-assistant.ts");
+  const handlersSrc = readFileSync("src/assistant-actions.ts", "utf8");
+
+  assert.equal(assistantActionId("schedule", null, ""), "act:project:schedule");
+  assert.equal(assistantActionId("project", null, "schedule"), "act:project:schedule");
+  assert.equal(assistantActionId("report_mesa_bug", null, "崩溃"), "act:report");
+
+  const resolved = resolveTurnParts(
+    {
+      answer: "请核对定时任务与目标验收。",
+      proposals: {
+        actions: [
+          { id: "act:project:schedule", kind: "schedule" },
+          { id: "act:project:schedule", kind: "project", text: "schedule" },
+          { kind: "project", text: "goal:g-42" },
+          { kind: "project", text: "goal:g-42" },
+          { kind: "report_mesa_bug", text: "点击闪退" },
+        ],
+      },
+    },
+    4,
+  );
+  assert.equal(resolved.actions.length, 3, "等价动作 ID 去重后保留单条");
+  for (const kind of [
+    "step",
+    "review",
+    "project",
+    "agents",
+    "profiles",
+    "settings",
+    "mail",
+    "split",
+    "discuss",
+    "consult",
+    "report",
+  ] as const) {
+    assert.match(
+      handlersSrc,
+      new RegExp(`case\\s+"${kind}":`),
+      `动作 ${kind} 必须在 runAssistantAction 具备真实 case 处理分支`,
+    );
+  }
+});

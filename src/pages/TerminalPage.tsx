@@ -67,8 +67,6 @@ import {
 } from "../components/ExternalTerminalDialog";
 import { openButtonLabel } from "../client-open";
 import { formatTabCloseWarning, tabCloseBlockers } from "../nav-history";
-import { backgroundTasksPollIntervalMs, usePolling } from "../polling";
-import { filterPortsForRepo } from "../project-status";
 import {
   closeRightPaneModule,
   createInitialRightPaneState,
@@ -77,7 +75,6 @@ import {
   openRightPaneModule,
   RIGHT_PANE_TABS_KEY,
   setTerminalDockMode,
-  sortPreviewPorts,
   subscribeRightPaneModuleRequest,
   toggleRightPaneModule,
   toggleRightPaneOpen,
@@ -105,6 +102,7 @@ import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
 } from "../components/RightPaneTasks";
+import { useScopedBackgroundTasks } from "../components/useScopedBackgroundTasks";
 import { useCollabDesk } from "../components/useCollabDesk";
 import { sanitizeDeskPaneIds } from "../collab-desk";
 import { findWorktreeForCwd, loadPersistedDeskLayout } from "../collab-desk-layout";
@@ -227,7 +225,6 @@ import type {
   GitCommitResultDto,
   HandoffTargetDto,
   McpServerDto,
-  PortInfoDto,
   ProjectDto,
   RunDto,
   SessionMetaDto,
@@ -1266,71 +1263,37 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [],
   );
 
-  // 后台运行与本地监听端口统一轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
-  const [bgRuns, setBgRuns] = useState<RunDto[]>([]);
-  const [bgPorts, setBgPorts] = useState<PortInfoDto[]>([]);
-  const [bgTasksLoading, setBgTasksLoading] = useState(false);
-  const [bgTasksError, setBgTasksError] = useState<string | null>(null);
-  const portRoots = useMemo(() => {
-    const roots: string[] = [];
-    const add = (p: string | null | undefined) => {
-      if (!p || p === "~") return;
-      if (!roots.some((r) => samePath(r, p, IS_WINDOWS))) roots.push(p);
-    };
-    add(activeCwd);
-    add(gitPanelCwd);
-    for (const pid of visiblePaneIds) {
-      add(statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd);
-    }
-    return roots;
-  }, [activeCwd, gitPanelCwd, visiblePaneIds, statuses, tabs]);
-  const portRootsRef = useRef(portRoots);
-  portRootsRef.current = portRoots;
-
+  // 后台运行与本地监听端口统一分源轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
   const anyTabRunning = useMemo(
     () => tabs.some((t) => statuses[t.id]?.running === true),
     [tabs, statuses],
   );
   const bgPanelOpen = rightOpen && (rightActive === "tasks" || rightActive === "preview");
-  const refreshBackgroundTasks = useCallback(async (opts?: { showSpinner?: boolean }) => {
-    if (opts?.showSpinner) setBgTasksLoading(true);
-    try {
-      const [runsRes, portsRes] = await Promise.all([
-        invoke<RunDto[]>("active_background_runs").catch(() => []),
-        invoke<PortInfoDto[]>("list_listening_ports").catch(() => []),
-      ]);
-      const roots = portRootsRef.current;
-      const filteredPorts =
-        roots.length > 0
-          ? filterPortsForRepo(portsRes, roots, IS_WINDOWS)
-          : portsRes.filter((p) => p.ownerKind !== "other");
-      setBgRuns((prev) =>
-        prev.length === runsRes.length && JSON.stringify(prev) === JSON.stringify(runsRes) ? prev : runsRes,
-      );
-      setBgPorts((prev) =>
-        prev.length === filteredPorts.length && JSON.stringify(prev) === JSON.stringify(filteredPorts)
-          ? prev
-          : filteredPorts,
-      );
-      setBgTasksError(null);
-    } catch (reason) {
-      setBgTasksError(String(reason));
-    } finally {
-      if (opts?.showSpinner) setBgTasksLoading(false);
-    }
-  }, []);
-
-  const bgPollInterval = backgroundTasksPollIntervalMs({
+  const bgCandidateRoots = useMemo(
+    () => [
+      activeCwd,
+      gitPanelCwd,
+      ...visiblePaneIds.map((pid) => statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd),
+    ],
+    [activeCwd, gitPanelCwd, visiblePaneIds, statuses, tabs],
+  );
+  const {
+    bgRuns,
+    sortedBgPorts,
+    bgTasksLoading,
+    bgTasksError,
+    bgRunsState,
+    bgPortsState,
+    refreshBackgroundTasks,
+  } = useScopedBackgroundTasks({
     visible,
     panelOpen: bgPanelOpen,
-    hasActiveWork: splitActive || anyTabRunning || bgRuns.length > 0 || bgPorts.length > 0,
+    activeCwd,
+    gitPanelCwd,
+    candidateRoots: bgCandidateRoots,
+    splitActive,
+    anyTabRunning,
   });
-  usePolling(() => refreshBackgroundTasks(), bgPollInterval);
-  useEffect(() => {
-    if (visible) void refreshBackgroundTasks();
-  }, [visible, activeCwd, gitPanelCwd, bgPanelOpen, refreshBackgroundTasks]);
-
-  const sortedBgPorts = useMemo(() => sortPreviewPorts(bgPorts), [bgPorts]);
   const focusedSessionLink = focusedId ? sessionByTab[focusedId] : undefined;
   const focusedStatus = focusedId ? statuses[focusedId] : undefined;
   const focusedConv = focusedSessionLink?.conv ?? [];
@@ -6755,6 +6718,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             sessionTasks={sessionWork.backgroundTasks}
             runs={bgRuns}
             ports={sortedBgPorts}
+            runsState={bgRunsState}
+            portsState={bgPortsState}
             loading={bgTasksLoading}
             error={bgTasksError}
             focusRequest={tasksFocus}

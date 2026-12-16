@@ -11,7 +11,12 @@ import { beginAskAi } from "./components/AskAiModal";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "./project-agents";
 import { liveRunIn, stepWorkspace } from "./assistant-dispatch";
-import { extractReferencedPaths, type AssistantAction } from "./project-assistant";
+import {
+  assistantActionId,
+  extractReferencedPaths,
+  type AssistantAction,
+  type AssistantActionKind,
+} from "./project-assistant";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { ProjectDto } from "./types";
 import {
@@ -24,12 +29,32 @@ import { IS_WINDOWS } from "./hotkeys";
 import { requestMainChatPrefill } from "./main-chat-prefill";
 import { navigateToProjectDestination } from "./project-route";
 
+const ASSISTANT_ACTION_HANDLER_REGISTRY = {
+  step: true,
+  review: true,
+  project: true,
+  agents: true,
+  profiles: true,
+  settings: true,
+  mail: true,
+  split: true,
+  discuss: true,
+  consult: true,
+  report: true,
+} as const satisfies Record<AssistantActionKind, true>;
+
 export async function runAssistantAction(
   action: AssistantAction,
   /** 哪一轮问答里的按钮；桌宠「去看看」没有问答，传 null（只有「报告给开发者」要附问答） */
   turn: AssistantTurn | null,
   ctx: { path: string; project: ProjectDto | null },
 ): Promise<void> {
+  if (
+    !assistantActionId(action.kind, action.step, action.text) ||
+    !ASSISTANT_ACTION_HANDLER_REGISTRY[action.kind]
+  ) {
+    return;
+  }
   const st = useAppStore.getState();
   const { path, project } = ctx;
   // 常驻侧栏不挡页面：跳过去时留着它，边看边对照；浮层抽屉照旧先收起（2026-11-05）
