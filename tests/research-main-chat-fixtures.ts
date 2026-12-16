@@ -1613,12 +1613,20 @@ export function createF2SupplementFixture(opts?: {
         foundFulltextIds: probeFoundIds(formalText),
       }) ?? [];
     const logPath = join(projectRoot, ".ccode", "acceptance-log.jsonl");
+    const searchPrefix = `${searchWorkspace.name} / `;
     const logLines = existsSync(logPath)
       ? readFileSync(logPath, "utf8")
           .split(/\r?\n/)
           .filter(Boolean)
           .map((l) => JSON.parse(l) as Record<string, unknown>)
-          .filter((e) => e.kind === "pipeline_merge")
+          .filter(
+            (e) =>
+              e.kind === "pipeline_merge" &&
+              (e.sceneRef === searchWorkspace.id ||
+                String(e.goalName ?? "").startsWith(searchPrefix) ||
+                (Array.isArray(e.paths) &&
+                  e.paths.some((p) => String(p).replace(/\\/g, "/") === "papers/included.json"))),
+          )
       : [];
 
     if (logLines.length === 0) {

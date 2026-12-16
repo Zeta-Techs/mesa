@@ -63,6 +63,9 @@ pub struct ReworkDraft {
     /// P2：是否按授权清单自动发出（参与每日 3 单 / 同时 1 件封顶计数）
     #[serde(default)]
     pub auto: bool,
+    /// T17b：采纳后基于已保存正式版本建立下游跟进链时的锚定保存时间（`chainNext` 首跳就绪依据；缺省为传统退回补料）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_saved_at: Option<String>,
 }
 
 /// 补料链上一步「开过」的记录：步骤名、开的时间；skipped = 算出来没有要跟进的（记了 ack，链直接往下走）
@@ -238,7 +241,7 @@ fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut Cha
 }
 
 /// 链上这一步要开了：没停、在链上、还没开过才记下并返回 true——两处同时看到那次保存也只开一次
-fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
+pub(crate) fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     update_chain_at(root, id, |rework, state| {
         if state.stopped || !rework.draft.chain.iter().any(|s| s == step) || state.started.iter().any(|s| s.step == step) {
             return false;
@@ -253,7 +256,7 @@ fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
 }
 
 /// 认领后若在真正开轮前被取消或前置检查失败，释放该步认领，避免补料链永久卡死
-fn release_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
+pub(crate) fn release_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     update_chain_at(root, id, |_, state| {
         let before = state.started.len();
         state.started.retain(|s| !(s.step == step && !s.skipped));

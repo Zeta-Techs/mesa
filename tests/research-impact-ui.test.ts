@@ -469,7 +469,7 @@ test("A37：补料 15 篇采纳前主对话/顶栏/右栏正式数均保持 104 
 
     const notice = mainCardPost.querySelector('[data-impact-t17b-notice="1"]')!;
     assert.match(notice.textContent ?? "", /精读新增 15 篇、检查大纲/);
-    assert.match(notice.textContent ?? "", /将在下一步开放，当前未启动后台任务/);
+    assert.match(notice.textContent ?? "", /当前未启动后台任务/);
 
     const callsAfterSaveSel = stub.calls.slice(callsBeforeSaveSel).map((c) => c.cmd);
     assert.equal(callsAfterSaveSel.includes("create_workspace"), false, "不得伪装或偷跑建工作区");

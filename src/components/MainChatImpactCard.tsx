@@ -25,6 +25,12 @@ import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { isProjectMainKeyFor } from "../quick-chat";
 import {
+  createResearchFollowupChain,
+  fetchResearchFollowupStatus,
+  subscribeResearchFollowupChanged,
+  type FollowupChainStatusDto,
+} from "../research-followup";
+import {
   fetchResearchDownstreamImpact,
   readImpactFollowupSelection,
   resolveInitialCheckedOptionIds,
@@ -44,6 +50,7 @@ import {
   quietActionClass,
   secondaryActionClass,
 } from "./PageFrame";
+import FollowupChainStatusPanel from "./FollowupChainStatusPanel";
 
 function joinProjectRelPath(projectRoot: string, relPath: string): string {
   if (/^(?:[a-zA-Z]:[\\/]|\/)/.test(relPath)) return relPath;
@@ -113,6 +120,9 @@ export default function MainChatImpactCard({
   const [checkedOptionIds, setCheckedOptionIds] = useState<string[]>([]);
   const [selectionSavedNotice, setSelectionSavedNotice] = useState<string | null>(null);
   const [dismissedForVersion, setDismissedForVersion] = useState(false);
+  const [followupChain, setFollowupChain] = useState<FollowupChainStatusDto | null>(null);
+  const [creatingChain, setCreatingChain] = useState(false);
+  const [chainCreateError, setChainCreateError] = useState<string | null>(null);
 
   const currentRootRef = useRef<string | null>(null);
   currentRootRef.current = researchRoot;
@@ -156,11 +166,15 @@ export default function MainChatImpactCard({
       !currentRootRef.current ||
       !samePath(currentRootRef.current, targetRoot, IS_WINDOWS);
 
-    const nextReport = await fetchResearchDownstreamImpact(targetRoot).catch(() => null);
+    const [nextReport, nextChain] = await Promise.all([
+      fetchResearchDownstreamImpact(targetRoot).catch(() => null),
+      fetchResearchFollowupStatus(targetRoot).catch(() => null),
+    ]);
     if (isStale()) return;
 
     if (!nextReport || !nextReport.diff) {
       setReport(null);
+      setFollowupChain(null);
       return;
     }
 
@@ -179,22 +193,33 @@ export default function MainChatImpactCard({
     setReport(nextReport);
 
     if (diff.mode === "formal_vs_previous" && diff.freshness === "compared") {
+      const matchedChain =
+        nextChain &&
+        (!nextChain.sourceVersionId ||
+          !diff.currentVersionId ||
+          nextChain.sourceVersionId === diff.currentVersionId)
+          ? nextChain
+          : null;
+      setFollowupChain(matchedChain);
+      setChainCreateError(null);
       const saved = readImpactFollowupSelection(
         targetRoot,
         diff.currentVersionId ?? null,
         IS_WINDOWS,
       );
       setDismissedForVersion(Boolean(saved?.dismissed));
-      const initialIds = resolveInitialCheckedOptionIds(nextReport.followupOptions, saved);
+      const initialIds = matchedChain
+        ? matchedChain.selectedOptionIds
+        : resolveInitialCheckedOptionIds(nextReport.followupOptions, saved);
       setCheckedOptionIds(initialIds);
-      if (saved?.confirmed) {
+      if (saved?.confirmed && !matchedChain) {
         const pickedLabels = nextReport.followupOptions
           .filter((o) => initialIds.includes(o.id))
           .map((o) => o.label);
         setSelectionSavedNotice(
           pickedLabels.length > 0
-            ? `已记下所选跟进范围（${pickedLabels.join("、")}）；按选定范围自动建立跟进链将在下一步开放，当前未启动执行。`
-            : "已记下「暂不启动下游跟进」选择；自动建链将在下一步开放。",
+            ? `已记下所选跟进范围（${pickedLabels.join("、")}）；点击「按所选范围建立跟进链」即可按序跟进，当前未启动后台任务。`
+            : "已记下「暂不启动下游跟进」选择；当前未启动后台任务。",
         );
       } else {
         setSelectionSavedNotice(null);
@@ -210,6 +235,8 @@ export default function MainChatImpactCard({
         return next;
       });
     } else {
+      setFollowupChain(null);
+      setChainCreateError(null);
       setDismissedForVersion(false);
       setSelectionSavedNotice(null);
     }
@@ -232,6 +259,11 @@ export default function MainChatImpactCard({
         void reloadImpact(researchRoot);
       }
     });
+    const unsubFollowup = subscribeResearchFollowupChanged((changedRoot) => {
+      if (samePath(changedRoot, researchRoot, IS_WINDOWS)) {
+        void reloadImpact(researchRoot);
+      }
+    });
     const offPapers = safeListen<{ projectRoot?: string }>("inst-papers-changed", (e) => {
       if (!e.payload?.projectRoot || samePath(e.payload.projectRoot, researchRoot, IS_WINDOWS)) {
         void reloadImpact(researchRoot);
@@ -250,6 +282,7 @@ export default function MainChatImpactCard({
     return () => {
       unsubInvite();
       unsubImpact();
+      unsubFollowup();
       offPapers();
       offRelay();
       offWsArchived();
@@ -318,9 +351,42 @@ export default function MainChatImpactCard({
       .map((o) => o.label);
     setSelectionSavedNotice(
       pickedLabels.length > 0
-        ? `已记下所选跟进范围（${pickedLabels.join("、")}）；按选定范围建立跟进链将在下一步开放，当前未启动后台任务，也不会修改任何稿件。`
-        : "已记下「暂不跟进」选择；按选定范围建立跟进链将在下一步开放，当前未启动后台任务。",
+        ? `已记下所选跟进范围（${pickedLabels.join("、")}）；点击「按所选范围建立跟进链」即可按序跟进，当前未启动后台任务，也不会修改任何稿件。`
+        : "已记下「暂不跟进」选择；当前未启动后台任务。",
     );
+  }
+
+  async function handleCreateFollowupChain() {
+    if (!researchRoot || !report || creatingChain) return;
+    if (checkedOptionIds.length === 0) {
+      handleConfirmSelection();
+      return;
+    }
+    setCreatingChain(true);
+    setChainCreateError(null);
+    setSelectionSavedNotice(null);
+    writeImpactFollowupSelection(
+      researchRoot,
+      versionId,
+      {
+        versionId: versionId ?? "current",
+        selectedOptionIds: checkedOptionIds,
+        confirmed: true,
+        dismissed: false,
+        updatedAt: new Date().toISOString(),
+      },
+      IS_WINDOWS,
+    );
+    try {
+      const created = await createResearchFollowupChain(researchRoot, checkedOptionIds, {
+        sourceVersionId: versionId,
+      });
+      setFollowupChain(created);
+    } catch (err) {
+      setChainCreateError(String(err instanceof Error ? err.message : err));
+    } finally {
+      setCreatingChain(false);
+    }
   }
 
   function handleDismissPostAdoption() {
@@ -663,13 +729,16 @@ export default function MainChatImpactCard({
                           key={opt.id}
                           className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-hover/40"
                         >
-                          <input
-                            type="checkbox"
-                            data-impact-option={opt.id}
-                            checked={checked}
-                            onChange={(e) => handleToggleOption(opt.id, e.target.checked)}
-                            className="mt-0.5 size-3.5 accent-[var(--color-cta)]"
-                          />
+                            <input
+                              type="checkbox"
+                              data-impact-option={opt.id}
+                              checked={checked}
+                              disabled={Boolean(
+                                followupChain && followupChain.chainStatus === "active",
+                              )}
+                              onChange={(e) => handleToggleOption(opt.id, e.target.checked)}
+                              className="mt-0.5 size-3.5 accent-[var(--color-cta)] disabled:opacity-60"
+                            />
                           <span className="min-w-0 flex-1">
                             <span className="font-medium text-l1">{opt.label}</span>
                             <span className="ml-1.5 text-micro text-l3">{opt.description}</span>
@@ -689,24 +758,66 @@ export default function MainChatImpactCard({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      data-impact-confirm-selection="1"
-                      onClick={handleConfirmSelection}
-                      className={compactPrimaryActionClass}
+                  {chainCreateError && (
+                    <div
+                      data-impact-chain-error="1"
+                      className="flex items-start gap-1.5 rounded border border-err-border/65 bg-err-bg/30 px-2.5 py-1.5 text-micro text-err-text"
                     >
-                      记下跟进选择（下一步开放建链）
-                    </button>
-                    <button
-                      type="button"
-                      data-impact-dismiss="1"
-                      onClick={handleDismissPostAdoption}
-                      className={quietActionClass}
-                    >
-                      稍后收起
-                    </button>
-                  </div>
+                      <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      <span>{chainCreateError}</span>
+                    </div>
+                  )}
+
+                  {followupChain ? (
+                    <FollowupChainStatusPanel
+                      projectRoot={researchRoot}
+                      chain={followupChain}
+                      impact={report}
+                      onChainUpdated={setFollowupChain}
+                    />
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        data-impact-create-chain="1"
+                        disabled={creatingChain || checkedOptionIds.length === 0}
+                        onClick={() => void handleCreateFollowupChain()}
+                        className={compactPrimaryActionClass}
+                      >
+                        {creatingChain ? "建立跟进链中…" : "按所选范围建立跟进链"}
+                      </button>
+                      <button
+                        type="button"
+                        data-impact-confirm-selection="1"
+                        disabled={creatingChain}
+                        onClick={handleConfirmSelection}
+                        className={secondaryActionClass}
+                      >
+                        仅记下勾选
+                      </button>
+                      <button
+                        type="button"
+                        data-impact-dismiss="1"
+                        onClick={handleDismissPostAdoption}
+                        className={quietActionClass}
+                      >
+                        稍后收起
+                      </button>
+                    </div>
+                  )}
+
+                  {followupChain && (
+                    <div className="flex items-center justify-end pt-0.5">
+                      <button
+                        type="button"
+                        data-impact-dismiss="1"
+                        onClick={handleDismissPostAdoption}
+                        className={quietActionClass}
+                      >
+                        收起卡片
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>

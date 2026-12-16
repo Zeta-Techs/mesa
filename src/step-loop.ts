@@ -24,6 +24,8 @@ export interface ReworkDraft {
   chain?: string[];
   /** 同一张补文献单上「精读已有的」那几条（2026-11-11 按大纲的节转回路①）：退回检索时随单存，链上的精读跟进时一起做 */
   reads?: string[];
+  /** 采纳后基于已保存正式版本建立下游跟进链时的锚定保存时间（T17b）：存在时首跳从已采纳的 `toStep` 直接就绪，后续步骤仍须等前一步新验收保存 */
+  anchorSavedAt?: string | null;
 }
 
 /** 补料链上一步「开过」的记录；skipped = 算出来没有要跟进的（记了 ack），链从它的上一步接着往下 */
@@ -47,23 +49,29 @@ export interface ReworkDto extends ReworkDraft {
  * 还在等某一步保存 / 链走完 / 停掉 / 没有链返回 null。savedAt：某一步最近一次保存进项目的时间（没保存过 null）。
  */
 export function chainNext(
-  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState">,
+  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
 ): { step: string; prev: string; savedAt: string } | null {
   if (!rework.chain?.length || rework.chainState?.stopped) return null;
   let prev = rework.toStep;
   let since = rework.sentAt;
+  let atAnchor = Boolean(rework.anchorSavedAt);
   for (const step of rework.chain) {
     const started = rework.chainState?.started.find((s) => s.step === step);
     if (started) {
       if (!started.skipped) {
         prev = step;
         since = started.at;
+        atAnchor = false;
       }
       continue;
     }
     const saved = savedAt(prev);
-    return saved && Date.parse(saved) > Date.parse(since) ? { step, prev, savedAt: saved } : null;
+    if (!saved) return null;
+    const ready = atAnchor
+      ? Date.parse(saved) >= Date.parse(rework.anchorSavedAt!)
+      : Date.parse(saved) > Date.parse(since);
+    return ready ? { step, prev, savedAt: saved } : null;
   }
   return null;
 }
@@ -81,14 +89,17 @@ export function chainTurns<R extends Pick<ReworkDto, "id" | "toStep" | "sentAt" 
 /** 这一步发出的补料单还没走完（2026-11-11 HER：大纲中途存档的提交让它显示「待评审」，其实在等补料）：
  *  退回目标还没在发单之后保存，或链还在等某一步评审保存 / 轮到某一步跟进。链停掉的只看退回目标补完没有 */
 export function reworkWaiting(
-  reworks: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState">[],
+  reworks: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">[],
   step: string,
   savedAt: (step: string) => string | null,
 ): boolean {
   return reworks.some((r) => {
     if (r.fromStep !== step) return false;
     const saved = savedAt(r.toStep);
-    if (!saved || Date.parse(saved) <= Date.parse(r.sentAt)) return true;
+    const targetSaved = r.anchorSavedAt
+      ? !!saved && Date.parse(saved) >= Date.parse(r.anchorSavedAt)
+      : !!saved && Date.parse(saved) > Date.parse(r.sentAt);
+    if (!targetSaved) return true;
     const where = chainWhere(r, savedAt);
     return where.kind === "waiting" || where.kind === "next";
   });
@@ -104,12 +115,12 @@ export interface ReworkPathStep {
 }
 
 export function reworkPath(
-  r: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState">,
+  r: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
   keyOf: (step: string) => string | undefined,
 ): { steps: ReworkPathStep[]; chainActive: boolean } | null {
   const saved = savedAt(r.toStep);
-  const targetDone = !!saved && Date.parse(saved) > Date.parse(r.sentAt);
+  const targetDone = !!saved && (r.anchorSavedAt ? Date.parse(saved) >= Date.parse(r.anchorSavedAt) : Date.parse(saved) > Date.parse(r.sentAt));
   const where = chainWhere(r, savedAt);
   if (targetDone && (where.kind === "none" || where.kind === "done" || where.kind === "stopped")) return null;
   const chain = where.kind === "stopped" ? [] : (r.chain ?? []);
@@ -141,7 +152,7 @@ export function reworkPath(
 
 /** 链现在卡在哪（补料链那一行 / 等补料判定用）：等某一步保存、轮到某一步跟进、走完了、停掉了 */
 export function chainWhere(
-  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState">,
+  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
 ): { kind: "none" } | { kind: "stopped" } | { kind: "done" } | { kind: "waiting"; step: string } | { kind: "next"; step: string } {
   if (!rework.chain?.length) return { kind: "none" };
@@ -150,16 +161,23 @@ export function chainWhere(
   if (next) return { kind: "next", step: next.step };
   let prev = rework.toStep;
   let since = rework.sentAt;
+  let atAnchor = Boolean(rework.anchorSavedAt);
   for (const step of rework.chain) {
     const started = rework.chainState?.started.find((s) => s.step === step);
     if (!started) return { kind: "waiting", step: prev };
     if (!started.skipped) {
       prev = step;
       since = started.at;
+      atAnchor = false;
     }
   }
   const saved = savedAt(prev);
-  return saved && Date.parse(saved) > Date.parse(since) ? { kind: "done" } : { kind: "waiting", step: prev };
+  const finished =
+    !!saved &&
+    (atAnchor
+      ? Date.parse(saved) >= Date.parse(rework.anchorSavedAt!)
+      : Date.parse(saved) > Date.parse(since));
+  return finished ? { kind: "done" } : { kind: "waiting", step: prev };
 }
 
 export type RoundCause = "first" | "rework" | "followup" | "fresh" | "manual" | "comments" | "catchup" | "inbox";
