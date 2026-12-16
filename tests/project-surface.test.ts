@@ -9,11 +9,11 @@ import {
   readProjectSurfaceTab,
 } from "../src/project-surface.ts";
 
-test("旧项目群重壳与日常流程页退场后，科研显示高级流程且成员标签保持一致", () => {
+test("旧项目群重壳与日常流程页退场后，科研显示高级流程且任务偏好标签保持一致", () => {
   assert.equal(projectTaskLabel("coding"), "编程");
   assert.equal(projectTaskLabel("office"), "目标");
   assert.equal(projectTaskLabel("research"), "高级流程");
-  assert.equal(PROJECT_AGENTS_LABEL, "成员");
+  assert.equal(PROJECT_AGENTS_LABEL, "任务偏好");
 });
 
 test("project surface tabs normalize damaged, legacy group, and retired research files values to tasks", () => {

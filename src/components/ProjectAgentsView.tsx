@@ -953,7 +953,7 @@ export default function ProjectAgentsView({
               title="项目助手"
               hint={
                 showStepGroup
-                  ? "项目群中间对话里答你、帮你梳理和派活的就是它；留空跟随项目默认。"
+                  ? "主对话与只读诊断默认沿用的连接偏好；留空跟随项目默认。"
                   : `项目页中间那段对话里答你、起草${workMode === "coding" ? "开工单" : "派活单"}的就是它。留空跟随项目默认。`
               }
             />
@@ -1020,12 +1020,12 @@ export default function ProjectAgentsView({
         <div className="mt-8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <SectionHeading
-              title="科研步骤成员"
+              title="任务级偏好"
               hint={`${stepGroupSummary(
                 (pipelineSteps ?? []).length,
                 boundStepCount,
                 staleStepCount,
-              )} · 留空跟随项目默认`}
+              )} · 按步骤任务单独指定模型与权限，留空跟随项目默认`}
             />
             <button
               type="button"
@@ -1270,7 +1270,7 @@ export default function ProjectAgentsView({
               }
               hint={
                 showStepGroup
-                  ? `不挂步骤的协作角色：审稿人专门查稿提意见，也可按需加最多 ${MAX_PROJECT_EXPERTS} 位额外专家（已加 ${experts.length} 位）；能动手的在项目群里对助手说「交给某某做…」派活。`
+                  ? `不挂步骤的协作角色：审稿人专门查稿提意见，也可按需加最多 ${MAX_PROJECT_EXPERTS} 位额外专家（已加 ${experts.length} 位）；在主对话或协作桌按需点名启用。`
                   : expertsHint(workMode)
               }
             />

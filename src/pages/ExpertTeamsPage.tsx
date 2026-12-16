@@ -383,7 +383,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     <PageFrame width="wide" fill>
       <PageHeader
         title="专家团"
-        meta="科研按阶段接力、项目按岗位并行，也可按模板开启多栏协作桌"
+        meta="研究模板与协作预设：按阶段套用研究流程模板、按岗位选用协作预设，也可另存与运行我的任务包"
       />
 
       {/* §25.4 首次使用引导：只在还没有任何项目时出现 */}
@@ -430,7 +430,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           <section aria-label="科研专家团">
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2 className="text-micro font-medium text-l3">科研专家团</h2>
-              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程 · 按阶段接力 · 点选查看成员档案</span>
+              <span className="text-micro text-l4">{builtinTeams.length} 套研究流程模板 · 按阶段接力 · 点选查看职责与协作预设</span>
             </div>
             <ul className="ccode-team-grid">
               {builtinTeams.map((team) => {

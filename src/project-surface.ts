@@ -14,7 +14,7 @@ export function projectTaskLabel(workMode?: string | null): string {
   return "高级流程";
 }
 
-export const PROJECT_AGENTS_LABEL = "成员";
+export const PROJECT_AGENTS_LABEL = "任务偏好";
 
 export function defaultProjectSurfaceTab(
   _workMode?: string | null,

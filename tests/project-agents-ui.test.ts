@@ -617,7 +617,7 @@ test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务�
     pipelineSteps: [{ name: "文献检索" }],
   });
   try {
-    assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "科研步骤成员", "审稿人与额外专家"]);
+    assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "任务级偏好", "审稿人与额外专家"]);
     const text = research.host.textContent ?? "";
     assert.ok(text.includes("审稿人（只读）"), "审稿人归入「审稿人与额外专家」");
     assert.ok(!text.includes("进程级只读"), "审稿人说明改为大白话，不露内部词");
