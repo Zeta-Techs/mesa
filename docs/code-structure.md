@@ -17,7 +17,7 @@ pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 
 components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观子块（2026-12-08 自 SettingsPage.tsx 拆出）：SubHeading / Card / CardRow / Row / RowGroup / groupRows 版式原子，ColorChip / ThemeTile / TerminalPreview / AppIconPicker 外观预览件，DepStatusLine 依赖体检单行与 NoticesOverlay 开源许可浮层，TopbarQuickActionsSettingsCard 顶栏快捷操作排序与开关卡
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
-pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
+pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它；对外 TabStatus / FocusTabActions / SessionLinkState 等接口已外抽至 terminal-view-types.ts 并重导出）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
                              # 定时任务不是侧栏页（2026-09-13 用户移除）：只是项目「定时任务」页签；
                              #   页切快捷键（hotkeys.ts PAGE_HOTKEY_DEFS）、设置页「启动时进入」与 settings.rs KNOWN_PAGES 同为九页清单，
                              #   全局 page id schedules 仅作旧值重定向（App.tsx 转项目定时任务页签），SchedulesPage.tsx 已删
@@ -1460,6 +1460,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   step-decisions.ts          # 决策项：答案落任务书草稿固定小节；isTaskMdStub = 空/仅决策/仅评审沉淀不算可执行正文，resolveTaskMdSource 走模板拼装并接沉淀（decisionGate/orderedAnswers/parseDecisions，tests/step-decisions.test.ts）
   terminal-resume.ts         # 终端会话恢复的标签复用与配置挑选纯逻辑（2026-09-08 审计修复）；接着聊用会话自己的连接 resumeProfileChoice、
                              # 模型在连接名单里才带 resumeModelChoice、最近一分钟的写入是不是 Mesa 自己刚停掉的 lastWriteIsMesas（2026-10-24）
+  terminal-view-types.ts     # TerminalView 对外共享的状态与动作接口定义（自 TerminalView.tsx 原样外抽并重导出）：TabStatus、FocusTabActions、LaunchPickState、RelayPickState、RelayPrepareDto、SessionLinkState、ConnIssueState、QuotaLimitHint 等
   unmount-guard.ts           # 卸载收尾推一拍（deferUnlessRemounted）：开发热更新 / StrictMode 拆了又挂上的不算关标签，不杀进程（2026-11-28，tests/unmount-guard.test.ts）
   terminal-geometry.ts       # 启动前收不收栏、没量到格子就不起进程、起来之后谁可以改行列
   terminal-renderer.ts       # 用哪种渲染器：设置「终端渲染」（自动 = WebGL，两个平台同；只有「兼容（DOM）」不走）；
