@@ -1475,6 +1475,15 @@ export default function ProjectAgentsView({
             allowSpecialist
             editing={editingExpert}
             draftProfileId={inherited.profileId}
+            availableProfiles={profiles.map((p) => ({
+              profileId: p.id,
+              agent: p.agent,
+              name: p.name,
+              models: p.models,
+            }))}
+            onBindImportedProfile={(expertId, profileId, model) =>
+              void saveSlotBinding(expertSlotKey(expertId), profileId, model)
+            }
             onClose={() => {
               setAddExpertOpen(false);
               setEditingExpert(null);

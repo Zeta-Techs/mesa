@@ -16,6 +16,20 @@ import {
   type ExpertDto,
   type ExpertImportPreviewDto,
 } from "../experts";
+import {
+  composeRoleInstructionsWithMeta,
+  computeRolePresetDigest,
+  evaluateExpertPresetUpgrade,
+  exportSanitizedRolePreset,
+  inferModelFamilyKey,
+  parseRoleInstructionsWithMeta,
+  prepareImportedRolePresetForLocalBinding,
+  previewSameAgentDualRoles,
+  type LocalConnectionCandidate,
+  type SanitizedRolePresetBundle,
+} from "../expert-preset-version";
+import { rebindImportedExpertConnections } from "../project-agents";
+import { AGENTS } from "../types";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
 import {
@@ -30,6 +44,7 @@ type TabMode = "builtin" | "draft" | "import";
 
 const ADVISOR_BOUNDARY = "只读提供意见，绝不修改项目文件";
 const SPECIALIST_BOUNDARY = "在隔离副本里单路完成交代的活，验收后才写回项目";
+const EMPTY_LOCAL_PROFILES: readonly LocalConnectionCandidate[] = [];
 
 interface FormState {
   name: string;
@@ -37,6 +52,9 @@ interface FormState {
   summary: string;
   boundary: string;
   deliver: string;
+  inputRequirements: string;
+  stopConditions: string;
+  requiredSkillsText: string;
   instructions: string;
   /** 起草 / 模板给的标识，添加时按它取不撞名的标识 */
   idHint: string;
@@ -49,23 +67,54 @@ const emptyForm = (): FormState => ({
   summary: "",
   boundary: ADVISOR_BOUNDARY,
   deliver: "",
+  inputRequirements: "",
+  stopConditions: "",
+  requiredSkillsText: "",
   instructions: "",
   idHint: "",
   scopeDirs: [],
 });
 
 function formOf(e: ExpertDto): FormState {
+  const parsed = parseRoleInstructionsWithMeta(e.instructions);
   return {
     name: e.name,
     role: e.role === "specialist" ? "specialist" : "advisor",
     summary: e.summary,
     boundary: e.boundary,
     deliver: e.deliver,
-    instructions: e.instructions,
+    inputRequirements: parsed.inputRequirements,
+    stopConditions: parsed.stopConditions,
+    requiredSkillsText: parsed.requiredSkills.join("、"),
+    instructions: parsed.coreInstructions,
     idHint: e.id,
     scopeDirs: e.scopeDirs ?? [],
   };
 }
+
+const DEFAULT_CONTRAST_SPECIALIST: ExpertDto = {
+  id: "table-organizer",
+  name: "表格整理专员",
+  role: "specialist",
+  permission: "work",
+  summary: "按已确认意见在隔离副本整理表格与对照口径",
+  boundary: SPECIALIST_BOUNDARY,
+  deliver: "隔离副本候选表格与改动对照说明",
+  scopeDirs: [],
+  instructions: "仅在隔离副本内按获准条目调整表格格式与单位注释，不得擅自改写未授权结论或直接覆盖主稿。",
+};
+
+const DEFAULT_CONTRAST_ADVISOR: ExpertDto = {
+  id: "source-auditor",
+  name: "原文核查顾问",
+  role: "advisor",
+  permission: "discuss",
+  summary: "逐条核对数值、页码与原文证据强度",
+  boundary: ADVISOR_BOUNDARY,
+  deliver: "分级核查意见与出处核对表",
+  scopeDirs: [],
+  instructions: "只读比对原文与稿件中的数值和定义，缺原文或口径不一致处明确标待核实，绝不改任何文件。",
+};
 
 /**
  * 「添加专家」弹框（design-expert-roster §17.7 三种加法）：
@@ -84,6 +133,8 @@ export default function AddExpertModal({
   allowSpecialist = true,
   editing = null,
   draftProfileId = null,
+  availableProfiles = EMPTY_LOCAL_PROFILES,
+  onBindImportedProfile,
   layer = "base",
   onClose,
   onSaved,
@@ -100,6 +151,9 @@ export default function AddExpertModal({
   editing?: ExpertDto | null;
   /** 「AI 起草」用哪条连接（项目默认）；不传走设置里的 AI 功能连接 */
   draftProfileId?: string | null;
+  /** 本机可用连接列表（导入角色预设后供用户重新选本机连接：R23 · V23A） */
+  availableProfiles?: readonly LocalConnectionCandidate[];
+  onBindImportedProfile?: (expertId: string, profileId: string, model: string) => void;
   /** 从研讨弹层（overlay）里打开时要压在它上面 */
   layer?: "base" | "overlay";
   onClose: () => void;
@@ -110,35 +164,52 @@ export default function AddExpertModal({
   const [busy, setBusy] = useState(false);
   const [importPath, setImportPath] = useState("");
   const [preview, setPreview] = useState<ExpertImportPreviewDto | null>(null);
+  const [importPickedProfileId, setImportPickedProfileId] = useState("");
   const [form, setForm] = useState<FormState>(emptyForm);
   const [fromDomainTemplate, setFromDomainTemplate] = useState(false);
   const [domainAnchors, setDomainAnchors] = useState<DomainExpertAnchors>(EMPTY_DOMAIN_ANCHORS);
   const [formNote, setFormNote] = useState<string | null>(null);
   const [request, setRequest] = useState("");
   const [drafting, setDrafting] = useState(false);
+  const [rolePreviewOpen, setRolePreviewOpen] = useState(false);
+  const [previewAgentId, setPreviewAgentId] = useState("claude-code");
+  const [compareRoleId, setCompareRoleId] = useState("");
+  const [exportedPreset, setExportedPreset] = useState<SanitizedRolePresetBundle | null>(null);
+  const [exportPresetError, setExportPresetError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setTab(editing ? "draft" : "builtin");
     setImportPath("");
     setPreview(null);
+    setImportPickedProfileId("");
     setRequest("");
     setFormNote(null);
     setFromDomainTemplate(false);
     setDomainAnchors(EMPTY_DOMAIN_ANCHORS);
     setForm(editing ? formOf(editing) : emptyForm());
+    setRolePreviewOpen(false);
+    setExportedPreset(null);
+    setExportPresetError(null);
   }, [open, editing]);
 
+  const firstLocalAgent = availableProfiles[0]?.agent ?? "";
   useEffect(() => {
-    if (!open || editing) return;
+    if (open && firstLocalAgent) {
+      setPreviewAgentId(firstLocalAgent);
+    }
+  }, [open, firstLocalAgent]);
+
+  useEffect(() => {
+    if (!open) return;
     let stale = false;
     invoke<ExpertDto[]>("experts_builtin_catalog", { workMode })
-      .then((list) => !stale && setCatalog(list))
+      .then((list) => !stale && setCatalog(Array.isArray(list) ? list : []))
       .catch(() => !stale && setCatalog([]));
     return () => {
       stale = true;
     };
-  }, [open, editing, workMode]);
+  }, [open, workMode]);
 
   const existingIds = existing.map((e) => e.id);
   const atCap = !editing && existing.length >= MAX_PROJECT_EXPERTS;
@@ -162,7 +233,7 @@ export default function AddExpertModal({
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((cur) => ({ ...cur, [key]: value }));
 
-  async function save(draft: ExpertDto) {
+  async function save(draft: ExpertDto, bindLocalProfileId?: string) {
     if (busy) return;
     setBusy(true);
     try {
@@ -172,6 +243,22 @@ export default function AddExpertModal({
         draft: editing ? draft : fitRole(draft, allowSpecialist),
         replace: Boolean(editing),
       });
+      if (bindLocalProfileId && onBindImportedProfile) {
+        const slot = `expert:${saved.id}`;
+        const rebound = rebindImportedExpertConnections({
+          importedSlots: [slot],
+          localProfiles: availableProfiles.map((p) => ({
+            id: p.profileId,
+            agent: p.agent,
+            models: p.models,
+          })),
+          localSelections: { [slot]: { profileId: bindLocalProfileId } },
+        });
+        const bound = rebound.reboundBindings[slot];
+        if (bound) {
+          onBindImportedProfile(saved.id, bound.profile, bound.model ?? "");
+        }
+      }
       toast(editing ? `已保存「${saved.name}」` : `已请「${saved.name}」进本项目`, "success");
       onSaved(saved);
       onClose();
@@ -226,6 +313,9 @@ export default function AddExpertModal({
         summary: d.summary,
         boundary: d.boundary || (d.role === "specialist" ? SPECIALIST_BOUNDARY : ADVISOR_BOUNDARY),
         deliver: d.deliver,
+        inputRequirements: "",
+        stopConditions: "",
+        requiredSkillsText: "",
         instructions: d.instructions,
         idHint: d.id,
         scopeDirs: [],
@@ -262,6 +352,68 @@ export default function AddExpertModal({
 
   const role = editing && !allowSpecialist ? form.role : allowSpecialist ? form.role : "advisor";
   const formReady = Boolean(form.name.trim() && form.summary.trim() && form.instructions.trim());
+  const composedInstructions = composeRoleInstructionsWithMeta({
+    coreInstructions: form.instructions.trim(),
+    inputRequirements: form.inputRequirements,
+    stopConditions: form.stopConditions,
+    requiredSkills: form.requiredSkillsText
+      .split(/[、,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  });
+  const currentDraftDto: ExpertDto = {
+    id: editing ? editing.id : uniqueExpertId(form.idHint, form.name || "draft-role", existingIds),
+    name: form.name.trim() || "当前编辑职责",
+    role,
+    permission: role === "specialist" ? "work" : "discuss",
+    summary: form.summary.trim() || "按职责要求完成审阅或交付",
+    boundary: form.boundary.trim(),
+    deliver: form.deliver.trim(),
+    scopeDirs: form.scopeDirs,
+    instructions: composedInstructions || "按本职责规范执行。",
+  };
+  const compareCandidates: ExpertDto[] = [
+    ...existing.filter((e) => !editing || e.id !== editing.id),
+    ...catalog,
+    role === "specialist" ? DEFAULT_CONTRAST_ADVISOR : DEFAULT_CONTRAST_SPECIALIST,
+  ];
+  const secondaryRole =
+    compareCandidates.find((c) => c.id === compareRoleId) ??
+    compareCandidates.find((c) => c.role !== role) ??
+    compareCandidates[0] ??
+    DEFAULT_CONTRAST_SPECIALIST;
+  const previewProfile = availableProfiles.find((p) => p.agent === previewAgentId);
+  const previewFamily = inferModelFamilyKey(previewAgentId, previewProfile?.models[0] ?? null);
+  const upstreamBuiltin = editing ? catalog.find((c) => c.id === editing.id) : undefined;
+  const upgradeComparison =
+    editing && upstreamBuiltin
+      ? evaluateExpertPresetUpgrade({
+          pin: {
+            expertId: editing.id,
+            presetId: editing.id,
+            pinnedVersionDigest: computeRolePresetDigest(editing),
+            baseSnapshot: editing,
+            pinnedAt: "",
+          },
+          currentLocal: currentDraftDto,
+          upstreamNext: upstreamBuiltin,
+        })
+      : null;
+  const dualRolePreview = rolePreviewOpen
+    ? previewSameAgentDualRoles({
+        agentId: previewAgentId,
+        modelA: previewProfile?.models[0] ?? null,
+        roleA: currentDraftDto,
+        roleB: secondaryRole,
+      })
+    : null;
+  const importBindingPlan =
+    preview && importDraft
+      ? prepareImportedRolePresetForLocalBinding(
+          preview.draft as unknown as Record<string, unknown>,
+          availableProfiles,
+        )
+      : null;
 
   const intro = editing ? undefined : (
     <>
@@ -385,6 +537,14 @@ export default function AddExpertModal({
               </div>
             )}
             {formNote && <p className="text-micro text-l3">{formNote}</p>}
+            {upgradeComparison && upgradeComparison.hasUpstreamUpdate && (
+              <p
+                data-testid="expert-upgrade-local-diff-notice"
+                className="rounded-lg border border-hairline bg-inset/50 px-2.5 py-1.5 text-micro text-l3"
+              >
+                内置预设与你当前保存的职责存在差异（模型族参考：{previewFamily}）：你的本地修改默认保留，不会自动覆盖项目或运行中的任务。
+              </p>
+            )}
             <form
               className="space-y-2.5"
               onSubmit={(e) => {
@@ -399,7 +559,7 @@ export default function AddExpertModal({
                   boundary: form.boundary.trim(),
                   deliver: form.deliver.trim(),
                   scopeDirs: form.scopeDirs,
-                  instructions: form.instructions.trim(),
+                  instructions: composedInstructions,
                 });
               }}
             >
@@ -477,6 +637,33 @@ export default function AddExpertModal({
                   className={fieldClass}
                 />
               </FieldRow>
+              <FieldRow label="所需输入">
+                <input
+                  aria-label="所需输入"
+                  value={form.inputRequirements}
+                  onChange={(e) => set("inputRequirements", e.target.value)}
+                  placeholder="需要哪些文件或摘录，如：表 2、纳入文献清单（可不填）…"
+                  className={fieldClass}
+                />
+              </FieldRow>
+              <FieldRow label="停止条件">
+                <input
+                  aria-label="停止条件"
+                  value={form.stopConditions}
+                  onChange={(e) => set("stopConditions", e.target.value)}
+                  placeholder="何时必须停下来问你，如：缺原文页码或需改正式稿时（可不填）…"
+                  className={fieldClass}
+                />
+              </FieldRow>
+              <FieldRow label="依赖技能">
+                <input
+                  aria-label="依赖技能"
+                  value={form.requiredSkillsText}
+                  onChange={(e) => set("requiredSkillsText", e.target.value)}
+                  placeholder="依赖的技能标识，多项用顿号分隔（可不填）…"
+                  className={fieldClass}
+                />
+              </FieldRow>
               {fromDomainTemplate && !editing && (
                 <div className="space-y-2 rounded-xl border border-hairline bg-inset/50 p-2.5">
                   <p className="text-micro font-medium text-l2">小同行专业锚点（选填，填完自动写进下方工作规范）</p>
@@ -520,6 +707,118 @@ export default function AddExpertModal({
                   className={`${fieldClass} !h-auto py-2`}
                 />
               </FieldRow>
+
+              <div className="rounded-xl border border-hairline bg-inset/40 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="toggle-expert-role-preview"
+                    onClick={() => setRolePreviewOpen((v) => !v)}
+                    className={rowActionClass}
+                  >
+                    {rolePreviewOpen ? "收起同 Agent 双职责预览" : "同一 Agent 双职责预览与纯净预设导出"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-sanitized-role-preset"
+                    onClick={() => {
+                      const res = exportSanitizedRolePreset(
+                        currentDraftDto as ExpertDto & Record<string, unknown>,
+                      );
+                      if (res.ok) {
+                        setExportedPreset(res.bundle);
+                        setExportPresetError(null);
+                      } else {
+                        setExportedPreset(null);
+                        setExportPresetError(res.error);
+                      }
+                    }}
+                    className={rowActionClass}
+                  >
+                    生成无密角色预设
+                  </button>
+                </div>
+
+                {rolePreviewOpen && dualRolePreview && (
+                  <div data-testid="expert-dual-role-preview" className="mt-2.5 space-y-2 text-micro">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-1.5 text-l3">
+                        <span>预览 Agent</span>
+                        <select
+                          data-testid="dual-role-agent-select"
+                          value={previewAgentId}
+                          onChange={(e) => setPreviewAgentId(e.target.value)}
+                          className="h-6 rounded border border-field bg-canvas px-1.5 text-micro text-l1"
+                        >
+                          {AGENTS.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-l3">
+                        <span>对照职责</span>
+                        <select
+                          data-testid="dual-role-compare-select"
+                          value={secondaryRole.id}
+                          onChange={(e) => setCompareRoleId(e.target.value)}
+                          className="h-6 rounded border border-field bg-canvas px-1.5 text-micro text-l1"
+                        >
+                          {compareCandidates.map((c, idx) => (
+                            <option key={`${c.id}:${idx}`} value={c.id}>
+                              {c.name}（{c.role === "specialist" ? "隔离写入" : "只读"}）
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {dualRolePreview.correlationNotice && (
+                      <p className="rounded border border-warn-text/30 bg-canvas/60 px-2 py-1 text-warn-text">
+                        {dualRolePreview.correlationNotice}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="rounded-lg border border-hairline bg-canvas/80 p-2">
+                        <p className="mb-1 font-medium text-l1">
+                          职责 A：{dualRolePreview.roleA.roleName}（{dualRolePreview.roleA.executionScope}）
+                        </p>
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-micro text-l2">
+                          {dualRolePreview.roleA.effectivePromptBlock}
+                        </pre>
+                      </div>
+                      <div className="rounded-lg border border-hairline bg-canvas/80 p-2">
+                        <p className="mb-1 font-medium text-l1">
+                          职责 B：{dualRolePreview.roleB.roleName}（{dualRolePreview.roleB.executionScope}）
+                        </p>
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-micro text-l2">
+                          {dualRolePreview.roleB.effectivePromptBlock}
+                        </pre>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {exportPresetError && (
+                  <p data-testid="sanitized-preset-error" className="mt-2 text-micro text-warn-text">
+                    {exportPresetError}
+                  </p>
+                )}
+                {exportedPreset && (
+                  <div
+                    data-testid="sanitized-preset-output"
+                    className="mt-2 space-y-1 rounded-lg border border-hairline bg-canvas/80 p-2 text-micro"
+                  >
+                    <p className="text-l2">
+                      纯净预设版本摘要：<code className="font-mono">{exportedPreset.versionDigest}</code>
+                      （不含项目正文、密钥、本机连接或运行授权）
+                    </p>
+                    <pre className="max-h-28 overflow-auto whitespace-pre-wrap font-mono text-l3">
+                      {JSON.stringify(exportedPreset, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
               <div className="flex justify-end gap-2 pt-1">
                 <button type="button" onClick={onClose} className={ghostActionClass}>
                   取消
@@ -581,15 +880,41 @@ export default function AddExpertModal({
                     <span>{formatStrippedNotice(preview.strippedFields)}</span>
                   </p>
                 )}
+                {importBindingPlan && (
+                  <label className="block space-y-1 pt-1">
+                    <span className="text-micro text-l3">
+                      为导入角色指定本机连接（预设不携带原连接与授权 · 版本{" "}
+                      <code className="font-mono">{importBindingPlan.versionDigest}</code>）
+                    </span>
+                    <select
+                      data-testid="import-expert-local-profile-select"
+                      aria-label="选择导入角色的本机连接"
+                      value={importPickedProfileId}
+                      onChange={(e) => setImportPickedProfileId(e.target.value)}
+                      className={fieldClass}
+                    >
+                      <option value="">跟随项目默认（稍后在任务偏好指定）</option>
+                      {importBindingPlan.availableLocalConnections.map((conn) => (
+                        <option key={conn.profileId} value={conn.profileId}>
+                          {conn.name}（{conn.agent}
+                          {conn.models[0] ? ` · ${conn.models[0]}` : ""}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <div className="flex justify-end">
                   <button
                     type="button"
                     disabled={busy || atCap}
                     onClick={() =>
-                      void save({
-                        ...importDraft,
-                        id: uniqueExpertId(importDraft.id, importDraft.name, existingIds),
-                      })
+                      void save(
+                        {
+                          ...importDraft,
+                          id: uniqueExpertId(importDraft.id, importDraft.name, existingIds),
+                        },
+                        importPickedProfileId || undefined,
+                      )
                     }
                     className={`${compactPrimaryActionClass} disabled:opacity-50`}
                   >

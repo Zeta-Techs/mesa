@@ -307,3 +307,72 @@ export function collectPackToolImpact(
   }
   return out;
 }
+
+const PACK_SECRET_RE =
+  /(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+
+const PACK_HOST_PATH_RE = /(?:[A-Za-z]:\\[^\s"'`]+|\/Users\/[^\s"'`]+|\/home\/[^\s"'`]+)/g;
+
+/**
+ * 协作/任务包预设导出前无密与去本机绑定清洗（R23 · V23A）：
+ * - 命中内嵌密钥直接拒绝导出；
+ * - 自动清空协作桌槽位与成员上的本机 `profileId`、本机绝对路径及非只读静默授权，使接收方导入后重新选本机连接。
+ */
+export function sanitizeTaskPackPresetForExport(
+  pack: TaskPackDto,
+): { ok: true; sanitized: TaskPackDto; strippedFields: string[] } | { ok: false; error: string } {
+  const allTexts = [
+    pack.name,
+    pack.description,
+    ...pack.params.map((p) => `${p.label}=${p.value}`),
+    ...pack.steps.map((s) => s.brief),
+    ...(pack.desk?.slots.map((sl) => sl.roleInstruction) ?? []),
+  ];
+  if (allTexts.some((t) => PACK_SECRET_RE.test(t ?? ""))) {
+    return {
+      ok: false,
+      error: "预设中包含疑似密钥或访问令牌，已阻止导出；请移除敏感凭据后再导出。",
+    };
+  }
+
+  const strippedFields: string[] = [];
+  const mark = (field: string) => {
+    if (!strippedFields.includes(field)) strippedFields.push(field);
+  };
+  const scrubPath = (text: string): string =>
+    text.replace(PACK_HOST_PATH_RE, () => {
+      mark("hostAbsolutePath");
+      return "<项目相对路径>";
+    });
+
+  const cleanDesk = pack.desk
+    ? {
+        ...pack.desk,
+        mode: "confirm" as const,
+        allowAllCommand: false,
+        slots: pack.desk.slots.map((sl) => {
+          if (sl.profileId) mark("desk.slots.profileId");
+          if (!sl.readonly) mark("desk.slots.writeGrant");
+          return {
+            ...sl,
+            profileId: "",
+            readonly: sl.readonly,
+            roleInstruction: scrubPath(sl.roleInstruction ?? ""),
+          };
+        }),
+      }
+    : pack.desk;
+
+  const cleanSteps = pack.steps.map((s) => mapTexts(s, scrubPath));
+
+  return {
+    ok: true,
+    sanitized: {
+      ...pack,
+      description: scrubPath(pack.description),
+      steps: cleanSteps,
+      desk: cleanDesk,
+    },
+    strippedFields,
+  };
+}

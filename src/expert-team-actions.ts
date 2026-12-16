@@ -14,6 +14,10 @@ import {
   type ExpertDto,
 } from "./experts.ts";
 import {
+  applyRolePresetBatchWithReceipts,
+  type BatchSeatApplyStatus,
+} from "./expert-preset-version.ts";
+import {
   teamTagline,
   type ExpertTeamViewModel,
   type TeamMemberSummary,
@@ -485,7 +489,12 @@ export interface RoleSaveSeatReceipt {
   seatKey: string;
   expertId: string;
   name: string;
-  status: "saved" | "skipped_existing" | "blocked_cap" | "failed";
+  status:
+    | "saved"
+    | "skipped_existing"
+    | "blocked_cap"
+    | "blocked_missing_dependency"
+    | "failed";
   detail: string;
 }
 
@@ -503,10 +512,25 @@ export interface SaveRolesExecutionSummary {
   startsConversation: false;
 }
 
+function mapBatchStatusToSaveStatus(status: BatchSeatApplyStatus): RoleSaveSeatReceipt["status"] {
+  switch (status) {
+    case "saved":
+      return "saved";
+    case "skipped_duplicate":
+      return "skipped_existing";
+    case "blocked_seat_cap":
+      return "blocked_cap";
+    case "blocked_missing_dependency":
+      return "blocked_missing_dependency";
+    case "failed_write":
+      return "failed";
+  }
+}
+
 /**
  * 逐席位将选中的专家职责保存到目标项目 `.ccode/experts/`：
  * - 已有同名/同 ID 专家原样保留（`skipped_existing`），绝不覆盖用户本地修改；
- * - 触及 `MAX_PROJECT_EXPERTS` 上限或单席保存失败时如实记录逐席回执并列出 `failedSeatKeys` 供仅重试未完成项；
+ * - 触及 `MAX_PROJECT_EXPERTS` 上限、缺少必需技能依赖或单席写入失败时如实记录逐席回执并列出 `failedSeatKeys` 供仅重试未完成项；
  * - 全程零 `set_work_mode`、零流程覆盖、零会话启动。
  */
 export async function executeSaveRolesToProject(input: {
@@ -515,6 +539,7 @@ export async function executeSaveRolesToProject(input: {
   targetProjectPath: string | null | undefined;
   selectedSeatKeys: readonly string[];
   existingExperts: readonly Pick<ExpertDto, "id" | "name">[];
+  installedSkillIds?: ReadonlySet<string> | null;
   saveOne: (draft: ExpertDto) => Promise<void>;
 }): Promise<SaveRolesExecutionSummary> {
   const invariants = {
@@ -548,73 +573,40 @@ export async function executeSaveRolesToProject(input: {
     };
   }
 
-  const existingIds = new Set(input.existingExperts.map((e) => e.id.trim().toLowerCase()));
-  const existingNames = new Set(input.existingExperts.map((e) => e.name.trim()));
-  let occupiedCount = input.existingExperts.length;
-  const receipts: RoleSaveSeatReceipt[] = [];
-  let savedCount = 0;
-  let skippedCount = 0;
-  const failedSeatKeys: string[] = [];
+  const batchResult = await applyRolePresetBatchWithReceipts({
+    seats: picked.map((seat) => ({
+      seatKey: seat.seatKey,
+      draft: seat.expertDraft,
+      requiredSkills: seat.skills,
+    })),
+    existingExperts: input.existingExperts,
+    installedSkillIds: input.installedSkillIds,
+    maxSeats: MAX_PROJECT_EXPERTS,
+    saveOne: input.saveOne,
+  });
 
-  for (const seat of picked) {
-    const draft = seat.expertDraft;
-    if (
-      existingIds.has(draft.id.trim().toLowerCase()) ||
-      existingNames.has(draft.name.trim())
-    ) {
-      skippedCount += 1;
-      receipts.push({
-        seatKey: seat.seatKey,
-        expertId: draft.id,
-        name: draft.name,
-        status: "skipped_existing",
-        detail: "项目中已有同名岗位，已保留你原有的设置不覆盖",
-      });
-      continue;
-    }
-    if (occupiedCount >= MAX_PROJECT_EXPERTS) {
-      failedSeatKeys.push(seat.seatKey);
-      receipts.push({
-        seatKey: seat.seatKey,
-        expertId: draft.id,
-        name: draft.name,
-        status: "blocked_cap",
-        detail: `已达项目自定义专家上限（${MAX_PROJECT_EXPERTS} 位），未写入`,
-      });
-      continue;
-    }
-    try {
-      await input.saveOne(draft);
-      occupiedCount += 1;
-      savedCount += 1;
-      existingIds.add(draft.id.trim().toLowerCase());
-      existingNames.add(draft.name.trim());
-      receipts.push({
-        seatKey: seat.seatKey,
-        expertId: draft.id,
-        name: draft.name,
-        status: "saved",
-        detail: "已保存到本项目专家名册（未启动对话）",
-      });
-    } catch (reason) {
-      failedSeatKeys.push(seat.seatKey);
-      receipts.push({
-        seatKey: seat.seatKey,
-        expertId: draft.id,
-        name: draft.name,
-        status: "failed",
-        detail: String(reason),
-      });
-    }
-  }
+  const receipts: RoleSaveSeatReceipt[] = batchResult.receipts.map((r) => ({
+    seatKey: r.seatKey,
+    expertId: r.expertId,
+    name: r.name,
+    status: mapBatchStatusToSaveStatus(r.status),
+    detail:
+      r.status === "saved"
+        ? "已保存到本项目专家名册（未启动对话）"
+        : r.status === "skipped_duplicate"
+          ? "项目中已有同名岗位，已保留你原有的设置不覆盖"
+          : r.detail,
+  }));
 
   return {
-    ok: failedSeatKeys.length === 0 && (savedCount > 0 || skippedCount > 0),
+    ok:
+      batchResult.allSucceeded &&
+      (batchResult.savedSeatKeys.length > 0 || batchResult.skippedDuplicateSeatKeys.length > 0),
     blockedReason: null,
     receipts,
-    savedCount,
-    skippedCount,
-    failedSeatKeys,
+    savedCount: batchResult.savedSeatKeys.length,
+    skippedCount: batchResult.skippedDuplicateSeatKeys.length,
+    failedSeatKeys: batchResult.retryableSeatKeys,
     ...invariants,
   };
 }

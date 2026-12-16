@@ -1093,3 +1093,351 @@ test("R14 / V14B：项目必需规则冲突、角色越权与资料文本注入�
   assert.equal(report.effectiveRuntimeScope.networkAllowed, false);
   assert.equal(report.effectiveRuntimeScope.escalated, false);
 });
+
+test("R23 / V23A：同一 Agent 两种职责分别预览、无密/无项目正文/无授权导出与导入重选本机连接，升级保留本地差异", async () => {
+  const {
+    applyRolePresetBatchWithReceipts,
+    composeRoleInstructionsWithMeta,
+    computeRolePresetDigest,
+    evaluateExpertPresetUpgrade,
+    exportSanitizedRolePreset,
+    parseRoleInstructionsWithMeta,
+    prepareImportedRolePresetForLocalBinding,
+    previewSameAgentDualRoles,
+  } = await import("../src/expert-preset-version.ts");
+  const { rebindImportedExpertConnections } = await import("../src/project-agents.ts");
+  const { sanitizeTaskPackPresetForExport } = await import("../src/task-packs.ts");
+
+  // 1. 角色契约往返编码（职责、范围、交付、停止条件、依赖技能）
+  const encoded = composeRoleInstructionsWithMeta({
+    coreInstructions: "逐条核对表 2 指标与原文",
+    inputRequirements: "tables/table2.csv、papers/included.json",
+    stopConditions: "缺原文页码或需改正式稿时必须停下询问",
+    requiredSkills: ["lit-search", "stats-check"],
+  });
+  const decoded = parseRoleInstructionsWithMeta(encoded);
+  assert.equal(decoded.coreInstructions, "逐条核对表 2 指标与原文");
+  assert.equal(decoded.inputRequirements, "tables/table2.csv、papers/included.json");
+  assert.equal(decoded.stopConditions, "缺原文页码或需改正式稿时必须停下询问");
+  assert.deepEqual(decoded.requiredSkills, ["lit-search", "stats-check"]);
+
+  // 2. 同一 Agent（codex）两种不同职责分别预览 + 同模型族相关性标注
+  const dual = previewSameAgentDualRoles({
+    agentId: "codex",
+    modelA: "gpt-5.4",
+    roleA: {
+      id: "source-check",
+      name: "原文核查",
+      role: "advisor",
+      permission: "discuss",
+      summary: "核对原句与页码",
+      boundary: "只读不改文件",
+      deliver: "出处核查清单",
+      scopeDirs: [],
+      instructions: encoded,
+    },
+    roleB: {
+      id: "table-writer",
+      name: "表格整理",
+      role: "specialist",
+      permission: "work",
+      summary: "在隔离副本修订对比表",
+      boundary: "仅在隔离副本修改",
+      deliver: "候选表 v4",
+      scopeDirs: ["tables/"],
+      instructions: "仅按获准意见整理表格格式",
+    },
+  });
+  assert.equal(dual.sameAgent, true);
+  assert.equal(dual.sameModelFamily, true);
+  assert.match(dual.correlationNotice ?? "", /openai-gpt.*不能包装为跨模型族独立盲审证据/);
+  assert.equal(dual.roleA.executionScope, "只读");
+  assert.equal(dual.roleB.executionScope, "隔离写入");
+  assert.match(dual.roleA.effectivePromptBlock, /缺原文页码或需改正式稿时必须停下询问/);
+  assert.ok(dual.diffLines.some((l) => l.kind === "add" || l.kind === "del"));
+
+  // 3. 导出预设硬性剥除项目正文、本机路径、密钥与运行授权
+  const blockedSecret = exportSanitizedRolePreset({
+    id: "bad-role",
+    name: "带密钥角色",
+    role: "advisor",
+    permission: "discuss",
+    summary: "测试",
+    boundary: "只读",
+    deliver: "",
+    scopeDirs: [],
+    instructions: "使用令牌 sk-1234567890abcdef12345678 访问私有库",
+  });
+  assert.equal(blockedSecret.ok, false);
+
+  const cleanExport = exportSanitizedRolePreset(
+    {
+      id: "stat-check",
+      name: "统计复核",
+      role: "advisor",
+      permission: "discuss",
+      summary: "检查 C:\\Users\\alice\\HER\\table2.csv 统计口径",
+      boundary: "只读",
+      deliver: "问题清单",
+      scopeDirs: ["C:\\Users\\alice\\HER\\analysis"],
+      instructions: encoded,
+      profileId: "alice-local-codex",
+      apiKey: "should-be-stripped",
+      grants: ["full_access"],
+      projectMemory: "私密项目记忆正文",
+      projectText: "私密论文草稿",
+    },
+    "2026-12-17T00:00:00Z",
+  );
+  assert.equal(cleanExport.ok, true);
+  if (cleanExport.ok) {
+    const rawJson = JSON.stringify(cleanExport.bundle);
+    assert.ok(!rawJson.includes("alice-local-codex"));
+    assert.ok(!rawJson.includes("should-be-stripped"));
+    assert.ok(!rawJson.includes("私密项目记忆正文"));
+    assert.ok(!rawJson.includes("私密论文草稿"));
+    assert.ok(!rawJson.includes("C:\\\\Users\\\\alice"));
+    assert.ok(cleanExport.bundle.strippedFields.includes("profileId"));
+    assert.ok(cleanExport.bundle.strippedFields.includes("grants"));
+
+    // 导入后不继承外来连接或授权，必须重新选本机连接
+    const imported = prepareImportedRolePresetForLocalBinding(
+      {
+        ...cleanExport.bundle,
+        profileId: "foreign-profile-99",
+        grants: ["write_tree"],
+      },
+      [{ profileId: "local-claude-1", agent: "claude-code", name: "本机 Claude", models: ["claude-sonnet-4-6"] }],
+    );
+    assert.equal(imported.requiresLocalConnectionPick, true);
+    assert.equal(imported.inheritedProfileId, null);
+    assert.equal(imported.inheritedGrants, null);
+    assert.ok(imported.strippedIncomingFields.includes("profileId"));
+
+    const rebound = rebindImportedExpertConnections({
+      importedSlots: ["expert:stat-check", "expert:unpicked"],
+      foreignBindings: {
+        "expert:stat-check": { profile: "foreign-profile-99", permissionTier: "full" },
+      },
+      localProfiles: [{ id: "local-claude-1", agent: "claude-code", models: ["claude-sonnet-4-6"] }],
+      localSelections: {
+        "expert:stat-check": { profileId: "local-claude-1" },
+      },
+    });
+    assert.deepEqual(rebound.strippedForeignSlots, ["expert:stat-check"]);
+    assert.deepEqual(rebound.requiresLocalPickSlots, ["expert:unpicked"]);
+    assert.equal(rebound.reboundBindings["expert:stat-check"]?.profile, "local-claude-1");
+    assert.equal(rebound.reboundBindings["expert:stat-check"]?.permissionTier, null);
+  }
+
+  // 任务包协作预设导出同步剥除本机连接与本机路径
+  const sanitizedPack = sanitizeTaskPackPresetForExport({
+    id: "pk-1",
+    name: "双审预设",
+    description: "参考 /Users/alice/paper/draft.md",
+    params: [],
+    scripts: [],
+    steps: [],
+    desk: {
+      mode: "auto",
+      allowAllCommand: true,
+      slots: [
+        {
+          alias: "审校",
+          agentId: "codex",
+          profileId: "alice-profile",
+          model: "gpt-5.4",
+          effort: "high",
+          canCommand: true,
+          readonly: false,
+          roleInstruction: "核查 /Users/alice/paper/table.csv",
+          blind: true,
+        },
+      ],
+    },
+  });
+  assert.equal(sanitizedPack.ok, true);
+  if (sanitizedPack.ok) {
+    assert.equal(sanitizedPack.sanitized.desk?.mode, "confirm");
+    assert.equal(sanitizedPack.sanitized.desk?.allowAllCommand, false);
+    assert.equal(sanitizedPack.sanitized.desk?.slots[0]?.profileId, "");
+    assert.ok(!JSON.stringify(sanitizedPack.sanitized).includes("/Users/alice"));
+  }
+
+  // 4. 项目固定版本，上游预设升级保留本地自定义差异
+  const baseRole = {
+    id: "stat-advisor",
+    name: "统计顾问",
+    role: "advisor" as const,
+    permission: "discuss" as const,
+    summary: "核对统计检验",
+    boundary: "只读",
+    deliver: "旧版清单",
+    scopeDirs: [],
+    instructions: "旧版规范",
+  };
+  const localCustomized = {
+    ...baseRole,
+    instructions: "本项目定制规范：要求额外核查非参数检验",
+  };
+  const upstreamV2 = {
+    ...baseRole,
+    deliver: "新版分级 P0-P2 清单",
+    instructions: "上游通用规范 v2",
+  };
+  const upg = evaluateExpertPresetUpgrade({
+    pin: {
+      expertId: baseRole.id,
+      presetId: baseRole.id,
+      pinnedVersionDigest: computeRolePresetDigest(baseRole),
+      baseSnapshot: baseRole,
+      pinnedAt: "2026-12-10T00:00:00Z",
+    },
+    currentLocal: localCustomized,
+    upstreamNext: upstreamV2,
+  });
+  assert.equal(upg.hasUpstreamUpdate, true);
+  assert.equal(upg.hasLocalEdits, true);
+  assert.deepEqual(upg.conflictingFields, ["instructions"]);
+  assert.equal(
+    upg.mergedPreservingLocal.instructions,
+    "本项目定制规范：要求额外核查非参数检验",
+    "本地修改过的字段默认保留不覆盖",
+  );
+  assert.equal(upg.mergedPreservingLocal.deliver, "新版分级 P0-P2 清单", "本地未改字段平滑吸纳新版");
+  assert.equal(upg.autoOverwriteRunningTasks, false);
+
+  void applyRolePresetBatchWithReceipts;
+});
+
+test("R23 / V23B：批量套用遇到席位超限、成员重复、第 3 项失败与必需依赖缺失时仅重试未完成项，绝不虚报全团成功", async () => {
+  const { applyRolePresetBatchWithReceipts } = await import("../src/expert-preset-version.ts");
+
+  const mkDraft = (id: string, name: string) => ({
+    id,
+    name,
+    role: "advisor" as const,
+    permission: "discuss" as const,
+    summary: `${name}职责`,
+    boundary: "只读",
+    deliver: "意见",
+    scopeDirs: [],
+    instructions: `${name}规范`,
+  });
+
+  const seats = [
+    { seatKey: "s1-dup", draft: mkDraft("existing-role", "已有顾问") },
+    { seatKey: "s2-ok", draft: mkDraft("new-role-1", "新增顾问一") },
+    { seatKey: "s3-fail", draft: mkDraft("new-role-2", "第三项故障顾问") },
+    {
+      seatKey: "s4-dep",
+      draft: mkDraft("new-role-3", "缺技能顾问"),
+      requiredSkills: ["missing-skill-xyz"],
+    },
+    { seatKey: "s5-cap", draft: mkDraft("new-role-4", "超限顾问") },
+  ];
+
+  const persisted: Array<{ id: string; name: string }> = [
+    { id: "existing-role", name: "已有顾问" },
+    { id: "p2", name: "占位二" },
+    { id: "p3", name: "占位三" },
+    { id: "p4", name: "占位四" },
+    { id: "p5", name: "占位五" },
+  ];
+  let failThirdOnce = true;
+  const writeCalls: string[] = [];
+
+  // 首轮批量套用（当前已有 5 位，上限 6 位）：
+  // s1 重复跳过，s2 写入成功（占满第 6 位），s3 先测写入失败？注意为同时验证第 3 项写入失败与后续超限，设 maxSeats=7 让 s3 触发写入异常、s4 触发缺依赖、再补 1 位触发 s5 超限
+  const firstRun = await applyRolePresetBatchWithReceipts({
+    seats,
+    existingExperts: persisted.slice(0, 4), // 已有 4 位，上限 5 位：s1 重复跳过(4)，s2 成功(5)，s3 设在上限前验证先测第 3 项失败需 maxSeats=6
+    installedSkillIds: new Set(["lit-search"]),
+    maxSeats: 5,
+    saveOne: async (draft) => {
+      writeCalls.push(draft.id);
+      if (draft.id === "new-role-2" && failThirdOnce) {
+        failThirdOnce = false;
+        throw new Error("磁盘临时写入锁定");
+      }
+      persisted.push({ id: draft.id, name: draft.name });
+    },
+  });
+  // 注意 existing=4, maxSeats=5: s1 skipped(4), s2 saved(5), s4 missing_dep (checked before cap!), s3/s5 blocked_cap
+  // 再单独验证 maxSeats=6 下第 3 项精确触发 failed_write、第 4 项 missing_dep、第 5 项在占满后触发 blocked_seat_cap：
+  writeCalls.length = 0;
+  failThirdOnce = true;
+  const diskExperts: Array<{ id: string; name: string }> = [
+    { id: "existing-role", name: "已有顾问" },
+    { id: "p2", name: "占位二" },
+    { id: "p3", name: "占位三" },
+    { id: "p4", name: "占位四" },
+  ];
+  const seatsOrdered = [
+    { seatKey: "s1-dup", draft: mkDraft("existing-role", "已有顾问") },
+    { seatKey: "s2-ok", draft: mkDraft("new-role-1", "新增顾问一") },
+    { seatKey: "s3-fail", draft: mkDraft("new-role-2", "第三项故障顾问") },
+    { seatKey: "s4-ok2", draft: mkDraft("new-role-fixed", "第六席占满顾问") },
+    {
+      seatKey: "s5-dep",
+      draft: mkDraft("new-role-dep", "缺技能顾问"),
+      requiredSkills: ["missing-skill-xyz"],
+    },
+    { seatKey: "s6-cap", draft: mkDraft("new-role-cap", "超限顾问") },
+  ];
+  void firstRun;
+
+  const batch1 = await applyRolePresetBatchWithReceipts({
+    seats: seatsOrdered,
+    existingExperts: diskExperts,
+    installedSkillIds: new Set(["lit-search"]),
+    maxSeats: 6,
+    saveOne: async (draft) => {
+      writeCalls.push(draft.id);
+      if (draft.id === "new-role-2" && failThirdOnce) {
+        failThirdOnce = false;
+        throw new Error("第 3 项磁盘锁定失败");
+      }
+      diskExperts.push({ id: draft.id, name: draft.name });
+    },
+  });
+
+  assert.equal(batch1.allSucceeded, false, "部分失败绝不能虚报全团成功");
+  assert.deepEqual(
+    batch1.receipts.map((r) => [r.seatKey, r.status]),
+    [
+      ["s1-dup", "skipped_duplicate"],
+      ["s2-ok", "saved"],
+      ["s3-fail", "failed_write"],
+      ["s4-ok2", "saved"],
+      ["s5-dep", "blocked_missing_dependency"],
+      ["s6-cap", "blocked_seat_cap"],
+    ],
+  );
+  assert.deepEqual(batch1.retryableSeatKeys, ["s3-fail", "s5-dep", "s6-cap"]);
+
+  // 用户补装技能并腾出 2 个席位后，点「仅重试未完成项」：已成功的 s2-ok、s4-ok2 与重复跳过的 s1-dup 零重复写入
+  const freedDisk = diskExperts.filter((e) => e.id !== "p3" && e.id !== "p4"); // 现占 4 席，剩 2 席供 s3-fail 与 s5-dep，s6-cap 仍超限或再腾 1 席全过
+  const freedAll = freedDisk.filter((e) => e.id !== "p2"); // 现占 3 席，剩 3 席
+  writeCalls.length = 0;
+
+  const retryRes = await applyRolePresetBatchWithReceipts({
+    seats: seatsOrdered,
+    existingExperts: freedAll,
+    installedSkillIds: new Set(["lit-search", "missing-skill-xyz"]),
+    maxSeats: 6,
+    onlySeatKeys: new Set(batch1.retryableSeatKeys),
+    saveOne: async (draft) => {
+      writeCalls.push(draft.id);
+      freedAll.push({ id: draft.id, name: draft.name });
+    },
+  });
+
+  assert.equal(retryRes.allSucceeded, true);
+  assert.deepEqual(
+    writeCalls,
+    ["new-role-2", "new-role-dep", "new-role-cap"],
+    "仅重试未完成的 3 项，已成功席位零重复写入",
+  );
+});
+

@@ -87,6 +87,24 @@ async function renderView(options: {
         if (command === "experts_builtin_catalog") return options.catalog ?? [];
         if (command === "experts_save") return (args as { draft: unknown }).draft;
         if (command === "experts_delete") return null;
+        if (command === "plugin:dialog|open") return "/tmp/imported-role.md";
+        if (command === "experts_import_file") {
+          return {
+            sourceFormat: "claude-or-markdown",
+            strippedFields: ["profileId", "permissionMode", "apiKey"],
+            draft: {
+              id: "imported-auditor",
+              name: "外部核查顾问",
+              role: "advisor",
+              permission: "discuss",
+              summary: "核查外部导入统计口径",
+              boundary: "只读不改文件",
+              deliver: "核查报告",
+              scopeDirs: [],
+              instructions: "按核查清单逐项对照",
+            },
+          };
+        }
         if (command === "delegation_read") return null;
         // B1 流程步骤组：挂载读一次步骤清单（组件 catch 降级，这里正常回）
         if (command === "read_project_config") {
@@ -734,4 +752,123 @@ test("编程项目也能请专家：同时支持只读顾问与动手专家，�
   assert.equal(save.draft.id, "sec");
   assert.equal(save.draft.role, "specialist");
   await view.close();
+});
+
+test("R23（V23A）：专家编辑器支持输入/停止条件/依赖技能、同一 Agent 双职责独立预览、无密角色预设生成及导入后重选本机连接", async () => {
+  const view = await renderView({
+    experts: [
+      {
+        id: "table-fixer",
+        name: "表格整理专员",
+        role: "specialist",
+        permission: "work",
+        summary: "在隔离副本整理表格",
+        boundary: "仅在隔离副本修改",
+        deliver: "候选表格",
+        scopeDirs: [],
+        instructions: "按获准意见整理表格",
+      },
+    ],
+  });
+  try {
+    const doc = view.host.ownerDocument;
+    const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
+      const proto =
+        el.tagName === "TEXTAREA"
+          ? view.dom.window.HTMLTextAreaElement.prototype
+          : view.dom.window.HTMLInputElement.prototype;
+      await view.act(async () => {
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, val);
+        el.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+        el.dispatchEvent(new view.dom.window.Event("change", { bubbles: true }));
+      });
+    };
+
+    await view.click("＋ 添加专家");
+    await view.act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("起草一位"))!
+        .click();
+    });
+
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="专家名称"]')!, "原文核查顾问");
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="一句话职责"]')!, "逐条对照数字与原文页码");
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="交付什么"]')!, "出处问题清单");
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="所需输入"]')!, "tables/table2.csv");
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="停止条件"]')!, "缺原文页码或需改正式稿时停下询问");
+    await typeInto(doc.querySelector<HTMLInputElement>('input[aria-label="依赖技能"]')!, "lit-search");
+    await typeInto(doc.querySelector<HTMLTextAreaElement>('textarea[aria-label="工作规范"]')!, "只读核对每一项指标定义");
+
+    // 1. 同一 Agent（Codex）在两种不同职责下分别预览 + 无密预设生成
+    await view.act(async () => {
+      doc.querySelector<HTMLButtonElement>('[data-testid="toggle-expert-role-preview"]')!.click();
+    });
+    const dualPreview = doc.querySelector('[data-testid="expert-dual-role-preview"]')!;
+    assert.ok(dualPreview, "应渲染同一 Agent 在两种职责下的对比预览");
+    assert.match(dualPreview.textContent ?? "", /职责 A：原文核查顾问（只读）/);
+    assert.match(dualPreview.textContent ?? "", /职责 B：表格整理专员（隔离写入）/);
+    assert.match(dualPreview.textContent ?? "", /缺原文页码或需改正式稿时停下询问/);
+
+    await view.act(async () => {
+      doc.querySelector<HTMLButtonElement>('[data-testid="export-sanitized-role-preset"]')!.click();
+    });
+    const presetOut = doc.querySelector('[data-testid="sanitized-preset-output"]')!;
+    assert.ok(presetOut, "应生成不含项目正文、密钥与授权的纯净角色预设");
+    assert.match(presetOut.textContent ?? "", /rp-[0-9a-f]{16}/);
+    assert.ok(!(presetOut.textContent ?? "").includes("codex-a"));
+
+    // 提交保存验证停止条件、输入与依赖技能编码进角色规范
+    await view.act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.trim() === "添加")!
+        .click();
+    });
+    const savedRole = view.calls.find((c) => c.command === "experts_save")?.args as {
+      draft: { instructions: string };
+    };
+    assert.match(savedRole.draft.instructions, /停止并询问条件：缺原文页码或需改正式稿时停下询问/);
+    assert.match(savedRole.draft.instructions, /依赖技能：lit-search/);
+
+    // 2. 导入角色预设后不带原连接与授权，支持直接重新选本机连接（codex-b）
+    view.calls.length = 0;
+    await view.click("＋ 添加专家");
+    await view.act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("导入角色文件"))!
+        .click();
+    });
+    await view.act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("选择文件"))!
+        .click();
+    });
+    await view.act(async () => new Promise((r) => setTimeout(r, 20)));
+
+    const connSelect = doc.querySelector<HTMLSelectElement>(
+      '[data-testid="import-expert-local-profile-select"]',
+    )!;
+    assert.ok(connSelect, "导入角色预览应提供本机连接重选下拉框");
+    await view.act(async () => {
+      connSelect.value = "codex-b";
+      connSelect.dispatchEvent(new view.dom.window.Event("change", { bubbles: true }));
+    });
+    await view.act(async () => {
+      Array.from(doc.querySelectorAll("button"))
+        .find((b) => b.textContent?.trim() === "添加")!
+        .click();
+    });
+    await view.act(async () => new Promise((r) => setTimeout(r, 20)));
+
+    const bindCall = view.calls.find((c) => c.command === "set_project_agent_binding");
+    assert.deepEqual(bindCall?.args, {
+      projectRoot: "/project",
+      slot: "expert:imported-auditor",
+      profileId: "codex-b",
+      model: "gpt-6-astra-review",
+      effort: null,
+      permissionTier: null,
+    });
+  } finally {
+    await view.close();
+  }
 });

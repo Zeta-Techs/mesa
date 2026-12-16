@@ -836,3 +836,55 @@ export function summarizeProjectRolePins(
     };
   });
 }
+
+export interface ImportedSlotRebindSummary {
+  reboundBindings: Record<string, ProjectAgentBinding>;
+  strippedForeignSlots: string[];
+  requiresLocalPickSlots: string[];
+}
+
+/**
+ * 导入角色或协作预设后的本机连接重绑（R23 · V23A）：
+ * - 外来预设里的 `profile`（原机器连接 ID）与 `permissionTier`（写授权）一律不继承；
+ * - 仅当用户显式在本机连接列表中重新指定了 `localSelections[slot]` 且该连接真实存在时才写入新绑定。
+ */
+export function rebindImportedExpertConnections(input: {
+  importedSlots: readonly string[];
+  foreignBindings?: Readonly<Record<string, Partial<ProjectAgentBinding>>> | null;
+  localProfiles: readonly { id: string; agent: string; models: readonly string[] }[];
+  localSelections?: Readonly<Record<string, { profileId: string; model?: string | null }>> | null;
+}): ImportedSlotRebindSummary {
+  const reboundBindings: Record<string, ProjectAgentBinding> = {};
+  const strippedForeignSlots: string[] = [];
+  const requiresLocalPickSlots: string[] = [];
+
+  for (const slot of input.importedSlots) {
+    const cleanSlot = slot.trim();
+    if (!cleanSlot) continue;
+    const foreign = input.foreignBindings?.[cleanSlot];
+    if (foreign && (foreign.profile || foreign.permissionTier)) {
+      strippedForeignSlots.push(cleanSlot);
+    }
+    const chosen = input.localSelections?.[cleanSlot];
+    const hit = chosen?.profileId
+      ? input.localProfiles.find((p) => p.id === chosen.profileId)
+      : undefined;
+    if (!hit) {
+      requiresLocalPickSlots.push(cleanSlot);
+      continue;
+    }
+    const resolvedModel = resolveProfileModel(hit.models, chosen?.model ?? null);
+    reboundBindings[cleanSlot] = {
+      profile: hit.id,
+      model: resolvedModel || null,
+      effort: null,
+      permissionTier: null,
+    };
+  }
+
+  return {
+    reboundBindings,
+    strippedForeignSlots,
+    requiresLocalPickSlots,
+  };
+}

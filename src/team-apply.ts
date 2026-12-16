@@ -87,7 +87,7 @@ export async function applyTeamToProject(
       projectRoot: p.path,
     }).catch(() => [] as ExpertDto[]);
     const seatKeys = buildSelectableTeamRoleSeats(team).map((s) => s.seatKey);
-    await executeSaveRolesToProject({
+    const saveRes = await executeSaveRolesToProject({
       team,
       projects: [p],
       targetProjectPath: p.path,
@@ -102,8 +102,17 @@ export async function applyTeamToProject(
       },
     });
     useAppStore.getState().bumpProjectsVersion();
-    if (!opts.quiet) toast(`已把「${team.name}」请进「${p.name}」`, "success");
-    return true;
+    if (!opts.quiet) {
+      if (saveRes.failedSeatKeys.length > 0) {
+        toast(
+          `「${team.name}」已请入 ${saveRes.savedCount} 位，另有 ${saveRes.failedSeatKeys.length} 位未完成（可在任务偏好页或岗位保存弹层仅重试未完成项）`,
+          "warning",
+        );
+      } else {
+        toast(`已把「${team.name}」请进「${p.name}」`, "success");
+      }
+    }
+    return saveRes.failedSeatKeys.length === 0;
   }
 
   if (

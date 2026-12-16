@@ -6,6 +6,7 @@ import { confirmDialog } from "./ConfirmDialog";
 import ImportPackDialog from "./ImportPackDialog";
 import { compactPrimaryActionClass, inlineActionClass } from "./PageFrame";
 import { builtinKey, builtinUpdate, fieldLabel, mergeBuiltinUpdate, rebased, type BuiltinUpdate } from "../pack-builtin";
+import { sanitizeTaskPackPresetForExport } from "../task-packs";
 import type { PackImportPreviewDto, ProjectStepDto, TaskPackDto } from "../types";
 
 /** 把一步里变了的字段摊成可读文字（并排看旧版 → 新版用） */
@@ -71,10 +72,19 @@ export default function MyPacksSection({
 
   async function exportPack(p: TaskPackDto) {
     try {
+      const check = sanitizeTaskPackPresetForExport(p);
+      if (!check.ok) {
+        onError(check.error);
+        return;
+      }
       const dest = await save({ defaultPath: `${p.name}.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }] });
       if (!dest) return;
       await invoke("export_task_pack", { id: p.id, destPath: dest });
-      onNotice(`已导出「${p.name}」：${dest}。对方在模板库「我的任务 → 导入」里选这个 zip，看过内容再装。`);
+      const stripNote =
+        check.strippedFields.length > 0
+          ? `（已自动排除本机绑定字段：${check.strippedFields.join("、")}）`
+          : "";
+      onNotice(`已导出「${p.name}」：${dest}${stripNote}。对方在模板库「我的任务 → 导入」里选这个 zip，看过内容再装。`);
     } catch (reason) {
       onError(String(reason));
     }
