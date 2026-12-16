@@ -2574,11 +2574,30 @@ export interface StorageEntryDto {
   clearable: boolean;
   /** 清理用的条目键（配置目录下的相对名；工作副本为 ~worktrees / ~workspaces） */
   id: string;
-  /** 统计达到条目上限提前收手：bytes 是下限，显示「≥」 */
+  /** 统计达到条目上限提前收手或子目录读取异常：bytes 是下限，显示「≥」 */
   approx: boolean;
   /** config = Mesa 配置目录；home = 当前家目录（默认 ~/ccode）下的工作副本；
    *  home-old = 换位置前遗留在旧家目录里的工作副本 */
   root: "config" | "home" | "home-old";
+  /** cache = 可再生缓存；history = 研究与对话历史（默认批清不触碰）；core / workspace */
+  category?: "cache" | "history" | "core" | "workspace" | string;
+  purpose?: string | null;
+  recoveryHint?: string | null;
+  latestModified?: string | null;
+  itemCount?: number | null;
+  projects?: string[];
+  scanError?: string | null;
+}
+
+export interface StorageClearResultDto {
+  id: string;
+  status: "cleared" | "partial" | "blocked" | string;
+  movedCount: number;
+  freedBytes: number;
+  skippedProtectedCount: number;
+  failedCount: number;
+  scanIncomplete: boolean;
+  message: string;
 }
 
 /** 用量里出现过、但查不到价格的模型（设置页「自定义定价」待补清单） */

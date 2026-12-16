@@ -272,3 +272,25 @@ export function stashPreviewText(stash: Pick<ComposerDraft, "text" | "paths" | "
   }
   return parts.join(" · ") || "草稿";
 }
+
+/**
+ * 收集当前所有未发送草稿与暂存箱中正在引用的附件文件路径（R30 / V30A）：
+ * 一键清缓存（`tmp`）时作为受保护路径传给后端，防止把输入框草稿仍在引用的粘贴图或截图误移入回收站。
+ */
+export function collectProtectedDraftAttachmentPaths(
+  storage: StorageLike | null = defaultStorage(),
+): string[] {
+  const seen = new Set<string>();
+  for (const key of [COMPOSER_DRAFTS_STORAGE_KEY, COMPOSER_STASH_STORAGE_KEY]) {
+    const map = loadMap(storage, key);
+    for (const draft of Object.values(map)) {
+      if (!draft || typeof draft !== "object" || !Array.isArray(draft.paths)) continue;
+      for (const p of draft.paths) {
+        if (typeof p === "string" && p.trim().length > 0) {
+          seen.add(p.trim());
+        }
+      }
+    }
+  }
+  return [...seen];
+}

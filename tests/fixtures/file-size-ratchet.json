@@ -91,7 +91,7 @@
     "src/pages/McpPage.tsx": 3000,
     "src/pages/ProfilesPage.tsx": 7250,
     "src/pages/SessionsPage.tsx": 3800,
-    "src/pages/SettingsPage.tsx": 4050,
+    "src/pages/SettingsPage.tsx": 3750,
     "src/pages/SkillsPage.tsx": 3300,
     "src/pages/StatsPage.tsx": 3650,
     "src/pages/TerminalPage.tsx": 6965,

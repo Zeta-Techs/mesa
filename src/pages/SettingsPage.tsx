@@ -75,12 +75,10 @@ import {
   selectedAiProfileChoice,
 } from "../ai-profile-choice";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import {
   TERMINAL_FONT_CHOICES,
   isKnownTerminalFont,
 } from "../terminal-font";
-import type { StorageEntryDto } from "../types";
 import { AGENTS } from "../types";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -169,13 +167,10 @@ import {
   type ChatScrollbar,
 } from "../chat-style";
 import { toast } from "../toast";
-import {
-  reclaimableCacheEntries,
-  storageClearConfirmText,
-  storageSegments,
-  summarizeStorage,
-} from "../settings-storage";
 import InternalSessionsCard from "../components/InternalSessionsCard";
+import SettingsStorageSection, {
+  useSettingsStorage,
+} from "../components/SettingsStorageSection";
 import { collapseCarriageReturns } from "../stream-text";
 import {
   AppIconPicker,
@@ -190,7 +185,6 @@ import {
   NoticesOverlay,
   Row,
   rowActionClass,
-  RowGroup,
   secondaryActionClass,
   SubHeading,
   systemIsDark,
@@ -321,29 +315,6 @@ const INSTALLABLE_FONTS: Record<string, string> = {
 /** 与后端 fonts::FontStatusDto / FontInstallDto 对应 */
 type FontStatus = { id: string; family: string; installed: boolean };
 type FontInstallResult = { ok: boolean; output: string };
-
-/** 「本机占用」条形图色阶：取主题令牌，换主题自动跟随；最后一档（灰）给「其他」 */
-const STORAGE_TONES = [
-  "var(--color-cta)",
-  "var(--color-ok-text)",
-  "var(--color-link)",
-  "var(--color-warn-text)",
-  "var(--color-err-text)",
-  "var(--color-l4)",
-];
-
-/** 字节数白话：设置页「数据与存储」用（1 位小数，KB 起跳） */
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
-}
 
 /** 分区清单：顺序即导航顺序。description 是分区标题下那一行，回答「这里管什么」 */
 const SETTING_NAV: {
@@ -501,6 +472,7 @@ export default function SettingsPage({
     [sectionQuery],
   );
   const contentRef = useRef<HTMLDivElement>(null);
+  const storageState = useSettingsStorage(visible, activeSection === "storage");
   // 数值输入的本地草稿（失焦/回车才提交，避免每击键一次 IPC）
   const [fontSize, setFontSize] = useState("");
   const [fontFamily, setFontFamily] = useState("JetBrains Mono");
@@ -582,154 +554,6 @@ export default function SettingsPage({
     // 无条件拉回会一打开就把分区栏滚出视口
     if (el.getBoundingClientRect().top < 64) el.scrollIntoView({ block: "start", inline: "nearest" });
   }, [activeSection, visible, mode]);
-
-  // 应用数据占用：选中「数据与存储」时读一次（递归求目录大小，不适合常驻轮询）
-  const [storage, setStorage] = useState<StorageEntryDto[] | null>(null);
-  const [storageError, setStorageError] = useState<string | null>(null);
-  const [orphanWorktrees, setOrphanWorktrees] = useState<
-    { path: string; label: string; bytes: number; approx: boolean; reason: string }[] | null
-  >(null);
-  const [pruningOrphans, setPruningOrphans] = useState(false);
-  // 真实用户家目录：工作副本可换到别的盘后，不能再从条目路径反推（会把组头错折成 ~/ccode）
-  const [homeDir, setHomeDir] = useState("");
-  async function loadStorage() {
-    try {
-      void invoke<string>("home_dir").then(setHomeDir).catch(() => {});
-      const [entries, orphans] = await Promise.all([
-        invoke<StorageEntryDto[]>("app_storage_usage"),
-        invoke<{ path: string; label: string; bytes: number; approx: boolean; reason: string }[]>(
-          "scan_orphan_worktrees",
-        ).catch(() => []),
-      ]);
-      setStorage(entries);
-      setOrphanWorktrees(orphans);
-    } catch {
-      setStorage(null);
-      setStorageError("存储占用统计失败，请稍后重试。");
-    }
-  }
-  useEffect(() => {
-    if (
-      visible &&
-      activeSection === "storage" &&
-      storage === null
-    ) {
-      setStorageError(null);
-      void loadStorage();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeSection]);
-
-  /** 工作副本家目录换位置：选目录 → 说清只管新建的 → 后端校验落盘；path 为 null = 恢复默认 */
-  const [movingRoot, setMovingRoot] = useState(false);
-  async function changeWorkspaceRoot(restoreDefault: boolean) {
-    setError(null);
-    let target: string | null = null;
-    if (!restoreDefault) {
-      const picked = await openDirectory({
-        directory: true,
-        multiple: false,
-        title: "选择存放工作副本的文件夹（Mesa 会在里面建 ccode 目录）",
-      });
-      if (typeof picked !== "string") return;
-      target = picked;
-    }
-    const where = target ? `${target.replace(/[\\/]+$/, "")}${IS_WINDOWS ? "\\" : "/"}ccode` : "~/ccode";
-    const ok = await confirmDialog(
-      `以后新建的工作副本放进 ${where}？\n\n` +
-        "已有的不搬，留在原处照常使用。",
-      { confirmText: target ? "使用这个位置" : "恢复默认", focusCancel: false },
-    );
-    if (!ok) return;
-    setMovingRoot(true);
-    try {
-      const next = await invoke<AppSettings>("set_workspace_root", { path: target });
-      useAppStore.setState({ settings: next });
-      setNotice(target ? `工作副本位置已改为 ${where}` : "工作副本位置已恢复默认");
-      setStorage(null);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`设置工作副本位置失败：${message}`, "error");
-    } finally {
-      setMovingRoot(false);
-    }
-  }
-
-  /** 清理一项可清理的应用数据（后端白名单把关，整目录移回收站）；先确认、后重统计 */
-  const [clearingStorage, setClearingStorage] = useState<string | null>(null);
-  async function clearStorage(entry: StorageEntryDto) {
-    const ok = await confirmDialog(
-      storageClearConfirmText(entry.id, entry.label, formatBytes(entry.bytes)),
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setClearingStorage(entry.id);
-    setError(null);
-    try {
-      await invoke("clear_storage_entry", { id: entry.id });
-      setNotice(`已把「${entry.label}」移到回收站`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`清理失败：${message}`, "error");
-    } finally {
-      setClearingStorage(null);
-    }
-  }
-
-  /** 一键清理零风险缓存项（tmp 截图预览缓存 / checkpoints 回退点 / aside-threads 侧边对话，不含 pin 快照） */
-  async function clearSafeCaches(entries: StorageEntryDto[], totalBytes: number) {
-    if (entries.length === 0 || clearingStorage !== null) return;
-    const names = entries.map((e) => `${e.label}（${formatBytes(e.bytes)}）`).join("、");
-    const ok = await confirmDialog(
-      `一键清理可安全释放的缓存（共 ${formatBytes(totalBytes)}）？\n\n将移入回收站：${names}。\n\n不会改动你的项目文件、主对话历史、pin 快照或配置备份。`,
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setClearingStorage("__bulk__");
-    setError(null);
-    try {
-      for (const e of entries) {
-        await invoke("clear_storage_entry", { id: e.id });
-      }
-      setNotice(`已清理 ${entries.length} 项缓存（约 ${formatBytes(totalBytes)}），可从回收站找回`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`批量清理失败：${message}`, "error");
-    } finally {
-      setClearingStorage(null);
-    }
-  }
-
-  async function pruneOrphans(targets: { path: string; label: string; bytes: number }[]) {
-    if (targets.length === 0 || pruningOrphans) return;
-    const total = targets.reduce((s, x) => s + x.bytes, 0);
-    const ok = await confirmDialog(
-      `将 ${targets.length} 个已失效的孤儿工作树（约 ${formatBytes(total)}）移到系统回收站？\n\n这些目录指向的原仓库或工作树元数据已不存在，移入回收站后仍可手动找回。`,
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setPruningOrphans(true);
-    setError(null);
-    try {
-      const count = await invoke<number>("prune_orphan_worktrees", {
-        paths: targets.map((t) => t.path),
-      });
-      setNotice(`已移走 ${count} 个失效工作树`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`清理失效工作树失败：${message}`, "error");
-    } finally {
-      setPruningOrphans(false);
-    }
-  }
 
   useEffect(() => {
     if (!visible) return;
@@ -1296,19 +1120,6 @@ export default function SettingsPage({
       toast(`配置快照导出失败：${message}`, "error");
     } finally {
       setConfigDumpExporting(false);
-    }
-  }
-
-  async function openStorageEntry(path: string) {
-    setError(null);
-    try {
-      // 条目既可能是文件也可能是目录；统一在系统文件管理器中定位，
-      // 避免把目录交给默认应用后看起来像按钮无效。
-      await revealItemInDir(path);
-    } catch (e) {
-      const message = `无法打开此位置：${String(e)}`;
-      setError(message);
-      toast(message, "warning");
     }
   }
 
@@ -3169,236 +2980,12 @@ export default function SettingsPage({
         id="storage"
         active={activeSection}
       >
-        {/* 用户此前完全不知道 Mesa 在硬盘上占了多少、存在哪（v3.88 补）。
-            2026-10-17：分「Mesa 数据 / 工作副本」两组、组头写一次根目录、行里只写相对名；
-            卡头给总计；补列 ~/ccode 下的工作副本（往往才是大头）；快照可就地清理（移回收站）。
-            旧说明「快照 / 备份 / 缓存可以直接删」不对：备份里有「恢复初始状态」要用的原样，
-            模型目录被 Codex 全局配置引用着，逐项核过只剩快照能清 */}
-        {(() => {
-          const summary = storage ? summarizeStorage(storage, IS_WINDOWS, homeDir) : null;
-          const segments = storage ? storageSegments(storage) : [];
-          const customRoot = settings?.workspaceRoot?.trim();
-          const rootShown = customRoot
-            ? `${customRoot.replace(/[\\/]+$/, "")}${IS_WINDOWS ? "\\" : "/"}ccode`
-            : "~/ccode";
-          return (
-            <>
-              <SubHeading title="工作副本位置" />
-              <RowGroup>
-                <Row
-                  label="存放位置"
-                  hint={customRoot ? rootShown : `${rootShown}（默认）`}
-                  labelTitle={`编程工作树、科研工作副本、定时任务的隔离目录都在这里。${IS_WINDOWS ? "默认在 C 盘，空间紧就换到别的盘。" : ""}只管此后新建的，已有的留在原处照常用`}
-                >
-                  {customRoot && (
-                    <button
-                      type="button"
-                      className={ghostActionClass}
-                      disabled={movingRoot}
-                      onClick={() => void changeWorkspaceRoot(true)}
-                    >
-                      恢复默认
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={ghostActionClass}
-                    disabled={movingRoot}
-                    onClick={() => void changeWorkspaceRoot(false)}
-                  >
-                    {movingRoot ? "处理中…" : "更改位置…"}
-                  </button>
-                </Row>
-              </RowGroup>
-
-              <SubHeading title="本机占用" />
-              <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3.5">
-                {storageError ? (
-                  <p className="py-2 text-xs text-err-text">{storageError}</p>
-                ) : summary === null ? (
-                  <p className="py-2 text-xs text-l4">统计中…</p>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-l1">
-                          Mesa 已占用 {summary.totalApprox ? "≥ " : ""}
-                          {formatBytes(summary.total)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {(() => {
-                          const bulk = storage ? reclaimableCacheEntries(storage) : { entries: [], totalBytes: 0 };
-                          if (bulk.entries.length === 0) return null;
-                          return (
-                            <button
-                              type="button"
-                              disabled={clearingStorage !== null}
-                              onClick={() => void clearSafeCaches(bulk.entries, bulk.totalBytes)}
-                              className={`${ghostActionClass} shrink-0`}
-                              title="仅清理截图预览缓存、回退检查点与侧边对话缓存，不动项目与 pin 快照"
-                            >
-                              {clearingStorage === "__bulk__"
-                                ? "清理中…"
-                                : `一键清缓存（${formatBytes(bulk.totalBytes)}）`}
-                            </button>
-                          );
-                        })()}
-                        <button
-                          type="button"
-                          className={`${ghostActionClass} shrink-0`}
-                          onClick={() => {
-                            setStorage(null);
-                            setOrphanWorktrees(null);
-                            setStorageError(null);
-                            void loadStorage();
-                          }}
-                        >
-                          重新统计
-                        </button>
-                      </div>
-                    </div>
-                    {segments.length > 0 && (
-                      <>
-                        <div
-                          role="img"
-                          aria-label={`占用分布：${segments.map((g) => `${g.label} ${formatBytes(g.bytes)}`).join("，")}`}
-                          className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-inset"
-                        >
-                          {segments.map((g) => (
-                            <span
-                              key={g.key}
-                              style={{ width: `${Math.max(g.pct, 0.6)}%`, background: STORAGE_TONES[g.tone] ?? STORAGE_TONES[STORAGE_TONES.length - 1] }}
-                            />
-                          ))}
-                        </div>
-                        <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-                          {segments.map((g) => (
-                            <li key={g.key} className="min-w-0">
-                              <p className="flex items-center gap-1.5 text-xs text-l2">
-                                <span
-                                  aria-hidden="true"
-                                  className="size-2 shrink-0 rounded-full"
-                                  style={{ background: STORAGE_TONES[g.tone] ?? STORAGE_TONES[STORAGE_TONES.length - 1] }}
-                                />
-                                {g.label}
-                              </p>
-                              <p className="mt-0.5 pl-3.5 font-mono text-micro text-l3">{formatBytes(g.bytes)}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                    {summary.groups.map((group) => (
-                      <div key={group.key} className="mt-4">
-                        <p className="flex items-baseline gap-2 pb-1 text-micro">
-                          <span className="font-medium text-l2">{group.title}</span>
-                          <span className="min-w-0 truncate font-mono text-l4" title={group.rootPath}>
-                            {group.rootLabel}
-                          </span>
-                        </p>
-                        <ul className="divide-y divide-hairline border-t border-hairline">
-                          {group.rows.map((e) => (
-                            <li key={e.path} className="group flex items-center gap-2 py-2">
-                              <span className="min-w-0 flex-1 truncate text-sm text-l1" title={e.path}>
-                                {e.label}
-                                <span className="ml-2 font-mono text-micro text-l4">{e.rel}</span>
-                              </span>
-                              <span className="w-16 shrink-0 text-right font-mono text-xs text-l3">
-                                {e.exists ? `${e.approx ? "≥ " : ""}${formatBytes(e.bytes)}` : "—"}
-                              </span>
-                              {/* 行级低频动作：hover 才现。「清理」每行都占位（不可清理时 invisible）：
-                                  只在快照行渲染会把那一行的大小挤到左边，整列对不齐（2026-10-17 截图实证） */}
-                              <button
-                                type="button"
-                                tabIndex={e.clearable ? undefined : -1}
-                                aria-hidden={e.clearable ? undefined : true}
-                                disabled={!e.clearable || !e.exists || e.bytes === 0 || clearingStorage !== null}
-                                onClick={() => void clearStorage(e)}
-                                className={`${ghostActionClass} shrink-0 ${e.clearable ? hoverRevealClass : "invisible"}`}
-                              >
-                                {clearingStorage === e.id ? "清理中…" : "清理"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!e.exists}
-                                onClick={() => void openStorageEntry(e.path)}
-                                title="在系统文件管理器中定位"
-                                className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                              >
-                                定位
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-              <SubHeading title="空间维护" />
-              <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-l1">遗留失效工作树</p>
-                    <p className="mt-0.5 text-xs text-l4">
-                      仅识别原仓库已删除或已失效的隔离工作目录，正在使用的工作副本不会被列出。
-                    </p>
-                  </div>
-                  {orphanWorktrees && orphanWorktrees.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={pruningOrphans}
-                      onClick={() => void pruneOrphans(orphanWorktrees)}
-                      className={`${ghostActionClass} shrink-0`}
-                    >
-                      {pruningOrphans
-                        ? "清理中…"
-                        : `全部清理（${formatBytes(orphanWorktrees.reduce((s, x) => s + x.bytes, 0))}）`}
-                    </button>
-                  )}
-                </div>
-                {orphanWorktrees === null ? (
-                  <p className="mt-2 text-xs text-l4">扫描中…</p>
-                ) : orphanWorktrees.length === 0 ? (
-                  <p className="mt-2 text-xs text-l3">当前没有发现失效工作树。</p>
-                ) : (
-                  <ul className="mt-2.5 divide-y divide-hairline border-t border-hairline">
-                    {orphanWorktrees.map((item) => (
-                      <li key={item.path} className="group flex items-center gap-2 py-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-mono text-xs text-l1" title={item.path}>
-                            {item.label}
-                          </p>
-                          <p className="truncate text-micro text-l4">{item.reason}</p>
-                        </div>
-                        <span className="w-16 shrink-0 text-right font-mono text-xs text-l3">
-                          {item.approx ? "≥ " : ""}
-                          {formatBytes(item.bytes)}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={pruningOrphans}
-                          onClick={() => void pruneOrphans([item])}
-                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                        >
-                          清理
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void openStorageEntry(item.path)}
-                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                        >
-                          定位
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          );
-        })()}
+        <SettingsStorageSection
+          state={storageState}
+          settings={settings}
+          onNotice={setNotice}
+          onError={setError}
+        />
         <InternalSessionsCard
           autoClean={settings?.internalAutoClean ?? true}
           retentionDays={settings?.internalRetentionDays ?? 30}
