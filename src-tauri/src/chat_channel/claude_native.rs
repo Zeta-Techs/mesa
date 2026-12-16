@@ -73,6 +73,7 @@ pub(crate) fn prepare(
     binary: &Path,
     args: &[String],
     allowed: bool,
+    system_append: Option<&str>,
 ) -> Option<(PathBuf, Vec<String>, Vec<(String, String)>, Prepared)> {
     if !allowed || !supported(agent) {
         return None;
@@ -101,6 +102,10 @@ pub(crate) fn prepare(
     .iter()
     .map(|s| s.to_string())
     .collect();
+    if let Some(sys) = system_append.map(str::trim).filter(|s| !s.is_empty()) {
+        bridge_args.push("--append-system-prompt".into());
+        bridge_args.push(sys.to_string());
+    }
     bridge_args.extend(args.iter().cloned());
     let env = vec![
         ("CCODE_TAB_ID".to_string(), tab.clone()),

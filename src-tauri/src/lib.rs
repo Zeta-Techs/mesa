@@ -179,6 +179,7 @@ mod profiles;
 mod project_memory;
 mod projects;
 mod project_upgrade;
+mod agent_instructions;
 mod prompts;
 mod provider_id;
 mod pty;
@@ -1468,6 +1469,12 @@ pub fn run() {
             prompts::save_prompt,
             prompts::delete_prompt,
             prompts::reorder_prompts,
+            agent_instructions::get_agent_instructions,
+            agent_instructions::save_personal_instruction,
+            agent_instructions::save_agent_instruction,
+            agent_instructions::fork_agent_instruction_version,
+            agent_instructions::reset_agent_instruction_prev,
+            agent_instructions::save_connection_instruction,
             phone_drop::phone_drop_start,
             phone_drop::phone_drop_stop,
             phone_drop::phone_drop_list,

@@ -9,6 +9,7 @@ import {
   isProfileAutoDefaultEligible,
 } from "../chat-model-eligibility";
 import { ConnectionReadinessStrip } from "../components/ConnectionReadinessStrip";
+import { AgentInstructionEditorPanel } from "../components/AgentInstructionEditorPanel";
 import ImageGenPanel, { setImageGenModel } from "../components/ImageGenPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { scheduleWarnText, usageWarnText, type UnbindRefs } from "../unbind-impact";
@@ -4624,6 +4625,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   const dupNameIds = duplicateNameIds(profiles);
   // 保存后的「要重启标签才生效」提示（仅当该 Agent 确有标签在跑）
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [instructionAgent, setInstructionAgent] = useState<string | null>(null);
   // 「设为全局」进度/结果弹层：确认后立即弹出（写文件 + CLI 复检含网络检查要几秒到
   // 十几秒，没反馈像点了没反应）；非 null 期间禁止重入
   const [applyDialog, setApplyDialog] = useState<{
@@ -4943,7 +4945,10 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                 onClick={() =>
                   setModal({
                     initial: null,
-                    presetAgent: activePane !== "all" && activePane !== "image" ? activePane : undefined,
+                    presetAgent:
+                    activePane !== "all" && activePane !== "image" && activePane !== "instructions"
+                      ? activePane
+                      : undefined,
                   })
                 }
                 className={`${primaryActionClass} gap-1`}
@@ -5151,6 +5156,13 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             )}
             <PaneNavGroup label="其他" />
             <PaneNavItem
+              icon={<FileCode size={15} strokeWidth={1.8} aria-hidden="true" />}
+              label="Agent 指令"
+              title="十家 Agent 独立指令编辑、版本管理与通道投递预览"
+              selected={activePane === "instructions"}
+              onClick={() => selectPane("instructions")}
+            />
+            <PaneNavItem
               icon={
                 // 选了出图模型就用这个模型厂商的图标（gpt-image → OpenAI…），没选或认不出给中性图片图标
                 imageGenVendor ? (
@@ -5249,8 +5261,18 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
           </NoticeBar>
         )}
 
+        {activePane === "instructions" && (
+          <div className="mt-3">
+            <AgentInstructionEditorPanel
+              initialAgent={instructionAgent}
+              agents={agents}
+              profiles={profiles}
+            />
+          </div>
+        )}
+
         {/* agent 分组：左栏选一家只画这一家；选「全部」九家连排（可折叠、可拖组头排序）。列标题行已去掉（2026-10-25 用户拍板） */}
-        {activePane !== "image" && paneAgents.length === 0 && (
+        {activePane !== "image" && activePane !== "instructions" && paneAgents.length === 0 && (
           <EmptyState
             title={q ? `没有匹配「${search.trim()}」的连接` : "还没有连接"}
             detail={q ? "换个关键词试试，或清除搜索查看全部 Agent。" : "先添加一条官方账号或 API 网关连接，即可开始对话。"}
@@ -5483,6 +5505,17 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       </span>
                     ) : null)}
                   <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInstructionAgent(agent.id);
+                        selectPane("instructions");
+                      }}
+                      title={`编辑 ${agent.label} 的独立指令、版本与通道投递预览`}
+                      className={ghostActionClass}
+                    >
+                      指令
+                    </button>
                     <button
                       type="button"
                       aria-haspopup="menu"

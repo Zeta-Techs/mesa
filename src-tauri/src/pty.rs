@@ -1306,6 +1306,9 @@ fn pty_spawn_sync(
             command_args.push(sid.clone());
         }
     }
+    let claude_sys_append = if !reuse_key.as_deref().unwrap_or("").starts_with("login:") {
+        crate::agent_instructions::resolve_claude_native_system_for_pty(&agent_id, &profile, native, resume_session_id.is_some() || fork_session_id.is_some(), &expand_tilde(&cwd))?
+    } else { None };
     let mut mcp_lease = crate::main_chat_actions::inject_for_pty_spawn(&agent_id, &cwd, reuse_key.as_deref(), acp_native, &mut command_args, &mut plan.env);
     // MCP 密钥（mcp-keys.json）：清单只留 ${VAR}，启动时注入给各家 MCP 客户端展开
     let mcp_env = crate::mcp::spawn_env_secrets();
@@ -1399,14 +1402,7 @@ fn pty_spawn_sync(
                 acp_allowed,
             )
             .or_else(|| {
-                crate::chat_channel::prepare_claude_native(
-                    &agent_id,
-                    link_claim_id.as_deref(),
-                    &expand_tilde(&cwd),
-                    &binary_path,
-                    &command_args,
-                    profile.account_type != profiles::AccountType::Official,
-                )
+                crate::chat_channel::prepare_claude_native(&agent_id, link_claim_id.as_deref(), &expand_tilde(&cwd), &binary_path, &command_args, profile.account_type != profiles::AccountType::Official, claude_sys_append.as_deref())
             })
         })
         .flatten();

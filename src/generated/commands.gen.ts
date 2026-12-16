@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 837 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 843 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -266,6 +266,7 @@ export type MesaCommandName =
   | "fix_codex_client_continuity"
   | "font_status"
   | "forget_active_global"
+  | "fork_agent_instruction_version"
   | "freeze_reading_list_intake"
   | "fs_apply_move_with_rewrites"
   | "fs_create_dir"
@@ -285,6 +286,7 @@ export type MesaCommandName =
   | "gateway_balance_overview"
   | "gemini_use_api_key_auth"
   | "get_active_adoption_invite"
+  | "get_agent_instructions"
   | "get_app_log"
   | "get_project_agent_binding"
   | "get_project_default_presets"
@@ -633,6 +635,7 @@ export type MesaCommandName =
   | "research_tool_preflight"
   | "research_upstream_acceptances"
   | "research_version_diff"
+  | "reset_agent_instruction_prev"
   | "resolve_adoption_invite"
   | "resolve_mcp_command_fix"
   | "resolve_task_proposal"
@@ -668,12 +671,15 @@ export type MesaCommandName =
   | "run_list"
   | "run_open_custom"
   | "run_schedule_now"
+  | "save_agent_instruction"
   | "save_clipboard_image"
+  | "save_connection_instruction"
   | "save_custom_runtime"
   | "save_feedback_images"
   | "save_file_preview"
   | "save_gateway"
   | "save_mcp_server"
+  | "save_personal_instruction"
   | "save_prompt"
   | "save_reader_capture"
   | "save_research_ledger"

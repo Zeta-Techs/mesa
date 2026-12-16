@@ -1278,8 +1278,27 @@ pub(crate) fn chat_sync(
         let dir = project_dir(&root_text)?;
         let _ = fs::create_dir_all(&dir);
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt =
+        let mut system_prompt =
             assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
+        if crate::agent_instructions::KNOWN_INSTRUCTION_AGENTS
+            .contains(&direct_target.usage_agent.as_str())
+        {
+            if let Ok(eff) = crate::agent_instructions::resolve_effective_for_runtime(
+                &direct_target.usage_agent,
+                profile_id.as_deref(),
+                crate::agent_instructions::InstructionPathKind::HeadlessInspect,
+                "api",
+                true,
+                None,
+                true,
+                Some(&root_path),
+            ) {
+                if !eff.combined_text.trim().is_empty() {
+                    system_prompt.push_str("\n\n## 用户 Agent 指令\n\n");
+                    system_prompt.push_str(eff.combined_text.trim());
+                }
+            }
+        }
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -1346,8 +1365,30 @@ pub(crate) fn chat_sync(
         let _ = fs::create_dir_all(&dir);
         let proposals_path = dir.join(format!("turn-{}.proposals.json", uuid::Uuid::new_v4()));
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt =
+        let mut system_prompt =
             assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
+        {
+            let acc_kind = if p_info.account_type == crate::profiles::AccountType::Official {
+                "official"
+            } else {
+                "api"
+            };
+            let (bin, ver) = crate::agent_instructions::detect_agent_fast(&p_info.agent);
+            let eff = crate::agent_instructions::resolve_effective_for_runtime(
+                &p_info.agent,
+                Some(&p_info.id),
+                crate::agent_instructions::InstructionPathKind::HeadlessInspect,
+                acc_kind,
+                bin.is_some(),
+                ver.as_deref(),
+                false,
+                Some(&root_path),
+            )?;
+            if !eff.combined_text.trim().is_empty() {
+                system_prompt.push_str("\n\n## 用户 Agent 指令\n\n");
+                system_prompt.push_str(eff.combined_text.trim());
+            }
+        }
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
