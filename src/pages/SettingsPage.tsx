@@ -80,15 +80,7 @@ import {
   TERMINAL_FONT_CHOICES,
   isKnownTerminalFont,
 } from "../terminal-font";
-import type { PricingPreviewDto, StorageEntryDto, UnpricedModelDto } from "../types";
-import {
-  emptyPricingRow,
-  parsePricingFile,
-  priceLabel,
-  pricingRowProblem,
-  serializePricingRows,
-  type PricingRow,
-} from "../pricing-rows";
+import type { StorageEntryDto } from "../types";
 import { AGENTS } from "../types";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -177,7 +169,6 @@ import {
   type ChatScrollbar,
 } from "../chat-style";
 import { toast } from "../toast";
-import { compact as compactTokens } from "../stats-insight";
 import {
   reclaimableCacheEntries,
   storageClearConfirmText,
@@ -213,16 +204,16 @@ import {
   TerminalShellRow,
   UninstallRow,
 } from "../components/SettingsHotkeysAndRuntime";
+import {
+  SettingsStatsBudgetSection,
+  useSettingsStatsBudget,
+} from "../components/SettingsStatsBudgetSection";
 
 // 调色板清单单一出处在 ../terminal-palettes（PALETTE_LIST，含亮暗标记）
 function paletteDots(id: string): string[] {
   const p = XTERM_PALETTES[id] ?? XTERM_PALETTES["dark-plus"];
   return PALETTE_PREVIEW_KEYS.map((k) => p[k]);
 }
-
-/** 自定义定价表格的列：前缀 · 币种 · 输入 / 输出 / 缓存读 / 缓存写 · 删除（表头与每行共用） */
-const PRICING_GRID =
-  "grid grid-cols-[minmax(120px,1fr)_6.5rem_repeat(4,4.75rem)_28px] items-center gap-2";
 
 /** 「外部终端」下拉的选项按平台给（navigator.platform 在 WKWebView/Chromium 均可用） */
 const EXTERNAL_TERMINALS: { id: string; label: string }[] = (() => {
@@ -515,8 +506,6 @@ export default function SettingsPage({
   const [fontFamily, setFontFamily] = useState("JetBrains Mono");
   const [customFont, setCustomFont] = useState("");
   const [scrollback, setScrollback] = useState("");
-  const [rate, setRate] = useState("");
-  const [dailySpendGuard, setDailySpendGuard] = useState("");
   const [outboundProxy, setOutboundProxy] = useState("");
   const [sharedEnvText, setSharedEnvText] = useState("");
   const [customDraft, setCustomDraft] = useState<CustomThemeSeeds | null>(null);
@@ -537,40 +526,8 @@ export default function SettingsPage({
   const [proxyCandidates, setProxyCandidates] = useState<
     { url: string; source: string; alive: boolean }[] | null
   >(null);
-  // 自定义定价的表格草稿（与 pricing.json 互转见 pricing-rows.ts，后端 pricing.rs 同口径校验）
-  const [pricingRows, setPricingRows] = useState<PricingRow[]>([]);
-  // 文件里已有的 _rate 原样保留（汇率主入口是上方「汇率」设置项，这里只为了不丢数据）
-  const [pricingRateExtra, setPricingRateExtra] = useState<number | null>(null);
-  const [pricingDirty, setPricingDirty] = useState(false);
   // 未提交草稿标记（ref 镜像供 effect 内读取）：settings 变化（如切主题）时不覆盖正在编辑的输入框
   const draftDirty = useRef(new Set<string>());
-  const pricingDirtyRef = useRef(false);
-  function markPricingDirty(d: boolean) {
-    pricingDirtyRef.current = d;
-    setPricingDirty(d);
-  }
-  const [savingPricing, setSavingPricing] = useState(false);
-  // 每行「不填时按什么价 · 管到哪些模型」：前缀改了停 300ms 再问后端（同用量页的定价链口径）
-  const [pricingPreview, setPricingPreview] = useState<Record<string, PricingPreviewDto>>({});
-  const pricingPrefixKey = [...new Set(pricingRows.map((r) => r.prefix.trim()).filter(Boolean))].join("\n");
-  useEffect(() => {
-    if (!visible || activeSection !== "stats" || !pricingPrefixKey) return;
-    const timer = setTimeout(() => {
-      invoke<PricingPreviewDto[]>("usage_pricing_preview", { prefixes: pricingPrefixKey.split("\n") })
-        .then((list) => setPricingPreview(Object.fromEntries(list.map((d) => [d.prefix, d]))))
-        .catch(() => {}); // 只是辅助说明，读不到就不显示
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [visible, activeSection, pricingPrefixKey]);
-  // 查不到价格的模型（用量页分区可见时拉一次，保存定价后重拉）
-  const [unpriced, setUnpriced] = useState<UnpricedModelDto[] | null>(null);
-  async function loadUnpriced() {
-    try {
-      setUnpriced(await invoke<UnpricedModelDto[]>("usage_unpriced_models"));
-    } catch {
-      setUnpriced(null); // 只是辅助清单，读不到就不显示，不打断定价编辑
-    }
-  }
   // 诊断日志（进程内环形缓冲，分区展开时拉最近 100 条）
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [diagnosticsExporting, setDiagnosticsExporting] = useState(false);
@@ -814,26 +771,6 @@ export default function SettingsPage({
     setNoticesOpen(true);
   }
 
-  useEffect(() => {
-    if (!visible || activeSection !== "stats") return;
-    void loadUnpriced();
-    if (pricingDirtyRef.current) return;
-    invoke<string>("read_pricing_file")
-      .then((t) => {
-        try {
-          const { rows, rate } = parsePricingFile(t);
-          setPricingRows(rows);
-          setPricingRateExtra(rate);
-        } catch (e) {
-          setPricingRows([]);
-          setPricingRateExtra(null);
-          setError(`pricing.json 解析失败（${e}），编辑后保存将覆盖原文件`);
-        }
-        markPricingDirty(false);
-      })
-      .catch((e) => setError(String(e)));
-  }, [visible, activeSection]);
-
   // settings 到达后同步草稿（正在编辑、未提交的输入框跳过）
   useEffect(() => {
     if (settings) {
@@ -841,14 +778,6 @@ export default function SettingsPage({
       if (!dirty.has("fontSize"))
         setFontSize(String(settings.terminalFontSize));
       if (!dirty.has("scrollback")) setScrollback(String(settings.scrollback));
-      if (!dirty.has("rate")) setRate(String(settings.rateUsdCny));
-      if (!dirty.has("dailySpendGuard")) {
-        setDailySpendGuard(
-          settings.dailySpendGuardUsd && settings.dailySpendGuardUsd > 0
-            ? String(settings.dailySpendGuardUsd)
-            : "",
-        );
-      }
       if (!dirty.has("outboundProxy"))
         setOutboundProxy(settings.outboundProxy ?? "");
       if (!dirty.has("sharedEnv"))
@@ -1211,25 +1140,14 @@ export default function SettingsPage({
     apply(Math.min(max, Math.max(min, Math.round(n * 100) / 100)));
   }
 
-  async function savePricing() {
-    setSavingPricing(true);
-    setError(null);
-    try {
-      const problem = pricingRows.map(pricingRowProblem).find(Boolean);
-      if (problem) throw new Error(problem);
-      const text = serializePricingRows(pricingRows, pricingRateExtra);
-      await invoke("write_pricing_file", { text });
-      markPricingDirty(false);
-      setNotice("已保存，用量页下次查询生效");
-      void loadUnpriced();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`定价保存失败：${message}`, "error");
-    } finally {
-      setSavingPricing(false);
-    }
-  }
+  const statsBudgetCtrl = useSettingsStatsBudget({
+    visible,
+    active: activeSection === "stats",
+    settings,
+    patch,
+    setError,
+    setNotice,
+  });
 
   async function loadLogs() {
     try {
@@ -2560,305 +2478,11 @@ export default function SettingsPage({
         id="stats"
         active={activeSection}
       >
-        <SubHeading title="费用折算与预算防护" />
-        <Row label="汇率（USD→CNY）" hint="用量页下次查询生效">
-          <input
-            type="number"
-            aria-label="汇率（USD→CNY）"
-            step={0.01}
-            min={0.01}
-            className={`${fieldFixed} w-24`}
-            value={rate}
-            onChange={(e) => {
-              draftDirty.current.add("rate");
-              setRate(e.target.value);
-            }}
-            onBlur={() => {
-              draftDirty.current.delete("rate");
-              commitNumber(
-                rate,
-                0.01,
-                100,
-                (n) => patch({ rateUsdCny: n }),
-                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
-              );
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              draftDirty.current.delete("rate");
-              commitNumber(
-                rate,
-                0.01,
-                100,
-                (n) => patch({ rateUsdCny: n }),
-                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
-              );
-            }}
-          />
-        </Row>
-
-        <Row
-          label="每日花费安全上限（美元）"
-          hint="今日估算 API 花费达到该值后，启动新对话或定时任务前拦下提醒；留空或填 0 表示不限制"
-        >
-          <input
-            type="number"
-            aria-label="每日花费安全上限（美元）"
-            step={0.5}
-            min={0}
-            placeholder="不限"
-            className={`${fieldFixed} w-24`}
-            value={dailySpendGuard}
-            onChange={(e) => {
-              draftDirty.current.add("dailySpendGuard");
-              setDailySpendGuard(e.target.value);
-            }}
-            onBlur={() => {
-              draftDirty.current.delete("dailySpendGuard");
-              const trimmed = dailySpendGuard.trim();
-              if (!trimmed || Number(trimmed) <= 0) {
-                setDailySpendGuard("");
-                void patch({ dailySpendGuardUsd: 0 });
-              } else {
-                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              draftDirty.current.delete("dailySpendGuard");
-              const trimmed = dailySpendGuard.trim();
-              if (!trimmed || Number(trimmed) <= 0) {
-                setDailySpendGuard("");
-                void patch({ dailySpendGuardUsd: 0 });
-              } else {
-                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
-              }
-            }}
-          />
-        </Row>
-
-        <Row
-          label="撞超额扣费前自动拦截"
-          hint="开启后：检测到官方订阅窗口已满（≥99.5%）或中转钱包余额见底（≤0）时，启动前拦下提醒"
-        >
-          <Toggle
-            label="撞超额扣费前自动拦截"
-            checked={Boolean(settings?.stopBeforePaidOverage)}
-            onChange={(checked) => patch({ stopBeforePaidOverage: checked })}
-          />
-        </Row>
-
-        {/* 自定义定价：表格编辑（每行 = 模型前缀 + 币种 + 输入 / 输出 / 缓存读 / 缓存写），保存时序列化为 pricing.json */}
-        <Card
-          title="自定义定价"
-          hint="按模型名前缀匹配，盖过公共模型库和内置价目；单位：每百万 token"
-          action={
-            (pricingDirty || savingPricing) && (
-              <button
-                onClick={savePricing}
-                disabled={savingPricing}
-                className={rowActionClass}
-              >
-                {savingPricing ? "保存中…" : "保存"}
-              </button>
-            )
-          }
-        >
-          {pricingRows.length === 0 && (
-            <p className="px-1 py-1 text-xs text-l4">
-              还没有自定义价目。用量页算不出价或价格不对时再加
-            </p>
-          )}
-          {pricingRows.length > 0 && (
-            <div className="overflow-x-auto pb-1">
-              <div className="min-w-[34rem]">
-                <div className={`${PRICING_GRID} mb-1 px-1 text-xs text-l4`}>
-                  <span>模型前缀</span>
-                  <span>币种</span>
-                  <span>输入</span>
-                  <span>输出</span>
-                  <span title="命中缓存的输入；不填按输入价 1 折">缓存读</span>
-                  <span title="写入缓存的输入；不填按输入价">缓存写</span>
-                  <span />
-                </div>
-                <div className="space-y-2">
-                  {pricingRows.map((row, i) => {
-                    const update = (change: Partial<PricingRow>) => {
-                      const next = [...pricingRows];
-                      next[i] = { ...row, ...change };
-                      setPricingRows(next);
-                      markPricingDirty(true);
-                    };
-                    const input = Number(row.input);
-                    const hasInput = row.input.trim() !== "" && Number.isFinite(input);
-                    const preview = pricingPreview[row.prefix.trim()];
-                    const problem = pricingRowProblem(row);
-                    return (
-                      <div key={i}>
-                        <div className={PRICING_GRID}>
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="模型前缀"
-                            placeholder="如 kimi-k3"
-                            value={row.prefix}
-                            onChange={(e) => update({ prefix: e.target.value })}
-                          />
-                          <MenuSelect
-                            aria-label="币种"
-                            className="w-full"
-                            menuMinWidth={120}
-                            value={row.currency}
-                            onChange={(v) => update({ currency: v as PricingRow["currency"] })}
-                            options={[
-                              { value: "USD", label: "美元 $" },
-                              { value: "CNY", label: "人民币 ¥" },
-                            ]}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="输入价"
-                            inputMode="decimal"
-                            value={row.input}
-                            onChange={(e) => update({ input: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="输出价"
-                            inputMode="decimal"
-                            value={row.output}
-                            onChange={(e) => update({ output: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="缓存读价"
-                            inputMode="decimal"
-                            placeholder={hasInput ? priceLabel(input * 0.1) : "输入 1 折"}
-                            value={row.cacheRead}
-                            onChange={(e) => update({ cacheRead: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="缓存写价"
-                            inputMode="decimal"
-                            placeholder={hasInput ? priceLabel(input) : "同输入"}
-                            value={row.cacheWrite}
-                            onChange={(e) => update({ cacheWrite: e.target.value })}
-                          />
-                          <button
-                            type="button"
-                            aria-label={`删除 ${row.prefix || "该行"}`}
-                            className="flex h-7 w-7 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-err-text"
-                            onClick={() => {
-                              setPricingRows(pricingRows.filter((_, j) => j !== i));
-                              markPricingDirty(true);
-                            }}
-                          >
-                            <X size={13} strokeWidth={1.8} aria-hidden="true" />
-                          </button>
-                        </div>
-                        {problem ? (
-                          <p className="mt-1 px-1 text-xs text-err-text">{problem}</p>
-                        ) : (
-                          preview && (
-                            <p className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-l4">
-                              <span>
-                                {preview.base
-                                  ? `不填时按 $${priceLabel(preview.base.input)} / $${priceLabel(preview.base.output)}（${
-                                      preview.base.source === "builtin" ? "内置价目" : "公共模型库"
-                                    }）`
-                                  : "内置价目和公共模型库里都查不到这个模型"}
-                              </span>
-                              {preview.base && !row.input.trim() && !row.output.trim() && row.currency === "USD" && (
-                                <button
-                                  type="button"
-                                  className="text-l3 underline-offset-2 hover:text-l1 hover:underline"
-                                  onClick={() =>
-                                    update({
-                                      input: priceLabel(preview.base!.input),
-                                      output: priceLabel(preview.base!.output),
-                                      cacheRead: priceLabel(preview.base!.cacheRead),
-                                      cacheWrite: priceLabel(preview.base!.cacheWrite),
-                                    })
-                                  }
-                                >
-                                  照这个价改
-                                </button>
-                              )}
-                              <span>·</span>
-                              <span className="min-w-0 truncate" title={preview.matched.map((m) => m.model).join("、")}>
-                                {preview.matchedCount === 0
-                                  ? "用量里还没有这个前缀的模型"
-                                  : `管到用量里 ${preview.matched
-                                      .slice(0, 3)
-                                      .map((m) => m.model)
-                                      .join("、")}${preview.matchedCount > 3 ? ` 等 ${preview.matchedCount} 个模型` : ""}`}
-                              </span>
-                              {row.currency === "CNY" && hasInput && (
-                                <>
-                                  <span>·</span>
-                                  <span>按汇率 {rate || "7.2"} 折成美元记账</span>
-                                </>
-                              )}
-                            </p>
-                          )
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-          <button
-            type="button"
-            className={`${rowActionClass} mt-2`}
-            onClick={() => {
-              setPricingRows([...pricingRows, emptyPricingRow()]);
-              markPricingDirty(true);
-            }}
-          >
-            ＋ 添加模型
-          </button>
-          {/* 待补清单：用量里出现过、三层价目都查不到的模型。原先只能对着用量页的「≥ / ~」猜是谁没价 */}
-          {(() => {
-            const listed = new Set(pricingRows.map((r) => r.prefix.trim().toLowerCase()));
-            const pending = (unpriced ?? []).filter(
-              (m) => !listed.has(m.model.toLowerCase()),
-            );
-            if (unpriced === null || pending.length === 0) return null;
-            return (
-              <div className="mt-3">
-                <p className="mb-1 px-1 text-micro font-medium text-l3">
-                  用量里查不到价格的模型
-                  <span className="ml-1.5 font-normal text-l4">这些模型的花费没算进用量页</span>
-                </p>
-                <ul>
-                  {pending.map((m) => (
-                    <li
-                      key={m.model}
-                      className="flex items-center gap-3 rounded-md px-1 py-1 text-xs hover:bg-hover"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-l2">{m.model}</span>
-                      <span className="shrink-0 text-l4">
-                        {compactTokens(m.tokens)} token · 最近 {m.lastDay}
-                      </span>
-                      <button
-                        type="button"
-                        className={`${ghostActionClass} shrink-0`}
-                        onClick={() => {
-                          setPricingRows([...pricingRows, emptyPricingRow(m.model)]);
-                          markPricingDirty(true);
-                        }}
-                      >
-                        填价
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })()}
-        </Card>
+        <SettingsStatsBudgetSection
+          settings={settings}
+          patch={patch}
+          ctrl={statsBudgetCtrl}
+        />
       </Section>
 
       <Section id="integration" active={activeSection}>

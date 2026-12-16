@@ -13,9 +13,10 @@ src/                         # 前端 React + TS + Tailwind v4（vite 插件接�
 pages/ExpertTeamsPage.tsx    # 专家团页（P1w §25，取代旧 WorkbenchPage，挂载在 page==="workbench"）：顶部首次使用引导（0 项目时显）＋左列内置 6 团 / 我的团（复用 MyPacksSection）/ 不套流程三卡 ＋ 右栏团说明（标题下操作；成员一行一位点开看职责、技能、要你动手；不做什么边界只写一次、审稿人只读、贯穿全程设定；团卡 2026-12-04 改成图标块 + 一行说明 teamTagline + 负责人标签 + 统计行带两个按钮）＋「用这个团开项目」（openNewProject 带 teamId，开项目页同一个新建弹窗）「请进已有项目」弹窗（tests/expert-teams-ui.test.ts）
 pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网格清单（名称｜类型｜配置｜分发｜行内操作＋启用开关，列模板 MCP_GRID 表头与数据行共用）＋添加/编辑弹层（stdio 命令/参数与 remote url/headers 两形态、env/headers 键值对编辑、${VAR} 密钥引用不落明文）＋内置预设（MCP_PRESETS，含 Blender 本机探测 applyBlenderMcpProbe 与 setup 步引导不代装）＋行首健康状态点（未检测不渲染；清单沉淀的上次结果带「上次检测」前缀与实时结果区分）＋收编候选（discover_mcp_servers，相对路径命令收编时后端先落绝对路径）。分发只写用户级（项目级有审批闸）；展示纯逻辑全在 mcp-display.ts。唯一挂载 App.tsx page==="mcp"（懒加载）
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
-pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十四档顺序即导航顺序（id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 深链定位分区）；通用排版积木与外观/顶栏/依赖体检子块抽在 components/SettingsPrimitives.tsx，快捷键录制/终端 Shell/一键卸载/自定义运行时抽在 components/SettingsHotkeysAndRuntime.tsx；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx（支持聊天层悬浮大窗 modal 与整页 page）；「更新与关于」分区是应用更新安装入口（更新提示本体走收件箱 update:）
+pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十四档顺序即导航顺序（id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 深链定位分区）；通用排版积木与外观/顶栏/依赖体检子块抽在 components/SettingsPrimitives.tsx，快捷键录制/终端 Shell/一键卸载/自定义运行时抽在 components/SettingsHotkeysAndRuntime.tsx，「用量与预算」分区抽在 components/SettingsStatsBudgetSection.tsx；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx（支持聊天层悬浮大窗 modal 与整页 page）；「更新与关于」分区是应用更新安装入口（更新提示本体走收件箱 update:）
 components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观子块（2026-12-08 自 SettingsPage.tsx 拆出）：SubHeading / Card / CardRow / Row / RowGroup / groupRows 版式原子，ColorChip / ThemeTile / TerminalPreview / AppIconPicker 外观预览件，DepStatusLine 依赖体检单行与 NoticesOverlay 开源许可浮层，TopbarQuickActionsSettingsCard 顶栏快捷操作排序与开关卡
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
+components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
 pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它；对外 TabStatus / FocusTabActions / SessionLinkState 等接口已外抽至 terminal-view-types.ts 并重导出）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
                              # 定时任务不是侧栏页（2026-09-13 用户移除）：只是项目「定时任务」页签；
@@ -370,8 +371,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              # shortWhen：列表统一的「什么时候」（7 天内相对、更早「9月10日」、跨年带年份；nowMs 显式传，工作台用）
   project-tree.ts            # 侧栏项目树置顶与组内顺序纯逻辑：togglePin / splitPinned（置顶段按先后、移出原分组）/ parsePins（坏数据当空表）/ applyOrder + reorderGroup（拖动排序，只比同组相对先后）；
                              #   localStorage ccode.projectTreePins；tests/project-tree.test.ts
-  pricing-rows.ts            # 设置页「自定义定价」表格 ↔ pricing.json：parsePricingFile / serializePricingRows（只有两价且美元的行写回老格式
-                             #   [输入, 输出]，填了缓存价或人民币写对象，与 pricing.rs parse_entry 同口径）、pricingRowProblem 行内校验；tests/pricing-rows.test.ts
+  pricing-rows.ts            # 设置页「自定义定价」表格 ↔ pricing.json 及预算/定价编辑防呆纯逻辑：parsePricingFile / serializePricingRows（只有两价且美元的行写回老格式
+                             #   [输入, 输出]，填了缓存价或人民币写对象，与 pricing.rs parse_entry 同口径）、pricingRowProblem 行内校验、resolveDailySpendGuardCommit 每日花费上限校验与 shouldApplyPricingRead / resolvePricingSaveCompletion 版本并发锁；tests/pricing-rows.test.ts
   usage-dist.ts              # 用量页分布区纯逻辑：shareOf/barWidthPct/sharePctLabel、visibleDistRows（先露 10 行、≤12 行不折）、
                              #   toTsv（复制表格，格内换行/制表符压空格）；tests/usage-dist.test.ts。StatsPage 的 DistList 统一渲染六个页签
   usage-analytics.ts         # 用量页高级汇总纯逻辑（2026-12-07）：tokenCompositionSegments（输入/缓存读/缓存写/输出构成细条占比）、effectiveCacheSavings（缓存节省金额口径）、groupUsageProjectFilters、buildMultiAgentTrend（与总览同口径的按 Agent 趋势矩阵）与 buildSmoothLinePath（单调三次平滑样条曲线）；tests/usage-analytics.test.ts
@@ -1253,7 +1254,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # openProjectChat（项目 ＋ 新对话，10-24：空白对话、发第一句才启动、每次新开，项目说明在 TerminalView 发第一句时按目录现拼附在第一句前）
   conversation-prefetch.ts   # 点开对话前的预取缓存（2026-10-24 切对话卡顿）：接回身份 OneShotPrefetch 用一次就扔、10 秒过期（Run 发第一句后才登记，
                              #   留久了会分裂出新 Run）；记录页 VersionedCache 按会话 updatedAt 认，24 段 LRU；peek 取已回来的现成结果（tests/conversation-prefetch.test.ts）
-  confirm-dialog.ts          # 确认框键盘语义：Esc 取消，Enter 激活当前焦点钮；设为全局挡路可 focusCancel（tests/confirm-dialog.test.ts）
+  confirm-dialog.ts          # 确认框键盘语义：Esc 取消（组词期忽略），普通框 Enter 激活焦点钮，危险框（danger）仅在确认钮已获焦且非连发、非组词时才响应 Enter（tests/confirm-dialog.test.ts）
   custom-runtime.ts          # 自定义运行时默认 cwd：仅空目录/scratch 启用（tests/custom-runtime.test.ts）
   unbind-impact.ts           # 解绑/删网关前「会怎样」文案（定时任务/项目/目标；连接页解绑与网关库「解绑并删除」共用，tests/unbind-impact.test.ts）
   gateway-slot.ts            # Agent→协议槽与目录刷新优先槽（与 slot_for_agent 双端镜像，tests/gateway-slot.test.ts）

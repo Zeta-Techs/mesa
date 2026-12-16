@@ -64,6 +64,9 @@ async function renderSettings(
     mode?: "page" | "modal";
     onClose?: () => void;
     onOpenFeedback?: () => void;
+    initialDailySpendGuardUsd?: number;
+    readPricingImpl?: () => Promise<string>;
+    writePricingImpl?: (text: string) => Promise<void>;
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/", pretendToBeVisual: true });
@@ -91,7 +94,18 @@ async function renderSettings(
     storageError: options.storageError ?? false, saveError: false, settingsLoads: 0, profilesLoads: 0,
     themes: [] as unknown[], themeChanges: [] as unknown[], toasts: [] as unknown[],
     store: {
-      settings: { theme: "midnight", terminalFontSize: 14, terminalFontFamily: "JetBrains Mono", scrollback: 10000, rateUsdCny: 7, outboundProxy: "", outboundNoProxy: "" },
+      settings: {
+        theme: "midnight",
+        terminalFontSize: 14,
+        terminalFontFamily: "JetBrains Mono",
+        scrollback: 10000,
+        rateUsdCny: 7,
+        outboundProxy: "",
+        outboundNoProxy: "",
+        ...(options.initialDailySpendGuardUsd !== undefined
+          ? { dailySpendGuardUsd: options.initialDailySpendGuardUsd }
+          : {}),
+      },
       profiles: [{ id: "codex-a", name: "Official", agent: "codex", models: ["gpt-6-astra"] }],
       appUpdate: options.update ? { version: "1.1.0", currentVersion: "1.0.0", body: "测试更新说明", downloadAndInstall: async () => { throw new Error("不应下载"); } } : null,
       appUpdateStatus: "none", appUpdateError: null, depCheck: null,
@@ -113,7 +127,15 @@ async function renderSettings(
       invoke: async (command: string, args: unknown) => {
         calls.push({ command, args });
         if (command === "font_status") return [];
-        if (command === "read_pricing_file") return "";
+        if (command === "read_pricing_file") {
+          return options.readPricingImpl ? await options.readPricingImpl() : "";
+        }
+        if (command === "write_pricing_file") {
+          const text = (args as { text: string })?.text ?? "";
+          if (options.writePricingImpl) await options.writePricingImpl(text);
+          return;
+        }
+        if (command === "usage_unpriced_models" || command === "usage_pricing_preview") return [];
         if (command === "hooks_attention_support") return [];
         if (command === "get_app_log") return [{ ts: "2026-09-11T00:00:00Z", level: "info", target: "test", message: "只读诊断" }];
         if (command === "active_background_runs" || command === "list_custom_runtimes") return [];
@@ -418,6 +440,177 @@ test("悬浮设置大窗模式（mode=modal）：左搜索分区+底部反馈与
 
     await view.click("关闭设置");
     assert.equal(closed, 1);
+  } finally {
+    await view.close();
+  }
+});
+
+test("【R02 · V02A/V02B · M04】每日花费安全上限：10 → -1 / 0.001 / 空值失焦均保留 10，回车再失焦仅保存一次，显式关开关才解除限额", async () => {
+  const view = await renderSettings({ request: "stats", initialDailySpendGuardUsd: 10 });
+  try {
+    const input = view.content().querySelector<HTMLInputElement>(
+      'input[aria-label="每日花费安全上限（美元）"]',
+    )!;
+    const toggle = view.content().querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="启用每日花费安全上限"]',
+    )!;
+    assert.ok(input);
+    assert.ok(toggle);
+    assert.equal(input.value, "10");
+    assert.equal(toggle.getAttribute("aria-checked"), "true");
+
+    const setInputValue = async (val: string) => {
+      await view.act(async () => {
+        Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          val,
+        );
+        input.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+      });
+    };
+
+    for (const bad of ["-1", "0.001", ""]) {
+      await setInputValue(bad);
+      await view.act(async () => {
+        input.dispatchEvent(new view.dom.window.FocusEvent("focusout", { bubbles: true }));
+      });
+      assert.equal(view.patches.length, 0, `输入 ${JSON.stringify(bad)} 不得提交 0 解除上限`);
+      assert.equal(input.value, "10", `输入 ${JSON.stringify(bad)} 失焦后应回填 10`);
+      assert.equal(view.data.store.settings.dailySpendGuardUsd, 10);
+      assert.match(view.content().querySelector('[role="status"]')?.textContent ?? "", /保留原上限 \$10/);
+    }
+
+    // 输入有效金额 25.5：先按 Enter 再触发 focusout，只允许保存 1 次
+    await setInputValue("25.5");
+    await view.act(async () => {
+      input.dispatchEvent(
+        new view.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    await view.act(async () => {
+      input.dispatchEvent(new view.dom.window.FocusEvent("focusout", { bubbles: true }));
+    });
+    assert.deepEqual(view.patches, [{ dailySpendGuardUsd: 25.5 }], "回车再失焦只能提交一次");
+
+    // 关闭再重新打开设置，数值与启用状态一致保留
+    await view.render(false);
+    await view.render(true);
+    const reopenedInput = view.content().querySelector<HTMLInputElement>(
+      'input[aria-label="每日花费安全上限（美元）"]',
+    )!;
+    assert.equal(reopenedInput.value, "25.5");
+
+    // 只有明确点击开关关闭才提交 0 取消限额
+    const reopenedToggle = view.content().querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="启用每日花费安全上限"]',
+    )!;
+    await view.act(async () => reopenedToggle.click());
+    assert.deepEqual(view.patches.at(-1), { dailySpendGuardUsd: 0 });
+    assert.equal(reopenedInput.value, "");
+  } finally {
+    await view.close();
+  }
+});
+
+test("【R02 · V02A/V02B · M18】自定义定价：慢读晚到、双次切页、保存期间继续编辑、保存失败与重开设置均保护当前草稿", async () => {
+  let resolveInitialRead!: (text: string) => void;
+  let readCalls = 0;
+  let resolveFirstWrite!: () => void;
+  let failNextWrite = false;
+  const writtenTexts: string[] = [];
+
+  const view = await renderSettings({
+    request: "stats",
+    readPricingImpl: () => {
+      readCalls += 1;
+      if (readCalls === 1) {
+        return new Promise<string>((resolve) => {
+          resolveInitialRead = resolve;
+        });
+      }
+      return Promise.resolve(writtenTexts.at(-1) ?? JSON.stringify({ "old-model": [1, 2] }));
+    },
+    writePricingImpl: async (text) => {
+      if (failNextWrite) {
+        failNextWrite = false;
+        throw new Error("磁盘只读");
+      }
+      writtenTexts.push(text);
+      if (writtenTexts.length === 1) {
+        await new Promise<void>((resolve) => {
+          resolveFirstWrite = resolve;
+        });
+      }
+    },
+  });
+
+  try {
+    // 1. 读请求尚未返回前，用户先点「＋ 添加模型」开始编辑
+    await view.click("＋ 添加模型", view.content());
+    const setField = async (label: string, val: string) => {
+      const el = view.content().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      assert.ok(el, `缺少输入框 ${label}`);
+      await view.act(async () => {
+        Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+          el,
+          val,
+        );
+        el.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+      });
+    };
+    await setField("模型前缀", "kimi-k3");
+    await setField("输入价", "3");
+    await setField("输出价", "12");
+
+    // 慢读此时才返回旧数据：绝不能覆盖用户当前草稿
+    await view.act(async () => {
+      resolveInitialRead(JSON.stringify({ "stale-disk": [99, 99] }));
+    });
+    assert.equal(
+      view.content().querySelector<HTMLInputElement>('input[aria-label="模型前缀"]')!.value,
+      "kimi-k3",
+      "慢读晚到不得覆盖已编辑草稿",
+    );
+
+    // 2. 双次切页 + 关闭再重开设置：未保存草稿仍在，不触发覆盖读
+    await view.select("网络");
+    await view.select("用量与预算");
+    await view.render(false);
+    await view.render(true);
+    assert.equal(
+      view.content().querySelector<HTMLInputElement>('input[aria-label="输出价"]')!.value,
+      "12",
+      "切分区与关开设置后未保存草稿保持不变",
+    );
+
+    // 3. 点击保存，保存飞行期间继续把输出价从 12 改为 15
+    await view.click("保存", view.content());
+    await setField("输出价", "15");
+    await view.act(async () => {
+      resolveFirstWrite();
+    });
+    assert.ok(
+      view.content().querySelector('[data-pricing-state="dirty"]'),
+      "保存期间发生的新编辑必须继续标为未保存草稿",
+    );
+    assert.equal(
+      view.content().querySelector<HTMLInputElement>('input[aria-label="输出价"]')!.value,
+      "15",
+    );
+
+    // 4. 模拟下一次保存失败：保留草稿 15，同时可用「恢复已保存」对照/退回上次已保存的 12
+    failNextWrite = true;
+    await view.click("保存", view.content());
+    assert.equal(
+      view.content().querySelector<HTMLInputElement>('input[aria-label="输出价"]')!.value,
+      "15",
+      "保存失败不得丢失当前草稿",
+    );
+
+    // 5. 再次点击保存成功：落盘最终以最后确认值 15 为准，且 dirty 清除
+    await view.click("保存", view.content());
+    assert.deepEqual(JSON.parse(writtenTexts.at(-1)!), { "kimi-k3": [3, 15] });
+    assert.equal(view.content().querySelector('[data-pricing-state="dirty"]'), null);
   } finally {
     await view.close();
   }

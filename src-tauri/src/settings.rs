@@ -1198,6 +1198,24 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
     out
 }
 
+/// 校验每日花费安全上限 patch：
+/// - 0.0 代表显式关闭限额（兼容既有开关关闭语义，存为 None）；
+/// - [0.01, 100_000.0] 保留两位小数；
+/// - 负数、NaN/Inf、超上限或 (0.0, 0.01) 之间会被舍入为 0 的小数一律拒绝，防止输入错误意外解除限额。
+fn validate_daily_spend_guard_usd(limit: f64) -> Result<Option<f64>, String> {
+    if !limit.is_finite() || limit < 0.0 || limit > 100_000.0 {
+        return Err("每日花费安全上限无效：请填写 $0.01 到 $100,000 之间的有效金额，或显式关闭限额开关".into());
+    }
+    if limit == 0.0 {
+        return Ok(None);
+    }
+    let rounded = (limit * 100.0).round() / 100.0;
+    if rounded < 0.01 {
+        return Err("每日花费安全上限最低为 $0.01；如需取消限额请明确关闭开关".into());
+    }
+    Ok(Some(rounded))
+}
+
 /// patch 语义：只覆盖传入的 Some 字段
 fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     if patch.terminal_font_size.is_some() {
@@ -1225,11 +1243,9 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
         cur.rate_usd_cny = patch.rate_usd_cny;
     }
     if let Some(limit) = patch.daily_spend_guard_usd {
-        cur.daily_spend_guard_usd = if limit.is_finite() && limit > 0.0 {
-            Some(limit)
-        } else {
-            None
-        };
+        if let Ok(validated) = validate_daily_spend_guard_usd(limit) {
+            cur.daily_spend_guard_usd = validated;
+        }
     }
     if patch.stop_before_paid_overage.is_some() {
         cur.stop_before_paid_overage = patch.stop_before_paid_overage;
@@ -1893,6 +1909,9 @@ pub async fn update_settings(
         let path = settings_path()?;
         if let Some(ref proxy) = patch.outbound_proxy {
             validate_outbound_proxy(proxy)?;
+        }
+        if let Some(limit) = patch.daily_spend_guard_usd {
+            validate_daily_spend_guard_usd(limit)?;
         }
         if let Some(ref env) = patch.shared_env {
             for (k, v) in env {
@@ -3053,6 +3072,48 @@ mod tests {
             },
         );
         assert_eq!(cur.start_page.as_deref(), Some("last-place"));
+    }
+
+    #[test]
+    fn daily_spend_guard_validation_protects_existing_limit() {
+        assert_eq!(validate_daily_spend_guard_usd(10.0).unwrap(), Some(10.0));
+        assert_eq!(validate_daily_spend_guard_usd(0.015).unwrap(), Some(0.02));
+        assert_eq!(validate_daily_spend_guard_usd(0.0).unwrap(), None);
+        assert!(validate_daily_spend_guard_usd(-1.0).is_err());
+        assert!(validate_daily_spend_guard_usd(0.001).is_err());
+        assert!(validate_daily_spend_guard_usd(f64::NAN).is_err());
+        assert!(validate_daily_spend_guard_usd(100_000.01).is_err());
+
+        let mut cur = AppSettingsDto {
+            daily_spend_guard_usd: Some(10.0),
+            ..Default::default()
+        };
+        // 非法负数与会被舍入成 0 的正小数不得抹掉既有上限
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(-1.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, Some(10.0));
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(0.001),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, Some(10.0));
+        // 仅明确传 0.0（开关关闭）才解除限额
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(0.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, None);
     }
 }
 
