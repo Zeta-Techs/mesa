@@ -7,6 +7,10 @@ import {
   type DeskMode,
 } from "../collab-desk";
 import { IS_WINDOWS } from "../hotkeys";
+import {
+  peekIndependentReviewSeed,
+  subscribeIndependentReviewSeed,
+} from "../independent-review-seed";
 import { samePath } from "../path-utils";
 import {
   advanceIndependentReviewStage,
@@ -178,6 +182,16 @@ export function useIndependentReview({
   useEffect(() => {
     void refreshDeliveries();
   }, [refreshDeliveries]);
+
+  useEffect(() => {
+    const checkSeed = () => {
+      if (peekIndependentReviewSeed(projectRoot, IS_WINDOWS)) {
+        setModalState({ open: true, action: "independent-review" });
+      }
+    };
+    checkSeed();
+    return subscribeIndependentReviewSeed(checkSeed);
+  }, [projectRoot]);
 
   useEffect(() => {
     const root = (projectRoot ?? "").trim();

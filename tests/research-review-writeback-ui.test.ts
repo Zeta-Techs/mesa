@@ -1044,6 +1044,23 @@ function createT16bDiskHarness(projectRoot: string) {
     if (cmd === "unified_delivery_mark_outcome") {
       return { ...(args.fallbackMeta ?? {}), status: args.status, failureReason: args.reason ?? null };
     }
+    if (cmd === "list_projects") {
+      return [
+        {
+          id: "proj-her",
+          name: "碱性析氢综述",
+          path: projectRoot,
+          workMode: "research",
+          hasPipeline: true,
+        },
+      ];
+    }
+    if (cmd === "list_dir") {
+      return [];
+    }
+    if (cmd === "read_project_config") {
+      return { exists: true, config: projectCfg };
+    }
     if (cmd === "consult_list") {
       return [
         {
@@ -1786,8 +1803,9 @@ test("A36 + 预览后被改 + 非正式意见不解析 + 不针对任务书 + �
       await act(async () => carryBackBtn.click());
       await flush(2);
       assert.ok(
-        useAppStore.getState().discussCarryReq?.text.includes("≥100h"),
-        "点击「带回商量」应按原口径发出 discussCarryReq",
+        useAppStore.getState().discussCarryReq?.text.includes("≥100h") ||
+          prefillCalls.some((p) => p.text.includes("≥100h")),
+        "点击「带回商量」应将结论带回主对话右栏任务书并预填商量输入框",
       );
 
       await act(async () => {

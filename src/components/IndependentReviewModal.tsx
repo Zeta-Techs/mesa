@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, FileText, Lock, Scale, UserPlus, Users } from "lucide-react";
 import { Modal } from "./Modal";
 import { IS_WINDOWS } from "../hotkeys";
+import { consumeIndependentReviewSeed } from "../independent-review-seed";
 import { useAppStore } from "../store";
 import { pickFocusTaskDraftStep } from "../task-draft-ops";
 import { AGENTS, type ProjectConfigReadDto, type ProjectStepDto, type TaskDraftDto, type WorkspaceDto } from "../types";
@@ -214,6 +215,10 @@ export default function IndependentReviewModal({
     setMaxRounds(DEFAULT_INDEPENDENT_REVIEW_ROUNDS);
     setBudgetUsd(5);
     setBackgroundListMode(false);
+    const launchSeed = consumeIndependentReviewSeed(projectRoot, IS_WINDOWS);
+    if (launchSeed?.question) {
+      setQuestion(launchSeed.question);
+    }
 
     let alive = true;
     if (projectRoot && projectRoot !== "~") {
@@ -229,10 +234,17 @@ export default function IndependentReviewModal({
         const workspaces = Array.isArray(wsList) ? wsList : [];
         setProjectSteps(steps);
         const focus = pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS);
-        const initialStep = focus?.name ?? steps[0]?.name ?? "";
+        const seededStep =
+          launchSeed?.step && steps.some((s) => s.name === launchSeed.step)
+            ? launchSeed.step
+            : null;
+        const initialStep = seededStep ?? focus?.name ?? steps[0]?.name ?? "";
         setTargetStep(initialStep);
 
         let nextFiles = [...files];
+        for (const sf of launchSeed?.sharedFiles ?? []) {
+          if (!nextFiles.includes(sf)) nextFiles.unshift(sf);
+        }
         let draftRelToCheck: string | null = null;
         if (initialStep) {
           const draft = await invoke<TaskDraftDto | null>("read_task_draft", {
@@ -249,18 +261,21 @@ export default function IndependentReviewModal({
           }
         }
         setAvailableFiles(nextFiles);
-        const defaultChecked = nextFiles.filter(
-          (f) =>
-            f === draftRelToCheck ||
-            /^(TASK\.md|papers\/included\.md|papers\/screening\.md)$/i.test(f),
-        );
+        const defaultChecked =
+          launchSeed && launchSeed.sharedFiles.length > 0
+            ? launchSeed.sharedFiles
+            : nextFiles.filter(
+                (f) =>
+                  f === draftRelToCheck ||
+                  /^(TASK\.md|papers\/included\.md|papers\/screening\.md)$/i.test(f),
+              );
         setSharedFiles(defaultChecked);
       });
     } else {
       setProjectSteps([]);
       setTargetStep("");
-      setAvailableFiles([]);
-      setSharedFiles([]);
+      setAvailableFiles(launchSeed?.sharedFiles ?? []);
+      setSharedFiles(launchSeed?.sharedFiles ?? []);
     }
     return () => {
       alive = false;

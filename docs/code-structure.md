@@ -538,8 +538,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/GroupCoordinatorCards.tsx # 项目群统筹协作卡（2026-12-08）：QuestionBubble（用户提问气泡）、AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（步骤实况与交棒回主流）、MemberVoicesBlock（统筹唤出专家实名冒泡与进工位/直接开工）
   components/ProjectFilePaneHost.tsx # 项目页文件栏宿主（2026-11-11，App 挂一份）：读 store.projectFilePane，与项目助手同用 #ccode-assistant-dock、按 dockFront 轮流（轮到别人只藏不卸载）；
                              # 双行紧凑栏头（文件名 + 来源路径上下叠放）+ 贴边内容区：高频动作只留文件树图标（展开左侧 FileSelectionTree）、↑↓ 翻文件、在新窗口打开、⋯ 更多菜单（问 AI / 沉浸阅读 / 文件版本 / 在文件页签看 / 系统默认打开 / 访达定位 / 复制路径）与 DockSwitch；支持 line/nonce 透传行号定位；版本请求在同一栏 lazy 挂 FileVersionsPanel；预览 lazy 加载（启动包不带 pdfjs）
-  components/ProjectAssistantHost.tsx # 项目助手唯一宿主（App 挂一份）：读 store.assistantReq，补项目条目与步骤数，按钮交 assistant-actions、派活交 assistant-dispatch；
-                             # 2026-11-05 量主区宽度决定常驻（portal 进 App 的 #ccode-assistant-dock）还是浮层，宽度可拖记本机，项目页换项目跟着切，算「此刻在看哪」
+  components/ProjectAssistantHost.tsx # 项目助手后台桥接与只读历史宿主（App 挂一份，T19d / A42、A43）：常驻承载飞书 im-bridge、手机工作台 mobile-workbench-bridge、桌宠 desk-pet-host 与派活回音巡检；桌面日常提问统一经 assistant-actions 转入项目主对话，仅在显式查阅旧问答与诊断（openAssistantHistory）时以只读历史模式渲染 ProjectAssistantPanel（零独立付费聊天调用）
   components/GuideSectionModal.tsx # 在应用里看说明书一节（assistant_guide_section，随版本打包），另给「在浏览器里看最新版」
   components/AssistantDesk.tsx # 项目助手顶上的「等你的事」：就地点选项 / 写一句送过去，等确认的带路回对话；20 秒刷新
   components/RouteCheckCard.tsx # 设置 → 网络「线路体检」（挂在 Row 的 extra 全宽区）：route_check_agents 列有探测点的 Agent，收进无分隔线的 bg-canvas/55 柔和内槽，每行带官方 AgentIcon、清晰字重层级、状态点 + 出口地区、服务确认/住宅/机房/原生 IP 分层微徽标与右对齐等宽用时，探测主机进 HoverTip；出网代理保存后自动重测
@@ -550,8 +549,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
   components/ConsultView.tsx  # 研讨回放（2026-11-11）：useConsult（consult_read + consult-event 事件：started/done/idle 重读、step/text 只更新进行中）；第一轮并排卡片（有人还在答时只写「已答完 · 等其他几家」）、各家结论对照条（原话、不判谁对）、交叉与追问流、点名胶囊输入框；记进项目知识复用 RememberCard，起草派活单经 openAssistant 交给项目助手；MemberAvatar = 成员所选模型的厂商图标
   components/ProjectSettingsHost.tsx # 没有项目页的对话文件夹的项目设置抽屉唯一挂载处（挂 App）：消费 store.projectSettingsReq（侧栏 ⋯「项目设置…」、兜底卡），list_projects 找到项目后开 ProjectSettingsDrawer，对话文件夹多挂「用哪家 Agent」（ProjectAgentsView chatOnly）与「定时任务」（ProjectSchedulesView chatOnly）两节
-  components/ConsultHost.tsx  # 研讨发起弹层的唯一挂载处（挂 App，仿 ProjectAssistantHost）：消费 consultReq 原地打开、不跳页；开始后提示「研讨开始了，N 家在答」+「去看看」（showConsult → consultSelectReq，SessionsPage 消费选中）
-  components/ConsultStartDialog.tsx # 发起研讨弹层：问题 / 材料（search_files，项目内相对路径，≤8）/ 请谁（默认 pickDefaultMembers：discuss 槽连接打头、模型族不同、同族优先能看项目；按项目记住上次；本项目专家 experts_list 一点请进来 pickExpertOption，成员卡「以谁的身份答」带 expert id）/ 交叉轮数；评审页入口带 readRoot（工作副本）时成员读那里
+  components/ConsultHost.tsx  # 研讨发起请求转接宿主（挂 App，T19d / A42）：旧独立研讨发起弹层 ConsultStartDialog 退场后，消费遗留或快捷 consultReq 统一规范化为独立会审种子并带入目标项目主对话拉起 IndependentReviewModal（历史研讨记录经「协作 → 历史研讨记录」保留只读回看）
+  components/ResearchAdvancedFlowGate.tsx # 科研项目日常步进器退场引导与「高级流程编辑」按需展开门控（T19b / A42、A43）：项目管理页科研分支默认展示主对话直达卡并折叠步进器，从主对话「更多（⋯）→ 高级流程与项目设置」或「项目设置」进入时自动展开高级流程编辑器
   components/ConsultListSection.tsx # 对话页列表顶上「研讨」一组：不混进会话行（键、↑↓、批量勾选只认会话），成员模型图标叠
   components/SavePackModal.tsx # 弹层版另存为我的任务（挂 body，表单里不嵌表单）：派活单验收后「存成我的任务…」、内置科研任务「另存为我的版本…」共用，里面是 SavePackForm
   components/ReworkOrderCard.tsx # 项目助手起草的补料单卡片（2026-11-06 流程贯通 §4）：退回到 / 因为 / 要补 / 为什么 / 线索 / 规模，「看一看，退回去补…」打开步骤卡同一个 ReworkDialog（initial 预填），
@@ -697,7 +696,7 @@ components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 �
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、禁止键剥除文案、标识去重、领域锚点拼装与 AI 起草提示词/解析（tests/experts.test.ts）
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
-components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts、tests/consult-start-experts-ui.test.ts）
+components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
@@ -761,6 +760,8 @@ expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEM
   project-route-plan.ts      # 统一项目目的地路由纯函数规划器（T19a / A42、A43）：与 DOM/Tauri 解耦，按项目类型与跳转意图分流主对话+右栏模块 vs 编程/日常目标工作面 vs 显式项目管理，目标目录缺失或步骤已删时返回说明计划绝不静默新建空项目（tests/project-route.test.ts）
   project-route.ts           # 统一项目目的地路由运行时派发器（T19a / A42、A43）：执行目录/步骤存在性校验、拉起 openProjectMain 与右栏模块展开，并接管收件箱与旧深链项目跳转（tests/project-route.test.ts）
   advanced-flow-gate.ts      # 科研项目「高级流程编辑」一次性展开请求轻量总线（T19b / A42、A43）：连接主对话顶栏「更多（⋯）」及「项目设置」与项目管理页高级流程编辑器按需展开
+  independent-review-seed.ts # 旧研讨请求转接 T16 独立会审预填种子归一化器（T19d / A42）：将遗留 openConsult 的问题、材料、关联步骤与候选连接池规范化为 IndependentReviewModal 预填种子并发布订阅通知
+  main-chat-prefill.ts       # 项目主对话输入框外部诊断/提问草稿预填轻量总线（T19d / A42）：承接报错提示「问问为什么」、快捷键与只读历史助手面板带入主对话的草稿（仅预填不自动发送）
   review-annotations.ts      # 结构化行级审阅批注模型、定位片段构造与无猜测重定位、退回 Markdown 拼装及发回防重纯逻辑（T12）：reviewWorkspaceSlug 与后端 projects::draft_step_slug 双端镜像（共读 tests/fixtures/review-workspace-slugs.json）、sha256HexUtf8、buildAnnotationAnchor、relocateAnnotation（唯一命中更新行号、上下文消歧、0 命中或多命中标 needs_relocate）、formatCombinedReviewNotesMd 与 coalesceReviewSendBack 在途合并防重（tests/research-main-chat-review-ui.test.ts）
   review-marks.ts            # 审阅「已加过意见的段落」高亮（2026-11-13）：意见栏引文（reviewNoteQuotes 解析）→ 正文 Range 反查（空白折叠、跨块补空格），CSS 自定义高亮标出、不改正文 DOM（tests/review-marks.test.ts）
   review-notes.ts            # 评审退回意见的本机存放（按工作副本）；研讨页「加进退回意见」追加后发事件让开着的评审页读回
@@ -2406,7 +2407,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区 SHA-256 校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令
   sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用
-  consult.rs                 # 研讨（2026-11-11，2026-11-14 INSPECT_AGENTS 扩为四家）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词（第一轮看不到别人）；调度：每位每次一次性只读无头调用（Claude Code / Codex / Kimi Code / Grok Build 走 ai_inspect_readonly，其余含 agy 走 ai_prompt 临时目录 + 材料摘录），第一轮并发 → 交叉 N 轮 → 人追问后按 @ 接力（人不说话时 relay_limit 次封顶）；停单家经 ai::with_run_hook 拿 Run id 再 process::cancel_capture；成员可带 expert（专家 id）：consult_create 经 attach_experts 按 .ccode/experts 把职责 / 边界 / 做法快照进 expert_brief，开场放在规矩前、写明只给意见；read_root = 评审页发起时成员读的工作副本，step = 关联步骤名（研讨页结论据此给「带回商量 / 加进退回意见」）；开答先写 running 占位，出线时不在答的标 interrupted；consult_existing_files 给预填材料筛出已存在的文件；consult_attach_session 把一段对话存成 .ccode/consults/attachments/ 里的材料；图片材料（kind=image）在 consult_create 拷进 attachments、只给 sees_images 的成员；consult_cost_stats 按连接 × 模型给以往每次平均花费；consult_record_adoption 在结论提升到研究档案后给答过话的成员各记一条研究记录（research_record::record_consult_members）；调度经事件回调 Sink（命令里接 consult-event，真跑测试 consult_real_run 打到标准错误）
+  consult.rs                 # 历史研讨记录读取与追问回放（2026-11-11；2026-12-16 T19d 退役新研讨创建命令 consult_create / consult_cost_stats，新发起统一并入 desk_broker/review.rs 独立会审）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词；保留 consult_list / consult_read / consult_send / consult_stop / consult_retry / consult_rename / consult_delete / consult_existing_files / consult_attach_session / consult_record_adoption 供「协作 → 历史研讨记录」、对话管理页及研究档案采纳记录只读回看与清理
                              # 都在配置目录 project-assistant/<项目路径哈希>/，不写项目；
                              # 带 inspect 时走 ai::ai_inspect_readonly（项目根进程级只读：Claude Code / Codex / Kimi Code / Grok Build）；带 images（粘贴目录里的图、≤4）也走这条：
                              #   Codex `--image=a,b`，Claude / Kimi 图所在目录 --add-dir + 提示词点名 Read / ReadMediaFile，Grok read-only 下点名 read_file（ai::image_prompt_note），别家明说换连接；

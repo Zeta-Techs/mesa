@@ -12,13 +12,17 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 pub const DIR_REL: &str = ".ccode/consults";
+#[cfg(test)]
 pub const MIN_MEMBERS: usize = 2;
+#[cfg(test)]
 pub const MAX_MEMBERS: usize = 4;
+#[cfg(test)]
 pub const MAX_MATERIALS: usize = 8;
-/// 一次研讨最多附几张图（同项目助手）
-pub const MAX_IMAGES: usize = 4;
+#[cfg(test)]
 pub const MAX_CROSS_ROUNDS: u32 = 2;
+#[cfg(test)]
 pub const MAX_RELAY_LIMIT: u32 = 6;
+#[cfg(test)]
 pub const DEFAULT_RELAY_LIMIT: u32 = 2;
 /// 单份材料摘录上限（只看材料的成员拿到的）与全部摘录合计上限，按字符算
 const EXCERPT_PER_FILE: usize = 16_000;
@@ -256,6 +260,7 @@ fn append_line(root: &Path, id: &str, line: &Line) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(|e| format!("写研讨记录失败：{e}"))
 }
 
+#[cfg(test)]
 pub(crate) fn write_meta(root: &Path, meta: &Meta) -> Result<(), String> {
     let path = file_of(root, &meta.id)?;
     if path.exists() {
@@ -401,6 +406,7 @@ pub(crate) fn clean_rel(path: &str) -> Option<String> {
     Some(p.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_meta(meta: &Meta) -> Result<(), String> {
     let n = meta.members.len();
     if !(MIN_MEMBERS..=MAX_MEMBERS).contains(&n) {
@@ -806,6 +812,7 @@ pub(crate) fn prompt_chat(opening: &str, meta: &Meta, me: &Member, msgs: &[Messa
 }
 
 /// 自动标题：MMDD|研究|问题前 18 个字（会话标题口径；人改过的不覆盖）
+#[cfg(test)]
 pub(crate) fn auto_title(question: &str) -> String {
     let first = question.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("研讨");
     let topic: String = first
@@ -1294,6 +1301,7 @@ fn spawn_drive(
 }
 
 /// 第一轮 → 交叉 N 轮
+#[cfg(test)]
 fn drive_opening(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path, id: &str) {
     let Ok(c) = read_at(root, id) else { return };
     let all: Vec<String> = c.meta.members.iter().map(|m| m.id.clone()).collect();
@@ -1319,6 +1327,7 @@ fn exclude_dir(root: &Path) {
     crate::projects::exclude_in_git(root, "/.ccode/consults/");
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberInput {
@@ -1337,6 +1346,7 @@ pub struct MemberInput {
     pub role_brief: Option<String>,
 }
 
+#[cfg(test)]
 pub(crate) fn build_meta(
     question: &str,
     materials: Vec<Material>,
@@ -1415,6 +1425,7 @@ pub(crate) fn expert_brief(e: &crate::experts::ExpertDto) -> String {
 }
 
 /// 以专家身份作答的成员：按项目里的专家文件补上说明快照；专家不在了、同一位请了两次都拦下
+#[cfg(test)]
 pub(crate) fn attach_experts(meta: &mut Meta, experts: &[crate::experts::ExpertDto]) -> Result<(), String> {
     let mut seen: Vec<String> = Vec::new();
     for m in meta.members.iter_mut() {
@@ -1430,95 +1441,6 @@ pub(crate) fn attach_experts(meta: &mut Meta, experts: &[crate::experts::ExpertD
         seen.push(id);
     }
     Ok(())
-}
-
-/// 发起研讨：写记录、马上开第一轮（后台），返回记录
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn consult_create(
-    app: tauri::AppHandle,
-    store: tauri::State<'_, crate::profiles::ProfileStore>,
-    project_root: String,
-    question: String,
-    materials: Vec<Material>,
-    members: Vec<MemberInput>,
-    cross_rounds: u32,
-    relay_limit: Option<u32>,
-    read_root: Option<String>,
-    read_label: Option<String>,
-    images: Option<Vec<String>>,
-    step: Option<String>,
-) -> Result<ConsultDto, String> {
-    let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = root_of(&project_root);
-        if !root.is_dir() {
-            return Err("项目目录不在了".to_string());
-        }
-        let gateways = crate::gateway_store::load_gateways().unwrap_or_default();
-        for m in &members {
-            if let Some(gw_id) = crate::direct_llm::parse_direct_gateway_id(&m.profile_id) {
-                if !gateways.iter().any(|g| g.id == gw_id) {
-                    return Err(format!("{} 用的直连网关已经不在了，换一条再开", m.name));
-                }
-            } else if !profiles.iter().any(|p| p.id == m.profile_id) {
-                return Err(format!("{} 用的连接已经不在了，换一条再开", m.name));
-            }
-        }
-        // 粘贴 / 拖进来的图（先经 save_clipboard_image 落在 Mesa 的粘贴目录、只留 7 天）：拷进项目 attachments 跟记录走
-        let mut materials = materials;
-        for (i, img) in images.unwrap_or_default().iter().take(MAX_IMAGES).enumerate() {
-            let src = Path::new(img);
-            if !crate::clipboard::is_pasted_image(src) {
-                return Err("附的图找不到了（粘贴的图存 7 天），重新粘贴一次".into());
-            }
-            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
-            let rel = format!("{ATTACH_REL}/{}-图{}.{ext}", new_id(), i + 1);
-            let dst = root.join(&rel);
-            if let Some(dir) = dst.parent() {
-                fs::create_dir_all(dir).map_err(|e| format!("建材料目录失败：{e}"))?;
-            }
-            fs::copy(src, &dst).map_err(|e| format!("拷图失败：{e}"))?;
-            materials.push(Material { path: rel, range: String::new(), kind: "image".into() });
-        }
-        let mut meta = build_meta(&question, materials, members, cross_rounds, relay_limit, read_root, read_label)?;
-        meta.step = step.map(|s| clip(s.trim(), 80)).filter(|s| !s.is_empty());
-        if meta.members.iter().any(|m| m.expert.is_some()) {
-            attach_experts(&mut meta, &crate::experts::list_experts_at(&root))?;
-        }
-        for m in meta.members.iter_mut() {
-            let profile = profiles.iter().find(|p| p.id == m.profile_id);
-            let req_model = (!m.model.trim().is_empty()).then_some(m.model.as_str());
-            if !m.can_read_project {
-                // 普通 API / 网关连接在 Mesa 内置物理只读引擎上运行，不再受 4 家 CLI 外壳限制
-                if let Some(p) = profile {
-                    if crate::direct_llm::target_from_profile(p, req_model, None, false)
-                        .ok()
-                        .flatten()
-                        .is_some()
-                    {
-                        m.can_read_project = true;
-                    }
-                }
-            }
-            let vision = if m.model.trim().is_empty() {
-                // 官方账号没写模型 = CLI 默认（Claude / GPT 当前默认都能看图）
-                profile.is_some_and(|p| p.account_type == crate::profiles::AccountType::Official)
-            } else {
-                crate::model_registry::model_supports_vision_for(&m.model, profile.and_then(|p| p.gateway_id.as_deref()))
-            };
-            m.sees_images = m.can_read_project && vision;
-        }
-        write_meta(&root, &meta)?;
-        exclude_dir(&root);
-        let id = meta.id.clone();
-        spawn_drive(app_sink(app), profiles, root.clone(), id.clone(), drive_opening);
-        let consult = read_settled(&root, &id)?;
-        let (running, busy) = running_of(&id);
-        Ok(ConsultDto { consult, running, busy: busy || true })
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1752,6 +1674,7 @@ pub async fn consult_attach_session(project_root: String, agent: String, session
 /// 步骤卡「请几家研讨」（2026-11-11）：没开工、也没有任务书草稿时，人点「TASK.md」看到的那份是现拼的、不在项目里，
 /// 研讨又只认项目里的文件——把它存进 attachments 当材料。**不存进 `.ccode/drafts/`**：完整预览一旦成了草稿，
 /// 以后开工就用草稿全文、不再按模板重拼，项目里的新变化（已定方向、项目知识、产物名单）都跟不进去
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CostStat {
@@ -1763,6 +1686,7 @@ pub struct CostStat {
 }
 
 /// 以往研讨每位每次调用的平均花费（二期「按历史估金额」）：按 连接 × 模型 分组，只算答成了、记到了花费的那几次
+#[cfg(test)]
 pub(crate) fn cost_stats(records: &[Consult]) -> Vec<CostStat> {
     let mut acc: Vec<(String, String, u32, f64)> = Vec::new();
     for c in records {
@@ -1781,24 +1705,6 @@ pub(crate) fn cost_stats(records: &[Consult]) -> Vec<CostStat> {
     acc.into_iter()
         .map(|(profile_id, model, calls, sum)| CostStat { profile_id, model, calls, avg_usd: sum / calls as f64 })
         .collect()
-}
-
-#[tauri::command]
-pub async fn consult_cost_stats(project_roots: Vec<String>) -> Result<Vec<CostStat>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut records = Vec::new();
-        for r in project_roots {
-            let root = root_of(&r);
-            for s in list_at(&root) {
-                if let Ok(c) = read_at(&root, &s.id) {
-                    records.push(c);
-                }
-            }
-        }
-        Ok(cost_stats(&records))
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// 研讨结论提升到研究档案后（三期）：把答成过的成员各记一条进项目研究记录（research_record.rs record_consult_members）

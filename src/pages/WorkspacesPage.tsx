@@ -1108,7 +1108,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   const projectFocusReq = useAppStore((s) => s.projectFocusReq);
   const setProjectFocusReq = useAppStore((s) => s.setProjectFocusReq);
-  const openAssistant = useAppStore((s) => s.openAssistant);
+  const openAssistantHistory = useAppStore((s) => s.openAssistantHistory);
   const closeAssistant = useAppStore((s) => s.closeAssistant);
   const assistantPath = useAppStore((s) => s.assistantReq?.path ?? null);
   const dismissHelpRequest = useAppStore((s) => s.dismissHelpRequest);
@@ -2467,19 +2467,19 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                     onClick={() => {
                       if (!selectedGroup.project) return;
                       if (assistantOn) closeAssistant();
-                      else openAssistant(selectedGroup.project.path);
+                      else openAssistantHistory(selectedGroup.project.path);
                     }}
                     title={
                       assistantOn
-                        ? "收起项目助手"
-                        : "项目助手：问进度、哪里出错、Mesa 怎么用，也可以交代要做的事——它起草派活单，你点了才派；它自己不改文件"
+                        ? "收起历史助手记录"
+                        : "查看本项目过往助手问答、历史方案与只读项目诊断（日常提问请进入主对话）"
                     }
                     className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
                       assistantOn ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
                     }`}
                   >
                     <MesaBuddyIcon size={14} strokeWidth={1.8} aria-hidden="true" />
-                    项目助手
+                    助手历史与诊断
                   </button>
                 <button
                   type="button"

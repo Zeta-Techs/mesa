@@ -332,13 +332,28 @@ export default function CommandPalette({
           {
             cmd: {
               id: "assistant",
-              title: "问项目助手",
+              title: "在主对话询问项目进度",
               group: "快速操作",
               hint: assistantCombo ? comboLabel(assistantCombo) : undefined,
               keywords: ["assistant", "助手", "项目助手", "问", "进度", "出错", "派活", "xiangmuzhushou", "xmzs", "zhushou", "zs"],
             },
             icon: icon(MessageCircleQuestion),
             run: toggleProjectAssistant,
+          },
+          {
+            cmd: {
+              id: "assistant:history",
+              title: "查看历史助手记录与只读诊断",
+              group: "快速操作",
+              keywords: ["assistant", "history", "助手历史", "诊断", "旧问答", "项目助手"],
+            },
+            icon: icon(Activity),
+            run: () => {
+              const st = useAppStore.getState();
+              const target = st.contextLabel?.projectPath ?? st.projectPaths[0] ?? null;
+              if (target) st.openAssistantHistory(target);
+              else toggleProjectAssistant();
+            },
           },
           {
             cmd: {

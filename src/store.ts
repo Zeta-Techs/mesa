@@ -645,6 +645,18 @@ export interface InboxProjectNavRequest {
 
 let inboxProjectNavigator: ((req: InboxProjectNavRequest) => void) | null = null;
 
+export type DesktopAssistantRouter = (
+  path: string,
+  question?: string,
+  focus?: { title: string; detail: string; runId?: string | null } | null,
+) => void;
+
+let desktopAssistantRouter: DesktopAssistantRouter | null = null;
+
+export function registerDesktopAssistantRouter(fn: DesktopAssistantRouter): void {
+  desktopAssistantRouter = fn;
+}
+
 export function registerInboxProjectNavigator(fn: (req: InboxProjectNavRequest) => void): void {
   inboxProjectNavigator = fn;
 }
@@ -1104,9 +1116,11 @@ interface AppState {
     path: string;
     question?: string;
     focus?: { title: string; detail: string; runId?: string | null } | null;
+    readOnlyHistory?: boolean;
     nonce: number;
   } | null;
   openAssistant: (path: string, question?: string, focus?: { title: string; detail: string; runId?: string | null } | null) => void;
+  openAssistantHistory: (path: string) => void;
   /** 派活回音（2026-11-05）：还没看过的回音进收件箱「项目助手」；tick 每补一条回音加一，开着的面板据此重读记录 */
   assistantEchoes: InboxItem[];
   setAssistantEchoes: (items: InboxItem[]) => void;
@@ -1636,13 +1650,37 @@ export const useAppStore = create<AppState>((set, get) => {
   setProjectSettingsReq: (req) => set({ projectSettingsReq: req }),
   assistantReq: null,
   openAssistant: (path, question, focus) => {
-    // 对话文件夹（没请专家团）不出项目助手（附录 B）：请一个团进来才有
+    if (desktopAssistantRouter) {
+      safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
+      desktopAssistantRouter(path, question, focus ?? null);
+      return;
+    }
     if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
       toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
       return;
     }
     safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
-    set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" }));
+    set((st) => ({
+      assistantReq: {
+        path,
+        question,
+        focus: focus ?? null,
+        readOnlyHistory: true,
+        nonce: (st.assistantReq?.nonce ?? 0) + 1,
+      },
+      dockFront: "assistant",
+    }));
+  },
+  openAssistantHistory: (path) => {
+    safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
+    set((st) => ({
+      assistantReq: {
+        path,
+        readOnlyHistory: true,
+        nonce: (st.assistantReq?.nonce ?? 0) + 1,
+      },
+      dockFront: "assistant",
+    }));
   },
   closeAssistant: () => set({ assistantReq: null }),
   assistantEchoes: [],

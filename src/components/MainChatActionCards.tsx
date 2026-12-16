@@ -14,6 +14,7 @@ import { runAssistantAction } from "../assistant-actions";
 import { addProjectKnowledge } from "../assistant-desk";
 import { discussOpeningPrompt } from "../discuss-prompt";
 import { IS_WINDOWS } from "../hotkeys";
+import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
   buildActionIdempotencyKey,
@@ -273,6 +274,17 @@ export default function MainChatActionCards({
       unsubEvt();
     };
   }, [researchRoot, reloadCards]);
+
+  useEffect(() => {
+    const targetRoot = cwd ?? researchRoot;
+    if (!isMainChatKey || !targetRoot || !active || !onSeedInsert) return;
+    const drain = () => {
+      const prefill = consumeMainChatPrefill(targetRoot, IS_WINDOWS);
+      if (prefill) onSeedInsert(prefill);
+    };
+    drain();
+    return subscribeMainChatPrefill(drain);
+  }, [isMainChatKey, cwd, researchRoot, active, onSeedInsert]);
 
   const kickoffFlowOpen = Boolean(
     kickoff.s07State ||

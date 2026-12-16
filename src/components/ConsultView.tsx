@@ -56,7 +56,7 @@ import { IS_WINDOWS } from "../hotkeys";
 const agentLabel = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 
 /** 成员头像：所选模型的厂商图标（认不出用首字），圆底 */
-export function MemberAvatar({ member, size = 22 }: { member: Pick<ConsultMember, "family" | "name">; size?: number }) {
+function MemberAvatar({ member, size = 22 }: { member: Pick<ConsultMember, "family" | "name">; size?: number }) {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center rounded-full bg-inset ring-1 ring-hairline"

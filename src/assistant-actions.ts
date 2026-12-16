@@ -4,7 +4,7 @@
  * 留话 → 先确认再留给那一步开着的 AI；商量 → 问 AI 开对话；报告 → 预填反馈表。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore } from "./store";
+import { registerDesktopAssistantRouter, useAppStore } from "./store";
 import { toast } from "./toast";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { beginAskAi } from "./components/AskAiModal";
@@ -21,6 +21,7 @@ import {
 } from "./assistant-dock";
 import { LAST_PROJECT_KEY } from "./start-page";
 import { IS_WINDOWS } from "./hotkeys";
+import { requestMainChatPrefill } from "./main-chat-prefill";
 import { navigateToProjectDestination } from "./project-route";
 
 export async function runAssistantAction(
@@ -209,7 +210,45 @@ export function toastNoAssistantProject(reason: "no-project" | "no-team"): void 
   );
 }
 
-/** 快捷键 / 命令面板：开合右侧项目助手 */
+/** 桌面端项目助手日常入口收归主对话（T19d）：预填诊断/提问上下文进入主对话，并提供一键查阅历史助手记录与只读诊断。 */
+export function askInMainChat(
+  path: string,
+  question?: string,
+  focus?: { title: string; detail: string; runId?: string | null } | null,
+): void {
+  const parts: string[] = [];
+  if (question?.trim()) parts.push(question.trim());
+  if (focus?.title || focus?.detail) {
+    const header = focus.title?.trim() ? `【${focus.title.trim()}】` : "";
+    const detail = focus.detail?.trim() ?? "";
+    parts.push([header, detail].filter(Boolean).join("\n"));
+  }
+  const combined = parts.join("\n\n").trim();
+  if (combined) {
+    requestMainChatPrefill(path, combined, IS_WINDOWS);
+  }
+  void navigateToProjectDestination({ projectRoot: path, focus: "main" }).then((plan) => {
+    if (plan.kind === "open_main_chat") {
+      toast(
+        combined ? "已带入项目主对话输入框（核对后可发送）" : "已进入项目主对话（可直接询问项目进度与决定）",
+        "info",
+        {
+          key: `assistant-main-chat:${path}`,
+          actions: [
+            {
+              label: "历史助手记录",
+              onClick: () => useAppStore.getState().openAssistantHistory(path),
+            },
+          ],
+        },
+      );
+    }
+  });
+}
+
+registerDesktopAssistantRouter(askInMainChat);
+
+/** 快捷键 / 命令面板：已开只读历史抽屉时关闭，否则直达当前项目主对话 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
   if (st.assistantReq) {
@@ -217,9 +256,9 @@ export function toggleProjectAssistant(): void {
     return;
   }
   const target = resolveCurrentAssistantTarget();
-  const chosen = target.path ?? target.teamProjects[0] ?? null;
+  const chosen = target.path ?? target.teamProjects[0] ?? st.projectPaths[0] ?? null;
   if (chosen) {
-    st.openAssistant(chosen);
+    askInMainChat(chosen);
     return;
   }
   toastNoAssistantProject(target.reason === "no-team" ? "no-team" : "no-project");

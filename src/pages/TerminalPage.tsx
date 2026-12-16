@@ -5148,6 +5148,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     title: "打开本项目的步骤流程编辑、任务级偏好与高级项目设置",
                     onSelect: () => openAdvancedProjectFlowSettings(resolvedProjectRoot),
                   },
+                  {
+                    label: "历史助手记录与只读诊断",
+                    icon: History,
+                    title: "只读查阅本项目旧助手问答、历史派活方案与诊断摘要",
+                    onSelect: () => useAppStore.getState().openAssistantHistory(resolvedProjectRoot),
+                  },
+                  {
+                    label: "后台任务与长作业",
+                    icon: TerminalIcon,
+                    title: "在右栏查看本机长作业、隔离体检、暂存清理、SSH 节点与 CLI 路径诊断",
+                    onSelect: () => openRightModule("tasks"),
+                  },
                 ]
               : []),
             ...(activeCwd && isScratchCwd(activeCwd)
