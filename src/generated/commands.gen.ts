@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 859 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 863 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -33,6 +33,7 @@ export type MesaCommandName =
   | "apply_pipeline_template"
   | "apply_profile_global"
   | "apply_project_transfer_import"
+  | "apply_selective_tool_upgrade_or_unbind"
   | "apply_skill"
   | "apply_skill_update"
   | "archive_workspace"
@@ -378,6 +379,7 @@ export type MesaCommandName =
   | "inspect_main_chat_runtime_capability"
   | "inspect_project_dir"
   | "inspect_project_exit_status"
+  | "inspect_project_tool_bindings"
   | "inspect_project_transfer_import"
   | "inspect_skill_targets"
   | "inspect_step_inputs"
@@ -468,6 +470,7 @@ export type MesaCommandName =
   | "model_db_status"
   | "model_input_prices"
   | "move_project_dir"
+  | "mutate_project_tool_bindings"
   | "new_external_terminal"
   | "normalize_pack_steps"
   | "office_converter"
@@ -518,6 +521,7 @@ export type MesaCommandName =
   | "preview_project_transfer_export"
   | "preview_skill_import"
   | "preview_task_pack_import"
+  | "preview_tool_upgrade_or_delete_impact"
   | "probe_blender_mcp_setup"
   | "probe_browser_mcp_setup"
   | "probe_candidate_live"

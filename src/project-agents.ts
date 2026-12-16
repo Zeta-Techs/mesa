@@ -798,3 +798,41 @@ export function resolveTaskModel(input: {
     hitProjectDefault ? input.defaultModel : undefined,
   );
 }
+
+export interface ProjectRolePinRecord {
+  roleId: string;
+  roleName: string;
+  selectedDigest: string;
+  declaredSteps: readonly string[];
+  pinnedAt: string;
+}
+
+export interface ProjectRolePinStatus {
+  roleId: string;
+  roleName: string;
+  selectedDigest: string;
+  latestPresetDigest: string | null;
+  hasNewerPresetVersion: boolean;
+  declaredSteps: string[];
+}
+
+/**
+ * 项目按版本选用职责（R19）：将项目当前锁定的职责版本与全局可复用预设最新摘要对照；
+ * 预设演进后只标记 `hasNewerPresetVersion`，绝不自动篡改旧项目或活动任务的职责设定。
+ */
+export function summarizeProjectRolePins(
+  pins: readonly ProjectRolePinRecord[],
+  latestPresetDigestsById?: Readonly<Record<string, string>>,
+): ProjectRolePinStatus[] {
+  return pins.map((pin) => {
+    const latest = latestPresetDigestsById?.[pin.roleId]?.trim() || null;
+    return {
+      roleId: pin.roleId,
+      roleName: pin.roleName,
+      selectedDigest: pin.selectedDigest,
+      latestPresetDigest: latest,
+      hasNewerPresetVersion: Boolean(latest && latest !== pin.selectedDigest),
+      declaredSteps: [...pin.declaredSteps],
+    };
+  });
+}

@@ -114,6 +114,7 @@ import {
   McpArgsArrayEditor,
   McpConfigSafetyDrawer,
 } from "../components/McpArgsAndSafetyPanel";
+import { ToolImpactAndSelectiveActionModal } from "../components/ProjectToolBindingModal";
 import ToolLibraryHeaderBar from "../components/ToolLibraryHeaderBar";
 import {
   filterMcpsBySharedScope,
@@ -482,6 +483,10 @@ export default function McpPage({ visible }: { visible: boolean }) {
   // 原先预设与收编、粘贴分在「预设 ▾」和 ⋯ 两处，同一件事三个入口（2026-10-23 审查合并）
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; server: McpServerDto } | null>(null);
+  const [mcpImpactTarget, setMcpImpactTarget] = useState<{
+    server: McpServerDto;
+    action: "upgrade" | "delete";
+  } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredMcp[]>([]);
@@ -2604,6 +2609,19 @@ export default function McpPage({ visible }: { visible: boolean }) {
           ]}
         />
       )}
+      {mcpImpactTarget && (
+        <ToolImpactAndSelectiveActionModal
+          toolKind="mcp"
+          toolName={mcpImpactTarget.server.name}
+          action={mcpImpactTarget.action}
+          onClose={() => setMcpImpactTarget(null)}
+          onCompleted={(msg) => {
+            toast(msg);
+            setMcpImpactTarget(null);
+            void load();
+          }}
+        />
+      )}
       {rowMenu && (
         <ContextMenu
           x={rowMenu.x}
@@ -2622,6 +2640,14 @@ export default function McpPage({ visible }: { visible: boolean }) {
               onSelect: () => {
                 setError(null);
                 setModal({ id: rowMenu.server.id, form: formFrom(rowMenu.server) });
+              },
+            },
+            {
+              icon: GitBranch,
+              label: "项目依赖与解绑",
+              onSelect: () => {
+                setError(null);
+                setMcpImpactTarget({ server: rowMenu.server, action: "delete" });
               },
             },
             { separator: true },
