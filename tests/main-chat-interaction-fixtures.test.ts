@@ -21,6 +21,12 @@ import {
   createReviewLaunchCoordinator,
 } from "../src/review-launch-guard.ts";
 import { createReviewExecutionReconciler } from "../src/review-reconciliation.ts";
+import {
+  createPerSeatFollowupDraftBook,
+  createReviewOriginReturnRouter,
+  resolveTargetedFollowupPlan,
+  verifyTargetDraftBeforeLocalAdopt,
+} from "../src/review-return-routing.ts";
 
 const capabilityBundle = await build({
   stdin: {
@@ -672,4 +678,199 @@ test("I13 & V51B（R51）：第二席结果无法持久化或记录残缺时，�
   assert.equal(corrupted.canClaimAllCompleted, false);
   assert.equal(reconciler.getTotalExpertCalls(), i13.expected.extraExpertCalls);
   assert.equal(failWrite.formalWrites, i13.expected.formalWrites);
+});
+
+test("I14（R52 / V52A）：主会话 main-7 发起两席后切换到同名项目，所有回复与重复事件只更新原项目 main-7 一张卡且另一项目无正文和自动提交", () => {
+  const i14 = fixtureById("I14");
+  const router = createReviewOriginReturnRouter();
+  router.registerOriginCard(
+    {
+      projectId: "proj-origin",
+      projectName: "HER",
+      projectRoot: "/work/group-a/HER",
+      originConversationId: "main-7",
+      reviewId: "rev-i14",
+    },
+    ["s1", "s2"],
+  );
+
+  // 用户切换到另一目录下的同名项目 HER
+  router.switchActiveView({
+    projectId: "proj-other",
+    projectName: "HER",
+    projectRoot: "/work/group-b/HER",
+    conversationId: "main-1",
+    draftText: "正在编辑的另一项目草稿",
+    autoSubmittedCount: 0,
+    injectedTextCount: 0,
+  });
+
+  // 收到两席全部回复 + 重复推送事件
+  const r1 = router.deliverSeatReplyEvent({
+    projectId: "proj-origin",
+    projectRoot: "/work/group-a/HER",
+    originConversationId: "main-7",
+    reviewId: "rev-i14",
+    seatId: "s1",
+    eventId: "ev-s1",
+    replyText: "第一席原文核查回复",
+  });
+  const r2 = router.deliverSeatReplyEvent({
+    projectId: "proj-origin",
+    projectRoot: "/work/group-a/HER",
+    originConversationId: "main-7",
+    reviewId: "rev-i14",
+    seatId: "s2",
+    eventId: "ev-s2",
+    replyText: "第二席论证评审回复",
+  });
+  const dup = router.deliverSeatReplyEvent({
+    projectId: "proj-origin",
+    projectRoot: "/work/group-a/HER",
+    originConversationId: "main-7",
+    reviewId: "rev-i14",
+    seatId: "s2",
+    eventId: "ev-s2",
+    replyText: "第二席论证评审回复",
+  });
+
+  assert.equal(r1.applied, true);
+  assert.equal(r2.applied, true);
+  assert.equal(dup.duplicateIgnored, true);
+
+  const originSnap = router.getCardSnapshot({
+    projectId: "proj-origin",
+    projectRoot: "/work/group-a/HER",
+    originConversationId: "main-7",
+    reviewId: "rev-i14",
+  })!;
+  assert.equal(originSnap.unreadReceiptCount, 1, "原项目只新增 1 次未读回执");
+  assert.equal(router.listCardsForProject("proj-origin").length, 1);
+  assert.equal(router.listCardsForProject("proj-other").length, 0, "同名另一项目无任何卡片串入");
+
+  const activeAfter = router.getActiveView()!;
+  assert.equal(activeAfter.draftText, "正在编辑的另一项目草稿");
+  assert.equal(activeAfter.injectedTextCount, 0);
+  assert.equal(activeAfter.autoSubmittedCount, 0);
+  assert.equal(i14.expected.extraExpertCalls, 2);
+  assert.equal(r1.formalWrites + r2.formalWrites + dup.formalWrites, i14.expected.formalWrites);
+});
+
+test("I15（R52 / V52A）：已有两席结果后只追问第二席并同时编辑给第一席的未发草稿，只向第二席发 1 次请求、保留第一席草稿且显式标明共享边界", () => {
+  const i15 = fixtureById("I15");
+  const seats = [
+    { id: "s1", name: "原文核查席" },
+    { id: "s2", name: "论证评审席" },
+  ];
+  const book = createPerSeatFollowupDraftBook();
+  book.setDraft("s1", "给第一席尚未写完的草稿：请补充图 3 对照…");
+  book.setDraft("s2", "请展开说明时长差异对过电位斜率的影响边界");
+
+  const sent = book.sendForRecipient({
+    recipientKey: "s2",
+    seats,
+    explicitRecipientIds: ["s2"],
+  });
+  assert.equal(sent.ok, true);
+  if (sent.ok) {
+    assert.equal(sent.mode, "single_seat");
+    assert.deepEqual(sent.recipientIds, ["s2"]);
+    assert.equal(sent.extraExpertCalls, i15.expected.extraExpertCalls);
+    assert.equal(sent.formalWrites, i15.expected.formalWrites);
+    assert.match(sent.sharingBoundaryNotice, /其他席位本次不收件.*交叉轮或汇总/);
+  }
+  // 第一席未收件且未发草稿完整保留，第二席已发送草稿清空
+  assert.equal(book.getDraft("s1"), "给第一席尚未写完的草稿：请补充图 3 对照…");
+  assert.equal(book.getDraft("s2"), "");
+});
+
+test("I16 & V52B（R52）：两名同名顾问或未解析收件人时说「请原来那位看一下」只询问需要哪位绝不广播，繁忙队列按收件人分批不串人", () => {
+  const i16 = fixtureById("I16");
+  const dupSeats = [
+    { id: "s1", name: "电化学顾问", model: "claude-sonnet-4-5" },
+    { id: "s2", name: "电化学顾问", model: "gpt-5.4" },
+  ];
+  const res = resolveTargetedFollowupPlan({
+    text: "请原来那位看一下",
+    seats: dupSeats,
+  });
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.code, "duplicate_advisor_name");
+    assert.equal(res.candidateSeats.length, 2);
+    assert.equal(res.extraExpertCalls, i16.expected.extraExpertCalls);
+    assert.equal(res.formalWrites, i16.expected.formalWrites);
+  }
+
+  // 未解析 @ 同样阻断广播
+  const distinctSeats = [
+    { id: "s1", name: "原文核查席" },
+    { id: "s2", name: "论证评审席" },
+  ];
+  const badMention = resolveTargetedFollowupPlan({
+    text: "@统计顾问 请看表 2",
+    seats: distinctSeats,
+  });
+  assert.equal(badMention.ok, false);
+
+  // 繁忙期分别给 s2、s1 排队不合并串人
+  const book = createPerSeatFollowupDraftBook();
+  book.setDraft("s2", "问第二席第 1 句");
+  book.sendForRecipient({
+    recipientKey: "s2",
+    seats: distinctSeats,
+    explicitRecipientIds: ["s2"],
+    busy: true,
+  });
+  book.setDraft("s1", "问第一席独立问题");
+  book.sendForRecipient({
+    recipientKey: "s1",
+    seats: distinctSeats,
+    explicitRecipientIds: ["s1"],
+    busy: true,
+  });
+  const drained = book.drainBusyBatches();
+  assert.equal(drained.length, 2);
+  assert.deepEqual(drained[0]!.recipientIds, ["s2"]);
+  assert.deepEqual(drained[1]!.recipientIds, ["s1"]);
+});
+
+test("I17 & V52B（R52）：勾选第二条意见应用到草稿前外部将草稿从 v1 改到 v2（或已删除/读取失败），保留 v2 与选中意见提示比较且零正式写入、零额外总结调用", () => {
+  const i17 = fixtureById("I17");
+  const verdict = verifyTargetDraftBeforeLocalAdopt({
+    baselineExisted: true,
+    baselineRevision: "v1",
+    currentRead: {
+      ok: true,
+      exists: true,
+      revision: "v2",
+      text: "# 任务书 v2（外部编辑器新增约束）",
+    },
+    selectedOpinionIds: ["sug-2"],
+  });
+  assert.equal(verdict.allowed, false);
+  if (!verdict.allowed) {
+    assert.equal(verdict.code, "draft_version_changed");
+    assert.equal(verdict.preservedCurrentRevision, "v2");
+    assert.equal(verdict.preservedCurrentText, "# 任务书 v2（外部编辑器新增约束）");
+    assert.deepEqual(verdict.preservedSelectedOpinionIds, ["sug-2"]);
+    assert.equal(verdict.extraExpertCalls, i17.expected.extraExpertCalls);
+    assert.equal(verdict.formalWrites, i17.expected.formalWrites);
+  }
+
+  const deletedVerdict = verifyTargetDraftBeforeLocalAdopt({
+    baselineExisted: true,
+    baselineRevision: "v1",
+    currentRead: { ok: true, exists: false, revision: null, text: null },
+    selectedOpinionIds: ["sug-2"],
+  });
+  assert.equal(deletedVerdict.allowed, false);
+
+  const readFailedVerdict = verifyTargetDraftBeforeLocalAdopt({
+    baselineExisted: true,
+    baselineRevision: "v1",
+    currentRead: { ok: false, exists: false, revision: null, text: null, error: "EACCES" },
+    selectedOpinionIds: ["sug-2"],
+  });
+  assert.equal(readFailedVerdict.allowed, false);
 });

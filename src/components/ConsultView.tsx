@@ -53,6 +53,11 @@ import {
 } from "../review-annotations";
 import { CATEGORY_EXAMPLES } from "../research-profile";
 import { IS_WINDOWS } from "../hotkeys";
+import {
+  createPerSeatFollowupDraftBook,
+  resolveTargetedFollowupPlan,
+  verifyTargetDraftBeforeLocalAdopt,
+} from "../review-return-routing";
 
 const agentLabel = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 
@@ -257,6 +262,13 @@ export default function ConsultView({
   const [synthesizing, setSynthesizing] = useState(false);
   const [writingDraft, setWritingDraft] = useState(false);
   const [draftWritten, setDraftWritten] = useState(false);
+  const [draftConflictNotice, setDraftConflictNotice] = useState<string | null>(null);
+  const draftBaselineRef = useRef<{ existed: boolean; revision: string | null }>({
+    existed: false,
+    revision: null,
+  });
+  const [selectedRecipientId, setSelectedRecipientId] = useState<string>("__all__");
+  const perSeatDraftsRef = useRef(createPerSeatFollowupDraftBook());
   const [ledgerPanelOpen, setLedgerPanelOpen] = useState(false);
   const [ledgerItems, setLedgerItems] = useState<BlindReviewItem[]>([]);
   useEffect(() => {
@@ -266,9 +278,12 @@ export default function ConsultView({
     setDraftPanelOpen(false);
     setDraftSynthesisText("");
     setDraftWritten(false);
+    setDraftConflictNotice(null);
+    setSelectedRecipientId("__all__");
+    perSeatDraftsRef.current = createPerSeatFollowupDraftBook();
     setLedgerPanelOpen(false);
     setLedgerItems([]);
-  }, [id]);
+  }, [id, projectRoot]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const openAssistant = useAppStore((s) => s.openAssistant);
@@ -348,10 +363,25 @@ export default function ConsultView({
   async function send() {
     const text = draft.trim();
     if (!text || sending) return;
+    const plan = resolveTargetedFollowupPlan({
+      text,
+      seats: members.map((m) => ({ id: m.id, name: m.name, model: m.model })),
+      explicitRecipientIds: selectedRecipientId === "__all__" ? null : [selectedRecipientId],
+    });
+    if (!plan.ok) {
+      toast(plan.promptMessage, "info");
+      return;
+    }
     setSending(true);
     try {
-      const next = await invoke<ConsultDto>("consult_send", { projectRoot, id, text });
+      const next = await invoke<ConsultDto>("consult_send", {
+        projectRoot,
+        id,
+        text,
+        targetMembers: plan.recipientIds,
+      });
       setDto(next);
+      perSeatDraftsRef.current.setDraft(selectedRecipientId, "");
       setDraft("");
     } catch (reason) {
       toast(String(reason), "error");
@@ -443,6 +473,23 @@ export default function ConsultView({
     setLedgerPanelOpen(false);
     setDraftSynthesisText(buildConsultSynthesisMarkdown(record, pickedMsgs));
     setDraftWritten(false);
+    setDraftConflictNotice(null);
+    const stepName = record.meta.step;
+    if (stepName) {
+      void invoke<{ relPath: string; text: string | null; revision?: string | null }>(
+        "read_task_draft",
+        { projectRoot, stepName },
+      )
+        .then((res) => {
+          draftBaselineRef.current = {
+            existed: res?.text !== null && res?.text !== undefined,
+            revision: res?.revision ?? null,
+          };
+        })
+        .catch(() => {
+          draftBaselineRef.current = { existed: false, revision: null };
+        });
+    }
     setDraftPanelOpen(true);
   }
 
@@ -610,10 +657,34 @@ export default function ConsultView({
     if (!stepName || !body || writingDraft) return;
     setWritingDraft(true);
     try {
+      let readOk = true;
+      let readError: string | null = null;
       const existing = await invoke<{ relPath: string; text: string | null; revision?: string | null }>(
         "read_task_draft",
         { projectRoot, stepName },
-      );
+      ).catch((err) => {
+        readOk = false;
+        readError = String(err);
+        return null;
+      });
+      const verdict = verifyTargetDraftBeforeLocalAdopt({
+        baselineExisted: draftBaselineRef.current.existed,
+        baselineRevision: draftBaselineRef.current.revision,
+        currentRead: {
+          ok: readOk,
+          exists: Boolean(existing && existing.text !== null && existing.text !== undefined),
+          revision: existing?.revision ?? null,
+          text: existing?.text ?? null,
+          error: readError,
+        },
+        selectedOpinionIds: pickedMsgs.map((m) => m.id),
+      });
+      if (!verdict.allowed) {
+        setDraftConflictNotice(verdict.message);
+        toast(verdict.message, "error");
+        return;
+      }
+      setDraftConflictNotice(null);
       const nextDraft = applyPlanToTaskDraft(existing?.text ?? "", {
         stepName,
         sectionTitle: "方案研讨结论",
@@ -623,8 +694,12 @@ export default function ConsultView({
         projectRoot,
         stepName,
         content: nextDraft,
-        expectedRevision: existing?.revision ?? null,
+        expectedRevision: verdict.nextRevisionBasis,
       });
+      draftBaselineRef.current = {
+        existed: true,
+        revision: verdict.nextRevisionBasis,
+      };
       setDraftWritten(true);
       toast(`已写入「${stepName}」任务书草稿，可去私聊确认后直接开工`, "success");
     } catch (reason) {
@@ -676,11 +751,10 @@ export default function ConsultView({
     });
   }
 
-  function mention(name: string) {
-    setDraft((d) => {
-      const tag = `@${name} `;
-      return d.includes(tag) ? d : d ? `${d.replace(/\s*$/, " ")}${tag}` : tag;
-    });
+  function selectRecipient(nextId: string) {
+    perSeatDraftsRef.current.setDraft(selectedRecipientId, draft);
+    setSelectedRecipientId(nextId);
+    setDraft(perSeatDraftsRef.current.getDraft(nextId));
     taRef.current?.focus();
   }
 
@@ -1152,6 +1226,15 @@ export default function ConsultView({
               </button>
             </div>
           </div>
+          {draftConflictNotice && (
+            <div
+              role="alert"
+              data-consult-draft-conflict="1"
+              className="mt-2 rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-2.5 py-1.5 text-micro text-warn-text"
+            >
+              {draftConflictNotice}
+            </div>
+          )}
           <textarea
             aria-label="要写入任务书草稿的方案内容"
             value={draftSynthesisText}
@@ -1508,25 +1591,40 @@ export default function ConsultView({
       <div className="shrink-0 px-4 pb-3 pt-1.5">
         <div className="ccode-chat-column mx-auto">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1 text-micro text-l4">
-            <span className="mr-0.5 font-medium text-l3">快捷点名</span>
+            <span className="mr-0.5 font-medium text-l3">追问对象</span>
+            <button
+              type="button"
+              onClick={() => selectRecipient("__all__")}
+              className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 transition-colors ${
+                selectedRecipientId === "__all__"
+                  ? "border-cta/40 bg-cta-pill font-medium text-cta-pill-text"
+                  : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <span className="text-micro">全体成员</span>
+            </button>
             {members.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                onClick={() => mention(m.name)}
+                onClick={() => selectRecipient(m.id)}
                 className={`inline-flex h-6 items-center gap-1 rounded-full border pl-0.5 pr-2 transition-colors ${
-                  asked.includes(m.name)
+                  selectedRecipientId === m.id || asked.includes(m.name)
                     ? "border-cta/40 bg-cta-pill font-medium text-cta-pill-text"
                     : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
                 }`}
               >
                 <MemberAvatar member={m} size={16} />
-                <span className="text-micro">@{m.name}</span>
+                <span className="text-micro">只问 {m.name}</span>
               </button>
             ))}
             <span className="flex-1" />
             <span>
-              {asked.length ? `只问 ${asked.join("、")}` : "不 @ 就是问所有人"} · 最多再互相叫 {record.meta.relayLimit} 次
+              {selectedRecipientId !== "__all__"
+                ? `定向追问「${nameOf(selectedRecipientId)}」（其他席位不收件，后续开交叉轮才共享）`
+                : asked.length
+                  ? `只问 ${asked.join("、")}`
+                  : "发给全体成员"} · 最多再互相叫 {record.meta.relayLimit} 次
             </span>
           </div>
           <div className="ccode-consult-composer flex items-end gap-2 rounded-2xl border border-field bg-strip px-3 py-2 focus-within:border-l4">
@@ -1534,7 +1632,11 @@ export default function ConsultView({
               ref={taRef}
               rows={1}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraft(val);
+                perSeatDraftsRef.current.setDraft(selectedRecipientId, val);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();

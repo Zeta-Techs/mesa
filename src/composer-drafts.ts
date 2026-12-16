@@ -500,3 +500,51 @@ export function collectProtectedDraftAttachmentPaths(
   }
   return [...seen];
 }
+
+/**
+ * 将会审/复核中的单条意见带回指定主对话输入框草稿（R52 / V52A，关闭 M06 / M07）：
+ * - 完整保留目标会话草稿既有的正文、附件路径、引用摘录、批注与历史会话引用（绝不抹除或串入别处）；
+ * - 以明确来源抬头追加所选单条意见，固定 `autoSend = false`（绝不替用户自动发送）。
+ */
+export function appendOpinionToMainComposerDraft(
+  input: {
+    draftKey: string;
+    projectRoot?: string | null;
+    sourceLabel: string;
+    opinionText: string;
+  },
+  storage: StorageLike | null = defaultStorage(),
+): {
+  draft: ComposerDraft;
+  preservedPriorText: string;
+  autoSend: false;
+} {
+  const existing = readComposerDraft(input.draftKey, storage);
+  const priorText = existing?.text ?? "";
+  const cleanOpinion = input.opinionText.trim();
+  const block = `〔来自会审 · ${input.sourceLabel.trim() || "评审意见"}〕\n${cleanOpinion}`;
+  const nextText = priorText.trim().length > 0 ? `${priorText.trimEnd()}\n\n${block}` : block;
+  const merged: Omit<ComposerDraft, "updatedAt"> = {
+    text: nextText,
+    paths: existing?.paths ? [...existing.paths] : [],
+    quote: existing?.quote ?? null,
+    annotations: existing?.annotations ? [...existing.annotations] : undefined,
+    linkedSessions: existing?.linkedSessions ? [...existing.linkedSessions] : undefined,
+    selection: { start: nextText.length, end: nextText.length },
+    recipientLabel: existing?.recipientLabel ?? "主对话",
+    projectRoot: input.projectRoot?.trim() || existing?.projectRoot || undefined,
+  };
+  writeComposerDraft(input.draftKey, merged, storage);
+  const saved =
+    readComposerDraft(input.draftKey, storage) ??
+    ({
+      ...merged,
+      updatedAt: Date.now(),
+    } as ComposerDraft);
+  return {
+    draft: saved,
+    preservedPriorText: priorText,
+    autoSend: false,
+  };
+}
+

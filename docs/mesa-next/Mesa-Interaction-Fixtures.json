@@ -231,7 +231,7 @@
         "formalWrites": 0,
         "outcome": "只更新 main-7 一张卡，另一个项目无正文和自动提交"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I15",
@@ -247,7 +247,7 @@
         "formalWrites": 0,
         "outcome": "只向第二席发出本次追问。显式标出后续共享边界"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I16",
@@ -262,7 +262,7 @@
         "formalWrites": 0,
         "outcome": "只问需要哪位，不广播"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I17",
@@ -279,7 +279,7 @@
         "formalWrites": 0,
         "outcome": "保留 v2 和选中意见，提示比较。无正式文件写入"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I18",

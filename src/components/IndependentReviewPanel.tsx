@@ -30,6 +30,7 @@ import {
   type ReviewOutcomeInputDto,
   type UnifiedMessageRecordDto,
 } from "../independent-review";
+import { appendOpinionToMainComposerDraft, draftKeyFor } from "../composer-drafts";
 import {
   lookupIndependentReviewAssociations,
   type ReviewLaunchAssociationDto,
@@ -39,6 +40,9 @@ import {
   retryFailedIndependentReviewSeat,
   type ReviewReconciliationReportDto,
 } from "../review-reconciliation";
+import { createReviewOriginReturnRouter } from "../review-return-routing";
+
+const panelOriginReturnRouter = createReviewOriginReturnRouter();
 
 /**
  * 协作桌 / 主对话顶部醒目的「未送达」提示横幅：
@@ -173,7 +177,21 @@ export default function IndependentReviewPanel({
       reviewId: active.reviewId,
     })
       .then((rows) => {
-        if (alive) setLaunchAssoc(rows[0] ?? null);
+        if (!alive) return;
+        const first = rows[0] ?? null;
+        setLaunchAssoc(first);
+        if (first) {
+          panelOriginReturnRouter.registerOriginCard(
+            {
+              projectId: active.projectRoot,
+              projectName: active.projectRoot,
+              projectRoot: active.projectRoot,
+              originConversationId: first.originConversationId,
+              reviewId: active.reviewId,
+            },
+            active.ledger.map((e) => e.slotId),
+          );
+        }
       })
       .catch(() => {
         if (alive) setLaunchAssoc(null);
@@ -753,12 +771,27 @@ export default function IndependentReviewPanel({
                                 <button
                                   type="button"
                                   data-review-insert-composer={sg.id}
-                                  onClick={() =>
-                                    onInsertToMainComposer(
-                                      active,
-                                      formatReviewSuggestionForComposer(active.question, sg),
-                                    )
-                                  }
+                                  onClick={() => {
+                                    const formatted = formatReviewSuggestionForComposer(
+                                      active.question,
+                                      sg,
+                                    );
+                                    if (launchAssoc?.originConversationId) {
+                                      const dKey = draftKeyFor({
+                                        tabId: launchAssoc.originConversationId,
+                                      });
+                                      if (dKey) {
+                                        appendOpinionToMainComposerDraft({
+                                          draftKey: dKey,
+                                          projectRoot: active.projectRoot,
+                                          sourceLabel:
+                                            sg.sourceReviewers.join("、") || "独立会审",
+                                          opinionText: formatted,
+                                        });
+                                      }
+                                    }
+                                    onInsertToMainComposer(active, formatted);
+                                  }}
                                   className="inline-flex items-center gap-1 rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
                                 >
                                   <MessageSquarePlus size={10.5} />

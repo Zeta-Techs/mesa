@@ -591,6 +591,123 @@ pub(crate) fn mentions(text: &str, members: &[Member], self_id: Option<&str>) ->
     out
 }
 
+const AMBIGUOUS_SINGULAR_PATTERNS: &[&str] = &[
+    "原来那位",
+    "刚才那位",
+    "那位顾问",
+    "那位专家",
+    "原来那家",
+    "刚才那家",
+    "上一位",
+];
+
+/// 解析人发起的追问收件人（R52，验收 V52A / V52B，夹具 I15 / I16）：
+/// - 显式指定 `explicit_target_ids` 时只向所选席位发送（I15 定向单席追问仅触发 1 次请求）；
+/// - 含 `@` 但未匹配任何席位，或匹配到多位重名顾问时，硬性阻断并提示明确选择，**绝不隐式向全员广播**；
+/// - 未写 `@` 但存在同名顾问或使用「原来那位 / 刚才那位 / 那位顾问」等单数指代歧义表达时（I16），同样只询问指哪一位而不广播。
+pub(crate) fn resolve_followup_recipients(
+    text: &str,
+    members: &[Member],
+    explicit_target_ids: Option<&[String]>,
+) -> Result<Vec<String>, String> {
+    if members.is_empty() {
+        return Err("当前研讨没有可发送的成员".into());
+    }
+    if let Some(explicit) = explicit_target_ids {
+        let mut resolved = Vec::new();
+        for raw_id in explicit {
+            let clean = raw_id.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            if !members.iter().any(|m| m.id == clean) {
+                return Err(format!("找不到指定的追问席位：{clean}"));
+            }
+            if !resolved.contains(&clean.to_string()) {
+                resolved.push(clean.to_string());
+            }
+        }
+        if resolved.is_empty() {
+            return Err("请先选择要追问的席位".into());
+        }
+        return Ok(resolved);
+    }
+
+    let mut sorted: Vec<&Member> = members.iter().collect();
+    sorted.sort_by_key(|m| std::cmp::Reverse(m.name.chars().count()));
+
+    if text.contains('@') {
+        let mut out: Vec<String> = Vec::new();
+        for (i, _) in text.match_indices('@') {
+            let rest = &text[i + 1..];
+            if ALL_WORDS
+                .iter()
+                .any(|w| rest.to_lowercase().starts_with(&w.to_lowercase()))
+            {
+                for m in members {
+                    if !out.contains(&m.id) {
+                        out.push(m.id.clone());
+                    }
+                }
+                continue;
+            }
+            let Some(first_hit) = sorted
+                .iter()
+                .find(|m| !m.name.is_empty() && rest.to_lowercase().starts_with(&m.name.to_lowercase()))
+            else {
+                return Err("未能解析 @ 指定的收件人，请点选具体席位后再发送（不会向全员广播）".into());
+            };
+            let same_name: Vec<&Member> = members
+                .iter()
+                .filter(|m| m.name.eq_ignore_ascii_case(&first_hit.name))
+                .collect();
+            if same_name.len() > 1 {
+                return Err(format!(
+                    "存在 {} 位同名顾问「{}」，请先点选具体席位（不会向全员广播）",
+                    same_name.len(),
+                    first_hit.name
+                ));
+            }
+            if !out.contains(&first_hit.id) {
+                out.push(first_hit.id.clone());
+            }
+        }
+        if out.is_empty() {
+            return Err("未能识别有效的追问收件人，请明确选择席位（不会向全员广播）".into());
+        }
+        return Ok(out);
+    }
+
+    if members.len() >= 2 {
+        let mut seen_names = std::collections::HashSet::new();
+        let has_duplicate_names = members
+            .iter()
+            .any(|m| !seen_names.insert(m.name.trim().to_lowercase()));
+        let has_ambiguous_singular = AMBIGUOUS_SINGULAR_PATTERNS
+            .iter()
+            .any(|pat| text.contains(pat));
+        if has_duplicate_names || has_ambiguous_singular {
+            return Err("收件人存在歧义（未指明具体哪一位顾问），请点选目标席位后再发送，未向全员广播".into());
+        }
+    }
+
+    Ok(members.iter().map(|m| m.id.clone()).collect())
+}
+
+/// 繁忙期间追问入队（V52B「合并队列不串人」）：仅当队尾批次收件人集合完全一致时才合并，不同收件人严格独立成批。
+pub(crate) fn enqueue_pending_batch(
+    queue: &mut std::collections::VecDeque<Vec<String>>,
+    targets: Vec<String>,
+) {
+    if targets.is_empty() {
+        return;
+    }
+    if queue.back() == Some(&targets) {
+        return;
+    }
+    queue.push_back(targets);
+}
+
 // ───────────────────────── 提示词 ─────────────────────────
 
 fn clip(s: &str, cap: usize) -> String {
@@ -896,8 +1013,8 @@ struct Live {
     halted: bool,
     /// 人不说话时已经接力了几次
     relay_used: u32,
-    /// 忙的时候人发的话：这段调度结束后接着叫这几位
-    pending: Option<Vec<String>>,
+    /// 忙的时候人发的话：按收件人独立分批排队，绝不把发给不同席位的追问合并串人（R52 / V52B）
+    pending: std::collections::VecDeque<Vec<String>>,
 }
 
 fn live() -> &'static Mutex<HashMap<String, Live>> {
@@ -1231,7 +1348,7 @@ fn drive_chat(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path, id
     let mut asked_by = "提问的人".to_string();
     loop {
         let answers = run_batch(app, profiles, root, id, "chat", 0, &targets, &asked_by);
-        if halted(id) || with_live(id, |l| l.pending.is_some()) {
+        if halted(id) || with_live(id, |l| !l.pending.is_empty()) {
             return;
         }
         let Ok(c) = read_at(root, id) else { return };
@@ -1285,10 +1402,10 @@ fn spawn_drive(
         loop {
             let pending = with_live(&id, |l| {
                 if l.halted {
-                    l.pending = None;
+                    l.pending.clear();
                 }
                 l.halted = false;
-                l.pending.take()
+                l.pending.pop_front()
             });
             match pending {
                 Some(targets) => drive_chat(&app, &profiles, &root, &id, targets),
@@ -1312,7 +1429,7 @@ fn drive_opening(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path,
         return;
     }
     for round in 1..=c.meta.cross_rounds {
-        if halted(id) || with_live(id, |l| l.pending.is_some()) {
+        if halted(id) || with_live(id, |l| !l.pending.is_empty()) {
             return;
         }
         run_batch(app, profiles, root, id, "cross", round, &answered, "Mesa");
@@ -1483,7 +1600,7 @@ pub async fn consult_list(project_roots: Vec<String>) -> Result<Vec<ConsultListI
     .map_err(|e| e.to_string())?
 }
 
-/// 人发一句：@ 到谁叫谁，不 @ 叫全部；正在答的时候先记下，这一段结束后接着叫
+/// 人发一句：显式指定席位或 @ 唯一席位时定向投递，存在同名/指代歧义或未解析 @ 时阻断广播；正在答时按收件人分批入队不串人
 #[tauri::command]
 pub async fn consult_send(
     app: tauri::AppHandle,
@@ -1491,6 +1608,7 @@ pub async fn consult_send(
     project_root: String,
     id: String,
     text: String,
+    target_members: Option<Vec<String>>,
 ) -> Result<ConsultDto, String> {
     let profiles = store.list()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1500,10 +1618,8 @@ pub async fn consult_send(
         if text.is_empty() {
             return Err("先写一句".into());
         }
-        let mut targets = mentions(&text, &c.meta.members, None);
-        if targets.is_empty() {
-            targets = c.meta.members.iter().map(|m| m.id.clone()).collect();
-        }
+        let targets =
+            resolve_followup_recipients(&text, &c.meta.members, target_members.as_deref())?;
         let msg = Message {
             id: format!("u-{}", uuid::Uuid::new_v4().simple()),
             at: now(),
@@ -1526,13 +1642,7 @@ pub async fn consult_send(
         let busy = with_live(&id, |l| {
             l.relay_used = 0;
             if l.driving {
-                let mut merged = l.pending.take().unwrap_or_default();
-                for t in &targets {
-                    if !merged.contains(t) {
-                        merged.push(t.clone());
-                    }
-                }
-                l.pending = Some(merged);
+                enqueue_pending_batch(&mut l.pending, targets.clone());
             }
             l.driving
         });
@@ -1554,7 +1664,7 @@ fn stop_calls(id: &str, member: Option<&str>) {
     let targets: Vec<(Arc<AtomicBool>, Arc<Mutex<Option<String>>>)> = with_live(id, |l| {
         if member.is_none() {
             l.halted = true;
-            l.pending = None;
+            l.pending.clear();
         }
         l.calls
             .iter()
@@ -2390,6 +2500,44 @@ mod tests {
         assert!(summary_of(&dir, &c, String::new()).awaiting);
         let c2 = Consult { meta: m, messages: vec![msg("a", "member", Some("m1"), "chat", "x")] };
         assert!(!summary_of(&dir, &c2, String::new()).awaiting);
+    }
+
+    #[test]
+    fn r52_directed_followup_ambiguous_recipient_and_isolated_busy_queue() {
+        // I15：定向追问第二席只向 m2 派发 1 次
+        let distinct = vec![member("m1", "原文核查席", true), member("m2", "论证评审席", true)];
+        let only_s2 = resolve_followup_recipients(
+            "请展开表 2 时长变量的控制依据",
+            &distinct,
+            Some(&["m2".to_string()]),
+        )
+        .unwrap();
+        assert_eq!(only_s2, vec!["m2".to_string()]);
+
+        // 未解析的 @ 绝不退化为全员广播（V52B）
+        let unresolved_at = resolve_followup_recipients("@不存在的顾问 请复核", &distinct, None);
+        assert!(unresolved_at.is_err());
+
+        // I16：两名同名顾问或「请原来那位看一下」指代不明时只询问需要哪位、不广播
+        let dup_advisors = vec![member("m1", "方法顾问", true), member("m2", "方法顾问", true)];
+        assert!(resolve_followup_recipients("请原来那位看一下", &dup_advisors, None).is_err());
+        assert!(resolve_followup_recipients("@方法顾问 再看一眼", &dup_advisors, None).is_err());
+        assert!(resolve_followup_recipients("请原来那位看一下", &distinct, None).is_err());
+
+        // 显式指定 m2 即使同名也能精确定位
+        assert_eq!(
+            resolve_followup_recipients("请再核对第 2 段", &dup_advisors, Some(&["m2".to_string()])).unwrap(),
+            vec!["m2".to_string()]
+        );
+
+        // V52B：繁忙期追问队列按收件人分批隔离，绝不把发给 m2 与发给 m1 的消息合并串人
+        let mut queue = std::collections::VecDeque::new();
+        enqueue_pending_batch(&mut queue, vec!["m2".into()]);
+        enqueue_pending_batch(&mut queue, vec!["m2".into()]);
+        enqueue_pending_batch(&mut queue, vec!["m1".into()]);
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.pop_front().unwrap(), vec!["m2".to_string()]);
+        assert_eq!(queue.pop_front().unwrap(), vec!["m1".to_string()]);
     }
 
 }

@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import {
   COMPOSER_DRAFTS_CAP,
+  appendOpinionToMainComposerDraft,
   auditDraftProjectIsolation,
   clearComposerDraft,
   clearComposerStash,
@@ -517,4 +518,48 @@ test("R11 (V11B & M07)：慢摘录不串新收件人、暂存互换含批注与�
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+test("R52 / V52A / M07：带回单条会审意见到主对话草稿时完整保留既有未发草稿、引用与批注且绝不自动发送", () => {
+  const storeMap = new Map<string, string>();
+  const st: StorageLike = {
+    getItem: (k) => storeMap.get(k) ?? null,
+    setItem: (k, v) => {
+      storeMap.set(k, v);
+    },
+    removeItem: (k) => {
+      storeMap.delete(k);
+    },
+  };
+  writeComposerDraft(
+    "tab:main-7",
+    {
+      text: "我原本写了一半的主对话追问",
+      paths: ["/proj/her/tables/table2.md"],
+      quote: {
+        text: "表 2 第 3 行摘录",
+        sourceLabel: "tables/table2.md",
+        sourceKeys: ["q1"],
+        filePath: "tables/table2.md",
+      },
+      projectRoot: "/proj/her",
+    },
+    st,
+  );
+
+  const carried = appendOpinionToMainComposerDraft(
+    {
+      draftKey: "tab:main-7",
+      projectRoot: "/proj/her",
+      sourceLabel: "论证评审席",
+      opinionText: "建议把单因素归因改为双变量并列说明。",
+    },
+    st,
+  );
+  assert.equal(carried.autoSend, false);
+  assert.equal(carried.preservedPriorText, "我原本写了一半的主对话追问");
+  assert.match(carried.draft.text, /^我原本写了一半的主对话追问/);
+  assert.match(carried.draft.text, /〔来自会审 · 论证评审席〕/);
+  assert.deepEqual(carried.draft.paths, ["/proj/her/tables/table2.md"]);
+  assert.equal(carried.draft.quote?.text, "表 2 第 3 行摘录");
 });
