@@ -29,6 +29,10 @@ import {
   type ReviewOutcomeInputDto,
   type UnifiedMessageRecordDto,
 } from "../independent-review";
+import {
+  lookupIndependentReviewAssociations,
+  type ReviewLaunchAssociationDto,
+} from "../review-launch-guard";
 
 /**
  * 协作桌 / 主对话顶部醒目的「未送达」提示横幅：
@@ -149,6 +153,29 @@ export default function IndependentReviewPanel({
     setSummaryDraft(active.outcome.summaryText);
     setDivergenceDraft(active.outcome.divergences.join("\n"));
   }, [active?.reviewId, active?.outcome]);
+
+  const [launchAssoc, setLaunchAssoc] = useState<ReviewLaunchAssociationDto | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!open || !active?.projectRoot || !active.reviewId) {
+      setLaunchAssoc(null);
+      return;
+    }
+    void lookupIndependentReviewAssociations({
+      projectRoot: active.projectRoot,
+      reviewId: active.reviewId,
+    })
+      .then((rows) => {
+        if (alive) setLaunchAssoc(rows[0] ?? null);
+      })
+      .catch(() => {
+        if (alive) setLaunchAssoc(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, active?.projectRoot, active?.reviewId]);
 
   if (!open) return null;
 
@@ -281,6 +308,14 @@ export default function IndependentReviewPanel({
                     }`
                   : "不针对任务书"}
               </span>
+              {launchAssoc && (
+                <span
+                  data-review-launch-association={launchAssoc.operationId}
+                  className="rounded bg-canvas px-1.5 py-0.5 text-l3"
+                >
+                  来源会话：{launchAssoc.originConversationId} · 操作号：{launchAssoc.operationId}
+                </span>
+              )}
             </div>
             {blindIntegrity && (
               <div

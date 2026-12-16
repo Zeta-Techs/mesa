@@ -18,7 +18,12 @@ import {
   buildReviewProposalFromActionCard,
   latestUserTurnBlocksLaunch,
   sharedMainChatReviewProposalGate,
+  type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
+import {
+  buildReviewLaunchApprovalFromProposal,
+  claimAndPrepareIndependentReviewLaunch,
+} from "../review-launch-guard";
 import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
@@ -767,23 +772,72 @@ export default function MainChatActionCards({
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
-                  onConfirm={(editedProposal) => {
-                    const selectedMaterials = editedProposal.materials
-                      .filter((m) => m.selected)
-                      .map((m) => m.path)
-                      .filter(Boolean);
-                    const updatedCard: MainChatActionCardDto = {
-                      ...card,
-                      proposedChanges: editedProposal.question,
-                      payload: {
-                        ...(card.payload ?? {}),
-                        revision: editedProposal.revision,
-                        seats: editedProposal.seats,
-                        materials: selectedMaterials,
-                        access: editedProposal.accessScope,
-                      },
-                    };
-                    void handleExecuteCard(updatedCard);
+                  onConfirm={(editedProposal: EditableReviewProposalState) => {
+                    if (!researchRoot) return;
+                    const approval = buildReviewLaunchApprovalFromProposal(editedProposal, {
+                      projectRoot: researchRoot,
+                      source: "desktop",
+                      targetStep: card.targetStepName ?? null,
+                    });
+                    setBusyCardIds((prev) => new Set(prev).add(card.cardId));
+                    setCardErrors((prev) => {
+                      const next = { ...prev };
+                      delete next[card.cardId];
+                      return next;
+                    });
+                    void claimAndPrepareIndependentReviewLaunch(approval)
+                      .then((outcome) => {
+                        if (outcome.blocked) {
+                          const diffHint =
+                            outcome.materialDiffs.length > 0
+                              ? `（${outcome.materialDiffs
+                                  .map((d) => `${d.path}: ${d.approvedVersion} → ${d.currentVersion}`)
+                                  .join("；")}）`
+                              : "";
+                          setCardErrors((prev) => ({
+                            ...prev,
+                            [card.cardId]: `${outcome.message}${diffHint}`,
+                          }));
+                          return;
+                        }
+                        if (!outcome.acquired && outcome.code === "already_claimed") {
+                          void reloadCards();
+                          return;
+                        }
+                        const selectedMaterials = editedProposal.materials
+                          .filter((m) => m.selected)
+                          .map((m) => m.path)
+                          .filter(Boolean);
+                        const updatedCard: MainChatActionCardDto = {
+                          ...card,
+                          proposedChanges: editedProposal.question,
+                          payload: {
+                            ...(card.payload ?? {}),
+                            revision: editedProposal.revision,
+                            seats: editedProposal.seats,
+                            materials: selectedMaterials,
+                            access: editedProposal.accessScope,
+                            operationId: outcome.association?.operationId ?? null,
+                            reviewId: outcome.association?.reviewId ?? null,
+                          },
+                        };
+                        return handleExecuteCard(updatedCard);
+                      })
+                      .catch((err) => {
+                        setCardErrors((prev) => ({
+                          ...prev,
+                          [card.cardId]: err instanceof Error ? err.message : String(err),
+                        }));
+                      })
+                      .finally(() => {
+                        if (!unmountedRef.current) {
+                          setBusyCardIds((prev) => {
+                            const next = new Set(prev);
+                            next.delete(card.cardId);
+                            return next;
+                          });
+                        }
+                      });
                   }}
                 />
               );

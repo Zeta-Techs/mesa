@@ -1547,6 +1547,8 @@ pub fn run() {
             desk_broker::review::independent_review_advance_stage,
             desk_broker::review::independent_review_save_outcome,
             desk_broker::review::independent_review_check_forward,
+            desk_broker::review_launch_guard::independent_review_claim_and_launch,
+            desk_broker::review_launch_guard::independent_review_lookup_association,
             review_writeback::independent_review_preview_writeback,
             review_writeback::independent_review_apply_writeback,
             unified_delivery::unified_delivery_send,

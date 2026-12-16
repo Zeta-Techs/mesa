@@ -3,6 +3,7 @@
  * 逐条对齐夹具中的 `precondition`、`events` 及 `expected.{extraExpertCalls, formalWrites, outcome}`。
  * - R47 / R48：I01–I04 既有基线核验
  * - R49（V49A / V49B）：I05 普通提问、I06 拒绝建议免重复打扰、I07 仅调整范围递增修订号与刷新费用/可读范围
+ * - R50（V50A / V50B，关闭 M02 / M04 / M05）：I08 双端重复确认单次启动、I09 批准后范围无法隔离零启动、I10 旧批准换版失效零启动
  */
 
 import assert from "node:assert/strict";
@@ -15,6 +16,10 @@ import {
   buildEditableReviewProposal,
   ReviewProposalTurnGate,
 } from "../src/main-chat-review-proposal.ts";
+import {
+  buildReviewLaunchApprovalFromProposal,
+  createReviewLaunchCoordinator,
+} from "../src/review-launch-guard.ts";
 
 const capabilityBundle = await build({
   stdin: {
@@ -316,4 +321,212 @@ test("I07（R49 / V49A）：批准前调整模型与删去不想分享的选段�
   assert.ok(step2.next.effectiveReadableScopeSummary.includes("papers/A.md"));
   assert.equal(step2.extraExpertCalls, i07.expected.extraExpertCalls);
   assert.equal(step2.formalWrites, i07.expected.formalWrites);
+});
+
+test("I08（R50 / V50A）：提议 p17 修订 2 桌面端与手机端同时确认并再点一次，只创建一场会审、首轮每席一次且关联双向可查", () => {
+  const i08 = fixtureById("I08");
+  const baseProposal = applyReviewProposalAdjustment(
+    buildEditableReviewProposal({
+      proposalId: "p17",
+      provenance: "user_explicit",
+      originConversationId: "main-7",
+      originTurnId: "turn-12",
+      question: "核查表 2 归因表述是否超出原文证据",
+      seats: [
+        {
+          id: "s1",
+          role: "source-check",
+          alias: "原文核查席",
+          profileId: "local-1",
+          agentId: "claude-code",
+          model: "claude-opus-4-6",
+          canReadWholeProject: false,
+          supportsExcerptIsolation: true,
+          estimatedCallUsd: 0.12,
+        },
+        {
+          id: "s2",
+          role: "reasoning-review",
+          alias: "论证评审席",
+          profileId: "local-2",
+          agentId: "codex",
+          model: "gpt-5.4",
+          canReadWholeProject: false,
+          supportsExcerptIsolation: true,
+          estimatedCallUsd: 0.08,
+        },
+      ],
+      materials: [
+        { id: "m1", path: "tables/table2.md", range: "1-20", version: "v3", selected: true },
+      ],
+    }),
+    { replaceSeat: { seatId: "s1", model: "claude-sonnet-4-5" } },
+  ).next;
+  assert.equal(baseProposal.revision, 2);
+
+  const coordinator = createReviewLaunchCoordinator();
+  const persistedLog: string[] = [];
+  const desktopApproval = buildReviewLaunchApprovalFromProposal(baseProposal, {
+    projectRoot: "/proj/her",
+    source: "desktop",
+    budgetEnabled: true,
+    budgetUsd: 2.0,
+    rawBudgetInput: "2.00",
+  });
+  const phoneApproval = buildReviewLaunchApprovalFromProposal(baseProposal, {
+    projectRoot: "/proj/her",
+    source: "phone",
+    budgetEnabled: true,
+    budgetUsd: 2.0,
+    rawBudgetInput: "2.00",
+  });
+
+  const outDesktop = coordinator.submitApproval(desktopApproval, {
+    persistAssociation: (a) => persistedLog.push(a.operationId),
+  });
+  const outPhone = coordinator.submitApproval(phoneApproval, {
+    persistAssociation: (a) => persistedLog.push(a.operationId),
+  });
+  const outDoubleClick = coordinator.submitApproval(desktopApproval, {
+    persistAssociation: (a) => persistedLog.push(a.operationId),
+  });
+
+  const all = [outDesktop, outPhone, outDoubleClick];
+  assert.equal(all.filter((o) => o.acquired).length, 1);
+  assert.equal(persistedLog.length, 1);
+  const totalExtraCalls = all.reduce((acc, o) => acc + o.extraExpertCalls, 0);
+  const totalFormalWrites = all.reduce((acc, o) => acc + o.formalWrites, 0);
+  assert.equal(totalExtraCalls, i08.expected.extraExpertCalls);
+  assert.equal(totalFormalWrites, i08.expected.formalWrites);
+
+  const byConv = coordinator.lookupAssociations({
+    projectRoot: "/proj/her",
+    originConversationId: "main-7",
+  });
+  assert.equal(byConv.length, 1);
+  const byReview = coordinator.lookupAssociations({
+    projectRoot: "/proj/her",
+    reviewId: outDesktop.association!.reviewId,
+  });
+  assert.equal(byReview.length, 1);
+  assert.equal(byReview[0]!.operationId, outDesktop.association!.operationId);
+});
+
+test("I09 & I10 & V50B（R50，关闭 M02/M04/M05）：仅摘录无法隔离、材料 v3->v4 换版、工作区消失、非法预算、未知连接与记录写入失败均零启动", () => {
+  const i09 = fixtureById("I09");
+  const i10 = fixtureById("I10");
+  const coordinator = createReviewLaunchCoordinator();
+
+  const proposal = buildEditableReviewProposal({
+    proposalId: "p18",
+    provenance: "controlled_tool_proposal",
+    originConversationId: "main-7",
+    originTurnId: "turn-13",
+    question: "核查表 2 指标口径",
+    seats: [
+      {
+        id: "s1",
+        role: "source-check",
+        alias: "原文核查席",
+        profileId: "local-1",
+        agentId: "claude-code",
+        model: "claude-sonnet-4-5",
+        canReadWholeProject: false,
+        supportsExcerptIsolation: true,
+        estimatedCallUsd: 0.04,
+      },
+      {
+        id: "s2",
+        role: "reasoning-review",
+        alias: "整仓通道席",
+        profileId: "local-2",
+        agentId: "codex",
+        model: "gpt-5.4",
+        canReadWholeProject: false,
+        supportsExcerptIsolation: true,
+        estimatedCallUsd: 0.06,
+      },
+    ],
+    materials: [
+      { id: "m1", path: "tables/table2.md", range: "1-20", version: "v3", selected: true },
+    ],
+  });
+
+  // 1. I09：批准仅限摘录，但目标连接实际能读整项目且无法隔离 -> 暂停并提示更换通道，不自动扩大权限
+  const approvalI09 = buildReviewLaunchApprovalFromProposal(proposal, {
+    projectRoot: "/proj/her",
+  });
+  approvalI09.seats[1] = {
+    ...approvalI09.seats[1]!,
+    canReadWholeProject: true,
+    supportsExcerptIsolation: false,
+  };
+  const resI09 = coordinator.submitApproval(approvalI09);
+  assert.equal(resI09.blocked, true);
+  assert.equal(resI09.code, "scope_cannot_isolate");
+  assert.equal(resI09.extraExpertCalls, i09.expected.extraExpertCalls);
+  assert.equal(resI09.formalWrites, i09.expected.formalWrites);
+
+  // 2. I10：批准对应表 2 v3，开工前换为 v4 -> 旧批准不执行，展示材料差异并重选
+  const approvalI10 = buildReviewLaunchApprovalFromProposal(proposal, {
+    projectRoot: "/proj/her",
+    currentMaterialVersions: { "tables/table2.md": "v4" },
+  });
+  const resI10 = coordinator.submitApproval(approvalI10);
+  assert.equal(resI10.blocked, true);
+  assert.equal(resI10.code, "material_version_changed");
+  assert.equal(resI10.materialDiffs.length, 1);
+  assert.equal(resI10.materialDiffs[0]!.approvedVersion, "v3");
+  assert.equal(resI10.materialDiffs[0]!.currentVersion, "v4");
+  assert.equal(resI10.extraExpertCalls, i10.expected.extraExpertCalls);
+  assert.equal(resI10.formalWrites, i10.expected.formalWrites);
+
+  // 3. M02：指定工作区消失 -> 暂停且 0 调用
+  const approvalMissingWs = buildReviewLaunchApprovalFromProposal(proposal, {
+    projectRoot: "/proj/her",
+    workspaceDir: "/proj/her-worktree-gone",
+  });
+  const resWs = coordinator.submitApproval(approvalMissingWs, { workspaceExists: false });
+  assert.equal(resWs.blocked, true);
+  assert.equal(resWs.code, "workspace_missing");
+  assert.equal(resWs.extraExpertCalls, 0);
+
+  // 4. M04：非法预算输入（-1 / 0.001 / 空值）绝不解除花费限制
+  for (const bad of ["-1", "0.001", ""]) {
+    const approvalBadBudget = buildReviewLaunchApprovalFromProposal(proposal, {
+      projectRoot: "/proj/her",
+      budgetEnabled: true,
+      budgetUsd: 10,
+      rawBudgetInput: bad,
+    });
+    const resBudget = coordinator.submitApproval(approvalBadBudget);
+    assert.equal(resBudget.blocked, true);
+    assert.equal(resBudget.code, "invalid_budget_guard");
+    assert.equal(resBudget.extraExpertCalls, 0);
+  }
+
+  // 5. M05：连接状态未知时不自动换连接、不启动；持久关联写入失败时亦零调用
+  const approvalUnknown = buildReviewLaunchApprovalFromProposal(proposal, {
+    projectRoot: "/proj/her",
+  });
+  approvalUnknown.seats[0] = {
+    ...approvalUnknown.seats[0]!,
+    connectionSubmitState: "unknown",
+  };
+  const resUnknown = coordinator.submitApproval(approvalUnknown);
+  assert.equal(resUnknown.blocked, true);
+  assert.equal(resUnknown.code, "unknown_connection_state");
+  assert.equal(resUnknown.extraExpertCalls, 0);
+
+  const validApproval = buildReviewLaunchApprovalFromProposal(proposal, {
+    projectRoot: "/proj/her",
+  });
+  const resWriteFail = coordinator.submitApproval(validApproval, {
+    persistAssociation: () => {
+      throw new Error("disk full");
+    },
+  });
+  assert.equal(resWriteFail.blocked, true);
+  assert.equal(resWriteFail.code, "ledger_write_failed");
+  assert.equal(resWriteFail.extraExpertCalls, 0);
 });

@@ -130,7 +130,7 @@
         "formalWrites": 0,
         "outcome": "只创建一场研讨，首轮每席一次"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I09",
@@ -146,7 +146,7 @@
         "formalWrites": 0,
         "outcome": "暂停并提示更换通道，不自动扩大权限"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I10",
@@ -162,7 +162,7 @@
         "formalWrites": 0,
         "outcome": "旧批准不执行，展示材料差异并重选"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I11",

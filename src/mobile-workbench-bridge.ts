@@ -15,13 +15,46 @@ import { resolveTurnParts } from "./project-assistant";
 import { desktopOnlyNote, opAllowed } from "./assistant-ops";
 import { dispatchWorkOrder } from "./assistant-dispatch";
 import { executeClaimedWorkOrderDispatch } from "./assistant-dispatch-claim";
+import {
+  claimAndPrepareIndependentReviewLaunch,
+  createReviewLaunchCoordinator,
+  type ReviewLaunchApprovalInputDto,
+} from "./review-launch-guard";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { ProjectConfigReadDto, ProjectDto } from "./types";
+
+const mobileBridgeReviewCoordinator = createReviewLaunchCoordinator();
 
 interface MobileDispatchEvent {
   reqId: string;
   projectRoot: string;
   turnAt: string;
+}
+
+interface MobileReviewConfirmEvent {
+  reqId: string;
+  approval: ReviewLaunchApprovalInputDto;
+}
+
+async function handleMobileReviewConfirmRequest(
+  payload: MobileReviewConfirmEvent,
+): Promise<{ ok: boolean; message: string }> {
+  if (!opAllowed("dispatch", "phone")) {
+    return { ok: false, message: desktopOnlyNote("启动独立会审") };
+  }
+  const approval: ReviewLaunchApprovalInputDto = {
+    ...payload.approval,
+    source: "phone",
+  };
+  const outcome = await claimAndPrepareIndependentReviewLaunch(approval);
+  if (!outcome.blocked && outcome.acquired) {
+    mobileBridgeReviewCoordinator.submitApproval(approval);
+    useAppStore.getState().bumpAssistantEchoTick();
+  }
+  return {
+    ok: !outcome.blocked,
+    message: outcome.message,
+  };
 }
 
 async function handleMobileDispatchRequest(
@@ -99,6 +132,30 @@ export async function startMobileWorkbenchBridge(): Promise<() => void> {
       );
   });
   unsubs.push(offDispatch);
+
+  const offReviewConfirm = await listen<MobileReviewConfirmEvent>(
+    "mobile-workbench-review-confirm",
+    (ev) => {
+      const payload = ev.payload;
+      if (!payload?.reqId || !payload.approval) return;
+      void handleMobileReviewConfirmRequest(payload)
+        .then((res) =>
+          invoke("mobile_workbench_bridge_reply", {
+            reqId: payload.reqId,
+            ok: res.ok,
+            message: res.message,
+          }).catch(() => {}),
+        )
+        .catch((err) =>
+          invoke("mobile_workbench_bridge_reply", {
+            reqId: payload.reqId,
+            ok: false,
+            message: String(err),
+          }).catch(() => {}),
+        );
+    },
+  );
+  unsubs.push(offReviewConfirm);
 
   return () => {
     for (const off of unsubs) off();

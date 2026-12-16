@@ -299,7 +299,7 @@ pub(crate) fn resolve_project_root(project_root: &str) -> Result<PathBuf, String
     Ok(root)
 }
 
-fn ensure_no_symlink_along(root: &Path, relative: &str) -> Result<(), String> {
+pub(super) fn ensure_no_symlink_along(root: &Path, relative: &str) -> Result<(), String> {
     let mut path = root.to_path_buf();
     for part in Path::new(relative).components() {
         if matches!(part, Component::ParentDir) {
@@ -731,6 +731,13 @@ pub fn derive_outcome_from_ledger(
 pub fn create_independent_review_at(
     input: IndependentReviewCreateInputDto,
 ) -> Result<IndependentReviewRecordDto, String> {
+    create_independent_review_with_id_at(input, None)
+}
+
+pub(crate) fn create_independent_review_with_id_at(
+    input: IndependentReviewCreateInputDto,
+    explicit_review_id: Option<String>,
+) -> Result<IndependentReviewRecordDto, String> {
     let root = resolve_project_root(&input.project_root)?;
     let root_str = root.to_string_lossy().into_owned();
     let question = input.question.trim();
@@ -777,7 +784,12 @@ pub fn create_independent_review_at(
         .collect();
     let single_vendor_warning = distinct_vendors.len() < 2;
 
-    let review_id = format!("rev-{}", uuid::Uuid::new_v4().simple());
+    let review_id = explicit_review_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("rev-{}", uuid::Uuid::new_v4().simple()));
     let desk_id = input
         .desk_id
         .as_deref()
