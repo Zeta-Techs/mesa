@@ -4,8 +4,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
-  Eye,
-  EyeOff,
   FilePlus,
   FolderClosed,
   FolderOpen,
@@ -50,10 +48,16 @@ import {
   type SaveAsTargetSeed,
 } from "./FileMaterialModal";
 import {
+  buildCompactFileTreeMenuItems,
   buildFileTreeContextMenuItems,
   ExternalLinksTreeSection,
   loadProjectExternalLinks,
 } from "./ExternalLinksTreeSection";
+import {
+  PathMoveFollowupBanner,
+  PathMoveImpactModal,
+  usePathMoveController,
+} from "./PathMoveImpactModal";
 
 export interface SearchResultDto {
   path: string;
@@ -678,23 +682,27 @@ function FileTree({
     reloadExternal(root);
   };
 
+  const pathMove = usePathMoveController({
+    root,
+    isWindows: IS_WINDOWS,
+    onApplied: ({ opKind, oldPath, newPath, isDir }) => {
+      onPathMutated?.({ kind: opKind, oldPath, newPath, isDir });
+      reloadAll();
+    },
+  });
+
   async function submitNameDraft() {
     const d = nameDraft;
     setNameDraft(null);
     if (!d || !d.value.trim()) return;
     try {
-      const made = await submitNameDraftCmd(d, root);
       if (d.kind === "rename") {
-        onPathMutated?.({
-          kind: "rename",
-          oldPath: d.path,
-          newPath: made,
-          isDir: Boolean(d.isDir),
-        });
-      } else {
-        setExpanded((prev) => new Set(prev).add(d.dir));
-        if (!cacheRef.current[d.dir]) void load(d.dir);
+        await pathMove.requestRename(d.path, d.value.trim(), Boolean(d.isDir));
+        return;
       }
+      const made = await submitNameDraftCmd(d, root);
+      setExpanded((prev) => new Set(prev).add(d.dir));
+      if (!cacheRef.current[d.dir]) void load(d.dir);
       reloadAll();
       // 新建的文件直接在右边打开
       if (d.kind === "file") onOpenFile(made, basenameOf(made), root, []);
@@ -871,32 +879,17 @@ function FileTree({
               y={compactMenu.y}
               alignRight
               onClose={() => setCompactMenu(null)}
-              items={[
-                {
-                  label: "新建文件或文件夹…",
-                  icon: FilePlus,
-                  onSelect: () => {
-                    setCreateSeed(null);
-                    setCreateModalDir(root);
-                  },
+              items={buildCompactFileTreeMenuItems({
+                root,
+                showHidden,
+                onShowHidden,
+                onOpenCreateModal: () => {
+                  setCreateSeed(null);
+                  setCreateModalDir(root);
                 },
-                {
-                  label: "导入资料…",
-                  icon: Upload,
-                  onSelect: () => setImportModalDir(root),
-                },
-                {
-                  label: "快速新建文件夹",
-                  icon: FolderPlus,
-                  onSelect: () => startNameDraft({ kind: "folder", dir: root, value: "" }),
-                },
-                ...(onShowHidden
-                  ? [
-                      { separator: true as const },
-                      { label: showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件", icon: showHidden ? EyeOff : Eye, onSelect: () => onShowHidden(!showHidden) },
-                    ]
-                  : []),
-              ]}
+                onOpenImportModal: () => setImportModalDir(root),
+                onStartFolderDraft: () => startNameDraft({ kind: "folder", dir: root, value: "" }),
+              })}
             />
           )}
         </div>
@@ -997,6 +990,12 @@ function FileTree({
           </button>
         </div>
       )}
+      <PathMoveFollowupBanner
+        receipt={pathMove.moveReceipt}
+        root={root}
+        onLocateFile={(absPath) => onOpenFile(absPath, basenameOf(absPath), root, [])}
+        onDismiss={() => pathMove.setMoveReceipt(null)}
+      />
       {error && (
         <div className="mx-2 my-1 shrink-0 rounded-lg border border-field ccode-well px-2.5 py-2 text-xs">
           <p className="text-warn-text">{error}</p>
@@ -1125,11 +1124,21 @@ function FileTree({
             onAttachToChat,
             onOpenReader,
             onPathMutated,
+            onRequestMove: (p, isDir) => {
+              void pathMove.requestPickAndMove(p, isDir).catch((e) => setError(String(e)));
+            },
             onReloadAll: reloadAll,
             onError: setError,
           })}
         />
       )}
+
+      <PathMoveImpactModal
+        pending={pathMove.pendingMove}
+        root={root}
+        onClose={() => pathMove.setPendingMove(null)}
+        onCompleted={pathMove.completeConfirmedMove}
+      />
 
       <CreateOrSaveAsFileModal
         open={createModalDir !== null || saveAsModalSeed !== null}

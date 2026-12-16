@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Copy,
   CopyPlus,
+  Eye,
+  EyeOff,
   FilePlus,
   Folder,
   FolderInput,
@@ -361,6 +363,7 @@ export function buildFileTreeContextMenuItems(opts: {
     newPath?: string;
     isDir: boolean;
   }) => void;
+  onRequestMove?: (path: string, isDir: boolean) => void;
   onReloadAll: () => void;
   onError: (msg: string) => void;
 }): ContextMenuItem[] {
@@ -377,6 +380,7 @@ export function buildFileTreeContextMenuItems(opts: {
     onAttachToChat,
     onOpenReader,
     onPathMutated,
+    onRequestMove,
     onReloadAll,
     onError,
   } = opts;
@@ -462,6 +466,10 @@ export function buildFileTreeContextMenuItems(opts: {
             label: "移动到…",
             icon: FolderInput,
             onSelect: () => {
+              if (onRequestMove) {
+                onRequestMove(menu.path, menu.isDir);
+                return;
+              }
               void pickAndMove(menu.path, root, IS_WINDOWS).then(
                 (to) => {
                   if (!to) return;
@@ -529,6 +537,44 @@ export function buildFileTreeContextMenuItems(opts: {
                 onError(String(e));
               }
             },
+          },
+        ]
+      : []),
+  ];
+}
+
+export function buildCompactFileTreeMenuItems(opts: {
+  root: string;
+  showHidden: boolean;
+  onShowHidden?: (next: boolean) => void;
+  onOpenCreateModal: () => void;
+  onOpenImportModal: () => void;
+  onStartFolderDraft: () => void;
+}): ContextMenuItem[] {
+  const { root: _root, showHidden, onShowHidden, onOpenCreateModal, onOpenImportModal, onStartFolderDraft } = opts;
+  return [
+    {
+      label: "新建文件或文件夹…",
+      icon: FilePlus,
+      onSelect: onOpenCreateModal,
+    },
+    {
+      label: "导入资料…",
+      icon: Upload,
+      onSelect: onOpenImportModal,
+    },
+    {
+      label: "快速新建文件夹",
+      icon: FolderPlus,
+      onSelect: onStartFolderDraft,
+    },
+    ...(onShowHidden
+      ? [
+          { separator: true as const },
+          {
+            label: showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件",
+            icon: showHidden ? EyeOff : Eye,
+            onSelect: () => onShowHidden(!showHidden),
           },
         ]
       : []),

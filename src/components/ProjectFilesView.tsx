@@ -108,7 +108,6 @@ import {
   duplicatePath,
   importDropped,
   nameDraftPrompt,
-  pickAndMove,
   pickMoveTarget,
   stemSelection,
   submitNameDraft as submitNameDraftCmd,
@@ -120,6 +119,11 @@ import {
   type SaveAsTargetSeed,
 } from "./FileMaterialModal";
 import { loadProjectExternalLinks } from "./ExternalLinksTreeSection";
+import {
+  PathMoveFollowupBanner,
+  PathMoveImpactModal,
+  usePathMoveController,
+} from "./PathMoveImpactModal";
 
 type EntryCache = Record<string, DirEntryDto[]>;
 
@@ -1196,6 +1200,26 @@ export default function ProjectFilesView({
     }
   }
 
+  const pathMove = usePathMoveController({
+    root: projectPath,
+    isWindows: IS_WINDOWS,
+    onApplied: ({ oldPath, newPath }) => {
+      forgetPath(oldPath);
+      followCompare(oldPath, newPath);
+      if (
+        preview &&
+        (samePath(preview.path, oldPath, IS_WINDOWS) || pathWithin(preview.path, oldPath, IS_WINDOWS))
+      ) {
+        followMoved(preview.path, oldPath, newPath);
+      }
+      const destParent = parentDir(newPath);
+      if (destParent && pathWithin(destParent, projectPath, IS_WINDOWS)) {
+        setExpanded((prev) => new Set(prev).add(destParent));
+      }
+      refresh();
+    },
+  });
+
   /** 提交顶上的名字输入：新建文件夹 / 新建文件 / 重命名 */
   async function submitNameDraft() {
     const d = nameDraft;
@@ -1209,17 +1233,14 @@ export default function ProjectFilesView({
           (samePath(preview.path, d.path, IS_WINDOWS) || pathWithin(preview.path, d.path, IS_WINDOWS));
         // 改的是正在预览（或它所在文件夹）的文件：先过未保存确认，改完预览跟到新路径
         if (renamingPreview && !(await confirmLoseDirty())) return;
-        const next = await submitNameDraftCmd(d, projectPath);
-        forgetPath(d.path);
-        followCompare(d.path, next);
-        if (renamingPreview && preview) followMoved(preview.path, d.path, next);
-      } else {
-        const created = await submitNameDraftCmd(d, projectPath);
-        // 新东西落在被右键的目录里：展开它才看得见；新建的文件直接打开
-        setExpanded((prev) => new Set(prev).add(d.dir));
-        if (d.kind === "file" && (await confirmLoseDirty())) {
-          applyPreview(asFileEntry({ path: created, name: baseName(created) }));
-        }
+        await pathMove.requestRename(d.path, d.value.trim(), menuIsDirRef.current);
+        return;
+      }
+      const created = await submitNameDraftCmd(d, projectPath);
+      // 新东西落在被右键的目录里：展开它才看得见；新建的文件直接打开
+      setExpanded((prev) => new Set(prev).add(d.dir));
+      if (d.kind === "file" && (await confirmLoseDirty())) {
+        applyPreview(asFileEntry({ path: created, name: baseName(created) }));
       }
       refresh();
     } catch (reason) {
@@ -1296,12 +1317,7 @@ export default function ProjectFilesView({
       preview && (samePath(preview.path, m.path, IS_WINDOWS) || pathWithin(preview.path, m.path, IS_WINDOWS));
     if (affectsPreview && !(await confirmLoseDirty())) return;
     try {
-      const next = await pickAndMove(m.path, projectPath, IS_WINDOWS);
-      if (!next) return;
-      forgetPath(m.path);
-      followCompare(m.path, next);
-      if (affectsPreview && preview) followMoved(preview.path, m.path, next);
-      refresh();
+      await pathMove.requestPickAndMove(m.path, m.isDir);
     } catch (reason) {
       onError(`移动失败：${String(reason)}`);
     }
@@ -2276,6 +2292,15 @@ export default function ProjectFilesView({
                 />
               </div>
             )}
+            <PathMoveFollowupBanner
+              receipt={pathMove.moveReceipt}
+              root={projectPath}
+              onLocateFile={(absPath) => {
+                void locateInTree(absPath);
+                void openPath(absPath);
+              }}
+              onDismiss={() => pathMove.setMoveReceipt(null)}
+            />
             {truncDir && (
               <p
                 className="truncate px-1 text-micro text-warn-text"
@@ -2681,6 +2706,12 @@ export default function ProjectFilesView({
           ]}
         />
       )}
+      <PathMoveImpactModal
+        pending={pathMove.pendingMove}
+        root={projectPath}
+        onClose={() => pathMove.setPendingMove(null)}
+        onCompleted={pathMove.completeConfirmedMove}
+      />
       <CreateOrSaveAsFileModal
         open={createModalDir !== null || saveAsModalSeed !== null}
         mode={saveAsModalSeed ? "save_as" : "create"}

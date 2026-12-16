@@ -439,6 +439,7 @@ components/ImageVersionCompare.tsx # 冻结图片只读双栏对照：两图共�
 components/FileTree.tsx      # 聊天文件树与共享节点；承载新建、另存、资料导入与外部只读引用分组；FileSelectionTree 用同一节点呈现版本清单目录树（包含已删除文件路径），只选择不读写真实目录、不挂文件操作菜单
   components/FileMaterialModal.tsx # 右栏与项目文件视图共用的新建/从对话创建/另存为弹窗与资料导入弹窗（复制进项目 / 引用原位置 / 只用于本次提问 + 逐项回执与仅重试失败项 + Zotero/待获取清单入口复用）（tests/project-files-ui.test.ts）
   components/ExternalLinksTreeSection.tsx # 右栏与项目文件视图共用的外部只读引用分组（引用/断链状态、重定位、安全解除引用）与右键菜单构建（tests/project-files-ui.test.ts）
+  components/PathMoveImpactModal.tsx # 重命名与移动前的链接影响预览弹窗、行内关联复核定位横幅（PathMoveFollowupBanner）、四种版本覆盖范围说明卡（VersionScopeSummaryCard）与共用控制器（usePathMoveController）（tests/file-versions-ui.test.ts）
 components/ProjectFilePreview.tsx  # 项目文件预览按类型分流；版本入口原位切换 FileVersionsPanel，未保存编辑先确认，历史预览传只读原因且不嵌套版本操作，hideReadOnlyToolbar 交文本预览隐藏重复标题栏
 components/FilePreviewEditor.tsx  # 文件阅读与Monaco编辑；版本宿主可用 hideReadOnlyToolbar 隐藏只读阅读态工具栏，保留正文、目录和查找快捷键，可编辑预览不受影响
 components/ResearchDecisionFields.tsx  # 开工弹层「你的决定」决策字段（KickoffConfirmDialog）：逐项选状态再写一句范围，经 setDecisionAnswer 写回任务书文本（解析/格式化与 step-decisions.ts 同一出处）；证据版本变了旧 approve/prepare 标过期不沿用（tests/research-panels.test.ts）
@@ -1114,6 +1115,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
   office-convert.ts          # LibreOffice 转换器探测（进程内只问一次）/ 转 PDF / docxDroppedSummary（tests/office-convert.test.ts）
   file-ops.ts                # 文件页 / 文件树文件操作：名字输入行（新建文件 / 文件夹 / 重命名）、复制一份、移动到…（系统选文件夹）、拖入复制与落点判定（tests/file-ops.test.ts）
   file-material-ops.ts       # 右栏新建与资料导入纯逻辑：伪二进制扩展名黑名单校验（与 fs_tree/material_ops.rs 镜像）、对话 HTML/Markdown 表格转标准 CSV、仅重试失败项筛选、来源统计与跨面板新建事件总线（tests/project-files-ui.test.ts）
+  version-scope.ts           # 文件版本与路径移动影响纯逻辑及 DTO（R08）：编辑器撤销 / 文件版本留存 / 整轮对话检查点 / Git 提交历史四种机制的实际覆盖边界、工作区候选写回说明、忙碌写者错误判定与移动影响确认判定（tests/file-versions-ui.test.ts）
   file-watch.ts              # 预览跟随磁盘变化：fileStamp（file_stamp 大小+修改时间）/ stampKey / useFileVersion（watch_file 单文件监听，改一次加一）（tests/file-watch.test.ts）
 file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用）：previewSaveCompletion 保存期间继续输入只更新磁盘基线、dirty 按当前内容重算（后输入不得标成已保存）；非 UTF-8 认出的编码（GBK/Big5/UTF-16LE…）保存按它写回，encodingLabel 给人话名（gb18030/GBK 都叫 GBK）（tests/file-preview.test.ts）
   image-view.ts              # 图片预览纯计算：imageFitScale（适应窗口，小图不放大）/ formatBytes（tests/image-view.test.ts）
@@ -2496,6 +2498,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # read_file_preview 非 UTF-8 用 chardetng 认编码（UTF-16 认 BOM），save_file_preview 按 encoding 写回、表示不了的字拒绝；台账通道不认编码
                              # watch_file：单文件监听（非递归盯所在文件夹、只认这个文件名，300ms 防抖），预览跟随磁盘变化
   fs_tree/material_ops.rs    # 右栏文件新建、另存、资料导入与外链巡检（R07）：伪二进制空白新建与跨后缀伪装拦截（fs_create_file_with_content / fs_save_as_file）、导入前来源与内容哈希预检（fs_inspect_import_sources）、复制/只读引用批量执行与逐项回执（fs_execute_material_import）、外部引用可达性检测与断链重定位/安全解除引用（fs_inspect_external_links / project_relocate_resource / project_unlink_resource，全程零修改原文件）
+  fs_tree/move_impact.rs     # 文件或目录重命名/移动前的关联引用影响预检与安全同步改写（R08）：活动可写运行/长作业检测、启用定时计划扫描、.ccode/project.toml 资源与步骤输入引用更新、Markdown/Quarto 非围栏相对链接确定性重写（保留 #anchor 与 ?query）及脚本/围栏待人工复核定位列表（fs_inspect_path_move_impact / fs_apply_move_with_rewrites）
   docx_comments.rs           # 导师 / 合作者意见回流（2026-11-07）：docx_comments_import 从 .docx 抽批注（批注人、日期、文字、被批注原文）写意见清单进步骤工作副本，
                              #   只读源文件、不经 AI、同名不覆盖；render_sheet 表头与 step-loop.ts commentReworkDrafts 是契约（tests 在文件内）
   office_view.rs             # Office 预览补强：docx_features（mammoth 丢掉的公式 / 修订 / 批注 / 页眉页脚计数）、slides_outline（pptx 逐页大纲）、

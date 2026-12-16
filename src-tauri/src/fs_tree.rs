@@ -362,6 +362,7 @@ fn save_file_preview_sync(
 
 /// 保存必须携带读取时的版本；已截断、外链、编码不支持或磁盘已变更一律拒绝。
 /// encoding = 读到的非 UTF-8 编码（GBK 等）时按它写回，表示不了的字符拒绝；None / UTF-8 照旧写 UTF-8
+#[cfg(test)]
 fn save_file_preview_encoded_sync(
     path: &str,
     root: &str,
@@ -369,8 +370,36 @@ fn save_file_preview_encoded_sync(
     expected_revision: &str,
     encoding: Option<&str>,
 ) -> Result<String, String> {
+    save_file_preview_with_busy_sync(
+        path,
+        root,
+        text,
+        expected_revision,
+        encoding,
+        false,
+        None,
+    )
+}
+
+pub(crate) fn save_file_preview_with_busy_sync(
+    path: &str,
+    root: &str,
+    text: &str,
+    expected_revision: &str,
+    encoding: Option<&str>,
+    allow_while_writer_busy: bool,
+    busy_override: Option<bool>,
+) -> Result<String, String> {
     if text.len() > PREVIEW_CAP {
         return Err("文件超过 256 KB，暂不支持在预览里保存".into());
+    }
+    let root_exp = expand_tilde(root);
+    let writer_busy =
+        busy_override.unwrap_or_else(|| move_impact::detect_active_writer_in_dir(&root_exp));
+    if writer_busy && !allow_while_writer_busy {
+        return Err(
+            "当前目录存在正在运行的可写任务或长作业，为防止双写撞车已暂停直接覆盖。可先另存为新文件，或待写者停止后再保存。".into(),
+        );
     }
     let _guard = PREVIEW_SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _file_guard = crate::storage::config_lock("preview-save")?;
@@ -993,9 +1022,19 @@ pub async fn save_file_preview(
     text: String,
     expected_revision: String,
     encoding: Option<String>,
+    allow_while_writer_busy: Option<bool>,
 ) -> Result<String, String> {
+    let allow_busy = allow_while_writer_busy.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        save_file_preview_encoded_sync(&path, &root, &text, &expected_revision, encoding.as_deref())
+        save_file_preview_with_busy_sync(
+            &path,
+            &root,
+            &text,
+            &expected_revision,
+            encoding.as_deref(),
+            allow_busy,
+            None,
+        )
     })
     .await
     .map_err(|e| format!("保存文件失败: {e}"))?
@@ -3147,20 +3186,35 @@ fn is_protected_str(p: &str) -> bool {
     pn.contains("/.git")
 }
 
-/// 删除走系统回收站（可反悔），不用 remove_* 直删
-fn delete_path_sync(path: &str, root: &str) -> Result<(), String> {
+/// 删除走系统回收站（可反悔），绝不回退或降级为 `fs::remove_file / fs::remove_dir_all` 永久删除。
+pub(crate) fn delete_path_with_trash_fn(
+    path: &str,
+    root: &str,
+    trash_fn: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
     if is_protected_path(path) {
         return Err("系统/重要目录受保护，拒绝删除".into());
     }
     if !lexical_in_root(path, root) {
         return Err("路径超出项目根目录，拒绝删除".into());
     }
-    let root_norm = expand_tilde(root).trim_end_matches('/').to_string();
+    let root_norm = expand_tilde(root).trim_end_matches(['/', '\\']).to_string();
     let p = expand_tilde(path);
-    if p == root_norm {
+    if crate::paths::same_path(&p, &root_norm) {
         return Err("不能删除项目根目录本身".into());
     }
-    trash::delete(expand_tilde(path)).map_err(|e| format!("移入回收站失败: {e}"))
+    let target = std::path::Path::new(&p);
+    if fs::symlink_metadata(target).is_err() {
+        return Err("要删除的文件或文件夹不存在".into());
+    }
+    trash_fn(target)
+        .map_err(|e| format!("移入系统回收站失败（未执行永久删除，原文件已完整保留）: {e}"))
+}
+
+fn delete_path_sync(path: &str, root: &str) -> Result<(), String> {
+    delete_path_with_trash_fn(path, root, |target| {
+        trash::delete(target).map_err(|e| e.to_string())
+    })
 }
 
 #[tauri::command]
@@ -3620,4 +3674,6 @@ mod system_dir_tests {
 }
 
 mod material_ops;
+mod move_impact;
 pub use material_ops::*;
+pub use move_impact::*;

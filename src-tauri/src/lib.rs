@@ -994,6 +994,8 @@ pub fn run() {
             fs_tree::fs_inspect_external_links,
             fs_tree::project_unlink_resource,
             fs_tree::project_relocate_resource,
+            fs_tree::fs_inspect_path_move_impact,
+            fs_tree::fs_apply_move_with_rewrites,
             fs_tree::fs_rename_path,
             fs_tree::fs_move_path,
             fs_tree::fs_duplicate_path,
