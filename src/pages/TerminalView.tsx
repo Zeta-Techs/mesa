@@ -158,6 +158,7 @@ export type {
   TabStatus,
 };
 import { loadProjectContextPack } from "../project-context-load";
+import { createMainChatSessionBinding, extractBoundProjectRootFromReuseKey, transitionMainChatLifecycle } from "../main-chat-capability";
 import { normalizeWorkMode } from "../work-mode";
 import { exitCodeClause, exitCodeSummary, exitToneClass } from "../exit-code";
 import {
@@ -7738,6 +7739,10 @@ export const TerminalView = memo(function TerminalView({
   }
 
   /** 这个目录是已添加的项目：取它开聊附带的项目说明（自动 / 自定义 / 不附带，见项目设置）；不是项目或读不到给空串 */
+  const mainChatBindingRef = useRef(createMainChatSessionBinding({ projectIdentity: null, agentId, profileId }));
+  useEffect(() => {
+    mainChatBindingRef.current = transitionMainChatLifecycle(mainChatBindingRef.current, { type: "switch_connection", agentId, profileId });
+  }, [agentId, profileId]);
   async function projectPackFor(dir: string): Promise<string> {
     try {
       const list = await invoke<ProjectDto[]>("list_projects");
@@ -7750,6 +7755,7 @@ export const TerminalView = memo(function TerminalView({
         writeReview: false,
         kind: "session",
         reuseKey, agentId, native: nativeModeRef.current,
+        expectedProjectRoot: extractBoundProjectRootFromReuseKey(reuseKey),
       });
     } catch {
       return "";
@@ -7874,6 +7880,8 @@ export const TerminalView = memo(function TerminalView({
     const early = showEarlyBubble(message);
     const res = await launch(undefined, { prompt: firstPrompt, typeDroppedPrompt: true }).finally(endEarlyBubbleLaunch);
     if (!res) {
+      mainChatBindingRef.current = transitionMainChatLifecycle(mainChatBindingRef.current, { type: "first_turn_failed", reason: "launch_failed" });
+      setShowPrompt(false);
       early.retract();
       return { error: launchCancelRef.current ?? "启动 Agent 失败，请切到终端查看详细信息" };
     }
@@ -7884,6 +7892,7 @@ export const TerminalView = memo(function TerminalView({
       // Kimi 没有带首条指令启动的参数：等输入框就绪后照普通消息写进去（与之后每句同一条路）
       if (!mountedRef.current) return { error: null };
       if (ptyIdRef.current !== res.ptyId) {
+        setShowPrompt(false);
         early.retract();
         return { error: "终端已重新启动，这句没有发出，请再发一次" };
       }
@@ -7891,6 +7900,7 @@ export const TerminalView = memo(function TerminalView({
       // 原生模式的 Kimi 首句经通道发（deliverAfterRelaunch 等它连上）；终端模式照旧打进去
       const result = await deliverAfterRelaunch(res.ptyId, firstPrompt);
       if (result.error) {
+        setShowPrompt(false);
         disarmPtyWorking();
         early.retract();
       }

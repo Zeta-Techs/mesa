@@ -15,9 +15,17 @@ import {
 import { acceptedGoalOutputs, isDeclaredTask } from "./project-tasks";
 import { IS_WINDOWS } from "./hotkeys";
 import { classifyMainChatCliMcp } from "./main-chat-actions";
+import { guardCrossProjectContextAttachment } from "./main-chat-capability";
 import { evaluateLockedRulesBudget } from "./project-memory-lifecycle";
 import { isProjectMainKeyFor } from "./quick-chat";
-import type { ProjectConfigReadDto, ProjectStatusDto, RunDto, SkillDto, TaskDto } from "./types";
+import type {
+  KnowledgeForAiDto,
+  ProjectConfigReadDto,
+  ProjectStatusDto,
+  RunDto,
+  SkillDto,
+  TaskDto,
+} from "./types";
 import { openPeerCount } from "./peek";
 
 type PackRequest = {
@@ -39,6 +47,8 @@ type PackRequest = {
   agentId?: string | null;
   /** 当前会话是否启用原生协议模式 */
   native?: boolean;
+  /** 当前会话锁定的项目根路径（R47 · V47B：若目标路径已切往别的项目，立即阻止串带原项目背景） */
+  expectedProjectRoot?: string | null;
 };
 
 /** 读档案卡、顶层目录、长期知识与验收状态，备好拼包的原料（失败时尽量返回能用的短包原料）。 */
@@ -101,9 +111,16 @@ async function gatherPack(input: PackRequest) {
   let accepted: { name: string; outputs: string[]; note?: string }[] = [];
   let openGoals: string[] = [];
   let memory = "";
+  let staleMemoryCount = 0;
   if (isGoal || effectiveSessionMode !== "off") {
     try {
       memory = await invoke<string>("read_project_memory", { path: input.path });
+      const memAi = await invoke<KnowledgeForAiDto>("project_memory_for_ai", {
+        path: input.path,
+      }).catch(() => null);
+      if (memAi && typeof memAi.stale === "number") {
+        staleMemoryCount = memAi.stale;
+      }
     } catch (error) {
       memoryLoadError = String(error);
       if (isGoal) throw new Error(`无法读取项目知识，未启动：${memoryLoadError}`);
@@ -218,6 +235,7 @@ async function gatherPack(input: PackRequest) {
     configLoadError,
     memoryLoadError,
     lockedRulesWarning: lockedRulesBudget.warning,
+    staleMemoryCount,
   };
 }
 
@@ -227,11 +245,34 @@ export interface DetailedProjectContextPack {
   configLoadError: string | null;
   memoryLoadError: string | null;
   lockedRulesWarning: string | null;
+  crossProjectBlocked?: boolean;
+  crossProjectBlockReason?: string | null;
+  staleMemoryCount?: number;
 }
 
 export async function loadProjectContextPackDetailed(
   input: PackRequest,
 ): Promise<DetailedProjectContextPack> {
+  if (!isGoalContextPack(input.kind, input.writeReview)) {
+    const guard = guardCrossProjectContextAttachment({
+      expectedProjectRoot: input.expectedProjectRoot,
+      reuseKey: input.reuseKey,
+      requestedPath: input.path,
+      isWindows: IS_WINDOWS,
+    });
+    if (!guard.allowed) {
+      return {
+        text: "",
+        injectionMode: "off",
+        configLoadError: null,
+        memoryLoadError: null,
+        lockedRulesWarning: null,
+        crossProjectBlocked: true,
+        crossProjectBlockReason: guard.reason,
+        staleMemoryCount: 0,
+      };
+    }
+  }
   const {
     isGoal,
     packInput,
@@ -240,6 +281,7 @@ export async function loadProjectContextPackDetailed(
     configLoadError,
     memoryLoadError,
     lockedRulesWarning,
+    staleMemoryCount,
   } = await gatherPack(input);
   // 对话注入三态：off = 不注入；custom = 按模板（空模板 fail-open 回自动）。
   // goal 包（开工任务书/验收后写入/编程车道目标）不经过这里，保持验收合同行。
@@ -250,6 +292,9 @@ export async function loadProjectContextPackDetailed(
       configLoadError,
       memoryLoadError,
       lockedRulesWarning,
+      crossProjectBlocked: false,
+      crossProjectBlockReason: null,
+      staleMemoryCount,
     };
   }
   const basePack =
@@ -272,6 +317,9 @@ export async function loadProjectContextPackDetailed(
       configLoadError,
       memoryLoadError,
       lockedRulesWarning,
+      crossProjectBlocked: false,
+      crossProjectBlockReason: null,
+      staleMemoryCount,
     };
   }
 
@@ -293,6 +341,9 @@ export async function loadProjectContextPackDetailed(
     configLoadError,
     memoryLoadError,
     lockedRulesWarning,
+    crossProjectBlocked: false,
+    crossProjectBlockReason: null,
+    staleMemoryCount,
   };
 }
 

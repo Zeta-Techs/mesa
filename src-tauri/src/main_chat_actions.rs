@@ -1111,8 +1111,9 @@ pub async fn main_chat_project_context(project_root: String, agent_id: Option<St
             return Err("项目目录不存在".into());
         }
         let agent = agent_id.unwrap_or_default();
-        let acp_active = native.unwrap_or(false) && crate::chat_channel::acp_native_supported(&agent);
-        build_main_chat_progress_context_at(&root, classify_main_chat_cli_mcp(&agent, acp_active).has_mcp())
+        let has_real_mcp =
+            crate::agent_instructions::capability::real_main_chat_mcp_ready(&agent, native.unwrap_or(false));
+        build_main_chat_progress_context_at(&root, has_real_mcp)
     })
     .await
     .map_err(|e| format!("读取主对话项目进展失败: {e}"))?

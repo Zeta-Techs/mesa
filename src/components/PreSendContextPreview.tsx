@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, TriangleAlert, X } from "lucide-react";
 import type { ChatAnnotation } from "../chat-annotations";
@@ -20,6 +20,13 @@ import {
   type AgentInstructionStoreDto,
 } from "../agent-instructions";
 import type { StructuredPreferenceKey } from "../instruction-layering";
+import { IS_WINDOWS } from "../hotkeys";
+import {
+  explainAgentSwitchCapabilityDiff,
+  fetchMainChatRuntimeCapability,
+  type AgentSwitchCapabilityDiff,
+  type MainChatRuntimeCapabilityDto,
+} from "../main-chat-capability";
 import InstructionLayerPreviewCard from "./InstructionLayerPreviewCard";
 
 export default function PreSendContextPreview({
@@ -72,11 +79,32 @@ export default function PreSendContextPreview({
   );
   const [projectSettings, setProjectSettings] = useState<string[]>([]);
   const [ignoredPrefs, setIgnoredPrefs] = useState<StructuredPreferenceKey[]>([]);
+  const [runtimeCap, setRuntimeCap] = useState<MainChatRuntimeCapabilityDto | null>(null);
+  const [switchDiff, setSwitchDiff] = useState<AgentSwitchCapabilityDiff | null>(null);
+  const prevCapRef = useRef<MainChatRuntimeCapabilityDto | null>(null);
 
   const effectiveRoot = projectRoot || cwd;
 
   useEffect(() => {
     if (!open) return;
+    let stale = false;
+    void fetchMainChatRuntimeCapability({
+      projectRoot: effectiveRoot,
+      agentId: agentId || "claude-code",
+      isResumeOrFork: isFirstTurn === false,
+    })
+      .then((dto) => {
+        if (stale) return;
+        const prev = prevCapRef.current;
+        if (prev && prev.agentId !== dto.agentId) {
+          setSwitchDiff(explainAgentSwitchCapabilityDiff(prev, dto, IS_WINDOWS));
+        }
+        prevCapRef.current = dto;
+        setRuntimeCap(dto);
+      })
+      .catch(() => {
+        if (!stale) setRuntimeCap(null);
+      });
     if (!effectiveRoot) {
       setPack(null);
       setMemForAi(null);
@@ -85,12 +113,13 @@ export default function PreSendContextPreview({
       setProjectSettings([]);
       void invoke<AgentInstructionStoreDto>("get_agent_instructions")
         .then((dto) => {
-          if (dto) setInstStore(dto);
+          if (!stale && dto) setInstStore(dto);
         })
         .catch(() => {});
-      return;
+      return () => {
+        stale = true;
+      };
     }
-    let stale = false;
     const projectName = effectiveRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "当前项目";
     void Promise.all([
       loadProjectContextPackDetailed({
@@ -134,7 +163,7 @@ export default function PreSendContextPreview({
     return () => {
       stale = true;
     };
-  }, [open, effectiveRoot, agentId]);
+  }, [open, effectiveRoot, agentId, isFirstTurn]);
 
   if (!open) return null;
 
@@ -193,6 +222,47 @@ export default function PreSendContextPreview({
       </div>
 
       <div className="mt-2 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+        {runtimeCap && (
+          <div
+            data-main-chat-capability-strip="1"
+            className="space-y-1 rounded-md border border-hairline bg-inset/60 p-2 text-micro"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-medium text-l1">
+                真实运行能力 · 指令落点：{runtimeCap.instructionDelivery.modeLabel}
+              </span>
+              <span className="rounded bg-canvas px-1.5 py-0.5 text-l3">
+                隐形分类模型请求：{runtimeCap.classifierModelCalls}
+              </span>
+            </div>
+            <p className="text-l2">
+              <span className="font-medium">内置工具：</span>
+              {runtimeCap.builtinToolLabel}（{runtimeCap.builtinToolDetail}）
+            </p>
+            <p className="text-l2">
+              <span className="font-medium">项目身份与背景：</span>
+              {runtimeCap.projectIdentity
+                ? `${runtimeCap.projectIdentity.projectName}${
+                    runtimeCap.projectIdentity.projectId
+                      ? ` (${runtimeCap.projectIdentity.projectId})`
+                      : ""
+                  }`
+                : "随手聊"}
+              {" · "}
+              {runtimeCap.backgroundDetail}
+            </p>
+            <p className="text-l4">
+              第三方服务端与 CLI 内部隐藏系统提示词不可见；未提供项：{runtimeCap.notProvidedItems.join("；")}
+            </p>
+            {switchDiff && (
+              <p data-agent-switch-diff="1" className="border-t border-hairline pt-1 text-l2">
+                <span className="font-medium">换 Agent 变化：</span>
+                {switchDiff.instructionLayerExplanation}；{switchDiff.toolExplanation}
+              </p>
+            )}
+          </div>
+        )}
+
         {report.truncationsAndWarnings.length > 0 && (
           <div className="space-y-1 rounded-md ccode-well p-2">
             <p className="flex items-center gap-1 font-medium text-warn-text">

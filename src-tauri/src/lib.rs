@@ -1483,6 +1483,7 @@ pub fn run() {
             agent_instructions::layering::queue_task_instruction_supplement,
             agent_instructions::layering::record_instruction_delivery,
             agent_instructions::layering::verify_instruction_delivery_before_retry,
+            agent_instructions::capability::inspect_main_chat_runtime_capability,
             phone_drop::phone_drop_start,
             phone_drop::phone_drop_stop,
             phone_drop::phone_drop_list,

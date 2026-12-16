@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod capability;
 pub mod layering;
 
 pub const KNOWN_INSTRUCTION_AGENTS: [&str; 10] = [
