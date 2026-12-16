@@ -16,6 +16,7 @@ import {
   buildConsultSynthesisMarkdown,
   contrastRows,
   discussCarrySummaryText,
+  evaluateConsultPartialCoverage,
   extractBlindReviewItems,
   formatBlindReviewFixNotes,
   formatBlindReviewLedgerMarkdown,
@@ -612,7 +613,7 @@ export default function ConsultView({
       const existing = await invoke<{ relPath: string; text: string | null; revision?: string | null }>(
         "read_task_draft",
         { projectRoot, stepName },
-      ).catch(() => null);
+      );
       const nextDraft = applyPlanToTaskDraft(existing?.text ?? "", {
         stepName,
         sectionTitle: "方案研讨结论",
@@ -888,13 +889,24 @@ export default function ConsultView({
   const hasLaterStream = stream.length > 0 || liveLater.length > 0;
   const showContrast = revealed && rows.some((r) => r.status !== "pending");
   const hasAnyUpdated = rows.some((r) => r.latest);
+  const partialCoverage = evaluateConsultPartialCoverage(record, running);
   const showPickCheckboxes = (canCarryDiscuss || canReturnNotes) && rowsWithConclusion.length > 1;
   const contrastPanel = showContrast ? (
     <div className={`ccode-well ${hasLaterStream ? "mt-5" : "mt-3"} overflow-hidden rounded-xl border border-hairline`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-strip/50 px-3.5 py-2">
-        <span className="text-xs font-semibold text-l1">
-          {hasAnyUpdated ? "各家最终结论对照" : "各家结论对照"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-l1">
+            {hasAnyUpdated ? "各家最终结论对照" : "各家结论对照"}
+          </span>
+          {partialCoverage.partialBadge && (
+            <span
+              data-consult-partial-badge="1"
+              className="rounded-full border border-warn-bd/60 bg-warn-bg/40 px-2 py-0.5 text-micro font-medium text-warn-text"
+            >
+              {partialCoverage.partialBadge}
+            </span>
+          )}
+        </div>
         <span className="text-micro text-l4">原话照搬 · Mesa 只排对照与核依据，不判谁对</span>
       </div>
       {rows.map((r) => {

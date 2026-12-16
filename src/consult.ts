@@ -987,3 +987,41 @@ export function formatBlindReviewFixNotes(
       return `[盲审 ${it.id} · ${it.sourceExpert}] ${loc}${it.text}（出处：${record.meta.title}）`;
     });
 }
+
+/**
+ * R25 · V25B 核对历史研讨首轮可见覆盖度与单席重试边界：
+ * - 首轮尚有席位在作答时保持未揭晓（`revealed = false`）；
+ * - 揭晓后若仅部分席位（如 1/2）返回有效回复、其余失败/超时/被停，明确标为「部分意见（仅 M/N 家返回）」；
+ * - 单席重试仅包含 `error | timeout | stopped | interrupted` 的成员消息，已成功的席位绝不重复列入。
+ */
+export function evaluateConsultPartialCoverage(
+  record: ConsultRecord,
+  running: readonly Pick<ConsultRunning, "phase" | "member">[],
+): {
+  revealed: boolean;
+  totalMembers: number;
+  succeededCount: number;
+  isPartialOpinion: boolean;
+  partialBadge: string | null;
+  retryableMessageIds: string[];
+} {
+  const revealed = round1Revealed(running);
+  const totalMembers = record.meta.members.length;
+  const r1 = round1Messages(record);
+  const succeededCount = r1.filter((m) => m.status === "ok" && !m.pass).length;
+  const retryableMessageIds = record.messages
+    .filter((m) => m.role === "member" && m.status !== "ok")
+    .map((m) => m.id);
+  const isPartialOpinion =
+    revealed && totalMembers >= 2 && succeededCount > 0 && succeededCount < totalMembers;
+  return {
+    revealed,
+    totalMembers,
+    succeededCount,
+    isPartialOpinion,
+    partialBadge: isPartialOpinion
+      ? `部分意见（仅 ${succeededCount}/${totalMembers} 家返回）`
+      : null,
+    retryableMessageIds,
+  };
+}

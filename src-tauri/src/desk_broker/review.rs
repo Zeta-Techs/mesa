@@ -19,6 +19,10 @@ use super::review_barrier::{
     check_and_record_review_send_barrier, current_active_desk_snapshot, mark_initial_question_dispatched,
     sync_barrier_from_record,
 };
+use super::review_integrity::{
+    derive_hints_from_desk_snapshot, derive_partial_opinion_label, evaluate_blind_review_integrity,
+    sanitize_non_strict_blind_text, BlindReviewIntegrityDto,
+};
 use super::{support::clip_chars, DeskPaneSnapshot};
 use crate::sessions::{self, redact_sensitive_text};
 use serde::{Deserialize, Serialize};
@@ -74,6 +78,10 @@ pub struct ReviewMemberDto {
     pub readonly_locked: bool,
 }
 
+fn default_attempt_one() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewerLedgerEntryDto {
@@ -85,6 +93,8 @@ pub struct ReviewerLedgerEntryDto {
     pub agent_id: String,
     pub model: String,
     pub round: usize,
+    #[serde(default = "default_attempt_one")]
+    pub attempt: u32,
     /// `"pending"` | `"submitted"` | `"late"` | `"absent"`
     pub status: String,
     /// 首次正式提交的评审意见（仅 `status == "submitted"` 时非空，已脱敏）
@@ -150,6 +160,8 @@ pub struct IndependentReviewOutcomeDto {
     pub is_limited_opinion: bool,
     pub can_claim_consensus: bool,
     pub status_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_opinion_label: Option<String>,
     #[serde(default)]
     pub absent_reviewers: Vec<AbsentReviewerDto>,
     #[serde(default)]
@@ -182,6 +194,8 @@ pub struct IndependentReviewRecordDto {
     /// `"first_valid_wins"`
     pub opinion_policy: String,
     pub single_vendor_warning: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_integrity: Option<BlindReviewIntegrityDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_step: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,16 +395,32 @@ pub(crate) fn redact_record(rec: &IndependentReviewRecordDto) -> IndependentRevi
         e.late_text = e.late_text.as_deref().map(redact_sensitive_text);
         e.absent_reason = e.absent_reason.as_deref().map(redact_sensitive_text);
     }
+    let computed_integrity = out.blind_integrity.clone().unwrap_or_else(|| {
+        let snap = current_active_desk_snapshot();
+        let hints = derive_hints_from_desk_snapshot(&out.members, snap.as_ref());
+        evaluate_blind_review_integrity(&out.members, hints)
+    });
+    let strict_blind_ok = computed_integrity.can_claim_strict_blind;
+    out.blind_integrity = Some(computed_integrity);
+
     let adopted_list = out.adopted_suggestions.clone();
+    let reviewer_total = out.members.iter().filter(|m| m.role == "reviewer").count();
+    let submitted_count = out
+        .ledger
+        .iter()
+        .filter(|e| e.status == "submitted" && !e.opinion_text.trim().is_empty())
+        .count();
     if let Some(ref mut outcome) = out.outcome {
         let limited = outcome.is_limited_opinion;
         let clean = |s: &str| {
-            if limited {
+            let base = if limited {
                 sanitize_limited_opinion_text(s)
             } else {
                 redact_sensitive_text(s)
-            }
+            };
+            sanitize_non_strict_blind_text(&base, strict_blind_ok)
         };
+        outcome.partial_opinion_label = derive_partial_opinion_label(reviewer_total, submitted_count);
         if limited {
             outcome.can_claim_consensus = false;
             outcome.status_label = "有限意见".into();
@@ -661,7 +691,7 @@ pub fn derive_outcome_from_ledger(
             format!("有限意见：本轮暂无有效正式评审意见；缺席或未计入评审：{absent_desc}。")
         } else {
             format!(
-                "有限意见：仅收到 {} 位评审（{}）的有效意见，缺席或未计入评审：{}。仅供参考，未形成多方结论。",
+                "有限意见（部分意见）：仅收到 {} 位评审（{}）的有效意见，缺席或未计入评审：{}。仅供参考，未形成多方结论。",
                 submitted_entries.len(),
                 submitted_entries
                     .iter()
@@ -684,6 +714,10 @@ pub fn derive_outcome_from_ledger(
         is_limited_opinion: is_limited,
         can_claim_consensus,
         status_label,
+        partial_opinion_label: derive_partial_opinion_label(
+            reviewer_members.len(),
+            submitted_entries.len(),
+        ),
         absent_reviewers,
         consensus,
         divergences,
@@ -790,6 +824,7 @@ pub fn create_independent_review_at(
                 agent_id: m.agent_id.trim().to_string(),
                 model: m.model.trim().to_string(),
                 round: 1,
+                attempt: 1,
                 status: "pending".into(),
                 opinion_text: String::new(),
                 late_text: None,
@@ -839,6 +874,7 @@ pub fn create_independent_review_at(
         stage: "round1_blind".into(),
         opinion_policy: "first_valid_wins".into(),
         single_vendor_warning,
+        blind_integrity: None,
         target_step,
         baseline_revision,
         adopted_suggestions: Vec::new(),
@@ -955,6 +991,20 @@ pub fn record_review_submission_at(
                 entry.submitted_at = Some(now.clone());
                 verdict = "accepted".into();
             }
+        }
+        "retry_reset" => {
+            if entry.status == "submitted" {
+                return Err(format!(
+                    "评审席「{}」已成功提交正式意见，单席重试仅针对未完成或失败席位，无需重复请求",
+                    entry.alias
+                ));
+            }
+            entry.status = "pending".into();
+            entry.opinion_text.clear();
+            entry.absent_reason = None;
+            entry.late_text = None;
+            entry.attempt = entry.attempt.max(1).saturating_add(1);
+            verdict = "retry_armed".into();
         }
         other => return Err(format!("不支持的会审台账事件类型：{other}")),
     }

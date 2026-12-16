@@ -769,3 +769,183 @@ fn legacy_review_record_without_target_fields_reads_as_non_taskbook_and_rejects_
 
     let _ = fs::remove_dir_all(&proj);
 }
+
+#[test]
+fn r25_v25a_v25b_single_item_writeback_partial_opinion_and_retry_gate() {
+    let proj = make_temp_review_project("r25-single-item");
+    let proj_str = proj.to_string_lossy().into_owned();
+    let v1_md = [
+        "# 文献检索任务书",
+        "",
+        "## 检索范围",
+        "- 年限：近 10 年",
+        "",
+        "## 筛选标准",
+        "- 电流密度：不限",
+        "",
+    ]
+    .join("\n");
+    write_task_draft_with_source_at(&proj, "文献检索", &v1_md, None, Some("seed")).unwrap();
+
+    let created = create_independent_review_at(IndependentReviewCreateInputDto {
+        project_root: proj_str.clone(),
+        desk_id: Some("desk-r25".into()),
+        question: "核查纳入年限与电流密度门槛".into(),
+        shared_files: vec!["TASK.md".into()],
+        max_rounds: Some(4),
+        budget_usd: None,
+        target_step: Some("文献检索".into()),
+        members: sample_members(),
+    })
+    .unwrap();
+    assert_eq!(
+        created.blind_integrity.as_ref().unwrap().integrity_level,
+        "strict_blind"
+    );
+
+    // 1. V25B：仅 1 位评审成功提交，第 2 位中途失败 -> 必须标「部分意见（仅 1/2 席返回）」且支持仅对失败席 retry_reset
+    let op_a = format!(
+        "评审 A 独立意见\n```mesa-task-edits\n{}\n```",
+        serde_json::json!([
+            {
+                "section": "检索范围",
+                "op": "replace",
+                "before": "- 年限：近 10 年",
+                "after": "- 年限：2018–2026 年",
+                "reason": "收紧近 8 年文献"
+            }
+        ])
+    );
+    record_review_submission_at(ReviewSubmissionInputDto {
+        project_root: proj_str.clone(),
+        review_id: created.review_id.clone(),
+        slot_id: Some("reviewer_a".into()),
+        tab_id: None,
+        run_id: None,
+        kind: "reply".into(),
+        text: op_a,
+        reason: None,
+    })
+    .unwrap();
+    record_review_submission_at(ReviewSubmissionInputDto {
+        project_root: proj_str.clone(),
+        review_id: created.review_id.clone(),
+        slot_id: Some("reviewer_b".into()),
+        tab_id: None,
+        run_id: None,
+        kind: "failed".into(),
+        text: String::new(),
+        reason: Some("网络超时".into()),
+    })
+    .unwrap();
+
+    let partial = advance_review_stage_at(&proj_str, &created.review_id, "synthesizing").unwrap();
+    let partial_out = partial.outcome.as_ref().unwrap();
+    assert!(partial_out.is_limited_opinion);
+    assert!(!partial_out.can_claim_consensus);
+    assert_eq!(
+        partial_out.partial_opinion_label.as_deref(),
+        Some("部分意见（仅 1/2 席返回）")
+    );
+    assert!(partial_out.summary_text.contains("部分意见"));
+
+    // 已成功提交的第一席禁止单席重试（防止重复计费）
+    let retry_ok_err = record_review_submission_at(ReviewSubmissionInputDto {
+        project_root: proj_str.clone(),
+        review_id: created.review_id.clone(),
+        slot_id: Some("reviewer_a".into()),
+        tab_id: None,
+        run_id: None,
+        kind: "retry_reset".into(),
+        text: String::new(),
+        reason: None,
+    })
+    .unwrap_err();
+    assert!(retry_ok_err.contains("无需重复请求"));
+
+    // 2. V25A：另开一场两位均独立提交（共 2 条建议），用户仅勾选第 2 条，确认后任务书严格只含该单条修改
+    let created2 = create_independent_review_at(IndependentReviewCreateInputDto {
+        project_root: proj_str.clone(),
+        desk_id: Some("desk-r25-2".into()),
+        question: "两席独立意见单条勾选写回验证".into(),
+        shared_files: vec!["TASK.md".into()],
+        max_rounds: Some(4),
+        budget_usd: None,
+        target_step: Some("文献检索".into()),
+        members: sample_members(),
+    })
+    .unwrap();
+    record_review_submission_at(ReviewSubmissionInputDto {
+        project_root: proj_str.clone(),
+        review_id: created2.review_id.clone(),
+        slot_id: Some("reviewer_a".into()),
+        tab_id: None,
+        run_id: None,
+        kind: "reply".into(),
+        text: format!(
+            "席位 A 建议\n```mesa-task-edits\n{}\n```",
+            serde_json::json!([{
+                "section": "检索范围",
+                "op": "replace",
+                "before": "- 年限：近 10 年",
+                "after": "- 年限：2019–2026 年",
+                "reason": "未勾选条目绝不能混入"
+            }])
+        ),
+        reason: None,
+    })
+    .unwrap();
+    record_review_submission_at(ReviewSubmissionInputDto {
+        project_root: proj_str.clone(),
+        review_id: created2.review_id.clone(),
+        slot_id: Some("reviewer_b".into()),
+        tab_id: None,
+        run_id: None,
+        kind: "reply".into(),
+        text: format!(
+            "席位 B 建议\n```mesa-task-edits\n{}\n```",
+            serde_json::json!([{
+                "section": "筛选标准",
+                "op": "replace",
+                "before": "- 电流密度：不限",
+                "after": "- 电流密度：≥ 500 mA cm-2",
+                "reason": "用户唯一勾选条目"
+            }])
+        ),
+        reason: None,
+    })
+    .unwrap();
+    let done2 = advance_review_stage_at(&proj_str, &created2.review_id, "completed").unwrap();
+    let sugs2 = &done2.outcome.as_ref().unwrap().suggestions;
+    assert_eq!(sugs2.len(), 2);
+    let only_picked = &sugs2[1];
+
+    let pv = preview_review_writeback_at(ReviewWritebackPreviewInputDto {
+        project_root: proj_str.clone(),
+        review_id: created2.review_id.clone(),
+        suggestion_ids: vec![only_picked.id.clone()],
+        overrides: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(pv.items.len(), 1);
+    assert_eq!(pv.items[0].status, "applicable");
+
+    let applied = apply_review_writeback_at(ReviewWritebackApplyInputDto {
+        project_root: proj_str.clone(),
+        review_id: created2.review_id.clone(),
+        expected_revision: pv.current_revision,
+        confirmed_items: vec![ReviewWritebackConfirmItemDto {
+            suggestion_id: only_picked.id.clone(),
+            edit: only_picked.edit.clone().unwrap(),
+        }],
+    })
+    .unwrap();
+    let final_md = applied.draft.text.unwrap();
+    assert!(final_md.contains("- 电流密度：≥ 500 mA cm-2"));
+    assert!(
+        final_md.contains("- 年限：近 10 年") && !final_md.contains("2019–2026"),
+        "未勾选的第 1 条建议绝不能写入新版本任务书: {final_md}"
+    );
+
+    let _ = fs::remove_dir_all(&proj);
+}

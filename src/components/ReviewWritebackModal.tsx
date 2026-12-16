@@ -15,6 +15,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import {
   applyIndependentReviewWriteback,
   previewIndependentReviewWriteback,
+  summarizeReviewWritebackSelection,
   type IndependentReviewRecordDto,
   type ReviewSuggestionEditDto,
   type ReviewWritebackItemPreviewDto,
@@ -158,6 +159,7 @@ export default function ReviewWritebackModal({
   const confirmedItems = items.filter(
     (it) => it.status === "applicable" && confirmedIds.has(it.suggestionId),
   );
+  const selectionScope = summarizeReviewWritebackSelection(review, activeIds);
 
   function toggleConfirmItem(suggestionId: string, status: string) {
     if (status !== "applicable") return;
@@ -323,6 +325,13 @@ export default function ReviewWritebackModal({
         ) : (
           preview && (
             <>
+              <div
+                data-writeback-selection-scope="1"
+                className="rounded-lg border border-hairline bg-inset/35 px-3 py-1.5 text-micro text-l2"
+              >
+                {selectionScope.summaryLabel}
+              </div>
+
               {/* 写入期 CAS 版本漂移或冲突拦截提示 */}
               {applyError && (
                 <div

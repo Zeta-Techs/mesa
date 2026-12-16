@@ -17,11 +17,14 @@ import { Modal } from "./Modal";
 import ReviewWritebackModal from "./ReviewWritebackModal";
 import {
   deliveryStatusLabel,
+  evaluateBlindReviewIntegrity,
   evaluateOpinionLedgerSummary,
   formatReviewSuggestionForComposer,
   ledgerStatusBadge,
+  listRetryableReviewSeats,
   reviewStageLabel,
   sanitizeLimitedOpinionText,
+  sanitizeNonStrictBlindText,
   type IndependentReviewRecordDto,
   type ReviewOutcomeInputDto,
   type UnifiedMessageRecordDto,
@@ -100,6 +103,7 @@ export default function IndependentReviewPanel({
   onWithdrawDelivery,
   onInsertToMainComposer,
   onReviewUpdated,
+  onRetrySeat,
 }: {
   open: boolean;
   projectRoot?: string | null;
@@ -120,6 +124,7 @@ export default function IndependentReviewPanel({
   onWithdrawDelivery?: (messageId: string) => Promise<void> | void;
   onInsertToMainComposer?: (review: IndependentReviewRecordDto, text: string) => void;
   onReviewUpdated?: (updated: IndependentReviewRecordDto) => void;
+  onRetrySeat?: (reviewId: string, slotId: string) => Promise<void> | void;
 }) {
   const active =
     records.find((r) => r.reviewId === selectedReviewId) ?? records[0] ?? null;
@@ -165,6 +170,18 @@ export default function IndependentReviewPanel({
     ? active.members.filter((m) => m.role === "reviewer").length
     : 0;
   const hasTargetTaskbook = Boolean(active?.targetStep && active.targetStep.trim());
+  const blindIntegrity = active
+    ? (active.blindIntegrity ?? evaluateBlindReviewIntegrity(active.members))
+    : null;
+  const canClaimStrictBlind = blindIntegrity ? blindIntegrity.canClaimStrictBlind : true;
+  const retryableSeatIds = new Set(
+    active ? listRetryableReviewSeats(active.ledger).map((s) => s.slotId) : [],
+  );
+  const partialOpinionBadge =
+    outcome?.partialOpinionLabel ??
+    (isLimited && submittedCount > 0 && submittedCount < reviewerTotal
+      ? `部分意见（仅 ${submittedCount}/${reviewerTotal} 席返回）`
+      : null);
 
   function toggleSuggestionCheck(suggestionId: string) {
     setCheckedSuggestionIds((prev) =>
@@ -265,10 +282,20 @@ export default function IndependentReviewPanel({
                   : "不针对任务书"}
               </span>
             </div>
-            {active.singleVendorWarning && (
-              <div className="mt-1.5 inline-flex items-center gap-1 text-micro text-warn-text">
-                <AlertTriangle size={11.5} strokeWidth={1.9} />
-                <span>单模型降级提醒：本场两席评审使用同一家 CLI</span>
+            {blindIntegrity && (
+              <div
+                data-review-blind-integrity={blindIntegrity.integrityLevel}
+                className={`mt-1.5 flex flex-wrap items-center gap-1.5 text-micro ${
+                  blindIntegrity.canClaimStrictBlind ? "text-done" : "text-warn-text"
+                }`}
+              >
+                {!blindIntegrity.canClaimStrictBlind && (
+                  <AlertTriangle size={11.5} strokeWidth={1.9} />
+                )}
+                <span className="font-medium">{blindIntegrity.statusBadge}</span>
+                {blindIntegrity.downgradeReasons.length > 0 && (
+                  <span>· {blindIntegrity.downgradeReasons.join("；")}</span>
+                )}
               </div>
             )}
           </div>
@@ -329,6 +356,19 @@ export default function IndependentReviewPanel({
                         ) : null}
                         <span>{badge.label}</span>
                       </span>
+                      {onRetrySeat && retryableSeatIds.has(entry.slotId) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-review-retry-seat={entry.slotId}
+                          onClick={() =>
+                            void runAction(() => onRetrySeat(active.reviewId, entry.slotId))
+                          }
+                          className="rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
+                        >
+                          仅重试此席
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -424,16 +464,26 @@ export default function IndependentReviewPanel({
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-l1">会审结果</span>
                   {isLimited ? (
-                    <span
-                      data-review-limited-badge="1"
-                      className="inline-flex items-center gap-1 rounded-full border border-warn-bd/70 bg-warn-bg/60 px-2.5 py-0.5 text-micro font-semibold text-warn-text"
-                    >
-                      <AlertTriangle size={11} />
-                      <span>有限意见</span>
-                    </span>
+                    <>
+                      <span
+                        data-review-limited-badge="1"
+                        className="inline-flex items-center gap-1 rounded-full border border-warn-bd/70 bg-warn-bg/60 px-2.5 py-0.5 text-micro font-semibold text-warn-text"
+                      >
+                        <AlertTriangle size={11} />
+                        <span>有限意见</span>
+                      </span>
+                      {partialOpinionBadge && (
+                        <span
+                          data-review-partial-opinion="1"
+                          className="rounded-full border border-warn-bd/60 bg-warn-bg/35 px-2 py-0.5 text-micro font-medium text-warn-text"
+                        >
+                          {partialOpinionBadge}
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <span className="rounded-full bg-done/15 px-2.5 py-0.5 text-micro font-medium text-done">
-                      {outcome.statusLabel}
+                      {sanitizeNonStrictBlindText(outcome.statusLabel, canClaimStrictBlind)}
                     </span>
                   )}
                 </div>
@@ -452,11 +502,14 @@ export default function IndependentReviewPanel({
                 </div>
               )}
 
-              {/* 总结（有限意见下二次强制剥离「达成共识」） */}
+              {/* 总结（有限意见下二次强制剥离「达成共识」，非严格盲审下剥离冒称字样） */}
               <p className="whitespace-pre-wrap text-xs text-l2">
-                {isLimited
-                  ? sanitizeLimitedOpinionText(outcome.summaryText)
-                  : outcome.summaryText}
+                {sanitizeNonStrictBlindText(
+                  isLimited
+                    ? sanitizeLimitedOpinionText(outcome.summaryText)
+                    : outcome.summaryText,
+                  canClaimStrictBlind,
+                )}
               </p>
 
               {/* 共识：仅在非有限意见且 canClaimConsensus 时才允许展示 */}

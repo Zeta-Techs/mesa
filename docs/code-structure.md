@@ -1566,8 +1566,9 @@ src-tauri/src/
   desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send`、`/ask`、`/answer` 与统一栏位状态文案，自 desk_broker.rs 拆出）
   desk_broker/persistence.rs # 协作桌在途派活单 `0600` 落盘持久化（`<config_root>/desk-deliveries.json`）、关窗/重启后的合并恢复重派与收桌决策纪要按需脱敏保存（`desk_save_summary_note`）
   desk_broker/questions.rs   # 协作桌同伴中途提问与卡壳上报通道（`desk ask` / `desk answer` + `desk_answer_question`，含密钥硬拒收、每任务 3 次提问上限与超时转异步补投）
-  desk_broker/review.rs      # 独立会审本体、目标任务书与发起基线 `revision` 绑定（旧记录缺字段兼容按「不针对任务书」读）、意见台账（first_valid_wins 去重、阶段推进后迟到、中断缺席且丢弃半截残留）、有限意见与禁声称共识硬护栏、结构化结果卡（含已采纳建议版本映射）及项目根 `.ccode/local/independent-reviews.json` 脱敏持久化命令（T16a / T16b，验收 A35、A36）
+  desk_broker/review.rs      # 独立会审本体、目标任务书与发起基线 `revision` 绑定（旧记录缺字段兼容按「不针对任务书」读）、意见台账（first_valid_wins 去重、阶段推进后迟到、中断缺席且丢弃半截残留、单席失败 retry_reset 递增 attempt）、有限意见/部分意见与禁声称共识硬护栏、结构化结果卡（含已采纳建议版本映射）及项目根 `.ccode/local/independent-reviews.json` 脱敏持久化命令（T16a / T16b / R25，验收 A35、A36、V25A、V25B）
   desk_broker/review_barrier.rs # 独立会审运行期内存首轮盲审隔离屏障（拦截用户授权前跨栏互读及主持转发同伴意见）、评审席固定只读改档拒绝与协作桌统一送达入队/撤回桥接（T16a，自 desk_broker/review.rs 拆出）
+  desk_broker/review_integrity.rs # 独立会审盲审隔离诚实度核验（检测共享会话历史、共享可写目录、无法强制硬隔离与底层同模型族相关性并诚实降级剥离冒称严格盲审字样）与部分意见覆盖标签推导（R25，自 desk_broker/review.rs 拆出）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）
   unified_delivery.rs        # 跨会话消息统一身份（messageId + 发送方 + 接收方 + 唯一通道 `desk` / `project_mail`）与单通道送达状态机（待放行 / 已送达 / 未送达 + 脱敏原因 / 已撤回）：同协作桌成员只走桌内投递、否则同项目走项目内传话，按 messageId 幂等防双发，送达失败明确标 `undelivered` 且绝不改走另一通道重发，撤回同步联动 `mail-state.json`（T16a）

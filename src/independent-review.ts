@@ -67,6 +67,7 @@ export interface ReviewerLedgerEntryDto {
   agentId: string;
   model: string;
   round: number;
+  attempt?: number;
   status: ReviewerLedgerStatus | string;
   opinionText: string;
   lateText?: string | null;
@@ -113,10 +114,18 @@ export interface ReviewSuggestionDto {
   adoptedRevision?: string | null;
 }
 
+export interface BlindReviewIntegrityDto {
+  integrityLevel: "strict_blind" | "ordinary_review_shared_context" | string;
+  canClaimStrictBlind: boolean;
+  statusBadge: string;
+  downgradeReasons: string[];
+}
+
 export interface IndependentReviewOutcomeDto {
   isLimitedOpinion: boolean;
   canClaimConsensus: boolean;
   statusLabel: string;
+  partialOpinionLabel?: string | null;
   absentReviewers: AbsentReviewerDto[];
   consensus: string[];
   divergences: string[];
@@ -137,6 +146,7 @@ export interface IndependentReviewRecordDto {
   stage: IndependentReviewStage | string;
   opinionPolicy: string;
   singleVendorWarning: boolean;
+  blindIntegrity?: BlindReviewIntegrityDto | null;
   targetStep?: string | null;
   baselineRevision?: string | null;
   adoptedSuggestions?: AdoptedReviewSuggestionDto[];
@@ -228,7 +238,7 @@ export interface ReviewSubmissionInputDto {
   slotId?: string | null;
   tabId?: string | null;
   runId?: string | null;
-  kind: "reply" | "interrupted" | "timeout" | "failed";
+  kind: "reply" | "interrupted" | "timeout" | "failed" | "retry_reset";
   text?: string;
   reason?: string | null;
 }
@@ -532,6 +542,154 @@ export function sanitizeLimitedOpinionText(text: string): string {
     }
   }
   return out;
+}
+
+function inferReviewModelFamily(agentId: string, model: string): string {
+  const m = (model ?? "").trim().toLowerCase();
+  const a = (agentId ?? "").trim().toLowerCase();
+  if (m.includes("claude") || m.includes("sonnet") || m.includes("opus") || m.includes("haiku")) {
+    return "anthropic";
+  }
+  if (
+    m.includes("gpt-") ||
+    m.startsWith("gpt") ||
+    m.startsWith("o1") ||
+    m.startsWith("o3") ||
+    m.startsWith("o4") ||
+    m.includes("codex")
+  ) {
+    return "openai";
+  }
+  if (m.includes("gemini")) return "gemini";
+  if (m.includes("kimi") || m.includes("moonshot")) return "kimi";
+  if (m.includes("qwen")) return "alibaba";
+  if (m.includes("deepseek")) return "deepseek";
+  if (m.includes("grok")) return "xai";
+  if (m.includes("glm")) return "zhipu";
+  if (a === "claude-code") return "anthropic";
+  if (a === "codex") return "openai";
+  if (a === "gemini" || a === "agy") return "gemini";
+  if (a === "kimi") return "kimi";
+  if (a === "qwen") return "alibaba";
+  if (a === "grok") return "xai";
+  return a || "unknown";
+}
+
+/**
+ * R25 · V25B 核验本场会审是否具备声称「严格盲审」的真实隔离前提：
+ * 存在共享会话历史、共享可写目录、通道无法硬隔离或底层同模型族时，必须诚实降级为普通会审并写明原因。
+ */
+export function evaluateBlindReviewIntegrity(
+  members: readonly Pick<
+    ReviewMemberDto,
+    "role" | "tabId" | "runId" | "agentId" | "model" | "permission" | "readonlyLocked"
+  >[],
+  hints?: {
+    sharedHistory?: boolean;
+    sharedWritableDir?: boolean;
+    cannotIsolateContext?: boolean;
+  },
+): BlindReviewIntegrityDto {
+  const reviewers = members.filter((m) => m.role === "reviewer");
+  const reasons: string[] = [];
+
+  const seenTabs = new Set<string>();
+  const seenRuns = new Set<string>();
+  let dupIdentity = false;
+  for (const m of members) {
+    const tid = (m.tabId ?? "").trim();
+    if (tid && seenTabs.has(tid)) dupIdentity = true;
+    if (tid) seenTabs.add(tid);
+    const rid = (m.runId ?? "").trim();
+    if (rid && seenRuns.has(rid)) dupIdentity = true;
+    if (rid) seenRuns.add(rid);
+  }
+  if (dupIdentity || hints?.sharedHistory) {
+    reasons.push("存在席位共享同一会话或历史上下文，不满足首轮独立盲审前提");
+  }
+
+  const anyWritable = reviewers.some((r) => {
+    const p = (r.permission ?? "").trim().toLowerCase();
+    return !r.readonlyLocked || (Boolean(p) && p !== "discuss" && p !== "readonly");
+  });
+  if (anyWritable || hints?.sharedWritableDir) {
+    reasons.push("存在共享可写目录或非只读席位风险，未形成严格读写隔离");
+  }
+
+  if (hints?.cannotIsolateContext) {
+    reasons.push("存在通道仅支持提示词软约束或无法限制可读范围，不能承诺严格物理隔离");
+  }
+
+  if (reviewers.length < 2) {
+    reasons.push("有效独立评审席不足 2 位，不构成多方盲审对照");
+  } else {
+    const vendors = new Set(
+      reviewers.map((r) => (r.agentId ?? "").trim().toLowerCase()).filter(Boolean),
+    );
+    const families = new Set(reviewers.map((r) => inferReviewModelFamily(r.agentId, r.model)));
+    if (vendors.size < 2 || families.size < 2) {
+      reasons.push("评审席使用同一 CLI 或同一模型族，意见存在同源相关性");
+    }
+  }
+
+  const canClaimStrictBlind = reasons.length === 0;
+  return {
+    integrityLevel: canClaimStrictBlind ? "strict_blind" : "ordinary_review_shared_context",
+    canClaimStrictBlind,
+    statusBadge: canClaimStrictBlind ? "独立盲审隔离" : "普通会审（受限隔离）",
+    downgradeReasons: reasons,
+  };
+}
+
+/** 当不满足严格盲审条件时，机械剥离任何冒称「严格盲审 / 双盲审」的字样（R25 · V25B） */
+export function sanitizeNonStrictBlindText(text: string, canClaimStrictBlind: boolean): string {
+  if (canClaimStrictBlind) return text;
+  let out = text;
+  for (const forbidden of ["严格双盲审", "严格盲审", "双盲审"]) {
+    if (out.includes(forbidden)) {
+      out = out.split(forbidden).join("受限独立会审");
+    }
+  }
+  return out;
+}
+
+/** 列出当前仅允许单席重试的失败/缺席评审席位（已提交正式意见的席位严禁重复请求） */
+export function listRetryableReviewSeats(
+  ledger: readonly Pick<ReviewerLedgerEntryDto, "slotId" | "alias" | "status" | "attempt">[],
+): Array<{ slotId: string; alias: string; nextAttempt: number }> {
+  return ledger
+    .filter((e) => e.status === "absent")
+    .map((e) => ({
+      slotId: e.slotId,
+      alias: e.alias,
+      nextAttempt: Math.max(1, e.attempt ?? 1) + 1,
+    }));
+}
+
+/** R25 · V25A 局部勾选写回范围说明：显式统计本次选中与未选排除的结构化建议数 */
+export function summarizeReviewWritebackSelection(
+  review: Pick<IndependentReviewRecordDto, "outcome"> | null | undefined,
+  selectedIds: readonly string[],
+): {
+  totalStructuredCount: number;
+  selectedCount: number;
+  excludedCount: number;
+  summaryLabel: string;
+} {
+  const structured = (review?.outcome?.suggestions ?? []).filter((s) => Boolean(s.edit));
+  const pickedSet = new Set(selectedIds.map((s) => s.trim()).filter(Boolean));
+  const selectedCount = structured.filter((s) => pickedSet.has(s.id)).length;
+  const excludedCount = Math.max(0, structured.length - selectedCount);
+  const summaryLabel =
+    excludedCount > 0
+      ? `本次仅写回已选 ${selectedCount} / ${structured.length} 条建议；其余 ${excludedCount} 条未勾选建议不会写入任务书`
+      : `本次共选定 ${selectedCount} / ${structured.length} 条结构化建议待写回`;
+  return {
+    totalStructuredCount: structured.length,
+    selectedCount,
+    excludedCount,
+    summaryLabel,
+  };
 }
 
 /**
