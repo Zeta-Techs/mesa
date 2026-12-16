@@ -455,7 +455,7 @@ fn app_db_path() -> Result<PathBuf, String> {
     crate::storage::app_db_path()
 }
 
-fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
+pub(super) fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS projects(
           path TEXT PRIMARY KEY, name TEXT NOT NULL,
@@ -537,142 +537,10 @@ pub(crate) fn canonical_key(path: &Path) -> String {
         .into_owned()
 }
 
-fn register_at(
-    conn: &Connection,
-    path: &Path,
-    name: &str,
-    now: &str,
-) -> Result<ProjectDto, String> {
-    let key = canonical_key(path);
-    // 名称为空时回落目录 basename，避免注册表出现无意义空名
-    let name = if name.trim().is_empty() {
-        Path::new(&key)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| key.clone())
-    } else {
-        name.trim().to_string()
-    };
-    // 稳定身份（§4.6）：档案卡 id 跟随文件夹；同一 id 出现在新路径 = 目录被移动过，
-    // 把注册行改到新路径（保留 created_at 与项目默认配置），不建新行
-    let toml_id = project_id_at(path);
-    if let Some(pid) = toml_id.as_deref() {
-        let moved: Option<String> = conn
-            .query_row(
-                "SELECT path FROM projects WHERE id=?1 AND path<>?2",
-                params![pid, key],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(old) = moved.as_deref() {
-            if !crate::paths::same_path(old, &key)
-                && Path::new(old)
-                    .try_exists()
-                    .map_err(|e| format!("无法确认原项目位置：{e}"))?
-            {
-                return Err(format!("同一项目身份的原目录仍存在：{old}。这是副本或另一个检出，不会自动当作搬家；请先明确项目身份，原项目与历史记录未改动"));
-            }
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| format!("开始项目重定位失败：{e}"))?;
-            tx.execute(
-                "UPDATE projects SET path=?2, name=?3, last_opened_at=?4 WHERE id=?1",
-                params![pid, key, name, now],
-            )
-            .map_err(|e| format!("重连已移动项目失败: {e}"))?;
-            for table in ["tasks", "runs"] {
-                let columns: Vec<String> = tx
-                    .prepare(&format!("PRAGMA table_info({table})"))
-                    .map_err(|e| e.to_string())?
-                    .query_map([], |r| r.get(1))
-                    .map_err(|e| e.to_string())?
-                    .collect::<Result<_, _>>()
-                    .map_err(|e| e.to_string())?;
-                if columns.iter().any(|c| c == "project_id")
-                    && columns.iter().any(|c| c == "project_root")
-                {
-                    tx.execute(&format!("UPDATE {table} SET project_id=?1 WHERE project_id IS NULL AND project_root=?2"), params![pid, old])
-                        .map_err(|e| format!("关联旧任务项目身份失败：{e}"))?;
-                }
-            }
-            tx.commit()
-                .map_err(|e| format!("保存项目重定位失败：{e}"))?;
-            if let Some(old) = moved.as_deref() {
-                let _ = crate::workspaces::relocate_repo_paths(pid, old, &key);
-                let _ = crate::coding::relocate_lane_repo_paths(pid, old, &key);
-            }
-            let created_at: Option<String> = conn
-                .query_row(
-                    "SELECT created_at FROM projects WHERE path=?1",
-                    params![key],
-                    |r| r.get(0),
-                )
-                .ok();
-            return Ok(attach_work_mode(ProjectDto {
-                id: pid.to_string(),
-                path: key.clone(),
-                name,
-                created_at,
-                last_opened_at: Some(now.to_string()),
-                work_mode: "research".into(),
-                default_agent: conn
-                    .query_row(
-                        "SELECT default_agent FROM projects WHERE path=?1",
-                        params![key],
-                        |r| r.get(0),
-                    )
-                    .ok()
-                    .flatten(),
-                default_profiles: project_string_map(&conn, &key, "default_profiles"),
-                default_models: project_string_map(&conn, &key, "default_models"),
-                default_presets: project_default_presets(&conn, &key),
-                task_bindings: project_task_bindings(&conn, &key),
-            }));
-        }
-    }
-    let id = match toml_id {
-        Some(pid) => pid,
-        None => {
-            // 补 id 是档案卡读改写：与编辑器保存同持项目配置锁，锁内复查防并发各写一个 id
-            let _guard = project_config_lock(path)?;
-            ensure_project_id_at(path)?
-        }
-    };
-    // 重复注册：保留 created_at，更新 name 与 last_opened_at
-    conn.execute(
-        "INSERT INTO projects(path, name, created_at, last_opened_at, id) VALUES(?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(path) DO UPDATE SET name=?2, last_opened_at=?4, id=?5",
-        params![key, name, now, now, id],
-    )
-    .map_err(|e| format!("注册项目失败: {e}"))?;
-    let created_at: Option<String> = conn
-        .query_row(
-            "SELECT created_at FROM projects WHERE path=?1",
-            params![key],
-            |r| r.get(0),
-        )
-        .ok();
-    Ok(attach_work_mode(ProjectDto {
-        id,
-        path: key.clone(),
-        name,
-        created_at,
-        last_opened_at: Some(now.to_string()),
-        work_mode: "research".into(),
-        default_agent: conn
-            .query_row(
-                "SELECT default_agent FROM projects WHERE path=?1",
-                params![key],
-                |r| r.get(0),
-            )
-            .ok()
-            .flatten(),
-        default_profiles: project_string_map(&conn, &key, "default_profiles"),
-        default_models: project_string_map(&conn, &key, "default_models"),
-        default_presets: project_default_presets(&conn, &key),
-        task_bindings: project_task_bindings(&conn, &key),
-    }))
-}
+/// 注册项目（详细实现与复制身份/路径别名/重定位/空目录清理见 `projects/lifecycle.rs`）。
+use lifecycle::register_with_policy_at;
+#[cfg(test)]
+use lifecycle::register_at;
 
 /// 项目名册默认（Agents 页「项目默认」）：默认 Agent + 名册给这家绑的连接与点选模型。
 /// 定时任务未钉连接时据此取连接（scheduler::pick_project_default）。
@@ -3735,11 +3603,21 @@ pub async fn list_projects() -> Result<Vec<ProjectDto>, String> {
 }
 
 #[tauri::command]
-pub async fn register_project(path: String, name: String) -> Result<ProjectDto, String> {
+pub async fn register_project(
+    path: String,
+    name: String,
+    duplicate_policy: Option<String>,
+) -> Result<ProjectDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let project = PathBuf::from(crate::sessions::expand_tilde(&path));
         let conn = db()?;
-        register_at(&conn, &project, &name, &crate::sessions::now_iso())
+        register_with_policy_at(
+            &conn,
+            &project,
+            &name,
+            &crate::sessions::now_iso(),
+            duplicate_policy.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("注册项目失败: {e}"))?
@@ -5408,7 +5286,9 @@ pub async fn set_pipeline_opt_out(project_root: String, opt_out: bool) -> Result
 }
 
 mod config_lock;
+mod lifecycle;
 pub(crate) use config_lock::{project_config_lock, update_config_at};
+pub use lifecycle::*;
 
 #[cfg(test)]
 mod tests;

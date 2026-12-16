@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { FolderMinus, FolderOpen, X } from "lucide-react";
+import { FolderMinus, FolderOpen, LocateFixed, X } from "lucide-react";
 import ResearchRecordPanel from "./ResearchRecordPanel";
 import AcceptanceLogList from "./AcceptanceLogList";
 import ProjectInjectionPanel from "./ProjectInjectionPanel";
@@ -676,6 +677,7 @@ function SettingsRecordsAndManageSection({
 }) {
   const [acceptLog, setAcceptLog] = useState<AcceptanceLogEntryDto[]>([]);
   const [removing, setRemoving] = useState(false);
+  const [relocating, setRelocating] = useState(false);
 
   useEffect(() => {
     let stale = false;
@@ -711,12 +713,50 @@ function SettingsRecordsAndManageSection({
     }
   }
 
+  async function handleRelocate() {
+    if (relocating) return;
+    const picked = await openDirectory({ directory: true, multiple: false });
+    if (!picked || Array.isArray(picked)) return;
+    setRelocating(true);
+    try {
+      await invoke("relocate_project", {
+        oldPath: projectPath,
+        newPath: picked,
+        allowUntaggedTarget: false,
+      });
+      onClose();
+      useAppStore.getState().bumpProjectsVersion();
+      onProjectChanged?.();
+    } catch (reason) {
+      onError?.(`重新定位项目失败：${String(reason)}`);
+    } finally {
+      setRelocating(false);
+    }
+  }
+
   return (
     <section aria-label="记录与管理">
       <h3 className="mb-2 text-xs font-medium text-l3">记录与管理</h3>
       <div className="space-y-2.5 rounded-lg ccode-well p-3 text-xs">
         <AcceptanceLogList entries={acceptLog} className="" />
         <ResearchRecordPanel projectPath={projectPath} className="" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <span className="font-medium text-l2">重新定位项目文件夹</span>
+            <p className="text-micro leading-5 text-l4">
+              文件夹搬到新位置后重新绑定路径，自动校验项目身份并保留主对话与设置
+            </p>
+          </div>
+          <button
+            type="button"
+            className={ghostActionClass}
+            disabled={relocating}
+            onClick={() => void handleRelocate()}
+          >
+            <LocateFixed size={12.5} aria-hidden="true" />
+            {relocating ? "定位中…" : "重新定位…"}
+          </button>
+        </div>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <span className="font-medium text-l2">从 Mesa 移除项目</span>
