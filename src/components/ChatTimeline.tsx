@@ -427,6 +427,7 @@ export default function ChatTimeline({
         reuseKey={reuseKey}
         active={active}
         generating={generating}
+        messages={shownMessages}
         onOpenFile={openFileDefault}
         onSeedInsert={onSeedInsert}
         onActiveChange={setActionCardsActive}

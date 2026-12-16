@@ -93,6 +93,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import ProjectOverviewPane from "../components/ProjectOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
 import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
@@ -727,6 +728,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   // 文件窗格停在树还是预览；没有预览时一律显示树（见 filesView 的派生值）
   const [filesViewPref, setFilesViewPref] = useState<FilesView>("tree");
+  const fileOpenedFromOverviewRef = useRef(false);
   // 树与预览左右并排（偏好，记住）；并排时树栏宽度可拖
   const [filesSplit, setFilesSplit] = useState(
     () => safeLocalGet(FILES_SPLIT_KEY) === "1",
@@ -1832,6 +1834,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setPreviewDirty(false);
     setPreviewVersionsPath(null);
     setFilesViewPref("tree");
+    if (fileOpenedFromOverviewRef.current) {
+      fileOpenedFromOverviewRef.current = false;
+      closeRightModuleTab("files");
+      openRightModule("overview");
+    }
   }
 
   const [previewMoreMenu, setPreviewMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -4974,6 +4981,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 {title}
               </span>
+              {resolvedProjectRoot && (
+                <button
+                  type="button"
+                  data-testid="titlebar-project-overview-btn"
+                  aria-pressed={rightOpen && rightActive === "overview"}
+                  onClick={() => toggleRightModuleShortcut("overview")}
+                  title="打开或收起当前项目概览（目标、阶段、资料、最近决定、需重核成果与定时任务）"
+                  className={`shrink-0 rounded-md border px-2 py-0.5 text-micro font-medium transition-colors ${
+                    rightOpen && rightActive === "overview"
+                      ? "border-field bg-seg-sel text-l1"
+                      : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  概览
+                </button>
+              )}
               {p && p.state !== 0 && (
                 <span
                   className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}
@@ -6663,6 +6686,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 </button>
               )}
             </div>
+          )}
+        </div>
+
+        {/* 项目概览模块（T18 / R28：目标、阶段、同源资料数、最近决定、需重核成果、定时与人工事项） */}
+        <div hidden={rightActive !== "overview"} className={rightActive === "overview" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+          {resolvedProjectRoot ? (
+            <ProjectOverviewPane
+              key={`overview-${pathKey(resolvedProjectRoot, IS_WINDOWS)}`}
+              projectRoot={resolvedProjectRoot}
+              active={rightOpen && rightActive === "overview" && visible}
+              onOpenFile={({ path: absPath, root, line, fromOverview }) => {
+                if (fromOverview) fileOpenedFromOverviewRef.current = true;
+                openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line);
+              }}
+              onOpenResearchChecklist={() => openRightModule("research")}
+            />
+          ) : (
+            <div className="m-auto px-4 text-center text-xs text-l3">打开任一项目后即可在此查看项目概览。</div>
           )}
         </div>
 

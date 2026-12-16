@@ -8,6 +8,7 @@ import {
   FileDiff,
   FolderTree,
   Globe,
+  LayoutList,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -52,6 +53,7 @@ const MODULE_META: Record<
   RightPaneModule,
   { label: string; icon: typeof FolderTree; hintMac: string; hintOther: string }
 > = {
+  overview: { label: "概览", icon: LayoutList, hintMac: "", hintOther: "" },
   git: { label: "改动", icon: FileDiff, hintMac: "⇧⌘G", hintOther: "Ctrl+Shift+G" },
   preview: { label: "本地预览", icon: Globe, hintMac: "⇧⌘B", hintOther: "Ctrl+Shift+B" },
   files: { label: "文件", icon: FolderTree, hintMac: "⇧⌘E", hintOther: "Ctrl+Shift+E" },
@@ -219,6 +221,7 @@ export default function RightPaneTabBar({
             }}
             className="ccode-float-surface ccode-menu-surface fixed z-40 overflow-y-auto rounded-xl border border-field p-1.5"
           >
+            {renderMenuRow("overview")}
             {renderMenuRow(
               "git",
               summary.isGitRepo && (summary.gitAdd > 0 || summary.gitDel > 0) ? (
@@ -473,7 +476,7 @@ export default function RightPaneTabBar({
             aria-haspopup="menu"
             aria-expanded={plusOpen}
             aria-label="添加右侧面板"
-            title="按需添加工作面板（改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 后台任务）"
+            title="按需添加工作面板（概览 / 改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 后台任务）"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               plusOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}

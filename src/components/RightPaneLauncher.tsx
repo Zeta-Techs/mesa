@@ -6,6 +6,7 @@ import {
   FileDiff,
   FolderTree,
   Globe,
+  LayoutList,
   MessagesSquare,
   Search,
   Terminal as TerminalIcon,
@@ -173,6 +174,16 @@ export default function RightPaneLauncher({
         ) : (
           <>
             <div className="flex flex-col gap-0.5">
+              <button
+                type="button"
+                onClick={() => onOpenModule("overview")}
+                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <LayoutList size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span>概览</span>
+                <span className="ml-auto truncate text-micro text-l4">项目进展、资料与定时</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onOpenModule("git")}

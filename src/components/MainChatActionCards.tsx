@@ -40,17 +40,23 @@ import {
   setInlineTaskBlockExpanded,
 } from "../task-revisit";
 import type {
+  ChatMessageDto,
   ProjectConfigDto,
   ProjectConfigReadDto,
   ProjectDto,
   WorkspaceDto,
 } from "../types";
+import {
+  buildScheduleDraftFromActionCard,
+  detectUserScheduleIntent,
+} from "../schedule-draft";
 import { requestResearchPaneTab } from "../use-research-checklist";
 import { useStepKickoff } from "../use-step-kickoff";
 import { resolveProjectEntryRoute } from "../workspace-flow";
 import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
+import ScheduleDraftCard from "./ScheduleDraftCard";
 import {
   primaryActionClass,
   quietActionClass,
@@ -70,6 +76,9 @@ export default function MainChatActionCards({
   reuseKey = null,
   active = true,
   generating = false,
+  messages,
+  scheduleClockNow,
+  scheduleTimeZone = null,
   onOpenRightChecklist,
   onOpenFile,
   onSeedInsert,
@@ -80,6 +89,9 @@ export default function MainChatActionCards({
   reuseKey?: string | null;
   active?: boolean;
   generating?: boolean;
+  messages?: readonly ChatMessageDto[];
+  scheduleClockNow?: Date;
+  scheduleTimeZone?: string | null;
   onOpenRightChecklist?: () => void;
   onOpenFile?: (file: { path: string; root: string; line: number | null }) => void;
   onSeedInsert?: (seed: string | ComposerSeed | null) => void;
@@ -103,9 +115,11 @@ export default function MainChatActionCards({
   );
 
   const [researchProject, setResearchProject] = useState<ProjectDto | null>(null);
+  const [projectTopic, setProjectTopic] = useState<string | null>(null);
   const [cards, setCards] = useState<MainChatActionCardDto[]>([]);
   const [busyCardIds, setBusyCardIds] = useState<Set<string>>(() => new Set());
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [intentDismissTick, setIntentDismissTick] = useState(0);
 
   const researchRoot = researchProject?.path ?? null;
   const currentRootRef = useRef<string | null>(null);
@@ -165,6 +179,57 @@ export default function MainChatActionCards({
     setBusyCardIds(new Set());
   }, [projectKey]);
 
+  useEffect(() => {
+    if (!researchRoot) {
+      setProjectTopic(null);
+      return;
+    }
+    let alive = true;
+    void invoke<ProjectConfigReadDto | null>("read_project_config", { path: researchRoot })
+      .then((res) => {
+        if (!alive) return;
+        const topic = (res?.config as { topic?: string | null } | undefined)?.topic ?? null;
+        setProjectTopic(topic?.trim() || null);
+      })
+      .catch(() => {
+        if (alive) setProjectTopic(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [researchRoot, projectsVersion]);
+
+  const hasValidScheduleActionCard = useMemo(
+    () =>
+      cards.some(
+        (c) =>
+          c.kind === "schedule_draft" &&
+          c.validationStatus === "valid" &&
+          c.executionState !== "dismissed",
+      ),
+    [cards],
+  );
+
+  const userScheduleIntent = useMemo(() => {
+    void intentDismissTick;
+    if (!researchRoot || !researchProject || hasValidScheduleActionCard) return null;
+    return detectUserScheduleIntent(messages ?? [], {
+      projectRoot: researchRoot,
+      projectName: researchProject.name,
+      defaultTopic: projectTopic,
+      timeZone: scheduleTimeZone,
+      isWindows: IS_WINDOWS,
+    });
+  }, [
+    researchRoot,
+    researchProject,
+    hasValidScheduleActionCard,
+    messages,
+    projectTopic,
+    scheduleTimeZone,
+    intentDismissTick,
+  ]);
+
   const reloadCards = useCallback(async () => {
     const targetRoot = currentRootRef.current;
     if (!targetRoot) return;
@@ -218,8 +283,8 @@ export default function MainChatActionCards({
   );
 
   useEffect(() => {
-    onActiveChange?.(cards.length > 0 || kickoffFlowOpen);
-  }, [cards.length, kickoffFlowOpen, onActiveChange]);
+    onActiveChange?.(cards.length > 0 || Boolean(userScheduleIntent) || kickoffFlowOpen);
+  }, [cards.length, userScheduleIntent, kickoffFlowOpen, onActiveChange]);
 
   const openCurrentStateOnly = useCallback(
     (card: MainChatActionCardDto) => {
@@ -503,12 +568,7 @@ export default function MainChatActionCards({
           return "已展开右侧签字审阅栏";
         }
         case "schedule_draft": {
-          await runAssistantAction(
-            { kind: "project", step: null, text: "schedule", label: card.title },
-            null,
-            { path: targetRoot, project: researchProject },
-          );
-          return "已打开项目定时计划页核对草案";
+          return "已在主对话展示定时草案卡供你核对确认";
         }
         default:
           throw new Error("该动作不在 Mesa 主对话受控白名单内");
@@ -611,7 +671,7 @@ export default function MainChatActionCards({
     return null;
   }
 
-  if (cards.length === 0) {
+  if (cards.length === 0 && !userScheduleIntent) {
     return <KickoffHost controller={kickoff} />;
   }
 
@@ -623,7 +683,38 @@ export default function MainChatActionCards({
         className="relative z-10 shrink-0 border-b border-hairline bg-surface/65 px-4 py-2"
       >
         <div className="ccode-chat-column mx-auto flex w-full flex-col gap-2">
+          {userScheduleIntent && (
+            <ScheduleDraftCard
+              key={userScheduleIntent.draft.draftKey}
+              initialDraft={userScheduleIntent.draft}
+              now={scheduleClockNow}
+              onDismissed={() => setIntentDismissTick((t) => t + 1)}
+            />
+          )}
           {cards.map((card) => {
+            if (card.kind === "schedule_draft" && card.validationStatus === "valid") {
+              return (
+                <ScheduleDraftCard
+                  key={card.cardId}
+                  initialDraft={buildScheduleDraftFromActionCard(card, {
+                    projectRoot: researchRoot,
+                    projectName: researchProject?.name ?? "当前项目",
+                    defaultTopic: projectTopic,
+                    timeZone: scheduleTimeZone,
+                  })}
+                  actionCard={card}
+                  now={scheduleClockNow}
+                  onDismissed={() => {
+                    setCards((prev) => prev.filter((c) => c.cardId !== card.cardId));
+                  }}
+                  onActionCardUpdated={(updated) => {
+                    setCards((prev) =>
+                      prev.map((c) => (c.cardId === updated.cardId ? updated : c)),
+                    );
+                  }}
+                />
+              );
+            }
             const pres = deriveActionCardPresentation(card);
             const isBusy = busyCardIds.has(card.cardId);
             const errText = cardErrors[card.cardId];
