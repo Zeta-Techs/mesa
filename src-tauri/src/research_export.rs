@@ -6,7 +6,9 @@
 //!
 //! 全部只读项目、写到「下载/ccode-exports/」；出站前整份过 `redact_sensitive_text`。
 //! 不含对话原文；这是透明说明，不做「降 AI 率」。
-use crate::research_record::{read_records_at, render_ai_usage, CheckItem, RunRecord};
+use crate::research_record::{
+    read_records_report_at, render_ai_usage, CheckItem, CorruptRecordLineDto, RunRecord,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,23 +19,65 @@ const CODE_FILE_CAP: u64 = 5 * 1024 * 1024;
 const PACK_TOTAL_CAP: u64 = 200 * 1024 * 1024;
 const HASH_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
 const SKIP_DIRS: [&str; 6] = [".git", "node_modules", "__pycache__", ".venv", "venv", ".quarto"];
+pub const DEFAULT_RECORD_PAGE_LIMIT: usize = 100;
+const MAX_RECORD_PAGE_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResearchRecordDto {
     pub runs: Vec<RunRecord>,
+    pub total_runs: usize,
+    pub has_more: bool,
+    pub is_complete: bool,
+    pub corrupt_lines: Vec<CorruptRecordLineDto>,
+    pub io_error: Option<String>,
+}
+
+pub(crate) fn paginate_research_records(
+    root: &Path,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> ResearchRecordDto {
+    let mut report = read_records_report_at(root);
+    report.records.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let total_runs = report.total_runs;
+    let start = offset.unwrap_or(0).min(total_runs);
+    let page_size = limit
+        .unwrap_or(DEFAULT_RECORD_PAGE_LIMIT)
+        .clamp(1, MAX_RECORD_PAGE_LIMIT);
+    let end = start.saturating_add(page_size).min(total_runs);
+    let runs = report.records[start..end].to_vec();
+    let has_more = end < total_runs;
+    ResearchRecordDto {
+        runs,
+        total_runs,
+        has_more,
+        is_complete: report.is_complete,
+        corrupt_lines: report.corrupt_lines,
+        io_error: report.io_error,
+    }
+}
+
+fn ensure_complete_records_at(root: &Path) -> Result<Vec<RunRecord>, String> {
+    let report = read_records_report_at(root);
+    if !report.is_complete {
+        return Err(report.export_block_message());
+    }
+    Ok(report.records)
 }
 
 #[tauri::command]
-pub async fn research_record_read(path: String) -> Result<ResearchRecordDto, String> {
+pub async fn research_record_read(
+    path: String,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<ResearchRecordDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(&path);
         if !root.is_dir() {
             return Err("项目文件夹不存在".to_string());
         }
-        let mut runs = read_records_at(&root);
-        runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Ok(ResearchRecordDto { runs })
+        Ok(paginate_research_records(&root, limit, offset))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -268,6 +312,7 @@ fn sha256_capped(path: &Path, budget: &mut u64) -> Option<String> {
 }
 
 pub(crate) fn write_repro_pack(root: &Path, out: &Path) -> Result<(usize, usize), String> {
+    ensure_complete_records_at(root)?;
     let (include, data) = pack_selection(root);
     let tmp = out.with_extension("zip.tmp");
     let file = fs::File::create(&tmp).map_err(|e| format!("创建复现包失败: {e}"))?;
@@ -279,7 +324,9 @@ pub(crate) fn write_repro_pack(root: &Path, out: &Path) -> Result<(usize, usize)
     for r in &include {
         let path = root.join(r);
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if size > CODE_FILE_CAP || total + size > PACK_TOTAL_CAP {
+        // .ccode/record.jsonl 在长周期科研项目中可超过 5 MiB（甚至 >16 MiB），只要未超整包上限均完整打入复现包
+        let over_single_cap = r != ".ccode/record.jsonl" && size > CODE_FILE_CAP;
+        if over_single_cap || total + size > PACK_TOTAL_CAP {
             skipped.push(r.clone());
             continue;
         }
@@ -416,9 +463,13 @@ fn capped(text: &str) -> String {
 }
 
 /// details = 附任务书原文与对话原文（都已脱敏；默认不附）
+#[cfg(test)]
 pub(crate) fn render_process_report(root: &Path, details: bool) -> String {
+    render_process_report_from_records(root, crate::research_record::read_records_at(root), details)
+}
+
+fn render_process_report_from_records(root: &Path, mut runs: Vec<RunRecord>, details: bool) -> String {
     let project = project_name(root);
-    let mut runs = read_records_at(root);
     runs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     let accepts = crate::projects::read_acceptance_log_at(root);
     let checks = read_archived_checks(root);
@@ -565,11 +616,12 @@ pub async fn research_export(path: String, kind: String, details: Option<bool>) 
             return Err("不是 Mesa 项目文件夹".to_string());
         }
         let name = crate::paths::sanitize_fs_name(&project_name(&root)).unwrap_or_else(|_| "project".into());
+        let records = ensure_complete_records_at(&root)?;
         let dir = exports_dir()?;
         let out = match kind.as_str() {
             "ai_statement" => {
                 let out = dir.join(format!("{name}-AI使用声明草稿-{}.md", stamp()));
-                let text = render_ai_statement_for_project(&root, &project_name(&root), &read_records_at(&root));
+                let text = render_ai_statement_for_project(&root, &project_name(&root), &records);
                 crate::storage::atomic_write(&out, redact(&text).as_bytes(), false)?;
                 out
             }
@@ -580,7 +632,11 @@ pub async fn research_export(path: String, kind: String, details: Option<bool>) 
             }
             "process_report" => {
                 let out = dir.join(format!("{name}-研究过程报告-{}.html", stamp()));
-                crate::storage::atomic_write(&out, render_process_report(&root, details.unwrap_or(false)).as_bytes(), false)?;
+                crate::storage::atomic_write(
+                    &out,
+                    render_process_report_from_records(&root, records, details.unwrap_or(false)).as_bytes(),
+                    false,
+                )?;
                 out
             }
             _ => return Err("未知的导出类型".to_string()),
@@ -767,4 +823,49 @@ mod tests {
         let _ = fs::remove_dir_all(&rbase);
     }
 
+    #[test]
+    fn r31_v31a_v31b_record_pagination_and_export_integrity_guard() {
+        let root = temp_root("r31-export");
+        for i in 0..5usize {
+            let rec = record(
+                &format!("r-{i}"),
+                "研究流程：文献检索",
+                "claude-code",
+                &["claude-opus"],
+                &format!("2026-12-0{}", i + 1),
+            );
+            append_run_record_at(&root, &rec).unwrap();
+        }
+        let page1 = paginate_research_records(&root, Some(2), Some(0));
+        assert!(page1.is_complete);
+        assert_eq!(page1.total_runs, 5);
+        assert_eq!(page1.runs.len(), 2);
+        assert!(page1.has_more);
+        assert_eq!(page1.runs[0].run_id, "r-4", "分页按最新运行在先");
+
+        let page3 = paginate_research_records(&root, Some(2), Some(4));
+        assert_eq!(page3.runs.len(), 1);
+        assert!(!page3.has_more);
+        assert_eq!(page3.runs[0].run_id, "r-0");
+
+        // 注入第 6 行半截损坏 JSON 后，分页仍如实报告坏行号，且导出与复现包拒绝静默导出不完整记录
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(".ccode/record.jsonl"))
+            .unwrap();
+        f.write_all(br#"{"v":1,"kind":"run","runId":"broken"#).unwrap();
+        drop(f);
+
+        let broken_dto = paginate_research_records(&root, Some(2), Some(0));
+        assert!(!broken_dto.is_complete);
+        assert_eq!(broken_dto.total_runs, 5);
+        assert_eq!(broken_dto.corrupt_lines.len(), 1);
+        assert_eq!(broken_dto.corrupt_lines[0].line_number, 6);
+
+        let err = ensure_complete_records_at(&root).unwrap_err();
+        assert!(err.contains("研究记录不完整") && err.contains("第 6 行"), "{err}");
+        let pack_err = write_repro_pack(&root, &root.join("repro.zip")).unwrap_err();
+        assert!(pack_err.contains("第 6 行"), "{pack_err}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -1,13 +1,30 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { RESEARCH_EXPORTS, runRecordLine, type ResearchExportKind, type RunRecordDto } from "../research-record";
+import {
+  formatRecordIntegrityWarning,
+  mergePaginatedRuns,
+  normalizeResearchRecordDto,
+  RESEARCH_EXPORTS,
+  runRecordLine,
+  type ResearchExportKind,
+  type ResearchRecordReadDto,
+} from "../research-record";
 import { absTime, relTime } from "../rel-time";
 import { Checkbox, FoldMark } from "./PageFrame";
 
-const RECENT = 30;
+const PAGE_SIZE = 30;
 
-/** 项目设置「记录与管理」里的研究记录：每次 AI 运行一行，下面三颗导出按钮。没有记录时整块不出现 */
+const EMPTY_RECORD_STATE: ResearchRecordReadDto = {
+  runs: [],
+  totalRuns: 0,
+  hasMore: false,
+  isComplete: true,
+  corruptLines: [],
+  ioError: null,
+};
+
+/** 项目设置「记录与管理」里的研究记录：每次 AI 运行一行，下面三颗导出按钮。没有记录且文件完整时整块不出现 */
 export default function ResearchRecordPanel({
   projectPath,
   className = "mt-3",
@@ -15,7 +32,8 @@ export default function ResearchRecordPanel({
   projectPath: string;
   className?: string;
 }) {
-  const [runs, setRuns] = useState<RunRecordDto[]>([]);
+  const [recordState, setRecordState] = useState<ResearchRecordReadDto>(EMPTY_RECORD_STATE);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<ResearchExportKind | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -24,18 +42,55 @@ export default function ResearchRecordPanel({
   const [details, setDetails] = useState(false);
   useEffect(() => {
     let stale = false;
-    invoke<{ runs: RunRecordDto[] }>("research_record_read", { path: projectPath })
+    setRecordState(EMPTY_RECORD_STATE);
+    invoke<Partial<ResearchRecordReadDto>>("research_record_read", {
+      path: projectPath,
+      limit: PAGE_SIZE,
+      offset: 0,
+    })
       .then((dto) => {
-        if (!stale) setRuns(dto.runs);
+        if (!stale) setRecordState(normalizeResearchRecordDto(dto));
       })
       .catch(() => {
-        if (!stale) setRuns([]);
+        if (!stale) setRecordState(EMPTY_RECORD_STATE);
       });
     return () => {
       stale = true;
     };
   }, [projectPath]);
-  if (runs.length === 0) return null;
+
+  const { runs, totalRuns, hasMore, isComplete } = recordState;
+  const integrityWarning = formatRecordIntegrityWarning(recordState);
+  if (totalRuns === 0 && isComplete) return null;
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = normalizeResearchRecordDto(
+        await invoke<Partial<ResearchRecordReadDto>>("research_record_read", {
+          path: projectPath,
+          limit: PAGE_SIZE,
+          offset: runs.length,
+        }),
+      );
+      setRecordState((prev) => {
+        const merged = mergePaginatedRuns(prev.runs, next.runs);
+        const total = Math.max(prev.totalRuns, next.totalRuns, merged.length);
+        return {
+          ...next,
+          runs: merged,
+          totalRuns: total,
+          hasMore: next.hasMore && merged.length < total,
+        };
+      });
+    } catch (reason) {
+      setError(`加载更多记录失败：${String(reason)}`);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const exportOne = async (kind: ResearchExportKind) => {
     setBusy(kind);
     setError(null);
@@ -48,6 +103,7 @@ export default function ResearchRecordPanel({
       setBusy(null);
     }
   };
+  const canLoadMore = hasMore || runs.length < totalRuns;
   return (
     <div className={`${className} text-xs`.trim()}>
       <button
@@ -58,11 +114,24 @@ export default function ResearchRecordPanel({
       >
         <FoldMark open={open} />
         研究记录
-        <span className="font-normal text-l4">{runs.length}</span>
+        <span className="font-normal text-l4">{totalRuns}</span>
+        {!isComplete && (
+          <span className="rounded bg-warn-bg/50 px-1 py-0.5 text-micro font-normal text-warn-text">
+            记录不完整
+          </span>
+        )}
       </button>
-      {open && (
+      {integrityWarning && (
+        <p
+          role="alert"
+          className="mt-1 rounded-md border border-hairline bg-warn-bg/20 px-2 py-1 text-micro text-warn-text"
+        >
+          {integrityWarning}
+        </p>
+      )}
+      {open && runs.length > 0 && (
         <ul className="mt-1.5 space-y-1">
-          {runs.slice(0, RECENT).map((run) => {
+          {runs.map((run) => {
             const line = runRecordLine(run);
             return (
               <li key={run.runId} className="rounded-md px-1.5 py-1 hover:bg-hover">
@@ -80,6 +149,18 @@ export default function ResearchRecordPanel({
             );
           })}
         </ul>
+      )}
+      {open && canLoadMore && (
+        <button
+          type="button"
+          disabled={loadingMore}
+          onClick={() => void loadMore()}
+          className="mt-1 rounded-md border border-hairline px-2 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+        >
+          {loadingMore
+            ? "加载中…"
+            : `加载更多（已显示 ${runs.length} / ${totalRuns}）`}
+        </button>
       )}
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <span className="text-micro text-l4">导出</span>
