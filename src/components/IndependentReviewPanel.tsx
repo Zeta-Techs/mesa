@@ -16,6 +16,7 @@ import {
 import { Modal } from "./Modal";
 import ReviewWritebackModal from "./ReviewWritebackModal";
 import {
+  buildOfflineReviewReconciler,
   deliveryStatusLabel,
   evaluateBlindReviewIntegrity,
   evaluateOpinionLedgerSummary,
@@ -33,6 +34,11 @@ import {
   lookupIndependentReviewAssociations,
   type ReviewLaunchAssociationDto,
 } from "../review-launch-guard";
+import {
+  reconcileIndependentReviewExecution,
+  retryFailedIndependentReviewSeat,
+  type ReviewReconciliationReportDto,
+} from "../review-reconciliation";
 
 /**
  * 协作桌 / 主对话顶部醒目的「未送达」提示横幅：
@@ -177,6 +183,41 @@ export default function IndependentReviewPanel({
     };
   }, [open, active?.projectRoot, active?.reviewId]);
 
+  const [reconcileReport, setReconcileReport] = useState<ReviewReconciliationReportDto | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let alive = true;
+    if (!open || !active?.projectRoot || !active.reviewId) {
+      setReconcileReport(null);
+      return;
+    }
+    void reconcileIndependentReviewExecution({
+      projectRoot: active.projectRoot,
+      reviewId: active.reviewId,
+      schedulerSignal: "idle",
+    })
+      .then((rep) => {
+        if (alive) setReconcileReport(rep ?? null);
+      })
+      .catch(() => {
+        if (alive) {
+          const hasUnpersistedSubmitted = active.ledger.some(
+            (e) => e.status === "submitted" && !e.opinionText.trim(),
+          );
+          setReconcileReport(
+            hasUnpersistedSubmitted
+              ? buildOfflineReviewReconciler(active).reconciler.reconcile("write_failed")
+              : null,
+          );
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, active?.projectRoot, active?.reviewId, active?.updatedAt]);
+
   if (!open) return null;
 
   const outcome = active?.outcome ?? null;
@@ -316,6 +357,14 @@ export default function IndependentReviewPanel({
                   来源会话：{launchAssoc.originConversationId} · 操作号：{launchAssoc.operationId}
                 </span>
               )}
+              {reconcileReport && reconcileReport.overallState === "pending_verify" && (
+                <span
+                  data-review-reconcile-badge={reconcileReport.overallState}
+                  className="rounded bg-warn-bg/60 px-1.5 py-0.5 font-medium text-warn-text"
+                >
+                  {reconcileReport.statusBadge}（未宣称全员完成 · 不自动补发计费）
+                </span>
+              )}
             </div>
             {blindIntegrity && (
               <div
@@ -363,6 +412,14 @@ export default function IndependentReviewPanel({
                       <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro text-l4">
                         {entry.model || entry.agentId}
                       </span>
+                      {(entry.attempt ?? 1) > 1 && (
+                        <span
+                          data-review-attempt-badge={String(entry.attempt)}
+                          className="rounded bg-accent/12 px-1.5 py-0.5 text-micro font-medium text-accent"
+                        >
+                          尝试 #{entry.attempt}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5">
                       {entry.duplicateIgnoredCount > 0 && (
@@ -391,13 +448,24 @@ export default function IndependentReviewPanel({
                         ) : null}
                         <span>{badge.label}</span>
                       </span>
-                      {onRetrySeat && retryableSeatIds.has(entry.slotId) && (
+                      {(onRetrySeat || onReviewUpdated) && retryableSeatIds.has(entry.slotId) && (
                         <button
                           type="button"
                           disabled={busy}
                           data-review-retry-seat={entry.slotId}
                           onClick={() =>
-                            void runAction(() => onRetrySeat(active.reviewId, entry.slotId))
+                            void runAction(async () => {
+                              if (onRetrySeat) {
+                                await onRetrySeat(active.reviewId, entry.slotId);
+                                return;
+                              }
+                              const out = await retryFailedIndependentReviewSeat({
+                                projectRoot: active.projectRoot,
+                                reviewId: active.reviewId,
+                                slotId: entry.slotId,
+                              });
+                              onReviewUpdated?.(out.record);
+                            })
                           }
                           className="rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
                         >

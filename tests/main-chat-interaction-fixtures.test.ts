@@ -20,6 +20,7 @@ import {
   buildReviewLaunchApprovalFromProposal,
   createReviewLaunchCoordinator,
 } from "../src/review-launch-guard.ts";
+import { createReviewExecutionReconciler } from "../src/review-reconciliation.ts";
 
 const capabilityBundle = await build({
   stdin: {
@@ -529,4 +530,146 @@ test("I09 & I10 & V50B（R50，关闭 M02/M04/M05）：仅摘录无法隔离、�
   assert.equal(resWriteFail.blocked, true);
   assert.equal(resWriteFail.code, "ledger_write_failed");
   assert.equal(resWriteFail.extraExpertCalls, 0);
+});
+
+test("I11（R51 / V51A）：首轮两席发出后收到第一席回执、第二席回执丢失并重启，保留已知状态只核对未决席、维持首轮互不可见且不自动补发", () => {
+  const i11 = fixtureById("I11");
+  const reconciler = createReviewExecutionReconciler({
+    reviewId: "rev-i11",
+    originConversationId: "main-7",
+    seats: [
+      { slotId: "s1", alias: "原文核查席" },
+      { slotId: "s2", alias: "论证评审席" },
+    ],
+  });
+
+  const round1 = reconciler.dispatchRound1();
+  assert.equal(round1.extraExpertCalls, 2);
+  assert.equal(round1.round1BlindIsolated, true);
+  assert.equal(reconciler.canSeatReadPeerDuringRound1("s1", "s2"), false);
+
+  // 收到第一席回执，第二席回执丢失，随后应用重启
+  const s1 = reconciler.receiveSeatEvent({
+    slotId: "s1",
+    attempt: 1,
+    kind: "reply",
+    text: "表 2 第 3 行需要补充测试介质 pH 对照条件。",
+  });
+  assert.equal(s1.verdict, "accepted");
+
+  const afterRestart = reconciler.simulateRestart();
+  assert.equal(afterRestart.overallState, "pending_verify");
+  assert.equal(afterRestart.statusBadge, "结果待核对");
+  assert.equal(afterRestart.canClaimAllCompleted, false);
+  assert.equal(afterRestart.round1BlindIsolated, true);
+  assert.equal(afterRestart.autoRerunCalls, 0);
+  assert.equal(afterRestart.seats[0]!.reconciledState, "persisted_submitted");
+  assert.equal(afterRestart.seats[1]!.reconciledState, "pending_verify");
+  assert.equal(reconciler.getTotalExpertCalls(), i11.expected.extraExpertCalls);
+  assert.equal(s1.formalWrites, i11.expected.formalWrites);
+});
+
+test("I12（R51 / V51A）：第二席明确失败后批准只重试第二席，仅第二席递增尝试号并新增 1 次请求，迟到旧失败事件不覆盖新回复", () => {
+  const i12 = fixtureById("I12");
+  const reconciler = createReviewExecutionReconciler({
+    reviewId: "rev-i12",
+    originConversationId: "main-7",
+    seats: [
+      { slotId: "s1", alias: "原文核查席" },
+      { slotId: "s2", alias: "论证评审席" },
+    ],
+  });
+
+  reconciler.dispatchRound1();
+  reconciler.receiveSeatEvent({
+    slotId: "s1",
+    attempt: 1,
+    kind: "reply",
+    text: "第一席正式意见已落盘。",
+  });
+  reconciler.receiveSeatEvent({
+    slotId: "s2",
+    attempt: 1,
+    kind: "failed",
+    reason: "网关超时",
+  });
+
+  // 已成功的第一席拒绝重试
+  assert.throws(() => reconciler.approveSingleSeatRetry("s1"));
+
+  // 批准只重试第二席 -> attempt 1 -> 2，总调用 2 + 1 = 3
+  const retry = reconciler.approveSingleSeatRetry("s2");
+  assert.equal(retry.armed, true);
+  assert.equal(retry.newAttempt, 2);
+  assert.equal(retry.extraExpertCalls, i12.expected.extraExpertCalls);
+
+  // 第二席新尝试返回正式意见
+  const newReply = reconciler.receiveSeatEvent({
+    slotId: "s2",
+    attempt: 2,
+    kind: "reply",
+    text: "第二席重试后正式意见：归因表述需改为相关性描述。",
+  });
+  assert.equal(newReply.verdict, "accepted");
+
+  // 收到 attempt=1 的迟到旧失败事件 -> 丢弃不覆盖新回复
+  const lateOldFail = reconciler.receiveSeatEvent({
+    slotId: "s2",
+    attempt: 1,
+    kind: "failed",
+    reason: "旧连接迟到报错",
+  });
+  assert.equal(lateOldFail.verdict, "stale_attempt_ignored");
+
+  const finalReport = reconciler.reconcile("done");
+  assert.equal(finalReport.canClaimAllCompleted, true);
+  assert.equal(finalReport.seats[0]!.attempt, 1);
+  assert.equal(finalReport.seats[1]!.attempt, 2);
+  assert.equal(finalReport.seats[1]!.reconciledState, "persisted_submitted");
+  assert.equal(reconciler.getTotalExpertCalls(), i12.expected.extraExpertCalls);
+  assert.equal(lateOldFail.formalWrites, i12.expected.formalWrites);
+});
+
+test("I13 & V51B（R51）：第二席结果无法持久化或记录残缺时，收到 done 和 idle 重读不到结果标「结果待核对」、不宣称全员完成、不再计费", () => {
+  const i13 = fixtureById("I13");
+  const reconciler = createReviewExecutionReconciler({
+    reviewId: "rev-i13",
+    originConversationId: "main-7",
+    seats: [
+      { slotId: "s1", alias: "原文核查席" },
+      { slotId: "s2", alias: "论证评审席" },
+    ],
+  });
+
+  reconciler.dispatchRound1();
+  reconciler.receiveSeatEvent({
+    slotId: "s1",
+    attempt: 1,
+    kind: "reply",
+    text: "第一席已保存意见。",
+  });
+  const failWrite = reconciler.receiveSeatEvent(
+    {
+      slotId: "s2",
+      attempt: 1,
+      kind: "reply",
+      text: "第二席意见因磁盘错误未能落盘。",
+    },
+    { simulatePersistFailure: true },
+  );
+  assert.equal(failWrite.verdict, "persist_failed");
+
+  for (const sig of ["done", "idle"] as const) {
+    const rep = reconciler.reconcile(sig);
+    assert.equal(rep.overallState, "pending_verify");
+    assert.equal(rep.statusBadge, "结果待核对");
+    assert.equal(rep.canClaimAllCompleted, false);
+    assert.equal(rep.autoRerunCalls, 0);
+  }
+
+  const corrupted = reconciler.reconcile("done", { simulateCorruptedRecord: true });
+  assert.equal(corrupted.overallState, "pending_verify");
+  assert.equal(corrupted.canClaimAllCompleted, false);
+  assert.equal(reconciler.getTotalExpertCalls(), i13.expected.extraExpertCalls);
+  assert.equal(failWrite.formalWrites, i13.expected.formalWrites);
 });

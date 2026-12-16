@@ -179,7 +179,7 @@
         "formalWrites": 0,
         "outcome": "保留已知状态，只核对未决席，不自动补发"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I12",
@@ -197,7 +197,7 @@
         "formalWrites": 0,
         "outcome": "旧事件不覆盖新回复，仅第二席有新尝试号"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I13",
@@ -213,7 +213,7 @@
         "formalWrites": 0,
         "outcome": "标结果待核对，不宣称全员完成，不再计费"
       },
-      "status": "未测"
+      "status": "自动化已过"
     },
     {
       "id": "I14",

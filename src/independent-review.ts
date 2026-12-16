@@ -12,6 +12,10 @@ import {
   isProfileChatCandidate,
   type ChatCandidateFilterOptions,
 } from "./chat-model-eligibility.ts";
+import {
+  createReviewExecutionReconciler,
+  recordAttemptGatedReviewEvent,
+} from "./review-reconciliation.ts";
 import type { TaskDraftHistoryDto } from "./task-draft-ops.ts";
 import type { Profile, TaskDraftDto } from "./types.ts";
 
@@ -924,3 +928,17 @@ export async function applyIndependentReviewWriteback(
 ): Promise<ReviewWritebackApplyResultDto> {
   return invoke<ReviewWritebackApplyResultDto>("independent_review_apply_writeback", { input });
 }
+
+/** 构造离线重读对账器（当命令尚未就绪或离线测试时按持久化台账复算席位状态，并支持 attempt 门控事件写回）。 */
+export function buildOfflineReviewReconciler(record: IndependentReviewRecordDto) {
+  const reconciler = createReviewExecutionReconciler({
+    reviewId: record.reviewId,
+    originConversationId: record.deskId,
+    seats: record.ledger.map((e) => ({ slotId: e.slotId, alias: e.alias })),
+  });
+  return {
+    reconciler,
+    persistEvent: recordAttemptGatedReviewEvent,
+  };
+}
+

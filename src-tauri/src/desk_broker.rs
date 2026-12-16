@@ -11,6 +11,7 @@ pub mod review;
 pub(crate) mod review_barrier;
 pub mod review_integrity;
 pub mod review_launch_guard;
+pub mod review_reconcile;
 mod support;
 pub(crate) use auth::{issue_pane_token, PaneGrantPolicy};
 pub(crate) use cli::helper_desk_cli;

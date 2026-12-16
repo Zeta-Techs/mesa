@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 补齐独立会审执行状态磁盘重读对账、跨重启盲审恢复、按尝试号门控的单席故障重试及后台回音查询失败防假清零：新增 `desk_broker/review_reconcile.rs` 与 `review-reconciliation.ts`，并扩展 `IndependentReviewPanel`、`assistant-echo.ts` 与 `assistant-echo-watch.ts`；调度器上报 `done / idle`、重复或迟到事件及应用重启时统一重读磁盘 `.ccode/local/independent-reviews.json` 核验落盘正文，断线或回执丢失重启后保留已落盘席位并恢复首轮盲审隔离、将未决或落盘失败席标为「结果待核对」（绝不宣称全员完成、零自动补发计费）；对已明确失败的席位支持点「仅重试此席」递增 `attempt` 尝试号单独新增 1 次请求（已成功席位保持不变，旧尝试号迟到失败事件自动丢弃不覆盖新回复）；修复后台巡视 `pollAssistantEchoes` 在 `assistant_open_dispatches` 查询异常时误将收件箱回音清零的问题。
+
 - 补齐独立会审批准版本与范围隔离校验、原会话持久关联先行落盘及跨端单次启动守卫：新增 `desk_broker/review_launch_guard.rs` 与 `review-launch-guard.ts`，并接入 `MainChatActionCards`、`mobile-workbench-bridge.ts` 与 `IndependentReviewPanel`；用户批准会审严格绑定当前修订号、材料版本与磁盘指纹、评审席只读与选段隔离能力、调用上限与预算护栏，执行前持文件锁原子领取唯一 `operationId` 并先持久化 `(originConversationId, operationId, reviewId)` 双向可查关联记录再放行首轮专家请求（桌面连点或桌面与手机端同时确认严格只创建 1 场会审与首轮每席 1 次请求）；当指定工作区目录消失、材料已更新换版、仅摘录批准在整项目连接上无法隔离、花费限额输入无效/超限、连接提交状态未知或持久关联记录写入失败时，一律在零外部请求前暂停提示并保留原卡片与差异供重选，绝不自动扩大权限或静默切换连接。
 
 - 新增来源明确的主对话可编辑独立会审建议卡与「只用当前回答」免重复打扰门禁：新增 `main-chat-review-proposal.ts` 与 `MainChatReviewProposalCard` 并接入 `MainChatActionCards`，普通问答直接由当前对话模型作答（附加意图分类模型请求与额外专家调用恒为 `0`）；存在材料或归因争议时遵守「先答后建议」，将用户明确请求、主对话受控建议与本地核验异常统一收敛为同一张带来源标签的可编辑会审建议卡，支持在批准前原地替换席位连接/模型、增删勾选分享材料选段并实时递增 `revision` 修订号、刷新预估费用与实际可读范围（确认前额外专家调用恒为 `0`）；点击「只用当前回答」后记住本回合与证据版本指纹不再重复弹出同一建议，且对模型正文仿冒动作标记、流式输出未完成、重复事件与用户明确要求「先讨论，别启动」保持零副作用。

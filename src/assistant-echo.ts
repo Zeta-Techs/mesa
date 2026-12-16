@@ -112,3 +112,35 @@ export function echoInboxItems(
   }
   return out;
 }
+
+/**
+ * 后台巡视回音查询对账（R51 / V51B，关闭 M08）：
+ * - 当 `assistant_open_dispatches` 查询失败（`querySucceeded === false`）时，严格保留上次成功结果 `lastGoodItems` 并标 `stale = true`，
+ *   绝不把收件箱清零成「没有任务」，且失败期间不自动触发二次付费重跑（`autoRetryCount === 0`）；
+ * - 仅在查询真实成功返回（`querySucceeded === true`）时才按本次真实数据刷新收件箱（返回空列表才清零）。
+ */
+export function reconcileEchoInboxOnPollOutcome(input: {
+  querySucceeded: boolean;
+  openDispatches: readonly OpenDispatch[];
+  lastGoodItems: readonly InboxItem[];
+  seen: Readonly<Record<string, string>>;
+  projectName: (root: string) => string;
+}): {
+  nextItems: InboxItem[];
+  stale: boolean;
+  autoRetryCount: 0;
+} {
+  if (!input.querySucceeded) {
+    return {
+      nextItems: [...input.lastGoodItems],
+      stale: true,
+      autoRetryCount: 0,
+    };
+  }
+  return {
+    nextItems: echoInboxItems(input.openDispatches, input.seen, input.projectName),
+    stale: false,
+    autoRetryCount: 0,
+  };
+}
+

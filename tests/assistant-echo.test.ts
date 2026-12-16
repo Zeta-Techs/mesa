@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { echoInboxItems, echoText, stepDispatchStatus, type OpenDispatch } from "../src/assistant-echo.ts";
+import {
+  echoInboxItems,
+  echoText,
+  reconcileEchoInboxOnPollOutcome,
+  stepDispatchStatus,
+  type OpenDispatch,
+} from "../src/assistant-echo.ts";
 
 const goal = { target: "goal", step: null, title: "组会汇报", mode: "goal" } as const;
 const step = { target: "step", step: 2, title: "修列名", mode: "mail" } as const;
@@ -60,4 +66,50 @@ test("步骤派活进度判定：派出前已有的领先提交不提前报做�
   );
   // 旧记录没记 baseAhead：默认按 0
   assert.equal(stepDispatchStatus({ dispatchedAt: at, ahead: 1, mergedAt: null, liveOpen: false }).phase, "review");
+});
+
+test("R51 / M08：后台巡视查询失败时保留上次成功收件箱条目且不自动重跑，仅查询真实返回空列表才清零", () => {
+  const existing = echoInboxItems(
+    [
+      {
+        projectRoot: "/p/a",
+        turnAt: "t1",
+        record: {
+          at: "2026-11-05T09:00:00+08:00",
+          target: "goal",
+          step: null,
+          title: "组会汇报",
+          mode: "goal",
+          note: "",
+          echoed: "review",
+          echoedAt: "2026-11-05T10:00:00+08:00",
+        },
+      },
+    ],
+    {},
+    () => "课题 A",
+  );
+  assert.equal(existing.length, 1);
+
+  const onQueryFailed = reconcileEchoInboxOnPollOutcome({
+    querySucceeded: false,
+    openDispatches: [],
+    lastGoodItems: existing,
+    seen: {},
+    projectName: () => "课题 A",
+  });
+  assert.equal(onQueryFailed.stale, true);
+  assert.equal(onQueryFailed.autoRetryCount, 0);
+  assert.equal(onQueryFailed.nextItems.length, 1);
+  assert.equal(onQueryFailed.nextItems[0]!.key, existing[0]!.key);
+
+  const onTrueEmpty = reconcileEchoInboxOnPollOutcome({
+    querySucceeded: true,
+    openDispatches: [],
+    lastGoodItems: existing,
+    seen: {},
+    projectName: () => "课题 A",
+  });
+  assert.equal(onTrueEmpty.stale, false);
+  assert.equal(onTrueEmpty.nextItems.length, 0);
 });
