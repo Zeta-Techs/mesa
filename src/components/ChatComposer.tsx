@@ -6,6 +6,7 @@ import {
   ArrowUp,
   AtSign,
   BookmarkPlus,
+  Eye,
   History,
   KeyRound,
   Loader2,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import type { ConversationPageDto, McpServerDto, SessionMetaDto, SkillDto } from "../types";
 import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
 import { detectSystemPermissionKind } from "../system-permissions";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import { sessionDisplayTitle } from "../quick-chat";
@@ -83,14 +85,18 @@ import ComposerPet from "./ComposerPet";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import type { EffortTone } from "../effort-depth";
 import {
+  auditDraftProjectIsolation,
   clearComposerDraft,
   formatByteSize,
   isDraftEmpty,
   migrateComposerDraft,
+  patchStoredDraftLinkedSessionExcerpt,
   readComposerDraft,
   writeComposerDraft,
   type ComposerDraft,
+  type ComposerSelectionRange,
 } from "../composer-drafts";
+import PreSendContextPreview from "./PreSendContextPreview";
 import {
   ComposerExpandButton,
   TeamComposerStashBar,
@@ -276,6 +282,8 @@ function AddMenu({
   canStash = false,
   hasStash = false,
   onStash = null,
+  preSendPreviewOpen = false,
+  onTogglePreSendPreview = null,
 }: {
   skills: SkillDto[];
   mcps: McpServerDto[];
@@ -307,6 +315,8 @@ function AddMenu({
   canStash?: boolean;
   hasStash?: boolean;
   onStash?: (() => void) | null;
+  preSendPreviewOpen?: boolean;
+  onTogglePreSendPreview?: (() => void) | null;
 }) {
   const [open, setOpen] = useState(false);
   // 菜单开着时提示词首次读盘（之后全应用共用一份）；按 Esc 立即收起，不落到下层输入框或弹窗
@@ -485,8 +495,23 @@ function AddMenu({
                 </button>
               </li>
             )}
+            {onTogglePreSendPreview && (
+              <li>
+                <button
+                  type="button"
+                  className={row}
+                  onClick={() => {
+                    setOpen(false);
+                    onTogglePreSendPreview();
+                  }}
+                >
+                  <Eye size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
+                  {preSendPreviewOpen ? "收起发送前预览" : "发送前预览"}
+                  <span className="ml-auto text-micro text-l4">核对附带、截断与排除项</span>
+                </button>
+              </li>
+            )}
             <li className="mx-1 my-1 h-px bg-hairline" aria-hidden="true" />
-            {/* 常用提示词：点名字把正文填进输入框（不自动发送），最多列 8 条，多了在输入框打 / 搜 */}
             <li className="flex items-center px-2 pb-0.5 pt-1.5 text-micro text-l4">
               <span>提示词</span>
               <button
@@ -601,6 +626,8 @@ export default function ChatComposer({
   draftKey = null,
   annotationScope = null,
   recipientBar = null,
+  recipientLabel = "主对话",
+  isFirstTurn = true,
   queueTray = null,
   onEditLatestQueued = null,
   onImmediateSend = null,
@@ -622,6 +649,10 @@ export default function ChatComposer({
   annotationScope?: string | null;
   /** 停靠在输入框正上方的收件人路由标记条（如「发给 · <步骤名>」） */
   recipientBar?: ReactNode;
+  /** 当前收件人可读标签（用于草稿标记与发送前预览） */
+  recipientLabel?: string;
+  /** 当前会话是否尚未发出首条消息（用于判断首句自动项目说明是否会在本轮注入） */
+  isFirstTurn?: boolean;
   /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
   queueTray?: ReactNode;
   /** 输入框全空按 ↑ 时优先进入最新一条 ACP 排队消息的原地编辑；返回 true 表示已接管 */
@@ -783,24 +814,44 @@ export default function ChatComposer({
   >([]);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
+  const [linkedSessions, setLinkedSessions] = useState<LinkedSessionRef[]>([]);
+  const linkedSessionsRef = useRef(linkedSessions);
+  linkedSessionsRef.current = linkedSessions;
+  const [caret, setCaret] = useState(0);
+  const selectionRef = useRef<ComposerSelectionRange>({ start: 0, end: 0 });
+  const [quarantinedCrossProject, setQuarantinedCrossProject] = useState<string[]>([]);
+  const [preSendPreviewOpen, setPreSendPreviewOpen] = useState(false);
   const valueRef = useRef(value);
   valueRef.current = value;
   const quoteRef = useRef(quote);
   quoteRef.current = quote;
   const draftKeyRef = useRef<string | null>(draftKey);
   draftKeyRef.current = draftKey;
+  const cwdRef = useRef<string | null>(cwd);
+  cwdRef.current = cwd;
+  const recipientLabelRef = useRef(recipientLabel);
+  recipientLabelRef.current = recipientLabel;
   const prevDraftKeyRef = useRef<string | null | undefined>(undefined);
   const hydratedDraftKeyRef = useRef<string | null | undefined>(undefined);
+
+  function snapshotLiveDraft(): Omit<ComposerDraft, "updatedAt"> {
+    return {
+      text: valueRef.current,
+      paths: attachmentsRef.current.map((a) => a.path),
+      quote: quoteRef.current,
+      annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
+      linkedSessions: linkedSessionsRef.current.length > 0 ? [...linkedSessionsRef.current] : undefined,
+      selection: selectionRef.current,
+      recipientLabel: recipientLabelRef.current,
+      projectRoot: cwdRef.current ?? undefined,
+    };
+  }
+
   // 卸载时回收所有 object URL（借来的还回去），并将当前对话草稿即时落盘
   useEffect(
     () => () => {
       if (draftKeyRef.current) {
-        writeComposerDraft(draftKeyRef.current, {
-          text: valueRef.current,
-          paths: attachmentsRef.current.map((a) => a.path),
-          quote: quoteRef.current,
-          annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
-        });
+        writeComposerDraft(draftKeyRef.current, snapshotLiveDraft());
       }
       attachmentsRef.current.forEach(dropUrl);
     },
@@ -820,8 +871,13 @@ export default function ChatComposer({
     onImagesChange?.(imageKind);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageKind]);
-  // 有没有没发出去的东西（字、附件、引用或待发批注）：调用方据此决定切走时能不能把这个标签顺手收掉
-  const hasDraft = value.trim() !== "" || attachments.length > 0 || quote !== null || annotations.length > 0;
+  // 有没有没发出去的东西（字、附件、引用、历史对话芯片或待发批注）：调用方据此决定切走时能不能把这个标签顺手收掉
+  const hasDraft =
+    value.trim() !== "" ||
+    attachments.length > 0 ||
+    quote !== null ||
+    annotations.length > 0 ||
+    linkedSessions.length > 0;
   if (draftTextRef) draftTextRef.current = value;
   useEffect(() => {
     onDraftChange?.(hasDraft);
@@ -973,20 +1029,35 @@ export default function ChatComposer({
   }
 
   function applyDraftToLive(target: ComposerDraft | null) {
+    const audited = auditDraftProjectIsolation(target, cwdRef.current, IS_WINDOWS);
+    setQuarantinedCrossProject(audited.quarantinedItems);
+    const clean = audited.sanitized;
     attachmentsRef.current.forEach(dropUrl);
     setViewing(null);
     setQuoteUnavailable(false);
     setError(null);
-    if (!target) {
+    if (annScopeRef.current) {
+      useChatAnnotationsStore.getState().replace(annScopeRef.current, clean?.annotations ?? []);
+    }
+    if (!clean) {
       setValue("");
       setQuote(null);
       setAttachments([]);
+      setLinkedSessions([]);
+      selectionRef.current = { start: 0, end: 0 };
       return;
     }
-    setValue(target.text);
-    setQuote(target.quote ?? null);
-    if (target.paths.length > 0) {
-      const fresh = target.paths.filter((p, i) => target.paths.indexOf(p) === i);
+    setValue(clean.text);
+    setQuote(clean.quote ?? null);
+    setLinkedSessions(clean.linkedSessions ?? []);
+    const sel = clean.selection ?? { start: clean.text.length, end: clean.text.length };
+    selectionRef.current = sel;
+    setCaret(sel.end);
+    requestAnimationFrame(() => {
+      if (ref.current) ref.current.setSelectionRange(sel.start, sel.end);
+    });
+    if (clean.paths.length > 0) {
+      const fresh = clean.paths.filter((p, i) => clean.paths.indexOf(p) === i);
       setAttachments(fresh.map((p) => ({ path: p, url: null })));
       fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
       fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
@@ -1000,11 +1071,7 @@ export default function ChatComposer({
   const stash = useTeamComposerStash({
     stashKey: draftKey ?? null,
     autoSyncKey: false,
-    getLiveDraft: () => ({
-      text: valueRef.current,
-      paths: attachmentsRef.current.map((a) => a.path),
-      quote: quoteRef.current,
-    }),
+    getLiveDraft: snapshotLiveDraft,
     applyDraft: applyDraftToLive,
     inputRef: ref,
   });
@@ -1019,32 +1086,11 @@ export default function ChatComposer({
     inputRef: ref,
   });
 
-  // 按对话持久化草稿：初次挂载 / 切到另一段对话时还原草稿，tab:* 锁定 sessionId 时无感迁移
+  // 按对话与收件人持久化草稿：初次挂载 / 切换收件人或对话时整组还原，tab:* 锁定 sessionId 时无感迁移
   useEffect(() => {
     const nextKey = draftKey ?? null;
     const prevKey = prevDraftKeyRef.current;
     prevDraftKeyRef.current = nextKey;
-
-    const restoreSaved = (key: string | null) => {
-      const saved = readComposerDraft(key);
-      if (!saved) {
-        setValue("");
-        setQuote(null);
-        return;
-      }
-      setValue(saved.text);
-      setQuote(saved.quote ?? null);
-      if (saved.annotations?.length && annScopeRef.current) {
-        useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
-      }
-      if (saved.paths.length > 0) {
-        const fresh = saved.paths.filter((p, i) => saved.paths.indexOf(p) === i);
-        setAttachments(fresh.map((p) => ({ path: p, url: null })));
-        fresh.filter((p) => IMAGE_EXT.test(p)).forEach(loadThumb);
-        fresh.filter((p) => docThumbKind(p) !== null).forEach(loadDocThumb);
-        fresh.forEach(loadFileSize);
-      }
-    };
 
     if (prevKey === undefined) {
       stash.syncStashForKey(nextKey);
@@ -1053,17 +1099,11 @@ export default function ChatComposer({
         valueRef.current === "" &&
         attachmentsRef.current.length === 0 &&
         !quoteRef.current &&
-        annotationsRef.current.length === 0
+        annotationsRef.current.length === 0 &&
+        linkedSessionsRef.current.length === 0
       ) {
         const saved = readComposerDraft(nextKey);
-        if (saved) {
-          setValue(saved.text);
-          setQuote(saved.quote ?? null);
-          if (saved.paths.length > 0) addPathAttachments(saved.paths);
-          if (saved.annotations?.length && annScopeRef.current) {
-            useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
-          }
-        }
+        if (saved) applyDraftToLive(saved);
       }
       hydratedDraftKeyRef.current = nextKey;
       return;
@@ -1074,81 +1114,70 @@ export default function ChatComposer({
       return;
     }
 
-    // 新建标签锁出 sessionId（tab:* -> session:*）：
-    // - 当前框里已打字：保留当前内存态并搬移到 session 键下；
-    // - 当前框为空（如从侧栏点开旧对话刚读出 sessionId）：优先还原该 session 既有的持久化草稿
     if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
       stash.syncStashForKey(nextKey, prevKey);
-      const curDraft = {
-        text: valueRef.current,
-        paths: attachmentsRef.current.map((a) => a.path),
-        quote: quoteRef.current,
-        annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
-      };
+      const curDraft = snapshotLiveDraft();
       if (!isDraftEmpty(curDraft)) {
         writeComposerDraft(nextKey, curDraft);
         clearComposerDraft(prevKey);
       } else {
         migrateComposerDraft(prevKey, nextKey);
         const saved = readComposerDraft(nextKey);
-        if (saved) {
-          setValue(saved.text);
-          setQuote(saved.quote ?? null);
-          if (saved.paths.length > 0) addPathAttachments(saved.paths);
-          if (saved.annotations?.length && annScopeRef.current) {
-            useChatAnnotationsStore.getState().hydrate(annScopeRef.current, saved.annotations);
-          }
-        }
+        if (saved) applyDraftToLive(saved);
       }
       hydratedDraftKeyRef.current = nextKey;
       return;
     }
 
-    // 切换到另一段对话：先把旧对话草稿落盘，再清空并载入新对话草稿与暂存箱
+    // 切换到另一位收件人或另一段对话：先把旧草稿整组落盘，再清空并整组载入新收件人的草稿、批注、引用与暂存箱
     if (prevKey) {
-      writeComposerDraft(prevKey, {
-        text: valueRef.current,
-        paths: attachmentsRef.current.map((a) => a.path),
-        quote: quoteRef.current,
-        annotations: annotationsRef.current.length > 0 ? [...annotationsRef.current] : undefined,
-      });
+      writeComposerDraft(prevKey, snapshotLiveDraft());
     }
-    attachmentsRef.current.forEach(dropUrl);
-    setAttachments([]);
-    setLinkedSessions([]);
     stopDictation(true);
-    setViewing(null);
-    setQuoteUnavailable(false);
-    setError(null);
-    restoreSaved(nextKey);
+    applyDraftToLive(readComposerDraft(nextKey));
     stash.syncStashForKey(nextKey);
     hydratedDraftKeyRef.current = nextKey;
-    // 只在 draftKey 切换时同步加载/迁移
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
+
+  // 项目目录切换但 draftKey 未变时（如随手聊标签中途绑定/切换项目），核验并剥离旧项目专属引用与批注
+  const prevCwdForIsolationRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const prevCwd = prevCwdForIsolationRef.current;
+    prevCwdForIsolationRef.current = cwd;
+    if (prevCwd === undefined || !prevCwd || !cwd || samePath(prevCwd, cwd, IS_WINDOWS)) return;
+    const liveAsDraft: ComposerDraft = {
+      ...snapshotLiveDraft(),
+      projectRoot: prevCwd,
+      updatedAt: Date.now(),
+    };
+    if (isDraftEmpty(liveAsDraft)) return;
+    const audited = auditDraftProjectIsolation(liveAsDraft, cwd, IS_WINDOWS);
+    if (audited.quarantinedItems.length > 0) {
+      applyDraftToLive(audited.sanitized);
+      setQuarantinedCrossProject(audited.quarantinedItems);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cwd]);
 
   const hasLiveDraft = !isDraftEmpty({
     text: value,
     paths: attachments.map((a) => a.path),
     quote,
     annotations: annotations.length > 0 ? [...annotations] : undefined,
+    linkedSessions: linkedSessions.length > 0 ? [...linkedSessions] : undefined,
   });
 
-  // 输入内容、附件、引用或待发批注变动时防抖落盘（200ms）
+  // 输入内容、选区、附件、引用、历史对话芯片或待发批注变动时防抖落盘（200ms）
   useEffect(() => {
     const key = draftKey ?? null;
     if (!key || hydratedDraftKeyRef.current !== key) return;
-    const paths = attachments.map((a) => a.path);
     const timer = window.setTimeout(() => {
-      writeComposerDraft(key, {
-        text: value,
-        paths,
-        quote,
-        annotations: annotations.length > 0 ? [...annotations] : undefined,
-      });
+      writeComposerDraft(key, snapshotLiveDraft());
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [draftKey, value, attachments, quote, annotations]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, value, caret, attachments, quote, annotations, linkedSessions, recipientLabel, cwd]);
 
   // 看图标注台（2026-10-23 用户：点图只能放大、看不着编辑消息）：点缩略图在输入框上方展开、盖住对话区，
   // 输入框照常能写；再点一次同一张或 Esc 收起
@@ -1325,15 +1354,8 @@ export default function ChatComposer({
   }
 
   // ---- @ 引用项目文件 & 引用历史对话 ----
-  // 面板只为亲手刚打的 @ 弹（2026-10-28）：打 @ 立刻列最近改过的文件与近期对话，接着打字同时搜文件与旧对话；
-  // 打空格、Esc、删掉 @、光标离开即收起；搜不到就不露面板、不拦 Enter——「@张三」「@所有人」照常发
   const allSessions = useAppStore((s) => s.sessions);
-  const [linkedSessions, setLinkedSessions] = useState<LinkedSessionRef[]>([]);
-  const linkedSessionsRef = useRef(linkedSessions);
-  linkedSessionsRef.current = linkedSessions;
   const currentSessionId = draftKey?.startsWith("session:") ? draftKey.slice(8) : null;
-
-  const [caret, setCaret] = useState(0);
   const [mentionArmed, setMentionArmed] = useState<number | null>(null);
   const mention = armedMentionAt(value, caret, mentionArmed);
   const mentionGone = mention === null;
@@ -1422,6 +1444,8 @@ export default function ChatComposer({
     const key = sessionRefKey(s.agent, s.sessionId);
     if (linkedSessionsRef.current.some((x) => x.key === key)) return;
     if (linkedSessionsRef.current.length >= MAX_LINKED_SESSIONS) return;
+    const originDraftKey = draftKeyRef.current;
+    const originCwd = cwdRef.current;
     const item: LinkedSessionRef = {
       key,
       agent: s.agent,
@@ -1434,9 +1458,17 @@ export default function ChatComposer({
     };
     setLinkedSessions((cur) => (cur.some((x) => x.key === key) ? cur : [...cur, item]));
     void fetchSessionExcerpt(s).then((excerpt) => {
-      setLinkedSessions((cur) =>
-        cur.map((x) => (x.key === key ? { ...x, excerpt: excerpt || x.excerpt, loading: false } : x)),
-      );
+      // M07：慢摘录返回时必须核对当前草稿键与项目根是否仍是发起引用时的身份
+      const sameDraft = draftKeyRef.current === originDraftKey;
+      const sameProj =
+        !originCwd || !cwdRef.current || samePath(originCwd, cwdRef.current, IS_WINDOWS);
+      if (sameDraft && sameProj) {
+        setLinkedSessions((cur) =>
+          cur.map((x) => (x.key === key ? { ...x, excerpt: excerpt || x.excerpt, loading: false } : x)),
+        );
+      } else {
+        patchStoredDraftLinkedSessionExcerpt(originDraftKey, key, excerpt);
+      }
     });
   }
 
@@ -1560,7 +1592,13 @@ export default function ChatComposer({
   const { expanded, setExpanded, toggleExpanded, fade, onScroll: onTextareaScroll } = useComposerAutoGrow(ref, value);
 
   const canSubmit =
-    !disabled && !busy && (value.trim() !== "" || attachments.length > 0 || quote !== null || annotations.length > 0);
+    !disabled &&
+    !busy &&
+    (value.trim() !== "" ||
+      attachments.length > 0 ||
+      quote !== null ||
+      annotations.length > 0 ||
+      linkedSessions.length > 0);
   const showStop = Boolean(
     running && onInterrupt && !busy && (stopViaChannel || agentId == null || escInterruptSafe(agentId)),
   );
@@ -1825,6 +1863,30 @@ export default function ChatComposer({
           }
           above={
             <>
+              <PreSendContextPreview
+                open={preSendPreviewOpen}
+                onClose={() => setPreSendPreviewOpen(false)}
+                recipientLabel={recipientLabel}
+                projectRoot={cwd}
+                cwd={cwd}
+                agentId={agentId}
+                tone={tone}
+                isFirstTurn={isFirstTurn}
+                draftText={value}
+                selection={selectionRef.current}
+                quote={quote}
+                annotations={annotations}
+                linkedSessions={linkedSessions}
+                attachments={attachments.map((a) => ({
+                  path: a.path,
+                  isImage: a.url != null || IMAGE_EXT.test(a.path),
+                  size: a.size,
+                }))}
+                hasStashedDraft={Boolean(stashedDraft)}
+                quarantinedCrossProjectItems={quarantinedCrossProject}
+                enabledSkillsCount={skills.length}
+                enabledMcpsCount={mcps.length}
+              />
               {recipientBar}
               {queueTray}
               <TeamComposerStashBar
@@ -2221,6 +2283,8 @@ export default function ChatComposer({
               canStash={hasLiveDraft}
               hasStash={Boolean(stashedDraft)}
               onStash={stashCurrentDraft}
+              preSendPreviewOpen={preSendPreviewOpen}
+              onTogglePreSendPreview={() => setPreSendPreviewOpen((v) => !v)}
             />
             {imageGen?.on && imageGen.pill}
           </span>
@@ -2245,6 +2309,8 @@ export default function ChatComposer({
             onChange={(e) => {
               const next = e.target.value;
               const nextCaret = e.target.selectionStart ?? next.length;
+              const nextEnd = e.target.selectionEnd ?? nextCaret;
+              selectionRef.current = { start: nextCaret, end: nextEnd };
               const typedAt = typedMentionAt(value, next, nextCaret);
               if (typedAt !== null) setMentionArmed(typedAt);
               setValue(next);
@@ -2254,7 +2320,12 @@ export default function ChatComposer({
               if (slashDismissed) setSlashDismissed(false);
             }}
             onScroll={onTextareaScroll}
-            onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+            onSelect={(e) => {
+              const s = e.currentTarget.selectionStart ?? 0;
+              const end = e.currentTarget.selectionEnd ?? s;
+              selectionRef.current = { start: s, end };
+              setCaret(s);
+            }}
             onCompositionStart={lockIme}
             onCompositionUpdate={bumpPetKeyBeat}
             onCompositionEnd={unlockImeAfterFrame}

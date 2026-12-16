@@ -2521,6 +2521,8 @@ export default function ChatSurface({
         onSend={sendFromComposer}
         draftKey={recipient.draftKey}
         recipientBar={recipient.bar}
+        recipientLabel={recipient.recipientLabel}
+        isFirstTurn={shownMessages.length === 0}
         annotationScope={tabId}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (

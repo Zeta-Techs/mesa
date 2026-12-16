@@ -1,0 +1,236 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Eye, TriangleAlert, X } from "lucide-react";
+import type { ChatAnnotation } from "../chat-annotations";
+import type { ChatQuote } from "../chat-navigation";
+import type { ComposerSelectionRange } from "../composer-drafts";
+import {
+  loadProjectContextPackDetailed,
+  type DetailedProjectContextPack,
+} from "../project-context-load";
+import {
+  buildPreSendContextPreview,
+  type PreSendAttachmentSummary,
+} from "../pre-send-preview";
+import type { LinkedSessionRef } from "../session-mention";
+import type { KnowledgeForAiDto } from "../types";
+import type { DirEntryDto } from "./FileTree";
+
+export default function PreSendContextPreview({
+  open,
+  onClose,
+  recipientLabel,
+  projectRoot,
+  cwd,
+  agentId,
+  tone,
+  isFirstTurn,
+  draftText,
+  selection,
+  quote,
+  annotations,
+  linkedSessions,
+  attachments,
+  hasStashedDraft,
+  quarantinedCrossProjectItems,
+  enabledSkillsCount,
+  enabledMcpsCount,
+}: {
+  open: boolean;
+  onClose: () => void;
+  recipientLabel: string;
+  projectRoot: string | null;
+  cwd: string | null;
+  agentId?: string | null;
+  tone?: "full" | "discuss" | null;
+  isFirstTurn?: boolean;
+  draftText: string;
+  selection?: ComposerSelectionRange | null;
+  quote?: ChatQuote | null;
+  annotations: readonly ChatAnnotation[];
+  linkedSessions: readonly LinkedSessionRef[];
+  attachments: readonly PreSendAttachmentSummary[];
+  hasStashedDraft: boolean;
+  quarantinedCrossProjectItems: readonly string[];
+  enabledSkillsCount: number;
+  enabledMcpsCount: number;
+}) {
+  const [pack, setPack] = useState<DetailedProjectContextPack | null>(null);
+  const [memForAi, setMemForAi] = useState<KnowledgeForAiDto | null>(null);
+  const [hasProfile, setHasProfile] = useState(false);
+  const [repoDocs, setRepoDocs] = useState<string[]>([]);
+
+  const effectiveRoot = projectRoot || cwd;
+
+  useEffect(() => {
+    if (!open) return;
+    if (!effectiveRoot) {
+      setPack(null);
+      setMemForAi(null);
+      setHasProfile(false);
+      setRepoDocs([]);
+      return;
+    }
+    let stale = false;
+    const projectName = effectiveRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "当前项目";
+    void Promise.all([
+      loadProjectContextPackDetailed({
+        name: projectName,
+        path: effectiveRoot,
+        kind: "session",
+        agentId: agentId ?? null,
+      }).catch((err) => ({
+        text: "",
+        injectionMode: "auto" as const,
+        configLoadError: String(err),
+        memoryLoadError: null,
+        lockedRulesWarning: null,
+      })),
+      invoke<KnowledgeForAiDto>("project_memory_for_ai", { path: effectiveRoot }).catch(
+        () => null,
+      ),
+      invoke<string>("research_profile_context")
+        .then((s) => Boolean(s && s.trim()))
+        .catch(() => false),
+      invoke<DirEntryDto[]>("list_dir", { path: effectiveRoot, showHidden: false })
+        .then((entries) =>
+          (Array.isArray(entries) ? entries : [])
+            .filter((e) => !e.isDir && /^(AGENTS|CLAUDE)\.md$/i.test(e.name))
+            .map((e) => e.name),
+        )
+        .catch(() => [] as string[]),
+    ]).then(([nextPack, nextMem, nextProf, nextDocs]) => {
+      if (stale) return;
+      setPack(nextPack);
+      setMemForAi(nextMem);
+      setHasProfile(nextProf);
+      setRepoDocs(nextDocs);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [open, effectiveRoot, agentId]);
+
+  if (!open) return null;
+
+  const report = buildPreSendContextPreview({
+    recipientLabel,
+    projectRoot,
+    cwd,
+    agentId,
+    tone,
+    isFirstTurn,
+    draftText,
+    selection,
+    quote,
+    annotations,
+    linkedSessions,
+    attachments,
+    hasStashedDraft,
+    quarantinedCrossProjectItems,
+    enabledSkillsCount,
+    enabledMcpsCount,
+    contextPack: pack,
+    memoryForAi: memForAi,
+    hasProfileContext: hasProfile,
+    repoDocNames: repoDocs,
+  });
+
+  return (
+    <section
+      aria-label="发送前资料与背景预览"
+      className="mb-2 rounded-xl border border-field bg-raised p-3 text-xs shadow-sm"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Eye size={13} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+          <span className="font-medium text-l1">
+            发送前预览 · 发给「{report.recipientLabel}」
+          </span>
+          <span
+            className={`truncate rounded px-1.5 py-0.5 text-micro ${
+              report.isComplete
+                ? "bg-ok-bg/40 text-ok-text"
+                : "bg-warn-bg/40 text-warn-text"
+            }`}
+          >
+            {report.completenessBadge}
+          </span>
+        </div>
+        <button
+          type="button"
+          aria-label="关闭发送前预览"
+          onClick={onClose}
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-l3 hover:bg-hover hover:text-l1"
+        >
+          <X size={13} />
+        </button>
+      </div>
+
+      <div className="mt-2 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+        {report.truncationsAndWarnings.length > 0 && (
+          <div className="space-y-1 rounded-md ccode-well p-2">
+            <p className="flex items-center gap-1 font-medium text-warn-text">
+              <TriangleAlert size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>截断与完整性提示（{report.truncationsAndWarnings.length}）</span>
+            </p>
+            {report.truncationsAndWarnings.map((w, idx) => (
+              <p
+                key={`${w.label}-${idx}`}
+                className={w.severity === "err" ? "text-micro text-err-text" : "text-micro text-l2"}
+              >
+                <span className="font-medium">{w.label}：</span>
+                {w.reason}
+              </p>
+            ))}
+          </div>
+        )}
+
+        <div>
+          <p className="font-medium text-l2">
+            本次实际附带（{report.attachedItems.length} 项 · 本地预览不产生任何请求费用）
+          </p>
+          {report.attachedItems.length === 0 ? (
+            <p className="mt-0.5 text-micro text-l4">当前尚未输入文字或添加附件。</p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {report.attachedItems.map((it, idx) => (
+                <li key={`${it.label}-${idx}`} className="text-micro leading-5 text-l2">
+                  <span className="mr-1.5 rounded border border-hairline px-1 py-px text-l3">
+                    {it.deliveryForm}
+                  </span>
+                  <span className="font-medium text-l1">{it.label}</span>
+                  <span className="text-l3"> — {it.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div>
+          <p className="font-medium text-l2">工具可按权限读取范围</p>
+          <ul className="mt-1 space-y-0.5">
+            {report.readableScopeItems.map((it) => (
+              <li key={it.label} className="text-micro leading-5 text-l3">
+                <span className="font-medium text-l2">{it.label}：</span>
+                {it.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div>
+          <p className="font-medium text-l2">已排除项及原因（{report.excludedItems.length}）</p>
+          <ul className="mt-1 space-y-0.5">
+            {report.excludedItems.map((it, idx) => (
+              <li key={`${it.label}-${idx}`} className="text-micro leading-5 text-l4">
+                <span className="text-l3">{it.label}：</span>
+                {it.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}

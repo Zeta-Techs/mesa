@@ -274,7 +274,110 @@ export function resolveComposerSendDecision(
   };
 }
 
-// ===== 主对话按项目作用域的收件人联动存储（供任务块「补充要求」与 ChatSurface 薄接入） =====
+// ===== 主对话按项目作用域的收件人联动存储（供任务块「补充要求」与 ChatSurface 薄接入，含跨重启持久化） =====
+
+export const COMPOSER_RECIPIENTS_STORAGE_KEY = "mesa.composer.recipients.v1";
+const COMPOSER_RECIPIENTS_CAP = 24;
+
+export interface RecipientStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+function defaultRecipientStorage(): RecipientStorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+type StoredRecipientMap = Record<
+  string,
+  { state: ComposerRecipientState; updatedAt: number }
+>;
+
+function readStoredRecipientMap(
+  storage: RecipientStorageLike | null = defaultRecipientStorage(),
+): StoredRecipientMap {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(COMPOSER_RECIPIENTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as StoredRecipientMap;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredRecipientMap(
+  map: StoredRecipientMap,
+  storage: RecipientStorageLike | null = defaultRecipientStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const entries = Object.entries(map);
+    if (entries.length === 0) {
+      storage.removeItem?.(COMPOSER_RECIPIENTS_STORAGE_KEY);
+      return;
+    }
+    entries.sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+    const trimmed: StoredRecipientMap = {};
+    for (const [k, v] of entries.slice(0, COMPOSER_RECIPIENTS_CAP)) {
+      trimmed[k] = v;
+    }
+    storage.setItem(COMPOSER_RECIPIENTS_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // 隐私模式或配额满时保持内存态可用
+  }
+}
+
+function sanitizeStoredRecipientState(raw: unknown): ComposerRecipientState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Partial<ComposerRecipientState>;
+  if (obj.kind !== "task" || !obj.target || typeof obj.target !== "object") {
+    return INITIAL_COMPOSER_RECIPIENT_STATE;
+  }
+  const t = obj.target as Partial<TaskRecipientTarget>;
+  if (
+    typeof t.projectRoot !== "string" ||
+    !t.projectRoot.trim() ||
+    typeof t.stepName !== "string" ||
+    !t.stepName.trim() ||
+    typeof t.worktreePath !== "string" ||
+    !t.worktreePath.trim()
+  ) {
+    return null;
+  }
+  return {
+    kind: "task",
+    target: {
+      projectRoot: t.projectRoot,
+      stepName: t.stepName,
+      workspaceName: typeof t.workspaceName === "string" ? t.workspaceName : "",
+      worktreePath: t.worktreePath,
+      capturedPermission:
+        typeof t.capturedPermission === "string" && t.capturedPermission
+          ? t.capturedPermission
+          : "default",
+      capturedTaskActive: Boolean(t.capturedTaskActive),
+      capturedClosedRunId:
+        typeof t.capturedClosedRunId === "string" ? t.capturedClosedRunId : null,
+    },
+    sticky: Boolean(obj.sticky),
+    confirmedEnvSig: typeof obj.confirmedEnvSig === "string" ? obj.confirmedEnvSig : null,
+  };
+}
+
+export function recipientDisplayLabel(state: ComposerRecipientState): string {
+  if (state.kind === "task" && state.target) {
+    return `步骤任务 · ${state.target.stepName}`;
+  }
+  return "主对话";
+}
 
 const recipientByScope = new Map<string, ComposerRecipientState>();
 const scopeListeners = new Map<string, Set<() => void>>();
@@ -296,9 +399,24 @@ function notifyRecipientScope(scopeKey: string): void {
   for (const fn of set) fn();
 }
 
-export function getScopedComposerRecipient(scopeKey: string): ComposerRecipientState {
+export function getScopedComposerRecipient(
+  scopeKey: string,
+  storage?: RecipientStorageLike | null,
+): ComposerRecipientState {
   if (!scopeKey) return INITIAL_COMPOSER_RECIPIENT_STATE;
-  return recipientByScope.get(scopeKey) ?? INITIAL_COMPOSER_RECIPIENT_STATE;
+  const customStorage = storage !== undefined;
+  if (!customStorage) {
+    const cached = recipientByScope.get(scopeKey);
+    if (cached) return cached;
+  }
+  const effectiveStorage = customStorage ? storage : defaultRecipientStorage();
+  const hit = readStoredRecipientMap(effectiveStorage)[scopeKey];
+  const restored = sanitizeStoredRecipientState(hit?.state);
+  if (restored && restored.kind === "task" && restored.target) {
+    if (!customStorage) recipientByScope.set(scopeKey, restored);
+    return restored;
+  }
+  return INITIAL_COMPOSER_RECIPIENT_STATE;
 }
 
 export function getScopedRecipientFocusSeq(scopeKey: string): number {
@@ -309,15 +427,26 @@ export function getScopedRecipientFocusSeq(scopeKey: string): number {
 export function updateScopedComposerRecipient(
   scopeKey: string,
   updater: (prev: ComposerRecipientState) => ComposerRecipientState,
-  opts?: { requestFocus?: boolean },
+  opts?: { requestFocus?: boolean; storage?: RecipientStorageLike | null },
 ): void {
   if (!scopeKey) return;
-  const prev = getScopedComposerRecipient(scopeKey);
+  const hasCustomStorage = Boolean(opts && "storage" in opts);
+  const storage = hasCustomStorage ? (opts?.storage ?? null) : defaultRecipientStorage();
+  const prev = hasCustomStorage
+    ? getScopedComposerRecipient(scopeKey, storage)
+    : getScopedComposerRecipient(scopeKey);
   const next = updater(prev);
+  const storedMap = readStoredRecipientMap(storage);
   if (next.kind === "main" && !next.target) {
     recipientByScope.delete(scopeKey);
+    if (scopeKey in storedMap) {
+      delete storedMap[scopeKey];
+      writeStoredRecipientMap(storedMap, storage);
+    }
   } else {
     recipientByScope.set(scopeKey, next);
+    storedMap[scopeKey] = { state: next, updatedAt: Date.now() };
+    writeStoredRecipientMap(storedMap, storage);
   }
   if (opts?.requestFocus) {
     focusRequestsByScope.set(scopeKey, (focusRequestsByScope.get(scopeKey) ?? 0) + 1);

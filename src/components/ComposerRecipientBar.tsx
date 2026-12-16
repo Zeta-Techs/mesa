@@ -22,6 +22,7 @@ import {
   getScopedComposerRecipient,
   getScopedRecipientFocusSeq,
   INITIAL_COMPOSER_RECIPIENT_STATE,
+  recipientDisplayLabel,
   resolveComposerSendDecision,
   setTaskRecipientSticky,
   subscribeScopedComposerRecipient,
@@ -56,6 +57,7 @@ export interface UseChatComposerRecipientOptions {
 
 export interface ChatComposerRecipientBinding {
   isTaskTarget: boolean;
+  recipientLabel: string;
   draftKey: string | null;
   bar: ReactNode;
   sendToTask: (text: string) => Promise<string | null>;
@@ -434,6 +436,7 @@ export function useChatComposerRecipient({
 
   return {
     isTaskTarget: state.kind === "task" && state.target !== null,
+    recipientLabel: recipientDisplayLabel(state),
     draftKey: effectiveDraftKey,
     bar,
     sendToTask,

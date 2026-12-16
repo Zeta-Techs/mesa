@@ -1,22 +1,34 @@
 /**
- * 按对话持久化聊天输入框草稿（Topic 6 / P2-B）与附件大小展示纯逻辑：
- * - 单一 localStorage 键 `mesa.composer.drafts.v1` 存最多 40 段对话的草稿（正文、附件路径、引用），按 LRU 裁剪；
- * - 键优先级：`session:<sessionId>` > `tab:<tabId>`；新建标签锁盘出 sessionId 时支持无感迁移；
- * - 发送成功立即清除；完全为空的草稿自动删键不占配额。
+ * 按对话与收件人持久化聊天输入框草稿（Topic 6 / P2-B / R11 V11A、V11B）与附件大小展示纯逻辑：
+ * - 单一 localStorage 键 `mesa.composer.drafts.v1` 存最多 40 段对话/收件人的整组草稿
+ *   （正文、光标选区、附件路径、引用摘录、待发批注、跨会话引用、收件人标签、所属项目根），按 LRU 裁剪；
+ * - 暂存箱 `mesa.composer.stash.v1` 同样整组保存与互换，插播短句时不漏不串批注与引用；
+ * - 支持 M07 慢摘录按发起时 `draftKey` 回填原草稿以及切换项目时拦截跨项目旧引用偷带。
  */
 import type { ChatQuote } from "./chat-navigation.ts";
 import { sanitizeStoredAnnotations, type ChatAnnotation } from "./chat-annotations.ts";
+import { pathWithin, samePath } from "./path-utils.ts";
+import type { LinkedSessionRef } from "./session-mention.ts";
 
 export const COMPOSER_DRAFTS_STORAGE_KEY = "mesa.composer.drafts.v1";
 export const COMPOSER_DRAFTS_CAP = 40;
 export const COMPOSER_STASH_STORAGE_KEY = "mesa.composer.stash.v1";
 export const COMPOSER_STASH_CAP = 30;
 
+export interface ComposerSelectionRange {
+  start: number;
+  end: number;
+}
+
 export interface ComposerDraft {
   text: string;
   paths: string[];
   quote?: ChatQuote | null;
   annotations?: ChatAnnotation[];
+  linkedSessions?: LinkedSessionRef[];
+  selection?: ComposerSelectionRange | null;
+  recipientLabel?: string | null;
+  projectRoot?: string | null;
   updatedAt: number;
 }
 
@@ -90,16 +102,129 @@ function saveMap(
   }
 }
 
+function sanitizeSelection(
+  raw: unknown,
+  textLength: number,
+): ComposerSelectionRange | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const s = raw as Partial<ComposerSelectionRange>;
+  if (typeof s.start !== "number" || typeof s.end !== "number") return undefined;
+  if (!Number.isFinite(s.start) || !Number.isFinite(s.end)) return undefined;
+  const start = Math.max(0, Math.min(textLength, Math.floor(s.start)));
+  const end = Math.max(start, Math.min(textLength, Math.floor(s.end)));
+  return { start, end };
+}
+
+function sanitizeLinkedSessions(raw: unknown): LinkedSessionRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LinkedSessionRef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Partial<LinkedSessionRef>;
+    if (
+      typeof obj.key !== "string" ||
+      !obj.key ||
+      seen.has(obj.key) ||
+      typeof obj.agent !== "string" ||
+      typeof obj.sessionId !== "string" ||
+      typeof obj.title !== "string" ||
+      typeof obj.filePath !== "string"
+    ) {
+      continue;
+    }
+    seen.add(obj.key);
+    out.push({
+      key: obj.key,
+      agent: obj.agent,
+      sessionId: obj.sessionId,
+      title: obj.title,
+      filePath: obj.filePath,
+      projectLabel: typeof obj.projectLabel === "string" ? obj.projectLabel : "",
+      excerpt: typeof obj.excerpt === "string" ? obj.excerpt : null,
+      loading: false,
+    });
+  }
+  return out;
+}
+
 export function isDraftEmpty(
-  draft: Pick<ComposerDraft, "text" | "paths" | "quote" | "annotations"> | null | undefined,
+  draft:
+    | Pick<
+        ComposerDraft,
+        "text" | "paths" | "quote" | "annotations" | "linkedSessions"
+      >
+    | null
+    | undefined,
 ): boolean {
   if (!draft) return true;
   return (
     draft.text.trim() === "" &&
     draft.paths.length === 0 &&
     !draft.quote &&
-    (!draft.annotations || draft.annotations.length === 0)
+    (!draft.annotations || draft.annotations.length === 0) &&
+    (!draft.linkedSessions || draft.linkedSessions.length === 0)
   );
+}
+
+function normalizeStoredDraftRecord(hit: unknown): ComposerDraft | null {
+  if (!hit || typeof hit !== "object") return null;
+  const obj = hit as Partial<ComposerDraft>;
+  const text = typeof obj.text === "string" ? obj.text : "";
+  const paths = Array.isArray(obj.paths)
+    ? obj.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
+    : [];
+  const quote = obj.quote && typeof obj.quote === "object" ? obj.quote : null;
+  const annotations = sanitizeStoredAnnotations(obj.annotations);
+  const linkedSessions = sanitizeLinkedSessions(obj.linkedSessions);
+  if (isDraftEmpty({ text, paths, quote, annotations, linkedSessions })) return null;
+  const selection = sanitizeSelection(obj.selection, text.length);
+  const recipientLabel =
+    typeof obj.recipientLabel === "string" && obj.recipientLabel.trim()
+      ? obj.recipientLabel.trim()
+      : undefined;
+  const projectRoot =
+    typeof obj.projectRoot === "string" && obj.projectRoot.trim()
+      ? obj.projectRoot.trim()
+      : undefined;
+  return {
+    text,
+    paths,
+    quote,
+    ...(annotations.length > 0 ? { annotations } : {}),
+    ...(linkedSessions.length > 0 ? { linkedSessions } : {}),
+    ...(selection ? { selection } : {}),
+    ...(recipientLabel ? { recipientLabel } : {}),
+    ...(projectRoot ? { projectRoot } : {}),
+    updatedAt: typeof obj.updatedAt === "number" ? obj.updatedAt : 0,
+  };
+}
+
+function serializeDraftRecord(
+  draft: Omit<ComposerDraft, "updatedAt"> & { updatedAt?: number },
+): ComposerDraft {
+  const selection = sanitizeSelection(draft.selection, draft.text.length);
+  const linkedSessions = sanitizeLinkedSessions(draft.linkedSessions);
+  const annotations = draft.annotations && draft.annotations.length > 0 ? [...draft.annotations] : [];
+  const recipientLabel =
+    typeof draft.recipientLabel === "string" && draft.recipientLabel.trim()
+      ? draft.recipientLabel.trim()
+      : undefined;
+  const projectRoot =
+    typeof draft.projectRoot === "string" && draft.projectRoot.trim()
+      ? draft.projectRoot.trim()
+      : undefined;
+  return {
+    text: draft.text,
+    paths: [...draft.paths],
+    ...(draft.quote ? { quote: draft.quote } : {}),
+    ...(annotations.length > 0 ? { annotations } : {}),
+    ...(linkedSessions.length > 0 ? { linkedSessions } : {}),
+    ...(selection ? { selection } : {}),
+    ...(recipientLabel ? { recipientLabel } : {}),
+    ...(projectRoot ? { projectRoot } : {}),
+    updatedAt: draft.updatedAt ?? Date.now(),
+  };
 }
 
 export function readComposerDraft(
@@ -107,20 +232,7 @@ export function readComposerDraft(
   storage: StorageLike | null = defaultStorage(),
 ): ComposerDraft | null {
   if (!key) return null;
-  const hit = loadMap(storage)[key];
-  if (!hit || typeof hit !== "object") return null;
-  const text = typeof hit.text === "string" ? hit.text : "";
-  const paths = Array.isArray(hit.paths) ? hit.paths.filter((p): p is string => typeof p === "string" && p.length > 0) : [];
-  const quote = hit.quote && typeof hit.quote === "object" ? hit.quote : null;
-  const annotations = sanitizeStoredAnnotations(hit.annotations);
-  if (isDraftEmpty({ text, paths, quote, annotations })) return null;
-  return {
-    text,
-    paths,
-    quote,
-    ...(annotations.length > 0 ? { annotations } : {}),
-    updatedAt: typeof hit.updatedAt === "number" ? hit.updatedAt : 0,
-  };
+  return normalizeStoredDraftRecord(loadMap(storage)[key]);
 }
 
 export function writeComposerDraft(
@@ -137,14 +249,110 @@ export function writeComposerDraft(
     }
     return;
   }
-  map[key] = {
-    text: draft.text,
-    paths: draft.paths,
-    ...(draft.quote ? { quote: draft.quote } : {}),
-    ...(draft.annotations && draft.annotations.length > 0 ? { annotations: draft.annotations } : {}),
-    updatedAt: draft.updatedAt ?? Date.now(),
+  map[key] = serializeDraftRecord(draft);
+  saveMap(storage, map);
+}
+
+/**
+ * M07：当异步拉取历史会话摘录在用户已切走收件人或项目后才返回时，
+ * 只在发起该引用的原 `originDraftKey` 持久化草稿仍保有该会话芯片时回填摘录，绝不污染当前活动输入框。
+ */
+export function patchStoredDraftLinkedSessionExcerpt(
+  originDraftKey: string | null | undefined,
+  sessionRefKey: string,
+  excerpt: string | null | undefined,
+  storage: StorageLike | null = defaultStorage(),
+): boolean {
+  const trimmed = excerpt?.trim();
+  if (!originDraftKey || !sessionRefKey || !trimmed) return false;
+  const map = loadMap(storage);
+  const hit = normalizeStoredDraftRecord(map[originDraftKey]);
+  if (!hit?.linkedSessions?.length) return false;
+  let patched = false;
+  const nextLinked = hit.linkedSessions.map((item) => {
+    if (item.key !== sessionRefKey) return item;
+    patched = true;
+    return { ...item, excerpt: trimmed, loading: false };
+  });
+  if (!patched) return false;
+  map[originDraftKey] = {
+    ...hit,
+    linkedSessions: nextLinked,
   };
   saveMap(storage, map);
+  return true;
+}
+
+/**
+ * V11B：当输入框绑定的项目目录已切换到另一项目时，核验并剥离属于旧项目的引用摘录、批注与项目内附件，
+ * 保留用户手写正文，并返回被拦截的旧项目引用清单，防止跨项目静默偷带旧上下文。
+ */
+export function auditDraftProjectIsolation(
+  draft: ComposerDraft | null,
+  currentProjectRoot: string | null | undefined,
+  isWindows = false,
+): {
+  sanitized: ComposerDraft | null;
+  quarantinedItems: string[];
+} {
+  if (!draft) return { sanitized: null, quarantinedItems: [] };
+  const originRoot = draft.projectRoot?.trim();
+  const curRoot = currentProjectRoot?.trim();
+  if (!originRoot || !curRoot || samePath(originRoot, curRoot, isWindows)) {
+    return { sanitized: draft, quarantinedItems: [] };
+  }
+
+  const isFromOldProject = (filePath: string | null | undefined): boolean => {
+    const p = filePath?.trim();
+    if (!p) return false;
+    const isAbs = /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\");
+    if (!isAbs) return true;
+    return pathWithin(p, originRoot, isWindows) && !pathWithin(p, curRoot, isWindows);
+  };
+
+  const quarantined: string[] = [];
+  let nextQuote = draft.quote ?? null;
+  if (nextQuote && (isFromOldProject(nextQuote.filePath) || nextQuote.sourceKeys.length > 0)) {
+    quarantined.push(
+      `旧项目引用摘录：${nextQuote.sourceLabel || nextQuote.filePath || "历史消息摘录"}`,
+    );
+    nextQuote = null;
+  }
+
+  const nextAnnotations = (draft.annotations ?? []).filter((ann) => {
+    if (isFromOldProject(ann.filePath)) {
+      quarantined.push(`旧项目批注：${ann.filePath || ann.id}`);
+      return false;
+    }
+    return true;
+  });
+
+  const nextPaths = draft.paths.filter((p) => {
+    if (isFromOldProject(p)) {
+      quarantined.push(`旧项目文件附件：${p}`);
+      return false;
+    }
+    return true;
+  });
+
+  if (quarantined.length === 0) {
+    return {
+      sanitized: { ...draft, projectRoot: curRoot },
+      quarantinedItems: [],
+    };
+  }
+
+  const candidate: ComposerDraft = {
+    ...draft,
+    paths: nextPaths,
+    quote: nextQuote,
+    annotations: nextAnnotations.length > 0 ? nextAnnotations : undefined,
+    projectRoot: curRoot,
+  };
+  return {
+    sanitized: isDraftEmpty(candidate) ? null : candidate,
+    quarantinedItems: quarantined,
+  };
 }
 
 export function clearComposerDraft(
@@ -194,15 +402,7 @@ export function readComposerStash(
   storage: StorageLike | null = defaultStorage(),
 ): ComposerDraft | null {
   if (!key) return null;
-  const hit = loadMap(storage, COMPOSER_STASH_STORAGE_KEY)[key];
-  if (!hit || typeof hit !== "object") return null;
-  const text = typeof hit.text === "string" ? hit.text : "";
-  const paths = Array.isArray(hit.paths)
-    ? hit.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
-    : [];
-  const quote = hit.quote && typeof hit.quote === "object" ? hit.quote : null;
-  if (isDraftEmpty({ text, paths, quote })) return null;
-  return { text, paths, quote, updatedAt: typeof hit.updatedAt === "number" ? hit.updatedAt : 0 };
+  return normalizeStoredDraftRecord(loadMap(storage, COMPOSER_STASH_STORAGE_KEY)[key]);
 }
 
 export function writeComposerStash(
@@ -219,12 +419,7 @@ export function writeComposerStash(
     }
     return;
   }
-  map[key] = {
-    text: draft.text,
-    paths: draft.paths,
-    ...(draft.quote ? { quote: draft.quote } : {}),
-    updatedAt: draft.updatedAt ?? Date.now(),
-  };
+  map[key] = serializeDraftRecord(draft);
   saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
 }
 
@@ -256,8 +451,13 @@ export function migrateComposerStash(
   saveMap(storage, map, COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP);
 }
 
-/** 暂存箱单行预览文案（正文摘录 + 附件数/引用标记） */
-export function stashPreviewText(stash: Pick<ComposerDraft, "text" | "paths" | "quote">): string {
+/** 暂存箱单行预览文案（正文摘录 + 附件数/引用/批注标记） */
+export function stashPreviewText(
+  stash: Pick<
+    ComposerDraft,
+    "text" | "paths" | "quote" | "annotations" | "linkedSessions"
+  >,
+): string {
   const single = stash.text.replace(/\s+/g, " ").trim();
   const parts: string[] = [];
   if (single) {
@@ -266,6 +466,12 @@ export function stashPreviewText(stash: Pick<ComposerDraft, "text" | "paths" | "
   }
   if (stash.paths.length > 0) {
     parts.push(`${stash.paths.length} 个附件`);
+  }
+  if (stash.annotations && stash.annotations.length > 0) {
+    parts.push(`${stash.annotations.length} 条批注`);
+  }
+  if (stash.linkedSessions && stash.linkedSessions.length > 0) {
+    parts.push(`${stash.linkedSessions.length} 条历史引用`);
   }
   if (stash.quote) {
     parts.push("含引用");
