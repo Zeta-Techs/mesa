@@ -805,7 +805,7 @@ pub struct UpstreamAcceptance {
     pub changed_files: Vec<String>,
 }
 
-fn upstream_acceptances_at(
+pub(crate) fn upstream_acceptances_at(
     root: &Path,
     step_name: &str,
 ) -> Result<Vec<UpstreamAcceptance>, String> {

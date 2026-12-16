@@ -70,6 +70,8 @@ export interface RelayPrompt {
   said: string;
   /** 整份交接：前面是谁做的（「Codex」） */
   from: string | null;
+  /** 整份交接：抬头里的前序会话 ID（供一击「查看原对话」回落定位） */
+  fromSession?: string | null;
   /** 补充：离开后谁做了几轮（「Codex 做了 2 轮、Kimi Code 做了 1 轮」） */
   roundsBy: string | null;
 }
@@ -88,9 +90,11 @@ export function splitRelayPrompt(text: string): RelayPrompt | null {
   const head = sep ? t.slice(0, sep.index) : t;
   const said = sep ? t.slice(sep.index + sep[0].length).trim() : "";
   const delta = head.startsWith(RELAY_DELTA_HEAD);
-  const from = delta ? null : (/之前由 (.+?)（会话 /.exec(head)?.[1] ?? null);
+  const fullMatch = delta ? null : /之前由 (.+?)（会话 ([^）]+)）/.exec(head);
+  const from = delta ? null : (fullMatch?.[1] ?? (/之前由 (.+?)（会话 /.exec(head)?.[1] ?? null));
+  const fromSession = delta ? null : (fullMatch?.[2]?.trim() || null);
   const roundsBy = delta ? (/你离开后，(.+?)，补充简报在/.exec(head)?.[1] ?? null) : null;
-  return { briefName: briefNameIn(head), delta, said, from, roundsBy };
+  return { briefName: briefNameIn(head), delta, said, from, fromSession, roundsBy };
 }
 
 /** 一句话里人说的部分：剥掉项目说明、接力抬头、主对话状态增量抬头与出图模式那一行（只有抬头没人话为空） */

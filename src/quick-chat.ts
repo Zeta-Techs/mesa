@@ -224,6 +224,7 @@ export interface ProjectMainRunCandidate {
   agent: string;
   sessionId?: string | null;
   internal?: boolean;
+  status?: string | null;
   createdAt?: string | null;
   closedAt?: string | null;
 }
@@ -238,6 +239,25 @@ function compareTimestampDesc(a: string | null | undefined, b: string | null | u
   return rawA < rawB ? 1 : -1;
 }
 
+function listProjectMainRunsDesc<R extends ProjectMainRunCandidate>(
+  runs: readonly R[],
+  projectPath: string,
+  isWindows = false,
+): R[] {
+  const candidates = runs.filter(
+    (r) => !r.internal && Boolean(r.sessionId?.trim()) && isProjectMainKeyFor(r.reuseKey, projectPath, isWindows),
+  );
+  if (candidates.length === 0) return [];
+  return [...candidates].sort((a, b) => {
+    const byCreated = compareTimestampDesc(a.createdAt, b.createdAt);
+    if (byCreated !== 0) return byCreated;
+    const aOpen = a.closedAt == null || a.closedAt.trim() === "";
+    const bOpen = b.closedAt == null || b.closedAt.trim() === "";
+    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    return compareTimestampDesc(a.closedAt, b.closedAt);
+  });
+}
+
 /**
  * 同一项目存在多条 `project-main:` 运行记录时，挑出最近的一段可关联会话的主对话记录。
  * 说明：后端 `runs.rs` 的 `run_list` 按 `ORDER BY created_at DESC LIMIT 500` 查询返回；
@@ -249,19 +269,7 @@ export function pickLatestProjectMainRun<R extends ProjectMainRunCandidate>(
   projectPath: string,
   isWindows = false,
 ): R | null {
-  const candidates = runs.filter(
-    (r) => !r.internal && Boolean(r.sessionId?.trim()) && isProjectMainKeyFor(r.reuseKey, projectPath, isWindows),
-  );
-  if (candidates.length === 0) return null;
-  const sorted = [...candidates].sort((a, b) => {
-    const byCreated = compareTimestampDesc(a.createdAt, b.createdAt);
-    if (byCreated !== 0) return byCreated;
-    const aOpen = a.closedAt == null || a.closedAt.trim() === "";
-    const bOpen = b.closedAt == null || b.closedAt.trim() === "";
-    if (aOpen !== bOpen) return aOpen ? -1 : 1;
-    return compareTimestampDesc(a.closedAt, b.closedAt);
-  });
-  return sorted[0] ?? null;
+  return listProjectMainRunsDesc(runs, projectPath, isWindows)[0] ?? null;
 }
 
 export type ProjectMainDecision<S> =
@@ -277,11 +285,12 @@ export type ProjectMainDecision<S> =
  * 1. 运行页已有同项目主对话标签 → 聚焦该标签；已有待终端页消费的同项目主对话请求 → 不重复新建；
  * 2. 读取项目、运行记录或会话列表出错 → 返回 error（由上层提示可重试错误，绝不误建空白主对话）；
  * 3. 无主对话运行记录 → 新建空白主对话；
- * 4. 命中最近一段主对话运行记录后查内存会话表：
- *    - 命中且 `alive === true`（源文件仍在）→ 恢复该会话；
- *    - 命中但 `alive === false`（源文件已删）→ 新建空白主对话；
+ * 4. 按 `createdAt` 从新到旧核对主对话运行记录：
+ *    - 命中最新一段有效会话且 `alive === true`（源文件仍在）→ 恢复该会话（接续成功后命中新主会话，不误认旧会话）；
+ *    - 命中最新一段但 `alive === false`（源文件已删）→ 新建空白主对话（不倒退回已被接替的旧会话）；
  *    - 未命中且尚未等待过会话扫描 → 返回 `await_sessions`，待复用在途扫描完成后再判一次；
- *    - 扫描完成后仍无该会话 → 新建空白主对话。
+ *    - 扫描完成后若该条是新模型启动即失败、从未落盘会话文件的空壳记录（`status === "failed"`），跳过它继续恢复原主会话；
+ *    - 其余扫描完成后仍无会话 → 新建空白主对话。
  */
 export function decideProjectMainAction<
   T extends { tabId: string; reuseKey?: string | null },
@@ -307,17 +316,25 @@ export function decideProjectMainAction<
   if (err) return { kind: "error", reason: err };
 
   const latestRun = pickLatestProjectMainRun(input.runs ?? [], input.projectPath, isWindows);
-  const runSessionId = latestRun?.sessionId?.trim();
-  if (!latestRun || !runSessionId) return { kind: "create_blank" };
+  if (!latestRun) return { kind: "create_blank" };
+  const candidates = listProjectMainRunsDesc(input.runs ?? [], input.projectPath, isWindows);
 
-  const matched = input.sessions.find(
-    (s) => s.agent === latestRun.agent && s.sessionId === runSessionId,
-  );
-  if (matched) {
-    return matched.alive ? { kind: "resume_session", session: matched } : { kind: "create_blank" };
-  }
-  if (!input.sessionsScanned) {
-    return { kind: "await_sessions", runAgent: latestRun.agent, runSessionId };
+  for (const cand of candidates) {
+    const runSessionId = cand.sessionId?.trim();
+    if (!runSessionId) continue;
+    const matched = input.sessions.find(
+      (s) => s.agent === cand.agent && s.sessionId === runSessionId,
+    );
+    if (matched) {
+      return matched.alive ? { kind: "resume_session", session: matched } : { kind: "create_blank" };
+    }
+    if (!input.sessionsScanned) {
+      return { kind: "await_sessions", runAgent: cand.agent, runSessionId };
+    }
+    if (cand.status?.trim() === "failed") {
+      continue;
+    }
+    return { kind: "create_blank" };
   }
   return { kind: "create_blank" };
 }

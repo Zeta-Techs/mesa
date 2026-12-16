@@ -26,6 +26,8 @@ import {
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
 import { relayChipText, stripMesaStatePrompt, type RelayTarget } from "../chat-relay";
+import type { ProjectHandoffRequestDto } from "../main-chat-handoff";
+import MainChatHandoffPanel, { type HandoffLiveSelection } from "./MainChatHandoffPanel";
 import ChatComposer, { useFlashOnSeq, type ComposerNotice, type ComposerSeed } from "./ChatComposer";
 import { useChatComposerRecipient } from "./ComposerRecipientBar";
 import { coldCacheAt, coldCacheHint, idleLabel, lastMessageAt } from "../prompt-cache";
@@ -195,6 +197,7 @@ export default function ChatSurface({
   relay = null,
   onRelayPick,
   onRelayLoad,
+  onRelayConfirm,
   recordPending = false,
   onPickLaunch,
   onRestore,
@@ -334,6 +337,10 @@ export default function ChatSurface({
   relay?: RelayPickState | null;
   onRelayPick?: (target: RelayTarget | null) => void;
   onRelayLoad?: () => void;
+  onRelayConfirm?: (
+    message: string,
+    projectHandoff?: ProjectHandoffRequestDto | null,
+  ) => Promise<{ error: string | null }>;
   /** 接一段旧对话的标签刚开、状态还没报上来：记录在路上，不画空态 */
   recordPending?: boolean;
   onPickLaunch?: {
@@ -1699,6 +1706,13 @@ export default function ChatSurface({
     // 发第一条之后画面停在上面，还得手拖下来看回复）
     scrollBottom();
     const outgoing = await recipient.prepareMainSendText(text);
+    if (handoffSelRef.current.active && onRelayConfirm) {
+      if (handoffSelRef.current.loading || !handoffSelRef.current.request) {
+        return "正在读取项目交接清单，请核对勾选项后再发送";
+      }
+      const res = await onRelayConfirm(outgoing, handoffSelRef.current.request);
+      return res.error;
+    }
     return onSend(outgoing);
   }
   sendFromComposerRef.current = sendFromComposer;
@@ -1992,15 +2006,28 @@ export default function ChatSurface({
   relayPickRef.current = onRelayPick;
   const relayLoad = useCallback(() => relayLoadRef.current?.(), []);
   const relayPickStable = useCallback((t: RelayTarget | null) => relayPickRef.current?.(t), []);
+  const [handoffSel, setHandoffSel] = useState<HandoffLiveSelection>({
+    active: false,
+    loading: false,
+    request: null,
+  });
+  const handoffSelRef = useRef<HandoffLiveSelection>(handoffSel);
+  handoffSelRef.current = handoffSel;
+  const handleHandoffSelChange = useCallback((sel: HandoffLiveSelection) => {
+    setHandoffSel((prev) =>
+      prev.active === sel.active && prev.loading === sel.loading && prev.request === sel.request ? prev : sel,
+    );
+  }, []);
   const relayMenu =
     relay?.available && onRelayPick ? { state: relay, onPick: relayPickStable, onLoad: relayLoad } : null;
-  const relayNotice: ComposerNotice | null = relay?.pick
-    ? {
-        text: relayChipText(relay.pick, agentLabel(relay.pick.agentId)),
-        title: "Mesa 写一份交接简报（项目 .ccode/ 下）交给它",
-        actions: [{ label: "不换了", onClick: () => relayPickStable(null) }],
-      }
-    : null;
+  const relayNotice: ComposerNotice | null =
+    relay?.pick && !handoffSel.active
+      ? {
+          text: relayChipText(relay.pick, agentLabel(relay.pick.agentId)),
+          title: "Mesa 写一份交接简报（项目 .ccode/ 下）交给它",
+          actions: [{ label: "不换了", onClick: () => relayPickStable(null) }],
+        }
+      : null;
   // 退出 Mesa 时做到一半：接回由人点，点了发一句固定的话让它先核对做到哪
   const cutOffNotice: ComposerNotice | null =
     cutOffAtQuit && !running
@@ -2511,6 +2538,26 @@ export default function ChatSurface({
             />
           );
         })()}
+      />
+
+      <MainChatHandoffPanel
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        relay={relay}
+        onCancel={() => relayPickStable(null)}
+        onSelectionChange={handleHandoffSelChange}
+        onConfirm={async (projectHandoff) => {
+          const rawDraft = draftTextRef.current.trim();
+          const outgoing = rawDraft ? await recipient.prepareMainSendText(rawDraft) : "";
+          setLastSentAt(Date.now());
+          scrollBottom();
+          if (onRelayConfirm) {
+            return onRelayConfirm(outgoing, projectHandoff);
+          }
+          const err = await onSend(outgoing);
+          return { error: err };
+        }}
       />
 
       <ChatComposer

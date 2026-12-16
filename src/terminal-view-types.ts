@@ -11,6 +11,7 @@ import type { DirPick } from "./components/ChatProjectPicker";
 import type { LaunchMenuOption } from "./components/LaunchMenu";
 import type { ConnIssueKind } from "./conn-issue";
 import type { LiveStyledLine } from "./live-reply";
+import type { ProjectHandoffRequestDto, RelaySourceDto } from "./main-chat-handoff";
 import type {
   FirstRunNote,
   LaunchBlock,
@@ -84,6 +85,11 @@ export interface FocusTabActions {
   setCwd: (cwd: string) => void;
   chooseCwd: () => void;
   sendMessage: (text: string) => Promise<ChatSendResult>;
+  /** 科研主对话「带着项目进展接续」确认执行（或输入框发送时附带勾选的 projectHandoff ID 清单） */
+  confirmRelay: (
+    message: string,
+    projectHandoff?: ProjectHandoffRequestDto | null,
+  ) => Promise<ChatSendResult>;
   restartWritable: () => Promise<ChatSendResult>;
   /** 往当前 PTY 直接写字节（聊天层审批 y/n/Esc、生成中暂停 Esc；无存活 PTY 时静默丢弃） */
   writePty: (data: string) => void;
@@ -199,6 +205,8 @@ export interface RelayPickState {
   blocked: string | null;
   pick: RelayTarget | null;
   options: RelayOptionDto[];
+  /** 当前可作为交接来源的本段会话（供科研主对话 `main_chat_handoff_items` 枚举上段对话摘要与相关链接） */
+  source?: RelaySourceDto | null;
 }
 
 /** 后端 relay_prepare：写好的简报与接力抬头 */

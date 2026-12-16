@@ -372,3 +372,58 @@ test("主对话打开/恢复纯判定 decideProjectMainAction：聚焦已开标�
     { kind: "create_blank" },
   );
 });
+
+test("主对话换模型接续后找回新主会话，新模型启动失败留下的未落盘 failed 空壳记录不覆盖原主会话（T14b）", () => {
+  const projectPath = "/proj/her-relay";
+  const reuseKey = projectMainReuseKey(projectPath);
+  const oldSession = session({ agent: "claude-code", sessionId: "s-old-main", alive: true });
+  const newSession = session({ agent: "codex", sessionId: "s-new-main", alive: true });
+
+  // 1. 接续成功：新旧两条主对话 Run 均在，且两个会话文件都活着 → 严格命中新主会话，旧会话不被误认成主会话
+  const succeededRuns = [
+    { reuseKey, agent: "claude-code", sessionId: "s-old-main", status: "succeeded", createdAt: "2026-12-16T08:00:00Z" },
+    { reuseKey, agent: "codex", sessionId: "s-new-main", status: "running", createdAt: "2026-12-16T09:00:00Z" },
+  ];
+  const afterSuccess = decideProjectMainAction({
+    projectPath,
+    openTabs: [],
+    runs: succeededRuns,
+    sessions: [oldSession, newSession],
+    sessionsScanned: true,
+  });
+  assert.equal(afterSuccess.kind, "resume_session");
+  if (afterSuccess.kind === "resume_session") {
+    assert.equal(afterSuccess.session.agent, "codex");
+    assert.equal(afterSuccess.session.sessionId, "s-new-main");
+  }
+
+  // 若新主会话已被用户手动删除（alive=false），新建空白主对话而非倒退回已被接替的旧会话
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs: succeededRuns,
+      sessions: [oldSession, session({ agent: "codex", sessionId: "s-new-main", alive: false })],
+      sessionsScanned: true,
+    }),
+    { kind: "create_blank" },
+  );
+
+  // 2. 接续启动失败：后端预分配了 session_hint 但 PTY 启动即失败（status="failed"，磁盘无此会话）→ 跳过失败空壳，主指向仍是原会话
+  const failedRelayRuns = [
+    { reuseKey, agent: "claude-code", sessionId: "s-old-main", status: "succeeded", createdAt: "2026-12-16T08:00:00Z" },
+    { reuseKey, agent: "codex", sessionId: "s-unwritten-hint", status: "failed", createdAt: "2026-12-16T09:05:00Z" },
+  ];
+  const afterFailed = decideProjectMainAction({
+    projectPath,
+    openTabs: [],
+    runs: failedRelayRuns,
+    sessions: [oldSession],
+    sessionsScanned: true,
+  });
+  assert.equal(afterFailed.kind, "resume_session");
+  if (afterFailed.kind === "resume_session") {
+    assert.equal(afterFailed.session.agent, "claude-code");
+    assert.equal(afterFailed.session.sessionId, "s-old-main");
+  }
+});

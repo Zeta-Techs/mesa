@@ -129,6 +129,7 @@ import { pathWithin as pathWithinDialect, samePath } from "../path-utils";
 import { compareRunIdentity, isTaskReuseKey, type RunIdentity } from "../run-model";
 import { composeLaunchPrompt } from "../project-context";
 import { composeRelayPrompt, splitRelayPrompt, type RelayOptionDto, type RelayTarget } from "../chat-relay";
+import { buildRelayPrepareInvokeArgs, type ProjectHandoffRequestDto } from "../main-chat-handoff";
 import type {
   CliPermissionNote,
   ConnIssueState,
@@ -1824,11 +1825,16 @@ export const TerminalView = memo(function TerminalView({
     target: RelayTarget;
     prepared: RelayPrepareDto;
     message: string;
+    hasWords: boolean;
     source: {
       agentId: string;
       profileId: string;
       model: string;
       sessionId: string;
+      filePath: string;
+      title: string | null;
+      runId: string | null;
+      linkState: "idle" | "detecting" | "linked" | "timeout";
       permissionMode: NativePermissionMode | null;
     };
     early: { reRegister: () => void; retract: () => void };
@@ -3800,15 +3806,21 @@ export const TerminalView = memo(function TerminalView({
   ]);
 
   // 接力那一份：有记录才能换给别家；生成中换不了
-  const relayAvailable = Boolean(relaySource());
+  const curRelaySource = relaySource();
+  const relayAvailable = Boolean(curRelaySource);
+  const relaySrcKey = curRelaySource
+    ? `${curRelaySource.agent}\n${curRelaySource.sessionId}\n${curRelaySource.filePath}\n${curRelaySource.cwd}\n${curRelaySource.title ?? ""}`
+    : "";
   const relayState = useMemo<RelayPickState>(
     () => ({
       available: relayAvailable,
       blocked: attention === "working" || pendingReply ? "等这一轮结束再换" : null,
       pick: relayPick,
       options: relayOptions,
+      source: curRelaySource,
     }),
-    [relayAvailable, attention, pendingReply, relayPick, relayOptions],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [relayAvailable, relaySrcKey, attention, pendingReply, relayPick, relayOptions],
   );
   // 当前会话数据镜像给页面级主工作区聊天层：走 useLayoutEffect 与上方预读 conv 同帧提交，
   // 切换侧栏会话首帧即带有 launchPick 与记录，底栏不再先空一帧再弹出
@@ -7896,7 +7908,11 @@ export const TerminalView = memo(function TerminalView({
    * 新开一段时第一句 =「接力抬头 + ---- + 这句原话」；接回它原来那段时先接回，再把「补充抬头 + 原话」作为这一轮发出。
    * 任一步失败停在原处报原因：写简报失败什么都不动；接手那家没起来就退回原来那家，下一句接回原来那段
    */
-  async function relaySend(message: string, target: RelayTarget): Promise<ChatSendResult> {
+  async function relaySend(
+    message: string,
+    target: RelayTarget,
+    projectHandoff?: ProjectHandoffRequestDto | null,
+  ): Promise<ChatSendResult> {
     const source = relaySource();
     if (!source) {
       setRelayPick(null);
@@ -7908,16 +7924,20 @@ export const TerminalView = memo(function TerminalView({
     if (!profiles.some((p) => p.id === target.profileId)) {
       return { error: `${agentLabel(target.agentId)} 的这条连接已不在，请重选` };
     }
-    const early = showEarlyBubble(message);
+    const trimmed = message.trim();
+    const hasWords = trimmed.length > 0;
+    const early = showEarlyBubble(trimmed, hasWords);
     let prepared: RelayPrepareDto;
     try {
-      prepared = await invoke<RelayPrepareDto>("relay_prepare", {
-        source,
-        targetAgent: target.agentId,
-        resumeSession: target.mode === "resume" ? target.resumeSession : null,
-        withWords: true,
-        allowSameAgent: target.agentId === source.agent,
-      });
+      prepared = await invoke<RelayPrepareDto>(
+        "relay_prepare",
+        buildRelayPrepareInvokeArgs({
+          source,
+          target,
+          hasWords,
+          projectHandoff,
+        }),
+      );
     } catch (e) {
       early.retract();
       endEarlyBubbleLaunch();
@@ -7927,8 +7947,19 @@ export const TerminalView = memo(function TerminalView({
       relayJobRef.current = {
         target,
         prepared,
-        message,
-        source: { agentId: source.agent, profileId, model, sessionId: source.sessionId, permissionMode },
+        message: trimmed,
+        hasWords,
+        source: {
+          agentId: source.agent,
+          profileId,
+          model,
+          sessionId: source.sessionId,
+          filePath: source.filePath,
+          title: source.title,
+          runId: runIdRef.current ?? runId ?? initialRunId ?? null,
+          linkState,
+          permissionMode,
+        },
         early,
         resolve,
       };
@@ -7946,8 +7977,16 @@ export const TerminalView = memo(function TerminalView({
       if (ptyKindRef.current === "agent" && ptyIdRef.current) void stop();
     });
   }
+  async function confirmRelay(
+    message: string,
+    projectHandoff?: ProjectHandoffRequestDto | null,
+  ): Promise<ChatSendResult> {
+    const target = relayPickRef.current;
+    if (!target) return { error: "尚未选择要接续的模型或 Agent" };
+    return relaySend(message, target, projectHandoff);
+  }
   async function runRelayJob(job: NonNullable<typeof relayJobRef.current>): Promise<ChatSendResult> {
-    const { target, prepared, message, early, source } = job;
+    const { target, prepared, message, hasWords, early, source } = job;
     const backToSource = (why: string): ChatSendResult => {
       early.retract();
       setAgentId(source.agentId);
@@ -7955,14 +7994,22 @@ export const TerminalView = memo(function TerminalView({
       setModel(source.model);
       permissionModeRef.current = source.permissionMode;
       onPatchLaunch?.(tabId, { permissionMode: source.permissionMode });
+      runIdRef.current = source.runId;
+      setRunId(source.runId);
+      lastResumeRef.current = source.sessionId;
+      setSessionFile(source.filePath);
+      setLinkedSessionId(source.sessionId);
+      setLinkedSessionTitle(source.title);
+      setLinkState(source.linkState === "linked" ? "linked" : "idle");
+      setLiveSession(source.agentId, source.sessionId, tabId);
       relayBackRef.current = source.sessionId;
       return {
-        error: `${agentLabel(target.agentId)} 没起来（${why}），已回到 ${agentLabel(source.agentId)}，再发一次即可`,
+        error: `${agentLabel(target.agentId)} 没起来（${why}），已回到 ${agentLabel(source.agentId)}，主对话指向不变，再试一次即可`,
       };
     };
     if (prepared.kind === "full" && prepared.framing) {
       const pack = await projectPackFor(cwd);
-      const body = composeRelayPrompt(prepared.framing, message);
+      const body = hasWords ? composeRelayPrompt(prepared.framing, message) : prepared.framing;
       const firstPrompt = pack ? composeLaunchPrompt(pack, body) : body;
       setPromptText(firstPrompt);
       setShowPrompt(true);
@@ -8000,7 +8047,11 @@ export const TerminalView = memo(function TerminalView({
     }).finally(endEarlyBubbleLaunch);
     if (!res) return backToSource(launchCancelRef.current ?? error ?? "接回失败");
     early.reRegister();
-    const text = prepared.kind === "delta" && prepared.framing ? composeRelayPrompt(prepared.framing, message) : message;
+    const text =
+      prepared.kind === "delta" && prepared.framing
+        ? (hasWords ? composeRelayPrompt(prepared.framing, message) : prepared.framing)
+        : message;
+    if (!text.trim()) return { error: null };
     if (!channelOwnsSend(text)) await new Promise((r) => setTimeout(r, 1200));
     if (!mountedRef.current) return { error: null };
     if (ptyIdRef.current !== res.ptyId) {
@@ -8021,12 +8072,13 @@ export const TerminalView = memo(function TerminalView({
    * 期间置 keepPreviewConvRef 让画面上的（连同这条气泡）留着，launch 回来马上重新登记成待确认，接上后会话文件刷新不把它冲掉
    * （2026-10-25 用户：输入框清空了，聊天里却过几秒才出来）
    */
-  function showEarlyBubble(text: string) {
-    const shown: ChatMessageDto[] = [showOptimisticUserMessage(text)];
+  function showEarlyBubble(text: string, withBubble = true) {
+    const shown: ChatMessageDto[] = withBubble && text ? [showOptimisticUserMessage(text)] : [];
     keepPreviewConvRef.current = true;
     earlyLaunchRef.current = true;
     return {
       reRegister: () => {
+        if (!withBubble || !text) return;
         // 还在待确认里（resetLink 留下了）就不再加一遍
         if (shown.some((m) => pendingUsersRef.current.includes(m))) return;
         shown.push(showOptimisticUserMessage(text));
@@ -8110,6 +8162,7 @@ export const TerminalView = memo(function TerminalView({
     setCwd: () => {},
     chooseCwd: () => {},
     sendMessage: async () => ({ error: "终端尚未准备好" }),
+    confirmRelay: async () => ({ error: "终端尚未准备好" }),
     restartWritable: async () => ({ error: "这段对话不是可写分叉" }),
     writePty: () => {},
     writeCommand: () => {},
@@ -8176,6 +8229,7 @@ export const TerminalView = memo(function TerminalView({
     setCwd: (c) => setWorkingDirectory(c),
     chooseCwd: () => void chooseWorkingDirectory(),
     sendMessage,
+    confirmRelay,
     restartWritable,
     // 聊天层审批按键（y/n/Esc）与生成中暂停（Esc）的写入通道。
     // Esc 是 Codex 那种停这一轮、会话还在：清掉「等待回复」，发送钮变回发送，下一条照常写进同一 PTY。
@@ -8250,6 +8304,7 @@ export const TerminalView = memo(function TerminalView({
       setCwd: (c) => actionsRef.current.setCwd(c),
       chooseCwd: () => actionsRef.current.chooseCwd(),
       sendMessage: (text) => actionsRef.current.sendMessage(text),
+      confirmRelay: (msg, handoff) => actionsRef.current.confirmRelay(msg, handoff),
       restartWritable: () => actionsRef.current.restartWritable(),
       writePty: (data) => actionsRef.current.writePty(data),
       writeCommand: (cmd) => actionsRef.current.writeCommand(cmd),

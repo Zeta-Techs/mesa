@@ -5670,6 +5670,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         relay={sessionByTab[t.id]?.relay ?? null}
                         onRelayPick={(target) => tabActionsRef.current.get(t.id)?.pickRelay(target)}
                         onRelayLoad={() => tabActionsRef.current.get(t.id)?.loadRelayOptions()}
+                        onRelayConfirm={(msg, handoff) => tabActionsRef.current.get(t.id)?.confirmRelay(msg, handoff) ?? Promise.resolve({ error: "终端尚未准备好" })}
                         recordPending={Boolean(t.resumeSessionId && !t.customRuntimeId && !sessionByTab[t.id])}
                         onRestore={() => tabActionsRef.current.get(t.id)?.restoreHere()}
                         cutOffAtQuit={!!t.cutOff}

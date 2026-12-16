@@ -50,9 +50,47 @@ export default function ChatRelayCard({
   };
   const briefPath = prompt.briefName && cwd ? `${cwd.replace(/[\\/]+$/, "")}/.ccode/${prompt.briefName}` : null;
   const label = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
+  const fallbackAgentId = prompt.from ? (AGENTS.find((a) => a.label === prompt.from)?.id ?? null) : null;
+  const canOpenOriginal = Boolean(prompt.briefName || (fallbackAgentId && prompt.fromSession));
+
+  const openOriginalConversation = () => {
+    if (seg && seg !== "missing") {
+      setOpenSessionReq({ agent: seg.parentAgent, sessionId: seg.parentSession });
+      setPage("sessions");
+      return;
+    }
+    if (prompt.briefName) {
+      void invoke<RelaySegmentDto | null>("relay_segment", { briefName: prompt.briefName })
+        .then((s) => {
+          if (s) {
+            setSeg(s);
+            setOpenSessionReq({ agent: s.parentAgent, sessionId: s.parentSession });
+            setPage("sessions");
+            return;
+          }
+          setSeg("missing");
+          if (fallbackAgentId && prompt.fromSession) {
+            setOpenSessionReq({ agent: fallbackAgentId, sessionId: prompt.fromSession });
+            setPage("sessions");
+          }
+        })
+        .catch(() => {
+          if (fallbackAgentId && prompt.fromSession) {
+            setOpenSessionReq({ agent: fallbackAgentId, sessionId: prompt.fromSession });
+            setPage("sessions");
+          }
+        });
+      return;
+    }
+    if (fallbackAgentId && prompt.fromSession) {
+      setOpenSessionReq({ agent: fallbackAgentId, sessionId: prompt.fromSession });
+      setPage("sessions");
+    }
+  };
+
   return (
-    <div className="my-1 ccode-chat-meta text-l4">
-      <div className="flex items-center gap-1.5">
+    <div className="my-1 ccode-chat-meta text-l4" data-testid="chat-relay-card">
+      <div className="flex flex-wrap items-center gap-1.5">
         <Replace size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
         <button
           type="button"
@@ -63,6 +101,20 @@ export default function ChatRelayCard({
           <span className="truncate">{relayCardText(prompt)}</span>
           {open ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
         </button>
+        {canOpenOriginal && (
+          <>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              data-testid="relay-open-original"
+              className="shrink-0 underline decoration-dotted underline-offset-2 hover:text-l2"
+              title="在对话页打开前一段完整原对话记录"
+              onClick={openOriginalConversation}
+            >
+              查看原对话
+            </button>
+          </>
+        )}
         {briefPath && (
           <>
             <span aria-hidden="true">·</span>
@@ -97,7 +149,7 @@ export default function ChatRelayCard({
                     setPage("sessions");
                   }}
                 >
-                  看完整记录
+                  查看原对话
                 </button>
               </p>
               {seg.messages.length === 0 ? <p>没有可显示的记录</p> : renderMessages(seg.messages)}

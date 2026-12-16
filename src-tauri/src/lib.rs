@@ -224,6 +224,7 @@ mod system_permissions;
 mod task_drafts;
 mod main_chat_receipts;
 mod main_chat_actions;
+mod main_chat_handoff;
 mod review_records;
 mod task_review;
 mod tray;
@@ -1229,6 +1230,7 @@ pub fn run() {
             main_chat_actions::prepare_main_chat_action_execution,
             main_chat_actions::record_main_chat_action_outcome,
             main_chat_actions::dismiss_main_chat_action_card,
+            main_chat_handoff::main_chat_handoff_items,
             review_records::read_review_record,
             review_records::record_review_version,
             review_records::upsert_review_annotation,
