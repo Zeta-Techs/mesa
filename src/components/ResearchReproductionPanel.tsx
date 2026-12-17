@@ -13,6 +13,7 @@ import {
 } from "../research-report";
 import type { ProjectStepDto, ResearchAcceptanceDto, ResearchRunDto, ResearchSourceDto, ResearchWorkspaceRef, RunScriptDto, WsSettingsDto } from "../types";
 import { summarizeReproductionTriad } from "../research-delivery-quality";
+import { isReviewSubmissionStep } from "../step-kind";
 import { InlineNotice } from "./PageFrame";
 import SubmissionReviewPanel from "./SubmissionReviewPanel";
 
@@ -191,7 +192,7 @@ export default function ResearchReproductionPanel({ workspace, step, onLaunched,
       </>}
     </div>}
     {error && <InlineNotice tone="err" className="mt-2">{error}</InlineNotice>}
-    {workspace.status === "active" && step.workspaceName === "polish" && step.skills?.includes("review-writing") &&
+    {workspace.status === "active" && isReviewSubmissionStep(step) &&
       <SubmissionReviewPanel summaryOnly projectRoot={workspace.repoPath} worktreePath={workspace.worktreePath} workspaceId={workspace.id}
         stepName={step.name} revisionToken={scope + ":" + reload + ":" + (run?.resultRevision ?? "")} />}
   </section>;

@@ -166,7 +166,7 @@ import OutlineCoverageCompare from "./OutlineCoverageCompare";
 import { mergeMesaChecks } from "../outline-check";
 import { loadOutlineCheck, loadStepMesaChecks } from "../research-report-load";
 import { supersededWritingIds } from "../draft-check";
-import { stepKind, type StepKind } from "../step-kind";
+import { isReviewSubmissionStep, stepKind, type StepKind } from "../step-kind";
 import { sealWritingDraftGate } from "../writing-draft-gate";
 import { useSkillProvides } from "../skill-slots";
 import {
@@ -443,7 +443,8 @@ function LiveWorkspaceReviewView({
       // 同一件事只报一次：定稿占位、number-sections 下手写编号由核对拦下，写作扫描那条去掉
       const superseded = supersededWritingIds(stepMesaChecks);
       const writing = writingHitChecks(writingHits, writingFile ?? "").filter((c) => !superseded.has(c.id));
-      return mergeMesaChecks(fileChecks, [...(outlineCheck?.items ?? []), ...stepMesaChecks, ...writing]);
+      const merged = mergeMesaChecks(fileChecks, [...(outlineCheck?.items ?? []), ...stepMesaChecks, ...writing]);
+      return merged ?? (outlineCheck?.claims.length ? { items: [], files: [], skipped: 0 } : null);
     },
     [checksReady, fileChecks, outlineCheck, stepMesaChecks, writingHits, writingFile],
   );
@@ -2924,7 +2925,7 @@ function LiveWorkspaceReviewView({
               worktreePath={activeContext.workspace.worktreePath}
               commitSha={reviewerRevisionKey(reviewedShaRef.current, activeContext.workspace.id, diff?.files ?? [])}
               changedFiles={(diff?.files ?? []).map((f) => f.path)}
-              submissionWorkspaceId={currentStepKind === "final" && activeContext.step.skills.includes("review-writing") ? activeContext.workspace.id : undefined}
+              submissionWorkspaceId={isReviewSubmissionStep(activeContext.step) ? activeContext.workspace.id : undefined}
               ownerRunning={ownerRunningHere}
               onPrefillRule={(text) => setPrefillRule(text)}
             />
@@ -3132,7 +3133,7 @@ function LiveWorkspaceReviewView({
                               : "text-l3"
                         }`}
                       >
-                        {checkChipText(checks.items)}
+                        {outlineCheck?.claims.length && !checks.items.length ? "大纲核对" : checkChipText(checks.items)}
                       </button>
                     )}
                     {citations && citations.bibFound && citations.totalRefs > 0 && (
@@ -3523,7 +3524,7 @@ function LiveWorkspaceReviewView({
           // 核验清单在左、稿件在右（2026-11-11 用户：清单铺在稿件上面就没法对照看了）
           <aside aria-label="核验清单" className="flex w-96 shrink-0 flex-col border-r border-hairline bg-strip">
             <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline px-3 text-xs">
-              <span className="text-l2">{checks ? checkChipText(checks.items) : "核验"}</span>
+              <span className="text-l2">{outlineCheck?.claims.length && !checks?.items.length ? "大纲核对" : checks ? checkChipText(checks.items) : "核验"}</span>
               <button
                 type="button"
                 onClick={() => setChecksExpanded(false)}
