@@ -4,6 +4,8 @@
 
 import { pathKey, pathWithin } from "./path-utils.ts";
 import type { ProjectDto, WorkspaceDto } from "./types.ts";
+export { buildExperienceBenchmarkReport, evaluateExperiencePath } from "./experience-benchmark.ts";
+export type { BenchmarkSample, ExperienceBenchmarkReport, ExperiencePathInput, ExperiencePathResult } from "./experience-benchmark.ts";
 
 export interface ProjectEntryRoute {
   page: "terminal";
