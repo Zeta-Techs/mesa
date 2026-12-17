@@ -177,7 +177,7 @@ export function planReviewEntry(context: ReviewEntryContext): ReviewEntryPlan {
     };
   }
 
-  const existingTaskId = existing ? existing.id : null;
+  const existingTaskId = context.sameNameTask?.id ?? context.activeTasks?.[0]?.id ?? null;
   return {
     kind: "continue-main",
     stage,
