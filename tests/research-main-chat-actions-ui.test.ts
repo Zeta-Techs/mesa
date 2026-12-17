@@ -637,6 +637,62 @@ test("R53 手动模式折叠相同建议，活动停止向 Rust 提交活动身�
   }
 });
 
+test("R53 受控提议沿用已签连接，指定另一模型时不启动", async (t) => {
+  const projectRoot = join(tmpdir(), "mesa-r53-authorized-ui");
+  const question = "核对大纲中的实验条件";
+  const digest = sha256Text("# 实验条件");
+  const connections = [
+    { seatId: "s1", profileId: "signed-evidence", agentId: "claude-code", model: "claude-sonnet-4-5", official: true, quotedUsdPerCall: null },
+    { seatId: "s2", profileId: "signed-argument", agentId: "codex", model: "gpt-5.4", official: false, quotedUsdPerCall: 0.1 },
+  ];
+  const store = { mode: "bounded_auto", authorization: {
+    authorizationId: "signed-r53", selectedSeats: ["s1", "s2"], connections,
+    readableMaterials: ["outline.md |  | " + digest], maxCalls: 2, maxRounds: 1, budgetUsd: 0.1,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(), allowedPurpose: question, source: "项目授权",
+    usedCalls: 0, spentUsd: 0, reservedUsd: 0, revoked: false,
+    materials: [{ path: "outline.md", range: "", approvedVersion: digest, approvedSha256: digest }],
+  }, activities: [] };
+  for (const requestedModel of [undefined, "another-model"]) {
+    await t.test(requestedModel ?? "提议未指定连接", async () => {
+      const card = {
+        cardId: "mca-r53-authorized", rawKind: "collaborate", kind: "collaborate", projectRef: projectRoot,
+        executionState: "pending", validationStatus: "valid", idempotencyKey: "op-r53-authorized",
+        title: "大纲复核", proposedChanges: question, round: 1, targetRef: "outline.md", currentRevision: digest,
+        payload: requestedModel ? { seats: [{ id: "s1", model: requestedModel }, { id: "s2" }] } : undefined,
+      };
+      const requests: { input: { seats: { profileId: string; model: string }[]; inputVersions: { approvedSha256: string }[] }; authorizationId: string }[] = [];
+      const ui = mountUiHarness(async (cmd, args) => {
+        if (cmd === "list_projects") return [{ name: "R53", path: projectRoot, workMode: "research" }];
+        if (cmd === "list_main_chat_action_cards") return [card];
+        if (cmd === "get_project_auto_collab_state") return structuredClone(store);
+        if (cmd === "evaluate_and_record_auto_collab_dispatch") {
+          requests.push(args as (typeof requests)[number]);
+          return { blocked: false };
+        }
+        return null;
+      });
+      try {
+        await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+          cwd: projectRoot, tabId: "main-r53-authorized", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"),
+        })));
+        await ui.flush();
+        if (requestedModel) {
+          assert.deepEqual(requests, []);
+          assert.match(ui.host.textContent!, /席位、连接或模型与授权不一致/);
+        } else {
+          assert.equal(requests.length, 1);
+          assert.equal(requests[0]!.authorizationId, store.authorization.authorizationId);
+          assert.deepEqual(requests[0]!.input.seats.map(({ profileId, model }) => ({ profileId, model })),
+            connections.map(({ profileId, model }) => ({ profileId, model })));
+          assert.equal(requests[0]!.input.inputVersions[0]?.approvedSha256, digest);
+        }
+      } finally {
+        await ui.cleanup();
+      }
+    });
+  }
+});
+
 test("A32：模型伪造删除卡仅作普通文字且 0 次写删；通道越权提议出不代办说明卡；合法启动精读卡点击走 T09 开工宿主 1 次（连点亦 1 次）；过期卡只打开当前状态不执行旧动作", async () => {
   const tmpRoot = mkdtempSync(join(tmpdir(), "mesa-t14a-a32-"));
   const projectRoot = join(tmpRoot, "alkaline-her");

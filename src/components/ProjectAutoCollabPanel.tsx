@@ -94,8 +94,10 @@ export default function ProjectAutoCollabPanel({ projectRoot, snapshot }: {
       <label className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-l1">项目协作模式</span>
         <select aria-label="项目协作模式" className={compactFieldClass} value={state?.mode ?? "suggest"}
-          disabled={!state || pending}
-          onChange={(event) => void change("set_project_collaboration_mode", { mode: event.target.value as CollaborationMode })}>
+          disabled={!state} aria-disabled={pending || undefined}
+          onChange={(event) => {
+            if (!pending) void change("set_project_collaboration_mode", { mode: event.target.value as CollaborationMode });
+          }}>
           {COLLABORATION_MODES.map((mode) => <option key={mode} value={mode}>{collaborationModeLabel(mode)}</option>)}
         </select>
       </label>
