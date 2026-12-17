@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { openProjectMain } from "../quick-chat-launch";
+import { navigateToProjectDestination } from "../project-route";
+import { MAX_MATERIALS } from "../consult";
+import { readReviewEntryProject } from "../review-entry-project";
+import { REVIEW_STAGE_LABEL, SEQUENTIAL_REVIEW_LABEL } from "../review-entry-routing";
+import { useAppStore } from "../store";
 import { requestMainChatPrefill } from "../main-chat-prefill";
 import {
   buildIndependentReviewSeed,
@@ -28,6 +33,7 @@ import {
   compactPrimaryActionClass,
   fieldClass,
   ghostActionClass,
+  InlineNotice,
   NoticeBar,
   secondaryActionClass,
 } from "./PageFrame";
@@ -108,10 +114,36 @@ function TemporaryTeamUseModal({
   );
   const [focusNote, setFocusNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [declinedSession, setDeclinedSession] = useState(false);
+  const [inventory, setInventory] = useState<{
+    root: string;
+    data: Awaited<ReturnType<typeof readReviewEntryProject>>;
+  } | null>(null);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const confirming = useRef(false);
+  const plan = inventory && inventory.root === targetProject?.path ? planTemporaryTeamUse({
+    team, projects, targetProjectPath: targetProject?.path, selectedSeatKeys: pickedKeys, focusNote,
+    inventory: inventory.data, declinedIndependentSession: declinedSession,
+  }) : null;
+  const entry = plan?.entry;
 
   useEffect(() => {
     setPickedKeys(seats.slice(0, Math.min(2, seats.length)).map((s) => s.seatKey));
   }, [seats]);
+
+  useEffect(() => {
+    let stale = false;
+    setInventoryError(null);
+    if (!targetProject) return;
+    const root = targetProject.path;
+    void readReviewEntryProject(root, IS_WINDOWS).then((data) => {
+      if (!stale) setInventory({ root, data });
+    }).catch((reason) => {
+      if (!stale) setInventoryError(String(reason));
+    });
+    return () => { stale = true; };
+  }, [targetProject, reload]);
 
   function toggleSeat(key: string) {
     setPickedKeys((cur) =>
@@ -119,36 +151,61 @@ function TemporaryTeamUseModal({
     );
   }
 
-  async function confirmTemporaryUse() {
-    if (busy) return;
-    const plan = planTemporaryTeamUse({
-      team,
-      projects,
-      targetProjectPath: targetProject?.path ?? null,
-      selectedSeatKeys: pickedKeys,
-      focusNote,
-    });
-    if (!plan.ok || !targetProject) {
-      onError(plan.message);
-      return;
-    }
+  async function confirmTemporaryUse(resume: boolean) {
+    if (confirming.current || !targetProject || !entry || !plan?.ok) return;
+    confirming.current = true;
     setBusy(true);
     try {
-      const seed = buildIndependentReviewSeed({
-        projectRoot: targetProject.path,
-        projects,
-        question: plan.reviewQuestionDraft,
-        isWindows: IS_WINDOWS,
+      const root = targetProject.path;
+      const latest = await readReviewEntryProject(root, IS_WINDOWS);
+      const refreshed = planTemporaryTeamUse({
+        team, projects, targetProjectPath: root, selectedSeatKeys: pickedKeys, focusNote,
+        inventory: latest, declinedIndependentSession: declinedSession,
       });
-      publishIndependentReviewSeed(seed);
-      requestMainChatPrefill(targetProject.path, plan.reviewQuestionDraft, IS_WINDOWS);
+      const current = refreshed.entry;
+      if (!current || current.existingTask?.id !== entry.existingTask?.id ||
+          current.stage !== entry.stage || current.materialScope.join("\n") !== entry.materialScope.join("\n")) {
+        setInventory({ root, data: latest });
+        setInventoryError("项目材料或任务有变化，请按更新后的范围重新选择。");
+        return;
+      }
+      if (resume && current.existingTask) {
+        const task = current.existingTask;
+        if (declinedSession) {
+          if (!(await openProjectMain(targetProject))) throw new Error("未能打开目标项目主对话。");
+          requestMainChatPrefill(root, `${refreshed.reviewQuestionDraft}\n请接续已有任务「${task.name}」，保留其已确认范围和进度。`, IS_WINDOWS);
+          if (task.stepName) {
+            await navigateToProjectDestination({ projectRoot: root, focus: "step", stepName: task.stepName });
+          }
+        } else if (task.stepName) {
+          await navigateToProjectDestination({
+            projectRoot: root, focus: "step", stepName: task.stepName,
+          });
+        } else {
+          useAppStore.getState().setTaskReviewReq({ projectRoot: root, taskId: task.id });
+          await navigateToProjectDestination({ projectRoot: root, focus: "manage" });
+        }
+      } else {
+        if (!(await openProjectMain(targetProject))) throw new Error("未能打开目标项目主对话。");
+        if (current.independent) {
+          publishIndependentReviewSeed(buildIndependentReviewSeed({
+            projectRoot: root,
+            projects,
+            question: refreshed.reviewQuestionDraft,
+            materials: current.materialScope.map((path) => ({ path, range: "" })),
+            isWindows: IS_WINDOWS,
+          }));
+        } else {
+          requestMainChatPrefill(root, refreshed.reviewQuestionDraft, IS_WINDOWS);
+        }
+        onNotice(refreshed.message);
+      }
       onRecentRecorded?.(recordRecentExpertTeamId(team.id));
-      onNotice(plan.message);
       onClose();
-      await openProjectMain(targetProject);
     } catch (reason) {
       onError(String(reason));
     } finally {
+      confirming.current = false;
       setBusy(false);
     }
   }
@@ -178,6 +235,7 @@ function TemporaryTeamUseModal({
                 data-testid="temp-use-project-select"
                 aria-label="选择临时使用的目标项目"
                 value={selectedPath}
+                disabled={busy}
                 onChange={(e) => setSelectedPath(e.target.value)}
                 className={fieldClass}
               >
@@ -188,6 +246,38 @@ function TemporaryTeamUseModal({
                 ))}
               </select>
             </label>
+
+            {inventoryError && <InlineNotice tone="warn">{inventoryError}</InlineNotice>}
+            {!entry && (inventoryError
+              ? <button type="button" aria-label="重读项目材料与任务" onClick={() => setReload((v) => v + 1)} className={secondaryActionClass}>重读项目材料与任务</button>
+              : <p role="status" className="text-l3">正在核对项目材料和任务…</p>)}
+            {entry && (
+              <div className="space-y-2 rounded-lg border border-hairline bg-surface p-3">
+                <p className="font-medium text-l1">建议从{REVIEW_STAGE_LABEL[entry.stage]}接续</p>
+                {entry.existingTask && (
+                  <InlineNotice tone="warn">
+                    已有任务「{entry.existingTask.name}」。请选择续接该任务或另存为一次性核查。
+                  </InlineNotice>
+                )}
+                {entry.materialScope.length > 0 && <details>
+                  <summary className="cursor-pointer text-l3">本次材料范围</summary>
+                  <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto text-l2">
+                    {entry.materialScope.slice(0, MAX_MATERIALS).map((file) => <li key={file}>{file}</li>)}
+                  </ul>
+                </details>}
+                <label className="flex items-center gap-2 text-l2">
+                  <input
+                    type="checkbox"
+                    aria-label="在当前主对话顺序完成"
+                    disabled={busy}
+                    checked={declinedSession}
+                    onChange={(event) => setDeclinedSession(event.target.checked)}
+                  />
+                  在当前主对话顺序完成
+                </label>
+                {declinedSession && <p className="font-medium text-l1">{SEQUENTIAL_REVIEW_LABEL}</p>}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
@@ -250,14 +340,20 @@ function TemporaryTeamUseModal({
           <button type="button" onClick={onClose} className={ghostActionClass}>
             取消
           </button>
+          {entry?.existingTask && (
+            <button type="button" disabled={busy || !plan?.ok} onClick={() => void confirmTemporaryUse(true)} className={secondaryActionClass} aria-label="续接已有任务">
+              续接已有任务
+            </button>
+          )}
           <button
             type="button"
             data-testid="confirm-temporary-team-use"
-            disabled={busy || loading || projects.length === 0 || pickedKeys.length === 0}
-            onClick={() => void confirmTemporaryUse()}
+            aria-label={entry?.existingTask ? "另存为一次性核查" : "去项目主对话确认"}
+            disabled={busy || !plan?.ok}
+            onClick={() => void confirmTemporaryUse(false)}
             className={`${compactPrimaryActionClass} disabled:opacity-50`}
           >
-            {busy ? "准备中…" : "去项目主对话确认"}
+            {busy ? "准备中…" : entry?.existingTask ? "另存为一次性核查" : "去项目主对话确认"}
           </button>
         </div>
       </div>

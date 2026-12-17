@@ -6,7 +6,7 @@ import { normSep, pathWithin, samePath, stripVerbatim } from "./path-utils.ts";
 import type { StorageLike } from "./composer-drafts.ts";
 
 export interface AsideSourceProvenance {
-  kind: "pdf" | "file" | "chat";
+  kind: "pdf" | "file" | "chat" | "review-excerpt";
   /** 展示名（如 `paper.pdf`、`outline.md`、`主对话`） */
   label: string;
   /** 文件绝对路径或项目内路径（PDF / 文件来源时提供） */
@@ -43,7 +43,7 @@ function clipChars(raw: string, maxChars: number): string {
 /** 格式化侧聊来源位置短标签（如 `paper.pdf · 第 5 页`、`notes.md:12-20`、`主对话选段`） */
 export function formatAsideSourceLabel(source: AsideSourceProvenance | null | undefined): string {
   if (!source) return "";
-  const base = source.label.trim() || (source.kind === "pdf" ? "PDF 文档" : source.kind === "file" ? "项目文件" : "主对话选段");
+  const base = source.label.trim() || (source.kind === "pdf" ? "PDF 文档" : source.kind === "chat" ? "主对话选段" : "项目文件");
   if (typeof source.page === "number" && source.page > 0) {
     return `${base} · 第 ${source.page} 页`;
   }
@@ -83,7 +83,10 @@ export function formatSelectionForAsideWithSource(
     .join("\n");
   const loc = formatAsideSourceLabel(source);
   const head = loc ? `关于《${loc}》里的这段内容：` : "关于主对话里的这段内容：";
-  return `${head}\n${quoted}\n\n`;
+  const request = source?.kind === "review-excerpt"
+    ? "请给这段稿件只读反馈。检查论断、适用条件与证据缺口，保留作者原意，指出需要人工复核的位置。\n\n"
+    : "";
+  return `${head}\n${quoted}\n\n${request}`;
 }
 
 /**

@@ -1008,7 +1008,7 @@ pub(crate) fn with_run_hook<T>(hook: Box<dyn Fn(&str)>, f: impl FnOnce() -> T) -
     out
 }
 
-fn notify_run_started(run_id: &str) {
+pub(crate) fn notify_run_started(run_id: &str) {
     RUN_STARTED_HOOK.with(|h| {
         if let Some(cb) = h.borrow().as_ref() {
             cb(run_id);

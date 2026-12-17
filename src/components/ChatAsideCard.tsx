@@ -425,7 +425,8 @@ export function useChatAside({
     if (!q) return;
     const ctx = contextRef.current;
     const snapshot = threadsRef.current.find((t) => t.id === threadId);
-    const includeParentContext = snapshot ? threadIncludesParentContext(snapshot) : readSavedContextPref();
+    const materialsOnly = snapshot?.source?.kind === "review-excerpt";
+    const includeParentContext = !materialsOnly && (snapshot ? threadIncludesParentContext(snapshot) : readSavedContextPref());
     const gate = canAskAside({
       sessionId: ctx.sessionId,
       filePath: ctx.sessionFile,
@@ -517,6 +518,7 @@ export function useChatAside({
           fallbackTranscript: includeParentContext ? buildFallbackTranscript(messagesRef.current) : null,
           streamId,
           includeParentContext,
+          materialsOnly,
         },
       });
       if (sessionEpochRef.current !== epoch || threadReqRef.current.get(threadId) !== reqId) return;
@@ -634,13 +636,13 @@ export function useChatAside({
                 cur.source.excerpt !== enrichedSource.excerpt))),
       );
       let targetId: string;
-      if (cur && cur.pendingQuestion === null && !hasDistinctSource) {
+      if (cur && cur.pendingQuestion === null && !hasDistinctSource && enrichedSource?.kind !== "review-excerpt" && cur.source?.kind !== "review-excerpt") {
         targetId = cur.id;
         if (enrichedSource) {
           setThreads((prev) => prev.map((t) => (t.id === targetId ? { ...t, source: enrichedSource } : t)));
         }
       } else {
-        const fresh = createAsideThread(nextThreadId(), readSavedContextPref(), {
+        const fresh = createAsideThread(nextThreadId(), enrichedSource?.kind !== "review-excerpt" && readSavedContextPref(), {
           modelOverride: readSavedModelOverride(),
           source: enrichedSource,
         });
@@ -655,7 +657,7 @@ export function useChatAside({
   );
 
   // 外部发往侧边对话的请求：选区 mode="seed" 仅预填带来源草稿不自动发；其余直接发问
-  const lastAskReqRef = useRef<number>(askRequest?.seq ?? 0);
+  const lastAskReqRef = useRef(askRequest?.mode === "seed" ? 0 : (askRequest?.seq ?? 0));
   useEffect(() => {
     if (!askRequest || askRequest.seq === lastAskReqRef.current) return;
     lastAskReqRef.current = askRequest.seq;
@@ -684,7 +686,7 @@ export function useChatAside({
     (id: string) => {
       setThreads((prev) => {
         const target = prev.find((t) => t.id === id);
-        if (!target) return prev;
+        if (!target || target.source?.kind === "review-excerpt") return prev;
         const nextInclude = !threadIncludesParentContext(target);
         saveContextPref(nextInclude);
         const updated = prev.map((t) => (t.id === id ? { ...t, includeParentContext: nextInclude, error: null } : t));
@@ -1772,6 +1774,8 @@ function ChatAsidePane({
             data-testid="aside-context-toggle"
             aria-pressed={includeParentContext}
             onClick={onToggleContext}
+            disabled={activeThread?.source?.kind === "review-excerpt"}
+            aria-label={activeThread?.source?.kind === "review-excerpt" ? "段落反馈仅用选段与显式粘贴的资料" : "切换侧聊上下文"}
             title={
               includeParentContext
                 ? "当前会附带主对话上下文一起回答。点击切为「仅侧聊」，不读主对话、更省额度且不串话题"
@@ -1788,7 +1792,7 @@ function ChatAsidePane({
             ) : (
               <Unlink2 size={11.5} strokeWidth={1.8} aria-hidden="true" />
             )}
-            <span>{includeParentContext ? "带主对话" : "仅侧聊"}</span>
+            <span>{activeThread?.source?.kind === "review-excerpt" ? "段落只读反馈" : includeParentContext ? "带主对话" : "仅侧聊"}</span>
           </button>
           <span className="min-w-0 truncate text-l4" title={leftStatusTitle}>
             {leftStatusLabel}

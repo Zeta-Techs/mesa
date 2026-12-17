@@ -19,6 +19,7 @@ test("右侧 Markdown 聊天模式划选：浮出「批注 C / 引用 ⌘L」，
         export { createRoot } from 'react-dom/client';
         export { default as FilePreviewEditor } from './src/components/FilePreviewEditor';
         export { useChatAnnotationsStore } from './src/chat-annotations';
+        export { planReviewEntry, projectReviewParagraphPath } from './src/review-entry-routing';
       `,
       resolveDir: process.cwd(),
       loader: "tsx",
@@ -111,17 +112,20 @@ test("右侧 Markdown 聊天模式划选：浮出「批注 C / 引用 ⌘L」，
   const mod = { exports: {} as Record<string, unknown> };
   const req = createRequire(import.meta.url);
   new Function("require", "module", "exports", bundle.outputFiles[0].text)(req, mod, mod.exports);
-  const { createElement: h, act, createRoot, FilePreviewEditor, useChatAnnotationsStore } = mod.exports as {
+  const { createElement: h, act, createRoot, FilePreviewEditor, useChatAnnotationsStore, planReviewEntry, projectReviewParagraphPath } = mod.exports as {
     createElement: typeof import("react").createElement;
     act: (fn: () => void | Promise<void>) => Promise<void>;
     createRoot: typeof import("react-dom/client").createRoot;
     FilePreviewEditor: React.ComponentType<Record<string, unknown>>;
     useChatAnnotationsStore: typeof import("../src/chat-annotations").useChatAnnotationsStore;
+    planReviewEntry: typeof import("../src/review-entry-routing").planReviewEntry;
+    projectReviewParagraphPath: typeof import("../src/review-entry-routing").projectReviewParagraphPath;
   };
 
   const rootEl = dom.window.document.getElementById("root")!;
   const root = createRoot(rootEl);
   const quoted: Array<[string, string, boolean | undefined]> = [];
+  const feedback: string[] = [];
   const scope = "tab-md-test";
   useChatAnnotationsStore.getState().clear(scope);
 
@@ -129,12 +133,18 @@ test("右侧 Markdown 聊天模式划选：浮出「批注 C / 引用 ⌘L」，
     await act(async () => {
       root.render(
         h(FilePreviewEditor, {
-          path: "/proj/docs/user-guide.md",
+          path: "/proj/manuscript/draft.md",
           root: "/proj",
           chatAnnotationScope: scope,
           onDiscuss: (text: string, fileName: string, send?: boolean) => {
             quoted.push([text, fileName, send]);
             return null;
+          },
+          onParagraphReview: (text: string) => {
+            const path = projectReviewParagraphPath("/proj/manuscript/draft.md", "/proj", false)!;
+            const plan = planReviewEntry({ intent: "feedback", files: [], activeTasks: [], selection: { path, text } });
+            assert.equal(plan?.kind, "paragraph-feedback");
+            feedback.push(text);
           },
         }),
       );
@@ -179,8 +189,8 @@ test("右侧 Markdown 聊天模式划选：浮出「批注 C / 引用 ⌘L」，
     });
     const list = useChatAnnotationsStore.getState().byScope[scope] ?? [];
     assert.equal(list.length, 1);
-    assert.equal(list[0].fileName, "user-guide.md");
-    assert.equal(list[0].filePath, "/proj/docs/user-guide.md");
+    assert.equal(list[0].fileName, "draft.md");
+    assert.equal(list[0].filePath, "/proj/manuscript/draft.md");
     assert.match(list[0].excerpt, /管理科研文献/);
     assert.equal(list[0].comment, "补充 BibTeX 示例");
 
@@ -193,8 +203,13 @@ test("右侧 Markdown 聊天模式划选：浮出「批注 C / 引用 ⌘L」，
     await act(async () => quoteBtn.click());
     assert.equal(quoted.length, 1);
     assert.match(quoted[0][0], /导出与核对引用/);
-    assert.equal(quoted[0][1], "user-guide.md");
+    assert.equal(quoted[0][1], "draft.md");
     assert.equal(quoted[0][2], undefined);
+    await selectParagraph(0);
+    const feedbackButton = rootEl.querySelector<HTMLButtonElement>('button[aria-label="审我这一段"]')!;
+    await act(async () => { feedbackButton.focus(); feedbackButton.click(); });
+    assert.deepEqual(feedback, ["第一段介绍如何管理科研文献。"]);
+    assert.equal(quoted.length, 1, "段落反馈不进入通常的主对话引用");
   } finally {
     useChatAnnotationsStore.getState().clear(scope);
     await act(async () => root.unmount());

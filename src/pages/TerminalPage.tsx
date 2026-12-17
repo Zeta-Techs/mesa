@@ -64,7 +64,8 @@ import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortc
 import ContextMenu from "../components/ContextMenu";
 import { draftKeyFor, readComposerDraft } from "../composer-drafts";
 import { planScratchToProjectConversion } from "../first-use-discovery";
-import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { isBlankChatTab, isProjectMainKeyFor, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { planReviewEntry, projectReviewParagraphPath } from "../review-entry-routing";
 import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
 import type { SaveAsTargetSeed } from "../components/FileMaterialModal";
@@ -4848,6 +4849,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [workspaceList, setWorkspaceList] = useState<WorkspaceDto[]>([]);
   const projectPaths = useAppStore((s) => s.projectPaths);
   const resolvedProjectRoot = resolveProjectRoot(activeCwd, projectPaths, workspaceList, IS_WINDOWS);
+  const reviewPathInProject = preview && resolvedProjectRoot && focusedSurfaceMode === "chat" &&
+    isProjectMainKeyFor(tabs.find((tab) => tab.id === focusedId)?.reuseKey, resolvedProjectRoot, IS_WINDOWS)
+    ? projectReviewParagraphPath(preview.path, resolvedProjectRoot, IS_WINDOWS) : null;
+  const seedParagraphReview = useCallback((text: string, meta?: { line: number; endLine: number }) => {
+    if (!preview || !reviewPathInProject || !focusedId) return;
+    const plan = planReviewEntry({ intent: "feedback", files: [], activeTasks: [], selection: { path: reviewPathInProject, text } });
+    if (!plan) return;
+    asideReturnToFilesRef.current = true;
+    openRightModule("aside");
+    const seq = asideAskSeqRef.current++;
+    const source: AsideSourceProvenance = {
+      kind: "review-excerpt", label: plan.materialScope[0], filePath: preview.path, excerpt: text, ...meta,
+    };
+    setChatAsideAskByTab((prev) => ({ ...prev, [focusedId]: { text, seq, mode: "seed", source } }));
+  }, [preview, reviewPathInProject, focusedId, openRightModule]);
   useEffect(() => {
     if (!visible) return;
     const project = terminalProjects.find((p) => resolvedProjectRoot && samePath(p.path, resolvedProjectRoot, IS_WINDOWS));
@@ -6433,6 +6449,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 }
                                 onDirtyChange={setPreviewDirty}
                                 onDiscuss={discussMdExcerpt}
+                                onParagraphReview={reviewPathInProject ? seedParagraphReview : undefined}
                                 chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                                 onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
                                 onOpenReader={

@@ -38,6 +38,7 @@ import {
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import SelectionFloatBar, { FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import ParagraphReviewEntryButton from "./ParagraphReviewEntryButton";
 import {
   FloatKeycap,
   InlineCommentForm,
@@ -236,6 +237,7 @@ function MarkdownView({
   filePath,
   root,
   onDiscuss,
+  onParagraphReview,
   onAnnotate,
   chatAnnotationScope,
   onEditImageInChat,
@@ -292,6 +294,7 @@ function MarkdownView({
     send?: boolean,
     meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
+  onParagraphReview?: (text: string, meta?: { line: number; endLine: number }) => void;
   /** 审阅划选：把选段和批注收进意见框。返回字符串为提示；返回 null 表示已追加 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启就地「批注 (C) / 引用 (⌘L)」与正文持久高亮 */
@@ -1053,7 +1056,7 @@ function MarkdownView({
             <MermaidDiagrams hostRef={bodyRef} html={html} />
           </Suspense>
         )}
-        {(onDiscuss || onAnnotate || chatAnnotationScope) && (
+        {(onDiscuss || onAnnotate || chatAnnotationScope || onParagraphReview) && (
           <SelectionFloatBar
             containerRef={scrollRef}
             withinSelector=".md-body"
@@ -1065,7 +1068,7 @@ function MarkdownView({
                   : onAnnotate
                     ? 340
                     : chatAnnotationScope
-                      ? 220
+                      ? (onParagraphReview ? 320 : 220)
                       : 320
             }
             pinned={annotateComment.trim().length > 0 || chatCommenting}
@@ -1164,6 +1167,10 @@ function MarkdownView({
                 </button>
               )
             )}
+            {onParagraphReview && !chatCommenting && <ParagraphReviewEntryButton onFeedback={(picked) => {
+              onParagraphReview(picked);
+              window.getSelection()?.removeAllRanges();
+            }} />}
           </SelectionFloatBar>
         )}
       </div>
@@ -1335,6 +1342,7 @@ function TextFilePreviewEditor({
   revealLine,
   revealNonce,
   onDiscuss,
+  onParagraphReview,
   onAnnotate,
   chatAnnotationScope,
   onEditImageInChat,
@@ -1380,6 +1388,7 @@ function TextFilePreviewEditor({
     send?: boolean,
     meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
+  onParagraphReview?: (text: string, meta?: { line: number; endLine: number }) => void;
   /** 审阅划选「加进意见」：选段和批注追加到意见框 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏聊天模式下的待发批注池作用域（tabId） */
@@ -2760,6 +2769,7 @@ function TextFilePreviewEditor({
             filePath={path}
             root={root}
             onDiscuss={onDiscuss}
+            onParagraphReview={onParagraphReview}
             onAnnotate={onAnnotate}
             chatAnnotationScope={chatAnnotationScope}
             onEditImageInChat={onEditImageInChat}
@@ -2783,7 +2793,7 @@ function TextFilePreviewEditor({
           阅读态仅隐藏、沉浸编辑时移到覆盖层槽位——未保存改动/光标/undo 全程不丢，
           外部刷新与 dirty 语义沿用现有 watcher 链路不变 */}
       <div ref={normalSlotRef} className="contents" />
-      {!onAnnotate && (chatAnnotationScope || onDiscuss) && (
+      {!onAnnotate && (chatAnnotationScope || onDiscuss || onParagraphReview) && (
         <MonacoSelectionCommentFloat
           editor={monacoEditor}
           hostEl={hostElRef.current}
@@ -2791,6 +2801,7 @@ function TextFilePreviewEditor({
           fileName={path.split(/[\\/]/).pop() ?? path}
           filePath={path}
           annotationScope={chatAnnotationScope ?? null}
+          onParagraphReview={onParagraphReview}
           onQuote={
             onDiscuss
               ? (selected, fName, meta) => {
@@ -2903,6 +2914,7 @@ function TextFilePreviewEditor({
                 filePath={path}
                 root={root}
                 onDiscuss={onDiscuss}
+                onParagraphReview={onParagraphReview}
                 onAnnotate={onAnnotate}
                 chatAnnotationScope={chatAnnotationScope}
                 onEditImageInChat={onEditImageInChat}

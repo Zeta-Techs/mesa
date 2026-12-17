@@ -460,6 +460,19 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
     async (cmd, args) => {
       calls.push({ cmd, args });
       if (cmd === "list_projects") return projectsState;
+      if (cmd === "list_dir") {
+        const projectRoot = "/Users/tester/HER";
+        if (args.path === projectRoot) return [
+          { name: "outline.md", path: `${projectRoot}/outline.md`, isDir: false },
+          { name: "notes", path: `${projectRoot}/notes`, isDir: true },
+        ];
+        if (args.path === `${projectRoot}/notes`) return [
+          { name: "index.json", path: `${projectRoot}/notes/index.json`, isDir: false },
+        ];
+        return [];
+      }
+      if (cmd === "task_list") return [{ id: "review-01", kind: "free_research", name: "项目策划与交付团", status: "running" }];
+      if (cmd === "session_file_signature") return null;
       if (cmd === "list_task_packs") return [];
       if (cmd === "list_skills") return [{ id: "lit-search", name: "文献检索" }];
       if (cmd === "list_mcp_servers") return [];
@@ -559,6 +572,12 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
       });
       await flush(act);
       assert.ok(doc.querySelector('[data-testid="temporary-team-use-modal"]'));
+      const temporary = doc.querySelector('[data-testid="temporary-team-use-modal"]')!;
+      assert.match(temporary.textContent!, /建议从证据与大纲复核接续/);
+      assert.match(temporary.textContent!, /outline\.md/);
+      assert.match(temporary.textContent!, /notes\/index\.json/);
+      assert.ok(temporary.querySelector('button[aria-label="续接已有任务"]'));
+      assert.ok(temporary.querySelector('button[aria-label="另存为一次性核查"]'));
       const confirmTempBtn = doc.querySelector<HTMLButtonElement>('[data-testid="confirm-temporary-team-use"]')!;
       await act(async () => {
         confirmTempBtn.click();
@@ -578,10 +597,23 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
           `临时使用不得触发 ${forbidden}`,
         );
       }
-      const prefill = consumeMainChatPrefill("/Users/tester/HER");
-      assert.ok(prefill && prefill.includes("临时借用"), "应向目标项目主对话写入一次性确认草稿");
+      assert.equal(consumeMainChatPrefill("/Users/tester/HER"), null, "独立会审的草稿只发往会审确认卡");
       const reviewSeed = consumeIndependentReviewSeed("/Users/tester/HER");
       assert.ok(reviewSeed && reviewSeed.question.includes("项目策划与交付团"));
+      assert.deepEqual(reviewSeed.sharedFiles, ["outline.md", "notes/index.json"]);
+      useAppStore.getState().setPage("teams");
+      await flush(act);
+
+      await act(async () => doc.querySelector<HTMLButtonElement>('[data-testid="team-action-temporary-use"]')!.click());
+      await flush(act);
+      const sequential = doc.querySelector('[data-testid="temporary-team-use-modal"]')!;
+      await act(async () => sequential.querySelector<HTMLInputElement>('[aria-label="在当前主对话顺序完成"]')!.click());
+      assert.match(sequential.textContent!, /顺序自查（非独立盲审）/);
+      await act(async () => sequential.querySelector<HTMLButtonElement>('[data-testid="confirm-temporary-team-use"]')!.click());
+      await flush(act);
+      assert.match(consumeMainChatPrefill("/Users/tester/HER") ?? "", /顺序自查（非独立盲审）/);
+      assert.equal(consumeIndependentReviewSeed("/Users/tester/HER"), null);
+      assert.equal(calls.filter((call) => ["task_create", "apply_pipeline_template", "experts_save", "set_work_mode"].includes(call.cmd)).length, 0);
       useAppStore.getState().setPage("teams");
 
       // 4. V22A 动作二：「保存到项目」 -> 仅写新岗位（保留已有同名自定义岗位），不改流程且不启动对话

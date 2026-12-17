@@ -146,6 +146,8 @@ pub struct ChatAskAsideReq {
     /// 是否附带当前主对话上下文（默认 true；false 时走独立只读快问，不分叉原会话、不读主对话记录）
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default)]
+    pub materials_only: bool,
     /// 可选的单次显式外发确认：严格绑定最终解析出的实际连接指纹与材料范围，任一回退变动即失效须重过门
     #[serde(default)]
     pub approved_outbound: Option<ApprovedOutboundDto>,
@@ -1244,7 +1246,7 @@ fn execute_aside(
         .filter(|p| p.is_dir());
 
     // Codex 优先快路径：仅附带主对话上下文且主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
-    if req.include_parent_context && req.agent == "codex" {
+    if !req.materials_only && req.include_parent_context && req.agent == "codex" {
         if let (Some(cwd), Some(sid)) = (cwd_path.as_deref(), session_id) {
             let override_prof = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned();
             let can_reuse = match &override_prof {
@@ -1361,6 +1363,9 @@ fn execute_aside_inner(
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
 
+    if req.materials_only && cwd_path.is_none() {
+        return Err("找不到段落反馈所属的项目目录，请回到原项目后重试。".into());
+    }
     let mut cost: Option<f64> = None;
     let req_effort = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let gate = OutboundGateCtx {
@@ -1368,6 +1373,10 @@ fn execute_aside_inner(
         origin_provider: resolve_origin_provider(&profiles, &req),
         approval: req.approved_outbound.as_ref(),
     };
+
+    if req.materials_only {
+        return execute_aside_excerpt(&gate, &profiles, &settings, &req, &question, on_line);
+    }
 
     // 不附带主对话上下文（独立只读快问）：跳过分叉与主对话副本读取，仅送侧聊历史与当前问题
     if !req.include_parent_context {
@@ -1764,6 +1773,94 @@ fn execute_aside_inner(
     })
 }
 
+fn execute_aside_excerpt(
+    gate: &OutboundGateCtx<'_>,
+    profiles: &[Profile],
+    settings: &crate::settings::AppSettingsDto,
+    req: &ChatAskAsideReq,
+    question: &str,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<AsideAnswerDto, String> {
+    let explicit = req
+        .override_profile_id
+        .as_deref()
+        .or(req.profile_id.as_deref());
+    let selected_model = if req.override_profile_id.is_some() {
+        req.override_model.as_deref()
+    } else {
+        req.model.as_deref()
+    };
+    let effort = req.effort.as_deref();
+    let (target, gateway_id) = match explicit {
+        Some(id) if !id.starts_with("gw:") => {
+            let profile = profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .ok_or("段落反馈的连接已不可用，请在侧聊中重新选择。")?;
+            (
+                crate::direct_llm::target_from_profile(profile, selected_model, effort, false)?,
+                profile.gateway_id.clone(),
+            )
+        }
+        _ => (
+            crate::ai::resolve_direct_gateway_choice(
+                settings,
+                explicit,
+                selected_model,
+                Some("project-assistant"),
+                effort,
+                false,
+            )?,
+            None,
+        ),
+    };
+    let target = target.ok_or("段落反馈只发所选文字，请在侧聊中选择支持纯文本直连的连接。")?;
+    let mut outbound = ResolvedOutboundTarget::from_direct_target(&target);
+    outbound.gateway_id = outbound.gateway_id.or(gateway_id);
+    outbound_gate(
+        &gate.policy,
+        gate.origin_provider.as_deref(),
+        &outbound,
+        AsideMaterialScope::StandaloneText,
+        gate.approval,
+    )?;
+    let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+        question,
+        &req.history,
+        false,
+    ));
+    let timeouts = crate::ai::ai_effort::timeouts_for_effort(effort, false);
+    let streaming = on_line.is_some();
+    let mut bridge = |delta: &str| {
+        if let Some(callback) = on_line.as_deref_mut() {
+            callback(&crate::direct_llm::stream_delta_compat_line(delta));
+        }
+    };
+    let mut cost = None;
+    let answer = crate::direct_llm::run_oneshot_prompt(
+        &target,
+        Some("project-assistant"),
+        &prompt,
+        if streaming {
+            timeouts.total_cap
+        } else {
+            timeouts.non_streaming_cap
+        },
+        timeouts.idle_cap,
+        streaming.then_some(&mut bridge as &mut dyn FnMut(&str)),
+        Some(&mut cost),
+        crate::ai::notify_run_started,
+    )?;
+    Ok(AsideAnswerDto {
+        text: crate::sessions::redact_sensitive_text(answer.trim()),
+        how: "standalone".into(),
+        cost_usd: cost,
+        responder_agent: Some(target.usage_agent),
+        responder_profile: Some(target.display_name),
+        responder_model: Some(target.model),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_aside_standalone(
     gate: &OutboundGateCtx<'_>,
@@ -2145,7 +2242,7 @@ fn sanitize_persisted_threads(threads: Vec<PersistedAsideThreadDto>) -> Vec<Pers
         });
         let source = t.source.map(|s| PersistedAsideSourceDto {
             kind: match s.kind.as_str() {
-                "pdf" | "file" | "chat" => s.kind,
+                "pdf" | "file" | "chat" | "review-excerpt" => s.kind,
                 _ => "chat".into(),
             },
             label: crate::sessions::redact_sensitive_text(&clip_chars(s.label.trim(), 160)),
@@ -2345,6 +2442,33 @@ mod tests {
         assert!(c.contains("最近一句") && c.contains("更早的略"));
         assert!(c.contains("旁边有人问你一句：为什么改列名？"));
         assert!(c.chars().count() < COPY_CAP + 1000);
+    }
+
+    #[test]
+    fn paragraph_feedback_rejects_cli_only_connection_before_dispatch() {
+        let req = serde_json::from_value::<ChatAskAsideReq>(serde_json::json!({
+            "agent": "codex",
+            "profileId": "official",
+            "question": "只读核对这段摘要",
+            "materialsOnly": true,
+            "includeParentContext": true,
+        }))
+        .unwrap();
+        let profiles = [fake_profile("official", "codex", "Codex 官方", None, true)];
+        let gate = OutboundGateCtx {
+            policy: OutboundPolicy::Unrestricted,
+            origin_provider: None,
+            approval: None,
+        };
+        let result = execute_aside_excerpt(
+            &gate,
+            &profiles,
+            &crate::settings::AppSettingsDto::default(),
+            &req,
+            &req.question,
+            None,
+        );
+        assert!(result.unwrap_err().contains("支持纯文本直连"));
     }
 
     #[test]

@@ -29,6 +29,7 @@ const bundle = await build({
           containerWidth: props.containerWidth ?? 1200,
           asideSlot: props.asideSlot ?? null,
           toggleRequest: props.toggleRequest ?? 0,
+          askRequest: props.askRequest,
           onSummaryChange: (s) => { window.__aside.summary = s; },
           onInsertToMain: (text) => window.__aside.inserted.push(text),
           onPromoteToMain: (payload) => window.__aside.promoted.push(payload),
@@ -504,6 +505,35 @@ test("右侧 Side Question 分栏：上下文开关、整条带回、升为主�
     const clearBtn = pane().querySelector<HTMLButtonElement>('button[aria-label="清空当前侧边提问"]')!;
     await ctx.act(async () => clearBtn.click());
     assert.equal(ctx.host.persisted.has("session:claude-code:sid-A"), false, "清空后应删去落盘记录");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("R41 稿件选段侧聊先预填，再以材料限定的只读路径发送", async () => {
+  const excerpt = "实验观察期内保持率为 96%。";
+  const ctx = await mount({
+    messages: [{ role: "user", blocks: [{ kind: "text", text: "不应随选区附带的主对话" }] }],
+    askRequest: {
+      text: excerpt, seq: 1, mode: "seed",
+      source: { kind: "review-excerpt", label: "outline.md", filePath: "/repo/demo/outline.md", excerpt },
+    },
+  });
+  try {
+    const pane = ctx.el.querySelector('[data-testid="chat-aside-pane"]')!;
+    assert.ok(pane);
+    assert.equal(ctx.host.calls.length, 0);
+    assert.match(pane.querySelector("textarea")?.value ?? "", /实验观察期内保持率为 96%/);
+    assert.match(pane.querySelector("textarea")?.value ?? "", /只读反馈/);
+    assert.equal(pane.querySelector<HTMLButtonElement>('[data-testid="aside-context-toggle"]')?.disabled, true);
+    await ctx.act(async () => pane.querySelector<HTMLButtonElement>('button[aria-label="发送侧边提问"]')!.click());
+    const [request] = ctx.host.calls;
+    assert.ok(request);
+    assert.equal(request.materialsOnly, true);
+    assert.equal(request.includeParentContext, false);
+    assert.equal(request.fallbackTranscript, null);
+    assert.deepEqual(request.history, []);
+    assert.doesNotMatch(request.question, /不应随选区附带的主对话/);
   } finally {
     await ctx.cleanup();
   }

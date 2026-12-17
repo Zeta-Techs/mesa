@@ -226,6 +226,8 @@ test("R22 / V22A：按交付物检索专家团、列出技能/MCP 依赖缺项�
     targetProjectPath: "/p/her",
     selectedSeatKeys: [seats[0].seatKey, seats[1].seatKey],
     focusNote: "核对表 2 保持率时长",
+    inventory: { files: [], activeTasks: [], otherTasks: [] },
+    declinedIndependentSession: false,
   });
   assert.equal(tempPlan.ok, true);
   assert.equal(tempPlan.selectedSeats.length, 2);

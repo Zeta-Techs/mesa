@@ -68,6 +68,9 @@ import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFi
 import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
+import { planReviewEntry, type ReviewEntryPlan } from "../review-entry-routing";
+import { readReviewEntryProject } from "../review-entry-project";
+import ReviewEntryStart from "./ReviewEntryStart";
 
 const PRIMARY_TEMPLATE_ID_SET = new Set<string>(
   MAIN_CHAT_PRIMARY_STARTERS.map((item) => item.templateId),
@@ -83,7 +86,7 @@ interface PostApplyInviteState {
 
 /**
  * 科研项目主对话空态设定卡与讨论邀请（T06，对应 docs/design-research-main-chat.md §04 S01/S02/S04、§06.A，验收 A12、A13）：
- * - 仅在已登记科研项目的 `project-main:` 主对话且尚无任何步骤、无消息时渲染；
+ * - 在已登记科研项目的空白 `project-main:` 主对话渲染；已有综述材料时优先给续接入口；
  * - 用户直接打字聊天不受阻断；点击「取消」或「先不设」只收起卡片，绝不写入 project.toml 或 TASK.md（A12）；
  * - 内置英文综述模板在首屏卡片与设定屏均明确标注「英文」，禁止选中文伪装；
  * - 应用使用同步 ref 锁防连击，检查已套用模板避免重复追加，保留既有课题主题，同一次后端调用原子落盘（A13）；
@@ -112,10 +115,12 @@ export default function ResearchMainStartCard({
   const [eligibleProject, setEligibleProject] = useState<ProjectDto | null>(null);
   const [hasExistingSteps, setHasExistingSteps] = useState<boolean | null>(null);
   const [checkDone, setCheckDone] = useState(false);
+  const [reviewEntry, setReviewEntry] = useState<{ path: string; plan: ReviewEntryPlan } | null>(null);
+  const [reviewProbe, setReviewProbe] = useState(0);
+  const [reviewProbeError, setReviewProbeError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [moreTemplatesOpen, setMoreTemplatesOpen] = useState(false);
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
-
   // S02 展开的模板与设定填写状态
   const [selectedTpl, setSelectedTpl] = useState<PipelineTemplateDef | null>(null);
   const [submissionMode, setSubmissionMode] = useState<SubmissionMode>("initial");
@@ -148,6 +153,8 @@ export default function ResearchMainStartCard({
   // 切换目录时重置局部状态，防止上个项目的表单或迟到响应串入
   useEffect(() => {
     setSelectedTpl(null);
+    setReviewEntry(null);
+    setReviewProbeError(null);
     setCollapsed(false);
     setMoreTemplatesOpen(false);
     setMoreSettingsOpen(false);
@@ -172,7 +179,7 @@ export default function ResearchMainStartCard({
     applyingRef.current = false;
   }, [cwd]);
 
-  // 识别「科研项目 + 主对话 + 无步骤」并预填已存课题主题
+  // 识别科研主对话并预填已有课题设定
   useEffect(() => {
     const seq = ++loadSeqRef.current;
     if (!cwd || !effectiveReuseKey || !effectiveReuseKey.startsWith("project-main:")) {
@@ -214,6 +221,17 @@ export default function ResearchMainStartCard({
           setChosenLitSource((prev) => prev || savedLit);
         }
         setCheckDone(true);
+        void readReviewEntryProject(hit.path, IS_WINDOWS, read.config).then((inventory) => {
+          if (loadSeqRef.current === seq) setReviewEntry({
+            path: hit.path,
+            plan: planReviewEntry({ ...inventory, intent: "write-review" }),
+          });
+        }).catch((reason) => {
+          if (loadSeqRef.current === seq) {
+            setReviewEntry(null);
+            setReviewProbeError(`读取综述材料失败：${String(reason)}`);
+          }
+        });
       } catch {
         if (loadSeqRef.current !== seq) return;
         setEligibleProject(null);
@@ -221,7 +239,7 @@ export default function ResearchMainStartCard({
         setCheckDone(true);
       }
     })();
-  }, [cwd, effectiveReuseKey, projectsVersion]);
+  }, [cwd, effectiveReuseKey, projectsVersion, reviewProbe]);
 
   // 展开「更多」时懒加载自定义任务包
   useEffect(() => {
@@ -239,10 +257,11 @@ export default function ResearchMainStartCard({
 
   const isPendingMainCheck =
     Boolean(cwd && effectiveReuseKey?.startsWith("project-main:")) && !checkDone;
+  const plannedReview = reviewEntry && cwd && samePath(reviewEntry.path, cwd, IS_WINDOWS) ? reviewEntry.plan : null;
   const showCard =
     Boolean(eligibleProject) &&
     !finished &&
-    (Boolean(importStage) || Boolean(invitation) || hasExistingSteps === false);
+    (Boolean(importStage) || Boolean(invitation) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence");
 
   useEffect(() => {
     onActiveChange?.(showCard || isPendingMainCheck);
@@ -288,6 +307,9 @@ export default function ResearchMainStartCard({
   });
 
   if (!showCard || !eligibleProject) return null;
+  const reviewStart = plannedReview && (
+    <ReviewEntryStart plan={plannedReview} root={eligibleProject.path} onSeed={onSeedInsert} />
+  );
 
   function openTemplateSettings(templateId: string) {
     if (applyingRef.current || busy !== null) return;
@@ -693,6 +715,7 @@ export default function ResearchMainStartCard({
   }
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
+  if (hasExistingSteps && !selectedTpl) return <div className="mx-auto w-full max-w-[40rem]">{reviewStart}</div>;
   if (selectedTpl) {
     const activeSteps = pipelineStepsForTemplate(
       selectedTpl,
@@ -746,6 +769,16 @@ export default function ResearchMainStartCard({
         <p className="mt-1 text-xs leading-5 text-l3">
           拿不准的选项可以留空（保持待定），后续讨论或项目设置里随时可补。
         </p>
+        {selectedTpl.id === "review" && reviewStart}
+        {selectedTpl.id === "review" && reviewProbeError && <NoticeBar tone="warn">
+          {reviewProbeError}
+          <button className={quietActionClass} type="button" aria-label="重试读取综述材料" onClick={() => { setReviewProbeError(null); setReviewProbe((n) => n + 1); }}>重试读取综述材料</button>
+        </NoticeBar>}
+        {selectedTpl.id === "review" && <details className="mt-1 text-xs text-l3" open>
+          <summary className="cursor-pointer">预览新增步骤与影响</summary>
+          <p>确认后追加步骤及设定，保留现有文件。</p>
+          <ol className="list-decimal pl-5">{activeSteps.map((step) => <li key={step.workspaceName}>{step.name}</li>)}</ol>
+        </details>}
 
         {selectedTpl.id === "submission-rebuttal" && (
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl ccode-well px-3 py-2">
@@ -1007,7 +1040,7 @@ export default function ResearchMainStartCard({
           </button>
           <button
             type="button"
-            disabled={busy !== null}
+            disabled={busy !== null || (selectedTpl.id === "review" && !plannedReview)}
             onClick={() => void applySelectedTemplate()}
             className={`${primaryActionClass} disabled:opacity-50`}
           >

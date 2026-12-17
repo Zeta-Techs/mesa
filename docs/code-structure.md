@@ -291,7 +291,8 @@ components/HistoryOverlay.tsx  # 「保存历史」全宽只读覆盖层（Proje
   components/SlidesPreview.tsx # PowerPoint 逐页大纲（标题 / 要点 / 第一张图 / 备注 / 首页缩略图）+ 看原样（PDF）
                              #   schematic-forge 渲出的 PPTX：figurePreview 显示同名 PNG，PPTX 更新时标「生成时的预览」
   components/OfficePdfView.tsx # Word / 幻灯经 LibreOffice 转出的 PDF 视图（原文件改了重转）
-components/SelectionFloatBar.tsx  # 选区浮动动作条（PdfPreview / FilePreviewEditor / PdfContinuousView 共用）：容器内选中文字就在选区末端下方出按钮条、失选即收；pinned=true 时不随失选收（审阅/聊天划选后浮条里直接写意见，点进输入框选区被抢也不丢）；按钮由调用方 children 给，须 onMouseDown preventDefault 保住选区、click 时再读 window.getSelection；FloatBarOverflow = 浮动条 ⋯ 溢出菜单（低频动作收这里，主条只留一个蓝色主钮）
+components/SelectionFloatBar.tsx  # 选区浮动动作条（PdfPreview / FilePreviewEditor / PdfContinuousView 共用）：在选区末端下方显示可键盘聚焦的动作，浮条获焦时以 FloatingSelectionText 保留选段；pinned=true 时保留输入状态。FloatBarOverflow 承载低频动作。
+components/ParagraphReviewEntryButton.tsx # 在稿件与大纲预览、编辑器选区提供「审我这一段」入口，从鼠标或键盘保留的选区接入只读侧聊
 components/SelectionCommentBar.tsx # 右栏文档（Markdown 阅读态 / PDF / Monaco 代码与编辑态）划选就地批注与快捷键组件：InlineCommentForm 就地批注输入、useReadOnlySelectionHotkeys（只读区 C 批注 / ⌘L 引用）、MonacoSelectionCommentFloat（代码编辑区划选批注与带行号 ⌘L 引用，不劫持单键 C）
   components/NotebookPreview.tsx # Jupyter 笔记本按单元预览（Markdown / 高亮代码 / 输出文字图表格报错），「源码」切回编辑器
 components/HtmlPreview.tsx  # 本地 HTML 沙箱预览（FilePreviewEditor 唯一消费者）：整页经 html_preview_put 换 mesa-html 地址进不透明源 iframe（HTML_IFRAME_SANDBOX），脚本照跑、隔离靠协议给的 CSP；相对 CSS / 脚本经 read_file_preview 内联、本地图换 data URL；编辑器只读到 256KB 时另读整份再渲染（自包含报告动辄几 MB，截半排不出来）；拼装纯逻辑在 html-preview.ts
@@ -740,7 +741,9 @@ components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项�
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
-review-entry-routing.ts    # 综述主对话、选区与专家团库共用的入口和阶段续接纯规划（空项目、已有大纲、稿件段落、同名任务与拒绝另开会话均只返回可追溯计划）（tests/review-entry-routing.test.ts）
+review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按现有产物推断阶段，区分独立会审与顺序自查（tests/review-entry-routing.test.ts）
+review-entry-project.ts    # 主对话与专家团复用的只读项目盘点，从已登记文件、配置步骤、任务、运行与工作区生成材料范围和在途任务候选
+components/ReviewEntryStart.tsx # 主对话引导卡的综述任务书预填与阶段续接入口，展示推荐阶段、现有任务和本次材料
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
                              # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；

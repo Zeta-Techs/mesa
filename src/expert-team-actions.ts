@@ -13,6 +13,7 @@ import {
   slugExpertId,
   type ExpertDto,
 } from "./experts.ts";
+import { MAX_MATERIALS } from "./consult.ts";
 import {
   applyRolePresetBatchWithReceipts,
   type BatchSeatApplyStatus,
@@ -22,7 +23,7 @@ import {
   type ExpertTeamViewModel,
   type TeamMemberSummary,
 } from "./expert-teams.ts";
-import { planReviewEntry } from "./review-entry-routing.ts";
+import { planReviewEntry, REVIEW_STAGE_LABEL, SEQUENTIAL_REVIEW_LABEL, type ReviewEntryInventory, type ReviewEntryPlan, type ReviewEntryTask } from "./review-entry-routing.ts";
 import { teamChoiceOf } from "./project-kind.ts";
 import { parseSettingLine } from "./setting-choices.ts";
 import { importedScriptsNote } from "./task-packs.ts";
@@ -412,6 +413,7 @@ export interface TemporaryTeamUsePlan {
   targetProjectPath: string | null;
   selectedSeats: SelectableTeamRoleSeat[];
   reviewQuestionDraft: string;
+  entry: ReviewEntryPlan | null;
   /** V22A 硬契约：临时使用绝不改动持久化岗位、流程、计划与项目类型 */
   mutatesProjectExperts: false;
   mutatesResearchSteps: false;
@@ -425,7 +427,9 @@ export function planTemporaryTeamUse(input: {
   projects: readonly Pick<ProjectDto, "path" | "name" | "workMode">[];
   targetProjectPath: string | null | undefined;
   selectedSeatKeys: readonly string[];
-  focusNote?: string;
+  focusNote: string;
+  inventory: ReviewEntryInventory & { otherTasks: readonly ReviewEntryTask[] };
+  declinedIndependentSession: boolean;
 }): TemporaryTeamUsePlan {
   const base = {
     mutatesProjectExperts: false as const,
@@ -442,15 +446,20 @@ export function planTemporaryTeamUse(input: {
       targetProjectPath: null,
       selectedSeats: [],
       reviewQuestionDraft: "",
+      entry: null,
       ...base,
     };
   }
   const target =
     input.projects.find((p) => p.path === input.targetProjectPath) ?? input.projects[0];
+  const matchingNames = new Set([input.team.name, ...input.team.steps.map((step) => step.name)]
+    .map((name) => name.trim()));
   const entryPlan = planReviewEntry({
-    projectId: target.path,
-    projectName: target.name,
+    ...input.inventory,
     intent: "temporary-review",
+    sameNameTask: [...input.inventory.activeTasks, ...input.inventory.otherTasks]
+      .find((task) => matchingNames.has(task.name.trim())) ?? null,
+    declinedIndependentSession: input.declinedIndependentSession,
   });
   const allSeats = buildSelectableTeamRoleSeats(input.team);
   const keySet = new Set(input.selectedSeatKeys);
@@ -463,6 +472,7 @@ export function planTemporaryTeamUse(input: {
       targetProjectPath: target.path,
       selectedSeats: [],
       reviewQuestionDraft: "",
+      entry: entryPlan,
       ...base,
     };
   }
@@ -475,7 +485,9 @@ export function planTemporaryTeamUse(input: {
   );
   const extra = (input.focusNote ?? "").trim();
   const reviewQuestionDraft = [
-    `[临时借用「${input.team.name}」职责 · 仅本次生效，不改动项目岗位、研究流程、定时计划与项目类型]`,
+    `[临时借用「${input.team.name}」职责 · ${REVIEW_STAGE_LABEL[entryPlan.stage]}${entryPlan.independent ? "" : ` · ${SEQUENTIAL_REVIEW_LABEL}`}]`,
+    ...(entryPlan.independent || entryPlan.materialScope.length === 0
+      ? [] : [`本次拟核对材料：${entryPlan.materialScope.slice(0, MAX_MATERIALS).join("、")}`]),
     ...roleLines,
     extra ? `本次重点问题：${extra}` : "请按上述职责对当前选定材料做一次性只读核查并列出证据出处与修改建议。",
   ].join("\n");
@@ -487,6 +499,7 @@ export function planTemporaryTeamUse(input: {
     targetProjectPath: target.path,
     selectedSeats,
     reviewQuestionDraft,
+    entry: entryPlan,
     ...base,
   };
 }

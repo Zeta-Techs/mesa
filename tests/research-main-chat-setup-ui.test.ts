@@ -4,7 +4,7 @@
  * - A13 + S04：连点应用（同步 ref 锁）仅发 1 次 `apply_pipeline_template`，保留既有课题主题，步骤/设定/主题/文献来源/清 opt-out 同一次调用完成；成功后原地切换「要先讨论检索范围和筛选标准吗？」邀请，「一起讨论」只预填输入框不自动发送；F1 已套过英文综述的项目再次选择时 0 次追加、不弹「改名追加」、提示「已套用」。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -338,6 +338,12 @@ function createF0BlankProjectsFixture(opts?: { initialTopic?: string }) {
         if (cmd === "home_dir") return baseDir;
         if (cmd === "list_projects") return structuredClone(projects);
         if (cmd === "list_task_packs") return [];
+        if (cmd === "list_dir" && args.root === researchRoot) {
+          const dir = String(args.path);
+          return readdirSync(dir, { withFileTypes: true }).map((entry) => ({
+            name: entry.name, path: join(dir, entry.name), isDir: entry.isDirectory(),
+          }));
+        }
         if (cmd === "read_project_config") {
           const p = String(args.path ?? "");
           if (pathKey(p, isWindows) === pathKey(researchRoot, isWindows)) {
@@ -564,6 +570,13 @@ test("【T06 · A12】F0 空项目首屏可直接自由聊天；非科研与普�
     assert.match(settingsText, /写作语言/);
     assert.match(settingsText, /文献来源/);
     assert.doesNotMatch(settingsText, /综述角度/, "其余 projectSettings 默认折叠在「更多设定」内");
+    const preview = [...settingsCard!.querySelectorAll("summary")].find((summary) => summary.textContent === "预览新增步骤与影响")!;
+    assert.equal((preview.parentElement as HTMLDetailsElement).open, true);
+    assert.equal(preview.parentElement!.querySelectorAll("li").length, 5);
+    const discuss = settingsCard!.querySelector<HTMLButtonElement>('button[aria-label="讨论综述任务书"]')!;
+    await ui.act(async () => discuss.click());
+    assert.match(ui.host.querySelector("textarea")?.value ?? "", /先讨论任务书/);
+    assert.equal(f0.calls.filter((call) => ["apply_pipeline_template", "write_task_draft", "chat_send"].includes(call.cmd)).length, 0);
 
     const chineseLangBtn = [...settingsCard!.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("中文"),
