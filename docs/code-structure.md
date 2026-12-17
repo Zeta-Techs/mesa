@@ -1477,6 +1477,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   writing-draft.ts          # 综述试写与逐节/批量统稿候选门禁：保留证据条件与来源版本，材料变化只停相关章节，超范围、无效引用和字数不足不自动采纳（R45 / V45A / V45B）（tests/writing-draft.test.ts）
   review-delivery-gate.ts   # 两席独立评评、作者逐条裁决与交付门禁：缺席、核心证据、语气、声明和交付失败均阻断投稿（R46 / V46A / V46B）（tests/review-delivery-gate.test.ts）
   experience-benchmark.ts   # 首次开题、恢复、找回、独立会审、导师评阅和异常恢复六路径复验与空/长/窄屏性能样本记录，不写墙钟断言（R39 / V39A / V39B）（tests/experience-benchmark.test.ts）
+  joint-delivery.ts         # 合成副本升级、旧链接寻址、回退与联合验收聚合，未验证项和数据/权限/重复执行风险 fail-closed（R40 / V40A / V40B）（tests/joint-delivery.test.ts）
   spot-check.ts              # 抽查核对档纯逻辑：SpotCheckSession（readerReq.spotCheck 外形）、问题单按 base 记 localStorage、
                              #   spotCheckFocus 每篇要看什么、buildSpotCheckPrompt 交回这一步 AI 的消息（按篇分组带出处，tests/spot-check.test.ts）
   structured-reading-review.ts # 结构化精读字段抽查纯逻辑：零值/未报告/缺原件/无法识别分态、来源版本与可比较一手全文过滤（R43 / V43A / V43B）（tests/structured-reading-review.test.ts）

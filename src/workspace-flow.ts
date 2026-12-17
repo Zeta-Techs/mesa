@@ -6,6 +6,8 @@ import { pathKey, pathWithin } from "./path-utils.ts";
 import type { ProjectDto, WorkspaceDto } from "./types.ts";
 export { buildExperienceBenchmarkReport, evaluateExperiencePath } from "./experience-benchmark.ts";
 export type { BenchmarkSample, ExperienceBenchmarkReport, ExperiencePathInput, ExperiencePathResult } from "./experience-benchmark.ts";
+export { buildJointDeliveryReport, evaluateUpgradeRecovery } from "./joint-delivery.ts";
+export type { DeliveryEvidence, DeliveryEvidenceStatus, JointDeliveryReport, UpgradeRecoveryInput, UpgradeRecoveryResult } from "./joint-delivery.ts";
 
 export interface ProjectEntryRoute {
   page: "terminal";
