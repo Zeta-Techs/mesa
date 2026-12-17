@@ -8,6 +8,7 @@ mod http;
 mod persistence;
 mod questions;
 pub mod review;
+pub mod auto_collab;
 pub(crate) mod review_barrier;
 pub mod review_integrity;
 pub mod review_launch_guard;

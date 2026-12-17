@@ -27,6 +27,12 @@ import {
   resolveTargetedFollowupPlan,
   verifyTargetDraftBeforeLocalAdopt,
 } from "../src/review-return-routing.ts";
+import {
+  evaluateBoundedAutoDispatch,
+  revokeBoundedAutoActivity,
+  type BoundedAutoActivity,
+  type BoundedAutoAuthorization,
+} from "../src/bounded-auto-collab.ts";
 
 const capabilityBundle = await build({
   stdin: {
@@ -873,4 +879,106 @@ test("I17 & V52B（R52）：勾选第二条意见应用到草稿前外部将草�
     selectedOpinionIds: ["sug-2"],
   });
   assert.equal(readFailedVerdict.allowed, false);
+});
+
+function r53Authorization(unknownPrice = false): BoundedAutoAuthorization {
+  return {
+    authorizationId: "auth-r53",
+    selectedSeats: ["seat-a", "seat-b"],
+    connections: [
+      {
+        seatId: "seat-a",
+        profileId: "profile-a",
+        agentId: "claude-code",
+        model: "claude-sonnet",
+        official: false,
+        quotedUsdPerCall: 0.1,
+      },
+      {
+        seatId: "seat-b",
+        profileId: "profile-b",
+        agentId: "codex",
+        model: "gpt",
+        official: false,
+        quotedUsdPerCall: unknownPrice ? null : 0.1,
+      },
+    ],
+    readableMaterials: ["A.md", "B.md"],
+    maxCalls: 2,
+    maxRounds: 1,
+    budgetUsd: 1,
+    expiresAt: "2027-01-01T00:00:00Z",
+    allowedPurpose: "核查核心结论",
+    source: "主对话建议卡",
+  };
+}
+
+function r53Input(patch: Partial<Parameters<typeof evaluateBoundedAutoDispatch>[0]> = {}) {
+  return {
+    mode: "bounded_auto",
+    authorization: r53Authorization(),
+    requestedSeats: ["seat-a", "seat-b"],
+    requestedMaterials: ["A.md", "B.md"],
+    requestedProfileIds: ["profile-a", "profile-b"],
+    requestedCalls: 2,
+    requestedRound: 1,
+    usedCalls: 0,
+    spentUsd: 0,
+    purpose: "核查核心结论",
+    now: "2026-12-17T00:00:00Z",
+    ...patch,
+  } as Parameters<typeof evaluateBoundedAutoDispatch>[0];
+}
+
+test("I18（R53 / V53A）：建议默认等待确认，受限自动仅执行首轮两席，额外交叉轮回到建议确认", () => {
+  const fixture = fixtureById("I18");
+  const suggest = evaluateBoundedAutoDispatch({ ...r53Input(), mode: "suggest" });
+  assert.equal(suggest.code, "suggestion_requires_confirmation");
+  assert.equal(suggest.extraExpertCalls, fixture.expected.extraExpertCalls - 2);
+  const first = evaluateBoundedAutoDispatch(r53Input());
+  assert.equal(first.allowed, true);
+  assert.equal(first.extraExpertCalls, fixture.expected.extraExpertCalls);
+  assert.equal(first.formalWrites, fixture.expected.formalWrites);
+  const extra = evaluateBoundedAutoDispatch(
+    r53Input({ requestedCalls: 1, requestedRound: 2, usedCalls: 2 }),
+  );
+  assert.equal(extra.paused, true);
+  assert.equal(extra.code, "round_limit_exceeded");
+  assert.equal(extra.formalWrites, 0);
+});
+
+test("I19（R53 / V53B）：有花费硬上限但任一按量连接无报价时整组零启动并列出未知费用", () => {
+  const fixture = fixtureById("I19");
+  const result = evaluateBoundedAutoDispatch({
+    ...r53Input({ authorization: r53Authorization(true) }),
+  });
+  assert.equal(result.code, "unknown_cost");
+  assert.deepEqual(result.unknownCostConnections, ["profile-b（gpt）"]);
+  assert.equal(result.extraExpertCalls, fixture.expected.extraExpertCalls);
+  assert.equal(result.formalWrites, fixture.expected.formalWrites);
+});
+
+test("I20（R53 / V53B）：撤销并停止只阻断尚未发出的第二席，第一席实际调用保留且不写稿", () => {
+  const fixture = fixtureById("I20");
+  const result = evaluateBoundedAutoDispatch(
+    r53Input({ usedCalls: 1, revoked: true }),
+  );
+  assert.equal(result.code, "authorization_revoked");
+  assert.equal(result.extraExpertCalls, 1);
+  assert.equal(result.formalWrites, fixture.expected.formalWrites);
+  const activities: BoundedAutoActivity[] = [
+    {
+      activityId: "activity-r53",
+      authorizationId: "auth-r53",
+      source: "主对话建议卡",
+      state: "running",
+      dispatchedCalls: 1,
+      requestedCalls: 2,
+      stopRequested: false,
+      revoked: false,
+    },
+  ];
+  assert.equal(revokeBoundedAutoActivity(activities, "activity-r53"), true);
+  assert.equal(activities[0]!.dispatchedCalls, 1);
+  assert.equal(activities[0]!.state, "revoked");
 });

@@ -27,6 +27,11 @@ import {
   type MobileWorkbenchStatusDto,
   type TailscaleInfoDto,
 } from "../src/mobile-workbench.ts";
+import {
+  listActiveBoundedAutoActivities,
+  stopBoundedAutoActivity,
+  type BoundedAutoActivity,
+} from "../src/bounded-auto-collab.ts";
 
 function makeCf(patch: Partial<CloudflareInfoDto> = {}): CloudflareInfoDto {
   return {
@@ -55,6 +60,35 @@ function makeTs(patch: Partial<TailscaleInfoDto> = {}): TailscaleInfoDto {
     ...patch,
   };
 }
+
+test("受限自动活动列表只展示在途项，停止请求保留已派发次数", () => {
+  const entries: BoundedAutoActivity[] = [
+    {
+      activityId: "a1",
+      authorizationId: "auth-1",
+      source: "项目设置",
+      state: "running",
+      dispatchedCalls: 1,
+      requestedCalls: 2,
+      stopRequested: false,
+      revoked: false,
+    },
+    {
+      activityId: "a2",
+      authorizationId: "auth-2",
+      source: "主对话建议卡",
+      state: "completed",
+      dispatchedCalls: 2,
+      requestedCalls: 2,
+      stopRequested: false,
+      revoked: false,
+    },
+  ];
+  assert.deepEqual(listActiveBoundedAutoActivities(entries).map((entry) => entry.activityId), ["a1"]);
+  assert.equal(stopBoundedAutoActivity(entries, "a1"), true);
+  assert.equal(entries[0]!.state, "stopped");
+  assert.equal(entries[0]!.dispatchedCalls, 1);
+});
 
 test("tailscaleServeCommand 始终显式指定 127.0.0.1 回环与安全端口", () => {
   assert.equal(tailscaleServeCommand(8443, 52100), "tailscale serve --bg --https=8443 127.0.0.1:52100");

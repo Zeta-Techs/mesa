@@ -231,6 +231,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/useCollabDeskMessaging.ts # 协作桌快照同步（useCollabDeskBrokerSync）、跨栏投递去重、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
   independent-review.ts      # 独立会审与跨会话统一送达纯逻辑与类型契约（T16a / T16b）：项目内候选对话过滤（默认锚定当前主对话、不预勾其他项目）、异构厂商双只读评审选型与单模型降级提醒、20 轮上限钳制、首轮盲审提示词（含 `mesa-task-edits` 结构化任务书修改代码块约定与最小示例）与建议放进主对话输入框格式化、模型邀请提示词构造，以及与 Rust `desk_broker/review.rs`、`review_writeback.rs`、`unified_delivery.rs` 同口径的意见台账摘要和唯一通道选择器（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  bounded-auto-collab.ts     # 项目级手动、建议、受限自动协作的前端模式文案、七要素授权预检、活动撤销与停止纯逻辑（R53 / V53A、V53B、I18–I20）
   components/CollabMenuButton.tsx # 对话顶栏「协作」下拉菜单按钮与协作弹窗集中宿主（CollabDeskModalsHost，T16a / T16b）：主动作收敛为「加入已有对话 / 邀请新模型 / 独立会审」三项，次级位置提供「会审记录与结果」「历史研讨记录」（列出本项目旧研讨并直达原 ConsultView）与「预设与常用桌…」（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
   components/IndependentReviewModal.tsx # 「协作」三项主动作发起表单弹窗（T16a / T16b）：加入本项目已有对话、邀请新模型与发起独立会审（默认绑定主对话当前步骤任务书，可改选其他步骤或「不针对任务书」，默认当前主对话主持 + 两位固定只读评审，勾选项目内共享文件，受 20 轮与花费上限约束）（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
   components/IndependentReviewPanel.tsx # 独立会审意见台账、阶段授权推进、结构化结果卡与跨会话统一送达状态查看面板及「未送达」告警横幅（UndeliveredMessagesBanner，T16a / T16b）：首轮盲审期间遮蔽意见防交叉泄露，支持授权进入质疑或汇总、对绑定任务书的结构化建议逐条勾选「预览写回」（标记已采纳版本）及将任意/非任务书建议「放进主对话输入框」（不自动发送），缺席或仅一方完成时醒目标注「有限意见」与缺席者且不渲染共识区块（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
@@ -1585,6 +1586,7 @@ src-tauri/src/
   desk_broker/review_barrier.rs # 独立会审运行期内存首轮盲审隔离屏障（拦截用户授权前跨栏互读及主持转发同伴意见）、评审席固定只读改档拒绝与协作桌统一送达入队/撤回桥接（T16a，自 desk_broker/review.rs 拆出）
   desk_broker/review_integrity.rs # 独立会审盲审隔离诚实度核验（检测共享会话历史、共享可写目录、无法强制硬隔离与底层同模型族相关性并诚实降级剥离冒称严格盲审字样）与部分意见覆盖标签推导（R25，自 desk_broker/review.rs 拆出）
   desk_broker/review_launch_guard.rs # 独立会审批准校验、持久关联先行落盘（`.ccode/local/review-launch-associations.json`）与跨端（桌面 / 手机工作台）持锁原子单次启动守卫（`independent_review_claim_and_launch` / `independent_review_lookup_association`，R50 / V50A、V50B、I08–I10）
+  desk_broker/auto_collab.rs # 项目级手动 / 建议 / 受限自动协作的七要素授权、固定连接与预算判定；未知报价、范围扩大、到期、超轮次、撤销和停止统一安全暂停并保留活动记录（R53 / V53A、V53B、I18–I20）
   desk_broker/review_reconcile.rs # 独立会审执行期磁盘重读对账（`independent_review_reconcile_execution`）、跨重启首轮盲审隔离恢复与按 `(slotId, attempt)` 尝试号门控的事件入账及单席故障重试（`independent_review_record_attempt_event` / `independent_review_retry_seat`，R51 / V51A、V51B、I11–I13）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）

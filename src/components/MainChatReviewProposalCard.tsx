@@ -15,6 +15,16 @@ import {
   sharedMainChatReviewProposalGate,
   type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
+import {
+  COLLABORATION_MODES,
+  collaborationModeHint,
+  collaborationModeLabel,
+  listActiveBoundedAutoActivities,
+  revokeBoundedAutoActivity,
+  stopBoundedAutoActivity,
+  type BoundedAutoActivity,
+  type CollaborationMode,
+} from "../bounded-auto-collab";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { primaryActionClass, quietActionClass } from "./PageFrame";
 
@@ -30,7 +40,7 @@ export default function MainChatReviewProposalCard({
   conversationId: string;
   busy?: boolean;
   errorText?: string;
-  onConfirm: (proposal: EditableReviewProposalState) => void;
+  onConfirm: (proposal: EditableReviewProposalState & { collaborationMode?: CollaborationMode }) => void;
   onOnlyUseCurrentAnswer: (proposal: EditableReviewProposalState) => void;
 }) {
   const allProfiles = useAppStore((s) => s.profiles);
@@ -42,6 +52,12 @@ export default function MainChatReviewProposalCard({
   const [proposal, setProposal] = useState<EditableReviewProposalState>(() =>
     buildReviewProposalFromActionCard(card, conversationId),
   );
+  const [collaborationMode, setCollaborationMode] = useState<CollaborationMode>("suggest");
+  const [activities, setActivities] = useState<BoundedAutoActivity[]>(() => {
+    const raw = (card.payload as Record<string, unknown> | null | undefined)?.activities;
+    return Array.isArray(raw) ? (raw as BoundedAutoActivity[]) : [];
+  });
+  const activeActivities = listActiveBoundedAutoActivities(activities);
 
   function handleSeatProfileChange(seatId: string, profileId: string) {
     const picked = usableProfiles.find((p) => p.id === profileId);
@@ -75,6 +91,7 @@ export default function MainChatReviewProposalCard({
       data-testid={`mesa-action-card-${card.cardId}`}
       data-review-proposal-card={proposal.proposalId}
       data-review-proposal-revision={String(proposal.revision)}
+      data-collaboration-mode={collaborationMode}
       data-action-kind={card.kind}
       data-validation-status={card.validationStatus}
       data-execution-state={card.executionState}
@@ -187,6 +204,52 @@ export default function MainChatReviewProposalCard({
         </div>
       )}
 
+      <div className="mt-2 rounded-md border border-hairline bg-inset/35 px-2.5 py-2" data-bounded-auto-controls="1">
+        <div className="flex flex-wrap items-center gap-2 text-micro">
+          <span className="font-medium text-l2">项目协作模式</span>
+          <select
+            aria-label="项目协作模式"
+            value={collaborationMode}
+            onChange={(event) => setCollaborationMode(event.target.value as CollaborationMode)}
+            className="rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 outline-none"
+          >
+            {COLLABORATION_MODES.map((mode) => (
+              <option key={mode} value={mode}>
+                {collaborationModeLabel(mode)}
+              </option>
+            ))}
+          </select>
+          <span className="text-l3">{collaborationModeHint(collaborationMode)}</span>
+        </div>
+        {collaborationMode === "bounded_auto" && (
+          <p className="mt-1 text-micro text-warn-text">
+            受限自动只接受完整七要素授权单。缺少固定连接、材料范围、次数、预算、到期时间或用途时会安全暂停。
+          </p>
+        )}
+        {activeActivities.length > 0 && (
+          <div className="mt-1.5 space-y-1 text-micro text-l3" data-bounded-auto-activities="1">
+            <span>活动记录</span>
+            {activeActivities.map((activity) => (
+              <div key={activity.activityId} className="flex items-center justify-between gap-2 rounded border border-hairline px-1.5 py-1">
+                <span className="truncate">{activity.source} · 已发 {activity.dispatchedCalls}/{activity.requestedCalls} 次</span>
+                <span className="flex shrink-0 gap-1">
+                  <button type="button" className="text-warn-text" onClick={() => setActivities((prev) => {
+                    const next = prev.map((entry) => ({ ...entry }));
+                    revokeBoundedAutoActivity(next, activity.activityId);
+                    return next;
+                  })}>撤销</button>
+                  <button type="button" className="text-l2" onClick={() => setActivities((prev) => {
+                    const next = prev.map((entry) => ({ ...entry }));
+                    stopBoundedAutoActivity(next, activity.activityId);
+                    return next;
+                  })}>停止</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {errorText && (
         <div className="mt-2 rounded-md bg-err-bg/35 px-2.5 py-1.5 text-xs text-err-text">
           {errorText}
@@ -202,7 +265,7 @@ export default function MainChatReviewProposalCard({
           type="button"
           disabled={busy || proposal.hasScopeIsolationMismatch}
           data-testid="mesa-action-card-confirm"
-          onClick={() => onConfirm(proposal)}
+          onClick={() => onConfirm({ ...proposal, collaborationMode })}
           className={primaryActionClass}
         >
           {busy ? "正在核对并准备…" : "确认并发起独立会审"}

@@ -24,6 +24,7 @@ import {
   buildReviewLaunchApprovalFromProposal,
   claimAndPrepareIndependentReviewLaunch,
 } from "../review-launch-guard";
+import { evaluateBoundedAutoDispatch, type CollaborationMode } from "../bounded-auto-collab";
 import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
@@ -772,8 +773,47 @@ export default function MainChatActionCards({
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
-                  onConfirm={(editedProposal: EditableReviewProposalState) => {
+                  onConfirm={(editedProposal: EditableReviewProposalState & { collaborationMode?: CollaborationMode }) => {
                     if (!researchRoot) return;
+                    const collaborationMode = editedProposal.collaborationMode ?? "suggest";
+                    if (collaborationMode === "bounded_auto") {
+                      const autoDecision = evaluateBoundedAutoDispatch({
+                        mode: collaborationMode,
+                        authorization: {
+                          authorizationId: `${editedProposal.proposalId}-r${editedProposal.revision}`,
+                          selectedSeats: editedProposal.seats.map((seat) => seat.id),
+                          connections: editedProposal.seats.map((seat) => ({
+                            seatId: seat.id,
+                            profileId: seat.profileId,
+                            agentId: seat.agentId,
+                            model: seat.model,
+                            official: false,
+                            quotedUsdPerCall: seat.estimatedCallUsd,
+                          })),
+                          readableMaterials: editedProposal.materials.filter((m) => m.selected).map((m) => m.path),
+                          maxCalls: editedProposal.costSummary.maxCalls,
+                          maxRounds: 1 + editedProposal.crossRounds,
+                          budgetUsd:
+                            editedProposal.costSummary.unknownSeatCount === 0
+                              ? editedProposal.costSummary.knownUsdTotal
+                              : null,
+                          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+                          allowedPurpose: editedProposal.question,
+                          source: editedProposal.provenanceLabel,
+                        },
+                        requestedSeats: editedProposal.seats.map((seat) => seat.id),
+                        requestedMaterials: editedProposal.materials.filter((m) => m.selected).map((m) => m.path),
+                        requestedProfileIds: editedProposal.seats.map((seat) => seat.profileId),
+                        requestedCalls: editedProposal.seats.length,
+                        requestedRound: 1,
+                        purpose: editedProposal.question,
+                        now: new Date().toISOString(),
+                      });
+                      if (autoDecision.paused) {
+                        setCardErrors((prev) => ({ ...prev, [card.cardId]: autoDecision.message }));
+                        return;
+                      }
+                    }
                     const approval = buildReviewLaunchApprovalFromProposal(editedProposal, {
                       projectRoot: researchRoot,
                       source: "desktop",
@@ -813,6 +853,7 @@ export default function MainChatActionCards({
                           proposedChanges: editedProposal.question,
                           payload: {
                             ...(card.payload ?? {}),
+                            collaborationMode,
                             revision: editedProposal.revision,
                             seats: editedProposal.seats,
                             materials: selectedMaterials,
