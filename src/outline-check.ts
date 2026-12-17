@@ -9,6 +9,7 @@
  */
 import type { CheckItem, ChecksDto } from "./research-checks.ts";
 import { isReviewedRow, sectionTableRows } from "./notes-progress.ts";
+import { buildEvidenceQuestionGroup, type EvidenceQuestionGroup, type QuestionEvidence } from "./evidence-question-matrix.ts";
 
 /** 核验项的检查器名：评审页据此写来源「Mesa 核对」 */
 export const MESA_CHECKER = "mesa";
@@ -411,11 +412,15 @@ export interface OutlineCheckInput {
   included?: string | null;
   /** 核验项落点写哪个文件（相对工作目录） */
   outlinePath?: string;
+  /** 可选的按研究问题证据行，供大纲核对页同时展示矩阵与主张门禁 */
+  evidenceRows?: readonly QuestionEvidence[];
+  evidenceQuestionId?: string;
 }
 
 export interface OutlineCheckResult {
   rows: CoverageRowCheck[];
   items: CheckItem[];
+  evidenceGroup?: EvidenceQuestionGroup;
 }
 
 function joinKeys(keys: readonly string[], cap = 12): string {
@@ -666,7 +671,10 @@ export function checkOutline(input: OutlineCheckInput): OutlineCheckResult {
       });
     }
   }
-  return { rows, items };
+  const evidenceGroup = input.evidenceRows && input.evidenceQuestionId
+    ? buildEvidenceQuestionGroup(input.evidenceQuestionId, input.evidenceRows)
+    : undefined;
+  return { rows, items, ...(evidenceGroup ? { evidenceGroup } : {}) };
 }
 
 /** 节名太长时截短：不截在英文单词中间（「reverse electron trans」），截了补「…」 */
