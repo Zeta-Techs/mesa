@@ -155,8 +155,8 @@ fn non_empty_unique(values: &[String]) -> Vec<String> {
         .map(ToOwned::to_owned)
         .collect()
 }
-fn invalid_budget(value: Option<f64>) -> bool {
-    !matches!(value, Some(v) if v.is_finite() && v > 0.0)
+fn invalid_budget(value: Option<f64>, all_official: bool) -> bool {
+    !matches!(value, Some(v) if v.is_finite() && (if all_official { v >= 0.0 } else { v > 0.0 }))
 }
 pub fn evaluate_auto_collab_dispatch(
     input: AutoCollabDispatchInputDto,
@@ -219,6 +219,11 @@ pub fn evaluate_auto_collab_dispatch(
         .iter()
         .filter(|c| seats.iter().any(|seat| seat == c.seat_id.trim()))
         .collect();
+    let dispatch_connections: Vec<&AutoCollabConnectionDto> = requested_seats
+        .iter()
+        .filter_map(|seat| connections.iter().find(|c| c.seat_id.trim() == seat).copied())
+        .collect();
+    let all_official = !connections.is_empty() && connections.iter().all(|c| c.official);
     let connection_profiles: HashSet<String> = connections
         .iter()
         .map(|c| c.profile_id.trim().to_string())
@@ -239,7 +244,7 @@ pub fn evaluate_auto_collab_dispatch(
         || allowed_materials.is_empty()
         || auth.max_calls == 0
         || auth.max_rounds == 0
-        || invalid_budget(auth.budget_usd)
+        || invalid_budget(auth.budget_usd, all_official)
         || auth.allowed_purpose.trim().is_empty()
         || auth.source.trim().is_empty()
     {
@@ -367,11 +372,18 @@ pub fn evaluate_auto_collab_dispatch(
             Vec::new(),
         );
     }
-    let unknown: Vec<String> = connections
-        .iter()
-        .filter(|c| !c.official && c.quoted_usd_per_call.is_none())
-        .map(|c| format!("{}（{}）", c.profile_id.trim(), c.model.trim()))
-        .collect();
+    let mut unknown = Vec::new();
+    if !dispatch_connections.is_empty() {
+        for index in 0..input.requested_calls as usize {
+            let connection = dispatch_connections[index % dispatch_connections.len()];
+            if !connection.official && connection.quoted_usd_per_call.is_none() {
+                let label = format!("{}（{}）", connection.profile_id.trim(), connection.model.trim());
+                if !unknown.contains(&label) {
+                    unknown.push(label);
+                }
+            }
+        }
+    }
     if !unknown.is_empty() {
         return paused(
             &input,
@@ -383,15 +395,19 @@ pub fn evaluate_auto_collab_dispatch(
             unknown,
         );
     }
-    let quoted_total: f64 = connections
-        .iter()
-        .filter(|c| !c.official)
-        .filter_map(|c| c.quoted_usd_per_call)
-        .sum();
-    let estimated_cost = if connections.is_empty() {
+    let estimated_cost: f64 = if dispatch_connections.is_empty() {
         0.0
     } else {
-        quoted_total / connections.len() as f64 * f64::from(input.requested_calls)
+        (0..input.requested_calls as usize)
+            .map(|index| {
+                let connection = dispatch_connections[index % dispatch_connections.len()];
+                if connection.official {
+                    0.0
+                } else {
+                    connection.quoted_usd_per_call.unwrap_or(0.0)
+                }
+            })
+            .sum()
     };
     if !input.spent_usd.is_finite()
         || input.spent_usd < 0.0
@@ -421,13 +437,13 @@ pub fn revoke_auto_collab_activity(entries: &mut [AutoCollabActivityDto], activi
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn conn(seat: &str, profile: &str, agent: &str, model: &str, price: Option<f64>) -> AutoCollabConnectionDto {
-        AutoCollabConnectionDto { seat_id: seat.into(), profile_id: profile.into(), agent_id: agent.into(), model: model.into(), official: false, quoted_usd_per_call: price, pricing_source: None }
+    fn conn(seat: &str, profile: &str, agent: &str, model: &str, official: bool, price: Option<f64>) -> AutoCollabConnectionDto {
+        AutoCollabConnectionDto { seat_id: seat.into(), profile_id: profile.into(), agent_id: agent.into(), model: model.into(), official, quoted_usd_per_call: price, pricing_source: None }
     }
     fn input(unknown: bool) -> AutoCollabDispatchInputDto {
         AutoCollabDispatchInputDto { mode: MODE_BOUNDED_AUTO.into(), authorization: Some(AutoCollabAuthorizationDto {
             authorization_id: "auth-r53".into(), selected_seats: vec!["seat-a".into(), "seat-b".into()],
-            connections: vec![conn("seat-a", "profile-a", "claude-code", "claude-sonnet", Some(0.1)), conn("seat-b", "profile-b", "codex", "gpt", if unknown { None } else { Some(0.1) })],
+            connections: vec![conn("seat-a", "profile-a", "claude-code", "claude-sonnet", false, Some(0.1)), conn("seat-b", "profile-b", "codex", "gpt", false, if unknown { None } else { Some(0.1) })],
             readable_materials: vec!["A.md".into(), "B.md".into()], max_calls: 2, max_rounds: 1, budget_usd: Some(1.0),
             expires_at: "2027-01-01T00:00:00Z".into(), allowed_purpose: "核查核心结论".into(), source: "主对话建议卡".into(),
         }), requested_seats: vec!["seat-a".into(), "seat-b".into()], requested_materials: vec!["A.md".into(), "B.md".into()],
@@ -463,5 +479,26 @@ mod tests {
         }];
         assert!(revoke_auto_collab_activity(&mut entries, "activity-1"));
         assert_eq!((entries[0].dispatched_calls, entries[0].stop_requested, entries[0].state.as_str()), (1, true, "revoked"));
+    }
+
+    #[test]
+    fn cost_uses_each_dispatched_seat_and_official_zero_budget_is_valid() {
+        let mut mixed = input(false);
+        mixed.authorization.as_mut().unwrap().connections[1].quoted_usd_per_call = Some(0.4);
+        mixed.authorization.as_mut().unwrap().budget_usd = Some(0.5);
+        assert!(evaluate_auto_collab_dispatch(mixed.clone()).allowed);
+        mixed.authorization.as_mut().unwrap().budget_usd = Some(0.49);
+        assert_eq!(evaluate_auto_collab_dispatch(mixed).code, "budget_exceeded");
+
+        let mut official = input(false);
+        let auth = official.authorization.as_mut().unwrap();
+        auth.budget_usd = Some(0.0);
+        for connection in &mut auth.connections {
+            connection.official = true;
+            connection.quoted_usd_per_call = None;
+        }
+        let decision = evaluate_auto_collab_dispatch(official);
+        assert!(decision.allowed);
+        assert_eq!(decision.formal_writes, 0);
     }
 }

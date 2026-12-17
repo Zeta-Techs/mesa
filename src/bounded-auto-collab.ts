@@ -113,8 +113,12 @@ function pause(
   };
 }
 
-function isPositiveFinite(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
+function isValidBudget(value: number | null | undefined, allOfficial: boolean): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    (allOfficial ? value >= 0 : value > 0)
+  );
 }
 
 /** 与 Rust 权威判定同口径的前端派发前预检。 */
@@ -146,10 +150,14 @@ export function evaluateBoundedAutoDispatch(
   const allowedMaterials = new Set(unique(auth?.readableMaterials ?? []));
   const requestedMaterials = unique(input.requestedMaterials);
   const connections = (auth?.connections ?? []).filter((c) => selectedSeats.includes(c.seatId.trim()));
+  const dispatchConnections = requestedSeats
+    .map((seatId) => connections.find((connection) => connection.seatId.trim() === seatId))
+    .filter((connection): connection is BoundedAutoConnection => Boolean(connection));
   const fixedProfiles = new Set(connections.map((c) => c.profileId.trim()).filter(Boolean));
   const requestedProfiles = new Set(unique(input.requestedProfileIds));
   const remainingCalls = Math.max(0, Math.floor((auth?.maxCalls ?? 0) - (input.usedCalls ?? 0)));
   const remainingRounds = Math.max(0, Math.floor((auth?.maxRounds ?? 0) - Math.max(0, input.requestedRound - 1)));
+  const allOfficial = connections.length > 0 && connections.every((connection) => connection.official);
   const incomplete =
     !auth ||
     !auth.authorizationId.trim() ||
@@ -161,7 +169,7 @@ export function evaluateBoundedAutoDispatch(
     auth.maxCalls <= 0 ||
     !Number.isInteger(auth.maxRounds) ||
     auth.maxRounds <= 0 ||
-    !isPositiveFinite(auth.budgetUsd) ||
+    !isValidBudget(auth.budgetUsd, allOfficial) ||
     !auth.allowedPurpose.trim() ||
     !source;
   if (incomplete) {
@@ -205,7 +213,7 @@ export function evaluateBoundedAutoDispatch(
     return pause(input, "call_limit_exceeded", "请求调用次数超出剩余额度，已暂停并退回建议确认", source, remainingCalls, remainingRounds);
   }
 
-  const unknown = connections
+  const unknown = dispatchConnections
     .filter((c) => !c.official && c.quotedUsdPerCall == null)
     .map((c) => `${c.profileId.trim()}（${c.model.trim()}）`);
   if (unknown.length > 0) {
@@ -219,9 +227,10 @@ export function evaluateBoundedAutoDispatch(
       unknown,
     );
   }
-  const estimated = connections
-    .filter((c) => !c.official)
-    .reduce((sum, c) => sum + (c.quotedUsdPerCall ?? 0), 0) * input.requestedCalls;
+  const estimated = Array.from({ length: input.requestedCalls }, (_, index) => {
+    const connection = dispatchConnections[index % dispatchConnections.length];
+    return connection && !connection.official ? (connection.quotedUsdPerCall ?? 0) : 0;
+  }).reduce((sum, cost) => sum + cost, 0);
   const spent = input.spentUsd ?? 0;
   if (!Number.isFinite(spent) || spent < 0 || spent + estimated > (auth.budgetUsd ?? 0) + 1e-9) {
     return pause(input, "budget_exceeded", "预计花费将超过授权硬上限，已暂停且不重试计费请求", source, remainingCalls, remainingRounds);

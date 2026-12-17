@@ -913,6 +913,18 @@ function r53Authorization(unknownPrice = false): BoundedAutoAuthorization {
   };
 }
 
+function r53OfficialAuthorization(): BoundedAutoAuthorization {
+  return {
+    ...r53Authorization(),
+    budgetUsd: 0,
+    connections: r53Authorization().connections.map((connection) => ({
+      ...connection,
+      official: true,
+      quotedUsdPerCall: null,
+    })),
+  };
+}
+
 function r53Input(patch: Partial<Parameters<typeof evaluateBoundedAutoDispatch>[0]> = {}) {
   return {
     mode: "bounded_auto",
@@ -981,4 +993,26 @@ test("I20（R53 / V53B）：撤销并停止只阻断尚未发出的第二席，�
   assert.equal(revokeBoundedAutoActivity(activities, "activity-r53"), true);
   assert.equal(activities[0]!.dispatchedCalls, 1);
   assert.equal(activities[0]!.state, "revoked");
+});
+
+test("R53 返工：费用按实际轮转席位逐次累加，全官方订阅允许零边际预算", () => {
+  const mixed = r53Input({
+    authorization: {
+      ...r53Authorization(),
+      connections: [
+        { ...r53Authorization().connections[0]!, quotedUsdPerCall: 0.1 },
+        { ...r53Authorization().connections[1]!, quotedUsdPerCall: 0.4 },
+      ],
+      budgetUsd: 0.5,
+    },
+    requestedCalls: 2,
+  });
+  assert.equal(evaluateBoundedAutoDispatch(mixed).allowed, true);
+  assert.equal(
+    evaluateBoundedAutoDispatch({ ...mixed, authorization: { ...mixed.authorization!, budgetUsd: 0.49 } }).code,
+    "budget_exceeded",
+  );
+  const official = evaluateBoundedAutoDispatch({ ...r53Input(), authorization: r53OfficialAuthorization() });
+  assert.equal(official.allowed, true);
+  assert.equal(official.formalWrites, 0);
 });

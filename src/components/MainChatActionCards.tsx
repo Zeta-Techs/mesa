@@ -111,6 +111,7 @@ export default function MainChatActionCards({
   onActiveChange?: (hasCards: boolean) => void;
 }) {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
+  const profiles = useAppStore((s) => s.profiles);
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const helpRefreshTick = useAppStore((s) => s.helpRefreshTick);
   const humanTasksTick = useAppStore((s) => s.humanTasksTick);
@@ -782,19 +783,26 @@ export default function MainChatActionCards({
                         authorization: {
                           authorizationId: `${editedProposal.proposalId}-r${editedProposal.revision}`,
                           selectedSeats: editedProposal.seats.map((seat) => seat.id),
-                          connections: editedProposal.seats.map((seat) => ({
-                            seatId: seat.id,
-                            profileId: seat.profileId,
-                            agentId: seat.agentId,
-                            model: seat.model,
-                            official: false,
-                            quotedUsdPerCall: seat.estimatedCallUsd,
-                          })),
+                          connections: editedProposal.seats.map((seat) => {
+                            const profile = profiles.find((candidate) => candidate.id === seat.profileId);
+                            const official = profile?.accountType === "official";
+                            return {
+                              seatId: seat.id,
+                              profileId: seat.profileId,
+                              agentId: seat.agentId,
+                              model: seat.model,
+                              official,
+                              quotedUsdPerCall: official ? null : seat.estimatedCallUsd,
+                            };
+                          }),
                           readableMaterials: editedProposal.materials.filter((m) => m.selected).map((m) => m.path),
                           maxCalls: editedProposal.costSummary.maxCalls,
                           maxRounds: 1 + editedProposal.crossRounds,
-                          budgetUsd:
-                            editedProposal.costSummary.unknownSeatCount === 0
+                          budgetUsd: editedProposal.seats.every(
+                            (seat) => profiles.find((candidate) => candidate.id === seat.profileId)?.accountType === "official",
+                          )
+                            ? 0
+                            : editedProposal.costSummary.unknownSeatCount === 0
                               ? editedProposal.costSummary.knownUsdTotal
                               : null,
                           expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
