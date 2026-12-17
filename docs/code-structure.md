@@ -737,6 +737,7 @@ components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项�
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
+review-entry-routing.ts    # 综述主对话、选区与专家团库共用的入口和阶段续接纯规划（空项目、已有大纲、稿件段落、同名任务与拒绝另开会话均只返回可追溯计划）（tests/review-entry-routing.test.ts）
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
                              # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；

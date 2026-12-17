@@ -22,6 +22,7 @@ import {
   type ExpertTeamViewModel,
   type TeamMemberSummary,
 } from "./expert-teams.ts";
+import { planReviewEntry } from "./review-entry-routing.ts";
 import { teamChoiceOf } from "./project-kind.ts";
 import { parseSettingLine } from "./setting-choices.ts";
 import { importedScriptsNote } from "./task-packs.ts";
@@ -446,6 +447,11 @@ export function planTemporaryTeamUse(input: {
   }
   const target =
     input.projects.find((p) => p.path === input.targetProjectPath) ?? input.projects[0];
+  const entryPlan = planReviewEntry({
+    projectId: target.path,
+    projectName: target.name,
+    intent: "temporary-review",
+  });
   const allSeats = buildSelectableTeamRoleSeats(input.team);
   const keySet = new Set(input.selectedSeatKeys);
   const selectedSeats = allSeats.filter((s) => keySet.has(s.seatKey));
@@ -477,7 +483,7 @@ export function planTemporaryTeamUse(input: {
   return {
     ok: true,
     blockedReason: null,
-    message: `已准备「${input.team.name}」的 ${selectedSeats.length} 项临时职责草稿，进入「${target.name}」主对话确认后即可执行。`,
+    message: `已准备「${input.team.name}」的 ${selectedSeats.length} 项临时职责草稿，${entryPlan.independent ? "确认后以一次性独立只读会审" : "回到主对话顺序"}进入「${target.name}」执行。`,
     targetProjectPath: target.path,
     selectedSeats,
     reviewQuestionDraft,
