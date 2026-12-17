@@ -115,7 +115,7 @@ function createDevPreviewUpdate(currentVersion: string): Update {
 
 /** 仅开发版可用：开关「发现新版本」完整预览（点亮左下角 Mesa 入口、弹出菜单、顶栏与弹窗） */
 export async function setDevUpdatePreview(on: boolean): Promise<void> {
-  if (!import.meta.env.DEV) return;
+  if (!import.meta.env?.DEV) return;
   if (!on) {
     stopDevPreviewTimer();
     installInFlight = false;
@@ -187,7 +187,7 @@ function runDevPreviewInstall() {
 export async function startAppUpdateInstall(): Promise<void> {
   const update = useAppStore.getState().appUpdate;
   if (!update || snapshot.installing || installInFlight) return;
-  if (import.meta.env.DEV && isDevPreviewUpdate(update)) {
+  if (import.meta.env?.DEV && isDevPreviewUpdate(update)) {
     runDevPreviewInstall();
     return;
   }

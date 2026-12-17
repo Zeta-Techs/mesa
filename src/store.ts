@@ -1809,7 +1809,7 @@ export const useAppStore = create<AppState>((set, get) => {
   appUpdateError: null,
   appUpdateCheckedAt: null,
   checkAppUpdate: async () => {
-    if (import.meta.env.DEV) {
+    if (import.meta.env?.DEV) {
       if (isDevPreviewUpdate(get().appUpdate)) return;
       const prev = get().appUpdate;
       if (prev) prev.close().catch(() => {});

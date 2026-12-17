@@ -495,7 +495,7 @@ export default function SettingsPage({
     () =>
       searchSettingControls(sectionQuery, {
         platform: IS_MAC ? "macos" : IS_WINDOWS ? "windows" : "linux",
-        isDev: import.meta.env.DEV,
+        isDev: import.meta.env?.DEV,
       }).slice(0, 8),
     [sectionQuery],
   );
