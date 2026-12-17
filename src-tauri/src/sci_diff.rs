@@ -424,6 +424,13 @@ fn valid_cite_key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')
 }
 
+/// 按原文行号提取 Markdown 引用，跳过代码块与注释。
+pub(crate) fn markdown_citation_lines(text: &str) -> BTreeSet<(usize, String)> {
+    strip_non_prose_preserve_lines(text, SciDocKind::Markdown).into_iter().enumerate()
+        .flat_map(|(index, line)| extract_citations(Path::new("manuscript.md"), &line).into_iter().map(move |key| (index + 1, key)))
+        .collect()
+}
+
 /// 提取文档中的所有引用键（自动跳过代码块、注释、交叉引用 `@fig-1`、邮箱与无年份化学式）
 pub fn extract_citations(path: &Path, text: &str) -> BTreeSet<String> {
     let Some(kind) = sci_doc_kind(path) else {

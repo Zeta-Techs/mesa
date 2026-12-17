@@ -735,6 +735,7 @@ delegation.ts              # 负责人提单、授权清单与防失控封顶纯
 components/DelegationSettings.tsx  # 成员页签「负责人授权清单」面板（P2 §8.3 / §18.3）：老项目一键按推荐开启、暂停自动总开关、默认自己办/默认要你点/永远要你点（锁死）三档与硬封顶说明（tests/delegation-ui.test.ts）
 reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（P3 §9 / §7.7 / K12）：DTO 镜像、INSPECT_AGENTS 四家校验、初稿/定稿自动审触发判定、审稿缓存版本键（tests/reviewer.test.ts）
 components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 原图转载许可提前提醒面板（tests/reviewer-ui.test.ts）
+components/SubmissionReviewPanel.tsx # 综述定稿审阅的论证席与证据席、按原文位置逐条裁决，以及复现面板的投稿阻塞清单（tests/reviewer-ui.test.ts）
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、禁止键剥除文案、标识去重、领域锚点拼装与 AI 起草提示词/解析（tests/experts.test.ts）
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
@@ -1486,7 +1487,6 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   evidence-question-matrix.ts # 按研究问题聚合支持、反例、不可比较与信息不足，合并同数据集并限制低证据主张自动起草（R44 / V44A / V44B）（tests/evidence-question-matrix.test.ts）
   writing-draft.ts          # 综述试写与逐节/批量统稿候选门禁：保留证据条件与来源版本，材料变化只停相关章节，超范围、无效引用和字数不足不自动采纳（R45 / V45A / V45B）（tests/writing-draft.test.ts）
   writing-draft-gate.ts      # 写作审阅端读取真实大纲、试写稿、纳排与全文定位，构造逐节版本，提交作者校准及保存前封存；Rust 合并守卫在 workspaces/writing_gate.rs
-  review-delivery-gate.ts   # 两席独立评评、作者逐条裁决与交付门禁：缺席、核心证据、语气、声明和交付失败均阻断投稿（R46 / V46A / V46B）（tests/review-delivery-gate.test.ts）
   experience-benchmark.ts   # 首次开题、恢复、找回、独立会审、导师评阅和异常恢复六路径复验与空/长/窄屏性能样本记录，不写墙钟断言（R39 / V39A / V39B）（tests/experience-benchmark.test.ts）
   joint-delivery.ts         # 合成副本升级、旧链接寻址、回退与联合验收聚合，未验证项和数据/权限/重复执行风险 fail-closed（R40 / V40A / V40B）（tests/joint-delivery.test.ts）
   spot-check.ts              # 抽查核对档纯逻辑：SpotCheckSession（readerReq.spotCheck 外形）、问题单按 base 记 localStorage、
@@ -2507,7 +2507,10 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   project_group.rs           # 项目群后端只读派生、界面状态、P1a/P1b 负责人私聊与 2026-12-08 专属直读问答/群内 @成员 引擎（docs/archive/design/design-expert-roster.md §10 / §17.4 / §20）：从 .ccode/rework/*.json + chain/<id>.json、step-rounds.jsonl、acceptance-log.jsonl、checks/、help-wanted.md、assistant.jsonl 与 owner-inbox 现算步骤负责人（含 inboxPendingCount 与 factStats）、在办/已收起线程（上限 50 件）与重启待续走列表；`build_owner_unified_context` 融合任务书草稿、待办箱、私聊历史、群内 `@` 发言与近期干活轮次，`owner_dm_chat` / `owner_dm_cancel` 驱动负责人私聊直连只读与结构化提议卡，`group_ask_member` 统一承接群内 `@负责人` 与 `@专家` 实时流式问答；出站统一 redact_sensitive_text 脱敏；界面状态存 group.json，私聊存 owner-dm/<工作区键>.jsonl；暴露 12 个 async Tauri 命令与 mesa_helper kickoff-ready / propose-task 子命令
   owner_inbox.rs             # 负责人待办箱、交前自查、下游自动通知与工位事实计数（P1b §7.2–§7.9）：落 .ccode/local/owner-inbox/<步骤键>.jsonl（只追加、持锁读写、出站脱敏、防路径穿越），支持四类来源与去重、pending→in_round→done 与失败自动释放、merge_workspace 合并后自动完结并通知下游、交前自查（dry_run 只读窥探、正式返工最多 2 次、崩溃/撞额度/停下不扣次）、工位事实计数与重启前待办扫描；暴露 5 个 async Tauri 命令（owner_inbox_list/add/claim/release、owner_self_check_eval）
   delegation.rs              # 负责人自己提单（`mesa_helper rework`）、授权清单 `[group.delegation]` 与硬编码防失控封顶（P2 §8 / §26）：按工作树 `same_path` 认发单方、按目标 `stepKind` 机械判单类、禁指下游/自指、密钥扫描拒收、单件≤4步/每天≤3单/同项目≤1件/跨项目全局≤2件/链上仅一层/每步日≤4轮硬封顶、连续 3 次原样批准建议放开；暴露 7 个 async Tauri 命令与 `helper_rework_cli`
-  reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区 SHA-256 校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
+  reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区状态校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
+  reviewer/submission.rs     # 综述定稿的同版只读双席、授权后单次调用、持锁意见及裁决、未变章节复用和当前语气、声明与导出核对
+  reviewer/submission/evidence.rs # 使用内置引用核对脚本从 PDF 查回稿件摘录，按版本缓存受保护收据；K12 逐项许可状态核对
+  reviewer/submission/tests.rs # 综述定稿的同版评审、换版定位、作者裁决、原件缺失与语气回归
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令
   sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用
   consult.rs                 # 历史研讨记录读取与追问回放（2026-11-11；2026-12-16 T19d 退役新研讨创建命令 consult_create / consult_cost_stats，新发起统一并入 desk_broker/review.rs 独立会审）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词；保留 consult_list / consult_read / consult_send / consult_stop / consult_retry / consult_rename / consult_delete / consult_existing_files / consult_attach_session / consult_record_adoption 供「协作 → 历史研讨记录」、对话管理页及研究档案采纳记录只读回看与清理

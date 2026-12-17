@@ -2924,6 +2924,7 @@ function LiveWorkspaceReviewView({
               worktreePath={activeContext.workspace.worktreePath}
               commitSha={reviewerRevisionKey(reviewedShaRef.current, activeContext.workspace.id, diff?.files ?? [])}
               changedFiles={(diff?.files ?? []).map((f) => f.path)}
+              submissionWorkspaceId={currentStepKind === "final" && activeContext.step.skills.includes("review-writing") ? activeContext.workspace.id : undefined}
               ownerRunning={ownerRunningHere}
               onPrefillRule={(text) => setPrefillRule(text)}
             />
