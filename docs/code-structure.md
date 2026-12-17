@@ -74,6 +74,7 @@ components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4200+ 
                              # 冲突文件、台账机械比对建议（conflict_hint）、基础检查（check_citation_health / research_checks_read）、科研验收（ResearchAcceptancePanel）、
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
 components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane，透传 revealLine/revealNonce 与完整相对路径批注）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
+components/OutlineQuestionMatrixPanel.tsx # 大纲核对中按章节、问题或论文核对原文条件与证据，持久化作者裁决并可跳回补全文（R44）
 components/AdoptionOutcomeBanners.tsx # 科研采纳结果横幅（T13，WorkspaceReviewView 与 RightPaneResearchSignoff 共用）：AdoptionPartialRecoveryBanner（部分成功「文件已进入项目，验收记录未写下」三段恢复点 + 幂等「补记验收记录」+「打开项目文件夹」）、WorkspaceReviewPostMergeBar（自 WorkspaceReviewView 外抽合入后状态与下一步备注栏，编程工作区保持原行为）
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
@@ -1604,6 +1605,7 @@ src-tauri/src/
   desk_broker/review_launch_guard.rs # 独立会审批准校验、持久关联先行落盘（`.ccode/local/review-launch-associations.json`）与跨端（桌面 / 手机工作台）持锁原子单次启动守卫（`independent_review_claim_and_launch` / `independent_review_lookup_association`，R50 / V50A、V50B、I08–I10）
   desk_broker/auto_collab.rs # 项目级手动 / 建议 / 受限自动协作的七要素授权、固定连接与预算判定；未知报价、范围扩大、到期、超轮次、撤销和停止统一安全暂停并保留活动记录（R53 / V53A、V53B、I18–I20）
   desk_broker/review_reconcile.rs # 独立会审执行期磁盘重读对账（`independent_review_reconcile_execution`）、跨重启首轮盲审隔离恢复与按 `(slotId, attempt)` 尝试号门控的事件入账及单席故障重试（`independent_review_record_attempt_event` / `independent_review_retry_seat`，R51 / V51A、V51B、I11–I13）
+  outline_claim_decisions.rs # 项目大纲论断的作者裁决记录，核对磁盘上的当前大纲并按主张与证据指纹识别修订（R44 / V44B）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）
   desk_broker/auto_collab/dispatch.rs # 持锁领取逐席请求，按授权发送选段，结算已发请求并写入独立会审与活动台账。

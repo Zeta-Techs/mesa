@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildEvidenceQuestionGroup, draftClaimGuard, followupForInsufficient, type QuestionEvidence } from "../src/evidence-question-matrix.ts";
+import { alignOutlineClaimsAcrossRevisions, buildEvidenceQuestionGroup, draftClaimGuard, followupForInsufficient, type QuestionEvidence } from "../src/evidence-question-matrix.ts";
 import { checkOutline } from "../src/outline-check.ts";
 
 const rows: QuestionEvidence[] = [
@@ -27,12 +27,13 @@ test("R44 低证据或不可比较主张不能自动转写", () => {
   assert.equal(draftClaimGuard(full, "材料甲在本条件下报告了保持率").allowed, true);
 });
 
-test("R44 大纲核对可选返回按问题矩阵", () => {
-  const result = checkOutline({
-    outline: "# 草稿",
-    evidenceQuestionId: "q",
-    evidenceRows: rows,
-  });
-  assert.deepEqual(result.evidenceGroup?.independentEvidenceIds, ["A", "B", "C"]);
-  assert.equal(result.evidenceGroup?.canDraft, false);
+test("R44 新编号保留同证据裁决，旧编号换论断或证据版本须重新裁决", () => {
+  const outline = (id: string, claim: string) => "# 稳定性\n研究问题：两组能比较吗？\n- " + id + "：" + claim + "。[@A2024]\n";
+  const read = (id: string, claim: string, version: string) => checkOutline({ outline: outline(id, claim),
+    indexes: [JSON.stringify([{ id: "A", bibKey: "A2024", fulltextStatus: "fulltext", reviewStatus: "reviewed", sourceVersion: version }])] }).claims;
+  const previous = read("C2", "仅在特定条件下观察到差异", "one");
+  assert.equal(previous.length, 1);
+  assert.equal(alignOutlineClaimsAcrossRevisions(previous, read("C9", "仅在特定条件下观察到差异", "one"))[0].previous, previous[0]);
+  assert.equal(alignOutlineClaimsAcrossRevisions(previous, read("C2", "证实负载是唯一原因", "one"))[0].previous, null);
+  assert.equal(alignOutlineClaimsAcrossRevisions(previous, read("C2", "仅在特定条件下观察到差异", "two"))[0].previous, null);
 });

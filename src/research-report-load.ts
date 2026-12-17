@@ -97,11 +97,11 @@ async function readOptional(root: string, rel: string): Promise<string | null> {
   }
 }
 
-async function readOutline(roots: readonly string[]): Promise<string | null> {
+async function readOutline(roots: readonly string[]) {
   for (const root of roots) {
     try {
       const file = await readResearchFile(root, "outline.md");
-      if (!file.truncated) return file.text;
+      if (!file.truncated) return { root, file };
     } catch {
       /* 这一处没有大纲，试下一处 */
     }
@@ -109,7 +109,7 @@ async function readOutline(roots: readonly string[]): Promise<string | null> {
   return null;
 }
 
-export async function loadOutlineCheck(roots: readonly string[]): Promise<OutlineCheckResult | null> {
+export async function loadOutlineCheck(roots: readonly string[]): Promise<(OutlineCheckResult & { root: string; revision: string | null }) | null> {
   const outline = await readOutline(roots);
   if (outline == null) return null;
   const [indexes, bibs, includeds] = await Promise.all([
@@ -117,7 +117,8 @@ export async function loadOutlineCheck(roots: readonly string[]): Promise<Outlin
     Promise.all(roots.map((r) => readOptional(r, "references.bib"))),
     Promise.all([...roots].reverse().map((r) => readOptional(r, "papers/included.json"))),
   ]);
-  return checkOutline({ outline, indexes, bibs, included: includeds.find((t) => t != null) ?? null });
+  return { ...checkOutline({ outline: outline.file.text, indexes, bibs, included: includeds.find((t) => t != null) ?? null }),
+    root: outline.root, revision: outline.file.revision ?? null };
 }
 
 /** 第一处读得到的预览文件（不在台账白名单里的：抽取表、速读表、笔记） */

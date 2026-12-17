@@ -9,9 +9,7 @@
  */
 import type { CheckItem, ChecksDto } from "./research-checks.ts";
 import { isReviewedRow, sectionTableRows } from "./notes-progress.ts";
-import { buildEvidenceQuestionGroup, type EvidenceQuestionGroup, type QuestionEvidence } from "./evidence-question-matrix.ts";
-import { evaluateDraftCandidate, planDrafting, type DraftDecision, type DraftingPlan, type DraftMode, type WritingDraftCandidate, type WritingDraftContext } from "./writing-draft.ts";
-import { evaluateReviewDelivery, type ReviewDeliveryInput, type ReviewDeliveryResult } from "./review-delivery-gate.ts";
+import { extractQuestionMatrixFromOutline, type OutlineClaim } from "./evidence-question-matrix.ts";
 
 /** 核验项的检查器名：评审页据此写来源「Mesa 核对」 */
 export const MESA_CHECKER = "mesa";
@@ -414,23 +412,12 @@ export interface OutlineCheckInput {
   included?: string | null;
   /** 核验项落点写哪个文件（相对工作目录） */
   outlinePath?: string;
-  /** 可选的按研究问题证据行，供大纲核对页同时展示矩阵与主张门禁 */
-  evidenceRows?: readonly QuestionEvidence[];
-  evidenceQuestionId?: string;
-  draftCandidate?: WritingDraftCandidate;
-  draftContext?: WritingDraftContext;
-  draftCandidates?: readonly WritingDraftCandidate[];
-  draftMode?: DraftMode;
-  reviewDelivery?: ReviewDeliveryInput;
 }
 
 export interface OutlineCheckResult {
   rows: CoverageRowCheck[];
   items: CheckItem[];
-  evidenceGroup?: EvidenceQuestionGroup;
-  draftDecision?: DraftDecision;
-  draftPlan?: DraftingPlan;
-  reviewDeliveryResult?: ReviewDeliveryResult;
+  claims: OutlineClaim[];
 }
 
 function joinKeys(keys: readonly string[], cap = 12): string {
@@ -681,23 +668,10 @@ export function checkOutline(input: OutlineCheckInput): OutlineCheckResult {
       });
     }
   }
-  const evidenceGroup = input.evidenceRows && input.evidenceQuestionId
-    ? buildEvidenceQuestionGroup(input.evidenceQuestionId, input.evidenceRows)
-    : undefined;
-  const draftDecision = input.draftCandidate && input.draftContext
-    ? evaluateDraftCandidate(input.draftCandidate, input.draftContext)
-    : undefined;
-  const draftPlan = input.draftCandidates && input.draftContext && input.draftMode
-    ? planDrafting(input.draftCandidates, input.draftContext, input.draftMode)
-    : undefined;
-  const reviewDeliveryResult = input.reviewDelivery ? evaluateReviewDelivery(input.reviewDelivery) : undefined;
   return {
     rows,
     items,
-    ...(evidenceGroup ? { evidenceGroup } : {}),
-    ...(draftDecision ? { draftDecision } : {}),
-    ...(draftPlan ? { draftPlan } : {}),
-    ...(reviewDeliveryResult ? { reviewDeliveryResult } : {}),
+    claims: extractQuestionMatrixFromOutline(input.outline, input.indexes ?? [], input.included, citedKeys),
   };
 }
 

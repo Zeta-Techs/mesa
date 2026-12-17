@@ -232,6 +232,7 @@ mod main_chat_receipts;
 mod main_chat_actions;
 mod main_chat_handoff;
 mod review_records;
+mod outline_claim_decisions;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -1286,6 +1287,8 @@ pub fn run() {
             review_records::update_review_annotations_batch,
             review_records::delete_review_annotation,
             review_records::mark_review_annotations_sent,
+            outline_claim_decisions::outline_claim_decisions_read,
+            outline_claim_decisions::outline_claim_decision_save,
             review_records::save_review_send_draft,
             projects::list_task_cards,
             projects::create_task_card,

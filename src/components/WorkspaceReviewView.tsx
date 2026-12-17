@@ -163,7 +163,7 @@ import { pathWithin, samePath } from "../path-utils";
 import CoachTip from "./CoachTip";
 import CheckList from "./CheckList";
 import OutlineCoverageCompare from "./OutlineCoverageCompare";
-import { mergeMesaChecks, type OutlineCheckResult } from "../outline-check";
+import { mergeMesaChecks } from "../outline-check";
 import { loadOutlineCheck, loadStepMesaChecks } from "../research-report-load";
 import { supersededWritingIds } from "../draft-check";
 import { stepKind, type StepKind } from "../step-kind";
@@ -333,7 +333,7 @@ function LiveWorkspaceReviewView({
   const [loadedHealthPath, setLoadedHealthPath] = useState<string | null>(null);
   const [artifactsLoadedPath, setArtifactsLoadedPath] = useState<string | null>(null);
   // 大纲核对（综述回路三期）：大纲那一步打开评审时 Mesa 自己数、自己查，合并进核验清单（不写文件、不靠 AI 跑脚本）
-  const [outlineCheck, setOutlineCheck] = useState<OutlineCheckResult | null>(null);
+  const [outlineCheck, setOutlineCheck] = useState<Awaited<ReturnType<typeof loadOutlineCheck>>>(null);
   const [outlineLoadedKey, setOutlineLoadedKey] = useState<string | null>(null);
   const readOnlyRunReview = diff?.reviewOnly === true;
   const activeContext =
@@ -2454,8 +2454,12 @@ function LiveWorkspaceReviewView({
               : undefined
           }
         >
-          {outlineCheck && outlineCheck.rows.length > 0 && (
-            <OutlineCoverageCompare rows={outlineCheck.rows} onJump={jumpToOutlineSection} compact={contentReady} />
+          {outlineCheck && activeContext && outlineLoadedKey === outlineRoots && (
+            <OutlineCoverageCompare rows={outlineCheck.rows} onJump={jumpToOutlineSection} compact={contentReady} matrix={{
+              claims: outlineCheck.claims, projectRoot: activeContext.workspace.repoPath, outlineRoot: outlineCheck.root, outlineRevision: outlineCheck.revision,
+              onJump: (line) => locateCheck({ target: { file: "outline.md", line } }),
+              onFetch: () => useAppStore.getState().openProjectFile({ projectRoot: activeContext.workspace.repoPath, root: activeContext.workspace.repoPath, path: activeContext.workspace.repoPath + "/papers/to-fetch.md", name: "待获取全文", rel: "papers/to-fetch.md" }),
+            }} />
           )}
         </CheckList>
   ) : null;

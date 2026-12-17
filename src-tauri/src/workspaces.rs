@@ -1893,7 +1893,7 @@ fn live_repo_for(w: &WorkspaceDto) -> PathBuf {
 /// 这一步的主文件夹在哪：工作区记下的文件夹还在、而且就是这个项目（档案卡 id 相同或没记 id）就用它；
 /// 不在了（项目被挪走）才按项目 id 去项目表找新位置。反过来先查项目表，会把「整个复制了一份接着用」的
 /// 副本指到原项目上（2026-11-18 干跑实证：副本的保存差点合进原项目）
-fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
+pub(crate) fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
     let recorded = PathBuf::from(&w.repo_path);
     let same_project = match (w.project_id.as_deref(), crate::projects::project_id_at(&recorded)) {
         (Some(a), Some(b)) => a == b,
@@ -1914,7 +1914,7 @@ fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
     recorded
 }
 
-fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
+pub(crate) fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
     let common = run_git(
         worktree,
         &["rev-parse", "--git-common-dir"],
