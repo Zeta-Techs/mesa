@@ -30,7 +30,7 @@ const bundle = await build({
             useAppStore.getState = () => window.__onboarding.state;`,
           "../hotkeys": "export const IS_MAC = false; export const IS_WINDOWS = false;",
           "../mac-titlebar": "export const macOverlayPadClass = () => 'pl-3'; export const useMacFullscreen = () => false;",
-          "../quick-chat-launch": "export const openQuickChat = async (prompt, profile) => { window.__onboarding.chats++; window.__onboarding.prompt = prompt; window.__onboarding.profile = profile; };",
+          "../quick-chat-launch": "export const openQuickChat = async (prompt, profile) => { window.__onboarding.chats++; window.__onboarding.prompt = prompt; window.__onboarding.profile = profile; }; export const openProjectMain = async () => true;",
           "../connect-official": `export const connectOfficialAccount = () => window.__onboarding.connect();
             export const startOfficialLogin = async () => {};`,
           "../agent-install": `export const diagnose = () => null; export const installToolHelp = () => '需要 Node.js';
@@ -103,6 +103,8 @@ async function mount(facts: OnboardingFacts = blank, formOnly = false) {
         models?: Array<{ id: string; status?: string }>;
       }>,
       profiles: [] as { id?: string; agent: string; name?: string; gatewayId?: string | null; models?: string[] }[],
+      projectPaths: [] as string[],
+      loadProjects: async () => {},
       onboarding: { status: "active" } as { status: string },
       onboardingOfficial: {} as Record<string, string>,
       depCheck: null,

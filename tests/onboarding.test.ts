@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { shouldSuppressOnboardingNag } from "../src/first-use-discovery.ts";
 import {
   DEFAULT_ONBOARDING,
   ONBOARDING_CHAT_STARTERS,
@@ -294,4 +295,61 @@ test("R12 / M13 / V12B：区分已配置、本机可启动、最近成功与未�
   const rVerified = onboardingProfileReadiness(verifiedFacts, verifiedFacts.profiles![0]!);
   assert.equal(rVerified.verification, "replied");
   assert.equal(rVerified.lastSucceededAt, "2026-12-17T00:05:00Z");
+});
+
+test("R33 / V33B：跳过连接、拒绝引导与离线状态持久化记住免打扰，不反复弹窗或粘性催促", () => {
+  const saved = serializeOnboarding({
+    status: "active",
+    welcomed: true,
+    acks: { skipConnect: true, terminal: true },
+  });
+  assert.deepEqual(parseOnboarding(saved), {
+    status: "active",
+    welcomed: true,
+    acks: { skipConnect: true, terminal: true },
+  });
+
+  // 离线时不自动弹全屏向导拦截本地阅读，也不弹催接账号的粘性提示
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: false,
+      isOffline: true,
+      trigger: "auto_modal",
+    }),
+    true,
+  );
+  // 用户点过「稍后再说 / 跳过这步 / 先打开本地资料」后不再弹催接账号的粘性提示
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: true,
+      connectionSkipped: true,
+      isOffline: false,
+      trigger: "connect_toast",
+    }),
+    true,
+  );
+  // 用户点过「不再显示」（dismissed）后彻底静默
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "dismissed",
+      welcomed: true,
+      connectionSkipped: false,
+      isOffline: false,
+      trigger: "connect_toast",
+    }),
+    true,
+  );
+  // 正常在线新用户首次启动才允许弹一次
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: false,
+      connectionSkipped: false,
+      isOffline: false,
+      trigger: "auto_modal",
+    }),
+    false,
+  );
 });

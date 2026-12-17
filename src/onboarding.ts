@@ -19,8 +19,8 @@ import {
 
 export type OnboardingStepId = "connect" | "chat" | "project";
 
-/** 小提示的确认键：终端那条用户真切过一次终端也记 */
-export type OnboardingAckId = "terminal" | "naming";
+/** 小提示与按需免打扰确认键：终端 / 标题提示已讲过，或用户主动选了先跳过连接看本地资料 */
+export type OnboardingAckId = "terminal" | "naming" | "skipConnect";
 
 /** 已装 Agent 的官方账号探测结果：ready = 已登录（可一键接入），login = 还没登录，none = 这家没有官方账号登录方式；
  *  没探到（还在读）的 Agent 不在表里 */
@@ -396,7 +396,7 @@ export function parseOnboarding(raw: string | null): OnboardingState {
         : "unset";
     const acks: OnboardingState["acks"] = {};
     if (v.acks && typeof v.acks === "object") {
-      for (const id of ["terminal", "naming"] as const) {
+      for (const id of ["terminal", "naming", "skipConnect"] as const) {
         if ((v.acks as Record<string, unknown>)[id] === true) acks[id] = true;
       }
     }

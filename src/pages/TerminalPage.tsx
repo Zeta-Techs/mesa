@@ -62,6 +62,8 @@ import { confirmDialog, alertDialog, confirmDialogOpen } from "../components/Con
 import { markCoachTipSeen } from "../coach-tips";
 import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortcut-nudges";
 import ContextMenu from "../components/ContextMenu";
+import { draftKeyFor, readComposerDraft } from "../composer-drafts";
+import { planScratchToProjectConversion } from "../first-use-discovery";
 import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
@@ -1528,28 +1530,59 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [sessionByTab, tabs, statuses, activeCwd],
   );
 
-  /** 顶栏 ⋯ 菜单「转为项目…」（随手聊转正出口，与终端工具条口径一致） */
+  /** 顶栏 ⋯ 菜单「转为项目…」（随手聊转正：创建独立项目目录并带入当前未发草稿，不占用共用 scratch 根） */
   const convertCwdToProject = useCallback((rawDir: string) => {
     void (async () => {
       const dir = rawDir.trim().replace(/[\\/]+$/, "");
-      const name = dir.split(/[\\/]/).pop() || dir;
       if (!dir) return;
+      const st = useAppStore.getState();
+      const home = dir.replace(/[\\/]ccode[\\/]scratch[\\/]*$/i, "");
+      const activeTid = st.terminalActiveTabId;
+      const activeLink = activeTid ? sessionByTab[activeTid] : undefined;
+      const activeSessionId = activeLink?.sessionId ?? null;
+      const dKey = draftKeyFor({ sessionId: activeSessionId, tabId: activeTid });
+      const draftObj = dKey ? readComposerDraft(dKey) : null;
+      const plan = planScratchToProjectConversion({
+        cwd: dir,
+        homeDir: home && home !== dir ? home : "~",
+        sessionTitle: activeLink?.title ?? null,
+        draftText: draftObj?.text ?? "",
+        existingProjectPaths: st.projectPaths,
+        isWindows: IS_WINDOWS,
+      });
+      if (!plan) return;
       if (
-        !(await confirmDialog(`把「${name}」登记为 Mesa 项目？\n\n只登记，不改动任何文件。`, {
-          confirmText: "登记",
+        !(await confirmDialog(plan.confirmTitle, {
+          confirmText: plan.confirmButtonText,
         }))
       ) {
         return;
       }
       try {
-        const reg = await invoke<ProjectDto | null>("register_project", { path: dir, name });
-        void useAppStore.getState().loadProjects();
-        void openProjectMain(reg ?? dir);
+        let targetDir = plan.targetDir;
+        if (plan.kind === "create_dedicated_dir" && plan.parentDir) {
+          targetDir = await invoke<string>("fs_create_dir", {
+            root: plan.parentDir,
+            name: plan.projectName,
+          });
+        }
+        const reg = await invoke<ProjectDto | null>("register_project", {
+          path: targetDir,
+          name: plan.projectName,
+        });
+        await useAppStore.getState().loadProjects();
+        const opened = await openProjectMain(reg ?? targetDir);
+        if (opened && plan.preservedDraftText.trim()) {
+          requestAnimationFrame(() => {
+            const nextTid = useAppStore.getState().terminalActiveTabId;
+            if (nextTid) conversationInsert(nextTid, plan.preservedDraftText, { send: false });
+          });
+        }
       } catch (e) {
         void alertDialog(`转为项目失败：${String(e)}`);
       }
     })();
-  }, []);
+  }, [conversationInsert, sessionByTab]);
 
   /** 顶栏 ⋯ 菜单「在 X 客户端打开」：构造 SessionMetaDto 交由 useClientOpen 预检与拉起 */
   const openTabInGuiClient = useCallback(

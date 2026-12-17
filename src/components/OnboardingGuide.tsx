@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../store";
+import {
+  classifyFirstUseScenario,
+  shouldSuppressOnboardingNag,
+  type FirstUseScenarioPlan,
+} from "../first-use-discovery";
 import { dismissToast, toast } from "../toast";
 import { AGENTS } from "../types";
 import { probeOfficial } from "../connect-official";
@@ -147,19 +152,48 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
   const state = useAppStore((s) => s.onboarding);
   const wizardOpen = useAppStore((s) => s.onboardingWizardOpen);
   const updateOnboarding = useAppStore((s) => s.updateOnboarding);
+  const projectPaths = useAppStore((s) => s.projectPaths);
+  const settings = useAppStore((s) => s.settings);
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+  const scenarioPlan: FirstUseScenarioPlan | null = useMemo(() => {
+    if (!facts) return null;
+    return classifyFirstUseScenario({
+      homeDir: "~",
+      projects: projectPaths.map((path) => ({ path })),
+      profileCount: facts.profileCount,
+      userSessionCount: facts.userSessionCount,
+      hasLastChat: facts.userSessionCount > 0,
+      startPageSetting: settings?.startPage,
+      isOffline,
+    });
+  }, [facts, projectPaths, settings?.startPage, isOffline]);
 
   useEffect(() => {
     if (!ready || !facts || state.status !== "unset") return;
-    const status = decideInitialStatus(facts);
+    // 老用户（已有连接或已有历史会话）首次判定直接收起向导，回上次位置
+    const status =
+      scenarioPlan?.scenario === "returning_user" ? "dismissed" : decideInitialStatus(facts);
     updateOnboarding({ status, welcomed: status !== "active" });
-  }, [ready, facts, state.status, updateOnboarding]);
+  }, [ready, facts, state.status, scenarioPlan?.scenario, updateOnboarding]);
 
-  // 新装第一次：自动弹出向导（只弹一次，关掉也算看过）
+  // 新装第一次：自动弹出向导（只弹一次；离线、已跳过连接或老用户不反复弹窗拦截）
   useEffect(() => {
-    if (!ready || state.status !== "active" || state.welcomed) return;
+    if (
+      !ready ||
+      shouldSuppressOnboardingNag({
+        status: state.status,
+        welcomed: state.welcomed,
+        connectionSkipped: Boolean(state.acks.skipConnect),
+        isOffline,
+        trigger: "auto_modal",
+      })
+    ) {
+      return;
+    }
     updateOnboarding({ welcomed: true });
     useAppStore.getState().setOnboardingWizardOpen(true);
-  }, [ready, state.status, state.welcomed, updateOnboarding]);
+  }, [ready, state.status, state.welcomed, state.acks.skipConnect, isOffline, updateOnboarding]);
 
   // 引导进行中、还没有连接时，或向导开着时：探测已装 Agent 的官方账号登录状态（只读 auth 文件）；
   // 窗口回前台先刷新已装 Agent 检测（外部终端刚装完 CLI 切回来即自动认出），再复查官方账号登录态
@@ -233,8 +267,20 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
         return;
       }
     }
-    // 向导开着时界面自己就在展示结果，不再另弹
+    // 向导开着时界面自己就在展示结果，不再另弹；用户已选择跳过连接或离线时不再弹催接账号的提示
     if (useAppStore.getState().onboardingWizardOpen) return;
+    if (
+      progress.current === "connect" &&
+      shouldSuppressOnboardingNag({
+        status: state.status,
+        welcomed: state.welcomed,
+        connectionSkipped: Boolean(state.acks.skipConnect),
+        isOffline,
+        trigger: "connect_toast",
+      })
+    ) {
+      return;
+    }
     const notice = completionNotice(fresh[fresh.length - 1]!, progress.current, {
       installedLabel: labelOf(facts.installedAgents[0]),
     });

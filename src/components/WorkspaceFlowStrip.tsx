@@ -11,6 +11,7 @@ import {
   type RecoveryTicketItem,
   type RecoveryTicketResolveAction,
 } from "../workspace-flow";
+import { shouldRenderWorkspaceFlowBanner } from "../first-use-discovery";
 import {
   summarizeHostJobContention,
   type HostJobAttemptDto,
@@ -275,6 +276,20 @@ export default function WorkspaceFlowStrip({
         </button>
       </div>
     );
+  }
+
+  if (
+    !shouldRenderWorkspaceFlowBanner({
+      workKind: route.workKind === "coding" ? "coding" : "general",
+      turnCount,
+      ticketCount: tickets.length,
+      hasRecoveryRun: Boolean(recoveryRun),
+      hasHostJobContention: Boolean(hostJobContention),
+      hasLastReceipt: Boolean(lastReceipt),
+      recommendNewSession: continuity.recommend === "new_session",
+    })
+  ) {
+    return null;
   }
 
   return (

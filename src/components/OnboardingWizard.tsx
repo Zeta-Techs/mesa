@@ -22,7 +22,17 @@ import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { macOverlayPadClass, useMacFullscreen } from "../mac-titlebar";
 import { isLightTheme } from "../themes";
 import { openQuickChat } from "../quick-chat-launch";
-import { AGENTS, type SkillDto } from "../types";
+import {
+  canCleanSandboxSamplePath,
+  isSandboxSamplePath,
+  planSandboxSampleProject,
+  SANDBOX_SAMPLE_DISPLAY_NAME,
+  SANDBOX_SAMPLE_FOLDER_NAME,
+  type SandboxSamplePlan,
+} from "../first-use-discovery";
+import { openProjectMain } from "../quick-chat-launch";
+import { toast } from "../toast";
+import { AGENTS, type ProjectDto, type SkillDto } from "../types";
 import { planIsEmpty, planSkillInstall, runSkillInstall } from "../skill-install";
 import { canOneClickInstall } from "../dep-check";
 import { DepInstallLog, useDepInstall } from "../dep-install";
@@ -285,7 +295,15 @@ export function OnboardingWizard({ facts }: { facts: OnboardingFacts }) {
           <div className="mx-auto flex w-full max-w-[42rem] flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3">
             {!retired && (
               <div className="-ml-3 flex items-center gap-1">
-                <button type="button" className={quietActionClass} disabled={busy} onClick={close}>
+                <button
+                  type="button"
+                  className={quietActionClass}
+                  disabled={busy}
+                  onClick={() => {
+                    updateOnboarding({ acks: { skipConnect: true } });
+                    close();
+                  }}
+                >
                   稍后再说
                 </button>
                 <button
@@ -330,7 +348,12 @@ export function OnboardingWizard({ facts }: { facts: OnboardingFacts }) {
                   type="button"
                   className={`${viewDone ? primaryActionClass : quietActionClass} gap-1.5`}
                   disabled={busy}
-                  onClick={() => pickView(ONBOARDING_STEPS[index + 1]!.id)}
+                  onClick={() => {
+                    if (!viewDone && view === "connect") {
+                      updateOnboarding({ acks: { skipConnect: true } });
+                    }
+                    pickView(ONBOARDING_STEPS[index + 1]!.id);
+                  }}
                 >
                   {viewDone ? "下一步" : "跳过这步"}
                   <ArrowRight size={13} aria-hidden="true" />
@@ -501,6 +524,7 @@ function LocalMaterialsFirstBar({
         onClick={() =>
           onLeave(() => {
             const s = useAppStore.getState();
+            s.updateOnboarding({ acks: { skipConnect: true } });
             s.setPage("workspaces");
             s.setAddProjectOpenReq(Date.now());
           })
@@ -1653,6 +1677,85 @@ function ProjectScreen({
   done: boolean;
   onLeave: (action: () => void) => void;
 }) {
+  const projectPaths = useAppStore((s) => s.projectPaths ?? EMPTY_IDS);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [homeDir, setHomeDir] = useState<string>("");
+
+  useEffect(() => {
+    let alive = true;
+    invoke<string>("ensure_scratch_dir")
+      .then((scratch) => {
+        if (!alive || typeof scratch !== "string" || !scratch) return;
+        const base = scratch.replace(/[\\/]ccode[\\/]scratch[\\/]*$/i, "");
+        if (base) setHomeDir(base);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const sandboxPlan: SandboxSamplePlan | null = useMemo(
+    () => (homeDir ? planSandboxSampleProject(homeDir, IS_WINDOWS) : null),
+    [homeDir],
+  );
+  const existingSamplePath = useMemo(
+    () =>
+      homeDir
+        ? projectPaths.find((p) => isSandboxSamplePath(p, homeDir, IS_WINDOWS)) ?? null
+        : null,
+    [homeDir, projectPaths],
+  );
+
+  const openOrCreateSandboxSample = async () => {
+    if (!sandboxPlan || sampleBusy) return;
+    setSampleBusy(true);
+    try {
+      const created = await invoke<string>("fs_create_dir", {
+        root: sandboxPlan.sandboxRootDir,
+        name: SANDBOX_SAMPLE_FOLDER_NAME,
+      }).catch(() => sandboxPlan.sampleDir);
+      const reg = await invoke<ProjectDto>("register_project", {
+        path: created,
+        name: SANDBOX_SAMPLE_DISPLAY_NAME,
+      });
+      await useAppStore.getState().loadProjects();
+      onLeave(() => {
+        void openProjectMain(reg);
+      });
+    } catch (e) {
+      toast(`准备示例沙盒失败：${String(e)}`, "warning");
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const cleanupSandboxSample = async () => {
+    if (!existingSamplePath || !homeDir || sampleBusy) return;
+    const guard = canCleanSandboxSamplePath({
+      targetPath: existingSamplePath,
+      homeDir,
+      protectedUserPaths: projectPaths.filter(
+        (p) => !isSandboxSamplePath(p, homeDir, IS_WINDOWS),
+      ),
+      isWindows: IS_WINDOWS,
+    });
+    if (!guard.allowed) {
+      toast(guard.reason ?? "拒绝清理非沙盒路径", "warning");
+      return;
+    }
+    setSampleBusy(true);
+    try {
+      await invoke("delete_project_dir", { path: existingSamplePath });
+      await useAppStore.getState().loadProjects();
+      toast("已清除独立示例课题沙盒", "success");
+    } catch (e) {
+      toast(`清除示例沙盒失败：${String(e)}`, "warning");
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
   const go = (run: (s: ReturnType<typeof useAppStore.getState>) => void) => {
     onLeave(() => {
       const s = useAppStore.getState();
@@ -1718,6 +1821,33 @@ function ProjectScreen({
         </button>
       ))}
       {!done && <p className="text-xs leading-5 text-l3">也可以稍后从侧栏「新项目」创建。</p>}
+      {sandboxPlan && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-inset/40 px-4 py-3 text-xs">
+          <span className="min-w-0 flex-1 text-l3">
+            想先空手试试流程？可在独立沙盒目录打开示例课题，不影响你的真实文件夹，随时一键清除。
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={sampleBusy}
+              onClick={() => void openOrCreateSandboxSample()}
+              className={secondaryActionClass}
+            >
+              {existingSamplePath ? "打开示例课题" : "体验独立示例课题"}
+            </button>
+            {existingSamplePath && (
+              <button
+                type="button"
+                disabled={sampleBusy}
+                onClick={() => void cleanupSandboxSample()}
+                className={quietActionClass}
+              >
+                清除示例沙盒
+              </button>
+            )}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
