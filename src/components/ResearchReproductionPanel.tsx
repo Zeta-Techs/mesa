@@ -11,7 +11,8 @@ import {
   reproductionScripts,
   type ReproductionContract,
 } from "../research-report";
-import type { ProjectStepDto, ResearchRunDto, ResearchSourceDto, ResearchWorkspaceRef, RunScriptDto, WsSettingsDto } from "../types";
+import type { ProjectStepDto, ResearchAcceptanceDto, ResearchRunDto, ResearchSourceDto, ResearchWorkspaceRef, RunScriptDto, WsSettingsDto } from "../types";
+import { summarizeReproductionTriad } from "../research-delivery-quality";
 import { InlineNotice } from "./PageFrame";
 
 interface Choice {
@@ -31,8 +32,8 @@ function statusLabel(run: ResearchRunDto): string {
   return `运行结束（失败${run.exitCode != null ? `，退出码 ${run.exitCode}` : ""}）`;
 }
 
-export default function ResearchReproductionPanel({ workspace, step, onLaunched, onRun, sourceRunId = null }: {
-  workspace: ResearchWorkspaceRef; sourceRunId?: string | null; step: ProjectStepDto; artifactDir?: string; onLaunched: () => void; onRun?: (run: ResearchRunDto) => void;
+export default function ResearchReproductionPanel({ workspace, step, onLaunched, onRun, sourceRunId = null, acceptance = null }: {
+  workspace: ResearchWorkspaceRef; sourceRunId?: string | null; step: ProjectStepDto; artifactDir?: string; onLaunched: () => void; onRun?: (run: ResearchRunDto) => void; acceptance?: ResearchAcceptanceDto | null;
 }) {
   const scope = JSON.stringify([sourceRunId, workspace.status, workspace.id, workspace.worktreePath, step.workspaceName, step.expectedArtifacts, step.inputs, step.optionalInputs, step.run]);
   const scopeRef = useRef(scope);
@@ -99,6 +100,7 @@ export default function ResearchReproductionPanel({ workspace, step, onLaunched,
   }, [scope, reload]);
   const current = data?.scope === scope ? data : null;
   const choice = current?.choices.find((c) => c.key === selected);
+  const triad = run ? summarizeReproductionTriad({ run, source: current?.source ?? null, acceptance }) : null;
   async function openOutput(path: string, resultRun: ResearchRunDto | null = run) {
     if (!resultRun) return;
     const requestScope = scope;
@@ -164,7 +166,15 @@ export default function ResearchReproductionPanel({ workspace, step, onLaunched,
     </>}
     {run && <div className="mt-2 rounded border border-field p-2">
       <p className="text-l2">{statusLabel(run)}</p>
-      <p className="break-all text-micro text-l4">来源版本：{run.resultVersion ?? "旧记录未绑定"} · 来源指纹：{run.sourceRevision?.slice(0, 12) ?? "未知"} · 结果指纹：{run.resultRevision?.slice(0, 12) ?? "未绑定"}</p>
+      {triad && (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-micro text-l3" aria-label="成果质量三态">
+          <span className="rounded border border-hairline px-1.5 py-0.5">{triad.runLabel}</span>
+          <span className="rounded border border-hairline px-1.5 py-0.5">{triad.verificationLabel}</span>
+          <span className="rounded border border-hairline px-1.5 py-0.5">{triad.adoptionLabel}</span>
+        </div>
+      )}
+      {triad?.warningText && <InlineNotice tone="warn" className="mt-1">{triad.warningText}</InlineNotice>}
+      <p className="mt-1 break-all text-micro text-l4">来源版本：{run.resultVersion ?? "旧记录未绑定"} · 来源指纹：{run.sourceRevision?.slice(0, 12) ?? "未知"} · 结果指纹：{run.resultRevision?.slice(0, 12) ?? "未绑定"}</p>
       {run.sourceChanged && <InlineNotice tone="warn">运行期间来源已变化，这次不能作为原版本的验收证据。</InlineNotice>}
       <p className="break-all text-micro text-l4">运行 {run.id} · 代码 {run.entryRevision?.slice(0, 12) ?? "未知"} · 退出码 {run.exitCode ?? "无"}。这不是计算检查通过，也不是人工科研验收通过。</p>
       <p className="mt-1 break-all font-mono text-micro text-l3">{run.command.join(" ")}</p>

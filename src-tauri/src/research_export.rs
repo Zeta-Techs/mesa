@@ -6,11 +6,13 @@
 //!
 //! 全部只读项目、写到「下载/ccode-exports/」；出站前整份过 `redact_sensitive_text`。
 //! 不含对话原文；这是透明说明，不做「降 AI 率」。
+pub mod delivery_manifest;
+
 use crate::research_record::{
     read_records_report_at, render_ai_usage, CheckItem, CorruptRecordLineDto, RunRecord,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -311,23 +313,62 @@ fn sha256_capped(path: &Path, budget: &mut u64) -> Option<String> {
     Some(format!("{:x}", hasher.finalize()))
 }
 
-pub(crate) fn write_repro_pack(root: &Path, out: &Path) -> Result<(usize, usize), String> {
-    ensure_complete_records_at(root)?;
+pub(crate) fn plan_delivery_manifest_with_caps(
+    root: &Path,
+    code_file_cap: u64,
+    pack_total_cap: u64,
+    hash_budget: u64,
+) -> Result<(delivery_manifest::DeliveryManifestDto, Vec<(String, Vec<u8>)>, usize), String> {
+    use delivery_manifest::{
+        collect_evidence_and_expected_paths, evaluate_project_quality_triad, sha256_bytes,
+        tier_label, DeliveryAssetItemDto, DeliveryManifestDto, DeliveryTierCountsDto,
+        TIER_BUNDLED_ORIGINAL, TIER_HASH_ONLY, TIER_METADATA_ONLY, TIER_MISSING, TIER_SKIPPED,
+    };
     let (include, data) = pack_selection(root);
-    let tmp = out.with_extension("zip.tmp");
-    let file = fs::File::create(&tmp).map_err(|e| format!("创建复现包失败: {e}"))?;
-    let mut writer = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default();
+    let (evidence_map, required_rels, external_meta) = collect_evidence_and_expected_paths(root);
+
     let mut total = 0u64;
-    let mut packed = 0usize;
-    let mut skipped: Vec<String> = Vec::new();
+    let mut bundled_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut assets: Vec<DeliveryAssetItemDto> = Vec::new();
+    let mut counts = DeliveryTierCountsDto::default();
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+
     for r in &include {
+        covered.insert(r.clone());
         let path = root.join(r);
+        let ev = evidence_map.get(r).cloned().unwrap_or_default();
+        if !path.is_file() {
+            counts.missing += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: r.clone(),
+                tier: TIER_MISSING.into(),
+                tier_label: tier_label(TIER_MISSING).into(),
+                size_bytes: None,
+                sha256: None,
+                reason: "待打包文件在导出时不存在".into(),
+                evidence_refs: ev,
+            });
+            continue;
+        }
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         // .ccode/record.jsonl 在长周期科研项目中可超过 5 MiB（甚至 >16 MiB），只要未超整包上限均完整打入复现包
-        let over_single_cap = r != ".ccode/record.jsonl" && size > CODE_FILE_CAP;
-        if over_single_cap || total + size > PACK_TOTAL_CAP {
-            skipped.push(r.clone());
+        let over_single_cap = r != ".ccode/record.jsonl" && size > code_file_cap;
+        if over_single_cap || total + size > pack_total_cap {
+            counts.skipped += 1;
+            let reason = if over_single_cap {
+                format!("单文件体积 {size} 字节超出打包保护上限 {code_file_cap} 字节")
+            } else {
+                format!("累计打包体积超出整包保护上限 {pack_total_cap} 字节")
+            };
+            assets.push(DeliveryAssetItemDto {
+                path: r.clone(),
+                tier: TIER_SKIPPED.into(),
+                tier_label: tier_label(TIER_SKIPPED).into(),
+                size_bytes: Some(size),
+                sha256: None,
+                reason,
+                evidence_refs: ev,
+            });
             continue;
         }
         let bytes = fs::read(&path).map_err(|e| format!("读取 {r} 失败: {e}"))?;
@@ -336,43 +377,257 @@ pub(crate) fn write_repro_pack(root: &Path, out: &Path) -> Result<(usize, usize)
             Ok(text) => redact(&text).into_bytes(),
             Err(e) => e.into_bytes(),
         };
-        writer.start_file(r.as_str(), opts).map_err(|e| format!("写入复现包失败: {e}"))?;
-        writer.write_all(&bytes).map_err(|e| format!("写入复现包失败: {e}"))?;
+        let packed_len = bytes.len() as u64;
+        let packed_sha = sha256_bytes(&bytes);
         total += size;
-        packed += 1;
+        counts.bundled_original += 1;
+        bundled_files.push((r.clone(), bytes));
+        assets.push(DeliveryAssetItemDto {
+            path: r.clone(),
+            tier: TIER_BUNDLED_ORIGINAL.into(),
+            tier_label: tier_label(TIER_BUNDLED_ORIGINAL).into(),
+            size_bytes: Some(packed_len),
+            sha256: Some(packed_sha),
+            reason: "代码、环境、登记或研究记录原件已随包提供".into(),
+            evidence_refs: ev,
+        });
     }
-    let mut budget = HASH_BUDGET;
-    let mut manifest = format!(
-        "# 复现包清单（{}，{}）\n\n由 Mesa 导出。包含代码、环境文件、登记文件（数字 / 摘录 / 图）、引文库、项目档案卡、\
-         研究记录与核验存档；**数据本体不在包里**，下表记哈希，复现时把同样的数据放回原位置后核对。\n\n",
-        project_name(root),
-        chrono::Local::now().format("%Y-%m-%d %H:%M")
-    );
-    manifest.push_str("## 数据文件\n\n| 文件 | 大小（字节） | SHA-256 |\n|---|---:|---|\n");
+
+    let mut budget = hash_budget;
     for r in &data {
+        covered.insert(r.clone());
         let path = root.join(r);
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        let hash = sha256_capped(&path, &mut budget).unwrap_or_else(|| "（超出哈希预算，只记大小）".into());
-        manifest.push_str(&format!("| `{}` | {} | {} |\n", r.replace('|', "\\|"), size, hash));
+        let ev = evidence_map.get(r).cloned().unwrap_or_default();
+        if let Some(hash) = sha256_capped(&path, &mut budget) {
+            counts.hash_only += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: r.clone(),
+                tier: TIER_HASH_ONLY.into(),
+                tier_label: tier_label(TIER_HASH_ONLY).into(),
+                size_bytes: Some(size),
+                sha256: Some(hash),
+                reason: "数据与结果目录仅记录 SHA-256 指纹，不随包分发数据本体".into(),
+                evidence_refs: ev,
+            });
+        } else {
+            counts.metadata_only += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: r.clone(),
+                tier: TIER_METADATA_ONLY.into(),
+                tier_label: tier_label(TIER_METADATA_ONLY).into(),
+                size_bytes: Some(size),
+                sha256: None,
+                reason: "超出数据哈希校验预算，仅记录路径与字节大小，未校验内容".into(),
+                evidence_refs: ev,
+            });
+        }
     }
-    if data.is_empty() {
+
+    for req in required_rels {
+        if covered.contains(&req) {
+            continue;
+        }
+        covered.insert(req.clone());
+        let path = root.join(&req);
+        let ev = evidence_map.get(&req).cloned().unwrap_or_default();
+        if !path.exists() {
+            counts.missing += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: req,
+                tier: TIER_MISSING.into(),
+                tier_label: tier_label(TIER_MISSING).into(),
+                size_bytes: None,
+                sha256: None,
+                reason: "步骤声明输入、图表依据或验收绑定文件在项目中缺失".into(),
+                evidence_refs: ev,
+            });
+        } else if path.is_file() {
+            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if let Some(hash) = sha256_capped(&path, &mut budget) {
+                counts.hash_only += 1;
+                assets.push(DeliveryAssetItemDto {
+                    path: req,
+                    tier: TIER_HASH_ONLY.into(),
+                    tier_label: tier_label(TIER_HASH_ONLY).into(),
+                    size_bytes: Some(size),
+                    sha256: Some(hash),
+                    reason: "文献或受限输入原件不随包分发，仅记录 SHA-256 指纹供版本核对".into(),
+                    evidence_refs: ev,
+                });
+            } else {
+                counts.metadata_only += 1;
+                assets.push(DeliveryAssetItemDto {
+                    path: req,
+                    tier: TIER_METADATA_ONLY.into(),
+                    tier_label: tier_label(TIER_METADATA_ONLY).into(),
+                    size_bytes: Some(size),
+                    sha256: None,
+                    reason: "受限输入超出哈希校验预算，仅记录文件大小属性".into(),
+                    evidence_refs: ev,
+                });
+            }
+        }
+    }
+
+    for (ext_label, ext_size, exists) in external_meta {
+        if exists {
+            counts.metadata_only += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: ext_label,
+                tier: TIER_METADATA_ONLY.into(),
+                tier_label: tier_label(TIER_METADATA_ONLY).into(),
+                size_bytes: ext_size,
+                sha256: None,
+                reason: "外部只读引用不随包复制原件，仅记录引用标签与字节大小属性".into(),
+                evidence_refs: vec!["项目外部只读引用登记".into()],
+            });
+        } else {
+            counts.missing += 1;
+            assets.push(DeliveryAssetItemDto {
+                path: ext_label,
+                tier: TIER_MISSING.into(),
+                tier_label: tier_label(TIER_MISSING).into(),
+                size_bytes: None,
+                sha256: None,
+                reason: "外部只读引用目标已断链缺失".into(),
+                evidence_refs: vec!["项目外部只读引用登记".into()],
+            });
+        }
+    }
+
+    let archived_checks = read_archived_checks(root);
+    let quality = evaluate_project_quality_triad(root, &counts, &archived_checks);
+    let can_claim_complete_delivery = counts.bundled_original > 0
+        && counts.hash_only == 0
+        && counts.metadata_only == 0
+        && counts.missing == 0
+        && counts.skipped == 0;
+
+    let manifest_dto = DeliveryManifestDto {
+        schema_version: 1,
+        project_name: project_name(root),
+        generated_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        quality,
+        can_claim_complete_delivery,
+        counts,
+        assets,
+    };
+    Ok((manifest_dto, bundled_files, data.len()))
+}
+
+pub(crate) fn write_repro_pack_with_caps(
+    root: &Path,
+    out: &Path,
+    code_file_cap: u64,
+    pack_total_cap: u64,
+    hash_budget: u64,
+) -> Result<(usize, usize), String> {
+    ensure_complete_records_at(root)?;
+    let (manifest_dto, bundled_files, data_len) =
+        plan_delivery_manifest_with_caps(root, code_file_cap, pack_total_cap, hash_budget)?;
+    let tmp = out.with_extension("zip.tmp");
+    let file = fs::File::create(&tmp).map_err(|e| format!("创建复现包失败: {e}"))?;
+    let mut writer = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default();
+    let packed = bundled_files.len();
+    for (r, bytes) in &bundled_files {
+        writer.start_file(r.as_str(), opts).map_err(|e| format!("写入复现包失败: {e}"))?;
+        writer.write_all(bytes).map_err(|e| format!("写入复现包失败: {e}"))?;
+    }
+
+    let mut manifest = format!(
+        "# 复现包清单（{}，{}）\n\n由 Mesa 导出。包含代码、环境文件、登记文件（数字 / 摘录 / 图）、引文库、项目档案卡、\
+         研究记录与核验存档；**数据本体不在包里**，下表记哈希，复现时把同样的数据放回原位置后核对。\n\n\
+         - **综合状态**：{}\n\
+         - **运行 / 核验 / 采纳**：`{}` / `{}` / `{}`\n\
+         - **五档统计**：附原件 {} · 仅哈希 {} · 仅属性 {} · 缺失 {} · 跳过 {}\n\n",
+        manifest_dto.project_name,
+        manifest_dto.generated_at,
+        manifest_dto.quality.headline,
+        manifest_dto.quality.run_status,
+        manifest_dto.quality.verification_status,
+        manifest_dto.quality.adoption_status,
+        manifest_dto.counts.bundled_original,
+        manifest_dto.counts.hash_only,
+        manifest_dto.counts.metadata_only,
+        manifest_dto.counts.missing,
+        manifest_dto.counts.skipped,
+    );
+    manifest.push_str("## 数据文件\n\n| 文件 | 大小（字节） | SHA-256 |\n|---|---:|---|\n");
+    let mut wrote_data_row = false;
+    for asset in &manifest_dto.assets {
+        if DATA_DIRS.iter().any(|d| asset.path.starts_with(d))
+            && matches!(
+                asset.tier.as_str(),
+                delivery_manifest::TIER_HASH_ONLY | delivery_manifest::TIER_METADATA_ONLY
+            )
+        {
+            wrote_data_row = true;
+            let size = asset.size_bytes.unwrap_or(0);
+            let hash = asset
+                .sha256
+                .clone()
+                .unwrap_or_else(|| "（超出哈希预算，只记大小）".into());
+            manifest.push_str(&format!(
+                "| `{}` | {} | {} |\n",
+                asset.path.replace('|', "\\|"),
+                size,
+                hash
+            ));
+        }
+    }
+    if !wrote_data_row {
         manifest.push_str("| （没有 data/ results/ output/ analysis/ artifacts/ 下的文件） | | |\n");
     }
+    let skipped: Vec<&str> = manifest_dto
+        .assets
+        .iter()
+        .filter(|a| a.tier == delivery_manifest::TIER_SKIPPED)
+        .map(|a| a.path.as_str())
+        .collect();
     if !skipped.is_empty() {
         manifest.push_str("\n## 太大没打进包的文件\n\n");
         for r in &skipped {
             manifest.push_str(&format!("- `{r}`\n"));
         }
     }
-    writer
-        .start_file("MANIFEST.md", opts)
-        .map_err(|e| format!("写入复现包失败: {e}"))?;
-    writer
-        .write_all(redact(&manifest).as_bytes())
-        .map_err(|e| format!("写入复现包失败: {e}"))?;
+    let missing: Vec<&str> = manifest_dto
+        .assets
+        .iter()
+        .filter(|a| a.tier == delivery_manifest::TIER_MISSING)
+        .map(|a| a.path.as_str())
+        .collect();
+    if !missing.is_empty() {
+        manifest.push_str("\n## 导出时缺失的声明输入或证据\n\n");
+        for r in &missing {
+            manifest.push_str(&format!("- `{r}`\n"));
+        }
+    }
+
+    let offline_readme = delivery_manifest::render_offline_readme(&manifest_dto);
+    let manifest_json = serde_json::to_string_pretty(&manifest_dto)
+        .map_err(|e| format!("序列化交付清单失败: {e}"))?;
+
+    for (name, content) in [
+        ("MANIFEST.md", redact(&manifest)),
+        ("README-OFFLINE.md", redact(&offline_readme)),
+        ("DELIVERY-MANIFEST.json", redact(&manifest_json)),
+    ] {
+        writer
+            .start_file(name, opts)
+            .map_err(|e| format!("写入复现包失败: {e}"))?;
+        writer
+            .write_all(content.as_bytes())
+            .map_err(|e| format!("写入复现包失败: {e}"))?;
+    }
     writer.finish().map_err(|e| format!("写入复现包失败: {e}"))?;
     fs::rename(&tmp, out).map_err(|e| format!("保存复现包失败: {e}"))?;
-    Ok((packed, data.len()))
+    Ok((packed, data_len))
+}
+
+pub(crate) fn write_repro_pack(root: &Path, out: &Path) -> Result<(usize, usize), String> {
+    write_repro_pack_with_caps(root, out, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET)
 }
 
 // ---------------- 过程报告 ----------------
@@ -648,6 +903,34 @@ pub async fn research_export(path: String, kind: String, details: Option<bool>) 
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn research_delivery_manifest(
+    path: String,
+) -> Result<delivery_manifest::DeliveryManifestDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(&path);
+        if !root.join(".ccode").is_dir() {
+            return Err("不是 Mesa 项目文件夹".to_string());
+        }
+        let (manifest_dto, _, _) =
+            plan_delivery_manifest_with_caps(&root, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET)?;
+        Ok(manifest_dto)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn research_verify_delivery_dir(
+    dir_path: String,
+) -> Result<delivery_manifest::DeliveryVerificationReportDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        delivery_manifest::verify_unpacked_delivery_dir(Path::new(&dir_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,6 +1149,193 @@ mod tests {
         assert!(err.contains("研究记录不完整") && err.contains("第 6 行"), "{err}");
         let pack_err = write_repro_pack(&root, &root.join("repro.zip")).unwrap_err();
         assert!(pack_err.contains("第 6 行"), "{pack_err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r36_v36a_export_unpacks_to_empty_dir_with_offline_readme_and_locates_tampered_evidence() {
+        let root = temp_root("r36-v36a");
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        fs::create_dir_all(root.join("manuscript")).unwrap();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(
+            root.join(".ccode/project.toml"),
+            "[[steps]]\nname = \"结果分析\"\ninputs = [\"data/table2.csv\"]\nexpected_artifacts = [\"scripts/calc.py\", \"manuscript/numbers.json\"]\n",
+        )
+        .unwrap();
+        fs::write(root.join("scripts/calc.py"), "eta = 28.0\nprint(eta)\n").unwrap();
+        fs::write(root.join("data/table2.csv"), "catalyst,overpotential_mv\nPt/C,28\n").unwrap();
+        fs::write(
+            root.join("manuscript/numbers.json"),
+            r#"[{"id":"表2-过电位28mV","file":"scripts/calc.py","source":"data/table2.csv"}]"#,
+        )
+        .unwrap();
+
+        let mut run = record("r-ok", "研究流程：结果分析", "claude-code", &["claude-opus"], "2026-12-16");
+        run.checks = Some(CheckCounts {
+            passed: 3,
+            blocked: 0,
+            needs_human: 0,
+        });
+        append_run_record_at(&root, &run).unwrap();
+
+        let script_sha = delivery_manifest::sha256_file_plain(&root.join("scripts/calc.py")).unwrap();
+        fs::write(
+            root.join(".ccode/research-acceptance.json"),
+            serde_json::to_string_pretty(&vec![serde_json::json!({
+                "verdict": "accept",
+                "stepName": "结果分析",
+                "workspaceId": "ws-1",
+                "files": [{"path": "scripts/calc.py", "revision": script_sha}],
+                "conclusionScope": "表2 Pt/C 10 mA/cm2 过电位 28 mV 复算一致",
+                "openBlockers": [],
+                "runId": null,
+                "createdAt": "2026-12-16T09:00:00Z"
+            })])
+            .unwrap(),
+        )
+        .unwrap();
+
+        let zip_out = root.join("export-repro.zip");
+        write_repro_pack(&root, &zip_out).unwrap();
+
+        // 解压到无 Mesa 的全新空目录
+        let unpack_dir = std::env::temp_dir().join(format!("ccode-empty-dir-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&unpack_dir).unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(&zip_out).unwrap()).unwrap();
+        for idx in 0..archive.len() {
+            let mut entry = archive.by_index(idx).unwrap();
+            let dest = unpack_dir.join(entry.name());
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            fs::write(dest, bytes).unwrap();
+        }
+
+        let readme = fs::read_to_string(unpack_dir.join("README-OFFLINE.md")).unwrap();
+        assert!(readme.contains("未安装 Mesa"));
+        assert!(readme.contains("运行状态（Run）"));
+        assert!(readme.contains("核验状态（Verification）"));
+        assert!(readme.contains("采纳签字（Adoption）"));
+        assert!(readme.contains("表2-过电位28mV"));
+
+        // 初次校验：原件无篡改，仅列出尚未放回的 hash_only 数据文件
+        let clean_report = delivery_manifest::verify_unpacked_delivery_dir(&unpack_dir).unwrap();
+        assert!(clean_report.verified_ok, "{clean_report:?}");
+        assert_eq!(clean_report.unplaced_hash_only_files, vec!["data/table2.csv"]);
+
+        // 篡改 scripts/calc.py 中的一处数字：精确识别差异并回到关联研究证据
+        fs::write(unpack_dir.join("scripts/calc.py"), "eta = 35.0\nprint(eta)\n").unwrap();
+        let tampered = delivery_manifest::verify_unpacked_delivery_dir(&unpack_dir).unwrap();
+        assert!(!tampered.verified_ok);
+        assert_eq!(tampered.diffs.len(), 1);
+        assert_eq!(tampered.diffs[0].path, "scripts/calc.py");
+        assert_eq!(tampered.diffs[0].issue, "modified");
+        assert!(
+            tampered.diffs[0]
+                .evidence_refs
+                .iter()
+                .any(|r| r.contains("表2-过电位28mV")),
+            "{:?}",
+            tampered.diffs[0].evidence_refs
+        );
+        assert!(
+            tampered.diffs[0]
+                .evidence_refs
+                .iter()
+                .any(|r| r.contains("结果分析")),
+            "{:?}",
+            tampered.diffs[0].evidence_refs
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&unpack_dir);
+    }
+
+    #[test]
+    fn r36_v36b_failed_verify_skipped_cap_missing_input_or_changed_source_blocks_full_repro_and_invalidates_signoff() {
+        let root = temp_root("r36-v36b");
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(
+            root.join(".ccode/project.toml"),
+            "[[steps]]\nname = \"统计复算\"\ninputs = [\"data/input.csv\"]\nexpected_artifacts = [\"scripts/repro.py\"]\n",
+        )
+        .unwrap();
+        fs::write(root.join("scripts/repro.py"), "print('ok')\n").unwrap();
+        fs::write(root.join("data/input.csv"), "x\n1\n").unwrap();
+
+        let orig_sha = delivery_manifest::sha256_file_plain(&root.join("scripts/repro.py")).unwrap();
+        fs::write(
+            root.join(".ccode/research-acceptance.json"),
+            serde_json::to_string_pretty(&vec![serde_json::json!({
+                "verdict": "accept",
+                "stepName": "统计复算",
+                "workspaceId": "ws-2",
+                "files": [{"path": "scripts/repro.py", "revision": orig_sha}],
+                "conclusionScope": "统计复算通过",
+                "openBlockers": [],
+                "runId": null,
+                "createdAt": "2026-12-16T09:00:00Z"
+            })])
+            .unwrap(),
+        )
+        .unwrap();
+
+        // 1) 脚本进程完成（completed = 退出码 0），但核验存档含 blocked 项 -> 不得宣称完全复现、不得沿用旧签字
+        let mut r1 = record("r-exit0-failcheck", "研究流程：统计复算", "codex", &["gpt-5"], "2026-12-16");
+        r1.checks = Some(CheckCounts {
+            passed: 1,
+            blocked: 1,
+            needs_human: 0,
+        });
+        append_run_record_at(&root, &r1).unwrap();
+        let (m1, _, _) = plan_delivery_manifest_with_caps(&root, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET).unwrap();
+        assert_eq!(m1.quality.run_status, "exited_zero");
+        assert_eq!(m1.quality.verification_status, "failed");
+        assert!(!m1.quality.can_claim_full_reproduction);
+        assert!(!m1.quality.can_reuse_previous_signoff);
+        assert_eq!(m1.quality.adoption_status, "invalidated_by_change");
+
+        // 换成核验通过的新运行记录，验证正常基线
+        let mut r2 = record("r-pass", "研究流程：统计复算", "codex", &["gpt-5"], "2026-12-17");
+        r2.checks = Some(CheckCounts {
+            passed: 2,
+            blocked: 0,
+            needs_human: 0,
+        });
+        fs::write(root.join(".ccode/record.jsonl"), "").unwrap();
+        append_run_record_at(&root, &r2).unwrap();
+        let (m_ok, _, _) = plan_delivery_manifest_with_caps(&root, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET).unwrap();
+        assert!(m_ok.quality.can_claim_full_reproduction);
+        assert!(m_ok.quality.can_reuse_previous_signoff);
+        assert!(!m_ok.can_claim_complete_delivery, "含仅哈希数据项时不得冒充附齐全部原件的完整交付");
+
+        // 2) 超出打包上限（skipped > 0） -> 不得宣称完全复现或沿用旧签字
+        fs::write(root.join("scripts/big_generated.py"), "# ".repeat(1024)).unwrap();
+        let (m_skip, _, _) = plan_delivery_manifest_with_caps(&root, 1024, PACK_TOTAL_CAP, HASH_BUDGET).unwrap();
+        assert_eq!(m_skip.counts.skipped, 1);
+        assert!(!m_skip.quality.can_claim_full_reproduction);
+        assert!(!m_skip.quality.can_reuse_previous_signoff);
+        fs::remove_file(root.join("scripts/big_generated.py")).unwrap();
+
+        // 3) 缺少声明输入（missing > 0） -> 不得宣称完全复现或沿用旧签字
+        fs::remove_file(root.join("data/input.csv")).unwrap();
+        let (m_miss, _, _) = plan_delivery_manifest_with_caps(&root, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET).unwrap();
+        assert_eq!(m_miss.counts.missing, 1);
+        assert!(!m_miss.quality.can_claim_full_reproduction);
+        assert!(!m_miss.quality.can_reuse_previous_signoff);
+        fs::write(root.join("data/input.csv"), "x\n1\n").unwrap();
+
+        // 4) 签字后引用的原文/脚本已换版 -> 旧签字失效、不得宣称完全复现
+        fs::write(root.join("scripts/repro.py"), "print('modified v2')\n").unwrap();
+        let (m_changed, _, _) = plan_delivery_manifest_with_caps(&root, CODE_FILE_CAP, PACK_TOTAL_CAP, HASH_BUDGET).unwrap();
+        assert_eq!(m_changed.quality.adoption_status, "invalidated_by_change");
+        assert!(!m_changed.quality.can_claim_full_reproduction);
+        assert!(!m_changed.quality.can_reuse_previous_signoff);
+
         let _ = fs::remove_dir_all(&root);
     }
 }

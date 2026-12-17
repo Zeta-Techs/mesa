@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 补齐成果质量「运行 / 核验 / 采纳」三态分离、五档交付复现清单、无 Mesa 离线可读说明与空目录篡改证据回溯定位：新增 `research_export/delivery_manifest.rs` 与 `research-delivery-quality.ts`，并扩展 `research_quality.rs`、`research_export.rs`、`ResearchReproductionPanel` 与 `ResearchRecordPanel`；将复现与交付结果严格拆分为运行状态、核验状态与采纳签字三项独立维度，导出前支持一键「预览交付清单」逐文件区分附原件、仅哈希、仅属性、缺失与跳过五档收录形态（没有附齐全部原件绝不冒称完整交付；脚本进程退出码为 0 但核验未通过、超出 5 MiB / 200 MiB 打包保护上限跳过、缺少声明输入或引用的原文在签字后已换版时，硬性阻止宣称完全复现并自动使旧签字失效需重核）；复现包随包生成无需安装 Mesa 即可离线阅读的 `README-OFFLINE.md` 与 `DELIVERY-MANIFEST.json`，支持在空目录解压后通过「离线目录比对」精确定位任意单文件改动并回溯关联的正文数字、论断、图表或步骤验收证据。
+
 - 补齐从已完成记录抽取可复用工作方法、导出前无密与内容依赖确认、四类风险预检阻断无确认执行及在研项目版本锁定：新增 `method-pack-extract.ts` 并扩展 `SavePackForm`、`ImportPackDialog`、`MyPacksSection` 与后端 `task_packs.rs`；按复用粒度推荐最轻保存方式，支持从已完成研究或核查步骤自动提取论文名、目标期刊、相对材料路径与数值阈值参数，并在保存及 Rust 层导出 `.zip` 时彻底剥离旧项目完成状态、资源绑定、个人登录连接 ID、自动运行授权、历史模型回答与本机绝对路径（命中内嵌密钥直接硬阻断导出，导出前先展示步骤、参数、技能与脚本依赖清单）；在导入与跨项目应用前逐项核查私人绝对路径、可执行脚本、缺失或非法参数及新增写/命令/后台运行权限，阻止任何缺参或未经确认的执行；个人方法包与内置模板升级版本时保持已套用在研项目的现用版本不变。
 
 - 补齐跨项目分层找回回原句、慢查询防串项目、查看零自动附带及同名不同 DOI 防误并与默认仅题录文献复用：新增 `cross-project-lit-reuse.ts` 并扩展 `rail-search.ts`、`session-search.ts`、`RailSearchPalette`、`ResearchProfileSection` 与后端 `lit_watch.rs`；搜索优先匹配当前项目决定与标题，支持按需展开检索对话正文（`locateExactSentenceInMessages` 凭正文独有词精确回到原消息原句与字符区间）、报告未建完索引范围，并通过项目与请求代次门禁（`createProjectScopedQueryGate`）丢弃切项目后的旧慢响应、保证点开查看零自动附带跨项目内容；修复 `add_reading_list_entry` 仅按规范化标题判重导致同名不同 DOI 文献被误合并丢弃的问题，跨项目文献聚合严格区分同名不同 DOI、对有明确依据的预印本与正式版默认推荐正式发表版并保留预印本关联，在跨项目文献总表支持「带入项目…」预览并默认仅将规范题录加入目标项目积累清单（不影响当前运行已冻结清单）。

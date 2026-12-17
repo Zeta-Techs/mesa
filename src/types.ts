@@ -982,6 +982,9 @@ export interface ResearchRunDto {
   sourceRevision?: string | null;
   sourceChanged?: boolean;
   resultRevision?: string | null;
+  runStatus?: string | null;
+  verificationStatus?: string | null;
+  verificationDetail?: string | null;
 }
 
 export interface ResearchAcceptedFile {

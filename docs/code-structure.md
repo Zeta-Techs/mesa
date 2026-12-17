@@ -1477,6 +1477,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   consult.ts                 # 研讨纯逻辑（2026-11-11）：DTO 类型、INSPECT_AGENTS（镜像 consult.rs）、memberOptions（能看项目按 CLI 外壳定）、pickDefaultMembers（先保证模型族不同）、memberNames（按模型族起名，同族加短模型名）、pickExpertOption（请专家进研讨默认用哪条连接：成员页绑过的优先，否则不同家且能看项目）、contrastRows / round1Revealed / toProjectRel / estimateCost / adoptionReason（提升到研究档案的依据）/ workbenchLiveConsults + liveConsultState（工作台露出）/ stepConsultQuestion（步骤卡预填问题，列没答的决策项）/ discussCarryText（结论带回商量放进输入框的一段）/ initialConsultRoot + isScratchConsult（不放项目的研讨记在随手聊目录，2026-11-24）（tests/consult.test.ts）
   research-profile.ts        # 研究档案纯逻辑（有效条目按分类分组、生效状态、分类例句、文献总表筛选，tests/research-profile.test.ts）
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
+  research-delivery-quality.ts # 成果质量三态（运行/核验/采纳）与五档交付复现清单（附原件/仅哈希/仅属性/缺失/跳过）展示及离线目录差异回溯纯逻辑（R36，tests/research-quality.test.ts）
   research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：转出 review-lock.ts 统一 SignoffTargetLock、R12 保存后待获取文献台账锚定项目根（isStepSavedToRoot）与步骤采纳四态展示（deriveStepAdoptionDisplay 区分已采纳与归档未采纳）、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
   use-research-review-session.ts # 科研工作区统一审阅会话 Hook（T12，WorkspaceReviewView 唯一消费者）：固化审阅锁与候选版本序号、后台只读探测实时漂移（probe_candidate_live）与重新核验、读写项目根结构化批注并自动跑文件变更重定位、双目标附言草稿隔离、relay_prepare 最小交接简报单次缓存与现有退回通道防重投递
   research-checklist.ts      # 科研主对话「清单」事项组派生与顶部异常单行提示纯逻辑（T03/T05，2026-12-15，tests/research-checklist.test.ts）：固定按检索步定位台账读源与 R12 写根、同源计算纳入/全文/仅摘要/缺全文/待确认/待审成果及分隔线前待获取条目列表、显式保留读取与语法失败态，以及限流票据/活跃或异常长作业/隔离需确认单行提示判定
@@ -2638,10 +2639,11 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   figure_evidence.rs         # 图表证据包与合规声明聚合（2026-12-10）：只读 figures/manifest.json、figures/*/render.json 与 blender-manifest.json，
                              # 与 figure-forge/scripts/fig_evidence.py 同口径；供 research_export 输出逐图合规明细、中英方法段与代码/源数据可用性声明、
                              # 过程报告图表溯源表及复现包附件（课题组风格卡、图纸与期刊 Source Data 工作簿，带路径穿越校验）
-  research_export.rs         # 研究记录查看与三个导出（2026-11-02，2026-12-10 接入图级证据包）：research_record_read；research_export(kind) 写「下载/ccode-exports」——
+  research_export.rs         # 研究记录查看与三个导出（2026-11-02，2026-12-10 接入图级证据包，R36 补五档交付清单与无 Mesa 离线比对）：research_record_read / research_delivery_manifest / research_verify_delivery_dir；research_export(kind) 写「下载/ccode-exports」——
                              # AI 使用声明草稿（中英，按记录与图级证据包统计工具 / 模型 / 用途 / 图表方法段与可用性声明）、复现包 zip（代码 / 环境 / 登记文件 /
-                             # 风格卡 / 源数据表 / 研究记录与核验存档，数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、
+                             # 风格卡 / 源数据表 / 研究记录与核验存档 + README-OFFLINE.md 无 Mesa 离线可读说明 + DELIVERY-MANIFEST.json，数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、
                              # 图表溯源明细、核验摘要、人机分工）；不含对话原文
+  delivery_manifest.rs       # 成果质量三态（运行/核验/采纳）、五档交付复现清单（附原件/仅哈希/仅属性/缺失/跳过）、无 Mesa 离线阅读说明生成与解压空目录篡改差异定位证据回溯（R36，位于 research_export/）
   local_stats.rs             # 本机使用计数（2026-11-02）：只记次数（研究记录、采纳、核验三档、导出），存配置目录 local-stats.json；
                              # 测试态不落盘；只在反馈弹层用户勾选时随反馈发出
   logbuf.rs                  # 诊断日志环形缓冲

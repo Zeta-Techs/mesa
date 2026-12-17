@@ -40,6 +40,12 @@ pub struct ResearchRunDto {
     pub source_changed: bool,
     #[serde(default)]
     pub result_revision: Option<String>,
+    #[serde(default)]
+    pub run_status: Option<String>,
+    #[serde(default)]
+    pub verification_status: Option<String>,
+    #[serde(default)]
+    pub verification_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,6 +494,9 @@ pub async fn research_run_reproduce(
             source_revision: Some(source.revision.clone()),
             source_changed: false,
             result_revision: None,
+            run_status: Some("running".into()),
+            verification_status: Some("unverified".into()),
+            verification_detail: None,
         };
         save_run(&out, &run)?;
         let mut cmd = python_command(&python);
@@ -497,6 +506,9 @@ pub async fn research_run_reproduce(
             Ok(captured) => captured,
             Err(error) => {
                 run.status = "failed".into();
+                run.run_status = Some("failed".into());
+                run.verification_status = Some("failed".into());
+                run.verification_detail = Some("脚本进程启动或捕获失败".into());
                 run.stderr = crate::sessions::redact_sensitive_text(&error);
                 run.finished_at = Some(crate::sessions::now_iso());
                 save_run(&out, &run)?;
@@ -509,14 +521,22 @@ pub async fn research_run_reproduce(
             crate::sessions::redact_sensitive_text(&String::from_utf8_lossy(&captured.stderr));
         run.finished_at = Some(crate::sessions::now_iso());
         run.exit_code = captured.status.and_then(|s| s.code());
-        run.status = if captured.timed_out {
-            "failed".into()
-        } else if captured.status.map(|s| s.success()).unwrap_or(false) {
-            "succeeded".into()
+        let process_exited_zero =
+            !captured.timed_out && captured.status.map(|s| s.success()).unwrap_or(false);
+        let proc_status = if captured.timed_out {
+            "failed"
+        } else if process_exited_zero {
+            "exited_zero"
         } else if run.stderr.contains("BLOCKED:") {
-            "blocked".into()
+            "blocked"
         } else {
-            "failed".into()
+            "failed"
+        };
+        run.run_status = Some(proc_status.into());
+        run.status = if process_exited_zero {
+            "succeeded".into()
+        } else {
+            proc_status.into()
         };
         if captured.timed_out {
             run.stderr = format!("运行超时（{} 秒）。\n{}", RUN_TIMEOUT.as_secs(), run.stderr);
@@ -525,6 +545,7 @@ pub async fn research_run_reproduce(
             .map(|after| after.revision != source.revision)
             .unwrap_or(true);
         if run.source_changed {
+            run.status = "failed".into();
             run.stderr
                 .push_str("\n复现期间来源文件变化，本次结果不可作为原版本的验收证据。");
         }
@@ -539,17 +560,38 @@ pub async fn research_run_reproduce(
         run.result_revision = result_revision_at(&out, run.result_file.as_deref())
             .ok()
             .flatten();
-        if run.result_file.is_some() && run.result_revision.is_none() {
-            run.status = "failed".into();
-            run.stderr.push_str(
-                "\n约定结果文件缺失、超出 8 MB 校验预算或路径不安全，不能据此确认复现检查。",
+        if !process_exited_zero {
+            run.verification_status = Some(
+                if proc_status == "blocked" {
+                    "blocked"
+                } else {
+                    "failed"
+                }
+                .into(),
             );
-        }
-        if run.status == "succeeded" {
-            if let Err(error) = verify_result_status(&out, run.result_file.as_deref()) {
-                run.status = "failed".into();
-                run.stderr.push_str(&format!("\n{error}"));
-            }
+            run.verification_detail = Some("脚本进程未以退出码 0 结束".into());
+        } else if run.source_changed {
+            run.verification_status = Some("failed".into());
+            run.verification_detail =
+                Some("复现期间来源文件变化，不能作为原版本核验通过依据".into());
+        } else if run.result_file.is_some() && run.result_revision.is_none() {
+            run.status = "failed".into();
+            run.verification_status = Some("failed".into());
+            let detail = "约定结果文件缺失、超出 8 MB 校验预算或路径不安全，不能据此确认复现检查。";
+            run.verification_detail = Some(detail.into());
+            run.stderr.push_str(&format!("\n{detail}"));
+        } else if run.result_file.is_none() {
+            run.verification_status = Some("unverified".into());
+            run.verification_detail =
+                Some("未绑定机器核验结果文件，退出码 0 仅表示进程结束".into());
+        } else if let Err(error) = verify_result_status(&out, run.result_file.as_deref()) {
+            run.status = "failed".into();
+            run.verification_status = Some("failed".into());
+            run.verification_detail = Some(error.clone());
+            run.stderr.push_str(&format!("\n{error}"));
+        } else {
+            run.verification_status = Some("passed".into());
+            run.verification_detail = Some("约定核验结果文件检查通过".into());
         }
         save_run(&out, &run)?;
         Ok(run)
@@ -689,7 +731,7 @@ fn acceptance_path(root: &Path) -> PathBuf {
     root.join(".ccode").join("research-acceptance.json")
 }
 
-fn load_acceptances(root: &Path) -> Result<Vec<ResearchAcceptanceDto>, String> {
+pub(crate) fn load_acceptances(root: &Path) -> Result<Vec<ResearchAcceptanceDto>, String> {
     let path = acceptance_path(root);
     if !path.exists() {
         return Ok(Vec::new());
@@ -764,6 +806,17 @@ pub async fn research_save_acceptance(
         if let Some(run_id) = &record.run_id {
             let run = load_run_any(&record.workspace_id, run_id)?;
             validate_reproduction_binding(&run, &source)?;
+            if record.verdict == "accept"
+                && (run.status != "succeeded"
+                    || matches!(
+                        run.verification_status.as_deref(),
+                        Some("failed" | "blocked")
+                    ))
+            {
+                return Err(
+                    "所关联复现的核验未通过，不能仅凭脚本退出码 0 记为无条件采纳".into(),
+                );
+            }
         }
         if source_at(
             Path::new(&source.root),

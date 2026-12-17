@@ -975,6 +975,8 @@ pub fn run() {
             research_record::research_run_producer,
             research_export::research_record_read,
             research_export::research_export,
+            research_export::research_delivery_manifest,
+            research_export::research_verify_delivery_dir,
             research_profile::research_profile_read,
             research_profile::research_profile_context,
             research_profile::research_profile_update,
