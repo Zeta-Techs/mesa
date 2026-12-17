@@ -1,3 +1,4 @@
+import type { SearchProjectScope } from "./cross-project-lit-reuse.ts";
 import type { RunCaretState } from "./run-caret";
 
 /**
@@ -89,17 +90,31 @@ function matchesChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, ha
   }
 }
 
+export interface RailSearchOptions {
+  /** 当前所在项目名（提供时，当前项目的标题与项目命中排在其他项目前面） */
+  currentFolder?: string | null;
+  /** 搜索范围：`current_project` 仅查当前项目，`all_projects`（默认）查全部项目但当前项目优先 */
+  scope?: SearchProjectScope;
+}
+
 export function railSearch<C, P>(
   chats: readonly RailSearchChat<C>[],
   projects: readonly RailSearchProject<P>[],
   query: string,
   filter: RailSearchFilter = "all",
+  opts?: RailSearchOptions,
 ): RailSearchHit<C, P>[] {
   const tokens = tokensOf(query);
   const hasQuery = tokens.length > 0;
+  const curFolder = opts?.currentFolder?.trim().toLowerCase() || null;
+  const onlyCurrent = opts?.scope === "current_project" && Boolean(curFolder);
   const seen = new Set<string>();
   const unique = chats.filter(
-    (c) => matchesChatFilter(c, filter, hasQuery) && !seen.has(c.key) && (seen.add(c.key), true),
+    (c) =>
+      (!onlyCurrent || c.folder.trim().toLowerCase() === curFolder) &&
+      matchesChatFilter(c, filter, hasQuery) &&
+      !seen.has(c.key) &&
+      (seen.add(c.key), true),
   );
   if (!hasQuery) {
     return [...unique]
@@ -107,21 +122,39 @@ export function railSearch<C, P>(
       .slice(0, RAIL_SEARCH_RECENT)
       .map((item) => ({ kind: "chat", item }));
   }
-  const projectHits = (filter === "all" ? projects : [])
+  const projectPool =
+    filter === "all"
+      ? onlyCurrent
+        ? projects.filter((p) => p.name.trim().toLowerCase() === curFolder)
+        : projects
+      : [];
+  const projectHits = projectPool
     .filter((p) => matchesAll([p.name, p.path], tokens))
-    // 名字里就命中的排在只有路径命中的前面
-    .map((p, i) => ({ p, i, byName: matchesAll([p.name], tokens) ? 0 : 1 }))
-    .sort((a, b) => a.byName - b.byName || a.i - b.i)
+    // 当前项目最前，其次名字里就命中的排在只有路径命中的前面
+    .map((p, i) => ({
+      p,
+      i,
+      byCurrent: curFolder && p.name.trim().toLowerCase() === curFolder ? 0 : 1,
+      byName: matchesAll([p.name], tokens) ? 0 : 1,
+    }))
+    .sort((a, b) => a.byCurrent - b.byCurrent || a.byName - b.byName || a.i - b.i)
     .map(({ p }) => ({ kind: "project" as const, item: p }));
   const chatHits = unique
     .filter((c) => matchesAll([c.fullTitle, c.folder], tokens))
-    // 未归档排在已归档前面，标题命中排在仅文件夹命中前面，同档按最近
+    // 当前项目排最前，未归档排在已归档前面，标题命中排在仅文件夹命中前面，同档按最近
     .map((c) => ({
       c,
+      byCurrent: curFolder && c.folder.trim().toLowerCase() === curFolder ? 0 : 1,
       byArchived: c.archived ? 1 : 0,
       byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1,
     }))
-    .sort((a, b) => a.byArchived - b.byArchived || a.byTitle - b.byTitle || byRecent(a.c, b.c))
+    .sort(
+      (a, b) =>
+        a.byCurrent - b.byCurrent ||
+        a.byArchived - b.byArchived ||
+        a.byTitle - b.byTitle ||
+        byRecent(a.c, b.c),
+    )
     .slice(0, RAIL_SEARCH_MAX_CHATS)
     .map(({ c }) => ({ kind: "chat" as const, item: c }));
   return [...projectHits, ...chatHits];

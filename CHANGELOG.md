@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 补齐跨项目分层找回回原句、慢查询防串项目、查看零自动附带及同名不同 DOI 防误并与默认仅题录文献复用：新增 `cross-project-lit-reuse.ts` 并扩展 `rail-search.ts`、`session-search.ts`、`RailSearchPalette`、`ResearchProfileSection` 与后端 `lit_watch.rs`；搜索优先匹配当前项目决定与标题，支持按需展开检索对话正文（`locateExactSentenceInMessages` 凭正文独有词精确回到原消息原句与字符区间）、报告未建完索引范围，并通过项目与请求代次门禁（`createProjectScopedQueryGate`）丢弃切项目后的旧慢响应、保证点开查看零自动附带跨项目内容；修复 `add_reading_list_entry` 仅按规范化标题判重导致同名不同 DOI 文献被误合并丢弃的问题，跨项目文献聚合严格区分同名不同 DOI、对有明确依据的预印本与正式版默认推荐正式发表版并保留预印本关联，在跨项目文献总表支持「带入项目…」预览并默认仅将规范题录加入目标项目积累清单（不影响当前运行已冻结清单）。
+
 - 补齐首次使用四场景分流、无账号先读本地、随手聊确认建独立目录转项目、独立沙盒示例课题可清除及普通空白对话零常驻工作指引：新增 `first-use-discovery.ts` 并接入 `onboarding.ts`、`OnboardingGuide`、`OnboardingWizard`、`WorkspaceFlowStrip` 与 `TerminalPage`；严格区分无项目、已有本地目录无账号、已选科研项目与老用户回上次位置四类场景，跳过连接、点击「先打开本地资料」、拒绝引导或处于离线环境时记住免打扰状态不再反复弹窗或催促接账号；修复随手聊点「转为项目…」直接把共用 `~/ccode/scratch` 根目录登记成项目的问题，改为确认后在 `~/ccode/projects/` 下创建去重命名的独立项目目录并无损带入当前未发草稿；在向导项目页提供位于 `~/ccode/sandbox-samples/` 的「体验独立示例课题」与一键安全「清除示例沙盒」；普通空白对话与日常项目常态不渲染顶部「工作指引」横幅，仅在出现限流恢复票据或后台长作业争用时按需提示。
 
 - 补齐设置原名与旧入口直达具体控件、快捷键可逆序列化与全局固定键同源防冲突及小窗口命令面板动态限高与焦点恢复：升级 `settings-search.ts`、`SettingsPrimitives`、`PageFrame`、`SettingsPage`、`hotkeys.ts`、`SettingsHotkeysAndRuntime`、`command-palette.ts` 与 `CommandPalette`；建立覆盖全部可见设置控件原名与已收归旧入口别称的控件级索引并展示所属分区路径，在设置页与命令面板选中后自动切至对应分区、展开外层折叠块、滚动居中并聚焦具体控件（同时支持一键「返回搜索前位置」及搜索框中文输入法选词防误跳）；修复加号快捷键序列化为 `++` 后拆分回放失败的问题（可逆编码为 `plus` 并向后兼容旧串）与录制冲突表未纳入 `⌘, / Ctrl+,`、界面缩放等全局固定快捷键的问题，统一命令面板与设置页的真实生效提示；为命令面板按当前视口高度与应用缩放比动态计算列表高度预算，接管对话框级 `Tab` 焦点循环与任意焦点 `Esc` 退回，并在关闭时恢复打开前的输入焦点。

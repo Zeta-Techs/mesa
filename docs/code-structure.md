@@ -314,7 +314,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
                              #   重读后仍认不出的签名不变、不反复读
   components/CoachTip.tsx    # 一次性悬浮气泡（2026-10-27 侧栏多选起用）：只管画（标题 / 正文 kbd / 按钮 / ×、小三角朝左 / 下 / 上）；showFloatingCoach = 挂 body 浮在锚点旁（右边或下面，量过自己再摆、同时只有一个、点外面 / Esc / 指定滚动区滚动 / 窗口变大小收起）；何时出由 coach-tips.ts 管；样式 App.css .ccode-coach
   components/shortcut-nudges.tsx # 用鼠标做了本有快捷键的事时提醒快捷键：关对话到第 2 段 → ⌘W / Ctrl+Shift+W（侧栏 × / ⋯ 与对话头 ⋯ 共用一份计数，确认框开着不出）；对话头 >_ 聊天 ↔ 终端点到第 3 下 → 切换快捷键（tests/shortcut-nudges-ui.test.ts）
-  components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts
+  components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端；R34 接入当前/全部项目范围与按需正文检索门禁）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts，慢响应防串项目与查看零自动附带在 cross-project-lit-reuse.ts
   order-schedule.ts          # 派活单「定时」一栏 → 定时任务周期（parseOrderCadence：每周X / 每天 / 工作日 / 每 N 小时 + 时刻，认不出回落每周一 9:00 标 guessed）+ cadenceLabel（tests/order-schedule.test.ts）
   team-apply.ts              # 研究流程团与项目专家团请进项目单一出处（2026-12-04 从专家团页抽出，R22 升级）：applyTeamToProject / executeConfirmedFlowTemplateChange（经独立比较确认后变更研究流程，空项目或不支持零副作用）/ listSelectableTeams（tests/workspaces-select.test.ts、tests/expert-teams-ui.test.ts）
   expert-team-actions.ts     # 专家团库按目标/职责/交付物检索与分类筛选、技能/MCP 依赖缺项核查，以及「临时使用」「保存到项目」「变更研究流程」三项互不越界独立动作与新旧流程并排比较纯逻辑（R22 / V22A / V22B）（tests/expert-teams.test.ts、tests/expert-teams-ui.test.ts）
@@ -323,7 +323,8 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
   project-lifecycle.ts       # 项目新建、仅打开（零写盘）、登记为项目与重新定位纯逻辑（R06 / V06A / V06B）：目录预检归一化、目标路径与按需模板影响预览、路径别名复用、复制项目身份冲突与零写盘打开请求构造（tests/workspace-resume.test.ts）
   project-exit-transfer.ts   # 项目归档、退出分层管理、受控复制、跨盘搬迁与跨机移交试读纯逻辑及 DTO（R09 / V09A / V09B）：三档复制范围与默认排除项、云同步目录识别（与 projects/exit_transfer.rs 镜像）、活跃/归档分组分流及移动/回收站门禁判定（tests/session-transfer.test.ts）
-  rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
+  rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里；R34 支持当前项目优先与项目范围过滤）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（当前项目优先，标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
+  cross-project-lit-reuse.ts # 跨项目找回分层检索与文献题录复用纯逻辑（R34 / V34A / V34B）：当前项目决定与标题优先的分层工作现场搜索（tieredWorkspaceSearch）、切项目防串慢返回代次门禁（createProjectScopedQueryGate）、仅查看零自动附带守卫（openSearchHitForViewing）、同名不同 DOI 防误并与有依据预印本—正式版关联聚类（clusterCrossProjectPapers）及默认仅将正式版题录加入目标项目积累账预览计划（buildCrossProjectLitReusePlan）（tests/rail-search.test.ts）
                              #   （2026-10-23 照 Claude 客户端侧栏，不再按工作方式分组；置顶 / 课题 / 未添加三段，段内可拖动排序）
                              #   （注册项目 + list_workspaces 推导的「未添加」仓库段；重拉触发=store.projectsVersion 管理动作代数
                              #   与 projectPaths 签名变化）。行点击=onSelect(repoPath)（App 侧 setSelectProjectReq+setPage）；

@@ -1,6 +1,14 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CornerDownLeft, Folder, MessageSquare, Search } from "lucide-react";
 import { createPortal } from "react-dom";
+import {
+  createProjectScopedQueryGate,
+  openSearchHitForViewing,
+  tieredWorkspaceSearch,
+  type SearchProjectScope,
+} from "../cross-project-lit-reuse";
+import { IS_WINDOWS } from "../hotkeys";
 import { Modal } from "./Modal";
 import RunCaret from "./RunCaret";
 import { useAnimatedDismiss } from "../exit-animation";
@@ -13,6 +21,7 @@ import {
   type RailSearchFilter,
   type RailSearchProject,
 } from "../rail-search";
+import type { SessionSearchResultDto } from "../types";
 
 /** 侧栏固定搜索入口打开的搜索弹层（2026-10-24 照 Claude 客户端）：
  *  对话和项目一起搜，不输入时列最近的对话；↑↓ 选、回车打开、Esc 关。
@@ -20,12 +29,16 @@ import {
 export default function RailSearchPalette<C, P>({
   chats,
   projects,
+  currentProjectRoot = null,
+  currentFolder = null,
   onOpenChat,
   onOpenProject,
   onClose,
 }: {
   chats: RailSearchChat<C>[];
   projects: RailSearchProject<P>[];
+  currentProjectRoot?: string | null;
+  currentFolder?: string | null;
   onOpenChat: (chat: RailSearchChat<C>) => void;
   onOpenProject: (project: RailSearchProject<P>) => void;
   onClose: () => void;
@@ -33,13 +46,96 @@ export default function RailSearchPalette<C, P>({
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [filter, setFilter] = useState<RailSearchFilter>("all");
+  const [scope, setScope] = useState<SearchProjectScope>(
+    currentFolder ? "current_project" : "all_projects",
+  );
+  const [bodySnippets, setBodySnippets] = useState<Record<string, string>>({});
+  const [pendingIndexCount, setPendingIndexCount] = useState(0);
+  const [bodySearching, setBodySearching] = useState(false);
+  const [bodySearched, setBodySearched] = useState(false);
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const composingRef = useRef(false);
+  const queryGateRef = useRef(createProjectScopedQueryGate(IS_WINDOWS));
+  const liveCtxRef = useRef({ currentProjectRoot, scope, query });
+  liveCtxRef.current = { currentProjectRoot, scope, query };
   const { dismiss, exiting } = useAnimatedDismiss(onClose);
-  const hits = useMemo(() => railSearch(chats, projects, query, filter), [chats, projects, query, filter]);
+  const titleHits = useMemo(
+    () => railSearch(chats, projects, query, filter, { currentFolder, scope }),
+    [chats, projects, query, filter, currentFolder, scope],
+  );
+  const bodyExtraHits = useMemo(() => {
+    if (!bodySearched || !query.trim()) return [] as RailSearchHit<C, P>[];
+    const inTitle = new Set(
+      titleHits.filter((h) => h.kind === "chat").map((h) => h.item.key),
+    );
+    const curLower = currentFolder?.trim().toLowerCase() || null;
+    return chats
+      .filter((c) => {
+        if (inTitle.has(c.key) || !bodySnippets[c.key]) return false;
+        if (scope === "current_project" && curLower && c.folder.trim().toLowerCase() !== curLower) {
+          return false;
+        }
+        return true;
+      })
+      .map((item) => ({ kind: "chat" as const, item }));
+  }, [bodySearched, query, titleHits, chats, bodySnippets, scope, currentFolder]);
+  const hits = useMemo(() => [...titleHits, ...bodyExtraHits], [titleHits, bodyExtraHits]);
   const searching = query.trim() !== "";
+  const tieredStatus = useMemo(
+    () =>
+      tieredWorkspaceSearch({
+        query,
+        currentProjectRoot,
+        scope,
+        includeDeepContent: bodySearched,
+        pendingSessionIndexCount: pendingIndexCount,
+        candidates: [],
+        isWindows: IS_WINDOWS,
+      }),
+    [query, currentProjectRoot, scope, bodySearched, pendingIndexCount],
+  );
+
+  useEffect(() => {
+    setBodySnippets({});
+    setPendingIndexCount(0);
+    setBodySearched(false);
+    setBodySearching(false);
+  }, [query, scope, currentProjectRoot]);
+
+  const runOnDemandBodySearch = () => {
+    const q = query.trim();
+    if (!q) return;
+    const ticket = queryGateRef.current.issue(currentProjectRoot, scope, q);
+    setBodySearching(true);
+    void invoke<SessionSearchResultDto>("search_sessions", { query: q })
+      .then((res) => {
+        const cur = liveCtxRef.current;
+        const gate = queryGateRef.current.accept(
+          ticket,
+          cur.currentProjectRoot,
+          cur.scope,
+          cur.query,
+        );
+        if (!gate.accepted) return;
+        const map: Record<string, string> = {};
+        for (const h of res.hits ?? []) {
+          const k = `${h.agent}:${h.sessionId}`;
+          const kAlt = `${h.agent}\n${h.sessionId}`;
+          const snip = h.snippet?.trim() || "命中对话正文";
+          map[k] = snip;
+          map[kAlt] = snip;
+        }
+        setBodySnippets(map);
+        setPendingIndexCount(res.pending ?? 0);
+        setBodySearched(true);
+      })
+      .catch(() => {})
+      .finally(() => {
+        setBodySearching(false);
+      });
+  };
 
   const activeIndex = Math.min(index, hits.length - 1);
   // 键盘移到可视区外时跟着滚
@@ -52,6 +148,15 @@ export default function RailSearchPalette<C, P>({
   const openAt = (i: number) => {
     const hit = hits[i];
     if (!hit) return;
+    // R34 / V34B：点开仅用于查看定位，绝不自动把跨项目内容附带进当前输入框
+    openSearchHitForViewing(
+      {
+        id: hit.item.key,
+        projectRoot: hit.kind === "project" ? hit.item.path : hit.item.folder,
+        kind: hit.kind === "project" ? "project" : "chat_title",
+      },
+      null,
+    );
     onClose();
     if (hit.kind === "chat") onOpenChat(hit.item);
     else onOpenProject(hit.item);
@@ -143,7 +248,38 @@ export default function RailSearchPalette<C, P>({
             <span className="text-xs">{label}</span>
           </button>
         ))}
+        {currentFolder && (
+          <button
+            type="button"
+            onClick={() => {
+              setScope((s) => (s === "current_project" ? "all_projects" : "current_project"));
+              setIndex(0);
+              inputRef.current?.focus();
+            }}
+            className="ml-auto flex h-7 items-center rounded-md border border-hairline px-2 text-xs text-l2 hover:bg-hover hover:text-l1"
+          >
+            {scope === "current_project" ? "仅当前项目（切全部项目）" : "全部项目"}
+          </button>
+        )}
       </div>
+      {searching && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-1 text-micro text-l4">
+          <span>
+            {tieredStatus.unindexedScopes[0] ??
+              "已按需展开对话正文检索；点开仅查看，不自动附带进当前对话"}
+          </span>
+          {!bodySearched && (
+            <button
+              type="button"
+              disabled={bodySearching}
+              onClick={runOnDemandBodySearch}
+              className="text-cta hover:underline disabled:opacity-50"
+            >
+              {bodySearching ? "正在搜正文…" : "按需搜对话正文"}
+            </button>
+          )}
+        </div>
+      )}
       <span role="status" className="sr-only">{hits.length} 条结果</span>
       <ul ref={listRef} id={listId} role="listbox" aria-label="搜索结果" className="-mx-2.5 min-h-0 max-h-[min(480px,50vh)] overflow-auto py-1.5">
         {hits.map((hit, i) => {
@@ -152,7 +288,12 @@ export default function RailSearchPalette<C, P>({
           const showGroup = searching && (i === 0 || groupOf(hits[i - 1]) !== group);
           const Icon = hit.kind === "project" ? Folder : MessageSquare;
           const title = hit.kind === "project" ? hit.item.name : hit.item.title;
-          const sub = hit.kind === "project" ? hit.item.path : hit.item.folder;
+          const sub =
+            hit.kind === "project"
+              ? hit.item.path
+              : bodySnippets[hit.item.key]
+                ? `${hit.item.folder} · ${bodySnippets[hit.item.key]}`
+                : hit.item.folder;
           const when = hit.kind === "chat" ? relTime(hit.item.updatedAt) : "";
           return (
             <li key={`${hit.kind}:${hit.item.key}`} role="presentation">

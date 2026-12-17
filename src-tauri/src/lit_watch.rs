@@ -2768,18 +2768,26 @@ fn add_reading_list_at(
     if title.is_empty() {
         return Err("标题不能为空".into());
     }
-    // 去重域 = 积累账自身 + 正典 included.md 两表并集：已在任一账的不重复记
+    // 去重域 = 积累账自身 + 正典 included.md 两表并集：
+    // 优先按规范 DOI 判重——双方都有合法 DOI 时，同 DOI 去重、不同 DOI 严禁因同名误并（R34 / V34B）；
+    // 至少一方无合法 DOI 时退回按规范化标题判重。
     let want = normalize_title(title);
+    let want_doi = crate::inst_access::doi_from_url(link).map(|d| d.to_ascii_lowercase());
+    let entry_matches = |entry: &IncludedEntryDto| -> bool {
+        let existing_doi =
+            crate::inst_access::doi_from_url(&entry.link).map(|d| d.to_ascii_lowercase());
+        match (&want_doi, &existing_doi) {
+            (Some(w), Some(e)) => w == e,
+            _ => normalize_title(&entry.title) == want,
+        }
+    };
     for entry in reading_list_entries_at(root)? {
-        if normalize_title(&entry.title) == want {
+        if entry_matches(&entry) {
             return Ok(AddIncludedResultDto { added: false });
         }
     }
     if let Some(text) = read_text_inside(root, "papers/included.md")? {
-        if parse_included(&text)
-            .iter()
-            .any(|e| normalize_title(&e.title) == want)
-        {
+        if parse_included(&text).iter().any(entry_matches) {
             return Ok(AddIncludedResultDto { added: false });
         }
     }
@@ -3932,6 +3940,46 @@ lone keyword
         assert_eq!(list.len(), 1);
         remove_reading_list_at(&dir, &list[0].line_id).unwrap();
         assert!(reading_list_entries_at(&dir).unwrap().is_empty());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reading_list_does_not_merge_same_title_with_different_dois_and_dedupes_same_doi() {
+        let dir = tmpdir("reading-list-doi-disambig");
+        let r1 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic Hydrogen Evolution",
+            "Zhang Y, 2025",
+            "Nature",
+            "https://doi.org/10.1038/s41586-025-00001-1",
+        )
+        .unwrap();
+        assert!(r1.added);
+
+        // 同名不同 DOI：绝不误合并，作为独立条目落盘
+        let r2 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic Hydrogen Evolution",
+            "Li M, 2026",
+            "Science",
+            "https://doi.org/10.1126/science.abc9999",
+        )
+        .unwrap();
+        assert!(r2.added, "同名但不同 DOI 的两篇论文不得被误去重合并");
+
+        // 同一 DOI（即使标题略有标点差异或写法不同）：精确识别为同一篇去重
+        let r3 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic hydrogen evolution: a review",
+            "Zhang Y, 2025",
+            "Nature",
+            "10.1038/S41586-025-00001-1",
+        )
+        .unwrap();
+        assert!(!r3.added, "同一规范 DOI 不应重复写入积累清单");
+
+        let list = reading_list_entries_at(&dir).unwrap();
+        assert_eq!(list.len(), 2);
         fs::remove_dir_all(&dir).ok();
     }
 
