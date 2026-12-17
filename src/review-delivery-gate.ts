@@ -66,6 +66,28 @@ export interface ReviewDeliveryResult {
   blockers: string[];
 }
 
+export interface FullReviewPathInput {
+  questionId: string;
+  firstRoundCalls: number;
+  formalWrites: number;
+  selectedFindingId: string;
+  addedMaterialCitationKey: string;
+  oldResultRevision: string;
+  currentRevision: string;
+  authorConfirmedNewMaterial: boolean;
+}
+
+export interface FullReviewPathResult {
+  questionId: string;
+  firstRoundCalls: number;
+  formalWrites: 0;
+  rerunCalls: 0;
+  selectedFindingId: string;
+  oldResultNeedsReview: boolean;
+  affectedCitationKeys: string[];
+  traceable: boolean;
+}
+
 const SEATS: ReviewSeatKind[] = ["argument", "evidence"];
 
 function unique(values: readonly string[]): string[] {
@@ -117,5 +139,22 @@ export function evaluateReviewDelivery(input: ReviewDeliveryInput): ReviewDelive
     affectedClaimsForReview,
     preservedSectionIds: unique(input.unchangedSectionIds ?? []),
     blockers,
+  };
+}
+
+/** I21 合成路径：补入新材料只使旧结果进入复核，不自动重跑或写正式文件。 */
+export function replayFullReviewPath(input: FullReviewPathInput): FullReviewPathResult {
+  const selected = input.selectedFindingId.trim();
+  const citation = input.addedMaterialCitationKey.trim();
+  const oldResultNeedsReview = input.authorConfirmedNewMaterial && input.oldResultRevision.trim() !== input.currentRevision.trim();
+  return {
+    questionId: input.questionId.trim(),
+    firstRoundCalls: Math.max(0, Math.floor(input.firstRoundCalls)),
+    formalWrites: 0,
+    rerunCalls: 0,
+    selectedFindingId: selected,
+    oldResultNeedsReview,
+    affectedCitationKeys: oldResultNeedsReview && citation ? [citation] : [],
+    traceable: Boolean(input.questionId.trim() && selected && input.firstRoundCalls === 2 && input.formalWrites === 0),
   };
 }
