@@ -749,4 +749,87 @@ mod tests {
             assert_eq!(report.auto_rerun_calls, 0);
         }
     }
+
+    #[test]
+    fn i21_reopens_real_two_seat_ledger_without_resending_and_fails_closed_on_corruption() {
+        let tmp = TempTestDir::new("i21");
+        let root = tmp.path();
+        let project_root = root.to_string_lossy().into_owned();
+        let manuscript = root.join("manuscript.md");
+        let original = "# 实验条件\n仅并列描述 A 和 B。\n";
+        fs::write(&manuscript, original).unwrap();
+        let review_id = launch_two_seat_review(root);
+        for (slot_id, text) in [
+            ("s1", "保留 A 页码和 B 图表。"),
+            ("s2", "并列描述实验条件，不推断因果。"),
+        ] {
+            let receipt = record_attempt_gated_review_event_at(AttemptGatedReviewEventInputDto {
+                project_root: project_root.clone(),
+                review_id: review_id.clone(),
+                slot_id: slot_id.into(),
+                attempt: 1,
+                kind: "reply".into(),
+                text: text.into(),
+                reason: None,
+            })
+            .unwrap();
+            assert_eq!(receipt.verdict, "accepted");
+        }
+        let reopen = || {
+            reconcile_review_execution_at(ReviewReconciliationInputDto {
+                project_root: project_root.clone(),
+                review_id: review_id.clone(),
+                scheduler_signal: "restarted".into(),
+                live_running_slot_ids: Vec::new(),
+                persistence_failed_slot_ids: Vec::new(),
+            })
+            .unwrap()
+        };
+        let ledger = root.join(INDEPENDENT_REVIEWS_REL);
+        let persisted = fs::read(&ledger).unwrap();
+        let report = reopen();
+        assert_eq!(report.overall_state, "awaiting_judgment");
+        assert_eq!(report.auto_rerun_calls, 0);
+        assert_eq!(report.seats.iter().filter(|seat| seat.has_persisted_opinion).count(), 2);
+        assert_eq!(report.association.unwrap().origin_conversation_id, "main-7");
+        assert_eq!(report.record.unwrap().ledger[1].opinion_text, "并列描述实验条件，不推断因果。");
+        assert_eq!(fs::read(&ledger).unwrap(), persisted);
+
+        fs::write(&ledger, &persisted[..persisted.len() / 2]).unwrap();
+        let damaged = reopen();
+        assert_eq!(damaged.overall_state, "pending_verify");
+        assert!(!damaged.can_claim_all_completed);
+        assert_eq!(damaged.auto_rerun_calls, 0);
+        assert_eq!(fs::read(&ledger).unwrap(), &persisted[..persisted.len() / 2]);
+        assert_eq!(fs::read_to_string(&manuscript).unwrap(), original);
+    }
+
+    #[test]
+    fn v40_old_consult_link_reads_the_original_record_without_creating_directories() {
+        let tmp = TempTestDir::new("v40-consult-link");
+        let root = tmp.path();
+        let missing = root.join("retired-project");
+        let meta = crate::consult::Meta {
+            id: "old-review-01".into(),
+            title: "大纲实验条件".into(),
+            title_source: "user".into(),
+            created_at: "2026-12-17T00:00:00Z".into(),
+            question: "两组条件是否可比？".into(),
+            materials: Vec::new(),
+            members: Vec::new(),
+            cross_rounds: 0,
+            relay_limit: 0,
+            read_root: None,
+            read_label: None,
+            step: Some("综述大纲".into()),
+        };
+        crate::consult::write_meta(root, &meta).unwrap();
+        let file = crate::consult::dir_of(root).join("old-review-01.jsonl");
+        let original = fs::read(&file).unwrap();
+        assert_eq!(crate::consult::list_at(root)[0].id, meta.id);
+        assert_eq!(crate::consult::read_at(root, &meta.id).unwrap().meta, meta);
+        assert!(crate::consult::read_at(&missing, &meta.id).is_err());
+        assert!(!missing.exists());
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
 }

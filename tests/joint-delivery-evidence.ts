@@ -1,4 +1,4 @@
-/** R40 联合验收与副本升级回退的纯逻辑判定，不访问真实项目或系统时间。 */
+/** R40 演练验收口径，汇总由回归测试在独立副本上观察到的事实。 */
 
 export type DeliveryEvidenceStatus = "automated_passed" | "pending_user" | "pending_real_environment" | "unverified" | "blocked";
 

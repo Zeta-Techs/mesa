@@ -2751,6 +2751,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn v40_legacy_assistant_route_keeps_project_history_and_creates_no_directory() {
+        let home = std::env::temp_dir().join(format!("mesa-assistant-v40-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&home).unwrap();
+        let _guard = crate::storage::redirect_config_root(&home);
+        let old_project = home.join("original").join("Review");
+        let same_name = home.join("another").join("Review");
+        let old_path = old_project.to_str().unwrap();
+        let same_name_path = same_name.to_str().unwrap();
+        // 旧记录没有后续版本加入的提议与席位字段。
+        let legacy = br#"{"at":"2026-12-17T00:00:00Z","question":"Locate the outline","answer":"outline.md:3","connection":"local","basis":""}"#;
+        let directory = project_dir(old_path).unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        let record = directory.join(LOG_FILE);
+        fs::write(&record, legacy).unwrap();
+        let rows = assistant_log_read_sync(old_path).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].answer, "outline.md:3");
+        assert!(assistant_log_read_sync(same_name_path).unwrap().is_empty());
+        assert!(!project_dir(same_name_path).unwrap().exists());
+        assert!(!same_name.exists());
+        assert_eq!(fs::read(&record).unwrap(), legacy);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn project_map_lists_files_and_skips_hidden_deps_and_symlinks() {
         let dir = std::env::temp_dir().join(format!("mesa-map-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
