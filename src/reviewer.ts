@@ -4,6 +4,18 @@
 
 export const REVIEWER_BINDING_SLOT = "reviewer";
 
+export { evaluateReviewDelivery } from "./review-delivery-gate.ts";
+export type {
+  AuthorReviewDecision,
+  IndependentFinding,
+  IndependentReviewReport,
+  ReviewDeliveryDecision,
+  ReviewDeliveryInput,
+  ReviewDeliveryResult,
+  ReviewDeliveryStatus,
+  ReviewSeatKind,
+} from "./review-delivery-gate.ts";
+
 /** 进程级只读五家（与 Rust `consult::INSPECT_AGENTS` 严格镜像） */
 export const REVIEWER_INSPECT_AGENTS = new Set(["claude-code", "codex", "kimi", "grok", "agy"]);
 

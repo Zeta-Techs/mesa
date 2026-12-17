@@ -11,6 +11,7 @@ import type { CheckItem, ChecksDto } from "./research-checks.ts";
 import { isReviewedRow, sectionTableRows } from "./notes-progress.ts";
 import { buildEvidenceQuestionGroup, type EvidenceQuestionGroup, type QuestionEvidence } from "./evidence-question-matrix.ts";
 import { evaluateDraftCandidate, planDrafting, type DraftDecision, type DraftingPlan, type DraftMode, type WritingDraftCandidate, type WritingDraftContext } from "./writing-draft.ts";
+import { evaluateReviewDelivery, type ReviewDeliveryInput, type ReviewDeliveryResult } from "./review-delivery-gate.ts";
 
 /** 核验项的检查器名：评审页据此写来源「Mesa 核对」 */
 export const MESA_CHECKER = "mesa";
@@ -420,6 +421,7 @@ export interface OutlineCheckInput {
   draftContext?: WritingDraftContext;
   draftCandidates?: readonly WritingDraftCandidate[];
   draftMode?: DraftMode;
+  reviewDelivery?: ReviewDeliveryInput;
 }
 
 export interface OutlineCheckResult {
@@ -428,6 +430,7 @@ export interface OutlineCheckResult {
   evidenceGroup?: EvidenceQuestionGroup;
   draftDecision?: DraftDecision;
   draftPlan?: DraftingPlan;
+  reviewDeliveryResult?: ReviewDeliveryResult;
 }
 
 function joinKeys(keys: readonly string[], cap = 12): string {
@@ -687,12 +690,14 @@ export function checkOutline(input: OutlineCheckInput): OutlineCheckResult {
   const draftPlan = input.draftCandidates && input.draftContext && input.draftMode
     ? planDrafting(input.draftCandidates, input.draftContext, input.draftMode)
     : undefined;
+  const reviewDeliveryResult = input.reviewDelivery ? evaluateReviewDelivery(input.reviewDelivery) : undefined;
   return {
     rows,
     items,
     ...(evidenceGroup ? { evidenceGroup } : {}),
     ...(draftDecision ? { draftDecision } : {}),
     ...(draftPlan ? { draftPlan } : {}),
+    ...(reviewDeliveryResult ? { reviewDeliveryResult } : {}),
   };
 }
 
