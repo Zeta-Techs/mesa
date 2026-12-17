@@ -920,6 +920,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   task-packs.ts              # 2026-11-04 参数类型：PARAM_KIND_LABEL、paramValueProblem（与 projects.rs param_value_problem 同口径），不合规的当没填；
                              #   goalTextFromPack / packSkillNames（新建目标用我的任务当模板）、packMcpNote（推荐的 MCP 那一句）
                              # 第四期：importedScriptsNote（导入的包首次加进项目前再问一次的话）
+  method-pack-extract.ts     # 沉淀与分享个人工作方法纯逻辑（R35 / V35A / V35B）：按复用意图推荐最轻保存形式（recommendMethodSaveTarget）、从已完成记录自动抽取路径/阈值占位参数并剥离旧项目资源/个人登录连接 ID/本机路径与历史回答（extractReusableMethodFromRecord）、导出/导入/跨项目执行前四类风险预检（auditMethodPackPreflight：私人路径、可执行脚本、缺失参数、新增权限）及跨项目重填参数实例化守卫（applyMethodPackToTargetProject）（tests/task-packs.test.ts）
                              # 第三期：packCheckFile / checkCommand / checkSectionLines（任务书「本步核验」）、triggerSummary / triggerDefaultOn；
                              # 任务包前端纯逻辑：applyStepParams（拼任务书 / 显示时 {param:键} 换取值，未填写明缺哪项）、parameterize（另存时把值改成参数，长的先换，
                              # machine: 验收行不动）、nextParamKey；替换范围与 task_packs.rs step_texts 一致（tests/task-packs.test.ts）
