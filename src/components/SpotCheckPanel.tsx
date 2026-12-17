@@ -9,6 +9,7 @@ import {
   type SpotCheckSession,
   type SpotIssue,
 } from "../spot-check";
+import { fieldDisplayState, readingFieldHint } from "../structured-reading-review";
 
 /** 阅读区抽查核对档的状态：当前第几篇、看过哪几篇、每篇解析结果、问题单（按 base 记本机） */
 export function useSpotCheck(session: SpotCheckSession | null | undefined) {
@@ -135,10 +136,19 @@ export function SpotAbstractPane({
   abstractText: string | null;
   fulltext: boolean;
 }) {
+  const sourceState = fieldDisplayState({
+    value: abstractText,
+    state: fulltext ? "missing-source" : abstractText ? "value" : "unreported",
+  });
+  const fieldHint = readingFieldHint(
+    [{ candidateId: "current", field: "source", value: abstractText, state: sourceState === "待核实" ? "pending" : "value", source: fulltext ? "primary-fulltext" : "primary-abstract", verified: fulltext }],
+    "source",
+  );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-2xl px-8 py-10">
         <p className="text-xs text-l4">
+          当前来源状态：{sourceState}（{fieldHint}）。{" "}
           {fulltext
             ? "没找到这篇的全文 PDF（papers/ 里没有、笔记也没写来源），只能对照题录里的摘要。"
             : "这篇只按摘要记，没有全文可对照。下面是题录里的摘要。"}
