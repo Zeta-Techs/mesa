@@ -509,7 +509,7 @@ fn record_text(record: Option<&serde_json::Value>, key: &str) -> Option<String> 
 /// 内核（根与 base 已 canonical、只读与否已判定）：笔记必须在 base/notes 里；
 /// PDF 先按笔记来源行 / 文件名在项目根配对（全文原始资料直写项目根 papers/），
 /// 配不上再看 included.json 的 pdf 字段（项目根优先，工作区里的只在只读档认）
-fn spot_check_item_at(
+pub(crate) fn spot_check_item_at(
     root: &Path,
     base: &Path,
     read_only: bool,

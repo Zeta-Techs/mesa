@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkOutline } from "../src/outline-check.ts";
-import { evaluateDraftCandidate, planDrafting, preserveDraftEvidence, type DraftEvidence, type WritingDraftCandidate, type WritingDraftContext } from "../src/writing-draft.ts";
+import { draftCalibration, evaluateDraftCandidate, planDrafting, prepareWritingSections, preserveDraftEvidence, type DraftEvidence, type WritingDraftCandidate, type WritingDraftContext } from "../src/writing-draft.ts";
 
 const evidence: DraftEvidence[] = [
   { evidenceId: "A", sourceId: "paper-a", citationKey: "A2024", sourceVersion: "v1", conditions: { material: "甲", load: 10, duration: "100 h" }, location: "p.8" },
@@ -40,13 +39,14 @@ test("R45 V45A 收窄主张后的试写保留 A、B 条件和来源", () => {
 });
 
 test("R45 V45A 逐节与批量计划互不阻断", () => {
-  const batch = candidate({ candidateId: "batch-1", mode: "batch", sectionId: "sec-1" });
+  const batch = candidate({ candidateId: "candidate-1", sectionId: "sec-1" });
   const blockedSection = candidate({ candidateId: "section-2", sectionId: "sec-2", mode: "section", baselineVersion: "old" });
-  const plan = planDrafting([batch, blockedSection], context, "section");
-  assert.deepEqual(plan.ready.map((row) => row.candidateId), []);
-  assert.deepEqual(plan.stoppedSectionIds, ["sec-2"]);
-  const batchPlan = planDrafting([batch, blockedSection], context, "batch");
-  assert.deepEqual(batchPlan.ready.map((row) => row.candidateId), ["batch-1"]);
+  const sections = [batch, blockedSection].map((candidate) => ({ candidate, context }));
+  for (const mode of ["section", "batch"] as const) {
+    const plan = planDrafting(sections, mode);
+    assert.deepEqual(plan.ready.map((row) => [row.candidateId, row.mode]), [["candidate-1", mode]]);
+    assert.deepEqual(plan.stoppedSectionIds, ["sec-2"]);
+  }
 });
 
 test("R45 V45B 材料变化只停止相关候选，旧稿不被覆盖", () => {
@@ -70,15 +70,25 @@ test("R45 V45B 超范围、无效引用和字数不足均阻断", () => {
   assert.match(decision.reasons.join("；"), /主张超出/);
   assert.match(decision.reasons.join("；"), /引用不在/);
   assert.match(decision.reasons.join("；"), /字数不足/);
+  assert.equal(evaluateDraftCandidate(candidate({ text: "<!-- words -->\n[待写]\n[@A2024; @B2024]" }), context).allowed, false);
 });
 
-test("R45 大纲核对可选返回写作候选门禁", () => {
-  const result = checkOutline({ outline: "# 草稿", draftCandidate: candidate({ baselineVersion: "old" }), draftContext: context });
-  assert.equal(result.draftDecision?.status, "stale");
-  assert.equal(result.draftDecision?.allowed, false);
+test("R45 四档反馈分别记录写法与论断", () => {
+  assert.deepEqual(draftCalibration("claim"), { styleApproved: false, claimsApproved: false });
+  assert.deepEqual(draftCalibration("evidence"), { styleApproved: false, claimsApproved: false });
+  assert.deepEqual(draftCalibration("expression"), { styleApproved: false, claimsApproved: true });
+  assert.deepEqual(draftCalibration("style"), { styleApproved: true, claimsApproved: true });
 });
 
-test("R45 大纲核对可选返回逐节或批量写作计划", () => {
-  const result = checkOutline({ outline: "# 草稿", draftCandidates: [candidate()], draftMode: "section", draftContext: context });
-  assert.deepEqual(result.draftPlan?.ready.map((row) => row.candidateId), ["draft-1"]);
+test("R45 大纲只允许可写引文，单章、双语显式编号和重复标题均按稳定身份处理", () => {
+  const plan = JSON.stringify([{ id: "S1", title: "测试条件" }]);
+  const outline = "# 测试条件\n- C1：只陈述各自条件\n- 拟引用（可写）：[@A2024; @B2024]；仅线索：[@C2024]";
+  const single = prepareWritingSections(outline, plan, "# 测试条件\n按条件报告 [@A2024; @B2024]");
+  assert.deepEqual(single.sections[0].citationKeys, ["A2024", "B2024"]);
+  assert.equal(single.candidates[0].sectionId, "S1");
+  assert.deepEqual(single.candidates[0].citationKeys, ["A2024", "B2024"]);
+  assert.equal(prepareWritingSections(outline, plan, "# Paper\n## [S1] Test Conditions\nA and B differ").candidates[0].sectionId, "S1");
+  const duplicate = prepareWritingSections(outline, plan, "# 测试条件\n甲\n# 测试条件\n乙");
+  assert.deepEqual(duplicate.candidates.map(({ sectionId, text }) => [sectionId, text]), [["S1", ""], ["S1", ""]]);
+  assert.equal(prepareWritingSections(outline, plan, "# New Section\nUnexpected text").candidates[0].sectionId, "");
 });

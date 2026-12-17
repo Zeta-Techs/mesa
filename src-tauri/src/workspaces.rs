@@ -2054,6 +2054,11 @@ fn merge_impl_with_guard_checked(
                 failed: Vec::new(),
             }
         } else {
+            let copy_paths: Vec<_> = review.files.iter()
+                .filter(|file| file.disposition == "copy")
+                .map(|file| file.path.clone())
+                .collect();
+            writing_gate::verify_merge(&w, &repo, &[], &copy_paths)?;
             let protected = crate::projects::protected_paths_at(&repo)?;
             apply_delivery_review(&review, &repo, &protected)
         };
@@ -2246,6 +2251,7 @@ fn merge_impl_with_guard_checked(
         .map(|l| l.to_string())
         .filter(|l| !l.is_empty())
         .collect();
+    writing_gate::verify_merge(&w, &repo, &touched, &copy_paths)?;
     if !protected.is_empty() {
         let hits: Vec<&str> = touched
             .iter()
@@ -6460,6 +6466,7 @@ pub async fn read_artifacts_manifest(repo_path: String) -> Result<Vec<ArtifactEn
 
 mod delivery_gc;
 mod trial_merge;
+pub(crate) mod writing_gate;
 pub(crate) use delivery_gc::prune_stale_delivery_reviews_at_startup;
 pub mod doctor;
 #[cfg(test)]

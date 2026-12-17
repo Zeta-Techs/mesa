@@ -1579,6 +1579,30 @@ fn merge_workspace_happy_path_merges_and_archives() {
 }
 
 #[test]
+fn writing_gate_blocks_actual_merge_and_preserves_previous_manuscript() {
+    let Some(fx) = Fixture::new() else { return };
+    let _config = crate::storage::redirect_config_root(&fx.dir.join("config"));
+    fs::create_dir_all(fx.repo.join(".ccode")).unwrap();
+    fs::create_dir_all(fx.repo.join("manuscript")).unwrap();
+    fs::write(
+        fx.repo.join(".ccode/project.toml"),
+        "[[steps]]\nname = \"综述初稿\"\nworkspace_name = \"draft\"\nskills = [\"review-writing\"]\nexpected_artifacts = [\"manuscript/draft.md\"]\n",
+    ).unwrap();
+    let manuscript = "manuscript/draft.md";
+    fs::write(fx.repo.join(manuscript), b"previous manuscript\n").unwrap();
+    sh(&fx.repo, &["add", ".env", ".envrc", ".ccode/project.toml", manuscript]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "manuscript baseline"]);
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "draft").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join(manuscript), b"unapproved candidate\n").unwrap();
+    commit_all_in_worktree(&wt, "candidate");
+    let error = merge_impl(&fx.conn, &w.id, false).unwrap_err();
+    assert!(error.contains("统稿候选"), "{error}");
+    assert_eq!(fs::read(fx.repo.join(manuscript)).unwrap(), b"previous manuscript\n");
+    assert_eq!(fs::read(wt.join(manuscript)).unwrap(), b"unapproved candidate\n");
+}
+
+#[test]
 fn merge_success_archive_failure_is_reported_as_partial() {
     let Some(fx) = Fixture::new() else { return };
     fs::create_dir_all(fx.repo.join(".ccode")).unwrap();

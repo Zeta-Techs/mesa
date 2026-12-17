@@ -167,6 +167,7 @@ import { mergeMesaChecks } from "../outline-check";
 import { loadOutlineCheck, loadStepMesaChecks } from "../research-report-load";
 import { supersededWritingIds } from "../draft-check";
 import { stepKind, type StepKind } from "../step-kind";
+import { sealWritingDraftGate } from "../writing-draft-gate";
 import { useSkillProvides } from "../skill-slots";
 import {
   crossReviewPrompt,
@@ -359,6 +360,8 @@ function LiveWorkspaceReviewView({
   }, [activeContext]);
   const skillProvides = useSkillProvides();
   const currentStepKind = activeContext ? stepKind(activeContext.step, skillProvides) : null;
+  const writingDraftReview = currentStepKind === "writing" && Boolean(activeContext?.step.skills?.includes("review-writing") &&
+    activeContext.step.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md"));
   const outlineRoots =
     activeContext && currentStepKind === "outline"
       ? `${activeContext.workspace.worktreePath}\n${activeContext.workspace.repoPath}`
@@ -1913,6 +1916,11 @@ function LiveWorkspaceReviewView({
     },
   ): Promise<WorkspaceMergeResultDto> {
     if (!diff) throw new Error("工作区数据未加载");
+    if (writingDraftReview && activeContext &&
+      (diff.files.some((file) => file.path === "manuscript/draft.md")
+        || deliveryReviewRef.current?.files.some((file) => file.disposition === "copy" && file.path === "manuscript/draft.md"))) {
+      await sealWritingDraftGate({ id: diff.workspaceId, projectRoot: activeContext.workspace.repoPath, worktreeRoot: worktreePath, isWindows: IS_WINDOWS });
+    }
     const latest = await invoke<WorkspaceHealthDto>("workspace_health", {
       id: diff.workspaceId,
     });
@@ -3591,6 +3599,10 @@ function LiveWorkspaceReviewView({
           <DeliveryReviewPane
             root={worktreePath}
             paths={deliveryPaths}
+            writingDraft={writingDraftReview && activeContext && reviewPane !== "process" ? {
+              id: diff.workspaceId, projectRoot: activeContext.workspace.repoPath, isWindows: IS_WINDOWS, revision: revision + evidenceTick,
+              onFeedback: !mergeDone ? (text) => setReviewNotes((previous) => appendReviewLine(previous, text)) : undefined,
+            } : null}
             activePath={activePath}
             onSelect={(path) => {
               userPickedRef.current = true;

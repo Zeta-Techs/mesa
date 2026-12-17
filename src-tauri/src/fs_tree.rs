@@ -168,7 +168,7 @@ fn utf16_bom(buf: &[u8]) -> Option<&'static encoding_rs::Encoding> {
 
 /// 不是 UTF-8 的文本：认编码（中文 Windows 导出的 GBK / GB18030 最常见）并解成文字。
 /// 返回 (文字, 编码名)；认不出返回 None
-fn decode_legacy(buf: &[u8]) -> Option<(String, &'static encoding_rs::Encoding)> {
+pub(crate) fn decode_legacy(buf: &[u8]) -> Option<(String, &'static encoding_rs::Encoding)> {
     let enc = if let Some(bom) = utf16_bom(buf) {
         bom
     } else {

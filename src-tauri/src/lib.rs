@@ -1104,6 +1104,8 @@ pub fn run() {
             workspaces::workspace_mark_archived,
             workspaces::workspace_clean_record,
             workspaces::merge_workspace,
+            workspaces::writing_gate::writing_draft_gate_read,
+            workspaces::writing_gate::writing_draft_gate_save,
             workspaces::workspace_sync_base,
             workspaces::workspace_incoming,
             workspaces::workspace_unmerged_files,

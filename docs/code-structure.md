@@ -74,6 +74,7 @@ components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4200+ 
                              # 冲突文件、台账机械比对建议（conflict_hint）、基础检查（check_citation_health / research_checks_read）、科研验收（ResearchAcceptancePanel）、
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
 components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane，透传 revealLine/revealNonce 与完整相对路径批注）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
+components/WritingDraftGatePanel.tsx # 综述初稿稿件区试写与统稿面板，逐节显示签字、失效、原文条件与修订意见（R45）（tests/writing-draft-ui.test.ts）
 components/OutlineQuestionMatrixPanel.tsx # 大纲核对中按章节、问题或论文核对原文条件与证据，持久化作者裁决并可跳回补全文（R44）
 components/AdoptionOutcomeBanners.tsx # 科研采纳结果横幅（T13，WorkspaceReviewView 与 RightPaneResearchSignoff 共用）：AdoptionPartialRecoveryBanner（部分成功「文件已进入项目，验收记录未写下」三段恢复点 + 幂等「补记验收记录」+「打开项目文件夹」）、WorkspaceReviewPostMergeBar（自 WorkspaceReviewView 外抽合入后状态与下一步备注栏，编程工作区保持原行为）
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
@@ -1484,6 +1485,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                              #   checker=mesa）；outlineThinStatus = 步骤卡「薄 n 节 / 补料已到」；mergeMesaChecks 把核对项排进核验清单前面并去重脚本同类错项。只算不读文件（tests/outline-check.test.ts）
   evidence-question-matrix.ts # 按研究问题聚合支持、反例、不可比较与信息不足，合并同数据集并限制低证据主张自动起草（R44 / V44A / V44B）（tests/evidence-question-matrix.test.ts）
   writing-draft.ts          # 综述试写与逐节/批量统稿候选门禁：保留证据条件与来源版本，材料变化只停相关章节，超范围、无效引用和字数不足不自动采纳（R45 / V45A / V45B）（tests/writing-draft.test.ts）
+  writing-draft-gate.ts      # 写作审阅端读取真实大纲、试写稿、纳排与全文定位，构造逐节版本，提交作者校准及保存前封存；Rust 合并守卫在 workspaces/writing_gate.rs
   review-delivery-gate.ts   # 两席独立评评、作者逐条裁决与交付门禁：缺席、核心证据、语气、声明和交付失败均阻断投稿（R46 / V46A / V46B）（tests/review-delivery-gate.test.ts）
   experience-benchmark.ts   # 首次开题、恢复、找回、独立会审、导师评阅和异常恢复六路径复验与空/长/窄屏性能样本记录，不写墙钟断言（R39 / V39A / V39B）（tests/experience-benchmark.test.ts）
   joint-delivery.ts         # 合成副本升级、旧链接寻址、回退与联合验收聚合，未验证项和数据/权限/重复执行风险 fail-closed（R40 / V40A / V40B）（tests/joint-delivery.test.ts）
@@ -2322,6 +2324,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
   host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 按版本和二进制摘要选用 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；authoring.rs 边算边写三级诚实隔离、冻结脚本副本与防误操作 PATH 提醒桩；artifacts.rs CheckpointReceipt 校验、原生 clonefile/reflink、attempt_artifact_refs 关联表与 ManagedScratch 人工精确清理；remote_ssh.rs 纯 Rust 静态 ~/.ssh/config 解析、源配置摘要锁、0600 最小 -F 配置、10 秒只读体检、跳板别名展开与 CLI 漂移诊断；remote_agent.rs 在测试中验证远端代理协议和 remote-inbox 复核，远端托管待实机联调；tests.rs / tests_m4b.rs / tests_m4c.rs 全套红队矩阵（R14–R20）
   workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
+  workspaces/writing_gate.rs # 综述作者逐节裁决、试写校准和起草方式私有台账；保存前独立复核大纲范围、项目纳排、逐节绑定的笔记与全文版本（R45，workspaces/writing_gate/tests.rs）
   projects/config_lock.rs   # 项目档案卡写锁（2026-12-15 自 projects.rs 外抽）：project_config_lock 进程互斥 + OS 文件锁；update_config_at 持锁读-改-写，lit_watch / 项目助手改设置 / 步骤技能 / 工作方式等档案卡写回统一走它，调用方不得已持锁
   projects/lifecycle.rs     # 项目目录只读预检 inspect_project_dir、带复制身份策略的登记 register_with_policy_at、身份核验重定位 relocate_project 与新建取消空目录清理 cleanup_empty_new_project_dir（R06 / V06A / V06B）
   projects/exit_transfer.rs # 项目退出状态预检、归档与恢复（归档可选暂停计划、恢复绝不自行重启付费计划）、三档受控复制（铸造新 id 并排除私密记录）、跨盘安全移动（写者与嵌套子项目门禁、复制-SHA256逐项校验-切登记-中断零丢源）及回收站失败零降级保护（R09 / V09A / V09B）

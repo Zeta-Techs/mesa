@@ -31,6 +31,7 @@ import type { GitCommitResultDto, GitFileDto, GitStatusDto } from "../types";
 import ImagePairView, { isImagePath } from "./ImagePairView";
 import { Checkbox, InlineNotice, LoadingRows, secondaryActionClass } from "./PageFrame";
 import ProjectFilePreview from "./ProjectFilePreview";
+import WritingDraftGatePanel from "./WritingDraftGatePanel";
 
 export interface UnmergedDto {
   merging: boolean;
@@ -416,6 +417,7 @@ export function DeliveryReviewPane({
   quotes,
   revealLine = null,
   revealNonce = 0,
+  writingDraft = null,
 }: {
   root: string;
   paths: readonly string[];
@@ -429,6 +431,7 @@ export function DeliveryReviewPane({
   /** 点击批注回到原文相应位置时的目标行号与触发计数 */
   revealLine?: number | null;
   revealNonce?: number;
+  writingDraft?: { id: string; projectRoot: string; isWindows: boolean; revision: number; onFeedback?: (text: string) => void } | null;
 }) {
   const [query, setQuery] = useState("");
   const [listOpen, setListOpen] = useState(true);
@@ -437,10 +440,12 @@ export function DeliveryReviewPane({
   const shown = needle
     ? paths.filter((path) => reviewFileChip(path).toLowerCase().includes(needle))
     : paths;
+  const writingPanel = writingDraft && <WritingDraftGatePanel key={writingDraft.id} worktreeRoot={root} {...writingDraft} />;
   if (!current) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-8 text-sm text-l4">
-        {empty}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {writingPanel}
+        <div className="flex flex-1 items-center justify-center px-8 text-sm text-l4">{empty}</div>
       </div>
     );
   }
@@ -490,6 +495,7 @@ export function DeliveryReviewPane({
         data-revealed-line={revealLine ?? ""}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overscroll-none"
       >
+        {writingPanel}
         <ReviewQuotesContext.Provider value={quotes ?? NO_QUOTES}>
           <ProjectFilePreview
             key={current}

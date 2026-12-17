@@ -441,7 +441,7 @@ pub(crate) fn compute_candidate_identity(
 
 // ===== 内置确定性独立核验器（不读 AI 可写的 .ccode/checks/） =====
 
-fn parse_bibtex_keys(bib_text: &str) -> (BTreeSet<String>, Vec<String>) {
+pub(crate) fn parse_bibtex_keys(bib_text: &str) -> (BTreeSet<String>, Vec<String>) {
     let mut keys = BTreeSet::new();
     let mut dupes = Vec::new();
     for line in bib_text.lines() {

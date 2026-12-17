@@ -609,6 +609,7 @@ const REVIEW_STEPS: ProjectStepDto[] = [
       "5. 用本步骤 run 脚本先渲 docx、再渲 PDF（环境检查、编号引用 YAML、产物登记按 {skill:quarto-render} 技能）。**初稿固定用编号制（方括号 [1]）渲，不要问用户要哪种引用格式**：YAML 写 `csl: citation.csl` 并放随包的 ieee.csl。引用格式到定稿步再问：沿用这份编号，或按目标期刊 / 学位规范更换。" + DRAFT_TYPEFACE + "PDF 若 lualatex 无日志空转，按技能停掉改 xelatex，不要空等。产物写入本工作区 output/（评审合并后进项目根）。\n" +
       "6. 交稿前自检：跑 ms_check.py 与 check_pdf_text.py（拦截孤立 `~` 约等号、表格未转义 `|`、列表前缺空行、`(@Key)` 漏方括号及 PDF 码位/图注撞页码）；打开 output/draft.pdf 第一页，必须能读出英文标题和段落；乱码、空心方框、目录页码变成字母 = 渲染失败，质量状态不得高于已生成待审，docx 仍交人审。引用键先对 references.bib，笔误键改正文不删句；材料名里的 @ 写成 \\@。正文数字若与笔记不符，按原文改稿并回写该笔记，记入 section-status.md。图裁不到就改成「见 [@键] Fig.n」，禁止用「待绘制」充产出。下标用 ΔG~H\\*~、η~10~（约等于用 `≈` 不用 `~`）；交叉引用只写 @tbl- / @fig- / @sec-，不加 Table、不手写章节号。正文不得留 G1/任务编号、内部清单号。作者「待补」写进验收摘要等人填，不假装齐套。\n" +
       DRAFT_ORDER +
+      "第一轮先做试写：当前工作区若没有试写校准，只在 manuscript/draft.md 写最能检验论证方式且有足够全文支撑的一节。正文一级章标题用学术英文，末尾保留 sections.json 对应的 Quarto 锚点，如 {#sec-s1}，把标题与大纲的 S1 对齐。明确标待作者校准，在「稿件 → 试写校准与统稿」交作者核对并停轮。完整初稿和收尾要求在作者发回起草安排后继续，只推进点名章节；作者选批量时，分节保留候选后再统稿。只改表达表示论断范围已确认，写法待调整；材料换版或补入新材料时只重核受影响的章节。候选只写当前工作区。\n" +
       SECTION_STATUS +
       LIBRARY_SYNC_AT_DRAFT +
       "完成标准：manuscript/draft.md 覆盖大纲全部章节；引用键全部可在 references.bib 中解析；扩写能回溯到笔记或原文；不以词数判定完成。用图计划里每一条「自绘」有 figures/figN/、「重绘」有 figures/figN.* 与配对 .csv 且正文插了图；每一条「拼」要么有 figures/figN.png 且正文插了这张图，要么已改成「见 [@键] Fig.n」并在 figures/README.md 写明原因；正文不得出现「待绘制」。PDF 首页可读或已如实报渲染失败；人尚未审阅初稿前不得进入润色。\n" +

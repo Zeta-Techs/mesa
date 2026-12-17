@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 882 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 884 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -882,6 +882,8 @@ export type MesaCommandName =
   | "write_task_draft"
   | "write_watch_skill_draft"
   | "write_workspace_task_md"
+  | "writing_draft_gate_read"
+  | "writing_draft_gate_save"
   | "zotero_import"
   | "zotero_inspect"
   | "zotero_open_import"
