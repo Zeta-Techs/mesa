@@ -180,7 +180,7 @@ pub struct ReviewAssociationLookupQueryDto {
     pub proposal_id: Option<String>,
 }
 
-fn blocked_outcome(
+pub(super) fn blocked_outcome(
     code: &str,
     message: impl Into<String>,
     material_diffs: Vec<ReviewMaterialDiffDto>,
@@ -208,7 +208,7 @@ fn normalize_source(raw: &str) -> &'static str {
     }
 }
 
-fn sanitize_rel_material_path(raw: &str) -> Result<String, String> {
+pub(super) fn sanitize_rel_material_path(raw: &str) -> Result<String, String> {
     let norm = raw.trim().replace('\\', "/");
     let clean = norm.trim_start_matches("./").trim();
     if clean.is_empty() {

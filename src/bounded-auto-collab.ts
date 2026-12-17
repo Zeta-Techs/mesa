@@ -3,6 +3,7 @@
  * 前端只负责展示可解释状态和派发前快速预检，Rust `desk_broker/auto_collab.rs`
  * 是最终裁决。任何暂停结果都不会写正式文件，也不会静默换连接或重试计费请求。
  */
+import type { ReviewMaterialVersionDto } from "./review-launch-guard";
 
 export const COLLABORATION_MODES = ["manual", "suggest", "bounded_auto"] as const;
 export type CollaborationMode = (typeof COLLABORATION_MODES)[number];
@@ -65,11 +66,31 @@ export interface BoundedAutoActivity {
   activityId: string;
   authorizationId: string;
   source: string;
-  state: "queued" | "running" | "paused" | "revoked" | "stopped" | "completed";
+  state: "queued" | "running" | "paused" | "revoked" | "stopped" | "stop_requested" | "completed" | "pending_verify";
   dispatchedCalls: number;
   requestedCalls: number;
   stopRequested: boolean;
   revoked: boolean;
+}
+
+export interface ProjectAutoCollabState {
+  mode: CollaborationMode;
+  authorization: (BoundedAutoAuthorization & {
+    usedCalls: number;
+    spentUsd: number;
+    reservedUsd: number;
+    revoked: boolean;
+    materials: ReviewMaterialVersionDto[];
+  }) | null;
+  activities: (BoundedAutoActivity & {
+    proposalId: string;
+    reviewId: string;
+    message: string | null;
+  })[];
+}
+
+export function autoCollabMaterialKey(material: ReviewMaterialVersionDto): string {
+  return `${material.path} | ${material.range ?? ""} | ${material.approvedSha256 ?? ""}`;
 }
 
 export function collaborationModeLabel(mode: CollaborationMode | string): string {
@@ -121,6 +142,11 @@ function isValidBudget(value: number | null | undefined, allOfficial: boolean): 
   );
 }
 
+function parseRfc3339(value: string): number {
+  const text = value.trim();
+  return /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/.test(text) ? Date.parse(text) : NaN;
+}
+
 /** 与 Rust 权威判定同口径的前端派发前预检。 */
 export function evaluateBoundedAutoDispatch(
   input: BoundedAutoDispatchInput,
@@ -149,11 +175,11 @@ export function evaluateBoundedAutoDispatch(
   const requestedSeats = unique(input.requestedSeats);
   const allowedMaterials = new Set(unique(auth?.readableMaterials ?? []));
   const requestedMaterials = unique(input.requestedMaterials);
-  const connections = (auth?.connections ?? []).filter((c) => selectedSeats.includes(c.seatId.trim()));
+  const connections = auth?.connections ?? [];
   const dispatchConnections = requestedSeats
     .map((seatId) => connections.find((connection) => connection.seatId.trim() === seatId))
     .filter((connection): connection is BoundedAutoConnection => Boolean(connection));
-  const fixedProfiles = new Set(connections.map((c) => c.profileId.trim()).filter(Boolean));
+  const fixedProfiles = new Set(dispatchConnections.map((c) => c.profileId.trim()).filter(Boolean));
   const requestedProfiles = new Set(unique(input.requestedProfileIds));
   const remainingCalls = Math.max(0, Math.floor((auth?.maxCalls ?? 0) - (input.usedCalls ?? 0)));
   const remainingRounds = Math.max(0, Math.floor((auth?.maxRounds ?? 0) - Math.max(0, input.requestedRound - 1)));
@@ -163,6 +189,7 @@ export function evaluateBoundedAutoDispatch(
     !auth.authorizationId.trim() ||
     selectedSeats.length === 0 ||
     connections.length !== selectedSeats.length ||
+    selectedSeats.some((id) => connections.filter((c) => id === c.seatId.trim()).length !== 1) ||
     connections.some((c) => !c.profileId.trim() || !c.agentId.trim() || !c.model.trim()) ||
     allowedMaterials.size === 0 ||
     !Number.isInteger(auth.maxCalls) ||
@@ -176,15 +203,15 @@ export function evaluateBoundedAutoDispatch(
     return pause(
       input,
       "authorization_incomplete",
-      "受限自动缺少完整七要素授权单，已退回建议确认",
+      auth ? "受限自动授权未完整绑定对象、固定连接、材料范围、次数、预算、到期时间或用途，已退回建议确认" : "受限自动缺少完整七要素授权单，已退回建议确认",
       source,
       remainingCalls,
       remainingRounds,
     );
   }
 
-  const now = Date.parse(input.now);
-  const expires = Date.parse(auth.expiresAt);
+  const now = parseRfc3339(input.now);
+  const expires = parseRfc3339(auth.expiresAt);
   if (!Number.isFinite(now) || !Number.isFinite(expires) || expires <= now) {
     return pause(input, "authorization_expired", "授权已到期或无法核验，已暂停自动派发", source, remainingCalls, remainingRounds);
   }
@@ -209,13 +236,13 @@ export function evaluateBoundedAutoDispatch(
   if (!Number.isInteger(input.requestedRound) || input.requestedRound < 1 || input.requestedRound > auth.maxRounds) {
     return pause(input, "round_limit_exceeded", "请求轮次超出授权上限，已暂停并退回建议确认", source, remainingCalls, remainingRounds);
   }
-  if (!Number.isInteger(input.requestedCalls) || input.requestedCalls <= 0 || input.requestedCalls > remainingCalls) {
+  if (input.requestedCalls !== dispatchConnections.length || input.requestedCalls > remainingCalls) {
     return pause(input, "call_limit_exceeded", "请求调用次数超出剩余额度，已暂停并退回建议确认", source, remainingCalls, remainingRounds);
   }
 
-  const unknown = dispatchConnections
-    .filter((c) => !c.official && c.quotedUsdPerCall == null)
-    .map((c) => `${c.profileId.trim()}（${c.model.trim()}）`);
+  const unknown = unique(dispatchConnections
+    .filter((c) => !c.official && !(typeof c.quotedUsdPerCall === "number" && Number.isFinite(c.quotedUsdPerCall) && c.quotedUsdPerCall > 0))
+    .map((c) => `${c.profileId.trim()}（${c.model.trim()}）`));
   if (unknown.length > 0) {
     return pause(
       input,
@@ -227,10 +254,7 @@ export function evaluateBoundedAutoDispatch(
       unknown,
     );
   }
-  const estimated = Array.from({ length: input.requestedCalls }, (_, index) => {
-    const connection = dispatchConnections[index % dispatchConnections.length];
-    return connection && !connection.official ? (connection.quotedUsdPerCall ?? 0) : 0;
-  }).reduce((sum, cost) => sum + cost, 0);
+  const estimated = dispatchConnections.reduce((sum, connection) => sum + (connection.official ? 0 : (connection.quotedUsdPerCall ?? 0)), 0);
   const spent = input.spentUsd ?? 0;
   if (!Number.isFinite(spent) || spent < 0 || spent + estimated > (auth.budgetUsd ?? 0) + 1e-9) {
     return pause(input, "budget_exceeded", "预计花费将超过授权硬上限，已暂停且不重试计费请求", source, remainingCalls, remainingRounds);
@@ -240,7 +264,7 @@ export function evaluateBoundedAutoDispatch(
     allowed: true,
     paused: false,
     code: "bounded_auto_allowed",
-    message: `已按授权单 ${auth.authorizationId.trim()} 派发 ${input.requestedCalls} 次调用，授权来源：${source}，剩余 ${remainingCalls - input.requestedCalls} 次调用 / ${remainingRounds} 轮`,
+    message: `授权单 ${auth.authorizationId.trim()} 可放行 ${input.requestedCalls} 次调用，授权来源：${source}，放行后剩余 ${remainingCalls - input.requestedCalls} 次调用 / ${remainingRounds} 轮`,
     authorizationSource: source,
     remainingCalls: remainingCalls - input.requestedCalls,
     remainingRounds,
@@ -253,22 +277,5 @@ export function evaluateBoundedAutoDispatch(
 
 export function listActiveBoundedAutoActivities(entries: readonly BoundedAutoActivity[]): BoundedAutoActivity[] {
   return entries.filter((entry) => ["queued", "running", "paused"].includes(entry.state));
-}
-
-export function revokeBoundedAutoActivity(entries: BoundedAutoActivity[], activityId: string): boolean {
-  const entry = entries.find((item) => item.activityId === activityId);
-  if (!entry) return false;
-  entry.revoked = true;
-  entry.stopRequested = true;
-  entry.state = "revoked";
-  return true;
-}
-
-export function stopBoundedAutoActivity(entries: BoundedAutoActivity[], activityId: string): boolean {
-  const entry = entries.find((item) => item.activityId === activityId);
-  if (!entry) return false;
-  entry.stopRequested = true;
-  if (entry.state !== "completed") entry.state = "stopped";
-  return true;
 }
 

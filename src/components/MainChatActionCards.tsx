@@ -20,11 +20,7 @@ import {
   sharedMainChatReviewProposalGate,
   type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
-import {
-  buildReviewLaunchApprovalFromProposal,
-  claimAndPrepareIndependentReviewLaunch,
-} from "../review-launch-guard";
-import { evaluateBoundedAutoDispatch, type CollaborationMode } from "../bounded-auto-collab";
+import { buildIndependentReviewSeed, publishIndependentReviewSeed } from "../independent-review-seed";
 import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
@@ -69,6 +65,8 @@ import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import MainChatReviewProposalCard from "./MainChatReviewProposalCard";
+import ProjectAutoCollabPanel, { useProjectAutoCollab } from "./ProjectAutoCollabPanel";
+import { isIndependentReviewProposal, useMainChatAutoCollab } from "./useMainChatAutoCollab";
 import ScheduleDraftCard from "./ScheduleDraftCard";
 import {
   primaryActionClass,
@@ -111,7 +109,6 @@ export default function MainChatActionCards({
   onActiveChange?: (hasCards: boolean) => void;
 }) {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
-  const profiles = useAppStore((s) => s.profiles);
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const helpRefreshTick = useAppStore((s) => s.helpRefreshTick);
   const humanTasksTick = useAppStore((s) => s.humanTasksTick);
@@ -134,8 +131,11 @@ export default function MainChatActionCards({
   const [busyCardIds, setBusyCardIds] = useState<Set<string>>(() => new Set());
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [intentDismissTick, setIntentDismissTick] = useState(0);
+  const [expandedManualCard, setExpandedManualCard] = useState<string | null>(null);
 
-  const researchRoot = researchProject?.path ?? null;
+  const researchRoot = cwd && researchProject && samePath(researchProject.path, cwd, IS_WINDOWS) ? researchProject.path : null;
+  const collaboration = useProjectAutoCollab(active ? researchRoot : null);
+  const conversationId = tabId ?? effectiveReuseKey ?? "main";
   const currentRootRef = useRef<string | null>(null);
   currentRootRef.current = researchRoot;
   const loadSeqRef = useRef(0);
@@ -191,6 +191,7 @@ export default function MainChatActionCards({
   useEffect(() => {
     setCardErrors({});
     setBusyCardIds(new Set());
+    setExpandedManualCard(null);
   }, [projectKey]);
 
   useEffect(() => {
@@ -313,19 +314,21 @@ export default function MainChatActionCards({
   );
 
   const visibleCards = useMemo(() => {
-    const convId = tabId ?? effectiveReuseKey ?? "main";
     return cards.filter((card) => {
-      const isCollabReview =
-        card.kind === "collaborate" &&
-        card.rawKind !== "propose_expert" &&
-        card.validationStatus === "valid" &&
-        card.executionState === "pending";
-      if (!isCollabReview) return true;
+      if (!isIndependentReviewProposal(card)) return true;
       if (generating || userBlocksAutoReviewCard) return false;
-      const draft = buildReviewProposalFromActionCard(card, convId);
-      return !sharedMainChatReviewProposalGate.isSuppressed(draft);
+      const draft = buildReviewProposalFromActionCard(card, conversationId);
+      return !collaboration?.state?.activities.some((activity) => activity.proposalId === card.cardId) &&
+        !sharedMainChatReviewProposalGate.isSuppressed(draft);
     });
-  }, [cards, tabId, effectiveReuseKey, generating, userBlocksAutoReviewCard]);
+  }, [cards, conversationId, generating, userBlocksAutoReviewCard, collaboration?.state]);
+
+  const pauseAutoCollab = useCallback((cardId: string, message: string) => {
+    setCardErrors((prev) => ({ ...prev, [cardId]: message }));
+  }, []);
+  useMainChatAutoCollab({ projectRoot: researchRoot, conversationId, cards: visibleCards,
+    state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard,
+    onPause: pauseAutoCollab });
 
   useEffect(() => {
     onActiveChange?.(visibleCards.length > 0 || Boolean(userScheduleIntent) || kickoffFlowOpen);
@@ -716,7 +719,8 @@ export default function MainChatActionCards({
     return null;
   }
 
-  if (visibleCards.length === 0 && !userScheduleIntent) {
+  const hasAutoCollabActivity = Boolean(collaboration?.state?.activities.length);
+  if (visibleCards.length === 0 && !userScheduleIntent && !hasAutoCollabActivity) {
     return <KickoffHost controller={kickoff} />;
   }
 
@@ -728,6 +732,9 @@ export default function MainChatActionCards({
         className="relative z-10 shrink-0 border-b border-hairline bg-surface/65 px-4 py-2"
       >
         <div className="ccode-chat-column mx-auto flex w-full flex-col gap-2">
+          {(hasAutoCollabActivity || visibleCards.some(isIndependentReviewProposal)) && (
+            <ProjectAutoCollabPanel key={researchRoot} projectRoot={researchRoot} snapshot={collaboration} />
+          )}
           {userScheduleIntent && (
             <ScheduleDraftCard
               key={userScheduleIntent.draft.draftKey}
@@ -760,133 +767,55 @@ export default function MainChatActionCards({
                 />
               );
             }
-            if (
-              card.kind === "collaborate" &&
-              card.rawKind !== "propose_expert" &&
-              card.validationStatus === "valid" &&
-              card.executionState === "pending"
-            ) {
+            if (isIndependentReviewProposal(card)) {
+              const mode = collaboration?.state?.mode ?? "manual";
+              if (mode === "manual" && expandedManualCard !== card.cardId &&
+                buildReviewProposalFromActionCard(card, conversationId).provenance !== "user_explicit") {
+                return <button key={card.cardId} type="button" aria-label="需要时可发起独立复核"
+                  className={`${quietActionClass} self-start`} onClick={() => setExpandedManualCard(card.cardId)}>需要时可发起独立复核</button>;
+              }
               return (
                 <MainChatReviewProposalCard
                   key={card.cardId}
                   card={card}
-                  conversationId={tabId ?? effectiveReuseKey ?? "main"}
+                  conversationId={conversationId}
+                  projectRoot={researchRoot}
+                  collaborationMode={mode}
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
-                  onConfirm={(editedProposal: EditableReviewProposalState & { collaborationMode?: CollaborationMode }) => {
-                    if (!researchRoot) return;
-                    const collaborationMode = editedProposal.collaborationMode ?? "suggest";
-                    if (collaborationMode === "bounded_auto") {
-                      const autoDecision = evaluateBoundedAutoDispatch({
-                        mode: collaborationMode,
-                        authorization: {
-                          authorizationId: `${editedProposal.proposalId}-r${editedProposal.revision}`,
-                          selectedSeats: editedProposal.seats.map((seat) => seat.id),
-                          connections: editedProposal.seats.map((seat) => {
-                            const profile = profiles.find((candidate) => candidate.id === seat.profileId);
-                            const official = profile?.accountType === "official";
-                            return {
-                              seatId: seat.id,
-                              profileId: seat.profileId,
-                              agentId: seat.agentId,
-                              model: seat.model,
-                              official,
-                              quotedUsdPerCall: official ? null : seat.estimatedCallUsd,
-                            };
-                          }),
-                          readableMaterials: editedProposal.materials.filter((m) => m.selected).map((m) => m.path),
-                          maxCalls: editedProposal.costSummary.maxCalls,
-                          maxRounds: 1 + editedProposal.crossRounds,
-                          budgetUsd: editedProposal.seats.every(
-                            (seat) => profiles.find((candidate) => candidate.id === seat.profileId)?.accountType === "official",
-                          )
-                            ? 0
-                            : editedProposal.costSummary.unknownSeatCount === 0
-                              ? editedProposal.costSummary.knownUsdTotal
-                              : null,
-                          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-                          allowedPurpose: editedProposal.question,
-                          source: editedProposal.provenanceLabel,
-                        },
-                        requestedSeats: editedProposal.seats.map((seat) => seat.id),
-                        requestedMaterials: editedProposal.materials.filter((m) => m.selected).map((m) => m.path),
-                        requestedProfileIds: editedProposal.seats.map((seat) => seat.profileId),
-                        requestedCalls: editedProposal.seats.length,
-                        requestedRound: 1,
-                        purpose: editedProposal.question,
-                        now: new Date().toISOString(),
+                  onConfirm={(proposal: EditableReviewProposalState) => {
+                    setBusyCardIds((prev) => new Set(prev).add(card.cardId));
+                    setCardErrors((prev) => ({ ...prev, [card.cardId]: "" }));
+                    void coalesceMainChatActionExecution(card.idempotencyKey || card.cardId, async () => {
+                      const prep = await invoke<PrepareActionExecutionDto>("prepare_main_chat_action_execution", {
+                        projectRoot: researchRoot, cardId: card.cardId,
                       });
-                      if (autoDecision.paused) {
-                        setCardErrors((prev) => ({ ...prev, [card.cardId]: autoDecision.message }));
+                      if (prep.status !== "ready") {
+                        await reloadCards();
                         return;
                       }
-                    }
-                    const approval = buildReviewLaunchApprovalFromProposal(editedProposal, {
-                      projectRoot: researchRoot,
-                      source: "desktop",
-                      targetStep: card.targetStepName ?? null,
-                    });
-                    setBusyCardIds((prev) => new Set(prev).add(card.cardId));
-                    setCardErrors((prev) => {
-                      const next = { ...prev };
-                      delete next[card.cardId];
-                      return next;
-                    });
-                    void claimAndPrepareIndependentReviewLaunch(approval)
-                      .then((outcome) => {
-                        if (outcome.blocked) {
-                          const diffHint =
-                            outcome.materialDiffs.length > 0
-                              ? `（${outcome.materialDiffs
-                                  .map((d) => `${d.path}: ${d.approvedVersion} → ${d.currentVersion}`)
-                                  .join("；")}）`
-                              : "";
-                          setCardErrors((prev) => ({
-                            ...prev,
-                            [card.cardId]: `${outcome.message}${diffHint}`,
-                          }));
-                          return;
-                        }
-                        if (!outcome.acquired && outcome.code === "already_claimed") {
-                          void reloadCards();
-                          return;
-                        }
-                        const selectedMaterials = editedProposal.materials
-                          .filter((m) => m.selected)
-                          .map((m) => m.path)
-                          .filter(Boolean);
-                        const updatedCard: MainChatActionCardDto = {
-                          ...card,
-                          proposedChanges: editedProposal.question,
-                          payload: {
-                            ...(card.payload ?? {}),
-                            collaborationMode,
-                            revision: editedProposal.revision,
-                            seats: editedProposal.seats,
-                            materials: selectedMaterials,
-                            access: editedProposal.accessScope,
-                            operationId: outcome.association?.operationId ?? null,
-                            reviewId: outcome.association?.reviewId ?? null,
-                          },
-                        };
-                        return handleExecuteCard(updatedCard);
-                      })
-                      .catch((err) => {
-                        setCardErrors((prev) => ({
-                          ...prev,
-                          [card.cardId]: err instanceof Error ? err.message : String(err),
-                        }));
-                      })
-                      .finally(() => {
-                        if (!unmountedRef.current) {
-                          setBusyCardIds((prev) => {
-                            const next = new Set(prev);
-                            next.delete(card.cardId);
-                            return next;
-                          });
-                        }
+                      if (currentRootRef.current !== researchRoot) return;
+                      const seed = buildIndependentReviewSeed({
+                        projectRoot: researchRoot,
+                        question: proposal.question,
+                        materials: proposal.materials.filter((material) => material.selected).map(({ path, range }) => ({ path, range })),
+                        step: card.targetStepName ?? null,
+                        isWindows: IS_WINDOWS,
                       });
+                      publishIndependentReviewSeed({ ...seed, reviewers: proposal.seats.filter((seat) => seat.profileId && seat.model),
+                        defaultCrossRounds: proposal.crossRounds });
+                    }).catch((error) => {
+                      if (currentRootRef.current === researchRoot) pauseAutoCollab(card.cardId, String(error));
+                    }).finally(() => {
+                      if (currentRootRef.current === researchRoot && !unmountedRef.current) {
+                        setBusyCardIds((prev) => {
+                          const next = new Set(prev);
+                          next.delete(card.cardId);
+                          return next;
+                        });
+                      }
+                    });
                   }}
                 />
               );

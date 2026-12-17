@@ -41,6 +41,7 @@ export interface IndependentReviewLaunchSeed {
   sharedFiles: string[];
   step: string | null;
   defaultCrossRounds: number;
+  reviewers?: readonly import("./independent-review.ts").PickedReviewerDraft[];
   nonce: number;
 }
 

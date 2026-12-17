@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 875 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 880 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -221,6 +221,7 @@ export type MesaCommandName =
   | "ensure_schedule_skill_distributed"
   | "ensure_scratch_dir"
   | "ensure_watch_subscriptions_file"
+  | "evaluate_and_record_auto_collab_dispatch"
   | "existing_files"
   | "experts_builtin_catalog"
   | "experts_delete"
@@ -294,6 +295,7 @@ export type MesaCommandName =
   | "get_agent_instructions"
   | "get_app_log"
   | "get_project_agent_binding"
+  | "get_project_auto_collab_state"
   | "get_project_default_presets"
   | "get_session_conversation_page"
   | "get_session_conversation_rest"
@@ -679,6 +681,7 @@ export type MesaCommandName =
   | "reviewer_run"
   | "reviewer_scan_figure_permits"
   | "reviewer_set_auto"
+  | "revoke_or_stop_auto_collab_activity"
   | "rework_chain_claim"
   | "rework_chain_release"
   | "rework_chain_skip"
@@ -701,6 +704,7 @@ export type MesaCommandName =
   | "run_open_custom"
   | "run_schedule_now"
   | "save_agent_instruction"
+  | "save_bounded_auto_authorization"
   | "save_clipboard_image"
   | "save_connection_instruction"
   | "save_custom_runtime"
@@ -752,6 +756,7 @@ export type MesaCommandName =
   | "set_pipeline_opt_out"
   | "set_project_agent_binding"
   | "set_project_archived"
+  | "set_project_collaboration_mode"
   | "set_project_default_agent"
   | "set_project_default_preset"
   | "set_project_default_profile"

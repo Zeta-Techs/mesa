@@ -113,6 +113,7 @@ const compiledBundle = await build({
       export { createRoot } from "react-dom/client";
       export { useAppStore } from "./src/store";
       export { default as ChatSurface } from "./src/components/ChatSurface";
+      export { default as MainChatActionCards } from "./src/components/MainChatActionCards";
       export { default as KickoffHost } from "./src/components/KickoffHost";
       export { triggerMainChatActionCardsRefresh } from "./src/main-chat-actions";
       export { loadProjectContextPack } from "./src/project-context-load";
@@ -281,6 +282,7 @@ function mountUiHarness(
     useEffect: mod.exports.useEffect,
     useAppStore: mod.exports.useAppStore,
     ChatSurface: mod.exports.ChatSurface,
+    MainChatActionCards: mod.exports.MainChatActionCards,
     KickoffHost: mod.exports.KickoffHost,
     useStepKickoff: mod.exports.useStepKickoff,
     kickoffUnstartedStepFromGroup: mod.exports.kickoffUnstartedStepFromGroup,
@@ -574,6 +576,66 @@ test("A31（询问进度部分）：科研主对话上下文包附带权威项�
 // ============================================================================
 // 3. A32 UI 验收：伪造操作卡无效、白名单拒绝说明卡、合法启动防连点、过期卡只读打开当前状态
 // ============================================================================
+
+test("R53 手动模式折叠相同建议，活动停止向 Rust 提交活动身份", async () => {
+  const projectRoot = join(tmpdir(), "mesa-r53-ui");
+  const store = {
+    mode: "manual",
+    authorization: null,
+    activities: [{ activityId: "active-53", proposalId: "earlier", reviewId: "review-53", source: "项目授权",
+      state: "running", dispatchedCalls: 1, requestedCalls: 2, stopRequested: false, revoked: false }],
+  };
+  const card = {
+    cardId: "mca-r53-ui", rawKind: "collaborate", kind: "collaborate", projectRef: projectRoot,
+    executionState: "pending", validationStatus: "valid", idempotencyKey: "op-r53-ui",
+    title: "核查两份材料", proposedChanges: "核对实验条件", round: 1, targetRef: "outline.md",
+  };
+  const changes: { cmd: string; args: Record<string, unknown> }[] = [];
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "list_projects") return [{ name: "R53", path: projectRoot, workMode: "research" }];
+    if (cmd === "list_main_chat_action_cards") return [card];
+    if (cmd === "get_project_auto_collab_state") return structuredClone(store);
+    if (cmd === "revoke_or_stop_auto_collab_activity") {
+      changes.push({ cmd, args });
+      store.activities[0]!.state = "stop_requested";
+      return structuredClone(store);
+    }
+    if (cmd === "set_project_collaboration_mode") {
+      changes.push({ cmd, args });
+      store.mode = String(args.mode);
+      return structuredClone(store);
+    }
+    if (cmd === "evaluate_and_record_auto_collab_dispatch") changes.push({ cmd, args });
+    return null;
+  });
+  try {
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, tabId: "main-r53", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"),
+    })));
+    await ui.flush();
+    assert.equal(ui.host.querySelector("[data-review-proposal-card]"), null);
+    const expand = ui.host.querySelector<HTMLButtonElement>('button[aria-label="需要时可发起独立复核"]');
+    assert.ok(expand);
+    await ui.act(async () => expand.click());
+    assert.match(ui.host.querySelector("[data-review-proposal-card]")!.textContent!, /核对实验条件/);
+    const stop = ui.host.querySelector<HTMLButtonElement>('button[aria-label="停止本次协作"]');
+    assert.ok(stop);
+    await ui.act(async () => stop.click());
+    await ui.flush();
+    assert.deepEqual(changes, [{ cmd: "revoke_or_stop_auto_collab_activity", args: { projectRoot, revoke: false, activityId: "active-53" } }]);
+    const select = ui.host.querySelector<HTMLSelectElement>('select[aria-label="项目协作模式"]')!;
+    await ui.act(async () => {
+      select.value = "suggest";
+      select.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
+    });
+    await ui.flush();
+    assert.equal(store.mode, "suggest");
+    assert.equal(ui.host.querySelector("[data-review-proposal-card]")?.getAttribute("data-collaboration-mode"), "suggest");
+    assert.equal(changes.length, 2);
+  } finally {
+    await ui.cleanup();
+  }
+});
 
 test("A32：模型伪造删除卡仅作普通文字且 0 次写删；通道越权提议出不代办说明卡；合法启动精读卡点击走 T09 开工宿主 1 次（连点亦 1 次）；过期卡只打开当前状态不执行旧动作", async () => {
   const tmpRoot = mkdtempSync(join(tmpdir(), "mesa-t14a-a32-"));

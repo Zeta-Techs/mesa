@@ -2036,6 +2036,15 @@ pub(crate) fn events_cost_usd(events: &[UsageEvent]) -> Option<f64> {
     Some(total)
 }
 
+pub(crate) fn bounded_text_request_cost_usd(model: &str, input_bytes: usize, max_output_tokens: u64) -> Option<f64> {
+    let path = crate::dirs::config_dir().map(|d| d.join("ccode").join("pricing.json"));
+    let price = full_price_of(model, &load_pricing(path.as_deref()))?;
+    // UTF-8 字节上界加协议封装余量，输入按最贵的缓存口径预留。
+    let input_price = price.input.max(price.cache_read).max(price.cache_write).max(price.cache_write_1h);
+    let amount = ((input_bytes as f64 + 256.0) * input_price + max_output_tokens as f64 * price.output) / 1_000_000.0;
+    (amount.is_finite() && amount > 0.0).then_some(amount)
+}
+
 /// 缓存读相对「按输入全价」省下的钱（默认缓存读 1 折，省 9 折；自定义了缓存读价按差价）。无定价或 0 读则 None。
 fn cache_savings_usd(model: &str, cache_read: u64, chain: &PriceChain) -> Option<f64> {
     if cache_read == 0 {

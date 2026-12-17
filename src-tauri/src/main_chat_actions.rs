@@ -955,7 +955,7 @@ pub(crate) fn record_main_chat_action_outcome_at(
             .cloned()
             .ok_or_else(|| "未找到对应的受控操作卡".to_string())?;
         let validated = validate_main_chat_proposal_at(root, &raw, &state);
-        if validated.execution_state == "executed" {
+        if matches!(validated.execution_state.as_str(), "executed" | "dismissed") {
             return Ok((validated, None));
         }
         if validated.validation_status != "valid" {
@@ -997,13 +997,15 @@ pub(crate) fn record_main_chat_action_outcome_at(
 }
 
 pub(crate) fn dismiss_main_chat_action_card_at(root: &Path, card_id: &str) -> Result<(), String> {
-    let _guard = crate::projects::project_config_lock(root)?;
-    let mut state = read_state_file_at(root);
-    state.card_states.insert(
-        card_id.trim().to_string(),
-        CardExecutionRecord { state: "dismissed".into(), result: None, updated_at: sessions::now_iso() },
-    );
-    write_state_file_at(root, &state)
+    crate::desk_broker::auto_collab::stop_for_dismissed_proposal(root, card_id.trim(), || {
+        let _guard = crate::projects::project_config_lock(root)?;
+        let mut state = read_state_file_at(root);
+        state.card_states.insert(
+            card_id.trim().to_string(),
+            CardExecutionRecord { state: "dismissed".into(), result: None, updated_at: sessions::now_iso() },
+        );
+        write_state_file_at(root, &state)
+    })
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {

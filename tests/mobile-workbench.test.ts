@@ -29,7 +29,6 @@ import {
 } from "../src/mobile-workbench.ts";
 import {
   listActiveBoundedAutoActivities,
-  stopBoundedAutoActivity,
   type BoundedAutoActivity,
 } from "../src/bounded-auto-collab.ts";
 
@@ -61,7 +60,7 @@ function makeTs(patch: Partial<TailscaleInfoDto> = {}): TailscaleInfoDto {
   };
 }
 
-test("受限自动活动列表只展示在途项，停止请求保留已派发次数", () => {
+test("受限自动活动列表只将进行中的记录列为可操作", () => {
   const entries: BoundedAutoActivity[] = [
     {
       activityId: "a1",
@@ -85,9 +84,6 @@ test("受限自动活动列表只展示在途项，停止请求保留已派发�
     },
   ];
   assert.deepEqual(listActiveBoundedAutoActivities(entries).map((entry) => entry.activityId), ["a1"]);
-  assert.equal(stopBoundedAutoActivity(entries, "a1"), true);
-  assert.equal(entries[0]!.state, "stopped");
-  assert.equal(entries[0]!.dispatchedCalls, 1);
 });
 
 test("tailscaleServeCommand 始终显式指定 127.0.0.1 回环与安全端口", () => {

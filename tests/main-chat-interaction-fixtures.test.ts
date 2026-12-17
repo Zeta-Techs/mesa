@@ -29,10 +29,22 @@ import {
 } from "../src/review-return-routing.ts";
 import {
   evaluateBoundedAutoDispatch,
-  revokeBoundedAutoActivity,
-  type BoundedAutoActivity,
   type BoundedAutoAuthorization,
+  type BoundedAutoDispatchInput,
+  type BoundedAutoDispatchDecision,
 } from "../src/bounded-auto-collab.ts";
+
+test("R53 客户端与 Rust 共读夹具逐字段对账", () => {
+  const cases = JSON.parse(readFileSync(new URL("./fixtures/bounded-auto-collab.json", import.meta.url), "utf8")) as {
+    id: string;
+    input: BoundedAutoDispatchInput;
+    expected: BoundedAutoDispatchDecision;
+  }[];
+  assert.ok(cases.length >= 10);
+  for (const { id, input, expected } of cases) {
+    assert.deepEqual(evaluateBoundedAutoDispatch(input), expected, id);
+  }
+});
 
 const capabilityBundle = await build({
   stdin: {
@@ -978,21 +990,6 @@ test("I20（R53 / V53B）：撤销并停止只阻断尚未发出的第二席，�
   assert.equal(result.code, "authorization_revoked");
   assert.equal(result.extraExpertCalls, 1);
   assert.equal(result.formalWrites, fixture.expected.formalWrites);
-  const activities: BoundedAutoActivity[] = [
-    {
-      activityId: "activity-r53",
-      authorizationId: "auth-r53",
-      source: "主对话建议卡",
-      state: "running",
-      dispatchedCalls: 1,
-      requestedCalls: 2,
-      stopRequested: false,
-      revoked: false,
-    },
-  ];
-  assert.equal(revokeBoundedAutoActivity(activities, "activity-r53"), true);
-  assert.equal(activities[0]!.dispatchedCalls, 1);
-  assert.equal(activities[0]!.state, "revoked");
 });
 
 test("R53 返工：费用按实际轮转席位逐次累加，全官方订阅允许零边际预算", () => {

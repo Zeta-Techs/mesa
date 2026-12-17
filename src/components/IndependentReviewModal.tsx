@@ -253,6 +253,12 @@ export default function IndependentReviewModal({
     if (launchSeed?.question) {
       setQuestion(launchSeed.question);
     }
+    const [seedA, seedB] = launchSeed?.reviewers ?? [];
+    if (launchSeed && seedA && seedB) {
+      setReviewerA(seedA);
+      setReviewerB(seedB);
+      setMaxRounds(1 + launchSeed.defaultCrossRounds);
+    }
 
     let alive = true;
     if (projectRoot && projectRoot !== "~") {

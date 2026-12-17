@@ -8,6 +8,7 @@ import AcceptanceLogList from "./AcceptanceLogList";
 import ProjectInjectionPanel from "./ProjectInjectionPanel";
 import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import ProjectRulesPanel from "./ProjectRulesPanel";
+import ProjectAutoCollabPanel, { useProjectAutoCollab } from "./ProjectAutoCollabPanel";
 import { confirmDialog } from "./ConfirmDialog";
 import {
   ProjectExitManageActions,
@@ -833,6 +834,7 @@ export default function ProjectSettingsDrawer({
   const [liveName, setLiveName] = useState(projectName);
   const [activeMode, setActiveMode] = useState<WorkMode>(() => normalizeWorkMode(workMode));
   const kind = useAppStore((s) => s.projectKinds[pathKey(projectPath, IS_WINDOWS)]);
+  const collaboration = useProjectAutoCollab(open ? projectPath : null);
   const [team, setTeam] = useState<TeamChoice>(() => teamOfKind(kind, workMode));
 
   useEffect(() => {
@@ -889,6 +891,7 @@ export default function ProjectSettingsDrawer({
         onSaved={onSaved}
         onError={onError}
       />
+      {open && <ProjectAutoCollabPanel key={projectPath} projectRoot={projectPath} snapshot={collaboration} />}
       {children}
       <SettingsRecordsAndManageSection
         projectPath={projectPath}
