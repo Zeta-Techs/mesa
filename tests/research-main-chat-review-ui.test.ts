@@ -1456,7 +1456,7 @@ test("A27：工作树新提交、非 Git 成果变化、实时候选不一致三
           branch: "ccode/draft",
           reviewOnly: false,
           baseBranch: "main",
-          files: [{ path: "manuscript/draft.md", status: "M", additions: 10, deletions: 0 }],
+          files: [{ path: "manuscript/section-status.md", status: "M", additions: 10, deletions: 0 }],
           ahead: 1,
           totalAdd: 10,
           totalDel: 0,

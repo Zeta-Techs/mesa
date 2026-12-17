@@ -47,6 +47,7 @@ import {
 } from "../step-flow";
 import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-checklist";
 import { buildGuidanceCard } from "../workspace-flow";
+import { sealWritingDraftGate } from "../writing-draft-gate";
 import type { PartialAdoptionOutcome } from "./AdoptionOutcomeBanners";
 import { RightPaneSignoffTabBody } from "./RightPaneSignoffParts";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
@@ -55,7 +56,7 @@ import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmM
 import { ChecklistInProgressSection } from "./InlineTaskBlock";
 import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
-import type { ProjectConfigReadDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
+import type { ProjectConfigReadDto, WorkspaceDiffDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
 
@@ -124,7 +125,7 @@ export default function RightPaneResearchSignoff({
   // 唯一签字台锁定对象：打开/手选步骤后固定，不随 activeCwd 聚焦漂移
   const [lock, setLock] = useState<SignoffTargetLock | null>(null);
   const [receipt, setReceipt] = useState<CandidateReceiptDto | null>(null);
-  const [reviewed, setReviewed] = useState<{ sha: string; token: string } | null>(null);
+  const [reviewed, setReviewed] = useState<{ sha: string; token: string; copiesDraft: boolean } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -500,7 +501,11 @@ export default function RightPaneResearchSignoff({
       });
       if (isStale()) return;
       if (sha && rec.identity.headCommit !== sha) throw new Error("核验期间工作区提交发生变化，请重新核验。");
-      if (sha && delivery) setReviewed({ sha, token: delivery.token });
+      if (sha && delivery) setReviewed({
+        sha,
+        token: delivery.token,
+        copiesDraft: delivery.files.some((file) => file.disposition === "copy" && file.path === "manuscript/draft.md"),
+      });
       setReceipt(rec);
       setLock(
         bindCandidateToLock(lock, rec.candidateId, sha, {
@@ -582,6 +587,14 @@ export default function RightPaneResearchSignoff({
       let result: WorkspaceMergeResultDto | null = null;
       let mergeErr: unknown = null;
       try {
+        const draftStep = projectCfgRead?.config.steps.find((step) => step.workspaceName === wsName);
+        if (draftStep?.skills?.includes("review-writing") && lock.dataWsPath &&
+          draftStep.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md")) {
+          const diff = reviewed.copiesDraft ? null : await invoke<WorkspaceDiffDto>("workspace_diff", { worktreePath: lock.dataWsPath });
+          if (reviewed.copiesDraft || diff?.files.some((file) => file.path === "manuscript/draft.md")) {
+            await sealWritingDraftGate({ id: lock.dataWsId, projectRoot: targetProject, worktreeRoot: lock.dataWsPath, isWindows: IS_WINDOWS });
+          }
+        }
         result = await invoke<WorkspaceMergeResultDto>("merge_workspace", {
           id: lock.dataWsId,
           archive: false,
