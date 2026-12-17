@@ -1474,6 +1474,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                              #   （与 AI 写的并排）与核验项（键不在引文库、引了已排除的 = 拦下；分档与笔记不符、重复列键、同块子图两用、拼图用了综述的图（reviewKeys 按 kind=review）、篇数对不上 = 待你判断；不出通过，
                              #   checker=mesa）；outlineThinStatus = 步骤卡「薄 n 节 / 补料已到」；mergeMesaChecks 把核对项排进核验清单前面并去重脚本同类错项。只算不读文件（tests/outline-check.test.ts）
   evidence-question-matrix.ts # 按研究问题聚合支持、反例、不可比较与信息不足，合并同数据集并限制低证据主张自动起草（R44 / V44A / V44B）（tests/evidence-question-matrix.test.ts）
+  writing-draft.ts          # 综述试写与逐节/批量统稿候选门禁：保留证据条件与来源版本，材料变化只停相关章节，超范围、无效引用和字数不足不自动采纳（R45 / V45A / V45B）（tests/writing-draft.test.ts）
   spot-check.ts              # 抽查核对档纯逻辑：SpotCheckSession（readerReq.spotCheck 外形）、问题单按 base 记 localStorage、
                              #   spotCheckFocus 每篇要看什么、buildSpotCheckPrompt 交回这一步 AI 的消息（按篇分组带出处，tests/spot-check.test.ts）
   structured-reading-review.ts # 结构化精读字段抽查纯逻辑：零值/未报告/缺原件/无法识别分态、来源版本与可比较一手全文过滤（R43 / V43A / V43B）（tests/structured-reading-review.test.ts）

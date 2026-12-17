@@ -10,6 +10,7 @@
 import type { CheckItem, ChecksDto } from "./research-checks.ts";
 import { isReviewedRow, sectionTableRows } from "./notes-progress.ts";
 import { buildEvidenceQuestionGroup, type EvidenceQuestionGroup, type QuestionEvidence } from "./evidence-question-matrix.ts";
+import { evaluateDraftCandidate, planDrafting, type DraftDecision, type DraftingPlan, type DraftMode, type WritingDraftCandidate, type WritingDraftContext } from "./writing-draft.ts";
 
 /** 核验项的检查器名：评审页据此写来源「Mesa 核对」 */
 export const MESA_CHECKER = "mesa";
@@ -415,12 +416,18 @@ export interface OutlineCheckInput {
   /** 可选的按研究问题证据行，供大纲核对页同时展示矩阵与主张门禁 */
   evidenceRows?: readonly QuestionEvidence[];
   evidenceQuestionId?: string;
+  draftCandidate?: WritingDraftCandidate;
+  draftContext?: WritingDraftContext;
+  draftCandidates?: readonly WritingDraftCandidate[];
+  draftMode?: DraftMode;
 }
 
 export interface OutlineCheckResult {
   rows: CoverageRowCheck[];
   items: CheckItem[];
   evidenceGroup?: EvidenceQuestionGroup;
+  draftDecision?: DraftDecision;
+  draftPlan?: DraftingPlan;
 }
 
 function joinKeys(keys: readonly string[], cap = 12): string {
@@ -674,7 +681,19 @@ export function checkOutline(input: OutlineCheckInput): OutlineCheckResult {
   const evidenceGroup = input.evidenceRows && input.evidenceQuestionId
     ? buildEvidenceQuestionGroup(input.evidenceQuestionId, input.evidenceRows)
     : undefined;
-  return { rows, items, ...(evidenceGroup ? { evidenceGroup } : {}) };
+  const draftDecision = input.draftCandidate && input.draftContext
+    ? evaluateDraftCandidate(input.draftCandidate, input.draftContext)
+    : undefined;
+  const draftPlan = input.draftCandidates && input.draftContext && input.draftMode
+    ? planDrafting(input.draftCandidates, input.draftContext, input.draftMode)
+    : undefined;
+  return {
+    rows,
+    items,
+    ...(evidenceGroup ? { evidenceGroup } : {}),
+    ...(draftDecision ? { draftDecision } : {}),
+    ...(draftPlan ? { draftPlan } : {}),
+  };
 }
 
 /** 节名太长时截短：不截在英文单词中间（「reverse electron trans」），截了补「…」 */
