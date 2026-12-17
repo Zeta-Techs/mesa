@@ -854,6 +854,7 @@ pub(crate) fn submit_delegated_order_with_contract_at(
                     origin: Some(origin.to_string()),
                     requested_by: Some(from_step.to_string()),
                     auto: true,
+                    anchor_saved_at: None,
                 },
             )?;
             let source = if origin == "assistant" {

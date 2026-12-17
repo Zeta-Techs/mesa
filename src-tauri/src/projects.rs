@@ -1,6 +1,5 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,6 +42,9 @@ pub struct ProjectDto {
     /// 单独指一条连接+模型。槽位是稳定 key（reader = 沉浸阅读会话），按需扩展。
     #[serde(default)]
     pub task_bindings: BTreeMap<String, ProjectAgentBinding>,
+    /// R09：项目归档时间（ISO-8601）；Some = 从侧栏常用项目收起，仍可搜索与只读浏览，恢复时不自动重启付费计划。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
 }
 
 /// 项目默认的预设：思考强度跟连接走（档名由 combo_surface 给），权限只收写树三档——
@@ -456,7 +458,7 @@ fn app_db_path() -> Result<PathBuf, String> {
     crate::storage::app_db_path()
 }
 
-fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
+pub(super) fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS projects(
           path TEXT PRIMARY KEY, name TEXT NOT NULL,
@@ -507,6 +509,10 @@ fn ensure_projects_table(conn: &Connection) -> Result<(), String> {
         conn.execute("ALTER TABLE projects ADD COLUMN id TEXT", [])
             .map_err(|e| format!("升级 projects 表失败: {e}"))?;
     }
+    if !columns.iter().any(|c| c == "archived_at") {
+        conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT", [])
+            .map_err(|e| format!("升级 projects 表失败: {e}"))?;
+    }
     Ok(())
 }
 
@@ -521,7 +527,7 @@ fn db_at(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn db() -> Result<Connection, String> {
+pub(crate) fn db() -> Result<Connection, String> {
     db_at(&app_db_path()?)
 }
 
@@ -538,142 +544,10 @@ pub(crate) fn canonical_key(path: &Path) -> String {
         .into_owned()
 }
 
-fn register_at(
-    conn: &Connection,
-    path: &Path,
-    name: &str,
-    now: &str,
-) -> Result<ProjectDto, String> {
-    let key = canonical_key(path);
-    // 名称为空时回落目录 basename，避免注册表出现无意义空名
-    let name = if name.trim().is_empty() {
-        Path::new(&key)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| key.clone())
-    } else {
-        name.trim().to_string()
-    };
-    // 稳定身份（§4.6）：档案卡 id 跟随文件夹；同一 id 出现在新路径 = 目录被移动过，
-    // 把注册行改到新路径（保留 created_at 与项目默认配置），不建新行
-    let toml_id = project_id_at(path);
-    if let Some(pid) = toml_id.as_deref() {
-        let moved: Option<String> = conn
-            .query_row(
-                "SELECT path FROM projects WHERE id=?1 AND path<>?2",
-                params![pid, key],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(old) = moved.as_deref() {
-            if !crate::paths::same_path(old, &key)
-                && Path::new(old)
-                    .try_exists()
-                    .map_err(|e| format!("无法确认原项目位置：{e}"))?
-            {
-                return Err(format!("同一项目身份的原目录仍存在：{old}。这是副本或另一个检出，不会自动当作搬家；请先明确项目身份，原项目与历史记录未改动"));
-            }
-            let tx = conn
-                .unchecked_transaction()
-                .map_err(|e| format!("开始项目重定位失败：{e}"))?;
-            tx.execute(
-                "UPDATE projects SET path=?2, name=?3, last_opened_at=?4 WHERE id=?1",
-                params![pid, key, name, now],
-            )
-            .map_err(|e| format!("重连已移动项目失败: {e}"))?;
-            for table in ["tasks", "runs"] {
-                let columns: Vec<String> = tx
-                    .prepare(&format!("PRAGMA table_info({table})"))
-                    .map_err(|e| e.to_string())?
-                    .query_map([], |r| r.get(1))
-                    .map_err(|e| e.to_string())?
-                    .collect::<Result<_, _>>()
-                    .map_err(|e| e.to_string())?;
-                if columns.iter().any(|c| c == "project_id")
-                    && columns.iter().any(|c| c == "project_root")
-                {
-                    tx.execute(&format!("UPDATE {table} SET project_id=?1 WHERE project_id IS NULL AND project_root=?2"), params![pid, old])
-                        .map_err(|e| format!("关联旧任务项目身份失败：{e}"))?;
-                }
-            }
-            tx.commit()
-                .map_err(|e| format!("保存项目重定位失败：{e}"))?;
-            if let Some(old) = moved.as_deref() {
-                let _ = crate::workspaces::relocate_repo_paths(pid, old, &key);
-                let _ = crate::coding::relocate_lane_repo_paths(pid, old, &key);
-            }
-            let created_at: Option<String> = conn
-                .query_row(
-                    "SELECT created_at FROM projects WHERE path=?1",
-                    params![key],
-                    |r| r.get(0),
-                )
-                .ok();
-            return Ok(attach_work_mode(ProjectDto {
-                id: pid.to_string(),
-                path: key.clone(),
-                name,
-                created_at,
-                last_opened_at: Some(now.to_string()),
-                work_mode: "research".into(),
-                default_agent: conn
-                    .query_row(
-                        "SELECT default_agent FROM projects WHERE path=?1",
-                        params![key],
-                        |r| r.get(0),
-                    )
-                    .ok()
-                    .flatten(),
-                default_profiles: project_string_map(&conn, &key, "default_profiles"),
-                default_models: project_string_map(&conn, &key, "default_models"),
-                default_presets: project_default_presets(&conn, &key),
-                task_bindings: project_task_bindings(&conn, &key),
-            }));
-        }
-    }
-    let id = match toml_id {
-        Some(pid) => pid,
-        None => {
-            // 补 id 是档案卡读改写：与编辑器保存同持项目配置锁，锁内复查防并发各写一个 id
-            let _guard = project_config_lock(path)?;
-            ensure_project_id_at(path)?
-        }
-    };
-    // 重复注册：保留 created_at，更新 name 与 last_opened_at
-    conn.execute(
-        "INSERT INTO projects(path, name, created_at, last_opened_at, id) VALUES(?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(path) DO UPDATE SET name=?2, last_opened_at=?4, id=?5",
-        params![key, name, now, now, id],
-    )
-    .map_err(|e| format!("注册项目失败: {e}"))?;
-    let created_at: Option<String> = conn
-        .query_row(
-            "SELECT created_at FROM projects WHERE path=?1",
-            params![key],
-            |r| r.get(0),
-        )
-        .ok();
-    Ok(attach_work_mode(ProjectDto {
-        id,
-        path: key.clone(),
-        name,
-        created_at,
-        last_opened_at: Some(now.to_string()),
-        work_mode: "research".into(),
-        default_agent: conn
-            .query_row(
-                "SELECT default_agent FROM projects WHERE path=?1",
-                params![key],
-                |r| r.get(0),
-            )
-            .ok()
-            .flatten(),
-        default_profiles: project_string_map(&conn, &key, "default_profiles"),
-        default_models: project_string_map(&conn, &key, "default_models"),
-        default_presets: project_default_presets(&conn, &key),
-        task_bindings: project_task_bindings(&conn, &key),
-    }))
-}
+/// 注册项目（详细实现与复制身份/路径别名/重定位/空目录清理见 `projects/lifecycle.rs`）。
+use lifecycle::register_with_policy_at;
+#[cfg(test)]
+use lifecycle::register_at;
 
 /// 项目名册默认（Agents 页「项目默认」）：默认 Agent + 名册给这家绑的连接与点选模型。
 /// 定时任务未钉连接时据此取连接（scheduler::pick_project_default）。
@@ -772,7 +646,7 @@ fn attach_work_mode(mut p: ProjectDto) -> ProjectDto {
 pub(crate) fn list_projects_in(conn: &Connection) -> Result<Vec<ProjectDto>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT path, name, created_at, last_opened_at, default_agent, default_profiles, id, default_models, task_bindings, default_presets FROM projects
+            "SELECT path, name, created_at, last_opened_at, default_agent, default_profiles, id, default_models, task_bindings, default_presets, archived_at FROM projects
              ORDER BY last_opened_at DESC, path ASC",
         )
         .map_err(|e| format!("读取项目列表失败: {e}"))?;
@@ -790,6 +664,7 @@ pub(crate) fn list_projects_in(conn: &Connection) -> Result<Vec<ProjectDto>, Str
                 default_models: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default(),
                 task_bindings: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
                 default_presets: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                archived_at: r.get(10)?,
             })
         })
         .map_err(|e| format!("读取项目列表失败: {e}"))?;
@@ -991,7 +866,7 @@ pub(crate) fn registered_path_keys() -> Result<Vec<String>, String> {
 }
 
 /// 只删注册记录，磁盘上的项目目录一概不动
-fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
+pub(super) fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
     let key = canonical_key(path);
     conn.execute("DELETE FROM projects WHERE path=?1", params![key])
         .map_err(|e| format!("移除项目注册失败: {e}"))?;
@@ -1005,7 +880,7 @@ fn remove_project_at(conn: &Connection, path: &Path) -> Result<(), String> {
 }
 
 /// 是否在 projects 表有注册记录（读取失败按未注册处理，防护宁严勿宽）
-fn is_registered_at(conn: &Connection, path: &Path) -> bool {
+pub(super) fn is_registered_at(conn: &Connection, path: &Path) -> bool {
     let key = canonical_key(path);
     conn.query_row(
         "SELECT COUNT(*) FROM projects WHERE path=?1",
@@ -1072,7 +947,7 @@ pub(crate) fn trash_delete_retry(path: &Path, what: &str) -> Result<(), String> 
     ))
 }
 
-fn guard_project_dir(dir: &Path) -> Result<(), String> {
+pub(super) fn guard_project_dir(dir: &Path) -> Result<(), String> {
     // 两侧都归一到 canonicalize 口径再比。调用方（:464 / :501）传进来的是 canonicalize
     // 过的路径，Windows 上带 `\\?\` verbatim 前缀，而 home_dir()/document_dir() 是普通形式，
     // 只归一一侧就永远比不中、这两道闸静默失效（workspaces.rs:3156 同款修法）。
@@ -1112,7 +987,7 @@ fn guard_project_dir(dir: &Path) -> Result<(), String> {
 /// 返回 (清掉的行数, warnings)。行数为 0 时调用方不提这件事：
 /// 三张表都是懒建的（用户没勾过人工事项就没有 human_task_checks），
 /// 表不存在 = 本来就没有痕迹，不是错误。
-fn cleanup_project_db_traces(
+pub(super) fn cleanup_project_db_traces(
     conn: &Connection,
     dir: &Path,
     task_ids: &[String],
@@ -1156,7 +1031,7 @@ fn cleanup_project_db_traces(
 /// 人工事项/卡片勾选痕迹。定时任务由 remove_project_at 顺带清。
 /// 只在 fs::canonicalize 报 NotFound 时才进这条路——目录都没了，worktree/分支没有可操作
 /// 对象，只能清库。权限/IO 错误由调用方报错，不误判成「目录不在」（磁盘上可能还有文件）。
-fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<String, String> {
+pub(super) fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<String, String> {
     // 工作区行按 repo_path 匹配删除。workspaces_of_repo 对缺失目录用原样路径比对，
     // 与落库时的 canonical_key 口径一致（canonicalize 失败才回落原样）。
     let workspaces = crate::workspaces::workspaces_of_repo(conn, path)?;
@@ -1184,43 +1059,7 @@ fn cleanup_records_for_missing_dir(conn: &Connection, path: &Path) -> Result<Str
 /// 工作区任一删除失败即中止，已删的不回滚（错误信息由 workspaces 层说明已删哪些）。
 /// 目录已不在磁盘上时降级为只清库（注册记录 + 工作区行 + 痕迹），报「目录不在」而非 os error 2。
 fn delete_project_dir_impl(conn: &Connection, path: &Path) -> Result<String, String> {
-    let dir = match fs::canonicalize(path) {
-        Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return cleanup_records_for_missing_dir(conn, path);
-        }
-        // 权限不足/IO 错误时磁盘上可能仍有文件，按「目录不在」降级会留孤儿数据
-        Err(e) => return Err(format!("无法访问项目目录（未做清理）: {e}")),
-    };
-    if !dir.is_dir() {
-        return Err("目标不是目录，拒绝删除".to_string());
-    }
-    // Mesa 项目判定：档案卡、注册记录、工作区记录三者有其一
-    let has_card = config_path(&dir).exists();
-    let has_workspaces = !crate::workspaces::workspaces_of_repo(conn, &dir)?.is_empty();
-    if !has_card && !is_registered_at(conn, &dir) && !has_workspaces {
-        return Err(
-            "该目录不是 Mesa 项目（无 .ccode/project.toml、注册或工作区记录），拒绝删除"
-                .to_string(),
-        );
-    }
-    guard_project_dir(&dir)?;
-    // 卡片 id 必须在目录还在时读出来：删完 .ccode/project.toml 就没地方查了
-    let task_ids: Vec<String> = task_cards_at(&dir).into_iter().map(|c| c.id).collect();
-    let deleted = crate::workspaces::delete_workspaces_for_repo(conn, &dir)?;
-    // 主目录走系统回收站可反悔；工作区 worktree/分支属 git 元数据，回收站管不了，仍为彻底删除
-    trash_delete_retry(&dir, "")?;
-    remove_project_at(conn, &dir)?;
-    let (_, warn) = cleanup_project_db_traces(conn, &dir, &task_ids);
-    let tail = warn.first().map(|w| format!("；{w}")).unwrap_or_default();
-    if deleted.is_empty() {
-        Ok(format!("目录已移入回收站，注册记录已删除{tail}"))
-    } else {
-        Ok(format!(
-            "目录已移入回收站，已删除 {} 个工作区{tail}",
-            deleted.len()
-        ))
-    }
+    exit_transfer::delete_project_dir_with_trash_fn(conn, path, |dir| trash_delete_retry(dir, ""))
 }
 
 /// 清除 Mesa 痕迹（中间档：保留项目文件夹与用户的全部文件，其余 Mesa 痕迹清掉）：
@@ -1279,7 +1118,7 @@ fn purge_project_traces_impl(conn: &Connection, path: &Path) -> Result<String, S
 
 // ===== 档案卡 .ccode/project.toml =====
 
-fn config_path(project: &Path) -> PathBuf {
+pub(crate) fn config_path(project: &Path) -> PathBuf {
     project.join(".ccode").join("project.toml")
 }
 
@@ -2735,7 +2574,8 @@ pub(crate) fn append_project_memory_at(
 #[tauri::command]
 pub async fn read_project_memory(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(crate::sessions::expand_tilde(&path));
+        let raw = PathBuf::from(crate::sessions::expand_tilde(&path));
+        let root = crate::project_memory::lifecycle::resolve_or_keep_project_root(&raw)?;
         crate::project_memory::context_at(&root)
     })
     .await
@@ -2929,7 +2769,7 @@ pub(crate) fn edit_project_toml_at(
 /// 而它来自 PipelineEditor 的裸输入框。含 `: ? * |` 时在 Windows 上落盘直接
 /// os error 123，「聊想法 / 评审沉淀 / 融合进任务书」在该步骤永久不可用；
 /// `../../evil` 更会写到项目根之外（这一条 macOS 同样中招）。
-pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
+pub(crate) fn draft_step_slug(step_name: &str, workspace_name: &str) -> String {
     let raw = if !workspace_name.trim().is_empty() {
         workspace_name
     } else {
@@ -2950,51 +2790,12 @@ pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
         .collect();
     // 再过一道通用落盘校验兜底（保留设备名、尾部点/空格）；全非法时回落固定名，
     // 不让整条草稿链路因为一个名字失败
-    let base = crate::paths::sanitize_fs_name(&narrowed).unwrap_or_else(|_| "draft".to_string());
+    crate::paths::sanitize_fs_name(&narrowed).unwrap_or_else(|_| "draft".to_string())
+}
+
+pub(crate) fn draft_rel_path(step_name: &str, workspace_name: &str) -> String {
+    let base = draft_step_slug(step_name, workspace_name);
     format!(".ccode/drafts/{base}.md")
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskDraftDto {
-    /// 相对项目根路径（正斜杠）
-    pub rel_path: String,
-    /// 草稿全文；不存在为 null
-    pub text: Option<String>,
-    /// 完整 UTF-8 内容的 SHA-256；文件不存在为 null，保存必须带回同一版本
-    pub revision: Option<String>,
-}
-
-fn draft_revision(text: Option<&str>) -> Option<String> {
-    text.map(|t| format!("{:x}", Sha256::digest(t.as_bytes())))
-}
-
-/// 读步骤任务书草稿（list 口径无门槛：非项目/无草稿返回 text=null）
-#[tauri::command]
-pub async fn read_task_draft(
-    project_root: String,
-    step_name: String,
-) -> Result<TaskDraftDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = fs::canonicalize(crate::sessions::expand_tilde(&project_root))
-            .map_err(|e| format!("项目目录无效: {e}"))?;
-        let cfg = read_config_at(&root).config;
-        let step = cfg
-            .steps
-            .iter()
-            .find(|s| s.name == step_name)
-            .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
-        let rel = draft_rel_path(&step.name, &step.workspace_name);
-        let text = fs::read_to_string(root.join(&rel)).ok();
-        let revision = draft_revision(text.as_deref());
-        Ok(TaskDraftDto {
-            rel_path: rel,
-            text,
-            revision,
-        })
-    })
-    .await
-    .map_err(|e| format!("读取任务书草稿失败: {e}"))?
 }
 
 /// 评审沉淀追加进下一步草稿（读-改-原子写；不存在则以标题头新建）
@@ -3031,7 +2832,8 @@ pub(crate) fn append_step_draft_at(
         .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
     let rel = draft_rel_path(&step.name, &step.workspace_name);
     let path = root.join(&rel);
-    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let existing_opt = fs::read_to_string(&path).ok();
+    let existing = existing_opt.as_deref().unwrap_or_default();
     let body = if existing.trim().is_empty() {
         format!("# 任务书草稿：{}\n", step.name)
     } else {
@@ -3047,6 +2849,13 @@ pub(crate) fn append_step_draft_at(
         fs::create_dir_all(parent).map_err(|e| format!("创建草稿目录失败: {e}"))?;
     }
     crate::profiles::atomic_write(&path, &next)?;
+    let _ = crate::task_drafts::record_external_step_draft_append_in_lock(
+        root,
+        &step.name,
+        &step.workspace_name,
+        existing_opt.as_deref(),
+        &next,
+    );
     Ok(rel)
 }
 
@@ -3767,11 +3576,21 @@ pub async fn list_projects() -> Result<Vec<ProjectDto>, String> {
 }
 
 #[tauri::command]
-pub async fn register_project(path: String, name: String) -> Result<ProjectDto, String> {
+pub async fn register_project(
+    path: String,
+    name: String,
+    duplicate_policy: Option<String>,
+) -> Result<ProjectDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let project = PathBuf::from(crate::sessions::expand_tilde(&path));
         let conn = db()?;
-        register_at(&conn, &project, &name, &crate::sessions::now_iso())
+        register_with_policy_at(
+            &conn,
+            &project,
+            &name,
+            &crate::sessions::now_iso(),
+            duplicate_policy.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("注册项目失败: {e}"))?
@@ -4377,6 +4196,16 @@ pub(crate) fn set_session_injection_at(
     let template = template.trim();
     let _guard = project_config_lock(root)?;
     let mut cfg = read_config_at(root).config;
+    if template.is_empty() {
+        if let Some(prev) = cfg
+            .session_injection_template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let _ = crate::project_memory::lifecycle::backup_custom_session_template(root, prev);
+        }
+    }
     cfg.session_injection_mode = if mode == "auto" {
         None
     } else {
@@ -4686,59 +4515,6 @@ pub async fn fuse_card_into_draft(
     })
     .await
     .map_err(|e| format!("融合进任务书失败: {e}"))?
-}
-
-fn write_task_draft_at(
-    root: &Path,
-    step_name: &str,
-    content: &str,
-    expected_revision: Option<&str>,
-) -> Result<TaskDraftDto, String> {
-    let cfg = read_config_at(root).config;
-    let step = cfg
-        .steps
-        .iter()
-        .find(|s| s.name == step_name)
-        .ok_or_else(|| format!("步骤不存在: {step_name}"))?;
-    let rel = draft_rel_path(&step.name, &step.workspace_name);
-    let path = root.join(&rel);
-    let current = fs::read_to_string(&path).ok();
-    let current_rev = draft_revision(current.as_deref());
-    if current_rev.as_deref() != expected_revision {
-        return Err(
-            "任务书已被 Agent 或其他程序修改，未覆盖磁盘内容。请先保留本次编辑，再重新打开对比。"
-                .into(),
-        );
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建草稿目录失败: {e}"))?;
-    }
-    crate::profiles::atomic_write(&path, content)?;
-    Ok(TaskDraftDto {
-        rel_path: rel,
-        text: Some(content.to_string()),
-        revision: draft_revision(Some(content)),
-    })
-}
-
-/// 整份覆盖写任务书草稿（融合稿确认落盘用；读-改-原子写同 drafts 口径：路径单一出处
-/// draft_rel_path，atomic_write，父目录缺失自动建）。保存必须携带读取时的 revision。
-#[tauri::command]
-pub async fn write_task_draft(
-    project_root: String,
-    step_name: String,
-    content: String,
-    expected_revision: Option<String>,
-) -> Result<TaskDraftDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root =
-            ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        // revision 比对与写回在同一把锁内完成，CAS 才成立
-        let _guard = project_config_lock(&root)?;
-        write_task_draft_at(&root, &step_name, &content, expected_revision.as_deref())
-    })
-    .await
-    .map_err(|e| format!("写入任务书草稿失败: {e}"))?
 }
 
 /// 一键开步（§11.4 P1b）：把步骤简报落成工作区 TASK.md。
@@ -5175,6 +4951,21 @@ pub(crate) fn apply_pipeline_template_at(
     submission_mode: Option<&str>,
     submission_round: Option<u32>,
 ) -> Result<AppendStepsResultDto, String> {
+    apply_pipeline_template_at_with_lit_source(
+        root, steps, project_settings, strategy, topic, submission_mode, submission_round, None,
+    )
+}
+
+pub(crate) fn apply_pipeline_template_at_with_lit_source(
+    root: &Path,
+    steps: Vec<ProjectStepDto>,
+    project_settings: Vec<String>,
+    strategy: &str,
+    topic: Option<String>,
+    submission_mode: Option<&str>,
+    submission_round: Option<u32>,
+    lit_source: Option<&str>,
+) -> Result<AppendStepsResultDto, String> {
     if steps.is_empty() {
         return Err("没有可应用的步骤（模板为空）".into());
     }
@@ -5185,6 +4976,10 @@ pub(crate) fn apply_pipeline_template_at(
         if !SUBMISSION_MODES.contains(&mode) {
             return Err(format!("投稿分支取值无效：{mode}"));
         }
+    }
+    let normalized_lit_source = lit_source.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(src) = normalized_lit_source.filter(|src| !LIT_SOURCES.contains(src)) {
+        return Err(format!("文献来源取值无效：{src}"));
     }
     let _guard = project_config_lock(root)?;
     let mut cfg = read_config_at(root).config;
@@ -5316,11 +5111,15 @@ pub(crate) fn apply_pipeline_template_at(
             cfg.topic = Some(topic);
         }
     }
+    if let Some(src) = normalized_lit_source {
+        cfg.lit_source = src.to_string();
+    }
     // 选择模板或写入模板附带元数据都意味着启用研究流程；普通追加全部跳过且无元数据时
     // 保留原文件，避免把一次无效操作伪装成成功写入。
     let template_selected = strategy == "replace"
         || result.appended > 0
         || submission_mode.is_some()
+        || normalized_lit_source.is_some()
         || has_settings
         || has_topic;
     if template_selected {
@@ -5369,11 +5168,12 @@ pub async fn apply_pipeline_template(
     topic: Option<String>,
     submission_mode: Option<String>,
     submission_round: Option<u32>,
+    lit_source: Option<String>,
 ) -> Result<AppendStepsResultDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root =
             ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
-        apply_pipeline_template_at(
+        apply_pipeline_template_at_with_lit_source(
             &root,
             steps,
             project_settings,
@@ -5381,6 +5181,7 @@ pub async fn apply_pipeline_template(
             topic,
             submission_mode.as_deref(),
             submission_round,
+            lit_source.as_deref(),
         )
     })
     .await
@@ -5468,7 +5269,13 @@ pub async fn set_pipeline_opt_out(project_root: String, opt_out: bool) -> Result
 }
 
 mod config_lock;
+mod exit_transfer;
+mod lifecycle;
+mod transfer_bundle;
 pub(crate) use config_lock::{project_config_lock, update_config_at};
+pub use exit_transfer::*;
+pub use lifecycle::*;
+pub use transfer_bundle::*;
 
 #[cfg(test)]
 mod tests;

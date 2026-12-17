@@ -27,6 +27,7 @@ import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "../toast";
 import { useAppStore, type AppSettings } from "../store";
 import { collectFrontendDiagnostics } from "../diagnostics";
+import CompactDiagnosticsPreviewPanel from "./CompactDiagnosticsPreviewPanel";
 import { revealFolderLabel } from "../path-utils";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
@@ -997,16 +998,11 @@ export default function FeedbackModal({
                 </button>
               )}
               {!diagPath && (
-                <button
-                  type="button"
-                  className={`${rowActionClass} gap-1.5`}
+                <CompactDiagnosticsPreviewPanel
                   disabled={diagExporting}
-                  onClick={() => void exportDiagnostics()}
-                  title="导出一份脱敏诊断包并附上（系统与运行信息、最近日志；不含密钥与环境变量）"
-                >
-                  <FileArchive size={13} strokeWidth={1.8} aria-hidden="true" />
-                  {diagExporting ? "正在导出…" : "诊断包"}
-                </button>
+                  onAttachPath={(p) => setDiagPath(p)}
+                  onExportFull={() => void exportDiagnostics()}
+                />
               )}
               <input
                 ref={fileInputRef}

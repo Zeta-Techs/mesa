@@ -33,6 +33,7 @@ export function isUsablePreSendCheckpoint(cp: CheckpointEntry): boolean {
 export interface CheckpointDiffFile {
   path: string;
   action: "restore" | "create" | "delete" | string;
+  diskFingerprint?: string;
 }
 
 export interface CheckpointPreview {
@@ -41,11 +42,27 @@ export interface CheckpointPreview {
   kind: "git" | "fs" | string;
   files: CheckpointDiffFile[];
   unchangedCount: number;
+  previewToken?: string;
+}
+
+export interface CheckpointFailedFile {
+  path: string;
+  action: string;
+  error: string;
+}
+
+export interface CheckpointRestoreOptions {
+  expectedPreview?: CheckpointPreview;
+  selectedPaths?: string[];
 }
 
 export interface CheckpointRestoreResult {
   restored: number;
   deleted: number;
+  backupId?: string | null;
+  backupDir?: string | null;
+  processedPaths?: string[];
+  failedPaths?: CheckpointFailedFile[];
 }
 
 /** 计算检查点归属会话键：`session:<id>` 优先，未锁定会话前用 `tab:<id>` */
@@ -159,10 +176,14 @@ export function checkpointActionMeta(action: string): { label: string; tone: "re
   }
 }
 
-/** 回退完成后的紧凑摘要提示 */
+/** 回退完成后的紧凑摘要提示（包含备份回执与部分失败明细） */
 export function formatRestoreSummary(result: CheckpointRestoreResult): string {
   const parts: string[] = [];
   if (result.restored > 0) parts.push(`已恢复 ${result.restored} 个文件`);
   if (result.deleted > 0) parts.push(`删除 ${result.deleted} 个新增文件`);
-  return parts.length > 0 ? parts.join("，") : "工作区文件已是该检查点状态";
+  const failedCount = result.failedPaths?.length ?? 0;
+  if (failedCount > 0) parts.push(`${failedCount} 个文件未完成`);
+  const base =
+    parts.length > 0 ? parts.join("，") : "工作区文件已是该检查点状态";
+  return result.backupId ? `${base}（备份回执 ${result.backupId}）` : base;
 }

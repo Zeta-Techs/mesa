@@ -41,7 +41,7 @@ import { checkpointForUserTurn, userTurnIndexMap, type CheckpointEntry } from ".
 import { rangePlainText } from "../chat-copy";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import { splitLaunchPrompt } from "../project-context";
-import { splitRelayPrompt } from "../chat-relay";
+import { splitMesaStatePrompt, splitRelayPrompt, stripMesaStatePrompt } from "../chat-relay";
 import { splitImageGenDirective } from "../chat-image-gen";
 import ChatRelayCard from "./ChatRelayCard";
 import { flashOutlineLanding } from "./ChatOutlineButton";
@@ -72,6 +72,11 @@ import { makeChatQuote, type ChatQuote } from "../chat-navigation";
 import { absTime, shortWhen } from "../rel-time";
 import { parseDeskDecoratedUserText } from "../collab-desk";
 import { parseDeskShellCommand } from "../collab-desk-layout";
+import {
+  buildRetryDraftWithTailErrorBudget,
+  detectConnectionFailureRecoveryAction,
+  foldLogKeepHeadAndTail,
+} from "../log-tail-excerpt";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -229,22 +234,55 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
   );
 }
 
-/** 命令与输出 / 工具结果：等宽、可滚动，太长截断并写明 */
+/** 命令与输出 / 工具结果：等宽、可滚动；超长时折叠态同时保留开头与末尾关键错误行并标明省略量（R28 / M17），支持展开全部与整段复制 */
 export function OutputView({ command, text, full = false, searchHit = false }: { command?: string | null; text?: string | null; full?: boolean; searchHit?: boolean }) {
+  const [manualFull, setManualFull] = useState(false);
+  const [copiedFull, setCopiedFull] = useState(false);
   const body = text ?? "";
-  const lines = body.split("\n");
-  const cut = !full && lines.length > DETAIL_LINES ? lines.slice(0, DETAIL_LINES).join("\n") : body;
+  const folded = useMemo(() => foldLogKeepHeadAndTail(body, { maxCollapsedLines: DETAIL_LINES }), [body]);
+  const showFull = full || manualFull || !folded.collapsed;
+  const shownText = showFull ? body : folded.displayText;
+
   return (
     <div className="ccode-chat-code max-h-80 overflow-auto rounded-md border border-hairline bg-inset px-2.5 py-2 font-mono">
       {command && <div className="whitespace-pre-wrap break-all text-l2">$ {command}</div>}
       {/* text 不传（审批卡只看命令）就不画结果那一栏 */}
       {text === undefined ? null : body.trim() ? (
-        <div data-search-block={searchHit || undefined} className={`whitespace-pre-wrap break-all text-l3 ${command ? "mt-1.5" : ""}`}>{cut}</div>
+        <div data-search-block={searchHit || undefined} className={`whitespace-pre-wrap break-all text-l3 ${command ? "mt-1.5" : ""}`}>{shownText}</div>
       ) : (
         <div className={`text-l4 ${command ? "mt-1.5" : ""}`}>{text === null ? "还没有结果" : "没有输出"}</div>
       )}
-      {!full && lines.length > DETAIL_LINES && (
-        <div className="mt-1 text-l4">还有 {lines.length - DETAIL_LINES} 行没画出来</div>
+      {!full && folded.collapsed && (
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline/60 pt-1 text-micro text-l4">
+          <span>
+            {manualFull
+              ? `已展开全部 ${folded.totalLines} 行`
+              : `已保留首尾错误与输出，中间省略 ${folded.omittedLineCount} 行`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-log-toggle-full="1"
+              onClick={() => setManualFull((v) => !v)}
+              className="rounded px-1 text-l2 hover:bg-hover hover:text-l1"
+            >
+              {manualFull ? "收起中间段" : "展开全部"}
+            </button>
+            <button
+              type="button"
+              data-log-copy-full="1"
+              onClick={() => {
+                void navigator.clipboard?.writeText(body).then(() => {
+                  setCopiedFull(true);
+                  setTimeout(() => setCopiedFull(false), 1500);
+                });
+              }}
+              className="rounded px-1 text-l2 hover:bg-hover hover:text-l1"
+            >
+              {copiedFull ? "已复制全文" : "复制全文"}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -466,8 +504,8 @@ export default function ConversationView({
   ) {
     const text = m.blocks
       .filter((b) => b.kind === "text")
-      // 用户那句前面的接力抬头不复制、不放回输入框
-      .map((b) => (m.role === "user" ? (splitRelayPrompt(b.text)?.said ?? b.text) : b.text))
+      // 用户那句前面的接力抬头与主对话状态增量抬头不复制、不放回输入框
+      .map((b) => (m.role === "user" ? stripMesaStatePrompt(splitRelayPrompt(b.text)?.said ?? b.text) : b.text))
       .join("\n\n")
       .trim();
     if (!text) return null;
@@ -737,9 +775,12 @@ export default function ConversationView({
     // 接力抬头（换一家接着做时 Mesa 写在这句前面）不当人话：卡画在气泡外面（ChatRelayCard），这里只留人话
     const relay = isUser ? splitRelayPrompt(b.text) : null;
     const afterRelay = relay ? relay.said : afterPack;
+    // 主对话状态增量抬头（发这句时 Mesa 在前面附带的后台回执摘要）不当人话渲染，折叠为一个小标记
+    const mesaState = isUser ? splitMesaStatePrompt(afterRelay) : null;
+    const afterMesaState = mesaState ? mesaState.said : afterRelay;
     // 出图模式发的：Mesa 写在前面的那一行（点名出图模型）画成一行小字，不当人话（chat-image-gen.ts）
-    const imageGen = isUser ? splitImageGenDirective(afterRelay) : null;
-    const said = imageGen ? imageGen.said : afterRelay;
+    const imageGen = isUser ? splitImageGenDirective(afterMesaState) : null;
+    const said = imageGen ? imageGen.said : afterMesaState;
     const { text: bodyText, images } = splitImagePaths(said);
     const imageRow = images.map((p) => (
       <ChatImageCard key={p} path={p} cwd={base} />
@@ -749,6 +790,8 @@ export default function ConversationView({
       const { text: userText, docs } = splitDocPaths(bodyText);
       const packKey = `${key}:pack`;
       const packOpen = forceOpen || expanded.has(packKey);
+      const stateKey = `${key}:mesa-state`;
+      const stateOpen = forceOpen || expanded.has(stateKey);
       return (
         <div key={key} className="my-1">
           {pack && (
@@ -762,6 +805,35 @@ export default function ConversationView({
                 {packOpen ? "收起项目说明" : "已附项目说明"}
               </button>
               {packOpen && <div className="mt-1 whitespace-pre-wrap break-words text-l3">{pack}</div>}
+            </div>
+          )}
+          {mesaState && (
+            <div
+              data-mesa-state-marker="1"
+              className={bodyText ? "mb-1 ccode-chat-meta text-l4" : "ccode-chat-meta text-l4"}
+            >
+              <button
+                type="button"
+                data-mesa-state-toggle="1"
+                aria-expanded={stateOpen}
+                onClick={() => toggleExpand(stateKey)}
+                title="Mesa 随本句自动附带的项目最新回执增量：Agent 可据此了解后台进展，不作为你的原话渲染"
+                className="inline-flex items-center gap-1 rounded bg-inset/80 px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+              >
+                <span>
+                  {stateOpen
+                    ? "收起 Mesa 状态"
+                    : `〔Mesa 状态〕已附 ${mesaState.count} 条进展`}
+                </span>
+              </button>
+              {stateOpen && (
+                <div
+                  data-mesa-state-detail="1"
+                  className="mt-1 whitespace-pre-wrap break-words rounded border border-hairline/70 bg-inset/50 px-2 py-1 text-micro text-l3"
+                >
+                  {mesaState.rawBlock}
+                </div>
+              )}
             </div>
           )}
           {imageGen && (
@@ -998,12 +1070,49 @@ export default function ConversationView({
           </>
         );
       }
-      if (a.kind === "run") return <>
-        <OutputView command={a.command} text={t.result} full={searching} searchHit={resultHit} />
-        <details open={searching && containsSearch(a.input)} className="mt-1 text-xs text-l3"><summary className="min-h-7 cursor-pointer">调用参数</summary><OutputView text={prettyInput(a.input)} full={searching} /></details>
-        {t.status === "failed" && onEditResend && <button type="button" className="min-h-7 rounded-md px-1 text-xs text-l2 hover:bg-hover"
-          onClick={() => onEditResend(`请检查这条失败命令的原因，确认影响后再决定是否重试：\n\n${a.command ?? a.target}\n\n失败输出：\n${(t.result ?? "").slice(0, 4000)}`)}>让它检查后重试</button>}
-      </>;
+      if (a.kind === "run") {
+        const connFixHint =
+          t.status === "failed" ? detectConnectionFailureRecoveryAction(t.result) : null;
+        return (
+          <>
+            <OutputView command={a.command} text={t.result} full={searching} searchHit={resultHit} />
+            <details open={searching && containsSearch(a.input)} className="mt-1 text-xs text-l3">
+              <summary className="min-h-7 cursor-pointer">调用参数</summary>
+              <OutputView text={prettyInput(a.input)} full={searching} />
+            </details>
+            {t.status === "failed" && (onEditResend || connFixHint) && (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                {onEditResend && (
+                  <button
+                    type="button"
+                    className="min-h-7 rounded-md px-1.5 text-xs text-l2 hover:bg-hover hover:text-l1"
+                    onClick={() => {
+                      const draft = buildRetryDraftWithTailErrorBudget({
+                        commandOrTarget: a.command ?? a.target,
+                        rawOutput: t.result,
+                      });
+                      onEditResend(draft.promptText);
+                    }}
+                  >
+                    让它检查后重试
+                  </button>
+                )}
+                {connFixHint && (
+                  <button
+                    type="button"
+                    data-fix-connection-from-log="1"
+                    title={connFixHint.tailErrorLine}
+                    className="min-h-7 rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2 text-xs text-warn-text hover:brightness-105"
+                    onClick={() => useAppStore.getState().setPage(connFixHint.fixDestination)}
+                  >
+                    去连接页修连接后继续
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        );
+      }
       if (a.kind === "other" || a.kind === "mcp") {
         const resultImages = extractToolResultImagePaths(t.result);
         return (

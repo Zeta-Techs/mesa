@@ -146,6 +146,8 @@ pub struct ChatAskAsideReq {
     /// 是否附带当前主对话上下文（默认 true；false 时走独立只读快问，不分叉原会话、不读主对话记录）
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default)]
+    pub materials_only: bool,
     /// 可选的单次显式外发确认：严格绑定最终解析出的实际连接指纹与材料范围，任一回退变动即失效须重过门
     #[serde(default)]
     pub approved_outbound: Option<ApprovedOutboundDto>,
@@ -175,6 +177,37 @@ pub struct PersistedAsideTurnDto {
     pub responder_model: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideModelOverrideDto {
+    pub profile_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideSourceDto {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub excerpt: String,
+    #[serde(default)]
+    pub source_stamp: Option<String>,
+    #[serde(default)]
+    pub parent_agent_id: Option<String>,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedAsideThreadDto {
@@ -183,6 +216,10 @@ pub struct PersistedAsideThreadDto {
     pub turns: Vec<PersistedAsideTurnDto>,
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<PersistedAsideModelOverrideDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PersistedAsideSourceDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1209,7 +1246,7 @@ fn execute_aside(
         .filter(|p| p.is_dir());
 
     // Codex 优先快路径：仅附带主对话上下文且主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
-    if req.include_parent_context && req.agent == "codex" {
+    if !req.materials_only && req.include_parent_context && req.agent == "codex" {
         if let (Some(cwd), Some(sid)) = (cwd_path.as_deref(), session_id) {
             let override_prof = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned();
             let can_reuse = match &override_prof {
@@ -1326,6 +1363,9 @@ fn execute_aside_inner(
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
 
+    if req.materials_only && cwd_path.is_none() {
+        return Err("找不到段落反馈所属的项目目录，请回到原项目后重试。".into());
+    }
     let mut cost: Option<f64> = None;
     let req_effort = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let gate = OutboundGateCtx {
@@ -1333,6 +1373,10 @@ fn execute_aside_inner(
         origin_provider: resolve_origin_provider(&profiles, &req),
         approval: req.approved_outbound.as_ref(),
     };
+
+    if req.materials_only {
+        return execute_aside_excerpt(&gate, &profiles, &settings, &req, &question, on_line);
+    }
 
     // 不附带主对话上下文（独立只读快问）：跳过分叉与主对话副本读取，仅送侧聊历史与当前问题
     if !req.include_parent_context {
@@ -1729,6 +1773,94 @@ fn execute_aside_inner(
     })
 }
 
+fn execute_aside_excerpt(
+    gate: &OutboundGateCtx<'_>,
+    profiles: &[Profile],
+    settings: &crate::settings::AppSettingsDto,
+    req: &ChatAskAsideReq,
+    question: &str,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<AsideAnswerDto, String> {
+    let explicit = req
+        .override_profile_id
+        .as_deref()
+        .or(req.profile_id.as_deref());
+    let selected_model = if req.override_profile_id.is_some() {
+        req.override_model.as_deref()
+    } else {
+        req.model.as_deref()
+    };
+    let effort = req.effort.as_deref();
+    let (target, gateway_id) = match explicit {
+        Some(id) if !id.starts_with("gw:") => {
+            let profile = profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .ok_or("段落反馈的连接已不可用，请在侧聊中重新选择。")?;
+            (
+                crate::direct_llm::target_from_profile(profile, selected_model, effort, false)?,
+                profile.gateway_id.clone(),
+            )
+        }
+        _ => (
+            crate::ai::resolve_direct_gateway_choice(
+                settings,
+                explicit,
+                selected_model,
+                Some("project-assistant"),
+                effort,
+                false,
+            )?,
+            None,
+        ),
+    };
+    let target = target.ok_or("段落反馈只发所选文字，请在侧聊中选择支持纯文本直连的连接。")?;
+    let mut outbound = ResolvedOutboundTarget::from_direct_target(&target);
+    outbound.gateway_id = outbound.gateway_id.or(gateway_id);
+    outbound_gate(
+        &gate.policy,
+        gate.origin_provider.as_deref(),
+        &outbound,
+        AsideMaterialScope::StandaloneText,
+        gate.approval,
+    )?;
+    let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+        question,
+        &req.history,
+        false,
+    ));
+    let timeouts = crate::ai::ai_effort::timeouts_for_effort(effort, false);
+    let streaming = on_line.is_some();
+    let mut bridge = |delta: &str| {
+        if let Some(callback) = on_line.as_deref_mut() {
+            callback(&crate::direct_llm::stream_delta_compat_line(delta));
+        }
+    };
+    let mut cost = None;
+    let answer = crate::direct_llm::run_oneshot_prompt(
+        &target,
+        Some("project-assistant"),
+        &prompt,
+        if streaming {
+            timeouts.total_cap
+        } else {
+            timeouts.non_streaming_cap
+        },
+        timeouts.idle_cap,
+        streaming.then_some(&mut bridge as &mut dyn FnMut(&str)),
+        Some(&mut cost),
+        crate::ai::notify_run_started,
+    )?;
+    Ok(AsideAnswerDto {
+        text: crate::sessions::redact_sensitive_text(answer.trim()),
+        how: "standalone".into(),
+        cost_usd: cost,
+        responder_agent: Some(target.usage_agent),
+        responder_profile: Some(target.display_name),
+        responder_model: Some(target.model),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_aside_standalone(
     gate: &OutboundGateCtx<'_>,
@@ -2097,11 +2229,39 @@ fn sanitize_persisted_threads(threads: Vec<PersistedAsideThreadDto>) -> Vec<Pers
             turns.drain(0..drain);
         }
         let title = crate::sessions::redact_sensitive_text(&clip_chars(&t.title, MAX_PERSISTED_TITLE_CHARS));
+        let model_override = t.model_override.and_then(|m| {
+            let pid = clip_chars(m.profile_id.trim(), 120);
+            if pid.is_empty() {
+                None
+            } else {
+                Some(PersistedAsideModelOverrideDto {
+                    profile_id: pid,
+                    model: m.model.map(|s| clip_chars(s.trim(), 120)).filter(|s| !s.is_empty()),
+                })
+            }
+        });
+        let source = t.source.map(|s| PersistedAsideSourceDto {
+            kind: match s.kind.as_str() {
+                "pdf" | "file" | "chat" | "review-excerpt" => s.kind,
+                _ => "chat".into(),
+            },
+            label: crate::sessions::redact_sensitive_text(&clip_chars(s.label.trim(), 160)),
+            file_path: s.file_path.map(|p| clip_chars(p.trim(), 512)).filter(|p| !p.is_empty()),
+            page: s.page.filter(|p| *p > 0),
+            line: s.line.filter(|l| *l > 0),
+            end_line: s.end_line.filter(|l| *l > 0),
+            excerpt: crate::sessions::redact_sensitive_text(&clip_chars(s.excerpt.trim(), 2000)),
+            source_stamp: s.source_stamp.map(|v| clip_chars(v.trim(), 120)).filter(|v| !v.is_empty()),
+            parent_agent_id: s.parent_agent_id.map(|v| clip_chars(v.trim(), 64)).filter(|v| !v.is_empty()),
+            parent_session_id: s.parent_session_id.map(|v| clip_chars(v.trim(), 160)).filter(|v| !v.is_empty()),
+        });
         cleaned.push(PersistedAsideThreadDto {
             id,
             title: if title.is_empty() { "侧边提问".into() } else { title },
             turns,
             include_parent_context: t.include_parent_context,
+            model_override,
+            source,
         });
     }
     if cleaned.len() > MAX_PERSISTED_THREADS {
@@ -2282,6 +2442,33 @@ mod tests {
         assert!(c.contains("最近一句") && c.contains("更早的略"));
         assert!(c.contains("旁边有人问你一句：为什么改列名？"));
         assert!(c.chars().count() < COPY_CAP + 1000);
+    }
+
+    #[test]
+    fn paragraph_feedback_rejects_cli_only_connection_before_dispatch() {
+        let req = serde_json::from_value::<ChatAskAsideReq>(serde_json::json!({
+            "agent": "codex",
+            "profileId": "official",
+            "question": "只读核对这段摘要",
+            "materialsOnly": true,
+            "includeParentContext": true,
+        }))
+        .unwrap();
+        let profiles = [fake_profile("official", "codex", "Codex 官方", None, true)];
+        let gate = OutboundGateCtx {
+            policy: OutboundPolicy::Unrestricted,
+            origin_provider: None,
+            approval: None,
+        };
+        let result = execute_aside_excerpt(
+            &gate,
+            &profiles,
+            &crate::settings::AppSettingsDto::default(),
+            &req,
+            &req.question,
+            None,
+        );
+        assert!(result.unwrap_err().contains("支持纯文本直连"));
     }
 
     #[test]
@@ -2474,6 +2661,8 @@ mod tests {
                 title: "空线程应被过滤".into(),
                 turns: vec![],
                 include_parent_context: true,
+                model_override: None,
+                source: None,
             },
             PersistedAsideThreadDto {
                 id: "sq-1".into(),
@@ -2489,6 +2678,8 @@ mod tests {
                     responder_model: Some("claude-sonnet-4-5".into()),
                 }],
                 include_parent_context: false,
+                model_override: None,
+                source: None,
             },
         ];
 
@@ -2641,6 +2832,95 @@ mod tests {
             prod.matches("crate::chat_channel::codex_ephemeral_fork_ask(").count(),
             1,
             "生产代码只允许在受门控的 try_codex_app_server_fork 中调用 codex_ephemeral_fork_ask"
+        );
+    }
+
+    #[test]
+    fn r21_persisted_threads_preserve_per_thread_model_and_redact_pdf_source() {
+        let input = vec![
+            PersistedAsideThreadDto {
+                id: "sq-1".into(),
+                title: "PDF 表 1 核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-1".into(),
+                    question: "单位是 mmol 还是 mol？".into(),
+                    answer: "原文第 3 页写明 mmol/L。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.002),
+                    responder_agent: Some("claude-code".into()),
+                    responder_profile: Some("Claude 主号".into()),
+                    responder_model: Some("claude-sonnet-4-5".into()),
+                }],
+                include_parent_context: true,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-claude".into(),
+                    model: Some("claude-sonnet-4-5".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(3),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Table 1 concentration sk-ant-api03-1234567890abcdef1234567890abcdef".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+            PersistedAsideThreadDto {
+                id: "sq-2".into(),
+                title: "PDF 方法段核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-2".into(),
+                    question: "对照组样本量？".into(),
+                    answer: "n = 24。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.001),
+                    responder_agent: Some("codex".into()),
+                    responder_profile: Some("Codex 网关".into()),
+                    responder_model: Some("gpt-5.2".into()),
+                }],
+                include_parent_context: false,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-codex".into(),
+                    model: Some("gpt-5.2".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(7),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Control group n = 24".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+        ];
+        let cleaned = sanitize_persisted_threads(input);
+        assert_eq!(cleaned.len(), 2);
+        assert_eq!(
+            cleaned[0].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("claude-sonnet-4-5")
+        );
+        assert_eq!(
+            cleaned[1].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("gpt-5.2")
+        );
+        assert_eq!(cleaned[0].source.as_ref().and_then(|s| s.page), Some(3));
+        assert_eq!(cleaned[1].source.as_ref().and_then(|s| s.page), Some(7));
+        assert!(
+            !cleaned[0]
+                .source
+                .as_ref()
+                .unwrap()
+                .excerpt
+                .contains("sk-ant-api03-1234567890abcdef"),
+            "持久化侧聊来源摘录必须经 Rust 层脱敏"
         );
     }
 

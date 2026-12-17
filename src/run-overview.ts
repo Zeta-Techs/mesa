@@ -84,6 +84,16 @@ export interface RunOverviewInput {
   railStep?: RailStep | null;
   /** 历史对话只读温热预览标签（尚未启动进程），不参与工作区 runId 归属推断 */
   preview?: boolean;
+  /** Mesa 侧排队中的待发消息数（R20：区分正在执行 / 待发 / 已停） */
+  queuedCount?: number;
+  /** 待发队列是否因手动停止、失败或恢复待确认而处于暂停态 */
+  queuePaused?: boolean;
+  /** 退出或中断时未完待续标记 */
+  cutOff?: boolean;
+  /** 当前标签是否正作为分屏副栏或当前可见视图展示（用于「关闭视图」与「停止执行」分离） */
+  inSplitView?: boolean;
+  /** 是否为只读讨论会话（R21：同目录单写者守卫跳过只读讨论标签） */
+  readonly?: boolean;
 }
 
 /** 一个标签折成 RunOverviewInput。标签刚开、TerminalView 还没上报状态时先用开标签时就知道的（Agent / 目录 / 要接的会话）：
@@ -101,6 +111,8 @@ export function tabRunInput(
     forkSource?: { agent: string; sessionId: string };
     railStep?: RailStep;
     preview?: boolean;
+    readonly?: boolean;
+    permission?: "discuss" | "write_tree" | null;
   },
   status:
     | {
@@ -114,9 +126,11 @@ export function tabRunInput(
         runId?: string | null;
         sessionId: string | null;
         profileId?: string | null;
+        readonly?: boolean;
       }
     | undefined,
 ): RunOverviewInput {
+  const isReadonly = Boolean(status?.readonly ?? tab.readonly ?? tab.permission === "discuss");
   return {
     tabId: tab.id,
     title: status?.title ?? tab.initialTitle ?? "终端",
@@ -134,6 +148,7 @@ export function tabRunInput(
     profileId: status?.profileId ?? null,
     railStep: tab.railStep ?? null,
     ...(tab.preview ? { preview: true } : {}),
+    ...(isReadonly ? { readonly: true } : {}),
   };
 }
 

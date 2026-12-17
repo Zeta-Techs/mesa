@@ -5,16 +5,10 @@ import ScreeningReviewPanel from "./ScreeningReviewPanel";
 import ReviewerGroupPanel from "./ReviewerGroupPanel";
 import RememberRuleCard from "./RememberRuleCard";
 import SavePackModal from "./SavePackModal";
+import { navigateToProjectDestination } from "../project-route";
 import { researchReportPatterns, reproductionEntrypoints } from "../research-report";
 import { readResearchFile } from "../research-report-load";
-import {
-  nextActionStepSlug,
-  parseStepNextActions,
-  readNextActionChecks,
-  stepAfterSaveLabels,
-  summarizePostSaveFollowup,
-  type PostSaveFollowupSummary,
-} from "../step-next-actions";
+import { type PostSaveFollowupSummary } from "../step-next-actions";
 import {
   blockerPrimaryText,
   groupReviewFiles,
@@ -49,26 +43,18 @@ import {
   type OwnerInboxItemDto,
 } from "../owner-inbox";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
-import { shortStepName } from "../project-group";
 import { stepSlotKey, taskBindingLaunch } from "../project-agents";
-import ProjectFilePreview from "./ProjectFilePreview";
-import { openFileInWindow } from "../file-window-open";
 import { REVIEW_SAVE, reviewSavePrimaryLabel } from "../review-save-copy";
 import WatchRunReview from "./WatchRunReview";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  AppWindow,
+  AlertTriangle,
   Archive,
   ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
-  ChevronRight,
-  File,
-  FolderClosed,
-  FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -77,8 +63,6 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
-  StickyNote,
-  CircleCheck,
   CircleX,
 } from "lucide-react";
 import { IS_MAC } from "../hotkeys";
@@ -88,7 +72,7 @@ import { doctorGate } from "./DoctorDialog";
 import { gotoHint, REVIEW_HANDLED_CODES, type DoctorFinding, type DoctorReport } from "../project-doctor";
 import { bringLatest } from "../step-latest";
 import { withLatestNote } from "../step-loop";
-import ImagePairView, { isImagePath } from "./ImagePairView";
+import { isImagePath } from "./ImagePairView";
 import { loadArtifactRows } from "./ArtifactChecklist";
 import {
   Checkbox,
@@ -101,25 +85,31 @@ import {
 } from "./PageFrame";
 import { Modal } from "./Modal";
 import {
+  finalizeResearchAdoption,
+  loadPostMergeNextAndFollowup,
+  retryResearchAdoptionLedger,
+} from "../adoption-outcome";
+import {
   freezeReviewedSha,
   reviewedShaAfterCommit,
   gitAdmissionPayload,
-  mergeAdmissionText,
   deliveryFollowupText,
 } from "../acceptance-log";
+import { notifyProjectChecklistChanged } from "../use-research-checklist";
+import {
+  WorkspaceReviewPostMergeBar,
+  type PartialAdoptionOutcome,
+} from "./AdoptionOutcomeBanners";
+import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import { defaultCommitMessage } from "../git-commit-message";
-import { commitWorthyFiles, userDirtyFiles } from "../git-status-groups";
+import { commitWorthyFiles } from "../git-status-groups";
 import {
   absUnderRoot,
   blockerList,
   blockerText,
   buildChangeTree,
   fileDiffCacheKey,
-  foldContextRows,
   parseDiff,
-  reviewFileChip,
-  type ChangeTreeNode,
-  type DiffLine,
 } from "../diff-view";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import { MAX_MATERIALS as CONSULT_MAX_MATERIALS } from "../consult";
@@ -145,19 +135,39 @@ import type {
 import { usePolling } from "../polling";
 import { CHECK_BATCH_LEAD, checkBatchNote, checkChipText, checkConsultSeed, checkNoted, checkReviewNote, countChecks, type CheckItem, type ChecksDto } from "../research-checks";
 import ReviewAskAiMenu, { type ReviewAskAiItem } from "./ReviewAskAiMenu";
-import { ReviewQuotesContext, type ReviewQuote } from "../review-marks";
+import { findQuoteRange } from "../review-marks";
 import { readStoredNotes, REVIEW_NOTES_EVENT, storeNotes } from "../review-notes";
 import { parseReviewItems, readResolvedReviewKeys, type ReviewNoteItem } from "../review-checklist";
 import ReviewNotesSidebar from "./ReviewNotesSidebar";
+import ReviewSendBackPanel from "./ReviewSendBackPanel";
+import {
+  ChangeTree,
+  ConflictFileSection,
+  DeliveryReviewPane,
+  DiffFileSection,
+  fileDiffCache,
+  formatDeliverySize,
+  GroupedReviewFiles,
+  jumpToSection,
+  MainRepoCommitPanel,
+  type ConflictAdviceDto,
+  type ConflictChoice,
+  type ConflictContentDto,
+  type UnmergedDto,
+} from "./WorkspaceReviewSubpanes";
+import { formatCombinedReviewNotesMd, type ReviewAnnotation } from "../review-annotations";
+import { formatReviewingHeaderTitle } from "../review-lock";
+import { useResearchReviewSession } from "../use-research-review-session";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathWithin, samePath } from "../path-utils";
 import CoachTip from "./CoachTip";
 import CheckList from "./CheckList";
 import OutlineCoverageCompare from "./OutlineCoverageCompare";
-import { mergeMesaChecks, type OutlineCheckResult } from "../outline-check";
+import { mergeMesaChecks } from "../outline-check";
 import { loadOutlineCheck, loadStepMesaChecks } from "../research-report-load";
 import { supersededWritingIds } from "../draft-check";
-import { stepKind, type StepKind } from "../step-kind";
+import { isReviewSubmissionStep, stepKind, type StepKind } from "../step-kind";
+import { sealWritingDraftGate } from "../writing-draft-gate";
 import { useSkillProvides } from "../skill-slots";
 import {
   crossReviewPrompt,
@@ -177,948 +187,10 @@ import { reviewerRevisionKey } from "../reviewer";
 
 const OfficePreviewModal = lazy(() => import("./OfficePreviewModal"));
 
-interface UnmergedDto {
-  merging: boolean;
-  files: string[];
-  staleBase: boolean;
-}
-
-interface ConflictContentDto {
-  ours: string | null;
-  theirs: string | null;
-  diff: string;
-  truncated: boolean;
-  /** 文献台账的机械比对建议（后端 conflict_hint.rs）：哪边已包含另一边的全部改动 */
-  suggest?: { choice: "ours" | "theirs" | "manual"; reason: string } | null;
-}
-
-interface ConflictAdviceDto {
-  path: string;
-  choice: "ours" | "theirs" | "manual";
-  reason: string;
-  /** Mesa 按台账逐篇比出来的（不是 AI 猜的）：不挂 ◈ */
-  byMesa?: boolean;
-}
-
-type ConflictChoice = "ours" | "theirs";
-
 type FinishMode = "commit" | "merge" | "merge-archive" | "archive";
-
-const STATUS_STYLE: Record<string, string> = {
-  M: "text-warn-text",
-  A: "text-add",
-  "??": "text-add",
-  D: "text-del",
-  R: "text-l2",
-};
-
-const fileDiffCache = new Map<string, { text: string; rows: DiffLine[] }>();
-
-/** 非 Git 产物大小：KB 起步，过 1MB 换 MB */
-function formatDeliverySize(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-/** 健康检查拦截项：key 用于给「主仓脏」挂快速提交入口，text 为面向用户的白话文案 */
-function DiffSide({
-  lineNo,
-  text,
-  kind,
-}: {
-  lineNo: number | null;
-  text: string;
-  kind: "context" | "add" | "delete" | "blank";
-}) {
-  // 增删行只铺语义底色，正文保持中性阅读色（text-l2），绿/红收进行号槽——
-  // 整文件新增时不再是一面绿字墙（GitHub/VS Code 同手法，约定见 design-system.md）
-  const tone =
-    kind === "add"
-      ? "bg-diff-add-bg"
-      : kind === "delete"
-        ? "bg-diff-del-bg"
-        : kind === "blank"
-          ? "bg-inset/40"
-          : "";
-  const noTone =
-    kind === "add" || kind === "delete"
-      ? kind === "add"
-        ? "text-diff-add-fg"
-        : "text-diff-del-fg"
-      : "text-l4";
-  return (
-    <div
-      className={`grid min-w-0 grid-cols-[44px_minmax(0,1fr)] ${tone}`}
-    >
-      <span
-        className={`select-none border-r border-hairline px-2 text-right ${noTone}`}
-      >
-        {lineNo ?? ""}
-      </span>
-      <span className="min-w-0 whitespace-pre-wrap break-words px-2 text-l2 [overflow-wrap:anywhere]">{text || " "}</span>
-    </div>
-  );
-}
-
-function DiffTable({
-  rows,
-  unified = false,
-  plainAdds = false,
-}: {
-  rows: DiffLine[];
-  unified?: boolean;
-  /** 整份新文件：每行都是新增，铺绿只剩一面绿墙（2026-10-22 截图）——按正文显示，
-   *  文件头的「A +N」已经说明是新增 */
-  plainAdds?: boolean;
-}) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const displayRows = useMemo(
-    () => foldContextRows(rows, expanded),
-    [expanded, rows],
-  );
-  const tone = (kind: "context" | "add" | "delete" | "blank") =>
-    plainAdds && kind === "add" ? "context" : kind;
-
-  useEffect(() => {
-    setExpanded(new Set());
-  }, [rows]);
-
-  return (
-    <div className="bg-canvas font-mono text-xs leading-6">
-      {displayRows.map((row, index) => {
-        if (row.kind === "fold") {
-          return (
-            <button
-              key={row.id}
-              type="button"
-              onClick={() =>
-                setExpanded((current) => {
-                  const next = new Set(current);
-                  next.add(row.id);
-                  return next;
-                })
-              }
-              className="flex h-7 w-full items-center justify-center border-y border-hairline bg-inset text-l4 hover:bg-seg-sel hover:text-l2"
-            >
-              展开 {row.rows.length} 行未修改内容
-            </button>
-          );
-        }
-        if (row.kind === "hunk") {
-          return (
-            <div
-              key={`${row.header}-${index}`}
-              className="flex h-6 items-center border-y border-hairline bg-inset px-3 text-l4"
-            >
-              {row.header}
-            </div>
-          );
-        }
-        if (unified) {
-          return (
-            <div key={index} className="min-w-0">
-              <DiffSide
-                lineNo={row.newNo ?? row.oldNo}
-                text={row.newKind === "blank" ? row.oldText : row.newText}
-                kind={tone(row.newKind === "blank" ? row.oldKind : row.newKind)}
-              />
-            </div>
-          );
-        }
-        return (
-          <div
-            key={index}
-            className="grid min-w-0 grid-cols-1 divide-y divide-hairline xl:grid-cols-2 xl:divide-x xl:divide-y-0"
-          >
-            <div className="min-w-0 overflow-hidden">
-              <DiffSide
-                lineNo={row.oldNo}
-                text={row.oldText}
-                kind={row.oldKind}
-              />
-            </div>
-            <div className="min-w-0 overflow-hidden">
-              <DiffSide
-                lineNo={row.newNo}
-                text={row.newText}
-                kind={tone(row.newKind)}
-              />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function DiffFileSection({
-  file,
-  worktreePath,
-  revision,
-  register,
-  unified = false,
-  cached,
-}: {
-  file: GitFileDto;
-  worktreePath: string;
-  revision: number;
-  register: (path: string, element: HTMLElement | null) => void;
-  unified?: boolean;
-  cached?: { text: string; rows: DiffLine[] } | null;
-}) {
-  const sectionRef = useRef<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(true);
-  const [text, setText] = useState<string | null>(cached?.text ?? null);
-  const [rows, setRows] = useState<DiffLine[]>(cached?.rows ?? []);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const element = sectionRef.current;
-    if (!element) return;
-    register(file.path, element);
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
-      },
-      { rootMargin: "500px 0px" },
-    );
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      register(file.path, null);
-    };
-  }, [file.path, register, worktreePath]);
-
-  useEffect(() => {
-    if (cached?.text) {
-      setText(cached.text);
-      setRows(cached.rows);
-    }
-  }, [cached]);
-
-  useEffect(() => {
-    // 图片文件不取文本 diff，渲染期交给 ImagePairView 双栏对比
-    if (!visible || isImagePath(file.path) || cached?.text) return;
-    let cancelled = false;
-    setError(null);
-    invoke<string>("workspace_file_diff", { worktreePath, path: file.path })
-      .then((value) => {
-        if (cancelled) return;
-        const parsed = parseDiff(value);
-        fileDiffCache.set(fileDiffCacheKey(worktreePath, file.path, revision), {
-          text: value,
-          rows: parsed,
-        });
-        setText(value);
-        setRows(parsed);
-      })
-      .catch((reason) => {
-        if (!cancelled) setError(String(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [cached?.text, file.path, revision, visible, worktreePath]);
-
-  const image = isImagePath(file.path);
-  return (
-    <section
-      ref={(element) => {
-        sectionRef.current = element;
-      }}
-      className="border-b-4 border-strip bg-canvas"
-    >
-      <div className="sticky top-0 z-1 flex h-10 items-center gap-2 border-b border-hairline bg-strip px-3 text-xs">
-        <span className={`font-mono ${STATUS_STYLE[file.status] ?? "text-l3"}`}>
-          {file.status === "??" ? "U" : file.status}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-mono font-medium text-l1">
-          {file.path}
-        </span>
-        {file.additions !== null && (
-          <span className="font-mono text-add">+{file.additions}</span>
-        )}
-        {file.deletions !== null && file.deletions > 0 && (
-          <span className="font-mono text-del">-{file.deletions}</span>
-        )}
-      </div>
-      {image ? (
-        visible ? (
-          <ImagePairView cwd={worktreePath} path={file.path} revision={revision} />
-        ) : (
-          <div className="min-h-28 px-4 py-3">
-            <LoadingRows compact />
-          </div>
-        )
-      ) : !visible || text === null ? (
-        <div className="min-h-28 px-4 py-3">
-          {error ? (
-            <p className="text-xs text-err-text">{error}</p>
-          ) : (
-            <LoadingRows compact />
-          )}
-        </div>
-      ) : rows.length === 0 ? (
-        <p className="px-4 py-5 text-xs text-l4">无可显示的文本差异</p>
-      ) : (
-        // 新文件左边（旧版）整列是空的：一律单栏
-        <DiffTable
-          rows={rows}
-          unified={unified || file.status === "A" || file.status === "??"}
-          plainAdds={file.status === "A" || file.status === "??"}
-        />
-      )}
-    </section>
-  );
-}
-
-function ChangeTree({
-  nodes,
-  onSelect,
-  activePath,
-  depth = 0,
-}: {
-  nodes: ChangeTreeNode[];
-  onSelect: (path: string) => void;
-  activePath: string | null;
-  depth?: number;
-}) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  return (
-    <>
-      {nodes.map((node) => {
-        const isDir = node.children.length > 0;
-        const isClosed = collapsed.has(node.path);
-        return (
-          <div key={node.path}>
-            <button
-              type="button"
-              onClick={() => {
-                if (isDir) {
-                  setCollapsed((current) => {
-                    const next = new Set(current);
-                    if (next.has(node.path)) next.delete(node.path);
-                    else next.add(node.path);
-                    return next;
-                  });
-                } else {
-                  onSelect(node.path);
-                }
-              }}
-              title={node.path}
-              className={`flex h-7 w-full items-center gap-1.5 border-l-2 pr-2 text-left text-xs hover:bg-hover ${
-                !isDir && activePath === node.path
-                  ? "border-cta bg-rail-sel text-l1"
-                  : "border-transparent text-l2"
-              }`}
-              style={{ paddingLeft: 8 + depth * 14 }}
-            >
-              {isDir ? (
-                <>
-                  {isClosed ? (
-                    <ChevronRight
-                      aria-hidden="true"
-                      className="h-3 w-3 shrink-0 text-l4"
-                    />
-                  ) : (
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="h-3 w-3 shrink-0 text-l4"
-                    />
-                  )}
-                  {isClosed ? (
-                    <FolderClosed
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 text-l3"
-                    />
-                  ) : (
-                    <FolderOpen
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 text-l3"
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="w-3 shrink-0" />
-                  <File
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-l3"
-                  />
-                </>
-              )}
-              <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              {node.file && (
-                <>
-                  <span
-                    className={`font-mono ${STATUS_STYLE[node.file.status] ?? "text-l3"}`}
-                  >
-                    {node.file.status === "??" ? "U" : node.file.status}
-                  </span>
-                  <span className="h-1.5 w-1.5 rounded-full bg-warn-text" />
-                </>
-              )}
-            </button>
-            {isDir && !isClosed && (
-              <ChangeTree
-                nodes={node.children}
-                onSelect={onSelect}
-                activePath={activePath}
-                depth={depth + 1}
-              />
-            )}
-          </div>
-        );
-      })}
-    </>
-  );
-}
 
 /** 第一次进评审的说明气泡看过没有（每台电脑一次；点「基础检查 ⓘ」可再看） */
 const REVIEW_COACH_KEY = "mesa.reviewCoach.v1";
-
-/** 跳到预览里以这个节号开头的标题（大纲的小节常写成加粗段落，不在目录里，所以连 strong 一起找） */
-function jumpToSection(host: HTMLElement | null, label: string): boolean {
-  const num = label.trim().match(/^\d+(?:\.\d+)*/)?.[0];
-  if (!host || !num) return false;
-  const hit = [...host.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, strong")].find((el) => {
-    const text = (el.textContent ?? "").trim();
-    return text === num || text.startsWith(`${num} `);
-  });
-  if (!hit) return false;
-  hit.scrollIntoView({ behavior: "smooth", block: "start" });
-  return true;
-}
-
-const NO_QUOTES: readonly ReviewQuote[] = [];
-
-function DeliveryReviewPane({
-  root,
-  paths,
-  activePath,
-  onSelect,
-  empty,
-  onAnnotate,
-  quotes,
-}: {
-  root: string;
-  paths: readonly string[];
-  activePath: string | null;
-  onSelect: (path: string) => void;
-  empty: string;
-  /** 划选文字追加到审阅意见。只在还能退回时传入。 */
-  onAnnotate?: ReviewAnnotate;
-  /** 意见栏里已引用过的文字：正文里把这些段落标出来 */
-  quotes?: readonly ReviewQuote[];
-}) {
-  const [query, setQuery] = useState("");
-  const [listOpen, setListOpen] = useState(true);
-  const current =
-    (activePath && paths.includes(activePath) ? activePath : paths[0]) ?? null;
-  const needle = query.trim().toLowerCase();
-  const shown = needle
-    ? paths.filter((path) => reviewFileChip(path).toLowerCase().includes(needle))
-    : paths;
-  if (!current) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-8 text-sm text-l4">
-        {empty}
-      </div>
-    );
-  }
-  return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
-      {paths.length > 1 && listOpen && (
-        <aside className="flex w-56 shrink-0 flex-col border-r border-hairline">
-          <div className="flex h-8 shrink-0 items-center gap-1 border-b border-hairline px-2">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="找文件"
-              className="min-w-0 flex-1 rounded-sm border border-field bg-inset px-2 py-0.5 text-xs text-l1"
-            />
-            <button
-              type="button"
-              onClick={() => setListOpen(false)}
-              title="收起文件列表"
-              aria-label="收起文件列表"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
-            >
-              <PanelLeftClose aria-hidden="true" className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <ul className="min-h-0 flex-1 overflow-auto px-1 pb-2">
-            {shown.map((path) => (
-              <li key={path}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(path)}
-                  title={path}
-                  className={`w-full truncate rounded-sm px-2 py-1 text-left text-xs ${
-                    current === path ? "bg-rail-sel text-l1" : "text-l3 hover:text-l1"
-                  }`}
-                >
-                  {reviewFileChip(path)}
-                </button>
-              </li>
-            ))}
-            {shown.length === 0 && (
-              <li className="px-2 py-1 text-xs text-l4">没有匹配的文件。</li>
-            )}
-          </ul>
-        </aside>
-      )}
-      <div data-review-doc className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overscroll-none">
-        <ReviewQuotesContext.Provider value={quotes ?? NO_QUOTES}>
-        <ProjectFilePreview
-          key={current}
-          path={absUnderRoot(root, current)}
-          root={root}
-          hideBranchBadge
-          leading={
-            paths.length > 1 && !listOpen ? (
-              <button
-                type="button"
-                onClick={() => setListOpen(true)}
-                title="展开文件列表"
-                aria-label="展开文件列表"
-                className="-ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
-              >
-                <PanelLeftOpen aria-hidden="true" className="h-3.5 w-3.5" />
-              </button>
-            ) : null
-          }
-          trailing={
-            <button
-              type="button"
-              onClick={() => {
-                void openFileInWindow({
-                  path: absUnderRoot(root, current),
-                  root,
-                  list: paths.map((p) => ({
-                    path: absUnderRoot(root, p),
-                    name: reviewFileChip(p),
-                    root,
-                  })),
-                });
-              }}
-              title="在新窗口打开"
-              aria-label="在新窗口打开"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-l3 hover:bg-hover hover:text-l1"
-            >
-              <AppWindow size={13} strokeWidth={1.8} />
-            </button>
-          }
-          onAnnotate={onAnnotate}
-          hideVersions
-        />
-        </ReviewQuotesContext.Provider>
-      </div>
-    </div>
-  );
-}
-
-function GroupedReviewFiles({
-  groups,
-  onSelect,
-  activePath,
-  expandAll = false,
-}: {
-  groups: { id: string; label: string; files: GitFileDto[] }[];
-  onSelect: (path: string) => void;
-  activePath: string | null;
-  expandAll?: boolean;
-}) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
-    () => new Set(["machine"]),
-  );
-  return (
-    <>
-      {groups.map((group) => {
-        const closed = !expandAll && collapsed.has(group.id);
-        return (
-          <div key={group.id} className="mb-1">
-            <button
-              type="button"
-              onClick={() => {
-                setCollapsed((current) => {
-                  const next = new Set(current);
-                  if (next.has(group.id)) next.delete(group.id);
-                  else next.add(group.id);
-                  return next;
-                });
-              }}
-              className="flex h-7 w-full items-center gap-1.5 px-3 text-left text-micro text-l4 hover:bg-hover"
-            >
-              {closed ? (
-                <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0" />
-              ) : (
-                <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0" />
-              )}
-              <span>{group.label}</span>
-              <span className="ml-auto">{group.files.length}</span>
-            </button>
-            {!closed &&
-              group.files.map((file) => (
-                <button
-                  key={file.path}
-                  type="button"
-                  onClick={() => onSelect(file.path)}
-                  title={file.path}
-                  className={`flex h-7 w-full items-center gap-1.5 border-l-2 pr-2 text-left text-xs hover:bg-hover ${
-                    activePath === file.path
-                      ? "border-cta bg-rail-sel text-l1"
-                      : "border-transparent text-l2"
-                  }`}
-                  style={{ paddingLeft: 22 }}
-                >
-                  <File aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-l3" />
-                  <span className="min-w-0 flex-1 truncate">{file.path.split("/").pop()}</span>
-                  <span className={`font-mono ${STATUS_STYLE[file.status] ?? "text-l3"}`}>
-                    {file.status === "??" ? "U" : file.status}
-                  </span>
-                </button>
-              ))}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-function ConflictFileSection({
-  path,
-  content,
-  contentError,
-  branch,
-  baseBranch,
-  unresolved,
-  choice,
-  advice,
-  busy,
-  register,
-  onChoose,
-  onRetry,
-}: {
-  path: string;
-  content: ConflictContentDto | null;
-  contentError: string | undefined;
-  branch: string;
-  baseBranch: string;
-  unresolved: boolean;
-  choice: ConflictChoice | undefined;
-  advice: ConflictAdviceDto | undefined;
-  busy: boolean;
-  register: (path: string, element: HTMLElement | null) => void;
-  onChoose: (path: string, choice: ConflictChoice) => void;
-  onRetry: (path: string) => void;
-}) {
-  const rows = useMemo(
-    () => (content ? parseDiff(content.diff) : []),
-    [content],
-  );
-  return (
-    <section
-      ref={(element) => register(path, element)}
-      className="border-b-4 border-strip bg-canvas"
-    >
-      <div className="sticky top-0 z-2 border-b border-hairline bg-strip">
-        <div className="flex h-10 items-center gap-2 px-3 text-xs">
-          <span
-            className={`font-mono ${unresolved ? "text-err-text" : "text-ok-text"}`}
-          >
-            {unresolved ? "U" : "✓"}
-          </span>
-          <span className="min-w-0 flex-1 truncate font-mono font-medium text-l1">
-            {path}
-          </span>
-          {choice && (
-            <span className="rounded-sm bg-inset px-2 py-0.5 text-l2">
-              已选 {choice === "ours" ? "任务版" : baseBranch}
-            </span>
-          )}
-        </div>
-        <div className="grid grid-cols-2 divide-x divide-hairline border-t border-hairline text-xs">
-          <div
-            className={`flex min-w-0 items-center gap-2 border-t-2 px-3 py-1.5 ${
-              choice === "ours"
-                ? "border-cta bg-cta-pill"
-                : "border-transparent"
-            }`}
-          >
-            <span className="min-w-0 flex-1 truncate text-l2">
-              任务分支 · {branch}
-            </span>
-            <button
-              type="button"
-              onClick={() => onChoose(path, "ours")}
-              disabled={!content || !unresolved || busy}
-              className={`rounded-sm border px-2 py-0.5 disabled:opacity-50 ${
-                choice === "ours"
-                  ? "border-cta-bd bg-cta text-cta-text"
-                  : "border-field bg-inset text-l2 hover:bg-seg-sel hover:text-l1"
-              }`}
-            >
-              {choice === "ours" ? "已选" : "选用"}
-            </button>
-          </div>
-          <div
-            className={`flex min-w-0 items-center gap-2 border-t-2 px-3 py-1.5 ${
-              choice === "theirs"
-                ? "border-cta bg-cta-pill"
-                : "border-transparent"
-            }`}
-          >
-            <span className="min-w-0 flex-1 truncate text-l2">
-              主分支 · {baseBranch}
-            </span>
-            <button
-              type="button"
-              onClick={() => onChoose(path, "theirs")}
-              disabled={!content || !unresolved || busy}
-              className={`rounded-sm border px-2 py-0.5 disabled:opacity-50 ${
-                choice === "theirs"
-                  ? "border-cta-bd bg-cta text-cta-text"
-                  : "border-field bg-inset text-l2 hover:bg-seg-sel hover:text-l1"
-              }`}
-            >
-              {choice === "theirs" ? "已选" : "选用"}
-            </button>
-          </div>
-        </div>
-        {advice && (
-          <div className="flex min-h-8 items-center gap-2 border-t border-hairline bg-inset px-3 py-1 text-xs">
-            {!advice.byMesa && <span className="shrink-0 text-l1">◈</span>}
-            <span className="shrink-0 text-l2">
-              {advice.choice === "ours"
-                ? "建议任务版（这一步的版本）"
-                : advice.choice === "theirs"
-                  ? `建议 ${baseBranch}（项目里的版本）`
-                  : "建议手选"}
-            </span>
-            <span
-              className={`min-w-0 flex-1 text-l4 ${advice.byMesa ? "" : "truncate"}`}
-              title={advice.reason}
-            >
-              {advice.reason}
-            </span>
-            {unresolved &&
-              (advice.choice === "ours" || advice.choice === "theirs") && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChoose(path, advice.choice as ConflictChoice)
-                  }
-                  disabled={busy}
-                  className="shrink-0 rounded-sm px-2 py-0.5 text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
-                >
-                  按建议
-                </button>
-              )}
-          </div>
-        )}
-      </div>
-
-      {contentError ? (
-        <div className="min-h-36 px-4 py-5 text-xs text-err-text">
-          <p>加载两侧内容失败：{contentError}</p>
-          <button
-            type="button"
-            onClick={() => onRetry(path)}
-            className={`mt-2 ${secondaryActionClass}`}
-          >
-            重试加载
-          </button>
-        </div>
-      ) : !content ? (
-        <div className="min-h-36 px-4 py-4">
-          <LoadingRows compact />
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="grid min-h-36 grid-cols-2 divide-x divide-hairline font-mono text-micro leading-5">
-          <pre className="overflow-auto whitespace-pre p-3 text-l2">
-            {content.ours ?? "（此侧已删除）"}
-          </pre>
-          <pre className="overflow-auto whitespace-pre p-3 text-l2">
-            {content.theirs ?? "（此侧已删除）"}
-          </pre>
-        </div>
-      ) : (
-        <DiffTable rows={rows} />
-      )}
-      {content?.truncated && (
-        <div className="border-t border-hairline bg-inset px-3 py-2 text-xs text-warn-text">
-          文件较大，当前只显示前 512
-          KB；需要逐行编辑时请在预览编辑器中打开该文件。
-        </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * 主仓脏拦截的内联快速提交面板（评审覆盖层内，不跳转）：
- * 列主仓库改动，默认不勾选；提交信息留空走本地中性默认信息（不调 AI）。
- */
-function MainRepoCommitPanel({
-  repoPath,
-  onCommitted,
-  onCancel,
-}: {
-  repoPath: string;
-  onCommitted: () => void;
-  onCancel: () => void;
-}) {
-  const [status, setStatus] = useState<GitStatusDto | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
-  const [message, setMessage] = useState("");
-  const [committing, setCommitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    invoke<GitStatusDto>("git_status", { cwd: repoPath })
-      .then((value) => {
-        if (!cancelled) setStatus(value);
-      })
-      .catch((reason) => {
-        if (!cancelled) setLoadError(String(reason));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [repoPath]);
-
-  // 台账类（雷达/积累面）从面板剔除：它们不进 git，列出来只会引导把积累面提交进主线
-  const files = userDirtyFiles(status?.files ?? []);
-  const selectedFiles = files.filter((file) => selectedPaths.has(file.path));
-  const allSelected = files.length > 0 && selectedPaths.size === files.length;
-
-  async function commit() {
-    if (selectedFiles.length === 0) return;
-    const commitMessage =
-      message.trim() || defaultCommitMessage(selectedFiles);
-    setCommitting(true);
-    setError(null);
-    // Git 阶段失败时保留本地生成的默认信息，用户可直接重试或编辑
-    if (!message.trim()) setMessage(commitMessage);
-    try {
-      const out = await invoke<GitCommitResultDto>("git_commit", {
-        cwd: repoPath,
-        message: commitMessage,
-        push: false,
-        paths: selectedFiles.map((file) => file.path),
-      });
-      if (!out.committed) throw new Error(out.message);
-      onCommitted();
-    } catch (reason) {
-      setError(String(reason));
-      setCommitting(false);
-    }
-  }
-
-  return (
-    <div className="mt-1.5 rounded-md ccode-well p-2 text-l2">
-      {loadError ? (
-        <p className="text-xs text-err-text">{loadError}</p>
-      ) : !status ? (
-        <LoadingRows compact />
-      ) : files.length === 0 ? (
-        <p className="text-xs text-l4">主文件夹当前没有未保存的改动</p>
-      ) : (
-        <>
-          <div className="mb-1 flex items-center justify-between text-micro text-l4">
-            <span>
-              将提交 {selectedFiles.length} / {files.length} 个文件
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedPaths(
-                  allSelected
-                    ? new Set()
-                    : new Set(files.map((file) => file.path)),
-                )
-              }
-              className="text-l3 hover:text-l1"
-            >
-              {allSelected ? "清空" : "全选"}
-            </button>
-          </div>
-          <ul className="mb-2 max-h-40 overflow-auto">
-            {files.map((file) => (
-              <li
-                key={`${file.status}:${file.path}`}
-                className="flex items-center gap-1.5 py-0.5 text-xs"
-              >
-                <Checkbox
-                  checked={selectedPaths.has(file.path)}
-                  onChange={(checked) =>
-                    setSelectedPaths((current) => {
-                      const next = new Set(current);
-                      if (checked) next.add(file.path);
-                      else next.delete(file.path);
-                      return next;
-                    })
-                  }
-                  label={<span className="sr-only">选择 {file.path}</span>}
-                />
-                <span
-                  className={`shrink-0 font-mono ${STATUS_STYLE[file.status] ?? "text-l3"}`}
-                >
-                  {file.status === "??" ? "U" : file.status}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-l2">
-                  {file.path}
-                </span>
-                {file.additions !== null && (
-                  <span className="font-mono text-add">+{file.additions}</span>
-                )}
-                {file.deletions !== null && file.deletions > 0 && (
-                  <span className="font-mono text-del">-{file.deletions}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-          <div className="flex items-center gap-1.5">
-            <input
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && selectedFiles.length > 0)
-                  void commit();
-              }}
-              disabled={committing}
-              placeholder="提交信息（可选，留空快速提交）"
-              className="min-w-0 flex-1 rounded-sm border border-field bg-strip px-2 py-1 text-xs text-l2 outline-none placeholder:text-l4 focus:border-l4 disabled:opacity-50"
-            />
-            <button
-              type="button"
-              onClick={() => void commit()}
-              disabled={committing || selectedFiles.length === 0}
-              className="shrink-0 rounded-sm border border-cta-bd bg-cta px-3 py-1 text-xs text-cta-text hover:brightness-110 disabled:opacity-50"
-            >
-              {committing ? "提交中…" : message.trim() ? "提交" : "快速提交"}
-            </button>
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={committing}
-              className="shrink-0 rounded-sm px-2 py-1 text-xs text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
-            >
-              取消
-            </button>
-          </div>
-          {error && <InlineNotice tone="err" className="mt-1.5">{error}</InlineNotice>}
-        </>
-      )}
-    </div>
-  );
-}
 
 export default function WorkspaceReviewView(props: Parameters<typeof LiveWorkspaceReviewView>[0]) {
   const [resolved, setResolved] = useState<{ id: string; run: RunDto | null; error?: string } | null>(null);
@@ -1184,6 +256,11 @@ function LiveWorkspaceReviewView({
   const [mergeDone, setMergeDone] = useState(false);
   const [ledgerPending, setLedgerPending] = useState(false);
   const [mergeVersionId, setMergeVersionId] = useState<string | null>(null);
+  const [partialOutcome, setPartialOutcome] = useState<PartialAdoptionOutcome | null>(null);
+  const partialOutcomeRef = useRef<PartialAdoptionOutcome | null>(null);
+  partialOutcomeRef.current = partialOutcome;
+  const [partialRetryBusy, setPartialRetryBusy] = useState(false);
+  const [partialRetryError, setPartialRetryError] = useState<string | null>(null);
   const reviewedShaRef = useRef<string | null>(null);
   const [deliveryReview, setDeliveryReview] = useState<WorkspaceDeliverableReviewDto | null>(null);
   const deliveryReviewRef = useRef<WorkspaceDeliverableReviewDto | null>(null);
@@ -1257,7 +334,7 @@ function LiveWorkspaceReviewView({
   const [loadedHealthPath, setLoadedHealthPath] = useState<string | null>(null);
   const [artifactsLoadedPath, setArtifactsLoadedPath] = useState<string | null>(null);
   // 大纲核对（综述回路三期）：大纲那一步打开评审时 Mesa 自己数、自己查，合并进核验清单（不写文件、不靠 AI 跑脚本）
-  const [outlineCheck, setOutlineCheck] = useState<OutlineCheckResult | null>(null);
+  const [outlineCheck, setOutlineCheck] = useState<Awaited<ReturnType<typeof loadOutlineCheck>>>(null);
   const [outlineLoadedKey, setOutlineLoadedKey] = useState<string | null>(null);
   const readOnlyRunReview = diff?.reviewOnly === true;
   const activeContext =
@@ -1283,6 +360,8 @@ function LiveWorkspaceReviewView({
   }, [activeContext]);
   const skillProvides = useSkillProvides();
   const currentStepKind = activeContext ? stepKind(activeContext.step, skillProvides) : null;
+  const writingDraftReview = currentStepKind === "writing" && Boolean(activeContext?.step.skills?.includes("review-writing") &&
+    activeContext.step.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md"));
   const outlineRoots =
     activeContext && currentStepKind === "outline"
       ? `${activeContext.workspace.worktreePath}\n${activeContext.workspace.repoPath}`
@@ -1364,7 +443,8 @@ function LiveWorkspaceReviewView({
       // 同一件事只报一次：定稿占位、number-sections 下手写编号由核对拦下，写作扫描那条去掉
       const superseded = supersededWritingIds(stepMesaChecks);
       const writing = writingHitChecks(writingHits, writingFile ?? "").filter((c) => !superseded.has(c.id));
-      return mergeMesaChecks(fileChecks, [...(outlineCheck?.items ?? []), ...stepMesaChecks, ...writing]);
+      const merged = mergeMesaChecks(fileChecks, [...(outlineCheck?.items ?? []), ...stepMesaChecks, ...writing]);
+      return merged ?? (outlineCheck?.claims.length ? { items: [], files: [], skipped: 0 } : null);
     },
     [checksReady, fileChecks, outlineCheck, stepMesaChecks, writingHits, writingFile],
   );
@@ -1420,8 +500,6 @@ function LiveWorkspaceReviewView({
   const [returnByKey, setReturnByKey] = useState("");
   const [crossBusy, setCrossBusy] = useState(false);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
-  const setFilePreviewReq = useAppStore((s) => s.setFilePreviewReq);
   const [reviewPane, setReviewPane] = useState<ReviewPane>("content");
   const refreshSeqRef = useRef(0);
   const [message, setMessage] = useState("");
@@ -1483,9 +561,39 @@ function LiveWorkspaceReviewView({
   /** 人在这次评审里亲手点过文件（之后不再自动改选）；自动选时用的评审类型 */
   const userPickedRef = useRef(false);
   const autoPickKindRef = useRef<string | null>(null);
+  const researchLockedRef = useRef(false);
+  const probeLiveDriftRef = useRef<() => Promise<unknown>>(async () => null);
+  const [revealTarget, setRevealTarget] = useState<{
+    file: string;
+    line: number | null;
+    nonce: number;
+  } | null>(null);
 
   const refresh = useCallback(
-    async (quiet = false, skipDeliveryFreeze = false) => {
+    async (
+      quiet = false,
+      skipDeliveryFreeze = false,
+      forceReloadLocked = false,
+    ): Promise<{
+      diff: WorkspaceDiffDto | null;
+      health: WorkspaceHealthDto | null;
+      delivery: WorkspaceDeliverableReviewDto | null;
+    }> => {
+      // T12 / A26：已锁定科研审阅对象后，后台轮询或普通刷新只做只读漂移探测，绝不静默切换当前所审视图与快照
+      if (researchLockedRef.current && !forceReloadLocked) {
+        if (!quiet) setRefreshing(true);
+        try {
+          await probeLiveDriftRef.current();
+          if (!quiet) setEvidenceTick((value) => value + 1);
+        } finally {
+          if (!quiet) setRefreshing(false);
+        }
+        return {
+          diff: null,
+          health: null,
+          delivery: deliveryReviewRef.current,
+        };
+      }
       const seq = ++refreshSeqRef.current;
       if (!quiet) setRefreshing(true);
       try {
@@ -1493,26 +601,35 @@ function LiveWorkspaceReviewView({
           invoke<WorkspaceDiffDto>("workspace_diff", { worktreePath }),
           invoke<GitStatusDto>("git_status", { cwd: worktreePath }),
         ]);
-        if (seq !== refreshSeqRef.current) return;
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         if (!nextDiff.inWorkspace) throw new Error("该目录不属于活动工作区或 Run 隔离树");
-        // 先把改动清单交给页面，稿件可以先开始读；健康度、冲突、产物冻结三路并行随后补上
-        // （2026-10-24：三段串行时 HER 初稿要等 2 秒多才出页面）。保存进项目仍要等冻结完成。
         if (!quiet) {
           setDiff(nextDiff);
           setLoadedDiffPath(worktreePath);
           setStatus(nextStatus);
           setLoading(false);
         }
+        let frozenDelivery: WorkspaceDeliverableReviewDto | null = deliveryReviewRef.current;
         const freezing =
           !nextDiff.reviewOnly && !skipDeliveryFreeze && (!quiet || !deliveryReviewRef.current)
-            ? invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: nextDiff.workspaceId }).then(
+            ? invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", {
+                id: nextDiff.workspaceId,
+              }).then(
                 (review) => {
                   if (seq !== refreshSeqRef.current) return;
-                  deliveryReviewRef.current = review; setDeliveryReview(review); setDeliveryError(null);
+                  frozenDelivery = review;
+                  deliveryReviewRef.current = review;
+                  setDeliveryReview(review);
+                  setDeliveryError(null);
                 },
                 (reason) => {
                   if (seq !== refreshSeqRef.current) return;
-                  deliveryReviewRef.current = null; setDeliveryReview(null); setDeliveryError(String(reason));
+                  frozenDelivery = null;
+                  deliveryReviewRef.current = null;
+                  setDeliveryReview(null);
+                  setDeliveryError(String(reason));
                 },
               )
             : Promise.resolve();
@@ -1526,7 +643,9 @@ function LiveWorkspaceReviewView({
                 id: nextDiff.workspaceId,
               }),
             ]);
-        if (seq !== refreshSeqRef.current) return;
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         const signature = JSON.stringify({
           files: nextDiff.files,
           status: nextStatus.files,
@@ -1536,20 +655,18 @@ function LiveWorkspaceReviewView({
           signatureRef.current = signature;
           setRevision((value) => value + 1);
         } else if (!quiet) {
-          // 手动点「刷新」时哪怕只有 .gitignore 里的 .ccode/checks/*.jsonl 变了，也重读核验与引用健康，不重挂载正文预览
           setEvidenceTick((value) => value + 1);
         }
-        // 健康度与冲突状态一拿到就更新（不等大文件 SHA-256 冻结跑完），右上角按钮文案即时落定；可点击性仍由 deliveryReview 门控
         setDiff(nextDiff);
         setLoadedDiffPath(worktreePath);
         setStatus(nextStatus);
         setHealth(nextHealth);
         setLoadedHealthPath(worktreePath);
-        setLedgerPending(nextHealth?.ledgerPending === true);
+        setLedgerPending(Boolean(nextHealth?.ledgerPending === true || partialOutcomeRef.current));
         reviewedShaRef.current = freezeReviewedSha(
           reviewedShaRef.current,
           nextHealth?.worktreeHead,
-          !quiet,
+          !quiet || forceReloadLocked,
         );
         setUnmerged(nextUnmerged);
         if (nextUnmerged.merging && nextUnmerged.files.length > 0) {
@@ -1559,10 +676,13 @@ function LiveWorkspaceReviewView({
         }
         if (!quiet) setError(null);
         await freezing;
+        return { diff: nextDiff, health: nextHealth, delivery: frozenDelivery };
       } catch (reason) {
-        if (seq !== refreshSeqRef.current) return;
-        // 静默轮询失败不覆盖用户正在看的错误，避免留下清不掉的粘性横幅
+        if (seq !== refreshSeqRef.current) {
+          return { diff: null, health: null, delivery: deliveryReviewRef.current };
+        }
         if (!quiet) setError(String(reason));
+        return { diff: null, health: null, delivery: deliveryReviewRef.current };
       } finally {
         if (seq === refreshSeqRef.current) {
           setLoading(false);
@@ -1620,6 +740,10 @@ function LiveWorkspaceReviewView({
     setMergeDone(false);
     setLedgerPending(false);
     setMergeVersionId(null);
+    partialOutcomeRef.current = null;
+    setPartialOutcome(null);
+    setPartialRetryBusy(false);
+    setPartialRetryError(null);
     reviewedShaRef.current = null;
     deliveryReviewRef.current = null; setDeliveryReview(null); setDeliveryError(null); setDeliveryPreview(null); setDeliveryFollowup("");
     setNextStep(null);
@@ -1907,91 +1031,40 @@ function LiveWorkspaceReviewView({
   useEffect(() => {
     if (!mergeDone || !diff) {
       setSavedFollowup(null);
+      setNextStep(null);
       return;
     }
     let stale = false;
-    void (async () => {
-      try {
-        const list = await invoke<WorkspaceDto[]>("list_workspaces");
-        const current = list.find((w) => w.id === diff.workspaceId);
-        if (!current) throw new Error("工作区记录缺失");
-        const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-          path: current.repoPath,
-        });
-        const steps = read.config.steps;
-        const index = steps.findIndex(
-          (s) => s.workspaceName === current.name,
-        );
-        const taken = new Set(
-          list
-            .filter((w) => w.repoPath === current.repoPath)
-            .map((w) => w.name),
-        );
-        const next =
-          index >= 0
-            ? steps.slice(index + 1).find((s) => !taken.has(s.workspaceName))
-            : undefined;
-        let followup: {
-          stepIndex: number;
-          projectPath: string;
-          summary: PostSaveFollowupSummary;
-        } | null = null;
-        if (index >= 0) {
-          const savedStep = steps[index];
-          const slug = nextActionStepSlug(savedStep.workspaceName || current.name || savedStep.name);
-          let parsed = null;
-          const candidates = [
-            ...(slug ? [{ root: current.repoPath, rel: `.ccode/step-next/${slug}.json` }] : []),
-            { root: current.worktreePath, rel: ".ccode/next-actions.json" },
-          ];
-          for (const c of candidates) {
-            try {
-              const res = await readResearchFile(c.root, c.rel);
-              parsed = parseStepNextActions(res.text);
-              if (parsed) break;
-            } catch {
-              /* 无此文件继续试下一路 */
-            }
-          }
-          const summary = summarizePostSaveFollowup({
-            stepName: savedStep.name,
-            nextActions: parsed,
-            doneIds: readNextActionChecks(current.repoPath, savedStep.name),
-            afterSaveLabels: stepAfterSaveLabels(savedStep, skillProvides),
-          });
-          if (summary) {
-            followup = { stepIndex: index, projectPath: current.repoPath, summary };
-          }
-        }
+    void loadPostMergeNextAndFollowup({
+      workspaceId: diff.workspaceId,
+      skillProvides,
+      readFile: readResearchFile,
+    })
+      .then((res) => {
         if (!stale) {
-          const nextIndex = next
-            ? steps.findIndex((s) => s.workspaceName === next.workspaceName && s.name === next.name)
-            : -1;
-          setNextStep(
-            next && nextIndex >= 0
-              ? { step: next, stepIndex: nextIndex, cfg: read.config, projectPath: current.repoPath }
-              : null,
-          );
-          setSavedFollowup(followup);
+          setNextStep(res.nextStep);
+          setSavedFollowup(res.followup);
         }
-      } catch {
+      })
+      .catch(() => {
         if (!stale) {
           setNextStep(null);
           setSavedFollowup(null);
         }
-      }
-    })();
+      });
     return () => {
       stale = true;
     };
   }, [mergeDone, diff, skillProvides]);
 
-  /** 跳回项目群并直接打开下一步负责人的私聊，免去回到项目群再找人的多一步 */
+  /** 跳回主对话并直接聚焦下一步任务书，免去回到旧项目页再找步骤 */
   function openNextStepOwnerDm(target: { projectPath: string; stepIndex: number }) {
-    useAppStore.getState().setProjectFocusReq({ projectRoot: target.projectPath, focus: "step", stepIndex: target.stepIndex, token: Date.now() });
-    setSelectProjectReq(target.projectPath);
-    setPage("workspaces");
     setNextStep(null);
+    void navigateToProjectDestination({
+      projectRoot: target.projectPath,
+      focus: "step",
+      stepIndex: target.stepIndex,
+    });
   }
 
   /** 把手写备注附进下一步任务书草稿（.ccode/drafts/<步骤>.md，不存在则新建）。
@@ -2028,17 +1101,14 @@ function LiveWorkspaceReviewView({
     }
   }
 
-  /** 回到刚保存的那一步，直接查看已展开的「后续建议」与「保存后可做」（不被自动切到下一步藏掉） */
+  /** 回到刚保存的那一步，直接查看右侧清单与任务书中的后续建议 */
   function goSavedStepFollowup() {
     if (!savedFollowup) return;
-    useAppStore.getState().setProjectFocusReq({
+    void navigateToProjectDestination({
       projectRoot: savedFollowup.projectPath,
       focus: "step",
       stepIndex: savedFollowup.stepIndex,
-      token: Date.now(),
     });
-    setSelectProjectReq(savedFollowup.projectPath);
-    setPage("workspaces");
   }
 
   /** 「去下一步」：合并成功后把用户直接带到下一步负责人的私聊，先看任务书/决定/人工事项，
@@ -2057,9 +1127,66 @@ function LiveWorkspaceReviewView({
     void saveDistillNote(true);
   }
 
-  /** 划选追加到意见框。不写盘，退回时才和手写意见一起落 review-notes。 */
+  const producerInfo = producer
+    ? { ...producer, profile: (profiles ?? []).find((p) => p.id === producer.profileId) ?? null }
+    : null;
+  const reviewerChoices = reviewerOptions(profiles ?? [], hiddenProfiles, producerInfo);
+  const agentLabelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
+  const crossReviewer =
+    (reviewerKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === reviewerKey) : undefined) ??
+    pickCrossReviewer(profiles ?? [], hiddenProfiles, producerInfo);
+  const crossReviewerLabel = crossReviewer ? agentLabelOf(crossReviewer.agentId) : "";
+  const returnBy = returnByKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === returnByKey) ?? null : null;
+
+  const hasUncommitted = commitWorthyFiles(status?.files ?? []).length > 0;
+
+  const reviewSession = useResearchReviewSession({
+    worktreePath,
+    runId: runId ?? researchRunId,
+    researchContext,
+    readOnlyRunReview,
+    diff: currentDiff,
+    health: loadedHealthPath === worktreePath ? health : null,
+    deliveryReview,
+    hasUncommitted,
+    mergedAt,
+    reviewNotes,
+    setReviewNotes,
+    writingHits,
+    reviewerChoices,
+    profiles: profiles ?? [],
+    confirmFn: confirmDialog,
+    onReloadLatestSnapshot: useCallback(() => refresh(false, false, true), [refresh]),
+    onDispatchedReturn: useCallback(
+      (returnReq) => {
+        setPendingTerminal({ ...returnReq });
+        setPage("terminal");
+        onClose();
+      },
+      [onClose, setPage, setPendingTerminal],
+    ),
+    onOpenSidebar: useCallback(() => setNotesOpen(true), []),
+  });
+
+  researchLockedRef.current = Boolean(
+    reviewSession.isResearchReview && reviewSession.reviewLock && !mergeDone,
+  );
+  probeLiveDriftRef.current = reviewSession.probeLiveDrift;
+
+  const combinedReviewQuotes = useMemo(
+    () =>
+      reviewSession.isResearchReview
+        ? [...reviewSession.structuredReviewQuotes, ...reviewQuotes]
+        : reviewQuotes,
+    [reviewQuotes, reviewSession.isResearchReview, reviewSession.structuredReviewQuotes],
+  );
+
+  /** 划选追加批注：科研工作区写项目根结构化批注台账，其余工作区保持原本地意见框 */
   const addAnnotation = useCallback<ReviewAnnotate>(
     (excerpt, fileName, comment, markPath) => {
+      if (reviewSession.isResearchReview) {
+        return reviewSession.addSelectionAnnotation(excerpt, fileName, comment, markPath);
+      }
       const quote = excerpt.trim();
       if (!quote) return "先划一段文字";
       setReviewNotes((notes) =>
@@ -2068,17 +1195,29 @@ function LiveWorkspaceReviewView({
       setNotesOpen(true);
       return null;
     },
-    [],
+    [reviewSession],
   );
 
-  /** 核验清单一条加进意见（写成能照着改的一句），并打开意见栏 */
-  const addCheckNote = useCallback((item: Parameters<typeof checkReviewNote>[0]) => {
-    setReviewNotes((notes) => appendReviewLine(notes, checkReviewNote(item)));
-    setNotesOpen(true);
-  }, []);
+  /** 核验清单一条加进意见 */
+  const addCheckNote = useCallback(
+    (item: Parameters<typeof checkReviewNote>[0]) => {
+      if (reviewSession.isResearchReview) {
+        reviewSession.addCheckStructuredAnnotation(item);
+        return;
+      }
+      setReviewNotes((notes) => appendReviewLine(notes, checkReviewNote(item)));
+      setNotesOpen(true);
+    },
+    [reviewSession],
+  );
 
   async function returnToAgent(rewrite: boolean) {
     if (!wsRow || returnBusy) return;
+    if (!rewrite && reviewSession.isResearchReview) {
+      setNotesOpen(true);
+      reviewSession.setSendBackOpen(true);
+      return;
+    }
     const notes = reviewNotes.trim();
     if (
       rewrite &&
@@ -2098,16 +1237,25 @@ function LiveWorkspaceReviewView({
         if (got === null) return;
         incoming = got;
       }
+      const activeStructured = reviewSession.annotations.filter((a) => a.status !== "resolved");
       const stored =
-        notes ||
-        writingHits.map((hit) => `- ${hit.label}`).join("\n") ||
-        "按评审意见修改本步产物。";
+        reviewSession.isResearchReview && (activeStructured.length > 0 || notes)
+          ? formatCombinedReviewNotesMd({
+              stepName: researchContext?.step.name,
+              workspaceName: wsRow.name,
+              versionNumber: reviewSession.versionNumber,
+              candidateId: reviewSession.reviewLock?.candidateId,
+              headCommit: reviewSession.reviewLock?.headCommit,
+              annotations: activeStructured,
+              overallNotes: notes,
+            })
+          : notes ||
+            writingHits.map((hit) => `- ${hit.label}`).join("\n") ||
+            "按评审意见修改本步产物。";
       await invoke("write_review_notes", {
         worktreePath,
         content: stored,
       });
-      // B1：步骤槽绑定优先于 wsLast 预填（rewrite 新会话分支生效；resume 分支以
-      // 会话为准）。现读注册表（reader 槽同款口径），读不到按未绑定回落
       let stepL: { agentId: string; profileId: string; model: string } | null = null;
       const stepCtx = researchContext?.step;
       if (stepCtx && repoPath) {
@@ -2134,7 +1282,6 @@ function LiveWorkspaceReviewView({
         ...returnReq,
       });
       setPage("terminal");
-      // 意见已经写进 .ccode/review-notes.md 交出去了：本机草稿清掉，下次进来显示成「上次退回的意见」
       setReviewNotes("");
       setNotesOpen(false);
       onClose();
@@ -2144,17 +1291,6 @@ function LiveWorkspaceReviewView({
       setReturnBusy(false);
     }
   }
-
-  const producerInfo = producer
-    ? { ...producer, profile: (profiles ?? []).find((p) => p.id === producer.profileId) ?? null }
-    : null;
-  const reviewerChoices = reviewerOptions(profiles ?? [], hiddenProfiles, producerInfo);
-  const agentLabelOf = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
-  const crossReviewer =
-    (reviewerKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === reviewerKey) : undefined) ??
-    pickCrossReviewer(profiles ?? [], hiddenProfiles, producerInfo);
-  const crossReviewerLabel = crossReviewer ? agentLabelOf(crossReviewer.agentId) : "";
-  const returnBy = returnByKey ? reviewerChoices.find((o) => reviewerOptionKey(o) === returnByKey) ?? null : null;
 
   /** 请另一家复核：同一工作副本里另开一个标签，用另一家 Agent 只读复核，结果写进核验清单 */
   async function startCrossReview() {
@@ -2302,9 +1438,6 @@ function LiveWorkspaceReviewView({
   const allConflictContentsLoaded =
     conflictFiles.length > 0 &&
     conflictFiles.every((path) => !!conflictContents[path]);
-  // 与「保存进项目」实际提交的同口径：退回意见 review-notes.md 不进提交，只剩它时不算有未提交改动
-  // （2026-11-11 HER：保存成功后按钮仍是「提交并保存进项目」，再点报「健康检查未通过」）
-  const hasUncommitted = commitWorthyFiles(status?.files ?? []).length > 0;
   const hasCommitted = (health?.ahead ?? 0) > 0;
   const hasTaskChanges = (diff?.files.length ?? 0) > 0;
   const hardBlocked = blockers.length > 0;
@@ -2314,14 +1447,19 @@ function LiveWorkspaceReviewView({
     !readOnlyRunReview &&
     !hasUncommitted &&
     (loadedDiffPath !== worktreePath || loadedHealthPath !== worktreePath || wsLoadedPath !== worktreePath);
-  const primaryLabel = reviewSavePrimaryLabel({
-    hasUncommitted,
-    hasCommitted,
-    mergedAt,
-    checking: checkingSaveState,
-  });
+  const primaryLabel =
+    reviewSession.needsReverify && !checkingSaveState
+      ? "需重新核验"
+      : reviewSavePrimaryLabel({
+          hasUncommitted,
+          hasCommitted,
+          mergedAt: ledgerPending || partialOutcome ? null : mergedAt,
+          checking: checkingSaveState,
+        });
   const canPrimary =
     !busy &&
+    !reviewSession.verifying &&
+    !reviewSession.needsReverify &&
     !hardBlocked && !deliveryError && !!deliveryReview &&
     // 提交信息可留空（v3.97）：finish 里留空走本地默认信息，按钮不再因空信息变灰
     (hasUncommitted || hasCommitted);
@@ -2779,13 +1917,37 @@ function LiveWorkspaceReviewView({
     },
   ): Promise<WorkspaceMergeResultDto> {
     if (!diff) throw new Error("工作区数据未加载");
+    if (writingDraftReview && activeContext &&
+      (diff.files.some((file) => file.path === "manuscript/draft.md")
+        || deliveryReviewRef.current?.files.some((file) => file.disposition === "copy" && file.path === "manuscript/draft.md"))) {
+      await sealWritingDraftGate({ id: diff.workspaceId, projectRoot: activeContext.workspace.repoPath, worktreeRoot: worktreePath, isWindows: IS_WINDOWS });
+    }
     const latest = await invoke<WorkspaceHealthDto>("workspace_health", {
       id: diff.workspaceId,
     });
     if (!latest.readyToMerge) {
       const reasons = blockerText(latest);
       if (latest.uncommitted) reasons.unshift("任务里还有没保存的改动");
-      throw new Error(opts.healthFail(reasons.join("；") || "健康检查未通过"));
+      const failText = opts.healthFail(reasons.join("；") || "健康检查未通过");
+      if (researchContext) {
+        await finalizeResearchAdoption({
+          projectRoot: researchContext.workspace.repoPath,
+          stepName: researchContext.step.name,
+          workspaceId: diff.workspaceId,
+          workspaceName: researchContext.workspace.name,
+          worktreePath,
+          runId: runId ?? researchRunId,
+          versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+          mergeError: failText,
+          fallbackPhase: latest.conflict
+            ? "conflict"
+            : latest.mainDirty
+              ? "main_dirty"
+              : "precheck",
+        });
+        void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+      }
+      throw new Error(failText);
     }
     if (opts.committedHash) {
       reviewedShaRef.current = reviewedShaAfterCommit(
@@ -2793,33 +1955,98 @@ function LiveWorkspaceReviewView({
         latest.worktreeHead,
       );
     }
-    const merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", {
+    const lockedCand = reviewSession.isResearchReview ? reviewSession.reviewLock?.candidateId : null;
+    const lockedToken = reviewSession.isResearchReview ? reviewSession.reviewLock?.deliveryToken : null;
+    const lockedSha =
+      !opts.committedHash && reviewSession.isResearchReview
+        ? reviewSession.reviewLock?.headCommit
+        : null;
+    const mergeArgs = {
       id: diff.workspaceId,
       archive,
-      expectDeliveryToken: deliveryReviewRef.current?.token ?? null,
-      expectCandidateId: deliveryReviewRef.current?.candidateId ?? null,
+      expectDeliveryToken: lockedToken ?? deliveryReviewRef.current?.token ?? null,
+      expectCandidateId: lockedCand ?? deliveryReviewRef.current?.candidateId ?? null,
       ...gitAdmissionPayload({
         retry: false,
         reviewedSha:
+          lockedSha ??
           reviewedShaRef.current ??
           latest.worktreeHead ??
           health?.worktreeHead ??
           null,
       }),
-    });
-    setDeliveryFollowup(deliveryFollowupText(merged.salvage));
-    if (merged.failedPhase) throw new Error(merged.message);
-    if (merged.merged && merged.ledgerWritten === false) {
-      setLedgerPending(true);
-      setMergeDone(true);
+    };
+    if (!researchContext) {
+      const merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", mergeArgs);
+      setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+      if (merged.failedPhase) throw new Error(merged.message);
+      if (merged.merged && merged.ledgerWritten === false) {
+        setLedgerPending(true);
+        setMergeDone(true);
+        setMergeVersionId(merged.versionId ?? null);
+        setError(null);
+        setResult(null);
+        return merged;
+      }
+      setLedgerPending(false);
       setMergeVersionId(merged.versionId ?? null);
-      setError(null);
-      setResult(null);
+      setResult(merged.message);
+      setMergedAt(new Date().toISOString());
+      setMergeDone(true);
+      setConflictFiles([]);
+      setConflictContents({});
+      setConflictContentErrors({});
+      setConflictChoices({});
+      setConflictAdvice({});
       return merged;
     }
+
+    let merged: WorkspaceMergeResultDto | null = null;
+    let mergeErr: unknown = null;
+    try {
+      merged = await invoke<WorkspaceMergeResultDto>("merge_workspace", mergeArgs);
+    } catch (err) {
+      mergeErr = err;
+    }
+    if (merged) {
+      setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+    }
+    const report = await finalizeResearchAdoption({
+      projectRoot: researchContext.workspace.repoPath,
+      stepName: researchContext.step.name,
+      workspaceId: diff.workspaceId,
+      workspaceName: researchContext.workspace.name,
+      worktreePath,
+      runId: runId ?? researchRunId,
+      versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+      mergeResult: merged,
+      mergeError: mergeErr,
+    });
+    void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+    if (report.outcome.status === "failed") {
+      partialOutcomeRef.current = null;
+      setPartialOutcome(null);
+      setLedgerPending(false);
+      setMergeDone(false);
+      throw new Error(`${report.outcome.headline}：${report.outcome.reason}`);
+    }
+    if (report.outcome.status === "partial") {
+      partialOutcomeRef.current = report.outcome;
+      setPartialOutcome(report.outcome);
+      setPartialRetryError(null);
+      setLedgerPending(true);
+      setMergeDone(false);
+      setMergeVersionId(report.outcome.versionId);
+      setError(null);
+      setResult(null);
+      return merged!;
+    }
+    partialOutcomeRef.current = null;
+    setPartialOutcome(null);
+    setPartialRetryError(null);
     setLedgerPending(false);
-    setMergeVersionId(merged.versionId ?? null);
-    setResult(merged.message);
+    setMergeVersionId(report.outcome.versionId);
+    setResult(report.outcome.headline);
     setMergedAt(new Date().toISOString());
     setMergeDone(true);
     setConflictFiles([]);
@@ -2827,7 +2054,45 @@ function LiveWorkspaceReviewView({
     setConflictContentErrors({});
     setConflictChoices({});
     setConflictAdvice({});
-    return merged;
+    notifyProjectChecklistChanged(researchContext.workspace.repoPath);
+    return merged!;
+  }
+
+  async function retryResearchPartialLedger() {
+    if (!diff || !researchContext || partialRetryBusy) return;
+    setPartialRetryBusy(true);
+    setPartialRetryError(null);
+    try {
+      const report = await retryResearchAdoptionLedger({
+        projectRoot: researchContext.workspace.repoPath,
+        stepName: researchContext.step.name,
+        workspaceId: diff.workspaceId,
+        workspaceName: researchContext.workspace.name,
+        worktreePath,
+        runId: runId ?? researchRunId,
+        versionNumber: reviewSession.isResearchReview ? reviewSession.versionNumber : null,
+        expectCandidateId: deliveryReviewRef.current?.candidateId ?? null,
+      });
+      void triggerMainChatFollowupCheck(researchContext.workspace.repoPath);
+      if (report.outcome.status === "succeeded") {
+        partialOutcomeRef.current = null;
+        setPartialOutcome(null);
+        setLedgerPending(false);
+        setError(null);
+        setMergeVersionId(report.outcome.versionId);
+        setResult(report.outcome.headline);
+        setMergedAt(new Date().toISOString());
+        setMergeDone(true);
+        notifyProjectChecklistChanged(researchContext.workspace.repoPath);
+      } else if (report.outcome.status === "partial") {
+        partialOutcomeRef.current = report.outcome;
+        setPartialOutcome(report.outcome);
+      } else {
+        setPartialRetryError(report.outcome.reason);
+      }
+    } finally {
+      setPartialRetryBusy(false);
+    }
   }
 
   async function finishConflict(mergeAfter: boolean) {
@@ -2969,6 +2234,10 @@ function LiveWorkspaceReviewView({
     const commitFiles = commitWorthyFiles(current.files);
     const shouldCommit = commitFiles.length > 0;
     const shouldMerge = mode === "merge" || mode === "merge-archive";
+    if (shouldMerge && reviewSession.needsReverify) {
+      setError(`需重新核验：${reviewSession.reverifyReason || "候选已变化"}`);
+      return;
+    }
     if (shouldMerge && !deliveryReviewRef.current) { setError(REVIEW_SAVE.needDelivery); return; }
     const shouldArchive = mode === "archive";
     const archive = mode === "merge-archive";
@@ -3041,7 +2310,7 @@ function LiveWorkspaceReviewView({
       } else {
         setResult("改动已提交，可继续审阅或稍后保存进项目");
       }
-      await refresh(false, shouldMerge);
+      await refresh(false, shouldMerge, true);
     } catch (reason) {
       const raw = String(reason);
       const prefix =
@@ -3150,9 +2419,13 @@ function LiveWorkspaceReviewView({
           onAddAll={
             contentReview && !mergeDone
               ? (items) => {
+                  if (reviewSession.isResearchReview) {
+                    reviewSession.addCheckBatchStructuredAnnotations(items);
+                    setNotesOpen(true);
+                    return;
+                  }
                   setReviewNotes((notes) => {
                     const block = checkBatchNote(items.filter((item) => !checkNoted(notes, item)));
-                    // 开头那句「请逐条判断」已经在了就不再写一遍
                     return appendReviewLine(
                       notes,
                       notes.includes(CHECK_BATCH_LEAD) ? block.split("\n").slice(1).join("\n") : block,
@@ -3162,7 +2435,11 @@ function LiveWorkspaceReviewView({
                 }
               : undefined
           }
-          isNoted={(item) => checkNoted(reviewNotes, item)}
+          isNoted={(item) =>
+            reviewSession.isResearchReview
+              ? reviewSession.isCheckStructuredNoted(item)
+              : checkNoted(reviewNotes, item)
+          }
           onConsult={
             activeContext && !mergeDone
               ? (item) => {
@@ -3186,8 +2463,12 @@ function LiveWorkspaceReviewView({
               : undefined
           }
         >
-          {outlineCheck && outlineCheck.rows.length > 0 && (
-            <OutlineCoverageCompare rows={outlineCheck.rows} onJump={jumpToOutlineSection} compact={contentReady} />
+          {outlineCheck && activeContext && outlineLoadedKey === outlineRoots && (
+            <OutlineCoverageCompare rows={outlineCheck.rows} onJump={jumpToOutlineSection} compact={contentReady} matrix={{
+              claims: outlineCheck.claims, projectRoot: activeContext.workspace.repoPath, outlineRoot: outlineCheck.root, outlineRevision: outlineCheck.revision,
+              onJump: (line) => locateCheck({ target: { file: "outline.md", line } }),
+              onFetch: () => useAppStore.getState().openProjectFile({ projectRoot: activeContext.workspace.repoPath, root: activeContext.workspace.repoPath, path: activeContext.workspace.repoPath + "/papers/to-fetch.md", name: "待获取全文", rel: "papers/to-fetch.md" }),
+            }} />
           )}
         </CheckList>
   ) : null;
@@ -3280,6 +2561,44 @@ function LiveWorkspaceReviewView({
     }
   }
 
+  /** 结构化行级批注点击定位：切回目标文件与页签，触发行号定位并滚动至对应摘录位置（A26） */
+  function locateStructuredAnnotation(ann: ReviewAnnotation) {
+    const rawFile = ann.filePath?.replace(/\\/g, "/");
+    if (!rawFile) return;
+    const normPaths = displayedPaths.map((p) => p.replace(/\\/g, "/"));
+    const matched =
+      normPaths.find((p) => p === rawFile) ??
+      normPaths.find((p) => p.endsWith(`/${rawFile}`)) ??
+      normPaths.find((p) => p.split("/").pop() === rawFile.split("/").pop()) ??
+      rawFile;
+    locateCheck({ target: { file: matched, line: ann.anchor.line ?? undefined } });
+    setRevealTarget((prev) => ({
+      file: matched,
+      line: ann.anchor.line ?? null,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    const quote = ann.anchor.quote.trim();
+    if (quote && !/^图\s+|^PDF\s+/.test(quote)) {
+      let tries = 0;
+      const attempt = () => {
+        const docHost = document.querySelector<HTMLElement>("[data-review-doc]");
+        if (docHost) {
+          const range = findQuoteRange(docHost, quote);
+          const el = range?.startContainer?.parentElement;
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+          }
+          if (revealSectionText(docHost, quote.slice(0, 60))) return;
+        }
+        if (++tries <= 15) {
+          window.setTimeout(attempt, 80);
+        }
+      };
+      window.setTimeout(attempt, 40);
+    }
+  }
+
 
   return (
     <div data-surface="canvas" className="absolute inset-0 z-30 flex min-h-0 flex-col bg-canvas">
@@ -3310,15 +2629,30 @@ function LiveWorkspaceReviewView({
                 : undefined
             }
           >
-            <span className="shrink-0 text-sm font-medium text-l1">
-              {conflictMode || health?.conflict ? "解决冲突" : "审阅"}
-            </span>
-            <span className="text-l4">/</span>
-            <span className="truncate text-sm text-l2">
-              {researchContext?.step && diff?.workspaceName
-                ? `${shortStepName(researchContext.step.name)} · ${diff.workspaceName}`
-                : (diff?.workspaceName ?? "加载中")}
-            </span>
+            {!conflictMode && !health?.conflict && reviewSession.isResearchReview && researchContext?.step ? (
+              <span
+                data-review-lock-title
+                data-locked-workspace-id={reviewSession.reviewLock?.dataWsId ?? ""}
+                data-locked-candidate-id={reviewSession.reviewLock?.candidateId ?? ""}
+                data-locked-head={reviewSession.reviewLock?.headCommit ?? ""}
+                className="truncate text-sm font-medium text-l1"
+              >
+                {formatReviewingHeaderTitle(
+                  researchContext.step.name,
+                  reviewSession.versionNumber,
+                )}
+              </span>
+            ) : (
+              <>
+                <span className="shrink-0 text-sm font-medium text-l1">
+                  {conflictMode || health?.conflict ? "解决冲突" : "审阅"}
+                </span>
+                <span className="text-l4">/</span>
+                <span className="truncate text-sm text-l2">
+                  {diff?.workspaceName ?? "加载中"}
+                </span>
+              </>
+            )}
             {diff && !conflictMode && !hasUncommitted && (
               <span className="hidden shrink-0 items-center gap-1.5 text-micro text-l4 xl:inline-flex">
                 <span>·</span>
@@ -3409,8 +2743,16 @@ function LiveWorkspaceReviewView({
                   className="flex h-8 items-center gap-1.5 rounded-sm border border-field px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1"
                 >
                   退回修改…
-                  {reviewNotes.trim() && (
-                    <span className="tabular-nums text-l4">{parseReviewItems(reviewNotes).length}</span>
+                  {reviewSession.isResearchReview ? (
+                    reviewSession.annotations.filter((a) => a.status !== "resolved").length > 0 && (
+                      <span className="tabular-nums text-l4">
+                        {reviewSession.annotations.filter((a) => a.status !== "resolved").length}
+                      </span>
+                    )
+                  ) : (
+                    reviewNotes.trim() && (
+                      <span className="tabular-nums text-l4">{parseReviewItems(reviewNotes).length}</span>
+                    )
                   )}
                   {unresolvedLastNotes > 0 && (
                     <span className="rounded-full bg-warn px-1.5 py-px text-micro tabular-nums text-warn-text">
@@ -3502,7 +2844,13 @@ function LiveWorkspaceReviewView({
                   type="button"
                   onClick={() => void finish("merge")}
                   disabled={!canPrimary}
-                  title={hardBlocked ? blockerPrimaryText(blockers) : REVIEW_SAVE.localOnlyHint}
+                  title={
+                    reviewSession.needsReverify
+                      ? `需重新核验：${reviewSession.reverifyReason || "候选已变化"}`
+                      : hardBlocked
+                        ? blockerPrimaryText(blockers)
+                        : REVIEW_SAVE.localOnlyHint
+                  }
                   className="min-w-32 rounded-l border border-cta-bd bg-cta px-3 py-1.5 text-sm text-cta-text hover:brightness-110 disabled:opacity-50"
                 >
                   {busy ? "处理中…" : primaryLabel}
@@ -3577,6 +2925,7 @@ function LiveWorkspaceReviewView({
               worktreePath={activeContext.workspace.worktreePath}
               commitSha={reviewerRevisionKey(reviewedShaRef.current, activeContext.workspace.id, diff?.files ?? [])}
               changedFiles={(diff?.files ?? []).map((f) => f.path)}
+              submissionWorkspaceId={isReviewSubmissionStep(activeContext.step) ? activeContext.workspace.id : undefined}
               ownerRunning={ownerRunningHere}
               onPrefillRule={(text) => setPrefillRule(text)}
             />
@@ -3784,7 +3133,7 @@ function LiveWorkspaceReviewView({
                               : "text-l3"
                         }`}
                       >
-                        {checkChipText(checks.items)}
+                        {outlineCheck?.claims.length && !checks.items.length ? "大纲核对" : checkChipText(checks.items)}
                       </button>
                     )}
                     {citations && citations.bibFound && citations.totalRefs > 0 && (
@@ -3924,7 +3273,7 @@ function LiveWorkspaceReviewView({
                     onCommitted={() => {
                       setMainCommitOpen(false);
                       setResult("主文件夹的改动已保存到项目历史");
-                      void refresh();
+                      void refresh(false, false, true);
                     }}
                     onCancel={() => setMainCommitOpen(false)}
                   />
@@ -3934,6 +3283,39 @@ function LiveWorkspaceReviewView({
           </div>
         )}
       </header>
+
+      {reviewSession.isResearchReview && !mergeDone && (reviewSession.drift.drifted || reviewSession.needsReverify) && (
+        <div
+          role="status"
+          aria-label="审阅对象变化提醒"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-warn/35 px-3 py-1.5 text-xs text-warn-text"
+        >
+          <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {reviewSession.drift.drifted
+              ? `审阅对象已变化（${reviewSession.drift.reason}） · 需重新核验`
+              : `需重新核验${reviewSession.reverifyReason ? `（${reviewSession.reverifyReason}）` : ""}`}
+          </span>
+          {reviewSession.drift.drifted && (
+            <button
+              type="button"
+              disabled={reviewSession.verifying}
+              onClick={() => void reviewSession.loadNewVersion()}
+              className="shrink-0 rounded-sm border border-field bg-canvas px-2 py-0.5 text-xs text-l1 hover:bg-hover disabled:opacity-50"
+            >
+              载入新版本
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={reviewSession.verifying}
+            onClick={() => void reviewSession.reverifyCandidate()}
+            className="shrink-0 rounded-sm border border-cta-bd bg-cta px-2.5 py-0.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
+          >
+            {reviewSession.verifying ? "核验中…" : "重新核验"}
+          </button>
+        </div>
+      )}
 
       {!diff?.reviewOnly && deliveryError && <p role="alert" className="px-3 py-2 text-xs text-err-text">非 Git 产物未能冻结：{deliveryError}。请刷新评审后再保存进项目。</p>}
       {/* 固定副本清单：点条目看的就是「保存进项目」会带回的那一版。
@@ -4066,178 +3448,61 @@ function LiveWorkspaceReviewView({
         </div>
       )}
       {deliveryFollowup && <InlineNotice tone="warn" className="px-3 py-2">{deliveryFollowup}</InlineNotice>}
-      {ledgerPending && diff && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-err-text">
-          <span className="min-w-0 truncate">
-            ✗ {REVIEW_SAVE.ledgerPending}
-          </span>
-          <button
-            type="button"
-            className={secondaryActionClass}
-            onClick={() => {
-              void invoke<WorkspaceMergeResultDto>("merge_workspace", {
-                id: diff.workspaceId,
-                archive: false,
-                ...gitAdmissionPayload({ retry: true }),
-              }).then((merged) => {
-                setDeliveryFollowup(deliveryFollowupText(merged.salvage));
-                if (merged.ledgerWritten) {
-                  setLedgerPending(false);
-                  setError(null);
-                  setMergeVersionId(merged.versionId ?? mergeVersionId);
-                  setResult(merged.message);
-                  setMergedAt(new Date().toISOString());
-                } else {
-                  setError(merged.message);
-                }
-              }).catch((reason) => setError(String(reason)));
-            }}
-          >
-            继续接收 / 补记验收
-          </button>
-        </div>
-      )}
-      {result && !ledgerPending && (
-        <div className="shrink-0 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
-          <div className="flex flex-wrap items-center gap-2">
-            <CircleCheck size={13} strokeWidth={1.9} className="shrink-0 text-ok-text" aria-hidden="true" />
-            <span
-              className="min-w-0 truncate"
-              title={mergeDone ? result : undefined}
-            >
-              {mergeDone
-                ? mergeAdmissionText({
-                    ledgerWritten: true,
-                    versionId: mergeVersionId,
-                  })
-                : result}
-            </span>
-            {mergeDone && savedFollowup && (
-              <button
-                type="button"
-                onClick={goSavedStepFollowup}
-                title={`回到「${savedFollowup.summary.stepName}」查看：${savedFollowup.summary.summaryText}`}
-                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-field bg-surface px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
-              >
-                先看本步收尾（{savedFollowup.summary.totalCount}）
-              </button>
-            )}
-            {mergeDone && nextStep && (
-              <button
-                type="button"
-                disabled={distillBusy}
-                onClick={() => void goNextStep()}
-                title={`到项目页看「${nextStep.step.name}」这一步，准备好了点「开始」`}
-                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-              >
-                <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
-                {distillText.trim()
-                  ? `保存备注并去下一步：${nextStep.step.name}`
-                  : `去下一步：${nextStep.step.name}`}
-              </button>
-            )}
-            {mergeDone && nextStep && (
-              <button
-                type="button"
-                aria-expanded={distillOpen}
-                onClick={() => {
-                  setDistillError(null);
-                  setDistillOpen((v) => !v);
-                }}
-                title={`给「${nextStep.step.name}」留几句嘱咐（选填），会附进下一步任务书`}
-                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
-                  distillOpen
-                    ? "border-field bg-seg-sel text-l1"
-                    : "border-transparent text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <StickyNote size={13} strokeWidth={1.8} aria-hidden="true" />
-                {distillOpen ? "收起备注" : distillMsg ? "再补一条备注" : "给下一步留备注"}
-              </button>
-            )}
-          </div>
-          {mergeDone && savedFollowup && (
-            <p className="mt-1 pl-[21px] text-micro text-l3">
-              「{savedFollowup.summary.stepName}」{savedFollowup.summary.summaryText}；即使先去下一步，顶部也会保留回看入口。
-            </p>
-          )}
-        </div>
-      )}
-      {distillOpen && mergeDone && nextStep && (
-        <form
-          onSubmit={submitDistill}
-          className="shrink-0 border-b border-hairline bg-inset px-3 py-2.5"
-        >
-          <div className="max-w-3xl rounded-lg border border-hairline bg-canvas/70 p-2.5">
-            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-l1">
-                写给「{nextStep.step.name}」的备注（选填）
-              </span>
-              <span className="text-micro text-l4">
-                会附进下一步任务书；没有可直接去下一步
-              </span>
-            </div>
-            {distillError && (
-              <p role="alert" className="mb-1.5 flex items-center gap-1.5 text-xs text-err-text">
-                <CircleX size={13} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
-                <span>{distillError}</span>
-              </p>
-            )}
-            <textarea
-              className="w-full rounded-md border border-field bg-canvas px-2.5 py-2 text-xs leading-relaxed text-l1 outline-none placeholder:text-l4 focus:border-cta-bd"
-              rows={3}
-              placeholder="例如：优先精读哪几篇、哪些边缘文献仅作对照、需要注意的实验条件或口径…"
-              value={distillText}
-              onChange={(e) => {
-                setDistillText(e.target.value);
-                if (distillError) setDistillError(null);
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void saveDistillNote(true);
-                }
-              }}
-              autoFocus
-            />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="submit"
-                disabled={distillBusy || !distillText.trim()}
-                className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
-              >
-                <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
-                {distillBusy ? "保存中…" : "保存并去下一步"}
-              </button>
-              <button
-                type="button"
-                disabled={distillBusy || !distillText.trim()}
-                onClick={() => void saveDistillNote(false)}
-                className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-surface px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
-              >
-                仅保存
-              </button>
-              <button
-                type="button"
-                disabled={distillBusy}
-                onClick={() => setDistillOpen(false)}
-                className="inline-flex h-7 items-center justify-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
-              >
-                取消
-              </button>
-              <span className="ml-auto hidden text-micro text-l4 sm:inline">
-                {IS_MAC ? "⌘" : "Ctrl"} + Enter 保存并去下一步
-              </span>
-            </div>
-          </div>
-        </form>
-      )}
-      {distillMsg && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
-          <CircleCheck size={13} strokeWidth={1.9} className="shrink-0 text-ok-text" aria-hidden="true" />
-          <span className="min-w-0 truncate" title={distillMsg}>{distillMsg}</span>
-        </div>
-      )}
+      <WorkspaceReviewPostMergeBar
+        isResearchReview={Boolean(researchContext)}
+        projectRoot={researchContext?.workspace.repoPath ?? repoPath ?? ""}
+        partialOutcome={partialOutcome}
+        partialRetryBusy={partialRetryBusy}
+        partialRetryError={partialRetryError}
+        onRetryPartialLedger={() => void retryResearchPartialLedger()}
+        ledgerPending={ledgerPending}
+        hasDiff={Boolean(diff)}
+        onCodingRetryLedger={() => {
+          if (!diff) return;
+          void invoke<WorkspaceMergeResultDto>("merge_workspace", {
+            id: diff.workspaceId,
+            archive: false,
+            ...gitAdmissionPayload({ retry: true }),
+          })
+            .then((merged) => {
+              setDeliveryFollowup(deliveryFollowupText(merged.salvage));
+              if (merged.ledgerWritten) {
+                setLedgerPending(false);
+                setError(null);
+                setMergeVersionId(merged.versionId ?? mergeVersionId);
+                setResult(merged.message);
+                setMergedAt(new Date().toISOString());
+              } else {
+                setError(merged.message);
+              }
+            })
+            .catch((reason) => setError(String(reason)));
+        }}
+        result={result}
+        mergeDone={mergeDone}
+        mergeVersionId={mergeVersionId}
+        savedFollowup={savedFollowup}
+        onGoSavedStepFollowup={goSavedStepFollowup}
+        nextStepName={nextStep?.step.name ?? null}
+        onGoNextStep={() => void goNextStep()}
+        distillOpen={distillOpen}
+        onToggleDistill={() => {
+          setDistillError(null);
+          setDistillOpen((v) => !v);
+        }}
+        distillText={distillText}
+        onChangeDistillText={(val) => {
+          setDistillText(val);
+          if (distillError) setDistillError(null);
+        }}
+        distillBusy={distillBusy}
+        distillError={distillError}
+        distillMsg={distillMsg}
+        onSaveDistillNote={(andGoNext) => void saveDistillNote(andGoNext)}
+        onSubmitDistill={submitDistill}
+        onCloseDistill={() => setDistillOpen(false)}
+        isMac={IS_MAC}
+      />
       {error && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
           <CircleX size={13} strokeWidth={1.9} className="shrink-0 text-err-text" aria-hidden="true" />
@@ -4259,7 +3524,7 @@ function LiveWorkspaceReviewView({
           // 核验清单在左、稿件在右（2026-11-11 用户：清单铺在稿件上面就没法对照看了）
           <aside aria-label="核验清单" className="flex w-96 shrink-0 flex-col border-r border-hairline bg-strip">
             <div className="flex h-8 shrink-0 items-center gap-2 border-b border-hairline px-3 text-xs">
-              <span className="text-l2">{checks ? checkChipText(checks.items) : "核验"}</span>
+              <span className="text-l2">{outlineCheck?.claims.length && !checks?.items.length ? "大纲核对" : checks ? checkChipText(checks.items) : "核验"}</span>
               <button
                 type="button"
                 onClick={() => setChecksExpanded(false)}
@@ -4285,14 +3550,15 @@ function LiveWorkspaceReviewView({
             onSelect={() => {}}
             empty="还没有筛选记录。"
             onAnnotate={!mergeDone ? addAnnotation : undefined}
-            quotes={reviewQuotes}
+            quotes={combinedReviewQuotes}
+            revealLine={revealTarget?.file === "papers/screening.md" ? revealTarget.line : null}
+            revealNonce={revealTarget?.nonce ?? 0}
           />
         )}
         {contentReady && !showGitFiles && screeningReview && reviewPane !== "process" && researchContext?.root === worktreePath && (
           <div className="min-h-0 flex-1 overflow-auto">
             <ScreeningReviewPanel
               root={worktreePath}
-              stepName={researchContext.step.name}
               projectRoot={researchContext.workspace.repoPath}
               onPendingCleared={() => {
                 const step = researchContext.step.name;
@@ -4322,13 +3588,11 @@ function LiveWorkspaceReviewView({
               pane="list"
               onOpenPdf={(path) => {
                 const projectRoot = researchContext.workspace.repoPath;
-                setSelectProjectReq(projectRoot);
-                setFilePreviewReq({
+                void navigateToProjectDestination({
                   projectRoot,
-                  path,
-                  token: Date.now(),
+                  focus: "files",
+                  filePath: path,
                 });
-                setPage("workspaces");
               }}
             />
           </div>
@@ -4337,6 +3601,10 @@ function LiveWorkspaceReviewView({
           <DeliveryReviewPane
             root={worktreePath}
             paths={deliveryPaths}
+            writingDraft={writingDraftReview && activeContext && reviewPane !== "process" ? {
+              id: diff.workspaceId, projectRoot: activeContext.workspace.repoPath, isWindows: IS_WINDOWS, revision: revision + evidenceTick,
+              onFeedback: !mergeDone ? (text) => setReviewNotes((previous) => appendReviewLine(previous, text)) : undefined,
+            } : null}
             activePath={activePath}
             onSelect={(path) => {
               userPickedRef.current = true;
@@ -4348,7 +3616,14 @@ function LiveWorkspaceReviewView({
                 : "没有稿件或笔记。"
             }
             onAnnotate={!mergeDone ? addAnnotation : undefined}
-            quotes={reviewQuotes}
+            quotes={combinedReviewQuotes}
+            revealLine={
+              revealTarget &&
+              revealTarget.file === ((activePath && deliveryPaths.includes(activePath) ? activePath : deliveryPaths[0]) ?? null)
+                ? revealTarget.line
+                : null
+            }
+            revealNonce={revealTarget?.nonce ?? 0}
           />
         )}
         <div className={`flex min-h-0 flex-1 ${showGitFiles ? "" : "hidden"}`}>
@@ -4640,12 +3915,20 @@ function LiveWorkspaceReviewView({
             returnBy={returnBy}
             returnByKey={returnByKey}
             onChangeReturnByKey={setReturnByKey}
-            returnBusy={returnBusy}
+            returnBusy={returnBusy || reviewSession.sendBackBusy}
             canSubmit={Boolean(wsRow)}
             onReturn={(rewrite) => void returnToAgent(rewrite)}
             onClose={() => setNotesOpen(false)}
             onLocateItem={locateReviewItem}
             onUnresolvedCountChange={setUnresolvedLastNotes}
+            structuredMode={reviewSession.isResearchReview}
+            annotations={reviewSession.annotations}
+            onLocateAnnotation={locateStructuredAnnotation}
+            onUpdateAnnotationComment={reviewSession.updateAnnotationComment}
+            onToggleAnnotationResolved={reviewSession.toggleAnnotationResolved}
+            onDeleteAnnotation={reviewSession.deleteAnnotation}
+            onImportAsideNote={(note) => reviewSession.importAsideNote(note, activePath)}
+            onOpenSendBackPanel={() => reviewSession.setSendBackOpen(true)}
           />
         )}
         </div>
@@ -4675,7 +3958,7 @@ function LiveWorkspaceReviewView({
                         },
                       ]
                     : []),
-                  ...(!hardBlocked
+                  ...(!hardBlocked && !reviewSession.needsReverify
                     ? [
                         {
                           icon: GitMerge,
@@ -4895,6 +4178,31 @@ function LiveWorkspaceReviewView({
             {error && <InlineNotice tone="err" className="mb-3">{error}</InlineNotice>}
           </form>
         </Modal>
+      )}
+      {reviewSession.isResearchReview && researchContext && (
+        <ReviewSendBackPanel
+          open={reviewSession.sendBackOpen}
+          lock={reviewSession.reviewLock}
+          stepName={researchContext.step.name}
+          versionNumber={reviewSession.versionNumber}
+          targetKind={reviewSession.sendTargetKind}
+          onChangeTargetKind={reviewSession.setSendTargetKind}
+          reviewerChoices={reviewerChoices}
+          selectedFreshOption={reviewSession.selectedFreshOption}
+          selectedFreshKey={reviewSession.freshOptionKey}
+          onChangeFreshKey={reviewSession.setFreshOptionKey}
+          originalSessionSummary={reviewSession.originalSessionSummary}
+          annotationsToSend={reviewSession.annotationsToSend}
+          alreadySentToTarget={reviewSession.alreadySentToTarget}
+          overallNotes={reviewNotes}
+          draftForCurrentTarget={reviewSession.currentTargetDraft}
+          onChangeDraft={reviewSession.updateCurrentTargetDraft}
+          alreadyDispatchedSameBatch={reviewSession.alreadyDispatchedSameBatch}
+          busy={reviewSession.sendBackBusy}
+          error={reviewSession.sendBackError}
+          onConfirm={() => void reviewSession.confirmSendBack()}
+          onClose={() => reviewSession.setSendBackOpen(false)}
+        />
       )}
     </div>
   );

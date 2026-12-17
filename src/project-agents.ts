@@ -11,6 +11,10 @@ import {
   directGatewaySlotProfiles,
   type AiGatewayChoiceSource,
 } from "./ai-profile-choice.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileAutoDefaultEligible,
+} from "./chat-model-eligibility.ts";
 
 export type AgentCatalogItem = { id: string; label: string };
 
@@ -155,7 +159,9 @@ export function buildProjectAgentRoster(input: {
     const profiles = visibleProfiles
       .filter((profile) => profile.agent === agentId)
       .flatMap((profile) => {
-        const models = profile.models.length > 0 ? profile.models : [""];
+        const elig = chatEligibleModelsForProfile(profile);
+        if (elig.hasOnlyNonChatModels) return [];
+        const models = elig.usesDefaultModel ? [""] : elig.models;
         return models.map((modelId) => choiceFor(profile, modelId));
       });
     const boundId = defaults[agentId] ?? "";
@@ -220,15 +226,21 @@ export function currentProfileLine(
   return selectedProjectAgentProfile(row)?.modelLine ?? null;
 }
 
-/** 记下的模型还在这条连接的名单里就用它，否则用名单第一个。 */
+/** 记下的模型还在这条连接的可对话名单里就用它，否则用名单首个可对话模型（绝不回退出图/向量等非对话模型：V12B / M09）。 */
 export function resolveProfileModel(
   models: readonly string[] | null | undefined,
   wanted?: string | null,
 ): string {
-  const list = models ?? [];
+  const elig = chatEligibleModelsForProfile({ models });
+  if (elig.hasOnlyNonChatModels) return "";
   const model = wanted?.trim() ?? "";
-  if (model && list.includes(model)) return model;
-  return list[0] ?? "";
+  if (model) {
+    const check = chatEligibleModelsForProfile({ models: [model] });
+    if (!check.hasOnlyNonChatModels && (elig.usesDefaultModel || elig.models.includes(model))) {
+      return model;
+    }
+  }
+  return elig.models[0] ?? "";
 }
 
 /** 项目 Agents 页为这家绑定的配置；空 = 未绑定，继续会话走原 Run / 上次使用。 */
@@ -278,7 +290,17 @@ export function projectDefaultPreset(
  *  绑定已删则回落该 Agent 第一条。未设项目默认返回 null，由调用方去弹层选。
  *  传了 defaultPresets 时一并带上这家的思考强度与权限预设 */
 export function projectAgentLaunch(
-  profiles: readonly { id: string; agent: string; models?: readonly string[] }[],
+  profiles: readonly {
+    id: string;
+    agent: string;
+    models?: readonly string[];
+    accountType?: "api" | "official" | string;
+    hasKey?: boolean;
+    noAuth?: boolean;
+    slotMissing?: boolean;
+    connectionStatus?: string;
+    modelSyncStatus?: string;
+  }[],
   defaultAgent?: string | null,
   defaultProfiles?: Record<string, string> | null,
   defaultModels?: Record<string, string> | null,
@@ -289,7 +311,11 @@ export function projectAgentLaunch(
   const forAgent = profiles.filter((p) => p.agent === agent);
   if (forAgent.length === 0) return null;
   const bound = defaultProfiles?.[agent]?.trim() ?? "";
-  const profile = (bound && forAgent.find((p) => p.id === bound)) || forAgent[0]!;
+  const explicitBound = bound ? forAgent.find((p) => p.id === bound) : undefined;
+  const autoFallback = forAgent.find((p) => isProfileAutoDefaultEligible(p));
+  const profile = explicitBound || autoFallback;
+  if (!profile) return null;
+  if (chatEligibleModelsForProfile(profile).hasOnlyNonChatModels) return null;
   return {
     agentId: agent,
     profileId: profile.id,
@@ -771,4 +797,94 @@ export function resolveTaskModel(input: {
     input.models,
     hitProjectDefault ? input.defaultModel : undefined,
   );
+}
+
+export interface ProjectRolePinRecord {
+  roleId: string;
+  roleName: string;
+  selectedDigest: string;
+  declaredSteps: readonly string[];
+  pinnedAt: string;
+}
+
+export interface ProjectRolePinStatus {
+  roleId: string;
+  roleName: string;
+  selectedDigest: string;
+  latestPresetDigest: string | null;
+  hasNewerPresetVersion: boolean;
+  declaredSteps: string[];
+}
+
+/**
+ * 项目按版本选用职责（R19）：将项目当前锁定的职责版本与全局可复用预设最新摘要对照；
+ * 预设演进后只标记 `hasNewerPresetVersion`，绝不自动篡改旧项目或活动任务的职责设定。
+ */
+export function summarizeProjectRolePins(
+  pins: readonly ProjectRolePinRecord[],
+  latestPresetDigestsById?: Readonly<Record<string, string>>,
+): ProjectRolePinStatus[] {
+  return pins.map((pin) => {
+    const latest = latestPresetDigestsById?.[pin.roleId]?.trim() || null;
+    return {
+      roleId: pin.roleId,
+      roleName: pin.roleName,
+      selectedDigest: pin.selectedDigest,
+      latestPresetDigest: latest,
+      hasNewerPresetVersion: Boolean(latest && latest !== pin.selectedDigest),
+      declaredSteps: [...pin.declaredSteps],
+    };
+  });
+}
+
+export interface ImportedSlotRebindSummary {
+  reboundBindings: Record<string, ProjectAgentBinding>;
+  strippedForeignSlots: string[];
+  requiresLocalPickSlots: string[];
+}
+
+/**
+ * 导入角色或协作预设后的本机连接重绑（R23 · V23A）：
+ * - 外来预设里的 `profile`（原机器连接 ID）与 `permissionTier`（写授权）一律不继承；
+ * - 仅当用户显式在本机连接列表中重新指定了 `localSelections[slot]` 且该连接真实存在时才写入新绑定。
+ */
+export function rebindImportedExpertConnections(input: {
+  importedSlots: readonly string[];
+  foreignBindings?: Readonly<Record<string, Partial<ProjectAgentBinding>>> | null;
+  localProfiles: readonly { id: string; agent: string; models: readonly string[] }[];
+  localSelections?: Readonly<Record<string, { profileId: string; model?: string | null }>> | null;
+}): ImportedSlotRebindSummary {
+  const reboundBindings: Record<string, ProjectAgentBinding> = {};
+  const strippedForeignSlots: string[] = [];
+  const requiresLocalPickSlots: string[] = [];
+
+  for (const slot of input.importedSlots) {
+    const cleanSlot = slot.trim();
+    if (!cleanSlot) continue;
+    const foreign = input.foreignBindings?.[cleanSlot];
+    if (foreign && (foreign.profile || foreign.permissionTier)) {
+      strippedForeignSlots.push(cleanSlot);
+    }
+    const chosen = input.localSelections?.[cleanSlot];
+    const hit = chosen?.profileId
+      ? input.localProfiles.find((p) => p.id === chosen.profileId)
+      : undefined;
+    if (!hit) {
+      requiresLocalPickSlots.push(cleanSlot);
+      continue;
+    }
+    const resolvedModel = resolveProfileModel(hit.models, chosen?.model ?? null);
+    reboundBindings[cleanSlot] = {
+      profile: hit.id,
+      model: resolvedModel || null,
+      effort: null,
+      permissionTier: null,
+    };
+  }
+
+  return {
+    reboundBindings,
+    strippedForeignSlots,
+    requiresLocalPickSlots,
+  };
 }

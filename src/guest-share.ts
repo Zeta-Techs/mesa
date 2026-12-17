@@ -4,7 +4,8 @@ export interface GuestCommentDto {
   refTitle?: string;
   body: string;
   createdAt: string;
-  status: "pending" | "applied" | "dismissed" | string;
+  status: "pending" | "applied" | "replied" | "deferred" | "dismissed" | string;
+  sourceVersion?: string | null;
 }
 
 export interface GuestShareDto {
@@ -16,8 +17,26 @@ export interface GuestShareDto {
   expiresAt: string;
   expired: boolean;
   allowComments: boolean;
+  scopedFiles?: string[];
+  updateMode?: "pinned" | "live" | string;
+  versionTag?: string | null;
   pendingComments: number;
   comments: GuestCommentDto[];
+}
+
+export interface GuestOutboundFilePreviewDto {
+  path: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface GuestOutboundPreviewDto {
+  availableFiles: string[];
+  scopeMode: "scoped" | "project" | string;
+  updateMode: "pinned" | "live" | string;
+  versionTag: string | null;
+  overview: Record<string, unknown>;
+  filePreviews: GuestOutboundFilePreviewDto[];
 }
 
 export interface GuestShareCreatedDto {
@@ -47,6 +66,21 @@ export function formatShareRemaining(expiresAt: string, nowMs = Date.now()): str
   if (hours < 48) return `剩 ${hours} 小时`;
   const days = Math.floor(hours / 24);
   return `剩 ${days} 天`;
+}
+
+export function formatGuestCommentStatusLabel(status: string): string {
+  switch (status) {
+    case "applied":
+      return "已采纳";
+    case "replied":
+      return "已答复";
+    case "deferred":
+      return "暂缓";
+    case "dismissed":
+      return "已忽略";
+    default:
+      return "待处理";
+  }
 }
 
 /** 把导师/同门的只读围观批注整理成发给 AI 的修改指令（需作者确认后自行发出，绝不自动执行） */

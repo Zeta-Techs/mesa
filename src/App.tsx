@@ -58,6 +58,7 @@ import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
 import ProjectSettingsHost from "./components/ProjectSettingsHost";
 import { toggleProjectAssistant } from "./assistant-actions";
+import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
@@ -169,7 +170,7 @@ import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 
 // 页面懒加载：首屏只拉当前页 chunk，其余页首次访问时才加载
 function openProject(path: string) {
-  void openProjectMain(path).catch((reason) => toast(`打开项目失败：${String(reason)}`, "error"));
+  void openProjectMain(path);
 }
 
 const ProfilesPage = lazy(() => import("./pages/ProfilesPage"));
@@ -1726,6 +1727,11 @@ function App() {
 
   useEffect(() => {
     if (page !== "schedules") return;
+    const activeProject = useAppStore.getState().contextLabel?.projectPath ?? null;
+    if (activeProject) {
+      void navigateToProjectDestination({ projectRoot: activeProject, focus: "schedules" });
+      return;
+    }
     useAppStore.getState().setProjectSurfaceReq("schedules");
     setPage("workspaces");
   }, [page, setPage]);
@@ -2101,16 +2107,13 @@ function App() {
           return;
         }
         if (extra.projectRoot) {
-          useAppStore.getState().setSelectProjectReq(extra.projectRoot);
-          useAppStore.getState().setProjectFocusReq({
+          await navigateToProjectDestination({
             projectRoot: extra.projectRoot,
-            focus: extra.focus ?? "schedule",
-            token: Date.now(),
+            focus: extra.focus === "lit" ? "checklist" : "schedules",
           });
-          setPage("workspaces");
           return;
         }
-        setPage("workspaces");
+        await navigateToProjectDestination({ projectRoot: null, focus: "manage" });
       })();
     })
       .then((listener) => {

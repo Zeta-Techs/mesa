@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DISCUSS_FOCUS, discussFocus, discussOpeningPrompt, discussReuseKey, parseDiscussReuseKey } from "../src/discuss-prompt.ts";
+import {
+  DISCUSS_FOCUS,
+  discussFocus,
+  discussOpeningPrompt,
+  discussReuseKey,
+  draftProposalRelPath,
+  parseDiscussReuseKey,
+} from "../src/discuss-prompt.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 
 test("开场是苏格拉底式：一次一问、答清楚直接记下接着问、不问模板已定的流程", () => {
@@ -81,4 +88,49 @@ test("综述初稿商量开场：引导提前商定自绘示意图风格与路�
   });
   assert.match(p, /自绘示意图风格与路线/);
   assert.match(p, /没装自动回落纯矢量/);
+});
+
+test("T08b 模型推断与额外边界走提议文件：主对话版与独立讨论标签版口径一致且列入允许写文件名单", () => {
+  assert.equal(
+    draftProposalRelPath({
+      stepName: "文献检索与筛选",
+      relPath: ".ccode/drafts/lit-search.md",
+      workspaceName: "lit-search",
+    }),
+    ".ccode/local/task-proposals/lit-search.json",
+  );
+  assert.equal(
+    draftProposalRelPath({
+      stepName: "步骤",
+      relPath: ".ccode/drafts/CON-.md",
+      workspaceName: "CON",
+    }),
+    ".ccode/local/task-proposals/CON-.json",
+  );
+  // 后端 draft_step_slug 对每个非法字符单独换成 -（不折叠），提议路径必须跟随后端给的草稿 relPath
+  assert.equal(
+    draftProposalRelPath({
+      stepName: "步骤",
+      relPath: ".ccode/drafts/lit--search.md",
+      workspaceName: "lit  search",
+    }),
+    ".ccode/local/task-proposals/lit--search.json",
+  );
+
+  for (const surface of ["main-chat", "discuss-tab"] as const) {
+    const prompt = discussOpeningPrompt({
+      stepName: "文献检索与筛选",
+      relPath: ".ccode/drafts/lit-search.md",
+      workspaceName: "lit-search",
+      surface,
+    });
+    assert.match(prompt, /\.ccode\/local\/task-proposals\/lit-search\.json/);
+    assert.match(prompt, /你自己的推断、建议补充的额外边界、或跨步骤规则变更，一律不准直接写进任务书正文/);
+    assert.match(prompt, /"op": "add" \| "replace" \| "remove"/);
+    assert.match(prompt, /已提议 n 条，请在右栏任务书里采用或忽略/);
+    assert.match(
+      prompt,
+      /只允许新建\/修改这份任务书、本步提议文件 `\.ccode\/local\/task-proposals\/lit-search\.json`/,
+    );
+  }
 });

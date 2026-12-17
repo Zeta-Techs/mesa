@@ -1,7 +1,8 @@
 /** 工作区「去终端」的 resume 挑选纯逻辑（tests/workspace-resume.test.ts）。
  *  背景：worktree 会话在列表扫描时已归并回真实仓库（projectPath 改写为仓库路径、
  *  workspace 记工作区名），所以按 workspace 名 + 仓库路径两者匹配。 */
-import type { SessionMetaDto } from "./types";
+import { samePath } from "./path-utils.ts";
+import type { SessionMetaDto } from "./types.ts";
 
 /** 工作区交接要不要接回最近会话。
  *  无首条指令（去终端看看）→ 接回；开工/按意见重写有指令 → 新开会话；
@@ -38,12 +39,12 @@ export function pickWorkspaceResume(
   sessions: SessionMetaDto[],
   workspaceName: string,
   repoPath: string,
+  isWindows = false,
 ): { agentId: string; sessionId: string } | null {
-  const repo = repoPath.replace(/[\\/]+$/, "");
   const hit = sessions.find(
     (s) =>
       s.workspace === workspaceName &&
-      s.projectPath.replace(/[\\/]+$/, "") === repo &&
+      samePath(s.projectPath, repoPath, isWindows) &&
       !s.archived &&
       !s.internal &&
       !s.live,
@@ -59,6 +60,7 @@ export function workspaceCarrySource(
   workspaceName: string,
   repoPath: string,
   nextAgentId: string,
+  isWindows = false,
 ): {
   agent: string;
   sessionId: string;
@@ -67,11 +69,10 @@ export function workspaceCarrySource(
 } | null {
   const next = nextAgentId.trim();
   if (!next) return null;
-  const repo = repoPath.replace(/[\\/]+$/, "");
   const hit = sessions.find(
     (s) =>
       s.workspace === workspaceName &&
-      s.projectPath.replace(/[\\/]+$/, "") === repo &&
+      samePath(s.projectPath, repoPath, isWindows) &&
       !s.archived &&
       !s.internal &&
       !s.live,
@@ -94,15 +95,16 @@ export function continueRoute(
   repoPath: string,
   agentId: string,
   fresh = false,
+  isWindows = false,
 ):
   | { kind: "resume"; sessionId: string }
   | { kind: "carry"; source: NonNullable<ReturnType<typeof workspaceCarrySource>> }
   | { kind: "fresh" }
   | { kind: "first" } {
   if (fresh) return { kind: "fresh" };
-  const prior = pickWorkspaceResume(sessions, workspaceName, repoPath);
+  const prior = pickWorkspaceResume(sessions, workspaceName, repoPath, isWindows);
   if (prior && prior.agentId === agentId.trim()) return { kind: "resume", sessionId: prior.sessionId };
-  const source = workspaceCarrySource(sessions, workspaceName, repoPath, agentId);
+  const source = workspaceCarrySource(sessions, workspaceName, repoPath, agentId, isWindows);
   // first：工作区建好了，里面却一段对话都没有（开工那次 AI 没收到指令就被关掉，2026-11-10 HER 大纲 Kimi）——
   // 接着做的其实是第一轮，要发完整开工指令，不是「继续」那句
   return source ? { kind: "carry", source } : { kind: "first" };
@@ -114,12 +116,12 @@ export function pickLiveWorkspaceSession(
   sessions: SessionMetaDto[],
   workspaceName: string,
   repoPath: string,
+  isWindows = false,
 ): { agentId: string; sessionId: string } | null {
-  const repo = repoPath.replace(/[\\/]+$/, "");
   const hit = sessions.find(
     (s) =>
       s.workspace === workspaceName &&
-      s.projectPath.replace(/[\\/]+$/, "") === repo &&
+      samePath(s.projectPath, repoPath, isWindows) &&
       !s.archived &&
       !s.internal &&
       s.live,

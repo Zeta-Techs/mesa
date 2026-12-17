@@ -9,6 +9,9 @@ import {
   type SpotCheckSession,
   type SpotIssue,
 } from "../spot-check";
+import { readingEvidenceKind, readingFieldHint, READING_SOURCE_LABEL } from "../structured-reading-review";
+import { SpotReadingFieldPanel } from "./SpotReadingFieldPanel";
+import { primaryActionClass, quietActionClass } from "./PageFrame";
 
 /** 阅读区抽查核对档的状态：当前第几篇、看过哪几篇、每篇解析结果、问题单（按 base 记本机） */
 export function useSpotCheck(session: SpotCheckSession | null | undefined) {
@@ -93,6 +96,8 @@ export function SpotCheckStrip({
   spot: SpotCheckState;
   focus: string;
 }) {
+  const fulltext = session.items[spot.index]?.fulltext ?? false;
+  const source = spot.item ? readingEvidenceKind(fulltext, Boolean(spot.item.pdfPath), spot.item.evidenceKind) : null;
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-strip px-3 py-1.5 text-xs">
       <span className="shrink-0 text-l3">抽查</span>
@@ -101,6 +106,7 @@ export function SpotCheckStrip({
           <button
             key={item.notePath}
             type="button"
+            aria-label={item.notePath}
             aria-pressed={spot.index === i}
             onClick={() => spot.setIndex(i)}
             title={item.notePath}
@@ -116,7 +122,7 @@ export function SpotCheckStrip({
         ))}
       </div>
       <span className="shrink-0 rounded-sm border border-field px-1.5 py-px text-micro text-l3">
-        {session.items[spot.index]?.fulltext ? "全文" : "仅摘要"}
+        {source === "primary-fulltext" ? "全文" : source ? READING_SOURCE_LABEL[source] : "核对来源中"}
       </span>
       <span className="min-w-0 flex-1 truncate text-l3" title={focus}>
         {focus}
@@ -130,18 +136,27 @@ export function SpotAbstractPane({
   title,
   abstractText,
   fulltext,
+  evidenceKind,
 }: {
   title: string | null;
   abstractText: string | null;
   fulltext: boolean;
+  evidenceKind: string | null;
 }) {
+  const source = readingEvidenceKind(fulltext, false, evidenceKind);
+  const sourceState = fulltext ? "缺原件" : READING_SOURCE_LABEL[source];
+  const fieldHint = readingFieldHint(
+    [{ candidateId: "current", field: "source", value: abstractText, state: fulltext ? "missing-source" : "pending", source, verified: false }],
+    "source",
+  );
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-2xl px-8 py-10">
         <p className="text-xs text-l4">
+          当前来源状态：{sourceState}（{fieldHint}）。{" "}
           {fulltext
-            ? "没找到这篇的全文 PDF（papers/ 里没有、笔记也没写来源），只能对照题录里的摘要。"
-            : "这篇只按摘要记，没有全文可对照。下面是题录里的摘要。"}
+            ? "未找到这篇的全文 PDF。下面只提供题录中的摘要供对照。"
+            : "下面是题录里的摘要。摘要不计入一手精读可比较数据。"}
         </p>
         {title && <h2 className="mt-4 text-base font-medium text-l1">{title}</h2>}
         {abstractText ? (
@@ -181,6 +196,7 @@ export function SpotCheckPanel({
         <span className="text-l4">{count > 0 ? `${count} 条` : "还没有"}</span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
+        {spot.item && <SpotReadingFieldPanel key={spot.item.notePath} session={session} spot={spot} item={spot.item} />}
         {count === 0 ? (
           <p className="text-xs leading-5 text-l4">
             在笔记或原文里划一段，点「记下」。没问题就直接看下一篇。
@@ -235,8 +251,9 @@ export function SpotCheckPanel({
               type="button"
               disabled={busy}
               onClick={onSend}
-              className="w-full rounded-md border border-cta-bd bg-cta px-3 py-1.5 text-sm text-cta-text hover:brightness-110 disabled:opacity-60"
-              title="接回这一步原来的对话，把问题单作为一条消息发过去：改这几篇并复查同类。抽查这一项先不勾，改完再抽。"
+              aria-label="发给这一步的 AI"
+              className={primaryActionClass + " w-full"}
+              title="接回这一步原来的对话发送问题单。抽查在改完并重新核对后勾选。"
             >
               {busy ? "正在交回…" : `发给这一步的 AI（${count} 条）`}
             </button>
@@ -250,7 +267,8 @@ export function SpotCheckPanel({
             type="button"
             disabled={busy || left > 0}
             onClick={onAllClear}
-            className="w-full rounded-md border border-field bg-strip px-3 py-1.5 text-sm text-l2 hover:bg-inset hover:text-l1 disabled:opacity-50"
+            aria-label="勾上抽查"
+            className={quietActionClass + " w-full border border-field"}
             title={left > 0 ? "三篇都看过才能勾" : "勾上「抽查笔记」这一项，回到流程页"}
           >
             {busy ? "正在勾上…" : `${total} 篇都没问题，勾上抽查`}

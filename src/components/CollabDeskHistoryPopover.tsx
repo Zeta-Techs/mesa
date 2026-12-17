@@ -1,4 +1,5 @@
-import { ArrowRight, CheckCircle2, Clock, FileDiff, PauseCircle, X, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, FileDiff, PauseCircle, X, XCircle } from "lucide-react";
 import {
   DESK_BUDGET_USD_PRESETS,
   DESK_ROUND_CAP_PRESETS,
@@ -8,6 +9,11 @@ import {
   type DeskHistoryEntry,
   type DeskHistoryStatus,
 } from "../collab-desk";
+import {
+  fetchSessionsCostSummary,
+  formatCostAccountingBreakdown,
+  type CostAccountingSummaryDto,
+} from "../cost-accounting";
 
 function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
   switch (status) {
@@ -38,6 +44,8 @@ export default function CollabDeskHistoryPopover({
   maxRounds,
   budgetUsd = null,
   costUsd = null,
+  costSummary = null,
+  sessionPairs,
   onChangeMaxRounds,
   onChangeBudgetUsd,
   onFocusPane,
@@ -47,11 +55,36 @@ export default function CollabDeskHistoryPopover({
   maxRounds: number;
   budgetUsd?: number | null;
   costUsd?: number | null;
+  costSummary?: CostAccountingSummaryDto | null;
+  sessionPairs?: readonly [string, string][];
   onChangeMaxRounds?: (nextCap: number) => void;
   onChangeBudgetUsd?: (nextUsd: number | null) => void;
   onFocusPane: (tabId: string) => void;
   onClose: () => void;
 }) {
+  const [fetchedSummary, setFetchedSummary] = useState<CostAccountingSummaryDto | null>(null);
+
+  useEffect(() => {
+    if (costSummary || !sessionPairs || sessionPairs.length === 0) {
+      setFetchedSummary(null);
+      return;
+    }
+    let stale = false;
+    void fetchSessionsCostSummary(sessionPairs)
+      .then((res) => {
+        if (!stale) setFetchedSummary(res);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [costSummary, sessionPairs]);
+
+  const effectiveSummary = costSummary ?? fetchedSummary;
+  const breakdown = effectiveSummary
+    ? formatCostAccountingBreakdown(effectiveSummary, { budgetUsd })
+    : null;
+
   return (
     <div
       data-desk-history-popover="1"
@@ -106,34 +139,55 @@ export default function CollabDeskHistoryPopover({
       )}
 
       {onChangeBudgetUsd && (
-        <div className="flex items-center justify-between gap-2 border-b border-hairline/70 bg-inset/35 px-3 py-1.5 text-micro">
-          <span className="text-l3" title="本桌各栏按量 API 累计花费达到上限时自动拦住新派活（官方订阅按额度窗口单独保护）">
-            单桌花费护栏
-            {costUsd != null && costUsd > 0 ? (
-              <span className="ml-1 font-mono text-l2">（已花 ${costUsd.toFixed(2)}）</span>
-            ) : null}
-          </span>
-          <div className="inline-flex items-center gap-1">
-            {DESK_BUDGET_USD_PRESETS.map((preset) => {
-              const normCur = budgetUsd && budgetUsd > 0 ? budgetUsd : 0;
-              const active = normCur === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  data-desk-budget-opt={preset}
-                  onClick={() => onChangeBudgetUsd(preset > 0 ? preset : null)}
-                  className={`rounded border px-2 py-0.5 transition-colors ${
-                    active
-                      ? "border-cta/50 bg-cta/12 font-medium text-cta"
-                      : "border-hairline bg-canvas text-l3 hover:text-l1"
-                  }`}
-                >
-                  {formatDeskBudgetLabel(preset)}
-                </button>
-              );
-            })}
+        <div className="space-y-1 border-b border-hairline/70 bg-inset/35 px-3 py-1.5 text-micro">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-l3" title="本桌各栏按量 API 累计花费达到上限或存在未计价模型时自动拦住新派活（官方订阅按额度窗口单独保护）">
+              单桌花费护栏
+              {costUsd != null && costUsd > 0 ? (
+                <span className="ml-1 font-mono text-l2">
+                  （已花 {effectiveSummary?.costPartial ? "≥ " : ""}${costUsd.toFixed(2)}）
+                </span>
+              ) : effectiveSummary?.pricingCompleteness === "all_unknown" ? (
+                <span className="ml-1 text-warn-text">（价格未知）</span>
+              ) : null}
+            </span>
+            <div className="inline-flex items-center gap-1">
+              {DESK_BUDGET_USD_PRESETS.map((preset) => {
+                const normCur = budgetUsd && budgetUsd > 0 ? budgetUsd : 0;
+                const active = normCur === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    data-desk-budget-opt={preset}
+                    onClick={() => onChangeBudgetUsd(preset > 0 ? preset : null)}
+                    className={`rounded border px-2 py-0.5 transition-colors ${
+                      active
+                        ? "border-cta/50 bg-cta/12 font-medium text-cta"
+                        : "border-hairline bg-canvas text-l3 hover:text-l1"
+                    }`}
+                  >
+                    {formatDeskBudgetLabel(preset)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          {breakdown && (
+            <div data-desk-cost-breakdown="1" className="space-y-0.5 pt-0.5 text-l3">
+              <div>{breakdown.apiLabel}</div>
+              {breakdown.officialLabel && <div>{breakdown.officialLabel}</div>}
+              {breakdown.unknownWarning && (
+                <div
+                  data-desk-unpriced-warning="1"
+                  className="flex items-center gap-1 text-warn-text"
+                >
+                  <AlertTriangle size={11} className="shrink-0" aria-hidden="true" />
+                  <span>{breakdown.unknownWarning}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

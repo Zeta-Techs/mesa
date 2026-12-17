@@ -36,11 +36,45 @@ def load_common():
 
 C = load_common()
 CHECKER = "script:fig_integrity"
+MIN_PYTHON = (3, 8)
 IMAGE_REF = re.compile(r"!(?:\[(?:[^[\]]|\[[^[\]]*\])*\])\(\s*<?([^)\s>]+)>?|\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 RASTER_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 SKIP_PARTS = {".git", ".ccode", ".history", "concepts", "node_modules", "target", "__pycache__"}
 SKIP_NAME_RE = re.compile(r"(?:contact[_-]?sheet|preview_contact_sheet|-gray|-grid)\.", re.I)
+
+
+def parse_version_tuple(raw):
+    if not raw:
+        return sys.version_info[:2]
+    parts = [p.strip() for p in str(raw).split(".") if p.strip()]
+    if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        raise ValueError("版本号格式应为 MAJOR.MINOR，例如 3.8")
+    return (int(parts[0]), int(parts[1]))
+
+
+def format_interpreter_info(version_tuple=None, pil_version=None):
+    exe = sys.executable or "python3"
+    if version_tuple is not None and tuple(version_tuple[:2]) != tuple(sys.version_info[:2]):
+        py_ver = "%d.%d (host %d.%d.%d)" % (
+            version_tuple[0],
+            version_tuple[1],
+            sys.version_info[0],
+            sys.version_info[1],
+            sys.version_info[2],
+        )
+    else:
+        py_ver = "%d.%d.%d" % (sys.version_info[0], sys.version_info[1], sys.version_info[2])
+    pil_note = ("Pillow %s" % pil_version) if pil_version else "Pillow 未安装"
+    return "Python %s (%s, %s)" % (py_ver, exe, pil_note)
+
+
+def pillow_repair_hint():
+    exe = sys.executable or "python3"
+    return (
+        "可在 Mesa「设置 → 环境与依赖」检查 Python 3.8+ 与 Pillow，或在当前解释器运行 "
+        "\"%s\" -m pip install Pillow 后重跑 fig_integrity.py" % exe
+    )
 
 
 def sha256(path):
@@ -172,13 +206,23 @@ def dhash64(gray_im):
     return bits
 
 
-def hamming(a, b):
-    return (a ^ b).bit_count()
+def hamming_popcount(diff):
+    """Python 3.8+ 跨版本恒等汉明权重（与 Python 3.10+ int.bit_count 结果严格一致）。"""
+    return bin(diff).count("1")
+
+
+def hamming(a, b, force_compat=False):
+    diff = a ^ b
+    if not force_compat:
+        bit_count = getattr(diff, "bit_count", None)
+        if bit_count is not None:
+            return bit_count()
+    return hamming_popcount(diff)
 
 
 def dihedral_hashes(gray_im, Image):
-    """返回 8 种旋转/镜像变换的名称与 dHash。"""
-    t = Image.Transpose
+    """返回 8 种旋转/镜像变换的名称与 dHash（兼容 Pillow 8.x Image.* 与 Pillow 9.1+ Image.Transpose.*）。"""
+    t = getattr(Image, "Transpose", Image)
     ops = [
         ("原向", gray_im),
         ("旋转 90°", gray_im.transpose(t.ROTATE_90)),
@@ -222,10 +266,45 @@ def main():
     ap.add_argument("--extra-dirs", nargs="*", help="除 figures/ 外额外扫描的图片目录")
     ap.add_argument("--threshold", type=int, default=6, help="整图感知哈希汉明距离阈值（默认 6）")
     ap.add_argument("--crop-threshold", type=int, default=4, help="子块裁切匹配汉明距离阈值（默认 4）")
+    ap.add_argument("--compat-popcount", action="store_true", help="强制走 Python 3.8/3.9 兼容 popcount 路径以便跨版本核对")
+    ap.add_argument("--assume-python-version", default="", help="测试用：按指定 MAJOR.MINOR 核验解释器最低版本门槛")
     a = ap.parse_args()
 
     root = Path(a.root).resolve()
     items = []
+    eff_py = parse_version_tuple(a.assume_python_version)
+    if eff_py < MIN_PYTHON:
+        interp_info = format_interpreter_info(eff_py, None)
+        items.append(C.item(
+            CHECKER,
+            "INTEGRITY-UNSUPPORTED-PYTHON",
+            "figure_integrity",
+            "needs_human",
+            "未核查：当前解释器 Python %d.%d 低于最低支持版本 %d.%d，未执行图像完整性初筛" % (
+                eff_py[0], eff_py[1], MIN_PYTHON[0], MIN_PYTHON[1],
+            ),
+            detail=(
+                "核查环境：%s。未执行项：稿件重复引用、逐字节完全重复、8 向旋转/镜像感知哈希、跨图局部裁切与单图多联象限初筛。"
+                "修复路径：%s" % (interp_info, pillow_repair_hint())
+            ),
+            interpreter=interp_info,
+            unchecked="manuscript_dup,exact_sha256,perceptual_dhash,crop_reuse,intra_panel",
+        ))
+        out = C.write_items(root, "fig-integrity.jsonl", items)
+        raise SystemExit(C.summary(items, out))
+
+    try:
+        import PIL
+        from PIL import Image, UnidentifiedImageError
+        has_pil = True
+        pil_ver = getattr(PIL, "__version__", None) or getattr(Image, "__version__", None) or "installed"
+    except ImportError:
+        Image = None
+        UnidentifiedImageError = OSError
+        has_pil = False
+        pil_ver = None
+    interp_info = format_interpreter_info(eff_py, pil_ver)
+
     sibling_groups = load_sibling_groups(root, a.manifest)
     refs = collect_manuscript_refs(root, a.files)
 
@@ -237,7 +316,8 @@ def main():
                 CHECKER, f"MS-DUP-{rel}", "figure_integrity", "needs_human",
                 f"稿件中多处引用了同一图片文件 {rel}（共 {len(locs)} 处）",
                 locs[0][0], locs[0][1],
-                detail=f"出现位置：{loc_str}。请确认是有意复用还是误填了相同文件名",
+                detail=f"出现位置：{loc_str}。请确认是有意复用还是误填了相同文件名（核查环境：{interp_info}）",
+                interpreter=interp_info,
             ))
 
     candidates = collect_candidate_images(root, refs, a.extra_dirs)
@@ -245,7 +325,8 @@ def main():
         items.append(C.item(
             CHECKER, "INTEGRITY-EMPTY", "figure_integrity", "needs_human",
             "未在 figures/ 或稿件引用中找到可扫描的位图文件",
-            detail="若稿件仅含矢量 SVG/PDF，建议导出一套 PNG 预览后再做投稿前图像防重复自查",
+            detail=f"若稿件仅含矢量 SVG/PDF，建议导出一套 PNG 预览后再做投稿前图像防重复自查（核查环境：{interp_info}）",
+            interpreter=interp_info,
         ))
         out = C.write_items(root, "fig-integrity.jsonl", items)
         raise SystemExit(C.summary(items, out))
@@ -256,7 +337,10 @@ def main():
         try:
             digest = sha256(path)
         except OSError as err:
-            items.append(C.item(CHECKER, f"READ-{rel}", "figure_integrity", "blocked", f"无法读取图片 {rel}：{err}", rel))
+            items.append(C.item(
+                CHECKER, f"READ-{rel}", "figure_integrity", "blocked",
+                f"无法读取图片 {rel}：{err}", rel, interpreter=interp_info,
+            ))
             continue
         by_hash.setdefault(digest, []).append(rel)
 
@@ -275,18 +359,20 @@ def main():
                     f"发现完全相同的两张图片：{ra} 与 {rb}",
                     ra, source=rb,
                     detail=f"两文件 SHA-256 完全一致（{digest[:16]}…），且不在 manifest 同图多格式副本组内，请核查是否误插同一张图",
+                    interpreter=interp_info,
                 ))
 
     # 3. 感知哈希（缩放/重压缩/旋转/镜像/裁切复用）
-    try:
-        from PIL import Image, UnidentifiedImageError
-        has_pil = True
-    except ImportError:
-        has_pil = False
+    if not has_pil:
         items.append(C.item(
             CHECKER, "INTEGRITY-NOPIL", "figure_integrity", "needs_human",
-            "本机缺少 Pillow，仅完成了逐字节重复查重，未做缩放/翻转/裁切相似度初筛",
-            detail="安装 Pillow（pip install Pillow）后重跑 fig_integrity.py 即可启用感知哈希与子块初筛",
+            "未核查：本机当前 Python 环境缺少 Pillow，未执行缩放/旋转/翻转/局部裁切相似度初筛（仅完成逐字节查重）",
+            detail=(
+                "核查环境：%s。未执行项：8 向旋转/镜像感知哈希、跨图局部裁切复用、单图多联象限重复粘贴初筛。"
+                "修复路径：%s" % (interp_info, pillow_repair_hint())
+            ),
+            interpreter=interp_info,
+            unchecked="perceptual_dhash,crop_reuse,intra_panel",
         ))
 
     if has_pil:
@@ -303,7 +389,7 @@ def main():
             except (OSError, UnidentifiedImageError) as err:
                 items.append(C.item(
                     CHECKER, f"CORRUPT-{rel}", "figure_integrity", "blocked",
-                    f"图片文件损坏或格式异常：{rel}", rel, detail=str(err),
+                    f"图片文件损坏或格式异常：{rel}", rel, detail=str(err), interpreter=interp_info,
                 ))
 
         # 3a. 跨图整图（8 向）与裁切块比对
@@ -324,7 +410,7 @@ def main():
                 # 整图 8 向比对
                 best = None
                 for orient, hb in fb["dhashes"]:
-                    dist = hamming(orig_a, hb)
+                    dist = hamming(orig_a, hb, a.compat_popcount)
                     if dist <= a.threshold and (best is None or dist < best[0]):
                         best = (dist, orient)
                 if best is not None:
@@ -334,6 +420,7 @@ def main():
                         f"疑似复用图（{orient}，差异 {dist}/64）：{ra} ↔ {rb}",
                         ra, source=rb,
                         detail="整图感知哈希高度接近（可能是缩放、重压缩、旋转或镜像后的同一张图）；请人工对照原图核实（初筛不替代 Proofig）",
+                        interpreter=interp_info,
                     ))
                     continue
 
@@ -341,7 +428,7 @@ def main():
                 crop_hit = None
                 for tname, th, _ in fa["tiles"]:
                     for orient, hb in fb["dhashes"]:
-                        d = hamming(th, hb)
+                        d = hamming(th, hb, a.compat_popcount)
                         if d <= a.crop_threshold:
                             crop_hit = (d, f"{ra} 的{tname} 匹配 {rb}（{orient}）")
                             break
@@ -350,7 +437,7 @@ def main():
                 if not crop_hit:
                     for tname, th, _ in fb["tiles"]:
                         for orient, ha in fa["dhashes"]:
-                            d = hamming(th, ha)
+                            d = hamming(th, ha, a.compat_popcount)
                             if d <= a.crop_threshold:
                                 crop_hit = (d, f"{rb} 的{tname} 匹配 {ra}（{orient}）")
                                 break
@@ -362,7 +449,7 @@ def main():
                     qb = [(n, h) for n, h, s in fb["tiles"] if n != "中心区域" and s >= 22.0]
                     for na, ha in qa:
                         for nb, hb in qb:
-                            d = hamming(ha, hb)
+                            d = hamming(ha, hb, a.compat_popcount)
                             if d <= max(2, a.crop_threshold - 1):
                                 crop_hit = (d, f"{ra} 的{na} 与 {rb} 的{nb} 高度相似")
                                 break
@@ -375,6 +462,7 @@ def main():
                         f"疑似局部裁切复用（差异 {dist}/64）：{desc}",
                         ra, source=rb,
                         detail="检测到局部子块高度相似，请人工对照原始未裁切数据/显微原图确认（本初筛不替代专业取证工具）",
+                        interpreter=interp_info,
                     ))
 
         # 3b. 单张大图内部 4 象限自查（防多联图内部误把同一张显微照片贴两次）
@@ -385,20 +473,25 @@ def main():
             quads = [(n, h) for n, h, s in fa["tiles"] if n != "中心区域" and s >= 22.0]
             for qi in range(len(quads)):
                 for qj in range(qi + 1, len(quads)):
-                    d = hamming(quads[qi][1], quads[qj][1])
+                    d = hamming(quads[qi][1], quads[qj][1], a.compat_popcount)
                     if d <= 3:
                         items.append(C.item(
                             CHECKER, f"INTRA-DUP-{idx}-{qi}-{qj}", "figure_integrity", "needs_human",
                             f"单图内部疑似重复粘贴：{ra} 的{quads[qi][0]}与{quads[qj][0]}高度相似（差异 {d}/64）",
                             ra,
                             detail="请检查多联图内部是否误贴了同一张照片或子图",
+                            interpreter=interp_info,
                         ))
 
     if not items:
         items.append(C.item(
             CHECKER, "INTEGRITY-CLEAN", "figure_integrity", "passed",
             f"投稿前图像防重复初筛完成：扫描 {len(candidates)} 张图，未检出完全重复或明显翻转/裁切复用",
-            detail="本检查为本地防手滑初筛，不可替代期刊使用的 Proofig / ImageTwin 等专业图像取证工具；实拍与显微类图请同时保留未裁切原图备查",
+            detail=(
+                f"核查环境：{interp_info}。本检查为本地防手滑初筛，不可替代期刊使用的 Proofig / ImageTwin 等专业图像取证工具；"
+                "实拍与显微类图请同时保留未裁切原图备查"
+            ),
+            interpreter=interp_info,
         ))
 
     out = C.write_items(root, "fig-integrity.jsonl", items)

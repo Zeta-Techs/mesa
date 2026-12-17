@@ -34,8 +34,13 @@ pub struct RecoveryTicketDto {
     /// 可选关联交接单路径（如 `.ccode/handoffs/.../order.md`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_order_path: Option<String>,
-    /// `"pending" | "claimed" | "resumed" | "downgraded_manual" | "invalidated" | "dismissed"`
+    /// `"pending" | "claimed" | "draft_prepared" | "resumed" | "downgraded_manual" | "invalidated" | "dismissed"`
     pub status: String,
+    /// 热接棒交接草稿已准备好的目标 Agent（尚未确认发出接手前保持 `draft_prepared`，取消草稿可继续）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_handoff_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_handoff_at: Option<String>,
     #[serde(default)]
     pub reason: String,
     pub created_at: String,
@@ -224,6 +229,8 @@ pub(crate) fn schedule_ticket_in(
         resume_at_ms,
         handoff_order_path,
         status: "pending".into(),
+        prepared_handoff_agent: None,
+        prepared_handoff_at: None,
         reason: reason.to_string(),
         created_at: now.clone(),
         updated_at: now,
@@ -317,25 +324,157 @@ pub async fn recovery_ticket_schedule(
     .map_err(|e| e.to_string())?
 }
 
+pub(crate) fn list_tickets_in(
+    base: &Path,
+    project_root: Option<&str>,
+) -> Result<Vec<RecoveryTicketDto>, String> {
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
+    if let Some(root) = project_root.map(str::trim).filter(|s| !s.is_empty()) {
+        list.retain(|t| crate::paths::same_path(&t.project_root, root));
+    }
+    list.retain(|t| {
+        matches!(
+            t.status.as_str(),
+            "pending" | "downgraded_manual" | "claimed" | "draft_prepared"
+        )
+    });
+    for ticket in &mut list {
+        if ticket.status == "claimed" {
+            ticket.status = "downgraded_manual".into();
+        }
+    }
+    Ok(list)
+}
+
+pub(crate) fn prepare_hot_handoff_in(
+    base: &Path,
+    ticket_id: &str,
+    to_agent: &str,
+    backup_profile_id: Option<String>,
+) -> Result<ResolveTicketResultDto, String> {
+    let to_agent = to_agent.trim();
+    if to_agent.is_empty() {
+        return Err("热接棒需要指定备选 Agent".into());
+    }
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
+    let idx = list
+        .iter()
+        .position(|t| t.ticket_id == ticket_id)
+        .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
+    if !matches!(
+        list[idx].status.as_str(),
+        "pending" | "downgraded_manual" | "claimed" | "draft_prepared"
+    ) {
+        return Err("该恢复票据已处理".into());
+    }
+    let packet = build_hot_handoff_packet(&list[idx], to_agent, backup_profile_id);
+    let now = crate::sessions::now_iso();
+    // R32 / V32A：填入输入框仅处于「草稿已准备」态，用户取消或未发出前票据继续保留，真实发出确认后才转 resumed
+    list[idx].status = "draft_prepared".into();
+    list[idx].prepared_handoff_agent = Some(to_agent.to_string());
+    list[idx].prepared_handoff_at = Some(now.clone());
+    list[idx].reason = format!("已填入 {to_agent} 热接棒草稿，发送接手后确认完结（取消草稿仍可继续）");
+    list[idx].updated_at = now;
+    let out = list[idx].clone();
+    save_tickets_unlocked(base, &list)?;
+    Ok(ResolveTicketResultDto {
+        ticket: out,
+        claimed_by_caller: true,
+        hot_handoff: Some(packet),
+    })
+}
+
+pub(crate) fn cancel_hot_handoff_in(
+    base: &Path,
+    ticket_id: &str,
+    now_ms: i64,
+) -> Result<ResolveTicketResultDto, String> {
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
+    let idx = list
+        .iter()
+        .position(|t| t.ticket_id == ticket_id)
+        .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
+    if !matches!(
+        list[idx].status.as_str(),
+        "draft_prepared" | "pending" | "downgraded_manual"
+    ) {
+        return Err("该恢复票据已完结，无需取消草稿".into());
+    }
+    list[idx].status = if list[idx].resume_at_ms > now_ms {
+        "pending".into()
+    } else {
+        "downgraded_manual".into()
+    };
+    list[idx].prepared_handoff_agent = None;
+    list[idx].prepared_handoff_at = None;
+    list[idx].reason = "已取消热接棒草稿，恢复票据仍可继续或重新接棒".into();
+    list[idx].updated_at = crate::sessions::now_iso();
+    let out = list[idx].clone();
+    save_tickets_unlocked(base, &list)?;
+    Ok(ResolveTicketResultDto {
+        ticket: out,
+        claimed_by_caller: false,
+        hot_handoff: None,
+    })
+}
+
+pub(crate) fn confirm_hot_handoff_in(
+    base: &Path,
+    ticket_id: &str,
+    backup_agent: Option<&str>,
+) -> Result<ResolveTicketResultDto, String> {
+    let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
+    let _file = crate::storage::config_lock("recovery-tickets")?;
+    let mut list = load_tickets_unlocked(base)?;
+    let idx = list
+        .iter()
+        .position(|t| t.ticket_id == ticket_id)
+        .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
+    if list[idx].status == "resumed" {
+        return Ok(ResolveTicketResultDto {
+            ticket: list[idx].clone(),
+            claimed_by_caller: false,
+            hot_handoff: None,
+        });
+    }
+    if !matches!(
+        list[idx].status.as_str(),
+        "draft_prepared" | "pending" | "downgraded_manual" | "claimed"
+    ) {
+        return Err("该恢复票据已失效或忽略，无法确认接手".into());
+    }
+    let agent = backup_agent
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| list[idx].prepared_handoff_agent.clone())
+        .unwrap_or_else(|| list[idx].agent_id.clone());
+    list[idx].status = "resumed".into();
+    list[idx].prepared_handoff_agent = Some(agent.clone());
+    list[idx].reason = format!("已确认由 {agent} 接手继续");
+    list[idx].updated_at = crate::sessions::now_iso();
+    let out = list[idx].clone();
+    save_tickets_unlocked(base, &list)?;
+    Ok(ResolveTicketResultDto {
+        ticket: out,
+        claimed_by_caller: true,
+        hot_handoff: None,
+    })
+}
+
 #[tauri::command]
 pub async fn recovery_ticket_list(
     project_root: Option<String>,
 ) -> Result<Vec<RecoveryTicketDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = default_store_base()?;
-        let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
-        let _file = crate::storage::config_lock("recovery-tickets")?;
-        let mut list = load_tickets_unlocked(&base)?;
-        if let Some(root) = project_root.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            list.retain(|t| crate::paths::same_path(&t.project_root, root));
-        }
-        list.retain(|t| matches!(t.status.as_str(), "pending" | "downgraded_manual" | "claimed"));
-        for ticket in &mut list {
-            if ticket.status == "claimed" {
-                ticket.status = "downgraded_manual".into();
-            }
-        }
-        Ok(list)
+        list_tickets_in(&base, project_root.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -392,34 +531,19 @@ pub async fn recovery_ticket_resolve(
                     hot_handoff: None,
                 })
             }
-            "hot_handoff" => {
+            "hot_handoff" | "prepare_handoff" => {
                 let to_agent = backup_agent
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or("热接棒需要指定备选 Agent")?
-                    .to_string();
-                let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
-                let _file = crate::storage::config_lock("recovery-tickets")?;
-                let mut list = load_tickets_unlocked(&base)?;
-                let idx = list
-                    .iter()
-                    .position(|t| t.ticket_id == ticket_id)
-                    .ok_or_else(|| format!("找不到恢复票据：{ticket_id}"))?;
-                if !matches!(list[idx].status.as_str(), "pending" | "downgraded_manual" | "claimed") {
-                    return Err("该恢复票据已处理".into());
-                }
-                let packet = build_hot_handoff_packet(&list[idx], &to_agent, backup_profile_id);
-                list[idx].status = "resumed".into();
-                list[idx].reason = format!("已明示热接棒给 {to_agent}");
-                list[idx].updated_at = crate::sessions::now_iso();
-                let out = list[idx].clone();
-                save_tickets_unlocked(&base, &list)?;
-                Ok(ResolveTicketResultDto {
-                    ticket: out,
-                    claimed_by_caller: true,
-                    hot_handoff: Some(packet),
-                })
+                    .ok_or("热接棒需要指定备选 Agent")?;
+                prepare_hot_handoff_in(&base, &ticket_id, to_agent, backup_profile_id)
+            }
+            "cancel_handoff" => {
+                cancel_hot_handoff_in(&base, &ticket_id, chrono::Utc::now().timestamp_millis())
+            }
+            "confirm_handoff" => {
+                confirm_hot_handoff_in(&base, &ticket_id, backup_agent.as_deref())
             }
             "dismiss" => {
                 let _g = store_lock().lock().map_err(|_| "恢复票据进程锁异常")?;
@@ -566,6 +690,56 @@ mod tests {
         let pkt = build_hot_handoff_packet(&t_ok, "claude-code", Some("prof-opus".into()));
         assert!(pkt.prompt.contains("dft-0a/order.md"));
         assert_eq!(pkt.to_agent, "claude-code");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn r32_v32a_hot_handoff_separates_draft_preparation_cancel_and_confirmed_resume() {
+        let base = temp_base("r32-handoff");
+        let ticket = schedule_ticket_in(
+            &base,
+            "run-limit-1",
+            1,
+            "/proj-her",
+            "codex",
+            None,
+            1000,
+            Some(".ccode/handoffs/h1/order.md".into()),
+            "429 rate limit",
+        )
+        .unwrap();
+
+        // 1. 点击热接棒填入交接语：仅进入 draft_prepared，仍留在待办列表中可查可继续
+        let prepared = prepare_hot_handoff_in(
+            &base,
+            &ticket.ticket_id,
+            "claude-code",
+            Some("prof-claude".into()),
+        )
+        .unwrap();
+        assert_eq!(prepared.ticket.status, "draft_prepared");
+        assert_eq!(prepared.ticket.prepared_handoff_agent.as_deref(), Some("claude-code"));
+        assert!(prepared.hot_handoff.as_ref().unwrap().prompt.contains("run-limit-1"));
+        let listed_after_prepare = list_tickets_in(&base, Some("/proj-her")).unwrap();
+        assert_eq!(listed_after_prepare.len(), 1, "草稿准备阶段绝不能提前把恢复票据销账隐藏");
+        assert_eq!(listed_after_prepare[0].status, "draft_prepared");
+
+        // 2. 用户在输入框取消草稿：退回可继续状态，仍可再次发起热接棒或核实恢复
+        let cancelled = cancel_hot_handoff_in(&base, &ticket.ticket_id, 2000).unwrap();
+        assert_eq!(cancelled.ticket.status, "downgraded_manual");
+        assert!(cancelled.ticket.prepared_handoff_agent.is_none());
+        let listed_after_cancel = list_tickets_in(&base, Some("/proj-her")).unwrap();
+        assert_eq!(listed_after_cancel.len(), 1, "取消交接语草稿后票据必须继续保留可继续");
+
+        // 3. 重新准备草稿并确认接手发出后才推进为 resumed 并移出待办列表
+        let prepared_again = prepare_hot_handoff_in(&base, &ticket.ticket_id, "claude-code", None).unwrap();
+        assert_eq!(prepared_again.ticket.status, "draft_prepared");
+        let confirmed = confirm_hot_handoff_in(&base, &ticket.ticket_id, Some("claude-code")).unwrap();
+        assert_eq!(confirmed.ticket.status, "resumed");
+        assert!(confirmed.claimed_by_caller);
+        let listed_after_confirm = list_tickets_in(&base, Some("/proj-her")).unwrap();
+        assert!(listed_after_confirm.is_empty(), "真实确认接手后票据才结案离场");
+
         let _ = fs::remove_dir_all(&base);
     }
 }

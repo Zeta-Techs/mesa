@@ -30,7 +30,7 @@ const bundle = await build({
             useAppStore.getState = () => window.__onboarding.state;`,
           "../hotkeys": "export const IS_MAC = false; export const IS_WINDOWS = false;",
           "../mac-titlebar": "export const macOverlayPadClass = () => 'pl-3'; export const useMacFullscreen = () => false;",
-          "../quick-chat-launch": "export const openQuickChat = async (prompt, profile) => { window.__onboarding.chats++; window.__onboarding.prompt = prompt; window.__onboarding.profile = profile; };",
+          "../quick-chat-launch": "export const openQuickChat = async (prompt, profile) => { window.__onboarding.chats++; window.__onboarding.prompt = prompt; window.__onboarding.profile = profile; }; export const openProjectMain = async () => true;",
           "../connect-official": `export const connectOfficialAccount = () => window.__onboarding.connect();
             export const startOfficialLogin = async () => {};`,
           "../agent-install": `export const diagnose = () => null; export const installToolHelp = () => '需要 Node.js';
@@ -103,6 +103,8 @@ async function mount(facts: OnboardingFacts = blank, formOnly = false) {
         models?: Array<{ id: string; status?: string }>;
       }>,
       profiles: [] as { id?: string; agent: string; name?: string; gatewayId?: string | null; models?: string[] }[],
+      projectPaths: [] as string[],
+      loadProjects: async () => {},
       onboarding: { status: "active" } as { status: string },
       onboardingOfficial: {} as Record<string, string>,
       depCheck: null,
@@ -627,5 +629,95 @@ test("接好连接后给「装给 Claude Code」：人点了才分发内置技�
     assert.match(ui.host.textContent!, /内置技能已装给 Claude Code/);
   } finally {
     await ui.close();
+  }
+});
+
+test("R12 / V12A / V12B / M13：新用户可免账号先打开本地资料；安装与配置错位或仅出图模型时不伪报接通且不自动选为试聊默认", async () => {
+  // 1. V12A：零账号、零 CLI 新用户首屏即可点击「先打开本地资料」查看现有目录
+  const fresh = await mount(blank);
+  try {
+    await fresh.click("先打开本地资料");
+    assert.deepEqual(fresh.requests, ["add"]);
+    assert.equal(fresh.data.state.onboardingWizardOpen, false);
+  } finally {
+    await fresh.close();
+  }
+
+  // 2. M13：安装 Claude Code 只配置 Codex + 外部旧历史，连接屏如实展示四态（已配置 · 缺少本机 CLI · 未知）与修复入口，零自动付费调用
+  const mismatchFacts: OnboardingFacts = {
+    installedAgents: ["claude-code"],
+    gatewayCount: 1,
+    profileCount: 1,
+    userSessionCount: 1,
+    externalHistoryCount: 1,
+    projectCount: 0,
+    profiles: [{ id: "p-codex", agent: "codex", name: "DeepSeek", models: ["deepseek-v4"], hasKey: true }],
+    verifiedReplyAtByProfile: {},
+  };
+  const mismatch = await mount(mismatchFacts);
+  try {
+    await mismatch.act(async () =>
+      mismatch.patch({
+        profiles: [{ id: "p-codex", agent: "codex", name: "DeepSeek", models: ["deepseek-v4"] }],
+      }),
+    );
+    assert.match(mismatch.host.textContent!, /当前尚不能在本机直接启动对话/);
+    assert.equal(
+      mismatch.host.querySelector("[data-readiness-configured]")?.getAttribute("data-readiness-configured"),
+      "ready",
+    );
+    assert.equal(
+      mismatch.host.querySelector("[data-readiness-launchable]")?.getAttribute("data-readiness-launchable"),
+      "no",
+    );
+    assert.equal(
+      mismatch.host.querySelector("[data-readiness-verification]")?.getAttribute("data-readiness-verification"),
+      "unknown",
+    );
+    assert.ok(mismatch.button("去安装 Codex"));
+    assert.equal(mismatch.data.chats, 0, "不自动触发任何付费请求");
+  } finally {
+    await mismatch.close();
+  }
+
+  // 3. V12B：试聊屏首条为纯出图连接、第二条为探测失败连接、第三条为可用聊天连接——自动跳过前两条，默认预选第三条
+  const mixedChatFacts: OnboardingFacts = {
+    installedAgents: ["claude-code", "codex"],
+    gatewayCount: 2,
+    profileCount: 3,
+    userSessionCount: 0,
+    projectCount: 1,
+    profiles: [
+      { id: "p-img", agent: "claude-code", name: "纯出图", models: ["flux.1-pro"], hasKey: true },
+      {
+        id: "p-bad",
+        agent: "codex",
+        name: "探测失败",
+        models: ["gpt-5"],
+        hasKey: true,
+        connectionStatus: "probe_failed",
+      },
+      { id: "p-good", agent: "codex", name: "科研主用", models: ["gpt-5"], hasKey: true },
+    ],
+    verifiedReplyAtByProfile: {},
+  };
+  const chatUi = await mount(mixedChatFacts);
+  try {
+    await chatUi.act(async () =>
+      chatUi.patch({
+        profiles: [
+          { id: "p-img", agent: "claude-code", name: "纯出图", models: ["flux.1-pro"] },
+          { id: "p-bad", agent: "codex", name: "探测失败", models: ["gpt-5"] },
+          { id: "p-good", agent: "codex", name: "科研主用", models: ["gpt-5"] },
+        ],
+      }),
+    );
+    assert.equal(chatUi.button("Codex · 科研主用").getAttribute("aria-pressed"), "true");
+    assert.equal(chatUi.data.chats, 0, "试聊仅在点击后发生");
+    await chatUi.click("发这一句试试");
+    assert.equal(chatUi.data.chats, 1);
+    assert.equal(chatUi.data.profile?.id, "p-good");
+  } finally {
+    await chatUi.close();
   }
 });

@@ -23,16 +23,20 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSymlink,
+  Link2Off,
   Locate,
+  LocateFixed,
   Maximize2,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
+  Save,
   SquareCheck,
   SquareTerminal,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { openPath as openPathWithSystem, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -57,7 +61,6 @@ import {
   ancestorDirsToReveal,
   batchAskPrompt,
   externalGroupLabel,
-  extractExternalLinkedFiles,
   fileMatchesProjectFilter,
   filterExternalLinkedFiles,
   flattenVisibleFiles,
@@ -74,7 +77,7 @@ import { displayFileTitle, LIT_STATE_LABELS, pdfLitState, type LitReadState } fr
 import type { PaperNoteLink } from "../lit-watch";
 import { toast } from "../toast";
 import { officeKindCounts } from "../project-status";
-import type { OfficeDocDto, ProjectConfigReadDto, RunDto, TaskDto, TaskReviewDto } from "../types";
+import type { OfficeDocDto, RunDto, TaskDto, TaskReviewDto } from "../types";
 import {
   declaredTaskKindsForMode,
   markForProjectFile,
@@ -97,6 +100,7 @@ import {
   FILE_TREE_WIDTH_KEY,
   parseFileTreeWidth,
 } from "../file-tree-width";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { DragDropEvent } from "@tauri-apps/api/webview";
 import {
@@ -104,12 +108,22 @@ import {
   duplicatePath,
   importDropped,
   nameDraftPrompt,
-  pickAndMove,
   pickMoveTarget,
   stemSelection,
   submitNameDraft as submitNameDraftCmd,
   type NameDraft,
 } from "../file-ops";
+import {
+  CreateOrSaveAsFileModal,
+  ImportMaterialModal,
+  type SaveAsTargetSeed,
+} from "./FileMaterialModal";
+import { loadProjectExternalLinks } from "./ExternalLinksTreeSection";
+import {
+  PathMoveFollowupBanner,
+  PathMoveImpactModal,
+  usePathMoveController,
+} from "./PathMoveImpactModal";
 
 type EntryCache = Record<string, DirEntryDto[]>;
 
@@ -251,8 +265,16 @@ export default function ProjectFilesView({
   const [filter, setFilter] = useState<ProjectFileFilter>("all");
   const [officeDocs, setOfficeDocs] = useState<OfficeDocDto[]>([]);
   /** 项目外只读关联文件（如 Zotero 导入登记在 project.toml 的 PDF，不复制到项目目录） */
-  const [externalFiles, setExternalFiles] = useState<ExternalLinkedFile[]>([]);
+  const [externalFiles, setExternalFiles] = useState<
+    (ExternalLinkedFile & { exists?: boolean; brokenReason?: string | null })[]
+  >([]);
   const [externalOpen, setExternalOpen] = useState(false);
+  const [createModalDir, setCreateModalDir] = useState<string | null>(null);
+  const [saveAsModalSeed, setSaveAsModalSeed] = useState<SaveAsTargetSeed | null>(null);
+  const [importModalState, setImportModalState] = useState<{
+    dir: string;
+    seedPaths?: string[];
+  } | null>(null);
   const [searchHits, setSearchHits] = useState<SearchResultDto[] | null>(null);
   const [goalMarks, setGoalMarks] = useState<
     { relative: string; goalName: string; pending: boolean }[]
@@ -423,9 +445,19 @@ export default function ProjectFilesView({
 
   /** 项目外只读关联资源（如从 Zotero 导入的 PDF，本体留在原库、登记在 project.toml resources） */
   const reloadExternal = useCallback((root: string) => {
-    void invoke<ProjectConfigReadDto>("read_project_config", { path: root })
-      .then((res) =>
-        setExternalFiles(extractExternalLinkedFiles(res?.config?.resources ?? [], root, IS_WINDOWS)),
+    void loadProjectExternalLinks(root)
+      .then((links) =>
+        setExternalFiles(
+          links.map((item) => ({
+            path: item.path,
+            name: item.name,
+            title: item.title,
+            isZotero: item.isZotero,
+            rel: item.isZotero ? "Zotero · 只读" : "外链 · 只读",
+            exists: item.exists,
+            brokenReason: item.brokenReason,
+          })),
+        ),
       )
       .catch(() => setExternalFiles([]));
   }, []);
@@ -1168,6 +1200,26 @@ export default function ProjectFilesView({
     }
   }
 
+  const pathMove = usePathMoveController({
+    root: projectPath,
+    isWindows: IS_WINDOWS,
+    onApplied: ({ oldPath, newPath }) => {
+      forgetPath(oldPath);
+      followCompare(oldPath, newPath);
+      if (
+        preview &&
+        (samePath(preview.path, oldPath, IS_WINDOWS) || pathWithin(preview.path, oldPath, IS_WINDOWS))
+      ) {
+        followMoved(preview.path, oldPath, newPath);
+      }
+      const destParent = parentDir(newPath);
+      if (destParent && pathWithin(destParent, projectPath, IS_WINDOWS)) {
+        setExpanded((prev) => new Set(prev).add(destParent));
+      }
+      refresh();
+    },
+  });
+
   /** 提交顶上的名字输入：新建文件夹 / 新建文件 / 重命名 */
   async function submitNameDraft() {
     const d = nameDraft;
@@ -1181,17 +1233,14 @@ export default function ProjectFilesView({
           (samePath(preview.path, d.path, IS_WINDOWS) || pathWithin(preview.path, d.path, IS_WINDOWS));
         // 改的是正在预览（或它所在文件夹）的文件：先过未保存确认，改完预览跟到新路径
         if (renamingPreview && !(await confirmLoseDirty())) return;
-        const next = await submitNameDraftCmd(d, projectPath);
-        forgetPath(d.path);
-        followCompare(d.path, next);
-        if (renamingPreview && preview) followMoved(preview.path, d.path, next);
-      } else {
-        const created = await submitNameDraftCmd(d, projectPath);
-        // 新东西落在被右键的目录里：展开它才看得见；新建的文件直接打开
-        setExpanded((prev) => new Set(prev).add(d.dir));
-        if (d.kind === "file" && (await confirmLoseDirty())) {
-          applyPreview(asFileEntry({ path: created, name: baseName(created) }));
-        }
+        await pathMove.requestRename(d.path, d.value.trim(), menuIsDirRef.current);
+        return;
+      }
+      const created = await submitNameDraftCmd(d, projectPath);
+      // 新东西落在被右键的目录里：展开它才看得见；新建的文件直接打开
+      setExpanded((prev) => new Set(prev).add(d.dir));
+      if (d.kind === "file" && (await confirmLoseDirty())) {
+        applyPreview(asFileEntry({ path: created, name: baseName(created) }));
       }
       refresh();
     } catch (reason) {
@@ -1268,12 +1317,7 @@ export default function ProjectFilesView({
       preview && (samePath(preview.path, m.path, IS_WINDOWS) || pathWithin(preview.path, m.path, IS_WINDOWS));
     if (affectsPreview && !(await confirmLoseDirty())) return;
     try {
-      const next = await pickAndMove(m.path, projectPath, IS_WINDOWS);
-      if (!next) return;
-      forgetPath(m.path);
-      followCompare(m.path, next);
-      if (affectsPreview && preview) followMoved(preview.path, m.path, next);
-      refresh();
+      await pathMove.requestPickAndMove(m.path, m.isDir);
     } catch (reason) {
       onError(`移动失败：${String(reason)}`);
     }
@@ -1307,6 +1351,10 @@ export default function ProjectFilesView({
         return;
       }
       if (p.type !== "over" && p.type !== "drop") return;
+      if (!canHandleDragDrop(p.position)) {
+        setDropDir(null);
+        return;
+      }
       const hit = dropTargetAt(p.position.x, p.position.y, "[data-drop-dir], [data-files-drop-zone]");
       const dir = hit ? (hit.getAttribute("data-drop-dir") ?? projectPath) : null;
       if (p.type === "over") {
@@ -1315,19 +1363,13 @@ export default function ProjectFilesView({
       }
       setDropDir(null);
       if (!dir || !p.paths.length) return;
+      // 拖到文件树默认进入「复制进项目」预览弹窗（允许切换为引用原位置或重名策略）；失败回落快速复制辅助
+      if (p.paths.length > 0) {
+        setImportModalState({ dir, seedPaths: p.paths });
+        return;
+      }
       void importDropped(p.paths, dir, projectPath)
-        .then((made) => {
-          setExpanded((prev) => new Set(prev).add(dir));
-          refresh();
-          const one = made.length === 1 ? made[0] : null;
-          if (one) {
-            requestAnimationFrame(() =>
-              listRef.current
-                ?.querySelector(`[data-file-path="${CSS.escape(one)}"]`)
-                ?.scrollIntoView({ block: "nearest" }),
-            );
-          }
-        })
+        .then(() => refresh())
         .catch((reason) => onError(`放进项目失败：${String(reason)}`));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1611,6 +1653,15 @@ export default function ProjectFilesView({
                       <span className="w-[13px] shrink-0" />
                       <FileTypeMark path={file.path} />
                       <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                      {file.exists === false ? (
+                        <span className="shrink-0 rounded bg-warn-bg/40 px-1.5 py-px text-micro text-warn-text">
+                          外链断开
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded bg-inset px-1.5 py-px text-micro text-l4">
+                          引用
+                        </span>
+                      )}
                       <LitPill state={litStateOf(file.path)} />
                     </button>
                     <span className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex">
@@ -1973,6 +2024,19 @@ export default function ProjectFilesView({
                 icon: AppWindow,
                 onSelect: () => popOutEntryToWindow(preview, true),
               },
+              {
+                label: "另存为…",
+                icon: Save,
+                onSelect: () =>
+                  setSaveAsModalSeed({
+                    srcPath: preview.path,
+                    suggestedName: preview.name,
+                    defaultDir: isExternalPath(preview.path)
+                      ? projectPath
+                      : (parentDir(preview.path) ?? projectPath),
+                    textOverride: null,
+                  }),
+              },
               ...((wide || windowed) && !compare
                 ? [
                     {
@@ -2093,6 +2157,15 @@ export default function ProjectFilesView({
                 <button
                   type="button"
                   className={iconActionClass}
+                  title="导入资料（复制进项目 / 引用原位置 / Zotero）"
+                  aria-label="导入"
+                  onClick={() => setImportModalState({ dir: projectPath })}
+                >
+                  <Upload size={13} strokeWidth={1.8} />
+                </button>
+                <button
+                  type="button"
+                  className={iconActionClass}
                   title="刷新"
                   aria-label="刷新"
                   onClick={() => refresh()}
@@ -2108,12 +2181,17 @@ export default function ProjectFilesView({
                   onClose={() => setCreateMenu(null)}
                   items={[
                     {
-                      label: "新建文件",
+                      label: "新建文件或模板…",
                       icon: FilePlus,
-                      onSelect: () => startNameDraft({ kind: "file", dir: projectPath, value: "" }),
+                      onSelect: () => setCreateModalDir(projectPath),
                     },
                     {
-                      label: "新建文件夹",
+                      label: "导入资料…",
+                      icon: Upload,
+                      onSelect: () => setImportModalState({ dir: projectPath }),
+                    },
+                    {
+                      label: "快速新建文件夹",
                       icon: FolderPlus,
                       onSelect: () => startNameDraft({ kind: "folder", dir: projectPath, value: "" }),
                     },
@@ -2214,6 +2292,15 @@ export default function ProjectFilesView({
                 />
               </div>
             )}
+            <PathMoveFollowupBanner
+              receipt={pathMove.moveReceipt}
+              root={projectPath}
+              onLocateFile={(absPath) => {
+                void locateInTree(absPath);
+                void openPath(absPath);
+              }}
+              onDismiss={() => pathMove.setMoveReceipt(null)}
+            />
             {truncDir && (
               <p
                 className="truncate px-1 text-micro text-warn-text"
@@ -2466,23 +2553,85 @@ export default function ProjectFilesView({
                   },
                   ...(isExternalPath(menu.path)
                     ? [
-                        {
-                          label: "问 AI",
-                          icon: MessageSquare,
-                          onSelect: () => askAi(asFileEntry({ path: menu.path, name: baseName(menu.path) })),
-                        },
-                        ...(supportsImmersiveReader(baseName(menu.path))
+                        ...(externalByPath.get(menu.path)?.exists === false
                           ? [
                               {
-                                label: "沉浸阅读",
-                                icon: BookOpen,
-                                onSelect: () =>
-                                  openImmersive(asFileEntry({ path: menu.path, name: baseName(menu.path) })),
+                                label: "重新定位原文件…",
+                                icon: LocateFixed,
+                                onSelect: () => {
+                                  void (async () => {
+                                    try {
+                                      const picked = await invoke<string[]>("pick_attachment_files", {
+                                        defaultDir: projectPath,
+                                      });
+                                      if (!Array.isArray(picked) || picked.length === 0) return;
+                                      await invoke("project_relocate_resource", {
+                                        projectRoot: projectPath,
+                                        oldPath: menu.path,
+                                        newPath: picked[0],
+                                      });
+                                      reloadExternal(projectPath);
+                                    } catch (e) {
+                                      onError(`重新定位外链失败：${String(e)}`);
+                                    }
+                                  })();
+                                },
                               },
                             ]
-                          : []),
+                          : [
+                              {
+                                label: "问 AI",
+                                icon: MessageSquare,
+                                onSelect: () => askAi(asFileEntry({ path: menu.path, name: baseName(menu.path) })),
+                              },
+                              {
+                                label: "复制进项目…",
+                                icon: Upload,
+                                onSelect: () =>
+                                  setSaveAsModalSeed({
+                                    srcPath: menu.path,
+                                    suggestedName: baseName(menu.path),
+                                    defaultDir: projectPath,
+                                    textOverride: null,
+                                  }),
+                              },
+                              ...(supportsImmersiveReader(baseName(menu.path))
+                                ? [
+                                    {
+                                      label: "沉浸阅读",
+                                      icon: BookOpen,
+                                      onSelect: () =>
+                                        openImmersive(asFileEntry({ path: menu.path, name: baseName(menu.path) })),
+                                    },
+                                  ]
+                                : []),
+                            ]),
+                        {
+                          label: "解除引用（保留原文件）",
+                          icon: Link2Off,
+                          onSelect: () => {
+                            void invoke("project_unlink_resource", {
+                              projectRoot: projectPath,
+                              resourcePath: menu.path,
+                            })
+                              .then(() => reloadExternal(projectPath))
+                              .catch((e) => onError(`解除引用失败：${String(e)}`));
+                          },
+                        },
                       ]
-                    : []),
+                    : [
+                        {
+                          label: "另存为…",
+                          icon: Save,
+                          onSelect: () =>
+                            setSaveAsModalSeed({
+                              srcPath: menu.path,
+                              suggestedName: baseName(menu.path),
+                              defaultDir: parentDir(menu.path) ?? projectPath,
+                              textOverride: null,
+                            }),
+                        },
+                      ]),
                   { separator: true as const },
                 ]),
             ...(samePath(menu.path, projectPath, IS_WINDOWS) || isExternalPath(menu.path)
@@ -2557,6 +2706,49 @@ export default function ProjectFilesView({
           ]}
         />
       )}
+      <PathMoveImpactModal
+        pending={pathMove.pendingMove}
+        root={projectPath}
+        onClose={() => pathMove.setPendingMove(null)}
+        onCompleted={pathMove.completeConfirmedMove}
+      />
+      <CreateOrSaveAsFileModal
+        open={createModalDir !== null || saveAsModalSeed !== null}
+        mode={saveAsModalSeed ? "save_as" : "create"}
+        root={projectPath}
+        defaultDir={saveAsModalSeed?.defaultDir ?? createModalDir ?? projectPath}
+        saveAsSeed={saveAsModalSeed}
+        onClose={() => {
+          setCreateModalDir(null);
+          setSaveAsModalSeed(null);
+        }}
+        onCreated={(createdPath, isDir) => {
+          const parent = parentDir(createdPath);
+          if (parent && pathWithin(parent, projectPath, IS_WINDOWS)) {
+            setExpanded((prev) => new Set(prev).add(parent));
+          }
+          refresh();
+          if (!isDir) {
+            applyPreview(asFileEntry({ path: createdPath, name: baseName(createdPath) }));
+          }
+        }}
+      />
+      <ImportMaterialModal
+        open={importModalState !== null}
+        root={projectPath}
+        defaultDir={importModalState?.dir ?? projectPath}
+        seedPaths={importModalState?.seedPaths}
+        onImported={(firstPath) => {
+          if (importModalState?.dir) {
+            setExpanded((prev) => new Set(prev).add(importModalState.dir));
+          }
+          refresh();
+          if (firstPath && pathWithin(firstPath, projectPath, IS_WINDOWS)) {
+            applyPreview(asFileEntry({ path: firstPath, name: baseName(firstPath) }));
+          }
+        }}
+        onClose={() => setImportModalState(null)}
+      />
     </>
   );
 }

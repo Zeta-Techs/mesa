@@ -3,28 +3,18 @@ import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  AppWindow,
-  BookOpen,
   Check,
-  Copy,
-  CopyPlus,
-  Eye,
-  EyeOff,
   FilePlus,
   FolderClosed,
-  FolderInput,
   FolderOpen,
   FolderPlus,
   MoreHorizontal,
-  Pencil,
   RefreshCw,
   Search,
-  SquareTerminal,
-  Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import ContextMenu from "./ContextMenu";
-import { confirmDialog } from "./ConfirmDialog";
 import { FileTypeGlyph } from "./FileTypeMark";
 import { openFileInWindow } from "../file-window-open";
 import { FoldMark, iconActionClass, LoadingRows } from "./PageFrame";
@@ -35,21 +25,39 @@ import {
   normalizeStatusKeys,
   parentDir,
   pathWithin,
-  revealFolderLabel,
   samePath,
 } from "../path-utils";
-import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { IS_WINDOWS } from "../hotkeys";
 import { shouldHideTreeNoise } from "../right-pane";
 import { directoryErrorMessage } from "../terminal-cwd";
 import { useNotePaired } from "../note-pdf-pair";
 import {
-  duplicatePath,
   nameDraftPrompt,
-  pickAndMove,
   stemSelection,
   submitNameDraft as submitNameDraftCmd,
   type NameDraft,
 } from "../file-ops";
+import {
+  subscribeRightPaneCreateFile,
+  type ExternalLinkStatusDto,
+  type RightPaneCreateFileSeed,
+} from "../file-material-ops";
+import {
+  CreateOrSaveAsFileModal,
+  ImportMaterialModal,
+  type SaveAsTargetSeed,
+} from "./FileMaterialModal";
+import {
+  buildCompactFileTreeMenuItems,
+  buildFileTreeContextMenuItems,
+  ExternalLinksTreeSection,
+  loadProjectExternalLinks,
+} from "./ExternalLinksTreeSection";
+import {
+  PathMoveFollowupBanner,
+  PathMoveImpactModal,
+  usePathMoveController,
+} from "./PathMoveImpactModal";
 
 export interface SearchResultDto {
   path: string;
@@ -398,63 +406,32 @@ function rootLabel(root: string): string {
   return basenameOf(p);
 }
 
-/**
- * 文件树（借鉴 VS Code Explorer 的懒加载）：根就是正看着的这段对话的目录，跟着对话走
- * （2026-10-24 用户：「左侧的这个上下文重新做一下，没必要的就删了」）。栏头一行写目录名（在工作区分支里标「分支」）+ 动作，
- * 下面搜索框和树。单击目录 = 原地展开 / 收起；单击文件 = 右边预览；右键 = 在此打开新终端 / 新建文件夹 / 沉浸阅读 /
- * 在访达中显示 / 复制路径 / 删除。搜索命中后在树里逐级展开到那一项并亮一下，不另换根。
- * 同日撤掉：「最近项目」⌄ 下拉与「进行中的项目」区（切项目、切对话归侧栏项目树）、悬停「进入」钻取与「← 上一级」
- * （浏览出了对话目录，树就和对话对不上）、主项目 ⇄ 分支互切（一段对话只属于一个目录）、悬停 ↗（右键里有）。
- */
+/** 右栏文件树：根跟随当前活动对话目录，懒加载子目录，统一承载新建、另存、资料导入与外部只读引用分组。 */
 function FileTree({
-  cwd,
-  showHidden,
-  refreshKey,
-  activePath,
-  watchActive = true,
-  onOpenFile,
-  onOpenTerminal,
-  onOpenReader,
-  onFsEvent,
-  onRootChange,
-  onRootNavigated,
-  onRecoverDirectory,
-  onShowHidden,
-  onPathMutated,
-  actions,
-  compactHeader = false,
-  onRefresh,
+  cwd, showHidden, refreshKey, activePath, watchActive = true,
+  onOpenFile, onOpenTerminal, onOpenReader, onFsEvent, onRootChange, onRootNavigated,
+  onRecoverDirectory, onShowHidden, onPathMutated, onAttachToChat,
+  saveAsRequest, onClearSaveAsRequest, actions, compactHeader = false, onRefresh,
 }: {
   cwd: string;
   showHidden: boolean;
-  /** 定位到隐藏路径时自动打开「显示隐藏文件」 */
   onShowHidden?: (show: boolean) => void;
   refreshKey: number;
-  /** 当前右侧正在预览的文件路径（在树中常驻高亮） */
   activePath?: string | null;
-  /** 页面可见时监听目录变化；隐藏时暂停 watcher（缺省 true） */
   watchActive?: boolean;
   onOpenFile: (path: string, name: string, root: string, files: DirEntryDto[]) => void;
   onOpenTerminal: (path: string) => void;
-  /** PDF/md 右键「⛶ 沉浸阅读」（批次 B1 阅读区入口；v3.98 起 md 笔记走 reader_for_note 配对 PDF，
-      2026-10-25 起配不上的 md 不显示）；
-      不给则不显示该菜单项 */
   onOpenReader?: (path: string, name: string, root: string) => void;
-  /** 文件系统变化回调（fs-changed 防抖后触发，供 GitPanel 等联动刷新） */
   onFsEvent?: () => void;
-  /** 根目录切换前通知；返回/resolve false 时保留当前根（用于保护未保存预览，确认框为异步）。 */
   onRootChange?: (path: string) => boolean | Promise<boolean>;
-  /** 根目录切换成功后通知（供改动面板等跟随树根；与 onRootChange 守卫配对，只在真切换后触发） */
   onRootNavigated?: (path: string) => void;
-  /** 当前根不可用时，打开终端的目录选择器 */
   onRecoverDirectory?: () => void;
-  /** 文件或目录重命名 / 移动 / 删除成功通知（供宿主同步更新或关闭预览） */
   onPathMutated?: (event: PathMutationEvent) => void;
-  /** 栏头行尾的按钮（显示隐藏文件 / 刷新 / 收起，由运行页给） */
+  onAttachToChat?: ((paths: string[]) => void) | null;
+  saveAsRequest?: SaveAsTargetSeed | null;
+  onClearSaveAsRequest?: () => void;
   actions?: ReactNode;
-  /** 与左侧预览条并排时使用单行 h-9 搜索栏（目录名由预览面包屑展示，新建/隐藏收入更多菜单） */
   compactHeader?: boolean;
-  /** 紧凑单行头里的刷新回调 */
   onRefresh?: () => void;
 }) {
   // 根跟着正看着的那段对话的目录；切到别的对话时换根（未保存的预览可以拦下）
@@ -665,27 +642,67 @@ function FileTree({
   /** 栏头下的名字输入行：新建文件 / 新建文件夹 / 重命名（file-ops.ts） */
   const [nameDraft, setNameDraft] = useState<(NameDraft & { isDir?: boolean }) | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const [externalLinks, setExternalLinks] = useState<ExternalLinkStatusDto[]>([]);
+  const [hasToFetchList, setHasToFetchList] = useState(false);
+  const [createModalDir, setCreateModalDir] = useState<string | null>(null);
+  const [createSeed, setCreateSeed] = useState<RightPaneCreateFileSeed | null>(null);
+  const [saveAsModalSeed, setSaveAsModalSeed] = useState<SaveAsTargetSeed | null>(null);
+  const [importModalDir, setImportModalDir] = useState<string | null>(null);
+
+  const reloadExternal = useCallback((targetRoot: string) => {
+    void loadProjectExternalLinks(targetRoot).then(setExternalLinks);
+    void invoke<string[]>("existing_files", {
+      root: targetRoot,
+      paths: ["papers/to-fetch.md"],
+    })
+      .then((found) => setHasToFetchList(Array.isArray(found) && found.length > 0))
+      .catch(() => setHasToFetchList(false));
+  }, []);
+
+  useEffect(() => {
+    reloadExternal(root);
+  }, [root, refreshKey, reloadExternal]);
+
+  useEffect(() => {
+    if (!saveAsRequest) return;
+    setSaveAsModalSeed(saveAsRequest);
+    onClearSaveAsRequest?.();
+  }, [saveAsRequest, onClearSaveAsRequest]);
+
+  useEffect(() => {
+    if (!watchActive) return;
+    return subscribeRightPaneCreateFile((seed) => {
+      setCreateSeed(seed);
+      setCreateModalDir(seed.targetDir || rootRef.current);
+    });
+  }, [watchActive]);
+
   const reloadAll = () => {
     for (const p of [root, ...expandedRef.current]) void load(p);
+    reloadExternal(root);
   };
+
+  const pathMove = usePathMoveController({
+    root,
+    isWindows: IS_WINDOWS,
+    onApplied: ({ opKind, oldPath, newPath, isDir }) => {
+      onPathMutated?.({ kind: opKind, oldPath, newPath, isDir });
+      reloadAll();
+    },
+  });
 
   async function submitNameDraft() {
     const d = nameDraft;
     setNameDraft(null);
     if (!d || !d.value.trim()) return;
     try {
-      const made = await submitNameDraftCmd(d, root);
       if (d.kind === "rename") {
-        onPathMutated?.({
-          kind: "rename",
-          oldPath: d.path,
-          newPath: made,
-          isDir: Boolean(d.isDir),
-        });
-      } else {
-        setExpanded((prev) => new Set(prev).add(d.dir));
-        if (!cacheRef.current[d.dir]) void load(d.dir);
+        await pathMove.requestRename(d.path, d.value.trim(), Boolean(d.isDir));
+        return;
       }
+      const made = await submitNameDraftCmd(d, root);
+      setExpanded((prev) => new Set(prev).add(d.dir));
+      if (!cacheRef.current[d.dir]) void load(d.dir);
       reloadAll();
       // 新建的文件直接在右边打开
       if (d.kind === "file") onOpenFile(made, basenameOf(made), root, []);
@@ -862,22 +879,23 @@ function FileTree({
               y={compactMenu.y}
               alignRight
               onClose={() => setCompactMenu(null)}
-              items={[
-                { label: "新建文件", icon: FilePlus, onSelect: () => startNameDraft({ kind: "file", dir: root, value: "" }) },
-                { label: "新建文件夹", icon: FolderPlus, onSelect: () => startNameDraft({ kind: "folder", dir: root, value: "" }) },
-                ...(onShowHidden
-                  ? [
-                      { separator: true as const },
-                      { label: showHidden ? "隐藏系统与缓存目录" : "显示隐藏文件", icon: showHidden ? EyeOff : Eye, onSelect: () => onShowHidden(!showHidden) },
-                    ]
-                  : []),
-              ]}
+              items={buildCompactFileTreeMenuItems({
+                root,
+                showHidden,
+                onShowHidden,
+                onOpenCreateModal: () => {
+                  setCreateSeed(null);
+                  setCreateModalDir(root);
+                },
+                onOpenImportModal: () => setImportModalDir(root),
+                onStartFolderDraft: () => startNameDraft({ kind: "folder", dir: root, value: "" }),
+              })}
             />
           )}
         </div>
       ) : (
         <>
-          {/* 栏头：这段对话的目录（在工作区分支里时标「分支」；主仓库是常态，不标——没事不画点）+ 根目录新建 + 行尾动作 */}
+          {/* 栏头：这段对话的目录（在工作区分支里时标「分支」；主仓库是常态，不标——没事不画点）+ 根目录新建/导入 + 行尾动作 */}
           <div className="flex h-9 shrink-0 items-center gap-1.5 pl-3 pr-1.5" title={root}>
             <span className="min-w-0 truncate text-xs font-medium text-l1">{rootLabel(root)}</span>
             {ctx?.kind === "worktree" && (
@@ -892,8 +910,11 @@ function FileTree({
             <span className="ml-auto flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
-                onClick={() => startNameDraft({ kind: "file", dir: root, value: "" })}
-                title="在当前目录新建文件"
+                onClick={() => {
+                  setCreateSeed(null);
+                  setCreateModalDir(root);
+                }}
+                title="新建 Markdown、CSV、文本或文件夹"
                 aria-label="新建文件"
                 className={iconActionClass}
               >
@@ -901,8 +922,17 @@ function FileTree({
               </button>
               <button
                 type="button"
+                onClick={() => setImportModalDir(root)}
+                title="导入资料（复制进项目 / 引用原位置 / 只用于本次提问 / Zotero）"
+                aria-label="导入资料"
+                className={iconActionClass}
+              >
+                <Upload size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 onClick={() => startNameDraft({ kind: "folder", dir: root, value: "" })}
-                title="在当前目录新建文件夹"
+                title="在当前目录快速新建文件夹"
                 aria-label="新建文件夹"
                 className={iconActionClass}
               >
@@ -960,6 +990,12 @@ function FileTree({
           </button>
         </div>
       )}
+      <PathMoveFollowupBanner
+        receipt={pathMove.moveReceipt}
+        root={root}
+        onLocateFile={(absPath) => onOpenFile(absPath, basenameOf(absPath), root, [])}
+        onDismiss={() => pathMove.setMoveReceipt(null)}
+      />
       {error && (
         <div className="mx-2 my-1 shrink-0 rounded-lg border border-field ccode-well px-2.5 py-2 text-xs">
           <p className="text-warn-text">{error}</p>
@@ -1018,10 +1054,46 @@ function FileTree({
           <div className="px-3 py-1">
             <LoadingRows compact />
           </div>
-        ) : children.length === 0 ? (
-          <p className="px-3 py-6 text-center text-xs text-l4">空目录</p>
         ) : (
-          children.map((c) => <FileTreeNode key={c.path} entry={c} depth={0} ctx={nodeCtx} />)
+          <>
+            {children.length === 0 && externalLinks.length === 0 ? (
+              <p className="px-3 py-6 text-center text-xs text-l4">空目录</p>
+            ) : (
+              children.map((c) => <FileTreeNode key={c.path} entry={c} depth={0} ctx={nodeCtx} />)
+            )}
+            <ExternalLinksTreeSection
+              projectRoot={root}
+              links={externalLinks}
+              activePath={activePath}
+              onOpenFile={(link) =>
+                onOpenFile(link.path, link.name, parentDir(link.path) ?? root, [])
+              }
+              onOpenInWindow={(link) => {
+                void openFileInWindow({
+                  projectRoot: root,
+                  root: parentDir(link.path) ?? root,
+                  path: link.path,
+                  name: link.name,
+                }).catch((e) => setError(String(e)));
+              }}
+              onOpenReader={
+                onOpenReader
+                  ? (link) => onOpenReader(link.path, link.name, parentDir(link.path) ?? root)
+                  : null
+              }
+              onAttachToChat={onAttachToChat ? (p) => onAttachToChat([p]) : null}
+              onSaveCopyIntoProject={(link) =>
+                setSaveAsModalSeed({
+                  srcPath: link.path,
+                  suggestedName: link.name,
+                  defaultDir: root,
+                  textOverride: null,
+                })
+              }
+              onReload={() => reloadExternal(root)}
+              onError={setError}
+            />
+          </>
         )}
       </div>
 
@@ -1030,144 +1102,86 @@ function FileTree({
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={[
-            ...(menu.isDir
-              ? [
-                  {
-                    label: "在此打开新终端",
-                    icon: SquareTerminal,
-                    onSelect: () => onOpenTerminal(menu.path),
-                  },
-                  {
-                    label: "新建文件",
-                    icon: FilePlus,
-                    onSelect: () => startNameDraft({ kind: "file", dir: menu.path, value: "" }),
-                  },
-                  {
-                    label: "新建文件夹",
-                    icon: FolderPlus,
-                    onSelect: () => startNameDraft({ kind: "folder", dir: menu.path, value: "" }),
-                  },
-                  { separator: true },
-                ]
-              : [
-                  {
-                    label: "在新窗口打开",
-                    icon: AppWindow,
-                    onSelect: () => {
-                      const list = visibleFiles.map((entry) => ({
-                        path: entry.path,
-                        name: entry.name,
-                        root,
-                      }));
-                      void openFileInWindow({
-                        projectRoot: root,
-                        root,
-                        path: menu.path,
-                        name: basenameOf(menu.path),
-                        list: list.length > 1 ? list : undefined,
-                      }).catch((e) => setError(String(e)));
-                    },
-                  },
-                  { separator: true },
-                ]),
-            ...(!menu.isRoot
-              ? [
-                  {
-                    label: "重命名",
-                    icon: Pencil,
-                    onSelect: () =>
-                      startNameDraft({ kind: "rename", path: menu.path, value: basenameOf(menu.path) }, menu.isDir),
-                  },
-                  {
-                    label: "复制一份",
-                    icon: CopyPlus,
-                    onSelect: () => {
-                      void duplicatePath(menu.path, root).then(reloadAll, (e) => setError(String(e)));
-                    },
-                  },
-                  {
-                    label: "移动到…",
-                    icon: FolderInput,
-                    onSelect: () => {
-                      void pickAndMove(menu.path, root, IS_WINDOWS).then(
-                        (to) => {
-                          if (!to) return;
-                          onPathMutated?.({
-                            kind: "move",
-                            oldPath: menu.path,
-                            newPath: to,
-                            isDir: menu.isDir,
-                          });
-                          reloadAll();
-                        },
-                        (e) => setError(String(e)),
-                      );
-                    },
-                  },
-                ]
-              : []),
-            ...(!menu.isDir && (/\.pdf$/i.test(menu.path) || menuNotePaired) && onOpenReader
-              ? [
-                  {
-                    label: "沉浸阅读",
-                    icon: BookOpen,
-                    onSelect: () =>
-                      onOpenReader(menu.path, basenameOf(menu.path), root),
-                  },
-                ]
-              : []),
-            ...(!menu.isRoot ? [{ separator: true }] : []),
-            {
-              label: revealFolderLabel(IS_MAC, IS_WINDOWS),
-              icon: FolderOpen,
-              onSelect: () => {
-                void invoke("reveal_in_folder", { path: menu.path }).catch((e) =>
-                  setError(String(e)),
-                );
-              },
+          items={buildFileTreeContextMenuItems({
+            menu,
+            root,
+            visibleFiles,
+            menuNotePaired,
+            onOpenTerminal,
+            onStartNameDraft: startNameDraft,
+            onOpenCreateModal: (dir) => {
+              setCreateSeed(null);
+              setCreateModalDir(dir);
             },
-            {
-              label: "复制路径",
-              icon: Copy,
-              onSelect: () => {
-                void navigator.clipboard
-                  .writeText(menu.path)
-                  .catch(() => setError("复制路径失败"));
-              },
+            onOpenImportModal: (dir) => setImportModalDir(dir),
+            onOpenSaveAsModal: (srcPath) =>
+              setSaveAsModalSeed({
+                srcPath,
+                suggestedName: basenameOf(srcPath),
+                defaultDir: parentDir(srcPath) ?? root,
+                textOverride: null,
+              }),
+            onAttachToChat,
+            onOpenReader,
+            onPathMutated,
+            onRequestMove: (p, isDir) => {
+              void pathMove.requestPickAndMove(p, isDir).catch((e) => setError(String(e)));
             },
-            ...(!menu.isRoot
-              ? [
-                  {
-                    icon: Trash2,
-                    danger: true,
-                    label: menu.isDir ? "删除目录" : "删除文件",
-                    onSelect: async () => {
-                      if (
-                        !(await confirmDialog(
-                          `删除「${menu.path}」${menu.isDir ? "（含全部内容）" : ""}？将移入系统回收站。`,
-                          { danger: true },
-                        ))
-                      )
-                        return;
-                      try {
-                        await invoke("fs_delete_path", { path: menu.path, root });
-                        onPathMutated?.({
-                          kind: "delete",
-                          oldPath: menu.path,
-                          isDir: menu.isDir,
-                        });
-                        for (const p of [root, ...expandedRef.current]) void load(p);
-                      } catch (e) {
-                        setError(String(e));
-                      }
-                    },
-                  },
-                ]
-              : []),
-          ]}
+            onReloadAll: reloadAll,
+            onError: setError,
+          })}
         />
       )}
+
+      <PathMoveImpactModal
+        pending={pathMove.pendingMove}
+        root={root}
+        onClose={() => pathMove.setPendingMove(null)}
+        onCompleted={pathMove.completeConfirmedMove}
+      />
+
+      <CreateOrSaveAsFileModal
+        open={createModalDir !== null || saveAsModalSeed !== null}
+        mode={saveAsModalSeed ? "save_as" : "create"}
+        root={root}
+        defaultDir={saveAsModalSeed?.defaultDir ?? createModalDir ?? root}
+        createSeed={createSeed}
+        saveAsSeed={saveAsModalSeed}
+        onClose={() => {
+          setCreateModalDir(null);
+          setCreateSeed(null);
+          setSaveAsModalSeed(null);
+        }}
+        onCreated={(createdPath, isDir) => {
+          const parent = parentDir(createdPath);
+          if (parent && pathWithin(parent, root, IS_WINDOWS)) {
+            setExpanded((prev) => new Set(prev).add(parent));
+          }
+          reloadAll();
+          if (!isDir) {
+            onOpenFile(createdPath, basenameOf(createdPath), root, []);
+          }
+        }}
+      />
+
+      <ImportMaterialModal
+        open={importModalDir !== null}
+        root={root}
+        defaultDir={importModalDir ?? root}
+        hasToFetchList={hasToFetchList}
+        onAttachOnce={onAttachToChat}
+        onOpenToFetch={() => {
+          const toFetch = `${root.replace(/[\\/]+$/, "")}/papers/to-fetch.md`;
+          onOpenFile(toFetch, "to-fetch.md", root, []);
+        }}
+        onImported={(firstPath) => {
+          reloadAll();
+          if (firstPath && pathWithin(firstPath, root, IS_WINDOWS)) {
+            onOpenFile(firstPath, basenameOf(firstPath), root, []);
+          }
+        }}
+        onClose={() => setImportModalDir(null)}
+      />
     </div>
   );
 }

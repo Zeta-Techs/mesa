@@ -982,6 +982,9 @@ export interface ResearchRunDto {
   sourceRevision?: string | null;
   sourceChanged?: boolean;
   resultRevision?: string | null;
+  runStatus?: string | null;
+  verificationStatus?: string | null;
+  verificationDetail?: string | null;
 }
 
 export interface ResearchAcceptedFile {
@@ -1067,19 +1070,70 @@ export interface ProjectMemoryDocumentDto {
   revision: string;
   legacyText: string;
   entries: {
-    meta: { id: string; createdAt: string; goalName: string; state: string; reason: string };
+    meta: {
+      id: string;
+      createdAt: string;
+      goalName: string;
+      sourceVersion?: string | null;
+      state: string;
+      replaces?: string | null;
+      reason: string;
+    };
     text: string;
     stalePaths: string[];
   }[];
+  projectId?: string | null;
+  projectRoot?: string;
+  candidates?: {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    text: string;
+    goalName: string;
+    scope: "project" | "turn_only";
+    sourceLabel: string;
+    sourceVersion?: string | null;
+    status: string;
+    conflict?: {
+      targetKind: "memory" | "rule";
+      targetId: string | null;
+      existingText: string;
+      existingSource: string;
+    } | null;
+    affectedArtifacts?: string[];
+    resolvedReason?: string | null;
+  }[];
+  historyBackupsCount?: number;
+  affectedArtifacts?: string[];
 }
 
 /** 项目知识交给 AI 的那一份（project_memory_for_ai；任务书、开对话、项目助手、设置里的预览同一份） */
 export interface KnowledgeForAiDto {
+  revision?: string;
   lines: string[];
   included: number;
   omitted: number;
   omittedIds: string[];
   stale: number;
+  includedItems?: {
+    id: string;
+    goalName: string;
+    text: string;
+    sourceVersion?: string | null;
+    reason: string;
+    createdAt: string;
+  }[];
+  omittedItems?: {
+    id: string;
+    goalName: string;
+    preview: string;
+  }[];
+  staleItems?: {
+    id: string;
+    goalName: string;
+    preview: string;
+    stalePaths: string[];
+  }[];
 }
 
 /** 人工请求里的一个选项（「A：选项 —— 后果」） */
@@ -1595,6 +1649,8 @@ export interface ProjectDto {
       permissionTier?: "discuss" | "ask" | "auto" | "full" | null;
     }
   >;
+  /** R09：项目归档时间（ISO）；非空表示已从常用项目收起，仍可搜索与只读浏览，恢复时不自启付费计划 */
+  archivedAt?: string | null;
 }
 
 /** 档案卡 .ccode/project.toml 的资源条目 */
@@ -2136,11 +2192,15 @@ export interface McpServerDto {
   /** 来源标记：ccode = 本应用新建；imported:<agent> = 收编；imported:json = 粘贴导入；
    *  空串 = 旧数据来源未知，删除分流按收编条目对待（mcp.rs） */
   origin: string;
+  /** 是否允许在只读讨论或只读会审会话中启用（用户级清单显式声明） */
+  readonly?: boolean;
   /** 慢启动 server 的启动超时声明（毫秒，可空）：收编 codex/grok 的 startup_timeout_sec
    *  自动带入，也可在编辑表单手调；只被体检消费（按 8–30s clamp 生效） */
   startupTimeoutMs?: number | null;
   /** 最近一次体检沉淀（单条/批量检测都会更新，随清单落盘） */
   lastCheck?: McpLastCheckDto | null;
+  /** 收编或粘贴导入时携带的未知扩展属性（编辑改名与重投时原样保留） */
+  extraFields?: Record<string, unknown>;
 }
 
 /** 相对路径命令的修复候选（resolve_mcp_command_fix）：
@@ -2574,11 +2634,30 @@ export interface StorageEntryDto {
   clearable: boolean;
   /** 清理用的条目键（配置目录下的相对名；工作副本为 ~worktrees / ~workspaces） */
   id: string;
-  /** 统计达到条目上限提前收手：bytes 是下限，显示「≥」 */
+  /** 统计达到条目上限提前收手或子目录读取异常：bytes 是下限，显示「≥」 */
   approx: boolean;
   /** config = Mesa 配置目录；home = 当前家目录（默认 ~/ccode）下的工作副本；
    *  home-old = 换位置前遗留在旧家目录里的工作副本 */
   root: "config" | "home" | "home-old";
+  /** cache = 可再生缓存；history = 研究与对话历史（默认批清不触碰）；core / workspace */
+  category?: "cache" | "history" | "core" | "workspace" | string;
+  purpose?: string | null;
+  recoveryHint?: string | null;
+  latestModified?: string | null;
+  itemCount?: number | null;
+  projects?: string[];
+  scanError?: string | null;
+}
+
+export interface StorageClearResultDto {
+  id: string;
+  status: "cleared" | "partial" | "blocked" | string;
+  movedCount: number;
+  freedBytes: number;
+  skippedProtectedCount: number;
+  failedCount: number;
+  scanIncomplete: boolean;
+  message: string;
 }
 
 /** 用量里出现过、但查不到价格的模型（设置页「自定义定价」待补清单） */

@@ -1,15 +1,8 @@
-import { AppWindow, ArrowRight, BookmarkPlus, Check, Compass, Copy, FileText, Maximize2, PanelRight, RotateCcw, Search, X } from "lucide-react";
+import { AppWindow, ArrowRight, BookmarkPlus, Check, Compass, FileText, Maximize2, PanelRight, RotateCcw, X } from "lucide-react";
 import { addProjectKnowledge } from "../assistant-desk";
-import {
-  classifyToFetchItems,
-  FETCH_TIER_META,
-  formatIllRequestList,
-  type FetchPriorityTier,
-} from "../owner-inbox";
 import {
   defaultActionButtonText,
   isEndnoteExportStep,
-  matchesPriorityFetch,
   nextActionStepSlug,
   parseStepNextActions,
   priorityFetchProgress,
@@ -27,35 +20,21 @@ import { Modal } from "./Modal";
 import { consultNudgeSeen, discussNudgeSeen, markConsultNudgeSeen, markDiscussNudgeSeen } from "../coach-tips";
 import { discussOpeningPrompt, discussReuseKey } from "../discuss-prompt";
 import { toast } from "../toast";
-import { sanitizeDocumentHtml } from "../document-html";
-import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from "react";
+import { useCallback, useRef, useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  cachedJournalMetric,
-  forgetJournalMetrics,
-  journalMetricTone,
-  rememberJournalMetrics,
-  type JournalMetricsDto,
-  type JournalMetricsStatusDto,
-} from "../lit-watch";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { safeListen } from "../safe-listen";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { marked } from "marked";
-import { renderMathInto } from "../md-math";
+import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import { stepStopTab } from "../run-overview";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { absoluteResourcePath } from "./ArtifactChecklist";
-import { confirmDialog } from "./ConfirmDialog";
 import {
   Checkbox,
   FoldMark,
-  ghostActionClass,
-  inlineActionClass,
   primaryActionClass,
   secondaryActionClass,
   InlineNotice,
@@ -66,7 +45,6 @@ import {
   isPaywallTaskTitle,
   isPendingConfirmTaskTitle,
   isSpotCheckTaskTitle,
-  isToFetchSkipped,
   LIBRARY_SYNC_ATTACH,
   LIBRARY_SYNC_NOTES_CAVEAT,
   missingToFetchCount,
@@ -75,22 +53,17 @@ import {
   recalledToFetchDone,
   rememberToFetchDone,
   stepDataRoots,
-  toFetchItemKey,
-  toFetchPaperRel,
-  toFetchSavedCount,
-  toFetchSkippedCount,
-  writeToFetchSkipped,
   type LibrarySyncAttach,
   type StepFlowNode,
-  type ToFetchItem,
 } from "../step-flow";
 import { stepFillsAnySlot, useSkillProvides, type SkillProvides } from "../skill-slots.ts";
+import { LIT_SOURCE_CHOICES, type LitSourceChoice } from "../setting-choices";
 import {
   RESEARCH_TOOL_FIELDS,
   type ResearchToolField,
   type ResearchTools,
 } from "../research-tools";
-import { displayCitationTitle, doiToken, parseIncludedRecords } from "../screening-review";
+import { parseIncludedRecords } from "../screening-review";
 import { loadDraftProgress, outlineThinWithNotes, readResearchFile, readResearchLedger, searchCountLineWithFiles } from "../research-report-load";
 import { stepKind } from "../step-kind";
 import {
@@ -149,8 +122,16 @@ import {
   isAcademicMcpTaskTitle,
   type AcademicMcpLogin,
 } from "../academic-mcp";
-import { CARSI_URL, instOpenTarget, type FetchedFulltextDto } from "../inst-access";
+import {
+  loadPaywallListSnapshot,
+  paywallListCache,
+  readPaywallListOpen,
+  usePaywallList,
+  writePaywallListOpen,
+} from "../use-paywall-list";
+import PaywallModal, { PaywallInstAccessButtons, PaywallListBody } from "./PaywallModal";
 import PendingConfirmList, { type PendingConfirmHandle } from "./PendingConfirmList";
+import PendingConfirmModal from "./PendingConfirmModal";
 import ReviewDecisionList, {
   type ReviewDecisionMeta,
   type ReviewDecisionOpenFileReq,
@@ -188,23 +169,6 @@ import { pollEvery } from "../polling";
 /** 付费墙任务的现行三步口径（2026-09-16 精简；2026-09-17 审计后文案对齐现行
  *  按钮）：旧项目档案里存的是当年模板的老 guidance，就地替换显示，不动数据；
  *  新模板 guidance 同步收敛到同一版 */
-/** 待获取清单展开状态的持久化（2026-09-17 用户实测：切去文件页再回来清单收起
- *  了，还得重新点开找回刚才看的位置）——按项目记忆，localStorage 客户端偏好 */
-const paywallListOpenKey = (root: string) => `ccode.paywallListOpen:${root}`;
-function readPaywallListOpen(root: string): boolean {
-  try {
-    return localStorage.getItem(paywallListOpenKey(root)) === "1";
-  } catch {
-    return false;
-  }
-}
-function writePaywallListOpen(root: string, open: boolean): void {
-  try {
-    localStorage.setItem(paywallListOpenKey(root), open ? "1" : "0");
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
-}
 /** 「保存后可做」分区的手动开合（2026-11-18 用户实测：收起后切页回来又展开了——
  *  卸载重挂时按「已保存就展开」重新取初值）：人点过就按项目 + 步骤记住，没点过才按状态默认 */
 const afterSaveOpenKey = (root: string, stepName: string) => `ccode.afterSaveOpen:${root}\n${stepName}`;
@@ -243,162 +207,17 @@ function writeDecisionHandedSig(root: string, stepName: string, title: string, s
   }
 }
 
-/** 切去文件页会卸掉任务页：记住刚才那一行和清单滚动，回来对上。 */
-const toFetchFocusKey = (root: string) => `ccode.toFetchFocus:${root}`;
-const toFetchScrollKey = (root: string) => `ccode.toFetchScroll:${root}`;
-function readToFetchFocus(root: string): number | null {
-  try {
-    const n = Number(sessionStorage.getItem(toFetchFocusKey(root)));
-    return Number.isInteger(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-function writeToFetchFocus(root: string, line: number | null): void {
-  try {
-    if (line == null) sessionStorage.removeItem(toFetchFocusKey(root));
-    else sessionStorage.setItem(toFetchFocusKey(root), String(line));
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
-}
-function readToFetchScroll(root: string): number | null {
-  try {
-    const n = Number(sessionStorage.getItem(toFetchScrollKey(root)));
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-function writeToFetchScroll(root: string, top: number): void {
-  try {
-    sessionStorage.setItem(toFetchScrollKey(root), String(Math.round(top)));
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
-}
-const toFetchPageScrollKey = (root: string) => `ccode.toFetchPageScroll:${root}`;
-function readToFetchPageScroll(root: string): number | null {
-  try {
-    const n = Number(sessionStorage.getItem(toFetchPageScrollKey(root)));
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-function writeToFetchPageScroll(root: string, top: number): void {
-  try {
-    sessionStorage.setItem(toFetchPageScrollKey(root), String(Math.round(top)));
-  } catch {
-    /* 隐私模式写不进就只靠本次 */
-  }
-}
-function PublisherOpenButton({
-  url,
-  title,
-  projectPath,
-  onOpened,
-  onError,
-}: {
-  url: string;
-  title: string;
-  projectPath: string;
-  onOpened: () => void;
-  onError: (message: string) => void;
-}) {
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setTimeout(() => setWaiting(false), 95000);
-    return () => window.clearTimeout(timer);
-  }, [waiting]);
-  return (
-    <>
-      <button
-        type="button"
-        className={`${inlineActionClass} shrink-0`}
-        title="你自己下：在浏览器里打开这篇的出版商官网。点站方下载，或 PDF 在浏览器里打开后点保存、存进「下载」文件夹。PDF 里带本篇 DOI 的，30 分钟内存下都能收进 papers/。没收到就把文件拖进清单，或用「关联」"
-        onClick={() => {
-          onError("");
-          void invoke("inst_browser_open", {
-            url: instOpenTarget(url),
-            projectRoot: projectPath,
-            title,
-            doi: url,
-          })
-            .then(() => {
-              onOpened();
-              setWaiting(true);
-            })
-            .catch((e) => {
-              onError(`打开浏览器失败：${String(e)}`);
-            });
-        }}
-      >
-        {waiting ? "等待下载…" : "官网"}
-      </button>
-      {waiting && (
-        <button
-          type="button"
-          className={`${ghostActionClass} shrink-0`}
-          title="这篇不下载了。不再等它，之后下载的 PDF 不会挂到这一行。"
-          onClick={() => {
-            setWaiting(false);
-            void invoke("inst_browser_cancel", {
-              projectRoot: projectPath,
-              title,
-              doi: url,
-            }).catch(() => {});
-          }}
-        >
-          取消
-        </button>
-      )}
-    </>
-  );
-}
-
-function JournalPills({ metric }: { metric: JournalMetricsDto | null | undefined }) {
-  if (!metric) return null;
-  return (
-    <span className="flex shrink-0 items-center gap-1">
-      {metric.impactFactor && (
-        <span className={`rounded-full px-1.5 py-px text-micro ${journalMetricTone("if")}`}>
-          IF {metric.impactFactor}
-        </span>
-      )}
-      {metric.casQuartile != null && (
-        <span className={`rounded-full px-1.5 py-px text-micro ${journalMetricTone("quartile", metric.casQuartile)}`}>
-          {metric.casQuartile}区
-        </span>
-      )}
-      {metric.top && (
-        <span className={`rounded-full px-1.5 py-px text-micro ${journalMetricTone("top")}`}>TOP</span>
-      )}
-    </span>
-  );
-}
-
-function rememberToFetchPlace(root: string, ul: HTMLUListElement | null): void {
-  if (!ul) return;
-  writeToFetchScroll(root, ul.scrollTop);
-  const pane = ul.closest("[data-project-main-scroll]");
-  if (pane instanceof HTMLElement) writeToFetchPageScroll(root, pane.scrollTop);
-}
-
 /** 每步「AI 干活」统计行上次读到的分段（键 = 项目 + 步骤 + 读哪份）。只在本次打开 Mesa 内有效，不落盘 */
 const agentProgressCache = new Map<string, string[]>();
 const sameParts = (a: readonly string[] | null, b: readonly string[] | null) =>
   a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
 
-type PaywallListState = { text: string | null; error: string | null; from: string | null };
 type EndnoteLibState = { path: string | null; revision: string; legacy?: boolean };
 
 /** 切步骤时 StepFlow 按 key 重新挂载，以下模块级缓存保留本次会话内各步骤最近读到的异步结果：
  *  首帧直接用缓存画到最终态，挂载后再静默校对更新，彻底消除「先空/先占位 → 多次异步重排」的闪烁。 */
 const nextActionsCache = new Map<string, StepNextActions | null>();
 const rememberedTextsCache = new Map<string, Set<string>>();
-const paywallListCache = new Map<string, PaywallListState>();
 const pendingMetaCache = new Map<string, { count: number; busy: boolean }>();
 const spotCheckPicksCache = new Map<string, { root: string; items: SpotCheckPick[] } | null>();
 const endnoteLibCache = new Map<string, EndnoteLibState>();
@@ -415,31 +234,10 @@ let lastAcademicMcpCache: AcademicMcpLogin | null = null;
 const sameStringSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a === b || (a.size === b.size && [...a].every((x) => b.has(x)));
 
-const sameStringRecord = (a: Record<number, string>, b: Record<number, string>) => {
-  if (a === b) return true;
-  const ak = Object.keys(a);
-  const bk = Object.keys(b);
-  return ak.length === bk.length && ak.every((k) => a[Number(k)] === b[Number(k)]);
-};
-
 const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
-
-const samePaywallList = (a: PaywallListState, b: PaywallListState) =>
-  a.text === b.text && a.error === b.error && a.from === b.from;
 
 const sameEndnoteLib = (a: EndnoteLibState | undefined, b: EndnoteLibState | undefined) =>
   a === b || (!!a && !!b && a.path === b.path && a.revision === b.revision && a.legacy === b.legacy);
-
-function cachedPaywallMetricsFor(text: string | null): Map<number, JournalMetricsDto | null> {
-  const out = new Map<number, JournalMetricsDto | null>();
-  if (!text) return out;
-  for (const item of parseToFetchItems(text)) {
-    if (!item.url) continue;
-    const hit = cachedJournalMetric(item.url);
-    if (hit !== undefined) out.set(item.line, hit);
-  }
-  return out;
-}
 
 async function readFirstNonEmptyText(roots: string[], rel: string, ledger = false): Promise<string | null> {
   for (const r of roots) {
@@ -590,46 +388,6 @@ async function loadStepNextActionsSnapshot(params: {
     nextStepName,
     firstExistingArtifact: hasFirst ? firstRel : null,
   });
-}
-
-async function loadPaywallListSnapshot(projectPath: string, dataWs: WorkspaceDto | undefined): Promise<PaywallListState> {
-  const liveWs = dataWs && dataWs.status === "active" && !dataWs.mergedAt ? dataWs : undefined;
-  const candidates = liveWs
-    ? [
-        {
-          path: `${liveWs.worktreePath}/papers/to-fetch.md`,
-          root: liveWs.worktreePath,
-          from: "步骤工作区",
-        },
-        {
-          path: `${projectPath}/papers/to-fetch.md`,
-          root: projectPath,
-          from: "项目根",
-        },
-      ]
-    : [
-        {
-          path: `${projectPath}/papers/to-fetch.md`,
-          root: projectPath,
-          from: "项目根",
-        },
-      ];
-  for (const c of candidates) {
-    try {
-      const p = await invoke<{ text: string }>("read_research_ledger", {
-        path: c.path,
-        root: c.root,
-      });
-      return { text: p.text, error: null, from: c.from };
-    } catch {
-      // 试下一个位置
-    }
-  }
-  return {
-    text: null,
-    error: "还没找到 papers/to-fetch.md——agent 筛完会在步骤工作区生成缺全文清单（评审合并后进项目根）",
-    from: null,
-  };
 }
 
 async function loadRememberedTextsSnapshot(projectPath: string): Promise<Set<string>> {
@@ -820,7 +578,7 @@ export async function prefetchStepFlowCaches(params: {
           try {
             const file = await readResearchLedger(root, "papers/included.json");
             if (file.truncated) continue;
-            parts = await searchCountLineWithFiles(projectPath, file.text).catch(() => null);
+            parts = await searchCountLineWithFiles(projectPath, file.text, stepRoots).catch(() => null);
             break;
           } catch {
             /* 试下一处 */
@@ -1122,44 +880,21 @@ const PENDING_HINT = "待确认点纳入或排除。已纳入不想要就点移�
 const PENDING_DONE_HINT =
   "待确认都定了，这一项已自动勾上。已纳入的仍可移出：移出会从纳入清单、待获取和两份 RIS 里拿掉，已写的笔记和引文留着，要到精读那一步清。";
 
-const LIT_SOURCES: {
-  id: string;
-  label: string;
-  hint: string;
-  /** 选完之后要做的事（链接文案）；null = 不需要准备什么 */
-  action: string | null;
-  /** 落点聚焦：到「文献与数据」后高亮哪个入口 */
-  focus?: "zotero" | "files";
-}[] = [
-  {
-    id: "search",
-    label: "让 Agent 检索",
-    hint: "不用准备，开工即检索。",
-    action: "去补几篇 →",
-    focus: "files",
-  },
-  {
-    id: "zotero",
-    label: "我有 Zotero 库",
-    hint: "读你的 Zotero 库；文献留在原处不搬走。",
-    action: "去导入 Zotero 库 →",
-    focus: "zotero",
-  },
-  {
-    id: "endnote",
-    label: "我有 EndNote 库",
-    hint: "把 EndNote 导出的 XML 或 RIS 放进项目，开工时解析。不读 .enl。",
-    action: "去放入 EndNote 题录 →",
-    focus: "files",
-  },
-  {
-    id: "folder",
-    label: "我已有 PDF / 题录",
-    hint: "PDF 或 RIS/XML 放进项目，开工时写成题录。不必安装 Zotero 或 EndNote。",
-    action: "去放入题录 / PDF →",
-    focus: "files",
-  },
-];
+const STEP_FLOW_LIT_SOURCE_META: Record<
+  LitSourceChoice["id"],
+  { hint: string; action: string | null; focus?: "zotero" | "files" }
+> = {
+  search: { hint: "不用准备，开工即检索。", action: "去补几篇 →", focus: "files" },
+  zotero: { hint: "读你的 Zotero 库；文献留在原处不搬走。", action: "去导入 Zotero 库 →", focus: "zotero" },
+  endnote: { hint: "把 EndNote 导出的 XML 或 RIS 放进项目，开工时解析。不读 .enl。", action: "去放入 EndNote 题录 →", focus: "files" },
+  folder: { hint: "PDF 或 RIS/XML 放进项目，开工时写成题录。不必安装 Zotero 或 EndNote。", action: "去放入题录 / PDF →", focus: "files" },
+};
+
+const LIT_SOURCES = LIT_SOURCE_CHOICES.map((c) => ({
+  id: c.id,
+  label: c.label,
+  ...STEP_FLOW_LIT_SOURCE_META[c.id],
+}));
 
 /** 人工事项说明短于这个字数才直接写在行下，再长收进「怎么做」 */
 const GUIDANCE_INLINE_MAX = 40;
@@ -1401,9 +1136,6 @@ export default function StepFlow({
   const setPage = useAppStore((s) => s.setPage);
   const setPreviewReq = useAppStore((s) => s.setPreviewReq);
   const setPendingMcpPreset = useAppStore((s) => s.setPendingMcpPreset);
-  const setFilePreviewReq = useAppStore((s) => s.setFilePreviewReq);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
-  const setSettingsSectionReq = useAppStore((s) => s.setSettingsSectionReq);
   // 这一步的工作副本里 AI 问了还没处理完的（2026-11-02）：动作前面给「回答问题」，点了弹全局卡片
   const asking = useAppStore((s) => (ws ? (s.helpPending[ws.worktreePath] ?? 0) : 0));
   const setHelpViewReq = useAppStore((s) => s.setHelpViewReq);
@@ -1449,8 +1181,6 @@ export default function StepFlow({
     text: string;
     status: DecisionStatus | "";
   } | null>(null);
-  // 草稿弹层的呈现方式：编辑（textarea，主用途）/ 预览（渲染 markdown，长草稿好读）
-  const [draftPreview, setDraftPreview] = useState(false);
 
   /** 落盘一批答案：读-改-写整份草稿（write_task_draft 是整份覆盖），
    *  批量入参让「全部用推荐值」只写一次，也少一次与 Agent 并发改草稿的窗口 */
@@ -1703,7 +1433,6 @@ export default function StepFlow({
   useEffect(() => {
     if (ledgerKeySeen.current === ledgerRefreshKey) return;
     ledgerKeySeen.current = ledgerRefreshKey;
-    if (paywallList.text != null || paywallList.error) void loadPaywallList();
     // 收起的文献清单：新一轮补进了待确认篇目就摊开，不让人以为没补上
     if (pendingListOpen || !dataWs) return;
     if (!(step.humanTasks ?? []).some((task) => isPendingConfirmTaskTitle(task.title))) return;
@@ -1871,20 +1600,10 @@ export default function StepFlow({
   );
   const [pendingModalOpen, setPendingModalOpen] = useState(false);
   const [pendingModalSyncTick, setPendingModalSyncTick] = useState(0);
-  const pendingModalRef = useRef<PendingConfirmHandle>(null);
   const [paywallModalOpen, setPaywallModalOpen] = useState(false);
-  const [paywallQuery, setPaywallQuery] = useState("");
-  const [paywallOnlyMissing, setPaywallOnlyMissing] = useState(false);
-  // P1b K1：待获取三档筛选（必须下 / 建议下 / 可以不下）与大纲内容快照
-  const [paywallTierFilter, setPaywallTierFilter] = useState<"all" | FetchPriorityTier>("all");
-  const [outlineTextForFetch, setOutlineTextForFetch] = useState<string>("");
-  const [paywallPriority, setPaywallPriority] = useState<{
-    label: string;
-    dois: string[];
-    keys: string[];
-  } | null>(null);
-  const [paywallOnlyPriority, setPaywallOnlyPriority] = useState(false);
-  const [paywallSort, setPaywallSort] = useState<"listed" | "if-desc" | "added-desc">("listed");
+  const [paywallListOpen, setPaywallListOpen] = useState(() =>
+    readPaywallListOpen(projectPath),
+  );
   /** 本步收尾「下一步建议」导航卡（.ccode/next-actions.json / 合并后镜像 / 确定性台账兜底） */
   const nextActionsKey = `${projectPath}\n${step.name}\n${ws?.worktreePath ?? ""}\n${runStatus}`;
   const nextActionsStepKey = `${projectPath}\n${step.name}\n${runStatus}`;
@@ -1913,19 +1632,6 @@ export default function StepFlow({
     () => rememberedTextsCache.get(projectPath) ?? new Set(),
   );
   const [rememberBusyId, setRememberBusyId] = useState<string | null>(null);
-  const paywallModalDropRef = useRef<HTMLDivElement>(null);
-  const [paywallListOpen, setPaywallListOpen] = useState(() =>
-    readPaywallListOpen(projectPath),
-  );
-  const paywallCacheKey = `${projectPath}\n${dataWs?.worktreePath ?? ""}`;
-  const initialPaywallList =
-    paywallListCache.get(paywallCacheKey) ??
-    paywallListCache.get(projectPath) ?? { text: null, error: null, from: null };
-  const [paywallMetrics, setPaywallMetrics] = useState<Map<number, JournalMetricsDto | null>>(
-    () => cachedPaywallMetricsFor(initialPaywallList.text),
-  );
-  const [paywallMetricsLoading, setPaywallMetricsLoading] = useState(false);
-  const [paywallList, setPaywallList] = useState<PaywallListState>(initialPaywallList);
   const [zoteroSyncing, setZoteroSyncing] = useState(false);
   const [zoteroSyncResult, setZoteroSyncResult] = useState<{
     line: string;
@@ -1950,136 +1656,34 @@ export default function StepFlow({
   >(null);
   const [endnoteChecked, setEndnoteChecked] = useState(false);
   const [continueNotesChecked, setContinueNotesChecked] = useState(false);
-  const [toFetchBusy, setToFetchBusy] = useState<
-    Record<number, { status: "busy" | "ok" | "error"; note?: string }>
-  >({});
-  const toFetchItems = useMemo(
-    () => (paywallList.text ? parseToFetchItems(paywallList.text) : []),
-    [paywallList.text],
-  );
-  // 清单逐篇「已存 papers」状态（to_fetch_progress 对照 papers/ 现算）：
-  // 「哪些下载了」不再靠人记；机构窗口入库（inst-pdf-relayed）后自动翻新
-  const [toFetchDone, setToFetchDone] = useState<Record<number, string>>(() =>
-    recalledToFetchDone(projectPath),
-  );
-  // 用户在待获取清单里标记「跳过 / 仅摘要即可」的篇目键集合（按项目持久化，不脏 git）
-  const [toFetchSkipped, setToFetchSkipped] = useState<Set<string>>(() =>
-    readToFetchSkipped(projectPath),
-  );
-  useEffect(() => {
-    const next = readToFetchSkipped(projectPath);
-    setToFetchSkipped((cur) => (sameStringSet(cur, next) ? cur : next));
-  }, [projectPath]);
-  function toggleSkipToFetchItem(item: ToFetchItem) {
-    const key = toFetchItemKey(item);
-    if (!key) return;
-    setToFetchSkipped((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-        toast("已恢复到待获取清单", "info");
-      } else {
-        next.add(key);
-        toast("已跳过，保留仅摘要（不计入缺全文，随时可恢复）", "info");
-      }
-      writeToFetchSkipped(projectPath, next);
-      return next;
-    });
-  }
-  const paywallSavedCount = useMemo(
-    () => toFetchSavedCount(toFetchItems, toFetchDone),
-    [toFetchItems, toFetchDone],
-  );
-  const paywallSkippedCount = useMemo(
-    () => toFetchSkippedCount(toFetchItems, toFetchDone, toFetchSkipped),
-    [toFetchItems, toFetchDone, toFetchSkipped],
-  );
-  const paywallPriorityMatchSet = useMemo(() => {
-    const out = new Set<number>();
-    if (!paywallPriority) return out;
-    for (const item of toFetchItems) {
-      if (matchesPriorityFetch(item, paywallPriority.dois, paywallPriority.keys)) {
-        out.add(item.line);
-      }
-    }
-    return out;
-  }, [toFetchItems, paywallPriority]);
-  const classifiedToFetchMap = useMemo(() => {
-    const classified = classifyToFetchItems(toFetchItems, {
-      outlineMd: outlineTextForFetch,
-      priorityLines: paywallPriorityMatchSet,
-    });
-    return {
-      list: classified,
-      byLine: new Map(classified.map((c) => [c.item.line, c])),
-      counts: {
-        must: classified.filter((c) => c.tier === "must").length,
-        recommended: classified.filter((c) => c.tier === "recommended").length,
-        optional: classified.filter((c) => c.tier === "optional").length,
-      },
-    };
-  }, [toFetchItems, outlineTextForFetch, paywallPriorityMatchSet]);
 
-  const visibleToFetchItems = useMemo(() => {
-    const terms = paywallQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const filtered = toFetchItems.filter((item) => {
-      const done = item.done || Boolean(toFetchDone[item.line]);
-      const skipped = !done && isToFetchSkipped(item, toFetchSkipped);
-      if (paywallOnlyMissing && (done || skipped)) return false;
-      if (paywallOnlyPriority && paywallPriorityMatchSet.size > 0 && !paywallPriorityMatchSet.has(item.line)) {
-        return false;
-      }
-      if (paywallTierFilter !== "all") {
-        const tier = classifiedToFetchMap.byLine.get(item.line)?.tier;
-        if (tier !== paywallTierFilter) return false;
-      }
-      if (terms.length > 0) {
-        const hay = `${item.title} ${item.venue} ${item.url}`.toLowerCase();
-        if (!terms.every((t) => hay.includes(t))) return false;
-      }
-      return true;
-    });
-    const scoreOf = (line: number) => {
-      const raw = paywallMetrics.get(line)?.impactFactor;
-      const n = raw ? Number.parseFloat(raw) : Number.NaN;
-      return Number.isFinite(n) ? n : -1;
-    };
-    const compare = (a: ToFetchItem, b: ToFetchItem) => {
-      if (paywallPriorityMatchSet.size > 0) {
-        const pa = paywallPriorityMatchSet.has(a.line) ? 0 : 1;
-        const pb = paywallPriorityMatchSet.has(b.line) ? 0 : 1;
-        if (pa !== pb) return pa - pb;
-      }
-      if (paywallSort === "listed") return a.line - b.line;
-      if (paywallSort === "if-desc") {
-        const diff = scoreOf(b.line) - scoreOf(a.line);
-        return diff !== 0 ? diff : a.line - b.line;
-      }
-      const ad = a.addedOn ?? "";
-      const bd = b.addedOn ?? "";
-      if (ad !== bd) return bd.localeCompare(ad);
-      return a.line - b.line;
-    };
-    if (paywallSort === "listed" && paywallPriorityMatchSet.size === 0) return filtered;
-    return [...filtered].sort(compare);
-  }, [
+  const hasNextFetchOpt = Boolean(nextActions?.optional.some((o) => o.action === "fetch_pdf"));
+  const stepHasPaywallTask = Boolean(
+    (step.humanTasks ?? []).some((h) => isPaywallTaskTitle(h.title)),
+  );
+  const paywall = usePaywallList({
+    projectPath,
+    dataWs,
+    inlineOpen: paywallListOpen,
+    modalOpen: paywallModalOpen,
+    preloadOnMount: humanOnly && stepHasPaywallTask,
+    preloadProgress: hasNextFetchOpt,
+    refreshKey: ledgerRefreshKey,
+    onPdfAdded,
+    onOpenPapersError: (line) => setZoteroSyncResult({ line, detail: line }),
+  });
+  const {
+    paywallList,
     toFetchItems,
     toFetchDone,
     toFetchSkipped,
-    paywallQuery,
-    paywallOnlyMissing,
-    paywallOnlyPriority,
-    paywallTierFilter,
-    classifiedToFetchMap,
-    paywallPriorityMatchSet,
-    paywallSort,
-    paywallMetrics,
-  ]);
-  const toFetchProbeRef = useRef<{ text: string | null; items: typeof toFetchItems }>({
-    text: null,
-    items: [],
-  });
-  toFetchProbeRef.current = { text: paywallList.text, items: toFetchItems };
+    paywallSavedCount,
+    paywallSkippedCount,
+    loadPaywallList,
+    setPaywallPriority,
+    setPaywallOnlyPriority,
+    setPaywallOnlyMissing,
+  } = paywall;
 
   // 读取本步收尾「下一步建议」：
   // 1) 工作区 .ccode/next-actions.json；
@@ -2138,10 +1742,9 @@ export default function StepFlow({
 
   // 有 fetch_pdf 建议项时自动预载/静默校对待获取清单，让「已补 X / Y 篇」与「重读已补全文」实时亮出
   useEffect(() => {
-    if (!nextActions?.optional.some((o) => o.action === "fetch_pdf")) return;
+    if (!hasNextFetchOpt) return;
     void loadPaywallList();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nextActions]);
+  }, [hasNextFetchOpt, loadPaywallList]);
 
   // 有 remember 建议项时读取已有项目知识，避免重复记下（先用缓存首帧画到位，后台静默校对）
   useEffect(() => {
@@ -2157,16 +1760,7 @@ export default function StepFlow({
       stale = true;
     };
   }, [nextActions, projectPath]);
-  // 「浏览器打开」进行中状态（2026-09-17 审计：旧口径点了之后按钮毫无变化，
-  // 90 秒窗从注册到过期全程零可见性，漏收也无从察觉）：打开后 95 秒内按钮显示
-  // 等待收货文案，到期回落；配套独立错误位（旧口径把报错写进 Zotero 结果槽，
-  // 渲染在滚动区最底部、语义也错位）
-  const [browserOpenErr, setBrowserOpenErr] = useState<string | null>(null);
-  const [instLoginErr, setInstLoginErr] = useState<string | null>(null);
-  const appSettings = useAppStore((s) => s.settings);
-  // 学校访问方式（设置 → 网络「学校图书馆」）；老设置没选过：填了校外访问链接按 proxy
-  const instAccess = appSettings?.institutionalAccess ?? ((appSettings?.institutionalPrefix ?? "").trim() ? "proxy" : "campus");
-  const [dropNote, setDropNote] = useState<string | null>(null);
+
   const [optSectionOpen, setOptSectionOpen] = useState(false);
   /** 没开工时，AI 做完才轮到人的事项收成一行（两件起才收；一件直接写名字，收了不省地方） */
   const [laterOpen, setLaterOpen] = useState(false);
@@ -2187,14 +1781,6 @@ export default function StepFlow({
       writeAfterSaveOpen(projectPath, step.name, next);
       return next;
     });
-  const paywallDropRef = useRef<HTMLDivElement>(null);
-  // 点「浏览器」或已存标题后离开，回来要立刻找到刚才那行：主题强调色框，
-  // 点下一篇才换/消失（不按时间收）。行号进 sessionStorage——切文件页会卸任务页。
-  const [browserSpotlight, setBrowserSpotlight] = useState<number | null>(() =>
-    readToFetchFocus(projectPath),
-  );
-  const browserSpotlightAway = useRef(false);
-  const toFetchListRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (!stepHasAcademicMcp) return;
     let stale = false;
@@ -2218,171 +1804,6 @@ export default function StepFlow({
     // 步骤卡挂上时查一次。登录发生在终端或 MCP 页，回到本页会重新挂载。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectPath, step.name, stepHasAcademicMcp]);
-  function focusToFetchLine(line: number) {
-    browserSpotlightAway.current = false;
-    setBrowserSpotlight(line);
-    writeToFetchFocus(projectPath, line);
-    rememberToFetchPlace(projectPath, toFetchListRef.current);
-  }
-  useLayoutEffect(() => {
-    return () => rememberToFetchPlace(projectPath, toFetchListRef.current);
-  }, [projectPath]);
-  useEffect(() => {
-    if (browserSpotlight == null) return;
-    const onHide = () => {
-      browserSpotlightAway.current = true;
-    };
-    const onBack = () => {
-      if (!browserSpotlightAway.current) return;
-      browserSpotlightAway.current = false;
-      const el = document.querySelector(
-        `[data-to-fetch-line="${browserSpotlight}"]`,
-      );
-      el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    };
-    const onVis = () => {
-      if (document.visibilityState === "hidden") onHide();
-      else onBack();
-    };
-    window.addEventListener("blur", onHide);
-    window.addEventListener("focus", onBack);
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      window.removeEventListener("blur", onHide);
-      window.removeEventListener("focus", onBack);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [browserSpotlight]);
-  // 切文件页再回来：清单重挂后只还原记下的滚动，不 scrollIntoView（会把整页拽到边上）。
-  useLayoutEffect(() => {
-    if (!paywallListOpen || toFetchItems.length === 0) return;
-    const ul = toFetchListRef.current;
-    if (!ul) return;
-    const top = readToFetchScroll(projectPath);
-    if (top != null) ul.scrollTop = top;
-    const pane = ul.closest("[data-project-main-scroll]");
-    const page = readToFetchPageScroll(projectPath);
-    if (pane instanceof HTMLElement && page != null) pane.scrollTop = page;
-  }, [paywallListOpen, paywallList.text, toFetchItems.length, projectPath]);
-  // 面板收起即清旧错误（终检二轮：错误位只靠再点一次清除，重开面板仍挂旧红字）
-  useEffect(() => {
-    if (!paywallListOpen) setBrowserOpenErr(null);
-  }, [paywallListOpen]);
-  const prevToFetchCountRef = useRef(-1);
-  const refreshToFetchProgress = () => {
-    const { text, items } = toFetchProbeRef.current;
-    if (!text || !items.length) return;
-    invoke<(string | null)[]>("to_fetch_progress", {
-      projectRoot: projectPath,
-      items: items.map((it) => ({ title: it.title, url: it.url })),
-    })
-      .then((names) => {
-        const map: Record<number, string> = {};
-        names?.forEach((n, i) => {
-          const it = items[i];
-          if (n && it) map[it.line] = n;
-        });
-        rememberToFetchDone(projectPath, map);
-        setToFetchDone((cur) => (sameStringRecord(cur, map) ? cur : map));
-        const count = Object.keys(map).length;
-        if (prevToFetchCountRef.current >= 0 && prevToFetchCountRef.current !== count) {
-          onPdfAdded?.();
-        }
-        prevToFetchCountRef.current = count;
-      })
-      .catch(() => {});
-  };
-  const hasNextFetchOpt = Boolean(nextActions?.optional.some((o) => o.action === "fetch_pdf"));
-  useEffect(() => {
-    if ((paywallListOpen || paywallModalOpen || hasNextFetchOpt) && paywallList.text) {
-      refreshToFetchProgress();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paywallListOpen, paywallModalOpen, hasNextFetchOpt, paywallList.text]);
-  // 清单展开或打开大窗且有文本时，按需补齐期刊影响因子/分区指标
-  useEffect(() => {
-    if ((paywallListOpen || paywallModalOpen) && paywallList.text) {
-      void loadPaywallMetrics(paywallList.text);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paywallListOpen, paywallModalOpen, paywallList.text]);
-  // 恢复展开（从持久化读回的 true）：清单内容挂载时静默校对（已有缓存时首帧直接展示，不闪「加载中…」）。
-  // 工位里清单不在行内摊开，挂载时也读一次，行上「还缺 N 篇」与已存计数不用点开就有
-  useEffect(() => {
-    if (paywallListOpen || (humanOnly && (step.humanTasks ?? []).some((h) => isPaywallTaskTitle(h.title)))) {
-      void loadPaywallList();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEffect(() => {
-    // 扩展「存到 Mesa」经独立 helper 进程落盘——主程序回执监听广播
-    // inst-papers-changed（带 projectRoot），这里就地重拉进度，清单实时翻「已存」
-    const internals = (globalThis as { __TAURI_INTERNALS__?: { transformCallback?: unknown } })
-      .__TAURI_INTERNALS__;
-    if (!projectPath || !internals?.transformCallback) return;
-    return safeListen<{
-      projectRoot?: string;
-      title?: string;
-      doi?: string;
-      saved?: string;
-    }>("inst-papers-changed", (e) => {
-      if (!e.payload?.projectRoot || e.payload.projectRoot !== projectPath) return;
-      const title = (e.payload.title ?? "").trim();
-      const doi = (e.payload.doi ?? "").trim().toLowerCase();
-      const saved = (e.payload.saved ?? "").trim();
-      if (saved && (title || doi)) {
-        const { items } = toFetchProbeRef.current;
-        const add: Record<number, string> = {};
-        for (const it of items) {
-          const want = it.title.replace(/[^0-9a-z\u4e00-\u9fff]/gi, "").toLowerCase();
-          const have = title.replace(/[^0-9a-z\u4e00-\u9fff]/gi, "").toLowerCase();
-          const short = Math.min(want.length, have.length);
-          const titleHit =
-            short >= 8 && (want.includes(have) || have.includes(want));
-          const url = (it.url ?? "").toLowerCase();
-          const doiHit = doi.length >= 8 && url.includes(doi);
-          if (titleHit || doiHit) add[it.line] = saved.endsWith(".pdf") ? saved : `${saved}.pdf`;
-        }
-        if (Object.keys(add).length) {
-          setToFetchDone((cur) => {
-            const next = { ...cur, ...add };
-            rememberToFetchDone(projectPath, next);
-            return next;
-          });
-        }
-      }
-      refreshToFetchProgress();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectPath]);
-  useEffect(() => {
-    // 扩展「存到 Mesa」经独立 helper 进程落盘，不发任何 Tauri 事件——清单
-    // 承诺「实时标出已存」却只有面板开合/事件两个刷新点，用扩展存的篇目要
-    // 收起再展开才亮（2026-09-17 审计）。面板开着时低频轮询补上
-    if (!paywallListOpen) return;
-    return pollEvery(() => refreshToFetchProgress(), 2000);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paywallListOpen]);
-  useEffect(() => {
-    // 组件测试环境没有 Tauri 事件通道（__TAURI_INTERNALS__.transformCallback），
-    // 订阅直接跳过——进度刷新仍有面板开合与获取完成的触发点兜底
-    const internals = (globalThis as { __TAURI_INTERNALS__?: { transformCallback?: unknown } })
-      .__TAURI_INTERNALS__;
-    if (!projectPath || !internals?.transformCallback) return;
-    let timer: number | undefined;
-    const off = safeListen<{ projectRoot?: string }>("inst-pdf-relayed", (e) => {
-      const root = e.payload?.projectRoot;
-      if (!root || root !== projectPath) return;
-      // App 层 save 在事件后 ~1s 完成，晚一点再查进度
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => refreshToFetchProgress(), 2500);
-    });
-    return () => {
-      window.clearTimeout(timer);
-      off();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectPath]);
   /** 按 references.bib 重写 zotero-library.ris 并按课题名转交 Zotero。不依赖待获取清单是否已展开。 */
   async function syncToZotero() {
     setZoteroSyncing(true);
@@ -2509,164 +1930,16 @@ export default function StepFlow({
   function openContinueNotes() {
     if (runStatus !== "done") return;
     const notesDir = `${projectPath.replace(/[\\/]+$/, "")}/notes`;
-    setSelectProjectReq(projectPath);
-    setFilePreviewReq({
+    void navigateToProjectDestination({
       projectRoot: projectPath,
-      path: notesDir,
-      token: Date.now(),
+      focus: "files",
+      filePath: notesDir,
     });
-    setPage("workspaces");
   }
 
-  /** 手动关联本地 PDF（2026-09-17）：浏览器手动下载的文件名常是 main(1).pdf 这类
-   *  通用名，靠文件名永远对不上清单条目——显式选文件 + 按本行标题登记，行立即亮
-   *  「已存 papers/」（拷贝进 papers/，不动源文件） */
-
-
-  /** 校外访问链接：在浏览器里打开它登录一次（登录状态在浏览器里，Mesa 不存） */
-  async function openInstLogin() {
-    setInstLoginErr(null);
-    const url = (appSettings?.institutionalPrefix ?? "").trim();
-    if (!url) {
-      setSettingsSectionReq("network");
-      setPage("settings");
-      return;
-    }
-    try {
-      await invoke("inst_browser_open", { url });
-    } catch (e) {
-      setInstLoginErr(String(e));
-    }
-  }
-
-
-  useEffect(() => {
-    if ((!paywallListOpen && !paywallModalOpen) || !projectPath) return;
-    function overList(x: number, y: number): boolean {
-      const scale = window.devicePixelRatio || 1;
-      const boxes = [paywallModalDropRef.current, paywallDropRef.current].filter((b): b is HTMLDivElement => Boolean(b));
-      if (boxes.length === 0) return false;
-      for (const box of boxes) {
-        const rect = box.getBoundingClientRect();
-        for (const [cx, cy] of [
-          [x, y],
-          [x / scale, y / scale],
-        ]) {
-          if (cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom) return true;
-        }
-      }
-      return false;
-    }
-    const unlisten = getCurrentWebviewWindow().onDragDropEvent((event) => {
-      if (event.payload.type === "over") {
-        if (overList(event.payload.position.x, event.payload.position.y)) setDropNote("松开后按 DOI / 标题匹配进 papers/");
-        else setDropNote(null);
-      } else if (event.payload.type === "drop") {
-        const here = overList(event.payload.position.x, event.payload.position.y);
-        setDropNote(null);
-        const path = event.payload.paths.find((item) => item.toLowerCase().endsWith(".pdf"));
-        if (here && path) void matchDroppedPdf(path);
-      } else {
-        setDropNote(null);
-      }
-    });
-    return () => {
-      void unlisten.then((fn) => fn());
-    };
-    // paywallList.text 在匹配时读取，拖放监听只跟清单是否展开走
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paywallListOpen, paywallModalOpen, projectPath]);
-
-  async function matchDroppedPdf(path: string) {
-    const items = parseToFetchItems(paywallList.text ?? "").filter((item) => !item.done);
-    if (items.length === 0) {
-      setDropNote("待获取清单是空的");
-      return;
-    }
-    setDropNote("正在按 PDF 标题对条目…");
-    try {
-      const res = await invoke<FetchedFulltextDto>("match_dropped_paper", {
-        projectRoot: projectPath,
-        sourcePath: path,
-        items: items.map((item) => ({ title: item.title, url: item.url })),
-      });
-      setDropNote(`已对上并保存：${res.name}`);
-      refreshToFetchProgress();
-    } catch (e) {
-      setDropNote(String(e));
-    }
-  }
-
-  async function attachToFetchItem(item: ToFetchItem) {
-    const selected = await openFileDialog({
-      multiple: false,
-      filters: [{ name: "PDF", extensions: ["pdf"] }],
-    });
-    if (!selected || typeof selected !== "string") return;
-    setToFetchBusy((cur) => ({ ...cur, [item.line]: { status: "busy" } }));
-    try {
-      const res = await invoke<FetchedFulltextDto>("attach_paper_pdf", {
-        projectRoot: projectPath,
-        sourcePath: selected,
-        title: item.title,
-      });
-      setToFetchBusy((cur) => ({
-        ...cur,
-        [item.line]: { status: "ok", note: `已关联：${res.name}` },
-      }));
-      refreshToFetchProgress();
-    } catch (e) {
-      setToFetchBusy((cur) => ({
-        ...cur,
-        [item.line]: { status: "error", note: String(e) },
-      }));
-    }
-  }
   function openPaywallModal() {
     if (paywallList.text == null && !paywallList.error) void loadPaywallList();
     setPaywallModalOpen(true);
-  }
-  /** 学校访问入口（按设置里的访问方式：校外访问链接给登录按钮，CARSI 给一句指路，校园网不加东西）。
-   *  onLeave：大窗口里点「访问方式」要先关窗口，不然设置页上还盖着它 */
-  function renderInstAccessButtons(onLeave?: () => void) {
-    return (
-      <>
-        {instAccess === "proxy" ? (
-          <button
-            type="button"
-            onClick={() => void openInstLogin()}
-            className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-            title="在浏览器里打开学校的校外访问链接，用学校账号登录一次"
-          >
-            <span className="text-xs">在浏览器里登录</span>
-          </button>
-        ) : instAccess === "carsi" ? (
-          <button
-            type="button"
-            onClick={() => {
-              setInstLoginErr(null);
-              void invoke("inst_browser_open", { url: CARSI_URL }).catch((e) => setInstLoginErr(String(e)));
-            }}
-            className="rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-            title="在浏览器里打开 CARSI：选你的学校登录，再点进要用的出版商；也可以在文献官网选「机构登录 → CARSI」"
-          >
-            <span className="text-xs">登录学校账号</span>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => {
-            onLeave?.();
-            setSettingsSectionReq("network");
-            setPage("settings");
-          }}
-          className="rounded-md px-1.5 py-0.5 text-micro text-l4 transition-colors hover:bg-hover hover:text-l2"
-          title="设置 → 网络：校园网或学校 VPN / 学校的校外访问链接 / 出版商网站上用学校账号登录"
-        >
-          访问方式
-        </button>
-      </>
-    );
   }
   async function togglePaywallList() {
     const next = !paywallListOpen;
@@ -2675,68 +1948,6 @@ export default function StepFlow({
     if (!next || paywallList.text != null || paywallList.error) return;
     await loadPaywallList();
   }
-  /** 读 to-fetch.md（步骤工作区优先回落项目根）；同时轻量读 outline.md 供 K1 分三档 */
-  async function loadPaywallList() {
-    const next = await loadPaywallListSnapshot(projectPath, dataWs);
-    paywallListCache.set(paywallCacheKey, next);
-    if (next.text != null) paywallListCache.set(projectPath, next);
-    setPaywallList((cur) => (samePaywallList(cur, next) ? cur : next));
-    void invoke<{ text: string }>("read_file_preview", {
-      path: `${projectPath.replace(/[\\/]+$/, "")}/outline.md`,
-      root: projectPath,
-    })
-      .then((res) => setOutlineTextForFetch(res.text ?? ""))
-      .catch(() => setOutlineTextForFetch(""));
-  }
-
-  async function loadPaywallMetrics(text: string) {
-    const items = parseToFetchItems(text).filter((item) => item.venue || item.url);
-    if (items.length === 0) {
-      setPaywallMetrics(new Map());
-      return;
-    }
-    const needsRemote = items.some((item) => !item.venue && item.url);
-    if (needsRemote) setPaywallMetricsLoading(true);
-    try {
-      const status = await invoke<JournalMetricsStatusDto>("journal_metrics_status");
-      if (!status.available) {
-        setPaywallMetrics(new Map());
-        return;
-      }
-      const queries = items.map((item) => ({
-        venue: item.venue,
-        issn: "",
-        doi: item.url,
-      }));
-      const next = new Map<number, JournalMetricsDto | null>();
-      const pending: { line: number; query: (typeof queries)[number] }[] = [];
-      items.forEach((item, index) => {
-        const hit = cachedJournalMetric(queries[index]?.doi ?? "");
-        if (hit !== undefined) next.set(item.line, hit);
-        else pending.push({ line: item.line, query: queries[index]! });
-      });
-      if (pending.length > 0) {
-        const found = await invoke<(JournalMetricsDto | null)[]>("lookup_journal_metrics", {
-          queries: pending.map((row) => row.query),
-        });
-        rememberJournalMetrics(pending.map((row) => row.query), found);
-        pending.forEach((row, index) => next.set(row.line, found[index] ?? null));
-      }
-      setPaywallMetrics(next);
-    } catch {
-      setPaywallMetrics(new Map());
-    } finally {
-      setPaywallMetricsLoading(false);
-    }
-  }
-  useEffect(() => {
-    const text = paywallList?.text;
-    if (!text) return;
-    return safeListen("journal-metrics-updated", () => {
-      forgetJournalMetrics();
-      void loadPaywallMetrics(text);
-    });
-  }, [paywallList?.text]);
   // 换步骤或切项目时只重置「正在换期刊」UI 态，不把已缓存的期刊名闪清成 null。
   useEffect(() => {
     setJournalSwap(false);
@@ -3092,143 +2303,8 @@ export default function StepFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startReq?.token, step.name, projectPath]);
 
-  // 主对话右栏「待确认文献 / 待获取全文」直达（2026-12-15）：项目页聚焦到这一步后直接打开对应大窗口
-  // 等切到项目页、选项目与聚焦步骤都处理完再开；请求留到关窗才清，步骤卡切换期间重挂载也能再打开
-  const listOpenReq = useAppStore((s) => s.stepListOpenReq);
-  const listNavSettled = useAppStore(
-    (s) => s.page === "workspaces" && !s.selectProjectReq && !s.projectFocusReq,
-  );
-  useEffect(() => {
-    if (!listOpenReq || !listNavSettled) return;
-    if (listOpenReq.stepName !== step.name || !samePath(listOpenReq.projectRoot, projectPath, IS_WINDOWS)) return;
-    if (listOpenReq.list === "pending") setPendingModalOpen(true);
-    else openPaywallModal();
-    // openPaywallModal 每次渲染重建，只按请求令牌翻转
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listOpenReq?.token, listNavSettled, step.name, projectPath]);
-
-  /** TASK.md 就地预览/编辑（本页弹层，v3.90 起与「预览 TASK.md」入口合一——不再有「草稿」概念）：
-   *  内容经 onLoadTaskMd 加载：已有编辑内容读文件，否则给模板拼装（只读展示不落盘，纯看不留痕，
-   *  discuss 节点完成口径不受影响）；保存才经 write_task_draft 落地。
-   *  仍保留「在终端里打开」作为逃生口（要看 diff/用编辑器时） */
-  const [draftEdit, setDraftEdit] = useState<{
-    /** 打开时读到的原文，用来判断是否有未保存改动 */
-    origin: string;
-    text: string;
-    revision: string | null;
-    /** true = 还没有编辑内容，显示的是模板拼装（保存才创建文件）；「在终端里打开」此时无文件可开 */
-    fromTemplate: boolean;
-    saving: boolean;
-    error: string | null;
-  } | null>(null);
-  // 渲染在 draftEdit 声明之后：useMemo 读它，提前声明会踩 TDZ
-  const draftHtml = useMemo(
-    () =>
-      draftEdit?.text
-        ? sanitizeDocumentHtml(
-            marked.parse(draftEdit.text, {
-              gfm: true,
-              breaks: false,
-              async: false,
-            }) as string,
-          )
-        : "",
-    [draftEdit?.text],
-  );
-  // TASK.md 预览的公式升级（与文件预览阅读版式同一口径；无公式不加载 katex）
-  const draftHtmlRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (draftHtmlRef.current) void renderMathInto(draftHtmlRef.current);
-  }, [draftHtml]);
-
-  async function openDraftInline() {
-    setDraftEdit({ origin: "", text: "", revision: null, fromTemplate: false, saving: false, error: null });
-    try {
-      if (onLoadTaskMd) {
-        const loaded = await onLoadTaskMd();
-        setDraftEdit({
-          origin: loaded.text,
-          text: loaded.text,
-          revision: loaded.revision,
-          fromTemplate: !draftHasBody,
-          saving: false,
-          error: null,
-        });
-        return;
-      }
-      // 无加载回调的兜底（StepFlow 目前仅卡片区使用，正常不会走到）
-      const cur = await invoke<{ relPath: string; text: string | null; revision: string | null }>(
-        "read_task_draft",
-        { projectRoot: projectPath, stepName: step.name },
-      );
-      const text = cur?.text ?? "";
-      setDraftEdit({ origin: text, text, revision: cur?.revision ?? null, fromTemplate: !text.trim(), saving: false, error: null });
-    } catch (reason) {
-      setDraftEdit({
-        origin: "",
-        text: "",
-        revision: null,
-        fromTemplate: false,
-        saving: false,
-        error: String(reason),
-      });
-    }
-  }
-
-  async function saveDraftInline() {
-    if (!draftEdit || draftEdit.saving) return;
-    const submitted = draftEdit.text;
-    const expected = draftEdit.revision;
-    setDraftEdit({ ...draftEdit, saving: true, error: null });
-    try {
-      const saved = await invoke<{ relPath: string; revision: string | null }>("write_task_draft", {
-        projectRoot: projectPath,
-        stepName: step.name,
-        content: submitted,
-        expectedRevision: expected,
-      });
-      onDraftChanged?.();
-      setDraftEdit((s) => {
-        if (!s) return s;
-        if (s.text !== submitted) {
-          return { ...s, origin: submitted, revision: saved.revision, saving: false, error: null };
-        }
-        return null;
-      });
-    } catch (reason) {
-      setDraftEdit((s) =>
-        s ? { ...s, saving: false, error: String(reason) } : s,
-      );
-    }
-  }
-
-  /** 关闭前守一道：有未保存改动时确认，避免误点背景丢掉手写的内容 */
-  async function closeDraftInline() {
-    if (!draftEdit) return;
-    if (
-      draftEdit.text !== draftEdit.origin &&
-      !(await confirmDialog("TASK.md 有未保存的改动，确定放弃？", {
-        danger: true,
-        confirmText: "放弃改动",
-      }))
-    )
-      return;
-    setDraftEdit(null);
-  }
-
-  /** Esc 关闭草稿弹层（与 DigestPicker 同口径；有未保存改动时走同一道确认） */
-  useEffect(() => {
-    if (!draftEdit) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        void closeDraftInline();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftEdit?.text, draftEdit?.origin]);
+  /** TASK.md 就地预览/编辑弹层开关（实现与 CAS 冲突对照外抽至 TaskDraftInlineModal.tsx） */
+  const [draftModalOpen, setDraftModalOpen] = useState(false);
 
   /** 在终端页打开草稿（原行为，保留为逃生口） */
   function openDraft() {
@@ -3639,7 +2715,7 @@ export default function StepFlow({
     <button
       type="button"
       disabled={!draft}
-      onClick={() => void openDraftInline()}
+      onClick={() => setDraftModalOpen(true)}
       title={
         runStatus !== "pending"
           ? "查看这一步的任务书草稿（当前轮已开工：这里改的只对重开生效；要让正在跑的这一轮改做法，点「回到对话」或评审「退回修改」）"
@@ -3698,413 +2774,6 @@ export default function StepFlow({
       )}
     </div>
   );
-
-  function renderPaywallListBody(inModal = false) {
-    const total = toFetchItems.length;
-    const saved = paywallSavedCount;
-    const skippedCount = paywallSkippedCount;
-    const activeTotal = Math.max(0, total - skippedCount);
-    const missing = Math.max(0, activeTotal - saved);
-    const pct =
-      activeTotal > 0
-        ? Math.min(100, Math.round((saved / activeTotal) * 100))
-        : total > 0
-          ? 100
-          : 0;
-    const hasAddedNotes = toFetchItems.some((item) => Boolean(item.addedOn));
-    const filtering = paywallQuery.trim().length > 0 || paywallOnlyMissing;
-    return (
-      <div
-        ref={inModal ? paywallModalDropRef : paywallDropRef}
-        className={inModal ? "flex min-h-0 flex-1 flex-col" : "mt-1.5 rounded-lg bg-canvas/45 px-2.5 py-2"}
-      >
-        {instLoginErr && (
-          <p className="mb-1 shrink-0 break-words text-micro text-err-text" role="alert">
-            {instLoginErr}
-          </p>
-        )}
-        {dropNote && <p className="mb-1 shrink-0 text-micro font-medium text-cta-pill-text">{dropNote}</p>}
-        {paywallList.error ? (
-          <p className="text-micro text-l4">{paywallList.error}</p>
-        ) : paywallList.text == null ? (
-          <p className="text-micro text-l4">加载中…</p>
-        ) : (
-          <>
-            {browserOpenErr && (
-              <p className="mb-1 shrink-0 break-words text-micro text-err-text" role="alert">
-                {browserOpenErr}
-              </p>
-            )}
-            {paywallMetricsLoading && (
-              <p className="mb-1 shrink-0 text-micro text-l4">正在按 DOI 补期刊名，影响因子稍后出现。</p>
-            )}
-            {total > 0 ? (
-              <>
-                <div className="mb-2 shrink-0 border-b border-hairline pb-2">
-                  <div className="flex flex-wrap items-center gap-2 text-micro text-l3">
-                    <span className="tabular-nums">
-                      已存 {saved} / {activeTotal}
-                      <span className="ml-1 text-l4">
-                        （还缺 {missing}
-                        {skippedCount > 0 ? ` · 已跳过 ${skippedCount}` : ""}）
-                      </span>
-                    </span>
-                    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-inset" aria-hidden="true">
-                      <div className="h-full rounded-full bg-done transition-[width]" style={{ width: `${pct}%` }} />
-                    </div>
-                    {(saved > 0 || skippedCount > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => setPaywallOnlyMissing((v) => !v)}
-                        className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
-                          paywallOnlyMissing
-                            ? "border-field bg-seg-sel font-medium text-l1"
-                            : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
-                        }`}
-                      >
-                        仅看未下 {missing}
-                      </button>
-                    )}
-                    {/* P1b K1：待获取三档筛选（必须下 / 建议下 / 可以不下）与文献传递清单导出 */}
-                    {(["must", "recommended", "optional"] as const).map((tier) => {
-                      const cnt = classifiedToFetchMap.counts[tier];
-                      if (cnt === 0) return null;
-                      const active = paywallTierFilter === tier;
-                      return (
-                        <button
-                          key={tier}
-                          type="button"
-                          title={FETCH_TIER_META[tier].hint}
-                          onClick={() => setPaywallTierFilter((cur) => (cur === tier ? "all" : tier))}
-                          className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
-                            active
-                              ? "border-field bg-seg-sel font-medium text-l1"
-                              : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
-                          }`}
-                        >
-                          {FETCH_TIER_META[tier].label} {cnt}
-                        </button>
-                      );
-                    })}
-                    {missing > 0 && (
-                      <button
-                        type="button"
-                        title="把未下载篇目按优先级整理成纯文本清单，方便直接提交学校图书馆文献传递（不自动联网下载）"
-                        onClick={() => {
-                          const doneSet = new Set(
-                            Object.entries(toFetchDone)
-                              .filter(([, v]) => Boolean(v))
-                              .map(([k]) => Number(k)),
-                          );
-                          const skippedSet = new Set(
-                            toFetchItems
-                              .filter((it) => isToFetchSkipped(it, toFetchSkipped))
-                              .map((it) => it.line),
-                          );
-                          const text = formatIllRequestList(classifiedToFetchMap.list, {
-                            onlyMissing: true,
-                            doneLines: doneSet,
-                            skippedLines: skippedSet,
-                          });
-                          if (!text) {
-                            toast("当前没有缺全文的篇目需要导出", "info");
-                            return;
-                          }
-                          void navigator.clipboard
-                            .writeText(text)
-                            .then(() => toast("已复制文献传递申请清单（可直接提交图书馆）", "success"))
-                            .catch(() => toast("复制失败，请检查剪贴板权限", "error"));
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-hairline bg-inset/60 px-2 py-0.5 text-micro text-l3 transition-colors hover:border-field hover:text-l1"
-                      >
-                        <Copy size={10} strokeWidth={1.8} aria-hidden="true" />
-                        文献传递清单
-                      </button>
-                    )}
-                    {paywallPriority && paywallPriorityMatchSet.size > 0 && (
-                      <span className="inline-flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setPaywallOnlyPriority((v) => !v)}
-                          title={paywallPriority.label}
-                          className={`rounded-full border px-2 py-0.5 text-micro transition-colors ${
-                            paywallOnlyPriority
-                              ? "border-field bg-seg-sel font-medium text-l1"
-                              : "border-hairline bg-inset/60 text-l3 hover:border-field hover:text-l1"
-                          }`}
-                        >
-                          本步优先 {paywallPriorityMatchSet.size}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="清除本步优先筛选"
-                          onClick={() => {
-                            setPaywallPriority(null);
-                            setPaywallOnlyPriority(false);
-                          }}
-                          className="rounded-full p-0.5 text-l4 hover:bg-hover hover:text-l1"
-                        >
-                          <X size={10} strokeWidth={2} aria-hidden="true" />
-                        </button>
-                      </span>
-                    )}
-                    <div className="ccode-search-shell ml-auto flex h-7 min-w-[10rem] max-w-[16rem] flex-1 items-center gap-1.5 rounded-md border border-field bg-inset/60 px-2 transition-colors focus-within:border-l3">
-                      <Search size={12} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
-                      <input
-                        type="text"
-                        value={paywallQuery}
-                        onChange={(e) => setPaywallQuery(e.target.value)}
-                        placeholder="搜标题 / 期刊 / DOI…"
-                        className="min-w-0 flex-1 bg-transparent text-micro text-l1 outline-none placeholder:text-l4 focus:outline-none focus-visible:outline-none"
-                      />
-                      {paywallQuery && (
-                        <button
-                          type="button"
-                          aria-label="清空待获取搜索"
-                          onClick={() => setPaywallQuery("")}
-                          className="shrink-0 text-l4 hover:text-l1"
-                        >
-                          <X size={11} strokeWidth={2} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                    <label className="flex items-center gap-1 text-micro text-l3">
-                      排序
-                      <select
-                        value={paywallSort}
-                        onChange={(e) => setPaywallSort(e.target.value as "listed" | "if-desc" | "added-desc")}
-                        className="rounded-sm border border-field bg-canvas px-1 py-0.5 text-l2"
-                      >
-                        <option value="listed">清单原序</option>
-                        <option value="if-desc">影响因子从高到低</option>
-                        {hasAddedNotes && <option value="added-desc">新加优先</option>}
-                      </select>
-                    </label>
-                  </div>
-                </div>
-                {visibleToFetchItems.length === 0 ? (
-                  <p className="py-3 text-center text-micro text-l4">
-                    {paywallOnlyMissing && missing === 0
-                      ? "全部待获取全文已补齐。"
-                      : "没有匹配当前筛选条件的待获取文献。"}
-                    {filtering && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPaywallQuery("");
-                          setPaywallOnlyMissing(false);
-                        }}
-                        className="ml-1.5 underline decoration-dotted underline-offset-2 hover:text-l1"
-                      >
-                        显示全部
-                      </button>
-                    )}
-                  </p>
-                ) : (
-                  <ul
-                    ref={inModal ? undefined : toFetchListRef}
-                    className={`${inModal ? "min-h-0 flex-1" : "max-h-72"} space-y-0.5 overflow-y-auto overflow-x-hidden px-0.5 py-px pr-1.5`}
-                    onScroll={
-                      inModal
-                        ? undefined
-                        : (e) => writeToFetchScroll(projectPath, e.currentTarget.scrollTop)
-                    }
-                  >
-                    {visibleToFetchItems.map((item) => {
-                      const st = toFetchBusy[item.line];
-                      const doneName = toFetchDone[item.line];
-                      const done = item.done || !!doneName;
-                      const skipped = !done && isToFetchSkipped(item, toFetchSkipped);
-                      const spotlight = browserSpotlight === item.line;
-                      const doi = item.url ? doiToken("", item.url) : "";
-                      return (
-                        <li
-                          key={item.line}
-                          data-to-fetch-line={item.line}
-                          className={`group/fetch flex min-w-0 flex-wrap items-center gap-1 rounded-md px-1 py-0.5 ${
-                            spotlight
-                              ? "bg-cta/10 ring-1 ring-inset ring-cta-bd"
-                              : "hover:bg-hover"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            className={`min-w-0 flex-1 truncate text-left text-xs ${
-                              doneName
-                                ? "text-l4 line-through hover:text-l2"
-                                : skipped
-                                  ? "text-l4 hover:text-l2"
-                                  : "text-l2 hover:text-l1"
-                            }`}
-                            title={
-                              doneName
-                                ? `在右侧打开 papers/${doneName}`
-                                : skipped
-                                  ? `${item.title}\n已标记跳过（保留仅摘要，不计入缺全文）`
-                                  : item.url
-                                    ? `${item.title}\n用右侧「官网」打开这篇的出版商页面`
-                                    : item.title
-                            }
-                            onClick={() => {
-                              focusToFetchLine(item.line);
-                              if (doneName) {
-                                const rel = toFetchPaperRel(doneName);
-                                if (!rel) return;
-                                void showProjectFile({
-                                  projectRoot: projectPath,
-                                  path: absoluteResourcePath(projectPath, rel),
-                                  from: "待获取清单",
-                                });
-                              }
-                            }}
-                          >
-                            {displayCitationTitle(item.title)}
-                          </button>
-                          {(() => {
-                            const info = classifiedToFetchMap.byLine.get(item.line);
-                            if (!info || done || skipped) return null;
-                            const tone =
-                              info.tier === "must"
-                                ? "bg-warn-bg text-warn-text"
-                                : info.tier === "recommended"
-                                  ? "bg-inset text-l2"
-                                  : "bg-inset/60 text-l4";
-                            return (
-                              <span
-                                title={info.reason}
-                                className={`shrink-0 rounded-sm px-1 text-micro ${tone}`}
-                              >
-                                {FETCH_TIER_META[info.tier].label}
-                              </span>
-                            );
-                          })()}
-                          {paywallPriorityMatchSet.has(item.line) && (
-                            <span
-                              className="shrink-0 rounded-sm bg-cta-pill px-1 text-micro font-medium text-cta-pill-text"
-                              title={paywallPriority?.label || "本步骤点名优先补齐全文"}
-                            >
-                              本步优先
-                            </span>
-                          )}
-                          {item.addedOn && (
-                            <span
-                              className="shrink-0 rounded-sm bg-raised px-1 text-micro text-l3"
-                              title={`${item.addedOn} 这一轮新加进待获取的（编号接在上一版后面）`}
-                            >
-                              新加 {item.addedOn.slice(5)}
-                            </span>
-                          )}
-                          <JournalPills metric={paywallMetrics.get(item.line)} />
-                          {done ? (
-                            <span
-                              className={`shrink-0 text-micro ${doneName ? "text-done" : "text-l4"}`}
-                              title={doneName ? `点标题打开 papers/${doneName}` : undefined}
-                            >
-                              {doneName ? "✓ 已存" : "✓ 已勾"}
-                            </span>
-                          ) : skipped ? (
-                            <span className="flex shrink-0 items-center gap-1">
-                              <span
-                                className="rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l4"
-                                title="已跳过下载，保留仅摘要，不计入缺全文"
-                              >
-                                仅摘要
-                              </span>
-                              {!item.skipped && (
-                                <button
-                                  type="button"
-                                  className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 hover:bg-hover hover:text-l1"
-                                  title="恢复到待获取清单"
-                                  onClick={() => toggleSkipToFetchItem(item)}
-                                >
-                                  恢复
-                                </button>
-                              )}
-                            </span>
-                          ) : (
-                            <span className="flex shrink-0 items-center gap-0.5">
-                              {doi && (
-                                <button
-                                  type="button"
-                                  className="inline-flex h-5 items-center gap-0.5 rounded px-1 text-micro text-l4 opacity-0 transition-opacity hover:bg-hover hover:text-l1 group-hover/fetch:opacity-100 focus-visible:opacity-100"
-                                  title={`复制 DOI：${doi}`}
-                                  onClick={() =>
-                                    void navigator.clipboard
-                                      .writeText(doi)
-                                      .then(() => toast(`已复制 DOI：${doi}`, "info"))
-                                  }
-                                >
-                                  <Copy size={10} strokeWidth={1.8} aria-hidden="true" />
-                                  <span>DOI</span>
-                                </button>
-                              )}
-                              {item.url && (
-                                <PublisherOpenButton
-                                  url={item.url}
-                                  title={item.title}
-                                  projectPath={projectPath}
-                                  onOpened={() => focusToFetchLine(item.line)}
-                                  onError={(message) => setBrowserOpenErr(message || null)}
-                                />
-                              )}
-                              <button
-                                type="button"
-                                className={`${ghostActionClass} shrink-0`}
-                                disabled={st?.status === "busy"}
-                                title="选一个已下载的 PDF，按本行标题复制进 papers/（文件名随意）"
-                                onClick={() => void attachToFetchItem(item)}
-                              >
-                                {st?.status === "busy" ? "关联中…" : "关联"}
-                              </button>
-                              <button
-                                type="button"
-                                className="inline-flex h-5 items-center rounded px-1 text-micro text-l4 opacity-0 transition-opacity hover:bg-hover hover:text-l1 group-hover/fetch:opacity-100 focus-visible:opacity-100"
-                                title="下不动或不需要全文时跳过，保留仅摘要，不计入缺全文（随时可恢复）"
-                                onClick={() => toggleSkipToFetchItem(item)}
-                              >
-                                跳过
-                              </button>
-                            </span>
-                          )}
-                          {!done && st?.status === "ok" && (
-                            <span className="shrink-0 text-micro text-done" title={st.note}>
-                              ✓ 已存
-                            </span>
-                          )}
-                          {!done && st?.status === "error" && (
-                            <span className="max-w-[12rem] shrink-0 truncate text-micro text-err-text" title={st.note ?? ""}>
-                              {st.note}
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </>
-            ) : (
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-micro leading-5 text-l3">
-                {paywallList.text}
-              </pre>
-            )}
-          </>
-        )}
-        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void openPapersDir()}
-            title="打开课题的 papers/。PDF 在这里；要挂附件，拖到 Zotero 或 EndNote 里对应的那条文献上"
-            className={`${ghostActionClass} shrink-0`}
-          >
-            打开 papers/
-          </button>
-          <span className="text-micro text-l4">
-            提示：下载好的 PDF 可直接拖进这里，自动按 DOI / 标题匹配进 papers/
-          </span>
-        </div>
-      </div>
-    );
-  }
 
   function renderNode(node: StepFlowNode, dense = false) {
     const isCurrent = node.key === flow.currentKey;
@@ -5155,8 +3824,8 @@ export default function StepFlow({
             roots={stepRoots}
             live={runStatus === "active"}
             rel="papers/included.json"
-            line={(text) => searchCountLineWithFiles(projectPath, text)}
-            refreshKey={`${ledgerRefreshKey}|${Object.keys(toFetchDone).length}|${toFetchSkipped.size}`}
+            line={(text) => searchCountLineWithFiles(projectPath, text, stepRoots)}
+            refreshKey={`${ledgerRefreshKey}|${Object.keys(toFetchDone).length}|${paywallSkippedCount}`}
             onChange={setAgentProgress}
           />
         )}
@@ -6085,7 +4754,7 @@ export default function StepFlow({
                   {/* 学校访问跟在清单标题右侧（2026-11-08 按设置里的访问方式：校外访问链接给登录按钮，CARSI 给一句指路，校园网不加东西） */}
                   {paywallListOpen && !humanOnly && (
                     <span className="ml-auto inline-flex flex-wrap items-center gap-2">
-                      {renderInstAccessButtons()}
+                      <PaywallInstAccessButtons controller={paywall} />
                       <button
                         type="button"
                         onClick={openPaywallModal}
@@ -6098,7 +4767,9 @@ export default function StepFlow({
                     </span>
                   )}
                   </div>
-                  {paywallListOpen && !humanOnly && renderPaywallListBody(false)}
+                  {paywallListOpen && !humanOnly && (
+                    <PaywallListBody controller={paywall} inModal={false} />
+                  )}
                 </div>
               )}
             </div>
@@ -6353,211 +5024,56 @@ export default function StepFlow({
         />
       )}
       {error && <InlineNotice tone="err" size="micro" className="mt-1 pl-1" onDismiss={clearError}>{error}</InlineNotice>}
-      {/* TASK.md 就地编辑弹层：不跳终端页。背景点击在有未保存改动时会先确认 */}
-      {draftEdit && (
-        <div
-          className="ccode-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => void closeDraftInline()}
-        >
-          <div
-            className="ccode-float-surface flex h-[70vh] w-full max-w-2xl flex-col rounded-md border border-field p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-3 flex shrink-0 items-baseline gap-2">
-              <h2 className="shrink-0 text-base font-semibold text-l1">
-                TASK.md：{step.name}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setDraftPreview((v) => !v)}
-                title={
-                  draftPreview ? "回到编辑" : "看渲染后的排版（长文档好读）"
-                }
-                className="ml-auto shrink-0 self-center rounded-sm border border-field px-1.5 py-0.5 text-xs text-l3 hover:bg-hover hover:text-l1"
-              >
-                {draftPreview ? "编辑" : "预览"}
-              </button>
-            </div>
-            {draftPreview ? (
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border border-field bg-canvas">
-                <div
-                  ref={draftHtmlRef}
-                  className="md-body px-4 py-3"
-                  dangerouslySetInnerHTML={{ __html: draftHtml }}
-                />
-              </div>
-            ) : (
-              <textarea
-                value={draftEdit.text}
-                onChange={(e) =>
-                  setDraftEdit((s) => (s ? { ...s, text: e.target.value } : s))
-                }
-                spellCheck={false}
-                className="min-h-0 flex-1 resize-none rounded-md border border-field bg-canvas p-3 font-mono text-xs leading-5 text-l2 outline-none focus:border-cta-bd"
-              />
-            )}
-            <p className="mt-2 shrink-0 text-micro text-l4">
-              {runStatus !== "pending"
-                ? "注意：这一步已开工，此处保存只更新下次重开用的任务书草稿，正在运行的工作区看不到；要让当前这一轮 AI 调整做法，请点「回到对话」或评审里的「退回修改」。"
-                : draftEdit.fromTemplate
-                  ? "当前是模板默认拼装，还没改过；保存后开工就以这份为准。"
-                  : "开工时这份内容将落成工作区的 TASK.md（项目规则、文献来源、项目知识等动态小节会自动同步）。"}
-            </p>
-            <div className="mt-3 flex shrink-0 items-center gap-2">
-              {!draftEdit.fromTemplate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftEdit(null);
-                    openDraft();
-                  }}
-                  title="改用终端页打开（要看改动对比或用编辑器时）"
-                  className="rounded-sm px-2 py-1.5 text-micro text-l4 hover:bg-hover hover:text-l2"
-                >
-                  在终端里打开
-                </button>
-              )}
-              {draftEdit.error && (
-                <span className="min-w-0 flex-1 truncate text-micro text-err-text">
-                  {draftEdit.error}
-                </span>
-              )}
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void closeDraftInline()}
-                  className={secondaryActionClass}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    draftEdit.saving || draftEdit.text === draftEdit.origin
-                  }
-                  onClick={() => void saveDraftInline()}
-                  title={
-                    draftEdit.text === draftEdit.origin
-                      ? "没有改动"
-                      : "保存为开工用的 TASK.md 内容"
-                  }
-                  className={primaryActionClass}
-                >
-                  {draftEdit.saving ? "保存中…" : "保存"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <TaskDraftInlineModal
+        open={draftModalOpen}
+        projectPath={projectPath}
+        stepName={step.name}
+        runStatus={runStatus}
+        draftHasBody={draftHasBody}
+        onLoadTaskMd={onLoadTaskMd}
+        onDraftChanged={onDraftChanged}
+        onOpenInTerminal={openDraft}
+        onClose={() => setDraftModalOpen(false)}
+      />
+      <PendingConfirmModal
+        open={pendingModalOpen}
+        projectRoot={projectPath}
+        target={{
+          projectRoot: projectPath,
+          stepName: step.name,
+          workspaceName: step.workspaceName,
+          runStatus,
+          dataWs,
+          commitToProject: runStatus === "done",
+          pendingTaskTitle:
+            step.humanTasks?.find((h) => isPendingConfirmTaskTitle(h.title))?.title ?? null,
+        }}
+        refreshKey={`${ledgerRefreshKey}:${pendingModalSyncTick}`}
+        onMeta={setPendingMeta}
+        onOpenPdf={(path) =>
+          void showProjectFile({ projectRoot: projectPath, path, from: "待确认的文献" })
+        }
+        onChanged={() => {
+          onChanged?.();
+          void loadPaywallList();
+        }}
+        onClose={() => {
+          setPendingModalOpen(false);
+          setPendingModalSyncTick((t) => t + 1);
+        }}
+      />
+      <PaywallModal
+        open={paywallModalOpen}
+        projectRoot={projectPath}
+        controller={paywall}
+        showInstAccessInFooter={humanOnly}
+        onClose={() => {
+          setPaywallModalOpen(false);
+        }}
+      />
       {typeof document !== "undefined" &&
         createPortal(
           <>
-            <Modal
-              open={pendingModalOpen}
-              size="xl"
-              overflow="hidden"
-              panelClassName="!max-w-[min(90vw,1080px)] h-[min(86vh,860px)]"
-              contentClassName="flex flex-1 flex-col overflow-hidden"
-              title="文献清单 · 核对待确认篇目"
-              description="支持关键词搜索、快捷筛选、按住 Shift 区间连选、原地看摘要与一键撤销；改动实时写入清单。"
-              onClose={() => {
-                setPendingModalOpen(false);
-                setPendingModalSyncTick((t) => t + 1);
-                useAppStore.getState().setStepListOpenReq(null);
-              }}
-              footer={
-                <>
-                  {pendingMeta.count > 0 && (
-                    <button
-                      type="button"
-                      disabled={pendingMeta.busy}
-                      onClick={() => pendingModalRef.current?.includeAll()}
-                      className={secondaryActionClass}
-                      title={`只把剩余 ${pendingMeta.count} 篇待确认改为纳入（已排除的篇目不受影响）`}
-                    >
-                      {pendingMeta.busy ? "纳入中…" : `纳入其余 ${pendingMeta.count} 篇待确认`}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingModalOpen(false);
-                      setPendingModalSyncTick((t) => t + 1);
-                      useAppStore.getState().setStepListOpenReq(null);
-                    }}
-                    className={primaryActionClass}
-                  >
-                    完成
-                  </button>
-                </>
-              }
-            >
-              {pendingModalOpen && (
-                <PendingConfirmList
-                  ref={pendingModalRef}
-                  fill
-                  onMeta={setPendingMeta}
-                  refreshKey={`${ledgerRefreshKey}:${pendingModalSyncTick}`}
-                  worktreePath={dataWs?.worktreePath}
-                  projectRoot={projectPath}
-                  commitToProject={runStatus === "done"}
-                  onOpenPdf={(path) =>
-                    void showProjectFile({ projectRoot: projectPath, path, from: "待确认的文献" })
-                  }
-                  onChanged={() => {
-                    onChanged?.();
-                    void loadPaywallList();
-                  }}
-                  onCleared={() => {
-                    const title = step.humanTasks?.find((h) => isPendingConfirmTaskTitle(h.title))?.title;
-                    if (title) void checkPendingConfirmIfOpen(title);
-                  }}
-                />
-              )}
-            </Modal>
-            <Modal
-              open={paywallModalOpen}
-              size="xl"
-              overflow="hidden"
-              panelClassName="!max-w-[min(90vw,1080px)] h-[min(86vh,860px)]"
-              contentClassName="flex flex-1 flex-col overflow-hidden"
-              title={
-                paywallList.text
-                  ? `待获取全文清单（还缺 ${missingToFetchCount(paywallList.text, toFetchDone, toFetchSkipped)} 篇）`
-                  : "待获取全文清单"
-              }
-              description="可按影响因子排序、只看未下、跳过不需要全文的篇目、复制 DOI 或直接拖入已下载的 PDF 自动匹配进 papers/。"
-              onClose={() => {
-                setPaywallModalOpen(false);
-                useAppStore.getState().setStepListOpenReq(null);
-              }}
-              footer={
-                <>
-                  {/* 工位里不摊行内清单，学校登录跟着清单进大窗口 */}
-                  {humanOnly && (
-                    <span className="mr-auto inline-flex flex-wrap items-center gap-2">
-                      {renderInstAccessButtons(() => {
-                        setPaywallModalOpen(false);
-                        useAppStore.getState().setStepListOpenReq(null);
-                      })}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaywallModalOpen(false);
-                      useAppStore.getState().setStepListOpenReq(null);
-                    }}
-                    className={primaryActionClass}
-                  >
-                    关闭
-                  </button>
-                </>
-              }
-            >
-              {paywallModalOpen && renderPaywallListBody(true)}
-            </Modal>
             {(() => {
               const activeMeta = decisionModal ? decisionMeta[decisionModal.title] : undefined;
               const modalFiles = activeMeta?.fileList ?? [];

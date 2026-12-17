@@ -3,6 +3,8 @@
 //! 进程监控只保留 Mesa 子孙进程，以及系统输入法进程（ctfmon/TextInputHost）；
 //! 不读取子进程环境变量。命令参数在进入环形缓冲前即做密钥脱敏。
 
+pub mod compact;
+
 #[cfg(windows)]
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -589,6 +591,56 @@ pub async fn export_diagnostics_bundle(frontend: FrontendDiagnosticsDto) -> Resu
     .map_err(|e| format!("导出诊断包任务失败: {e}"))?
 }
 
+#[tauri::command]
+pub async fn preview_compact_diagnostics(
+    frontend: FrontendDiagnosticsDto,
+    excluded_sections: Vec<String>,
+) -> Result<compact::CompactDiagnosticsPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, active) = process_snapshots();
+        let private_titles = compact::collect_known_private_titles();
+        Ok(compact::build_compact_diagnostics_preview_with(
+            &frontend,
+            &feature_flags(),
+            active.len(),
+            &excluded_sections,
+            &private_titles,
+            &[],
+        ))
+    })
+    .await
+    .map_err(|e| format!("生成精简诊断预览失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_compact_diagnostics_bundle(
+    frontend: FrontendDiagnosticsDto,
+    excluded_sections: Vec<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, active) = process_snapshots();
+        let private_titles = compact::collect_known_private_titles();
+        let preview = compact::build_compact_diagnostics_preview_with(
+            &frontend,
+            &feature_flags(),
+            active.len(),
+            &excluded_sections,
+            &private_titles,
+            &[],
+        );
+        let dir = bundle_dir()?;
+        fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
+        let path = dir.join(format!(
+            "{BUNDLE_FILE_PREFIX}compact-{}.zip",
+            now_iso().replace([':', '.'], "-")
+        ));
+        compact::write_compact_bundle(&path, &preview)?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("导出精简诊断包失败: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +707,59 @@ mod tests {
         ] {
             assert!(zip.by_name(name).is_ok(), "缺少 {name}");
         }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn r37_v37b_compact_diagnostics_bundle_eliminates_private_titles_paths_and_keys_and_omits_raw_logs() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("ccode-compact-diag-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ccode-diagnostics-compact-test.zip");
+
+        let fictional_title = "虚构私密课题：非贵金属单原子HER机理未公开稿";
+        let fictional_secret = "sk-proj-FictionalSecretKey9876543210ABCDEF";
+        let frontend = FrontendDiagnosticsDto {
+            user_agent: format!("TestAgent C:\\Users\\secret_researcher\\Desktop\\{fictional_title} {fictional_secret}"),
+            language: "zh-CN".into(),
+            languages: vec!["zh-CN".into()],
+            platform: "Win32 /Users/alice/private_lab/notes.md".into(),
+            device_pixel_ratio: 1.25,
+            screen: json!({"width": 1920, "height": 1080, "cwd": "D:\\HER_Private\\secret"}),
+            webgl: json!({
+                "renderer": format!("ANGLE ({fictional_title} ~/secret/lab {fictional_secret})")
+            }),
+        };
+        let preview = compact::build_compact_diagnostics_preview_with(
+            &frontend,
+            &json!({"theme": "dark", "projectPath": "C:\\Users\\alice\\HER", "note": fictional_title}),
+            2,
+            &["featureFlags".into()],
+            &[fictional_title.into()],
+            &[fictional_secret.into()],
+        );
+        assert!(!preview.includes_raw_logs);
+        assert!(!preview.includes_research_content);
+        assert!(!preview.combined_json.contains(fictional_title), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains("secret_researcher"), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains("/Users/alice"), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains("D:\\HER_Private"), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains("~/secret"), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains(fictional_secret), "{}", preview.combined_json);
+        assert!(!preview.combined_json.contains("\"featureFlags\""), "已剔除段不应进入出站 JSON");
+
+        compact::write_compact_bundle(&path, &preview).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert!(zip.by_name("app-log.json").is_err(), "精简诊断包默认不打包原始日志");
+        assert!(zip.by_name("app-log.txt").is_err());
+        let mut dump = String::new();
+        for idx in 0..zip.len() {
+            let mut f = zip.by_index(idx).unwrap();
+            f.read_to_string(&mut dump).unwrap();
+        }
+        assert!(!dump.contains(fictional_title));
+        assert!(!dump.contains("secret_researcher"));
+        assert!(!dump.contains(fictional_secret));
         fs::remove_dir_all(dir).ok();
     }
 }

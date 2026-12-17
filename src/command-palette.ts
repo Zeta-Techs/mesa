@@ -86,3 +86,55 @@ export function filterCommands(
     })
     .map((x) => x.c);
 }
+
+export interface PaletteViewportBudget {
+  /** 面板顶部留白（px） */
+  topOffsetPx: number;
+  /** 结果列表/主题网格独立滚动区的最大高度（px） */
+  listMaxHeightPx: number;
+  /** 整个命令面板对话框的最大高度（px，确保输入行与底栏在小窗口/高缩放下不被裁出视口） */
+  dialogMaxHeightPx: number;
+}
+
+/**
+ * 按当前工作区可用视口高度与应用缩放比动态计算命令面板高度预算（R29 / M16）。
+ * 兼容 1366×768 / 1920×1080 × 系统缩放 100%/125%/150% × 应用缩放 80%–150% 及最小高度窗口。
+ */
+export function computePaletteViewportBudget(
+  viewportHeightPx: number,
+  uiZoom = 1,
+): PaletteViewportBudget {
+  const safeZoom = Number.isFinite(uiZoom) && uiZoom > 0 ? Math.max(0.8, Math.min(1.5, uiZoom)) : 1;
+  const rawVh = Number.isFinite(viewportHeightPx) && viewportHeightPx > 0 ? viewportHeightPx : 768;
+  const effectiveVh = Math.max(220, Math.floor(rawVh / safeZoom));
+  const topOffsetPx =
+    effectiveVh < 560
+      ? Math.max(10, Math.floor(effectiveVh * 0.035))
+      : Math.min(88, Math.floor(effectiveVh * 0.1));
+  // 固定输入栏（44px）+ 底栏（30px）+ 底部安全余量（14px）
+  const chromeReservePx = 88;
+  const dialogMaxHeightPx = Math.max(180, effectiveVh - topOffsetPx - 12);
+  const availableForList = Math.max(92, dialogMaxHeightPx - (chromeReservePx - 12));
+  const listMaxHeightPx = Math.min(400, availableForList);
+  return {
+    topOffsetPx,
+    listMaxHeightPx,
+    dialogMaxHeightPx,
+  };
+}
+
+/**
+ * 模态对话框内的 Tab / Shift+Tab 焦点循环索引计算（与 Modal.tsx 口径一致，纯函数便于单测）。
+ * 返回需要跳转到的元素下标；若无需拦截（非首尾越界）则返回 null。
+ */
+export function cycleModalFocusIndex(
+  count: number,
+  activeIndex: number,
+  shiftKey: boolean,
+): number | null {
+  if (count <= 0) return null;
+  if (activeIndex < 0) return shiftKey ? count - 1 : 0;
+  if (shiftKey && activeIndex === 0) return count - 1;
+  if (!shiftKey && activeIndex === count - 1) return 0;
+  return null;
+}

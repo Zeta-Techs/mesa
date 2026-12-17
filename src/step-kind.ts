@@ -12,6 +12,10 @@ function hasArtifact(step: { expectedArtifacts?: readonly string[] }, rel: strin
   return (step.expectedArtifacts ?? []).some((a) => a.replace(/\\/g, "/").replace(/^\.\//, "") === rel);
 }
 
+export function isReviewSubmissionStep(step: { skills?: readonly string[]; expectedArtifacts?: readonly string[] }): boolean {
+  return Boolean(step.skills?.includes("review-writing") && hasArtifact(step, "manuscript/review-final.md"));
+}
+
 /** 顺序有讲究：先认文献两步，再按专属产物认（交 outline.md 的综述大纲、交运行清单的实验、交 design.md 的设计），最后按技能认 */
 export function stepKind(
   step: { skills?: readonly string[]; expectedArtifacts?: readonly string[] },

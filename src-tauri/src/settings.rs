@@ -930,7 +930,7 @@ fn detect_outbound_proxy_inner() -> Result<Vec<OutboundProxyCandidateDto>, Strin
     Ok(out)
 }
 
-fn settings_path() -> Result<PathBuf, String> {
+pub(crate) fn settings_path() -> Result<PathBuf, String> {
     Ok(crate::dirs::config_dir()
         .ok_or("无法确定平台配置目录")?
         .join("ccode")
@@ -938,7 +938,7 @@ fn settings_path() -> Result<PathBuf, String> {
 }
 
 /// 缺失用默认；损坏/不可读必须保留原件，禁止下一次保存静默重置。
-fn read_checked(path: &Path) -> Result<AppSettingsDto, String> {
+pub(crate) fn read_checked(path: &Path) -> Result<AppSettingsDto, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| {
             format!(
@@ -960,7 +960,7 @@ fn read_from(path: &Path) -> AppSettingsDto {
     }
 }
 
-fn write_to(path: &Path, settings: &AppSettingsDto) -> Result<(), String> {
+pub(crate) fn write_to(path: &Path, settings: &AppSettingsDto) -> Result<(), String> {
     read_checked(path)?;
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     let res = crate::profiles::atomic_write(path, &text);
@@ -1198,6 +1198,24 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
     out
 }
 
+/// 校验每日花费安全上限 patch：
+/// - 0.0 代表显式关闭限额（兼容既有开关关闭语义，存为 None）；
+/// - [0.01, 100_000.0] 保留两位小数；
+/// - 负数、NaN/Inf、超上限或 (0.0, 0.01) 之间会被舍入为 0 的小数一律拒绝，防止输入错误意外解除限额。
+fn validate_daily_spend_guard_usd(limit: f64) -> Result<Option<f64>, String> {
+    if !limit.is_finite() || limit < 0.0 || limit > 100_000.0 {
+        return Err("每日花费安全上限无效：请填写 $0.01 到 $100,000 之间的有效金额，或显式关闭限额开关".into());
+    }
+    if limit == 0.0 {
+        return Ok(None);
+    }
+    let rounded = (limit * 100.0).round() / 100.0;
+    if rounded < 0.01 {
+        return Err("每日花费安全上限最低为 $0.01；如需取消限额请明确关闭开关".into());
+    }
+    Ok(Some(rounded))
+}
+
 /// patch 语义：只覆盖传入的 Some 字段
 fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     if patch.terminal_font_size.is_some() {
@@ -1225,11 +1243,9 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
         cur.rate_usd_cny = patch.rate_usd_cny;
     }
     if let Some(limit) = patch.daily_spend_guard_usd {
-        cur.daily_spend_guard_usd = if limit.is_finite() && limit > 0.0 {
-            Some(limit)
-        } else {
-            None
-        };
+        if let Ok(validated) = validate_daily_spend_guard_usd(limit) {
+            cur.daily_spend_guard_usd = validated;
+        }
     }
     if patch.stop_before_paid_overage.is_some() {
         cur.stop_before_paid_overage = patch.stop_before_paid_overage;
@@ -1464,6 +1480,16 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
 pub(crate) fn clear_profile_refs(id: &str) {
     let Ok(path) = settings_path() else { return };
     clear_profile_refs_at(&path, id);
+}
+
+pub(crate) fn clear_image_gen_gateway_ref(gateway_id: &str) {
+    let Ok(path) = settings_path() else { return };
+    let mut cur = read_from(&path);
+    if cur.image_gen_gateway_id.as_deref() == Some(gateway_id) {
+        cur.image_gen_gateway_id = None;
+        cur.image_gen_model = None;
+        let _ = write_to(&path, &cur);
+    }
 }
 
 /// 同上的路径可注入版（单测用）；失败只记日志不否决删除
@@ -1893,6 +1919,9 @@ pub async fn update_settings(
         let path = settings_path()?;
         if let Some(ref proxy) = patch.outbound_proxy {
             validate_outbound_proxy(proxy)?;
+        }
+        if let Some(limit) = patch.daily_spend_guard_usd {
+            validate_daily_spend_guard_usd(limit)?;
         }
         if let Some(ref env) = patch.shared_env {
             for (k, v) in env {
@@ -3054,340 +3083,85 @@ mod tests {
         );
         assert_eq!(cur.start_page.as_deref(), Some("last-place"));
     }
+
+    #[test]
+    fn daily_spend_guard_validation_protects_existing_limit() {
+        assert_eq!(validate_daily_spend_guard_usd(10.0).unwrap(), Some(10.0));
+        assert_eq!(validate_daily_spend_guard_usd(0.015).unwrap(), Some(0.02));
+        assert_eq!(validate_daily_spend_guard_usd(0.0).unwrap(), None);
+        assert!(validate_daily_spend_guard_usd(-1.0).is_err());
+        assert!(validate_daily_spend_guard_usd(0.001).is_err());
+        assert!(validate_daily_spend_guard_usd(f64::NAN).is_err());
+        assert!(validate_daily_spend_guard_usd(100_000.01).is_err());
+
+        let mut cur = AppSettingsDto {
+            daily_spend_guard_usd: Some(10.0),
+            ..Default::default()
+        };
+        // 非法负数与会被舍入成 0 的正小数不得抹掉既有上限
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(-1.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, Some(10.0));
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(0.001),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, Some(10.0));
+        // 仅明确传 0.0（开关关闭）才解除限额
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                daily_spend_guard_usd: Some(0.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.daily_spend_guard_usd, None);
+    }
 }
 
-/// 应用数据占用（设置页「数据与存储」）：用户此前完全不知道 Mesa 在硬盘上占了多少、存在哪。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StorageEntryDto {
-    /// 展示名（app.db / 技能库 / 会话快照 …）
-    pub label: String,
-    /// 绝对路径（前端只展示与「打开目录」，不参与任何写操作）
-    pub path: String,
-    pub bytes: u64,
-    pub exists: bool,
-    /// 可清理（快照与备份是可再生/可丢的；profiles/keys/app.db 一律 false）
-    pub clearable: bool,
-    /// 清理用的条目键（= 配置目录下的相对名；工作副本两项为 `~worktrees` / `~workspaces`，不可清理）
-    pub id: String,
-    /// 目录太大、统计达到条目上限提前收手：bytes 是下限，前端显示「≥」
-    pub approx: bool,
-    /// 归属：config = Mesa 配置目录；home = 当前家目录（默认 ~/ccode）下的工作副本；
-    /// home-old = 换位置前遗留在旧家目录里的工作副本
-    pub root: String,
-}
-
-/// 可清理条目白名单（clear_storage_entry 只认这里的相对名，防前端传任意路径）。
-/// 2026-10-17 逐项核对，2026-12-07 补齐安全维护缓存项：
-/// - snapshots：pin 会话备份（清前明确提示）
-/// - tmp：剪贴板/随手抓屏图片与预览临时缓存（可安全释放）
-/// - checkpoints：对话回退检查点（清后不影响真实项目文件与会话记录）
-/// - aside-threads：侧边对话持久化记录（清后不影响主对话）
-/// - backups 里有「恢复初始状态」要用的首次写入前原样（永久保留），绝不放进白名单
-/// - catalogs 被 Codex「设为全局默认」写进了 ~/.codex/config.toml，绝不放进白名单
-const CLEARABLE_STORAGE: [&str; 4] = ["snapshots", "tmp", "checkpoints", "aside-threads"];
-
-/// 递归求目录大小；单个条目读失败按 0 计（宁可少算也不报错——这只是个信息展示）。
-/// 有界：最多下钻 2000 个条目，异常巨大的目录返回已累计值，不卡住设置页。
-fn dir_size(path: &std::path::Path, budget: &mut u32) -> u64 {
-    if *budget == 0 {
-        return 0;
-    }
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if meta.is_file() {
-        *budget = budget.saturating_sub(1);
-        return meta.len();
-    }
-    // 符号链接不跟随（技能分发可能是 symlink，跟随会重复计入甚至成环）
-    if meta.is_symlink() || !meta.is_dir() {
-        return 0;
-    }
-    let Ok(rd) = std::fs::read_dir(path) else {
-        return 0;
-    };
-    let mut total = 0u64;
-    for e in rd.flatten() {
-        if *budget == 0 {
-            break;
-        }
-        total = total.saturating_add(dir_size(&e.path(), budget));
-    }
-    total
-}
+mod storage;
+pub use storage::{OrphanWorktreeDto, StorageClearResultDto, StorageEntryDto};
 
 #[tauri::command]
 pub async fn app_storage_usage() -> Result<Vec<StorageEntryDto>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = crate::dirs::config_dir()
-            .ok_or("无法确定平台配置目录")?
-            .join("ccode");
-        // (展示名, 相对名, 可清理)
-        let items: [(&str, &str, bool); 10] = [
-            ("会话索引与用量（app.db）", "app.db", false),
-            ("配置（profiles.json）", "profiles.json", false),
-            ("技能库", "skills", false),
-            ("会话快照（pin 保留的）", "snapshots", true),
-            ("临时截图与预览缓存", "tmp", true),
-            ("对话回退检查点", "checkpoints", true),
-            ("侧边对话缓存", "aside-threads", true),
-            ("配置改写备份", "backups", false),
-            ("Codex 模型目录", "catalogs", false),
-            ("定时冻结证据与恢复备份", "watch-reviews", false),
-        ];
-        let mut out = Vec::new();
-        for (label, rel, clearable) in items {
-            out.push(storage_entry(label, root.join(rel), rel, clearable, "config"));
-        }
-        // 工作副本（2026-10-17 补列）：往往才是大头，此前用户完全看不到。
-        // 不可在这里清——里面是正在用的工作树，删了会把进行中的目标弄坏，走项目页的归档/删除。
-        // 家目录可被用户换位置（2026-10-18）：当前根列 home，换走后仍留着旧树的位置列 home-old，
-        // 让人看得见 C 盘上还剩什么
-        let homes = crate::ccode_home::all_roots();
-        for (idx, home_root) in homes.iter().enumerate() {
-            let (root, tag) = if idx == 0 { ("home", "") } else { ("home-old", "old-") };
-            if idx > 0 && !home_root.exists() {
-                continue;
-            }
-            for (label, dir) in [
-                ("编程工作树", "worktrees"),
-                ("科研工作副本", "workspaces"),
-                ("定时隔离树", "watch-worktrees"),
-            ] {
-                let path = home_root.join(dir);
-                if idx > 0 && !path.exists() {
-                    continue;
-                }
-                out.push(storage_entry(
-                    label,
-                    path,
-                    &format!("~{tag}{dir}"),
-                    false,
-                    root,
-                ));
-            }
-        }
-        Ok(out)
-    })
-    .await
-    .map_err(|e| format!("统计应用数据占用失败: {e}"))?
+    tauri::async_runtime::spawn_blocking(storage::app_storage_usage_sync)
+        .await
+        .map_err(|e| format!("统计应用数据占用失败: {e}"))?
 }
 
-fn storage_entry(
-    label: &str,
-    path: std::path::PathBuf,
-    id: &str,
-    clearable: bool,
-    root: &str,
-) -> StorageEntryDto {
-    let exists = path.exists();
-    let mut budget = 20_000u32;
-    let bytes = if exists { dir_size(&path, &mut budget) } else { 0 };
-    StorageEntryDto {
-        label: label.to_string(),
-        path: path.to_string_lossy().to_string(),
-        bytes,
-        exists,
-        clearable,
-        id: id.to_string(),
-        approx: exists && budget == 0,
-        root: root.to_string(),
-    }
-}
-
-/// 清理一项可清理的应用数据（设置页「数据与存储」）：整目录移进系统回收站（可拖回），
-/// 再建回空目录——各写手按需 create_dir_all，空目录只是让「定位」仍有地方可去。
-/// 只认 CLEARABLE_STORAGE 白名单里的相对名，前端传不了任意路径
 #[tauri::command]
-pub async fn clear_storage_entry(id: String) -> Result<(), String> {
+pub async fn clear_storage_entry(
+    id: String,
+    protected_paths: Option<Vec<String>>,
+) -> Result<StorageClearResultDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !CLEARABLE_STORAGE.contains(&id.as_str()) {
-            return Err(format!("这一项不能在这里清理：{id}"));
-        }
-        let path = crate::dirs::config_dir()
-            .ok_or("无法确定平台配置目录")?
-            .join("ccode")
-            .join(&id);
-        if !path.exists() {
-            return Ok(());
-        }
-        crate::projects::trash_delete_retry(&path, "应用数据目录")?;
-        std::fs::create_dir_all(&path).map_err(|e| format!("清理后重建空目录失败: {e}"))?;
-        Ok(())
+        storage::clear_storage_entry_sync(&id, protected_paths)
     })
     .await
     .map_err(|e| format!("清理应用数据失败: {e}"))?
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct OrphanWorktreeDto {
-    pub path: String,
-    pub label: String,
-    pub bytes: u64,
-    pub approx: bool,
-    pub reason: String,
-}
-
-/// 严格判定一个目录是否为「已失效的孤儿 git worktree」：
-/// 仅当目录下存在 `.git` 普通文件、内容含 `gitdir: <目标>` 且目标 `.git/worktrees/<name>` 已不存在时才返回 Some(原因)，
-/// 绝不误判仍在使用的工作树、普通项目或非 Git 目录。
-fn orphan_worktree_reason(dir: &std::path::Path) -> Option<String> {
-    let dot_git = dir.join(".git");
-    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let content = std::fs::read_to_string(&dot_git).ok()?;
-    let first = content.lines().next()?.trim();
-    let target_raw = first.strip_prefix("gitdir:")?.trim();
-    if target_raw.is_empty() {
-        return None;
-    }
-    let target = if std::path::Path::new(target_raw).is_absolute() {
-        std::path::PathBuf::from(target_raw)
-    } else {
-        dir.join(target_raw)
-    };
-    if target.exists() {
-        return None;
-    }
-    Some("原仓库或工作树元数据已不存在".to_string())
-}
-
-fn scan_orphan_worktrees_in(roots: &[std::path::PathBuf]) -> Vec<OrphanWorktreeDto> {
-    let mut found = Vec::new();
-    for home_root in roots {
-        for sub in ["worktrees", "watch-worktrees"] {
-            let base = home_root.join(sub);
-            let Ok(repos) = std::fs::read_dir(&base) else {
-                continue;
-            };
-            for repo_entry in repos.flatten() {
-                let repo_dir = repo_entry.path();
-                if !repo_dir.is_dir() {
-                    continue;
-                }
-                let Ok(wts) = std::fs::read_dir(&repo_dir) else {
-                    continue;
-                };
-                for wt_entry in wts.flatten() {
-                    let wt_dir = wt_entry.path();
-                    if !wt_dir.is_dir() {
-                        continue;
-                    }
-                    let Some(reason) = orphan_worktree_reason(&wt_dir) else {
-                        continue;
-                    };
-                    let mut budget = 10_000u32;
-                    let bytes = dir_size(&wt_dir, &mut budget);
-                    let repo_name = repo_dir
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("");
-                    let wt_name = wt_dir
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("");
-                    let label = if repo_name.is_empty() {
-                        wt_name.to_string()
-                    } else {
-                        format!("{repo_name}/{wt_name}")
-                    };
-                    found.push(OrphanWorktreeDto {
-                        path: wt_dir.to_string_lossy().to_string(),
-                        label,
-                        bytes,
-                        approx: budget == 0,
-                        reason,
-                    });
-                }
-            }
-        }
-    }
-    found.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.label.cmp(&b.label)));
-    found
-}
-
-/// 扫描 Mesa 隔离目录下的失效孤儿工作树（只读）
 #[tauri::command]
 pub async fn scan_orphan_worktrees() -> Result<Vec<OrphanWorktreeDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let roots = crate::ccode_home::all_roots();
-        Ok(scan_orphan_worktrees_in(&roots))
+        Ok(storage::scan_orphan_worktrees_in(&roots))
     })
     .await
     .map_err(|e| format!("扫描失效工作树失败: {e}"))?
 }
 
-/// 将用户确认的失效孤儿工作树移入系统回收站（再次校验归属目录与孤儿条件）
 #[tauri::command]
 pub async fn prune_orphan_worktrees(paths: Vec<String>) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let roots = crate::ccode_home::all_roots();
-        let allowed_bases: Vec<std::path::PathBuf> = roots
-            .iter()
-            .flat_map(|r| [r.join("worktrees"), r.join("watch-worktrees")])
-            .collect();
-        let mut removed = 0usize;
-        for raw in paths {
-            let p = std::path::PathBuf::from(raw.trim());
-            if !p.is_dir() {
-                continue;
-            }
-            let in_allowed = allowed_bases
-                .iter()
-                .any(|base| crate::paths::path_within_path(&p, base));
-            if !in_allowed {
-                return Err(format!("拒绝清理隔离目录之外的路径：{}", p.display()));
-            }
-            if orphan_worktree_reason(&p).is_none() {
-                continue;
-            }
-            crate::projects::trash_delete_retry(&p, "失效工作树")?;
-            removed += 1;
-        }
-        Ok(removed)
-    })
-    .await
-    .map_err(|e| format!("清理失效工作树失败: {e}"))?
-}
-
-#[cfg(test)]
-mod maintenance_tests {
-    use super::*;
-
-    #[test]
-    fn orphan_worktree_scanner_only_flags_dangling_gitdir() {
-        let root = std::env::temp_dir().join(format!("ccode-orphan-wt-{}", uuid::Uuid::new_v4()));
-        let alive_meta = root.join("real-repo/.git/worktrees/wt-alive");
-        std::fs::create_dir_all(&alive_meta).unwrap();
-
-        let wt_alive = root.join("ccode/worktrees/demo/wt-alive");
-        std::fs::create_dir_all(&wt_alive).unwrap();
-        std::fs::write(
-            wt_alive.join(".git"),
-            format!("gitdir: {}\n", alive_meta.display()),
-        )
-        .unwrap();
-
-        let wt_dead = root.join("ccode/worktrees/demo/wt-dead");
-        std::fs::create_dir_all(&wt_dead).unwrap();
-        std::fs::write(wt_dead.join("note.txt"), "hello world").unwrap();
-        std::fs::write(
-            wt_dead.join(".git"),
-            format!("gitdir: {}\n", root.join("deleted-repo/.git/worktrees/wt-dead").display()),
-        )
-        .unwrap();
-
-        let regular = root.join("ccode/worktrees/demo/not-git");
-        std::fs::create_dir_all(&regular).unwrap();
-
-        let hits = scan_orphan_worktrees_in(&[root.join("ccode")]);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].label, "demo/wt-dead");
-        assert!(hits[0].bytes > 0);
-        let _ = std::fs::remove_dir_all(&root);
-    }
+    tauri::async_runtime::spawn_blocking(move || storage::prune_orphan_worktrees_sync(paths))
+        .await
+        .map_err(|e| format!("清理失效工作树失败: {e}"))?
 }

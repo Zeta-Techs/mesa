@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { conflictingTemplateSteps, renameConflictingSteps } from "../src/pipeline-append.ts";
+import {
+  conflictingTemplateSteps,
+  isTemplateAlreadyApplied,
+  renameConflictingSteps,
+} from "../src/pipeline-append.ts";
+import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "../src/pipeline-presets.ts";
+import { DEFAULT_RESEARCH_TOOLS, withResearchTools } from "../src/research-tools.ts";
 import type { ProjectStepDto } from "../src/types.ts";
 
 function mkStep(name: string, expectedArtifacts: string[]): ProjectStepDto {
@@ -39,4 +45,27 @@ test("同名步骤交付相容（新步产物被旧步覆盖）直接复用，�
     /\.expected_artifacts[\s\S]{0,120}!previous\.expected_artifacts\.contains\(path\)/,
     "projects.rs 追加同名步骤相容性判定应保持 expected_artifacts 包含口径",
   );
+});
+
+test("isTemplateAlreadyApplied 识别已套用的同模板（含不同工具/文献来源适配后产物差异），放行跨模板追加与新返修轮次", () => {
+  const review = PIPELINE_TEMPLATES.find((t) => t.id === "review")!;
+  const paper = PIPELINE_TEMPLATES.find((t) => t.id === "research-paper")!;
+  const submission = PIPELINE_TEMPLATES.find((t) => t.id === "submission-rebuttal")!;
+
+  const zoteroReviewSteps = review.steps.map((s) =>
+    withResearchTools(s, DEFAULT_RESEARCH_TOOLS, "artifacts", "zotero"),
+  );
+  assert.equal(isTemplateAlreadyApplied([], review.steps), false);
+  assert.equal(isTemplateAlreadyApplied(review.steps, zoteroReviewSteps), true);
+  assert.equal(isTemplateAlreadyApplied(zoteroReviewSteps, review.steps), true);
+  // 已有科研论文项目追加「投稿与返修」不应误判为已套用
+  assert.equal(
+    isTemplateAlreadyApplied(paper.steps, pipelineStepsForTemplate(submission, "initial", 1)),
+    false,
+  );
+  // 返修第 1 轮已套用时拦截重复第 1 轮，但放行第 2 轮
+  const r1 = pipelineStepsForTemplate(submission, "revision", 1);
+  const r2 = pipelineStepsForTemplate(submission, "revision", 2);
+  assert.equal(isTemplateAlreadyApplied(r1, r1), true);
+  assert.equal(isTemplateAlreadyApplied(r1, r2), false);
 });

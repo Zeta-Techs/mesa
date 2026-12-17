@@ -7,6 +7,7 @@
  */
 import type { CheckItem } from "./research-checks.ts";
 import { normSep, samePath } from "./path-utils.ts";
+import type { SignoffTargetLock } from "./review-lock.ts";
 
 export interface UncoveredFileDto {
   path: string;
@@ -77,52 +78,20 @@ export interface CandidateReceiptDto {
   verifiedAt: string;
 }
 
-/** 签字台锁定对象：打开即固化，切换聊天焦点栏不得漂移目标 */
-export interface SignoffTargetLock {
-  readonly projectRoot: string;
-  readonly stepName: string;
-  readonly dataWsId: string | null;
-  readonly dataWsPath: string | null;
-  readonly versionId: string;
-  readonly candidateId: string | null;
-  readonly saved: boolean;
-  readonly lockedAt: number;
-}
-
-export function createSignoffTargetLock(opts: {
-  projectRoot: string;
-  stepName: string;
-  dataWsId?: string | null;
-  dataWsPath?: string | null;
-  versionId?: string | null;
-  candidateId?: string | null;
-  saved?: boolean;
-  nowMs?: number;
-}): SignoffTargetLock {
-  return Object.freeze({
-    projectRoot: opts.projectRoot,
-    stepName: opts.stepName,
-    dataWsId: opts.dataWsId?.trim() || null,
-    dataWsPath: opts.dataWsPath?.trim() || null,
-    versionId: opts.versionId?.trim() || "head",
-    candidateId: opts.candidateId?.trim() || null,
-    saved: Boolean(opts.saved),
-    lockedAt: opts.nowMs ?? Date.now(),
-  });
-}
-
-/** 用最新核验产出的权威候选指纹更新锁定对象（仅绑定同一项目与步骤，绝不改写 dataWs / projectRoot） */
-export function bindCandidateToLock(
-  lock: SignoffTargetLock,
-  candidateId: string,
-  versionId?: string | null,
-): SignoffTargetLock {
-  return Object.freeze({
-    ...lock,
-    candidateId: candidateId.trim() || lock.candidateId,
-    versionId: versionId?.trim() || lock.versionId,
-  });
-}
+export {
+  bindCandidateToLock,
+  compareReviewLock,
+  createSignoffTargetLock,
+  extractDeliverableHashes,
+  formatReviewingHeaderTitle,
+  type BindCandidateLockExtras,
+  type CreateSignoffTargetLockOptions,
+  type DeliverableHashSource,
+  type LiveReviewStateProbe,
+  type ReviewDriftKind,
+  type ReviewLockComparison,
+  type SignoffTargetLock,
+} from "./review-lock.ts";
 
 /** R12 核心规则：判断步骤是否已保存进项目（含 runStatus=done、工作区已合并或已归档） */
 export function isStepSavedToRoot(opts: {
@@ -136,6 +105,43 @@ export function isStepSavedToRoot(opts: {
   if (opts.mergedAt && opts.mergedAt.trim().length > 0) return true;
   if (opts.workspaceStatus && opts.workspaceStatus !== "active") return true;
   return false;
+}
+
+/**
+ * 步骤采纳展示四态（T05，验收 A09）：
+ * - 与 `isStepSavedToRoot`（写根护栏）严格分离：`status = "archived"` 且 `mergedAt` 为空时，
+ *   写根仍回落项目根（不往已归档旧副本里写），但展示态必须明确标为「归档未采纳」，绝不当成已完成。
+ */
+export type StepAdoptionDisplayState =
+  | "adopted"
+  | "active_worktree"
+  | "archived_unadopted"
+  | "not_started";
+
+export function deriveStepAdoptionDisplay(opts: {
+  seedComplete?: boolean;
+  runStatus?: string | null;
+  workspaceStatus?: string | null;
+  mergedAt?: string | null;
+}): StepAdoptionDisplayState {
+  if (opts.seedComplete || opts.runStatus === "done") return "adopted";
+  if (opts.mergedAt && opts.mergedAt.trim().length > 0) return "adopted";
+  if (opts.workspaceStatus === "active") return "active_worktree";
+  if (opts.workspaceStatus) return "archived_unadopted";
+  return "not_started";
+}
+
+export function stepAdoptionDisplayLabel(state: StepAdoptionDisplayState): string {
+  switch (state) {
+    case "adopted":
+      return "已采纳";
+    case "active_worktree":
+      return "独立副本进行中";
+    case "archived_unadopted":
+      return "归档未采纳";
+    case "not_started":
+      return "未开始";
+  }
 }
 
 /**

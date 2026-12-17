@@ -1,0 +1,1113 @@
+[
+  {
+    "id": "manual",
+    "input": {
+      "mode": "manual",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "manual",
+      "allowed": false,
+      "paused": true,
+      "code": "manual_requires_user",
+      "message": "当前项目处于手动模式，不主动派发，请由你手动发起",
+      "authorizationSource": null,
+      "remainingCalls": 0,
+      "remainingRounds": 0,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "suggest",
+    "input": {
+      "mode": "suggest",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "suggest",
+      "allowed": false,
+      "paused": true,
+      "code": "suggestion_requires_confirmation",
+      "message": "当前项目处于建议模式，已回到可编辑建议预览，等待你确认",
+      "authorizationSource": null,
+      "remainingCalls": 0,
+      "remainingRounds": 0,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "missing-authorization",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": null,
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "authorization_incomplete",
+      "message": "受限自动缺少完整七要素授权单，已退回建议确认",
+      "authorizationSource": null,
+      "remainingCalls": 0,
+      "remainingRounds": 0,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "first-mixed-round-at-budget",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": true,
+      "paused": false,
+      "code": "bounded_auto_allowed",
+      "message": "授权单 r53-demo 可放行 2 次调用，授权来源：本项目授权，放行后剩余 0 次调用 / 1 轮",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 0,
+      "remainingRounds": 1,
+      "extraExpertCalls": 2,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": [
+        "授权 r53-demo · 本项目授权 · 2 次调用"
+      ]
+    }
+  },
+  {
+    "id": "first-round-all-official-zero",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": true,
+            "quotedUsdPerCall": null
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": true,
+      "paused": false,
+      "code": "bounded_auto_allowed",
+      "message": "授权单 r53-demo 可放行 2 次调用，授权来源：本项目授权，放行后剩余 0 次调用 / 1 轮",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 0,
+      "remainingRounds": 1,
+      "extraExpertCalls": 2,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": [
+        "授权 r53-demo · 本项目授权 · 2 次调用"
+      ]
+    }
+  },
+  {
+    "id": "second-round",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 2,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "round_limit_exceeded",
+      "message": "请求轮次超出授权上限，已暂停并退回建议确认",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 0,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "uncosted-paid-seat",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": null
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "unknown_cost",
+      "message": "存在未报价按量连接：paid-b（gpt），有花费硬上限时整组不自动启动",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [
+        "paid-b（gpt）"
+      ],
+      "activity": []
+    }
+  },
+  {
+    "id": "zero-paid-quote",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "unknown_cost",
+      "message": "存在未报价按量连接：paid-b（gpt），有花费硬上限时整组不自动启动",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [
+        "paid-b（gpt）"
+      ],
+      "activity": []
+    }
+  },
+  {
+    "id": "mixed-after-first-seat",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "paid-b"
+      ],
+      "requestedCalls": 1,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z",
+      "usedCalls": 1,
+      "spentUsd": 0
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": true,
+      "paused": false,
+      "code": "bounded_auto_allowed",
+      "message": "授权单 r53-demo 可放行 1 次调用，授权来源：本项目授权，放行后剩余 0 次调用 / 1 轮",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 0,
+      "remainingRounds": 1,
+      "extraExpertCalls": 1,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": [
+        "授权 r53-demo · 本项目授权 · 1 次调用"
+      ]
+    }
+  },
+  {
+    "id": "mixed-with-prior-spend",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "paid-b"
+      ],
+      "requestedCalls": 1,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z",
+      "usedCalls": 1,
+      "spentUsd": 0.01
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "budget_exceeded",
+      "message": "预计花费将超过授权硬上限，已暂停且不重试计费请求",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 1,
+      "remainingRounds": 1,
+      "extraExpertCalls": 1,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "changed-material-version",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v2"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "material_scope_expanded",
+      "message": "请求材料范围超出授权目录，已暂停自动派发",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "changed-profile",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "another"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "connection_changed",
+      "message": "请求连接与授权固定 profileId 不一致，已暂停且不自动换连接",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "changed-purpose",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "改写稿件",
+      "now": "2026-12-17T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "purpose_changed",
+      "message": "允许用途发生变化，旧授权不再适用，已退回建议确认",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "expires-at-cutoff",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "source",
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "official-a",
+        "paid-b"
+      ],
+      "requestedCalls": 2,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2027-01-01T00:00:00Z"
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "authorization_expired",
+      "message": "授权已到期或无法核验，已暂停自动派发",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 2,
+      "remainingRounds": 1,
+      "extraExpertCalls": 0,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "revoke-in-flight",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "paid-b"
+      ],
+      "requestedCalls": 1,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z",
+      "usedCalls": 1,
+      "revoked": true
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "authorization_revoked",
+      "message": "授权已撤销，已停止尚未发出的派发",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 1,
+      "remainingRounds": 1,
+      "extraExpertCalls": 1,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  },
+  {
+    "id": "stop-in-flight",
+    "input": {
+      "mode": "bounded_auto",
+      "authorization": {
+        "authorizationId": "r53-demo",
+        "selectedSeats": [
+          "source",
+          "reason"
+        ],
+        "connections": [
+          {
+            "seatId": "source",
+            "profileId": "official-a",
+            "agentId": "claude-code",
+            "model": "sonnet",
+            "official": true,
+            "quotedUsdPerCall": null
+          },
+          {
+            "seatId": "reason",
+            "profileId": "paid-b",
+            "agentId": "codex",
+            "model": "gpt",
+            "official": false,
+            "quotedUsdPerCall": 0.25
+          }
+        ],
+        "readableMaterials": [
+          "A.md | 1-4 | sha256-v1",
+          "B.md | 2-5 | sha256-v1"
+        ],
+        "maxCalls": 2,
+        "maxRounds": 1,
+        "budgetUsd": 0.25,
+        "expiresAt": "2027-01-01T00:00:00Z",
+        "allowedPurpose": "核对核心主张",
+        "source": "本项目授权"
+      },
+      "requestedSeats": [
+        "reason"
+      ],
+      "requestedMaterials": [
+        "A.md | 1-4 | sha256-v1",
+        "B.md | 2-5 | sha256-v1"
+      ],
+      "requestedProfileIds": [
+        "paid-b"
+      ],
+      "requestedCalls": 1,
+      "requestedRound": 1,
+      "purpose": "核对核心主张",
+      "now": "2026-12-17T00:00:00Z",
+      "usedCalls": 1,
+      "stopRequested": true
+    },
+    "expected": {
+      "mode": "bounded_auto",
+      "allowed": false,
+      "paused": true,
+      "code": "dispatch_stop_requested",
+      "message": "已请求停止在途派发，未发出的席位不会再启动",
+      "authorizationSource": "本项目授权",
+      "remainingCalls": 1,
+      "remainingRounds": 1,
+      "extraExpertCalls": 1,
+      "formalWrites": 0,
+      "unknownCostConnections": [],
+      "activity": []
+    }
+  }
+]

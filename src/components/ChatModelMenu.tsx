@@ -22,6 +22,7 @@ import { useMenuKeyNav } from "../menu-key-nav";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
 import { connectionModels, readModelHistory } from "../model-history";
 import { nonChatReason } from "../model-kinds";
+import { firstChatModelIndex } from "../chat-model-eligibility";
 import { IS_MAC } from "../hotkeys";
 import { safeLocalGet } from "../settings-storage";
 import { profileQuotaKind } from "../chat-quota";
@@ -48,6 +49,7 @@ import {
 } from "../tab-drag";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { relayAgentRows, relayModeRows, type RelayAgentRow } from "../chat-relay";
+import { evaluateRelayPreflight, normalizePermissionTier } from "../aside-fork-relay";
 import ContextRing from "./ContextRing";
 import type { ContextSnapshot } from "../composer-assist";
 import { effortDepth, effortTone } from "../effort-depth";
@@ -904,7 +906,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   async function handleSwitchRuntimeConnection(targetProfile: Profile) {
     if (!switchConn || runtime?.busy) return;
     const cur = currentModel.trim();
-    const fallback = cur && !targetProfile.models.includes(cur) && targetProfile.models[0] ? targetProfile.models[0] : null;
+    const firstChatIdx = firstChatModelIndex(targetProfile.models);
+    const fallbackChat = firstChatIdx >= 0 ? targetProfile.models[firstChatIdx] : null;
+    const fallback = cur && !targetProfile.models.includes(cur) ? fallbackChat : null;
     const ok = await confirmDialog(
       `换到「${targetProfile.name}」接着这段对话？\n\nMesa 会停下 ${agentLabel}，换成这条连接后接回原来这段对话，聊过的内容不会丢。${
         fallback ? `\n\n这条连接里没有 ${cur}，会改用 ${fallback}。` : ""
@@ -1699,11 +1703,43 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                   </ul>
                 </div>
 
-                {/* 底部星光尘轨区原地翻转为「跨家接力交接舱」 */}
-                <div className="ccode-picker-dock px-2.5 py-2">
-                  {props.relay?.state.blocked && (
-                    <p className="mb-1.5 text-micro leading-4 text-warn-text">{props.relay.state.blocked}</p>
-                  )}
+                {/* 底部星光尘轨区原地翻转为「跨家接力交接舱」（R21 · V21B：明示接手方式、文件范围、权限变化与原会话可读） */}
+                <div className="ccode-picker-dock px-2.5 py-2" data-testid="relay-handoff-dock">
+                  {(() => {
+                    const srcPerm = normalizePermissionTier({
+                      readonly: runtime?.status?.readonly,
+                      permission: launch?.pick.permission,
+                      permissionMode: runtime?.status?.permissionMode ?? launch?.pick.permissionMode ?? null,
+                    });
+                    const tgtPerm = srcPerm === "discuss" ? "discuss" : "ask";
+                    const preflight = evaluateRelayPreflight({
+                      sourceAgentLabel: agentLabel,
+                      targetAgentLabel: activeRelayRow.label,
+                      mode: chosenRelayMode,
+                      cwd: runtime?.status?.cwd ?? null,
+                      sourceBusy: Boolean(props.relay?.state.blocked),
+                      sourcePermission: srcPerm,
+                      targetPermission: tgtPerm,
+                      fileScope: runtime?.status?.cwd ? [runtime.status.cwd] : [],
+                    });
+                    return (
+                      <div className="mb-1.5 space-y-0.5 text-micro leading-4 text-l4">
+                        <p>
+                          {chosenRelayMode === "resume" ? "接回原会话续聊" : "新开交接会话接手"} · 原 {agentLabel} 会话仍可读
+                        </p>
+                        {preflight.permissionWarning && (
+                          <p className="text-warn-text" data-testid="relay-permission-warning">
+                            {preflight.permissionWarning}
+                          </p>
+                        )}
+                        {preflight.writerWarning && (
+                          <p className="text-warn-text" data-testid="relay-writer-warning">
+                            {preflight.writerWarning}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {relayModes.length > 0 && (
                     <div className="mb-2">
                       <div className="inline-flex rounded-md border border-hairline/80 bg-l1/[0.04] p-0.5">

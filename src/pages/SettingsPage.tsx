@@ -25,7 +25,14 @@ import appIconDark from "../assets/app-icon/dark.png";
 import appIconLight from "../assets/app-icon/light.png";
 import { NAV_BOTTOM, NAV_GROUPS } from "../navigation";
 import { NAV_ICONS } from "../navigation-icons";
-import { resolveSettingSection, searchSettings, type SettingSectionId } from "../settings-search.ts";
+import {
+  focusSettingControlInContainer,
+  parseSettingTargetReq,
+  resolveSettingSection,
+  searchSettingControls,
+  searchSettings,
+  type SettingSectionId,
+} from "../settings-search.ts";
 import { PROFILES_PANE_REQ_KEY } from "../profiles-pane";
 import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import type { LogEntryDto as LogEntry } from "../types";
@@ -75,20 +82,10 @@ import {
   selectedAiProfileChoice,
 } from "../ai-profile-choice";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import {
   TERMINAL_FONT_CHOICES,
   isKnownTerminalFont,
 } from "../terminal-font";
-import type { PricingPreviewDto, StorageEntryDto, UnpricedModelDto } from "../types";
-import {
-  emptyPricingRow,
-  parsePricingFile,
-  priceLabel,
-  pricingRowProblem,
-  serializePricingRows,
-  type PricingRow,
-} from "../pricing-rows";
 import { AGENTS } from "../types";
 import { getVersion } from "@tauri-apps/api/app";
 import {
@@ -177,14 +174,10 @@ import {
   type ChatScrollbar,
 } from "../chat-style";
 import { toast } from "../toast";
-import { compact as compactTokens } from "../stats-insight";
-import {
-  reclaimableCacheEntries,
-  storageClearConfirmText,
-  storageSegments,
-  summarizeStorage,
-} from "../settings-storage";
 import InternalSessionsCard from "../components/InternalSessionsCard";
+import SettingsStorageSection, {
+  useSettingsStorage,
+} from "../components/SettingsStorageSection";
 import { collapseCarriageReturns } from "../stream-text";
 import {
   AppIconPicker,
@@ -199,7 +192,6 @@ import {
   NoticesOverlay,
   Row,
   rowActionClass,
-  RowGroup,
   secondaryActionClass,
   SubHeading,
   systemIsDark,
@@ -213,16 +205,16 @@ import {
   TerminalShellRow,
   UninstallRow,
 } from "../components/SettingsHotkeysAndRuntime";
+import {
+  SettingsStatsBudgetSection,
+  useSettingsStatsBudget,
+} from "../components/SettingsStatsBudgetSection";
 
 // 调色板清单单一出处在 ../terminal-palettes（PALETTE_LIST，含亮暗标记）
 function paletteDots(id: string): string[] {
   const p = XTERM_PALETTES[id] ?? XTERM_PALETTES["dark-plus"];
   return PALETTE_PREVIEW_KEYS.map((k) => p[k]);
 }
-
-/** 自定义定价表格的列：前缀 · 币种 · 输入 / 输出 / 缓存读 / 缓存写 · 删除（表头与每行共用） */
-const PRICING_GRID =
-  "grid grid-cols-[minmax(120px,1fr)_6.5rem_repeat(4,4.75rem)_28px] items-center gap-2";
 
 /** 「外部终端」下拉的选项按平台给（navigator.platform 在 WKWebView/Chromium 均可用） */
 const EXTERNAL_TERMINALS: { id: string; label: string }[] = (() => {
@@ -330,29 +322,6 @@ const INSTALLABLE_FONTS: Record<string, string> = {
 /** 与后端 fonts::FontStatusDto / FontInstallDto 对应 */
 type FontStatus = { id: string; family: string; installed: boolean };
 type FontInstallResult = { ok: boolean; output: string };
-
-/** 「本机占用」条形图色阶：取主题令牌，换主题自动跟随；最后一档（灰）给「其他」 */
-const STORAGE_TONES = [
-  "var(--color-cta)",
-  "var(--color-ok-text)",
-  "var(--color-link)",
-  "var(--color-warn-text)",
-  "var(--color-err-text)",
-  "var(--color-l4)",
-];
-
-/** 字节数白话：设置页「数据与存储」用（1 位小数，KB 起跳） */
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
-}
 
 /** 分区清单：顺序即导航顺序。description 是分区标题下那一行，回答「这里管什么」 */
 const SETTING_NAV: {
@@ -502,21 +471,55 @@ export default function SettingsPage({
       /* 私密模式等场景写不进就算了，不影响当次会话 */
     }
   }, [activeSection]);
-  /** 设置页搜索：只筛左侧分区，不做逐行高亮（见 settings-search.ts 的说明） */
+  /** 设置页搜索：同时匹配分区与具体设置控件，选中后展开、滚动并聚焦目标控件（R29 / M14） */
   const [sectionQuery, setSectionQuery] = useState("");
+  const [pendingControlFocus, setPendingControlFocus] = useState<string | null>(null);
+  const preSearchPositionRef = useRef<{ section: SettingSectionId; scrollTop: number } | null>(null);
+  const updateSectionQuery = (next: string) => {
+    if (!sectionQuery.trim() && next.trim()) {
+      preSearchPositionRef.current = {
+        section: activeSection,
+        scrollTop: contentRef.current?.scrollTop ?? 0,
+      };
+    } else if (!next.trim()) {
+      preSearchPositionRef.current = null;
+    }
+    setSectionQuery(next);
+  };
   /** 命中的分区 id（按相关度）。空查询 = 全部。 */
   const matchedSections = useMemo(
     () => searchSettings(sectionQuery).map((hit) => hit.id),
     [sectionQuery],
   );
+  const matchedControls = useMemo(
+    () =>
+      searchSettingControls(sectionQuery, {
+        platform: IS_MAC ? "macos" : IS_WINDOWS ? "windows" : "linux",
+        isDev: import.meta.env?.DEV,
+      }).slice(0, 8),
+    [sectionQuery],
+  );
+  const jumpToSettingControl = (sectionId: SettingSectionId, controlTitle: string | null) => {
+    setActiveSection(sectionId);
+    if (controlTitle) setPendingControlFocus(controlTitle);
+  };
+  const restorePreSearchPosition = () => {
+    const saved = preSearchPositionRef.current;
+    preSearchPositionRef.current = null;
+    setSectionQuery("");
+    if (!saved) return;
+    setActiveSection(saved.section);
+    requestAnimationFrame(() => {
+      if (contentRef.current) contentRef.current.scrollTop = saved.scrollTop;
+    });
+  };
   const contentRef = useRef<HTMLDivElement>(null);
+  const storageState = useSettingsStorage(visible, activeSection === "storage");
   // 数值输入的本地草稿（失焦/回车才提交，避免每击键一次 IPC）
   const [fontSize, setFontSize] = useState("");
   const [fontFamily, setFontFamily] = useState("JetBrains Mono");
   const [customFont, setCustomFont] = useState("");
   const [scrollback, setScrollback] = useState("");
-  const [rate, setRate] = useState("");
-  const [dailySpendGuard, setDailySpendGuard] = useState("");
   const [outboundProxy, setOutboundProxy] = useState("");
   const [sharedEnvText, setSharedEnvText] = useState("");
   const [customDraft, setCustomDraft] = useState<CustomThemeSeeds | null>(null);
@@ -537,40 +540,8 @@ export default function SettingsPage({
   const [proxyCandidates, setProxyCandidates] = useState<
     { url: string; source: string; alive: boolean }[] | null
   >(null);
-  // 自定义定价的表格草稿（与 pricing.json 互转见 pricing-rows.ts，后端 pricing.rs 同口径校验）
-  const [pricingRows, setPricingRows] = useState<PricingRow[]>([]);
-  // 文件里已有的 _rate 原样保留（汇率主入口是上方「汇率」设置项，这里只为了不丢数据）
-  const [pricingRateExtra, setPricingRateExtra] = useState<number | null>(null);
-  const [pricingDirty, setPricingDirty] = useState(false);
   // 未提交草稿标记（ref 镜像供 effect 内读取）：settings 变化（如切主题）时不覆盖正在编辑的输入框
   const draftDirty = useRef(new Set<string>());
-  const pricingDirtyRef = useRef(false);
-  function markPricingDirty(d: boolean) {
-    pricingDirtyRef.current = d;
-    setPricingDirty(d);
-  }
-  const [savingPricing, setSavingPricing] = useState(false);
-  // 每行「不填时按什么价 · 管到哪些模型」：前缀改了停 300ms 再问后端（同用量页的定价链口径）
-  const [pricingPreview, setPricingPreview] = useState<Record<string, PricingPreviewDto>>({});
-  const pricingPrefixKey = [...new Set(pricingRows.map((r) => r.prefix.trim()).filter(Boolean))].join("\n");
-  useEffect(() => {
-    if (!visible || activeSection !== "stats" || !pricingPrefixKey) return;
-    const timer = setTimeout(() => {
-      invoke<PricingPreviewDto[]>("usage_pricing_preview", { prefixes: pricingPrefixKey.split("\n") })
-        .then((list) => setPricingPreview(Object.fromEntries(list.map((d) => [d.prefix, d]))))
-        .catch(() => {}); // 只是辅助说明，读不到就不显示
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [visible, activeSection, pricingPrefixKey]);
-  // 查不到价格的模型（用量页分区可见时拉一次，保存定价后重拉）
-  const [unpriced, setUnpriced] = useState<UnpricedModelDto[] | null>(null);
-  async function loadUnpriced() {
-    try {
-      setUnpriced(await invoke<UnpricedModelDto[]>("usage_unpriced_models"));
-    } catch {
-      setUnpriced(null); // 只是辅助清单，读不到就不显示，不打断定价编辑
-    }
-  }
   // 诊断日志（进程内环形缓冲，分区展开时拉最近 100 条）
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [diagnosticsExporting, setDiagnosticsExporting] = useState(false);
@@ -613,7 +584,7 @@ export default function SettingsPage({
     }
   }
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || pendingControlFocus) return;
     const el = contentRef.current;
     if (!el) return;
     if (mode === "modal") {
@@ -624,155 +595,17 @@ export default function SettingsPage({
     // 整页模式只在内容顶已滚到吸顶页头底下时才拉回（64px = scroll-mt-16）：窄宽度下分区栏在内容上方，
     // 无条件拉回会一打开就把分区栏滚出视口
     if (el.getBoundingClientRect().top < 64) el.scrollIntoView({ block: "start", inline: "nearest" });
-  }, [activeSection, visible, mode]);
+  }, [activeSection, visible, mode, pendingControlFocus]);
 
-  // 应用数据占用：选中「数据与存储」时读一次（递归求目录大小，不适合常驻轮询）
-  const [storage, setStorage] = useState<StorageEntryDto[] | null>(null);
-  const [storageError, setStorageError] = useState<string | null>(null);
-  const [orphanWorktrees, setOrphanWorktrees] = useState<
-    { path: string; label: string; bytes: number; approx: boolean; reason: string }[] | null
-  >(null);
-  const [pruningOrphans, setPruningOrphans] = useState(false);
-  // 真实用户家目录：工作副本可换到别的盘后，不能再从条目路径反推（会把组头错折成 ~/ccode）
-  const [homeDir, setHomeDir] = useState("");
-  async function loadStorage() {
-    try {
-      void invoke<string>("home_dir").then(setHomeDir).catch(() => {});
-      const [entries, orphans] = await Promise.all([
-        invoke<StorageEntryDto[]>("app_storage_usage"),
-        invoke<{ path: string; label: string; bytes: number; approx: boolean; reason: string }[]>(
-          "scan_orphan_worktrees",
-        ).catch(() => []),
-      ]);
-      setStorage(entries);
-      setOrphanWorktrees(orphans);
-    } catch {
-      setStorage(null);
-      setStorageError("存储占用统计失败，请稍后重试。");
-    }
-  }
   useEffect(() => {
-    if (
-      visible &&
-      activeSection === "storage" &&
-      storage === null
-    ) {
-      setStorageError(null);
-      void loadStorage();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, activeSection]);
-
-  /** 工作副本家目录换位置：选目录 → 说清只管新建的 → 后端校验落盘；path 为 null = 恢复默认 */
-  const [movingRoot, setMovingRoot] = useState(false);
-  async function changeWorkspaceRoot(restoreDefault: boolean) {
-    setError(null);
-    let target: string | null = null;
-    if (!restoreDefault) {
-      const picked = await openDirectory({
-        directory: true,
-        multiple: false,
-        title: "选择存放工作副本的文件夹（Mesa 会在里面建 ccode 目录）",
-      });
-      if (typeof picked !== "string") return;
-      target = picked;
-    }
-    const where = target ? `${target.replace(/[\\/]+$/, "")}${IS_WINDOWS ? "\\" : "/"}ccode` : "~/ccode";
-    const ok = await confirmDialog(
-      `以后新建的工作副本放进 ${where}？\n\n` +
-        "已有的不搬，留在原处照常使用。",
-      { confirmText: target ? "使用这个位置" : "恢复默认", focusCancel: false },
-    );
-    if (!ok) return;
-    setMovingRoot(true);
-    try {
-      const next = await invoke<AppSettings>("set_workspace_root", { path: target });
-      useAppStore.setState({ settings: next });
-      setNotice(target ? `工作副本位置已改为 ${where}` : "工作副本位置已恢复默认");
-      setStorage(null);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`设置工作副本位置失败：${message}`, "error");
-    } finally {
-      setMovingRoot(false);
-    }
-  }
-
-  /** 清理一项可清理的应用数据（后端白名单把关，整目录移回收站）；先确认、后重统计 */
-  const [clearingStorage, setClearingStorage] = useState<string | null>(null);
-  async function clearStorage(entry: StorageEntryDto) {
-    const ok = await confirmDialog(
-      storageClearConfirmText(entry.id, entry.label, formatBytes(entry.bytes)),
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setClearingStorage(entry.id);
-    setError(null);
-    try {
-      await invoke("clear_storage_entry", { id: entry.id });
-      setNotice(`已把「${entry.label}」移到回收站`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`清理失败：${message}`, "error");
-    } finally {
-      setClearingStorage(null);
-    }
-  }
-
-  /** 一键清理零风险缓存项（tmp 截图预览缓存 / checkpoints 回退点 / aside-threads 侧边对话，不含 pin 快照） */
-  async function clearSafeCaches(entries: StorageEntryDto[], totalBytes: number) {
-    if (entries.length === 0 || clearingStorage !== null) return;
-    const names = entries.map((e) => `${e.label}（${formatBytes(e.bytes)}）`).join("、");
-    const ok = await confirmDialog(
-      `一键清理可安全释放的缓存（共 ${formatBytes(totalBytes)}）？\n\n将移入回收站：${names}。\n\n不会改动你的项目文件、主对话历史、pin 快照或配置备份。`,
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setClearingStorage("__bulk__");
-    setError(null);
-    try {
-      for (const e of entries) {
-        await invoke("clear_storage_entry", { id: e.id });
-      }
-      setNotice(`已清理 ${entries.length} 项缓存（约 ${formatBytes(totalBytes)}），可从回收站找回`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`批量清理失败：${message}`, "error");
-    } finally {
-      setClearingStorage(null);
-    }
-  }
-
-  async function pruneOrphans(targets: { path: string; label: string; bytes: number }[]) {
-    if (targets.length === 0 || pruningOrphans) return;
-    const total = targets.reduce((s, x) => s + x.bytes, 0);
-    const ok = await confirmDialog(
-      `将 ${targets.length} 个已失效的孤儿工作树（约 ${formatBytes(total)}）移到系统回收站？\n\n这些目录指向的原仓库或工作树元数据已不存在，移入回收站后仍可手动找回。`,
-      { danger: true, confirmText: "移到回收站", focusCancel: true },
-    );
-    if (!ok) return;
-    setPruningOrphans(true);
-    setError(null);
-    try {
-      const count = await invoke<number>("prune_orphan_worktrees", {
-        paths: targets.map((t) => t.path),
-      });
-      setNotice(`已移走 ${count} 个失效工作树`);
-      await loadStorage();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`清理失效工作树失败：${message}`, "error");
-    } finally {
-      setPruningOrphans(false);
-    }
-  }
+    if (!visible || !pendingControlFocus) return;
+    const targetTitle = pendingControlFocus;
+    const frame = requestAnimationFrame(() => {
+      focusSettingControlInContainer(contentRef.current, targetTitle);
+      setPendingControlFocus(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible, activeSection, pendingControlFocus]);
 
   useEffect(() => {
     if (!visible) return;
@@ -814,26 +647,6 @@ export default function SettingsPage({
     setNoticesOpen(true);
   }
 
-  useEffect(() => {
-    if (!visible || activeSection !== "stats") return;
-    void loadUnpriced();
-    if (pricingDirtyRef.current) return;
-    invoke<string>("read_pricing_file")
-      .then((t) => {
-        try {
-          const { rows, rate } = parsePricingFile(t);
-          setPricingRows(rows);
-          setPricingRateExtra(rate);
-        } catch (e) {
-          setPricingRows([]);
-          setPricingRateExtra(null);
-          setError(`pricing.json 解析失败（${e}），编辑后保存将覆盖原文件`);
-        }
-        markPricingDirty(false);
-      })
-      .catch((e) => setError(String(e)));
-  }, [visible, activeSection]);
-
   // settings 到达后同步草稿（正在编辑、未提交的输入框跳过）
   useEffect(() => {
     if (settings) {
@@ -841,14 +654,6 @@ export default function SettingsPage({
       if (!dirty.has("fontSize"))
         setFontSize(String(settings.terminalFontSize));
       if (!dirty.has("scrollback")) setScrollback(String(settings.scrollback));
-      if (!dirty.has("rate")) setRate(String(settings.rateUsdCny));
-      if (!dirty.has("dailySpendGuard")) {
-        setDailySpendGuard(
-          settings.dailySpendGuardUsd && settings.dailySpendGuardUsd > 0
-            ? String(settings.dailySpendGuardUsd)
-            : "",
-        );
-      }
       if (!dirty.has("outboundProxy"))
         setOutboundProxy(settings.outboundProxy ?? "");
       if (!dirty.has("sharedEnv"))
@@ -1211,25 +1016,14 @@ export default function SettingsPage({
     apply(Math.min(max, Math.max(min, Math.round(n * 100) / 100)));
   }
 
-  async function savePricing() {
-    setSavingPricing(true);
-    setError(null);
-    try {
-      const problem = pricingRows.map(pricingRowProblem).find(Boolean);
-      if (problem) throw new Error(problem);
-      const text = serializePricingRows(pricingRows, pricingRateExtra);
-      await invoke("write_pricing_file", { text });
-      markPricingDirty(false);
-      setNotice("已保存，用量页下次查询生效");
-      void loadUnpriced();
-    } catch (e) {
-      const message = String(e);
-      setError(message);
-      toast(`定价保存失败：${message}`, "error");
-    } finally {
-      setSavingPricing(false);
-    }
-  }
+  const statsBudgetCtrl = useSettingsStatsBudget({
+    visible,
+    active: activeSection === "stats",
+    settings,
+    patch,
+    setError,
+    setNotice,
+  });
 
   async function loadLogs() {
     try {
@@ -1295,12 +1089,15 @@ export default function SettingsPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, activeSection]);
 
-  // 收件箱 dep: 条目等外部请求：选中目标分区（消费后清空请求；兼容旧 "update" → "about"）
+  // 收件箱 dep: 条目与命令面板设置搜索等外部请求：选中目标分区并可选直达具体控件
   useEffect(() => {
     if (!visible || !settingsSectionReq) return;
-    const target = resolveSettingSection(settingsSectionReq);
+    const target = parseSettingTargetReq(settingsSectionReq);
     setSettingsSectionReq(null);
-    if (target) setActiveSection(target);
+    if (target) {
+      setActiveSection(target.sectionId);
+      if (target.controlTitle) setPendingControlFocus(target.controlTitle);
+    }
   }, [visible, settingsSectionReq, setSettingsSectionReq]);
 
   // 有可用更新且用户还停在默认「外观」时切到「更新与关于」分区，避免导航里的更新提示被忽略。
@@ -1381,19 +1178,6 @@ export default function SettingsPage({
     }
   }
 
-  async function openStorageEntry(path: string) {
-    setError(null);
-    try {
-      // 条目既可能是文件也可能是目录；统一在系统文件管理器中定位，
-      // 避免把目录交给默认应用后看起来像按钮无效。
-      await revealItemInDir(path);
-    } catch (e) {
-      const message = `无法打开此位置：${String(e)}`;
-      setError(message);
-      toast(message, "warning");
-    }
-  }
-
   const prefixDraftInvalid =
     Boolean(institutionalPrefix.trim()) &&
     !/^https?:\/\//i.test(institutionalPrefix.trim());
@@ -1455,7 +1239,7 @@ export default function SettingsPage({
 
       <Section id="appearance" active={activeSection}>
         {/* 主题卡：内置十四套按深浅两排成对 →「我的配色」同一网格（另存色卡 + 自定义入口）→ 选中时展开调色条 */}
-        <div className="mb-4">
+        <div data-setting-control="主题与配色" className="mb-4">
           <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
             <h3 className="text-xs font-semibold tracking-wide text-l2">主题与配色</h3>
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-l2">
@@ -2560,305 +2344,11 @@ export default function SettingsPage({
         id="stats"
         active={activeSection}
       >
-        <SubHeading title="费用折算与预算防护" />
-        <Row label="汇率（USD→CNY）" hint="用量页下次查询生效">
-          <input
-            type="number"
-            aria-label="汇率（USD→CNY）"
-            step={0.01}
-            min={0.01}
-            className={`${fieldFixed} w-24`}
-            value={rate}
-            onChange={(e) => {
-              draftDirty.current.add("rate");
-              setRate(e.target.value);
-            }}
-            onBlur={() => {
-              draftDirty.current.delete("rate");
-              commitNumber(
-                rate,
-                0.01,
-                100,
-                (n) => patch({ rateUsdCny: n }),
-                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
-              );
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              draftDirty.current.delete("rate");
-              commitNumber(
-                rate,
-                0.01,
-                100,
-                (n) => patch({ rateUsdCny: n }),
-                () => setRate(String(settings?.rateUsdCny ?? 7.2)),
-              );
-            }}
-          />
-        </Row>
-
-        <Row
-          label="每日花费安全上限（美元）"
-          hint="今日估算 API 花费达到该值后，启动新对话或定时任务前拦下提醒；留空或填 0 表示不限制"
-        >
-          <input
-            type="number"
-            aria-label="每日花费安全上限（美元）"
-            step={0.5}
-            min={0}
-            placeholder="不限"
-            className={`${fieldFixed} w-24`}
-            value={dailySpendGuard}
-            onChange={(e) => {
-              draftDirty.current.add("dailySpendGuard");
-              setDailySpendGuard(e.target.value);
-            }}
-            onBlur={() => {
-              draftDirty.current.delete("dailySpendGuard");
-              const trimmed = dailySpendGuard.trim();
-              if (!trimmed || Number(trimmed) <= 0) {
-                setDailySpendGuard("");
-                void patch({ dailySpendGuardUsd: 0 });
-              } else {
-                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              draftDirty.current.delete("dailySpendGuard");
-              const trimmed = dailySpendGuard.trim();
-              if (!trimmed || Number(trimmed) <= 0) {
-                setDailySpendGuard("");
-                void patch({ dailySpendGuardUsd: 0 });
-              } else {
-                commitNumber(trimmed, 0, 100000, (n) => patch({ dailySpendGuardUsd: n }));
-              }
-            }}
-          />
-        </Row>
-
-        <Row
-          label="撞超额扣费前自动拦截"
-          hint="开启后：检测到官方订阅窗口已满（≥99.5%）或中转钱包余额见底（≤0）时，启动前拦下提醒"
-        >
-          <Toggle
-            label="撞超额扣费前自动拦截"
-            checked={Boolean(settings?.stopBeforePaidOverage)}
-            onChange={(checked) => patch({ stopBeforePaidOverage: checked })}
-          />
-        </Row>
-
-        {/* 自定义定价：表格编辑（每行 = 模型前缀 + 币种 + 输入 / 输出 / 缓存读 / 缓存写），保存时序列化为 pricing.json */}
-        <Card
-          title="自定义定价"
-          hint="按模型名前缀匹配，盖过公共模型库和内置价目；单位：每百万 token"
-          action={
-            (pricingDirty || savingPricing) && (
-              <button
-                onClick={savePricing}
-                disabled={savingPricing}
-                className={rowActionClass}
-              >
-                {savingPricing ? "保存中…" : "保存"}
-              </button>
-            )
-          }
-        >
-          {pricingRows.length === 0 && (
-            <p className="px-1 py-1 text-xs text-l4">
-              还没有自定义价目。用量页算不出价或价格不对时再加
-            </p>
-          )}
-          {pricingRows.length > 0 && (
-            <div className="overflow-x-auto pb-1">
-              <div className="min-w-[34rem]">
-                <div className={`${PRICING_GRID} mb-1 px-1 text-xs text-l4`}>
-                  <span>模型前缀</span>
-                  <span>币种</span>
-                  <span>输入</span>
-                  <span>输出</span>
-                  <span title="命中缓存的输入；不填按输入价 1 折">缓存读</span>
-                  <span title="写入缓存的输入；不填按输入价">缓存写</span>
-                  <span />
-                </div>
-                <div className="space-y-2">
-                  {pricingRows.map((row, i) => {
-                    const update = (change: Partial<PricingRow>) => {
-                      const next = [...pricingRows];
-                      next[i] = { ...row, ...change };
-                      setPricingRows(next);
-                      markPricingDirty(true);
-                    };
-                    const input = Number(row.input);
-                    const hasInput = row.input.trim() !== "" && Number.isFinite(input);
-                    const preview = pricingPreview[row.prefix.trim()];
-                    const problem = pricingRowProblem(row);
-                    return (
-                      <div key={i}>
-                        <div className={PRICING_GRID}>
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="模型前缀"
-                            placeholder="如 kimi-k3"
-                            value={row.prefix}
-                            onChange={(e) => update({ prefix: e.target.value })}
-                          />
-                          <MenuSelect
-                            aria-label="币种"
-                            className="w-full"
-                            menuMinWidth={120}
-                            value={row.currency}
-                            onChange={(v) => update({ currency: v as PricingRow["currency"] })}
-                            options={[
-                              { value: "USD", label: "美元 $" },
-                              { value: "CNY", label: "人民币 ¥" },
-                            ]}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="输入价"
-                            inputMode="decimal"
-                            value={row.input}
-                            onChange={(e) => update({ input: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="输出价"
-                            inputMode="decimal"
-                            value={row.output}
-                            onChange={(e) => update({ output: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="缓存读价"
-                            inputMode="decimal"
-                            placeholder={hasInput ? priceLabel(input * 0.1) : "输入 1 折"}
-                            value={row.cacheRead}
-                            onChange={(e) => update({ cacheRead: e.target.value })}
-                          />
-                          <input
-                            className={`${fieldFixed} w-full`}
-                            aria-label="缓存写价"
-                            inputMode="decimal"
-                            placeholder={hasInput ? priceLabel(input) : "同输入"}
-                            value={row.cacheWrite}
-                            onChange={(e) => update({ cacheWrite: e.target.value })}
-                          />
-                          <button
-                            type="button"
-                            aria-label={`删除 ${row.prefix || "该行"}`}
-                            className="flex h-7 w-7 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-err-text"
-                            onClick={() => {
-                              setPricingRows(pricingRows.filter((_, j) => j !== i));
-                              markPricingDirty(true);
-                            }}
-                          >
-                            <X size={13} strokeWidth={1.8} aria-hidden="true" />
-                          </button>
-                        </div>
-                        {problem ? (
-                          <p className="mt-1 px-1 text-xs text-err-text">{problem}</p>
-                        ) : (
-                          preview && (
-                            <p className="mt-1 flex flex-wrap items-center gap-x-2 px-1 text-xs text-l4">
-                              <span>
-                                {preview.base
-                                  ? `不填时按 $${priceLabel(preview.base.input)} / $${priceLabel(preview.base.output)}（${
-                                      preview.base.source === "builtin" ? "内置价目" : "公共模型库"
-                                    }）`
-                                  : "内置价目和公共模型库里都查不到这个模型"}
-                              </span>
-                              {preview.base && !row.input.trim() && !row.output.trim() && row.currency === "USD" && (
-                                <button
-                                  type="button"
-                                  className="text-l3 underline-offset-2 hover:text-l1 hover:underline"
-                                  onClick={() =>
-                                    update({
-                                      input: priceLabel(preview.base!.input),
-                                      output: priceLabel(preview.base!.output),
-                                      cacheRead: priceLabel(preview.base!.cacheRead),
-                                      cacheWrite: priceLabel(preview.base!.cacheWrite),
-                                    })
-                                  }
-                                >
-                                  照这个价改
-                                </button>
-                              )}
-                              <span>·</span>
-                              <span className="min-w-0 truncate" title={preview.matched.map((m) => m.model).join("、")}>
-                                {preview.matchedCount === 0
-                                  ? "用量里还没有这个前缀的模型"
-                                  : `管到用量里 ${preview.matched
-                                      .slice(0, 3)
-                                      .map((m) => m.model)
-                                      .join("、")}${preview.matchedCount > 3 ? ` 等 ${preview.matchedCount} 个模型` : ""}`}
-                              </span>
-                              {row.currency === "CNY" && hasInput && (
-                                <>
-                                  <span>·</span>
-                                  <span>按汇率 {rate || "7.2"} 折成美元记账</span>
-                                </>
-                              )}
-                            </p>
-                          )
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-          <button
-            type="button"
-            className={`${rowActionClass} mt-2`}
-            onClick={() => {
-              setPricingRows([...pricingRows, emptyPricingRow()]);
-              markPricingDirty(true);
-            }}
-          >
-            ＋ 添加模型
-          </button>
-          {/* 待补清单：用量里出现过、三层价目都查不到的模型。原先只能对着用量页的「≥ / ~」猜是谁没价 */}
-          {(() => {
-            const listed = new Set(pricingRows.map((r) => r.prefix.trim().toLowerCase()));
-            const pending = (unpriced ?? []).filter(
-              (m) => !listed.has(m.model.toLowerCase()),
-            );
-            if (unpriced === null || pending.length === 0) return null;
-            return (
-              <div className="mt-3">
-                <p className="mb-1 px-1 text-micro font-medium text-l3">
-                  用量里查不到价格的模型
-                  <span className="ml-1.5 font-normal text-l4">这些模型的花费没算进用量页</span>
-                </p>
-                <ul>
-                  {pending.map((m) => (
-                    <li
-                      key={m.model}
-                      className="flex items-center gap-3 rounded-md px-1 py-1 text-xs hover:bg-hover"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-l2">{m.model}</span>
-                      <span className="shrink-0 text-l4">
-                        {compactTokens(m.tokens)} token · 最近 {m.lastDay}
-                      </span>
-                      <button
-                        type="button"
-                        className={`${ghostActionClass} shrink-0`}
-                        onClick={() => {
-                          setPricingRows([...pricingRows, emptyPricingRow(m.model)]);
-                          markPricingDirty(true);
-                        }}
-                      >
-                        填价
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })()}
-        </Card>
+        <SettingsStatsBudgetSection
+          settings={settings}
+          patch={patch}
+          ctrl={statsBudgetCtrl}
+        />
       </Section>
 
       <Section id="integration" active={activeSection}>
@@ -3545,236 +3035,12 @@ export default function SettingsPage({
         id="storage"
         active={activeSection}
       >
-        {/* 用户此前完全不知道 Mesa 在硬盘上占了多少、存在哪（v3.88 补）。
-            2026-10-17：分「Mesa 数据 / 工作副本」两组、组头写一次根目录、行里只写相对名；
-            卡头给总计；补列 ~/ccode 下的工作副本（往往才是大头）；快照可就地清理（移回收站）。
-            旧说明「快照 / 备份 / 缓存可以直接删」不对：备份里有「恢复初始状态」要用的原样，
-            模型目录被 Codex 全局配置引用着，逐项核过只剩快照能清 */}
-        {(() => {
-          const summary = storage ? summarizeStorage(storage, IS_WINDOWS, homeDir) : null;
-          const segments = storage ? storageSegments(storage) : [];
-          const customRoot = settings?.workspaceRoot?.trim();
-          const rootShown = customRoot
-            ? `${customRoot.replace(/[\\/]+$/, "")}${IS_WINDOWS ? "\\" : "/"}ccode`
-            : "~/ccode";
-          return (
-            <>
-              <SubHeading title="工作副本位置" />
-              <RowGroup>
-                <Row
-                  label="存放位置"
-                  hint={customRoot ? rootShown : `${rootShown}（默认）`}
-                  labelTitle={`编程工作树、科研工作副本、定时任务的隔离目录都在这里。${IS_WINDOWS ? "默认在 C 盘，空间紧就换到别的盘。" : ""}只管此后新建的，已有的留在原处照常用`}
-                >
-                  {customRoot && (
-                    <button
-                      type="button"
-                      className={ghostActionClass}
-                      disabled={movingRoot}
-                      onClick={() => void changeWorkspaceRoot(true)}
-                    >
-                      恢复默认
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={ghostActionClass}
-                    disabled={movingRoot}
-                    onClick={() => void changeWorkspaceRoot(false)}
-                  >
-                    {movingRoot ? "处理中…" : "更改位置…"}
-                  </button>
-                </Row>
-              </RowGroup>
-
-              <SubHeading title="本机占用" />
-              <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3.5">
-                {storageError ? (
-                  <p className="py-2 text-xs text-err-text">{storageError}</p>
-                ) : summary === null ? (
-                  <p className="py-2 text-xs text-l4">统计中…</p>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-l1">
-                          Mesa 已占用 {summary.totalApprox ? "≥ " : ""}
-                          {formatBytes(summary.total)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {(() => {
-                          const bulk = storage ? reclaimableCacheEntries(storage) : { entries: [], totalBytes: 0 };
-                          if (bulk.entries.length === 0) return null;
-                          return (
-                            <button
-                              type="button"
-                              disabled={clearingStorage !== null}
-                              onClick={() => void clearSafeCaches(bulk.entries, bulk.totalBytes)}
-                              className={`${ghostActionClass} shrink-0`}
-                              title="仅清理截图预览缓存、回退检查点与侧边对话缓存，不动项目与 pin 快照"
-                            >
-                              {clearingStorage === "__bulk__"
-                                ? "清理中…"
-                                : `一键清缓存（${formatBytes(bulk.totalBytes)}）`}
-                            </button>
-                          );
-                        })()}
-                        <button
-                          type="button"
-                          className={`${ghostActionClass} shrink-0`}
-                          onClick={() => {
-                            setStorage(null);
-                            setOrphanWorktrees(null);
-                            setStorageError(null);
-                            void loadStorage();
-                          }}
-                        >
-                          重新统计
-                        </button>
-                      </div>
-                    </div>
-                    {segments.length > 0 && (
-                      <>
-                        <div
-                          role="img"
-                          aria-label={`占用分布：${segments.map((g) => `${g.label} ${formatBytes(g.bytes)}`).join("，")}`}
-                          className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-inset"
-                        >
-                          {segments.map((g) => (
-                            <span
-                              key={g.key}
-                              style={{ width: `${Math.max(g.pct, 0.6)}%`, background: STORAGE_TONES[g.tone] ?? STORAGE_TONES[STORAGE_TONES.length - 1] }}
-                            />
-                          ))}
-                        </div>
-                        <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-                          {segments.map((g) => (
-                            <li key={g.key} className="min-w-0">
-                              <p className="flex items-center gap-1.5 text-xs text-l2">
-                                <span
-                                  aria-hidden="true"
-                                  className="size-2 shrink-0 rounded-full"
-                                  style={{ background: STORAGE_TONES[g.tone] ?? STORAGE_TONES[STORAGE_TONES.length - 1] }}
-                                />
-                                {g.label}
-                              </p>
-                              <p className="mt-0.5 pl-3.5 font-mono text-micro text-l3">{formatBytes(g.bytes)}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                    {summary.groups.map((group) => (
-                      <div key={group.key} className="mt-4">
-                        <p className="flex items-baseline gap-2 pb-1 text-micro">
-                          <span className="font-medium text-l2">{group.title}</span>
-                          <span className="min-w-0 truncate font-mono text-l4" title={group.rootPath}>
-                            {group.rootLabel}
-                          </span>
-                        </p>
-                        <ul className="divide-y divide-hairline border-t border-hairline">
-                          {group.rows.map((e) => (
-                            <li key={e.path} className="group flex items-center gap-2 py-2">
-                              <span className="min-w-0 flex-1 truncate text-sm text-l1" title={e.path}>
-                                {e.label}
-                                <span className="ml-2 font-mono text-micro text-l4">{e.rel}</span>
-                              </span>
-                              <span className="w-16 shrink-0 text-right font-mono text-xs text-l3">
-                                {e.exists ? `${e.approx ? "≥ " : ""}${formatBytes(e.bytes)}` : "—"}
-                              </span>
-                              {/* 行级低频动作：hover 才现。「清理」每行都占位（不可清理时 invisible）：
-                                  只在快照行渲染会把那一行的大小挤到左边，整列对不齐（2026-10-17 截图实证） */}
-                              <button
-                                type="button"
-                                tabIndex={e.clearable ? undefined : -1}
-                                aria-hidden={e.clearable ? undefined : true}
-                                disabled={!e.clearable || !e.exists || e.bytes === 0 || clearingStorage !== null}
-                                onClick={() => void clearStorage(e)}
-                                className={`${ghostActionClass} shrink-0 ${e.clearable ? hoverRevealClass : "invisible"}`}
-                              >
-                                {clearingStorage === e.id ? "清理中…" : "清理"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!e.exists}
-                                onClick={() => void openStorageEntry(e.path)}
-                                title="在系统文件管理器中定位"
-                                className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                              >
-                                定位
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-              <SubHeading title="空间维护" />
-              <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-l1">遗留失效工作树</p>
-                    <p className="mt-0.5 text-xs text-l4">
-                      仅识别原仓库已删除或已失效的隔离工作目录，正在使用的工作副本不会被列出。
-                    </p>
-                  </div>
-                  {orphanWorktrees && orphanWorktrees.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={pruningOrphans}
-                      onClick={() => void pruneOrphans(orphanWorktrees)}
-                      className={`${ghostActionClass} shrink-0`}
-                    >
-                      {pruningOrphans
-                        ? "清理中…"
-                        : `全部清理（${formatBytes(orphanWorktrees.reduce((s, x) => s + x.bytes, 0))}）`}
-                    </button>
-                  )}
-                </div>
-                {orphanWorktrees === null ? (
-                  <p className="mt-2 text-xs text-l4">扫描中…</p>
-                ) : orphanWorktrees.length === 0 ? (
-                  <p className="mt-2 text-xs text-l3">当前没有发现失效工作树。</p>
-                ) : (
-                  <ul className="mt-2.5 divide-y divide-hairline border-t border-hairline">
-                    {orphanWorktrees.map((item) => (
-                      <li key={item.path} className="group flex items-center gap-2 py-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-mono text-xs text-l1" title={item.path}>
-                            {item.label}
-                          </p>
-                          <p className="truncate text-micro text-l4">{item.reason}</p>
-                        </div>
-                        <span className="w-16 shrink-0 text-right font-mono text-xs text-l3">
-                          {item.approx ? "≥ " : ""}
-                          {formatBytes(item.bytes)}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={pruningOrphans}
-                          onClick={() => void pruneOrphans([item])}
-                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                        >
-                          清理
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void openStorageEntry(item.path)}
-                          className={`${ghostActionClass} ${hoverRevealClass} shrink-0`}
-                        >
-                          定位
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          );
-        })()}
+        <SettingsStorageSection
+          state={storageState}
+          settings={settings}
+          onNotice={setNotice}
+          onError={setError}
+        />
         <InternalSessionsCard
           autoClean={settings?.internalAutoClean ?? true}
           retentionDays={settings?.internalRetentionDays ?? 30}
@@ -4016,9 +3282,16 @@ export default function SettingsPage({
   );
 
   const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if ((event.key === "Enter" || event.key === "ArrowDown") && matchedSections.length > 0) {
-      event.preventDefault();
-      setActiveSection(matchedSections[0]);
+    if (event.key === "Enter" || event.key === "ArrowDown") {
+      if (matchedControls.length > 0) {
+        event.preventDefault();
+        jumpToSettingControl(matchedControls[0].sectionId, matchedControls[0].title);
+        return;
+      }
+      if (matchedSections.length > 0) {
+        event.preventDefault();
+        setActiveSection(matchedSections[0]);
+      }
     }
   };
 
@@ -4098,8 +3371,44 @@ export default function SettingsPage({
       const ranked = matchedSections
         .map((id) => SETTING_NAV.find((nav) => nav.id === id))
         .filter((nav): nav is (typeof SETTING_NAV)[number] => Boolean(nav));
+      const canReturn =
+        Boolean(preSearchPositionRef.current) &&
+        preSearchPositionRef.current?.section !== activeSection;
       return (
         <>
+          {canReturn && (
+            <button
+              type="button"
+              onClick={restorePreSearchPosition}
+              className="mx-1 mt-1.5 flex h-7 w-[calc(100%-0.5rem)] items-center justify-between rounded-md border border-hairline bg-strip/60 px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span className="truncate">返回搜索前位置</span>
+              <span className="shrink-0 text-l4">
+                {SETTING_NAV.find((n) => n.id === preSearchPositionRef.current?.section)?.label}
+              </span>
+            </button>
+          )}
+          {matchedControls.length > 0 && (
+            <div className="min-w-0">
+              <p className="px-2.5 pb-1 pt-2.5 text-micro font-medium text-l4">
+                直达设置项
+              </p>
+              <ul className="flex flex-col gap-0.5">
+                {matchedControls.map((ctrl) => (
+                  <li key={ctrl.id} className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => jumpToSettingControl(ctrl.sectionId, ctrl.title)}
+                      className="flex w-full min-w-0 flex-col rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
+                    >
+                      <span className="truncate text-xs font-medium text-l1">{ctrl.title}</span>
+                      <span className="truncate text-micro text-l4">{ctrl.pathLabel}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {ranked.length > 0 ? (
             <div className="min-w-0">
               <p className="px-2.5 pb-1 pt-2.5 text-micro font-medium text-l4">
@@ -4161,7 +3470,7 @@ export default function SettingsPage({
           <div className="shrink-0 px-3 pb-1.5 pt-3">
             <PaneSearch
               value={sectionQuery}
-              onChange={setSectionQuery}
+              onChange={updateSectionQuery}
               onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"
@@ -4272,7 +3581,7 @@ export default function SettingsPage({
           <nav aria-label="设置分区" className="rounded-xl bg-rail2/65 p-1.5 pb-3">
             <PaneSearch
               value={sectionQuery}
-              onChange={setSectionQuery}
+              onChange={updateSectionQuery}
               onKeyDown={onSearchKeyDown}
               placeholder="找设置…"
               label="搜索设置"

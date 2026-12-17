@@ -311,7 +311,7 @@ export function NoticesOverlay({ text, onClose }: { text: string; onClose: () =>
 /** 分区内的小节标题：紧贴下方圆角分组设置卡 */
 export function SubHeading({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="mb-2 mt-6 px-0.5 first:mt-0">
+    <div data-setting-heading={title} className="mb-2 mt-6 px-0.5 first:mt-0">
       <h3 className="text-xs font-semibold tracking-wide text-l2">{title}</h3>
       {hint && <p className="mt-0.5 text-xs leading-5 text-l3">{hint}</p>}
     </div>
@@ -349,7 +349,10 @@ export function Card({
   children: React.ReactNode;
 }) {
   return (
-    <div className="mt-6 first:mt-0">
+    <div
+      data-setting-card={typeof title === "string" ? title : undefined}
+      className="mt-6 first:mt-0"
+    >
       {(title || action) && (
         <div className="mb-2 flex items-start justify-between gap-3 px-0.5">
           <div className="min-w-0">
@@ -382,7 +385,10 @@ export function CardRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="group flex min-h-11 items-center justify-between gap-3 border-b border-hairline py-2.5 last:border-b-0">
+    <div
+      data-setting-control={label}
+      className="group flex min-h-11 items-center justify-between gap-3 border-b border-hairline py-2.5 last:border-b-0"
+    >
       <div className="min-w-0" title={title}>
         <div className="truncate text-sm font-medium text-l1">{label}</div>
         {hint && <p className="mt-0.5 truncate text-xs leading-4 text-l3">{hint}</p>}
@@ -416,6 +422,7 @@ export function Row({
 }) {
   return (
     <div
+      data-setting-control={label}
       aria-disabled={disabled || undefined}
       className={`flex flex-wrap gap-x-6 gap-y-2 py-3 ${
         align === "center" ? "items-center" : "items-start"

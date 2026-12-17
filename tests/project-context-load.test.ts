@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
+import type { MainChatRuntimeCapabilityDto } from "../src/main-chat-capability.ts";
 import {
   renderProjectContextPack,
   renderSessionInjection,
@@ -15,13 +20,19 @@ import {
 interface HostState {
   config: Record<string, unknown>;
   failConfig: boolean;
+  failMemory: boolean;
   profile: string;
+  staleCount: number;
+  calls: { cmd: string; args: Record<string, unknown> }[];
 }
 
 const state: HostState = {
   config: {},
   failConfig: false,
+  failMemory: false,
   profile: "",
+  staleCount: 0,
+  calls: [],
 };
 
 function baseConfig(overrides: Record<string, unknown> = {}) {
@@ -39,10 +50,24 @@ function baseConfig(overrides: Record<string, unknown> = {}) {
 
 async function bundleLoader(): Promise<{
   loadProjectContextPack: (input: Record<string, unknown>) => Promise<string>;
+  loadProjectContextPackDetailed: (input: Record<string, unknown>) => Promise<{
+    text: string;
+    memoryLoadError: string | null;
+    lockedRulesWarning: string | null;
+    crossProjectBlocked?: boolean;
+    crossProjectBlockReason?: string | null;
+    staleMemoryCount?: number;
+  }>;
+  createMainChatSessionBinding: typeof import("../src/main-chat-capability.ts").createMainChatSessionBinding;
+  explainAgentSwitchCapabilityDiff: typeof import("../src/main-chat-capability.ts").explainAgentSwitchCapabilityDiff;
+  transitionMainChatLifecycle: typeof import("../src/main-chat-capability.ts").transitionMainChatLifecycle;
 }> {
   const bundle = await build({
     stdin: {
-      contents: `export {loadProjectContextPack} from './src/project-context-load';`,
+      contents: `
+        export {loadProjectContextPack, loadProjectContextPackDetailed} from './src/project-context-load';
+        export {createMainChatSessionBinding, explainAgentSwitchCapabilityDiff, transitionMainChatLifecycle} from './src/main-chat-capability';
+      `,
       resolveDir: process.cwd(),
       loader: "ts",
     },
@@ -80,13 +105,12 @@ async function bundleLoader(): Promise<{
     compiled,
     compiled.exports,
   );
-  return compiled.exports as unknown as {
-    loadProjectContextPack: (input: Record<string, unknown>) => Promise<string>;
-  };
+  return compiled.exports as unknown as Awaited<ReturnType<typeof bundleLoader>>;
 }
 
 const host = {
-  invoke: async (cmd: string, _args: Record<string, unknown>) => {
+  invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+    state.calls.push({ cmd, args });
     switch (cmd) {
       case "read_project_config": {
         if (state.failConfig) throw new Error("读不到档案卡");
@@ -98,7 +122,10 @@ const host = {
           { name: "README.md", isDir: false },
         ];
       case "read_project_memory":
+        if (state.failMemory) throw new Error("项目知识条目损坏");
         return "记忆内容";
+      case "project_memory_for_ai":
+        return { text: "记忆内容", included: 1, stale: state.staleCount, omitted: 0 };
       case "research_profile_context":
         return state.profile;
       case "read_project_status":
@@ -233,5 +260,408 @@ test("research profile reaches session and goal packs as its own section after p
     assert.doesNotMatch(await loadProjectContextPack({ ...LOAD_INPUT, kind: "session" }), /研究者档案/);
   } finally {
     state.profile = "";
+  }
+});
+
+test("R10 (V10B)：项目知识读取失败绝不静默伪装为空记忆，超长锁定规则提前给出预算警告", async () => {
+  const { loadProjectContextPackDetailed } = await bundleLoader();
+  state.config = baseConfig({ settings: ["硬性规则".repeat(1200)] });
+  state.failMemory = true;
+  try {
+    const detailed = await loadProjectContextPackDetailed({
+      ...LOAD_INPUT,
+      kind: "session",
+    });
+    assert.match(detailed.memoryLoadError ?? "", /项目知识条目损坏/);
+    assert.match(detailed.text, /项目长期知识读取失败（未按「无记忆」处理/);
+    assert.match(detailed.lockedRulesWarning ?? "", /已超出单次建议预算/);
+  } finally {
+    state.failMemory = false;
+  }
+});
+
+function sampleCap(
+  overrides: Partial<MainChatRuntimeCapabilityDto> & {
+    mode?: "system_append" | "first_message" | "cli_managed" | "unverified";
+    modeLabel?: string;
+    singlePathId?: string;
+    wireAcceptedAs?: string;
+  } = {},
+): MainChatRuntimeCapabilityDto {
+  const mode = overrides.mode ?? "system_append";
+  const modeLabel =
+    overrides.modeLabel ??
+    (mode === "system_append"
+      ? "系统级追加"
+      : mode === "first_message"
+        ? "随首条消息附带"
+        : mode === "cli_managed"
+          ? "由 CLI 管理"
+          : "尚未验证");
+  return {
+    agentId: overrides.agentId ?? "claude-code",
+    profileId: overrides.profileId ?? "p-claude-api",
+    accountType: overrides.accountType ?? "api",
+    cliInstalled: overrides.cliInstalled ?? true,
+    cliVersion: overrides.cliVersion ?? "2.1.330",
+    projectIdentity:
+      overrides.projectIdentity !== undefined
+        ? overrides.projectIdentity
+        : {
+            projectId: "proj-her-001",
+            canonicalRoot: "/tmp/综述流程测试",
+            projectName: "综述流程测试",
+          },
+    instructionDelivery: overrides.instructionDelivery ?? {
+      agent: overrides.agentId ?? "claude-code",
+      pathKind: "new_chat",
+      mode,
+      modeLabel,
+      singlePathId: overrides.singlePathId ?? "claude_native_stream_json",
+      cliManagedFiles: [],
+      requiresTerminalNotice: null,
+      mesaSentLayer: mode === "system_append" ? "CLI --append-system-prompt" : "首条用户消息前缀",
+      wireAcceptedAs:
+        overrides.wireAcceptedAs ??
+        (mode === "system_append" ? "system 角色追加段" : "user 首轮消息"),
+      complianceNote: "按通道核实",
+      strictBlocked: false,
+      strictBlockReason: null,
+    },
+    builtinToolState: overrides.builtinToolState ?? "loaded_mcp",
+    builtinToolLabel: overrides.builtinToolLabel ?? "已加载内置只读与提议工具",
+    builtinToolDetail: overrides.builtinToolDetail ?? "经临时 0600 --mcp-config 零污染挂载",
+    backgroundFreshness: overrides.backgroundFreshness ?? "fresh",
+    backgroundDetail: overrides.backgroundDetail ?? "项目规则与有效长期知识（2 条）处于最新状态",
+    staleMemoryCount: overrides.staleMemoryCount ?? 0,
+    notProvidedItems: overrides.notProvidedItems ?? ["未点名论文全文默认不上传"],
+    classifierModelCalls: 0,
+  };
+}
+
+test("R47 (V47A)：换 Agent 可解释材料与指令层级变化；新建、恢复与失败重试保留相同项目身份且零隐形分类模型", async () => {
+  const {
+    createMainChatSessionBinding,
+    explainAgentSwitchCapabilityDiff,
+    transitionMainChatLifecycle,
+  } = await bundleLoader();
+  const claudeCap = sampleCap();
+  const codexCap = sampleCap({
+    agentId: "codex",
+    profileId: "p-codex",
+    accountType: "official",
+    mode: "first_message",
+    singlePathId: "codex_app_server",
+    wireAcceptedAs: "Codex 首轮 turn 用户输入（保留内建 base_instructions）",
+    builtinToolDetail: "经 -c mcp_servers.mesa 零污染挂载",
+  });
+
+  const diff = explainAgentSwitchCapabilityDiff(claudeCap, codexCap);
+  assert.equal(diff.sameProjectIdentity, true);
+  assert.equal(diff.instructionChanged, true);
+  assert.match(diff.instructionLayerExplanation, /系统级追加.*变为.*随首条消息附带/);
+  assert.equal(diff.requiresResendOrHandoff, true);
+  assert.equal(diff.classifierModelCalls, 0);
+
+  // 新建 → 首问失败 → 重试 → 成功 → 恢复：全程锁定同一 projectIdentity 且 0 隐形分类调用
+  let binding = createMainChatSessionBinding({
+    projectIdentity: claudeCap.projectIdentity,
+    agentId: "claude-code",
+    profileId: "p-claude-api",
+    phase: "new",
+  });
+  assert.equal(binding.firstTurnDeliveryState, "pending");
+  assert.equal(binding.backgroundClaimedEffective, false);
+  assert.equal(binding.classifierModelCalls, 0);
+
+  binding = transitionMainChatLifecycle(binding, {
+    type: "first_turn_failed",
+    reason: "网关连接超时",
+  });
+  assert.equal(binding.phase, "first_turn_failed");
+  assert.equal(binding.firstTurnDeliveryState, "failed");
+  assert.equal(binding.backgroundClaimedEffective, false);
+  assert.equal(binding.toolsClaimedEffective, false);
+  assert.deepEqual(binding.projectIdentity, claudeCap.projectIdentity);
+
+  binding = transitionMainChatLifecycle(binding, { type: "retry_first_turn" });
+  assert.equal(binding.phase, "new");
+  assert.equal(binding.firstTurnDeliveryState, "pending");
+  assert.deepEqual(binding.projectIdentity, claudeCap.projectIdentity);
+  assert.equal(binding.classifierModelCalls, 0);
+
+  binding = transitionMainChatLifecycle(binding, {
+    type: "first_turn_succeeded",
+    capability: claudeCap,
+  });
+  assert.equal(binding.firstTurnDeliveryState, "confirmed");
+  assert.equal(binding.backgroundClaimedEffective, true);
+  assert.equal(binding.toolsClaimedEffective, true);
+
+  const resumed = transitionMainChatLifecycle(binding, {
+    type: "resume",
+    capability: codexCap,
+  });
+  assert.equal(resumed.phase, "resumed");
+  assert.deepEqual(resumed.projectIdentity, claudeCap.projectIdentity);
+  assert.equal(resumed.classifierModelCalls, 0);
+});
+
+test("R47 (V47B)：缺工具、未知通道、过期背景、首问失败或换连接绝不虚报生效，跨项目切换绝不串带原项目背景", async () => {
+  const {
+    loadProjectContextPackDetailed,
+    createMainChatSessionBinding,
+    transitionMainChatLifecycle,
+  } = await bundleLoader();
+  state.config = baseConfig();
+
+  // 1. 缺 mesa_helper 工具：即使首问发送成功，toolsClaimedEffective 也必须保持 false
+  const missingHelperCap = sampleCap({
+    builtinToolState: "missing_helper",
+    builtinToolLabel: "缺少内置工具程序（已回落纯文本）",
+    builtinToolDetail: "未检测到随包 mesa_helper",
+  });
+  let s = createMainChatSessionBinding({
+    projectIdentity: missingHelperCap.projectIdentity,
+    agentId: "claude-code",
+    profileId: "p-claude-api",
+  });
+  s = transitionMainChatLifecycle(s, {
+    type: "first_turn_succeeded",
+    capability: missingHelperCap,
+  });
+  assert.equal(s.toolsClaimedEffective, false);
+
+  // 2. 未知通道 + 过期记忆：instructionClaimedEffective 与 toolsClaimedEffective 均为 false，且记录被排除的过期记忆数
+  const unknownStaleCap = sampleCap({
+    agentId: "kimi",
+    mode: "unverified",
+    builtinToolState: "unknown_channel",
+    builtinToolLabel: "通道未验证（未加载内置工具）",
+    backgroundFreshness: "stale_items_excluded",
+    staleMemoryCount: 2,
+  });
+  s = transitionMainChatLifecycle(s, {
+    type: "first_turn_succeeded",
+    capability: unknownStaleCap,
+  });
+  assert.equal(s.instructionClaimedEffective, false);
+  assert.equal(s.toolsClaimedEffective, false);
+  assert.equal(s.excludedStaleMemoryCount, 2);
+
+  // 3. 换连接：前一条连接的生效标记立即失效，绝不冒充新连接已生效
+  const activeBinding = transitionMainChatLifecycle(
+    createMainChatSessionBinding({
+      projectIdentity: sampleCap().projectIdentity,
+      agentId: "claude-code",
+      profileId: "p-claude-api",
+    }),
+    { type: "first_turn_succeeded", capability: sampleCap() },
+  );
+  assert.equal(activeBinding.backgroundClaimedEffective, true);
+  assert.equal(activeBinding.toolsClaimedEffective, true);
+
+  const switched = transitionMainChatLifecycle(activeBinding, {
+    type: "switch_connection",
+    agentId: "codex",
+    profileId: "p-codex",
+  });
+  assert.equal(switched.firstTurnDeliveryState, "pending");
+  assert.equal(switched.backgroundClaimedEffective, false);
+  assert.equal(switched.toolsClaimedEffective, false);
+  assert.equal(switched.instructionClaimedEffective, false);
+
+  // 4. 跨项目切换隔离：会话绑定项目 A 时向项目 B 请求上下文包，0 读取项目 B 且返回空串与阻断标记
+  state.calls.length = 0;
+  const blocked = await loadProjectContextPackDetailed({
+    name: "别的课题B",
+    path: "/tmp/别的课题B",
+    workMode: "research",
+    kind: "session",
+    expectedProjectRoot: "/tmp/综述流程测试",
+    reuseKey: "project-main:/tmp/综述流程测试",
+  });
+  assert.equal(blocked.crossProjectBlocked, true);
+  assert.equal(blocked.text, "");
+  assert.equal(state.calls.length, 0, "跨项目守卫应在读取任何项目配置前直接阻断");
+
+  // 同项目正常加载并如实携带过期记忆条数
+  state.staleCount = 3;
+  try {
+    const sameProj = await loadProjectContextPackDetailed({
+      ...LOAD_INPUT,
+      kind: "session",
+      expectedProjectRoot: "/tmp/综述流程测试",
+    });
+    assert.equal(sameProj.crossProjectBlocked, false);
+    assert.equal(sameProj.staleMemoryCount, 3);
+  } finally {
+    state.staleCount = 0;
+  }
+});
+
+test("R47 UI (V47A / V47B)：发送前预览展示真实指令落点、内置工具状态、未提供项与 0 隐形分类调用，换 Agent 后即时刷新", async () => {
+  const capByAgent: Record<string, MainChatRuntimeCapabilityDto> = {
+    "claude-code": sampleCap(),
+    codex: sampleCap({
+      agentId: "codex",
+      mode: "first_message",
+      builtinToolState: "missing_helper",
+      builtinToolLabel: "缺少内置工具程序（已回落纯文本）",
+      builtinToolDetail: "未检测到随包 mesa_helper，已回落精简文本说明",
+      backgroundFreshness: "stale_items_excluded",
+      backgroundDetail: "已纳入有效知识 1 条；另有 2 条因来源文件变更已移出有效结论",
+      staleMemoryCount: 2,
+      notProvidedItems: ["2 条来源变更的过期记忆未作为有效结论注入", "内置实时 MCP 工具未提供"],
+    }),
+  };
+
+  const prevHost = (globalThis as Record<string, unknown>).__r47PreviewHost;
+  (globalThis as Record<string, unknown>).__r47PreviewHost = {
+    invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "inspect_main_chat_runtime_capability") {
+        const input = (args.input ?? {}) as { agentId?: string };
+        return capByAgent[input.agentId ?? "claude-code"] ?? capByAgent["claude-code"];
+      }
+      if (cmd === "get_agent_instructions") {
+        return { personalDefault: "回答用中文", personalUpdatedAt: 1, agents: {}, connections: {} };
+      }
+      if (cmd === "read_project_config") {
+        return { config: baseConfig(), warnings: [] };
+      }
+      if (cmd === "list_dir") return [];
+      if (cmd === "read_project_memory") return "有效知识";
+      if (cmd === "project_memory_for_ai") {
+        return { text: "有效知识", included: 1, stale: 0, omitted: 0 };
+      }
+      if (cmd === "research_profile_context") return "";
+      if (cmd === "read_project_status") return { accepted: [] };
+      if (cmd === "run_list") return [];
+      return null;
+    },
+  };
+
+  const bundle = await build({
+    stdin: {
+      contents: `export { default as PreSendContextPreview } from "./src/components/PreSendContextPreview";`,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "lucide-react"],
+    plugins: [
+      {
+        name: "r47-preview-stub",
+        setup(b) {
+          b.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, (args) => ({
+            path: args.path,
+            namespace: "r47-stub",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "r47-stub" }, () => ({
+            contents: `export const invoke = (cmd, args) => globalThis.__r47PreviewHost.invoke(cmd, args);`,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "http://localhost/",
+  });
+  const g = globalThis as Record<string, unknown>;
+  const saved = {
+    window: g.window,
+    document: g.document,
+    navigator: g.navigator,
+    HTMLElement: g.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT,
+  };
+  g.window = dom.window;
+  g.document = dom.window.document;
+  Object.defineProperty(g, "navigator", { value: dom.window.navigator, configurable: true });
+  g.HTMLElement = dom.window.HTMLElement;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    const mod = { exports: {} as Record<string, unknown> };
+    new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+      createRequire(import.meta.url),
+      mod,
+      mod.exports,
+    );
+    const PreSendContextPreview = mod.exports.PreSendContextPreview as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const container = dom.window.document.getElementById("root")!;
+    const root = createRoot(container);
+
+    const baseProps = {
+      open: true,
+      onClose: () => {},
+      recipientLabel: "Claude Code",
+      projectRoot: "/tmp/综述流程测试",
+      cwd: "/tmp/综述流程测试",
+      agentId: "claude-code",
+      tone: "discuss",
+      isFirstTurn: true,
+      draftText: "总结今天进展",
+      annotations: [],
+      linkedSessions: [],
+      attachments: [],
+      hasStashedDraft: false,
+      quarantinedCrossProjectItems: [],
+      enabledSkillsCount: 0,
+      enabledMcpsCount: 0,
+    };
+
+    await act(async () => {
+      root.render(React.createElement(PreSendContextPreview, baseProps));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const strip1 = container.querySelector('[data-main-chat-capability-strip="1"]');
+    assert.ok(strip1, "应渲染真实运行能力条");
+    assert.match(strip1!.textContent ?? "", /指令落点：系统级追加/);
+    assert.match(strip1!.textContent ?? "", /已加载内置只读与提议工具/);
+    assert.match(strip1!.textContent ?? "", /隐形分类模型请求：0/);
+
+    await act(async () => {
+      root.render(
+        React.createElement(PreSendContextPreview, {
+          ...baseProps,
+          recipientLabel: "Codex",
+          agentId: "codex",
+        }),
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const strip2 = container.querySelector('[data-main-chat-capability-strip="1"]');
+    assert.match(strip2!.textContent ?? "", /指令落点：随首条消息附带/);
+    assert.match(strip2!.textContent ?? "", /缺少内置工具程序（已回落纯文本）/);
+    assert.match(strip2!.textContent ?? "", /2 条来源变更的过期记忆未作为有效结论注入/);
+    assert.match(strip2!.textContent ?? "", /换 Agent 变化：.*系统级追加.*变为.*随首条消息附带/);
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    g.window = saved.window;
+    g.document = saved.document;
+    if (saved.navigator !== undefined) {
+      Object.defineProperty(g, "navigator", { value: saved.navigator, configurable: true });
+    }
+    g.HTMLElement = saved.HTMLElement;
+    g.IS_REACT_ACT_ENVIRONMENT = saved.IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as Record<string, unknown>).__r47PreviewHost = prevHost;
+    dom.window.close();
   }
 });

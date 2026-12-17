@@ -2,6 +2,11 @@ import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "./ConfirmDialog";
 import { compactFieldClass, compactPrimaryActionClass, inlineActionClass } from "./PageFrame";
+import {
+  auditMethodPackPreflight,
+  extractReusableMethodFromRecord,
+  recommendMethodSaveTarget,
+} from "../method-pack-extract";
 import { mergeStepParams, nextParamKey, PARAM_KIND_LABEL, paramValueProblem, parameterize } from "../task-packs";
 import { issueLine, splitIssues } from "../task-pack-author";
 import type { PackIssueDto, ProjectStepDto, StepParamDto, TaskPackDto } from "../types";
@@ -42,6 +47,45 @@ export default function SavePackForm({
 
   const chosen = useMemo(() => merged.steps.filter((_, i) => picked.has(i)), [merged, picked]);
   const preview = useMemo(() => parameterize(chosen, params), [chosen, params]);
+  const saveRec = useMemo(
+    () =>
+      recommendMethodSaveTarget(
+        chosen.length > 2 ? "full_stage_plan" : "repeatable_step_or_check",
+      ),
+    [chosen.length],
+  );
+  const extractedPreview = useMemo(
+    () =>
+      extractReusableMethodFromRecord({
+        methodName: name || "我的工作方法",
+        completedSteps: chosen,
+      }),
+    [name, chosen],
+  );
+  const preflight = useMemo(
+    () =>
+      auditMethodPackPreflight({
+        pack: {
+          name: name || "草稿",
+          description,
+          params: params.filter((p) => p.label.trim() && p.value.trim()),
+          steps: preview.steps,
+        },
+      }),
+    [name, description, params, preview.steps],
+  );
+
+  function autoExtractParams() {
+    if (extractedPreview.suggestedParams.length === 0) return;
+    setParams((cur) => {
+      const next = [...cur];
+      for (const sp of extractedPreview.suggestedParams) {
+        if (next.some((x) => x.value.trim() === sp.value.trim())) continue;
+        next.push({ ...sp, key: nextParamKey(next) });
+      }
+      return next;
+    });
+  }
 
   function setParam(index: number, patch: Partial<StepParamDto>) {
     setParams((list) => list.map((p, i) => (i === index ? { ...p, ...patch } : p)));
@@ -192,16 +236,47 @@ export default function SavePackForm({
             </button>
           </div>
         ))}
-        <button
-          type="button"
-          className={inlineActionClass}
-          onClick={() =>
-            setParams((list) => [...list, { key: nextParamKey(list), label: "", value: "", help: "", options: [] }])
-          }
-        >
-          ＋ 加参数
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={inlineActionClass}
+            onClick={() =>
+              setParams((list) => [...list, { key: nextParamKey(list), label: "", value: "", help: "", options: [] }])
+            }
+          >
+            ＋ 加参数
+          </button>
+          {extractedPreview.suggestedParams.length > 0 && (
+            <button
+              type="button"
+              className={inlineActionClass}
+              onClick={autoExtractParams}
+            >
+              自动提取路径与阈值参数（{extractedPreview.suggestedParams.length}）
+            </button>
+          )}
+        </div>
       </fieldset>
+      <div className="space-y-1 rounded-md border border-hairline bg-canvas/55 px-2.5 py-2 text-micro text-l3">
+        <div>
+          推荐保存形式：<strong className="text-l1">{saveRec.label}</strong>（{saveRec.nextUseSummary}）
+        </div>
+        {extractedPreview.previewDiff.stripped.length > 0 && (
+          <div className="text-l4">
+            自动剔除旧项目与本机痕迹：{extractedPreview.previewDiff.stripped.join("；")}
+          </div>
+        )}
+        {preflight.privatePaths.length > 0 && (
+          <div className="text-err-text">
+            发现待清理的私人绝对路径：{preflight.privatePaths.join("；")}
+          </div>
+        )}
+        {preflight.executableScripts.length > 0 && (
+          <div className="text-warn-text">
+            包含可执行脚本或命令：{preflight.executableScripts.join("；")}
+          </div>
+        )}
+      </div>
       {error && <p className="text-err-text">{error}</p>}
       <div className="flex justify-end gap-1">
         <button type="button" className={inlineActionClass} onClick={onCancel}>

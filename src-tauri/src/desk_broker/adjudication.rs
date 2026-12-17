@@ -113,6 +113,7 @@ pub(super) fn adjudicate_tier_change_in(
     req: &TierChangeRequestDto,
 ) -> Result<TierChangeVerdictDto, String> {
     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+    let desk_id = g.state.desk_id.clone();
     let Some(pane) = g.state.panes.iter_mut().find(|p| p.tab_id == req.tab_id) else {
         return Err(format!("找不到协作桌成员栏：{}", req.tab_id));
     };
@@ -152,6 +153,22 @@ pub(super) fn adjudicate_tier_change_in(
             approved: None,
             effective: cur_tier,
             rejection_reason: Some("当前候选已进入签字验收锁，已撤回本次改档批准".into()),
+            cache_impact,
+            cache_note,
+            new_grant_revision: pane.grant_revision,
+        });
+    }
+
+    // R4 T16a：独立会审的评审席权限固定为只读（discuss），拒绝任何升级为可写的改档请求
+    if super::review_barrier::is_independent_reviewer_readonly_pane(&desk_id, pane)
+        && req_tier != "discuss"
+    {
+        return Ok(TierChangeVerdictDto {
+            accepted: false,
+            requested: req_tier,
+            approved: None,
+            effective: "discuss".into(),
+            rejection_reason: Some("独立会审的评审席固定为只读权限，禁止改为可写".into()),
             cache_impact,
             cache_note,
             new_grant_revision: pane.grant_revision,
@@ -293,6 +310,8 @@ mod tests {
             question_counts: HashMap::new(),
             batch_buffers: HashMap::new(),
             current_cost_usd: 0.0,
+            has_unpriced_api_usage: false,
+            unpriced_models: Vec::new(),
             auth: super::super::auth::BrokerAuthState::new(false),
             poll_history: HashMap::new(),
             emitter: None,

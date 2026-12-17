@@ -1,4 +1,4 @@
-import { openProjectMain } from "../quick-chat-launch";
+import { navigateToProjectDestination } from "../project-route";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -35,7 +35,13 @@ import { useScreenCaptureStore } from "../screen-capture";
 import { detectSystemPermissionKind } from "../system-permissions";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import { openOnboardingGuide } from "./OnboardingGuide";
-import { filterCommands, matchedKeyword, type PaletteCommand } from "../command-palette";
+import {
+  computePaletteViewportBudget,
+  cycleModalFocusIndex,
+  filterCommands,
+  matchedKeyword,
+  type PaletteCommand,
+} from "../command-palette";
 import { DEFAULT_THEME_ID, THEMES } from "../themes";
 import { followedTheme } from "../theme-follow";
 import {
@@ -53,11 +59,27 @@ import {
   themeSwatchFor,
   type ThemeSwatch,
 } from "../theme-swatch";
-import { comboLabel, DEFAULT_ASSISTANT_HOTKEY, DEFAULT_NEW_CHAT_HOTKEY, DEFAULT_NEW_PROJECT_HOTKEY, PAGE_HOTKEY_DEFS } from "../hotkeys";
+import {
+  comboLabel,
+  DEFAULT_ASSISTANT_HOTKEY,
+  DEFAULT_FOCUS_RAIL_HOTKEY,
+  DEFAULT_NEW_CHAT_HOTKEY,
+  DEFAULT_NEW_PROJECT_HOTKEY,
+  DEFAULT_RAIL_SEARCH_HOTKEY,
+  DEFAULT_TOGGLE_SURFACE_HOTKEY,
+  IS_MAC,
+  IS_WINDOWS,
+  PAGE_HOTKEY_DEFS,
+  resolveEffectiveHotkeys,
+} from "../hotkeys";
 import { toggleProjectAssistant } from "../assistant-actions";
 import { openAddExistingFolder, openNewProject } from "../project-add";
 import { NAV_ICONS } from "../navigation-icons";
-import { SETTINGS_SEARCH_INDEX } from "../settings-search";
+import {
+  formatSettingTargetReq,
+  SETTING_CONTROLS_INDEX,
+  SETTINGS_SEARCH_INDEX,
+} from "../settings-search";
 import { WORK_MODE_LABEL, normalizeWorkMode } from "../work-mode";
 import { REPO_URL, userGuideUrl } from "../help-links";
 import { imeBlocksEnter } from "../ime-guard";
@@ -68,7 +90,6 @@ import { paletteOpenChats } from "../sidebar-chats";
 import { RUN_CARET_LABEL } from "../run-caret";
 import { projectOfCwd } from "../start-page";
 import { isScratchCwd } from "../quick-chat";
-import { IS_WINDOWS } from "../hotkeys";
 import { appUpdateRailLabel, isDevPreviewUpdate } from "../app-update";
 import { setDevUpdatePreview, useAppUpdateInstall } from "../app-update-install";
 import { toggleDevInboxPreview, useDevInboxPreview } from "./InboxPopover";
@@ -207,13 +228,39 @@ export default function CommandPalette({
   const [mode, setMode] = useState<"root" | "theme">("root");
   const [index, setIndex] = useState(0);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [viewportH, setViewportH] = useState(() =>
+    typeof window !== "undefined" ? window.innerHeight : 768,
+  );
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(
+    typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null,
+  );
+  const restoreFocusOnUnmountRef = useRef(true);
   // 输入法：确认候选的 Enter 在 WKWebView 上可能落在 compositionend 之后，组词起锁、结束后留一帧
   const composingRef = useRef(false);
   // 纯 dismiss（Esc/遮罩）播 150ms 退场再交给父级卸载；选中命令走 commit 立即执行
   const { dismiss, exiting } = useAnimatedDismiss(onClose);
+
+  useEffect(() => {
+    const onResize = () => setViewportH(window.innerHeight);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const prev = previousFocusRef.current;
+    return () => {
+      if (!restoreFocusOnUnmountRef.current || !prev || !prev.isConnected) return;
+      try {
+        prev.focus({ preventScroll: true });
+      } catch {
+        prev.focus();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -307,10 +354,28 @@ export default function CommandPalette({
 
   const searching = query.trim().length > 0;
   const pageSwitchOn = settings?.hotkeyPageSwitch !== false;
-  const chromeCombo = settings?.hotkeyHideChrome ?? "mod+\\";
-  const newChatCombo = settings?.hotkeyNewChat ?? DEFAULT_NEW_CHAT_HOTKEY;
-  const newProjectCombo = settings?.hotkeyNewProject ?? DEFAULT_NEW_PROJECT_HOTKEY;
-  const assistantCombo = settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY;
+  const effectiveHotkeys = resolveEffectiveHotkeys(
+    [
+      { id: "newChat", combo: settings?.hotkeyNewChat ?? DEFAULT_NEW_CHAT_HOTKEY },
+      { id: "newProject", combo: settings?.hotkeyNewProject ?? DEFAULT_NEW_PROJECT_HOTKEY },
+      { id: "railSearch", combo: settings?.hotkeyRailSearch ?? DEFAULT_RAIL_SEARCH_HOTKEY },
+      { id: "assistant", combo: settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY },
+      { id: "focusRail", combo: settings?.hotkeyFocusRail ?? DEFAULT_FOCUS_RAIL_HOTKEY },
+      { id: "toggleSurface", combo: settings?.hotkeyToggleSurface ?? DEFAULT_TOGGLE_SURFACE_HOTKEY },
+      { id: "palette", combo: settings?.hotkeyPalette ?? "mod+k" },
+      { id: "chrome", combo: settings?.hotkeyHideChrome ?? "mod+\\" },
+      ...PAGE_HOTKEY_DEFS.map((p) => ({
+        id: `page:${p.id}`,
+        combo: settings?.hotkeyPages?.[p.id] ?? p.combo,
+        enabled: pageSwitchOn,
+      })),
+    ],
+    IS_MAC,
+  );
+  const chromeCombo = effectiveHotkeys.get("chrome") ?? "";
+  const newChatCombo = effectiveHotkeys.get("newChat") ?? "";
+  const newProjectCombo = effectiveHotkeys.get("newProject") ?? "";
+  const assistantCombo = effectiveHotkeys.get("assistant") ?? "";
   const openExternal = (url: string) =>
     openUrl(url).catch(() => toast("浏览器没打开，稍后再试", "warning"));
 
@@ -327,18 +392,35 @@ export default function CommandPalette({
               keywords: ["chat", "聊", "开聊", "随便聊", "quick", "new", "新会话", "新聊天", "快速开聊", "xindh", "xdh", "kuaisu", "kslt"],
             },
             icon: icon(NAV_ICONS.quickChat),
+            kbd: true,
             run: onQuickChat,
           },
           {
             cmd: {
               id: "assistant",
-              title: "问项目助手",
+              title: "在主对话询问项目进度",
               group: "快速操作",
               hint: assistantCombo ? comboLabel(assistantCombo) : undefined,
               keywords: ["assistant", "助手", "项目助手", "问", "进度", "出错", "派活", "xiangmuzhushou", "xmzs", "zhushou", "zs"],
             },
             icon: icon(MessageCircleQuestion),
+            kbd: true,
             run: toggleProjectAssistant,
+          },
+          {
+            cmd: {
+              id: "assistant:history",
+              title: "查看历史助手记录与只读诊断",
+              group: "快速操作",
+              keywords: ["assistant", "history", "助手历史", "诊断", "旧问答", "项目助手"],
+            },
+            icon: icon(Activity),
+            run: () => {
+              const st = useAppStore.getState();
+              const target = st.contextLabel?.projectPath ?? st.projectPaths[0] ?? null;
+              if (target) st.openAssistantHistory(target);
+              else toggleProjectAssistant();
+            },
           },
           {
             cmd: {
@@ -349,6 +431,7 @@ export default function CommandPalette({
               keywords: ["new", "project", "新建", "创建", "项目", "新项目", "xinjian", "xxm"],
             },
             icon: icon(NAV_ICONS.newProject),
+            kbd: true,
             run: openNewProject,
           },
           {
@@ -499,18 +582,18 @@ export default function CommandPalette({
             },
             icon: icon(FolderClosed),
             run: () => {
-              void openProjectMain(p);
+              void navigateToProjectDestination({ projectRoot: p.path, focus: "main" });
             },
           })),
           // 「运行」不列（2026-10-24 用户：和侧栏统一）：PAGE_HOTKEY_DEFS 里本就没有它，回到对话点侧栏里那一段
           ...PAGE_HOTKEY_DEFS.map((p) => {
-            const combo = settings?.hotkeyPages?.[p.id] ?? p.combo;
+            const combo = effectiveHotkeys.get(`page:${p.id}`) || (p.id === "settings" ? "mod+," : "");
             return {
               cmd: {
                 id: `page:${p.id}`,
                 title: p.label,
                 group: "页面",
-                hint: pageSwitchOn && combo ? comboLabel(combo) : undefined,
+                hint: combo ? comboLabel(combo) : undefined,
                 keywords: [p.id, "页面", "page"],
               },
               icon: icon(NAV_ICONS[p.id]),
@@ -555,7 +638,8 @@ export default function CommandPalette({
             },
             icon: icon(SlidersHorizontal),
             run: () => {
-              setSettingsSectionReq("appearance");
+              restoreFocusOnUnmountRef.current = false;
+              setSettingsSectionReq(formatSettingTargetReq("appearance", "顶栏快捷操作"));
               setPage("settings");
             },
           },
@@ -668,7 +752,30 @@ export default function CommandPalette({
             },
             icon: icon(NAV_ICONS.settings),
             run: () => {
+              restoreFocusOnUnmountRef.current = false;
               setSettingsSectionReq(s.id);
+              setPage("settings");
+            },
+          })),
+          ...SETTING_CONTROLS_INDEX.filter((c) => {
+            const cond = c.condition ?? "all";
+            if (cond === "dev") return import.meta.env.DEV;
+            if (cond === "windows") return IS_WINDOWS;
+            if (cond === "macos") return IS_MAC;
+            return true;
+          }).map((c) => ({
+            cmd: {
+              id: `setting-ctrl:${c.id}`,
+              title: `设置：${c.title}`,
+              hint: c.sectionLabel,
+              group: "设置",
+              keywords: [c.sectionId, c.sectionLabel, "设置", "settings", ...c.aliases],
+              searchOnly: true,
+            },
+            icon: icon(NAV_ICONS.settings),
+            run: () => {
+              restoreFocusOnUnmountRef.current = false;
+              setSettingsSectionReq(formatSettingTargetReq(c.sectionId, c.title));
               setPage("settings");
             },
           })),
@@ -764,19 +871,71 @@ export default function CommandPalette({
         ? `${filtered.length} 个结果`
         : "";
 
+  const viewportBudget = computePaletteViewportBudget(viewportH, settings?.uiZoom ?? 1);
+
   return (
     <div
       className={`ccode-modal-backdrop fixed inset-0 z-50 flex justify-center bg-black/40 ccode-fade${exiting ? " ccode-exiting" : ""}`}
       onClick={dismiss}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="命令面板"
-        className={`ccode-modal-panel ccode-command-palette ccode-anchor-top mt-[10vh] h-fit w-[min(520px,calc(100vw-32px))] overflow-hidden rounded-xl border border-field ccode-float-surface${exiting ? " ccode-exiting" : ""}`}
+        style={{
+          marginTop: `${viewportBudget.topOffsetPx}px`,
+          maxHeight: `${viewportBudget.dialogMaxHeightPx}px`,
+        }}
+        className={`ccode-modal-panel ccode-command-palette ccode-anchor-top flex h-fit w-[min(520px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-field ccode-float-surface${exiting ? " ccode-exiting" : ""}`}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (
+              imeBlocksEnter({
+                isComposing: e.nativeEvent.isComposing,
+                keyCode: e.keyCode,
+                composingLock: composingRef.current,
+              })
+            ) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            if (mode === "theme") backToRoot();
+            else dismiss();
+            return;
+          }
+          if (e.key === "Tab" && panelRef.current) {
+            const focusable = Array.from(
+              panelRef.current.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+              ),
+            );
+            const activeIdx = focusable.indexOf(document.activeElement as HTMLElement);
+            const nextIdx = cycleModalFocusIndex(focusable.length, activeIdx, e.shiftKey);
+            if (nextIdx !== null) {
+              e.preventDefault();
+              focusable[nextIdx]?.focus();
+            }
+            return;
+          }
+          if (e.target !== inputRef.current) {
+            const n = filtered.length;
+            if (mode === "theme" && ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+              e.preventDefault();
+              moveInGrid(e.key);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              if (n) setIndex((i) => (i + 1) % n);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              if (n) setIndex((i) => (i - 1 + n) % n);
+            }
+          }
+        }}
       >
-        <div className="flex items-center gap-2 border-b border-hairline px-3.5">
+        <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-3.5">
           <Search size={15} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />
           {mode === "theme" && (
             <button
@@ -828,10 +987,6 @@ export default function CommandPalette({
                 }
                 e.preventDefault();
                 if (!exiting) runAt(index);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                if (mode === "theme") backToRoot();
-                else dismiss();
               } else if (e.key === "Backspace" && mode === "theme" && !query) {
                 e.preventDefault();
                 backToRoot();
@@ -843,7 +998,11 @@ export default function CommandPalette({
           <kbd className="rounded border border-field px-1.5 py-0.5 font-mono text-micro text-l4">Esc</kbd>
         </div>
         {mode === "theme" ? (
-          <div ref={gridRef} className="max-h-[400px] overflow-auto px-3 pb-3">
+          <div
+            ref={gridRef}
+            style={{ maxHeight: `${viewportBudget.listMaxHeightPx}px` }}
+            className="min-h-0 flex-1 overflow-y-auto px-3 pb-3"
+          >
             {tiles.length === 0 && (
               <p className="py-8 text-center text-xs text-l4">没有匹配「{query.trim()}」的主题</p>
             )}
@@ -870,12 +1029,19 @@ export default function CommandPalette({
             ))}
           </div>
         ) : (
-        <ul ref={listRef} className="max-h-[400px] overflow-auto p-1">
+        <ul
+          ref={listRef}
+          style={{ maxHeight: `${viewportBudget.listMaxHeightPx}px` }}
+          className="min-h-0 flex-1 overflow-y-auto p-1"
+        >
           {filtered.map((c, i) => {
             const entry = byId.get(c.id);
             const selected = i === index;
-            // 设置分区靠别名搜到时，行尾标出命中的词（其余命令的别名多是拼音/英文，不展示）
-            const hint = c.id.startsWith("settings:") ? (matchedKeyword(c, query) ?? c.hint) : c.hint;
+            // 设置分区或设置项靠别名搜到时，行尾标出命中的词（其余命令的别名多是拼音/英文，不展示）
+            const hint =
+              c.id.startsWith("settings:") || c.id.startsWith("setting-ctrl:")
+                ? ([c.hint, matchedKeyword(c, query)].filter(Boolean).join(" · ") || undefined)
+                : c.hint;
             return (
               <li key={c.id}>
                 {(i === 0 || filtered[i - 1]?.group !== c.group) && c.group && (
@@ -948,7 +1114,7 @@ export default function CommandPalette({
           )}
         </ul>
         )}
-        <div className="flex items-center gap-3 border-t border-hairline bg-strip/60 px-3.5 py-1.5 text-micro text-l4">
+        <div className="flex shrink-0 items-center gap-3 border-t border-hairline bg-strip/60 px-3.5 py-1.5 text-micro text-l4">
           <span className="inline-flex items-center gap-1">
             <kbd className="rounded border border-field bg-inset px-1 py-0.5 font-mono text-micro text-l3">
               {mode === "theme" ? "←→↑↓" : "↑↓"}

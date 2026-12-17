@@ -60,6 +60,8 @@ pub(crate) struct AcpPrep {
     expect_thinking: Option<&'static str>,
     /// Mesa 这次选的思考档原值（小写）：agy 的 thought_level 按它核对
     expect_effort: Option<String>,
+    /// 会话级零污染临时 MCP 服务器列表（默认 `[]`；科研项目主对话注入 `mesa_helper assistant-mcp --mode main-chat`）
+    pub(super) mcp_servers: Value,
 }
 
 #[derive(Default)]
@@ -118,6 +120,7 @@ impl AcpPrep {
             expect_model: None,
             expect_thinking: None,
             expect_effort: None,
+            mcp_servers: json!([]),
         }
     }
 }
@@ -407,6 +410,7 @@ pub(crate) fn prepare(
             expect_model,
             expect_thinking: thinking_switch(effort),
             expect_effort: effort.map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()),
+            mcp_servers: json!([]),
         }),
         session: None,
     };
@@ -567,10 +571,14 @@ fn can_resume(init: &Value, protocol: u64) -> bool {
 /// 接回旧会话：v1 `session/load`（先逐条回放历史）；v2 删掉了 load，改 `session/resume`。
 /// Mesa 的正文读这家自己写的会话文件、回放本来就丢掉，所以 v2 不带 replayFrom、不要回放
 fn resume_request(protocol: u64, sid: &str, cwd: &str) -> (&'static str, Value) {
+    resume_request_with_mcp(protocol, sid, cwd, &json!([]))
+}
+
+fn resume_request_with_mcp(protocol: u64, sid: &str, cwd: &str, mcp_servers: &Value) -> (&'static str, Value) {
     if protocol >= 2 {
-        ("session/resume", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": [] }))
+        ("session/resume", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers }))
     } else {
-        ("session/load", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": [] }))
+        ("session/load", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers }))
     }
 }
 
@@ -662,7 +670,7 @@ fn error_text(reply: &Value) -> Option<String> {
 
 /// 旁路线程：等桥连回来、核对令牌，开会话，然后一直读
 pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
-    let AcpPrep { listener, token, cwd, resume, mode, discuss, expect_model, expect_thinking, expect_effort } = prep;
+    let AcpPrep { listener, token, cwd, resume, mode, discuss, expect_model, expect_thinking, expect_effort, mcp_servers } = prep;
     let Some(stream) = accept(&ch, &listener, &token) else {
         if !ch.stop.load(Ordering::Acquire) {
             let reason = "原生协议启动超时，已自动改用兼容模式继续".to_string();
@@ -704,6 +712,7 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         expect_model.as_deref(),
         expect_thinking,
         expect_effort.as_deref(),
+        &mcp_servers,
     ) {
         Ok(()) => {}
         Err(err) => {
@@ -754,6 +763,7 @@ fn constant_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open_session(
     ch: &Channel,
     cwd: &str,
@@ -762,6 +772,7 @@ fn open_session(
     expect_model: Option<&str>,
     expect_thinking: Option<&str>,
     expect_effort: Option<&str>,
+    mcp_servers: &Value,
 ) -> Result<(), OpenErr> {
     let compat_err = |prefix: &str, e: String, suffix: &str| OpenErr {
         kind: "compat",
@@ -807,7 +818,7 @@ fn open_session(
             if let Ok(mut st) = ch.acp.lock() {
                 st.loading = true;
             }
-            let (method, params) = resume_request(protocol, id, cwd);
+            let (method, params) = resume_request_with_mcp(protocol, id, cwd, mcp_servers);
             let r = call(ch, method, params, CALL_TIMEOUT);
             if let Ok(mut st) = ch.acp.lock() {
                 st.loading = false;
@@ -826,7 +837,7 @@ fn open_session(
             });
         }
         None => {
-            let r = call(ch, "session/new", json!({ "cwd": cwd, "mcpServers": [] }), CALL_TIMEOUT)
+            let r = call(ch, "session/new", json!({ "cwd": cwd, "mcpServers": mcp_servers }), CALL_TIMEOUT)
                 .map_err(|e| compat_err("原生模式没开成会话", e, "已自动改用兼容模式继续"))?;
             if let Some(e) = error_text(&r) {
                 return Err(classify_rpc_open_error(&r, &e, "原生模式没开成会话", "已自动改用兼容模式继续"));

@@ -40,6 +40,12 @@ pub struct ResearchRunDto {
     pub source_changed: bool,
     #[serde(default)]
     pub result_revision: Option<String>,
+    #[serde(default)]
+    pub run_status: Option<String>,
+    #[serde(default)]
+    pub verification_status: Option<String>,
+    #[serde(default)]
+    pub verification_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,6 +494,9 @@ pub async fn research_run_reproduce(
             source_revision: Some(source.revision.clone()),
             source_changed: false,
             result_revision: None,
+            run_status: Some("running".into()),
+            verification_status: Some("unverified".into()),
+            verification_detail: None,
         };
         save_run(&out, &run)?;
         let mut cmd = python_command(&python);
@@ -497,6 +506,9 @@ pub async fn research_run_reproduce(
             Ok(captured) => captured,
             Err(error) => {
                 run.status = "failed".into();
+                run.run_status = Some("failed".into());
+                run.verification_status = Some("failed".into());
+                run.verification_detail = Some("脚本进程启动或捕获失败".into());
                 run.stderr = crate::sessions::redact_sensitive_text(&error);
                 run.finished_at = Some(crate::sessions::now_iso());
                 save_run(&out, &run)?;
@@ -509,14 +521,22 @@ pub async fn research_run_reproduce(
             crate::sessions::redact_sensitive_text(&String::from_utf8_lossy(&captured.stderr));
         run.finished_at = Some(crate::sessions::now_iso());
         run.exit_code = captured.status.and_then(|s| s.code());
-        run.status = if captured.timed_out {
-            "failed".into()
-        } else if captured.status.map(|s| s.success()).unwrap_or(false) {
-            "succeeded".into()
+        let process_exited_zero =
+            !captured.timed_out && captured.status.map(|s| s.success()).unwrap_or(false);
+        let proc_status = if captured.timed_out {
+            "failed"
+        } else if process_exited_zero {
+            "exited_zero"
         } else if run.stderr.contains("BLOCKED:") {
-            "blocked".into()
+            "blocked"
         } else {
-            "failed".into()
+            "failed"
+        };
+        run.run_status = Some(proc_status.into());
+        run.status = if process_exited_zero {
+            "succeeded".into()
+        } else {
+            proc_status.into()
         };
         if captured.timed_out {
             run.stderr = format!("运行超时（{} 秒）。\n{}", RUN_TIMEOUT.as_secs(), run.stderr);
@@ -525,6 +545,7 @@ pub async fn research_run_reproduce(
             .map(|after| after.revision != source.revision)
             .unwrap_or(true);
         if run.source_changed {
+            run.status = "failed".into();
             run.stderr
                 .push_str("\n复现期间来源文件变化，本次结果不可作为原版本的验收证据。");
         }
@@ -539,17 +560,38 @@ pub async fn research_run_reproduce(
         run.result_revision = result_revision_at(&out, run.result_file.as_deref())
             .ok()
             .flatten();
-        if run.result_file.is_some() && run.result_revision.is_none() {
-            run.status = "failed".into();
-            run.stderr.push_str(
-                "\n约定结果文件缺失、超出 8 MB 校验预算或路径不安全，不能据此确认复现检查。",
+        if !process_exited_zero {
+            run.verification_status = Some(
+                if proc_status == "blocked" {
+                    "blocked"
+                } else {
+                    "failed"
+                }
+                .into(),
             );
-        }
-        if run.status == "succeeded" {
-            if let Err(error) = verify_result_status(&out, run.result_file.as_deref()) {
-                run.status = "failed".into();
-                run.stderr.push_str(&format!("\n{error}"));
-            }
+            run.verification_detail = Some("脚本进程未以退出码 0 结束".into());
+        } else if run.source_changed {
+            run.verification_status = Some("failed".into());
+            run.verification_detail =
+                Some("复现期间来源文件变化，不能作为原版本核验通过依据".into());
+        } else if run.result_file.is_some() && run.result_revision.is_none() {
+            run.status = "failed".into();
+            run.verification_status = Some("failed".into());
+            let detail = "约定结果文件缺失、超出 8 MB 校验预算或路径不安全，不能据此确认复现检查。";
+            run.verification_detail = Some(detail.into());
+            run.stderr.push_str(&format!("\n{detail}"));
+        } else if run.result_file.is_none() {
+            run.verification_status = Some("unverified".into());
+            run.verification_detail =
+                Some("未绑定机器核验结果文件，退出码 0 仅表示进程结束".into());
+        } else if let Err(error) = verify_result_status(&out, run.result_file.as_deref()) {
+            run.status = "failed".into();
+            run.verification_status = Some("failed".into());
+            run.verification_detail = Some(error.clone());
+            run.stderr.push_str(&format!("\n{error}"));
+        } else {
+            run.verification_status = Some("passed".into());
+            run.verification_detail = Some("约定核验结果文件检查通过".into());
         }
         save_run(&out, &run)?;
         Ok(run)
@@ -689,7 +731,7 @@ fn acceptance_path(root: &Path) -> PathBuf {
     root.join(".ccode").join("research-acceptance.json")
 }
 
-fn load_acceptances(root: &Path) -> Result<Vec<ResearchAcceptanceDto>, String> {
+pub(crate) fn load_acceptances(root: &Path) -> Result<Vec<ResearchAcceptanceDto>, String> {
     let path = acceptance_path(root);
     if !path.exists() {
         return Ok(Vec::new());
@@ -764,6 +806,17 @@ pub async fn research_save_acceptance(
         if let Some(run_id) = &record.run_id {
             let run = load_run_any(&record.workspace_id, run_id)?;
             validate_reproduction_binding(&run, &source)?;
+            if record.verdict == "accept"
+                && (run.status != "succeeded"
+                    || matches!(
+                        run.verification_status.as_deref(),
+                        Some("failed" | "blocked")
+                    ))
+            {
+                return Err(
+                    "所关联复现的核验未通过，不能仅凭脚本退出码 0 记为无条件采纳".into(),
+                );
+            }
         }
         if source_at(
             Path::new(&source.root),
@@ -805,7 +858,7 @@ pub struct UpstreamAcceptance {
     pub changed_files: Vec<String>,
 }
 
-fn upstream_acceptances_at(
+pub(crate) fn upstream_acceptances_at(
     root: &Path,
     step_name: &str,
 ) -> Result<Vec<UpstreamAcceptance>, String> {
@@ -816,46 +869,99 @@ fn upstream_acceptances_at(
         .position(|s| s.name == step_name)
         .ok_or("步骤不存在")?;
     let records = load_acceptances(root)?;
+    let merge_logs = crate::projects::read_acceptance_log_at(root);
     let mut out = Vec::new();
     for step in &cfg.steps[..index] {
-        let Some(record) = records.iter().rev().find(|r| r.step_name == step.name) else {
-            continue;
-        };
-        let mut changed_files = Vec::new();
-        let mut bytes = 0u64;
-        if record.files.len() > 200 {
-            return Err("上游验收文件超过核验预算".into());
-        }
-        for file in &record.files {
-            let relative = file.path.replace('\\', "/");
-            let safe = !Path::new(&relative).is_absolute()
-                && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
-            let matches = safe
-                && crate::paths::canonicalize_plain(&root.join(&relative))
-                    .ok()
-                    .filter(|p| crate::paths::path_within_path(p, root))
-                    .filter(|p| {
-                        fs::metadata(p).is_ok_and(|m| {
-                            bytes = bytes.saturating_add(m.len());
-                            m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
-                        })
-                    })
-                    .and_then(|p| sha256_file(&p).ok())
-                    .is_some_and(|revision| revision == file.revision);
-            if !matches {
-                changed_files.push(file.path.clone());
+        let latest_invite = crate::main_chat_receipts::latest_adoption_for_step_at(
+            root,
+            &step.name,
+            &step.workspace_name,
+        );
+        if let Some(record) = records.iter().rev().find(|r| r.step_name == step.name) {
+            let mut changed_files = Vec::new();
+            let mut bytes = 0u64;
+            if record.files.len() > 200 {
+                return Err("上游验收文件超过核验预算".into());
             }
+            for file in &record.files {
+                let relative = file.path.replace('\\', "/");
+                let safe = !Path::new(&relative).is_absolute()
+                    && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
+                let matches = safe
+                    && crate::paths::canonicalize_plain(&root.join(&relative))
+                        .ok()
+                        .filter(|p| crate::paths::path_within_path(p, root))
+                        .filter(|p| {
+                            fs::metadata(p).is_ok_and(|m| {
+                                bytes = bytes.saturating_add(m.len());
+                                m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
+                            })
+                        })
+                        .and_then(|p| sha256_file(&p).ok())
+                        .is_some_and(|revision| revision == file.revision);
+                if !matches {
+                    changed_files.push(file.path.clone());
+                }
+            }
+            out.push(UpstreamAcceptance {
+                step_name: record.step_name.clone(),
+                verdict: record.verdict.clone(),
+                conclusion_scope: record.conclusion_scope.clone(),
+                open_blockers: record.open_blockers.clone(),
+                created_at: record.created_at.clone(),
+                result_version: record
+                    .result_version
+                    .clone()
+                    .or_else(|| latest_invite.as_ref().map(|inv| inv.formal_result_version())),
+                valid: !record.files.is_empty() && changed_files.is_empty(),
+                changed_files,
+            });
+            continue;
         }
-        out.push(UpstreamAcceptance {
-            step_name: record.step_name.clone(),
-            verdict: record.verdict.clone(),
-            conclusion_scope: record.conclusion_scope.clone(),
-            open_blockers: record.open_blockers.clone(),
-            created_at: record.created_at.clone(),
-            result_version: record.result_version.clone(),
-            valid: !record.files.is_empty() && changed_files.is_empty(),
-            changed_files,
-        });
+        if let Some(inv) = latest_invite {
+            let mut changed_files = Vec::new();
+            // 与人工验收同口径：找不到这次合入的台账、或台账里没有可核对的文件指纹，都算依据缺失
+            let mut checked = 0usize;
+            if let Some(fact) = merge_logs.iter().rev().find(|e| {
+                e.kind == crate::review_contract::KIND_PIPELINE_MERGE
+                    && e.version_id == inv.version_id
+            }) {
+                let mut bytes = 0u64;
+                for fp in &fact.content_fingerprints {
+                    if let Some(expected_sha) = fp.sha256.as_deref().filter(|s| !s.is_empty()) {
+                        checked += 1;
+                        let relative = fp.path.replace('\\', "/");
+                        let safe = !Path::new(&relative).is_absolute()
+                            && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
+                        let matches = safe
+                            && crate::paths::canonicalize_plain(&root.join(&relative))
+                                .ok()
+                                .filter(|p| crate::paths::path_within_path(p, root))
+                                .filter(|p| {
+                                    fs::metadata(p).is_ok_and(|m| {
+                                        bytes = bytes.saturating_add(m.len());
+                                        m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
+                                    })
+                                })
+                                .and_then(|p| sha256_file(&p).ok())
+                                .is_some_and(|revision| revision == expected_sha);
+                        if !matches {
+                            changed_files.push(fp.path.clone());
+                        }
+                    }
+                }
+            }
+            out.push(UpstreamAcceptance {
+                step_name: step.name.clone(),
+                verdict: "accept".into(),
+                conclusion_scope: inv.format_upstream_scope(),
+                open_blockers: Vec::new(),
+                created_at: inv.saved_at.clone(),
+                result_version: Some(inv.formal_result_version()),
+                valid: checked > 0 && changed_files.is_empty(),
+                changed_files,
+            });
+        }
     }
     Ok(out)
 }
@@ -984,6 +1090,43 @@ mod tests {
         assert_eq!(current[0].verdict, "return");
         fs::write(root.join("report.md"), "changed").unwrap();
         assert!(!upstream_acceptances_at(&root, "初稿").unwrap()[0].valid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn adoption_without_merge_ledger_is_not_valid_upstream_evidence() {
+        let root = std::env::temp_dir().join(format!("mesa-upstream-adopt-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join(".ccode")).unwrap();
+        fs::write(
+            root.join(".ccode/project.toml"),
+            "[[steps]]\nname = \"检索\"\n[[steps]]\nname = \"精读\"\n",
+        )
+        .unwrap();
+        let root = crate::paths::canonicalize_plain(&root).unwrap();
+        crate::main_chat_receipts::record_adoption_invite_at(
+            &root,
+            crate::main_chat_receipts::AdoptionInviteInputDto {
+                invite_id: "inv-1".into(),
+                version_id: "a1b2c3d4e5f6".into(),
+                version_number: Some(2),
+                saved_at: Some("2026-12-16T07:30:00Z".into()),
+                saved_step_name: "检索".into(),
+                saved_workspace_name: None,
+                next_step_name: Some("精读".into()),
+                next_workspace_name: None,
+                facts: crate::main_chat_receipts::AdoptionSavedFactsDto {
+                    kind: "search".into(),
+                    included_count: Some(104),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        // 只有保存记录、没有可核对的合入台账：带上正式版本，但不能当作依据一致
+        let rows = upstream_acceptances_at(&root, "精读").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].result_version.is_some());
+        assert!(!rows[0].valid);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,18 +1,24 @@
 /** 确认框键盘语义（tests/confirm-dialog.test.ts）。
- *  焦点在「取消」时 Enter 必须取消；默认焦点是确认钮。 */
+ *  焦点在「取消」时 Enter 必须取消；危险确认框（danger=true）仅在确认按钮已获焦且非连发、非组词时才接受 Enter。 */
 
 export type ConfirmKeyAction = "confirm" | "cancel" | "none";
 
 export function confirmKeyAction(input: {
   key: string;
   alert: boolean;
+  danger?: boolean;
   focusedIsCancel: boolean;
+  focusedIsConfirm?: boolean;
   enterBlocked: boolean;
+  repeat?: boolean;
 }): ConfirmKeyAction {
-  if (input.key === "Escape") return "cancel";
-  if (input.key !== "Enter" || input.enterBlocked) return "none";
+  if (input.key === "Escape") return input.enterBlocked ? "none" : "cancel";
+  if (input.key !== "Enter" || input.enterBlocked || input.repeat) return "none";
   if (input.alert) return "confirm";
   if (input.focusedIsCancel) return "cancel";
+  if (input.danger) {
+    return input.focusedIsConfirm ? "confirm" : "none";
+  }
   return "confirm";
 }
 

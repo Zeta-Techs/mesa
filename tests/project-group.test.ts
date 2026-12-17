@@ -20,15 +20,15 @@ test("hasPipelineGroup only enables pipeline metadata for pipelined research pro
   assert.equal(hasPipelineGroup("office", 2), false);
 });
 
-test("project surface tabs normalize legacy group tab to tasks after group shell retirement", () => {
+test("project surface tabs normalize legacy group and retired research files tab to tasks", () => {
   assert.deepEqual(projectSurfaceTabsForMode("research", true), [
     "tasks",
-    "files",
     "schedules",
     "agents",
   ]);
   assert.equal(defaultProjectSurfaceTab("research", true), "tasks");
   assert.equal(normalizeProjectSurfaceTab(null, "research", true), "tasks");
+  assert.equal(normalizeProjectSurfaceTab("files", "research", true), "tasks");
   assert.equal(normalizeProjectSurfaceTab("group", "research", true), "tasks");
   assert.equal(normalizeProjectSurfaceTab("group", "research", false), "tasks");
   assert.equal(defaultProjectSurfaceTab("coding", true), "tasks");

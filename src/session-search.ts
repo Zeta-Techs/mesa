@@ -297,6 +297,8 @@ export function findFocusMessageIndex(
     .map((k) => k.toLowerCase())
     .filter(Boolean);
   if (kws.length === 0) return -1;
+  const exact = locateExactSentenceInMessages(messages, kws.join(" "));
+  if (exact) return exact.messageIndex;
   return messages.findIndex((m) => {
     const t = messageText(m).toLowerCase();
     return kws.some((k) => t.includes(k));
@@ -346,5 +348,90 @@ export function applySearchHits(
             (s) => sessionPassesFilters(s, pq) && metadataMatchesQuery(s, tokens),
           ),
     snippets: {},
+  };
+}
+
+export interface ExactSentenceLocation {
+  messageIndex: number;
+  blockIndex: number;
+  role: string;
+  timestamp: string | null;
+  /** 命中的完整原句（去除首尾换行与多余空白，保留原文标点与大小写） */
+  sentence: string;
+  /** 该原句在所在文本块中的起止 UTF-16 下标 */
+  charStart: number;
+  charEnd: number;
+  matchedTokens: string[];
+}
+
+/**
+ * 凭正文独有词或整句在已加载会话消息中精确定位回原消息原句（R34 / V34A）。
+ * 按整句短语命中优先、覆盖查询词数最多优先、首次出现优先返回。
+ */
+export function locateExactSentenceInMessages(
+  messages: readonly ChatMessageDto[],
+  query: string,
+): ExactSentenceLocation | null {
+  const pq = parseSearchQuery(query);
+  const tokens = pq.tokens;
+  if (tokens.length === 0) return null;
+
+  let best: (ExactSentenceLocation & { score: number }) | null = null;
+  const sentencePattern = /[^。！？.!?\n]+[。！？.!?]?/g;
+
+  messages.forEach((msg, messageIndex) => {
+    if (pq.role === "user" && msg.role !== "user") return;
+    if (pq.role === "ai" && msg.role === "user") return;
+
+    msg.blocks.forEach((blk, blockIndex) => {
+      if (blk.kind !== "text" || !blk.text) return;
+      sentencePattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = sentencePattern.exec(blk.text)) !== null) {
+        const raw = match[0];
+        const trimmed = raw.trim();
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase();
+        if (pq.phrases.length > 0 && !pq.phrases.every((p) => lower.includes(p))) {
+          continue;
+        }
+        const matchedTokens = tokens.filter((t) => lower.includes(t));
+        if (matchedTokens.length === 0) continue;
+
+        const leadingTrim = raw.indexOf(trimmed);
+        const charStart = match.index + Math.max(0, leadingTrim);
+        const charEnd = charStart + trimmed.length;
+        const phraseBonus = pq.phrases.reduce((acc, p) => (lower.includes(p) ? acc + 50 : acc), 0);
+        const allBonus = matchedTokens.length === tokens.length ? 100 : 0;
+        const score = allBonus + phraseBonus + matchedTokens.length * 20;
+
+        if (!best || score > best.score) {
+          best = {
+            messageIndex,
+            blockIndex,
+            role: msg.role,
+            timestamp: msg.timestamp ?? null,
+            sentence: trimmed,
+            charStart,
+            charEnd,
+            matchedTokens,
+            score,
+          };
+        }
+      }
+    });
+  });
+
+  if (!best) return null;
+  const found: ExactSentenceLocation & { score: number } = best;
+  return {
+    messageIndex: found.messageIndex,
+    blockIndex: found.blockIndex,
+    role: found.role,
+    timestamp: found.timestamp,
+    sentence: found.sentence,
+    charStart: found.charStart,
+    charEnd: found.charEnd,
+    matchedTokens: found.matchedTokens,
   };
 }

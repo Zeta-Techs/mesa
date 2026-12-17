@@ -4179,7 +4179,10 @@ fn rewrite_frontmatter_name(full_md: &str, name: &str) -> String {
     body
 }
 
+pub mod distribution;
 pub mod optimize_review;
+pub mod project_binding;
+pub mod upgrade_impact;
 
 #[cfg(test)]
 mod tests;

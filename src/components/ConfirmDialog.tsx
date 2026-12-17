@@ -7,7 +7,7 @@ import {
   parseConfirmMessage,
   type ConfirmTone,
 } from "../confirm-dialog";
-import { imeBlocksEnter } from "../ime-guard";
+import { createImeLock } from "../ime-guard";
 
 interface ConfirmRequest {
   message: string;
@@ -102,6 +102,7 @@ export function ConfirmDialogHost() {
   useEffect(() => {
     if (!req) return;
     const previous = document.activeElement as HTMLElement | null;
+    const imeLock = createImeLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Tab" && dialogRef.current) {
         const focusable = Array.from(
@@ -124,28 +125,40 @@ export function ConfirmDialogHost() {
       const action = confirmKeyAction({
         key: e.key,
         alert: req.alert,
+        danger: req.danger,
         focusedIsCancel:
           Boolean(cancelRef.current) &&
           document.activeElement === cancelRef.current,
-        enterBlocked: imeBlocksEnter({
-          isComposing: e.isComposing,
-          keyCode: e.keyCode,
-          composingLock: false,
-        }),
+        focusedIsConfirm:
+          Boolean(confirmRef.current) &&
+          document.activeElement === confirmRef.current,
+        enterBlocked: imeLock.blocksKey(e),
+        repeat: e.repeat,
       });
       if (action === "none") return;
       e.preventDefault();
       e.stopPropagation();
       settle(action === "confirm");
     };
+    window.addEventListener("compositionstart", imeLock.onCompositionStart, true);
+    window.addEventListener("compositionend", imeLock.onCompositionEnd, true);
     window.addEventListener("keydown", onKey, true);
-    requestAnimationFrame(() => {
+    const rafId = requestAnimationFrame(() => {
+      if (current !== req) return;
       if (req.focusCancel) cancelRef.current?.focus();
       else confirmRef.current?.focus();
     });
+    const cancelRaf =
+      typeof cancelAnimationFrame === "function"
+        ? cancelAnimationFrame
+        : window.cancelAnimationFrame?.bind(window);
     return () => {
+      cancelRaf?.(rafId);
       window.removeEventListener("keydown", onKey, true);
-      previous?.focus();
+      window.removeEventListener("compositionstart", imeLock.onCompositionStart, true);
+      window.removeEventListener("compositionend", imeLock.onCompositionEnd, true);
+      imeLock.dispose();
+      if (current === null) previous?.focus();
     };
   }, [req]);
 

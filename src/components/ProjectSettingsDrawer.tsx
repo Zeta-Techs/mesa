@@ -1,13 +1,21 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDirectory } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { FolderMinus, FolderOpen, X } from "lucide-react";
+import { FolderMinus, FolderOpen, LocateFixed, X } from "lucide-react";
 import ResearchRecordPanel from "./ResearchRecordPanel";
 import AcceptanceLogList from "./AcceptanceLogList";
 import ProjectInjectionPanel from "./ProjectInjectionPanel";
 import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import ProjectRulesPanel from "./ProjectRulesPanel";
+import ProjectAutoCollabPanel, { useProjectAutoCollab } from "./ProjectAutoCollabPanel";
 import { confirmDialog } from "./ConfirmDialog";
+import {
+  ProjectExitManageActions,
+  ProjectExitTransferModal,
+} from "./ProjectExitTransferModal";
+import type { ProjectExitModalMode } from "../project-exit-transfer";
+import { toast } from "../toast";
 import {
   SegTabs,
   compactFieldClass,
@@ -19,6 +27,7 @@ import { useAppStore } from "../store";
 import { normalizeWorkMode, type WorkMode } from "../work-mode";
 import { TEAM_CHOICE_LABEL, teamChoiceOf, type ProjectKind, type TeamChoice } from "../project-kind";
 import { pathKey } from "../path-utils";
+import { requestAdvancedFlowOpen } from "../advanced-flow-gate";
 import { IS_WINDOWS } from "../hotkeys";
 import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
@@ -578,6 +587,30 @@ function SettingsBasicSection({
             <span className="text-micro text-l4">只换项目页，不改动磁盘文件</span>
           </div>
         </div>
+
+        {team === "research" && (
+          <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
+            <span className="text-xs text-l3">高级流程编辑（步骤模板、交付合同与副本恢复）</span>
+            <button
+              type="button"
+              data-testid="drawer-open-advanced-flow"
+              className={rowActionClass}
+              onClick={() => {
+                requestAdvancedFlowOpen(projectPath, IS_WINDOWS);
+                const st = useAppStore.getState() as {
+                  setSelectProjectReq?: (p: string) => void;
+                  setProjectSurfaceReq?: (t: "tasks") => void;
+                  setPage: (p: "workspaces") => void;
+                };
+                st.setSelectProjectReq?.(projectPath);
+                st.setProjectSurfaceReq?.("tasks");
+                st.setPage("workspaces");
+              }}
+            >
+              打开高级流程编辑…
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -651,6 +684,8 @@ function SettingsRecordsAndManageSection({
 }) {
   const [acceptLog, setAcceptLog] = useState<AcceptanceLogEntryDto[]>([]);
   const [removing, setRemoving] = useState(false);
+  const [relocating, setRelocating] = useState(false);
+  const [exitModalMode, setExitModalMode] = useState<ProjectExitModalMode | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -686,12 +721,50 @@ function SettingsRecordsAndManageSection({
     }
   }
 
+  async function handleRelocate() {
+    if (relocating) return;
+    const picked = await openDirectory({ directory: true, multiple: false });
+    if (!picked || Array.isArray(picked)) return;
+    setRelocating(true);
+    try {
+      await invoke("relocate_project", {
+        oldPath: projectPath,
+        newPath: picked,
+        allowUntaggedTarget: false,
+      });
+      onClose();
+      useAppStore.getState().bumpProjectsVersion();
+      onProjectChanged?.();
+    } catch (reason) {
+      onError?.(`重新定位项目失败：${String(reason)}`);
+    } finally {
+      setRelocating(false);
+    }
+  }
+
   return (
     <section aria-label="记录与管理">
       <h3 className="mb-2 text-xs font-medium text-l3">记录与管理</h3>
       <div className="space-y-2.5 rounded-lg ccode-well p-3 text-xs">
         <AcceptanceLogList entries={acceptLog} className="" />
         <ResearchRecordPanel projectPath={projectPath} className="" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <span className="font-medium text-l2">重新定位项目文件夹</span>
+            <p className="text-micro leading-5 text-l4">
+              文件夹搬到新位置后重新绑定路径，自动校验项目身份并保留主对话与设置
+            </p>
+          </div>
+          <button
+            type="button"
+            className={ghostActionClass}
+            disabled={relocating}
+            onClick={() => void handleRelocate()}
+          >
+            <LocateFixed size={12.5} aria-hidden="true" />
+            {relocating ? "定位中…" : "重新定位…"}
+          </button>
+        </div>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <span className="font-medium text-l2">从 Mesa 移除项目</span>
@@ -709,7 +782,28 @@ function SettingsRecordsAndManageSection({
             {removing ? "移除中…" : "从 Mesa 移除"}
           </button>
         </div>
+        <ProjectExitManageActions
+          projectPath={projectPath}
+          projectName={projectName}
+          actionBtnClass={ghostActionClass}
+          dangerBtnClass={dangerGhostClass}
+          onOpenMode={setExitModalMode}
+        />
       </div>
+      <ProjectExitTransferModal
+        mode={exitModalMode}
+        projectPath={projectPath}
+        projectName={projectName}
+        onClose={() => setExitModalMode(null)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          useAppStore.getState().bumpProjectsVersion();
+          onProjectChanged?.();
+          if (ev?.closedProject || ev?.activeProject) {
+            onClose();
+          }
+        }}
+      />
     </section>
   );
 }
@@ -740,6 +834,7 @@ export default function ProjectSettingsDrawer({
   const [liveName, setLiveName] = useState(projectName);
   const [activeMode, setActiveMode] = useState<WorkMode>(() => normalizeWorkMode(workMode));
   const kind = useAppStore((s) => s.projectKinds[pathKey(projectPath, IS_WINDOWS)]);
+  const collaboration = useProjectAutoCollab(open ? projectPath : null);
   const [team, setTeam] = useState<TeamChoice>(() => teamOfKind(kind, workMode));
 
   useEffect(() => {
@@ -796,6 +891,7 @@ export default function ProjectSettingsDrawer({
         onSaved={onSaved}
         onError={onError}
       />
+      {open && <ProjectAutoCollabPanel key={projectPath} projectRoot={projectPath} snapshot={collaboration} />}
       {children}
       <SettingsRecordsAndManageSection
         projectPath={projectPath}

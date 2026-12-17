@@ -1,0 +1,10 @@
+[
+  { "stepName": "文献检索", "workspaceName": "lit-search", "slug": "lit-search" },
+  { "stepName": "综述初稿", "workspaceName": "", "slug": "综述初稿" },
+  { "stepName": "检索报告", "workspaceName": "step 1: search / v2", "slug": "step-1--search---v2" },
+  { "stepName": "逃逸测试", "workspaceName": "../../evil", "slug": "------evil" },
+  { "stepName": "保留设备名", "workspaceName": "CON", "slug": "CON-" },
+  { "stepName": "保留小写", "workspaceName": "nul", "slug": "nul-" },
+  { "stepName": "", "workspaceName": "   ...   ", "slug": "---" },
+  { "stepName": "", "workspaceName": "   ", "slug": "draft" }
+]

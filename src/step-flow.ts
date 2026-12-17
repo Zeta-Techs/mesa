@@ -1,6 +1,14 @@
-import type { HumanTaskStateDto, ProjectStepDto } from "./types";
+import type {
+  HumanTaskStateDto,
+  ProjectStepDto,
+  WorkspaceDriftDto,
+  WorkspaceDto,
+  WorkspaceHealthDto,
+} from "./types.ts";
+import { samePath } from "./path-utils.ts";
 import { REVIEW_SAVE } from "./review-save-copy.ts";
 import { isCitationStyleTask } from "./citation-style-choice.ts";
+import { stepHeldActiveByAgent, type RunOverviewInput } from "./run-overview.ts";
 
 /** 步骤内协同流程线（v3.71）的纯逻辑：把「这一步里人和 Agent 的动作」按先后排成有序节点链，
  *  全部状态派生（无状态机）。节点顺序 = 讨论种子 → before 人工事项 → agent 执行
@@ -11,12 +19,183 @@ import { isCitationStyleTask } from "./citation-style-choice.ts";
  *  例外：agent 节点的「开始/恢复工作区/去终端看看」不受当前节点门控——开始始终可用，
  *  讨论种子与开始前事项只提醒不拦（同 KickoffConfirmDialog 口径）。 */
 
-/** 步骤执行状态的外部输入（由调用方从工作区派生：ProjectGroup 的 deriveStepStatus 口径） */
+/** 步骤执行状态的外部输入（由调用方从工作区派生：ProjectGroup 与聊天原地清单共用 deriveStepStatus 口径） */
 export type StepRunStatus =
   | "pending" // 未开始（无工作区或已归档）
   | "active" // agent 进行中
   | "review" // agent 做完了待评审（含阻塞——阻塞也走评审入口）
   | "done"; // 已保存进项目
+
+/** 步骤六态（从绑定工作区的 health/drift 与实时终端运行态派生，纯函数无双状态机） */
+export type StepStatusKey =
+  | "pending"
+  | "active"
+  | "review"
+  | "blocked"
+  | "done"
+  | "checking";
+
+/** 六态映射到流程线与清单读写共用的四态 `StepRunStatus` */
+export function stepStatusToRunStatus(key: StepStatusKey): StepRunStatus {
+  if (key === "done") return "done";
+  if (key === "review" || key === "blocked") return "review";
+  if (key === "active" || key === "checking") return "active";
+  return "pending";
+}
+
+/**
+ * 项目页（ProjectGroup）与聊天页（PendingConfirmModal 等）唯一步骤状态推导纯函数：
+ * `workspaces` 应为当前项目的工作区列表；优先匹配同名 `active` 工作区，其次回退同名归档记录判定是否已保存归档。
+ */
+export function deriveStepStatus(
+  step: ProjectStepDto,
+  workspaces: readonly WorkspaceDto[],
+  health: Record<string, WorkspaceHealthDto | undefined>,
+  drift: Record<string, WorkspaceDriftDto | undefined> = {},
+  liveInputs: RunOverviewInput[] = [],
+  isWindows = false,
+): { key: StepStatusKey; ws?: WorkspaceDto } {
+  const ws =
+    workspaces.find((w) => w.name === step.workspaceName && w.status === "active") ??
+    workspaces.find((w) => w.name === step.workspaceName);
+  if (step.seedComplete && (!ws || ws.status === "archived")) {
+    return { key: "done", ws };
+  }
+  if (ws && ws.status === "archived" && ws.mergedAt) return { key: "done", ws };
+  if (!ws || ws.status === "archived") return { key: "pending", ws };
+  const h = health[ws.id];
+  const d = drift[ws.id];
+  if (d?.canResolveMerge === true || h?.conflict === true) {
+    return { key: "blocked", ws };
+  }
+  const ahead = h?.ahead ?? 0;
+  const savedAndClean = ws.status === "active" && !!ws.mergedAt && !!h && ahead === 0 && !h.uncommitted;
+  const canLeaveActive = savedAndClean || (h != null && ahead > 0);
+  if (stepHeldActiveByAgent(ws.worktreePath, canLeaveActive, liveInputs, isWindows)) {
+    return { key: "active", ws };
+  }
+  if (savedAndClean) return { key: "done", ws };
+  if (!h) return { key: ws.mergedAt ? "done" : "checking", ws };
+  if (ahead > 0) return { key: "review", ws };
+  if (h.uncommitted) return { key: "active", ws };
+  return { key: "active", ws };
+}
+
+export interface PendingConfirmStepTarget {
+  projectRoot: string;
+  stepName: string;
+  workspaceName: string;
+  runStatus: StepRunStatus;
+  /** 未保存步骤（runStatus !== "done"）下的活跃工作区；已保存步骤（runStatus === "done"）为 undefined */
+  dataWs: WorkspaceDto | undefined;
+  commitToProject: boolean;
+  pendingTaskTitle: string | null;
+}
+
+/**
+ * 按与项目页 StepFlow 完全一致的规则定位检索步待确认清单目标：
+ * - `runStatus` 由 `deriveStepStatus` → `stepStatusToRunStatus` 派生；
+ * - `activeWs` 只取同项目且 `status === "active"` 的同名工作区；
+ * - `dataWs = runStatus === "done" ? undefined : activeWs`，`commitToProject = runStatus === "done"`。
+ */
+export function resolvePendingConfirmStepTarget(input: {
+  projectRoot: string;
+  steps: readonly ProjectStepDto[];
+  workspaces: readonly WorkspaceDto[];
+  health: Record<string, WorkspaceHealthDto | undefined>;
+  drift?: Record<string, WorkspaceDriftDto | undefined>;
+  liveInputs?: RunOverviewInput[];
+  stepName?: string;
+  isWindows?: boolean;
+}): PendingConfirmStepTarget | null {
+  const isWindows = input.isWindows ?? false;
+  const step = input.stepName
+    ? input.steps.find((s) => s.name === input.stepName)
+    : input.steps.find((s) => (s.humanTasks ?? []).some((h) => isPendingConfirmTaskTitle(h.title)));
+  if (!step) return null;
+  const pendingTask = (step.humanTasks ?? []).find((h) => isPendingConfirmTaskTitle(h.title));
+  if (!input.stepName && !pendingTask) return null;
+  const mine = input.workspaces.filter((w) => samePath(w.repoPath, input.projectRoot, isWindows));
+  const st = deriveStepStatus(
+    step,
+    mine,
+    input.health,
+    input.drift ?? {},
+    input.liveInputs ?? [],
+    isWindows,
+  );
+  const runStatus = stepStatusToRunStatus(st.key);
+  const activeWs = mine.find((w) => w.name === step.workspaceName && w.status === "active");
+  const commitToProject = runStatus === "done";
+  const dataWs = commitToProject ? undefined : activeWs;
+  return {
+    projectRoot: input.projectRoot,
+    stepName: step.name,
+    workspaceName: step.workspaceName,
+    runStatus,
+    dataWs,
+    commitToProject,
+    pendingTaskTitle: pendingTask?.title ?? null,
+  };
+}
+
+export interface PaywallStepTarget {
+  projectRoot: string;
+  stepName: string;
+  workspaceName: string;
+  runStatus: StepRunStatus;
+  /** 未保存步骤（runStatus !== "done"）下的活跃工作区；已保存步骤（runStatus === "done"）为 undefined */
+  dataWs: WorkspaceDto | undefined;
+  commitToProject: boolean;
+  paywallTaskTitle: string | null;
+}
+
+/**
+ * 按与项目页 StepFlow 及 `resolvePendingConfirmStepTarget` 完全一致的规则定位检索步待获取全文清单目标：
+ * - `runStatus` 由 `deriveStepStatus` → `stepStatusToRunStatus` 派生；
+ * - `activeWs` 只取同项目且 `status === "active"` 的同名工作区；
+ * - `dataWs = runStatus === "done" ? undefined : activeWs`，`commitToProject = runStatus === "done"`。
+ */
+export function resolvePaywallStepTarget(input: {
+  projectRoot: string;
+  steps: readonly ProjectStepDto[];
+  workspaces: readonly WorkspaceDto[];
+  health: Record<string, WorkspaceHealthDto | undefined>;
+  drift?: Record<string, WorkspaceDriftDto | undefined>;
+  liveInputs?: RunOverviewInput[];
+  stepName?: string;
+  isWindows?: boolean;
+}): PaywallStepTarget | null {
+  const isWindows = input.isWindows ?? false;
+  const step = input.stepName
+    ? input.steps.find((s) => s.name === input.stepName)
+    : input.steps.find((s) => (s.humanTasks ?? []).some((h) => isPaywallTaskTitle(h.title)));
+  if (!step) return null;
+  const paywallTask = (step.humanTasks ?? []).find((h) => isPaywallTaskTitle(h.title));
+  if (!input.stepName && !paywallTask) return null;
+  const mine = input.workspaces.filter((w) => samePath(w.repoPath, input.projectRoot, isWindows));
+  const st = deriveStepStatus(
+    step,
+    mine,
+    input.health,
+    input.drift ?? {},
+    input.liveInputs ?? [],
+    isWindows,
+  );
+  const runStatus = stepStatusToRunStatus(st.key);
+  const activeWs = mine.find((w) => w.name === step.workspaceName && w.status === "active");
+  const commitToProject = runStatus === "done";
+  const dataWs = commitToProject ? undefined : activeWs;
+  return {
+    projectRoot: input.projectRoot,
+    stepName: step.name,
+    workspaceName: step.workspaceName,
+    runStatus,
+    dataWs,
+    commitToProject,
+    paywallTaskTitle: paywallTask?.title ?? null,
+  };
+}
 
 /** 某步骤台账/产物的唯一读源顺序（单一出处，消除 StepFlow / TaskCardsSection 分散判断）：
  *  - 未保存且存在活跃工作副本时：工作副本优先，回落项目根；
@@ -422,6 +601,10 @@ export function isToFetchSkipped(
 
 const TO_FETCH_SKIPPED_STORE_PREFIX = "ccode.toFetchSkipped.v1:";
 
+/**
+ * 旧版 localStorage 跳过标记只读兼容（T05 起仅摘要决定统一落盘进 `papers/to-fetch.md` 的 `[仅摘要]` 前缀，
+ * 此处仅只读兼容历史记录，不在加载时自动迁移写盘，后续也不再写入 localStorage）。
+ */
 export function readToFetchSkipped(projectPath: string): Set<string> {
   try {
     const raw = localStorage.getItem(`${TO_FETCH_SKIPPED_STORE_PREFIX}${projectPath}`);
@@ -430,20 +613,6 @@ export function readToFetchSkipped(projectPath: string): Set<string> {
     return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
-  }
-}
-
-export function writeToFetchSkipped(
-  projectPath: string,
-  keys: ReadonlySet<string>,
-): void {
-  try {
-    localStorage.setItem(
-      `${TO_FETCH_SKIPPED_STORE_PREFIX}${projectPath}`,
-      JSON.stringify([...keys]),
-    );
-  } catch {
-    /* 隐私模式或空间满时静默退化 */
   }
 }
 

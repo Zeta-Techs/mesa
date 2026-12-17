@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, MessagesSquare, Quote, Sigma, Table2, type LucideIcon } from "lucide-react";
+import { Check, Copy, FilePlus, MessagesSquare, Quote, Sigma, Table2, type LucideIcon } from "lucide-react";
 import {
   rangeCopyHtml,
   rangePlainText,
@@ -10,6 +10,13 @@ import {
   tableToTsv,
   writeClipboard,
 } from "../chat-copy";
+import {
+  markdownTableToCsv,
+  requestRightPaneCreateFile,
+  suggestStemFromChatText,
+  tableToCsv,
+} from "../file-material-ops";
+import { requestRightPaneModule } from "../right-pane";
 
 /** 选区落在哪条消息里：AI 回复（data-chat-message）或用户气泡那一行 */
 const MESSAGE_SELECTOR = "[data-chat-message], .ccode-chat-user-row";
@@ -239,6 +246,50 @@ export default function ChatSelectionBar({
           }
         },
       });
+      const rawSelected = rangePlainText(bar.range);
+      const mdCsv = !bar.table ? markdownTableToCsv(rawSelected) : null;
+      actions.push({
+        key: "save-md",
+        label: "存为 Markdown",
+        icon: FilePlus,
+        title: "将选中内容在右栏预览并创建为项目 Markdown 文件",
+        run: (b) => {
+          const text = rangePlainText(b.range);
+          if (!text) return;
+          requestRightPaneModule("files");
+          requestRightPaneCreateFile({
+            format: "md",
+            suggestedName: `${suggestStemFromChatText(text, "对话摘录")}.md`,
+            initialContent: text.endsWith("\n") ? text : `${text}\n`,
+            sourceLabel: "对话选区",
+          });
+          window.getSelection()?.removeAllRanges();
+          setBar(null);
+        },
+      });
+      if (bar.table || mdCsv) {
+        const tableNode = bar.table;
+        actions.push({
+          key: "save-csv",
+          label: "存为 CSV",
+          icon: Table2,
+          title: "将选中的表格在右栏预览并创建为项目 CSV 数据表",
+          run: (b) => {
+            const text = rangePlainText(b.range);
+            const csvText = tableNode ? tableToCsv(tableNode) : markdownTableToCsv(text);
+            if (!csvText) return;
+            requestRightPaneModule("files");
+            requestRightPaneCreateFile({
+              format: "csv",
+              suggestedName: `${suggestStemFromChatText(text, "table")}.csv`,
+              initialContent: csvText,
+              sourceLabel: "对话表格",
+            });
+            window.getSelection()?.removeAllRanges();
+            setBar(null);
+          },
+        });
+      }
     }
   }
 

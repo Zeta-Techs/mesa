@@ -11,6 +11,7 @@ const bundle = await build({
       export { createRoot } from 'react-dom/client';
       export { default as ReviewerGroupPanel } from './src/components/ReviewerGroupPanel';
       export { default as RememberRuleCard } from './src/components/RememberRuleCard';
+      export { default as SubmissionReviewPanel } from './src/components/SubmissionReviewPanel';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -25,6 +26,11 @@ const bundle = await build({
     {
       name: "reviewer-ui-stubs",
       setup(b) {
+        b.onResolve({ filter: /^\.\.\/store$/ }, () => ({ path: "store", namespace: "reviewerStore" }));
+        b.onLoad({ filter: /.*/, namespace: "reviewerStore" }, () => ({
+          contents: "export const useAppStore = Object.assign((select) => select({ profiles: [] }), { getState: () => ({ openProjectFile: (...args) => globalThis.__MOCK_OPEN_FILE__?.(...args) }) });",
+          loader: "js",
+        }));
         b.onResolve({ filter: /^@tauri-apps\// }, (args) => ({
           path: args.path,
           namespace: "stub",
@@ -44,12 +50,13 @@ const bundle = await build({
 const req = createRequire(import.meta.url);
 const mod = { exports: {} as Record<string, unknown> };
 new Function("require", "exports", "module", bundle.outputFiles[0].text)(req, mod.exports, mod);
-const { createElement, act, createRoot, ReviewerGroupPanel, RememberRuleCard } = mod.exports as {
+const { createElement, act, createRoot, ReviewerGroupPanel, RememberRuleCard, SubmissionReviewPanel } = mod.exports as {
   createElement: typeof import("react").createElement;
   act: typeof import("react").act;
   createRoot: typeof import("react-dom/client").createRoot;
   ReviewerGroupPanel: (props: Record<string, unknown>) => unknown;
   RememberRuleCard: (props: Record<string, unknown>) => unknown;
+  SubmissionReviewPanel: (props: Record<string, unknown>) => unknown;
 };
 
 test("ReviewerGroupPanel auto-runs once on writing step, renders K12 permits, and RememberRuleCard supports #63 pack sync", async () => {
@@ -172,5 +179,67 @@ test("ReviewerGroupPanel auto-runs once on writing step, renders K12 permits, an
     dom.window.close();
     (globalThis as unknown as { window: unknown }).window = prevWindow;
     (globalThis as unknown as { document: unknown }).document = prevDocument;
+  }
+});
+
+test("综述定稿逐条裁决提交当前版本，复现清单显示实际待投稿项", async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://localhost:17575" });
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  const jumps: unknown[] = [];
+  const result = {
+    revision: "bound-revision", manuscriptPath: "manuscript/review-final.md", status: "partial",
+    reports: [{ reportId: "report-1", seat: "argument", model: "a", readonlyVerified: true, state: "completed", summary: "条件仍需确认",
+      findings: [{ findingId: "opinion-1", note: "请补反例", location: "manuscript/review-final.md:2", priority: "P1" }] }],
+    decisions: [], blockers: ["只有一席当前版本意见，独立评审缺席", "K12 用图转载许可仍未核对"], affectedLocations: [],
+    changedLocations: ["manuscript/review-final.md:5"], retainedSections: ["方法"], retainedReports: [], retainedDecisions: [],
+  };
+  Object.assign(globalThis, {
+    __MOCK_OPEN_FILE__: (args: unknown) => jumps.push(args),
+    __MOCK_INVOKE__: async (cmd: string, args: Record<string, unknown>) => {
+      calls.push({ cmd, args });
+      if (cmd === "reviewer_submission_read") return result;
+      if (cmd === "reviewer_submission_decide") return { ...result, decisions: [{ findingId: args.findingId, action: args.action, note: args.note }] };
+      if (cmd === "reviewer_scan_figure_permits") return [];
+      return null;
+    },
+  });
+  const scope = { projectRoot: "/project", worktreePath: "/candidate", workspaceId: "workspace-1", stepName: "润色与定稿" };
+  try {
+    await act(async () => root.render(createElement("div", null,
+      createElement(ReviewerGroupPanel as never, { ...scope, submissionWorkspaceId: scope.workspaceId, stepKey: "polish", stepKind: "final", commitSha: "1", changedFiles: [] }),
+      createElement(SubmissionReviewPanel as never, { ...scope, revisionToken: "1", summaryOnly: true }),
+    )));
+    assert.equal(calls.filter((call) => call.cmd === "reviewer_submission_run").length, 0);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="独立评审与作者裁决"]')!.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="投稿门禁"]')!.click();
+    });
+    assert.match(container.textContent!, /部分意见/);
+    assert.match(container.textContent!, /K12 用图转载许可仍未核对/);
+    assert.ok(container.querySelector('button[aria-label="查看受影响引用 manuscript/review-final.md:5"]'));
+    assert.match(container.textContent!, /方法/);
+    assert.doesNotMatch(container.textContent!, /可投稿/);
+    const decision = container.querySelector<HTMLSelectElement>('select[aria-label="本条意见的作者裁决"]')!;
+    await act(async () => {
+      decision.value = "requestEvidence";
+      decision.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="保存本条作者裁决"]')!.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="回看原文 manuscript/review-final.md:2"]')!.click();
+    });
+    assert.deepEqual(calls.find((call) => call.cmd === "reviewer_submission_decide")?.args, {
+      input: scope, expectedRevision: "bound-revision", findingId: "opinion-1", action: "requestEvidence", note: "",
+    });
+    assert.equal((jumps[0] as { line: number }).line, 2);
+    assert.match(container.textContent!, /已记录：要求补证/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    Object.assign(globalThis, previous, { __MOCK_OPEN_FILE__: undefined, __MOCK_INVOKE__: undefined });
   }
 });

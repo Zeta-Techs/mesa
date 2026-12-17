@@ -9,6 +9,7 @@
  */
 import type { CheckItem, ChecksDto } from "./research-checks.ts";
 import { isReviewedRow, sectionTableRows } from "./notes-progress.ts";
+import { extractQuestionMatrixFromOutline, type OutlineClaim } from "./evidence-question-matrix.ts";
 
 /** 核验项的检查器名：评审页据此写来源「Mesa 核对」 */
 export const MESA_CHECKER = "mesa";
@@ -416,6 +417,7 @@ export interface OutlineCheckInput {
 export interface OutlineCheckResult {
   rows: CoverageRowCheck[];
   items: CheckItem[];
+  claims: OutlineClaim[];
 }
 
 function joinKeys(keys: readonly string[], cap = 12): string {
@@ -666,7 +668,11 @@ export function checkOutline(input: OutlineCheckInput): OutlineCheckResult {
       });
     }
   }
-  return { rows, items };
+  return {
+    rows,
+    items,
+    claims: extractQuestionMatrixFromOutline(input.outline, input.indexes ?? [], input.included, citedKeys),
+  };
 }
 
 /** 节名太长时截短：不截在英文单词中间（「reverse electron trans」），截了补「…」 */

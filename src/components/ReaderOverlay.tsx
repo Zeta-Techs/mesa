@@ -149,6 +149,7 @@ export default function ReaderOverlay({
   onSpotSend,
   onSpotAllClear,
   onNotePathChange,
+  onAskAside,
 }: {
   pdfPath: string;
   projectRoot: string;
@@ -195,10 +196,12 @@ export default function ReaderOverlay({
   onSpotAllClear?: () => Promise<string | null>;
   /** 配套笔记路径就绪/切换时上报给 TerminalPage，供聊天懒启动首句自动拼入阅读上下文 */
   onNotePathChange?: (notePath: string | null) => void;
+  /** PDF 划选「问侧聊」带页码与文件来源打开侧边对话草稿（不自动发送） */
+  onAskAside?: (text: string, page: number, fileName: string, filePath: string) => void;
 }) {
   const spot = useSpotCheck(spotCheck);
   const spotMode = Boolean(spotCheck);
-  const pdfPath = spotMode ? (spot.item?.pdfPath ?? "") : pdfPathProp;
+  const pdfPath = spotMode ? (spotCheck?.items[spot.index]?.fulltext ? spot.item?.pdfPath ?? "" : "") : pdfPathProp;
   const notePath = spotMode ? (spot.item?.notePath ?? null) : notePathProp;
   /** 笔记只读（抽查且笔记还在工作区里）：不写笔记的动作全收起，FilePreviewEditor 锁编辑 */
   const noteReadOnly = spotMode && spot.item?.readOnly ? SPOT_READONLY_REASON : undefined;
@@ -1595,6 +1598,7 @@ export default function ReaderOverlay({
                 title={spot.item.title}
                 abstractText={spot.item.abstractText}
                 fulltext={spotCheck?.items[spot.index]?.fulltext ?? false}
+                evidenceKind={spot.item.evidenceKind}
               />
             ) : spot.itemError ? (
               <p className="p-3 text-xs text-l3">这篇的原文没法打开，见左栏的原因。</p>
@@ -1617,6 +1621,7 @@ export default function ReaderOverlay({
               path={pdfPath}
               cwdHint={projectRoot}
               onAskAi={spotMode ? addPdfIssue : askAiFromPdf}
+              onAskAside={spotMode ? undefined : onAskAside}
               askAs={spotMode ? SPOT_PDF_ASK : undefined}
               onBack={onClose}
               onCaptureAgent={spotMode ? undefined : captureToAgent}

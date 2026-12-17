@@ -9,7 +9,7 @@ import { useAppStore } from "../store";
 import { pathKey, samePath } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { toast } from "../toast";
-import { runAssistantAction } from "../assistant-actions";
+import { askInMainChat, runAssistantAction } from "../assistant-actions";
 import { dispatchWorkOrder } from "../assistant-dispatch";
 import {
   ASSISTANT_WIDTH_KEY,
@@ -43,7 +43,7 @@ function savedWidth(): number {
 export default function ProjectAssistantHost() {
   const req = useAppStore((s) => s.assistantReq);
   const closeAssistant = useAppStore((s) => s.closeAssistant);
-  const openAssistant = useAppStore((s) => s.openAssistant);
+  const openAssistantHistory = useAppStore((s) => s.openAssistantHistory);
   const page = useAppStore((s) => s.page);
   const contextLabel = useAppStore((s) => s.contextLabel);
   const [project, setProject] = useState<ProjectDto | null>(null);
@@ -160,7 +160,7 @@ export default function ProjectAssistantHost() {
       closeAssistant();
       return;
     }
-    openAssistant(viewing);
+    openAssistantHistory(viewing);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextLabel?.projectPath]);
 
@@ -243,7 +243,19 @@ export default function ProjectAssistantHost() {
               }
             : null
         }
-        ask={req?.question ? { question: req.question, focus: req.focus ?? null, nonce: req.nonce } : null}
+        ask={
+          req?.readOnlyHistory !== false
+            ? null
+            : req?.question
+              ? { question: req.question, focus: req.focus ?? null, nonce: req.nonce }
+              : null
+        }
+        readOnlyHistory={req?.readOnlyHistory !== false}
+        onEnterMainChat={(q, focus) => {
+          const target = path;
+          closeAssistant();
+          if (target) askInMainChat(target, q, focus);
+        }}
         onAction={(action, turn) => {
           if (path) void runAssistantAction(action, turn, { path, project });
         }}

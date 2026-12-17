@@ -1,0 +1,92 @@
+import { invoke } from "@tauri-apps/api/core";
+import { samePath } from "./path-utils";
+import type { ReviewEntryInventory, ReviewEntryTask, ReviewStage } from "./review-entry-routing";
+import type { ProjectConfigDto, ProjectConfigReadDto, RunDto, TaskDto, WorkspaceDto } from "./types";
+
+const STAGES_BY_WORKSPACE = new Map<string, ReviewStage>([
+  ["lit-search", "screening"],
+  ["lit-notes", "reading"],
+  ["outline", "outline"],
+  ["draft", "draft"],
+  ["polish", "final"],
+]);
+
+const STAGE_ARTIFACTS = [
+  "TASK.md", "outline.md", "references.bib",
+  "papers/included.json", "papers/included.md", "papers/screening.md",
+  "notes/index.json", "notes/skim.md", "notes/angles.md", "notes/handoff.md", "notes/extraction.md",
+  "manuscript/outline.md", "manuscript/draft.md", "manuscript/review-final.md",
+];
+
+interface DirectoryRow {
+  path: string;
+  name: string;
+  isDir: boolean;
+}
+
+export async function readReviewEntryProject(
+  root: string,
+  isWindows: boolean,
+  readConfig?: ProjectConfigDto,
+): Promise<ReviewEntryInventory & { otherTasks: ReviewEntryTask[] }> {
+  const list = async (path: string) => {
+    const entries = await invoke<DirectoryRow[]>("list_dir", { path, root, showHidden: false });
+    return Array.isArray(entries) ? entries : [];
+  };
+  const [top, tasks, runs, workspaces, config, exactArtifacts] = await Promise.all([
+    list(root),
+    invoke<TaskDto[]>("task_list", { projectRoot: root }),
+    invoke<RunDto[]>("run_list", { projectRoot: root }),
+    invoke<WorkspaceDto[]>("list_workspaces"),
+    readConfig ?? invoke<ProjectConfigReadDto>("read_project_config", { path: root }).then((read) => read.config),
+    invoke<{ path: string }[]>("existing_files", { cwd: root, paths: STAGE_ARTIFACTS }),
+  ]);
+  const subdirs = top.filter((row) => row.isDir && ["notes", "papers", "manuscript"].includes(row.name.toLowerCase()));
+  const ccode = top.find((row) => row.isDir && row.name === ".ccode");
+  const drafts = ccode
+    ? (await list(ccode.path)).find((row) => row.isDir && row.name === "drafts")
+    : undefined;
+  const chapters = await Promise.all([
+    ...subdirs.map(async (dir) => (await list(dir.path)).filter((row) => !row.isDir)
+      .map((row) => `${dir.name}/${row.name}`)),
+    drafts
+      ? list(drafts.path).then((rows) => rows.filter((row) => !row.isDir).map((row) => `.ccode/drafts/${row.name}`))
+      : [],
+  ]);
+  const files = [...new Set([
+    ...top.filter((row) => !row.isDir).map((row) => row.name),
+    ...chapters.flat(),
+    ...(Array.isArray(exactArtifacts) ? exactArtifacts.map((file) => file.path) : []),
+  ])]
+    .sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+  const projectRuns = Array.isArray(runs) ? runs : [];
+  const activeRuns = new Set(projectRuns.filter((run) => ["created", "starting", "running"].includes(run.status))
+    .map((run) => run.taskId));
+  const projectTasks = Array.isArray(tasks) ? tasks : [];
+  const activeTasks: ReviewEntryTask[] = [];
+  const otherTasks: ReviewEntryTask[] = [];
+  const represented = new Set<string>();
+  const activeWorkspaceNames = new Set((Array.isArray(workspaces) ? workspaces : [])
+    .filter((ws) => ws.status !== "archived" && !ws.mergedAt && samePath(ws.repoPath, root, isWindows))
+    .map((ws) => ws.name));
+  const steps = config.steps ?? [];
+  for (const task of projectTasks) {
+    const step = task.kind === "pipeline_step"
+      ? steps.find((item) => item.workspaceName === task.taskRef || item.name === task.name)
+      : undefined;
+    const entry = { id: task.id, name: task.name, stepName: step?.name, stage: STAGES_BY_WORKSPACE.get(step?.workspaceName ?? "") };
+    if (step) represented.add(step.workspaceName);
+    if (activeRuns.has(task.id) || task.status === "running" || task.pendingApplyRunId || (step && activeWorkspaceNames.has(step.workspaceName))) {
+      activeTasks.push(entry);
+    } else {
+      otherTasks.push(entry);
+    }
+  }
+  for (const step of steps) {
+    if (!represented.has(step.workspaceName)) {
+      const destination = activeWorkspaceNames.has(step.workspaceName) ? activeTasks : otherTasks;
+      destination.push({ id: step.workspaceName, name: step.name, stepName: step.name, stage: STAGES_BY_WORKSPACE.get(step.workspaceName) });
+    }
+  }
+  return { files, activeTasks, otherTasks };
+}

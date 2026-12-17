@@ -210,6 +210,11 @@ export interface IncludedRecord {
   kind?: string;
   /** P1b K9：检索交差标出的边界篇（纳入理由弱 / 仅按摘要判 / 补检新增）；Mesa 只按它优先排序 */
   borderline?: boolean;
+  doi?: string;
+  manualDecision?: boolean;
+  relevance?: string;
+  fullTextStatus?: string;
+  screeningRule?: string;
 }
 
 function stringField(rec: Record<string, unknown>, keys: string[]): string {
@@ -719,15 +724,17 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
     const id = typeof rec.id === "string" ? rec.id : "";
     const title = typeof rec.title === "string" ? rec.title : "";
     if (!title) continue;
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    const url = urlOf(rec, id);
     out.push({
       id,
       title,
       decision: canonicalScreeningDecision(typeof rec.decision === "string" ? rec.decision : ""),
-      reason: typeof rec.reason === "string" ? rec.reason : "",
+      reason,
       authors: authorsOf(rec),
       year: yearOf(rec),
       source: stringField(rec, ["source", "venue", "journal", "container"]),
-      url: urlOf(rec, id),
+      url,
       volume: stringField(rec, ["volume", "vl"]),
       issue: stringField(rec, ["issue", "number"]),
       pages: stringField(rec, ["pages", "page"]),
@@ -741,6 +748,11 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
       language: stringField(rec, ["language"]),
       ...(stringField(rec, ["pdf"]) ? { pdf: stringField(rec, ["pdf"]) } : {}),
       ...(stringField(rec, ["kind"]) ? { kind: stringField(rec, ["kind"]) } : {}),
+      doi: doiToken(stringField(rec, ["doi", "DOI"]) || id, url),
+      manualDecision: rec.manualDecision === true || /^(?:纳入|排除)s*[:：]s*(?:人工|评审确认)/.test(reason),
+      relevance: stringField(rec, ["relevance", "relevanceLevel"]),
+      fullTextStatus: stringField(rec, ["fulltextStatus", "fullTextStatus", "accessStatus"]),
+      screeningRule: stringField(rec, ["screeningRule", "rule", "criterion"]),
       ...(rec.borderline === true ||
       stringField(rec, ["tier", "confidence"]).toLowerCase() === "borderline"
         ? { borderline: true }
@@ -929,6 +941,7 @@ function patchIncludedRow(
 ) {
   rec.decision = decision;
   rec.reason = reason;
+  rec.manualDecision = decision !== "pending";
 }
 
 export function patchIncludedJson(
@@ -1138,23 +1151,45 @@ export function patchIncludedMd(
   return kept.join("\n");
 }
 
+function splitToFetchMainAndTail(md: string): { head: string; tail: string } {
+  const lines = md.split(/\r?\n/);
+  let seenEntry = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (!seenEntry && /^(?:\d+[.、)]|[-*+])\s+/.test(trimmed)) {
+      seenEntry = true;
+      continue;
+    }
+    if (seenEntry && /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      return {
+        head: lines.slice(0, i).join("\n"),
+        tail: lines.slice(i).join("\n"),
+      };
+    }
+  }
+  return { head: md, tail: "" };
+}
+
 export function alreadyInToFetch(
   md: string,
   row: Pick<IncludedRecord, "title" | "id" | "url">,
 ): boolean {
+  const { head } = splitToFetchMainAndTail(md);
   const doi = doiToken(row.id, row.url);
-  if (doi && md.includes(doi)) return true;
-  return Boolean(row.title) && md.includes(row.title);
+  if (doi && head.includes(doi)) return true;
+  return Boolean(row.title) && head.includes(row.title);
 }
 
 export function appendToFetchEntry(md: string, row: IncludedRecord): string {
   if (alreadyInToFetch(md, row)) return md;
-  const numbered = md.match(/^\s*\d+\.\s/gm);
+  const { head, tail } = splitToFetchMainAndTail(md);
+  const numbered = head.match(/^\s*\d+\.\s/gm);
   const n = (numbered?.length ?? 0) + 1;
   const doi = doiToken(row.id, row.url) || row.url || row.id;
   const line = `${n}. ${row.title} — ${doi}`;
-  if (!md.trim()) return `# 待获取全文\n\n${line}\n`;
-  return `${md.replace(/\s*$/, "")}\n${line}\n`;
+  if (!head.trim()) return `# 待获取全文\n\n${line}\n`;
+  const nextHead = `${head.replace(/\s*$/, "")}\n${line}`;
+  return tail ? `${nextHead}\n\n${tail.replace(/\s*$/, "")}\n` : `${nextHead}\n`;
 }
 
 /** 精读索引里这篇已经写了笔记路径。读不到索引、或 notePath 为空，都不算有笔记。 */

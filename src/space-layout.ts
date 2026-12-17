@@ -4,8 +4,8 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { DeskLaunchSlotDraft, DeskMode, SavedDeskPreset } from "./collab-desk";
-import type { PackDeskDto, TaskPackDto } from "./types";
+import { MAX_DESK_PANES, type DeskLaunchSlotDraft, type DeskMode, type SavedDeskPreset } from "./collab-desk.ts";
+import type { PackDeskDto, TaskPackDto } from "./types.ts";
 
 export type SpaceViewMode = "auto" | "list" | "multi";
 
@@ -82,7 +82,9 @@ export function computeSpaceLayout(input: SpaceLayoutInput): SpaceLayoutResult {
   const visibleCount =
     mode === "list"
       ? 1
-      : Math.min(members, maxVisiblePanes);
+      : mode === "multi"
+        ? Math.min(members, MAX_DESK_PANES)
+        : Math.min(members, maxVisiblePanes);
   const listMode = visibleCount <= 1;
   return {
     availableWidth,

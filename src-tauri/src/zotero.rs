@@ -15,6 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod import_ledger;
+
 /// 一条可导入的 Zotero 条目（已归一为流水线需要的字段）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -852,8 +854,12 @@ mod tests {
             1
         );
         let original = fs::read(root.join("references.bib")).unwrap();
-        let second = import_items_at(&root, &[paper.clone()]).unwrap();
-        let third = import_items_at(&root, &[paper]).unwrap();
+        let mut second_paper = paper.clone();
+        second_paper.key = "EFGH5678".into();
+        let mut third_paper = paper.clone();
+        third_paper.key = "IJKL9012".into();
+        let second = import_items_at(&root, &[second_paper]).unwrap();
+        let third = import_items_at(&root, &[third_paper]).unwrap();
         assert_ne!(second.bib_rel, third.bib_rel);
         assert!(root.join(&second.bib_rel).is_file());
         assert_eq!(fs::read(root.join("references.bib")).unwrap(), original);
@@ -874,8 +880,8 @@ mod tests {
         assert!(third.config.settings.contains(&"保留原始数据".into()));
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(root.join(third.manifest_rel)).unwrap()).unwrap();
-        assert_eq!(manifest[0]["id"], "1:ABCD1234");
-        assert_eq!(manifest[0]["bibKey"], "zotero1abcd1234");
+        assert_eq!(manifest[0]["id"], "1:IJKL9012");
+        assert_eq!(manifest[0]["bibKey"], "zotero1ijkl9012");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1030,12 +1036,18 @@ pub struct ZoteroImportDto {
     /// references.bib 相对项目根路径
     pub bib_rel: String,
     pub item_count: usize,
-    /// 已登记为项目资源的 PDF 数
+    /// 本批已匹配全文（按绝对路径只读登记为项目资源）的 PDF 数
     pub pdf_count: usize,
-    /// 无 PDF 附件的条目数（这些进 papers/to-fetch.md 的候选，由 agent 后续处理）
+    /// 无 PDF 附件或链接附件缺失的条目数（这些进 papers/to-fetch.md 的候选，由 agent 后续处理）
     pub missing_pdf: usize,
     pub config: crate::projects::ProjectConfigDto,
     pub manifest_rel: String,
+    /// 同一库、同一分类且同一组条目 key 已导入过时为 true（未新建批次文件、未重复登记资源）
+    #[serde(default)]
+    pub already_imported: bool,
+    /// 缺全文或链接附件找不到的条目标题列表（供前端可展开回显）
+    #[serde(default)]
+    pub missing_titles: Vec<String>,
 }
 
 // ===== 把 papers/ 已补全文挂进 Zotero（to-fetch 清单「同步到 Zotero」按钮，2026-09-16）=====
@@ -1637,106 +1649,25 @@ pub async fn zotero_import(
         if linked.is_some_and(|p| !p.is_dir()) {
             return Err("链接附件基目录不存在".into());
         }
+        let dir = locate_data_dir(data_dir.as_deref())?;
         let items = read_items_with_base(data_dir.as_deref(), collection_id, linked)?;
         if items.is_empty() {
             return Err("这个分类下没有可导入的条目".into());
         }
-        import_items_at(&root, &items)
+        import_ledger::import_items_with_scope_at(
+            &root,
+            &items,
+            import_ledger::ImportScope {
+                db_path: Some(&dir.join("zotero.sqlite")),
+                collection_id,
+            },
+        )
     })
     .await
     .map_err(|e| format!("导入 Zotero 失败: {e}"))?
 }
 
+#[cfg(test)]
 fn import_items_at(root: &Path, items: &[ZoteroItemDto]) -> Result<ZoteroImportDto, String> {
-    let _guard = crate::projects::project_config_lock(root)?;
-    let read = crate::projects::read_config_at(root);
-    // validate_step 的「步骤…」是输入/交付提示，导入本来就是为补齐输入；解析错误才拒写。
-    let parse_warnings: Vec<_> = read
-        .warnings
-        .iter()
-        .filter(|w| !w.starts_with("步骤「"))
-        .collect();
-    if !parse_warnings.is_empty() {
-        return Err(format!(
-            "项目配置需先修复：{}",
-            parse_warnings
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("；")
-        ));
-    }
-    let mut cfg = read.config;
-    let batch = uuid::Uuid::new_v4().to_string();
-    let bib_rel = if root.join("references.bib").exists() {
-        format!("papers/imports/zotero-{batch}.bib")
-    } else {
-        "references.bib".to_string()
-    };
-    let manifest_rel = format!("papers/imports/zotero-{batch}.json");
-    for relative in [&bib_rel, &manifest_rel] {
-        let mut path = root.to_path_buf();
-        for part in Path::new(relative).components() {
-            path.push(part);
-            if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err("导入路径经过符号链接，未写入".into());
-            }
-        }
-    }
-    crate::profiles::atomic_write(&root.join(&bib_rel), &render_bibtex(items))?;
-    let rows: Vec<_> = items
-        .iter()
-        .map(|item| {
-            serde_json::json!({
-                "id": format!("{}:{}", item.library_id, item.key), "title": item.title,
-                "bibKey": bib_key(item), "doi": item.doi, "pdfPath": item.pdf_path,
-                "status": if bib_rel == "references.bib" { "imported" } else { "pending-merge" }
-            })
-        })
-        .collect();
-    crate::profiles::atomic_write(
-        &root.join(&manifest_rel),
-        &serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?,
-    )?;
-    let mut known: std::collections::HashSet<String> = cfg
-        .resources
-        .iter()
-        .map(|r| r.path.replace('\\', "/"))
-        .collect();
-    let mut pdf_count = 0;
-    for item in items {
-        if let Some(path) = item
-            .pdf_path
-            .as_ref()
-            .filter(|p| known.insert(p.replace('\\', "/")))
-        {
-            cfg.resources.push(crate::projects::ResourceDto {
-                name: strip_title_prefix(&item.title).to_string(),
-                path: path.clone(),
-                kind: "paper".into(),
-                readonly: true,
-                note: format!("Zotero {}:{}", item.library_id, item.key),
-            });
-            pdf_count += 1;
-        }
-    }
-    if known.insert(bib_rel.clone()) {
-        cfg.resources.push(crate::projects::ResourceDto {
-            name: "Zotero 题录（保留已有引用键，先对账再合并）".into(),
-            path: bib_rel.clone(),
-            kind: "reference".into(),
-            readonly: true,
-            note: format!("条目/PDF 映射：{manifest_rel}；重复导入不自动改主引用库"),
-        });
-    }
-    cfg.lit_source = "zotero".into();
-    crate::projects::write_config_at(root, &cfg)?;
-    Ok(ZoteroImportDto {
-        bib_rel,
-        item_count: items.len(),
-        pdf_count,
-        missing_pdf: items.iter().filter(|i| i.pdf_path.is_none()).count(),
-        config: cfg,
-        manifest_rel,
-    })
+    import_ledger::import_items_with_scope_at(root, items, import_ledger::ImportScope::default())
 }

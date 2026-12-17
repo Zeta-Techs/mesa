@@ -1200,8 +1200,12 @@ fn goal_headless_e2e_child() {
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("notes.md"), "原始笔记\n").unwrap();
     let root = validate_existing_dir(&project.to_string_lossy(), "项目根目录").unwrap();
-    tauri::async_runtime::block_on(crate::projects::register_project(root.clone(), "课题".into()))
-        .unwrap();
+    tauri::async_runtime::block_on(crate::projects::register_project(
+        root.clone(),
+        "课题".into(),
+        None,
+    ))
+    .unwrap();
     let bin = home.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let stub = |name: &str, body: &str| {

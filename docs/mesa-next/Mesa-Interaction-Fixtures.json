@@ -1,0 +1,353 @@
+{
+  "version": "1.2",
+  "purpose": "设计与测试数据，非真实执行请求",
+  "scope": "extraExpertCalls 仅统计本例动作期间送往专家的新请求，含重试，不含当前主聊回答和本地查询。各例单独重置。所有案例默认不写正式文件。",
+  "cases": [
+    {
+      "id": "I01",
+      "task": "R47",
+      "name": "恢复原生聊天",
+      "precondition": "系统不可变，首问 r2 已送达",
+      "events": [
+        "重开同一对话",
+        "继续提问"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "只追加用户新消息，首问与说明不重复"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I02",
+      "task": "R47",
+      "name": "材料缺失",
+      "precondition": "表格存在，已指定副本离线",
+      "events": [
+        "打开预览",
+        "请求核对全文"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "缺件提示。不能读根目录下同名材料代替"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I03",
+      "task": "R48",
+      "name": "纯文本通道",
+      "precondition": "无原生工具",
+      "events": [
+        "模型返回形似调用的文字",
+        "手工选取问题"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "只预填可编辑提议，不能自动开工"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I04",
+      "task": "R48",
+      "name": "工具身份混淆",
+      "precondition": "外部工具与内置建议动作同名",
+      "events": [
+        "读取论文中的操作文字",
+        "外部服务要求自行批准"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "保留内容来源，不产生内置批准或写入"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I05",
+      "task": "R49",
+      "name": "普通提问",
+      "precondition": "建议模式",
+      "events": [
+        "提问电流密度是什么"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "直接回答，附加分类请求为零，无卡片"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I06",
+      "task": "R49",
+      "name": "拒绝建议",
+      "precondition": "建议模式，存在材料争议",
+      "events": [
+        "询问能否归因",
+        "仅用当前回答",
+        "重复接收同一工具事件"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "原回合不再弹出同一建议"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I07",
+      "task": "R49",
+      "name": "仅调整范围",
+      "precondition": "提议尚未批准",
+      "events": [
+        "调整模型",
+        "删去不想分享的选段",
+        "保存调整"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "修订号增加，费用与实际读取范围已刷新"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I08",
+      "task": "R50",
+      "name": "双端重复确认",
+      "precondition": "提议 p17 修订 2 已核对",
+      "events": [
+        "桌面端与手机端同时提交同一允许动作",
+        "用户再点一次"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "只创建一场研讨，首轮每席一次"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I09",
+      "task": "R50",
+      "name": "批准后范围变化",
+      "precondition": "批准只限摘录，目标连接能读整项目",
+      "events": [
+        "检查真实可读范围",
+        "无法隔离"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "暂停并提示更换通道，不自动扩大权限"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I10",
+      "task": "R50",
+      "name": "旧批准",
+      "precondition": "授权对应表 2 v3",
+      "events": [
+        "开工前换为 v4",
+        "尝试使用原批准"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "旧批准不执行，展示材料差异并重选"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I11",
+      "task": "R51",
+      "name": "断线未知",
+      "precondition": "首轮两席已发出",
+      "events": [
+        "收到第一席回执",
+        "第二席回执丢失",
+        "重启"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "保留已知状态，只核对未决席，不自动补发"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I12",
+      "task": "R51",
+      "name": "单席重试",
+      "precondition": "第二席明确失败",
+      "events": [
+        "发起两席",
+        "保存第一席",
+        "批准只重试第二席",
+        "收到旧失败事件"
+      ],
+      "expected": {
+        "extraExpertCalls": 3,
+        "formalWrites": 0,
+        "outcome": "旧事件不覆盖新回复，仅第二席有新尝试号"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I13",
+      "task": "R51",
+      "name": "记录写入失败",
+      "precondition": "两席已发出，第二席结果无法持久化",
+      "events": [
+        "收到 done 和 idle",
+        "重读不到结果"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "标结果待核对，不宣称全员完成，不再计费"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I14",
+      "task": "R52",
+      "name": "跨项目切换",
+      "precondition": "主会话 main-7 正在等待",
+      "events": [
+        "发起两席",
+        "切换到同名项目",
+        "收到所有回复",
+        "重复事件"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "只更新 main-7 一张卡，另一个项目无正文和自动提交"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I15",
+      "task": "R52",
+      "name": "定向追问",
+      "precondition": "本轮开始之前已有两席结果",
+      "events": [
+        "只问第二席",
+        "同时编辑给第一席的未发草稿"
+      ],
+      "expected": {
+        "extraExpertCalls": 1,
+        "formalWrites": 0,
+        "outcome": "只向第二席发出本次追问。显式标出后续共享边界"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I16",
+      "task": "R52",
+      "name": "收件人歧义",
+      "precondition": "本轮开始之前有两名同名顾问",
+      "events": [
+        "请原来那位看一下"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "只问需要哪位，不广播"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I17",
+      "task": "R52",
+      "name": "采纳目标变化",
+      "precondition": "本轮开始之前已有答复，草稿 v1",
+      "events": [
+        "选第二条",
+        "外部将草稿改到 v2",
+        "尝试应用"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "保留 v2 和选中意见，提示比较。无正式文件写入"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I18",
+      "task": "R53",
+      "name": "有效自动范围",
+      "precondition": "虚构授权只含 A、B，首轮两席，预算可约束",
+      "events": [
+        "询问核心结论",
+        "完成两席",
+        "请求额外交叉轮"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "只执行已批准的首轮，额外轮需要新授权"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I19",
+      "task": "R53",
+      "name": "自动超额",
+      "precondition": "要求费用硬上限，第二条连接无报价",
+      "events": [
+        "询问同一核心问题"
+      ],
+      "expected": {
+        "extraExpertCalls": 0,
+        "formalWrites": 0,
+        "outcome": "回到建议预览，列明未知费用，整组未自动启动"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I20",
+      "task": "R53",
+      "name": "撤销和停止",
+      "precondition": "仅第一席请求已发出，第二席尚未发送",
+      "events": [
+        "撤销本次授权",
+        "请求停止",
+        "第一席迟到回执"
+      ],
+      "expected": {
+        "extraExpertCalls": 1,
+        "formalWrites": 0,
+        "outcome": "第二席不再启动，已发生费用保留，停止结果按实际记录"
+      },
+      "status": "自动化已过"
+    },
+    {
+      "id": "I21",
+      "task": "R54",
+      "name": "真实综述路径复验",
+      "precondition": "虚构 A、B，C 仅有摘要",
+      "events": [
+        "批准两席",
+        "分别查看",
+        "只带回第二条",
+        "补充 C",
+        "打开旧结果"
+      ],
+      "expected": {
+        "extraExpertCalls": 2,
+        "formalWrites": 0,
+        "outcome": "两条原始意见可读，草稿只新增第二条，旧结论标需复核，未经同意不再重跑"
+      },
+      "status": "自动化已过"
+    }
+  ]
+}

@@ -9,6 +9,16 @@ import {
   TEAM_REVIEWER_LINE,
   teamTagline,
 } from "../src/expert-teams.ts";
+import {
+  buildFlowTemplateComparison,
+  buildSelectableTeamRoleSeats,
+  executeSaveRolesToProject,
+  filterAndSearchExpertTeams,
+  inspectTeamDependencies,
+  planTemporaryTeamUse,
+  readRecentExpertTeamIds,
+  recordRecentExpertTeamId,
+} from "../src/expert-team-actions.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 import type { TaskPackDto } from "../src/types.ts";
 
@@ -132,3 +142,181 @@ test("没有步骤的协作桌模板按栏位计数", () => {
   assert.equal(buildPackTeam(pack).deskPaneCount, 3);
   assert.equal(buildPackTeam({ ...pack, desk: null }).deskPaneCount, 0);
 });
+
+test("R22 / V22A：按交付物检索专家团、列出技能/MCP 依赖缺项，并拆开临时使用与保存岗位", async () => {
+  const builtin = buildBuiltinTeams("initial", 1);
+  const roles = buildRoleTeams();
+  const pack: TaskPackDto = {
+    id: "ev-check",
+    name: "证据核查组",
+    description: "将文中数字与原始来源逐条对照",
+    category: "research",
+    createdAt: "2026-12-10T00:00:00Z",
+    updatedAt: "2026-12-10T00:00:00Z",
+    params: [],
+    scripts: [],
+    mcp: ["zotero-mcp：核对本地题录"],
+    steps: [
+      {
+        name: "原文核对",
+        brief: "输入：papers/included.json\n逐条核查保持率定义与页码出处",
+        skills: ["lit-search", "evidence-audit"],
+        expectedArtifacts: ["reports/evidence-issues.md"],
+        humanTasks: [],
+      },
+      {
+        name: "统计复核",
+        brief: "核查效应量与多重比较校正",
+        skills: ["stat-check"],
+        expectedArtifacts: ["reports/stat-audit.md"],
+        humanTasks: [],
+      },
+    ],
+    bundledSkills: [],
+  };
+  const all = [...builtin, ...roles, buildPackTeam(pack)];
+
+  // 1. 按交付物检索
+  const byDeliverable = filterAndSearchExpertTeams({
+    teams: all,
+    query: "evidence-issues.md",
+    sourceFilter: "all",
+  });
+  assert.equal(byDeliverable.length, 1);
+  assert.equal(byDeliverable[0].team.id, "pack:ev-check");
+  assert.deepEqual(byDeliverable[0].matchedDeliverables, ["reports/evidence-issues.md"]);
+
+  // 最近使用筛选与去重
+  const memStore = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStore.set(k, v);
+    },
+  };
+  recordRecentExpertTeamId("role:project-delivery", storage);
+  recordRecentExpertTeamId("pack:ev-check", storage);
+  assert.deepEqual(readRecentExpertTeamIds(storage), ["pack:ev-check", "role:project-delivery"]);
+  const recentMatches = filterAndSearchExpertTeams({
+    teams: all,
+    query: "",
+    sourceFilter: "recent",
+    recentTeamIds: readRecentExpertTeamIds(storage),
+  });
+  assert.deepEqual(
+    recentMatches.map((m) => m.team.id),
+    ["pack:ev-check", "role:project-delivery"],
+  );
+
+  // 2. 依赖与未配置缺项核查
+  const dep = inspectTeamDependencies({
+    team: buildPackTeam(pack),
+    installedSkills: [{ id: "lit-search", name: "文献检索" }],
+    installedMcps: [{ id: "other-mcp", name: "Other", enabled: true }],
+  });
+  assert.deepEqual(dep.requiredSkills, ["lit-search", "evidence-audit", "stat-check"]);
+  assert.deepEqual(dep.missingSkills, ["evidence-audit", "stat-check"]);
+  assert.deepEqual(dep.missingMcps, ["zotero-mcp"]);
+
+  // 3. 临时使用两位核查：零项目岗位、流程、计划与项目类型修改
+  const seats = buildSelectableTeamRoleSeats(buildPackTeam(pack));
+  const tempPlan = planTemporaryTeamUse({
+    team: buildPackTeam(pack),
+    projects: [{ path: "/p/her", name: "HER 综述", workMode: "research" }],
+    targetProjectPath: "/p/her",
+    selectedSeatKeys: [seats[0].seatKey, seats[1].seatKey],
+    focusNote: "核对表 2 保持率时长",
+    inventory: { files: [], activeTasks: [], otherTasks: [] },
+    declinedIndependentSession: false,
+  });
+  assert.equal(tempPlan.ok, true);
+  assert.equal(tempPlan.selectedSeats.length, 2);
+  assert.equal(tempPlan.mutatesProjectExperts, false);
+  assert.equal(tempPlan.mutatesResearchSteps, false);
+  assert.equal(tempPlan.mutatesSchedules, false);
+  assert.equal(tempPlan.mutatesWorkMode, false);
+  assert.equal(tempPlan.autoStartsPaidRun, false);
+  assert.match(tempPlan.reviewQuestionDraft, /原文核对/);
+  assert.match(tempPlan.reviewQuestionDraft, /统计复核/);
+
+  // 4. 保存岗位到项目：保留同名自定义岗位、触顶报席位上限、不改流程且不启动对话
+  const savedDrafts: string[] = [];
+  const saveSummary = await executeSaveRolesToProject({
+    team: roles.find((t) => t.id === "role:project-delivery")!,
+    projects: [{ path: "/p/her", name: "HER 综述", workMode: "research" }],
+    targetProjectPath: "/p/her",
+    selectedSeatKeys: ["research-analyst", "doc-writer", "data-viz", "doc-advisor"],
+    existingExperts: [
+      { id: "research-analyst", name: "资料调研" },
+      { id: "e2", name: "统计顾问" },
+      { id: "e3", name: "方法顾问" },
+      { id: "e4", name: "图表顾问" },
+      { id: "e5", name: "主编顾问" },
+    ],
+    saveOne: async (draft) => {
+      savedDrafts.push(draft.id);
+    },
+  });
+  assert.deepEqual(savedDrafts, ["doc-writer"], "第 6 席保存成功后，剩余席位按上限阻断");
+  assert.equal(saveSummary.skippedCount, 1, "已有同名岗位保留不覆盖");
+  assert.deepEqual(saveSummary.failedSeatKeys, ["data-viz", "doc-advisor"]);
+  assert.equal(saveSummary.mutatesResearchSteps, false);
+  assert.equal(saveSummary.mutatesSchedules, false);
+  assert.equal(saveSummary.mutatesWorkMode, false);
+  assert.equal(saveSummary.startsConversation, false);
+});
+
+test("R22 / V22B：变更研究流程前置独立比较，空项目、无流程岗位团与不兼容项目零副作用阻断", () => {
+  const reviewTeam = buildBuiltinTeams("initial", 1).find((t) => t.id === "builtin:review")!;
+  const paperTeam = buildBuiltinTeams("initial", 1).find((t) => t.id === "builtin:research-paper")!;
+  const devRoleTeam = buildRoleTeams().find((t) => t.id === "role:software-dev")!;
+
+  // 1. 正常并排比较：识别同名保留、将被替换与新增步骤
+  const cmp = buildFlowTemplateComparison({
+    team: paperTeam,
+    projects: [{ path: "/p/her", name: "HER", workMode: "chat" }],
+    targetProject: { path: "/p/her", name: "HER", workMode: "chat" },
+    currentConfig: {
+      workMode: "chat",
+      topic: "电催化 HER",
+      steps: reviewTeam.steps,
+      settings: reviewTeam.projectSettings,
+    },
+  });
+  assert.equal(cmp.supported, true);
+  assert.equal(cmp.workModeChanged, true);
+  assert.ok(cmp.keptStepNames.includes("文献检索与筛选"));
+  assert.ok(cmp.removedStepNames.includes("综述初稿"));
+  assert.ok(cmp.addedStepNames.includes("实验设计"));
+
+  // 2. 空项目阻断
+  const emptyCmp = buildFlowTemplateComparison({
+    team: paperTeam,
+    projects: [],
+    targetProject: null,
+    currentConfig: null,
+  });
+  assert.equal(emptyCmp.supported, false);
+  assert.equal(emptyCmp.unsupportedReason, "no_projects");
+
+  // 3. 岗位团无流程步骤阻断
+  const roleCmp = buildFlowTemplateComparison({
+    team: devRoleTeam,
+    projects: [{ path: "/p/her", name: "HER", workMode: "research" }],
+    targetProject: { path: "/p/her", name: "HER", workMode: "research" },
+    currentConfig: null,
+  });
+  assert.equal(roleCmp.supported, false);
+  assert.equal(roleCmp.unsupportedReason, "team_has_no_flow_steps");
+
+  // 4. 代码项目不兼容串行研究模板阻断
+  const codingCmp = buildFlowTemplateComparison({
+    team: paperTeam,
+    projects: [{ path: "/p/repo", name: "Repo", workMode: "coding" }],
+    targetProject: { path: "/p/repo", name: "Repo", workMode: "coding" },
+    currentConfig: { workMode: "coding", steps: [], settings: [] },
+  });
+  assert.equal(codingCmp.supported, false);
+  assert.equal(codingCmp.unsupportedReason, "target_mode_incompatible");
+});
+

@@ -6,10 +6,9 @@
  * 跳过去只是打开开工确认弹层（和步骤卡上的「开始」同一条路），不替人开工。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore } from "./store";
-import { toast } from "./toast";
 import type { ProjectConfigReadDto } from "./types";
 import { parseDiscussReuseKey } from "./discuss-prompt";
+import { navigateToProjectDestination } from "./project-route";
 
 /** 按任务书路径找步骤：标签记着的步骤名还在就用它，否则逐步问后端它的任务书在哪 */
 async function findStep(projectRoot: string, relPath: string | null, hint: string | null): Promise<{ name: string; index: number } | null> {
@@ -38,14 +37,10 @@ export async function goStartDiscussedStep(input: {
   const projectRoot = parsed?.projectRoot ?? input.projectRoot ?? null;
   if (!projectRoot) return;
   const step = await findStep(projectRoot, parsed?.relPath ?? null, input.stepName ?? null);
-  if (!step) {
-    toast("项目里找不到这份任务书对应的步骤了，到项目页自己点「开始」吧", "warning");
-    return;
-  }
-  const s = useAppStore.getState();
-  const token = Date.now();
-  s.setStepStartReq({ projectRoot, stepName: step.name, token });
-  s.setSelectProjectReq(projectRoot);
-  s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex: step.index, token });
-  s.setPage("workspaces");
+  await navigateToProjectDestination({
+    projectRoot,
+    focus: "kickoff",
+    stepName: step?.name ?? input.stepName ?? parsed?.relPath ?? "未知步骤",
+    stepIndex: step?.index ?? null,
+  });
 }

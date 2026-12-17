@@ -8,6 +8,14 @@ import {
   resolveChatCwd,
   starterContextFor,
 } from "../src/chat-empty-start.ts";
+import {
+  canCleanSandboxSamplePath,
+  classifyFirstUseScenario,
+  isSandboxSamplePath,
+  planSandboxSampleProject,
+  planScratchToProjectConversion,
+  shouldRenderWorkspaceFlowBanner,
+} from "../src/first-use-discovery.ts";
 
 test("~ 与空目录展开成家目录", () => {
   assert.equal(resolveChatCwd("~", "/Users/u"), "/Users/u");
@@ -137,4 +145,171 @@ test("ChatEmptyStart UI：新会话下方彻底干净不渲染起手胶囊，仅
     }
     dom.window.close();
   }
+});
+
+test("R33 / V33A：分场景路由区分无项目、已有目录无账号、已选科研与老用户回上次位置", () => {
+  // 1) 无项目首次打开：允许直接浏览本地，不自动发起付费回合，无常驻顶部指引
+  const noProj = classifyFirstUseScenario({
+    homeDir: "/Users/u",
+    projects: [],
+    profileCount: 0,
+    userSessionCount: 0,
+    hasLastChat: false,
+  });
+  assert.equal(noProj.scenario, "no_project");
+  assert.equal(noProj.localReadAllowed, true);
+  assert.equal(noProj.autoOpenPaidTurn, false);
+  assert.equal(noProj.showPersistentTopGuide, false);
+  assert.equal(noProj.showResearchSetupCard, false);
+
+  // 2) 无账号打开已有本地目录：允许先读本地文件，不弹科研设定卡
+  const localDir = classifyFirstUseScenario({
+    activeCwd: "/Users/u/papers-folder",
+    homeDir: "/Users/u",
+    projects: [],
+    profileCount: 0,
+    userSessionCount: 0,
+    hasLastChat: false,
+  });
+  assert.equal(localDir.scenario, "existing_dir");
+  assert.equal(localDir.localReadAllowed, true);
+  assert.equal(localDir.showResearchSetupCard, false);
+
+  // 3) 已选科研项目：未配资料且未跳过时可出短设定卡，配好资料或跳过后不再重复出
+  const researchFresh = classifyFirstUseScenario({
+    activeCwd: "/proj/her",
+    homeDir: "/Users/u",
+    projects: [{ path: "/proj/her", workMode: "research", hasConfiguredMaterials: false }],
+    profileCount: 1,
+    userSessionCount: 0,
+    hasLastChat: false,
+  });
+  assert.equal(researchFresh.scenario, "research_selected");
+  assert.equal(researchFresh.showResearchSetupCard, true);
+
+  const researchReady = classifyFirstUseScenario({
+    activeCwd: "/proj/her",
+    homeDir: "/Users/u",
+    projects: [{ path: "/proj/her", workMode: "research", hasConfiguredMaterials: true }],
+    profileCount: 1,
+    userSessionCount: 2,
+    hasLastChat: true,
+  });
+  assert.equal(researchReady.scenario, "research_selected");
+  assert.equal(researchReady.showResearchSetupCard, false);
+
+  // 4) 老用户回归：直达上次停留项目与步骤位置，零自动付费
+  const returning = classifyFirstUseScenario({
+    homeDir: "C:\\Users\\u",
+    projects: [{ path: "C:\\Work\\TopicA", workMode: "research" }],
+    profileCount: 1,
+    userSessionCount: 5,
+    hasLastChat: true,
+    lastPlace: { kind: "project", path: "c:/work/topica", ownerStepIndex: 2 },
+    isWindows: true,
+  });
+  assert.equal(returning.scenario, "returning_user");
+  assert.deepEqual(returning.startAction, {
+    kind: "project",
+    path: "C:\\Work\\TopicA",
+    ownerStepIndex: 2,
+  });
+  assert.equal(returning.autoOpenPaidTurn, false);
+});
+
+test("R33 / V33A：随手聊确认转项目分配独立目录保留草稿，独立示例沙盒可安全一键清除", () => {
+  const scratchPlan = planScratchToProjectConversion({
+    cwd: "C:\\Users\\u\\ccode\\scratch",
+    homeDir: "C:\\Users\\u",
+    sessionTitle: "0417|综述|HER催化剂整理",
+    draftText: "先核对这 12 篇文献的过电位条件",
+    existingProjectPaths: ["C:\\Users\\u\\ccode\\projects\\0417 综述 HER催化剂整理"],
+    isWindows: true,
+  });
+  assert.ok(scratchPlan);
+  assert.equal(scratchPlan.kind, "create_dedicated_dir");
+  assert.equal(scratchPlan.refusesSharedScratchRoot, true);
+  assert.equal(scratchPlan.projectName, "0417 综述 HER催化剂整理-2");
+  assert.equal(
+    scratchPlan.targetDir,
+    "C:\\Users\\u\\ccode\\projects\\0417 综述 HER催化剂整理-2",
+  );
+  assert.equal(scratchPlan.preservedDraftText, "先核对这 12 篇文献的过电位条件");
+
+  // 普通未登记目录保持原地登记
+  const folderPlan = planScratchToProjectConversion({
+    cwd: "/Users/u/my-notes",
+    homeDir: "/Users/u",
+  });
+  assert.ok(folderPlan);
+  assert.equal(folderPlan.kind, "register_existing_dir");
+  assert.equal(folderPlan.targetDir, "/Users/u/my-notes");
+
+  // 独立沙盒示例路径与清理防护
+  const sample = planSandboxSampleProject("C:\\Users\\u", true)!;
+  assert.equal(sample.sampleDir, "C:\\Users\\u\\ccode\\sandbox-samples\\mesa-sample-review");
+  assert.equal(isSandboxSamplePath(sample.sampleDir, "C:\\Users\\u", true), true);
+  assert.equal(isSandboxSamplePath(sample.sandboxRootDir, "C:\\Users\\u", true), false);
+  assert.equal(
+    canCleanSandboxSamplePath({
+      targetPath: sample.sampleDir,
+      homeDir: "C:\\Users\\u",
+      protectedUserPaths: ["D:\\HER综述\\HER"],
+      isWindows: true,
+    }).allowed,
+    true,
+  );
+  assert.equal(
+    canCleanSandboxSamplePath({
+      targetPath: "D:\\HER综述\\HER",
+      homeDir: "C:\\Users\\u",
+      protectedUserPaths: ["D:\\HER综述\\HER"],
+      isWindows: true,
+    }).allowed,
+    false,
+  );
+});
+
+test("R33 / V33B：普通空白对话与日常项目不恢复常驻顶部工作指引，仅在有待恢复/争用事件时按需提示", () => {
+  for (const workKind of ["general", "coding", "research"] as const) {
+    assert.equal(
+      shouldRenderWorkspaceFlowBanner({
+        workKind,
+        turnCount: 0,
+        ticketCount: 0,
+        hasRecoveryRun: false,
+        hasHostJobContention: false,
+        hasLastReceipt: false,
+        recommendNewSession: false,
+      }),
+      false,
+      `${workKind} 空白新对话不应显示常驻顶部工作指引`,
+    );
+  }
+  // 普通项目即使已有多轮对话，在无票据/争用/续聊事件时也不挂常驻横幅
+  assert.equal(
+    shouldRenderWorkspaceFlowBanner({
+      workKind: "general",
+      turnCount: 6,
+      ticketCount: 0,
+      hasRecoveryRun: false,
+      hasHostJobContention: false,
+      hasLastReceipt: false,
+      recommendNewSession: false,
+    }),
+    false,
+  );
+  // 出现限流恢复票据或长作业争用时按需弹出提示
+  assert.equal(
+    shouldRenderWorkspaceFlowBanner({
+      workKind: "general",
+      turnCount: 0,
+      ticketCount: 1,
+      hasRecoveryRun: false,
+      hasHostJobContention: false,
+      hasLastReceipt: false,
+      recommendNewSession: false,
+    }),
+    true,
+  );
 });

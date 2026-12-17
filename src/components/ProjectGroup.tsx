@@ -13,11 +13,11 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { IS_WINDOWS } from "../hotkeys";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import ContextMenu from "./ContextMenu";
 import { confirmDialog } from "./ConfirmDialog";
-import { Modal } from "./Modal";
 import PipelineEditor from "./PipelineEditor";
+import { ZoteroImportStatusNotice, ZoteroLibraryModal } from "./ZoteroImportPanel";
+import { useZoteroImport, type LitSourceValue } from "../use-zotero-import";
 import HistoryOverlay from "./HistoryOverlay";
 
 import TemplatePicker, { type TemplatePickItem } from "./TemplatePicker";
@@ -40,7 +40,8 @@ import ProjectUserTasksView from "./ProjectUserTasksView";
 import ProjectSettingsDrawer from "./ProjectSettingsDrawer";
 import SavePackForm from "./SavePackForm";
 import PackDraftsDialog from "./PackDraftsDialog";
-import KickoffConfirmDialog from "./KickoffConfirmDialog";
+import KickoffHost from "./KickoffHost";
+import { useStepKickoff } from "../use-step-kickoff";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import {
   Checkbox,
@@ -58,27 +59,26 @@ import { GitInstallOffer } from "../dep-install";
 import { PIPELINE_TEMPLATES, RESOURCE_TYPE_LABELS, settingsForTemplateApply } from "../pipeline-presets";
 import { missingTemplateSettings, templateUpdateNotice } from "../pipeline-upgrade";
 import { settingParts } from "../project-context";
-import { SETTING_NOTES, parseSettingLine } from "../setting-choices";
+import { LIT_SOURCE_CHOICES, SETTING_NOTES, parseSettingLine } from "../setting-choices";
 import { loopHint, reworkPath, reworkWaiting, type ReworkDto } from "../step-loop";
 import { stepKind } from "../step-kind";
-import { startPipelineStep, type IntakeBridgeDecision } from "../pipeline-start";
 import type { KickoffLaunch } from "../kickoff-launch";
-import { upsertLitSourceSection, upsertPendingSettingsSection } from "../task-md-sections";
-import { isTaskMdStub } from "../step-decisions";
 import { userWorkDirtyFiles } from "../git-status-groups";
-import { demoReadPaperResource } from "../step-flow";
+import {
+  demoReadPaperResource,
+  deriveStepStatus,
+  stepStatusToRunStatus,
+  type StepStatusKey,
+} from "../step-flow";
 import { useSkillProvides } from "../skill-slots.ts";
 import { stepAttention } from "../run-overview";
 import { stepperStatusText } from "../stepper-status";
 import { failureSnippet, latestRunFailure } from "../run-failure";
 import { latestStepSessionRun, stepSessionTail } from "../session-tail";
 import { pathWithin } from "../path-utils";
-import { unsavedUpstreamSteps } from "../kickoff-inputs";
 import { beginAskAi } from "./AskAiModal";
 import { importedScriptsNote } from "../task-packs";
 import { addPackToProject } from "../pack-add";
-import { FANOUT_STORAGE_PREFIX } from "../fan-out";
-import { openTerminalInTurn } from "../terminal-queue";
 import { toast } from "../toast";
 import {
   projectAgentPrefs,
@@ -88,12 +88,9 @@ import {
 } from "../project-agents";
 import {
   runIdForPath,
-  stepHeldActiveByAgent,
-  type RunOverviewInput,
 } from "../run-overview";
 import type {
   DiscoveredResourceDto,
-  ZoteroLibraryDto,
   EnsureGitDto,
   ProjectConfigDto,
   ProjectConfigReadDto,
@@ -281,15 +278,6 @@ function wsLastConfig(
   }
 }
 
-/** 步骤状态：从绑定工作区（steps[].workspaceName 匹配工作区名）的 health/drift 派生，纯展示无双状态机 */
-type StepStatusKey =
-  | "pending"
-  | "active"
-  | "review"
-  | "blocked"
-  | "done"
-  | "checking";
-
 /** 状态文字只进悬浮 tooltip（白话双层），圆上不再直接显示 */
 const STEP_STATUS_LABEL: Record<StepStatusKey, string> = {
   pending: "待开始",
@@ -315,48 +303,6 @@ function stepCircleClass(key: StepStatusKey): string {
   if (key === "active" || key === "checking") return "bg-cta";
   // 待开始：实心灰圆
   return "bg-l4";
-}
-
-function deriveStepStatus(
-  step: ProjectStepDto,
-  workspaces: WorkspaceDto[],
-  health: Record<string, WorkspaceHealthDto>,
-  drift: Record<string, WorkspaceDriftDto>,
-  liveInputs: RunOverviewInput[] = [],
-): { key: StepStatusKey; ws?: WorkspaceDto } {
-  const ws = workspaces.find((w) => w.name === step.workspaceName);
-  // 预置完成（示例课题检索步）：主仓已有产物、尚未建工作区 → 视为已完成。
-  // 真建了工作区后以工作区状态为准。
-  if (step.seedComplete && (!ws || ws.status === "archived")) {
-    return { key: "done", ws };
-  }
-  // 保存进项目后又归档（评审「保存并归档」）：成果已在项目里，算完成——原先判成待开始，
-  // 回看时面板全没了、主按钮变「恢复工作区」、默认聚焦被拉回来（2026-11-05 用户反馈「回去前面的面板就没有了」）
-  if (ws && ws.status === "archived" && ws.mergedAt) return { key: "done", ws };
-  // 没保存过就归档：视为待开始，行内给出「恢复」入口
-  if (!ws || ws.status === "archived") return { key: "pending", ws };
-  const h = health[ws.id];
-  const d = drift[ws.id];
-  if (d?.canResolveMerge === true || h?.conflict === true) {
-    return { key: "blocked", ws };
-  }
-  // 衔接工作区「已合并」规则：merged_at 置位、没有新的待合并提交、也没有没提交的改动。
-  // 有没提交的改动（保存后在面板里改了、AI 又写了文件）不算完成：落到下面「进行中」，评审入口重新出现，
-  // 否则这些改动既看不到也进不了项目（2026-11-05 排查）
-  const savedAndClean = ws.status === "active" && !!ws.mergedAt && h?.ahead === 0 && !h?.uncommitted;
-  // 已经有待评审提交（ahead > 0）或已保存干净时：只在 Agent 真在出字 / 等确认（busy）时按在「进行中」；
-  // CLI 说完提交后停在提示符上不算还在做，立刻进入「待评审」，不再把已完成补料卡死在「进行中 / 出错了」。
-  const canLeaveActive = savedAndClean || (h != null && h.ahead > 0);
-  if (stepHeldActiveByAgent(ws.worktreePath, canLeaveActive, liveInputs, IS_WINDOWS)) {
-    return { key: "active", ws };
-  }
-  if (savedAndClean) return { key: "done", ws };
-  // 状态还没读回来：保存过的先按完成显示，不让「继续 / 去评审」闪出来又收回
-  if (!h) return { key: ws.mergedAt ? "done" : "checking", ws };
-  // 有待合并提交就是待评审；未提交改动（纳入/排除等）不得把「去评审」打回进行中
-  if (h.ahead > 0) return { key: "review", ws };
-  if (h.uncommitted) return { key: "active", ws };
-  return { key: "active", ws };
 }
 
 /**
@@ -650,12 +596,20 @@ export default function ProjectGroup({
   }
 
   // ===== 研究流程 strip =====
-  const [starting, setStarting] = useState<number | null>(null);
-  // 开工确认弹层（v3.64）：步进器大圆与卡片「开工」的唯一开工入口
-  const [kickoff, setKickoff] = useState<{
-    index: number;
-    originCardId: string | null;
-  } | null>(null);
+  const kickoff = useStepKickoff({
+    projectPath,
+    project,
+    cfg,
+    onCfgChange: setCfg,
+    workspaces,
+    health,
+    drift,
+    onRefresh,
+    onOpenTerminal,
+    onError,
+    background: false,
+    pageVisible,
+  });
   // 主仓未提交改动数（null = 非 git 仓库/读取失败）：卡片区提醒行用，进项目详情读一次不轮询
   const [mainDirty, setMainDirty] = useState<number | null>(null);
   const [stepMenu, setStepMenu] = useState<{
@@ -724,66 +678,10 @@ export default function ProjectGroup({
   const [packDrafts, setPackDrafts] = useState<"new" | "list" | null>(null);
   const [packDraftCount, setPackDraftCount] = useState(0);
 
-  /** 一键开步（§11.3 机制三）：invoke 链路在 pipeline-start.ts 与评审「开始下一步」共用，此处只管组件态。
-   *  v3.64 起「开工」为两步：先开 KickoffConfirmDialog（TASK.md 预览编辑，任务书草稿优先），
-   *  确认后本函数才执行建工作区链路；taskMdOverride = 弹层编辑区的最终内容 */
-  async function runStartStep(
-    index: number,
-    taskMdOverride?: string,
-    launch?: KickoffLaunch | null,
-    decisionPauseAcknowledged = false,
-    intakeBridge?: IntakeBridgeDecision,
-    fanOut = false,
-  ) {
-    if (!project || !cfg) return;
-    const step = cfg.steps[index];
-    setStarting(index);
-    try {
-      await startPipelineStep({
-        projectPath: project.path,
-        step,
-        cfg,
-        taskMdOverride,
-        decisionPauseAcknowledged,
-        launch,
-        intakeBridge,
-        fanOut,
-        onError,
-        // 分几路：各路标签依次开，收尾一路记进 localStorage，终端页数到各路做完标记后开
-        onOpenLanes: async (lanes, pending) => {
-          await onRefresh();
-          try {
-            localStorage.setItem(`${FANOUT_STORAGE_PREFIX}${pending.worktreePath}`, JSON.stringify(pending));
-          } catch {
-            /* 存不下就不自动开收尾，人在各路做完后自己开 */
-          }
-          useAppStore.getState().setPage("terminal");
-          let opened = 0;
-          for (const req of lanes) if (await openTerminalInTurn(req)) opened += 1;
-          toast(
-            opened === lanes.length
-              ? `「${step.name}」分成 ${lanes.length} 路同时做，各路做完 Mesa 会再开一路收尾。`
-              : `「${step.name}」分 ${lanes.length} 路，只开起来 ${opened} 路；没开的那几路到对话页重新开工这一步再勾分路。`,
-            opened === lanes.length ? "info" : "warning",
-          );
-        },
-        // 刷新先于跳终端：run 脚本写入在工作区行刷新之前，「运行脚本」菜单当次即可见
-        onOpenTerminal: async (ws, initialPrompt, opts) => {
-          await onRefresh();
-          onOpenTerminal(ws, initialPrompt, opts);
-        },
-      });
-    } catch (reason) {
-      onError(String(reason));
-    } finally {
-      setStarting(null);
-    }
-  }
-
-  /** 「开工」第一步：打开确认弹层（originCardId = 卡片开工的出处卡；步进器大圆为 null） */
+  /** 「开工」第一步：经共用开工宿主打开确认弹层（originCardId = 卡片开工的出处卡；步进器大圆为 null） */
   function startStep(index: number, originCardId: string | null = null) {
     if (!project || !cfg) return;
-    setKickoff({ index, originCardId });
+    kickoff.startStep(index, originCardId);
   }
 
   async function restoreWs(ws: WorkspaceDto) {
@@ -1086,11 +984,23 @@ export default function ProjectGroup({
     return () => ro.disconnect();
   }, [cfg?.steps.length, registered]);
   const [discoverLoading, setDiscoverLoading] = useState(false);
-  // Zotero 进料口（只读适配器；不做文献库，见 zotero.rs 头注）：探测 → 选分类 → 导入
-  const [zoteroBusy, setZoteroBusy] = useState(false);
-  const [zoteroLib, setZoteroLib] = useState<ZoteroLibraryDto | null>(null);
+  // Zotero 与检索结果进料口（只读适配器；状态与任务书同步收敛至 useZoteroImport）
+  const zotero = useZoteroImport({
+    projectPath: project?.path ?? null,
+    onConfigSynced: (nextConfig, nextVersion) => {
+      if (nextVersion) cfgVersionRef.current = nextVersion;
+      setCfg(nextConfig);
+    },
+    onTaskDraftsSynced: () => {
+      loadFocusDraft();
+    },
+    onImported: async () => {
+      await onRefresh();
+    },
+    onError,
+  });
   const overlayActive = Boolean(
-    settingsOpen || editorOpen || historyOpen || packDrafts || savingPack || zoteroLib,
+    settingsOpen || editorOpen || historyOpen || packDrafts || savingPack || zotero.modalOpen,
   );
   const overlaySeenRef = useRef(false);
   if (overlayActive) overlaySeenRef.current = true;
@@ -1102,9 +1012,6 @@ export default function ProjectGroup({
     }, 240);
     return () => window.clearTimeout(timer);
   }, [surfaceHidden, overlayActive, onOverlayIdle]);
-  /** 手动指定过的 Zotero 数据目录（自定义目录的用户不必每次重选） */
-  const [zoteroDir, setZoteroDir] = useState<string | null>(null);
-  const [zoteroMsg, setZoteroMsg] = useState<string | null>(null);
   const [litBusy, setLitBusy] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
 
@@ -1115,9 +1022,8 @@ export default function ProjectGroup({
    *  （它们展示与落盘走模板拼装，本来就是最新） */
   async function setLitSource(next: string) {
     if (!cfg || litBusy) return;
-    const target = ["search", "zotero", "endnote", "folder"].includes(next)
-      ? next
-      : "search";
+    const target: LitSourceValue =
+      next === "zotero" || next === "endnote" || next === "folder" ? next : "search";
     if (target === (cfg.litSource?.trim() || "search")) return;
     setLitBusy(true);
     try {
@@ -1125,7 +1031,7 @@ export default function ProjectGroup({
         withResearchTools(s, researchToolsFromSettings(cfg.settings), cfg.artifactDir, target, skillProvides),
       );
       const ok = await saveConfig({ ...cfg, litSource: target, steps });
-      if (ok) await syncLitSourceToTaskMds(target);
+      if (ok) await zotero.syncLitSourceOnly(target);
     } catch (reason) {
       onError(String(reason));
     } finally {
@@ -1155,109 +1061,6 @@ export default function ProjectGroup({
     }
   }
 
-  /** 把「文献来源」段就地同步进各步骤已有正文的 TASK.md 内容文件（快照的例外，见 setLitSource）。
-   *  单步失败不阻断（best-effort）；完成后重读聚焦步骤内容，让「预览/编辑 TASK.md」即刻反映 */
-  async function syncLitSourceToTaskMds(target: string) {
-    if (!project || !cfg) return;
-    for (const s of cfg.steps) {
-      try {
-        const cur = await invoke<{ relPath: string; text: string | null; revision: string | null }>(
-          "read_task_draft",
-          { projectRoot: project.path, stepName: s.name },
-        );
-        const raw = cur?.text?.trim() ?? "";
-        if (!raw || isTaskMdStub(raw)) continue;
-        const nextText = upsertPendingSettingsSection(
-          upsertLitSourceSection(cur?.text ?? "", target, s.workspaceName),
-          cfg.settings ?? [],
-        );
-        if (nextText !== cur?.text) {
-          await invoke("write_task_draft", {
-            projectRoot: project.path,
-            stepName: s.name,
-            content: nextText,
-            expectedRevision: cur?.revision ?? null,
-          });
-        }
-      } catch {
-        /* 单步读写失败跳过，不阻断其余步骤 */
-      }
-    }
-    loadFocusDraft();
-  }
-
-  /** 打开 Zotero 分类选择：探测失败（没装/自定义数据目录）时把后端原因显示出来，
-   *  并给一个手动选目录的入口——报错文案说了「可手动指定」，就得真有这个入口 */
-  async function openZotero(dataDir?: string) {
-    setZoteroBusy(true);
-    setZoteroMsg(null);
-    try {
-      const lib = await invoke<ZoteroLibraryDto>("zotero_inspect", {
-        dataDir: dataDir ?? zoteroDir ?? null,
-      });
-      if (dataDir) setZoteroDir(dataDir);
-      setZoteroLib(lib);
-    } catch (reason) {
-      const message = String(reason);
-      setZoteroMsg(message);
-      if (!dataDir && message.includes("没找到")) void pickZoteroDir();
-    } finally {
-      setZoteroBusy(false);
-    }
-  }
-
-  /** 手动指定 Zotero 数据目录（Zotero 里可改数据目录，默认 ~/Zotero 找不到时走这条） */
-  async function pickZoteroDir() {
-    const picked = await open({
-      directory: true,
-      multiple: false,
-      title: "选 Zotero 数据目录：里面要有 zotero.sqlite。不要选 storage 里的那些短码文件夹",
-    });
-    if (typeof picked === "string") await openZotero(picked);
-  }
-
-  /** 导入选定分类：生成 references.bib + 登记 PDF 为资源；顺带把 lit_source 置为 zotero，
-   *  TASK.md 据此把检索步骤降级为「盘点 + 查漏补缺」（renderTaskMd 的「文献来源」段） */
-  const [zoteroAttachmentBase, setZoteroAttachmentBase] = useState<string | null>(null);
-  async function importZotero(collectionId: number | null) {
-    if (!project) return;
-    setZoteroBusy(true);
-    setZoteroMsg(null);
-    try {
-      const out = await invoke<{
-        bibRel: string;
-        itemCount: number;
-        pdfCount: number;
-        missingPdf: number;
-        config: ProjectConfigDto;
-      }>("zotero_import", {
-        projectRoot: project.path,
-        dataDir: zoteroDir ?? null,
-        collectionId,
-        linkedAttachmentBase: zoteroAttachmentBase,
-      });
-      // 后端已把资源与来源一起保存；不得用导入前的 cfg 全量回写。
-      // 来源既已是 zotero，检索/精读步要补上同步技能（与流程线选择同一合同）。
-      const steps = out.config.steps.map((s) =>
-        withResearchTools(s, researchToolsFromSettings(out.config.settings), out.config.artifactDir, "zotero", skillProvides),
-      );
-      const latestAfterZotero = await invoke<ProjectConfigReadDto>("read_project_config", { path: project.path }).catch(() => null);
-      if (latestAfterZotero?.version) cfgVersionRef.current = latestAfterZotero.version;
-      await saveConfig({ ...out.config, litSource: "zotero", steps }, latestAfterZotero?.version ?? null);
-      await syncLitSourceToTaskMds("zotero");
-      setZoteroLib(null);
-      setZoteroMsg(
-        `已导入 ${out.itemCount} 条 → ${out.bibRel}` +
-          (out.pdfCount > 0 ? `，${out.pdfCount} 篇 PDF 已登记为项目资源` : "") +
-          (out.missingPdf > 0 ? `；${out.missingPdf} 条没有正文 PDF（只有补充材料或文件没下完的也算在内，agent 会列进待获取）` : ""),
-      );
-      await onRefresh();
-    } catch (reason) {
-      setZoteroMsg(String(reason));
-    } finally {
-      setZoteroBusy(false);
-    }
-  }
   const [discoverState, setDiscoverState] = useState<{
     items: DiscoveredResourceDto[];
     selected: Set<string>;
@@ -1268,50 +1071,6 @@ export default function ProjectGroup({
     index: number;
   } | null>(null);
   const [gitignoreHint, setGitignoreHint] = useState(false);
-  // 检索结果导入（papers/imports/ 人肉中转入口）的行内提示：换掉或手动关掉即消
-  const [importMsg, setImportMsg] = useState<string | null>(null);
-
-  /** 导入检索结果：多选 RIS/BibTeX/CSV/TXT 复制进项目根的 papers/imports/
-   *  （import_human_deliverable 无步骤语境 = 纯导入落主仓，不登记提货单） */
-  async function importSearchResults() {
-    const selected = await open({
-      multiple: true,
-      directory: false,
-      title: "选择导出的检索结果文件",
-      filters: [
-        {
-          name: "检索结果（RIS / BibTeX / CSV / TXT）",
-          extensions: ["ris", "bib", "csv", "txt"],
-        },
-      ],
-    });
-    const paths = Array.isArray(selected)
-      ? selected
-      : typeof selected === "string"
-        ? [selected]
-        : [];
-    if (paths.length === 0) return;
-    let ok = 0;
-    for (const p of paths) {
-      try {
-        await invoke("import_human_deliverable", {
-          projectRoot: projectPath,
-          step: null,
-          title: null,
-          sourcePath: p,
-          targetOverride: "papers/imports/",
-        });
-        ok++;
-      } catch (reason) {
-        onError(String(reason));
-      }
-    }
-    if (ok > 0) {
-      setImportMsg(
-        `已放入 papers/imports/（${ok} 个文件），agent 开工时会自动解析、去重并合并进筛选清单`,
-      );
-    }
-  }
 
   async function discoverResources() {
     if (!project) return;
@@ -1526,7 +1285,7 @@ export default function ProjectGroup({
   const stepStatuses = useMemo(
     () =>
       (cfg?.steps ?? []).map((s) =>
-        deriveStepStatus(s, workspaces, health, drift, terminalRunInputs),
+        deriveStepStatus(s, workspaces, health, drift, terminalRunInputs, IS_WINDOWS),
       ),
     [cfg, workspaces, health, drift, terminalRunInputs],
   );
@@ -1542,6 +1301,7 @@ export default function ProjectGroup({
           health,
           drift,
           terminalRunInputs,
+          IS_WINDOWS,
         )
       : null);
   /** 资源构成一句话（折叠态也让人知道里面有什么）：按类型计数，零资源时明说扫过了 */
@@ -1744,7 +1504,6 @@ export default function ProjectGroup({
       setEditorOpen(false);
       setSettingsOpen(false);
       setHistoryOpen(false);
-      setKickoff(null);
       return;
     }
     if (!becameVisible || focusStepKey === null) return;
@@ -1811,11 +1570,7 @@ export default function ProjectGroup({
     if (!cfg || !focusStepName) return undefined;
     const i = cfg.steps.findIndex((s) => s.name === focusStepName);
     const st = i >= 0 ? stepStatuses[i] : undefined;
-    if (!st) return undefined;
-    if (st.key === "done") return "done" as const;
-    if (st.key === "review" || st.key === "blocked") return "review" as const;
-    if (st.key === "active" || st.key === "checking") return "active" as const;
-    return "pending" as const;
+    return st ? stepStatusToRunStatus(st.key) : undefined;
   })();
   // 聚焦步骤的完整快照：聚焦头部状态短语 + 流程线动作入口（恢复工作区/冲突意图）共用
   const focusDesc = (() => {
@@ -2261,7 +2016,7 @@ export default function ProjectGroup({
                         }
                         circleLabel={`${step.name}：${statusLabel}`}
                         circleDisabled={false}
-                        pulsing={starting === i}
+                        pulsing={kickoff.startingIndex === i}
                         selected={selected}
                         onCircleClick={() => onCircleClick(i)}
                       />
@@ -2766,10 +2521,11 @@ export default function ProjectGroup({
                       onChange={(event) => void setLitSource(event.target.value)}
                       className="h-7 rounded-md border border-field bg-canvas px-2 text-xs text-l2 outline-none focus:border-l3 disabled:opacity-50"
                     >
-                      <option value="search">让 Agent 检索</option>
-                      <option value="zotero">我有 Zotero 库</option>
-                      <option value="endnote">我有 EndNote 库</option>
-                      <option value="folder">我已有 PDF / 题录</option>
+                      {LIT_SOURCE_CHOICES.map((choice) => (
+                        <option key={choice.id} value={choice.id}>
+                          {choice.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   {(cfg.litSource?.trim() || "search") !== "search" && (
@@ -2782,17 +2538,17 @@ export default function ProjectGroup({
                     <button
                       type="button"
                       className={`${actionBtn} ${resFocus === "zotero" ? "ring-2 ring-cta" : ""}`}
-                      disabled={zoteroBusy}
+                      disabled={zotero.busy}
                       title="从本机 Zotero 库导入：生成 references.bib，已下载的 PDF 按绝对路径登记为资源（只读引用，不复制）。你的 Zotero 库只读不改"
-                      onClick={() => void openZotero()}
+                      onClick={() => void zotero.openZotero(undefined, { autoPickOnMissing: true })}
                     >
-                      {zoteroBusy ? "读取中…" : "从 Zotero 导入"}
+                      {zotero.busy ? "读取中…" : "从 Zotero 导入"}
                     </button>
                     <button
                       type="button"
                       className={`${actionBtn} ${resFocus === "files" ? "ring-2 ring-cta" : ""}`}
                       title="你在 Undermind / Google Scholar / Elicit 等网页端检索后，把结果导出成 RIS / BibTeX / CSV 文件，点这里导入（可多选）。开工时 Agent 会自动解析、按 DOI 去重、并进筛选清单——省掉你手抄一遍"
-                      onClick={() => void importSearchResults()}
+                      onClick={() => void zotero.importSearchResults()}
                     >
                       导入 RIS / BibTeX
                     </button>
@@ -2903,36 +2659,7 @@ export default function ProjectGroup({
                       )}
                     </div>
                   )}
-                  {importMsg && (
-                    <NoticeBar onDismiss={() => setImportMsg(null)}>
-                      {importMsg}
-                    </NoticeBar>
-                  )}
-                  {zoteroMsg && (
-                    <div className="flex items-start gap-2 rounded-md ccode-well px-3 py-2.5 text-xs leading-5 text-l2">
-                      <span className="min-w-0 flex-1">
-                        {zoteroMsg}
-                        {zoteroMsg.includes("没找到") &&
-                          " 选含 zotero.sqlite 的那一层，通常是「Zotero」。storage 里 5GJUJ4V2 这种短码是它存 PDF 的内部目录，不是库。"}
-                      </span>
-                      {zoteroMsg.includes("没找到") && (
-                        <button
-                          type="button"
-                          onClick={() => void pickZoteroDir()}
-                          className="shrink-0 rounded-sm border border-field px-1.5 py-0.5 text-l2 hover:bg-hover hover:text-l1"
-                        >
-                          选择目录
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setZoteroMsg(null)}
-                        className="shrink-0 rounded-sm px-1 py-0.5 text-l4 hover:bg-hover hover:text-l1"
-                      >
-                        知道了
-                      </button>
-                    </div>
-                  )}
+                  <ZoteroImportStatusNotice controller={zotero} />
                   {gitignoreHint && (
                     <NoticeBar
                       tone="info"
@@ -2996,104 +2723,8 @@ export default function ProjectGroup({
           onClose={() => setHistoryOpen(false)}
         />
       )}
-      {/* Zotero 分类选择：只读适配器的唯一交互点——选一个分类（或整库）导入 */}
-      {zoteroLib && (
-        <Modal
-          open
-          size="md"
-          title="从 Zotero 导入"
-          onClose={() => setZoteroLib(null)}
-          footer={
-            <>
-              <span
-                className="mr-auto min-w-0 flex-1 truncate font-mono text-micro text-l4"
-                title={zoteroLib.dbPath}
-              >
-                {zoteroLib.dbPath}
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoteroLib(null)}
-                className={secondaryActionClass}
-              >
-                取消
-              </button>
-            </>
-          }
-        >
-            <p className="text-xs text-l3">生成 references.bib；PDF 只登记位置，不复制。<span className="text-l4">你的 Zotero 库只读不改。</span>
-            </p>
-            <button type="button" className="mt-2 text-left text-xs text-l3 hover:text-l1" onClick={async () => {
-              const picked = await open({ directory: true, multiple: false, title: "选择 Zotero 链接附件基目录（可选）" });
-              if (typeof picked === "string") setZoteroAttachmentBase(picked);
-            }}>链接附件基目录：{zoteroAttachmentBase ?? "未指定（使用相对链接附件时选择）"}</button>
-            <div className="mt-3 space-y-1">
-              {zoteroLib.collections.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  disabled={zoteroBusy || c.count === 0}
-                  onClick={() => void importZotero(c.id)}
-                  className="flex w-full items-center gap-2 rounded-md ccode-well px-2.5 py-2 text-left hover:bg-hover disabled:opacity-40"
-                >
-                  <span className="min-w-0 flex-1 truncate text-sm text-l1">
-                    {c.name}
-                  </span>
-                  <span className="shrink-0 text-micro text-l4">
-                    {c.count} 条
-                  </span>
-                </button>
-              ))}
-              <button
-                type="button"
-                disabled={zoteroBusy}
-                onClick={() => void importZotero(null)}
-                className="flex w-full items-center gap-2 rounded-md border border-dashed border-field px-2.5 py-2 text-left hover:bg-hover disabled:opacity-40"
-              >
-                <span className="min-w-0 flex-1 truncate text-sm text-l2">
-                  整个库（含未分类）
-                </span>
-                <span className="shrink-0 text-micro text-l4">
-                  {zoteroLib.total} 条
-                </span>
-              </button>
-            </div>
-        </Modal>
-      )}
-      {/* 开工确认弹层：确认后才走建工作区链路（runStartStep） */}
-      {kickoff && project && cfg && cfg.steps[kickoff.index] && (
-        <KickoffConfirmDialog
-          projectPath={project.path}
-          step={cfg.steps[kickoff.index]}
-          cfg={cfg}
-          taskBindings={project.taskBindings ?? null}
-          defaultPresets={project.defaultPresets ?? null}
-          {...projectAgentPrefs(project)}
-          originCardId={kickoff.originCardId}
-          busy={starting !== null}
-          onCancel={() => setKickoff(null)}
-          onConfirm={(taskMd, launch, decisionPauseAcknowledged, intake, fanOut) => {
-            const index = kickoff.index;
-            setKickoff(null);
-            void runStartStep(index, taskMd, launch, decisionPauseAcknowledged, intake, fanOut);
-          }}
-          onCfgChange={(next) => setCfg(next)}
-          unsavedUpstream={unsavedUpstreamSteps(cfg.steps, kickoff.index, (i) => {
-            const st = statusAt(i);
-            return st ? { key: st.key, worktreePath: st.ws?.worktreePath ?? null } : null;
-          })}
-          onOpenUpstreamReview={(upstream) => {
-            setKickoff(null);
-            setWorkspaceReviewRequest({
-              worktreePath: upstream.worktreePath,
-              runId: runIdForPath(terminalRunInputs, upstream.worktreePath, IS_WINDOWS),
-              action: upstream.status === "blocked" ? "resolve-conflict" : undefined,
-              requestId: crypto.randomUUID(),
-            });
-            setPage("terminal");
-          }}
-        />
-      )}
+      <ZoteroLibraryModal controller={zotero} />
+      <KickoffHost controller={kickoff} />
     </section>
   );
 }

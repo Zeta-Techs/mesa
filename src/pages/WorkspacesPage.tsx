@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   Copy,
   Eraser,
-  FolderOpen,
   GitPullRequest,
   Link,
   LocateFixed,
@@ -35,6 +34,8 @@ import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import { computeAnchoredMenuPos } from "../context-menu";
 import { confirmDialog } from "../components/ConfirmDialog";
 import ProjectGroup from "../components/ProjectGroup";
+import ResearchAdvancedFlowGate from "../components/ResearchAdvancedFlowGate";
+import { navigateToProjectDestination } from "../project-route";
 import ArtifactChecklist, {
   type ArtifactChecklistMeta,
 } from "../components/ArtifactChecklist";
@@ -54,7 +55,10 @@ import ProjectUserTasksView from "../components/ProjectUserTasksView";
 import ProjectSettingsDrawer from "../components/ProjectSettingsDrawer";
 import TemplatePickModal from "../components/TemplatePickModal";
 import { Modal } from "../components/Modal";
-import { cloudSyncHint, loadNewProjectParent, saveNewProjectParent } from "../new-project-parent";
+import ProjectLifecycleModalBody, {
+  type ProjectLifecycleModalProps,
+} from "../components/ProjectLifecycleModalBody";
+import { normalizeProjectDirInspection } from "../project-lifecycle";
 import {
   filterFocusedStepWorkspaces,
   filterOutsideFlowWorkspaces,
@@ -70,7 +74,6 @@ import {
   NoticeBar,
   PageFrame,
   primaryActionClass,
-  quietActionClass,
   rowActionClass,
   secondaryActionClass,
   InlineNotice,
@@ -79,11 +82,9 @@ import {
   runIdForPath,
   workspaceAgentBusy,
 } from "../run-overview";
-import { type DepCheckDto } from "../dep-check";
 import { bulkReadableItems } from "../inbox";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import type {
-  DiscoveredResourceDto,
   ProjectConfigReadDto,
   ProjectDto,
   RunScriptDto,
@@ -98,12 +99,11 @@ import CodingProjectView, {
 import { normalizeWorkMode } from "../work-mode";
 import {
   TEAM_CHOICE_LABEL,
-  lockTeamFromConfig,
   teamChoiceOf,
   type TeamChoice,
 } from "../project-kind";
 import { sortWorkspacesByAttention } from "../project-status";
-import { abbrevHome, pathKey, samePath as samePathKey } from "../path-utils";
+import { pathKey, samePath as samePathKey } from "../path-utils";
 import { toast } from "../toast";
 import { GitInstallOffer } from "../dep-install";
 import {
@@ -116,9 +116,6 @@ import {
   type ProjectSurfaceTab,
 } from "../project-surface";
 import { hasPipelineGroup } from "../project-group";
-import ProjectTeamPicker from "../components/ProjectTeamPicker";
-import { applyTeamToProject, listSelectableTeams } from "../team-apply";
-import type { ExpertTeamViewModel } from "../expert-teams";
 import ResearchOverlaysHost from "../components/ResearchOverlaysHost";
 import ProjectSchedulesView from "../components/ProjectSchedulesView";
 
@@ -145,382 +142,8 @@ function pathBaseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** 添加项目：默认建普通项目工作区（输入名字与位置即可），下方折叠可选「同时请入专家团」（2026-12-06 用户拍板）；
- *  path 为 null = 「新建项目」：不弹系统选目录窗，填名字 + 位置（默认「文档」），提交时先建文件夹再走同一套注册；
- *  选了专家团就在注册后直接套上那一套（专家团页「用这个团开项目」也开这一个弹框，自动展开并预选好） */
-function AddProjectModal({
-  path: pickedPath,
-  existingMode,
-  initialMode,
-  initialSkipTemplate = false,
-  initialTeamId = null,
-  submission = { mode: "initial", round: 1 },
-  onClose,
-  onPickExisting,
-  onRegistered,
-}: {
-  path: string | null;
-  /** 新建弹窗底部「添加已有文件夹…」选好了目录：宿主换成添加那一份（2026-11-16 两条路并进一个弹窗），带上已选的团 */
-  onPickExisting?: (path: string, keep: { mode: TeamChoice; teamId: string | null }) => void;
-  /** 已注册项目的专家团（work_mode 原值）；有值则照旧不改 */
-  existingMode: TeamChoice | null;
-  /** 从专家团页「编程团 / 办公团 / 只要对话」小卡进来时预选的团 */
-  initialMode?: TeamChoice | null;
-  /** 从「不套流程」进来时直接跳过套研究流程 */
-  initialSkipTemplate?: boolean;
-  /** 预选的研究流程团（专家团页「用这个团开项目」） */
-  initialTeamId?: string | null;
-  /** 投稿与返修那一套的初投 / 返修与轮次（专家团页上选的） */
-  submission?: { mode: "initial" | "revision"; round: number };
-  onClose: () => void;
-  onRegistered: (
-    project: ProjectDto,
-    scan: { added: number; total: number },
-    mode: TeamChoice,
-    skipTemplate: boolean,
-    pickTemplateNow?: boolean,
-    /** 已套上的研究流程团名 */
-    appliedTeam?: string,
-  ) => void;
-}) {
-  const depCheck = useAppStore((s) => s.depCheck);
-  const creating = pickedPath === null;
-  const [name, setName] = useState(pickedPath ? pathBaseName(pickedPath) : "");
-  // 新建：父目录（上次新建用的，没有或不在了回落系统「文档」）；建好文件夹后 createdPath 生效，注册失败重试不再重复建
-  const [parent, setParent] = useState("");
-  const [syncProvider, setSyncProvider] = useState<string | null>(null);
-  const [createdPath, setCreatedPath] = useState<string | null>(null);
-  const path = pickedPath ?? createdPath ?? "";
-  // 「建在」一行把家目录折成 ~，拿不到就照原样显示
-  const [homeDir, setHomeDir] = useState("");
-  useEffect(() => {
-    if (!creating) return;
-    invoke<string>("home_dir").then(setHomeDir).catch(() => {});
-  }, [creating]);
-  useEffect(() => {
-    if (!creating) return;
-    invoke<string>("default_project_parent", { remembered: loadNewProjectParent() })
-      .then((dir) => setParent((cur) => cur || dir))
-      .catch(() => {});
-  }, [creating]);
-  useEffect(() => {
-    if (!creating || !parent) return;
-    let cancelled = false;
-    invoke<string | null>("cloud_sync_provider", { path: parent })
-      .then((p) => !cancelled && setSyncProvider(p))
-      .catch(() => !cancelled && setSyncProvider(null));
-    return () => {
-      cancelled = true;
-    };
-  }, [creating, parent]);
-  // 附录 B（2026-12-03 用户定）：建项目不再问工作方式，默认是对话文件夹；要项目页到专家团页请团。
-  // 从专家团页编程团 / 办公团卡进来的带着那个团；文件夹档案卡里已定了的照旧
-  const [mode, setMode] = useState<TeamChoice>(existingMode ?? initialMode ?? "chat");
-  const [modeLocked, setModeLocked] = useState(existingMode != null);
-  void initialSkipTemplate;
-  const [teams, setTeams] = useState<ExpertTeamViewModel[]>([]);
-  const [teamId, setTeamId] = useState<string | null>(initialTeamId);
-  useEffect(() => {
-    let stale = false;
-    void listSelectableTeams(submission.mode, submission.round).then((list) => {
-      if (stale) return;
-      setTeams(list);
-      setTeamId((cur) => (cur && list.some((t) => t.id === cur) ? cur : (list[0]?.id ?? null)));
-    });
-    return () => {
-      stale = true;
-    };
-    // 只在打开时读一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const team = teams.find((t) => t.id === teamId) ?? null;
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!path) return;
-    let cancelled = false;
-    invoke<ProjectConfigReadDto>("read_project_config", { path })
-      .then((read) => {
-        if (cancelled) return;
-        const lock = lockTeamFromConfig({
-          existingMode,
-          fileMode: read.config.workMode,
-          stepCount: read.config.steps?.length ?? 0,
-          pipelineOptOut: !!read.config.pipelineOptOut,
-        });
-        if (lock.locked) {
-          setMode(lock.mode);
-          setModeLocked(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          toast("项目配置未检测到，将使用默认工作方式", "warning");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [path, existingMode]);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    let path = pickedPath ?? createdPath ?? "";
-    if (!path) {
-      // 新建：项目名即文件夹名（文件名规则由后端 validate_fs_name 把关，报错原样给出）
-      try {
-        path = await invoke<string>("fs_create_dir", { root: parent, name: name.trim() });
-        setCreatedPath(path);
-        saveNewProjectParent(parent);
-      } catch (reason) {
-        setError(String(reason));
-        setBusy(false);
-        return;
-      }
-    }
-    try {
-      // 提交时再读一遍档案卡：弹窗打开后立刻点添加时，预填 effect 可能还没回来，
-      // 不能把已是编程/工作的项目静默写回科研。
-      let chosen = mode;
-      let skipTemplate = modeLocked;
-      try {
-        const probe = await invoke<ProjectConfigReadDto>("read_project_config", {
-          path,
-        });
-        const lock = lockTeamFromConfig({
-          existingMode,
-          fileMode: probe.config.workMode,
-          stepCount: probe.config.steps?.length ?? 0,
-          pipelineOptOut: !!probe.config.pipelineOptOut,
-        });
-        if (lock.locked) {
-          chosen = lock.mode;
-          skipTemplate = true;
-          setMode(lock.mode);
-          setModeLocked(true);
-        }
-      } catch {
-        /* 尚无档案卡：用弹窗里选的 */
-      }
-      if (chosen === "coding") {
-        let dep = depCheck;
-        if (!dep) {
-          try {
-            dep = await invoke<DepCheckDto>("check_dependencies");
-          } catch {
-            setError(
-              "无法检测 Git 是否可用。请到设置页「诊断」里检查依赖后再添加。",
-            );
-            setBusy(false);
-            return;
-          }
-        }
-        if (dep.git.status === "clt_stub") {
-          setError(
-            "需要先安装 Xcode 命令行工具才能使用 Git。请到设置页「诊断」里安装。",
-          );
-          setBusy(false);
-          return;
-        }
-        const isRepo = await invoke<boolean>("git_is_repo", { path });
-        if (!isRepo) {
-          const ok = await confirmDialog(
-            "把这个文件夹初始化为 Git 仓库？\n\n编程项目要靠它建工作树、管分支。",
-            { confirmText: "初始化 git 并继续" },
-          );
-          if (!ok) {
-            setBusy(false);
-            return;
-          }
-          await invoke("ensure_git_repo", { path, workMode: "coding" });
-        }
-      }
-      const project = await invoke<ProjectDto>("register_project", {
-        path,
-        name: name.trim(),
-      });
-      let autoAdded = 0;
-      let totalResources = 0;
-      try {
-        const read = await invoke<ProjectConfigReadDto>("read_project_config", {
-          path,
-        });
-        const found =
-          chosen === "research"
-            ? await invoke<DiscoveredResourceDto[]>("discover_resources", {
-                path,
-              })
-            : [];
-        const fresh = found.filter((d) => !d.exists);
-        const next = {
-          ...read.config,
-          workMode: chosen,
-          pipelineOptOut: read.config.pipelineOptOut,
-          resources: [
-            ...read.config.resources,
-            ...fresh.map((d) => ({
-              name: d.path.split(/[\\/]/).pop() ?? d.path,
-              path: d.path,
-              type: d.type,
-              readonly: false,
-              note: "",
-            })),
-          ],
-        };
-        autoAdded = fresh.length;
-        totalResources = next.resources.length;
-        await invoke("write_project_config", { path, config: next, expectedVersion: read.version ?? null });
-      } catch (reason) {
-        try {
-          await invoke("set_work_mode", { projectRoot: path, mode: chosen });
-        } catch {
-          /* 注册已成功 */
-        }
-        setError(
-          `项目已注册，但写入 project.toml 失败：${String(reason)}`,
-        );
-        return;
-      }
-      let appliedTeam: string | undefined;
-      const shouldApplyTeam =
-        !skipTemplate &&
-        team &&
-        ((chosen === "research" && team.source !== "role") ||
-          (team.source === "role" && chosen === (team.workMode ?? "office")));
-      if (shouldApplyTeam && team) {
-        const ok = await applyTeamToProject(
-          team,
-          { ...project, workMode: chosen, stepCount: 0 },
-          submission.mode,
-          submission.round,
-          { quiet: true },
-        );
-        if (ok) appliedTeam = team.name;
-      }
-      onRegistered(
-        project,
-        { added: autoAdded, total: totalResources },
-        chosen,
-        skipTemplate,
-        false,
-        appliedTeam,
-      );
-      if (shouldApplyTeam && team?.deskPaneCount) useAppStore.getState().setPage("terminal");
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal open title={creating ? "新建项目" : "添加项目"} onClose={onClose} size="md">
-      <form onSubmit={submit}>
-        <h2 className="sr-only">{creating ? "新建项目" : "添加项目"}</h2>
-        <input
-          className={fieldClass}
-          required
-          aria-label="项目名"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          disabled={creating && createdPath !== null}
-          placeholder="项目名"
-          autoFocus
-        />
-        {creating ? (
-          <>
-          <div className={`${syncProvider && !createdPath ? "mb-1" : ""} mt-1.5 flex items-center gap-2 text-xs text-l3`}>
-            <span className="shrink-0">建在</span>
-            {/* 截断只截父目录，末段（项目名）恒可见；没填名字时末段是浅灰「项目名」占位，不用「…」（像被截断） */}
-            <span
-              className="flex min-w-0 flex-1 font-mono"
-              title={createdPath ?? (parent ? `${parent.replace(/[\\/]+$/, "")}/${name.trim()}` : "")}
-            >
-              {createdPath ? (
-                <span className="truncate">{abbrevHome(createdPath, homeDir, IS_WINDOWS)}</span>
-              ) : parent ? (
-                <>
-                  <span className="min-w-0 truncate">
-                    {abbrevHome(parent.replace(/[\\/]+$/, ""), homeDir, IS_WINDOWS)}/
-                  </span>
-                  {name.trim()
-                    ? <span className="max-w-[60%] shrink-0 truncate text-l2">{name.trim()}</span>
-                    : <span className="shrink-0 font-sans text-l4">项目名</span>}
-                </>
-              ) : null}
-            </span>
-            {!createdPath && (
-              <button
-                type="button"
-                className="-my-1 shrink-0 rounded-md px-2 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
-                onClick={() =>
-                  void open({ directory: true, multiple: false }).then((dir) => {
-                    if (typeof dir === "string" && dir.trim()) setParent(dir);
-                  })
-                }
-              >
-                更改位置…
-              </button>
-            )}
-          </div>
-          {!createdPath && cloudSyncHint(syncProvider) && (
-            <p className="text-micro text-warn-text">{cloudSyncHint(syncProvider)}</p>
-          )}
-          </>
-        ) : (
-          <p
-            className="mt-1.5 truncate font-mono text-xs text-l3"
-            title={path}
-          >
-            {path}
-          </p>
-        )}
-        {/* 2026-12-06 拍板：新建默认普通项目工作区，下方轻折叠「同时请入专家团」；已有档案卡定过类型则照旧提示 */}
-        <div className="mt-3.5">
-          {modeLocked ? (
-            <p className="text-xs text-l3">这个文件夹已是「{TEAM_CHOICE_LABEL[mode]}」，加进来照旧。</p>
-          ) : (
-            <ProjectTeamPicker mode={mode} onMode={setMode} teams={teams} teamId={teamId} onTeam={setTeamId} />
-          )}
-        </div>
-        {error && <NoticeBar tone="err" className="mt-3">{error}</NoticeBar>}
-        <div className="mt-5 flex items-center justify-end gap-2">
-          {creating && !createdPath && onPickExisting && (
-            <button
-              type="button"
-              className={`${quietActionClass} -ml-3 mr-auto gap-1.5`}
-              title="文献、数据或稿子已经在一个文件夹里：选它登记成项目，Mesa 自动认出里面的文献和数据"
-              onClick={() =>
-                void open({ directory: true, multiple: false }).then((dir) => {
-                  if (typeof dir === "string" && dir.trim()) onPickExisting(dir, { mode, teamId });
-                })
-              }
-            >
-              <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
-              添加已有文件夹…
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className={secondaryActionClass}
-          >
-            取消
-          </button>
-          <button
-            type="submit"
-            disabled={busy || !name.trim()}
-            className={primaryActionClass}
-          >
-            {busy ? (creating ? "创建中…" : "添加中…") : creating ? "创建" : "添加"}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
+function AddProjectModal(props: ProjectLifecycleModalProps) {
+  return <ProjectLifecycleModalBody {...props} />;
 }
 
 /** 工作区 → 终端的交接：取端口段 env，交给终端页开新标签；预填该目录上次使用的配置（W3-C）。
@@ -1106,7 +729,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   const projectFocusReq = useAppStore((s) => s.projectFocusReq);
   const setProjectFocusReq = useAppStore((s) => s.setProjectFocusReq);
-  const openAssistant = useAppStore((s) => s.openAssistant);
+  const openAssistantHistory = useAppStore((s) => s.openAssistantHistory);
   const closeAssistant = useAppStore((s) => s.closeAssistant);
   const assistantPath = useAppStore((s) => s.assistantReq?.path ?? null);
   const dismissHelpRequest = useAppStore((s) => s.dismissHelpRequest);
@@ -1559,6 +1182,27 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     }
   }
 
+  const [selectedDirMissing, setSelectedDirMissing] = useState<string | null>(null);
+  async function onRelocateProject(oldPath: string) {
+    const selected = await open({ directory: true, multiple: false });
+    if (!selected || Array.isArray(selected)) return;
+    try {
+      const updated = await invoke<ProjectDto>("relocate_project", {
+        oldPath,
+        newPath: selected,
+        allowUntaggedTarget: false,
+      });
+      setSelectedDirMissing(null);
+      setError(null);
+      setSelectedGroupKey(`p:${updated.path}`);
+      useAppStore.getState().bumpProjectsVersion();
+      await refresh();
+      toast(`已将「${updated.name}」重新定位到新目录`, "info");
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+
   async function onMarkArchived(ws: WorkspaceDto) {
     if (!(await confirmDialog("仅把 Mesa 记录标记为已归档，不删除分支。继续？")))
       return;
@@ -1687,6 +1331,30 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       cancelled = true;
     };
   }, [selectedProjectPath, selectedGroup?.project, refreshToken]);
+  useEffect(() => {
+    const projPath = selectedGroup?.project?.path;
+    if (!projPath) {
+      setSelectedDirMissing(null);
+      return;
+    }
+    let cancelled = false;
+    invoke<unknown>("inspect_project_dir", { path: projPath })
+      .then((raw) => {
+        if (cancelled) return;
+        const parsed = normalizeProjectDirInspection(raw);
+        if (parsed && (!parsed.exists || !parsed.accessible)) {
+          setSelectedDirMissing(parsed.accessError || "目标文件夹未找到或所在磁盘已离线");
+        } else {
+          setSelectedDirMissing(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedDirMissing(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedGroup?.project?.path, refreshToken]);
   const selectedStepCount =
     selectedProjectKey && selectedProjectKey in stepCountByPath
       ? stepCountByPath[selectedProjectKey]
@@ -1766,20 +1434,21 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   // 切页与请求同一批写进 store，普通 effect 在首帧绘制之后才换项目 / 页签，旧画面先露一帧
   useLayoutEffect(() => {
     if (!projectSurfaceReq || !selectedProjectPath) return;
+    const normalized = normalizeProjectSurfaceTab(projectSurfaceReq, selectedWorkMode);
     try {
       localStorage.setItem(
         projectSurfaceStorageKey(selectedProjectPath),
-        normalizeProjectSurfaceTab(projectSurfaceReq),
+        normalized,
       );
     } catch {
       /* 存储不可用只影响本次页签 */
     }
     setProjectSurfaceTabs((current) => ({
       ...current,
-      [selectedProjectPath]: normalizeProjectSurfaceTab(projectSurfaceReq),
+      [selectedProjectPath]: normalized,
     }));
     setProjectSurfaceReq(null);
-  }, [projectSurfaceReq, selectedProjectPath, setProjectSurfaceReq]);
+  }, [projectSurfaceReq, selectedProjectPath, selectedWorkMode, setProjectSurfaceReq]);
   function selectProjectSurface(tab: ProjectSurfaceTab) {
     if (!selectedProjectPath) return;
     try {
@@ -1795,8 +1464,18 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!filePreviewReq || !selectedProjectPath) return;
     if (!samePath(filePreviewReq.projectRoot, selectedProjectPath)) return;
+    if (selectedWorkMode === "research") {
+      const req = filePreviewReq;
+      setFilePreviewReq(null);
+      void navigateToProjectDestination({
+        projectRoot: req.projectRoot,
+        focus: "files",
+        filePath: req.path,
+      });
+      return;
+    }
     selectProjectSurface("files");
-  }, [filePreviewReq, selectedProjectPath]);
+  }, [filePreviewReq, selectedProjectPath, selectedWorkMode, setFilePreviewReq]);
   // 顶栏读取当前可见页的项目上下文。
   const setContextLabel = useAppStore((s) => s.setContextLabel);
   const contextProject = selectedGroup
@@ -2290,6 +1969,24 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
           bleed={fullBleedTeamSurface}
         />
       )}
+      {selectedGroup?.project && selectedDirMissing && (
+        <div className={fullBleedTeamSurface ? "shrink-0 px-6 pt-3" : ""}>
+          <NoticeBar tone="warn" className="mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                项目文件夹无法访问（{selectedGroup.project.path}）：{selectedDirMissing}。历史标题与设置已保留，可重新定位到当前目录。
+              </span>
+              <button
+                type="button"
+                className={secondaryActionClass}
+                onClick={() => void onRelocateProject(selectedGroup.project!.path)}
+              >
+                重新定位文件夹…
+              </button>
+            </div>
+          </NoticeBar>
+        </div>
+      )}
       {(error || notice || created) && (
         <div className={fullBleedTeamSurface ? "shrink-0 px-6 pt-3" : ""}>
       {error && (
@@ -2454,19 +2151,19 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                     onClick={() => {
                       if (!selectedGroup.project) return;
                       if (assistantOn) closeAssistant();
-                      else openAssistant(selectedGroup.project.path);
+                      else openAssistantHistory(selectedGroup.project.path);
                     }}
                     title={
                       assistantOn
-                        ? "收起项目助手"
-                        : "项目助手：问进度、哪里出错、Mesa 怎么用，也可以交代要做的事——它起草派活单，你点了才派；它自己不改文件"
+                        ? "收起历史助手记录"
+                        : "查看本项目过往助手问答、历史方案与只读项目诊断（日常提问请进入主对话）"
                     }
                     className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
                       assistantOn ? "bg-seg-sel text-l1" : "text-l3 hover:bg-hover hover:text-l1"
                     }`}
                   >
                     <MesaBuddyIcon size={14} strokeWidth={1.8} aria-hidden="true" />
-                    项目助手
+                    助手历史与诊断
                   </button>
                 <button
                   type="button"
@@ -2534,6 +2231,12 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             onNotice={setNotice}
           />
         ) : selectedWorkMode === "office" ? null : (
+          <ResearchAdvancedFlowGate
+            key={`gate:${selectedGroup.key}`}
+            projectPath={selectedGroup.repoPath}
+            projectName={selectedGroup.repoName}
+            forceOpen={focusStepReq != null}
+          >
           <ProjectGroup
             key={selectedGroup.key}
             project={selectedGroup.project}
@@ -2971,6 +2674,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             );
             }}
           </ProjectGroup>
+          </ResearchAdvancedFlowGate>
         )}
         </ProjectSurfaceTabs>
       ) : null}
@@ -3094,7 +2798,9 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
               void refresh();
               return;
             }
-            useAppStore.getState().setPage("workspaces");
+            if (pickTemplateNow) {
+              useAppStore.getState().setPage("workspaces");
+            }
             setFreshProjectPath(project.path);
             // 先落进列表再选中：分组表由 projects 派生，反了会被空表 effect
             // 重置成原来的第一项（示例课题创建已经踩过同一坑）

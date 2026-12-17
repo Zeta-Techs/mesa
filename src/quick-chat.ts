@@ -4,26 +4,42 @@
  *  运行页标签条与它的「+」2026-10-24 撤掉，新开只走侧栏「新对话」与项目行 ＋。 */
 import type { SessionMetaDto } from "./types";
 import { pathKey } from "./path-utils.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileAutoDefaultEligible,
+  type ChatCandidateFilterOptions,
+} from "./chat-model-eligibility.ts";
 
-/** 快速开聊的自动路径只使用明确可启动的配置；未知状态放行，避免旧数据被误拦。 */
+/** 快速开聊的自动路径只使用明确可启动且具备可对话模型的配置；只有出图/向量模型、缺密钥/账号或探测失败一律不选为默认（V12B）。 */
 export function profileCanAutoStart(
   profile: {
+    id?: string;
+    agent?: string;
+    models?: readonly string[] | null;
+    accountType?: "api" | "official" | string;
+    hasKey?: boolean;
+    noAuth?: boolean;
     slotMissing?: boolean;
     connectionStatus?: string;
     modelSyncStatus?: string;
   },
   hidden = false,
+  opts?: Omit<ChatCandidateFilterOptions, "hiddenProfileIds">,
 ): boolean {
-  if (hidden || profile.slotMissing) return false;
-  return (
-    ![
-      "gateway_missing",
-      "slot_missing",
-      "credential_missing",
-      "probe_failed",
-      "model_unsynced",
-    ].includes(profile.connectionStatus ?? "") &&
-    profile.modelSyncStatus !== "missing"
+  if (hidden) return false;
+  return isProfileAutoDefaultEligible(
+    {
+      id: profile.id ?? "_",
+      agent: profile.agent ?? "_",
+      models: profile.models,
+      accountType: profile.accountType,
+      hasKey: profile.hasKey,
+      noAuth: profile.noAuth,
+      slotMissing: profile.slotMissing,
+      connectionStatus: profile.connectionStatus,
+      modelSyncStatus: profile.modelSyncStatus,
+    },
+    opts,
   );
 }
 
@@ -48,7 +64,8 @@ export function chatChoiceForProfile(profile: {
   agent: string;
   models?: readonly string[] | null;
 }): QuickChatChoice & { agentId: string; profileId: string } {
-  const model = profile.models?.find((m) => m.trim()) ?? undefined;
+  const elig = chatEligibleModelsForProfile({ models: profile.models });
+  const model = elig.models[0] ?? undefined;
   return {
     agentId: profile.agent,
     profileId: profile.id,
@@ -74,14 +91,18 @@ export function pickQuickChatDefault(input: {
   /** 全部 Agent，按界面顺序（都没装时取第一家） */
   agentOrder: readonly string[];
 }): QuickChatChoice & { agentId: string } {
-  const { remembered, lastLaunch, usable, installed, agentOrder } = input;
+  const { remembered, lastLaunch, installed, agentOrder } = input;
+  const usable = input.usable.filter((p) => !chatEligibleModelsForProfile(p).hasOnlyNonChatModels);
   const exact = usable.find(
     (p) => p.id === remembered.profileId && p.agent === remembered.agentId,
   );
   if (exact) {
+    const elig = chatEligibleModelsForProfile(exact);
+    const remModel = remembered.model?.trim() ?? "";
+    const remIsChat =
+      Boolean(remModel) && !chatEligibleModelsForProfile({ models: [remModel] }).hasOnlyNonChatModels;
     const keepModel =
-      Boolean(remembered.model) &&
-      (exact.models.length === 0 || exact.models.includes(remembered.model!));
+      remIsChat && (elig.usesDefaultModel || elig.models.includes(remModel));
     return {
       agentId: exact.agent,
       profileId: exact.id,
@@ -121,8 +142,9 @@ export function isThrowawayTab(
   tab: { resumeSessionId?: string | null; reuseKey?: string; preview?: boolean },
   status: { alive?: boolean; running?: boolean; sessionId?: string | null } | null | undefined,
   hasDraft: boolean,
+  hasQueued = false,
 ): boolean {
-  if (hasDraft || status?.alive || status?.running) return false;
+  if (hasDraft || hasQueued || status?.alive || status?.running) return false;
   if (tab.preview && tab.resumeSessionId) return true;
   return isNewChatKey(tab.reuseKey) && isBlankChatTab(tab, status);
 }
@@ -199,4 +221,142 @@ export function isScratchCwd(path: string, isWindows = false): boolean {
  *  会话标题来自后端解析器（首条实质 user 消息；纯问候语已在 usable_title 层跳过） */
 export function sessionDisplayTitle(s: SessionMetaDto): string {
   return s.customTitle ?? s.title ?? s.summary ?? "未命名对话";
+}
+
+export const PROJECT_MAIN_KEY_PREFIX = "project-main:";
+
+/** 项目主对话的唯一复用键：`project-main:<规范化项目路径>` */
+export function projectMainReuseKey(projectPath: string, isWindows = false): string {
+  return `${PROJECT_MAIN_KEY_PREFIX}${pathKey(projectPath, isWindows)}`;
+}
+
+/** 判断一条复用键是否归属指定项目的主对话（兼容不同斜杠或 Windows 盘符大小写） */
+export function isProjectMainKeyFor(
+  reuseKey: string | null | undefined,
+  projectPath: string,
+  isWindows = false,
+): boolean {
+  if (!reuseKey || !reuseKey.startsWith(PROJECT_MAIN_KEY_PREFIX)) return false;
+  const suffix = reuseKey.slice(PROJECT_MAIN_KEY_PREFIX.length);
+  return Boolean(suffix) && pathKey(suffix, isWindows) === pathKey(projectPath, isWindows);
+}
+
+export interface ProjectMainRunCandidate {
+  reuseKey?: string | null;
+  agent: string;
+  sessionId?: string | null;
+  internal?: boolean;
+  status?: string | null;
+  createdAt?: string | null;
+  closedAt?: string | null;
+}
+
+function compareTimestampDesc(a: string | null | undefined, b: string | null | undefined): number {
+  const rawA = a?.trim() ?? "";
+  const rawB = b?.trim() ?? "";
+  if (rawA === rawB) return 0;
+  const msA = rawA ? Date.parse(rawA) : Number.NaN;
+  const msB = rawB ? Date.parse(rawB) : Number.NaN;
+  if (!Number.isNaN(msA) && !Number.isNaN(msB) && msA !== msB) return msB - msA;
+  return rawA < rawB ? 1 : -1;
+}
+
+function listProjectMainRunsDesc<R extends ProjectMainRunCandidate>(
+  runs: readonly R[],
+  projectPath: string,
+  isWindows = false,
+): R[] {
+  const candidates = runs.filter(
+    (r) => !r.internal && Boolean(r.sessionId?.trim()) && isProjectMainKeyFor(r.reuseKey, projectPath, isWindows),
+  );
+  if (candidates.length === 0) return [];
+  return [...candidates].sort((a, b) => {
+    const byCreated = compareTimestampDesc(a.createdAt, b.createdAt);
+    if (byCreated !== 0) return byCreated;
+    const aOpen = a.closedAt == null || a.closedAt.trim() === "";
+    const bOpen = b.closedAt == null || b.closedAt.trim() === "";
+    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    return compareTimestampDesc(a.closedAt, b.closedAt);
+  });
+}
+
+/**
+ * 同一项目存在多条 `project-main:` 运行记录时，挑出最近的一段可关联会话的主对话记录。
+ * 说明：后端 `runs.rs` 的 `run_list` 按 `ORDER BY created_at DESC LIMIT 500` 查询返回；
+ * 前端不依赖返回顺序，先剔除 internal 与尚未产生 sessionId 的记录，再显式按 `createdAt` 降序排列
+ * （`createdAt` 相同时未关闭记录优先，再按 `closedAt` 降序），确保始终命中最近一段主对话。
+ */
+export function pickLatestProjectMainRun<R extends ProjectMainRunCandidate>(
+  runs: readonly R[],
+  projectPath: string,
+  isWindows = false,
+): R | null {
+  return listProjectMainRunsDesc(runs, projectPath, isWindows)[0] ?? null;
+}
+
+export type ProjectMainDecision<S> =
+  | { kind: "focus_tab"; tabId: string }
+  | { kind: "pending_launch" }
+  | { kind: "await_sessions"; runAgent: string; runSessionId: string }
+  | { kind: "resume_session"; session: S }
+  | { kind: "create_blank" }
+  | { kind: "error"; reason: string };
+
+/**
+ * 项目主对话打开/恢复纯判定：
+ * 1. 运行页已有同项目主对话标签 → 聚焦该标签；已有待终端页消费的同项目主对话请求 → 不重复新建；
+ * 2. 读取项目、运行记录或会话列表出错 → 返回 error（由上层提示可重试错误，绝不误建空白主对话）；
+ * 3. 无主对话运行记录 → 新建空白主对话；
+ * 4. 按 `createdAt` 从新到旧核对主对话运行记录：
+ *    - 命中最新一段有效会话且 `alive === true`（源文件仍在）→ 恢复该会话（接续成功后命中新主会话，不误认旧会话）；
+ *    - 命中最新一段但 `alive === false`（源文件已删）→ 新建空白主对话（不倒退回已被接替的旧会话）；
+ *    - 未命中且尚未等待过会话扫描 → 返回 `await_sessions`，待复用在途扫描完成后再判一次；
+ *    - 扫描完成后若该条是新模型启动即失败、从未落盘会话文件的空壳记录（`status === "failed"`），跳过它继续恢复原主会话；
+ *    - 其余扫描完成后仍无会话 → 新建空白主对话。
+ */
+export function decideProjectMainAction<
+  T extends { tabId: string; reuseKey?: string | null },
+  R extends ProjectMainRunCandidate,
+  S extends Pick<SessionMetaDto, "agent" | "sessionId" | "alive">,
+>(input: {
+  projectPath: string;
+  isWindows?: boolean;
+  openTabs: readonly T[];
+  pendingReuseKey?: string | null;
+  runs?: readonly R[] | null;
+  sessions: readonly S[];
+  sessionsScanned: boolean;
+  readError?: string | null;
+}): ProjectMainDecision<S> {
+  const isWindows = input.isWindows ?? false;
+  const open = input.openTabs.find((tab) => isProjectMainKeyFor(tab.reuseKey, input.projectPath, isWindows));
+  if (open) return { kind: "focus_tab", tabId: open.tabId };
+  if (isProjectMainKeyFor(input.pendingReuseKey, input.projectPath, isWindows)) {
+    return { kind: "pending_launch" };
+  }
+  const err = input.readError?.trim();
+  if (err) return { kind: "error", reason: err };
+
+  const latestRun = pickLatestProjectMainRun(input.runs ?? [], input.projectPath, isWindows);
+  if (!latestRun) return { kind: "create_blank" };
+  const candidates = listProjectMainRunsDesc(input.runs ?? [], input.projectPath, isWindows);
+
+  for (const cand of candidates) {
+    const runSessionId = cand.sessionId?.trim();
+    if (!runSessionId) continue;
+    const matched = input.sessions.find(
+      (s) => s.agent === cand.agent && s.sessionId === runSessionId,
+    );
+    if (matched) {
+      return matched.alive ? { kind: "resume_session", session: matched } : { kind: "create_blank" };
+    }
+    if (!input.sessionsScanned) {
+      return { kind: "await_sessions", runAgent: cand.agent, runSessionId };
+    }
+    if (cand.status?.trim() === "failed") {
+      continue;
+    }
+    return { kind: "create_blank" };
+  }
+  return { kind: "create_blank" };
 }

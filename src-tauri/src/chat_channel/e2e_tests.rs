@@ -49,7 +49,7 @@ fn run_once(
     let native_acp = std::env::var("E2E_NATIVE").is_ok() && (acp::supported(agent) || native_claude);
     let mut program = bin.to_path_buf();
     let (extra, prepared) = if native_claude {
-        let (helper, bridge_args, env, p) = prepare_claude_native(agent, Some("e2e-tab"), &cwd, bin, &args, true)
+        let (helper, bridge_args, env, p) = prepare_claude_native(agent, Some("e2e-tab"), &cwd, bin, &args, true, None)
             .expect("原生模式应当接上（找不到 mesa_helper 时先 cargo build --bin mesa_helper）");
         program = helper;
         args = bridge_args;

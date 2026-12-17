@@ -17,6 +17,7 @@ import {
   discussCarrySummaryText,
   discussCarryText,
   estimateCost,
+  evaluateConsultPartialCoverage,
   initialConsultRoot,
   isScratchConsult,
   reviewCarrySummaryLines,
@@ -39,6 +40,12 @@ import {
   type MemberOption,
 } from "../src/consult.ts";
 import type { ReviewerProfile } from "../src/cross-review.ts";
+import {
+  evaluateBlindReviewIntegrity,
+  listRetryableReviewSeats,
+  sanitizeNonStrictBlindText,
+  summarizeReviewWritebackSelection,
+} from "../src/independent-review.ts";
 
 const prof = (id: string, agent: string, models: string[], lastUsedAt: string | null = null): ReviewerProfile => ({
   id,
@@ -464,4 +471,120 @@ test("一键三专家盲审组选人与 P0/P1/P2 盲审修改台账抽取、排�
   const fixes = formatBlindReviewFixNotes(rec, items);
   assert.equal(fixes.length, 2, "只导出标为必改的条目进退回意见");
   assert.match(fixes[0], /\[盲审 P0-1/);
+});
+
+test("R25 / V25A & V25B：单条勾选写回范围核对、仅一位成功标部分意见、共享历史/同模型族/无法隔离诚实降级与单席重试门禁", () => {
+  // 1. V25A：两位评审产出 3 条结构化建议，用户仅勾选 1 条时显式列出排除 2 条
+  const scope = summarizeReviewWritebackSelection(
+    {
+      outcome: {
+        isLimitedOpinion: false,
+        canClaimConsensus: true,
+        statusLabel: "独立会审完成",
+        absentReviewers: [],
+        consensus: [],
+        divergences: [],
+        evidences: [],
+        summaryText: "",
+        generatedAt: "2026-12-17T00:00:00Z",
+        suggestions: [
+          {
+            id: "sug-1",
+            title: "收紧年限",
+            detail: "",
+            sourceReviewers: ["评审 A"],
+            evidenceRefs: [],
+            edit: { section: "检索范围", op: "replace", before: "a", after: "b", reason: "r1" },
+          },
+          {
+            id: "sug-2",
+            title: "电流密度门槛",
+            detail: "",
+            sourceReviewers: ["评审 B"],
+            evidenceRefs: [],
+            edit: { section: "筛选标准", op: "replace", before: "c", after: "d", reason: "r2" },
+          },
+          {
+            id: "sug-3",
+            title: "排除纯计算",
+            detail: "",
+            sourceReviewers: ["评审 B"],
+            evidenceRefs: [],
+            edit: { section: "筛选标准", op: "add", after: "e", reason: "r3" },
+          },
+        ],
+      },
+    },
+    ["sug-2"],
+  );
+  assert.equal(scope.selectedCount, 1);
+  assert.equal(scope.excludedCount, 2);
+  assert.match(scope.summaryLabel, /仅写回已选 1 \/ 3 条建议.*其余 2 条未勾选建议不会写入任务书/);
+
+  // 2. V25B：严格盲审 vs 共享历史 / 无法隔离 / 同模型族降级，不得冒称严格盲审
+  const strictMembers = [
+    {
+      role: "host",
+      tabId: "t-host",
+      runId: "r-host",
+      agentId: "agy",
+      model: "gemini-3.1-pro",
+      permission: "ask",
+      readonlyLocked: false,
+    },
+    {
+      role: "reviewer",
+      tabId: "t-a",
+      runId: "r-a",
+      agentId: "claude-code",
+      model: "claude-opus-4-6",
+      permission: "discuss",
+      readonlyLocked: true,
+    },
+    {
+      role: "reviewer",
+      tabId: "t-b",
+      runId: "r-b",
+      agentId: "codex",
+      model: "gpt-5.4",
+      permission: "discuss",
+      readonlyLocked: true,
+    },
+  ];
+  const strict = evaluateBlindReviewIntegrity(strictMembers);
+  assert.equal(strict.canClaimStrictBlind, true);
+  assert.equal(strict.integrityLevel, "strict_blind");
+
+  const sharedHistory = evaluateBlindReviewIntegrity(strictMembers, { sharedHistory: true });
+  assert.equal(sharedHistory.canClaimStrictBlind, false);
+  assert.equal(sharedHistory.integrityLevel, "ordinary_review_shared_context");
+  assert.ok(sharedHistory.downgradeReasons.some((r) => r.includes("共享同一会话")));
+
+  const cannotIsolate = evaluateBlindReviewIntegrity(strictMembers, {
+    cannotIsolateContext: true,
+    sharedWritableDir: true,
+  });
+  assert.equal(cannotIsolate.canClaimStrictBlind, false);
+  assert.equal(cannotIsolate.downgradeReasons.length, 2);
+  assert.equal(
+    sanitizeNonStrictBlindText("本轮采用严格盲审流程", cannotIsolate.canClaimStrictBlind),
+    "本轮采用受限独立会审流程",
+  );
+
+  // 3. V25B：仅一位成功时标部分意见，且单席重试只列出失败/缺席席位（成功席位绝不重复请求）
+  const retryable = listRetryableReviewSeats([
+    { slotId: "reviewer_a", alias: "评审 A", status: "submitted", attempt: 1 },
+    { slotId: "reviewer_b", alias: "评审 B", status: "absent", attempt: 1 },
+  ]);
+  assert.deepEqual(retryable, [{ slotId: "reviewer_b", alias: "评审 B", nextAttempt: 2 }]);
+
+  const partialConsult = record([
+    m({ id: "r1-m1", member: "m1", phase: "r1", status: "ok", conclusion: "仅第一席成功" }),
+    m({ id: "r1-m2", member: "m2", phase: "r1", status: "timeout" }),
+    m({ id: "r1-m3", member: "m3", phase: "r1", status: "error" }),
+  ]);
+  const cov = evaluateConsultPartialCoverage(partialConsult, []);
+  assert.equal(cov.isPartialOpinion, true);
+  assert.equal(cov.partialBadge, "部分意见（仅 1/3 家返回）");
+  assert.deepEqual(cov.retryableMessageIds, ["r1-m2", "r1-m3"]);
 });

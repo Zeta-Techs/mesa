@@ -20,7 +20,8 @@ import {
 } from "./project-assistant";
 import { reviewPrereadFocus, reviewPrereadQuestion } from "./assistant-brief";
 import { actionOp, opAllowed } from "./assistant-ops";
-import { dispatchWorkOrder, resumeDispatchedGoal, type DispatchRecord } from "./assistant-dispatch";
+import { dispatchWorkOrder, resumeDispatchedGoal } from "./assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "./assistant-dispatch-claim";
 import { addProjectKnowledge, answerGrant, answerTrust, loadDesk, replyDesk } from "./assistant-desk";
 import {
   IM_HELP_TEXT,
@@ -704,23 +705,19 @@ async function dispatchTurnCore(project: ProjectDto, turn: AssistantTurn): Promi
   const steps = await stepCount(project.path);
   const order = resolveTurnParts(turn, steps).order;
   if (!order) return "那一轮里没有能派的单子。";
-  // 手机上派：并入前要确认的（工作副本有没提交的文件）不在手机上问，报回去让人回桌面处理
-  const result = await dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null });
-  const record: DispatchRecord = {
-    at: new Date().toISOString(),
-    target: order.target,
-    step: order.step,
-    title: order.title,
-    mode: result.mode,
-    mailId: result.mailId ?? null,
-    taskId: result.taskId ?? null,
-    worktreePath: result.worktreePath ?? null,
-    note: result.note,
-    baseAhead: result.baseAhead ?? null,
-  };
-  await invoke("assistant_mark_dispatched", { projectRoot: project.path, turnAt: turn.at, record }).catch(() => {});
-  useAppStore.getState().bumpAssistantEchoTick();
-  return `${result.note}。做完了我会告诉你。`;
+  // 手机上派：先原子领取再执行；并入前要确认的（工作副本有没提交的文件）不在手机上问，报回去让人回桌面处理
+  const outcome = await executeClaimedWorkOrderDispatch({
+    projectRoot: project.path,
+    turnAt: turn.at,
+    source: "im",
+    order,
+    runDispatch: () => dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null }),
+  });
+  if (outcome.record || outcome.state === "dispatched") {
+    useAppStore.getState().bumpAssistantEchoTick();
+  }
+  if (!outcome.ok) throw new Error(outcome.message);
+  return outcome.message;
 }
 
 /** 派活进展推到手机：停了 / 失败的目标带「接着做」 */

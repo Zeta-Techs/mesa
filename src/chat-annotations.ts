@@ -259,6 +259,7 @@ interface ChatAnnotationsState {
   clear: (scope: string) => void;
   restore: (scope: string, items: readonly ChatAnnotation[]) => void;
   hydrate: (scope: string, items: readonly ChatAnnotation[]) => void;
+  replace: (scope: string, items: readonly ChatAnnotation[]) => void;
 }
 
 export const useChatAnnotationsStore = create<ChatAnnotationsState>((set, get) => ({
@@ -324,5 +325,16 @@ export const useChatAnnotationsStore = create<ChatAnnotationsState>((set, get) =
     const cur = get().byScope[scope];
     if (cur && cur.length > 0) return;
     set((s) => ({ byScope: { ...s.byScope, [scope]: [...items] } }));
+  },
+  replace: (scope, items) => {
+    set((s) => {
+      if (items.length === 0) {
+        if (!(scope in s.byScope)) return s;
+        const rest = { ...s.byScope };
+        delete rest[scope];
+        return { byScope: rest };
+      }
+      return { byScope: { ...s.byScope, [scope]: [...items] } };
+    });
   },
 }));

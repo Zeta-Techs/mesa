@@ -289,12 +289,13 @@ fn prepare_impl(
     resume_session: Option<&str>,
     with_words: bool,
     allow_same_agent: bool,
+    project_handoff: Option<&crate::main_chat_handoff::ProjectHandoffRequest>,
 ) -> Result<RelayPrepareDto, String> {
     if target_agent == source.agent && resume_session.is_none() && !allow_same_agent {
         return Err("接力要换一家 Agent；同一家另开请用「分叉成新对话」".into());
     }
     let through = sessions::conversation_impl(&source.agent, &source.file_path).len();
-    if through == 0 {
+    if through == 0 && project_handoff.is_none() {
         return Err("这段对话还没有记录，直接换 Agent 开聊即可".into());
     }
     let rounds = timeline(Some(conn), &source.agent, &source.session_id, &source.file_path, None);
@@ -310,7 +311,7 @@ fn prepare_impl(
             .rposition(|r| r.agent == target_agent && r.session_id == resume);
         if let Some(w) = left {
             let after = &rounds[w + 1..];
-            if after.is_empty() {
+            if after.is_empty() && project_handoff.is_none() {
                 return Ok(RelayPrepareDto {
                     kind: "resume_only".into(),
                     brief_path: None,
@@ -321,17 +322,33 @@ fn prepare_impl(
                     summary: "离开后没有新的轮次，直接接回".into(),
                 });
             }
-            let text = relay_brief::render(&BriefInput {
-                kind: BriefKind::Delta { target: target_agent, left_after: w + 1 },
-                title: &title,
-                from_agent: &source.agent,
-                from_session: &source.session_id,
-                cwd: &source.cwd,
-                rounds: after,
-                first_no: w + 2,
-                git: git.as_ref(),
-            });
-            let path = write_brief(&source.cwd, &name, &text)?;
+            let (write_cwd, text) = if let Some(req) = project_handoff {
+                let (root, rendered) = crate::main_chat_handoff::render_project_handoff_brief_at(
+                    Some(conn),
+                    req,
+                    source,
+                    BriefKind::Delta { target: target_agent, left_after: w + 1 },
+                    w + 2,
+                    Some(after),
+                    git.as_ref(),
+                )?;
+                (root.to_string_lossy().into_owned(), rendered)
+            } else {
+                (
+                    source.cwd.clone(),
+                    relay_brief::render(&BriefInput {
+                        kind: BriefKind::Delta { target: target_agent, left_after: w + 1 },
+                        title: &title,
+                        from_agent: &source.agent,
+                        from_session: &source.session_id,
+                        cwd: &source.cwd,
+                        rounds: after,
+                        first_no: w + 2,
+                        git: git.as_ref(),
+                    }),
+                )
+            };
+            let path = write_brief(&write_cwd, &name, &text)?;
             insert_link(
                 conn,
                 &RelayLink {
@@ -345,7 +362,11 @@ fn prepare_impl(
                     created_at: sessions::now_iso(),
                 },
             )?;
-            let by = relay_brief::rounds_by(after);
+            let by = if after.is_empty() {
+                "带着项目进展接回".into()
+            } else {
+                relay_brief::rounds_by(after)
+            };
             return Ok(RelayPrepareDto {
                 kind: "delta".into(),
                 brief_path: Some(path.to_string_lossy().into_owned()),
@@ -359,17 +380,33 @@ fn prepare_impl(
         // 那段不在这条时间线上：按新开整份交接
     }
 
-    let text = relay_brief::render(&BriefInput {
-        kind: BriefKind::Full,
-        title: &title,
-        from_agent: &source.agent,
-        from_session: &source.session_id,
-        cwd: &source.cwd,
-        rounds: &rounds,
-        first_no: 1,
-        git: git.as_ref(),
-    });
-    let path = write_brief(&source.cwd, &name, &text)?;
+    let (write_cwd, text) = if let Some(req) = project_handoff {
+        let (root, rendered) = crate::main_chat_handoff::render_project_handoff_brief_at(
+            Some(conn),
+            req,
+            source,
+            BriefKind::Full,
+            1,
+            Some(&rounds),
+            git.as_ref(),
+        )?;
+        (root.to_string_lossy().into_owned(), rendered)
+    } else {
+        (
+            source.cwd.clone(),
+            relay_brief::render(&BriefInput {
+                kind: BriefKind::Full,
+                title: &title,
+                from_agent: &source.agent,
+                from_session: &source.session_id,
+                cwd: &source.cwd,
+                rounds: &rounds,
+                first_no: 1,
+                git: git.as_ref(),
+            }),
+        )
+    };
+    let path = write_brief(&write_cwd, &name, &text)?;
     insert_link(
         conn,
         &RelayLink {
@@ -394,6 +431,27 @@ fn prepare_impl(
     })
 }
 
+#[cfg(test)]
+pub(crate) fn prepare_for_test(
+    conn: &Connection,
+    source: &RelaySource,
+    target_agent: &str,
+    resume_session: Option<&str>,
+    with_words: bool,
+    allow_same_agent: bool,
+    project_handoff: Option<&crate::main_chat_handoff::ProjectHandoffRequest>,
+) -> Result<RelayPrepareDto, String> {
+    prepare_impl(
+        conn,
+        source,
+        target_agent,
+        resume_session,
+        with_words,
+        allow_same_agent,
+        project_handoff,
+    )
+}
+
 /// 发送那一刻：写交接简报（或补充简报）、记下接力关系，回抬头给聊天层拼在人那句话前面
 #[tauri::command]
 pub async fn relay_prepare(
@@ -402,6 +460,7 @@ pub async fn relay_prepare(
     resume_session: Option<String>,
     with_words: Option<bool>,
     allow_same_agent: Option<bool>,
+    project_handoff: Option<crate::main_chat_handoff::ProjectHandoffRequest>,
 ) -> Result<RelayPrepareDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = sessions::open_db()?;
@@ -412,6 +471,7 @@ pub async fn relay_prepare(
             resume_session.as_deref(),
             with_words.unwrap_or(true),
             allow_same_agent.unwrap_or(false),
+            project_handoff.as_ref(),
         )
     })
     .await

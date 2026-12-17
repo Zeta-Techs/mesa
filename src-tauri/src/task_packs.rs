@@ -503,10 +503,11 @@ pub(crate) fn list_at(root: &Path) -> Vec<TaskPackDto> {
     out
 }
 
-/// 另存进库的步骤：去掉来自上一个包的溯源与参数取值（参数在包这一层定义），预置完成不带
+/// 另存进库的步骤：去掉来自上一个包的溯源、参数取值、原项目资源绑定与预置完成标记
 fn pack_step(mut step: StepDto) -> StepDto {
     step.pack.clear();
     step.params.clear();
+    step.resources.clear();
     step.seed_complete = false;
     step
 }
@@ -698,7 +699,7 @@ pub async fn normalize_pack_steps(steps: Vec<StepDto>) -> Result<Vec<StepDto>, S
         .map_err(|e| e.to_string())?
 }
 
-/// 加进项目的步骤：每一步带上包 id 与参数（取值 = 人填的，没填用默认）
+/// 加进项目的步骤：每一步带上包 id 与参数（取值 = 人填的，没填用默认），不带旧项目的完成标记与资源绑定
 pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, String>) -> Vec<StepDto> {
     let params: Vec<StepParamDto> = pack
         .params
@@ -713,12 +714,159 @@ pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, St
         .map(|s| StepDto {
             pack: pack.id.clone(),
             params: params.clone(),
+            seed_complete: false,
+            resources: Vec::new(),
             ..s.clone()
         })
         .collect()
 }
 
 
+fn contains_host_private_path(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("/users/") || lower.contains("/home/") || lower.contains(":\\users\\") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i].is_ascii_alphabetic() && bytes[i + 1] == b':' && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/') {
+            if i == 0 || bytes[i - 1].is_ascii_whitespace() || matches!(bytes[i - 1], b'"' | b'\'' | b'`' | b'(') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn scrub_host_private_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let chars: Vec<char> = text.chars().collect();
+    while i < chars.len() {
+        let rem: String = chars[i..].iter().collect();
+        let is_win_drive = chars.get(i).is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.get(i + 1) == Some(&':')
+            && matches!(chars.get(i + 2), Some(&'\\') | Some(&'/'))
+            && (i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], '"' | '\'' | '`' | '('));
+        let is_unix_home = rem.starts_with("/Users/") || rem.starts_with("/home/") || rem.starts_with("~/");
+        if is_win_drive || is_unix_home {
+            out.push_str("<项目相对路径>");
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], '"' | '\'' | '`' | ')' | '）' | '，' | '。' | '；')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+pub(crate) fn validate_pack_execution_preflight(
+    pack: &TaskPackDto,
+    values: &BTreeMap<String, String>,
+    with_trigger: bool,
+    scripts_reviewed: Option<bool>,
+) -> Result<(), String> {
+    let runs = pack.steps.iter().map(|s| s.run.len()).sum::<usize>();
+    let checks = pack.steps.iter().map(|s| s.checks.len()).sum::<usize>();
+    let has_elevated_perm = pack.desk.as_ref().is_some_and(|d| {
+        d.allow_all_command || d.slots.iter().any(|sl| !sl.readonly || sl.can_command)
+    }) || pack.members.iter().any(|m| !m.readonly || m.can_command)
+        || (with_trigger
+            && pack
+                .trigger
+                .as_ref()
+                .is_some_and(|tr| tr.kind == "schedule" || tr.mode == "run"));
+    if pack.imported && (!pack.scripts.is_empty() || runs > 0 || checks > 0 || has_elevated_perm) && scripts_reviewed != Some(true) {
+        return Err(format!(
+            "「{}」是导入的，包含脚本、运行命令或新增写/执行权限，加进项目前要先逐项确认看过",
+            pack.name
+        ));
+    }
+    let mut ref_keys: Vec<String> = pack.params.iter().map(|p| p.key.clone()).collect();
+    for s in &pack.steps {
+        for t in step_texts(s) {
+            for k in param_refs(t) {
+                if !ref_keys.contains(&k) {
+                    ref_keys.push(k);
+                }
+            }
+        }
+    }
+    for key in ref_keys {
+        let def = pack.params.iter().find(|p| p.key == key);
+        let label = def.map(|p| p.label.as_str()).filter(|l| !l.trim().is_empty()).unwrap_or(&key);
+        let val = match values.get(&key) {
+            Some(v) => v.trim(),
+            None => def.map(|p| p.value.trim()).unwrap_or(""),
+        };
+        if val.is_empty() {
+            return Err(format!("缺少必填参数「{label}」（{{param:{key}}}），请填入本项目材料或阈值后再执行"));
+        }
+        if contains_host_private_path(val) {
+            return Err(format!("参数「{label}」包含私人本机绝对路径（{val}），请改用项目内相对路径"));
+        }
+        if let Some(kind) = def.map(|p| p.kind.as_str()) {
+            if let Some(prob) = crate::projects::param_value_problem(kind, val) {
+                return Err(format!("参数「{label}」取值不合法：{prob}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn sanitize_pack_for_export(mut pack: TaskPackDto) -> Result<TaskPackDto, String> {
+    let mut check_texts = vec![pack.name.as_str(), pack.description.as_str()];
+    for ps in &pack.project_settings {
+        check_texts.push(ps.as_str());
+    }
+    for m in &pack.mcp {
+        check_texts.push(m.as_str());
+    }
+    for st in &pack.steps {
+        check_texts.extend(step_texts(st));
+    }
+    if let Some(d) = &pack.desk {
+        for sl in &d.slots {
+            check_texts.push(sl.role_instruction.as_str());
+        }
+    }
+    for m in &pack.members {
+        check_texts.push(m.role_instruction.as_str());
+    }
+    if check_texts.iter().any(|t| crate::sessions::redact_sensitive_text(t) != *t) {
+        return Err("方法包中包含疑似密钥或访问令牌，已阻止导出；请移除敏感凭据后再导出".into());
+    }
+
+    pack.description = scrub_host_private_paths(&pack.description);
+    pack.project_settings = pack.project_settings.iter().map(|s| scrub_host_private_paths(s)).collect();
+    for st in &mut pack.steps {
+        st.seed_complete = false;
+        st.resources.clear();
+        st.brief = scrub_host_private_paths(&st.brief);
+        st.acceptance_criteria = st
+            .acceptance_criteria
+            .iter()
+            .map(|c| if c.trim_start().starts_with("machine:") { c.clone() } else { scrub_host_private_paths(c) })
+            .collect();
+    }
+    if let Some(d) = &mut pack.desk {
+        d.mode = "confirm".into();
+        d.allow_all_command = false;
+        for sl in &mut d.slots {
+            sl.profile_id.clear();
+            sl.role_instruction = scrub_host_private_paths(&sl.role_instruction);
+        }
+    }
+    for m in &mut pack.members {
+        m.role_instruction = scrub_host_private_paths(&m.role_instruction);
+    }
+    Ok(pack)
+}
 const BUILTIN_REVIEW_NAME: &str = "双模型对抗会审";
 const BUILTIN_REVIEW_ID: &str = "pk-builtin-adversarial-review";
 
@@ -990,10 +1138,12 @@ pub async fn add_task_pack_to_project(
         let root = crate::projects::ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
         let packs = packs_root()?;
         let pack = read_pack_at(&packs, &id)?;
-        let runs = pack.steps.iter().map(|s| s.run.len()).sum::<usize>();
-        if pack.imported && (!pack.scripts.is_empty() || runs > 0) && scripts_reviewed != Some(true) {
-            return Err(format!("「{}」是导入的，带别人写的文件或运行命令，加进项目前要先确认看过", pack.name));
-        }
+        validate_pack_execution_preflight(
+            &pack,
+            &values,
+            with_trigger.unwrap_or(false),
+            scripts_reviewed,
+        )?;
         let strategy = match strategy.as_deref() {
             None | Some("append") => "append",
             Some("replace") => "replace",
@@ -1730,6 +1880,7 @@ pub(crate) fn export_at(root: &Path, id: &str, dest: &Path) -> Result<(), String
     if !dir.join(PACK_FILE).is_file() {
         return Err(format!("找不到任务包：{id}"));
     }
+    let sanitized_pack_toml = render_pack(&sanitize_pack_for_export(read_pack_at(root, id)?)?)?;
     let tmp = dest.with_extension(format!("zip.part-{}", uuid::Uuid::new_v4().simple()));
     let result = (|| -> Result<(), String> {
         let file = fs::File::create(&tmp).map_err(|e| format!("建导出文件失败：{e}"))?;
@@ -1747,7 +1898,11 @@ pub(crate) fn export_at(root: &Path, id: &str, dest: &Path) -> Result<(), String
                 } else if ft.is_file() {
                     let rel = p.strip_prefix(&dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
                     writer.start_file(format!("{id}/{rel}"), options).map_err(|e| format!("写 zip 失败：{e}"))?;
-                    let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+                    let bytes = if rel == PACK_FILE {
+                        sanitized_pack_toml.as_bytes().to_vec()
+                    } else {
+                        fs::read(&p).map_err(|e| e.to_string())?
+                    };
                     std::io::Write::write_all(&mut writer, &bytes).map_err(|e| e.to_string())?;
                 }
             }
@@ -2633,6 +2788,124 @@ mod tests {
         assert!(!builtin_review_deleted(&root).unwrap());
         let issues = check_pack(&pack, &[]);
         assert!(issues.is_empty(), "内置双模型对抗会审包校验应零错误：{issues:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r35_export_strips_personal_bindings_and_paths_blocks_secrets_and_pack_update_keeps_existing_project_version() {
+        let root = std::env::temp_dir().join(format!("mesa-pack-r35-{}", uuid::Uuid::new_v4().simple()));
+        let packs = root.join("packs");
+        let project_a = root.join("proj_a");
+        let project_b = root.join("proj_b");
+        fs::create_dir_all(&packs).unwrap();
+        fs::create_dir_all(&project_a).unwrap();
+        fs::create_dir_all(&project_b).unwrap();
+
+        let mut completed = step("表2一致性核查", "读取 C:\\Users\\alice\\HER\\papers\\included.json，阈值 {param:threshold}");
+        completed.seed_complete = true;
+        completed.resources = vec!["old-her-table.csv".into()];
+        completed.run = vec![crate::projects::StepRunDto {
+            name: "check".into(),
+            command: "python scripts/verify.py".into(),
+            command_windows: None,
+            is_default: true,
+        }];
+
+        let saved_v1 = save_with_trigger_at(
+            &packs,
+            None,
+            "表2数据一致性核查法",
+            "来自 D:\\HER综述\\HER 的核查法",
+            vec![StepParamDto {
+                key: "threshold".into(),
+                label: "误差阈值".into(),
+                value: "5%".into(),
+                ..Default::default()
+            }],
+            vec![completed],
+            &[],
+            SaveExtras {
+                desk: Some(PackDeskDto {
+                    mode: "auto".into(),
+                    allow_all_command: true,
+                    slots: vec![PackDeskSlotDto {
+                        alias: "统计核查席".into(),
+                        agent_id: "codex".into(),
+                        profile_id: "prof-personal-123".into(),
+                        model: "gpt-5".into(),
+                        effort: "high".into(),
+                        can_command: true,
+                        blind: true,
+                        readonly: false,
+                        role_instruction: "核查 /Users/alice/private/raw.csv".into(),
+                    }],
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!saved_v1.steps[0].seed_complete);
+        assert!(saved_v1.steps[0].resources.is_empty());
+
+        // 1) 导出 zip 自动清洗个人 profile_id、allow_all_command 与私人绝对路径
+        let zip_path = root.join("method.zip");
+        export_at(&packs, &saved_v1.id, &zip_path).unwrap();
+        let imports = root.join("imports");
+        let preview = preview_import_at(&imports, &zip_path, &[], &|_| None).unwrap();
+        let imported_pack = install_import_at(&imports, &packs, &preview.token, None, &[]).unwrap();
+        let exported_desk = imported_pack.desk.as_ref().unwrap();
+        assert_eq!(exported_desk.mode, "confirm");
+        assert!(!exported_desk.allow_all_command);
+        assert_eq!(exported_desk.slots[0].profile_id, "");
+        assert!(!exported_desk.slots[0].role_instruction.contains("/Users/alice"));
+        assert!(!imported_pack.description.contains("D:\\HER综述"));
+        assert!(!imported_pack.steps[0].brief.contains("C:\\Users\\alice"));
+
+        // 2) 未确认脚本/新增权限、缺参或私人路径参数一律阻断执行
+        assert!(validate_pack_execution_preflight(&imported_pack, &BTreeMap::new(), false, None).is_err());
+        assert!(validate_pack_execution_preflight(
+            &imported_pack,
+            &BTreeMap::from([("threshold".into(), "".into())]),
+            false,
+            Some(true),
+        )
+        .is_err());
+        assert!(validate_pack_execution_preflight(
+            &imported_pack,
+            &BTreeMap::from([("threshold".into(), "C:\\Users\\bob\\secret".into())]),
+            false,
+            Some(true),
+        )
+        .is_err());
+
+        // 3) 显式确认并填入新项目阈值后可应用到项目 A；此后方法包升级为 v2 不静默改动项目 A 的现用版本
+        let values_a = BTreeMap::from([("threshold".into(), "2%".into())]);
+        validate_pack_execution_preflight(&imported_pack, &values_a, false, Some(true)).unwrap();
+        let steps_a = steps_for_project(&imported_pack, &values_a);
+        crate::projects::apply_pipeline_template_at(&project_a, steps_a, Vec::new(), "replace", None, None, None).unwrap();
+        let before_update = fs::read_to_string(project_a.join(".ccode/project.toml")).unwrap();
+
+        let mut step_v2 = imported_pack.steps[0].clone();
+        step_v2.brief = "v2 升级简报：双盲交叉核对阈值 {param:threshold}".into();
+        let updated_v2 = save_at(
+            &packs,
+            Some(&imported_pack.id),
+            &imported_pack.name,
+            "v2 说明",
+            imported_pack.params.clone(),
+            vec![step_v2],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(updated_v2.version, 2);
+        let after_update = fs::read_to_string(project_a.join(".ccode/project.toml")).unwrap();
+        assert_eq!(before_update, after_update, "升级个人方法包不得静默修改已套用项目的现用版本");
+
+        // 4) 内嵌密钥时硬性阻断导出
+        let mut secret_pack = updated_v2;
+        secret_pack.description = "api key sk-abcdefghijklmnopqrstuvwxyz123456".into();
+        assert!(sanitize_pack_for_export(secret_pack).is_err());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

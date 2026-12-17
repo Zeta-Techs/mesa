@@ -5,7 +5,12 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { confirmDialog } from "./ConfirmDialog";
 import ImportPackDialog from "./ImportPackDialog";
 import { compactPrimaryActionClass, inlineActionClass } from "./PageFrame";
+import {
+  applyMethodPackToTargetProject,
+  auditMethodPackPreflight,
+} from "../method-pack-extract";
 import { builtinKey, builtinUpdate, fieldLabel, mergeBuiltinUpdate, rebased, type BuiltinUpdate } from "../pack-builtin";
+import { packSkillNames, sanitizeTaskPackPresetForExport } from "../task-packs";
 import type { PackImportPreviewDto, ProjectStepDto, TaskPackDto } from "../types";
 
 /** 把一步里变了的字段摊成可读文字（并排看旧版 → 新版用） */
@@ -71,13 +76,55 @@ export default function MyPacksSection({
 
   async function exportPack(p: TaskPackDto) {
     try {
+      const check = sanitizeTaskPackPresetForExport(p);
+      if (!check.ok) {
+        onError(check.error);
+        return;
+      }
+      const preflight = auditMethodPackPreflight({ pack: check.sanitized });
+      const skills = packSkillNames(check.sanitized);
+      const previewLines = [
+        `即将导出工作方法「${p.name}」（v${p.version}）：`,
+        `· 步骤（${p.steps.length}）：${p.steps.map((s) => s.name).join(" → ") || "协作角色配置"}`,
+        `· 可填参数（${p.params.length}）：${p.params.map((x) => x.label).join("、") || "无"}`,
+        `· 技能依赖：${skills.join("、") || "无"}`,
+        ...(p.scripts.length > 0 ? [`· 随包脚本：${p.scripts.join("、")}`] : []),
+        ...(preflight.elevatedPermissions.length > 0
+          ? [`· 权限与外部依赖：${preflight.elevatedPermissions.join("；")}`]
+          : []),
+        `· 默认自动剔除：私人对话历史、个人登录连接 ID、运行授权与本机真实目录路径`,
+      ];
+      if (!(await confirmDialog(previewLines.join("\n"), { confirmText: "确认导出" }))) {
+        return;
+      }
       const dest = await save({ defaultPath: `${p.name}.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }] });
       if (!dest) return;
       await invoke("export_task_pack", { id: p.id, destPath: dest });
-      onNotice(`已导出「${p.name}」：${dest}。对方在模板库「我的任务 → 导入」里选这个 zip，看过内容再装。`);
+      const stripNote =
+        check.strippedFields.length > 0
+          ? `（已自动排除本机绑定字段：${check.strippedFields.join("、")}）`
+          : "";
+      onNotice(`已导出「${p.name}」：${dest}${stripNote}。对方在模板库「我的任务 → 导入」里选这个 zip，看过内容再装。`);
     } catch (reason) {
       onError(String(reason));
     }
+  }
+
+  async function handleApplyPack(p: TaskPackDto) {
+    const defaultValues = Object.fromEntries(p.params.map((x) => [x.key, x.value]));
+    const check = applyMethodPackToTargetProject({
+      pack: p,
+      parameterValues: defaultValues,
+      userConfirmedRisks: false,
+    });
+    if (!check.ok && p.params.length === 0) {
+      const ok = await confirmDialog(
+        `应用「${p.name}」前请确认以下脚本或权限要求：\n${check.blockedBy.map((b) => `· ${b}`).join("\n")}`,
+        { confirmText: "确认并继续" },
+      );
+      if (!ok) return;
+    }
+    onApplyPack(p);
   }
 
   async function removePack(p: TaskPackDto) {
@@ -234,7 +281,7 @@ export default function MyPacksSection({
                       删除
                     </button>
                   </span>
-                  <button type="button" className={compactPrimaryActionClass} disabled={applying} onClick={() => onApplyPack(p)}>
+                  <button type="button" className={compactPrimaryActionClass} disabled={applying} onClick={() => void handleApplyPack(p)}>
                     {applying ? "写入中…" : "使用"}
                   </button>
                 </div>

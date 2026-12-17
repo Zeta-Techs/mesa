@@ -28,6 +28,7 @@ export function useCollabDeskGrid({
   zoomedTabId,
   setZoomedTabId,
   setFocusedPaneId,
+  onRevealHidden,
 }: {
   deskActive: boolean;
   visiblePaneIds: readonly string[];
@@ -36,13 +37,20 @@ export function useCollabDeskGrid({
   zoomedTabId: string | null;
   setZoomedTabId: Dispatch<SetStateAction<string | null>>;
   setFocusedPaneId: (id: string) => void;
+  onRevealHidden?: (tabId: string) => void;
 }) {
+  const gridActive = visiblePaneIds.length >= 2;
+
   const focusPane = useCallback(
     (tabId: string) => {
+      if (!visiblePaneIds.includes(tabId) && onRevealHidden) {
+        onRevealHidden(tabId);
+        return;
+      }
       setFocusedPaneId(tabId);
       setZoomedTabId((cur) => (cur ? tabId : cur));
     },
-    [setFocusedPaneId, setZoomedTabId],
+    [onRevealHidden, setFocusedPaneId, setZoomedTabId, visiblePaneIds],
   );
 
   const toggleZoomPane = useCallback(
@@ -54,10 +62,10 @@ export function useCollabDeskGrid({
   );
 
   const zoomedIdx = useMemo(() => {
-    if (!deskActive || !zoomedTabId) return null;
+    if (!gridActive || !zoomedTabId) return null;
     const idx = visiblePaneIds.indexOf(zoomedTabId);
     return idx >= 0 ? idx : null;
-  }, [deskActive, visiblePaneIds, zoomedTabId]);
+  }, [gridActive, visiblePaneIds, zoomedTabId]);
 
   const normWeights = useMemo(
     () => normalizePaneWeights(paneWeights, Math.max(1, visiblePaneIds.length)),
@@ -135,7 +143,7 @@ export function useCollabDeskGrid({
       tabVisible: boolean,
     ): { paneClass: string; paneStyle?: CSSProperties; collapsed: boolean } => {
       if (!tabVisible) return { paneClass: "hidden", collapsed: false };
-      if (!deskActive || paneIdx < 0) return { paneClass: "flex h-full flex-col", collapsed: false };
+      if (!gridActive || paneIdx < 0) return { paneClass: "flex h-full flex-col", collapsed: false };
       const box = computePaneFlexLayout({
         paneIdx,
         paneCount: visiblePaneIds.length,
@@ -154,12 +162,12 @@ export function useCollabDeskGrid({
         collapsed: box.collapsed,
       };
     },
-    [deskActive, visiblePaneIds.length, normWeights, zoomedIdx],
+    [gridActive, visiblePaneIds.length, normWeights, zoomedIdx],
   );
 
   const renderDividers = useCallback(
     (areaRef: RefObject<HTMLDivElement | null>) => {
-      if (!deskActive || zoomedIdx !== null || visiblePaneIds.length < 2) return null;
+      if (!gridActive || zoomedIdx !== null || visiblePaneIds.length < 2) return null;
       return Array.from({ length: visiblePaneIds.length - 1 }, (_, idx) => (
         <div
           key={`desk-divider-${idx}`}
@@ -177,10 +185,10 @@ export function useCollabDeskGrid({
         </div>
       ));
     },
-    [deskActive, zoomedIdx, visiblePaneIds.length, startPaneDividerDrag, setPaneWeights],
+    [gridActive, zoomedIdx, visiblePaneIds.length, startPaneDividerDrag, setPaneWeights],
   );
 
-  const layoutKeyToken = deskActive
+  const layoutKeyToken = deskActive || gridActive
     ? zoomedIdx !== null
       ? `zoom${zoomedIdx}`
       : `desk${normWeights.map((w) => Math.round(w)).join("-")}`

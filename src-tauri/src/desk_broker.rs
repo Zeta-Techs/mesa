@@ -1,13 +1,5 @@
 //! 多栏协作桌本机回环指挥代理与 `mesa_helper desk` 客户端（设计稿 `docs/design-collab-desk.md`）。
-//!
-//! 职责与安全边界：
-//! - 仅绑定 `127.0.0.1:0` 本机回环端口，每次进程启动生成随机 Bearer 令牌，
-//!   以 `0600` 权限落盘 `<config_root>/desk-broker.json`（退出时 `shutdown()` 清除）；
-//! - 十家 CLI（含官方 Antigravity / Claude Code / Codex）经 `$MESA_DESK_TOOL desk list|read|send`
-//!   调用本机代理，实现真实多栏会话间的默认异步邮局与 `--wait` 同步问答回传闭环；
-//! - 五道机械护栏全部在 Rust 硬执行：指挥权校验（支持默认主指挥与顶条自由切换）、禁止自发、
-//!   总暂停门控、默认「派活先点放行」/「自动指挥」双档、硬轮次上限（默认 20 次，支持 20 / 50 / 不限）；
-//! - 所有出站回复与 Git 改动摘要（`GIT_OPTIONAL_LOCKS=0`）一律过 `sessions::redact_sensitive_text`。
+//! 绑定 `127.0.0.1:0` 回环端口，落盘 0600 `desk-broker.json`；执行指挥权、暂停、放行/自动档、轮次与预算上限、盲审屏障及出站脱敏。
 
 mod adjudication;
 mod auth;
@@ -15,6 +7,12 @@ mod cli;
 mod http;
 mod persistence;
 mod questions;
+pub mod review;
+pub mod auto_collab;
+pub(crate) mod review_barrier;
+pub mod review_integrity;
+pub mod review_launch_guard;
+pub mod review_reconcile;
 mod support;
 pub(crate) use auth::{issue_pane_token, PaneGrantPolicy};
 pub(crate) use cli::helper_desk_cli;
@@ -183,6 +181,8 @@ pub struct DeskBrokerInfoDto {
     pub pane_branches: HashMap<String, String>,
     pub pane_stats: HashMap<String, DeskPaneGitStat>,
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_summary: Option<crate::usage::cost_accounting::CostAccountingSummaryDto>,
 }
 
 #[derive(Debug, Clone)]
@@ -228,8 +228,11 @@ struct BrokerInner {
     question_counts: HashMap<String, usize>,
     /// 按 `(desk_id, from_tab_id, batch)` 暂存同批并行任务已完工回信，齐活后合并一次唤醒指挥栏
     batch_buffers: HashMap<(String, String, String), Vec<DeskReplyItem>>,
-    /// 当前协作桌全部关联会话的累计 API 计价花费（美元，来自 `usage::sessions_cost_usd_cached`）
+    /// 当前协作桌全部关联会话的累计按量 API 计价花费（美元，与统计页同口径）
     current_cost_usd: f64,
+    /// 当前协作桌是否存在缺少定价的按量 API 模型（V15B：缺价格不记作免费，开启花费上限时拦截自动继续派活）
+    has_unpriced_api_usage: bool,
+    unpriced_models: Vec<String>,
     /// 每栏作用域令牌与授权修订号登记表
     auth: auth::BrokerAuthState,
     poll_history: HashMap<(String, String), Vec<std::time::Instant>>,
@@ -295,6 +298,8 @@ fn start_broker_with(
         question_counts: HashMap::new(),
         batch_buffers: HashMap::new(),
         current_cost_usd: 0.0,
+        has_unpriced_api_usage: false,
+        unpriced_models: Vec::new(),
         auth: auth::BrokerAuthState::new(use_global_tokens),
         poll_history: HashMap::new(),
         emitter: Some(emitter),
@@ -830,6 +835,7 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, mut state: DeskStateSnapshot) {
         }
         let emitter_clone = g.emitter.clone();
         questions::sweep_orphaned_questions(&mut g.questions, same_desk, &pane_ids, emitter_clone.as_ref());
+        let incoming_desk_id = state.desk_id.clone();
         if same_desk {
             for pane in &mut state.panes {
                 if let Some(previous) = g.state.panes.iter().find(|p| p.tab_id == pane.tab_id
@@ -841,7 +847,13 @@ fn sync_state_in(inner: &Mutex<BrokerInner>, mut state: DeskStateSnapshot) {
                         pane.effort.clone_from(&previous.effort);
                     }
                 }
-                if pane.review_readonly {
+                if pane.review_readonly || review_barrier::is_independent_reviewer_readonly_pane(&incoming_desk_id, pane) {
+                    pane.permission_tier = "discuss".into();
+                }
+            }
+        } else {
+            for pane in &mut state.panes {
+                if pane.review_readonly || review_barrier::is_independent_reviewer_readonly_pane(&incoming_desk_id, pane) {
                     pane.permission_tier = "discuss".into();
                 }
             }
@@ -947,6 +959,7 @@ pub async fn desk_sync_state(
                         pane_branches: HashMap::new(),
                         pane_stats: HashMap::new(),
                         cost_usd: None,
+                        cost_summary: None,
                     });
                 }
                 let _ = stop_all_in(&rt.inner, "协作桌已关闭");
@@ -963,6 +976,7 @@ pub async fn desk_sync_state(
                 pane_branches: HashMap::new(),
                 pane_stats: HashMap::new(),
                 cost_usd: None,
+                cost_summary: None,
             });
         }
         let mut pane_branches = HashMap::new();
@@ -972,11 +986,12 @@ pub async fn desk_sync_state(
         let mut cwd_stat_memo: HashMap<String, Option<DeskPaneGitStat>> = HashMap::new();
         let runs = state.panes.iter().any(|pane| pane.run_id.is_some())
             .then(crate::runs::db).transpose()?;
+        let incoming_desk_id = state.desk_id.clone();
         for p in &mut state.panes {
             if let (Some(conn), Some(run_id)) = (&runs, &p.run_id) {
                 p.review_readonly |= crate::runs::run_has_pending_review(conn, run_id)?;
             }
-            if p.review_readonly {
+            if p.review_readonly || review_barrier::is_independent_reviewer_readonly_pane(&incoming_desk_id, p) {
                 p.permission_tier = "discuss".into();
             }
             if p.quota_blocked.as_deref().map(str::trim).unwrap_or("").is_empty() {
@@ -1009,20 +1024,16 @@ pub async fn desk_sync_state(
                 }
             }
         }
-        let cost_opt = crate::usage::sessions_cost_usd_cached(&session_pairs);
+        let summary_opt = crate::usage::cost_accounting::sessions_cost_summary_cached(&session_pairs);
+        let cost_opt = summary_opt.as_ref().and_then(|s| s.api_cost_usd).filter(|&v| v > 0.0);
         let (inner, port) = ensure_running(&app)?;
         if let Ok(mut g) = inner.lock() {
-            g.current_cost_usd = cost_opt.unwrap_or(0.0);
+            g.current_cost_usd = summary_opt.as_ref().and_then(|s| s.api_cost_usd).unwrap_or(0.0);
+            g.has_unpriced_api_usage = summary_opt.as_ref().is_some_and(|s| s.cost_partial);
+            g.unpriced_models = summary_opt.as_ref().map(|s| s.unpriced_models.clone()).unwrap_or_default();
         }
         sync_state_in(&inner, state);
-        Ok(DeskBrokerInfoDto {
-            active: true,
-            port: Some(port),
-            tool_path,
-            pane_branches,
-            pane_stats,
-            cost_usd: cost_opt,
-        })
+        Ok(DeskBrokerInfoDto { active: true, port: Some(port), tool_path, pane_branches, pane_stats, cost_usd: cost_opt, cost_summary: summary_opt })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1139,63 +1150,38 @@ pub async fn desk_list_interrupted_deliveries(
 }
 
 #[tauri::command]
-pub async fn desk_clear_interrupted_deliveries(
-    app: tauri::AppHandle,
-    ids: Option<Vec<String>>,
-) -> Result<(), String> {
+pub async fn desk_clear_interrupted_deliveries(app: tauri::AppHandle, ids: Option<Vec<String>>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (inner, _) = ensure_running(&app)?;
         persistence::clear_interrupted_in(&inner, ids);
         Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn desk_requeue_interrupted_delivery(
-    app: tauri::AppHandle,
-    id: String,
-) -> Result<String, String> {
+pub async fn desk_requeue_interrupted_delivery(app: tauri::AppHandle, id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (inner, _) = ensure_running(&app)?;
         persistence::requeue_interrupted_in(&inner, id.trim())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn desk_save_summary_note(
-    cwd: Option<String>,
-    content: String,
-) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        persistence::save_summary_note_at(cwd.as_deref(), &content, None)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub async fn desk_save_summary_note(cwd: Option<String>, content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || persistence::save_summary_note_at(cwd.as_deref(), &content, None))
+        .await.map_err(|e| e.to_string())?
 }
 
-// ===== mesa_helper desk 客户端拆至 desk_broker/cli.rs =====
-
-/// 后端原子改档判定（R07 / R09）：校验 `{runId, generation, grantRevision}`、验收锁与待评审只读卡，返回三级破缓存标注
+/// 后端原子改档判定（R07 / R09 / T16a 只读评审锁）
 #[tauri::command]
 pub async fn desk_adjudicate_tier_change(
     req: adjudication::TierChangeRequestDto,
 ) -> Result<adjudication::TierChangeVerdictDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let inner = {
-            let guard = BROKER.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().map(|rt| rt.inner.clone())
-        };
-        let Some(inner) = inner else {
-            return Err("协作桌尚未启动，无法进行改档原子判定".into());
-        };
+        let inner = BROKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|rt| rt.inner.clone())
+            .ok_or_else(|| "协作桌尚未启动，无法进行改档原子判定".to_string())?;
         adjudication::adjudicate_tier_change_in(&inner, &req)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

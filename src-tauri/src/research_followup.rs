@@ -1,0 +1,1306 @@
+//! 科研补料按选定范围跟进链、逐项授权校验与输入快照冻结（T17b / R4，验收 A39）。
+//!
+//! 核心约束：
+//! - 复用 `step_loop` 的补料单（`.ccode/rework/<id>.json`）与补料链（`.ccode/rework/chain/<id>.json`），不另建任务引擎；
+//! - 授权按用户在 T17a 影响卡上勾选的范围逐项生效：未勾选的步骤不进链、不得启动或写入；
+//!   只批准「补读」与「检查大纲」时严禁改写 `manuscript/` 正文或全文、严禁任何外发操作，「检查大纲」仅允许产出检查结果（`outline-check.md`）；
+//! - 链上每一项开工时冻结当时消费的上游输入版本与字节快照（`.ccode/local/followup-snapshots/<reworkId>/<step>/attempt-<n>/`
+//!   及工作区 `.ccode/local/frozen-inputs/`）；执行期间项目根上游再次更新时，原输入快照完整保留，
+//!   只读给出差异与变更提示，由用户显式选择「继续旧目标」或「按新版重开」，绝不悄悄替换正在执行的输入；
+//! - 不自动合并或保存候选，前一项经用户正式审阅验收后才解锁下一项已确认范围；
+//! - 所有出站摘要与路径说明统一经 `sessions::redact_sensitive_text` 脱敏。
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::projects::{AcceptanceLogEntry, StepDto};
+use crate::sessions;
+use crate::step_loop::{
+    claim_chain_at, list_reworks_at, release_chain_at, stop_chain_at, ReworkDto,
+};
+
+mod planner;
+mod snapshot;
+
+pub(crate) use planner::create_followup_chain_at;
+pub use snapshot::{FollowupUpstreamDriftDto, FrozenStepSnapshotManifestDto};
+use snapshot::{
+    capture_frozen_snapshot_at, compute_upstream_drift, normalize_rel_path,
+    path_allowed_by_prefixes, read_snapshot_manifest_at, redact,
+    snapshot_worktree_protected_hashes,
+};
+
+fn canonical_project_root(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("项目路径不能为空".into());
+    }
+    let root = crate::paths::canonicalize_plain(Path::new(&sessions::expand_tilde(trimmed)))
+        .map_err(|e| format!("项目路径无效：{e}"))?;
+    if !root.join(".ccode").join("project.toml").is_file() {
+        return Err(format!("不是有效的 Mesa 项目目录：{}", root.display()));
+    }
+    Ok(root)
+}
+
+pub(super) fn chains_dir(root: &Path) -> PathBuf {
+    root.join(".ccode").join("local").join("followup-chains")
+}
+
+fn valid_chain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id
+            .chars()
+            .all(|c| !matches!(c, '/' | '\\' | '.' | ':') && !c.is_control())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowupAuthorizedStepPlan {
+    pub step_name: String,
+    pub workspace_name: String,
+    /// `notes_incremental` | `outline_check_only` | `draft_citation_check_only`
+    pub scope_mode: String,
+    pub approved_option_ids: Vec<String>,
+    pub approved_labels: Vec<String>,
+    pub allowed_write_prefixes: Vec<String>,
+    pub watched_input_paths: Vec<String>,
+    pub allow_full_manuscript_rewrite: bool,
+    pub allow_outbound: bool,
+    #[serde(default)]
+    pub added_record_keys: Vec<String>,
+    #[serde(default)]
+    pub completed_record_keys: Vec<String>,
+    #[serde(default)]
+    pub removed_record_keys: Vec<String>,
+    #[serde(default)]
+    pub current_attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_start_saved_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_frozen_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_completed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_file_hashes: Option<std::collections::BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FollowupChainPlan {
+    rework_id: String,
+    source_step_name: String,
+    source_workspace_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_version_id: Option<String>,
+    anchor_saved_at: String,
+    selected_option_ids: Vec<String>,
+    created_at: String,
+    steps: Vec<FollowupAuthorizedStepPlan>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowupStepStatusDto {
+    pub step_name: String,
+    pub workspace_name: String,
+    pub scope_mode: String,
+    pub approved_option_ids: Vec<String>,
+    pub approved_labels: Vec<String>,
+    pub allowed_write_prefixes: Vec<String>,
+    pub allow_full_manuscript_rewrite: bool,
+    pub allow_outbound: bool,
+    pub added_record_keys: Vec<String>,
+    pub completed_record_keys: Vec<String>,
+    pub removed_record_keys: Vec<String>,
+    /// `waiting_prev` | `ready` | `running` | `done` | `stopped`
+    pub status: String,
+    pub current_attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen_snapshot: Option<FrozenStepSnapshotManifestDto>,
+    pub upstream_drift: FollowupUpstreamDriftDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowupChainStatusDto {
+    pub rework_id: String,
+    pub rework: ReworkDto,
+    pub source_step_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version_id: Option<String>,
+    pub anchor_saved_at: String,
+    pub selected_option_ids: Vec<String>,
+    /// `active` | `done` | `stopped`
+    pub chain_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_ready_step: Option<String>,
+    pub auto_save_candidates: bool,
+    pub step_saved_at: std::collections::BTreeMap<String, String>,
+    pub steps: Vec<FollowupStepStatusDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowupScopeValidationDto {
+    pub allowed: bool,
+    pub reason: String,
+    pub rejected_paths: Vec<String>,
+}
+
+fn plan_path(root: &Path, rework_id: &str) -> PathBuf {
+    chains_dir(root).join(format!("{rework_id}.json"))
+}
+
+fn read_plan_at(root: &Path, rework_id: &str) -> Result<FollowupChainPlan, String> {
+    if !valid_chain_id(rework_id) {
+        return Err("无效的跟进链标识".into());
+    }
+    let raw = fs::read_to_string(plan_path(root, rework_id))
+        .map_err(|_| format!("未找到跟进链记录：{rework_id}"))?;
+    serde_json::from_str::<FollowupChainPlan>(&raw)
+        .map_err(|e| format!("解析跟进链记录失败：{e}"))
+}
+
+pub(super) fn write_plan_at(root: &Path, plan: &FollowupChainPlan) -> Result<(), String> {
+    let dir = chains_dir(root);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建跟进链目录失败：{e}"))?;
+    let text = serde_json::to_string_pretty(plan).map_err(|e| e.to_string())?;
+    crate::profiles::atomic_write(&plan_path(root, &plan.rework_id), &text)
+}
+
+pub(super) fn list_plans_at(root: &Path) -> Vec<FollowupChainPlan> {
+    let Ok(entries) = fs::read_dir(chains_dir(root)) else {
+        return Vec::new();
+    };
+    let mut plans: Vec<FollowupChainPlan> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|raw| serde_json::from_str::<FollowupChainPlan>(&raw).ok())
+        .collect();
+    plans.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    plans
+}
+
+pub(super) fn collect_step_saved_map(
+    root: &Path,
+    steps: &[StepDto],
+    logs: &[AcceptanceLogEntry],
+) -> std::collections::BTreeMap<String, String> {
+    let ws_id_to_name: std::collections::HashMap<String, String> = crate::workspaces::db()
+        .ok()
+        .and_then(|conn| crate::workspaces::workspaces_of_repo(&conn, root).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| (w.id, w.name))
+        .collect();
+
+    let mut out = std::collections::BTreeMap::new();
+    for entry in logs {
+        if entry.kind != crate::review_contract::KIND_PIPELINE_MERGE {
+            continue;
+        }
+        let goal_ws = entry.goal_name.split(" / ").next().unwrap_or("").trim();
+        let scene_ws = entry
+            .scene_ref
+            .as_ref()
+            .and_then(|id| ws_id_to_name.get(id))
+            .map(String::as_str)
+            .unwrap_or("");
+        for st in steps {
+            let matched = (!st.workspace_name.is_empty()
+                && (st.workspace_name == goal_ws || st.workspace_name == scene_ws))
+                || st.name == goal_ws
+                || st.expected_artifacts.iter().any(|art| {
+                    let norm_art = normalize_rel_path(art);
+                    !norm_art.is_empty()
+                        && entry
+                            .paths
+                            .iter()
+                            .any(|p| normalize_rel_path(p) == norm_art)
+                });
+            if matched {
+                let replace = out
+                    .get(&st.name)
+                    .is_none_or(|prev: &String| entry.decided_at > *prev);
+                if replace {
+                    out.insert(st.name.clone(), entry.decided_at.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn step_accepted_timestamp(
+    step_plan: &FollowupAuthorizedStepPlan,
+    step_saved_map: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let started_at = step_plan.started_at.as_deref()?;
+    let merge_saved = step_saved_map
+        .get(&step_plan.step_name)
+        .filter(|ts| {
+            let newer_than_pre = match step_plan.pre_start_saved_at.as_deref() {
+                Some(pre) => ts.as_str() > pre,
+                None => true,
+            };
+            newer_than_pre && ts.as_str() >= started_at
+        })
+        .cloned();
+    let check_saved = step_plan
+        .check_completed_at
+        .as_ref()
+        .filter(|ts| ts.as_str() >= started_at)
+        .cloned();
+    match (merge_saved, check_saved) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn assemble_chain_status(
+    root: &Path,
+    plan: &FollowupChainPlan,
+    rework: ReworkDto,
+) -> FollowupChainStatusDto {
+    let cfg = crate::projects::read_config_at(root).config;
+    let logs = crate::projects::read_acceptance_log_at(root);
+    let mut step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs);
+    if !step_saved_map.contains_key(&plan.source_step_name) {
+        step_saved_map.insert(plan.source_step_name.clone(), plan.anchor_saved_at.clone());
+    }
+    for st in &plan.steps {
+        if let Some(ts) = &st.check_completed_at {
+            let replace = step_saved_map
+                .get(&st.step_name)
+                .is_none_or(|prev| ts > prev);
+            if replace {
+                step_saved_map.insert(st.step_name.clone(), ts.clone());
+            }
+        }
+    }
+
+    let stopped = rework.chain_state.stopped;
+    let mut prev_accepted = true;
+    let mut next_ready_step: Option<String> = None;
+    let mut step_dtos = Vec::with_capacity(plan.steps.len());
+
+    for st in &plan.steps {
+        let accepted_at = step_accepted_timestamp(st, &step_saved_map);
+        let chain_started = rework
+            .chain_state
+            .started
+            .iter()
+            .any(|s| s.step == st.step_name);
+        let is_started = st.started_at.is_some() || chain_started;
+
+        let status = if accepted_at.is_some() {
+            "done"
+        } else if stopped && !is_started {
+            "stopped"
+        } else if is_started {
+            "running"
+        } else if prev_accepted {
+            if next_ready_step.is_none() {
+                next_ready_step = Some(st.step_name.clone());
+            }
+            "ready"
+        } else {
+            "waiting_prev"
+        };
+
+        let manifest = read_snapshot_manifest_at(
+            root,
+            &plan.rework_id,
+            &st.workspace_name,
+            st.current_attempt,
+        );
+        let (drift, _) = compute_upstream_drift(root, st, manifest.as_ref(), status == "running");
+
+        step_dtos.push(FollowupStepStatusDto {
+            step_name: st.step_name.clone(),
+            workspace_name: st.workspace_name.clone(),
+            scope_mode: st.scope_mode.clone(),
+            approved_option_ids: st.approved_option_ids.clone(),
+            approved_labels: st.approved_labels.clone(),
+            allowed_write_prefixes: st.allowed_write_prefixes.clone(),
+            allow_full_manuscript_rewrite: st.allow_full_manuscript_rewrite,
+            allow_outbound: st.allow_outbound,
+            added_record_keys: st.added_record_keys.clone(),
+            completed_record_keys: st.completed_record_keys.clone(),
+            removed_record_keys: st.removed_record_keys.clone(),
+            status: status.into(),
+            current_attempt: st.current_attempt,
+            started_at: st.started_at.clone(),
+            accepted_at: accepted_at.clone(),
+            bound_worktree_path: st.bound_worktree_path.clone(),
+            frozen_snapshot: manifest,
+            upstream_drift: drift,
+        });
+
+        prev_accepted = accepted_at.is_some();
+    }
+
+    let all_done = !step_dtos.is_empty() && step_dtos.iter().all(|s| s.status == "done");
+    let chain_status = if all_done {
+        "done"
+    } else if stopped {
+        "stopped"
+    } else {
+        "active"
+    };
+
+    FollowupChainStatusDto {
+        rework_id: plan.rework_id.clone(),
+        rework,
+        source_step_name: plan.source_step_name.clone(),
+        source_version_id: plan.source_version_id.clone(),
+        anchor_saved_at: plan.anchor_saved_at.clone(),
+        selected_option_ids: plan.selected_option_ids.clone(),
+        chain_status: chain_status.into(),
+        next_ready_step,
+        auto_save_candidates: false,
+        step_saved_at: step_saved_map,
+        steps: step_dtos,
+    }
+}
+
+pub(crate) fn read_followup_status_at(
+    root: &Path,
+    rework_id: Option<&str>,
+) -> Result<Option<FollowupChainStatusDto>, String> {
+    let reworks = list_reworks_at(root);
+    if let Some(id) = rework_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let plan = read_plan_at(root, id)?;
+        let rw = reworks
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| format!("未找到关联补料单：{id}"))?;
+        return Ok(Some(assemble_chain_status(root, &plan, rw)));
+    }
+    for plan in list_plans_at(root) {
+        if let Some(rw) = reworks.iter().find(|r| r.id == plan.rework_id).cloned() {
+            return Ok(Some(assemble_chain_status(root, &plan, rw)));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn validate_followup_action_at(
+    root: &Path,
+    rework_id: &str,
+    step_name: &str,
+    action_kind: &str,
+    candidate_paths: &[String],
+) -> Result<FollowupScopeValidationDto, String> {
+    let plan = read_plan_at(root, rework_id)?;
+    let kind = action_kind.trim().to_ascii_lowercase();
+
+    if matches!(
+        kind.as_str(),
+        "outbound" | "share" | "guest_share" | "external_send" | "submit" | "publish"
+    ) {
+        return Ok(FollowupScopeValidationDto {
+            allowed: false,
+            reason: "越权拒绝：补料跟进链未授权任何外发、对外分享或投稿操作".into(),
+            rejected_paths: candidate_paths.to_vec(),
+        });
+    }
+
+    if matches!(kind.as_str(), "full_rewrite" | "rewrite_manuscript") {
+        return Ok(FollowupScopeValidationDto {
+            allowed: false,
+            reason: "越权拒绝：补料跟进链严禁未经单独批准的正文或全文改写".into(),
+            rejected_paths: candidate_paths.to_vec(),
+        });
+    }
+
+    let Some(step_plan) = plan
+        .steps
+        .iter()
+        .find(|s| s.step_name == step_name || s.workspace_name == step_name)
+    else {
+        let approved_list: Vec<&str> = plan.steps.iter().map(|s| s.step_name.as_str()).collect();
+        return Ok(FollowupScopeValidationDto {
+            allowed: false,
+            reason: format!(
+                "越权拒绝：步骤「{}」不在用户已批准的跟进范围内（仅批准：{}）",
+                redact(step_name),
+                approved_list.join("、")
+            ),
+            rejected_paths: candidate_paths.to_vec(),
+        });
+    };
+
+    let rejected: Vec<String> = candidate_paths
+        .iter()
+        .filter(|p| !path_allowed_by_prefixes(p, &step_plan.allowed_write_prefixes))
+        .cloned()
+        .collect();
+
+    if !rejected.is_empty() {
+        let scope_desc = match step_plan.scope_mode.as_str() {
+            "outline_check_only" => "「检查大纲」仅授权产出检查结果（outline-check.md），不得改写大纲正文或初稿全文",
+            "draft_citation_check_only" => "「检查初稿引用」仅授权产出引用检查报告（manuscript/citation-check.md），不得改写初稿正文",
+            _ => "超出本项已批准的可写产物范围，不得跨步骤改写大纲或初稿正文",
+        };
+        return Ok(FollowupScopeValidationDto {
+            allowed: false,
+            reason: format!(
+                "越权拒绝：{}（拒绝路径：{}）",
+                scope_desc,
+                redact(&rejected.join("、"))
+            ),
+            rejected_paths: rejected,
+        });
+    }
+
+    Ok(FollowupScopeValidationDto {
+        allowed: true,
+        reason: "在已批准的跟进项授权范围内".into(),
+        rejected_paths: Vec::new(),
+    })
+}
+
+pub(crate) fn start_followup_step_at(
+    root: &Path,
+    rework_id: &str,
+    step_name: &str,
+    worktree_path: Option<&str>,
+) -> Result<FollowupChainStatusDto, String> {
+    let dir = chains_dir(root);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建跟进链目录失败：{e}"))?;
+    let _lock = crate::storage::lock_at(&dir.join(".lock"))?;
+
+    let mut plan = read_plan_at(root, rework_id)?;
+    let reworks = list_reworks_at(root);
+    let rw = reworks
+        .iter()
+        .find(|r| r.id == rework_id)
+        .ok_or_else(|| format!("未找到关联补料单：{rework_id}"))?;
+    if rw.chain_state.stopped {
+        return Err("该跟进链已停止，不能继续启动后续步骤".into());
+    }
+
+    let Some(step_idx) = plan
+        .steps
+        .iter()
+        .position(|s| s.step_name == step_name || s.workspace_name == step_name)
+    else {
+        let approved: Vec<&str> = plan.steps.iter().map(|s| s.step_name.as_str()).collect();
+        return Err(format!(
+            "越权拒绝：步骤「{}」未获用户批准（当前跟进链仅批准：{}）",
+            redact(step_name),
+            approved.join("、")
+        ));
+    };
+
+    let cfg = crate::projects::read_config_at(root).config;
+    let logs = crate::projects::read_acceptance_log_at(root);
+    let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs);
+
+    if step_idx > 0 {
+        let prev = &plan.steps[step_idx - 1];
+        if step_accepted_timestamp(prev, &step_saved_map).is_none() {
+            return Err(format!(
+                "前一项「{}」尚未完成审阅与验收保存，不能提前启动「{}」",
+                prev.step_name, plan.steps[step_idx].step_name
+            ));
+        }
+    }
+
+    let wt_buf = worktree_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| PathBuf::from(sessions::expand_tilde(raw)));
+    if let Some(wt) = &wt_buf {
+        if crate::paths::same_path(&wt.to_string_lossy(), &root.to_string_lossy()) {
+            return Err("正式跟进任务必须在隔离工作区运行，不得直接在项目根目录可写启动".into());
+        }
+    }
+
+    let target_step_name = plan.steps[step_idx].step_name.clone();
+    let already_claimed = rw
+        .chain_state
+        .started
+        .iter()
+        .any(|s| s.step == target_step_name);
+    let newly_claimed = if already_claimed {
+        false
+    } else {
+        claim_chain_at(root, rework_id, &target_step_name)?
+    };
+
+    let next_attempt = plan.steps[step_idx].current_attempt.max(1);
+    let snapshot_res = capture_frozen_snapshot_at(
+        root,
+        rework_id,
+        &plan.steps[step_idx],
+        next_attempt,
+        wt_buf.as_deref(),
+        &logs,
+    );
+    if let Err(err) = snapshot_res {
+        if newly_claimed {
+            let _ = release_chain_at(root, rework_id, &target_step_name);
+        }
+        return Err(err);
+    }
+
+    let baseline_hashes = wt_buf
+        .as_deref()
+        .filter(|p| p.is_dir())
+        .map(snapshot_worktree_protected_hashes);
+
+    {
+        let step_mut = &mut plan.steps[step_idx];
+        step_mut.current_attempt = next_attempt;
+        if step_mut.started_at.is_none() {
+            step_mut.pre_start_saved_at = step_saved_map.get(&step_mut.step_name).cloned();
+            step_mut.started_at = Some(sessions::now_iso());
+        }
+        if let Some(wt) = &wt_buf {
+            step_mut.bound_worktree_path = Some(
+                crate::paths::strip_verbatim(wt.clone())
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if baseline_hashes.is_some() {
+            step_mut.baseline_file_hashes = baseline_hashes;
+        }
+        step_mut.keep_frozen_fingerprint = None;
+    }
+    write_plan_at(root, &plan)?;
+
+    let updated_rw = list_reworks_at(root)
+        .into_iter()
+        .find(|r| r.id == rework_id)
+        .ok_or_else(|| format!("未找到补料单：{rework_id}"))?;
+    Ok(assemble_chain_status(root, &plan, updated_rw))
+}
+
+pub(crate) fn resolve_followup_drift_at(
+    root: &Path,
+    rework_id: &str,
+    step_name: &str,
+    decision: &str,
+    worktree_path: Option<&str>,
+) -> Result<FollowupChainStatusDto, String> {
+    let dir = chains_dir(root);
+    let _lock = crate::storage::lock_at(&dir.join(".lock"))?;
+
+    let mut plan = read_plan_at(root, rework_id)?;
+    let Some(step_idx) = plan
+        .steps
+        .iter()
+        .position(|s| s.step_name == step_name || s.workspace_name == step_name)
+    else {
+        return Err(format!("步骤「{}」不在当前跟进链中", redact(step_name)));
+    };
+    if plan.steps[step_idx].current_attempt == 0 {
+        return Err("该步骤尚未冻结输入开工".into());
+    }
+
+    let manifest = read_snapshot_manifest_at(
+        root,
+        rework_id,
+        &plan.steps[step_idx].workspace_name,
+        plan.steps[step_idx].current_attempt,
+    );
+    let (drift, fp) = compute_upstream_drift(root, &plan.steps[step_idx], manifest.as_ref(), true);
+
+    match decision.trim() {
+        "keep_frozen" => {
+            if !drift.detected {
+                return Err("当前未检测到上游输入变化，无需确认".into());
+            }
+            plan.steps[step_idx].keep_frozen_fingerprint = fp;
+            write_plan_at(root, &plan)?;
+        }
+        "restart_with_latest" => {
+            let new_attempt = plan.steps[step_idx].current_attempt + 1;
+            let effective_wt = worktree_path
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|raw| PathBuf::from(sessions::expand_tilde(raw)))
+                .or_else(|| {
+                    plan.steps[step_idx]
+                        .bound_worktree_path
+                        .as_deref()
+                        .map(PathBuf::from)
+                });
+            let logs = crate::projects::read_acceptance_log_at(root);
+            // 原 attempt-N 快照原封不动保留在 followup-snapshots/.../attempt-N/ 中，新建 attempt-(N+1)
+            capture_frozen_snapshot_at(
+                root,
+                rework_id,
+                &plan.steps[step_idx],
+                new_attempt,
+                effective_wt.as_deref(),
+                &logs,
+            )?;
+            let step_saved_map = collect_step_saved_map(root, &crate::projects::read_config_at(root).config.steps, &logs);
+            let step_mut = &mut plan.steps[step_idx];
+            step_mut.current_attempt = new_attempt;
+            step_mut.pre_start_saved_at = step_saved_map.get(&step_mut.step_name).cloned();
+            step_mut.started_at = Some(sessions::now_iso());
+            step_mut.keep_frozen_fingerprint = None;
+            if let Some(wt) = &effective_wt {
+                step_mut.bound_worktree_path = Some(
+                    crate::paths::strip_verbatim(wt.clone())
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                if wt.is_dir() {
+                    step_mut.baseline_file_hashes = Some(snapshot_worktree_protected_hashes(wt));
+                }
+            }
+            write_plan_at(root, &plan)?;
+        }
+        other => {
+            return Err(format!(
+                "不支持的上游变化处理选项：{other}（仅支持 keep_frozen 或 restart_with_latest）"
+            ));
+        }
+    }
+
+    let rw = list_reworks_at(root)
+        .into_iter()
+        .find(|r| r.id == rework_id)
+        .ok_or_else(|| format!("未找到补料单：{rework_id}"))?;
+    Ok(assemble_chain_status(root, &plan, rw))
+}
+
+pub(crate) fn complete_check_only_step_at(
+    root: &Path,
+    rework_id: &str,
+    step_name: &str,
+    worktree_path: Option<&str>,
+) -> Result<FollowupChainStatusDto, String> {
+    let dir = chains_dir(root);
+    let _lock = crate::storage::lock_at(&dir.join(".lock"))?;
+
+    let mut plan = read_plan_at(root, rework_id)?;
+    let Some(step_idx) = plan
+        .steps
+        .iter()
+        .position(|s| s.step_name == step_name || s.workspace_name == step_name)
+    else {
+        return Err(format!("步骤「{}」不在当前跟进链中", redact(step_name)));
+    };
+
+    let scope_mode = plan.steps[step_idx].scope_mode.clone();
+    if scope_mode != "outline_check_only" && scope_mode != "draft_citation_check_only" {
+        return Err("该步骤需经正式审阅合并验收，不能按纯检查项直接结案".into());
+    }
+    if plan.steps[step_idx].started_at.is_none() {
+        return Err("该检查步骤尚未开工，不能直接标记验收完成".into());
+    }
+
+    let effective_wt = worktree_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| PathBuf::from(sessions::expand_tilde(raw)))
+        .or_else(|| {
+            plan.steps[step_idx]
+                .bound_worktree_path
+                .as_deref()
+                .map(PathBuf::from)
+        });
+
+    if let Some(wt) = &effective_wt {
+        if wt.is_dir() {
+            let now_hashes = snapshot_worktree_protected_hashes(wt);
+            let base_hashes = plan.steps[step_idx]
+                .baseline_file_hashes
+                .clone()
+                .unwrap_or_else(|| snapshot_worktree_protected_hashes(root));
+            let mut violated = Vec::new();
+            let all_keys: BTreeSet<String> = base_hashes
+                .keys()
+                .chain(now_hashes.keys())
+                .cloned()
+                .collect();
+            for k in all_keys {
+                if base_hashes.get(&k) != now_hashes.get(&k)
+                    && !path_allowed_by_prefixes(&k, &plan.steps[step_idx].allowed_write_prefixes)
+                {
+                    violated.push(k);
+                }
+            }
+            if !violated.is_empty() {
+                return Err(format!(
+                    "越权拒绝：检查模式禁止改写正文或大纲原稿，检测到未授权文件变动：{}",
+                    redact(&violated.join("、"))
+                ));
+            }
+        }
+    }
+
+    plan.steps[step_idx].check_completed_at = Some(sessions::now_iso());
+    write_plan_at(root, &plan)?;
+
+    let rw = list_reworks_at(root)
+        .into_iter()
+        .find(|r| r.id == rework_id)
+        .ok_or_else(|| format!("未找到补料单：{rework_id}"))?;
+    Ok(assemble_chain_status(root, &plan, rw))
+}
+
+pub(crate) fn stop_followup_chain_at(
+    root: &Path,
+    rework_id: &str,
+) -> Result<FollowupChainStatusDto, String> {
+    let plan = read_plan_at(root, rework_id)?;
+    stop_chain_at(root, rework_id)?;
+    let rw = list_reworks_at(root)
+        .into_iter()
+        .find(|r| r.id == rework_id)
+        .ok_or_else(|| format!("未找到补料单：{rework_id}"))?;
+    Ok(assemble_chain_status(root, &plan, rw))
+}
+
+#[tauri::command]
+pub async fn research_followup_create_chain(
+    project_root: String,
+    selected_option_ids: Vec<String>,
+    source_version_id: Option<String>,
+) -> Result<FollowupChainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        create_followup_chain_at(&root, selected_option_ids, source_version_id)
+    })
+    .await
+    .map_err(|e| format!("建立补料跟进链失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_status(
+    project_root: String,
+    rework_id: Option<String>,
+) -> Result<Option<FollowupChainStatusDto>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        read_followup_status_at(&root, rework_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("读取补料跟进链状态失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_start_step(
+    project_root: String,
+    rework_id: String,
+    step_name: String,
+    worktree_path: Option<String>,
+) -> Result<FollowupChainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        start_followup_step_at(&root, &rework_id, &step_name, worktree_path.as_deref())
+    })
+    .await
+    .map_err(|e| format!("启动跟进步骤并冻结输入失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_resolve_drift(
+    project_root: String,
+    rework_id: String,
+    step_name: String,
+    decision: String,
+    worktree_path: Option<String>,
+) -> Result<FollowupChainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        resolve_followup_drift_at(
+            &root,
+            &rework_id,
+            &step_name,
+            &decision,
+            worktree_path.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("处理执行期上游变化失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_validate_action(
+    project_root: String,
+    rework_id: String,
+    step_name: String,
+    action_kind: String,
+    candidate_paths: Vec<String>,
+) -> Result<FollowupScopeValidationDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        validate_followup_action_at(&root, &rework_id, &step_name, &action_kind, &candidate_paths)
+    })
+    .await
+    .map_err(|e| format!("校验跟进链授权失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_complete_check_step(
+    project_root: String,
+    rework_id: String,
+    step_name: String,
+    worktree_path: Option<String>,
+) -> Result<FollowupChainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        complete_check_only_step_at(&root, &rework_id, &step_name, worktree_path.as_deref())
+    })
+    .await
+    .map_err(|e| format!("确认检查结果失败：{e}"))?
+}
+
+#[tauri::command]
+pub async fn research_followup_stop_chain(
+    project_root: String,
+    rework_id: String,
+) -> Result<FollowupChainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_project_root(&project_root)?;
+        stop_followup_chain_at(&root, &rework_id)
+    })
+    .await
+    .map_err(|e| format!("停止跟进链失败：{e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempFollowupProj {
+        base: PathBuf,
+        root: PathBuf,
+        notes_wt: PathBuf,
+        outline_wt: PathBuf,
+    }
+
+    impl TempFollowupProj {
+        fn new(tag: &str) -> Self {
+            let base = std::env::temp_dir().join(format!(
+                "mesa-research-followup-{tag}-{}",
+                uuid::Uuid::new_v4()
+            ));
+            let root = base.join("repo");
+            let notes_wt = base.join("wt-notes");
+            let outline_wt = base.join("wt-outline");
+            fs::create_dir_all(root.join(".ccode")).unwrap();
+            fs::create_dir_all(root.join("papers")).unwrap();
+            fs::create_dir_all(root.join("notes")).unwrap();
+            fs::create_dir_all(root.join("manuscript")).unwrap();
+            fs::create_dir_all(notes_wt.join("notes")).unwrap();
+            fs::create_dir_all(outline_wt.join("manuscript")).unwrap();
+
+            fs::write(
+                root.join(".ccode/project.toml"),
+                concat!(
+                    "work_mode = \"research\"\n",
+                    "[[steps]]\nname = \"文献检索与筛选\"\nworkspace_name = \"lit-search\"\nskills = [\"lit-search\"]\nexpected_artifacts = [\"papers/included.json\"]\n",
+                    "[[steps]]\nname = \"文献精读与笔记\"\nworkspace_name = \"lit-notes\"\nskills = [\"lit-notes\"]\ninputs = [\"papers/included.json\"]\nexpected_artifacts = [\"notes/index.json\", \"references.bib\"]\n",
+                    "[[steps]]\nname = \"综述大纲\"\nworkspace_name = \"outline\"\nskills = [\"review-framework\"]\ninputs = [\"notes/\", \"references.bib\"]\nexpected_artifacts = [\"outline.md\"]\n",
+                    "[[steps]]\nname = \"综述初稿\"\nworkspace_name = \"draft\"\nskills = [\"review-writing\"]\ninputs = [\"outline.md\", \"references.bib\"]\nexpected_artifacts = [\"manuscript/draft.md\"]\n",
+                ),
+            )
+            .unwrap();
+
+            let bin = crate::agents::resolve_binary("git").expect("测试需安装 git");
+            let run_git = |args: &[&str]| -> String {
+                let out = std::process::Command::new(&bin)
+                    .arg("-C")
+                    .arg(&root)
+                    .args([
+                        "-c",
+                        "user.name=MesaTest",
+                        "-c",
+                        "user.email=test@mesa.local",
+                        "-c",
+                        "commit.gpgsign=false",
+                    ])
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "git {:?} failed: {}",
+                    args,
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+
+            run_git(&["init", "-q", "-b", "main"]);
+            let l1 = serde_json::to_string_pretty(&serde_json::json!([
+                { "id": "p-1", "title": "Keep 1", "doi": "10.1000/p-1", "bibKey": "Keep1", "decision": "included", "pdf": "papers/p-1.pdf" },
+                { "id": "p-2", "title": "Abs 2", "doi": "10.1000/p-2", "bibKey": "Abs2", "decision": "included" }
+            ]))
+            .unwrap();
+            fs::write(root.join("papers/included.json"), format!("{l1}\n")).unwrap();
+            fs::write(
+                root.join("notes/index.json"),
+                r#"[{"id":"p-1","bibKey":"Keep1","fulltextStatus":"fulltext","notePath":"notes/001.md"},{"id":"p-2","bibKey":"Abs2","fulltextStatus":"abstract-only","notePath":"notes/002.md"}]"#,
+            )
+            .unwrap();
+            fs::write(root.join("references.bib"), "@article{Keep1,\n  doi={10.1000/p-1}\n}\n").unwrap();
+            fs::write(root.join("outline.md"), "# Outline\n\n## 3.1\n- [@Keep1]\n").unwrap();
+            fs::write(root.join("manuscript/draft.md"), "# Draft\n\nBody [@Keep1].\n").unwrap();
+            fs::write(outline_wt.join("outline.md"), "# Outline\n\n## 3.1\n- [@Keep1]\n").unwrap();
+            fs::write(
+                outline_wt.join("manuscript/draft.md"),
+                "# Draft\n\nBody [@Keep1].\n",
+            )
+            .unwrap();
+            run_git(&["add", "."]);
+            run_git(&["commit", "-qm", "L1"]);
+            let sha_l1 = run_git(&["rev-parse", "HEAD"]);
+
+            // L2：给 p-2 补齐全文，另补入 p-3
+            fs::write(root.join("papers/p-2.pdf"), "%PDF-1.4\n%%EOF\n").unwrap();
+            let l2 = serde_json::to_string_pretty(&serde_json::json!([
+                { "id": "p-1", "title": "Keep 1", "doi": "10.1000/p-1", "bibKey": "Keep1", "decision": "included", "pdf": "papers/p-1.pdf" },
+                { "id": "p-2", "title": "Abs 2", "doi": "10.1000/p-2", "bibKey": "Abs2", "decision": "included", "pdf": "papers/p-2.pdf" },
+                { "id": "p-3", "title": "New 3", "doi": "10.1000/p-3", "bibKey": "New3", "decision": "included", "pdf": "papers/p-3.pdf" }
+            ]))
+            .unwrap();
+            fs::write(root.join("papers/included.json"), format!("{l2}\n")).unwrap();
+            run_git(&["add", "papers/included.json"]);
+            run_git(&["commit", "-qm", "L2"]);
+            let sha_l2 = run_git(&["rev-parse", "HEAD"]);
+
+            let e1 = AcceptanceLogEntry {
+                kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+                goal_name: "lit-search / ccode/lit-search".into(),
+                decided_at: "2026-12-15T10:00:00Z".into(),
+                version_id: sha_l1,
+                paths: vec!["papers/included.json".into()],
+                ..Default::default()
+            };
+            let e2 = AcceptanceLogEntry {
+                kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+                goal_name: "lit-search / ccode/lit-search".into(),
+                decided_at: "2026-12-16T10:00:00Z".into(),
+                version_id: sha_l2,
+                paths: vec!["papers/included.json".into()],
+                ..Default::default()
+            };
+            fs::write(
+                root.join(".ccode/acceptance-log.jsonl"),
+                format!(
+                    "{}\n{}\n",
+                    serde_json::to_string(&e1).unwrap(),
+                    serde_json::to_string(&e2).unwrap()
+                ),
+            )
+            .unwrap();
+
+            Self {
+                base,
+                root,
+                notes_wt,
+                outline_wt,
+            }
+        }
+    }
+
+    impl Drop for TempFollowupProj {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.base);
+        }
+    }
+
+    #[test]
+    fn creates_chain_only_for_checked_options_is_idempotent_and_enforces_scope_rejection() {
+        let proj = TempFollowupProj::new("scope-auth");
+        // 仅批准「补读（reread_completed）」与「检查大纲（check_outline）」，不勾新增与初稿
+        let c1 = create_followup_chain_at(
+            &proj.root,
+            vec!["reread_completed".into(), "check_outline".into()],
+            None,
+        )
+        .unwrap();
+        let c2 = create_followup_chain_at(
+            &proj.root,
+            vec!["check_outline".into(), "reread_completed".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(c1.rework_id, c2.rework_id, "同版本同勾选范围应幂等复用同一条跟进链");
+        assert_eq!(
+            c1.rework.draft.chain,
+            vec!["文献精读与笔记".to_string(), "综述大纲".to_string()],
+            "未勾选的综述初稿严禁进入跟进链"
+        );
+        assert!(!c1.auto_save_candidates);
+        assert_eq!(c1.steps[0].added_record_keys, Vec::<String>::new());
+        assert_eq!(c1.steps[0].completed_record_keys, vec!["p-2".to_string()]);
+        assert_eq!(c1.steps[1].scope_mode, "outline_check_only");
+
+        // 1) 未批准步骤（综述初稿）启动与写入一律越权拒绝
+        let err_unapproved = start_followup_step_at(
+            &proj.root,
+            &c1.rework_id,
+            "综述初稿",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(err_unapproved.contains("越权拒绝"));
+
+        let val_draft = validate_followup_action_at(
+            &proj.root,
+            &c1.rework_id,
+            "综述初稿",
+            "write",
+            &["manuscript/draft.md".into()],
+        )
+        .unwrap();
+        assert!(!val_draft.allowed);
+        assert!(val_draft.reason.contains("越权拒绝"));
+
+        // 2) 外发与全文改写一律越权拒绝
+        let val_outbound = validate_followup_action_at(
+            &proj.root,
+            &c1.rework_id,
+            "文献精读与笔记",
+            "outbound",
+            &[],
+        )
+        .unwrap();
+        assert!(!val_outbound.allowed);
+        assert!(val_outbound.reason.contains("外发"));
+
+        let val_rewrite = validate_followup_action_at(
+            &proj.root,
+            &c1.rework_id,
+            "综述大纲",
+            "full_rewrite",
+            &["manuscript/draft.md".into()],
+        )
+        .unwrap();
+        assert!(!val_rewrite.allowed);
+
+        // 3) 大纲检查只允许产出检查结果（outline-check.md），改写 outline.md 或 manuscript/draft.md 一律拒绝
+        let val_outline_check_ok = validate_followup_action_at(
+            &proj.root,
+            &c1.rework_id,
+            "综述大纲",
+            "write",
+            &["outline-check.md".into()],
+        )
+        .unwrap();
+        assert!(val_outline_check_ok.allowed);
+
+        let val_outline_body_edit = validate_followup_action_at(
+            &proj.root,
+            &c1.rework_id,
+            "综述大纲",
+            "write",
+            &["outline.md".into(), "manuscript/draft.md".into()],
+        )
+        .unwrap();
+        assert!(!val_outline_body_edit.allowed);
+        assert_eq!(
+            val_outline_body_edit.rejected_paths,
+            vec!["outline.md".to_string(), "manuscript/draft.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn freezes_snapshot_preserves_original_on_upstream_update_and_gates_next_step_on_acceptance() {
+        let proj = TempFollowupProj::new("freeze-and-gate");
+        let chain = create_followup_chain_at(
+            &proj.root,
+            vec!["reread_completed".into(), "check_outline".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(chain.steps[0].status, "ready");
+        assert_eq!(chain.steps[1].status, "waiting_prev");
+
+        // 前一项验收前试图跳步启动第 2 项（综述大纲）必须被拒
+        let premature_err = start_followup_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述大纲",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(premature_err.contains("尚未完成审阅与验收"));
+
+        // 启动第 1 项（文献精读与笔记）：冻结当时上游 papers/included.json（3 篇）
+        let started = start_followup_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "文献精读与笔记",
+            Some(&proj.notes_wt.to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(started.steps[0].status, "running");
+        assert_eq!(started.steps[0].current_attempt, 1);
+        let snap1 = started.steps[0].frozen_snapshot.as_ref().unwrap();
+        let inc_file1 = snap1
+            .files
+            .iter()
+            .find(|f| f.path == "papers/included.json")
+            .unwrap();
+        assert_eq!(inc_file1.included_count, Some(3));
+        let frozen_vault_file = proj.root.join(&inc_file1.snapshot_rel_path);
+        let frozen_wt_file = proj
+            .notes_wt
+            .join(".ccode/local/frozen-inputs/papers/included.json");
+        let frozen_bytes_before = fs::read(&frozen_vault_file).unwrap();
+        assert_eq!(frozen_bytes_before, fs::read(&frozen_wt_file).unwrap());
+
+        // 执行期间上游 papers/included.json 再次新增第 4 篇 p-4
+        let l3 = serde_json::to_string_pretty(&serde_json::json!([
+            { "id": "p-1", "title": "Keep 1", "decision": "included" },
+            { "id": "p-2", "title": "Abs 2", "decision": "included", "pdf": "papers/p-2.pdf" },
+            { "id": "p-3", "title": "New 3", "decision": "included", "pdf": "papers/p-3.pdf" },
+            { "id": "p-4", "title": "MidRun 4", "decision": "included", "pdf": "papers/p-4.pdf" }
+        ]))
+        .unwrap();
+        fs::write(proj.root.join("papers/included.json"), format!("{l3}\n")).unwrap();
+
+        // 只读查询：原冻结快照一字未变，且返回明确差异提示（3 篇 → 4 篇）
+        let drifted = read_followup_status_at(&proj.root, Some(&chain.rework_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&frozen_vault_file).unwrap(), frozen_bytes_before);
+        assert_eq!(fs::read(&frozen_wt_file).unwrap(), frozen_bytes_before);
+        assert!(drifted.steps[0].upstream_drift.detected);
+        assert_eq!(drifted.steps[0].upstream_drift.resolution, "pending_decision");
+        assert!(drifted.steps[0].upstream_drift.changes[0]
+            .diff_summary
+            .contains("3 篇 → 当前上游纳入 4 篇"));
+
+        // 用户先选「继续旧目标（keep_frozen）」：原快照保持 attempt-1 不变
+        let kept = resolve_followup_drift_at(
+            &proj.root,
+            &chain.rework_id,
+            "文献精读与笔记",
+            "keep_frozen",
+            None,
+        )
+        .unwrap();
+        assert_eq!(kept.steps[0].current_attempt, 1);
+        assert_eq!(kept.steps[0].upstream_drift.resolution, "keep_frozen");
+        assert_eq!(fs::read(&frozen_vault_file).unwrap(), frozen_bytes_before);
+
+        // 用户随后也可选择「按新版重开（restart_with_latest）」：attempt-1 历史原样保留，生成 attempt-2（4 篇）
+        let restarted = resolve_followup_drift_at(
+            &proj.root,
+            &chain.rework_id,
+            "文献精读与笔记",
+            "restart_with_latest",
+            Some(&proj.notes_wt.to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(restarted.steps[0].current_attempt, 2);
+        assert!(!restarted.steps[0].upstream_drift.detected);
+        assert_eq!(
+            fs::read(&frozen_vault_file).unwrap(),
+            frozen_bytes_before,
+            "attempt-1 原快照历史不得被覆盖"
+        );
+        let snap2 = restarted.steps[0].frozen_snapshot.as_ref().unwrap();
+        assert_eq!(
+            snap2
+                .files
+                .iter()
+                .find(|f| f.path == "papers/included.json")
+                .unwrap()
+                .included_count,
+            Some(4)
+        );
+
+        // 模拟第 1 项正式审阅采纳（写入验收账本 decided_at > started_at）→ 第 2 项「综述大纲」才变为 ready
+        let accept_notes = AcceptanceLogEntry {
+            kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+            goal_name: "lit-notes / ccode/lit-notes".into(),
+            decided_at: "2099-01-01T00:00:00Z".into(),
+            version_id: "3333333333333333333333333333333333333333".into(),
+            paths: vec!["notes/index.json".into()],
+            ..Default::default()
+        };
+        let mut log_raw = fs::read_to_string(proj.root.join(".ccode/acceptance-log.jsonl")).unwrap();
+        log_raw.push_str(&serde_json::to_string(&accept_notes).unwrap());
+        log_raw.push('\n');
+        fs::write(proj.root.join(".ccode/acceptance-log.jsonl"), log_raw).unwrap();
+
+        let after_notes_accept = read_followup_status_at(&proj.root, Some(&chain.rework_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_notes_accept.steps[0].status, "done");
+        assert_eq!(after_notes_accept.steps[1].status, "ready");
+        assert_eq!(
+            after_notes_accept.next_ready_step.as_deref(),
+            Some("综述大纲")
+        );
+
+        // 启动第 2 项（大纲检查）：若工作区里违规篡改了 manuscript/draft.md，确认检查结案必须被拒
+        start_followup_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述大纲",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap();
+        fs::write(
+            proj.outline_wt.join("manuscript/draft.md"),
+            "# Tampered full manuscript\n",
+        )
+        .unwrap();
+        let rogue_err = complete_check_only_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述大纲",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(rogue_err.contains("越权拒绝"));
+
+        // 恢复原稿并仅写出检查结果报告 outline-check.md → 审阅确认通过，整条链变为 done，项目根初稿一字未改
+        fs::write(
+            proj.outline_wt.join("manuscript/draft.md"),
+            "# Draft\n\nBody [@Keep1].\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.outline_wt.join("outline-check.md"),
+            "# 大纲检查结果\n- 3.1 节引用有效\n",
+        )
+        .unwrap();
+        let completed = complete_check_only_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述大纲",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(completed.chain_status, "done");
+        assert_eq!(completed.steps[1].status, "done");
+        assert_eq!(
+            fs::read_to_string(proj.root.join("manuscript/draft.md")).unwrap(),
+            "# Draft\n\nBody [@Keep1].\n"
+        );
+    }
+}

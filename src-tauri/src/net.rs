@@ -22,6 +22,8 @@ const POOL_CACHE_CAP: usize = 24;
 pub(crate) enum Route {
     /// API 网关直连优先（不主动套全局出网代理）
     Gateway,
+    /// 授权绑定的单次投递，不跟随重定向或协议级自动重试。
+    BoundedGateway,
     /// 优先挂载「设置 → 网络 → 出网代理」（含不走代理列表）
     Outbound,
     /// 与进程环境保持一致
@@ -156,7 +158,7 @@ pub(crate) fn client_custom(
         Route::Outbound => configured_outbound_proxy_pair()
             .map(|(p, np)| (Some(p), np))
             .unwrap_or((None, None)),
-        Route::Gateway | Route::ProcessEnv | Route::Loopback => (None, None),
+        Route::Gateway | Route::BoundedGateway | Route::ProcessEnv | Route::Loopback => (None, None),
     };
     get_or_build_client(ClientKey {
         route,
@@ -224,6 +226,11 @@ fn get_or_build_client(key: ClientKey) -> Result<reqwest::Client, String> {
                 p,
                 key.no_proxy.as_deref(),
             )?);
+        }
+        Route::BoundedGateway => {
+            builder = with_env_proxies(builder)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never());
         }
         Route::Outbound | Route::Gateway | Route::ProcessEnv => {
             builder = with_env_proxies(builder);

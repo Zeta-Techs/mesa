@@ -637,6 +637,30 @@ export interface SkillAdaptJob {
   opened: boolean;
 }
 
+export interface InboxProjectNavRequest {
+  projectRoot?: string | null;
+  workspaceId?: string | null;
+  focus: "overview" | "schedules" | "signoff";
+}
+
+let inboxProjectNavigator: ((req: InboxProjectNavRequest) => void) | null = null;
+
+export type DesktopAssistantRouter = (
+  path: string,
+  question?: string,
+  focus?: { title: string; detail: string; runId?: string | null } | null,
+) => void;
+
+let desktopAssistantRouter: DesktopAssistantRouter | null = null;
+
+export function registerDesktopAssistantRouter(fn: DesktopAssistantRouter): void {
+  desktopAssistantRouter = fn;
+}
+
+export function registerInboxProjectNavigator(fn: (req: InboxProjectNavRequest) => void): void {
+  inboxProjectNavigator = fn;
+}
+
 /** 收件箱条目动作统一派发（工作区页 strip 与 App 标题栏收件箱共用） */
 export function runInboxAction(item: InboxItem) {
   const s = useAppStore.getState();
@@ -708,30 +732,46 @@ export function runInboxAction(item: InboxItem) {
     s.setSkillAdaptOpenId(item.action.skillId);
     s.setPage("skills");
   } else if (item.action.type === "artifacts") {
-    s.setArtifactCheckReq(item.action.workspaceId);
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ workspaceId: item.action.workspaceId, focus: "signoff" });
+    } else {
+      s.setArtifactCheckReq(item.action.workspaceId);
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "project") {
-    s.setSelectProjectReq(item.action.projectRoot);
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: item.action.projectRoot, focus: "overview" });
+    } else {
+      s.setSelectProjectReq(item.action.projectRoot);
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "litWatch") {
     const act = item.action;
-    s.setSelectProjectReq(act.projectRoot);
-    s.setProjectFocusReq({
-      projectRoot: act.projectRoot,
-      focus: "lit",
-      token: Date.now(),
-    });
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: act.projectRoot, focus: "schedules" });
+    } else {
+      s.setSelectProjectReq(act.projectRoot);
+      s.setProjectFocusReq({
+        projectRoot: act.projectRoot,
+        focus: "lit",
+        token: Date.now(),
+      });
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "schedules") {
-    // 定时任务条目（自动暂停 / 其他巡检待评审之外的去处）：进项目「定时任务」页签
+    // 定时任务条目（自动暂停 / 其他巡检待评审之外的去处）：科研进概览定时区，编程/办公进定时页签
     const act = item.action;
-    s.setSelectProjectReq(act.projectRoot);
-    s.setProjectFocusReq({
-      projectRoot: act.projectRoot,
-      focus: "schedule",
-      token: Date.now(),
-    });
-    s.setPage("workspaces");
+    if (inboxProjectNavigator) {
+      inboxProjectNavigator({ projectRoot: act.projectRoot, focus: "schedules" });
+    } else {
+      s.setSelectProjectReq(act.projectRoot);
+      s.setProjectFocusReq({
+        projectRoot: act.projectRoot,
+        focus: "schedule",
+        token: Date.now(),
+      });
+      s.setPage("workspaces");
+    }
   } else if (item.action.type === "assistant") {
     s.openAssistant(item.action.projectRoot);
   } else if (item.action.type === "help") {
@@ -983,9 +1023,6 @@ interface AppState {
   /** 研讨结论「带回商量」（2026-11-11）：进那个项目、聚焦那一步，由步骤卡照「继续讨论」原路接回商量，
    *  text 放进聊天输入框、不发送（人改了再发）。StepFlow 认步骤名消费并清空 */
   discussCarryReq: { projectRoot: string; stepName: string; text: string; token: number } | null;
-  /** 主对话右栏「待确认文献 / 待获取全文」直达：跳到该步骤卡并直接打开对应大窗口（StepFlow 挂载时消费） */
-  stepListOpenReq: { projectRoot: string; stepName: string; list: "pending" | "paywall"; token: number } | null;
-  setStepListOpenReq: (req: AppState["stepListOpenReq"]) => void;
   setDiscussCarryReq: (req: { projectRoot: string; stepName: string; text: string; token: number } | null) => void;
   /** 商量任务书的对话里点「开始」（2026-11-12）：进那个项目、聚焦那一步，步骤卡照「开始」按钮打开开工确认。
    *  StepFlow 认步骤名消费并清空；这一步已经开工了就只聚焦，不另开 */
@@ -1079,9 +1116,11 @@ interface AppState {
     path: string;
     question?: string;
     focus?: { title: string; detail: string; runId?: string | null } | null;
+    readOnlyHistory?: boolean;
     nonce: number;
   } | null;
   openAssistant: (path: string, question?: string, focus?: { title: string; detail: string; runId?: string | null } | null) => void;
+  openAssistantHistory: (path: string) => void;
   /** 派活回音（2026-11-05）：还没看过的回音进收件箱「项目助手」；tick 每补一条回音加一，开着的面板据此重读记录 */
   assistantEchoes: InboxItem[];
   setAssistantEchoes: (items: InboxItem[]) => void;
@@ -1492,8 +1531,6 @@ export const useAppStore = create<AppState>((set, get) => {
   clearConsultReq: () => set({ consultReq: null }),
   discussCarryReq: null,
   setDiscussCarryReq: (req) => set({ discussCarryReq: req }),
-  stepListOpenReq: null,
-  setStepListOpenReq: (req) => set({ stepListOpenReq: req }),
   stepStartReq: null,
   setStepStartReq: (req) => set({ stepStartReq: req }),
   consultOpen: null,
@@ -1613,13 +1650,37 @@ export const useAppStore = create<AppState>((set, get) => {
   setProjectSettingsReq: (req) => set({ projectSettingsReq: req }),
   assistantReq: null,
   openAssistant: (path, question, focus) => {
-    // 对话文件夹（没请专家团）不出项目助手（附录 B）：请一个团进来才有
+    if (desktopAssistantRouter) {
+      safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
+      desktopAssistantRouter(path, question, focus ?? null);
+      return;
+    }
     if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
       toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
       return;
     }
     safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
-    set((st) => ({ assistantReq: { path, question, focus: focus ?? null, nonce: (st.assistantReq?.nonce ?? 0) + 1 }, dockFront: "assistant" }));
+    set((st) => ({
+      assistantReq: {
+        path,
+        question,
+        focus: focus ?? null,
+        readOnlyHistory: true,
+        nonce: (st.assistantReq?.nonce ?? 0) + 1,
+      },
+      dockFront: "assistant",
+    }));
+  },
+  openAssistantHistory: (path) => {
+    safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);
+    set((st) => ({
+      assistantReq: {
+        path,
+        readOnlyHistory: true,
+        nonce: (st.assistantReq?.nonce ?? 0) + 1,
+      },
+      dockFront: "assistant",
+    }));
   },
   closeAssistant: () => set({ assistantReq: null }),
   assistantEchoes: [],
@@ -1748,7 +1809,7 @@ export const useAppStore = create<AppState>((set, get) => {
   appUpdateError: null,
   appUpdateCheckedAt: null,
   checkAppUpdate: async () => {
-    if (import.meta.env.DEV) {
+    if (import.meta.env?.DEV) {
       if (isDevPreviewUpdate(get().appUpdate)) return;
       const prev = get().appUpdate;
       if (prev) prev.close().catch(() => {});

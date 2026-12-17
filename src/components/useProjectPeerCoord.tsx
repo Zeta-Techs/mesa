@@ -10,6 +10,10 @@ import {
 } from "../project-peer-coord";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
+import {
+  markUnifiedDeliveryOutcome,
+  type UnifiedMessageRecordDto,
+} from "../independent-review";
 
 interface TakenMailBatchDto {
   ids: string[];
@@ -83,6 +87,8 @@ export function useProjectPeerCoord({
 
   const [snapshot, setSnapshot] = useState<PeerCoordSnapshotDto | null>(null);
   const [wakeTick, setWakeTick] = useState(0);
+  const [undeliveredMails, setUndeliveredMails] = useState<UnifiedMessageRecordDto[]>([]);
+  const processedMailIdsRef = useRef<Set<string>>(new Set());
 
   // 记录每个标签已经向 AI 通报过的同伴 runId，避免每轮重复塞提示词
   const announcedPeersByTabRef = useRef<Map<string, Set<string>>>(new Map());
@@ -158,11 +164,74 @@ export function useProjectPeerCoord({
           runId: st.runId,
         }).catch(() => null);
         if (!got) continue;
-        const res = await action.sendMessage(got.text).catch((e) => ({ error: String(e) }));
+        // 统一送达去重：同一 messageId 不在项目传话侧重复投递
+        const freshIds = got.ids.filter((id) => !processedMailIdsRef.current.has(id));
+        if (freshIds.length === 0) continue;
+        for (const id of freshIds) processedMailIdsRef.current.add(id);
+
+        const currentAction = tabActionsRef.current.get(tabId);
+        if (!currentAction) {
+          for (const id of freshIds) processedMailIdsRef.current.delete(id);
+          await invoke("mail_requeue", { ids: freshIds }).catch(() => {});
+          continue;
+        }
+        const res = await currentAction
+          .sendMessage(got.text)
+          .catch((e) => ({ error: String(e) }));
+        const projRoot = resolveProjectRoot(st.cwd);
         if (res.error) {
-          await invoke("mail_requeue", { ids: got.ids }).catch(() => {});
-        } else if (got.peerSenders.length > 0) {
+          // 统一送达规则：送达失败明确显示「未送达」及原因，不静默循环重排，亦绝不改走协作桌通道重发
+          const reason = String(res.error);
+          const failedBatch: UnifiedMessageRecordDto[] = [];
+          for (const id of freshIds) {
+            const fallback: UnifiedMessageRecordDto = {
+              messageId: id,
+              projectRoot: projRoot,
+              fromSession: got.peerSenders[0] ?? "you",
+              fromLabel: got.peerSenders[0] ?? "项目同伴",
+              toSession: st.runId,
+              toTabId: tabId,
+              toRunId: st.runId,
+              toLabel: tabId,
+              channel: "project_mail",
+              status: "undelivered",
+              failureReason: reason,
+              textPreview: got.text.slice(0, 160),
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+            const rawRec = await markUnifiedDeliveryOutcome(
+              id,
+              "undelivered",
+              reason,
+              fallback,
+            ).catch(() => fallback);
+            failedBatch.push(rawRec && rawRec.messageId ? rawRec : fallback);
           }
+          setUndeliveredMails((prev) => [
+            ...failedBatch,
+            ...prev.filter((x) => !freshIds.includes(x.messageId)),
+          ]);
+          toast(`项目内传话未送达：${reason}`, "warning");
+        } else {
+          for (const id of freshIds) {
+            void markUnifiedDeliveryOutcome(id, "delivered", null, {
+              messageId: id,
+              projectRoot: projRoot,
+              fromSession: got.peerSenders[0] ?? "you",
+              fromLabel: got.peerSenders[0] ?? "项目同伴",
+              toSession: st.runId,
+              toTabId: tabId,
+              toRunId: st.runId,
+              toLabel: tabId,
+              channel: "project_mail",
+              status: "delivered",
+              textPreview: got.text.slice(0, 160),
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            }).catch(() => {});
+          }
+        }
       }
     } finally {
       mailBusyRef.current = false;
@@ -268,7 +337,13 @@ export function useProjectPeerCoord({
   }, [splitActive]);
 
 
+  const dismissUndeliveredMail = useCallback((messageId: string) => {
+    setUndeliveredMails((prev) => prev.filter((x) => x.messageId !== messageId));
+  }, []);
+
   return {
     wrapOutgoingPrompt,
+    undeliveredMails,
+    dismissUndeliveredMail,
   };
 }

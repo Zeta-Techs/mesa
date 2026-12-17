@@ -21,7 +21,8 @@ import { runAssistantAction } from "./assistant-actions";
 import { helpNotDismissed, optionAnswer } from "./help-requests";
 import { loadHelpDismissed } from "./inbox";
 import { askProjectAssistant, type AssistantTurn } from "./project-assistant-run";
-import { dispatchWorkOrder, resumeDispatchedGoal, type DispatchRecord } from "./assistant-dispatch";
+import { dispatchWorkOrder, resumeDispatchedGoal } from "./assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "./assistant-dispatch-claim";
 import { quickIntent } from "./im-route";
 import { guardClaims, localReply, resolveTurnParts } from "./project-assistant";
 import { briefWorking, deskOnlyNotes, petItemsFromBrief, petItemsFromDesk, type PetFeed, type PetItem, type PetOpen } from "./desk-pet";
@@ -104,22 +105,18 @@ async function askFromPet(a: PetAsk, progress: (text: string) => void): Promise<
     if (!last || !order || last.dispatched) {
       return { text: "现在没有还没派的单子。先说要做什么，起草好单子再派。", clarify: null, deskOnly: [] };
     }
-    const result = await dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null });
-    const record: DispatchRecord = {
-      at: new Date().toISOString(),
-      target: order.target,
-      step: order.step,
-      title: order.title,
-      mode: result.mode,
-      mailId: result.mailId ?? null,
-      taskId: result.taskId ?? null,
-      worktreePath: result.worktreePath ?? null,
-      note: result.note,
-      baseAhead: result.baseAhead ?? null,
-    };
-    await invoke("assistant_mark_dispatched", { projectRoot: project.path, turnAt: last.at, record }).catch(() => {});
-    useAppStore.getState().bumpAssistantEchoTick();
-    return { text: result.note, clarify: null, deskOnly: [] };
+    const outcome = await executeClaimedWorkOrderDispatch({
+      projectRoot: project.path,
+      turnAt: last.at,
+      source: "pet",
+      order,
+      runDispatch: () => dispatchWorkOrder({ order, projectPath: project.path, project, confirm: null }),
+    });
+    if (outcome.record || outcome.state === "dispatched") {
+      useAppStore.getState().bumpAssistantEchoTick();
+    }
+    if (!outcome.ok) throw new Error(outcome.message);
+    return { text: outcome.record?.note ?? outcome.message, clarify: null, deskOnly: [] };
   }
   if (quick === "resume") {
     const last = [...fullLog].reverse().find(

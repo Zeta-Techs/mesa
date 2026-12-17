@@ -1306,6 +1306,10 @@ fn pty_spawn_sync(
             command_args.push(sid.clone());
         }
     }
+    let claude_sys_append = if !reuse_key.as_deref().unwrap_or("").starts_with("login:") {
+        crate::agent_instructions::resolve_claude_native_system_for_pty(&agent_id, &profile, native, resume_session_id.is_some() || fork_session_id.is_some(), &expand_tilde(&cwd))?
+    } else { None };
+    let mut mcp_lease = crate::main_chat_actions::inject_for_pty_spawn(&agent_id, &cwd, reuse_key.as_deref(), acp_native, &mut command_args, &mut plan.env);
     // MCP 密钥（mcp-keys.json）：清单只留 ${VAR}，启动时注入给各家 MCP 客户端展开
     let mcp_env = crate::mcp::spawn_env_secrets();
     let registered_claim = if session_hint.is_none() {
@@ -1385,7 +1389,7 @@ fn pty_spawn_sync(
     // - ACP 协议暂不支持 CLI --fork-session：若以原生分叉启动（如 CodeBuddy / Grok），不走 ACP 避免丢上下文
     let acp_allowed = fork_session_id.is_none()
         && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
-    let native_plan = native
+    let mut native_plan = native
         .then(|| {
             crate::chat_channel::prepare_native(
                 &agent_id,
@@ -1398,17 +1402,13 @@ fn pty_spawn_sync(
                 acp_allowed,
             )
             .or_else(|| {
-                crate::chat_channel::prepare_claude_native(
-                    &agent_id,
-                    link_claim_id.as_deref(),
-                    &expand_tilde(&cwd),
-                    &binary_path,
-                    &command_args,
-                    profile.account_type != profiles::AccountType::Official,
-                )
+                crate::chat_channel::prepare_claude_native(&agent_id, link_claim_id.as_deref(), &expand_tilde(&cwd), &binary_path, &command_args, profile.account_type != profiles::AccountType::Official, claude_sys_append.as_deref())
             })
         })
         .flatten();
+    if let (Some((_, _, _, ref mut prep)), Some(srvs)) = (&mut native_plan, mcp_lease.take_acp_mcp_servers()) {
+        prep.set_acp_mcp_servers(srvs);
+    }
     let mut program = binary_path.clone();
     let mut prompt_dropped = plan.prompt_dropped;
     let native_runtime = native_plan.is_some();
@@ -1603,13 +1603,7 @@ fn pty_spawn_sync(
                     crate::sessions::release_session_claim_impl(&claim_id);
                 }
                 if let Some(id) = opened_id {
-                    let _ = crate::runs::close_run_with_result(
-                        &id,
-                        None,
-                        "failed",
-                        None,
-                        Some("PTY 启动失败"),
-                    );
+                    let _ = crate::runs::close_run_with_result(&id, None, "failed", None, Some("PTY 启动失败"));
                 }
                 return Err(error);
             }
@@ -1619,6 +1613,7 @@ fn pty_spawn_sync(
         }
         pty_id
     };
+    mcp_lease.bind_to_pty(&pty_id);
     if let Some(tab) = &image_tab {
         if let Some(entry) = manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&pty_id) {
             entry.origin_tab = Some(tab.clone());

@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import { build } from "esbuild";
+import {
+  NON_CREATABLE_BINARY_EXTS,
+  failedSourcePathsForRetry,
+  markdownTableToCsv,
+  summarizeMaterialSources,
+  tableToCsv,
+  validateCreatableTextFilename,
+  validateSaveAsFilename,
+} from "../src/file-material-ops.ts";
 
 /** 文件页交互链路：预览步进抢键口径（打字焦点放行）、Esc 关预览、
  *  右键菜单、最近视图。口径照抄 md-jump-ui.test.ts：esbuild 打包真组件 +
@@ -500,6 +510,492 @@ export const languages={register(){},setMonarchTokensProvider(){},getLanguages()
   });
   // 卸载触发的 unwatch/unlisten 清理是异步 promise：等它落定再还原全局，
   // 否则迟到的清理在 window 已删的裸环境里炸 unhandledRejection
+  await new Promise((r) => setTimeout(r, 20));
+  for (const [key, desc] of restore.reverse()) {
+    if (desc) Object.defineProperty(globalThis, key, desc);
+    else delete (globalThis as Record<string, unknown>)[key];
+  }
+});
+
+test("R07 跨端镜像与纯逻辑：伪二进制黑名单对齐、对话表格转 CSV、仅重试失败项与来源统计", () => {
+  const rustSrc = fs.readFileSync("src-tauri/src/fs_tree/material_ops.rs", "utf8");
+  const match = rustSrc.match(/NON_CREATABLE_BINARY_EXTS:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\];/);
+  assert.ok(match, "Rust material_ops.rs 应定义 NON_CREATABLE_BINARY_EXTS");
+  const rustExts = [...match![1].matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...NON_CREATABLE_BINARY_EXTS].sort(), [...rustExts].sort());
+
+  // 严禁伪二进制空白新建，允许 Markdown / CSV / SVG / BibTeX
+  assert.ok(validateCreatableTextFilename("draft.docx")?.includes(".docx"));
+  assert.ok(validateCreatableTextFilename("table.xlsx")?.includes(".xlsx"));
+  assert.ok(validateCreatableTextFilename("paper.pdf")?.includes(".pdf"));
+  assert.equal(validateCreatableTextFilename("notes.md"), null);
+  assert.equal(validateCreatableTextFilename("table-2.csv"), null);
+  assert.equal(validateCreatableTextFilename("diagram.svg"), null);
+
+  // 另存为：文本改写成二进制拒绝；原样同后缀二进制允许
+  assert.ok(validateSaveAsFilename("/p/notes.md", "notes.docx", true)?.includes(".docx"));
+  assert.ok(validateSaveAsFilename("/p/notes.md", "notes.docx", false)?.includes(".docx"));
+  assert.equal(validateSaveAsFilename("/ext/template.docx", "manuscript-v1.docx", false), null);
+
+  // 对话 HTML 表格与 Markdown 管道表格 -> RFC 4180 CSV
+  const fakeTable = {
+    rows: [
+      { cells: [{ textContent: "Paper" }, { textContent: "Catalyst, wt%" }, { textContent: "Note" }] },
+      { cells: [{ textContent: "Smith 2025" }, { textContent: "Co2B, 12%" }, { textContent: 'High "stability"' }] },
+    ],
+  };
+  assert.equal(
+    tableToCsv(fakeTable),
+    'Paper,"Catalyst, wt%",Note\nSmith 2025,"Co2B, 12%","High ""stability"""\n',
+  );
+  assert.equal(
+    markdownTableToCsv("| paper | overpotential_mv |\n| --- | ---: |\n| PaperA | 128 |\n| PaperB | 94 |"),
+    "paper,overpotential_mv\nPaperA,128\nPaperB,94\n",
+  );
+
+  // 批量导入回执仅提取 failed 源路径重试，跳过 copied / linked / skipped
+  const retry = failedSourcePathsForRetry({
+    mode: "copy",
+    succeededCount: 1,
+    skippedCount: 1,
+    failedCount: 1,
+    items: [
+      { sourcePath: "/ext/ok.pdf", name: "ok.pdf", status: "copied", targetPath: "/p/ok.pdf", size: 10, message: "ok" },
+      { sourcePath: "/ext/same.pdf", name: "same.pdf", status: "skipped_identical", targetPath: "/p/same.pdf", size: 10, message: "same" },
+      { sourcePath: "/ext/fail.pdf", name: "fail.pdf", status: "failed", targetPath: null, size: 0, message: "offline" },
+    ],
+  });
+  assert.deepEqual(retry, ["/ext/fail.pdf"]);
+
+  const stats = summarizeMaterialSources(2, [
+    { exists: true, isZotero: true },
+    { exists: false, isZotero: false },
+  ]);
+  assert.deepEqual(stats, {
+    localCount: 2,
+    linkedCount: 2,
+    healthyLinkedCount: 1,
+    brokenLinkedCount: 1,
+    zoteroLinkedCount: 1,
+  });
+});
+
+test("R07 右栏 FileTree 验收（V07A / V07B）：从对话创建 Markdown 和 CSV、引用与复制重开一致、单次附带、断链解除与仅重试失败项", async () => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export {createElement, act} from 'react';
+        export {createRoot} from 'react-dom/client';
+        export {default as FileTree} from './src/components/FileTree';
+        export {requestRightPaneCreateFile} from './src/file-material-ops';
+      `,
+      resolveDir: process.cwd(),
+      loader: "tsx",
+    },
+    loader: { ".css": "empty" },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom/client", "react/jsx-runtime"],
+  });
+
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "http://localhost",
+    pretendToBeVisual: true,
+  });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  (dom.window.HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView = () => {};
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    CSS: dom.window.CSS,
+    requestAnimationFrame: (fn: () => void) => {
+      fn();
+      return 0;
+    },
+    cancelAnimationFrame: () => {},
+    getComputedStyle: () => ({ getPropertyValue: () => "", fontSize: "14px" }),
+    self: dom.window,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  // 虚拟磁盘：分别追踪项目本地文件、project.toml 外链记录与外部原件字节（核对取消/解除引用零改动原件）
+  const localFiles = new Map<string, string>();
+  const externalOriginals = new Map<string, string>([
+    ["/ext/paper-a.pdf", "%PDF-1.7-paper-a-original"],
+    ["/ext/paper-b.pdf", "%PDF-1.7-paper-b-original"],
+    ["/ext/once-only.csv", "col1,col2\n1,2\n"],
+    ["/ext/broken-paper.pdf", "%PDF-1.7-moved-away"],
+  ]);
+  const linkedResources = new Map<string, { path: string; name: string; exists: boolean; brokenReason: string | null }>();
+  let nextPickedFiles: string[] = [];
+  let failPathOnce: string | null = null;
+  const executeCalls: Array<{ mode: string; paths: string[] }> = [];
+  const attachedOnceBatches: string[][] = [];
+  const openedFiles: string[] = [];
+
+  Object.assign(dom.window, {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      invoke: async (command: string, payload: Record<string, unknown>) => {
+        if (command === "path_context") return { kind: "main", workspaceName: null, branch: null };
+        if (command === "git_status_map") return {};
+        if (command === "watch_dir") return "w-r07";
+        if (command === "unwatch_dir") return null;
+        if (command === "existing_files") return [`${ROOT}/papers/to-fetch.md`];
+        if (command === "list_dir") {
+          const dir = String(payload?.path);
+          if (dir === ROOT) {
+            return [...localFiles.keys()].map((p) => ({
+              name: p.split("/").pop()!,
+              path: p,
+              isDir: false,
+              size: localFiles.get(p)!.length,
+              modified: "2026-12-16T10:00:00Z",
+            }));
+          }
+          return [];
+        }
+        if (command === "fs_inspect_external_links") {
+          return [...linkedResources.values()].map((item) => ({
+            path: item.path,
+            name: item.name,
+            title: item.name,
+            kind: "paper",
+            isZotero: false,
+            exists: item.exists,
+            size: item.exists ? 128 : 0,
+            modified: "2026-12-16T10:00:00Z",
+            brokenReason: item.brokenReason,
+          }));
+        }
+        if (command === "fs_create_file_with_content") {
+          const name = String(payload?.name);
+          const content = String(payload?.content ?? "");
+          const policy = String(payload?.conflictPolicy ?? "reject");
+          let dst = `${ROOT}/${name}`;
+          if (localFiles.has(dst)) {
+            if (policy === "reject") throw new Error(`已存在同名文件或目录「${name}」`);
+            if (policy === "keep_both") {
+              const dot = name.lastIndexOf(".");
+              dst = `${ROOT}/${name.slice(0, dot)} (1)${name.slice(dot)}`;
+            }
+          }
+          localFiles.set(dst, content);
+          return dst;
+        }
+        if (command === "pick_attachment_files") {
+          return [...nextPickedFiles];
+        }
+        if (command === "fs_inspect_import_sources") {
+          const paths = (payload?.paths as string[]) ?? [];
+          return paths.map((sp) => {
+            const name = sp.split("/").pop()!;
+            const dst = `${ROOT}/${name}`;
+            return {
+              sourcePath: sp,
+              name,
+              exists: externalOriginals.has(sp),
+              isDir: false,
+              size: externalOriginals.get(sp)?.length ?? 0,
+              destPath: dst,
+              conflictKind: localFiles.has(dst) ? "different_content" : "none",
+              alreadyLinked: linkedResources.has(sp),
+              suggestedResourceKind: "paper",
+              error: null,
+            };
+          });
+        }
+        if (command === "fs_execute_material_import") {
+          const paths = (payload?.paths as string[]) ?? [];
+          const mode = String(payload?.mode);
+          executeCalls.push({ mode, paths: [...paths] });
+          const items = paths.map((sp) => {
+            const name = sp.split("/").pop()!;
+            if (failPathOnce === sp) {
+              failPathOnce = null;
+              return {
+                sourcePath: sp,
+                name,
+                status: "failed",
+                targetPath: null,
+                size: 0,
+                message: "模拟磁盘暂时繁忙",
+              };
+            }
+            if (mode === "link") {
+              linkedResources.set(sp, { path: sp, name, exists: true, brokenReason: null });
+              return {
+                sourcePath: sp,
+                name,
+                status: "linked",
+                targetPath: sp,
+                size: externalOriginals.get(sp)?.length ?? 0,
+                message: "已登记为只读引用",
+              };
+            }
+            const dst = `${ROOT}/${name}`;
+            localFiles.set(dst, externalOriginals.get(sp) ?? "");
+            return {
+              sourcePath: sp,
+              name,
+              status: "copied",
+              targetPath: dst,
+              size: externalOriginals.get(sp)?.length ?? 0,
+              message: "已复制进项目",
+            };
+          });
+          return {
+            mode,
+            items,
+            succeededCount: items.filter((i) => i.status === "copied" || i.status === "linked").length,
+            skippedCount: 0,
+            failedCount: items.filter((i) => i.status === "failed").length,
+          };
+        }
+        if (command === "project_unlink_resource") {
+          const rp = String(payload?.resourcePath);
+          linkedResources.delete(rp);
+          return true;
+        }
+        return null;
+      },
+      transformCallback: () => 1,
+      unregisterListener: async () => {},
+    },
+  });
+
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    mod,
+    mod.exports,
+  );
+  const { createElement: h, act, createRoot, FileTree, requestRightPaneCreateFile } = mod.exports;
+
+  const setInputValue = (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
+    const proto =
+      el instanceof dom.window.HTMLTextAreaElement
+        ? dom.window.HTMLTextAreaElement.prototype
+        : dom.window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    setter?.call(el, val);
+    el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  };
+
+  const host = dom.window.document.getElementById("root")!;
+  let root = createRoot(host);
+  const renderTree = async (refreshKey = 0) => {
+    await act(async () => {
+      root.render(
+        h(FileTree, {
+          cwd: ROOT,
+          showHidden: false,
+          refreshKey,
+          watchActive: true,
+          onOpenFile: (p: string) => openedFiles.push(p),
+          onOpenTerminal: () => {},
+          onAttachToChat: (paths: string[]) => attachedOnceBatches.push(paths),
+        }),
+      );
+    });
+  };
+  await renderTree(0);
+  const body = dom.window.document.body;
+
+  // 1. V07A：从对话发起创建 Markdown 与 CSV；同时 V07B 拦截伪造 .docx 二进制文件名
+  await act(async () => {
+    requestRightPaneCreateFile({
+      format: "md",
+      suggestedName: "summary.md",
+      initialContent: "# 对话总结\n\n要点一\n",
+      sourceLabel: "对话选区",
+    });
+  });
+  assert.ok(body.textContent!.includes("从对话选区创建文件"));
+
+  // V07B：改为 fake.docx 时即时显示二进制拦截错误且创建按钮禁用
+  const nameInput = body.querySelector<HTMLInputElement>("#r07-material-name-input")!;
+  await act(async () => {
+    setInputValue(nameInput, "fake.docx");
+  });
+  assert.ok(body.textContent!.includes("不能直接创建空白或纯文本伪装的 .docx 二进制文件"));
+  const createConfirmBtn = [...body.querySelectorAll("button")].find((b) =>
+    b.textContent!.includes("创建并打开"),
+  )!;
+  assert.equal(createConfirmBtn.disabled, true);
+  assert.equal(localFiles.has(`${ROOT}/fake.docx`), false);
+
+  // 改回合法 summary.md 并确认创建
+  await act(async () => {
+    setInputValue(nameInput, "summary.md");
+  });
+  assert.equal(createConfirmBtn.disabled, false);
+  await act(async () => {
+    createConfirmBtn.click();
+  });
+  assert.equal(localFiles.get(`${ROOT}/summary.md`), "# 对话总结\n\n要点一\n");
+  assert.equal(openedFiles[openedFiles.length - 1], `${ROOT}/summary.md`);
+
+  // 从对话表格创建 CSV
+  await act(async () => {
+    requestRightPaneCreateFile({
+      format: "csv",
+      suggestedName: "table-2.csv",
+      initialContent: "catalyst,overpotential_mv\nCo2B,128\n",
+      sourceLabel: "对话表格",
+    });
+  });
+  const createCsvBtn = [...body.querySelectorAll("button")].find((b) =>
+    b.textContent!.includes("创建并打开"),
+  )!;
+  await act(async () => {
+    createCsvBtn.click();
+  });
+  assert.equal(localFiles.get(`${ROOT}/table-2.csv`), "catalyst,overpotential_mv\nCo2B,128\n");
+
+  // 2. V07A & V07B：引用一篇文献（paper-a.pdf），复制另一篇（paper-b.pdf，首轮模拟失败后点「仅重试失败项」），单次附带第三份
+  const importBtn = body.querySelector<HTMLButtonElement>('[aria-label="导入资料"]')!;
+  nextPickedFiles = ["/ext/once-only.csv"];
+  await act(async () => {
+    importBtn.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("选择文件…"))!.click();
+  });
+  // 切换为「只用于本次提问」：零落盘、零引用，仅入草稿附件
+  await act(async () => {
+    [...body.querySelectorAll('[role="radio"]')].find((b) => b.textContent!.includes("只用于本次提问"))!.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("加入本次提问草稿"))!.click();
+  });
+  assert.deepEqual(attachedOnceBatches, [["/ext/once-only.csv"]]);
+  assert.equal(localFiles.has(`${ROOT}/once-only.csv`), false);
+  assert.equal(linkedResources.has("/ext/once-only.csv"), false);
+
+  // 引用原位置 paper-a.pdf
+  nextPickedFiles = ["/ext/paper-a.pdf"];
+  await act(async () => {
+    importBtn.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("选择文件…"))!.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll('[role="radio"]')].find((b) => b.textContent!.includes("引用原位置"))!.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("确认登记只读引用"))!.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.trim() === "完成")!.click();
+  });
+  assert.equal(linkedResources.has("/ext/paper-a.pdf"), true);
+  assert.equal(localFiles.has(`${ROOT}/paper-a.pdf`), false);
+
+  // 批量复制进项目（含 1 项已存在或成功 + 1 项模拟失败 -> 验证「仅重试失败项」只重跑失败项）
+  localFiles.set(`${ROOT}/preexisting.txt`, "keep");
+  nextPickedFiles = ["/ext/once-only.csv", "/ext/paper-b.pdf"];
+  failPathOnce = "/ext/paper-b.pdf";
+  await act(async () => {
+    importBtn.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("选择文件…"))!.click();
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.includes("确认复制进项目"))!.click();
+  });
+  assert.ok(body.textContent!.includes("成功 1 项"));
+  assert.ok(body.textContent!.includes("失败 1 项"));
+  const retryFailedBtn = [...body.querySelectorAll("button")].find((b) =>
+    b.textContent!.includes("仅重试失败项（1）"),
+  )!;
+  assert.ok(retryFailedBtn, "部分导入失败应提供仅重试失败项按钮");
+  await act(async () => {
+    retryFailedBtn.click();
+  });
+  // 最后一次批量调用只包含失败的 paper-b.pdf，绝不重复复制 once-only.csv
+  assert.deepEqual(executeCalls[executeCalls.length - 1], {
+    mode: "copy",
+    paths: ["/ext/paper-b.pdf"],
+  });
+  await act(async () => {
+    [...body.querySelectorAll("button")].find((b) => b.textContent!.trim() === "完成")!.click();
+  });
+
+  // 3. 模拟加入一条断开的外链，卸载并重开组件：验证本地文件与外部引用来源及计数一致，解除引用不改原件
+  linkedResources.set("/ext/broken-paper.pdf", {
+    path: "/ext/broken-paper.pdf",
+    name: "broken-paper.pdf",
+    exists: false,
+    brokenReason: "原文件不存在、已被移走或所在磁盘离线",
+  });
+
+  await act(async () => {
+    root.unmount();
+  });
+  root = createRoot(host);
+  await renderTree(1);
+
+  assert.ok(body.textContent!.includes("summary.md"));
+  assert.ok(body.textContent!.includes("table-2.csv"));
+  assert.ok(body.textContent!.includes("paper-b.pdf"));
+  assert.ok(body.textContent!.includes("引用 2"), "重开后外部引用计数一致");
+  assert.ok(body.textContent!.includes("1 断开"), "断开的外链明确提示数量");
+
+  // 展开外部引用分组并解除 broken-paper.pdf 的引用 -> 原件字典毫发无损
+  const extGroupBtn = [...body.querySelectorAll("button")].find((b) =>
+    b.textContent!.includes("关联的外部文件"),
+  )!;
+  await act(async () => {
+    extGroupBtn.click();
+  });
+  assert.ok(body.textContent!.includes("paper-a.pdf"));
+  assert.ok(body.textContent!.includes("外链断开"));
+
+  const brokenRow = body.querySelector<HTMLButtonElement>('[data-file-path="/ext/broken-paper.pdf"]')!;
+  await act(async () => {
+    brokenRow.dispatchEvent(
+      new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  assert.ok(body.textContent!.includes("重新定位原文件…"));
+  const unlinkBtn = [...body.querySelectorAll("button")].find((b) =>
+    b.textContent!.includes("解除引用（保留原文件）"),
+  )!;
+  await act(async () => {
+    unlinkBtn.click();
+  });
+  assert.equal(linkedResources.has("/ext/broken-paper.pdf"), false);
+  assert.equal(linkedResources.has("/ext/paper-a.pdf"), true);
+  assert.equal(
+    externalOriginals.get("/ext/broken-paper.pdf"),
+    "%PDF-1.7-moved-away",
+    "解除引用绝不能修改原件",
+  );
+  assert.equal(
+    externalOriginals.get("/ext/paper-a.pdf"),
+    "%PDF-1.7-paper-a-original",
+    "外部只读引用原件保持原样",
+  );
+
+  await act(async () => {
+    root.unmount();
+  });
   await new Promise((r) => setTimeout(r, 20));
   for (const [key, desc] of restore.reverse()) {
     if (desc) Object.defineProperty(globalThis, key, desc);

@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import { PAGE_HOTKEY_DEFS } from "../src/hotkeys.ts";
 import {
+  focusSettingControlInContainer,
+  formatSettingTargetReq,
+  parseSettingTargetReq,
+  SETTING_CONTROLS_INDEX,
   SETTINGS_SEARCH_INDEX,
   resolveSettingSection,
+  searchSettingControls,
   searchSettings,
 } from "../src/settings-search.ts";
 
@@ -126,4 +133,94 @@ test("每档都有别名，且没有空别名", () => {
       assert.ok(a.trim(), `${entry.id} 里有空别名`);
     }
   }
+});
+
+test("R29 / M14 & V29A：SettingsPage 及全部 Settings 子组件的可见静态与动态标题 100% 可原名搜到并直达控件", () => {
+  const compDir = new URL("../src/components/", import.meta.url);
+  const compFiles = readdirSync(compDir)
+    .filter((name) => name.startsWith("Settings") && name.endsWith(".tsx"))
+    .map((name) => new URL(`../src/components/${name}`, import.meta.url));
+  const files = [new URL("../src/pages/SettingsPage.tsx", import.meta.url), ...compFiles];
+
+  const staticTitles = new Set<string>();
+  for (const fileUrl of files) {
+    const src = readFileSync(fileUrl, "utf8");
+    for (const m of src.matchAll(
+      /<(?:Row|CardRow)\s+[^>]*?\blabel="([^"]+)"|<Card\s+[^>]*?\btitle="([^"]+)"/g,
+    )) {
+      const title = (m[1] ?? m[2] ?? "").trim();
+      if (title) staticTitles.add(title);
+    }
+  }
+  assert.ok(staticTitles.size >= 70, `提取到的静态设置标题过少（${staticTitles.size}），请核查正则`);
+
+  const dynamicTitles = PAGE_HOTKEY_DEFS.map((p) => p.label);
+  for (const title of [...staticTitles, ...dynamicTitles]) {
+    const secHits = searchSettings(title);
+    assert.ok(secHits.length > 0, `设置原名「${title}」在 searchSettings 中返回空`);
+    const ctrlHits = searchSettingControls(title, { isDev: true });
+    assert.ok(ctrlHits.length > 0, `设置原名「${title}」在 searchSettingControls 中缺少控件级条目`);
+    assert.equal(ctrlHits[0]?.title, title, `搜原名「${title}」首条未精确命中自身（得到 ${ctrlHits[0]?.title}）`);
+    assert.ok(ctrlHits[0]?.pathLabel.includes("→"), `控件「${title}」缺少展示路径`);
+  }
+
+  // 控件 ID 必须全局唯一
+  const ids = SETTING_CONTROLS_INDEX.map((c) => c.id);
+  const dupes = ids.filter((id, idx) => ids.indexOf(id) !== idx);
+  assert.deepEqual(dupes, [], `SETTING_CONTROLS_INDEX 存在重复 id：${dupes.join(", ")}`);
+});
+
+test("R29 / M14 & V29A：T19 合并/收归旧入口别名与平台条件过滤映射唯一目标控件", () => {
+  assert.deepEqual(parseSettingTargetReq("update"), {
+    sectionId: "about",
+    controlTitle: "检查更新",
+  });
+  assert.deepEqual(parseSettingTargetReq("assistant"), {
+    sectionId: "hotkeys",
+    controlTitle: "项目助手",
+  });
+  assert.deepEqual(parseSettingTargetReq("expert-teams"), {
+    sectionId: "hotkeys",
+    controlTitle: "专家团",
+  });
+  const encoded = formatSettingTargetReq("appearance", "侧栏 / 顶栏透明度");
+  assert.equal(resolveSettingSection(encoded), "appearance");
+  assert.deepEqual(parseSettingTargetReq(encoded), {
+    sectionId: "appearance",
+    controlTitle: "侧栏 / 顶栏透明度",
+  });
+
+  // T19 旧称谓搜控件可直达新归宿
+  assert.equal(searchSettingControls("项目助手面板")[0]?.id, "hotkeys:assistant");
+  assert.equal(searchSettingControls("发起研讨")[0]?.id, "hotkeys:page:workbench");
+
+  // 平台与开发态条件过滤：Windows 下隐藏 macOS 专属 brew 镜像，生产态隐藏开发预览项
+  const winProd = searchSettingControls("brew 镜像", { platform: "windows", isDev: false });
+  assert.equal(winProd.length, 0);
+  const macProd = searchSettingControls("brew 镜像", { platform: "macos", isDev: false });
+  assert.equal(macProd[0]?.id, "network:brew-mirror");
+  assert.equal(searchSettingControls("预览可更新状态", { isDev: false }).length, 0);
+});
+
+test("R29 / M14 & V29B：focusSettingControlInContainer 自动展开折叠块并聚焦具体交互控件", () => {
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <div id="settings-content">
+      <details id="adv-fold">
+        <summary>高级设置</summary>
+        <div data-setting-control="侧栏 / 顶栏透明度">
+          <span>侧栏 / 顶栏透明度</span>
+          <button id="hidden-reset" aria-hidden="true" tabindex="-1">恢复</button>
+          <input id="opacity-slider" type="range" value="85" />
+        </div>
+      </details>
+    </div>
+  </body></html>`);
+  const container = dom.window.document.getElementById("settings-content")!;
+  const details = dom.window.document.getElementById("adv-fold") as HTMLDetailsElement;
+  assert.equal(details.open, false);
+
+  const focused = focusSettingControlInContainer(container, "侧栏 / 顶栏透明度");
+  assert.equal(details.open, true, "折叠的 details 应自动展开");
+  assert.equal(focused?.id, "opacity-slider", "应跳过 aria-hidden 占位按钮并聚焦真实控件");
+  assert.equal(dom.window.document.activeElement?.id, "opacity-slider");
 });

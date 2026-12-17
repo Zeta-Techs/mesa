@@ -84,11 +84,22 @@ export const FIXED_HOTKEYS: readonly { label: string; mac: string; other: string
  */
 export function hotkeyClashes(
   bindings: readonly { id: string; label: string; combo: string }[],
+  opts?: { isMac?: boolean; includeFixed?: boolean },
 ): Map<string, string> {
   const out = new Map<string, string>();
-  for (const b of bindings) {
-    if (!b.combo) continue;
-    const other = bindings.find((x) => x.id !== b.id && x.combo === b.combo);
+  const fixed = opts?.includeFixed ? getReservedFixedBindings(opts.isMac ?? IS_MAC) : [];
+  const normalized = bindings.map((b) => ({
+    ...b,
+    canon: canonicalCombo(b.combo),
+  }));
+  for (const b of normalized) {
+    if (!b.canon) continue;
+    const fixedHit = fixed.find((f) => f.combo === b.canon);
+    if (fixedHit) {
+      out.set(b.id, fixedHit.label);
+      continue;
+    }
+    const other = normalized.find((x) => x.id !== b.id && x.canon === b.canon);
     if (other) out.set(b.id, other.label);
   }
   return out;
@@ -101,18 +112,84 @@ export interface Combo {
   key: string;
 }
 
-/** 从键盘事件提取组合；纯修饰键（只按了 ⌘/Shift 等）或完全无修饰键时返回 null */
+const LEGACY_NUMPAD_KEYS: Record<string, string> = {
+  add: "+",
+  subtract: "-",
+  multiply: "*",
+  divide: "/",
+  decimal: ".",
+};
+
+function normalizeEventKey(rawKey: string): string {
+  const k = rawKey.toLowerCase();
+  return LEGACY_NUMPAD_KEYS[k] ?? k;
+}
+
+/**
+ * 解析已存组合串（支持可逆的 `plus` 键名，同时向后兼容历史遗留的末尾 `++` 写法）。
+ */
+export function parseCombo(combo: string): Combo | null {
+  if (!combo) return null;
+  const s = combo.trim().toLowerCase();
+  if (!s) return null;
+
+  let modTokens: string[];
+  let key: string;
+  if (s.endsWith("++") && s.length > 2) {
+    modTokens = s.slice(0, -2).split("+").filter(Boolean);
+    key = "+";
+  } else {
+    const parts = s.split("+");
+    if (parts.length < 2) return null;
+    modTokens = parts.slice(0, -1);
+    const rawKey = parts[parts.length - 1];
+    if (!rawKey) return null;
+    key = rawKey === "plus" ? "+" : normalizeEventKey(rawKey);
+  }
+
+  let mod = false;
+  let shift = false;
+  let alt = false;
+  for (const tok of modTokens) {
+    if (tok === "mod") mod = true;
+    else if (tok === "shift") shift = true;
+    else if (tok === "alt") alt = true;
+    else return null;
+  }
+  if (!mod && !alt) return null;
+  if (["meta", "control", "shift", "alt"].includes(key)) return null;
+  return { mod, shift, alt, key };
+}
+
+/** 归一化组合串（空串或非法组合返回 ""） */
+export function canonicalCombo(combo: string | null | undefined): string {
+  if (!combo) return "";
+  const parsed = parseCombo(combo);
+  return parsed ? comboToString(parsed) : "";
+}
+
+/** 从键盘事件提取组合；输入法组词中、纯修饰键（只按了 ⌘/Shift 等）或完全无修饰键时返回 null */
 export function comboFromEvent(e: {
   metaKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
   key: string;
+  isComposing?: boolean;
+  keyCode?: number;
 }): string | null {
+  if (e.isComposing || e.keyCode === 229) return null;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod && !e.altKey) return null; // 全局快捷键必须至少带 mod 或 alt，防普通输入被吞
-  const key = e.key.toLowerCase();
-  if (["meta", "control", "shift", "alt"].includes(key)) return null;
+  const rawLower = e.key.toLowerCase();
+  if (
+    ["meta", "control", "shift", "alt", "process", "dead", "unidentified", "compose"].includes(
+      rawLower,
+    )
+  ) {
+    return null;
+  }
+  const key = normalizeEventKey(e.key);
   return comboToString({ mod, shift: e.shiftKey, alt: e.altKey, key });
 }
 
@@ -121,44 +198,95 @@ export function comboToString(c: Combo): string {
   if (c.mod) parts.push("mod");
   if (c.shift) parts.push("shift");
   if (c.alt) parts.push("alt");
-  parts.push(c.key);
+  const normalizedKey = normalizeEventKey(c.key);
+  parts.push(normalizedKey === "+" ? "plus" : normalizedKey);
   return parts.join("+");
 }
 
-/** 事件是否命中组合串；combo 为空串（禁用）时永不命中 */
+/** 事件是否命中组合串；输入法组词中或 combo 为空串（禁用）时永不命中 */
 export function eventMatchesCombo(
-  e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; key: string },
+  e: {
+    metaKey: boolean;
+    ctrlKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+    key: string;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
   combo: string,
 ): boolean {
-  if (!combo) return false;
-  const parts = combo.toLowerCase().split("+");
-  const key = parts[parts.length - 1];
-  const needMod = parts.includes("mod");
-  const needShift = parts.includes("shift");
-  const needAlt = parts.includes("alt");
+  if (!combo || e.isComposing || e.keyCode === 229) return false;
+  const parsed = parseCombo(combo);
+  if (!parsed) return false;
   return (
-    (e.metaKey || e.ctrlKey) === needMod &&
-    e.shiftKey === needShift &&
-    e.altKey === needAlt &&
-    e.key.toLowerCase() === key
+    (e.metaKey || e.ctrlKey) === parsed.mod &&
+    e.shiftKey === parsed.shift &&
+    e.altKey === parsed.alt &&
+    normalizeEventKey(e.key) === parsed.key
   );
 }
 
+/** 全局优先接管的固定快捷键冲突表（录制器与全局运行器同源，禁止录成录了也触发不了的空头绑定） */
+export function getReservedFixedBindings(
+  isMac: boolean,
+): readonly { id: string; label: string; combo: string }[] {
+  return [
+    { id: "fixed:settings", label: "打开设置", combo: "mod+," },
+    { id: "fixed:zoom-in-eq", label: "界面放大缩小", combo: "mod+=" },
+    { id: "fixed:zoom-in-shift-eq", label: "界面放大缩小", combo: "mod+shift+=" },
+    { id: "fixed:zoom-in-plus", label: "界面放大缩小", combo: "mod+plus" },
+    { id: "fixed:zoom-in-shift-plus", label: "界面放大缩小", combo: "mod+shift+plus" },
+    { id: "fixed:zoom-out", label: "界面放大缩小", combo: "mod+-" },
+    { id: "fixed:zoom-out-shift", label: "界面放大缩小", combo: "mod+shift+_" },
+    { id: "fixed:zoom-out-shift-minus", label: "界面放大缩小", combo: "mod+shift+-" },
+    { id: "fixed:find", label: "当前内容查找", combo: "mod+f" },
+    { id: "fixed:reader-mode", label: "阅读 / 编辑切换", combo: READER_MODE_HOTKEY },
+    { id: "fixed:close-chat", label: "关掉这段对话", combo: closeChatCombo(isMac) },
+    ...(isMac
+      ? [
+          { id: "fixed:close-window", label: "关闭窗口", combo: "mod+shift+w" },
+          { id: "fixed:nav-back", label: "后退", combo: "mod+[" },
+          { id: "fixed:nav-forward", label: "前进", combo: "mod+]" },
+        ]
+      : [
+          { id: "fixed:nav-back", label: "后退", combo: "alt+arrowleft" },
+          { id: "fixed:nav-forward", label: "前进", combo: "alt+arrowright" },
+        ]),
+  ];
+}
+
 /** 快捷键录制态的按键决议（SettingsPage HotkeyCapture 用；与 DOM 解耦可单测）：
- *  Esc 取消；纯修饰键/无修饰键忽略（继续等待）；与任一在用的其他绑定冲突则拒绝；其余保存 */
+ *  输入法组词期间忽略；Esc 取消；纯修饰键/无修饰键忽略；与全局固定键或任一在用绑定冲突则拒绝；其余保存 */
 export function captureDecision(
-  e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; key: string },
+  e: {
+    metaKey: boolean;
+    ctrlKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+    key: string;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
   conflictsWith: readonly string[],
+  opts?: { isMac?: boolean },
 ):
   | { action: "cancel" }
   | { action: "save"; combo: string }
   | { action: "conflict"; combo: string }
   | { action: "ignore" } {
+  if (e.isComposing || e.keyCode === 229) return { action: "ignore" };
   if (e.key === "Escape") return { action: "cancel" };
   const combo = comboFromEvent(e);
   if (!combo) return { action: "ignore" };
-  // 冲突方为禁用（空串）时不判冲突
-  if (conflictsWith.some((c) => c && c === combo)) {
+  const reserved = getReservedFixedBindings(opts?.isMac ?? IS_MAC);
+  if (
+    reserved.some((r) => r.combo === combo) ||
+    conflictsWith.some((c) => {
+      const canon = canonicalCombo(c);
+      return Boolean(canon) && canon === combo;
+    })
+  ) {
     return { action: "conflict", combo };
   }
   return { action: "save", combo };
@@ -176,15 +304,42 @@ export const IS_WINDOWS =
 /** 组合串 → 展示标签（mod+k → ⌘K；非 mac 显示 Ctrl+K） */
 export function comboLabel(combo: string): string {
   if (!combo) return "已禁用";
-  const parts = combo.toLowerCase().split("+");
-  const key = parts[parts.length - 1];
+  const parsed = parseCombo(combo);
+  if (!parsed) return "已禁用";
   const mods: string[] = [];
-  if (parts.includes("mod")) mods.push(IS_MAC ? "⌘" : "Ctrl+");
-  if (parts.includes("shift")) mods.push(IS_MAC ? "⇧" : "Shift+");
-  if (parts.includes("alt")) mods.push(IS_MAC ? "⌥" : "Alt+");
+  if (parsed.mod) mods.push(IS_MAC ? "⌘" : "Ctrl+");
+  if (parsed.shift) mods.push(IS_MAC ? "⇧" : "Shift+");
+  if (parsed.alt) mods.push(IS_MAC ? "⌥" : "Alt+");
+  const key = parsed.key;
   const keyLabel =
-    key === "\\" ? "\\" : key.length === 1 ? key.toUpperCase() : key;
+    key === "\\" ? "\\" : key === "+" ? "+" : key.length === 1 ? key.toUpperCase() : key;
   return mods.join("") + keyLabel;
+}
+
+/**
+ * 计算当前真正生效的自定义快捷键映射（按 App.tsx 实际监听优先级扣掉固定键遮蔽与同组合后续被遮蔽项），
+ * 供命令面板、顶栏提示与设置页统一展示（M15：已禁用或被抢先拦截的绑定不再对外冒充生效）。
+ */
+export function resolveEffectiveHotkeys(
+  bindings: readonly { id: string; combo: string; enabled?: boolean }[],
+  isMac = IS_MAC,
+): Map<string, string> {
+  const claimed = new Set<string>(getReservedFixedBindings(isMac).map((f) => f.combo));
+  const effective = new Map<string, string>();
+  for (const b of bindings) {
+    if (b.enabled === false) {
+      effective.set(b.id, "");
+      continue;
+    }
+    const canon = canonicalCombo(b.combo);
+    if (!canon || claimed.has(canon)) {
+      effective.set(b.id, "");
+      continue;
+    }
+    claimed.add(canon);
+    effective.set(b.id, canon);
+  }
+  return effective;
 }
 
 /** 阅读区笔记栏「阅读/编辑」切换（ReaderOverlay 监听 → FilePreviewEditor modeTick 翻转）。

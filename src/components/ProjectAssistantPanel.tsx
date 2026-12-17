@@ -86,6 +86,7 @@ import GuideSectionModal from "./GuideSectionModal";
 import { Modal } from "./Modal";
 import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import type { DispatchRecord, DispatchResult } from "../assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "../assistant-dispatch-claim";
 import {
   briefLines,
   goalReviewPrereadFocus,
@@ -207,7 +208,12 @@ export default function ProjectAssistantPanel({
   onDispatched,
   onSettingsChanged,
   onProjectChanged,
+  readOnlyHistory = false,
+  onEnterMainChat,
 }: {
+  /** T19d：桌面端独立对话面板退场后以只读历史与诊断模式打开（隐藏底部付费问答输入框，保留全部旧问答、派活记录与只读概况） */
+  readOnlyHistory?: boolean;
+  onEnterMainChat?: (question?: string, focus?: AssistantFocus | null) => void;
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
   hideProjectName?: boolean;
   /** 嵌入项目群主区：不包抽屉外壳，保留全部流式、MCP 卡片、搜索与清空逻辑 */
@@ -677,21 +683,39 @@ export default function ProjectAssistantPanel({
       el.style.height = `${el.scrollHeight}px`;
     });
   }
-  // 派活单派出去后记到那一轮上（后端问答记录），卡片据此跟进度、不重复派；项目快照据此告诉项目助手派过什么
+  // 派活单先原子领取再单次执行并落盘，防手机端与桌面端同时点击同一张单子双双拉起运行（R32）
   async function dispatch(turnAt: string, order: WorkOrder) {
-    const result = await onDispatch(order);
-    await saveDispatched(turnAt, {
-      at: new Date().toISOString(),
-      target: order.target,
-      step: order.step,
-      title: order.title,
-      mode: result.mode,
-      mailId: result.mailId ?? null,
-      taskId: result.taskId ?? null,
-      worktreePath: result.worktreePath ?? null,
-      note: result.note,
-      baseAhead: result.baseAhead ?? null,
+    if (!projectPath) {
+      const result = await onDispatch(order);
+      await saveDispatched(turnAt, {
+        at: new Date().toISOString(),
+        target: order.target,
+        step: order.step,
+        title: order.title,
+        mode: result.mode,
+        mailId: result.mailId ?? null,
+        taskId: result.taskId ?? null,
+        worktreePath: result.worktreePath ?? null,
+        note: result.note,
+        baseAhead: result.baseAhead ?? null,
+      });
+      return;
+    }
+    const outcome = await executeClaimedWorkOrderDispatch({
+      projectRoot: projectPath,
+      turnAt,
+      source: "desktop",
+      order,
+      runDispatch: () => onDispatch(order),
     });
+    if (outcome.record) {
+      const rec = outcome.record;
+      setTurns((list) => list.map((t) => (t.at === turnAt ? { ...t, dispatched: rec } : t)));
+      onDispatched?.();
+    }
+    if (!outcome.ok) {
+      throw new Error(outcome.message);
+    }
   }
   /** 派出去的单子记在那一轮上（派活单、补料单共用；不再派第二次，回音巡视按它补进展） */
   async function saveDispatched(turnAt: string, record: DispatchRecord) {
@@ -1015,6 +1039,11 @@ export default function ProjectAssistantPanel({
     overrideConnection?: { profileId: string; model: string | null; line: string } | null,
   ) {
     setMentionRange(null);
+    if (readOnlyHistory) {
+      onClose();
+      onEnterMainChat?.(question.trim() || undefined, withFocus);
+      return;
+    }
     // 只贴了图没写字：替人补一句最常见的问法
     const q = question.trim() || (attached.length ? "看看这张截图是怎么回事，我该怎么办？" : "");
     if (!q || busy || !projectPath) return;
@@ -1120,9 +1149,9 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  // 带着问题打开：只问一次（同一个 nonce 不重问）
+  // 带着问题打开：只问一次（同一个 nonce 不重问）；只读历史模式下绝不发起收费调用
   useEffect(() => {
-    if (!open || !ask || askedNonce.current === ask.nonce) return;
+    if (readOnlyHistory || !open || !ask || askedNonce.current === ask.nonce) return;
     askedNonce.current = ask.nonce;
     setFocus(ask.focus);
     void send(ask.question, ask.focus);
@@ -2756,16 +2785,37 @@ export default function ProjectAssistantPanel({
     );
   }
 
+  const readOnlyFooter = (
+    <div
+      data-testid="assistant-readonly-history-footer"
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-strip/75 px-4 py-2.5 text-xs text-l3"
+    >
+      <span>
+        日常问答与任务推进已并入项目主对话（此处保留历史问答、历史方案与只读诊断，不直接改写项目文件；手机端入口保持不变）
+      </span>
+      {onEnterMainChat && (
+        <button
+          type="button"
+          data-testid="assistant-readonly-enter-main-chat"
+          onClick={() => onEnterMainChat()}
+          className={secondaryActionClass}
+        >
+          进入主对话提问
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <SettingsDrawerShell
       className="ccode-workbench-detail"
       backdropClassName="ccode-workbench-detail-backdrop"
       open={open && !!projectPath}
       onClose={onClose}
-      title="项目助手"
+      title={readOnlyHistory ? "历史助手记录与只读诊断" : "项目助手"}
       subtitle={hideProjectName ? undefined : projectName}
       titleIcon={empty ? <></> : <MesaBuddy size={28} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />}
-      footer={composer}
+      footer={readOnlyHistory ? readOnlyFooter : composer}
       docked={docked}
       headerExtra={headerTools}
     >

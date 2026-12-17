@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../store";
+import {
+  classifyFirstUseScenario,
+  shouldSuppressOnboardingNag,
+  type FirstUseScenarioPlan,
+} from "../first-use-discovery";
 import { dismissToast, toast } from "../toast";
 import { AGENTS } from "../types";
 import { probeOfficial } from "../connect-official";
@@ -14,6 +19,7 @@ import {
   type OnboardingFacts,
   type OnboardingStepId,
 } from "../onboarding";
+import { deriveSessionVerificationFacts } from "../chat-model-eligibility";
 const OnboardingWizard = lazy(() =>
   import("./OnboardingWizard").then((m) => ({ default: m.OnboardingWizard })),
 );
@@ -32,8 +38,8 @@ const labelOf = (agentId: string | undefined) =>
 /** 由 store 里已有的数据现算；agents 为空 = 连接数据还没到，不判定 */
 export function useOnboardingFacts(): OnboardingFacts | null {
   const agents = useAppStore((s) => s.agents);
-  const gatewayCount = useAppStore((s) => s.gateways.length);
-  const profileCount = useAppStore((s) => s.profiles.length);
+  const gateways = useAppStore((s) => s.gateways);
+  const profiles = useAppStore((s) => s.profiles);
   // 取引用、在 memo 里数：选择器里现数会在每次 store 更新时把整份会话表扫一遍
   const sessions = useAppStore((s) => s.sessions);
   const projectCount = useAppStore((s) => s.projectPaths.length);
@@ -41,15 +47,34 @@ export function useOnboardingFacts(): OnboardingFacts | null {
   return useMemo(() => {
     if (agents.length === 0) return null;
     const installed = new Set(agents.filter((a) => a.binaryPath).map((a) => a.id));
+    const gwById = new Map(gateways.map((g) => [g.id, g]));
+    const sessionVerify = deriveSessionVerificationFacts(sessions);
     return {
       installedAgents: AGENTS.map((a) => a.id as string).filter((id) => installed.has(id)),
-      gatewayCount,
-      profileCount,
-      userSessionCount: sessions.filter((session) => !session.internal).length,
+      gatewayCount: gateways.length,
+      profileCount: profiles.length,
+      userSessionCount: sessionVerify.userSessionCount,
       projectCount,
       officialReady: Object.keys(official).filter((id) => official[id] === "ready"),
+      profiles: profiles.map((p) => ({
+        id: p.id,
+        agent: p.agent,
+        name: p.name,
+        models: p.models,
+        accountType: p.accountType,
+        hasKey: p.hasKey,
+        noAuth: p.gatewayId ? Boolean(gwById.get(p.gatewayId)?.noAuth) : false,
+        slotMissing: p.slotMissing,
+        connectionStatus: p.connectionStatus,
+        modelSyncStatus: p.modelSyncStatus,
+        lastUsedAt: p.lastUsedAt,
+      })),
+      officialProbe: official,
+      verifiedReplyAtByProfile: sessionVerify.verifiedReplyAtByProfile,
+      interruptedProfileIds: sessionVerify.interruptedProfileIds,
+      externalHistoryCount: sessionVerify.externalHistoryCount,
     };
-  }, [agents, gatewayCount, profileCount, sessions, projectCount, official]);
+  }, [agents, gateways, profiles, sessions, projectCount, official]);
 }
 
 /** 帮助菜单 / 命令面板「上手引导」：弹出向导。点过「不再显示」的只是回来看看，不把侧栏那一行和右下角提示
@@ -127,24 +152,58 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
   const state = useAppStore((s) => s.onboarding);
   const wizardOpen = useAppStore((s) => s.onboardingWizardOpen);
   const updateOnboarding = useAppStore((s) => s.updateOnboarding);
+  const projectPaths = useAppStore((s) => s.projectPaths);
+  const settings = useAppStore((s) => s.settings);
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+  const scenarioPlan: FirstUseScenarioPlan | null = useMemo(() => {
+    if (!facts) return null;
+    return classifyFirstUseScenario({
+      homeDir: "~",
+      projects: projectPaths.map((path) => ({ path })),
+      profileCount: facts.profileCount,
+      userSessionCount: facts.userSessionCount,
+      hasLastChat: facts.userSessionCount > 0,
+      startPageSetting: settings?.startPage,
+      isOffline,
+    });
+  }, [facts, projectPaths, settings?.startPage, isOffline]);
 
   useEffect(() => {
     if (!ready || !facts || state.status !== "unset") return;
-    const status = decideInitialStatus(facts);
+    // 老用户（已有连接或已有历史会话）首次判定直接收起向导，回上次位置
+    const status =
+      scenarioPlan?.scenario === "returning_user" ? "dismissed" : decideInitialStatus(facts);
     updateOnboarding({ status, welcomed: status !== "active" });
-  }, [ready, facts, state.status, updateOnboarding]);
+  }, [ready, facts, state.status, scenarioPlan?.scenario, updateOnboarding]);
 
-  // 新装第一次：自动弹出向导（只弹一次，关掉也算看过）
+  // 新装第一次：自动弹出向导（只弹一次；离线、已跳过连接或老用户不反复弹窗拦截）
   useEffect(() => {
-    if (!ready || state.status !== "active" || state.welcomed) return;
+    if (
+      !ready ||
+      shouldSuppressOnboardingNag({
+        status: state.status,
+        welcomed: state.welcomed,
+        connectionSkipped: Boolean(state.acks.skipConnect),
+        isOffline,
+        trigger: "auto_modal",
+      })
+    ) {
+      return;
+    }
     updateOnboarding({ welcomed: true });
     useAppStore.getState().setOnboardingWizardOpen(true);
-  }, [ready, state.status, state.welcomed, updateOnboarding]);
+  }, [ready, state.status, state.welcomed, state.acks.skipConnect, isOffline, updateOnboarding]);
 
   // 引导进行中、还没有连接时，或向导开着时：探测已装 Agent 的官方账号登录状态（只读 auth 文件）；
   // 窗口回前台先刷新已装 Agent 检测（外部终端刚装完 CLI 切回来即自动认出），再复查官方账号登录态
   const probeKey =
-    ready && facts && (wizardOpen || (state.status === "active" && facts.profileCount === 0))
+    ready &&
+    facts &&
+    (wizardOpen ||
+      (state.status === "active" &&
+        (facts.profileCount === 0 ||
+          Boolean(facts.profiles?.some((p) => p.accountType === "official")))))
       ? facts.installedAgents.join(",")
       : null;
   useEffect(() => {
@@ -208,8 +267,20 @@ export function OnboardingHost({ ready }: { ready: boolean }) {
         return;
       }
     }
-    // 向导开着时界面自己就在展示结果，不再另弹
+    // 向导开着时界面自己就在展示结果，不再另弹；用户已选择跳过连接或离线时不再弹催接账号的提示
     if (useAppStore.getState().onboardingWizardOpen) return;
+    if (
+      progress.current === "connect" &&
+      shouldSuppressOnboardingNag({
+        status: state.status,
+        welcomed: state.welcomed,
+        connectionSkipped: Boolean(state.acks.skipConnect),
+        isOffline,
+        trigger: "connect_toast",
+      })
+    ) {
+      return;
+    }
     const notice = completionNotice(fresh[fresh.length - 1]!, progress.current, {
       installedLabel: labelOf(facts.installedAgents[0]),
     });

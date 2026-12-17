@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canonicalCombo,
   captureDecision,
   closeChatCombo,
   comboFromEvent,
   comboLabel,
+  comboToString,
   DEFAULT_FOCUS_RAIL_HOTKEY,
   DEFAULT_NEW_CHAT_HOTKEY,
   DEFAULT_TOGGLE_SURFACE_HOTKEY,
   eventMatchesCombo,
   FIXED_HOTKEYS,
+  getReservedFixedBindings,
   globalHotkeyAllowed,
   hotkeyClashes,
   PAGE_HOTKEY_DEFS,
+  parseCombo,
   READER_MODE_HOTKEY,
+  resolveEffectiveHotkeys,
 } from "../src/hotkeys.ts";
 
 const ev = (over: Partial<Parameters<typeof comboFromEvent>[0]>) => ({
@@ -177,4 +182,103 @@ test("关掉这段对话：macOS ⌘W，其余平台 Ctrl+Shift+W（Ctrl+W 留�
   assert.ok(row);
   assert.equal(row.mac, "⌘W");
   assert.equal(row.other, "Ctrl+Shift+W");
+});
+
+test("R29 / M15 & V29A：加号键与数字小键盘可逆序列化，历史遗留 mod+shift++ 仍能反向匹配", () => {
+  const saved = comboFromEvent(ev({ metaKey: true, shiftKey: true, altKey: true, key: "+" }));
+  assert.equal(saved, "mod+shift+alt+plus");
+  assert.deepEqual(parseCombo(saved!), { mod: true, shift: true, alt: true, key: "+" });
+  assert.ok(
+    eventMatchesCombo(ev({ metaKey: true, shiftKey: true, altKey: true, key: "+" }), saved!),
+    "保存的 plus 组合必须能反向匹配原按键事件",
+  );
+  // 历史遗留写法 mod+shift++ 向后兼容
+  assert.equal(canonicalCombo("mod+shift++"), "mod+shift+plus");
+  assert.ok(eventMatchesCombo(ev({ ctrlKey: true, shiftKey: true, key: "+" }), "mod+shift++"));
+  const plusLabel = comboLabel("mod+shift+plus");
+  assert.ok(plusLabel.endsWith("+"), `加号展示标签末尾应为 +：${plusLabel}`);
+
+  // 数字小键盘旧键名 Add / Subtract / Decimal 归一且可逆
+  const numpadAdd = comboFromEvent(ev({ altKey: true, key: "Add" }));
+  assert.equal(numpadAdd, "alt+plus");
+  assert.ok(eventMatchesCombo(ev({ altKey: true, key: "+" }), numpadAdd!));
+  const numpadDot = comboFromEvent(ev({ ctrlKey: true, key: "Decimal" }));
+  assert.equal(numpadDot, "mod+.");
+  assert.ok(eventMatchesCombo(ev({ ctrlKey: true, key: "." }), numpadDot!));
+});
+
+test("R29 / M15 & V29B：录制器与运行器共用全局固定键冲突表，且中文输入法选词期间不误录不误触", () => {
+  // 即使外部传入空冲突表，mod+, / 缩放键 / 查找键 / 关标签键 / 导航键 等全局固定键也一律拒绝录制
+  for (const isMac of [false, true]) {
+    for (const fixed of getReservedFixedBindings(isMac)) {
+      const parsed = parseCombo(fixed.combo);
+      assert.ok(parsed, `固定键 ${fixed.combo} 必须可解析`);
+      const res = captureDecision(
+        ev({
+          metaKey: isMac && parsed.mod,
+          ctrlKey: !isMac && parsed.mod,
+          shiftKey: parsed.shift,
+          altKey: parsed.alt,
+          key: parsed.key,
+        }),
+        [],
+        { isMac },
+      );
+      assert.deepEqual(
+        res,
+        { action: "conflict", combo: comboToString(parsed) },
+        `固定快捷键 ${fixed.combo}（${fixed.label}）不应允许被录制覆盖`,
+      );
+    }
+  }
+
+  // 带 Alt 的加号不占全局缩放，允许录制且可反向回放
+  const altPlus = captureDecision(
+    ev({ ctrlKey: true, shiftKey: true, altKey: true, key: "+" }),
+    [],
+    { isMac: false },
+  );
+  assert.deepEqual(altPlus, { action: "save", combo: "mod+shift+alt+plus" });
+
+  // 中文输入法组词中（isComposing / keyCode 229 / Process）一律忽略，不误录也不误触运行快捷键
+  assert.deepEqual(
+    captureDecision({ ...ev({ ctrlKey: true, key: "k" }), isComposing: true }, []),
+    { action: "ignore" },
+  );
+  assert.deepEqual(
+    captureDecision({ ...ev({ key: "Escape" }), keyCode: 229 }, []),
+    { action: "ignore" },
+  );
+  assert.equal(comboFromEvent(ev({ ctrlKey: true, key: "Process" })), null);
+  assert.equal(
+    eventMatchesCombo({ ...ev({ ctrlKey: true, key: "k" }), isComposing: true }, "mod+k"),
+    false,
+  );
+
+  // 存量冲突检测与对外生效提示一致性（被固定键或前序绑定遮蔽的项对命令面板返回空串）
+  const clashes = hotkeyClashes(
+    [
+      { id: "palette", label: "命令面板", combo: "mod+," },
+      { id: "newChat", label: "新对话", combo: "mod+n" },
+      { id: "newProject", label: "新项目", combo: "mod+n" },
+    ],
+    { isMac: false, includeFixed: true },
+  );
+  assert.equal(clashes.get("palette"), "打开设置");
+  assert.equal(clashes.get("newChat"), "新项目");
+  assert.equal(clashes.get("newProject"), "新对话");
+
+  const effective = resolveEffectiveHotkeys(
+    [
+      { id: "palette", combo: "mod+," },
+      { id: "newChat", combo: "mod+n" },
+      { id: "newProject", combo: "mod+n" },
+      { id: "page:workspaces", combo: "mod+3", enabled: false },
+    ],
+    false,
+  );
+  assert.equal(effective.get("palette"), "", "撞上固定键 mod+, 的自定义绑定不生效");
+  assert.equal(effective.get("newChat"), "mod+n");
+  assert.equal(effective.get("newProject"), "", "排在后面的重复绑定不冒充生效");
+  assert.equal(effective.get("page:workspaces"), "", "总开关关闭的页切绑定不显示为生效");
 });

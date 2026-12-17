@@ -16,6 +16,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod dispatch_claim;
+pub use dispatch_claim::{ClaimDispatchOutcomeDto, DispatchClaimDto};
+pub(crate) use dispatch_claim::mark_claim_timeout_for_project;
+
 const DIR: &str = "project-assistant";
 const ERRORS_FILE: &str = "mesa-errors.jsonl";
 const LOG_FILE: &str = "assistant.jsonl";
@@ -577,6 +581,44 @@ pub async fn assistant_mark_dispatched(project_root: String, turn_at: String, re
         .map_err(|e| e.to_string())?
 }
 
+/// 跨端派活单先原子领取占位，并发竞争下严格单胜出（R32 / V32A / V32B）
+#[tauri::command]
+pub async fn assistant_claim_dispatch(
+    project_root: String,
+    turn_at: String,
+    source: String,
+) -> Result<ClaimDispatchOutcomeDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch_claim::claim_dispatch_sync(&project_root, &turn_at, &source)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 收口派活单领取状态（`dispatched` / `abort_before_launch` / `pending_verify`）
+#[tauri::command]
+pub async fn assistant_resolve_dispatch_claim(
+    project_root: String,
+    turn_at: String,
+    operation_id: String,
+    resolution: String,
+    record: Option<DispatchRecordDto>,
+    error: Option<String>,
+) -> Result<DispatchClaimDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch_claim::resolve_dispatch_claim_sync(
+            &project_root,
+            &turn_at,
+            &operation_id,
+            &resolution,
+            record,
+            error,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 说明书某一节的原文（项目助手「依据」里点小节名，在应用里打开那一节，不跳 GitHub；随应用打包，版本对得上、离线也能看）：
 /// 从这个标题起，到下一个同级或更高级的标题为止，最多 2 万字
 pub(crate) fn guide_section(heading: &str) -> Option<String> {
@@ -853,10 +895,10 @@ fn assistant_agent_system_prompt(
 3. **聊定直接落盘与调度**：\n\
    - 用户要求帮忙定下或修改项目全局设定（去向、综述角度、读者与文风、目标篇幅、检索范围、提取表等）→ 直接调用 `update_project_settings` 写入（界面会自动展示明细与一键撤销），无需让用户自己手动点选；\n\
    - 需要某一步负责人或岗位专家的专业口径、方案意见或当前细节 → 调用 `ask`（默认 instant）请对方直接在群里实名发表意见（界面会自动以对方头像与名义展示原话，你只需简短串场或收口，不要把对方的话再复述一遍，也不要自己冒充所有专家长篇大论）；\n\
-   - 需要启动某一步干活或给某步下明确任务 → 调用 `propose_work_order`（target=\"step\"，用户点一下即可在群里直接开工，不要赶用户切去私聊）；需要跨步补文献/返修时用 `delegate` 或 `propose_rework`；需要第二意见时用 `consult`；\n\
+   - 需要启动某一步干活或给某步下明确任务 → 调用 `propose_work_order`（target=\"step\"，用户点一下即可在群里直接开工，不要赶用户切去私聊）；需要跨步补文献/返修时用 `propose_rework`（或用 `brief_for` 生成标准交接包）；需要第二意见时用 `consult`；\n\
    - 需要长期跨步遵守的硬规矩 → 调用 `propose_memory` 提炼为 **1–3 条精炼规则**（合并成单张卡片供一键记下；已在全局设定里写明的不要重复拆卡）；\n\
    - 非必要不要调 `suggest_actions` 跳转按钮（`report_mesa_bug` 仅限明确判定 Mesa 软件自身 Bug）。\n\
-4. 先完成工具调用再一次性输出最终中文回答；除 `update_project_settings` 与清单内 `delegate` 返回已生效外，其余提议卡绝不声称已执行或已保存；不编造数据、文献或结论。"
+4. 先完成工具调用再一次性输出最终中文回答；除 `update_project_settings` 返回已生效外，其余提议卡绝不声称已执行或已保存；不编造数据、文献或结论。"
         );
     }
     if has_experts {
@@ -868,7 +910,7 @@ fn assistant_agent_system_prompt(
 2. **不主动翻软件说明书**：**仅**在用户明确问 Mesa 软件按钮/用法时才看说明书；日常推进按需调用 `project_overview` / `project_knowledge` 即可。\n\
 3. **让岗位专家真正各司其职**：\n\
    - 需要某位岗位专家（如架构师、代码审查、资料调研、质量把关等）的专业意见 → 调用 `ask(to=\"专家名\")` 请对方直接在群里实名发表意见（界面会自动以对方头像与名义冒泡展示原话，你只需简短串场或收口，不要复述）；\n\
-   - 需要某位「能动手」的专家在独立分支或隔离目录干一件明确的任务 → 调用 `run_own(expert=\"专家id\", title, instructions, deliver)` 立即登记并行任务，或调用 `propose_work_order` 起草开工单；\n\
+   - 需要某位「能动手」的专家在独立分支或隔离目录干一件明确的任务 → 调用 `propose_work_order`（可填 executor 指定专家）起草开工单，或调用 `brief_for` 生成标准交接包；\n\
    - 需要全局设定或长期规矩时调用 `update_project_settings` 或 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`。\n\
 4. 先完成工具调用再一次性输出最终中文回答；不编造文件、代码或结论。"
         );
@@ -878,7 +920,7 @@ fn assistant_agent_system_prompt(
 你拥有只读项目工具与受控提议工具，绝不直接修改正稿文件或运行命令。\n\
 工作原则：\n\
 1. 回答进度、目标、产物或分工问题前，按需调用 `project_overview` / `project_knowledge` 获取权威事实；**仅**在用户明确问 Mesa 软件用法时调用 `search_guide`/`read_guide`，排查错误时再调用 `recent_errors`，不要无故翻说明书或扫一堆无关文件。\n\
-2. 需要更新项目全局设定时直接调用 `update_project_settings`（界面自动带撤销）；项目里已有岗位专家且需要其专业意见时，可调用 `ask` 请对方直接在群里实名发声（界面自动以对方头像展示，你只需简短串场收口）；要交给某位动手专家单独隔离干活时调用 `run_own`，要开新分支/新目标时调用 `propose_work_order`；需要长期规矩时调用 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`（`report_mesa_bug` 仅限 Mesa 软件 Bug）。\n\
+2. 需要更新项目全局设定时直接调用 `update_project_settings`（界面自动带撤销）；项目里已有岗位专家且需要其专业意见时，可调用 `ask` 请对方直接在群里实名发声（界面自动以对方头像展示，你只需简短串场收口）；要交给某位动手专家单独隔离干活或开新分支/新目标时调用 `propose_work_order`（或调用 `brief_for` 生成交接包）；需要长期规矩时调用 `propose_memory`（精炼 1–3 条）；非必要不调 `suggest_actions`（`report_mesa_bug` 仅限 Mesa 软件 Bug）。\n\
 3. 先完成工具调用再一次性输出简洁克制的中文回答，第一句给结论；不编造数据、文献或结论。"
     )
 }
@@ -1236,8 +1278,27 @@ pub(crate) fn chat_sync(
         let dir = project_dir(&root_text)?;
         let _ = fs::create_dir_all(&dir);
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt =
+        let mut system_prompt =
             assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
+        if crate::agent_instructions::KNOWN_INSTRUCTION_AGENTS
+            .contains(&direct_target.usage_agent.as_str())
+        {
+            if let Ok(eff) = crate::agent_instructions::resolve_effective_for_runtime(
+                &direct_target.usage_agent,
+                profile_id.as_deref(),
+                crate::agent_instructions::InstructionPathKind::HeadlessInspect,
+                "api",
+                true,
+                None,
+                true,
+                Some(&root_path),
+            ) {
+                if !eff.combined_text.trim().is_empty() {
+                    system_prompt.push_str("\n\n## 用户 Agent 指令\n\n");
+                    system_prompt.push_str(eff.combined_text.trim());
+                }
+            }
+        }
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -1304,8 +1365,30 @@ pub(crate) fn chat_sync(
         let _ = fs::create_dir_all(&dir);
         let proposals_path = dir.join(format!("turn-{}.proposals.json", uuid::Uuid::new_v4()));
         let extra_dirs = collect_active_extra_dirs(&root_text);
-        let system_prompt =
+        let mut system_prompt =
             assistant_agent_system_prompt(&project_name, &root_text, has_steps, has_experts);
+        {
+            let acc_kind = if p_info.account_type == crate::profiles::AccountType::Official {
+                "official"
+            } else {
+                "api"
+            };
+            let (bin, ver) = crate::agent_instructions::detect_agent_fast(&p_info.agent);
+            let eff = crate::agent_instructions::resolve_effective_for_runtime(
+                &p_info.agent,
+                Some(&p_info.id),
+                crate::agent_instructions::InstructionPathKind::HeadlessInspect,
+                acc_kind,
+                bin.is_some(),
+                ver.as_deref(),
+                false,
+                Some(&root_path),
+            )?;
+            if !eff.combined_text.trim().is_empty() {
+                system_prompt.push_str("\n\n## 用户 Agent 指令\n\n");
+                system_prompt.push_str(eff.combined_text.trim());
+            }
+        }
         let mut user_msg_parts = Vec::new();
         if let Some(w) = where_label.as_deref().filter(|s| !s.trim().is_empty()) {
             user_msg_parts.push(format!("[当前页面：{w}]"));
@@ -2668,6 +2751,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn v40_legacy_assistant_route_keeps_project_history_and_creates_no_directory() {
+        let home = std::env::temp_dir().join(format!("mesa-assistant-v40-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&home).unwrap();
+        let _guard = crate::storage::redirect_config_root(&home);
+        let old_project = home.join("original").join("Review");
+        let same_name = home.join("another").join("Review");
+        let old_path = old_project.to_str().unwrap();
+        let same_name_path = same_name.to_str().unwrap();
+        // 旧记录没有后续版本加入的提议与席位字段。
+        let legacy = br#"{"at":"2026-12-17T00:00:00Z","question":"Locate the outline","answer":"outline.md:3","connection":"local","basis":""}"#;
+        let directory = project_dir(old_path).unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        let record = directory.join(LOG_FILE);
+        fs::write(&record, legacy).unwrap();
+        let rows = assistant_log_read_sync(old_path).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].answer, "outline.md:3");
+        assert!(assistant_log_read_sync(same_name_path).unwrap().is_empty());
+        assert!(!project_dir(same_name_path).unwrap().exists());
+        assert!(!same_name.exists());
+        assert_eq!(fs::read(&record).unwrap(), legacy);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn project_map_lists_files_and_skips_hidden_deps_and_symlinks() {
         let dir = std::env::temp_dir().join(format!("mesa-map-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -3250,6 +3358,38 @@ mod tests {
         let u2 = st.handle_line(th_line).expect("thinking tokens emits progress");
         assert_eq!(u2.thinking_tokens, Some(18400));
         assert!(u2.step.as_deref().unwrap_or("").contains("1.8 万"));
+    }
+
+    #[test]
+    fn assistant_prompts_only_reference_active_mcp_tools_and_valid_actions() {
+        let defs = crate::assistant_mcp::tool_definitions_for(true);
+        let active_tools: std::collections::HashSet<String> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(|v| v.as_str()).map(str::to_string))
+            .collect();
+        let allowed_actions: std::collections::HashSet<&str> =
+            crate::assistant_mcp::ALLOWED_ACTIONS.iter().copied().collect();
+
+        for (has_steps, has_experts) in [(true, false), (false, true), (false, false)] {
+            let prompt = assistant_agent_system_prompt("示例项目", "/tmp/demo", has_steps, has_experts);
+            assert!(!prompt.contains("delegate"), "提示词不得再引导已退役工具 delegate");
+            assert!(!prompt.contains("run_own"), "提示词不得再引导已退役工具 run_own");
+
+            let mut rest = prompt.as_str();
+            while let Some(start) = rest.find('`') {
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('`') else { break };
+                let token = &after[..end];
+                let ident = token.split('(').next().unwrap_or(token).trim();
+                assert!(
+                    active_tools.contains(ident) || allowed_actions.contains(ident),
+                    "提示词提及的工具/动作 `{ident}` 不在现行可用集合内"
+                );
+                rest = &after[end + 1..];
+            }
+        }
     }
 
 }

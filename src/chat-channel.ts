@@ -730,3 +730,82 @@ export function resolveExitResumeSessionId(input: {
   if (hint && (input.resumed || input.hadActivity)) return hint;
   return null;
 }
+
+const RETIRED_BUILTIN_ACTIONS = new Set(["delegate", "run_own"]);
+const RESERVED_BUILTIN_SERVER_NAMES = new Set(["mesa", "mesa-assistant"]);
+
+export interface ToolCallOriginClassification {
+  origin: "mesa_builtin" | "retired_builtin" | "external_mcp" | "unqualified";
+  serverName: string | null;
+  bareToolName: string;
+  canEnterBuiltinProposalChannel: boolean;
+}
+
+/**
+ * 区分当前会话中的工具调用归属（R48 · V48B）：
+ * - 只有宿主注入的 `mesa` / `mesa-assistant` 内置服务允许进入内置只读/提案通道（且退役的 delegate / run_own 一律拦截）；
+ * - 外部用户 MCP 即使声明同名工具（如 `mcp__other__propose_work_order`），也严格标记为 `external_mcp` 且 `canEnterBuiltinProposalChannel = false`。
+ */
+export function classifyBuiltinVsExternalToolOrigin(
+  rawToolName: string,
+  knownBuiltinNames?: ReadonlySet<string>,
+): ToolCallOriginClassification {
+  const trimmed = rawToolName.trim();
+  let serverName: string | null = null;
+  let bare = trimmed;
+
+  if (trimmed.startsWith("mcp__")) {
+    const rest = trimmed.slice("mcp__".length);
+    const sep = rest.indexOf("__");
+    if (sep > 0) {
+      serverName = rest.slice(0, sep);
+      bare = rest.slice(sep + 2);
+    }
+  } else if (trimmed.includes(":")) {
+    const idx = trimmed.indexOf(":");
+    serverName = trimmed.slice(0, idx).trim();
+    bare = trimmed.slice(idx + 1).trim();
+  } else if (trimmed.includes(".")) {
+    const idx = trimmed.indexOf(".");
+    serverName = trimmed.slice(0, idx).trim();
+    bare = trimmed.slice(idx + 1).trim();
+  }
+
+  if (serverName && !RESERVED_BUILTIN_SERVER_NAMES.has(serverName.toLowerCase())) {
+    return {
+      origin: "external_mcp",
+      serverName,
+      bareToolName: bare,
+      canEnterBuiltinProposalChannel: false,
+    };
+  }
+
+  if (RETIRED_BUILTIN_ACTIONS.has(bare)) {
+    return {
+      origin: "retired_builtin",
+      serverName: serverName ?? "mesa",
+      bareToolName: bare,
+      canEnterBuiltinProposalChannel: false,
+    };
+  }
+
+  if (
+    (serverName && RESERVED_BUILTIN_SERVER_NAMES.has(serverName.toLowerCase())) ||
+    knownBuiltinNames?.has(bare)
+  ) {
+    return {
+      origin: "mesa_builtin",
+      serverName: serverName ?? "mesa",
+      bareToolName: bare,
+      canEnterBuiltinProposalChannel: true,
+    };
+  }
+
+  return {
+    origin: "unqualified",
+    serverName: null,
+    bareToolName: bare,
+    canEnterBuiltinProposalChannel: false,
+  };
+}
+

@@ -11,9 +11,9 @@ use super::{
     MAX_REPLY_CHARS, MAX_WAIT_TIMEOUT_SECS, UNLIMITED_MAX_ROUNDS,
 };
 use crate::agent_dispatch::{
-    capture_git_baseline, classify_readonly_capability, ensure_no_embedded_secrets,
-    ensure_valid_depth, is_verify_in_project_allowlist, normalize_scope_rules,
-    open_dispatch_run_ledger, ReadonlyCapability,
+    capture_git_baseline, check_delegation_hierarchy_and_escalation, classify_readonly_capability,
+    ensure_no_embedded_secrets, ensure_valid_depth, is_verify_in_project_allowlist,
+    normalize_scope_rules, open_dispatch_run_ledger, ReadonlyCapability,
 };
 use crate::sessions::redact_sensitive_text;
 use std::io::Read;
@@ -174,6 +174,8 @@ fn handle_list(
             "maxRounds": guard.state.max_rounds,
             "budgetUsd": guard.state.budget_usd,
             "costUsd": (guard.current_cost_usd > 0.0).then_some(guard.current_cost_usd),
+            "costPartial": guard.has_unpriced_api_usage,
+            "unpricedModels": guard.unpriced_models,
             "shortPollWarning": list_poll_warn,
             "panes": panes,
         }),
@@ -229,9 +231,30 @@ fn handle_read(
                     let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
                     return;
                 }
-                if let Err(blind_msg) = super::adjudication::check_blind_review_read_allowed(&caller.pane, p) {
-                    let _ = rq.respond(json_resp(403, serde_json::json!({ "ok": false, "error": blind_msg })));
-                    return;
+                match super::review_barrier::check_independent_review_read_allowed(
+                    &guard.state.desk_id,
+                    &caller.pane,
+                    p,
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if let Err(blind_msg) =
+                            super::adjudication::check_blind_review_read_allowed(&caller.pane, p)
+                        {
+                            let _ = rq.respond(json_resp(
+                                403,
+                                serde_json::json!({ "ok": false, "error": blind_msg }),
+                            ));
+                            return;
+                        }
+                    }
+                    Err(rev_msg) => {
+                        let _ = rq.respond(json_resp(
+                            403,
+                            serde_json::json!({ "ok": false, "error": rev_msg }),
+                        ));
+                        return;
+                    }
                 }
                 let alias_c = p.alias.clone();
                 let cwd_c = p.cwd.clone();
@@ -456,6 +479,23 @@ fn handle_send(
                 ));
                 return;
             }
+            if guard.has_unpriced_api_usage {
+                let missing = if guard.unpriced_models.is_empty() {
+                    "未知模型".to_string()
+                } else {
+                    guard.unpriced_models.join("、")
+                };
+                let _ = rq.respond(json_resp(
+                    429,
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!(
+                            "本桌已开启花费护栏（上限 ${cap:.2}），但存在缺少价格配置的按量模型（{missing}）；缺价格不记作免费，已暂停自动派活，请在设置中补齐自定义定价或由用户确认调整上限"
+                        ),
+                    }),
+                ));
+                return;
+            }
         }
         let target = match resolve_target(&guard.state, &req_body.target) {
             Ok(t) => t.clone(),
@@ -466,6 +506,18 @@ fn handle_send(
         };
         if let Err((code, msg)) = ensure_target_allowed(&caller, &target.tab_id) {
             let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
+            return;
+        }
+        if super::review_barrier::is_independent_reviewer_readonly_pane(&guard.state.desk_id, &target)
+            && (verify_clean.is_some() || !scope_clean.is_empty() || target.permission_tier != "discuss")
+        {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!("目标栏「{}」为独立会审只读评审席，拒绝附带写文件范围或执行验证命令", target.alias),
+                }),
+            ));
             return;
         }
         if target.review_readonly && (verify_clean.is_some() || !scope_clean.is_empty() || target.permission_tier != "discuss") {
@@ -485,12 +537,62 @@ fn handle_send(
             ));
             return;
         }
+        if let Err(barrier_err) = super::review_barrier::check_and_record_review_send_barrier(
+            &guard.state.desk_id,
+            &caller.pane,
+            &target,
+            &clean_msg,
+            // Agent 自己发的消息一律不算「首轮问题」：首轮问题只由 Mesa 下发
+            false,
+        ) {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({ "ok": false, "error": barrier_err }),
+            ));
+            return;
+        }
         if !guard.state.allow_all_command && !caller.pane.can_command {
             let _ = rq.respond(json_resp(
                 403,
                 serde_json::json!({
                     "ok": false,
                     "error": format!("当前栏「{}」未开启跨栏指挥权，请直接回复你的结论，或由用户在协作桌顶条为你打开指挥权", caller.pane.alias),
+                }),
+            ));
+            return;
+        }
+        let caller_has_active_inbound = guard.deliveries.values().any(|d| {
+            d.desk_id == guard.state.desk_id
+                && d.target_tab_id == caller.pane.tab_id
+                && d.from_tab_id != target.tab_id
+        });
+        let caller_has_top_level_command = caller.pane.can_command
+            || (guard.state.allow_all_command && !caller_has_active_inbound);
+        if let Err(deleg_err) = check_delegation_hierarchy_and_escalation(
+            caller_has_top_level_command,
+            caller_has_active_inbound,
+            &caller.pane.permission_tier,
+            &target.permission_tier,
+            &clean_msg,
+        ) {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({ "ok": false, "error": deleg_err }),
+            ));
+            return;
+        }
+        let duplicate_in_flight = guard.deliveries.values().any(|d| {
+            d.desk_id == guard.state.desk_id
+                && d.from_tab_id == caller.pane.tab_id
+                && d.target_tab_id == target.tab_id
+                && d.message == clean_msg
+        });
+        if duplicate_in_flight {
+            let _ = rq.respond(json_resp(
+                409,
+                serde_json::json!({
+                    "ok": false,
+                    "error": "检测到同一收件人相同内容的重复派发仍在处理中，已拦截重复请求并保留原投递记录",
                 }),
             ));
             return;

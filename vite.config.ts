@@ -176,7 +176,9 @@ export default defineConfig(async () => ({
             }
             return "monaco";
           }
-          if (id.includes("node_modules/mermaid")) return "mermaid";
+          if (id.includes("node_modules/mermaid") || id.includes("node_modules/@mermaid-js/")) {
+            return "mermaid";
+          }
           return undefined;
         },
       },

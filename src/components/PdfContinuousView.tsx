@@ -140,6 +140,7 @@ function PdfContinuousView({
   path,
   cwdHint,
   onAskAi,
+  onAskAside,
   askAs,
   chatAnnotationScope,
   onBack,
@@ -175,6 +176,8 @@ function PdfContinuousView({
     fileName: string,
     send?: boolean,
   ) => string | null | Promise<string | null>;
+  /** 选段「问侧聊」：带页码与文件来源预填右侧侧边对话草稿（不自动发送，保留当前 PDF 页码） */
+  onAskAside?: (text: string, page: number, fileName: string, filePath: string) => void;
   /** 选段主钮改作别的用途（阅读区抽查 =「记下」）：换按钮字与回执，且不出「↵ 直接发送」 */
   askAs?: { label: string; done: string };
   /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启就地「批注 (C) / 引用 (⌘L)」 */
@@ -1608,6 +1611,13 @@ function PdfContinuousView({
     });
   }
 
+  function askAside() {
+    const excerpt = selectedExcerpt();
+    if (!excerpt || !onAskAside) return;
+    onAskAside(excerpt.text, excerpt.page, fileName, path);
+    clearSelection();
+  }
+
   async function organize() {
     if (organizing || !onOrganize) return;
     const excerpt = selectedExcerpt();
@@ -2503,12 +2513,12 @@ function PdfContinuousView({
               </div>
             </div>
           )}
-          {(onAskAi || onTranslate || onAddGlossary || onOrganize || onAddAnnotation || chatAnnotationScope) && (
-            // 主钮（译 / 高亮 / 批注 / 引用 / ◈ 问 AI / ＋生词 / ⋯）并排预留宽度，避免右缘溢出
+          {(onAskAi || onAskAside || onTranslate || onAddGlossary || onOrganize || onAddAnnotation || chatAnnotationScope) && (
+            // 主钮（译 / 高亮 / 批注 / 引用 / ◈ 问 AI / 问侧聊 / ＋生词 / ⋯）并排预留宽度，避免右缘溢出
             <SelectionFloatBar
               containerRef={scrollRef}
               withinSelector="[data-page-num]"
-              reserveWidth={chatCommenting ? 340 : 320}
+              reserveWidth={chatCommenting ? 340 : onAskAside ? 380 : 320}
               pinned={chatCommenting !== null}
             >
               {chatCommenting ? (
@@ -2576,6 +2586,17 @@ function PdfContinuousView({
                       ) : (
                         askAs?.label ?? "◈ 问 AI"
                       )}
+                    </button>
+                  )}
+                  {onAskAside && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={askAside}
+                      title="带页码与摘录打开侧边提问草稿（不自动发送，保留当前 PDF 页码）"
+                      className={FLOAT_BTN}
+                    >
+                      问侧聊
                     </button>
                   )}
                   {onAddGlossary && (

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import {
   checkpointActionMeta,
   checkpointForUserTurn,
@@ -132,4 +135,196 @@ test("R03：超时作废的快照标记（snapshotBeforeSend=false）不作为�
   const valid = cp({ id: "cp-ok", turnIndex: 0, label: "改论文", snapshotBeforeSend: true, captureMode: "native_pre_send" });
   assert.equal(isUsablePreSendCheckpoint(valid), true);
   assert.equal(checkpointForUserTurn([timedOut, valid], 0, "改论文", false)?.id, "cp-ok");
+});
+
+test("【R03 · V03A/V03B · M03】CheckpointRewindDialog 与 useCheckpointRewind：勾选子集绑定 expectedPreview 提交、展示备份回执，过期预览拦截时不关窗并可重新预览", async () => {
+  assert.equal(
+    formatRestoreSummary({
+      restored: 1,
+      deleted: 0,
+      backupId: "rb-123",
+      failedPaths: [{ path: "b.md", action: "restore", error: "拒绝访问" }],
+    }),
+    "已恢复 1 个文件，1 个文件未完成（备份回执 rb-123）",
+  );
+
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export { createElement, act } from "react";
+        export { createRoot } from "react-dom/client";
+        export { default as CheckpointRewindDialog, useCheckpointRewind } from "./src/components/CheckpointRewindDialog";
+      `,
+      resolveDir: process.cwd(),
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  });
+
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  let previewVer = 1;
+  const restoreCalls: any[] = [];
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: any) => {
+        if (cmd === "checkpoint_preview") {
+          return previewVer === 1
+            ? {
+                id: "cp-1",
+                cwd: "/repo",
+                kind: "git",
+                unchangedCount: 4,
+                previewToken: "pt1:v1",
+                files: [
+                  { path: "a.md", action: "restore", diskFingerprint: "file:6:aaa" },
+                  { path: "b.md", action: "delete", diskFingerprint: "file:4:bbb" },
+                ],
+              }
+            : {
+                id: "cp-1",
+                cwd: "/repo",
+                kind: "git",
+                unchangedCount: 4,
+                previewToken: "pt1:v2",
+                files: [
+                  { path: "a.md", action: "restore", diskFingerprint: "file:6:aaa2" },
+                  { path: "b.md", action: "delete", diskFingerprint: "file:4:bbb" },
+                ],
+              };
+        }
+        if (cmd === "checkpoint_restore") {
+          restoreCalls.push(args);
+          if (args?.options?.expectedPreview?.previewToken === "pt1:v1") {
+            throw new Error("自打开预览后工作区文件已发生变化（a.md），未修改任何文件，请重新预览最新差异");
+          }
+          return {
+            restored: 1,
+            deleted: 0,
+            backupId: "rb-demo-01",
+            processedPaths: ["a.md"],
+            failedPaths: [],
+          };
+        }
+        throw new Error(`Unexpected IPC: ${cmd}`);
+      },
+    },
+  });
+
+  const compiled = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    compiled,
+    compiled.exports,
+  );
+  const { createElement: h, act, createRoot, CheckpointRewindDialog, useCheckpointRewind } =
+    compiled.exports;
+
+  const restoredTexts: string[] = [];
+  let latestCtrl: any = null;
+  function Harness() {
+    const ctrl = useCheckpointRewind({
+      generating: false,
+      onRestoreTextToComposer: (txt: string) => restoredTexts.push(txt),
+    });
+    latestCtrl = ctrl;
+    return h(
+      "div",
+      null,
+      ctrl.notice ? h("div", { "data-rewind-notice": "1" }, ctrl.notice) : null,
+      ctrl.modalState
+        ? h(CheckpointRewindDialog, {
+            checkpoint: ctrl.modalState.checkpoint,
+            userText: ctrl.modalState.userText,
+            loading: ctrl.modalState.loading,
+            preview: ctrl.modalState.preview,
+            selectedPaths: ctrl.modalState.selectedPaths,
+            error: ctrl.modalState.error,
+            partialFailures: ctrl.modalState.partialFailures,
+            lastBackupId: ctrl.modalState.lastBackupId,
+            restoring: ctrl.modalState.restoring,
+            generating: false,
+            restoreToComposer: ctrl.modalState.restoreToComposer,
+            onToggleSelectPath: ctrl.toggleSelectPath,
+            onToggleSelectAll: ctrl.toggleSelectAll,
+            onRefreshPreview: ctrl.refreshPreview,
+            onToggleRestoreToComposer: ctrl.setRestoreToComposer,
+            onConfirm: () => void ctrl.confirmRewind(),
+            onClose: ctrl.closeDialog,
+          })
+        : null,
+    );
+  }
+
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(h(Harness));
+    });
+    await act(async () => {
+      latestCtrl.openDialog(cp({ id: "cp-1", turnIndex: 0 }), "请重写第一节");
+    });
+
+    // 取消勾选 b.md，只选恢复 a.md
+    const boxB = host.querySelector<HTMLInputElement>('input[aria-label="选择 b.md"]')!;
+    assert.ok(boxB?.checked);
+    await act(async () => boxB.click());
+
+    // 第一次点击确认：后端检测到预览过期（pt1:v1）拒绝回退，弹窗不关闭且不误填输入框，展示「重新预览最新差异」
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("确认回退文件（1）"),
+    )!;
+    await act(async () => confirmBtn.click());
+    assert.equal(restoreCalls.length, 1);
+    assert.deepEqual(restoreCalls[0].options.selectedPaths, ["a.md"]);
+    assert.equal(restoreCalls[0].options.expectedPreview.previewToken, "pt1:v1");
+    assert.equal(restoredTexts.length, 0, "回退被拒时不得提前覆盖输入框草稿");
+    assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /重新预览最新差异/);
+
+    // 点击「重新预览最新差异」拿到 v2，再取消勾选 b.md 并确认回退
+    previewVer = 2;
+    await act(async () => {
+      (host.querySelector('[data-checkpoint-refresh="1"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      host.querySelector<HTMLInputElement>('input[aria-label="选择 b.md"]')!.click();
+    });
+    const confirmBtn2 = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("确认回退文件（1）"),
+    )!;
+    await act(async () => confirmBtn2.click());
+
+    assert.equal(restoreCalls.length, 2);
+    assert.equal(restoreCalls[1].options.expectedPreview.previewToken, "pt1:v2");
+    assert.deepEqual(restoreCalls[1].options.selectedPaths, ["a.md"]);
+    assert.deepEqual(restoredTexts, ["请重写第一节"]);
+    assert.match(host.querySelector('[data-rewind-notice="1"]')?.textContent ?? "", /rb-demo-01/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of restore) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });

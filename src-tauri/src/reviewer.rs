@@ -21,6 +21,8 @@ use crate::profiles::Profile;
 use crate::projects::{read_config_at, write_config_at, ProjectDto};
 use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
 
+pub(crate) mod submission;
+
 const REVIEWER_CACHE_REL: &str = ".ccode/local/reviewer-cache.json";
 const REVIEWER_LOCK_REL: &str = ".ccode/local/.reviewer.lock";
 const RULE_HEADER: &str = "本步补充要求：";

@@ -6,6 +6,7 @@ import { useAppStore } from "../store";
 import { NO_PRESET_REASON, presetsForAgent } from "../presets";
 import { PROBEABLE_GATEWAY_SLOTS, slotForAgent, type GatewaySlotName } from "../gateway-slot";
 import { fetchModelsInvokeArgs } from "../gateway-draft";
+import { splitChatModels } from "../model-kinds";
 import { compatibleGatewaysForAgent } from "../onboarding";
 import {
   AGENT_PROTOCOLS,
@@ -343,9 +344,16 @@ export function GatewayQuickForm({
         fetchModelsInvokeArgs({ baseUrl, apiKey: key, noAuth: false, slot }),
       );
       if (catalogFor.current !== ask) return;
-      const ids = Array.from(new Set((res?.models ?? []).map((m) => m.trim()).filter(Boolean)));
+      const rawIds = Array.from(new Set((res?.models ?? []).map((m) => m.trim()).filter(Boolean)));
+      const { chat: ids, hidden: nonChat } = splitChatModels(rawIds);
       setCatalog(ids);
-      if (!ids.length) setCatalogError("这个地址没有返回模型列表，照服务商文档手动填模型名");
+      if (!ids.length) {
+        setCatalogError(
+          nonChat.length > 0
+            ? "该端点返回的目录仅含出图或向量等非对话模型，请按服务商文档手动填写聊天模型名"
+            : "这个地址没有返回模型列表，照服务商文档手动填模型名",
+        );
+      }
     } catch (e) {
       if (catalogFor.current !== ask) return;
       catalogFor.current = "";

@@ -97,18 +97,105 @@ spec = importlib.util.spec_from_file_location("lr", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 rows = mod.read_previous_fetch(pathlib.Path(sys.argv[2]))
-print(json.dumps([{"n": n, "done": d, "body": b} for n, d, b in rows], ensure_ascii=False))`,
+print(json.dumps([{"n": n, "done": d, "body": b, "skipped": s} for n, d, b, s in rows], ensure_ascii=False))`,
         LIT_RECORDS,
         fetchPath,
       ],
       { encoding: "utf8" },
     );
-    const pyRows = JSON.parse(pyOut) as { n: number; done: boolean; body: string }[];
+    const pyRows = JSON.parse(pyOut) as { n: number; done: boolean; body: string; skipped: boolean }[];
     assert.equal(pyRows.length, dirtyCases.toFetch.expectedCount);
     assert.deepEqual(
       pyRows.map((r) => r.done),
       dirtyCases.toFetch.expectedDoneFlags,
     );
+    assert.deepEqual(
+      pyRows.map((r) => r.skipped),
+      tsItems.map((i) => Boolean(i.skipped)),
+    );
+    assert.equal(
+      pyRows.filter((r) => !r.done && !r.skipped).length,
+      dirtyCases.toFetch.expectedMissingWithoutExtraSkips,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("三端脏数据契约：lit_records.py write 重写含 ✓ / [已补] / [仅摘要] / [跳过] / --- 线索段的 to-fetch.md 时保留前缀且文件头与 TS / Rust 同口径", (t) => {
+  if (!hasPython3()) {
+    t.skip("python3 不可用");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "mesa-dirty-fetch-write-"));
+  try {
+    mkdirSync(join(dir, "papers"), { recursive: true });
+    const mk = (id: string, title: string, doi: string) => ({
+      id,
+      title,
+      decision: "included",
+      reason: "纳入",
+      authors: ["Lin, Hao"],
+      year: "2025",
+      venue: "Small",
+      volume: "21",
+      issue: "1",
+      pages: "2408571",
+      date: "2025",
+      epubDate: "待补",
+      articleType: "Journal Article",
+      issn: "1613-6810",
+      journalAbbreviation: "Small",
+      abstract: "Electrocatalyst study.",
+      keywords: ["HER"],
+      language: "en",
+      doi,
+      url: `https://doi.org/${doi}`,
+    });
+    const included = [
+      mk("W1", "Done One", "10.1000/one"),
+      mk("W2", "Done Two", "10.1000/two"),
+      mk("W3", "Mega Review", "10.1021/acs.chemrev.3c00005"),
+      mk("W4", "Huge OER", "10.1000/four"),
+      mk("W5", "Real Missing", "10.1002/smll.202408571"),
+    ];
+    writeFileSync(join(dir, "papers/included.json"), JSON.stringify(included, null, 2), "utf8");
+    const fetchPath = join(dir, "papers/to-fetch.md");
+    writeFileSync(fetchPath, dirtyCases.toFetch.markdown, "utf8");
+
+    const writeRes = spawnSync(PY, [LIT_RECORDS, "write", "--root", dir], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    assert.equal(writeRes.status, 0, writeRes.stderr + writeRes.stdout);
+
+    const checkRes = spawnSync(PY, [LIT_RECORDS, "check", "--root", dir], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    assert.equal(checkRes.status, 0, checkRes.stderr + checkRes.stdout);
+
+    const rewritten = readFileSync(fetchPath, "utf8");
+    // ✓ 与 [已补] 保留为 ✓；[仅摘要] 与 [跳过] 统一保留为 [仅摘要]；--- 线索段保留且不计入待获取
+    assert.match(rewritten, /^1\. ✓ Done One — 10\.1000\/one$/m);
+    assert.match(rewritten, /^2\. ✓ Done Two — 10\.1000\/two$/m);
+    assert.match(rewritten, /^3\. \[仅摘要\] Mega Review — 10\.1021\/acs\.chemrev\.3c00005$/m);
+    assert.match(rewritten, /^4\. \[仅摘要\] Huge OER — 10\.1000\/four$/m);
+    assert.match(rewritten, /^5\. Real Missing — 10\.1002\/smll\.202408571$/m);
+    assert.match(rewritten, /\n---\n\n## 待跟进引用线索\n- Trailing Clue — 10\.1000\/clue\n$/);
+
+    const headerMatch = /还没有全文的 (\d+) 篇/.exec(rewritten);
+    assert.ok(headerMatch, `重写后应包含文件头计数：${rewritten}`);
+    const headerOpen = Number(headerMatch[1]);
+    const tsParsed = parseToFetchItems(rewritten);
+    const tsOpen = tsParsed.filter((i) => !i.done && !i.skipped).length;
+    assert.equal(tsParsed.length, dirtyCases.toFetch.expectedCount);
+    assert.equal(headerOpen, tsOpen, "文件头数字等于前端 parseToFetchItems 未完成且未跳过条数");
+    assert.equal(headerOpen, missingToFetchCount(rewritten, {}));
+    // 与 fs_tree.rs::recount_fetch_header_matches_dirty_cases_contract 单测对同一份共读夹具的期望值一致
+    assert.equal(headerOpen, dirtyCases.toFetch.expectedMissingWithoutExtraSkips);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

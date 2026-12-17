@@ -33,6 +33,8 @@ export interface SpotCheckItemDto {
   readOnly: boolean;
   title: string | null;
   abstractText: string | null;
+  evidenceKind: string | null;
+  sourceVersion: string | null;
 }
 
 export interface SpotIssue {
@@ -44,6 +46,8 @@ export interface SpotIssue {
   page: number | null;
   quote: string;
   comment: string;
+  /** 结构化纠偏只查预览中列出的同批候选。 */
+  fieldCandidates?: string[];
 }
 
 /** 每篇要看的三件事（全文 / 仅摘要分开说） */
@@ -105,12 +109,15 @@ export function buildSpotCheckPrompt(items: SpotCheckItem[], issues: SpotIssue[]
           : `笔记「${issue.quote}」`;
       const what = issue.comment.trim() || "（没写说明，请对照原文判断这里哪里不对）";
       lines.push(`   - ${where}：${what}`);
+      if (issue.fieldCandidates?.length) lines.push(`     同批待复查笔记：${issue.fieldCandidates.map((path) => path.replace(/\\/g, "/")).join("、")}`);
     }
   });
   lines.push(
     "",
     "请逐条对照原文改这几篇笔记：只改有问题的段落，「标注」「译段」「我的想法」原样保留。" +
-      "然后按同样的问题复查其他已写的笔记，同类错误一并改；notes/index.json 的状态保持如实。" +
+    (issues.some((issue) => issue.fieldCandidates)
+      ? "结构化纠偏仅复查问题单列出的同批候选与同一字段，未核实的项保持待查；notes/index.json 的状态保持如实。"
+      : "然后按同样的问题复查其他已写的笔记，同类错误一并改；notes/index.json 的状态保持如实。") +
       "改完告诉我改了哪几篇、各改了什么。",
   );
   return lines.join("\n");

@@ -858,6 +858,18 @@ impl Drop for CaptureRegistration {
     }
 }
 
+type CaptureStartGuard = Box<dyn FnOnce(&str) -> Result<(), String>>;
+thread_local! {
+    static CAPTURE_START_GUARD: std::cell::RefCell<Option<CaptureStartGuard>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_capture_start_guard<T>(guard: CaptureStartGuard, run: impl FnOnce() -> T) -> T {
+    CAPTURE_START_GUARD.with(|slot| *slot.borrow_mut() = Some(guard));
+    let result = run();
+    CAPTURE_START_GUARD.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
 /// 非 `capture_command_streaming` 路径（如项目助手 ACP 会话）的取消与活跃度句柄，
 /// 接入统一的 `cancel_capture(run_id)` 与 `shutdown_captures()`，Drop 时自动注销。
 pub(crate) struct CaptureHandle {
@@ -1141,6 +1153,12 @@ pub(crate) fn capture_command_streaming_both(
         );
     }
     let _registration = CaptureRegistration(id.clone());
+    if let Some(guard) = CAPTURE_START_GUARD.with(|slot| slot.borrow_mut().take()) {
+        guard(&id)?;
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("任务已取消".into());
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

@@ -6,6 +6,7 @@
 
 import type { ChatMessageDto, Profile } from "./types.ts";
 import { PEER_ARRIVAL_BLOCK_RE } from "./project-peer-coord.ts";
+import { formatCostAccountingBreakdown, type CostAccountingSummaryDto } from "./cost-accounting.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
@@ -104,6 +105,8 @@ export interface DeskPendingDelivery {
   fromAlias: string;
   targetTabId: string;
   targetAlias: string;
+  targetRunId?: string | null;
+  targetGeneration?: number | null;
   message: string;
   scope?: string[];
   verify?: string | null;
@@ -1128,21 +1131,18 @@ export function applySavedPresetToSlots(
   });
 }
 
-/**
- * 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。
- */
+/** 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。 */
 export function buildDeskSummaryMarkdown(opts: {
-  panes: readonly DeskPaneSnapshot[];
-  history: readonly DeskHistoryEntry[];
-  roundCount: number;
-  costUsd?: number | null;
-  now?: Date;
+  panes: readonly DeskPaneSnapshot[]; history: readonly DeskHistoryEntry[]; roundCount: number;
+  costUsd?: number | null; costSummary?: CostAccountingSummaryDto | null; now?: Date;
 }): string {
   const d = opts.now ?? new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const ts = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const costNote =
-    opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
+  const breakdown = opts.costSummary ? formatCostAccountingBreakdown(opts.costSummary) : null;
+  const costNote = breakdown
+    ? ` · ${[breakdown.apiLabel, breakdown.officialLabel, breakdown.unknownWarning].filter(Boolean).join(" / ")}`
+    : opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
 
   const lines: string[] = [
     "# 多栏协作桌决策与验收纪要",
@@ -1168,18 +1168,10 @@ export function buildDeskSummaryMarkdown(opts: {
   } else {
     for (const h of opts.history) {
       lines.push(`- **#${h.roundNumber} ${h.fromAlias} → ${h.targetAlias}**（状态：${h.status}）`);
-      if (h.messagePreview?.trim()) {
-        lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
-      }
-      if (h.verdictHeader?.trim()) {
-        lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
-      }
-      if (h.changedFiles?.trim()) {
-        lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
-      }
-      if (h.replyPreview?.trim()) {
-        lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
-      }
+      if (h.messagePreview?.trim()) lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
+      if (h.verdictHeader?.trim()) lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
+      if (h.changedFiles?.trim()) lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
+      if (h.replyPreview?.trim()) lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
     }
   }
 

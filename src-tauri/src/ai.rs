@@ -1008,7 +1008,7 @@ pub(crate) fn with_run_hook<T>(hook: Box<dyn Fn(&str)>, f: impl FnOnce() -> T) -
     out
 }
 
-fn notify_run_started(run_id: &str) {
+pub(crate) fn notify_run_started(run_id: &str) {
     RUN_STARTED_HOOK.with(|h| {
         if let Some(cb) = h.borrow().as_ref() {
             cb(run_id);
@@ -2417,9 +2417,12 @@ pub(crate) fn is_assistant_proposal_tool(name: &str) -> bool {
         .unwrap_or(name);
     matches!(
         norm,
-        "propose_work_order"
+        "propose_main_chat_action"
+            | "propose_work_order"
             | "propose_rework"
             | "propose_memory"
+            | "propose_expert"
+            | "apply_draft"
             | "update_project_settings"
             | "suggest_actions"
     )
@@ -2558,13 +2561,11 @@ const MESA_ASSISTANT_MCP_TOOLS: &[&str] = &[
     "propose_memory",
     "update_project_settings",
     "suggest_actions",
-    "delegate",
     "ask",
     "task_status",
     "stop",
     "propose_expert",
     "consult",
-    "run_own",
     "apply_draft",
 ];
 
@@ -7554,6 +7555,7 @@ mod assistant_acp_tests {
                 last_check: None,
                 readonly: false,
                 startup_timeout_ms: None,
+                extra_fields: serde_json::Map::new(),
             },
             crate::mcp::McpServerDto {
                 id: "m2".into(),
@@ -7571,6 +7573,7 @@ mod assistant_acp_tests {
                 last_check: None,
                 readonly: false,
                 startup_timeout_ms: None,
+                extra_fields: serde_json::Map::new(),
             },
         ];
         let restored = crate::mcp::codex_allowed_mcp_override_args_from(&servers, &["consensus".into()]);

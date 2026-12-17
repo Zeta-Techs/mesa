@@ -12,13 +12,17 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 pub const DIR_REL: &str = ".ccode/consults";
+#[cfg(test)]
 pub const MIN_MEMBERS: usize = 2;
+#[cfg(test)]
 pub const MAX_MEMBERS: usize = 4;
+#[cfg(test)]
 pub const MAX_MATERIALS: usize = 8;
-/// 一次研讨最多附几张图（同项目助手）
-pub const MAX_IMAGES: usize = 4;
+#[cfg(test)]
 pub const MAX_CROSS_ROUNDS: u32 = 2;
+#[cfg(test)]
 pub const MAX_RELAY_LIMIT: u32 = 6;
+#[cfg(test)]
 pub const DEFAULT_RELAY_LIMIT: u32 = 2;
 /// 单份材料摘录上限（只看材料的成员拿到的）与全部摘录合计上限，按字符算
 const EXCERPT_PER_FILE: usize = 16_000;
@@ -256,6 +260,7 @@ fn append_line(root: &Path, id: &str, line: &Line) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(|e| format!("写研讨记录失败：{e}"))
 }
 
+#[cfg(test)]
 pub(crate) fn write_meta(root: &Path, meta: &Meta) -> Result<(), String> {
     let path = file_of(root, &meta.id)?;
     if path.exists() {
@@ -401,6 +406,7 @@ pub(crate) fn clean_rel(path: &str) -> Option<String> {
     Some(p.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn validate_meta(meta: &Meta) -> Result<(), String> {
     let n = meta.members.len();
     if !(MIN_MEMBERS..=MAX_MEMBERS).contains(&n) {
@@ -583,6 +589,123 @@ pub(crate) fn mentions(text: &str, members: &[Member], self_id: Option<&str>) ->
         }
     }
     out
+}
+
+const AMBIGUOUS_SINGULAR_PATTERNS: &[&str] = &[
+    "原来那位",
+    "刚才那位",
+    "那位顾问",
+    "那位专家",
+    "原来那家",
+    "刚才那家",
+    "上一位",
+];
+
+/// 解析人发起的追问收件人（R52，验收 V52A / V52B，夹具 I15 / I16）：
+/// - 显式指定 `explicit_target_ids` 时只向所选席位发送（I15 定向单席追问仅触发 1 次请求）；
+/// - 含 `@` 但未匹配任何席位，或匹配到多位重名顾问时，硬性阻断并提示明确选择，**绝不隐式向全员广播**；
+/// - 未写 `@` 但存在同名顾问或使用「原来那位 / 刚才那位 / 那位顾问」等单数指代歧义表达时（I16），同样只询问指哪一位而不广播。
+pub(crate) fn resolve_followup_recipients(
+    text: &str,
+    members: &[Member],
+    explicit_target_ids: Option<&[String]>,
+) -> Result<Vec<String>, String> {
+    if members.is_empty() {
+        return Err("当前研讨没有可发送的成员".into());
+    }
+    if let Some(explicit) = explicit_target_ids {
+        let mut resolved = Vec::new();
+        for raw_id in explicit {
+            let clean = raw_id.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            if !members.iter().any(|m| m.id == clean) {
+                return Err(format!("找不到指定的追问席位：{clean}"));
+            }
+            if !resolved.contains(&clean.to_string()) {
+                resolved.push(clean.to_string());
+            }
+        }
+        if resolved.is_empty() {
+            return Err("请先选择要追问的席位".into());
+        }
+        return Ok(resolved);
+    }
+
+    let mut sorted: Vec<&Member> = members.iter().collect();
+    sorted.sort_by_key(|m| std::cmp::Reverse(m.name.chars().count()));
+
+    if text.contains('@') {
+        let mut out: Vec<String> = Vec::new();
+        for (i, _) in text.match_indices('@') {
+            let rest = &text[i + 1..];
+            if ALL_WORDS
+                .iter()
+                .any(|w| rest.to_lowercase().starts_with(&w.to_lowercase()))
+            {
+                for m in members {
+                    if !out.contains(&m.id) {
+                        out.push(m.id.clone());
+                    }
+                }
+                continue;
+            }
+            let Some(first_hit) = sorted
+                .iter()
+                .find(|m| !m.name.is_empty() && rest.to_lowercase().starts_with(&m.name.to_lowercase()))
+            else {
+                return Err("未能解析 @ 指定的收件人，请点选具体席位后再发送（不会向全员广播）".into());
+            };
+            let same_name: Vec<&Member> = members
+                .iter()
+                .filter(|m| m.name.eq_ignore_ascii_case(&first_hit.name))
+                .collect();
+            if same_name.len() > 1 {
+                return Err(format!(
+                    "存在 {} 位同名顾问「{}」，请先点选具体席位（不会向全员广播）",
+                    same_name.len(),
+                    first_hit.name
+                ));
+            }
+            if !out.contains(&first_hit.id) {
+                out.push(first_hit.id.clone());
+            }
+        }
+        if out.is_empty() {
+            return Err("未能识别有效的追问收件人，请明确选择席位（不会向全员广播）".into());
+        }
+        return Ok(out);
+    }
+
+    if members.len() >= 2 {
+        let mut seen_names = std::collections::HashSet::new();
+        let has_duplicate_names = members
+            .iter()
+            .any(|m| !seen_names.insert(m.name.trim().to_lowercase()));
+        let has_ambiguous_singular = AMBIGUOUS_SINGULAR_PATTERNS
+            .iter()
+            .any(|pat| text.contains(pat));
+        if has_duplicate_names || has_ambiguous_singular {
+            return Err("收件人存在歧义（未指明具体哪一位顾问），请点选目标席位后再发送，未向全员广播".into());
+        }
+    }
+
+    Ok(members.iter().map(|m| m.id.clone()).collect())
+}
+
+/// 繁忙期间追问入队（V52B「合并队列不串人」）：仅当队尾批次收件人集合完全一致时才合并，不同收件人严格独立成批。
+pub(crate) fn enqueue_pending_batch(
+    queue: &mut std::collections::VecDeque<Vec<String>>,
+    targets: Vec<String>,
+) {
+    if targets.is_empty() {
+        return;
+    }
+    if queue.back() == Some(&targets) {
+        return;
+    }
+    queue.push_back(targets);
 }
 
 // ───────────────────────── 提示词 ─────────────────────────
@@ -806,6 +929,7 @@ pub(crate) fn prompt_chat(opening: &str, meta: &Meta, me: &Member, msgs: &[Messa
 }
 
 /// 自动标题：MMDD|研究|问题前 18 个字（会话标题口径；人改过的不覆盖）
+#[cfg(test)]
 pub(crate) fn auto_title(question: &str) -> String {
     let first = question.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("研讨");
     let topic: String = first
@@ -889,8 +1013,8 @@ struct Live {
     halted: bool,
     /// 人不说话时已经接力了几次
     relay_used: u32,
-    /// 忙的时候人发的话：这段调度结束后接着叫这几位
-    pending: Option<Vec<String>>,
+    /// 忙的时候人发的话：按收件人独立分批排队，绝不把发给不同席位的追问合并串人（R52 / V52B）
+    pending: std::collections::VecDeque<Vec<String>>,
 }
 
 fn live() -> &'static Mutex<HashMap<String, Live>> {
@@ -1224,7 +1348,7 @@ fn drive_chat(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path, id
     let mut asked_by = "提问的人".to_string();
     loop {
         let answers = run_batch(app, profiles, root, id, "chat", 0, &targets, &asked_by);
-        if halted(id) || with_live(id, |l| l.pending.is_some()) {
+        if halted(id) || with_live(id, |l| !l.pending.is_empty()) {
             return;
         }
         let Ok(c) = read_at(root, id) else { return };
@@ -1278,10 +1402,10 @@ fn spawn_drive(
         loop {
             let pending = with_live(&id, |l| {
                 if l.halted {
-                    l.pending = None;
+                    l.pending.clear();
                 }
                 l.halted = false;
-                l.pending.take()
+                l.pending.pop_front()
             });
             match pending {
                 Some(targets) => drive_chat(&app, &profiles, &root, &id, targets),
@@ -1294,6 +1418,7 @@ fn spawn_drive(
 }
 
 /// 第一轮 → 交叉 N 轮
+#[cfg(test)]
 fn drive_opening(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path, id: &str) {
     let Ok(c) = read_at(root, id) else { return };
     let all: Vec<String> = c.meta.members.iter().map(|m| m.id.clone()).collect();
@@ -1304,7 +1429,7 @@ fn drive_opening(app: &Sink, profiles: &[crate::profiles::Profile], root: &Path,
         return;
     }
     for round in 1..=c.meta.cross_rounds {
-        if halted(id) || with_live(id, |l| l.pending.is_some()) {
+        if halted(id) || with_live(id, |l| !l.pending.is_empty()) {
             return;
         }
         run_batch(app, profiles, root, id, "cross", round, &answered, "Mesa");
@@ -1319,6 +1444,7 @@ fn exclude_dir(root: &Path) {
     crate::projects::exclude_in_git(root, "/.ccode/consults/");
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberInput {
@@ -1337,6 +1463,7 @@ pub struct MemberInput {
     pub role_brief: Option<String>,
 }
 
+#[cfg(test)]
 pub(crate) fn build_meta(
     question: &str,
     materials: Vec<Material>,
@@ -1415,6 +1542,7 @@ pub(crate) fn expert_brief(e: &crate::experts::ExpertDto) -> String {
 }
 
 /// 以专家身份作答的成员：按项目里的专家文件补上说明快照；专家不在了、同一位请了两次都拦下
+#[cfg(test)]
 pub(crate) fn attach_experts(meta: &mut Meta, experts: &[crate::experts::ExpertDto]) -> Result<(), String> {
     let mut seen: Vec<String> = Vec::new();
     for m in meta.members.iter_mut() {
@@ -1430,95 +1558,6 @@ pub(crate) fn attach_experts(meta: &mut Meta, experts: &[crate::experts::ExpertD
         seen.push(id);
     }
     Ok(())
-}
-
-/// 发起研讨：写记录、马上开第一轮（后台），返回记录
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn consult_create(
-    app: tauri::AppHandle,
-    store: tauri::State<'_, crate::profiles::ProfileStore>,
-    project_root: String,
-    question: String,
-    materials: Vec<Material>,
-    members: Vec<MemberInput>,
-    cross_rounds: u32,
-    relay_limit: Option<u32>,
-    read_root: Option<String>,
-    read_label: Option<String>,
-    images: Option<Vec<String>>,
-    step: Option<String>,
-) -> Result<ConsultDto, String> {
-    let profiles = store.list()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = root_of(&project_root);
-        if !root.is_dir() {
-            return Err("项目目录不在了".to_string());
-        }
-        let gateways = crate::gateway_store::load_gateways().unwrap_or_default();
-        for m in &members {
-            if let Some(gw_id) = crate::direct_llm::parse_direct_gateway_id(&m.profile_id) {
-                if !gateways.iter().any(|g| g.id == gw_id) {
-                    return Err(format!("{} 用的直连网关已经不在了，换一条再开", m.name));
-                }
-            } else if !profiles.iter().any(|p| p.id == m.profile_id) {
-                return Err(format!("{} 用的连接已经不在了，换一条再开", m.name));
-            }
-        }
-        // 粘贴 / 拖进来的图（先经 save_clipboard_image 落在 Mesa 的粘贴目录、只留 7 天）：拷进项目 attachments 跟记录走
-        let mut materials = materials;
-        for (i, img) in images.unwrap_or_default().iter().take(MAX_IMAGES).enumerate() {
-            let src = Path::new(img);
-            if !crate::clipboard::is_pasted_image(src) {
-                return Err("附的图找不到了（粘贴的图存 7 天），重新粘贴一次".into());
-            }
-            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
-            let rel = format!("{ATTACH_REL}/{}-图{}.{ext}", new_id(), i + 1);
-            let dst = root.join(&rel);
-            if let Some(dir) = dst.parent() {
-                fs::create_dir_all(dir).map_err(|e| format!("建材料目录失败：{e}"))?;
-            }
-            fs::copy(src, &dst).map_err(|e| format!("拷图失败：{e}"))?;
-            materials.push(Material { path: rel, range: String::new(), kind: "image".into() });
-        }
-        let mut meta = build_meta(&question, materials, members, cross_rounds, relay_limit, read_root, read_label)?;
-        meta.step = step.map(|s| clip(s.trim(), 80)).filter(|s| !s.is_empty());
-        if meta.members.iter().any(|m| m.expert.is_some()) {
-            attach_experts(&mut meta, &crate::experts::list_experts_at(&root))?;
-        }
-        for m in meta.members.iter_mut() {
-            let profile = profiles.iter().find(|p| p.id == m.profile_id);
-            let req_model = (!m.model.trim().is_empty()).then_some(m.model.as_str());
-            if !m.can_read_project {
-                // 普通 API / 网关连接在 Mesa 内置物理只读引擎上运行，不再受 4 家 CLI 外壳限制
-                if let Some(p) = profile {
-                    if crate::direct_llm::target_from_profile(p, req_model, None, false)
-                        .ok()
-                        .flatten()
-                        .is_some()
-                    {
-                        m.can_read_project = true;
-                    }
-                }
-            }
-            let vision = if m.model.trim().is_empty() {
-                // 官方账号没写模型 = CLI 默认（Claude / GPT 当前默认都能看图）
-                profile.is_some_and(|p| p.account_type == crate::profiles::AccountType::Official)
-            } else {
-                crate::model_registry::model_supports_vision_for(&m.model, profile.and_then(|p| p.gateway_id.as_deref()))
-            };
-            m.sees_images = m.can_read_project && vision;
-        }
-        write_meta(&root, &meta)?;
-        exclude_dir(&root);
-        let id = meta.id.clone();
-        spawn_drive(app_sink(app), profiles, root.clone(), id.clone(), drive_opening);
-        let consult = read_settled(&root, &id)?;
-        let (running, busy) = running_of(&id);
-        Ok(ConsultDto { consult, running, busy: busy || true })
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1561,7 +1600,7 @@ pub async fn consult_list(project_roots: Vec<String>) -> Result<Vec<ConsultListI
     .map_err(|e| e.to_string())?
 }
 
-/// 人发一句：@ 到谁叫谁，不 @ 叫全部；正在答的时候先记下，这一段结束后接着叫
+/// 人发一句：显式指定席位或 @ 唯一席位时定向投递，存在同名/指代歧义或未解析 @ 时阻断广播；正在答时按收件人分批入队不串人
 #[tauri::command]
 pub async fn consult_send(
     app: tauri::AppHandle,
@@ -1569,6 +1608,7 @@ pub async fn consult_send(
     project_root: String,
     id: String,
     text: String,
+    target_members: Option<Vec<String>>,
 ) -> Result<ConsultDto, String> {
     let profiles = store.list()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1578,10 +1618,8 @@ pub async fn consult_send(
         if text.is_empty() {
             return Err("先写一句".into());
         }
-        let mut targets = mentions(&text, &c.meta.members, None);
-        if targets.is_empty() {
-            targets = c.meta.members.iter().map(|m| m.id.clone()).collect();
-        }
+        let targets =
+            resolve_followup_recipients(&text, &c.meta.members, target_members.as_deref())?;
         let msg = Message {
             id: format!("u-{}", uuid::Uuid::new_v4().simple()),
             at: now(),
@@ -1604,13 +1642,7 @@ pub async fn consult_send(
         let busy = with_live(&id, |l| {
             l.relay_used = 0;
             if l.driving {
-                let mut merged = l.pending.take().unwrap_or_default();
-                for t in &targets {
-                    if !merged.contains(t) {
-                        merged.push(t.clone());
-                    }
-                }
-                l.pending = Some(merged);
+                enqueue_pending_batch(&mut l.pending, targets.clone());
             }
             l.driving
         });
@@ -1632,7 +1664,7 @@ fn stop_calls(id: &str, member: Option<&str>) {
     let targets: Vec<(Arc<AtomicBool>, Arc<Mutex<Option<String>>>)> = with_live(id, |l| {
         if member.is_none() {
             l.halted = true;
-            l.pending = None;
+            l.pending.clear();
         }
         l.calls
             .iter()
@@ -1752,6 +1784,7 @@ pub async fn consult_attach_session(project_root: String, agent: String, session
 /// 步骤卡「请几家研讨」（2026-11-11）：没开工、也没有任务书草稿时，人点「TASK.md」看到的那份是现拼的、不在项目里，
 /// 研讨又只认项目里的文件——把它存进 attachments 当材料。**不存进 `.ccode/drafts/`**：完整预览一旦成了草稿，
 /// 以后开工就用草稿全文、不再按模板重拼，项目里的新变化（已定方向、项目知识、产物名单）都跟不进去
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CostStat {
@@ -1763,6 +1796,7 @@ pub struct CostStat {
 }
 
 /// 以往研讨每位每次调用的平均花费（二期「按历史估金额」）：按 连接 × 模型 分组，只算答成了、记到了花费的那几次
+#[cfg(test)]
 pub(crate) fn cost_stats(records: &[Consult]) -> Vec<CostStat> {
     let mut acc: Vec<(String, String, u32, f64)> = Vec::new();
     for c in records {
@@ -1781,24 +1815,6 @@ pub(crate) fn cost_stats(records: &[Consult]) -> Vec<CostStat> {
     acc.into_iter()
         .map(|(profile_id, model, calls, sum)| CostStat { profile_id, model, calls, avg_usd: sum / calls as f64 })
         .collect()
-}
-
-#[tauri::command]
-pub async fn consult_cost_stats(project_roots: Vec<String>) -> Result<Vec<CostStat>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut records = Vec::new();
-        for r in project_roots {
-            let root = root_of(&r);
-            for s in list_at(&root) {
-                if let Ok(c) = read_at(&root, &s.id) {
-                    records.push(c);
-                }
-            }
-        }
-        Ok(cost_stats(&records))
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// 研讨结论提升到研究档案后（三期）：把答成过的成员各记一条进项目研究记录（research_record.rs record_consult_members）
@@ -2484,6 +2500,44 @@ mod tests {
         assert!(summary_of(&dir, &c, String::new()).awaiting);
         let c2 = Consult { meta: m, messages: vec![msg("a", "member", Some("m1"), "chat", "x")] };
         assert!(!summary_of(&dir, &c2, String::new()).awaiting);
+    }
+
+    #[test]
+    fn r52_directed_followup_ambiguous_recipient_and_isolated_busy_queue() {
+        // I15：定向追问第二席只向 m2 派发 1 次
+        let distinct = vec![member("m1", "原文核查席", true), member("m2", "论证评审席", true)];
+        let only_s2 = resolve_followup_recipients(
+            "请展开表 2 时长变量的控制依据",
+            &distinct,
+            Some(&["m2".to_string()]),
+        )
+        .unwrap();
+        assert_eq!(only_s2, vec!["m2".to_string()]);
+
+        // 未解析的 @ 绝不退化为全员广播（V52B）
+        let unresolved_at = resolve_followup_recipients("@不存在的顾问 请复核", &distinct, None);
+        assert!(unresolved_at.is_err());
+
+        // I16：两名同名顾问或「请原来那位看一下」指代不明时只询问需要哪位、不广播
+        let dup_advisors = vec![member("m1", "方法顾问", true), member("m2", "方法顾问", true)];
+        assert!(resolve_followup_recipients("请原来那位看一下", &dup_advisors, None).is_err());
+        assert!(resolve_followup_recipients("@方法顾问 再看一眼", &dup_advisors, None).is_err());
+        assert!(resolve_followup_recipients("请原来那位看一下", &distinct, None).is_err());
+
+        // 显式指定 m2 即使同名也能精确定位
+        assert_eq!(
+            resolve_followup_recipients("请再核对第 2 段", &dup_advisors, Some(&["m2".to_string()])).unwrap(),
+            vec!["m2".to_string()]
+        );
+
+        // V52B：繁忙期追问队列按收件人分批隔离，绝不把发给 m2 与发给 m1 的消息合并串人
+        let mut queue = std::collections::VecDeque::new();
+        enqueue_pending_batch(&mut queue, vec!["m2".into()]);
+        enqueue_pending_batch(&mut queue, vec!["m2".into()]);
+        enqueue_pending_batch(&mut queue, vec!["m1".into()]);
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.pop_front().unwrap(), vec!["m2".to_string()]);
+        assert_eq!(queue.pop_front().unwrap(), vec!["m1".to_string()]);
     }
 
 }

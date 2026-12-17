@@ -248,7 +248,7 @@ pub(crate) fn collect(root: &Path, runs: &[RunDto]) -> Vec<MailDto> {
     collect_with(root, runs, &read_state(), chrono::Utc::now())
 }
 
-fn new_line(from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
+fn new_line_with_id(id: Option<&str>, from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("留话不能是空的".into());
@@ -256,13 +256,22 @@ fn new_line(from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
     if text.chars().count() > MAX_TEXT {
         return Err(format!("留话最多 {MAX_TEXT} 字；长内容写成文件，留话里只说在哪"));
     }
+    let msg_id = id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     Ok(OutboxLine {
-        id: uuid::Uuid::new_v4().simple().to_string(),
+        id: msg_id,
         at: crate::sessions::now_iso(),
         from: from.to_string(),
         to: to.to_string(),
         text: crate::sessions::redact_sensitive_text(text),
     })
+}
+
+fn new_line(from: &str, to: &str, text: &str) -> Result<OutboxLine, String> {
+    new_line_with_id(None, from, to, text)
 }
 
 /// helper 写一条留话进自己工作目录的发件箱（统一经 `agent_dispatch` 核验长度、深度与含密钥硬拒收）
@@ -409,14 +418,108 @@ fn project_runs_for(run_id: &str) -> Result<(RunDto, PathBuf, Vec<RunDto>), Stri
     Ok((me, PathBuf::from(root), runs))
 }
 
-/// 取走发给这个 Run、还没送的留话并记为已送（调用方送失败要 mail_requeue）
+/// 统一跨会话送达（`unified_delivery`）选定 `project_mail` 通道时按指定 `message_id` 入队留话。
+pub(crate) fn enqueue_unified_mail_with_id(
+    message_id: &str,
+    from_run_or_you: &str,
+    to_run_id: &str,
+    text: &str,
+) -> Result<(), String> {
+    let to = crate::runs::run_get_sync(to_run_id.to_string())?.ok_or("找不到接收方会话记录")?;
+    if to.closed_at.is_some() {
+        return Err("接收方会话已结束，留话无法送达".into());
+    }
+    let Some(ref to_root) = to.project_root else {
+        return Err("接收方对话不属于任何项目".into());
+    };
+    let clean_text = crate::agent_dispatch::validate_work_order(
+        crate::agent_dispatch::WorkOrderValidationInput {
+            channel: crate::agent_dispatch::DispatchChannel::Tell,
+            depth: 1,
+            max_chars: MAX_TEXT,
+            primary_label: "留话正文",
+            primary_text: text,
+            extra_secret_fields: &[],
+        },
+    )?;
+
+    if from_run_or_you != FROM_YOU {
+        if let Some(from) = crate::runs::run_get_sync(from_run_or_you.to_string())? {
+            if from
+                .project_root
+                .as_deref()
+                .is_some_and(|fr| crate::paths::same_path(fr, to_root))
+                && !from.isolation_path.trim().is_empty()
+            {
+                let dir = Path::new(&from.isolation_path);
+                if read_outbox(dir).iter().any(|l| l.id == message_id) {
+                    return Ok(());
+                }
+                let line = new_line_with_id(Some(message_id), &from.id, &to.id, &clean_text)?;
+                let path = dir.join(OUTBOX_REL);
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("建 .ccode 目录失败：{e}"))?;
+                }
+                let mut f = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| format!("写发件箱失败：{e}"))?;
+                std::io::Write::write_all(
+                    &mut f,
+                    format!("{}\n", serde_json::to_string(&line).map_err(|e| e.to_string())?).as_bytes(),
+                )
+                .map_err(|e| format!("写发件箱失败：{e}"))?;
+                emit_mail_wake();
+                return Ok(());
+            }
+        }
+    }
+
+    let _lock = crate::storage::config_lock("project-mail")?;
+    let mut state = read_state();
+    if state.from_you.iter().any(|l| l.id == message_id) {
+        return Ok(());
+    }
+    let line = new_line_with_id(Some(message_id), FROM_YOU, &to.id, &clean_text)?;
+    state.from_you.push(line);
+    write_state(&state)?;
+    emit_mail_wake();
+    Ok(())
+}
+
+/// 撤回一条尚未送达的项目内留话（保持 `mail-state.json` `withdrawn` 兼容）。
+pub(crate) fn withdraw_mail_by_id(message_id: &str) -> Result<bool, String> {
+    let clean_id = message_id.trim();
+    if clean_id.is_empty() {
+        return Err("留话 id 不能为空".into());
+    }
+    let _lock = crate::storage::config_lock("project-mail")?;
+    let mut state = read_state();
+    if state.delivered.contains_key(clean_id) {
+        return Ok(false);
+    }
+    state
+        .withdrawn
+        .insert(clean_id.to_string(), crate::sessions::now_iso());
+    write_state(&state)?;
+    emit_mail_wake();
+    Ok(true)
+}
+
+/// 取走发给这个 Run、还没送的留话并记为已送（调用方送失败要 mail_requeue 或标未送达）
 pub(crate) fn take_at(run_id: &str) -> Result<Vec<MailDto>, String> {
     let (_, root, runs) = project_runs_for(run_id)?;
     let _lock = crate::storage::config_lock("project-mail")?;
     let mut state = read_state();
     let taken: Vec<MailDto> = collect_with(&root, &runs, &state, chrono::Utc::now())
         .into_iter()
-        .filter(|m| m.to_run == run_id && m.status == "pending" && !m.held)
+        .filter(|m| {
+            m.to_run == run_id
+                && m.status == "pending"
+                && !m.held
+                && !crate::unified_delivery::is_message_handled_elsewhere(&m.id)
+        })
         .collect();
     if taken.is_empty() {
         return Ok(taken);

@@ -13,6 +13,7 @@ import {
   ListX,
   Copy,
   Eraser,
+  EyeOff,
   Folder,
   FolderMinus,
   GitBranch,
@@ -27,6 +28,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Square,
   SquareArrowOutUpRight,
   SquarePen,
   Settings,
@@ -41,6 +43,13 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
+import {
+  isProjectArchived,
+  splitArchivedProjects,
+  type ProjectArchiveReceiptDto,
+  type ProjectExitModalMode,
+} from "../project-exit-transfer";
+import { ProjectExitTransferModal } from "./ProjectExitTransferModal";
 import AgentIcon from "./AgentIcon";
 import { ChatStopIcon } from "./PageFrame";
 import {
@@ -156,6 +165,12 @@ import { compactRelTime, relTime } from "../rel-time";
 import RailSearchPalette from "./RailSearchPalette";
 import { consultCaret, liveConsultState, sidebarConsults, type ConsultListItem } from "../consult";
 import type { RailSearchChat, RailSearchProject } from "../rail-search";
+import { sessionExcludedFromProjectList } from "../session-filter";
+import {
+  deriveSessionExecutionState,
+  describeSessionArchiveImpact,
+  requestSessionLifecycleAction,
+} from "../session-tree-queue";
 import { usePolling } from "../polling";
 import { useClientOpen } from "./ClientOpenDialog";
 import {
@@ -871,9 +886,27 @@ export default function ProjectTree({
           st.setPage("terminal");
         },
       },
-      // 只在 AI 开着时给：退出了的 Mesa 自己收，没东西可关。行上不放 ×，鼠标关对话就走这里
+      // 明确分离「关闭视图」「停止执行」与合并动作「关掉这段对话」（R20 / design-mesa-next.md §07）
+      ...(holder && (holder.tabId === terminalActiveTabId || holder.inSplitView)
+        ? [
+            {
+              label: "关闭视图",
+              icon: EyeOff,
+              title: holder.inSplitView
+                ? "仅收起分屏里的这一栏，不停止后台执行，草稿与待发队列原样保留"
+                : "切离当前对话画面，不停止后台正在运行的任务，草稿与待发队列原样保留",
+              onSelect: () => requestSessionLifecycleAction({ kind: "close_view", tabId: holder.tabId }),
+            },
+          ]
+        : []),
       ...(holder?.running && !holder.shell
         ? [
+            {
+              label: "停止执行",
+              icon: Square,
+              title: "仅停止当前正在运行的 Agent 回合与进程，保留当前视图；队列里的待发消息转为已暂停，不会自动补发",
+              onSelect: () => requestSessionLifecycleAction({ kind: "stop_execution", tabId: holder.tabId }),
+            },
             {
               // 流程步骤的对话叫「停下这一步」：用户要停步骤时找的是「停」，认不出「关掉对话」就是它（2026-11-05 实测差点点了删除）
               label: s.stepName ? "停下这一步" : "关掉这段对话",
@@ -940,10 +973,30 @@ export default function ProjectTree({
         onSelect: () => setRenaming({ key: chatKey(s), value: tidySessionTitle(s).title }),
       },
       {
-        label: "归档",
+        label: s.archived ? "取消归档" : "归档",
         icon: Archive,
-        title: "从这里收起；对话页筛「已归档」还能找到",
+        title: s.archived
+          ? "恢复到所属课题的日常对话列表"
+          : "从这里收起；搜索或对话页筛「已归档」还能找到",
         onSelect: () => {
+          if (s.archived) {
+            void writeChatMeta(s, { archived: false });
+            return;
+          }
+          const impact = describeSessionArchiveImpact({
+            title: tidySessionTitle(s).title,
+            running: Boolean(holder?.running && !holder.shell),
+            awaitingConfirm: holder?.attention === "confirm",
+            queuedCount: holder?.queuedCount ?? 0,
+          });
+          if (impact) {
+            void confirmDialog(impact).then((ok) => {
+              if (!ok) return;
+              noteSingle("archive", s);
+              void writeChatMeta(s, { archived: true });
+            });
+            return;
+          }
           noteSingle("archive", s);
           void writeChatMeta(s, { archived: true });
         },
@@ -1122,10 +1175,26 @@ export default function ProjectTree({
     ];
   }, [projects, repos]);
 
+  const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
+  const [exitModalReq, setExitModalReq] = useState<{
+    mode: ProjectExitModalMode;
+    path: string;
+    name: string;
+  } | null>(null);
   const grouped = useMemo(() => {
-    const { pinned, rest } = splitPinned(rows, pins, IS_WINDOWS);
+    const partitioned = splitArchivedProjects(
+      rows.map((r) => ({ row: r, archivedAt: r.project?.archivedAt ?? null })),
+    );
+    const activeRows = partitioned.active.map((x) => x.row);
+    const archivedRows = applyOrder(
+      partitioned.archived.map((x) => x.row),
+      order,
+      (r) => r.repoPath,
+      IS_WINDOWS,
+    );
+    const { pinned, rest } = splitPinned(activeRows, pins, IS_WINDOWS);
     // 不再按科研 / 编程 / 工作分组（2026-10-23 照 Claude 客户端侧栏）：置顶的在前，其余按最近打开 / 拖过的顺序，
-    // 没添加到 Mesa 的仓库沉底
+    // 没添加到 Mesa 的仓库沉底；已归档项目默认收起在最底部折叠组，搜索框仍可直接搜出
     return {
       pinned,
       projects: applyOrder(
@@ -1135,6 +1204,7 @@ export default function ProjectTree({
         IS_WINDOWS,
       ),
       unregistered: rest.filter((r) => !r.project),
+      archived: archivedRows,
     };
   }, [rows, pins, order]);
 
@@ -1482,7 +1552,21 @@ export default function ProjectTree({
     const showWorktreeMark = Boolean(worktreeName && !(origin && originTag));
     const readerFile = s.readerPdf ? s.readerPdf.split(/[\\/]/).filter(Boolean).pop() ?? s.readerPdf : null;
     const readerLabel = s.reader ? (readerFile ? `精读论文：${readerFile}` : "沉浸阅读精读对话") : null;
-    const hasQuietMarks = Boolean(projectPinMark || showWorktreeMark || readerLabel || relayAgents);
+    const execState = deriveSessionExecutionState({
+      running: holder?.running,
+      shell: holder?.shell,
+      attention: holder?.attention,
+      liveExternal: s.live,
+      queuedCount: holder?.queuedCount,
+      queuePaused: holder?.queuePaused,
+      cutOff: holder?.cutOff,
+    });
+    const visibleExecBadges = execState.badges.filter(
+      (b) => b.kind === "confirm" || b.kind === "queued" || b.kind === "stopped",
+    );
+    const hasQuietMarks = Boolean(
+      projectPinMark || showWorktreeMark || readerLabel || relayAgents || visibleExecBadges.length > 0,
+    );
     const isPicked = picked.has(key);
     // 选了好几段时，在其中一段上右键 / 点 ⋯ 出的是对这几段的菜单
     const forPicked = isPicked && picked.size > 1;
@@ -1608,6 +1692,22 @@ export default function ProjectTree({
                   data-project-pin
                 />
               )}
+              {visibleExecBadges.map((badge) => (
+                <span
+                  key={badge.kind}
+                  data-exec-badge={badge.kind}
+                  title={badge.title}
+                  className={`shrink-0 rounded px-1 py-0.5 text-micro leading-none ${
+                    badge.kind === "confirm"
+                      ? "bg-warn-text/15 text-warn-text"
+                      : badge.kind === "queued"
+                        ? "bg-cta/15 text-cta-pill-text"
+                        : "bg-hover text-l3"
+                  }`}
+                >
+                  {badge.label}
+                </span>
+              ))}
               {showWorktreeMark && (
                 <span
                   aria-label={`工作树：${worktreeName}`}
@@ -2156,12 +2256,12 @@ export default function ProjectTree({
     const pinned = isPinned(pins, row.repoPath, IS_WINDOWS);
     return [
       ...(row.project ? [{
-        label: "项目档案与设置",
+        label: "项目管理与高级设置",
         icon: Settings,
         onSelect: () => {
           const st = useAppStore.getState();
           st.setSelectProjectReq(row.repoPath);
-          st.setProjectSurfaceReq("files");
+          st.setProjectSurfaceReq("tasks");
           st.setPage("workspaces");
         },
       }] : []),
@@ -2298,6 +2398,39 @@ export default function ProjectTree({
         },
       },
       { separator: true },
+      ...(row.project
+        ? [
+            isProjectArchived(row.project)
+              ? {
+                  label: "恢复为活跃项目",
+                  icon: Archive,
+                  title: "放回常用项目列表；原已暂停的定时计划保持暂停不会自行重启",
+                  onSelect: () => {
+                    void invoke<ProjectArchiveReceiptDto>("set_project_archived", {
+                      path: row.repoPath,
+                      archived: false,
+                      pauseSchedules: false,
+                    })
+                      .then((receipt) => {
+                        toast(receipt.scheduleResumeNote ?? "已恢复为活跃项目");
+                        reload();
+                      })
+                      .catch((e) => toast(`恢复项目失败：${String(e)}`, "error"));
+                  },
+                }
+              : {
+                  label: "归档项目…",
+                  icon: Archive,
+                  title: "从常用项目收起，仍可搜索与只读浏览，可一并暂停定时计划",
+                  onSelect: () =>
+                    setExitModalReq({
+                      mode: "archive",
+                      path: row.repoPath,
+                      name: row.project!.name,
+                    }),
+                },
+          ]
+        : []),
       {
         label: "从 Mesa 移除",
         icon: FolderMinus,
@@ -2825,30 +2958,57 @@ export default function ProjectTree({
     await archiveChats(list);
   }
 
-  /** 搜索弹层的料：侧栏能列出的全部对话（置顶 / 随手聊 / 各课题，不受「展开更多」限额）+ 全部课题 */
+  /** 搜索弹层的料：侧栏能列出的全部对话（置顶 / 随手聊 / 各课题 + 已归档会话，不受「展开更多」限额）+ 全部课题 */
   function searchSources() {
     type ChatRef = { s: SessionMetaDto; project: ProjectDto | null };
     const chats: RailSearchChat<ChatRef>[] = [];
-    const push = (s: SessionMetaDto, project: ProjectDto | null, folder: string) => {
+    const push = (
+      s: SessionMetaDto,
+      project: ProjectDto | null,
+      folder: string,
+      opts?: { pinned?: boolean; archived?: boolean },
+    ) => {
       const fullTitle = tidySessionTitle(s).title;
+      const k = chatKey(s);
+      const holder = terminalRunInputs.find((r) => r.agentId === s.agent && r.sessionId === s.sessionId);
+      const exec = deriveSessionExecutionState({
+        running: holder?.running,
+        shell: holder?.shell,
+        attention: holder?.attention,
+        liveExternal: s.live,
+        queuedCount: holder?.queuedCount,
+        queuePaused: holder?.queuePaused,
+        cutOff: holder?.cutOff,
+      });
       chats.push({
-        key: chatKey(s),
+        key: k,
         title: sidebarChatTitle(fullTitle, folder),
         fullTitle,
         folder,
         updatedAt: s.updatedAt,
-        state: withUnread(chatDot(s, terminalRunInputs), chatKey(s) !== highlightChatKey && unreadSet.has(chatKey(s))),
+        state: withUnread(chatDot(s, terminalRunInputs), k !== highlightChatKey && unreadSet.has(k)),
+        pinned: Boolean(opts?.pinned || pinnedKeys.has(k) || isProjectPinned(s, projectPins, false)),
+        archived: Boolean(opts?.archived || s.archived),
+        queuedCount: exec.queuedCount,
+        queuePaused: Boolean(holder?.queuePaused),
+        stopped: exec.isStopped,
         data: { s, project },
       });
     };
     for (const s of pinnedList) {
       const key = currentFolderKey(s.projectPath, folders, projectPaths, IS_WINDOWS);
       const row = key ? rows.find((r) => pathKey(r.repoPath, IS_WINDOWS) === key) : undefined;
-      push(s, row?.project ?? null, row?.name ?? "随手聊");
+      push(s, row?.project ?? null, row?.name ?? "随手聊", { pinned: true });
     }
     for (const s of scratchList) push(s, null, "随手聊");
     for (const r of rows) {
       for (const s of chatsByRoot.get(pathKey(r.repoPath, IS_WINDOWS)) ?? []) push(s, r.project, r.name);
+    }
+    for (const s of sessions) {
+      if (!s || !s.archived || s.internal || !s.alive || sessionExcludedFromProjectList(s)) continue;
+      const key = currentFolderKey(s.projectPath, folders, projectPaths, IS_WINDOWS);
+      const row = key ? rows.find((r) => pathKey(r.repoPath, IS_WINDOWS) === key) : undefined;
+      push(s, row?.project ?? null, row?.name ?? "随手聊", { archived: true });
     }
     const projectItems: RailSearchProject<TreeRow>[] = rows.map((r) => ({
       key: r.key,
@@ -2983,9 +3143,43 @@ export default function ProjectTree({
                 </div>
               );
             })}
+            {grouped.archived.length > 0 && (
+              <div className="pt-3" data-rail-archived-projects>
+                <button
+                  type="button"
+                  aria-expanded={archivedProjectsOpen}
+                  onClick={() => setArchivedProjectsOpen((v) => !v)}
+                  className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-micro font-medium text-l4 transition-colors hover:bg-hover hover:text-l2"
+                >
+                  {archivedProjectsOpen ? (
+                    <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>已归档项目（{grouped.archived.length}）</span>
+                </button>
+                {archivedProjectsOpen && (
+                  <div className="pt-1 opacity-85">
+                    {grouped.archived.map((r, i, rest) =>
+                      renderRow(r, i, "archived", rest.map((x) => x.repoPath), false),
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
+      <ProjectExitTransferModal
+        mode={exitModalReq?.mode ?? null}
+        projectPath={exitModalReq?.path ?? ""}
+        projectName={exitModalReq?.name ?? ""}
+        onClose={() => setExitModalReq(null)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          reload();
+        }}
+      />
 
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {picked.size > 0 ? `已选 ${picked.size} 段对话` : "未选择对话"}

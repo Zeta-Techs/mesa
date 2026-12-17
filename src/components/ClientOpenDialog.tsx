@@ -13,6 +13,13 @@ import {
   type HandoffFixDto,
   type HandoffPlanDto,
 } from "../client-open";
+import {
+  evaluateDegradationStayGuard,
+  recordExternalOpenRequested,
+  resolveExternalHandoffOutcome,
+  runOfflineWorkspaceGuardCycle,
+  type ExternalHandoffRecord,
+} from "../offline-handoff-update-guard";
 import { Info, ShieldCheck } from "lucide-react";
 import type { SessionMetaDto } from "../types";
 import { toast } from "../toast";
@@ -34,6 +41,10 @@ type DialogState =
       fixProfileId: string | null;
       busy: boolean;
       error: string | null;
+    }
+  | {
+      kind: "awaiting_takeover";
+      record: ExternalHandoffRecord;
     };
 
 const TONE = {
@@ -89,10 +100,39 @@ export function useClientOpen(active = true) {
               ? { kind: plan.fix.kind, profileId: fixProfileId }
               : null,
         });
-        setState({ kind: "closed" });
-        toast(`已交给${plan.display}`, "success");
+        const targetKey =
+          target.kind === "session" ? `${target.agent}:${target.sessionId}` : target.path;
+        const requested = recordExternalOpenRequested({
+          handoffId: `handoff-${Date.now()}`,
+          clientId: plan.clientId,
+          clientDisplay: plan.display,
+          targetKey,
+          profileId:
+            fixProfileId ?? (target.kind === "session" ? target.profileId : null),
+        });
+        setState({ kind: "awaiting_takeover", record: requested });
+        toast(`已向系统请求打开 ${plan.display}，确认接手前原会话仍保留在 Mesa`, "info");
       } catch (e) {
-        const msg = String(e);
+        const rawMsg = String(e);
+        const stay = evaluateDegradationStayGuard({
+          fault: /权限|permission|denied/i.test(rawMsg)
+            ? "permission_denied"
+            : /登录|auth|token|401/i.test(rawMsg)
+              ? "auth_failed"
+              : /quota|额度|配额|429/i.test(rawMsg)
+                ? "quota_exhausted"
+                : "client_unobservable",
+          currentProfileId:
+            fixProfileId ?? (target.kind === "session" ? target.profileId : null),
+          draftText: "",
+        });
+        if (typeof navigator !== "undefined" && navigator.onLine === false && target.kind === "project") {
+          runOfflineWorkspaceGuardCycle({
+            projectRoot: target.path,
+            draftKey: `project-main:${target.path}`,
+          });
+        }
+        const msg = `${rawMsg}（${stay.userGuidance}）`;
         setState((cur) =>
           cur.kind === "confirm"
             ? { ...cur, busy: false, error: msg }
@@ -179,6 +219,12 @@ export function useClientOpen(active = true) {
         setState({ ...state, busy: true, error: null });
         void launch(state.plan, state.target, state.fixProfileId);
       }}
+      onResolveTakeover={(outcome) => {
+        if (state.kind !== "awaiting_takeover") return;
+        const resolved = resolveExternalHandoffOutcome(state.record, outcome);
+        setState({ kind: "closed" });
+        toast(resolved.resolutionNote, outcome === "confirmed_taken_over" ? "success" : "info");
+      }}
     />
   );
 
@@ -191,15 +237,60 @@ function ClientOpenDialog({
   onPick,
   onFixProfile,
   onConfirm,
+  onResolveTakeover,
 }: {
   state: DialogState;
   onClose: () => void;
   onPick: (clientId: string, target: ClientOpenTarget) => void;
   onFixProfile: (profileId: string) => void;
   onConfirm: () => void;
+  onResolveTakeover: (outcome: "confirmed_taken_over" | "stay_in_mesa" | "external_failed_returned") => void;
 }) {
   if (state.kind === "closed") {
     return <Modal open={false} title="" onClose={onClose}>{null}</Modal>;
+  }
+
+  if (state.kind === "awaiting_takeover") {
+    return (
+      <Modal
+        open
+        title={`已请求 ${state.record.clientDisplay} 打开`}
+        size="md"
+        onClose={() => onResolveTakeover("stay_in_mesa")}
+        footer={
+          <>
+            <button
+              type="button"
+              className={ghostActionClass}
+              onClick={() => onResolveTakeover("external_failed_returned")}
+            >
+              外部未打开，回原任务
+            </button>
+            <button
+              type="button"
+              className={ghostActionClass}
+              onClick={() => onResolveTakeover("stay_in_mesa")}
+            >
+              留在原任务继续
+            </button>
+            <button
+              type="button"
+              className={primaryActionClass}
+              onClick={() => onResolveTakeover("confirmed_taken_over")}
+            >
+              确认已在外部接手
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-xs text-l2">
+          <InlineNotice tone="info">{state.record.resolutionNote}</InlineNotice>
+          <p className="text-l3">
+            操作系统受理深链并不代表外部客户端已完成登录或加载会话。在确认接手前，原会话、未发草稿与待办均完整保留在 Mesa，不会自动替换账户或重复执行。
+          </p>
+        </div>
+      </Modal>
+    );
   }
 
   if (state.kind === "choose") {

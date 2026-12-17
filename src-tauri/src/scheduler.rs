@@ -480,7 +480,7 @@ struct RunDonePayload {
 
 // ===== 存储 =====
 
-fn schedules_path() -> Result<PathBuf, String> {
+pub(crate) fn schedules_path() -> Result<PathBuf, String> {
     // 与 config_dir()/ccode 同一处；走 config_root 是为了测试能重定向，不碰真实的定时任务
     let dir = crate::storage::config_root().ok_or("无法确定平台配置目录")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
@@ -899,6 +899,17 @@ fn classify_trigger(
         }
     }
     ("schedule", None)
+}
+
+/// 睡眠或关机漏跑判定（T18 / R28）：唤醒后只报告漏跑，不自动拉起收费模型补跑。
+pub(crate) fn missed_report_only_code(trigger: &str, missed_reason: Option<&str>) -> Option<&'static str> {
+    if trigger != "catchup" { return None; }
+    match missed_reason {
+        Some("missed_closed") => Some("missed_closed"),
+        Some("missed_asleep") => Some("missed_asleep"),
+        Some("missed") => Some("missed"),
+        _ => None,
+    }
 }
 
 fn skip_reason_text(code: &str) -> &'static str {
@@ -1413,6 +1424,7 @@ fn apply_skip(
             top.skip_count = Some(top.skip_count.unwrap_or(1) + count.max(1));
             top.at = now_iso.to_string();
             top.scheduled_for = Some(slot_text);
+            top.noop = false;
             return true;
         }
     }
@@ -3378,31 +3390,45 @@ fn add_hit(list: &mut Vec<EventHit>, hit: EventHit) {
     }
 }
 
-/// 「补跑」：把关着期间漏掉的事件并进待处理，之后照规则的档位（只记录 / 真跑）走；
-/// 「不用」：丢掉。两样都只对已打开的规则，补过的不再留
+/// 「补跑」与「不用」（T18 扩展支持按时间周期任务的睡眠/关机漏跑报告确认）：
 fn resolve_missed(task: &mut Schedule, replay: bool) -> Result<(), String> {
-    if task.event.is_none() {
-        return Err("这条不是事件规则".into());
+    if task.event.is_some() {
+        if replay {
+            if !task.enabled { return Err("先打开这条规则再补跑".into()); }
+            for hit in std::mem::take(&mut task.missed_events) { add_hit(&mut task.pending_events, hit); }
+        } else {
+            task.missed_events.clear();
+        }
+        return Ok(());
     }
-    if replay {
-        if !task.enabled {
-            return Err("先打开这条规则再补跑".into());
-        }
-        for hit in std::mem::take(&mut task.missed_events) {
-            add_hit(&mut task.pending_events, hit);
-        }
-    } else {
-        task.missed_events.clear();
+    let is_missed_rec = |r: &RunRecord| {
+        r.status == "skipped" && !r.noop && matches!(r.skip_reason.as_deref(), Some("missed_closed" | "missed_asleep" | "missed"))
+    };
+    if !task.history.iter().any(is_missed_rec) {
+        return Err("这条不是事件规则，且当前没有待确认的漏跑记录".into());
+    }
+    if replay && !task.enabled { return Err("先打开这条定时任务再补跑".into()); }
+    for rec in &mut task.history {
+        if is_missed_rec(rec) { rec.noop = true; }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn schedule_missed_resolve(id: String, replay: bool) -> Result<(), String> {
+pub async fn schedule_missed_resolve(app: tauri::AppHandle, id: String, replay: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut result = Ok(());
-        mutate_schedule(&id, |t| result = resolve_missed(t, replay))?;
-        result
+        let mut run_catchup = false;
+        let updated = mutate_schedule(&id, |t| {
+            let is_timed = t.event.is_none();
+            result = resolve_missed(t, replay);
+            if result.is_ok() && is_timed && replay { run_catchup = true; }
+        })?;
+        result?;
+        if run_catchup {
+            run_schedule_now_sync(app, updated.id, Some("用户手动确认补跑睡眠或关机期间错过的定时轮次".into()))?;
+        }
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3969,7 +3995,7 @@ pub fn start_scheduler(app: Option<tauri::AppHandle>) {
                     let _guard = match sched_lock() { Ok(guard) => guard, Err(_) => { unmark_running(&id); continue } };
                     read_schedules_at(&match schedules_path() { Ok(path) => path, Err(_) => { unmark_running(&id); continue } }).ok().and_then(|tasks| tasks.into_iter().find(|task| task.id == id))
                 };
-                if let Some(task) = followup_task.filter(|task| task.continuation.is_some()) {
+                if let Some(task) = followup_task.clone().filter(|task| task.continuation.is_some()) {
                     let started = RunStartedPayload {
                         schedule_id: id.clone(),
                         schedule_name: name,
@@ -4024,11 +4050,25 @@ pub fn start_scheduler(app: Option<tauri::AppHandle>) {
                     RunContext { trigger: "event".into(), event: Some(origin), ..Default::default() }
                 } else {
                     let (trigger, reason) = classify_trigger(plan.slot, app_started, prev_tick, now);
+                    let effective_reason = reason.or((plan.missed > 0).then_some("missed"));
+                    if let Some(code) = missed_report_only_code(trigger, effective_reason) {
+                        let skill_name = followup_task.as_ref().map(|t| t.skill.clone()).unwrap_or_else(|| "lit-watch".into());
+                        if let Err(e) = record_skip(&id, code, plan.slot, plan.missed.saturating_add(1), true) {
+                            crate::logbuf::record("warn", "scheduler", &format!("记录漏跑报告失败: {e}"));
+                        }
+                        unmark_running(&id);
+                        emit_done(app.as_ref(), RunDonePayload {
+                            schedule_id: id, project_root: project, schedule_name: name, skill: skill_name,
+                            new_entries: None, status: "skipped".into(), artifacts: Vec::new(), noop: false, auto_paused: None,
+                            summary: format!("检测到漏跑（{}）：未自动补跑收费模型任务，可在项目概览或定时卡查看并决定是否补跑", skip_reason_text(code)),
+                        });
+                        continue;
+                    }
                     RunContext {
                         trigger: trigger.into(),
                         slot: Some(plan.slot),
                         missed: plan.missed,
-                        missed_reason: reason.or((plan.missed > 0).then_some("missed")),
+                        missed_reason: effective_reason,
                         note: None,
                         event: None,
                         event_list: None,
@@ -5124,6 +5164,9 @@ fn ensure_schedule_skill_distributed_sync(
     crate::skills::apply_skill_by_id(&id, &profile.agent, true)?;
     Ok(profile.agent)
 }
+
+mod project_ops;
+pub(crate) use project_ops::*;
 
 #[cfg(test)]
 mod tests;

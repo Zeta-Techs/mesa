@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { safeLocalGet, safeLocalRemove, safeLocalSet } from "../settings-storage";
 import { AGENTS } from "../types";
 import { useAppStore } from "../store";
+import { navigateToProjectDestination } from "../project-route";
 import type {
   Gateway,
   GatewayBalanceDto,
@@ -2359,7 +2360,6 @@ function DistList({
 
 export default function StatsPage({ visible }: { visible: boolean }) {
   const setPage = useAppStore((s) => s.setPage);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   const setOpenSessionReq = useAppStore((s) => s.setOpenSessionReq);
   const setSessionScopeReq = useAppStore((s) => s.setSessionScopeReq);
   const sessions = useAppStore((s) => s.sessions);
@@ -2893,8 +2893,10 @@ export default function StatsPage({ visible }: { visible: boolean }) {
           ...costCell(p.official, p.costUsd, p.costPartial),
           onOpen: canJump
             ? () => {
-                setSelectProjectReq(p.projectPath);
-                setPage("workspaces");
+                void navigateToProjectDestination({
+                  projectRoot: p.projectPath,
+                  focus: "overview",
+                });
               }
             : undefined,
           openTitle: canJump ? "打开这个项目" : undefined,
@@ -3197,7 +3199,17 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 <span className="text-2xl font-semibold tracking-tight tabular-nums text-l1">
                   {fmtCost(stats.cards.costUsd, currency, rate, stats.cards.costPartial)}
                 </span>
-                <span className="text-xs text-l4">按官方价估算</span>
+                <span className="text-xs text-l4">
+                  按量已计价（自定义定价优先）
+                </span>
+                {stats.cards.costPartial && (
+                  <span
+                    data-stats-unpriced-scope="1"
+                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                  >
+                    含未计价按量模型（缺价格不记作免费）
+                  </span>
+                )}
               </div>
               <dl className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-x-4 gap-y-2.5 border-t border-hairline pt-3">
                 <StatCell

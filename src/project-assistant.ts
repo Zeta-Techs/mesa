@@ -47,6 +47,29 @@ const NEEDS_STEP = new Set<AssistantActionKind>(["step", "review", "mail"]);
 const NEEDS_TEXT = new Set<AssistantActionKind>(["mail", "split", "discuss", "consult", "report"]);
 export const MAX_ACTIONS = 3;
 
+/** 生成助手动作的规范化唯一动作 ID（与 Rust `assistant_mcp::canonical_action_id` 双端同口径，用于按动作 ID 幂等去重） */
+export function assistantActionId(
+  kind: AssistantActionKind | string,
+  step: number | null = null,
+  text = "",
+): string {
+  const k = kind.trim();
+  const t = text.trim();
+  if (k === "schedule" || (k === "project" && t === "schedule")) {
+    return "act:project:schedule";
+  }
+  if (k === "report_mesa_bug") {
+    return "act:report";
+  }
+  if (k === "project" && t.startsWith("goal:")) {
+    return `act:project:${t}`;
+  }
+  if (k === "step" || k === "review" || k === "mail") {
+    return `act:${k}:${step ?? 0}`;
+  }
+  return `act:${k}`;
+}
+
 export function actionLabel(kind: AssistantActionKind, step: number | null, text = ""): string {
   switch (kind) {
     case "step":
@@ -89,7 +112,9 @@ export function parseAssistantAnswer(answer: string, stepCount: number): { text:
       const [head, ...rest] = body.split("|");
       const payload = rest.join("|").trim();
       const [word, arg] = head.split(/[:：]/).map((s) => s.trim());
-      const kind = KIND_WORDS[word.replace(/\s+/g, "")];
+      const compactWord = word.replace(/\s+/g, "");
+      const isScheduleAlias = compactWord === "定时任务";
+      const kind = isScheduleAlias ? "project" : KIND_WORDS[compactWord];
       if (!kind) return "";
       let step: number | null = null;
       if (NEEDS_STEP.has(kind)) {
@@ -98,10 +123,10 @@ export function parseAssistantAnswer(answer: string, stepCount: number): { text:
         step = n;
       }
       if (NEEDS_TEXT.has(kind) && !payload) return "";
-      const key = `${kind}:${step ?? ""}`;
-      if (seen.has(key) || actions.length >= MAX_ACTIONS) return "";
-      seen.add(key);
-      const clipped = payload.slice(0, 2000);
+      const clipped = isScheduleAlias ? "schedule" : payload.slice(0, 2000);
+      const id = assistantActionId(kind, step, clipped);
+      if (seen.has(id) || actions.length >= MAX_ACTIONS) return "";
+      seen.add(id);
       actions.push({ kind, step, text: clipped, label: actionLabel(kind, step, clipped) });
       return "";
     })
@@ -805,6 +830,7 @@ export interface ProposedMemoryDto {
 }
 
 export interface ProposedActionDto {
+  id?: string;
   kind: string;
   step?: number | null;
   text?: string;
@@ -1025,6 +1051,8 @@ function mapProposedActions(raw: readonly ProposedActionDto[] | undefined, stepC
     if (kindStr === "schedule") {
       kindStr = "project";
       text = "schedule";
+    } else if (kindStr === "report_mesa_bug") {
+      kindStr = "report";
     }
     if (!VALID_ACTION_KINDS.has(kindStr as AssistantActionKind)) continue;
     const kind = kindStr as AssistantActionKind;
@@ -1034,9 +1062,11 @@ function mapProposedActions(raw: readonly ProposedActionDto[] | undefined, stepC
       step = a.step;
     }
     if (NEEDS_TEXT.has(kind) && !text) continue;
-    const key = `${kind}:${step ?? ""}:${kind === "project" && text === "schedule" ? "schedule" : ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const canonicalId = assistantActionId(kind, step, text);
+    const explicitId = (a.id ?? "").trim();
+    if (seen.has(canonicalId) || (explicitId && seen.has(explicitId))) continue;
+    seen.add(canonicalId);
+    if (explicitId) seen.add(explicitId);
     const label = (a.label ?? "").trim().slice(0, 40) || actionLabel(kind, step, text);
     out.push({ kind, step, text, label });
     if (out.length >= MAX_ACTIONS) break;

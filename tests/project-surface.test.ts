@@ -9,15 +9,16 @@ import {
   readProjectSurfaceTab,
 } from "../src/project-surface.ts";
 
-test("旧项目群重壳退休后，首页签名按项目类型显示且成员标签保持一致", () => {
+test("旧项目群重壳与日常流程页退场后，科研显示高级流程且任务偏好标签保持一致", () => {
   assert.equal(projectTaskLabel("coding"), "编程");
   assert.equal(projectTaskLabel("office"), "目标");
-  assert.equal(projectTaskLabel("research"), "流程");
-  assert.equal(PROJECT_AGENTS_LABEL, "成员");
+  assert.equal(projectTaskLabel("research"), "高级流程");
+  assert.equal(PROJECT_AGENTS_LABEL, "任务偏好");
 });
 
-test("project surface tabs normalize damaged and legacy group values to tasks", () => {
-  assert.equal(normalizeProjectSurfaceTab("files"), "files");
+test("project surface tabs normalize damaged, legacy group, and retired research files values to tasks", () => {
+  assert.equal(normalizeProjectSurfaceTab("files", "coding"), "files");
+  assert.equal(normalizeProjectSurfaceTab("files", "research"), "tasks");
   assert.equal(normalizeProjectSurfaceTab("agents"), "agents");
   assert.equal(normalizeProjectSurfaceTab("group", "research", true), "tasks");
   assert.equal(normalizeProjectSurfaceTab("chats"), "tasks");
@@ -26,14 +27,18 @@ test("project surface tabs normalize damaged and legacy group values to tasks", 
   assert.equal(normalizeProjectSurfaceTab(null), "tasks");
 });
 
-test("全部项目同序：工作面 / 文件 / 定时任务 / 成员", () => {
+test("科研项目收回独立文件页签（归入主对话右栏文件），编程与办公项目保留四签", () => {
   assert.deepEqual(projectSurfaceTabsForMode("office"), ["tasks", "files", "schedules", "agents"]);
-  assert.deepEqual(projectSurfaceTabsForMode("research"), ["tasks", "files", "schedules", "agents"]);
   assert.deepEqual(projectSurfaceTabsForMode("coding"), ["tasks", "files", "schedules", "agents"]);
-  assert.deepEqual(projectSurfaceTabsForMode("research", true), ["tasks", "files", "schedules", "agents"]);
+  assert.deepEqual(projectSurfaceTabsForMode("research"), ["tasks", "schedules", "agents"]);
+  assert.deepEqual(projectSurfaceTabsForMode("research", true), ["tasks", "schedules", "agents"]);
   assert.equal(
     readProjectSurfaceTab("/repo/a", { getItem() { return "files"; } }, "office"),
     "files",
+  );
+  assert.equal(
+    readProjectSurfaceTab("/repo/r", { getItem() { return "files"; } }, "research"),
+    "tasks",
   );
 });
 
