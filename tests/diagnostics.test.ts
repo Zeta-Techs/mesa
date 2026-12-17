@@ -13,6 +13,10 @@ import {
   logLocalTime,
   webglUsable,
 } from "../src/diagnostics.ts";
+import {
+  cancelOutboundFeedback,
+  scrubCompactDiagnosticText,
+} from "../src/outbound-boundaries.ts";
 
 test("识别常见软件 WebGL renderer", () => {
   assert.ok(isSoftwareRendererName("Google SwiftShader"));
@@ -99,4 +103,30 @@ test("应用日志：只给错误/警告加标，计数与复制文本", () => {
   assert.deepEqual(logLevelCounts(logs), { error: 2, warn: 1 });
   assert.deepEqual(logLevelCounts([]), { error: 0, warn: 0 });
   assert.equal(formatLogText(logs.slice(0, 2)), "x [info] a: m1\nx [error] b: m2");
+});
+
+test("R37 / V37B：虚构私密标题、路径和密钥不出现在精简诊断文本，取消操作零外发", () => {
+  const fictionalTitle = "未发表课题：单原子Ru催化剂晶界重构机理";
+  const fictionalSecret = "sk-ant-api03-SecretTokenValue1234567890ABCDEF";
+  const raw = JSON.stringify({
+    renderer: `ANGLE (${fictionalTitle})`,
+    winPath: "C:\\Users\\researcher\\Desktop\\private_her\\draft.md",
+    macPath: "/Users/researcher/Documents/thesis/ch3.tex",
+    tildePath: "~/ccode/projects/secret-topic",
+    auth: `Bearer ${fictionalSecret}`,
+  });
+  const scrubbed = scrubCompactDiagnosticText(raw, [fictionalTitle], [fictionalSecret]);
+  assert.doesNotMatch(scrubbed, /单原子Ru催化剂/);
+  assert.doesNotMatch(scrubbed, /C:\\\\Users\\\\researcher/);
+  assert.doesNotMatch(scrubbed, /\/Users\/researcher/);
+  assert.doesNotMatch(scrubbed, /~\/ccode\/projects/);
+  assert.doesNotMatch(scrubbed, /SecretTokenValue/);
+
+  const cancelled = cancelOutboundFeedback();
+  assert.deepEqual(cancelled, {
+    cancelled: true,
+    networkRequests: 0,
+    externalLaunches: 0,
+    filesSent: 0,
+  });
 });

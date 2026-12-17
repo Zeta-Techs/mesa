@@ -9,11 +9,17 @@ import { Checkbox, MenuSelect, fieldClass as baseFieldClass, paneOutlineButtonCl
 import {
   GUEST_TTL_OPTIONS,
   formatGuestCommentForAi,
+  formatGuestCommentStatusLabel,
   formatShareRemaining,
   type GuestCommentDto,
+  type GuestOutboundPreviewDto,
   type GuestShareCreatedDto,
   type GuestShareDto,
 } from "../guest-share";
+import {
+  OUTBOUND_BOUNDARIES,
+  bringSelectedGuestCommentsToDraft,
+} from "../outbound-boundaries";
 
 const inputClass = baseFieldClass.replace("w-full ", "").replace("bg-canvas", "bg-transparent").replace("py-1.5", "h-8");
 
@@ -38,6 +44,12 @@ export default function GuestSharePanel({
   const [creating, setCreating] = useState(false);
   const [fresh, setFresh] = useState<GuestShareCreatedDto | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [scopedFile, setScopedFile] = useState<string>("");
+  const [updateMode, setUpdateMode] = useState<"pinned" | "live">("pinned");
+  const [outboundPreview, setOutboundPreview] = useState<GuestOutboundPreviewDto | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [selectedCommentIds, setSelectedCommentIds] = useState<Record<string, boolean>>({});
+  const [showBoundaries, setShowBoundaries] = useState(false);
 
   useEffect(() => {
     void invoke<ProjectDto[]>("list_projects")
@@ -64,6 +76,23 @@ export default function GuestSharePanel({
     });
   }, []);
 
+  async function handlePreviewOutbound(nextFile = scopedFile, nextMode = updateMode) {
+    if (!projectPath || previewBusy) return;
+    setPreviewBusy(true);
+    try {
+      const dto = await invoke<GuestOutboundPreviewDto>("guest_share_preview_outbound", {
+        projectPath,
+        scopedFiles: nextFile ? [nextFile] : [],
+        updateMode: nextMode,
+      });
+      setOutboundPreview(dto);
+    } catch (err) {
+      toast(String(err), "error");
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
+
   async function handleCreate() {
     if (!projectPath) {
       toast("请先在 Mesa 里新建或添加一个项目", "info");
@@ -76,6 +105,8 @@ export default function GuestSharePanel({
         label: label.trim(),
         ttlHours,
         allowComments,
+        scopedFiles: scopedFile ? [scopedFile] : [],
+        updateMode,
       });
       setFresh(created);
       setLabel("");
@@ -125,17 +156,48 @@ export default function GuestSharePanel({
     }
   }
 
-  async function handleDismissComment(shareId: string, commentId: string) {
+  async function handleMarkCommentStatus(
+    shareId: string,
+    commentId: string,
+    status: "applied" | "replied" | "deferred" | "dismissed",
+  ) {
     try {
       await invoke("guest_share_mark_comment", {
         shareId,
         commentId,
-        status: "dismissed",
+        status,
       });
       await reload();
     } catch (err) {
       toast(String(err), "error");
     }
+  }
+
+  async function handleBringSelectedToDraft(share: GuestShareDto) {
+    const ids = share.comments
+      .filter((c) => c.status === "pending" && selectedCommentIds[c.id])
+      .map((c) => c.id);
+    if (ids.length === 0) {
+      toast("请先勾选要带回草稿的批注", "info");
+      return;
+    }
+    const res = bringSelectedGuestCommentsToDraft({
+      projectName: share.projectName,
+      projectRoot: share.projectPath,
+      draftKey: `project-main:${share.projectPath}`,
+      allComments: share.comments,
+      selectedCommentIds: ids,
+    });
+    if (!res.draft) return;
+    for (const cid of res.includedIds) {
+      await invoke("guest_share_mark_comment", {
+        shareId: share.id,
+        commentId: cid,
+        status: "applied",
+      });
+    }
+    await reload();
+    toast(`已将所选 ${res.includedIds.length} 条批注带回主对话草稿（未自动发送）`, "success");
   }
 
   const activeCount = shares.filter((s) => !s.expired).length;
@@ -157,12 +219,30 @@ export default function GuestSharePanel({
           <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-l3">
             复用上方本地加密通道（零云端中转），为单个项目生成带有效期的只读分享链接：对方免配对即可查看脱敏进度与文档，
             留下的批注只会进下方待审队列、由你确认后再发给 AI，随时可一键撤销。
+            <button
+              type="button"
+              onClick={() => setShowBoundaries((v) => !v)}
+              className="ml-1.5 underline hover:text-l1"
+            >
+              {showBoundaries ? "收起对外边界说明" : "查看四类对外边界"}
+            </button>
           </p>
         </div>
         <span className="text-micro text-l4">
           {activeCount > 0 ? `有效链接 ${activeCount} 条` : "暂无围观链接"}
         </span>
       </div>
+      {showBoundaries && (
+        <div className="mt-2 grid gap-1.5 rounded-lg border border-hairline bg-canvas/55 p-2.5 text-micro text-l3 sm:grid-cols-2">
+          {OUTBOUND_BOUNDARIES.map((b) => (
+            <div key={b.kind} className="rounded border border-hairline/70 bg-surface/50 p-2">
+              <div className="font-medium text-l1">{b.label}</div>
+              <div className="mt-0.5">{b.deliveryForm}</div>
+              <div className="mt-0.5 text-l4">控制：{b.authorControls}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {(!serverRunning || !tunnelReady) && (
         <div className="mt-2.5 rounded-lg border border-hairline bg-canvas/55 px-3 py-2 text-micro text-l3">
@@ -210,6 +290,31 @@ export default function GuestSharePanel({
           label={<span className="text-xs text-l2">允许留批注</span>}
         />
 
+        <MenuSelect
+          value={updateMode}
+          onChange={(v) => {
+            const m = v === "live" ? "live" : "pinned";
+            setUpdateMode(m);
+            if (outboundPreview) void handlePreviewOutbound(scopedFile, m);
+          }}
+          aria-label="分享版本模式"
+          className="w-32"
+          options={[
+            { value: "pinned", label: "固定版本（默认）" },
+            { value: "live", label: "持续更新" },
+          ]}
+        />
+
+        <button
+          type="button"
+          disabled={previewBusy || !projectPath}
+          onClick={() => void handlePreviewOutbound()}
+          className={paneOutlineButtonClass}
+        >
+          <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
+          {previewBusy ? "预览中…" : "预览对方所见"}
+        </button>
+
         <button
           type="button"
           disabled={creating || !projectPath}
@@ -220,6 +325,47 @@ export default function GuestSharePanel({
           {creating ? "生成中…" : "生成只读链接"}
         </button>
       </div>
+
+      {outboundPreview && (
+        <div className="mt-2.5 rounded-lg border border-hairline bg-canvas/70 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-l1">
+              真实出站预览（{outboundPreview.scopeMode === "scoped" ? `仅限所选文本 · ${outboundPreview.updateMode === "live" ? "持续更新" : "固定版本"}` : "整项目安全文本白名单"}
+              {outboundPreview.versionTag ? ` · 版本 ${outboundPreview.versionTag}` : ""}）
+            </span>
+            <div className="flex items-center gap-2">
+              <MenuSelect
+                value={scopedFile}
+                onChange={(v) => {
+                  setScopedFile(v);
+                  void handlePreviewOutbound(v, updateMode);
+                }}
+                aria-label="选择可分享文本范围"
+                className="w-56 max-w-full"
+                options={[
+                  { value: "", label: "整项目白名单文本" },
+                  ...outboundPreview.availableFiles.map((f) => ({ value: f, label: `仅分享：${f}` })),
+                ]}
+              />
+              <button
+                type="button"
+                className="text-micro text-l4 hover:text-l1"
+                onClick={() => setOutboundPreview(null)}
+              >
+                收起预览
+              </button>
+            </div>
+          </div>
+          {outboundPreview.filePreviews.map((fp) => (
+            <div key={fp.path} className="mt-2 rounded border border-hairline bg-surface/60 p-2">
+              <div className="font-mono text-micro text-l3">{fp.path}（对方实际可见脱敏全文）</div>
+              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-micro text-l2">
+                {fp.text}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* 刚生成的完整链接一次性展示卡（刷新后不重显明文令牌） */}
       {fresh && (
@@ -297,6 +443,17 @@ export default function GuestSharePanel({
 
                 {expanded && share.comments.length > 0 && (
                   <div className="mt-2 space-y-1.5 pl-2">
+                    {share.pendingComments > 0 && (
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void handleBringSelectedToDraft(share)}
+                          className="rounded border border-hairline px-2 py-0.5 text-micro font-medium text-cta-pill-text hover:bg-hover"
+                        >
+                          带回主对话草稿
+                        </button>
+                      </div>
+                    )}
                     {share.comments.map((c) => (
                       <div
                         key={c.id}
@@ -306,16 +463,28 @@ export default function GuestSharePanel({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5 text-micro">
+                            {c.status === "pending" && (
+                              <input
+                                type="checkbox"
+                                checked={!!selectedCommentIds[c.id]}
+                                onChange={(e) =>
+                                  setSelectedCommentIds((prev) => ({
+                                    ...prev,
+                                    [c.id]: e.target.checked,
+                                  }))
+                                }
+                                aria-label={`勾选批注 ${c.id}`}
+                              />
+                            )}
                             <span className="font-medium text-l1">{c.author}</span>
                             {c.refTitle && (
                               <span className="font-mono text-l3">@{c.refTitle}</span>
                             )}
+                            {c.sourceVersion && (
+                              <span className="text-l4">版本 {c.sourceVersion}</span>
+                            )}
                             <span className="text-l4">
-                              {c.status === "applied"
-                                ? "已采纳"
-                                : c.status === "dismissed"
-                                  ? "已忽略"
-                                  : "待你决定"}
+                              {formatGuestCommentStatusLabel(c.status)}
                             </span>
                           </div>
                           {c.status === "pending" && (
@@ -330,7 +499,21 @@ export default function GuestSharePanel({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void handleDismissComment(share.id, c.id)}
+                                onClick={() => void handleMarkCommentStatus(share.id, c.id, "replied")}
+                                className="text-micro text-l3 hover:text-l1"
+                              >
+                                已答复
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkCommentStatus(share.id, c.id, "deferred")}
+                                className="text-micro text-l3 hover:text-l1"
+                              >
+                                暂缓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkCommentStatus(share.id, c.id, "dismissed")}
                                 className="text-micro text-l4 hover:text-l1"
                               >
                                 忽略

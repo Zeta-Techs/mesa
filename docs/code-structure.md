@@ -358,7 +358,8 @@ types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文�
                              #   「运行」只留给岛上休眠面报页名，不是任何地方的入口（同日撤出图标态侧栏、岛、快捷键）
   App.css                    # 主题令牌与壳层样式。侧栏罩色：展开 42%、图标态 28%、选中行 88%；Linux 与减少透明度回落实心
   feedback.ts                # 反馈与提需求纯逻辑（2026-11-02 加 localStatsText：本机使用计数一行，勾选才进自动附带段与负载）：类型闭集/环境行/正文与主题拼装/mailto 与网页邮箱链接/端点负载/截图常量（≤3 张 ≤2MB）/发送方式闭集与默认（记本机 ccode.feedback.channel）/附件注记（tests/feedback.test.ts）
-  components/FeedbackModal.tsx # 反馈表单弹层（帮助菜单、诊断弹窗「附到反馈」、设置→关于三入口）：端点已配只走端点，否则用户选发送方式（邮件应用/网页邮箱/邮箱直发）；附件=截图缩略图+诊断包（表单内现导出或 attachDiagnostics 带入，后端按路径白名单自读）；邮件类通道附件落盘+交接提示（清空/保留草稿由人定）；邮箱直发配置视图（保存并测试、结果就地显示、首存失败回滚授权码）
+  components/FeedbackModal.tsx # 反馈表单弹层（帮助菜单、诊断弹窗「附到反馈」、设置→关于三入口）：端点已配只走端点，否则用户选发送方式（邮件应用/网页邮箱/邮箱直发）；附件=截图缩略图+诊断包（默认经 CompactDiagnosticsPreviewPanel 预览并附上不含日志与研究内容的精简诊断包，完整诊断包另选，后端按路径白名单自读）；邮件类通道附件落盘+交接提示（清空/保留草稿由人定）；邮箱直发配置视图（保存并测试、结果就地显示、首存失败回滚授权码）
+  components/CompactDiagnosticsPreviewPanel.tsx # 反馈弹层精简诊断预览与按段剔除组件（R37）：默认不含日志、本机路径、私密标题与研究内容，取消零落盘零外发；提供「完整诊断包（另选）」显式入口
   components/UpdateNotes.tsx # 更新说明渲染（Markdown→浅底框，原始 HTML 转义、链接/图片只留文字）；设置→更新卡片与帮助「检查更新」弹窗共用
   components/UpdateProgressBar.tsx # 更新下载进度条（总大小未知画不定进度、已知按真实字节，不用固定宽度占位）＋ UpdateInstallProgress 整块进度（分段文案 + 百分比 + 条，下完保持满格换字）；设置→更新卡片与帮助「检查更新」弹窗共用
 components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（SettingsPage 唯一挂载）：active_background_runs 2 秒轮询列 Mesa 替你跑的无头 Agent（定时任务、起名摘要等），run_cancel 停单条——给无头任务一个人能停的出口，不用干等超时（tests/background-tasks-panel.test.ts）
@@ -564,7 +565,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/AssistantDesk.tsx # 项目助手顶上的「等你的事」：就地点选项 / 写一句送过去，等确认的带路回对话；20 秒刷新
   components/RouteCheckCard.tsx # 设置 → 网络「线路体检」（挂在 Row 的 extra 全宽区）：route_check_agents 列有探测点的 Agent，收进无分隔线的 bg-canvas/55 柔和内槽，每行带官方 AgentIcon、清晰字重层级、状态点 + 出口地区、服务确认/住宅/机房/原生 IP 分层微徽标与右对齐等宽用时，探测主机进 HoverTip；出网代理保存后自动重测
   components/MobileWorkbenchCard.tsx # 设置 → AI 与 Agent →「手机工作台（端到端加密 PWA）」：127.0.0.1 本机服务开关与预览、Cloudflare Tunnel 一键自动下载与开关 / Tailscale CLI 诊断与手机节点离线提示及专属 HTTPS 端口一键开关 / 自定义 HTTPS 隧道配置、5 分钟一次性二维码配对与最多 8 台设备管理；底部嵌入 GuestSharePanel 管理单项目只读围观链接与批注队列
-  components/GuestSharePanel.tsx # 给导师/同门的「只读围观链接」管理段（2026-12-07，嵌于 MobileWorkbenchCard）：创建/撤销单项目带有效期只读链接、一次性展示完整链接、审阅访客批注队列并一键「复制给 AI / 忽略」；纯逻辑在 guest-share.ts
+  components/GuestSharePanel.tsx # 给导师/同门的「只读围观链接」管理段（2026-12-07，R37 补四类对外边界对照、单选可分享文本固定版本快照与真实出站预览，嵌于 MobileWorkbenchCard）：创建/撤销单项目或单文本带有效期只读链接、「预览对方所见」同源出站预览、审阅访客批注队列（待处理/已采纳/已答复/暂缓/已忽略）并勾选「带回主对话草稿」；纯逻辑在 guest-share.ts 与 outbound-boundaries.ts
   components/FeishuSettingsCard.tsx # 设置 → AI 与 Agent →「手机上的项目助手（飞书）」：App ID / Secret、打开、立即重连、测试连接、发测试卡片自检、绑定 6 位码倒计时与复制、步骤与目标通知 / 夜间免打扰开关、一键复制权限配置 JSON
   components/RememberCard.tsx # 对话与项目助手起草的「记下这个决定？」卡片（R10）：支持选范围（本项目 / 仅这轮）及「记进项目知识 / 改成项目规则 / 暂不保存」，命中现有规则或记忆冲突时并排展示并提供「从下轮替换 / 仅本轮例外 / 保留原决定」
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
@@ -873,7 +874,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   mobile-workbench.ts        # 手机工作台（2026-11-24）纯逻辑与 DTO：Cloudflare / Tailscale 状态标签与手机节点离线预警、Tailscale 命令预览、HTTPS 端口与自定义基址校验及配对倒计时格式化（tests/mobile-workbench.test.ts）
   mobile-workbench-bridge.ts # 手机工作台 ↔ 桌面事件桥（挂 ProjectAssistantHost）：监听 mobile-workbench-assistant-updated / help-updated 刷新桌面状态，接收 mobile-workbench-dispatch 经 assistant-ops phone 档校验与 assistant-dispatch-claim 原子领取后单次调用 dispatchWorkOrder 并回传 mobile_workbench_bridge_reply
   assistant-dispatch-claim.ts # 跨端（桌面 / 手机工作台 / 飞书 / 桌宠）派活单「先原子领取、后单次执行、异常留待核对」统一协调器（R32 / V32A / V32B）：调用 assistant_claim_dispatch 与 assistant_resolve_dispatch_claim 防并发双发，回执丢失/写回失败/超时/重启均锁定 pending_verify 不自动重发
-  guest-share.ts             # 只读围观链接前端纯逻辑（2026-12-07）：有效期选项、剩余时长格式化与导师批注转 AI 修改指令（tests/guest-share.test.ts）
+  guest-share.ts             # 只读围观链接前端纯逻辑（2026-12-07，R37 扩展固定版本/范围预览与五态批注标签）：有效期选项、剩余时长格式化与导师批注转 AI 修改指令（tests/guest-share.test.ts）
+  outbound-boundaries.ts     # 四类对外边界矩阵（离线交付/导师只读评阅/个人手机/维护方精简诊断）、精简诊断强脱敏与取消零外发守卫、导师批注勾选带回主对话草稿纯逻辑（R37，tests/guest-share.test.ts、tests/diagnostics.test.ts）
   im-bridge.ts               # 飞书通道前端桥（调 invoke）：听 feishu-message / feishu-card-action 并回执 feishu_ack_inbound，支持左滑引用回复（parentId）与免前缀待回目标，思考占位卡流式更新后原地换成回答卡，按钮点击后 feishu_update_card 原地置已完成；主动推送 pushNewHelp / pushNewGrants / pushStuck / pushMilestones / imPushEcho（夜间免打扰与桌宠勿扰联动），唤醒重连 reconnectImIfNeeded
   assistant-echo.ts          # 派活回音纯逻辑（2026-11-05）：echoText（做完 / 失败 / 停了各一句、带去处标记，已验收不说）、echoInboxItems（没看过的进收件箱「项目助手」asst:）、本机已看记录 ccode.assistantEchoSeen（tests/assistant-echo.test.ts）
   assistant-echo-watch.ts    # 派活回音巡视（调 invoke）：pollAssistantEchoes 每分钟 assistant_open_dispatches → dispatchStatus.phase → assistant_echo，刷新 store.assistantEchoes、到新回音 bumpAssistantEchoTick；seeAssistantEchoes 打开项目助手即算看过
@@ -2464,7 +2466,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   0600 mobile-workbench.json 仅存设备令牌 SHA-256（≤8 台）、5 分钟一次性配对码换 HttpOnly Cookie、POST 强验 X-Mesa-CSRF 与 Origin、无内联严格 CSP（放行同源 Blob PDF 预览）；
                              #   直连 Rust 真源提供项目列表 / 概览与 SSE / 步骤详情 / 人工请求与定时任务授权审批 / 流式项目助手问答 / 项目知识保存 / 只读文件与主仓+活跃工作副本脱敏 Git Diff / 跨网按课题传资料（复用 phone-inbox/），仅派活经桌面事件桥；另分发 `/guest` 与 `/api/guest/*` 给 guest_share.rs；
                              #   命令 mobile_workbench_status / _public_url（供飞书卡片零阻塞附「在手机工作台打开」直跳链接） / _set_config / _cloudflare_tunnel / _tailscale_serve / _pair_start / _pair_cancel / _remove_device / _bridge_reply
-  guest_share.rs             # 给导师/同门看的「只读围观链接」（2026-12-07，静态页内嵌 resources/guest-share/）：零云端中转复用 mobile_workbench 通道；0600 guest-shares.json 仅存令牌 SHA-256（最多 16 条、强制有效期、随时撤销），令牌经 URL fragment + X-Mesa-Guest-Token 头不进代理日志；单项目只读概览 + 复用 resolve_safe_project_file 脱敏预览；批注限流进入待审队列绝不自动执行
+  guest_share.rs             # 给导师/同门看的「只读围观链接」（2026-12-07，R37 补服务端单文件/选集范围强制隔离、默认固定版本快照与 guest_share_preview_outbound 同源出站预览）：零云端中转复用 mobile_workbench 通道；0600 guest-shares.json 仅存令牌 SHA-256（最多 16 条、强制有效期、随时撤销），令牌经 URL fragment + X-Mesa-Guest-Token 头不进代理日志；批注记录所看版本并限流进入待处理队列绝不自动执行
   feishu.rs                  # 飞书机器人通道（2026-11-06，docs/archive/design/design-assistant-dispatch-desk.md；2026-11-15 体验与重连加固）：只出不进的长连接（同步 tungstenite 跑在 feishu-ws 线程，手写 pbbp2 帧编解码、
                              #   45s 上限心跳、2s→5s→15s 阶梯快重连、分片重组 / ack 照官方 Go SDK ws 客户端），兼容 text 与 post 富文本（剥 @_user_N）及 parent_id 引用回复，6 秒前端回执看门狗防静默丢消息；
                              #   REST 取 tenant token、发文字与卡片、PATCH 原地更新卡片（is_safe_message_id 校验）；配置 feishu.json（App ID / 开关 / 绑定的 open_id / notify_milestones / quiet_night，0600），
@@ -2648,7 +2650,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 测试态不落盘；只在反馈弹层用户勾选时随反馈发出
   logbuf.rs                  # 诊断日志环形缓冲
   mac_fullscreen.rs          # macOS 订阅 NSWindow 将进 / 将出全屏通知，emit window:fullscreen-will-change（只报不改；前端壳底色借此跟系统动画淡变）
-  diagnostics.rs             # 诊断包：系统/WebView/GPU/输入法、功能开关、日志、进程生命周期采集与 ZIP 导出；bundle_dir/BUNDLE_FILE_PREFIX 是反馈附件闸门的同一出处
+  diagnostics.rs             # 诊断包：系统/WebView/GPU/输入法、功能开关、日志、进程生命周期采集与 ZIP 导出；R37 新增 preview_compact_diagnostics / export_compact_diagnostics_bundle；bundle_dir/BUNDLE_FILE_PREFIX 是反馈附件闸门的同一出处
+  compact.rs                 # 精简诊断预览与导出（R37，位于 diagnostics/）：默认不含原始日志与研究内容，强清洗私密标题/项目名、三平台本机路径与密钥，支持按段剔除字段
   config_editor.rs           # 连接页「编辑配置文件」：config_files_read / config_file_save。密钥换成可还原占位（«已隐藏密钥 ···末4位 #哈希»）才出 Rust，
                              #   保存时重读磁盘按哈希还原、核版本、按格式校验，写盘只经 global_config::write_user_edit（同锁同批次备份）。
                              #   红线：不给前端原值、不加「显示密钥」；可编辑清单 = global_config::editable_config_files（不含 Codex auth.json）
