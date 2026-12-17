@@ -414,7 +414,7 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   二维码收进「配对新手机」、已配对的手机折叠（移除）；收到的列表带 96px 缩略图（读一次画小图只留小图，
                              #   模块级缓存）、点开走 OfficePreviewModal（displayName 用原名、↑↓ 翻、右下一个后续动作）、文字就地展开；
                              #   从输入框打开的「收起」接收继续，⌘K 打开的「完成」即停止
-  components/ClientOpenDialog.tsx # useClientOpen 钩子 + 确认层：对话页底栏/右键菜单与工作台项目行共用；预检全过直接打开，有 note/warn/fix/block 才弹层（Codex 缺渠道「写入并打开」可选连接，Claude 渠道会变提示，被拦只给原因/下载入口）
+  components/ClientOpenDialog.tsx # useClientOpen 钩子 + 确认层（R38 补 requested_open 两阶段接手确认）：对话页底栏/右键菜单与工作台项目行共用；预检有 note/warn/fix/block 先弹层，发出深链后记为已请求打开并保留原会话返回路径，确认外部接手后才结案（异常留在原任务零自动换号零重复执行）
   external-terminal-dirs.ts  # 外部终端弹窗目录记忆纯逻辑（ccode.externalTerminalDirs）：默认预填上次打开的项目（过滤/折回内部隔离 worktree 与 scratch），合并手动浏览打开过的目录、已注册项目与 CLI 最近仓库生成「最近项目」（tests/external-terminal-dirs.test.ts）
   components/ExternalTerminalDialog.tsx # 外部终端打开/继续弹窗（ProfilesPage / SessionsPage / ProjectTree 共用）：选工作文件夹（默认上次打开的项目，最近项目一键点选 + 系统目录浏览，目录逻辑在 external-terminal-dirs.ts）、启动模型与思考档位、「默认权限 / 完全访问」档位（可勾选记住为默认），底栏一键打开外部终端或复制带文件夹与权限的启动/继续命令
   components/OfficialLoginModal.tsx # 官方账号卡片式登录弹窗（2026-12-07，ProfilesPage 挂载）：展示登录方式选择、打开浏览器登录主钮、一次性设备码复制、回调粘贴提交、脱敏过程日志与终端兜底入口，纯逻辑在 official-login.ts（tests/official-login.test.ts）
@@ -933,7 +933,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              #   sched: = 「定时任务」类（其他巡检待评审 / 自动暂停，不进一键已读；2026-10-23）；
                              #   phone: 类别（从手机添加还没处理的）与 update: 一样由 store.ts visibleInboxItems 现算合并
   app-update.ts              # 应用自更新展示纯逻辑：收件箱字段/合并、检查失败文案、http(s) 代理、下载 → 安装 → 重启分段文案、上次检查时刻
-  app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；失败只回 error 由入口写在卡片里；先 download 再存回放 + prepare_app_exit 收尾，最后 install + relaunch；模块级闸防双下载
+  app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用，R38 补下载后安装前二次重检与稍后提醒）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；download 完成后再次重查托管长作业、活动运行、待发队列与未存编辑器（长作业自动延后安装，其余支持「稍后提醒」），确认后才存回放 + prepare_app_exit + install + relaunch；模块级闸防双下载
+  offline-handoff-update-guard.ts # 断网本地阅读与草稿批注恢复、升级下载后安装前二次重检与稍后提醒、外部客户端深链两阶段接手结案及五类异常留在原任务（零自动换号零重复执行）纯逻辑（R38，tests/app-update.test.ts、tests/client-open.test.ts）
   diagnostics.ts             # 前端诊断：WebGL 探针/软件渲染判定、monaco 取消拒绝识别、诊断包前端采集；应用日志展示纯逻辑（UTC→本机时间、错误/警告短标、计数、复制文本）（tests/diagnostics.test.ts）
                              # （tests/app-update.test.ts）；真正 check()/安装在 store.ts
   chat-step-drag.ts          # 对话菜单移出步骤与接力会话归属更新（tests/chat-step-drag.test.ts）

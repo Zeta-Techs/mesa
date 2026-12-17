@@ -17,6 +17,14 @@ import {
   APP_UPDATE_FOCUS_RECHECK_MS,
   APP_UPDATE_RECHECK_INTERVAL_MS,
 } from "../src/app-update.ts";
+import {
+  buildPostponedUpdateState,
+  countPersistedQueuedMessages,
+  evaluatePreInstallRecheck,
+  runOfflineWorkspaceGuardCycle,
+} from "../src/offline-handoff-update-guard.ts";
+import { ACP_QUEUE_STORAGE_KEY } from "../src/acp-queue.ts";
+import { writeComposerDraft } from "../src/composer-drafts.ts";
 
 test("updaterProxyUrl：只放行 http(s)，空串与 socks5 不传", () => {
   assert.equal(updaterProxyUrl(null), undefined);
@@ -151,4 +159,79 @@ test("shouldRecheckAppUpdate：已是最新 / 失败 / 已有更新都按间隔�
       status,
     );
   }
+});
+
+test("R38 / V38A：断网编辑后完整恢复原项目与输入草稿批注，下载期间启动长作业或出现排队/未存文件在安装前二次重检并延后安装", () => {
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+
+  writeComposerDraft(
+    "session:s-main",
+    {
+      text: "断网前的半句草稿",
+      paths: ["papers/p1.pdf"],
+      projectRoot: "/lab/her",
+    },
+    storage,
+  );
+
+  const restored = runOfflineWorkspaceGuardCycle(
+    {
+      projectRoot: "/lab/her",
+      draftKey: "session:s-main",
+      activeFilePath: "manuscript/sec2.md",
+      fileScrollTop: 320,
+      offlineEdit: {
+        draftText: "断网期间继续编辑完的草稿",
+        addAnnotationNote: "第 4 页 Tafel 斜率需补误差棒",
+        editFile: { path: "manuscript/sec2.md", content: "# 第二节（断网本地修改）" },
+      },
+    },
+    storage,
+  );
+  assert.equal(restored.restoredProjectRoot, "/lab/her");
+  assert.equal(restored.restoredFilePath, "manuscript/sec2.md");
+  assert.equal(restored.restoredScrollTop, 320);
+  assert.equal(restored.restoredDraft?.text, "断网期间继续编辑完的草稿");
+  assert.equal(restored.restoredDraft?.annotations?.length, 1);
+  assert.equal(restored.restoredUnsavedFileEdits["manuscript/sec2.md"], "# 第二节（断网本地修改）");
+  assert.equal(restored.autoSwitchedModelOrAccount, false);
+  assert.equal(restored.autoSentPaidRequests, 0);
+
+  // 下载期间启动托管长作业 -> 安装前重检硬性延后安装
+  const blockedByHostJob = evaluatePreInstallRecheck({
+    hostJobBlockReason: "DFT 长跑计算 job-42 正在执行",
+    activeBackgroundRuns: [],
+    queuedMessageCount: 0,
+    unsavedFileCount: 0,
+  });
+  assert.equal(blockedByHostJob.canInstallImmediately, false);
+  assert.equal(blockedByHostJob.hardPostponedByHostJob, true);
+  assert.match(blockedByHostJob.summary, /自动延后安装/);
+
+  // 存在排队消息或未存文件 -> 要求确认或稍后提醒
+  storage.setItem(
+    ACP_QUEUE_STORAGE_KEY,
+    JSON.stringify({ "proj::codex::s1": { items: [{ id: "q1", text: "补问一句" }] } }),
+  );
+  assert.equal(countPersistedQueuedMessages(storage), 1);
+  const queuedOrDirty = evaluatePreInstallRecheck({
+    hostJobBlockReason: null,
+    activeBackgroundRuns: [{ agent: "codex", taskRef: "表格核对" }],
+    queuedMessageCount: countPersistedQueuedMessages(storage),
+    unsavedFileCount: 1,
+  });
+  assert.equal(queuedOrDirty.canInstallImmediately, false);
+  assert.equal(queuedOrDirty.needsUserConfirmOrPostpone, true);
+  const postponed = buildPostponedUpdateState(queuedOrDirty.summary, 1_000_000);
+  assert.equal(postponed.postponed, true);
+  assert.ok((postponed.remindAtMs ?? 0) > 1_000_000);
 });

@@ -10,6 +10,12 @@ import {
   sortChecks,
   type HandoffPlanDto,
 } from "../src/client-open.ts";
+import {
+  evaluateDegradationStayGuard,
+  recordExternalOpenRequested,
+  resolveExternalHandoffOutcome,
+  type DegradationFaultKind,
+} from "../src/offline-handoff-update-guard.ts";
 
 function plan(over: Partial<HandoffPlanDto> = {}): HandoffPlanDto {
   return {
@@ -91,4 +97,48 @@ test("会话目标把缺省字段规整为 null", () => {
 
 test("打开后的固定提醒点明客户端侧失败 Mesa 看不到", () => {
   assert.match(afterOpenHint("Claude 桌面版"), /Claude 桌面版.*Mesa 看不到/);
+});
+
+test("R38 / V38A & V38B：深链仅记为已请求打开并按真实接手结果结案；登录失败、慢盘、被拒权限、配额用尽或客户端不可观察时留在原任务且零换号零重复执行", () => {
+  const req = recordExternalOpenRequested({
+    handoffId: "h-1",
+    clientId: "codex-desktop",
+    clientDisplay: "Codex 客户端",
+    targetKey: "codex:sess-88",
+    profileId: "prof-codex-main",
+    nowMs: 1000,
+  });
+  assert.equal(req.stage, "requested_open");
+  assert.equal(req.originalTodoClosed, false);
+  assert.equal(req.canReturnToOriginalTask, true);
+
+  // 客户端未成功接手退回原任务：原待办不误销账
+  const stayed = resolveExternalHandoffOutcome(req, "external_failed_returned", undefined, 2000);
+  assert.equal(stayed.originalTodoClosed, false);
+  assert.equal(stayed.canReturnToOriginalTask, true);
+
+  // 确认外部客户端真实接手后才结案
+  const takenOver = resolveExternalHandoffOutcome(req, "confirmed_taken_over", undefined, 3000);
+  assert.equal(takenOver.stage, "confirmed_taken_over");
+  assert.equal(takenOver.originalTodoClosed, true);
+
+  const faults: DegradationFaultKind[] = [
+    "auth_failed",
+    "slow_disk",
+    "permission_denied",
+    "quota_exhausted",
+    "client_unobservable",
+  ];
+  for (const fault of faults) {
+    const res = evaluateDegradationStayGuard({
+      fault,
+      currentProfileId: "prof-codex-main",
+      draftText: "未发送的核对指令",
+    });
+    assert.equal(res.stayOnOriginalTask, true, fault);
+    assert.equal(res.keptProfileId, "prof-codex-main", fault);
+    assert.equal(res.autoReplacedAccount, false, fault);
+    assert.equal(res.duplicateExecutions, 0, fault);
+    assert.equal(res.preservedDraftText, "未发送的核对指令", fault);
+  }
 });
