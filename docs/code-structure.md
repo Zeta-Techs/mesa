@@ -1507,6 +1507,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                              # pendingConfirmCleared = 有篇且无 pending，步骤卡据此自动勾「核对待确认篇目」（tests/screening-review.test.ts）
                              # risBody / includedMdLine 与检索步脚本 lit_records.py 的 ris_block / md_line 同一拼法（双端镜像，
                              #   tests/lit-records.test.ts 逐条比对）；「待补」不进任何 RIS 标签（filled）
+  screening-calibration.ts   # 试筛校准纯逻辑：重复题录、相关性/纳排/全文状态分层、受影响项预览与人工排除保护（R42 / V42A / V42B）（tests/screening-calibration.test.ts）
   review-file-groups.ts      # 精读/写作评审文件分组：笔记/稿件/引文/待获取/过程（tests/review-file-groups.test.ts）
   closeout-pack.ts           # 项目卡完结清单：最终稿 / 源稿 / 图 / 文献 / 核对 / 笔记（tests/closeout-pack.test.ts）；
                              #   索引里没有的笔记（沉浸阅读建的）按 list_paper_notes 来源行配 PDF、题名取 PDF 文件名

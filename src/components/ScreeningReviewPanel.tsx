@@ -10,6 +10,7 @@ import {
 } from "../screening-review";
 import PendingConfirmList from "./PendingConfirmList";
 import { InlineNotice } from "./PageFrame";
+import { calibrateScreening } from "../screening-calibration";
 
 export default function ScreeningReviewPanel({
   root,
@@ -87,6 +88,17 @@ export default function ScreeningReviewPanel({
     () => screeningCounts(records ?? [], toFetch),
     [records, toFetch],
   );
+  const calibration = useMemo(
+    () => calibrateScreening((records ?? []).map((record) => ({
+      id: record.id,
+      title: record.title,
+      relevance: record.borderline ? "borderline" : "unknown",
+      decision: record.decision === "included" || record.decision === "excluded" ? record.decision : "pending",
+      fullText: record.pdf ? "fulltext" : record.abstract ? "abstract" : "missing",
+      reason: record.reason,
+    }))),
+    [records],
+  );
 
   return (
     <section aria-label="筛选结果" className="px-4 py-3 text-sm">
@@ -114,6 +126,7 @@ export default function ScreeningReviewPanel({
           </div>
           {truncated && <InlineNotice tone="warn" className="mt-1">清单截断，摘要可能不完整。</InlineNotice>}
           {error && <InlineNotice tone="warn" className="mt-1">{error}</InlineNotice>}
+          {calibration.notes.length > 0 && <p className="mt-2 text-xs text-l4">校准提示：{calibration.notes.join("；")}</p>}
           <p className="mt-3 text-xs text-l4">待确认可以纳入或排除。已纳入不想要就点移出。</p>
           {records.length > 0 && (
             <div className="mt-2">
