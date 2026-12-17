@@ -103,6 +103,7 @@ components/ScheduleSection.tsx # 定时任务列表与编辑（ProjectSchedulesV
 components/LitWatchCard.tsx # 文献雷达卡（2500+ 行）：订阅关键词（SubscriptionsModal）、命中列表与趋势柱、精读 / 加入清单、解读、期刊指标（journal_metrics_status / 下载更新）、立即巡检
 components/ReaderOverlay.tsx # 沉浸阅读区（TerminalPage）：PDF（PdfContinuousView）+ 笔记（ensure_paper_note 建档不覆盖）+ 阅读会话，划词翻译 / 生词 / 截图 / 批注写回笔记，抽查核对档（SpotCheckPanel）
 components/SpotCheckPanel.tsx # 阅读区抽查核对档（ReaderOverlay）：第几篇可切、全文 / 仅摘要对照、问题单；状态按项目存本机（useSpotCheck）
+components/SpotReadingFieldPanel.tsx # 抽查问题单内的五类字段快照，逐篇经 Rust 配对已登记原件，按同一批次预览字段纠偏和单位换算
 components/PdfPreview.tsx  # PDF 单页渲染与字节读取（read_pdf_bytes，8 份 / 64MB LRU 缓存）：openPdfDocument 是预览与连续滚动共用的唯一入口；pdf.js 整体懒加载
 components/PdfContinuousView.tsx # PDF 连续滚动阅读（文件预览、阅读区、办公预览等六处）：查找、高亮与批注、生词、选区浮条、并排对照（PdfParallelBridge），按页缓存尺寸
 components/DocxPreview.tsx # Word 预览（mammoth 渲染，read_docx_bytes）：显示不出来的公式 / 修订 / 批注由 docx_features 数出来提示，可用 Word 打开、图送进聊天标注
@@ -491,6 +492,7 @@ components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板
   components/PaywallModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「待获取全文清单」正文（PaywallListBody）、学校图书馆访问按钮（PaywallInstAccessButtons）与大窗组件（T04b，2026-12-15）：支持关键词搜索、仅看未下、三档优先级筛选与文献传递清单复制、按影响因子/新加排序、出版社官网、复制 DOI、手动关联与拖入 PDF 自动匹配、跳过（仅摘要）及滚动/焦点记忆；大窗打开期间声明独占拖放仲裁，切项目自动关窗并在写入前重验检索步目标
   components/ZoteroImportPanel.tsx # 项目页（ProjectGroup）与主对话（ResearchMainStartCard S03、RightPaneResearchSignoff「清单 → 导入文献资料」）共用的 Zotero 与本地资料原地导入界面（T07，2026-12-16）：提供 ZoteroLibraryModal、ZoteroImportStatusNotice、ZoteroSyncRetryNotice、ResearchMaterialsImportModal 与行内面板，支持按分类或整库（先展示条目范围二次确认）只读导入、自定义数据目录与链接附件基目录、缺全文标题展开列表、无库三出口回退及本地目录只读登记/题录文件导入
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
+components/ScreeningCalibrationSection.tsx # 检索步清单内的试筛校准，三列清单计数、异质样本、重复题录来源对照与纳排规则影响预览
 components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：科研步骤展示项目根结构化行级批注（正文划选/核验清单/侧聊显式「加入本次审阅」三来源、待发送/已发送/已处理/需重新定位四状态、点击直跳原文行号）并保留「总体意见」框，编程等工作区维持结构化卡片清单与纯文本双视图及上一轮逐条验改勾选
 components/ReviewSendBackPanel.tsx # 科研步骤发回修改前核对与防重面板（T12，WorkspaceReviewView 挂）：核对目标会话（默认原执行会话，可切新开会话选连接并附最小交接简报）、待发批注清单（文件/版本哈希/定位片段）与当前候选版本 v 号，双目标附言草稿独立保存切换不串，已发批次幂等防重
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
@@ -1486,7 +1488,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   joint-delivery.ts         # 合成副本升级、旧链接寻址、回退与联合验收聚合，未验证项和数据/权限/重复执行风险 fail-closed（R40 / V40A / V40B）（tests/joint-delivery.test.ts）
   spot-check.ts              # 抽查核对档纯逻辑：SpotCheckSession（readerReq.spotCheck 外形）、问题单按 base 记 localStorage、
                              #   spotCheckFocus 每篇要看什么、buildSpotCheckPrompt 交回这一步 AI 的消息（按篇分组带出处，tests/spot-check.test.ts）
-  structured-reading-review.ts # 结构化精读字段抽查纯逻辑：零值/未报告/缺原件/无法识别分态、来源版本与可比较一手全文过滤（R43 / V43A / V43B）（tests/structured-reading-review.test.ts）
+  structured-reading-review.ts # 从 Markdown 小节、表格与键值行提取结构化精读字段，保留缺失五态、来源版本、定位、一手全文判定与纠偏范围（R43）（tests/structured-reading-review.test.ts）
   stepper-status.ts          # 步进器圆下状态小字的文案与色（待开始/检查中不写，进行中按终端注意力细分等你确认/等你查看；最近一次运行出错且没人在干活写「出错了」、原因放 title；
                              #   已完成后上游又保存过（WorkspaceDto.staleUpstream）写橙字「待跟进」，只提醒不阻断；
                              #   ProjectGroup 状态带唯一出处，tests/stepper-status.test.ts）
@@ -1519,7 +1521,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                              # pendingConfirmCleared = 有篇且无 pending，步骤卡据此自动勾「核对待确认篇目」（tests/screening-review.test.ts）
                              # risBody / includedMdLine 与检索步脚本 lit_records.py 的 ris_block / md_line 同一拼法（双端镜像，
                              #   tests/lit-records.test.ts 逐条比对）；「待补」不进任何 RIS 标签（filled）
-  screening-calibration.ts   # 试筛校准纯逻辑：重复题录、相关性/纳排/全文状态分层、受影响项预览与人工排除保护（R42 / V42A / V42B）（tests/screening-calibration.test.ts）
+  screening-calibration.ts   # 试筛校准，读取纳入清单真实字段、去重依据与全文核对结果，按类别取代表样本并保护人工排除（R42）（tests/screening-calibration.test.ts）
   review-file-groups.ts      # 精读/写作评审文件分组：笔记/稿件/引文/待获取/过程（tests/review-file-groups.test.ts）
   closeout-pack.ts           # 项目卡完结清单：最终稿 / 源稿 / 图 / 文献 / 核对 / 笔记（tests/closeout-pack.test.ts）；
                              #   索引里没有的笔记（沉浸阅读建的）按 list_paper_notes 来源行配 PDF、题名取 PDF 文件名

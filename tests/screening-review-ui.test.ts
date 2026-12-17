@@ -69,6 +69,70 @@ test("审阅摘要只出示计数和筛选决定，不摊纳入表", async () =>
   }
 });
 
+test("R42 面板从候选清单展开试筛、题录来源对照与规则影响预览", async () => {
+  const bundle = await build({
+    stdin: { contents: `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export {default as Panel} from './src/components/ScreeningReviewPanel';`, resolveDir: process.cwd(), loader: "tsx" },
+    bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
+    external: ["react", "react-dom/client", "react/jsx-runtime", "@tauri-apps/api/core", "@tauri-apps/plugin-opener"],
+    define: { "import.meta.env.DEV": "false" },
+  });
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  const globals = { window: dom.window, document: dom.window.document, navigator: dom.window.navigator, localStorage: dom.window.localStorage, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+  const restore = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  const records = JSON.stringify([
+    { id: "a", title: "High paper", doi: "10.1000/shared", relevance: "high", source: "Journal A", decision: "included", abstract: "Complete abstract" },
+    { id: "b", title: "Borderline paper", doi: "10.1000/shared", borderline: true, source: "Journal B", decision: "pending", reason: "对照不明", screeningRule: "对照" },
+    { id: "c", title: "Manual exclusion", relevance: "borderline", decision: "excluded", manualDecision: true, reason: "人已定", screeningRule: "对照" },
+  ]);
+  const calls: string[] = [];
+  Object.assign(dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string, args: { path: string; items: unknown[] }) => {
+    calls.push(command);
+    if (command === "list_dir" || command === "existing_files") return [];
+    if (command === "to_fetch_progress_readonly") return args.items.length === 3 ? ["high.pdf", null, null] : [null];
+    if (command !== "read_research_ledger") throw new Error(command);
+    if (args.path.endsWith("included.json")) return { text: records, truncated: false, revision: "v1" };
+    if (args.path.endsWith("to-fetch.md")) return { text: "1. Borderline paper — 10.1000/shared", truncated: false, revision: "v2" };
+    throw new Error(args.path);
+  } } });
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), mod, mod.exports);
+  const { createElement: h, act, createRoot, Panel } = mod.exports;
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(Panel, { root: "/candidate", projectRoot: "/project" })));
+    const summary = host.querySelector<HTMLElement>('[aria-label="试筛校准与缺口盘点"]')!;
+    await act(async () => {
+      const details = summary.parentElement as HTMLDetailsElement;
+      details.open = true;
+      details.dispatchEvent(new dom.window.Event("toggle"));
+    });
+    const calibration = summary.parentElement!;
+    assert.match(calibration.textContent!, /已纳入 1.*待确认 1.*已排除 1/s);
+    assert.match(calibration.textContent!, /已有全文 1.*付费墙待获取 1/s);
+    await act(async () => calibration.querySelector<HTMLButtonElement>('[aria-label="抽取试筛样本"]')!.click());
+    assert.match(calibration.textContent!, /低相关反例 没有可用样本/);
+    assert.match(calibration.textContent!, /DOI 10\.1000\/shared.*Journal A.*Journal B/s);
+    const input = calibration.querySelector<HTMLInputElement>('[aria-label="拟调整的纳排口径"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "对照");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    const impact = calibration.querySelector('[aria-label="规则调整影响预览"]')!.textContent!;
+    assert.match(impact, /待复查候选 1 条.*Borderline paper/s);
+    assert.doesNotMatch(impact, /Manual exclusion/);
+    assert.ok(calls.every((name) => !name.startsWith("save_") && name !== "to_fetch_progress"));
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of restore) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
 test("逐篇纳入后那一行原地改显结果，下面的篇目不往上窜", async () => {
   const bundle = await build({
     stdin: { contents: `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export {default as List} from './src/components/PendingConfirmList';`, resolveDir: process.cwd(), loader: "tsx" },
@@ -378,7 +442,7 @@ test("评审面板里移出 / 恢复：清单不重装，影响因子排序、�
   const root = createRoot(host);
   const lists = () => [...host.querySelectorAll("ul")].map((ul) => [...ul.children].map((li) => li.textContent ?? ""));
   try {
-    await act(async () => root.render(h(Panel, { root: "/tree", projectRoot: "/project", stepName: "文献检索与筛选", pane: "list" })));
+    await act(async () => root.render(h(Panel, { root: "/tree", projectRoot: "/project", pane: "list" })));
     const select = host.querySelector("select") as HTMLSelectElement | null;
     assert.ok(select, "有排序下拉");
     {

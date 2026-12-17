@@ -210,6 +210,11 @@ export interface IncludedRecord {
   kind?: string;
   /** P1b K9：检索交差标出的边界篇（纳入理由弱 / 仅按摘要判 / 补检新增）；Mesa 只按它优先排序 */
   borderline?: boolean;
+  doi?: string;
+  manualDecision?: boolean;
+  relevance?: string;
+  fullTextStatus?: string;
+  screeningRule?: string;
 }
 
 function stringField(rec: Record<string, unknown>, keys: string[]): string {
@@ -719,15 +724,17 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
     const id = typeof rec.id === "string" ? rec.id : "";
     const title = typeof rec.title === "string" ? rec.title : "";
     if (!title) continue;
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    const url = urlOf(rec, id);
     out.push({
       id,
       title,
       decision: canonicalScreeningDecision(typeof rec.decision === "string" ? rec.decision : ""),
-      reason: typeof rec.reason === "string" ? rec.reason : "",
+      reason,
       authors: authorsOf(rec),
       year: yearOf(rec),
       source: stringField(rec, ["source", "venue", "journal", "container"]),
-      url: urlOf(rec, id),
+      url,
       volume: stringField(rec, ["volume", "vl"]),
       issue: stringField(rec, ["issue", "number"]),
       pages: stringField(rec, ["pages", "page"]),
@@ -741,6 +748,11 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
       language: stringField(rec, ["language"]),
       ...(stringField(rec, ["pdf"]) ? { pdf: stringField(rec, ["pdf"]) } : {}),
       ...(stringField(rec, ["kind"]) ? { kind: stringField(rec, ["kind"]) } : {}),
+      doi: doiToken(stringField(rec, ["doi", "DOI"]) || id, url),
+      manualDecision: rec.manualDecision === true || /^(?:纳入|排除)s*[:：]s*(?:人工|评审确认)/.test(reason),
+      relevance: stringField(rec, ["relevance", "relevanceLevel"]),
+      fullTextStatus: stringField(rec, ["fulltextStatus", "fullTextStatus", "accessStatus"]),
+      screeningRule: stringField(rec, ["screeningRule", "rule", "criterion"]),
       ...(rec.borderline === true ||
       stringField(rec, ["tier", "confidence"]).toLowerCase() === "borderline"
         ? { borderline: true }
@@ -929,6 +941,7 @@ function patchIncludedRow(
 ) {
   rec.decision = decision;
   rec.reason = reason;
+  rec.manualDecision = decision !== "pending";
 }
 
 export function patchIncludedJson(

@@ -81,8 +81,9 @@ export async function searchCountLineWithFiles(
 /** 待获取还缺几篇：去掉已勾 ✓ 的、papers/ 里已经有的、以及用户跳过/仅摘要的（与清单快照同源调用 computeMissingFulltextCount） */
 export async function missingToFetchWithFiles(projectRoot: string, toFetchText: string): Promise<number> {
   const items = parseToFetchItems(toFetchText).filter((it) => !it.done);
-  const names = await probePapers(projectRoot, items);
-  return computeMissingFulltextCount(toFetchText, names, readToFetchSkipped(projectRoot));
+  const names = await invoke<(string | null)[] | null>("to_fetch_progress_readonly", { projectRoot, items })
+    .catch(() => null);
+  return computeMissingFulltextCount(toFetchText, names ?? [], readToFetchSkipped(projectRoot));
 }
 
 /** 大纲核对的取数（outline-check.ts 只算）：outline.md 取第一处有的（工作副本优先）；笔记索引、引文库几处都读、按键合并

@@ -482,6 +482,8 @@ pub struct SpotCheckItemDto {
     /// included.json 里的题名与摘要（仅摘要的篇拿摘要当原文对照；「待补」不算）
     pub title: Option<String>,
     pub abstract_text: Option<String>,
+    pub evidence_kind: Option<String>,
+    pub source_version: Option<String>,
 }
 
 /// papers/included.json 里按 id 找一条（数组或 {records/items/papers/entries: []} 两种外形）
@@ -557,12 +559,35 @@ fn spot_check_item_at(
                 .map(|c| c.to_string_lossy().replace('\\', "/"));
         }
     }
+    let source_version = pdf
+        .as_deref()
+        .and_then(|path| crate::project_memory::hash_file(Path::new(path)).ok())
+        .or_else(|| record_text(record.as_ref(), "sourceVersion"));
     Ok(SpotCheckItemDto {
         note_path: note_c.to_string_lossy().replace('\\', "/"),
         pdf_path: pdf,
         read_only,
         title: record_text(record.as_ref(), "title"),
         abstract_text: record_text(record.as_ref(), "abstract"),
+        evidence_kind: record.as_ref().and_then(|record| {
+            let status = record_text(Some(record), "publicationStatus")
+                .or_else(|| record_text(Some(record), "status"));
+            let kind = record_text(Some(record), "kind");
+            let withdrawn = ["retracted", "withdrawn", "isRetracted"].iter().any(|key| {
+                record.get(key).and_then(|value| value.as_bool()) == Some(true)
+            }) || [status.as_deref(), kind.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|value| {
+                    matches!(value.to_ascii_lowercase().as_str(), "retracted" | "withdrawn" | "已撤回" | "已撤稿")
+                });
+            if withdrawn {
+                Some("withdrawn".into())
+            } else {
+                kind
+            }
+        }),
+        source_version,
     })
 }
 
@@ -2117,8 +2142,8 @@ mod tests {
         .unwrap();
         fs::write(
             wt.join("papers/included.json"),
-            r#"[{"id":"p12","title":"Mg cathode","abstract":"We report a cathode."},
-                {"id":"p13","title":"Other","abstract":"待补"}]"#,
+            r#"[{"id":"p12","title":"Mg cathode","abstract":"We report a cathode.","kind":"research"},
+                {"id":"p13","title":"Other","abstract":"待补","kind":"review","publicationStatus":"withdrawn"}]"#,
         )
         .unwrap();
         let got = spot_check_item_at(&root, &wt, true, "notes/012-镁正极.md", Some("p12")).unwrap();
@@ -2130,12 +2155,15 @@ mod tests {
         assert!(Path::new(&got.note_path).starts_with(&wt), "{got:?}");
         assert_eq!(got.title.as_deref(), Some("Mg cathode"));
         assert_eq!(got.abstract_text.as_deref(), Some("We report a cathode."));
+        assert_eq!(got.evidence_kind.as_deref(), Some("research"));
+        assert_eq!(got.source_version, crate::project_memory::hash_file(&pdf).ok());
 
         // 仅摘要的篇：没有 PDF，「待补」摘要不当原文
         fs::write(wt.join("notes/013-其他.md"), "# 其他\n").unwrap();
         let brief = spot_check_item_at(&root, &wt, true, "notes/013-其他.md", Some("p13")).unwrap();
         assert!(brief.pdf_path.is_none(), "{brief:?}");
         assert!(brief.abstract_text.is_none(), "{brief:?}");
+        assert_eq!(brief.evidence_kind.as_deref(), Some("withdrawn"));
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(wt).unwrap();
     }

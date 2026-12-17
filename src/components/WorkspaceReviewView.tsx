@@ -3545,7 +3545,6 @@ function LiveWorkspaceReviewView({
           <div className="min-h-0 flex-1 overflow-auto">
             <ScreeningReviewPanel
               root={worktreePath}
-              stepName={researchContext.step.name}
               projectRoot={researchContext.workspace.repoPath}
               onPendingCleared={() => {
                 const step = researchContext.step.name;
