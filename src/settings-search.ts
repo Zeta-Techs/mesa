@@ -78,6 +78,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       "应用图标", "图标", "程序坞", "Dock", "任务栏图标", "托盘图标",
       "界面大小", "界面缩放", "缩放", "放大", "缩小", "字太小", "看不清", "分辨率", "高分屏",
       "顶栏", "顶栏快捷", "快捷操作", "快捷按钮", "右上角", "从手机添加", "命令面板", "提示词",
+      "侧栏用量圆环", "用量圆环", "全部圆环", "极简单环",
       "theme", "appearance", "opacity", "blur", "icon", "zoom", "topbar",
     ],
   },
@@ -256,6 +257,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("appearance:opacity", "appearance", "侧栏 / 顶栏透明度", ["毛玻璃", "磨砂", "侧栏透明", "顶栏透明", "opacity"]),
   makeCtrl("appearance:ui-zoom", "appearance", "界面大小", ["界面缩放", "放大", "缩小", "高分屏", "字太小", "zoom"]),
   makeCtrl("appearance:app-icon", "appearance", "应用图标", ["Dock 图标", "程序坞图标", "托盘图标"], "macos"),
+  makeCtrl("appearance:rail-quota-style", "appearance", "侧栏用量圆环", ["用量圆环", "全部圆环", "极简单环", "左下角", "侧栏额度", "单环", "多环"]),
   makeCtrl("appearance:topbar-quick-actions", "appearance", "顶栏快捷操作", ["顶栏按钮", "右上角快捷按钮", "从手机添加", "自定义顶栏快捷操作"]),
 
   // 聊天

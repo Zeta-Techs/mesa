@@ -6,7 +6,11 @@ import { JSDOM } from "jsdom";
 import {
   buildRailQuotaItems,
   compactWalletCaption,
+  getRailQuotaStyleSnapshot,
+  normalizeRailQuotaStyle,
   pickPrimaryRailQuotaItem,
+  railQuotaScrollMask,
+  setRailQuotaStyle,
   shouldFetchRailQuotas,
   sortRailQuotaItemsForOverview,
 } from "../src/rail-quota.ts";
@@ -261,12 +265,50 @@ test("pickPrimaryRailQuotaItem 与 sortRailQuotaItemsForOverview：告急/偏紧
   assert.equal(pickPrimaryRailQuotaItem(healthy)?.key, "plan:official:claude", "全健康时保持首位稳定");
 });
 
+test("railQuotaStyle 偏好归一化、持久化与多环溢出渐隐遮罩", () => {
+  assert.equal(normalizeRailQuotaStyle(undefined), "multi");
+  assert.equal(normalizeRailQuotaStyle("weird"), "multi");
+  assert.equal(normalizeRailQuotaStyle("multi"), "multi");
+  assert.equal(normalizeRailQuotaStyle("single"), "single");
+
+  assert.equal(railQuotaScrollMask(false, false, "x"), undefined);
+  assert.match(railQuotaScrollMask(false, true, "x") ?? "", /to right.*transparent\)$/);
+  assert.match(railQuotaScrollMask(true, false, "y") ?? "", /to bottom.*transparent/);
+  assert.match(railQuotaScrollMask(true, true, "x") ?? "", /calc\(100% - 16px\)/);
+
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+  });
+  try {
+    setRailQuotaStyle("multi");
+    assert.equal(getRailQuotaStyleSnapshot(), "multi");
+    assert.equal(store.get("ccode.railQuotaStyle"), "multi");
+    setRailQuotaStyle("single");
+    assert.equal(getRailQuotaStyleSnapshot(), "single");
+    assert.equal(store.get("ccode.railQuotaStyle"), "single");
+  } finally {
+    setRailQuotaStyle("multi");
+    if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  }
+});
+
 const uiBundle = await build({
   stdin: {
     contents: `
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as RailQuotaStrip } from './src/components/RailQuotaStrip';
+      export { setRailQuotaStyle } from './src/rail-quota';
       export { useAppStore } from './src/store';
     `,
     resolveDir: process.cwd(),
@@ -289,7 +331,7 @@ function loadUiMod() {
   return mod.exports;
 }
 
-test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互斥，不抢弹、点击切换正常", async () => {
+test("RailQuotaStrip UI：支持全部圆环（multi）与极简单环（single）双样式实时切换及浮层互斥", async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
@@ -305,7 +347,7 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
 
-  const { createElement, act, createRoot, RailQuotaStrip, useAppStore } = loadUiMod();
+  const { createElement, act, createRoot, RailQuotaStrip, setRailQuotaStyle: setBundledStyle, useAppStore } = loadUiMod();
   useAppStore.setState({
     profiles: [],
     gateways: [],
@@ -313,6 +355,7 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
     planQuotaRows: [makePlan()],
     walletBalanceRows: [makeWallet()],
   });
+  setBundledStyle("multi");
 
   const doc = dom.window.document;
   const rootEl = doc.getElementById("root")!;
@@ -320,7 +363,7 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
   let onOpenCalls = 0;
 
   try {
-    // 1) suppressPopover=true（设置菜单开着）：悬停圆环不弹出详情卡
+    // 1) 默认「全部圆环」模式（multi）+ suppressPopover=true：展示全部 2 颗品牌圆环，悬停不抢弹
     await act(async () => {
       root.render(
         createElement(RailQuotaStrip, {
@@ -336,23 +379,24 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
     const strip = doc.querySelector<HTMLElement>("[data-rail-quota-strip]");
     assert.ok(strip);
     assert.equal(strip.getAttribute("data-rail-quota-inline"), "1");
+    assert.equal(strip.getAttribute("data-rail-quota-style"), "multi");
     assert.equal(
       doc.querySelectorAll("[data-rail-quota-item]").length,
-      1,
-      "多家额度时侧栏只渲染 1 颗哨兵主圆环",
+      2,
+      "全部圆环模式下应并排渲染全部 2 颗品牌圆环",
     );
-    const ring = doc.querySelector<HTMLButtonElement>('[data-rail-quota-item="plan:official:claude"]')!;
-    assert.ok(ring);
-    assert.equal(ring.getAttribute("data-rail-quota-tone"), "ok");
+    const claudeRing = doc.querySelector<HTMLButtonElement>('[data-rail-quota-item="plan:official:claude"]')!;
+    assert.ok(claudeRing);
+    assert.equal(claudeRing.getAttribute("data-rail-quota-tone"), "ok");
     await act(async () => {
-      ring.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
+      claudeRing.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 150));
     });
-    assert.equal(doc.querySelector('[role="dialog"][aria-label="各家用量总览"]'), null, "设置菜单开着时悬停圆环不应抢弹总览卡");
+    assert.equal(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), null, "设置菜单开着时悬停圆环不应抢弹详情卡");
 
-    // 2) 设置菜单开着时直接点圆环：触发 onOpenPopover（关闭互斥菜单）并当场展开多家总览卡
+    // 2) 点击单颗品牌圆环：触发 onOpenPopover 并打开该家详情卡；通过顶栏切换钮切到「极简单环」
     await act(async () => {
-      ring.click();
+      claudeRing.click();
     });
     assert.equal(onOpenCalls, 1);
     await act(async () => {
@@ -367,18 +411,32 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
         }),
       );
     });
-    const dialog = doc.querySelector('[role="dialog"][aria-label="各家用量总览"]');
-    assert.ok(dialog, "点击圆环应直接弹出各家用量总览卡");
-    assert.equal(dialog.querySelectorAll("[data-rail-quota-overview-row]").length, 2, "总览卡列出全部 2 家");
+    const singleDetailDialog = doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]');
+    assert.ok(singleDetailDialog, "全部圆环模式下点击圆环应直接弹出对应厂商详情卡");
+    const toggleBtn = singleDetailDialog.querySelector<HTMLButtonElement>('[data-rail-quota-style-toggle="1"]')!;
+    assert.ok(toggleBtn, "详情卡顶栏应提供样式一键切换钮");
+    await act(async () => {
+      toggleBtn.click();
+    });
 
-    // 点击其中一行原地展开该家明细
-    const firstRowBtn = dialog.querySelector<HTMLButtonElement>('[data-rail-quota-overview-row="plan:official:claude"] button')!;
+    // 3) 已切至「极简单环」（single）：底栏只留 1 颗纯净空心哨兵环，点击弹出「各家用量总览」并支持手风琴展开
+    assert.equal(strip.getAttribute("data-rail-quota-style"), "single");
+    const hollowRings = doc.querySelectorAll<HTMLButtonElement>('[data-rail-quota-hollow="1"]');
+    assert.equal(hollowRings.length, 1, "极简单环模式下只渲染 1 颗空心哨兵环");
+    await act(async () => {
+      hollowRings[0].click();
+    });
+    const overviewDialog = doc.querySelector('[role="dialog"][aria-label="各家用量总览"]');
+    assert.ok(overviewDialog, "极简单环点击应弹出各家用量总览卡");
+    assert.equal(overviewDialog.querySelectorAll("[data-rail-quota-overview-row]").length, 2, "总览卡列出全部 2 家");
+
+    const firstRowBtn = overviewDialog.querySelector<HTMLButtonElement>('[data-rail-quota-overview-row="plan:official:claude"] button')!;
     await act(async () => {
       firstRowBtn.click();
     });
     assert.equal(firstRowBtn.getAttribute("aria-expanded"), "true");
 
-    // 3) 设置菜单再次打开（suppressPopover 变 true）：已打开的总览卡立即收起
+    // 4) 设置菜单再次打开（suppressPopover 变 true）：已打开的总览卡立即收起
     await act(async () => {
       root.render(
         createElement(RailQuotaStrip, {
@@ -394,6 +452,7 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
       root.unmount();
     });
   } finally {
+    setBundledStyle("multi");
     for (const [key, desc] of restore) {
       if (desc) Object.defineProperty(globalThis, key, desc);
       else delete (globalThis as Record<string, unknown>)[key];

@@ -259,6 +259,88 @@ export function buildRailQuotaItems(input: {
   return items;
 }
 
+const RAIL_QUOTA_STYLE_KEY = "ccode.railQuotaStyle";
+
+export type RailQuotaStyle = "multi" | "single";
+
+export const DEFAULT_RAIL_QUOTA_STYLE: RailQuotaStyle = "multi";
+
+export function normalizeRailQuotaStyle(raw: unknown): RailQuotaStyle {
+  return raw === "single" ? "single" : "multi";
+}
+
+const styleListeners = new Set<() => void>();
+let cachedStyleRaw: string | null | undefined;
+let cachedStyleVal: RailQuotaStyle = DEFAULT_RAIL_QUOTA_STYLE;
+
+export function getRailQuotaStyleSnapshot(): RailQuotaStyle {
+  if (typeof localStorage === "undefined") return DEFAULT_RAIL_QUOTA_STYLE;
+  try {
+    const raw = localStorage.getItem(RAIL_QUOTA_STYLE_KEY);
+    if (raw === cachedStyleRaw) return cachedStyleVal;
+    cachedStyleRaw = raw;
+    cachedStyleVal = normalizeRailQuotaStyle(raw);
+    return cachedStyleVal;
+  } catch {
+    return DEFAULT_RAIL_QUOTA_STYLE;
+  }
+}
+
+export function setRailQuotaStyle(next: RailQuotaStyle): void {
+  const normalized = normalizeRailQuotaStyle(next);
+  cachedStyleRaw = normalized;
+  cachedStyleVal = normalized;
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(RAIL_QUOTA_STYLE_KEY, normalized);
+    } catch {
+      /* 存储受限时退回内存态 */
+    }
+  }
+  for (const fn of styleListeners) fn();
+}
+
+export function subscribeRailQuotaStyle(listener: () => void): () => void {
+  styleListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === RAIL_QUOTA_STYLE_KEY) {
+      cachedStyleRaw = undefined;
+      listener();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    styleListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
+/**
+ * 全部圆环模式溢出时的柔和边缘渐隐遮罩：
+ * - 不溢出返回 undefined，保持左右边缘利落；
+ * - 溢出按剩余方向渐隐 16px，暗示可继续横滑/纵滑。
+ */
+export function railQuotaScrollMask(
+  canScrollStart: boolean,
+  canScrollEnd: boolean,
+  axis: "x" | "y" = "x",
+): string | undefined {
+  if (!canScrollStart && !canScrollEnd) return undefined;
+  const dir = axis === "x" ? "to right" : "to bottom";
+  const fade = "16px";
+  if (canScrollStart && canScrollEnd) {
+    return `linear-gradient(${dir}, transparent, black ${fade}, black calc(100% - ${fade}), transparent)`;
+  }
+  if (canScrollEnd) {
+    return `linear-gradient(${dir}, black, black calc(100% - ${fade}), transparent)`;
+  }
+  return `linear-gradient(${dir}, transparent, black ${fade}, black)`;
+}
+
 const TONE_URGENCY: Record<ChatQuotaTone, number> = {
   danger: 0,
   warn: 1,

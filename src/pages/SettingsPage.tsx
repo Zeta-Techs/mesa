@@ -102,6 +102,8 @@ import {
   useUpdateProgressPreview,
 } from "../components/UpdateProgressBar";
 import { enableCodexWinSandbox } from "../components/CodexWinSandboxNotice";
+import { useRailQuotaStyle } from "../components/RailQuotaStrip";
+import { normalizeRailQuotaStyle, setRailQuotaStyle } from "../rail-quota";
 import {
   appUpdateCheckedAtLabel,
   appUpdateRailLabel,
@@ -427,6 +429,7 @@ export default function SettingsPage({
   // 外部「跳设置页并选中分区」的一次性请求（收件箱 dep: 条目发起）
   const settingsSectionReq = useAppStore((s) => s.settingsSectionReq);
   const setSettingsSectionReq = useAppStore((s) => s.setSettingsSectionReq);
+  const railQuotaStyle = useRailQuotaStyle();
   const [error, setError] = useState<string | null>(null);
   // 下载并安装：与帮助菜单「检查更新」弹窗同一流程（app-update-install.ts）
   const {
@@ -1524,6 +1527,22 @@ export default function SettingsPage({
           <AppIconPicker
             value={settings?.appIconStyle ?? "system"}
             onChange={(style) => void setAppIcon(style)}
+          />
+        </Row>
+
+        <Row
+          label="侧栏用量圆环"
+          hint="全部圆环在底栏展示各家 28px 绿/黄/红进度环与原彩图标；极简单环只留右侧 1 颗 20px 空心哨兵环，悬停看各家总览"
+        >
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={[
+              { id: "multi", label: "全部圆环" },
+              { id: "single", label: "极简单环" },
+            ]}
+            value={railQuotaStyle}
+            onChange={(id) => setRailQuotaStyle(normalizeRailQuotaStyle(id))}
           />
         </Row>
 
