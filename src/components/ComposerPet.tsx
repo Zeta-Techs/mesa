@@ -16,7 +16,6 @@ import {
   PET_COFFEE_BOOST_MS,
   PET_DONE_REACTION_MS,
   PET_DRAG_THRESHOLD_PX,
-  PET_IDLE_SLEEP_MS,
   PET_KEY_SPARK_MS,
   PET_KEY_TAP_HOLD_MS,
   PET_OOPS_REACTION_MS,
@@ -44,6 +43,7 @@ import {
   resolveAutoHabitatProp,
   resolveComposerPetPose,
   resolveNativeDoubleClick,
+  resolvePetIdleSleepMs,
   resolvePropDrop,
   resolveRunEndOutcome,
   snapPetOffsetX,
@@ -75,7 +75,7 @@ const BOT_CRYSTAL_BY_TONE: Record<EffortTone, string> = {
  * - 空闲 2–3 分钟偶发一次克制的原地伸懒腰或沿框顶短距离溜达再归位（任何输入/运行/退让立刻让位）；
  * - 装备小键盘高速连敲偶发蹦出像素火星；深夜 23:00–05:59 活跃写稿/跑任务且未手动挑摆件时自动切暖色台灯陪读；
  * - 右键宠物呼出精简菜单（换黑猫 / 小桌机、换摆件、收键盘 / 台灯、回右角、隐藏宠物）；
- * - 45s 闲置自动蜷起打盹，打字或轻点即醒；悬停圆环或展开菜单时自动淡退让位。
+ * - 常规时段 10 分钟长时间无工作才打盹、深夜 23:00–05:59 闲置 2 分钟小憩，用户回到窗口/切回聊天/换会话即刻醒来；悬停圆环或展开菜单时自动淡退让位。
  */
 export default function ComposerPet({
   typing = false,
@@ -102,6 +102,8 @@ export default function ComposerPet({
   onDisable?: () => void;
 }) {
   const storeBuddyStyle = useAppStore((s) => s.settings?.buddyStyle);
+  const appPage = useAppStore((s) => s.page);
+  const activeTabId = useAppStore((s) => s.terminalActiveTabId);
   const [pendingStyle, setPendingStyle] = useState<{
     target: ComposerPetStyle;
     from: typeof storeBuddyStyle;
@@ -127,6 +129,7 @@ export default function ComposerPet({
   const [waking, setWaking] = useState(false);
   const [idleSleeping, setIdleSleeping] = useState(false);
   const [lullaby, setLullaby] = useState(false);
+  const [wakeNonce, setWakeNonce] = useState(0);
   const [superFocus, setSuperFocus] = useState(false);
   const [auroraPhase, setAuroraPhase] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -158,6 +161,9 @@ export default function ComposerPet({
   const prevRunningRef = useRef(running);
   const prevFailedKeyRef = useRef<string | null>(failedKey ?? null);
   const prevTypingRef = useRef(typing);
+  const prevPageRef = useRef(appPage);
+  const prevTabIdRef = useRef(activeTabId);
+  const sleepingRef = useRef(false);
   const reactionSeqRef = useRef(0);
   const outcomeSeqRef = useRef(0);
   const sparkSeqRef = useRef(0);
@@ -195,6 +201,41 @@ export default function ComposerPet({
   const hasLamp = equippedProp === "lamp";
   const showDeskProp = equippedProp === null;
   const sleeping = idleSleeping || lullaby;
+  sleepingRef.current = sleeping;
+
+  function wakeFromUserOpen() {
+    if (sleepingRef.current) {
+      setIdleSleeping(false);
+      setLullaby(false);
+      setWaking(true);
+      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
+      wakeTimerRef.current = window.setTimeout(() => setWaking(false), 900);
+    }
+    setWakeNonce((n) => n + 1);
+  }
+
+  // 用户重新打开 / 切回 Mesa 窗口时立刻从打盹醒来并重算闲置计时
+  useEffect(() => {
+    const onFocus = () => wakeFromUserOpen();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") wakeFromUserOpen();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  // 从其他页面切回对话页或切换会话时立刻醒来并重算闲置计时
+  useEffect(() => {
+    const returnedToChat = appPage === "terminal" && prevPageRef.current !== "terminal";
+    const switchedTab = activeTabId !== prevTabIdRef.current;
+    prevPageRef.current = appPage;
+    prevTabIdRef.current = activeTabId;
+    if (returnedToChat || switchedTab) wakeFromUserOpen();
+  }, [appPage, activeTabId]);
 
   function stopAutonomousMotion() {
     if (autonomousTimerRef.current) {
@@ -315,26 +356,18 @@ export default function ComposerPet({
     return () => window.clearInterval(id);
   }, [aiKeyboardTapping]);
 
-  // 45s 无打字 / 无运行 / 无互动自动蜷起打盹；暖灯伴读或咖啡提神期间不犯困，但星月主动哄睡照常生效
+  // 常规时段 10 分钟无工作才打盹，深夜（23:00–05:59）空闲 2 分钟小憩；暖灯伴读或咖啡提神期间不犯困
   useEffect(() => {
     if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     const typingStarted = typing && !prevTypingRef.current;
     prevTypingRef.current = typing;
     const activeEvent =
-      running ||
-      awaiting ||
-      Boolean(draggingDir) ||
-      pokeActive ||
-      userKeyActive ||
-      typingStarted ||
-      Boolean(outcome) ||
-      stretching ||
-      Boolean(autoWalkDir);
+      running || awaiting || Boolean(draggingDir) || pokeActive || userKeyActive || typingStarted || Boolean(outcome);
     if (activeEvent) {
       if (idleSleeping || lullaby) {
         setIdleSleeping(false);
         setLullaby(false);
-        if (!(hasKeyboard && userKeyActive) && !outcome && !stretching && !autoWalkDir) {
+        if (!(hasKeyboard && userKeyActive) && !outcome) {
           setWaking(true);
           if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
           wakeTimerRef.current = window.setTimeout(() => setWaking(false), 900);
@@ -342,8 +375,9 @@ export default function ComposerPet({
       }
       return;
     }
-    if (typing || lullaby || hasLamp || coffeeBoost) return;
-    idleTimerRef.current = window.setTimeout(() => setIdleSleeping(true), PET_IDLE_SLEEP_MS);
+    if (typing || lullaby || hasLamp || coffeeBoost || idleSleeping || yielding) return;
+    const sleepDelay = resolvePetIdleSleepMs(new Date().getHours());
+    idleTimerRef.current = window.setTimeout(() => setIdleSleeping(true), sleepDelay);
     return () => {
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     };
@@ -355,16 +389,16 @@ export default function ComposerPet({
     pokeActive,
     userKeyActive,
     outcome,
-    stretching,
-    autoWalkDir,
     idleSleeping,
     lullaby,
     hasLamp,
     coffeeBoost,
     hasKeyboard,
+    yielding,
+    wakeNonce,
   ]);
 
-  // 极低频自主小动作（每 2–3 分钟空闲偶发伸懒腰或沿框顶溜达几步再回右角；任何真实交互立即停止）
+  // 极低频自主小动作（清醒空闲每 2–3 分钟偶发伸懒腰或沿框顶溜达几步再回右角；打盹期间安睡、任何真实交互立即让位）
   const autonomousBusy =
     running ||
     awaiting ||
@@ -376,7 +410,7 @@ export default function ComposerPet({
     Boolean(propDrag) ||
     superFocus ||
     Boolean(outcome) ||
-    lullaby;
+    sleeping;
   useEffect(() => {
     if (autonomousBusy) {
       stopAutonomousMotion();

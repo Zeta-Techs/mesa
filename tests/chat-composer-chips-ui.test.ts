@@ -3410,14 +3410,36 @@ test("输入框栖息宠物创意互动：任务结果情绪反应、2–3 分�
     await renderComposer({ running: false, petFailedKey: null, petYielding: true });
     assert.equal(pet().getAttribute("data-pet-roaming"), null, "进入退让态时自主溜达立刻安静归位");
 
-    // 4a. 深夜 02:00：安静闲置摆星月，活跃写稿或跑任务自动切暖色台灯陪读；手动切摆件后不再覆盖
+    // 4a. 深夜 02:00：安静闲置摆星月且 2 分钟后才睡，窗口切回前台（focus）立刻醒来招手；活跃跑任务自动切暖色台灯陪读
     fakeHour = 2;
     await renderComposer({ running: false, petYielding: false });
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "star");
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-late-night-lamp"), null);
+    await advance(60_000);
+    assert.notEqual(pet().getAttribute("data-pet-pose"), "sleep", "深夜 1 分钟未到 2 分钟不提前打盹");
+    await advance(65_000);
+    assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "深夜空闲满 2 分钟蜷起打盹");
+    await ui.act(async () => {
+      window.dispatchEvent(new window.Event("focus"));
+    });
+    assert.equal(pet().getAttribute("data-pet-pose"), "wave", "用户重新打开 / 切回窗口瞬间立刻醒来招手");
+    await advance(950);
+    assert.notEqual(pet().getAttribute("data-pet-pose"), "sleep", "醒来后重算空闲计时不立刻再睡");
     await renderComposer({ running: true, petYielding: false });
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "lamp", "深夜跑任务自动亮起暖色台灯");
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-late-night-lamp"), "1");
+
+    // 白天 14:00 需满 10 分钟长时间未工作才睡（3 分钟仍清醒，满 10 分钟打盹）
+    fakeHour = 14;
+    await renderComposer({ running: false, petYielding: false });
+    await advance(3 * 60_000);
+    assert.notEqual(pet().getAttribute("data-pet-pose"), "sleep", "白天闲置 3 分钟仍保持清醒");
+    await advance(7 * 60_000 + 5_000);
+    assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "白天满 10 分钟长时间未工作才打盹");
+    await ui.act(async () => {
+      ui.useAppStore.setState({ terminalActiveTabId: "tab-reopened" });
+    });
+    assert.equal(pet().getAttribute("data-pet-pose"), "wave", "切换 / 打开会话时宠物立刻醒来");
 
     // 4b. 装备小键盘后高速连敲 6 下蹦出极细像素火星，停手后消退
     await renderComposer({ running: false, petYielding: false });

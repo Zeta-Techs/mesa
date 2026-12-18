@@ -12,8 +12,10 @@ export type EquippedProp = "keyboard" | "lamp";
 
 export const HABITAT_PROP_ORDER: readonly HabitatProp[] = ["coffee", "sprout", "lamp", "star", "keyboard"];
 
-/** 无打字且无互动多久后自动蜷起打盹（毫秒） */
-export const PET_IDLE_SLEEP_MS = 45_000;
+/** 常规时段（06:00–22:59）长时间无工作后自动蜷起打盹（10 分钟） */
+const PET_IDLE_SLEEP_MS = 10 * 60_000;
+/** 深夜时段（23:00–05:59）闲置后自动蜷起打盹（2 分钟） */
+const PET_LATE_NIGHT_SLEEP_MS = 2 * 60_000;
 /** 触发专注光环彩蛋的连点次数与时间窗 */
 export const PET_POKE_COMBO_TARGET = 3;
 export const PET_POKE_COMBO_WINDOW_MS = 1_800;
@@ -91,6 +93,12 @@ export function resolveAutoHabitatProp(
     return { prop: "lamp", lateNightLamp: true };
   }
   return { prop: petHabitatProp(h), lateNightLamp: false };
+}
+
+/** 空闲自动打盹时长：白天/傍晚需 10 分钟长时间未工作才睡，深夜（23:00–05:59）空闲 2 分钟即先小憩 */
+export function resolvePetIdleSleepMs(hour: number): number {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  return h >= 23 || h < 6 ? PET_LATE_NIGHT_SLEEP_MS : PET_IDLE_SLEEP_MS;
 }
 
 /** 点击桌角小摆件按顺序切换下一件 */

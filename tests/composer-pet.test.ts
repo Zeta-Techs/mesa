@@ -29,6 +29,7 @@ import {
   resolveAutoHabitatProp,
   resolveComposerPetPose,
   resolveNativeDoubleClick,
+  resolvePetIdleSleepMs,
   resolvePropDrop,
   resolveRunEndOutcome,
   snapPetOffsetX,
@@ -281,4 +282,12 @@ test("任务结束情绪判定、极低频自主小动作、高速连敲火星�
   assert.deepEqual(resolveAutoHabitatProp(2, true), { prop: "lamp", lateNightLamp: true });
   assert.deepEqual(resolveAutoHabitatProp(23, true), { prop: "lamp", lateNightLamp: true });
   assert.deepEqual(resolveAutoHabitatProp(14, true), { prop: "sprout", lateNightLamp: false });
+
+  // 4c. 睡眠阈值：常规时段 10 分钟长时间未工作才睡，深夜 23:00–05:59 空闲 2 分钟即小憩
+  assert.equal(resolvePetIdleSleepMs(14), 600_000);
+  assert.equal(resolvePetIdleSleepMs(22), 600_000);
+  assert.equal(resolvePetIdleSleepMs(23), 120_000);
+  assert.equal(resolvePetIdleSleepMs(2), 120_000);
+  assert.equal(resolvePetIdleSleepMs(5), 120_000);
+  assert.equal(resolvePetIdleSleepMs(6), 600_000);
 });
