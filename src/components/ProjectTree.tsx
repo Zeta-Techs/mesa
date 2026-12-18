@@ -1654,7 +1654,7 @@ function ProjectTreeBody({
           onFocus={() => prefetchConversation(s)}
           aria-current={selected ? "true" : undefined}
           title={`${full}\n${relayPath ? `接力对话：${relayPath} · ` : ""}${readerLabel ? `${readerLabel} · ` : ""}${worktreeName ? `工作树：${worktreeName} · ` : ""}${depth > 0 ? "分叉出来的对话 · " : ""}${projectPinMark ? "在项目里置顶 · " : ""}${origin ? `${origin} · ` : ""}${agent} · ${relTime(s.updatedAt)}${dot ? ` · ${dotTitle(dot)}` : ""}\n点一下接着聊，双击改名`}
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-l1 ${
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1 ${
             selected ? "font-medium" : ""
           }`}
           // 分叉往里缩一格，再深的每层再缩一点（最多三层，侧栏窄）
@@ -1940,7 +1940,7 @@ function ProjectTreeBody({
                 ? `${r.label}\n开着的终端`
                 : `${r.label}${rowDot ? ` · ${dotTitle(rowDot)}` : ""}`
           }
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-l1 ${
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1 ${
             selected ? "font-medium" : ""
           }`}
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
@@ -2025,7 +2025,7 @@ function ProjectTreeBody({
         role="group"
         aria-label={`${name} 的对话`}
         data-rail-chat-group="1"
-        className="ml-3.5 space-y-[3px] border-l border-hairline/55 pb-1 pl-1.5 pt-[3px]"
+        className="ml-3.5 space-y-[3px] border-l border-hairline/55 pb-1 pl-[3px] pt-[3px]"
       >
         {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (
