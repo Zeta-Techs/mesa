@@ -4603,7 +4603,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
   const shownIds: string[] = shownAgents.map((a) => a.id);
   // 右边实际看的：存下的选中项还在就用它；搜索把它筛掉了 / 第一次打开时，落到第一个有连接的 Agent
   const activePane =
-    pane === "all" || pane === "image" || shownIds.includes(pane)
+    pane === "all" || pane === "image" || pane === "instructions" || shownIds.includes(pane)
       ? pane
       : (shownAgents.find((a) => profiles.some((p) => p.agent === a.id && matchProfile(p)))?.id ??
         shownIds[0] ??
@@ -5220,6 +5220,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                           : String(count);
                 return { value: agent.id, label: `${agent.label} · ${suffix}` };
               }),
+              { value: "instructions", label: "Agent 指令" },
               { value: "image", label: "出图模型" },
             ]}
           />
@@ -5512,6 +5513,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   <div className="ml-auto flex items-center gap-1">
                     <button
                       type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => {
                         setInstructionAgent(agent.id);
                         selectPane("instructions");
