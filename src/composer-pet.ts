@@ -18,6 +18,10 @@ export const PET_IDLE_SLEEP_MS = 45_000;
 export const PET_POKE_COMBO_TARGET = 3;
 export const PET_POKE_COMBO_WINDOW_MS = 1_800;
 export const PET_SUPER_FOCUS_MS = 10_000;
+/** 区分单击、双击换装与急速三连击的松手到下次按下间隔（毫秒） */
+export const PET_TAP_BURST_MS = 240;
+/** 单次按住超过此时长视为长按而非连续点按（毫秒） */
+export const PET_TAP_MAX_HOLD_MS = 400;
 /** 区分单击点戳/切摆件与拖拽的最小位移（px） */
 export const PET_DRAG_THRESHOLD_PX = 5;
 /** 拖回右角距离在 16px 内时松手自动磁吸归位 */
@@ -223,6 +227,84 @@ export function nextPokeState(
       superFocusUntil: prev.superFocusUntil,
     },
     triggeredSuperFocus: false,
+  };
+}
+
+/** 清除待积累的点戳连击计数（双击换装或拖拽后调用，避免紧接着点击或再次双击误触三连击发光） */
+export function resetPokeCombo(prev: PokeTracker): PokeTracker {
+  if (prev.combo === 0 && prev.lastPokeAt === 0) return prev;
+  return {
+    combo: 0,
+    lastPokeAt: 0,
+    superFocusUntil: prev.superFocusUntil,
+  };
+}
+
+export interface TapBurstState {
+  count: number;
+  lastTapAt: number;
+}
+
+export const INITIAL_TAP_BURST: TapBurstState = {
+  count: 0,
+  lastTapAt: 0,
+};
+
+export type TapBurstAction = "pending-single" | "pending-double" | "triple";
+
+/** 推进一次非拖拽点击：1 击暂挂单击、2 击暂挂双击换装、3 击直接解锁极光共振且不换装 */
+export function advanceTapBurst(
+  prev: TapBurstState,
+  now: number,
+  downAt: number = now,
+): { burst: TapBurstState; action: TapBurstAction } {
+  const holdMs = now - downAt;
+  const gapMs = downAt - prev.lastTapAt;
+  const inBurst =
+    prev.count > 0 &&
+    prev.lastTapAt > 0 &&
+    holdMs >= 0 &&
+    holdMs <= PET_TAP_MAX_HOLD_MS &&
+    gapMs >= 0 &&
+    gapMs <= PET_TAP_BURST_MS;
+  const count = inBurst ? prev.count + 1 : 1;
+  if (count >= PET_POKE_COMBO_TARGET) {
+    return {
+      burst: INITIAL_TAP_BURST,
+      action: "triple",
+    };
+  }
+  return {
+    burst: { count, lastTapAt: now },
+    action: count === 2 ? "pending-double" : "pending-single",
+  };
+}
+
+export type DoubleClickResolution = "already-pending" | "promote-double" | "switch-now";
+
+/**
+ * 原生 dblclick 抵达时的仲裁：
+ * - already-pending：刚结束的第 2 次 pointerup 已进入待定双击，继续等待极短窗口排除第 3 击；
+ * - promote-double：系统双击间隔略慢于 PET_TAP_BURST_MS，第 2 击刚进入待定单击，升级为待定双击；
+ * - switch-now：无对应 pointerup 的合成 dblclick，直接换装并清空连击计数。
+ */
+export function resolveNativeDoubleClick(
+  prev: TapBurstState,
+  now: number,
+): { burst: TapBurstState; resolution: DoubleClickResolution } {
+  const fresh = prev.count > 0 && prev.lastTapAt > 0 && now - prev.lastTapAt <= PET_TAP_BURST_MS;
+  if (fresh && prev.count >= 2) {
+    return { burst: prev, resolution: "already-pending" };
+  }
+  if (fresh && prev.count === 1) {
+    return {
+      burst: { count: 2, lastTapAt: now },
+      resolution: "promote-double",
+    };
+  }
+  return {
+    burst: INITIAL_TAP_BURST,
+    resolution: "switch-now",
   };
 }
 

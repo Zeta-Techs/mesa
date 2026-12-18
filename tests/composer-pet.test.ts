@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   INITIAL_POKE_TRACKER,
+  INITIAL_TAP_BURST,
   PET_DROP_MARGIN_LEFT_PX,
   PET_DROP_MARGIN_RIGHT_PX,
   PET_HOME_SNAP_PX,
   PET_POKE_COMBO_WINDOW_MS,
   PET_SUPER_FOCUS_MS,
+  PET_TAP_BURST_MS,
+  PET_TAP_MAX_HOLD_MS,
+  advanceTapBurst,
   clampPetOffsetX,
   composerPetLabel,
   composerPetLine,
@@ -18,7 +22,9 @@ import {
   nextHabitatProp,
   nextPokeState,
   petHabitatProp,
+  resetPokeCombo,
   resolveComposerPetPose,
+  resolveNativeDoubleClick,
   resolvePropDrop,
   snapPetOffsetX,
   toggleComposerPetStyle,
@@ -61,6 +67,48 @@ test("1.8 秒内连点 3 下解锁 10 秒星光专注光环，超时重新计数
   const late = nextPokeState(s1.tracker, 10_000 + PET_POKE_COMBO_WINDOW_MS + 100);
   assert.equal(late.triggeredSuperFocus, false);
   assert.equal(late.tracker.combo, 1);
+
+  // 双击换装或拖拽后清零连击计数，但保留已激活的光环截止时间
+  const reset = resetPokeCombo({ combo: 2, lastPokeAt: 10_600, superFocusUntil: 21_100 });
+  assert.deepEqual(reset, { combo: 0, lastPokeAt: 0, superFocusUntil: 21_100 });
+  assert.equal(resetPokeCombo(reset), reset);
+});
+
+test("点击连击状态机清晰拆分单击、双击换装与急速三连击，并兼容慢速系统双击", () => {
+  // 1. 急速三连击（每次按下在松手后 PET_TAP_BURST_MS 内，含正常按住时长）
+  const t1 = advanceTapBurst(INITIAL_TAP_BURST, 10_060, 10_000);
+  assert.equal(t1.action, "pending-single");
+  assert.deepEqual(t1.burst, { count: 1, lastTapAt: 10_060 });
+
+  const t2 = advanceTapBurst(t1.burst, 10_240, 10_180);
+  assert.equal(t2.action, "pending-double");
+  assert.deepEqual(t2.burst, { count: 2, lastTapAt: 10_240 });
+
+  // 原生 dblclick 紧随第 2 次松手抵达时不再抢跑换装，交由待定双击继续短等第 3 击
+  const dblDuringFast = resolveNativeDoubleClick(t2.burst, 10_240);
+  assert.equal(dblDuringFast.resolution, "already-pending");
+
+  const t3 = advanceTapBurst(t2.burst, 10_420, 10_360);
+  assert.equal(t3.action, "triple");
+  assert.deepEqual(t3.burst, INITIAL_TAP_BURST);
+
+  // 2. 超过窗口或单次长按不续接上一组连击
+  const afterGap = advanceTapBurst(t1.burst, 10_060 + PET_TAP_BURST_MS + 80, 10_060 + PET_TAP_BURST_MS + 10);
+  assert.equal(afterGap.action, "pending-single");
+  const longHold = advanceTapBurst(t2.burst, 10_300 + PET_TAP_MAX_HOLD_MS + 20, 10_300);
+  assert.equal(longHold.action, "pending-single");
+
+  // 3. 系统双击间隔慢于 PET_TAP_BURST_MS 时，第 2 击先进入 pending-single，由原生 dblclick 升级为 pending-double
+  const slowTap2 = advanceTapBurst(INITIAL_TAP_BURST, 20_340, 20_300);
+  assert.equal(slowTap2.action, "pending-single");
+  const promoted = resolveNativeDoubleClick(slowTap2.burst, 20_340);
+  assert.equal(promoted.resolution, "promote-double");
+  assert.deepEqual(promoted.burst, { count: 2, lastTapAt: 20_340 });
+
+  // 4. 无 pointerup 对应的合成 dblclick 直接换装
+  const synthetic = resolveNativeDoubleClick(INITIAL_TAP_BURST, 30_000);
+  assert.equal(synthetic.resolution, "switch-now");
+  assert.deepEqual(synthetic.burst, INITIAL_TAP_BURST);
 });
 
 test("拖拽沿输入框顶边散步时偏移量严控在 [-max, 0]", () => {

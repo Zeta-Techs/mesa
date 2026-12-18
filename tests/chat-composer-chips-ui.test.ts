@@ -3125,6 +3125,154 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
   }
 });
 
+test("输入框栖息宠物双击换装与三连击极光解耦：前后连着单击/再次双击不误触发光，急速三连击不误换装", async () => {
+  const ui = await mount();
+  const origNow = Date.now;
+  const origSetTimeout = window.setTimeout;
+  const origClearTimeout = window.clearTimeout;
+  let fakeNow = 50_000;
+  let nextTimerId = 1;
+  const timers = new Map<number, { due: number; fn: () => void }>();
+
+  Date.now = () => fakeNow;
+  window.setTimeout = ((cb: TimerHandler, delay = 0) => {
+    const id = nextTimerId++;
+    if (typeof cb === "function") {
+      timers.set(id, { due: fakeNow + Math.max(0, Number(delay) || 0), fn: cb as () => void });
+    }
+    return id;
+  }) as typeof window.setTimeout;
+  window.clearTimeout = ((id?: number) => {
+    if (typeof id === "number") timers.delete(id);
+  }) as typeof window.clearTimeout;
+
+  const advance = async (ms: number) => {
+    const target = fakeNow + ms;
+    while (true) {
+      let earliestId: number | null = null;
+      let earliestDue = Infinity;
+      for (const [id, t] of timers.entries()) {
+        if (t.due <= target && t.due < earliestDue) {
+          earliestDue = t.due;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) break;
+      const entry = timers.get(earliestId)!;
+      timers.delete(earliestId);
+      fakeNow = entry.due;
+      await ui.act(async () => {
+        entry.fn();
+      });
+    }
+    fakeNow = target;
+  };
+
+  try {
+    const stylePatches: string[] = [];
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "cat",
+        },
+        updateSettings: async (patch: Record<string, unknown>) => {
+          if (typeof patch.buddyStyle === "string") stylePatches.push(patch.buddyStyle);
+          ui.useAppStore.setState((prev: { settings?: Record<string, unknown> }) => ({
+            settings: { ...(prev.settings ?? {}), ...patch },
+          }));
+        },
+      }),
+    );
+    await ui.render(
+      ui.h(ui.Composer, {
+        onSend: async () => null,
+        showPet: true,
+      }),
+    );
+
+    const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
+    const actor = () => ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+
+    const tap = async (holdMs = 40) => {
+      await ui.act(async () => {
+        actor().dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100 }));
+      });
+      await advance(holdMs);
+      await ui.act(async () => {
+        actor().dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 100 }));
+      });
+    };
+
+    const doubleTap = async (gapMs = 120) => {
+      await tap(40);
+      await advance(gapMs);
+      await tap(40);
+      await ui.act(async () => {
+        actor().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, button: 0, clientX: 100 }));
+      });
+    };
+
+    // 1. 先单击 1 次，0.5s 后双击换装：绝不误触三连击发光
+    await tap();
+    await advance(500);
+    await doubleTap(120);
+    await advance(300);
+    assert.equal(pet().getAttribute("data-pet-style"), "bot", "双击后换装为像素小桌机");
+    assert.equal(pet().getAttribute("data-super-focus"), null, "单击后紧接双击不误触极光发光");
+
+    // 2. 0.5s 后再双击换回黑猫：也不误触发光
+    await advance(500);
+    await doubleTap(120);
+    await advance(300);
+    assert.equal(pet().getAttribute("data-pet-style"), "cat", "再次双击换回像素黑猫");
+    assert.equal(pet().getAttribute("data-super-focus"), null, "连续两次双击换装不误触发光");
+
+    // 3. 双击换装后 0.5s 内再单击 1 次：连击计数已清零，不会触发发光
+    await advance(500);
+    await tap();
+    await advance(300);
+    assert.equal(pet().getAttribute("data-super-focus"), null, "双击后再单击不误触发光");
+
+    // 4. 先点 2 下（combo = 2）后紧接双击换装：仍不误触发光
+    await advance(500);
+    await tap();
+    await advance(500);
+    await doubleTap(120);
+    await advance(300);
+    assert.equal(pet().getAttribute("data-pet-style"), "bot", "点两下后再双击正常换装");
+    assert.equal(pet().getAttribute("data-super-focus"), null, "点两下后再双击绝不误触发光");
+
+    // 5. 较慢的系统双击（340ms 间隔，走原生 dblclick 升级路径）：换回黑猫且不发光
+    await advance(600);
+    await doubleTap(340);
+    await advance(300);
+    assert.equal(pet().getAttribute("data-pet-style"), "cat", "较慢系统双击同样可靠换装");
+    assert.equal(pet().getAttribute("data-super-focus"), null, "慢速双击不误触发光");
+
+    // 6. 故意急速三连击（第 2 下伴随浏览器原生 dblclick）：触发极光共振且不误换装
+    await advance(600);
+    await tap(40);
+    await advance(110);
+    await tap(40);
+    await ui.act(async () => {
+      actor().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, button: 0, clientX: 100 }));
+    });
+    await advance(110);
+    await tap(40);
+    await advance(300);
+    assert.equal(pet().getAttribute("data-super-focus"), "1", "急速三连击立即解锁极光共振");
+    assert.equal(pet().getAttribute("data-pet-style"), "cat", "三连击触发发光时不顺带把黑猫误切成小桌机");
+    assert.deepEqual(stylePatches, ["bot", "cat", "bot", "cat"], "四次双击各换装一次，三连击零次换装");
+  } finally {
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+    Date.now = origNow;
+    await ui.close();
+  }
+});
+
 test("新对话概览卡热力图：点击有记录方块展开当日对话，存在本地会话时直接进聊天页", async () => {
   const ui = await mount();
   try {

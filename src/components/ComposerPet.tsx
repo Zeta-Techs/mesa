@@ -4,6 +4,7 @@ import MesaBuddy from "./MesaBuddy";
 import type { EffortTone } from "../effort-depth";
 import {
   INITIAL_POKE_TRACKER,
+  INITIAL_TAP_BURST,
   PET_AI_TAP_INTERVAL_MS,
   PET_COFFEE_BOOST_MS,
   PET_DRAG_THRESHOLD_PX,
@@ -12,6 +13,8 @@ import {
   PET_PROP_REACTION_MS,
   PET_SPROUT_BLOOM_MS,
   PET_SUPER_FOCUS_MS,
+  PET_TAP_BURST_MS,
+  advanceTapBurst,
   clampPetOffsetX,
   composerPetLabel,
   composerPetLine,
@@ -23,7 +26,9 @@ import {
   nextHabitatProp,
   nextPokeState,
   petHabitatProp,
+  resetPokeCombo,
   resolveComposerPetPose,
+  resolveNativeDoubleClick,
   resolvePropDrop,
   snapPetOffsetX,
   toggleComposerPetStyle,
@@ -31,6 +36,7 @@ import {
   type EquippedProp,
   type HabitatProp,
   type PokeTracker,
+  type TapBurstState,
 } from "../composer-pet";
 import { useAppStore } from "../store";
 
@@ -201,7 +207,18 @@ export default function ComposerPet({
   onDisable?: () => void;
 }) {
   const storeBuddyStyle = useAppStore((s) => s.settings?.buddyStyle);
-  const style: ComposerPetStyle = composerPetStyleFor(storeBuddyStyle);
+  const [pendingStyle, setPendingStyle] = useState<{
+    target: ComposerPetStyle;
+    from: typeof storeBuddyStyle;
+  } | null>(null);
+  const style: ComposerPetStyle =
+    pendingStyle && storeBuddyStyle === pendingStyle.from
+      ? pendingStyle.target
+      : composerPetStyleFor(storeBuddyStyle);
+  const styleRef = useRef<ComposerPetStyle>(style);
+  styleRef.current = style;
+  const effortHighRef = useRef(effortHigh);
+  effortHighRef.current = effortHigh;
 
   const perchRef = useRef<HTMLDivElement>(null);
   const actorRef = useRef<HTMLDivElement>(null);
@@ -232,6 +249,10 @@ export default function ComposerPet({
   const bubbleHoverRef = useRef(false);
 
   const trackerRef = useRef<PokeTracker>(INITIAL_POKE_TRACKER);
+  const tapBurstRef = useRef<TapBurstState>(INITIAL_TAP_BURST);
+  const tapTimerRef = useRef<number | null>(null);
+  const pendingTapAtRef = useRef(0);
+  const styleReqRef = useRef(0);
   const lineIdxRef = useRef(0);
   const prevKeyBeatRef = useRef(keyBeat);
   const prevTypingRef = useRef(typing);
@@ -253,6 +274,7 @@ export default function ComposerPet({
     lastClientX: number;
     maxShift: number;
     moved: boolean;
+    downAt: number;
   } | null>(null);
   const propDragRef = useRef<{
     pointerId: number;
@@ -267,11 +289,17 @@ export default function ComposerPet({
   const showDeskProp = equippedProp === null;
   const sleeping = idleSleeping || lullaby;
 
-  // 退让态（悬停圆环或上方弹条）激活时收掉未松手的摆件拖拽影子
+  // 退让态（悬停圆环或上方弹条）激活时收掉未松手的摆件拖拽影子；若有待定双击则就地静默完成换装
   useEffect(() => {
     if (!yielding) return;
     propDragRef.current = null;
     setPropDrag(null);
+    if (tapBurstRef.current.count >= 2) {
+      settleDoubleTap({ silentBubble: true });
+    } else {
+      clearPendingTap();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yielding]);
 
   // 每次真实敲字：立刻唤醒小憩，装备小键盘时跟手交替拍键并停字 520ms 后歇手
@@ -347,16 +375,24 @@ export default function ComposerPet({
     return () => window.clearInterval(id);
   }, [superFocus]);
 
-  // 气泡展开时点外部空白或按 Esc 立即收起，不干等倒计时
+  // 气泡展开时点外部空白或按 Esc 立即收起，不干等倒计时；若刚双击完正等确认则立刻静默完成换装
   useEffect(() => {
     if (!bubble) return;
+    const dismiss = () => {
+      if (tapBurstRef.current.count >= 2) {
+        settleDoubleTap({ silentBubble: true });
+      } else {
+        clearPendingTap();
+      }
+      setBubble(null);
+    };
     const onDown = (e: MouseEvent) => {
       if (perchRef.current && !perchRef.current.contains(e.target as Node)) {
-        setBubble(null);
+        dismiss();
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setBubble(null);
+      if (e.key === "Escape") dismiss();
     };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -364,10 +400,12 @@ export default function ComposerPet({
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bubble]);
 
   useEffect(
     () => () => {
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
       if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
       if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
@@ -380,6 +418,15 @@ export default function ComposerPet({
     },
     [],
   );
+
+  function clearPendingTap() {
+    if (tapTimerRef.current) {
+      window.clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
+    tapBurstRef.current = INITIAL_TAP_BURST;
+    pendingTapAtRef.current = 0;
+  }
 
   function scheduleBubbleClose(ms = 4200) {
     if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
@@ -400,16 +447,25 @@ export default function ComposerPet({
     pokeTimerRef.current = window.setTimeout(() => setPokeActive(false), duration);
   }
 
-  function switchStyle(next?: ComposerPetStyle) {
-    const target = next ?? toggleComposerPetStyle(style);
-    if (idleSleeping) setIdleSleeping(false);
-    if (lullaby) setLullaby(false);
+  function switchStyle(next?: ComposerPetStyle, opts?: { silentBubble?: boolean }) {
+    clearPendingTap();
+    trackerRef.current = resetPokeCombo(trackerRef.current);
+    const target = next ?? toggleComposerPetStyle(styleRef.current);
+    setIdleSleeping(false);
+    setLullaby(false);
     pulseHop();
+    const reqId = ++styleReqRef.current;
+    setPendingStyle({ target, from: useAppStore.getState().settings?.buddyStyle });
     void useAppStore
       .getState()
       .updateSettings({ buddyStyle: target })
-      .catch(() => {});
-    showTip(`已换装为${composerPetLabel(target)}`);
+      .catch(() => {})
+      .finally(() => {
+        if (styleReqRef.current === reqId) setPendingStyle(null);
+      });
+    if (!opts?.silentBubble) {
+      showTip(`已换装为${composerPetLabel(target)}`);
+    }
   }
 
   const prop: HabitatProp = manualProp ?? petHabitatProp(new Date().getHours());
@@ -493,17 +549,110 @@ export default function ComposerPet({
     showTip(target === "keyboard" ? "把机械小键盘收回桌角啦" : "暖色台灯已放回桌角", 2600);
   }
 
+  function activateSuperFocus(now: number) {
+    setIdleSleeping(false);
+    setLullaby(false);
+    trackerRef.current = {
+      combo: 0,
+      lastPokeAt: now,
+      superFocusUntil: now + PET_SUPER_FOCUS_MS,
+    };
+    pulseHop(950);
+    setSuperFocus(true);
+    if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = window.setTimeout(() => setSuperFocus(false), PET_SUPER_FOCUS_MS);
+    showTip(
+      composerPetLine(lineIdxRef.current++, {
+        style: styleRef.current,
+        superFocus: true,
+        effortHigh: effortHighRef.current,
+      }),
+    );
+  }
+
+  function settleSingleTap(tapAt: number) {
+    tapTimerRef.current = null;
+    tapBurstRef.current = INITIAL_TAP_BURST;
+    pendingTapAtRef.current = 0;
+    const { tracker, triggeredSuperFocus } = nextPokeState(trackerRef.current, tapAt);
+    trackerRef.current = tracker;
+    if (triggeredSuperFocus) {
+      activateSuperFocus(tapAt);
+    }
+  }
+
+  function settleDoubleTap(opts?: { silentBubble?: boolean }) {
+    tapTimerRef.current = null;
+    tapBurstRef.current = INITIAL_TAP_BURST;
+    pendingTapAtRef.current = 0;
+    switchStyle(undefined, opts);
+  }
+
+  function schedulePendingSingleTap(tapAt: number) {
+    if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+    pendingTapAtRef.current = tapAt;
+    tapTimerRef.current = window.setTimeout(() => settleSingleTap(tapAt), PET_TAP_BURST_MS);
+  }
+
+  function schedulePendingDoubleTap() {
+    if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+    pendingTapAtRef.current = 0;
+    tapTimerRef.current = window.setTimeout(() => settleDoubleTap(), PET_TAP_BURST_MS);
+  }
+
+  function handlePetTap(now: number, downAt: number) {
+    const wokeFromSleep = idleSleeping || lullaby;
+    if (idleSleeping) setIdleSleeping(false);
+    if (lullaby) setLullaby(false);
+    const { burst, action } = advanceTapBurst(tapBurstRef.current, now, downAt);
+    tapBurstRef.current = burst;
+    if (action === "triple") {
+      if (tapTimerRef.current) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      pendingTapAtRef.current = 0;
+      activateSuperFocus(now);
+      return;
+    }
+    if (action === "pending-double") {
+      // 第二下先暂缓换装 240ms 以区分急速三连击，且绝不计入点戳连击，避免双击换装误触发光
+      schedulePendingDoubleTap();
+      return;
+    }
+    pulseHop(950);
+    showTip(
+      composerPetLine(lineIdxRef.current++, {
+        style: styleRef.current,
+        superFocus: false,
+        effortHigh: effortHighRef.current,
+        idleWoke: wokeFromSleep,
+      }),
+    );
+    schedulePendingSingleTap(now);
+  }
+
+  function handleNativeDoubleClick() {
+    const now = Date.now();
+    const { burst, resolution } = resolveNativeDoubleClick(tapBurstRef.current, now);
+    tapBurstRef.current = burst;
+    if (resolution === "already-pending") return;
+    if (resolution === "promote-double") {
+      schedulePendingDoubleTap();
+      return;
+    }
+    switchStyle();
+  }
+
   function triggerPoke() {
+    clearPendingTap();
     const now = Date.now();
     const wokeFromSleep = idleSleeping || lullaby;
     if (idleSleeping) setIdleSleeping(false);
     if (lullaby) setLullaby(false);
     const { tracker, triggeredSuperFocus } = nextPokeState(trackerRef.current, now);
     trackerRef.current = tracker;
-    setPokeSeq((n) => n + 1);
-    setPokeActive(true);
-    if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
-    pokeTimerRef.current = window.setTimeout(() => setPokeActive(false), 950);
+    pulseHop(950);
 
     if (triggeredSuperFocus) {
       setSuperFocus(true);
@@ -513,9 +662,9 @@ export default function ComposerPet({
 
     showTip(
       composerPetLine(lineIdxRef.current++, {
-        style,
+        style: styleRef.current,
         superFocus: triggeredSuperFocus,
-        effortHigh,
+        effortHigh: effortHighRef.current,
         idleWoke: wokeFromSleep,
       }),
     );
@@ -682,10 +831,25 @@ export default function ComposerPet({
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            switchStyle();
+            handleNativeDoubleClick();
           }}
           onPointerDown={(e) => {
             if (e.button !== 0 || yielding) return;
+            const now = Date.now();
+            if (tapTimerRef.current !== null && tapBurstRef.current.count > 0) {
+              const gap = now - tapBurstRef.current.lastTapAt;
+              if (gap > PET_TAP_BURST_MS) {
+                if (tapBurstRef.current.count >= 2) {
+                  settleDoubleTap();
+                } else {
+                  settleSingleTap(pendingTapAtRef.current || tapBurstRef.current.lastTapAt);
+                }
+              } else {
+                // 指针按下落入连击窗口时先暂挂结清计时器，避免按住鼠标期间提前触发
+                window.clearTimeout(tapTimerRef.current);
+                tapTimerRef.current = null;
+              }
+            }
             const parentWidth = perchRef.current?.parentElement?.clientWidth ?? 520;
             dragRef.current = {
               pointerId: e.pointerId,
@@ -694,6 +858,7 @@ export default function ComposerPet({
               lastClientX: e.clientX,
               maxShift: Math.max(0, parentWidth - 110),
               moved: false,
+              downAt: now,
             };
             e.currentTarget.setPointerCapture?.(e.pointerId);
           }}
@@ -704,6 +869,8 @@ export default function ComposerPet({
             if (!d.moved && Math.abs(totalDelta) >= PET_DRAG_THRESHOLD_PX) {
               d.moved = true;
               setBubble(null);
+              clearPendingTap();
+              trackerRef.current = resetPokeCombo(trackerRef.current);
             }
             if (!d.moved) return;
             const stepDelta = e.clientX - d.lastClientX;
@@ -717,18 +884,22 @@ export default function ComposerPet({
             const d = dragRef.current;
             if (!d || d.pointerId !== e.pointerId) return;
             const wasDrag = d.moved;
+            const downAt = d.downAt;
             dragRef.current = null;
             setDraggingDir(null);
             e.currentTarget.releasePointerCapture?.(e.pointerId);
             if (wasDrag) {
+              clearPendingTap();
+              trackerRef.current = resetPokeCombo(trackerRef.current);
               setOffsetX((cur) => snapPetOffsetX(cur));
             } else {
-              triggerPoke();
+              handlePetTap(Date.now(), downAt);
             }
           }}
           onPointerCancel={() => {
             dragRef.current = null;
             setDraggingDir(null);
+            clearPendingTap();
           }}
         >
           {showSparkle && (
