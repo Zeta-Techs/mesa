@@ -1047,6 +1047,7 @@ export default function ProjectAssistantPanel({
     // 只贴了图没写字：替人补一句最常见的问法
     const q = question.trim() || (attached.length ? "看看这张截图是怎么回事，我该怎么办？" : "");
     if (!q || busy || !projectPath) return;
+    pet.triggerSendBeat();
     markSeenNow(projectPath);
     // 「派出去」「接着做」照字面办，不交给 AI（它自己做不了动作，交给它只会被说成「已经派出去了」，2026-11-06 实证）
     const quick = !withFocus && !forced && !attached.length ? quickIntent(q) : null;

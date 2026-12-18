@@ -3297,6 +3297,168 @@ test("输入框栖息宠物双击换装与三连击极光解耦：前后连着�
   }
 });
 
+test("输入框栖息宠物创意互动：任务结果情绪反应、2–3 分钟自主溜达让位、高速连敲火星与深夜自动暖灯", async () => {
+  const ui = await mount();
+  const origNow = Date.now;
+  const origGetHours = Date.prototype.getHours;
+  const origRandom = Math.random;
+  const origSetTimeout = window.setTimeout;
+  const origClearTimeout = window.clearTimeout;
+  let fakeNow = 80_000;
+  let fakeHour = 14;
+  let fakeRand = 0.85;
+  let nextTimerId = 1;
+  const timers = new Map<number, { due: number; fn: () => void }>();
+
+  Date.now = () => fakeNow;
+  Date.prototype.getHours = () => fakeHour;
+  Math.random = () => fakeRand;
+  window.setTimeout = ((cb: TimerHandler, delay = 0) => {
+    const id = nextTimerId++;
+    if (typeof cb === "function") {
+      timers.set(id, { due: fakeNow + Math.max(0, Number(delay) || 0), fn: cb as () => void });
+    }
+    return id;
+  }) as typeof window.setTimeout;
+  window.clearTimeout = ((id?: number) => {
+    if (typeof id === "number") timers.delete(id);
+  }) as typeof window.clearTimeout;
+
+  const advance = async (ms: number) => {
+    const target = fakeNow + ms;
+    while (true) {
+      let earliestId: number | null = null;
+      let earliestDue = Infinity;
+      for (const [id, t] of timers.entries()) {
+        if (t.due <= target && t.due < earliestDue) {
+          earliestDue = t.due;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) break;
+      const entry = timers.get(earliestId)!;
+      timers.delete(earliestId);
+      fakeNow = entry.due;
+      await ui.act(async () => {
+        entry.fn();
+      });
+    }
+    fakeNow = target;
+  };
+
+  try {
+    await ui.act(async () =>
+      ui.useAppStore.setState({
+        settings: {
+          ...(ui.useAppStore.getState().settings ?? {}),
+          composerPet: true,
+          buddyStyle: "cat",
+        },
+      }),
+    );
+
+    const renderComposer = (extra: Record<string, unknown> = {}) =>
+      ui.render(
+        ui.h(ui.Composer, {
+          onSend: async () => null,
+          showPet: true,
+          ...extra,
+        }),
+      );
+
+    await renderComposer();
+    const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
+    const textarea = () => ui.el.querySelector("textarea")!;
+    const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+
+    // 1a. 发送瞬间抬头探头瞄一眼，随后恢复常态
+    await ui.act(async () => {
+      setNativeValue.call(textarea(), "帮我核对实验数据");
+      textarea().dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await ui.act(async () => {
+      textarea().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    assert.equal(pet().getAttribute("data-pet-outcome-kind"), "peek", "发出消息瞬间进入抬头探望态");
+    assert.equal(pet().getAttribute("data-pet-pose"), "wave");
+    await advance(750);
+    assert.equal(pet().getAttribute("data-pet-outcome-kind"), null, "探头短动效按时收起");
+
+    // 1b. AI 运行完成（running: true -> false）轻蹦并亮出纯像素 ✓ 徽标，绝不弹文字气泡
+    await renderComposer({ running: true });
+    await renderComposer({ running: false });
+    assert.equal(pet().getAttribute("data-pet-outcome-kind"), "done");
+    assert.ok(ui.el.querySelector("[data-pet-outcome='done']"), "AI 收尾时闪一颗极小像素 ✓");
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "不弹出窗口或气泡");
+    await advance(1_400);
+    assert.equal(ui.el.querySelector("[data-pet-outcome='done']"), null, "像素 ✓ 1.35 秒后自然消退");
+
+    // 1c. 报错 / 限流：黑猫切 oops 飞机耳并闪琥珀 !
+    await renderComposer({ running: false, petFailedKey: "quota:demo" });
+    assert.equal(pet().getAttribute("data-pet-outcome-kind"), "oops");
+    assert.equal(pet().getAttribute("data-pet-pose"), "oops");
+    assert.ok(ui.el.querySelector("[data-pet-outcome='oops']"), "报错或限流时闪一颗极小像素 !");
+    await advance(2_300);
+    assert.equal(ui.el.querySelector("[data-pet-outcome='oops']"), null);
+
+    // 3. 极低频自主溜达（2–3 分钟空闲后自己沿框顶走几步，退让或交互时立刻让位）
+    await renderComposer({ running: false, petFailedKey: null });
+    fakeRand = 0.85;
+    await advance(171_500);
+    assert.equal(pet().getAttribute("data-pet-roaming"), "stroll", "长时间空闲偶发沿框顶短距离溜达");
+    assert.equal(pet().getAttribute("data-pet-pose"), "walkLeft");
+    await renderComposer({ running: false, petFailedKey: null, petYielding: true });
+    assert.equal(pet().getAttribute("data-pet-roaming"), null, "进入退让态时自主溜达立刻安静归位");
+
+    // 4a. 深夜 02:00：安静闲置摆星月，活跃写稿或跑任务自动切暖色台灯陪读；手动切摆件后不再覆盖
+    fakeHour = 2;
+    await renderComposer({ running: false, petYielding: false });
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "star");
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-late-night-lamp"), null);
+    await renderComposer({ running: true, petYielding: false });
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "lamp", "深夜跑任务自动亮起暖色台灯");
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-late-night-lamp"), "1");
+
+    // 4b. 装备小键盘后高速连敲 6 下蹦出极细像素火星，停手后消退
+    await renderComposer({ running: false, petYielding: false });
+    const actor = ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+    actor.getBoundingClientRect = () =>
+      ({ left: 100, right: 136, top: 200, bottom: 228, width: 36, height: 28, x: 100, y: 200, toJSON: () => ({}) }) as DOMRect;
+    for (let i = 0; i < 6; i++) {
+      const btn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
+      if (btn.getAttribute("data-pet-prop") === "keyboard") break;
+      await ui.act(async () => btn.click());
+    }
+    const kbdBtn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop='keyboard']")!;
+    await ui.act(async () => {
+      kbdBtn.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 152, clientY: 214 }));
+      kbdBtn.dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true, button: 0, clientX: 118, clientY: 214 }));
+      kbdBtn.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 118, clientY: 214 }));
+    });
+    assert.equal(pet().getAttribute("data-pet-keyboard"), "1");
+
+    let text = "";
+    for (let i = 0; i < 6; i++) {
+      text += "a";
+      await advance(90);
+      await ui.act(async () => {
+        setNativeValue.call(textarea(), text);
+        textarea().dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+    }
+    assert.ok(ui.el.querySelector("[data-pet-key-spark='1']"), "高速连敲满 6 下从键盘蹦出像素火星");
+    await advance(480);
+    assert.equal(ui.el.querySelector("[data-pet-key-spark='1']"), null, "停手后火星迅速消退恢复安静");
+  } finally {
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+    Math.random = origRandom;
+    Date.prototype.getHours = origGetHours;
+    Date.now = origNow;
+    await ui.close();
+  }
+});
+
 test("新对话概览卡热力图：点击有记录方块展开当日对话，存在本地会话时直接进聊天页", async () => {
   const ui = await mount();
   try {

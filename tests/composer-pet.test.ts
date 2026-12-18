@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  INITIAL_KEY_BURST,
   INITIAL_POKE_TRACKER,
   INITIAL_TAP_BURST,
   PET_DROP_MARGIN_LEFT_PX,
@@ -12,18 +13,24 @@ import {
   PET_TAP_MAX_HOLD_MS,
   advanceTapBurst,
   clampPetOffsetX,
+  composerPetFailedKey,
   composerPetLabel,
   composerPetStyleFor,
   habitatPropLabel,
   isPointNearPet,
   keyboardTapSide,
+  nextAutonomousDelayMs,
   nextHabitatProp,
+  nextKeyBurstState,
   nextPokeState,
   petHabitatProp,
+  pickAutonomousAction,
   resetPokeCombo,
+  resolveAutoHabitatProp,
   resolveComposerPetPose,
   resolveNativeDoubleClick,
   resolvePropDrop,
+  resolveRunEndOutcome,
   snapPetOffsetX,
   toggleComposerPetStyle,
 } from "../src/composer-pet.ts";
@@ -205,4 +212,73 @@ test("五件摆件拖给宠物触发各自专属结算与小键盘跟敲姿态�
   assert.equal(keyboardTapSide(0), "right");
   assert.equal(keyboardTapSide(1), "left");
   assert.equal(keyboardTapSide(2), "right");
+});
+
+test("任务结束情绪判定、极低频自主小动作、高速连敲火星与深夜暖灯陪读", () => {
+  // 1. 运行结束情绪：正常收尾 done、报错优先 oops、等待审批不播 done
+  assert.equal(resolveRunEndOutcome(true, false, false, false), "done");
+  assert.equal(resolveRunEndOutcome(true, false, true, false), "oops");
+  assert.equal(resolveRunEndOutcome(true, false, false, true), null);
+  assert.equal(resolveRunEndOutcome(false, false, false, false), null);
+  assert.equal(resolveRunEndOutcome(true, true, false, false), null);
+  assert.equal(composerPetFailedKey({}), null);
+  assert.equal(composerPetFailedKey({ turn: { status: "failed", seq: 3, error: "429" } }), "turn-failed:3:429");
+  assert.equal(composerPetFailedKey({ launchFailure: { code: 1, lines: ["boom"] }, running: false }), "launch:1:boom");
+  assert.equal(composerPetFailedKey({ launchFailure: { code: 1, lines: ["boom"] }, running: true }), null);
+  assert.equal(composerPetFailedKey({ quotaLimitHint: { currentName: "A", altProfileId: "p2" } }), "quota:A:p2");
+  assert.equal(composerPetFailedKey({ connIssue: { sig: "net:502" } }), "conn:net:502");
+
+  // 姿势优先级：报错/探头压过运行与等待，自主动作让位于任何真实活动且高于打盹
+  const base = {
+    draggingDir: null as "left" | "right" | null,
+    pokeActive: false,
+    waking: false,
+    awaiting: false,
+    running: false,
+    typing: false,
+    idleSleeping: false,
+  };
+  assert.equal(resolveComposerPetPose({ ...base, running: true, outcomeKind: "peek" }), "wave");
+  assert.equal(resolveComposerPetPose({ ...base, awaiting: true, outcomeKind: "oops" }), "oops");
+  assert.equal(resolveComposerPetPose({ ...base, outcomeKind: "done" }), "happy");
+  assert.equal(
+    resolveComposerPetPose({ ...base, hasKeyboard: true, keyboardTapping: true, outcomeKind: "done" }),
+    "typing",
+  );
+  assert.equal(resolveComposerPetPose({ ...base, idleSleeping: true, autoWalkDir: "left" }), "walkLeft");
+  assert.equal(resolveComposerPetPose({ ...base, idleSleeping: true, autoWalkDir: "right" }), "walkRight");
+  assert.equal(resolveComposerPetPose({ ...base, idleSleeping: true, stretching: true }), "wave");
+  assert.equal(resolveComposerPetPose({ ...base, typing: true, autoWalkDir: "left" }), "think");
+
+  // 3. 极低频自主小动作：等待间隔锁定在 2–3 分钟，空间不足或装备常驻摆件时只原地伸懒腰
+  assert.equal(nextAutonomousDelayMs(0), 120_000);
+  assert.equal(nextAutonomousDelayMs(1), 180_000);
+  assert.equal(nextAutonomousDelayMs(-2), 120_000);
+  assert.equal(nextAutonomousDelayMs(Number.NaN), 150_000);
+
+  assert.deepEqual(pickAutonomousAction(0.95, { canStroll: false, maxShift: 200 }), { kind: "stretch" });
+  assert.deepEqual(pickAutonomousAction(0.95, { canStroll: true, maxShift: 40 }), { kind: "stretch" });
+  assert.deepEqual(pickAutonomousAction(0.3, { canStroll: true, maxShift: 200 }), { kind: "stretch" });
+  const stroll = pickAutonomousAction(0.8, { canStroll: true, maxShift: 200 });
+  assert.equal(stroll.kind, "stroll");
+  assert.ok(stroll.kind === "stroll" && stroll.shiftPx >= 28 && stroll.shiftPx <= 56);
+
+  // 4a. 高速连敲火星：间隔 <= 190ms 连敲满 6 下首现，随后每 3 下再闪一次，停顿重置
+  let kb = INITIAL_KEY_BURST;
+  const sparks: boolean[] = [];
+  for (let i = 0; i < 10; i++) {
+    const res = nextKeyBurstState(kb, 1_000 + i * 100);
+    kb = res.tracker;
+    sparks.push(res.emitSpark);
+  }
+  assert.deepEqual(sparks, [false, false, false, false, false, true, false, false, true, false]);
+  const afterPause = nextKeyBurstState(kb, 1_000 + 9 * 100 + 400);
+  assert.equal(afterPause.tracker.streak, 1);
+  assert.equal(afterPause.emitSpark, false);
+
+  // 4b. 深夜自动暖灯：23:00–05:59 活跃工作切暖灯，安静闲置保星月，常规时段按昼夜摆件不变
+  assert.deepEqual(resolveAutoHabitatProp(2, false), { prop: "star", lateNightLamp: false });
+  assert.deepEqual(resolveAutoHabitatProp(2, true), { prop: "lamp", lateNightLamp: true });
+  assert.deepEqual(resolveAutoHabitatProp(23, true), { prop: "lamp", lateNightLamp: true });
+  assert.deepEqual(resolveAutoHabitatProp(14, true), { prop: "sprout", lateNightLamp: false });
 });

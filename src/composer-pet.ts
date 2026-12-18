@@ -40,6 +40,24 @@ export const PET_COFFEE_BOOST_MS = 15_000;
 export const PET_SPROUT_BLOOM_MS = 20_000;
 /** 递送即时摆件（咖啡 / 绿植 / 星月）后在宠物身旁展示动效的时长（毫秒） */
 export const PET_PROP_REACTION_MS = 1_800;
+/** 发送瞬间向上探头「瞄一眼」的时长（毫秒） */
+export const PET_PEEK_MS = 680;
+/** AI 刚完成一轮回答时的轻蹦与像素对勾展示时长（毫秒） */
+export const PET_DONE_REACTION_MS = 1_350;
+/** 运行报错 / 限流 / 发送失败时的飞机耳 / 感叹号情绪时长（毫秒） */
+export const PET_OOPS_REACTION_MS = 2_200;
+/** 空闲偶发原地伸懒腰 / 微动的时长（毫秒） */
+export const PET_STRETCH_MS = 1_150;
+/** 空闲偶发沿框顶溜达单程与停步观望时长（毫秒） */
+export const PET_STROLL_LEG_MS = 1_200;
+export const PET_STROLL_PAUSE_MS = 900;
+/** 高速连敲键盘蹦出像素火星的展示时长（毫秒） */
+export const PET_KEY_SPARK_MS = 420;
+
+const PET_AUTONOMOUS_MIN_MS = 120_000;
+const PET_AUTONOMOUS_MAX_MS = 180_000;
+const PET_FAST_TYPE_GAP_MS = 190;
+const PET_FAST_TYPE_STREAK = 6;
 
 /** 输入框栖息宠物在「像素黑猫」与「像素小桌机」两套间切换；Monolith 沿用黑猫作为输入框伴侣 */
 export function composerPetStyleFor(style?: BuddyStyle | string | null): ComposerPetStyle {
@@ -61,6 +79,18 @@ export function petHabitatProp(hour: number): HabitatProp {
   if (h >= 11 && h < 18) return "sprout";
   if (h >= 18 && h < 23) return "lamp";
   return "star";
+}
+
+/** 深夜陪读自动摆件：23:00–05:59 活跃写稿或跑任务且未手动选摆件时，自动由冷星月切换为暖色小台灯 */
+export function resolveAutoHabitatProp(
+  hour: number,
+  activeWork: boolean,
+): { prop: HabitatProp; lateNightLamp: boolean } {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (activeWork && (h >= 23 || h < 6)) {
+    return { prop: "lamp", lateNightLamp: true };
+  }
+  return { prop: petHabitatProp(h), lateNightLamp: false };
 }
 
 /** 点击桌角小摆件按顺序切换下一件 */
@@ -285,11 +315,98 @@ export function snapPetOffsetX(offsetX: number): number {
   return offsetX;
 }
 
+export type PetOutcomeKind = "done" | "oops" | "peek";
+
+/** 从聊天通道/启动失败/限流/连接异常拼出稳定的宠物报错标识（无异常时返回 null） */
+export function composerPetFailedKey(input: {
+  turn?: { status?: string | null; seq?: number | null; error?: string | null } | null;
+  launchFailure?: { code: number; lines: readonly string[] } | null;
+  running?: boolean;
+  quotaLimitHint?: { currentName: string; altProfileId: string } | null;
+  connIssue?: { sig: string } | null;
+}): string | null {
+  if (input.turn?.status === "failed") {
+    return `turn-failed:${input.turn.seq ?? 0}:${input.turn.error ?? ""}`;
+  }
+  if (input.launchFailure && !input.running) {
+    return `launch:${input.launchFailure.code}:${input.launchFailure.lines[0] ?? ""}`;
+  }
+  if (input.quotaLimitHint) {
+    return `quota:${input.quotaLimitHint.currentName}:${input.quotaLimitHint.altProfileId}`;
+  }
+  if (input.connIssue) {
+    return `conn:${input.connIssue.sig}`;
+  }
+  return null;
+}
+
+/** 运行态由运行转为结束时的结果情绪判定：报错优先出 oops，等审批进 wait，正常收尾出 done */
+export function resolveRunEndOutcome(
+  wasRunning: boolean,
+  nowRunning: boolean,
+  failed: boolean,
+  awaiting: boolean,
+): "done" | "oops" | null {
+  if (!wasRunning || nowRunning) return null;
+  if (failed) return "oops";
+  if (awaiting) return null;
+  return "done";
+}
+
+export type AutonomousAction = { kind: "stretch" } | { kind: "stroll"; shiftPx: number };
+
+/** 极低频自主小动作的等待间隔：2–3 分钟之间随机 */
+export function nextAutonomousDelayMs(rand: number): number {
+  const r = Number.isFinite(rand) ? Math.max(0, Math.min(1, rand)) : 0.5;
+  return PET_AUTONOMOUS_MIN_MS + Math.round(r * (PET_AUTONOMOUS_MAX_MS - PET_AUTONOMOUS_MIN_MS));
+}
+
+/** 在「原地伸懒腰」与「沿框顶短距离溜达再回原位」之间挑一个极克制的小动作 */
+export function pickAutonomousAction(
+  rand: number,
+  opts: { canStroll: boolean; maxShift: number },
+): AutonomousAction {
+  const r = Number.isFinite(rand) ? Math.max(0, Math.min(1, rand)) : 0.5;
+  const maxShift = Math.max(0, Math.round(opts.maxShift));
+  if (!opts.canStroll || maxShift < 64 || r < 0.6) {
+    return { kind: "stretch" };
+  }
+  const t = (r - 0.6) / 0.4;
+  const shiftPx = Math.min(maxShift, 28 + Math.round(t * 28));
+  return { kind: "stroll", shiftPx };
+}
+
+export interface KeyBurstTracker {
+  streak: number;
+  lastKeyAt: number;
+}
+
+export const INITIAL_KEY_BURST: KeyBurstTracker = {
+  streak: 0,
+  lastKeyAt: 0,
+};
+
+/** 装备小键盘时的高速连敲检测：间隔 ≤190ms 连敲满 6 下后，每 3 下偶发蹦出一粒极细像素火星 */
+export function nextKeyBurstState(
+  prev: KeyBurstTracker,
+  now: number,
+): { tracker: KeyBurstTracker; emitSpark: boolean } {
+  const fast = prev.lastKeyAt > 0 && now >= prev.lastKeyAt && now - prev.lastKeyAt <= PET_FAST_TYPE_GAP_MS;
+  const streak = fast ? prev.streak + 1 : 1;
+  const emitSpark = streak >= PET_FAST_TYPE_STREAK && (streak - PET_FAST_TYPE_STREAK) % 3 === 0;
+  return {
+    tracker: { streak, lastKeyAt: now },
+    emitSpark,
+  };
+}
+
 export interface ComposerPetPoseInput {
   draggingDir: "left" | "right" | null;
   /** 玩家正拖着摆件悬停在宠物附近，准备递给它 */
   propHovering?: boolean;
   pokeActive: boolean;
+  /** 任务结果 / 发送瞬间的短情绪反馈 */
+  outcomeKind?: PetOutcomeKind | null;
   waking: boolean;
   awaiting: boolean;
   running: boolean;
@@ -298,6 +415,10 @@ export interface ComposerPetPoseInput {
   keyboardTapping?: boolean;
   /** 已装备小键盘（有草稿但暂时没敲字时，爪子歇在键盘上保持安静） */
   hasKeyboard?: boolean;
+  /** 空闲偶发自主溜达方向 */
+  autoWalkDir?: "left" | "right" | null;
+  /** 空闲偶发原地伸懒腰 / 微动 */
+  stretching?: boolean;
   idleSleeping: boolean;
 }
 
@@ -307,10 +428,16 @@ export function resolveComposerPetPose(input: ComposerPetPoseInput): BuddyPose {
   if (input.draggingDir === "right") return "walkRight";
   if (input.propHovering) return "wave";
   if (input.pokeActive) return "happy";
+  if (input.outcomeKind === "oops") return "oops";
+  if (input.outcomeKind === "peek") return "wave";
   if (input.waking) return "wave";
   if (input.awaiting) return "wait";
   if (input.keyboardTapping) return "typing";
+  if (input.outcomeKind === "done") return "happy";
   if (input.running || input.typing) return input.hasKeyboard ? "idle" : "think";
+  if (input.autoWalkDir === "left") return "walkLeft";
+  if (input.autoWalkDir === "right") return "walkRight";
+  if (input.stretching) return "wave";
   if (input.idleSleeping) return "sleep";
   return "idle";
 }

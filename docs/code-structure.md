@@ -60,7 +60,8 @@ components/FollowupChainStatusPanel.tsx # 主对话补料跟进链状态、逐�
 components/InlineTaskBlock.tsx # 主对话时间线就地任务块（InlineTaskBlocksHost）与右栏 T03 清单「正在进行」回访区块（ChecklistInProgressSection，T10）：经 session_file_sig 限频门控只读拉取 get_session_conversation_page / get_session_conversation_rest 并复用 ConversationView（默认最近 4 条可展开全部，收起态零正文刷新，纯界面元素不写主对话 CLI 会话文件）；头部展示步骤名、执行者、独立工作区路径与真实派生状态，提供补充要求、继续（四态回访防第二写者）、进入对话、停止与收起（tests/research-main-chat-inline-task-ui.test.ts）
 components/ChatAnnotationTray.tsx # 聊天输入框上方的统一待发批注折叠条（ChatComposer 挂载）：紧凑展示「N 条批注」与最新摘要，展开后支持逐条行内编辑、定位跳回文件与单条删除，随消息结构化统一发出
 components/ComposerAura.tsx # 输入框上方用量悬停光学刻度仪表与状态外壳（ChatComposer / TerminalLaunchPanel / ProjectAssistantPanel / OwnerDmView 共用，1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
-components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（2026-12-06，2026-12-18 收敛为纯像素动作 + 右键菜单）：像素黑猫 / 像素小桌机，平时单击回弹、双击换装、连点 3 下极光共振、拖拽沿框散步、45s 闲置打盹、按昼夜时段切微道具与拖物互动均零弹窗，右键呼出精简操作菜单，看刻度读数或展开右下菜单时自动淡退让位；纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
+components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（纯像素动作 + 右键菜单）：像素黑猫 / 像素小桌机，单击回弹、双击换装、连点 3 下极光共振、拖拽散步、发送探头 / 完成 ✓ / 报错 ! 情绪反馈、2–3 分钟空闲自主伸懒腰或短溜达、键盘高速连敲火星与深夜自动暖灯，右键呼出精简操作菜单，悬停刻度或展开菜单自动淡退让位；像素图元在 ComposerPetArt.tsx，纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
+components/ComposerPetArt.tsx # 输入框栖息宠物纯像素 SVG 图元（ComposerPet 专用）：五件桌角微道具、身前迷你机械键盘、咖啡 / 绿植 / 星月递送短动效与任务完成 ✓ / 报错 ! 极简像素徽标
 components/NewChatOverviewCard.tsx # 新对话居中科研概览卡（2026-12-06）：概览（6 格 KPI + 26 周紧凑热力图 + 趣味文献换算）/ 模型（前 5 排行）/ 配额（订阅窗口 + 网关余额）三标签，全量直连现有后端用量与配额接口，支持右上收起与跳转明细；纯逻辑在 new-chat-overview.ts（tests/new-chat-overview.test.ts）
                              # 平时与打字完全素净；仅悬停底部上下文 / 订阅额度 / 钱包圆环时展开完整 64 格刻度与极简读数浮行，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview，纯逻辑见 composer-aura.ts
 components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：顶行直接提供「查看原对话」（跳对话页打开前序完整会话）与「交接简报 / 补充简报」文件预览，点开经 relay_segment 展开前一段最后几条记录
@@ -914,7 +915,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # 第二期：petSpeaksInstead（桌宠开着时等确认 / 人工请求不另弹系统通知，勿扰键主窗口与小窗共用）、defaultAskProject、deskOnlyNotes（tests/desk-pet.test.ts）
   desk-pet-host.ts           # 桌宠的主窗口一侧（ProjectAssistantHost 挂）：每 20 秒跨项目（最多 8 个）拼清单发给小窗，按「等你的事」原路办小窗点的事，收 desk-pet:open 跳过去；问小桌（desk-pet:ask）交给那个项目的项目助手，边想边回 ask-progress，答完 ask-done
   buddy-sprite.ts            # 项目助手与桌宠形象纯数据：BuddyStyle（cat / bot / monolith，默认 cat）、13×10 桌角黑猫与 11×11 像素小桌机 10 态逐帧矩阵（含 typing 交替拍键，左走由右走镜像生成）与帧时序/安静档停帧规则（tests/buddy-sprite.test.ts）
-  composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、五件桌角微道具（含机械小键盘）、拖拽递物吸附判定与五件专属互动结算、单击/双击/三连击仲裁与专注光环彩蛋、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
+  composer-pet.ts            # 输入框栖息宠物纯交互状态：黑猫/小桌机切换、五件桌角微道具与深夜暖灯陪读、拖拽递物吸附判定与五件互动结算、单击/双击/三连击仲裁、任务结束情绪判定、2–3 分钟自主动作与连敲火星检测、水平拖拽钳位与姿势优先级仲裁（tests/composer-pet.test.ts）
   new-chat-overview.ts       # 新对话居中科研概览卡纯逻辑：时间窗截断、6 格 KPI 与非 internal 模型排行汇总、26 周紧凑热力图与学术/名著用量换算（tests/new-chat-overview.test.ts）
   buddy-time.ts              # 小桌跟着时间换样子：buddyDayPart（早上 6–11 / 白天 / 傍晚 18–22 / 夜深 22–6）、buddyMood（大图姿势、头像姿势、桌上道具、开场白）（tests/buddy-time.test.ts）
   run-failure.ts             # 运行出错白话：runFailureReason（退出码白话 + 关闭原因）、latestRunFailure（某目录最近一次运行出错才算；「应用上次异常退出」不算这一步的）（tests/run-failure.test.ts）

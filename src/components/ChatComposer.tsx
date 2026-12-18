@@ -629,10 +629,7 @@ export default function ChatComposer({
   onEditLatestQueued = null,
   onImmediateSend = null,
   onTriggerQueuedSendNow = null,
-  showPet = false,
-  petAwaiting = false,
-  petYielding = false,
-  effortTone = null,
+  showPet = false, petAwaiting = false, petFailedKey = null, petYielding = false, effortTone = null,
 }: {
   disabled?: boolean;
   busy?: boolean;
@@ -723,11 +720,10 @@ export default function ChatComposer({
   floatingFooter?: boolean;
   /** 空态沉底过渡结束后回调，通知调用方把底栏交接给底部状态栏 */
   onEmptySlideSettled?: () => void;
-  /** 是否在输入框右上沿边展示可互动栖息宠物（主聊天层开启，并在设置 → 外观受 composerPet 总开关控制） */
+  /** 宠物状态：开关 / 等你拍板 / 报错限流标识 / 临时淡退让位 */
   showPet?: boolean;
-  /** 宠物是否处于「等你拍板」提醒态 */
   petAwaiting?: boolean;
-  /** 右下菜单展开等情况下让宠物临时淡退让位 */
+  petFailedKey?: string | null;
   petYielding?: boolean;
   /** 当前思考档位色调（驱动方案 A 精工微光输入框右沿色与宠物高思考微星点） */
   effortTone?: EffortTone | null;
@@ -749,6 +745,7 @@ export default function ChatComposer({
   const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
   const petVisible = Boolean(showPet && composerPetOn);
   const [petKeyBeat, setPetKeyBeat] = useState(0);
+  const [petSendBeat, setPetSendBeat] = useState(0);
   const lastPetKeyBeatAtRef = useRef(0);
   function bumpPetKeyBeat() {
     if (!petVisible) return;
@@ -1705,6 +1702,7 @@ export default function ChatComposer({
       // 字在框里停一下才走（2026-10-25 用户：不够丝滑）。发失败再放回去——人这时已经接着打了字就不覆盖
       const sent = { value, attachments: attachmentsRef.current, quote, linkedSessions: currentLinked, annotations: pendingAnns };
       setValue("");
+      if (petVisible) setPetSendBeat((n) => n + 1);
       setQuote(null);
       setLinkedSessions([]);
       setSlashDismissed(false);
@@ -1849,8 +1847,10 @@ export default function ChatComposer({
               <ComposerPet
                 typing={Boolean(value.trim())}
                 keyBeat={petKeyBeat}
+                sendBeat={petSendBeat}
                 running={Boolean(running)}
                 awaiting={Boolean(petAwaiting)}
+                failedKey={error ? `send:${error}` : (petFailedKey ?? null)}
                 effortTone={effortTone}
                 yielding={Boolean(meterPreview || recipientBar || queueTray || quote || annotations.length > 0 || petYielding)}
                 onDisable={() => {

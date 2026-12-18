@@ -468,6 +468,7 @@ export function useTeamComposerPet({
   typing,
   running,
   awaiting = false,
+  failedKey = null,
   yielding = false,
   effort,
   effortLevels,
@@ -476,12 +477,14 @@ export function useTeamComposerPet({
   typing: boolean;
   running: boolean;
   awaiting?: boolean;
+  failedKey?: string | null;
   yielding?: boolean;
   effort?: string | null;
   effortLevels?: readonly string[];
 }) {
   const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
   const [keyBeat, setKeyBeat] = useState(0);
+  const [sendBeat, setSendBeat] = useState(0);
   const lastBeatAtRef = useRef(0);
 
   function triggerKeyBeat() {
@@ -489,6 +492,10 @@ export function useTeamComposerPet({
     if (now - lastBeatAtRef.current < 35) return;
     lastBeatAtRef.current = now;
     setKeyBeat((n) => n + 1);
+  }
+
+  function triggerSendBeat() {
+    setSendBeat((n) => n + 1);
   }
 
   const hasPet = enabled && composerPetOn;
@@ -502,8 +509,10 @@ export function useTeamComposerPet({
     <ComposerPet
       typing={typing}
       keyBeat={keyBeat}
+      sendBeat={sendBeat}
       running={running}
       awaiting={awaiting}
+      failedKey={failedKey}
       effortTone={tone}
       yielding={yielding}
       onDisable={() => {
@@ -515,7 +524,7 @@ export function useTeamComposerPet({
     />
   ) : null;
 
-  return { hasPet, petNode, effortToneValue: tone, triggerKeyBeat };
+  return { hasPet, petNode, effortToneValue: tone, triggerKeyBeat, triggerSendBeat };
 }
 
 /** 聊天层同款「＋」添加菜单：文件或图片、随手抓一屏、引用项目文件、常用提示词、暂存草稿 */

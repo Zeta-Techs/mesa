@@ -24,6 +24,7 @@ import {
   parseResetTimestampFromError,
   planResetAtForAgent,
 } from "../quota-resume";
+import { composerPetFailedKey } from "../composer-pet";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
 import { relayChipText, stripMesaStatePrompt, type RelayTarget } from "../chat-relay";
@@ -2680,10 +2681,9 @@ export default function ChatSurface({
         }
         imageGen={readOnly ? null : imageGen.composer}
         onAside={aside.openCard}
-        showPet
+        showPet petYielding={modelMenuOpen} effortTone={activeEffortTone}
         petAwaiting={attention === "confirm" || channel?.turn?.status === "awaiting_approval"}
-        petYielding={modelMenuOpen}
-        effortTone={activeEffortTone}
+        petFailedKey={composerPetFailedKey({ turn: channel?.turn, launchFailure, running, quotaLimitHint, connIssue })}
       />
       {emptyLayout && (
         // 输入框后面同一层级渲染，切出空态时输入框不重挂载（已输入的字、焦点都在）；
