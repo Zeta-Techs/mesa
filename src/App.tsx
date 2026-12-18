@@ -694,7 +694,13 @@ function RailLauncher({
   });
 
   const resourceItems = RAIL_TOOL_ITEMS;
-  const activeToolItem = resourceItems.find((n) => n.id === page) ?? null;
+  const lastToolLibraryPageRef = useRef<"skills" | "mcp">("skills");
+  if (page === "skills" || page === "mcp") {
+    lastToolLibraryPageRef.current = page;
+  }
+  const matchesToolItem = (n: (typeof resourceItems)[number]): boolean =>
+    n.matchPages ? n.matchPages.includes(page) : n.id === page;
+  const activeToolItem = resourceItems.find(matchesToolItem) ?? null;
   const shortcutFor = (id: string): string => {
     if (settings?.hotkeyPageSwitch === false) return "";
     const def = PAGE_HOTKEY_DEFS.find((p) => p.id === id);
@@ -993,7 +999,7 @@ function RailLauncher({
               )}
               <div className="space-y-0.5">
                 {resourceItems.map((n) => {
-                  const active = page === n.id;
+                  const active = matchesToolItem(n);
                   const shortcut = shortcutFor(n.id);
                   const toolBadge =
                     n.id === "profiles"
@@ -1009,7 +1015,7 @@ function RailLauncher({
                       title={toolBadge?.title}
                       onClick={() => {
                         onClose();
-                        onNavigate(n.id);
+                        onNavigate(n.matchPages ? lastToolLibraryPageRef.current : n.id);
                       }}
                       className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors ${
                         active

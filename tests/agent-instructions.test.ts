@@ -298,3 +298,12 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
     }
   }
 });
+
+test("连接页 activePane 与窄屏下拉均接纳 instructions 面板（防止点击「Agent 指令 / 指令」回落首项无响应）", () => {
+  const profilesSrc = readFileSync("src/pages/ProfilesPage.tsx", "utf8");
+  assert.match(
+    profilesSrc,
+    /const activePane =\s*pane === "all" \|\| pane === "image" \|\| pane === "instructions" \|\| shownIds\.includes\(pane\)/,
+  );
+  assert.match(profilesSrc, /\{\s*value:\s*"instructions",\s*label:\s*"Agent 指令"\s*\}/);
+});

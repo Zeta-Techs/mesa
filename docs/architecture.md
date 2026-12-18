@@ -463,6 +463,10 @@ MCP 页（⌘6，第六个页面入口；曾按旧页序称「第八页」）：
 
 ## 10. 决策记录
 
+### 2026-12-18 · 侧栏左下角菜单「技能」与「MCP」收拢为单一「工具库」入口（用户拍板）
+
+因技能页与 MCP 页已共用 `ToolLibraryHeaderBar` 顶栏在「技能」与「MCP 服务」间一键互切，侧栏左下角「设置 / 设置与工具」弹出菜单（`RAIL_TOOL_ITEMS`）不再并列重复列出两行，统一收拢为单一 **「工具库」** 入口（`matchPages: ["skills", "mcp"]`）：在任一子页停留时菜单均高亮「工具库」，再次从左下角点击时自动回到本会话上次停留的子页签（默认进入「技能」），同时完整保留 `⌘5 / ⌘6`（`Ctrl+5 / Ctrl+6`）页面快捷键、顶部隐藏态灵动岛、命令面板检索与各深链直达 `skills / mcp` 不变。
+
 ### 2026-12-16 · 科研重复日常入口成批退场、统一跳转归宿与历史只读兼容（T19 / A42、A43）
 
 在科研主对话重设计 R5（T19a–T19d，验收 A42、A43，并对齐下一阶段 `Mesa-Next` §02/§06 归宿）中完成七类重复日常入口退场与核销：① **全前端跳转收敛与缺失目标保护（T19a）**：新增纯逻辑规划器 `project-route-plan.ts` 与运行时派发器 `project-route.ts`（`navigateToProjectDestination`），将收件箱、通知、对话管理、技能页、用量页、商量对话开工、审阅合并后续动作及新建科研项目等 34 处日常跳转统一收敛至 `terminal` 主对话与右栏模块（`overview / checklist / files`），编程与日常目标项目完整保留各自专项工作面；旧深链指向不存在或已移走的项目目录时经 `path_exists` 校验拦截并提示重新定位，严禁静默新建同名空目录或空主对话，步骤已删除时回退至主对话概览并给出说明；② **日常流程步进器与科研文件页签退场，保留高级流程编辑可达（T19b）**：`projectSurfaceTabsForMode("research")` 下线日常 `files` 页签（旧 `filePreviewReq` 自动转入主对话右栏预览，`ProjectFilesView.tsx` 保留供编程/办公项目及后续 `R07` 复用），科研项目管理面默认经 `ResearchAdvancedFlowGate` 呈现主对话直达卡并将步骤增删重排、模板切换与交付合同收纳为「高级流程编辑」（主对话顶栏「更多（⋯）→ 高级流程与项目设置」与「项目设置 → 打开高级流程编辑…」一键展开）；③ **成员与专家团对齐任务偏好及研究模板与协作预设（T19c）**：项目内「成员 / 科研步骤成员」统一更新为「任务偏好 / 任务级偏好」，严守 `step:<步骤名>` 绑定槽、权限档位、额外专家上限与自动协作每日 3 单上限不变，专家团页定位对齐为「研究模板与协作预设」（兼容后续 `R22` 专家团库）；④ **桌面独立助手面板与旧研讨发起弹层退场，保留历史只读与手机桥接（T19d）**：移除 `ConsultStartDialog.tsx` 及后端死命令 `consult_create / consult_cost_stats`，遗留 `openConsult` 经 `independent-review-seed.ts` 转接拉起 T16 `IndependentReviewModal`，既有 `.ccode/consults` 历史继续在「协作 → 历史研讨记录」与对话页只读回看并支持带回任务书；桌面 `openAssistant` / `toggleProjectAssistant` 经 `main-chat-prefill.ts` 转入主对话草稿，`ProjectAssistantHost` 完整保留飞书、手机工作台、桌宠与派活回音后台桥接，仅在 `openAssistantHistory` 时以只读历史与诊断模式渲染旧问答（零独立付费调用）。
