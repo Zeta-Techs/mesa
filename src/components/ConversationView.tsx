@@ -1709,7 +1709,7 @@ function CommandRecordRow({
         </button>
       </div>
       {expanded && (
-        <pre className="max-h-72 overflow-auto border-t border-hairline/70 bg-canvas px-3.5 py-2 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
+        <pre className="ccode-cmd-pre max-h-72 overflow-auto border-t border-hairline/70 bg-canvas px-3.5 py-2 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
           {bodyText}
         </pre>
       )}

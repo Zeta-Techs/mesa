@@ -785,28 +785,24 @@ function RailLauncher({
           aria-label={launcherTip}
           title={launcherTip}
           onClick={onToggle}
-          className={`group/gear flex w-9 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+          className={`group/gear flex h-8 shrink-0 items-center gap-2 rounded-lg px-2 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
             open || activeToolItem
               ? "ccode-popover-row-active text-l1"
               : "text-l2 hover:bg-hover hover:text-l1"
           }`}
         >
-          <span className="relative flex size-7 items-center justify-center rounded-full bg-l1/[0.06] transition-colors group-hover/gear:bg-l1/[0.1]">
+          <span className="relative flex shrink-0 items-center justify-center">
             <NAV_ICONS.settings
               size={15}
-              strokeWidth={1.65}
+              strokeWidth={1.6}
               aria-hidden="true"
-              className={
-                open || activeToolItem
-                  ? "text-l1"
-                  : "text-l2 group-hover/gear:text-l1"
-              }
+              className={open || activeToolItem ? "text-l1" : "text-l2 group-hover/gear:text-l1"}
             />
             {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
                 data-rail-update-dot
-                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
+                className={`absolute -right-1 -top-1 size-1.5 rounded-full ${
                   appUpdateVersion
                     ? installing
                       ? "bg-cta animate-pulse motion-reduce:animate-none"
@@ -817,14 +813,14 @@ function RailLauncher({
             )}
           </span>
           <span
-            className={`max-w-full truncate text-micro leading-none ${
+            className={`truncate font-medium leading-none ${
               appUpdateVersion
                 ? installing
-                  ? "font-medium text-cta-pill-text"
-                  : "font-medium text-ok-text"
+                  ? "text-cta-pill-text"
+                  : "text-ok-text"
                 : open || activeToolItem
-                  ? "font-medium text-l1"
-                  : "text-l3 group-hover/gear:text-l1"
+                  ? "text-l1"
+                  : "text-l2 group-hover/gear:text-l1"
             }`}
           >
             {appUpdateVersion ? (installing ? "更新中" : "有新版") : "设置"}
@@ -2650,6 +2646,7 @@ function App() {
           className="ccode-app-shell relative flex h-full flex-col overflow-hidden text-l2"
           data-nav={collapsed ? "icons" : "expanded"}
           data-chrome={lightChrome ? "light" : "dark"}
+          data-chrome-clear={chromeOpacityScale(settings?.chromeOpacity) === 0 ? "1" : undefined}
           data-nav-hidden={chromeHidden ? "true" : undefined}
           data-window-inactive={!appInFront ? "true" : undefined}
           /* macOS 全屏：壳改实心底（App.css 同名规则）。全屏空间里窗口后面只剩桌面壁纸，
@@ -3022,22 +3019,24 @@ function App() {
                   railDragging ? "" : "transition-[width] duration-150"
                 } ${collapsed ? "w-14" : ""}`}
               >
-                {/* 主导航：四项统一清晰亮度，新对话平时无常显底框，悬停时再浮起 */}
-                <div className={`shrink-0 ${collapsed ? "px-1.5 pt-2" : "px-2.5 pb-1.5 pt-1.5"}`}>
+                {/* 主导航：突出「新对话」主入口，底部轻留白分隔导航与会话树 */}
+                <div className={`shrink-0 ${collapsed ? "px-1.5 pt-2" : "border-b border-hairline/45 px-2.5 pb-2 pt-2"}`}>
                   <RailTooltip label="新对话" collapsed={collapsed}>
                     <button
                       type="button"
                       onClick={() => void openQuickChat()}
                       aria-label="新对话"
                       title={`新对话：直接开一段空白对话，默认在随手聊里，可在输入框内换项目${keyHint("new-chat")}`}
-                      className={`group/new relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors hover:bg-hover ${
-                        collapsed ? "justify-center" : "px-2.5"
+                      className={`group/new relative mb-1 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors ${
+                        collapsed
+                          ? "justify-center hover:bg-hover"
+                          : "border border-hairline/70 bg-l1/[0.04] px-2.5 hover:border-hairline hover:bg-l1/[0.08]"
                       }`}
                     >
                       <NAV_ICONS.quickChat
                         size={15}
                         strokeWidth={1.6}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l2`}
+                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l1`}
                         aria-hidden="true"
                       />
                       {!collapsed && (
@@ -3277,12 +3276,8 @@ function App() {
                       }`}
                     >
                       {railDockMerged ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
                           {launcherEl}
-                          <span
-                            aria-hidden="true"
-                            className="h-7 w-px shrink-0 bg-hairline/75"
-                          />
                           <RailQuotaStrip
                             collapsed={false}
                             inline

@@ -101,14 +101,18 @@ export default function CollabMenuButton({
             : "协作：加入已有对话、邀请新模型或发起独立会审"
         }
         aria-label="协作"
-        className={`inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs transition-colors ${
-          inCurrentScope || open
-            ? "bg-seg-sel text-cta"
-            : "text-l2 hover:bg-hover hover:text-l1"
+        className={`inline-flex h-7 items-center justify-center rounded-md transition-colors ${
+          inCurrentScope
+            ? "gap-1 bg-seg-sel px-1.5 text-cta"
+            : open
+              ? "w-7 bg-seg-sel text-l1"
+              : "w-7 text-l2 hover:bg-hover hover:text-l1"
         }`}
       >
-        <Columns3 size={14.5} strokeWidth={1.6} aria-hidden="true" />
-        <span className="hidden sm:inline">协作</span>
+        <Columns3 size={15} strokeWidth={1.5} aria-hidden="true" />
+        {inCurrentScope && memberCount > 0 && (
+          <span className="text-micro font-medium tabular-nums">{memberCount}</span>
+        )}
       </button>
 
       {open && (

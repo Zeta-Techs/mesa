@@ -4951,6 +4951,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               : fallback;
           const p = tabProgress[focusedId];
           const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
+          const resolvedProjectName = resolvedProjectRoot
+            ? (terminalProjects.find((proj) => samePath(proj.path, resolvedProjectRoot, IS_WINDOWS))?.name ?? null)
+            : null;
+          const showProjectCrumb = Boolean(portaledHead && resolvedProjectName && title !== resolvedProjectName);
 
           const titleNode = (
             <div
@@ -4959,12 +4963,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 portaledHead ? "h-full" : "h-8 px-1.5"
               }`}
             >
+              {showProjectCrumb && (
+                <>
+                  <span
+                    data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
+                    className="max-w-[10rem] shrink-0 truncate text-sm text-l3"
+                    title={resolvedProjectName!}
+                  >
+                    {resolvedProjectName}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0 text-sm text-l4">/</span>
+                </>
+              )}
               <span
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`min-w-0 truncate ${
                   portaledHead ? "text-sm font-medium text-l1" : "text-xs text-l2"
                 }`}
-                title={title}
+                title={showProjectCrumb ? `${resolvedProjectName} / ${title}` : title}
               >
                 {title}
               </span>

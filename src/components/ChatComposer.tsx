@@ -1813,9 +1813,9 @@ export default function ChatComposer({
     <div
       ref={outerRef}
       data-has-draft={hasDraft || undefined}
-      className={`ccode-chat-composer relative z-20 shrink-0 px-4 pt-2 ${
+      className={`ccode-chat-composer relative z-20 shrink-0 px-4 ${petVisible ? "pt-3" : "pt-2"} ${
         narrow ? "bg-transparent" : "bg-chat-canvas"
-      } ${footer && !floatingFooter ? "pb-2.5" : "pb-3.5"}`}
+      } ${footer && !floatingFooter ? "pb-3" : "pb-4"}`}
     >
       {viewed?.url && (
         <ChatImageStage
@@ -2498,7 +2498,7 @@ export default function ChatComposer({
                       : imageGen?.on && !viewed
                         ? "描述想要的画面，用中文说就行"
                         : placeholder) ??
-                  "输入消息"
+                  "输入消息，键入 / 使用命令、@ 引用文件或对话"
             }
             // 平时封顶九行，「展开」后至少占四成窗口高（App.css .ccode-composer-text：滚动条滚时才出、上下沿渐隐）；语音识别进行中文字柔淡，停止后立即恢复正常正文色
             className={`ccode-composer-text block w-full resize-none bg-transparent px-1.5 pb-[6.5px] pt-[3.5px] text-sm leading-6 caret-l1 outline-none transition-colors focus:outline-none focus-visible:outline-none focus-visible:outline-offset-0 placeholder:text-l3 disabled:cursor-not-allowed disabled:opacity-60 ${

@@ -408,7 +408,10 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     const head = chevron.parentElement!;
     assert.equal(head.children[0], chevron, "图标在名字前面");
     const chatRow = view.button("镁硫电池第5篇精读");
-    assert.match(chatRow.className, /\bpl-2\b/, "对话不缩进，左缘对齐课题行图标（2026-10-25）");
+    assert.match(chatRow.className, /\bpl-2\b/, "对话按钮保留内部左留白");
+    const reviewGroup = view.chatGroup("综述流程测试")!;
+    assert.equal(reviewGroup.getAttribute("data-project-chats"), "1", "项目子对话组挂缩进标记");
+    assert.match(reviewGroup.className, /\bml-3\.5\b/, "项目子对话相对父级文件夹缩进");
     assert.ok(view.button("Ccode").querySelector(".ccode-rail-text.font-medium"), "课题名与对话同字号（13px）、加粗分层");
     assert.ok(view.button("Ccode").classList.contains("text-l2"), "课题名用 l2，保证对照 Claude 客户端时读得清");
     // 名字右边的空白也能开合（2026-10-24 用户：点那里没反应）；点名字也只开合（附录 B）
@@ -1737,6 +1740,44 @@ test("旧科研项目只列对话，省去项目群和负责人行", async () =>
     for (const title of ["课题整体思路随手问", "检索清单补料", "检索筛选执行复盘"]) {
       assert.equal(rows.filter((row) => row.textContent?.includes(title)).length, 1);
     }
+  } finally {
+    await view.close();
+  }
+});
+
+test("侧栏长标题无省略号，悬停溢出时自然滚动展示全文并在移开后复位", async () => {
+  const view = await renderTree();
+  try {
+    const btn = view.button("镁硫电池第5篇精读");
+    const row = btn.closest<HTMLElement>("[data-rail-marquee-row='1']")!;
+    assert.ok(row, "对话行挂悬停滚动宿主标记");
+    const outer = btn.querySelector<HTMLElement>("[data-rail-marquee]")!;
+    const inner = outer.querySelector<HTMLElement>(".ccode-rail-marquee-inner")!;
+    assert.ok(outer && inner, "渲染 RailTitle 双层滚动容器");
+    assert.equal(outer.getAttribute("data-rail-marquee"), "idle");
+
+    // 模拟长标题横向溢出 60px
+    Object.defineProperty(outer, "clientWidth", { configurable: true, value: 120 });
+    Object.defineProperty(inner, "scrollWidth", { configurable: true, value: 180 });
+
+    await view.act(async () => {
+      row.dispatchEvent(new window.MouseEvent("mouseenter", { bubbles: false }));
+      await new Promise((r) => setTimeout(r, 340));
+    });
+    assert.equal(outer.getAttribute("data-rail-overflow"), "1", "溢出标题标出 data-rail-overflow");
+    assert.equal(outer.getAttribute("data-rail-marquee"), "moving", "悬停防抖后启动平顺向左滚动");
+    assert.match(inner.style.transform, /translateX\(-68px\)/, "滚距包含 8px 尾字清晰安全余量");
+
+    await view.act(async () => {
+      row.dispatchEvent(new window.MouseEvent("mouseleave", { bubbles: false }));
+    });
+    assert.equal(outer.getAttribute("data-rail-marquee"), "returning", "移开鼠标平滑滑回起点");
+    assert.equal(inner.style.transform, "translateX(0)");
+
+    await view.act(async () => {
+      await new Promise((r) => setTimeout(r, 310));
+    });
+    assert.equal(outer.getAttribute("data-rail-marquee"), "idle", "滑回完成后回到静止态");
   } finally {
     await view.close();
   }

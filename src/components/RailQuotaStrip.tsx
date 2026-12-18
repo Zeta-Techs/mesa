@@ -49,6 +49,12 @@ function ringStrokeClass(tone: ChatQuotaTone): string {
   return "text-ok-meter";
 }
 
+function barFillClass(tone: ChatQuotaTone): string {
+  if (tone === "danger") return "bg-err-text";
+  if (tone === "warn") return "bg-caution-text";
+  return "bg-ok-meter";
+}
+
 function textToneClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "text-err-text";
   if (tone === "warn") return "text-caution-text";
@@ -85,7 +91,7 @@ function ProviderBadgeIcon({
   return <Wallet size={size} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l2" />;
 }
 
-/** 单个品牌圆环（参考图风格）：28px 轻巧进度环 + 中央品牌图标 + 底部紧凑读数 */
+/** 单个品牌额度入口：图标侧栏用 28px 竖排进度环；展开侧栏单行模式改用紧凑横排芯片（品牌图标 + 读数 + 底缘 2px 进度细条），避免与输入框上下文圆环撞型 */
 function QuotaProviderRing({
   item,
   active,
@@ -96,7 +102,7 @@ function QuotaProviderRing({
 }: {
   item: RailQuotaItem;
   active: boolean;
-  /** 单行合并态使用 36px 精致宽度（28px 圆环不变），让 1–4 个圆环左右留白匀称、多于 4 个更易浏览 */
+  /** 展开侧栏单行合并态：横排品牌图标 + 剩余读数 + 底缘细进度条 */
   compact?: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
@@ -110,6 +116,44 @@ function QuotaProviderRing({
     item.kind === "plan"
       ? `${item.title} 用量剩余 ${item.remainPct}%`
       : `${item.title} 余额 ${item.walletLabel}`;
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        data-rail-quota-item={item.key}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={active}
+        onMouseEnter={(e) => onEnter(e.currentTarget)}
+        onMouseLeave={onLeave}
+        onClick={(e) => onClick(e.currentTarget)}
+        className={`group/ring relative flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-md px-2 pb-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta first:ml-auto ${
+          active ? "bg-hover text-l1" : "bg-l1/[0.035] hover:bg-hover"
+        }`}
+      >
+        <ProviderBadgeIcon item={item} size={13} />
+        <span
+          className={`text-micro leading-none tabular-nums ${
+            item.tone === "ok"
+              ? "text-l2 group-hover/ring:text-l1"
+              : textToneClass(item.tone)
+          }`}
+        >
+          {item.caption}
+        </span>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-[2px] overflow-hidden rounded-full bg-l1/12"
+        >
+          <span
+            className={`block h-full rounded-full transition-[width] duration-300 ${barFillClass(item.tone)}`}
+            style={{ width: `${pct > 0 ? Math.max(6, pct) : 0}%` }}
+          />
+        </span>
+      </button>
+    );
+  }
 
   return (
     <button
@@ -480,7 +524,7 @@ export default function RailQuotaStrip({
           collapsed
             ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1 overflow-y-auto"
             : inline
-              ? "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+              ? "ccode-no-scrollbar flex items-center gap-1.5 overflow-x-auto"
               : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
         }
       >

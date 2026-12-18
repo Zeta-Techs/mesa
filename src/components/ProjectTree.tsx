@@ -90,6 +90,7 @@ import RunCaret from "./RunCaret";
 import { RUN_CARET_LABEL, strongestCaret, withUnread } from "../run-caret";
 import { unreadKeyOf } from "../chat-unread";
 import RenameProjectModal from "./RenameProjectModal";
+import RailTitle from "./RailTitle";
 import CoachTip, { showFloatingCoach } from "./CoachTip";
 import { noteMouseCloseChat } from "./shortcut-nudges";
 import { toast } from "../toast";
@@ -1603,6 +1604,7 @@ function ProjectTreeBody({
     return (
       <div
         key={key}
+        data-rail-marquee-row="1"
         className={`group/chat relative grid h-8 ${forks > 0 ? "grid-cols-[1fr_auto_auto]" : "grid-cols-[1fr_auto]"} items-center rounded-md transition-colors ${
           isPicked
             ? `ccode-rail-picked${selected ? " ccode-rail-active" : ""}`
@@ -1652,7 +1654,7 @@ function ProjectTreeBody({
           onFocus={() => prefetchConversation(s)}
           aria-current={selected ? "true" : undefined}
           title={`${full}\n${relayPath ? `接力对话：${relayPath} · ` : ""}${readerLabel ? `${readerLabel} · ` : ""}${worktreeName ? `工作树：${worktreeName} · ` : ""}${depth > 0 ? "分叉出来的对话 · " : ""}${projectPinMark ? "在项目里置顶 · " : ""}${origin ? `${origin} · ` : ""}${agent} · ${relTime(s.updatedAt)}${dot ? ` · ${dotTitle(dot)}` : ""}\n点一下接着聊，双击改名`}
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-l1 ${
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-l1 ${
             selected ? "font-medium" : ""
           }`}
           // 分叉往里缩一格，再深的每层再缩一点（最多三层，侧栏窄）
@@ -1667,7 +1669,7 @@ function ProjectTreeBody({
           {/* 字号 13px（.ccode-rail-text，2026-10-24 用户：比「工作台 / 对话管理」的 14px 再小一点点）。写在内层 span 上：
               按钮上写字号会被全站 button { font: inherit } 吞掉。
               字色一律 l1（2026-10-28 用户照 Claude 客户端，推翻 10-24「标题不用全亮着」）：正看着的靠底色，未读靠行尾蓝色光标，不靠变亮 */}
-          <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1 text-left">{short}</span>
+          <RailTitle text={short} />
           {isPicked && <Check size={13} strokeWidth={2} aria-hidden="true" data-pick-mark className="shrink-0 text-l2" />}
         </button>
         {/* 有分叉的原对话：标题后面一个开合箭头，收起只藏分叉、不动原对话。展开着的箭头只在悬停 / 正看着时出（右边这一列要干净），
@@ -1802,7 +1804,7 @@ function ProjectTreeBody({
           {!dot && !(origin && originTag) && !isPicked && s.updatedAt && (
             <span
               data-chat-reltime
-              className={`shrink-0 pl-2.5 pr-2 text-micro tabular-nums text-l4 ${
+              className={`shrink-0 pl-3 pr-2 text-micro tabular-nums text-l4 ${
                 menuOpen ? "hidden" : "inline group-hover/chat:hidden group-focus-within/chat:hidden"
               }`}
             >
@@ -1867,6 +1869,7 @@ function ProjectTreeBody({
     return (
       <div
         key={`consult:${c.id}`}
+        data-rail-marquee-row="1"
         className={`group/chat relative grid h-8 grid-cols-[1fr_auto] items-center rounded-md transition-colors ${
           selected ? "ccode-rail-active bg-rail-sel" : "hover:bg-hover"
         }`}
@@ -1877,9 +1880,9 @@ function ProjectTreeBody({
           onClick={() => useAppStore.getState().showConsult(c.projectRoot, c.id)}
           aria-current={selected ? "true" : undefined}
           title={`${c.title}\n研讨 · ${c.members.length} 家${state ? ` · ${state}` : ""}`}
-          className="flex h-8 min-w-0 items-center gap-2 rounded-md pl-2 pr-1 text-l1"
+          className="flex h-8 min-w-0 items-center gap-2 rounded-md pl-2 pr-1.5 text-l1"
         >
-          <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1 text-left">{sidebarChatTitle(c.title, folderName)}</span>
+          <RailTitle text={sidebarChatTitle(c.title, folderName)} />
         </button>
         <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
           <span
@@ -1914,6 +1917,7 @@ function ProjectTreeBody({
     return (
       <div
         key={`tab:${r.tabId}`}
+        data-rail-marquee-row="1"
         className={`group/chat relative grid h-8 grid-cols-[1fr_auto] items-center rounded-md transition-colors ${
           selected ? "ccode-rail-active bg-rail-sel" : "hover:bg-hover"
         }`}
@@ -1936,7 +1940,7 @@ function ProjectTreeBody({
                 ? `${r.label}\n开着的终端`
                 : `${r.label}${rowDot ? ` · ${dotTitle(rowDot)}` : ""}`
           }
-          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1 text-l1 ${
+          className={`flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-l1 ${
             selected ? "font-medium" : ""
           }`}
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
@@ -1948,7 +1952,7 @@ function ProjectTreeBody({
             </span>
           )}
           {/* 对话标签同对话行：去掉「MMDD|类型|」与开头重复的课题名，完整标题在悬停里 */}
-          <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1 text-left">{text}</span>
+          <RailTitle text={text} />
         </button>
         {/* 状态列同对话行：有光标才占一格，标题不进来；悬停时 × 原地顶替光标（这种行没有 ⋯） */}
         <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
@@ -2016,8 +2020,16 @@ function ProjectTreeBody({
     const opened = openedAll.filter((r) => !r.forkParentKey || !listedHere.has(r.forkParentKey));
     const remaining = chats.length - visible.length;
     const more = remaining > 0;
+    const isProjectFolder = folderKey !== SCRATCH_FOLDER_KEY;
     return (
-      <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
+      <div
+        role="group"
+        aria-label={`${name} 的对话`}
+        data-project-chats={isProjectFolder ? "1" : undefined}
+        className={`space-y-[3px] pb-1 pt-[3px] ${
+          isProjectFolder ? "ml-3.5 border-l border-hairline/55 pl-1.5" : ""
+        }`}
+      >
         {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (
           <Fragment key={chatKey(r.s)}>

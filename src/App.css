@@ -1152,11 +1152,10 @@ body {
   background-color: color-mix(in srgb, var(--color-nav-accent) 24%, transparent);
 }
 
-/* 选中左条：胶囊随透明度系数变淡、0 档消失，hover 底色却不变——没有这条，低档位下 hover 行
-   会比选中行更显眼。左条是实心强调色、不乘系数，0 档也认得出选中；它不是罩色，不违背
-   「0 档不铺罩色」。图标态同样画在左缘。 */
-.ccode-app-rail .ccode-rail-active::before,
-.ccode-rail-peek .ccode-rail-active::before {
+/* 选中左条：仅在 0% 全透壁纸档位（胶囊随透明度系数归零消失）时启用，
+   常态实底/半透模式改由柔和选中胶囊 + 0.5px 微光内边承载（对齐 codex-style-ui.md §3.2 与 Claude/Antigravity） */
+.ccode-app-shell[data-chrome-clear="1"] .ccode-app-rail .ccode-rail-active::before,
+.ccode-app-shell[data-chrome-clear="1"] .ccode-rail-peek .ccode-rail-active::before {
   content: "";
   position: absolute;
   left: 0;
@@ -1167,10 +1166,9 @@ body {
   background: var(--color-nav-accent);
 }
 
-/* 项目树选中行：同一根实心强调色短条，但压在分组的缩进竖线上（竖线在行左 6.25px 处：
-   ml-3 border-l 0.5px + pl-1.5），读作「竖线在这一行亮起」，不在线旁再多画一根。 */
-.ccode-app-rail .ccode-tree-active::before,
-.ccode-rail-peek .ccode-tree-active::before {
+/* 项目树选中行（同样仅在 0% 全透壁纸档位启用） */
+.ccode-app-shell[data-chrome-clear="1"] .ccode-app-rail .ccode-tree-active::before,
+.ccode-app-shell[data-chrome-clear="1"] .ccode-rail-peek .ccode-tree-active::before {
   content: "";
   position: absolute;
   left: -7.25px;
@@ -2757,6 +2755,15 @@ select:focus-visible {
     var(--color-chat-canvas) 100%
   );
 }
+/* 对话流顶部柔边渐隐：滚出视口的正文在顶栏下方柔和消隐，避免首行被顶栏生硬拦腰截断 */
+.ccode-chat-fade-top {
+  background: linear-gradient(
+    to bottom,
+    var(--color-chat-canvas) 0%,
+    color-mix(in srgb, var(--color-chat-canvas) 72%, transparent) 42%,
+    transparent 100%
+  );
+}
 /* Mesa 经典单排紧凑输入卡（2026-12-06 定稿：纯干净实心哑光框）：
    100% 实心不透明表面 + 锐利 1px 中性细边 + 顶沿 1px 极轻内高光，
    平时完全素净，聚焦清晰提亮边线；只读讨论保持虚线边 */
@@ -3572,6 +3579,42 @@ select:focus-visible {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
+/* 侧栏长标题悬停自然滚动（RailTitle）：短标题零遮罩，溢出常态柔和右渐隐，滚动时双侧柔边、到达末尾解除右缘遮罩清晰展示尾字 */
+.ccode-rail-marquee {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ccode-rail-marquee-inner {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+.ccode-rail-marquee[data-rail-overflow="1"][data-rail-marquee="idle"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.ccode-rail-marquee[data-rail-marquee="moving"],
+.ccode-rail-marquee[data-rail-marquee="returning"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+}
+.ccode-rail-marquee[data-rail-marquee="end"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 100%);
+}
 
 /* 探出整栏（RailPeek，2026-10-24）：同一棵项目树盖在内容上，所以不能用侧栏的半透明罩色——实心 rail2 底，
    选中胶囊用实心 rail-sel（不乘透明度系数），字号、选中左条与侧栏同一套（上面几条并列了 .ccode-rail-peek）。
@@ -4013,7 +4056,50 @@ select:focus-visible {
   border: none;
   border-radius: 0;
   background: transparent;
+}
+/* 代码块与斜杠命令输出卡片（/usage、/list-agents）滚动条：
+   Windows Chromium 下不得设置未限定平台的 scrollbar-width: thin（会废掉 ::-webkit-scrollbar 回退粗灰原生条）；
+   macOS 走系统原生薄浮层，Windows/Linux 用平时全透明、悬停才显现的 4px 极细拇指 */
+[data-platform="mac"] .md-body pre,
+[data-platform="mac"] .md-body .md-code pre,
+[data-platform="mac"] .ccode-cmd-pre {
   scrollbar-width: thin;
+}
+.md-body pre::-webkit-scrollbar,
+.md-body .md-code pre::-webkit-scrollbar,
+.ccode-cmd-pre::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.md-body pre::-webkit-scrollbar-thumb,
+.md-body .md-code pre::-webkit-scrollbar-thumb,
+.ccode-cmd-pre::-webkit-scrollbar-thumb {
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+  background-color: transparent;
+}
+.md-body pre:hover::-webkit-scrollbar-thumb,
+.md-body .md-code:hover pre::-webkit-scrollbar-thumb,
+.ccode-cmd-pre:hover::-webkit-scrollbar-thumb,
+[data-command-card="1"]:hover .ccode-cmd-pre::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.24);
+}
+.md-body pre::-webkit-scrollbar-thumb:hover,
+.md-body .md-code pre::-webkit-scrollbar-thumb:hover,
+.ccode-cmd-pre::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.44);
+}
+[data-theme$="-light"] .md-body pre:hover::-webkit-scrollbar-thumb,
+[data-theme$="-light"] .md-body .md-code:hover pre::-webkit-scrollbar-thumb,
+[data-theme$="-light"] .ccode-cmd-pre:hover::-webkit-scrollbar-thumb,
+[data-theme$="-light"] [data-command-card="1"]:hover .ccode-cmd-pre::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.24);
+}
+[data-theme$="-light"] .md-body pre::-webkit-scrollbar-thumb:hover,
+[data-theme$="-light"] .md-body .md-code pre::-webkit-scrollbar-thumb:hover,
+[data-theme$="-light"] .ccode-cmd-pre::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.42);
 }
 .md-body .md-mermaid {
   margin: 0.9em 0;
@@ -6067,15 +6153,16 @@ select:focus-visible {
   background-color: color-mix(in srgb, var(--color-l1) 3%, transparent);
 }
 
-/* 3. 方案 A 轻勾边模型入口芯片 + 方案 B 随档位变色星尘思考滑块 */
+/* 3. 模型入口芯片（去重框化：常态与权限/项目按钮保持同轻权重，悬停或展开菜单再浮现轻底） + 星尘思考滑块 */
 .ccode-model-trigger-chip {
-  border: 1px solid color-mix(in oklab, var(--color-hairline) 85%, transparent);
-  background-color: color-mix(in srgb, var(--color-l1) 3.5%, transparent);
+  border: 1px solid transparent;
+  background-color: transparent;
   transition: background-color 140ms var(--ccode-motion-ease), border-color 140ms var(--ccode-motion-ease), color 140ms var(--ccode-motion-ease);
 }
 .ccode-model-trigger-chip:hover,
 .ccode-model-trigger-chip.is-open {
-  border-color: var(--color-field);
+  border-color: color-mix(in oklab, var(--color-hairline) 85%, transparent);
+  background-color: var(--color-hover);
 }
 .ccode-effort-tone-text[data-effort-tone="default"] { color: var(--color-l2); }
 .ccode-effort-tone-text[data-effort-tone="low"] { color: #5eead4; }
