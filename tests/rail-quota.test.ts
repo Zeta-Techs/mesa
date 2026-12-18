@@ -6,8 +6,9 @@ import { JSDOM } from "jsdom";
 import {
   buildRailQuotaItems,
   compactWalletCaption,
-  railQuotaScrollMask,
+  pickPrimaryRailQuotaItem,
   shouldFetchRailQuotas,
+  sortRailQuotaItemsForOverview,
 } from "../src/rail-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
@@ -212,12 +213,52 @@ test("shouldFetchRailQuotas：按本机配置与已装 CLI 按需探测", () => 
   assert.deepEqual(shouldFetchRailQuotas([], [walletGateway]), { plans: false, wallets: true });
 });
 
-test("railQuotaScrollMask：不溢出无遮罩，溢出按剩余滚动方向生成柔和渐隐", () => {
-  assert.equal(railQuotaScrollMask(false, false, "x"), undefined);
-  assert.match(railQuotaScrollMask(false, true, "x") ?? "", /to right, black, black calc\(100% - 16px\), transparent/);
-  assert.match(railQuotaScrollMask(true, false, "x") ?? "", /to right, transparent, black 16px, black/);
-  assert.match(railQuotaScrollMask(true, true, "x") ?? "", /to right, transparent, black 16px, black calc\(100% - 16px\), transparent/);
-  assert.match(railQuotaScrollMask(false, true, "y") ?? "", /to bottom/);
+test("pickPrimaryRailQuotaItem 与 sortRailQuotaItemsForOverview：告急/偏紧优先，全健康保留原序", () => {
+  const items = buildRailQuotaItems({
+    planRows: [
+      makePlan({
+        gatewayId: "official:claude",
+        provider: "claude",
+        windows: [{ window: "five_hour", usedPercent: 10, resetsAt: null, used: null, total: null }],
+      }),
+      makePlan({
+        gatewayId: "official:kimi",
+        gatewayName: "Kimi",
+        provider: "kimi",
+        windows: [{ window: "five_hour", usedPercent: 82, resetsAt: null, used: null, total: null }],
+      }),
+      makePlan({
+        gatewayId: "official:codex",
+        gatewayName: "Codex",
+        provider: "codex",
+        windows: [{ window: "five_hour", usedPercent: 95, resetsAt: null, used: null, total: null }],
+      }),
+    ],
+    walletRows: [],
+  });
+  assert.equal(pickPrimaryRailQuotaItem(items)?.key, "plan:official:codex", "danger 优先于 warn 与 ok");
+  assert.deepEqual(
+    sortRailQuotaItemsForOverview(items).map((x) => x.key),
+    ["plan:official:codex", "plan:official:kimi", "plan:official:claude"],
+  );
+
+  const healthy = buildRailQuotaItems({
+    planRows: [
+      makePlan({
+        gatewayId: "official:claude",
+        provider: "claude",
+        windows: [{ window: "five_hour", usedPercent: 20, resetsAt: null, used: null, total: null }],
+      }),
+      makePlan({
+        gatewayId: "official:codex",
+        gatewayName: "Codex",
+        provider: "codex",
+        windows: [{ window: "five_hour", usedPercent: 40, resetsAt: null, used: null, total: null }],
+      }),
+    ],
+    walletRows: [],
+  });
+  assert.equal(pickPrimaryRailQuotaItem(healthy)?.key, "plan:official:claude", "全健康时保持首位稳定");
 });
 
 const uiBundle = await build({
@@ -295,15 +336,21 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
     const strip = doc.querySelector<HTMLElement>("[data-rail-quota-strip]");
     assert.ok(strip);
     assert.equal(strip.getAttribute("data-rail-quota-inline"), "1");
+    assert.equal(
+      doc.querySelectorAll("[data-rail-quota-item]").length,
+      1,
+      "多家额度时侧栏只渲染 1 颗哨兵主圆环",
+    );
     const ring = doc.querySelector<HTMLButtonElement>('[data-rail-quota-item="plan:official:claude"]')!;
     assert.ok(ring);
+    assert.equal(ring.getAttribute("data-rail-quota-tone"), "ok");
     await act(async () => {
       ring.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 150));
     });
-    assert.equal(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), null, "设置菜单开着时悬停圆环不应抢弹详情卡");
+    assert.equal(doc.querySelector('[role="dialog"][aria-label="各家用量总览"]'), null, "设置菜单开着时悬停圆环不应抢弹总览卡");
 
-    // 2) 设置菜单开着时直接点圆环：触发 onOpenPopover（关闭互斥菜单）并当场展开详情卡
+    // 2) 设置菜单开着时直接点圆环：触发 onOpenPopover（关闭互斥菜单）并当场展开多家总览卡
     await act(async () => {
       ring.click();
     });
@@ -320,9 +367,18 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
         }),
       );
     });
-    assert.ok(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), "点击圆环应直接弹出详情卡");
+    const dialog = doc.querySelector('[role="dialog"][aria-label="各家用量总览"]');
+    assert.ok(dialog, "点击圆环应直接弹出各家用量总览卡");
+    assert.equal(dialog.querySelectorAll("[data-rail-quota-overview-row]").length, 2, "总览卡列出全部 2 家");
 
-    // 3) 设置菜单再次打开（suppressPopover 变 true）：已打开的详情卡立即收起
+    // 点击其中一行原地展开该家明细
+    const firstRowBtn = dialog.querySelector<HTMLButtonElement>('[data-rail-quota-overview-row="plan:official:claude"] button')!;
+    await act(async () => {
+      firstRowBtn.click();
+    });
+    assert.equal(firstRowBtn.getAttribute("aria-expanded"), "true");
+
+    // 3) 设置菜单再次打开（suppressPopover 变 true）：已打开的总览卡立即收起
     await act(async () => {
       root.render(
         createElement(RailQuotaStrip, {
@@ -332,7 +388,7 @@ test("RailQuotaStrip UI：单行合并模式（inline）与设置菜单浮层互
         }),
       );
     });
-    assert.equal(doc.querySelector('[role="dialog"][aria-label="Claude用量详情"]'), null, "外部互斥打开时应立即收起圆环详情卡");
+    assert.equal(doc.querySelector('[role="dialog"][aria-label="各家用量总览"]'), null, "外部互斥打开时应立即收起总览卡");
 
     await act(async () => {
       root.unmount();

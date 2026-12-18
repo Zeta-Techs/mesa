@@ -259,24 +259,54 @@ export function buildRailQuotaItems(input: {
   return items;
 }
 
+const TONE_URGENCY: Record<ChatQuotaTone, number> = {
+  danger: 0,
+  warn: 1,
+  ok: 2,
+};
+
 /**
- * 侧栏底部圆环条滚动溢出时的柔和边缘渐隐遮罩：
- * - 不溢出（0–4 个常见情况）返回 undefined，保持左右边缘利落；
- * - 溢出（5 个以上或侧栏拉窄）按左右剩余方向渐隐 16px，暗示可继续横滑/纵滑。
+ * 侧栏单环哨兵选主规则：
+ * - 有任意一家告急/偏紧时优先展示最紧迫的一家（danger > warn，同级按剩余比例更低优先）；
+ * - 全部健康时按用量页既定排序取首位，保持底栏稳定不乱跳。
  */
-export function railQuotaScrollMask(
-  canScrollStart: boolean,
-  canScrollEnd: boolean,
-  axis: "x" | "y" = "x",
-): string | undefined {
-  if (!canScrollStart && !canScrollEnd) return undefined;
-  const dir = axis === "x" ? "to right" : "to bottom";
-  const fade = "16px";
-  if (canScrollStart && canScrollEnd) {
-    return `linear-gradient(${dir}, transparent, black ${fade}, black calc(100% - ${fade}), transparent)`;
+export function pickPrimaryRailQuotaItem(
+  items: readonly RailQuotaItem[],
+): RailQuotaItem | null {
+  if (items.length === 0) return null;
+  let best = items[0];
+  let bestRank = TONE_URGENCY[best.tone];
+  for (let i = 1; i < items.length; i += 1) {
+    const cur = items[i];
+    const rank = TONE_URGENCY[cur.tone];
+    if (
+      rank < bestRank ||
+      (rank === bestRank && rank < TONE_URGENCY.ok && cur.remainPct < best.remainPct)
+    ) {
+      best = cur;
+      bestRank = rank;
+    }
   }
-  if (canScrollEnd) {
-    return `linear-gradient(${dir}, black, black calc(100% - ${fade}), transparent)`;
-  }
-  return `linear-gradient(${dir}, transparent, black ${fade}, black)`;
+  return best;
+}
+
+/**
+ * 多厂商总览浮层排序：告急（danger）→ 偏紧（warn）置顶且按剩余比例升序；
+ * 健康项（ok）保留用量页用户既定顺序。
+ */
+export function sortRailQuotaItemsForOverview(
+  items: readonly RailQuotaItem[],
+): RailQuotaItem[] {
+  return items
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const ra = TONE_URGENCY[a.item.tone];
+      const rb = TONE_URGENCY[b.item.tone];
+      if (ra !== rb) return ra - rb;
+      if (ra < TONE_URGENCY.ok && a.item.remainPct !== b.item.remainPct) {
+        return a.item.remainPct - b.item.remainPct;
+      }
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
 }
