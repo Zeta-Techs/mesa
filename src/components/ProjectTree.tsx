@@ -21,6 +21,7 @@ import {
   FolderOpen,
   FolderPlus,
   MessageCircle,
+  MessageSquare,
   MessagesSquare,
   MoreHorizontal,
   Pencil,
@@ -203,7 +204,7 @@ type TreeRow = {
 };
 
 /** 项目树（侧栏展开态）：「项目」标签行 + 搜索 + 按工作方式分组的课题列表。
- *  行点击打开主对话；行右键可进入项目档案与设置，也可重命名、复制路径、从 Mesa 移除或
+ *  行点击统一只展开/收起对话列表（团项目展开首行常驻「主对话」入口，普通对话文件夹不加）；行右键可进入项目档案与设置，也可重命名、复制路径、从 Mesa 移除或
  *  清除痕迹 / 删除目录，动作自持，完成后 bump projectsVersion 通知本树与项目页重拉。
  *  选中高亮吃 contextLabel.projectPath（项目页唯一写入方的「当前项目」镜像）。
  *  行首状态点只认「此刻有 Agent 在跑」（绿点）；待处理黄点归顶栏收件箱与工作台，不在此重复计算。 */
@@ -1978,6 +1979,14 @@ function ProjectTreeBody({
       }
     }
     const opened = openedAll.filter((r) => !r.forkParentKey || !listedHere.has(r.forkParentKey));
+    const openedMain = opened.filter((r) => r.main);
+    const projectKindResolved = project
+      ? (kindByKey[folderKey] ?? projectKindWithoutGoals({ workMode: project.workMode, stepCount: 0 }))
+      : null;
+    const hasListedMain =
+      openedMain.length > 0 || pinnedRows.some((r) => mainChatKeys.has(chatKey(r.s)));
+    // 团项目（科研流程 / 编程 / 日常工作）展开首行常驻「主对话」入口；已开着主对话标签或已置顶主对话会话时复用现行不重复画；普通对话文件夹（chat）不加
+    const showMainEntryRow = Boolean(project && projectKindResolved && projectKindResolved !== "chat" && !hasListedMain);
     const remaining = chats.length - visible.length;
     const more = remaining > 0;
     return (
@@ -1987,7 +1996,22 @@ function ProjectTreeBody({
         data-rail-chat-group="1"
         className="ml-3.5 space-y-[3px] pb-1 pl-1 pt-[3px]"
       >
-        {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
+        {showMainEntryRow && project && (
+          <div className="group/chat relative grid h-8 grid-cols-[1fr_auto] items-center rounded-md transition-colors hover:bg-hover">
+            <button
+              type="button"
+              data-rail-nav
+              data-rail-main-entry={project.path}
+              onClick={() => onSelect(project.path)}
+              title={`打开「${name}」的主对话`}
+              className="flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1"
+            >
+              <MessageSquare size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
+              <RailTitle text="主对话" />
+            </button>
+          </div>
+        )}
+        {openedMain.map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (
           <Fragment key={chatKey(r.s)}>
             {renderChat(r.s, project, name, null, true, r, true)}
@@ -2002,7 +2026,7 @@ function ProjectTreeBody({
             {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
           </Fragment>
         ))}
-        {chats.length === 0 && opened.length === 0 && pinnedRows.length === 0 && consultRows.length === 0 && (
+        {!showMainEntryRow && chats.length === 0 && opened.length === 0 && pinnedRows.length === 0 && consultRows.length === 0 && (
           <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
         )}
         {(more || folded) && (
@@ -2578,18 +2602,21 @@ function ProjectTreeBody({
                 suppressClickRef.current = false;
                 return;
               }
-              if (row.project) onSelect(row.repoPath);
-              else {
+              // 2026-12-18 拍板：所有已添加项目行整行统一只做展开/收起（图标、名字、空白一致），不再点项目名隐式新开主对话；
+              // 团项目展开首行常驻「主对话」入口，开普通新对话统一走行尾 ＋
+              if (row.project) {
+                toggleFolder(fkey, open);
+              } else {
                 const st = useAppStore.getState();
                 st.setSelectProjectReq(row.repoPath);
                 st.setPage("workspaces");
+                if (!open) toggleFolder(fkey, false);
               }
-              if (!open) toggleFolder(fkey, false);
             }}
             data-rail-nav
             data-rail-folder={fkey}
             data-rail-open={open ? "1" : "0"}
-            title={row.project ? "打开主对话" : row.repoPath}
+            title={row.project ? (open ? "收起对话" : "展开对话") : row.repoPath}
             aria-expanded={row.project ? open : undefined}
             aria-current={headActive ? "page" : undefined}
             // 课题名是分组标题（2026-10-25 用户对照 Claude 客户端；2026-10-27 用户：比 Claude 客户端看着糊）：13px 加粗、字色 l2，对话同字号 l2 常重，对话 13px 不缩进，靠图标与字重分层

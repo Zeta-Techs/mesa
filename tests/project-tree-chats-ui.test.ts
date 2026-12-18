@@ -367,7 +367,7 @@ test("「显示更多」在原地多列、列完了出「收起」；节头 ⋯ 
   }
 });
 
-test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名进入主对话，文件夹图标单独开合", async () => {
+test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 openQuickChat；点项目名只开合列表，团项目首行「主对话」进入主对话", async () => {
   const view = await renderTree();
   try {
     await view.act(async () => view.button("在「综述流程测试」里开新对话").click());
@@ -376,13 +376,23 @@ test("行尾 ＋：项目里开新对话走 startProjectChat，随手聊走 open
     assert.equal(start.length, 2, "不再有 ⌘ 点先选 Agent 的参数：Agent 在输入框里选");
     await view.act(async () => view.button("开一段新的随手聊").click());
     assert.ok(view.calls.some((c) => c[0] === "openQuickChat"));
+    // 点已展开项目名：收起列表，绝不触发打开/新建主对话
     await view.act(async () => view.button("综述流程测试").click());
-    assert.ok(view.pages.includes(`project:${PROJECT.path}`));
+    assert.equal(view.pages.length, 0, "点项目名只开合列表，不静默打开主对话");
+    assert.equal(view.chatGroup("综述流程测试"), null);
+    await view.act(async () => view.button("综述流程测试").click());
+    assert.equal(view.pages.length, 0);
     assert.ok(view.chatGroup("综述流程测试"));
+    // 点收起态团项目（coding）名字：仅展开列表并露出首行常驻「主对话」入口
     await view.act(async () => view.button("Ccode").click());
-    assert.ok(view.pages.includes("project:/work/code"));
+    assert.equal(view.pages.length, 0, "点项目名展开时不自动新开主对话");
     assert.ok(view.chatGroup("Ccode"));
     assert.equal(view.host.querySelector("[data-rail-entry-row]"), null);
+    const mainEntry = view.host.querySelector<HTMLButtonElement>('[data-rail-main-entry="/work/code"]')!;
+    assert.ok(mainEntry, "团项目展开首行常驻「主对话」入口");
+    assert.equal(mainEntry.textContent?.trim(), "主对话");
+    await view.act(async () => mainEntry.click());
+    assert.ok(view.pages.includes("project:/work/code"), "点「主对话」入口才打开该项目主对话");
     await view.act(async () => view.button("收起「Ccode」的对话").click());
     assert.equal(view.chatGroup("Ccode"), null);
   } finally {
@@ -440,7 +450,7 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     assert.equal(view.chatGroup("Ccode"), null, "再点收起");
     await view.act(async () => chevron.click());
     assert.ok(view.chatGroup("Ccode"));
-    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "还没有对话");
+    assert.equal(view.chatGroup("Ccode")!.textContent?.trim(), "主对话");
   } finally {
     await view.close();
   }
@@ -1825,5 +1835,94 @@ test("选中项目下某条会话时仅高亮该会话，所属项目行不再�
     assert.match(projectBtn.parentElement!.className, /\bbg-rail-sel\b/, "项目页时项目行正常铺选中底");
   } finally {
     await onProject.close();
+  }
+});
+
+test("侧栏主对话入口按项目归类分层：普通对话文件夹不出主对话行，科研流程团首行常驻「主对话」且开着主对话标签时不重复", async () => {
+  // 1. 有流程的科研项目（pipeline）尚无打开的主对话标签：首行常驻「主对话」入口，点项目名只开合，点「主对话」才进主对话
+  const withPipeline = await renderTree(
+    { terminalRunInputs: [], terminalActiveTabId: null, sessions: [] },
+    undefined,
+    {
+      storage: { "ccode.projectTreeChats": JSON.stringify({ [PROJECT.path]: true, "/work/code": true }) },
+      invokeExtra: (cmd, args) => {
+        if (cmd === "read_project_config" && (args as { path?: string })?.path === PROJECT.path) {
+          return { config: { steps: [{ name: "文献检索", workspaceName: "lit" }] } };
+        }
+        return undefined;
+      },
+    },
+  );
+  try {
+    const entry = withPipeline.host.querySelector<HTMLButtonElement>(`[data-rail-main-entry="${PROJECT.path}"]`)!;
+    assert.ok(entry, "有流程的科研项目展开后首行常驻「主对话」入口");
+    assert.equal(withPipeline.chatGroup(PROJECT.name)!.textContent?.trim(), "主对话", "有主对话入口时不叠出「还没有对话」");
+    // 点项目名只收起/展开，不触发 onSelect；点「主对话」才触发 onSelect
+    await withPipeline.act(async () => withPipeline.button(PROJECT.name).click());
+    assert.equal(withPipeline.pages.length, 0);
+    assert.equal(withPipeline.chatGroup(PROJECT.name), null);
+    await withPipeline.act(async () => withPipeline.button(PROJECT.name).click());
+    assert.equal(withPipeline.pages.length, 0);
+    await withPipeline.act(async () => {
+      withPipeline.host.querySelector<HTMLButtonElement>(`[data-rail-main-entry="${PROJECT.path}"]`)!.click();
+    });
+    assert.deepEqual(withPipeline.pages, [`project:${PROJECT.path}`]);
+  } finally {
+    await withPipeline.close();
+  }
+
+  // 2. 科研项目无步骤且无目标（降为普通对话文件夹 chat）：展开后不出「主对话」入口，显示「还没有对话」
+  const plainFolder = await renderTree(
+    { terminalRunInputs: [], terminalActiveTabId: null, sessions: [] },
+    undefined,
+    {
+      storage: { "ccode.projectTreeChats": JSON.stringify({ [PROJECT.path]: true }) },
+      invokeExtra: (cmd) => (cmd === "read_project_config" ? { config: { steps: [] } } : cmd === "task_list" ? [] : undefined),
+    },
+  );
+  try {
+    assert.equal(plainFolder.host.querySelector(`[data-rail-main-entry="${PROJECT.path}"]`), null, "普通对话文件夹不出主对话入口");
+    assert.equal(plainFolder.chatGroup(PROJECT.name)!.textContent?.trim(), "还没有对话");
+  } finally {
+    await plainFolder.close();
+  }
+
+  // 3. 团项目已开着 project-main: 标签时，复用打开中的主对话行，不重复画静态入口
+  const openMain = await renderTree(
+    {
+      terminalRunInputs: [
+        {
+          tabId: "t-main",
+          title: "主对话",
+          agentId: "claude-code",
+          model: "",
+          cwd: PROJECT.path,
+          running: false,
+          shell: false,
+          attention: null,
+          sessionId: null,
+          reuseKey: `project-main:${PROJECT.path}`,
+        },
+      ],
+      terminalActiveTabId: "t-main",
+      sessions: [],
+    },
+    undefined,
+    {
+      storage: { "ccode.projectTreeChats": JSON.stringify({ [PROJECT.path]: true }) },
+      invokeExtra: (cmd, args) => {
+        if (cmd === "read_project_config" && (args as { path?: string })?.path === PROJECT.path) {
+          return { config: { steps: [{ name: "文献检索", workspaceName: "lit" }] } };
+        }
+        return undefined;
+      },
+    },
+  );
+  try {
+    assert.equal(openMain.host.querySelector(`[data-rail-main-entry="${PROJECT.path}"]`), null, "已有打开中的主对话标签时不重复画静态入口");
+    const group = openMain.chatGroup(PROJECT.name)!;
+    assert.equal(group.querySelectorAll('[data-open-tab="t-main"]').length, 1, "仅保留唯一一条打开中的主对话行");
+  } finally {
+    await openMain.close();
   }
 });
