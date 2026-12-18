@@ -1606,7 +1606,7 @@ test("侧栏行尾微标：接力对话、分支工作树与 PDF 沉浸精读均
   }
 });
 
-test("侧栏项目行右侧微标：有步骤的科研项目显示「专家团」，编程项目显示当前分支", async () => {
+test("侧栏项目行保持简洁：不再在右侧堆叠「专家团 / 工作 / 分支」等胶囊标签", async () => {
   const view = await renderTree(
     { terminalRunInputs: [], terminalActiveTabId: null },
     undefined,
@@ -1615,18 +1615,13 @@ test("侧栏项目行右侧微标：有步骤的科研项目显示「专家团�
         if (cmd === "read_project_config" && (args as { path?: string })?.path === PROJECT.path) {
           return { config: { steps: [{ name: "检索", workspaceName: "step-1" }] } };
         }
-        if (cmd === "git_status" && (args as { cwd?: string })?.cwd === "/work/code") {
-          return { isRepo: true, branch: "main" };
-        }
         return undefined;
       },
     },
   );
   try {
     const badges = Array.from(view.host.querySelectorAll<HTMLElement>("[data-rail-project-badge]"));
-    const labels = badges.map((el) => el.textContent?.trim());
-    assert.ok(labels.includes("专家团"), `科研流程项目应显示「专家团」微标，实际：${labels.join(", ")}`);
-    assert.ok(labels.includes("main"), `编程项目应显示当前分支微标，实际：${labels.join(", ")}`);
+    assert.equal(badges.length, 0, "项目文件夹行右侧不展示专家团/工作/分支胶囊标签");
   } finally {
     await view.close();
   }

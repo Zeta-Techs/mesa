@@ -1078,9 +1078,6 @@ function ProjectTreeBody({
   const [reposTick, setReposTick] = useState(0);
   /** 注册项目路径键 → 归类（附录 B）：团项目第一行是入口行，对话文件夹没有 */
   const [kindByKey, setKindByKey] = useState<Record<string, ProjectKind>>({});
-  /** 编程项目路径键 → 当前 git 分支名（用于在侧栏项目行右侧展示轻胶囊，如 main） */
-  const [branchByKey, setBranchByKey] = useState<Record<string, string>>({});
-  const probedBranchesRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
@@ -1134,14 +1131,6 @@ function ProjectTreeBody({
       .then((list) => {
         if (cancelled) return;
         setRepos(list);
-        const fromWs: Record<string, string> = {};
-        for (const w of list) {
-          const b = w.baseBranch?.trim();
-          if (b) fromWs[pathKey(w.repoPath, IS_WINDOWS)] = b;
-        }
-        if (Object.keys(fromWs).length > 0) {
-          setBranchByKey((cur) => ({ ...fromWs, ...cur }));
-        }
       })
       .catch(() => {
         /* 未添加段缺席不阻塞注册项目 */
@@ -1150,35 +1139,6 @@ function ProjectTreeBody({
       cancelled = true;
     };
   }, [projectsVersion, pathsSig, reposTick]);
-
-  // 编程项目当前分支轻探测（每个项目只查一次，失败静默忽略，不阻塞侧栏渲染）
-  const codingPathsSig = useMemo(
-    () =>
-      projects
-        .filter((p) => normalizeWorkMode(p.workMode) === "coding")
-        .map((p) => p.path)
-        .join("\n"),
-    [projects],
-  );
-  useEffect(() => {
-    if (!codingPathsSig) return;
-    let cancelled = false;
-    for (const p of codingPathsSig.split("\n")) {
-      const k = pathKey(p, IS_WINDOWS);
-      if (probedBranchesRef.current.has(k)) continue;
-      probedBranchesRef.current.add(k);
-      void invoke<{ isRepo: boolean; branch: string }>("git_status", { cwd: p })
-        .then((st) => {
-          if (!cancelled && st?.isRepo && st.branch?.trim()) {
-            setBranchByKey((cur) => (cur[k] === st.branch ? cur : { ...cur, [k]: st.branch.trim() }));
-          }
-        })
-        .catch(() => {});
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [codingPathsSig]);
 
   const rows = useMemo<TreeRow[]>(() => {
     const unregistered: TreeRow[] = [];
@@ -2224,11 +2184,7 @@ function ProjectTreeBody({
 
   /** 节头名字右边到行尾的空白（连同状态光标）：点了开合对话（2026-10-24 用户：「点击项目名字右边的空白区域无法展开收起」）。
    *  点名字是进项目页，点空白和最前的图标是开合。不进键盘顺序（键盘有图标钮与 ← →）；拖动排序松手那一下不算点 */
-  function renderToggleSpace(
-    dot: ChatDot,
-    onToggle: () => void,
-    badge?: { label: string; mono?: boolean; title?: string; hidden?: boolean } | null,
-  ) {
+  function renderToggleSpace(dot: ChatDot, onToggle: () => void) {
     return (
       <div
         aria-hidden="true"
@@ -2241,19 +2197,7 @@ function ProjectTreeBody({
         }}
         className="flex h-7 min-w-0 flex-1 items-center justify-end"
       >
-        {dot ? (
-          renderHeadDot(dot)
-        ) : badge ? (
-          <span
-            data-rail-project-badge
-            title={badge.title}
-            className={`mr-1.5 max-w-[4.5rem] shrink-0 truncate rounded-full bg-l1/[0.06] px-1.5 py-px text-micro leading-tight text-l4 ${
-              badge.mono ? "font-mono" : ""
-            } ${badge.hidden ? "hidden" : "inline-block group-hover:hidden group-focus-within:hidden"}`}
-          >
-            {badge.label}
-          </span>
-        ) : null}
+        {renderHeadDot(dot)}
       </div>
     );
   }
@@ -2580,7 +2524,6 @@ function ProjectTreeBody({
           folderHasUnread(fkey, chatsByRoot.get(fkey) ?? []) ? "unread" : null,
         ]);
     const menuOpen = menu?.row.key === row.key;
-    const kind = row.project ? kindByKey[fkey] : undefined;
     const headActive = selected && active;
     // 拖动：源节跟手；落在「原位 → 目标」之间的节各让出源那么高（节高矮不一，见 tabDragShift）
     const inSection = drag?.section === section ? drag : null;
@@ -2625,7 +2568,7 @@ function ProjectTreeBody({
             row.name,
             open,
             () => toggleFolder(fkey, open),
-            kind === "coding" ? "coding" : row.project ? "project" : "unregistered",
+            row.project ? "project" : "unregistered",
           )}
           <button
             type="button"
@@ -2657,17 +2600,7 @@ function ProjectTreeBody({
             <span className="ccode-rail-text min-w-0 truncate text-left font-medium">{row.name}</span>
             {pinned && <Pin size={10} strokeWidth={1.8} aria-label="已置顶" className="shrink-0 text-l4" />}
           </button>
-          {renderToggleSpace(
-            dot,
-            () => toggleFolder(fkey, open),
-            kind === "pipeline"
-              ? { label: "专家团", title: "已启用专家团", hidden: menuOpen }
-              : kind === "goals"
-                ? { label: "工作", title: "日常工作项目", hidden: menuOpen }
-                : kind === "coding" && branchByKey[fkey]
-                  ? { label: branchByKey[fkey], mono: true, title: `当前分支 ${branchByKey[fkey]}`, hidden: menuOpen }
-                  : null,
-          )}
+          {renderToggleSpace(dot, () => toggleFolder(fkey, open))}
           {row.project &&
             renderNewChat(
               `在「${row.name}」里开新对话`,
