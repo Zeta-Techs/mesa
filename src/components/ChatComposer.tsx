@@ -1851,7 +1851,6 @@ export default function ChatComposer({
                 keyBeat={petKeyBeat}
                 running={Boolean(running)}
                 awaiting={Boolean(petAwaiting)}
-                effortHigh={effortTone === "high" || effortTone === "extra"}
                 effortTone={effortTone}
                 yielding={Boolean(meterPreview || recipientBar || queueTray || quote || annotations.length > 0 || petYielding)}
                 onDisable={() => {

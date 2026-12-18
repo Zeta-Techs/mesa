@@ -17,10 +17,8 @@ import {
   advanceTapBurst,
   clampPetOffsetX,
   composerPetLabel,
-  composerPetLine,
   composerPetStyleFor,
   habitatPropLabel,
-  habitatPropLine,
   isPointNearPet,
   keyboardTapSide,
   nextHabitatProp,
@@ -176,11 +174,10 @@ function PropReactionOverlay({ prop, seq }: { prop: HabitatProp; seq: number }) 
 }
 
 /**
- * 输入框右上沿边栖息互动宠物（2026-12-06，2026-12-07 新增摆件拖拽递物与五件专属互动）：
+ * 输入框右上沿边栖息互动宠物（2026-12-06，2026-12-07 摆件拖拽互动，2026-12-18 收敛为纯像素动作 + 右键精简菜单）：
  * - 复刻像素黑猫与像素小桌机，坐落在输入框顶边右侧；
- * - 单击阻尼回弹 + 气泡互动；1.8s 内连点 3 下解锁 10s 星光专注光环彩蛋；
- * - 双击快速在黑猫 / 小桌机之间换装并同步设置；
- * - 按住宠物可沿输入框顶边左右散步（自动切 walkLeft / walkRight 步态）；
+ * - 平时单击回弹、双击换装、连点 3 下极光共振、按住沿框散步与摆件互动均保持纯像素动作，不弹对话气泡窗；
+ * - 右键宠物呼出精简菜单（换黑猫 / 小桌机、换摆件、收键盘 / 台灯、回右角、隐藏宠物）；
  * - 桌角摆件单击切换花样，按住拖到宠物身上可触发专属互动：
  *   小键盘（常驻装备，打字跟手快敲 + AI 干活匀速轻敲）、手冲咖啡（喝一口提神 15s）、
  *   小绿植（拍叶浇水开花 20s）、暖色台灯（常驻暖光伴读不打盹）、星月夜灯（立即哄睡）；
@@ -191,7 +188,6 @@ export default function ComposerPet({
   keyBeat = 0,
   running = false,
   awaiting = false,
-  effortHigh = false,
   effortTone = null,
   yielding = false,
   onDisable,
@@ -201,7 +197,6 @@ export default function ComposerPet({
   keyBeat?: number;
   running?: boolean;
   awaiting?: boolean;
-  effortHigh?: boolean;
   effortTone?: EffortTone | null;
   yielding?: boolean;
   onDisable?: () => void;
@@ -217,11 +212,10 @@ export default function ComposerPet({
       : composerPetStyleFor(storeBuddyStyle);
   const styleRef = useRef<ComposerPetStyle>(style);
   styleRef.current = style;
-  const effortHighRef = useRef(effortHigh);
-  effortHighRef.current = effortHigh;
 
   const perchRef = useRef<HTMLDivElement>(null);
   const actorRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [offsetX, setOffsetX] = useState(0);
   const [draggingDir, setDraggingDir] = useState<"left" | "right" | null>(null);
   const [pokeSeq, setPokeSeq] = useState(0);
@@ -231,7 +225,7 @@ export default function ComposerPet({
   const [lullaby, setLullaby] = useState(false);
   const [superFocus, setSuperFocus] = useState(false);
   const [auroraPhase, setAuroraPhase] = useState<number | null>(null);
-  const [bubble, setBubble] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [manualProp, setManualProp] = useState<HabitatProp | null>(null);
   const [equippedProp, setEquippedProp] = useState<EquippedProp | null>(null);
   const [userKeyActive, setUserKeyActive] = useState(false);
@@ -246,21 +240,18 @@ export default function ComposerPet({
     clientY: number;
     overPet: boolean;
   } | null>(null);
-  const bubbleHoverRef = useRef(false);
 
   const trackerRef = useRef<PokeTracker>(INITIAL_POKE_TRACKER);
   const tapBurstRef = useRef<TapBurstState>(INITIAL_TAP_BURST);
   const tapTimerRef = useRef<number | null>(null);
   const pendingTapAtRef = useRef(0);
   const styleReqRef = useRef(0);
-  const lineIdxRef = useRef(0);
   const prevKeyBeatRef = useRef(keyBeat);
   const prevTypingRef = useRef(typing);
   const reactionSeqRef = useRef(0);
   const suppressPropClickRef = useRef(false);
   const pokeTimerRef = useRef<number | null>(null);
   const wakeTimerRef = useRef<number | null>(null);
-  const bubbleTimerRef = useRef<number | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const idleTimerRef = useRef<number | null>(null);
   const keyTapTimerRef = useRef<number | null>(null);
@@ -289,13 +280,14 @@ export default function ComposerPet({
   const showDeskProp = equippedProp === null;
   const sleeping = idleSleeping || lullaby;
 
-  // 退让态（悬停圆环或上方弹条）激活时收掉未松手的摆件拖拽影子；若有待定双击则就地静默完成换装
+  // 退让态（悬停圆环或上方弹条）激活时收掉未松手的摆件拖拽影子与右键菜单；若有待定双击则就地完成换装
   useEffect(() => {
     if (!yielding) return;
     propDragRef.current = null;
     setPropDrag(null);
+    setMenuOpen(false);
     if (tapBurstRef.current.count >= 2) {
-      settleDoubleTap({ silentBubble: true });
+      settleDoubleTap();
     } else {
       clearPendingTap();
     }
@@ -375,24 +367,20 @@ export default function ComposerPet({
     return () => window.clearInterval(id);
   }, [superFocus]);
 
-  // 气泡展开时点外部空白或按 Esc 立即收起，不干等倒计时；若刚双击完正等确认则立刻静默完成换装
+  // 右键菜单展开时点菜单外区域或按 Esc 立即收起
   useEffect(() => {
-    if (!bubble) return;
-    const dismiss = () => {
-      if (tapBurstRef.current.count >= 2) {
-        settleDoubleTap({ silentBubble: true });
-      } else {
-        clearPendingTap();
-      }
-      setBubble(null);
-    };
+    if (!menuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (perchRef.current && !perchRef.current.contains(e.target as Node)) {
-        dismiss();
+      if (e.button === 2 && perchRef.current?.contains(e.target as Node)) return;
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismiss();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -400,15 +388,13 @@ export default function ComposerPet({
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubble]);
+  }, [menuOpen]);
 
   useEffect(
     () => () => {
       if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
       if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
       if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
-      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
       if (keyTapTimerRef.current) window.clearTimeout(keyTapTimerRef.current);
@@ -428,18 +414,6 @@ export default function ComposerPet({
     pendingTapAtRef.current = 0;
   }
 
-  function scheduleBubbleClose(ms = 4200) {
-    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
-    bubbleTimerRef.current = window.setTimeout(() => {
-      if (!bubbleHoverRef.current) setBubble(null);
-    }, ms);
-  }
-
-  function showTip(text: string, ms = 4200) {
-    setBubble(text);
-    scheduleBubbleClose(ms);
-  }
-
   function pulseHop(duration = 700) {
     setPokeSeq((n) => n + 1);
     setPokeActive(true);
@@ -447,7 +421,7 @@ export default function ComposerPet({
     pokeTimerRef.current = window.setTimeout(() => setPokeActive(false), duration);
   }
 
-  function switchStyle(next?: ComposerPetStyle, opts?: { silentBubble?: boolean }) {
+  function switchStyle(next?: ComposerPetStyle) {
     clearPendingTap();
     trackerRef.current = resetPokeCombo(trackerRef.current);
     const target = next ?? toggleComposerPetStyle(styleRef.current);
@@ -463,9 +437,6 @@ export default function ComposerPet({
       .finally(() => {
         if (styleReqRef.current === reqId) setPendingStyle(null);
       });
-    if (!opts?.silentBubble) {
-      showTip(`已换装为${composerPetLabel(target)}`);
-    }
   }
 
   const prop: HabitatProp = manualProp ?? petHabitatProp(new Date().getHours());
@@ -482,7 +453,6 @@ export default function ComposerPet({
     if (lullaby) setLullaby(false);
     setManualProp(next);
     pulseHop();
-    showTip(habitatPropLine(next));
   }
 
   function triggerPropReaction(target: HabitatProp) {
@@ -493,7 +463,7 @@ export default function ComposerPet({
   }
 
   function applyPropToPet(droppedProp: HabitatProp) {
-    const outcome = resolvePropDrop(droppedProp, style);
+    const outcome = resolvePropDrop(droppedProp);
     if (outcome.wakeUp) {
       if (idleSleeping) setIdleSleeping(false);
       if (lullaby) setLullaby(false);
@@ -507,14 +477,12 @@ export default function ComposerPet({
       setLullaby(true);
       setIdleSleeping(true);
       triggerPropReaction("star");
-      showTip(outcome.line, 4400);
       return;
     }
 
     if (outcome.equip) {
       setEquippedProp(outcome.equip);
       pulseHop(620);
-      showTip(outcome.line, 4600);
       return;
     }
 
@@ -524,7 +492,6 @@ export default function ComposerPet({
       coffeeTimerRef.current = window.setTimeout(() => setCoffeeBoost(false), PET_COFFEE_BOOST_MS);
       triggerPropReaction("coffee");
       pulseHop(820);
-      showTip(outcome.line, 4400);
       return;
     }
 
@@ -534,7 +501,6 @@ export default function ComposerPet({
       bloomTimerRef.current = window.setTimeout(() => setSproutBloomed(false), PET_SPROUT_BLOOM_MS);
       triggerPropReaction("sprout");
       pulseHop(820);
-      showTip(outcome.line, 4400);
     }
   }
 
@@ -546,7 +512,6 @@ export default function ComposerPet({
     }
     setManualProp(target);
     pulseHop(500);
-    showTip(target === "keyboard" ? "把机械小键盘收回桌角啦" : "暖色台灯已放回桌角", 2600);
   }
 
   function activateSuperFocus(now: number) {
@@ -561,13 +526,6 @@ export default function ComposerPet({
     setSuperFocus(true);
     if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
     focusTimerRef.current = window.setTimeout(() => setSuperFocus(false), PET_SUPER_FOCUS_MS);
-    showTip(
-      composerPetLine(lineIdxRef.current++, {
-        style: styleRef.current,
-        superFocus: true,
-        effortHigh: effortHighRef.current,
-      }),
-    );
   }
 
   function settleSingleTap(tapAt: number) {
@@ -581,11 +539,11 @@ export default function ComposerPet({
     }
   }
 
-  function settleDoubleTap(opts?: { silentBubble?: boolean }) {
+  function settleDoubleTap() {
     tapTimerRef.current = null;
     tapBurstRef.current = INITIAL_TAP_BURST;
     pendingTapAtRef.current = 0;
-    switchStyle(undefined, opts);
+    switchStyle();
   }
 
   function schedulePendingSingleTap(tapAt: number) {
@@ -601,7 +559,6 @@ export default function ComposerPet({
   }
 
   function handlePetTap(now: number, downAt: number) {
-    const wokeFromSleep = idleSleeping || lullaby;
     if (idleSleeping) setIdleSleeping(false);
     if (lullaby) setLullaby(false);
     const { burst, action } = advanceTapBurst(tapBurstRef.current, now, downAt);
@@ -621,14 +578,6 @@ export default function ComposerPet({
       return;
     }
     pulseHop(950);
-    showTip(
-      composerPetLine(lineIdxRef.current++, {
-        style: styleRef.current,
-        superFocus: false,
-        effortHigh: effortHighRef.current,
-        idleWoke: wokeFromSleep,
-      }),
-    );
     schedulePendingSingleTap(now);
   }
 
@@ -647,7 +596,6 @@ export default function ComposerPet({
   function triggerPoke() {
     clearPendingTap();
     const now = Date.now();
-    const wokeFromSleep = idleSleeping || lullaby;
     if (idleSleeping) setIdleSleeping(false);
     if (lullaby) setLullaby(false);
     const { tracker, triggeredSuperFocus } = nextPokeState(trackerRef.current, now);
@@ -659,15 +607,6 @@ export default function ComposerPet({
       if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
       focusTimerRef.current = window.setTimeout(() => setSuperFocus(false), PET_SUPER_FOCUS_MS);
     }
-
-    showTip(
-      composerPetLine(lineIdxRef.current++, {
-        style: styleRef.current,
-        superFocus: triggeredSuperFocus,
-        effortHigh: effortHighRef.current,
-        idleWoke: wokeFromSleep,
-      }),
-    );
   }
 
   const keyboardTapping = hasKeyboard && (userKeyActive || (running && !sleeping));
@@ -705,104 +644,117 @@ export default function ComposerPet({
       data-pet-bloomed={sproutBloomed ? "1" : undefined}
       data-pet-tapping={activeTapSide ?? undefined}
       className="ccode-composer-pet"
+      onContextMenu={(e) => {
+        if (yielding) return;
+        if (menuRef.current?.contains(e.target as Node)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearPendingTap();
+        setMenuOpen(true);
+      }}
     >
-      {/* 宠物本体单元（随拖拽水平漫步，携带气泡与已装备的小键盘 / 暖灯） */}
+      {/* 宠物本体单元（随拖拽水平漫步，携带右键菜单与已装备的小键盘 / 暖灯） */}
       <div className="ccode-pet-unit" style={{ transform: `translate3d(${offsetX}px, 0, 0)` }}>
-        {/* 带尖角迷你对话气泡：悬停暂停倒计时，点空白或 Esc 立刻收起 */}
-        {bubble && !yielding && (
+        {/* 仅右键呼出的精简操作菜单，平时互动零弹窗不挡对话 */}
+        {menuOpen && !yielding && (
           <div
-            role="status"
-            className="ccode-pet-bubble"
-            onMouseEnter={() => {
-              bubbleHoverRef.current = true;
-              if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
-            }}
-            onMouseLeave={() => {
-              bubbleHoverRef.current = false;
-              scheduleBubbleClose(1600);
-            }}
+            ref={menuRef}
+            role="menu"
+            aria-label="输入框宠物菜单"
+            data-pet-menu="1"
+            className="ccode-pet-menu"
           >
-            <p className="m-0 text-xs leading-[1.45] text-l1">{bubble}</p>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-hairline/75 pt-1.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen(false);
+                switchStyle();
+              }}
+              className="ccode-pet-menu-item"
+            >
+              <ArrowLeftRight size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>换{style === "cat" ? "小桌机" : "黑猫"}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen(false);
+                cycleProp();
+              }}
+              title={`切换到${habitatPropLabel(nextProp)}`}
+              className="ccode-pet-menu-item"
+            >
+              <Sparkles size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>换摆件</span>
+            </button>
+            {hasKeyboard && (
               <button
                 type="button"
+                role="menuitem"
                 onClick={(e) => {
                   e.stopPropagation();
-                  switchStyle();
+                  setMenuOpen(false);
+                  unequipProp("keyboard");
                 }}
-                className="ccode-pet-action"
+                className="ccode-pet-menu-item"
               >
-                <ArrowLeftRight size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                <span>换{style === "cat" ? "小桌机" : "黑猫"}</span>
+                <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>收键盘</span>
               </button>
+            )}
+            {hasLamp && (
               <button
                 type="button"
+                role="menuitem"
                 onClick={(e) => {
                   e.stopPropagation();
-                  cycleProp();
+                  setMenuOpen(false);
+                  unequipProp("lamp");
                 }}
-                title={`切换到${habitatPropLabel(nextProp)}`}
-                className="ccode-pet-action"
+                className="ccode-pet-menu-item"
               >
-                <Sparkles size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                <span>换摆件</span>
+                <Undo2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>收台灯</span>
               </button>
-              {hasKeyboard && (
+            )}
+            {offsetX !== 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(false);
+                  setOffsetX(0);
+                }}
+                className="ccode-pet-menu-item"
+              >
+                <CornerUpRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>回右角</span>
+              </button>
+            )}
+            {onDisable && (
+              <>
+                <div role="separator" className="ccode-pet-menu-sep" />
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    unequipProp("keyboard");
-                  }}
-                  className="ccode-pet-action"
-                >
-                  <Undo2 size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                  <span>收键盘</span>
-                </button>
-              )}
-              {hasLamp && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    unequipProp("lamp");
-                  }}
-                  className="ccode-pet-action"
-                >
-                  <Undo2 size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                  <span>收台灯</span>
-                </button>
-              )}
-              {offsetX !== 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOffsetX(0);
-                    showTip("回到右角啦", 2200);
-                  }}
-                  className="ccode-pet-action"
-                >
-                  <CornerUpRight size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                  <span>回右角</span>
-                </button>
-              )}
-              {onDisable && (
-                <button
-                  type="button"
+                  role="menuitem"
                   aria-label="隐藏输入框宠物"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setBubble(null);
+                    setMenuOpen(false);
                     onDisable();
                   }}
-                  className="ccode-pet-action is-quiet ml-auto"
+                  className="ccode-pet-menu-item is-quiet"
                 >
-                  <EyeOff size={11.5} strokeWidth={1.75} aria-hidden="true" />
-                  <span>隐藏</span>
+                  <EyeOff size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>隐藏宠物</span>
                 </button>
-              )}
-            </div>
+              </>
+            )}
           </div>
         )}
 
@@ -818,8 +770,8 @@ export default function ComposerPet({
           ref={actorRef}
           role="button"
           tabIndex={yielding ? -1 : 0}
-          aria-label={`输入框栖息宠物：${composerPetLabel(style)}，单击互动，双击换装，按住可沿框散步`}
-          title={`${composerPetLabel(style)} · 单击互动 · 连点 3 下极光共振 · 双击换装 · 拖动散步`}
+          aria-label={`输入框栖息宠物：${composerPetLabel(style)}，单击互动，双击换装，连点 3 下极光共振，按住可沿框散步，右键打开菜单`}
+          title={`${composerPetLabel(style)} · 单击互动 · 双击换装 · 连点 3 下极光共振 · 拖动散步 · 右键菜单`}
           data-pet-style={style}
           data-has-keyboard={hasKeyboard && !draggingDir ? "1" : undefined}
           className={`ccode-pet-actor ${pokeActive ? "is-hopping" : ""} ${draggingDir ? "is-dragging" : ""} ${propDrag?.overPet ? "is-receiving" : ""}`}
@@ -868,7 +820,7 @@ export default function ComposerPet({
             const totalDelta = e.clientX - d.startClientX;
             if (!d.moved && Math.abs(totalDelta) >= PET_DRAG_THRESHOLD_PX) {
               d.moved = true;
-              setBubble(null);
+              setMenuOpen(false);
               clearPendingTap();
               trackerRef.current = resetPokeCombo(trackerRef.current);
             }
@@ -1020,7 +972,7 @@ export default function ComposerPet({
             const dist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
             if (!d.moved && dist >= PET_DRAG_THRESHOLD_PX) {
               d.moved = true;
-              setBubble(null);
+              setMenuOpen(false);
             }
             if (!d.moved) return;
             const rect = actorRef.current?.getBoundingClientRect();

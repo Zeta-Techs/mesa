@@ -84,21 +84,6 @@ export function habitatPropLabel(prop: HabitatProp): string {
   }
 }
 
-export function habitatPropLine(prop: HabitatProp): string {
-  switch (prop) {
-    case "coffee":
-      return "换了杯热咖啡，拖给我喝一口提提神";
-    case "sprout":
-      return "摆出桌角小绿植，拖给我浇浇水看看";
-    case "lamp":
-      return "暖色小台灯亮好啦，拖给我开启伴读模式";
-    case "star":
-      return "星月夜灯已就位，拖给我可以哄我小憩";
-    case "keyboard":
-      return "摆出机械小键盘，拖给我就能陪你敲字";
-  }
-}
-
 export interface RectBox {
   left: number;
   right: number;
@@ -126,12 +111,10 @@ export interface PropDropOutcome {
   forceSleep: boolean;
   /** 是否唤醒打盹中的宠物 */
   wakeUp: boolean;
-  /** 宠物气泡里的俏皮回应 */
-  line: string;
 }
 
-/** 把摆件拖到宠物身上后的互动结算（黑猫与小桌机各有一套贴合气质的台词） */
-export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): PropDropOutcome {
+/** 把摆件拖到宠物身上后的互动结算 */
+export function resolvePropDrop(prop: HabitatProp): PropDropOutcome {
   switch (prop) {
     case "keyboard":
       return {
@@ -139,10 +122,6 @@ export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): Pro
         effect: "keyboard",
         forceSleep: false,
         wakeUp: true,
-        line:
-          style === "bot"
-            ? "机械键盘已接入！你打字或 AI 干活时我都会跟敲"
-            : "小键盘就位！你敲字时我左右爪替你一起拍键",
       };
     case "coffee":
       return {
@@ -150,10 +129,6 @@ export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): Pro
         effect: "coffee",
         forceSleep: false,
         wakeUp: true,
-        line:
-          style === "bot"
-            ? "热咖啡注入完毕，提神状态已开启"
-            : "吨吨喝完热咖啡，黑猫瞬间精神拉满！",
       };
     case "sprout":
       return {
@@ -161,10 +136,6 @@ export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): Pro
         effect: "sprout",
         forceSleep: false,
         wakeUp: true,
-        line:
-          style === "bot"
-            ? "浇水完成，检测到桌角绿植开出一朵小花"
-            : "轻拍了两下叶子，小绿植居然开出小花了！",
       };
     case "lamp":
       return {
@@ -172,10 +143,6 @@ export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): Pro
         effect: "lamp",
         forceSleep: false,
         wakeUp: true,
-        line:
-          style === "bot"
-            ? "暖灯伴读已点亮，陪你专注不犯困"
-            : "暖色台灯摆好啦，今晚不打盹陪你写完",
       };
     case "star":
       return {
@@ -183,10 +150,6 @@ export function resolvePropDrop(prop: HabitatProp, style: ComposerPetStyle): Pro
         effect: "star",
         forceSleep: true,
         wakeUp: false,
-        line:
-          style === "bot"
-            ? "收到星月夜灯，切到安静小憩模式…"
-            : "星月哄睡生效，先蜷成一团眯一小会儿…",
       };
   }
 }
@@ -355,31 +318,4 @@ export function resolveComposerPetPose(input: ComposerPetPoseInput): BuddyPose {
 /** 根据敲击节拍计算当前拍下的是左键区还是右键区（与 CAT_FRAMES/BOT_FRAMES.typing 帧序一致：偶帧右拍、奇帧左拍） */
 export function keyboardTapSide(frame: number): "left" | "right" {
   return Math.abs(Math.trunc(frame)) % 2 === 0 ? "right" : "left";
-}
-
-/** 点戳气泡文案：短小俏皮、贴合科研工作台气息 */
-export function composerPetLine(
-  index: number,
-  opts: {
-    style: ComposerPetStyle;
-    superFocus: boolean;
-    effortHigh: boolean;
-    idleWoke?: boolean;
-  },
-): string {
-  if (opts.superFocus) {
-    return opts.style === "bot"
-      ? "专注光环已拉满，小桌机全速推演中"
-      : "专注光环开启，黑猫陪你一口气写完";
-  }
-  if (opts.idleWoke) {
-    return "嗯，醒了！刚打了个小盹，随时开工";
-  }
-  const pool = [
-    opts.effortHigh ? "已切到高思考档位，复杂问题交给我" : opts.style === "bot" ? "蓝晶就绪，按住可以拖我沿框散步" : "喵～按住我可以沿着输入框散步",
-    "点桌角摆件能换花样，拖给我还能互动哦",
-    "把小键盘拖给我，你打字时我陪你一起敲",
-    "连点三下解锁极光共振，双击我随时换装",
-  ];
-  return pool[((index % pool.length) + pool.length) % pool.length];
 }

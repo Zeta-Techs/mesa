@@ -504,7 +504,6 @@ export function useTeamComposerPet({
       keyBeat={keyBeat}
       running={running}
       awaiting={awaiting}
-      effortHigh={tone === "high" || tone === "extra"}
       effortTone={tone}
       yielding={yielding}
       onDisable={() => {

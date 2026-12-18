@@ -13,10 +13,8 @@ import {
   advanceTapBurst,
   clampPetOffsetX,
   composerPetLabel,
-  composerPetLine,
   composerPetStyleFor,
   habitatPropLabel,
-  habitatPropLine,
   isPointNearPet,
   keyboardTapSide,
   nextHabitatProp,
@@ -139,13 +137,6 @@ test("宠物姿势优先级：拖拽走路 > 点戳开心 > 睡醒招手 > 等�
   assert.equal(resolveComposerPetPose({ ...base, draggingDir: "right" }), "walkRight");
 });
 
-test("气泡文案区分专注光环彩蛋、睡醒与常规轮播", () => {
-  assert.match(composerPetLine(0, { style: "cat", superFocus: true, effortHigh: false }), /专注光环.*黑猫/);
-  assert.match(composerPetLine(0, { style: "bot", superFocus: true, effortHigh: false }), /专注光环.*小桌机/);
-  assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: false, idleWoke: true }), /醒了/);
-  assert.match(composerPetLine(0, { style: "cat", superFocus: false, effortHigh: true }), /高思考档位/);
-});
-
 test("点击桌角摆件按五件顺序轮换且右角磁吸归零", () => {
   assert.equal(nextHabitatProp("coffee"), "sprout");
   assert.equal(nextHabitatProp("sprout"), "lamp");
@@ -154,8 +145,6 @@ test("点击桌角摆件按五件顺序轮换且右角磁吸归零", () => {
   assert.equal(nextHabitatProp("keyboard"), "coffee");
   assert.equal(habitatPropLabel("coffee"), "手冲咖啡");
   assert.equal(habitatPropLabel("keyboard"), "机械小键盘");
-  assert.match(habitatPropLine("lamp"), /台灯/);
-  assert.match(habitatPropLine("keyboard"), /键盘/);
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX), 0);
   assert.equal(snapPetOffsetX(-PET_HOME_SNAP_PX - 1), -PET_HOME_SNAP_PX - 1);
 });
@@ -171,30 +160,27 @@ test("拖拽摆件投放区判定：左侧宽松吸附，右侧卡在桌角摆�
 });
 
 test("五件摆件拖给宠物触发各自专属结算与小键盘跟敲姿态优先级", () => {
-  const kbd = resolvePropDrop("keyboard", "cat");
+  const kbd = resolvePropDrop("keyboard");
   assert.equal(kbd.equip, "keyboard");
+  assert.equal(kbd.effect, "keyboard");
   assert.equal(kbd.wakeUp, true);
-  assert.match(kbd.line, /键盘/);
 
-  const botKbd = resolvePropDrop("keyboard", "bot");
-  assert.equal(botKbd.equip, "keyboard");
-  assert.match(botKbd.line, /键盘/);
-
-  const coffee = resolvePropDrop("coffee", "cat");
+  const coffee = resolvePropDrop("coffee");
   assert.equal(coffee.equip, null);
   assert.equal(coffee.effect, "coffee");
   assert.equal(coffee.wakeUp, true);
 
-  const sprout = resolvePropDrop("sprout", "bot");
+  const sprout = resolvePropDrop("sprout");
   assert.equal(sprout.equip, null);
   assert.equal(sprout.effect, "sprout");
-  assert.match(sprout.line, /花/);
+  assert.equal(sprout.wakeUp, true);
 
-  const lamp = resolvePropDrop("lamp", "cat");
+  const lamp = resolvePropDrop("lamp");
   assert.equal(lamp.equip, "lamp");
+  assert.equal(lamp.effect, "lamp");
   assert.equal(lamp.wakeUp, true);
 
-  const star = resolvePropDrop("star", "cat");
+  const star = resolvePropDrop("star");
   assert.equal(star.equip, null);
   assert.equal(star.forceSleep, true);
   assert.equal(star.wakeUp, false);

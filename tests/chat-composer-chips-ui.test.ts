@@ -2981,19 +2981,43 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
       });
     }
     assert.equal(ui.el.querySelector("[data-composer-pet='1']")?.getAttribute("data-super-focus"), "1", "连点 3 次触发极光共振彩蛋");
-    assert.match(ui.el.querySelector("[data-composer-pet='1']")?.textContent ?? "", /专注光环/);
+    assert.ok(ui.el.querySelector("[data-composer-pet='1'] .ccode-pet-sparkle"), "三连击点亮星光标记");
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "平时点戳与三连击保持简洁，不弹出气泡或菜单窗");
+    assert.equal(ui.el.querySelector(".ccode-pet-bubble"), null, "已移除常态对话气泡窗");
 
-    // 点击桌角像素摆件可即时切换下一件并冒泡
+    // 点击桌角像素摆件可即时切换下一件且不弹任何窗口
     const propBtn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
     const beforeProp = propBtn.getAttribute("data-pet-prop");
     await ui.act(async () => propBtn.click());
     assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), beforeProp);
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "切摆件保持纯像素动作，不弹窗口");
 
-    // 按 Esc 立即收起宠物对话气泡
+    // 右键宠物呼出精简操作菜单，点菜单项生效并自动收起；再次右键后按 Esc 可立即收起
+    await ui.act(async () => {
+      actor.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    const menu = ui.el.querySelector('[data-pet-menu="1"][role="menu"]')!;
+    assert.ok(menu, "右键宠物呼出精简右键菜单");
+    assert.match(menu.textContent ?? "", /换小桌机/);
+    assert.match(menu.textContent ?? "", /换摆件/);
+    assert.match(menu.textContent ?? "", /隐藏宠物/);
+
+    const propBeforeMenu = ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop");
+    const cycleItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+      b.textContent?.includes("换摆件"),
+    )!;
+    await ui.act(async () => cycleItem.click());
+    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), propBeforeMenu, "右键菜单点「换摆件」立即切换");
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "点击右键菜单项后自动关闭菜单");
+
+    await ui.act(async () => {
+      actor.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    assert.ok(ui.el.querySelector("[data-pet-menu='1']"), "再次右键可重新打开菜单");
     await ui.act(async () => {
       window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    assert.equal(ui.el.querySelector(".ccode-pet-bubble"), null);
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "按 Esc 立即收起右键菜单");
 
     // 右下菜单展开时宠物淡退让位
     await ui.render(
