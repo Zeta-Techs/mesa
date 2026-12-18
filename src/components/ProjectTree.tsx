@@ -1985,7 +1985,7 @@ function ProjectTreeBody({
         role="group"
         aria-label={`${name} 的对话`}
         data-rail-chat-group="1"
-        className="ml-3.5 space-y-[3px] border-l border-hairline/55 pb-1 pl-[3px] pt-[3px]"
+        className="ml-3.5 space-y-[3px] pb-1 pl-1 pt-[3px]"
       >
         {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (

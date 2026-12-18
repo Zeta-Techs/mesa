@@ -408,16 +408,18 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     const head = chevron.parentElement!;
     assert.equal(head.children[0], chevron, "图标在名字前面");
     const chatRow = view.button("镁硫电池第5篇精读");
-    assert.match(chatRow.className, /(?:^|\s)pl-2(?:\s|$)/, "对话按钮使用 pl-2，与父级项目/随手聊标题精确左对齐（14+1+3+8=26px）");
+    assert.match(chatRow.className, /(?:^|\s)pl-2(?:\s|$)/, "对话按钮使用 pl-2，与父级项目/随手聊标题精确左对齐（14+4+8=26px）");
     const reviewGroup = view.chatGroup("综述流程测试")!;
     assert.equal(reviewGroup.getAttribute("data-rail-chat-group"), "1", "项目子对话组挂缩进标记");
-    assert.match(reviewGroup.className, /\bml-3\.5\b/, "项目子对话引导线对准父级图标中心");
-    assert.match(reviewGroup.className, /(?:^|\s)pl-\[3px\](?:\s|$)/, "项目子对话组留 3px 呼吸距，文字起笔与父标题 26px 齐平");
+    assert.match(reviewGroup.className, /\bml-3\.5\b/, "项目子对话组保持统一缩进");
+    assert.match(reviewGroup.className, /(?:^|\s)pl-1(?:\s|$)/, "项目子对话组用 pl-1 补齐无竖线后的 26px 左对齐");
+    assert.doesNotMatch(reviewGroup.className, /\bborder-l\b/, "项目子对话组左侧不画竖线");
     await view.act(async () => view.button("展开「随手聊」的对话").click());
     const scratchGroup = view.chatGroup("随手聊")!;
     assert.equal(scratchGroup.getAttribute("data-rail-chat-group"), "1", "随手聊子对话组同步挂缩进标记");
     assert.match(scratchGroup.className, /\bml-3\.5\b/, "随手聊子对话与项目子对话保持一致缩进");
-    assert.match(scratchGroup.className, /(?:^|\s)pl-\[3px\](?:\s|$)/, "随手聊子对话文字起笔与父标题 26px 齐平");
+    assert.match(scratchGroup.className, /(?:^|\s)pl-1(?:\s|$)/, "随手聊子对话文字起笔与父标题 26px 齐平");
+    assert.doesNotMatch(scratchGroup.className, /\bborder-l\b/, "随手聊子对话组左侧不画竖线");
     assert.ok(view.button("Ccode").querySelector(".ccode-rail-text.font-medium"), "课题名与对话同字号（13px）、加粗分层");
     assert.ok(view.button("Ccode").classList.contains("text-l2"), "课题名用 l2，保证对照 Claude 客户端时读得清");
     // 名字右边的空白也能开合（2026-10-24 用户：点那里没反应）；点名字也只开合（附录 B）
