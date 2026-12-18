@@ -662,7 +662,7 @@ function RailLauncher({
   onOpenHelpUrl,
 }: {
   collapsed: boolean;
-  /** 侧栏展开且右侧有额度圆环时并排为单行：与圆环等宽等高（上 28px 圆钮 + 下「设置」小字） */
+  /** 侧栏展开且右侧有额度圆环时并排为单行：左侧横排「⚙ 设置」+ 右侧各家用量圆环 */
   compact?: boolean;
   page: string;
   appVersion: string | null;
@@ -785,28 +785,24 @@ function RailLauncher({
           aria-label={launcherTip}
           title={launcherTip}
           onClick={onToggle}
-          className={`group/gear flex w-9 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+          className={`group/gear flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
             open || activeToolItem
               ? "ccode-popover-row-active text-l1"
               : "text-l2 hover:bg-hover hover:text-l1"
           }`}
         >
-          <span className="relative flex size-7 items-center justify-center rounded-full bg-l1/[0.06] transition-colors group-hover/gear:bg-l1/[0.1]">
+          <span className="relative flex shrink-0 items-center justify-center">
             <NAV_ICONS.settings
               size={15}
-              strokeWidth={1.65}
+              strokeWidth={1.6}
               aria-hidden="true"
-              className={
-                open || activeToolItem
-                  ? "text-l1"
-                  : "text-l2 group-hover/gear:text-l1"
-              }
+              className={open || activeToolItem ? "text-l1" : "text-l2 group-hover/gear:text-l1"}
             />
             {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
                 data-rail-update-dot
-                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
+                className={`absolute -right-1 -top-1 size-1.5 rounded-full ${
                   appUpdateVersion
                     ? installing
                       ? "bg-cta animate-pulse motion-reduce:animate-none"
@@ -817,14 +813,14 @@ function RailLauncher({
             )}
           </span>
           <span
-            className={`max-w-full truncate text-micro leading-none ${
+            className={`truncate font-medium leading-none ${
               appUpdateVersion
                 ? installing
-                  ? "font-medium text-cta-pill-text"
-                  : "font-medium text-ok-text"
+                  ? "text-cta-pill-text"
+                  : "text-ok-text"
                 : open || activeToolItem
-                  ? "font-medium text-l1"
-                  : "text-l3 group-hover/gear:text-l1"
+                  ? "text-l1"
+                  : "text-l2 group-hover/gear:text-l1"
             }`}
           >
             {appUpdateVersion ? (installing ? "更新中" : "有新版") : "设置"}
