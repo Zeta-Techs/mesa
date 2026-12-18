@@ -2701,6 +2701,12 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    pub(crate) fn set_acp_mcp_servers(&mut self, servers: Value) {
+        if let Some(ref mut acp_prep) = self.acp {
+            acp_prep.mcp_servers = servers;
+        }
+    }
+
     /// 这个标签用程序状态（OSC 7501）当旁路（或 agy 的 hooks 旁路靠 OSC 7501 补 Blocked 审批）：
     /// PTY 读线程要答探询、把报告交给 `program_status_report`
     pub(crate) fn program_status(&self) -> bool {
@@ -4347,6 +4353,7 @@ pub(crate) fn close_for_pty_handle(pty_id: &str) -> (Option<u32>, Option<std::th
 /// 收旁路；返回接管的 sidecar PID 与收尾线程（先优雅终止进程树再删旁路目录与 PID 文件，
 /// 应用退出时等它收完防止 macOS/Windows 残留）
 fn close_channel(pty_id: &str) -> (Option<u32>, Option<std::thread::JoinHandle<()>>) {
+    crate::main_chat_actions::cleanup_mcp_lease_for_pty(pty_id);
     let Some(ch) = registry().lock().ok().and_then(|mut r| r.remove(pty_id)) else {
         return (None, None);
     };
@@ -5629,6 +5636,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                 cb(crate::project_assistant::StreamUpdate {
                                     text: Some(crate::sessions::redact_sensitive_text_with(&live_text, &secrets)),
                                     step: None,
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                 });
                             }
                         }
@@ -5646,6 +5655,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                 cb(crate::project_assistant::StreamUpdate {
                                     text: Some(String::new()),
                                     step: None,
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                 });
                             }
                         }
@@ -5670,6 +5681,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                     cb(crate::project_assistant::StreamUpdate {
                                         text: None,
                                         step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                     });
                                 }
                             }
@@ -5696,6 +5709,8 @@ pub(crate) fn codex_ephemeral_fork_ask(
                                     cb(crate::project_assistant::StreamUpdate {
                                         text: None,
                                         step: Some(crate::sessions::redact_sensitive_text_with(&step, &secrets)),
+                                    thinking_tokens: None,
+                                    rate_limit: None,
                                     });
                                 }
                             }

@@ -10,6 +10,12 @@ import {
   nextPreviewVersion,
   type AppUpdateInstallPhase,
 } from "./app-update";
+import {
+  buildPostponedUpdateState,
+  countPersistedQueuedMessages,
+  evaluatePreInstallRecheck,
+  type PostponedUpdateState,
+} from "./offline-handoff-update-guard";
 import { useAppStore } from "./store";
 
 /**
@@ -28,7 +34,14 @@ interface AppUpdateInstallSnapshot {
   phase: AppUpdateInstallPhase | null;
   progress: UpdateInstallProgress | null;
   error: string | null;
+  postponed: PostponedUpdateState;
 }
+
+const NO_POSTPONE: PostponedUpdateState = {
+  postponed: false,
+  reason: null,
+  remindAtMs: null,
+};
 
 // 多个入口共享同一份安装状态；模块级闸防同一进程里重复下载
 let installInFlight = false;
@@ -37,6 +50,7 @@ let snapshot: AppUpdateInstallSnapshot = {
   phase: null,
   progress: null,
   error: null,
+  postponed: NO_POSTPONE,
 };
 const listeners = new Set<() => void>();
 
@@ -101,7 +115,7 @@ function createDevPreviewUpdate(currentVersion: string): Update {
 
 /** 仅开发版可用：开关「发现新版本」完整预览（点亮左下角 Mesa 入口、弹出菜单、顶栏与弹窗） */
 export async function setDevUpdatePreview(on: boolean): Promise<void> {
-  if (!import.meta.env.DEV) return;
+  if (!import.meta.env?.DEV) return;
   if (!on) {
     stopDevPreviewTimer();
     installInFlight = false;
@@ -132,6 +146,7 @@ function runDevPreviewInstall() {
     phase: "downloading",
     progress: { downloaded: 0, total: null },
     error: null,
+    postponed: NO_POSTPONE,
   });
   const tick = () => {
     const t = performance.now() - t0;
@@ -172,11 +187,17 @@ function runDevPreviewInstall() {
 export async function startAppUpdateInstall(): Promise<void> {
   const update = useAppStore.getState().appUpdate;
   if (!update || snapshot.installing || installInFlight) return;
-  if (import.meta.env.DEV && isDevPreviewUpdate(update)) {
+  if (import.meta.env?.DEV && isDevPreviewUpdate(update)) {
     runDevPreviewInstall();
     return;
   }
+  installInFlight = true;
   try {
+    const hostJobBlock = await invoke<string | null>("host_job_update_block_reason");
+    if (hostJobBlock) {
+      setSnapshot({ installing: false, phase: null, progress: null, error: hostJobBlock });
+      return;
+    }
     const active = await invoke<{ agent: string; taskRef: string | null }[]>(
       "active_background_runs",
     );
@@ -190,8 +211,11 @@ export async function startAppUpdateInstall(): Promise<void> {
       );
       if (!ok) return;
     }
-  } catch {
-    // 查询失败不拦更新：用户主动点的安装，别因诊断性查询挂掉主流程
+  } catch (e) {
+    setSnapshot({ installing: false, phase: null, progress: null, error: "无法核对更新阻断状态：" + String(e) });
+    return;
+  } finally {
+    installInFlight = false;
   }
   installInFlight = true;
   setSnapshot({
@@ -199,6 +223,7 @@ export async function startAppUpdateInstall(): Promise<void> {
     phase: "downloading",
     progress: { downloaded: 0, total: null },
     error: null,
+    postponed: NO_POSTPONE,
   });
   let stopped = false;
   let downloaded = 0;
@@ -224,6 +249,45 @@ export async function startAppUpdateInstall(): Promise<void> {
         paint(true);
       }
     });
+    // R38：下载完成后、执行不可逆退出与安装前，第二次核对托管长作业、活动运行、待发队列与未保存文件
+    const postDownloadHostJobBlock = await invoke<string | null>("host_job_update_block_reason");
+    const postDownloadRuns = await invoke<{ agent: string; taskRef: string | null }[]>(
+      "active_background_runs",
+    );
+    const unsavedEditors =
+      typeof document !== "undefined"
+        ? document.querySelectorAll('[data-unsaved-editor="true"]').length
+        : 0;
+    const recheck = evaluatePreInstallRecheck({
+      hostJobBlockReason: postDownloadHostJobBlock,
+      activeBackgroundRuns: postDownloadRuns,
+      queuedMessageCount: countPersistedQueuedMessages(),
+      unsavedFileCount: unsavedEditors,
+    });
+    if (recheck.hardPostponedByHostJob) {
+      setSnapshot({
+        installing: false,
+        phase: null,
+        error: null,
+        postponed: buildPostponedUpdateState(recheck.summary),
+      });
+      return;
+    }
+    if (recheck.needsUserConfirmOrPostpone) {
+      const proceed = await confirmDialog(
+        `${recheck.summary}。\n\n安装将重启 Mesa，可选择「稍后提醒」保留当前任务现场。确定仍要立即安装？`,
+        { danger: true, confirmText: "立即安装", cancelText: "稍后提醒", focusCancel: true },
+      );
+      if (!proceed) {
+        setSnapshot({
+          installing: false,
+          phase: null,
+          error: null,
+          postponed: buildPostponedUpdateState(recheck.summary),
+        });
+        return;
+      }
+    }
     setSnapshot({ phase: "installing" });
     // 下完再做退出收尾：更新后的重启与 Windows 安装包都绕过正常退出那一套（lib.rs prepare_app_exit）。
     // 各标签先存一版回放，给落盘留出与关窗链路相同的时间，再让后端停终端、后台任务和聊天旁路服务
@@ -232,7 +296,12 @@ export async function startAppUpdateInstall(): Promise<void> {
     await invoke("prepare_app_exit");
     stopped = true;
     // Windows 上 install 拉起安装包后进程就退出，走不到 relaunch
-    await update.install();
+    try {
+      await update.install();
+    } catch (error) {
+      await invoke("host_job_finish_update");
+      throw error;
+    }
     setSnapshot({ phase: "restarting" });
     // 重启是先起新进程再退旧进程：先放掉单实例锁，否则新进程以为已有 Mesa 在开、自己退出
     await invoke("release_single_instance");
@@ -256,7 +325,15 @@ export function getAppUpdateInstallError(): string | null {
   return snapshot.error;
 }
 
+export function postponeAppUpdateInstall(reason = "已延后安装，稍后提醒"): void {
+  if (snapshot.installing && snapshot.phase !== "downloading") return;
+  setSnapshot({
+    postponed: buildPostponedUpdateState(reason),
+    error: null,
+  });
+}
+
 export function useAppUpdateInstall() {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return { ...snap, install: startAppUpdateInstall };
+  return { ...snap, install: startAppUpdateInstall, postpone: postponeAppUpdateInstall };
 }

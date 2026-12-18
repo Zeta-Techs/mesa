@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Folder, GitBranch, MessageSquarePlus, X } from "lucide-react";
+import { Folder, GitBranch } from "lucide-react";
 import type { GitSummary } from "./GitPanel";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { formatReviewAnnotations, splitPlanSections, type ReviewAnnotation } from "../inline-review";
-import { createImeLock } from "../ime-guard";
+import NativePlanReadyCard from "./NativePlanReadyCard";
 import ChatSearch from "./ChatSearch";
 import { ChatOutlineRailHost, useOutlineMarks, type ChatOutlineHostHandle } from "./ChatOutlineButton";
 import { useChatCompare } from "./ChatComparePane";
@@ -18,6 +17,7 @@ import { locateChatQuote, messageIdentity, type ChatQuote } from "../chat-naviga
 import type { ImageStageMode } from "../chat-image";
 import { useChatImageGen } from "./ChatImageGen";
 import { useChatAside } from "./ChatAsideCard";
+import type { AsideAskSeedRequest, AsideSourceProvenance } from "../aside-fork-relay";
 import type { AsidePaneSummary, AsidePromotePayload } from "../chat-aside";
 import {
   extractLastUserPrompt,
@@ -26,8 +26,11 @@ import {
 } from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { goStartDiscussedStep } from "../discuss-step-start";
-import { relayChipText, type RelayTarget } from "../chat-relay";
+import { relayChipText, stripMesaStatePrompt, type RelayTarget } from "../chat-relay";
+import type { ProjectHandoffRequestDto } from "../main-chat-handoff";
+import MainChatHandoffPanel, { type HandoffLiveSelection } from "./MainChatHandoffPanel";
 import ChatComposer, { useFlashOnSeq, type ComposerNotice, type ComposerSeed } from "./ChatComposer";
+import { useChatComposerRecipient } from "./ComposerRecipientBar";
 import { coldCacheAt, coldCacheHint, idleLabel, lastMessageAt } from "../prompt-cache";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
 import ContextRing, { contextFmtTokens } from "./ContextRing";
@@ -83,8 +86,8 @@ import type {
   SkillDto,
 } from "../types";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
-import { draftKeyFor } from "../composer-drafts";
 import { abbrevHome, pathWithin, samePath } from "../path-utils";
+import { canHandleDragDrop } from "../drag-drop-arbitration";
 import { dropHitsRect } from "../terminal-input";
 import {
   approvalExtraHint,
@@ -141,11 +144,11 @@ import {
 } from "../chat-channel";
 import { supportsMesaQueue, supportsMesaQueueSteer, type AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
-import CheckpointRewindDialog from "./CheckpointRewindDialog";
+import CheckpointRewindDialog, { useCheckpointRewind } from "./CheckpointRewindDialog";
 import {
-  formatRestoreSummary,
   type CheckpointEntry,
   type CheckpointPreview,
+  type CheckpointRestoreOptions,
   type CheckpointRestoreResult,
 } from "../turn-checkpoints";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
@@ -195,6 +198,7 @@ export default function ChatSurface({
   relay = null,
   onRelayPick,
   onRelayLoad,
+  onRelayConfirm,
   recordPending = false,
   onPickLaunch,
   onRestore,
@@ -263,6 +267,7 @@ export default function ChatSurface({
   onOpenGit,
   onEmptySlideChange,
   tabId = null,
+  reuseKey = null,
   sessionId = null,
   sessionFile = null,
   asideSlot = null,
@@ -274,6 +279,7 @@ export default function ChatSurface({
   onAsideRequestClose,
   onAsideStateChange,
   onAsidePromoteToMain,
+  onAsideJumpToSource,
   compareSlot = null,
   onCompareRequestOpen,
   onCompareCountChange,
@@ -333,6 +339,10 @@ export default function ChatSurface({
   relay?: RelayPickState | null;
   onRelayPick?: (target: RelayTarget | null) => void;
   onRelayLoad?: () => void;
+  onRelayConfirm?: (
+    message: string,
+    projectHandoff?: ProjectHandoffRequestDto | null,
+  ) => Promise<{ error: string | null }>;
   /** 接一段旧对话的标签刚开、状态还没报上来：记录在路上，不画空态 */
   recordPending?: boolean;
   onPickLaunch?: {
@@ -343,7 +353,8 @@ export default function ChatSurface({
     permission: (
       permission: "discuss" | "write_tree",
       mode?: NativePermissionMode | null,
-    ) => void;
+      chosen?: "discuss" | NativePermissionMode,
+    ) => void | boolean | Promise<boolean>;
     /** 「最近用过」的一套搭配：Agent + 连接 + 模型 + 思考档一起换 */
     combo?: (combo: LaunchCombo) => void;
   };
@@ -400,7 +411,7 @@ export default function ChatSurface({
   /** 运行中换权限：停下 Agent、带新权限接回原会话（标签动作 restartWithPermission） */
   onRestartPermission?: () => void;
   /** 会话里直接换权限（Kimi / Codex / Qwen，不重开）：发这家的换档命令，返回 false 表示切换失败 */
-  onInlinePermission?: (tier: "ask" | "auto" | "full") => Promise<boolean> | void;
+  onInlinePermission?: (tier: "ask" | "auto" | "full", adjudicated?: boolean) => Promise<boolean> | void;
   /** 斜杠面板上半组「Mesa」操作（新对话、压缩、分叉、看改动、导出、打开终端） */
   mesaCommands?: MesaCommand[];
   /** 外部送进来的一段话、引用或要标注的图（终端/右栏选中文字或图片）：edit/annotate 打开看图标注台；quote 挂到上方引用条；send=true 直接发 */
@@ -408,6 +419,7 @@ export default function ChatSurface({
     text: string;
     send: boolean;
     token: number;
+    paths?: readonly string[];
     edit?: string;
     annotate?: string;
     quote?: ChatQuote;
@@ -454,7 +466,10 @@ export default function ChatSurface({
   checkpoints?: readonly CheckpointEntry[] | null;
   /** 可选自定义预览/回退注入（未传时直调 Tauri checkpoint_preview / checkpoint_restore） */
   onPreviewCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointPreview>;
-  onRestoreCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointRestoreResult>;
+  onRestoreCheckpoint?: (
+    cp: CheckpointEntry,
+    options?: CheckpointRestoreOptions,
+  ) => Promise<CheckpointRestoreResult>;
   /** 终端里「在等你」的那一块（terminal-wait.ts waitScreenOf）；noInputBox = 这家有画面布局表且屏上没有它的输入框 */
   waitScreen?: (WaitScreen & { noInputBox: boolean }) | null;
   /** 通用卡上的按键：照这家的口径写进终端（标签动作 pressWaitKey） */
@@ -488,6 +503,8 @@ export default function ChatSurface({
   onEmptySlideChange?: (sliding: boolean) => void;
   /** 这个标签（出图模式按它记这个对话选的出图模型、认出图工具的调用） */
   tabId?: string | null;
+  /** 标签复用键（识别 `project-main:` 主对话与普通子会话，不在普通子会话误插科研设定卡） */
+  reuseKey?: string | null;
   /** 已关联的会话：标签从侧栏重开时按它找回这个对话选过的出图模型，以及侧边提问上下文 */
   sessionId?: string | null;
   /** 已关联的会话文件路径：聊天页「问它一句」直读原记录，免等扫描缓存 */
@@ -500,8 +517,8 @@ export default function ChatSurface({
   asideEmbedded?: boolean;
   /** 嵌入模式下统一右栏当前是否处于「侧边对话」页签 */
   asideEmbeddedOpen?: boolean;
-  /** 外部发往侧边对话的提问请求（如从辅助终端选区「问侧边对话」） */
-  asideAskRequest?: { text: string; seq: number } | null;
+  /** 外部发往侧边对话的提问或带来源选段预填请求 */
+  asideAskRequest?: AsideAskSeedRequest | null;
   /** 侧边对话主动打开（如 /btw）时通知统一右栏打开并切到「侧边对话」 */
   onAsideRequestOpen?: () => void;
   /** 侧边对话主动收起（如 Esc）时通知统一右栏 */
@@ -510,6 +527,8 @@ export default function ChatSurface({
   onAsideStateChange?: (summary: AsidePaneSummary) => void;
   /** 将侧边对话升级为新的独立主对话标签（填入新标签输入框，不自动发送） */
   onAsidePromoteToMain?: (payload: AsidePromotePayload) => void;
+  /** 侧聊来源条点「回原文」跳回对应 PDF 页码或文件 */
+  onAsideJumpToSource?: (source: AsideSourceProvenance) => void;
   /** 统一右栏「对照」页签的 portal 宿主 */
   compareSlot?: HTMLElement | null;
   /** 点「放到右侧对照」时通知统一右栏打开并切到「对照」页签 */
@@ -546,58 +565,6 @@ export default function ChatSurface({
   const outlineHostRef = useRef<ChatOutlineHostHandle | null>(null);
   const [stuckWaiting, setStuckWaiting] = useState(false);
   const [seedInsert, setSeedInsert] = useState<string | ComposerSeed | null>(null);
-  // 回合检查点回退确认弹层与结果提示
-  const [rewindModal, setRewindModal] = useState<{
-    checkpoint: CheckpointEntry;
-    userText: string;
-    loading: boolean;
-    preview: CheckpointPreview | null;
-    error: string | null;
-    restoring: boolean;
-    restoreToComposer: boolean;
-  } | null>(null);
-  const [rewindNotice, setRewindNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!rewindNotice) return;
-    const t = window.setTimeout(() => setRewindNotice(null), 5000);
-    return () => window.clearTimeout(t);
-  }, [rewindNotice]);
-
-  const openRewindDialog = useCallback(
-    (checkpoint: CheckpointEntry, userText: string) => {
-      setRewindModal({
-        checkpoint,
-        userText,
-        loading: true,
-        preview: null,
-        error: null,
-        restoring: false,
-        restoreToComposer: true,
-      });
-      const loader = onPreviewCheckpoint
-        ? onPreviewCheckpoint(checkpoint)
-        : invoke<CheckpointPreview>("checkpoint_preview", {
-            sessionKey: checkpoint.sessionKey,
-            checkpointId: checkpoint.id,
-          });
-      void loader
-        .then((preview) => {
-          setRewindModal((cur) =>
-            cur && cur.checkpoint.id === checkpoint.id
-              ? { ...cur, loading: false, preview, error: null }
-              : cur,
-          );
-        })
-        .catch((err) => {
-          setRewindModal((cur) =>
-            cur && cur.checkpoint.id === checkpoint.id
-              ? { ...cur, loading: false, error: `无法预览检查点差异：${String(err)}` }
-              : cur,
-          );
-        });
-    },
-    [onPreviewCheckpoint],
-  );
 
   // 输入框当前的字（不进 state，打字不重画）：空态「请几家研讨」带过去当问题
   const draftTextRef = useRef("");
@@ -834,11 +801,11 @@ export default function ChatSurface({
       };
       const p = event.payload;
       if (p.type === "enter" || p.type === "over") {
-        if (!cancelled) setDropHover(hits(p.position));
+        if (!cancelled) setDropHover(canHandleDragDrop(p.position) && hits(p.position));
         return;
       }
       if (!cancelled) setDropHover(false);
-      if (p.type !== "drop" || !hits(p.position)) return;
+      if (p.type !== "drop" || !canHandleDragDrop(p.position) || !hits(p.position)) return;
       const paths = p.paths.filter((x) => x.length > 0);
       if (paths.length === 0) return;
       // 拖进来的成附件卡（同「+ → 文件或图片」，图片和 PDF 带缩略图），发送时一行一个路径
@@ -1371,31 +1338,29 @@ export default function ChatSurface({
                     description: "日常操作自动放行，有风险才问你",
                     primary: true,
                     receipt: "已开工，日常操作自动放行",
-                    onClick: () => {
-                      void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return;
+                    onClick: () =>
+                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
+                        if (ok === false) return false;
                         onPlanLeft?.("auto");
                         onInlinePermission?.("auto");
-                      });
-                    },
+                        return true;
+                      }),
                   },
                   {
                     label: "按方案开工（每次问我）",
                     description: "改文件、跑命令前都先问你",
                     primary: false,
                     receipt: "已开工，改文件、跑命令前会先问你",
-                    onClick: () => {
-                      void Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return;
+                    onClick: () =>
+                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
+                        if (ok === false) return false;
                         onPlanLeft?.("ask");
-                      });
-                    },
+                        return true;
+                      }),
                   },
                 ],
             others: [],
-            onRevise: (feedback: string) => {
-              void onChannelReply?.(nativePlanId, "deny", undefined, feedback);
-            },
+            onRevise: (feedback: string) => onChannelReply?.(nativePlanId, "deny", undefined, feedback),
             reviseReceipt: "已把意见交回去，它在改方案",
           },
         }
@@ -1432,7 +1397,7 @@ export default function ChatSurface({
           risk: channelRisk.notes,
           lockOnReply: true,
           onReplyText: denyWithText
-            ? (text: string) => void onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
+            ? (text: string) => onChannelReply?.(channelApproval.requestId!, "deny", undefined, text)
             : null,
           options: channelChoices.map((c) => ({
             label: c.label,
@@ -1632,25 +1597,41 @@ export default function ChatSurface({
   }, [decisionKey, scrollController]);
 
   async function sendFromComposer(text: string): Promise<string | null> {
+    if (recipient.isTaskTarget) return recipient.sendToTask(text);
     if (quotaResume) setQuotaResume(null);
     // 方案确认开着时（终端菜单或原生模式 ExitPlanMode），输入框里写的是对方案的意见：
     // 走方案卡的改方案出口，不让回车误触发「开工」或把意见当普通消息绕过审批
     if (decision?.plan?.onRevise) {
       const t = planFeedbackText(text);
       if (!t) return "写下要改哪里";
-      decision.plan.onRevise(t);
+      try {
+        const ok = await Promise.resolve(decision.plan.onRevise(t));
+        if (ok === false) return "未能把方案修改意见送到，原内容已保留，请核对后重发";
+      } catch (err) {
+        return `未能把方案修改意见送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 原生 Claude 审批开着时，输入框里写的话 = 带着这句拒绝（它照着换做法），不当新消息绕过这一问
     if (decision?.onReplyText) {
-      decision.onReplyText(text);
+      try {
+        const ok = await Promise.resolve(decision.onReplyText(text));
+        if (ok === false) return "未能把拒绝说明送到，原内容已保留，请核对后重发";
+      } catch (err) {
+        return `未能把拒绝说明送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 卡片上的选项带序号时，输入框里只打一个序号 = 选那一项（2026-10-28 用户截图：连接出错卡上想选第 1 项，打了「1」「2」
     // 却当成消息发给了一条钥匙已被拒的连接）。序号超出范围、或带别的字，照旧当回复发出
     const picked = decision && decisionShowsNumbers(decision) ? /^\s*([1-9])\s*$/.exec(text) : null;
     if (picked && decision!.options[Number(picked[1]) - 1]) {
-      decision!.options[Number(picked[1]) - 1].onClick();
+      try {
+        const ok = await Promise.resolve(decision!.options[Number(picked[1]) - 1].onClick());
+        if (ok === false) return "未能送到，请核对后重试";
+      } catch (err) {
+        return `未能送到：${err instanceof Error ? err.message : String(err)}`;
+      }
       return null;
     }
     // 提问表单开着时（终端读屏或原生模式 AskUserQuestion / Codex requestUserInput），输入框里写的就是当前题的自由回答；
@@ -1693,7 +1674,15 @@ export default function ChatSurface({
     // 自己发一句 = 要看接下来的回复：不管刚才翻到哪里都回到底部、接着跟（同各家聊天应用；2026-10-28 用户：
     // 发第一条之后画面停在上面，还得手拖下来看回复）
     scrollBottom();
-    return onSend(text);
+    const outgoing = await recipient.prepareMainSendText(text);
+    if (handoffSelRef.current.active && onRelayConfirm) {
+      if (handoffSelRef.current.loading || !handoffSelRef.current.request) {
+        return "正在读取项目交接清单，请核对勾选项后再发送";
+      }
+      const res = await onRelayConfirm(outgoing, handoffSelRef.current.request);
+      return res.error;
+    }
+    return onSend(outgoing);
   }
   sendFromComposerRef.current = sendFromComposer;
 
@@ -1729,10 +1718,15 @@ export default function ChatSurface({
   const externalToken = externalInsert?.token ?? null;
   useEffect(() => {
     if (!externalInsert) return;
-    if (externalInsert.edit || externalInsert.annotate || externalInsert.quote) {
+    if (
+      externalInsert.edit ||
+      externalInsert.annotate ||
+      externalInsert.quote ||
+      (externalInsert.paths && externalInsert.paths.length > 0)
+    ) {
       setSeedInsert({
         text: externalInsert.text,
-        paths: [],
+        paths: externalInsert.paths ? [...externalInsert.paths] : [],
         ...(externalInsert.edit ? { edit: externalInsert.edit } : {}),
         ...(externalInsert.annotate ? { annotate: externalInsert.annotate } : {}),
         ...(externalInsert.quote ? { quote: externalInsert.quote } : {}),
@@ -1754,39 +1748,25 @@ export default function ChatSurface({
     attention,
   });
   const imageMissNotice = imageGen.missedNotice((said) => setSeedInsert({ text: said, paths: [] }));
-  async function confirmRewind() {
-    if (!rewindModal || rewindModal.loading || rewindModal.restoring) return;
-    const { checkpoint, userText, preview, restoreToComposer } = rewindModal;
-    const hasFileDiff = !preview || preview.files.length > 0;
-    if (hasFileDiff && generating) return;
-    setRewindModal((cur) => (cur ? { ...cur, restoring: true, error: null } : null));
-    try {
-      let summary = "";
-      if (hasFileDiff) {
-        const res = onRestoreCheckpoint
-          ? await onRestoreCheckpoint(checkpoint)
-          : await invoke<CheckpointRestoreResult>("checkpoint_restore", {
-              sessionKey: checkpoint.sessionKey,
-              checkpointId: checkpoint.id,
-            });
-        summary = formatRestoreSummary(res);
-      }
-      if (restoreToComposer && userText) {
-        const gen = splitImageGenDirective(userText);
-        if (gen) imageGen.composer.setOn(true);
-        const text = gen ? gen.said : userText;
-        const split = splitImagePaths(text);
-        const docs = splitDocPaths(split.text);
-        setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
-      }
-      setRewindModal(null);
-      if (summary) setRewindNotice(summary);
-    } catch (err) {
-      setRewindModal((cur) =>
-        cur ? { ...cur, restoring: false, error: `回退工作区文件失败：${String(err)}` } : null,
-      );
-    }
-  }
+  const rewind = useCheckpointRewind({
+    generating,
+    onPreviewCheckpoint,
+    onRestoreCheckpoint,
+    onRestoreTextToComposer: (userText) => {
+      const withoutState = stripMesaStatePrompt(userText);
+      const gen = splitImageGenDirective(withoutState);
+      if (gen) imageGen.composer.setOn(true);
+      const text = gen ? gen.said : withoutState;
+      const split = splitImagePaths(text);
+      const docs = splitDocPaths(split.text);
+      setSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
+    },
+  });
+  const openRewindDialog = rewind.openDialog;
+  const rewindNotice = rewind.notice;
+  const setRewindNotice = (v: string | null) => {
+    if (v === null) rewind.clearNotice();
+  };
   // 侧边「问它一句（不打断）」（ChatAsideCard.tsx）：不打断主对话、不覆盖主框草稿、支持 10 家 Agent 与卡内连续追问
   const asideProfileId = runtime?.status?.profileId ?? launchPick?.profileId ?? null;
   const asideModel =
@@ -1812,11 +1792,13 @@ export default function ChatSurface({
     embedded: asideEmbedded,
     embeddedOpen: asideEmbeddedOpen,
     askRequest: asideAskRequest,
+    annotationScope: tabId ?? sessionId ?? null,
     onRequestOpen: onAsideRequestOpen,
     onRequestClose: onAsideRequestClose,
     onSummaryChange: onAsideStateChange,
     onInsertToMain: insertAsideToMain,
     onPromoteToMain: onAsidePromoteToMain,
+    onJumpToSource: onAsideJumpToSource,
     onReturnFocus: focusMainComposer,
   });
   const jumpToOutlineTurn = useCallback(
@@ -1894,6 +1876,7 @@ export default function ChatSurface({
       ? effectivePermissionTier(launchPick.permission, launchPick.permissionMode, launchPick.permissionNote)
       : null;
   const composerTone = permTier === "full" ? "full" : permTier === "discuss" || readOnly ? "discuss" : null;
+  const recipient = useChatComposerRecipient({ tabId, sessionId, reuseKey, cwd, permTier, readOnly, onRequestFocus: focusMainComposer });
   // 权限字平时灰；人亲手切到完全访问时与输入框上沿细线同一下亮 caution（2026-10-23 用户）。
   // 只认人换档：切换对话、刚打开时档位读进来都不亮（2026-10-25 用户：每切一段对话都亮很难看）
   const [fullPickSeq, setFullPickSeq] = useState(0);
@@ -1904,17 +1887,18 @@ export default function ChatSurface({
     clearPreview: clearComposerMeter,
   } = useComposerMeterPreview();
   const pickPermission = onPickLaunch
-    ? (
+    ? async (
         permission: "discuss" | "write_tree",
         mode?: NativePermissionMode | null,
         chosen?: "discuss" | NativePermissionMode,
       ) => {
-        onPickLaunch.permission(permission, mode);
+        if (await onPickLaunch.permission(permission, mode, chosen) === false) return false;
         // 人亲手选的档按连接记：完全访问记下，之后这条连接开的对话默认完全访问；换成别的档（含会话内切回无启动参数的请求批准）就忘掉
         if (launchPick && launchPick.rememberPermission) {
           rememberChatPermission(launchPick.profileId, permission, chosen === "discuss" ? null : (chosen ?? mode));
         }
         if (permission === "write_tree" && mode === "full" && permTier !== "full") setFullPickSeq((n) => n + 1);
+        return true;
       }
     : undefined;
   // ⇧Tab 轮换权限：只在开聊前（开聊后换档要重开，留给菜单里那条确认）
@@ -1983,15 +1967,28 @@ export default function ChatSurface({
   relayPickRef.current = onRelayPick;
   const relayLoad = useCallback(() => relayLoadRef.current?.(), []);
   const relayPickStable = useCallback((t: RelayTarget | null) => relayPickRef.current?.(t), []);
+  const [handoffSel, setHandoffSel] = useState<HandoffLiveSelection>({
+    active: false,
+    loading: false,
+    request: null,
+  });
+  const handoffSelRef = useRef<HandoffLiveSelection>(handoffSel);
+  handoffSelRef.current = handoffSel;
+  const handleHandoffSelChange = useCallback((sel: HandoffLiveSelection) => {
+    setHandoffSel((prev) =>
+      prev.active === sel.active && prev.loading === sel.loading && prev.request === sel.request ? prev : sel,
+    );
+  }, []);
   const relayMenu =
     relay?.available && onRelayPick ? { state: relay, onPick: relayPickStable, onLoad: relayLoad } : null;
-  const relayNotice: ComposerNotice | null = relay?.pick
-    ? {
-        text: relayChipText(relay.pick, agentLabel(relay.pick.agentId)),
-        title: "Mesa 写一份交接简报（项目 .ccode/ 下）交给它",
-        actions: [{ label: "不换了", onClick: () => relayPickStable(null) }],
-      }
-    : null;
+  const relayNotice: ComposerNotice | null =
+    relay?.pick && !handoffSel.active
+      ? {
+          text: relayChipText(relay.pick, agentLabel(relay.pick.agentId)),
+          title: "Mesa 写一份交接简报（项目 .ccode/ 下）交给它",
+          actions: [{ label: "不换了", onClick: () => relayPickStable(null) }],
+        }
+      : null;
   // 退出 Mesa 时做到一半：接回由人点，点了发一句固定的话让它先核对做到哪
   const cutOffNotice: ComposerNotice | null =
     cutOffAtQuit && !running
@@ -2064,7 +2061,7 @@ export default function ChatSurface({
         editable={launchPickOpen || resumePickOpen || (!running && canResume)}
         onPermission={pickPermission}
         live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
-        inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: onInlinePermission } : null}
+        inline={running && inlinePermission && onInlinePermission ? { spec: inlinePermission, onSwitch: (tier) => onInlinePermission(tier, true) } : null}
         cycleOnly={PERMISSION_CYCLE_ONLY.has(launchPick.agentId)}
         flash={toneFlash}
         align="left"
@@ -2387,6 +2384,10 @@ export default function ChatSurface({
         sendFromCard={sendFromCard}
         stickToBottom={stickToBottom}
         cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        permTier={permTier}
+        active={active}
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}
@@ -2408,7 +2409,7 @@ export default function ChatSurface({
         liveReplyCapable={liveReplyCapable}
         onSeedInsert={setSeedInsert}
         onForkFrom={onForkFrom}
-        onAskAside={(selected) => aside.seedExcerpt(selected)}
+        onAskAside={(selected) => aside.seedExcerpt(selected, { kind: "chat", label: "主对话", excerpt: selected })}
         checkpoints={checkpoints}
         hasOlder={hasOlder}
         readOnly={readOnly}
@@ -2491,13 +2492,31 @@ export default function ChatSurface({
                 onPlanLeft?.(tier);
                 void sendFromComposer("按上面的方案开始实施。");
               }}
-              onRevise={(text) => {
-                void sendFromComposer(text);
-              }}
+              onRevise={(text) => sendFromComposer(text)}
               onDismiss={() => setAcpPlanDismissed(planKey)}
             />
           );
         })()}
+      />
+
+      <MainChatHandoffPanel
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        relay={relay}
+        onCancel={() => relayPickStable(null)}
+        onSelectionChange={handleHandoffSelChange}
+        onConfirm={async (projectHandoff) => {
+          const rawDraft = draftTextRef.current.trim();
+          const outgoing = rawDraft ? await recipient.prepareMainSendText(rawDraft) : "";
+          setLastSentAt(Date.now());
+          scrollBottom();
+          if (onRelayConfirm) {
+            return onRelayConfirm(outgoing, projectHandoff);
+          }
+          const err = await onSend(outgoing);
+          return { error: err };
+        }}
       />
 
       <ChatComposer
@@ -2506,7 +2525,10 @@ export default function ChatSurface({
         skills={skills}
         mcps={mcps}
         onSend={sendFromComposer}
-        draftKey={draftKeyFor({ sessionId, tabId })}
+        draftKey={recipient.draftKey}
+        recipientBar={recipient.bar}
+        recipientLabel={recipient.recipientLabel}
+        isFirstTurn={shownMessages.length === 0}
         annotationScope={tabId}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (
@@ -2534,7 +2556,8 @@ export default function ChatSurface({
             ? async (text) => {
                 setLastSentAt(Date.now());
                 scrollBottom();
-                return acpQueueActions.sendImmediate!(text);
+                const outgoing = await recipient.prepareMainSendText(text);
+                return acpQueueActions.sendImmediate!(outgoing);
               }
             : null
         }
@@ -2705,21 +2728,25 @@ export default function ChatSurface({
       </div>
       {aside.pane}
       {compare.pane}
-      {rewindModal && (
+      {rewind.modalState && (
         <CheckpointRewindDialog
-          checkpoint={rewindModal.checkpoint}
-          userText={rewindModal.userText}
-          loading={rewindModal.loading}
-          preview={rewindModal.preview}
-          error={rewindModal.error}
-          restoring={rewindModal.restoring}
+          checkpoint={rewind.modalState.checkpoint}
+          userText={rewind.modalState.userText}
+          loading={rewind.modalState.loading}
+          preview={rewind.modalState.preview}
+          selectedPaths={rewind.modalState.selectedPaths}
+          error={rewind.modalState.error}
+          partialFailures={rewind.modalState.partialFailures}
+          lastBackupId={rewind.modalState.lastBackupId}
+          restoring={rewind.modalState.restoring}
           generating={generating}
-          restoreToComposer={rewindModal.restoreToComposer}
-          onToggleRestoreToComposer={(checked) =>
-            setRewindModal((cur) => (cur ? { ...cur, restoreToComposer: checked } : null))
-          }
-          onConfirm={() => void confirmRewind()}
-          onClose={() => setRewindModal(null)}
+          restoreToComposer={rewind.modalState.restoreToComposer}
+          onToggleSelectPath={rewind.toggleSelectPath}
+          onToggleSelectAll={rewind.toggleSelectAll}
+          onRefreshPreview={rewind.refreshPreview}
+          onToggleRestoreToComposer={rewind.setRestoreToComposer}
+          onConfirm={() => void rewind.confirmRewind()}
+          onClose={rewind.closeDialog}
         />
       )}
     </div>
@@ -2728,259 +2755,4 @@ export default function ChatSurface({
 
 function agentLabel(agentId: string | null | undefined): string {
   return AGENTS.find((a) => a.id === agentId)?.label ?? "Agent";
-}
-
-/**
- * 原生模式（Codex / ACP）先出方案收尾方案卡：
- * 方案正文已在上方对话流完整排好，卡片保持紧凑不重复铺全文，默认提供「逐段批注」「按方案开工（帮我批准 / 请求批准）」「继续讨论」；
- * 点「逐段批注」可在卡片内按章节逐条写意见，一键打包发回继续改方案（仍在先出方案内，不切权限）。
- */
-function NativePlanReadyCard({
-  agentLabel,
-  planText,
-  canAuto,
-  canAsk,
-  onStart,
-  onRevise,
-  onDismiss,
-}: {
-  agentLabel: string;
-  planText: string;
-  canAuto: boolean;
-  canAsk: boolean;
-  onStart: (tier: "auto" | "ask") => Promise<void>;
-  onRevise: (text: string) => void;
-  onDismiss: () => void;
-}) {
-  const sections = useMemo(() => splitPlanSections(planText), [planText]);
-  const [annotateOpen, setAnnotateOpen] = useState(false);
-  const [activeSec, setActiveSec] = useState<string | null>(null);
-  const [secDraft, setSecDraft] = useState("");
-  const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
-  const [startingTier, setStartingTier] = useState<"auto" | "ask" | null>(null);
-  const secImeRef = useRef(createImeLock());
-  useEffect(() => () => secImeRef.current.dispose(), []);
-
-  async function handleStart(tier: "auto" | "ask") {
-    if (startingTier) return;
-    setStartingTier(tier);
-    try {
-      await onStart(tier);
-    } finally {
-      setStartingTier(null);
-    }
-  }
-
-  function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
-    if (!secDraft.trim()) return;
-    setAnnotations((prev) => [
-      ...prev,
-      {
-        id: `${sec.id}:${Date.now()}`,
-        source: `方案 · ${sec.heading}`,
-        excerpt: sec.body || sec.heading,
-        comment: secDraft.trim(),
-      },
-    ]);
-    setSecDraft("");
-    setActiveSec(null);
-  }
-
-  function submitAnnotations() {
-    if (annotations.length === 0) return;
-    const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
-    if (!text) return;
-    onRevise(text);
-    setAnnotations([]);
-    setAnnotateOpen(false);
-  }
-
-  return (
-    <div
-      data-acp-plan-bar="1"
-      className="relative mb-3 overflow-hidden rounded-xl border border-composer-edge bg-composer shadow-[0_8px_24px_-12px_rgb(0_0_0/0.42)]"
-    >
-      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium text-l1">
-            {agentLabel} 写好了方案，等你决定要不要开工
-          </div>
-          <div className="mt-0.5 text-micro text-l4">
-            {sections.length > 1 ? `已识别 ${sections.length} 个章节 · ` : ""}
-            确认后将无重启切出先出方案并直接实施
-          </div>
-        </div>
-        {sections.length > 0 && (
-          <button
-            type="button"
-            disabled={Boolean(startingTier)}
-            onClick={() => {
-              setAnnotateOpen((v) => !v);
-              setActiveSec(null);
-            }}
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-micro transition-colors disabled:opacity-45 ${
-              annotateOpen
-                ? "border-field bg-seg-sel text-l1"
-                : "border-hairline bg-canvas/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
-            }`}
-          >
-            <MessageSquarePlus size={12} aria-hidden="true" />
-            <span>{annotateOpen ? "收起批注" : "逐段批注"}</span>
-            {annotations.length > 0 && (
-              <span className="ml-0.5 rounded-full border border-hairline bg-inset px-1.5 font-mono text-micro text-l2">
-                {annotations.length}
-              </span>
-            )}
-          </button>
-        )}
-      </div>
-
-      {annotateOpen && sections.length > 0 && (
-        <div className="border-t border-hairline/70 bg-canvas/60 px-3.5 py-2.5">
-          <div data-plan-annotate-list="1" className="max-h-64 space-y-2 overflow-y-auto ccode-chat-scroll">
-            {sections.map((sec) => (
-              <div key={sec.id} className="ccode-well rounded-lg border border-hairline px-2.5 py-2">
-                <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-l1">{sec.heading}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSec(sec.id);
-                      setSecDraft("");
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
-                  >
-                    <MessageSquarePlus size={11} aria-hidden="true" />
-                    <span>批注</span>
-                  </button>
-                </div>
-                {sec.body && (
-                  <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5 text-l3">
-                    {sec.body}
-                  </div>
-                )}
-                {activeSec === sec.id && (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      addSectionAnnotation(sec);
-                    }}
-                    className="mt-2 flex items-center gap-1.5 border-t border-hairline pt-1.5"
-                  >
-                    <input
-                      autoFocus
-                      value={secDraft}
-                      onChange={(e) => setSecDraft(e.target.value)}
-                      onCompositionStart={secImeRef.current.onCompositionStart}
-                      onCompositionEnd={secImeRef.current.onCompositionEnd}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && secImeRef.current.blocksKey(e)) e.preventDefault();
-                      }}
-                      aria-label={`批注方案：${sec.heading}`}
-                      placeholder="写下对这一节的修改意见…"
-                      className="h-7 min-w-0 flex-1 bg-transparent text-xs text-l1 caret-l1 outline-none placeholder:text-l4"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!secDraft.trim()}
-                      className="rounded-md border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105 disabled:opacity-40"
-                    >
-                      添加
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="取消这一节批注"
-                      onClick={() => setActiveSec(null)}
-                      className="rounded p-1 text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </form>
-                )}
-              </div>
-            ))}
-          </div>
-          {annotations.length > 0 && (
-            <div
-              data-plan-annotations="1"
-              className="mt-2 rounded-lg border border-hairline bg-composer px-2.5 py-2 text-xs"
-            >
-              <div className="mb-1 flex items-center gap-2">
-                <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
-                <button
-                  type="button"
-                  onClick={submitAnnotations}
-                  className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
-                >
-                  按批注改方案
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAnnotations([])}
-                  className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
-                >
-                  清空
-                </button>
-              </div>
-              <ul className="space-y-1">
-                {annotations.map((a) => (
-                  <li key={a.id} className="flex items-start gap-1.5 text-micro text-l2">
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium text-l3">{a.source}</span>：{a.comment}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="删除这条方案批注"
-                      onClick={() => setAnnotations((prev) => prev.filter((item) => item.id !== a.id))}
-                      className="shrink-0 rounded p-0.5 text-l4 hover:bg-hover hover:text-l1"
-                    >
-                      <X size={11} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-hairline/70 px-3.5 py-2 text-xs">
-        <span className="mr-auto text-micro text-l4">
-          {startingTier ? "正在切换权限并开始实施…" : "也可以直接在下方输入框提出修改意见"}
-        </span>
-        <button
-          type="button"
-          disabled={Boolean(startingTier)}
-          onClick={onDismiss}
-          className="rounded px-2 py-1 text-xs text-l4 hover:bg-hover hover:text-l2 disabled:opacity-45"
-        >
-          继续讨论
-        </button>
-        {canAsk && (
-          <button
-            type="button"
-            disabled={Boolean(startingTier)}
-            onClick={() => void handleStart("ask")}
-            className={
-              canAuto
-                ? "rounded-md border border-hairline bg-canvas/55 px-2.5 py-1 text-xs text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 disabled:opacity-45"
-                : "ccode-decision-primary rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:opacity-45"
-            }
-          >
-            按方案开工（请求批准）
-          </button>
-        )}
-        {canAuto && (
-          <button
-            type="button"
-            disabled={Boolean(startingTier)}
-            onClick={() => void handleStart("auto")}
-            className="ccode-decision-primary rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-xs font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-105 disabled:opacity-45"
-          >
-            按方案开工（帮我批准）
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }

@@ -86,6 +86,7 @@ import type {
   ProjectConfigDto,
   ProjectStepDto,
   SkillDto,
+  WorkspaceDto,
 } from "../types";
 
 /** 弹层一行「标签 | 内容」：读入、产出、执行、思考档、技能、权限、任务书同列对齐
@@ -143,6 +144,8 @@ export default function KickoffConfirmDialog({
   onCfgChange,
   unsavedUpstream = [],
   onOpenUpstreamReview,
+  mode = "start",
+  existingWorkspace = null,
 }: {
   projectPath: string;
   step: ProjectStepDto;
@@ -179,6 +182,10 @@ export default function KickoffConfirmDialog({
   unsavedUpstream?: UnsavedUpstream[];
   /** 「去评审」：关弹层、打开上游那一步的评审（冲突时直达处理冲突） */
   onOpenUpstreamReview?: (upstream: UnsavedUpstream) => void;
+  /** 开工模式：start 常规开工；repair 原工作区缺失 TASK.md 补写恢复；resume 原工作区接回原任务 */
+  mode?: "start" | "repair" | "resume";
+  /** repair / resume 或原工作区开新对话时绑定的既有活跃工作区 */
+  existingWorkspace?: WorkspaceDto | null;
 }) {
   // 档案卡本地副本：技能区增删写回 project.toml 后重读替换（步骤其余字段以后端回读为准）
   const [cfgLocal, setCfgLocal] = useState(cfg);
@@ -619,18 +626,38 @@ export default function KickoffConfirmDialog({
         }
       })
       .catch(() => {});
-    invoke<{ relPath: string; text: string | null }>("read_task_draft", {
-      projectRoot: projectPath,
-      stepName: step.name,
-    })
-      .then((d) => {
-        if (stale) return;
-        setDraftRel(d.relPath);
-        setDraftText(d.text);
+    const loadDraft = () =>
+      invoke<{ relPath: string; text: string | null }>("read_task_draft", {
+        projectRoot: projectPath,
+        stepName: step.name,
       })
-      .catch(() => {
-        if (!stale) setDraftText(null);
-      });
+        .then((d) => {
+          if (stale) return;
+          setDraftRel(d.relPath);
+          setDraftText(d.text);
+        })
+        .catch(() => {
+          if (!stale) setDraftText(null);
+        });
+    if (mode === "resume" && existingWorkspace?.worktreePath) {
+      invoke<string | null>("read_workspace_task_md", {
+        worktreePath: existingWorkspace.worktreePath,
+      })
+        .then((wsMd) => {
+          if (stale) return;
+          if (typeof wsMd === "string" && wsMd.trim().length > 0) {
+            setDraftRel("TASK.md");
+            setDraftText(wsMd);
+            return;
+          }
+          void loadDraft();
+        })
+        .catch(() => {
+          if (!stale) void loadDraft();
+        });
+    } else {
+      void loadDraft();
+    }
     invoke<string[]>("list_legacy_briefs", { projectRoot: projectPath })
       .then((paths) => {
         if (!stale) setLegacyBriefs(paths);
@@ -764,12 +791,17 @@ export default function KickoffConfirmDialog({
           readonly: false,
           note: "",
         }));
+      const latest = await invoke<{ config: ProjectConfigDto; version?: string }>(
+        "read_project_config",
+        { path: projectPath },
+      );
       await invoke("write_project_config", {
         path: projectPath,
         config: {
-          ...cfgLocal,
-          resources: [...cfgLocal.resources, ...additions],
+          ...latest.config,
+          resources: [...latest.config.resources, ...additions],
         },
+        expectedVersion: latest.version ?? null,
       });
       const read = await invoke<{ config: ProjectConfigDto }>(
         "read_project_config",
@@ -961,7 +993,13 @@ export default function KickoffConfirmDialog({
         {/* 工作区名写在标题行右侧：原先挂在整个弹层的 title 上，鼠标停在任务书里就冒出一个
             「工作区 lit-notes」悬浮框压在正文上（2026-10-17 用户截图） */}
         <div className="flex shrink-0 items-baseline gap-3 px-5 pt-5">
-          <h2 className="min-w-0 truncate text-base font-semibold text-l1">开始 {step.name}</h2>
+          <h2 className="min-w-0 truncate text-base font-semibold text-l1">
+            {mode === "repair"
+              ? `在原工作区补写任务书并继续 · ${step.name}`
+              : mode === "resume"
+                ? `继续原任务 · ${step.name}`
+                : `开始 ${step.name}`}
+          </h2>
           {step.workspaceName && (
             <span
               className="ml-auto shrink-0 font-mono text-micro text-l4"
@@ -973,6 +1011,21 @@ export default function KickoffConfirmDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4">
+        {(mode === "repair" || mode === "resume") && existingWorkspace && (
+          <div
+            data-kickoff-existing-workspace="1"
+            className="mb-3 rounded-md ccode-well px-3 py-2 text-xs leading-5 text-l2"
+          >
+            <p className="font-medium text-l1">
+              {mode === "repair"
+                ? "工作区已存在但尚未写入 TASK.md，确认后将在原工作区补写任务书并继续（不重复创建工作区）。"
+                : "将在原工作区接回已有任务对话继续执行。"}
+            </p>
+            <p className="mt-0.5 break-all font-mono text-micro text-l3">
+              工作区路径：{existingWorkspace.worktreePath}
+            </p>
+          </div>
+        )}
         {/* 上游还没保存进项目（2026-10-17）：放最上面——下面「读入」的篇数读的是项目里的旧版，
             不先点破，人会照着旧清单开工。只确认不阻断，与上一步收尾软门共用二击 */}
         {unsavedUpstream.length > 0 && (
@@ -1607,10 +1660,14 @@ export default function KickoffConfirmDialog({
                 : gate.needsAck && !needsDecisionAck
                   ? gate.prepareOnly ? "仅开始准备" : "先做无依赖工作"
                   : (prevClosing.length > 0 || unsavedUpstream.length > 0) && closingAcked
-                  ? "仍要开工"
+                  ? mode === "resume" ? "仍要继续" : "仍要开工"
                   : dirtyHits.length > 0
                     ? "记下并开始"
-                    : "确认开始"}
+                    : mode === "repair"
+                      ? "在原工作区补写任务书并继续"
+                      : mode === "resume"
+                        ? "继续原任务"
+                        : "确认开始"}
           </button>
         </div>
       </div>

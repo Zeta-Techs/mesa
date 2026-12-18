@@ -884,7 +884,7 @@ fn cli_output_neutral_claude(path: &std::path::Path, args: &[&str], timeout: std
     out
 }
 
-fn detect(spec: &AgentSpec) -> (Option<String>, Option<String>) {
+pub(crate) fn detect(spec: &AgentSpec) -> (Option<String>, Option<String>) {
     let path = match resolve_binary(spec.binary) {
         Some(p) => p,
         None => return (None, None),

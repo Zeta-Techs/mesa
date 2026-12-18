@@ -66,7 +66,7 @@ const bundled = await build({
         b.onLoad({ filter: /.*/, namespace: "urlstub" }, () => ({ loader: "js", contents: "export default ''" }));
         b.onResolve({ filter: /\.svg\?raw$/ }, (a) => ({ path: a.path, namespace: "svgraw" }));
         b.onLoad({ filter: /.*/, namespace: "svgraw" }, () => ({ loader: "js", contents: `export default "<svg></svg>"` }));
-        b.onResolve({ filter: /ConfirmDialog$/ }, (a) => ({ path: a.path, namespace: "confirmstub" }));
+        b.onResolve({ filter: /\/ConfirmDialog$/ }, (a) => ({ path: a.path, namespace: "confirmstub" }));
         b.onLoad({ filter: /.*/, namespace: "confirmstub" }, () => ({
           loader: "js",
           contents: `
@@ -2240,6 +2240,105 @@ test("Codex 先出方案收尾方案卡：支持逐段批注改方案、等待�
       findButton(card, "按方案开工（帮我批准）")!.click();
     });
     assert.deepEqual(events, ["switch:auto", "left:auto", "send:按上面的方案开始"]);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("R04 V04A/V04B：方案批注与修改意见仅在真实送达确认后清空，失败/连点/切请求迟到回执不丢草稿不伪造送达", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface } = env;
+  try {
+    let pendingResolvers: Array<(ok: boolean) => void> = [];
+    const calls: Array<{ rid: string; dec: string; msg?: string }> = [];
+    const onChannelReply = (rid: string, dec: string, _answers?: Record<string, string>, msg?: string) =>
+      new Promise<boolean>((resolve) => {
+        calls.push({ rid, dec, msg });
+        pendingResolvers.push(resolve);
+      });
+
+    const renderPlan = async (requestId: string) => {
+      await act(async () => {
+        env.root.render(
+          createElement(
+            ChatSurface,
+            baseProps({
+              attention: "confirm",
+              channel: baseChannel({
+                turn: { seq: 1, status: "awaiting_approval", stopReason: null, startedAt: 1, endedAt: null },
+                approval: {
+                  requestId,
+                  replyable: true,
+                  toolName: "ExitPlanMode",
+                  kind: "plan",
+                  command: null,
+                  path: "docs/plan.md",
+                  oldText: null,
+                  newText: null,
+                  diff: null,
+                  plan: "## 一、检索策略\n先查 PubMed。\n\n## 二、筛选标准\n纳入 RCT。",
+                  detail: "方案确认",
+                  alwaysLabel: null,
+                },
+              }),
+              onChannelReply,
+            }),
+          ),
+        );
+      });
+    };
+
+    await renderPlan("plan-req-1");
+    await act(async () => {
+      findButton(env.rootEl, "逐段批注")!.click();
+    });
+    const list = env.rootEl.querySelector("[data-plan-annotate-list='1']") as HTMLElement;
+    const annotateBtns = Array.from(list.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "批注");
+    await act(async () => annotateBtns[0]!.click());
+
+    const secInput = env.rootEl.querySelector("input[aria-label^='批注方案：']") as HTMLInputElement;
+    const inputSetter = Object.getOwnPropertyDescriptor(env.w.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      inputSetter?.call(secInput, "补充 Embase 检索词");
+      secInput.dispatchEvent(new env.w.Event("input", { bubbles: true }));
+    });
+    await act(async () => findButton(env.rootEl, "添加")!.click());
+    assert.ok(env.rootEl.textContent?.includes("已添加 1 条方案批注"));
+
+    // 1. 点击发送后处于 sending：连点第二次不重复投递，且批注尚未清空
+    const submitBtn = findButton(env.rootEl, "按批注改方案")!;
+    await act(async () => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    assert.equal(calls.length, 1, "发送中重复点击不得重复投递");
+    assert.ok(env.rootEl.textContent?.includes("正在送达…"));
+    assert.ok(env.rootEl.textContent?.includes("补充 Embase 检索词"), "收到真实确认前不得清空批注");
+
+    // 2. 投递失败（返回 false）：原批注完整保留且不伪造回执
+    await act(async () => pendingResolvers.shift()!(false));
+    assert.equal(env.rootEl.textContent?.includes("已把意见交回去"), false);
+    assert.ok(env.rootEl.textContent?.includes("补充 Embase 检索词"), "投递失败后必须保留原批注");
+    assert.ok(env.rootEl.querySelector("[role='alert']")?.textContent?.includes("未能送达"));
+
+    // 3. 再次点击发送，期间原请求失效变成 plan-req-2：旧请求迟到 true 回执不得清空草稿、不得伪造送达、不得自动重发
+    await act(async () => findButton(env.rootEl, "按批注改方案")!.click());
+    assert.equal(calls.length, 2);
+    await renderPlan("plan-req-2");
+    assert.equal(calls.length, 2, "请求变化后不得自动重发");
+    await act(async () => pendingResolvers.shift()!(true));
+    assert.equal(env.rootEl.textContent?.includes("已把意见交回去"), false, "旧请求迟到确认不得在当前请求伪造送达");
+    assert.ok(env.rootEl.textContent?.includes("补充 Embase 检索词"), "旧请求迟到确认不得清空当前保留批注");
+    assert.ok(env.rootEl.querySelector("[role='alert']")?.textContent?.includes("原请求已变化"));
+
+    // 4. 用户核对新请求后手动提交并收到真实确认 true：清空批注并展示单条回执
+    await act(async () => findButton(env.rootEl, "按批注改方案")!.click());
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2]?.rid, "plan-req-2");
+    await act(async () => pendingResolvers.shift()!(true));
+    assert.ok(env.rootEl.textContent?.includes("已把意见交回去，它在改方案"));
+    assert.equal(env.rootEl.textContent?.includes("补充 Embase 检索词"), false, "真实确认送达后清空批注");
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();

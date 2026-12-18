@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
+pub mod lifecycle;
+
 const OPEN: &str = "<!-- mesa-memory:";
 const CLOSE: &str = "<!-- /mesa-memory -->";
 const LIMIT: u64 = 2 * 1024 * 1024;
@@ -29,12 +31,22 @@ pub struct MemoryEntry {
     pub stale_paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryDocument {
     pub revision: String,
     pub legacy_text: String,
     pub entries: Vec<MemoryEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub project_root: String,
+    #[serde(default)]
+    pub candidates: Vec<lifecycle::MemoryCandidate>,
+    #[serde(default)]
+    pub history_backups_count: usize,
+    #[serde(default)]
+    pub affected_artifacts: Vec<String>,
 }
 
 pub(crate) fn revision(text: &str) -> String {
@@ -99,6 +111,7 @@ pub(crate) fn parse(text: &str) -> Result<MemoryDocument, String> {
         revision: revision(text),
         legacy_text: legacy.trim().into(),
         entries,
+        ..Default::default()
     })
 }
 
@@ -131,7 +144,7 @@ pub(crate) fn validate_text(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-fn hash_file(path: &Path) -> Result<String, String> {
+pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -181,6 +194,7 @@ pub(crate) fn read_at(root: &Path) -> Result<MemoryDocument, String> {
             }
         }
     }
+    lifecycle::populate_doc_lifecycle_fields(root, &mut doc);
     Ok(doc)
 }
 
@@ -191,9 +205,39 @@ pub(crate) fn read_at(root: &Path) -> Result<MemoryDocument, String> {
 pub(crate) const AI_KNOWLEDGE_CHAR_CAP: usize = 6000;
 const AI_LEGACY_CAP: usize = 1200;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeIncludedItem {
+    pub id: String,
+    pub goal_name: String,
+    pub text: String,
+    pub source_version: Option<String>,
+    pub reason: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeOmittedItem {
+    pub id: String,
+    pub goal_name: String,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeStaleItem {
+    pub id: String,
+    pub goal_name: String,
+    pub preview: String,
+    pub stale_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeForAi {
+    /// 当前项目长期知识文件修订哈希（空文件也有确定值）
+    pub revision: String,
     /// 一行一条，已带「已定：」「不做：」「「目标」验收时记下：」前缀；最后可能是「待重新确认」与旧知识原文两行
     pub lines: Vec<String>,
     /// 装进去的有效条目数
@@ -204,6 +248,22 @@ pub struct KnowledgeForAi {
     pub omitted_ids: Vec<String>,
     /// 来源文件变了、等人重新确认的条目数
     pub stale: usize,
+    /// 本次带入条目的结构化来源与版本明细
+    pub included_items: Vec<KnowledgeIncludedItem>,
+    /// 超出 6000 字上限被省略的具体条目摘要
+    pub omitted_items: Vec<KnowledgeOmittedItem>,
+    /// 来源变化待重新确认的具体条目摘要
+    pub stale_items: Vec<KnowledgeStaleItem>,
+}
+
+fn short_preview(text: &str, max_chars: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = flat.chars().count();
+    if count <= max_chars {
+        flat
+    } else {
+        format!("{}…", flat.chars().take(max_chars).collect::<String>())
+    }
 }
 
 fn knowledge_label(goal: &str) -> String {
@@ -224,20 +284,49 @@ pub(crate) fn knowledge_for_ai(doc: &MemoryDocument, cap: usize) -> KnowledgeFor
     let mut lines = Vec::new();
     let mut used = 0usize;
     let mut omitted_ids = Vec::new();
+    let mut included_items = Vec::new();
+    let mut omitted_items = Vec::new();
     for e in fresh {
-        let line = format!("{}{}", knowledge_label(&e.meta.goal_name), e.text.split_whitespace().collect::<Vec<_>>().join(" "));
-        let n = line.chars().count();
-        if line.trim().is_empty() {
+        let body = e.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if body.trim().is_empty() {
             continue;
         }
+        let version_tail = match e.meta.source_version.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sv) => format!("（来源版本：{sv}）"),
+            None => String::new(),
+        };
+        let line = format!("{}{body}{version_tail}", knowledge_label(&e.meta.goal_name));
+        let n = line.chars().count();
         if used + n > cap {
             omitted_ids.push(e.meta.id.clone());
+            omitted_items.push(KnowledgeOmittedItem {
+                id: e.meta.id.clone(),
+                goal_name: e.meta.goal_name.clone(),
+                preview: short_preview(&body, 48),
+            });
             continue;
         }
         used += n;
         lines.push(line);
+        included_items.push(KnowledgeIncludedItem {
+            id: e.meta.id.clone(),
+            goal_name: e.meta.goal_name.clone(),
+            text: e.text.clone(),
+            source_version: e.meta.source_version.clone(),
+            reason: e.meta.reason.clone(),
+            created_at: e.meta.created_at.clone(),
+        });
     }
     let included = lines.len();
+    let stale_items: Vec<KnowledgeStaleItem> = stale
+        .iter()
+        .map(|e| KnowledgeStaleItem {
+            id: e.meta.id.clone(),
+            goal_name: e.meta.goal_name.clone(),
+            preview: short_preview(&e.text, 48),
+            stale_paths: e.stale_paths.clone(),
+        })
+        .collect();
     if !stale.is_empty() {
         let ids: Vec<&str> = stale.iter().map(|e| e.meta.id.as_str()).collect();
         lines.push(format!(
@@ -253,7 +342,17 @@ pub(crate) fn knowledge_for_ai(doc: &MemoryDocument, cap: usize) -> KnowledgeFor
         let tail = if legacy.chars().count() > room { "…（较长，已截断）" } else { "" };
         lines.push(format!("旧知识原文（没有逐条确认过，和上面冲突时以上面为准）：{cut}{tail}"));
     }
-    KnowledgeForAi { lines, included, omitted: omitted_ids.len(), omitted_ids, stale: stale.len() }
+    KnowledgeForAi {
+        revision: doc.revision.clone(),
+        lines,
+        included,
+        omitted: omitted_ids.len(),
+        omitted_ids,
+        stale: stale.len(),
+        included_items,
+        omitted_items,
+        stale_items,
+    }
 }
 
 pub(crate) fn context_at(root: &Path) -> Result<String, String> {
@@ -266,7 +365,7 @@ pub(crate) fn context_at(root: &Path) -> Result<String, String> {
         .join("\n"))
 }
 
-fn write_at(root: &Path, before: &str, doc: &MemoryDocument) -> Result<(), String> {
+pub(crate) fn write_at(root: &Path, before: &str, doc: &MemoryDocument) -> Result<(), String> {
     let text = render(doc)?;
     if !before.is_empty() {
         let backup = root
@@ -387,7 +486,7 @@ fn append_entry(
     write_at(root, &before, &doc)
 }
 
-fn update_at(
+pub(crate) fn update_at(
     root: &Path,
     expected: &str,
     id: Option<&str>,
@@ -498,7 +597,7 @@ fn update_at(
 #[tauri::command]
 pub async fn project_memory_read(path: String) -> Result<MemoryDocument, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = crate::projects::ensure_task_project_root(Path::new(
+        let root = lifecycle::resolve_memory_project_root(Path::new(
             &crate::sessions::expand_tilde(&path),
         ))?;
         read_at(&root)
@@ -511,7 +610,7 @@ pub async fn project_memory_read(path: String) -> Result<MemoryDocument, String>
 #[tauri::command]
 pub async fn project_memory_for_ai(path: String) -> Result<KnowledgeForAi, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = crate::projects::ensure_task_project_root(Path::new(
+        let root = lifecycle::resolve_memory_project_root(Path::new(
             &crate::sessions::expand_tilde(&path),
         ))?;
         Ok(knowledge_for_ai(&read_at(&root)?, AI_KNOWLEDGE_CHAR_CAP))
@@ -530,7 +629,7 @@ pub async fn project_memory_update(
     reason: String,
 ) -> Result<MemoryDocument, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root = crate::projects::ensure_task_project_root(Path::new(
+        let root = lifecycle::resolve_memory_project_root(Path::new(
             &crate::sessions::expand_tilde(&path),
         ))?;
         update_at(
@@ -623,6 +722,7 @@ mod tests {
                 entry("m3", "综述", "精读只读开放全文", true),
                 entry("m4", "已定", "组会讲 15 分钟", false),
             ],
+            ..Default::default()
         };
         let k = knowledge_for_ai(&doc, AI_KNOWLEDGE_CHAR_CAP);
         // 已定 / 不做 在前（各自新的在前），手写的在后；来源变了的只汇一句

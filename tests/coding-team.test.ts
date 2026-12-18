@@ -3,9 +3,6 @@ import assert from "node:assert/strict";
 import {
   branchNameProblem,
   codingDispatchStatus,
-  codingLaneItems,
-  codingOverview,
-  laneItem,
   suggestOrderBranch,
 } from "../src/coding-team.ts";
 import { parseWorkOrder, workOrderBranchMessage } from "../src/project-assistant.ts";
@@ -41,63 +38,7 @@ const tree = (path: string, branch: string, extra: Partial<{ isPrimary: boolean;
   ...extra,
 });
 
-test("车道：在做 > 等你确认 > 有提交等你看 > 闲着；主仓不上条", () => {
-  const live: Record<string, { attention: "done" | "working" | "confirm" | null }> = {
-    "/wt/a": { attention: "working" },
-    "/wt/b": { attention: "confirm" },
-    "/wt/d": { attention: "done" },
-  };
-  const items = codingLaneItems(
-    [
-      tree("/repo", "main", { isPrimary: true }),
-      tree("/wt/a", "feat/a", { ahead: 1 }),
-      tree("/wt/b", "feat/b"),
-      tree("/wt/c", "feat/c", { ahead: 2, dirty: true, dirtyCount: 3 }),
-      tree("/wt/d", "feat/d", { dirty: true, dirtyCount: 1 }),
-      tree("/wt/e", "feat/e"),
-    ],
-    "main",
-    (p) => (p === "/wt/c" ? "修安装步骤" : null),
-    (p) => live[p] ?? null,
-  );
-  assert.deepEqual(
-    items.map((i) => [i.branch, i.bucket, i.caret]),
-    [
-      ["feat/b", "need", "confirm"],
-      ["feat/c", "need", "unread"],
-      ["feat/a", "running", "working"],
-      ["feat/d", "idle", "idle"],
-      ["feat/e", "idle", null],
-    ],
-  );
-  const c = items.find((i) => i.branch === "feat/c")!;
-  assert.equal(c.name, "修安装步骤");
-  assert.equal(c.statusLabel, "做完等你看改动：比 main 多 2 个提交，3 个文件没提交");
-  assert.equal(c.action, "changes");
-  assert.equal(items.find((i) => i.branch === "feat/d")!.statusLabel, "1 个文件没提交");
-  assert.equal(laneItem(tree("/wt/x", "x"), "", "main", null).statusLabel, "还没有改动");
-});
 
-test("概况：合并冲突排在要你最前，再是等你确认、等你看改动", () => {
-  const items = codingLaneItems(
-    [tree("/wt/b", "feat/b"), tree("/wt/c", "feat/c", { ahead: 1 }), tree("/wt/a", "feat/a")],
-    "main",
-    () => null,
-    (p) => (p === "/wt/b" ? { attention: "confirm" } : p === "/wt/a" ? { attention: "working" } : null),
-  );
-  const o = codingOverview(items, { merging: true, base: "main" });
-  assert.deepEqual(
-    o.needYou.map((n) => [n.action, n.actionLabel]),
-    [
-      ["conflict", "去处理"],
-      ["enter", "去看看"],
-      ["changes", "看改动"],
-    ],
-  );
-  assert.equal(o.needYou[0].title, "合并到 main 有冲突");
-  assert.deepEqual(o.running.map((i) => i.branch), ["feat/a"]);
-  assert.equal(o.idle.length, 0);
-});
 
 test("开工单进展：在做 / 等确认 / 有提交等你看 / 说完了没提交 / 关了没提交 / 已合并 / 工作树没了", () => {
   const t = (ahead: number, dirty = false, dirtyCount?: number) => ({ branch: "work/readme", ahead, dirty, dirtyCount });

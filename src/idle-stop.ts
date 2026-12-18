@@ -22,6 +22,8 @@ export interface IdleStatusInput {
   running: boolean;
   shell: boolean;
   attention: "done" | "working" | "confirm" | null;
+  /** 存在尚未发出的待发/已暂停/编辑中队列消息时免于空闲回收（M06 / V20B） */
+  queuedCount?: number;
 }
 
 /** 这个标签算不算「普通对话」：新对话入口开的、从列表接回的，或没带复用键的；别的入口各有自己的生命周期 */
@@ -31,10 +33,11 @@ export function isPlainChatTab(tab: IdleTabInput): boolean {
   return !key || isNewChatKey(key) || key.startsWith("resume:");
 }
 
-/** 现在能不能开始算空闲：Agent 在跑、没在生成、没等你确认，且是普通对话 */
+/** 现在能不能开始算空闲：Agent 在跑、没在生成、没等你确认、没有待发队列消息，且是普通对话 */
 export function idleEligible(tab: IdleTabInput, status: IdleStatusInput | null | undefined): boolean {
   if (!status?.running || status.shell) return false;
   if (status.attention === "working" || status.attention === "confirm") return false;
+  if ((status.queuedCount ?? 0) > 0) return false;
   return isPlainChatTab(tab);
 }
 
@@ -74,6 +77,8 @@ export interface ExitedStatusInput {
   running: boolean;
   shell: boolean;
   sessionId?: string | null;
+  /** 存在待发/已暂停队列消息时保留标签不回收，避免丢队列（M06 / V20B） */
+  queuedCount?: number;
 }
 
 export function isExitedAgentTab(
@@ -101,7 +106,8 @@ export function exitedCollectPass(input: {
   const since: Record<string, number> = {};
   const collect: string[] = [];
   for (const tab of input.tabs) {
-    if (!isExitedAgentTab(tab, input.statuses[tab.id])) continue;
+    const st = input.statuses[tab.id];
+    if (!isExitedAgentTab(tab, st) || (st?.queuedCount ?? 0) > 0) continue;
     const from = input.since[tab.id] ?? input.now;
     since[tab.id] = from;
     if (!input.kept.has(tab.id) && input.now - from >= grace) collect.push(tab.id);

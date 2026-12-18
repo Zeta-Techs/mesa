@@ -13,11 +13,13 @@ src/                         # 前端 React + TS + Tailwind v4（vite 插件接�
 pages/ExpertTeamsPage.tsx    # 专家团页（P1w §25，取代旧 WorkbenchPage，挂载在 page==="workbench"）：顶部首次使用引导（0 项目时显）＋左列内置 6 团 / 我的团（复用 MyPacksSection）/ 不套流程三卡 ＋ 右栏团说明（标题下操作；成员一行一位点开看职责、技能、要你动手；不做什么边界只写一次、审稿人只读、贯穿全程设定；团卡 2026-12-04 改成图标块 + 一行说明 teamTagline + 负责人标签 + 统计行带两个按钮）＋「用这个团开项目」（openNewProject 带 teamId，开项目页同一个新建弹窗）「请进已有项目」弹窗（tests/expert-teams-ui.test.ts）
 pages/McpPage.tsx          # MCP 页（matrix §10 调研落地）：五列网格清单（名称｜类型｜配置｜分发｜行内操作＋启用开关，列模板 MCP_GRID 表头与数据行共用）＋添加/编辑弹层（stdio 命令/参数与 remote url/headers 两形态、env/headers 键值对编辑、${VAR} 密钥引用不落明文）＋内置预设（MCP_PRESETS，含 Blender 本机探测 applyBlenderMcpProbe 与 setup 步引导不代装）＋行首健康状态点（未检测不渲染；清单沉淀的上次结果带「上次检测」前缀与实时结果区分）＋收编候选（discover_mcp_servers，相对路径命令收编时后端先落绝对路径）。分发只写用户级（项目级有审批闸）；展示纯逻辑全在 mcp-display.ts。唯一挂载 App.tsx page==="mcp"（懒加载）
 pages/ProfilesPage.tsx     # 连接页：按 agent 分组的连接清单（五列：名称｜端点｜模型｜状态｜操作；组折叠记 localStorage ccode.profiles.collapsed，空组默认折叠；状态列/标记胶囊/诊断在组件内）＋添加/编辑连接整页面板 ProfileModal（PagePanel，2026-11-01 由弹层改来；导出供 UI 测试挂载）＋官方账号登录/登出引导（登出走 CLI 自己的 logout、Mesa 不删 auth 文件）＋三层验证 ValidationDialog、启动计划预览 PreviewDialog、「设为全局默认」GlobalWritePreviewDialog（脱敏预览）→ GlobalApplyDialog＋漂移检查 check_global_drift 组头胶囊＋CLI 安装与更新（check_agent_updates、winget 安装帮助、interactiveTui 自更新经 update-routing 开终端）＋导入导出 v2；网关库 GatewayLibrary（同为整页面板，与 ProfileModal 层层返回）与出图模型 ImageGenPanel 唯一挂载在本页（页尾）。行状态纯逻辑在 profile-connection-ui.ts。唯一挂载 App.tsx page==="profiles"（懒加载）
-pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十四档顺序即导航顺序（id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 深链定位分区）；通用排版积木与外观/顶栏/依赖体检子块抽在 components/SettingsPrimitives.tsx，快捷键录制/终端 Shell/一键卸载/自定义运行时抽在 components/SettingsHotkeysAndRuntime.tsx；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx（支持聊天层悬浮大窗 modal 与整页 page）；「更新与关于」分区是应用更新安装入口（更新提示本体走收件箱 update:）
+pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 十四档顺序即导航顺序（id 与 settings-search.ts SettingSectionId 一一对应，搜索命中经 CommandPalette / settingsSectionReq 深链定位分区）；通用排版积木与外观/顶栏/依赖体检子块抽在 components/SettingsPrimitives.tsx，快捷键录制/终端 Shell/一键卸载/自定义运行时抽在 components/SettingsHotkeysAndRuntime.tsx，「用量与预算」分区抽在 components/SettingsStatsBudgetSection.tsx，「数据与存储」本机占用与研究历史分区抽在 components/SettingsStorageSection.tsx；调色板/聊天排版/罩色等与 settings.rs KNOWN_* 白名单逐表镜像——加选项两头同步，否则静默回落。唯一挂载 App.tsx（支持聊天层悬浮大窗 modal 与整页 page）；「更新与关于」分区是应用更新安装入口（更新提示本体走收件箱 update:）
 components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观子块（2026-12-08 自 SettingsPage.tsx 拆出）：SubHeading / Card / CardRow / Row / RowGroup / groupRows 版式原子，ColorChip / ThemeTile / TerminalPreview / AppIconPicker 外观预览件，DepStatusLine 依赖体检单行与 NoticesOverlay 开源许可浮层，TopbarQuickActionsSettingsCard 顶栏快捷操作排序与开关卡
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
+components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
+components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
-pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
+pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它；对外 TabStatus / FocusTabActions / SessionLinkState 等接口已外抽至 terminal-view-types.ts 并重导出）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
                              # 定时任务不是侧栏页（2026-09-13 用户移除）：只是项目「定时任务」页签；
                              #   页切快捷键（hotkeys.ts PAGE_HOTKEY_DEFS）、设置页「启动时进入」与 settings.rs KNOWN_PAGES 同为九页清单，
                              #   全局 page id schedules 仅作旧值重定向（App.tsx 转项目定时任务页签），SchedulesPage.tsx 已删
@@ -31,31 +33,53 @@ pages/StatsPage.tsx        # 用量页（App page==="stats"）：get_usage_stats
 pages/WorkspacesPage.tsx   # 项目页（App page==="workspaces"）：项目列表与当前项目主区、添加 / 新建项目（顶上 ProjectTeamPicker 选请谁来做，研究流程团注册后 team-apply 套上；register_project、默认位置、云同步盘提示 cloud_sync_provider）、
                              # 工作方式切换 set_work_mode、按工作方式挂 ProjectGroup（科研）/ CodingProjectView（编程）/ 办公视图、模板选择 TemplatePickModal、
                              # 定时任务页签 ProjectSchedulesView；selectWorkspacesForRefresh / workspaceState 是导出给测试的纯逻辑
-components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2970 行）：状态编排、输入框（ChatComposer）、等待 / 确认 / 额度满等决策、
-                             # 拖放附件、只读分叉与「先出方案」只读、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
-components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、
+components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2790 行）：状态编排、输入框（ChatComposer）、科研主对话换模型接续预览面板挂载（MainChatHandoffPanel）、等待 / 确认 / 额度满等决策、
+                             # 拖放附件、只读分叉与「先出方案」只读（方案就绪卡已外抽至 NativePlanReadyCard.tsx）、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
+components/NativePlanReadyCard.tsx # 原生模式（Codex / ACP）先出方案收尾方案卡（自 ChatSurface.tsx 外抽）：展示章节数与无重启切出先出方案开工动作（帮我批准 / 请求批准 / 继续讨论），支持展开章节逐段批注并一键打包发回修改方案
+components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、主对话后台开工状态卡挂载（ResearchKickoffStatusCards）、主对话原生回执卡挂载（MainChatReceiptCards）、主对话受控提议原生操作卡挂载（MainChatActionCards）、主对话 S11 下一步研究邀请卡挂载（MainChatAdoptionInviteCard）、主对话 S12 补料版本差异与下游影响清单卡挂载（MainChatImpactCard）与同一时间线就地任务块挂载（InlineTaskBlocksHost，均仅 UI 状态不写 CLI 会话文件）、
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
+components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a/T09）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试，「直接开始」经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
 components/ChatLiveTail.tsx # 聊天层高频流式热区（2026-12-11 从 ChatSurface / ChatTimeline 外抽）：独立承载 60fps 正文/思考双通道匀速放字、1s 耗时计时与 800ms 状态防抖，AI 每帧吐字不牵连 ChatSurface 与历史对话重画，支持原生通道工具后二次思考与前置正文并存
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
-                             # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、统一待发批注条（ChatAnnotationTray）、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
+                             # （list_recent_files / search_files）、图片标注与「接着改」、出图模式（ComposerImageGen）、收件人路由标记条槽位（recipientBar）、统一待发批注条（ChatAnnotationTray）、发送前资料预览（PreSendContextPreview）、M07 慢摘录按草稿键防串与跨项目旧引用拦截、存为提示词；useToneFlash / useFlashOnSeq 给外部闪一下提示
+components/PreSendContextPreview.tsx # 输入框上方零费用「发送前资料与背景预览」面板（R11 / V11A、V11B）：按收件人展示本次实际附带（正文/摘录/路径/图像/首句自动背景）、工具可按权限读取范围（目录/权限/技能/MCP/CLI 目录规则/不可观测第三方内部状态标「不可见」）、截断与读取异常（6000 字省略、超长必需规则、记忆读取失败时标「上下文不完整」）及已排除项原因（tests/composer-drafts.test.ts）
+components/ComposerRecipientBar.tsx # 主对话输入框上方「发给 · <步骤名>」收件人路由横条与薄接入 Hook（useChatComposerRecipient，T10/T11）：按收件人派生隔离 draftKey 实现主对话与任务草稿互不串稿，发送走 sendToWorkspace 单次后台投递（主对话 CLI 零接收，未勾「持续和这个任务聊」发完下一微拍回主对话），任务已结束/项目已切换/权限变化时保留文字并转为「需重新确认」；科研主对话向主模型发非斜杠消息前经 prepareMainSendText 调用 main_chat_state_delta 前置拼接脱敏〔Mesa 状态〕增量（tests/research-main-chat-inline-task-ui.test.ts、tests/research-main-chat-followup-ui.test.ts）
+components/MainChatReceiptCards.tsx # 科研主对话原生回执卡与自动跟进宿主（ChatTimeline 挂载，T11/T13/T14a）：仅在已登记科研项目主对话（project-main:）按本机事件 250ms 去抖即时刷新与活跃任务 15s 有限复核（无活跃任务或隐藏/收起即停表，全程零模型调用、不写 CLI 会话文件），渲染等你回答/完成/待审阅/有冲突/已停止或失败/状态未知 · 可核对、T13 采纳三态回执以及 T14a 操作卡已执行回执（action_executed）卡片并同步刷新 T03 研究清单（tests/research-main-chat-followup-ui.test.ts、tests/research-main-chat-adoption-ui.test.ts）
+components/MainChatActionCards.tsx # 科研主对话受控提议原生操作卡与定时草案卡宿主（ChatTimeline 挂载，T14a/T18/R49）：仅消费受控提议通道签发 mca- ID 且经 Rust 校验的卡片（模型消息正文伪造文本不进入此组件），以及用户在主对话显式输入的周期跟进意图（仅匹配 role=user 纯文本）；渲染 10 类白名单操作卡（其中 schedule_draft 原地嵌入可编辑 ScheduleDraftCard，独立会审 collaborate 原地嵌入来源明确且可编辑的 MainChatReviewProposalCard）、白名单外/越界「这个操作 Mesa 不代办」只读说明卡与版本变化过期卡（只打开当前最新状态不执行旧动作），点击按幂等键合并连点并先调 prepare_main_chat_action_execution 二次重验（tests/research-main-chat-actions-ui.test.ts、tests/research-overview-schedule-ui.test.ts、tests/main-chat-interaction-fixtures.test.ts）
+components/MainChatReviewProposalCard.tsx # 主对话内嵌来源明确且可编辑的独立会审建议卡（MainChatActionCards 挂载，R49 / V49A、V49B）：先完成当前回答且普通问答零分类调用不弹卡（I05），展示真实来源（你的指令 / 主对话建议 / 本地核验异常）与原因，原地编辑参审席位、参审资料版本、阅读范围与预计首轮调用预算（编辑自增 revision 并刷新真实可读范围，I07），支持「启动独立会审」「调整席位和资料」与「只用当前回答」（同回合相同证据不重复打扰，I06），流式未收尾或「先讨论，别启动」时保持静默（tests/main-chat-interaction-fixtures.test.ts）
+components/ProjectAutoCollabPanel.tsx # 项目设置和主对话共用协作模式、有效授权及活动面板，按项目重读 Rust 台账，停止或撤销保留已发请求。
+components/AutoCollabAuthorizationForm.tsx # 从主对话会审预览确认席位、选段、预算与到期时间，送 Rust 验证文本指纹与真实连接报价后保存授权。
+components/useMainChatAutoCollab.ts # 在主对话回答结束后匹配项目授权与有效建议，交由 Rust 重新核验并启动，项目或会话切换后丢弃过期结果。
+components/ScheduleDraftCard.tsx # 主对话内嵌可编辑定时草案与就地管理卡（MainChatActionCards 挂载，T18 / A40）：原地编辑项目、数据源、关键词、时区、时间与重复规则、带时区下次运行、是否用 AI、连接与模型、预计成本与联网风险标识、结果存放位置与暂停方式；取消零建单，确认按幂等键防连点只建 1 项并记 T11 回执，修改走最小差异补丁原样保留未触碰的 grant/连接/跟进授权字段，支持停用/恢复、查看运行历史与确认睡眠漏跑报告（tests/research-overview-schedule-ui.test.ts）
+components/ProjectOverviewPane.tsx # 右栏「项目概览」可扩展分区面板（TerminalPage 右栏 overview 标签挂载，主对话标题区「概览」与右栏「＋ → 概览」入口，T18 / A41，预留 R28 扩展）：按开放分区展示研究/项目目标、阶段进展、T05 同源资料数量、已确认最近决定（排除模型未确认推测）、T17a 需重核成果、带时区与风险/成本标识的定时任务及人工事项（不含全局用量与热力图）；支持在当前工作空间打开文件、原地处理人工事项与定时结果（留/排并采纳或确认漏跑）后回到概览并向主对话写入 T11 原生回执，后台刷新不抢主对话焦点且不覆盖编辑草稿（tests/research-overview-schedule-ui.test.ts）
+  components/ResearchAdvancedFlowGate.tsx # 科研项目日常流程步进器退场引导与「高级流程编辑」按需展开门控（WorkspacesPage 科研分支挂载，T19b / A42、A43）：默认展示主对话工作空间直达卡（主对话、项目概览、清单与任务书、右侧文件栏），步骤增删重排、模板切换与交付合同收纳在「展开高级流程编辑」折叠区，并承接主对话「更多（⋯）→ 高级流程与项目设置」自动展开
+components/MainChatHandoffPanel.tsx # 科研主对话换模型「带着项目进展接续」原地交接逐项勾选预览面板（ChatSurface 挂载，T14b）：仅在已登记科研项目的 project-main: 主对话且选定接力目标时展开（非科研项目与普通子会话/随手聊不展示），调用 main_chat_handoff_items 按 8 类分组渲染复选框（默认勾选前 7 类，第 8 类「未确认推测」单独成组、默认不勾选并标「不会写进长期知识」），确认时只把勾选条目 includeIds 交给后端 relay_prepare 重新读取拼装，启动失败或点取消均留在原会话且不切换主对话指向（tests/research-main-chat-handoff-ui.test.ts）
+components/MainChatAdoptionInviteCard.tsx # 科研主对话 S11 下一步研究邀请卡（ChatTimeline 挂载，T13）：仅在科研采纳三态为 succeeded 且项目流程存在后续步骤时展示正式版本（T12 v<n> + 短哈希 + 保存时间）、本步成果计数（检索步纳入/全文/仅摘要，其他步可核对产物）与仅摘要引用边界（「以下 N 篇只有摘要，只能引用摘要层面的结论」+ 可折叠题名列表）；读改写项目根 .ccode/local/adoption-invites.json 支持关窗重开还原、重开重读计数不一致时提示「保存后清单有变化」（不改原数字）及讨论下一步任务书（seedTaskDraftIfEmpty 原地播种 + appendUpstreamAcceptance resultVersion）/ 确认开工（useStepKickoff + KickoffHost S07 不绕门槛）/ 稍后三动作一次性处理不重复弹出（tests/research-main-chat-adoption-ui.test.ts）
+components/MainChatImpactCard.tsx # 科研主对话 S12 补料版本差异、下游影响清单与选定范围跟进链原生状态卡（ChatTimeline 挂载，T17a/T17b）：仅在已登记科研项目的 project-main: 主对话按原始数据只读现算（不写 CLI 会话文件、不缓存数字为正式依据）；采纳前保持正式篇数不变并单列候选差异（如「候选比正式多 15 篇，待审」），取不到上一版正式清单时明确显示「无法判断是否最新」与原因，采纳后展示「正式清单 X → Y：新增/补齐/删除」、需你确认的歧义记录、按「精读笔记 / 大纲 / 稿件」分组可展开到文件与行号的影响清单（支持点开定位）、默认仅勾「精读新增」与「补读并复核」的跟进勾选项，并支持一键按勾选范围建立跟进链挂载 FollowupChainStatusPanel（tests/research-impact-ui.test.ts、tests/research-followup-chain-ui.test.ts）
+components/FollowupChainStatusPanel.tsx # 主对话补料跟进链状态、逐项授权展示与执行期上游输入冻结/变更决策面板（MainChatImpactCard 挂载，T17b）：复用 step-loop.ts 的 chainNext / chainWhere 与授权开场提示词，展示已批准步骤顺序与可写边界（如「检查大纲」只产出 outline-check.md 检查结果，禁止改写正文或外发）、已冻结输入快照版本、执行期上游再变差异提醒与「继续旧目标 / 按新版重开」二选一，前一项验收后才开放下一项且候选绝不自动合并保存（tests/research-followup-chain-ui.test.ts）
+components/InlineTaskBlock.tsx # 主对话时间线就地任务块（InlineTaskBlocksHost）与右栏 T03 清单「正在进行」回访区块（ChecklistInProgressSection，T10）：经 session_file_sig 限频门控只读拉取 get_session_conversation_page / get_session_conversation_rest 并复用 ConversationView（默认最近 4 条可展开全部，收起态零正文刷新，纯界面元素不写主对话 CLI 会话文件）；头部展示步骤名、执行者、独立工作区路径与真实派生状态，提供补充要求、继续（四态回访防第二写者）、进入对话、停止与收起（tests/research-main-chat-inline-task-ui.test.ts）
 components/ChatAnnotationTray.tsx # 聊天输入框上方的统一待发批注折叠条（ChatComposer 挂载）：紧凑展示「N 条批注」与最新摘要，展开后支持逐条行内编辑、定位跳回文件与单条删除，随消息结构化统一发出
 components/ComposerAura.tsx # 输入框上方用量悬停光学刻度仪表与状态外壳（ChatComposer / TerminalLaunchPanel / ProjectAssistantPanel / OwnerDmView 共用，1.8s 沿框完全访问扫光 + 输入框宠物挂载与避让）：包裹待发队列与输入盒，宠物开启时右侧自动留白避让刻度与读数
 components/ComposerPet.tsx  # 输入框右上沿边栖息互动宠物（2026-12-06）：像素黑猫 / 像素小桌机，单击阻尼回弹冒泡、1.8s 连点 3 下解锁专注光环彩蛋、双击换装、拖拽沿框散步、45s 闲置打盹、按昼夜时段切微道具，看刻度读数或展开右下菜单时自动淡退让位；纯逻辑在 composer-pet.ts（tests/composer-pet.test.ts）
 components/NewChatOverviewCard.tsx # 新对话居中科研概览卡（2026-12-06）：概览（6 格 KPI + 26 周紧凑热力图 + 趣味文献换算）/ 模型（前 5 排行）/ 配额（订阅窗口 + 网关余额）三标签，全量直连现有后端用量与配额接口，支持右上收起与跳转明细；纯逻辑在 new-chat-overview.ts（tests/new-chat-overview.test.ts）
                              # 平时与打字完全素净；仅悬停底部上下文 / 订阅额度 / 钱包圆环时展开完整 64 格刻度与极简读数浮行，切到「完全访问」沿圆角外框从容扫过一圈 1.8s 警示微光；导出 useComposerMeterPreview，纯逻辑见 composer-aura.ts
-components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：relay_segment 读前一段记录摘要，可展开看完整记录
+components/ChatRelayCard.tsx # 对话里的接力分隔卡（ConversationView）：顶行直接提供「查看原对话」（跳对话页打开前序完整会话）与「交接简报 / 补充简报」文件预览，点开经 relay_segment 展开前一段最后几条记录
 components/RelayPicker.tsx  # 「换 Agent 接着做」两层菜单（ChatModelMenu / AgentModelPicker / SessionsPage）：先选家、再选这家怎么接（哪条连接的哪个模型）；AgentMark 行首标
 components/TerminalStatusBar.tsx # 终端页底栏（TerminalView）：cwd、模型与思考档、session_usage 用量与上下文、改动摘要 GitSummary、提交信息生成与推送（git_push）；配色取 xterm 主题
 components/GitPanel.tsx    # 改动面板（TerminalPage 右栏 / SessionsPage / 底栏摘要 GitSummary）：git_status 分组、逐文件 diff 与逐 hunk 暂存（apply_hunk）、丢弃 / 取消暂存、
 components/GitWorktreeMergeBar.tsx # 独立分支工作树合回条（挂载在 GitPanel 顶部）：复用 coding_merge_into_base / coding_remove_worktree / git_abort_merge，提供一键合回主分支、合并后顺手清理临时工作树与分支、以及冲突时一键让 AI 解冲突或撤销合并（tests/collab-desk-ui.test.ts）
                              # AI 写提交信息（ai_commit_message）、提交与推送、合并冲突态（git_abort_merge）、提货单登记（register_artifact）、图片改动双栏（ImagePairView）
 components/ImagePairView.tsx # 图片改动左右对比（GitPanel / WorkspaceReviewView）：git_image_pair 取基准版与当前版，棋盘格底；isImagePath 与后端 git_info::is_image_path 同一清单
-components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4700+ 行）：工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
+components/WorkspaceReviewView.tsx # 评审覆盖层（TerminalPage 挂，4200+ 行）：科研步骤与右栏签字台共用统一审阅锁（正在审阅 · <步骤名> v<n>，后台变化仅出漂移提醒与「载入新版本 / 重新核验」不静默换视图，过期候选禁用保存）、工作区改动 diff、交付物清单（workspace_review_deliverables）、健康检查拦截（workspace_health）、
                              # 冲突文件、台账机械比对建议（conflict_hint）、基础检查（check_citation_health / research_checks_read）、科研验收（ResearchAcceptancePanel）、
                              # 保存进项目与提交、运行记录与产物（run_get / run_artifacts）；评审冻结口径见 conventions/review-freeze.md
+components/WorkspaceReviewSubpanes.tsx # 自 WorkspaceReviewView 外抽的差异对照表（DiffSide / DiffTable / DiffFileSection）、改动文件树（ChangeTree / GroupedReviewFiles）、交付物预览窗格（DeliveryReviewPane，透传 revealLine/revealNonce 与完整相对路径批注）、冲突选边区（ConflictFileSection）与主仓内联提交面板（MainRepoCommitPanel）
+components/WritingDraftGatePanel.tsx # 综述初稿稿件区试写与统稿面板，逐节显示签字、失效、原文条件与修订意见（R45）（tests/writing-draft-ui.test.ts）
+components/OutlineQuestionMatrixPanel.tsx # 大纲核对中按章节、问题或论文核对原文条件与证据，持久化作者裁决并可跳回补全文（R44）
+components/AdoptionOutcomeBanners.tsx # 科研采纳结果横幅（T13，WorkspaceReviewView 与 RightPaneResearchSignoff 共用）：AdoptionPartialRecoveryBanner（部分成功「文件已进入项目，验收记录未写下」三段恢复点 + 幂等「补记验收记录」+「打开项目文件夹」）、WorkspaceReviewPostMergeBar（自 WorkspaceReviewView 外抽合入后状态与下一步备注栏，编程工作区保持原行为）
 components/CodingProjectView.tsx # 编程项目页（WorkspacesPage / TerminalPage）：coding_overview 分支地图（基准 / 已检出 / 未检出）、事实胶囊（领先落后、远程、冲突）、
                              # 建删工作树与车道（coding_create_worktree / coding_upsert_lane）、开 PR（coding_open_pr）、合进基准与删分支、自定义 Runtime 开工；口径 conventions/coding-git.md
-components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，3000+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工确认 KickoffConfirmDialog、
+components/ProjectGroup.tsx # 科研项目主区（WorkspacesPage 唯一挂载，2700+ 行）：步进器与研究流程（PipelineEditor / TemplatePicker）、步骤卡区 TaskCardsSection、开工宿主 KickoffHost（useStepKickoff）、
                              # 资源发现与导入（discover_resources / import_human_deliverable / Zotero 进料）、恢复工作区、不使用研究流程（set_pipeline_opt_out）、任务包草稿
 components/ResearchOverlaysHost.tsx # 科研项目在项目群/文件/定时任务/成员页签下挂载项目设置抽屉、流程编辑器与历史记录的轻量宿主（替代旧 `<ProjectGroup surfaceHidden>`，零步骤与 Git 后台轮询）
 components/TaskCardsSection.tsx # 步骤卡（ProjectGroup）：一步的状态、继续 / 新开一轮 / 回头组（补料、跟进）、聊想法与方案研讨、接力（relay_prepare）、内置技能更新提示、
@@ -64,13 +88,15 @@ components/StepFlow.tsx    # 步骤内协同流程线（TaskCardsSection，6700+
                              # （to_fetch_progress）、学校图书馆下载（inst_browser_open）、Zotero / EndNote 进出、研究台账与项目知识、保存后可做；节点就绪口径在 step-node-actions.ts
 components/HumanTasksList.tsx # 人工事项清单与共享逻辑 useHumanTasks（KickoffConfirmDialog / StepFlow；OwnerStationPane 只取状态计数，`acceptDrops: false` 免得和嵌着的流程线重复接拖放）：勾选状态、拖文件交付（import_human_deliverable，扩展名分类与后端
                              # classify_extension 同口径）、检索结果固定落点 SEARCH_IMPORTS_DIR、RegisterOfferRow 顺手登记资源
-components/KickoffConfirmDialog.tsx # 开工确认弹层（ProjectGroup，1600+ 行）：读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
+components/KickoffConfirmDialog.tsx # 开工确认弹层（KickoffHost 唯一挂载，主对话 / 右栏 / ProjectGroup 共用，1600+ 行）：支持常规开工、缺 TASK.md 的「在原工作区补写任务书并继续」与已有会话的「继续原任务」三态（保留决策门、上游未保存门与研究工具预检），读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
                              # 上次花费、未提交改动软门、人工事项、技能与工具预检（ResearchToolPreflight / FigureVisionNotice）、上游验收提醒（research-acceptance.ts）
+components/KickoffHost.tsx  # 正式开工共用宿主与主对话后台开工状态卡（T09/T10，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 挂载 KickoffHost，ChatTimeline 挂载 ResearchKickoffStatusCards）：原地渲染 S07 执行方式选择（「在这里做」与「新对话执行」按步骤类型标出推荐项 /「继续原任务」/「在原工作区补写任务书并继续」/「稍后」）、TASK.md 写盘失败定位条（「打开工作区目录」reveal_in_folder +「重试补写」）、Portal 挂载 KickoffConfirmDialog，以及「新对话执行」时不写 CLI 会话文件的可收起 Mesa 状态卡（「进入对话」切到后台任务标签；tests/research-main-chat-kickoff-ui.test.ts、tests/research-main-chat-inline-task-ui.test.ts）
 components/ResearchToolPreflight.tsx # 开工前只读检查本步技能与外部工具（research_tool_preflight）：全就绪一行小字，不就绪可就地分发；不拦开工的提醒只一行
 components/FigureVisionNotice.tsx # 开工弹层「技能」行下一行小字：步骤要拼图而所选模型看不了图（model_capabilities）时提醒，不拦开工
 components/StepSkillsChips.tsx # 步骤技能胶囊（KickoffConfirmDialog / PipelineEditor）：挂载 / 必需 / 可选、推荐 MCP 标记，可编辑时从已安装技能里选
 components/PipelineEditor.tsx # 研究流程编辑器（ProjectGroup）：逐步改简报、输入、人工事项、决策暂停策略、技能；从模板 / 我的任务追加（apply_pipeline_template）；草稿口径在 pipeline-step-draft.ts
-components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template
+components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（共用 TemplateSettingFieldRow，投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template；关闭/先不套零落盘，同步锁防连点且已套过同模板提示已套用不重复追加
+components/TemplateSettingFieldRow.tsx # 模板全局设定单行控件（TemplatePickModal 与 ResearchMainStartCard 共用）：短选项胶囊/带说明卡片、非封闭题「其他…」自填输入与命中项追问框
 components/FuseDraftModal.tsx # 把一张想法卡融进任务书草稿（TaskCardsSection）：fuse_card_into_draft 用「结论提炼」连接提炼要点，追加不覆盖（append_step_draft）
 components/ArtifactChecklist.tsx # 产物清单（ProjectGroup / StepFlow / 评审页 / 收尾包等六处）：按步骤的 expectedArtifacts（loadArtifactRows）列已产出 / 尚未产出、行内预览、系统应用打开、OS 级拖出（DragOutHandle）
 components/AcceptanceLogList.tsx # 项目设置里的验收记录（ProjectSettingsDrawer）：科研 / 编程 / 目标共用的只读账本列表
@@ -79,6 +105,7 @@ components/ScheduleSection.tsx # 定时任务列表与编辑（ProjectSchedulesV
 components/LitWatchCard.tsx # 文献雷达卡（2500+ 行）：订阅关键词（SubscriptionsModal）、命中列表与趋势柱、精读 / 加入清单、解读、期刊指标（journal_metrics_status / 下载更新）、立即巡检
 components/ReaderOverlay.tsx # 沉浸阅读区（TerminalPage）：PDF（PdfContinuousView）+ 笔记（ensure_paper_note 建档不覆盖）+ 阅读会话，划词翻译 / 生词 / 截图 / 批注写回笔记，抽查核对档（SpotCheckPanel）
 components/SpotCheckPanel.tsx # 阅读区抽查核对档（ReaderOverlay）：第几篇可切、全文 / 仅摘要对照、问题单；状态按项目存本机（useSpotCheck）
+components/SpotReadingFieldPanel.tsx # 抽查问题单内的五类字段快照，逐篇经 Rust 配对已登记原件，按同一批次预览字段纠偏和单位换算
 components/PdfPreview.tsx  # PDF 单页渲染与字节读取（read_pdf_bytes，8 份 / 64MB LRU 缓存）：openPdfDocument 是预览与连续滚动共用的唯一入口；pdf.js 整体懒加载
 components/PdfContinuousView.tsx # PDF 连续滚动阅读（文件预览、阅读区、办公预览等六处）：查找、高亮与批注、生词、选区浮条、并排对照（PdfParallelBridge），按页缓存尺寸
 components/DocxPreview.tsx # Word 预览（mammoth 渲染，read_docx_bytes）：显示不出来的公式 / 修订 / 批注由 docx_features 数出来提示，可用 Word 打开、图送进聊天标注
@@ -155,7 +182,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              # SpotCheckPanel（抽查核对档的部件：useSpotCheck 状态 hook（当前篇/已看/解析缓存/问题单）、
                              #   SpotCheckStrip 顶栏下切篇条、SpotAbstractPane 无 PDF 时中栏摘要、SpotCheckPanel 右栏问题单与两个收尾按钮）、
                              # TemplatePickModal（「套一整套流程」选择层，由无流程科研项目的目标空态经 WorkspacesPage 打开，
-                             # 注册后不再自动弹：顶部课题主题 + 六套内置模板 + 我的任务 + 全局设定屏；唯一出口「先不套」只关、已填主题仍落盘）、
+                             # 注册后不再自动弹：顶部课题主题 + 六套内置模板 + 我的任务 + 全局设定屏；「先不套」/关闭零落盘，课题主题仅在应用时一并写入）、
                              # CodingProjectView（编程左分支地图右会话可收：基准作根、工作树/未检出分支经轨道挂主干；工作树事后分组、行内图标动作）、
                              # FuseDraftModal（「◈ 融合进任务书」预览编辑弹层：AI 融合稿可改后确认才写草稿）、
                              # TerminalStatusBar（终端底部常驻状态栏：未启动只留状态点 + 📂 目录胶囊；
@@ -164,7 +191,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              #   聊天变体留左右两格 chatMetaRef 给 ChatSurface portal 挂「权限 · 项目 | 模型」，2026-10-23） 等
   App.tsx                    # 应用壳：标题栏（收件箱/帮助/命令面板）、三段式侧栏（快速入口/项目树/系统段）、主区 page 驱动挂载、
                              #   全局快捷键、启动过渡、跨实例同步、通知、确认框宿主。侧栏顶部（2026-10-27 用户拍板）：无品牌行，收展钮与「搜索对话和项目」放大镜在标题栏左组（红绿灯右边，openRailSearch 置 store 的 railSearchReq，
-                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N / 专家团 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂对话与在办负责人行），
+                             #   收着时先拉探出层）；侧栏最上是快速入口（新对话 ⌘N / 新项目 ⇧⌘N / 专家团 ⌘1 / 对话管理），中段项目树（ProjectTree，课题下挂主对话与历史对话），
                              #   底部挂载各家额度圆环条（RailQuotaStrip）与「设置与工具」单入口弹出菜单（连接 / 技能 / MCP / 用量 / 设置聊天层悬浮大窗 / 帮助 / 反馈，2026-12-04）；收起态=图标条（项目树不可用，展开后才有）。
                              #   主区：page==="workbench" 显示专家团页（ExpertTeamsPage）、page==="workspaces" 显示选中课题详情（选中经 selectProjectReq
                              #   一次性请求由项目页消费——与收件箱/对话页/统计页跳转同一条链，禁再拿它当持久选中态渲染）。
@@ -195,20 +222,28 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   （tests/chat-image-gen-ui.test.ts）
   components/ChatOutlineButton.tsx # 长对话左缘「圆点 + 页胶囊」刻度轨与问答书签预览（2026-12-10 定稿并精修）：满 4 轮或有标记时在聊天区左缘（隐形热区贴齐 x=0、避开右侧滚动条）出现；一轮一颗 5px 圆点（柔和白点 = 当前、强调色 = 已标记、提亮强调色 = 当前且已标记保持 5px 零靶心外扩；GPU 缩放 + ±1 邻点轻磁吸波纹），长对话只展开当前页、其余每页一根 3×10px 竖胶囊（胶囊间与胶囊到圆点净空一致为 6px），页外标记独立亮在胶囊内侧；斜向移入浮卡用安全三角锥防串台，支持按住轨道上下拖着扫读、松手直达并经 flashOutlineLanding 给目标气泡约 2s 落点柔光提示；单卡与清单卡均支持一键「放到右侧对照」及「对照已标记」；导出 useOutlineMarks / flashOutlineLanding 供主聊天与项目群/私聊复用（tests/chat-outline-ui.test.ts）
   components/ChatComparePane.tsx # 聊天层右侧临时「对照」页签与 useChatCompare（2026-12-10 方案 A）：经 compareSlot portal 嵌入统一右栏（按需临时打开、不持久占栏），并排展示选定的 1～N 轮完整问答（复用 ChatMarkdown 保留代码块/表格/公式、支持自由划词复制），提供选轮次多选、一键载入全部已标记、整组/单轮复制、填入主输入框、定位原处与移出对照（tests/chat-outline-ui.test.ts）
-  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；2026-12-07 补齐上下文开关、整条带回、升为主对话、按主会话持久化与划词预填）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮）并支持外部 askRequest 直接发问与 seedExcerpt 划词预填草稿
+  components/ChatAsideCard.tsx # 聊天页「侧边提问 / 问它一句（不打断）」（Side Question，2026-11-25；2026-12-01 接入统一右栏嵌入态 embedded；R21 升级按线程独立选模型、PDF/文件来源锚点与过期确认门禁及「带回草稿 / 加入批注 / 提议记忆 / 独立继续」四项转正动作）：useChatAside + ChatAsidePane，默认独立可拖宽分栏，传 embedded=true 时无缝嵌入统一右侧工作栏「侧边对话」页签（去重边框/拖柄/收起钮），支持主对话与 PDF 选区「问侧聊」带来源预填草稿（不自动发送）及一键「回原文」（tests/chat-aside-ui.test.ts）
   collab-desk.ts             # 多栏协作桌（真多输入框 + Agent 自主跨栏指挥，2026-12-09，设计稿 docs/design-collab-desk.md）纯逻辑与 DTO 类型定义：默认昵称去重、首句跨栏指挥简报生成（自动适配 macOS/Linux/Windows `$MESA_DESK_TOOL`）、最新助手回复抽取、异步完工自动回信格式化与 90s 卡死检测指纹、3 栏/2 栏推荐预设与栏位裁剪（tests/collab-desk.test.ts）
-  collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌布局元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
-  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px）：展示实时跨栏指挥动态、派活先放行/自动指挥切换、按栏指挥/全员互发切换、轮次上限与本桌往来记录浮层、一键总暂停与退出协作桌（tests/collab-desk-ui.test.ts）
+  collab-desk-layout.ts      # 多栏协作桌布局与卡片解析纯逻辑：2～4 栏任意列缝比例计算与拖拽重排、专注放大与 44px 状态竖条 Flex 布局、协作桌成员与视图偏好元数据 localStorage 持久化恢复，以及指挥栏 `mesa_helper desk send|read|list` 命令行解析（tests/collab-desk.test.ts）
+  collab-desk-membership.ts  # 多栏协作桌成员变更与布局变更分离纯逻辑（T15）：成员名单仅由显式动作（开桌、加入对话、分屏组入、移出、结束协作及标签永久关闭）更新，布局动作（列表/多栏切换、调换列序、切入隐藏成员、窗口缩放、切项目）仅改 `viewMode`/`paneOrder`；含项目作用域隔离判定、可见栏与隐藏成员派生、纯粹结束协作状态变换及按 `tabId + runId + generation + grantRevision` 绑定的全桌快照构建与待放行身份校验（tests/research-collab-desk-layout-ui.test.ts）
+  components/CollabDeskBar.tsx # 多栏协作桌 36px 顶部控制条（单栏占 0px，切到其他项目自动隐藏）：展示实时跨栏指挥动态、「另有 N 位」后台运行成员切换菜单、同项目非成员「加入协作」与单栏「停止任务」、列表视图/恢复多栏切换（列表态常显协作进行中与轮次/花费）、派活先放行/自动切换、轮次上限与往来记录浮层、总暂停及独立的「结束协作」（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskHistoryPopover.tsx # 多栏协作桌「本桌往来记录」浮层：按轮次展示跨栏指令、状态、耗时、对方真实回传摘要与 Git 改动清单，支持点击聚焦对应栏位（tests/collab-desk-ui.test.ts）
-  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、切换承载对话、一键把最新回复转给同伴栏（去评/去做/填框），以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts）
-  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」，内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式（tests/collab-desk-ui.test.ts）
+  components/CollabDeskPaneHead.tsx # 多栏协作桌 32px 栏头与跨栏指令待放行横幅：支持就地改栏位昵称、点击皇冠自由切换跨栏指挥权、点击分支胶囊直开右侧 Git 改动面板、相邻栏位调换位置、单栏忙碌「停止任务」、显式从协作桌移出、一键把最新回复转给同伴栏，以及「派活先放行」下的放行/改一句/拒绝横幅（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
+  components/CollabDeskLauncher.tsx # 多栏协作桌启动弹层：一键开「3 栏经典桌」「2 栏商讨桌」「攻关编队（代码攻关 4 栏 / 科研写稿与盲核 3 栏 / 辩论+施工 / 文稿共创，跨厂商异构选型）」或零重启「组合已开对话」（默认仅预勾当前项目已开对话），内置「常用桌」本地记忆保存/一键复原，支持每栏选 Agent/模型/权限/独立 Git 分支与指挥模式；勾选独立工作树的席位在创建失败时严格暂停该席启动（不回退共享目录可写），提供单席重试、改为只读加入与确认共享目录可写三种恢复出口（tests/collab-desk-ui.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   components/CollabDeskSummaryModal.tsx # 多栏协作桌「收桌决策纪要」预览与按需保存弹窗：自动汇总各栏分工、跨栏指令、机械核验结果与改动清单，支持编辑、一键复制与点保存脱敏写入 `.ccode/local/desk-notes/`（tests/collab-desk-ui.test.ts）
-  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：实时同步全桌快照到 Rust `desk_broker.rs`、监听 `desk:delivery-pending` / `desk:deliver` / `desk:question-raised` 立刻投递目标真会话、监测目标回合完成第一时间回传真实回复、首句自动附带跨栏环境简报
-  components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局子 Hook（自 useCollabDesk.tsx 拆出）
-  components/useCollabDeskMessaging.ts # 协作桌跨栏投递、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDesk.tsx # 多栏协作桌运行态控制器与开桌执行器（挂在 TerminalPage，不撑大 TerminalPage.tsx）：按 tabId 查找成员快照渲染栏头与状态竖条、核对待放行接收会话代次、实时同步全桌快照到 Rust `desk_broker.rs`、监听跨栏事件投递真实会话并在完工后回传回复（tests/research-collab-desk-layout-ui.test.ts）
+  components/useCollabDeskGrid.tsx # 协作桌多栏列缝零重绘拖拽、专注放大与 44px 状态竖条 Flex 布局及隐藏成员聚焦唤醒子 Hook（自 useCollabDesk.tsx 拆出）
+  components/useCollabDeskLayout.ts # 协作桌成员名单与窗口自适应布局同步子 Hook（T15，自 useCollabDesk.tsx 拆出）：接入 computeSpaceLayout 与窗口宽度监听派生可见栏数与「另有 N 位」隐藏成员，维护项目作用域隔离与真实成员持久化，执行纯粹的结束协作、调换列序与显式加入/移出（tests/research-collab-desk-layout-ui.test.ts）
+  components/useCollabDeskMessaging.ts # 协作桌快照同步（useCollabDeskBrokerSync）、跨栏投递去重、回合完工监听、批次防抖回信与中途提问事件处理子 Hook（自 useCollabDesk.tsx 拆出）
   components/useCollabDeskWatchdog.ts # 协作桌 90 秒静默卡死监测（单次截止时间调度，零每秒整页重绘）与停止/换模型原地重跑控制器（自 useCollabDesk.tsx 拆出）
-  project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合（tests/project-peer-coord.test.ts）
-  components/ProjectPeerCoordStrip.tsx # 普通项目对话顶部同伴协调提示条（单标签占 0px）：展示文件撞车预警（一键发协调留话/切去该对话）、自动来回满 4 条的留话「接着送」放行与新收信轻提示（tests/project-peer-coord.test.ts）
+  independent-review.ts      # 独立会审与跨会话统一送达纯逻辑与类型契约（T16a / T16b）：项目内候选对话过滤（默认锚定当前主对话、不预勾其他项目）、异构厂商双只读评审选型与单模型降级提醒、20 轮上限钳制、首轮盲审提示词（含 `mesa-task-edits` 结构化任务书修改代码块约定与最小示例）与建议放进主对话输入框格式化、模型邀请提示词构造，以及与 Rust `desk_broker/review.rs`、`review_writeback.rs`、`unified_delivery.rs` 同口径的意见台账摘要和唯一通道选择器（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  bounded-auto-collab.ts     # 项目协作模式、授权与逐席预算预检。与 desk_broker/auto_collab.rs 双端镜像，共读 tests/fixtures/bounded-auto-collab.json。
+  components/CollabMenuButton.tsx # 对话顶栏「协作」下拉菜单按钮与协作弹窗集中宿主（CollabDeskModalsHost，T16a / T16b）：主动作收敛为「加入已有对话 / 邀请新模型 / 独立会审」三项，次级位置提供「会审记录与结果」「历史研讨记录」（列出本项目旧研讨并直达原 ConsultView）与「预设与常用桌…」（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  components/IndependentReviewModal.tsx # 「协作」三项主动作发起表单弹窗（T16a / T16b）：加入本项目已有对话、邀请新模型与发起独立会审（默认绑定主对话当前步骤任务书，可改选其他步骤或「不针对任务书」，默认当前主对话主持 + 两位固定只读评审，勾选项目内共享文件，受 20 轮与花费上限约束）（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  components/IndependentReviewPanel.tsx # 独立会审意见台账、阶段授权推进、结构化结果卡与跨会话统一送达状态查看面板及「未送达」告警横幅（UndeliveredMessagesBanner，T16a / T16b）：首轮盲审期间遮蔽意见防交叉泄露，支持授权进入质疑或汇总、对绑定任务书的结构化建议逐条勾选「预览写回」（标记已采纳版本）及将任意/非任务书建议「放进主对话输入框」（不自动发送），缺席或仅一方完成时醒目标注「有限意见」与缺席者且不渲染共识区块（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  components/ReviewWritebackModal.tsx # 独立会审结构化建议写回预览与冲突核对弹窗及「历史研讨记录」查看弹窗（LegacyConsultHistoryModal，T16b）：展示「任务书在会审后已被更新」与基线版本差异、逐条展示后端判定的「可应用 / 冲突（含原因）/ 已采纳」、支持冲突条目改写并重新判定或放弃、仅将最终确认条目经单次 CAS 写回任务书草稿（预览后被改整体拒绝并引导重新预览），以及复用 `consult_list` 打开项目历史研讨记录（tests/research-review-writeback-ui.test.ts）
+  components/useIndependentReview.ts # 独立会审运行期回合完成/中断自动入账、目标任务书绑定、主对话输入框预填、旧研讨计数与统一送达前端协调子 Hook（T16a / T16b，自 useCollabDesk.tsx 拆出）（tests/research-independent-review-ui.test.ts、tests/research-review-writeback-ui.test.ts）
+  project-peer-coord.ts      # 同项目并行多标签协调纯逻辑与 DTO：先开对话的后进同伴一次性动态提醒封装/剥离、文件领地与改动重叠按同伴聚合
   components/useProjectPeerCoord.tsx # 同项目多标签协调运行态控制器（自 TerminalPage.tsx 外抽）：监听 `project-mail-wake` 与 `.ccode` 非递归监听实现秒级留话送达、拉取同伴与撞车快照、为先开对话动态注入一次新同伴进场提醒
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneFileBar.tsx # 运行页右栏第 2 层统一文件上下文条（2026-12-11）：路径面包屑胶囊、图片/文档响应式快捷动作（窄宽自动折叠文字防裁切）、外部打开、更多菜单、右侧文件树开关及多模块并行时的紧凑文件切换条
@@ -216,7 +251,17 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
-  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止
+  components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel；R04 分源消费 runsState/portsState 展示最后成功时间与显式重试）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
+  components/useScopedBackgroundTasks.ts # 工作台后台任务与监听端口分源轮询 Hook（自 TerminalPage.tsx 外抽，R04 / M08）：接入 background-tasks-state 按项目作用域与请求代次独立维护任务与端口快照，切项目隔离旧缓存并丢弃乱序响应
+  components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03/T05 默认落「任务与清单」并同源消费 useResearchChecklist，顶部汇总与底部内联待获取列表统一锚定检索步读源与 R12 写根，步骤状态区分已采纳/独立副本进行中/归档未采纳/未开始，归档未采纳副本只读展示；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目/切步骤取消在途读写并丢弃迟到响应；T08a 挂载 RightPaneTaskDraftSection 承载焦点步骤任务书阅读与编辑；T10 挂载 ChecklistInProgressSection 承载「正在进行」四态继续回访）：承载科研项目的「任务与清单」与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
+  components/RightPaneSignoffParts.tsx # 右栏签字台子组件（自 RightPaneResearchSignoff 外抽）：SignoffCandidateReceiptView（权威核验收据、四段哨兵科学差异与侧聊带回意见）与 RightPaneSignoffTabBody（签字采纳内页）
+  components/RightPaneTaskDraftSection.tsx # 主对话右栏「任务与清单」内页的「任务书」阅读、编辑、开工、模型提议裁决、改动历史与双版本标签区块（T08a / T08b / T09，RightPaneResearchSignoff 挂载）：默认聚焦第一个未开工步骤（支持切步），未生成草稿时提示尚未生成且读取/展开零落盘；焦点步骤未开工或活跃工作区缺 TASK.md 时提供「开工」按钮（经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话）；焦点步骤活跃工作区根下存在 TASK.md 时展示「执行中的版本」（只读）与「下轮草稿」（可编辑且绝不改工作区 TASK.md）双标签；接入 TaskDraftProposalsHistory 展示模型提议裁决、改动历史与最近一次快照差异高亮，编辑保存经 use-task-draft-editor 走 CAS 并在冲突时接入 TaskDraftConflictCompare（tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-taskbook-history-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
+  components/TaskDraftProposalsHistory.tsx # 右栏任务书的最近一次改动行级轻微高亮条（TaskDraftRecentDiffStrip）、模型提议列表（原文与建议左右对照、逐条采用/忽略/撤回及损坏 JSON 报错重试）与可展开改动历史面板（显示来源、时间、提议理由并支持连续 CAS 撤销，T08b）
+  components/TaskDraftConflictCompare.tsx # 任务书多窗口并发编辑冲突提示与左右按行差异对照组件（T08a / T08b，导出 TaskDraftSideBySideTable 供冲突对照与模型提议「原文 / 建议」对照共用）：复用 tool-activity.ts 的 lineDiff 并排标出差异，仅提供「用我的版本覆盖」（带最新磁盘 revision 走 CAS，再变则重进对照）与「放弃我的改动，载入磁盘版」，杜绝静默覆盖
+  components/TaskDraftInlineModal.tsx # 步骤任务书（TASK.md）原地只读预览与内联编辑弹层（自 StepFlow 外抽，ResearchMainStartCard S04 只读预览与 StepFlow 内联编辑共用，T08a / T08b）：支持 Markdown/公式渲染、未保存关闭确认，并复用 use-task-draft-editor 共用保存与冲突对照状态机
+  components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」事项组按钮（T03，2026-12-15）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
+  components/HostJobsPanel.tsx # 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点导入体检、CLI 路径漂移自检及可选限流恢复票据面板（T03 自 WorkspaceFlowStrip 外抽，2026-12-15）：非科研项目挂在顶部工作指引展开区，科研项目挂在右栏「后台任务」
+  components/WorkspaceFlowStrip.tsx # 运行页顶部工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14；T03 收起科研常驻条）：编程与日常目标项目保留折叠式工作指引、智能新开建议、限流恢复票据与 HostJobsPanel；科研项目常态不渲染，仅在存在限流票据、运行/异常长作业或边算边写隔离需确认时显示单行提示直达右栏「后台任务」
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；
                              #   单行页签顶栏（+ 新建 / × 关单条 / 带回 / 升为主对话 / 清空 / 收起）+ 与左侧同高单行输入盒 + 32px 底栏（带主对话/仅侧聊开关 + 只读徽标 + AsideModelPicker 独立模型选择器）；
                              #   联动顶栏开合按钮与微点状态；支持 `/btw <问题>` 直发 / 斜杠 `/btw`（Tab 补全）/「+」菜单 / 主对话选区浮条「问侧聊」呼出、ChatMarkdown 渲染、单条/整条带回主输入框、升级为独立主对话标签与按主会话持久化恢复（tests/chat-aside-ui.test.ts）
@@ -226,8 +271,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   去掉独立圆角框与转圈，直接复用 ConversationView 的平铺过程行、DiffView / OutputView 与 M▁ 五态单主角光标；渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位并经共享 expandedCallIds 跨落盘继承展开态
   components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
-  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗（2026-11-30）：
-                             #   展示 checkpoint_preview 差异文件清单（恢复修改 / 找回已删 / 删除新增）、声明不改写 CLI 原始对话记录、生成中禁用确认，并可选同时把原提问放回输入框修改
+  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03）：
+                             #   展示带磁盘文件指纹的 checkpoint_preview 差异文件清单（支持按文件勾选恢复子集）、绑定预览凭据提交回退并在外部编辑导致预览过期时拦截提示「重新预览最新差异」、展示回退前可恢复备份回执与部分失败明细，并可选同时把原提问放回输入框修改
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -249,7 +294,8 @@ components/HistoryOverlay.tsx  # 「保存历史」全宽只读覆盖层（Proje
   components/SlidesPreview.tsx # PowerPoint 逐页大纲（标题 / 要点 / 第一张图 / 备注 / 首页缩略图）+ 看原样（PDF）
                              #   schematic-forge 渲出的 PPTX：figurePreview 显示同名 PNG，PPTX 更新时标「生成时的预览」
   components/OfficePdfView.tsx # Word / 幻灯经 LibreOffice 转出的 PDF 视图（原文件改了重转）
-components/SelectionFloatBar.tsx  # 选区浮动动作条（PdfPreview / FilePreviewEditor / PdfContinuousView 共用）：容器内选中文字就在选区末端下方出按钮条、失选即收；pinned=true 时不随失选收（审阅/聊天划选后浮条里直接写意见，点进输入框选区被抢也不丢）；按钮由调用方 children 给，须 onMouseDown preventDefault 保住选区、click 时再读 window.getSelection；FloatBarOverflow = 浮动条 ⋯ 溢出菜单（低频动作收这里，主条只留一个蓝色主钮）
+components/SelectionFloatBar.tsx  # 选区浮动动作条（PdfPreview / FilePreviewEditor / PdfContinuousView 共用）：在选区末端下方显示可键盘聚焦的动作，浮条获焦时以 FloatingSelectionText 保留选段；pinned=true 时保留输入状态。FloatBarOverflow 承载低频动作。
+components/ParagraphReviewEntryButton.tsx # 在稿件与大纲预览、编辑器选区提供「审我这一段」入口，从鼠标或键盘保留的选区接入只读侧聊
 components/SelectionCommentBar.tsx # 右栏文档（Markdown 阅读态 / PDF / Monaco 代码与编辑态）划选就地批注与快捷键组件：InlineCommentForm 就地批注输入、useReadOnlySelectionHotkeys（只读区 C 批注 / ⌘L 引用）、MonacoSelectionCommentFloat（代码编辑区划选批注与带行号 ⌘L 引用，不劫持单键 C）
   components/NotebookPreview.tsx # Jupyter 笔记本按单元预览（Markdown / 高亮代码 / 输出文字图表格报错），「源码」切回编辑器
 components/HtmlPreview.tsx  # 本地 HTML 沙箱预览（FilePreviewEditor 唯一消费者）：整页经 html_preview_put 换 mesa-html 地址进不透明源 iframe（HTML_IFRAME_SANDBOX），脚本照跑、隔离靠协议给的 CSP；相对 CSS / 脚本经 read_file_preview 内联、本地图换 data URL；编辑器只读到 256KB 时另读整份再渲染（自包含报告动辄几 MB，截半排不出来）；拼装纯逻辑在 html-preview.ts
@@ -276,11 +322,17 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
                              #   重读后仍认不出的签名不变、不反复读
   components/CoachTip.tsx    # 一次性悬浮气泡（2026-10-27 侧栏多选起用）：只管画（标题 / 正文 kbd / 按钮 / ×、小三角朝左 / 下 / 上）；showFloatingCoach = 挂 body 浮在锚点旁（右边或下面，量过自己再摆、同时只有一个、点外面 / Esc / 指定滚动区滚动 / 窗口变大小收起）；何时出由 coach-tips.ts 管；样式 App.css .ccode-coach
   components/shortcut-nudges.tsx # 用鼠标做了本有快捷键的事时提醒快捷键：关对话到第 2 段 → ⌘W / Ctrl+Shift+W（侧栏 × / ⋯ 与对话头 ⋯ 共用一份计数，确认框开着不出）；对话头 >_ 聊天 ↔ 终端点到第 3 下 → 切换快捷键（tests/shortcut-nudges-ui.test.ts）
-  components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts
+  components/RailSearchPalette.tsx # 「搜索对话和项目」弹层（2026-10-24 照 Claude 客户端；R34 接入当前/全部项目范围与按需正文检索门禁）：Modal + body portal 管焦点，combobox/listbox 管结果选择；打开由宿主回调，状态与关键词筛选在 rail-search.ts，慢响应防串项目与查看零自动附带在 cross-project-lit-reuse.ts
   order-schedule.ts          # 派活单「定时」一栏 → 定时任务周期（parseOrderCadence：每周X / 每天 / 工作日 / 每 N 小时 + 时刻，认不出回落每周一 9:00 标 guessed）+ cadenceLabel（tests/order-schedule.test.ts）
-  team-apply.ts              # 研究流程团请进项目单一出处（2026-12-04 从专家团页抽出）：applyTeamToProject（对话文件夹先改科研、已有流程先确认替换、导入团脚本先给人看）/ readTeamTarget / listResearchTeams（内置 + 我的团，新建弹窗「流程」下拉用）（tests/workspaces-select.test.ts）
+  team-apply.ts              # 研究流程团与项目专家团请进项目单一出处（2026-12-04 从专家团页抽出，R22 升级）：applyTeamToProject / executeConfirmedFlowTemplateChange（经独立比较确认后变更研究流程，空项目或不支持零副作用）/ listSelectableTeams（tests/workspaces-select.test.ts、tests/expert-teams-ui.test.ts）
+  expert-team-actions.ts     # 专家团库按目标/职责/交付物检索与分类筛选、技能/MCP 依赖缺项核查，以及「临时使用」「保存到项目」「变更研究流程」三项互不越界独立动作与新旧流程并排比较纯逻辑（R22 / V22A / V22B）（tests/expert-teams.test.ts、tests/expert-teams-ui.test.ts）
+  expert-preset-version.ts   # 专家角色契约（所需输入/停止询问条件/依赖技能）往返编码、同一 Agent 双职责指令差异预览与同模型族相关性标注、无密/无项目正文/无授权预设导出与导入重选本机连接、项目固定版本升级本地差异保留及批量套用逐席回执与仅重试未完成项纯逻辑（R23 / V23A / V23B）（tests/project-agents.test.ts、tests/project-agents-ui.test.ts）
+  collab-controlled-dispatch.ts # 多会话列表↔并排布局与执行解耦审计、受控跨栏派发校验（指定收件人/材料版本/单层委派/权限不扩张/预算轮次/投递未知单动作暂停）及「分头 + 指定主持 + 条件接力（等待人工采纳再启动下游）」状态机（R24 / V24A / V24B）（tests/collab-desk.test.ts、tests/collab-desk-ui.test.ts）
   project-add.ts             # 「新项目」两条路单一出处（2026-10-27，2026-11-14 移除示例课题）：openNewProject / openAddExistingFolder 与 projectAddMenuItems，侧栏顶部按钮菜单、⇧⌘N、命令面板共用
-  rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
+  project-lifecycle.ts       # 项目新建、仅打开（零写盘）、登记为项目与重新定位纯逻辑（R06 / V06A / V06B）：目录预检归一化、目标路径与按需模板影响预览、路径别名复用、复制项目身份冲突与零写盘打开请求构造（tests/workspace-resume.test.ts）
+  project-exit-transfer.ts   # 项目归档、退出分层管理、受控复制、跨盘搬迁与跨机移交试读纯逻辑及 DTO（R09 / V09A / V09B）：三档复制范围与默认排除项、云同步目录识别（与 projects/exit_transfer.rs 镜像）、活跃/归档分组分流及移动/回收站门禁判定（tests/session-transfer.test.ts）
+  rail-search.ts             # 搜索弹层纯逻辑（打开请求走 store 的 railSearchReq，不在这里；R34 支持当前项目优先与项目范围过滤）：空查询=最近对话 50 段；有查询=命中项目在前、命中对话在后（当前项目优先，标题命中先于只命中文件夹名），多词全中；可按真实光标状态筛运行中 / 等确认 / 未读
+  cross-project-lit-reuse.ts # 跨项目找回分层检索与文献题录复用纯逻辑（R34 / V34A / V34B）：当前项目决定与标题优先的分层工作现场搜索（tieredWorkspaceSearch）、切项目防串慢返回代次门禁（createProjectScopedQueryGate）、仅查看零自动附带守卫（openSearchHitForViewing）、同名不同 DOI 防误并与有依据预印本—正式版关联聚类（clusterCrossProjectPapers）及默认仅将正式版题录加入目标项目积累账预览计划（buildCrossProjectLitReusePlan）（tests/rail-search.test.ts）
                              #   （2026-10-23 照 Claude 客户端侧栏，不再按工作方式分组；置顶 / 课题 / 未添加三段，段内可拖动排序）
                              #   （注册项目 + list_workspaces 推导的「未添加」仓库段；重拉触发=store.projectsVersion 管理动作代数
                              #   与 projectPaths 签名变化）。行点击=onSelect(repoPath)（App 侧 setSelectProjectReq+setPage）；
@@ -314,7 +366,8 @@ types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文�
                              #   「运行」只留给岛上休眠面报页名，不是任何地方的入口（同日撤出图标态侧栏、岛、快捷键）
   App.css                    # 主题令牌与壳层样式。侧栏罩色：展开 42%、图标态 28%、选中行 88%；Linux 与减少透明度回落实心
   feedback.ts                # 反馈与提需求纯逻辑（2026-11-02 加 localStatsText：本机使用计数一行，勾选才进自动附带段与负载）：类型闭集/环境行/正文与主题拼装/mailto 与网页邮箱链接/端点负载/截图常量（≤3 张 ≤2MB）/发送方式闭集与默认（记本机 ccode.feedback.channel）/附件注记（tests/feedback.test.ts）
-  components/FeedbackModal.tsx # 反馈表单弹层（帮助菜单、诊断弹窗「附到反馈」、设置→关于三入口）：端点已配只走端点，否则用户选发送方式（邮件应用/网页邮箱/邮箱直发）；附件=截图缩略图+诊断包（表单内现导出或 attachDiagnostics 带入，后端按路径白名单自读）；邮件类通道附件落盘+交接提示（清空/保留草稿由人定）；邮箱直发配置视图（保存并测试、结果就地显示、首存失败回滚授权码）
+  components/FeedbackModal.tsx # 反馈表单弹层（帮助菜单、诊断弹窗「附到反馈」、设置→关于三入口）：端点已配只走端点，否则用户选发送方式（邮件应用/网页邮箱/邮箱直发）；附件=截图缩略图+诊断包（默认经 CompactDiagnosticsPreviewPanel 预览并附上不含日志与研究内容的精简诊断包，完整诊断包另选，后端按路径白名单自读）；邮件类通道附件落盘+交接提示（清空/保留草稿由人定）；邮箱直发配置视图（保存并测试、结果就地显示、首存失败回滚授权码）
+  components/CompactDiagnosticsPreviewPanel.tsx # 反馈弹层精简诊断预览与按段剔除组件（R37）：默认不含日志、本机路径、私密标题与研究内容，取消零落盘零外发；提供「完整诊断包（另选）」显式入口
   components/UpdateNotes.tsx # 更新说明渲染（Markdown→浅底框，原始 HTML 转义、链接/图片只留文字）；设置→更新卡片与帮助「检查更新」弹窗共用
   components/UpdateProgressBar.tsx # 更新下载进度条（总大小未知画不定进度、已知按真实字节，不用固定宽度占位）＋ UpdateInstallProgress 整块进度（分段文案 + 百分比 + 条，下完保持满格换字）；设置→更新卡片与帮助「检查更新」弹窗共用
 components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（SettingsPage 唯一挂载）：active_background_runs 2 秒轮询列 Mesa 替你跑的无头 Agent（定时任务、起名摘要等），run_cancel 停单条——给无头任务一个人能停的出口，不用干等超时（tests/background-tasks-panel.test.ts）
@@ -337,8 +390,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              # shortWhen：列表统一的「什么时候」（7 天内相对、更早「9月10日」、跨年带年份；nowMs 显式传，工作台用）
   project-tree.ts            # 侧栏项目树置顶与组内顺序纯逻辑：togglePin / splitPinned（置顶段按先后、移出原分组）/ parsePins（坏数据当空表）/ applyOrder + reorderGroup（拖动排序，只比同组相对先后）；
                              #   localStorage ccode.projectTreePins；tests/project-tree.test.ts
-  pricing-rows.ts            # 设置页「自定义定价」表格 ↔ pricing.json：parsePricingFile / serializePricingRows（只有两价且美元的行写回老格式
-                             #   [输入, 输出]，填了缓存价或人民币写对象，与 pricing.rs parse_entry 同口径）、pricingRowProblem 行内校验；tests/pricing-rows.test.ts
+  pricing-rows.ts            # 设置页「自定义定价」表格 ↔ pricing.json 及预算/定价编辑防呆纯逻辑：parsePricingFile / serializePricingRows（只有两价且美元的行写回老格式
+                             #   [输入, 输出]，填了缓存价或人民币写对象，与 pricing.rs parse_entry 同口径）、pricingRowProblem 行内校验、resolveDailySpendGuardCommit 每日花费上限校验与 shouldApplyPricingRead / resolvePricingSaveCompletion 版本并发锁；tests/pricing-rows.test.ts
   usage-dist.ts              # 用量页分布区纯逻辑：shareOf/barWidthPct/sharePctLabel、visibleDistRows（先露 10 行、≤12 行不折）、
                              #   toTsv（复制表格，格内换行/制表符压空格）；tests/usage-dist.test.ts。StatsPage 的 DistList 统一渲染六个页签
   usage-analytics.ts         # 用量页高级汇总纯逻辑（2026-12-07）：tokenCompositionSegments（输入/缓存读/缓存写/输出构成细条占比）、effectiveCacheSavings（缓存节省金额口径）、groupUsageProjectFilters、buildMultiAgentTrend（与总览同口径的按 Agent 趋势矩阵）与 buildSmoothLinePath（单调三次平滑样条曲线）；tests/usage-analytics.test.ts
@@ -357,6 +410,11 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   每次打开是列表（可换网格）、滚到看得见才画缩略图（file-thumb.ts）、点行多选、双击直接添加；添加 = ChatComposer addPathAttachments（同「文件或图片」）
   prompts.ts                 # 常用提示词纯逻辑（2026-10-30）：promptLabel（没名称拿正文首行）/ promptPreview / filterPrompts（名称前缀优先，/ 面板用）/
                              #   applyPrompt（/ 时整段替换，「+」时空框直填、有字另起一行）/ moveId；tests/prompts.test.ts
+  agent-instructions.ts      # 十家 Agent 独立指令编辑、版本行级对比与通道投递分级纯逻辑（R13）：与 agent_instructions.rs 共读 tests/fixtures/agent-instruction-channels.json，零费用本地组合预览、四档左栏筛选与提示词不可提权提醒（tests/agent-instructions.test.ts）
+  instruction-layering.ts    # 七层指令叠加（个人→Agent→连接→项目→角色→任务→本轮）、结构化偏好优先级与本轮忽略、必需规则冲突与越权零扩权核查、双项目同角色差异对比及任务冻结快照/断线重试核查客户端（R14；tests/project-agents.test.ts）
+  main-chat-capability.ts    # 主对话真实运行能力探查客户端、换 Agent 能力差异解释、项目身份会话生命周期状态机与跨项目上下文隔离守卫（R47 · V47A/V47B，全程 0 隐形分类模型调用；tests/project-context-load.test.ts）
+  components/InstructionLayerPreviewCard.tsx # 七层指令叠加、结构化偏好勾选忽略、运行中任务冻结快照/下一轮补充说明与双项目同角色差异预览卡片（R14，复用于 Agent 指令页与发送前预览）
+  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」三栏工作台（R13 / R14）：左列按已安装/已配置/需修复/全部筛选十家 Agent，中列独立编辑个人默认/Agent 指令/连接级策略及版本保存/比较/复制新版本/重置上一版与严格系统级开关，右列按连接/路径/项目/角色零费用展示四态落点、七层叠加与双项目同角色对比及标明计费的「用示例试跑」
   prompt-store.ts            # 常用提示词界面状态（独立 zustand，全应用一份）：首次用到才 list_prompts、增删改排走后端再替换；管理弹窗开关 + 带输入框原文的 draft
   components/PromptManager.tsx # 常用提示词管理弹窗（App 全局一处；入口：聊天输入框「+」组头「管理」/「把输入框存成提示词」）：列表 ↑↓/编辑/删除，编辑就地换表单
   components/PhoneDropDialog.tsx # 从手机添加弹层（App 全局一处；入口：聊天输入框「+」/ ⌘K / 收件箱「手机」）：二维码（后端 SVG，
@@ -364,7 +422,7 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   二维码收进「配对新手机」、已配对的手机折叠（移除）；收到的列表带 96px 缩略图（读一次画小图只留小图，
                              #   模块级缓存）、点开走 OfficePreviewModal（displayName 用原名、↑↓ 翻、右下一个后续动作）、文字就地展开；
                              #   从输入框打开的「收起」接收继续，⌘K 打开的「完成」即停止
-  components/ClientOpenDialog.tsx # useClientOpen 钩子 + 确认层：对话页底栏/右键菜单与工作台项目行共用；预检全过直接打开，有 note/warn/fix/block 才弹层（Codex 缺渠道「写入并打开」可选连接，Claude 渠道会变提示，被拦只给原因/下载入口）
+  components/ClientOpenDialog.tsx # useClientOpen 钩子 + 确认层（R38 补 requested_open 两阶段接手确认）：对话页底栏/右键菜单与工作台项目行共用；预检有 note/warn/fix/block 先弹层，发出深链后记为已请求打开并保留原会话返回路径，确认外部接手后才结案（异常留在原任务零自动换号零重复执行）
   external-terminal-dirs.ts  # 外部终端弹窗目录记忆纯逻辑（ccode.externalTerminalDirs）：默认预填上次打开的项目（过滤/折回内部隔离 worktree 与 scratch），合并手动浏览打开过的目录、已注册项目与 CLI 最近仓库生成「最近项目」（tests/external-terminal-dirs.test.ts）
   components/ExternalTerminalDialog.tsx # 外部终端打开/继续弹窗（ProfilesPage / SessionsPage / ProjectTree 共用）：选工作文件夹（默认上次打开的项目，最近项目一键点选 + 系统目录浏览，目录逻辑在 external-terminal-dirs.ts）、启动模型与思考档位、「默认权限 / 完全访问」档位（可勾选记住为默认），底栏一键打开外部终端或复制带文件夹与权限的启动/继续命令
   components/OfficialLoginModal.tsx # 官方账号卡片式登录弹窗（2026-12-07，ProfilesPage 挂载）：展示登录方式选择、打开浏览器登录主钮、一次性设备码复制、回调粘贴提交、脱敏过程日志与终端兜底入口，纯逻辑在 official-login.ts（tests/official-login.test.ts）
@@ -399,7 +457,10 @@ components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.as
 components/FileVersions.tsx  # 文件版本短入口与右侧栏内容（步骤卡、项目预览、终端预览共用）：FileSelectionTree 按目录选文件，当前内容直接预览、Git历史按需查询不以留存为门槛；旧版另存直显并交后端系统保存窗口（前端不填目标路径）、更多走标准ContextMenu，人选后续保留/手动留存、备注/确认删除、只读查看/现稿优先对照（file_version_compare，历史互比/刷新可用）/另存，不派活、不替换现稿（tests/file-versions-ui.test.ts）
 components/TextVersionCompare.tsx # 文本版本只读对照：默认单栏红删绿增（lineDiff + pairIntraline）、可切 Monaco 左右对照；两种只看改动，左右模式窄栏回落单栏、同步滚动，主题同预览；不提供合并或保存（tests/version-compare-ui.test.ts）
 components/ImageVersionCompare.tsx # 冻结图片只读双栏对照：两图共用倍率、按比例同步滚动/拖动、窗口适应与100%，不改图片；字节读取沿用白名单（tests/version-compare-ui.test.ts）
-components/FileTree.tsx      # 聊天文件树与共享节点；FileSelectionTree 用同一节点呈现版本清单目录树（包含已删除文件路径），只选择不读写真实目录、不挂文件操作菜单
+components/FileTree.tsx      # 聊天文件树与共享节点；承载新建、另存、资料导入与外部只读引用分组；FileSelectionTree 用同一节点呈现版本清单目录树（包含已删除文件路径），只选择不读写真实目录、不挂文件操作菜单
+  components/FileMaterialModal.tsx # 右栏与项目文件视图共用的新建/从对话创建/另存为弹窗与资料导入弹窗（复制进项目 / 引用原位置 / 只用于本次提问 + 逐项回执与仅重试失败项 + Zotero/待获取清单入口复用）（tests/project-files-ui.test.ts）
+  components/ExternalLinksTreeSection.tsx # 右栏与项目文件视图共用的外部只读引用分组（引用/断链状态、重定位、安全解除引用）与右键菜单构建（tests/project-files-ui.test.ts）
+  components/PathMoveImpactModal.tsx # 重命名与移动前的链接影响预览弹窗、行内关联复核定位横幅（PathMoveFollowupBanner）、四种版本覆盖范围说明卡（VersionScopeSummaryCard）与共用控制器（usePathMoveController）（tests/file-versions-ui.test.ts）
 components/ProjectFilePreview.tsx  # 项目文件预览按类型分流；版本入口原位切换 FileVersionsPanel，未保存编辑先确认，历史预览传只读原因且不嵌套版本操作，hideReadOnlyToolbar 交文本预览隐藏重复标题栏
 components/FilePreviewEditor.tsx  # 文件阅读与Monaco编辑；版本宿主可用 hideReadOnlyToolbar 隐藏只读阅读态工具栏，保留正文、目录和查找快捷键，可编辑预览不受影响
 components/ResearchDecisionFields.tsx  # 开工弹层「你的决定」决策字段（KickoffConfirmDialog）：逐项选状态再写一句范围，经 setDecisionAnswer 写回任务书文本（解析/格式化与 step-decisions.ts 同一出处）；证据版本变了旧 approve/prepare 标过期不沿用（tests/research-panels.test.ts）
@@ -427,10 +488,15 @@ components/WatchRunReview.tsx  # 定时雷达单次运行评审（WorkspaceRevie
   components/HandbackPanels.tsx # 定稿步「打开清单 / 打开填写」展开的面板：许可清单一篇一行（文章页、状态下拉即存、原图文件夹），投稿声明一节一框离开即存
 components/ResearchToolFields.tsx  # 步骤编辑器里的科研工具下拉组（PipelineEditor 唯一消费者）：稿件载体/文献库等 select（Zotero 与 EndNote 二选一的白话说明在此），字段表与默认值单一出处 research-tool-fields.ts / research-tools.ts；折叠态已选过非默认交付自动展开，不把既有选择藏起来（tests/research-tool-ui.test.ts 经 PipelineEditor）
 components/TemplateUpgradePanel.tsx # 研究流程编辑器里的「内置模板更新」：选模板 → 每步列改了哪几项、看差异（中文字段、不露 JSON）→ 勾选换成新版只改草稿，保存才写进项目（tests/template-upgrade-ui.test.ts）
-  components/PendingConfirmList.tsx # 检索步文献清单：待确认纳入/排除、已纳入移出、已排除恢复；行上现查 IF/分区/TOP；
+  components/PendingConfirmList.tsx # 检索步文献清单：待确认纳入/排除/原地一键撤销、已纳入移出、已排除恢复；行上现查 IF/分区/TOP；支持 beforeWrite 写入前目标重验与切项目迟到响应丢弃；T05 区分缺失/无权限/超大截断/JSON 损坏四类读取错误态并提供重试，关联 RIS/to-fetch 局部写失败时明确列出失败文件并仅重试未成功项；
                              #   综述回路三期：清单里有人标过类型时，作者行后加类型小标签（点一下综述→研究论文→其他），只改 included.json 的 kind（patchIncludedKind）
+  components/PendingConfirmModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「文献清单 · 核对待确认篇目」大窗组件（T04a，2026-12-15）：统一封装 Modal、PendingConfirmList、批量纳入页脚与 useHumanTasks 自动勾选，支持 loadPendingConfirmTarget 实时目标解析、切项目自动关窗及写入前重验
+  components/PaywallModal.tsx # 项目页（StepFlow）与聊天页（RightPaneResearchSignoff）共用的「待获取全文清单」正文（PaywallListBody）、学校图书馆访问按钮（PaywallInstAccessButtons）与大窗组件（T04b，2026-12-15）：支持关键词搜索、仅看未下、三档优先级筛选与文献传递清单复制、按影响因子/新加排序、出版社官网、复制 DOI、手动关联与拖入 PDF 自动匹配、跳过（仅摘要）及滚动/焦点记忆；大窗打开期间声明独占拖放仲裁，切项目自动关窗并在写入前重验检索步目标
+  components/ZoteroImportPanel.tsx # 项目页（ProjectGroup）与主对话（ResearchMainStartCard S03、RightPaneResearchSignoff「清单 → 导入文献资料」）共用的 Zotero 与本地资料原地导入界面（T07，2026-12-16）：提供 ZoteroLibraryModal、ZoteroImportStatusNotice、ZoteroSyncRetryNotice、ResearchMaterialsImportModal 与行内面板，支持按分类或整库（先展示条目范围二次确认）只读导入、自定义数据目录与链接附件基目录、缺全文标题展开列表、无库三出口回退及本地目录只读登记/题录文件导入
 components/ScreeningReviewPanel.tsx  # 检索步评审面板（WorkspaceReviewView 检索步）：included.json 计数与清单、待获取计数、检索日志摘录（screening-review.ts），pane=list/process 两栏；待确认清空经 onPendingCleared 供步骤卡自动勾「核对待确认篇目」（tests/screening-review-ui.test.ts）
-components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：二审/三审展示上一轮逐条验改清单（已核勾选、直跳改动 Diff、未改好一键退回），本轮批注支持结构化卡片清单与纯文本切换、行内编辑/删除、点击跳回原文，底部凸显「换一家模型干净改」
+components/ScreeningCalibrationSection.tsx # 检索步清单内的试筛校准，三列清单计数、异质样本、重复题录来源对照与纳排规则影响预览
+components/ReviewNotesSidebar.tsx  # 评审页右侧「批注与验改」栏（WorkspaceReviewView）：科研步骤展示项目根结构化行级批注（正文划选/核验清单/侧聊显式「加入本次审阅」三来源、待发送/已发送/已处理/需重新定位四状态、点击直跳原文行号）并保留「总体意见」框，编程等工作区维持结构化卡片清单与纯文本双视图及上一轮逐条验改勾选
+components/ReviewSendBackPanel.tsx # 科研步骤发回修改前核对与防重面板（T12，WorkspaceReviewView 挂）：核对目标会话（默认原执行会话，可切新开会话选连接并附最小交接简报）、待发批注清单（文件/版本哈希/定位片段）与当前候选版本 v 号，双目标附言草稿独立保存切换不串，已发批次幂等防重
                              #   指标表状态与排序跟在「纳入所选 / 排除所选」右侧，没有待确认时单独靠右
   components/ProjectFilesView.tsx # 项目面「文件」页：左目录树右预览（v3.231 三态合一）。watch_dir/fs-changed 自动跟上
 components/FileKindFilters.tsx  # 文件页类型筛选胶囊（ProjectFilesView 唯一消费者）：全/文档/表格/幻灯/PDF/图片/其他带计数（OFFICE_FILTERS 在 work-mode.ts），「最近修改」是与类型筛选互斥的单选；只写字不画图标（2026-10-26 用户拍板：类型图标行与页面图标同形、一排里图标和字混着认不准）
@@ -454,9 +520,10 @@ components/ResourceListSection.tsx  # 项目卡资源面板（ProjectGroup，默
   toast.ts                   # 右下角浮动提示总线：toast(msg, tone, { actions, sticky, key }) / dismissToast(key)；带动作按钮、
 exit-animation.ts          # 弹层退场与折叠动效（apple-motion 手感批 2026-10-12，约束 design-system「动效口径」）：useExitRender（open→false 后保持挂载 150ms 播 ccode-exiting 逆向退场、退场中重开取消卸载、closeNow 给 commit 路径选中即散）、useAnimatedDismiss（父级控制挂载的弹层把纯 dismiss 推迟成先退场再 onClose）、PageFrame Collapse 五阶段（0fr/1fr 行轨、open 停稳不裁切焦点环）；reduced-motion 时长取 0 立即卸载不留静态残影（Modal/命令面板/右键菜单/抽屉/灵动岛组件等共用；tests/exit-animation.test.ts）
                              #   常驻不自动消失、同 key 顶替旧的（上手引导「下一步」只留一条）。ToastHost 渲染，满员先挤会自动消失的
-  onboarding.ts              # 上手引导纯逻辑（2026-10-20；2026-10-29 改三步）：三步表（connect / chat / project）与文案、完成判定（全由数据现算）、connectStage（接上 AI 一屏的子阶段）、stepTransitionDir（切步方向）、
+  onboarding.ts              # 上手引导纯逻辑（2026-10-20；2026-10-29 改三步；R12 接入真实四态；R33 扩展 skipConnect 免打扰持久化）：三步表（connect / chat / project）与文案、完成判定（支持按连接四态校验本机可启动与已收到真实回复，排除外部历史与中断回复）、connectStage、stepTransitionDir、
                              #   试聊场景预设（ONBOARDING_CHAT_STARTERS）、已有网关兼容匹配（compatibleGatewaysForAgent）、进度/当前步、新完成集合、首次判定、完成提示与「两个小提示」、localStorage ccode.onboarding 存取（tests/onboarding.test.ts）
-  components/OnboardingWizard.tsx # 全屏上手向导：覆盖标题栏的全窗口层（首帧实底 + 内容微上浮入场、方向感知切步过渡、跳转动作 closeNow 无叠影；Esc 避让展开下拉），三屏；接上 AI 一屏按数据落到「装 Agent（双列 AgentIcon 卡 + 复制命令 + 手动重检 + Node 一键装）/ 选官方账号或 API Key（GatewayQuickForm，支持展开安装其他 Agent）/ 连接已添加（可展开与收起再接一个）」，连接已添加时按需出 BuiltinSkillsCard；聊第一句支持切换连接、三套场景试问与就地改句发送；项目一屏三张整卡按回答排（tests/onboarding-ui.test.ts）
+  first-use-discovery.ts     # 首次使用分场景路由与按需发现纯逻辑（R33）：区分无项目、已有目录无账号、已选科研与老用户回上次位置（classifyFirstUseScenario），跳过连接/拒绝引导/离线免打扰门控（shouldSuppressOnboardingNag），随手聊确认分配独立目录转项目并保留草稿（planScratchToProjectConversion），独立沙盒示例规划与安全清理校验（planSandboxSampleProject / canCleanSandboxSamplePath），以及普通空白对话不恢复常驻顶部工作指引门控（shouldRenderWorkspaceFlowBanner）（tests/chat-empty-start.test.ts）
+  components/OnboardingWizard.tsx # 全屏上手向导：覆盖标题栏的全窗口层（首帧实底 + 内容微上浮入场、方向感知切步过渡、跳转动作 closeNow 无叠影；Esc 避让展开下拉），三屏；接上 AI 首屏提供免账号「先打开本地资料」入口并按数据落到「装 Agent / 选官方账号或 API Key / 连接就绪或待补齐四态展示（ConnectionReadinessStrip + 就地修复）」，连接已添加时按需出 BuiltinSkillsCard；聊第一句自动避开仅出图/探测失败/缺账号连接，仅在点击发送后发起请求；项目一屏按回答排卡（tests/onboarding-ui.test.ts）
   connect-official.ts        # 向导的官方账号接入：probeOfficial（只读 official_account_status，ready / login / none）、connectOfficialAccount（一键加官方连接）、startOfficialLogin（开终端登录标签）
   components/OnboardingGuide.tsx # 上手引导外壳：OnboardingHost（App 根部；首次判定、新装自动弹向导一次、窗口回前台重检已装 CLI 并复探官方账号、步骤完成提示与小提示）+ useOnboardingRail / OnboardingRing（平滑过渡进度环，侧栏行点开向导）+ openOnboardingGuide（帮助菜单 / ⌘K）
 components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：前端崩溃时显示错误栈而不是整窗白屏（webview 没有控制台可看的定位手段），componentDidCatch 经 log_event 落应用日志；「尝试恢复」清错误态重渲染
@@ -484,40 +551,37 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # 「用这个网关的连接」：onAddConnection / onEditProfile 交给 ProfilesPage 开添加 / 编辑连接弹层（库内不再自建绑定）；
   components/GatewayAutoConfig.tsx # 网关库「一键配置各 CLI」弹窗（Modal，挂在 GatewayLibrary 的 PagePanel 里——主内容区 inert）：每个已装 CLI 一行、名单一个模型一个槽（ModelSlot：平铺模型名、超 4 个收「+N」；可搜索换 / 去掉 / ＋ / 设为默认，弹出层 portal 到 body、捕获阶段收 Esc 与点外）→ 逐条 bindGateway 带逐家进度动画，可选写 defaultProfiles；只建连接不写 CLI 文件
                              # initialNew = 打开即进新建表单；新建保存后「用这个网关的连接」滚进视野，改已有网关保存弹 toast
+  components/GatewayDeleteImpactModal.tsx # 网关库移除前全消费者影响确认与迁移弹窗（R15）：逐项列出受影响的 Agent 连接、内置 AI 直连、出图默认网关、项目岗位绑定、目标任务与定时计划，支持迁移至其他网关后再删，依赖源扫描失败时显示未知并保留原连接
   components/HoverTip.tsx      # 应用内 tooltip 共享件（v3.93 提取自 ProjectGroup）：useHoverTip + HoverTip，
                              # portal 到 body（免疫祖先 opacity/transform 的 fixed 包含块问题）、滚动/缩放即关、
                              # up 参数支持锚点上方弹出（行内动作栏 tooltip 专用）；PageFrame 的 RowAction 内置上方 tooltip
   components/ProjectAssistantPanel.tsx # 项目助手抽屉与项目群/编程/目标嵌入主区（2026-12-04 对齐聊天层 UI、2026-12-08 复用 TeamComposerTools 补齐「＋」菜单/随手抓一屏/引用项目文件/提示词/语音输入/草稿暂存/看图标注台与框沿栖息宠物）：bg-chat-canvas、sticky .ccode-chat-fade、.ccode-chat-column、带悬停复制/编辑重发的聊天层气泡、回答底栏快捷操作 + ChatSelectionBar、ComposerAura + .ccode-composer-box、32px 底栏嵌 ChatSlotModelMenu 直写 assistant 槽；保留 @负责人、问他们/交给他们做、@文件、截图与全部派活/补料/知识卡
   components/TeamComposerTools.tsx # 项目群与负责人私聊共用的聊天层输入与浏览工具集（2026-12-08）：「＋」菜单（文件或图片 / 随手抓一屏 / ProjectFilePicker 引用项目文件 / 常用提示词 / 草稿暂存）、语音口述（voice-dictation.ts）、草稿暂存条（composer-drafts.ts）、缩略图与 ChatImageStage 看图标注台（含发送前 exportMarkup 落盘）、ComposerPet 框沿栖息宠物、ChatOutlineButton 左缘提问刻度轨与 ⌘F/Ctrl+F 站内查找；ProjectAssistantPanel 与 OwnerDmView 共用
   components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/archive/design/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
-  components/GroupOverviewPane.tsx # 项目群右栏（对齐方案 D 统一右侧栏语法）：顶部「概况 [要你角标] / 文件 [×]」动态标签 + 收起钮；概况按要你 / 在做 / 排着 / 在办的线程四段排；点开的文件直接在同一右栏的「文件」页签走 ProjectFilePreview；外壳（顶条、文件预览、收起）抽在 OverviewAside.tsx，与目标页共用
-  components/OverviewAside.tsx # 团项目页右栏外壳（方案 D 统一右侧栏语法，docs/archive/design/design-team-project-shell.md §4.3）：顶条「概况 [要你角标] / 文件 [×]」+ 一键「铺满 / 还原」+ 收起钮 + 文件预览，导出 useResizableTeamAside（左缘拖拽调宽 + 双击复原 + 概况/文件双宽记忆，不压窄左侧对话 <360px）；GroupOverviewPane、GoalsOverviewPane、CodingOverviewPane 与 OwnerStationPane 共用
   components/GoalsTeamView.tsx # 目标页（日常工作与岗位并行「项目策划与交付团」，docs/archive/design/design-team-project-shell.md §4.1）：顶上目标条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答与并行派活、底部并行任务实况 SpecialistActivityStrip）+ 右栏 GoalsOverviewPane；原页面收进「全部」
   components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
   components/CodingTeamView.tsx # 编程页（代码项目与岗位并行「软件研发专家团」，docs/archive/design/design-team-project-shell.md §4.1–4.2）：顶上车道条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答、独立 Git 分支并行派活与底部实况 SpecialistActivityStrip）+ 右栏 CodingOverviewPane；原 CodingProjectView 收进「全部」
   components/CodingOverviewPane.tsx # 编程页右栏概况：要你（合并冲突去处理 / 等确认去看看 / 有新提交看改动）/ 在做 / 闲着 + 看全部 + 今天花费，外壳用 OverviewAside
   components/RoleTeamWidgets.tsx # 岗位并行「项目专家团」共用组件与状态（2026-12-08）：useRoleTeamState（拉取 .ccode/experts/*.md 与 specialist_tasks、自动认领 run_own、群内 @岗位专家 1 跳问答与 @动手专家直接并行开工）、RoleRosterBar（岗位 Bot 状态条与一键 @/添加专家）与 SpecialistActivityStrip（群聊底部多路并行实况与验收/进分支/看改动/停下/重试）
-  components/use-project-page-hooks.ts # 团项目页共用钩子：useTodayProjectUsage（概况今天花费，沿用 get_usage_stats）、useEmbeddedAssistantSlot（项目页在前台时登记中间嵌着项目助手的项目；store.openAssistant 打到它改发 embeddedAskReq，宿主收下切回对话并转问，不开浮层）
   components/GroupThreadPage.tsx # 线程详情页（主区打开 + 右栏基础信息 / 文件）：顶部返回 + 步骤链行（全页仅在当前等你审步骤放 1 枚主 CTA「去评审」）；时间线将负责人开口气泡与 Mesa 核对动作行并排；底部围绕本线程问项目助手 + 幽灵钮「停掉这件事」
   components/GroupActionLine.tsx # 动作行（方案 A 无左竖线轻量行）：`◇ [真实时间] 主体 动词 [可点对象胶囊]`，缺时间戳不渲染、不补造
   components/GroupWelcomeCard.tsx # 新项目开场卡 + 30 秒四格导览 + 路线图 + 未填项目全局设定点选（复用 setting-choices.ts），支持留在群里直接开始第 1 步或进工位细调，可一键「知道了」持久化收起
   components/GroupCoordinatorCards.tsx # 项目群统筹协作卡（2026-12-08）：QuestionBubble（用户提问气泡）、AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（步骤实况与交棒回主流）、MemberVoicesBlock（统筹唤出专家实名冒泡与进工位/直接开工）
   components/ProjectFilePaneHost.tsx # 项目页文件栏宿主（2026-11-11，App 挂一份）：读 store.projectFilePane，与项目助手同用 #ccode-assistant-dock、按 dockFront 轮流（轮到别人只藏不卸载）；
                              # 双行紧凑栏头（文件名 + 来源路径上下叠放）+ 贴边内容区：高频动作只留文件树图标（展开左侧 FileSelectionTree）、↑↓ 翻文件、在新窗口打开、⋯ 更多菜单（问 AI / 沉浸阅读 / 文件版本 / 在文件页签看 / 系统默认打开 / 访达定位 / 复制路径）与 DockSwitch；支持 line/nonce 透传行号定位；版本请求在同一栏 lazy 挂 FileVersionsPanel；预览 lazy 加载（启动包不带 pdfjs）
-  components/ProjectAssistantHost.tsx # 项目助手唯一宿主（App 挂一份）：读 store.assistantReq，补项目条目与步骤数，按钮交 assistant-actions、派活交 assistant-dispatch；
-                             # 2026-11-05 量主区宽度决定常驻（portal 进 App 的 #ccode-assistant-dock）还是浮层，宽度可拖记本机，项目页换项目跟着切，算「此刻在看哪」
+  components/ProjectAssistantHost.tsx # 项目助手后台桥接与只读历史宿主（App 挂一份，T19d / A42、A43）：常驻承载飞书 im-bridge、手机工作台 mobile-workbench-bridge、桌宠 desk-pet-host 与派活回音巡检；桌面日常提问统一经 assistant-actions 转入项目主对话，仅在显式查阅旧问答与诊断（openAssistantHistory）时以只读历史模式渲染 ProjectAssistantPanel（零独立付费聊天调用）
   components/GuideSectionModal.tsx # 在应用里看说明书一节（assistant_guide_section，随版本打包），另给「在浏览器里看最新版」
   components/AssistantDesk.tsx # 项目助手顶上的「等你的事」：就地点选项 / 写一句送过去，等确认的带路回对话；20 秒刷新
   components/RouteCheckCard.tsx # 设置 → 网络「线路体检」（挂在 Row 的 extra 全宽区）：route_check_agents 列有探测点的 Agent，收进无分隔线的 bg-canvas/55 柔和内槽，每行带官方 AgentIcon、清晰字重层级、状态点 + 出口地区、服务确认/住宅/机房/原生 IP 分层微徽标与右对齐等宽用时，探测主机进 HoverTip；出网代理保存后自动重测
   components/MobileWorkbenchCard.tsx # 设置 → AI 与 Agent →「手机工作台（端到端加密 PWA）」：127.0.0.1 本机服务开关与预览、Cloudflare Tunnel 一键自动下载与开关 / Tailscale CLI 诊断与手机节点离线提示及专属 HTTPS 端口一键开关 / 自定义 HTTPS 隧道配置、5 分钟一次性二维码配对与最多 8 台设备管理；底部嵌入 GuestSharePanel 管理单项目只读围观链接与批注队列
-  components/GuestSharePanel.tsx # 给导师/同门的「只读围观链接」管理段（2026-12-07，嵌于 MobileWorkbenchCard）：创建/撤销单项目带有效期只读链接、一次性展示完整链接、审阅访客批注队列并一键「复制给 AI / 忽略」；纯逻辑在 guest-share.ts
+  components/GuestSharePanel.tsx # 给导师/同门的「只读围观链接」管理段（2026-12-07，R37 补四类对外边界对照、单选可分享文本固定版本快照与真实出站预览，嵌于 MobileWorkbenchCard）：创建/撤销单项目或单文本带有效期只读链接、「预览对方所见」同源出站预览、审阅访客批注队列（待处理/已采纳/已答复/暂缓/已忽略）并勾选「带回主对话草稿」；纯逻辑在 guest-share.ts 与 outbound-boundaries.ts
   components/FeishuSettingsCard.tsx # 设置 → AI 与 Agent →「手机上的项目助手（飞书）」：App ID / Secret、打开、立即重连、测试连接、发测试卡片自检、绑定 6 位码倒计时与复制、步骤与目标通知 / 夜间免打扰开关、一键复制权限配置 JSON
-  components/RememberCard.tsx # 项目助手起草的「以后照这样办」：可改，点「记进项目知识」才 project_memory_update add；已记过同一句显示已记下
+  components/RememberCard.tsx # 对话与项目助手起草的「记下这个决定？」卡片（R10）：支持选范围（本项目 / 仅这轮）及「记进项目知识 / 改成项目规则 / 暂不保存」，命中现有规则或记忆冲突时并排展示并提供「从下轮替换 / 仅本轮例外 / 保留原决定」
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
   components/ConsultView.tsx  # 研讨回放（2026-11-11）：useConsult（consult_read + consult-event 事件：started/done/idle 重读、step/text 只更新进行中）；第一轮并排卡片（有人还在答时只写「已答完 · 等其他几家」）、各家结论对照条（原话、不判谁对）、交叉与追问流、点名胶囊输入框；记进项目知识复用 RememberCard，起草派活单经 openAssistant 交给项目助手；MemberAvatar = 成员所选模型的厂商图标
   components/ProjectSettingsHost.tsx # 没有项目页的对话文件夹的项目设置抽屉唯一挂载处（挂 App）：消费 store.projectSettingsReq（侧栏 ⋯「项目设置…」、兜底卡），list_projects 找到项目后开 ProjectSettingsDrawer，对话文件夹多挂「用哪家 Agent」（ProjectAgentsView chatOnly）与「定时任务」（ProjectSchedulesView chatOnly）两节
-  components/ConsultHost.tsx  # 研讨发起弹层的唯一挂载处（挂 App，仿 ProjectAssistantHost）：消费 consultReq 原地打开、不跳页；开始后提示「研讨开始了，N 家在答」+「去看看」（showConsult → consultSelectReq，SessionsPage 消费选中）
-  components/ConsultStartDialog.tsx # 发起研讨弹层：问题 / 材料（search_files，项目内相对路径，≤8）/ 请谁（默认 pickDefaultMembers：discuss 槽连接打头、模型族不同、同族优先能看项目；按项目记住上次；本项目专家 experts_list 一点请进来 pickExpertOption，成员卡「以谁的身份答」带 expert id）/ 交叉轮数；评审页入口带 readRoot（工作副本）时成员读那里
+  components/ConsultHost.tsx  # 研讨发起请求转接宿主（挂 App，T19d / A42）：旧独立研讨发起弹层 ConsultStartDialog 退场后，消费遗留或快捷 consultReq 统一规范化为独立会审种子并带入目标项目主对话拉起 IndependentReviewModal（历史研讨记录经「协作 → 历史研讨记录」保留只读回看）
+  components/ResearchAdvancedFlowGate.tsx # 科研项目日常步进器退场引导与「高级流程编辑」按需展开门控（T19b / A42、A43）：项目管理页科研分支默认展示主对话直达卡并折叠步进器，从主对话「更多（⋯）→ 高级流程与项目设置」或「项目设置」进入时自动展开高级流程编辑器
   components/ConsultListSection.tsx # 对话页列表顶上「研讨」一组：不混进会话行（键、↑↓、批量勾选只认会话），成员模型图标叠
   components/SavePackModal.tsx # 弹层版另存为我的任务（挂 body，表单里不嵌表单）：派活单验收后「存成我的任务…」、内置科研任务「另存为我的版本…」共用，里面是 SavePackForm
   components/ReworkOrderCard.tsx # 项目助手起草的补料单卡片（2026-11-06 流程贯通 §4）：退回到 / 因为 / 要补 / 为什么 / 线索 / 规模，「看一看，退回去补…」打开步骤卡同一个 ReworkDialog（initial 预填），
@@ -538,8 +602,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   ② SettingsRulesSection「AI 规则与项目记忆」（ProjectRulesPanel + ProjectMemoryPanel + ProjectInjectionPanel）+
                              #   ③ children 模式专属（科研的研究流程 + 文献与数据）+
                              #   ④ SettingsRecordsAndManageSection「记录与管理」（只读验收记录 AcceptanceLogList + 研究记录与导出 ResearchRecordPanel + 从 Mesa 移除）（tests/project-settings-drawer-ui.test.ts）
-  components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文）：开启=auto / 关闭=off（兼容盘上旧 custom 提示一键切自动），保存走 project_set_session_injection 单键原子写 + saveChain 串行化
-  components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）——人工新增时确认依据选填（默认「人工直接录入」）、修订/作废必填依据并保留历史、revision 乐观锁；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
+  components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文；R10 补切走前自定义模板自动备份与「恢复上次自定义模板」、锁定规则超预算提示、知识读取失败告警及三类附带边界说明）：保存走 project_set_session_injection 单键原子写 + saveChain 串行化
+  components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）与待确认候选（project_memory_resolve_candidate）——按「本次带入 → 待确认（含并排冲突三选一）→ 已确认 / 需复核 → 历史」分层展示来源版本、6000 字截取被省略条目明细及撤回后需人工复核的已验收成果；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
   components/ProjectRulesPanel.tsx  # 项目设置「规则」面板：待填设定项拆分为独立输入框、隐藏保留科研工具机器键、检测仓库根 AGENTS.md/CLAUDE.md 并提供一键预览；无流程科研与工作项目提供保护路径勾选与项目技能池（编程与有流程科研不展示技能池）（tests/project-rules-panel.test.ts）
   components/ActivityHeatmap.tsx  # 用量页「活跃度」热力图区块（2026-10-12）：真 table role=grid + CSS 格子（几何全在
                              #   App.css .ccode-heat*，档位色 --heat-1..4 令牌）；去年同月 1 日到今天、与 range 解耦；
@@ -554,7 +618,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   分档/活跃/峰值/连续随胶囊重算，streak 限所选年）；
                              #   数据自持（usage_activity 全历史非零日，refreshKey 由页级刷新驱动）
   pipeline-presets.ts        # 内置流水线模板 PIPELINE_TEMPLATES（六套，含 v3.97「LaTeX 论文」）；分路声明 LIT_NOTES_FANOUT（精读）/ DATA_CLEAN_FANOUT（清洗按数据集，2026-11-04）；
-pipeline-append.ts         # 「＋ 从模板追加」冲突判定（PipelineEditor / TemplatePickModal 消费，与后端 apply_pipeline_template 追加同口径）：同名步骤交付相容（expectedArtifacts 被旧步包含）可直接复用，不相容的 renameConflictingSteps 改名「步骤名（模板名）·N」防撞名——显示名不等于步骤身份（tests/research-tools.test.ts）
+pipeline-append.ts         # 「＋ 从模板追加」冲突与防重判定（PipelineEditor / TemplatePickModal / ResearchMainStartCard 消费，与后端 apply_pipeline_template 追加同口径）：isTemplateAlreadyApplied 识别已套用过同一模板避免重复追加或误弹改名；同名步骤交付相容（expectedArtifacts 被旧步包含）可直接复用，不相容的 renameConflictingSteps 改名「步骤名（模板名）·N」防撞名——显示名不等于步骤身份（tests/pipeline-append.test.ts）
 pipeline-upgrade.ts        # 模板升级候选 pipelineUpgradeCandidates：名称与工作区名同时一致才配对，两边先过 canonicalStep（编辑器保存口径）再逐字段比，写法差异不算更新；describeUpgradeField 把差异翻成中文「原来 → 新版」/ 去掉新增 / 简报按行比。只提出候选、不自动改写已有项目（TemplateUpgradePanel 与项目页提示消费；tests/pipeline-upgrade.test.ts）
 pipeline-step-draft.ts     # 研究流程编辑器的步骤草稿与写回口径 toDraft / toStep（PipelineEditor 拆出）：编辑器不改的字段（谁来做 role、分路 fanOut、任务包溯源 / 参数 / 核验）必须原样带回，漏带 = 一保存就丢；canonicalStep = 来回一趟，模板更新比较用
                              #   bestTemplateMatch（项目不记模板 id，按步骤名+工作区名对上最多、至少两步）+ templateUpdateNotice（按项目研究工具 withResearchTools 换算后比，签名供「不用了」，tests/pipeline-upgrade.test.ts）
@@ -563,7 +627,7 @@ pipeline-step-draft.ts     # 研究流程编辑器的步骤草稿与写回口径
                              #   lit-notes 工作区名或挂 lit-notes 技能的步骤；工作区没在跑时调用方写项目根 notes/excerpts.md）
   task-md.ts                 # TASK.md 拼装纯函数（项目根/产物目录绝对路径）；pipeline-start 再导出
 task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTaskMd 模板拼装与就地同步 upsert 共用）：zotero/endnote/folder 才有段（search/空＝默认从零系统检索，不必写），把检索步定性成「盘点＋查漏补缺」并立三条执行纪律、置于简报之前；upsertLitSourceSection 项目配置改文献来源后同步进已存任务书（内容文件一旦编辑就是快照，这段是改变检索性质的硬前提必须跟配置走；search 时删段、无变化原样返回不写盘）；upsertPendingSettingsSection「待确认的全局设定」跟项目规则走、已填的删掉（ProjectGroup / TaskCardsSection 消费；tests/task-md-lit-source.test.ts）
-  pipeline-start.ts          # 一键开步共享链路（renderTaskMd/gatherTaskMdExtras 单一出处，弹层预览与落盘共用）；
+  pipeline-start.ts          # 一键开步共享链路（renderTaskMd/gatherTaskMdExtras 单一出处，弹层预览与落盘共用；支持 existingWorkspace 在已有未合入工作区就地补写 TASK.md 并启动而不重复 create_workspace，写盘失败绝不启动 Agent 且报错附带工作树路径）；
                              # 工作区→终端交接单一出处 buildWorkspaceTerminalRequest（reuseKey 找回同工作区标签 +
                              # 无 prompt 时 resume 最近会话；步骤绑定换了 Agent 则不接回，见 keepWorkspaceResume）
   goal-run.ts                # 普通目标/「验收后写入」共享启动链（审计 §4.10）：prepareGoalRun 先拼上下文
@@ -589,6 +653,13 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
                              # （isAdoptedMcp/mcpDeleteImpact/mcpOriginLabel，tests/mcp-display.test.ts）+
                              # 分发状态徽标 mcpDistBadge（modified/missing/disabled_externally 三异常态文案与识别色）+
                              # 命令路径告警徽标 mcpCmdPathBadge（relative/missing）与收编解析附注 mcpPathResolveNote
+  mcp-args.ts                # MCP 参数数组无损编辑、只读与未知字段合并保留、目标脱敏配置差异预览及按目标+版本唯一备份还原客户端（R17 · V17A/V17B；tests/mcp-display.test.ts）
+  components/McpArgsAndSafetyPanel.tsx # MCP 逐项参数数组编辑器（保留空格路径/中文/空参数/引号/只读属性与扩展字段）与行内目标配置差异预览、同名同秒唯一备份还原（含外部修改保护）及无密钥模板导出面板（R17）
+  tool-library.ts            # 工具库共用范围筛选（关键词/目标 Agent/来源/当前项目/需处理）、从对话跳去修复依赖再返回原输入框选区与附件的往返上下文及当前会话工具真实可用性分级（可调用/待重载/缺项/仅项目推荐/无法会话级强隔离）（R18 · V18A/V18B；tests/tool-library.test.ts）
+  components/ToolLibraryHeaderBar.tsx # 工具库统一顶栏：技能与 MCP 服务页签互切、共用目标 Agent/来源/当前项目筛选器与一键重置筛选，以及从对话跳入修复依赖后的「返回刚才的对话」提示横幅（R18）
+  project-tool-binding.ts    # 项目按版本选用工具与职责客户端：请求序号门控 createBindingRequestGate（丢弃迟到旧响应防覆盖新选择）、按修改项增量提交绑定、升级/删除依赖影响预览及部分失败草稿保留 retainUnfinishedProjectSelection（R19 · V19A/V19B；tests/project-tool-binding.test.ts）
+  components/ProjectToolBindingModal.tsx # 项目步骤与版本按项挂载弹层（并发冲突保留草稿待核对）及工具升级/删除依赖影响预览与选择性升级、多版本并存边界提示、删除前一键解绑弹层（R19）
+  session-builtin-tools.ts   # 会话内置工具（Mesa 内置只读与待确认提案动作）客户端与外部同名工具来源区分辅助（R48 · V48A/V48B；tests/chat-channel.test.ts）
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
 run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
@@ -600,9 +671,21 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              # 保护文件夹勾选（验收写回保持原样，不是另存副本；tests/project-tasks.test.ts）
   project-agents.ts          # 项目 Agents 名册：每家默认配置 / 项目选用的模型 / 项目默认 / 声明步骤归属
                              # （不自动分派；tests/project-agents.test.ts）
-  discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、答清楚直接记下接着问、不问模板已定的流程）与按步骤工作区名的提问方向 DISCUSS_FOCUS（只进开场指令，不上步骤卡）；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
+  discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式：一次一问、用户明确结论记进已定方向、模型自身推断/额外边界/跨步骤规则变更一律写进 .ccode/local/task-proposals/<工作区名>.json 由人采用才入任务书；支持独立商量标签与主对话原地讨论 surface="main-chat" 两种收尾指引及课题主题带入）、提议相对路径 draftProposalRelPath 与按步骤工作区名的提问方向 DISCUSS_FOCUS；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
+  task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，带 source="seed" 写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤与活跃执行工作区定位（pickFocusTaskDraftStep / findActiveExecutingWorkspace）、简洁阅读摘要（summarizeTaskDraftForRead）及最近一次快照差异行提取（computeRecentSnapshotChanges）（tests/task-draft-ops.test.ts）
+  use-task-draft-editor.ts   # 任务书草稿保存与多窗口 CAS 冲突处理共用 Hook（T08b，RightPaneTaskDraftSection 与 TaskDraftInlineModal 共用）：封装 expectedRevision 提交、冲突时最新磁盘版拉取、覆盖保存（source="override"）与切项目代次丢弃
+  use-step-kickoff.ts        # 科研步骤正式开工共用状态与动作 Hook（T09/T10，自 ProjectGroup 外抽，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 共用）：模块级按「项目路径 + 步骤工作区名」在途表 coalesceStepKickoff 合并同 tick 双击不重复 create_workspace；开工前探测已有未合入工作区与 TASK.md / 可恢复会话（evaluateStepRecoveryProbe → deriveS07KickoffOptions，结合 task-revisit.ts 的 recommendStepExecutionPlacement 同时输出「在这里做」与「新对话执行」及推荐项）；主动补齐上游工作区健康探测以统一计算 unsavedUpstreamSteps，主对话/右栏确认后均以 background: true 开后台真实工作区标签留在主对话，按所选方式插入就地任务块或顶部 Mesa 状态卡并刷新研究清单（tests/research-main-chat-kickoff-ui.test.ts、tests/research-main-chat-inline-task-ui.test.ts）
+  composer-recipient.ts      # 主对话输入框收件人路由纯状态机与作用域订阅存储（T10）：默认收件人「主对话」与任务收件人「发给 · <步骤名>」切换、按收件人隔离草稿键 composerDraftKeyForRecipient、「持续和这个任务聊」sticky 开关，以及任务结束/项目切换/权限变化三重重新确认拦截与放行签名（evaluateRecipientValidity / resolveComposerSendDecision；tests/research-main-chat-inline-task-ui.test.ts）
+  task-revisit.ts            # 科研主对话「在这里做 / 新对话执行」推荐（recommendStepExecutionPlacement）、就地任务块状态派生（deriveInlineTaskStatus，不编百分比，含无凭据断线 unknown 状态）、内联任务块内存表与四态回访继续判定及执行（decideTaskRevisit / probeTaskRevisitDecision / executeResumableTaskRevisit / executeConfirmedTaskHandoff：活跃只展开防第二写者 → 已关闭可恢复接回原会话 → 已归档/不可恢复先展示原因依据、确认后经 relay_prepare 或 build_handoff_brief 生成交接简报另开；tests/research-main-chat-inline-task-ui.test.ts）
+  main-chat-followup.ts      # 科研主对话自动跟进、事件幂等键生成与断线凭据对账纯逻辑（T11）：基于运行记录、标签运行态、help-wanted 条目与工作区健康度纯本地派生回执候选（deriveMainChatFollowupEvents）、断线后有退出凭据 vs 无凭据状态未知对账（reconcileDisconnectedTaskState）、发言附带状态增量门控（shouldAttachMesaStateDelta）及刷新节奏常量 FOLLOWUP_EVENT_DEBOUNCE_MS / FOLLOWUP_ACTIVE_RECHECK_MS（tests/research-main-chat-followup-ui.test.ts）
+  main-chat-actions.ts       # 科研主对话原生操作卡模型、10 类受控动作白名单展示派生、十家 CLI 零污染 MCP 挂接分档（classifyMainChatCliMcp）、签发 ID 防伪校验（isMesaIssuedActionCard）、幂等键（buildActionIdempotencyKey）与按幂等键在途连点合并（coalesceMainChatActionExecution；tests/research-main-chat-actions-ui.test.ts）
+  main-chat-review-proposal.ts # 主对话独立会审建议卡来源分级（user_explicit / controlled_tool_proposal / local_verification_anomaly）、普通问答零分类调用与先答后卡门禁（I05）、纯文本防伪与流式未收尾/「先讨论，别启动」静默抑制（V49B）、同回合「只用当前回答」免重复打扰证据签名（I06），以及席位/资料/范围原地编辑（revision 自增、真实可读范围求并、首轮调用上限重算，I07；tests/main-chat-interaction-fixtures.test.ts）
+  review-launch-guard.ts     # 独立会审批准令牌构建（绑定 proposalId + revision + originConversationId + 材料版本 + 只读范围 + 预算护栏）、零副作用前置校验（拦截材料换版 I10、仅摘录无法隔离 I09、工作区消失 M02、非法预算 M04 与连接未知 M05）、同进程并发请求合并及跨端原会话↔操作号↔会审 ID 双向关联反查（R50 / V50A、V50B；tests/main-chat-interaction-fixtures.test.ts）
+  review-reconciliation.ts   # 独立会审执行状态重读对账（区分调度 done/idle 与真实落盘，写失败或回执丢失标「结果待核对」禁宣称全员完成且零自动重跑，I11 / I13）、跨重启盲审恢复及按 attempt 尝试号门控单席故障重试（旧 attempt 迟到失败丢弃不覆盖新回复，I12；R51 / V51A、V51B；tests/main-chat-interaction-fixtures.test.ts）
+  review-return-routing.ts   # 独立会审与研讨原会话绑定回传路由（跨同名项目切换仅更新原项目原会话 1 张卡与 1 次未读，I14）、单席精确追问 vs 全员讨论隔离草稿簿与跨轮共享边界提示（I15）、同名顾问/未解析收件人阻断广播与繁忙队列按收件人分批防串人（I16），以及局部采纳写入前目标草稿 CAS 校验（换版/删除/读失败零覆盖、零自动付费总结，I17；R52 / V52A、V52B；tests/main-chat-interaction-fixtures.test.ts）
+  main-chat-handoff.ts       # 科研主对话换模型「带着项目进展接续」纯逻辑与契约类型（T14b）：8 类交接分类规格与默认勾选计算（computeDefaultHandoffCheckedIds：1–7 类默认勾、第 8 类未确认推测默认不勾）、分组与勾选状态变换、只传稳定 ID 的请求构建（buildSelectedHandoffRequest）以及向后兼容的 relay_prepare 参数组装（buildRelayPrepareInvokeArgs，非科研主对话不带 projectHandoff 键；tests/research-main-chat-handoff-ui.test.ts）
   discuss-step-start.ts      # 商量对话回复里的「开始」点了 → 按复用键认项目与任务书、反查步骤，经 stepStartReq 让 StepFlow 打开开工确认（不替人开工）
-  setting-choices.ts         # 模板全局设定的填写形态：短选项判定为点选（parseSettingLine）、选项白话说明与小字注、选某项时的追问并进同一行答案
+  setting-choices.ts         # 模板全局设定的填写形态与主对话设定分区：短选项判定为点选（parseSettingLine）、选项白话说明与追问合并、四项文献来源 LIT_SOURCE_CHOICES、主对话首屏入口 MAIN_CHAT_PRIMARY_STARTERS、首屏四项/更多设定拆分 partitionMainChatSettings 与应用后讨论邀请 buildPostApplyInvitation（tests/setting-choices.test.ts）
   project-doctor.ts          # 项目体检前端纯逻辑：DoctorReport 类型、拦人的排前、goto 出口白话（gotoHint）、评审页已有入口的状态码（REVIEW_HANDLED_CODES）、
                              #   同一入口 5 秒内过过闸门不重跑（开一轮编排连过几道闸门）；tests/project-doctor.test.ts
   project-context.ts         # 项目环境包：名称/规则/顶层文件地图（启动注入）；包与第一句的拼接 composeLaunchPrompt / 拆开 splitLaunchPrompt
@@ -639,36 +722,37 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
                              # （macOverlayPadClass / useMacFullscreen；tests/mac-titlebar.test.ts）；
                              # useMacFullscreenState 另给「全屏动画中」：原生预告先翻状态，onResized 查询经 resolveFullscreen 对账
   folder-groups.ts           # 项目页分级文件夹树（本层文件与子夹并列；可剥 papers/notes/data）
-project-kind.ts            # 对话文件夹与团项目归类（design-expert-roster 附录 B）：projectKind / projectKindWithoutGoals 按 work_mode 原值 + 步骤数 + 目标数现算 chat / pipeline / coding / goals，不写盘；PROJECT_ENTRY 侧栏入口行（项目群 / 编程 / 目标）；TeamChoice 与 teamChoiceOf / lockTeamFromConfig（chat 不被 normalizeWorkMode 归成科研）（ProjectTree 算好写进 store.projectKinds，WorkspacesPage / ProjectSettingsDrawer / 项目助手拦截读；tests/project-kind.test.ts）
-project-surface.ts         # 项目页页签闭集与持久化（P1a：有流程科研项目固定为 group/files/schedules/agents；2026-12-03 三种团同名同序，其余为 tasks/files/schedules/agents，tasks 名同侧栏入口行「编程 / 目标」，agents 一律「成员」）：projectTaskLabel、PROJECT_AGENTS_LABEL、hasProjectGroupTab、defaultProjectSurfaceTab、normalizeProjectSurfaceTab、每项目 localStorage ccode.projectSurface.<path>（store / ProjectSurfaceTabs / WorkspacesPage / TerminalPage 消费；tests/project-surface.test.ts）
+project-kind.ts            # 项目类型现算、项目类型选项与档案卡锁定规则（tests/project-kind.test.ts）
+project-surface.ts         # 项目档案页签闭集与持久化。旧 group 值回落到 tasks（tests/project-surface.test.ts）
+group-ask.ts               # @ 负责人/专家胶囊文字、多选开合与 MemberReply 契约（tests/group-ask.test.ts）
 project-group.ts           # 项目群纯逻辑（P0，docs/archive/design/design-expert-roster.md）：Rust project_group.rs DTO 镜像、步骤短名与防撞单字头像、把 terminalRunInputs（run-blocker.ts 同源）叠加为实时「在做 / 等你确认」并即时置顶进「要你」、合轮花费格式化、22px 步进器状态映射与开场卡全局设定解析（tests/project-group.test.ts）
-group-auto-relay.ts        # 项目群低风险自动接力与封顶纯逻辑（ProjectGroupView 协调器，tests/group-auto-relay.test.ts）：镜像 Rust delegation.rs 封顶（单项目 ≤ 1、跨项目 ≤ 2、单步每日 ≤ 4），过滤本会话新入箱且授权清单允许的待办与交前自查自动返改资格，严禁静默跑重启前旧事或实验/设计类步骤
-goals-team.ts              # 目标页纯逻辑（docs/archive/design/design-team-project-shell.md §4.1）：目标条排序与光标（待验收 / 出错琥珀、在跑呼吸）、概况分段（要你 / 在做 / 没开始 / 做完），只读 task_list 现有记录（tests/goals-team.test.ts）
 coding-team.ts             # 编程页纯逻辑（docs/archive/design/design-team-project-shell.md §4.2）：开工单分支名（branchNameProblem 与 git check-ref-format 常见规则一致、suggestOrderBranch）、车道条与概况分档（在做 / 等确认 / 有提交等你看 / 闲着，合并冲突进要你）、codingDispatchStatus（开工单进展与回音阶段：有新提交 / 说完了没提交 = review，关了没提交 = stopped，补过做完又不领先或工作树没了 = accepted）
 coding-launch.ts           # 编程对话共用入口：gateCodingAutoStart（连接停用 / 删了降为预填）、codingLaunchFor、openCodingLane（同树复用 lane:路径 标签，新分支带目标版背景 + 首句）、openLaneChanges（右栏 Git）、readCodingOverview（4 秒内同仓复用一次 coding_overview）；CodingProjectView 建树 / 进入、开工单派出、进展卡共用
-group-ask.ts               # 项目群「问他们」纯逻辑（2026-12-03，2026-12-08 统一支持 @负责人 与 @专家）：MemberReply 类型、群里最近几轮摘录 groupTranscript（同一次 @ 问题只写一次、派活回音不带）、@ 胶囊文字与多选开合（tests/group-ask.test.ts；调度器 group-ask-run.ts 直调 Rust group_ask_member 并实时订阅 group-ask-stream-*）
-group-ask-run.ts           # 项目群「问他们」执行：按各位 consult 绑定 > 项目默认解析连接，并发调 chat_ask_aside，答上来的按流程顺序经 assistant_log_append_member 记进群记录，没答上的回失败清单
-owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/archive/design/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx 已对接专属只读命令 owner_dm_chat 与全部留原地干活，内嵌 components/OwnerLiveRunCard.tsx 实时订阅 chat-channel-<tabId> 展示工具流/计划/流式正文与原地审批按钮，另有 OwnerDmCards.tsx / OwnerStationPane.tsx，tests/owner-dm-ui.test.ts）
-owner-dm-inflight.ts       # 负责人私聊在途问答托管：按 (项目路径, 步骤名) 独立订阅流式增量并在组件卸载/切换成员后仍完整落盘问答记录、自动草稿与提议卡，重挂视图自动接回流式状态并触发刷新（tests/owner-dm-inflight.test.ts）
+owner-dm.ts                # 负责人私聊纯逻辑（P1a，docs/archive/design/design-expert-roster.md §17.4 / §20 / §23）：OwnerDm DTO 镜像、K6 已定方向总表（合并项目 settings 与步骤草稿已答）、/开工 /停下 @成员 输入解析、开工前商量与真实干活轮次时间线拼接、运行中三态发送与历史同类花费格式化（tests/owner-dm.test.ts；视图组件：OwnerDmView.tsx 已对接专属只读命令 owner_dm_chat 与全部留原地干活，内嵌 components/OwnerLiveRunCard.tsx 实时订阅 chat-channel-<tabId> 展示工具流/计划/流式正文与原地审批按钮，另有 OwnerDmCards.tsx / OwnerStationPane.tsx，）
 project-assistant-inflight.ts # 项目助手统筹提问与项目群 @成员群问的外部在途托管：按项目路径独立隔离流式增量、历史与知识计数缓存，防切项目串屏锁框，群问停止联动 owner_dm_cancel 真杀后台进程并回填原草稿
-owner-inbox.ts             # 负责人岗位行为纯逻辑（P1b，docs/archive/design/design-expert-roster.md §7.2–§7.9、§23 K1/K5）：待办箱 DTO 镜像、同类合轮分组与 §7.3 按件退回验证口径（实验步不合轮）、接着做/新开一轮阈值判定、合轮开场话拼装、固定三段交差说明解析、工位事实计数格式化、K1 待获取三档与纯文本文献传递清单、K5 三大订阅库检索式提取与起手模板（tests/owner-inbox.test.ts / tests/owner-inbox-ui.test.ts）
+owner-inbox.ts             # 负责人岗位行为纯逻辑（P1b，docs/archive/design/design-expert-roster.md §7.2–§7.9、§23 K1/K5）：待办箱 DTO 镜像、同类合轮分组与 §7.3 按件退回验证口径（实验步不合轮）、接着做/新开一轮阈值判定、合轮开场话拼装、固定三段交差说明解析、工位事实计数格式化、K1 待获取三档与纯文本文献传递清单、K5 三大订阅库检索式提取与起手模板（tests/owner-inbox.test.ts / ）
 delegation.ts              # 负责人提单、授权清单与防失控封顶纯逻辑（P2 §8 / §26）：DTO 镜像、三档授权清单元数据、toggleDelegationKind 与专家团「默认能自己办的事」摘要（tests/delegation.test.ts）
 components/DelegationSettings.tsx  # 成员页签「负责人授权清单」面板（P2 §8.3 / §18.3）：老项目一键按推荐开启、暂停自动总开关、默认自己办/默认要你点/永远要你点（锁死）三档与硬封顶说明（tests/delegation-ui.test.ts）
 reviewer.ts                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒纯逻辑（P3 §9 / §7.7 / K12）：DTO 镜像、INSPECT_AGENTS 四家校验、初稿/定稿自动审触发判定、审稿缓存版本键（tests/reviewer.test.ts）
 components/ReviewerGroupPanel.tsx  # 评审页只读审稿人意见组与 K12 原图转载许可提前提醒面板（tests/reviewer-ui.test.ts）
+components/SubmissionReviewPanel.tsx # 综述定稿审阅的论证席与证据席、按原文位置逐条裁决，以及复现面板的投稿阻塞清单（tests/reviewer-ui.test.ts）
 components/RememberRuleCard.tsx    # §7.7 / #63「记住你的口径」长期要求沉淀卡，支持同步写入自定义任务包或引导 SavePackModal 另存（tests/reviewer-ui.test.ts）
 experts.ts                 # 项目顾问与流程外专家纯逻辑（P4 §17.6–17.7 / 附录 A）：DTO 镜像、6 位上限、禁止键剥除文案、标识去重、领域锚点拼装与 AI 起草提示词/解析（tests/experts.test.ts）
 components/ProjectTeamPicker.tsx   # 新建项目弹窗顶上「请谁来做」（2026-12-04）：SegTabs boxed fill 四格（只要对话 / 研究流程团 / 编程团 / 办公团）+ 研究流程团的「流程」MenuSelect + 一句说明 teamChoiceHint（tests/workspaces-select.test.ts）
-components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts、tests/consult-start-experts-ui.test.ts）
+components/ProjectLifecycleModalBody.tsx # 新建项目 / 仅打开（零写盘）/ 登记为项目弹窗主体（R06 / V06A / V06B，自 WorkspacesPage 外抽）：联动 inspect_project_dir 只读预检、模板影响预览、路径别名回原主对话、复制身份分流及新建取消空幽灵目录清理（tests/workspace-resume.test.ts、tests/workspaces-select.test.ts）
+components/ProjectExitTransferModal.tsx  # 项目归档与恢复、三档复制项目、跨盘复制校验移动、跨机移交包导出预览、新目录「先试读」导入恢复与危险区移到回收站统一交互弹窗及设置分区动作组（ProjectExitManageActions，R09 / V09A / V09B）（tests/session-transfer.test.ts）
+components/AddExpertModal.tsx      # 「添加专家」弹框（成员页与研讨弹框的「＋ 添加专家…」共用）：从内置挑选（按 workMode 取，只读 / 能动手分两段，领域模板先填领域）/ 起草一位（ai_prompt 调一次 AI 填表，或自己填）/ 导入 .claude/agents/*.md 或 .codex/agents/*.toml（明示不带进来的设置）；添加撞标识另取标识绝不覆盖，传 editing 是编辑那一位（replace，保留原角色）；allowSpecialist=false 只请只读的，能动手的按只读落盘（tests/experts-ui.test.ts、tests/project-agents-ui.test.ts）
+components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项独立动作弹层（R22 / V22A / V22B）：临时使用确认弹层（仅向主对话填入一次性核查草稿，零项目配置写入）、保存岗位到项目弹层（逐席写入 .ccode/experts 保留已有同名岗位、零自动开聊）与变更研究流程独立并排比较弹层（取消/不支持/空项目零副作用）（tests/expert-teams-ui.test.ts）
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
-specialist-run.ts          # 单路活真正开工：后端持锁认领 → 走项目助手「另起目标」同一条路（隔离副本 + 无头，退回终端）→ 回填目标 id 或失败原因；停掉时先停后台无头运行
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
+review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按现有产物推断阶段，区分独立会审与顺序自查（tests/review-entry-routing.test.ts）
+review-entry-project.ts    # 主对话与专家团复用的只读项目盘点，从已登记文件、配置步骤、任务、运行与工作区生成材料范围和在途任务候选
+components/ReviewEntryStart.tsx # 主对话引导卡的综述任务书预填与阶段续接入口，展示推荐阶段、现有任务和本次材料
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、
                              # 行内能做的只有两种——旁路能回复的待确认允许 / 拒绝、信息类（BULK_READABLE）收起；
                              # 键盘 J/K/回车/A/R/E（queueKeyAction，当前行做不了的键不吞）、按键记选中行；
                              # createDeferred 撤销窗口（QUEUE_UNDO_MS 5 秒后才送出，挂模块不挂组件，隐藏按请求 id 区分同一 Run 的下一问）（tests/workbench-queue.test.ts）
-  acceptance-text.ts         # 任务简报技能占位格式化：readableBrief 把 {skill:x} 写成「「x」技能」（负责人私聊工位用；tests/acceptance-text.test.ts）
   lit-watch.ts               # 文献雷达纯逻辑：日分组/直链转换/雷达筛选（entryPassesFilter
                              # 与 lit_watch.rs 双端镜像，选了条件但查不到指标不算通过；快筛解读 watchExplainPrompt /
                              # parseWatchExplain 五节学术口径；卡片展开按项目记忆（默认收起）；
@@ -716,6 +800,18 @@ expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEM
                              # 阅读会话复用键 readerReuseKey（按篇：`reader:<项目根>\n<PDF>`，与 runs.rs reader_pdf_of_key 双端镜像）
                              # 与这篇以前的精读对话 readerSessionFor（再点精读接回它，2026-11-06）（tests/reader.test.ts）
   draft-review.ts            # 写作步评审机械红线（摘要待核实/G编号/待绘制/叠号）、划选批注追加（含图的标注图路径）与退回提示词
+  review-lock.ts             # 统一审阅锁与实时漂移比对纯逻辑（T12，WorkspaceReviewView 与 RightPaneResearchSignoff 共用 SignoffTargetLock）：createSignoffTargetLock、bindCandidateToLock、extractDeliverableHashes、formatReviewingHeaderTitle（正在审阅 · <步骤名> v<n>）与 compareReviewLock 三类核验后变化判定（tests/research-main-chat-review-ui.test.ts）
+  adoption-outcome.ts        # 科研候选采纳三态分类、幂等回执构造、流程下一步定位、S11 邀请与上游正式版本播种协调器（T13，WorkspaceReviewView 与 RightPaneResearchSignoff 共用）：classifyAdoptionOutcome / classifyAdoptionError 三分（仅 merged && ledgerWritten && versionId 为 succeeded 才显示已保存）、buildAdoptionReceiptInput（adopted / adopt_partial / adopt_failed 单张幂等回执）、resolveNextWorkflowStep、compareAdoptionLiveFacts（重开计数变化检测）、buildAdoptionUpstreamAcceptance / injectUpstreamAdoptionSection（正式版本接入 appendUpstreamAcceptance resultVersion）、finalizeResearchAdoption 与 retryResearchAdoptionLedger（tests/research-main-chat-adoption-ui.test.ts）
+  research-impact.ts         # 科研补料版本差异共读比对核心、下游影响只读查询与跟进范围选择持久化（T17a，与后端 research_impact.rs 共读 tests/fixtures/research-impact-f2.json 并供 step-loop.ts / research-checklist.ts 复用同一口径）：按 id → 归一 DOI → bibKey 优先级分类新增/补齐（仅摘要升级有全文，不计新增）/删除/未变，标识冲突或仅标题/文件名相近统一列入 ambiguous（需你确认，不自动合并）；封装 research_version_diff / research_downstream_impact 调用与前端跟进勾选记忆（tests/research-impact-ui.test.ts）
+  research-followup.ts       # 科研补料选定范围跟进链流转、逐项授权提示词拼装与输入快照命令封装（T17b）：复用 step-loop.ts 的 chainNext / chainWhere / followupPrompt / catchUpPrompt 派生链进度与受限开工指令（「仅补读」走 catchUpPrompt、「检查大纲」限定只输出 outline-check.md），封装建立跟进链、冻结输入开工、上游再变处理（继续旧目标 / 按新版重开）、动作授权预检、检查项核验结案与停止跟进链调用（tests/research-followup-chain-ui.test.ts）
+  schedule-draft.ts          # 主对话定时草案纯逻辑（T18 / A40）：用户消息周期跟进意图提取（严格忽略模型气泡与代码块）、受控 schedule_draft 卡片表单装配、支持固定时钟与固定时区注入的下次运行推算、AI/联网/预算风险摘要、最小差异 update_schedule 补丁生成（保护未触碰的 grant/profileId/model/followup 授权字段）及睡眠漏跑待确认提取（tests/research-overview-schedule-ui.test.ts）
+  project-overview.ts        # 右栏「项目概览」可扩展分区描述符与数据装配纯逻辑（T18 / A41，预留 R28 扩展）：统一装配目标、阶段进展、T05 同源资料数、已确认最近决定、T17a 需重核成果、带时区与风险标签的定时任务、人工事项、项目内非打断式风险提示及概览动作 T11 原生回执输入（tests/research-overview-schedule-ui.test.ts）
+  project-route-plan.ts      # 统一项目目的地路由纯函数规划器（T19a / A42、A43）：与 DOM/Tauri 解耦，按项目类型与跳转意图分流主对话+右栏模块 vs 编程/日常目标工作面 vs 显式项目管理，目标目录缺失或步骤已删时返回说明计划绝不静默新建空项目（tests/project-route.test.ts）
+  project-route.ts           # 统一项目目的地路由运行时派发器（T19a / A42、A43）：执行目录/步骤存在性校验、拉起 openProjectMain 与右栏模块展开，并接管收件箱与旧深链项目跳转（tests/project-route.test.ts）
+  advanced-flow-gate.ts      # 科研项目「高级流程编辑」一次性展开请求轻量总线（T19b / A42、A43）：连接主对话顶栏「更多（⋯）」及「项目设置」与项目管理页高级流程编辑器按需展开
+  independent-review-seed.ts # 旧研讨请求转接 T16 独立会审预填种子归一化器（T19d / A42）：将遗留 openConsult 的问题、材料、关联步骤与候选连接池规范化为 IndependentReviewModal 预填种子并发布订阅通知
+  main-chat-prefill.ts       # 项目主对话输入框外部诊断/提问草稿预填轻量总线（T19d / A42）：承接报错提示「问问为什么」、快捷键与只读历史助手面板带入主对话的草稿（仅预填不自动发送）
+  review-annotations.ts      # 结构化行级审阅批注模型、定位片段构造与无猜测重定位、退回 Markdown 拼装及发回防重纯逻辑（T12）：reviewWorkspaceSlug 与后端 projects::draft_step_slug 双端镜像（共读 tests/fixtures/review-workspace-slugs.json）、sha256HexUtf8、buildAnnotationAnchor、relocateAnnotation（唯一命中更新行号、上下文消歧、0 命中或多命中标 needs_relocate）、formatCombinedReviewNotesMd 与 coalesceReviewSendBack 在途合并防重（tests/research-main-chat-review-ui.test.ts）
   review-marks.ts            # 审阅「已加过意见的段落」高亮（2026-11-13）：意见栏引文（reviewNoteQuotes 解析）→ 正文 Range 反查（空白折叠、跨块补空格），CSS 自定义高亮标出、不改正文 DOM（tests/review-marks.test.ts）
   review-notes.ts            # 评审退回意见的本机存放（按工作副本）；研讨页「加进退回意见」追加后发事件让开着的评审页读回
   review-checklist.ts        # 评审退回意见的结构化解析（划字/框图/机检/手动批注）、行内修改/删除与上一轮逐条验改勾选持久化（tests/review-checklist.test.ts）
@@ -747,7 +843,7 @@ document-html.ts           # DOMPurify 文档清洗：sanitizeDocumentHtml（md 
   task-cards.ts              # 任务卡纯逻辑：按步骤分桶/卡片排序/会话按卡分组/卡片 kind（idea 想法卡 / draft 讨论卡）过滤；
                              # 「＋ 话题」占位按当前步骤给例子（ideaTopicPlaceholder，综述大纲不写对照实验）
                              # （tests/task-cards.test.ts）
-  step-flow.ts               # 步骤内协同流程线纯逻辑：种子→before→agent→during→after→评审节点链
+  step-flow.ts               # 步骤内协同流程线与步骤运行态推导纯逻辑：种子→before→agent→during→after→评审节点链，deriveStepStatus / stepStatusToRunStatus / resolvePendingConfirmStepTarget 供项目页（ProjectGroup / StepFlow）与聊天页原地文献清单共用
   step-next-actions.ts       # 步骤收尾「下一步建议」导航卡纯逻辑（.ccode/next-actions.json 解析、主线动作随状态切换、优先补全文匹配）
 citation-style-choice.ts   # 流程线「更换引用样式」纯逻辑（StepFlow 唯一消费）：样式族闭集（编号方括号/编号上标/作者-年）与各形 ask 文案、按期刊重排指令（先读作者须知再对照 references.bib 里该刊近作，不一致停下来问不猜）、styleFamilyOf 按 csl 判定核对换的样式落没落、target-journal.md 读写与「沿用已定」唯一来源 parseTargetJournal、topJournals；旧任务名「填写引用样式」照认（isCitationStyleTask，step-node-actions 也用）。格式只在定稿步定，起草步固定编号制（tests/citation-style-choice.test.ts）
 step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 消费；从组件里 190 行 switch 抽出——「给不给入口」是行为不是版式，改错用户只看到按钮消失不报错，付费墙/EndNote 入口都这么坏过）：stepNodeAction 按节点 kind 走有序判据——去笔记夹、资料库同步刻意排在就绪门之前（未就绪按钮在但灰着占位，普通 after 事项未就绪干脆不出现，重排会抹掉这层语义）；stepNodeReady 就绪口径三处共用（给入口/压暗/说明文字），分叉会出现压暗行里躺着可点按钮；文献类交付（落点 papers/）统一引到「文献与数据」按来源高亮进料口；行内点选与域稿不交文件、AI 写好人来填的给「打开/交给 AI」（2026-10-24）（tests/step-node-actions.test.ts）
@@ -756,7 +852,8 @@ step-node-actions.ts       # 步骤节点行的动作选择纯逻辑（StepFlow 
                              #   demoReadPaperResource：「开读这一篇」仅示例课题精读步，普通模板只显示「开始」；
                              #   tests/step-flow.test.ts）
   skill-conflicts.ts         # 技能接口对账纯逻辑：产物冲突（skillOutputConflicts，outputs 两两相交）+
-skill-install.ts           # 就地把库里技能装给一家 Agent（上手向导「装给 X」装全部内置、开工弹层「现在装上」装本步缺的）：planSkillInstall 分没启用 / 副本过期 / 库里没有三类，runSkillInstall 逐个 apply_skill / resync_skill_copies；只在人点按钮后调用（tests/skill-install.test.ts）
+skill-install.ts           # 技能导入只读预检摘要、逐目标回执汇总与就地安装/单目标精确修复纯逻辑及 IPC 封装（R16）：planSkillInstall 分没启用 / 副本过期 / 库里没有三类，runSkillInstall 修复漂移副本时仅重写目标 Agent（不波及其他副本）；提供导入预检、目标形态探查与选择性修复客户端（tests/skill-install.test.ts）
+  components/SkillImportAndTargetPanel.tsx # 技能导入前只读检视面板（说明、脚本清单、依赖状态、同名与自建冲突，0 脚本执行）与技能详情区逐目标形态校验/单副本选择性修复及逐目标回执卡片（R16 · V16A/V16B）
 skill-diff.ts              # 内置技能「本机与新版对照」diff（SkillsPage 消费）：换行统一 LF 再比（Windows 本机副本常是 CRLF，不统一整份都算改了），复用 tool-activity 的 lineDiff，中间连续未改行折「⋯」、改动前后各留 2 行 ctx；无增删返回空不画（tests/skill-diff.test.ts）
                              # 跨步骤链路（skillChainWarnings：inputs 找供给/outputs 对账预期产物，
                              # 支持 * 通配与目录/文件互含，推断接口打标；多阶段技能按 stageOutputs 只比本阶段文件；tests/skill-conflicts.test.ts）
@@ -788,8 +885,10 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   im-route.ts                # 总助手路由：帮助 / 项目 / 等我的 / 进展（status） / 切到 / 点名项目 / 回第 N 步与回：… / 默认项目 / 说不清给项目按钮 / 夜间免打扰时段判定 isImQuietHour；只认点名不猜（tests/im-route.test.ts）
   im-cards.ts                # 飞书卡片 JSON（全带 update_multi 供 PATCH 原地更新）：thinkingCard / askErrorCard、answerCard（追问选项、派出去、记进项目知识及已处理态）、deskCard（>4 选项分行、自定回答、写一句回它、顺手记进项目知识）、projectListCard、projectStatusCard、milestoneCard、replyPickCard、selfTestDoneCard、phoneText（tests/im-cards.test.ts）
   mobile-workbench.ts        # 手机工作台（2026-11-24）纯逻辑与 DTO：Cloudflare / Tailscale 状态标签与手机节点离线预警、Tailscale 命令预览、HTTPS 端口与自定义基址校验及配对倒计时格式化（tests/mobile-workbench.test.ts）
-  mobile-workbench-bridge.ts # 手机工作台 ↔ 桌面事件桥（挂 ProjectAssistantHost）：监听 mobile-workbench-assistant-updated / help-updated 刷新桌面状态，接收 mobile-workbench-dispatch 经 assistant-ops phone 档校验调用 dispatchWorkOrder 并回传 mobile_workbench_bridge_reply
-  guest-share.ts             # 只读围观链接前端纯逻辑（2026-12-07）：有效期选项、剩余时长格式化与导师批注转 AI 修改指令（tests/guest-share.test.ts）
+  mobile-workbench-bridge.ts # 手机工作台 ↔ 桌面事件桥（挂 ProjectAssistantHost）：监听 mobile-workbench-assistant-updated / help-updated 刷新桌面状态，接收 mobile-workbench-dispatch 经 assistant-ops phone 档校验与 assistant-dispatch-claim 原子领取后单次调用 dispatchWorkOrder 并回传 mobile_workbench_bridge_reply
+  assistant-dispatch-claim.ts # 跨端（桌面 / 手机工作台 / 飞书 / 桌宠）派活单「先原子领取、后单次执行、异常留待核对」统一协调器（R32 / V32A / V32B）：调用 assistant_claim_dispatch 与 assistant_resolve_dispatch_claim 防并发双发，回执丢失/写回失败/超时/重启均锁定 pending_verify 不自动重发
+  guest-share.ts             # 只读围观链接前端纯逻辑（2026-12-07，R37 扩展固定版本/范围预览与五态批注标签）：有效期选项、剩余时长格式化与导师批注转 AI 修改指令（tests/guest-share.test.ts）
+  outbound-boundaries.ts     # 四类对外边界矩阵（离线交付/导师只读评阅/个人手机/维护方精简诊断）、精简诊断强脱敏与取消零外发守卫、导师批注勾选带回主对话草稿纯逻辑（R37，tests/guest-share.test.ts、tests/diagnostics.test.ts）
   im-bridge.ts               # 飞书通道前端桥（调 invoke）：听 feishu-message / feishu-card-action 并回执 feishu_ack_inbound，支持左滑引用回复（parentId）与免前缀待回目标，思考占位卡流式更新后原地换成回答卡，按钮点击后 feishu_update_card 原地置已完成；主动推送 pushNewHelp / pushNewGrants / pushStuck / pushMilestones / imPushEcho（夜间免打扰与桌宠勿扰联动），唤醒重连 reconnectImIfNeeded
   assistant-echo.ts          # 派活回音纯逻辑（2026-11-05）：echoText（做完 / 失败 / 停了各一句、带去处标记，已验收不说）、echoInboxItems（没看过的进收件箱「项目助手」asst:）、本机已看记录 ccode.assistantEchoSeen（tests/assistant-echo.test.ts）
   assistant-echo-watch.ts    # 派活回音巡视（调 invoke）：pollAssistantEchoes 每分钟 assistant_open_dispatches → dispatchStatus.phase → assistant_echo，刷新 store.assistantEchoes、到新回音 bumpAssistantEchoTick；seeAssistantEchoes 打开项目助手即算看过
@@ -805,7 +904,8 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   project-file-pane.ts       # 文件栏纯逻辑：宽度 360–960、dockedFilePaneWidth（主区留 520 即可按剩余宽度收窄并排停靠，保笔记本屏幕常驻不关）、dockOccupant（与项目助手轮流谁在前）、neighborFile（↑↓）、filePaneShouldClose（只在项目页换项目时收、脏不收）；versions 请求只切展示模式不改现稿（tests/project-file-pane.test.ts）
   assistant-dock.ts          # 项目助手常驻侧栏纯逻辑（2026-11-05；12-04 补 resolveAssistantTarget）：clampAssistantWidth（340–640）、canDockAssistant（主区留 720）、assistantWhere（此刻在看哪）、resolveAssistantTarget / LAST_ASSISTANT_PROJECT_KEY（按当前对话 cwd / 项目页 / 历史记录解析团项目并过滤纯对话文件夹）、assistantProjectDisplayName、assistantDayLabel / sameLocalDay（问答记录按天分隔）（tests/assistant-dock.test.ts）
   session-tail.ts            # 某一步最近那段对话里 AI 最后说的话（find_session + get_session_conversation_page 最后一页），aiReportsFailure 标出错；30 秒缓存
-  assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
+  assistant-main-bridge.ts   # 项目助手与主对话贯通桥接纯逻辑（R26）：收敛动作注册表与退役工具拦截（delegate / run_own / consult_create）、昨日/最近进度本地事实快照与原任务返回定位、请原人继续优先复用存活运行（结合 R32 operationId 跨端单次认领）及同名收件人歧义/权限不足/离线/状态未知五类边界可执行下一步指引（tests/project-assistant.test.ts）
+  assistant-dispatch.ts      # 另有 stepWorkspace / liveRunIn / liveRunsIn、DispatchResult / DispatchRecord、dispatchStatus（派出去的活现在怎样）； 派活单执行（调 invoke）：第 N 步 → AI 开着就 mail_send 留话（同工作副本多活跃运行防串人拦截）、没开着就 buildWorkspaceTerminalRequest 接回带单自动开跑；
                              # 新目标 → task_create + prepareGoalRun + openTerminalInTurn（项目默认 Agent、隔离副本）；全走已有入口；
                              # 编程项目的新目标 = 开工单（mode branch）：coding_create_worktree 从基准开分支 + coding_upsert_lane 车道名 + openCodingLane 首句发单子；进展走 codingDispatchStatus；
                              # v2：依据材料作 inputPaths、技能只留已装的、resolveBasedOn 取内置科研任务 / 我的任务的做法，科研项目附科研通则
@@ -835,20 +935,22 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
   task-packs.ts              # 2026-11-04 参数类型：PARAM_KIND_LABEL、paramValueProblem（与 projects.rs param_value_problem 同口径），不合规的当没填；
                              #   goalTextFromPack / packSkillNames（新建目标用我的任务当模板）、packMcpNote（推荐的 MCP 那一句）
                              # 第四期：importedScriptsNote（导入的包首次加进项目前再问一次的话）
+  method-pack-extract.ts     # 沉淀与分享个人工作方法纯逻辑（R35 / V35A / V35B）：按复用意图推荐最轻保存形式（recommendMethodSaveTarget）、从已完成记录自动抽取路径/阈值占位参数并剥离旧项目资源/个人登录连接 ID/本机路径与历史回答（extractReusableMethodFromRecord）、导出/导入/跨项目执行前四类风险预检（auditMethodPackPreflight：私人路径、可执行脚本、缺失参数、新增权限）及跨项目重填参数实例化守卫（applyMethodPackToTargetProject）（tests/task-packs.test.ts）
                              # 第三期：packCheckFile / checkCommand / checkSectionLines（任务书「本步核验」）、triggerSummary / triggerDefaultOn；
                              # 任务包前端纯逻辑：applyStepParams（拼任务书 / 显示时 {param:键} 换取值，未填写明缺哪项）、parameterize（另存时把值改成参数，长的先换，
                              # machine: 验收行不动）、nextParamKey；替换范围与 task_packs.rs step_texts 一致（tests/task-packs.test.ts）
   inbox.ts                   # 收件箱分类胶囊纯逻辑（net: = 线路，route-watch 现算合并）：key 前缀→类别、分组、help dismiss 签名、人工请求通知 edge-trigger（tests/inbox.test.ts）；
-  inbox-aggregate.ts         # 全局「待处理」收件箱纯聚合逻辑（冲突/待确认/外部活跃会话/文献雷达/定时任务/待评审/待核验/人工请求/技能适配/配置故障/缺失 Git），供 useAppInbox 消费（tests/inbox-aggregate.test.ts）
+  inbox-aggregate.ts         # 全局「待处理」收件箱纯聚合逻辑（冲突/待确认/外部活跃会话/文献雷达/定时任务/待评审/待核验/人工请求/技能适配/配置故障/缺失 Git，含同一轮定时运行跨雷达/产物/工作树与主对话回执单待办去重，R28 / V28A），供 useAppInbox 与 ProjectOverviewPane 消费（tests/inbox-aggregate.test.ts）
+  log-tail-excerpt.ts        # 超长输出首尾保留折叠（foldLogKeepHeadAndTail）、失败命令重试草稿独立尾部错误预算（buildRetryDraftWithTailErrorBudget）、末行连接/鉴权故障回修跳转识别（detectConnectionFailureRecoveryAction）与诊断样本敏感字段递归清洗（sanitizeDiagnosticSamplePayload，R28 / V28A、V28B，关闭 M17；tests/inbox-aggregate.test.ts）
   components/useAppInbox.ts  # App 级零 DOM 全局待处理订阅 Hook：经单次 Rust 命令 `app_inbox_snapshot` 与事件驱动维护 store.inboxItems/helpPending 与隐藏窗人工请求通知，彻底替代开机强制隐藏挂载 WorkspacesPage
                              #   sched: = 「定时任务」类（其他巡检待评审 / 自动暂停，不进一键已读；2026-10-23）；
                              #   phone: 类别（从手机添加还没处理的）与 update: 一样由 store.ts visibleInboxItems 现算合并
   app-update.ts              # 应用自更新展示纯逻辑：收件箱字段/合并、检查失败文案、http(s) 代理、下载 → 安装 → 重启分段文案、上次检查时刻
-  app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；失败只回 error 由入口写在卡片里；先 download 再存回放 + prepare_app_exit 收尾，最后 install + relaunch；模块级闸防双下载
+  app-update-install.ts      # 「下载并安装」hook（设置→更新、帮助菜单更新弹窗、左下角 Mesa 入口与隐藏侧栏顶栏共用，R38 补下载后安装前二次重检与稍后提醒）：先查后台任务要人点头、进度累计（每 100ms 刷一次）并报所在段；download 完成后再次重查托管长作业、活动运行、待发队列与未存编辑器（长作业自动延后安装，其余支持「稍后提醒」），确认后才存回放 + prepare_app_exit + install + relaunch；模块级闸防双下载
+  offline-handoff-update-guard.ts # 断网本地阅读与草稿批注恢复、升级下载后安装前二次重检与稍后提醒、外部客户端深链两阶段接手结案及五类异常留在原任务（零自动换号零重复执行）纯逻辑（R38，tests/app-update.test.ts、tests/client-open.test.ts）
   diagnostics.ts             # 前端诊断：WebGL 探针/软件渲染判定、monaco 取消拒绝识别、诊断包前端采集；应用日志展示纯逻辑（UTC→本机时间、错误/警告短标、计数、复制文本）（tests/diagnostics.test.ts）
                              # （tests/app-update.test.ts）；真正 check()/安装在 store.ts
-  chat-step-drag.ts          # 侧栏把对话拖进某一步的纯逻辑（2026-11-20，tests/chat-step-drag.test.ts）：能不能拖（工作区 / 精读 / 内部对话不给）、⋯ 能不能移出、
-                             #   拖时补出还没有对话的步骤落点、接力对话各段一起写（stepWriteTargets）；落库走 sessions::set_session_step
+  chat-step-drag.ts          # 对话菜单移出步骤与接力会话归属更新（tests/chat-step-drag.test.ts）
   chat-relay.ts              # 聊天里换一家接着做（docs/archive/design/design-chat-relay.md）：接力抬头拆分（splitRelayPrompt / userSaid，与 relay_brief.rs 共读 tests/fixtures/relay-prompts.json）、
                              #   换配置层接力组两层（relayAgentRows 一家一行 → relayModeRows 用过的那家「接回 / 新开」）、输入框上那条 notice 文案
   chat-handoff.ts            # 聊天⇄终端交接：卡住时的一句话 CHAT_NO_SESSION_TEXT、斜杠会不会打开选择器、
@@ -923,9 +1025,11 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   overview-actions.ts        # 工作概览快捷动作纯逻辑（tests/overview-actions.test.ts）：pickPreferredEditor（记住上次外部编辑器）、validateBranchName / filterGitBranches（分支过滤与合法性校验）、validateRunScriptDraft（项目脚本表单校验）
   chat-aside.ts              # 聊天页「侧边提问 / 问它一句（不打断）」纯逻辑（tests/chat-aside.test.ts）：parseBtwInput（主框 `/btw` 与 `/btw 问题` 识别）、
                              #   多线程管理（createAsideThread / asideThreadTitleFromQuestion / removeAsideThread / summarizeAsidePane / clampAsidePaneWidth）、
-                             #   上下文开关与持久化转换（threadIncludesParentContext / buildAsideStorageKey / toPersistedAsideThreads / hydratePersistedAsideThreads / maxAsideThreadSeq）、
-                             #   交接文案拼装（formatAsideThreadForMain / formatAsideThreadForPromote / formatSelectionForAside）、
+                             #   上下文开关、按线程独立模型与来源锚点持久化转换（threadIncludesParentContext / buildAsideStorageKey / toPersistedAsideThreads / hydratePersistedAsideThreads / maxAsideThreadSeq）、
+                             #   带来源与溯源抬头的交接文案拼装（formatAsideThreadForMain / formatAsideThreadForPromote / formatSelectionForAside）、
                              #   侧边独立模型选择（buildAsideModelGroups / resolveAsideModelOverride）、canAskAside、asideMethodHint、asideModeBadge 与兜底记录拼接 buildFallbackTranscript
+  aside-fork-relay.ts        # 侧聊来源锚点与四项转正动作、原生分叉 vs「依据交接摘要新开」规划、接力预检及同目录单写者守卫纯逻辑（R21，tests/chat-aside.test.ts / tests/chat-aside-ui.test.ts）：
+                             #   formatAsideSourceLabel、isAsideSourceStale、mergeAsideIntoMainDraft、buildAsideAnnotationPayload、buildAsideMemoryProposalInput、recordAsidePromotion / findAsidePromotionOrigin 升级溯源台账、checkSingleWriterGuard、describePermissionTransition、planForkExecution / extractHandoffBriefManifest / formatHandoffSummaryForkDraft 与 evaluateRelayPreflight
   chat-cards.ts              # 聊天层 ```mesa-card 围栏切分、10 类卡片 JSON 严格校验（fail-closed 回退原 Markdown；safeCardUrl 仅放行 http/https）与交互表单回传文案拼装 formatCardFormReply（tests/chat-cards.test.ts）
   visual-reply.ts            # 对话内嵌交互式 HTML/SVG 围栏识别与沙盒文档拼装（splitVisualBlocks / buildVisualSandboxDocument）、对比表智能数值排序/筛选/Markdown 导出与图表 CSV 导出（tests/visual-reply.test.ts）
   chat-reply.ts              # 聊天长回复按小标题分段（带级别；识别代码围栏；有 ## 时冒号行不当标题）、正文里像文件路径的段（fileRefPath /
@@ -933,8 +1037,10 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # 确认按钮是否给出（tests/chat-reply.test.ts）
   mid-turn-send.ts           # 生成中再发一句：各家 CLI 把这句插进这一轮还是排到轮后、「立即发送」按哪个键（Esc / 回车 / Ctrl+S），
                              # 原生 ACP 七家走 `mesa_queue`（Mesa 侧队列），排队气泡与占位字的写法；依据 matrix §14「生成中再发一句」逐家实测（tests/mid-turn-send.test.ts）
-  acp-queue.ts               # 原生 ACP 七家（Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity / Qwen）Mesa 侧发送队列纯状态机（2026-11-30，tests/acp-queue.test.ts）：
-                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、失败插回队首防丢消息、原地编辑 payload 拆分与还原（保留出图抬头与附件路径）
+  acp-queue.ts               # 原生 ACP 七家与三家原生通道 Mesa 侧发送队列纯状态机（2026-11-30 / R20 扩展，tests/acp-queue.test.ts）：
+                             # 入队、FIFO 出队判定（completed 自动续发 / cancelled·failed·切模式暂停 / sendingNowId 打断后立即发出 / 编辑队首暂缓）、会话归属持久化与重启/停止强制暂停、canDrainBoundAcpQueue 防跨会话补发、claimSingleAcpQueueDispatch 单次发送去重、失败插回队首及原地编辑 payload 拆分还原
+  session-tree-queue.ts      # 会话树状态分级、reportSession 队列同步与关闭视图/停止执行/归档分离纯逻辑（R20，tests/acp-queue.test.ts / tests/idle-stop.test.ts / tests/rail-search.test.ts）：
+                             # sameSessionLinkReport（纳入 acpQueue 即时刷新）、buildProtectedTabSet 空闲与退出回收共享队列保留保护、deriveSessionExecutionState（等确认/正在执行/待发/已停显式徽标）、planCloseViewOutcome / describeSessionArchiveImpact 与未落盘队列转存输入草稿
   live-turn.ts               # 原生活跃回合实时工具时间线纯逻辑（2026-11-30，tests/live-turn.test.ts）：
                              # 从当前回合已落盘消息提取 callId 去重，分组主会话与子 Agent 步骤并输出 leadRunningCallId 供全屏唯一 M▁ 主角协调，复用 lineDiff 与输出尾段截断
   turn-diff.ts               # 每轮改动摘要卡纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
@@ -943,7 +1049,8 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
                              # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
   turn-checkpoints.ts        # 聊天回合工作区检查点纯逻辑与 DTO 类型（2026-11-30，tests/turn-checkpoints.test.ts）：
                              # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案
-  chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、cite_lookup 30 秒缓存
+  chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、带五档证据深度与待核对原因的 citeTipText、cite_lookup 30 秒缓存
+  evidence-provenance.ts     # 来源证据五档深度分级（仅题录 / 仅摘要 / 全文 / 已定位段落 / 人工已核实）、正文↔证据↔采纳意见↔任务书↔正式产物五向定位返回栈（EvidenceJumpReturnStack，V27A）、同名 PDF / 换版 / 页码越界缺页 / 仅摘要支撑具体数值的「待核对」判定及新材料零自动改写已交付稿件守卫（R27 / V27B；tests/chat-cite.test.ts）
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）
   code-highlight.ts          # 代码块语法高亮：highlight.js 核心 + 二十几种语言按需 import，只认围栏写明的语言；颜色在 App.css .hljs-*
@@ -1054,11 +1161,14 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
   composer-assist.ts         # 聊天输入框的纯逻辑：@ 引用（mentionQueryAt / applyMention，带空格加引号）、斜杠面板 Mesa 组（MesaCommand / filterMesaCommands）、
                              # ↑ 一路往回翻（userTextHistory）、上下文圆环数据（lastContextTokens）；Mesa 组的内容由 TerminalPage mesaCommandsFor 组装，
                              # ↑ 取回跳过项目上下文包（splitLaunchPrompt）（tests/composer-assist.test.ts）
-  composer-drafts.ts         # 聊天输入框按对话持久化草稿（localStorage `mesa.composer.drafts.v1`，LRU 40 条，`session:*` 优先 / `tab:*` 自动迁移）与紧凑文件体积格式化（formatByteSize）（tests/composer-drafts.test.ts）
+  composer-drafts.ts         # 聊天输入框按对话与收件人整组持久化草稿及暂存箱（localStorage `mesa.composer.drafts.v1` / `stash.v1`：正文、选区、附件、引用摘录、待发批注、跨会话引用、收件人标签与项目根原子读写，`session:*` 优先 / `tab:*` 自动迁移，M07 慢摘录回填原键与跨项目旧引用剥离 auditDraftProjectIsolation）与紧凑文件体积格式化（formatByteSize）（tests/composer-drafts.test.ts）
+  pre-send-preview.ts        # 发送前资料与背景本地零费用预览纯逻辑（R11）：组装实际附带、工具可按权限读取范围、截断/读取异常完整性核查与已排除项原因（tests/composer-drafts.test.ts）
   notebook.ts                # .ipynb 解析（nbformat 4）：单元 / 输出归一、相邻流合并、svg 转图、traceback 去 ANSI（tests/notebook.test.ts）
   pdf-organize.ts            # PDF 选段「整理为笔记」：写 notes/excerpts.md，精读步在跑时写工作区并预填终端（运行页与项目文件页共用）
   office-convert.ts          # LibreOffice 转换器探测（进程内只问一次）/ 转 PDF / docxDroppedSummary（tests/office-convert.test.ts）
   file-ops.ts                # 文件页 / 文件树文件操作：名字输入行（新建文件 / 文件夹 / 重命名）、复制一份、移动到…（系统选文件夹）、拖入复制与落点判定（tests/file-ops.test.ts）
+  file-material-ops.ts       # 右栏新建与资料导入纯逻辑：伪二进制扩展名黑名单校验（与 fs_tree/material_ops.rs 镜像）、对话 HTML/Markdown 表格转标准 CSV、仅重试失败项筛选、来源统计与跨面板新建事件总线（tests/project-files-ui.test.ts）
+  version-scope.ts           # 文件版本与路径移动影响纯逻辑及 DTO（R08）：编辑器撤销 / 文件版本留存 / 整轮对话检查点 / Git 提交历史四种机制的实际覆盖边界、工作区候选写回说明、忙碌写者错误判定与移动影响确认判定（tests/file-versions-ui.test.ts）
   file-watch.ts              # 预览跟随磁盘变化：fileStamp（file_stamp 大小+修改时间）/ stampKey / useFileVersion（watch_file 单文件监听，改一次加一）（tests/file-watch.test.ts）
 file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用）：previewSaveCompletion 保存期间继续输入只更新磁盘基线、dirty 按当前内容重算（后输入不得标成已保存）；非 UTF-8 认出的编码（GBK/Big5/UTF-16LE…）保存按它写回，encodingLabel 给人话名（gb18030/GBK 都叫 GBK）（tests/file-preview.test.ts）
   image-view.ts              # 图片预览纯计算：imageFitScale（适应窗口，小图不放大）/ formatBytes（tests/image-view.test.ts）
@@ -1145,6 +1255,8 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   image-models.ts            # 出图模型的家族归类、「最新在前」排序、各家推荐、耗时估算与进度（到结果前不满格）、gatewayLabel；纯逻辑
   model-kinds.ts             # 模型分类（出图/视频/向量/重排/语音/审核 = 不能对话）+ isImageGenModel；与 image_gen.rs 镜像，
                              #   两侧测试共读 tests/fixtures/model-kinds.json。连接目录面板隐藏、对话菜单置灰、启动栏过滤都用它
+  chat-model-eligibility.ts  # 统一聊天模型资格筛选与连接四态就绪纯逻辑（R12）：主聊、侧聊、交叉复核与独立会审共用 splitChatModels 前置筛选（chatEligibleModelsForProfile / isProfileChatCandidate / isProfileAutoDefaultEligible）、首个可对话槽索引（firstChatModelIndex）与连接四态推导（已配置 / 本机可启动 / 最近成功 / 未知，区分真实回复、探测通过、外部旧历史与首条中断）（tests/cross-review.test.ts、tests/onboarding.test.ts）
+  components/ConnectionReadinessStrip.tsx # 连接四态就绪徽标条（R12）：在上手向导与连接页统一呈现「已配置 / 本机可启动 / 最近成功或未知」、模型用途、计费方式及针对性修复动作按钮
   tui-menu.ts                # 认屏上的 TUI 选择菜单（parseTuiMenu / sameTuiMenu / menuEchoesText）：切换命令后 5 秒、启动后 20 秒、
                              # 以及这一轮没结束前都扫屏，切换确认与七家工具审批按原文给按钮；剥方框边与滚动条、Grok 单选改写成序号行、
                              # 没有 ❯、当前项只靠序号颜色的编号菜单（OpenCode，colorMarkedMenu，要有按键提示且恰好一行颜色不同）、
@@ -1170,9 +1282,7 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # （sidebarChatTitle）、单个文件夹列几段（folderChatLimit：固定默认最多 5 段 + 手动 extra，2026-12-04 取消按空位自动补满；expandedExtra：
                              # 「显示更多」在眼下段数上多 10 段）、开着但列表里还没有的标签挂到哪（openTabRows，10-24）、
                              # 置顶对话（CHAT_PINS_KEY / parseChatPins / toggleChatPin / pinnedChats，10-24，localStorage，与「保留」快照无关；多选一起钉 pinPicked，10-27）、项目内置顶（PROJECT_CHAT_PINS_KEY / parseProjectChatPins / isProjectPinned / toggleProjectChatPin / splitProjectPinned：stepName 非空的流程对话自动钉、人手取消记 dropped，别的人手钉记 pinned；课题最上面全列、不进默认 5 段限额，11-05）、分叉挂在原对话下面（forkParentKey 认 forkedFrom 与同家接力 handoffFrom*、nestForks 一家子按最近那段排、foldForks 收起不列但留正看着的，FORK_FOLDS_KEY，10-31）、多选（nextPicked：⌘ 点加减、⇧ 点从起点整段换上，10-27）、
-                             # 流程对话按步骤分组（groupStepChats / stepRoleLabel / circledIndex / defaultOpenStep，2026-11-10：组头「② 步骤名」，
-                             #   行名按角色「商量任务书 / 执行任务书 / 第 k 路 / 收尾」，开轮开的按起因写「补料轮 / 跟进轮…」（后端 runs::round_kind_of 按 step-rounds.jsonl 认），分路后开的排在子组下面，分路收进「分 N 路 · x/N 做完」子组，同角色多段接「 · MM-DD」，人改过名的照写标题）、
-                             # 侧栏键盘走（railNavIndex，10-24）、多选提醒贴哪（nudgeAnchor，10-27；何时出在 coach-tips.ts）
+                             # 项目内对话平铺，主对话与人手置顶的对话排在前面
                              # （tests/sidebar-chats.test.ts；界面 ProjectTree，tests/project-tree-chats-ui.test.ts）
   coach-tips.ts              # 一次性提醒气泡的登记与规矩（2026-10-27）：各条出过记 localStorage、一次打开 Mesa 最多主动出一条（followUp 不占）；
                              # 该不该出的计数纯函数：noteSingleAct（多选 B）、noteChatOpen（来回点两段 → ⌃Tab）、noteRepeat（鼠标关对话 → ⌘W、>_ 来回切 → 聊天 / 终端切换键）（tests/coach-tips.test.ts）
@@ -1186,17 +1296,20 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
   run-layout.ts              # 运行页两块宽度（2026-10-24，文件树并进右栏后由三块变两块）：对话 ≥ 360、右栏默认 460 / ≥ 360，偏好与实际分开，不够时只压右栏
                              # （runLayout；tests/run-layout.test.ts）
   right-pane.ts              # 统一右侧工作栏（Scheme D，2026-12-01）纯状态逻辑：按需动态标签开合/切换/全关回空态、辅助终端右栏⇄底栏停靠切换、空态启动页输入分类（:PORT/localhost/URL vs 文件搜索）、文件树噪音目录过滤、会话工具调用改过文件提取（BlockDto tool_use）、Diff 行级批注格式化与端口归属排序（tests/right-pane.test.ts、tests/right-pane-ui.test.ts）
+  background-tasks-state.ts  # 后台任务与本地监听端口分源查询状态机（R04 / M08）：分别维护任务与端口的最后成功列表、成功时间戳与失败信息，单路失败保留 lastGood 且不影响另一路，双路失败禁止误显零任务，按项目作用域键与请求序号隔离切项目及乱序慢响应（tests/background-tasks-panel.test.ts）
   idle-stop.ts               # 空闲对话的后台进程自动收（2026-10-24 用户拍板 A）：普通对话（isPlainChatTab）Agent 回完话、没在看、输入框没字，
                              # 满 30 分钟（IDLE_STOP_MS）该收哪些（idleStopPass 维护开始空闲时刻）；纯终端 / 步骤 / 车道 / 阅读 / 自定义运行时不收
                              # （tests/idle-stop.test.ts；TerminalPage 每分钟一检）；Agent 退出、退回 shell 的普通对话（isExitedAgentTab / exitedCollectPass，
                              # 退回满 EXITED_GRACE_MS）切走时与每分钟检查时收，shell 里有命令在跑（pty_shell_busy）不收（10-26）
-  quick-chat.ts              # 快速开聊纯逻辑：默认选择 pickQuickChatDefault（记住的 → 同家另一条 → 上次启动 → 装了的第一家）、
+  quick-chat.ts              # 快速开聊与主对话恢复纯逻辑：默认选择 pickQuickChatDefault（记住的 → 同家另一条 → 上次启动 → 装了的第一家）、
                              # 空白标签 isBlankChatTab（再点只复用没说过话的）、新对话入口的复用键 isNewChatKey（quickchat: / 项目 ＋ 的 <类型>:<项目>:project:<uuid>）、
+                             # 项目主对话复用键与恢复判定 projectMainReuseKey / isProjectMainKeyFor / pickLatestProjectMainRun / decideProjectMainAction（按 createdAt 取最近一段、区分等待扫描/恢复/新建/读取失败）、
                              # Windows 上 Codex 在主目录启动前要不要确认 codexSandboxCoversHome（完全访问不提醒）、
                              # 连接页「新对话」chatChoiceForProfile（点哪条用哪条，模型取名单第一个，不看记住的默认）、
                              # 随手聊目录 isScratchCwd、从列表点开对话时能顺手收掉的标签 isThrowawayTab（只看没说 / 空白新对话、输入框没字）
                              # （tests/quick-chat.test.ts；随手聊历史列表 10-23 撤，挂进侧栏 sidebar-chats.ts）
   quick-chat-launch.ts       # 快速开聊派发入口 openQuickChat（不弹窗，四个入口共用；每个标签自带 quickchat:<uuid> 复用键 + reuseBlank）、
+                             # openProjectMain（打开/恢复项目主对话：按项目合并在途请求、冷启动复用在途 loadSessions 等待扫描、读取失败弹带「重试」提示且不误建空白主对话）、
                              # openChatWithProfile（连接页行上「新对话」：同一落点但点名要这条连接，reseedBlank 把已有空白标签的输入框改过去）、
                              # saveQuickChatChoice（随手聊发第一句后记 Agent/连接/模型/思考档，不记文件夹和权限）、scratchDir（随手聊目录绝对路径，缓存；研讨不放项目时用）、
                              # openConversation（列表里点一段对话：侧栏项目树 / 工作台 / 对话页「继续」——resumeLazy 只看不起进程、
@@ -1207,9 +1320,10 @@ model-vendors.ts           # 获取模型下拉按厂商分组折叠（大网关
                              # openProjectChat（项目 ＋ 新对话，10-24：空白对话、发第一句才启动、每次新开，项目说明在 TerminalView 发第一句时按目录现拼附在第一句前）
   conversation-prefetch.ts   # 点开对话前的预取缓存（2026-10-24 切对话卡顿）：接回身份 OneShotPrefetch 用一次就扔、10 秒过期（Run 发第一句后才登记，
                              #   留久了会分裂出新 Run）；记录页 VersionedCache 按会话 updatedAt 认，24 段 LRU；peek 取已回来的现成结果（tests/conversation-prefetch.test.ts）
-  confirm-dialog.ts          # 确认框键盘语义：Esc 取消，Enter 激活当前焦点钮；设为全局挡路可 focusCancel（tests/confirm-dialog.test.ts）
+  confirm-dialog.ts          # 确认框键盘语义：Esc 取消（组词期忽略），普通框 Enter 激活焦点钮，危险框（danger）仅在确认钮已获焦且非连发、非组词时才响应 Enter（tests/confirm-dialog.test.ts）
   custom-runtime.ts          # 自定义运行时默认 cwd：仅空目录/scratch 启用（tests/custom-runtime.test.ts）
-  unbind-impact.ts           # 解绑/删网关前「会怎样」文案（定时任务/项目/目标；连接页解绑与网关库「解绑并删除」共用，tests/unbind-impact.test.ts）
+  unbind-impact.ts           # 解绑连接与移除网关前消费者清点、迁移与依赖扫描失败保护（R15）：统一覆盖 Agent 连接、内置 AI 直连（gw:*）、出图默认网关、项目默认/岗位绑定、目标任务与定时计划，扫描失败显式标「未知」并保留原连接（tests/unbind-impact.test.ts）
+  cost-accounting.ts         # 用量统计、协作桌与任务摘要的统一费用拆账展示格式化与 IPC 调用封装（R15）：拆分按量已计价、官方订阅额度内与缺价格未知范围（缺价格绝不记作免费，tests/unbind-impact.test.ts）
   gateway-slot.ts            # Agent→协议槽与目录刷新优先槽（与 slot_for_agent 双端镜像，tests/gateway-slot.test.ts）
   gateway-option.ts          # 网关选择器行（主机/协议槽/模型数，同址补密钥尾号）+ addConnectionDefaults（「＋ 添加连接」默认：
                              #   没有连接在用的网关取最后建的、预选「选用已有网关」；Agent 挑已装且网关填了其协议槽的，
@@ -1346,9 +1460,10 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                                     # 存进笔记 / 问这段 / 重译 / 重试；译文按段落哈希缓存（内存 + 项目 .ccode/reader-translations/，已存的读完才开翻）（tests/reader-parallel-ui.test.ts）
   acceptance-log.ts          # 验收账本文案：kind → 人话（进主仓 ≠ 科学验收）；acceptanceEntryRow = 设置抽屉验收记录一行
                              #   （lit-watch→文献雷达、版本短号进悬浮、系统备注「定时巡检采纳」不重复；AcceptanceLogList 渲染）
-  project-context-load.ts    # 启动环境说明拼装：读档案卡和顶层目录，失败仍返回能用的短包；
-                             #   session 包按档案卡对话注入配置分叉（off=空串 / 其余=自动生成，兼容旧 custom 模板渲染）；
+  project-context-load.ts    # 启动环境说明拼装：读档案卡和顶层目录（loadProjectContextPack / loadProjectContextPackDetailed）；
+                             #   session 包按档案卡对话注入配置分叉（off=空串 / 其余=自动生成，兼容旧 custom 模板渲染），知识读取失败显式标注不伪装为空记忆，超长锁定规则提前返回预算警告；
                              #   sessionOverride 只给设置面板预览用，开对话一律读盘
+  project-memory-lifecycle.ts # 项目记忆与规则生命周期纯逻辑（R10）：五类信息边界、五段生命周期分组（本次带入/已确认/待确认/需复核/历史）、6000 字截取省略明细、锁定规则预算评估与六类会话通道 off 模式隔离矩阵（tests/project-memory-panel.test.ts）
   step-kind.ts               # 步骤类型（2026-11-06 流程贯通推到全部模板）：stepKind 按技能槽与专属产物归 search / notes / outline / clean / design / experiment / analysis /
                              #   writing / final / other；ROUND_CLAUSE 回头 / 跟进开场话按类补的做法、chainDefaultOff（实验默认不进链）（tests/step-kind.test.ts）
   notes-progress.ts          # 精读进度：notes/index.json 按 reviewStatus=reviewed（旧索引的 done/read 同义）数已写笔记、按 fulltextStatus 分全文/仅摘要，
@@ -1369,8 +1484,12 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   outline-check.ts           # 大纲核对（2026-11-11 综述回路三期）：outline.md + 笔记索引 + 引文库 + 纳入清单 → 覆盖检查每节 Mesa 数的可写正文 / 仅线索 / 最新年份
                              #   （与 AI 写的并排）与核验项（键不在引文库、引了已排除的 = 拦下；分档与笔记不符、重复列键、同块子图两用、拼图用了综述的图（reviewKeys 按 kind=review）、篇数对不上 = 待你判断；不出通过，
                              #   checker=mesa）；outlineThinStatus = 步骤卡「薄 n 节 / 补料已到」；mergeMesaChecks 把核对项排进核验清单前面并去重脚本同类错项。只算不读文件（tests/outline-check.test.ts）
+  evidence-question-matrix.ts # 按研究问题聚合支持、反例、不可比较与信息不足，合并同数据集并限制低证据主张自动起草（R44 / V44A / V44B）（tests/evidence-question-matrix.test.ts）
+  writing-draft.ts          # 综述试写与逐节/批量统稿候选门禁：保留证据条件与来源版本，材料变化只停相关章节，超范围、无效引用和字数不足不自动采纳（R45 / V45A / V45B）（tests/writing-draft.test.ts）
+  writing-draft-gate.ts      # 写作审阅端读取真实大纲、试写稿、纳排与全文定位，构造逐节版本，提交作者校准及保存前封存；Rust 合并守卫在 workspaces/writing_gate.rs
   spot-check.ts              # 抽查核对档纯逻辑：SpotCheckSession（readerReq.spotCheck 外形）、问题单按 base 记 localStorage、
                              #   spotCheckFocus 每篇要看什么、buildSpotCheckPrompt 交回这一步 AI 的消息（按篇分组带出处，tests/spot-check.test.ts）
+  structured-reading-review.ts # 从 Markdown 小节、表格与键值行提取结构化精读字段，保留缺失五态、来源版本、定位、一手全文判定与纠偏范围（R43）（tests/structured-reading-review.test.ts）
   stepper-status.ts          # 步进器圆下状态小字的文案与色（待开始/检查中不写，进行中按终端注意力细分等你确认/等你查看；最近一次运行出错且没人在干活写「出错了」、原因放 title；
                              #   已完成后上游又保存过（WorkspaceDto.staleUpstream）写橙字「待跟进」，只提醒不阻断；
                              #   ProjectGroup 状态带唯一出处，tests/stepper-status.test.ts）
@@ -1378,6 +1497,17 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   consult.ts                 # 研讨纯逻辑（2026-11-11）：DTO 类型、INSPECT_AGENTS（镜像 consult.rs）、memberOptions（能看项目按 CLI 外壳定）、pickDefaultMembers（先保证模型族不同）、memberNames（按模型族起名，同族加短模型名）、pickExpertOption（请专家进研讨默认用哪条连接：成员页绑过的优先，否则不同家且能看项目）、contrastRows / round1Revealed / toProjectRel / estimateCost / adoptionReason（提升到研究档案的依据）/ workbenchLiveConsults + liveConsultState（工作台露出）/ stepConsultQuestion（步骤卡预填问题，列没答的决策项）/ discussCarryText（结论带回商量放进输入框的一段）/ initialConsultRoot + isScratchConsult（不放项目的研讨记在随手聊目录，2026-11-24）（tests/consult.test.ts）
   research-profile.ts        # 研究档案纯逻辑（有效条目按分类分组、生效状态、分类例句、文献总表筛选，tests/research-profile.test.ts）
   research-record.ts         # 研究记录面板纯逻辑（运行一行的写法、三个导出的按钮与说明，tests/research-record.test.ts）
+  research-delivery-quality.ts # 成果质量三态（运行/核验/采纳）与五档交付复现清单（附原件/仅哈希/仅属性/缺失/跳过）展示及离线目录差异回溯纯逻辑（R36，tests/research-quality.test.ts）
+  research-signoff.ts        # 唯一签字台与右栏科研模块纯逻辑（M1b，2026-12-14，tests/research-signoff.test.ts）：转出 review-lock.ts 统一 SignoffTargetLock、R12 保存后待获取文献台账锚定项目根（isStepSavedToRoot）与步骤采纳四态展示（deriveStepAdoptionDisplay 区分已采纳与归档未采纳）、同屏单挂载互锁、批量返工单、侧边带回意见格式化与收件箱「待你签」计数
+  use-research-review-session.ts # 科研工作区统一审阅会话 Hook（T12，WorkspaceReviewView 唯一消费者）：固化审阅锁与候选版本序号、后台只读探测实时漂移（probe_candidate_live）与重新核验、读写项目根结构化批注并自动跑文件变更重定位、双目标附言草稿隔离、relay_prepare 最小交接简报单次缓存与现有退回通道防重投递
+  research-checklist.ts      # 科研主对话「清单」事项组派生与顶部异常单行提示纯逻辑（T03/T05，2026-12-15，tests/research-checklist.test.ts）：固定按检索步定位台账读源与 R12 写根、同源计算纳入/全文/仅摘要/缺全文/待确认/待审成果及分隔线前待获取条目列表、显式保留读取与语法失败态，以及限流票据/活跃或异常长作业/隔离需确认单行提示判定
+  use-research-checklist.ts  # 科研主对话「清单」按项目去重加载与订阅 Hook（T03/T05，2026-12-15，tests/research-main-chat-baseline.test.ts）：顶栏「清单 n」与右栏「任务与清单」共享同一份快照缓存，合并同项目并发请求并丢弃迟到响应，在清单写入、inst-papers-changed、对话运行结束等时机自动重算，并提供 requestResearchPaneTab 一击切回「任务与清单」子页签
+  use-paywall-list.ts        # 待获取全文清单状态、快照缓存、期刊影响因子查询、仅摘要文件落盘（调 set_fetch_abstract_only 读写 [仅摘要] 前缀并只读兼容旧 localStorage）、拖入/关联 PDF 匹配与滚动焦点记忆 Hook（T04b/T05，2026-12-15）：提供 loadPaywallTarget 实时检索步定位、按代次丢弃跨项目迟到响应及写入前目标重验
+  use-zotero-import.ts       # Zotero 只读进料与本地目录/题录导入共用状态动作 Hook（T07，2026-12-16，tests/research-main-chat-import-ui.test.ts）：统一封装探测、选数据目录与链接附件基目录、整库范围确认、导入后基于磁盘最新配置的 CAS 步骤工具适配（至多重试 3 次，绝不回写导入前旧快照）、逐步记录 TASK.md 同步成败并支持仅对失败步或未完成同步单独重试，以及本地目录只读资源发现登记与检索结果文件导入
+  drag-drop-arbitration.ts   # 窗口级整窗拖放独占仲裁纯逻辑（T04b，2026-12-15，tests/drag-drop-arbitration.test.ts）：上层大窗打开期间通过 claimExclusiveDragDrop 声明独占其命中区域，ChatSurface / TerminalView / ProjectFilesView / HumanTasksList / PaywallListBody 五处监听经 canHandleDragDrop 统一仲裁，避免大窗拖入 PDF 同时落入底层聊天附件栏
+  workspace-flow.ts          # 唯一工作空间入口路由、首开引导卡、0-token 惰性回执卡、智能续聊/新开建议与书面交接单格式化（M2a-2，2026-12-14，tests/workspace-flow.test.ts）
+  host-jobs.ts               # M4a 本机长跑托管协议类型、退出弹窗分列文案与状态徽章/停机守卫纯逻辑（2026-12-15，tests/host-jobs.test.ts）
+  space-layout.ts            # 运行页空间 1/2/3 栏自适应布局（支持 SpaceViewMode auto/list/multi，手动选列表或多栏优先、窗口宽度仅在 auto 决定）、列表↔多栏无损切换（R08/R13）、待评审只读卡（R07）、三级破缓存标注、盲审对照卡与改档原子判定调用（M2b/T15，tests/space-layout.test.ts、tests/research-collab-desk-layout-ui.test.ts）
   research-checks.ts         # 核验清单纯逻辑（research_checks_read 的 DTO、三档分组顺序、按钮文案、位置 / 摘录写法、checkConsultSeed（待你判断一条带进研讨的问题与材料）；不汇总打分，tests/research-checks.test.ts）
   research-report.ts         # 研究报告节抽取/相对路径解析（只认显式报告节，不认 TASK 指令或推断结论）
   research-report-load.ts    # 研究文件读取：readResearchFile（256 KB 预览通道）/ readResearchLedger·saveResearchLedger；loadOutlineCheck / outlineThinWithNotes 给大纲核对取数，loadNotesCheck 给精读核对取数，loadDraftCheck / loadStepMesaChecks 给其余各步 Mesa 核对统一取数
@@ -1392,6 +1522,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
                              # pendingConfirmCleared = 有篇且无 pending，步骤卡据此自动勾「核对待确认篇目」（tests/screening-review.test.ts）
                              # risBody / includedMdLine 与检索步脚本 lit_records.py 的 ris_block / md_line 同一拼法（双端镜像，
                              #   tests/lit-records.test.ts 逐条比对）；「待补」不进任何 RIS 标签（filled）
+  screening-calibration.ts   # 试筛校准，读取纳入清单真实字段、去重依据与全文核对结果，按类别取代表样本并保护人工排除（R42）（tests/screening-calibration.test.ts）
   review-file-groups.ts      # 精读/写作评审文件分组：笔记/稿件/引文/待获取/过程（tests/review-file-groups.test.ts）
   closeout-pack.ts           # 项目卡完结清单：最终稿 / 源稿 / 图 / 文献 / 核对 / 笔记（tests/closeout-pack.test.ts）；
                              #   索引里没有的笔记（沉浸阅读建的）按 list_paper_notes 来源行配 PDF、题名取 PDF 文件名
@@ -1427,6 +1558,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   step-decisions.ts          # 决策项：答案落任务书草稿固定小节；isTaskMdStub = 空/仅决策/仅评审沉淀不算可执行正文，resolveTaskMdSource 走模板拼装并接沉淀（decisionGate/orderedAnswers/parseDecisions，tests/step-decisions.test.ts）
   terminal-resume.ts         # 终端会话恢复的标签复用与配置挑选纯逻辑（2026-09-08 审计修复）；接着聊用会话自己的连接 resumeProfileChoice、
                              # 模型在连接名单里才带 resumeModelChoice、最近一分钟的写入是不是 Mesa 自己刚停掉的 lastWriteIsMesas（2026-10-24）
+  terminal-view-types.ts     # TerminalView 对外共享的状态与动作接口定义（自 TerminalView.tsx 原样外抽并重导出）：TabStatus、FocusTabActions、LaunchPickState、RelayPickState、RelayPrepareDto、SessionLinkState、ConnIssueState、QuotaLimitHint 等
   unmount-guard.ts           # 卸载收尾推一拍（deferUnlessRemounted）：开发热更新 / StrictMode 拆了又挂上的不算关标签，不杀进程（2026-11-28，tests/unmount-guard.test.ts）
   terminal-geometry.ts       # 启动前收不收栏、没量到格子就不起进程、起来之后谁可以改行列
   terminal-renderer.ts       # 用哪种渲染器：设置「终端渲染」（自动 = WebGL，两个平台同；只有「兼容（DOM）」不走）；
@@ -1460,14 +1592,27 @@ src-tauri/src/
                              #   include_parent_context=false 时走 execute_aside_standalone（跳过分叉与主对话副本，仅送侧聊历史与当前问题，how="standalone"）；
                              #   include_parent_context=true 时 Claude Code 经 ai::with_fork_session 原生分叉只读回答（不落盘），运行中的 Codex 优先复用主对话常驻 app-server 走 thread/fork (ephemeral + read-only + approvalPolicy=never)，已关闭 Codex / Kimi / Grok 走同家只读记忆副本，其余 6 家借项目助手/默认只读连接读脱敏副本代答（无只读 CLI 时回落纯文本按记录答）；
                              #   aside_threads_load / aside_threads_save / aside_threads_delete 将非空侧边线程按 session_key SHA-256 存入 config_root/aside-threads/*.json（0600 原子写 + 出入站脱敏 + 256 KB 上限 + 空列表自动删文件，主会话删除时经 delete_persisted_threads_for_session 同步清理）；fork_real_run 真跑钉住原会话不变
-  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 随机 Bearer 令牌（0600 `<config_root>/desk-broker.json`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 5 个 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all）
-  desk_broker/cli.rs         # `mesa_helper desk list|read|send|ask|answer` 子命令客户端（标准库直连 `127.0.0.1`，不受系统代理干扰）
+  desk_broker.rs             # 多栏协作桌本机回环指挥代理（2026-12-09，设计稿 docs/design-collab-desk.md）：仅绑 `127.0.0.1:0` + 每栏独立作用域 Bearer 令牌（`MESA_DESK_TOKEN` 仅注进对应子进程，0600 `<config_root>/desk-broker.json` 只落唤醒专用 `wakeToken`，退出即清）；同步等待目标真实会话完成并回传脱敏回复与 `GIT_OPTIONAL_LOCKS=0` 改动摘要；硬守指挥权、禁自发、目标忙碌/待批防撞车、暂停门控、放行/自动双档与硬轮次上限；推送脱敏 `desk:history-entry` 往来记录；提供 async+spawn_blocking 命令（desk_sync_state / desk_approve_delivery / desk_reject_delivery / desk_complete_delivery / desk_stop_all 等）
+  desk_broker/auth.rs        # 协作桌每栏作用域身份与授权令牌登记表（2026-12-14）：绑定栏位、Run、执行代次、协作桌号、授权修订号、允许操作与目标；重开立即吊销旧代次令牌，服务端彻底无视客户端自报请求头
+  desk_broker/adjudication.rs # 协作桌成员状态兼容表、R07 待评审只读卡、R09 后端改档原子判定与三级破缓存标注、R08/R13 过期同步拒绝、盲审隔离屏障与短轮询提醒（M2b，2026-12-14）
+  desk_broker/cli.rs         # `mesa_helper desk list|read|send|ask|answer` 子命令客户端（标准库直连 `127.0.0.1`，读取 `MESA_DESK_TOKEN` 鉴权，不受系统代理干扰）
   desk_broker/http.rs        # 协作桌本机回环 HTTP 路由（`/list`、`/read`、`/send`、`/ask`、`/answer` 与统一栏位状态文案，自 desk_broker.rs 拆出）
   desk_broker/persistence.rs # 协作桌在途派活单 `0600` 落盘持久化（`<config_root>/desk-deliveries.json`）、关窗/重启后的合并恢复重派与收桌决策纪要按需脱敏保存（`desk_save_summary_note`）
   desk_broker/questions.rs   # 协作桌同伴中途提问与卡壳上报通道（`desk ask` / `desk answer` + `desk_answer_question`，含密钥硬拒收、每任务 3 次提问上限与超时转异步补投）
+  desk_broker/review.rs      # 独立会审本体、目标任务书与发起基线 `revision` 绑定（旧记录缺字段兼容按「不针对任务书」读）、意见台账（first_valid_wins 去重、阶段推进后迟到、中断缺席且丢弃半截残留、单席失败 retry_reset 递增 attempt）、有限意见/部分意见与禁声称共识硬护栏、结构化结果卡（含已采纳建议版本映射）及项目根 `.ccode/local/independent-reviews.json` 脱敏持久化命令（T16a / T16b / R25，验收 A35、A36、V25A、V25B）
+  desk_broker/review_barrier.rs # 独立会审运行期内存首轮盲审隔离屏障（拦截用户授权前跨栏互读及主持转发同伴意见）、评审席固定只读改档拒绝与协作桌统一送达入队/撤回桥接（T16a，自 desk_broker/review.rs 拆出）
+  desk_broker/review_integrity.rs # 独立会审盲审隔离诚实度核验（检测共享会话历史、共享可写目录、无法强制硬隔离与底层同模型族相关性并诚实降级剥离冒称严格盲审字样）与部分意见覆盖标签推导（R25，自 desk_broker/review.rs 拆出）
+  desk_broker/review_launch_guard.rs # 独立会审批准校验、持久关联先行落盘（`.ccode/local/review-launch-associations.json`）与跨端（桌面 / 手机工作台）持锁原子单次启动守卫（`independent_review_claim_and_launch` / `independent_review_lookup_association`，R50 / V50A、V50B、I08–I10）
+  desk_broker/auto_collab.rs # 项目级手动 / 建议 / 受限自动协作的七要素授权、固定连接与预算判定；未知报价、范围扩大、到期、超轮次、撤销和停止统一安全暂停并保留活动记录（R53 / V53A、V53B、I18–I20）
+  desk_broker/review_reconcile.rs # 独立会审执行期磁盘重读对账（`independent_review_reconcile_execution`）、跨重启首轮盲审隔离恢复与按 `(slotId, attempt)` 尝试号门控的事件入账及单席故障重试（`independent_review_record_attempt_event` / `independent_review_retry_seat`，R51 / V51A、V51B、I11–I13）
+  outline_claim_decisions.rs # 核对活跃大纲、逐论断引用、早期笔记索引与正式纳入清单；确认论断前核对配对原文，双端约定见 evidence-question-matrix.ts（R44 / V44B）
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
+  review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）
+  desk_broker/auto_collab/dispatch.rs # 持锁领取逐席请求，按授权发送选段，结算已发请求并写入独立会审与活动台账。
+  unified_delivery.rs        # 跨会话消息统一身份（messageId + 发送方 + 接收方 + 唯一通道 `desk` / `project_mail`）与单通道送达状态机（待放行 / 已送达 / 未送达 + 脱敏原因 / 已撤回）：同协作桌成员只走桌内投递、否则同项目走项目内传话，按 messageId 幂等防双发，送达失败明确标 `undelivered` 且绝不改走另一通道重发，撤回同步联动 `mail-state.json`（T16a）
   peek/coord.rs              # 同项目多对话文件领地登记（`mesa_helper peek claim`，落盘 `.ccode/local/peer-claims.json`）与跨工作树/同目录文件撞车快照（`project_peer_coord_snapshot`，单对话零 Git 子进程直返）
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一收敛协作桌 `desk`、同项目留话 `tell` 与项目群委派单 `rework` 的含密钥硬拒收、长度/嵌套层数护栏、十家 CLI 硬/软只读能力表、派发基线增量 Git 统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本统一建档与收尾
+  agent_dispatch_git.rs # 跨 Agent 派活的 Git 基线采集与内容指纹增量核对（含 ignored 文件/目录与非 Git 目录 fail-closed，2026-12-15 从 agent_dispatch.rs 拆出）
   agents/agy_models.rs       # Antigravity CLI 会话级 `--settings` 生成（config_root/agy-settings/ 0600 落盘与 >7 天清扫）及 Antigravity / Cursor 动态思考档位模型族解析（2026-12-08 自 agents.rs 拆出）
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
@@ -1562,6 +1707,7 @@ src-tauri/src/
                              # 期望值人工核对过二进制（不是跑一遍录下来）；golden_file_is_self_consistent
                              #   要求 id 唯一、why 非空、至少一条期望——防「加了一例但什么都没断」。
   profiles.rs                # 网关+绑定：gateways.json / bindings.json；keys.json 键=网关 id（0600）；
+  profiles/gateway_impact.rs # 网关移除前全量实际消费者枚举、一键迁移改绑与依赖扫描失败保护（R15）：统一扫描 bindings.json、settings.json（内置 AI 直连 gw:* 与出图默认网关）、app.db（projects/tasks）与 schedules.json，任一源读取失败标记 unknown 并拒绝删除保留原网关与密钥
                              # list 物化成 Profile 视图（binding id 复用旧 profile id）；删除绑定=解绑不清密钥；
                              # 绑定级 api_backend 字段（grok 专用，仅设为全局写 [model.*] 消费；闭集校验 +
                              #   导出/导入 v2 随绑定走、非 grok 导入丢弃）；
@@ -1654,10 +1800,9 @@ src-tauri/src/
                              # 改路径不建新行；write_config_at 保证卡片带 id；list 回填旧行）、
                              # update_step_skills（步骤推荐技能读-改-原子写）、append_pipeline_steps_at（apply_pipeline_template 追加用：重名跳过、全跳过不落盘、
                              # 追加成功自动清 pipeline_opt_out）、set_pipeline_opt_out（「不使用研究流程」显式标记读-改-原子写）、
-                             # 任务书草稿（read_task_draft/append_step_draft，
-                             # .ccode/drafts/）、旧简报一次性并入草稿（list_legacy_briefs）、
+                             # 任务书草稿路径清洗（draft_step_slug / draft_rel_path，append_step_draft；任务书整份读写、提议与历史快照已外抽至 task_drafts.rs）、旧简报一次性并入草稿（list_legacy_briefs）、
                              # 任务卡 kind（idea/draft，旧卡按 step 推断）、fuse_card_into_draft（想法卡会话 ×
-                             # 当前步骤草稿 → AI 融合稿，出站 redact_and_cap 不写盘）+ write_task_draft（确认后整份落盘）、
+                             # 当前步骤草稿 → AI 融合稿，出站 redact_and_cap 不写盘）、
                              # update_lit_watch_filter（雷达筛选读-改-原子写，全空归一 None）、
                              # 验收接受账本（.ccode/acceptance-log.jsonl append-only，按 run_id 去重幂等；
                              #   目标页只读展示最近若干条；task_list 默认不含归档，task_unarchive 恢复）
@@ -1670,8 +1815,9 @@ src-tauri/src/
                              #   commit_bootstrap_at 前调 upgrade_at；新建档案卡 stamp_current。改项目结构必加一级 + tests/fixtures/projects/ 样本
   project_memory.rs          # 项目知识 .ccode/memory.md：结构化块只记人工确认（revision 比对 + active/superseded/revoked 状态机；
                              # 作废/替代条目不注入，Agent 结论不自动采纳；原文历史保留并留备份）；
-                             # knowledge_for_ai = 交给 AI 的唯一一份（已定 / 不做优先、6000 字封顶、omittedIds、待重新确认只汇一句），
+                             # knowledge_for_ai = 交给 AI 的唯一一份（已定 / 不做优先、6000 字封顶、带来源版本与 omittedItems/staleItems 明细、待重新确认只汇一句），
                              # context_at（开对话 / 目标冻结）与 project_memory_for_ai（任务书 / 项目助手 / 设置预览）都走它
+  project_memory/lifecycle.rs # 项目记忆与规则生命周期扩展（R10）：子目录与隔离 Git 工作树按真实路径与 project_id 反查所属主项目根（防同名项目串入）、.ccode/local/memory-candidates.json 待确认提议与记忆/规则双向冲突并排裁决（仅本轮例外/从下轮替换/保留原决定/改成项目规则防双存）、撤回受影响成果只读扫描、自定义背景模板备份恢复与 session_auto_context_allowed
   pty.rs                     # PtyManager：spawn_tracked 公共拉起，agent/shell 复用；pty_shell_busy = 退回的 shell 里有没有命令在跑（unix 前台进程组 / Windows 子进程）；
                              #   开 PTY 用前端传入的 cols/rows（缺省 24×80），避免 resume 先窄后宽把旧帧留进滚动记录；
                              # terminal_link_target = 终端相对路径点击的终审（cwd 拼 + ~ 展开 + 存在性）；
@@ -1809,6 +1955,13 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   拷进 <config>/ccode/skill-optimize/<名>/（按技能 id 认，未验收再开一轮沿用最早底稿），list 现算
                              #   optimizeReview；skill_optimize_review 出改前改后对照；finish_skill_optimize 保留 / 撤回（撤回先把
                              #   改后版本进 skill-backups），两者都按 SKILL.md 刷简介并 resync 复制件；删技能顺手清底稿；
+                             #   skills/distribution.rs = 技能导入只读预检、五类来源与逐目标分发形态核查及单副本选择性修复（R16）：
+                             #   preview_skill_import 静态列出说明/脚本/依赖/冲突（0 脚本执行），inspect_skill_targets 区分链接/副本/断链/用户自建同名与项目选用，
+                             #   distribute_or_repair_skill_targets 仅修复选中副本并保护同名自建目录不覆盖；
+                             #   skills/project_binding.rs = 项目级工具与职责版本锁定台账（.ccode/local/tool-bindings.json + .ccode/local/pinned-skills/<名>/）
+                             #   与按修改项增量合并 mutate_project_tool_bindings（重读最新配置，不重叠项无损并发合并，同项冲突拒写返回最新快照）（R19）；
+                             #   skills/upgrade_impact.rs = 工具升级/删除前跨项目步骤、定时计划、任务包与活动运行影响预检 preview_tool_upgrade_or_delete_impact
+                             #   及按勾选项目选择性升级/删除前一键解绑 apply_selective_tool_upgrade_or_unbind（未选项目保留原版本与冻结快照，活动运行标待重载，明示全局 CLI 单版本边界）（R19）；
                              #   apps 表是创建时快照，
                              #   list 时现算补齐注册表新 agent 的缺键（否则一键应用永远漏新 agent，不写盘）；
                              #   contentDigest = 库目录清单哈希（与漂移检测同口径），项目上下文/执行快照按它记技能版本；内置技能种子（seed_builtin_skills：
@@ -1849,6 +2002,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   结果带 status 细分闭集 handshake/reachable/auth/not_found/error——401/403/404 判失败）；
                              #   明文密钥安全闸（审计收口 2026-09-08）：保存/粘贴导入/分发一律拒绝，只接受 $VAR 引用，
                              #   历史明文条目不删不崩但编辑/分发被拦至改成引用，移除方向不拦；
+                             #   mcp/config_safety.rs = R17 按 (agent, versionId) 唯一目标配置备份还原（解决同名 settings.json/mcp.json 同秒碰撞，还原前核查外部编辑）、
+                             #   未知扩展字段与 readonly 属性往返保留、目标配置脱敏差异预览及零秘密值可分享模板导出；
                              #   重命名受保护迁移（新名写好后移除各 agent 旧名条目）；
                              #   codex stdio env 改名引用（TARGET=${SOURCE}）明确拒写；
                              #   origin 来源标记（ccode/imported:<agent>/imported:json，空串=未知按收编对待；
@@ -1868,9 +2023,11 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   internal_sessions.rs       # Mesa 内部对话保留期清理：统计 / 立即清理 / 开机后台每日一次；只删 internal + ccode-ai 临时目录或雷达隔离目录 + 未保留
                              # + 定时历史没引用（scheduler::referenced_sessions，「看过程」要用；2026-10-23），
                              # 永久删除、用量行保留；顺扫 ~/.claude/projects 下 ccode-ai 空壳目录（2026-10-17）
+  session_builtin_tools.rs   # 把内置工具接入当前会话（R48 · V48A/V48B）：按会话用途（assistant/main_chat/readonly_discuss/plaintext_compatible）与细粒度权限开关开放最小可调用集合，由单一注册表 1:1 驱动 tools/list、direct_agent 工具集、模型提示说明与处理器拦截；原生工具会话与纯文本兼容会话共进同一 MainChatActionCardDto 待确认提案预览（0 自动执行），硬性拦截退役动作（delegate/run_own）、外部用户 MCP 同名接管、已关闭权限及文献/外部文件提示词注入指令并保留人工入口
   usage.rs                   # 用量统计（§6.11）：usage 事件提取、usage_daily 按天聚合、任务成本归因、订阅口径、
                              # 子模块 usage/indexing.rs（全量增量重建、批量 seen:% 预加载与单会话状态栏增量刷新 refresh_single_session_in，
                              #   共用 usage_write_lock 写锁与单会话原子事务）；
+  usage/cost_accounting.rs   # 统计页、多栏协作桌与任务会话的统一费用拆账（R15）：共用用户 pricing.json 与汇率链，严格分离官方订阅额度内（official!=0）、按量已计价与缺价格未知范围（缺价格绝不记作免费，供预算护栏阻断未知计价续派）
                              # 复用提取器给接着聊取会话最后一轮的模型 last_session_model / Codex 思考档 last_codex_effort（2026-10-24）、
                              # model_input_prices（同一条定价链取输入单价，网关库一键配置认名字看不出的轻量档）、
                              # rebuild_locked 进程互斥（与单会话刷新共用写锁，防并发交错写翻倍，
@@ -1986,6 +2143,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   agent 安装/更新、依赖安装、字体下载走 download_proxy_env（大小写成对，curl 只认小写 http_proxy），
                              #   更新检查的 npm view/brew info 同注；国内镜像主机（TUNA/南大 ghcr）并入 NO_PROXY 直连不绕代理；
                              #   用户环境已带任一代理变量时不覆盖。网关启动仍不走；extra_env 同名键覆盖；校验 http(s)/socks5，空串清除）
+  settings/storage.rs        # 应用本机占用统计、可再生缓存清理与孤儿工作树扫描（自 settings.rs 拆出，R30）：app_storage_usage_in 分项提取侧聊/回退点/会话备份关联项目与日期，clear_storage_entry_in 支持草稿引用路径保护、不完整扫描拦截与可注入回收站回调（测试零触真实系统回收站）
   grok_login.rs              # Grok 卡在续期过期的 xAI 官方登录上（2026-10-26）：grok_login_check 读 auth.json 判过期 +
                              #   日志 network_unreachable / 启动时探 auth.x.ai 判卡住（只读）；grok_logout 跑 CLI 自己的
                              #   grok logout 后重读确认清掉（别的标签占锁没清掉要报错）；$GROK_HOME 优先
@@ -2083,6 +2241,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   direct_llm.rs              # 无头 AI 直连 HTTP 模型引擎（2026-12-08）：面向用户自带按量 API Key / 网关（`AccountType::Api` 与 `gw:<gateway_id>`），统一经全局 keep-alive `reqwest::Client` 直连四大协议（OpenAI Chat / Anthropic Messages / OpenAI Responses / Gemini GenerateContent），支持 SSE 流式输出、精确用量与消费护栏（`gateway_balance::check_gateway_spend_guard`）、`CaptureHandle` 即时取消、代理回退与轻任务思考档降档；严格跳过官方订阅（`AccountType::Official`）、编程套餐端点（`is_coding_plan_url`）、Cursor 私有协议与含自定义 `extra_args` 的连接
   direct_agent.rs            # 内置物理只读多轮工具引擎（2026-12-08）：在 Rust 进程内直接驱动 `direct_llm` 工具调用环（零 CLI 启动、零 `mesa_helper` 子进程），内置路径沙箱锁死的 `read_file` / `glob_files` / `grep_files` 三件纯只读文件工具，并支持额外结构化提议工具（供负责人私聊 `run_direct_owner_dm` 直出 `propose_draft_plan` / `propose_kickoff_ready` / `propose_task` 卡片）、供项目助手进程内直调 `assistant_mcp::McpSession`（持久化多轮历史 `direct-session.json`）以及审稿人 / 研讨 / 群内 `@负责人` 与 `@专家` / 侧边提问走 `run_direct_readonly_inspect` 高速只读查项目
   ai.rs                      # 2026-12-08：纯文本无头调用与 `ai_inspect_readonly` 对 `gw:*` 及合资格 API 连接优先走 `direct_llm` / `direct_agent` 直连快路；CLI 回落全面瘦身（Claude `--tools "" --strict-mcp-config --setting-sources ""` + `disableAllHooks: true`，Grok 禁写/禁搜索/禁子 Agent，轻任务降思考档）；`retitle_all_sessions_impl` 升级 4 路分批并发补名；`ai_prompt` / `ai_commit_message` / `ai_summarize_session` 支持可选 `stream_id` 推 `ai-stream-<id>` 流式文本；
+  ai_effort.rs         # 思考档按档超时查表、流式 thinking_tokens/rate_limit_event 解析与引擎层无头续聊参数校验（独立体验批，2026-12-14，挂载为 ai::ai_effort）
                              # 2026-11-14：inspect_readonly_args 扩至 claude-code / codex / kimi（0600 临时 --agent-file）/ grok（dontAsk + read-only + --tools + --deny use_tool，不传 --add-dir）；parse_oneshot_output 补 kimi / grok / agy 结构化输出与单次用量（落盘 CLI 不写 record_ephemeral_usage 防双计）；ai_prompt_impl_full 对显式指定或 consult / project-assistant 放行 agy，resolve_profile_from 自动回落跳过 agy（2026-12-01 起整档跳过编程套餐连接，只剩套餐时报错）；
                              # 2026-11-04：ai_prompt_impl_full（项目助手：effort 只压已设的思考档 lower_effort、on_line 逐行回调；Claude 走 claude_stream_args 的 stream-json）、feed_lines 切行；
                              # 2026-11-02：run_agent_task 跑的期间登记锁定的会话（headless_session_of，跑完即撤），卡住检测据此看会话文件有没有在长；
@@ -2127,6 +2286,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 跨轮记忆 .ccode/watch/<id>/memory.md（seed_memory 新者为准、adopt_memory 采纳带回、schedule_memory_read/write）；
                              # run_schedule_now(note)；每任务 timeout_minutes；草稿 .schedule.json 周期建议（read_schedule_suggestion 闭集校验，
                              # commit_watch_skill_draft 收人确认的周期）
+  scheduler/project_ops.rs   # 项目归档、搬迁与跨机移交对 schedules.json 的联动操作（R09，自 scheduler.rs 外抽）：按项目统计启用/暂停计划、归档显式暂停计划（恢复绝不自动重启）、搬迁同步更新 project_root 及跨机移交包暂停态计划导出/导入
   followup.rs                # 跟进授权限额与 mesa-receipt 闭集校验、仅补闭合 fence 的确定性格式修补，不调 AI 或执行工具
   background_core.rs         # 同二进制 --mesa-core 无窗口独立定时核心：默认关闭、OS 单实例锁、私有启停/手动启动/取消记录，退出等执行与调度收尾
   lit_watch.rs               # 文献雷达应用层（v3.95）：巡检产物解析 DTO（notes/inbox.md 有效文献块含 watch-run 批次标记日期、上限 500 条；
@@ -2145,7 +2305,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 行格式与 included.md 同构、去重域=两账并集）+ freeze_reading_list_intake 开工冻结为工作区
                              # .ccode/handoff-lit-intake.md（best-effort、agent 读定格副本不回写活文件）+ PDF 资源登记相位感知
                              # （register_pdf 遇 active/creating 工作区不写 project.toml，改记 .ccode/pending-registrations.json
-                             # 按 path 覆盖去重；replay_pending_registrations 在项目打开/工作区归档时回放登记）
+                             # 按 path 覆盖去重；replay_pending_registrations 在项目打开/工作区归档时回放登记）；
+                             # 待获取清单 PDF 匹配进度 to_fetch_progress（命中通用文件名时按标题改名并登记）与只读计数版 to_fetch_progress_readonly（async + spawn_blocking 调 match_papers_pdfs_readonly，不改文件名、不写配置）
   journal_metrics.rs         # 期刊指标表（雷达徽章、评审清单影响因子、检索技能按 IF 筛的唯一数据源；helper `journal` 子命令 +
                              # MESA_JOURNAL_TOOL 给 lit_records.py impact 用，同一套 resolve_metrics，不在 Python 另写匹配）：config_dir/ccode/journal-metrics/ 下 JCR2025-UTF8.csv +
                              # FQBJCR2025-UTF8.csv（来源 github.com/hitfyd/ShowJCR，用户本机下载、禁内置分发）合并成
@@ -2157,6 +2318,16 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # journal_metrics_status（含 downloadedAt：两份 CSV 取较新 mtime）+ check_journal_metrics_update
                              # （GitHub commits API 按数据目录查最近 commit，与本地 mtime 比对出 hasUpdate，前端静默失败）
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
+  candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14；T12 补只读实况探测 probe_candidate_live）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06 / A27）
+  recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
+  host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 按版本和二进制摘要选用 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；authoring.rs 边算边写三级诚实隔离、冻结脚本副本与防误操作 PATH 提醒桩；artifacts.rs CheckpointReceipt 校验、原生 clonefile/reflink、attempt_artifact_refs 关联表与 ManagedScratch 人工精确清理；remote_ssh.rs 纯 Rust 静态 ~/.ssh/config 解析、源配置摘要锁、0600 最小 -F 配置、10 秒只读体检、跳板别名展开与 CLI 漂移诊断；remote_agent.rs 在测试中验证远端代理协议和 remote-inbox 复核，远端托管待实机联调；tests.rs / tests_m4b.rs / tests_m4c.rs 全套红队矩阵（R14–R20）
+  workspaces/trial_merge.rs # 合并门方案 ② 窄版安全试合（M2a-1，2026-12-14，过 R01 四组子反例）：九条硬前置预检、capture_git 拍帧兜底、字节级保全校验与失败无损回退（禁盲目 merge --abort）
+  workspaces/writing_gate.rs # 综述作者逐节裁决、试写校准和起草方式私有台账；保存前独立复核大纲范围、项目纳排、逐节绑定的笔记与全文版本（R45，workspaces/writing_gate/tests.rs）
+  projects/config_lock.rs   # 项目档案卡写锁（2026-12-15 自 projects.rs 外抽）：project_config_lock 进程互斥 + OS 文件锁；update_config_at 持锁读-改-写，lit_watch / 项目助手改设置 / 步骤技能 / 工作方式等档案卡写回统一走它，调用方不得已持锁
+  projects/lifecycle.rs     # 项目目录只读预检 inspect_project_dir、带复制身份策略的登记 register_with_policy_at、身份核验重定位 relocate_project 与新建取消空目录清理 cleanup_empty_new_project_dir（R06 / V06A / V06B）
+  projects/exit_transfer.rs # 项目退出状态预检、归档与恢复（归档可选暂停计划、恢复绝不自行重启付费计划）、三档受控复制（铸造新 id 并排除私密记录）、跨盘安全移动（写者与嵌套子项目门禁、复制-SHA256逐项校验-切登记-中断零丢源）及回收站失败零降级保护（R09 / V09A / V09B）
+  projects/transfer_bundle.rs # 项目跨机移交包导出预览与打包（mesa-project-transfer.json 校验清单、分项授权、外部引用仅留清单、出站脱敏）及新目录「先试读」恢复（零写盘 SHA-256 完整性核对、单独标出不可续聊会话项、随包计划保持暂停不自启、缺凭据不自动调用）（R09 / V09A / V09B）
+  sci_diff.rs                # 四段归因模型与科研文档科学差异（M1a，2026-12-14）：明确人工/主对话/子会话/混合来源不明四段分流与两栏展示（守 R02/R03），`.md`/`.tex`/`.qmd` 数字事实与引用键结构化比对（跳代码块/注释/交叉引用/化学式）及金样例测试
   research_record.rs         # 2026-11-08：last_step_run_cost（开工弹层「上次做这一步约 $X」，同步骤同连接已结束能计价的最近一次）。
                              # 2026-11-03：核验文件分三种来源 CheckSource（内置脚本固定文件 / pack- 任务包脚本：检查器记成文件名、通过降待判断 / 其余 Agent）；
                              # 核验记录与研究记录（2026-11-02）：research_checks_read 读 <工作目录>/.ccode/checks/ 顶层 *.jsonl（三档状态，
@@ -2227,6 +2398,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # endnote_library_choices：「选这个 EndNote 库」的候选（Windows 读 EndNote 最近打开的库登记、macOS 问 Spotlight 家目录里的 .enl（打开过的按上次打开排前）+ 文稿/桌面顶层 .enl），只列不挑
   zotero.rs                  # Zotero 进料口（只读适配器，§10「否决 Zotero 式文献库」）：读本机库（zotero_inspect / zotero_import，read_items_with_base）转成流水线产物；
                              #   进库走 RIS / BibTeX 原生导入（zotero_open_import / zotero_open_papers），不往 Zotero 写库
+  zotero/import_ledger.rs    # Zotero 导入批次台账（.ccode/local/zotero-imports.json）与幂等落盘子模块（T07，2026-12-16）：同一库、同一分类（或整库）且同一组条目 key 已导入过时不重复生成批次文件或登记资源并返回 alreadyImported 标记（补设链接附件基目录解析出新全文时就地升级原批次），0 条可导入报错且零文件落盘，同时汇总缺全文条目标题列表
   library_attach.rs          # 「同步到文献库」三档（只导条目 / 带 PDF / 带 PDF 和笔记，2026-11-10）：按引文库每条的键找全文（included.json 的 pdf 字段 →
                              #   lit_watch::match_papers_pdfs_readonly，待获取清单同口径的只读版）与精读笔记（notes/index.json 的 bibKey 或 id），
                              #   写临时 JSON 交 bridge.py / zotero_rtf.py --attach 写 L1（全文）、N1（Zotero 笔记 HTML）、RN（EndNote 研究笔记，摊成一段）；
@@ -2261,7 +2433,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # build_handoff_brief 的 until_text = 聊天层「从这里分叉」，按正文截到那条助手回复（cut_messages_at，认不出报错不给全文）
                              # 2026-11-10 起简报写法统一走 relay_brief（render_handoff_brief 只是薄包装），时间线连同接力过的前几家（relay::timeline_from_messages）
   relay.rs                   # 聊天里换一家 Agent 接着做（docs/archive/design/design-chat-relay.md）：relay_links 按简报文件名记接力关系（parent 交到第几条、child 认出后补）；
-                             #   timeline 认接力抬头往回追前几家拼整条时间线；relay_prepare 写整份 / 补充简报回抬头，relay_options 算换回是接回还是建议新开，
+                             #   timeline 认接力抬头往回追前几家拼整条时间线；relay_prepare 写整份 / 补充简报回抬头（支持可选 project_handoff 按勾选条目 ID 委托 main_chat_handoff 拼装科研主对话交接简报，不传时与既有输出逐字一致），relay_options 算换回是接回还是建议新开，
                              #   relay_segment 给聊天里展开前一段，apply_relay_chains 让一段接力对话在列表只占一行（代表 = 最后接手那段，其余进 relaySegments）
   relay_brief.rs             # 交接简报写法（整份 / 补充 / 分叉共用）：按轮切、用户原话全收、最近几轮原文、更早的一轮一行再并区间、「没写进来的」账目；
                              #   记录围栏、阅读约定；接力抬头 RELAY_HEAD 拼与拆（前端 chat-relay.ts 镜像，共读 tests/fixtures/relay-prompts.json）
@@ -2284,6 +2456,17 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 预览/采纳绑定冻结快照（失败清理只删本次新建目录 cleanup_failed_prepare）
                              # 新建/编辑目标共用 normalize_goal_scope / normalize_goal_launch；task_update 只改未跑过的 pending 目标
   runs/goal_storage.rs       # 普通目标副本的显式清理：归档、项目成果与接受账本不在删除范围（两步各需确认）
+  task_drafts.rs             # 步骤任务书草稿读写、改动历史快照与撤销、模型提议逐条裁决与工作区执行版只读查看（T08b，自 projects.rs 外抽）：read_task_draft / write_task_draft（带可选 source 同锁记快照）、task_draft_history（最近 50 份快照与 external 外部改写补记）、undo_task_draft（带 expected_revision CAS 连续回退）、read_task_proposals / resolve_task_proposal（模型写 .ccode/local/task-proposals/<slug>.json，采用/忽略/撤回状态旁路写 .state.json，before 不匹配零写入）、read_workspace_task_md（校验已登记工作树与固定根下 TASK.md 只读）
+  main_chat_receipts.rs      # 科研主对话回执台账、脱敏状态增量与 S11 下一步邀请持久化（T11/T13/T14a）：项目锁内经符号链接越界保护与 atomic_write 读改写 .ccode/local/main-chat-receipts.json（支持 awaiting_answer/completed/review_ready/failed/conflict/unknown_status/adopted/adopt_partial/adopt_failed/action_executed，最多保留 200 条）与 .ccode/local/adoption-invites.json（record_adoption_invite / get_active_adoption_invite / resolve_adoption_invite，供关窗重开还原下一步邀请及 research_quality::upstream_acceptances_at 带入上游正式版本号）
+  main_chat_actions.rs       # 科研主对话零污染 MCP 挂接、权威本地进展上下文与受控提议原生操作卡校验（T14a）：按 CLI 零污染挂接 `mesa_helper assistant-mcp --mode main-chat`（Claude 临时 --mcp-config 用完即删、Codex -c mcp_servers.mesa.*、OpenCode OPENCODE_CONFIG_CONTENT 合入 mcp.mesa、ACP 7 家 session mcpServers，纯终端无临时参数回落说明包）；main_chat_project_context 汇总项目概览、T13 正式版本、T11 回执、已确认长期知识与单列「待重新确认」（Rust 脱敏+截断）；list_main_chat_action_cards / prepare_main_chat_action_execution / record_main_chat_action_outcome / dismiss_main_chat_action_card 核验通道令牌、项目路径范围、10 类动作白名单、目标存在性与来源版本（过期判 stale 只读查看，幂等键防重并记 T11 回执）
+  main_chat_handoff.rs       # 科研主对话换模型「带着项目进展接续」权威条目枚举与勾选项拼装（T14b）：main_chat_handoff_items 按 8 类（已确认目标与限定条件、当前任务与正式版本、可引用资料、未解决问题含单列待重新确认知识、禁止范围、相关会话链接、上段对话摘要、默认不勾且标「不会写进长期知识」的未确认推测）列出稳定 ID 与 Rust 脱敏摘要；render_project_handoff_brief_at 仅按前端传回的 includeIds 重新读取本地数据拼装并脱敏，取消勾选的资料同步从对话轮次、工具记录与 Git 状态中彻底剔除清洗确保零出现
+  research_impact.rs         # 科研补料版本差异与下游影响清单只读命令与比对核心（T17a，预留 R27 成果过期通用命名，前后端共读 tests/fixtures/research-impact-f2.json）：DTO 契约、按 id → 归一 DOI → bibKey 优先级五趟比对（标题/文件名仅作线索进 ambiguous）、Tauri 命令 research_version_diff / research_downstream_impact 及全量出站 redact_sensitive_text 脱敏
+  research_impact/version_diff.rs # 项目级文献清单只读数据源读取、未合入候选副本识别与经 GIT_OPTIONAL_LOCKS=0 只读 git show 提取上一正式版本（缺少验收提交或历史对象时返回 freshness=unknown「无法判断是否最新」与原因，自 research_impact.rs 拆出）
+  research_impact/downstream.rs # 补料采纳后的下游影响清单只读推算（自 research_impact.rs 拆出）：只读定位受影响的精读笔记、notes/index.json、references.bib、大纲与稿件文件行号及缺失/证据不足说明，生成默认仅勾「精读新增」与「补读并复核」的跟进选项
+  research_followup.rs       # 科研补料按勾选范围建立跟进链、逐项授权越权拒绝与开工输入快照冻结（T17b）：复用 step_loop 的补料单与补料链（仅纳入已勾选步骤，同版本同范围幂等防重）；Rust 强校验逐项可写白名单与禁止全文改写/禁止外发（「检查大纲」只准产出 outline-check.md）；开工冻结输入快照至 .ccode/local/followup-snapshots/ 与工作区 .ccode/local/frozen-inputs/，执行期上游再变时原快照保留并提供 keep_frozen / restart_with_latest 二选一，候选不自动保存且须前一项正式验收后才解锁下一项
+  research_followup/planner.rs # 按用户在补料影响清单勾选的范围匹配项目步骤、拼装逐项授权范围与幂等建立跟进链（自 research_followup.rs 拆出，T17b）
+  research_followup/snapshot.rs # 跟进链步骤开工输入快照冻结（含上游内容哈希、纳入篇数、验收版本锚点与工作区 .ccode/local/frozen-inputs/ 副本）、执行期上游变化只读比对与工作区受保护原稿基线指纹（自 research_followup.rs 拆出，T17b）
+  review_records.rs          # 科研工作区结构化行级审阅批注、候选版本序号与发回记录台账（T12）：在 project_config_lock 内经符号链接越界校验与 atomic_write 读改写项目根 .ccode/local/review-records/<工作区 slug>.json（绝不写进 AI 可写工作副本，slug 复用 projects::draft_step_slug），提供 read_review_record、record_review_version、upsert_review_annotation、update_review_annotations_batch、delete_review_annotation、mark_review_annotations_sent 与 save_review_send_draft
   task_review.rs             # 普通目标评审证据（规格 conventions/review-freeze.md）：开工基线哈希、
                              # 收尾冻结 payload 副本（拒绝改写）、采纳三向判定（项目现读 vs 基线 vs 冻结内容，
                              # 删除永不写回、>64MB 不自动采纳）；纯文件事实不碰数据库，编排在 runs.rs
@@ -2306,7 +2489,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   0600 mobile-workbench.json 仅存设备令牌 SHA-256（≤8 台）、5 分钟一次性配对码换 HttpOnly Cookie、POST 强验 X-Mesa-CSRF 与 Origin、无内联严格 CSP（放行同源 Blob PDF 预览）；
                              #   直连 Rust 真源提供项目列表 / 概览与 SSE / 步骤详情 / 人工请求与定时任务授权审批 / 流式项目助手问答 / 项目知识保存 / 只读文件与主仓+活跃工作副本脱敏 Git Diff / 跨网按课题传资料（复用 phone-inbox/），仅派活经桌面事件桥；另分发 `/guest` 与 `/api/guest/*` 给 guest_share.rs；
                              #   命令 mobile_workbench_status / _public_url（供飞书卡片零阻塞附「在手机工作台打开」直跳链接） / _set_config / _cloudflare_tunnel / _tailscale_serve / _pair_start / _pair_cancel / _remove_device / _bridge_reply
-  guest_share.rs             # 给导师/同门看的「只读围观链接」（2026-12-07，静态页内嵌 resources/guest-share/）：零云端中转复用 mobile_workbench 通道；0600 guest-shares.json 仅存令牌 SHA-256（最多 16 条、强制有效期、随时撤销），令牌经 URL fragment + X-Mesa-Guest-Token 头不进代理日志；单项目只读概览 + 复用 resolve_safe_project_file 脱敏预览；批注限流进入待审队列绝不自动执行
+  guest_share.rs             # 给导师/同门看的「只读围观链接」（2026-12-07，R37 补服务端单文件/选集范围强制隔离、默认固定版本快照与 guest_share_preview_outbound 同源出站预览）：零云端中转复用 mobile_workbench 通道；0600 guest-shares.json 仅存令牌 SHA-256（最多 16 条、强制有效期、随时撤销），令牌经 URL fragment + X-Mesa-Guest-Token 头不进代理日志；批注记录所看版本并限流进入待处理队列绝不自动执行
   feishu.rs                  # 飞书机器人通道（2026-11-06，docs/archive/design/design-assistant-dispatch-desk.md；2026-11-15 体验与重连加固）：只出不进的长连接（同步 tungstenite 跑在 feishu-ws 线程，手写 pbbp2 帧编解码、
                              #   45s 上限心跳、2s→5s→15s 阶梯快重连、分片重组 / ack 照官方 Go SDK ws 客户端），兼容 text 与 post 富文本（剥 @_user_N）及 parent_id 引用回复，6 秒前端回执看门狗防静默丢消息；
                              #   REST 取 tenant token、发文字与卡片、PATCH 原地更新卡片（is_safe_message_id 校验）；配置 feishu.json（App ID / 开关 / 绑定的 open_id / notify_milestones / quiet_night，0600），
@@ -2318,13 +2501,17 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   assistant_state.rs         # 项目助手 Rust 唯一真源（2026-11-24）：直读 app.db / project.toml / workspaces / checks / human_tasks / schedules / consults / closeout / memory / mesa_errors，统一过滤 pipeline_step 内部任务、应用异常退出、已保存步骤历史失败与已归档副本目录消失噪点；提供 project_overview / step_detail / list_files / recent_errors / project_knowledge / recent_consults / render_compact_context 与 Tauri 命令 assistant_project_brief（桌面顶部状态条 / 飞书 / 桌宠同源）
   assistant_mcp.rs           # 项目助手本地只读 + 提议 stdio MCP Server（2026-11-24，2026-12-08 升级 `ask` 即时直读回答与 `consult` 直连网关支持，经 mesa_helper assistant-mcp 启停或由 direct_agent 进程内直调）：零外部依赖纯 Rust JSON-RPC 2.0，暴露 9 个只读工具（含 group_status / `ask` 默认 `mode=instant` 直读秒回并无直连时回落待办箱 / `consult` 跨厂商与直连网关会诊）与 4 个严格 schema / 路径校验的提议工具（propose_work_order / propose_rework / propose_memory / suggest_actions），仅写本轮 0600 proposals.json，绝不改项目文件或 CLI 配置；propose_work_order 在编程项目里 goal = 开工单，可带 branch（order_branch 只留编程新目标上 git 认的写法）
   project_assistant.rs       # 项目助手（2026-11-04；2026-11-24 升级真 Agent 持久会话；2026-12-01 一档经 Kimi ACP 扩至三家；2026-12-08 接入内置只读直连引擎）：Mesa 出错记录 mesa_error_record / mesa_errors_read_sync（同处错 10 分钟内只加次数、30 天 / 500 条）、问答记录 assistant_log_read / _clear（200 轮，keep_dispatches 保留在途与最近 50 条派活线索及回音供线程与过程报告回溯，清空同步重置 session.json 与 direct-session.json）、持久会话引擎 project_assistant_chat（合资格按量 API 连接或 `gw:*` 直连网关优先走 `direct_agent::run_direct_project_assistant` 进程内只读工具循环 + 内存直调 `McpSession`，零 CLI 启动；官方订阅/编程套餐/Cursor 回落第一档 Claude Code / Codex / Kimi Code 经 ai::ai_assistant_agent + 临时 mesa_helper assistant-mcp 多轮续接，或第二档直连 assistant_state::render_compact_context + guide_search 回落），
+  project_assistant/dispatch_claim.rs # 跨端派活单原子领取与异常待核对台账（R32 / V32A / V32B）：持 records.lock 读写 dispatch-claims.json，暴露 assistant_claim_dispatch 与 assistant_resolve_dispatch_claim，保证手机与桌面同时点击同一派活单仅单次启动且异常/超时/重启转入 pending_verify 零自动重发
   project_group.rs           # 项目群后端只读派生、界面状态、P1a/P1b 负责人私聊与 2026-12-08 专属直读问答/群内 @成员 引擎（docs/archive/design/design-expert-roster.md §10 / §17.4 / §20）：从 .ccode/rework/*.json + chain/<id>.json、step-rounds.jsonl、acceptance-log.jsonl、checks/、help-wanted.md、assistant.jsonl 与 owner-inbox 现算步骤负责人（含 inboxPendingCount 与 factStats）、在办/已收起线程（上限 50 件）与重启待续走列表；`build_owner_unified_context` 融合任务书草稿、待办箱、私聊历史、群内 `@` 发言与近期干活轮次，`owner_dm_chat` / `owner_dm_cancel` 驱动负责人私聊直连只读与结构化提议卡，`group_ask_member` 统一承接群内 `@负责人` 与 `@专家` 实时流式问答；出站统一 redact_sensitive_text 脱敏；界面状态存 group.json，私聊存 owner-dm/<工作区键>.jsonl；暴露 12 个 async Tauri 命令与 mesa_helper kickoff-ready / propose-task 子命令
   owner_inbox.rs             # 负责人待办箱、交前自查、下游自动通知与工位事实计数（P1b §7.2–§7.9）：落 .ccode/local/owner-inbox/<步骤键>.jsonl（只追加、持锁读写、出站脱敏、防路径穿越），支持四类来源与去重、pending→in_round→done 与失败自动释放、merge_workspace 合并后自动完结并通知下游、交前自查（dry_run 只读窥探、正式返工最多 2 次、崩溃/撞额度/停下不扣次）、工位事实计数与重启前待办扫描；暴露 5 个 async Tauri 命令（owner_inbox_list/add/claim/release、owner_self_check_eval）
   delegation.rs              # 负责人自己提单（`mesa_helper rework`）、授权清单 `[group.delegation]` 与硬编码防失控封顶（P2 §8 / §26）：按工作树 `same_path` 认发单方、按目标 `stepKind` 机械判单类、禁指下游/自指、密钥扫描拒收、单件≤4步/每天≤3单/同项目≤1件/跨项目全局≤2件/链上仅一层/每步日≤4轮硬封顶、连续 3 次原样批准建议放开；暴露 7 个 async Tauri 命令与 `helper_rework_cli`
-  reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区 SHA-256 校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
+  reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区状态校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
+  reviewer/submission.rs     # 综述定稿的同版只读双席、授权后单次调用、持锁意见及裁决、未变章节复用和当前语气、声明与导出核对
+  reviewer/submission/evidence.rs # 使用内置引用核对脚本从 PDF 查回稿件摘录，按版本缓存受保护收据；K12 逐项许可状态核对
+  reviewer/submission/tests.rs # 综述定稿的同版评审、换版定位、作者裁决、原件缺失与语气回归
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令
   sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用
-  consult.rs                 # 研讨（2026-11-11，2026-11-14 INSPECT_AGENTS 扩为四家）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词（第一轮看不到别人）；调度：每位每次一次性只读无头调用（Claude Code / Codex / Kimi Code / Grok Build 走 ai_inspect_readonly，其余含 agy 走 ai_prompt 临时目录 + 材料摘录），第一轮并发 → 交叉 N 轮 → 人追问后按 @ 接力（人不说话时 relay_limit 次封顶）；停单家经 ai::with_run_hook 拿 Run id 再 process::cancel_capture；成员可带 expert（专家 id）：consult_create 经 attach_experts 按 .ccode/experts 把职责 / 边界 / 做法快照进 expert_brief，开场放在规矩前、写明只给意见；read_root = 评审页发起时成员读的工作副本，step = 关联步骤名（研讨页结论据此给「带回商量 / 加进退回意见」）；开答先写 running 占位，出线时不在答的标 interrupted；consult_existing_files 给预填材料筛出已存在的文件；consult_attach_session 把一段对话存成 .ccode/consults/attachments/ 里的材料；图片材料（kind=image）在 consult_create 拷进 attachments、只给 sees_images 的成员；consult_cost_stats 按连接 × 模型给以往每次平均花费；consult_record_adoption 在结论提升到研究档案后给答过话的成员各记一条研究记录（research_record::record_consult_members）；调度经事件回调 Sink（命令里接 consult-event，真跑测试 consult_real_run 打到标准错误）
+  consult.rs                 # 历史研讨记录读取与追问回放（2026-11-11；2026-12-16 T19d 退役新研讨创建命令 consult_create / consult_cost_stats，新发起统一并入 desk_broker/review.rs 独立会审）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词；保留 consult_list / consult_read / consult_send / consult_stop / consult_retry / consult_rename / consult_delete / consult_existing_files / consult_attach_session / consult_record_adoption 供「协作 → 历史研讨记录」、对话管理页及研究档案采纳记录只读回看与清理
                              # 都在配置目录 project-assistant/<项目路径哈希>/，不写项目；
                              # 带 inspect 时走 ai::ai_inspect_readonly（项目根进程级只读：Claude Code / Codex / Kimi Code / Grok Build）；带 images（粘贴目录里的图、≤4）也走这条：
                              #   Codex `--image=a,b`，Claude / Kimi 图所在目录 --add-dir + 提示词点名 Read / ReadMediaFile，Grok read-only 下点名 read_file（ai::image_prompt_note），别家明说换连接；
@@ -2357,7 +2544,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   step_rounds_at / round_changes 只留作测试读取轮次的工具）；
                              #   step_followup_scope 只读算基准分支在本工作区之后改过的文件（HEAD...base）。恢复 / 并入 / 开对话复用已有命令，本文件不做 git 写
   file_versions.rs           # 文件版本：项目 .ccode/versions 索引与内容寻址副本，进程锁+OS锁读改写；已提交内容引用 Git blob，未提交文本/非Git文件独立留存，采纳按原提交/冻结内容记录且失败不改流程；历史按需读验收账本+Git无需跟踪或写索引，临时标识预览/比较/另存前复核归属；只读预览复制到配置 tmp、文本对照脱敏，file_version_compare 同时支持历史与磁盘现稿（有界/读后核验、图片双侧私有冻结缓存）、另存目标由Rust系统保存窗口选出（可在项目外），拒覆盖/内部目录/保护路径，删除按引用计数回收
-  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单与非 Git blob 存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z；非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
+  turn_checkpoints/attribution.rs # 检查点查找与签字台候选的发送前事实，按工作目录和回合绑定
+  turn_checkpoints/restore.rs # 检查点预览当前磁盘 SHA-256 指纹与 previewToken 计算、恢复前预期预览凭据重验、选定文件子集过滤、回退前安全备份（_restore_backups/receipt.json）以及 Git / 非 Git 按目标恢复与部分失败核算（R03）
+  turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30 / R03，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单、非 Git blob 与回退前安全备份（_restore_backups）存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；预览计算当前磁盘 SHA-256 指纹与 previewToken，恢复前重验同目录活动写者与完整预览指纹（外部改写或新增文件零修改中止）、支持选定文件子集恢复、留存可查备份回执并精确核算部分写入失败；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z，非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
                              #   子模块 delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
@@ -2387,7 +2576,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # existing_files：聊天回复里提到的路径哪些是 cwd 内的文件（只看元数据，返回原样路径 + 规范化绝对路径）；
                              # list_recent_files：项目里最近改过的文件（不限类型，跳过点开头与依赖 / 构建目录，扫 2 万个后按修改时间取前 300；只读元数据），
                              #   与 list_office_docs 共用 office_walk（exts=None 不限类型）；
-                             # drop_ris_record / drop_fetch_line：移出时整份改写超过 256 KB 的 RIS 与 to-fetch.md（to-fetch.md 开头「还没有全文的 N 篇」按剩下没打 ✓ 的行重算）
+                             # drop_ris_record / drop_fetch_line / set_fetch_abstract_only：移出或标记仅摘要时整份改写超过 256 KB 的 RIS 与 to-fetch.md（set_fetch_abstract_only 带版本校验按 DOI 或规范化标题在分隔线前加/去 `[仅摘要]` 前缀；to-fetch.md 开头「还没有全文的 N 篇」按分隔线前未打 ✓、未标 `[已补]`、未标 `[仅摘要]/[跳过]` 的条目重算）
                              # read_research_ledger / save_research_ledger：科研台账整份读写（16 MB 上限，白名单
                              #   papers/included.json|included.md|to-fetch.md|to-fetch.ris|endnote-import.ris|screening.md、
                              #   notes/index.json、references.bib；带版本防覆盖，与预览保存同锁）——预览通道 256 KB 截断，
@@ -2397,6 +2586,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   拖入只复制 attach_grants::user_supplied 登记过的源
                              # read_file_preview 非 UTF-8 用 chardetng 认编码（UTF-16 认 BOM），save_file_preview 按 encoding 写回、表示不了的字拒绝；台账通道不认编码
                              # watch_file：单文件监听（非递归盯所在文件夹、只认这个文件名，300ms 防抖），预览跟随磁盘变化
+  fs_tree/material_ops.rs    # 右栏文件新建、另存、资料导入与外链巡检（R07）：伪二进制空白新建与跨后缀伪装拦截（fs_create_file_with_content / fs_save_as_file）、导入前来源与内容哈希预检（fs_inspect_import_sources）、复制/只读引用批量执行与逐项回执（fs_execute_material_import）、外部引用可达性检测与断链重定位/安全解除引用（fs_inspect_external_links / project_relocate_resource / project_unlink_resource，全程零修改原文件）
+  fs_tree/move_impact.rs     # 文件或目录重命名/移动前的关联引用影响预检与安全同步改写（R08）：活动可写运行/长作业检测、启用定时计划扫描、.ccode/project.toml 资源与步骤输入引用更新、Markdown/Quarto 非围栏相对链接确定性重写（保留 #anchor 与 ?query）及脚本/围栏待人工复核定位列表（fs_inspect_path_move_impact / fs_apply_move_with_rewrites）
   docx_comments.rs           # 导师 / 合作者意见回流（2026-11-07）：docx_comments_import 从 .docx 抽批注（批注人、日期、文字、被批注原文）写意见清单进步骤工作副本，
                              #   只读源文件、不经 AI、同名不覆盖；render_sheet 表头与 step-loop.ts commentReworkDrafts 是契约（tests 在文件内）
   office_view.rs             # Office 预览补强：docx_features（mammoth 丢掉的公式 / 修订 / 批注 / 页眉页脚计数）、slides_outline（pptx 逐页大纲）、
@@ -2413,6 +2604,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   前端传来的路径不登记（红线）
   prompts.rs                 # 常用提示词（2026-10-30）：配置根 prompts.json 的增删改排（storage::atomic_write + config_lock("prompts")）；正文只去首尾空行、
                              #   上限 20000 字 / 名称 60 字 / 500 条；不写任何 CLI 配置目录
+  agent_instructions.rs      # 十家 Agent 独立指令库、版本历史与通道投递分级（R13）：独立落盘配置根 agent-instructions.json（零触碰 CLI 原生配置目录、不改写 CODEX_BASE_INSTRUCTIONS），支持个人默认、十家独立指令与版本管理、连接级继承/追加/停用、十家×四路径落点诚实分类（system_append / first_message / cli_managed / unverified）及严格系统级启动门禁
+  agent_instructions/layering.rs # 七层指令快照冻结、单次「下一轮补充说明」生命周期与断线恢复前原生会话送达核查（R14）：独立落盘配置根 instruction-runtime-ledger.json（零触碰 CLI 目录），按 run_id 冻结任务启动有效指令版本、按 session_id 及 session_forks 继承链去重，断线 unknown 先查原生会话记录防重发与防重复付费启动，必需规则冲突或越权诉求不扩大运行时能力
+  agent_instructions/capability.rs # 主对话真实运行能力只读探查（R47）：结合 CLI 安装版本、账号类型、原生/终端通道、随包 mesa_helper 可达性、项目稳定身份与长期知识新鲜度判定指令落点、内置工具真实挂载状态与未提供项（0 隐形分类模型调用），供 main_chat_actions 与发送前预览共用
   phone_drop.rs              # 从手机添加（2026-10-20，docs/archive/design/design-phone-drop.md；安全口径 safety.md 同名条）：人点了才在各张局域网
                              #   网卡的私网 IPv4 上同端口起 tiny_http 收件服务（单线程轮询；令牌在路径、Host 校验、错令牌/未知路径同一个 404、只收不出），
                              #   2026-10-21 记住这台手机：/p/<配对令牌>/ 扫码即配对（pair）→ /d/<设备令牌>/ 主屏网页；配对簿
@@ -2473,15 +2667,17 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   figure_evidence.rs         # 图表证据包与合规声明聚合（2026-12-10）：只读 figures/manifest.json、figures/*/render.json 与 blender-manifest.json，
                              # 与 figure-forge/scripts/fig_evidence.py 同口径；供 research_export 输出逐图合规明细、中英方法段与代码/源数据可用性声明、
                              # 过程报告图表溯源表及复现包附件（课题组风格卡、图纸与期刊 Source Data 工作簿，带路径穿越校验）
-  research_export.rs         # 研究记录查看与三个导出（2026-11-02，2026-12-10 接入图级证据包）：research_record_read；research_export(kind) 写「下载/ccode-exports」——
+  research_export.rs         # 研究记录查看与三个导出（2026-11-02，2026-12-10 接入图级证据包，R36 补五档交付清单与无 Mesa 离线比对）：research_record_read / research_delivery_manifest / research_verify_delivery_dir；research_export(kind) 写「下载/ccode-exports」——
                              # AI 使用声明草稿（中英，按记录与图级证据包统计工具 / 模型 / 用途 / 图表方法段与可用性声明）、复现包 zip（代码 / 环境 / 登记文件 /
-                             # 风格卡 / 源数据表 / 研究记录与核验存档，数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、
+                             # 风格卡 / 源数据表 / 研究记录与核验存档 + README-OFFLINE.md 无 Mesa 离线可读说明 + DELIVERY-MANIFEST.json，数据目录只记 SHA-256，文本出包前脱敏）、研究过程报告 HTML（时间线、人的决定计数、
                              # 图表溯源明细、核验摘要、人机分工）；不含对话原文
+  delivery_manifest.rs       # 成果质量三态（运行/核验/采纳）、五档交付复现清单（附原件/仅哈希/仅属性/缺失/跳过）、无 Mesa 离线阅读说明生成与解压空目录篡改差异定位证据回溯（R36，位于 research_export/）
   local_stats.rs             # 本机使用计数（2026-11-02）：只记次数（研究记录、采纳、核验三档、导出），存配置目录 local-stats.json；
                              # 测试态不落盘；只在反馈弹层用户勾选时随反馈发出
   logbuf.rs                  # 诊断日志环形缓冲
   mac_fullscreen.rs          # macOS 订阅 NSWindow 将进 / 将出全屏通知，emit window:fullscreen-will-change（只报不改；前端壳底色借此跟系统动画淡变）
-  diagnostics.rs             # 诊断包：系统/WebView/GPU/输入法、功能开关、日志、进程生命周期采集与 ZIP 导出；bundle_dir/BUNDLE_FILE_PREFIX 是反馈附件闸门的同一出处
+  diagnostics.rs             # 诊断包：系统/WebView/GPU/输入法、功能开关、日志、进程生命周期采集与 ZIP 导出；R37 新增 preview_compact_diagnostics / export_compact_diagnostics_bundle；bundle_dir/BUNDLE_FILE_PREFIX 是反馈附件闸门的同一出处
+  compact.rs                 # 精简诊断预览与导出（R37，位于 diagnostics/）：默认不含原始日志与研究内容，强清洗私密标题/项目名、三平台本机路径与密钥，支持按段剔除字段
   config_editor.rs           # 连接页「编辑配置文件」：config_files_read / config_file_save。密钥换成可还原占位（«已隐藏密钥 ···末4位 #哈希»）才出 Rust，
                              #   保存时重读磁盘按哈希还原、核版本、按格式校验，写盘只经 global_config::write_user_edit（同锁同批次备份）。
                              #   红线：不给前端原值、不加「显示密钥」；可编辑清单 = global_config::editable_config_files（不含 Codex auth.json）

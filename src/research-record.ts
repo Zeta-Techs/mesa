@@ -21,6 +21,86 @@ export interface RunRecordDto {
   sessionId?: string | null;
 }
 
+export interface CorruptRecordLineDto {
+  lineNumber: number;
+  reason: string;
+}
+
+export interface ResearchRecordReadDto {
+  runs: RunRecordDto[];
+  totalRuns: number;
+  hasMore: boolean;
+  isComplete: boolean;
+  corruptLines: CorruptRecordLineDto[];
+  ioError: string | null;
+}
+
+export function normalizeResearchRecordDto(
+  raw: Partial<ResearchRecordReadDto> | null | undefined,
+): ResearchRecordReadDto {
+  const runs = Array.isArray(raw?.runs) ? raw.runs : [];
+  const totalRuns =
+    typeof raw?.totalRuns === "number" && Number.isFinite(raw.totalRuns)
+      ? Math.max(runs.length, raw.totalRuns)
+      : runs.length;
+  const corruptLines = Array.isArray(raw?.corruptLines) ? raw.corruptLines : [];
+  const ioError =
+    typeof raw?.ioError === "string" && raw.ioError.trim().length > 0
+      ? raw.ioError.trim()
+      : null;
+  const isComplete =
+    typeof raw?.isComplete === "boolean"
+      ? raw.isComplete
+      : ioError === null && corruptLines.length === 0;
+  const hasMore =
+    typeof raw?.hasMore === "boolean" ? raw.hasMore : runs.length < totalRuns;
+  return {
+    runs,
+    totalRuns,
+    hasMore,
+    isComplete,
+    corruptLines,
+    ioError,
+  };
+}
+
+export function mergePaginatedRuns(
+  existing: RunRecordDto[],
+  incoming: RunRecordDto[],
+): RunRecordDto[] {
+  if (incoming.length === 0) return existing;
+  const seen = new Set(existing.map((r) => r.runId));
+  const out = existing.slice();
+  for (const r of incoming) {
+    if (!seen.has(r.runId)) {
+      seen.add(r.runId);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+export function formatRecordIntegrityWarning(
+  dto: Pick<ResearchRecordReadDto, "isComplete" | "corruptLines" | "ioError">,
+): string | null {
+  if (dto.isComplete) return null;
+  const parts: string[] = [];
+  if (dto.ioError) {
+    parts.push(dto.ioError);
+  }
+  if (dto.corruptLines.length > 0) {
+    const preview = dto.corruptLines
+      .slice(0, 5)
+      .map((c) => `第 ${c.lineNumber} 行（${c.reason}）`)
+      .join("、");
+    const extra =
+      dto.corruptLines.length > 5 ? ` 等共 ${dto.corruptLines.length} 处` : "";
+    parts.push(`.ccode/record.jsonl 检测到异常记录：${preview}${extra}`);
+  }
+  const detail = parts.join("；") || ".ccode/record.jsonl 读取不完整";
+  return `研究记录不完整：${detail}。修复前将暂停导出且保留既有 .ccode/ai-usage.md，避免生成缺漏声明。`;
+}
+
 export type ResearchExportKind = "ai_statement" | "repro_pack" | "process_report";
 
 export const RESEARCH_EXPORTS: { kind: ResearchExportKind; label: string; hint: string }[] = [

@@ -34,7 +34,7 @@ interface Item {
   status: string;
   title: string;
   target?: { file: string; line?: number };
-  evidence?: { detail?: string; quote?: string };
+  evidence?: { detail?: string; quote?: string; interpreter?: string; unchecked?: string };
 }
 const items = (root: string, name: string): Item[] =>
   readFileSync(join(root, ".ccode/checks", name), "utf8")
@@ -541,8 +541,73 @@ test("fig_integrity：稿件重复引用、逐字节重复、翻转/裁切复用
     if (hasPillow) {
       assert.ok(list.some((i) => i.id.startsWith("SIM-FULL-") && i.title.includes("sem_flip.png")), JSON.stringify(list));
       assert.ok(list.some((i) => i.id.startsWith("SIM-CROP-") && i.title.includes("panel_crop_reuse.png")), JSON.stringify(list));
+      assert.match(list[0]?.evidence?.interpreter ?? "", /Python 3\.\d+\.\d+.*Pillow/, "输出项必须记录实际解释器与 Pillow 版本");
+
+      // R05 V05A：强制走 Python 3.8/3.9 最低支持版本的兼容 popcount 路径重跑同一样本集，分类结论与距离必须完全一致
+      const rCompat = run(skill("figure-forge", "fig_integrity.py"), ["--root", root, "--compat-popcount"], root);
+      assert.equal(rCompat.status, 0, rCompat.stderr + rCompat.stdout);
+      const compatList = items(root, "fig-integrity.jsonl");
+      assert.deepEqual(
+        compatList.map((i) => ({ id: i.id, status: i.status, title: i.title })),
+        list.map((i) => ({ id: i.id, status: i.status, title: i.title })),
+        "Python 3.8+ 兼容哈希距离路径与当前解释器默认路径必须在同一图片样本集给出一致分类结论",
+      );
     }
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("R05 V05B：fig_integrity 缺 Pillow 或解释器低于 Python 3.8 时明确标记未核查与修复路径，绝不显示无重复通过", () => {
+  const root = tmp();
+  const fakeSite = mkdtempSync(join(tmpdir(), "mesa-nopil-"));
+  try {
+    mkdirSync(join(root, "figures"), { recursive: true });
+    // 两张完全不重复的位图占位（若误判为清洁通过会出 INTEGRITY-CLEAN passed）
+    writeFileSync(join(root, "figures/unique_a.png"), "UNIQUE-IMAGE-BYTES-AAA");
+    writeFileSync(join(root, "figures/unique_b.png"), "UNIQUE-IMAGE-BYTES-BBB");
+
+    // 1. 通过 PYTHONPATH 注入 PIL 阻断桩，模拟科研 Python 环境未安装 Pillow
+    writeFileSync(join(fakeSite, "PIL.py"), "raise ImportError(\"No module named 'PIL'\")\n");
+    const envNoPil = {
+      ...pyEnv,
+      PYTHONPATH: process.env.PYTHONPATH ? `${fakeSite}${process.platform === "win32" ? ";" : ":"}${process.env.PYTHONPATH}` : fakeSite,
+    };
+    const rNoPil = spawnSync(
+      python,
+      [skill("figure-forge", "fig_integrity.py"), "--root", root],
+      { cwd: root, encoding: "utf8", timeout: 30_000, env: envNoPil },
+    );
+    assert.equal(rNoPil.status, 0, rNoPil.stderr + rNoPil.stdout);
+    const noPilItems = items(root, "fig-integrity.jsonl");
+    assert.equal(
+      noPilItems.some((i) => i.status === "passed" || i.id === "INTEGRITY-CLEAN" || i.title.includes("未检出")),
+      false,
+      "缺少 Pillow 时绝不能显示无重复或 passed",
+    );
+    const nopil = byId(noPilItems, "INTEGRITY-NOPIL");
+    assert.equal(nopil?.status, "needs_human");
+    assert.match(nopil?.title ?? "", /^未核查：.*缺少 Pillow/);
+    assert.match(nopil?.evidence?.detail ?? "", /pip install Pillow/);
+    assert.match(nopil?.evidence?.interpreter ?? "", /Python 3\.\d+.*Pillow 未安装/);
+    assert.match(nopil?.evidence?.unchecked ?? "", /perceptual_dhash/);
+
+    // 2. 模拟低于最低支持版本（Python 3.7）的解释器：明确标未核查 + 修复路径，不报无重复也不误报图片损坏
+    const rOldPy = run(
+      skill("figure-forge", "fig_integrity.py"),
+      ["--root", root, "--assume-python-version", "3.7"],
+      root,
+    );
+    assert.equal(rOldPy.status, 0, rOldPy.stderr + rOldPy.stdout);
+    const oldPyItems = items(root, "fig-integrity.jsonl");
+    assert.equal(oldPyItems.length, 1);
+    assert.equal(oldPyItems[0]?.id, "INTEGRITY-UNSUPPORTED-PYTHON");
+    assert.equal(oldPyItems[0]?.status, "needs_human");
+    assert.match(oldPyItems[0]?.title ?? "", /^未核查：.*Python 3\.7 低于最低支持版本 3\.8/);
+    assert.match(oldPyItems[0]?.evidence?.detail ?? "", /设置 → 环境与依赖/);
+    assert.match(oldPyItems[0]?.evidence?.interpreter ?? "", /Python 3\.7/);
+  } finally {
+    rmSync(fakeSite, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });

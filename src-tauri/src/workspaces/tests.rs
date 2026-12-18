@@ -1018,7 +1018,7 @@ fn health_ignores_tracked_ledger_on_first_porcelain_line() {
 }
 
 #[test]
-fn health_ready_then_dirty_then_conflicting() {
+fn health_allows_disjoint_dirty_main_and_blocks_overlap_or_conflict() {
     let Some(fx) = Fixture::new() else { return };
     // 主仓库保持干净（把 fixture 里未跟踪的 .env* 提交掉，否则 main_dirty 不 ready）
     sh(&fx.repo, &["add", ".env", ".envrc"]);
@@ -1041,26 +1041,35 @@ fn health_ready_then_dirty_then_conflicting() {
         "merge-tree 探测应为干净（git 2.55）"
     );
     assert!(h.ready_to_merge);
-    // 主仓库未提交改动 → 不再 ready（删文件恢复干净，不影响后面 behind 计数）
-    fs::write(fx.repo.join("main-dirty.txt"), "x\n").unwrap();
+    // 主仓原改动与工作区提交不相交，可以进入安全试合并。
+    let local_draft = fx.repo.join("main-dirty.txt");
+    fs::write(&local_draft, "x\n").unwrap();
     let h = health_impl(&fx.conn, &w.id).unwrap();
-    assert!(h.main_dirty);
-    assert!(!h.ready_to_merge);
-    fs::remove_file(fx.repo.join("main-dirty.txt")).unwrap();
+    assert!(h.main_dirty && h.trial_merge_eligible && h.ready_to_merge);
+    assert_eq!(fs::read_to_string(&local_draft).unwrap(), "x\n");
+    fs::remove_file(&local_draft).unwrap();
+
+    // 同名未跟踪文件会被工作区提交覆盖，预判必须拦截。
+    let overlap = fx.repo.join("feature.txt");
+    fs::write(&overlap, "本地草稿\n").unwrap();
+    let h = health_impl(&fx.conn, &w.id).unwrap();
+    assert!(h.main_dirty && !h.trial_merge_eligible && !h.ready_to_merge);
+    assert_eq!(fs::read_to_string(&overlap).unwrap(), "本地草稿\n");
+    fs::remove_file(&overlap).unwrap();
     // 未提交改动 → 不再 ready
     fs::write(wt.join("feature.txt"), "v2\n").unwrap();
     let h = health_impl(&fx.conn, &w.id).unwrap();
     assert!(h.uncommitted);
     assert!(!h.ready_to_merge);
     commit_all_in_worktree(&wt, "v2");
-    // 主仓库推进同一文件的同一行并推到 origin → behind + 冲突探测命中
+    // 主仓库推进同一文件的同一行并更新本地远端跟踪引用 → behind + 冲突探测命中
     fs::write(fx.repo.join("feature.txt"), "main 版本\n").unwrap();
     sh(&fx.repo, &["add", "feature.txt"]);
     sh(
         &fx.repo,
         &["-c", "commit.gpgsign=false", "commit", "-m", "主线改动"],
     );
-    sh(&fx.repo, &["push", "origin", "main"]);
+    sh(&fx.repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let h = health_impl(&fx.conn, &w.id).unwrap();
     assert_eq!(h.behind, 1);
     assert_eq!(h.conflict, Some(true), "同一文件同一行应探出冲突");
@@ -1570,6 +1579,30 @@ fn merge_workspace_happy_path_merges_and_archives() {
 }
 
 #[test]
+fn writing_gate_blocks_actual_merge_and_preserves_previous_manuscript() {
+    let Some(fx) = Fixture::new() else { return };
+    let _config = crate::storage::redirect_config_root(&fx.dir.join("config"));
+    fs::create_dir_all(fx.repo.join(".ccode")).unwrap();
+    fs::create_dir_all(fx.repo.join("manuscript")).unwrap();
+    fs::write(
+        fx.repo.join(".ccode/project.toml"),
+        "[[steps]]\nname = \"综述初稿\"\nworkspace_name = \"draft\"\nskills = [\"review-writing\"]\nexpected_artifacts = [\"manuscript/draft.md\"]\n",
+    ).unwrap();
+    let manuscript = "manuscript/draft.md";
+    fs::write(fx.repo.join(manuscript), b"previous manuscript\n").unwrap();
+    sh(&fx.repo, &["add", ".env", ".envrc", ".ccode/project.toml", manuscript]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "manuscript baseline"]);
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "draft").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join(manuscript), b"unapproved candidate\n").unwrap();
+    commit_all_in_worktree(&wt, "candidate");
+    let error = merge_impl(&fx.conn, &w.id, false).unwrap_err();
+    assert!(error.contains("统稿候选"), "{error}");
+    assert_eq!(fs::read(fx.repo.join(manuscript)).unwrap(), b"previous manuscript\n");
+    assert_eq!(fs::read(wt.join(manuscript)).unwrap(), b"unapproved candidate\n");
+}
+
+#[test]
 fn merge_success_archive_failure_is_reported_as_partial() {
     let Some(fx) = Fixture::new() else { return };
     fs::create_dir_all(fx.repo.join(".ccode")).unwrap();
@@ -1811,7 +1844,8 @@ fn merge_workspace_refuses_dirty_or_wrong_branch_main_repo() {
     let wt = PathBuf::from(&w.worktree_path);
     fs::write(wt.join("x.txt"), "x\n").unwrap();
     commit_all_in_worktree(&wt, "x");
-    // 主仓库有未跟踪文件（fixture 的 .env*）→ 脏，拒绝
+    // 主仓库存在同名冲突未保存文件 x.txt → 不满足安全试合条件，退回干净门拒绝
+    fs::write(fx.repo.join("x.txt"), "local-unsaved\n").unwrap();
     let err = merge_impl(&fx.conn, &w.id, false).unwrap_err();
     assert!(err.contains("没保存的改动"), "{err}");
     assert_eq!(
@@ -1821,6 +1855,7 @@ fn merge_workspace_refuses_dirty_or_wrong_branch_main_repo() {
     );
     assert!(wt.exists());
     // 清掉脏文件但切到别的分支 → 同样拒绝
+    fs::remove_file(fx.repo.join("x.txt")).unwrap();
     sh(&fx.repo, &["add", ".env", ".envrc"]);
     sh(
         &fx.repo,
@@ -3302,6 +3337,18 @@ fn age_file(path: &Path) {
         .unwrap();
 }
 
+/// 「刚出现的锁」：修改时间放到一小时后，elapsed() 算不出年龄即不算残留，满载并行下也不受墙钟影响
+fn fresh_lock(path: &Path) {
+    fs::write(path, "").unwrap();
+    let future = std::time::SystemTime::now() + Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
+}
+
 #[test]
 fn stale_index_lock_is_reported_and_cleared_on_request() {
     let Some(fx) = Fixture::new() else { return };
@@ -3310,8 +3357,8 @@ fn stale_index_lock_is_reported_and_cleared_on_request() {
     fs::write(wt.join("x.txt"), "x\n").unwrap();
     commit_all_in_worktree(&wt, "x");
     let lock = fx.repo.join(".git/index.lock");
-    fs::write(&lock, "").unwrap();
     // 刚出现的锁：git 可能正在用，不算残留、也不删
+    fresh_lock(&lock);
     assert!(!health_impl(&fx.conn, &w.id).unwrap().stale_lock);
     repair_main_impl(&fx.conn, &w.id, "clear_lock").unwrap();
     assert!(lock.exists());
@@ -3571,4 +3618,402 @@ fn archive_ignores_untracked_review_notes_in_legacy_repo() {
     archive_impl(&fx.conn, &w.id).unwrap();
     assert_eq!(get_workspace(&fx.conn, &w.id).unwrap().status, "archived");
     assert!(!wt.exists());
+}
+
+#[test]
+fn a27_post_verify_new_worktree_commit_rejects_old_candidate_until_reverified() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore env"]);
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "lit-search").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("papers")).unwrap();
+    fs::write(wt.join("papers/screening.md"), "Initial report [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "search v1");
+
+    let rev1 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let tip1 = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rec1 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(rec1.verdict, "all_passed");
+
+    // 情况 1：核验后工作树产生新提交
+    fs::write(wt.join("papers/screening.md"), "Updated report v2 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "search v2");
+    let tip2 = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    assert_ne!(tip1, tip2);
+
+    // 即使携带新 tip2 与新产物快照，只要仍用旧 expect_candidate_id（rec1），采纳门必须拒绝
+    let rev2 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let err = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip2),
+        Some(&rev2.token),
+        Some(&rec1.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "新提交后旧候选收据必须被采纳门拒绝：{err}"
+    );
+    assert!(!fx.repo.join("papers/screening.md").exists());
+
+    // 重新核验产出新候选 rec2 后，采纳门放行
+    let rec2 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec1.candidate_id, rec2.candidate_id);
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip2),
+        Some(&rev2.token),
+        Some(&rec2.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert!(fx.repo.join("papers/screening.md").is_file());
+    let _ = rev1;
+}
+
+#[test]
+fn a27_post_verify_non_git_deliverable_change_rejects_old_candidate_until_reverified() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\noutput/\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore output"]);
+
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "polish").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("manuscript")).unwrap();
+    fs::write(wt.join("manuscript/draft.md"), "Polished claim [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "polish v1");
+
+    // 写入 gitignored 的非 Git 派生产物
+    fs::create_dir_all(wt.join("output")).unwrap();
+    fs::write(wt.join("output/review-final.pdf"), b"rendered-pdf-v1").unwrap();
+
+    let tip = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rev1 = freeze_deliverables(&w, &fx.repo).unwrap();
+    let deliv_rels: Vec<String> = rev1.files.iter().map(|f| f.path.clone()).collect();
+    assert!(deliv_rels.iter().any(|p| p == "output/review-final.pdf"));
+
+    let rec1 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &deliv_rels,
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(rec1.verdict, "all_passed");
+
+    // 情况 2：Git HEAD 完全不变，仅 gitignored 非 Git 成果内容改动
+    fs::write(wt.join("output/review-final.pdf"), b"rendered-pdf-v2-changed").unwrap();
+    let rev2 = freeze_deliverables(&w, &fx.repo).unwrap();
+
+    // 即使产物重新冻结拿到新 token，只要未重新核验仍传旧 rec1.candidate_id，采纳门必须拒绝
+    let err = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev2.token),
+        Some(&rec1.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "非 Git 成果变化后旧候选必须被采纳门拒绝：{err}"
+    );
+    assert!(!fx.repo.join("output/review-final.pdf").exists());
+
+    // 重新核验拿到新候选 rec2 后放行，合入新版非 Git 成果
+    let deliv_rels2: Vec<String> = rev2.files.iter().map(|f| f.path.clone()).collect();
+    let rec2 = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &deliv_rels2,
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec1.candidate_id, rec2.candidate_id);
+
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev2.token),
+        Some(&rec2.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert_eq!(
+        fs::read(fx.repo.join("output/review-final.pdf")).unwrap(),
+        b"rendered-pdf-v2-changed"
+    );
+}
+
+#[test]
+fn a27_mismatched_stale_candidate_id_rejected_when_newer_candidate_exists() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore"]);
+    sh(&fx.repo, &["-c", "commit.gpgsign=false", "commit", "-m", "ignore env"]);
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "draft").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("references.bib"), "@article{Li2025,\n  title={HER}\n}\n").unwrap();
+    fs::create_dir_all(wt.join("manuscript")).unwrap();
+    fs::write(wt.join("manuscript/draft.md"), "Draft round 1 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "draft r1");
+
+    let rec_old = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+
+    // 工作树推进到新版且新版已核验（rec_latest 收据已落盘），但旧审阅锁仍尝试传入旧 expect_candidate_id
+    fs::write(wt.join("manuscript/draft.md"), "Draft round 2 [@Li2025].\n").unwrap();
+    commit_all_in_worktree(&wt, "draft r2");
+    let tip_latest = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rev_latest = freeze_deliverables(&w, &fx.repo).unwrap();
+    let rec_latest = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_ne!(rec_old.candidate_id, rec_latest.candidate_id);
+
+    // 情况 3：传入的候选 id（rec_old 或任意不一致候选）与最新候选不一致 → 采纳门硬拒
+    let err_stale = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip_latest),
+        Some(&rev_latest.token),
+        Some(&rec_old.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err_stale.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "传入不一致旧候选 id 必须被采纳门拒绝：{err_stale}"
+    );
+    assert!(!fx.repo.join("manuscript/draft.md").exists());
+
+    // 绑定最新候选 id（rec_latest）后采纳门放行
+    let merged = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip_latest),
+        Some(&rev_latest.token),
+        Some(&rec_latest.candidate_id),
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("manuscript/draft.md")).unwrap(),
+        "Draft round 2 [@Li2025].\n"
+    );
+}
+
+#[test]
+fn a29_failed_merge_conflict_or_verify_block_preserves_main_repo_uncommitted_edits() {
+    let Some(fx) = Fixture::new() else { return };
+    fs::write(fx.repo.join(".gitignore"), ".env\n.envrc\n").unwrap();
+    fs::create_dir_all(fx.repo.join("notes")).unwrap();
+    fs::write(fx.repo.join("notes/user-draft.md"), "committed baseline\n").unwrap();
+    sh(&fx.repo, &["add", ".gitignore", "notes/user-draft.md"]);
+    sh(
+        &fx.repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "baseline notes"],
+    );
+
+    let receipt_base = crate::candidate_checks::default_receipt_base().unwrap();
+    let policy = crate::candidate_checks::CandidateScanPolicy::default();
+
+    let w = create_impl(&fx.conn, &fx.ws_root, fx.repo.to_str().unwrap(), "lit-search").unwrap();
+    let wt = PathBuf::from(&w.worktree_path);
+    fs::write(wt.join("README.md"), "worktree readme v1\n").unwrap();
+    fs::create_dir_all(wt.join("papers")).unwrap();
+    fs::write(wt.join("papers/screening.md"), "# Screening report\n").unwrap();
+    commit_all_in_worktree(&wt, "search candidate");
+
+    let tip = run_git(&wt, &["rev-parse", "HEAD"], Duration::from_secs(10)).unwrap();
+    let rev = freeze_deliverables(&w, &fx.repo).unwrap();
+
+    // 主仓放入用户的未提交已跟踪改动与未跟踪草稿
+    let tracked_dirty = "user uncommitted tracked notes — MUST STAY INTACT\n";
+    let untracked_dirty = "user untracked scratch — MUST STAY INTACT\n";
+    fs::write(fx.repo.join("notes/user-draft.md"), tracked_dirty).unwrap();
+    fs::write(fx.repo.join("notes/user-scratch.md"), untracked_dirty).unwrap();
+
+    // 1) 核验阻断（无有效权威核验收据）：合并拒绝，主仓用户未提交修改逐字节原样保留
+    let err_verify = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev.token),
+        Some("cand-unverified-0000"),
+    )
+    .unwrap_err();
+    assert!(
+        err_verify.contains(crate::candidate_checks::CANDIDATE_RECEIPT_MISSING_CODE)
+            || err_verify.contains(crate::candidate_checks::CANDIDATE_STALE_CODE),
+        "核验未通过应被采纳门阻断：{err_verify}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-draft.md")).unwrap(),
+        tracked_dirty
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-scratch.md")).unwrap(),
+        untracked_dirty
+    );
+    assert!(!fx.repo.join("papers/screening.md").exists());
+    assert!(crate::projects::read_acceptance_log_at(&fx.repo).is_empty());
+
+    // 先对工作区候选完成独立核验，随后验证两种冲突失败场景
+    let rec = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(rec.verdict, "all_passed");
+
+    // 2a) 主仓存在与分支重叠的未提交修改（README.md）：干净门拒绝，三份未提交内容均逐字节保留
+    let overlap_dirty = "user uncommitted overlapping README — MUST STAY INTACT\n";
+    fs::write(fx.repo.join("README.md"), overlap_dirty).unwrap();
+    let err_overlap = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev.token),
+        Some(&rec.candidate_id),
+    )
+    .unwrap_err();
+    assert!(err_overlap.contains("没保存的改动"), "{err_overlap}");
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("README.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        overlap_dirty
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-draft.md")).unwrap(),
+        tracked_dirty
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-scratch.md")).unwrap(),
+        untracked_dirty
+    );
+
+    // 2b) 主仓已提交与分支冲突的 README.md，同时主仓仍保留不相交的用户未提交修改：合并冲突拒绝后主仓与未提交修改原样保留
+    fs::write(fx.repo.join("README.md"), "main committed conflict\n").unwrap();
+    sh(&fx.repo, &["add", "README.md"]);
+    sh(
+        &fx.repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "main conflict"],
+    );
+    let rev_after_main = freeze_deliverables(&w, &fx.repo).unwrap();
+    let rec_after_main = crate::candidate_checks::verify_candidate_in_base(
+        &receipt_base,
+        &fx.repo,
+        &wt,
+        Some(&w.base_branch),
+        &[],
+        &policy,
+    )
+    .unwrap();
+    let err_conflict = merge_impl_with_guard_checked(
+        &fx.conn,
+        &w.id,
+        false,
+        &|_| Ok(()),
+        Some(&tip),
+        Some(&rev_after_main.token),
+        Some(&rec_after_main.candidate_id),
+    )
+    .unwrap_err();
+    assert!(
+        err_conflict.contains("冲突") || err_conflict.contains("没保存的改动"),
+        "冲突合并必须拒绝且不污染主仓：{err_conflict}"
+    );
+    assert!(run_git(
+        &fx.repo,
+        &["rev-parse", "--verify", "-q", "MERGE_HEAD"],
+        Duration::from_secs(10)
+    )
+    .is_err());
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("README.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "main committed conflict\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-draft.md")).unwrap(),
+        tracked_dirty
+    );
+    assert_eq!(
+        fs::read_to_string(fx.repo.join("notes/user-scratch.md")).unwrap(),
+        untracked_dirty
+    );
+    assert!(!fx.repo.join("papers/screening.md").exists());
+    assert!(crate::projects::read_acceptance_log_at(&fx.repo).is_empty());
 }

@@ -374,6 +374,7 @@ pub(super) fn requeue_interrupted_in(
             target_readonly,
             scope: item.scope.clone(),
             verify_cmd: item.verify_cmd.clone(),
+            verify_approved: item.verify_cmd.is_some(),
             git_baseline,
             message: item.message.clone(),
             approved: true,

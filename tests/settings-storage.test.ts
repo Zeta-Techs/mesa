@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { build } from "esbuild";
+import { createRequire } from "node:module";
+import { JSDOM } from "jsdom";
+import { collectProtectedDraftAttachmentPaths, writeComposerDraft, writeComposerStash } from "../src/composer-drafts.ts";
 import {
+  buildStorageHistoryRows,
   reclaimableCacheEntries,
   safeLocalGet,
   safeLocalRemove,
@@ -8,6 +13,7 @@ import {
   storageClearConfirmText,
   storageSegments,
   summarizeStorage,
+  summarizeStorageClearOutcome,
 } from "../src/settings-storage.ts";
 import type { StorageEntryDto } from "../src/types.ts";
 
@@ -96,18 +102,282 @@ test("快照清理确认要说清会丢什么、怎么找回", () => {
   assert.match(storageClearConfirmText("tmp", "临时截图与预览缓存", "3 MB"), /抓屏/);
 });
 
-test("reclaimableCacheEntries 仅纳入安全缓存项，排除 pin 快照", () => {
+test("R30 V30A：reclaimableCacheEntries 默认批清仅选可再生 tmp，排除侧聊、回退检查点、pin 快照与扫描不完整项", () => {
   const res = reclaimableCacheEntries([
     entry({ path: `${cfg}/snapshots`, id: "snapshots", bytes: 5000, clearable: true }),
     entry({ path: `${cfg}/tmp`, id: "tmp", bytes: 1200, clearable: true }),
     entry({ path: `${cfg}/checkpoints`, id: "checkpoints", bytes: 3400, clearable: true }),
-    entry({ path: `${cfg}/aside-threads`, id: "aside-threads", bytes: 0, clearable: true }),
+    entry({ path: `${cfg}/aside-threads`, id: "aside-threads", bytes: 2800, clearable: true }),
   ]);
   assert.deepEqual(
     res.entries.map((e) => e.id),
-    ["tmp", "checkpoints"],
+    ["tmp"],
+    "侧聊、回退检查点与 pin 快照均不得进入默认一键缓存清理",
   );
-  assert.equal(res.totalBytes, 4600);
+  assert.equal(res.totalBytes, 1200);
+  assert.equal(res.blockedByApprox, false);
+
+  const approxRes = reclaimableCacheEntries([
+    entry({ path: `${cfg}/tmp`, id: "tmp", bytes: 1200, clearable: true, approx: true }),
+  ]);
+  assert.equal(approxRes.entries.length, 0, "扫描不完整的缓存项不自动纳入批清");
+  assert.equal(approxRes.blockedByApprox, true);
+});
+
+test("R30 V30A/V30B：研究历史独立列出项目/日期/用途/恢复路径，草稿附件自动保护，占用或扫描不完整绝不声称已释放", async () => {
+  // 1. 收集未发送草稿与暂存箱中的附件路径
+  const mem = new Map<string, string>();
+  const fakeStore = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => mem.set(k, v),
+    removeItem: (k: string) => mem.delete(k),
+  };
+  writeComposerDraft("session:s-1", { text: "看这张电镜图", paths: [`${cfg}/tmp/paste-draft-1.png`] }, fakeStore);
+  writeComposerStash("tab:t-2", { text: "暂存", paths: [`${cfg}/tmp/paste-stash-2.png`] }, fakeStore);
+  assert.deepEqual(collectProtectedDraftAttachmentPaths(fakeStore), [
+    `${cfg}/tmp/paste-draft-1.png`,
+    `${cfg}/tmp/paste-stash-2.png`,
+  ]);
+
+  // 2. 研究历史独立分项行与清理回执诚实反馈
+  const historyRows = buildStorageHistoryRows([
+    entry({
+      path: `${cfg}/aside-threads`,
+      id: "aside-threads",
+      label: "侧边对话记录",
+      bytes: 2048,
+      clearable: true,
+      itemCount: 3,
+      projects: ["HER 过电位对比"],
+      latestModified: "2026-12-16 11:00 UTC",
+    }),
+    entry({
+      path: `${cfg}/checkpoints`,
+      id: "checkpoints",
+      label: "对话回退检查点",
+      bytes: 4096,
+      clearable: true,
+      itemCount: 5,
+      projects: ["her-review"],
+      latestModified: "2026-12-16 11:30 UTC",
+    }),
+    entry({
+      path: `${cfg}/snapshots`,
+      id: "snapshots",
+      label: "会话快照（pin 保留的）",
+      bytes: 8192,
+      clearable: true,
+      itemCount: 2,
+      projects: ["claude-code (2)"],
+      latestModified: "2026-12-15 09:00 UTC",
+    }),
+  ]);
+  assert.equal(historyRows.length, 3);
+  assert.match(historyRows[0].projectsSummary, /3 条 · 关联：HER 过电位对比/);
+  assert.equal(historyRows[1].dateSummary, "2026-12-16 11:30 UTC");
+  assert.match(historyRows[1].purpose, /回退到此步/);
+  assert.match(historyRows[2].recoveryPath, /snapshots/);
+
+  const blockedOutcome = summarizeStorageClearOutcome(
+    "临时截图与预览缓存",
+    {
+      id: "tmp",
+      status: "blocked",
+      movedCount: 0,
+      freedBytes: 0,
+      skippedProtectedCount: 0,
+      failedCount: 2,
+      scanIncomplete: false,
+      message: "文件正被占用，未释放空间",
+    },
+    (n) => `${n} B`,
+  );
+  assert.equal(blockedOutcome.ok, false);
+  assert.equal(blockedOutcome.notice, null, "移动失败时绝不声称已释放");
+  assert.match(blockedOutcome.error ?? "", /未释放空间/);
+
+  // 3. UI 渲染验证：SettingsStorageSection 展示独立研究与对话历史，一键清缓存仅请求 id=tmp 并附带草稿保护路径
+  const built = await build({
+    stdin: {
+      contents: `
+        export { createElement, act } from "react";
+        export { createRoot } from "react-dom/client";
+        export { default as SettingsStorageSection } from "./src/components/SettingsStorageSection";
+      `,
+      resolveDir: process.cwd(),
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    loader: { ".png": "dataurl" },
+    external: ["react", "react-dom/client", "react/jsx-runtime"],
+    define: { "process.env.NODE_ENV": '"development"' },
+    plugins: [
+      {
+        name: "stub-dialog-and-confirm",
+        setup(b) {
+          b.onResolve({ filter: /^@tauri-apps\/plugin-(dialog|opener)$/ }, (a) => ({
+            path: a.path,
+            namespace: "stub-tauri",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "stub-tauri" }, () => ({
+            contents: `export const open = async () => null; export const revealItemInDir = async () => {}; export const openUrl = async () => {};`,
+            loader: "ts",
+          }));
+          b.onResolve({ filter: /ConfirmDialog$/ }, () => ({
+            path: "confirm-stub",
+            namespace: "stub-confirm",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "stub-confirm" }, () => ({
+            contents: `export const confirmDialog = async () => true;`,
+            loader: "ts",
+          }));
+        },
+      },
+    ],
+  });
+
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [k, v] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+  }
+  writeComposerDraft("session:live", { text: "草稿", paths: [`${cfg}/tmp/paste-live.png`] }, dom.window.localStorage);
+
+  const clearCalls: Array<{ id: string; protectedPaths?: string[] }> = [];
+  let blockClear = false;
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      invoke: async (cmd: string, args: any) => {
+        if (cmd === "home_dir") return "/Users/u";
+        if (cmd === "scan_orphan_worktrees") return [];
+        if (cmd === "app_storage_usage") {
+          return [
+            entry({ path: `${cfg}/tmp`, id: "tmp", label: "临时截图与预览缓存", bytes: 2048, clearable: true }),
+            entry({
+              path: `${cfg}/aside-threads`,
+              id: "aside-threads",
+              label: "侧边对话记录",
+              bytes: 4096,
+              clearable: true,
+              itemCount: 2,
+              projects: ["HER 课题"],
+              latestModified: "2026-12-16 10:00 UTC",
+            }),
+            entry({
+              path: `${cfg}/checkpoints`,
+              id: "checkpoints",
+              label: "对话回退检查点",
+              bytes: 8192,
+              clearable: true,
+              itemCount: 4,
+              projects: ["her-repo"],
+              latestModified: "2026-12-16 10:30 UTC",
+            }),
+            entry({
+              path: `${cfg}/snapshots`,
+              id: "snapshots",
+              label: "会话快照（pin 保留的）",
+              bytes: 16384,
+              clearable: true,
+              itemCount: 1,
+              projects: ["codex (1)"],
+              latestModified: "2026-12-15 08:00 UTC",
+            }),
+          ];
+        }
+        if (cmd === "clear_storage_entry") {
+          clearCalls.push(args);
+          if (blockClear) {
+            return {
+              id: args.id,
+              status: "blocked",
+              movedCount: 0,
+              freedBytes: 0,
+              skippedProtectedCount: 0,
+              failedCount: 1,
+              scanIncomplete: false,
+              message: "文件正被占用，未释放空间",
+            };
+          }
+          return {
+            id: args.id,
+            status: "partial",
+            movedCount: 1,
+            freedBytes: 1024,
+            skippedProtectedCount: 1,
+            failedCount: 0,
+            scanIncomplete: false,
+            message: "已自动保留 1 个未发送草稿正在引用的附件",
+          };
+        }
+        throw new Error(cmd);
+      },
+    },
+  });
+
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", built.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    mod,
+    mod.exports,
+  );
+  const { createElement: h, act, createRoot, SettingsStorageSection } = mod.exports;
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  const notices: Array<string | null> = [];
+  const errors: Array<string | null> = [];
+  try {
+    await act(async () => {
+      root.render(
+        h(SettingsStorageSection, {
+          visible: true,
+          active: true,
+          settings: null,
+          onNotice: (m: string | null) => notices.push(m),
+          onError: (m: string | null) => errors.push(m),
+        }),
+      );
+    });
+    assert.ok(host.textContent?.includes("研究与对话历史"), "侧聊/回退点/会话备份必须独立分组展示");
+    assert.ok(host.textContent?.includes("HER 课题") && host.textContent?.includes("her-repo"));
+    const bulkBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("一键清缓存"),
+    );
+    assert.ok(bulkBtn);
+    assert.match(bulkBtn!.textContent ?? "", /2\.0 KB/, "一键清缓存体积只能计入 tmp，不含研究历史");
+
+    await act(async () => bulkBtn!.click());
+    assert.deepEqual(clearCalls, [
+      { id: "tmp", protectedPaths: [`${cfg}/tmp/paste-live.png`] },
+    ]);
+    assert.match(notices.at(-1) ?? "", /实际释放 1\.0 KB.*已保留 1 个草稿引用附件/);
+
+    // 模拟占用失败时：不产生释放成功通知，如实上报错误
+    notices.length = 0;
+    errors.length = 0;
+    blockClear = true;
+    await act(async () => bulkBtn!.click());
+    assert.equal(notices.filter(Boolean).length, 0, "占用失败时不得声称已释放空间");
+    assert.match(errors.filter(Boolean).at(-1) ?? "", /未释放空间/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [k, d] of restore) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else Reflect.deleteProperty(globalThis, k);
+    }
+  }
 });
 
 test("safeLocalGet/Set/Remove 在正常存储、配额写满与 SecurityError 下均不抛异常", () => {

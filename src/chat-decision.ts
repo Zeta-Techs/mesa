@@ -115,3 +115,171 @@ export function replyEndsWithQuestion(messages: readonly ChatMessageDto[]): bool
   }
   return false;
 }
+
+/** 审批与方案批注四态投递状态（M05 / R04：idle -> sending -> delivered | failed） */
+export type DecisionDeliveryStatus = "idle" | "sending" | "delivered" | "failed";
+
+export interface DecisionDeliveryState {
+  requestKey: string;
+  status: DecisionDeliveryStatus;
+  attemptId: number;
+  receipt: string | null;
+  error: string | null;
+  staleNotice: string | null;
+}
+
+export const DECISION_DELIVERY_TIMEOUT_MS = 8000;
+
+export function createDecisionDeliveryState(requestKey: string): DecisionDeliveryState {
+  return {
+    requestKey,
+    status: "idle",
+    attemptId: 0,
+    receipt: null,
+    error: null,
+    staleNotice: null,
+  };
+}
+
+/**
+ * 发起一次投递：
+ * - `sending` / `delivered` 期间拒绝重复点击（`accepted = false`），保证目标请求最多收到一条；
+ * - 进入 `sending` 时不清空原草稿或批注，等 `completeDecisionDelivery(..., true)` 确认后再清空。
+ */
+export function beginDecisionDelivery(
+  state: DecisionDeliveryState,
+  receipt: string | null,
+): { next: DecisionDeliveryState; accepted: boolean; attemptId: number } {
+  if (state.status === "sending" || state.status === "delivered") {
+    return { next: state, accepted: false, attemptId: state.attemptId };
+  }
+  const attemptId = state.attemptId + 1;
+  return {
+    accepted: true,
+    attemptId,
+    next: {
+      requestKey: state.requestKey,
+      status: "sending",
+      attemptId,
+      receipt,
+      error: null,
+      staleNotice: null,
+    },
+  };
+}
+
+/**
+ * 处理投递回执：
+ * - 若请求键已切换、已超时进入 `failed`、或 `attemptId` 不匹配（迟到回执），一律忽略（`matched = false`），绝不伪造送达或清空新草稿；
+ * - 真实成功（`ok = true`）才进入 `delivered`（无锁定回执的跳转动作回 `idle` 并标记 `delivered = true`）；
+ * - 失败（`ok = false`）进入 `failed`，保留原草稿与批注供编辑重试。
+ */
+export function completeDecisionDelivery(
+  state: DecisionDeliveryState,
+  requestKey: string,
+  attemptId: number,
+  ok: boolean,
+  errorMessage?: string | null,
+): { next: DecisionDeliveryState; matched: boolean; delivered: boolean } {
+  if (
+    state.requestKey !== requestKey ||
+    state.attemptId !== attemptId ||
+    state.status !== "sending"
+  ) {
+    return { next: state, matched: false, delivered: false };
+  }
+  if (ok) {
+    return {
+      matched: true,
+      delivered: true,
+      next: {
+        requestKey: state.requestKey,
+        status: state.receipt ? "delivered" : "idle",
+        attemptId: state.attemptId,
+        receipt: state.receipt,
+        error: null,
+        staleNotice: null,
+      },
+    };
+  }
+  return {
+    matched: true,
+    delivered: false,
+    next: {
+      requestKey: state.requestKey,
+      status: "failed",
+      attemptId: state.attemptId,
+      receipt: null,
+      error: errorMessage?.trim() || "未能送达，原内容已保留，可核对后重发",
+      staleNotice: null,
+    },
+  };
+}
+
+/** 接收端确认超时：切入 `failed` 并递增代次，使后续迟到确认无法伪造送达或清空草稿 */
+export function timeoutDecisionDelivery(
+  state: DecisionDeliveryState,
+  requestKey: string,
+  attemptId: number,
+): DecisionDeliveryState {
+  if (
+    state.requestKey !== requestKey ||
+    state.attemptId !== attemptId ||
+    state.status !== "sending"
+  ) {
+    return state;
+  }
+  return {
+    requestKey: state.requestKey,
+    status: "failed",
+    attemptId: state.attemptId + 1,
+    receipt: null,
+    error: "等待接收端确认超时，原内容已保留；请先核对状态后再重试",
+    staleNotice: null,
+  };
+}
+
+/** 已确认送达后若卡片长时仍未被后端事件收起，放开按钮锁以便用户人工复核（此前确认送达时已清理原输入） */
+export function releaseDeliveredDecisionLock(
+  state: DecisionDeliveryState,
+  requestKey: string,
+  attemptId: number,
+): DecisionDeliveryState {
+  if (
+    state.requestKey !== requestKey ||
+    state.attemptId !== attemptId ||
+    state.status !== "delivered"
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    status: "idle",
+    receipt: null,
+  };
+}
+
+/**
+ * 原请求键变化（请求失效或换了新方案/新审批）：
+ * - 递增 `attemptId` 作废所有旧在途回执；
+ * - 若有未确认送达的草稿/批注或上一条处于 `sending / failed`，保留原草稿并提示先核对新请求，绝不自动重发。
+ */
+export function syncDecisionDeliveryKey(
+  state: DecisionDeliveryState,
+  nextRequestKey: string,
+  hasPendingDraft: boolean,
+): DecisionDeliveryState {
+  if (state.requestKey === nextRequestKey) return state;
+  const preserveWarning =
+    hasPendingDraft || state.status === "sending" || state.status === "failed";
+  return {
+    requestKey: nextRequestKey,
+    status: "idle",
+    attemptId: state.attemptId + 1,
+    receipt: null,
+    error: null,
+    staleNotice: preserveWarning
+      ? "原请求已变化，未送达的草稿与批注已保留；请先核对当前新请求，不会自动重发"
+      : null,
+  };
+}

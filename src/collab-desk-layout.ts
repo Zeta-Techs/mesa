@@ -20,6 +20,9 @@ export const MIN_DESK_PANE_PCT = 16;
 
 export interface PersistedDeskLayout {
   paneIds: string[];
+  paneOrder?: string[];
+  viewMode?: "auto" | "list" | "multi";
+  ownerScopeKey?: string | null;
   mode: DeskMode;
   allowAllCommand: boolean;
   maxRounds: number;
@@ -130,13 +133,24 @@ export function loadPersistedDeskLayout(
             customAlias: Boolean(m.customAlias),
             canCommand: Boolean(m.canCommand),
             branch: typeof m.branch === "string" ? m.branch : null,
+            blind: m.blind === true,
             roleInstruction: typeof m.roleInstruction === "string" ? m.roleInstruction : null,
           };
         }
       }
     }
+    const paneOrder = Array.isArray(parsed.paneOrder)
+      ? parsed.paneOrder.filter((id): id is string => typeof id === "string" && paneIds.includes(id))
+      : undefined;
+    const viewMode =
+      parsed.viewMode === "list" || parsed.viewMode === "multi" || parsed.viewMode === "auto"
+        ? parsed.viewMode
+        : undefined;
     return {
       paneIds,
+      paneOrder: paneOrder && paneOrder.length > 0 ? paneOrder : undefined,
+      viewMode,
+      ownerScopeKey: typeof parsed.ownerScopeKey === "string" ? parsed.ownerScopeKey : null,
       mode: parsed.mode === "auto" ? "auto" : "confirm",
       allowAllCommand: Boolean(parsed.allowAllCommand),
       maxRounds:

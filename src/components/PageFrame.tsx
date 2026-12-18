@@ -3,6 +3,7 @@ import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, CircleCheck, CircleX, Info, Search, TriangleAlert, X, createLucideIcon } from "lucide-react";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
+import { createImeLock } from "../ime-guard";
 import { splitNoticeText } from "../notice-text";
 import { HoverTip, useHoverTip } from "./HoverTip";
 import { nextTabIndex, tabNavDelta, tabStopIndex } from "../tab-keys";
@@ -1012,6 +1013,8 @@ export function PaneSearch({
   title?: string;
   onBlur?: () => void;
 }) {
+  const imeLockRef = useRef(createImeLock());
+  useEffect(() => () => imeLockRef.current.dispose(), []);
   return (
     <label
       className={`ccode-search-shell flex h-8 min-w-0 items-center gap-2 rounded-lg border border-field px-2.5 text-l4 transition-colors focus-within:border-l4 ${className}`}
@@ -1022,8 +1025,19 @@ export function PaneSearch({
         value={value}
         title={title}
         onBlur={onBlur}
+        onCompositionStart={() => imeLockRef.current.onCompositionStart()}
+        onCompositionEnd={() => imeLockRef.current.onCompositionEnd()}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
+          if (
+            (event.key === "Enter" ||
+              event.key === "Escape" ||
+              event.key === "ArrowDown" ||
+              event.key === "ArrowUp") &&
+            imeLockRef.current.blocksKey(event)
+          ) {
+            return;
+          }
           onKeyDown?.(event);
           if (!event.defaultPrevented && event.key === "Escape" && value) {
             event.preventDefault();

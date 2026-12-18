@@ -11,7 +11,7 @@ const bundle = await build({
       export { createRoot } from 'react-dom/client';
       export { default as CollabDeskBar } from './src/components/CollabDeskBar';
       export { default as CollabDeskPaneHead, CollabDeskSlimStrip } from './src/components/CollabDeskPaneHead';
-      export { default as CollabDeskLauncher } from './src/components/CollabDeskLauncher';
+      export { default as CollabDeskLauncher, executeDeskLaunch } from './src/components/CollabDeskLauncher';
       export { default as CollabDeskSummaryModal } from './src/components/CollabDeskSummaryModal';
       export { default as GitWorktreeMergeBar } from './src/components/GitWorktreeMergeBar';
       export { useAppStore } from './src/store';
@@ -870,6 +870,293 @@ test("CollabDeskSummaryModal 支持编辑纪要、不保存直接退出与点保
     assert.equal(skippedExit, 1);
     assert.equal(savedCalls.length, 1);
     assert.equal(savedCalls[0].exit, true);
+
+    await act(async () => root.unmount());
+  });
+});
+
+test("两位盲审交卷后可揭晓对照，单模型提示始终可见", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskBar } = mod;
+    const root = createRoot(rootEl);
+    const entries = [
+      { tabId: "a", alias: "评审 A", submitted: true, summary: "结论 A" },
+      { tabId: "b", alias: "评审 B", submitted: false, summary: "结论 B" },
+    ];
+    let revealed = false;
+    const render = () => root.render(createElement(CollabDeskBar, {
+      paneCount: 3, mode: "confirm", allowAllCommand: false, paused: false,
+      roundCount: 0, maxRounds: 20, pendingCount: 0, activeDeliveries: [],
+      blindEntries: entries, blindRevealed: revealed, singleModelWarning: true,
+      onRevealBlind: () => { revealed = true; render(); },
+    }));
+    await act(async () => render());
+    const bar = doc.querySelector("[data-collab-desk-bar]")!;
+    assert.match(bar.textContent ?? "", /单模型降级提醒/);
+    assert.ok(Array.from(bar.querySelectorAll("button")).find((b) => b.textContent?.includes("盲审隔离中"))?.disabled);
+    assert.ok(!bar.textContent?.includes("结论 A"));
+    entries[1].submitted = true;
+    await act(async () => render());
+    await act(async () => Array.from(bar.querySelectorAll("button")).find((b) => b.textContent === "揭晓盲审结果")!.click());
+    assert.match(bar.textContent ?? "", /结论 A.*结论 B/);
+    await act(async () => root.unmount());
+  });
+});
+
+test("【R03 · V03A/V03B · M02】executeDeskLaunch 与 CollabDeskLauncher：独立目录成功绑定真实路径，失败或抛错时共享目录可写启动数为 0 并支持单席重试/改只读/明确确认共享", async () => {
+  await withDom(async ({ doc, rootEl, mod }) => {
+    const { createElement, act, createRoot, CollabDeskLauncher, executeDeskLaunch, useAppStore } = mod;
+    useAppStore.setState({
+      profiles: [
+        { id: "p-claude", name: "Claude 4.6", agent: "claude", models: ["claude-4.6"], slotMissing: false },
+        { id: "p-codex", name: "Codex", agent: "codex", models: ["gpt-5.3-codex"], slotMissing: false },
+      ],
+      agents: [
+        { id: "claude", label: "Claude Code", binaryPath: "/bin/claude" },
+        { id: "codex", label: "Codex", binaryPath: "/bin/codex" },
+      ],
+    });
+
+    const addedTabs: Array<{ id: string; cwd?: string; permission?: string; title?: string }> = [];
+    const toasts: Array<[string, string | undefined]> = [];
+    const metaBatches: any[] = [];
+    let worktreeBehavior: "fail_second" | "throw_second" | "all_ok" = "fail_second";
+    let wtCallCount = 0;
+
+    (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === "list_projects" || cmd === "list_task_packs") return [];
+      if (cmd === "coding_create_worktree") {
+        wtCallCount += 1;
+        if (worktreeBehavior === "fail_second" && wtCallCount === 2) {
+          return { ok: false, message: "分支创建被锁占用" };
+        }
+        if (worktreeBehavior === "throw_second" && wtCallCount === 1) {
+          throw new Error("磁盘权限不足");
+        }
+        return {
+          ok: true,
+          worktree: { path: `/tmp/wt-${wtCallCount}`, branch: args?.branch ?? `wt-${wtCallCount}` },
+        };
+      }
+      return [];
+    };
+
+    const makeCtx = () => ({
+      openTabs: [],
+      addTab: (init: any) => {
+        const id = `tab-${addedTabs.length + 1}`;
+        addedTabs.push({ id, cwd: init.cwd, permission: init.permission, title: init.title });
+        return id;
+      },
+      setActiveId: () => {},
+      setExtraPaneIds: () => {},
+      setFocusedPaneId: () => {},
+      setChatSurfaceForTabs: () => {},
+      applyPaneMetaBatch: (entries: any) => metaBatches.push(entries),
+      toast: (msg: string, tone?: string) => toasts.push([msg, tone]),
+    });
+
+    // 1. 直接验证 executeDeskLaunch：席位 1 成功、席位 2 返回 ok=false + 席位 3 抛错时，共享目录 /repo 可写启动次数严格为 0
+    const res1 = await executeDeskLaunch(
+      {
+        kind: "slots",
+        cwd: "/repo/main",
+        mode: "confirm",
+        allowAllCommand: false,
+        slots: [
+          {
+            id: "s1",
+            roleLabel: "施工 A",
+            alias: "施工甲",
+            agentId: "claude",
+            profileId: "p-claude",
+            model: "claude-4.6",
+            effort: null,
+            permission: "auto",
+            canCommand: true,
+            isolateWorktree: true,
+          },
+          {
+            id: "s2",
+            roleLabel: "施工 B",
+            alias: "施工乙",
+            agentId: "codex",
+            profileId: "p-codex",
+            model: "gpt-5.3-codex",
+            effort: null,
+            permission: "auto",
+            canCommand: false,
+            isolateWorktree: true,
+          },
+        ],
+      },
+      makeCtx(),
+    );
+
+    assert.equal(res1.launched.length, 1, "仅成功创建独立目录的席位可启动");
+    assert.equal(res1.launched[0].cwd, "/tmp/wt-1");
+    assert.equal(res1.pausedSlots.length, 1, "独立目录失败的席位必须暂停");
+    assert.equal(res1.pausedSlots[0].slot.id, "s2");
+    assert.equal(
+      addedTabs.filter((t) => t.cwd === "/repo/main" && t.permission === "write_tree").length,
+      0,
+      "共享目录可写启动次数必须为 0",
+    );
+
+    // 抛错分支同样不得降级共享可写
+    worktreeBehavior = "throw_second";
+    wtCallCount = 0;
+    const beforeThrowCount = addedTabs.length;
+    const resThrow = await executeDeskLaunch(
+      {
+        kind: "slots",
+        cwd: "/repo/main",
+        mode: "confirm",
+        allowAllCommand: false,
+        slots: [res1.pausedSlots[0].slot],
+        alreadyLaunched: res1.launched,
+      },
+      makeCtx(),
+    );
+    assert.equal(addedTabs.length, beforeThrowCount, "抛错时不得调用 addTab");
+    assert.equal(resThrow.pausedSlots.length, 1);
+
+    // 2. 通过 CollabDeskLauncher UI 验证单席暂停面板、重试不重开已启动席、改只读与明确确认共享
+    addedTabs.length = 0;
+    metaBatches.length = 0;
+    worktreeBehavior = "fail_second";
+    wtCallCount = 0;
+    let closed = 0;
+    const root = createRoot(rootEl);
+
+    await act(async () => {
+      root.render(
+        createElement(CollabDeskLauncher, {
+          open: true,
+          defaultCwd: "/repo/main",
+          openTabs: [],
+          currentPaneIds: [],
+          initialMode: "confirm",
+          initialAllowAll: false,
+          onClose: () => {
+            closed += 1;
+          },
+          onLaunch: (plan: any) => executeDeskLaunch(plan, makeCtx()),
+        }),
+      );
+    });
+
+    // 切到 2 栏桌并勾选两栏的「独立 Git 分支」
+    const tab2 = Array.from(doc.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("2 栏商讨桌"),
+    ) as HTMLButtonElement;
+    await act(async () => tab2.click());
+    const isolateBoxes = Array.from(
+      doc.querySelectorAll<HTMLInputElement>('[data-desk-slot] input[type="checkbox"]'),
+    );
+    assert.equal(isolateBoxes.length, 2);
+    for (const box of isolateBoxes) {
+      if (!box.checked) {
+        await act(async () => box.click());
+      }
+    }
+
+    // 点击「开启协作桌」：第 1 栏成功（/tmp/wt-1），第 2 栏失败暂停，弹窗保持打开
+    await act(async () => {
+      (doc.querySelector('[data-desk-launch-submit="1"]') as HTMLButtonElement).click();
+    });
+    assert.equal(closed, 0, "存在暂停席位时启动器不应直接关闭");
+    assert.equal(addedTabs.length, 1, "只有第 1 栏启动了一次");
+    assert.equal(addedTabs[0].cwd, "/tmp/wt-1");
+    assert.equal(
+      addedTabs.filter((t) => t.cwd === "/repo/main" && t.permission === "write_tree").length,
+      0,
+    );
+    const pausedPanel = doc.querySelector('[data-desk-paused-panel="1"]');
+    assert.ok(pausedPanel, "应展示单席暂停恢复面板");
+
+    // 修复环境后点击「重试独立目录」：只启动之前暂停的第 2 栏（绑定 /tmp/wt-3），第 1 栏不重开！
+    worktreeBehavior = "all_ok";
+    await act(async () => {
+      (doc.querySelector('[data-desk-paused-action="retry"]') as HTMLButtonElement).click();
+    });
+    assert.equal(addedTabs.length, 2, "重试只新增之前暂停的第 2 栏，不重开已启动的第 1 栏");
+    assert.equal(addedTabs[0].cwd, "/tmp/wt-1");
+    assert.equal(addedTabs[1].cwd, "/tmp/wt-3");
+    assert.equal(closed, 1, "全部席位就绪后关闭弹层");
+    assert.equal(metaBatches.at(-1)?.length, 2);
+
+    // 再验「改为只读加入」：共享目录下权限降为 discuss，可写启动数仍为 0
+    const readonlyRes = await executeDeskLaunch(
+      {
+        kind: "slots",
+        cwd: "/repo/main",
+        mode: "confirm",
+        allowAllCommand: false,
+        slots: [{ ...res1.pausedSlots[0].slot, isolateWorktree: false, permission: "discuss" }],
+        alreadyLaunched: res1.launched,
+      },
+      makeCtx(),
+    );
+    assert.equal(readonlyRes.pausedSlots.length, 0);
+    assert.equal(addedTabs.at(-1)?.cwd, "/repo/main");
+    assert.equal(addedTabs.at(-1)?.permission, "discuss");
+    assert.equal(
+      addedTabs.filter((t) => t.cwd === "/repo/main" && t.permission === "write_tree").length,
+      0,
+      "改为只读加入后共享目录可写启动次数仍严格为 0",
+    );
+
+    // R24 / V24A：条件接力席位（deferredUntilAdoptionSlotIds）在首轮开桌时不启动新运行，只启动 A、B 两席等待人工采纳
+    addedTabs.length = 0;
+    const deferredRes = await executeDeskLaunch(
+      {
+        kind: "slots",
+        cwd: "/repo/main",
+        mode: "confirm",
+        allowAllCommand: false,
+        deferredUntilAdoptionSlotIds: ["slot-c"],
+        slots: [
+          {
+            id: "slot-a",
+            alias: "原文核查",
+            roleLabel: "只读核查",
+            agentId: "claude-code",
+            profileId: "p1",
+            model: "claude-sonnet-4",
+            canCommand: true,
+            permission: "discuss",
+            isolateWorktree: false,
+          },
+          {
+            id: "slot-b",
+            alias: "统计复核",
+            roleLabel: "只读核查",
+            agentId: "codex",
+            profileId: "p2",
+            model: "gpt-5.4",
+            canCommand: false,
+            permission: "discuss",
+            isolateWorktree: false,
+          },
+          {
+            id: "slot-c",
+            alias: "表格整理",
+            roleLabel: "条件接力写入",
+            agentId: "codex",
+            profileId: "p2",
+            model: "gpt-5.4",
+            canCommand: false,
+            permission: "ask",
+            isolateWorktree: true,
+          },
+        ],
+      },
+      makeCtx(),
+    );
+    assert.equal(addedTabs.length, 2, "首轮仅启动 A、B 两席，条件接力席 C 启动数为 0");
+    assert.equal(deferredRes.deferredSlots?.length, 1);
+    assert.equal(deferredRes.deferredSlots?.[0]?.alias, "表格整理");
 
     await act(async () => root.unmount());
   });

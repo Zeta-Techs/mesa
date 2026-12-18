@@ -1,3 +1,4 @@
+import type { SearchProjectScope } from "./cross-project-lit-reuse.ts";
 import type { RunCaretState } from "./run-caret";
 
 /**
@@ -17,6 +18,16 @@ export interface RailSearchChat<T> {
   folder: string;
   updatedAt: string | null;
   state?: RunCaretState | null;
+  /** 是否置顶（跨项目置顶或项目内置顶） */
+  pinned?: boolean;
+  /** 是否已归档会话 */
+  archived?: boolean;
+  /** 待发队列消息数 */
+  queuedCount?: number;
+  /** 待发队列是否已暂停 */
+  queuePaused?: boolean;
+  /** 是否处于已停止/中断未完态 */
+  stopped?: boolean;
   data: T;
 }
 
@@ -27,7 +38,15 @@ export interface RailSearchProject<T> {
   data: T;
 }
 
-export type RailSearchFilter = "all" | "working" | "confirm" | "unread";
+export type RailSearchFilter =
+  | "all"
+  | "working"
+  | "confirm"
+  | "queued"
+  | "stopped"
+  | "pinned"
+  | "archived"
+  | "unread";
 
 export type RailSearchHit<C, P> =
   | { kind: "chat"; item: RailSearchChat<C> }
@@ -50,34 +69,92 @@ function byRecent<C>(a: RailSearchChat<C>, b: RailSearchChat<C>): number {
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
+function matchesChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, hasQuery: boolean): boolean {
+  const isArchived = Boolean(c.archived);
+  switch (filter) {
+    case "archived":
+      return isArchived;
+    case "all":
+      // 无关键词默认列日常最近未归档对话；输入关键词时一并允许跨项目搜出已归档对话
+      return hasQuery ? true : !isArchived;
+    case "pinned":
+      return !isArchived && Boolean(c.pinned);
+    case "queued":
+      return !isArchived && (c.queuedCount ?? 0) > 0;
+    case "stopped":
+      return !isArchived && Boolean(c.stopped || ((c.queuedCount ?? 0) > 0 && c.queuePaused));
+    case "working":
+    case "confirm":
+    case "unread":
+      return !isArchived && c.state === filter;
+  }
+}
+
+export interface RailSearchOptions {
+  /** 当前所在项目名（提供时，当前项目的标题与项目命中排在其他项目前面） */
+  currentFolder?: string | null;
+  /** 搜索范围：`current_project` 仅查当前项目，`all_projects`（默认）查全部项目但当前项目优先 */
+  scope?: SearchProjectScope;
+}
+
 export function railSearch<C, P>(
   chats: readonly RailSearchChat<C>[],
   projects: readonly RailSearchProject<P>[],
   query: string,
   filter: RailSearchFilter = "all",
+  opts?: RailSearchOptions,
 ): RailSearchHit<C, P>[] {
-  const seen = new Set<string>();
-  const unique = chats.filter((c) =>
-    (filter === "all" || c.state === filter) && !seen.has(c.key) && (seen.add(c.key), true),
-  );
   const tokens = tokensOf(query);
-  if (tokens.length === 0) {
+  const hasQuery = tokens.length > 0;
+  const curFolder = opts?.currentFolder?.trim().toLowerCase() || null;
+  const onlyCurrent = opts?.scope === "current_project" && Boolean(curFolder);
+  const seen = new Set<string>();
+  const unique = chats.filter(
+    (c) =>
+      (!onlyCurrent || c.folder.trim().toLowerCase() === curFolder) &&
+      matchesChatFilter(c, filter, hasQuery) &&
+      !seen.has(c.key) &&
+      (seen.add(c.key), true),
+  );
+  if (!hasQuery) {
     return [...unique]
       .sort(byRecent)
       .slice(0, RAIL_SEARCH_RECENT)
       .map((item) => ({ kind: "chat", item }));
   }
-  const projectHits = (filter === "all" ? projects : [])
+  const projectPool =
+    filter === "all"
+      ? onlyCurrent
+        ? projects.filter((p) => p.name.trim().toLowerCase() === curFolder)
+        : projects
+      : [];
+  const projectHits = projectPool
     .filter((p) => matchesAll([p.name, p.path], tokens))
-    // 名字里就命中的排在只有路径命中的前面
-    .map((p, i) => ({ p, i, byName: matchesAll([p.name], tokens) ? 0 : 1 }))
-    .sort((a, b) => a.byName - b.byName || a.i - b.i)
+    // 当前项目最前，其次名字里就命中的排在只有路径命中的前面
+    .map((p, i) => ({
+      p,
+      i,
+      byCurrent: curFolder && p.name.trim().toLowerCase() === curFolder ? 0 : 1,
+      byName: matchesAll([p.name], tokens) ? 0 : 1,
+    }))
+    .sort((a, b) => a.byCurrent - b.byCurrent || a.byName - b.byName || a.i - b.i)
     .map(({ p }) => ({ kind: "project" as const, item: p }));
   const chatHits = unique
     .filter((c) => matchesAll([c.fullTitle, c.folder], tokens))
-    // 标题里就命中的排在只有文件夹名命中的前面，同档按最近
-    .map((c) => ({ c, byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1 }))
-    .sort((a, b) => a.byTitle - b.byTitle || byRecent(a.c, b.c))
+    // 当前项目排最前，未归档排在已归档前面，标题命中排在仅文件夹命中前面，同档按最近
+    .map((c) => ({
+      c,
+      byCurrent: curFolder && c.folder.trim().toLowerCase() === curFolder ? 0 : 1,
+      byArchived: c.archived ? 1 : 0,
+      byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1,
+    }))
+    .sort(
+      (a, b) =>
+        a.byCurrent - b.byCurrent ||
+        a.byArchived - b.byArchived ||
+        a.byTitle - b.byTitle ||
+        byRecent(a.c, b.c),
+    )
     .slice(0, RAIL_SEARCH_MAX_CHATS)
     .map(({ c }) => ({ kind: "chat" as const, item: c }));
   return [...projectHits, ...chatHits];

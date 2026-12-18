@@ -11,6 +11,7 @@ import {
 } from "../reviewer";
 import { toast } from "../toast";
 import { ghostActionClass, secondaryActionClass } from "./PageFrame";
+import SubmissionReviewPanel from "./SubmissionReviewPanel";
 
 /**
  * 评审页「审稿人意见组 + K12 转载许可提前提醒」（docs/design-expert-roster.md §9 / K12，P3）：
@@ -26,6 +27,7 @@ export default function ReviewerGroupPanel({
   worktreePath,
   commitSha,
   changedFiles,
+  submissionWorkspaceId,
   ownerRunning = false,
   onPrefillRule,
 }: {
@@ -36,6 +38,7 @@ export default function ReviewerGroupPanel({
   worktreePath: string;
   commitSha: string;
   changedFiles: string[];
+  submissionWorkspaceId?: string;
   /** 这一步的负责人还在这个工作区里跑：不自动审、手动审先提醒（它写文件会让只读校验误报） */
   ownerRunning?: boolean;
   onPrefillRule?: (text: string) => void;
@@ -126,7 +129,7 @@ export default function ReviewerGroupPanel({
 
   // §9：writing / final 步骤首次进入评审页时按设置自动看一遍（同提交 SHA 只触发一次）
   useEffect(() => {
-    if (!info || running) return;
+    if (!info || running || submissionWorkspaceId) return;
     const key = `${stepKey}@${commitSha}`;
     if (autoRanKeyRef.current === key) return;
     if (
@@ -142,7 +145,7 @@ export default function ReviewerGroupPanel({
       autoRanKeyRef.current = key;
       void runReview(false);
     }
-  }, [commitSha, info, ownerRunning, runReview, running, stepKey, stepKind]);
+  }, [commitSha, info, ownerRunning, runReview, running, stepKey, stepKind, submissionWorkspaceId]);
 
   async function toggleAuto(enabled: boolean) {
     try {
@@ -161,6 +164,8 @@ export default function ReviewerGroupPanel({
 
   return (
     <div className="space-y-2">
+      {submissionWorkspaceId && <SubmissionReviewPanel projectRoot={projectRoot} worktreePath={worktreePath} workspaceId={submissionWorkspaceId}
+        stepName={stepName} revisionToken={commitSha} ownerRunning={ownerRunning} />}
       {/* K12 转载许可提前提醒 */}
       {permits.length > 0 && (
         <section

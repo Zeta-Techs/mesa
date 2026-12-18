@@ -23,7 +23,6 @@ import {
   sessionRuntimeKey,
   useAppStore,
   type PendingTerminal,
-  type TerminalOwnerReturn,
 } from "../store";
 import type { ProjectSurfaceTab } from "../project-surface";
 import {
@@ -36,10 +35,26 @@ import {
 } from "../hotkeys";
 import type { TerminalProgress } from "../terminal-notify";
 import { forkChatMessages, forkPreviewCovered, sessionModeTier } from "../chat-handoff";
+import {
+  buildHandoffForkConfirmPrompt,
+  checkSingleWriterGuard,
+  describePermissionTransition,
+  extractHandoffBriefManifest,
+  findAsidePromotionOrigin,
+  formatAsideSourceLabel,
+  formatHandoffSummaryForkDraft,
+  normalizePermissionTier,
+  planForkExecution,
+  recordAsidePromotion,
+  toRelativeBriefPath,
+  type AsideAskSeedRequest,
+  type AsideSourceProvenance,
+} from "../aside-fork-relay";
+import { fileStamp, stampKey } from "../file-watch";
 import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
 import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
-import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath, stripVerbatim } from "../path-utils";
+import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
 import { normalizeWorkMode } from "../work-mode";
@@ -47,8 +62,13 @@ import { confirmDialog, alertDialog, confirmDialogOpen } from "../components/Con
 import { markCoachTipSeen } from "../coach-tips";
 import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortcut-nudges";
 import ContextMenu from "../components/ContextMenu";
-import { isBlankChatTab, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { draftKeyFor, readComposerDraft } from "../composer-drafts";
+import { planScratchToProjectConversion } from "../first-use-discovery";
+import { isBlankChatTab, isProjectMainKeyFor, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { planReviewEntry, projectReviewParagraphPath } from "../review-entry-routing";
+import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
+import type { SaveAsTargetSeed } from "../components/FileMaterialModal";
 import ImagePreview from "../components/ImagePreview";
 import GitPanel, { type GitSummary } from "../components/GitPanel";
 import {
@@ -67,8 +87,6 @@ import {
 } from "../components/ExternalTerminalDialog";
 import { openButtonLabel } from "../client-open";
 import { formatTabCloseWarning, tabCloseBlockers } from "../nav-history";
-import { backgroundTasksPollIntervalMs, usePolling } from "../polling";
-import { filterPortsForRepo } from "../project-status";
 import {
   closeRightPaneModule,
   createInitialRightPaneState,
@@ -77,7 +95,7 @@ import {
   openRightPaneModule,
   RIGHT_PANE_TABS_KEY,
   setTerminalDockMode,
-  sortPreviewPorts,
+  subscribeRightPaneModuleRequest,
   toggleRightPaneModule,
   toggleRightPaneOpen,
   type RightPaneModule,
@@ -93,12 +111,20 @@ import RightPaneOverview from "../components/RightPaneOverview";
 import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
+import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
+import ProjectOverviewPane from "../components/ProjectOverviewPane";
+import ResearchChecklistButton from "../components/ResearchChecklistButton";
+import { resolveProjectRoot } from "../workspace-flow";
+import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
+import { computeSpaceLayout } from "../space-layout";
 import RightPaneTasks, {
   type RightPaneTaskFilter,
   type RightPaneTasksFocus,
 } from "../components/RightPaneTasks";
+import { useScopedBackgroundTasks } from "../components/useScopedBackgroundTasks";
 import { useCollabDesk } from "../components/useCollabDesk";
-import { MAX_DESK_PANES, sanitizeDeskPaneIds } from "../collab-desk";
+import { sanitizeDeskPaneIds } from "../collab-desk";
 import { findWorktreeForCwd, loadPersistedDeskLayout } from "../collab-desk-layout";
 import WorkspaceReviewView from "../components/WorkspaceReviewView";
 const ReaderOverlay = lazy(() => import("../components/ReaderOverlay"));
@@ -135,6 +161,8 @@ import type { ImageStageMode } from "../chat-image";
 import { CROSS_REVIEW_KEY_PREFIX, crossReviewDoneText } from "../cross-review";
 import type { ChecksDto } from "../research-checks";
 import { EXITED_GRACE_MS, exitedCollectPass, idleStopPass, isExitedAgentTab } from "../idle-stop";
+import { hasPendingAcpQueue } from "../acp-queue";
+import { buildProtectedTabSet, planCloseViewOutcome, salvageUnrecoverableQueueToDraft, sameSessionLinkReport, subscribeSessionLifecycleAction } from "../session-tree-queue";
 import { closeAsksFirst } from "../run-caret";
 import { runLayout } from "../run-layout";
 import { sidebarChatTitle, type RailStep } from "../sidebar-chats";
@@ -165,7 +193,6 @@ import { runtimeModelSwitch } from "../model-switch";
 import {
   Activity,
   AppWindow,
-  ArrowLeft,
   BookOpen,
   Columns2,
   Columns3,
@@ -186,7 +213,7 @@ import {
   PanelTopOpen,
   Pencil,
   RefreshCw,
-  Search,
+  Search, SlidersHorizontal,
   Sparkles,
   SquareArrowOutUpRight,
   MoreHorizontal,
@@ -220,7 +247,6 @@ import type {
   GitCommitResultDto,
   HandoffTargetDto,
   McpServerDto,
-  PortInfoDto,
   ProjectDto,
   RunDto,
   SessionMetaDto,
@@ -232,6 +258,8 @@ import type { PdfActionResult } from "../components/PdfPreview";
 import { FileVersionsButton } from "../components/FileVersions";
 import { FileVersionsPanel } from "../components/FileVersions";
 import { useProjectPeerCoord } from "../components/useProjectPeerCoord";
+import CollabMenuButton from "../components/CollabMenuButton";
+import { UndeliveredMessagesBanner } from "../components/IndependentReviewPanel";
 import {
   TerminalView,
   agentLabel,
@@ -280,6 +308,7 @@ export type {
 } from "./TerminalView";
 
 interface Tab {
+  reviewLifecycle?: string | null;
   id: string;
   /** 兜底空标签：不继承「上次启动」记录（关闭最后标签时使用） */
   skipSeed?: boolean;
@@ -333,8 +362,6 @@ interface Tab {
   restored?: boolean;
   /** 上次退出 Mesa 时这一轮做到一半（QUIT_CUT_OFF_STORAGE_KEY）：输入框上挂一行，接回或人收起后清掉 */
   cutOff?: boolean;
-  /** 从某位步骤负责人私聊/评审进入时附带的原路返回目标（不进重启持久化白名单） */
-  ownerReturn?: TerminalOwnerReturn;
   /** 复用键（pendingTerminal.reuseKey 透传）：同 key 的重复开聊请求切换到本标签。
       仅内存标记，不进重启持久化白名单（恢复出的占位标签不参与复用——会话已断，新开更诚实） */
   reuseKey?: string;
@@ -514,6 +541,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     initialState.extraPaneIds.length > 0 ? initialState.activeId : null,
   );
   const [deskLauncherOpen, setDeskLauncherOpen] = useState(false);
+  const deskPresetReq = useAppStore((s) => s.deskPresetReq);
   // 各标签的当前对话数据（TerminalView 轮询后镜像上来）
   const [sessionByTab, setSessionByTab] = useState<
     Record<string, SessionLinkState>
@@ -685,6 +713,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setRightPane((prev) => openRightPaneModule(prev, id));
     safeLocalSet("ccode.terminal.rightOpen", "1");
   }, []);
+  useEffect(() => subscribeRightPaneModuleRequest(openRightModule), [openRightModule]);
 
   const closeRightModuleTab = useCallback((id: RightPaneModule) => {
     setRightPane((prev) => closeRightPaneModule(prev, id));
@@ -722,6 +751,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
   // 文件窗格停在树还是预览；没有预览时一律显示树（见 filesView 的派生值）
   const [filesViewPref, setFilesViewPref] = useState<FilesView>("tree");
+  const fileOpenedFromOverviewRef = useRef(false);
   // 树与预览左右并排（偏好，记住）；并排时树栏宽度可拖
   const [filesSplit, setFilesSplit] = useState(
     () => safeLocalGet(FILES_SPLIT_KEY) === "1",
@@ -829,12 +859,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [gitTotals, setGitTotals] = useState<GitSummary | null>(null);
   // 中带「可合并」状态 pill（P1b 参考图 2）：当前项目可合并工作区名列表，空 = 不显示
   const [mergeReadyWs, setMergeReadyWs] = useState<string[]>([]);
-  // 当前标签对应的项目根与工作区名：与侧栏已读的 projectOwners 拼出「← 某负责人 / ← 项目群」原路返回胶囊，零额外 IPC
-  const [activeOwnerContext, setActiveOwnerContext] = useState<{
-    projectRoot: string;
-    workspaceName: string | null;
-  } | null>(null);
-  const projectOwners = useAppStore((s) => s.projectOwners);
   // pill 刷新信号：工作区归档事件（合并保留工作区的场景走 reviewPath 关闭触发刷新）
   const [wsPillTick, setWsPillTick] = useState(0);
   const [preview, setPreview] = useState<{
@@ -917,6 +941,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       未分叉时为 null 回落 activeCwd（v3.82 口径：「我在看哪个目录，改动就显示哪个」） */
   const [treeRoot, setTreeRoot] = useState<string | null>(null);
   const gitPanelCwd = treeRoot ?? activeCwd;
+  const [terminalProjects, setTerminalProjects] = useState<ProjectDto[]>([]);
   const [codingOverviews, setCodingOverviews] = useState<CodingOverviewDto[]>(
     [],
   );
@@ -924,13 +949,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
-      .then((list) =>
-        Promise.all(
+      .then((list) => {
+        if (!cancelled) setTerminalProjects(list);
+        return Promise.all(
           list
             .filter((p) => normalizeWorkMode(p.workMode) === "coding")
             .map((p) => loadCodingOverview(p.path).catch(() => null)),
-        ),
-      )
+        );
+      })
       .then((rows) => {
         if (cancelled) return;
         setCodingOverviews(rows.filter((r): r is CodingOverviewDto => !!r));
@@ -997,60 +1023,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   /** 并排：树和预览同时显示（没有预览时就是整栏树，并排无从谈起） */
   const filesSideBySide = filesSplit && !!preview;
 
-  /** 标签激活：多栏时点到已在其他栏的标签则直接聚焦或与首栏互换 */
+  /** 标签激活：多栏时点到当前已并排显示的栏位仅移动焦点，不打乱列序 */
   function activateTab(id: string) {
-    if (splitActive && extraPaneIds.includes(id)) {
-      setExtraPaneIds((prev) => prev.map((x) => (x === id ? activeId : x)));
+    if (splitActive && visiblePaneIds.includes(id)) {
+      setFocusedPaneId(id);
+      return;
     }
     setActiveId(id);
     setFocusedPaneId(id);
   }
 
-  /** 分屏 / 协作桌开关：开启时默认并入第一个非活跃标签；已有分屏则退回单栏（所有会话保留不关） */
-  function toggleSplit() {
-    if (splitActive) {
-      setExtraPaneIds([]);
-      setFocusedPaneId(null);
-      return;
-    }
-    const candidate = tabs.find((t) => t.id !== activeId && !t.preview);
-    if (!candidate) {
-      setDeskLauncherOpen(true);
-      return;
-    }
-    setExtraPaneIds([candidate.id]);
-    setFocusedPaneId(activeId);
-  }
-
-  /** 从协作桌 / 分屏收起某一栏（对话标签本身留在侧栏不关闭） */
-  function closePaneAt(tabId: string) {
-    if (!splitActive) return;
-    if (tabId === activeId) {
-      const [nextMain, ...rest] = extraPaneIds.filter((x) => x !== tabId);
-      if (nextMain) setActiveId(nextMain);
-      setExtraPaneIds(rest);
-      setFocusedPaneId(nextMain ?? null);
-      return;
-    }
-    const rest = extraPaneIds.filter((x) => x !== tabId);
-    setExtraPaneIds(rest);
-    if (focusedPaneId === tabId) setFocusedPaneId(activeId);
-  }
-
-  /** 切换某一栏承载的已开对话 */
-  function switchPaneTab(paneIdx: number, nextTabId: string) {
-    if (!nextTabId) return;
-    if (paneIdx === 0) {
-      if (extraPaneIds.includes(nextTabId)) {
-        setExtraPaneIds((prev) => prev.map((x) => (x === nextTabId ? activeId : x)));
-      }
-      setActiveId(nextTabId);
-      setFocusedPaneId(nextTabId);
-      return;
-    }
-    setExtraPaneIds((prev) => prev.map((x, i) => (i === paneIdx - 1 ? nextTabId : x)));
-    setFocusedPaneId(nextTabId);
-  }
+  /** 结束协作或收起分屏的纯粹出口：仅收回额外栏回到单栏，绝不挑新标签开分屏或弹启动器 */
+  const exitCollabSplit = useCallback(() => {
+    setExtraPaneIds([]);
+    setFocusedPaneId(null);
+  }, []);
 
   /** 研讨结论「带回商量」落到终端模式时，等目标标签 PTY 起来再以 bracketed paste 填入终端输入框 */
   const pendingTerminalPasteRef = useRef<{ tabId: string; text: string } | null>(null);
@@ -1230,19 +1217,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 终端选中文字交给对话（「Mesa内嵌终端优化」会话的右键菜单 / 选区浮条调 onConversationInsert）：
   // 这个标签在聊天层 → 进聊天输入框（send=true 直接发）；在终端层 → bracketed paste 写进 TUI 输入行，send 时补回车
   const [chatInsertByTab, setChatInsertByTab] = useState<
-    Record<
-      string,
-      { text: string; send: boolean; token: number; edit?: string; annotate?: string; quote?: ChatQuote }
-    >
+    Record<string, { text: string; send: boolean; token: number; paths?: readonly string[]; edit?: string; annotate?: string; quote?: ChatQuote }>
   >({});
+  const [previewSaveAsReq, setPreviewSaveAsReq] = useState<SaveAsTargetSeed | null>(null);
   const [chatSearchByTab, setChatSearchByTab] = useState<Record<string, number>>({});
   const openChatSearch = useCallback((id: string) => setChatSearchByTab((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })), []);
   const [chatAsideToggleByTab, setChatAsideToggleByTab] = useState<Record<string, number>>({});
   const [chatAsideStateByTab, setChatAsideStateByTab] = useState<Record<string, AsidePaneSummary>>({});
-  const [chatAsideAskByTab, setChatAsideAskByTab] = useState<
-    Record<string, { text: string; seq: number }>
-  >({});
+  const [chatAsideAskByTab, setChatAsideAskByTab] = useState<Record<string, AsideAskSeedRequest>>({});
   const asideAskSeqRef = useRef(1);
+  const asideReturnToFilesRef = useRef(false);
   const [auxRunRequest, setAuxRunRequest] = useState<{
     name: string;
     command: string;
@@ -1267,9 +1251,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (!tabId) return;
       openRightModule("aside");
       const seq = asideAskSeqRef.current++;
-      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq } }));
+      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq, mode: "ask" } }));
     },
     [openRightModule],
+  );
+  const seedSideChatFromPdf = useCallback(
+    async (tabId: string, text: string, page: number, fileName: string, filePath: string) => {
+      if (!tabId) return;
+      const stamp = stampKey(await fileStamp(filePath, activeCwd));
+      asideReturnToFilesRef.current = true;
+      openRightModule("aside");
+      const seq = asideAskSeqRef.current++;
+      const source: AsideSourceProvenance = { kind: "pdf", label: fileName, filePath, page, excerpt: text, sourceStamp: stamp };
+      setChatAsideAskByTab((prev) => ({ ...prev, [tabId]: { text, seq, mode: "seed", source } }));
+    },
+    [activeCwd, openRightModule],
   );
   const reportChatAsideState = useCallback((id: string, next: AsidePaneSummary) => {
     setChatAsideStateByTab((prev) => {
@@ -1297,72 +1293,46 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     },
     [],
   );
-
-  // 后台运行与本地监听端口统一轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
-  const [bgRuns, setBgRuns] = useState<RunDto[]>([]);
-  const [bgPorts, setBgPorts] = useState<PortInfoDto[]>([]);
-  const [bgTasksLoading, setBgTasksLoading] = useState(false);
-  const [bgTasksError, setBgTasksError] = useState<string | null>(null);
-  const portRoots = useMemo(() => {
-    const roots: string[] = [];
-    const add = (p: string | null | undefined) => {
-      if (!p || p === "~") return;
-      if (!roots.some((r) => samePath(r, p, IS_WINDOWS))) roots.push(p);
-    };
-    add(activeCwd);
-    add(gitPanelCwd);
-    for (const pid of visiblePaneIds) {
-      add(statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd);
+  const attachFilesToActiveChat = useCallback((paths: string[]) => {
+    if (!focusedId || paths.length === 0) return;
+    if ((surfaceModeRef.current[focusedId] ?? defaultSurfaceRef.current) === "chat") {
+      setChatInsertByTab((prev) => ({ ...prev, [focusedId]: { text: "", send: false, token: Date.now(), paths } }));
+    } else {
+      conversationInsert(focusedId, `${paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(" ")} `, { send: false });
     }
-    return roots;
-  }, [activeCwd, gitPanelCwd, visiblePaneIds, statuses, tabs]);
-  const portRootsRef = useRef(portRoots);
-  portRootsRef.current = portRoots;
+  }, [focusedId, conversationInsert]);
 
+  // 后台运行与本地监听端口统一分源轮询（单一数据源供概览浮层、+ 菜单、空态启动页、本地预览、后台任务面板与底条共享）
   const anyTabRunning = useMemo(
     () => tabs.some((t) => statuses[t.id]?.running === true),
     [tabs, statuses],
   );
   const bgPanelOpen = rightOpen && (rightActive === "tasks" || rightActive === "preview");
-  const refreshBackgroundTasks = useCallback(async (opts?: { showSpinner?: boolean }) => {
-    if (opts?.showSpinner) setBgTasksLoading(true);
-    try {
-      const [runsRes, portsRes] = await Promise.all([
-        invoke<RunDto[]>("active_background_runs").catch(() => []),
-        invoke<PortInfoDto[]>("list_listening_ports").catch(() => []),
-      ]);
-      const roots = portRootsRef.current;
-      const filteredPorts =
-        roots.length > 0
-          ? filterPortsForRepo(portsRes, roots, IS_WINDOWS)
-          : portsRes.filter((p) => p.ownerKind !== "other");
-      setBgRuns((prev) =>
-        prev.length === runsRes.length && JSON.stringify(prev) === JSON.stringify(runsRes) ? prev : runsRes,
-      );
-      setBgPorts((prev) =>
-        prev.length === filteredPorts.length && JSON.stringify(prev) === JSON.stringify(filteredPorts)
-          ? prev
-          : filteredPorts,
-      );
-      setBgTasksError(null);
-    } catch (reason) {
-      setBgTasksError(String(reason));
-    } finally {
-      if (opts?.showSpinner) setBgTasksLoading(false);
-    }
-  }, []);
-
-  const bgPollInterval = backgroundTasksPollIntervalMs({
+  const bgCandidateRoots = useMemo(
+    () => [
+      activeCwd,
+      gitPanelCwd,
+      ...visiblePaneIds.map((pid) => statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd),
+    ],
+    [activeCwd, gitPanelCwd, visiblePaneIds, statuses, tabs],
+  );
+  const {
+    bgRuns,
+    sortedBgPorts,
+    bgTasksLoading,
+    bgTasksError,
+    bgRunsState,
+    bgPortsState,
+    refreshBackgroundTasks,
+  } = useScopedBackgroundTasks({
     visible,
     panelOpen: bgPanelOpen,
-    hasActiveWork: splitActive || anyTabRunning || bgRuns.length > 0 || bgPorts.length > 0,
+    activeCwd,
+    gitPanelCwd,
+    candidateRoots: bgCandidateRoots,
+    splitActive,
+    anyTabRunning,
   });
-  usePolling(() => refreshBackgroundTasks(), bgPollInterval);
-  useEffect(() => {
-    if (visible) void refreshBackgroundTasks();
-  }, [visible, activeCwd, gitPanelCwd, bgPanelOpen, refreshBackgroundTasks]);
-
-  const sortedBgPorts = useMemo(() => sortPreviewPorts(bgPorts), [bgPorts]);
   const focusedSessionLink = focusedId ? sessionByTab[focusedId] : undefined;
   const focusedStatus = focusedId ? statuses[focusedId] : undefined;
   const focusedConv = focusedSessionLink?.conv ?? [];
@@ -1394,6 +1364,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [sessionWork.backgroundTasks],
   );
   const [tasksFocus, setTasksFocus] = useState<RightPaneTasksFocus | null>(null);
+  const [asideSignoffNotes, setAsideSignoffNotes] = useState<string[]>([]);
   const openTasksPanel = useCallback(
     (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => {
       setTasksFocus((prev) => ({
@@ -1560,29 +1531,59 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [sessionByTab, tabs, statuses, activeCwd],
   );
 
-  /** 顶栏 ⋯ 菜单「转为项目…」（随手聊转正出口，与终端工具条口径一致） */
+  /** 顶栏 ⋯ 菜单「转为项目…」（随手聊转正：创建独立项目目录并带入当前未发草稿，不占用共用 scratch 根） */
   const convertCwdToProject = useCallback((rawDir: string) => {
     void (async () => {
       const dir = rawDir.trim().replace(/[\\/]+$/, "");
-      const name = dir.split(/[\\/]/).pop() || dir;
       if (!dir) return;
+      const st = useAppStore.getState();
+      const home = dir.replace(/[\\/]ccode[\\/]scratch[\\/]*$/i, "");
+      const activeTid = st.terminalActiveTabId;
+      const activeLink = activeTid ? sessionByTab[activeTid] : undefined;
+      const activeSessionId = activeLink?.sessionId ?? null;
+      const dKey = draftKeyFor({ sessionId: activeSessionId, tabId: activeTid });
+      const draftObj = dKey ? readComposerDraft(dKey) : null;
+      const plan = planScratchToProjectConversion({
+        cwd: dir,
+        homeDir: home && home !== dir ? home : "~",
+        sessionTitle: activeLink?.title ?? null,
+        draftText: draftObj?.text ?? "",
+        existingProjectPaths: st.projectPaths,
+        isWindows: IS_WINDOWS,
+      });
+      if (!plan) return;
       if (
-        !(await confirmDialog(`把「${name}」登记为 Mesa 项目？\n\n只登记，不改动任何文件。`, {
-          confirmText: "登记",
+        !(await confirmDialog(plan.confirmTitle, {
+          confirmText: plan.confirmButtonText,
         }))
       ) {
         return;
       }
       try {
-        await invoke("register_project", { path: dir, name });
-        void useAppStore.getState().loadProjects();
-        useAppStore.getState().setSelectProjectReq(dir);
-        useAppStore.getState().setPage("workspaces");
+        let targetDir = plan.targetDir;
+        if (plan.kind === "create_dedicated_dir" && plan.parentDir) {
+          targetDir = await invoke<string>("fs_create_dir", {
+            root: plan.parentDir,
+            name: plan.projectName,
+          });
+        }
+        const reg = await invoke<ProjectDto | null>("register_project", {
+          path: targetDir,
+          name: plan.projectName,
+        });
+        await useAppStore.getState().loadProjects();
+        const opened = await openProjectMain(reg ?? targetDir);
+        if (opened && plan.preservedDraftText.trim()) {
+          requestAnimationFrame(() => {
+            const nextTid = useAppStore.getState().terminalActiveTabId;
+            if (nextTid) conversationInsert(nextTid, plan.preservedDraftText, { send: false });
+          });
+        }
       } catch (e) {
         void alertDialog(`转为项目失败：${String(e)}`);
       }
     })();
-  }, []);
+  }, [conversationInsert, sessionByTab]);
 
   /** 顶栏 ⋯ 菜单「在 X 客户端打开」：构造 SessionMetaDto 交由 useClientOpen 预检与拉起 */
   const openTabInGuiClient = useCallback(
@@ -1869,6 +1870,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setPreviewDirty(false);
     setPreviewVersionsPath(null);
     setFilesViewPref("tree");
+    if (fileOpenedFromOverviewRef.current) {
+      fileOpenedFromOverviewRef.current = false;
+      closeRightModuleTab("files");
+      openRightModule("overview");
+    }
   }
 
   const [previewMoreMenu, setPreviewMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -2077,52 +2083,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }
 
+  const sessionByTabRef = useRef(sessionByTab);
+  sessionByTabRef.current = sessionByTab;
   const reportSession = useCallback((id: string, s: SessionLinkState) => {
-    setSessionByTab((prev) => {
-      const cur = prev[id];
-      if (
-        cur &&
-        cur.file === s.file &&
-        cur.sessionId === s.sessionId &&
-        cur.title === s.title &&
-        cur.agentId === s.agentId &&
-        cur.state === s.state &&
-        cur.sync === s.sync &&
-        cur.conv === s.conv &&
-        cur.pendingReply === s.pendingReply &&
-        cur.convCursor === s.convCursor &&
-        cur.loadingOlder === s.loadingOlder &&
-        cur.confirmDetail === s.confirmDetail &&
-        cur.trustPrompt === s.trustPrompt &&
-        cur.menuPrompt === s.menuPrompt &&
-        cur.liveReply === s.liveReply &&
-        cur.liveReplySource === s.liveReplySource &&
-        cur.liveReplyStyled === s.liveReplyStyled &&
-        cur.liveTokens === s.liveTokens &&
-        cur.liveThinking === s.liveThinking &&
-        cur.promptSuggestion === s.promptSuggestion &&
-        cur.tuiPanel === s.tuiPanel &&
-        cur.tuiNotice === s.tuiNotice &&
-        cur.waitScreen === s.waitScreen &&
-        cur.firstRunNote === s.firstRunNote &&
-        cur.launchFailure === s.launchFailure &&
-        cur.launchBlock === s.launchBlock &&
-        cur.specialScreen === s.specialScreen &&
-        cur.connIssue === s.connIssue &&
-        cur.grokLoginStuck === s.grokLoginStuck &&
-        cur.ptyQuiet === s.ptyQuiet &&
-        cur.stalled === s.stalled &&
-        cur.launchPick === s.launchPick &&
-        // 换 Agent 选中的接力目标：不比它，选了之后输入框上方那行和模型芯片要等别的字段变（发第一句）才刷新
-        cur.relay === s.relay &&
-        cur.skills === s.skills &&
-        cur.mcps === s.mcps &&
-        cur.channel === s.channel
-      ) {
-        return prev;
-      }
-      return { ...prev, [id]: s };
-    });
+    setSessionByTab((prev) => (sameSessionLinkReport(prev[id], s) ? prev : { ...prev, [id]: s }));
   }, []);
 
   /** 成功拉起新 PTY 后，占位标签转为普通运行标签。 */
@@ -2865,7 +2829,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       preview?: boolean;
       resumeToTerminal?: boolean;
       nativeMode?: boolean;
-      ownerReturn?: TerminalOwnerReturn;
     }): string => {
       const t: Tab = {
         id: crypto.randomUUID(),
@@ -2896,7 +2859,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         taskId: init?.taskId,
         preview: init?.preview,
         resumeToTerminal: init?.resumeToTerminal,
-        ownerReturn: init?.ownerReturn,
         ...(init?.shellOnly || init?.customRuntimeId
           ? {}
           : {
@@ -2914,18 +2876,32 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   );
 
   const collabDesk = useCollabDesk({
+    activeId,
+    focusedId,
     visiblePaneIds,
-    tabs,
+    tabs: tabs.map((tab) => {
+      const cwd = statuses[tab.id]?.cwd || tab.initialCwd;
+      const runId = statuses[tab.id]?.runId ?? tab.runId;
+      const reviewing = reviewPath && (
+        (reviewRunId && reviewRunId === runId) || (cwd && pathWithin(cwd, reviewPath))
+      );
+      return reviewing ? { ...tab, reviewLifecycle: "pending_review" } : tab;
+    }),
     statuses,
     sessionByTab,
     activeCwd,
+    codingOverviews,
+    rightPaneOpen: rightOpen,
+    rightPaneWidth: layout.right,
     initialPersistedLayout: initialState.deskLayout,
     launcherOpen: deskLauncherOpen,
+    presetRequest: deskPresetReq,
     onOpenLauncher: () => setDeskLauncherOpen(true),
-    onCloseLauncher: () => setDeskLauncherOpen(false),
-    onExitDesk: toggleSplit,
-    onSwitchPaneTab: switchPaneTab,
-    onClosePaneAt: closePaneAt,
+    onCloseLauncher: () => {
+      setDeskLauncherOpen(false);
+      useAppStore.getState().setDeskPresetReq(null);
+    },
+    onExitDesk: exitCollabSplit,
     onInspectPaneBranch: (tabId) => {
       setFocusedPaneId(tabId);
       openRightModule("git");
@@ -2952,189 +2928,107 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   });
   deskWrapRef.current = collabDesk.wrapOutgoingPrompt;
 
-  function relativeBriefPath(filePath: string, cwd: string): string {
-    // Tauri 在 Windows 返回反斜杠（偶尔带 \\?\ 前缀）路径；prompt 中统一用 `/`。
-    // 落在 cwd 内才截成相对路径（方言层比较：Windows 不分大小写），超出时保留原路径
-    const normalize = (value: string) =>
-      normSep(stripVerbatim(value)).replace(/\/+$/, "");
-    const root = normalize(cwd);
-    const target = normalize(filePath);
-    return target !== root && pathWithinDialect(target, root, IS_WINDOWS)
-      ? target.slice(root.length + 1)
-      : target;
-  }
+  const buildActiveWriterSessions = () =>
+    tabs.map((x) => ({
+      id: x.id,
+      cwd: statuses[x.id]?.cwd ?? x.initialCwd,
+      running: Boolean(statuses[x.id]?.running),
+      shell: Boolean(statuses[x.id]?.shell),
+      readonly: Boolean(statuses[x.id]?.readonly ?? x.readonly ?? x.permission === "discuss"),
+      title: statuses[x.id]?.title ?? x.initialTitle,
+    }));
 
-  /** untilText：聊天层「从这里分叉」——简报只取到这条助手回复为止（后端按正文认） */
   async function forkChat(fromTabId = focusedId, untilText?: string) {
     const source = sessionByTab[fromTabId];
     const status = statuses[fromTabId];
     if (!source?.file || !source.sessionId || !source.agentId || !status) return;
     const fromTab = tabs.find((t) => t.id === fromTabId);
     await forkSession(
-      {
-        agentId: source.agentId,
-        sessionId: source.sessionId,
-        file: source.file,
-        title: source.title,
-        cwd: status.cwd,
-        profileId: status.profileId,
-        model: status.model,
-        nativeMode: fromTab?.nativeMode,
-      },
+      { agentId: source.agentId, sessionId: source.sessionId, file: source.file, title: source.title, cwd: status.cwd, profileId: status.profileId, model: status.model, nativeMode: fromTab?.nativeMode, readonly: status.readonly ?? fromTab?.readonly, permission: fromTab?.permission, permissionMode: status.permissionMode },
       untilText,
     );
   }
 
-  /** 把右侧侧边对话升级为新的独立主对话标签：保留同工作目录与连接/模型，把讨论背景填入新标签输入框（不自动发送） */
   function promoteAsideToMain(fromTabId: string, payload: AsidePromotePayload) {
     const fromTab = tabs.find((t) => t.id === fromTabId);
     const st = statuses[fromTabId];
     const cwd = st?.cwd ?? fromTab?.initialCwd ?? undefined;
-    const pickedProf = payload.modelOverride?.profileId
-      ? profiles.find((p) => p.id === payload.modelOverride!.profileId)
-      : undefined;
+    const pickedProf = payload.modelOverride?.profileId ? profiles.find((p) => p.id === payload.modelOverride!.profileId) : undefined;
     const agentId = pickedProf?.agent ?? st?.agentId ?? fromTab?.initialAgentId ?? undefined;
     const profileId = pickedProf?.id ?? st?.profileId ?? fromTab?.initialProfileId ?? undefined;
-    const model = pickedProf
-      ? (payload.modelOverride?.model ?? undefined)
-      : (st?.model ?? fromTab?.initialModel ?? undefined);
+    const model = pickedProf ? (payload.modelOverride?.model ?? undefined) : (st?.model ?? fromTab?.initialModel ?? undefined);
+    const activeWriter = checkSingleWriterGuard({ targetCwd: cwd, sessions: buildActiveWriterSessions(), isWindows: IS_WINDOWS });
     const newId = addTab({
-      cwd,
-      title: payload.title || "侧边对话升级",
-      agentId,
-      profileId,
-      model,
-      autoStart: false,
-      nativeMode: fromTab?.nativeMode,
+      cwd, title: payload.title || "侧边对话升级", agentId, profileId, model, autoStart: false,
+      ...(activeWriter.blocked ? { readonly: true, permission: "discuss" as const } : {}), nativeMode: fromTab?.nativeMode,
     });
+    recordAsidePromotion({
+      promotionId: `ap-${Date.now()}-${newId}`, newTabId: newId, originThreadId: payload.originThreadId ?? "sq-0",
+      originTitle: payload.title || "侧边对话升级", parentAgentId: payload.parentAgentId ?? st?.agentId ?? fromTab?.initialAgentId ?? null,
+      parentSessionId: payload.parentSessionId ?? sessionByTab[fromTabId]?.sessionId ?? null, source: payload.source ?? null,
+      promotedProfileId: profileId ?? null, promotedModel: model ?? null, createdAt: new Date().toISOString(),
+    });
+    const traced = findAsidePromotionOrigin({ newTabId: newId });
+    const permWarn = activeWriter.blocked ? describePermissionTransition(normalizePermissionTier({ readonly: st?.readonly ?? fromTab?.readonly, permission: fromTab?.permission, permissionMode: st?.permissionMode }), "discuss") : null;
+    if (activeWriter.blocked) toast(permWarn || "当前目录已有可写会话运行，新会话已设为只读讨论草稿，避免双写冲突", "info");
+    else if (traced?.source) toast(`已从侧聊独立继续（可回溯来源：${formatAsideSourceLabel(traced.source)}）`, "info");
     setSurfaceModeByTab((prev) => ({ ...prev, [newId]: "chat" }));
-    setChatInsertByTab((prev) => ({
-      ...prev,
-      [newId]: { text: payload.seedText, send: false, token: Date.now() },
-    }));
+    setChatInsertByTab((prev) => ({ ...prev, [newId]: { text: payload.seedText, send: false, token: Date.now() } }));
   }
 
-  /** 分叉的本体：只要会话记录就能分（侧栏 / 对话页 ⋯ 不必先把它开成标签，2026-10-31）。
-   *  整段分叉、这家 CLI 有原生分叉（handoff_targets.nativeFork）：用 CLI 自己的 fork 把整段对话复制成新会话，
-   *  带全部上下文、权限照常，开出来就接着聊（2026-10-31 用户：照 Claude 客户端的 fork）。
-   *  「从这里分叉」（untilText，截到某条回复）或这家没有原生分叉：写到那里为止的简报另开一段同家对话，先出方案。
-   *  两种都在标签认出新会话后登记分叉（record_session_fork），侧栏把它挂在原对话下面 */
   async function forkSession(
     source: {
-      agentId: string;
-      sessionId: string;
-      file: string;
-      title?: string | null;
-      cwd: string;
-      profileId?: string | null;
-      model?: string | null;
-      provider?: string | null;
-      nativeMode?: boolean;
+      agentId: string; sessionId: string; file: string; title?: string | null; cwd: string;
+      profileId?: string | null; model?: string | null; provider?: string | null; nativeMode?: boolean;
+      readonly?: boolean; permission?: "discuss" | "write_tree" | null; permissionMode?: string | null;
     },
     untilText?: string,
   ) {
     setChatBusy(true);
     try {
-      // 先挑连接再写简报：没连接时别在项目里留一份没人读的简报
       const hidden = useAppStore.getState().settings?.hiddenProfiles ?? [];
-      const own = source.profileId
-        ? profiles.find((p) => p.id === source.profileId && p.agent === source.agentId && !hidden.includes(p.id))
-        : undefined;
-      const profileId =
-        own?.id ??
-        pickResumeProfile(profiles, source.agentId, source.provider, null, hidden)?.id ??
-        profiles.find((p) => p.agent === source.agentId)?.id;
-      if (!profileId) {
-        throw new Error(`找不到 ${agentLabel(source.agentId)} 的连接配置，请先在连接页创建或恢复配置`);
-      }
-      const savedConfig =
-        typeof source.nativeMode === "boolean"
-          ? null
-          : await invoke<{ nativeMode?: boolean | null }>("session_resume_config", {
-              agent: source.agentId,
-              sessionId: source.sessionId,
-              filePath: source.file,
-            }).catch(() => null);
-      const inheritedNative =
-        typeof source.nativeMode === "boolean"
-          ? source.nativeMode
-          : typeof savedConfig?.nativeMode === "boolean"
-            ? savedConfig.nativeMode
-            : undefined;
+      const own = source.profileId ? profiles.find((p) => p.id === source.profileId && p.agent === source.agentId && !hidden.includes(p.id)) : undefined;
+      const profileId = own?.id ?? pickResumeProfile(profiles, source.agentId, source.provider, null, hidden)?.id ?? profiles.find((p) => p.agent === source.agentId)?.id;
+      if (!profileId) throw new Error(`找不到 ${agentLabel(source.agentId)} 的连接配置，请先在连接页创建或恢复配置`);
+      const savedConfig = typeof source.nativeMode === "boolean" ? null : await invoke<{ nativeMode?: boolean | null }>("session_resume_config", { agent: source.agentId, sessionId: source.sessionId, filePath: source.file }).catch(() => null);
+      const inheritedNative = typeof source.nativeMode === "boolean" ? source.nativeMode : typeof savedConfig?.nativeMode === "boolean" ? savedConfig.nativeMode : undefined;
       const chosenAcct = profiles.find((p) => p.id === profileId)?.accountType ?? null;
-      const forkWillRunNative =
-        Boolean(inheritedNative ?? true) &&
-        nativeModeAllowed(source.agentId, chosenAcct) &&
-        nativeRuntime(source.agentId);
-      const target = await invoke<HandoffTargetDto[]>("handoff_targets")
-        .then((targets) => targets.find((t) => t.id === source.agentId))
-        .catch(() => undefined);
-      // 纯协议原生模式里只有 Claude 认 --fork-session；ACP 协议各家（CodeBuddy / Grok 等）不吃终端分叉参数，
-      // 走简报分叉既保留原生模式又带完整上下文
-      if (untilText == null && target?.nativeFork && (!forkWillRunNative || source.agentId === "claude-code")) {
+      const forkWillRunNative = Boolean(inheritedNative ?? true) && nativeModeAllowed(source.agentId, chosenAcct) && nativeRuntime(source.agentId);
+      const target = await invoke<HandoffTargetDto[]>("handoff_targets").then((targets) => targets.find((t) => t.id === source.agentId)).catch(() => undefined);
+      const plan = planForkExecution({
+        agentId: source.agentId, agentLabel: agentLabel(source.agentId), untilText, targetNativeFork: target?.nativeFork, forkWillRunNative,
+        cwd: source.cwd, sourcePermission: normalizePermissionTier({ readonly: source.readonly, permission: source.permission, permissionMode: source.permissionMode }),
+        activeSessions: buildActiveWriterSessions(), isWindows: IS_WINDOWS,
+      });
+      if (plan.mode === "native_fork") {
+        if (plan.requiresPreflightConfirm) {
+          const ok = await confirmDialog(`${plan.modeBadge}确认\n\n${plan.warnings.join("\n")}`, { confirmText: "继续创建草稿会话", cancelText: "取消" });
+          if (!ok) return null;
+        }
         const forkTabId = addTab({
-          cwd: source.cwd,
-          // 同 Claude 客户端：分出来的那段先沿用原标题，侧栏挂在原对话下面
-          title: source.title || "分叉的对话",
-          agentId: source.agentId,
-          profileId,
-          model: source.model ?? undefined,
-          forkSessionId: source.sessionId,
-          forkSource: { agent: source.agentId, sessionId: source.sessionId },
-          autoStart: true,
-          nativeMode: inheritedNative,
+          cwd: source.cwd, title: source.title || "分叉的对话", agentId: source.agentId, profileId, model: source.model ?? undefined,
+          forkSessionId: source.sessionId, forkSource: { agent: source.agentId, sessionId: source.sessionId },
+          ...(plan.targetPermission === "discuss" ? { readonly: true, permission: "discuss" as const } : {}), autoStart: plan.autoStart, nativeMode: inheritedNative,
         });
         setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
-        // 分出来的新会话发第一句才落盘（Claude 等），之前聊天层没东西可画、只剩一片空白（2026-10-31 用户实测「黑屏」）：
-        // 先把原对话最近一页摆上，新会话的记录出来就换成它
-        void invoke<ConversationPageDto>("get_session_conversation_page", {
-          agent: source.agentId,
-          filePath: source.file,
-          before: null,
-          around: null,
-        })
-          .then((page) => setForkPreview((prev) => ({ ...prev, [forkTabId]: page.messages })))
-          .catch(() => {});
+        void invoke<ConversationPageDto>("get_session_conversation_page", { agent: source.agentId, filePath: source.file, before: null, around: null })
+          .then((page) => setForkPreview((prev) => ({ ...prev, [forkTabId]: page.messages }))).catch(() => {});
         return forkTabId;
       }
-      const brief = await invoke<{ filePath: string; summary: string }>(
-        "build_handoff_brief",
-        {
-          agent: source.agentId,
-          sessionId: source.sessionId,
-          filePath: source.file,
-          cwd: source.cwd,
-          title: source.title ?? null,
-          targetPath: null,
-          untilText: untilText ?? null,
-        },
-      );
-      await invoke("mark_handoff", {
-        targetAgent: source.agentId,
-        targetCwd: source.cwd,
-        fromAgent: source.agentId,
-        fromSessionId: source.sessionId,
+      const brief = await invoke<{ filePath: string; summary: string }>("build_handoff_brief", {
+        agent: source.agentId, sessionId: source.sessionId, filePath: source.file, cwd: source.cwd, title: source.title ?? null, targetPath: null, untilText: untilText ?? null,
       });
-      const prompt = `读 ${relativeBriefPath(brief.filePath, source.cwd)} 分叉简报，在此基础上继续完成任务`;
-      const promptSupported = target ? target.promptSupported : source.agentId !== "kimi";
+      const briefRelPath = toRelativeBriefPath(brief.filePath, source.cwd, IS_WINDOWS);
+      const manifest = extractHandoffBriefManifest(brief.summary);
+      if (!(await confirmDialog(buildHandoffForkConfirmPrompt(plan, manifest), { confirmText: "新开摘要会话", cancelText: "取消" }))) return null;
+      await invoke("mark_handoff", { targetAgent: source.agentId, targetCwd: source.cwd, fromAgent: source.agentId, fromSessionId: source.sessionId });
+      const draft = formatHandoffSummaryForkDraft({ briefRelPath, sourceTitle: source.title, manifest });
       const forkTabId = addTab({
-        cwd: source.cwd,
-        title: `分叉 · ${source.title || "当前对话"}`,
-        agentId: source.agentId,
-        profileId,
-        model: source.model ?? undefined,
-        initialPrompt: prompt,
-        readonly: true,
-        permission: "discuss",
-        forkSource: { agent: source.agentId, sessionId: source.sessionId },
-        autoStart: true,
-        nativeMode: inheritedNative,
+        cwd: source.cwd, title: `依据交接摘要新开 · ${source.title || "当前对话"}`, agentId: source.agentId, profileId, model: source.model ?? undefined,
+        readonly: true, permission: "discuss", forkSource: { agent: source.agentId, sessionId: source.sessionId }, autoStart: false, nativeMode: inheritedNative,
       });
-      // 不支持启动注入的 CLI（终端模式 Kimi）落到终端等输入框就绪自动写；纯协议原生模式经通道发，直接落聊天页
-      setSurfaceModeByTab((prev) => ({
-        ...prev,
-        [forkTabId]: forkWillRunNative || promptSupported !== false ? "chat" : "terminal",
-      }));
+      setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
+      setChatInsertByTab((prev) => ({ ...prev, [forkTabId]: { text: draft, send: false, token: Date.now() } }));
       return forkTabId;
     } catch (e) {
       void alertDialog(`分叉失败：${String(e)}`);
@@ -3374,10 +3268,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const key = pt.reuseKey;
           setTabs((prev) => prev.map((t) => (t.id === existing.id && !t.reuseKey ? { ...t, reuseKey: key } : t)));
         }
-        if (pt.ownerReturn) {
-          const ret = pt.ownerReturn;
-          setTabs((prev) => prev.map((t) => (t.id === existing.id ? { ...t, ownerReturn: ret } : t)));
-        }
         const prompt = pt.initialPrompt?.trim();
         if (prompt) {
           pendingChatInjectRef.current = { tabId: existing.id, prompt };
@@ -3529,7 +3419,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         preview: isLazyHistory || undefined,
         resumeToTerminal: resumeToTerminal || undefined,
         nativeMode: plannedNative,
-        ownerReturn: pt.ownerReturn,
       });
       // 从列表点开一段对话：刚才看着的那个标签若只是看了没说 / 还没说过话的空白新对话、输入框没字，切走后收掉
       // （等新标签切到前台再关，见 dropBlankAfterOpenRef）。
@@ -3537,12 +3426,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (pt.split && prevActiveId && tabId && prevActiveId !== tabId) {
         const splitTargetId = tabId;
         setActiveId(prevActiveId);
-        setExtraPaneIds((prev) =>
-          prev.includes(splitTargetId) || prev.length >= MAX_DESK_PANES - 1
-            ? prev
-            : [...prev, splitTargetId],
-        );
-        setFocusedPaneId(splitTargetId);
+        collabDesk.joinSplitTabs(prevActiveId, splitTargetId);
+      } else if (pt.background && prevActiveId && tabId && prevActiveId !== tabId) {
+        setActiveId(prevActiveId);
       } else if (pt.resumeLazy && prevActiveId && prevActiveId !== tabId) {
         dropBlankAfterOpenRef.current = prevActiveId;
       }
@@ -4385,6 +4271,26 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const ok = await confirmDialog(formatTabCloseWarning(reasons), { danger: true });
       if (!ok) return;
     }
+    const tab = tabsRef.current.find((t) => t.id === id);
+    const effectiveSessionId = link?.sessionId ?? s?.sessionId ?? tab?.resumeSessionId ?? null;
+    const queuedItems = link?.acpQueue?.items ?? [];
+    if (queuedItems.length > 0 && !effectiveSessionId) {
+      const saveAsDraft = await confirmDialog(
+        `这段新对话尚未生成可恢复的会话记录，关闭后原队列无法按会话找回。\n\n要把这 ${queuedItems.length} 条待发消息保存为输入草稿吗？`,
+        { confirmText: "保存为草稿", cancelText: "放弃并关闭" },
+      );
+      if (saveAsDraft) {
+        const remaining = tabsRef.current.filter((t) => t.id !== id);
+        const fallback = remaining[remaining.length - 1];
+        const merged = salvageUnrecoverableQueueToDraft({
+          targetTabId: fallback?.id ?? null,
+          targetSessionId: fallback ? (sessionByTabRef.current[fallback.id]?.sessionId ?? statusesRef.current[fallback.id]?.sessionId ?? fallback.resumeSessionId ?? null) : null,
+          projectRoot: s?.cwd ?? tab?.initialCwd ?? resolvedProjectRoot,
+          items: queuedItems,
+        });
+        if (fallback && merged) prefillToTab(fallback.id, merged);
+      }
+    }
     void invoke("drop_terminal_replay", { tabId: id }).catch(() => {});
     doCloseTab(id);
   }
@@ -4501,7 +4407,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (
       tab &&
       !extraPaneIds.includes(id) &&
-      isThrowawayTab(tab, statusesRef.current[id], Boolean(draftByTabRef.current[id]))
+      !collabDesk.memberPaneIds.includes(id) &&
+      !tab.reuseKey?.startsWith("project-main:") &&
+      isThrowawayTab(
+        tab,
+        statusesRef.current[id],
+        Boolean(draftByTabRef.current[id]),
+        hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue),
+      )
     ) {
       if (tab.preview && tab.resumeSessionId) {
         previewLruRef.current = [id, ...previewLruRef.current.filter((x) => x !== id)];
@@ -4511,10 +4424,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           (x) =>
             x !== activeId &&
             !extraPaneIds.includes(x) &&
+            !collabDesk.memberPaneIds.includes(x) &&
             isThrowawayTab(
               tabs.find((t) => t.id === x) ?? {},
               statusesRef.current[x],
               Boolean(draftByTabRef.current[x]),
+              hasPendingAcpQueue(sessionByTabRef.current[x]?.acpQueue),
             ),
         );
         const PREVIEW_WARM_CAP = 4;
@@ -4532,7 +4447,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     } else if (
       tab &&
       !extraPaneIds.includes(id) &&
+      !collabDesk.memberPaneIds.includes(id) &&
       !draftByTabRef.current[id] &&
+      !hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue) &&
       isExitedAgentTab(tab, statusesRef.current[id]) &&
       Date.now() - (exitedSinceRef.current[id] ?? Date.now()) >= EXITED_GRACE_MS
     ) {
@@ -4559,6 +4476,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   doCloseTabRef.current = doCloseTab;
   const extraPaneIdsRef = useRef(extraPaneIds);
   extraPaneIdsRef.current = extraPaneIds;
+  const deskMembersRef = useRef<readonly string[]>([]);
+  deskMembersRef.current = collabDesk.memberPaneIds;
   const collectingExitedRef = useRef(new Set<string>());
   async function collectExitedTab(id: string) {
     const ptyId = statusesRef.current[id]?.ptyId;
@@ -4573,7 +4492,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         !tab ||
         id === activeIdRef.current ||
         extraPaneIdsRef.current.includes(id) ||
+        deskMembersRef.current.includes(id) ||
         draftByTabRef.current[id] ||
+        hasPendingAcpQueue(sessionByTabRef.current[id]?.acpQueue) ||
         !isExitedAgentTab(tab, statusesRef.current[id])
       )
         return;
@@ -4600,13 +4521,37 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeTabReq]);
 
+  useEffect(() => subscribeSessionLifecycleAction((req) => {
+    if (!tabsRef.current.some((t) => t.id === req.tabId)) return;
+    if (req.kind === "stop_execution") { tabActionsRef.current.get(req.tabId)?.stop(); return; }
+    const st = statusesRef.current[req.tabId];
+    const decision = planCloseViewOutcome({
+      inSplitView: extraPaneIdsRef.current.includes(req.tabId),
+      isRunning: Boolean(st?.running && !st?.shell),
+      hasPendingQueue: hasPendingAcpQueue(sessionByTabRef.current[req.tabId]?.acpQueue),
+      hasDraft: Boolean(draftByTabRef.current[req.tabId]),
+    });
+    if (decision.action === "detach_split_pane") {
+      setExtraPaneIds((prev) => prev.filter((x) => x !== req.tabId));
+      if (focusedIdRef.current === req.tabId) setFocusedPaneId(activeIdRef.current);
+    } else if (decision.action === "leave_active_view_keep_background") {
+      const other = tabsRef.current.find((t) => t.id !== req.tabId);
+      if (other) activateTabRef.current(other.id);
+      else {
+        const blank: Tab = { id: crypto.randomUUID(), skipSeed: true, nativeMode: openSurfaceDefault(useAppStore.getState().settings?.openSurface) === "chat" };
+        setTabs((prev) => [...prev, blank]); setActiveId(blank.id);
+      }
+    } else doCloseTabRef.current(req.tabId);
+  }), []);
+
   // 空闲对话的后台进程自动收（idle-stop.ts）：回完话、你也没在看的普通对话，空闲满 30 分钟停掉进程、收掉标签，
   // 记录还在侧栏，再点开发一句就接回。每分钟看一次，一次收一个（doCloseTab 读当次渲染的 tabs，连收会互相覆盖）
   const idleSinceRef = useRef<Record<string, number>>({});
   const idleTickRef = useRef<() => void>(() => {});
   idleTickRef.current = () => {
-    const kept = new Set<string>([activeId, ...extraPaneIds]);
-    for (const [id, has] of Object.entries(draftByTabRef.current)) if (has) kept.add(id);
+    const queueByTab: Record<string, SessionLinkState["acpQueue"] | undefined> = {};
+    for (const [id, snap] of Object.entries(sessionByTabRef.current)) queueByTab[id] = snap?.acpQueue;
+    const kept = buildProtectedTabSet({ activeId, extraPaneIds, collabMemberIds: collabDesk.memberPaneIds, draftByTab: draftByTabRef.current, queueByTab });
     const { since, stop } = idleStopPass({
       tabs,
       statuses,
@@ -4647,7 +4592,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   // 网页重载（开发热更新）时进程还活着的照旧接回（pty_id_for_run 认得出）。
   // 退出时做到一半的（cutOff）留着：那一行「还没做完」要人看见
   useEffect(() => {
-    const others = initialState.tabs.filter((t) => t.restored && !t.cutOff && t.id !== initialState.activeId);
+    const others = initialState.tabs.filter((t) => t.restored && !t.cutOff && t.id !== initialState.activeId && !t.reuseKey?.startsWith("project-main:"));
     if (others.length === 0) return;
     let cancelled = false;
     void (async () => {
@@ -4865,15 +4810,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     });
   };
   const blockerSig = tabs.map((t) => JSON.stringify(blockerOf(t))).join("\u0002");
+  const queueSig = tabs.map((t) => `${sessionByTab[t.id]?.acpQueue?.items.length ?? 0}:${sessionByTab[t.id]?.acpQueue?.paused ? 1 : 0}:${extraPaneIds.includes(t.id) ? 1 : 0}`).join("\u0002");
   const runInputs: RunOverviewInput[] = useMemo(
     () =>
       tabs.map((t) => {
         const input = tabRunInput(t, statuses[t.id]);
         const blocker = blockerOf(t);
-        return blocker ? { ...input, blocker } : input;
+        const q = sessionByTab[t.id]?.acpQueue;
+        const queuedCount = q?.items.length ?? 0;
+        return {
+          ...input,
+          ...(blocker ? { blocker } : {}),
+          ...(queuedCount > 0 ? { queuedCount, queuePaused: Boolean(q?.paused) } : {}),
+          ...(t.cutOff ? { cutOff: true } : {}),
+          ...(extraPaneIds.includes(t.id) ? { inSplitView: true } : {}),
+        };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tabs, statuses, blockerSig],
+    [tabs, statuses, blockerSig, queueSig],
   );
   useEffect(() => {
     setTerminalRunInputs(runInputs);
@@ -4892,57 +4846,45 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     setTerminalActiveTabId(focusedId);
   }, [focusedId, setTerminalActiveTabId]);
 
-  // 可合并 pill 数据：归属口径与 ProjectRail 一致（cwd 落工作树→其 repo；落 repo→该仓；
-  // 注册项目兜底），健康检查只对当前项目的活跃工作区做（同工作区页 Promise.all 模式）
+  const [workspaceList, setWorkspaceList] = useState<WorkspaceDto[]>([]);
+  const projectPaths = useAppStore((s) => s.projectPaths);
+  const resolvedProjectRoot = resolveProjectRoot(activeCwd, projectPaths, workspaceList, IS_WINDOWS);
+  const reviewPathInProject = preview && resolvedProjectRoot && focusedSurfaceMode === "chat" &&
+    isProjectMainKeyFor(tabs.find((tab) => tab.id === focusedId)?.reuseKey, resolvedProjectRoot, IS_WINDOWS)
+    ? projectReviewParagraphPath(preview.path, resolvedProjectRoot, IS_WINDOWS) : null;
+  const seedParagraphReview = useCallback((text: string, meta?: { line: number; endLine: number }) => {
+    if (!preview || !reviewPathInProject || !focusedId) return;
+    const plan = planReviewEntry({ intent: "feedback", files: [], activeTasks: [], selection: { path: reviewPathInProject, text } });
+    if (!plan) return;
+    asideReturnToFilesRef.current = true;
+    openRightModule("aside");
+    const seq = asideAskSeqRef.current++;
+    const source: AsideSourceProvenance = {
+      kind: "review-excerpt", label: plan.materialScope[0], filePath: preview.path, excerpt: text, ...meta,
+    };
+    setChatAsideAskByTab((prev) => ({ ...prev, [focusedId]: { text, seq, mode: "seed", source } }));
+  }, [preview, reviewPathInProject, focusedId, openRightModule]);
+  useEffect(() => {
+    if (!visible) return;
+    const project = terminalProjects.find((p) => resolvedProjectRoot && samePath(p.path, resolvedProjectRoot, IS_WINDOWS));
+    useAppStore.getState().setContextLabel(project ? { project: project.name, projectPath: project.path, step: null } : null);
+  }, [resolvedProjectRoot, terminalProjects, visible]);
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void invoke<WorkspaceDto[]>("list_workspaces").then((rows) => {
+      if (!cancelled) setWorkspaceList(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [visible, refreshKey, reviewPath, wsPillTick]);
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
     void (async () => {
       try {
-        const active = (await invoke<WorkspaceDto[]>("list_workspaces")).filter(
-          (w) => w.status === "active",
-        );
-        let root: string | null = null;
-        let matchedWsName: string | null = null;
-        for (const w of active) {
-          if (pathWithin(activeCwd, w.worktreePath)) {
-            root = w.repoPath;
-            matchedWsName = w.name;
-            break;
-          }
-        }
-        if (!root) {
-          for (const w of active) {
-            if (pathWithin(activeCwd, w.repoPath)) {
-              root = w.repoPath;
-              break;
-            }
-          }
-        }
-        if (!root) {
-          const projects = await invoke<ProjectDto[]>("list_projects").catch(
-            () => [] as ProjectDto[],
-          );
-          for (const p of projects) {
-            if (pathWithin(activeCwd, p.path)) {
-              root = p.path;
-              break;
-            }
-          }
-        }
-        if (!cancelled) {
-          setActiveOwnerContext(
-            root ? { projectRoot: root, workspaceName: matchedWsName } : null,
-          );
-        }
-        const rootPath = root;
-        const candidates = rootPath
-          ? active.filter(
-              (w) =>
-                pathWithin(w.repoPath, rootPath) &&
-                pathWithin(rootPath, w.repoPath),
-            )
-          : [];
+        const candidates = resolvedProjectRoot ? workspaceList.filter((w) =>
+          w.status === "active" && samePath(w.repoPath, resolvedProjectRoot, IS_WINDOWS),
+        ) : [];
         const names = (
           await Promise.all(
             candidates.map(async (w) => {
@@ -4961,19 +4903,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       } catch {
         if (!cancelled) {
           setMergeReadyWs([]);
-          setActiveOwnerContext(null);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeCwd, visible, refreshKey, fsChangeTick, reviewPath, wsPillTick]);
+  }, [resolvedProjectRoot, workspaceList, visible, fsChangeTick]);
 
   // 工作区归档后刷新 pill（工作区集合已变）
   useEffect(() => {
     return safeListen("ws-archived", () => setWsPillTick((t) => t + 1));
   }, []);
+
+  const focusedRecoveryRun = focusedStatus?.runId && sessionByTab[focusedId]?.quotaLimitHint ? { runId: focusedStatus.runId, agentId: focusedStatus.agentId, profileId: focusedStatus.profileId || null } : undefined;
+  const focusedAgentId = focusedStatus?.agentId || focusedTab?.initialAgentId;
+  const focusedWriterAgent = focusedAgentId ? { agentId: focusedAgentId, shellEnabled: !focusedTab?.readonly && focusedTab?.permission !== "discuss" } : null;
 
   return (
     <div
@@ -5007,44 +4952,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const p = tabProgress[focusedId];
           const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);
 
-          // 专家团原路返回胶囊：优先用切入标签时记下的 ownerReturn，否则按工作区目录反查侧栏已读的 projectOwners
-          const backOwnerTarget: {
-            projectRoot: string;
-            stepIndex: number | null;
-            label: string;
-            title: string;
-          } | null = (() => {
-            if (focusedTab?.ownerReturn) {
-              const r = focusedTab.ownerReturn;
-              return {
-                projectRoot: r.projectRoot,
-                stepIndex: r.stepIndex,
-                label: `${r.shortName}负责人`,
-                title: `回到「${r.shortName}」负责人私聊`,
-              };
-            }
-            if (!activeOwnerContext) return null;
-            const owners = projectOwners[pathKey(activeOwnerContext.projectRoot, IS_WINDOWS)];
-            if (!owners || owners.length === 0) return null;
-            if (activeOwnerContext.workspaceName) {
-              const hit = owners.find((o) => o.workspaceName === activeOwnerContext.workspaceName);
-              if (hit) {
-                return {
-                  projectRoot: activeOwnerContext.projectRoot,
-                  stepIndex: hit.stepIndex,
-                  label: `${hit.shortName}负责人`,
-                  title: `回到「${hit.name}」负责人私聊`,
-                };
-              }
-            }
-            return {
-              projectRoot: activeOwnerContext.projectRoot,
-              stepIndex: null,
-              label: "项目群",
-              title: "回到项目群",
-            };
-          })();
-
           const titleNode = (
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
@@ -5052,31 +4959,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 portaledHead ? "h-full" : "h-8 px-1.5"
               }`}
             >
-              {backOwnerTarget && (
-                <button
-                  type="button"
-                  title={backOwnerTarget.title}
-                  onClick={() => {
-                    const st = useAppStore.getState();
-                    st.setProjectSurfaceReq("group");
-                    st.setOwnerDmReq(
-                      backOwnerTarget.stepIndex !== null
-                        ? {
-                            projectRoot: backOwnerTarget.projectRoot,
-                            stepIndex: backOwnerTarget.stepIndex,
-                            nonce: Date.now(),
-                          }
-                        : null,
-                    );
-                    st.setSelectProjectReq(backOwnerTarget.projectRoot);
-                    st.setPage("workspaces");
-                  }}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-hairline bg-inset/70 px-2 text-micro font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-                >
-                  <ArrowLeft size={11} strokeWidth={1.9} aria-hidden="true" />
-                  <span className="max-w-[96px] truncate">{backOwnerTarget.label}</span>
-                </button>
-              )}
               <span
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`min-w-0 truncate ${
@@ -5086,6 +4968,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 {title}
               </span>
+              {resolvedProjectRoot && (
+                <button
+                  type="button"
+                  data-testid="titlebar-project-overview-btn"
+                  aria-pressed={rightOpen && rightActive === "overview"}
+                  onClick={() => toggleRightModuleShortcut("overview")}
+                  title="打开或收起当前项目概览（目标、阶段、资料、最近决定、需重核成果与定时任务）"
+                  className={`shrink-0 rounded-md border px-2 py-0.5 text-micro font-medium transition-colors ${
+                    rightOpen && rightActive === "overview"
+                      ? "border-field bg-seg-sel text-l1"
+                      : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
+                  }`}
+                >
+                  概览
+                </button>
+              )}
               {p && p.state !== 0 && (
                 <span
                   className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}
@@ -5158,18 +5056,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 ]
               : []),
             {
-              label: splitActive ? "重新配置协作桌…" : "多栏协作桌…",
+              label: "独立会审…",
               icon: Columns3,
-              title: "并排开 2～3 个完整独立对话（各自完整输入框）并支持跨栏指挥",
+              title: "默认一位主持 + 两位固定只读评审，首轮盲审隔离互不可见",
+              onSelect: () => collabDesk.openPrimaryActionModal("independent-review"),
+            },
+            {
+              label: collabDesk.inCurrentScope ? "协作预设与常用桌…" : "多栏协作预设…",
+              icon: Columns3,
+              title: "查看预设编队与常用协作桌配置",
               onSelect: () => setDeskLauncherOpen(true),
             },
-            ...(splitActive
+            ...(collabDesk.inCurrentScope
               ? [
                   {
-                    label: "退出协作桌",
+                    label: "结束协作",
                     icon: Columns2,
-                    title: "回到单段对话视图（所有对话保持打开）",
-                    onSelect: toggleSplit,
+                    title: "结束本轮协作关系并回到单栏（所有对话保留在侧栏继续运行）",
+                    onSelect: () => collabDesk.requestExitDesk(),
                   },
                 ]
               : []),
@@ -5220,6 +5124,28 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   },
                 ]
               : []),
+            ...(resolvedProjectRoot
+              ? [
+                  {
+                    label: "高级流程与项目设置",
+                    icon: SlidersHorizontal,
+                    title: "打开本项目的步骤流程编辑、任务级偏好与高级项目设置",
+                    onSelect: () => openAdvancedProjectFlowSettings(resolvedProjectRoot),
+                  },
+                  {
+                    label: "历史助手记录与只读诊断",
+                    icon: History,
+                    title: "只读查阅本项目旧助手问答、历史派活方案与诊断摘要",
+                    onSelect: () => useAppStore.getState().openAssistantHistory(resolvedProjectRoot),
+                  },
+                  {
+                    label: "后台任务与长作业",
+                    icon: TerminalIcon,
+                    title: "在右栏查看本机长作业、隔离体检、暂存清理、SSH 节点与 CLI 路径诊断",
+                    onSelect: () => openRightModule("tasks"),
+                  },
+                ]
+              : []),
             ...(activeCwd && isScratchCwd(activeCwd)
               ? [
                   {
@@ -5234,6 +5160,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
           const actionsNode = (
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
+              <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
               <button
                 ref={overviewTriggerRef}
                 type="button"
@@ -5258,27 +5185,30 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                data-desk-open-btn="1"
-                onClick={() => {
+              <CollabMenuButton
+                inCurrentScope={collabDesk.inCurrentScope}
+                visiblePaneCount={visiblePaneIds.length}
+                memberCount={collabDesk.memberPaneIds.length}
+                maxVisiblePanes={
+                  computeSpaceLayout({
+                    viewportWidth: window.innerWidth,
+                    rightPaneOpen: rightOpen,
+                    memberCount: collabDesk.memberPaneIds.length,
+                  }).maxVisiblePanes
+                }
+                reviewRecordCount={collabDesk.reviewRecordCount}
+                activeReviewStageLabel={collabDesk.activeReviewStageLabel}
+                legacyConsultCount={collabDesk.legacyConsultCount}
+                onBeforeOpen={() => {
                   setOverviewAnchor(null);
                   setHeadMenu(null);
-                  setDeskLauncherOpen(true);
                 }}
-                aria-pressed={splitActive}
-                title={
-                  splitActive
-                    ? `多栏协作桌（当前 ${visiblePaneIds.length} 栏并排）· 点击加栏或调整配置`
-                    : "多栏协作桌：并排开 2～3 个完整独立对话并互相指挥"
-                }
-                aria-label="多栏协作桌"
-                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  splitActive ? "bg-seg-sel text-cta" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <Columns3 size={15} strokeWidth={1.6} aria-hidden="true" />
-              </button>
+                onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
+                onOpenPresetsLauncher={() => setDeskLauncherOpen(true)}
+                onOpenReviewPanel={collabDesk.openReviewPanel}
+                onOpenConsultHistory={collabDesk.openConsultHistory}
+                onExitDesk={collabDesk.requestExitDesk}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -5454,7 +5384,20 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           );
         })()}
         {collabDesk.barNode}
-        {peerCoord.stripNode}
+        <UndeliveredMessagesBanner
+          records={peerCoord.undeliveredMails}
+          onDismiss={peerCoord.dismissUndeliveredMail}
+        />
+        <WorkspaceFlowStrip
+          cwd={resolvedProjectRoot}
+          turnCount={sessionByTab[focusedId]?.conv?.length ?? 0}
+          recoveryRun={focusedRecoveryRun}
+          focusedAgent={focusedWriterAgent}
+          onOpenSignoff={() => openRightModule("research")}
+          onOpenDesk={() => setDeskLauncherOpen(true)}
+          onOpenTasks={() => openTasksPanel({ filter: "tasks" })}
+          onPrefillPrompt={(text) => prefillToTab(focusedId, text)}
+        />
         <div
           ref={splitAreaRef}
           className={`min-h-0 flex-1${splitActive ? " flex" : ""}`}
@@ -5655,6 +5598,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         // 藏着的标签（没在看、也不在阅读区右栏）：记录照常刷新，不重画，露出来那一下再画
                         frozen={!tabVisible && !inReader}
                         tabId={t.id}
+                        reuseKey={t.reuseKey ?? null}
                         sessionId={statuses[t.id]?.sessionId ?? sessionByTab[t.id]?.sessionId ?? t.resumeSessionId ?? null}
                         sessionFile={sessionByTab[t.id]?.file ?? null}
                         asideSlot={
@@ -5673,9 +5617,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         }
                         asideAskRequest={chatAsideAskByTab[t.id] ?? null}
                         onAsideRequestOpen={() => openRightModule("aside")}
-                        onAsideRequestClose={closeRightPanel}
+                        onAsideRequestClose={() => { if (asideReturnToFilesRef.current && preview) { asideReturnToFilesRef.current = false; openRightModule("files"); } else closeRightPanel(); }}
                         onAsideStateChange={(summary) => reportChatAsideState(t.id, summary)}
                         onAsidePromoteToMain={(payload) => promoteAsideToMain(t.id, payload)}
+                        onAsideJumpToSource={(src) => { if (src.filePath) { asideReturnToFilesRef.current = false; openPreview(src.filePath, src.label, previewRoot(src.filePath, activeCwd, IS_WINDOWS)); openRightModule("files"); } }}
                         compareSlot={!inReader && !splitActive ? (chatCompareSlots[t.id] ?? null) : null}
                         onCompareRequestOpen={!inReader && !splitActive ? () => openRightModule("compare") : undefined}
                         onCompareCountChange={(n) => reportChatCompareCount(t.id, n)}
@@ -5734,6 +5679,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         relay={sessionByTab[t.id]?.relay ?? null}
                         onRelayPick={(target) => tabActionsRef.current.get(t.id)?.pickRelay(target)}
                         onRelayLoad={() => tabActionsRef.current.get(t.id)?.loadRelayOptions()}
+                        onRelayConfirm={(msg, handoff) => tabActionsRef.current.get(t.id)?.confirmRelay(msg, handoff) ?? Promise.resolve({ error: "终端尚未准备好" })}
                         recordPending={Boolean(t.resumeSessionId && !t.customRuntimeId && !sessionByTab[t.id])}
                         onRestore={() => tabActionsRef.current.get(t.id)?.restoreHere()}
                         cutOffAtQuit={!!t.cutOff}
@@ -5750,7 +5696,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             setTabs((prev) =>
                               prev.map((x) => (x.id === t.id ? { ...x, effort: lv || null } : x)),
                             ),
-                          permission: (perm, mode) =>
+                          permission: async (perm, mode, chosen) => {
+                            if (collabDesk.memberPaneIds.includes(t.id)
+                              && !await collabDesk.adjudicatePaneTierChange(t.id, chosen ?? (perm === "discuss" ? "discuss" : mode ?? "ask"))) {
+                              return false;
+                            }
                             setTabs((prev) =>
                               prev.map((x) =>
                                 x.id === t.id
@@ -5762,7 +5712,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                     }
                                   : x,
                               ),
-                            ),
+                            );
+                            return true;
+                          },
                           // 「最近用过」的搭配：Agent / 连接 / 模型写进标签的启动栏，思考档是标签级的本次选择
                           combo: (c) => {
                             tabActionsRef.current.get(t.id)?.applyLaunchCombo(c);
@@ -5774,7 +5726,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         onAnswerTrust={(accept) => {
                           tabActionsRef.current.get(t.id)?.answerTrust(accept);
                         }}
-                        onInterrupt={() => chatInterrupt(t.id)}
+                        onInterrupt={() =>
+                          collabDesk.memberPaneIds.includes(t.id)
+                            ? collabDesk.interruptPane(t.id)
+                            : chatInterrupt(t.id)
+                        }
                         onSendNow={(keys) => tabActionsRef.current.get(t.id)?.writePty(keys)}
                         acpQueue={sessionByTab[t.id]?.acpQueue ?? null}
                         checkpoints={sessionByTab[t.id]?.checkpoints ?? null}
@@ -5874,9 +5830,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             0,
                           )
                         }
-                        onInlinePermission={(tier) =>
-                          tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier)
-                        }
+                        onInlinePermission={async (tier, adjudicated) => {
+                          if (!adjudicated && collabDesk.memberPaneIds.includes(t.id)
+                            && !await collabDesk.adjudicatePaneTierChange(t.id, tier)) return false;
+                          return (await tabActionsRef.current.get(t.id)?.switchPermissionInSession(tier)) ?? false;
+                        }}
                         onAnswerMenu={(i, opts) => {
                           tabActionsRef.current.get(t.id)?.answerMenu(i, opts);
                         }}
@@ -6197,32 +6155,22 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     alignRight
                     onClose={() => setPreviewMoreMenu(null)}
                     items={[
+                      { label: "在新窗口打开", icon: AppWindow, onSelect: () => void popOutPreviewToWindow() },
+                      ...(focusedId ? [{ label: "加入本次对话", icon: MessagesSquare, onSelect: () => attachFilesToActiveChat([preview.path]) }] : []),
                       {
-                        label: "在新窗口打开",
-                        icon: AppWindow,
-                        onSelect: () => void popOutPreviewToWindow(),
+                        label: "另存为…",
+                        icon: Download,
+                        onSelect: () => setPreviewSaveAsReq({
+                          srcPath: preview.path,
+                          suggestedName: basename(preview.path) || "copy.md",
+                          defaultDir: pathWithinDialect(preview.path, activeCwd, IS_WINDOWS) ? (parentDir(preview.path) ?? activeCwd) : activeCwd,
+                          textOverride: null,
+                        }),
                       },
-                      {
-                        label: rightExpanded ? "退出右栏铺满" : "右栏铺满",
-                        icon: rightExpanded ? Minimize2 : Maximize2,
-                        onSelect: toggleRightExpanded,
-                      },
-                      {
-                        label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本",
-                        icon: History,
-                        onSelect: () => void togglePreviewVersions(),
-                      },
+                      { label: rightExpanded ? "退出右栏铺满" : "右栏铺满", icon: rightExpanded ? Minimize2 : Maximize2, onSelect: toggleRightExpanded },
+                      { label: previewVersionsPath === preview.path ? "返回文件预览" : "文件版本", icon: History, onSelect: () => void togglePreviewVersions() },
                       ...(/\.pdf$/i.test(preview.path) || previewNotePaired
-                        ? [
-                            {
-                              label: "沉浸阅读",
-                              icon: BookOpen,
-                              onSelect: () =>
-                                void (/\.pdf$/i.test(preview.path)
-                                  ? openReaderForPdf(preview.path)
-                                  : openReaderForNote(preview.path)),
-                            },
-                          ]
+                        ? [{ label: "沉浸阅读", icon: BookOpen, onSelect: () => void (/\.pdf$/i.test(preview.path) ? openReaderForPdf(preview.path) : openReaderForNote(preview.path)) }]
                         : []),
                       { separator: true },
                       {
@@ -6399,6 +6347,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 cwdHint={previewEffectiveRoot}
                                 maxFitMultiplier={1.5}
                                 onAskAi={askAiFromPdf}
+                                onAskAside={focusedId && focusedSurfaceMode === "chat" ? (txt, pg, fn, fp) => void seedSideChatFromPdf(focusedId, txt, pg, fn, fp) : undefined}
                                 chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                                 onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
                                 onOrganize={organizePdfExcerpt}
@@ -6500,6 +6449,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 }
                                 onDirtyChange={setPreviewDirty}
                                 onDiscuss={discussMdExcerpt}
+                                onParagraphReview={reviewPathInProject ? seedParagraphReview : undefined}
                                 chatAnnotationScope={focusedId && focusedSurfaceMode === "chat" ? focusedId : null}
                                 onEditImageInChat={focusedId ? editPreviewImageInChat : undefined}
                                 onOpenReader={
@@ -6553,6 +6503,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                       onRootChange={closePreviewForRootChange}
                       onRootNavigated={setTreeRoot}
                       onPathMutated={handleTreePathMutated}
+                      onAttachToChat={focusedId ? attachFilesToActiveChat : null}
+                      saveAsRequest={previewSaveAsReq}
+                      onClearSaveAsRequest={() => setPreviewSaveAsReq(null)}
                       onRecoverDirectory={() => tabActionsRef.current.get(focusedId)?.chooseCwd()}
                       onOpenReader={(path) =>
                         void (/\.pdf$/i.test(path) ? openReaderForPdf(path) : openReaderForNote(path))
@@ -6616,7 +6569,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               for (const pid of visiblePaneIds) {
                 const pCwd = statuses[pid]?.cwd ?? tabs.find((x) => x.id === pid)?.initialCwd;
                 if (pCwd && pathWithin(pCwd, wtPath)) {
-                  if (splitActive) closePaneAt(pid);
+                  if (collabDesk.memberPaneIds.includes(pid)) collabDesk.removeMember(pid);
                   setTabs((prev) => prev.map((x) => (x.id === pid ? { ...x, initialCwd: repoPath } : x)));
                 }
               }
@@ -6741,6 +6694,40 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           )}
         </div>
 
+        {/* 项目概览模块（T18 / R28：目标、阶段、同源资料数、最近决定、需重核成果、定时与人工事项） */}
+        <div hidden={rightActive !== "overview"} className={rightActive === "overview" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+          {resolvedProjectRoot ? (
+            <ProjectOverviewPane
+              key={`overview-${pathKey(resolvedProjectRoot, IS_WINDOWS)}`}
+              projectRoot={resolvedProjectRoot}
+              active={rightOpen && rightActive === "overview" && visible}
+              onOpenFile={({ path: absPath, root, line, fromOverview }) => {
+                if (fromOverview) fileOpenedFromOverviewRef.current = true;
+                openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line);
+              }}
+              onOpenResearchChecklist={() => openRightModule("research")}
+            />
+          ) : (
+            <div className="m-auto px-4 text-center text-xs text-l3">打开任一项目后即可在此查看项目概览。</div>
+          )}
+        </div>
+
+        {/* 科研唯一签字台与任务清单模块（M1b） */}
+        <div hidden={rightActive !== "research"} className={rightActive === "research" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+          {resolvedProjectRoot && <RightPaneResearchSignoff
+            key={pathKey(resolvedProjectRoot, IS_WINDOWS)}
+            projectRoot={resolvedProjectRoot}
+            active={rightActive === "research" && visible}
+            activeCwd={activeCwd}
+            checkpoints={focusedSessionLink?.checkpoints}
+            asideCarryNotes={asideSignoffNotes}
+            onClearAsideCarryNote={(idx) => setAsideSignoffNotes((prev) => prev.filter((_, i) => i !== idx))}
+            onInsertReworkToChat={focusedId ? (text) => conversationInsert(focusedId, text, { send: false }) : undefined}
+            onPrefillPrompt={(text) => prefillToTab(focusedId, text)} onOpenDesk={() => setDeskLauncherOpen(true)}
+            onOpenWideReview={(path) => { setReviewAction(null); setReviewReturn(null); setReviewPath(path); setReviewRunId(null); }}
+          />}
+        </div>
+
         {/* 后台任务与本地端口模块 */}
         {rightActive === "tasks" && (
           <RightPaneTasks
@@ -6748,9 +6735,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             sessionTasks={sessionWork.backgroundTasks}
             runs={bgRuns}
             ports={sortedBgPorts}
+            runsState={bgRunsState}
+            portsState={bgPortsState}
             loading={bgTasksLoading}
             error={bgTasksError}
             focusRequest={tasksFocus}
+            cwd={resolvedProjectRoot} focusedAgent={focusedWriterAgent} recoveryRun={focusedRecoveryRun}
+            onPrefillPrompt={(text) => prefillToTab(focusedId, text)} onOpenSignoff={() => openRightModule("research")}
             onRefresh={() => void refreshBackgroundTasks({ showSpinner: true })}
             onOpenPreviewUrl={openPreviewUrl}
           />
@@ -6882,6 +6873,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             spotCheck={reader.spotCheck ?? null}
             onSpotSend={sendSpotCheck}
             onSpotAllClear={clearSpotCheck}
+            onAskAside={readerTabId ? (txt, pg, fn, fp) => void seedSideChatFromPdf(readerTabId, txt, pg, fn, fp) : undefined}
           />
         </Suspense>
       )}

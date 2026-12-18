@@ -2107,7 +2107,19 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                     let _ = rq.respond(reply_err(400, &e));
                 }
                 Err(_) => {
-                    let _ = rq.respond(reply_err(504, "等待桌面执行派活超时，请确认 Mesa 主窗口处于运行状态"));
+                    let op_hint = crate::project_assistant::mark_claim_timeout_for_project(
+                        &p.path,
+                        turn_at,
+                        "等待桌面派活回执超时，操作已记为待核对，未自动重发",
+                    )
+                    .map(|op| format!("（操作号 {op}）"))
+                    .unwrap_or_default();
+                    let _ = rq.respond(reply_err(
+                        504,
+                        &format!(
+                            "等待桌面执行派活超时{op_hint}，已记为待核对且不会自动重发，请先核对任务是否已在桌面启动"
+                        ),
+                    ));
                 }
             }
         }

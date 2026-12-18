@@ -32,6 +32,7 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { safeListen } from "../safe-listen";
 import ConsultView from "../components/ConsultView";
+import { navigateToProjectDestination } from "../project-route";
 import ConsultListSection from "../components/ConsultListSection";
 import type { ConsultEvent, ConsultListItem } from "../consult";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
@@ -259,7 +260,6 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
   const taskCards = useAppStore((s) => s.taskCards);
   const loadTaskCards = useAppStore((s) => s.loadTaskCards);
   const assignSessionTask = useAppStore((s) => s.assignSessionTask);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
   // 「移到卡片…」子面板：依附会话 ⋯ 菜单，仅项目筛选下可进（此时才知道 project_root）
   const [taskPickerFor, setTaskPickerFor] = useState<SessionMetaDto | null>(
     null,
@@ -2857,14 +2857,17 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectProjectReq(s.projectPath);
-                          setPage("workspaces");
+                          void navigateToProjectDestination({
+                            projectRoot: s.projectPath,
+                            focus: s.stepName ? "step" : "overview",
+                            stepName: s.stepName ?? null,
+                          });
                         }}
                         className="max-w-28 truncate rounded-sm bg-inset px-1 py-px text-l2 hover:text-l1"
                         title={
                           (s.stepName
                             ? `研究步骤：${s.stepName}（工作区：${s.workspace}）`
-                            : `工作区：${s.workspace}`) + "\n点击回项目页"
+                            : `工作区：${s.workspace}`) + "\n点击进入主对话与右侧清单"
                         }
                       >
                         ⎇ {s.stepName ?? s.workspace}
@@ -2874,11 +2877,13 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                       <button
                         type="button"
                         className="max-w-28 shrink-0 truncate rounded-sm bg-inset px-1 py-px text-l2 hover:text-l1"
-                        title={`目标：${s.taskName}（点击回项目页）`}
+                        title={`目标：${s.taskName}（点击查看项目与目标）`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          setSelectProjectReq(s.projectPath);
-                          setPage("workspaces");
+                          void navigateToProjectDestination({
+                            projectRoot: s.projectPath,
+                            focus: "goal",
+                          });
                         }}
                       >
                         ▤ {s.taskName}
@@ -3107,10 +3112,12 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     <button
                       type="button"
                       className="max-w-40 shrink-0 truncate rounded-sm font-medium text-l2 hover:text-l1 hover:underline"
-                      title={`${selected.projectPath}\n点击回项目页`}
+                      title={`${selected.projectPath}\n点击进入项目主对话`}
                       onClick={() => {
-                        setSelectProjectReq(selected.projectPath);
-                        setPage("workspaces");
+                        void navigateToProjectDestination({
+                          projectRoot: selected.projectPath,
+                          focus: "main",
+                        });
                       }}
                     >
                       {label}
@@ -3150,38 +3157,16 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                   <button
                     type="button"
                     className="shrink-0 rounded-sm bg-cta-pill px-1.5 py-0.5 text-cta-pill-text transition-colors hover:brightness-110"
-                    title={`回到「${selected.stepName}」的负责人私聊页`}
+                    title={`在主对话查看「${selected.stepName}」任务书与清单`}
                     onClick={() => {
-                      const root = selected.projectPath;
-                      const stepName = selected.stepName;
-                      const wsName = selected.workspace;
-                      void invoke<{ config: { steps: { name: string; workspaceName: string }[] } }>(
-                        "read_project_config",
-                        { path: root },
-                      )
-                        .then((read) => {
-                          const idx = read.config.steps.findIndex(
-                            (st) =>
-                              st.name === stepName ||
-                              (wsName && st.workspaceName === wsName),
-                          );
-                          const st = useAppStore.getState();
-                          st.setProjectSurfaceReq("group");
-                          if (idx >= 0) {
-                            st.setOwnerDmReq({ projectRoot: root, stepIndex: idx, nonce: Date.now() });
-                          }
-                          st.setSelectProjectReq(root);
-                          st.setPage("workspaces");
-                        })
-                        .catch(() => {
-                          const st = useAppStore.getState();
-                          st.setProjectSurfaceReq("group");
-                          st.setSelectProjectReq(root);
-                          st.setPage("workspaces");
-                        });
+                      void navigateToProjectDestination({
+                        projectRoot: selected.projectPath,
+                        focus: "step",
+                        stepName: selected.stepName ?? selected.workspace ?? null,
+                      });
                     }}
                   >
-                    去负责人页
+                    查看步骤与任务书
                   </button>
                 )}
                 {selected.forkedFrom && (

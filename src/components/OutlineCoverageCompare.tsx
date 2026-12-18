@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { CoverageRowCheck } from "../outline-check";
+import OutlineQuestionMatrixPanel from "./OutlineQuestionMatrixPanel";
+import type { ComponentProps } from "react";
 
 /** 核验清单里的「覆盖检查对照」：大纲「覆盖检查」AI 写的篇数与 Mesa 按笔记状态数的并排（综述回路三期）。
  *  2026-11-11 用户：整张表压在大纲上面挡着看稿——挪进核验清单，默认一行；展开先只列对不上的节，要看全部再点。
@@ -8,17 +10,18 @@ export default function OutlineCoverageCompare({
   rows,
   onJump,
   compact = false,
+  matrix,
 }: {
   rows: readonly CoverageRowCheck[];
   /** 放在窄侧栏里：只留节和两列篇数，年份与 AI 的判断进悬停 */
   compact?: boolean;
   /** 跳到大纲里这一节（传节名，如「5.3 器件出口…」） */
   onJump?: (label: string) => void;
+  matrix: ComponentProps<typeof OutlineQuestionMatrixPanel>;
 }) {
   const off = rows.filter((r) => r.mismatch);
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
-  if (rows.length === 0) return null;
   const shown = all || off.length === 0 ? rows : off;
   const cell = (ai: number | null, mesa: number | undefined) => {
     const differ = mesa !== undefined && ai !== null && ai !== mesa;
@@ -31,7 +34,9 @@ export default function OutlineCoverageCompare({
     );
   };
   return (
-    <section aria-label="覆盖检查对照" className="mb-1.5 text-micro">
+    <>
+    <OutlineQuestionMatrixPanel {...matrix} />
+    {rows.length > 0 && <section aria-label="覆盖检查对照" className="mb-1.5 text-micro">
       <button
         type="button"
         aria-expanded={open}
@@ -101,6 +106,7 @@ export default function OutlineCoverageCompare({
           )}
         </>
       )}
-    </section>
+    </section>}
+    </>
   );
 }

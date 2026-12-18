@@ -10,7 +10,12 @@ import {
   Terminal as TerminalIcon,
   XCircle,
 } from "lucide-react";
-import { AGENTS, type PortInfoDto, type RunDto } from "../types";
+import { AGENTS, type PortInfoDto, type ProjectDto, type RunDto } from "../types";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
+import { useAppStore } from "../store";
+import { resolveProjectEntryRoute } from "../workspace-flow";
+import HostJobsPanel from "./HostJobsPanel";
 import {
   previewUrlForPort,
   sortPreviewPorts,
@@ -20,6 +25,12 @@ import {
 } from "../right-pane";
 import { confirmDialog } from "./ConfirmDialog";
 import { InlineNotice } from "./PageFrame";
+import {
+  canShowBackgroundEmptyState,
+  formatLastSuccessTime,
+  summarizeBackgroundTasksError,
+  type SourceQuerySnapshot,
+} from "../background-tasks-state";
 
 export type RightPaneTaskFilter = "all" | "subagents" | "tasks" | "ports";
 
@@ -61,9 +72,16 @@ export default function RightPaneTasks({
   sessionTasks = [],
   runs,
   ports,
+  runsState = null,
+  portsState = null,
   loading,
   error,
   focusRequest = null,
+  cwd = null,
+  focusedAgent = null,
+  recoveryRun,
+  onPrefillPrompt,
+  onOpenSignoff,
   onRefresh,
   onOpenPreviewUrl,
 }: {
@@ -71,9 +89,16 @@ export default function RightPaneTasks({
   sessionTasks?: readonly SessionBackgroundTaskItem[];
   runs: readonly RunDto[];
   ports: readonly PortInfoDto[];
+  runsState?: SourceQuerySnapshot<RunDto> | null;
+  portsState?: SourceQuerySnapshot<PortInfoDto> | null;
   loading: boolean;
   error: string | null;
   focusRequest?: RightPaneTasksFocus | null;
+  cwd?: string | null;
+  focusedAgent?: { agentId: string; shellEnabled: boolean } | null;
+  recoveryRun?: { runId: string; agentId: string; profileId: string | null };
+  onPrefillPrompt?: (text: string) => void;
+  onOpenSignoff?: () => void;
   onRefresh: () => void;
   onOpenPreviewUrl: (url: string) => void;
 }) {
@@ -81,6 +106,31 @@ export default function RightPaneTasks({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+  const [researchProject, setResearchProject] = useState<ProjectDto | null>(null);
+  const projectsVersion = useAppStore((s) => s.projectsVersion);
+
+  useEffect(() => {
+    let alive = true;
+    if (!cwd) {
+      setResearchProject(null);
+      return;
+    }
+    void invoke<ProjectDto[]>("list_projects")
+      .then((list) => {
+        if (!alive) return;
+        const safe = Array.isArray(list) ? list : [];
+        const hit = safe.find((p) => samePath(p.path, cwd, IS_WINDOWS)) ?? null;
+        setResearchProject(
+          hit && resolveProjectEntryRoute(hit).workKind === "research" ? hit : null,
+        );
+      })
+      .catch(() => {
+        if (alive) setResearchProject(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cwd, projectsVersion]);
 
   useEffect(() => {
     if (!focusRequest) return;
@@ -155,11 +205,35 @@ export default function RightPaneTasks({
     ["ports", `端口${sortedPorts.length > 0 ? ` (${sortedPorts.length})` : ""}`],
   ];
 
-  const isEmpty =
-    visibleSubagents.length === 0 &&
-    visibleSessionTasks.length === 0 &&
-    visiblePorts.length === 0 &&
-    visibleRuns.length === 0;
+  const showHostJobsSection = Boolean(researchProject && showTasks);
+
+  const hasVisibleItems =
+    showHostJobsSection ||
+    visibleSubagents.length > 0 ||
+    visibleSessionTasks.length > 0 ||
+    visiblePorts.length > 0 ||
+    visibleRuns.length > 0;
+  const scopedQueryError =
+    runsState && portsState
+      ? summarizeBackgroundTasksError(runsState, portsState, filter)
+      : error;
+  const displayError = actionErr ?? scopedQueryError;
+  const showEmpty = canShowBackgroundEmptyState({
+    filter,
+    hasVisibleItems,
+    loading,
+    runs: runsState,
+    ports: portsState,
+    fallbackError: displayError,
+  });
+  const portsStaleLabel =
+    portsState?.error && portsState.lastSuccessAt
+      ? `上次成功 ${formatLastSuccessTime(portsState.lastSuccessAt)} · 已过期`
+      : null;
+  const runsStaleLabel =
+    runsState?.error && runsState.lastSuccessAt
+      ? `上次成功 ${formatLastSuccessTime(runsState.lastSuccessAt)} · 已过期`
+      : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-canvas">
@@ -194,9 +268,34 @@ export default function RightPaneTasks({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-3 py-3">
-        {(error || actionErr) && <InlineNotice tone="err">{actionErr ?? error}</InlineNotice>}
+        {displayError && (
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <InlineNotice tone="err">{displayError}</InlineNotice>
+            </div>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="mt-0.5 inline-flex h-7 shrink-0 items-center rounded-md border border-hairline bg-inset px-2.5 text-micro font-medium text-l2 transition-colors hover:border-field hover:bg-raised hover:text-l1 disabled:opacity-45"
+            >
+              重试
+            </button>
+          </div>
+        )}
 
-        {isEmpty && !error && (
+        {showHostJobsSection && researchProject && (
+          <HostJobsPanel
+            projectRoot={researchProject.path}
+            focusedAgent={focusedAgent}
+            recoveryRun={recoveryRun}
+            onPrefillPrompt={onPrefillPrompt}
+            onOpenSignoff={onOpenSignoff}
+            showRecoveryTickets
+          />
+        )}
+
+        {showEmpty && (
           <div className="m-auto max-w-[16rem] py-8 text-center">
             <p className="text-xs text-l3">当前没有运行中的子 Agent、后台任务或本地端口</p>
             <p className="mt-1 text-micro text-l4">悬停顶部「后台任务」标签点 × 即可随时关掉</p>
@@ -345,7 +444,7 @@ export default function RightPaneTasks({
         {visiblePorts.length > 0 && (
           <div>
             <div className="mb-1.5 flex items-center justify-between px-1 text-micro text-l4">
-              <span>本地监听端口</span>
+              <span>本地监听端口{portsStaleLabel ? `（${portsStaleLabel}）` : ""}</span>
               <span className="tabular-nums">{visiblePorts.length}</span>
             </div>
             <div className="ccode-well flex flex-col gap-0.5 rounded-xl border border-hairline p-1">
@@ -396,7 +495,7 @@ export default function RightPaneTasks({
         {visibleRuns.length > 0 && (
           <div>
             <div className="mb-1.5 flex items-center justify-between px-1 text-micro text-l4">
-              <span>无头后台运行</span>
+              <span>无头后台运行{runsStaleLabel ? `（${runsStaleLabel}）` : ""}</span>
               <span className="tabular-nums">{visibleRuns.length}</span>
             </div>
             <div className="ccode-well flex flex-col gap-0.5 rounded-xl border border-hairline p-1">

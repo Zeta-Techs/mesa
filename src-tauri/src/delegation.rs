@@ -728,33 +728,7 @@ pub(crate) fn compute_promotions(root: &Path, cfg: &DelegationConfigDto) -> Vec<
     out
 }
 
-pub(crate) fn record_clean_approval_at(
-    root: &Path,
-    order_kind: &str,
-    thread_id: &str,
-) -> Result<DelegationConfigDto, String> {
-    if !OPT_IN_DELEGABLE.contains(&order_kind) {
-        return Ok(read_delegation_at(root));
-    }
-    let mut cfg = read_delegation_at(root);
-    let entry = cfg.clean_approvals.entry(order_kind.to_string()).or_default();
-    if !entry.iter().any(|id| id == thread_id) {
-        entry.push(thread_id.to_string());
-        if entry.len() > CLEAN_APPROVAL_PROMOTION_THRESHOLD {
-            let drain = entry.len() - CLEAN_APPROVAL_PROMOTION_THRESHOLD;
-            entry.drain(0..drain);
-        }
-    }
-    write_delegation_at(root, cfg)
-}
 
-pub(crate) fn reset_clean_approvals_at(root: &Path, order_kind: &str) -> Result<(), String> {
-    let mut cfg = read_delegation_at(root);
-    if !cfg.configured || cfg.clean_approvals.remove(order_kind).is_none() {
-        return Ok(());
-    }
-    write_delegation_at(root, cfg).map(|_| ())
-}
 
 // ===== 统一收单与分派（负责人 outbox + 项目助手 delegate 共用） =====
 
@@ -800,40 +774,6 @@ fn default_chain_between(
         })
         .map(|s| s.name.clone())
         .collect()
-}
-
-pub(crate) fn submit_delegated_order_at(
-    root: &Path,
-    origin: &str,
-    from_step: &str,
-    sender_idx: Option<usize>,
-    to_query: &str,
-    topics: Vec<String>,
-    reason: String,
-    clues: String,
-    scale: Option<u32>,
-    reads: Vec<String>,
-    workspaces: &[WorkspaceDto],
-    provides: &HashMap<String, Vec<String>>,
-    global_active_override: Option<usize>,
-) -> Result<Result<ReworkDto, PendingOrderDto>, String> {
-    submit_delegated_order_with_contract_at(
-        root,
-        origin,
-        from_step,
-        sender_idx,
-        to_query,
-        topics,
-        reason,
-        clues,
-        scale,
-        reads,
-        Vec::new(),
-        None,
-        workspaces,
-        provides,
-        global_active_override,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -914,6 +854,7 @@ pub(crate) fn submit_delegated_order_with_contract_at(
                     origin: Some(origin.to_string()),
                     requested_by: Some(from_step.to_string()),
                     auto: true,
+                    anchor_saved_at: None,
                 },
             )?;
             let source = if origin == "assistant" {
@@ -1432,157 +1373,8 @@ pub async fn delegation_toggle_paused(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub async fn delegation_collect_outbox(
-    project_root: String,
-) -> Result<CollectOutboxResultDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root_str = expand_tilde(project_root.trim());
-        let root = PathBuf::from(&root_str);
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        let workspaces = list_workspaces_sync().unwrap_or_default();
-        let provides: HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
-            .into_iter()
-            .filter(|s| !s.provides.is_empty())
-            .map(|s| (s.name, s.provides))
-            .collect();
-        Ok(collect_outbox_reworks_at(&root, &workspaces, &provides, None))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
 
-#[tauri::command]
-pub async fn delegation_resolve_pending(
-    project_root: String,
-    order_id: String,
-    approve: bool,
-) -> Result<PendingOrderDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        let lock_path = root.join(DELEGATION_LOCK_REL);
-        if let Some(p) = lock_path.parent() {
-            let _ = fs::create_dir_all(p);
-        }
-        let _lock = crate::storage::lock_at(&lock_path)?;
-        let orders = read_pending_orders_at(&root);
-        let mut target = orders
-            .into_iter()
-            .find(|o| o.id == order_id && o.status == "pending")
-            .ok_or_else(|| "这条待批单已处理或不存在".to_string())?;
 
-        if approve {
-            let rework = create_rework_at(
-                &root,
-                ReworkDraft {
-                    from_step: target.from_step.clone(),
-                    to_step: target.to_step.clone(),
-                    to_workspace_id: target.to_workspace_id.clone(),
-                    to_workspace_name: target.to_workspace_name.clone(),
-                    topics: target.topics.clone(),
-                    reason: target.reason.clone(),
-                    clues: append_contract_to_detail(
-                        &target.clues,
-                        &target.scope,
-                        target.verify.as_deref(),
-                    ),
-                    scale: target.scale,
-                    chain: target.chain.clone(),
-                    reads: target.reads.clone(),
-                    origin: Some(target.origin.clone()),
-                    requested_by: Some(target.from_step.clone()),
-                    auto: false,
-                },
-            )?;
-            let cfg_proj = read_config_at(&root).config;
-            if let Some(step) = cfg_proj
-                .steps
-                .iter()
-                .find(|s| s.name == target.to_step || s.workspace_name == target.to_workspace_name)
-            {
-                let detail_with_contract = append_contract_to_detail(
-                    &target.reason,
-                    &target.scope,
-                    target.verify.as_deref(),
-                );
-                let _ = add_inbox_item_at(
-                    &root,
-                    OwnerInboxAddInput {
-                        step_key: step_key_for(step),
-                        step_name: step.name.clone(),
-                        source: format!("owner:{}", target.from_step),
-                        kind: "rework".into(),
-                        thread_id: Some(format!("rework:{}", rework.id)),
-                        summary: format!(
-                            "{}（你已批准）：{}",
-                            order_kind_label(&target.order_kind),
-                            target.topics.join("；")
-                        ),
-                        detail: Some(detail_with_contract),
-                        dedupe_key: Some(format!("rework:{}", rework.id)),
-                    },
-                );
-            }
-            let root_str = root.to_string_lossy().into_owned();
-            let _ = crate::agent_dispatch::record_completed_dispatch_run_ledger(
-                crate::agent_dispatch::DispatchChannel::Rework,
-                Some(&root_str),
-                &rework.id,
-                &target.from_step,
-                &target.to_step,
-                "owner-inbox",
-                &root_str,
-                "write_tree",
-                "用户已批准项目群委派单并入负责人待办箱",
-            );
-            target.status = "approved".into();
-            target.resolved_at = Some(now_iso());
-            append_pending_order(&root, &target)?;
-            drop(_lock);
-            let _ = record_clean_approval_at(&root, &target.order_kind, &format!("rework:{}", rework.id));
-        } else {
-            target.status = "dismissed".into();
-            target.resolved_at = Some(now_iso());
-            append_pending_order(&root, &target)?;
-            drop(_lock);
-            // 驳回打断「连续原样批准」：清掉这一类已记的批准
-            let _ = reset_clean_approvals_at(&root, &target.order_kind);
-        }
-        Ok(target)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn delegation_resolve_promotion(
-    project_root: String,
-    order_kind: String,
-    accept: bool,
-) -> Result<DelegationConfigDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        let mut cfg = read_delegation_at(&root);
-        if accept && OPT_IN_DELEGABLE.contains(&order_kind.as_str()) {
-            if !cfg.auto_allowed.iter().any(|k| k == &order_kind) {
-                cfg.auto_allowed.push(order_kind.clone());
-            }
-        } else if !cfg.dismissed_promotions.iter().any(|k| k == &order_kind) {
-            cfg.dismissed_promotions.push(order_kind);
-        }
-        write_delegation_at(&root, cfg)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
 
 #[cfg(test)]
 mod tests {
@@ -1784,7 +1576,7 @@ mod tests {
     }
 
     fn submit_auto(root: &Path, from: &str, sender_idx: Option<usize>, to: &str) -> Result<ReworkDto, PendingOrderDto> {
-        submit_delegated_order_at(
+        submit_delegated_order_with_contract_at(
             root,
             if sender_idx.is_some() { "owner" } else { "assistant" },
             from,
@@ -1795,6 +1587,8 @@ mod tests {
             String::new(),
             None,
             Vec::new(),
+            Vec::new(),
+            None,
             &[ws_for(root, "lit-search", &root.join("wt-search"))],
             &HashMap::new(),
             Some(0),
@@ -1862,46 +1656,4 @@ mod tests {
         assert!(!is_local_today("不是时间"));
     }
 
-    #[test]
-    fn promotion_after_three_clean_approvals_and_k4_quota_guard() {
-        let d = tmp_dir("promo");
-        let root = d.path();
-        write_config_at(
-            root,
-            &ProjectConfigDto { work_mode: "research".into(), steps: review_steps(), ..Default::default() },
-        )
-        .unwrap();
-        write_delegation_at(root, recommended_delegation_config()).unwrap();
-
-        let approve_outline = |root: &Path| {
-            let rw = create_rework_at(
-                root,
-                ReworkDraft {
-                    from_step: "综述初稿".into(),
-                    to_step: "综述大纲".into(),
-                    to_workspace_id: "ws-outline".into(),
-                    to_workspace_name: "outline".into(),
-                    topics: vec!["补 4.3 小节".into()],
-                    reason: "论证缺一环".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            record_clean_approval_at(root, "revise_outline", &format!("rework:{}", rw.id)).unwrap();
-        };
-        for _ in 0..3 {
-            approve_outline(root);
-        }
-        // 批准了但还没交差：不出卡
-        assert!(compute_promotions(root, &read_delegation_at(root)).is_empty());
-        // 大纲交差（保存进项目、中间没被退回重开）：出卡
-        save_step(root, "outline");
-        let cfg = read_delegation_at(root);
-        let promos = compute_promotions(root, &cfg);
-        assert_eq!(promos.len(), 1);
-        assert_eq!(promos[0].order_kind, "revise_outline");
-        // 驳回同类单打断「连续」：清零
-        reset_clean_approvals_at(root, "revise_outline").unwrap();
-        assert!(compute_promotions(root, &read_delegation_at(root)).is_empty());
-    }
 }

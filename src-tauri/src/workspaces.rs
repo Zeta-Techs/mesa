@@ -1547,8 +1547,9 @@ pub struct WsHealthDto {
     pub conflict_files: Vec<String>,
     /// 主仓库未停在基准分支（本地合并前置条件之一；原为 merge 时才校验，前置到健康度）
     pub main_off_base: bool,
-    /// 主仓库有未提交改动（本地合并会被拒）
+    /// 主仓库有未提交改动
     pub main_dirty: bool,
+    pub trial_merge_eligible: bool,
     /// 冲突现场已落后基准（MERGE_HEAD ≠ 基准分支 tip）：继续按旧两侧选边是解过期冲突，
     /// 收件箱据此提示「需重新同步」（评审层 unmerged_with_base 的同口径前置）
     pub stale_base: bool,
@@ -1825,6 +1826,21 @@ pub(crate) fn health_impl(conn: &Connection, id: &str) -> Result<WsHealthDto, St
     let (stale_lock, main_unfinished) = main_state?;
     let main_off_base = main_branch.as_deref().is_some_and(|cur| cur != w.base_branch);
     let main_branch = main_branch.unwrap_or_default();
+    let otherwise_ready = ahead > 0 && !uncommitted && conflict == Some(false)
+        && !main_off_base && !gitdir_detached && !stale_lock && main_unfinished.is_none()
+        && unfinished_operation(&wt).is_none();
+    let trial_merge_eligible = main_dirty && otherwise_ready && worktree_head.as_ref().is_some_and(|tip| {
+        let paths = delivery_paths(&wt, &repo);
+        let tracked = tracked_delivery_paths(&wt);
+        let busy = crate::runs::has_active_writable_run_in(&w.repo_path).unwrap_or(true);
+        match (paths, tracked) {
+            (Ok(paths), Ok(tracked)) => {
+                let copy_paths: Vec<_> = paths.into_iter().filter(|p| !tracked.contains(p)).collect();
+                trial_merge::dirty_merge_eligible(&repo, &w.base_branch, tip, &copy_paths, busy)
+            }
+            _ => false,
+        }
+    });
     Ok(WsHealthDto {
         uncommitted,
         ahead,
@@ -1834,14 +1850,8 @@ pub(crate) fn health_impl(conn: &Connection, id: &str) -> Result<WsHealthDto, St
         main_off_base,
         main_dirty,
         stale_base,
-        ready_to_merge: ahead > 0
-            && !uncommitted
-            && conflict == Some(false)
-            && !main_off_base
-            && !main_dirty
-            && !gitdir_detached
-            && !stale_lock
-            && main_unfinished.is_none(),
+        trial_merge_eligible,
+        ready_to_merge: otherwise_ready && (!main_dirty || trial_merge_eligible),
         worktree_head,
         gitdir_detached,
         ledger_pending: crate::review_contract::pending_needs_attention(id)
@@ -1883,7 +1893,7 @@ fn live_repo_for(w: &WorkspaceDto) -> PathBuf {
 /// 这一步的主文件夹在哪：工作区记下的文件夹还在、而且就是这个项目（档案卡 id 相同或没记 id）就用它；
 /// 不在了（项目被挪走）才按项目 id 去项目表找新位置。反过来先查项目表，会把「整个复制了一份接着用」的
 /// 副本指到原项目上（2026-11-18 干跑实证：副本的保存差点合进原项目）
-fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
+pub(crate) fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
     let recorded = PathBuf::from(&w.repo_path);
     let same_project = match (w.project_id.as_deref(), crate::projects::project_id_at(&recorded)) {
         (Some(a), Some(b)) => a == b,
@@ -1904,7 +1914,7 @@ fn live_repo_in(conn: Option<&Connection>, w: &WorkspaceDto) -> PathBuf {
     recorded
 }
 
-fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
+pub(crate) fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
     let common = run_git(
         worktree,
         &["rev-parse", "--git-common-dir"],
@@ -1932,6 +1942,7 @@ fn gitdir_matches_repo(worktree: &Path, repo: &Path) -> Result<(), String> {
 }
 
 /// ensure_no_active_tasks 透传给归档阶段：merge 成功后、worktree remove 前复查运行中任务
+#[cfg(test)]
 fn merge_impl_with_guard(
     conn: &Connection,
     id: &str,
@@ -1939,6 +1950,26 @@ fn merge_impl_with_guard(
     ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
     expect_reviewed_sha: Option<&str>,
     expect_delivery_token: Option<&str>,
+) -> Result<WorkspaceMergeResultDto, String> {
+    merge_impl_with_guard_checked(
+        conn,
+        id,
+        archive,
+        ensure_no_active_tasks,
+        expect_reviewed_sha,
+        expect_delivery_token,
+        None,
+    )
+}
+
+fn merge_impl_with_guard_checked(
+    conn: &Connection,
+    id: &str,
+    archive: bool,
+    ensure_no_active_tasks: &dyn Fn(&str) -> Result<(), String>,
+    expect_reviewed_sha: Option<&str>,
+    expect_delivery_token: Option<&str>,
+    expect_candidate_id: Option<&str>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let w = get_workspace(conn, id)?;
     let repo = live_repo_for(&w);
@@ -2023,6 +2054,11 @@ fn merge_impl_with_guard(
                 failed: Vec::new(),
             }
         } else {
+            let copy_paths: Vec<_> = review.files.iter()
+                .filter(|file| file.disposition == "copy")
+                .map(|file| file.path.clone())
+                .collect();
+            writing_gate::verify_merge(&w, &repo, &[], &copy_paths)?;
             let protected = crate::projects::protected_paths_at(&repo)?;
             apply_delivery_review(&review, &repo, &protected)
         };
@@ -2156,34 +2192,6 @@ fn merge_impl_with_guard(
             w.base_branch, w.base_branch
         ));
     }
-    let dirty = run_git_porcelain(
-        &repo,
-        &["status", "--porcelain", "--untracked-files=all"],
-        Duration::from_secs(30),
-    )?;
-    let dirty = dirty
-        .lines()
-        .filter(|line| !crate::review_contract::is_untracked_ledger_file(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !dirty.is_empty() {
-        // porcelain 前两列是状态码，第三列起是路径；列出前 5 个帮用户定位
-        let lines: Vec<&str> = dirty.lines().collect();
-        let names = lines
-            .iter()
-            .take(5)
-            .map(|l| l.get(3..).unwrap_or(l))
-            .collect::<Vec<_>>()
-            .join("、");
-        let suffix = if lines.len() > 5 {
-            format!(" 等 {} 个文件", lines.len())
-        } else {
-            String::new()
-        };
-        return Err(format!(
-            "主文件夹里还有没保存的改动（{names}{suffix}），请先在评审页「提交主文件夹的改动…」再保存进项目"
-        ));
-    }
     let uncommitted = run_git(
         Path::new(&w.worktree_path),
         &["diff", "--name-only", "HEAD", "--"],
@@ -2198,6 +2206,35 @@ fn merge_impl_with_guard(
         &repo,
         expect_delivery_token.ok_or("请先打开并核对非 Git 产物评审，再合并")?,
     )?;
+    let copy_paths: Vec<String> = review
+        .files
+        .iter()
+        .filter(|f| f.disposition == "copy")
+        .map(|f| f.path.clone())
+        .collect();
+    let main_writable_busy = crate::runs::has_active_writable_run_in(&repo.to_string_lossy()).unwrap_or(false);
+    let trial_guard = match trial_merge::plan_dirty_merge(
+        &repo,
+        &w.base_branch,
+        &tip,
+        &copy_paths,
+        main_writable_busy,
+    )? {
+        trial_merge::DirtyMergePlan::Clean => None,
+        trial_merge::DirtyMergePlan::SafeTrialMerge(g) => Some(g),
+        trial_merge::DirtyMergePlan::RejectCleanGate(msg) => return Err(msg),
+        trial_merge::DirtyMergePlan::Eligible => return Err("安全试合并缺少执行快照".into()),
+    };
+    if let Some(cid) = expect_candidate_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let deliverable_rels: Vec<String> = review.files.iter().map(|f| f.path.clone()).collect();
+        crate::candidate_checks::verify_merge_candidate_gate(
+            &repo,
+            Path::new(&w.worktree_path),
+            &w.base_branch,
+            &deliverable_rels,
+            cid,
+        )?;
+    }
 
     // 保护路径：验收合并必须让被保护路径保持主仓原样。git 无法只按路径部分合并，
     // 任务分支改动了被保护路径时拒绝合并并说明，由人先去工作区撤掉这些改动
@@ -2214,6 +2251,7 @@ fn merge_impl_with_guard(
         .map(|l| l.to_string())
         .filter(|l| !l.is_empty())
         .collect();
+    writing_gate::verify_merge(&w, &repo, &touched, &copy_paths)?;
     if !protected.is_empty() {
         let hits: Vec<&str> = touched
             .iter()
@@ -2295,10 +2333,18 @@ fn merge_impl_with_guard(
     save_delivery_pending(&w.id, &pending)?;
     // 应用内自动 merge commit 必须绕过用户全局 commit.gpgsign：无头环境调 gpg 会卡住或失败
     let ident = crate::git_info::commit_identity_args(&repo);
+    if let Some(ref guard) = trial_guard {
+        trial_merge::reverify_before_merge(&repo, guard)?;
+    }
     let mut merge_args: Vec<&str> = ident.iter().map(String::as_str).collect();
     merge_args.extend(["-c", "commit.gpgsign=false", "merge", "--no-ff", &tip]);
     let mut log = match run_git(&repo, &merge_args, Duration::from_secs(60)) {
-        Ok(out) => out,
+        Ok(out) => {
+            if let Some(ref guard) = trial_guard {
+                trial_merge::verify_dirty_files_intact(&repo, guard)?;
+            }
+            out
+        }
         Err(e) => {
             let files = run_git(
                 &repo,
@@ -2312,13 +2358,15 @@ fn merge_impl_with_guard(
                 Duration::from_secs(10),
             )
             .is_ok();
-            let abort_note = if merge_in_progress {
+            let abort_note: String = if let Some(ref guard) = trial_guard {
+                trial_merge::recover_failed_dirty_merge(&repo, guard)
+            } else if merge_in_progress {
                 match run_git(&repo, &["merge", "--abort"], Duration::from_secs(30)) {
-                    Ok(_) => "已自动回退，主仓库保持干净",
-                    Err(_) => "自动回退失败，请立即在主仓库执行 git merge --abort",
+                    Ok(_) => "已自动回退，主仓库保持干净".into(),
+                    Err(_) => "自动回退失败，请立即在主仓库执行 git merge --abort".into(),
                 }
             } else {
-                "未进入合并状态，主仓库未留下 merge 过程"
+                "未进入合并状态，主仓库未留下 merge 过程".into()
             };
             if run_git(
                 &repo,
@@ -4131,6 +4179,8 @@ pub struct DeliverableReviewDto {
     pub project_root: String,
     pub payload_dir: String,
     pub files: Vec<FrozenDeliverable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4497,6 +4547,7 @@ fn freeze_deliverables_at(
             project_root: crate::projects::canonical_key(repo),
             payload_dir: dir.join("payload").to_string_lossy().into_owned(),
             files: Vec::new(),
+            candidate_id: None,
         };
         let mut total = 0u64;
         for path in delivery_paths(worktree, repo)? {
@@ -4635,6 +4686,14 @@ fn load_delivery_review(id: &str, token: &str) -> Result<DeliverableReviewDto, S
         }
     }
     Ok(review)
+}
+
+pub(crate) fn live_untracked_deliverable_paths(workspace_id: &str) -> Result<Vec<String>, String> {
+    let w = get_workspace(&db()?, workspace_id)?;
+    let repo = live_repo_for(&w);
+    let wt = Path::new(&w.worktree_path);
+    let tracked = tracked_delivery_paths(wt)?;
+    Ok(delivery_paths(wt, &repo)?.into_iter().filter(|p| !tracked.contains(p)).collect())
 }
 
 fn check_delivery_review(
@@ -4787,7 +4846,13 @@ pub async fn workspace_review_deliverables(id: String) -> Result<DeliverableRevi
                 }
             }
         }
-        freeze_deliverables(&w, &live_repo_for(&w))
+        let repo = live_repo_for(&w);
+        let mut review = freeze_deliverables(&w, &repo)?;
+        let rels = review.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        review.candidate_id = crate::candidate_checks::passed_merge_candidate_id(
+            &repo, Path::new(&w.worktree_path), &w.base_branch, &rels,
+        );
+        Ok(review)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -5047,6 +5112,7 @@ pub async fn merge_workspace(
     archive: bool,
     expect_reviewed_sha: Option<String>,
     expect_delivery_token: Option<String>,
+    expect_candidate_id: Option<String>,
 ) -> Result<WorkspaceMergeResultDto, String> {
     let manager = manager.inner().clone();
     let (out, paths) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
@@ -5057,13 +5123,14 @@ pub async fn merge_workspace(
         if archive {
             ensure_idle(&w.worktree_path)?; // 快速预检；归档内部在移除 worktree 前还会复查
         }
-        let out = merge_impl_with_guard(
+        let out = merge_impl_with_guard_checked(
             &conn,
             &id,
             archive,
             &ensure_idle,
             expect_reviewed_sha.as_deref(),
             expect_delivery_token.as_deref(),
+            expect_candidate_id.as_deref(),
         )?;
         Ok((out, (w.worktree_path, w.repo_path, w.name)))
     })
@@ -6358,6 +6425,16 @@ pub async fn register_artifact(
     name: String,
     artifact_path: String,
 ) -> Result<ArtifactEntryDto, String> {
+    tauri::async_runtime::spawn_blocking(move || register_artifact_sync(worktree_path, name, artifact_path))
+        .await
+        .map_err(|e| format!("登记产物失败: {e}"))?
+}
+
+fn register_artifact_sync(
+    worktree_path: String,
+    name: String,
+    artifact_path: String,
+) -> Result<ArtifactEntryDto, String> {
     let worktree = PathBuf::from(&worktree_path);
     // produced_by 取注册工作区名；查不到（普通仓库面板）回落目录名
     let produced_by = db()
@@ -6382,10 +6459,14 @@ pub async fn register_artifact(
 
 #[tauri::command]
 pub async fn read_artifacts_manifest(repo_path: String) -> Result<Vec<ArtifactEntryDto>, String> {
-    Ok(read_artifacts_manifest_impl(Path::new(&repo_path)))
+    tauri::async_runtime::spawn_blocking(move || read_artifacts_manifest_impl(Path::new(&repo_path)))
+        .await
+        .map_err(|e| format!("读取产物清单失败: {e}"))
 }
 
 mod delivery_gc;
+mod trial_merge;
+pub(crate) mod writing_gate;
 pub(crate) use delivery_gc::prune_stale_delivery_reviews_at_startup;
 pub mod doctor;
 #[cfg(test)]

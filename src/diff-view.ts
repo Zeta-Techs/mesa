@@ -280,7 +280,7 @@ export function blockerList(health: WorkspaceHealthDto | null): HealthBlocker[] 
       key: "main-unfinished",
       text: `主文件夹停在一次没做完的 git ${UNFINISHED_WORD[health.mainUnfinished] ?? "操作"}里`,
     });
-  if (health.mainDirty)
+  if (health.mainDirty && !health.trialMergeEligible)
     blockers.push({ key: "main-dirty", text: "主文件夹里还有没保存的改动" });
   if (health.gitdirDetached)
     blockers.push({

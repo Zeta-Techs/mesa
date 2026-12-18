@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import {
   confirmKeyAction,
   factTone,
@@ -129,4 +132,219 @@ test("危险按钮文字取标题里最早的动词；显式文字优先；非�
   assert.equal(inferConfirmText("删除项目「x」？", false, undefined), "确认");
   assert.equal(inferConfirmText("继续？", true, undefined), "确认");
   assert.equal(inferConfirmText(null, true, undefined), "确认");
+});
+
+test("【R02 · M01】危险确认框键盘纯函数：仅在确认钮获焦且非连发、非组词时响应 Enter", () => {
+  // 首帧焦点仍在背景（既非取消也非确认）：危险框必须忽略 Enter，普通框仍确认
+  assert.equal(
+    confirmKeyAction({
+      key: "Enter",
+      alert: false,
+      danger: true,
+      focusedIsCancel: false,
+      focusedIsConfirm: false,
+      enterBlocked: false,
+      repeat: false,
+    }),
+    "none",
+  );
+  // 焦点已到确认钮，但属于按住回车连发（repeat=true）或 IME 锁未解：忽略
+  assert.equal(
+    confirmKeyAction({
+      key: "Enter",
+      alert: false,
+      danger: true,
+      focusedIsCancel: false,
+      focusedIsConfirm: true,
+      enterBlocked: false,
+      repeat: true,
+    }),
+    "none",
+  );
+  assert.equal(
+    confirmKeyAction({
+      key: "Enter",
+      alert: false,
+      danger: true,
+      focusedIsCancel: false,
+      focusedIsConfirm: true,
+      enterBlocked: true,
+      repeat: false,
+    }),
+    "none",
+  );
+  // IME 组词中取消候选词的 Esc 不关窗
+  assert.equal(
+    confirmKeyAction({
+      key: "Escape",
+      alert: false,
+      danger: true,
+      focusedIsCancel: true,
+      focusedIsConfirm: false,
+      enterBlocked: true,
+    }),
+    "none",
+  );
+  // 焦点明确在确认钮上的新按下 Enter：确认
+  assert.equal(
+    confirmKeyAction({
+      key: "Enter",
+      alert: false,
+      danger: true,
+      focusedIsCancel: false,
+      focusedIsConfirm: true,
+      enterBlocked: false,
+      repeat: false,
+    }),
+    "confirm",
+  );
+});
+
+test("【R02 · V02A/V02B】ConfirmDialogHost DOM：首帧背景回车、连发、中文组词与弹窗替换均不误确认，Tab 到确认钮按一次回车仅生效一次", async () => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export { createElement, act } from "react";
+        export { createRoot } from "react-dom/client";
+        export { ConfirmDialogHost, confirmDialog } from "./src/components/ConfirmDialog";
+      `,
+      resolveDir: process.cwd(),
+      loader: "tsx",
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+  });
+
+  const dom = new JSDOM('<button id="bg-btn">背景按钮</button><div id="root"></div>', {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  // 受控 requestAnimationFrame 队列：精确模拟第 0 帧（焦点还在背景）、弹窗替换取消旧 rAF 与组词解锁帧
+  let rafSeq = 0;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  const runNextFrame = () => {
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of entries) cb(16);
+  };
+
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    requestAnimationFrame: (cb: FrameRequestCallback) => {
+      const id = ++rafSeq;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id: number) => {
+      rafQueue.delete(id);
+    },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const compiled = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(
+    createRequire(import.meta.url),
+    compiled,
+    compiled.exports,
+  );
+  const { createElement: h, act, createRoot, ConfirmDialogHost, confirmDialog } = compiled.exports;
+  const host = dom.window.document.getElementById("root")!;
+  const bgBtn = dom.window.document.getElementById("bg-btn") as HTMLButtonElement;
+  const root = createRoot(host);
+
+  try {
+    await act(async () => {
+      root.render(h(ConfirmDialogHost));
+    });
+    bgBtn.focus();
+    assert.equal(dom.window.document.activeElement, bgBtn);
+
+    // 1. 打开危险弹窗 A，第 0 帧（rAF 尚未执行、焦点仍在 bgBtn）按 Enter：不得确认也不得关闭
+    let settledA: boolean | null = null;
+    let settledB: boolean | null = null;
+    await act(async () => {
+      void confirmDialog("删除会话「甲」？", { danger: true }).then((ok: boolean) => {
+        settledA = ok;
+      });
+    });
+    await act(async () => {
+      dom.window.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    assert.equal(settledA, null, "首帧背景焦点下的 Enter 不得误确认危险弹窗");
+
+    // 2. 在第 0 帧直接替换为普通弹窗 B（focusCancel: false），验证旧弹窗 A 按取消结算且旧 rAF 已取消
+    await act(async () => {
+      void confirmDialog("删除会话「乙」？", { danger: true }).then((ok: boolean) => {
+        settledB = ok;
+      });
+    });
+    assert.equal(settledA, false, "被替换的旧弹窗应按取消结算");
+    assert.equal(rafQueue.size, 1, "旧弹窗的聚焦 rAF 必须在清理时被取消");
+
+    // 推进 1 帧：焦点落到取消钮
+    await act(async () => {
+      runNextFrame();
+    });
+    const buttons = Array.from(host.querySelectorAll("button"));
+    assert.equal(buttons.length, 2);
+    const [cancelBtn, confirmBtn] = buttons;
+    assert.equal(dom.window.document.activeElement, cancelBtn, "危险框首帧后默认聚焦取消");
+
+    // 3. 用 Tab 切到确认钮（模拟真实浏览器 Tab 焦点转移）
+    await act(async () => {
+      confirmBtn.focus();
+    });
+    assert.equal(dom.window.document.activeElement, confirmBtn);
+
+    // 4. 按住回车连发（repeat: true）：不得确认
+    await act(async () => {
+      dom.window.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true }),
+      );
+    });
+    assert.equal(settledB, null, "按住回车连发不得触发危险确认");
+
+    // 5. 中文输入法组词刚结束同一帧内的选词 Enter：不得确认
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("compositionstart", { bubbles: true }));
+      dom.window.dispatchEvent(new dom.window.Event("compositionend", { bubbles: true }));
+      dom.window.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    assert.equal(settledB, null, "中文输入法选词确认同帧的 Enter 不得触发危险确认");
+
+    // 解锁 IME 后，焦点在确认钮上新按下一次 Enter：精确确认一次并恢复原焦点
+    await act(async () => {
+      runNextFrame();
+    });
+    await act(async () => {
+      dom.window.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    assert.equal(settledB, true, "Tab 到确认钮后新按一次 Enter 应确认");
+    assert.equal(host.querySelector('[role="alertdialog"]'), null);
+    assert.equal(dom.window.document.activeElement, bgBtn, "关闭后焦点回到原按钮");
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of restore) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });

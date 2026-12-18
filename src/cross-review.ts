@@ -7,6 +7,11 @@
 
 import { vendorForModel, vendorForOfficialAgent } from "./vendor-icon.ts";
 import { isManuscriptHelper } from "./manuscript-files.ts";
+import {
+  chatEligibleModelsForProfile,
+  isProfileChatCandidate,
+  type ChatCandidateFilterOptions,
+} from "./chat-model-eligibility.ts";
 
 /** 一等支持的 Agent（AGENTS.md「CLI 支持分级」，2026-11-02）；默认复核先从这几家挑 */
 export const TIER1_AGENTS = ["claude-code", "codex", "kimi", "agy"] as const;
@@ -20,6 +25,11 @@ export interface ReviewerProfile {
   models: readonly string[];
   lastUsedAt: string | null;
   accountType?: "api" | "official";
+  hasKey?: boolean;
+  noAuth?: boolean;
+  slotMissing?: boolean;
+  connectionStatus?: string;
+  modelSyncStatus?: string;
 }
 
 export interface CrossReviewer {
@@ -56,7 +66,10 @@ export function modelFamily(model: string, agent: string, accountType?: string):
 export function producerFamilies(producer: Producer | null | undefined): Set<string> {
   const out = new Set<string>();
   if (!producer) return out;
-  const models = producer.models.length ? producer.models : producer.profile?.models.slice(0, 1) ?? [];
+  const fallbackModels = producer.profile
+    ? chatEligibleModelsForProfile(producer.profile).models.slice(0, 1)
+    : [];
+  const models = producer.models.length ? producer.models : fallbackModels;
   for (const m of models) {
     const f = modelFamily(m, producer.agent, producer.profile?.accountType);
     if (f) out.add(f);
@@ -70,20 +83,28 @@ export function producerFamilies(producer: Producer | null | undefined): Set<str
 
 const tierOf = (agent: string): 1 | 2 => ((TIER1_AGENTS as readonly string[]).includes(agent) ? 1 : 2);
 
-/** 全部可选项：每条没停用的连接 × 它的模型（官方账号没写模型的给一项空模型 = CLI 默认）；
- *  一等在前、最近用过的连接在前，连接内按模型列表顺序；每条连接最多列 40 个模型 */
+/** 全部可选项：每条可用聊天连接 × 它的可对话模型（官方账号或未指定模型的给一项空模型 = CLI 默认；仅出图/向量连接不进入候选）；
+ *  先经 splitChatModels 剔除非对话模型，再按最多 40 个截断（M09）；一等在前、最近用过的连接在前 */
 export function reviewerOptions(
   profiles: readonly ReviewerProfile[],
   hidden: readonly string[],
   producer: Producer | null | undefined,
+  filterOpts?: Omit<ChatCandidateFilterOptions, "hiddenProfileIds">,
 ): ReviewerOption[] {
   const families = producerFamilies(producer);
   const sorted = profiles
-    .filter((p) => !hidden.includes(p.id))
+    .filter((p) =>
+      isProfileChatCandidate(p, {
+        ...filterOpts,
+        hiddenProfileIds: hidden,
+      }),
+    )
     .sort((a, b) => tierOf(a.agent) - tierOf(b.agent) || (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? ""));
   const out: ReviewerOption[] = [];
   for (const p of sorted) {
-    const models = p.models.length ? p.models.slice(0, 40) : [""];
+    const elig = chatEligibleModelsForProfile(p, 40);
+    if (elig.hasOnlyNonChatModels) continue;
+    const models = elig.usesDefaultModel ? [""] : elig.models;
     for (const model of models) {
       const family = modelFamily(model, p.agent, p.accountType);
       out.push({
@@ -101,13 +122,14 @@ export function reviewerOptions(
 }
 
 /** 默认挑哪一个：一等支持、模型族与写稿方不同（写稿方认不出模型族时退回「不是同一家 Agent」），
- *  最近用过的连接优先、连接里取第一个符合的模型；一等里没有就从维护级里按同样条件挑 */
+ *  最近用过的连接优先、连接里取第一个符合的可对话模型；一等里没有就从维护级里按同样条件挑 */
 export function pickCrossReviewer(
   profiles: readonly ReviewerProfile[],
   hidden: readonly string[],
   producer: Producer | null | undefined,
+  filterOpts?: Omit<ChatCandidateFilterOptions, "hiddenProfileIds">,
 ): ReviewerOption | null {
-  const options = reviewerOptions(profiles, hidden, producer);
+  const options = reviewerOptions(profiles, hidden, producer, filterOpts);
   const known = producerFamilies(producer).size > 0;
   const differs = (o: ReviewerOption) =>
     known ? o.family !== null && !o.sameFamily : o.agentId !== producer?.agent;

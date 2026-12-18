@@ -2880,49 +2880,6 @@ fn fuse_prompt_branches_on_draft_presence() {
     }
 }
 
-#[test]
-fn write_task_draft_at_writes_atomically() {
-    let dir = temp_dir("writedraft");
-    let root = dir.join("proj");
-    write(
-        &config_path(&root),
-        "[[steps]]\nname = \"检索筛选\"\nworkspace_name = \"lit\"\n",
-    );
-    let saved =
-        write_task_draft_at(&root, "检索筛选", "# 任务书草稿：检索筛选\n", None).unwrap();
-    let path = root.join(&saved.rel_path);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "# 任务书草稿：检索筛选\n"
-    );
-    assert!(saved.revision.is_some());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn write_task_draft_rejects_stale_revision_and_keeps_disk() {
-    let dir = temp_dir("writedraft-rev");
-    let root = dir.join("proj");
-    write(
-        &config_path(&root),
-        "[[steps]]\nname = \"检索筛选\"\nworkspace_name = \"lit\"\n",
-    );
-    let first = write_task_draft_at(&root, "检索筛选", "v1\n", None).unwrap();
-    let err = write_task_draft_at(&root, "检索筛选", "v2\n", Some("deadbeef")).unwrap_err();
-    assert!(err.contains("未覆盖"), "{err}");
-    assert_eq!(
-        fs::read_to_string(root.join(&first.rel_path)).unwrap(),
-        "v1\n"
-    );
-    let second =
-        write_task_draft_at(&root, "检索筛选", "v2\n", first.revision.as_deref()).unwrap();
-    assert_eq!(
-        fs::read_to_string(root.join(&second.rel_path)).unwrap(),
-        "v2\n"
-    );
-    std::fs::remove_dir_all(&dir).ok();
-}
-
 // ===== 任务卡（[[tasks]]） =====
 
 #[test]
@@ -3340,4 +3297,152 @@ name = "文献检索"
     assert!(slot_allows_direct_gateway(&dir, "expert:exp-ro"));
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn write_config_at_checked_enforces_cas_version_and_prevents_stale_overwrite() {
+    let tmp = std::env::temp_dir().join(format!("mesa-cfg-cas-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. 尚无 project.toml 时版本为 "missing"，带 "missing" 首次写入成功并返回真实哈希
+    let r0 = read_config_at(&tmp);
+    assert_eq!(r0.version, CONFIG_VERSION_MISSING);
+    let mut cfg1 = r0.config.clone();
+    cfg1.topic = Some("课题初版".into());
+    let v1 = write_config_at_checked(&tmp, &cfg1, Some(&r0.version)).unwrap();
+    assert_ne!(v1, CONFIG_VERSION_MISSING);
+    assert_eq!(read_config_at(&tmp).version, v1);
+
+    // 2. 写者 A 基于 v1 更新成功 → 推进到 v2
+    let mut cfg_a = cfg1.clone();
+    cfg_a.topic = Some("写者 A 的新课题".into());
+    let v2 = write_config_at_checked(&tmp, &cfg_a, Some(&v1)).unwrap();
+    assert_ne!(v2, v1);
+
+    // 3. 写者 B 仍拿过期版本 v1 尝试写回 → 必须冲突拒写，磁盘仍保留写者 A 的内容
+    let mut cfg_b = cfg1.clone();
+    cfg_b.topic = Some("写者 B 的过期覆盖".into());
+    let err = write_config_at_checked(&tmp, &cfg_b, Some(&v1)).unwrap_err();
+    assert!(err.starts_with(CONFIG_VERSION_CONFLICT_PREFIX), "got: {err}");
+    let after = read_config_at(&tmp);
+    assert_eq!(after.config.topic.as_deref(), Some("写者 A 的新课题"));
+    assert_eq!(after.version, v2);
+
+    // 4. 写者 B 重读 v2 后再写 → 成功
+    let v3 = write_config_at_checked(&tmp, &cfg_b, Some(&after.version)).unwrap();
+    assert_ne!(v3, v2);
+    assert_eq!(read_config_at(&tmp).config.topic.as_deref(), Some("写者 B 的过期覆盖"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn apply_template_with_lit_source_preserves_topic_and_rolls_back_on_error() {
+    let dir = temp_dir("apply-lit-source-rollback");
+    let root = dir.join("proj");
+    write(
+        &config_path(&root),
+        "id = \"00000000-0000-4000-8000-000000000601\"\npipeline_opt_out = true\ntopic = \"已存课题主题\"\nsettings = [\"去向：（投期刊 / 课程作业）\"]\n",
+    );
+    let initial_raw = fs::read_to_string(config_path(&root)).unwrap();
+
+    // 1. 非法 lit_source：必须直接报错，磁盘 project.toml 保持原样
+    let err_bad_lit = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![StepDto {
+            name: "文献检索与筛选".into(),
+            workspace_name: "lit-search".into(),
+            ..StepDto::default()
+        }],
+        vec!["去向：投期刊".into()],
+        "append",
+        Some("试图覆盖的主题".into()),
+        None,
+        None,
+        Some("invalid-source"),
+    )
+    .unwrap_err();
+    assert!(err_bad_lit.contains("文献来源取值无效"), "got: {err_bad_lit}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), initial_raw);
+
+    // 2. 第 2 步含非法 `#`（第 1 步已在内存中 push）：失败时磁盘仍保持原样
+    let err_bad_step = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![
+            StepDto {
+                name: "文献检索与筛选".into(),
+                workspace_name: "lit-search".into(),
+                ..StepDto::default()
+            },
+            StepDto {
+                name: "非法#步骤".into(),
+                workspace_name: "bad".into(),
+                ..StepDto::default()
+            },
+        ],
+        vec!["去向：投期刊".into()],
+        "append",
+        Some("试图覆盖的主题".into()),
+        None,
+        None,
+        Some("zotero"),
+    )
+    .unwrap_err();
+    assert!(err_bad_step.contains("不能包含 #"), "got: {err_bad_step}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), initial_raw);
+
+    // 3. 正常应用（topic 传 None = 用户未改动已有主题）：步骤、设定、文献来源与清 pipeline_opt_out 同一次原子写入，保留已存主题
+    let ok = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![StepDto {
+            name: "文献检索与筛选".into(),
+            workspace_name: "lit-search".into(),
+            expected_artifacts: vec!["papers/included.json".into()],
+            ..StepDto::default()
+        }],
+        vec!["去向：投期刊".into()],
+        "append",
+        None,
+        None,
+        None,
+        Some("zotero"),
+    )
+    .unwrap();
+    assert_eq!(ok.appended, 1);
+    let after = read_config_at(&root).config;
+    assert_eq!(after.steps.len(), 1);
+    assert_eq!(after.topic.as_deref(), Some("已存课题主题"));
+    assert_eq!(after.lit_source, "zotero");
+    assert!(!after.pipeline_opt_out);
+    assert_eq!(after.settings, vec!["去向：投期刊".to_string()]);
+
+    // 4. 后续追加第 2 步同名但交付不相容：报错回滚，已落盘配置一字不变
+    let snapshot_after_ok = fs::read_to_string(config_path(&root)).unwrap();
+    let err_conflict = apply_pipeline_template_at_with_lit_source(
+        &root,
+        vec![
+            StepDto {
+                name: "文献精读与笔记".into(),
+                workspace_name: "lit-notes".into(),
+                ..StepDto::default()
+            },
+            StepDto {
+                name: "文献检索与筛选".into(),
+                workspace_name: "lit-search".into(),
+                expected_artifacts: vec!["papers/extra-conflict.md".into()],
+                ..StepDto::default()
+            },
+        ],
+        vec!["综述深度：严格检索档".into()],
+        "append",
+        Some("不该写入的主题".into()),
+        None,
+        None,
+        Some("endnote"),
+    )
+    .unwrap_err();
+    assert!(err_conflict.contains("交付不同"), "got: {err_conflict}");
+    assert_eq!(fs::read_to_string(config_path(&root)).unwrap(), snapshot_after_ok);
+
+    let _ = fs::remove_dir_all(&dir);
 }

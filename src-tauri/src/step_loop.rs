@@ -63,6 +63,9 @@ pub struct ReworkDraft {
     /// P2：是否按授权清单自动发出（参与每日 3 单 / 同时 1 件封顶计数）
     #[serde(default)]
     pub auto: bool,
+    /// T17b：采纳后基于已保存正式版本建立下游跟进链时的锚定保存时间（`chainNext` 首跳就绪依据；缺省为传统退回补料）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_saved_at: Option<String>,
 }
 
 /// 补料链上一步「开过」的记录：步骤名、开的时间；skipped = 算出来没有要跟进的（记了 ack，链直接往下走）
@@ -207,7 +210,18 @@ fn read_chain_at(root: &Path, id: &str) -> ChainState {
         .unwrap_or_default()
 }
 
-/// 在锁里读改写一条链的状态；补料单不存在或 id 不合法报错
+fn read_chain_checked_at(root: &Path, id: &str) -> Result<ChainState, String> {
+    let path = chain_path(root, id);
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ChainState::default()),
+        Err(e) => return Err(format!("读取补料链状态失败，已停止写入：{e}")),
+    };
+    serde_json::from_str::<ChainState>(&text)
+        .map_err(|e| format!("补料链状态文件损坏，已停止写入避免重复开轮：{e}"))
+}
+
+/// 在锁里读改写一条链的状态；补料单不存在、id 不合法或状态文件损坏一律报错（不归零覆盖）
 fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut ChainState) -> R) -> Result<R, String> {
     if !valid_rework_id(id) {
         return Err("补料单 id 不对".into());
@@ -219,7 +233,7 @@ fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut Cha
     let dir = rework_dir(root).join("chain");
     fs::create_dir_all(&dir).map_err(|e| format!("记补料链失败：{e}"))?;
     let _lock = crate::storage::lock_at(&dir.join(".lock"))?;
-    let mut state = read_chain_at(root, id);
+    let mut state = read_chain_checked_at(root, id)?;
     let out = f(&rework, &mut state);
     let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
     crate::profiles::atomic_write(&chain_path(root, id), &text)?;
@@ -227,7 +241,7 @@ fn update_chain_at<R>(root: &Path, id: &str, f: impl FnOnce(&ReworkDto, &mut Cha
 }
 
 /// 链上这一步要开了：没停、在链上、还没开过才记下并返回 true——两处同时看到那次保存也只开一次
-fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
+pub(crate) fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     update_chain_at(root, id, |rework, state| {
         if state.stopped || !rework.draft.chain.iter().any(|s| s == step) || state.started.iter().any(|s| s.step == step) {
             return false;
@@ -242,7 +256,7 @@ fn claim_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
 }
 
 /// 认领后若在真正开轮前被取消或前置检查失败，释放该步认领，避免补料链永久卡死
-fn release_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
+pub(crate) fn release_chain_at(root: &Path, id: &str, step: &str) -> Result<bool, String> {
     update_chain_at(root, id, |_, state| {
         let before = state.started.len();
         state.started.retain(|s| !(s.step == step && !s.skipped));
@@ -981,5 +995,17 @@ mod tests {
         assert_eq!(scope.behind, 2);
         assert_eq!(scope.files, vec!["papers/included.md".to_string()], "下游写作的产物不算上游新增");
         assert!(upstream_new_paths(repo, &wt, "nope").is_none());
+    }
+
+    #[test]
+    fn corrupt_chain_file_fails_closed_instead_of_resetting_and_reclaiming() {
+        let dir = project();
+        let r = create_rework_at(dir.path(), draft()).unwrap();
+        assert!(claim_chain_at(dir.path(), &r.id, "文献精读与笔记").unwrap());
+        let p = chain_path(dir.path(), &r.id);
+        fs::write(&p, "{corrupted-json").unwrap();
+        let res = claim_chain_at(dir.path(), &r.id, "文献精读与笔记");
+        assert!(res.is_err(), "损坏的补料链状态文件必须 fail-closed 报错，不得归零重认领：{res:?}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{corrupted-json", "损坏文件不得被静默覆盖");
     }
 }

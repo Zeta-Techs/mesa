@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** 浮动条按钮（与对话选区小条 ChatSelectionBar 同一套：一块浮层里平铺，按钮不再各带边框）。
  *  一条里只给一个 FLOAT_BTN_PRIMARY（蓝底主钮），其余用 FLOAT_BTN。 */
@@ -49,6 +49,8 @@ export function FloatBarOverflow({
   );
 }
 
+export const FloatingSelectionText = createContext("");
+
 /**
  * 选区浮动动作条（PDF「◈ 问 AI」与 md 阅读「◈ 讨论/改写此段」共用）：
  * 容器内选中文字 → 跟随选区末端下方显示按钮条；失选/收起即消失。
@@ -73,7 +75,7 @@ export default function SelectionFloatBar({
   pinned?: boolean;
   children: ReactNode;
 }) {
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; text: string } | null>(null);
   // 鼠标按着（正在拖选）：先不出条，松开后按最终选区出
   const draggingRef = useRef(false);
   const barRef = useRef<HTMLDivElement>(null);
@@ -145,6 +147,7 @@ export default function SelectionFloatBar({
           ),
         ),
         y,
+        text: scroll.contains(range.commonAncestorContainer) ? sel.toString().trim() : "",
       });
     };
     recheckRef.current = onSelectionChange;
@@ -199,7 +202,7 @@ export default function SelectionFloatBar({
       style={{ left: pos.x, top: pos.y }}
       className="ccode-float-surface absolute z-10 flex items-center gap-0.5 rounded-lg border border-hairline p-0.5"
     >
-      {children}
+      <FloatingSelectionText.Provider value={pos.text}>{children}</FloatingSelectionText.Provider>
     </div>
   );
 }

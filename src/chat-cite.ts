@@ -5,6 +5,11 @@
  * references.bib 读，只读、不改 bib。
  */
 import { invoke } from "@tauri-apps/api/core";
+import {
+  classifyEvidenceDepth,
+  EVIDENCE_DEPTH_LABELS,
+  type EvidenceDepthLevel,
+} from "./evidence-provenance.ts";
 
 export interface CiteItem {
   key: string;
@@ -55,6 +60,12 @@ export interface CiteEntry {
   authors: string[];
   year: string | null;
   title: string | null;
+  /** R27：五档证据深度与是否待核对说明 */
+  depth?: EvidenceDepthLevel;
+  hasAbstract?: boolean;
+  hasFulltextPdf?: boolean;
+  humanVerifiedAt?: string | null;
+  pendingVerifyReason?: string | null;
 }
 
 const CJK = /[㐀-鿿]/;
@@ -76,11 +87,27 @@ export function citeLabel(entry: CiteEntry | null | undefined, item: CiteItem): 
   return `${label || `@${item.key}`}${tail}`;
 }
 
-/** 悬停卡片的正文：作者 · 年份 / 题名 / @键 */
-export function citeTipText(entry: CiteEntry): string {
+/** 悬停卡片的正文：作者 · 年份 / 题名 / @键（含 R27 证据深度与待核对标记） */
+export function citeTipText(entry: CiteEntry, item?: CiteItem): string {
   const who = entry.authors.length > 3 ? `${entry.authors.slice(0, 3).join("、")} 等` : entry.authors.join("、");
   const head = [who, entry.year].filter(Boolean).join(" · ");
-  return [head, entry.title, `@${entry.key}`].filter(Boolean).join("\n");
+  const resolvedDepth: EvidenceDepthLevel | null =
+    entry.depth ??
+    (entry.hasAbstract !== undefined ||
+    entry.hasFulltextPdf !== undefined ||
+    entry.humanVerifiedAt !== undefined
+      ? classifyEvidenceDepth({
+          hasAbstract: entry.hasAbstract,
+          hasFulltextPdf: entry.hasFulltextPdf,
+          hasPageOrLineLocator: Boolean(item?.locator),
+          humanVerifiedAt: entry.humanVerifiedAt,
+        })
+      : null);
+  const depthTag = resolvedDepth ? `证据深度：${EVIDENCE_DEPTH_LABELS[resolvedDepth]}` : null;
+  const verifyTag = entry.pendingVerifyReason?.trim()
+    ? `待核对：${entry.pendingVerifyReason.trim()}`
+    : null;
+  return [head, entry.title, `@${entry.key}`, depthTag, verifyTag].filter(Boolean).join("\n");
 }
 
 export interface CiteLookup {

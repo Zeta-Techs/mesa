@@ -1306,6 +1306,10 @@ fn pty_spawn_sync(
             command_args.push(sid.clone());
         }
     }
+    let claude_sys_append = if !reuse_key.as_deref().unwrap_or("").starts_with("login:") {
+        crate::agent_instructions::resolve_claude_native_system_for_pty(&agent_id, &profile, native, resume_session_id.is_some() || fork_session_id.is_some(), &expand_tilde(&cwd))?
+    } else { None };
+    let mut mcp_lease = crate::main_chat_actions::inject_for_pty_spawn(&agent_id, &cwd, reuse_key.as_deref(), acp_native, &mut command_args, &mut plan.env);
     // MCP 密钥（mcp-keys.json）：清单只留 ${VAR}，启动时注入给各家 MCP 客户端展开
     let mcp_env = crate::mcp::spawn_env_secrets();
     let registered_claim = if session_hint.is_none() {
@@ -1373,9 +1377,11 @@ fn pty_spawn_sync(
     // 聊天出图模式（image_gen_chat.rs）：出图工具按标签找这个对话选的出图模型、记调用。
     // 不复用 CCODE_TAB_ID：那个只在有聊天旁路时注入，这个十家都要
     let image_tab = link_claim_id.as_deref().and_then(crate::image_gen_chat::clean_tab);
-    if let Some(tab) = &image_tab {
+    let desk_policy = crate::desk_broker::PaneGrantPolicy::for_launch(&cwd, permission_mode.as_deref(), discuss, readonly);
+    let desk_token = image_tab.as_deref().map(|t| crate::desk_broker::issue_pane_token(t, opened_id.as_deref(), desk_policy));
+    if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
         channel_env_full.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
-        channel_env_full.push((crate::desk_broker::TAB_ENV.to_string(), tab.clone()));
+        channel_env_full.push((crate::desk_broker::TOKEN_ENV.to_string(), tok.clone()));
     }
     // 原生模式：PTY 里起 mesa_helper 的 stdio 桥（它再起协议模式的 CLI），首条消息不进参数、由聊天层经通道发
     // - Claude 原生模式只对 API 密钥 / 中转网关连接：官方订阅账号这里就挡掉、照旧终端模式（设计稿 §1 条款）
@@ -1383,7 +1389,7 @@ fn pty_spawn_sync(
     // - ACP 协议暂不支持 CLI --fork-session：若以原生分叉启动（如 CodeBuddy / Grok），不走 ACP 避免丢上下文
     let acp_allowed = fork_session_id.is_none()
         && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
-    let native_plan = native
+    let mut native_plan = native
         .then(|| {
             crate::chat_channel::prepare_native(
                 &agent_id,
@@ -1396,17 +1402,13 @@ fn pty_spawn_sync(
                 acp_allowed,
             )
             .or_else(|| {
-                crate::chat_channel::prepare_claude_native(
-                    &agent_id,
-                    link_claim_id.as_deref(),
-                    &expand_tilde(&cwd),
-                    &binary_path,
-                    &command_args,
-                    profile.account_type != profiles::AccountType::Official,
-                )
+                crate::chat_channel::prepare_claude_native(&agent_id, link_claim_id.as_deref(), &expand_tilde(&cwd), &binary_path, &command_args, profile.account_type != profiles::AccountType::Official, claude_sys_append.as_deref())
             })
         })
         .flatten();
+    if let (Some((_, _, _, ref mut prep)), Some(srvs)) = (&mut native_plan, mcp_lease.take_acp_mcp_servers()) {
+        prep.set_acp_mcp_servers(srvs);
+    }
     let mut program = binary_path.clone();
     let mut prompt_dropped = plan.prompt_dropped;
     let native_runtime = native_plan.is_some();
@@ -1424,9 +1426,9 @@ fn pty_spawn_sync(
         if let Some(extra) = &extra_env {
             tui_env.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
-        if let Some(tab) = &image_tab {
+        if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
             tui_env.push((crate::image_gen_chat::TAB_ENV.to_string(), tab.clone()));
-            tui_env.push((crate::desk_broker::TAB_ENV.to_string(), tab.clone()));
+            tui_env.push((crate::desk_broker::TOKEN_ENV.to_string(), tok.clone()));
         }
         let perm_tier = if discuss { Some("discuss") } else { native_mode };
         match agent_id.as_str() {
@@ -1576,9 +1578,9 @@ fn pty_spawn_sync(
         for (k, v) in &channel_env {
             cmd.env(k, v);
         }
-        if let Some(tab) = &image_tab {
+        if let (Some(tab), Some(tok)) = (&image_tab, &desk_token) {
             cmd.env(crate::image_gen_chat::TAB_ENV, tab);
-            cmd.env(crate::desk_broker::TAB_ENV, tab);
+            cmd.env(crate::desk_broker::TOKEN_ENV, tok);
         }
         let pty_id = match spawn_tracked(
             &app,
@@ -1601,13 +1603,7 @@ fn pty_spawn_sync(
                     crate::sessions::release_session_claim_impl(&claim_id);
                 }
                 if let Some(id) = opened_id {
-                    let _ = crate::runs::close_run_with_result(
-                        &id,
-                        None,
-                        "failed",
-                        None,
-                        Some("PTY 启动失败"),
-                    );
+                    let _ = crate::runs::close_run_with_result(&id, None, "failed", None, Some("PTY 启动失败"));
                 }
                 return Err(error);
             }
@@ -1617,6 +1613,7 @@ fn pty_spawn_sync(
         }
         pty_id
     };
+    mcp_lease.bind_to_pty(&pty_id);
     if let Some(tab) = &image_tab {
         if let Some(entry) = manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&pty_id) {
             entry.origin_tab = Some(tab.clone());

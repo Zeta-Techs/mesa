@@ -72,6 +72,9 @@ pub struct McpServerDto {
     /// 但保留 apps 映射，重新启用时按原样重投；旧清单无此字段，serde 默认 true
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 用户级清单显式声明该 MCP 可在只读会话中启用。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly: bool,
     /// 来源标记：ccode = 本应用新建；imported:<agent> = 从该 agent 收编；imported:json = 粘贴导入。
     /// 旧清单无此字段反序列化为空串 = 来源未知，删除分流按收编条目对待（宁可少删不可错删）
     #[serde(default)]
@@ -84,6 +87,9 @@ pub struct McpServerDto {
     /// 最近一次体检沉淀（单条/批量检测都会更新；旧清单无此字段）
     #[serde(default)]
     pub last_check: Option<McpLastCheck>,
+    /// 收编或粘贴导入时携带的未知扩展属性（编辑改名与重投时原样保留，不覆写标准映射字段）
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra_fields: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_enabled() -> bool {
@@ -463,6 +469,9 @@ fn validate_server_name(name: &str) -> Result<(), String> {
     if name.contains('_') {
         return Err("名称不要含下划线（gemini 的策略引擎按下划线切分，会静默失效）".into());
     }
+    if crate::session_builtin_tools::is_reserved_builtin_mcp_name(name) {
+        return Err("「mesa」与「mesa-assistant」为内置会话工具保留名称，请为外部 MCP 服务换一个名称".into());
+    }
     Ok(())
 }
 
@@ -574,41 +583,7 @@ fn jsonc_read(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|e| format!("{} 解析失败: {e}（已拒写，请先手工修复）", path.display()))
 }
 
-// ===== 备份（复用 global_config 的备份根，标签 mcp） =====
-
-fn backup_once(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
-    #[cfg(test)]
-    let dir = match TEST_BACKUP.with(|c| c.borrow().clone()) {
-        Some(p) => p,
-        None => crate::dirs::config_dir()
-            .ok_or("无法确定平台配置目录")?
-            .join("ccode")
-            .join("backups")
-            .join("mcp"),
-    };
-    #[cfg(not(test))]
-    let dir = crate::dirs::config_dir()
-        .ok_or("无法确定平台配置目录")?
-        .join("ccode")
-        .join("backups")
-        .join("mcp");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败: {e}"))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "config".into());
-    let dest = dir.join(format!(
-        "{}.{}.bak",
-        name,
-        crate::sessions::now_iso().replace([':', '.'], "-")
-    ));
-    std::fs::copy(path, &dest).map_err(|e| format!("备份 {} 失败: {e}", path.display()))?;
-    prune_backups(&dir, &name);
-    Ok(())
-}
+// ===== 备份（按目标 agent 与版本唯一落盘，见 mcp/config_safety.rs） =====
 
 /// 每份配置只留最近 MCP_BACKUP_KEEP 份：~/.claude.json 常有几 MB，每拨一次开关都整份复制
 const MCP_BACKUP_KEEP: usize = 10;
@@ -1482,6 +1457,7 @@ fn write_json_entry(
     agent: &str,
     name: &str,
     entry: Option<serde_json::Value>,
+    extra_fields: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(), String> {
     check_managed_guard(agent)?;
     let (path, _) = agent_paths(agent)?;
@@ -1507,7 +1483,13 @@ fn write_json_entry(
             return Err(format!("{} 的 {key} 键不是对象，已拒写", path.display()));
         };
         match entry {
-            Some(e) => {
+            Some(mut e) => {
+                let empty_map = serde_json::Map::new();
+                config_safety::merge_extra_into_json_entry(
+                    &mut e,
+                    extra_fields.unwrap_or(&empty_map),
+                    servers.get(name),
+                );
                 servers.insert(name.to_string(), e);
             }
             None => {
@@ -1526,7 +1508,7 @@ fn write_json_entry(
             }
         }
     }
-    backup_once(&path)?;
+    let backup_vid = config_safety::backup_for_agent(agent, &path)?;
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     crate::profiles::atomic_write(&path, &text)?;
     // 读回校验：条目按预期存在/消失
@@ -1535,6 +1517,7 @@ fn write_json_entry(
     if present != expect_present {
         return Err(format!("写入 {} 后读回校验失败", path.display()));
     }
+    config_safety::finalize_backup_post_write(backup_vid.as_deref(), &path);
     Ok(())
 }
 
@@ -1543,6 +1526,7 @@ fn write_toml_entry(
     agent: &str,
     name: &str,
     entry: Option<toml_edit::Table>,
+    extra_fields: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(), String> {
     let (path, _) = agent_paths(agent)?;
     let key = toml_servers_key(agent);
@@ -1564,14 +1548,20 @@ fn write_toml_entry(
         .as_table_mut()
         .ok_or_else(|| format!("{} 的 {key} 不是表，已拒写", path.display()))?;
     match entry {
-        Some(t) => {
+        Some(mut t) => {
+            let empty_map = serde_json::Map::new();
+            config_safety::merge_extra_into_toml_entry(
+                &mut t,
+                extra_fields.unwrap_or(&empty_map),
+                servers.get(name).and_then(|i| i.as_table()),
+            );
             servers.insert(name, toml_edit::Item::Table(t));
         }
         None => {
             servers.remove(name);
         }
     }
-    backup_once(&path)?;
+    let backup_vid = config_safety::backup_for_agent(agent, &path)?;
     crate::profiles::atomic_write(&path, &doc.to_string())?;
     // 读回校验
     let text =
@@ -1583,6 +1573,7 @@ fn write_toml_entry(
     if present != expect_present {
         return Err(format!("写入 {} 后读回校验失败", path.display()));
     }
+    config_safety::finalize_backup_post_write(backup_vid.as_deref(), &path);
     Ok(())
 }
 
@@ -1608,21 +1599,21 @@ fn apply_to_agent(agent: &str, server: &McpServerDto, install: bool) -> Result<(
         } else {
             None
         };
-        write_toml_entry("codex", &server.name, entry)
+        write_toml_entry("codex", &server.name, entry, Some(&server.extra_fields))
     } else if agent == "grok" {
         let entry = if install {
             Some(entry_grok_toml(server)?)
         } else {
             None
         };
-        write_toml_entry("grok", &server.name, entry)
+        write_toml_entry("grok", &server.name, entry, Some(&server.extra_fields))
     } else {
         let entry = if install {
             Some(entry_json(server, agent)?)
         } else {
             None
         };
-        write_json_entry(agent, &server.name, entry)
+        write_json_entry(agent, &server.name, entry, Some(&server.extra_fields))
     }
 }
 
@@ -1781,8 +1772,10 @@ fn reverse_entry(agent: &str, name: &str, v: &serde_json::Value) -> McpServerDto
         enabled: true,
         // 来源由调用方标记（import_mcp_from_agent / parse_pasted），此处一律未知
         origin: String::new(),
+        readonly: v.get("readonly").and_then(|x| x.as_bool()).unwrap_or(false),
         startup_timeout_ms: parse_startup_timeout_ms(v),
         last_check: None,
+        extra_fields: config_safety::extract_extra_fields(v),
     };
     match agent {
         "opencode" => {
@@ -2038,6 +2031,50 @@ fn entry_disabled_externally(agent: &str, name: &str) -> Result<bool, String> {
     }
 }
 
+/// 项目白名单只能从用户级清单中选择已启用且受信任的只读 MCP。
+pub(crate) fn codex_allowed_mcp_override_args(allowed_names: &[String]) -> Vec<String> {
+    if allowed_names.is_empty() {
+        return Vec::new();
+    }
+    let Ok(servers) = read_store() else {
+        return Vec::new();
+    };
+    codex_allowed_mcp_override_args_from(&servers, allowed_names)
+}
+
+pub(crate) fn codex_allowed_mcp_override_args_from(
+    servers: &[McpServerDto],
+    allowed_names: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in servers {
+        let key = s.name.trim();
+        let name = key.to_ascii_lowercase();
+        let builtin_academic = s.kind == "remote" && matches!(
+            (name.as_str(), s.url.trim()),
+            ("consensus", "https://mcp.consensus.app/mcp") | ("undermind", "https://mcp.undermind.ai/mcp")
+        );
+        if !s.enabled || !matches!(s.kind.as_str(), "remote" | "stdio")
+            || matches!(name.as_str(), "filesystem" | "shell" | "bash" | "github" | "terminal" | "playwright")
+            || !(builtin_academic || s.readonly)
+            || validate_server_name(key).is_err()
+            || !allowed_names.iter().any(|n| n.trim().eq_ignore_ascii_case(key))
+        {
+            continue;
+        }
+        let Ok(entry) = entry_toml(s) else {
+            continue;
+        };
+        for (field, item) in entry {
+            if let Ok(value) = item.into_value() {
+                out.push("-c".into());
+                out.push(format!("mcp_servers.{key}.{field}={value}"));
+            }
+        }
+    }
+    out
+}
+
 // ===== Tauri 命令 =====
 
 #[tauri::command]
@@ -2129,6 +2166,9 @@ fn save_impl_with_secrets(
         server.enabled = list[pos].enabled; // 全局启用开关同理（set_mcp_server_enabled 管辖）
         server.origin = list[pos].origin.clone(); // 来源标记同理（整结构替换不能丢）
         server.last_check = list[pos].last_check.clone(); // 体检沉淀同理（编辑不是重新检测）
+        if server.extra_fields.is_empty() && !list[pos].extra_fields.is_empty() {
+            server.extra_fields = list[pos].extra_fields.clone();
+        }
         list[pos] = server.clone();
     }
     // 先重投放到已开启的 agent（内容跟随最新清单），全成功才落库——
@@ -2582,8 +2622,10 @@ mod tests {
             apps: HashMap::new(),
             enabled: true,
             origin: String::new(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
+            extra_fields: serde_json::Map::new(),
         }
     }
 
@@ -2604,9 +2646,50 @@ mod tests {
             apps: HashMap::new(),
             enabled: true,
             origin: String::new(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
+            extra_fields: serde_json::Map::new(),
         }
+    }
+
+    #[test]
+    fn readonly_codex_restores_only_trusted_mcps_with_transport_configuration() {
+        let mut stdio = stdio_server();
+        stdio.name = "paper-index".into();
+        stdio.readonly = true;
+        stdio.env[1].value = "$TOKEN".into();
+        let mut remote = remote_server();
+        remote.name = "consensus".into();
+        remote.url = "https://mcp.consensus.app/mcp".into();
+        remote.headers.extend([
+            McpEnvPair { key: "X-Region".into(), value: "test".into() },
+            McpEnvPair { key: "X-Key".into(), value: "$REGION_KEY".into() },
+        ]);
+        let mut servers = vec![stdio.clone(), remote, remote_server()];
+        for name in ["filesystem", "shell", "bash", "github", "terminal", "playwright", "undermind"] {
+            let mut write_capable = stdio.clone();
+            write_capable.name = name.into();
+            write_capable.readonly = false;
+            servers.push(write_capable);
+        }
+        let allowed = servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        let args = codex_allowed_mcp_override_args_from(&servers, &allowed);
+        let overrides = args.chunks_exact(2).map(|pair| {
+            assert_eq!(pair[0], "-c");
+            pair[1].as_str()
+        }).collect::<Vec<_>>().join("\n");
+        let root: toml::Value = toml::from_str(&overrides).unwrap();
+        let list = root["mcp_servers"].as_table().unwrap();
+        assert_eq!(list.len(), 2);
+        let stdio = &list["paper-index"];
+        assert_eq!(stdio["cwd"].as_str(), Some("/tmp"));
+        assert_eq!(stdio["env"]["DEBUG"].as_str(), Some("1"));
+        assert_eq!(stdio["env_vars"][0].as_str(), Some("TOKEN"));
+        let remote = &list["consensus"];
+        assert_eq!(remote["http_headers"]["X-Region"].as_str(), Some("test"));
+        assert_eq!(remote["env_http_headers"]["X-Key"].as_str(), Some("REGION_KEY"));
+        assert_eq!(remote["bearer_token_env_var"].as_str(), Some("MCP_TOKEN"));
     }
 
     #[test]
@@ -2643,7 +2726,7 @@ mod tests {
             .map(|(k, _)| k)
             .collect();
         assert_eq!(names, vec!["adopted".to_string()]);
-        write_json_entry("cursor", "added", Some(serde_json::json!({"command": "x"}))).unwrap();
+        write_json_entry("cursor", "added", Some(serde_json::json!({"command": "x"})), None).unwrap();
         let back = std::fs::read_to_string(&path).unwrap();
         assert!(!back.starts_with('\u{feff}'), "写回不带 BOM");
         let v: serde_json::Value = serde_json::from_str(&back).unwrap();
@@ -4381,13 +4464,15 @@ done
             apps: HashMap::new(),
             enabled: true,
             origin: "ccode".into(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
+            extra_fields: serde_json::Map::new(),
         };
         let j = entry_json(&remote, "agy").unwrap();
         assert_eq!(j["serverUrl"], "https://mcp.example.com/mcp");
         assert!(j.get("url").is_none() && j.get("httpUrl").is_none());
-        write_json_entry("agy", "my-http", Some(j)).unwrap();
+        write_json_entry("agy", "my-http", Some(j), None).unwrap();
 
         let stdio = McpServerDto {
             id: "2".into(),
@@ -4402,19 +4487,21 @@ done
             apps: HashMap::new(),
             enabled: true,
             origin: "ccode".into(),
+            readonly: false,
             startup_timeout_ms: None,
             last_check: None,
+            extra_fields: serde_json::Map::new(),
         };
         let sj = entry_json(&stdio, "agy").unwrap();
         assert_eq!(sj["command"], "/usr/bin/env");
-        write_json_entry("agy", "my-stdio", Some(sj)).unwrap();
+        write_json_entry("agy", "my-stdio", Some(sj), None).unwrap();
         assert_eq!(agent_entries("agy").unwrap().len(), 2);
 
         let rev = reverse_entry("agy", "my-http", &agent_entries("agy").unwrap().into_iter().find(|(n, _)| n == "my-http").unwrap().1);
         assert_eq!((rev.kind.as_str(), rev.url.as_str()), ("remote", "https://mcp.example.com/mcp"));
 
         // 移除 stdio 条目，保留 http 条目，且写前已自动备份
-        write_json_entry("agy", "my-stdio", None).unwrap();
+        write_json_entry("agy", "my-stdio", None, None).unwrap();
         assert_eq!(agent_entries("agy").unwrap().len(), 1);
         assert!(std::fs::read_dir(dir.join("bak")).unwrap().flatten().count() >= 1);
 
@@ -5490,3 +5577,5 @@ pub async fn resolve_mcp_command_fix(id: String) -> Result<Vec<McpCommandFix>, S
     .await
     .map_err(|e| e.to_string())?
 }
+
+pub mod config_safety;

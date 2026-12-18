@@ -1,6 +1,24 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildAsideAnnotationPayload,
+  buildAsideMemoryProposalInput,
+  buildHandoffForkConfirmPrompt,
+  checkSingleWriterGuard,
+  describePermissionTransition,
+  evaluateRelayPreflight,
+  extractHandoffBriefManifest,
+  findAsidePromotionOrigin,
+  formatAsideSourceLabel,
+  formatHandoffSummaryForkDraft,
+  isAsideSourceStale,
+  mergeAsideIntoMainDraft,
+  normalizePermissionTier,
+  planForkExecution,
+  recordAsidePromotion,
+  toRelativeBriefPath,
+} from "../src/aside-fork-relay.ts";
+import {
   ASIDE_FALLBACK_CHAR_CAP,
   ASIDE_HISTORY_LIMIT,
   ASIDE_NEW_THREAD_TITLE,
@@ -338,5 +356,226 @@ describe("standalone context, persistence helpers & handoff formatters", () => {
 
     const excerpt = formatSelectionForAside("line 1\nline 2");
     assert.equal(excerpt, "关于主对话里的这段内容：\n> line 1\n> line 2\n\n");
+  });
+
+  it("R21 (V21A): preserves PDF source provenance, merges into main draft without overwriting, builds separate annotation/memory payloads, and traces promotion lineage", () => {
+    const memStore = (() => {
+      const m = new Map<string, string>();
+      return {
+        getItem: (k: string) => m.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          m.set(k, v);
+        },
+        removeItem: (k: string) => {
+          m.delete(k);
+        },
+      };
+    })();
+    const pdfSrc = {
+      kind: "pdf" as const,
+      label: "catalysis.pdf",
+      filePath: "/proj/papers/catalysis.pdf",
+      page: 5,
+      excerpt: "Overpotential at 10 mA cm-2 was 28 mV.",
+      sourceStamp: "8192:1700000000",
+      parentAgentId: "claude-code",
+      parentSessionId: "sess-main-1",
+    };
+    assert.equal(formatAsideSourceLabel(pdfSrc), "catalysis.pdf · 第 5 页");
+    assert.match(formatSelectionForAside(pdfSrc.excerpt, pdfSrc), /关于《catalysis\.pdf · 第 5 页》里的这段内容/);
+
+    const t1 = createAsideThread("sq-1", true, {
+      modelOverride: { profileId: "p-claude", model: "claude-sonnet-4-5" },
+      source: pdfSrc,
+    });
+    t1.title = "核对过电位单位";
+    t1.turns.push({
+      id: "turn-1",
+      question: "28 mV 是 IR 补偿前还是补偿后？",
+      answer: "正文第 5 页注明为 85% iR 补偿后数据。",
+      how: "delegate",
+      costUsd: 0.002,
+      responderAgent: "claude-code",
+      responderProfile: "Claude 主号",
+      responderModel: "claude-sonnet-4-5",
+    });
+
+    const t2 = createAsideThread("sq-2", false, {
+      modelOverride: { profileId: "p-codex", model: "gpt-5.2" },
+      source: { ...pdfSrc, page: 9, excerpt: "Stability persisted for 120 h." },
+    });
+    t2.title = "核对稳定性时长";
+    t2.turns.push({
+      id: "turn-2",
+      question: "恒电流密度是多少？",
+      answer: "第 9 页为 100 mA cm-2 恒流测试。",
+      how: "standalone",
+      costUsd: 0.001,
+      responderAgent: "codex",
+      responderProfile: "Codex 网关",
+      responderModel: "gpt-5.2",
+    });
+
+    // 同一 PDF 两条侧聊各自持久化不同模型与不同页码
+    const persisted = toPersistedAsideThreads([t1, t2]);
+    const hydrated = hydratePersistedAsideThreads(persisted);
+    assert.equal(hydrated[0]!.modelOverride?.model, "claude-sonnet-4-5");
+    assert.equal(hydrated[1]!.modelOverride?.model, "gpt-5.2");
+    assert.equal(hydrated[0]!.source?.page, 5);
+    assert.equal(hydrated[1]!.source?.page, 9);
+
+    // 带回草稿：保留原有主输入框草稿且不自动发送
+    const asideRef = formatAsideThreadForMain(hydrated[0]!);
+    assert.match(asideRef, /\*\*来源\*\*：catalysis\.pdf · 第 5 页/);
+    const mergedDraft = mergeAsideIntoMainDraft("我已经写好的主对话半句草稿", asideRef);
+    assert.equal(mergedDraft.autoSend, false);
+    assert.equal(mergedDraft.preservedExisting, true);
+    assert.ok(mergedDraft.nextDraft.startsWith("我已经写好的主对话半句草稿\n\n"));
+    assert.match(mergedDraft.nextDraft, /85% iR 补偿后数据/);
+
+    // 加入批注与提议记忆严格分开
+    const ann = buildAsideAnnotationPayload({
+      threadTitle: hydrated[0]!.title,
+      source: hydrated[0]!.source,
+      question: hydrated[0]!.turns[0]!.question,
+      answer: hydrated[0]!.turns[0]!.answer,
+    });
+    assert.equal(ann.fileName, "catalysis.pdf");
+    assert.equal(ann.page, 5);
+    assert.match(ann.comment, /85% iR 补偿后数据/);
+
+    const memInput = buildAsideMemoryProposalInput({
+      projectPath: "/proj",
+      threadId: hydrated[0]!.id,
+      threadTitle: hydrated[0]!.title,
+      source: hydrated[0]!.source,
+      question: hydrated[0]!.turns[0]!.question,
+      answer: hydrated[0]!.turns[0]!.answer,
+    });
+    assert.equal(memInput.scope, "project");
+    assert.equal(memInput.sourceLabel, "侧聊 · catalysis.pdf · 第 5 页");
+    assert.equal(memInput.sourceVersion, "8192:1700000000");
+
+    // 独立继续：生成溯源抬头并登记可回溯记录，原侧聊保持不变
+    const promoteText = formatAsideThreadForPromote(hydrated[0]!);
+    assert.match(promoteText, /〔源自侧边对话 · 线程 sq-1 · 来源 catalysis\.pdf · 第 5 页〕/);
+    recordAsidePromotion(
+      {
+        promotionId: "ap-test-1",
+        newTabId: "tab-promoted-9",
+        originThreadId: "sq-1",
+        originTitle: hydrated[0]!.title,
+        parentAgentId: "claude-code",
+        parentSessionId: "sess-main-1",
+        source: hydrated[0]!.source ?? null,
+        promotedProfileId: "p-claude",
+        promotedModel: "claude-sonnet-4-5",
+        createdAt: "2026-12-17T00:00:00Z",
+      },
+      memStore,
+    );
+    const traced = findAsidePromotionOrigin({ newTabId: "tab-promoted-9" }, memStore);
+    assert.ok(traced);
+    assert.equal(traced!.originThreadId, "sq-1");
+    assert.equal(traced!.parentSessionId, "sess-main-1");
+    assert.equal(traced!.source?.page, 5);
+  });
+
+  it("R21 (V21B): warns on unsupported native fork, stale source, and permission changes; never auto-sends or starts two concurrent writers", () => {
+    // 1. 来源过期检测
+    const src = { filePath: "/proj/papers/catalysis.pdf", sourceStamp: "8192:100" };
+    assert.equal(isAsideSourceStale(src, "8192:100"), false);
+    assert.equal(isAsideSourceStale(src, undefined), false);
+    assert.equal(isAsideSourceStale(src, "8192:200"), true);
+    assert.equal(isAsideSourceStale(src, null), true);
+
+    // 2. 不支持原生分叉（中途分叉或非原生分叉 CLI）：明确标「依据交接摘要新开」、不自动发送、不回退文件
+    const summaryPlan = planForkExecution({
+      agentId: "gemini",
+      agentLabel: "Gemini CLI",
+      untilText: null,
+      targetNativeFork: false,
+      forkWillRunNative: false,
+      cwd: "/proj",
+      sourcePermission: normalizePermissionTier({ permission: "write_tree", permissionMode: "auto" }),
+      sourceStale: true,
+      activeSessions: [],
+    });
+    assert.equal(summaryPlan.mode, "handoff_summary");
+    assert.equal(summaryPlan.modeBadge, "依据交接摘要新开");
+    assert.equal(summaryPlan.autoStart, false);
+    assert.equal(summaryPlan.autoSend, false);
+    assert.equal(summaryPlan.rewindsFiles, false);
+    assert.equal(summaryPlan.requiresPreflightConfirm, true);
+    assert.ok(summaryPlan.warnings.some((w) => w.includes("依据交接摘要新开")));
+    assert.ok(summaryPlan.warnings.some((w) => w.includes("来源过期")));
+    assert.ok(summaryPlan.warnings.some((w) => w.includes("接手方权限变化")));
+
+    const manifest = extractHandoffBriefManifest(
+      "- 决定：统一以 85% iR 补偿口径比较\n- 涉及 notes/table2.md 与 papers/included.json\n> 摘录：28 mV @ 10 mA cm-2",
+    );
+    assert.ok(manifest.files.includes("notes/table2.md"));
+    assert.equal(manifest.decisions.length, 1);
+    const rel = toRelativeBriefPath("C:\\proj\\.ccode\\handoff-1.md", "C:\\proj", true);
+    assert.equal(rel, ".ccode/handoff-1.md");
+    const confirmText = buildHandoffForkConfirmPrompt(summaryPlan, manifest);
+    assert.match(confirmText, /依据交接摘要新开/);
+    assert.match(confirmText, /不会自动发送，也不会回退任何工作区文件/);
+    const forkDraft = formatHandoffSummaryForkDraft({
+      briefRelPath: rel,
+      sourceTitle: "过电位对比",
+      manifest,
+    });
+    assert.match(forkDraft, /〔依据交接摘要新开〕/);
+
+    // 3. 原生支持分叉但同目录已有活动写者：阻断自动启动第二写者并降为只读讨论草稿
+    const activeWriterSessions = [
+      { id: "tab-writer-1", cwd: "/proj", running: true, shell: false, readonly: false, title: "主笔会话" },
+    ];
+    const writerGuard = checkSingleWriterGuard({
+      targetCwd: "/proj/sub",
+      sessions: activeWriterSessions,
+    });
+    assert.equal(writerGuard.blocked, true);
+
+    const nativeUnderWriter = planForkExecution({
+      agentId: "claude-code",
+      agentLabel: "Claude Code",
+      untilText: null,
+      targetNativeFork: true,
+      forkWillRunNative: true,
+      cwd: "/proj",
+      sourcePermission: "full",
+      activeSessions: activeWriterSessions,
+    });
+    assert.equal(nativeUnderWriter.mode, "native_fork");
+    assert.equal(nativeUnderWriter.autoStart, false, "存在活动写者时绝不自动开工第二写者");
+    assert.equal(nativeUnderWriter.targetPermission, "discuss");
+    assert.equal(nativeUnderWriter.requiresPreflightConfirm, true);
+
+    // 4. 跨 Agent 接力预检：权限变化提示 + 旧执行或同伴仍在写入时拦截启动
+    assert.match(describePermissionTransition("full", "ask") ?? "", /接手方权限变化/);
+    const relayBlocked = evaluateRelayPreflight({
+      sourceAgentLabel: "Claude Code",
+      targetAgentLabel: "Codex",
+      mode: "new",
+      cwd: "/proj",
+      sourceBusy: false,
+      sourcePermission: "full",
+      targetPermission: "ask",
+      sourceStale: true,
+      activeSessions: activeWriterSessions,
+      sourceTabId: "tab-self",
+      remainingGoal: "补齐表 2 第三列",
+      confirmedInputs: ["papers/included.json"],
+      openQuestions: ["样品 C 缺面积归一化参数"],
+      fileScope: ["notes/table2.md"],
+    });
+    assert.equal(relayBlocked.canProceedNow, false);
+    assert.equal(relayBlocked.autoSend, false);
+    assert.equal(relayBlocked.originalReadable, true);
+    assert.ok(relayBlocked.permissionWarning?.includes("接手方权限变化"));
+    assert.ok(relayBlocked.staleWarning?.includes("外部变更"));
+    assert.ok(relayBlocked.writerWarning?.includes("两位写者同时"));
   });
 });

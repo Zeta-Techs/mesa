@@ -38,6 +38,7 @@ export default function ResearchOverlaysHost({
   const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
   const [cfgWarnings, setCfgWarnings] = useState<string[]>([]);
   const [pipelineSaving, setPipelineSaving] = useState(false);
+  const cfgVersionRef = useRef<string | null>(null);
   const consumedTokenRef = useRef<number | null>(null);
   const seenOpenRef = useRef(false);
 
@@ -45,6 +46,7 @@ export default function ResearchOverlaysHost({
     const read = await invoke<ProjectConfigReadDto>("read_project_config", {
       path: projectPath,
     });
+    cfgVersionRef.current = read.version ?? null;
     setCfg(read.config);
     setCfgWarnings(read.warnings ?? []);
   }
@@ -98,7 +100,12 @@ export default function ResearchOverlaysHost({
         steps,
         ...(settings ? { settings } : {}),
       };
-      await invoke("write_project_config", { path: project.path, config: next });
+      const nextVersion = await invoke<string | undefined>("write_project_config", {
+        path: project.path,
+        config: next,
+        expectedVersion: cfgVersionRef.current,
+      });
+      if (typeof nextVersion === "string" && nextVersion) cfgVersionRef.current = nextVersion;
       try {
         await reloadCfg(project.path);
       } catch {
@@ -107,7 +114,13 @@ export default function ResearchOverlaysHost({
       setEditorOpen(false);
       await onRefresh();
     } catch (reason) {
-      onError(String(reason));
+      const msg = String(reason);
+      if (msg.includes("CONFIG_VERSION_CONFLICT")) {
+        void reloadCfg(project.path).catch(() => {});
+        onError("项目配置刚在别处被更新，已自动刷新最新版本号，请核对后再点保存（编辑器内的草稿未丢失）");
+      } else {
+        onError(msg);
+      }
     } finally {
       setPipelineSaving(false);
     }

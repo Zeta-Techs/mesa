@@ -350,7 +350,7 @@ export function HelpUpdateDialog({ open, onClose }: { open: boolean; onClose: ()
   const checkedAt = useAppStore((s) => s.appUpdateCheckedAt);
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const envLine = useEnvLine(open);
-  const { installing, phase, progress, error: installError, install } = useAppUpdateInstall();
+  const { installing, phase, progress, error: installError, postponed, install, postpone } = useAppUpdateInstall();
 
   useEffect(() => {
     if (!open) return;
@@ -408,6 +408,11 @@ export function HelpUpdateDialog({ open, onClose }: { open: boolean; onClose: ()
         {installError && !installing && (
           <InlineNotice tone="err">{`安装失败：${installError}`}</InlineNotice>
         )}
+        {postponed.postponed && !installing && (
+          <InlineNotice tone="info">
+            {postponed.reason ?? "已延后安装，当前任务与未发草稿均已保留。"}
+          </InlineNotice>
+        )}
         {appUpdate.body?.trim() && <UpdateNotes text={appUpdate.body.trim()} />}
       </div>
     );
@@ -424,8 +429,15 @@ export function HelpUpdateDialog({ open, onClose }: { open: boolean; onClose: ()
           </button>
         )}
         {(!installing || isPreview) && (
-          <button type="button" className={secondaryActionClass} onClick={onClose}>
-            稍后
+          <button
+            type="button"
+            className={secondaryActionClass}
+            onClick={() => {
+              postpone("已选择稍后提醒，当前任务、队列与未发草稿保留");
+              onClose();
+            }}
+          >
+            稍后提醒
           </button>
         )}
         <button

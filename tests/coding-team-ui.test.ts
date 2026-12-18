@@ -13,8 +13,6 @@ const bundle = await build({
       export { act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as WorkOrderCard } from './src/components/WorkOrderCard';
-      export { default as CodingOverviewPane } from './src/components/CodingOverviewPane';
-      export { codingLaneItems, codingOverview } from './src/coding-team';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -199,49 +197,6 @@ test("派过的开工单：分支有了新提交就露出看改动 / 合并到�
   );
 });
 
-test("编程概况：要你里合并冲突、等确认、看改动各一个按钮，在做 / 闲着的分支点了进对话", async () => {
-  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
-    const { createElement, act, createRoot, CodingOverviewPane, codingLaneItems, codingOverview } = mod;
-    const root = createRoot(rootEl);
-    const t = (path: string, branch: string, ahead = 0) => ({ path, branch, isPrimary: false, dirty: false, ahead });
-    const items = codingLaneItems(
-      [t("/wt/a", "feat/a"), t("/wt/b", "feat/b"), t("/wt/c", "feat/c", 1), t("/wt/d", "feat/d")],
-      "main",
-      () => null,
-      (p: string) => (p === "/wt/a" ? { attention: "working" } : p === "/wt/b" ? { attention: "confirm" } : null),
-    );
-    const picked: string[] = [];
-    await act(async () => {
-      root.render(
-        createElement(CodingOverviewPane, {
-          projectRoot: "/repo/app",
-          baseBranch: "main",
-          overview: codingOverview(items, { merging: true, base: "main" }),
-          todayUsage: null,
-          onCollapse: () => {},
-          onNeedYou: (n: { action: string }) => picked.push(n.action),
-          onOpenLane: (it: { branch: string }) => picked.push(`lane:${it.branch}`),
-          onOpenAll: () => picked.push("all"),
-        }),
-      );
-    });
-    const text = doc.body.textContent ?? "";
-    assert.ok(text.includes("要你 · 3"));
-    assert.ok(text.includes("合并到 main 有冲突"));
-    assert.ok(text.includes("在做 · 1"));
-    assert.ok(text.includes("闲着 · 1"));
-    const buttons = Array.from(doc.querySelectorAll("button"));
-    await act(async () => {
-      buttons.find((b) => b.textContent === "去处理")?.click();
-      buttons.find((b) => b.textContent === "去看看")?.click();
-      buttons.find((b) => b.textContent === "看改动")?.click();
-      buttons.find((b) => b.textContent?.startsWith("feat/a"))?.click();
-      buttons.find((b) => b.textContent?.includes("看全部分支与工作树"))?.click();
-    });
-    assert.deepEqual(picked, ["conflict", "enter", "changes", "lane:feat/a", "all"]);
-    await act(async () => root.unmount());
-  });
-});
 
 test("派活单进度轮询：进行中起 10s 轮询，进入已验收终态后立即注销定时器不再空跑", async () => {
   let taskStatus = "running";

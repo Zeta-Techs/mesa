@@ -198,6 +198,78 @@ test("write：已勾的待获取行保留编号与 ✓，移出的行去掉，�
   }
 });
 
+test("write：先标两篇 [仅摘要] 再跑 write（其中一篇已下到 PDF），没下到的保留前缀、下到的变 ✓ 且不带前缀、文件头计数正确", () => {
+  const { root, ws, proj } = fixture();
+  try {
+    const jsonPath = join(ws, "papers/included.json");
+    const extraRows = [
+      ...JSON.parse(readFileSync(jsonPath, "utf8")),
+      {
+        id: "W6-nodoi",
+        title: "无链接专著章节（高温电解槽传质边界）",
+        decision: "included",
+        reason: "纳入：专著边界条件",
+        authors: ["Chen, Lei"],
+        year: "2024",
+        venue: "待补",
+        volume: "待补",
+        issue: "无期号",
+        pages: "101-128",
+        date: "2024",
+        epubDate: "待补",
+        articleType: "Book Section",
+        issn: "待补",
+        journalAbbreviation: "待补",
+        abstract: "Mass transport boundary chapter.",
+        keywords: ["electrolyzer"],
+        language: "zh",
+        doi: "待补",
+        url: "https://example.org/monograph-ch4",
+      },
+    ];
+    writeFileSync(jsonPath, JSON.stringify(extraRows, null, 2), "utf8");
+
+    // 首次生成待获取清单：W1、W2、W6-nodoi 共 3 篇缺全文（W3 已有全文）
+    let r = run(["write", "--root", proj], ws);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const fetchPath = join(ws, "papers/to-fetch.md");
+    const initialMd = readFileSync(fetchPath, "utf8");
+    assert.match(initialMd, /还没有全文的 3 篇。/);
+
+    // 先将第 1 篇（Pt₃V，按 DOI 匹配）与第 2 篇（MXenes，稍后补到 PDF）都标上 [仅摘要]
+    const markedMd = initialMd
+      .replace(/^1\. /m, "1. [仅摘要] ")
+      .replace(/^2\. /m, "2. [仅摘要] ");
+    writeFileSync(fetchPath, markedMd, "utf8");
+
+    // 其中第 2 篇（MXenes）已下载到项目根 papers/
+    writeFileSync(join(proj, "papers/s41699-021.pdf"), "%PDF-1.4\n<</doi (10.1038/s41699-021-00259-4)>>\n");
+
+    r = run(["write", "--root", proj], ws);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const afterPdfMd = readFileSync(fetchPath, "utf8");
+    // 没下到的第 1 篇保留 [仅摘要]；下到 PDF 的第 2 篇变成 ✓ 且不带 [仅摘要]；仅剩第 3 篇计入未获取全文（1 篇）
+    assert.match(afterPdfMd, /^1\. \[仅摘要\] Development of a Novel Pt₃V Alloy .* — 10\.1002\/aenm\.202300127$/m);
+    assert.match(afterPdfMd, /^2\. ✓ Recent advances of MXenes as electrocatalysts — 10\.1038\/s41699-021-00259-4$/m);
+    assert.doesNotMatch(afterPdfMd, /^2\. .*\[仅摘要\]/m);
+    assert.match(afterPdfMd, /^3\. 无链接专著章节（高温电解槽传质边界） — https:\/\/example\.org\/monograph-ch4$/m);
+    assert.match(afterPdfMd, /还没有全文的 1 篇。/);
+
+    // 无 DOI 条目按规范化标题识别旧版 [跳过] 前缀，重写后统一规范为 [仅摘要]，文件头计数变为 0 篇
+    writeFileSync(fetchPath, afterPdfMd.replace(/^3\. /m, "3. [跳过] "), "utf8");
+    r = run(["write", "--root", proj], ws);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const allSettledMd = readFileSync(fetchPath, "utf8");
+    assert.match(allSettledMd, /^3\. \[仅摘要\] 无链接专著章节（高温电解槽传质边界） — https:\/\/example\.org\/monograph-ch4$/m);
+    assert.match(allSettledMd, /还没有全文的 0 篇。/);
+
+    const checkRes = run(["check", "--root", proj], ws);
+    assert.equal(checkRes.status, 0, checkRes.stderr + checkRes.stdout);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("enrich：Crossref 为准补齐（上下标、&amp;、纸本日期与网络出版日分开），关键词取 OpenAlex，缩写查表，排除的不动", () => {
   const root = mkdtempSync(join(tmpdir(), "mesa-lit-enrich-"));
   try {

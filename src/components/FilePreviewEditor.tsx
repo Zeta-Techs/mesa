@@ -38,6 +38,7 @@ import {
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import SelectionFloatBar, { FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import ParagraphReviewEntryButton from "./ParagraphReviewEntryButton";
 import {
   FloatKeycap,
   InlineCommentForm,
@@ -54,6 +55,8 @@ import ChatImageViewer from "./ChatImageViewer";
 import type { ImageStageMode } from "../chat-image";
 import { saveImgSrcToTemp } from "../clipboard-image";
 import { confirmDialog } from "./ConfirmDialog";
+import { CreateOrSaveAsFileModal } from "./FileMaterialModal";
+import { isBusyWriterSaveError, WORKSPACE_CANDIDATE_WRITEBACK_NOTE } from "../version-scope";
 import { compactPrimaryActionClass } from "./PageFrame";
 import { useAppStore } from "../store";
 import { useNotePaired } from "../note-pdf-pair";
@@ -234,6 +237,7 @@ function MarkdownView({
   filePath,
   root,
   onDiscuss,
+  onParagraphReview,
   onAnnotate,
   chatAnnotationScope,
   onEditImageInChat,
@@ -290,6 +294,7 @@ function MarkdownView({
     send?: boolean,
     meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
+  onParagraphReview?: (text: string, meta?: { line: number; endLine: number }) => void;
   /** 审阅划选：把选段和批注收进意见框。返回字符串为提示；返回 null 表示已追加 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏聊天模式下的待发批注池作用域（tabId）：开启就地「批注 (C) / 引用 (⌘L)」与正文持久高亮 */
@@ -1051,7 +1056,7 @@ function MarkdownView({
             <MermaidDiagrams hostRef={bodyRef} html={html} />
           </Suspense>
         )}
-        {(onDiscuss || onAnnotate || chatAnnotationScope) && (
+        {(onDiscuss || onAnnotate || chatAnnotationScope || onParagraphReview) && (
           <SelectionFloatBar
             containerRef={scrollRef}
             withinSelector=".md-body"
@@ -1063,7 +1068,7 @@ function MarkdownView({
                   : onAnnotate
                     ? 340
                     : chatAnnotationScope
-                      ? 220
+                      ? (onParagraphReview ? 320 : 220)
                       : 320
             }
             pinned={annotateComment.trim().length > 0 || chatCommenting}
@@ -1162,6 +1167,10 @@ function MarkdownView({
                 </button>
               )
             )}
+            {onParagraphReview && !chatCommenting && <ParagraphReviewEntryButton onFeedback={(picked) => {
+              onParagraphReview(picked);
+              window.getSelection()?.removeAllRanges();
+            }} />}
           </SelectionFloatBar>
         )}
       </div>
@@ -1333,6 +1342,7 @@ function TextFilePreviewEditor({
   revealLine,
   revealNonce,
   onDiscuss,
+  onParagraphReview,
   onAnnotate,
   chatAnnotationScope,
   onEditImageInChat,
@@ -1378,6 +1388,7 @@ function TextFilePreviewEditor({
     send?: boolean,
     meta?: { line?: number; endLine?: number },
   ) => string | null | Promise<string | null>;
+  onParagraphReview?: (text: string, meta?: { line: number; endLine: number }) => void;
   /** 审阅划选「加进意见」：选段和批注追加到意见框 */
   onAnnotate?: ReviewAnnotate;
   /** 对话页右栏聊天模式下的待发批注池作用域（tabId） */
@@ -1509,6 +1520,7 @@ function TextFilePreviewEditor({
   const [diskChange, setDiskChange] = useState<FilePreviewSnapshot | null>(null);
   /** 对比合并界面（保存撞车或点了「对比合并」） */
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [saveAsCopyOpen, setSaveAsCopyOpen] = useState(false);
   /** 这份文件不是 UTF-8 时认出的编码（GBK 等），保存照它写回；saveAsUtf8 = 人点了「改用 UTF-8 保存」 */
   const [fileEncoding, setFileEncoding] = useState<string | null>(null);
   const [saveAsUtf8, setSaveAsUtf8] = useState(false);
@@ -2346,10 +2358,10 @@ function TextFilePreviewEditor({
         {!hideBranchBadge && ctx?.kind === "worktree" && (
           <span
             className="flex min-w-0 items-center gap-1 text-l3"
-            title={`该文件在工作区「${ctx.workspaceName}」的工作树里，改动属于分支 ${ctx.branch}`}
+            title={`该文件在工作区「${ctx.workspaceName}」的工作树里，改动属于分支 ${ctx.branch}。${WORKSPACE_CANDIDATE_WRITEBACK_NOTE}`}
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok-text" />
-            <span className="truncate">分支 {ctx.branch}</span>
+            <span className="truncate">分支 {ctx.branch}（候选）</span>
           </span>
         )}
         {ctx?.kind === "main" && !mainRepoIsHome && (
@@ -2583,15 +2595,23 @@ function TextFilePreviewEditor({
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-warn/25 px-3 py-1.5 text-xs text-warn-text">
           <span className="min-w-0 flex-1">磁盘上的这份文件刚被改过（Agent 或别的程序），你这边还有没保存的修改。</span>
           <button
+            type="button"
             onClick={() => setMergeOpen(true)}
             className="shrink-0 rounded-md border border-current/40 px-2 py-0.5 transition-colors hover:bg-hover"
           >
             对比合并
           </button>
-          <button onClick={() => void takeDiskVersion()} className="shrink-0 rounded-md px-2 py-0.5 transition-colors hover:bg-hover">
+          <button
+            type="button"
+            onClick={() => setSaveAsCopyOpen(true)}
+            className="shrink-0 rounded-md border border-current/40 px-2 py-0.5 transition-colors hover:bg-hover"
+          >
+            另存为新文件…
+          </button>
+          <button type="button" onClick={() => void takeDiskVersion()} className="shrink-0 rounded-md px-2 py-0.5 transition-colors hover:bg-hover">
             用磁盘上的版本
           </button>
-          <button onClick={() => setDiskChange(null)} className="shrink-0 rounded-md px-2 py-0.5 transition-colors hover:bg-hover">
+          <button type="button" onClick={() => setDiskChange(null)} className="shrink-0 rounded-md px-2 py-0.5 transition-colors hover:bg-hover">
             先不管
           </button>
         </div>
@@ -2698,9 +2718,40 @@ function TextFilePreviewEditor({
             path={path}
             onRetry={() => setReloadKey((n) => n + 1)}
           />
+        ) : isBusyWriterSaveError(error) ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-warn/25 px-3 py-1.5 text-xs text-warn-text">
+            <span className="min-w-0 flex-1">{error}</span>
+            <button
+              type="button"
+              onClick={() => setSaveAsCopyOpen(true)}
+              className="shrink-0 rounded-md border border-current/40 px-2 py-0.5 transition-colors hover:bg-hover"
+            >
+              另存为新文件…
+            </button>
+          </div>
         ) : (
           <p className="px-3 py-1 text-xs text-err-text">{error}</p>
         )
+      )}
+      {saveAsCopyOpen && (
+        <CreateOrSaveAsFileModal
+          open
+          mode="save_as"
+          root={root}
+          defaultDir={parentDir(path) ?? root}
+          saveAsSeed={{
+            srcPath: path,
+            suggestedName: path.split(/[\\/]/).pop() ?? "draft-copy.md",
+            defaultDir: parentDir(path) ?? root,
+            textOverride: editorRef.current?.getValue() ?? text ?? "",
+          }}
+          onClose={() => setSaveAsCopyOpen(false)}
+          onCreated={(savedPath) => {
+            setSaveAsCopyOpen(false);
+            setError(null);
+            onOpenFile?.(savedPath);
+          }}
+        />
       )}
       {pasteNote && <p className="px-3 py-1 text-xs text-l3">{pasteNote}</p>}
       {editorHint && <p className="shrink-0 bg-strip px-3 py-1 text-xs text-l3">{editorHint}</p>}
@@ -2718,6 +2769,7 @@ function TextFilePreviewEditor({
             filePath={path}
             root={root}
             onDiscuss={onDiscuss}
+            onParagraphReview={onParagraphReview}
             onAnnotate={onAnnotate}
             chatAnnotationScope={chatAnnotationScope}
             onEditImageInChat={onEditImageInChat}
@@ -2741,7 +2793,7 @@ function TextFilePreviewEditor({
           阅读态仅隐藏、沉浸编辑时移到覆盖层槽位——未保存改动/光标/undo 全程不丢，
           外部刷新与 dirty 语义沿用现有 watcher 链路不变 */}
       <div ref={normalSlotRef} className="contents" />
-      {!onAnnotate && (chatAnnotationScope || onDiscuss) && (
+      {!onAnnotate && (chatAnnotationScope || onDiscuss || onParagraphReview) && (
         <MonacoSelectionCommentFloat
           editor={monacoEditor}
           hostEl={hostElRef.current}
@@ -2749,6 +2801,7 @@ function TextFilePreviewEditor({
           fileName={path.split(/[\\/]/).pop() ?? path}
           filePath={path}
           annotationScope={chatAnnotationScope ?? null}
+          onParagraphReview={onParagraphReview}
           onQuote={
             onDiscuss
               ? (selected, fName, meta) => {
@@ -2861,6 +2914,7 @@ function TextFilePreviewEditor({
                 filePath={path}
                 root={root}
                 onDiscuss={onDiscuss}
+                onParagraphReview={onParagraphReview}
                 onAnnotate={onAnnotate}
                 chatAnnotationScope={chatAnnotationScope}
                 onEditImageInChat={onEditImageInChat}

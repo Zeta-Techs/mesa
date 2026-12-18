@@ -1,5 +1,11 @@
 import { researchToolContractMatches } from "../src/research-tools.ts";
 import { appendUpstreamAcceptance } from "../src/research-acceptance.ts";
+import {
+  formatDeliveryCountsLine,
+  formatDeliveryTierLabel,
+  formatVerificationDiffSummary,
+  summarizeReproductionTriad,
+} from "../src/research-delivery-quality.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -253,4 +259,185 @@ test("实际开工链：未答决定或任务书写入失败时不会调用终�
   assert.equal(calls.at(-1), "open_terminal");
   assert.equal(writes[0], approved);
   assert.match(writes[0], /G3 数据与实现/);
+});
+
+test("R36 / V36A：运行、核验、采纳三态分离，五档清单统计与离线目录篡改差异回溯证据", () => {
+  assert.equal(formatDeliveryTierLabel("bundled_original"), "附原件");
+  assert.equal(formatDeliveryTierLabel("hash_only"), "仅哈希");
+  assert.equal(formatDeliveryTierLabel("metadata_only"), "仅属性");
+  assert.equal(formatDeliveryTierLabel("missing"), "缺失");
+  assert.equal(formatDeliveryTierLabel("skipped"), "跳过");
+
+  const countsLine = formatDeliveryCountsLine({
+    bundledOriginal: 4,
+    hashOnly: 2,
+    metadataOnly: 1,
+    missing: 0,
+    skipped: 0,
+  });
+  assert.equal(countsLine, "附原件 4 · 仅哈希 2 · 仅属性 1 · 缺失 0 · 跳过 0");
+
+  const source = {
+    root: "/proj",
+    projectId: "p-1",
+    resultVersion: "git-v1",
+    revision: "rev-source-1",
+    warnings: [],
+  };
+  const cleanRun = {
+    id: "r-1",
+    workspaceId: "ws-1",
+    worktreePath: "/proj",
+    command: ["python", "reproduce.py"],
+    entry: "reproduce.py",
+    entryRevision: "rev-entry",
+    input: "/proj",
+    outputDir: "/out",
+    status: "succeeded",
+    exitCode: 0,
+    stdout: "",
+    stderr: "",
+    outputs: ["verification.json"],
+    resultFile: "verification.json",
+    resultRevision: "rev-res",
+    startedAt: "t0",
+    finishedAt: "t1",
+    resultVersion: "git-v1",
+    sourceRevision: "rev-source-1",
+    sourceChanged: false,
+    runStatus: "exited_zero",
+    verificationStatus: "passed",
+  };
+  const acceptance = {
+    verdict: "accept",
+    stepName: "结果分析",
+    workspaceId: "ws-1",
+    files: [{ path: "scripts/calc.py", revision: "sha-calc" }],
+    conclusionScope: "表2 Pt/C 过电位 28 mV",
+    openBlockers: [],
+    runId: "r-1",
+    createdAt: "2026-12-17",
+    resultVersion: "git-v1",
+    sourceRevision: "rev-source-1",
+  };
+  const okTriad = summarizeReproductionTriad({ run: cleanRun, source, acceptance });
+  assert.equal(okTriad.runLabel, "运行：进程退出码 0");
+  assert.equal(okTriad.verificationLabel, "核验：结果校验通过");
+  assert.equal(okTriad.adoptionLabel, "采纳：已无条件签字");
+  assert.equal(okTriad.canClaimFullReproduction, true);
+  assert.equal(okTriad.canReuseSignoff, true);
+  assert.equal(okTriad.warningText, null);
+
+  const diffText = formatVerificationDiffSummary({
+    offlineReadmePresent: true,
+    manifestMarkdownPresent: true,
+    verifiedOk: false,
+    checkedFiles: 4,
+    unplacedHashOnlyFiles: ["data/table2.csv"],
+    diffs: [
+      {
+        path: "scripts/calc.py",
+        issue: "modified",
+        expectedSha256: "aaa",
+        actualSha256: "bbb",
+        expectedSize: 24,
+        actualSize: 25,
+        detail: "随包原件 scripts/calc.py 内容已被改动",
+        evidenceRefs: ["正文数字「表2-过电位28mV」", "验收签字「结果分析」"],
+      },
+    ],
+  });
+  assert.match(diffText, /scripts\/calc\.py/);
+  assert.match(diffText, /表2-过电位28mV/);
+  assert.match(diffText, /结果分析/);
+});
+
+test("R36 / V36B：退出码 0 但核验失败、超限跳过、缺输入或原文换版时严禁显示完全复现或沿用旧签字", () => {
+  const sourceV1 = {
+    root: "/proj",
+    projectId: "p-1",
+    resultVersion: "git-v1",
+    revision: "rev-source-1",
+    warnings: [],
+  };
+  const baseRun = {
+    id: "r-1",
+    workspaceId: "ws-1",
+    worktreePath: "/proj",
+    command: ["python", "reproduce.py"],
+    entry: "reproduce.py",
+    entryRevision: "rev-entry",
+    input: "/proj",
+    outputDir: "/out",
+    status: "succeeded",
+    exitCode: 0,
+    stdout: "",
+    stderr: "",
+    outputs: ["verification.json"],
+    resultFile: "verification.json",
+    resultRevision: "rev-res",
+    startedAt: "t0",
+    finishedAt: "t1",
+    resultVersion: "git-v1",
+    sourceRevision: "rev-source-1",
+    sourceChanged: false,
+    runStatus: "exited_zero",
+    verificationStatus: "passed",
+  };
+  const oldSignoff = {
+    verdict: "accept",
+    stepName: "结果分析",
+    workspaceId: "ws-1",
+    files: [{ path: "scripts/calc.py", revision: "sha-1" }],
+    conclusionScope: "表2一致",
+    openBlockers: [],
+    runId: "r-1",
+    createdAt: "2026-12-16",
+    resultVersion: "git-v1",
+    sourceRevision: "rev-source-1",
+  };
+
+  // 1) 进程退出码 0 但核验未过
+  const verifyFailed = summarizeReproductionTriad({
+    run: { ...baseRun, status: "failed", verificationStatus: "failed" },
+    source: sourceV1,
+    acceptance: oldSignoff,
+  });
+  assert.equal(verifyFailed.runLabel, "运行：进程退出码 0");
+  assert.equal(verifyFailed.verificationLabel, "核验：未通过");
+  assert.equal(verifyFailed.canClaimFullReproduction, false);
+  assert.equal(verifyFailed.canReuseSignoff, false);
+  assert.match(verifyFailed.adoptionLabel, /旧签字已失效/);
+
+  // 2) 超出打包限制跳过文件
+  const skipped = summarizeReproductionTriad({
+    run: baseRun,
+    source: sourceV1,
+    acceptance: oldSignoff,
+    skippedCount: 1,
+  });
+  assert.equal(skipped.canClaimFullReproduction, false);
+  assert.equal(skipped.canReuseSignoff, false);
+  assert.match(skipped.warningText ?? "", /超出打包上限/);
+
+  // 3) 缺输入
+  const missingInput = summarizeReproductionTriad({
+    run: baseRun,
+    source: sourceV1,
+    acceptance: oldSignoff,
+    missingInputCount: 2,
+  });
+  assert.equal(missingInput.canClaimFullReproduction, false);
+  assert.equal(missingInput.canReuseSignoff, false);
+  assert.match(missingInput.warningText ?? "", /缺少 2 项/);
+
+  // 4) 原文换版
+  const sourceChanged = summarizeReproductionTriad({
+    run: baseRun,
+    source: { ...sourceV1, revision: "rev-source-2" },
+    acceptance: oldSignoff,
+  });
+  assert.equal(sourceChanged.canClaimFullReproduction, false);
+  assert.equal(sourceChanged.canReuseSignoff, false);
+  assert.match(sourceChanged.adoptionLabel, /旧签字已失效/);
 });

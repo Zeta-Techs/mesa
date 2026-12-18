@@ -541,7 +541,7 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
     assert.ok(!text().includes("代码项目"), "新建弹窗不再主动露出代码项目");
     assert.ok(!text().includes("日常工作"), "新建弹窗不再主动露出日常工作");
     assert.ok(doc.querySelector('[aria-label="选择专家团"]'), "专家团展开后可见选专家团");
-    assert.match(text(), /\d+ 位负责人：.+ → .+；建好后进入项目群。/);
+    assert.match(text(), /\d+ 位负责人：.+ → .+；建好后进入主对话。/);
     await typeName("电催化论文");
     await ui.act(async () => button("创建").click());
     await flush();
@@ -553,8 +553,8 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
     assert.equal(applied!.args.projectRoot, "/Users/t/Documents/电催化论文");
     assert.equal(
       ui.dom.window.localStorage.getItem("ccode.projectSurface./Users/t/Documents/电催化论文"),
-      "group",
-      "落到项目群页签",
+      "tasks",
+      "旧项目群页签已退休，归一化落到流程页签",
     );
 
     // 默认新建是普通项目工作区：专家团收起为一行轻入口，可展开再点「先不用」收回

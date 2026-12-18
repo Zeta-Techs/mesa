@@ -23,6 +23,8 @@ pub use util::iso_from_unix;
 
 /// 接力抬头（聊天里每段接手对话的第一句、换回时那一句的开头；前端 `chat-relay.ts` 同口径）。
 pub const RELAY_HEAD: &str = "〔Mesa 接力";
+/// 科研主对话随用户下一句附带的状态增量抬头（后端 `main_chat_receipts.rs` 与前端 `main-chat-followup.ts` 同口径）。
+pub const MESA_STATE_HEAD: &str = "〔Mesa 状态〕";
 
 pub const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
@@ -426,8 +428,17 @@ pub fn strip_project_pack(text: &str) -> &str {
 }
 
 pub fn strip_mesa_launch_pack(text: &str) -> &str {
-    let text = strip_before_separator(text, "你正在项目「");
-    strip_image_gen_directive(strip_before_separator(text, RELAY_HEAD))
+    let mut cur = text;
+    loop {
+        let next = strip_before_separator(cur, "你正在项目「");
+        let next = strip_before_separator(next, RELAY_HEAD);
+        let next = strip_before_separator(next, MESA_STATE_HEAD);
+        if next.len() == cur.len() {
+            break;
+        }
+        cur = next;
+    }
+    strip_image_gen_directive(cur)
 }
 
 pub fn usable_title(text: &str) -> Option<String> {

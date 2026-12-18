@@ -30,7 +30,7 @@ import { onAction, registerActionTypes } from "@tauri-apps/plugin-notification";
 import { sendSystemNotification } from "./system-notification";
 import { LIT_WATCH_SLOT } from "./skill-slots.ts";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { openQuickChat } from "./quick-chat-launch";
+import { openProjectMain, openQuickChat } from "./quick-chat-launch";
 import {
   LAST_PLACE_KEY,
   LAST_PROJECT_KEY,
@@ -58,11 +58,13 @@ import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
 import ProjectSettingsHost from "./components/ProjectSettingsHost";
 import { toggleProjectAssistant } from "./assistant-actions";
+import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
+import { formatQuitDialogPlan, type QuitHostJobSummaryDto } from "./host-jobs";
 import { SystemPermissionDialogHost, systemPermissionDialogOpen } from "./components/SystemPermissionDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
@@ -136,7 +138,6 @@ import { Modal } from "./components/Modal";
 import { isLightTheme } from "./themes";
 import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
 import { openNewProject } from "./project-add";
-import { samePath } from "./path-utils";
 import { RunActivityButton, useSleepGuardSync } from "./components/RunActivity";
 import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
@@ -168,6 +169,10 @@ import { browserIdleScheduler, preloadInIdle } from "./idle-preload";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 
 // 页面懒加载：首屏只拉当前页 chunk，其余页首次访问时才加载
+function openProject(path: string) {
+  void openProjectMain(path);
+}
+
 const ProfilesPage = lazy(() => import("./pages/ProfilesPage"));
 const McpPage = lazy(() => import("./pages/McpPage"));
 const SessionsPage = lazy(() => import("./pages/SessionsPage"));
@@ -1722,6 +1727,11 @@ function App() {
 
   useEffect(() => {
     if (page !== "schedules") return;
+    const activeProject = useAppStore.getState().contextLabel?.projectPath ?? null;
+    if (activeProject) {
+      void navigateToProjectDestination({ projectRoot: activeProject, focus: "schedules" });
+      return;
+    }
     useAppStore.getState().setProjectSurfaceReq("schedules");
     setPage("workspaces");
   }, [page, setPage]);
@@ -1996,16 +2006,14 @@ function App() {
           const agents = useAppStore
             .getState()
             .terminalRunInputs.filter((r) => r.running).length;
-          const background = await invoke<number>("quit_background_count").catch(() => 0);
-          if (agents > 0 || background > 0) {
-            const parts: string[] = [];
-            if (agents > 0) parts.push(`${agents} 段对话的 AI 还在运行`);
-            if (background > 0) parts.push(`${background} 个后台任务没有结束`);
+          const [background, hostJob] = await Promise.all([
+            invoke<number>("quit_background_count").catch(() => 0),
+            invoke<QuitHostJobSummaryDto>("host_job_quit_summary").catch(() => null),
+          ]);
+          const plan = formatQuitDialogPlan(agents, background, hostJob);
+          if (plan.shouldPrompt) {
             await invoke("show_main_window").catch(() => {});
-            const ok = await confirmDialog(`${parts.join("，")}，退出 Mesa 会停下它们。确认退出？`, {
-              danger: true,
-              confirmText: "退出",
-            });
+            const ok = await confirmDialog(plan.message, { danger: plan.danger, confirmText: plan.confirmText });
             if (!ok) return;
           }
           await invoke("confirm_quit");
@@ -2099,16 +2107,13 @@ function App() {
           return;
         }
         if (extra.projectRoot) {
-          useAppStore.getState().setSelectProjectReq(extra.projectRoot);
-          useAppStore.getState().setProjectFocusReq({
+          await navigateToProjectDestination({
             projectRoot: extra.projectRoot,
-            focus: extra.focus ?? "schedule",
-            token: Date.now(),
+            focus: extra.focus === "lit" ? "checklist" : "schedules",
           });
-          setPage("workspaces");
           return;
         }
-        setPage("workspaces");
+        await navigateToProjectDestination({ projectRoot: null, focus: "manage" });
       })();
     })
       .then((listener) => {
@@ -2448,47 +2453,28 @@ function App() {
       isWindows: IS_WINDOWS,
     });
     if (action.kind === "last-chat") store.setPage("terminal");
-    else if (action.kind === "project") {
-      if (action.path) {
-        store.setSelectProjectReq(action.path);
-        if (action.ownerStepIndex != null) {
-          store.setProjectSurfaceReq("group");
-          store.setOwnerDmReq({
-            projectRoot: action.path,
-            stepIndex: action.ownerStepIndex,
-            nonce: Date.now(),
-          });
-        }
-      }
-      store.setPage("workspaces");
-    } else if (action.kind === "new-chat") void openQuickChat();
+    else if (action.kind === "project" && action.path) openProject(action.path);
+    else if (action.kind === "new-chat") void openQuickChat();
   }, []);
-  // P1w §25.5：记住「上次待的地方」（某个项目群、负责人私聊或对话页），供下次启动直接回来
-  const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
   useEffect(() => {
     if (!startActionAppliedRef.current) return;
     try {
       if (page === "terminal") {
-        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace({ kind: "chat" }));
+        const st = useAppStore.getState();
+        const main = st.terminalRunInputs.find((t) => t.tabId === st.terminalActiveTabId && t.reuseKey?.startsWith("project-main:"));
+        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace(main
+          ? { kind: "project", path: main.cwd }
+          : { kind: "chat" }));
       } else if (page === "workspaces" && contextLabel?.projectPath) {
-        const ownerIdx =
-          activeOwnerDm &&
-          samePath(activeOwnerDm.projectRoot, contextLabel.projectPath, IS_WINDOWS)
-            ? activeOwnerDm.stepIndex
-            : null;
-        localStorage.setItem(
-          LAST_PLACE_KEY,
-          serializeLastPlace({
-            kind: "project",
-            path: contextLabel.projectPath,
-            ownerStepIndex: ownerIdx,
-          }),
-        );
+        localStorage.setItem(LAST_PLACE_KEY, serializeLastPlace({
+          kind: "project", path: contextLabel.projectPath, ownerStepIndex: null,
+        }));
       }
     } catch {
       /* 隐私模式写不进只影响下次启动 */
     }
-  }, [page, contextLabel?.projectPath, activeOwnerDm]);
+  }, [page, contextLabel?.projectPath, terminalActiveTabId]);
+
   // 兜底：2.5s 硬顶先放行（数据没就位）或设置晚到时，在这里补定
   useEffect(() => {
     if (settings && (bootDataReady || bootCapReached)) applyStartAction();
@@ -2767,11 +2753,7 @@ function App() {
                 <TitlebarProjectChip
                   name={contextLabel?.project ?? null}
                   path={contextLabel?.projectPath ?? null}
-                  onProjectPage={page === "workspaces"}
-                  onSelect={(repoPath) => {
-                    useAppStore.getState().setSelectProjectReq(repoPath);
-                    setPage("workspaces");
-                  }}
+                  onSelect={openProject}
                 />
               )}
               {shellPlacement.activity === "titlebar" && (
@@ -3005,10 +2987,7 @@ function App() {
                   selectedRoot={contextLabel?.projectPath ?? null}
                   active={page === "workspaces"}
                   onSearchClosed={() => setRailSearchHost(false)}
-                  onSelect={(repoPath) => {
-                    useAppStore.getState().setSelectProjectReq(repoPath);
-                    setPage("workspaces");
-                  }}
+                  onSelect={openProject}
                 />
               </div>
             )}
@@ -3024,10 +3003,7 @@ function App() {
                     selectedRoot={contextLabel?.projectPath ?? null}
                     active={page === "workspaces"}
                     liftCurrent
-                    onSelect={(repoPath) => {
-                      useAppStore.getState().setSelectProjectReq(repoPath);
-                      setPage("workspaces");
-                    }}
+                    onSelect={openProject}
                   />
                 </div>
               </RailPeek>
@@ -3170,11 +3146,8 @@ function App() {
                   <div className="flex min-h-0 flex-1 flex-col pt-1">
                     <ProjectTree
                       selectedRoot={contextLabel?.projectPath ?? null}
-                      active={page === "workspaces"}
-                      onSelect={(repoPath) => {
-                        useAppStore.getState().setSelectProjectReq(repoPath);
-                        setPage("workspaces");
-                      }}
+                      active={page === "workspaces" || page === "terminal"}
+                      onSelect={openProject}
                     />
                   </div>
                 )}

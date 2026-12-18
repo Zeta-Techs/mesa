@@ -13,6 +13,7 @@ import {
   ListX,
   Copy,
   Eraser,
+  EyeOff,
   Folder,
   FolderMinus,
   GitBranch,
@@ -27,6 +28,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Square,
   SquareArrowOutUpRight,
   SquarePen,
   Settings,
@@ -42,13 +44,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { memoWithLatestFunctions } from "../stable-props";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
+import {
+  isProjectArchived,
+  splitArchivedProjects,
+  type ProjectArchiveReceiptDto,
+  type ProjectExitModalMode,
+} from "../project-exit-transfer";
+import { ProjectExitTransferModal } from "./ProjectExitTransferModal";
 import AgentIcon from "./AgentIcon";
 import { ChatStopIcon } from "./PageFrame";
 import {
-  canDragChatToStep,
   canLeaveStep,
-  missingStepTargets,
-  pastChatDragThreshold,
   stepWriteTargets,
 } from "../chat-step-drag";
 import {
@@ -58,8 +64,7 @@ import {
 } from "../work-mode";
 import { useAnimatedDismiss } from "../exit-animation";
 import { pathKey, revealFolderLabel, samePath } from "../path-utils";
-import { shortStepName } from "../project-group";
-import { PROJECT_ENTRY, projectKind, projectKindWithoutGoals, type ProjectKind } from "../project-kind";
+import { projectKind, projectKindWithoutGoals, type ProjectKind } from "../project-kind";
 import { declaredTaskKindsForMode, visibleDeclaredTasks } from "../project-tasks";
 import { IS_MAC, IS_WINDOWS } from "../hotkeys";
 import {
@@ -117,7 +122,6 @@ import {
   staleScratchChats,
   type AutoSettleDays,
   SIDEBAR_CHAT_LIMIT,
-  SIDEBAR_GROUP_CHAT_LIMIT,
   SIDEBAR_CHAT_STEP,
   sidebarChatTitle,
   folderChatLimit,
@@ -131,11 +135,6 @@ import {
   isProjectPinned,
   toggleProjectChatPin,
   splitProjectPinned,
-  groupStepChats,
-  circledIndex,
-  defaultOpenStep,
-  type StepChatRow,
-  type StepTabRow,
   READER_CHATS_SHOWN_KEY,
   STEP_CHATS_HIDDEN_KEY,
   parseReaderChatsShown,
@@ -167,6 +166,12 @@ import { compactRelTime, relTime } from "../rel-time";
 import RailSearchPalette from "./RailSearchPalette";
 import { consultCaret, liveConsultState, sidebarConsults, type ConsultListItem } from "../consult";
 import type { RailSearchChat, RailSearchProject } from "../rail-search";
+import { sessionExcludedFromProjectList } from "../session-filter";
+import {
+  deriveSessionExecutionState,
+  describeSessionArchiveImpact,
+  requestSessionLifecycleAction,
+} from "../session-tree-queue";
 import { usePolling } from "../polling";
 import { useClientOpen } from "./ClientOpenDialog";
 import {
@@ -179,8 +184,6 @@ const GROUPS_KEY = "ccode.projectTreeGroups";
 /** 各文件夹（项目 / 随手聊）对话展开与否：人手开关过的才记，没碰过的只展开正在聊的那个（sidebar-chats.ts folderOpen） */
 const CHAT_OPEN_KEY = "ccode.projectTreeChats";
 const COLLAPSED_SECTIONS_KEY = "ccode.railCollapsedSections";
-/** 课题下流程对话的步骤组、分路子组人手开合过的（键 = 文件夹键\n步骤名[\n分路]，值 = 开着）；没点过的按 defaultOpenStep */
-const STEP_GROUPS_KEY = "ccode.railStepGroups";
 type RailSection = "pinned" | "other";
 /** 侧栏里的分节标签（「项目」「置顶」「其他打开的」）：小一号、灰、字距拉开；项目是标签，置顶与其他打开的是折叠按钮（2026-10-24 侧栏三层） */
 // 分节标题（置顶 / 其他打开的 / 项目，2026-12-04 方案 C）：轻盈安静的小号分节标签，拉清和下方项目/对话的层级
@@ -199,8 +202,7 @@ type TreeRow = {
 };
 
 /** 项目树（侧栏展开态）：「项目」标签行 + 搜索 + 按工作方式分组的课题列表。
- *  行点击 = onSelect(repoPath)（App 侧 setSelectProjectReq + setPage("workspaces")，
- *  与收件箱/对话页卡片同一跳转链）；行右键 = 重命名 / 复制路径 / 从 Mesa 移除 /
+ *  行点击打开主对话；行右键可进入项目档案与设置，也可重命名、复制路径、从 Mesa 移除或
  *  清除痕迹 / 删除目录，动作自持，完成后 bump projectsVersion 通知本树与项目页重拉。
  *  选中高亮吃 contextLabel.projectPath（项目页唯一写入方的「当前项目」镜像）。
  *  行首状态点只认「此刻有 Agent 在跑」（绿点）；待处理黄点归顶栏收件箱与工作台，不在此重复计算。 */
@@ -452,7 +454,7 @@ function ProjectTreeBody({
       return next;
     });
   }
-  // 项目内置顶（PROJECT_CHAT_PINS_KEY，2026-11-05）：流程步骤的对话自动钉在所属项目最上面，别的可人手钉；不占「显示更多」的段数
+  // 项目内置顶不占「显示更多」的段数。
   const [projectPins, setProjectPins] = useState(() => {
     try {
       return parseProjectChatPins(localStorage.getItem(PROJECT_CHAT_PINS_KEY));
@@ -462,7 +464,7 @@ function ProjectTreeBody({
   });
   function toggleProjectPinFor(s: SessionMetaDto) {
     setProjectPins((prev) => {
-      const next = toggleProjectChatPin(prev, s);
+      const next = toggleProjectChatPin(prev, s, false);
       try {
         localStorage.setItem(PROJECT_CHAT_PINS_KEY, JSON.stringify(next));
       } catch {
@@ -505,49 +507,6 @@ function ProjectTreeBody({
       const next = toggleReaderChatsShown(prev, pathKey(repoPath, IS_WINDOWS));
       try {
         localStorage.setItem(STEP_CHATS_HIDDEN_KEY, JSON.stringify(next));
-      } catch {
-        /* 存不下只影响下次启动 */
-      }
-      return next;
-    });
-  }
-  // 专家团侧栏各专家下展开了子对话的键（默认收起，点专家旁的圆钮展开，本机持久记住）
-  const [ownerChatsOpen, setOwnerChatsOpen] = useState<string[]>(() => {
-    try {
-      return parseChatPins(localStorage.getItem("ccode.sidebarOwnerChatsOpen"));
-    } catch {
-      return [];
-    }
-  });
-  const ownerChatsOpenSet = useMemo(() => new Set(ownerChatsOpen), [ownerChatsOpen]);
-  function toggleOwnerChatsOpen(key: string) {
-    setOwnerChatsOpen((prev) => {
-      const next = toggleChatPin(prev, key);
-      try {
-        localStorage.setItem("ccode.sidebarOwnerChatsOpen", JSON.stringify(next));
-      } catch {
-        /* 存不下只影响下次启动 */
-      }
-      return next;
-    });
-  }
-  // 专家团侧栏「项目群」下手动收起了步骤专家列表的课题键（默认展开，点项目群旁小箭头收起，本机持久记住）
-  const [groupOwnersCollapsed, setGroupOwnersCollapsed] = useState<string[]>(() => {
-    try {
-      return parseChatPins(localStorage.getItem("ccode.sidebarGroupOwnersCollapsed"));
-    } catch {
-      return [];
-    }
-  });
-  const groupOwnersCollapsedSet = useMemo(
-    () => new Set(groupOwnersCollapsed),
-    [groupOwnersCollapsed],
-  );
-  function toggleGroupOwnersCollapsed(key: string) {
-    setGroupOwnersCollapsed((prev) => {
-      const next = toggleChatPin(prev, key);
-      try {
-        localStorage.setItem("ccode.sidebarGroupOwnersCollapsed", JSON.stringify(next));
       } catch {
         /* 存不下只影响下次启动 */
       }
@@ -615,25 +574,6 @@ function ProjectTreeBody({
       return Array.isArray(value) ? value.filter((key): key is RailSection => key === "pinned" || key === "other") : [];
     } catch { return []; }
   });
-  const [stepOpen, setStepOpen] = useState<Record<string, boolean>>(() => {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(STEP_GROUPS_KEY) ?? "{}");
-      return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, boolean>) : {};
-    } catch {
-      return {};
-    }
-  });
-  function toggleStepGroup(key: string, open: boolean) {
-    setStepOpen((prev) => {
-      const next = { ...prev, [key]: open };
-      try {
-        localStorage.setItem(STEP_GROUPS_KEY, JSON.stringify(next));
-      } catch {
-        /* 存不下只是这次有效 */
-      }
-      return next;
-    });
-  }
   function toggleSection(key: RailSection) {
     const collapsing = !collapsedSections.includes(key);
     setCollapsedSections((prev) => {
@@ -703,68 +643,6 @@ function ProjectTreeBody({
       off();
     };
   }, [consultRootsSig, consultOpen?.id]);
-  // 把对话拖进某一步（2026-11-20，chat-step-drag.ts）：pointer 事件自己跟手（HTML5 拖放会被 Tauri 原生文件拖放拦掉，
-  // 见 terminal.md「标签支持拖拽排序」）；落点是课题下的步骤组头，拖的时候补出还没有对话的步骤
-  const [chatDrag, setChatDrag] = useState<{
-    s: SessionMetaDto;
-    projectPath: string;
-    title: string;
-    x: number;
-    y: number;
-    over: string | null;
-    /** 档案卡里的步骤（拖起来才读）；读不到为空，只能落到已有的组头 */
-    steps: string[];
-  } | null>(null);
-  function startChatDrag(e: React.PointerEvent, s: SessionMetaDto, project: ProjectDto | null, title: string) {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    if (!project || !canDragChatToStep(s, true)) return;
-    const x0 = e.clientX;
-    const y0 = e.clientY;
-    let active = false;
-    let lastOver: string | null = null;
-    const overAt = (x: number, y: number) => {
-      const el = document.elementFromPoint?.(x, y)?.closest<HTMLElement>("[data-step-drop]");
-      return el && samePath(el.dataset.stepDropRoot ?? "", project.path, IS_WINDOWS) ? el.dataset.stepDrop ?? null : null;
-    };
-    const move = (ev: PointerEvent) => {
-      if (!active) {
-        if (!pastChatDragThreshold(ev.clientX - x0, ev.clientY - y0)) return;
-        active = true;
-        document.body.style.userSelect = "none";
-        setChatDrag({ s, projectPath: project.path, title, x: ev.clientX, y: ev.clientY, over: null, steps: [] });
-        void invoke<{ config: { steps: { name: string }[] } }>("read_project_config", { path: project.path })
-          .then((r) => {
-            const steps = r.config.steps.map((x) => x.name);
-            setChatDrag((d) => (d && d.s === s ? { ...d, steps } : d));
-          })
-          .catch(() => {});
-      }
-      const over = overAt(ev.clientX, ev.clientY);
-      lastOver = over;
-      setChatDrag((d) => (d ? { ...d, x: ev.clientX, y: ev.clientY, over } : d));
-    };
-    const stop = (drop: boolean) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", esc, true);
-      document.body.style.userSelect = "";
-      setChatDrag(null);
-      if (drop && lastOver && lastOver !== s.stepName) void moveChatToStep(s, lastOver);
-    };
-    const up = () => stop(active);
-    const cancel = () => stop(false);
-    const esc = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && active) {
-        ev.stopPropagation();
-        stop(false);
-      }
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", esc, true);
-  }
   /** 把对话放进 / 移出某一步：接力对话各段都写（只写 Mesa 自己的记录） */
   async function moveChatToStep(s: SessionMetaDto, stepName: string | null) {
     try {
@@ -1038,9 +916,27 @@ function ProjectTreeBody({
           st.setPage("terminal");
         },
       },
-      // 只在 AI 开着时给：退出了的 Mesa 自己收，没东西可关。行上不放 ×，鼠标关对话就走这里
+      // 明确分离「关闭视图」「停止执行」与合并动作「关掉这段对话」（R20 / design-mesa-next.md §07）
+      ...(holder && (holder.tabId === terminalActiveTabId || holder.inSplitView)
+        ? [
+            {
+              label: "关闭视图",
+              icon: EyeOff,
+              title: holder.inSplitView
+                ? "仅收起分屏里的这一栏，不停止后台执行，草稿与待发队列原样保留"
+                : "切离当前对话画面，不停止后台正在运行的任务，草稿与待发队列原样保留",
+              onSelect: () => requestSessionLifecycleAction({ kind: "close_view", tabId: holder.tabId }),
+            },
+          ]
+        : []),
       ...(holder?.running && !holder.shell
         ? [
+            {
+              label: "停止执行",
+              icon: Square,
+              title: "仅停止当前正在运行的 Agent 回合与进程，保留当前视图；队列里的待发消息转为已暂停，不会自动补发",
+              onSelect: () => requestSessionLifecycleAction({ kind: "stop_execution", tabId: holder.tabId }),
+            },
             {
               // 流程步骤的对话叫「停下这一步」：用户要停步骤时找的是「停」，认不出「关掉对话」就是它（2026-11-05 实测差点点了删除）
               label: s.stepName ? "停下这一步" : "关掉这段对话",
@@ -1061,7 +957,7 @@ function ProjectTreeBody({
             {
               label: `移出「${s.stepName}」`,
               icon: ListX,
-              title: "不再挂在这一步下面，回到课题的对话里；对话本身不动。想放回去，按住它拖到那一步上",
+              title: "不再记在这一步名下，回到课题的普通对话里；对话本身不动",
               onSelect: () => void moveChatToStep(s, null),
             },
           ]
@@ -1086,13 +982,11 @@ function ProjectTreeBody({
       // 项目内置顶（2026-11-05）：只给课题里的、没钉到树最上面「置顶」的
       ...(!chatPins.includes(chatKey(s)) && inRegisteredProject(s)
         ? [
-            isProjectPinned(s, projectPins)
+            isProjectPinned(s, projectPins, false)
               ? {
                   label: "取消项目内置顶",
                   icon: PinOff,
-                  title: s.stepName
-                    ? "流程步骤的对话默认留在项目最上面；取消后和别的对话一样按最近活动排"
-                    : "放回项目里按最近活动排",
+                  title: "放回项目里按最近活动排",
                   onSelect: () => toggleProjectPinFor(s),
                 }
               : {
@@ -1109,10 +1003,30 @@ function ProjectTreeBody({
         onSelect: () => setRenaming({ key: chatKey(s), value: tidySessionTitle(s).title }),
       },
       {
-        label: "归档",
+        label: s.archived ? "取消归档" : "归档",
         icon: Archive,
-        title: "从这里收起；对话页筛「已归档」还能找到",
+        title: s.archived
+          ? "恢复到所属课题的日常对话列表"
+          : "从这里收起；搜索或对话页筛「已归档」还能找到",
         onSelect: () => {
+          if (s.archived) {
+            void writeChatMeta(s, { archived: false });
+            return;
+          }
+          const impact = describeSessionArchiveImpact({
+            title: tidySessionTitle(s).title,
+            running: Boolean(holder?.running && !holder.shell),
+            awaitingConfirm: holder?.attention === "confirm",
+            queuedCount: holder?.queuedCount ?? 0,
+          });
+          if (impact) {
+            void confirmDialog(impact).then((ok) => {
+              if (!ok) return;
+              noteSingle("archive", s);
+              void writeChatMeta(s, { archived: true });
+            });
+            return;
+          }
           noteSingle("archive", s);
           void writeChatMeta(s, { archived: true });
         },
@@ -1161,24 +1075,11 @@ function ProjectTreeBody({
   // 管理动作后的 projectsVersion、跨实例/终端侧注册落盘后的 projectPaths 签名变化、
   // 开着的对话里有认不出归属的目录（reposTick，见下方 unmatchedCwdSig）
   const [reposTick, setReposTick] = useState(0);
-  /** 有流程步骤的科研项目路径键 → 步骤负责人列表（P1a §22.2：侧栏置顶「项目群」+ 单行负责人行） */
-  const [groupMembersByKey, setGroupMembersByKey] = useState<
-    Record<
-      string,
-      {
-        stepIndex: number;
-        name: string;
-        shortName: string;
-        workspaceName: string;
-      }[]
-    >
-  >({});
   /** 注册项目路径键 → 归类（附录 B）：团项目第一行是入口行，对话文件夹没有 */
   const [kindByKey, setKindByKey] = useState<Record<string, ProjectKind>>({});
   /** 编程项目路径键 → 当前 git 分支名（用于在侧栏项目行右侧展示轻胶囊，如 main） */
   const [branchByKey, setBranchByKey] = useState<Record<string, string>>({});
   const probedBranchesRef = useRef<Set<string>>(new Set());
-  const activeOwnerDm = useAppStore((s) => s.activeOwnerDm);
   useEffect(() => {
     let cancelled = false;
     invoke<ProjectDto[]>("list_projects")
@@ -1212,30 +1113,13 @@ function ProjectTreeBody({
                 goalCount: visibleDeclaredTasks(tasks, declaredTaskKindsForMode("research")).length,
               });
             }
-            const pairs = steps.map((s) => ({ shortName: shortStepName(s.name), name: s.name }));
-            return {
-              key,
-              kind,
-              members: steps.map((s, idx) => ({
-                stepIndex: idx,
-                name: s.name,
-                shortName: pairs[idx].shortName,
-                workspaceName: s.workspaceName,
-              })),
-            };
+            return { key, kind };
           }),
         ).then((hits) => {
           if (cancelled) return;
-          const members: typeof groupMembersByKey = {};
-          const kinds: Record<string, ProjectKind> = {};
-          for (const item of hits) {
-            kinds[item.key] = item.kind;
-            if (item.members.length > 0) members[item.key] = item.members;
-          }
-          setGroupMembersByKey(members);
+          const kinds = Object.fromEntries(hits.map(({ key, kind }) => [key, kind]));
           setKindByKey(kinds);
           useAppStore.getState().setProjectKinds(kinds);
-          useAppStore.getState().setProjectOwners?.(members);
         });
       })
       .catch(() => {
@@ -1321,10 +1205,26 @@ function ProjectTreeBody({
     ];
   }, [projects, repos]);
 
+  const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
+  const [exitModalReq, setExitModalReq] = useState<{
+    mode: ProjectExitModalMode;
+    path: string;
+    name: string;
+  } | null>(null);
   const grouped = useMemo(() => {
-    const { pinned, rest } = splitPinned(rows, pins, IS_WINDOWS);
+    const partitioned = splitArchivedProjects(
+      rows.map((r) => ({ row: r, archivedAt: r.project?.archivedAt ?? null })),
+    );
+    const activeRows = partitioned.active.map((x) => x.row);
+    const archivedRows = applyOrder(
+      partitioned.archived.map((x) => x.row),
+      order,
+      (r) => r.repoPath,
+      IS_WINDOWS,
+    );
+    const { pinned, rest } = splitPinned(activeRows, pins, IS_WINDOWS);
     // 不再按科研 / 编程 / 工作分组（2026-10-23 照 Claude 客户端侧栏）：置顶的在前，其余按最近打开 / 拖过的顺序，
-    // 没添加到 Mesa 的仓库沉底
+    // 没添加到 Mesa 的仓库沉底；已归档项目默认收起在最底部折叠组，搜索框仍可直接搜出
     return {
       pinned,
       projects: applyOrder(
@@ -1334,6 +1234,7 @@ function ProjectTreeBody({
         IS_WINDOWS,
       ),
       unregistered: rest.filter((r) => !r.project),
+      archived: archivedRows,
     };
   }, [rows, pins, order]);
 
@@ -1427,7 +1328,6 @@ function ProjectTreeBody({
     const m = new Map<string, SessionMetaDto[]>();
     for (const r of rows) {
       const k = pathKey(r.repoPath, IS_WINDOWS);
-      const isGroup = Boolean(groupMembersByKey[k]?.length);
       m.set(
         k,
         projectChats(
@@ -1437,31 +1337,34 @@ function ProjectTreeBody({
           IS_WINDOWS,
           openChatKeys,
           readerShownSet.has(k),
-          isGroup || !stepHiddenSet.has(k),
+          !stepHiddenSet.has(k),
         ),
       );
     }
     return m;
-  }, [rows, unpinnedSessions, worktreesOf, openChatKeys, readerShownSet, stepHiddenSet, groupMembersByKey]);
+  }, [rows, unpinnedSessions, worktreesOf, openChatKeys, readerShownSet, stepHiddenSet]);
   const scratchList = useMemo(
     () => scratchChats(unpinnedSessions, projectPaths, IS_WINDOWS, openChatKeys),
     [unpinnedSessions, projectPaths, openChatKeys],
   );
   // 每个文件夹实际列出的行：分叉挂在原对话下面，收起的不列（列几段、「显示更多」都按这份算）
   // 课题里项目内置顶的那几段单拿出来（projectPinnedRowsOf）放最上面、全列；chatRowsOf 只剩其余的，段数限额只管它们
-  // 专家团项目（hasGroupRow）常驻展示全部专家行，不再把步骤对话抽成模板分组，改为统一按时间列在「最近对话」下
+  const mainChatKeys = useMemo(() => new Set(terminalRunInputs.flatMap((tab) =>
+    tab.reuseKey?.startsWith("project-main:") && tab.sessionId ? [`${tab.agentId}\n${tab.sessionId}`] : [],
+  )), [terminalRunInputs]);
   const { chatRowsOf, projectPinnedRowsOf } = useMemo(() => {
     const m = new Map<string, ForkRow[]>();
     const pm = new Map<string, ForkRow[]>();
     m.set(SCRATCH_FOLDER_KEY, foldForks(nestForks(scratchList), forkFoldSet, selectedChatKey));
     for (const [k, list] of chatsByRoot) {
-      const isGroup = Boolean(groupMembersByKey[k]?.length);
-      const { pinned, rest } = splitProjectPinned(list, projectPins, !isGroup);
+      const main = list.filter((session) => mainChatKeys.has(chatKey(session)));
+      const { pinned, rest } = splitProjectPinned(list.filter((session) => !mainChatKeys.has(chatKey(session))), projectPins, false);
+      pinned.unshift(...main);
       m.set(k, foldForks(nestForks(rest), forkFoldSet, selectedChatKey));
       if (pinned.length > 0) pm.set(k, foldForks(nestForks(pinned), forkFoldSet, selectedChatKey));
     }
     return { chatRowsOf: m, projectPinnedRowsOf: pm };
-  }, [scratchList, chatsByRoot, forkFoldSet, selectedChatKey, projectPins, groupMembersByKey]);
+  }, [scratchList, chatsByRoot, forkFoldSet, selectedChatKey, projectPins, mainChatKeys]);
   // 运行页开着、但列表里还没有的（新对话、纯终端、刚起来还没认出会话的…）：挂在所属文件夹最上面，
   // 不在任何项目里的放「其他打开的」（标签条撤掉后开着的东西都在这里能找到，2026-10-24 第二期）
   const openByFolder = useMemo(() => {
@@ -1475,14 +1378,14 @@ function ProjectTreeBody({
       focusedTabId: terminalActiveTabId,
       folderOf: (cwd) => currentFolderKey(cwd, folders, projectPaths, IS_WINDOWS),
       showReader: (k) => k != null && readerShownSet.has(k),
-      showSteps: (k) => k == null || Boolean(groupMembersByKey[k]?.length) || !stepHiddenSet.has(k),
+      showSteps: (k) => k == null || !stepHiddenSet.has(k),
     })) {
       const list = m.get(r.folderKey) ?? [];
       list.push(r);
       m.set(r.folderKey, list);
     }
     return m;
-  }, [scratchList, chatsByRoot, pinnedKeys, terminalRunInputs, terminalActiveTabId, folders, projectPaths, readerShownSet, stepHiddenSet, groupMembersByKey]);
+  }, [scratchList, chatsByRoot, pinnedKeys, terminalRunInputs, terminalActiveTabId, folders, projectPaths, readerShownSet, stepHiddenSet]);
 
   // 「显示更多」点过的文件夹多列几段（只记这次打开 Mesa 期间；点「收起」恢复默认 5 段）
   const [chatExtra, setChatExtra] = useState<Record<string, number>>({});
@@ -1679,7 +1582,21 @@ function ProjectTreeBody({
     const showWorktreeMark = Boolean(worktreeName && !(origin && originTag));
     const readerFile = s.readerPdf ? s.readerPdf.split(/[\\/]/).filter(Boolean).pop() ?? s.readerPdf : null;
     const readerLabel = s.reader ? (readerFile ? `精读论文：${readerFile}` : "沉浸阅读精读对话") : null;
-    const hasQuietMarks = Boolean(projectPinMark || showWorktreeMark || readerLabel || relayAgents);
+    const execState = deriveSessionExecutionState({
+      running: holder?.running,
+      shell: holder?.shell,
+      attention: holder?.attention,
+      liveExternal: s.live,
+      queuedCount: holder?.queuedCount,
+      queuePaused: holder?.queuePaused,
+      cutOff: holder?.cutOff,
+    });
+    const visibleExecBadges = execState.badges.filter(
+      (b) => b.kind === "confirm" || b.kind === "queued" || b.kind === "stopped",
+    );
+    const hasQuietMarks = Boolean(
+      projectPinMark || showWorktreeMark || readerLabel || relayAgents || visibleExecBadges.length > 0,
+    );
     const isPicked = picked.has(key);
     // 选了好几段时，在其中一段上右键 / 点 ⋯ 出的是对这几段的菜单
     const forPicked = isPicked && picked.size > 1;
@@ -1712,8 +1629,6 @@ function ProjectTreeBody({
           // 不按修饰键点下去 = 打开这一段，同时清掉多选
           onPointerDown={(e) => {
             if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) clearPicked();
-            // 按住拖到课题下某一步的组头上松手 = 放进那一步（点一下照旧打开）
-            startChatDrag(e, s, project, short);
           }}
           onClick={(e) => {
             // ⌘ 点（Windows 上 Ctrl；Mac 上 Ctrl 点是右键）加进 / 拿出，⇧ 点整段选上：只选不开
@@ -1807,6 +1722,22 @@ function ProjectTreeBody({
                   data-project-pin
                 />
               )}
+              {visibleExecBadges.map((badge) => (
+                <span
+                  key={badge.kind}
+                  data-exec-badge={badge.kind}
+                  title={badge.title}
+                  className={`shrink-0 rounded px-1 py-0.5 text-micro leading-none ${
+                    badge.kind === "confirm"
+                      ? "bg-warn-text/15 text-warn-text"
+                      : badge.kind === "queued"
+                        ? "bg-cta/15 text-cta-pill-text"
+                        : "bg-hover text-l3"
+                  }`}
+                >
+                  {badge.label}
+                </span>
+              ))}
               {showWorktreeMark && (
                 <span
                   aria-label={`工作树：${worktreeName}`}
@@ -2043,158 +1974,6 @@ function ProjectTreeBody({
     );
   }
 
-  /** 课题里的流程对话按步骤分组画（groupStepChats）：组头「② 文献精读与笔记」+ 几段 + 组里最要紧的光标，点组头开合；
-   *  分路收进「分 N 路 · x/N 做完」子组；人手钉的（没有步骤名）照旧一行一段、行尾图钉 */
-  function renderStepGroups(
-    pinnedRows: ForkRow[],
-    /** 这个课题里开着、带步骤、会话还没认出来的标签：直接挂进那一步（2026-11-12 用户：点了「与 AI 商量一下」侧栏要立马挂到这一步下面） */
-    stepTabs: OpenTabRow[],
-    project: ProjectDto | null,
-    name: string,
-    folderKey: string,
-    forkOpenOf: Map<string, OpenTabRow[]>,
-    /** 这个课题里从某一步发起的研讨：挂进那一步的组尾 */
-    stepConsults: ConsultListItem[] = [],
-  ) {
-    const { groups, manual } = groupStepChats(pinnedRows, stepTabs, stepConsults);
-    const consultById = new Map(stepConsults.map((c) => [c.id, c]));
-    const dragHere = chatDrag && project && samePath(chatDrag.projectPath, project.path, IS_WINDOWS) ? chatDrag : null;
-    const dropCls = (step: string) =>
-      dragHere ? (dragHere.over === step ? " bg-hover text-l1 ring-1 ring-inset ring-cta-bd" : " ring-1 ring-inset ring-hairline") : "";
-    const missing = dragHere ? missingStepTargets(dragHere.steps, groups.map((g) => g.step)) : [];
-    const hot = (s: SessionMetaDto) => {
-      const d = chatDot(s, terminalRunInputs);
-      return chatKey(s) === highlightChatKey || d === "working" || d === "confirm";
-    };
-    const hotTab = (t: OpenTabRow) =>
-      (page === "terminal" && t.tabId === terminalActiveTabId) || t.dot === "working" || t.dot === "confirm";
-    const hotConsult = (id: string) => {
-      const c = consultById.get(id);
-      if (!c) return false;
-      const viewing = page === "consult" && consultOpen?.id === c.id && samePath(consultOpen.projectRoot, c.projectRoot, IS_WINDOWS);
-      return viewing || consultCaret(c, Date.now()) != null;
-    };
-    const openByDefault = defaultOpenStep(groups, hot, hotTab, hotConsult);
-    const headCls = "group/step flex h-7 w-full items-center gap-0.5 rounded-md pl-2 pr-0.5 text-left text-xs text-l3 hover:bg-hover hover:text-l1";
-    // 行尾一格（2026-11-11 用户：步骤组头、研讨、对话的字都顶格对齐，图标挪到行尾；开合箭头平时藏起来）：
-    // 平时只有收着时组里最要紧的光标，悬停 / 聚焦时开合箭头原地换掉它（同对话行 ⋯ 换光标）；展开时组里各段自己报，不挂光标
-    const trail = (open: boolean, dot: ChatDot | null) => (
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-        {dot && (
-          <span className="flex group-hover/step:hidden group-focus-visible/step:hidden">
-            <RunCaret state={dot} />
-          </span>
-        )}
-        <span className="hidden group-hover/step:flex group-focus-visible/step:flex" aria-hidden="true">
-          {open ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
-        </span>
-      </span>
-    );
-    const line = (r: StepChatRow) => (
-      <Fragment key={chatKey(r.row.s)}>
-        {renderChat(r.row.s, project, name, null, false, r.row, false, r.label ? `${r.label}${r.done ? " ✓" : ""}` : null)}
-        {(forkOpenOf.get(chatKey(r.row.s)) ?? []).map((o) => renderOpenRow(o, r.row.depth + 1, name))}
-      </Fragment>
-    );
-    const tabLine = (t: StepTabRow) => renderOpenRow(t.tab, 0, name, t.label);
-    const tabDot = (t: StepTabRow) => {
-      const run = terminalRunInputs.find((x) => x.tabId === t.tab.tabId);
-      return withUnread(t.tab.dot, run != null && unreadSet.has(unreadKeyOf(run)));
-    };
-    const caretOf = (rows: StepChatRow[], tabs: StepTabRow[] = [], consultIds: string[] = []) =>
-      strongestCaret([
-        ...rows.map((r) => withUnread(chatDot(r.row.s, terminalRunInputs), unreadSet.has(chatKey(r.row.s)))),
-        ...tabs.map(tabDot),
-        ...consultIds.map((id) => {
-          const c = consultById.get(id);
-          return c ? consultCaret(c, Date.now()) : null;
-        }),
-      ]);
-    return (
-      <>
-        {groups.map((g) => {
-          const gKey = `${folderKey}\n${g.step}`;
-          const open = stepOpen[gKey] ?? g.step === openByDefault;
-          const all = [...g.rows, ...(g.lanes?.rows ?? []), ...g.after];
-          const dot = open ? null : caretOf(all, [...g.tabs.head, ...g.tabs.lanes, ...g.tabs.tail], g.consults);
-          const lKey = `${gKey}\nlanes`;
-          const lanesOpen = stepOpen[lKey] ?? true;
-          return (
-            <div key={gKey} role="group" aria-label={g.step}>
-              <button
-                type="button"
-                data-rail-nav
-                aria-expanded={open}
-                onClick={() => toggleStepGroup(gKey, !open)}
-                className={`${headCls}${dropCls(g.step)}`}
-                title={open ? `收起「${g.step}」的对话` : `展开「${g.step}」的对话`}
-                data-step-drop={g.step}
-                data-step-drop-root={project?.path}
-              >
-                {/* 步骤号占定宽一格，组里的对话缩进 = 这一格 + 间距，对话标题与步骤名的字左对齐（2026-11-11 用户） */}
-                <span className="ccode-rail-text w-4 shrink-0">{circledIndex(g.index)}</span>
-                <span className="ccode-rail-text min-w-0 flex-1 truncate">{g.step}</span>
-                {trail(open, dot)}
-              </button>
-              {open && (
-                <div className="space-y-[3px] pl-[1.125rem]">
-                  {g.tabs.head.map(tabLine)}
-                  {g.rows.map(line)}
-                  {g.lanes && (
-                    <div role="group" aria-label={`分 ${g.lanes.total} 路`}>
-                      <button
-                        type="button"
-                        data-rail-nav
-                        aria-expanded={lanesOpen}
-                        onClick={() => toggleStepGroup(lKey, !lanesOpen)}
-                        className={headCls}
-                      >
-                        <span className="ccode-rail-text min-w-0 flex-1 truncate">
-                          分 {g.lanes.total} 路 · {g.lanes.done}/{g.lanes.total} 做完
-                        </span>
-                        {trail(lanesOpen, lanesOpen ? null : caretOf(g.lanes.rows, g.tabs.lanes))}
-                      </button>
-                      {lanesOpen && (
-                        <div className="space-y-[3px] pl-3">
-                          {g.lanes.rows.map(line)}
-                          {g.tabs.lanes.map(tabLine)}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {g.after.map(line)}
-                  {g.tabs.tail.map(tabLine)}
-                  {g.consults.map((id) => {
-                    const c = consultById.get(id);
-                    return c ? renderConsultRow(c, name) : null;
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {/* 拖对话时补出还没有对话的步骤当落点 */}
-        {missing.map((t) => (
-          <div
-            key={`drop:${t.name}`}
-            className={`flex h-7 items-center gap-0.5 rounded-md pl-2 pr-0.5 text-xs text-l4${dropCls(t.name)}`}
-            data-step-drop={t.name}
-            data-step-drop-root={project?.path}
-          >
-            <span className="ccode-rail-text w-4 shrink-0">{circledIndex(t.index)}</span>
-            <span className="ccode-rail-text min-w-0 flex-1 truncate">{t.name}</span>
-          </div>
-        ))}
-        {manual.map((r) => (
-          <Fragment key={chatKey(r.s)}>
-            {renderChat(r.s, project, name, null, true, r, true)}
-            {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
-          </Fragment>
-        ))}
-      </>
-    );
-  }
-
   /** 文件夹展开后的那一串：默认最多列 5 段，不再按侧栏空位自动拉长（避免收起别的文件夹时列表乱跳）；
    *  没列完的点「显示更多」在原地多列 10 段，点「收起」回到默认 5 段。要看全部、搜、整理，去对话页（节头 ⋯ 里有入口） */
   function renderChats(
@@ -2205,17 +1984,12 @@ function ProjectTreeBody({
     /** 项目内置顶的那几段（只课题有）：放最上面、全列，不算进段数 */
     pinnedRows: ForkRow[] = [],
   ) {
-    const groupMembers = project
-      ? (groupMembersByKey[pathKey(project.path, IS_WINDOWS)] ?? null)
-      : null;
-    const hasGroupRow = Boolean(project && groupMembers && groupMembers.length > 0);
-    const chatBase = hasGroupRow ? SIDEBAR_GROUP_CHAT_LIMIT : SIDEBAR_CHAT_LIMIT;
     // 「显示更多 / 收起」是动作不是对话：比对话行矮、再小一号、最淡（l4），读作挂在最后一段下面的注脚
     // （2026-10-25 用户：原「展开更多」整行和对话一样高，读着像一段对话）
     const linkCls = "flex h-6 items-center rounded-md pl-2 pr-2 text-left text-l3 hover:bg-hover hover:text-l1";
 
     const openedAll = openByFolder.get(folderKey) ?? [];
-    // 研讨（进行中的、最近几天的，更早的在对话管理）排在步骤组下面、普通对话上面（2026-11-11 用户）
+    // 进行中和最近几天的研讨与对话一起列在项目下。
     const projectPath = project?.path;
     const consultHome = folderKey === SCRATCH_FOLDER_KEY ? scratchRoot : projectPath;
     const consultRows = consultHome
@@ -2225,463 +1999,42 @@ function ProjectTreeBody({
           consultOpen && samePath(consultOpen.projectRoot, consultHome, IS_WINDOWS) ? consultOpen.id : null,
         )
       : [];
-    const stepConsults = consultRows.filter((c) => c.step?.trim());
-    const dragHere = Boolean(chatDrag && projectPath && samePath(chatDrag.projectPath, projectPath, IS_WINDOWS));
-    const activeOwnerStepForProject =
-      hasGroupRow &&
-      active &&
-      selectedRoot &&
-      project &&
-      activeOwnerDm &&
-      samePath(selectedRoot, project.path, IS_WINDOWS) &&
-      samePath(activeOwnerDm.projectRoot, project.path, IS_WINDOWS)
-        ? activeOwnerDm.stepIndex
-        : null;
-    const groupRowActive = Boolean(
-      hasGroupRow &&
-        active &&
-        selectedRoot &&
-        project &&
-        samePath(selectedRoot, project.path, IS_WINDOWS) &&
-        activeOwnerStepForProject === null,
-    );
-
-    // 专家团项目（2026-12-06 用户拍板）：常驻展示「项目群」+ 全部步骤专家；
-    // 各步骤的对话归属在对应专家名下，采用可折叠圆钮展开查看（平时收起不占屏），
-    // 不属于任何专家的零散项目对话才在最下方「其他对话」里单独列出，工位右栏不再重复列一份。
-    const allFolderRows = [...pinnedRows, ...chats];
-    const projectRepos = project
-      ? repos.filter((w) => samePath(w.repoPath, project.path, IS_WINDOWS))
-      : [];
-    const ownedChatKeys = new Set<string>();
-    const ownedTabIds = new Set<string>();
-    const ownedConsultIds = new Set<string>();
-    const rawStepTabs = project ? openedAll.filter((r) => Boolean(r.step)) : [];
-    const ownerEntries = hasGroupRow && groupMembers && project
-      ? groupMembers.map((owner) => {
-          const matchedRows = allFolderRows.filter(
-            (r) =>
-              r.s.stepName === owner.name ||
-              (owner.workspaceName !== "" && r.s.workspace === owner.workspaceName),
-          );
-          const matchedTabs = rawStepTabs.filter((t) => t.step?.name === owner.name);
-          const matchedConsults = stepConsults.filter((c) => c.step === owner.name);
-          for (const r of matchedRows) ownedChatKeys.add(chatKey(r.s));
-          for (const t of matchedTabs) ownedTabIds.add(t.tabId);
-          for (const c of matchedConsults) ownedConsultIds.add(c.id);
-          const dot = strongestCaret([
-            ...matchedRows.map((r) =>
-              withUnread(chatDot(r.s, terminalRunInputs), unreadSet.has(chatKey(r.s))),
-            ),
-            ...matchedTabs.map((t) => {
-              const run = terminalRunInputs.find((x) => x.tabId === t.tabId);
-              return withUnread(t.dot, run != null && unreadSet.has(unreadKeyOf(run)));
-            }),
-            ...matchedConsults.map((c) => consultCaret(c, Date.now())),
-          ]);
-          const matchedWs =
-            projectRepos.find((w) => w.name === owner.workspaceName && w.status === "active") ??
-            projectRepos.find((w) => w.name === owner.workspaceName);
-          const saved = Boolean(matchedWs?.mergedAt);
-          const started = Boolean(matchedWs && matchedWs.status === "active" && !saved);
-          const isCurrent = activeOwnerStepForProject === owner.stepIndex;
-          const childCount = matchedRows.length + matchedTabs.length + matchedConsults.length;
-          const openKey = `${folderKey}\n${owner.workspaceName || owner.name}`;
-          const hasSelectedChild = Boolean(
-            (selectedChatKey && matchedRows.some((r) => chatKey(r.s) === selectedChatKey)) ||
-              matchedTabs.some((t) => t.tabId === terminalActiveTabId) ||
-              (consultOpen && matchedConsults.some((c) => c.id === consultOpen.id)),
-          );
-          const isExpanded =
-            childCount > 0 && (ownerChatsOpenSet.has(openKey) || hasSelectedChild);
-          return {
-            owner,
-            matchedRows,
-            matchedTabs,
-            matchedConsults,
-            childCount,
-            openKey,
-            isExpanded,
-            dot,
-            saved,
-            started,
-            isCurrent,
-          };
-        })
-      : [];
-
-    const effectiveChats = hasGroupRow
-      ? chats.filter((r) => !ownedChatKeys.has(chatKey(r.s)))
-      : chats;
-    const manualPinnedOnly = hasGroupRow
-      ? pinnedRows.filter((r) => !ownedChatKeys.has(chatKey(r.s)))
-      : pinnedRows;
-    const shown = folderChatLimit(effectiveChats.length, chatExtra[folderKey] ?? 0, chatBase);
+    const shown = folderChatLimit(chats.length, chatExtra[folderKey] ?? 0, SIDEBAR_CHAT_LIMIT);
     const folded = (chatExtra[folderKey] ?? 0) > 0;
     // 正看着的那段排得比较靠后（从对话页点开的旧对话）：也摆出来，不然侧栏里找不到「现在在哪」
-    const selIdx = selectedChatKey ? effectiveChats.findIndex((r) => chatKey(r.s) === selectedChatKey) : -1;
+    const selIdx = selectedChatKey ? chats.findIndex((r) => chatKey(r.s) === selectedChatKey) : -1;
     const visible =
-      selIdx >= shown ? [...effectiveChats.slice(0, shown), effectiveChats[selIdx]] : effectiveChats.slice(0, shown);
+      selIdx >= shown ? [...chats.slice(0, shown), chats[selIdx]] : chats.slice(0, shown);
     // 分叉标签还没认出新会话（Claude 等发第一句才落盘）：挂在原对话下面，原对话不在这一串里才照常放最上面
-    const listedHere = new Set(
-      [
-        ...pinnedRows,
-        ...visible,
-        ...(hasGroupRow ? ownerEntries.flatMap((e) => e.matchedRows) : []),
-      ].map((r) => chatKey(r.s)),
-    );
+    const listedHere = new Set([...pinnedRows, ...visible].map((r) => chatKey(r.s)));
     const forkOpenOf = new Map<string, OpenTabRow[]>();
     for (const r of openedAll) {
       if (r.forkParentKey && listedHere.has(r.forkParentKey)) {
         forkOpenOf.set(r.forkParentKey, [...(forkOpenOf.get(r.forkParentKey) ?? []), r]);
       }
     }
-    const stepTabs = project
-      ? openedAll.filter((r) => r.step && !(r.forkParentKey && listedHere.has(r.forkParentKey)))
-      : [];
-    const opened = openedAll.filter(
-      (r) =>
-        !(r.forkParentKey && listedHere.has(r.forkParentKey)) &&
-        (hasGroupRow ? !ownedTabIds.has(r.tabId) : !stepTabs.includes(r)),
-    );
-    const looseConsults = hasGroupRow
-      ? consultRows.filter((c) => !ownedConsultIds.has(c.id))
-      : consultRows.filter((c) => !c.step?.trim());
-    const remaining = effectiveChats.length - visible.length;
+    const opened = openedAll.filter((r) => !r.forkParentKey || !listedHere.has(r.forkParentKey));
+    const remaining = chats.length - visible.length;
     const more = remaining > 0;
-
-    // 编程团 / 办公团（含记过目标的老科研项目）第一行是入口行，进项目页走这一行（附录 B）
-    const entryKind = project ? kindByKey[pathKey(project.path, IS_WINDOWS)] : undefined;
-    const entry =
-      !hasGroupRow && project && (entryKind === "coding" || entryKind === "goals")
-        ? PROJECT_ENTRY[entryKind]
-        : null;
-    const entryActive = Boolean(
-      entry && active && selectedRoot && project && samePath(selectedRoot, project.path, IS_WINDOWS),
-    );
-    const hasLooseChats =
-      opened.length > 0 || manualPinnedOnly.length > 0 || looseConsults.length > 0 || visible.length > 0;
-
-    const groupOwnersExpanded = !groupOwnersCollapsedSet.has(folderKey);
-    const groupOwnersDot = strongestCaret(ownerEntries.map((e) => e.dot));
-    const openProjectGroup = () => {
-      if (!project) return;
-      const st = useAppStore.getState();
-      st.setOwnerDmReq(null);
-      st.setActiveOwnerDm(null);
-      st.setProjectSurfaceReq("group");
-      onSelect(project.path);
-    };
-
     return (
       <div role="group" aria-label={`${name} 的对话`} className="space-y-[3px] pb-1 pt-[3px]">
-        {entry && project && (
-          <button
-            type="button"
-            data-rail-nav
-            data-rail-entry-row={project.path}
-            onClick={() => {
-              useAppStore.getState().setProjectSurfaceReq(entry.surface);
-              onSelect(project.path);
-            }}
-            title={`打开「${name}」的${entry.label}`}
-            className={`group/erow flex h-8 w-full items-center gap-1.5 rounded-lg pl-2 pr-1 text-left text-xs transition-colors ${
-              entryActive ? "bg-rail-sel font-medium text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-            }`}
-          >
-            <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/erow:text-l1" aria-hidden="true" />
-            <span className="ccode-rail-text ccode-rail-fade min-w-0 flex-1">{entry.label}</span>
-          </button>
-        )}
-        {hasGroupRow && project && (
-          <>
-            <div
-              data-rail-group-row={project.path}
-              title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
-              onClick={openProjectGroup}
-              className={`group/grow flex h-8 w-full cursor-pointer items-center gap-0.5 rounded-lg pl-2 pr-0.5 transition-colors ${
-                groupRowActive
-                  ? "bg-rail-sel font-medium text-l1"
-                  : "text-l2 hover:bg-hover hover:text-l1"
-              }`}
-            >
-              <button
-                type="button"
-                data-rail-nav
-                aria-current={groupRowActive ? "page" : undefined}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openProjectGroup();
-                }}
-                title={`打开「${name}」的项目群（查看步骤负责人与在办线程）`}
-                className="flex h-full min-w-0 shrink items-center gap-1.5 text-left text-xs"
-              >
-                <Users size={13} strokeWidth={1.8} className="shrink-0 text-l3 group-hover/grow:text-l1" aria-hidden="true" />
-                <span className="ccode-rail-text truncate">项目群</span>
-              </button>
-              {ownerEntries.length > 0 && (
-                <button
-                  type="button"
-                  data-group-owners-toggle={project.path}
-                  aria-expanded={groupOwnersExpanded}
-                  aria-label={
-                    groupOwnersExpanded
-                      ? `收起「${name}」的 ${ownerEntries.length} 位步骤负责人`
-                      : `展开「${name}」的 ${ownerEntries.length} 位步骤负责人`
-                  }
-                  title={
-                    groupOwnersExpanded
-                      ? `收起 ${ownerEntries.length} 位步骤负责人`
-                      : `展开 ${ownerEntries.length} 位步骤负责人`
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleGroupOwnersCollapsed(folderKey);
-                  }}
-                  className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  {groupOwnersExpanded ? (
-                    <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                  ) : (
-                    <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                  )}
-                </button>
-              )}
-              <span className="min-w-0 flex-1" aria-hidden="true" />
-              {!groupOwnersExpanded && groupOwnersDot && (
-                <span
-                  className="flex h-6 w-6 shrink-0 items-center justify-center"
-                  title={dotTitle(groupOwnersDot)}
-                >
-                  <RunCaret state={groupOwnersDot} />
-                </span>
-              )}
-            </div>
-
-            {/* 专家行可随「项目群」旁小箭头整体收起/展开；单行专家点名字进私聊，点旁侧小箭头展开该专家历史对话 */}
-            {groupOwnersExpanded && (
-              <div role="group" aria-label={`${name} 的步骤负责人`} className="space-y-[1px]">
-              {ownerEntries.map(
-                ({
-                  owner,
-                  matchedRows,
-                  matchedTabs,
-                  matchedConsults,
-                  childCount,
-                  openKey,
-                  isExpanded,
-                  dot,
-                  saved,
-                  started,
-                  isCurrent,
-                }) => {
-                  const tipStatus =
-                    dot === "confirm"
-                      ? "等你确认"
-                      : dot === "working"
-                        ? "正在干活"
-                        : dot === "unread"
-                          ? "有新回复未看"
-                          : saved
-                            ? "已保存 · 点击打开私聊与工位"
-                            : started
-                              ? "进行中 · 点击打开私聊与工位"
-                              : "待开始 · 点击打开私聊与工位";
-                  const ownerExtraKey = `${folderKey}\nowner:${owner.workspaceName || owner.name}`;
-                  const ownerShown = folderChatLimit(
-                    matchedRows.length,
-                    chatExtra[ownerExtraKey] ?? 0,
-                    SIDEBAR_CHAT_LIMIT,
-                  );
-                  const ownerFolded = (chatExtra[ownerExtraKey] ?? 0) > 0;
-                  const ownerSelIdx = selectedChatKey
-                    ? matchedRows.findIndex((r) => chatKey(r.s) === selectedChatKey)
-                    : -1;
-                  const ownerVisibleChats =
-                    ownerSelIdx >= ownerShown
-                      ? [...matchedRows.slice(0, ownerShown), matchedRows[ownerSelIdx]]
-                      : matchedRows.slice(0, ownerShown);
-                  const ownerRemaining = matchedRows.length - ownerVisibleChats.length;
-                  const ownerMore = ownerRemaining > 0;
-
-                  const openOwnerDm = () => {
-                    const st = useAppStore.getState();
-                    st.setProjectSurfaceReq("group");
-                    st.setOwnerDmReq({
-                      projectRoot: project.path,
-                      stepIndex: owner.stepIndex,
-                      nonce: Date.now(),
-                    });
-                    onSelect(project.path);
-                  };
-
-                  return (
-                    <div key={`owner:${owner.stepIndex}`}>
-                      <div
-                        data-rail-owner-row={`${project.path}#${owner.stepIndex}`}
-                        title={`${owner.name} · ${tipStatus}`}
-                        onClick={openOwnerDm}
-                        className={`group/orow flex h-8 w-full cursor-pointer items-center gap-0.5 rounded-lg pl-2 pr-0.5 transition-colors ${
-                          isCurrent
-                            ? "bg-rail-sel font-medium text-l1"
-                            : dot === "unread"
-                              ? "font-medium text-l1 hover:bg-hover"
-                              : "text-l2 hover:bg-hover hover:text-l1"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          data-rail-nav
-                          aria-current={isCurrent ? "page" : undefined}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openOwnerDm();
-                          }}
-                          title={`${owner.name} · ${tipStatus}`}
-                          className="flex h-full min-w-0 shrink items-center gap-1.5 text-left text-xs"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`ccode-rail-text w-4 shrink-0 ${isCurrent ? "text-l2" : "text-l4"}`}
-                          >
-                            {circledIndex(owner.stepIndex + 1)}
-                          </span>
-                          <span className="ccode-rail-text truncate">
-                            {owner.shortName}
-                          </span>
-                        </button>
-                        {childCount > 0 && (
-                          <button
-                            type="button"
-                            data-owner-chat-toggle={`${project.path}#${owner.stepIndex}`}
-                            aria-expanded={isExpanded}
-                            aria-label={
-                              isExpanded
-                                ? `收起「${owner.shortName}」的 ${childCount} 段对话`
-                                : `展开「${owner.shortName}」的 ${childCount} 段对话`
-                            }
-                            title={
-                              isExpanded
-                                ? `收起「${owner.shortName}」名下的对话`
-                                : `展开「${owner.shortName}」名下的 ${childCount} 段对话`
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleOwnerChatsOpen(openKey);
-                            }}
-                            className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded-md text-l4 transition-colors hover:bg-hover hover:text-l1"
-                          >
-                            {isExpanded ? (
-                              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                            ) : (
-                              <ChevronRight size={13} strokeWidth={1.8} aria-hidden="true" />
-                            )}
-                          </button>
-                        )}
-                        <span className="min-w-0 flex-1" aria-hidden="true" />
-                        {dot && (
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-                            <RunCaret state={dot} />
-                          </span>
-                        )}
-                      </div>
-
-                      {isExpanded && (
-                        <div
-                          role="group"
-                          aria-label={`${owner.shortName} 的对话`}
-                          data-owner-chat-list={`${project.path}#${owner.stepIndex}`}
-                          className="space-y-[1px] pb-1 pl-5 pt-0.5"
-                        >
-                          {matchedTabs.map((t) => renderOpenRow(t))}
-                          {matchedConsults.map((c) => renderConsultRow(c, name))}
-                          {ownerVisibleChats.map((r) => (
-                            <Fragment key={chatKey(r.s)}>
-                              {renderChat(r.s, project, name, undefined, true, r)}
-                              {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) =>
-                                renderOpenRow(o, r.depth + 1, name),
-                              )}
-                            </Fragment>
-                          ))}
-                          {(ownerMore || ownerFolded) && (
-                            <div className="flex items-center">
-                              {ownerMore && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setChatExtra((prev) => ({
-                                      ...prev,
-                                      [ownerExtraKey]: expandedExtra(ownerShown, SIDEBAR_CHAT_LIMIT),
-                                    }))
-                                  }
-                                  title={`还有 ${ownerRemaining} 段`}
-                                  data-rail-nav
-                                  className={linkCls}
-                                >
-                                  <span className="text-micro">显示更多</span>
-                                </button>
-                              )}
-                              {ownerFolded && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setChatExtra((prev) => {
-                                      const next = { ...prev };
-                                      delete next[ownerExtraKey];
-                                      return next;
-                                    })
-                                  }
-                                  data-rail-nav
-                                  className={linkCls}
-                                >
-                                  <span className="text-micro">收起</span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                },
-              )}
-              </div>
-            )}
-
-            {hasLooseChats && (
-              <div className="flex items-center gap-1.5 px-2 pb-0.5 pt-1.5" aria-hidden="true">
-                <span className="text-micro text-l4">其他对话</span>
-                <span className="h-px flex-1 bg-hairline/60" />
-              </div>
-            )}
-          </>
-        )}
-        {opened.map((r) => renderOpenRow(r))}
-        {/* 无流程或非科研项目保留既有步骤分组；专家团项目只留不属于任何专家的人手置顶对话 */}
-        {(!hasGroupRow
-          ? pinnedRows.length > 0 || stepTabs.length > 0 || stepConsults.length > 0 || dragHere
-          : manualPinnedOnly.length > 0) && (
-          <div role="group" aria-label={`${name} 里置顶的对话`} className={`space-y-[3px] ${effectiveChats.length > 0 || looseConsults.length > 0 ? "pb-1.5" : ""}`}>
-            {hasGroupRow
-              ? manualPinnedOnly.map((r) => (
-                  <Fragment key={chatKey(r.s)}>
-                    {renderChat(r.s, project, name, null, true, r, true)}
-                    {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
-                  </Fragment>
-                ))
-              : renderStepGroups(pinnedRows, stepTabs, project, name, folderKey, forkOpenOf, stepConsults)}
-          </div>
-        )}
-        {looseConsults.map((c) => renderConsultRow(c, name))}
-        {effectiveChats.length === 0 ? (
-          !hasGroupRow && opened.length === 0 && pinnedRows.length === 0 && stepTabs.length === 0 && consultRows.length === 0 && <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
-        ) : (
-          visible.map((r) => (
-            <Fragment key={chatKey(r.s)}>
-              {renderChat(r.s, project, name, undefined, true, r)}
-              {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
-            </Fragment>
-          ))
+        {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
+        {pinnedRows.map((r) => (
+          <Fragment key={chatKey(r.s)}>
+            {renderChat(r.s, project, name, null, true, r, true)}
+            {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
+          </Fragment>
+        ))}
+        {opened.filter((r) => !r.main).map((r) => renderOpenRow(r))}
+        {consultRows.map((c) => renderConsultRow(c, name))}
+        {visible.map((r) => (
+          <Fragment key={chatKey(r.s)}>
+            {renderChat(r.s, project, name, undefined, true, r)}
+            {(forkOpenOf.get(chatKey(r.s)) ?? []).map((o) => renderOpenRow(o, r.depth + 1, name))}
+          </Fragment>
+        ))}
+        {chats.length === 0 && opened.length === 0 && pinnedRows.length === 0 && consultRows.length === 0 && (
+          <p className="py-1 pl-2 pr-2 text-xs text-l4">还没有对话</p>
         )}
         {(more || folded) && (
           <div className="flex items-center">
@@ -2689,7 +2042,7 @@ function ProjectTreeBody({
               <button
                 type="button"
                 onClick={() =>
-                  setChatExtra((prev) => ({ ...prev, [folderKey]: expandedExtra(shown, chatBase) }))
+                  setChatExtra((prev) => ({ ...prev, [folderKey]: expandedExtra(shown, SIDEBAR_CHAT_LIMIT) }))
                 }
                 title={`还有 ${remaining} 段，在这里多列 ${Math.min(SIDEBAR_CHAT_STEP, remaining)} 段`}
                 aria-description={`还有 ${remaining} 段`}
@@ -2932,6 +2285,16 @@ function ProjectTreeBody({
     ).length;
     const pinned = isPinned(pins, row.repoPath, IS_WINDOWS);
     return [
+      ...(row.project ? [{
+        label: "项目管理与高级设置",
+        icon: Settings,
+        onSelect: () => {
+          const st = useAppStore.getState();
+          st.setSelectProjectReq(row.repoPath);
+          st.setProjectSurfaceReq("tasks");
+          st.setPage("workspaces");
+        },
+      }] : []),
       {
         label: pinned ? "取消置顶" : "置顶",
         icon: pinned ? PinOff : Pin,
@@ -2989,8 +2352,7 @@ function ProjectTreeBody({
             },
           ]
         : []),
-      ...(!(groupMembersByKey[pathKey(row.repoPath, IS_WINDOWS)]?.length) &&
-      hasStepChats(
+      ...(hasStepChats(
         sessions,
         row.repoPath,
         worktreesOf.get(pathKey(row.repoPath, IS_WINDOWS)) ?? [],
@@ -3001,7 +2363,7 @@ function ProjectTreeBody({
             {
               label: stepHiddenSet.has(pathKey(row.repoPath, IS_WINDOWS)) ? "显示模板对话" : "隐藏模板对话",
               icon: ListOrdered,
-              title: "模板对话是流程各步骤里开的对话，默认按步骤分组显示在这里；嫌占地方可按课题收起",
+              title: "模板对话是流程各步骤里开的对话，默认显示在这里；嫌占地方可按课题收起",
               onSelect: () => toggleStepHiddenFor(row.repoPath),
             },
           ]
@@ -3066,6 +2428,39 @@ function ProjectTreeBody({
         },
       },
       { separator: true },
+      ...(row.project
+        ? [
+            isProjectArchived(row.project)
+              ? {
+                  label: "恢复为活跃项目",
+                  icon: Archive,
+                  title: "放回常用项目列表；原已暂停的定时计划保持暂停不会自行重启",
+                  onSelect: () => {
+                    void invoke<ProjectArchiveReceiptDto>("set_project_archived", {
+                      path: row.repoPath,
+                      archived: false,
+                      pauseSchedules: false,
+                    })
+                      .then((receipt) => {
+                        toast(receipt.scheduleResumeNote ?? "已恢复为活跃项目");
+                        reload();
+                      })
+                      .catch((e) => toast(`恢复项目失败：${String(e)}`, "error"));
+                  },
+                }
+              : {
+                  label: "归档项目…",
+                  icon: Archive,
+                  title: "从常用项目收起，仍可搜索与只读浏览，可一并暂停定时计划",
+                  onSelect: () =>
+                    setExitModalReq({
+                      mode: "archive",
+                      path: row.repoPath,
+                      name: row.project!.name,
+                    }),
+                },
+          ]
+        : []),
       {
         label: "从 Mesa 移除",
         icon: FolderMinus,
@@ -3161,7 +2556,7 @@ function ProjectTreeBody({
       sessions: unpinnedSessions,
       pinnedKeys,
       showReader: readerShownSet.has(fkey),
-      showSteps: Boolean(groupMembersByKey[fkey]?.length) || !stepHiddenSet.has(fkey),
+      showSteps: !stepHiddenSet.has(fkey),
       unread: unreadSet,
       focusedTabId: terminalActiveTabId,
       highlightChatKey,
@@ -3176,11 +2571,8 @@ function ProjectTreeBody({
           folderHasUnread(fkey, chatsByRoot.get(fkey) ?? []) ? "unread" : null,
         ]);
     const menuOpen = menu?.row.key === row.key;
-    // 已添加的项目点名字只开合（2026-12-03 用户，附录 B）：团项目进项目页走下面的入口行（项目群 / 编程 / 目标），
-    // 对话文件夹没有项目页、只装对话。选中底亮在入口行上，收着时才由节头亮（不然看不出自己在哪）
     const kind = row.project ? kindByKey[fkey] : undefined;
-    const hasEntry = kind !== undefined && kind !== "chat";
-    const headActive = selected && active && (!hasEntry || !open);
+    const headActive = selected && active;
     // 拖动：源节跟手；落在「原位 → 目标」之间的节各让出源那么高（节高矮不一，见 tabDragShift）
     const inSection = drag?.section === section ? drag : null;
     const isSource = inSection?.key === row.key;
@@ -3233,24 +2625,18 @@ function ProjectTreeBody({
                 suppressClickRef.current = false;
                 return;
               }
-              if (row.project) {
-                toggleFolder(fkey, open);
-                return;
+              if (row.project) onSelect(row.repoPath);
+              else {
+                const st = useAppStore.getState();
+                st.setSelectProjectReq(row.repoPath);
+                st.setPage("workspaces");
               }
-              // 还没添加的文件夹：点名字去添加页
-              onSelect(row.repoPath);
               if (!open) toggleFolder(fkey, false);
             }}
             data-rail-nav
             data-rail-folder={fkey}
             data-rail-open={open ? "1" : "0"}
-            title={
-              row.project
-                ? hasEntry && kind
-                  ? `${row.repoPath}\n点名字展开或收起；进项目点下面的「${PROJECT_ENTRY[kind as Exclude<ProjectKind, "chat">].label}」`
-                  : `${row.repoPath}\n点名字展开或收起`
-                : `${row.repoPath}\n这个文件夹还没添加到 Mesa`
-            }
+            title={row.project ? "打开主对话" : row.repoPath}
             aria-expanded={row.project ? open : undefined}
             aria-current={headActive ? "page" : undefined}
             // 课题名是分组标题（2026-10-25 用户对照 Claude 客户端；2026-10-27 用户：比 Claude 客户端看着糊）：13px 加粗、字色 l2，对话同字号 l2 常重，对话 13px 不缩进，靠图标与字重分层
@@ -3602,30 +2988,57 @@ function ProjectTreeBody({
     await archiveChats(list);
   }
 
-  /** 搜索弹层的料：侧栏能列出的全部对话（置顶 / 随手聊 / 各课题，不受「展开更多」限额）+ 全部课题 */
+  /** 搜索弹层的料：侧栏能列出的全部对话（置顶 / 随手聊 / 各课题 + 已归档会话，不受「展开更多」限额）+ 全部课题 */
   function searchSources() {
     type ChatRef = { s: SessionMetaDto; project: ProjectDto | null };
     const chats: RailSearchChat<ChatRef>[] = [];
-    const push = (s: SessionMetaDto, project: ProjectDto | null, folder: string) => {
+    const push = (
+      s: SessionMetaDto,
+      project: ProjectDto | null,
+      folder: string,
+      opts?: { pinned?: boolean; archived?: boolean },
+    ) => {
       const fullTitle = tidySessionTitle(s).title;
+      const k = chatKey(s);
+      const holder = terminalRunInputs.find((r) => r.agentId === s.agent && r.sessionId === s.sessionId);
+      const exec = deriveSessionExecutionState({
+        running: holder?.running,
+        shell: holder?.shell,
+        attention: holder?.attention,
+        liveExternal: s.live,
+        queuedCount: holder?.queuedCount,
+        queuePaused: holder?.queuePaused,
+        cutOff: holder?.cutOff,
+      });
       chats.push({
-        key: chatKey(s),
+        key: k,
         title: sidebarChatTitle(fullTitle, folder),
         fullTitle,
         folder,
         updatedAt: s.updatedAt,
-        state: withUnread(chatDot(s, terminalRunInputs), chatKey(s) !== highlightChatKey && unreadSet.has(chatKey(s))),
+        state: withUnread(chatDot(s, terminalRunInputs), k !== highlightChatKey && unreadSet.has(k)),
+        pinned: Boolean(opts?.pinned || pinnedKeys.has(k) || isProjectPinned(s, projectPins, false)),
+        archived: Boolean(opts?.archived || s.archived),
+        queuedCount: exec.queuedCount,
+        queuePaused: Boolean(holder?.queuePaused),
+        stopped: exec.isStopped,
         data: { s, project },
       });
     };
     for (const s of pinnedList) {
       const key = currentFolderKey(s.projectPath, folders, projectPaths, IS_WINDOWS);
       const row = key ? rows.find((r) => pathKey(r.repoPath, IS_WINDOWS) === key) : undefined;
-      push(s, row?.project ?? null, row?.name ?? "随手聊");
+      push(s, row?.project ?? null, row?.name ?? "随手聊", { pinned: true });
     }
     for (const s of scratchList) push(s, null, "随手聊");
     for (const r of rows) {
       for (const s of chatsByRoot.get(pathKey(r.repoPath, IS_WINDOWS)) ?? []) push(s, r.project, r.name);
+    }
+    for (const s of sessions) {
+      if (!s || !s.archived || s.internal || !s.alive || sessionExcludedFromProjectList(s)) continue;
+      const key = currentFolderKey(s.projectPath, folders, projectPaths, IS_WINDOWS);
+      const row = key ? rows.find((r) => pathKey(r.repoPath, IS_WINDOWS) === key) : undefined;
+      push(s, row?.project ?? null, row?.name ?? "随手聊", { archived: true });
     }
     const projectItems: RailSearchProject<TreeRow>[] = rows.map((r) => ({
       key: r.key,
@@ -3760,9 +3173,43 @@ function ProjectTreeBody({
                 </div>
               );
             })}
+            {grouped.archived.length > 0 && (
+              <div className="pt-3" data-rail-archived-projects>
+                <button
+                  type="button"
+                  aria-expanded={archivedProjectsOpen}
+                  onClick={() => setArchivedProjectsOpen((v) => !v)}
+                  className="flex h-7 w-full items-center gap-1 rounded-md px-2 text-left text-micro font-medium text-l4 transition-colors hover:bg-hover hover:text-l2"
+                >
+                  {archivedProjectsOpen ? (
+                    <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={12} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>已归档项目（{grouped.archived.length}）</span>
+                </button>
+                {archivedProjectsOpen && (
+                  <div className="pt-1 opacity-85">
+                    {grouped.archived.map((r, i, rest) =>
+                      renderRow(r, i, "archived", rest.map((x) => x.repoPath), false),
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
+      <ProjectExitTransferModal
+        mode={exitModalReq?.mode ?? null}
+        projectPath={exitModalReq?.path ?? ""}
+        projectName={exitModalReq?.name ?? ""}
+        onClose={() => setExitModalReq(null)}
+        onProjectMutated={(ev) => {
+          if (ev?.notice) toast(ev.notice);
+          reload();
+        }}
+      />
 
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {picked.size > 0 ? `已选 ${picked.size} 段对话` : "未选择对话"}
@@ -3884,17 +3331,6 @@ function ProjectTreeBody({
           items={scratchMenuItems()}
         />
       )}
-      {chatDrag &&
-        createPortal(
-          <div
-            aria-hidden="true"
-            className="ccode-float-surface pointer-events-none fixed z-50 max-w-[16rem] truncate rounded-md border border-field px-2 py-1 text-xs text-l1 shadow-lg"
-            style={{ left: chatDrag.x + 12, top: chatDrag.y + 10 }}
-          >
-            {chatDrag.over ? `放进「${chatDrag.over}」` : `${chatDrag.title} · 拖到某一步上松手`}
-          </div>,
-          document.body,
-        )}
       {chatMenu && (
         <ContextMenu
           x={chatMenu.x}
@@ -4024,17 +3460,15 @@ export function useProjectSwitch(
 }
 
 /** 顶栏左侧的项目芯片（侧栏收起 / 隐藏时才出现，规则见 shell-context.ts）：
- *  点名字＝回到这个课题（已在项目页时改为打开切换面板），点 ⌄＝切换面板。
+ *  点名字进入课题主对话，点 ⌄ 打开切换面板。
  *  没有当前课题时只剩「选择项目」，点开即切换面板。 */
 export function TitlebarProjectChip({
   name,
   path,
-  onProjectPage,
   onSelect,
 }: {
   name: string | null;
   path: string | null;
-  onProjectPage: boolean;
   onSelect: (repoPath: string) => void;
 }) {
   const sw = useProjectSwitch(path, onSelect);
@@ -4053,14 +3487,12 @@ export function TitlebarProjectChip({
       <button
         type="button"
         onClick={() => {
-          if (path && !onProjectPage) onSelect(path);
+          if (path) onSelect(path);
           else openSwitch();
         }}
         title={
           path
-            ? onProjectPage
-              ? `当前项目：${name}（点击切换）`
-              : `回到「${name}」`
+            ? `回到「${name}」`
             : "选择项目"
         }
         className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-l-md pl-2 pr-1 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"

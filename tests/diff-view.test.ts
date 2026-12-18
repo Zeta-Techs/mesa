@@ -403,3 +403,8 @@ test("文件小标：PDF 另加一句提醒，其他取文件名", () => {
   assert.equal(reviewFileChip("win\\path\\x.txt"), "x.txt");
   assert.equal(reviewFileChip("plain.txt"), "plain.txt");
 });
+
+test("主仓有未保存改动时，安全试合并资格决定是否拦截", () => {
+  assert.deepEqual(blockerList(health({ mainDirty: true, trialMergeEligible: true })), []);
+  assert.equal(blockerList(health({ mainDirty: true, trialMergeEligible: false }))[0]?.key, "main-dirty");
+});

@@ -601,6 +601,7 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     fanOut: REVIEW_DRAFT_FANOUT,
     brief:
       "输入：outline.md（含「框架推演」段）、notes/、references.bib（已随 main 合并在本工作区内）。写作规范全程按 {skill:review-writing} 技能执行。先读 notes/handoff.md「写作约束」：仅摘要/题录的键不写成已确立，机制分歧并列写。\n" +
+      "未校准时只试写证据足的一节，一级章标题保留对应的大纲锚点（如 {#sec-s1}）。到「稿件 → 试写校准与统稿」交作者确认并停轮。确认后按指定章节或批量续写；材料换版只重核相关章节，候选留在工作区。\n" +
       `写作范围由你按笔记判断：${DRAFT_EVIDENCE_DEFAULT}。人在审阅初稿时拍板，开工前不再问范围。\n` +
       "1. 按 outline.md 用规范学术英文撰写综述初稿（动笔前先用「已定方向 / 上游已定方向」里的批评尺度与语气覆写同步 manuscript/style-sheet.md；库内有目标期刊近期综述时可先抽轻量 manuscript/voice-profile.md 锚定语感），产出 manuscript/draft.md。**词数不是完成标准**（项目/大纲里的篇幅数字是读者预期，禁止改写成「以 N 词为目标」）。某节薄只回 notes/ 对应笔记的方法/结果/可引用点；笔记有来源 PDF 且非仅摘要时打开该 PDF 核对原文位置再补一句可定位证据；没有更多证据就保持短并标 [待核实]。禁止同义复述、空转场、防御性套话为凑字数。中心论点引言一次、结论一次。标题不要手写序号（Quarto 会再编号）；空白编号 G1 与内部策划/审计代号（如 sandwich architecture、reviewed corpus、Pillar I/II、forensic verdict）不准进稿件。全局设定的「综述深度」为严格检索档时，Methods 须写检索策略（库、日期、式、筛选流程），并如实声明方法类型、单人筛选及实际复核范围，不把严格检索当作系统综述质量证明；\n" +
       "2. 引用一律用 [@bib键] 形式，且只能引用 references.bib 中已存在的键——严禁编造文献、严禁新造键。大纲「仅线索」/摘要级来源：定量句必须 [待核实] 或改成「摘要报告了」；不得把方法段的「32 篇全文」当许可，把其余文献写成已确立。\n" +

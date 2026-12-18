@@ -14,6 +14,7 @@ export type InboxCategory =
   | "network"
   | "lit"
   | "schedule"
+  | "signoff"
   | "ready"
   | "artifacts"
   | "phone"
@@ -40,6 +41,7 @@ export const INBOX_CATEGORIES: readonly InboxCategoryMeta[] = [
   { id: "network", label: "线路" },
   { id: "lit", label: "文献" },
   { id: "schedule", label: "定时任务" },
+  { id: "signoff", label: "待你签" },
   { id: "ready", label: "可合并" },
   { id: "artifacts", label: "待核验" },
   { id: "phone", label: "手机" },
@@ -57,6 +59,7 @@ export function inboxCategoryOf(key: string): InboxCategory {
   if (key.startsWith("net:")) return "network";
   if (key.startsWith("lit:")) return "lit";
   if (key.startsWith("sched:")) return "schedule";
+  if (key.startsWith("signoff:")) return "signoff";
   if (key.startsWith("ready:")) return "ready";
   if (key.startsWith("artifacts:")) return "artifacts";
   if (key.startsWith("phone:")) return "phone";

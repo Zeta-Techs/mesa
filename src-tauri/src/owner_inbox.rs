@@ -15,7 +15,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::projects::{read_acceptance_log_at, read_config_at, StepDto};
-use crate::research_record::{read_checks_at, CheckItem};
 use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
 use crate::step_loop::{list_reworks_at, read_rounds_at};
 
@@ -23,7 +22,6 @@ const INBOX_REL_DIR: &str = ".ccode/local/owner-inbox";
 const INBOX_LOCK_FILE: &str = ".inbox.lock";
 const SUMMARY_MAX_CHARS: usize = 400;
 const DETAIL_MAX_CHARS: usize = 2000;
-pub(crate) const MAX_SELF_CHECK_ATTEMPTS: u8 = 2;
 
 const VALID_KINDS: [&str; 7] = [
     "instruction",
@@ -79,28 +77,7 @@ pub struct OwnerInboxAddInput {
     pub dedupe_key: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnerSelfCheckBlockedDto {
-    pub id: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_path: Option<String>,
-}
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnerSelfCheckEvalDto {
-    /// handback | retry | handback_with_blockers | paused_no_charge
-    pub action: String,
-    pub attempt: u8,
-    pub max_attempts: u8,
-    pub blocked: Vec<OwnerSelfCheckBlockedDto>,
-    pub needs_human_count: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_prompt: Option<String>,
-    pub summary: String,
-}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -130,14 +107,6 @@ enum InboxEvent {
     },
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SelfCheckState {
-    round_id: String,
-    attempt: u8,
-    exhausted: bool,
-    updated_at: String,
-}
 
 // ===== 辅助函数 =====
 
@@ -680,203 +649,9 @@ pub(crate) fn on_step_merged_from_workspace(repo_path: &str, workspace_name: &st
 
 // ===== 交前自查（§7.5：最多 2 次，崩溃/撞额度/手动停下不扣次） =====
 
-fn read_self_check_state(root: &Path, step_key: &str) -> SelfCheckState {
-    let Ok(path) = self_check_file(root, step_key) else {
-        return SelfCheckState::default();
-    };
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
 
-fn write_self_check_state(root: &Path, step_key: &str, state: &SelfCheckState) -> Result<(), String> {
-    let dir = inbox_dir(root);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建待办箱目录失败：{e}"))?;
-    let path = self_check_file(root, step_key)?;
-    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| format!("保存自查状态失败：{e}"))
-}
 
-fn blocked_items_from_checks(items: &[CheckItem]) -> (Vec<OwnerSelfCheckBlockedDto>, usize) {
-    let mut blocked = Vec::new();
-    let mut needs_human = 0usize;
-    for it in items {
-        match it.status.as_str() {
-            "blocked" => blocked.push(OwnerSelfCheckBlockedDto {
-                id: it.id.clone(),
-                title: redact_sensitive_text(&it.title),
-                target_path: it.target.as_ref().map(|t| t.file.clone()),
-            }),
-            "needs_human" => needs_human += 1,
-            _ => {}
-        }
-    }
-    (blocked, needs_human)
-}
 
-pub(crate) fn eval_self_check_at(
-    root: &Path,
-    step_key: &str,
-    step_name: &str,
-    worktree_path: &Path,
-    round_id: &str,
-    exit_kind: &str,
-    dry_run: bool,
-) -> Result<OwnerSelfCheckEvalDto, String> {
-    let safe_key = sanitize_step_key(step_key)?;
-    let dir = inbox_dir(root);
-    if !dry_run {
-        fs::create_dir_all(&dir).map_err(|e| format!("创建待办箱目录失败：{e}"))?;
-    }
-    let _lock = if dry_run {
-        None
-    } else {
-        Some(crate::storage::lock_at(&dir.join(INBOX_LOCK_FILE))?)
-    };
-
-    let mut state = read_self_check_state(root, &safe_key);
-    if state.round_id != round_id {
-        state = SelfCheckState {
-            round_id: round_id.to_string(),
-            attempt: 0,
-            exhausted: false,
-            updated_at: now_iso(),
-        };
-    }
-
-    // 崩溃退出 / 撞额度 / 手动停下不扣自查次数（§7.5 硬约束）
-    if matches!(exit_kind, "crash" | "quota" | "stopped") {
-        let reason = match exit_kind {
-            "crash" => "本轮异常退出，未计入交前自查次数",
-            "quota" => "本轮撞到额度限制，未计入交前自查次数",
-            _ => "你手动停下了本轮，未计入交前自查次数",
-        };
-        return Ok(OwnerSelfCheckEvalDto {
-            action: "paused_no_charge".into(),
-            attempt: state.attempt,
-            max_attempts: MAX_SELF_CHECK_ATTEMPTS,
-            blocked: Vec::new(),
-            needs_human_count: 0,
-            retry_prompt: None,
-            summary: reason.into(),
-        });
-    }
-
-    let checks = read_checks_at(worktree_path).items;
-    let (blocked, needs_human_count) = blocked_items_from_checks(&checks);
-
-    if blocked.is_empty() {
-        if !dry_run {
-            let _ = fs::remove_file(self_check_file(root, &safe_key)?);
-        }
-        let summary = if needs_human_count > 0 {
-            format!("交前自查通过（另有 {needs_human_count} 条「待你判断」留给你评审）")
-        } else {
-            "交前自查全部通过，可以交差评审".into()
-        };
-        return Ok(OwnerSelfCheckEvalDto {
-            action: "handback".into(),
-            attempt: state.attempt,
-            max_attempts: MAX_SELF_CHECK_ATTEMPTS,
-            blocked,
-            needs_human_count,
-            retry_prompt: None,
-            summary,
-        });
-    }
-
-    let titles: Vec<String> = blocked
-        .iter()
-        .map(|b| match &b.target_path {
-            Some(p) if !p.trim().is_empty() => format!("{}（{}）", b.title, p),
-            _ => b.title.clone(),
-        })
-        .collect();
-
-    if state.attempt < MAX_SELF_CHECK_ATTEMPTS {
-        let next_attempt = state.attempt + 1;
-        let retry_prompt = format!(
-            "交前自查第 {}/{} 次发现以下拦下项（只改本步预期产物，不要改别的步骤文件；「待你判断」项留给人决定）：\n{}\n\n改完后请再次核对，并在结尾用固定三段（做了什么 / 要你判断的 / 对下游的影响）说明结果。",
-            next_attempt,
-            MAX_SELF_CHECK_ATTEMPTS,
-            titles.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n")
-        );
-
-        if !dry_run {
-            state.attempt = next_attempt;
-            state.updated_at = now_iso();
-            write_self_check_state(root, &safe_key, &state)?;
-
-            // 记录核验拦下事件到待办箱（留痕供事实计数与研究过程报告回溯）
-            drop(_lock);
-            let _ = add_inbox_item_at(
-                root,
-                OwnerInboxAddInput {
-                    step_key: safe_key,
-                    step_name: step_name.to_string(),
-                    source: "mesa".into(),
-                    kind: "verify_blocked".into(),
-                    thread_id: None,
-                    summary: format!(
-                        "交前自查第 {} 次拦下 {} 条：{}",
-                        state.attempt,
-                        blocked.len(),
-                        titles.first().cloned().unwrap_or_default()
-                    ),
-                    detail: Some(titles.join("\n")),
-                    dedupe_key: Some(format!("verify:{round_id}:{}", state.attempt)),
-                },
-            );
-        }
-
-        return Ok(OwnerSelfCheckEvalDto {
-            action: "retry".into(),
-            attempt: if dry_run { state.attempt } else { next_attempt },
-            max_attempts: MAX_SELF_CHECK_ATTEMPTS,
-            blocked,
-            needs_human_count,
-            retry_prompt: Some(retry_prompt),
-            summary: if dry_run {
-                format!(
-                    "核验拦下 {} 条，可交回「{}」自查修改（已返工 {}/{} 次）",
-                    titles.len(),
-                    step_name,
-                    state.attempt,
-                    MAX_SELF_CHECK_ATTEMPTS
-                )
-            } else {
-                format!(
-                    "交前自查拦下 {} 条，正在交回「{}」修改（第 {}/{} 次）",
-                    titles.len(),
-                    step_name,
-                    next_attempt,
-                    MAX_SELF_CHECK_ATTEMPTS
-                )
-            },
-        });
-    }
-
-    if !dry_run {
-        state.exhausted = true;
-        state.updated_at = now_iso();
-        write_self_check_state(root, &safe_key, &state)?;
-    }
-    Ok(OwnerSelfCheckEvalDto {
-        action: "handback_with_blockers".into(),
-        attempt: state.attempt,
-        max_attempts: MAX_SELF_CHECK_ATTEMPTS,
-        blocked,
-        needs_human_count,
-        retry_prompt: None,
-        summary: format!(
-            "已自动返工 {} 次仍有 {} 条核验拦下，现交由你评审决定：{}",
-            MAX_SELF_CHECK_ATTEMPTS,
-            titles.len(),
-            titles.join("；")
-        ),
-    })
-}
 
 // ===== 工位事实计数（§7.9 / 拍板第 64 条：从现有记录现算，不打分、不排名） =====
 
@@ -1018,35 +793,6 @@ pub async fn owner_inbox_release(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub async fn owner_self_check_eval(
-    project_root: String,
-    step_key: String,
-    step_name: String,
-    worktree_path: String,
-    round_id: String,
-    exit_kind: String,
-    dry_run: Option<bool>,
-) -> Result<OwnerSelfCheckEvalDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = PathBuf::from(expand_tilde(project_root.trim()));
-        let wt = PathBuf::from(expand_tilde(worktree_path.trim()));
-        if !root.is_dir() {
-            return Err("项目文件夹不存在".into());
-        }
-        eval_self_check_at(
-            &root,
-            &step_key,
-            &step_name,
-            &wt,
-            &round_id,
-            &exit_kind,
-            dry_run.unwrap_or(false),
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
 
 #[cfg(test)]
 mod tests {
@@ -1231,60 +977,6 @@ mod tests {
         assert_eq!(after_done[0].status, "done");
     }
 
-    #[test]
-    fn self_check_caps_at_two_and_ignores_crash_quota_stopped() {
-        let tmp = tempdir().unwrap();
-        let root = tmp.path();
-        let wt = tmp.path().join("wt-draft");
-        fs::create_dir_all(wt.join(".ccode/checks")).unwrap();
-        let line1 = serde_json::json!({
-            "id": "c1", "kind": "bib", "status": "blocked",
-            "title": "有 2 条引用未在 references.bib 中找到",
-            "checker": "mesa", "at": "2026-12-02T01:00:00Z"
-        })
-        .to_string();
-        let line2 = serde_json::json!({
-            "id": "c2", "kind": "fig", "status": "needs_human",
-            "title": "图 3 来自综述，请人确认是否保留",
-            "checker": "mesa", "at": "2026-12-02T01:00:00Z"
-        })
-        .to_string();
-        fs::write(
-            wt.join(".ccode/checks/draft.jsonl"),
-            format!("{line1}\n{line2}\n"),
-        )
-        .unwrap();
-
-        // dry_run 只读窥探不扣次
-        let peek = eval_self_check_at(root, "draft", "综述初稿", &wt, "r1", "normal", true).unwrap();
-        assert_eq!(peek.action, "retry");
-        assert_eq!(peek.attempt, 0);
-
-        // 崩溃 / 撞额度 / 手动停下不扣次
-        for kind in ["crash", "quota", "stopped"] {
-            let r = eval_self_check_at(root, "draft", "综述初稿", &wt, "r1", kind, false).unwrap();
-            assert_eq!(r.action, "paused_no_charge");
-            assert_eq!(r.attempt, 0);
-        }
-
-        // 第 1 次自查拦下 -> retry (1/2)
-        let r1 = eval_self_check_at(root, "draft", "综述初稿", &wt, "r1", "normal", false).unwrap();
-        assert_eq!(r1.action, "retry");
-        assert_eq!(r1.attempt, 1);
-        assert_eq!(r1.needs_human_count, 1);
-        assert!(r1.retry_prompt.as_deref().unwrap().contains("有 2 条引用"));
-
-        // 第 2 次仍拦下 -> retry (2/2)
-        let r2 = eval_self_check_at(root, "draft", "综述初稿", &wt, "r1", "normal", false).unwrap();
-        assert_eq!(r2.action, "retry");
-        assert_eq!(r2.attempt, 2);
-
-        // 第 3 次（两次返工后仍拦下）-> 照交并写明未改好项
-        let r3 = eval_self_check_at(root, "draft", "综述初稿", &wt, "r1", "normal", false).unwrap();
-        assert_eq!(r3.action, "handback_with_blockers");
-        assert_eq!(r3.attempt, 2);
-        assert_eq!(r3.blocked.len(), 1);
-    }
 
     #[test]
     fn downstream_notify_and_fulltext_sync() {

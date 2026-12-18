@@ -246,3 +246,133 @@ export function importedScriptsNote(pack: Pick<TaskPackDto, "name" | "imported" 
   if (all.length > 8) list.push(`· …共 ${all.length} 项`);
   return `「${pack.name}」是从别人那里导入的，带着这些文件和命令：\n${list.join("\n")}\n\n加进流程后，AI 会在工作副本里按任务书运行它们。导入时看过全文、信得过再继续；这个提示只出现这一次。`;
 }
+
+export interface PackToolDependencyHit {
+  packName: string;
+  stepNames: string[];
+  checkNames: string[];
+  triggerSummaries: string[];
+  mcpRecommended: boolean;
+}
+
+/**
+ * 任务包对某项技能或 MCP 服务的依赖影响盘点（R19 · V19A）：
+ * 升级或删除工具前列出受影响的任务包步骤、核验脚本、定时/事件触发器与推荐 MCP。
+ */
+export function collectPackToolImpact(
+  packs: readonly Pick<TaskPackDto, "name" | "steps" | "trigger" | "mcp">[],
+  toolKind: "skill" | "mcp",
+  toolName: string,
+): PackToolDependencyHit[] {
+  const target = toolName.trim();
+  if (!target) return [];
+  const out: PackToolDependencyHit[] = [];
+  for (const pk of packs) {
+    if (toolKind === "mcp") {
+      const hit = (pk.mcp ?? []).some(
+        (m) => m.split(/[：:]/)[0]?.trim().toLowerCase() === target.toLowerCase(),
+      );
+      if (hit) {
+        out.push({
+          packName: pk.name,
+          stepNames: [],
+          checkNames: [],
+          triggerSummaries: [],
+          mcpRecommended: true,
+        });
+      }
+      continue;
+    }
+    const stepNames = pk.steps
+      .filter(
+        (st) =>
+          (st.skills ?? []).includes(target) ||
+          (st.requiredSkills ?? []).includes(target),
+      )
+      .map((st) => st.name);
+    const checkNames = pk.steps.flatMap((st) =>
+      (st.checks ?? []).filter((c) => c.skill === target).map((c) => `${st.name}/${c.name}`),
+    );
+    const triggerSummaries =
+      pk.trigger && pk.trigger.skill === target ? [triggerSummary(pk.trigger)] : [];
+    if (stepNames.length > 0 || checkNames.length > 0 || triggerSummaries.length > 0) {
+      out.push({
+        packName: pk.name,
+        stepNames,
+        checkNames,
+        triggerSummaries,
+        mcpRecommended: false,
+      });
+    }
+  }
+  return out;
+}
+
+const PACK_SECRET_RE =
+  /(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+
+const PACK_HOST_PATH_RE = /(?:[A-Za-z]:\\[^\s"'`]+|\/Users\/[^\s"'`]+|\/home\/[^\s"'`]+)/g;
+
+/**
+ * 协作/任务包预设导出前无密与去本机绑定清洗（R23 · V23A）：
+ * - 命中内嵌密钥直接拒绝导出；
+ * - 自动清空协作桌槽位与成员上的本机 `profileId`、本机绝对路径及非只读静默授权，使接收方导入后重新选本机连接。
+ */
+export function sanitizeTaskPackPresetForExport(
+  pack: TaskPackDto,
+): { ok: true; sanitized: TaskPackDto; strippedFields: string[] } | { ok: false; error: string } {
+  const allTexts = [
+    pack.name,
+    pack.description,
+    ...pack.params.map((p) => `${p.label}=${p.value}`),
+    ...pack.steps.map((s) => s.brief),
+    ...(pack.desk?.slots.map((sl) => sl.roleInstruction) ?? []),
+  ];
+  if (allTexts.some((t) => PACK_SECRET_RE.test(t ?? ""))) {
+    return {
+      ok: false,
+      error: "预设中包含疑似密钥或访问令牌，已阻止导出；请移除敏感凭据后再导出。",
+    };
+  }
+
+  const strippedFields: string[] = [];
+  const mark = (field: string) => {
+    if (!strippedFields.includes(field)) strippedFields.push(field);
+  };
+  const scrubPath = (text: string): string =>
+    text.replace(PACK_HOST_PATH_RE, () => {
+      mark("hostAbsolutePath");
+      return "<项目相对路径>";
+    });
+
+  const cleanDesk = pack.desk
+    ? {
+        ...pack.desk,
+        mode: "confirm" as const,
+        allowAllCommand: false,
+        slots: pack.desk.slots.map((sl) => {
+          if (sl.profileId) mark("desk.slots.profileId");
+          if (!sl.readonly) mark("desk.slots.writeGrant");
+          return {
+            ...sl,
+            profileId: "",
+            readonly: sl.readonly,
+            roleInstruction: scrubPath(sl.roleInstruction ?? ""),
+          };
+        }),
+      }
+    : pack.desk;
+
+  const cleanSteps = pack.steps.map((s) => mapTexts(s, scrubPath));
+
+  return {
+    ok: true,
+    sanitized: {
+      ...pack,
+      description: scrubPath(pack.description),
+      steps: cleanSteps,
+      desk: cleanDesk,
+    },
+    strippedFields,
+  };
+}

@@ -119,3 +119,121 @@ export function isSettingOptionHidden(
   }
   return false;
 }
+
+export interface LitSourceChoice {
+  id: "search" | "zotero" | "endnote" | "folder";
+  label: string;
+  note: string;
+}
+
+/** 主对话设定卡与流程线共用的四项文献来源（对应后端 project.toml `lit_source`） */
+export const LIT_SOURCE_CHOICES: readonly LitSourceChoice[] = [
+  { id: "search", label: "让 Agent 检索", note: "不用准备，开工即检索" },
+  { id: "zotero", label: "我有 Zotero 库", note: "只读引用本地 Zotero 题录与附件" },
+  { id: "endnote", label: "我有 EndNote 库", note: "把导出的 XML 或 RIS 放进项目" },
+  { id: "folder", label: "我已有 PDF / 题录", note: "使用项目内已有 PDF 或题录文件" },
+];
+
+export interface MainChatStarterItem {
+  key: string;
+  label: string;
+  templateId: string;
+  badge?: string;
+  summary: string;
+}
+
+/** 科研主对话空态「想从哪里开始？」首屏四项（S01）；其余内置模板归入「更多」 */
+export const MAIN_CHAT_PRIMARY_STARTERS: readonly MainChatStarterItem[] = [
+  {
+    key: "review",
+    label: "撰写综述",
+    templateId: "review",
+    badge: "英文",
+    summary: "文献检索 → 精读 → 大纲 → 初稿 → 定稿",
+  },
+  {
+    key: "research-paper",
+    label: "研究论文",
+    templateId: "research-paper",
+    summary: "文献与空白 → 实验设计 → 执行与分析 → IMRaD 成稿",
+  },
+  {
+    key: "data-processing",
+    label: "数据分析",
+    templateId: "data-processing",
+    summary: "数据登记与检查 → 清洗整理 → 探索性分析 → 报告",
+  },
+  {
+    key: "manuscript",
+    label: "处理已有稿件",
+    templateId: "submission-rebuttal",
+    summary: "首投期刊适配与投稿材料，或按轮次审稿返修",
+  },
+];
+
+const PURPOSE_SETTING_KEYS = new Set([
+  "去向",
+  "目标期刊",
+  "报告给谁看",
+  "学位类型与学校模板",
+  "目标期刊或学校",
+]);
+
+const LANGUAGE_SETTING_KEYS = new Set([
+  "语种",
+  "论文语种",
+  "篇幅与语种",
+  "写作语言",
+]);
+
+export interface MainChatSettingPartition {
+  /** 「用途」对应的 projectSettings 下标；<0 表示模板无此项 */
+  purposeIndex: number;
+  /** 「写作语言」对应的 projectSettings 下标；<0 表示模板无此项（固定英文或独立补充） */
+  languageIndex: number;
+  /** 折叠进「更多设定」的其余 projectSettings 下标 */
+  moreIndices: number[];
+  /** 模板是否固定英文写作（内置 review 英文综述禁止选中文伪装） */
+  fixedEnglish: boolean;
+}
+
+/** 将模板的 projectSettings 拆分为首屏「用途 / 写作语言」与折叠区「更多设定」（S02） */
+export function partitionMainChatSettings(
+  templateId: string,
+  parsedSettings: readonly SettingField[],
+): MainChatSettingPartition {
+  const fixedEnglish = templateId === "review";
+  const purposeIndex = parsedSettings.findIndex((f) => PURPOSE_SETTING_KEYS.has(f.q));
+  const languageIndex = fixedEnglish
+    ? -1
+    : parsedSettings.findIndex(
+        (f, idx) => idx !== purposeIndex && LANGUAGE_SETTING_KEYS.has(f.q),
+      );
+  const moreIndices: number[] = [];
+  for (let i = 0; i < parsedSettings.length; i += 1) {
+    if (i !== purposeIndex && i !== languageIndex) moreIndices.push(i);
+  }
+  return { purposeIndex, languageIndex, moreIndices, fixedEnglish };
+}
+
+/** 应用模板后的 S04 讨论邀请文案与主对话输入框预填开场白（不自动发送、不落盘草稿） */
+export function buildPostApplyInvitation(
+  firstStep: { name: string; workspaceName?: string | null } | undefined,
+  topic?: string | null,
+): { question: string; openerPrompt: string } {
+  const ws = (firstStep?.workspaceName ?? "").trim();
+  const isLitSearch = ws === "lit-search" || ws === "lit-survey-search";
+  const stepName = firstStep?.name.trim() || "第一步";
+  const cleanTopic = (topic ?? "").trim();
+  const question = isLitSearch
+    ? "要先讨论检索范围和筛选标准吗？"
+    : `要先讨论「${stepName}」的范围和要求吗？`;
+  const openerPrompt = isLitSearch
+    ? cleanTopic
+      ? `我们先围绕「${cleanTopic}」讨论一下文献检索范围和纳入/排除筛选标准：核心研究问题怎么界定，时间范围、研究对象与排除边界怎么划？请一次问我一个关键问题。`
+      : "我们先讨论一下文献检索范围和纳入/排除筛选标准：核心研究问题怎么界定，时间范围、研究对象与排除边界怎么划？请一次问我一个关键问题。"
+    : cleanTopic
+      ? `我们先围绕「${cleanTopic}」讨论一下「${stepName}」这一步的范围、输入材料和关键要求。请一次问我一个关键问题。`
+      : `我们先讨论一下「${stepName}」这一步的范围、输入材料和关键要求。请一次问我一个关键问题。`;
+  return { question, openerPrompt };
+}

@@ -2,6 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FoldMark, MenuSelect, Toggle, fieldClass, paneOutlineButtonClass, primaryActionClass } from "./PageFrame";
 import {
+  buildCrossProjectLitReusePlan,
+  clusterCrossProjectPapers,
+  type PaperWorkCluster,
+} from "../cross-project-lit-reuse";
+import {
   activeProfileGroups,
   CATEGORY_EXAMPLES,
   filterProfilePapers,
@@ -39,6 +44,10 @@ export default function ResearchProfileSection() {
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [reuseCluster, setReuseCluster] = useState<PaperWorkCluster | null>(null);
+  const [reuseProjects, setReuseProjects] = useState<{ name: string; path: string }[] | null>(null);
+  const [reuseTargetPath, setReuseTargetPath] = useState("");
+  const [reuseNotice, setReuseNotice] = useState<string | null>(null);
 
   const load = () =>
     invoke<ResearchProfileDto>("research_profile_read")
@@ -64,6 +73,65 @@ export default function ResearchProfileSection() {
 
   const groups = useMemo(() => (profile ? activeProfileGroups(profile) : []), [profile]);
   const shown = useMemo(() => filterProfilePapers(papers ?? [], query), [papers, query]);
+  const clusteredShown = useMemo(
+    () =>
+      clusterCrossProjectPapers(
+        shown.map((p, idx) => ({
+          recordId: `prof-paper-${idx}`,
+          projectName: p.projects.join("、"),
+          title: p.title,
+          authorsYear: p.year,
+          doiOrLink: p.doi,
+          hasNote: p.hasNote,
+        })),
+      ),
+    [shown],
+  );
+
+  const openReusePreview = async (cluster: PaperWorkCluster) => {
+    setReuseCluster(cluster);
+    setReuseNotice(null);
+    if (!reuseProjects) {
+      try {
+        const list = await invoke<{ name: string; path: string }[]>("list_projects");
+        const safe = Array.isArray(list) ? list : [];
+        setReuseProjects(safe);
+        if (safe[0]) setReuseTargetPath(safe[0].path);
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+  };
+
+  const confirmReuseBibOnly = async () => {
+    if (!reuseCluster || !reuseTargetPath) return;
+    const targetName =
+      reuseProjects?.find((p) => p.path === reuseTargetPath)?.name ?? reuseTargetPath;
+    const plan = buildCrossProjectLitReusePlan({
+      cluster: reuseCluster,
+      targetProjectRoot: reuseTargetPath,
+      targetProjectName: targetName,
+      searchScope: "all_projects",
+    });
+    if (!plan.allowed) {
+      setError(plan.blockReason ?? "无法导入该文献");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await invoke<{ added: boolean }>("add_reading_list_entry", plan.readingListPayload);
+      setReuseNotice(
+        res.added
+          ? `已将题录加入「${targetName}」积累清单（未复制原项目笔记与草稿）`
+          : `「${targetName}」清单中已有该文献，未重复写入`,
+      );
+      setReuseCluster(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (!profile) return error ? <p className="text-xs text-err-text">{error}</p> : null;
 
@@ -320,7 +388,7 @@ export default function ResearchProfileSection() {
       )}
 
       {/* 新增条目卡 */}
-      <div className="mt-6">
+      <div data-setting-control="记一条新习惯" className="mt-6">
         <div className="mb-2 px-0.5">
           <h3 className="text-xs font-semibold tracking-wide text-l2">记一条新习惯</h3>
         </div>
@@ -388,17 +456,79 @@ export default function ResearchProfileSection() {
               <p className="pt-3 text-xs text-l4">没有符合的文献（只汇总各项目已纳入的文献）</p>
             ) : (
               <ul className="mt-2 max-h-72 divide-y divide-hairline overflow-auto border-t border-hairline">
-                {shown.slice(0, 300).map((paper) => (
-                  <li key={(paper.doi || paper.title) + paper.projects.join()} className="flex min-w-0 items-baseline gap-3 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm text-l1" title={paper.doi || paper.title}>
-                      {paper.title}
-                      {paper.year && <span className="text-l4"> · {paper.year}</span>}
-                    </span>
-                    {paper.hasNote && <span className="shrink-0 text-xs text-l3">有笔记</span>}
-                    <span className="shrink-0 text-xs text-l4">{paper.projects.join("、")}</span>
-                  </li>
-                ))}
+                {clusteredShown.slice(0, 300).map((cluster) => {
+                  const paper = cluster.preferredVersion;
+                  return (
+                    <li
+                      key={cluster.clusterId + cluster.projects.join()}
+                      className="flex min-w-0 items-baseline gap-3 py-2"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm text-l1" title={paper.canonicalDoi || paper.title}>
+                        {paper.title}
+                        {paper.authorsYear && <span className="text-l4"> · {paper.authorsYear}</span>}
+                        {cluster.disambiguatedByDoi && paper.canonicalDoi && (
+                          <span className="ml-1.5 rounded bg-inset px-1 py-0.5 font-mono text-micro text-l3">
+                            DOI:{paper.canonicalDoi}
+                          </span>
+                        )}
+                      </span>
+                      {paper.hasNote && <span className="shrink-0 text-xs text-l3">有笔记</span>}
+                      <span className="shrink-0 text-xs text-l4">{cluster.projects.join("、")}</span>
+                      <button
+                        type="button"
+                        onClick={() => void openReusePreview(cluster)}
+                        className="shrink-0 text-xs text-cta hover:underline"
+                      >
+                        带入项目…
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
+            )}
+            {reuseNotice && <p className="mt-2 text-xs text-ok-text">{reuseNotice}</p>}
+            {reuseCluster && (
+              <div className="mt-3 space-y-2 rounded-lg border border-hairline bg-inset/40 p-3 text-xs">
+                <div className="font-medium text-l1">
+                  跨项目带入题录预览：{reuseCluster.preferredVersion.title}
+                </div>
+                <div className="text-l3">
+                  来源项目：{reuseCluster.projects.join("、") || "已登记项目"} · 版本：
+                  {reuseCluster.preferredVersion.versionKind === "published" ? "正式发表版" : "预印本"}
+                  {reuseCluster.preferredVersion.canonicalDoi
+                    ? `（${reuseCluster.preferredVersion.canonicalDoi}）`
+                    : ""}
+                </div>
+                <div className="text-l4">
+                  默认仅将规范题录加入目标项目积累清单（papers/reading-list.md），不复制原项目私有笔记或未核实草稿，不影响进行中已冻结清单。
+                </div>
+                {reuseProjects && reuseProjects.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <MenuSelect
+                      value={reuseTargetPath}
+                      onChange={setReuseTargetPath}
+                      aria-label="目标项目"
+                      className="w-56 max-w-full"
+                      options={reuseProjects.map((p) => ({ value: p.path, label: p.name }))}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !reuseTargetPath}
+                      onClick={() => void confirmReuseBibOnly()}
+                      className={primaryActionClass}
+                    >
+                      将题录加入目标项目
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReuseCluster(null)}
+                      className={paneOutlineButtonClass}
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

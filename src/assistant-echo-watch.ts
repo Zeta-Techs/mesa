@@ -5,7 +5,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "./store";
 import { dispatchStatus } from "./assistant-dispatch";
-import { echoInboxItems, echoText, loadEchoSeen, markEchoSeen, type OpenDispatch } from "./assistant-echo";
+import {
+  echoInboxItems,
+  echoText,
+  loadEchoSeen,
+  markEchoSeen,
+  reconcileEchoInboxOnPollOutcome,
+  type OpenDispatch,
+} from "./assistant-echo";
 import { samePath } from "./path-utils";
 import { IS_WINDOWS } from "./hotkeys";
 import type { ProjectDto } from "./types";
@@ -19,7 +26,23 @@ export async function pollAssistantEchoes(): Promise<void> {
   if (running) return;
   running = true;
   try {
-    const open = await invoke<OpenDispatch[]>("assistant_open_dispatches").catch(() => [] as OpenDispatch[]);
+    let querySucceeded = true;
+    const open = await invoke<OpenDispatch[]>("assistant_open_dispatches").catch(() => {
+      querySucceeded = false;
+      return [] as OpenDispatch[];
+    });
+    const state = useAppStore.getState();
+    if (!querySucceeded) {
+      const reconciled = reconcileEchoInboxOnPollOutcome({
+        querySucceeded: false,
+        openDispatches: [],
+        lastGoodItems: state.assistantEchoes,
+        seen: loadEchoSeen(),
+        projectName: (r) => r,
+      });
+      state.setAssistantEchoes(reconciled.nextItems);
+      return;
+    }
     let added = false;
     for (const d of open) {
       const status = await dispatchStatus(d.record, d.projectRoot).catch(() => null);
@@ -38,13 +61,20 @@ export async function pollAssistantEchoes(): Promise<void> {
         void imPushEcho(d.projectRoot, d.turnAt, echoText(d.record, phase), d.record.mode === "goal" && (phase === "stopped" || phase === "failed"));
       }
     }
-    const state = useAppStore.getState();
     // 只有要进收件箱的才去取项目名（list_projects 不便宜，没回音时不取）
-    const pending = echoInboxItems(open, loadEchoSeen(), () => "");
+    const seen = loadEchoSeen();
+    const pending = echoInboxItems(open, seen, () => "");
     const projects = pending.length ? await invoke<ProjectDto[]>("list_projects").catch(() => [] as ProjectDto[]) : [];
     const name = (root: string) =>
       projects.find((p) => samePath(p.path, root, IS_WINDOWS))?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
-    state.setAssistantEchoes(pending.length ? echoInboxItems(open, loadEchoSeen(), name) : []);
+    const reconciled = reconcileEchoInboxOnPollOutcome({
+      querySucceeded: true,
+      openDispatches: open,
+      lastGoodItems: state.assistantEchoes,
+      seen,
+      projectName: name,
+    });
+    state.setAssistantEchoes(reconciled.nextItems);
     if (added) state.bumpAssistantEchoTick();
   } finally {
     running = false;

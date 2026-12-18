@@ -7,6 +7,7 @@ mod file_window;
 pub use mesa_session_parse::dirs;
 mod attach_grants;
 mod agent_dispatch;
+mod agent_dispatch_git;
 mod agent_specs;
 mod cli_verified;
 mod client_open;
@@ -48,6 +49,10 @@ pub(crate) use mesa_session_parse::util;
 mod relay;
 mod relay_brief;
 mod relay_facts;
+mod research_followup;
+mod research_impact;
+mod review_writeback;
+mod session_builtin_tools;
 mod hooks;
 mod html_preview;
 mod inbox_snapshot;
@@ -118,6 +123,7 @@ pub fn helper_desk(args: &[String]) -> i32 {
 mod codex_continuity;
 mod delegation;
 mod desk_broker;
+mod unified_delivery;
 mod experts;
 mod reviewer;
 mod sleep_guard;
@@ -174,6 +180,7 @@ mod profiles;
 mod project_memory;
 mod projects;
 mod project_upgrade;
+mod agent_instructions;
 mod prompts;
 mod provider_id;
 mod pty;
@@ -184,7 +191,10 @@ mod chat_channel;
 mod context_breakdown;
 mod reader;
 mod research_quality;
+mod candidate_checks;
+mod recovery_tickets;
 mod research_record;
+mod sci_diff;
 mod figure_evidence;
 mod research_export;
 mod research_profile;
@@ -198,6 +208,7 @@ mod runtime;
 mod scheduler;
 mod followup;
 pub mod background_core;
+pub mod host_jobs;
 mod session_search;
 mod session_slim;
 mod session_transfer;
@@ -216,6 +227,12 @@ mod official_login;
 mod screen_capture;
 mod session_secrets;
 mod system_permissions;
+mod task_drafts;
+mod main_chat_receipts;
+mod main_chat_actions;
+mod main_chat_handoff;
+mod review_records;
+mod outline_claim_decisions;
 mod task_review;
 mod tray;
 mod ui_zoom;
@@ -263,7 +280,14 @@ fn shutdown_for_exit(app: &tauri::AppHandle) {
 /// Windows 上更新插件拉起安装包后直接 process::exit——两条路都等不到 ExitRequested 里的收尾线程
 #[tauri::command]
 async fn prepare_app_exit(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(background_core::stop_for_exit).await.map_err(|error| error.to_string())??;
+    tauri::async_runtime::spawn_blocking(|| {
+        host_jobs::begin_app_change()?;
+        if let Err(e) = background_core::stop_for_exit() {
+            let _ = host_jobs::end_app_change();
+            return Err(e);
+        }
+        Ok::<_, String>(())
+    }).await.map_err(|error| error.to_string())??;
     if EXIT_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return Ok(()); // 已在收尾（正常退出进行中或已收过）
     }
@@ -338,8 +362,12 @@ pub fn run() {
                 Ok((_, busy)) => runs::reconcile_busy_later(busy, std::time::Duration::from_secs(30)),
                 Err(e) => logbuf::record("warn", "runs", &format!("收口上次未完成 Run 失败: {e}")),
             }
+            std::thread::spawn(host_jobs::reconcile_on_startup);
             if let Err(e) = skills::seed_builtin_skills() {
                 logbuf::record("warn", "skills", &format!("内置技能播种失败: {e}"));
+            }
+            if let Err(e) = task_packs::seed_builtin_adversarial_review_pack() {
+                logbuf::record("warn", "task_packs", &format!("内置双模型对抗会审模板播种失败: {e}"));
             }
             // 定时雷达：60s tick 调度，启动首 tick 自动补跑关闭期间漏掉的任务
             tauri::async_runtime::spawn_blocking(|| {
@@ -693,6 +721,8 @@ pub fn run() {
             profiles::list_gateways,
             profiles::save_gateway,
             profiles::delete_gateway,
+            profiles::gateway_impact::inspect_gateway_consumers,
+            profiles::gateway_impact::remove_gateway_with_options,
             profiles::bind_gateway,
             profiles::unbind_split_merge,
             profiles::clear_gateway_key,
@@ -802,6 +832,9 @@ pub fn run() {
             project_memory::project_memory_read,
             project_memory::project_memory_for_ai,
             project_memory::project_memory_update,
+            project_memory::lifecycle::project_memory_propose,
+            project_memory::lifecycle::project_memory_resolve_candidate,
+            project_memory::lifecycle::project_get_session_injection_backup,
             projects::read_acceptance_log,
             runs::task_adopt_outputs,
             runs::task_recover_outputs,
@@ -826,6 +859,7 @@ pub fn run() {
             session_secrets::session_secret_remove,
             session_secrets::session_secret_clear_scope,
             guest_share::guest_share_list,
+            guest_share::guest_share_preview_outbound,
             guest_share::guest_share_create,
             guest_share::guest_share_revoke,
             guest_share::guest_share_mark_comment,
@@ -893,6 +927,8 @@ pub fn run() {
             logbuf::export_app_log,
             logbuf::log_event,
             diagnostics::export_diagnostics_bundle,
+            diagnostics::preview_compact_diagnostics,
+            diagnostics::export_compact_diagnostics_bundle,
             config_dump::export_effective_config,
             agent_specs::agent_capabilities,
             agent_specs::codex_win_sandbox_state,
@@ -917,6 +953,10 @@ pub fn run() {
             mcp::parse_mcp_json,
             mcp::mcp_command_path_status,
             mcp::resolve_mcp_command_fix,
+            mcp::config_safety::preview_mcp_target_diff,
+            mcp::config_safety::list_mcp_config_backups,
+            mcp::config_safety::restore_mcp_config_backup,
+            mcp::config_safety::export_mcp_server_template,
             mcp_blender::probe_blender_mcp_setup,
             mcp_browser::probe_browser_mcp_setup,
             mcp_browser::probe_node_mcp_setup,
@@ -931,9 +971,16 @@ pub fn run() {
             research_quality::research_get_acceptance,
             research_quality::research_upstream_acceptances,
             research_record::research_checks_read,
+            candidate_checks::candidate_verify_run,
+            candidate_checks::probe_candidate_live,
+            recovery_tickets::recovery_ticket_schedule,
+            recovery_tickets::recovery_ticket_list,
+            recovery_tickets::recovery_ticket_resolve,
             research_record::research_run_producer,
             research_export::research_record_read,
             research_export::research_export,
+            research_export::research_delivery_manifest,
+            research_export::research_verify_delivery_dir,
             research_profile::research_profile_read,
             research_profile::research_profile_context,
             research_profile::research_profile_update,
@@ -957,6 +1004,15 @@ pub fn run() {
             fs_tree::open_in_external_editor,
             fs_tree::fs_create_dir,
             fs_tree::fs_create_file,
+            fs_tree::fs_create_file_with_content,
+            fs_tree::fs_save_as_file,
+            fs_tree::fs_inspect_import_sources,
+            fs_tree::fs_execute_material_import,
+            fs_tree::fs_inspect_external_links,
+            fs_tree::project_unlink_resource,
+            fs_tree::project_relocate_resource,
+            fs_tree::fs_inspect_path_move_impact,
+            fs_tree::fs_apply_move_with_rewrites,
             fs_tree::fs_rename_path,
             fs_tree::fs_move_path,
             fs_tree::fs_duplicate_path,
@@ -1048,6 +1104,8 @@ pub fn run() {
             workspaces::workspace_mark_archived,
             workspaces::workspace_clean_record,
             workspaces::merge_workspace,
+            workspaces::writing_gate::writing_draft_gate_read,
+            workspaces::writing_gate::writing_draft_gate_save,
             workspaces::workspace_sync_base,
             workspaces::workspace_incoming,
             workspaces::workspace_unmerged_files,
@@ -1064,6 +1122,17 @@ pub fn run() {
             ws_settings::delete_project_run_script,
             projects::list_projects,
             projects::register_project,
+            projects::inspect_project_dir,
+            projects::relocate_project,
+            projects::cleanup_empty_new_project_dir,
+            projects::inspect_project_exit_status,
+            projects::set_project_archived,
+            projects::copy_project_to_dir,
+            projects::move_project_dir,
+            projects::preview_project_transfer_export,
+            projects::export_project_transfer_bundle,
+            projects::inspect_project_transfer_import,
+            projects::apply_project_transfer_import,
             projects::set_project_default_agent,
             projects::set_project_default_profile,
             projects::set_project_default_preset,
@@ -1078,7 +1147,7 @@ pub fn run() {
             projects::read_project_status,
             projects::write_project_config,
             projects::update_step_skills,
-            projects::read_task_draft,
+            task_drafts::read_task_draft,
             projects::append_step_draft,
             projects::discover_resources,
             projects::ensure_git_repo,
@@ -1111,7 +1180,6 @@ pub fn run() {
             project_mail::mail_list,
             project_mail::mail_take,
             project_mail::mail_requeue,
-            project_mail::mail_release,
             project_mail::mail_send,
             project_mail::mail_watch_dirs,
             peek::coord::project_peer_coord_snapshot,
@@ -1122,46 +1190,29 @@ pub fn run() {
             project_assistant::project_assistant_cancel,
             project_assistant::assistant_missing_paths,
             project_group::project_group_overview,
-            project_group::project_group_thread,
-            project_group::project_group_close,
-            project_group::project_group_dismiss_welcome,
-            project_group::project_group_dismiss_resumes,
-            project_group::owner_dm_read,
-            project_group::owner_dm_append,
-            project_group::owner_dm_update_card,
-            project_group::owner_dm_clear,
-            project_group::owner_dm_chat,
-            project_group::owner_dm_cancel,
-            project_group::group_ask_member,
             owner_inbox::owner_inbox_list,
             owner_inbox::owner_inbox_add,
             owner_inbox::owner_inbox_claim,
             owner_inbox::owner_inbox_release,
-            owner_inbox::owner_self_check_eval,
             delegation::delegation_read,
             delegation::delegation_write,
             delegation::delegation_activate_recommended,
             delegation::delegation_toggle_paused,
-            delegation::delegation_collect_outbox,
-            delegation::delegation_resolve_pending,
-            delegation::delegation_resolve_promotion,
             reviewer::reviewer_read,
             reviewer::reviewer_run,
             reviewer::reviewer_set_auto,
             reviewer::reviewer_remember_rule,
             reviewer::reviewer_scan_figure_permits,
+            reviewer::submission::reviewer_submission_read,
+            reviewer::submission::reviewer_submission_run,
+            reviewer::submission::reviewer_submission_decide,
             experts::experts_builtin_catalog,
             experts::experts_list,
             experts::experts_save,
             experts::experts_delete,
             experts::experts_import_file,
-            experts::specialist_task_list,
-            experts::specialist_task_dispatch,
             experts::specialist_task_resolve,
-            experts::specialist_task_claim_launch,
-            experts::specialist_task_record_launch,
             sleep_guard::sleep_guard_set_interactive,
-            consult::consult_create,
             consult::consult_read,
             consult::consult_list,
             consult::consult_send,
@@ -1170,7 +1221,6 @@ pub fn run() {
             consult::consult_rename,
             consult::consult_existing_files,
             consult::consult_attach_session,
-            consult::consult_cost_stats,
             consult::consult_record_adoption,
             ask_aside::chat_ask_aside,
             ask_aside::chat_ask_aside_cancel,
@@ -1179,8 +1229,9 @@ pub fn run() {
             ask_aside::aside_threads_delete,
             consult::consult_delete,
             project_assistant::assistant_log_append,
-            project_assistant::assistant_log_append_member,
             project_assistant::assistant_mark_dispatched,
+            project_assistant::assistant_claim_dispatch,
+            project_assistant::assistant_resolve_dispatch_claim,
             project_assistant::assistant_guide_section,
             fan_out::fan_out_plan,
             fan_out::fan_out_done,
@@ -1208,7 +1259,42 @@ pub fn run() {
             coding::coding_open_pr,
             coding::git_is_repo,
             projects::fuse_card_into_draft,
-            projects::write_task_draft,
+            task_drafts::write_task_draft,
+            task_drafts::task_draft_history,
+            task_drafts::undo_task_draft,
+            task_drafts::read_task_proposals,
+            task_drafts::resolve_task_proposal,
+            task_drafts::read_workspace_task_md,
+            main_chat_receipts::record_main_chat_receipts,
+            main_chat_receipts::list_main_chat_receipts,
+            main_chat_receipts::main_chat_state_delta,
+            main_chat_receipts::record_adoption_invite,
+            main_chat_receipts::get_active_adoption_invite,
+            main_chat_receipts::resolve_adoption_invite,
+            main_chat_actions::main_chat_project_context,
+            main_chat_actions::list_main_chat_action_cards,
+            main_chat_actions::prepare_main_chat_action_execution,
+            main_chat_actions::record_main_chat_action_outcome,
+            main_chat_actions::dismiss_main_chat_action_card,
+            main_chat_handoff::main_chat_handoff_items,
+            research_impact::research_version_diff,
+            research_impact::research_downstream_impact,
+            research_followup::research_followup_create_chain,
+            research_followup::research_followup_status,
+            research_followup::research_followup_start_step,
+            research_followup::research_followup_resolve_drift,
+            research_followup::research_followup_validate_action,
+            research_followup::research_followup_complete_check_step,
+            research_followup::research_followup_stop_chain,
+            review_records::read_review_record,
+            review_records::record_review_version,
+            review_records::upsert_review_annotation,
+            review_records::update_review_annotations_batch,
+            review_records::delete_review_annotation,
+            review_records::mark_review_annotations_sent,
+            outline_claim_decisions::outline_claim_decisions_read,
+            outline_claim_decisions::outline_claim_decision_save,
+            review_records::save_review_send_draft,
             projects::list_task_cards,
             projects::create_task_card,
             projects::rename_task_card,
@@ -1241,7 +1327,17 @@ pub fn run() {
             skills::optimize_review::skill_optimize_review,
             skills::optimize_review::finish_skill_optimize,
             skills::resync_skill_copies,
+            skills::distribution::preview_skill_import,
+            skills::distribution::inspect_skill_targets,
+            skills::distribution::distribute_or_repair_skill_targets,
+            skills::project_binding::inspect_project_tool_bindings,
+            skills::project_binding::mutate_project_tool_bindings,
+            skills::upgrade_impact::preview_tool_upgrade_or_delete_impact,
+            skills::upgrade_impact::apply_selective_tool_upgrade_or_unbind,
+            session_builtin_tools::inspect_session_builtin_tools,
+            session_builtin_tools::submit_session_proposal_preview,
             usage::rebuild_usage_index,
+            usage::cost_accounting::summarize_sessions_cost,
             usage::get_usage_stats,
             usage::usage_trend,
             subscription_quota::plan_quota_overview,
@@ -1334,6 +1430,7 @@ pub fn run() {
             lit_watch::attach_paper_pdf,
             lit_watch::match_dropped_paper,
             lit_watch::to_fetch_progress,
+            lit_watch::to_fetch_progress_readonly,
             inst_access::inst_session_status,
             download_inbox::inst_browser_open,
             download_inbox::inst_browser_cancel,
@@ -1343,6 +1440,7 @@ pub fn run() {
             inst_access::inst_capture_session,
             inst_access::inst_clear_session,
             fs_tree::drop_fetch_line,
+            fs_tree::set_fetch_abstract_only,
             fs_tree::drop_ris_record,
             fs_tree::read_research_ledger,
             step_loop::rework_create,
@@ -1401,6 +1499,18 @@ pub fn run() {
             prompts::save_prompt,
             prompts::delete_prompt,
             prompts::reorder_prompts,
+            agent_instructions::get_agent_instructions,
+            agent_instructions::save_personal_instruction,
+            agent_instructions::save_agent_instruction,
+            agent_instructions::fork_agent_instruction_version,
+            agent_instructions::reset_agent_instruction_prev,
+            agent_instructions::save_connection_instruction,
+            agent_instructions::layering::freeze_task_instruction_snapshot,
+            agent_instructions::layering::get_task_instruction_snapshot,
+            agent_instructions::layering::queue_task_instruction_supplement,
+            agent_instructions::layering::record_instruction_delivery,
+            agent_instructions::layering::verify_instruction_delivery_before_retry,
+            agent_instructions::capability::inspect_main_chat_runtime_capability,
             phone_drop::phone_drop_start,
             phone_drop::phone_drop_stop,
             phone_drop::phone_drop_list,
@@ -1434,6 +1544,7 @@ pub fn run() {
             mobile_workbench::mobile_workbench_remove_device,
             mobile_workbench::mobile_workbench_bridge_reply,
             desk_broker::desk_sync_state,
+            desk_broker::desk_adjudicate_tier_change,
             desk_broker::desk_approve_delivery,
             desk_broker::desk_reject_delivery,
             desk_broker::desk_complete_delivery,
@@ -1443,6 +1554,46 @@ pub fn run() {
             desk_broker::desk_clear_interrupted_deliveries,
             desk_broker::desk_requeue_interrupted_delivery,
             desk_broker::desk_save_summary_note,
+            desk_broker::review::independent_review_create,
+            desk_broker::review::independent_review_list,
+            desk_broker::review::independent_review_record_submission,
+            desk_broker::review::independent_review_advance_stage,
+            desk_broker::review::independent_review_save_outcome,
+            desk_broker::review::independent_review_check_forward,
+            desk_broker::review_launch_guard::independent_review_claim_and_launch,
+            desk_broker::review_launch_guard::independent_review_lookup_association,
+            desk_broker::auto_collab::get_project_auto_collab_state,
+            desk_broker::auto_collab::set_project_collaboration_mode,
+            desk_broker::auto_collab::save_bounded_auto_authorization,
+            desk_broker::auto_collab::evaluate_and_record_auto_collab_dispatch,
+            desk_broker::auto_collab::revoke_or_stop_auto_collab_activity,
+            desk_broker::review_reconcile::independent_review_reconcile_execution,
+            desk_broker::review_reconcile::independent_review_record_attempt_event,
+            desk_broker::review_reconcile::independent_review_retry_seat,
+            review_writeback::independent_review_preview_writeback,
+            review_writeback::independent_review_apply_writeback,
+            unified_delivery::unified_delivery_send,
+            unified_delivery::unified_delivery_mark_outcome,
+            unified_delivery::unified_delivery_withdraw,
+            unified_delivery::unified_delivery_list,
+            host_jobs::host_job_create_attempt,
+            host_jobs::host_job_list,
+            host_jobs::host_job_reconcile,
+            host_jobs::host_job_stop,
+            host_jobs::host_job_probe,
+            host_jobs::host_job_ack_manual_recheck,
+            host_jobs::host_job_quit_summary,
+            host_jobs::host_job_update_block_reason,
+            host_jobs::host_job_finish_update,
+            host_jobs::host_job_check_writer_isolation,
+            host_jobs::host_job_plan_cleanup,
+            host_jobs::host_job_execute_cleanup,
+            host_jobs::ssh_node_import_preview,
+            host_jobs::ssh_node_save,
+            host_jobs::ssh_node_list,
+            host_jobs::ssh_node_remove,
+            host_jobs::ssh_node_preflight,
+            host_jobs::host_job_diagnose_cli_drift,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

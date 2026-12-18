@@ -10,6 +10,7 @@ import { roundCauseLabel, roundTime } from "../step-loop";
 import type { FileVersionsDto, VersionFile, VersionComparison } from "../types";
 import { FileSelectionTree } from "./FileTree";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import { VersionScopeSummaryCard } from "./PathMoveImpactModal";
 
 const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
 const TextVersionCompare = lazy(() => import("./TextVersionCompare"));
@@ -115,6 +116,7 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
   const [revision, setRevision] = useState(0);
   const [treeOpen, setTreeOpen] = useState(!path);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [compareRefresh, setCompareRefresh] = useState(0);
   const menuButton = useRef<HTMLButtonElement>(null);
   const targetRef = useRef("");
@@ -240,6 +242,11 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
       onSelect: () => void update(file.tracked ? "untrack" : "track"),
     },
     { label: "留存当前这一版…", disabled: busy || !file.exists, onSelect: () => openForm("snapshot") },
+    {
+      label: "覆盖范围说明",
+      checked: scopeOpen,
+      onSelect: () => setScopeOpen((cur) => !cur),
+    },
     ...(retained ? [
       { label: "备注…", disabled: busy, onSelect: () => openForm("rename") },
       { label: "删除留存…", danger: true, disabled: busy, onSelect: () => void remove() },
@@ -330,6 +337,15 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
             </button>
           )}
           {version && <button type="button" className={`${TOOLBAR_CHIP} h-7`} disabled={busy} onClick={() => void exportVersion()}>另存为副本…</button>}
+          <button
+            type="button"
+            aria-pressed={scopeOpen}
+            onClick={() => setScopeOpen((cur) => !cur)}
+            className={`${TOOLBAR_BTN} h-7 border border-hairline`}
+            title="查看编辑器撤销、文件版本留存、整轮检查点与 Git 提交的实际覆盖边界"
+          >
+            覆盖范围
+          </button>
           <button ref={menuButton} type="button" className={`${TOOLBAR_BTN} h-7 border border-hairline`} aria-haspopup="menu" aria-expanded={!!menu} disabled={busy} onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu((current) => current ? null : { x: rect.right, y: rect.bottom + 4 });
@@ -404,6 +420,7 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
       </>}
       {error && <InlineNotice>{error}<button type="button" className={`${LINK} ml-2`} onClick={() => setRevision((current) => current + 1)}>重试</button></InlineNotice>}
       {notice && <p role="status" className="break-all text-xs text-l3">{notice}</p>}
+      <VersionScopeSummaryCard open={scopeOpen} isWorktreeCandidate={Boolean(workspaceId)} />
       {!file && !error && <p className="text-xs text-l4">读取中…</p>}
     </div>
     {compareId && version && <div className="grid shrink-0 grid-cols-2 gap-2 px-3 text-xs text-l3"><span>左：{version.note || roundTime(version.savedAt)}</span><span>右：{compareLabel}</span></div>}

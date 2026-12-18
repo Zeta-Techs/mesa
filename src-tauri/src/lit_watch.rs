@@ -1468,14 +1468,13 @@ pub(crate) fn replay_pending_registrations(root: &Path) {
         return;
     }
     let result = (|| -> Result<(), String> {
-        let mut cfg = crate::projects::read_config_at(root).config;
-        let mut changed = false;
-        for row in &rows {
-            changed |= upsert_paper_resource(&mut cfg, &row.path, &row.name, &row.note, true);
-        }
-        if changed {
-            crate::projects::write_config_at(root, &cfg)?;
-        }
+        crate::projects::update_config_at(root, |cfg| {
+            let mut changed = false;
+            for row in &rows {
+                changed |= upsert_paper_resource(cfg, &row.path, &row.name, &row.note, true);
+            }
+            Ok((changed, ()))
+        })?;
         // 回放成功即清账（目标 PDF 已不在的行也一并清——upsert 只是无害的清单行）
         write_text_inside(root, PENDING_REGISTRATIONS_REL, "[]\n")?;
         Ok(())
@@ -1509,16 +1508,15 @@ fn register_pdf(
         stem.clone()
     };
     let note = doi_note(doi);
-    let mut cfg = crate::projects::read_config_at(root).config;
-    let changed = upsert_paper_resource(&mut cfg, &rel, &display, &note, is_usable_paper_title(identity));
-    if changed {
-        // 相位感知（2026-10-13）：项目有 active/creating 工作区（流程进行中）时不写
-        // project.toml——那会弄脏主仓拦住合并；改记 gitignored 待登记台账，收尾回放。
-        if crate::workspaces::project_has_active_workspace(root) {
-            defer_pdf_registration(root, &rel, &display, &note)?;
-        } else {
-            crate::projects::write_config_at(root, &cfg)?;
-        }
+    // 相位感知（2026-10-13）：项目有 active/creating 工作区（流程进行中）时不写
+    // project.toml——那会弄脏主仓拦住合并；改记 gitignored 待登记台账，收尾回放。
+    let defer = crate::workspaces::project_has_active_workspace(root);
+    let needs_defer = crate::projects::update_config_at(root, |cfg| {
+        let changed = upsert_paper_resource(cfg, &rel, &display, &note, is_usable_paper_title(identity));
+        Ok((changed && !defer, changed && defer))
+    })?;
+    if needs_defer {
+        defer_pdf_registration(root, &rel, &display, &note)?;
     }
     Ok(DownloadedPaperDto {
         path: target.to_string_lossy().into_owned(),
@@ -1620,18 +1618,17 @@ fn rename_generic_duplicate(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut cfg = crate::projects::read_config_at(root).config;
-    let mut changed = false;
-    for r in cfg.resources.iter_mut() {
-        if r.path == old_rel {
-            r.path = new_rel.clone();
-            r.name = new_stem.clone();
-            changed = true;
+    crate::projects::update_config_at(root, |cfg| {
+        let mut changed = false;
+        for r in cfg.resources.iter_mut() {
+            if r.path == old_rel {
+                r.path = new_rel.clone();
+                r.name = new_stem.clone();
+                changed = true;
+            }
         }
-    }
-    if changed {
-        crate::projects::write_config_at(root, &cfg)?;
-    }
+        Ok((changed, ()))
+    })?;
     Ok(Some(target))
 }
 
@@ -1680,7 +1677,7 @@ fn save_and_register_pdf(
 // ===== 待获取清单进度（StepFlow 逐篇「已存 papers」状态）=====
 
 /// 清单条目探针（title 必填；url 是 DOI/链接，供文件名 DOI 兜底匹配）
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToFetchProbe {
     pub title: String,
@@ -1697,6 +1694,20 @@ pub async fn to_fetch_progress(
     items: Vec<ToFetchProbe>,
 ) -> Result<Vec<Option<String>>, String> {
     Ok(to_fetch_progress_inner(Path::new(&project_root), &items))
+}
+
+/// 与 `to_fetch_progress` 同一匹配口径（含 `download_inbox::catch_idents()`），但严格只读：
+/// 不按标题重命名通用文件名的 PDF、不改动项目配置（供对话顶栏与右栏清单计数调用）。
+#[tauri::command]
+pub async fn to_fetch_progress_readonly(
+    project_root: String,
+    items: Vec<ToFetchProbe>,
+) -> Result<Vec<Option<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match_papers_pdfs_readonly(Path::new(&project_root), &items)
+    })
+    .await
+    .map_err(|e| format!("只读核对待获取全文进度失败: {e}"))
 }
 
 /// DOI 归一（口径同 zotero::doi_norm——那边有用户并行改动，此处小复制不碰它）
@@ -2757,18 +2768,26 @@ fn add_reading_list_at(
     if title.is_empty() {
         return Err("标题不能为空".into());
     }
-    // 去重域 = 积累账自身 + 正典 included.md 两表并集：已在任一账的不重复记
+    // 去重域 = 积累账自身 + 正典 included.md 两表并集：
+    // 优先按规范 DOI 判重——双方都有合法 DOI 时，同 DOI 去重、不同 DOI 严禁因同名误并（R34 / V34B）；
+    // 至少一方无合法 DOI 时退回按规范化标题判重。
     let want = normalize_title(title);
+    let want_doi = crate::inst_access::doi_from_url(link).map(|d| d.to_ascii_lowercase());
+    let entry_matches = |entry: &IncludedEntryDto| -> bool {
+        let existing_doi =
+            crate::inst_access::doi_from_url(&entry.link).map(|d| d.to_ascii_lowercase());
+        match (&want_doi, &existing_doi) {
+            (Some(w), Some(e)) => w == e,
+            _ => normalize_title(&entry.title) == want,
+        }
+    };
     for entry in reading_list_entries_at(root)? {
-        if normalize_title(&entry.title) == want {
+        if entry_matches(&entry) {
             return Ok(AddIncludedResultDto { added: false });
         }
     }
     if let Some(text) = read_text_inside(root, "papers/included.md")? {
-        if parse_included(&text)
-            .iter()
-            .any(|e| normalize_title(&e.title) == want)
-        {
+        if parse_included(&text).iter().any(entry_matches) {
             return Ok(AddIncludedResultDto { added: false });
         }
     }
@@ -3925,6 +3944,46 @@ lone keyword
     }
 
     #[test]
+    fn reading_list_does_not_merge_same_title_with_different_dois_and_dedupes_same_doi() {
+        let dir = tmpdir("reading-list-doi-disambig");
+        let r1 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic Hydrogen Evolution",
+            "Zhang Y, 2025",
+            "Nature",
+            "https://doi.org/10.1038/s41586-025-00001-1",
+        )
+        .unwrap();
+        assert!(r1.added);
+
+        // 同名不同 DOI：绝不误合并，作为独立条目落盘
+        let r2 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic Hydrogen Evolution",
+            "Li M, 2026",
+            "Science",
+            "https://doi.org/10.1126/science.abc9999",
+        )
+        .unwrap();
+        assert!(r2.added, "同名但不同 DOI 的两篇论文不得被误去重合并");
+
+        // 同一 DOI（即使标题略有标点差异或写法不同）：精确识别为同一篇去重
+        let r3 = add_reading_list_at(
+            &dir,
+            "Electrocatalytic hydrogen evolution: a review",
+            "Zhang Y, 2025",
+            "Nature",
+            "10.1038/S41586-025-00001-1",
+        )
+        .unwrap();
+        assert!(!r3.added, "同一规范 DOI 不应重复写入积累清单");
+
+        let list = reading_list_entries_at(&dir).unwrap();
+        assert_eq!(list.len(), 2);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn find_doi_stops_at_fullwidth_punctuation_without_panicking() {
         assert_eq!(
             find_doi("10.1016/j.colsurfa.2026.142028（Colloids and Surfaces A，2026-10-07）"),
@@ -4101,6 +4160,94 @@ lone keyword
         save_explain_at(&dir, "perovskite solar cells a review", "新稿").unwrap();
         attach_explains(&dir, &mut entries);
         assert_eq!(entries[0].explain.as_deref(), Some("新稿"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn to_fetch_progress_readonly_matches_same_items_without_renaming_or_touching_config() {
+        let dir = tmpdir("tofetch-readonly");
+        let papers = dir.join("papers");
+        fs::create_dir_all(&papers).unwrap();
+
+        // 1. 通用下载文件名 download-1.pdf（未登记进 project.toml），靠 PDF 头部元数据 DOI 命中
+        let doi_pdf = papers.join("download-1.pdf");
+        fs::write(
+            &doi_pdf,
+            b"%PDF-1.4\n<< /doi (10.1021/acscatal.2c00851) >>\n%%EOF\n",
+        )
+        .unwrap();
+
+        // 2. 通用下载文件名 paper-5.pdf，先登记资源标题以便靠标题命中（原版命中后会把通用名按标题改名并更新 project.toml）
+        let title_pdf = papers.join("paper-5.pdf");
+        fs::write(&title_pdf, b"%PDF-1.4 stub").unwrap();
+        super::register_pdf(
+            &dir,
+            &title_pdf,
+            "Development of a chloride-free dual-salt electrolyte",
+            "10.1016/j.jallcom.2026.190140",
+        )
+        .unwrap();
+
+        let cfg_path = dir.join(".ccode/project.toml");
+        let cfg_bytes_before = fs::read(&cfg_path).unwrap();
+
+        let probes = vec![
+            super::ToFetchProbe {
+                title: "Industrial Alkaline Electrolyzer Catalyst Durability Under High Current"
+                    .into(),
+                url: "https://doi.org/10.1021/acscatal.2c00851".into(),
+            },
+            super::ToFetchProbe {
+                title: "Development of a chloride-free dual-salt electrolyte for magnesium-sulfur batteries"
+                    .into(),
+                url: "https://doi.org/10.1016/j.jallcom.2026.190140".into(),
+            },
+            super::ToFetchProbe {
+                title: "Unmatched Perovskite Degradation Study Without Local Fulltext".into(),
+                url: "https://doi.org/10.1000/unmatched-9999".into(),
+            },
+        ];
+
+        let root_str = dir.to_string_lossy().into_owned();
+        let ro = tauri::async_runtime::block_on(super::to_fetch_progress_readonly(
+            root_str.clone(),
+            probes.clone(),
+        ))
+        .unwrap();
+        assert_eq!(
+            ro,
+            vec![
+                Some("download-1.pdf".to_string()),
+                Some("paper-5.pdf".to_string()),
+                None,
+            ]
+        );
+
+        // 只读版调用后：两份通用文件名原封不动，项目配置文件字节分毫不差，也未产生 pending-registrations.json
+        assert!(doi_pdf.exists(), "只读计数不得重命名 download-1.pdf");
+        assert!(title_pdf.exists(), "只读计数不得重命名 paper-5.pdf");
+        let mut names_after_ro: Vec<String> = fs::read_dir(&papers)
+            .unwrap()
+            .filter_map(|e| e.ok().and_then(|x| x.file_name().into_string().ok()))
+            .collect();
+        names_after_ro.sort();
+        assert_eq!(names_after_ro, vec!["download-1.pdf", "paper-5.pdf"]);
+        assert_eq!(
+            fs::read(&cfg_path).unwrap(),
+            cfg_bytes_before,
+            "只读计数不得改动 .ccode/project.toml 任何字节"
+        );
+        assert!(!dir.join(".ccode/pending-registrations.json").exists());
+
+        // 对同一目录与同一组条目调用原版 to_fetch_progress：命中的条目下标完全一致，且原版确实执行改名与配置写回
+        let rw = tauri::async_runtime::block_on(super::to_fetch_progress(root_str, probes)).unwrap();
+        let ro_matched: Vec<bool> = ro.iter().map(Option::is_some).collect();
+        let rw_matched: Vec<bool> = rw.iter().map(Option::is_some).collect();
+        assert_eq!(ro_matched, vec![true, true, false]);
+        assert_eq!(rw_matched, ro_matched, "只读版与原版匹配到的条目必须完全一致");
+        assert!(!doi_pdf.exists() && !title_pdf.exists(), "原版应已将通用文件名按标题重命名");
+        assert_ne!(fs::read(&cfg_path).unwrap(), cfg_bytes_before);
+
         fs::remove_dir_all(&dir).ok();
     }
 }

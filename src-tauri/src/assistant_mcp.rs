@@ -15,7 +15,7 @@ use crate::assistant_state;
 use crate::project_assistant::{guide_search, guide_section, missing_paths_sync};
 use crate::sessions::expand_tilde;
 
-const ALLOWED_ACTIONS: &[&str] = &[
+pub(crate) const ALLOWED_ACTIONS: &[&str] = &[
     "step",
     "review",
     "project",
@@ -29,6 +29,25 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "consult",
     "report_mesa_bug",
 ];
+
+/// 生成与前端 `assistantActionId` 双端一致的规范化动作 ID，用于按动作 ID 幂等去重。
+pub(crate) fn canonical_action_id(kind: &str, step: Option<u32>, text: &str) -> String {
+    let k = kind.trim();
+    let t = text.trim();
+    if k == "schedule" || (k == "project" && t == "schedule") {
+        return "act:project:schedule".into();
+    }
+    if k == "report_mesa_bug" {
+        return "act:report".into();
+    }
+    if k == "project" && t.starts_with("goal:") {
+        return format!("act:project:{t}");
+    }
+    if matches!(k, "step" | "review" | "mail") {
+        return format!("act:{k}:{}", step.unwrap_or(0));
+    }
+    format!("act:{k}")
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +126,8 @@ pub struct ProposedMemoryDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposedActionDto {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<u32>,
@@ -218,12 +239,37 @@ impl AssistantProposalsDto {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum McpMode {
+    /// 项目助手（桌面抽屉、手机工作台、诊断）：保留原有全部工具与 `AssistantProposalsDto` 协议
+    Assistant,
+    /// 科研项目主对话（`project-main:`）：仅开放只读查询工具与受控提议工具，写状态/写盘/发消息/花钱工具一律隐藏并拒接
+    MainChat,
+    /// 只读讨论 / 侧聊 / 独立会审会话（R48）：默认仅开放纯只读查询工具集
+    ReadOnlyDiscuss,
+}
+
+/// 主对话模式下禁止暴露、禁止直接执行的写状态 / 写盘 / 跨会话发消息 / 花钱工具清单（A32）。
+pub(crate) const MAIN_CHAT_FORBIDDEN_TOOLS: &[&str] = &[
+    "update_project_settings",
+    "stop",
+    "apply_draft",
+    "ask",
+    "consult",
+    "run_own",
+    "delegate",
+    "brief_for",
+];
+
 pub(crate) struct McpSession {
     project_root: String,
     proposals_path: Option<PathBuf>,
     proposals: AssistantProposalsDto,
     include_guide: bool,
+    mode: McpMode,
+    channel_token: Option<String>,
     sub_cost_usd: f64,
+    permissions: crate::session_builtin_tools::SessionBuiltinPermissionsDto,
 }
 
 impl McpSession {
@@ -237,17 +283,59 @@ impl McpSession {
         proposals_path: Option<PathBuf>,
         include_guide: bool,
     ) -> Self {
-        let existing = proposals_path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<AssistantProposalsDto>(&s).ok())
-            .unwrap_or_default();
+        Self::new_with_mode(project_root, proposals_path, include_guide, McpMode::Assistant, None)
+    }
+
+    pub(crate) fn new_with_mode(
+        project_root: String,
+        proposals_path: Option<PathBuf>,
+        include_guide: bool,
+        mode: McpMode,
+        channel_token: Option<String>,
+    ) -> Self {
+        let mut perms = if mode == McpMode::ReadOnlyDiscuss {
+            crate::session_builtin_tools::SessionBuiltinPermissionsDto::for_readonly_discuss()
+        } else {
+            crate::session_builtin_tools::SessionBuiltinPermissionsDto::default()
+        };
+        perms.include_guide = include_guide;
+        Self::new_with_session_policy(
+            project_root,
+            proposals_path,
+            include_guide,
+            mode,
+            channel_token,
+            perms,
+        )
+    }
+
+    pub(crate) fn new_with_session_policy(
+        project_root: String,
+        proposals_path: Option<PathBuf>,
+        include_guide: bool,
+        mode: McpMode,
+        channel_token: Option<String>,
+        mut permissions: crate::session_builtin_tools::SessionBuiltinPermissionsDto,
+    ) -> Self {
+        permissions.include_guide = include_guide && permissions.include_guide;
+        let existing = if mode == McpMode::Assistant {
+            proposals_path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|s| serde_json::from_str::<AssistantProposalsDto>(&s).ok())
+                .unwrap_or_default()
+        } else {
+            AssistantProposalsDto::default()
+        };
         Self {
             project_root: expand_tilde(project_root.trim()),
             proposals_path,
             proposals: existing,
-            include_guide,
+            include_guide: permissions.include_guide,
+            mode,
+            channel_token,
             sub_cost_usd: 0.0,
+            permissions,
         }
     }
 
@@ -259,7 +347,18 @@ impl McpSession {
         self.include_guide
     }
 
+    pub(crate) fn mode(&self) -> McpMode {
+        self.mode
+    }
+
+    pub(crate) fn permissions(&self) -> &crate::session_builtin_tools::SessionBuiltinPermissionsDto {
+        &self.permissions
+    }
+
     fn flush_proposals(&self) -> Result<(), String> {
+        if self.mode == McpMode::MainChat {
+            return Ok(());
+        }
         let Some(ref path) = self.proposals_path else {
             return Ok(());
         };
@@ -303,7 +402,7 @@ impl McpSession {
             "tools/list" => Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": { "tools": tool_definitions_for(self.include_guide) }
+                "result": { "tools": tool_definitions_for_session(self.mode, self.include_guide, &self.permissions) }
             })),
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -330,6 +429,47 @@ impl McpSession {
     }
 
     pub(crate) fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
+        let purpose = match self.mode {
+            McpMode::Assistant => crate::session_builtin_tools::SessionToolPurpose::Assistant,
+            McpMode::MainChat => crate::session_builtin_tools::SessionToolPurpose::MainChat,
+            McpMode::ReadOnlyDiscuss => {
+                crate::session_builtin_tools::SessionToolPurpose::ReadonlyDiscuss
+            }
+        };
+        if !matches!(name, "delegate" | "run_own") {
+            let check =
+                crate::session_builtin_tools::evaluate_tool_enabled(name, purpose, &self.permissions);
+            if let Err(reason) = check {
+                if reason.starts_with("PERMISSION_DISABLED:") || reason.starts_with("PURPOSE_READONLY:") {
+                    return Err(reason);
+                }
+            }
+        }
+        if matches!(self.mode, McpMode::MainChat | McpMode::ReadOnlyDiscuss) {
+            if MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name) {
+                return Err(format!(
+                    "主对话与只读会话仅开放只读诊断与受控提议工具，拒绝直接执行「{name}」"
+                ));
+            }
+            match name {
+                "main_chat_progress" => {
+                    return crate::main_chat_actions::build_main_chat_progress_context_at(
+                        Path::new(&self.project_root),
+                        true,
+                    );
+                }
+                "propose_main_chat_action" => return self.handle_main_chat_propose_action(args),
+                "propose_work_order"
+                | "propose_rework"
+                | "propose_memory"
+                | "propose_expert"
+                | "suggest_actions" => {
+                    let res = self.call_legacy_proposal_in_main_chat(name, args)?;
+                    return Ok(res);
+                }
+                _ => {}
+            }
+        }
         match name {
             "project_overview" => {
                 let ov = assistant_state::project_overview(&self.project_root)?;
@@ -415,14 +555,17 @@ impl McpSession {
             "propose_memory" => self.handle_propose_memory(args),
             "update_project_settings" => self.handle_update_project_settings(args),
             "suggest_actions" => self.handle_suggest_actions(args),
-            "delegate" => self.handle_delegate(args),
+            "delegate" | "run_own" => Ok(json!({
+                "status": "retired",
+                "message": "项目群认领与审批队列已退休。请用 brief_for 写标准交接单，或从主对话新开子会话、开启多栏协作。"
+            }).to_string()),
             "ask" => self.handle_ask(args),
             "task_status" => self.handle_task_status(args),
             "stop" => self.handle_stop(args),
             "propose_expert" => self.handle_propose_expert(args),
             "consult" => self.handle_consult(args),
-            "run_own" => self.handle_run_own(args),
             "apply_draft" => self.handle_apply_draft(args),
+            "brief_for" => self.handle_brief_for(args),
             other => Err(format!("未知工具：{other}")),
         }
     }
@@ -436,6 +579,215 @@ impl McpSession {
             .map(|p| p.work_mode)
             .unwrap_or_else(|| "research".into());
         (cfg.steps.len() as u32, mode)
+    }
+
+    fn append_main_chat_raw_proposal(
+        &self,
+        raw: crate::main_chat_actions::RawMainChatProposal,
+    ) -> Result<(), String> {
+        let Some(ref path) = self.proposals_path else {
+            return Ok(());
+        };
+        crate::main_chat_actions::append_proposal_to_channel_file(
+            path,
+            self.channel_token.as_deref(),
+            raw,
+        )
+    }
+
+    fn handle_main_chat_propose_action(&mut self, args: &Value) -> Result<String, String> {
+        let raw_kind = req_str(args, "kind", 64)?;
+        let title = opt_str(args, "title", 120).unwrap_or_else(|| raw_kind.clone());
+        let proposed_changes = opt_str(args, "proposedChanges", 2000)
+            .or_else(|| opt_str(args, "summary", 2000))
+            .unwrap_or_else(|| title.clone());
+        let target_ref = opt_str(args, "targetRef", 260);
+        let source_revision = opt_str(args, "sourceRevision", 128);
+        let step_number = args
+            .get("step")
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=64).contains(n))
+            .map(|n| n as u32);
+        let round = args
+            .get("round")
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=999).contains(n))
+            .map(|n| n as u32);
+        let project_ref = opt_str(args, "projectRef", 512)
+            .unwrap_or_else(|| self.project_root.clone());
+        let payload = args.get("payload").cloned();
+
+        let pid = uuid::Uuid::new_v4().simple().to_string();
+        self.append_main_chat_raw_proposal(crate::main_chat_actions::RawMainChatProposal {
+            proposal_id: pid.clone(),
+            channel_token: String::new(),
+            raw_kind: raw_kind.clone(),
+            project_ref,
+            target_ref,
+            step_number,
+            source_revision,
+            round,
+            title: title.clone(),
+            proposed_changes,
+            payload,
+            created_at: String::new(),
+        })?;
+        let whitelisted =
+            crate::main_chat_actions::normalize_whitelisted_action_kind(&raw_kind).is_some();
+        Ok(json!({
+            "ok": true,
+            "proposalId": pid,
+            "whitelisted": whitelisted,
+            "message": if whitelisted {
+                "已提交受控动作提议，Mesa 校验通过后将在主对话显示原生操作卡，待用户确认后执行。"
+            } else {
+                "该动作不在 Mesa 主对话受控白名单内，界面将仅显示「这个操作 Mesa 不代办」说明卡，不会自动执行。"
+            }
+        })
+        .to_string())
+    }
+
+    fn call_legacy_proposal_in_main_chat(
+        &mut self,
+        name: &str,
+        args: &Value,
+    ) -> Result<String, String> {
+        let reply = match name {
+            "propose_work_order" => self.handle_propose_work_order(args)?,
+            "propose_rework" => self.handle_propose_rework(args)?,
+            "propose_memory" => self.handle_propose_memory(args)?,
+            "propose_expert" => self.handle_propose_expert(args)?,
+            "suggest_actions" => self.handle_suggest_actions(args)?,
+            _ => return Err(format!("不支持的主对话提议工具：{name}")),
+        };
+        let pid_base = uuid::Uuid::new_v4().simple().to_string();
+        match name {
+            "propose_work_order" => {
+                if let Some(order) = self.proposals.work_order.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "start".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: order.step.map(|n| n.to_string()),
+                            step_number: order.step,
+                            source_revision: None,
+                            round: Some(1),
+                            title: order.title.clone(),
+                            proposed_changes: order.task.clone(),
+                            payload: serde_json::to_value(&order).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_rework" => {
+                if let Some(rw) = self.proposals.rework_order.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_rework".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: Some(rw.to_step.to_string()),
+                            step_number: Some(rw.to_step),
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("退回第 {} 步补充", rw.to_step),
+                            proposed_changes: format!("{}（{}）", rw.reason, rw.topics.join("；")),
+                            payload: serde_json::to_value(&rw).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_memory" => {
+                let items = std::mem::take(&mut self.proposals.memories);
+                if !items.is_empty() {
+                    let joined = items
+                        .iter()
+                        .map(|m| m.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("；");
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_memory".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: None,
+                            step_number: None,
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("记入项目长期知识（{} 条）", items.len()),
+                            proposed_changes: joined,
+                            payload: Some(json!({ "subKind": "memory", "items": items })),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "propose_expert" => {
+                if let Some(exp) = self.proposals.proposed_expert.take() {
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: pid_base,
+                            channel_token: String::new(),
+                            raw_kind: "propose_expert".into(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: Some(exp.id.clone()),
+                            step_number: None,
+                            source_revision: None,
+                            round: Some(1),
+                            title: format!("邀请「{}」加入项目", exp.name),
+                            proposed_changes: exp.summary.clone(),
+                            payload: serde_json::to_value(&exp).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            "suggest_actions" => {
+                let acts = std::mem::take(&mut self.proposals.actions);
+                for (idx, act) in acts.into_iter().enumerate() {
+                    let mapped = match act.kind.as_str() {
+                        "review" => "review",
+                        "discuss" => "draft",
+                        "consult" => "collaborate",
+                        "schedule" => "schedule_draft",
+                        "step" | "project" => "view",
+                        other => other,
+                    };
+                    self.append_main_chat_raw_proposal(
+                        crate::main_chat_actions::RawMainChatProposal {
+                            proposal_id: format!("{pid_base}-{idx}"),
+                            channel_token: String::new(),
+                            raw_kind: mapped.to_string(),
+                            project_ref: self.project_root.clone(),
+                            target_ref: act.step.map(|n| n.to_string()),
+                            step_number: act.step,
+                            source_revision: None,
+                            round: Some(1),
+                            title: if act.label.trim().is_empty() {
+                                format!("打开{}", act.kind)
+                            } else {
+                                act.label.clone()
+                            },
+                            proposed_changes: if act.text.trim().is_empty() {
+                                act.label.clone()
+                            } else {
+                                act.text.clone()
+                            },
+                            payload: serde_json::to_value(&act).ok(),
+                            created_at: String::new(),
+                        },
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        Ok(reply)
     }
 
     fn handle_propose_work_order(&mut self, args: &Value) -> Result<String, String> {
@@ -644,6 +996,8 @@ impl McpSession {
         }
 
         let root = Path::new(&self.project_root);
+        // 读-改-写档案卡持项目配置锁，防与编辑器保存等并发写互相覆盖
+        let cfg_guard = crate::projects::project_config_lock(root)?;
         let mut cfg = crate::projects::read_config_at(root).config;
         let previous_settings = cfg.settings.clone();
 
@@ -692,6 +1046,7 @@ impl McpSession {
         }
 
         crate::projects::write_config_at(root, &cfg)?;
+        drop(cfg_guard);
 
         match &mut self.proposals.settings_applied {
             Some(prev) => {
@@ -768,13 +1123,14 @@ impl McpSession {
                 .chars()
                 .take(40)
                 .collect::<String>();
-            let dup = out
-                .iter()
-                .any(|a: &ProposedActionDto| a.kind == kind && a.step == step);
+            let normalized_step = matches!(kind, "step" | "review" | "mail").then_some(step).flatten();
+            let id = canonical_action_id(kind, normalized_step, &text);
+            let dup = out.iter().any(|a: &ProposedActionDto| a.id == id);
             if !dup {
                 out.push(ProposedActionDto {
+                    id,
                     kind: kind.to_string(),
-                    step: matches!(kind, "step" | "review" | "mail").then_some(step).flatten(),
+                    step: normalized_step,
                     text,
                     label,
                 });
@@ -786,57 +1142,6 @@ impl McpSession {
     }
 
     /// P2（§26.4）：项目助手派活/补料，走与负责人完全同一套授权清单、密钥扫描与封顶闸门
-    fn handle_delegate(&mut self, args: &Value) -> Result<String, String> {
-        let to = req_str(args, "to", 120)?;
-        let topics = str_vec(args, "topics", 12);
-        if topics.is_empty() {
-            return Err("topics 至少包含一条要办的内容".into());
-        }
-        let reason = req_str(args, "reason", 1000)?;
-        let clues = opt_str(args, "clues", 1000).unwrap_or_default();
-        let scale = args.get("scale").and_then(|v| v.as_u64()).map(|n| n as u32);
-        let reads = str_vec(args, "reads", 20);
-        let root = Path::new(&self.project_root);
-        let workspaces = crate::workspaces::list_workspaces_sync().unwrap_or_default();
-        let provides: std::collections::HashMap<String, Vec<String>> = crate::skills::list_skills_sync()
-            .into_iter()
-            .filter(|s| !s.provides.is_empty())
-            .map(|s| (s.name, s.provides))
-            .collect();
-        match crate::delegation::submit_delegated_order_at(
-            root,
-            "assistant",
-            "项目助手",
-            None,
-            &to,
-            topics,
-            reason,
-            clues,
-            scale,
-            reads,
-            &workspaces,
-            &provides,
-            None,
-        )? {
-            Ok(rw) => serde_json::to_string_pretty(&json!({
-                "status": "dispatched",
-                "id": rw.id,
-                "toStep": rw.draft.to_step,
-                "auto": true,
-                "message": "已按项目授权清单自动发出并写入目标负责人待办箱"
-            }))
-            .map_err(|e| e.to_string()),
-            Err(po) => serde_json::to_string_pretty(&json!({
-                "status": "pending_approval",
-                "id": po.id,
-                "toStep": po.to_step,
-                "gateReason": po.gate_reason,
-                "message": "未在自动授权范围内或达到封顶，已送入项目群「等你的事」等待用户批准"
-            }))
-            .map_err(|e| e.to_string()),
-        }
-    }
-
     /// P2（§26.4；2026-12-08 升级实名冒泡）：项目统筹向步骤负责人或项目专家问一句（过脱敏、不带密钥、同日封顶 RELAY_CAP）。
     /// 默认 `mode="instant"`：若能解析到该成员的直连按量接口，当场带上对方上下文只读快问，并写入 `proposals.member_voices`
     /// 让前端直接以对方头像与名义冒泡展示原话；否则步骤负责人（或显式 `mode="inbox"`）降级写入其待办箱。
@@ -850,18 +1155,46 @@ impl McpSession {
         let root = Path::new(&self.project_root);
         let cfg = crate::projects::read_config_at(root).config;
         let Some((step_idx, step)) = crate::delegation::resolve_target_step(&cfg.steps, &to) else {
-            // 非步骤名：尝试匹配本项目已请入的岗位专家（支持项目专家团 / 顾问实名发言）
+            // 非步骤名：尝试匹配本项目已请入的岗位专家（支持项目专家团 / 顾问实名发言；多位同名专家硬性阻断代选）
             let experts = crate::experts::list_experts_at(root);
-            let exact = experts
+            let by_id: Vec<_> = experts
                 .iter()
-                .find(|e| e.id.eq_ignore_ascii_case(&to) || e.name.trim() == to);
-            let picked = exact.or_else(|| {
-                let fuzzy: Vec<_> = experts
-                    .iter()
-                    .filter(|e| e.name.contains(&to) || to.contains(e.name.trim()))
-                    .collect();
-                if fuzzy.len() == 1 { Some(fuzzy[0]) } else { None }
-            });
+                .filter(|e| e.id.eq_ignore_ascii_case(&to))
+                .collect();
+            let picked = if by_id.len() == 1 {
+                Some(by_id[0])
+            } else {
+                let exact_name: Vec<_> = experts.iter().filter(|e| e.name.trim() == to).collect();
+                if exact_name.len() > 1 {
+                    let choices = exact_name
+                        .iter()
+                        .map(|e| format!("{}[id:{}]", e.name, e.id))
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    return Err(format!(
+                        "项目内存在 {} 位同名专家「{to}」（{choices}），请使用唯一专家 id 指定收件人，系统不会自动代选或广播",
+                        exact_name.len()
+                    ));
+                } else if exact_name.len() == 1 {
+                    Some(exact_name[0])
+                } else {
+                    let fuzzy: Vec<_> = experts
+                        .iter()
+                        .filter(|e| e.name.contains(&to) || to.contains(e.name.trim()))
+                        .collect();
+                    if fuzzy.len() > 1 {
+                        let choices = fuzzy
+                            .iter()
+                            .map(|e| format!("{}[id:{}]", e.name, e.id))
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        return Err(format!(
+                            "「{to}」同时匹配到多位专家（{choices}），请写明具体专家名称或唯一 id，系统不会自动代选或广播"
+                        ));
+                    }
+                    fuzzy.first().copied()
+                }
+            };
             let Some(expert) = picked else {
                 return Err(format!("找不到目标成员「{to}」（请写步骤名或项目专家名称）"));
             };
@@ -1421,34 +1754,120 @@ impl McpSession {
     }
 
     /// P5（§26.4 / §26.5）：项目助手开一路「助手的活」（assistant#work 隔离副本单路，同时最多 1 路）
-    fn handle_run_own(&self, args: &Value) -> Result<String, String> {
-        let title = req_str(args, "title", 120)?;
-        let instructions = req_str(args, "instructions", 4000)?;
-        let deliver = opt_str(args, "deliver", 200);
-        // 交给已请进项目的流程外专家（expert 写专家 id）；不写 = 助手自己的活
-        let slot = match opt_str(args, "expert", 60) {
-            Some(id) => format!("expert:{}", crate::experts::sanitize_expert_id(&id)?),
-            None => "assistant#work".to_string(),
-        };
+
+    fn handle_brief_for(&mut self, args: &Value) -> Result<String, String> {
+        let target = args
+            .get("target")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少 target（接棒对象或子任务名）")?;
+        let goal = args
+            .get("goal")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少 goal（本阶段明确目标）")?;
+        let authority_doc = args
+            .get("authorityDoc")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("TASK.md");
+        let stop_gate = args
+            .get("stopGate")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("完成本阶段自检并落盘 summary.json 与 report.md 后即停，等待人工验收");
+        let red_lines: Vec<String> = args
+            .get("redLines")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let all_text = format!("{target}\n{goal}\n{authority_doc}\n{stop_gate}\n{}", red_lines.join("\n"));
+        if crate::sessions::redact_sensitive_text(&all_text) != all_text
+            || all_text.to_ascii_uppercase().lines().any(|line| {
+                line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----")
+            })
+        {
+            return Err("交接包内容包含疑似密钥片段，已拦截，请去掉敏感凭证后再生成".into());
+        }
+        let slug: String = target
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .chars()
+            .take(32)
+            .collect();
+        let slug = if slug.is_empty() { "handoff".to_string() } else { slug };
+        let short_id = uuid::Uuid::new_v4().to_string()[..8].to_string();
+        let rel_dir = format!(".ccode/handoffs/{slug}-{short_id}");
         let root = Path::new(&self.project_root);
-        let task = crate::experts::dispatch_specialist_task_at(root, &slot, title, instructions, deliver)?;
-        let message = if slot.starts_with("expert:") {
-            "已登记，还没开工：Mesa 会在项目群里出「待你确认开工」卡，等用户在卡上点确认开工才建分支或隔离副本；不要对用户说已经在做了，进度以项目群那张卡为准"
+        let dir = root.join(&rel_dir);
+        if !crate::paths::path_within(&dir.to_string_lossy(), &self.project_root) {
+            return Err("交接包目录越出项目边界，已拒绝写入".into());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建交接包目录失败：{e}"))?;
+        let red_block = if red_lines.is_empty() {
+            "- 仅在授权工作目录内修改，不越界改动其他文件\n- 跑耗时命令用单条阻塞等待，禁止短轮询反复唤醒模型".to_string()
         } else {
-            "已登记，还没开工：Mesa 在项目群里认领后才在隔离副本里开跑（用户开着 Mesa 时一般几秒内），做完进待验收、用户验收才写回。不要对用户说已经在做了；进度以项目群那张卡为准"
+            red_lines.iter().map(|r| format!("- {r}")).collect::<Vec<_>>().join("\n")
         };
-        serde_json::to_string_pretty(&json!({
+        let order_md = format!(
+            "# 书面派工交接单：{target}\n\n- 唯一权威方案：`{authority_doc}`\n- 本阶段目标：{goal}\n- 硬停止点：{stop_gate}\n\n## 安全红线与纪律\n{red_block}\n\n## 交付双产物要求\n1. `report.md`：给人看的阶段简报（事实、发现、待决问题）\n2. `summary.json`：给主控与机器核验的结构化验收表（含产出路径与哈希）\n"
+        );
+        let write_scope: Vec<String> = args
+            .get("writeScope")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let grant_draft = if write_scope.is_empty() {
+            None
+        } else {
+            Some(crate::grant::Grant::env_compute_draft(write_scope))
+        };
+        let summary_tpl = serde_json::json!({
+            "schemaVersion": 1,
+            "target": target,
+            "authorityDoc": authority_doc,
+            "status": "pending",
+            "deliverables": [],
+            "blockers": [],
+            "grantDraft": grant_draft,
+            "selfCheckNote": "由子会话如实填写，不替代 Mesa 独立核验收据"
+        });
+        let report_tpl = format!("# 阶段简报：{target}\n\n## 已完成事项\n- \n\n## 关键数据与证据路径\n- \n\n## 风险与待人拍板项\n- \n");
+        crate::storage::atomic_write(&dir.join("order.md"), order_md.as_bytes(), false)?;
+        crate::storage::atomic_write(
+            &dir.join("summary.json"),
+            serde_json::to_string_pretty(&summary_tpl).unwrap_or_default().as_bytes(),
+            false,
+        )?;
+        crate::storage::atomic_write(&dir.join("report.md"), report_tpl.as_bytes(), false)?;
+        Ok(serde_json::json!({
             "ok": true,
-            "id": task.id,
-            "ownerSlot": task.owner_slot,
-            "owner": task.owner_name,
-            "title": task.title,
-            "message": message
-        }))
-        .map_err(|e| e.to_string())
+            "handoffDir": rel_dir,
+            "orderPath": format!("{rel_dir}/order.md"),
+            "summaryPath": format!("{rel_dir}/summary.json"),
+            "reportPath": format!("{rel_dir}/report.md"),
+            "shortPrompt": format!("先完整读完 {rel_dir}/order.md，严格遵守其中红线与停止点再开工；完工后更新 {rel_dir}/summary.json 与 {rel_dir}/report.md。")
+        })
+        .to_string())
     }
 
-    /// P5（§26.4）：起草管理类文件改动卡片（任务书草稿 / 长期要求 / 记忆 / 定时任务 / 授权清单），只出卡，用户点「应用」才写
     fn handle_apply_draft(&mut self, args: &Value) -> Result<String, String> {
         let target_kind = req_str(args, "targetKind", 40)?;
         if !matches!(
@@ -1499,8 +1918,27 @@ pub(crate) fn find_consult_expert(
     if matches!(name, "审稿人" | "reviewer") {
         return Ok(None);
     }
-    if let Some(e) = experts.iter().find(|e| e.name == name || e.id == name) {
-        return Ok(Some(e.clone()));
+    let by_id: Vec<_> = experts
+        .iter()
+        .filter(|e| e.id.eq_ignore_ascii_case(name))
+        .collect();
+    if by_id.len() == 1 {
+        return Ok(Some(by_id[0].clone()));
+    }
+    let by_name: Vec<_> = experts.iter().filter(|e| e.name.trim() == name).collect();
+    if by_name.len() > 1 {
+        let choices = by_name
+            .iter()
+            .map(|e| format!("{}[id:{}]", e.name, e.id))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
+            "项目里存在 {} 位同名专家「{name}」（{choices}），请指定唯一专家标识（id），系统不会自动代选或广播",
+            by_name.len()
+        ));
+    }
+    if by_name.len() == 1 {
+        return Ok(Some(by_name[0].clone()));
     }
     if experts.is_empty() {
         return Err(format!("项目里还没有专家，没有「{name}」；可以先请审稿人看，或请用户在成员页添加专家"));
@@ -1702,15 +2140,78 @@ pub(crate) fn sanitize_rel_path(raw: &str) -> Option<String> {
     Some(p)
 }
 
+#[cfg(test)]
 pub(crate) fn tool_definitions_for(include_guide: bool) -> Value {
+    tool_definitions_for_mode(McpMode::Assistant, include_guide)
+}
+
+#[cfg(test)]
+pub(crate) fn tool_definitions_for_mode(mode: McpMode, include_guide: bool) -> Value {
+    let mut perms = if mode == McpMode::ReadOnlyDiscuss {
+        crate::session_builtin_tools::SessionBuiltinPermissionsDto::for_readonly_discuss()
+    } else {
+        crate::session_builtin_tools::SessionBuiltinPermissionsDto::default()
+    };
+    perms.include_guide = include_guide;
+    tool_definitions_for_session(mode, include_guide, &perms)
+}
+
+pub(crate) fn tool_definitions_for_session(
+    mode: McpMode,
+    include_guide: bool,
+    perms: &crate::session_builtin_tools::SessionBuiltinPermissionsDto,
+) -> Value {
     let mut defs = tool_definitions();
-    if !include_guide {
-        if let Some(arr) = defs.as_array_mut() {
-            arr.retain(|item| {
-                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                name != "search_guide" && name != "read_guide"
-            });
+    let purpose = match mode {
+        McpMode::Assistant => crate::session_builtin_tools::SessionToolPurpose::Assistant,
+        McpMode::MainChat => crate::session_builtin_tools::SessionToolPurpose::MainChat,
+        McpMode::ReadOnlyDiscuss => crate::session_builtin_tools::SessionToolPurpose::ReadonlyDiscuss,
+    };
+    if let Some(arr) = defs.as_array_mut() {
+        if mode == McpMode::MainChat {
+            arr.insert(
+                0,
+                json!({
+                    "name": "main_chat_progress",
+                    "description": "读取当前科研项目的权威本地进展快照：项目总览、各步骤当前状态、已保存正式版本与仅摘要引用边界、最近任务回执、已确认长期知识与单列的「待重新确认」记录。回答「项目进展到哪了」或核对既有决定前优先调用。",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }),
+            );
+            arr.push(json!({
+                "name": "propose_main_chat_action",
+                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {
+                            "type": "string",
+                            "enum": ["view", "draft", "update_task_book", "import", "start", "revisit", "collaborate", "propose_rework", "review", "schedule_draft"],
+                            "description": "受控动作种类（仅限 10 类白名单）"
+                        },
+                        "targetRef": { "type": "string", "description": "目标步骤名称 / 工作区名（如 lit-notes）或项目内相对文件路径（可选）" },
+                        "step": { "type": "integer", "description": "目标步骤序号（从 1 开始，可选）" },
+                        "sourceRevision": { "type": "string", "description": "当前依据的目标版本指纹（可选；省略时由 Mesa 自动锁定当前实时版本）" },
+                        "round": { "type": "integer", "description": "所属轮次（默认 1，可选）" },
+                        "title": { "type": "string", "description": "卡片简短标题（如 启动文献精读）" },
+                        "proposedChanges": { "type": "string", "description": "写明具体要做什么、对哪一步或哪个文件、哪一版" },
+                        "payload": { "type": "object", "description": "可选附加结构化字段（如更新任务书的建议片段或讨论问题）" }
+                    },
+                    "required": ["kind", "title", "proposedChanges"]
+                }
+            }));
         }
+        let mut effective_perms = perms.clone();
+        effective_perms.include_guide = include_guide && perms.include_guide;
+        arr.retain(|item| {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if matches!(mode, McpMode::MainChat | McpMode::ReadOnlyDiscuss)
+                && MAIN_CHAT_FORBIDDEN_TOOLS.contains(&name)
+            {
+                return false;
+            }
+            crate::session_builtin_tools::evaluate_tool_enabled(name, purpose, &effective_perms)
+                .is_ok()
+        });
     }
     defs
 }
@@ -1914,22 +2415,6 @@ pub(crate) fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "delegate",
-            "description": "向某一步负责人发出补料或跟进委派单。严格遵守项目授权清单、密钥拦截与每日/并发封顶：清单内且未撞封顶的自动写入目标待办箱，其余转入项目群「等你的事」待用户批准。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "to": { "type": "string", "description": "目标步骤名称或简称（如 文献检索与筛选 / 检索）" },
-                    "topics": { "type": "array", "items": { "type": "string" }, "description": "要补或要办的具体条目" },
-                    "reason": { "type": "string", "description": "原因与依据" },
-                    "clues": { "type": "string", "description": "关键词或参考线索（可省）" },
-                    "scale": { "type": "integer", "description": "大致篇数或规模上限（可省）" },
-                    "reads": { "type": "array", "items": { "type": "string" }, "description": "顺带精读的既有文献条目（可省）" }
-                },
-                "required": ["to", "topics", "reason"]
-            }
-        },
-        {
             "name": "ask",
             "description": "请某位步骤负责人或项目专家直接在群里实名发一句只读意见（不带密钥、同日封顶 4 条）。默认 instant 会以对方上下文只读作答并自动以对方头像冒泡展示在群里，你只需简短串场或收口、无需复述原话；若仅需留言给步骤负责人下一轮干活参考，可传 mode=\"inbox\"。",
             "inputSchema": {
@@ -1995,20 +2480,6 @@ pub(crate) fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "run_own",
-            "description": "当任务不属于任何步骤（如项目汇总、研究过程报告、跨步一致性核对、脚本查数据）时，在隔离副本开一路单路活：默认是「助手的活」，写 expert 则交给已请进项目的流程外专家（只读顾问不能派）。同一位同时最多 1 路；登记后由 Mesa 开跑，做完进待验收、用户验收后才写回。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string", "description": "简短任务标题" },
-                    "instructions": { "type": "string", "description": "要查或要汇总的具体说明" },
-                    "deliver": { "type": "string", "description": "预期产出文件路径（可省）" },
-                    "expert": { "type": "string", "description": "交给哪位流程外专家（专家 id，可省；省略 = 助手自己做）" }
-                },
-                "required": ["title", "instructions"]
-            }
-        },
-        {
             "name": "apply_draft",
             "description": "起草管理类文件（任务书草稿、长期要求、项目记忆、定时任务、授权清单）的改动确认卡；绝不直接改盘，等用户点击「应用」才写入。",
             "inputSchema": {
@@ -2023,11 +2494,27 @@ pub(crate) fn tool_definitions() -> Value {
                 },
                 "required": ["targetKind", "title", "summary", "content"]
             }
+        },
+        {
+            "name": "brief_for",
+            "description": "生成标准化磁盘交接包（order.md 书面派工单 + summary.json 机器验收表模板 + report.md 人类简报模板），用于向子会话或新开清爽会话交接，避免口头传话丢上下文。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "接棒对象或阶段名，如 文献检索 / 阶段0A压测" },
+                    "goal": { "type": "string", "description": "本阶段明确目标与完成标准" },
+                    "authorityDoc": { "type": "string", "description": "唯一权威方案或任务书相对路径（默认 TASK.md）" },
+                    "stopGate": { "type": "string", "description": "阶段硬停止点与验收闸门" },
+                    "redLines": { "type": "array", "items": { "type": "string" }, "description": "本阶段必须遵守的红线清单" },
+                    "writeScope": { "type": "array", "items": { "type": "string" }, "description": "可选：配环境跑计算时的限目录写入白名单（自动附带 Grant 底稿）" }
+                },
+                "required": ["target", "goal"]
+            }
         }
     ])
 }
 
-/// `mesa_helper assistant-mcp --project <path> [--proposals <file>]` 入口
+/// `mesa_helper assistant-mcp --project <path> [--proposals <file>] [--mode assistant|main-chat] [--channel-token <tok>]` 入口
 pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("--probe") {
         println!("ok");
@@ -2036,6 +2523,8 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     let mut project_root: Option<String> = None;
     let mut proposals_path: Option<PathBuf> = None;
     let mut include_guide = true;
+    let mut mode = McpMode::Assistant;
+    let mut channel_token: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -2045,6 +2534,16 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
             }
             "--proposals" => {
                 proposals_path = args.get(i + 1).map(PathBuf::from);
+                i += 2;
+            }
+            "--mode" => {
+                if args.get(i + 1).map(String::as_str) == Some("main-chat") {
+                    mode = McpMode::MainChat;
+                }
+                i += 2;
+            }
+            "--channel-token" => {
+                channel_token = args.get(i + 1).cloned();
                 i += 2;
             }
             "--no-guide" => {
@@ -2058,7 +2557,8 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
         eprintln!("缺少 --project 参数");
         return 2;
     };
-    let mut session = McpSession::new_with_options(root, proposals_path, include_guide);
+    let mut session =
+        McpSession::new_with_mode(root, proposals_path, include_guide, mode, channel_token);
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -2115,7 +2615,7 @@ mod tests {
         let list = sess
             .handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
             .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 21);
 
         let group = sess
             .handle_message(&json!({
@@ -2239,7 +2739,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_p2_delegate_ask_task_status_and_stop_respect_delegation_gates() {
+    fn mcp_p2_retired_delegate_and_ask() {
         let tmp = std::env::temp_dir().join(format!("mesa-mcp-p2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
@@ -2268,7 +2768,7 @@ mod tests {
 
         let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), None);
 
-        // 未配置授权清单的老项目：delegate 必须进入 pending_approval
+        // 退休入口返回交接指引且不写队列
         let d1 = sess
             .handle_message(&json!({
                 "jsonrpc": "2.0",
@@ -2286,20 +2786,9 @@ mod tests {
             .unwrap();
         assert_eq!(d1["result"]["isError"], false);
         let d1_val: Value = serde_json::from_str(d1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(d1_val["status"], "pending_approval");
-        let po_id = d1_val["id"].as_str().unwrap().to_string();
-
-        // task_status 可查待批单简明状态
-        let st = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 31,
-                "method": "tools/call",
-                "params": { "name": "task_status", "arguments": { "id": po_id } }
-            }))
-            .unwrap();
-        assert_eq!(st["result"]["isError"], false);
-        assert!(st["result"]["content"][0]["text"].as_str().unwrap().contains("\"pending_order\""));
+        assert_eq!(d1_val["status"], "retired");
+        assert!(d1_val["message"].as_str().unwrap().contains("brief_for"));
+        assert!(!tmp.join(".ccode/local").exists());
 
         // ask 命中疑似密钥必须报错拒收
         let ask_bad = sess
@@ -2418,18 +2907,27 @@ mod tests {
         assert!(err.contains("统计顾问"), "{err}");
         assert!(find_consult_expert(&[], "作图顾问").unwrap_err().contains("还没有专家"));
 
+        // R26 / V26B：存在多位同名专家时严禁静默代选第一位，必须列出唯一 id 引导消歧
+        let dup_roster = vec![
+            expert("method-a", "方法学顾问"),
+            expert("method-b", "方法学顾问"),
+        ];
+        let dup_err = find_consult_expert(&dup_roster, "方法学顾问").unwrap_err();
+        assert!(dup_err.contains("同名专家") && dup_err.contains("method-a") && dup_err.contains("method-b"), "{dup_err}");
+        assert_eq!(find_consult_expert(&dup_roster, "method-b").unwrap().unwrap().id, "method-b");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
-    fn mcp_p5_run_own_enforces_single_lane_and_apply_draft_never_mutates_project_files() {
+    fn mcp_p5_retired_run_own_and_apply_draft_never_mutate_project_files() {
         let tmp = std::env::temp_dir().join(format!("mesa-mcp-p5-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let props = tmp.join("proposals.json");
         let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
 
-        // 第一路 run_own 成功
+        // 旧 run_own 返回交接指引
         let r1 = sess
             .handle_message(&json!({
                 "jsonrpc": "2.0",
@@ -2447,51 +2945,8 @@ mod tests {
             .unwrap();
         assert_eq!(r1["result"]["isError"], false);
         let r1_text = r1["result"]["content"][0]["text"].as_str().unwrap_or("");
-        assert!(r1_text.contains("一般几秒内"), "assistant#work 维持原有回执口径");
-
-        // 派给可写专家：回执必须明确说明「等用户在卡上点确认开工」，不得写「几秒内开跑」
-        std::fs::create_dir_all(tmp.join(".ccode/experts")).unwrap();
-        std::fs::write(
-            tmp.join(".ccode/experts/dev.md"),
-            "---\nid: dev\nname: 全栈开发\nrole: specialist\npermission: work\nsummary: 写代码\nboundary: 独立分支\n---\n按要求实现并补测试。\n",
-        )
-        .unwrap();
-        let r_exp = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 501,
-                "method": "tools/call",
-                "params": {
-                    "name": "run_own",
-                    "arguments": {
-                        "expert": "dev",
-                        "title": "补齐导出接口",
-                        "instructions": "在新分支实现 CSV 导出"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(r_exp["result"]["isError"], false);
-        let r_exp_text = r_exp["result"]["content"][0]["text"].as_str().unwrap_or("");
-        assert!(r_exp_text.contains("等用户在卡上点确认开工"), "{r_exp_text}");
-        assert!(!r_exp_text.contains("几秒内"), "{r_exp_text}");
-
-        // 同时开第二路必须被 1 路上限拦下（§26.5）
-        let r2 = sess
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 51,
-                "method": "tools/call",
-                "params": {
-                    "name": "run_own",
-                    "arguments": {
-                        "title": "第二路并行的活",
-                        "instructions": "尝试并发"
-                    }
-                }
-            }))
-            .unwrap();
-        assert_eq!(r2["result"]["isError"], true);
+        assert_eq!(serde_json::from_str::<Value>(r1_text).unwrap()["status"], "retired");
+        assert!(!tmp.join(".ccode").exists());
 
         // apply_draft 只写提案卡，不直接改项目文件
         let a1 = sess
@@ -2597,7 +3052,7 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 19);
         assert!(!names.contains(&"search_guide"));
         assert!(!names.contains(&"read_guide"));
         let denied = no_guide
@@ -2628,6 +3083,229 @@ mod tests {
         let val = serde_json::to_value(&p).unwrap();
         assert_eq!(val["memberVoices"][0]["shortName"], "检索");
         assert_eq!(val["memberVoices"][0]["stepIndex"], 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_brief_for_writes_structured_handoff_packet_and_blocks_secrets() {
+        let dir = std::env::temp_dir().join(format!("ccode-brief-for-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".ccode")).unwrap();
+        let props = dir.join(".ccode/proposals.json");
+        let mut sess = McpSession::new(dir.to_string_lossy().into_owned(), Some(props));
+        let ok_resp = sess
+            .handle_message(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 91,
+                "method": "tools/call",
+                "params": {
+                    "name": "brief_for",
+                    "arguments": {
+                        "target": "task-1",
+                        "goal": "检查 disk-space 和 ask-ai，产出 included.json",
+                        "authorityDoc": "TASK.md",
+                        "stopGate": "产出 included.json 与 to-fetch.md 即停",
+                        "redLines": ["只改 papers/ 目录"]
+                    }
+                }
+            }))
+            .unwrap();
+        let txt = ok_resp["result"]["content"][0]["text"].as_str().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(txt).unwrap();
+        assert_eq!(parsed["ok"], true);
+        let order_path = dir.join(parsed["orderPath"].as_str().unwrap());
+        let summary_path = dir.join(parsed["summaryPath"].as_str().unwrap());
+        let report_path = dir.join(parsed["reportPath"].as_str().unwrap());
+        assert!(order_path.is_file() && summary_path.is_file() && report_path.is_file());
+        assert!(std::fs::read_to_string(&order_path).unwrap().contains("只改 papers/ 目录"));
+
+        for secret in [
+            "sk-ant-secret12345",
+            "ghp_example123456789",
+            "AKIAEXAMPLE123456789",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGFtcGxlIn0.signature",
+        ] {
+            let bad_resp = sess
+                .handle_message(&serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 92,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "brief_for",
+                        "arguments": {
+                            "target": "leak",
+                            "goal": format!("use {secret}")
+                        }
+                    }
+                }))
+                .unwrap();
+            assert_eq!(bad_resp["result"]["isError"], true);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn main_chat_mode_excludes_and_rejects_all_write_and_paid_tools_while_keeping_assistant_intact() {
+        let dir = std::env::temp_dir().join(format!("mesa-mcp-mainchat-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".ccode")).unwrap();
+        std::fs::write(
+            dir.join(".ccode/project.toml"),
+            "work_mode = \"research\"\n\n[[steps]]\nname = \"文献精读\"\nworkspace_name = \"lit-notes\"\nprompt = \"p\"\n",
+        )
+        .unwrap();
+        let channel_file = dir.join("channel-proposals.json");
+
+        // 1. 主对话模式：列出的工具绝不含写状态、写盘、发消息与花钱工具
+        let mut main_sess = McpSession::new_with_mode(
+            dir.to_string_lossy().into_owned(),
+            Some(channel_file.clone()),
+            true,
+            McpMode::MainChat,
+            Some("chan-secret-1".into()),
+        );
+        let list_resp = main_sess
+            .handle_message(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+            .unwrap();
+        let names: Vec<&str> = list_resp["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        for forbidden in MAIN_CHAT_FORBIDDEN_TOOLS {
+            assert!(
+                !names.contains(forbidden),
+                "主对话模式 tools/list 不得包含写/发消息/花钱工具: {forbidden}"
+            );
+            let call_resp = main_sess
+                .handle_message(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": { "name": forbidden, "arguments": {} }
+                }))
+                .unwrap();
+            assert_eq!(
+                call_resp["result"]["isError"], true,
+                "主对话模式直接调用 {forbidden} 必须返回拒绝"
+            );
+            assert!(
+                call_resp["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("拒绝直接执行"),
+                "拒绝文案应明确说明边界: {forbidden}"
+            );
+        }
+        assert!(names.contains(&"main_chat_progress"));
+        assert!(names.contains(&"project_overview"));
+        assert!(names.contains(&"project_knowledge"));
+        assert!(names.contains(&"propose_main_chat_action"));
+        assert!(names.contains(&"propose_memory"));
+
+        // 2. 主对话调用 propose_main_chat_action 只写带签发 token 的通道文件，不改动项目文件
+        let prop_resp = main_sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_main_chat_action",
+                    "arguments": {
+                        "kind": "start",
+                        "targetRef": "lit-notes",
+                        "step": 1,
+                        "title": "启动文献精读",
+                        "proposedChanges": "按任务书在工作区启动文献精读"
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(prop_resp["result"]["isError"], false);
+        let written: Vec<crate::main_chat_actions::RawMainChatProposal> =
+            serde_json::from_str(&std::fs::read_to_string(&channel_file).unwrap()).unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].channel_token, "chan-secret-1");
+        assert_eq!(written[0].raw_kind, "start");
+
+        // 3. 项目助手默认模式照旧包含全部原有工具，零回归
+        let asst_defs = tool_definitions_for(true);
+        let asst_names: Vec<&str> = asst_defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(asst_names.contains(&"update_project_settings"));
+        assert!(asst_names.contains(&"apply_draft"));
+        assert!(asst_names.contains(&"ask"));
+        assert!(asst_names.contains(&"consult"));
+        assert!(!asst_names.contains(&"delegate"), "已退役的 delegate 不得再暴露给 tools/list");
+        assert!(!asst_names.contains(&"run_own"), "已退役的 run_own 不得再暴露给 tools/list");
+        assert!(!asst_names.contains(&"propose_main_chat_action"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_exposed_tools_and_actions_have_active_handlers_and_dedupe_by_action_id() {
+        let tmp = std::env::temp_dir().join(format!("mesa-mcp-audit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let props = tmp.join("proposals.json");
+        let mut sess = McpSession::new(tmp.to_string_lossy().into_owned(), Some(props.clone()));
+
+        for mode in [McpMode::Assistant, McpMode::MainChat] {
+            let mut mode_sess =
+                McpSession::new_with_mode(tmp.to_string_lossy().into_owned(), None, true, mode, None);
+            let defs = tool_definitions_for_mode(mode, true);
+            let names: Vec<&str> = defs
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t.get("name").and_then(Value::as_str))
+                .collect();
+            assert!(!names.contains(&"delegate"));
+            assert!(!names.contains(&"run_own"));
+            for name in names {
+                let probe = mode_sess.call_tool(name, &json!({}));
+                if let Err(e) = &probe {
+                    assert!(
+                        !e.starts_with("未知工具："),
+                        "暴露工具 {name} 缺少真实处理器：{e}"
+                    );
+                } else if let Ok(ok_text) = &probe {
+                    assert!(
+                        !ok_text.contains("\"status\":\"retired\"") && !ok_text.contains("\"status\": \"retired\""),
+                        "暴露工具 {name} 落到了已退役分支"
+                    );
+                }
+            }
+        }
+
+        // 等价定时跳转（kind=schedule 与 kind=project,text=schedule）按动作 ID 幂等去重为单条
+        let res = sess
+            .handle_message(&json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "suggest_actions",
+                    "arguments": {
+                        "actions": [
+                            { "kind": "schedule" },
+                            { "kind": "project", "text": "schedule" },
+                            { "kind": "project", "text": "goal:g-1" },
+                            { "kind": "project", "text": "goal:g-1" }
+                        ]
+                    }
+                }
+            }))
+            .unwrap();
+        assert_eq!(res["result"]["isError"], false);
+        let saved: AssistantProposalsDto =
+            serde_json::from_str(&std::fs::read_to_string(&props).unwrap()).unwrap();
+        assert_eq!(saved.actions.len(), 2);
+        assert_eq!(saved.actions[0].id, "act:project:schedule");
+        assert_eq!(saved.actions[1].id, "act:project:goal:g-1");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

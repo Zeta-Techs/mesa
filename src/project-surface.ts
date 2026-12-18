@@ -1,10 +1,6 @@
-/** 项目页页签。「对话」2026-10-23 撤掉（侧栏挂对话第一期）：项目的对话挂在侧栏项目树下面，
- *  项目页只管课题本身；2026-12-02 P1a：有流程步骤的科研项目固定为「项目群 / 文件 / 定时任务 / 成员」。
- *  2026-12-03 三种团同名同序（design-team-project-shell.md §4.3）：所有团项目都是「工作面 / 文件 / 定时任务 / 成员」，
- *  第一个页签名同侧栏入口行（项目群 / 编程 / 目标，见 project-kind.ts PROJECT_ENTRY），「Agent 分工」统一叫「成员」；
- *  页签 id 不变，记住的页签照常打开。 */
+/** 项目页页签：旧项目群重壳退休后，所有项目统一为「工作面 / 文件 / 定时任务 / 成员」，
+ *  主工作空间迁至运行页主对话 + 右栏唯一签字台；旧 localStorage 里的 "group" 自动平滑归一化到 "tasks"。 */
 export type ProjectSurfaceTab =
-  | "group"
   | "tasks"
   | "schedules"
   | "files"
@@ -12,33 +8,29 @@ export type ProjectSurfaceTab =
 
 export const DEFAULT_PROJECT_SURFACE_TAB: ProjectSurfaceTab = "tasks";
 
-/** 「tasks」页签的名字 = 侧栏入口行：统一叫「项目群」（原分支/目标列表收在右上角「全部」里） */
-export function projectTaskLabel(_workMode?: string | null): string {
-  return "项目群";
+export function projectTaskLabel(workMode?: string | null): string {
+  if (workMode === "coding") return "编程";
+  if (workMode === "office") return "目标";
+  return "高级流程";
 }
 
-export function hasProjectGroupTab(
-  workMode: string | null | undefined,
-  hasSteps?: boolean,
-): boolean {
-  return Boolean(hasSteps) && (workMode ?? "research") === "research";
-}
-
-export const PROJECT_AGENTS_LABEL = "成员";
+export const PROJECT_AGENTS_LABEL = "任务偏好";
 
 export function defaultProjectSurfaceTab(
-  workMode?: string | null,
-  hasSteps?: boolean,
+  _workMode?: string | null,
+  _hasSteps?: boolean,
 ): ProjectSurfaceTab {
-  return hasProjectGroupTab(workMode, hasSteps) ? "group" : DEFAULT_PROJECT_SURFACE_TAB;
+  return DEFAULT_PROJECT_SURFACE_TAB;
 }
 
 export function projectSurfaceTabsForMode(
-  workMode: string | null | undefined,
-  hasSteps?: boolean,
+  workMode?: string | null,
+  _hasSteps?: boolean,
 ): ProjectSurfaceTab[] {
-  if (hasProjectGroupTab(workMode, hasSteps)) {
-    return ["group", "files", "schedules", "agents"];
+  const normalized = (workMode ?? "").trim().toLowerCase();
+  if (normalized === "research") {
+    // T19b：科研项目日常文件统一归入主对话右栏「文件」与宽屏预览，项目管理页仅保留「高级流程 / 定时任务 / 任务偏好」
+    return ["tasks", "schedules", "agents"];
   }
   return ["tasks", "files", "schedules", "agents"];
 }

@@ -1,5 +1,25 @@
 import type { ProjectStepDto } from "./types";
 
+/**
+ * 判断一套模板步骤是否已在当前项目中套用过（T06 / A13）：
+ * 目标模板非空，且全部步骤名或全部非空工作区名均已存在于当前项目步骤中。
+ * 已套用过同一模板时不再弹「改名追加」，也不再向后端发重复追加请求。
+ */
+export function isTemplateAlreadyApplied(
+  existing: readonly Pick<ProjectStepDto, "name" | "workspaceName">[],
+  incoming: readonly Pick<ProjectStepDto, "name" | "workspaceName">[],
+): boolean {
+  if (incoming.length === 0 || existing.length < incoming.length) return false;
+  const existingNames = new Set(existing.map((s) => s.name.trim()).filter(Boolean));
+  if (incoming.every((s) => existingNames.has(s.name.trim()))) return true;
+  const incomingWs = incoming.map((s) => s.workspaceName.trim()).filter(Boolean);
+  if (incomingWs.length === incoming.length) {
+    const existingWs = new Set(existing.map((s) => s.workspaceName.trim()).filter(Boolean));
+    if (incomingWs.every((w) => existingWs.has(w))) return true;
+  }
+  return false;
+}
+
 /** 同名只在交付相容时可复用；显示名不等于步骤身份。 */
 export function conflictingTemplateSteps(existing: ProjectStepDto[], incoming: ProjectStepDto[]): string[] {
   return incoming.filter((step) => {

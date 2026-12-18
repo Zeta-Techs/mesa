@@ -3267,6 +3267,14 @@ pub(crate) fn goal_text(task_id: &str) -> Option<String> {
     (!body.is_empty()).then(|| format!("# 目标：{}\n\n{}\n", task.name.trim(), body))
 }
 
+pub(crate) fn run_has_pending_review(conn: &Connection, run_id: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs JOIN tasks ON runs.task_id=tasks.id
+         WHERE runs.id=?1 AND tasks.status='pending_review' AND tasks.archived_at IS NULL)",
+        [run_id], |row| row.get(0),
+    ).map_err(|e| e.to_string())
+}
+
 pub(crate) fn task_get_sync(id: String) -> Result<Option<TaskDto>, String> {
     let conn = db()?;
     let task = conn
@@ -3375,7 +3383,7 @@ fn query_runs<P: rusqlite::Params>(
         .map(|run| resolve_run_project(conn, run))
         .collect()
 }
-fn get_run_at(conn: &Connection, id: &str) -> Result<Option<RunDto>, String> {
+pub(crate) fn get_run_at(conn: &Connection, id: &str) -> Result<Option<RunDto>, String> {
     let run = conn
         .query_row(
             &format!("SELECT {COLS} FROM runs WHERE id=?1"),
@@ -3918,33 +3926,32 @@ pub fn close_run_with_result(
     outcome
 }
 pub fn attach_session_impl(id: &str, session_id: &str) -> Result<(), String> {
-    let conn = db()?;
+    attach_session_at(&db()?, id, session_id)
+}
+
+fn attach_session_at(conn: &Connection, id: &str, session_id: &str) -> Result<(), String> {
+    let affected = conn
+        .execute(
+            "UPDATE runs SET session_id=?2 WHERE id=?1 AND session_id IS NULL",
+            params![id, session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if affected > 0 {
+        record_event(conn, id, "run.session_attached", None)?;
+        return Ok(());
+    }
     let existing: Option<Option<String>> = conn
         .query_row("SELECT session_id FROM runs WHERE id=?1", [id], |row| {
             row.get(0)
         })
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some(existing_session) = existing else {
-        return Err("Run 不存在".into());
-    };
-    if let Some(existing_session) = existing_session {
-        if existing_session != session_id {
-            return Err("Run 已绑定另一会话，拒绝改写会话身份".into());
-        }
-        return Ok(());
+    match existing {
+        None => Err("Run 不存在".into()),
+        Some(Some(cur)) if cur == session_id => Ok(()),
+        Some(Some(_)) => Err("Run 已绑定另一会话，拒绝改写会话身份".into()),
+        Some(None) => Err("Run 会话绑定发生并发冲突，请重试".into()),
     }
-    if conn
-        .execute(
-            "UPDATE runs SET session_id=?2 WHERE id=?1 AND session_id IS NULL",
-            params![id, session_id],
-        )
-        .map_err(|e| e.to_string())?
-        > 0
-    {
-        record_event(&conn, id, "run.session_attached", None)?;
-    }
-    Ok(())
 }
 /// 预分配的会话 id 从没落盘（CLI 在第一条消息前就退出了）：恢复时换成新 id 开新会话。
 /// Run 当前的会话是 `old`，或者同样从没落盘（上一次兜底换上的新 id 也没聊就退了，
@@ -4096,6 +4103,19 @@ fn task_goal_events_sync(project_root: Option<String>) -> Result<Vec<RunEventDto
     }
 }
 
+/// 选出常规未闭合 Run（显式排除脱离 Mesa 存活的 `task_kind = 'host_job'`，防止重启误标 failed）
+pub(crate) fn open_non_host_job_run_ids_in(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM runs WHERE closed_at IS NULL AND status IN ('starting','running') AND task_kind != 'host_job'")
+        .map_err(|e| e.to_string())?;
+    let ids: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(ids)
+}
+
 /// 应用启动时收口上次崩溃留下的未闭合 Run；正常运行期间不调用，避免误伤活跃进程。
 pub fn reconcile_stale_runs() -> Result<usize, String> {
     reconcile_stale_runs_detail().map(|(closed, _)| closed)
@@ -4107,15 +4127,7 @@ pub fn reconcile_stale_runs_detail() -> Result<(usize, Vec<String>), String> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let mut stmt = tx
-        .prepare("SELECT id FROM runs WHERE closed_at IS NULL AND status IN ('starting','running')")
-        .map_err(|e| e.to_string())?;
-    let ids: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-    drop(stmt);
+    let ids = open_non_host_job_run_ids_in(&tx)?;
     let (closed, busy) = reconcile_ids(&tx, &lease_dir()?, &ids)?;
     tx.commit().map_err(|e| e.to_string())?;
     // 崩溃后补收的 Run 也进研究记录（仍有人持有、没关上的会在函数里按 closed_at 跳过）
@@ -4143,7 +4155,7 @@ pub fn reconcile_busy_later(busy: Vec<String>, delay: std::time::Duration) {
                 .iter()
                 .filter(|id| {
                     tx.query_row(
-                        "SELECT 1 FROM runs WHERE id = ?1 AND closed_at IS NULL AND status IN ('starting','running')",
+                        "SELECT 1 FROM runs WHERE id = ?1 AND closed_at IS NULL AND status IN ('starting','running') AND task_kind != 'host_job'",
                         [id.as_str()],
                         |_| Ok(()),
                     )
@@ -4347,6 +4359,17 @@ pub(crate) fn has_active_run_in(path: &str) -> Result<bool, String> {
     .iter()
     .any(|r| crate::paths::path_within(&r.isolation_path, path)))
 }
+
+/// 检查主目录本身是否存在正在执行的可写回合（只读 discuss 与隔离工作副本不拦）
+pub(crate) fn has_active_writable_run_in(path: &str) -> Result<bool, String> {
+    Ok(query_runs(
+        &db()?,
+        "WHERE closed_at IS NULL AND status IN ('starting','running') AND permission != 'discuss'",
+        [],
+    )?
+    .iter()
+    .any(|r| crate::paths::same_path(&r.isolation_path, path)))
+}
 // 仅入口允许用旧键查身份，页面之间绝不传 tabId/reuseKey。
 // 侧栏点开对话要先等它（quick-chat-launch.ts）：放后台线程，不和终端输出抢主线程
 #[tauri::command]
@@ -4376,9 +4399,14 @@ pub async fn active_background_runs() -> Result<Vec<RunDto>, String> {
                 }
             }
         }
+        for id in crate::host_jobs::active_blocking_run_ids(None)? {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         for id in ids {
             if let Some(run) = get_run_at(&conn, &id)? {
-                if run.runtime == "headless" {
+                if run.runtime == "headless" || run.runtime == "host_job" {
                     out.push(run);
                 }
             }

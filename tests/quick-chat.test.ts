@@ -9,6 +9,10 @@ import {
   normalizeSpawnReuseKey,
   codexSandboxCoversHome,
   pickQuickChatDefault,
+  pickLatestProjectMainRun,
+  decideProjectMainAction,
+  isProjectMainKeyFor,
+  projectMainReuseKey,
   profileCanAutoStart,
   sessionDisplayTitle,
 } from "../src/quick-chat.ts";
@@ -227,4 +231,199 @@ test("pty_spawn 复用键归一：编程主仓新对话与主仓直接进入不�
     normalizeSpawnReuseKey("lane:/Users/u/ccode/worktrees/Ccode/feat-agy", "/Users/u/Documents/Ccode", roots),
     "lane:/Users/u/ccode/worktrees/Ccode/feat-agy",
   );
+});
+
+test("主对话复用键与最近一段运行记录选择：不依赖 run_list 返回顺序，过滤无 sessionId 与 internal 记录", () => {
+  assert.equal(projectMainReuseKey("C:\\Work\\HER Review\\", true), "project-main:c:/work/her review");
+  assert.equal(isProjectMainKeyFor("project-main:C:\\Work\\HER Review", "c:/work/her review/", true), true);
+  assert.equal(isProjectMainKeyFor("project-chat:research:/work/her:project:1", "/work/her"), false);
+
+  // 故意按升序/乱序传入，同时夹杂更新但未产生 sessionId 的失败启动与 internal 记录
+  const runs = [
+    {
+      reuseKey: "project-main:/proj/her",
+      agent: "claude-code",
+      sessionId: "s-oldest",
+      createdAt: "2026-12-10T08:00:00Z",
+      closedAt: "2026-12-10T09:00:00Z",
+    },
+    {
+      reuseKey: "project-main:/proj/her",
+      agent: "codex",
+      sessionId: "s-newest-valid",
+      createdAt: "2026-12-14T10:00:00Z",
+      closedAt: null,
+    },
+    {
+      reuseKey: "project-main:/proj/her",
+      agent: "claude-code",
+      sessionId: "s-same-second-closed",
+      createdAt: "2026-12-14T10:00:00Z",
+      closedAt: "2026-12-14T10:05:00Z",
+    },
+    {
+      reuseKey: "project-main:/proj/her",
+      agent: "claude-code",
+      sessionId: null,
+      createdAt: "2026-12-15T12:00:00Z",
+      closedAt: "2026-12-15T12:00:01Z",
+    },
+    {
+      reuseKey: "project-main:/proj/her",
+      agent: "claude-code",
+      sessionId: "s-internal",
+      internal: true,
+      createdAt: "2026-12-15T13:00:00Z",
+      closedAt: null,
+    },
+  ];
+  const picked = pickLatestProjectMainRun(runs, "/proj/her");
+  assert.equal(picked?.sessionId, "s-newest-valid");
+});
+
+test("主对话打开/恢复纯判定 decideProjectMainAction：聚焦已开标签、等待扫描、恢复存活会话、区分没找到与读取失败", () => {
+  const projectPath = "/proj/her";
+  const reuseKey = projectMainReuseKey(projectPath);
+  const runs = [{ reuseKey, agent: "claude-code", sessionId: "s-main", createdAt: "2026-12-15T08:00:00Z" }];
+  const aliveSession = session({ agent: "claude-code", sessionId: "s-main", alive: true });
+  const deadSession = session({ agent: "claude-code", sessionId: "s-main", alive: false });
+
+  // 1. 已开同项目主对话标签：直接聚焦，不看后面报错或新建
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [{ tabId: "tab-main", reuseKey }],
+      runs,
+      sessions: [],
+      sessionsScanned: false,
+      readError: "不该走到报错",
+    }),
+    { kind: "focus_tab", tabId: "tab-main" },
+  );
+
+  // 2. 已有待终端页消费的同项目主对话派发：避免懒加载期间重复新建
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      pendingReuseKey: reuseKey,
+      runs,
+      sessions: [],
+      sessionsScanned: false,
+    }),
+    { kind: "pending_launch" },
+  );
+
+  // 3. 读取失败：返回 error，严禁回退为 create_blank
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs: [],
+      sessions: [aliveSession],
+      sessionsScanned: false,
+      readError: "数据库繁忙",
+    }),
+    { kind: "error", reason: "数据库繁忙" },
+  );
+
+  // 4. 冷启动内存 sessions 尚未扫到：先返回 await_sessions
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs,
+      sessions: [],
+      sessionsScanned: false,
+    }),
+    { kind: "await_sessions", runAgent: "claude-code", runSessionId: "s-main" },
+  );
+
+  // 5. 扫描完成后命中 alive 会话 → 恢复该会话
+  const resumed = decideProjectMainAction({
+    projectPath,
+    openTabs: [],
+    runs,
+    sessions: [aliveSession],
+    sessionsScanned: true,
+  });
+  assert.equal(resumed.kind, "resume_session");
+  if (resumed.kind === "resume_session") assert.equal(resumed.session.sessionId, "s-main");
+
+  // 6. 扫描完成后仍无该会话，或会话源文件已删（alive=false）→ 新建空白主对话
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs,
+      sessions: [],
+      sessionsScanned: true,
+    }),
+    { kind: "create_blank" },
+  );
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs,
+      sessions: [deadSession],
+      sessionsScanned: false,
+    }),
+    { kind: "create_blank" },
+  );
+});
+
+test("主对话换模型接续后找回新主会话，新模型启动失败留下的未落盘 failed 空壳记录不覆盖原主会话（T14b）", () => {
+  const projectPath = "/proj/her-relay";
+  const reuseKey = projectMainReuseKey(projectPath);
+  const oldSession = session({ agent: "claude-code", sessionId: "s-old-main", alive: true });
+  const newSession = session({ agent: "codex", sessionId: "s-new-main", alive: true });
+
+  // 1. 接续成功：新旧两条主对话 Run 均在，且两个会话文件都活着 → 严格命中新主会话，旧会话不被误认成主会话
+  const succeededRuns = [
+    { reuseKey, agent: "claude-code", sessionId: "s-old-main", status: "succeeded", createdAt: "2026-12-16T08:00:00Z" },
+    { reuseKey, agent: "codex", sessionId: "s-new-main", status: "running", createdAt: "2026-12-16T09:00:00Z" },
+  ];
+  const afterSuccess = decideProjectMainAction({
+    projectPath,
+    openTabs: [],
+    runs: succeededRuns,
+    sessions: [oldSession, newSession],
+    sessionsScanned: true,
+  });
+  assert.equal(afterSuccess.kind, "resume_session");
+  if (afterSuccess.kind === "resume_session") {
+    assert.equal(afterSuccess.session.agent, "codex");
+    assert.equal(afterSuccess.session.sessionId, "s-new-main");
+  }
+
+  // 若新主会话已被用户手动删除（alive=false），新建空白主对话而非倒退回已被接替的旧会话
+  assert.deepEqual(
+    decideProjectMainAction({
+      projectPath,
+      openTabs: [],
+      runs: succeededRuns,
+      sessions: [oldSession, session({ agent: "codex", sessionId: "s-new-main", alive: false })],
+      sessionsScanned: true,
+    }),
+    { kind: "create_blank" },
+  );
+
+  // 2. 接续启动失败：后端预分配了 session_hint 但 PTY 启动即失败（status="failed"，磁盘无此会话）→ 跳过失败空壳，主指向仍是原会话
+  const failedRelayRuns = [
+    { reuseKey, agent: "claude-code", sessionId: "s-old-main", status: "succeeded", createdAt: "2026-12-16T08:00:00Z" },
+    { reuseKey, agent: "codex", sessionId: "s-unwritten-hint", status: "failed", createdAt: "2026-12-16T09:05:00Z" },
+  ];
+  const afterFailed = decideProjectMainAction({
+    projectPath,
+    openTabs: [],
+    runs: failedRelayRuns,
+    sessions: [oldSession],
+    sessionsScanned: true,
+  });
+  assert.equal(afterFailed.kind, "resume_session");
+  if (afterFailed.kind === "resume_session") {
+    assert.equal(afterFailed.session.agent, "claude-code");
+    assert.equal(afterFailed.session.sessionId, "s-old-main");
+  }
 });

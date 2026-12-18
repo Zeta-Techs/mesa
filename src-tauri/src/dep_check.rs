@@ -251,6 +251,19 @@ fn is_python_stub_candidate(os: HostOs, path: &Path) -> bool {
 /// ——只看文件在不在会拿它去跑 pip，界面只剩一句「安装失败」（2026-10-19 本机实证）。
 /// 所以把 PATH 与候选目录里的同名程序全列出来逐个试跑：一键补齐刚装好的 Python 不在
 /// 已运行 Mesa 的 PATH 上，也要靠候选目录找到。
+/// Mesa 科研核验与技能脚本支持的最低 Python 版本（R05 / M12：Python 3.8+）
+pub(crate) const MIN_SUPPORTED_PYTHON: (u32, u32) = (3, 8);
+
+pub(crate) fn is_supported_python_version(major: u32, minor: u32) -> bool {
+    (major, minor) >= MIN_SUPPORTED_PYTHON
+}
+
+fn parse_python_major_minor(raw: &str) -> Option<(u32, u32)> {
+    let line = last_line(raw)?;
+    let (maj, min) = line.split_once('.')?;
+    Some((maj.trim().parse().ok()?, min.trim().parse().ok()?))
+}
+
 pub(crate) fn usable_python() -> Option<PathBuf> {
     let os = current_os();
     let mut stub_blocked: Option<bool> = None;
@@ -260,7 +273,11 @@ pub(crate) fn usable_python() -> Option<PathBuf> {
         .filter(|p| {
             !is_python_stub_candidate(os, p) || !*stub_blocked.get_or_insert_with(clt_missing)
         })
-        .find(|p| run_python(p, "import sys").is_some());
+        .find(|p| {
+            run_python(p, "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")
+                .and_then(|out| parse_python_major_minor(&out))
+                .is_some_and(|(maj, min)| is_supported_python_version(maj, min))
+        });
     if let Ok(mut cached) = AGENT_PYTHON.lock() {
         *cached = Some(found.clone());
     }
@@ -1376,6 +1393,15 @@ mod tests {
         // 前端按 agent-update-output-dep-git / agent-update-done-dep-node 订阅
         assert_eq!(dep_key("git"), "dep-git");
         assert_eq!(dep_key("node"), "dep-node");
+    }
+
+    #[test]
+    fn supported_python_version_requires_3_8_or_newer() {
+        assert!(!is_supported_python_version(2, 7));
+        assert!(!is_supported_python_version(3, 7));
+        assert!(is_supported_python_version(3, 8));
+        assert!(is_supported_python_version(3, 9));
+        assert!(is_supported_python_version(3, 12));
     }
 
     /// 本机冒烟（unix CI 上 git/node 至少其一如在 PATH 即被探到）：探测必须返回合法形状。

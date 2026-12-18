@@ -6,6 +6,7 @@ import { makeTextAnnotation, useChatAnnotationsStore } from "../chat-annotations
 import { IS_MAC } from "../hotkeys";
 import { createImeLock } from "../ime-guard";
 import { FLOAT_BTN, FLOAT_BTN_PRIMARY } from "./SelectionFloatBar";
+import ParagraphReviewEntryButton from "./ParagraphReviewEntryButton";
 
 /** 浮动条里的键盘键帽提示（如 `C`、`⌘L`） */
 export function FloatKeycap({ children }: { children: string }) {
@@ -171,6 +172,7 @@ export function MonacoSelectionCommentFloat({
   annotationScope,
   onQuote,
   onHint,
+  onParagraphReview,
 }: {
   editor: monaco.editor.IStandaloneCodeEditor | null;
   hostEl: HTMLDivElement | null;
@@ -180,6 +182,7 @@ export function MonacoSelectionCommentFloat({
   annotationScope: string | null;
   onQuote?: (text: string, fileName: string, meta: { line: number; endLine: number }) => void;
   onHint?: (msg: string) => void;
+  onParagraphReview?: (text: string, meta: { line: number; endLine: number }) => void;
 }) {
   const [picked, setPicked] = useState<MonacoPicked | null>(null);
   const [commenting, setCommenting] = useState(false);
@@ -191,7 +194,7 @@ export function MonacoSelectionCommentFloat({
   onQuoteRef.current = onQuote;
 
   useEffect(() => {
-    if (!visible || !editor || !hostEl || (!annotationScope && !onQuote)) {
+    if (!visible || !editor || !hostEl || (!annotationScope && !onQuote && !onParagraphReview)) {
       setPicked(null);
       setCommenting(false);
       return;
@@ -209,7 +212,7 @@ export function MonacoSelectionCommentFloat({
       if (pos.top < 0 || pos.top > rect.height) return null;
       const rawX = rect.left + pos.left;
       const rawY = rect.top + pos.top + pos.height + 6;
-      const barW = commentingRef.current ? 330 : 185;
+      const barW = commentingRef.current ? 330 : onParagraphReview ? 285 : 185;
       const x = Math.max(8, Math.min(rawX - 40, window.innerWidth - barW - 8));
       const y = rawY + 40 > window.innerHeight ? Math.max(8, rect.top + pos.top - 40) : rawY;
       return {
@@ -273,7 +276,7 @@ export function MonacoSelectionCommentFloat({
       window.removeEventListener("pointercancel", onPointerUp, true);
       hostEl.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [visible, editor, hostEl, fileName, annotationScope, onQuote]);
+  }, [visible, editor, hostEl, fileName, annotationScope, onQuote, onParagraphReview]);
 
   if (!visible || !picked) return null;
 
@@ -342,6 +345,10 @@ export function MonacoSelectionCommentFloat({
               <FloatKeycap>{IS_MAC ? "⌘L" : "Ctrl+L"}</FloatKeycap>
             </button>
           )}
+          {onParagraphReview && <ParagraphReviewEntryButton text={picked.text} onFeedback={(text) => {
+            onParagraphReview(text, { line: picked.startLine, endLine: picked.endLine });
+            setPicked(null);
+          }} />}
         </>
       )}
     </div>

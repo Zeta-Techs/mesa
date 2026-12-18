@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkBatchNote, checkChipText, checkConsultSeed, checkNoted, checkReviewNote, checkLocation, checkQuoteLine, countChecks, groupChecks, type CheckItem } from "../src/research-checks.ts";
+import { checkBatchNote, checkChipText, checkConsultSeed, checkNoted, checkReviewNote, checkLocation, checkQuoteLine, checkSourceLabel, countChecks, groupChecks, isTrustedMachineCheck, type CheckItem } from "../src/research-checks.ts";
 
 const mk = (id: string, status: CheckItem["status"], extra: Partial<CheckItem> = {}): CheckItem => ({
   id,
@@ -79,4 +79,23 @@ test("全部加进意见：只带拦下和待你判断，开头一句要 AI 逐�
   const fig1Note = checkReviewNote(fig1);
   assert.ok(checkNoted(fig1Note, fig1));
   assert.ok(!checkNoted(fig1Note, fig2));
+});
+
+test("R05：工作区核验项统一标为 AI 自查，即使伪造 checker=mesa 也不得冒充可信机器核对", () => {
+  assert.equal(isTrustedMachineCheck(mk("m1", "blocked", { checker: "mesa" })), true);
+  assert.equal(checkSourceLabel(mk("m1", "blocked", { checker: "mesa" })), "Mesa 核对");
+
+  const spoofed = mk("s1", "needs_human", { checker: "mesa", trustLevel: "ai_self_check" });
+  assert.equal(isTrustedMachineCheck(spoofed), false);
+  assert.equal(checkSourceLabel(spoofed), "AI 自查");
+
+  const scriptItem = mk("sc1", "needs_human", { checker: "script:cite_check", trustLevel: "ai_self_check" });
+  assert.equal(isTrustedMachineCheck(scriptItem), false);
+  assert.equal(checkSourceLabel(scriptItem), "AI 自查（核验脚本）");
+
+  const packItem = mk("pk1", "blocked", { checker: "pack:qc", trustLevel: "ai_self_check" });
+  assert.equal(checkSourceLabel(packItem), "AI 自查（任务包脚本）");
+
+  const agentItem = mk("ag1", "needs_human", { checker: "agent:codex", trustLevel: "ai_self_check" });
+  assert.equal(checkSourceLabel(agentItem), "AI 自查");
 });

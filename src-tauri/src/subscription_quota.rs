@@ -1040,6 +1040,11 @@ pub(crate) fn cached_quota_exhaustion_reason(
     agent_id: &str,
     profile_id: Option<&str>,
 ) -> Option<String> {
+    cached_quota_readiness(agent_id, profile_id).flatten()
+}
+
+/// 有近期额度窗口时返回观测结果，空缓存或缺少有效窗口时返回 None。
+pub(crate) fn cached_quota_readiness(agent_id: &str, profile_id: Option<&str>) -> Option<Option<String>> {
     let now = now_ms();
     let pid = profile_id.map(str::trim).filter(|s| !s.is_empty());
     let map = quota_cache().lock().ok()?;
@@ -1059,21 +1064,21 @@ pub(crate) fn cached_quota_exhaustion_reason(
             entry.dto.gateway_id == format!("official:{agent_id}")
         }
     })?;
-    let win = matched
-        .dto
-        .windows
-        .iter()
-        .find(|w| w.used_percent >= 99.5 && w.resets_at.is_none_or(|t| t > now))?;
+    let mut windows = matched.dto.windows.iter().filter(|w| w.resets_at.is_none_or(|t| t > now)).peekable();
+    windows.peek()?;
+    let Some(win) = windows.find(|w| w.used_percent >= 99.5) else {
+        return Some(None);
+    };
     let win_label = match win.window.as_str() {
         WINDOW_FIVE_HOUR => "5小时",
         WINDOW_WEEKLY => "本周",
         WINDOW_MONTHLY => "本月",
         _ => "",
     };
-    Some(format!(
+    Some(Some(format!(
         "「{}」{}额度已满({:.0}%)",
         matched.dto.gateway_name, win_label, win.used_percent
-    ))
+    )))
 }
 
 fn cache_get_stale(gateway_id: &str) -> Option<PlanQuotaDto> {

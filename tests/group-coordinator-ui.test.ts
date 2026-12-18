@@ -12,7 +12,6 @@ const bundle = await build({
       export {
         AppliedSettingsCard,
         RememberBundleCard,
-        GroupLiveActivityStrip,
         MemberVoicesBlock,
       } from './src/components/GroupCoordinatorCards';
     `,
@@ -218,110 +217,6 @@ test("RememberBundleCard merges multiple rules into one card, saves checked ones
   );
 });
 
-test("GroupLiveActivityStrip renders live working, handoff review, and direct kickoff actions in stream", async () => {
-  await withDom(async () => null, async ({ doc, rootEl, mod }) => {
-    const { createElement, act, createRoot, GroupLiveActivityStrip } = mod;
-    const root = createRoot(rootEl);
-    const reviewed: string[] = [];
-    const kickedOff: string[] = [];
-
-    const overview = {
-      projectRoot: "/proj/demo",
-      members: [
-        {
-          id: "step:lit-search",
-          stepIndex: 0,
-          stepN: 1,
-          name: "文献检索与筛选",
-          shortName: "检索",
-          avatar: "检",
-          workspaceName: "lit-search",
-          workspaceId: "ws-1",
-          stepKind: "search",
-          kindGroup: "lit",
-          state: "review",
-          stateLabel: "待评审",
-          saved: false,
-          archived: false,
-          checksPassed: 6,
-          checksBlocked: 0,
-          checksNeedsHuman: 0,
-          helpOpen: 0,
-          humanDone: 0,
-          humanTotal: 0,
-          expectedArtifacts: [],
-          hasUncommitted: false,
-          ahead: 2,
-          handbackSummary: {
-            did: "完成初筛并纳入 48 篇硼化物文献",
-            needsDecision: "",
-            downstreamImpact: "",
-            reviewOnDesktop: true,
-          },
-        },
-        {
-          id: "step:lit-notes",
-          stepIndex: 1,
-          stepN: 2,
-          name: "文献精读与笔记",
-          shortName: "精读",
-          avatar: "精",
-          workspaceName: "lit-notes",
-          stepKind: "notes",
-          kindGroup: "lit",
-          state: "idle",
-          stateLabel: "待开始",
-          saved: false,
-          archived: false,
-          checksPassed: 0,
-          checksBlocked: 0,
-          checksNeedsHuman: 0,
-          helpOpen: 0,
-          humanDone: 0,
-          humanTotal: 0,
-          expectedArtifacts: [],
-          hasUncommitted: false,
-          ahead: 0,
-          inboxPendingCount: 2,
-        },
-      ],
-      activeThreads: [],
-    };
-
-    await act(async () => {
-      root.render(
-        createElement(GroupLiveActivityStrip, {
-          overview,
-          launchingStepIndex: null,
-          onOpenStep: () => {},
-          onReviewStep: (m: any) => reviewed.push(m.shortName),
-          onKickoffStep: (m: any) => kickedOff.push(m.shortName),
-          onOpenThread: () => {},
-        }),
-      );
-    });
-
-    const text = doc.body.textContent ?? "";
-    assert.ok(text.includes("团队实况与交接"));
-    assert.ok(text.includes("已交差"));
-    assert.ok(text.includes("下一棒：精读"));
-    assert.ok(text.includes("完成初筛并纳入 48 篇硼化物文献"));
-
-    const reviewBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("审阅并交棒「精读」"),
-    )!;
-    await act(async () => reviewBtn.click());
-    assert.deepEqual(reviewed, ["检索"]);
-
-    const kickoffBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("直接开工"),
-    )!;
-    await act(async () => kickoffBtn.click());
-    assert.deepEqual(kickedOff, ["精读"]);
-
-    await act(async () => root.unmount());
-  });
-});
 
 test("MemberVoicesBlock renders expert real bubbles with open-owner and direct-kickoff actions", async () => {
   await withDom(async () => null, async ({ doc, rootEl, mod }) => {

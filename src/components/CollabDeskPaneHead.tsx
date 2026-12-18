@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   Crown,
   GitBranch,
@@ -62,6 +63,7 @@ export default function CollabDeskPaneHead({
   pendingDelivery,
   pendingQuestion = null,
   onSelectTab,
+  onSwapPane,
   onRenameAlias,
   onToggleCommand,
   onToggleZoom,
@@ -105,6 +107,7 @@ export default function CollabDeskPaneHead({
   pendingDelivery: DeskPendingDelivery | null;
   pendingQuestion?: DeskPendingQuestion | null;
   onSelectTab: (nextTabId: string) => void;
+  onSwapPane?: () => void;
   onRenameAlias: (nextAlias: string) => void;
   onToggleCommand: () => void;
   onToggleZoom?: () => void;
@@ -312,6 +315,20 @@ export default function CollabDeskPaneHead({
           </span>
         ) : null}
 
+        {busy && onInterruptPane && (
+          <button
+            type="button"
+            data-desk-stop-pane={tabId}
+            onClick={onInterruptPane}
+            title="只停止本栏当前任务（不影响其他成员，不结束协作）"
+            aria-label={`停止 ${alias} 栏当前任务`}
+            className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-warn-bd/65 bg-warn-bg/40 px-1.5 text-micro font-medium text-warn-text transition-colors hover:bg-warn-bg/70"
+          >
+            <Square size={8.5} strokeWidth={2.2} aria-hidden="true" />
+            <span>停止任务</span>
+          </button>
+        )}
+
         {/* 手动转给同伴（轻量小图标，仅作自动指挥之外的备用捷径） */}
         {peers.length > 0 && (
           <div className="relative shrink-0">
@@ -367,6 +384,19 @@ export default function CollabDeskPaneHead({
           </div>
         )}
 
+        {onSwapPane && peers.length > 0 && (
+          <button
+            type="button"
+            data-desk-swap-pane={tabId}
+            onClick={onSwapPane}
+            title="与相邻栏调换显示位置（不改变成员、权限或审批归属）"
+            aria-label={`调换 ${alias} 栏位置`}
+            className="flex size-5 shrink-0 items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <ArrowLeftRight size={11} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        )}
+
         {onToggleZoom && (
           <button
             type="button"
@@ -389,9 +419,10 @@ export default function CollabDeskPaneHead({
 
         <button
           type="button"
+          data-desk-remove-member={tabId}
           onClick={onClosePane}
-          title="从协作桌收起这一栏（对话本身保留在侧栏）"
-          aria-label={`收起 ${alias} 栏`}
+          title="从协作桌移出此对话（对话本身保留在侧栏继续运行）"
+          aria-label={`从协作桌移出 ${alias}`}
           className="flex size-5 shrink-0 items-center justify-center rounded-sm text-xs text-l4 hover:bg-hover hover:text-l1"
         >
           <X size={12} strokeWidth={1.8} aria-hidden="true" />

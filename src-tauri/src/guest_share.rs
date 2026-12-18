@@ -36,13 +36,27 @@ pub struct GuestCommentRecord {
     pub ref_title: Option<String>,
     pub body: String,
     pub created_at: String,
-    /// "pending" | "applied" | "dismissed"
+    /// "pending" | "applied" | "replied" | "deferred" | "dismissed"
     #[serde(default = "default_comment_status")]
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version: Option<String>,
 }
 
 fn default_comment_status() -> String {
     "pending".to_string()
+}
+
+fn default_update_mode() -> String {
+    "pinned".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PinnedFileSnapshot {
+    text: String,
+    truncated: bool,
+    sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +71,15 @@ struct GuestShareRecord {
     expires_at: String,
     #[serde(default = "default_true")]
     allow_comments: bool,
+    #[serde(default)]
+    scoped_files: Vec<String>,
+    /// "pinned"（默认固定版本）| "live"（持续更新）
+    #[serde(default = "default_update_mode")]
+    update_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version_tag: Option<String>,
+    #[serde(default)]
+    pinned_snapshots: HashMap<String, PinnedFileSnapshot>,
     #[serde(default)]
     comments: Vec<GuestCommentRecord>,
 }
@@ -81,8 +104,30 @@ pub struct GuestShareDto {
     pub expires_at: String,
     pub expired: bool,
     pub allow_comments: bool,
+    pub scoped_files: Vec<String>,
+    pub update_mode: String,
+    pub version_tag: Option<String>,
     pub pending_comments: usize,
     pub comments: Vec<GuestCommentRecord>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestOutboundFilePreviewDto {
+    pub path: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestOutboundPreviewDto {
+    pub available_files: Vec<String>,
+    pub scope_mode: String,
+    pub update_mode: String,
+    pub version_tag: Option<String>,
+    pub overview: serde_json::Value,
+    pub file_previews: Vec<GuestOutboundFilePreviewDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,9 +197,102 @@ fn to_dto(rec: &GuestShareRecord) -> GuestShareDto {
         expires_at: rec.expires_at.clone(),
         expired: is_expired_at(&rec.expires_at, now),
         allow_comments: rec.allow_comments,
+        scoped_files: rec.scoped_files.clone(),
+        update_mode: rec.update_mode.clone(),
+        version_tag: rec.version_tag.clone(),
         pending_comments,
         comments: rec.comments.clone(),
     }
+}
+
+fn list_safe_shareable_files(project_path: &str) -> Vec<String> {
+    crate::assistant_state::list_files(project_path, None, None, 120)
+        .map(|res| {
+            res.entries
+                .into_iter()
+                .map(|e| e.path)
+                .filter(|rel| {
+                    crate::mobile_workbench::resolve_safe_project_file(project_path, rel).is_ok()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn read_redacted_project_text(
+    project_path: &str,
+    rel_path: &str,
+) -> Result<PinnedFileSnapshot, (u16, String)> {
+    let target = crate::mobile_workbench::resolve_safe_project_file(project_path, rel_path)
+        .map_err(|e| (403, e))?;
+    let mut f = fs::File::open(&target).map_err(|_| (404, "文件不存在或无法读取".into()))?;
+    let mut buf = Vec::new();
+    let _ = f
+        .by_ref()
+        .take((MAX_FILE_READ_BYTES + 1) as u64)
+        .read_to_end(&mut buf);
+    let truncated = buf.len() > MAX_FILE_READ_BYTES;
+    if truncated {
+        buf.truncate(MAX_FILE_READ_BYTES);
+    }
+    if buf.iter().take(4096).any(|&b| b == 0) {
+        return Err((
+            415,
+            "该文件为二进制内容，只读围观页暂仅支持文本与 Markdown 预览".into(),
+        ));
+    }
+    let raw = String::from_utf8_lossy(&buf);
+    let text = crate::sessions::redact_sensitive_text(&raw);
+    let sha256 = crate::mobile_workbench::sha256_hex(&text);
+    Ok(PinnedFileSnapshot {
+        text,
+        truncated,
+        sha256,
+    })
+}
+
+fn prepare_scoped_snapshots(
+    project_path: &str,
+    raw_scoped: &[String],
+    raw_mode: Option<&str>,
+) -> Result<(Vec<String>, String, Option<String>, HashMap<String, PinnedFileSnapshot>), String> {
+    let update_mode = match raw_mode.unwrap_or("pinned") {
+        "live" => "live".to_string(),
+        _ => "pinned".to_string(),
+    };
+    let mut scoped_files: Vec<String> = Vec::new();
+    for item in raw_scoped {
+        let clean = item.trim().replace('\\', "/");
+        let clean = clean.strip_prefix("./").unwrap_or(&clean).to_string();
+        if clean.is_empty() || scoped_files.contains(&clean) {
+            continue;
+        }
+        crate::mobile_workbench::resolve_safe_project_file(project_path, &clean)?;
+        scoped_files.push(clean);
+    }
+    let mut snapshots = HashMap::new();
+    let mut combined_hash_input = String::new();
+    for rel in &scoped_files {
+        let snap = read_redacted_project_text(project_path, rel).map_err(|(_, msg)| msg)?;
+        combined_hash_input.push_str(rel);
+        combined_hash_input.push(':');
+        combined_hash_input.push_str(&snap.sha256);
+        combined_hash_input.push('\n');
+        if update_mode == "pinned" {
+            snapshots.insert(rel.clone(), snap);
+        }
+    }
+    let version_tag = if !combined_hash_input.is_empty() {
+        Some(
+            crate::mobile_workbench::sha256_hex(&combined_hash_input)
+                .chars()
+                .take(12)
+                .collect(),
+        )
+    } else {
+        None
+    };
+    Ok((scoped_files, update_mode, version_tag, snapshots))
 }
 
 fn find_valid_share_by_token(token: &str) -> Result<GuestShareRecord, (u16, String)> {
@@ -212,9 +350,38 @@ fn step_status_meta(state: &str, saved: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// HTTP `GET /api/guest/overview`：仅返回当前链接绑定的单个项目的脱敏只读进度、安全文件列表与批注
-pub(crate) fn api_overview(token: &str) -> Result<serde_json::Value, (u16, String)> {
-    let rec = find_valid_share_by_token(token)?;
+fn render_share_overview_for_record(
+    rec: &GuestShareRecord,
+) -> Result<serde_json::Value, (u16, String)> {
+    let is_scoped = !rec.scoped_files.is_empty();
+    if is_scoped {
+        let mode_label = if rec.update_mode == "live" {
+            "持续更新"
+        } else {
+            "固定版本"
+        };
+        let summary_text = format!(
+            "受限只读评阅（仅限所选 {} 份文本 · {}）",
+            rec.scoped_files.len(),
+            mode_label
+        );
+        return Ok(serde_json::json!({
+            "ok": true,
+            "label": rec.label,
+            "projectName": crate::sessions::redact_sensitive_text(&rec.project_name),
+            "expiresAt": rec.expires_at,
+            "scopeMode": "scoped",
+            "updateMode": rec.update_mode,
+            "versionTag": rec.version_tag,
+            "summary": summary_text,
+            "steps": [],
+            "files": rec.scoped_files,
+            "recentQa": [],
+            "allowComments": rec.allow_comments,
+            "comments": rec.comments,
+        }));
+    }
+
     let ov = crate::assistant_state::project_overview(&rec.project_path)
         .map_err(|e| (500, format!("读取项目概况失败: {e}")))?;
 
@@ -240,17 +407,7 @@ pub(crate) fn api_overview(token: &str) -> Result<serde_json::Value, (u16, Strin
         })
         .collect();
 
-    let files: Vec<String> = crate::assistant_state::list_files(&rec.project_path, None, None, 120)
-        .map(|res| {
-            res.entries
-                .into_iter()
-                .map(|e| e.path)
-                .filter(|rel| {
-                    crate::mobile_workbench::resolve_safe_project_file(&rec.project_path, rel).is_ok()
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let files = list_safe_shareable_files(&rec.project_path);
 
     let recent_qa: Vec<serde_json::Value> =
         crate::project_assistant::assistant_log_read_sync(&rec.project_path)
@@ -286,6 +443,9 @@ pub(crate) fn api_overview(token: &str) -> Result<serde_json::Value, (u16, Strin
         "label": rec.label,
         "projectName": crate::sessions::redact_sensitive_text(&ov.name),
         "expiresAt": rec.expires_at,
+        "scopeMode": "project",
+        "updateMode": rec.update_mode,
+        "versionTag": rec.version_tag,
         "summary": summary_text,
         "steps": steps,
         "files": files,
@@ -295,32 +455,46 @@ pub(crate) fn api_overview(token: &str) -> Result<serde_json::Value, (u16, Strin
     }))
 }
 
-/// HTTP `GET /api/guest/file?path=...`：严格只读绑定项目内的非敏感文本文件并做全量脱敏
-pub(crate) fn api_read_file(token: &str, rel_path: &str) -> Result<serde_json::Value, (u16, String)> {
-    let rec = find_valid_share_by_token(token)?;
-    let target = crate::mobile_workbench::resolve_safe_project_file(&rec.project_path, rel_path)
-        .map_err(|e| (403, e))?;
-    let mut f = fs::File::open(&target).map_err(|_| (404, "文件不存在或无法读取".into()))?;
-    let mut buf = Vec::new();
-    let _ = f
-        .by_ref()
-        .take((MAX_FILE_READ_BYTES + 1) as u64)
-        .read_to_end(&mut buf);
-    let truncated = buf.len() > MAX_FILE_READ_BYTES;
-    if truncated {
-        buf.truncate(MAX_FILE_READ_BYTES);
+fn render_share_file_for_record(
+    rec: &GuestShareRecord,
+    rel_path: &str,
+) -> Result<serde_json::Value, (u16, String)> {
+    let clean = rel_path.trim().replace('\\', "/");
+    let clean = clean.strip_prefix("./").unwrap_or(&clean);
+    if !rec.scoped_files.is_empty() && !rec.scoped_files.iter().any(|p| p == clean) {
+        return Err((403, "该文件不在作者授权分享范围内".into()));
     }
-    if buf.iter().take(4096).any(|&b| b == 0) {
-        return Err((415, "该文件为二进制内容，只读围观页暂仅支持文本与 Markdown 预览".into()));
+    if rec.update_mode == "pinned" {
+        if let Some(snap) = rec.pinned_snapshots.get(clean) {
+            return Ok(serde_json::json!({
+                "ok": true,
+                "path": clean,
+                "text": snap.text,
+                "truncated": snap.truncated,
+                "versionTag": rec.version_tag,
+            }));
+        }
     }
-    let raw = String::from_utf8_lossy(&buf);
-    let text = crate::sessions::redact_sensitive_text(&raw);
+    let snap = read_redacted_project_text(&rec.project_path, clean)?;
     Ok(serde_json::json!({
         "ok": true,
-        "path": rel_path,
-        "text": text,
-        "truncated": truncated,
+        "path": clean,
+        "text": snap.text,
+        "truncated": snap.truncated,
+        "versionTag": rec.version_tag,
     }))
+}
+
+/// HTTP `GET /api/guest/overview`：仅返回当前链接绑定的单个项目或所选文本的脱敏只读视图
+pub(crate) fn api_overview(token: &str) -> Result<serde_json::Value, (u16, String)> {
+    let rec = find_valid_share_by_token(token)?;
+    render_share_overview_for_record(&rec)
+}
+
+/// HTTP `GET /api/guest/file?path=...`：严格只读获准范围内的非敏感文本文件（固定版本直接读冻结快照）
+pub(crate) fn api_read_file(token: &str, rel_path: &str) -> Result<serde_json::Value, (u16, String)> {
+    let rec = find_valid_share_by_token(token)?;
+    render_share_file_for_record(&rec, rel_path)
 }
 
 /// HTTP `POST /api/guest/comment`：收集导师/同门批注进待审队列（绝不自动执行）
@@ -376,6 +550,7 @@ pub(crate) fn api_add_comment(
         body: clean_body,
         created_at: chrono::Local::now().to_rfc3339(),
         status: "pending".into(),
+        source_version: rec.version_tag.clone(),
     };
     let comment_out = comment.clone();
 
@@ -431,16 +606,104 @@ pub async fn guest_share_list(
 }
 
 #[tauri::command]
+pub async fn guest_share_preview_outbound(
+    project_path: String,
+    scoped_files: Option<Vec<String>>,
+    update_mode: Option<String>,
+) -> Result<GuestOutboundPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let proj = crate::mobile_workbench::verify_registered_project(&project_path)?;
+        preview_outbound_for_project(
+            &proj.path,
+            &proj.name,
+            scoped_files.as_deref().unwrap_or(&[]),
+            update_mode.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn preview_outbound_for_project(
+    project_path: &str,
+    project_name: &str,
+    raw_scoped: &[String],
+    raw_mode: Option<&str>,
+) -> Result<GuestOutboundPreviewDto, String> {
+    let available_files = list_safe_shareable_files(project_path);
+    let (scoped_files, update_mode, version_tag, pinned_snapshots) =
+        prepare_scoped_snapshots(project_path, raw_scoped, raw_mode)?;
+    let scope_mode = if scoped_files.is_empty() {
+        "project".to_string()
+    } else {
+        "scoped".to_string()
+    };
+    let transient = GuestShareRecord {
+        id: "preview".into(),
+        label: format!("{project_name} 只读预览"),
+        project_path: project_path.to_string(),
+        project_name: project_name.to_string(),
+        token_hash: String::new(),
+        created_at: chrono::Local::now().to_rfc3339(),
+        expires_at: (chrono::Local::now() + chrono::Duration::hours(72)).to_rfc3339(),
+        allow_comments: true,
+        scoped_files: scoped_files.clone(),
+        update_mode: update_mode.clone(),
+        version_tag: version_tag.clone(),
+        pinned_snapshots,
+        comments: Vec::new(),
+    };
+    let overview = render_share_overview_for_record(&transient).map_err(|(_, msg)| msg)?;
+    let preview_targets: Vec<String> = if !scoped_files.is_empty() {
+        scoped_files
+    } else {
+        available_files.iter().take(2).cloned().collect()
+    };
+    let mut file_previews = Vec::new();
+    for rel in preview_targets {
+        if let Ok(val) = render_share_file_for_record(&transient, &rel) {
+            file_previews.push(GuestOutboundFilePreviewDto {
+                path: rel,
+                text: val
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                truncated: val
+                    .get("truncated")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            });
+        }
+    }
+    Ok(GuestOutboundPreviewDto {
+        available_files,
+        scope_mode,
+        update_mode,
+        version_tag,
+        overview,
+        file_previews,
+    })
+}
+
+#[tauri::command]
 pub async fn guest_share_create(
     app: tauri::AppHandle,
     project_path: String,
     label: String,
     ttl_hours: Option<u32>,
     allow_comments: Option<bool>,
+    scoped_files: Option<Vec<String>>,
+    update_mode: Option<String>,
 ) -> Result<GuestShareCreatedDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let proj = crate::mobile_workbench::verify_registered_project(&project_path)?;
         let ttl = clamp_ttl_hours(ttl_hours.unwrap_or(72));
+        let (clean_scoped, clean_mode, version_tag, pinned_snapshots) = prepare_scoped_snapshots(
+            &proj.path,
+            scoped_files.as_deref().unwrap_or(&[]),
+            update_mode.as_deref(),
+        )?;
         let clean_label: String = label
             .trim()
             .chars()
@@ -465,6 +728,10 @@ pub async fn guest_share_create(
             created_at: now_local.to_rfc3339(),
             expires_at: expires.to_rfc3339(),
             allow_comments: allow_comments.unwrap_or(true),
+            scoped_files: clean_scoped,
+            update_mode: clean_mode,
+            version_tag,
+            pinned_snapshots,
             comments: Vec::new(),
         };
 
@@ -533,7 +800,10 @@ pub async fn guest_share_mark_comment(
     status: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !matches!(status.as_str(), "pending" | "applied" | "dismissed") {
+        if !matches!(
+            status.as_str(),
+            "pending" | "applied" | "replied" | "deferred" | "dismissed"
+        ) {
             return Err("不支持的批注状态".into());
         }
         with_store_mut(|store| {
@@ -578,5 +848,85 @@ mod tests {
             assert!(check_comment_rate_limit(&id).is_ok());
         }
         assert!(check_comment_rate_limit(&id).is_err());
+    }
+
+    #[test]
+    fn r37_v37a_v37b_scoped_pinned_preview_matches_outbound_and_expiry_revocation_block_reads() {
+        let root = std::env::temp_dir().join(format!("ccode-guest-r37-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("manuscript")).unwrap();
+        fs::create_dir_all(root.join("notes")).unwrap();
+        fs::write(
+            root.join("manuscript/sec2.md"),
+            "# 第二节\nPt/C 过电位 28 mV，内嵌密钥 sk-ant-api03-1234567890abcdefghijklmnop\n",
+        )
+        .unwrap();
+        fs::write(root.join("notes/private.md"), "未获准私密草稿笔记").unwrap();
+        let proj_path = root.to_string_lossy().into_owned();
+
+        // 1) 选择单份可分享文本：出站预览与对方真实所见逐字一致，密钥已脱敏，未选文件 403 拒读
+        let preview = preview_outbound_for_project(
+            &proj_path,
+            "电催化综述",
+            &["manuscript/sec2.md".into()],
+            Some("pinned"),
+        )
+        .unwrap();
+        assert_eq!(preview.scope_mode, "scoped");
+        assert_eq!(preview.update_mode, "pinned");
+        assert_eq!(preview.file_previews.len(), 1);
+        assert!(!preview.file_previews[0].text.contains("sk-ant-api03"));
+
+        let (scoped, mode, ver, snaps) = prepare_scoped_snapshots(
+            &proj_path,
+            &["manuscript/sec2.md".into()],
+            Some("pinned"),
+        )
+        .unwrap();
+        let mut rec = GuestShareRecord {
+            id: "sh-1".into(),
+            label: "给张老师看第二节".into(),
+            project_path: proj_path.clone(),
+            project_name: "电催化综述".into(),
+            token_hash: "hash".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            expires_at: (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339(),
+            allow_comments: true,
+            scoped_files: scoped,
+            update_mode: mode,
+            version_tag: ver,
+            pinned_snapshots: snaps,
+            comments: Vec::new(),
+        };
+
+        let guest_ov = render_share_overview_for_record(&rec).unwrap();
+        assert_eq!(guest_ov["files"], serde_json::json!(["manuscript/sec2.md"]));
+        assert_eq!(guest_ov["recentQa"], serde_json::json!([]));
+        let guest_file = render_share_file_for_record(&rec, "manuscript/sec2.md").unwrap();
+        assert_eq!(
+            guest_file["text"].as_str().unwrap(),
+            preview.file_previews[0].text,
+            "预览即对方所见"
+        );
+        assert_eq!(
+            render_share_file_for_record(&rec, "notes/private.md").unwrap_err().0,
+            403,
+            "未授权文件在服务端硬性 403 拦截"
+        );
+
+        // 2) 默认固定版本（pinned）下作者后续修改原稿，不会在未重新分享前泄露新草稿
+        fs::write(root.join("manuscript/sec2.md"), "# 第二节（作者未定稿新草稿）").unwrap();
+        let still_pinned = render_share_file_for_record(&rec, "manuscript/sec2.md").unwrap();
+        assert!(still_pinned["text"].as_str().unwrap().contains("28 mV"));
+        assert!(!still_pinned["text"].as_str().unwrap().contains("未定稿新草稿"));
+
+        // 3) 过期或撤销后均不可再读（V37B）
+        let now = chrono::Utc::now();
+        rec.expires_at = (now - chrono::Duration::seconds(1)).to_rfc3339();
+        assert!(is_expired_at(&rec.expires_at, now));
+        let mut store = StoredGuestShares { shares: vec![rec.clone()] };
+        store.shares.retain(|s| s.id != "sh-1");
+        assert!(store.shares.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

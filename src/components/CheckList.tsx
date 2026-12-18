@@ -6,6 +6,7 @@ import {
   checkQuoteLine,
   checkSourceLabel,
   groupChecks,
+  isTrustedMachineCheck,
   type CheckItem,
   type CheckStatus,
   type ChecksDto,
@@ -126,7 +127,7 @@ export default function CheckList({
                               <span className="font-mono">{where}</span>
                             ))}
                           {where && <span aria-hidden="true">·</span>}
-                          <span title={item.checker === "mesa" ? "Mesa 自己按文件数出来的，不经 AI" : undefined}>
+                          <span title={isTrustedMachineCheck(item) ? "Mesa 自己按文件数出来的，不经 AI" : "来自 AI 可写工作区的自查记录，仅作参考与拦截提醒，不作为可信通过凭证"}>
                             {checkSourceLabel(item)}
                           </span>
                         </p>
@@ -149,7 +150,7 @@ export default function CheckList({
                       {item.status !== "passed" && (onAddNote || onConsult) && (
                         <div className="flex shrink-0 items-start gap-1 pt-px">
                           {/* Mesa 核对的是数得清的事，不必请几家研讨 */}
-                          {onConsult && item.status === "needs_human" && item.checker !== "mesa" && (
+                          {onConsult && item.status === "needs_human" && !isTrustedMachineCheck(item) && (
                             <button
                               type="button"
                               onClick={() => onConsult(item)}

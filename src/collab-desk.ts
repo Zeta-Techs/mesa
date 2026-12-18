@@ -6,6 +6,7 @@
 
 import type { ChatMessageDto, Profile } from "./types.ts";
 import { PEER_ARRIVAL_BLOCK_RE } from "./project-peer-coord.ts";
+import { formatCostAccountingBreakdown, type CostAccountingSummaryDto } from "./cost-accounting.ts";
 
 export const MAX_DESK_PANES = 4;
 export const DEFAULT_DESK_MAX_ROUNDS = 20;
@@ -13,8 +14,18 @@ export const UNLIMITED_DESK_ROUNDS = 999;
 export const DESK_ROUND_CAP_PRESETS = [20, 50, UNLIMITED_DESK_ROUNDS] as const;
 /** 单桌累计 API 花费上限快捷档（0 表示不限，其余为美元） */
 export const DESK_BUDGET_USD_PRESETS = [0, 2, 5, 10] as const;
-/** 目标栏静默超过该时长无新正文/思考/工具进展时亮出急救条（90 秒） */
+/** 默认思考档静默卡死预警基线（90 秒；高思考档通过 deskStallWarnMsForEffort 按档放大） */
 export const DESK_STALL_WARN_MS = 90_000;
+
+/** 按思考档位计算协作桌静默预警阈值，避免 high/xhigh/max 深度思考在 90 秒被误报卡死 */
+export function deskStallWarnMsForEffort(effort?: string | null): number {
+  const norm = (effort ?? "").trim().toLowerCase();
+  if (norm === "max" || norm === "ultra") return 600_000;
+  if (norm === "xhigh" || norm === "extra" || norm === "extra_high") return 480_000;
+  if (norm === "high") return 240_000;
+  if (norm === "medium") return 120_000;
+  return DESK_STALL_WARN_MS;
+}
 /** 多个同伴在短时间内先后完工时合并为一条回信的聚合防抖窗口（1.5 秒） */
 export const DESK_AUTO_REPLY_DEBOUNCE_MS = 1_500;
 /** 自动推送回指挥栏的单条回信正文上限，避免长输出撑爆指挥上下文（完整内容可用 desk read 查阅） */
@@ -30,6 +41,7 @@ export interface DeskPaneConfig {
   /** 用户是否手工改过昵称（未手改时，开局前换 Agent 自动跟着换默认简称） */
   customAlias?: boolean;
   canCommand: boolean;
+  blind?: boolean;
   branch?: string | null;
   /** 可选：来自攻关编队的该栏岗位职责说明（首句自动带入一次） */
   roleInstruction?: string | null;
@@ -51,6 +63,7 @@ export interface DeskPaneSnapshot {
   canCommand: boolean;
   agentId: string;
   model: string;
+  effort?: string | null;
   cwd: string;
   branch: string | null;
   permissionTier?: string;
@@ -63,6 +76,13 @@ export interface DeskPaneSnapshot {
   busy: boolean;
   awaitingConfirm: boolean;
   lastReply: string;
+  visible?: boolean;
+  runId?: string | null;
+  generation?: number;
+  grantRevision?: number;
+  reviewReadonly?: boolean;
+  blindReviewRound?: string | null;
+  blindSubmitted?: boolean;
 }
 
 export interface DeskStateSnapshot {
@@ -74,6 +94,7 @@ export interface DeskStateSnapshot {
   roundCount: number;
   maxRounds: number;
   budgetUsd?: number | null;
+  syncRevision?: number;
   panes: DeskPaneSnapshot[];
 }
 
@@ -84,6 +105,8 @@ export interface DeskPendingDelivery {
   fromAlias: string;
   targetTabId: string;
   targetAlias: string;
+  targetRunId?: string | null;
+  targetGeneration?: number | null;
   message: string;
   scope?: string[];
   verify?: string | null;
@@ -651,6 +674,7 @@ export interface DeskLaunchSlotDraft {
   /** 可选：来自专家团预设的该栏岗位职责说明 */
   roleInstruction?: string;
   canCommand: boolean;
+  blind?: boolean;
   permission: "discuss" | "ask" | "auto";
   agentId: string;
   profileId: string;
@@ -673,6 +697,7 @@ export interface SavedDeskPreset {
     roleLabel: string;
     roleInstruction?: string;
     canCommand: boolean;
+    blind?: boolean;
     permission: "discuss" | "ask" | "auto";
     agentId: string;
     profileId: string;
@@ -1066,22 +1091,35 @@ export function applySavedPresetToSlots(
   profiles: readonly Profile[],
 ): DeskLaunchSlotDraft[] {
   const usable = profiles.filter((p) => !p.slotMissing);
+  const usedBlindAgents = new Set<string>();
+  const usedBlindModels = new Set<string>();
   return preset.slots.slice(0, MAX_DESK_PANES).map((s, idx) => {
-    const matched =
+    let matched =
       usable.find((p) => p.id === s.profileId) ??
       usable.find((p) => p.agent === s.agentId) ??
       usable[idx % Math.max(1, usable.length)] ??
       null;
-    const model =
+    if (s.blind && matched && usedBlindAgents.has(matched.agent)) {
+      matched = usable.find((p) => !usedBlindAgents.has(p.agent)) ?? matched;
+    }
+    if (s.blind && matched) usedBlindAgents.add(matched.agent);
+    let model =
       matched && s.model && matched.models.includes(s.model)
         ? s.model
-        : s.model || matched?.models?.[0] || "";
+        : matched?.models?.[0] || s.model || "";
+    if (s.blind && matched) {
+      if (usedBlindModels.has(model)) {
+        model = matched.models.find((option) => !usedBlindModels.has(option)) ?? model;
+      }
+      usedBlindModels.add(model);
+    }
     return {
       id: `saved-${idx}-${Date.now().toString(36)}`,
       alias: s.alias,
       roleLabel: s.roleLabel,
       roleInstruction: s.roleInstruction,
-      canCommand: s.canCommand,
+      canCommand: !s.blind && s.canCommand,
+      blind: s.blind,
       permission: s.permission,
       agentId: matched?.agent ?? s.agentId,
       profileId: matched?.id ?? "",
@@ -1093,21 +1131,18 @@ export function applySavedPresetToSlots(
   });
 }
 
-/**
- * 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。
- */
+/** 纯函数汇总生成「收桌决策纪要」Markdown（零额外 AI 调用，仅在用户主动点保存时落盘）。 */
 export function buildDeskSummaryMarkdown(opts: {
-  panes: readonly DeskPaneSnapshot[];
-  history: readonly DeskHistoryEntry[];
-  roundCount: number;
-  costUsd?: number | null;
-  now?: Date;
+  panes: readonly DeskPaneSnapshot[]; history: readonly DeskHistoryEntry[]; roundCount: number;
+  costUsd?: number | null; costSummary?: CostAccountingSummaryDto | null; now?: Date;
 }): string {
   const d = opts.now ?? new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const ts = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const costNote =
-    opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
+  const breakdown = opts.costSummary ? formatCostAccountingBreakdown(opts.costSummary) : null;
+  const costNote = breakdown
+    ? ` · ${[breakdown.apiLabel, breakdown.officialLabel, breakdown.unknownWarning].filter(Boolean).join(" / ")}`
+    : opts.costUsd != null && opts.costUsd > 0 ? ` · 估算 API 花费：$${opts.costUsd.toFixed(2)}` : "";
 
   const lines: string[] = [
     "# 多栏协作桌决策与验收纪要",
@@ -1133,18 +1168,10 @@ export function buildDeskSummaryMarkdown(opts: {
   } else {
     for (const h of opts.history) {
       lines.push(`- **#${h.roundNumber} ${h.fromAlias} → ${h.targetAlias}**（状态：${h.status}）`);
-      if (h.messagePreview?.trim()) {
-        lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
-      }
-      if (h.verdictHeader?.trim()) {
-        lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
-      }
-      if (h.changedFiles?.trim()) {
-        lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
-      }
-      if (h.replyPreview?.trim()) {
-        lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
-      }
+      if (h.messagePreview?.trim()) lines.push(`  - 指令：${h.messagePreview.trim().replace(/\r?\n/g, " ")}`);
+      if (h.verdictHeader?.trim()) lines.push(`  - 机械核验：${h.verdictHeader.trim()}`);
+      if (h.changedFiles?.trim()) lines.push(`  - 增量改动：${h.changedFiles.trim().replace(/\r?\n/g, "；")}`);
+      if (h.replyPreview?.trim()) lines.push(`  - 结论摘要：${h.replyPreview.trim().replace(/\r?\n/g, " ")}`);
     }
   }
 

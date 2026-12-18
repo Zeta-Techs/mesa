@@ -18,7 +18,16 @@ export function isLoopbackPreviewUrl(url: string): boolean {
   }
 }
 
-export type RightPaneModule = "files" | "git" | "terminal" | "preview" | "aside" | "compare" | "tasks";
+export type RightPaneModule =
+  | "overview"
+  | "files"
+  | "git"
+  | "terminal"
+  | "preview"
+  | "aside"
+  | "compare"
+  | "tasks"
+  | "research";
 export type RightPaneActive = RightPaneModule | "empty";
 
 export interface RightPaneState {
@@ -33,7 +42,17 @@ export interface RightPaneState {
 
 export const RIGHT_PANE_TABS_KEY = "ccode.terminal.rightPaneTabs.v1";
 
-const VALID_MODULES = new Set<string>(["files", "git", "terminal", "preview", "aside", "compare", "tasks"]);
+const VALID_MODULES = new Set<string>([
+  "overview",
+  "files",
+  "git",
+  "terminal",
+  "preview",
+  "aside",
+  "compare",
+  "tasks",
+  "research",
+]);
 
 export function createInitialRightPaneState(opts?: {
   savedTabs?: readonly string[];
@@ -717,4 +736,21 @@ export function extractSessionWorkItems(
   );
 
   return { subagents, backgroundTasks };
+}
+
+type RightPaneModuleListener = (id: RightPaneModule) => void;
+const rightPaneModuleListeners = new Set<RightPaneModuleListener>();
+
+/** 跨页面请求运行页展开并切换到指定右栏模块（如概览、清单、文件、后台任务）。 */
+export function requestRightPaneModule(id: RightPaneModule): void {
+  for (const fn of rightPaneModuleListeners) {
+    fn(id);
+  }
+}
+
+export function subscribeRightPaneModuleRequest(listener: RightPaneModuleListener): () => void {
+  rightPaneModuleListeners.add(listener);
+  return () => {
+    rightPaneModuleListeners.delete(listener);
+  };
 }

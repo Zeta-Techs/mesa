@@ -17,39 +17,6 @@ export const DEFAULT_CROSS_ROUNDS = 1;
 /** 一次研讨最多附几张图（与后端 consult.rs MAX_IMAGES 镜像） */
 export const MAX_IMAGES = 4;
 
-/**
- * 步骤卡「请几家研讨」的问题（2026-11-11）：任务书是项目里的文件（工作副本里的 TASK.md、有正文的草稿）时照名字问；
- * 没开工也没草稿时，带进去的是现拼的预览（存进研讨附件、不当草稿），问题就说「现在拟的任务书（预览）」，别让人以为有份 TASK.md。
- * 这一步还有没答的决策项时把它们点名列出、问各自怎么定——几家答同一组问题，对照才有意义，结论带回商量也正好对上某一项；
- * 全答完了退回泛问
- */
-export function stepConsultQuestion(
-  stepNo: number,
-  stepName: string,
-  taskMd: "file" | "preview" | "round" | null,
-  pending: readonly string[] = [],
-): string {
-  const head = `第 ${stepNo} 步「${stepName}」`;
-  // 开工后（2026-11-12）：AI 已经在这一轮里做了东西，问的是做出来的哪里站不住、退回时改什么；开工前的决策项不再点名
-  if (taskMd === "round") {
-    return `${head}：照 TASK.md，这一轮已经做出来的东西里，哪些方向或判断站不住、说过头了？退回修改时最该让 AI 改哪几处？`;
-  }
-  const basis =
-    taskMd === "preview"
-      ? "照这一步现在拟的任务书（预览，还没开工，见材料）"
-      : taskMd === "file"
-        ? "照现在的 TASK.md"
-        : "照现在的安排";
-  const open = pending.map((q) => q.trim()).filter(Boolean);
-  if (open.length > 0) {
-    const list = open.map((q, i) => `${CIRCLED[i] ?? `${i + 1}.`} ${q}`).join(" ");
-    return `${head}还没定的几件：${list}。${basis}，这几件各自怎么定、依据是什么？最该先定哪一件？`;
-  }
-  // 「TASK.md」后接汉字留一个空格（中英文之间）
-  return `${head}：${basis}${taskMd === "file" ? " " : ""}做下去，哪些方向或判断站不住、还没想清楚？最该先定的是哪一件？`;
-}
-
-const CIRCLED = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
 
 /**
  * 研讨结论「带回商量」放进商量输入框的一段（2026-11-11）：哪场研讨、谁的结论、依据，自带一句「我认同，请据此改任务书」——
@@ -667,34 +634,6 @@ export function buildStepConsultRoles(
   return out;
 }
 
-/** 收集本步研讨最值得自动附带的候选材料路径（本步草稿 + 上游核心产物，供后端探测存在的文件后自动挂载） */
-export function collectStepConsultMaterials(params: {
-  steps: readonly { name: string; expectedArtifacts?: readonly string[] }[];
-  currentStepName: string;
-  draftRelPath?: string | null;
-  hasDraft?: boolean;
-}): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const push = (p: string | null | undefined) => {
-    const clean = (p ?? "").trim().replace(/^\/+/, "");
-    if (!clean || seen.has(clean)) return;
-    seen.add(clean);
-    out.push(clean);
-  };
-  if (params.hasDraft && params.draftRelPath) push(params.draftRelPath);
-  const idx = params.steps.findIndex((s) => s.name === params.currentStepName);
-  if (idx > 0) {
-    // 紧邻上游步骤优先，再往前补
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      for (const art of params.steps[i].expectedArtifacts ?? []) {
-        push(art);
-        if (out.length >= MAX_MATERIALS) return out;
-      }
-    }
-  }
-  return out.slice(0, MAX_MATERIALS);
-}
 
 /** 把勾选的研讨结论整理成可直接写入本步任务书草稿的 Markdown 摘要（零额外模型调用） */
 export function buildConsultSynthesisMarkdown(
@@ -1047,4 +986,42 @@ export function formatBlindReviewFixNotes(
       const loc = it.location ? `[${it.location}] ` : "";
       return `[盲审 ${it.id} · ${it.sourceExpert}] ${loc}${it.text}（出处：${record.meta.title}）`;
     });
+}
+
+/**
+ * R25 · V25B 核对历史研讨首轮可见覆盖度与单席重试边界：
+ * - 首轮尚有席位在作答时保持未揭晓（`revealed = false`）；
+ * - 揭晓后若仅部分席位（如 1/2）返回有效回复、其余失败/超时/被停，明确标为「部分意见（仅 M/N 家返回）」；
+ * - 单席重试仅包含 `error | timeout | stopped | interrupted` 的成员消息，已成功的席位绝不重复列入。
+ */
+export function evaluateConsultPartialCoverage(
+  record: ConsultRecord,
+  running: readonly Pick<ConsultRunning, "phase" | "member">[],
+): {
+  revealed: boolean;
+  totalMembers: number;
+  succeededCount: number;
+  isPartialOpinion: boolean;
+  partialBadge: string | null;
+  retryableMessageIds: string[];
+} {
+  const revealed = round1Revealed(running);
+  const totalMembers = record.meta.members.length;
+  const r1 = round1Messages(record);
+  const succeededCount = r1.filter((m) => m.status === "ok" && !m.pass).length;
+  const retryableMessageIds = record.messages
+    .filter((m) => m.role === "member" && m.status !== "ok")
+    .map((m) => m.id);
+  const isPartialOpinion =
+    revealed && totalMembers >= 2 && succeededCount > 0 && succeededCount < totalMembers;
+  return {
+    revealed,
+    totalMembers,
+    succeededCount,
+    isPartialOpinion,
+    partialBadge: isPartialOpinion
+      ? `部分意见（仅 ${succeededCount}/${totalMembers} 家返回）`
+      : null,
+    retryableMessageIds,
+  };
 }

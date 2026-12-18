@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Modal } from "./Modal";
 import { confirmDialog } from "./ConfirmDialog";
 import { InlineNotice, primaryActionClass, secondaryActionClass } from "./PageFrame";
+import { auditMethodPackPreflight } from "../method-pack-extract";
 import { issueLine, packStepBriefText, splitIssues } from "../task-pack-author";
 import { packMcpNote, triggerSummary } from "../task-packs";
 import type { PackImportPreviewDto, TaskPackDto } from "../types";
@@ -36,6 +37,7 @@ export default function ImportPackDialog({
   // 每一步交给 AI 的说明：原样进 TASK.md，真正指挥 AI 的是这段话，和随包文件一样点开看全文
   const [openStep, setOpenStep] = useState(0);
   const step = pack.steps[openStep] ?? null;
+  const preflight = auditMethodPackPreflight({ pack });
 
   async function discard() {
     await invoke("discard_task_pack_import", { token: preview.token }).catch(() => {});
@@ -88,6 +90,16 @@ export default function ImportPackDialog({
         {pack.trigger && <p className="text-xs text-l3">带触发：{triggerSummary(pack.trigger)}（加进项目时你勾选才建）</p>}
         {packMcpNote(pack) && <p className="text-xs text-l3">{packMcpNote(pack)}</p>}
         {pack.basedOn && <p className="text-xs text-l3">基于内置模板「{pack.basedOn.templateName}」改的版本</p>}
+        {preflight.hasHazards && (
+          <div className="rounded-lg border border-hairline bg-inset/45 p-2.5 text-xs">
+            <p className="mb-1 font-medium text-warn-text">安全与依赖核查（执行前需逐项确认）</p>
+            <ul className="list-disc space-y-0.5 pl-5 text-l3">
+              {[...preflight.hardBlockReasons, ...preflight.confirmationRequiredReasons].map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {blocks.length > 0 && (
           <div>
             <p className="mb-1 text-xs font-medium text-err-text">拦下 {blocks.length} 条（装不进）</p>

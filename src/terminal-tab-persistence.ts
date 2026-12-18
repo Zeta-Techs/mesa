@@ -69,7 +69,7 @@ function parseTab(value: unknown): RecoverableTerminalTab | null {
 
 function workspaceReuseKey(value: unknown): string | null {
   const key = textField(value, 4100, false);
-  return key && key.startsWith("ws:") ? key : null;
+  return key && (key.startsWith("ws:") || key.startsWith("project-main:")) ? key : null;
 }
 
 /** 只接受当前版本并逐字段白名单化；损坏或未来版本直接回落为空状态。 */

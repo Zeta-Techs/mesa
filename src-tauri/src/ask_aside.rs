@@ -2,11 +2,13 @@
 //! 不打断正在干活的 Agent、也不污染原对话上下文，借当前对话记忆只读答一句（答完不落盘进原会话）。
 //! - Claude Code：原生分叉——`-p --resume <会话> --fork-session --no-session-persistence`，接上完整记忆、只读工具、
 //!   原会话一字节不动（ai::with_fork_session）。
-//! - Codex / Kimi / Grok：这三家均支持 `ai_inspect_readonly`（进程级只读查看工作区），用同家连接读脱敏后的
-//!   对话记录副本（最近 4 万字）+ 卡内追问历史回答，不碰原会话（Codex `--ephemeral` 不落盘，Kimi/Grok 标 `internal`）。
-//! - 其余 6 家（Gemini / Qwen / OpenCode / CodeBuddy / Cursor / Antigravity CLI）：暂未开放可靠无头只读工具，
-//!   自动借项目助手 / 全局默认 / 本机可用的上述 4 家只读连接读当前对话副本代答（`how = "delegate"`）；
-//!   若本机未配置这 4 家中任意一家，则回落一次性纯文本调用按记录回答（`how = "text"`，不读写工作区文件）。
+//! - Codex / Kimi / Grok / Antigravity CLI：连同 Claude Code 共 5 家支持 `ai_inspect_readonly`（进程级只读查看工作区），
+//!   用同家连接读脱敏后的对话记录副本（最近 4 万字）+ 卡内追问历史回答，不碰原会话（Codex `--ephemeral` 不落盘，Kimi/Grok 标 `internal`）。
+//! - 其余 5 家（Gemini / Qwen / OpenCode / CodeBuddy / Cursor）：暂未开放可靠无头只读工具，
+//!   自动借项目助手 / 全局默认 / 本机可用的上述 5 家只读连接读当前对话副本代答（`how = "delegate"`）；
+//!   若本机未配置这 5 家中任意一家，则回落一次性纯文本调用按记录回答（`how = "text"`，不读写工作区文件）。
+//! - 外发守门：所有路径在最终解析出实际连接与真实服务商后，均经单一不可绕过的 `outbound_gate` 校验项目外发策略，
+//!   受限项目严禁在直连网关、代答或纯文本回退时发往未批准服务商；单次用户确认绑定实际连接与材料范围，回退须重过门。
 use crate::profiles::{AccountType, Profile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const ASIDE_CANCELLED: &str = "ASIDE_CANCELLED";
+pub const OUTBOUND_GATE_BLOCKED: &str = "OUTBOUND_GATE_BLOCKED";
 
 enum ActiveAsideStream {
     Pending,
@@ -104,7 +107,7 @@ const MAX_PERSISTED_TURN_TEXT_CHARS: usize = 16_000;
 
 use crate::util::default_true;
 
-/// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 4 家 Agent
+/// 支持 `ai::ai_inspect_readonly` 进程级只读无头调用的 5 家 Agent
 pub(crate) const NATIVE_INSPECT_AGENTS: &[&str] = &["claude-code", "codex", "kimi", "grok", "agy"];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -143,6 +146,18 @@ pub struct ChatAskAsideReq {
     /// 是否附带当前主对话上下文（默认 true；false 时走独立只读快问，不分叉原会话、不读主对话记录）
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default)]
+    pub materials_only: bool,
+    /// 可选的单次显式外发确认：严格绑定最终解析出的实际连接指纹与材料范围，任一回退变动即失效须重过门
+    #[serde(default)]
+    pub approved_outbound: Option<ApprovedOutboundDto>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedOutboundDto {
+    pub target_key: String,
+    pub material_scope: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -162,6 +177,37 @@ pub struct PersistedAsideTurnDto {
     pub responder_model: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideModelOverrideDto {
+    pub profile_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAsideSourceDto {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub end_line: Option<u32>,
+    #[serde(default)]
+    pub excerpt: String,
+    #[serde(default)]
+    pub source_stamp: Option<String>,
+    #[serde(default)]
+    pub parent_agent_id: Option<String>,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedAsideThreadDto {
@@ -170,6 +216,10 @@ pub struct PersistedAsideThreadDto {
     pub turns: Vec<PersistedAsideTurnDto>,
     #[serde(default = "default_true")]
     pub include_parent_context: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<PersistedAsideModelOverrideDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PersistedAsideSourceDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -314,7 +364,7 @@ fn cli_installed_for(agent: &str) -> bool {
         .is_some()
 }
 
-/// 连接能否走内置直连只读代理（普通 API / 网关，免 CLI 冷启动、不限 4 家 CLI）
+/// 连接能否走内置直连只读代理（普通 API / 网关，免 CLI 冷启动、不限 5 家 CLI）
 fn profile_direct_readonly_eligible(p: &Profile, model: Option<&str>) -> bool {
     crate::direct_llm::target_from_profile(p, model, None, false)
         .ok()
@@ -357,7 +407,7 @@ pub(crate) fn pick_same_agent_profile<'a>(
         })
 }
 
-/// 给其余 6 家挑代答只读连接：项目助手专属 → 全局 AI 专用 → 未停用最近使用的原生只读 4 家连接；
+/// 给其余 5 家挑代答只读连接：项目助手专属 → 全局 AI 专用 → 未停用最近使用的原生只读 5 家连接；
 /// 同时按所命中的槽位带回其指定模型
 pub(crate) fn pick_delegate_readonly_profile<'a, F>(
     profiles: &'a [Profile],
@@ -445,10 +495,641 @@ pub(crate) fn resolve_override_profile<'a>(
     Ok(Some(found))
 }
 
+// ===== 全路径统一外发守门（R10：在最终解析出实际连接与真实服务商后拦截） =====
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsideMaterialScope {
+    StandaloneText,
+    StandaloneWorkspace,
+    ParentTranscriptText,
+    ParentTranscriptWorkspace,
+    ParentSessionForkWorkspace,
+}
+
+impl AsideMaterialScope {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::StandaloneText => "standalone_text",
+            Self::StandaloneWorkspace => "standalone_workspace",
+            Self::ParentTranscriptText => "parent_transcript_text",
+            Self::ParentTranscriptWorkspace => "parent_transcript_workspace",
+            Self::ParentSessionForkWorkspace => "parent_session_fork_workspace",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::StandaloneText => "独立快问（纯文本）",
+            Self::StandaloneWorkspace => "独立快问（只读工作区）",
+            Self::ParentTranscriptText => "附主对话记录（纯文本）",
+            Self::ParentTranscriptWorkspace => "附主对话记录（只读工作区）",
+            Self::ParentSessionForkWorkspace => "主会话分叉（只读工作区）",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedOutboundTarget {
+    pub source_id: Option<String>,
+    pub gateway_id: Option<String>,
+    pub agent: Option<String>,
+    pub display_name: String,
+    pub host: Option<String>,
+    /// 规范化后的真实服务商键：`vendor:<厂商>`、`host:<主机>` 或 `"unknown"`（未知一律按受限拦截）
+    pub provider_key: String,
+}
+
+impl ResolvedOutboundTarget {
+    pub(crate) fn unknown() -> Self {
+        Self {
+            source_id: None,
+            gateway_id: None,
+            agent: None,
+            display_name: "未知连接".into(),
+            host: None,
+            provider_key: "unknown".into(),
+        }
+    }
+
+    pub(crate) fn from_profile(profile: &Profile, selected_model: Option<&str>) -> Self {
+        let mut effective = profile.clone();
+        crate::combo::apply_to_profile(&mut effective, selected_model);
+        let raw_url = effective
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| custom_base_url_from_env(&effective.extra_env));
+        let (host, provider_key) = if let Some(url) = raw_url {
+            match extract_url_host(url) {
+                Some(h) => {
+                    let key = canonical_provider_for_host(&h);
+                    (Some(h), key)
+                }
+                None => (None, "unknown".to_string()),
+            }
+        } else if let Some(vendor) = official_vendor_for_agent(&effective.agent) {
+            (
+                official_host_for_vendor(vendor).map(str::to_string),
+                format!("vendor:{vendor}"),
+            )
+        } else {
+            (None, "unknown".to_string())
+        };
+        Self {
+            source_id: Some(effective.id.clone()),
+            gateway_id: effective.gateway_id.clone().filter(|s| !s.trim().is_empty()),
+            agent: Some(effective.agent.clone()),
+            display_name: if effective.name.trim().is_empty() {
+                effective.id.clone()
+            } else {
+                effective.name.clone()
+            },
+            host,
+            provider_key,
+        }
+    }
+
+    pub(crate) fn from_direct_target(target: &crate::direct_llm::DirectTarget) -> Self {
+        let (host, provider_key) = match extract_url_host(&target.base_url) {
+            Some(h) => {
+                let key = canonical_provider_for_host(&h);
+                (Some(h), key)
+            }
+            None => (None, "unknown".to_string()),
+        };
+        let gateway_id = crate::direct_llm::parse_direct_gateway_id(&target.source_id)
+            .map(str::to_string);
+        Self {
+            source_id: Some(target.source_id.clone()),
+            gateway_id,
+            agent: Some(target.usage_agent.clone()),
+            display_name: target.display_name.clone(),
+            host,
+            provider_key,
+        }
+    }
+
+    pub(crate) fn binding_key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.provider_key,
+            self.source_id.as_deref().unwrap_or("unknown"),
+            self.host.as_deref().unwrap_or("")
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OutboundPolicyRules {
+    pub allow_same_provider: bool,
+    pub allow_providers: Vec<String>,
+    pub allow_hosts: Vec<String>,
+    pub allow_profile_ids: Vec<String>,
+    pub allow_gateway_ids: Vec<String>,
+    pub allowed_ssh_nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OutboundPolicy {
+    Unrestricted,
+    Restricted(OutboundPolicyRules),
+    Corrupt(String),
+}
+
+struct OutboundGateCtx<'a> {
+    policy: OutboundPolicy,
+    origin_provider: Option<String>,
+    approval: Option<&'a ApprovedOutboundDto>,
+}
+
+fn custom_base_url_from_env(env: &HashMap<String, String>) -> Option<&str> {
+    for key in [
+        "ANTHROPIC_BASE_URL",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_BASE",
+        "GEMINI_API_BASE_URL",
+        "GOOGLE_GEMINI_BASE_URL",
+        "KIMI_BASE_URL",
+        "XAI_BASE_URL",
+        "DEEPSEEK_BASE_URL",
+    ] {
+        if let Some(v) = env.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn extract_url_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        ("http", r)
+    } else if trimmed.contains("://") {
+        return None;
+    } else {
+        ("https", trimmed)
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let host_port = authority.rsplit('@').next()?.trim();
+    if host_port.is_empty() || host_port.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = host_port.to_ascii_lowercase();
+    let normalized = if scheme == "https" {
+        lower.strip_suffix(":443").unwrap_or(&lower)
+    } else {
+        lower.strip_suffix(":80").unwrap_or(&lower)
+    };
+    if normalized.is_empty() || normalized.starts_with(':') {
+        return None;
+    }
+    Some(normalized.to_string())
+}
+
+fn host_without_port(host: &str) -> &str {
+    if host.starts_with('[') {
+        host.split(']').next().map(|s| s.trim_start_matches('[')).unwrap_or(host)
+    } else {
+        host.split(':').next().unwrap_or(host)
+    }
+}
+
+fn canonical_provider_for_host(host: &str) -> String {
+    match host_without_port(host) {
+        "api.anthropic.com" => "vendor:anthropic".into(),
+        "api.openai.com" | "chatgpt.com" => "vendor:openai".into(),
+        "api.moonshot.cn" | "api.moonshot.ai" | "api.kimi.com" => "vendor:moonshot".into(),
+        "api.x.ai" => "vendor:xai".into(),
+        "generativelanguage.googleapis.com" | "cloudcode-pa.googleapis.com" => "vendor:google".into(),
+        "dashscope.aliyuncs.com" | "dashscope-intl.aliyuncs.com" => "vendor:aliyun".into(),
+        "api.deepseek.com" => "vendor:deepseek".into(),
+        "open.bigmodel.cn" | "api.z.ai" => "vendor:zhipu".into(),
+        "api.cursor.sh" | "api2.cursor.sh" => "vendor:cursor".into(),
+        _ => format!("host:{host}"),
+    }
+}
+
+fn official_vendor_for_agent(agent: &str) -> Option<&'static str> {
+    match agent.trim().to_ascii_lowercase().as_str() {
+        "claude-code" | "claude" | "anthropic" => Some("anthropic"),
+        "codex" | "openai" => Some("openai"),
+        "kimi" | "moonshot" => Some("moonshot"),
+        "grok" | "xai" => Some("xai"),
+        "gemini" | "agy" | "google" => Some("google"),
+        "qwen" | "aliyun" | "dashscope" => Some("aliyun"),
+        "cursor" => Some("cursor"),
+        "codebuddy" | "tencent" => Some("tencent"),
+        "deepseek" => Some("deepseek"),
+        "zhipu" | "glm" => Some("zhipu"),
+        _ => None,
+    }
+}
+
+fn official_host_for_vendor(vendor: &str) -> Option<&'static str> {
+    match vendor {
+        "anthropic" => Some("api.anthropic.com"),
+        "openai" => Some("api.openai.com"),
+        "moonshot" => Some("api.moonshot.cn"),
+        "xai" => Some("api.x.ai"),
+        "google" => Some("generativelanguage.googleapis.com"),
+        "aliyun" => Some("dashscope.aliyuncs.com"),
+        "cursor" => Some("api.cursor.sh"),
+        "deepseek" => Some("api.deepseek.com"),
+        "zhipu" => Some("open.bigmodel.cn"),
+        _ => None,
+    }
+}
+
+fn normalize_policy_provider(raw: &str) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with("vendor:") || s.starts_with("host:") {
+        return Some(s);
+    }
+    if let Some(vendor) = official_vendor_for_agent(&s) {
+        return Some(format!("vendor:{vendor}"));
+    }
+    if s.contains("://") || s.contains('.') || s.contains(':') {
+        return extract_url_host(&s).map(|h| canonical_provider_for_host(&h));
+    }
+    Some(format!("vendor:{s}"))
+}
+
+fn normalize_policy_host(raw: &str) -> Option<String> {
+    extract_url_host(raw)
+}
+
+fn normalize_gateway_id(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    Some(s.strip_prefix("gw:").unwrap_or(s).to_string())
+}
+
+fn read_toml_string_list(table: &toml::Value, key: &str) -> Vec<String> {
+    table
+        .get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn parse_outbound_policy_toml(text: &str) -> Result<OutboundPolicy, String> {
+    let val: toml::Value = toml::from_str(text).map_err(|e| format!("project.toml 格式损坏: {e}"))?;
+    let outbound = val.get("outbound");
+    let security = val.get("security");
+
+    let mut allow_providers: Vec<String> = Vec::new();
+    let mut allow_hosts: Vec<String> = Vec::new();
+    let mut allow_profile_ids: Vec<String> = Vec::new();
+    let mut allow_gateway_ids: Vec<String> = Vec::new();
+
+    for tbl in [outbound, security].into_iter().flatten() {
+        for raw in read_toml_string_list(tbl, "allow_providers")
+            .into_iter()
+            .chain(read_toml_string_list(tbl, "allowed_providers"))
+            .chain(read_toml_string_list(tbl, "provider_lock"))
+        {
+            if let Some(norm) = normalize_policy_provider(&raw) {
+                allow_providers.push(norm);
+            }
+        }
+        if let Some(single) = tbl.get("provider_lock").and_then(|v| v.as_str()) {
+            if let Some(norm) = normalize_policy_provider(single) {
+                allow_providers.push(norm);
+            }
+        }
+        for raw in read_toml_string_list(tbl, "allow_hosts")
+            .into_iter()
+            .chain(read_toml_string_list(tbl, "allowed_hosts"))
+        {
+            if let Some(h) = normalize_policy_host(&raw) {
+                allow_hosts.push(h);
+            }
+        }
+        allow_profile_ids.extend(read_toml_string_list(tbl, "allow_profile_ids"));
+        allow_profile_ids.extend(read_toml_string_list(tbl, "allowed_profile_ids"));
+        for raw in read_toml_string_list(tbl, "allow_gateway_ids")
+            .into_iter()
+            .chain(read_toml_string_list(tbl, "allowed_gateway_ids"))
+        {
+            if let Some(id) = normalize_gateway_id(&raw) {
+                allow_gateway_ids.push(id);
+            }
+        }
+    }
+
+    let mode_restricted = outbound
+        .and_then(|t| t.get("mode"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .is_some_and(|m| matches!(m.as_str(), "restricted" | "same_provider" | "allowlist" | "strict"));
+
+    let bool_flag = |tbl: Option<&toml::Value>, key: &str| {
+        tbl.and_then(|t| t.get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    let explicit_restricted = val.get("restricted").and_then(|v| v.as_bool()).unwrap_or(false)
+        || val.get("confidential").and_then(|v| v.as_bool()).unwrap_or(false)
+        || bool_flag(outbound, "restricted")
+        || bool_flag(outbound, "confidential")
+        || bool_flag(security, "restricted")
+        || bool_flag(security, "confidential")
+        || mode_restricted;
+
+    let allowed_ssh_nodes = outbound
+        .map(|tbl| read_toml_string_list(tbl, "allowed_ssh_nodes"))
+        .unwrap_or_default();
+    let has_allowlist = !allowed_ssh_nodes.is_empty()
+        || !allow_providers.is_empty()
+        || !allow_hosts.is_empty()
+        || !allow_profile_ids.is_empty()
+        || !allow_gateway_ids.is_empty();
+
+    if !explicit_restricted && !has_allowlist {
+        return Ok(OutboundPolicy::Unrestricted);
+    }
+
+    let explicit_same_provider = outbound
+        .and_then(|t| t.get("allow_same_provider"))
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            security
+                .and_then(|t| t.get("allow_same_provider"))
+                .and_then(|v| v.as_bool())
+        });
+    let allow_same_provider = explicit_same_provider.unwrap_or(!has_allowlist);
+
+    Ok(OutboundPolicy::Restricted(OutboundPolicyRules {
+        allow_same_provider,
+        allow_providers,
+        allow_hosts,
+        allow_profile_ids,
+        allow_gateway_ids,
+        allowed_ssh_nodes,
+    }))
+}
+
+fn resolve_project_config_path(cwd: Option<&Path>) -> Option<PathBuf> {
+    let dir = cwd?;
+    if !dir.is_dir() {
+        return None;
+    }
+    // 处于 Git worktree 内时优先读主仓 `.ccode/project.toml`，防止隔离副本弱化项目外发策略
+    let repo_root = crate::coding::repo_path_for_worktree(&dir.to_string_lossy()).map(PathBuf::from);
+    for ancestor in repo_root.as_deref().unwrap_or(dir).ancestors() {
+        let cfg = ancestor.join(".ccode").join("project.toml");
+        if cfg.is_file() {
+            return Some(cfg);
+        }
+    }
+    None
+}
+
+pub(crate) fn load_outbound_policy(cwd: Option<&Path>) -> OutboundPolicy {
+    let Some(cfg_path) = resolve_project_config_path(cwd) else {
+        return OutboundPolicy::Unrestricted;
+    };
+    match std::fs::read_to_string(&cfg_path) {
+        Ok(text) => match parse_outbound_policy_toml(&text) {
+            Ok(policy) => policy,
+            Err(reason) => OutboundPolicy::Corrupt(reason),
+        },
+        Err(e) => OutboundPolicy::Corrupt(format!("读取 project.toml 失败: {e}")),
+    }
+}
+
+pub(crate) fn resolve_origin_provider(profiles: &[Profile], req: &ChatAskAsideReq) -> Option<String> {
+    if let Some(pid) = req.profile_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let prof = profiles.iter().find(|p| p.id == pid)?;
+        let resolved = ResolvedOutboundTarget::from_profile(prof, req.model.as_deref());
+        return (resolved.provider_key != "unknown").then_some(resolved.provider_key);
+    }
+    official_vendor_for_agent(&req.agent).map(|v| format!("vendor:{v}"))
+}
+
+/// 单一不可绕过的侧边问答外发守门：在最终解析出实际连接与真实服务商之后调用。
+/// 受限项目未命中白名单（且无匹配实际连接与材料范围的显式确认）时直接阻断外发。
+pub(crate) fn outbound_gate(
+    policy: &OutboundPolicy,
+    origin_provider: Option<&str>,
+    target: &ResolvedOutboundTarget,
+    scope: AsideMaterialScope,
+    approval: Option<&ApprovedOutboundDto>,
+) -> Result<(), String> {
+    match policy {
+        OutboundPolicy::Unrestricted => Ok(()),
+        OutboundPolicy::Corrupt(reason) => Err(format!(
+            "{OUTBOUND_GATE_BLOCKED}: 项目外发策略不可读，已按受限拦截本次侧边提问（{reason}）"
+        )),
+        OutboundPolicy::Restricted(rules) => {
+            if let Some(app) = approval {
+                if target.provider_key != "unknown"
+                    && app.target_key == target.binding_key()
+                    && app.material_scope == scope.as_str()
+                {
+                    return Ok(());
+                }
+            }
+
+            let matched_profile = target
+                .source_id
+                .as_deref()
+                .is_some_and(|id| rules.allow_profile_ids.iter().any(|a| a == id));
+            let matched_gateway = target
+                .gateway_id
+                .as_deref()
+                .and_then(normalize_gateway_id)
+                .is_some_and(|gid| rules.allow_gateway_ids.iter().any(|a| a == &gid))
+                || target
+                    .source_id
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("gw:"))
+                    .and_then(normalize_gateway_id)
+                    .is_some_and(|gid| rules.allow_gateway_ids.iter().any(|a| a == &gid));
+            if matched_profile || matched_gateway {
+                return Ok(());
+            }
+
+            if target.provider_key == "unknown" {
+                return Err(format!(
+                    "{OUTBOUND_GATE_BLOCKED}: 受限科研项目无法识别本次侧边问答的真实服务商（连接：{}，范围：{}），已拒绝外发",
+                    target.display_name,
+                    scope.label()
+                ));
+            }
+
+            let matched_host = target.host.as_deref().is_some_and(|h| {
+                rules
+                    .allow_hosts
+                    .iter()
+                    .any(|allowed| allowed == h || allowed == host_without_port(h))
+            });
+            let matched_provider = rules
+                .allow_providers
+                .iter()
+                .any(|allowed| allowed == &target.provider_key);
+            let matched_same_provider = rules.allow_same_provider
+                && origin_provider
+                    .filter(|orig| *orig != "unknown")
+                    .is_some_and(|orig| orig == target.provider_key);
+
+            if matched_host || matched_provider || matched_same_provider {
+                return Ok(());
+            }
+
+            Err(format!(
+                "{OUTBOUND_GATE_BLOCKED}: 当前受限科研项目不允许将侧边问答发往未批准服务商（实际连接：{}，服务商：{}，范围：{}，指纹：{}）",
+                target.display_name,
+                target.provider_key,
+                scope.label(),
+                target.binding_key()
+            ))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gated_inspect_readonly(
+    gate: &OutboundGateCtx<'_>,
+    target: &ResolvedOutboundTarget,
+    scope: AsideMaterialScope,
+    profiles: Vec<Profile>,
+    profile_id: Option<String>,
+    model: Option<String>,
+    cwd: &Path,
+    extra_dirs: &[String],
+    prompt: String,
+    effort: Option<&str>,
+    on_line: Option<&mut dyn FnMut(&str)>,
+    cost_out: Option<&mut Option<f64>>,
+    images: &[String],
+) -> Result<String, String> {
+    outbound_gate(&gate.policy, gate.origin_provider.as_deref(), target, scope, gate.approval)?;
+    crate::ai::ai_inspect_readonly(
+        profiles,
+        profile_id,
+        model,
+        cwd,
+        extra_dirs,
+        prompt,
+        effort,
+        on_line,
+        cost_out,
+        images,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gated_prompt_text(
+    gate: &OutboundGateCtx<'_>,
+    target: &ResolvedOutboundTarget,
+    scope: AsideMaterialScope,
+    profiles: Vec<Profile>,
+    profile_id: Option<String>,
+    model: Option<String>,
+    fn_key: Option<&str>,
+    prompt: String,
+    effort: Option<&str>,
+    on_line: Option<&mut dyn FnMut(&str)>,
+    cost_out: Option<&mut Option<f64>>,
+) -> Result<String, String> {
+    outbound_gate(&gate.policy, gate.origin_provider.as_deref(), target, scope, gate.approval)?;
+    crate::ai::ai_prompt_impl_full(
+        profiles,
+        profile_id,
+        model,
+        fn_key,
+        prompt,
+        effort,
+        on_line,
+        cost_out,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_fallback_text_target(
+    profiles: &[Profile],
+    settings: &crate::settings::AppSettingsDto,
+    hidden: &HashSet<String>,
+    req: &ChatAskAsideReq,
+    session_id: Option<&str>,
+    fn_profile: Option<&str>,
+    fn_model: Option<&str>,
+    req_effort: Option<&str>,
+) -> (Option<String>, Option<String>, Option<Profile>, ResolvedOutboundTarget) {
+    let fallback_profile = fn_profile
+        .and_then(|id| profiles.iter().find(|p| p.id == id))
+        .or_else(|| {
+            settings
+                .ai_profile_id
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+        })
+        .or_else(|| {
+            req.profile_id
+                .as_deref()
+                .and_then(|id| profiles.iter().find(|p| p.id == id))
+        })
+        .cloned();
+    if let Some(p) = fallback_profile {
+        let explicit_id = Some(p.id.clone());
+        let text_model = if explicit_id.as_deref() == req.profile_id.as_deref() {
+            infer_session_model(&req.agent, session_id, req.model.as_deref())
+        } else if explicit_id.as_deref() == fn_profile {
+            fn_model.map(str::to_string)
+        } else {
+            None
+        };
+        let target = ResolvedOutboundTarget::from_profile(&p, text_model.as_deref());
+        return (explicit_id, text_model, Some(p), target);
+    }
+    if let Ok(Some(gw)) = crate::ai::resolve_direct_gateway_choice(
+        settings,
+        None,
+        None,
+        Some("project-assistant"),
+        req_effort,
+        false,
+    ) {
+        let target = ResolvedOutboundTarget::from_direct_target(&gw);
+        return (Some(gw.source_id), Some(gw.model), None, target);
+    }
+    if let Ok(p) = crate::ai::resolve_profile_from(
+        profiles.to_vec(),
+        None,
+        fn_profile.map(str::to_string),
+        settings.ai_profile_id.clone(),
+        hidden,
+    ) {
+        let target = ResolvedOutboundTarget::from_profile(&p, None);
+        return (Some(p.id.clone()), None, Some(p), target);
+    }
+    (None, None, None, ResolvedOutboundTarget::unknown())
+}
+
 /// 尝试复用主对话已常驻的 Codex `app-server` 发起 `ephemeral + read-only` 线程分叉：
 /// 返回 `Some(Result)` 表示已由该通道处理（成功、报错或取消）；返回 `None` 表示不可复用，调用方静默回落 `codex exec --ephemeral`。
 #[allow(clippy::too_many_arguments)]
 fn try_codex_app_server_fork(
+    gate: &OutboundGateCtx<'_>,
     stream_id: &Option<String>,
     sid: &str,
     cwd: &Path,
@@ -462,6 +1143,19 @@ fn try_codex_app_server_fork(
     if !srv.has_rollout {
         return None;
     }
+    let effective_model = model
+        .or_else(|| srv.model.clone())
+        .or_else(|| profile.models.first().cloned());
+    let target = ResolvedOutboundTarget::from_profile(profile, effective_model.as_deref());
+    if let Err(err) = outbound_gate(
+        &gate.policy,
+        gate.origin_provider.as_deref(),
+        &target,
+        AsideMaterialScope::ParentSessionForkWorkspace,
+        gate.approval,
+    ) {
+        return Some(Err(err));
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(id) = stream_id {
         let mut map = active_streams().lock().unwrap_or_else(|e| e.into_inner());
@@ -470,9 +1164,6 @@ fn try_codex_app_server_fork(
         }
         map.insert(id.clone(), ActiveAsideStream::Flag(cancel.clone()));
     }
-    let effective_model = model
-        .or_else(|| srv.model.clone())
-        .or_else(|| profile.models.first().cloned());
     let prompt = crate::sessions::redact_sensitive_text(&fork_prompt_with_history(question, history));
     let req = crate::chat_channel::CodexAsideForkReq {
         port: srv.port,
@@ -555,7 +1246,7 @@ fn execute_aside(
         .filter(|p| p.is_dir());
 
     // Codex 优先快路径：仅附带主对话上下文且主对话常驻私有 `app-server` 时，直接同进程 `thread/fork (ephemeral + read-only)`，零冷启动、保留完整上下文
-    if req.include_parent_context && req.agent == "codex" {
+    if !req.materials_only && req.include_parent_context && req.agent == "codex" {
         if let (Some(cwd), Some(sid)) = (cwd_path.as_deref(), session_id) {
             let override_prof = resolve_override_profile(&profiles, req.override_profile_id.as_deref())?.cloned();
             let can_reuse = match &override_prof {
@@ -587,7 +1278,13 @@ fn execute_aside(
                     };
                     let fork_on_update: Option<&mut (dyn FnMut(crate::project_assistant::StreamUpdate) + '_)> =
                         if has_cb { Some(&mut fork_cb) } else { None };
+                    let gate = OutboundGateCtx {
+                        policy: load_outbound_policy(Some(cwd)),
+                        origin_provider: resolve_origin_provider(&profiles, &req),
+                        approval: req.approved_outbound.as_ref(),
+                    };
                     if let Some(res) = try_codex_app_server_fork(
+                        &gate,
                         &valid_stream_id,
                         sid,
                         cwd,
@@ -666,12 +1363,25 @@ fn execute_aside_inner(
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
 
+    if req.materials_only && cwd_path.is_none() {
+        return Err("找不到段落反馈所属的项目目录，请回到原项目后重试。".into());
+    }
     let mut cost: Option<f64> = None;
     let req_effort = req.effort.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let gate = OutboundGateCtx {
+        policy: load_outbound_policy(cwd_path.as_deref()),
+        origin_provider: resolve_origin_provider(&profiles, &req),
+        approval: req.approved_outbound.as_ref(),
+    };
+
+    if req.materials_only {
+        return execute_aside_excerpt(&gate, &profiles, &settings, &req, &question, on_line);
+    }
 
     // 不附带主对话上下文（独立只读快问）：跳过分叉与主对话副本读取，仅送侧聊历史与当前问题
     if !req.include_parent_context {
         return execute_aside_standalone(
+            &gate,
             profiles,
             &req,
             &question,
@@ -700,8 +1410,13 @@ fn execute_aside_inner(
                     &question,
                     &req.history,
                 ));
+                let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
+                let target = ResolvedOutboundTarget::from_profile(&ov_prof, used_model.as_deref());
                 let raw = crate::ai::with_fork_session(sid.to_string(), || {
-                    crate::ai::ai_inspect_readonly(
+                    gated_inspect_readonly(
+                        &gate,
+                        &target,
+                        AsideMaterialScope::ParentSessionForkWorkspace,
                         profiles.clone(),
                         Some(ov_prof.id.clone()),
                         ov_model.clone(),
@@ -714,7 +1429,6 @@ fn execute_aside_inner(
                         &[],
                     )
                 })?;
-                let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
                 return Ok(AsideAnswerDto {
                     text: crate::sessions::redact_sensitive_text(raw.trim()),
                     how: "fork".into(),
@@ -734,7 +1448,7 @@ fn execute_aside_inner(
         )
         .ok_or_else(|| "还没读到这段对话的记录：先发一句再问".to_string())?;
 
-        // 选的是支持只读查看（直连只读引擎或原生只读 4 家）且目录有效：走只读查看工作区
+        // 选的是支持只读查看（直连只读引擎或原生只读 5 家）且目录有效：走只读查看工作区
         if can_readonly_inspect(&ov_prof, ov_model.as_deref()) {
             if let Some(cwd) = cwd_path.as_deref() {
                 let same_agent = ov_prof.agent == req.agent;
@@ -744,7 +1458,11 @@ fn execute_aside_inner(
                     delegate_prompt(&req.agent, &transcript, &question, &req.history, true)
                 });
                 let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
-                let raw = crate::ai::ai_inspect_readonly(
+                let target = ResolvedOutboundTarget::from_profile(&ov_prof, used_model.as_deref());
+                let raw = gated_inspect_readonly(
+                    &gate,
+                    &target,
+                    AsideMaterialScope::ParentTranscriptWorkspace,
                     profiles.clone(),
                     Some(ov_prof.id.clone()),
                     ov_model,
@@ -767,7 +1485,7 @@ fn execute_aside_inner(
             }
         }
 
-        // 其余 6 家（或目录不存在）：用用户选定的连接与模型按对话记录纯文本回答
+        // 其余 5 家（或目录不存在）：用用户选定的连接与模型按对话记录纯文本回答
         let prompt = crate::sessions::redact_sensitive_text(&delegate_prompt(
             &req.agent,
             &transcript,
@@ -776,7 +1494,11 @@ fn execute_aside_inner(
             false,
         ));
         let used_model = ov_model.clone().or_else(|| ov_prof.models.first().cloned());
-        let raw = crate::ai::ai_prompt_impl_full(
+        let target = ResolvedOutboundTarget::from_profile(&ov_prof, used_model.as_deref());
+        let raw = gated_prompt_text(
+            &gate,
+            &target,
+            AsideMaterialScope::ParentTranscriptText,
             profiles,
             Some(ov_prof.id.clone()),
             ov_model,
@@ -796,7 +1518,7 @@ fn execute_aside_inner(
         });
     }
 
-    // 路径 1：同家连接可用且支持只读查看（内置直连只读代理或原生只读 4 家 CLI）且工作目录存在
+    // 路径 1：同家连接可用且支持只读查看（内置直连只读代理或原生只读 5 家 CLI）且工作目录存在
     if let (Some(cwd), Some(same_prof)) = (
         cwd_path.as_deref(),
         pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), &hidden),
@@ -811,8 +1533,12 @@ fn execute_aside_inner(
                         &question,
                         &req.history,
                     ));
+                    let target = ResolvedOutboundTarget::from_profile(&same_prof, used_model.as_deref());
                     let raw = crate::ai::with_fork_session(sid.to_string(), || {
-                        crate::ai::ai_inspect_readonly(
+                        gated_inspect_readonly(
+                            &gate,
+                            &target,
+                            AsideMaterialScope::ParentSessionForkWorkspace,
                             profiles.clone(),
                             Some(same_prof.id.clone()),
                             model.clone(),
@@ -847,7 +1573,11 @@ fn execute_aside_inner(
                     &question,
                     &req.history,
                 ));
-                let raw = crate::ai::ai_inspect_readonly(
+                let target = ResolvedOutboundTarget::from_profile(&same_prof, used_model.as_deref());
+                let raw = gated_inspect_readonly(
+                    &gate,
+                    &target,
+                    AsideMaterialScope::ParentTranscriptWorkspace,
                     profiles.clone(),
                     Some(same_prof.id.clone()),
                     model,
@@ -871,7 +1601,7 @@ fn execute_aside_inner(
         }
     }
 
-    // 路径 2：其余 6 家（或同家连接/目录不可用时），读取脱敏后的对话记录副本
+    // 路径 2：其余 5 家（或同家连接/目录不可用时），读取脱敏后的对话记录副本
     let transcript = resolve_transcript(
         &req.agent,
         session_id,
@@ -906,8 +1636,12 @@ fn execute_aside_inner(
             &req.history,
             can_read,
         ));
+        let target = ResolvedOutboundTarget::from_direct_target(&gw_target);
         let raw = if let Some(cwd) = cwd_path.as_deref() {
-            crate::ai::ai_inspect_readonly(
+            gated_inspect_readonly(
+                &gate,
+                &target,
+                AsideMaterialScope::ParentTranscriptWorkspace,
                 profiles.clone(),
                 Some(gw_target.source_id.clone()),
                 Some(gw_target.model.clone()),
@@ -920,7 +1654,10 @@ fn execute_aside_inner(
                 &[],
             )?
         } else {
-            crate::ai::ai_prompt_impl_full(
+            gated_prompt_text(
+                &gate,
+                &target,
+                AsideMaterialScope::ParentTranscriptText,
                 profiles.clone(),
                 Some(gw_target.source_id.clone()),
                 Some(gw_target.model.clone()),
@@ -941,7 +1678,7 @@ fn execute_aside_inner(
         });
     }
 
-    // 路径 2a：优先借项目助手 / 全局默认 / 本机可用的只读 4 家连接，保留只读查看项目文件能力
+    // 路径 2a：优先借项目助手 / 全局默认 / 本机可用的只读 5 家连接，保留只读查看项目文件能力
     if let (Some(cwd), Some((delegate, del_model))) = (
         cwd_path.as_deref(),
         pick_delegate_readonly_profile(
@@ -963,7 +1700,11 @@ fn execute_aside_inner(
             &req.history,
             true,
         ));
-        let raw = crate::ai::ai_inspect_readonly(
+        let target = ResolvedOutboundTarget::from_profile(&delegate, used_model.as_deref());
+        let raw = gated_inspect_readonly(
+            &gate,
+            &target,
+            AsideMaterialScope::ParentTranscriptWorkspace,
             profiles.clone(),
             Some(delegate.id.clone()),
             del_model,
@@ -985,7 +1726,7 @@ fn execute_aside_inner(
         });
     }
 
-    // 路径 2b：本机未装上述 4 家或工作目录不存在 → 纯文本一次性调用，仅据对话记录回答、不碰工作区
+    // 路径 2b：本机未装上述 5 家或工作目录不存在 → 纯文本一次性调用，仅据对话记录回答、不碰工作区
     let prompt = crate::sessions::redact_sensitive_text(&delegate_prompt(
         &req.agent,
         &transcript,
@@ -993,32 +1734,23 @@ fn execute_aside_inner(
         &req.history,
         false,
     ));
-    let fallback_profile = fn_profile
-        .and_then(|id| profiles.iter().find(|p| p.id == id))
-        .or_else(|| {
-            settings
-                .ai_profile_id
-                .as_deref()
-                .and_then(|id| profiles.iter().find(|p| p.id == id))
-        })
-        .or_else(|| {
-            req.profile_id
-                .as_deref()
-                .and_then(|id| profiles.iter().find(|p| p.id == id))
-        })
-        .cloned();
-    let explicit_id = fallback_profile.as_ref().map(|p| p.id.clone());
-    let text_model = if explicit_id.as_deref() == req.profile_id.as_deref() {
-        infer_session_model(&req.agent, session_id, req.model.as_deref())
-    } else if explicit_id.as_deref() == fn_profile {
-        fn_model.map(str::to_string)
-    } else {
-        None
-    };
+    let (explicit_id, text_model, fallback_profile, target) = resolve_fallback_text_target(
+        &profiles,
+        &settings,
+        &hidden,
+        &req,
+        session_id,
+        fn_profile,
+        fn_model,
+        req_effort,
+    );
     let used_model = text_model
         .clone()
         .or_else(|| fallback_profile.as_ref().and_then(|p| p.models.first().cloned()));
-    let raw = crate::ai::ai_prompt_impl_full(
+    let raw = gated_prompt_text(
+        &gate,
+        &target,
+        AsideMaterialScope::ParentTranscriptText,
         profiles,
         explicit_id,
         text_model,
@@ -1032,14 +1764,106 @@ fn execute_aside_inner(
         text: crate::sessions::redact_sensitive_text(raw.trim()),
         how: "text".into(),
         cost_usd: cost,
-        responder_agent: fallback_profile.as_ref().map(|p| p.agent.clone()),
-        responder_profile: fallback_profile.as_ref().map(|p| p.name.clone()),
+        responder_agent: fallback_profile.as_ref().map(|p| p.agent.clone()).or(target.agent),
+        responder_profile: fallback_profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .or_else(|| (!target.display_name.is_empty()).then_some(target.display_name)),
         responder_model: used_model,
+    })
+}
+
+fn execute_aside_excerpt(
+    gate: &OutboundGateCtx<'_>,
+    profiles: &[Profile],
+    settings: &crate::settings::AppSettingsDto,
+    req: &ChatAskAsideReq,
+    question: &str,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<AsideAnswerDto, String> {
+    let explicit = req
+        .override_profile_id
+        .as_deref()
+        .or(req.profile_id.as_deref());
+    let selected_model = if req.override_profile_id.is_some() {
+        req.override_model.as_deref()
+    } else {
+        req.model.as_deref()
+    };
+    let effort = req.effort.as_deref();
+    let (target, gateway_id) = match explicit {
+        Some(id) if !id.starts_with("gw:") => {
+            let profile = profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .ok_or("段落反馈的连接已不可用，请在侧聊中重新选择。")?;
+            (
+                crate::direct_llm::target_from_profile(profile, selected_model, effort, false)?,
+                profile.gateway_id.clone(),
+            )
+        }
+        _ => (
+            crate::ai::resolve_direct_gateway_choice(
+                settings,
+                explicit,
+                selected_model,
+                Some("project-assistant"),
+                effort,
+                false,
+            )?,
+            None,
+        ),
+    };
+    let target = target.ok_or("段落反馈只发所选文字，请在侧聊中选择支持纯文本直连的连接。")?;
+    let mut outbound = ResolvedOutboundTarget::from_direct_target(&target);
+    outbound.gateway_id = outbound.gateway_id.or(gateway_id);
+    outbound_gate(
+        &gate.policy,
+        gate.origin_provider.as_deref(),
+        &outbound,
+        AsideMaterialScope::StandaloneText,
+        gate.approval,
+    )?;
+    let prompt = crate::sessions::redact_sensitive_text(&standalone_prompt(
+        question,
+        &req.history,
+        false,
+    ));
+    let timeouts = crate::ai::ai_effort::timeouts_for_effort(effort, false);
+    let streaming = on_line.is_some();
+    let mut bridge = |delta: &str| {
+        if let Some(callback) = on_line.as_deref_mut() {
+            callback(&crate::direct_llm::stream_delta_compat_line(delta));
+        }
+    };
+    let mut cost = None;
+    let answer = crate::direct_llm::run_oneshot_prompt(
+        &target,
+        Some("project-assistant"),
+        &prompt,
+        if streaming {
+            timeouts.total_cap
+        } else {
+            timeouts.non_streaming_cap
+        },
+        timeouts.idle_cap,
+        streaming.then_some(&mut bridge as &mut dyn FnMut(&str)),
+        Some(&mut cost),
+        crate::ai::notify_run_started,
+    )?;
+    Ok(AsideAnswerDto {
+        text: crate::sessions::redact_sensitive_text(answer.trim()),
+        how: "standalone".into(),
+        cost_usd: cost,
+        responder_agent: Some(target.usage_agent),
+        responder_profile: Some(target.display_name),
+        responder_model: Some(target.model),
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn execute_aside_standalone(
+    gate: &OutboundGateCtx<'_>,
     profiles: Vec<Profile>,
     req: &ChatAskAsideReq,
     question: &str,
@@ -1068,7 +1892,11 @@ fn execute_aside_standalone(
                     &req.history,
                     true,
                 ));
-                let raw = crate::ai::ai_inspect_readonly(
+                let target = ResolvedOutboundTarget::from_profile(&ov_prof, used_model.as_deref());
+                let raw = gated_inspect_readonly(
+                    gate,
+                    &target,
+                    AsideMaterialScope::StandaloneWorkspace,
                     profiles,
                     Some(ov_prof.id.clone()),
                     ov_model,
@@ -1095,7 +1923,11 @@ fn execute_aside_standalone(
             &req.history,
             false,
         ));
-        let raw = crate::ai::ai_prompt_impl_full(
+        let target = ResolvedOutboundTarget::from_profile(&ov_prof, used_model.as_deref());
+        let raw = gated_prompt_text(
+            gate,
+            &target,
+            AsideMaterialScope::StandaloneText,
             profiles,
             Some(ov_prof.id.clone()),
             ov_model,
@@ -1115,7 +1947,7 @@ fn execute_aside_standalone(
         });
     }
 
-    // 路径 1：同家连接支持只读查看（直连引擎或原生只读 4 家）且工作目录存在
+    // 路径 1：同家连接支持只读查看（直连引擎或原生只读 5 家）且工作目录存在
     if let (Some(cwd), Some(same_prof)) = (
         cwd_path,
         pick_same_agent_profile(&profiles, &req.agent, req.profile_id.as_deref(), hidden),
@@ -1129,7 +1961,11 @@ fn execute_aside_standalone(
                 &req.history,
                 true,
             ));
-            let raw = crate::ai::ai_inspect_readonly(
+            let target = ResolvedOutboundTarget::from_profile(&same_prof, used_model.as_deref());
+            let raw = gated_inspect_readonly(
+                gate,
+                &target,
+                AsideMaterialScope::StandaloneWorkspace,
                 profiles,
                 Some(same_prof.id.clone()),
                 model,
@@ -1176,8 +2012,12 @@ fn execute_aside_standalone(
             &req.history,
             can_read,
         ));
+        let target = ResolvedOutboundTarget::from_direct_target(&gw_target);
         let raw = if let Some(cwd) = cwd_path {
-            crate::ai::ai_inspect_readonly(
+            gated_inspect_readonly(
+                gate,
+                &target,
+                AsideMaterialScope::StandaloneWorkspace,
                 profiles,
                 Some(gw_target.source_id.clone()),
                 Some(gw_target.model.clone()),
@@ -1190,7 +2030,10 @@ fn execute_aside_standalone(
                 &[],
             )?
         } else {
-            crate::ai::ai_prompt_impl_full(
+            gated_prompt_text(
+                gate,
+                &target,
+                AsideMaterialScope::StandaloneText,
                 profiles,
                 Some(gw_target.source_id.clone()),
                 Some(gw_target.model.clone()),
@@ -1211,7 +2054,7 @@ fn execute_aside_standalone(
         });
     }
 
-    // 路径 2a：借项目助手 / 全局默认 / 本机可用的原生只读 4 家查看工作区回答
+    // 路径 2a：借项目助手 / 全局默认 / 本机可用的原生只读 5 家查看工作区回答
     if let (Some(cwd), Some((delegate, del_model))) = (
         cwd_path,
         pick_delegate_readonly_profile(
@@ -1231,7 +2074,11 @@ fn execute_aside_standalone(
             &req.history,
             true,
         ));
-        let raw = crate::ai::ai_inspect_readonly(
+        let target = ResolvedOutboundTarget::from_profile(&delegate, used_model.as_deref());
+        let raw = gated_inspect_readonly(
+            gate,
+            &target,
+            AsideMaterialScope::StandaloneWorkspace,
             profiles,
             Some(delegate.id.clone()),
             del_model,
@@ -1259,32 +2106,23 @@ fn execute_aside_standalone(
         &req.history,
         false,
     ));
-    let fallback_profile = fn_profile
-        .and_then(|id| profiles.iter().find(|p| p.id == id))
-        .or_else(|| {
-            settings
-                .ai_profile_id
-                .as_deref()
-                .and_then(|id| profiles.iter().find(|p| p.id == id))
-        })
-        .or_else(|| {
-            req.profile_id
-                .as_deref()
-                .and_then(|id| profiles.iter().find(|p| p.id == id))
-        })
-        .cloned();
-    let explicit_id = fallback_profile.as_ref().map(|p| p.id.clone());
-    let text_model = if explicit_id.as_deref() == req.profile_id.as_deref() {
-        infer_session_model(&req.agent, session_id, req.model.as_deref())
-    } else if explicit_id.as_deref() == fn_profile {
-        fn_model.map(str::to_string)
-    } else {
-        None
-    };
+    let (explicit_id, text_model, fallback_profile, target) = resolve_fallback_text_target(
+        &profiles,
+        settings,
+        hidden,
+        req,
+        session_id,
+        fn_profile,
+        fn_model,
+        req_effort,
+    );
     let used_model = text_model
         .clone()
         .or_else(|| fallback_profile.as_ref().and_then(|p| p.models.first().cloned()));
-    let raw = crate::ai::ai_prompt_impl_full(
+    let raw = gated_prompt_text(
+        gate,
+        &target,
+        AsideMaterialScope::StandaloneText,
         profiles,
         explicit_id,
         text_model,
@@ -1298,8 +2136,11 @@ fn execute_aside_standalone(
         text: crate::sessions::redact_sensitive_text(raw.trim()),
         how: "standalone".into(),
         cost_usd: cost,
-        responder_agent: fallback_profile.as_ref().map(|p| p.agent.clone()),
-        responder_profile: fallback_profile.as_ref().map(|p| p.name.clone()),
+        responder_agent: fallback_profile.as_ref().map(|p| p.agent.clone()).or(target.agent),
+        responder_profile: fallback_profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .or_else(|| (!target.display_name.is_empty()).then_some(target.display_name)),
         responder_model: used_model,
     })
 }
@@ -1388,11 +2229,39 @@ fn sanitize_persisted_threads(threads: Vec<PersistedAsideThreadDto>) -> Vec<Pers
             turns.drain(0..drain);
         }
         let title = crate::sessions::redact_sensitive_text(&clip_chars(&t.title, MAX_PERSISTED_TITLE_CHARS));
+        let model_override = t.model_override.and_then(|m| {
+            let pid = clip_chars(m.profile_id.trim(), 120);
+            if pid.is_empty() {
+                None
+            } else {
+                Some(PersistedAsideModelOverrideDto {
+                    profile_id: pid,
+                    model: m.model.map(|s| clip_chars(s.trim(), 120)).filter(|s| !s.is_empty()),
+                })
+            }
+        });
+        let source = t.source.map(|s| PersistedAsideSourceDto {
+            kind: match s.kind.as_str() {
+                "pdf" | "file" | "chat" | "review-excerpt" => s.kind,
+                _ => "chat".into(),
+            },
+            label: crate::sessions::redact_sensitive_text(&clip_chars(s.label.trim(), 160)),
+            file_path: s.file_path.map(|p| clip_chars(p.trim(), 512)).filter(|p| !p.is_empty()),
+            page: s.page.filter(|p| *p > 0),
+            line: s.line.filter(|l| *l > 0),
+            end_line: s.end_line.filter(|l| *l > 0),
+            excerpt: crate::sessions::redact_sensitive_text(&clip_chars(s.excerpt.trim(), 2000)),
+            source_stamp: s.source_stamp.map(|v| clip_chars(v.trim(), 120)).filter(|v| !v.is_empty()),
+            parent_agent_id: s.parent_agent_id.map(|v| clip_chars(v.trim(), 64)).filter(|v| !v.is_empty()),
+            parent_session_id: s.parent_session_id.map(|v| clip_chars(v.trim(), 160)).filter(|v| !v.is_empty()),
+        });
         cleaned.push(PersistedAsideThreadDto {
             id,
             title: if title.is_empty() { "侧边提问".into() } else { title },
             turns,
             include_parent_context: t.include_parent_context,
+            model_override,
+            source,
         });
     }
     if cleaned.len() > MAX_PERSISTED_THREADS {
@@ -1576,6 +2445,33 @@ mod tests {
     }
 
     #[test]
+    fn paragraph_feedback_rejects_cli_only_connection_before_dispatch() {
+        let req = serde_json::from_value::<ChatAskAsideReq>(serde_json::json!({
+            "agent": "codex",
+            "profileId": "official",
+            "question": "只读核对这段摘要",
+            "materialsOnly": true,
+            "includeParentContext": true,
+        }))
+        .unwrap();
+        let profiles = [fake_profile("official", "codex", "Codex 官方", None, true)];
+        let gate = OutboundGateCtx {
+            policy: OutboundPolicy::Unrestricted,
+            origin_provider: None,
+            approval: None,
+        };
+        let result = execute_aside_excerpt(
+            &gate,
+            &profiles,
+            &crate::settings::AppSettingsDto::default(),
+            &req,
+            &req.question,
+            None,
+        );
+        assert!(result.unwrap_err().contains("支持纯文本直连"));
+    }
+
+    #[test]
     fn prompts_include_recent_aside_history_only() {
         let history: Vec<AsideTurnInput> = (1..=10)
             .map(|i| AsideTurnInput {
@@ -1609,7 +2505,7 @@ mod tests {
         ];
         let hidden = HashSet::new();
 
-        // 1. 项目助手指向 Gemini（不在只读 4 家），全局专用指向 Codex → 选中 Codex 及其模型
+        // 1. 项目助手指向 Gemini（不在只读 5 家），全局专用指向 Codex → 选中 Codex 及其模型
         let (p, m) = pick_delegate_readonly_profile(
             &profiles,
             Some("p-gem"),
@@ -1623,7 +2519,7 @@ mod tests {
         assert_eq!(p.id, "p-codex");
         assert_eq!(m.as_deref(), Some("gpt-5"));
 
-        // 2. 都没有指定 → 在原生 4 家中跳过官方账号，选最近用的非官方 Kimi
+        // 2. 都没有指定 → 在原生 5 家中跳过官方账号，选最近用的非官方 Kimi
         let (p2, m2) = pick_delegate_readonly_profile(
             &profiles,
             None,
@@ -1765,6 +2661,8 @@ mod tests {
                 title: "空线程应被过滤".into(),
                 turns: vec![],
                 include_parent_context: true,
+                model_override: None,
+                source: None,
             },
             PersistedAsideThreadDto {
                 id: "sq-1".into(),
@@ -1780,6 +2678,8 @@ mod tests {
                     responder_model: Some("claude-sonnet-4-5".into()),
                 }],
                 include_parent_context: false,
+                model_override: None,
+                source: None,
             },
         ];
 
@@ -1806,6 +2706,222 @@ mod tests {
         assert!(!file.exists(), "删除主会话时应同步清理侧边对话记录");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+
+    #[test]
+    fn r10_outbound_gate_blocks_all_unauthorized_fallback_paths_for_restricted_projects() {
+        let policy = parse_outbound_policy_toml(
+            "[outbound]\nrestricted = true\n",
+        )
+        .unwrap();
+
+        let claude_official = fake_profile("p-claude", "claude-code", "Claude 官方", None, true);
+        let mut claude_relay = fake_profile("p-claude-relay", "claude-code", "第三方中转 Claude", None, false);
+        claude_relay.base_url = Some("https://relay.thirdparty.example/v1".into());
+        let mut codex_delegate = fake_profile("p-codex", "codex", "Codex 官方", None, true);
+        codex_delegate.models = vec!["gpt-5.2".into()];
+        let deepseek_gw = crate::direct_llm::DirectTarget {
+            source_id: "gw:deepseek".into(),
+            display_name: "DeepSeek 网关".into(),
+            usage_agent: "direct-api".into(),
+            wire: crate::direct_llm::WireKind::OpenAiChat,
+            base_url: "https://api.deepseek.com/v1".into(),
+            model: "deepseek-chat".into(),
+            api_key: None,
+            no_auth: false,
+            anthropic_bearer: false,
+            headers: vec![],
+            temperature: None,
+            top_p: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            timeout_secs: None,
+            supports_images: false,
+        };
+
+        let origin = Some("vendor:anthropic");
+
+        // 1. 同服务商官方账号（Claude）允许
+        let t_same = ResolvedOutboundTarget::from_profile(&claude_official, None);
+        assert!(outbound_gate(&policy, origin, &t_same, AsideMaterialScope::ParentSessionForkWorkspace, None).is_ok());
+
+        // 2. 同 CLI 名但挂第三方中转 URL（真实服务商不是 Anthropic）→ 拦截
+        let t_relay = ResolvedOutboundTarget::from_profile(&claude_relay, None);
+        assert_eq!(t_relay.provider_key, "host:relay.thirdparty.example");
+        let err = outbound_gate(&policy, origin, &t_relay, AsideMaterialScope::ParentTranscriptWorkspace, None)
+            .unwrap_err();
+        assert!(err.contains(OUTBOUND_GATE_BLOCKED), "got: {err}");
+
+        // 3. 回退到直连网关（gw:deepseek）→ 拦截（含只读与纯文本路径）
+        let t_gw = ResolvedOutboundTarget::from_direct_target(&deepseek_gw);
+        assert_eq!(t_gw.provider_key, "vendor:deepseek");
+        assert!(outbound_gate(&policy, origin, &t_gw, AsideMaterialScope::ParentTranscriptWorkspace, None).is_err());
+        assert!(outbound_gate(&policy, origin, &t_gw, AsideMaterialScope::ParentTranscriptText, None).is_err());
+
+        // 4. 回退到其他 CLI 代答（Codex）→ 拦截
+        let t_del = ResolvedOutboundTarget::from_profile(&codex_delegate, None);
+        assert_eq!(t_del.provider_key, "vendor:openai");
+        assert!(outbound_gate(&policy, origin, &t_del, AsideMaterialScope::ParentTranscriptWorkspace, None).is_err());
+
+        // 5. 纯文本兜底无法识别真实服务商（unknown）→ fail-closed 拦截
+        let t_unknown = ResolvedOutboundTarget::unknown();
+        assert!(outbound_gate(&policy, origin, &t_unknown, AsideMaterialScope::ParentTranscriptText, None).is_err());
+
+        // 6. 单次用户确认绑定实际连接与材料范围：回退换连接或扩大材料范围必须重过门
+        let approval = ApprovedOutboundDto {
+            target_key: t_gw.binding_key(),
+            material_scope: AsideMaterialScope::StandaloneText.as_str().into(),
+        };
+        assert!(outbound_gate(&policy, origin, &t_gw, AsideMaterialScope::StandaloneText, Some(&approval)).is_ok());
+        // 范围扩大到带主对话记录 → 旧确认失效
+        assert!(outbound_gate(&policy, origin, &t_gw, AsideMaterialScope::ParentTranscriptText, Some(&approval)).is_err());
+        // 连接回退到 Codex → 旧确认失效
+        assert!(outbound_gate(&policy, origin, &t_del, AsideMaterialScope::StandaloneText, Some(&approval)).is_err());
+    }
+
+    #[test]
+    fn outbound_policy_supports_allowlist_same_relay_and_fails_closed_on_corrupt_toml() {
+        // 损坏的 project.toml 必须 fail-closed
+        let tmp = std::env::temp_dir().join(format!("mesa-r10-corrupt-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(tmp.join(".ccode")).unwrap();
+        std::fs::write(tmp.join(".ccode").join("project.toml"), "[outbound\nbroken = true").unwrap();
+        let corrupt = load_outbound_policy(Some(&tmp));
+        assert!(matches!(corrupt, OutboundPolicy::Corrupt(_)));
+        let p = fake_profile("p1", "claude-code", "Claude", None, true);
+        let t = ResolvedOutboundTarget::from_profile(&p, None);
+        assert!(outbound_gate(&corrupt, Some("vendor:anthropic"), &t, AsideMaterialScope::StandaloneText, None).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // 允许同校内中转域名跨 CLI 协同，拒绝其他公网服务商
+        let allow_lab = parse_outbound_policy_toml(
+            "[outbound]\nrestricted = true\nallow_hosts = [\"https://llm.lab.edu.cn:8443/v1\"]\n",
+        )
+        .unwrap();
+        let mut lab_codex = fake_profile("p-lab", "codex", "校内中转", None, false);
+        lab_codex.base_url = Some("https://llm.lab.edu.cn:8443/v1".into());
+        let t_lab = ResolvedOutboundTarget::from_profile(&lab_codex, None);
+        assert!(outbound_gate(&allow_lab, Some("vendor:anthropic"), &t_lab, AsideMaterialScope::ParentTranscriptWorkspace, None).is_ok());
+        // 非白名单官方 Claude 在显式白名单模式下也被拦截（除非显式 allow_same_provider = true）
+        assert!(outbound_gate(&allow_lab, Some("vendor:anthropic"), &t, AsideMaterialScope::ParentTranscriptWorkspace, None).is_err());
+
+        // 未声明受限的普通项目全部放行
+        let open = parse_outbound_policy_toml("name = \"demo\"\n").unwrap();
+        assert_eq!(open, OutboundPolicy::Unrestricted);
+        assert!(outbound_gate(&open, None, &ResolvedOutboundTarget::unknown(), AsideMaterialScope::ParentTranscriptText, None).is_ok());
+    }
+
+    #[test]
+    fn outbound_gate_is_single_unbypassable_choke_point_in_production_code() {
+        let src = include_str!("ask_aside.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("should have mod tests");
+        assert_eq!(
+            prod.matches("crate::ai::ai_inspect_readonly(").count(),
+            1,
+            "生产代码只允许在 gated_inspect_readonly 中调用 ai_inspect_readonly"
+        );
+        assert_eq!(
+            prod.matches("crate::ai::ai_prompt_impl_full(").count(),
+            1,
+            "生产代码只允许在 gated_prompt_text 中调用 ai_prompt_impl_full"
+        );
+        assert_eq!(
+            prod.matches("crate::chat_channel::codex_ephemeral_fork_ask(").count(),
+            1,
+            "生产代码只允许在受门控的 try_codex_app_server_fork 中调用 codex_ephemeral_fork_ask"
+        );
+    }
+
+    #[test]
+    fn r21_persisted_threads_preserve_per_thread_model_and_redact_pdf_source() {
+        let input = vec![
+            PersistedAsideThreadDto {
+                id: "sq-1".into(),
+                title: "PDF 表 1 核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-1".into(),
+                    question: "单位是 mmol 还是 mol？".into(),
+                    answer: "原文第 3 页写明 mmol/L。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.002),
+                    responder_agent: Some("claude-code".into()),
+                    responder_profile: Some("Claude 主号".into()),
+                    responder_model: Some("claude-sonnet-4-5".into()),
+                }],
+                include_parent_context: true,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-claude".into(),
+                    model: Some("claude-sonnet-4-5".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(3),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Table 1 concentration sk-ant-api03-1234567890abcdef1234567890abcdef".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+            PersistedAsideThreadDto {
+                id: "sq-2".into(),
+                title: "PDF 方法段核对".into(),
+                turns: vec![PersistedAsideTurnDto {
+                    id: "t-2".into(),
+                    question: "对照组样本量？".into(),
+                    answer: "n = 24。".into(),
+                    how: "delegate".into(),
+                    cost_usd: Some(0.001),
+                    responder_agent: Some("codex".into()),
+                    responder_profile: Some("Codex 网关".into()),
+                    responder_model: Some("gpt-5.2".into()),
+                }],
+                include_parent_context: false,
+                model_override: Some(PersistedAsideModelOverrideDto {
+                    profile_id: "p-codex".into(),
+                    model: Some("gpt-5.2".into()),
+                }),
+                source: Some(PersistedAsideSourceDto {
+                    kind: "pdf".into(),
+                    label: "paper.pdf".into(),
+                    file_path: Some("/repo/papers/paper.pdf".into()),
+                    page: Some(7),
+                    line: None,
+                    end_line: None,
+                    excerpt: "Control group n = 24".into(),
+                    source_stamp: Some("2048:100".into()),
+                    parent_agent_id: Some("claude-code".into()),
+                    parent_session_id: Some("sid-main".into()),
+                }),
+            },
+        ];
+        let cleaned = sanitize_persisted_threads(input);
+        assert_eq!(cleaned.len(), 2);
+        assert_eq!(
+            cleaned[0].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("claude-sonnet-4-5")
+        );
+        assert_eq!(
+            cleaned[1].model_override.as_ref().and_then(|m| m.model.as_deref()),
+            Some("gpt-5.2")
+        );
+        assert_eq!(cleaned[0].source.as_ref().and_then(|s| s.page), Some(3));
+        assert_eq!(cleaned[1].source.as_ref().and_then(|s| s.page), Some(7));
+        assert!(
+            !cleaned[0]
+                .source
+                .as_ref()
+                .unwrap()
+                .excerpt
+                .contains("sk-ant-api03-1234567890abcdef"),
+            "持久化侧聊来源摘录必须经 Rust 层脱敏"
+        );
     }
 
     /// 原生分叉真跑（2026-11-11，默认不跑）：MESA_ASIDE_REAL=1，MESA_ASIDE_PROFILE=Claude Code 连接 id。

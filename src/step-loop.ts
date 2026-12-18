@@ -4,6 +4,12 @@
 
 import { KEEP_WORKING_CLAUSE } from "./step-decisions.ts";
 import { sectionTableRows } from "./notes-progress.ts";
+import {
+  extractRecordsArray,
+  findMatchingRecordByPriority,
+  normalizeBareDoi,
+  parseNormalizedIncludedRecords,
+} from "./research-impact.ts";
 
 export interface ReworkDraft {
   fromStep: string;
@@ -18,6 +24,8 @@ export interface ReworkDraft {
   chain?: string[];
   /** 同一张补文献单上「精读已有的」那几条（2026-11-11 按大纲的节转回路①）：退回检索时随单存，链上的精读跟进时一起做 */
   reads?: string[];
+  /** 采纳后基于已保存正式版本建立下游跟进链时的锚定保存时间（T17b）：存在时首跳从已采纳的 `toStep` 直接就绪，后续步骤仍须等前一步新验收保存 */
+  anchorSavedAt?: string | null;
 }
 
 /** 补料链上一步「开过」的记录；skipped = 算出来没有要跟进的（记了 ack），链从它的上一步接着往下 */
@@ -41,23 +49,29 @@ export interface ReworkDto extends ReworkDraft {
  * 还在等某一步保存 / 链走完 / 停掉 / 没有链返回 null。savedAt：某一步最近一次保存进项目的时间（没保存过 null）。
  */
 export function chainNext(
-  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState">,
+  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
 ): { step: string; prev: string; savedAt: string } | null {
   if (!rework.chain?.length || rework.chainState?.stopped) return null;
   let prev = rework.toStep;
   let since = rework.sentAt;
+  let atAnchor = Boolean(rework.anchorSavedAt);
   for (const step of rework.chain) {
     const started = rework.chainState?.started.find((s) => s.step === step);
     if (started) {
       if (!started.skipped) {
         prev = step;
         since = started.at;
+        atAnchor = false;
       }
       continue;
     }
     const saved = savedAt(prev);
-    return saved && Date.parse(saved) > Date.parse(since) ? { step, prev, savedAt: saved } : null;
+    if (!saved) return null;
+    const ready = atAnchor
+      ? Date.parse(saved) >= Date.parse(rework.anchorSavedAt!)
+      : Date.parse(saved) > Date.parse(since);
+    return ready ? { step, prev, savedAt: saved } : null;
   }
   return null;
 }
@@ -75,14 +89,17 @@ export function chainTurns<R extends Pick<ReworkDto, "id" | "toStep" | "sentAt" 
 /** 这一步发出的补料单还没走完（2026-11-11 HER：大纲中途存档的提交让它显示「待评审」，其实在等补料）：
  *  退回目标还没在发单之后保存，或链还在等某一步评审保存 / 轮到某一步跟进。链停掉的只看退回目标补完没有 */
 export function reworkWaiting(
-  reworks: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState">[],
+  reworks: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">[],
   step: string,
   savedAt: (step: string) => string | null,
 ): boolean {
   return reworks.some((r) => {
     if (r.fromStep !== step) return false;
     const saved = savedAt(r.toStep);
-    if (!saved || Date.parse(saved) <= Date.parse(r.sentAt)) return true;
+    const targetSaved = r.anchorSavedAt
+      ? !!saved && Date.parse(saved) >= Date.parse(r.anchorSavedAt)
+      : !!saved && Date.parse(saved) > Date.parse(r.sentAt);
+    if (!targetSaved) return true;
     const where = chainWhere(r, savedAt);
     return where.kind === "waiting" || where.kind === "next";
   });
@@ -98,12 +115,12 @@ export interface ReworkPathStep {
 }
 
 export function reworkPath(
-  r: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState">,
+  r: Pick<ReworkDto, "fromStep" | "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
   keyOf: (step: string) => string | undefined,
 ): { steps: ReworkPathStep[]; chainActive: boolean } | null {
   const saved = savedAt(r.toStep);
-  const targetDone = !!saved && Date.parse(saved) > Date.parse(r.sentAt);
+  const targetDone = !!saved && (r.anchorSavedAt ? Date.parse(saved) >= Date.parse(r.anchorSavedAt) : Date.parse(saved) > Date.parse(r.sentAt));
   const where = chainWhere(r, savedAt);
   if (targetDone && (where.kind === "none" || where.kind === "done" || where.kind === "stopped")) return null;
   const chain = where.kind === "stopped" ? [] : (r.chain ?? []);
@@ -135,7 +152,7 @@ export function reworkPath(
 
 /** 链现在卡在哪（补料链那一行 / 等补料判定用）：等某一步保存、轮到某一步跟进、走完了、停掉了 */
 export function chainWhere(
-  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState">,
+  rework: Pick<ReworkDto, "toStep" | "sentAt" | "chain" | "chainState" | "anchorSavedAt">,
   savedAt: (step: string) => string | null,
 ): { kind: "none" } | { kind: "stopped" } | { kind: "done" } | { kind: "waiting"; step: string } | { kind: "next"; step: string } {
   if (!rework.chain?.length) return { kind: "none" };
@@ -144,16 +161,23 @@ export function chainWhere(
   if (next) return { kind: "next", step: next.step };
   let prev = rework.toStep;
   let since = rework.sentAt;
+  let atAnchor = Boolean(rework.anchorSavedAt);
   for (const step of rework.chain) {
     const started = rework.chainState?.started.find((s) => s.step === step);
     if (!started) return { kind: "waiting", step: prev };
     if (!started.skipped) {
       prev = step;
       since = started.at;
+      atAnchor = false;
     }
   }
   const saved = savedAt(prev);
-  return saved && Date.parse(saved) > Date.parse(since) ? { kind: "done" } : { kind: "waiting", step: prev };
+  const finished =
+    !!saved &&
+    (atAnchor
+      ? Date.parse(saved) >= Date.parse(rework.anchorSavedAt!)
+      : Date.parse(saved) > Date.parse(since));
+  return finished ? { kind: "done" } : { kind: "waiting", step: prev };
 }
 
 export type RoundCause = "first" | "rework" | "followup" | "fresh" | "manual" | "comments" | "catchup" | "inbox";
@@ -262,91 +286,76 @@ function joinRoot(root: string, rel: string): string {
   return `${root.replace(/[\\/]+$/, "")}${sep}${sep === "\\" ? rel.replace(/\//g, "\\") : rel}`;
 }
 
-/** 精读跟进的增量：纳入里**索引还没有这一行**的 id（上游新加的篇）。索引里记了 pending 的不算——
- *  那是只速读过、等大纲点名精读的研究论文（综述精读第一轮，2026-11-05）或缺全文的篇，跟进不顺带把它们全读了。
+/** 精读跟进的增量：纳入里**索引还没有这一行**的 id（上游新加的篇，与后端 `research_impact` 共用 `id → doi → bibKey` 判定口径）。
+ *  索引里记了 pending 的不算——那是只速读过、等大纲点名精读的研究论文（综述精读第一轮，2026-11-05）或缺全文的篇，跟进不顺带把它们全读了。
  *  读不懂的 JSON 返回 null（界面改按文件列表说）。 */
 export function notesFollowupIds(includedText: string, indexText: string | null): string[] | null {
-  let included: unknown;
-  try {
-    included = JSON.parse(includedText);
-  } catch {
-    return null;
-  }
-  const rows = recordsOf(included);
-  if (!rows) return null;
-  const listed = new Set<string>();
-  if (indexText) {
-    try {
-      for (const row of recordsOf(JSON.parse(indexText)) ?? []) {
-        const r = row as Record<string, unknown>;
-        if (typeof r.id === "string") listed.add(r.id);
-      }
-    } catch {
-      /* 索引坏了：当成都没写，增量 = 全部纳入，由人在确认框里看到数字再决定 */
-    }
-  }
+  const includedRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: true });
+  if (!includedRows) return null;
+  const indexRows =
+    indexText != null
+      ? (parseNormalizedIncludedRecords(indexText, { onlyIncluded: false }) ?? [])
+      : [];
   const out: string[] = [];
-  for (const row of rows) {
-    const r = row as Record<string, unknown>;
-    const decision = typeof r.decision === "string" ? r.decision.trim().toLowerCase() : "";
-    if (decision !== "included" && decision !== "include") continue;
-    if (typeof r.id === "string" && !listed.has(r.id)) out.push(r.id);
+  for (const row of includedRows) {
+    const key = row.id || row.bibKey || row.doi;
+    if (!key) continue;
+    if (!findMatchingRecordByPriority(row, indexRows)) {
+      out.push(key);
+    }
   }
   return out;
 }
 
-/** 精读这边还留着、检索那边已经排除的篇（2026-11-10 用户拍板「从根本上改对」）：笔记索引里还有它，
- *  或引文库里还有它的 DOI。跟进时交给 AI 从写作约束、可写点清单、索引里撤掉（引文库由 lit_records.py bib 移出）。 */
+/** 精读这边还留着、检索那边已经排除或移出的篇（与后端 `research_impact` 共用 `id → doi → bibKey` 比对口径）：
+ *  笔记索引里还有它，或引文库里还有它的 DOI / 引用键。跟进时交给 AI 从写作约束、可写点清单、索引里撤掉（引文库由 lit_records.py bib 移出）。 */
 export function notesDroppedIds(includedText: string, indexText: string | null, bibText: string | null): string[] {
-  let rows: unknown[] | null = null;
-  try {
-    rows = recordsOf(JSON.parse(includedText));
-  } catch {
-    return [];
-  }
-  if (!rows) return [];
-  const listed = new Set<string>();
-  if (indexText) {
-    try {
-      for (const row of recordsOf(JSON.parse(indexText)) ?? []) {
-        const r = row as Record<string, unknown>;
-        if (typeof r.id === "string") listed.add(r.id);
-      }
-    } catch {
-      /* 索引坏了：只按引文库认 */
-    }
-  }
+  const allRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: false });
+  if (!allRows) return [];
+  const indexRows =
+    indexText != null
+      ? (parseNormalizedIncludedRecords(indexText, { onlyIncluded: false }) ?? [])
+      : [];
   const bib = (bibText ?? "").toLowerCase();
   const out: string[] = [];
-  for (const row of rows) {
-    const r = row as Record<string, unknown>;
-    const decision = typeof r.decision === "string" ? r.decision.trim().toLowerCase() : "";
-    if (decision !== "excluded" && decision !== "exclude") continue;
-    if (typeof r.id !== "string") continue;
-    const doi = bareDoi(typeof r.doi === "string" && r.doi ? r.doi : r.id);
-    if (listed.has(r.id) || (doi && bib.includes(doi))) out.push(r.id);
-  }
-  return out;
-}
+  const seen = new Set<string>();
 
-function bareDoi(raw: string): string {
-  const m = /10\.\d{4,9}\/[^\s"<>{}]+/.exec(raw.toLowerCase());
-  return m ? m[0].replace(/[.,;)]+$/, "") : "";
-}
-
-function recordsOf(parsed: unknown): unknown[] | null {
-  if (Array.isArray(parsed)) return parsed;
-  if (parsed && typeof parsed === "object") {
-    for (const key of ["records", "items", "papers", "entries", "notes"]) {
-      const value = (parsed as Record<string, unknown>)[key];
-      if (Array.isArray(value)) return value;
+  // 1. 清单中显式标为 excluded、但索引或 references.bib 仍留着的记录
+  for (const row of allRows) {
+    if (row.decision !== "excluded" && row.decision !== "exclude") continue;
+    const key = row.id || row.bibKey || row.doi;
+    if (!key || seen.has(key)) continue;
+    const doi = row.doi || normalizeBareDoi(row.id);
+    const inIndex = findMatchingRecordByPriority(row, indexRows) !== null;
+    const inBib =
+      Boolean(doi && bib.includes(doi)) ||
+      Boolean(row.bibKey && bib.includes(`{${row.bibKey.toLowerCase()},`));
+    if (inIndex || inBib) {
+      seen.add(key);
+      out.push(key);
     }
   }
-  return null;
+
+  // 2. 从纳入清单中直接删除（既不在 included 也不在 pending / excluded）、但笔记索引中仍残留的记录
+  const activePool = allRows.filter(
+    (r) => r.decision !== "excluded" && r.decision !== "exclude",
+  );
+  for (const idxRow of indexRows) {
+    const key = idxRow.id || idxRow.bibKey || idxRow.doi;
+    if (!key || seen.has(key)) continue;
+    if (
+      findMatchingRecordByPriority(idxRow, activePool) === null &&
+      findMatchingRecordByPriority(idxRow, allRows) === null
+    ) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
 }
 
 /** 补读候选（2026-11-10 HER 实测：缺全文的篇按摘要写了笔记，人后来在官网下到了全文，没有入口让 AI 回头补读）：
- *  索引里 fulltextStatus 为 abstract-only / unavailable 的篇，带上纳入清单里的标题与 DOI，交 to_fetch_progress 对照 papers/ 有没有全文。
+ *  索引里 fulltextStatus 为 abstract-only / unavailable 的篇，按 `id → doi → bibKey` 关联纳入清单里的标题与 DOI，交 to_fetch_progress 对照 papers/ 有没有全文。
  *  读不懂的 JSON 返回 null（不给入口） */
 export interface CatchUpProbe {
   id: string;
@@ -362,38 +371,30 @@ export interface CatchUpProbe {
 }
 
 export function catchUpProbes(includedText: string, indexText: string): CatchUpProbe[] | null {
-  let index: unknown[] | null;
-  let included: unknown[] | null;
-  try {
-    index = recordsOf(JSON.parse(indexText));
-    included = recordsOf(JSON.parse(includedText));
-  } catch {
-    return null;
-  }
-  if (!index || !included) return null;
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const row of included) {
-    const r = row as Record<string, unknown>;
-    if (typeof r.id === "string") byId.set(r.id, r);
-  }
+  const indexRows = parseNormalizedIncludedRecords(indexText, { onlyIncluded: false });
+  const includedRows = parseNormalizedIncludedRecords(includedText, { onlyIncluded: false });
+  if (!indexRows || !includedRows) return null;
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const out: CatchUpProbe[] = [];
-  for (const row of index) {
-    const r = row as Record<string, unknown>;
-    if (!["abstract-only", "unavailable"].includes(str(r.fulltextStatus)) || !str(r.id)) continue;
+  for (const idxRow of indexRows) {
+    const r = idxRow.raw;
+    if (!["abstract-only", "unavailable"].includes(str(r.fulltextStatus)) || !idxRow.id) continue;
     const siOnly = r.supportingInfoOnly === true;
     const siFile = str(r.supportingInfoFile) || str(r.supportingInfoPdf);
     // 已核实为仅 Supporting Information 且未指定排除文件名时，不再反复拿同一份 SI 催用户补读
     if (siOnly && !siFile) continue;
-    const paper = byId.get(str(r.id));
-    const doi = str(paper?.doi);
+    const matched = findMatchingRecordByPriority(idxRow, includedRows);
+    const paper = matched?.raw;
+    const rawDoi = str(paper?.doi);
     const kind = str(r.kind) || str(paper?.kind);
     out.push({
-      id: str(r.id),
+      id: idxRow.id,
       bibKey: str(r.bibKey),
       notePath: str(r.notePath),
       title: str(paper?.title),
-      url: doi ? `https://doi.org/${doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}` : str(paper?.url),
+      url: rawDoi
+        ? `https://doi.org/${rawDoi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`
+        : str(paper?.url),
       ...(kind ? { kind } : {}),
       ...(r.skimmed === true ? { skimmed: true } : {}),
       ...(siFile ? { supportingInfoFile: siFile.replace(/^papers[\\/]/i, "") } : {}),
@@ -928,7 +929,7 @@ export function parseOutlineChaptersForRework(outline: string): OutlineChapterCh
 export function parsePendingFulltextForRework(indexJson: string, includedJson?: string | null): PendingFulltextChoice[] {
   let idx: unknown[] | null = null;
   try {
-    idx = recordsOf(JSON.parse(indexJson));
+    idx = extractRecordsArray(JSON.parse(indexJson));
   } catch {
     return [];
   }
@@ -936,7 +937,7 @@ export function parsePendingFulltextForRework(indexJson: string, includedJson?: 
   const metaByKey = new Map<string, { author: string; year: string; venue: string; title: string }>();
   if (includedJson) {
     try {
-      const inc = recordsOf(JSON.parse(includedJson));
+      const inc = extractRecordsArray(JSON.parse(includedJson));
       for (const row of inc ?? []) {
         const r = row as Record<string, unknown>;
         const id = typeof r.id === "string" ? r.id.trim().toLowerCase() : "";

@@ -4,7 +4,7 @@
  * 项目助手的补料单、补料链自动往下跟进都走这里，不各写一套。调 invoke，无单测（纯逻辑在 step-loop.ts）。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore, type TerminalOwnerReturn } from "./store";
+import { useAppStore } from "./store";
 import { IS_WINDOWS } from "./hotkeys";
 import { samePath } from "./path-utils";
 import { buildWorkspaceTerminalRequest } from "./pipeline-start";
@@ -96,7 +96,6 @@ export async function launchRound(
   title: string,
   prompt: string,
   launch: Launch | null,
-  ownerReturn?: TerminalOwnerReturn,
   opts?: { background?: boolean },
 ): Promise<void> {
   const req = await buildWorkspaceTerminalRequest(ws, prompt, { autoStart: true, stepLaunch: launch });
@@ -114,7 +113,6 @@ export async function launchRound(
           focusSession: undefined,
           initialPrompt: prompt,
           autoStart: true,
-          ...(ownerReturn ? { ownerReturn } : {}),
           ...(background ? { background: true } : {}),
         }
       : {
@@ -123,7 +121,6 @@ export async function launchRound(
           resume: undefined,
           focusSession: undefined,
           initialPrompt: prompt,
-          ...(ownerReturn ? { ownerReturn } : {}),
           ...(background ? { background: true } : {}),
         },
   );

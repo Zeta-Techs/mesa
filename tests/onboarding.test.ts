@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { shouldSuppressOnboardingNag } from "../src/first-use-discovery.ts";
 import {
   DEFAULT_ONBOARDING,
   ONBOARDING_CHAT_STARTERS,
@@ -181,4 +182,174 @@ test("compatibleGatewaysForAgent：按协议槽匹配未绑定的已有网关，
 
   // cursor 不接第三方网关
   assert.deepEqual(compatibleGatewaysForAgent("cursor", gateways, profiles), []);
+});
+
+test("R12 / M13 / V12B：区分已配置、本机可启动、最近成功与未知，覆盖安装错位、卸载、外部历史、认证失败与首条回复中断", async () => {
+  const {
+    deriveSessionVerificationFacts,
+    evaluateConnectionReadiness,
+    firstChatModelIndex,
+    isProfileAutoDefaultEligible,
+  } = await import("../src/chat-model-eligibility.ts");
+  const { onboardingProfileReadiness } = await import("../src/onboarding.ts");
+
+  // M09：连接编辑槽首个可对话模型索引——首项为出图时默认启动落到第二项聊天模型，「不能对话」与「默认启动」永不重行
+  assert.equal(firstChatModelIndex(["gpt-image-2.5", "gpt-6-astra"]), 1);
+  assert.equal(firstChatModelIndex(["text-embedding-3-large", "flux.1-pro"]), -1);
+
+  // 1. 安装 A（claude-code）只配置 B（codex）：已配置但本机不可启动，connect 不算完成
+  const installMismatch: OnboardingFacts = {
+    installedAgents: ["claude-code"],
+    gatewayCount: 1,
+    profileCount: 1,
+    userSessionCount: 0,
+    projectCount: 0,
+    profiles: [{ id: "p-cx", agent: "codex", name: "OpenAI", models: ["gpt-5"], hasKey: true }],
+    verifiedReplyAtByProfile: {},
+  };
+  assert.equal(isStepDone("connect", installMismatch), false);
+  const rMismatch = onboardingProfileReadiness(installMismatch, installMismatch.profiles![0]!);
+  assert.equal(rMismatch.configured, "ready");
+  assert.equal(rMismatch.launchable, "no");
+  assert.equal(rMismatch.repairAction, "install_cli");
+  assert.equal(rMismatch.verification, "unknown");
+
+  // 2. CLI 事后卸载 + 外部历史导入（profileId 为空）：即便历史有输出也不算当前连接可启动或已验证回复
+  const snapExt = deriveSessionVerificationFacts([
+    { profileId: null, updatedAt: "2026-12-01T10:00:00Z", tokenUsage: { input: 20, output: 180 } },
+  ]);
+  assert.equal(snapExt.userSessionCount, 1);
+  assert.equal(snapExt.externalHistoryCount, 1);
+  assert.deepEqual(snapExt.verifiedReplyAtByProfile, {});
+
+  const uninstalledWithExt: OnboardingFacts = {
+    installedAgents: [],
+    gatewayCount: 1,
+    profileCount: 1,
+    userSessionCount: snapExt.userSessionCount,
+    externalHistoryCount: snapExt.externalHistoryCount,
+    projectCount: 1,
+    profiles: [{ id: "p-cx", agent: "codex", name: "OpenAI", models: ["gpt-5"], hasKey: true }],
+    verifiedReplyAtByProfile: snapExt.verifiedReplyAtByProfile,
+  };
+  assert.equal(isStepDone("connect", uninstalledWithExt), false);
+  assert.equal(isStepDone("chat", uninstalledWithExt), false);
+  assert.equal(isStepDone("project", uninstalledWithExt), true);
+
+  // 3. 认证失败（官方账号未登录 & API 探测失败）：不自动选为聊天默认，状态标验证失败
+  const officialUnlogged = {
+    id: "p-off",
+    agent: "claude-code",
+    accountType: "official" as const,
+    models: [],
+  };
+  assert.equal(
+    isProfileAutoDefaultEligible(officialUnlogged, {
+      installedAgentIds: ["claude-code"],
+      officialProbe: { "claude-code": "login" },
+    }),
+    false,
+  );
+  const rUnlogged = evaluateConnectionReadiness(officialUnlogged, {
+    installedAgents: ["claude-code"],
+    officialConnected: false,
+  });
+  assert.equal(rUnlogged.launchable, "no");
+  assert.equal(rUnlogged.verification, "failed");
+  assert.equal(rUnlogged.repairAction, "login_official");
+
+  // 4. 首条回复中断（Mesa 启动了会话但 output === 0）：保持未知，不算完成首轮真实对话
+  const snapInterrupted = deriveSessionVerificationFacts([
+    { profileId: "p-cc", updatedAt: "2026-12-17T00:01:00Z", tokenUsage: { input: 64, output: 0 } },
+  ]);
+  assert.deepEqual(snapInterrupted.interruptedProfileIds, ["p-cc"]);
+  assert.deepEqual(snapInterrupted.verifiedReplyAtByProfile, {});
+
+  const interruptedFacts: OnboardingFacts = {
+    installedAgents: ["claude-code"],
+    gatewayCount: 1,
+    profileCount: 1,
+    userSessionCount: 1,
+    projectCount: 0,
+    profiles: [{ id: "p-cc", agent: "claude-code", models: ["claude-sonnet-4"], hasKey: true }],
+    verifiedReplyAtByProfile: snapInterrupted.verifiedReplyAtByProfile,
+    interruptedProfileIds: snapInterrupted.interruptedProfileIds,
+  };
+  assert.equal(isStepDone("connect", interruptedFacts), true);
+  assert.equal(isStepDone("chat", interruptedFacts), false);
+  const rInterrupted = onboardingProfileReadiness(interruptedFacts, interruptedFacts.profiles![0]!);
+  assert.equal(rInterrupted.launchable, "yes");
+  assert.equal(rInterrupted.verification, "unknown");
+  assert.match(rInterrupted.verificationLabel, /中断/);
+
+  // 5. 收到真实回复（output > 0）：最近成功状态变为 replied，chat 完成
+  const snapOk = deriveSessionVerificationFacts([
+    { profileId: "p-cc", updatedAt: "2026-12-17T00:05:00Z", tokenUsage: { input: 64, output: 128 } },
+  ]);
+  const verifiedFacts: OnboardingFacts = {
+    ...interruptedFacts,
+    verifiedReplyAtByProfile: snapOk.verifiedReplyAtByProfile,
+    interruptedProfileIds: snapOk.interruptedProfileIds,
+  };
+  assert.equal(isStepDone("chat", verifiedFacts), true);
+  const rVerified = onboardingProfileReadiness(verifiedFacts, verifiedFacts.profiles![0]!);
+  assert.equal(rVerified.verification, "replied");
+  assert.equal(rVerified.lastSucceededAt, "2026-12-17T00:05:00Z");
+});
+
+test("R33 / V33B：跳过连接、拒绝引导与离线状态持久化记住免打扰，不反复弹窗或粘性催促", () => {
+  const saved = serializeOnboarding({
+    status: "active",
+    welcomed: true,
+    acks: { skipConnect: true, terminal: true },
+  });
+  assert.deepEqual(parseOnboarding(saved), {
+    status: "active",
+    welcomed: true,
+    acks: { skipConnect: true, terminal: true },
+  });
+
+  // 离线时不自动弹全屏向导拦截本地阅读，也不弹催接账号的粘性提示
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: false,
+      isOffline: true,
+      trigger: "auto_modal",
+    }),
+    true,
+  );
+  // 用户点过「稍后再说 / 跳过这步 / 先打开本地资料」后不再弹催接账号的粘性提示
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: true,
+      connectionSkipped: true,
+      isOffline: false,
+      trigger: "connect_toast",
+    }),
+    true,
+  );
+  // 用户点过「不再显示」（dismissed）后彻底静默
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "dismissed",
+      welcomed: true,
+      connectionSkipped: false,
+      isOffline: false,
+      trigger: "connect_toast",
+    }),
+    true,
+  );
+  // 正常在线新用户首次启动才允许弹一次
+  assert.equal(
+    shouldSuppressOnboardingNag({
+      status: "active",
+      welcomed: false,
+      connectionSkipped: false,
+      isOffline: false,
+      trigger: "auto_modal",
+    }),
+    false,
+  );
 });

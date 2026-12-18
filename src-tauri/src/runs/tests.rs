@@ -1200,8 +1200,12 @@ fn goal_headless_e2e_child() {
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("notes.md"), "原始笔记\n").unwrap();
     let root = validate_existing_dir(&project.to_string_lossy(), "项目根目录").unwrap();
-    tauri::async_runtime::block_on(crate::projects::register_project(root.clone(), "课题".into()))
-        .unwrap();
+    tauri::async_runtime::block_on(crate::projects::register_project(
+        root.clone(),
+        "课题".into(),
+        None,
+    ))
+    .unwrap();
     let bin = home.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let stub = |name: &str, body: &str| {
@@ -1584,5 +1588,52 @@ fn prune_stale_run_leases_keeps_open_active_and_skips_empty_table() {
     assert!(closed_locked.exists(), "正在持锁的租约绝不能删");
 
     drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn attach_session_concurrent_race_rejects_losing_session() {
+    let dir = std::env::temp_dir().join(format!("mesa-run-race-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("runs.db");
+    let setup = Connection::open(&db_path).unwrap();
+    setup.pragma_update(None, "journal_mode", "WAL").unwrap();
+    setup.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    ensure_schema(&setup).unwrap();
+
+    for i in 0..40 {
+        let run_id = format!("race-run-{i}");
+        setup
+            .execute(
+                "INSERT INTO runs(id,task_kind,isolation_path,runtime,agent,permission,created_at,status) VALUES(?1,'chat','/tmp/x','local_cli','claude-code','write_tree','now','running')",
+                params![&run_id],
+            )
+            .unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let p1 = db_path.clone();
+        let r1 = run_id.clone();
+        let b1 = barrier.clone();
+        let t1 = std::thread::spawn(move || {
+            let c = Connection::open(&p1).unwrap();
+            c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+            b1.wait();
+            attach_session_at(&c, &r1, "sid-alpha")
+        });
+        let p2 = db_path.clone();
+        let r2 = run_id.clone();
+        let b2 = barrier.clone();
+        let t2 = std::thread::spawn(move || {
+            let c = Connection::open(&p2).unwrap();
+            c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+            b2.wait();
+            attach_session_at(&c, &r2, "sid-beta")
+        });
+        let res1 = t1.join().unwrap();
+        let res2 = t2.join().unwrap();
+        assert!(
+            res1.is_ok() ^ res2.is_ok(),
+            "并发绑定不同 session 时必须且只能有一个成功，另一方必须报错拒绝：iter={i}, res1={res1:?}, res2={res2:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

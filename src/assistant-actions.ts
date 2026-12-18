@@ -4,14 +4,26 @@
  * 留话 → 先确认再留给那一步开着的 AI；商量 → 问 AI 开对话；报告 → 预填反馈表。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore } from "./store";
+import { registerDesktopAssistantRouter, useAppStore } from "./store";
 import { toast } from "./toast";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { beginAskAi } from "./components/AskAiModal";
 import { FEEDBACK_PREFILL_EVENT, type FeedbackPrefill } from "./feedback";
 import { DISCUSS_BINDING_SLOT, slotPrefs } from "./project-agents";
-import { liveRunIn, stepWorkspace } from "./assistant-dispatch";
-import { extractReferencedPaths, type AssistantAction } from "./project-assistant";
+import { liveRunsIn, stepWorkspace } from "./assistant-dispatch";
+import {
+  buildFactualProgressSnapshot,
+  evaluateConvergedActionGate,
+  executeClaimedOriginalContinuation,
+  isYesterdayProgressQuery,
+  resolveOriginalAssigneeContinuation,
+} from "./assistant-main-bridge";
+import {
+  assistantActionId,
+  extractReferencedPaths,
+  type AssistantAction,
+  type AssistantActionKind,
+} from "./project-assistant";
 import type { AssistantTurn } from "./project-assistant-run";
 import type { ProjectDto } from "./types";
 import {
@@ -20,8 +32,23 @@ import {
   type AssistantTargetResolution,
 } from "./assistant-dock";
 import { LAST_PROJECT_KEY } from "./start-page";
-import { pathKey } from "./path-utils";
 import { IS_WINDOWS } from "./hotkeys";
+import { requestMainChatPrefill } from "./main-chat-prefill";
+import { navigateToProjectDestination } from "./project-route";
+
+const ASSISTANT_ACTION_HANDLER_REGISTRY = {
+  step: true,
+  review: true,
+  project: true,
+  agents: true,
+  profiles: true,
+  settings: true,
+  mail: true,
+  split: true,
+  discuss: true,
+  consult: true,
+  report: true,
+} as const satisfies Record<AssistantActionKind, true>;
 
 export async function runAssistantAction(
   action: AssistantAction,
@@ -29,6 +56,17 @@ export async function runAssistantAction(
   turn: AssistantTurn | null,
   ctx: { path: string; project: ProjectDto | null },
 ): Promise<void> {
+  if (
+    !assistantActionId(action.kind, action.step, action.text) ||
+    !ASSISTANT_ACTION_HANDLER_REGISTRY[action.kind]
+  ) {
+    return;
+  }
+  const gate = evaluateConvergedActionGate(action.kind, "desktop");
+  if (!gate.allowed) {
+    toast(gate.nextStep, "info");
+    return;
+  }
   const st = useAppStore.getState();
   const { path, project } = ctx;
   // 常驻侧栏不挡页面：跳过去时留着它，边看边对照；浮层抽屉照旧先收起（2026-11-05）
@@ -42,18 +80,42 @@ export async function runAssistantAction(
   };
   switch (action.kind) {
     case "step":
-      st.setProjectFocusReq({
+      leave();
+      await navigateToProjectDestination({
         projectRoot: path,
         focus: "step",
         stepIndex: Math.max(0, (action.step ?? 1) - 1),
-        token: Date.now(),
       });
-      toProject();
       return;
     case "mail": {
       try {
-        const { ws } = await stepWorkspace(path, action.step ?? 0);
-        const run = liveRunIn(ws.worktreePath);
+        const { step, ws } = await stepWorkspace(path, action.step ?? 0);
+        const candidates = liveRunsIn(ws.worktreePath).map((r, idx) => ({
+          assigneeId: r.runId,
+          displayName: r.title || step.name,
+          kind: "step" as const,
+          stepIndex: Math.max(0, (action.step ?? 1) - 1),
+          worktreePath: ws.worktreePath,
+          runId: r.runId,
+          running: true,
+          permissionTier: "write_tree",
+          lastActiveAt: `live-${idx}`,
+        }));
+        if (candidates.length === 0) {
+          toast(`第 ${action.step} 步现在没有开着的 AI，留话送不到；在这一步点「继续」接回来再说`, "info");
+          return;
+        }
+        const plan = resolveOriginalAssigneeContinuation({
+          projectRoot: path,
+          channel: "desktop",
+          candidates,
+          isWindows: IS_WINDOWS,
+        });
+        if (!plan.ok) {
+          toast(`${plan.reason}。${plan.nextStep}`, "info");
+          return;
+        }
+        const run = plan.reusedRunId;
         if (!run) {
           toast(`第 ${action.step} 步现在没有开着的 AI，留话送不到；在这一步点「继续」接回来再说`, "info");
           return;
@@ -62,6 +124,32 @@ export async function runAssistantAction(
           confirmText: "留话",
         });
         if (!ok) return;
+        if (turn?.at) {
+          const claimed = await executeClaimedOriginalContinuation({
+            projectRoot: path,
+            turnAt: turn.at,
+            source: "desktop",
+            instruction: action.text,
+            plan,
+            order: {
+              target: "step",
+              step: action.step,
+              title: `给第 ${action.step} 步留话`,
+              task: action.text,
+              done: "",
+            },
+            sendMailToExistingRun: async (rid, txt) => ({
+              mailId: await invoke<string>("mail_send", { toRun: rid, text: txt }),
+            }),
+            resumeClosedAssignee: async () => ({ worktreePath: ws.worktreePath }),
+          });
+          if (!claimed.ok) {
+            toast(claimed.claimResult?.message || claimed.nextStep || "留话状态待核对", "info");
+            return;
+          }
+          toast(`已留话给第 ${action.step} 步的 AI`, "success");
+          return;
+        }
         await invoke<string>("mail_send", { toRun: run, text: action.text });
         toast(`已留话给第 ${action.step} 步的 AI`, "success");
       } catch (reason) {
@@ -88,19 +176,25 @@ export async function runAssistantAction(
       toast("已切到项目任务页，拆法需求已复制到剪贴板", "info");
       return;
     case "project":
+      leave();
       if (action.text.startsWith("goal:")) {
         const taskId = action.text.slice(5).trim();
-        if (taskId) {
-          st.setTaskReviewReq({ projectRoot: path, taskId });
-        }
-      } else if (action.text === "schedule") {
-        st.setProjectFocusReq({ projectRoot: path, focus: "schedule", token: Date.now() });
+        await navigateToProjectDestination({
+          projectRoot: path,
+          focus: "goal",
+          taskId: taskId || null,
+        });
+        return;
       }
-      toProject();
+      if (action.text === "schedule") {
+        await navigateToProjectDestination({ projectRoot: path, focus: "schedules" });
+        return;
+      }
+      await navigateToProjectDestination({ projectRoot: path, focus: "overview" });
       return;
     case "agents":
-      st.setProjectSurfaceReq("agents");
-      toProject();
+      leave();
+      await navigateToProjectDestination({ projectRoot: path, focus: "agents" });
       return;
     case "profiles":
       leave();
@@ -204,27 +298,91 @@ export function toastNoAssistantProject(reason: "no-project" | "no-team"): void 
   );
 }
 
-/** 快捷键 / 命令面板：正在项目页看的项目中间嵌着项目助手（项目群、目标页）时切到那个页签、把对话放到前面；其余开合右侧项目助手 */
+/** 桌面端项目助手日常入口收归主对话（T19d）：预填诊断/提问上下文进入主对话，并提供一键查阅历史助手记录与只读诊断。 */
+export function askInMainChat(
+  path: string,
+  question?: string,
+  focus?: { title: string; detail: string; runId?: string | null } | null,
+): void {
+  const parts: string[] = [];
+  if (question?.trim()) parts.push(question.trim());
+  if (focus?.title || focus?.detail) {
+    const header = focus.title?.trim() ? `【${focus.title.trim()}】` : "";
+    const detail = focus.detail?.trim() ?? "";
+    parts.push([header, detail].filter(Boolean).join("\n"));
+  }
+  const combined = parts.join("\n\n").trim();
+  if (combined) {
+    requestMainChatPrefill(path, combined, IS_WINDOWS);
+  }
+  const progressSnap =
+    question && isYesterdayProgressQuery(question)
+      ? buildFactualProgressSnapshot({
+          projectRoot: path,
+          events: focus?.title
+            ? [
+                {
+                  id: focus.runId || "recent-focus",
+                  kind: "step_work",
+                  title: focus.title,
+                  summary: focus.detail || "",
+                  at: new Date().toISOString(),
+                },
+              ]
+            : [],
+        })
+      : null;
+  void navigateToProjectDestination({ projectRoot: path, focus: "main" }).then((plan) => {
+    if (plan.kind === "open_main_chat") {
+      toast(
+        combined ? "已带入项目主对话输入框（核对后可发送）" : "已进入项目主对话（可直接询问项目进度与决定）",
+        "info",
+        {
+          key: `assistant-main-chat:${path}`,
+          actions: [
+            ...(progressSnap
+              ? [
+                  {
+                    label: progressSnap.returnTarget.buttonLabel,
+                    onClick: () => {
+                      void navigateToProjectDestination({
+                        projectRoot: progressSnap.returnTarget.projectRoot,
+                        focus: progressSnap.returnTarget.focus,
+                        ...(progressSnap.returnTarget.stepIndex != null
+                          ? { stepIndex: progressSnap.returnTarget.stepIndex }
+                          : {}),
+                        ...(progressSnap.returnTarget.taskId
+                          ? { taskId: progressSnap.returnTarget.taskId }
+                          : {}),
+                      });
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: "历史助手记录",
+              onClick: () => useAppStore.getState().openAssistantHistory(path),
+            },
+          ],
+        },
+      );
+    }
+  });
+}
+
+registerDesktopAssistantRouter(askInMainChat);
+
+/** 快捷键 / 命令面板：已开只读历史抽屉时关闭，否则直达当前项目主对话 */
 export function toggleProjectAssistant(): void {
   const st = useAppStore.getState();
-  const embeddedTab = st.contextLabel?.embeddedAssistantTab ?? (st.contextLabel?.hasPipelineGroup ? "group" : null);
-  const viewingPath = st.contextLabel?.projectPath ?? null;
-  const viewingIsTeam =
-    !!viewingPath && st.projectKinds[pathKey(viewingPath, IS_WINDOWS)] !== "chat";
-  if (st.page === "workspaces" && embeddedTab && viewingPath && viewingIsTeam) {
-    if (st.assistantReq) st.closeAssistant();
-    st.setProjectSurfaceReq(embeddedTab);
-    st.setEmbeddedAskReq({ path: viewingPath, nonce: Date.now() });
-    return;
-  }
   if (st.assistantReq) {
     st.closeAssistant();
     return;
   }
   const target = resolveCurrentAssistantTarget();
-  const chosen = target.path ?? target.teamProjects[0] ?? null;
+  const chosen = target.path ?? target.teamProjects[0] ?? st.projectPaths[0] ?? null;
   if (chosen) {
-    st.openAssistant(chosen);
+    askInMainChat(chosen);
     return;
   }
   toastNoAssistantProject(target.reason === "no-team" ? "no-team" : "no-project");

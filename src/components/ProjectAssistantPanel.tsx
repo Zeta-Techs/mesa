@@ -86,6 +86,7 @@ import GuideSectionModal from "./GuideSectionModal";
 import { Modal } from "./Modal";
 import ProjectMemoryPanel from "./ProjectMemoryPanel";
 import type { DispatchRecord, DispatchResult } from "../assistant-dispatch";
+import { executeClaimedWorkOrderDispatch } from "../assistant-dispatch-claim";
 import {
   briefLines,
   goalReviewPrereadFocus,
@@ -111,14 +112,12 @@ import {
 import {
   assistantDraftKey,
   cancelProjectAssistantAsk,
-  cancelProjectGroupAsk,
   clearProjectAssistantFailed,
   getCachedAssistantMemoryCount,
   getCachedAssistantTurns,
   setCachedAssistantMemoryCount,
   setCachedAssistantTurns,
   startProjectAssistantAsk,
-  startProjectGroupAsk,
   useProjectAssistantInflight,
 } from "../project-assistant-inflight";
 import { safeLocalGet, safeLocalSet } from "../settings-storage";
@@ -204,13 +203,17 @@ export default function ProjectAssistantPanel({
   mentionExpertReq,
   onAssignOwner,
   onAssignExpert,
-  onAskOwners,
   onAskOwner,
   onQuickKickoffOwner,
   onDispatched,
   onSettingsChanged,
   onProjectChanged,
+  readOnlyHistory = false,
+  onEnterMainChat,
 }: {
+  /** T19d：桌面端独立对话面板退场后以只读历史与诊断模式打开（隐藏底部付费问答输入框，保留全部旧问答、派活记录与只读概况） */
+  readOnlyHistory?: boolean;
+  onEnterMainChat?: (question?: string, focus?: AssistantFocus | null) => void;
   /** 停在同一个项目的项目页旁边：页头已经写着项目名，标题下不再写一遍 */
   hideProjectName?: boolean;
   /** 嵌入项目群主区：不包抽屉外壳，保留全部流式、MCP 卡片、搜索与清空逻辑 */
@@ -291,10 +294,8 @@ export default function ProjectAssistantPanel({
   const completedVersionRef = useRef(inflightSnap.completedVersion);
   completedVersionRef.current = inflightSnap.completedVersion;
   const activeAsk = inflightSnap.activeAsk;
-  const ownerAsking = inflightSnap.activeGroupAsk;
   const busy = Boolean(activeAsk);
-  const groupAsking = Boolean(ownerAsking);
-  const anyAsking = busy || groupAsking;
+  const anyAsking = busy;
   const pending = activeAsk?.question ?? null;
   const liveText = activeAsk?.liveText ?? "";
   const liveStep = activeAsk?.liveStep ?? null;
@@ -420,14 +421,13 @@ export default function ProjectAssistantPanel({
     selectedExperts.every((e) => e.canWork) &&
     Boolean(onAssignExpert);
   const canAssignTarget = canAssignOwners || canAssignExperts;
-  const assignCount = canAssignOwners ? selectedOwners.length : selectedExperts.length;
   const ownerLabel = groupMentionLabel(
     selectedOwnerIdxs,
     embeddedOwners ?? [],
     selectedExpertIds,
     embeddedExperts ?? [],
   );
-  const ownerBusy = assigningOwner || groupAsking;
+  const ownerBusy = assigningOwner;
 
   useEffect(() => {
     setSelectedOwnerIdxs([]);
@@ -472,47 +472,10 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  /** 问他（们）：被 @ 的负责人与专家同时只读答一句，托管到外部 store，切去私聊或切项目不串屏不丢进度 */
-  async function submitOwnerAsk() {
-    if (!hasOwnerTarget || !onAskOwners || ownerBusy || !projectPath) return;
-    const text = draft.trim();
-    if (!text) return;
-    const targetPath = projectPath;
-    const stepIdxs = selectedOwners.map((o) => o.stepIndex);
-    const expertIds = selectedExperts.map((e) => e.id);
-    const snapshotTurns = turns;
-    clearComposer();
-    const res = await startProjectGroupAsk({
-      projectPath: targetPath,
-      question: text,
-      names: ownerLabel,
-      runAsk: (onStream, cancelHandle) =>
-        onAskOwners(stepIdxs, text, snapshotTurns, onStream, expertIds, cancelHandle),
-    });
-    if (
-      !res.ok &&
-      !res.cancelled &&
-      projectPathRef.current &&
-      samePath(projectPathRef.current, targetPath, IS_WINDOWS) &&
-      !draftRef.current.trim()
-    ) {
-      setDraft(res.question);
-    }
-  }
-
-  function stopGroupAsk() {
-    const q = cancelProjectGroupAsk(projectPath);
-    if (q && !draftRef.current.trim()) {
-      setDraft(q);
-      window.requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }
-
   function submitComposer() {
     if (voice.dictating) voice.stopDictation(true);
     if (hasOwnerTarget) {
-      if (onAskOwners) void submitOwnerAsk();
-      else void submitOwnerAssign();
+      void submitOwnerAssign();
     } else {
       void send(draft, focus);
     }
@@ -720,21 +683,39 @@ export default function ProjectAssistantPanel({
       el.style.height = `${el.scrollHeight}px`;
     });
   }
-  // 派活单派出去后记到那一轮上（后端问答记录），卡片据此跟进度、不重复派；项目快照据此告诉项目助手派过什么
+  // 派活单先原子领取再单次执行并落盘，防手机端与桌面端同时点击同一张单子双双拉起运行（R32）
   async function dispatch(turnAt: string, order: WorkOrder) {
-    const result = await onDispatch(order);
-    await saveDispatched(turnAt, {
-      at: new Date().toISOString(),
-      target: order.target,
-      step: order.step,
-      title: order.title,
-      mode: result.mode,
-      mailId: result.mailId ?? null,
-      taskId: result.taskId ?? null,
-      worktreePath: result.worktreePath ?? null,
-      note: result.note,
-      baseAhead: result.baseAhead ?? null,
+    if (!projectPath) {
+      const result = await onDispatch(order);
+      await saveDispatched(turnAt, {
+        at: new Date().toISOString(),
+        target: order.target,
+        step: order.step,
+        title: order.title,
+        mode: result.mode,
+        mailId: result.mailId ?? null,
+        taskId: result.taskId ?? null,
+        worktreePath: result.worktreePath ?? null,
+        note: result.note,
+        baseAhead: result.baseAhead ?? null,
+      });
+      return;
+    }
+    const outcome = await executeClaimedWorkOrderDispatch({
+      projectRoot: projectPath,
+      turnAt,
+      source: "desktop",
+      order,
+      runDispatch: () => onDispatch(order),
     });
+    if (outcome.record) {
+      const rec = outcome.record;
+      setTurns((list) => list.map((t) => (t.at === turnAt ? { ...t, dispatched: rec } : t)));
+      onDispatched?.();
+    }
+    if (!outcome.ok) {
+      throw new Error(outcome.message);
+    }
   }
   /** 派出去的单子记在那一轮上（派活单、补料单共用；不再派第二次，回音巡视按它补进展） */
   async function saveDispatched(turnAt: string, record: DispatchRecord) {
@@ -1058,6 +1039,11 @@ export default function ProjectAssistantPanel({
     overrideConnection?: { profileId: string; model: string | null; line: string } | null,
   ) {
     setMentionRange(null);
+    if (readOnlyHistory) {
+      onClose();
+      onEnterMainChat?.(question.trim() || undefined, withFocus);
+      return;
+    }
     // 只贴了图没写字：替人补一句最常见的问法
     const q = question.trim() || (attached.length ? "看看这张截图是怎么回事，我该怎么办？" : "");
     if (!q || busy || !projectPath) return;
@@ -1163,9 +1149,9 @@ export default function ProjectAssistantPanel({
     }
   }
 
-  // 带着问题打开：只问一次（同一个 nonce 不重问）
+  // 带着问题打开：只问一次（同一个 nonce 不重问）；只读历史模式下绝不发起收费调用
   useEffect(() => {
-    if (!open || !ask || askedNonce.current === ask.nonce) return;
+    if (readOnlyHistory || !open || !ask || askedNonce.current === ask.nonce) return;
     askedNonce.current = ask.nonce;
     setFocus(ask.focus);
     void send(ask.question, ask.focus);
@@ -2271,11 +2257,7 @@ export default function ProjectAssistantPanel({
                   voice.dictating
                     ? "正在聆听，请直接说话…"
                     : hasOwnerTarget
-                      ? onAskOwners
-                        ? canAssignTarget
-                          ? `问「${ownerLabel}」，各自只读答一句（回车发送；要直接干活点右边「交给${assignCount > 1 ? "他们" : "他"}做」）…`
-                          : `问「${ownerLabel}」，各自只读答一句（回车发送）…`
-                        : `交代给「${ownerLabel}」干活…`
+                      ? `交代给「${ownerLabel}」干活…`
                       : hasMentionTargets
                         ? "跟项目统筹说，或输入 @ 点名专家…"
                         : mood.restPose === "sleep"
@@ -2376,21 +2358,6 @@ export default function ProjectAssistantPanel({
                 hasStash={Boolean(stash.stashed)}
                 onStash={stash.stashNow}
               />
-              {canAssignTarget && onAskOwners && (
-                <button
-                  type="button"
-                  disabled={ownerBusy || !draft.trim()}
-                  onClick={() => void submitOwnerAssign()}
-                  className={`${ghostActionClass} !h-6 shrink-0 whitespace-nowrap !px-2 !text-micro`}
-                  title={
-                    canAssignExperts
-                      ? `直接让「${ownerLabel}」在独立分支或隔离目录并行开跑`
-                      : `写进「${ownerLabel}」的待办箱或直接拉起干活`
-                  }
-                >
-                  交给{assignCount > 1 ? "他们" : "他"}做
-                </button>
-              )}
               {/* 发送钮与聊天输入框同一块 M▁ 光标（App.css .ccode-send-block）：没字是淡箭头，有字亮琥珀，统筹或 @成员 在途时变成停止钮 */}
               <button
                 type={anyAsking ? "button" : "submit"}
@@ -2409,17 +2376,15 @@ export default function ProjectAssistantPanel({
                       ? assigningOwner || !draft.trim()
                       : !draft.trim() && images.length === 0
                 }
-                aria-label={anyAsking ? "停止" : hasOwnerTarget ? (onAskOwners ? `问${ownerLabel}` : "交给他做") : "发送"}
+                aria-label={anyAsking ? "停止" : hasOwnerTarget ? "交给他做" : "发送"}
                 title={
                   anyAsking
                     ? "停止这次提问（原问题放回输入框）"
                     : hasOwnerTarget
-                      ? onAskOwners
-                        ? `请「${ownerLabel}」各自只读答一句（Enter）`
-                        : `放入「${ownerLabel}」待办箱`
+                      ? `放入「${ownerLabel}」待办箱`
                       : "Enter 发送 · Shift+Enter 换行"
                 }
-                onClick={anyAsking ? () => (groupAsking ? stopGroupAsk() : stopAsk()) : undefined}
+                onClick={anyAsking ? () => stopAsk() : undefined}
               >
                 <ArrowUp size={13} strokeWidth={2.4} aria-hidden="true" className="ccode-send-arrow" />
                 <Square size={8} strokeWidth={0} fill="currentColor" aria-hidden="true" className="ccode-send-stop" />
@@ -2656,28 +2621,6 @@ export default function ProjectAssistantPanel({
               );
             })
           )}
-          {ownerAsking && (
-            <article className="flex flex-col gap-3" aria-label="负责人正在答">
-              <QuestionBubble text={ownerAsking.question} />
-              <div className="flex min-w-0 items-center gap-2 text-sm text-l3">
-                <MesaStatusLead text={`${ownerAsking.names} 正在答（只读）…`} motion="thinking" sweep />
-              </div>
-              {Object.entries(ownerAsking.streams).map(([idx, s]) => (
-                <div
-                  key={idx}
-                  className="rounded-lg border border-hairline bg-inset/40 px-3 py-2 text-xs text-l2"
-                >
-                  <div className="flex items-center gap-2 text-micro text-l3">
-                    <span className="font-medium text-l1">{s.shortName}</span>
-                    {s.step && <span>· {s.step}</span>}
-                  </div>
-                  {s.text && (
-                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-l2">{s.text}</p>
-                  )}
-                </div>
-              ))}
-            </article>
-          )}
           {busy && (
             <article className="flex flex-col gap-3">
               {pending && <QuestionBubble text={pending} />}
@@ -2842,16 +2785,37 @@ export default function ProjectAssistantPanel({
     );
   }
 
+  const readOnlyFooter = (
+    <div
+      data-testid="assistant-readonly-history-footer"
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-strip/75 px-4 py-2.5 text-xs text-l3"
+    >
+      <span>
+        日常问答与任务推进已并入项目主对话（此处保留历史问答、历史方案与只读诊断，不直接改写项目文件；手机端入口保持不变）
+      </span>
+      {onEnterMainChat && (
+        <button
+          type="button"
+          data-testid="assistant-readonly-enter-main-chat"
+          onClick={() => onEnterMainChat()}
+          className={secondaryActionClass}
+        >
+          进入主对话提问
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <SettingsDrawerShell
       className="ccode-workbench-detail"
       backdropClassName="ccode-workbench-detail-backdrop"
       open={open && !!projectPath}
       onClose={onClose}
-      title="项目助手"
+      title={readOnlyHistory ? "历史助手记录与只读诊断" : "项目助手"}
       subtitle={hideProjectName ? undefined : projectName}
       titleIcon={empty ? <></> : <MesaBuddy size={28} pose={headPose} prop={busy || error || cheer ? null : mood.prop} />}
-      footer={composer}
+      footer={readOnlyHistory ? readOnlyFooter : composer}
       docked={docked}
       headerExtra={headerTools}
     >

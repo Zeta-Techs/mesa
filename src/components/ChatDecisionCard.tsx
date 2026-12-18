@@ -19,8 +19,19 @@ import type { WaitKey } from "../terminal-wait";
 import type { AskAction, AskQuestion, AskReview, ClaudeAsk } from "../tui-ask";
 import ChatMarkdown from "./ChatMarkdown";
 import { DiffView, OutputView } from "./ConversationView";
+import {
+  DECISION_DELIVERY_TIMEOUT_MS,
+  beginDecisionDelivery,
+  completeDecisionDelivery,
+  createDecisionDeliveryState,
+  releaseDeliveredDecisionLock,
+  syncDecisionDeliveryKey,
+  timeoutDecisionDelivery,
+  type DecisionDeliveryState,
+} from "../chat-decision";
 
 export type DecisionOptionTone = "default" | "deny" | "quiet";
+export type DecisionActionResult = void | boolean | Promise<boolean | void>;
 
 export interface DecisionOption {
   label: string;
@@ -31,7 +42,7 @@ export interface DecisionOption {
   title?: string;
   /** 点了之后卡上留的一行回执（lockOnReply 的卡用）：「已允许，等它接着做」 */
   receipt?: string;
-  onClick: () => void;
+  onClick: () => DecisionActionResult;
 }
 
 export interface ChatDecision {
@@ -52,7 +63,7 @@ export interface ChatDecision {
   /** 经官方通道回的审批：点了就锁住按钮、底栏换成一行回执，等通道把这一问收掉（防连点、看得见点了什么） */
   lockOnReply?: boolean;
   /** 卡片开着时输入框里写的话交给这张卡（原生 Claude 审批 = 带着这句话拒绝，它照着换做法）；输入框占位随之改 */
-  onReplyText?: ((text: string) => void) | null;
+  onReplyText?: ((text: string) => DecisionActionResult) | null;
   options: DecisionOption[];
   /** Claude 的提问表单（tui-ask.ts）：有它时照表单画——选项竖排带说明、能自己写答案、多选打勾，不用 options */
   ask?: {
@@ -106,7 +117,7 @@ export interface PlanDecision {
   /** 其余不开工的项（「先不开工」「结束计划模式，先不开工」） */
   others: DecisionOption[];
   /** 「接着改方案」：意见写进终端那一行再回车；这一屏没有能打字的那一行时为 null */
-  onRevise: ((text: string) => void) | null;
+  onRevise: ((text: string) => DecisionActionResult) | null;
   /** 交了意见之后卡上留的回执（原生模式经通道交回、一次就收；读屏按键的不给，按键可能没生效） */
   reviseReceipt?: string | null;
 }
@@ -188,7 +199,7 @@ function DecisionBody({
   if (decision.plan) {
     return (
       <PlanCard
-        key={decision.key}
+        requestKey={decision.key}
         title={decision.title}
         hint={decision.hint}
         plan={decision.plan}
@@ -223,22 +234,151 @@ function DecisionBody({
   return <OptionsCard key={decision.key} decision={decision} onOpenTerminal={onOpenTerminal} onPeek={onPeek} />;
 }
 
-/** 点过之后等这一问被收掉的最长时间：到点还挂着（回包丢了 / 对方没认 / 重启没起来），按钮放开可以再点 */
-const REPLY_LOCK_MS = 8000;
+function isThenable(value: unknown): value is PromiseLike<boolean | void> {
+  return value != null && typeof (value as PromiseLike<unknown>).then === "function";
+}
 
 /**
- * 点了就锁（2026-11-29，Codex / VS Code / Zed 点完都换成一行回执）：一次性的动作（经通道回审批、换连接、重新启动、
- * 退出登录、按方案开工…）点过就收起按钮、写一行回执，防连点；8 秒还没被收掉就放开。
- * 读屏按键与跳转类按钮不锁（按键可能没生效、跳过去还会回来）：只有带 receipt 的选项或 lockOnReply 的卡才锁
+ * 审批与方案批注四态投递（M05 / R04：idle -> sending -> delivered | failed）：
+ * - 发送中锁定按钮与输入防连点，但绝不提前清空草稿或批注；
+ * - 仅在当前 `requestKey + attemptId` 收到真实成功确认（`!== false`）后才触发 `onConfirmed` 清空输入并展示回执；
+ * - 返回 `false`、抛错或超时进入 `failed`，保留原内容可继续编辑重发；请求切换后的迟到回执一律丢弃。
  */
-function useReplyLock(): [string | null, (receipt: string) => void] {
-  const [replied, setReplied] = useState<string | null>(null);
+function useDecisionDelivery(requestKey: string, hasPendingDraft = false) {
+  const [delivery, setDelivery] = useState<DecisionDeliveryState>(() =>
+    createDecisionDeliveryState(requestKey),
+  );
+  const stateRef = useRef(delivery);
+  const mountedRef = useRef(true);
+  const timersRef = useRef<Set<number>>(new Set());
+
+  const updateState = (next: DecisionDeliveryState) => {
+    stateRef.current = next;
+    if (mountedRef.current) setDelivery(next);
+  };
+
   useEffect(() => {
-    if (!replied) return;
-    const t = window.setTimeout(() => setReplied(null), REPLY_LOCK_MS);
-    return () => window.clearTimeout(t);
-  }, [replied]);
-  return [replied, setReplied];
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const id of timersRef.current) window.clearTimeout(id);
+      timersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (stateRef.current.requestKey !== requestKey) {
+      updateState(syncDecisionDeliveryKey(stateRef.current, requestKey, hasPendingDraft));
+    }
+  }, [requestKey, hasPendingDraft]);
+
+  const scheduleTimer = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+    return id;
+  };
+
+  const submit = (
+    receipt: string | null,
+    action: () => DecisionActionResult,
+    onConfirmed?: () => void,
+  ) => {
+    const cur =
+      stateRef.current.requestKey === requestKey
+        ? stateRef.current
+        : syncDecisionDeliveryKey(stateRef.current, requestKey, hasPendingDraft);
+    const begun = beginDecisionDelivery(cur, receipt);
+    if (!begun.accepted) return;
+    const capturedKey = cur.requestKey;
+    const attemptId = begun.attemptId;
+    updateState(begun.next);
+
+    let timeoutTimer: number | null = null;
+    const finish = (ok: boolean, errorMessage?: string | null) => {
+      if (timeoutTimer !== null) {
+        window.clearTimeout(timeoutTimer);
+        timersRef.current.delete(timeoutTimer);
+        timeoutTimer = null;
+      }
+      const res = completeDecisionDelivery(
+        stateRef.current,
+        capturedKey,
+        attemptId,
+        ok,
+        errorMessage,
+      );
+      if (!res.matched) return;
+      updateState(res.next);
+      if (res.delivered) {
+        onConfirmed?.();
+        if (res.next.status === "delivered") {
+          scheduleTimer(() => {
+            updateState(releaseDeliveredDecisionLock(stateRef.current, capturedKey, attemptId));
+          }, DECISION_DELIVERY_TIMEOUT_MS);
+        }
+      }
+    };
+
+    try {
+      const out = action();
+      if (isThenable(out)) {
+        timeoutTimer = scheduleTimer(() => {
+          updateState(timeoutDecisionDelivery(stateRef.current, capturedKey, attemptId));
+        }, DECISION_DELIVERY_TIMEOUT_MS);
+        out.then(
+          (ok) => finish(ok !== false, null),
+          (err) => finish(false, err instanceof Error ? err.message : String(err)),
+        );
+      } else {
+        finish(out !== false, null);
+      }
+    } catch (err) {
+      finish(false, err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return {
+    delivery,
+    isSending: delivery.status === "sending",
+    isDelivered: delivery.status === "delivered",
+    isLocked: delivery.status === "sending" || delivery.status === "delivered",
+    submit,
+  };
+}
+
+function SendingLine() {
+  return (
+    <span className="ml-auto inline-flex h-7 items-center gap-1.5 text-xs text-l3" role="status">
+      正在送达…
+    </span>
+  );
+}
+
+function DeliveryFeedbackBanner({
+  error,
+  staleNotice,
+}: {
+  error: string | null;
+  staleNotice: string | null;
+}) {
+  const message = error ?? staleNotice;
+  if (!message) return null;
+  return (
+    <div
+      role="alert"
+      className={`mx-4 mb-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-micro ${
+        error
+          ? "border-err-text/30 bg-err-text/10 text-err-text"
+          : "border-cta/35 bg-cta/10 text-l2"
+      }`}
+    >
+      <TriangleAlert size={12} className="shrink-0" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
 }
 
 function ReceiptLine({ text }: { text: string }) {
@@ -256,7 +396,7 @@ function receiptOf(opt: DecisionOption, lockAll: boolean | undefined): string | 
   return lockAll ? `已选「${opt.label}」` : null;
 }
 
-/** 通用卡：标题 + 风险 + 预览 + 选项（一排按钮或整行列表）；一次性动作点了就换成一行回执 */
+/** 通用卡：标题 + 风险 + 预览 + 选项（一排按钮或整行列表）；一次性动作经确认送达后换成一行回执 */
 function OptionsCard({
   decision,
   onOpenTerminal,
@@ -266,12 +406,9 @@ function OptionsCard({
   onOpenTerminal: () => void;
   onPeek?: () => void;
 }) {
-  const [replied, setReplied] = useReplyLock();
+  const { delivery, isSending, isDelivered, isLocked, submit } = useDecisionDelivery(decision.key);
   const pick = (opt: DecisionOption) => () => {
-    if (replied) return;
-    const receipt = receiptOf(opt, decision.lockOnReply);
-    if (receipt) setReplied(receipt);
-    opt.onClick();
+    submit(receiptOf(opt, decision.lockOnReply), () => opt.onClick());
   };
   const primary = decision.options.find((o) => o.primary) ?? null;
   const asRows = decisionShowsNumbers(decision);
@@ -285,14 +422,16 @@ function OptionsCard({
       detailTitle={decision.detailTitle}
       hint={decision.hint}
       risk={decision.risk}
-      busy={Boolean(replied)}
+      busy={isLocked}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      onPrimary={primary && !replied ? pick(primary) : null}
+      onPrimary={primary && !isLocked ? pick(primary) : null}
       footerDivider={asRows}
       footer={
-        replied ? (
-          <ReceiptLine text={replied} />
+        isSending ? (
+          <SendingLine />
+        ) : isDelivered && delivery.receipt ? (
+          <ReceiptLine text={delivery.receipt} />
         ) : !asRows && decision.options.length > 0 ? (
           <>
             {decision.options
@@ -317,6 +456,7 @@ function OptionsCard({
         ) : null
       }
     >
+      <DeliveryFeedbackBanner error={delivery.error} staleNotice={delivery.staleNotice} />
       {decision.preview && (
         <div className="ccode-decision-preview px-4 pb-2.5">
           {decision.preview.kind === "diff" ? (
@@ -338,7 +478,7 @@ function OptionsCard({
               label={opt.label}
               title={opt.title}
               trailing={opt.primary ? <KeyCap>{PRIMARY_KEY}</KeyCap> : null}
-              disabled={Boolean(replied)}
+              disabled={isLocked}
               onClick={pick(opt)}
             />
           ))}
@@ -572,17 +712,14 @@ function ScreenCard({
 }) {
   const [text, setText] = useState("");
   const [showInput, setShowInput] = useState(false);
-  const [replied, setReplied] = useReplyLock();
+  const { delivery, isSending, isDelivered, isLocked, submit } = useDecisionDelivery(decision.key);
   const screenImeRef = useRef(createImeLock());
   useEffect(() => () => screenImeRef.current.dispose(), []);
   const inputVisible = screen.typeIn || showInput;
   const primary = decision.options.find((o) => o.primary) ?? null;
   const tone = decision.tone ?? (!screen.live && !screen.keys ? "error" : "default");
   const pick = (opt: DecisionOption) => () => {
-    if (replied) return;
-    const receipt = receiptOf(opt, decision.lockOnReply);
-    if (receipt) setReplied(receipt);
-    opt.onClick();
+    submit(receiptOf(opt, decision.lockOnReply), () => opt.onClick());
   };
   // 终端原文跟着屏变：要你处理的那几行多在最底下，摘录默认贴底（T3 Code 长文本尾框同一用意）；
   // 人往上翻了就不再拽回去，翻回底部再接着跟
@@ -619,8 +756,8 @@ function ScreenCard({
       hint={decision.hint}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      busy={Boolean(replied)}
-      onPrimary={replied ? null : primary ? pick(primary) : screen.keys ? () => screen.onKey("enter") : null}
+      busy={isLocked}
+      onPrimary={isLocked ? null : primary ? pick(primary) : screen.keys ? () => screen.onKey("enter") : null}
       footer={
         <>
           {screen.links.map((url) => (
@@ -665,8 +802,10 @@ function ScreenCard({
               )}
             </div>
           )}
-          {replied ? (
-            <ReceiptLine text={replied} />
+          {isSending ? (
+            <SendingLine />
+          ) : isDelivered && delivery.receipt ? (
+            <ReceiptLine text={delivery.receipt} />
           ) : (
             <>
               {decision.options
@@ -691,6 +830,7 @@ function ScreenCard({
         </>
       }
     >
+      <DeliveryFeedbackBanner error={delivery.error} staleNotice={delivery.staleNotice} />
       <div className="mx-4 mb-2.5 overflow-hidden rounded-lg border border-hairline bg-canvas">
         <div className="flex items-center gap-1.5 border-b border-hairline/80 bg-composer/40 px-3 py-1 text-micro text-l4">
           {screen.live && <span className="size-1.5 rounded-full bg-done" aria-hidden="true" />}
@@ -903,12 +1043,14 @@ function ChoiceMark({ multi, checked }: { multi: boolean; checked: boolean }) {
  * 最后一行直接写意见 = 接着改方案；底栏左边「先不开工」，主按钮是终端当前高亮的那项开工。
  */
 function PlanCard({
+  requestKey,
   title,
   hint,
   plan,
   onOpenTerminal,
   onPeek,
 }: {
+  requestKey: string;
   title: string;
   hint?: string | null;
   plan: PlanDecision;
@@ -916,30 +1058,43 @@ function PlanCard({
   onPeek?: () => void;
 }) {
   const [draft, setDraft] = useState("");
-  const [replied, setReplied] = useReplyLock();
   const [annotateMode, setAnnotateMode] = useState(false);
   const [activeSec, setActiveSec] = useState<string | null>(null);
   const [secDraft, setSecDraft] = useState("");
   const [annotations, setAnnotations] = useState<ReviewAnnotation[]>([]);
+  const hasPendingInput = Boolean(draft.trim() || secDraft.trim() || annotations.length > 0);
+  const { delivery, isSending, isDelivered, isLocked, submit } = useDecisionDelivery(
+    requestKey,
+    hasPendingInput,
+  );
   const planImeRef = useRef(createImeLock());
   useEffect(() => () => planImeRef.current.dispose(), []);
   const primary = plan.go.find((o) => o.primary) ?? null;
   const hasDraft = Boolean(draft.trim());
   const planSections = plan.text && !plan.fromScreen ? splitPlanSections(plan.text) : [];
   const pick = (opt: DecisionOption) => () => {
-    if (replied) return;
-    if (opt.receipt) setReplied(opt.receipt);
-    opt.onClick();
+    submit(opt.receipt ?? null, () => opt.onClick(), () => {
+      setDraft("");
+      setSecDraft("");
+      setActiveSec(null);
+      setAnnotations([]);
+      setAnnotateMode(false);
+    });
   };
   function sendDraft() {
     const text = draft.trim();
-    if (!text || !plan.onRevise || replied) return;
-    if (plan.reviseReceipt) setReplied(plan.reviseReceipt);
-    plan.onRevise(text);
-    setDraft("");
+    const revise = plan.onRevise;
+    if (!text || !revise || isLocked) return;
+    submit(
+      plan.reviseReceipt ?? null,
+      () => revise(text),
+      () => {
+        setDraft("");
+      },
+    );
   }
   function addSectionAnnotation(sec: { id: string; heading: string; body: string }) {
-    if (!secDraft.trim()) return;
+    if (!secDraft.trim() || isLocked) return;
     setAnnotations((prev) => [
       ...prev,
       {
@@ -953,13 +1108,18 @@ function PlanCard({
     setActiveSec(null);
   }
   function submitAnnotations() {
-    if (!plan.onRevise || replied || annotations.length === 0) return;
+    const revise = plan.onRevise;
+    if (!revise || isLocked || annotations.length === 0) return;
     const text = formatReviewAnnotations(annotations, "请按以下方案批注修改方案，先不开工：");
     if (!text) return;
-    if (plan.reviseReceipt) setReplied(plan.reviseReceipt);
-    plan.onRevise(text);
-    setAnnotations([]);
-    setAnnotateMode(false);
+    submit(
+      plan.reviseReceipt ?? null,
+      () => revise(text),
+      () => {
+        setAnnotations([]);
+        setAnnotateMode(false);
+      },
+    );
   }
   return (
     <CardShell
@@ -970,12 +1130,14 @@ function PlanCard({
       hint={hint}
       onOpenTerminal={onOpenTerminal}
       onPeek={onPeek}
-      busy={Boolean(replied)}
-      onPrimary={primary && !replied ? pick(primary) : null}
+      busy={isLocked}
+      onPrimary={primary && !isLocked ? pick(primary) : null}
       footerDivider
       footer={
-        replied ? (
-          <ReceiptLine text={replied} />
+        isSending ? (
+          <SendingLine />
+        ) : isDelivered && delivery.receipt ? (
+          <ReceiptLine text={delivery.receipt} />
         ) : (
           <>
             {plan.onRevise && <span className="mr-auto text-micro text-l4">也可以在下面的输入框里说要改哪里</span>}
@@ -1003,9 +1165,10 @@ function PlanCard({
         )
       }
     >
+      <DeliveryFeedbackBanner error={delivery.error} staleNotice={delivery.staleNotice} />
       {plan.text && (
         <div className="mx-4 mb-3 max-h-[min(24rem,45vh)] overflow-y-auto rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 ccode-chat-scroll">
-          {plan.onRevise && !replied && planSections.length > 0 && (
+          {plan.onRevise && !isDelivered && planSections.length > 0 && (
             <div className="mb-2 flex items-center justify-between border-b border-hairline/70 pb-1.5 text-micro text-l4">
               <span>{annotateMode ? "点每一节右侧的「+ 批注」逐段写意见" : "方案预览"}</span>
               <button
@@ -1098,15 +1261,17 @@ function PlanCard({
                     <span className="font-medium text-l1">已添加 {annotations.length} 条方案批注</span>
                     <button
                       type="button"
+                      disabled={isLocked}
                       onClick={submitAnnotations}
-                      className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
+                      className="ml-auto rounded-md border border-cta-bd bg-cta px-2.5 py-1 text-micro font-medium text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      按批注改方案
+                      {isSending ? "正在送达…" : "按批注改方案"}
                     </button>
                     <button
                       type="button"
+                      disabled={isLocked}
                       onClick={() => setAnnotations([])}
-                      className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2"
+                      className="rounded px-1.5 py-1 text-micro text-l4 hover:bg-hover hover:text-l2 disabled:opacity-40"
                     >
                       清空
                     </button>
@@ -1145,12 +1310,12 @@ function PlanCard({
             description={opt.description}
             title={opt.title}
             trailing={opt.primary ? <KeyCap>{PRIMARY_KEY}</KeyCap> : null}
-            disabled={Boolean(replied)}
+            disabled={isLocked}
             onClick={pick(opt)}
           />
         ))}
       </div>
-      {plan.onRevise && !replied && (
+      {plan.onRevise && !isDelivered && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1163,6 +1328,7 @@ function PlanCard({
           </span>
           <input
             value={draft}
+            disabled={isLocked}
             onChange={(e) => setDraft(e.target.value)}
             onCompositionStart={planImeRef.current.onCompositionStart}
             onCompositionEnd={planImeRef.current.onCompositionEnd}
@@ -1171,15 +1337,15 @@ function PlanCard({
             }}
             aria-label="接着改方案：写下要改哪里"
             placeholder="接着改方案：写下要改哪里，先不开工"
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-l1 outline-none placeholder:text-l4"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-l1 caret-l1 outline-none placeholder:text-l4 disabled:opacity-60"
           />
           <button
             type="submit"
-            disabled={!hasDraft}
+            disabled={!hasDraft || isLocked}
             title="把意见交回去，它照着改方案"
             aria-label="把意见交回去，它照着改方案"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-              hasDraft
+              hasDraft && !isLocked
                 ? "border border-cta-bd bg-cta text-cta-text shadow-[inset_0_1px_0_rgb(255_255_255/0.16)] hover:brightness-105"
                 : "text-l4 opacity-40"
             }`}

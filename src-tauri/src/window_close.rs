@@ -90,17 +90,26 @@ pub fn request_quit(app: &AppHandle) {
 
 fn native_quit_confirm(app: &AppHandle) {
     let busy = crate::process::capture_count();
-    if busy == 0 {
+    let hj = crate::host_jobs::quit_summary_sync();
+    if busy == 0 && hj.continuing_count == 0 && hj.unknown_count == 0 && hj.stop_unconfirmed_count == 0 {
         app.exit(0);
         return;
     }
     if NATIVE_DIALOG_OPEN.swap(true, Ordering::AcqRel) {
         return;
     }
+    let mut parts: Vec<String> = Vec::new();
+    if !hj.summary_line.is_empty() {
+        parts.push(hj.summary_line);
+    }
+    if busy > 0 {
+        parts.push(format!("{busy} 个交互/定时任务将停止"));
+    }
+    let msg = format!("退出 Mesa 后，{}。确认退出？", parts.join("，"));
     use tauri_plugin_dialog::DialogExt;
     let app2 = app.clone();
     app.dialog()
-        .message(format!("还有 {busy} 个后台任务在运行，退出会终止它们。确认退出？"))
+        .message(msg)
         .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
         .show(move |ok| {
             NATIVE_DIALOG_OPEN.store(false, Ordering::Release);

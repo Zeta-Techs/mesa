@@ -40,11 +40,8 @@ import {
 import {
   resolveCurrentAssistantTarget,
   toastNoAssistantProject,
-  toggleProjectAssistant,
 } from "../assistant-actions";
 import { assistantProjectDisplayName } from "../assistant-dock";
-import { IS_WINDOWS } from "../hotkeys";
-import { pathKey } from "../path-utils";
 import {
   getTopbarQuickActionsSnapshot,
   isDefaultTopbarQuickActions,
@@ -292,17 +289,6 @@ export default function TopbarQuickActions({
       return;
     }
     const st = useAppStore.getState();
-    const embeddedTab =
-      st.contextLabel?.embeddedAssistantTab ??
-      (st.contextLabel?.hasPipelineGroup ? "group" : null);
-    const viewingPath = st.contextLabel?.projectPath ?? null;
-    const viewingIsTeam =
-      Boolean(viewingPath) &&
-      st.projectKinds[pathKey(viewingPath!, IS_WINDOWS)] !== "chat";
-    if (st.page === "workspaces" && embeddedTab && viewingPath && viewingIsTeam) {
-      toggleProjectAssistant();
-      return;
-    }
     if (st.assistantReq) {
       closeAssistant();
       return;

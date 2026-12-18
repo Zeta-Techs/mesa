@@ -51,6 +51,7 @@ export interface ExpertTeamViewModel {
   projectSettings: string[];
   builtin?: PipelineTemplateDef;
   pack?: TaskPackDto;
+  deskPaneCount?: number;
   /** 岗位并行项目专家团（source = "role"）请入项目时落盘到 .ccode/experts/*.md 的岗位清单 */
   roleExperts?: ExpertDto[];
 }
@@ -230,6 +231,10 @@ export function buildBuiltinTeams(
   });
 }
 
+export function packDeskPaneCount(pack: TaskPackDto): number {
+  return pack.steps.length === 0 ? (pack.desk?.slots.length ?? pack.members?.length ?? 0) : 0;
+}
+
 export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
   const members = buildMembersFromSteps(pack.steps);
   const humanTaskTotal = pack.steps.reduce(
@@ -251,6 +256,7 @@ export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
     steps: pack.steps,
     projectSettings: [],
     pack,
+    deskPaneCount: packDeskPaneCount(pack),
   };
 }
 

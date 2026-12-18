@@ -1824,3 +1824,63 @@ fn events_while_paused_are_kept_aside_until_replayed_or_dropped() {
     let mut timed = sample_task("x", "/tmp");
     assert!(resolve_missed(&mut timed, false).is_err());
 }
+
+#[test]
+fn sleep_and_closed_missed_runs_report_only_without_paid_autorun_and_resolve_cleanly() {
+    let started = dt(ymd(2026, 12, 16), 10, 0);
+    let prev = dt(ymd(2026, 12, 16), 12, 0);
+    let wake = dt(ymd(2026, 12, 16), 14, 0);
+    let (trig_sleep, reason_sleep) = classify_trigger(
+        dt(ymd(2026, 12, 16), 13, 0),
+        started,
+        Some(prev),
+        wake,
+    );
+    assert_eq!(
+        missed_report_only_code(trig_sleep, reason_sleep),
+        Some("missed_asleep")
+    );
+
+    let (trig_closed, reason_closed) =
+        classify_trigger(dt(ymd(2026, 12, 16), 9, 0), started, None, started);
+    assert_eq!(
+        missed_report_only_code(trig_closed, reason_closed),
+        Some("missed_closed")
+    );
+
+    let (trig_ontime, reason_ontime) = classify_trigger(
+        dt(ymd(2026, 12, 16), 12, 1),
+        started,
+        Some(dt(ymd(2026, 12, 16), 12, 0)),
+        dt(ymd(2026, 12, 16), 12, 1),
+    );
+    assert_eq!(missed_report_only_code(trig_ontime, reason_ontime), None);
+
+    let mut timed = sample_task("t-sleep", "/tmp/proj");
+    let slot = dt(ymd(2026, 12, 16), 9, 0);
+    assert!(apply_skip(
+        &mut timed,
+        "missed_asleep",
+        slot,
+        1,
+        true,
+        "2026-12-16T14:00:00Z"
+    ));
+    assert_eq!(timed.history.len(), 1);
+    assert_eq!(timed.history[0].status, "skipped");
+    assert!(!timed.history[0].noop, "未确认的睡眠漏跑必须作为可处理报告展示");
+    assert!(
+        due_slot(Cadence::of(&timed), last_handled(&timed), wake).is_none(),
+        "漏跑记账后当前时段不再自动触发收费运行"
+    );
+
+    // 停用状态下请求 replay=true 必须被拦截
+    timed.enabled = false;
+    assert!(resolve_missed(&mut timed, true).is_err());
+
+    // 忽略本次漏跑（replay=false）：标记 noop=true，不再作为待处理漏跑打扰
+    timed.enabled = true;
+    resolve_missed(&mut timed, false).unwrap();
+    assert!(timed.history[0].noop);
+    assert!(resolve_missed(&mut timed, false).is_err());
+}

@@ -297,7 +297,7 @@ export function useTeamComposerStash({
   setText?: (next: string) => void;
   paths?: readonly string[];
   onRestorePaths?: (paths: readonly string[]) => void;
-  getLiveDraft?: () => Pick<ComposerDraft, "text" | "paths" | "quote">;
+  getLiveDraft?: () => Omit<ComposerDraft, "updatedAt">;
   applyDraft?: (draft: ComposerDraft | null) => void;
   autoSyncKey?: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -312,7 +312,7 @@ export function useTeamComposerStash({
   function readLive(): ComposerDraft {
     if (getLiveDraft) {
       const d = getLiveDraft();
-      return { text: d.text, paths: [...d.paths], quote: d.quote ?? null, updatedAt: Date.now() };
+      return { ...d, paths: [...d.paths], quote: d.quote ?? null, updatedAt: Date.now() };
     }
     return { text, paths: (paths ?? []).filter(Boolean), updatedAt: Date.now() };
   }
@@ -352,7 +352,9 @@ export function useTeamComposerStash({
       const el = inputRef.current;
       if (!el) return;
       el.focus();
-      el.setSelectionRange(toRestore.text.length, toRestore.text.length);
+      const selStart = toRestore.selection?.start ?? toRestore.text.length;
+      const selEnd = toRestore.selection?.end ?? toRestore.text.length;
+      el.setSelectionRange(selStart, selEnd);
     });
   }
 

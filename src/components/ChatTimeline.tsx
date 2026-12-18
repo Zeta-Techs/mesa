@@ -11,8 +11,16 @@ import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } f
 import { ChatCardReplyContext } from "./ChatCards";
 import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
+import { stripMesaStatePrompt } from "../chat-relay";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import NewChatOverviewCard from "./NewChatOverviewCard";
+import { InlineTaskBlocksHost } from "./InlineTaskBlock";
+import { ResearchKickoffStatusCards } from "./KickoffHost";
+import MainChatActionCards from "./MainChatActionCards";
+import MainChatAdoptionInviteCard from "./MainChatAdoptionInviteCard";
+import MainChatImpactCard from "./MainChatImpactCard";
+import MainChatReceiptCards from "./MainChatReceiptCards";
+import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
 import { useAppStore } from "../store";
@@ -188,6 +196,10 @@ interface ChatTimelineProps {
   sendFromCard: (text: string) => Promise<string | null>;
   stickToBottom: () => boolean;
   cwd?: string | null;
+  tabId?: string | null;
+  reuseKey?: string | null;
+  permTier?: string | null;
+  active?: boolean;
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
@@ -272,6 +284,10 @@ export default function ChatTimeline({
   sendFromCard,
   stickToBottom,
   cwd,
+  tabId,
+  reuseKey,
+  permTier,
+  active = true,
   focusIndex,
   focusKeywords,
   focusSeq,
@@ -342,6 +358,22 @@ export default function ChatTimeline({
   // 活跃回合内用户手动展开的工具 callId：在 LiveTurnTimeline 与 ConversationView 之间共享，
   // 工具落盘移交时原位保持展开，回合结束时也不强收用户正在看的那一轮。
   const [expandedCallIds, setExpandedCallIds] = useState<Set<string>>(() => new Set());
+  const [researchStartActive, setResearchStartActive] = useState(false);
+  const [kickoffCardsActive, setKickoffCardsActive] = useState(false);
+  const [inlineTasksActive, setInlineTasksActive] = useState(false);
+  const [receiptCardsActive, setReceiptCardsActive] = useState(false);
+  const [actionCardsActive, setActionCardsActive] = useState(false);
+  const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
+  const [impactCardActive, setImpactCardActive] = useState(false);
+  const emptyHasCard =
+    showOverviewCard ||
+    researchStartActive ||
+    kickoffCardsActive ||
+    inlineTasksActive ||
+    receiptCardsActive ||
+    actionCardsActive ||
+    adoptionInviteActive ||
+    impactCardActive;
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);
@@ -376,6 +408,46 @@ export default function ChatTimeline({
   return (
     <>
       {topBar}
+      <ResearchKickoffStatusCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        onActiveChange={setKickoffCardsActive}
+      />
+      <MainChatReceiptCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onActiveChange={setReceiptCardsActive}
+      />
+      <MainChatActionCards
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        generating={generating}
+        messages={shownMessages}
+        onOpenFile={openFileDefault}
+        onSeedInsert={onSeedInsert}
+        onActiveChange={setActionCardsActive}
+      />
+      <MainChatAdoptionInviteCard
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onSeedInsert={onSeedInsert}
+        onActiveChange={setAdoptionInviteActive}
+      />
+      <MainChatImpactCard
+        cwd={cwd}
+        tabId={tabId}
+        reuseKey={reuseKey}
+        active={active}
+        onOpenFile={openFileDefault}
+        onActiveChange={setImpactCardActive}
+      />
       <div
         ref={scrollRef}
         onWheel={(e) => scrollController.onWheel(e.deltaY)}
@@ -393,7 +465,7 @@ export default function ChatTimeline({
         // 浏览器自带的滚动锚定关掉，由 useReadingAnchor 一家做（两家叠着会补两遍）
         className={
           emptyLayout
-            ? showOverviewCard
+            ? emptyHasCard
               ? "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
               : "relative z-10 min-h-0 flex-[0.75_1_0]"
             : "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
@@ -410,7 +482,7 @@ export default function ChatTimeline({
             <div
               ref={greetRef}
               className={`mx-auto flex w-full flex-col gap-3 ${
-                showOverviewCard
+                emptyHasCard
                   ? "max-w-[40rem] pb-8 pt-6"
                   : "mt-auto max-w-[45rem] pb-5"
               }`}
@@ -424,7 +496,7 @@ export default function ChatTimeline({
                   />
                   <span>{chatGreeting(new Date().getHours())}</span>
                 </div>
-                {!launchPick?.resumeSessionId && (
+                {!launchPick?.resumeSessionId && !researchStartActive && (
                   <button
                     type="button"
                     onClick={() => {
@@ -439,7 +511,16 @@ export default function ChatTimeline({
                   </button>
                 )}
               </div>
-              {showOverviewCard && <NewChatOverviewCard />}
+              {!launchPick?.resumeSessionId && (
+                <ResearchMainStartCard
+                  cwd={cwd}
+                  tabId={tabId}
+                  reuseKey={reuseKey}
+                  onSeedInsert={onSeedInsert}
+                  onActiveChange={setResearchStartActive}
+                />
+              )}
+              {showOverviewCard && !researchStartActive && !kickoffCardsActive && <NewChatOverviewCard />}
             </div>
           )}
           {state === "idle" && messages.length === 0 ? (
@@ -510,9 +591,10 @@ export default function ChatTimeline({
               // 消息里整行的图片 / 文档路径还原成附件卡，不当文字塞回输入框
               onEditResend={(raw) => {
                 // 出图模式发的那句：去掉 Mesa 写的那一行，出图胶囊重新打开
-                const gen = splitImageGenDirective(raw);
+                const withoutState = stripMesaStatePrompt(raw);
+                const gen = splitImageGenDirective(withoutState);
                 if (gen) onEnableImageGen();
-                const text = gen ? gen.said : raw;
+                const text = gen ? gen.said : withoutState;
                 const split = splitImagePaths(text);
                 const docs = splitDocPaths(split.text);
                 onSeedInsert({ text: docs.text, paths: [...split.images, ...docs.docs] });
@@ -539,6 +621,14 @@ export default function ChatTimeline({
           )}
           {/* 多人对话只读成员问答（计划条 + 成员冒泡，仅挂入成员并有问答时渲染） */}
           {multipartyTimeline}
+          <InlineTaskBlocksHost
+            cwd={cwd}
+            tabId={tabId}
+            reuseKey={reuseKey}
+            permTier={permTier}
+            readOnly={readOnly}
+            onActiveChange={setInlineTasksActive}
+          />
           {/* 原生 ACP 实时计划进度（plan / plan_update）：当前轮未落盘前直接画在实时回复上方 */}
           {(generating || settling) && channelLivePlan(channel).length > 0 && (
             <div data-live-channel-plan="1">

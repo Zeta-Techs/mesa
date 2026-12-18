@@ -41,6 +41,48 @@ pub struct TaskPackDto {
     pub project_settings: Vec<String>,
     /// 推荐配的 MCP（2026-11-04，design-task-packs §9 第 5 项）：每条「名字：用途」，只列给人看，不自动安装、不写任何配置
     pub mcp: Vec<String>,
+    /// M3 统一「我的团」可选 `[[members]]` 段（与 `[[steps]]` 保持各自清晰执行语义）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<PackMemberDto>,
+    /// M3 统一「我的团」可选 `[desk]` 段（淘汰 localStorage 常用桌）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desk: Option<PackDeskDto>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackMemberDto {
+    pub id: String,
+    pub name: String,
+    pub role_instruction: String,
+    pub agent_id: String,
+    pub model: String,
+    pub effort: String,
+    pub readonly: bool,
+    pub can_command: bool,
+    pub blind: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackDeskSlotDto {
+    pub alias: String,
+    pub agent_id: String,
+    pub profile_id: String,
+    pub model: String,
+    pub effort: String,
+    pub can_command: bool,
+    pub blind: bool,
+    pub readonly: bool,
+    pub role_instruction: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PackDeskDto {
+    pub mode: String,
+    pub allow_all_command: bool,
+    pub slots: Vec<PackDeskSlotDto>,
 }
 
 /// 基于哪个内置模板。`steps` 是另存时的内置步骤，存前经与包步骤同一套归一（`normalize_steps`），
@@ -66,6 +108,8 @@ pub(crate) struct SaveExtras {
     pub imported: bool,
     pub project_settings: Option<Vec<String>>,
     pub mcp: Option<Vec<String>>,
+    pub members: Option<Vec<PackMemberDto>>,
+    pub desk: Option<PackDeskDto>,
     /// 整份换掉（导入、装草稿）：覆盖同名时不沿用旧版本的技能、触发、based_on、项目设定——新来的那份就是全部
     pub fresh: bool,
 }
@@ -241,6 +285,64 @@ fn render_pack(pack: &TaskPackDto) -> Result<String, String> {
         }
         doc["trigger"] = Item::Table(t);
     }
+    if !pack.members.is_empty() {
+        let mut ms = ArrayOfTables::new();
+        for m in &pack.members {
+            let mut t = Table::new();
+            t["id"] = value(&m.id);
+            t["name"] = value(&m.name);
+            if !m.role_instruction.is_empty() {
+                t["role_instruction"] = value(&m.role_instruction);
+            }
+            if !m.agent_id.is_empty() {
+                t["agent_id"] = value(&m.agent_id);
+            }
+            if !m.model.is_empty() {
+                t["model"] = value(&m.model);
+            }
+            if !m.effort.is_empty() {
+                t["effort"] = value(&m.effort);
+            }
+            t["readonly"] = value(m.readonly);
+            t["can_command"] = value(m.can_command);
+            t["blind"] = value(m.blind);
+            ms.push(t);
+        }
+        doc["members"] = Item::ArrayOfTables(ms);
+    }
+    if let Some(d) = &pack.desk {
+        let mut dt = Table::new();
+        dt["mode"] = value(if d.mode.is_empty() { "confirm" } else { d.mode.as_str() });
+        dt["allow_all_command"] = value(d.allow_all_command);
+        if !d.slots.is_empty() {
+            let mut ss = ArrayOfTables::new();
+            for sl in &d.slots {
+                let mut st = Table::new();
+                st["alias"] = value(&sl.alias);
+                if !sl.agent_id.is_empty() {
+                    st["agent_id"] = value(&sl.agent_id);
+                }
+                if !sl.profile_id.is_empty() {
+                    st["profile_id"] = value(&sl.profile_id);
+                }
+                if !sl.model.is_empty() {
+                    st["model"] = value(&sl.model);
+                }
+                if !sl.effort.is_empty() {
+                    st["effort"] = value(&sl.effort);
+                }
+                st["can_command"] = value(sl.can_command);
+                st["blind"] = value(sl.blind);
+                st["readonly"] = value(sl.readonly);
+                if !sl.role_instruction.is_empty() {
+                    st["role_instruction"] = value(&sl.role_instruction);
+                }
+                ss.push(st);
+            }
+            dt["slots"] = Item::ArrayOfTables(ss);
+        }
+        doc["desk"] = Item::Table(dt);
+    }
     if let Some(steps) = body.get("steps") {
         doc["steps"] = steps.clone();
     }
@@ -322,6 +424,59 @@ fn parse_pack(text: &str, dir: &Path) -> Result<TaskPackDto, String> {
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
             .unwrap_or_default(),
+        members: value
+            .get("members")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_table())
+                    .map(|t| {
+                        let gs = |k: &str| t.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let gb = |k: &str| t.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+                        PackMemberDto {
+                            id: gs("id"),
+                            name: gs("name"),
+                            role_instruction: gs("role_instruction"),
+                            agent_id: gs("agent_id"),
+                            model: gs("model"),
+                            effort: gs("effort"),
+                            readonly: gb("readonly"),
+                            can_command: gb("can_command"),
+                            blind: gb("blind"),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        desk: value.get("desk").and_then(|v| v.as_table()).map(|dt| {
+            let mode = dt.get("mode").and_then(|x| x.as_str()).unwrap_or("confirm").to_string();
+            let allow_all_command = dt.get("allow_all_command").and_then(|x| x.as_bool()).unwrap_or(false);
+            let slots = dt
+                .get("slots")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_table())
+                        .map(|t| {
+                            let gs = |k: &str| t.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            let gb = |k: &str| t.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+                            PackDeskSlotDto {
+                                alias: gs("alias"),
+                                agent_id: gs("agent_id"),
+                                profile_id: gs("profile_id"),
+                                model: gs("model"),
+                                effort: gs("effort"),
+                                can_command: gb("can_command"),
+                                blind: gb("blind"),
+                                readonly: gb("readonly"),
+                                role_instruction: gs("role_instruction"),
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            PackDeskDto { mode, allow_all_command, slots }
+        }),
         id,
     })
 }
@@ -348,10 +503,11 @@ pub(crate) fn list_at(root: &Path) -> Vec<TaskPackDto> {
     out
 }
 
-/// 另存进库的步骤：去掉来自上一个包的溯源与参数取值（参数在包这一层定义），预置完成不带
+/// 另存进库的步骤：去掉来自上一个包的溯源、参数取值、原项目资源绑定与预置完成标记
 fn pack_step(mut step: StepDto) -> StepDto {
     step.pack.clear();
     step.params.clear();
+    step.resources.clear();
     step.seed_complete = false;
     step
 }
@@ -380,11 +536,33 @@ pub(crate) fn save_with_trigger_at(
     skill_dirs: &[(String, PathBuf)],
     extras: SaveExtras,
 ) -> Result<TaskPackDto, String> {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    let saved = save_with_trigger_locked(root, id, name, description, params, steps, skill_dirs, extras)?;
+    if saved.name == BUILTIN_REVIEW_NAME {
+        set_builtin_review_deleted(root, false)?;
+    }
+    Ok(saved)
+}
+
+fn save_with_trigger_locked(
+    root: &Path,
+    id: Option<&str>,
+    name: &str,
+    description: &str,
+    params: Vec<StepParamDto>,
+    steps: Vec<StepDto>,
+    skill_dirs: &[(String, PathBuf)],
+    extras: SaveExtras,
+) -> Result<TaskPackDto, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("任务名不能为空".into());
     }
-    if steps.is_empty() {
+    if steps.is_empty()
+        && id.is_none()
+        && extras.members.as_ref().map_or(true, |m| m.is_empty())
+        && extras.desk.as_ref().map_or(true, |d| d.slots.len() < 2)
+    {
         return Err("至少要有一个步骤".into());
     }
     let params = crate::projects::normalize_step_params(params);
@@ -396,7 +574,6 @@ pub(crate) fn save_with_trigger_at(
             }
         }
     }
-    let _lock = crate::storage::config_lock("task-packs")?;
     fs::create_dir_all(root).map_err(|e| format!("建任务包目录失败：{e}"))?;
     let existing = match id {
         Some(id) => Some(read_pack_at(root, id)?),
@@ -426,6 +603,8 @@ pub(crate) fn save_with_trigger_at(
         .or_else(|| inherit.map(|p| p.project_settings.clone()))
         .unwrap_or_default();
     let mcp = extras.mcp.or_else(|| inherit.map(|p| p.mcp.clone())).unwrap_or_default();
+    let members = extras.members.or_else(|| inherit.map(|p| p.members.clone())).unwrap_or_default();
+    let desk = extras.desk.or_else(|| inherit.and_then(|p| p.desk.clone()));
     // 拦下的一律不存（提醒不拦）；技能库名单只影响提醒，这里不用
     let probe = TaskPackDto {
         id: "pk-check".into(),
@@ -440,6 +619,8 @@ pub(crate) fn save_with_trigger_at(
         trigger: trigger.clone(),
         project_settings: project_settings.clone(),
         mcp: mcp.clone(),
+        members: members.clone(),
+        desk: desk.clone(),
         ..Default::default()
     };
     if let Some(msg) = blocked(&check_pack(&probe, &crate::skills::library_skill_names_for_check())) {
@@ -466,6 +647,8 @@ pub(crate) fn save_with_trigger_at(
         scripts: Vec::new(),
         project_settings,
         mcp,
+        members,
+        desk,
     };
     // 先在临时目录写全，再整目录换上：中途失败不留半个包
     let final_dir = pack_dir(root, &pack.id)?;
@@ -516,7 +699,7 @@ pub async fn normalize_pack_steps(steps: Vec<StepDto>) -> Result<Vec<StepDto>, S
         .map_err(|e| e.to_string())?
 }
 
-/// 加进项目的步骤：每一步带上包 id 与参数（取值 = 人填的，没填用默认）
+/// 加进项目的步骤：每一步带上包 id 与参数（取值 = 人填的，没填用默认），不带旧项目的完成标记与资源绑定
 pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, String>) -> Vec<StepDto> {
     let params: Vec<StepParamDto> = pack
         .params
@@ -531,9 +714,282 @@ pub(crate) fn steps_for_project(pack: &TaskPackDto, values: &BTreeMap<String, St
         .map(|s| StepDto {
             pack: pack.id.clone(),
             params: params.clone(),
+            seed_complete: false,
+            resources: Vec::new(),
             ..s.clone()
         })
         .collect()
+}
+
+
+fn contains_host_private_path(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("/users/") || lower.contains("/home/") || lower.contains(":\\users\\") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i].is_ascii_alphabetic() && bytes[i + 1] == b':' && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/') {
+            if i == 0 || bytes[i - 1].is_ascii_whitespace() || matches!(bytes[i - 1], b'"' | b'\'' | b'`' | b'(') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn scrub_host_private_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let chars: Vec<char> = text.chars().collect();
+    while i < chars.len() {
+        let rem: String = chars[i..].iter().collect();
+        let is_win_drive = chars.get(i).is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.get(i + 1) == Some(&':')
+            && matches!(chars.get(i + 2), Some(&'\\') | Some(&'/'))
+            && (i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], '"' | '\'' | '`' | '('));
+        let is_unix_home = rem.starts_with("/Users/") || rem.starts_with("/home/") || rem.starts_with("~/");
+        if is_win_drive || is_unix_home {
+            out.push_str("<项目相对路径>");
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], '"' | '\'' | '`' | ')' | '）' | '，' | '。' | '；')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+pub(crate) fn validate_pack_execution_preflight(
+    pack: &TaskPackDto,
+    values: &BTreeMap<String, String>,
+    with_trigger: bool,
+    scripts_reviewed: Option<bool>,
+) -> Result<(), String> {
+    let runs = pack.steps.iter().map(|s| s.run.len()).sum::<usize>();
+    let checks = pack.steps.iter().map(|s| s.checks.len()).sum::<usize>();
+    let has_elevated_perm = pack.desk.as_ref().is_some_and(|d| {
+        d.allow_all_command || d.slots.iter().any(|sl| !sl.readonly || sl.can_command)
+    }) || pack.members.iter().any(|m| !m.readonly || m.can_command)
+        || (with_trigger
+            && pack
+                .trigger
+                .as_ref()
+                .is_some_and(|tr| tr.kind == "schedule" || tr.mode == "run"));
+    if pack.imported && (!pack.scripts.is_empty() || runs > 0 || checks > 0 || has_elevated_perm) && scripts_reviewed != Some(true) {
+        return Err(format!(
+            "「{}」是导入的，包含脚本、运行命令或新增写/执行权限，加进项目前要先逐项确认看过",
+            pack.name
+        ));
+    }
+    let mut ref_keys: Vec<String> = pack.params.iter().map(|p| p.key.clone()).collect();
+    for s in &pack.steps {
+        for t in step_texts(s) {
+            for k in param_refs(t) {
+                if !ref_keys.contains(&k) {
+                    ref_keys.push(k);
+                }
+            }
+        }
+    }
+    for key in ref_keys {
+        let def = pack.params.iter().find(|p| p.key == key);
+        let label = def.map(|p| p.label.as_str()).filter(|l| !l.trim().is_empty()).unwrap_or(&key);
+        let val = match values.get(&key) {
+            Some(v) => v.trim(),
+            None => def.map(|p| p.value.trim()).unwrap_or(""),
+        };
+        if val.is_empty() {
+            return Err(format!("缺少必填参数「{label}」（{{param:{key}}}），请填入本项目材料或阈值后再执行"));
+        }
+        if contains_host_private_path(val) {
+            return Err(format!("参数「{label}」包含私人本机绝对路径（{val}），请改用项目内相对路径"));
+        }
+        if let Some(kind) = def.map(|p| p.kind.as_str()) {
+            if let Some(prob) = crate::projects::param_value_problem(kind, val) {
+                return Err(format!("参数「{label}」取值不合法：{prob}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn sanitize_pack_for_export(mut pack: TaskPackDto) -> Result<TaskPackDto, String> {
+    let mut check_texts = vec![pack.name.as_str(), pack.description.as_str()];
+    for ps in &pack.project_settings {
+        check_texts.push(ps.as_str());
+    }
+    for m in &pack.mcp {
+        check_texts.push(m.as_str());
+    }
+    for st in &pack.steps {
+        check_texts.extend(step_texts(st));
+    }
+    if let Some(d) = &pack.desk {
+        for sl in &d.slots {
+            check_texts.push(sl.role_instruction.as_str());
+        }
+    }
+    for m in &pack.members {
+        check_texts.push(m.role_instruction.as_str());
+    }
+    if check_texts.iter().any(|t| crate::sessions::redact_sensitive_text(t) != *t) {
+        return Err("方法包中包含疑似密钥或访问令牌，已阻止导出；请移除敏感凭据后再导出".into());
+    }
+
+    pack.description = scrub_host_private_paths(&pack.description);
+    pack.project_settings = pack.project_settings.iter().map(|s| scrub_host_private_paths(s)).collect();
+    for st in &mut pack.steps {
+        st.seed_complete = false;
+        st.resources.clear();
+        st.brief = scrub_host_private_paths(&st.brief);
+        st.acceptance_criteria = st
+            .acceptance_criteria
+            .iter()
+            .map(|c| if c.trim_start().starts_with("machine:") { c.clone() } else { scrub_host_private_paths(c) })
+            .collect();
+    }
+    if let Some(d) = &mut pack.desk {
+        d.mode = "confirm".into();
+        d.allow_all_command = false;
+        for sl in &mut d.slots {
+            sl.profile_id.clear();
+            sl.role_instruction = scrub_host_private_paths(&sl.role_instruction);
+        }
+    }
+    for m in &mut pack.members {
+        m.role_instruction = scrub_host_private_paths(&m.role_instruction);
+    }
+    Ok(pack)
+}
+const BUILTIN_REVIEW_NAME: &str = "双模型对抗会审";
+const BUILTIN_REVIEW_ID: &str = "pk-builtin-adversarial-review";
+
+fn builtin_review_deleted(root: &Path) -> Result<bool, String> {
+    match fs::read_to_string(root.join(".deleted-builtins.json")) {
+        Ok(raw) => serde_json::from_str::<Vec<String>>(&raw)
+            .map(|ids| ids.iter().any(|id| id == BUILTIN_REVIEW_ID))
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn set_builtin_review_deleted(root: &Path, deleted: bool) -> Result<(), String> {
+    let path = root.join(".deleted-builtins.json");
+    if deleted {
+        crate::profiles::atomic_write(&path, &serde_json::json!([BUILTIN_REVIEW_ID]).to_string())
+    } else if path.exists() {
+        crate::profiles::atomic_write(&path, "[]")
+    } else {
+        Ok(())
+    }
+}
+
+/// M4b 内置「双模型对抗会审」`pack.toml` 模板（幂等播种：已存在时不覆盖用户改动；不锁死厂商，供人自选双模型盲审）
+pub(crate) fn seed_builtin_adversarial_review_pack_at(packs: &Path) -> Result<bool, String> {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    if builtin_review_deleted(packs)? {
+        return Ok(false);
+    }
+    let existing = list_at(packs).into_iter().find(|p| p.name == BUILTIN_REVIEW_NAME);
+    if existing.as_ref().is_some_and(|p| {
+        !(p.version == 1 && !p.imported && p.steps.is_empty() && p.desk.as_ref().is_some_and(|d| {
+            d.slots.len() == 2 && d.slots[0].alias == "盲审专家 A" && d.slots[1].alias == "盲审专家 B"
+        }))
+    }) {
+        return Ok(false);
+    }
+    let extras = SaveExtras {
+        members: Some(vec![
+            PackMemberDto {
+                id: "adjudicator".into(),
+                name: "主控裁决".into(),
+                role_instruction: "向两席发送同一份任务，等双方交卷揭晓后核实分歧并给出裁决。".into(),
+                agent_id: "codex".into(),
+                can_command: true,
+                ..Default::default()
+            },
+            PackMemberDto {
+                id: "blind-reviewer-a".into(),
+                name: "盲审专家 A（机理与边界）".into(),
+                role_instruction: "严格只读审查物理/方法假设、边界条件与反例风险；首轮独立作答不看另一专家结论。".into(),
+                agent_id: "claude-code".into(),
+                model: String::new(),
+                effort: "high".into(),
+                readonly: true,
+                can_command: false,
+                blind: true,
+            },
+            PackMemberDto {
+                id: "blind-reviewer-b".into(),
+                name: "盲审专家 B（工程与复现）".into(),
+                role_instruction: "严格只读审查源码、算力/内存预算、复现脚本与可验证性；首轮独立作答不看另一专家结论。".into(),
+                agent_id: "codex".into(),
+                model: String::new(),
+                effort: "high".into(),
+                readonly: true,
+                can_command: false,
+                blind: true,
+            },
+        ]),
+        desk: Some(PackDeskDto {
+            mode: "confirm".into(),
+            allow_all_command: false,
+            slots: vec![
+                PackDeskSlotDto {
+                    alias: "主控裁决".into(),
+                    agent_id: "codex".into(),
+                    can_command: true,
+                    role_instruction: "向两席派发同一份任务，揭晓后核实分歧并给出裁决。".into(),
+                    ..Default::default()
+                },
+                PackDeskSlotDto {
+                    alias: "盲审专家 A".into(),
+                    agent_id: "claude-code".into(),
+                    profile_id: String::new(),
+                    model: String::new(),
+                    effort: "high".into(),
+                    can_command: false,
+                    blind: true,
+                    readonly: true,
+                    role_instruction: "首轮独立盲审方案的科学假设与遗漏风险，再参与对质收口".into(),
+                },
+                PackDeskSlotDto {
+                    alias: "盲审专家 B".into(),
+                    agent_id: "codex".into(),
+                    profile_id: String::new(),
+                    model: String::new(),
+                    effort: "high".into(),
+                    can_command: false,
+                    blind: true,
+                    readonly: true,
+                    role_instruction: "首轮独立盲审工程边界、脚本与硬件约束，再参与对质收口".into(),
+                },
+            ],
+        }),
+        ..Default::default()
+    };
+    save_with_trigger_locked(
+        packs,
+        existing.as_ref().map(|p| p.id.as_str()),
+        BUILTIN_REVIEW_NAME,
+        "两位只读盲审专家分栏独立挑刺，再由主控核实事实并组织多轮对质收口，经唯一签字台定案（模型可按需自选）。",
+        vec![],
+        vec![],
+        &[],
+        extras,
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn seed_builtin_adversarial_review_pack() -> Result<bool, String> {
+    seed_builtin_adversarial_review_pack_at(&packs_root()?)
 }
 
 #[tauri::command]
@@ -610,6 +1066,8 @@ pub async fn save_task_pack(
     steps: Vec<StepDto>,
     based_on: Option<PackBasedOnDto>,
     project_settings: Option<Vec<String>>,
+    members: Option<Vec<PackMemberDto>>,
+    desk: Option<PackDeskDto>,
 ) -> Result<TaskPackDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut names: Vec<String> = Vec::new();
@@ -621,23 +1079,41 @@ pub async fn save_task_pack(
             }
         }
         let skill_dirs = crate::skills::user_skill_dirs(&names)?;
-        let extras = SaveExtras { based_on, project_settings, ..Default::default() };
+        let extras = SaveExtras { based_on, project_settings, members, desk, ..Default::default() };
         save_with_trigger_at(&packs_root()?, id.as_deref(), &name, &description, params, steps, &skill_dirs, extras)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+fn delete_pack_at(
+    root: &Path,
+    id: &str,
+    remove: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let _lock = crate::storage::config_lock("task-packs")?;
+    let dir = pack_dir(root, id)?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    let builtin = read_pack_at(root, id)?.name == BUILTIN_REVIEW_NAME;
+    if builtin {
+        set_builtin_review_deleted(root, true)?;
+    }
+    if let Err(err) = remove(&dir) {
+        if builtin {
+            set_builtin_review_deleted(root, false)?;
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// 删包走回收站（可反悔）；已加进项目的步骤不受影响（项目自带参数与步骤）
 #[tauri::command]
 pub async fn delete_task_pack(id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::storage::config_lock("task-packs")?;
-        let dir = pack_dir(&packs_root()?, &id)?;
-        if !dir.exists() {
-            return Ok(());
-        }
-        crate::projects::trash_delete_retry(&dir, "任务包")
+        delete_pack_at(&packs_root()?, &id, |dir| crate::projects::trash_delete_retry(dir, "任务包"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -662,10 +1138,12 @@ pub async fn add_task_pack_to_project(
         let root = crate::projects::ensure_task_project_root(Path::new(&crate::sessions::expand_tilde(&project_root)))?;
         let packs = packs_root()?;
         let pack = read_pack_at(&packs, &id)?;
-        let runs = pack.steps.iter().map(|s| s.run.len()).sum::<usize>();
-        if pack.imported && (!pack.scripts.is_empty() || runs > 0) && scripts_reviewed != Some(true) {
-            return Err(format!("「{}」是导入的，带别人写的文件或运行命令，加进项目前要先确认看过", pack.name));
-        }
+        validate_pack_execution_preflight(
+            &pack,
+            &values,
+            with_trigger.unwrap_or(false),
+            scripts_reviewed,
+        )?;
         let strategy = match strategy.as_deref() {
             None | Some("append") => "append",
             Some("replace") => "replace",
@@ -810,7 +1288,7 @@ fn issue(level: &str, step: Option<&str>, message: impl Into<String>) -> PackIss
 const STEP_TEXT_WARN: usize = 6000;
 const STEP_TEXT_BLOCK: usize = 12000;
 
-const PACK_KEYS: [&str; 4] = ["pack", "params", "steps", "trigger"];
+const PACK_KEYS: [&str; 6] = ["pack", "params", "steps", "trigger", "members", "desk"];
 const CHECK_KEYS: [&str; 4] = ["name", "skill", "script", "description"];
 const TRIGGER_KEYS: [&str; 11] = ["name", "kind", "skill", "frequency", "weekday", "interval_hours", "hour", "minute", "folder", "exts", "mode"];
 const META_KEYS: [&str; 9] = ["id", "name", "description", "version", "created_at", "updated_at", "imported", "project_settings", "mcp"];
@@ -835,6 +1313,31 @@ fn check_structure(value: &toml::Value) -> Vec<PackIssueDto> {
     };
     let Some(root) = value.as_table() else { return out };
     unknown(&mut out, None, root, &PACK_KEYS, "pack.toml 顶层");
+    let mut table_list = |value: &toml::Value, keys: &[&str], label: &str| {
+        match value.as_array() {
+            Some(items) => for item in items {
+                if let Some(table) = item.as_table() {
+                    unknown(&mut out, None, table, keys, label);
+                } else {
+                    out.push(issue("block", None, format!("{label}的条目必须是表")));
+                }
+            },
+            None => out.push(issue("block", None, format!("{label}必须是表数组"))),
+        }
+    };
+    if let Some(members) = root.get("members") {
+        table_list(members, &["id", "name", "role_instruction", "agent_id", "model", "effort", "readonly", "can_command", "blind"], "[[members]]");
+    }
+    if let Some(slots) = root.get("desk").and_then(|d| d.get("slots")) {
+        table_list(slots, &["alias", "agent_id", "profile_id", "model", "effort", "readonly", "can_command", "role_instruction", "blind"], "[[desk.slots]]");
+    }
+    if let Some(desk) = root.get("desk") {
+        if let Some(table) = desk.as_table() {
+            unknown(&mut out, None, table, &["mode", "allow_all_command", "slots"], "[desk]");
+        } else {
+            out.push(issue("block", None, "[desk] 必须是表"));
+        }
+    }
     if let Some(meta) = root.get("pack").and_then(|v| v.as_table()) {
         unknown(&mut out, None, meta, &META_KEYS, "[pack] ");
     }
@@ -893,7 +1396,7 @@ pub(crate) fn check_pack(pack: &TaskPackDto, lib_skills: &[String]) -> Vec<PackI
     if pack.name.trim().is_empty() {
         out.push(issue("block", None, "任务名不能为空"));
     }
-    if pack.steps.is_empty() {
+    if pack.steps.is_empty() && pack.desk.as_ref().map_or(true, |d| d.slots.len() < 2) && pack.members.is_empty() {
         out.push(issue("block", None, "至少要有一个步骤"));
     }
     if pack.project_settings.iter().any(|l| crate::sessions::redact_sensitive_text(l) != *l) {
@@ -1254,7 +1757,7 @@ pub(crate) fn install_draft_at(
         pack.params,
         pack.steps,
         &skill_dirs,
-        SaveExtras { trigger: pack.trigger, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), fresh: true, ..Default::default() },
+        SaveExtras { trigger: pack.trigger, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), members: Some(pack.members), desk: pack.desk, fresh: true, ..Default::default() },
     )?;
     let _ = fs::remove_dir_all(&dir);
     Ok(saved)
@@ -1377,6 +1880,7 @@ pub(crate) fn export_at(root: &Path, id: &str, dest: &Path) -> Result<(), String
     if !dir.join(PACK_FILE).is_file() {
         return Err(format!("找不到任务包：{id}"));
     }
+    let sanitized_pack_toml = render_pack(&sanitize_pack_for_export(read_pack_at(root, id)?)?)?;
     let tmp = dest.with_extension(format!("zip.part-{}", uuid::Uuid::new_v4().simple()));
     let result = (|| -> Result<(), String> {
         let file = fs::File::create(&tmp).map_err(|e| format!("建导出文件失败：{e}"))?;
@@ -1394,7 +1898,11 @@ pub(crate) fn export_at(root: &Path, id: &str, dest: &Path) -> Result<(), String
                 } else if ft.is_file() {
                     let rel = p.strip_prefix(&dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
                     writer.start_file(format!("{id}/{rel}"), options).map_err(|e| format!("写 zip 失败：{e}"))?;
-                    let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+                    let bytes = if rel == PACK_FILE {
+                        sanitized_pack_toml.as_bytes().to_vec()
+                    } else {
+                        fs::read(&p).map_err(|e| e.to_string())?
+                    };
                     std::io::Write::write_all(&mut writer, &bytes).map_err(|e| e.to_string())?;
                 }
             }
@@ -1619,7 +2127,7 @@ pub(crate) fn install_import_at(
         pack.params,
         pack.steps,
         &skill_dirs,
-        SaveExtras { trigger: pack.trigger, based_on: pack.based_on, imported: true, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), fresh: true },
+        SaveExtras { trigger: pack.trigger, based_on: pack.based_on, imported: true, project_settings: Some(pack.project_settings), mcp: Some(pack.mcp), members: if pack.members.is_empty() { None } else { Some(pack.members) }, desk: pack.desk, fresh: true },
     )?;
     let _ = fs::remove_dir_all(&stage);
     Ok(saved)
@@ -2183,4 +2691,222 @@ mod tests {
         assert_eq!(check_pack(&twice, &[]).iter().filter(|i| i.message.contains("lit-search")).count(), 1);
         fs::remove_dir_all(&dir).ok();
     }
+
+    #[test]
+    fn pack_toml_unifies_steps_members_and_desk_sections_with_clear_semantics() {
+        let root = std::env::temp_dir().join(format!("ccode-pack-m3-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let extras = SaveExtras {
+            members: Some(vec![PackMemberDto {
+                id: "reviewer".into(),
+                name: "盲审专家".into(),
+                role_instruction: "严格只读评审实验统计与物理边界".into(),
+                agent_id: "claude-code".into(),
+                model: "claude-opus-5-5".into(),
+                effort: "high".into(),
+                readonly: true,
+                can_command: false,
+                blind: false,
+            }]),
+            desk: Some(PackDeskDto {
+                mode: "confirm".into(),
+                allow_all_command: false,
+                slots: vec![
+                    PackDeskSlotDto {
+                        alias: "主控".into(),
+                        agent_id: "claude-code".into(),
+                        profile_id: String::new(),
+                        model: "claude-opus-5-5".into(),
+                        effort: "high".into(),
+                        can_command: true,
+                        blind: false,
+                        readonly: false,
+                        role_instruction: "统筹分工".into(),
+                    },
+                    PackDeskSlotDto {
+                        alias: "算力执行".into(),
+                        agent_id: "codex".into(),
+                        profile_id: String::new(),
+                        model: "gpt-6.2-sol".into(),
+                        effort: "max".into(),
+                        can_command: false,
+                        blind: false,
+                        readonly: false,
+                        role_instruction: "按派工单跑计算".into(),
+                    },
+                ],
+            }),
+            ..Default::default()
+        };
+        let saved = save_with_trigger_at(&root, None, "DFT科研攻关团", "步骤+成员+协作桌统一落盘", vec![], vec![], &[], extras).unwrap();
+        let reloaded = read_pack_at(&root, &saved.id).unwrap();
+        assert_eq!(reloaded.members.len(), 1);
+        assert_eq!(reloaded.members[0].name, "盲审专家");
+        assert!(reloaded.members[0].readonly);
+        let desk = reloaded.desk.expect("desk 段应完整落盘并读回");
+        assert_eq!(desk.slots.len(), 2);
+        assert_eq!(desk.slots[1].effort, "max");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builtin_dual_adversarial_review_pack_seeds_idempotently_and_passes_check() {
+        let root = std::env::temp_dir().join(format!("ccode-pack-adv-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(seed_builtin_adversarial_review_pack_at(&root).unwrap());
+        assert!(!seed_builtin_adversarial_review_pack_at(&root).unwrap(), "二次播种应幂等跳过");
+        let packs_now = list_at(&root);
+        let pack = packs_now
+            .into_iter()
+            .find(|p| p.name == "双模型对抗会审")
+            .expect("应成功播种内置双模型对抗会审包");
+        assert_eq!(pack.name, "双模型对抗会审");
+        assert_eq!(pack.members.len(), 3);
+        assert_eq!(pack.members.iter().filter(|m| m.blind && m.readonly && !m.can_command).count(), 2);
+        let desk = pack.desk.as_ref().expect("应含双栏盲审 desk 段");
+        assert_eq!(desk.slots.len(), 3);
+        assert!(desk.slots[0].can_command && !desk.slots[0].blind);
+        assert!(desk.slots[1..].iter().all(|s| s.blind && s.readonly && !s.can_command));
+        let raw = render_pack(&pack).unwrap();
+        assert!(check_structure(&toml::from_str(&raw).unwrap()).is_empty());
+        let project = root.join("project");
+        let draft = start_draft_at(&project, &pack.name, "").unwrap();
+        fs::write(draft_dir(&project, &draft.id).unwrap().join(PACK_FILE), raw).unwrap();
+        let installed = install_draft_at(&project, &root.join("installed"), &draft.id, None, &[], &[]).unwrap();
+        assert_eq!(installed.members, pack.members);
+        assert_eq!(installed.desk, pack.desk);
+        let archive = root.join("review.zip");
+        let imports = root.join("imports");
+        export_at(&root, &pack.id, &archive).unwrap();
+        let preview = preview_import_at(&imports, &archive, &[], &|_| None).unwrap();
+        assert!(blocked(&preview.issues).is_none());
+        delete_pack_at(&root, &pack.id, |dir| fs::remove_dir_all(dir).map_err(|e| e.to_string())).unwrap();
+        assert!(!seed_builtin_adversarial_review_pack_at(&root).unwrap());
+        let restored = install_import_at(&imports, &root, &preview.token, None, &[]).unwrap();
+        assert_eq!(restored.desk, pack.desk);
+        assert_eq!(restored.members, pack.members);
+        assert!(!builtin_review_deleted(&root).unwrap());
+        let issues = check_pack(&pack, &[]);
+        assert!(issues.is_empty(), "内置双模型对抗会审包校验应零错误：{issues:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn r35_export_strips_personal_bindings_and_paths_blocks_secrets_and_pack_update_keeps_existing_project_version() {
+        let root = std::env::temp_dir().join(format!("mesa-pack-r35-{}", uuid::Uuid::new_v4().simple()));
+        let packs = root.join("packs");
+        let project_a = root.join("proj_a");
+        let project_b = root.join("proj_b");
+        fs::create_dir_all(&packs).unwrap();
+        fs::create_dir_all(&project_a).unwrap();
+        fs::create_dir_all(&project_b).unwrap();
+
+        let mut completed = step("表2一致性核查", "读取 C:\\Users\\alice\\HER\\papers\\included.json，阈值 {param:threshold}");
+        completed.seed_complete = true;
+        completed.resources = vec!["old-her-table.csv".into()];
+        completed.run = vec![crate::projects::StepRunDto {
+            name: "check".into(),
+            command: "python scripts/verify.py".into(),
+            command_windows: None,
+            is_default: true,
+        }];
+
+        let saved_v1 = save_with_trigger_at(
+            &packs,
+            None,
+            "表2数据一致性核查法",
+            "来自 D:\\HER综述\\HER 的核查法",
+            vec![StepParamDto {
+                key: "threshold".into(),
+                label: "误差阈值".into(),
+                value: "5%".into(),
+                ..Default::default()
+            }],
+            vec![completed],
+            &[],
+            SaveExtras {
+                desk: Some(PackDeskDto {
+                    mode: "auto".into(),
+                    allow_all_command: true,
+                    slots: vec![PackDeskSlotDto {
+                        alias: "统计核查席".into(),
+                        agent_id: "codex".into(),
+                        profile_id: "prof-personal-123".into(),
+                        model: "gpt-5".into(),
+                        effort: "high".into(),
+                        can_command: true,
+                        blind: true,
+                        readonly: false,
+                        role_instruction: "核查 /Users/alice/private/raw.csv".into(),
+                    }],
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!saved_v1.steps[0].seed_complete);
+        assert!(saved_v1.steps[0].resources.is_empty());
+
+        // 1) 导出 zip 自动清洗个人 profile_id、allow_all_command 与私人绝对路径
+        let zip_path = root.join("method.zip");
+        export_at(&packs, &saved_v1.id, &zip_path).unwrap();
+        let imports = root.join("imports");
+        let preview = preview_import_at(&imports, &zip_path, &[], &|_| None).unwrap();
+        let imported_pack = install_import_at(&imports, &packs, &preview.token, None, &[]).unwrap();
+        let exported_desk = imported_pack.desk.as_ref().unwrap();
+        assert_eq!(exported_desk.mode, "confirm");
+        assert!(!exported_desk.allow_all_command);
+        assert_eq!(exported_desk.slots[0].profile_id, "");
+        assert!(!exported_desk.slots[0].role_instruction.contains("/Users/alice"));
+        assert!(!imported_pack.description.contains("D:\\HER综述"));
+        assert!(!imported_pack.steps[0].brief.contains("C:\\Users\\alice"));
+
+        // 2) 未确认脚本/新增权限、缺参或私人路径参数一律阻断执行
+        assert!(validate_pack_execution_preflight(&imported_pack, &BTreeMap::new(), false, None).is_err());
+        assert!(validate_pack_execution_preflight(
+            &imported_pack,
+            &BTreeMap::from([("threshold".into(), "".into())]),
+            false,
+            Some(true),
+        )
+        .is_err());
+        assert!(validate_pack_execution_preflight(
+            &imported_pack,
+            &BTreeMap::from([("threshold".into(), "C:\\Users\\bob\\secret".into())]),
+            false,
+            Some(true),
+        )
+        .is_err());
+
+        // 3) 显式确认并填入新项目阈值后可应用到项目 A；此后方法包升级为 v2 不静默改动项目 A 的现用版本
+        let values_a = BTreeMap::from([("threshold".into(), "2%".into())]);
+        validate_pack_execution_preflight(&imported_pack, &values_a, false, Some(true)).unwrap();
+        let steps_a = steps_for_project(&imported_pack, &values_a);
+        crate::projects::apply_pipeline_template_at(&project_a, steps_a, Vec::new(), "replace", None, None, None).unwrap();
+        let before_update = fs::read_to_string(project_a.join(".ccode/project.toml")).unwrap();
+
+        let mut step_v2 = imported_pack.steps[0].clone();
+        step_v2.brief = "v2 升级简报：双盲交叉核对阈值 {param:threshold}".into();
+        let updated_v2 = save_at(
+            &packs,
+            Some(&imported_pack.id),
+            &imported_pack.name,
+            "v2 说明",
+            imported_pack.params.clone(),
+            vec![step_v2],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(updated_v2.version, 2);
+        let after_update = fs::read_to_string(project_a.join(".ccode/project.toml")).unwrap();
+        assert_eq!(before_update, after_update, "升级个人方法包不得静默修改已套用项目的现用版本");
+
+        // 4) 内嵌密钥时硬性阻断导出
+        let mut secret_pack = updated_v2;
+        secret_pack.description = "api key sk-abcdefghijklmnopqrstuvwxyz123456".into();
+        assert!(sanitize_pack_for_export(secret_pack).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
+

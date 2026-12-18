@@ -1069,13 +1069,7 @@ pub(crate) fn project_knowledge(project_root: &str) -> Result<ProjectKnowledgeOu
     let root = PathBuf::from(expand_tilde(project_root.trim()));
     let k = crate::project_memory::read_at(&root)
         .map(|doc| crate::project_memory::knowledge_for_ai(&doc, crate::project_memory::AI_KNOWLEDGE_CHAR_CAP))
-        .unwrap_or(crate::project_memory::KnowledgeForAi {
-            lines: Vec::new(),
-            included: 0,
-            omitted: 0,
-            omitted_ids: Vec::new(),
-            stale: 0,
-        });
+        .unwrap_or_default();
     let profile = clip(&redact_sensitive_text(&crate::research_profile::context_text()), 1800);
     Ok(ProjectKnowledgeOutDto {
         included: k.included,
@@ -1136,7 +1130,12 @@ pub(crate) fn recent_consults(project_root: &str, limit: usize) -> Result<Vec<Co
 pub(crate) fn render_compact_context(project_root: &str) -> Result<String, String> {
     let ov = project_overview(project_root)?;
     let errs = recent_errors(project_root, 3).ok();
-    let kn = project_knowledge(project_root).ok();
+    let auto_bg_allowed = crate::project_memory::lifecycle::session_auto_context_allowed(Path::new(&ov.path));
+    let kn = if auto_bg_allowed {
+        project_knowledge(project_root).ok()
+    } else {
+        None
+    };
     let mut out = vec![
         format!("# 项目现状（{}）", ov.now),
         format!("项目：{}（{}，工作方式：{}）", ov.name, ov.path, ov.work_mode),
@@ -1148,7 +1147,7 @@ pub(crate) fn render_compact_context(project_root: &str) -> Result<String, Strin
     if let Some(topic) = &ov.topic {
         out.push(format!("课题：{topic}"));
     }
-    if !ov.settings.is_empty() {
+    if auto_bg_allowed && !ov.settings.is_empty() {
         out.push(format!("项目规则：{}", ov.settings.join("；")));
     }
     if !ov.steps.is_empty() {

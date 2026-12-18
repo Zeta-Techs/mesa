@@ -52,13 +52,74 @@ pub struct Grant {
     /// 这一次最多花多少（美元，按官方价）；None = 不设
     #[serde(default)]
     pub budget_usd: Option<f64>,
+    /// 按需字段 1（M2a-3）：额外允许写入的目录白名单（如配环境跑计算只允许写 `03_DFT预计算/`）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_scope: Vec<String>,
+    /// 按需字段 2（M2a-3）：允许开放的 MCP 服务器白名单（None = 沿用模板默认，Some([]) = 全禁）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_mcps: Option<Vec<String>>,
+    /// 按需字段 3（M2a-3）：受限项目锁定的允许服务商主机/标识（配合外发守门使用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_lock: Option<String>,
+}
+
+/// 生效能力仅在运行时由 `(agent, Grant, platform)` 现算，绝不持久化进 `Grant` 作为授权真源。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveCaps {
+    pub sandbox_write_enforced: bool,
+    pub network_enforced: bool,
+    pub mcp_whitelist_enforced: bool,
+    pub provider_locked: bool,
+    pub effective_write_dirs: Vec<String>,
+}
+
+impl Grant {
+    /// 「配环境跑计算」底稿（M2a-3）：联网装依赖 + 限目录白名单写盘 + 跑后越界复查
+    pub fn env_compute_draft(scope_dirs: Vec<String>) -> Self {
+        Self {
+            network: Network::Open,
+            budget_usd: None,
+            write_scope: scope_dirs,
+            allowed_mcps: Some(Vec::new()),
+            provider_lock: None,
+        }
+    }
+}
+
+/// 运行时现算实际可落实能力（永不持久化）
+pub fn compute_effective_caps(agent: &str, g: &Grant, write_dirs: &[String], windows: bool) -> EffectiveCaps {
+    let mut dirs: Vec<String> = write_dirs.to_vec();
+    for d in &g.write_scope {
+        if !d.trim().is_empty() && !dirs.iter().any(|x| crate::paths::same_path(x, d)) {
+            dirs.push(d.clone());
+        }
+    }
+    let sandbox_write_enforced = match agent {
+        "codex" => true,
+        "claude-code" => g.network != Network::Open && !windows,
+        _ => false,
+    };
+    let network_enforced = match agent {
+        "codex" => g.network == Network::MesaOnly,
+        "claude-code" => g.network != Network::Open && !windows,
+        _ => false,
+    };
+    let mcp_whitelist_enforced = agent == "codex" && g.allowed_mcps.as_ref().is_some_and(Vec::is_empty);
+    EffectiveCaps {
+        sandbox_write_enforced,
+        network_enforced,
+        mcp_whitelist_enforced,
+        provider_locked: false,
+        effective_write_dirs: if sandbox_write_enforced { dirs } else { Vec::new() },
+    }
 }
 
 #[cfg(test)]
 impl Grant {
     /// 没设授权的老路径（目标无头运行等）：照旧全权限
     pub fn legacy_open() -> Self {
-        Grant { network: Network::Open, budget_usd: None }
+        Grant { network: Network::Open, budget_usd: None, write_scope: Vec::new(), allowed_mcps: None, provider_lock: None }
     }
 }
 
@@ -80,13 +141,15 @@ pub struct GrantPlan {
 pub struct GrantPreviewDto {
     pub summary: String,
     pub enforced: bool,
+    pub effective_caps: EffectiveCaps,
 }
 
-/// 界面上「这家按这份授权能做到什么」：与真正启动时同一个 plan_for
+/// 界面上「这家按这份授权能做到什么」：与真正启动时同一个 plan_for + 运行时现算 effective_caps
 #[tauri::command]
 pub fn grant_preview(agent: String, grant: Grant) -> GrantPreviewDto {
     let p = plan_for(&agent, &grant, &[], cfg!(windows));
-    GrantPreviewDto { summary: p.summary, enforced: p.enforced }
+    let effective_caps = compute_effective_caps(&agent, &grant, &[], cfg!(windows));
+    GrantPreviewDto { summary: p.summary, enforced: p.enforced, effective_caps }
 }
 
 /// 预算能落实到哪：Claude 有原生参数；能预先锁定会话 id 的 Mesa 能边跑边算（ai::BudgetWatch）；其余只记录
@@ -104,6 +167,13 @@ fn budget_note(g: &Grant, agent: &str) -> String {
 /// 定时任务这类「要写文件、没人盯着」的无头运行，按授权给出权限相关参数。
 /// `windows` 显式传参（纯函数，单测不随宿主变）。
 pub fn plan_for(agent: &str, g: &Grant, write_dirs: &[String], windows: bool) -> GrantPlan {
+    let mut merged_dirs: Vec<String> = write_dirs.to_vec();
+    for d in &g.write_scope {
+        if !d.trim().is_empty() && !merged_dirs.iter().any(|x| crate::paths::same_path(x, d)) {
+            merged_dirs.push(d.clone());
+        }
+    }
+    let write_dirs = merged_dirs.as_slice();
     match agent {
         "codex" => {
             let net = matches!(g.network, Network::Academic | Network::Open);
@@ -116,6 +186,9 @@ pub fn plan_for(agent: &str, g: &Grant, write_dirs: &[String], windows: bool) ->
             if !write_dirs.is_empty() {
                 let roots = write_dirs.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(",");
                 args.extend(["-c".into(), format!("sandbox_workspace_write.writable_roots=[{roots}]")]);
+            }
+            if g.allowed_mcps.as_ref().is_some_and(|m| m.is_empty()) {
+                args.extend(["-c".into(), "mcp_servers={}".into()]);
             }
             let net_text = match g.network {
                 Network::MesaOnly => "不联网",
@@ -244,20 +317,20 @@ mod tests {
 
     #[test]
     fn codex_network_follows_grant_and_tool_dir_is_writable() {
-        let p = plan_for("codex", &Grant { network: Network::MesaOnly, budget_usd: None }, &dirs(), false);
+        let p = plan_for("codex", &Grant { network: Network::MesaOnly, ..Default::default() }, &dirs(), false);
         assert!(p.args.contains(&"sandbox_workspace_write.network_access=false".to_string()));
         assert!(p.args.iter().any(|a| a.contains("writable_roots=[\"/cfg/mesa-tool\"]")));
         assert!(p.enforced);
         let p = plan_for("codex", &Grant::default(), &dirs(), false);
         assert!(p.args.contains(&"sandbox_workspace_write.network_access=true".to_string()));
         assert!(p.summary.contains("没法只放学术网站"));
-        let p = plan_for("codex", &Grant { network: Network::Academic, budget_usd: Some(1.0) }, &dirs(), false);
+        let p = plan_for("codex", &Grant { network: Network::Academic, budget_usd: Some(1.0), ..Default::default() }, &dirs(), false);
         assert!(p.summary.contains("不会中途停"), "Codex 不能预先锁定会话 id，预算不能说成会中途停");
     }
 
     #[test]
     fn claude_sandbox_replaces_bypass_except_open_or_windows() {
-        let g = Grant { network: Network::Academic, budget_usd: Some(2.0) };
+        let g = Grant { network: Network::Academic, budget_usd: Some(2.0), ..Default::default() };
         let p = plan_for("claude-code", &g, &dirs(), false);
         assert!(!p.args.contains(&"bypassPermissions".to_string()));
         assert!(p.args.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == "acceptEdits"));
@@ -270,7 +343,7 @@ mod tests {
         assert!(s["sandbox"]["network"]["allowedDomains"].as_array().unwrap().iter().any(|d| d == "api.crossref.org"));
         assert_eq!(s["sandbox"]["filesystem"]["allowWrite"][0], "/cfg/mesa-tool");
         // 不联网：WebFetch / WebSearch 也拿掉，命令一个域名都不放
-        let p = plan_for("claude-code", &Grant { network: Network::MesaOnly, budget_usd: None }, &dirs(), false);
+        let p = plan_for("claude-code", &Grant { network: Network::MesaOnly, ..Default::default() }, &dirs(), false);
         assert!(p.args.windows(3).any(|w| w == ["--disallowedTools", "WebFetch", "WebSearch"]));
         assert_eq!(p.claude_settings.unwrap()["sandbox"]["network"]["allowedDomains"].as_array().unwrap().len(), 0);
         // Windows / 联网不限：退回全权限，如实写明
@@ -301,4 +374,29 @@ mod tests {
         assert_eq!(args.len(), 3);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn on_demand_fields_and_runtime_only_effective_caps_never_persist() {
+        let draft = Grant::env_compute_draft(vec!["/work/03_DFT".into()]);
+        let json = serde_json::to_string(&draft).unwrap();
+        assert!(!json.contains("effectiveCaps"), "effective_caps 绝不得持久化进 Grant");
+        assert!(json.contains("03_DFT"));
+        let plan = plan_for("codex", &draft, &dirs(), false);
+        assert!(plan.args.iter().any(|a| a.contains("03_DFT")));
+        assert!(plan.args.iter().any(|a| a == "mcp_servers={}"));
+        let caps = compute_effective_caps("codex", &draft, &dirs(), false);
+        assert!(caps.sandbox_write_enforced);
+        assert!(caps.mcp_whitelist_enforced);
+        assert_eq!(caps.effective_write_dirs.len(), 2);
+
+        let mut configured = draft;
+        configured.allowed_mcps = Some(vec!["allowlisted".into()]);
+        configured.provider_lock = Some("provider".into());
+        for agent in ["codex", "claude-code"] {
+            let caps = compute_effective_caps(agent, &configured, &dirs(), false);
+            assert!(!caps.mcp_whitelist_enforced);
+            assert!(!caps.provider_locked);
+        }
+    }
+
 }

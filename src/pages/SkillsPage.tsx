@@ -33,6 +33,7 @@ import { DiffView } from "../components/ConversationView";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { navigateToProjectDestination } from "../project-route";
 import { invalidateSkillProvides } from "../skill-slots.ts";
 import { AGENTS } from "../types";
 import { useAppStore } from "../store";
@@ -53,7 +54,6 @@ import {
   fieldClass,
   FoldMark,
   LoadingRows,
-  MenuSelect,
   PageFrame,
   PageHeader,
   PageToolbar,
@@ -74,13 +74,30 @@ import type {
   DiscoveredSkillDto,
   ProjectConfigReadDto,
   ProjectDto,
-  ProjectStepDto,
   SkillDto,
   SkillImportResultDto,
   SkillPathDto,
   SkillUpdateDto,
 } from "../types";
 import { groupByUsage, usageGroupOf } from "../skill-list-display";
+import { previewSkillImport, type SkillImportPreviewDto } from "../skill-install";
+import {
+  SkillImportPreviewPanel,
+  SkillTargetDistributionCard,
+} from "../components/SkillImportAndTargetPanel";
+import {
+  ProjectStepVersionBindModal,
+  ToolImpactAndSelectiveActionModal,
+} from "../components/ProjectToolBindingModal";
+import ToolLibraryHeaderBar from "../components/ToolLibraryHeaderBar";
+import {
+  filterSkillsBySharedScope,
+  getToolLibrarySharedFilter,
+  registerToolLibraryPageNavigator,
+  resetToolLibrarySharedFilter,
+  subscribeToolLibraryFilter,
+  updateToolLibrarySharedFilter,
+} from "../tool-library";
 
 /** 行首图标按用途取（与连接页、MCP 页行首 16px 线条图标同口径）；没登记的用拼图 */
 const USAGE_ICONS: Record<string, LucideIcon> = {
@@ -261,6 +278,7 @@ function ImportModal({
   const [renameTargets, setRenameTargets] = useState<Record<string, string>>(
     {},
   );
+  const [importPreview, setImportPreview] = useState<SkillImportPreviewDto | null>(null);
 
   function summary(value: SkillImportResultDto): string {
     const parts = [
@@ -337,7 +355,17 @@ function ImportModal({
   async function pickDir() {
     const path = await open({ directory: true, multiple: false });
     if (!path) return;
-    await run("import_skills_from_dir", { path });
+    setBusy(true);
+    setError(null);
+    try {
+      const prev = await previewSkillImport("dir", path);
+      setImportPreview(prev);
+      setResult(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function pickZip() {
@@ -346,7 +374,17 @@ function ImportModal({
       filters: [{ name: "ZIP", extensions: ["zip"] }],
     });
     if (!path) return;
-    await run("import_skills_from_zip", { path });
+    setBusy(true);
+    setError(null);
+    try {
+      const prev = await previewSkillImport("zip", path);
+      setImportPreview(prev);
+      setResult(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -461,7 +499,23 @@ function ImportModal({
             </div>
           </div>
         )}
-        {busy && tab !== "github" && !result && (
+        {importPreview && tab !== "github" && (
+          <SkillImportPreviewPanel
+            preview={importPreview}
+            busy={busy}
+            onCancelPreview={() => setImportPreview(null)}
+            onConfirmImport={(resolutions) => {
+              const cmd =
+                importPreview.sourceKind === "zip"
+                  ? "import_skills_from_zip"
+                  : "import_skills_from_dir";
+              const path = importPreview.sourcePath;
+              setImportPreview(null);
+              void run(cmd, { path }, Object.keys(resolutions).length > 0 ? resolutions : null);
+            }}
+          />
+        )}
+        {busy && tab !== "github" && !result && !importPreview && (
           <p className="mt-2 text-xs text-l3">导入中…</p>
         )}
         {result && (
@@ -665,12 +719,14 @@ function DiscoverModal({
 function DeleteSkillModal({
   skill,
   derivedChildren,
+  onOpenImpactUnbind,
   onClose,
   onConfirm,
 }: {
   skill: SkillDto;
   /** 从本技能合成的新技能名单（纯提示：独立副本，不受删除影响） */
   derivedChildren: string[];
+  onOpenImpactUnbind: () => void;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
@@ -719,7 +775,7 @@ function DeleteSkillModal({
           删除前会把技能库目录自动备份（每个技能保留最近 5 份），需要时可从备份手动找回。
         </p>
         {error && <NoticeBar tone="err" className="mb-2">{error}</NoticeBar>}
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           {/* 焦点默认给取消（HIG：破坏性动作不做默认按钮），与全局确认框同口径 */}
           <button
             type="button"
@@ -728,6 +784,14 @@ function DeleteSkillModal({
             className={secondaryActionClass}
           >
             取消
+          </button>
+          <button
+            type="button"
+            onClick={onOpenImpactUnbind}
+            disabled={busy}
+            className={secondaryActionClass}
+          >
+            核查依赖与先解绑…
           </button>
           <button
             type="button"
@@ -1243,167 +1307,7 @@ function AdaptModal({
   );
 }
 
-/** 挂载到步骤（反向入口）：选项目 → 选步骤，把当前技能追加进 project.toml steps[].skills。
- *  已挂载的步骤置灰；写回走 update_step_skills（读-改-原子写）。 */
-function BindToStepModal({
-  skill,
-  onClose,
-  onBound,
-}: {
-  skill: SkillDto;
-  onClose: () => void;
-  onBound: (msg: string) => void;
-}) {
-  const [projects, setProjects] = useState<ProjectDto[] | null>(null);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectPath, setProjectPath] = useState("");
-  const [steps, setSteps] = useState<ProjectStepDto[] | "loading" | "error">(
-    "loading",
-  );
-  const [stepsTick, setStepsTick] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function loadProjects() {
-    setProjects(null);
-    setProjectsError(null);
-    invoke<ProjectDto[]>("list_projects")
-      .then((list) => {
-        setProjects(list);
-        if (list.length > 0) setProjectPath((cur) => cur || list[0].path);
-      })
-      .catch((reason) => setProjectsError(String(reason)));
-  }
-
-  useEffect(() => {
-    loadProjects();
-  }, []);
-
-  useEffect(() => {
-    if (!projectPath) return;
-    setSteps("loading");
-    setError(null);
-    invoke<ProjectConfigReadDto>("read_project_config", { path: projectPath })
-      .then((read) => setSteps(read.config.steps))
-      .catch((reason) => {
-        // 读取失败不能伪装成“没有步骤”或一直“读取中”。
-        setSteps("error");
-        setError(`读取项目研究流程失败：${String(reason)}`);
-      });
-  }, [projectPath, stepsTick]);
-
-  async function bind(step: ProjectStepDto) {
-    if (busy || step.skills.includes(skill.name)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await invoke("update_step_skills", {
-        projectRoot: projectPath,
-        stepName: step.name,
-        skills: [...step.skills, skill.name],
-      });
-      onBound(`已挂载到「${step.name}」`);
-      onClose();
-    } catch (reason) {
-      setError(String(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      open
-      title={`挂载到步骤：${skill.name}`}
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-      dismissOnBackdrop={!busy}
-      size="md"
-      footer={
-        <button type="button" onClick={onClose} disabled={busy} className={secondaryActionClass}>
-          关闭
-        </button>
-      }
-    >
-        <p className="mb-3 text-xs text-l3">
-          把这项技能挂到项目研究流程的某一步；下次开工时该步骤会自动带上它。
-        </p>
-        {projectsError ? (
-          <div className="py-6 text-center">
-            <p className="text-sm text-err-text">读取项目列表失败：{projectsError}</p>
-            <button
-              type="button"
-              className={`${secondaryActionClass} mt-2`}
-              onClick={() => loadProjects()}
-            >
-              重试
-            </button>
-          </div>
-        ) : projects === null ? (
-          <p className="py-6 text-center text-sm text-l4">读取项目列表…</p>
-        ) : projects.length === 0 ? (
-          <p className="py-6 text-center text-sm text-l4">
-            还没有添加项目——先新建项目并配好研究流程
-          </p>
-        ) : (
-          <>
-            <div className="mb-2.5">
-              <MenuSelect
-                aria-label="选择项目"
-                value={projectPath}
-                onChange={setProjectPath}
-                options={projects.map((p) => ({ value: p.path, label: p.name }))}
-              />
-            </div>
-            <div className="max-h-56 overflow-auto rounded-lg border border-field">
-              {steps === "loading" ? (
-                <p className="px-3 py-4 text-center text-xs text-l4">
-                  读取步骤…
-                </p>
-              ) : steps === "error" ? (
-                <div className="px-3 py-4 text-center">
-                  <button
-                    type="button"
-                    className={rowActionClass}
-                    onClick={() => setStepsTick((n) => n + 1)}
-                  >
-                    重新读取步骤
-                  </button>
-                </div>
-              ) : steps.length === 0 ? (
-                <p className="px-3 py-4 text-center text-xs text-l4">
-                  该项目还没有研究流程步骤
-                </p>
-              ) : (
-                steps.map((step) => {
-                  const mounted = step.skills.includes(skill.name);
-                  return (
-                    <button
-                      key={step.name}
-                      type="button"
-                      disabled={mounted || busy}
-                      onClick={() => void bind(step)}
-                      title={
-                        mounted ? "该步骤已挂载此技能" : `挂载到「${step.name}」`
-                      }
-                      className="flex w-full items-center justify-between px-3 py-2 text-left text-sm text-l2 hover:bg-hover disabled:opacity-50"
-                    >
-                      <span className="min-w-0 truncate">{step.name}</span>
-                      <span className="shrink-0 text-micro text-l4">
-                        {mounted ? "已挂载" : "挂载"}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </>
-        )}
-        {error && <NoticeBar tone="err" className="mt-2">{error}</NoticeBar>}
-    </Modal>
-  );
-}
+/** 挂载到步骤与按修改项增量锁定版本已抽至 ProjectStepVersionBindModal（R19）。 */
 
 export default function SkillsPage({ visible }: { visible: boolean }) {
   const [skills, setSkills] = useState<SkillDto[]>([]);
@@ -1549,6 +1453,10 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     toast(`正在后台生成「${skill.name}」的适配稿，完成后在待你处理里通知`);
   }
   const [bindSkill, setBindSkill] = useState<SkillDto | null>(null);
+  const [impactModal, setImpactModal] = useState<{
+    skill: SkillDto;
+    action: "upgrade" | "delete";
+  } | null>(null);
   const setPendingTerminal = useAppStore((s) => s.setPendingTerminal);
   const setPage = useAppStore((s) => s.setPage);
   const agents = useAppStore((s) => s.agents);
@@ -2001,13 +1909,37 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
   ).length;
   // 技能一多（内置 14 + 自建 + GitHub 导入）就只能靠肉眼在分组里找（v3.88 补搜索）。
   // 范围 = 名称 + 描述 + 分类 + 来源，正文搜索留二期（要后端支持）
-  const [query, setQuery] = useState("");
+  const [sharedFilter, setSharedFilter] = useState(getToolLibrarySharedFilter);
+  const [toolProjects, setToolProjects] = useState<ProjectDto[]>([]);
+  const [projectSkillNames, setProjectSkillNames] = useState<Set<string> | null>(null);
+  useEffect(() => subscribeToolLibraryFilter(setSharedFilter), []);
+  useEffect(() => {
+    if (!visible) return;
+    registerToolLibraryPageNavigator((p) => setPage(p));
+    void invoke<ProjectDto[]>("list_projects").then(setToolProjects).catch(() => {});
+  }, [visible, setPage]);
+  useEffect(() => {
+    if (sharedFilter.projectPath === "all") {
+      setProjectSkillNames(null);
+      return;
+    }
+    let stale = false;
+    void invoke<ProjectConfigReadDto>("read_project_config", { path: sharedFilter.projectPath })
+      .then((res) => {
+        if (stale) return;
+        const set = new Set<string>(res.config.skills ?? []);
+        for (const st of res.config.steps ?? []) for (const s of st.skills ?? []) set.add(s);
+        setProjectSkillNames(set);
+      })
+      .catch(() => { if (!stale) setProjectSkillNames(null); });
+    return () => { stale = true; };
+  }, [sharedFilter.projectPath]);
+  const query = sharedFilter.query;
   // 「哪些步骤在用」反查（v3.88）：打开预览时扫一次已注册项目的 project.toml，
   // null = 查询中。纯读，不轮询；单个项目读失败静默跳过（未注册/档案卡缺失是常态）
   const [skillUsage, setSkillUsage] = useState<
     { projectPath: string; projectName: string; step: string }[] | null
   >(null);
-  const setSelectProjectReq = useAppStore((s) => s.setSelectProjectReq);
 
   useEffect(() => {
     if (!preview) {
@@ -2051,15 +1983,17 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
     builtinUpdates.includes(sk.name);
   const attentionCount = skills.filter(skillNeedsAttention).length;
   const q = query.trim().toLowerCase();
-  const matched = skills.filter((sk) => {
-    if (statusFilter === "applied" && !Object.values(sk.apps).some(Boolean)) return false;
-    if (statusFilter === "attention" && !skillNeedsAttention(sk)) return false;
-    if (!q) return true;
-    return [sk.name, sk.description, sk.category ?? "", sk.source ?? ""]
-      .join("\n")
-      .toLowerCase()
-      .includes(q);
-  });
+  const hasActiveScopeFilter =
+    Boolean(q) ||
+    statusFilter !== "all" ||
+    sharedFilter.targetAgent !== "all" ||
+    sharedFilter.sourceFilter !== "all" ||
+    sharedFilter.projectPath !== "all";
+  const matched = filterSkillsBySharedScope(
+    skills,
+    { ...sharedFilter, attentionOnly: sharedFilter.attentionOnly || statusFilter === "attention" },
+    { projectSkillNames, needsAttention: skillNeedsAttention },
+  ).filter((sk) => statusFilter !== "applied" || Object.values(sk.apps).some(Boolean));
 
   return (
     <div className="relative flex h-full">
@@ -2096,6 +2030,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
               </>
             }
           />
+          <ToolLibraryHeaderBar
+            activeTab="skills"
+            projects={toolProjects}
+            onSwitchTab={(t) => setPage(t === "skills" ? "skills" : "mcp")}
+          />
           {!loading && skills.length > 0 && (
             <PageToolbar>
               <SegTabs
@@ -2120,7 +2059,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 ]}
               />
               <div className="ml-auto flex items-center gap-2">
-                {(q || statusFilter !== "all") && (
+                {hasActiveScopeFilter && (
                   <span className="shrink-0 text-micro tabular-nums text-l4">
                     {matched.length} / {skills.length}
                   </span>
@@ -2128,7 +2067,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 <PaneSearch
                   className="w-60 max-w-full"
                   value={query}
-                  onChange={setQuery}
+                  onChange={(v) => updateToolLibrarySharedFilter({ query: v })}
                   placeholder="搜索技能（名称 / 描述 / 分类）"
                   label="搜索技能"
                 />
@@ -2303,7 +2242,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setQuery("");
+                        resetToolLibrarySharedFilter();
                         setStatusFilter("all");
                       }}
                       className={secondaryActionClass}
@@ -2684,10 +2623,21 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 type="button"
                 onClick={() => setBindSkill(preview.skill)}
                 className={`${rowActionClass} gap-1`}
-                title="选项目与步骤，把这项技能挂进研究流程"
+                title="选项目与步骤，把这项技能挂进研究流程并锁定版本"
               >
                 <Plus size={12} strokeWidth={2} aria-hidden="true" />
                 挂载到步骤
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setImpactModal({ skill: preview.skill, action: "upgrade" })
+                }
+                className={`${rowActionClass} gap-1`}
+                title="查看旧新差异、受影响步骤与定时计划，并按项目选择性升级"
+              >
+                <Layers size={12} strokeWidth={1.8} aria-hidden="true" />
+                项目升级与影响
               </button>
             </div>
           </div>
@@ -2753,10 +2703,13 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectProjectReq(u.projectPath);
-                            setPage("workspaces");
+                            void navigateToProjectDestination({
+                              projectRoot: u.projectPath,
+                              focus: "step",
+                              stepName: u.step,
+                            });
                           }}
-                          title={`到项目页查看 ${u.projectName}`}
+                          title={`在主对话查看 ${u.projectName} · ${u.step}`}
                           className="inline-flex max-w-full items-center gap-1 rounded-md border border-hairline bg-inset/70 px-2 py-1 text-left text-micro hover:bg-hover"
                         >
                           <span className="shrink-0 text-l3">{u.projectName}</span>
@@ -2852,6 +2805,15 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                 })}
               </div>
             </div>
+
+            <SkillTargetDistributionCard
+              skillId={preview.skill.id}
+              refreshToken={`${preview.skill.contentDigest ?? ""}:${JSON.stringify(preview.skill.apps)}:${(preview.skill.staleCopies ?? []).join(",")}`}
+              onAfterMutate={(headline) => {
+                setNotice(headline);
+                void refresh();
+              }}
+            />
 
             {/* 卡片 ③：SKILL.md 正文 */}
             <div className="ccode-well rounded-xl border border-hairline p-3.5">
@@ -2971,10 +2933,28 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
         />
       )}
       {bindSkill && (
-        <BindToStepModal
+        <ProjectStepVersionBindModal
           skill={bindSkill}
           onClose={() => setBindSkill(null)}
           onBound={(msg) => setNotice(msg)}
+        />
+      )}
+      {impactModal && (
+        <ToolImpactAndSelectiveActionModal
+          toolKind="skill"
+          toolName={impactModal.skill.name}
+          action={impactModal.action}
+          onClose={() => setImpactModal(null)}
+          onCompleted={(msg) => {
+            setNotice(msg);
+            setImpactModal(null);
+            void refresh();
+          }}
+          onConfirmDeleteAfterUnbind={
+            impactModal.action === "delete"
+              ? () => confirmDelete(impactModal.skill)
+              : undefined
+          }
         />
       )}
       {deleteTarget && (
@@ -2983,6 +2963,11 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
           derivedChildren={skills
             .filter((s) => s.derivedFrom?.some((d) => d.name === deleteTarget.name))
             .map((s) => s.name)}
+          onOpenImpactUnbind={() => {
+            const sk = deleteTarget;
+            setDeleteTarget(null);
+            setImpactModal({ skill: sk, action: "delete" });
+          }}
           onClose={() => setDeleteTarget(null)}
           onConfirm={() => confirmDelete(deleteTarget)}
         />

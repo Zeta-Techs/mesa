@@ -1752,17 +1752,19 @@ async fn send_once(
     req: &LlmRequest,
     stream: bool,
     include_stream_options: bool,
+    allow_fallback: bool,
 ) -> Result<reqwest::Response, String> {
     let url = build_endpoint_url(&target.base_url, target.wire, &target.model, stream)?;
     let mut r = req.clone();
     r.stream = stream;
     let body = build_request_body(target, &r, include_stream_options);
-    let client = shared_http_client();
+    let client = if allow_fallback { shared_http_client() }
+        else { crate::net::client(crate::net::Route::BoundedGateway, None)? };
     let started = Instant::now();
     let build = |c: &reqwest::Client| apply_auth_and_headers(c.post(&url).json(&body), target, &url);
     match build(&client).send().await {
         Ok(resp) => Ok(resp),
-        Err(e) if e.is_connect() || (e.is_timeout() && started.elapsed() < Duration::from_secs(20)) => {
+        Err(e) if allow_fallback && (e.is_connect() || (e.is_timeout() && started.elapsed() < Duration::from_secs(20))) => {
             if let Some(via) = build_proxy_client()? {
                 build(&via).send().await.map_err(|e2| {
                     format!(
@@ -1791,8 +1793,10 @@ async fn run_http_stream_task(
     target: DirectTarget,
     req: LlmRequest,
     tx: mpsc::Sender<StreamEvent>,
+    allow_fallback: bool,
+    bounded_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) {
-    let res = run_http_inner(&target, &req, &tx).await;
+    let res = run_http_inner(&target, &req, &tx, allow_fallback, bounded_cancel.as_deref()).await;
     let _ = tx.send(StreamEvent::Done(res));
 }
 
@@ -1800,17 +1804,22 @@ async fn run_http_inner(
     target: &DirectTarget,
     req: &LlmRequest,
     tx: &mpsc::Sender<StreamEvent>,
+    allow_fallback: bool,
+    bounded_cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<LlmResponse, String> {
     let want_stream = req.stream;
-    let mut resp = send_once(target, req, want_stream, want_stream).await?;
+    if bounded_cancel.is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
+        return Err("任务已取消".into());
+    }
+    let mut resp = send_once(target, req, want_stream, want_stream, allow_fallback).await?;
     // OpenAI 兼容网关偶发不认 stream_options：收到 400 且开了 stream_options 时自动不带它重试一次
-    if want_stream
+    if allow_fallback && want_stream
         && target.wire == WireKind::OpenAiChat
         && resp.status() == reqwest::StatusCode::BAD_REQUEST
     {
         let err_body = resp.text().await.unwrap_or_default();
         if err_body.to_ascii_lowercase().contains("stream_options") {
-            resp = send_once(target, req, true, false).await?;
+            resp = send_once(target, req, true, false, true).await?;
         } else {
             return Err(format_http_error(reqwest::StatusCode::BAD_REQUEST, &err_body, target));
         }
@@ -1913,7 +1922,38 @@ pub(crate) fn complete_blocking(
     target: &DirectTarget,
     req: LlmRequest,
     cancel: Option<&crate::process::CaptureHandle>,
+    on_delta: Option<&mut dyn FnMut(&str)>,
+) -> Result<LlmResponse, String> {
+    complete_blocking_inner(target, req, cancel, on_delta, true)
+}
+
+pub(crate) fn complete_bounded_text(
+    target: &DirectTarget,
+    prompt: &str,
+    max_output_tokens: u64,
+    handle: &crate::process::CaptureHandle,
+) -> Result<LlmResponse, String> {
+    if handle.is_cancelled() {
+        return Err("任务已取消".into());
+    }
+    let max_output_tokens = target.max_output_tokens.map_or(max_output_tokens, |max| max.min(max_output_tokens));
+    complete_blocking_inner(target, LlmRequest {
+        system: None,
+        messages: vec![LlmMessage::user_text(prompt)],
+        tools: Vec::new(),
+        stream: false,
+        max_tokens_override: Some(max_output_tokens),
+        total_timeout: Duration::from_secs(120),
+        idle_timeout: Duration::from_secs(120),
+    }, Some(handle), None, false)
+}
+
+fn complete_blocking_inner(
+    target: &DirectTarget,
+    req: LlmRequest,
+    cancel: Option<&crate::process::CaptureHandle>,
     mut on_delta: Option<&mut dyn FnMut(&str)>,
+    allow_fallback: bool,
 ) -> Result<LlmResponse, String> {
     let total_timeout = target
         .timeout_secs
@@ -1928,7 +1968,8 @@ pub(crate) fn complete_blocking(
 
     let (tx, rx) = mpsc::channel::<StreamEvent>();
     let target_owned = target.clone();
-    let task = tauri::async_runtime::spawn(run_http_stream_task(target_owned, req, tx));
+    let bounded_cancel = if allow_fallback { None } else { cancel.map(|h| h.cancelled.clone()) };
+    let task = tauri::async_runtime::spawn(run_http_stream_task(target_owned, req, tx, allow_fallback, bounded_cancel));
     let started = Instant::now();
     let mut last_activity = Instant::now();
 

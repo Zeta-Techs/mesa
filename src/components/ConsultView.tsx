@@ -8,6 +8,7 @@ import RememberCard from "./RememberCard";
 import ContextMenu from "./ContextMenu";
 import { useAppStore } from "../store";
 import { toast } from "../toast";
+import { navigateToProjectDestination } from "../project-route";
 import type { VendorId } from "../vendor-icon";
 import {
   BLIND_DECISION_LABEL,
@@ -15,6 +16,7 @@ import {
   buildConsultSynthesisMarkdown,
   contrastRows,
   discussCarrySummaryText,
+  evaluateConsultPartialCoverage,
   extractBlindReviewItems,
   formatBlindReviewFixNotes,
   formatBlindReviewLedgerMarkdown,
@@ -44,13 +46,23 @@ import { projectAgentLaunch, projectAssistantLaunch } from "../project-agents";
 import { AGENTS, type ProjectConfigReadDto, type ProjectDto, type WorkspaceDto } from "../types";
 import { pickStepWorkspace } from "../step-round";
 import { appendStoredNote } from "../review-notes";
+import {
+  notifyReviewAnnotationsChanged,
+  reviewWorkspaceSlug,
+  type ReviewRecordDto,
+} from "../review-annotations";
 import { CATEGORY_EXAMPLES } from "../research-profile";
 import { IS_WINDOWS } from "../hotkeys";
+import {
+  createPerSeatFollowupDraftBook,
+  resolveTargetedFollowupPlan,
+  verifyTargetDraftBeforeLocalAdopt,
+} from "../review-return-routing";
 
 const agentLabel = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 
 /** 成员头像：所选模型的厂商图标（认不出用首字），圆底 */
-export function MemberAvatar({ member, size = 22 }: { member: Pick<ConsultMember, "family" | "name">; size?: number }) {
+function MemberAvatar({ member, size = 22 }: { member: Pick<ConsultMember, "family" | "name">; size?: number }) {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center rounded-full bg-inset ring-1 ring-hairline"
@@ -250,6 +262,13 @@ export default function ConsultView({
   const [synthesizing, setSynthesizing] = useState(false);
   const [writingDraft, setWritingDraft] = useState(false);
   const [draftWritten, setDraftWritten] = useState(false);
+  const [draftConflictNotice, setDraftConflictNotice] = useState<string | null>(null);
+  const draftBaselineRef = useRef<{ existed: boolean; revision: string | null }>({
+    existed: false,
+    revision: null,
+  });
+  const [selectedRecipientId, setSelectedRecipientId] = useState<string>("__all__");
+  const perSeatDraftsRef = useRef(createPerSeatFollowupDraftBook());
   const [ledgerPanelOpen, setLedgerPanelOpen] = useState(false);
   const [ledgerItems, setLedgerItems] = useState<BlindReviewItem[]>([]);
   useEffect(() => {
@@ -259,9 +278,12 @@ export default function ConsultView({
     setDraftPanelOpen(false);
     setDraftSynthesisText("");
     setDraftWritten(false);
+    setDraftConflictNotice(null);
+    setSelectedRecipientId("__all__");
+    perSeatDraftsRef.current = createPerSeatFollowupDraftBook();
     setLedgerPanelOpen(false);
     setLedgerItems([]);
-  }, [id]);
+  }, [id, projectRoot]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const openAssistant = useAppStore((s) => s.openAssistant);
@@ -279,7 +301,13 @@ export default function ConsultView({
   const metaStep = record?.meta.step ?? null;
   /** 不放项目的研讨（2026-11-24）：没有项目知识、项目助手、研究记录可接，结论只复制带走 */
   const scratch = isScratchConsult(projectRoot, IS_WINDOWS);
-  const [stepRound, setStepRound] = useState<{ step: string; worktreePath: string | null } | null>(null);
+  const [stepRound, setStepRound] = useState<{
+    step: string;
+    worktreePath: string | null;
+    repoPath: string | null;
+    workspaceId: string | null;
+    workspaceName: string | null;
+  } | null>(null);
   useEffect(() => {
     if (!metaStep) return;
     let stale = false;
@@ -288,9 +316,19 @@ export default function ConsultView({
       invoke<WorkspaceDto[]>("list_workspaces").catch(() => [] as WorkspaceDto[]),
     ]).then(([cfg, list]) => {
       if (stale) return;
+      const ownerWs = list.find((w) => w.worktreePath === projectRoot);
+      const effectiveRepo = ownerWs?.repoPath || projectRoot;
       const step = cfg?.config.steps.find((s) => s.name === metaStep);
-      const ws = step ? pickStepWorkspace(list, projectRoot, step) : undefined;
-      setStepRound({ step: metaStep, worktreePath: ws?.status === "active" ? ws.worktreePath : null });
+      const ws =
+        (step ? pickStepWorkspace(list, effectiveRepo, step) : undefined) ??
+        list.find((w) => w.status === "active" && (w.name === step?.workspaceName || w.name === metaStep));
+      setStepRound({
+        step: metaStep,
+        worktreePath: ws?.status === "active" ? ws.worktreePath : null,
+        repoPath: ws?.repoPath ?? effectiveRepo,
+        workspaceId: ws?.id ?? null,
+        workspaceName: ws?.name ?? step?.workspaceName ?? null,
+      });
     });
     return () => {
       stale = true;
@@ -325,10 +363,25 @@ export default function ConsultView({
   async function send() {
     const text = draft.trim();
     if (!text || sending) return;
+    const plan = resolveTargetedFollowupPlan({
+      text,
+      seats: members.map((m) => ({ id: m.id, name: m.name, model: m.model })),
+      explicitRecipientIds: selectedRecipientId === "__all__" ? null : [selectedRecipientId],
+    });
+    if (!plan.ok) {
+      toast(plan.promptMessage, "info");
+      return;
+    }
     setSending(true);
     try {
-      const next = await invoke<ConsultDto>("consult_send", { projectRoot, id, text });
+      const next = await invoke<ConsultDto>("consult_send", {
+        projectRoot,
+        id,
+        text,
+        targetMembers: plan.recipientIds,
+      });
       setDto(next);
+      perSeatDraftsRef.current.setDraft(selectedRecipientId, "");
       setDraft("");
     } catch (reason) {
       toast(String(reason), "error");
@@ -396,37 +449,23 @@ export default function ConsultView({
       ? discussCarrySummaryText(record!, target)
       : discussCarryText(record!, target as ConsultMessage);
     if (!text) return;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了，复制结论自己贴过去吧`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+      carryText: text,
+    });
   }
 
-  /** 直接跳进该步骤负责人私聊（写完任务书后一键去开工） */
+  /** 直接跳进该步骤任务书与主对话（写完任务书后一键去开工） */
   async function openStepDm() {
     const stepName = record?.meta.step;
     if (!stepName) return;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+    });
   }
 
   function openDraftSynthesisPanel() {
@@ -434,6 +473,23 @@ export default function ConsultView({
     setLedgerPanelOpen(false);
     setDraftSynthesisText(buildConsultSynthesisMarkdown(record, pickedMsgs));
     setDraftWritten(false);
+    setDraftConflictNotice(null);
+    const stepName = record.meta.step;
+    if (stepName) {
+      void invoke<{ relPath: string; text: string | null; revision?: string | null }>(
+        "read_task_draft",
+        { projectRoot, stepName },
+      )
+        .then((res) => {
+          draftBaselineRef.current = {
+            existed: res?.text !== null && res?.text !== undefined,
+            revision: res?.revision ?? null,
+          };
+        })
+        .catch(() => {
+          draftBaselineRef.current = { existed: false, revision: null };
+        });
+    }
     setDraftPanelOpen(true);
   }
 
@@ -464,6 +520,37 @@ export default function ConsultView({
     }
   }
 
+  function persistConsultCarryToReview(lines: readonly string[], firstRefPath?: string | null) {
+    if (!record || !roundPath || !stepRound) return;
+    const worktreePath = roundPath;
+    const targetRepo = stepRound.repoPath || projectRoot;
+    const slug = reviewWorkspaceSlug(record.meta.step ?? "", stepRound.workspaceName ?? "");
+    void (async () => {
+      try {
+        for (const line of lines) {
+          await invoke<ReviewRecordDto>("upsert_review_annotation", {
+            projectRoot: targetRepo,
+            workspaceSlug: slug,
+            workspaceId: stepRound.workspaceId,
+            workspaceName: stepRound.workspaceName,
+            stepName: record.meta.step ?? null,
+            worktreePath,
+            annotation: {
+              filePath: firstRefPath ?? "",
+              fileVersion: "",
+              anchor: { quote: "", prefix: "", suffix: "" },
+              comment: line,
+              source: "aside",
+            },
+          });
+        }
+        notifyReviewAnnotationsChanged({ projectRoot: targetRepo, workspaceSlug: slug });
+      } catch {
+        for (const line of lines) appendStoredNote(worktreePath, line);
+      }
+    })();
+  }
+
   function pushLedgerFixesToReturnNotes() {
     if (!record || !roundPath) return;
     const lines = formatBlindReviewFixNotes(record, ledgerItems);
@@ -471,9 +558,9 @@ export default function ConsultView({
       toast("没有标为「必改」的条目", "info");
       return;
     }
-    for (const line of lines) appendStoredNote(roundPath, line);
+    persistConsultCarryToReview(lines);
     const worktreePath = roundPath;
-    toast(`已把 ${lines.length} 条盲审必改项加进「${record.meta.step}」退回意见`, "success", {
+    toast(`已把 ${lines.length} 条盲审必改项加入「${record.meta.step}」本次审阅`, "success", {
       actions: [
         {
           label: "去评审",
@@ -492,19 +579,12 @@ export default function ConsultView({
     const stepName = record.meta.step;
     const md = formatBlindReviewLedgerMarkdown(record, ledgerItems);
     const text = `请按以下盲审修改台账逐条落实「必改」项；标「待我拍板」的项只列可选方案不代填，标「保留原写法」的项不动：\n\n${md}`;
-    const cfg = await invoke<ProjectConfigReadDto>("read_project_config", { path: projectRoot }).catch(() => null);
-    const stepIndex = cfg?.config.steps.findIndex((s) => s.name === stepName) ?? -1;
-    if (stepIndex < 0) {
-      toast(`项目里已经没有「${stepName}」这一步了`, "warning");
-      return;
-    }
-    const s = useAppStore.getState();
-    const token = Date.now();
-    s.setDiscussCarryReq({ projectRoot, stepName, text, token });
-    s.setOwnerDmReq({ projectRoot, stepIndex, nonce: token });
-    s.setSelectProjectReq(projectRoot);
-    s.setProjectFocusReq({ projectRoot, focus: "step", stepIndex, token });
-    s.setPage("workspaces");
+    await navigateToProjectDestination({
+      projectRoot,
+      focus: "step",
+      stepName,
+      carryText: text,
+    });
   }
 
   function sendLedgerToAssistant() {
@@ -577,10 +657,34 @@ export default function ConsultView({
     if (!stepName || !body || writingDraft) return;
     setWritingDraft(true);
     try {
+      let readOk = true;
+      let readError: string | null = null;
       const existing = await invoke<{ relPath: string; text: string | null; revision?: string | null }>(
         "read_task_draft",
         { projectRoot, stepName },
-      ).catch(() => null);
+      ).catch((err) => {
+        readOk = false;
+        readError = String(err);
+        return null;
+      });
+      const verdict = verifyTargetDraftBeforeLocalAdopt({
+        baselineExisted: draftBaselineRef.current.existed,
+        baselineRevision: draftBaselineRef.current.revision,
+        currentRead: {
+          ok: readOk,
+          exists: Boolean(existing && existing.text !== null && existing.text !== undefined),
+          revision: existing?.revision ?? null,
+          text: existing?.text ?? null,
+          error: readError,
+        },
+        selectedOpinionIds: pickedMsgs.map((m) => m.id),
+      });
+      if (!verdict.allowed) {
+        setDraftConflictNotice(verdict.message);
+        toast(verdict.message, "error");
+        return;
+      }
+      setDraftConflictNotice(null);
       const nextDraft = applyPlanToTaskDraft(existing?.text ?? "", {
         stepName,
         sectionTitle: "方案研讨结论",
@@ -590,8 +694,12 @@ export default function ConsultView({
         projectRoot,
         stepName,
         content: nextDraft,
-        expectedRevision: existing?.revision ?? null,
+        expectedRevision: verdict.nextRevisionBasis,
       });
+      draftBaselineRef.current = {
+        existed: true,
+        revision: verdict.nextRevisionBasis,
+      };
       setDraftWritten(true);
       toast(`已写入「${stepName}」任务书草稿，可去私聊确认后直接开工`, "success");
     } catch (reason) {
@@ -601,18 +709,20 @@ export default function ConsultView({
     }
   }
 
-  /** 「加进退回意见」（这一步开着工作副本时）：结论写成一行追加进评审页意见栏，点「退回修改…」时随意见交给那一轮 AI；
-   *  不写任何文件，不替人退回 */
+  /** 「加入本次审阅 / 加进退回意见」（这一步开着工作副本时）：写入项目根结构化审阅批注条目（来源 aside），
+   *  仅在用户显式点击时归入本次审阅，不改写工作副本文件、不替人自动发回 */
   function addToReturnNotes(target: ConsultMessage | readonly ConsultMessage[]) {
     if (!roundPath) return;
     const lines = Array.isArray(target)
       ? reviewCarrySummaryLines(record!, target)
       : [reviewCarryText(record!, target as ConsultMessage)];
     if (lines.length === 0) return;
-    for (const line of lines) appendStoredNote(roundPath, line);
+    const singleMsg = Array.isArray(target) ? null : (target as ConsultMessage);
+    const firstOkRef = singleMsg?.refs.find((r) => r.state === "ok")?.path ?? null;
+    persistConsultCarryToReview(lines, firstOkRef);
     const worktreePath = roundPath;
     const countText = lines.length > 1 ? ` ${lines.length} 条结论` : "";
-    toast(`已把${countText}加进「${record!.meta.step}」的退回意见，评审时点「退回修改…」一起交给 AI`, "success", {
+    toast(`已把${countText}加入「${record!.meta.step}」本次审阅，审阅时点「退回修改」核对后一起交给 AI`, "success", {
       actions: [
         {
           label: "去评审",
@@ -641,11 +751,10 @@ export default function ConsultView({
     });
   }
 
-  function mention(name: string) {
-    setDraft((d) => {
-      const tag = `@${name} `;
-      return d.includes(tag) ? d : d ? `${d.replace(/\s*$/, " ")}${tag}` : tag;
-    });
+  function selectRecipient(nextId: string) {
+    perSeatDraftsRef.current.setDraft(selectedRecipientId, draft);
+    setSelectedRecipientId(nextId);
+    setDraft(perSeatDraftsRef.current.getDraft(nextId));
     taRef.current?.focus();
   }
 
@@ -854,13 +963,24 @@ export default function ConsultView({
   const hasLaterStream = stream.length > 0 || liveLater.length > 0;
   const showContrast = revealed && rows.some((r) => r.status !== "pending");
   const hasAnyUpdated = rows.some((r) => r.latest);
+  const partialCoverage = evaluateConsultPartialCoverage(record, running);
   const showPickCheckboxes = (canCarryDiscuss || canReturnNotes) && rowsWithConclusion.length > 1;
   const contrastPanel = showContrast ? (
     <div className={`ccode-well ${hasLaterStream ? "mt-5" : "mt-3"} overflow-hidden rounded-xl border border-hairline`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-strip/50 px-3.5 py-2">
-        <span className="text-xs font-semibold text-l1">
-          {hasAnyUpdated ? "各家最终结论对照" : "各家结论对照"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-l1">
+            {hasAnyUpdated ? "各家最终结论对照" : "各家结论对照"}
+          </span>
+          {partialCoverage.partialBadge && (
+            <span
+              data-consult-partial-badge="1"
+              className="rounded-full border border-warn-bd/60 bg-warn-bg/40 px-2 py-0.5 text-micro font-medium text-warn-text"
+            >
+              {partialCoverage.partialBadge}
+            </span>
+          )}
+        </div>
         <span className="text-micro text-l4">原话照搬 · Mesa 只排对照与核依据，不判谁对</span>
       </div>
       {rows.map((r) => {
@@ -1106,6 +1226,15 @@ export default function ConsultView({
               </button>
             </div>
           </div>
+          {draftConflictNotice && (
+            <div
+              role="alert"
+              data-consult-draft-conflict="1"
+              className="mt-2 rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-2.5 py-1.5 text-micro text-warn-text"
+            >
+              {draftConflictNotice}
+            </div>
+          )}
           <textarea
             aria-label="要写入任务书草稿的方案内容"
             value={draftSynthesisText}
@@ -1462,25 +1591,40 @@ export default function ConsultView({
       <div className="shrink-0 px-4 pb-3 pt-1.5">
         <div className="ccode-chat-column mx-auto">
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1 text-micro text-l4">
-            <span className="mr-0.5 font-medium text-l3">快捷点名</span>
+            <span className="mr-0.5 font-medium text-l3">追问对象</span>
+            <button
+              type="button"
+              onClick={() => selectRecipient("__all__")}
+              className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 transition-colors ${
+                selectedRecipientId === "__all__"
+                  ? "border-cta/40 bg-cta-pill font-medium text-cta-pill-text"
+                  : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
+              }`}
+            >
+              <span className="text-micro">全体成员</span>
+            </button>
             {members.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                onClick={() => mention(m.name)}
+                onClick={() => selectRecipient(m.id)}
                 className={`inline-flex h-6 items-center gap-1 rounded-full border pl-0.5 pr-2 transition-colors ${
-                  asked.includes(m.name)
+                  selectedRecipientId === m.id || asked.includes(m.name)
                     ? "border-cta/40 bg-cta-pill font-medium text-cta-pill-text"
                     : "border-hairline bg-inset/70 text-l2 hover:border-field hover:bg-hover hover:text-l1"
                 }`}
               >
                 <MemberAvatar member={m} size={16} />
-                <span className="text-micro">@{m.name}</span>
+                <span className="text-micro">只问 {m.name}</span>
               </button>
             ))}
             <span className="flex-1" />
             <span>
-              {asked.length ? `只问 ${asked.join("、")}` : "不 @ 就是问所有人"} · 最多再互相叫 {record.meta.relayLimit} 次
+              {selectedRecipientId !== "__all__"
+                ? `定向追问「${nameOf(selectedRecipientId)}」（其他席位不收件，后续开交叉轮才共享）`
+                : asked.length
+                  ? `只问 ${asked.join("、")}`
+                  : "发给全体成员"} · 最多再互相叫 {record.meta.relayLimit} 次
             </span>
           </div>
           <div className="ccode-consult-composer flex items-end gap-2 rounded-2xl border border-field bg-strip px-3 py-2 focus-within:border-l4">
@@ -1488,7 +1632,11 @@ export default function ConsultView({
               ref={taRef}
               rows={1}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraft(val);
+                perSeatDraftsRef.current.setDraft(selectedRecipientId, val);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();

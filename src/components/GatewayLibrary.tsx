@@ -18,7 +18,12 @@ import { splitChatModels } from "../model-kinds";
 import { parseReasoningEffort, reasoningEffortValue } from "../reasoning-effort";
 import { confirmDialog } from "./ConfirmDialog";
 import { toast } from "../toast";
-import { scheduleWarnText, sumRefs, usageWarnText, type UnbindRefs } from "../unbind-impact";
+import {
+  inspectGatewayConsumers,
+  removeGatewayWithOptions,
+  type GatewayConsumerReportDto,
+} from "../unbind-impact";
+import GatewayDeleteImpactModal from "./GatewayDeleteImpactModal";
 import { policyFieldHint, policyFieldMode } from "../combo-field";
 import {
   EMPTY_CAPS_FORM,
@@ -60,7 +65,6 @@ import type {
   ModelCapsOverrideDto,
   Profile,
   ProtocolSlots,
-  ScheduleDto,
   SlotProbeSummary,
 } from "../types";
 
@@ -341,7 +345,8 @@ export default function GatewayLibrary({
   const walletInputId = useId();
   const loadGateways = useAppStore((s) => s.loadGateways);
   const saveGateway = useAppStore((s) => s.saveGateway);
-  const removeGateway = useAppStore((s) => s.removeGateway);
+  const [deleteImpactReport, setDeleteImpactReport] = useState<GatewayConsumerReportDto | null>(null);
+  const [deletingGateway, setDeletingGateway] = useState(false);
   const [editing, setEditing] = useState<Gateway | "new" | null>(null);
   const [probingListAll, setProbingListAll] = useState(false);
   const [newBindAgents, setNewBindAgents] = useState<string[]>([]);
@@ -984,50 +989,32 @@ export default function GatewayLibrary({
   }
 
   async function onDelete(g: Gateway) {
-    const bound = profiles.filter((p) => p.gatewayId === g.id);
-    if (bound.length) {
-      await onUnbindAndDelete(g, bound);
-      return;
-    }
-    if (!(await confirmDialog(`删除网关「${g.name}」？密钥一并删除。`, { danger: true })))
-      return;
-    try {
-      await removeGateway(g.id);
-    } catch (e) {
-      setError(String(e));
-    }
+    setError(null);
+    const report = await inspectGatewayConsumers(g.id, g.name);
+    setDeleteImpactReport(report);
   }
 
-  // 解绑并删除：把挂在这个网关上的连接逐条解绑（与连接页「解绑」同一后端命令与清理口径），
-  // 再删网关。事前摊开影响面，定时任务仍按 fail-loud 不改投。
-  async function onUnbindAndDelete(g: Gateway, bound: Profile[]) {
-    const ids = new Set(bound.map((p) => p.id));
-    const schedules = await invoke<ScheduleDto[]>("list_schedules")
-      .then((all) => all.filter((s) => s.profileId && ids.has(s.profileId)))
-      .catch(() => [] as ScheduleDto[]);
-    const refs = await Promise.all(
-      bound.map((p) =>
-        invoke<UnbindRefs>("profile_usage_refs", { id: p.id }).catch(() => null),
-      ),
-    ).then((list) => sumRefs(list.filter((r): r is UnbindRefs => r !== null)));
-    const lines = bound
-      .slice(0, 8)
-      .map((p) => `· ${AGENTS.find((a) => a.id === p.agent)?.label ?? p.agent}「${p.name}」`)
-      .join("\n");
-    const more = bound.length > 8 ? `\n· 等共 ${bound.length} 个` : "";
-    const ok = await confirmDialog(
-      `「${g.name}」还有 ${bound.length} 个连接在用：\n${lines}${more}\n\n` +
-        `删除后这些连接和密钥一起删掉。${usageWarnText(refs)}${scheduleWarnText(schedules)}`,
-      { danger: true, confirmText: "解绑并删除" },
-    );
-    if (!ok) return;
+  async function handleConfirmDeleteGateway(opts: {
+    migrateToGatewayId: string | null;
+    unbindProfiles: boolean;
+  }) {
+    if (!deleteImpactReport || deletingGateway) return;
+    setDeletingGateway(true);
+    setError(null);
     try {
-      for (const p of bound) await invoke("delete_profile", { id: p.id });
-      await removeGateway(g.id);
+      await removeGatewayWithOptions({
+        gatewayId: deleteImpactReport.gatewayId,
+        migrateToGatewayId: opts.migrateToGatewayId,
+        unbindProfiles: opts.unbindProfiles,
+      });
+      setDeleteImpactReport(null);
+      await loadGateways();
       await useAppStore.getState().loadAll();
     } catch (e) {
       await useAppStore.getState().loadAll();
-      setError(`解绑并删除没有全部完成：${String(e)}`);
+      setError(`移除网关未完成（已保护未损坏配置）：${String(e)}`);
+    } finally {
+      setDeletingGateway(false);
     }
   }
 
@@ -2812,6 +2799,14 @@ export default function GatewayLibrary({
           />
         ) : null;
       })()}
+      <GatewayDeleteImpactModal
+        report={deleteImpactReport}
+        busy={deletingGateway}
+        onClose={() => {
+          if (!deletingGateway) setDeleteImpactReport(null);
+        }}
+        onConfirm={(opts) => void handleConfirmDeleteGateway(opts)}
+      />
     </PagePanel>
   );
 }

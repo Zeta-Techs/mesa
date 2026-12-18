@@ -30,7 +30,7 @@
 - **只剩测试在引用**：生产代码已经不调用，测试在给死代码续命。函数和它的测试用例一起删；整份测试文件只测这些就删整份文件。
 - **跨端契约例外**：前后端共读共享夹具（`tests/fixtures/*.json`，如 `src/run-model.ts inferTaskKind`）做对齐校验的导出不能删；前端彻底下线而后端仍用夹具时，只删前端死函数和前端测试，夹具留给后端。
 - **没有源码 import 的入库模块**：确认不是独立入口（`index.html`、`src/pet/`、`src/file-viewer/` 下的页面入口、`vite.config.ts` 里列的）后，
-  连同名测试整个删，`docs/code-structure.md` 与 `tests/fixtures/file-size-ratchet.json`（若有）条目一起删。`.gitignore` 里忽略的本机调试文件（如 `src/__conv-harness.tsx`）不算入库源码，别碰。
+  连同名测试整个删，`docs/code-structure.md` 与 `tests/fixtures/file-size-ratchet.json`（若有）条目一起删。`.gitignore` 里忽略的本机调试文件不算入库源码，别碰。
 - 删完跑 `npm run typecheck`：`noUnusedLocals` 会报出因此变成未使用的 import 和局部函数，顺着删。
 - 删声明用 TypeScript 编译器 API（`node_modules/typescript`）按语法树删，别用正则。
 - 清测试的三个坑：① 除了 `import { x }`，还有 `const { x } = await import("../src/…")` 和命名空间导入（注意 Node 22 `--experimental-strip-types` 下测试文件运行时值导入本地 TS 模块要写 `.ts` 后缀）；

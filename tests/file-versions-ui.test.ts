@@ -14,7 +14,7 @@ async function mount() {
   let exportTarget: string | null = "/chosen/outline-copy.md";
   let exportError: string | null = null;
   const bundle = await build({
-    stdin: { contents: "export {createElement, act} from 'react'; export {createRoot} from 'react-dom/client'; export {FileVersionsButton, FileVersionsPanel} from './src/components/FileVersions';", resolveDir: process.cwd(), loader: "tsx" },
+    stdin: { contents: "export {createElement, act} from 'react'; export {createRoot} from 'react-dom/client'; export {FileVersionsButton, FileVersionsPanel} from './src/components/FileVersions'; export {PathMoveImpactModal, PathMoveFollowupBanner, prepareOrExecutePathMove} from './src/components/PathMoveImpactModal'; export {isBusyWriterSaveError, moveImpactNeedsConfirmation, WORKSPACE_CANDIDATE_WRITEBACK_NOTE} from './src/version-scope';", resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
     external: ["react", "react-dom/client", "react/jsx-runtime"],
     plugins: [{ name: "versions-host", setup(builder) {
@@ -25,7 +25,7 @@ async function mount() {
       builder.onResolve({ filter: /^\.\/ConfirmDialog$/ }, () => ({ path: "confirm", namespace: "stub" }));
       builder.onResolve({ filter: /^\.\.\/project-file-open$/ }, () => ({ path: "open", namespace: "stub" }));
       builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ loader: "jsx", contents: args.path === "invoke"
-        ? "export const invoke=(command,args)=>globalThis.__versionsInvoke(command,args);"
+        ? "export class Resource {} export class Channel {} export const invoke=(command,args)=>globalThis.__versionsInvoke(command,args);"
         : args.path === "confirm" ? "export const confirmDialog=async()=>true;"
           : args.path === "text-compare" ? "export default function Compare(props){return <div data-text-compare>{'- '+props.before}{'+ '+props.after}</div>;}"
           : args.path === "image-compare" ? "export default function Compare(props){return <div data-image-before={props.before} data-image-after={props.after}/>;}"
@@ -61,11 +61,52 @@ async function mount() {
   }
   const compiled = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), compiled, compiled.exports);
-  const { createElement, act, createRoot, FileVersionsButton, FileVersionsPanel } = compiled.exports;
+  const {
+    createElement,
+    act,
+    createRoot,
+    FileVersionsButton,
+    FileVersionsPanel,
+    PathMoveImpactModal,
+    PathMoveFollowupBanner,
+    prepareOrExecutePathMove,
+    isBusyWriterSaveError,
+    moveImpactNeedsConfirmation,
+    WORKSPACE_CANDIDATE_WRITEBACK_NOTE,
+  } = compiled.exports;
   const root = createRoot(dom.window.document.getElementById("root")!);
   const document = dom.window.document;
+  let customInvoke: ((command: string, args: Record<string, any>) => any) | null = null;
+  const origInvoke = (globalThis as any).__versionsInvoke;
+  (globalThis as any).__versionsInvoke = async (command: string, args: Record<string, any>) => {
+    if (customInvoke) {
+      const handled = await customInvoke(command, args);
+      if (handled !== undefined) {
+        calls.push({ command, args });
+        return handled;
+      }
+    }
+    return origInvoke(command, args);
+  };
   return {
-    createElement, act, root, FileVersionsButton, FileVersionsPanel, calls, document, file, files,
+    createElement,
+    act,
+    root,
+    FileVersionsButton,
+    FileVersionsPanel,
+    PathMoveImpactModal,
+    PathMoveFollowupBanner,
+    prepareOrExecutePathMove,
+    isBusyWriterSaveError,
+    moveImpactNeedsConfirmation,
+    WORKSPACE_CANDIDATE_WRITEBACK_NOTE,
+    calls,
+    document,
+    file,
+    files,
+    setCustomInvoke: (fn: ((command: string, args: Record<string, any>) => any) | null) => {
+      customInvoke = fn;
+    },
     setExportTarget: (value: string | null) => { exportTarget = value; },
     setExportError: (value: string | null) => { exportError = value; },
     body: () => document.body.textContent ?? "",
@@ -308,4 +349,220 @@ test("传入 initialPath 时保留内置文件树并默认定位到当前文件�
     assert.ok(closed[0].files?.includes("/project/artifacts/pdf-page-1.png"));
     assert.ok(closed[0].files?.includes("/project/outline.md"));
   } finally { await mounted.cleanup(); }
+});
+
+test("R08 / V08A：版本覆盖范围说明清楚区分四种历史机制与工作树候选边界，且重命名已引用材料提供差异预览与定位复核", async () => {
+  const mounted = await mount();
+  try {
+    await mounted.act(async () =>
+      mounted.root.render(
+        mounted.createElement(mounted.FileVersionsPanel, {
+          root: "/project",
+          workspaceId: "step",
+          path: "/project/outline.md",
+        }),
+      ),
+    );
+    assert.equal(mounted.document.querySelector("details"), null);
+    assert.ok(mounted.body().includes(mounted.WORKSPACE_CANDIDATE_WRITEBACK_NOTE));
+    await mounted.act(async () => mounted.button("覆盖范围").click());
+    for (const title of ["编辑器撤销", "文件版本留存", "整轮对话检查点", "Git 提交历史"]) {
+      assert.ok(mounted.body().includes(title), `缺少机制说明: ${title}`);
+    }
+    assert.match(mounted.body(), /外部未留存改动不保证有历史/);
+
+    const sampleImpact = {
+      oldPath: "/project/tables/raw.csv",
+      newPath: "/project/tables/table-2.csv",
+      oldRelPath: "tables/raw.csv",
+      newRelPath: "tables/table-2.csv",
+      isDir: false,
+      activeWriterBusy: false,
+      busyReason: null,
+      affectedSchedules: ["每日数据巡检"],
+      configUpdates: [
+        {
+          location: "步骤「数据分析」输入",
+          oldValue: "tables/raw.csv",
+          newValue: "tables/table-2.csv",
+        },
+      ],
+      safeLinkRewrites: [
+        {
+          referrerAbsPath: "/project/manuscript/draft.md",
+          referrerRelPath: "manuscript/draft.md",
+          line: 4,
+          oldLink: "../tables/raw.csv#L2",
+          newLink: "../tables/table-2.csv#L2",
+        },
+      ],
+      manualReviewRefs: [
+        {
+          referrerAbsPath: "/project/scripts/analyze.py",
+          referrerRelPath: "scripts/analyze.py",
+          line: 2,
+          snippet: 'df = pd.read_csv("tables/raw.csv")',
+          reason: "脚本或文本路径引用（可能含动态拼接），建议人工核对",
+        },
+      ],
+    };
+    const sampleReceipt = {
+      oldPath: sampleImpact.oldPath,
+      newPath: sampleImpact.newPath,
+      newRelPath: sampleImpact.newRelPath,
+      updatedConfigCount: 1,
+      updatedMarkdownFiles: ["manuscript/draft.md"],
+      manualReviewRefs: sampleImpact.manualReviewRefs,
+    };
+
+    mounted.setCustomInvoke((command) => {
+      if (command === "fs_inspect_path_move_impact") return sampleImpact;
+      if (command === "fs_apply_move_with_rewrites") return sampleReceipt;
+      return undefined;
+    });
+
+    const prepared = await mounted.prepareOrExecutePathMove({
+      path: "/project/tables/raw.csv",
+      newNameOrDestDir: "table-2.csv",
+      opKind: "rename",
+      isDir: false,
+      root: "/project",
+    });
+    assert.equal(prepared.kind, "needs_confirm");
+
+    let completedReceipt: any = null;
+    await mounted.act(async () =>
+      mounted.root.render(
+        mounted.createElement(mounted.PathMoveImpactModal, {
+          pending: prepared.pending,
+          root: "/project",
+          onClose: () => {},
+          onCompleted: (r: any) => {
+            completedReceipt = r;
+          },
+        }),
+      ),
+    );
+    assert.match(mounted.body(), /manuscript\/draft\.md/);
+    assert.match(mounted.body(), /\.\.\/tables\/raw\.csv#L2/);
+    assert.match(mounted.body(), /\.\.\/tables\/table-2\.csv#L2/);
+    assert.match(mounted.body(), /scripts\/analyze\.py:2/);
+
+    await mounted.act(async () => mounted.button("确认重命名").click());
+    assert.ok(completedReceipt);
+    const applyCall = mounted.calls.find((c) => c.command === "fs_apply_move_with_rewrites")!;
+    assert.deepEqual(applyCall.args, {
+      path: "/project/tables/raw.csv",
+      newNameOrDestDir: "table-2.csv",
+      opKind: "rename",
+      root: "/project",
+      applyConfigUpdates: true,
+      applyMarkdownRelPaths: ["manuscript/draft.md"],
+      allowWhileBusy: false,
+    });
+
+    const located: Array<{ absPath: string; relPath: string; line?: number }> = [];
+    await mounted.act(async () =>
+      mounted.root.render(
+        mounted.createElement(mounted.PathMoveFollowupBanner, {
+          receipt: completedReceipt,
+          root: "/project",
+          onLocateFile: (absPath: string, relPath: string, line?: number) =>
+            located.push({ absPath, relPath, line }),
+          onDismiss: () => {},
+        }),
+      ),
+    );
+    assert.match(mounted.body(), /已改名为 tables\/table-2\.csv/);
+    const reviewBtn = [...mounted.document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("scripts/analyze.py:2"),
+    )!;
+    assert.ok(reviewBtn, "关联复核条提供具体脚本行定位入口");
+    await mounted.act(async () => reviewBtn.click());
+    assert.deepEqual(located, [
+      {
+        absPath: "/project/scripts/analyze.py",
+        relPath: "scripts/analyze.py",
+        line: 2,
+      },
+    ]);
+  } finally {
+    await mounted.cleanup();
+  }
+});
+
+test("R08 / V08B：忙碌写者默认阻断改名直到显式确认，无引用改名零弹窗直通，双写保护错误精准识别", async () => {
+  const mounted = await mount();
+  try {
+    assert.equal(
+      mounted.isBusyWriterSaveError(
+        "当前目录存在正在运行的可写任务或长作业，为防止双写撞车已暂停直接覆盖。可先另存为新文件，或待写者停止后再保存。",
+      ),
+      true,
+    );
+    assert.equal(mounted.isBusyWriterSaveError("文件超过 256 KB"), false);
+
+    const quietImpact = {
+      oldPath: "/project/notes.md",
+      newPath: "/project/notes-v2.md",
+      oldRelPath: "notes.md",
+      newRelPath: "notes-v2.md",
+      isDir: false,
+      activeWriterBusy: false,
+      busyReason: null,
+      affectedSchedules: [],
+      configUpdates: [],
+      safeLinkRewrites: [],
+      manualReviewRefs: [],
+    };
+    assert.equal(mounted.moveImpactNeedsConfirmation(quietImpact), false);
+
+    const busyImpact = {
+      ...quietImpact,
+      activeWriterBusy: true,
+      busyReason: "当前目录存在正在运行的可写任务或长作业",
+    };
+    assert.equal(mounted.moveImpactNeedsConfirmation(busyImpact), true);
+
+    mounted.setCustomInvoke((command) => {
+      if (command === "fs_apply_move_with_rewrites") {
+        return {
+          oldPath: busyImpact.oldPath,
+          newPath: busyImpact.newPath,
+          newRelPath: busyImpact.newRelPath,
+          updatedConfigCount: 0,
+          updatedMarkdownFiles: [],
+          manualReviewRefs: [],
+        };
+      }
+      return undefined;
+    });
+
+    await mounted.act(async () =>
+      mounted.root.render(
+        mounted.createElement(mounted.PathMoveImpactModal, {
+          pending: {
+            path: busyImpact.oldPath,
+            newNameOrDestDir: "notes-v2.md",
+            opKind: "rename",
+            isDir: false,
+            impact: busyImpact,
+          },
+          root: "/project",
+          onClose: () => {},
+          onCompleted: () => {},
+        }),
+      ),
+    );
+    assert.match(mounted.body(), /检测到正在运行的可写任务或长作业/);
+    assert.equal(mounted.button("确认重命名").disabled, true);
+    const ackBox = mounted.document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await mounted.act(async () => ackBox.click());
+    assert.equal(mounted.button("确认重命名").disabled, false);
+    await mounted.act(async () => mounted.button("确认重命名").click());
+    const applyCall = mounted.calls.find((c) => c.command === "fs_apply_move_with_rewrites")!;
+    assert.equal(applyCall.args.allowWhileBusy, true);
+  } finally {
+    await mounted.cleanup();
+  }
 });
