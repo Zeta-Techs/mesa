@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { RefreshCw, Wallet } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useAppStore } from "../store";
 import AgentIcon from "./AgentIcon";
 import VendorIcon from "./VendorIcon";
@@ -39,8 +39,8 @@ import {
   subscribeWalletBudgets,
 } from "../wallet-budget";
 
-const RING_SIZE = 28;
-const RING_R = 11.75;
+const RING_SIZE = 26;
+const RING_R = 11.2;
 const RING_CIRC = 2 * Math.PI * RING_R;
 
 function ringStrokeClass(tone: ChatQuotaTone): string {
@@ -57,14 +57,29 @@ function textToneClass(tone: ChatQuotaTone): string {
 
 function ProviderBadgeIcon({
   item,
-  size = 14,
+  size = 12,
+  muted = false,
+  active = false,
 }: {
   item: RailQuotaItem;
   size?: number;
+  /** 侧栏圆环内常态统一去饱和降噪，悬停或展开详情卡时恢复原色；浮层标题始终原色 */
+  muted?: boolean;
+  active?: boolean;
 }) {
+  const sizeCls = size <= 12 ? "h-3 w-3 shrink-0" : size >= 15 ? "h-4 w-4 shrink-0" : "h-3.5 w-3.5 shrink-0";
+  const toneCls = muted
+    ? active
+      ? "transition-[filter,opacity] duration-150 grayscale-0 opacity-100"
+      : "transition-[filter,opacity] duration-150 grayscale opacity-80 group-hover/ring:grayscale-0 group-hover/ring:opacity-100 group-focus-visible/ring:grayscale-0 group-focus-visible/ring:opacity-100"
+    : "";
   if (item.kind === "plan") {
     if (item.provider === "agy") {
-      return <AgentIcon agent="agy" label="Antigravity" size={size} />;
+      return (
+        <span className={`inline-flex shrink-0 items-center justify-center ${toneCls}`}>
+          <AgentIcon agent="agy" label="Antigravity" size={size} />
+        </span>
+      );
     }
     const vendor = vendorForPlanProvider(item.provider);
     if (vendor) {
@@ -72,32 +87,38 @@ function ProviderBadgeIcon({
         <VendorIcon
           vendor={vendor}
           name={planProviderLabel(item.provider)}
-          className="h-3.5 w-3.5 shrink-0"
+          className={`${sizeCls} ${toneCls}`}
         />
       );
     }
-    return <AgentIcon agent={item.provider} label={item.title} size={size} />;
+    return (
+      <span className={`inline-flex shrink-0 items-center justify-center ${toneCls}`}>
+        <AgentIcon agent={item.provider} label={item.title} size={size} />
+      </span>
+    );
   }
-  const vendor = vendorForUrl(item.row.origin);
-  if (vendor) {
-    return <VendorIcon vendor={vendor} name={item.title} className="h-3.5 w-3.5 shrink-0" />;
-  }
-  return <Wallet size={size} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l2" />;
+  const vendor = vendorForUrl(item.row.origin) ?? "newapi";
+  return (
+    <VendorIcon
+      vendor={vendor}
+      name={item.title}
+      className={`${sizeCls} ${toneCls}`}
+    />
+  );
 }
 
-/** 单个品牌圆环（参考图风格）：28px 轻巧进度环 + 中央品牌图标 + 底部紧凑读数 */
+/** 单个品牌圆环：26px 纤细仪表环 + 居中厂商/NewAPI 图标，详细百分比与刻度由悬停/点击详情卡承载 */
 function QuotaProviderRing({
   item,
   active,
-  compact = false,
+  alignRight = false,
   onEnter,
   onLeave,
   onClick,
 }: {
   item: RailQuotaItem;
   active: boolean;
-  /** 单行合并态使用 36px 精致宽度（28px 圆环不变），让 1–4 个圆环左右留白匀称、多于 4 个更易浏览 */
-  compact?: boolean;
+  alignRight?: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
   onClick: (el: HTMLButtonElement) => void;
@@ -121,54 +142,45 @@ function QuotaProviderRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex ${compact ? "w-9" : "w-10"} shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+      className={`group/ring relative flex size-[26px] shrink-0 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+        alignRight ? "first:ml-auto " : ""
+      }${
         active ? "bg-hover" : "hover:bg-hover/80"
       }`}
     >
-      <span className="relative flex size-7 items-center justify-center">
-        <svg
-          width={RING_SIZE}
-          height={RING_SIZE}
-          viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
-          aria-hidden="true"
-          className="-rotate-90"
-        >
+      <svg
+        width={RING_SIZE}
+        height={RING_SIZE}
+        viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+        aria-hidden="true"
+        className="-rotate-90"
+      >
+        <circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={RING_R}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          className="text-l1/12"
+        />
+        {pct > 0 && (
           <circle
             cx={RING_SIZE / 2}
             cy={RING_SIZE / 2}
             r={RING_R}
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.1"
-            className="text-l1/14"
+            strokeWidth="1.65"
+            strokeLinecap={full ? undefined : "round"}
+            strokeDasharray={full ? undefined : RING_CIRC}
+            strokeDashoffset={full ? undefined : dashOffset}
+            className={`transition-[stroke-dashoffset] duration-300 ${ringStrokeClass(item.tone)}`}
           />
-          {pct > 0 && (
-            <circle
-              cx={RING_SIZE / 2}
-              cy={RING_SIZE / 2}
-              r={RING_R}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap={full ? undefined : "round"}
-              strokeDasharray={full ? undefined : RING_CIRC}
-              strokeDashoffset={full ? undefined : dashOffset}
-              className={`transition-[stroke-dashoffset] duration-300 ${ringStrokeClass(item.tone)}`}
-            />
-          )}
-        </svg>
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <ProviderBadgeIcon item={item} size={13} />
-        </span>
-      </span>
-      <span
-        className={`max-w-full truncate text-micro leading-none tabular-nums ${
-          item.tone === "ok"
-            ? "text-l3 group-hover/ring:text-l1"
-            : textToneClass(item.tone)
-        }`}
-      >
-        {item.caption}
+        )}
+      </svg>
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <ProviderBadgeIcon item={item} size={12} muted active={active} />
       </span>
     </button>
   );
@@ -478,17 +490,17 @@ export default function RailQuotaStrip({
         }
         className={
           collapsed
-            ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1 overflow-y-auto"
+            ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1.5 overflow-y-auto"
             : inline
-              ? "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
-              : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+              ? "ccode-no-scrollbar flex items-center gap-1.5 overflow-x-auto"
+              : "ccode-no-scrollbar flex items-center gap-1.5 overflow-x-auto"
         }
       >
         {visibleItems.map((item) => (
           <QuotaProviderRing
             key={item.key}
             item={item}
-            compact={inline}
+            alignRight={inline}
             active={activePopover?.key === item.key}
             onEnter={(el) => handleEnterItem(item.key, el)}
             onLeave={handleLeave}

@@ -802,7 +802,7 @@ function RailLauncher({
               <span
                 aria-hidden="true"
                 data-rail-update-dot
-                className={`absolute -right-1 -top-1 size-1.5 rounded-full ${
+                className={`absolute -right-0.5 -top-0.5 size-1.5 rounded-full ${
                   appUpdateVersion
                     ? installing
                       ? "bg-cta animate-pulse motion-reduce:animate-none"
@@ -3276,12 +3276,8 @@ function App() {
                       }`}
                     >
                       {railDockMerged ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
                           {launcherEl}
-                          <span
-                            aria-hidden="true"
-                            className="h-7 w-px shrink-0 bg-hairline/75"
-                          />
                           <RailQuotaStrip
                             collapsed={false}
                             inline
