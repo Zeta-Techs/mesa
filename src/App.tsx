@@ -3151,7 +3151,7 @@ function App() {
                   <div className="flex min-h-0 flex-1 flex-col pt-1">
                     <ProjectTree
                       selectedRoot={contextLabel?.projectPath ?? null}
-                      active={page === "workspaces" || page === "terminal"}
+                      active={page === "workspaces"}
                       onSelect={openProject}
                     />
                   </div>

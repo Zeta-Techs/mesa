@@ -2524,7 +2524,8 @@ function ProjectTreeBody({
           folderHasUnread(fkey, chatsByRoot.get(fkey) ?? []) ? "unread" : null,
         ]);
     const menuOpen = menu?.row.key === row.key;
-    const headActive = selected && active;
+    // 正在对话页看会话时只高亮子会话行，不把所属项目行一起铺成双重选中态
+    const headActive = selected && active && page !== "terminal";
     // 拖动：源节跟手；落在「原位 → 目标」之间的节各让出源那么高（节高矮不一，见 tabDragShift）
     const inSection = drag?.section === section ? drag : null;
     const isSource = inSection?.key === row.key;

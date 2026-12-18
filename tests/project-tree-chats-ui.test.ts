@@ -120,6 +120,8 @@ async function renderTree(
   /** 换掉 list_workspaces 的返回（第几次调用 → 结果）；不给 = 一直空 */
   workspaces?: (call: number) => unknown[],
   opts: {
+    selectedRoot?: string | null;
+    active?: boolean;
     liftCurrent?: boolean;
     storage?: Record<string, string>;
     consults?: unknown[];
@@ -244,7 +246,15 @@ async function renderTree(
   let tick = 0;
   const rerender = () =>
     act(async () => {
-      root.render(h(Tree, { selectedRoot: null, active: false, liftCurrent: opts.liftCurrent, onSelect: (p: string) => pages.push(`project:${p}`), __tick: ++tick }));
+      root.render(
+        h(Tree, {
+          selectedRoot: opts.selectedRoot ?? null,
+          active: opts.active ?? false,
+          liftCurrent: opts.liftCurrent,
+          onSelect: (p: string) => pages.push(`project:${p}`),
+          __tick: ++tick,
+        }),
+      );
     });
   await rerender();
   // 等 list_projects 回来再渲一遍
@@ -1783,5 +1793,37 @@ test("侧栏长标题无省略号，悬停溢出时自然滚动展示全文并�
     assert.equal(outer.getAttribute("data-rail-marquee"), "idle", "滑回完成后回到静止态");
   } finally {
     await view.close();
+  }
+});
+
+test("选中项目下某条会话时仅高亮该会话，所属项目行不再同时铺成选中态；在项目页时才高亮项目行", async () => {
+  const onChat = await renderTree(
+    { page: "terminal" },
+    undefined,
+    { selectedRoot: PROJECT.path, active: true },
+  );
+  try {
+    const chatBtn = onChat.button("镁硫电池第5篇精读");
+    assert.equal(chatBtn.getAttribute("aria-current"), "true", "会话行处于选中态");
+    assert.match(chatBtn.parentElement!.className, /\bbg-rail-sel\b/, "会话行铺选中底");
+
+    const projectBtn = onChat.button(PROJECT.name);
+    assert.equal(projectBtn.getAttribute("aria-current"), null, "看会话时项目行不标为选中页");
+    assert.doesNotMatch(projectBtn.parentElement!.className, /\bbg-rail-sel\b/, "看会话时项目行不铺选中底");
+  } finally {
+    await onChat.close();
+  }
+
+  const onProject = await renderTree(
+    { page: "workspaces" },
+    undefined,
+    { selectedRoot: PROJECT.path, active: true },
+  );
+  try {
+    const projectBtn = onProject.button(PROJECT.name);
+    assert.equal(projectBtn.getAttribute("aria-current"), "page", "项目页时项目行标为选中");
+    assert.match(projectBtn.parentElement!.className, /\bbg-rail-sel\b/, "项目页时项目行正常铺选中底");
+  } finally {
+    await onProject.close();
   }
 });
