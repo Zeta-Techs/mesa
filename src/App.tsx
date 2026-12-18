@@ -3288,7 +3288,7 @@ function App() {
                           {railQuotaStyle === "multi" && (
                             <span
                               aria-hidden="true"
-                              className="h-6 w-px shrink-0 bg-hairline/75"
+                              className="h-4 w-px shrink-0 bg-hairline/75"
                             />
                           )}
                           <RailQuotaStrip

@@ -388,6 +388,7 @@ test("RailQuotaStrip UI：支持全部圆环（multi）与极简单环（single�
     const claudeRing = doc.querySelector<HTMLButtonElement>('[data-rail-quota-item="plan:official:claude"]')!;
     assert.ok(claudeRing);
     assert.equal(claudeRing.getAttribute("data-rail-quota-tone"), "ok");
+    assert.equal(claudeRing.textContent?.trim(), "", "全部圆环模式底栏不显示百分比文字");
     await act(async () => {
       claudeRing.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 150));

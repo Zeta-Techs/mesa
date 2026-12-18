@@ -46,9 +46,9 @@ import {
   subscribeWalletBudgets,
 } from "../wallet-budget";
 
-/** 模式一（全部圆环）：舒展 28px / 2.1px 语义绿黄红进度环 + 原彩图标 + 下方紧凑读数 */
-const MULTI_RING_SIZE = 28;
-const MULTI_RING_R = 11.75;
+/** 模式一（全部圆环）：24px / 2px 语义绿黄红进度环 + 12px 原彩图标（无下方百分比文字，与横排设置等高） */
+const MULTI_RING_SIZE = 24;
+const MULTI_RING_R = 10;
 const MULTI_RING_CIRC = 2 * Math.PI * MULTI_RING_R;
 
 /** 模式二（极简单环 · 方案 A）：20px / 2.1px 纯净空心哨兵环（无环心图标） */
@@ -83,12 +83,17 @@ function textToneClass(tone: ChatQuotaTone): string {
 
 function ProviderBadgeIcon({
   item,
-  size = 13,
+  size = 12,
 }: {
   item: RailQuotaItem;
   size?: number;
 }) {
-  const sizeCls = size >= 15 ? "h-4 w-4 shrink-0" : "h-3.5 w-3.5 shrink-0";
+  const sizeCls =
+    size >= 15
+      ? "h-4 w-4 shrink-0"
+      : size <= 12
+        ? "h-3 w-3 shrink-0"
+        : "h-3.5 w-3.5 shrink-0";
   if (item.kind === "plan") {
     if (item.provider === "agy") {
       return <AgentIcon agent="agy" label="Antigravity" size={size} />;
@@ -109,25 +114,23 @@ function ProviderBadgeIcon({
   return <VendorIcon vendor={vendor} name={item.title} className={sizeCls} />;
 }
 
-/** 模式一：单个舒展 28px / 2.1px 绿黄红进度环 + 环心原彩厂商/NewAPI 图标 + 底部紧凑读数 */
+/** 模式一：单个 24px / 2px 绿黄红进度环 + 环心 12px 原彩厂商/NewAPI 图标（不显示底部百分比） */
 function QuotaMultiRing({
   item,
   active,
-  compact = false,
   onEnter,
   onLeave,
   onClick,
 }: {
   item: RailQuotaItem;
   active: boolean;
-  compact?: boolean;
   onEnter: (el: HTMLButtonElement) => void;
   onLeave: () => void;
   onClick: (el: HTMLButtonElement) => void;
 }) {
   const pct = Math.min(100, Math.max(0, item.remainPct));
   const full = pct >= 100;
-  const ratio = pct <= 0 ? 0 : Math.max(0.04, pct / 100);
+  const ratio = pct <= 0 ? 0 : Math.max(0.05, pct / 100);
   const dashOffset = MULTI_RING_CIRC * (1 - ratio);
   const label =
     item.kind === "plan"
@@ -145,11 +148,11 @@ function QuotaMultiRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex ${compact ? "w-9" : "w-10"} shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+      className={`group/ring flex size-8 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
         active ? "bg-hover" : "hover:bg-hover/80"
       }`}
     >
-      <span className="relative flex size-7 items-center justify-center">
+      <span className="relative flex size-6 items-center justify-center">
         <svg
           width={MULTI_RING_SIZE}
           height={MULTI_RING_SIZE}
@@ -163,7 +166,7 @@ function QuotaMultiRing({
             r={MULTI_RING_R}
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.1"
+            strokeWidth="2"
             className="text-l1/14"
           />
           {pct > 0 && (
@@ -173,7 +176,7 @@ function QuotaMultiRing({
               r={MULTI_RING_R}
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.1"
+              strokeWidth="2"
               strokeLinecap={full ? undefined : "round"}
               strokeDasharray={full ? undefined : MULTI_RING_CIRC}
               strokeDashoffset={full ? undefined : dashOffset}
@@ -182,17 +185,8 @@ function QuotaMultiRing({
           )}
         </svg>
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <ProviderBadgeIcon item={item} size={13} />
+          <ProviderBadgeIcon item={item} size={12} />
         </span>
-      </span>
-      <span
-        className={`max-w-full truncate text-micro leading-none tabular-nums ${
-          item.tone === "ok"
-            ? "text-l3 group-hover/ring:text-l1"
-            : textToneClass(item.tone)
-        }`}
-      >
-        {item.caption}
       </span>
     </button>
   );
@@ -236,7 +230,7 @@ function QuotaHollowRing({
       onMouseEnter={(e) => onEnter(e.currentTarget)}
       onMouseLeave={onLeave}
       onClick={(e) => onClick(e.currentTarget)}
-      className={`group/ring flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+      className={`group/ring flex size-8 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
         active ? "bg-hover" : "hover:bg-hover/80"
       }`}
     >
@@ -515,7 +509,7 @@ export function useRailQuotaItems(enabled = true): {
 
 /**
  * 侧栏底部用量展示（支持两种样式，在「设置 → 外观 → 侧栏用量圆环」或浮层顶栏一键切换）：
- * 1. multi（全部圆环 · 默认）：展开横排 / 图标态纵排展示各家舒展 28px / 2.1px 绿黄红进度环 + 原彩图标 + 下方紧凑读数；
+ * 1. multi（全部圆环 · 默认）：展开横排 / 图标态纵排展示各家 24px / 2px 绿黄红进度环 + 12px 原彩图标（无下方百分比文字，与横排设置等高）；
  * 2. single（极简单环 · 方案 A）：无论几家永远只留 1 颗 20px / 2.1px 纯净空心哨兵环（健康中性灰，偏紧亮黄，耗尽亮红），
  *    悬停/点击 1 家时直接弹 40 格详情卡，多家时弹「各家用量总览」浮层（告急置顶、点击任一行原地展开明细）。
  */
@@ -812,14 +806,13 @@ export default function RailQuotaStrip({
           className={
             collapsed
               ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1 overflow-y-auto"
-              : "ccode-no-scrollbar flex items-center gap-1 overflow-x-auto"
+              : "ccode-no-scrollbar flex items-center gap-0.5 overflow-x-auto"
           }
         >
           {items.map((item) => (
             <QuotaMultiRing
               key={item.key}
               item={item}
-              compact={inline}
               active={popover?.key === item.key}
               onEnter={(el) => handleEnter(item.key, el)}
               onLeave={handleLeave}
