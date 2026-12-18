@@ -25,7 +25,7 @@ export default function ChatEmptyStart({
     "rounded-sm px-1 text-l3 underline decoration-dotted underline-offset-2 hover:text-l1";
 
   return (
-    <div className="flex flex-col gap-3 px-1 pt-3">
+    <div className="flex flex-col gap-3 px-1 pb-2.5 pt-2">
       <p className="flex flex-wrap items-center gap-x-1 text-xs text-l3">
         <span>这段对话还没接回</span>
         <span aria-hidden="true">·</span>

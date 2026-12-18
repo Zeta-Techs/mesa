@@ -1813,7 +1813,7 @@ export default function ChatComposer({
       data-has-draft={hasDraft || undefined}
       className={`ccode-chat-composer relative z-20 shrink-0 px-4 ${petVisible ? "pt-3" : "pt-2"} ${
         narrow ? "bg-transparent" : "bg-chat-canvas"
-      } ${footer && !floatingFooter ? "pb-3" : "pb-4"}`}
+      } ${footer && !floatingFooter ? "pb-1.5" : "pb-4"}`}
     >
       {viewed?.url && (
         <ChatImageStage

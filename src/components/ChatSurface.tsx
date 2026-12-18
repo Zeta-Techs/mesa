@@ -869,6 +869,7 @@ export default function ChatSurface({
     !recordPending;
   // 输入框上方的看图标注台开着时不用居中空态：输入框沉到底，把整块高度让给图（2026-10-23 用户：图太小了）
   const [imageStageOpen, setImageStageOpen] = useState(false);
+  const [emptyTimelineCard, setEmptyTimelineCard] = useState(false);
   const emptyLayout = emptyStart && !imageStageOpen;
   // 发送第一句从居中空态沉底时：同步锁住底栏贴着输入框一起滑完 260ms，落地那一帧再无缝交给 TerminalStatusBar，
   // 避免底栏在输入盒刚起步时瞬移到底部并卸载重挂
@@ -935,7 +936,7 @@ export default function ChatSurface({
     }
     if (!emptyLayout) emptyGhostRef.current = [];
     wasEmptyLayoutRef.current = emptyLayout;
-  }, [emptyLayout, emptyStart, newChatOverviewOn]);
+  }, [emptyLayout, emptyStart, newChatOverviewOn, emptyTimelineCard]);
   async function loadOlder(settle?: () => Promise<void>) {
     if (!onLoadOlder) return;
     // 人往上翻到顶附近才算不跟底了；还贴着底（刚打开、最新一页不满三屏就自动接更早的）时接上来仍贴底
@@ -2365,6 +2366,7 @@ export default function ChatSurface({
         scrollController={scrollController}
         emptyLayout={emptyLayout}
         showOverviewCard={showOverviewCard}
+        onEmptyHasCardChange={setEmptyTimelineCard}
         theme={theme}
         launchPick={launchPick}
         newChatOverviewOn={newChatOverviewOn}
@@ -2637,7 +2639,7 @@ export default function ChatSurface({
           ) : (
             <div
               data-composer-footer="1"
-              className="mt-1.5 flex h-7 min-w-0 items-center justify-between gap-3 px-0.5"
+              className="mt-1.5 flex h-8 min-w-0 items-center justify-between gap-3 px-0.5"
             >
               <div className="flex min-w-0 items-center gap-2 leading-[18px]">{metaLeft}</div>
               <div className="flex min-w-0 shrink-0 items-center gap-2 leading-[18px]">{metaRight}</div>
@@ -2686,11 +2688,10 @@ export default function ChatSurface({
         petFailedKey={composerPetFailedKey({ turn: channel?.turn, launchFailure, running, quotaLimitHint, connIssue })}
       />
       {emptyLayout && (
-        // 输入框后面同一层级渲染，切出空态时输入框不重挂载（已输入的字、焦点都在）；
-        // 概览卡展开时输入框稳稳贴近底部留出上方大气呼吸距，收起概览卡时恢复经典居中
+        // 切出空态时输入框不重挂载；有概览/科研卡片时贴底对齐左侧操作坞（无恢复提示时零留白），否则居中
         <div
           ref={startRef}
-          className={`relative z-10 min-h-0 overflow-auto ${showOverviewCard ? "shrink-0 pb-2" : "flex-1"}`}
+          className={`relative z-10 min-h-0 overflow-auto ${showOverviewCard || emptyTimelineCard ? "shrink-0" : "flex-1"}`}
         >
           <div className="mx-auto w-full max-w-[45rem] px-4">
             <ChatEmptyStart

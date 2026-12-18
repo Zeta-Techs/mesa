@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDown } from "lucide-react";
 import ConversationView, { PlanCard } from "./ConversationView";
 import { memoWithLatestFunctions } from "../stable-props";
@@ -176,6 +176,8 @@ interface ChatTimelineProps {
   scrollController: ChatScrollController;
   emptyLayout: boolean;
   showOverviewCard: boolean;
+  /** 通知外层 ChatSurface 空态里是否有科研/主对话卡片正在展示，以便底区同步贴底对齐左侧操作坞 */
+  onEmptyHasCardChange?: (active: boolean) => void;
   theme?: string;
   launchPick?: LaunchPickState | null;
   newChatOverviewOn: boolean;
@@ -264,6 +266,7 @@ export default function ChatTimeline({
   scrollController,
   emptyLayout,
   showOverviewCard,
+  onEmptyHasCardChange,
   theme,
   launchPick,
   newChatOverviewOn,
@@ -365,8 +368,7 @@ export default function ChatTimeline({
   const [actionCardsActive, setActionCardsActive] = useState(false);
   const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
   const [impactCardActive, setImpactCardActive] = useState(false);
-  const emptyHasCard =
-    showOverviewCard ||
+  const emptyHasExtraCard =
     researchStartActive ||
     kickoffCardsActive ||
     inlineTasksActive ||
@@ -374,6 +376,10 @@ export default function ChatTimeline({
     actionCardsActive ||
     adoptionInviteActive ||
     impactCardActive;
+  const emptyHasCard = showOverviewCard || emptyHasExtraCard;
+  useEffect(() => {
+    onEmptyHasCardChange?.(emptyHasExtraCard);
+  }, [onEmptyHasCardChange, emptyHasExtraCard]);
   const toggleExpandedCallId = useCallback((callId: string) => {
     setExpandedCallIds((prev) => {
       const next = new Set(prev);

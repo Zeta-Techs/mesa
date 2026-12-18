@@ -46,6 +46,7 @@ const bundled = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as ChatSurface } from './src/components/ChatSurface';
+      export { useAppStore } from './src/store';
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -152,7 +153,7 @@ function mountDom() {
 
   const mod = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", bundleCode)(req, mod, mod.exports);
-  const { createElement, act, createRoot, ChatSurface } = mod.exports;
+  const { createElement, act, createRoot, ChatSurface, useAppStore } = mod.exports;
 
   const rootEl = w.document.getElementById("root")!;
   const root = createRoot(rootEl);
@@ -163,6 +164,7 @@ function mountDom() {
     createElement,
     act,
     ChatSurface,
+    useAppStore,
     errors,
     confirmHost: g.__nativeConfirm as { calls: unknown[]; answer: boolean },
     async cleanup() {
@@ -2339,6 +2341,66 @@ test("R04 V04A/V04B：方案批注与修改意见仅在真实送达确认后清�
     await act(async () => pendingResolvers.shift()!(true));
     assert.ok(env.rootEl.textContent?.includes("已把意见交回去，它在改方案"));
     assert.equal(env.rootEl.textContent?.includes("补充 Embase 检索词"), false, "真实确认送达后清空批注");
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("聊天层底部控件行与左侧设置/圆环操作坞基线对齐：常态与空态卡片贴底无多余下留白，纯居中空态不受影响", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface, useAppStore } = env;
+  try {
+    // 1. 活跃对话：输入框底留白 pb-1.5（6px）+ 控件行 h-8（32px），中心线 22px 与左侧 [data-rail-dock] 对齐
+    await act(async () => {
+      env.root.render(createElement(ChatSurface, baseProps()));
+    });
+    const activeComposer = env.rootEl.querySelector(".ccode-chat-composer") as HTMLElement;
+    const activeFooter = env.rootEl.querySelector('[data-composer-footer="1"]') as HTMLElement;
+    assert.ok(activeComposer && activeFooter);
+    assert.match(activeComposer.className, /\bpb-1\.5\b/);
+    assert.match(activeFooter.className, /\bh-8\b/);
+
+    // 2. 空态展开概览卡：输入框下方的空态占位层仅 shrink-0、无多余 pb-2 留白
+    await act(async () => {
+      useAppStore.setState({ settings: { ...useAppStore.getState().settings, newChatOverview: true } });
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            messages: [],
+            state: "idle",
+            running: false,
+            channel: null,
+          }),
+        ),
+      );
+    });
+    const overviewComposer = env.rootEl.querySelector(".ccode-chat-composer") as HTMLElement;
+    const overviewStartWrap = overviewComposer.nextElementSibling as HTMLElement;
+    assert.ok(overviewStartWrap, "空态下应在输入框后保留占位包装以便平滑切出");
+    assert.match(overviewStartWrap.className, /\bshrink-0\b/, "有卡片空态输入框必须贴底");
+    assert.doesNotMatch(overviewStartWrap.className, /\bpb-2\b/, "无恢复提示时不得残留 pb-2 空留白把底栏顶高");
+
+    // 3. 空态关闭概览卡且无科研/主对话卡片：恢复经典居中（flex-1）
+    await act(async () => {
+      useAppStore.setState({ settings: { ...useAppStore.getState().settings, newChatOverview: false } });
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            messages: [],
+            state: "idle",
+            running: false,
+            channel: null,
+          }),
+        ),
+      );
+    });
+    const centeredComposer = env.rootEl.querySelector(".ccode-chat-composer") as HTMLElement;
+    const centeredStartWrap = centeredComposer.nextElementSibling as HTMLElement;
+    assert.ok(centeredStartWrap);
+    assert.match(centeredStartWrap.className, /\bflex-1\b/, "无卡片经典空态保持垂直居中");
     assert.deepEqual(env.errors, []);
   } finally {
     await env.cleanup();

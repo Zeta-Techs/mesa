@@ -937,6 +937,8 @@ test("输入框单排紧凑结构与长文：框内仅留「+ · 正文 · 发�
     assert.ok(footer, "控件行紧贴在输入框正下方渲染");
     assert.equal(card.contains(footer), false, "控件行位于输入框外下方而非框内");
     assert.match(footer.textContent ?? "", /完全访问.*Ccode · main.*gpt-5/);
+    const composerRoot = ui.el.querySelector(".ccode-chat-composer")!;
+    assert.match(composerRoot.className, /\bpb-1\.5\b/, "带框下控件行时底留白收敛到 pb-1.5（6px），与左侧底栏操作坞对齐");
 
     // 聚焦无蓝色边框回归检查（App.css 中所有 .ccode-composer-box:focus-within 块不得引用 --color-cta）
     const appCss = readFileSync(new URL("../src/App.css", import.meta.url), "utf8");
