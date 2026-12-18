@@ -2020,15 +2020,12 @@ function ProjectTreeBody({
     const opened = openedAll.filter((r) => !r.forkParentKey || !listedHere.has(r.forkParentKey));
     const remaining = chats.length - visible.length;
     const more = remaining > 0;
-    const isProjectFolder = folderKey !== SCRATCH_FOLDER_KEY;
     return (
       <div
         role="group"
         aria-label={`${name} 的对话`}
-        data-project-chats={isProjectFolder ? "1" : undefined}
-        className={`space-y-[3px] pb-1 pt-[3px] ${
-          isProjectFolder ? "ml-3.5 border-l border-hairline/55 pl-1.5" : ""
-        }`}
+        data-rail-chat-group="1"
+        className="ml-3.5 space-y-[3px] border-l border-hairline/55 pb-1 pl-1.5 pt-[3px]"
       >
         {opened.filter((r) => r.main).map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (

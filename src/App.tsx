@@ -785,24 +785,28 @@ function RailLauncher({
           aria-label={launcherTip}
           title={launcherTip}
           onClick={onToggle}
-          className={`group/gear flex h-8 shrink-0 items-center gap-2 rounded-lg px-2 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
+          className={`group/gear flex w-9 shrink-0 flex-col items-center gap-1 rounded-lg py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cta ${
             open || activeToolItem
               ? "ccode-popover-row-active text-l1"
               : "text-l2 hover:bg-hover hover:text-l1"
           }`}
         >
-          <span className="relative flex shrink-0 items-center justify-center">
+          <span className="relative flex size-7 items-center justify-center rounded-full bg-l1/[0.06] transition-colors group-hover/gear:bg-l1/[0.1]">
             <NAV_ICONS.settings
               size={15}
-              strokeWidth={1.6}
+              strokeWidth={1.65}
               aria-hidden="true"
-              className={open || activeToolItem ? "text-l1" : "text-l2 group-hover/gear:text-l1"}
+              className={
+                open || activeToolItem
+                  ? "text-l1"
+                  : "text-l2 group-hover/gear:text-l1"
+              }
             />
             {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
                 data-rail-update-dot
-                className={`absolute -right-1 -top-1 size-1.5 rounded-full ${
+                className={`absolute -right-0.5 -top-0.5 size-2 rounded-full border border-rail ${
                   appUpdateVersion
                     ? installing
                       ? "bg-cta animate-pulse motion-reduce:animate-none"
@@ -813,14 +817,14 @@ function RailLauncher({
             )}
           </span>
           <span
-            className={`truncate font-medium leading-none ${
+            className={`max-w-full truncate text-micro leading-none ${
               appUpdateVersion
                 ? installing
-                  ? "text-cta-pill-text"
-                  : "text-ok-text"
+                  ? "font-medium text-cta-pill-text"
+                  : "font-medium text-ok-text"
                 : open || activeToolItem
-                  ? "text-l1"
-                  : "text-l2 group-hover/gear:text-l1"
+                  ? "font-medium text-l1"
+                  : "text-l3 group-hover/gear:text-l1"
             }`}
           >
             {appUpdateVersion ? (installing ? "更新中" : "有新版") : "设置"}
@@ -3276,8 +3280,12 @@ function App() {
                       }`}
                     >
                       {railDockMerged ? (
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
                           {launcherEl}
+                          <span
+                            aria-hidden="true"
+                            className="h-7 w-px shrink-0 bg-hairline/75"
+                          />
                           <RailQuotaStrip
                             collapsed={false}
                             inline

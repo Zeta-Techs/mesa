@@ -410,8 +410,12 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
     const chatRow = view.button("镁硫电池第5篇精读");
     assert.match(chatRow.className, /\bpl-2\b/, "对话按钮保留内部左留白");
     const reviewGroup = view.chatGroup("综述流程测试")!;
-    assert.equal(reviewGroup.getAttribute("data-project-chats"), "1", "项目子对话组挂缩进标记");
+    assert.equal(reviewGroup.getAttribute("data-rail-chat-group"), "1", "项目子对话组挂缩进标记");
     assert.match(reviewGroup.className, /\bml-3\.5\b/, "项目子对话相对父级文件夹缩进");
+    await view.act(async () => view.button("展开「随手聊」的对话").click());
+    const scratchGroup = view.chatGroup("随手聊")!;
+    assert.equal(scratchGroup.getAttribute("data-rail-chat-group"), "1", "随手聊子对话组同步挂缩进标记");
+    assert.match(scratchGroup.className, /\bml-3\.5\b/, "随手聊子对话与项目子对话保持一致缩进");
     assert.ok(view.button("Ccode").querySelector(".ccode-rail-text.font-medium"), "课题名与对话同字号（13px）、加粗分层");
     assert.ok(view.button("Ccode").classList.contains("text-l2"), "课题名用 l2，保证对照 Claude 客户端时读得清");
     // 名字右边的空白也能开合（2026-10-24 用户：点那里没反应）；点名字也只开合（附录 B）

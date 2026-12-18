@@ -317,7 +317,7 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
   components/ProjectTree.tsx # 侧栏项目树（展开态）：一节一节平铺——置顶对话 / 其他打开的（这两节可折叠，记 ccode.railCollapsedSections，收起保留数量与状态）/ 随手聊，再是「项目」标签行（只报计数、只数课题，2026-10-26 挪进滚动区、排在随手聊下面；添加入口 2026-10-27 挪到侧栏顶部「新项目」）与课题；
                              #   store 的 railSearchReq（标题栏放大镜 / ⇧⌘F 置位，挂载时也领——探出层的树比请求晚挂；2026-10-27 起树里不再占一行）开 RailSearchPalette（对话和项目一起搜，料由 searchSources 现组：置顶 / 随手聊 / 各课题的全部对话，
                              #   不受「展开更多」限额），树本身不再就地筛。树滚动区顶 6px / 底 12px 渐隐（底部留 12px 内边距），项目标签左缘对齐导航图标；置顶 / 其他打开的标题前置折叠箭头。`liftCurrent`（只 App 里探出层传）时正聊着的课题（currentKey 对应行）整块提到随手聊上面、不参与拖动排序；展开侧栏不提（2026-10-25 用户）。分三层：分节标签 RAIL_SECTION_LABEL / 课题行最前
-                             #   renderFolderToggle（文件夹图标，悬停换箭头，点它开合）+ 课题名 13px 加粗 l2 分组标题 / 项目下子对话经外层 `ml-3.5 border-l pl-1.5` 缩进并挂细引导线（2026-12-18），长标题经 RailTitle 悬停自然滚动展示全文
+                             #   renderFolderToggle（文件夹图标，悬停换箭头，点它开合）+ 课题名 13px 加粗 l2 分组标题 / 随手聊与各项目下子对话统一经外层 `ml-3.5 border-l pl-1.5` 缩进并挂细引导线（2026-12-18），长标题经 RailTitle 悬停自然滚动展示全文
                              #   工作区清单（课题的工作副本）在开着的对话出现认不出归属的目录时重读一次（reposTick；开步刚建的副本），
                              #   重读后仍认不出的签名不变、不反复读
   components/RailTitle.tsx   # 侧栏对话标题悬停自然滚动组件（2026-12-18）：无省略号，短标题零遮罩、溢出长标题常态右缘柔淡，鼠标停留 260ms 后按匀速向左平顺滚出全文并驻留 1.3s 再滑回起点，移开随时丝滑复位，尊重 prefers-reduced-motion
@@ -1218,7 +1218,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   rail-quota.ts              # 侧栏底部「各家用量圆环条」纯逻辑（2026-12-04）：buildRailQuotaItems 汇总各家订阅套餐与合并后的钱包网关并遵守用量页隐藏/排序偏好与隐私遮罩，compactWalletCaption 紧凑金额格式，shouldFetchRailQuotas 按本机配置与已装 CLI 按需拉取，railQuotaScrollMask 溢出边缘渐隐遮罩（tests/rail-quota.test.ts）
   wallet-budget.ts           # 预付钱包「自设参考满额」纯逻辑与本地同步快照（2026-12-04 方案 A）：walletBudgetKey 按站点+账户归属，parseWalletBudgetInput 清洗输入，resolveWalletMeter 统一侧栏/聊天底栏/详情卡口径（默认纯余额+三色状态不造假百分比，设了参考满额后按 余额÷满额 算比例与 20%/5% 告警，单把限额密钥始终走真实上限）（tests/wallet-budget.test.ts）
   components/WalletBudgetInlineEditor.tsx # 钱包详情卡内联「设参考满额」编辑行（RailQuotaStrip 与 ChatQuotaRing 共用，改完立即全站同步，清空即回纯余额模式）
-  components/RailQuotaStrip.tsx # 侧栏底部各家用量条（提供 useRailQuotaItems 供 App 判断自适应单行合并）：展开侧栏且有额度时以 inline 模式在左下横排「⚙ 设置」右侧靠右展示紧凑横排品牌芯片（图标 + 剩余读数 + 底缘 2px 进度细条，避免与输入框上下文圆环撞型；多于侧栏宽度支持竖向滚轮横滑 + 动态边缘渐隐遮罩），无额度自动退回整行「设置与工具」；图标态保持纵排 28px 品牌进度环 + 剩余读数；悬停或点击弹出 40 格刻度条详情卡并与设置菜单互斥不叠挡；无额度时不占位
+  components/RailQuotaStrip.tsx # 侧栏底部各家用量圆环条（提供 useRailQuotaItems 供 App 判断自适应单行合并）：展开侧栏且有额度时以 inline 模式与左下 36px「⚙ 设置」细竖线并排成单行（无额度自动退回整行「设置与工具」，1–4 个匀称留白，5 个以上或窄侧栏支持竖向滚轮横滑 + 动态边缘渐隐遮罩），图标态纵排可滚展示全部 28px 品牌进度环 + 剩余读数；悬停或点击在底部操作坞正上方（图标态在右侧）弹出 40 格刻度条详情卡并与设置菜单互斥不叠挡（复用 ChatQuotaRing 刷新与 QuotaTicks）；无额度时不占位
   chat-quota.ts              # 聊天底栏余量微环纯逻辑（resolveChatQuotaView / profileQuotaKind，tests/chat-quota.test.ts）
   context-breakdown.ts       # 上下文浮层纯逻辑：逐轮用量支持表（contextUsageSupported，7 家常显 0% 起）、纯前端秒算分类（estimateLocalBreakdown）、单次校准跨轮投射（projectCalibratedBreakdown）、后端分类策略（localBackendBreakdown / headlessBreakdownSupported / breakdownSupported）、标签状态 → 读取参数（breakdownRequest）、imageWeightNote（Codex 会话图片 8MB 变慢 / 13MB 可能卡住，借 ClawChat 实测）
                              # 分类中文名、行与横条（contextView：四大类各一色、小类同灰、顺序固定；配色 SERIES 经 dataviz 校验器验过，改色先重验）；
