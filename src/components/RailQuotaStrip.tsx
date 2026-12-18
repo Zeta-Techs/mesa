@@ -51,9 +51,9 @@ const MULTI_RING_SIZE = 24;
 const MULTI_RING_R = 10;
 const MULTI_RING_CIRC = 2 * Math.PI * MULTI_RING_R;
 
-/** 模式二（极简单环 · 方案 A）：20px / 2.1px 纯净空心哨兵环（无环心图标） */
-const SINGLE_RING_SIZE = 20;
-const SINGLE_RING_R = 8;
+/** 模式二（极简单环 · 方案 A）：16px / 2px 纯净空心哨兵环（视觉直径 15px，与左侧 15px 齿轮等高，无环心图标） */
+const SINGLE_RING_SIZE = 16;
+const SINGLE_RING_R = 6.5;
 const SINGLE_RING_CIRC = 2 * Math.PI * SINGLE_RING_R;
 
 function multiRingStrokeClass(tone: ChatQuotaTone): string {
@@ -192,7 +192,7 @@ function QuotaMultiRing({
   );
 }
 
-/** 模式二（方案 A）：唯一一颗 20px / 2.1px 纯净空心哨兵环（无环心图标、无文字） */
+/** 模式二（方案 A）：唯一一颗 16px / 2px 纯净空心哨兵环（无环心图标、无文字） */
 function QuotaHollowRing({
   item,
   totalCount,
@@ -247,7 +247,7 @@ function QuotaHollowRing({
           r={SINGLE_RING_R}
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.1"
+          strokeWidth="2"
           className="text-l1/14"
         />
         {pct > 0 && (
@@ -257,7 +257,7 @@ function QuotaHollowRing({
             r={SINGLE_RING_R}
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.1"
+            strokeWidth="2"
             strokeLinecap={full ? undefined : "round"}
             strokeDasharray={full ? undefined : SINGLE_RING_CIRC}
             strokeDashoffset={full ? undefined : dashOffset}
@@ -510,7 +510,7 @@ export function useRailQuotaItems(enabled = true): {
 /**
  * 侧栏底部用量展示（支持两种样式，在「设置 → 外观 → 侧栏用量圆环」或浮层顶栏一键切换）：
  * 1. multi（全部圆环 · 默认）：展开横排 / 图标态纵排展示各家 24px / 2px 绿黄红进度环 + 12px 原彩图标（无下方百分比文字，与横排设置等高）；
- * 2. single（极简单环 · 方案 A）：无论几家永远只留 1 颗 20px / 2.1px 纯净空心哨兵环（健康中性灰，偏紧亮黄，耗尽亮红），
+ * 2. single（极简单环 · 方案 A）：无论几家永远只留右侧 1 颗 16px / 2px 纯净空心哨兵环（视觉 15px 与齿轮等高；健康中性灰，偏紧亮黄，耗尽亮红），
  *    悬停/点击 1 家时直接弹 40 格详情卡，多家时弹「各家用量总览」浮层（告急置顶、点击任一行原地展开明细）。
  */
 export default function RailQuotaStrip({
@@ -772,8 +772,8 @@ export default function RailQuotaStrip({
               ? "flex shrink-0 items-center"
               : "flex items-center justify-end pb-1"
             : inline
-              ? "min-w-0 flex-1"
-              : "pb-1"
+              ? "flex min-w-0 flex-1 justify-end"
+              : "flex justify-end pb-1"
       }
     >
       {styleMode === "single" ? (
@@ -806,7 +806,7 @@ export default function RailQuotaStrip({
           className={
             collapsed
               ? "ccode-no-scrollbar flex max-h-[12.5rem] flex-col items-center gap-1 overflow-y-auto"
-              : "ccode-no-scrollbar flex items-center gap-0.5 overflow-x-auto"
+              : "ccode-no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto"
           }
         >
           {items.map((item) => (

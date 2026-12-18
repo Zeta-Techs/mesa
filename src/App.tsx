@@ -62,7 +62,7 @@ import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
 import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
-import RailQuotaStrip, { useRailQuotaItems, useRailQuotaStyle } from "./components/RailQuotaStrip";
+import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { formatQuitDialogPlan, type QuitHostJobSummaryDto } from "./host-jobs";
 import { SystemPermissionDialogHost, systemPermissionDialogOpen } from "./components/SystemPermissionDialog";
@@ -1598,7 +1598,6 @@ function App() {
   const railMenuRootRef = useRef<HTMLDivElement | null>(null);
   const railDockRef = useRef<HTMLDivElement | null>(null);
   const railQuotas = useRailQuotaItems();
-  const railQuotaStyle = useRailQuotaStyle();
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     getVersion().then(setAppVersion).catch(() => {});
@@ -3277,20 +3276,8 @@ function App() {
                       }`}
                     >
                       {railDockMerged ? (
-                        <div
-                          className={
-                            railQuotaStyle === "single"
-                              ? "flex items-center justify-between gap-2"
-                              : "flex items-center gap-1.5"
-                          }
-                        >
+                        <div className="flex items-center justify-between gap-2">
                           {launcherEl}
-                          {railQuotaStyle === "multi" && (
-                            <span
-                              aria-hidden="true"
-                              className="h-4 w-px shrink-0 bg-hairline/75"
-                            />
-                          )}
                           <RailQuotaStrip
                             collapsed={false}
                             inline

@@ -1532,7 +1532,7 @@ export default function SettingsPage({
 
         <Row
           label="侧栏用量圆环"
-          hint="全部圆环在底栏展示各家 24px 绿/黄/红进度环与原彩图标；极简单环只留右侧 1 颗 20px 空心哨兵环，悬停看各家总览"
+          hint="全部圆环在底栏右侧展示各家 24px 绿/黄/红进度环与原彩图标；极简单环只留右侧 1 颗 16px 空心哨兵环，悬停看各家总览"
         >
           <SegTabs
             variant="boxed"
