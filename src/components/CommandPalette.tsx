@@ -594,7 +594,12 @@ export default function CommandPalette({
                 title: p.label,
                 group: "页面",
                 hint: combo ? comboLabel(combo) : undefined,
-                keywords: [p.id, "页面", "page"],
+                keywords: [
+                  p.id,
+                  "页面",
+                  "page",
+                  ...(p.id === "skills" || p.id === "mcp" ? ["工具库", "tools"] : []),
+                ],
               },
               icon: icon(NAV_ICONS[p.id]),
               kbd: true,

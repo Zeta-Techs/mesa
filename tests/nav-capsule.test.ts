@@ -198,10 +198,11 @@ test("当前页标签是一枚带字的胶囊，不是一枚方图标", () => {
   assert.match(current[0], /padding:\s*0 9px/);
 });
 
-test("侧栏左下角设置菜单包含连接、技能、MCP 与用量（不漏掉用量页）", () => {
+test("侧栏左下角设置菜单将技能与 MCP 合并为单一「工具库」入口，并包含连接与用量（不漏掉用量页）", () => {
   const navSrc = readFileSync(new URL("../src/navigation.ts", import.meta.url), "utf8");
   const appSrc = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(navSrc, /export const RAIL_TOOL_ITEMS[\s\S]*NAV_BOTTOM\.filter\(/);
+  assert.match(navSrc, /\{\s*id:\s*"skills",\s*label:\s*"工具库",\s*Icon:\s*NAV_ICONS\.tools,\s*matchPages:\s*\["skills",\s*"mcp"\]/);
   assert.match(navSrc, /\{\s*id:\s*"stats",\s*label:\s*"用量"/);
   assert.match(appSrc, /const resourceItems = RAIL_TOOL_ITEMS;/);
 });
