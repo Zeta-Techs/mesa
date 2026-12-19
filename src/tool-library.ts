@@ -292,6 +292,7 @@ export interface SessionToolsClassification {
   callableSkills: SessionCallableSkillItem[];
   callableMcps: SessionCallableMcpItem[];
   pendingReloadItems: SessionPendingReloadToolItem[];
+  runtimeUnverifiedItems: SessionPendingReloadToolItem[];
   unavailableItems: SessionUnavailableToolItem[];
   unisolatableGlobalNotices: SessionIsolationNoticeItem[];
 }
@@ -334,6 +335,7 @@ export function classifySessionTools(
   const callableSkills: SessionCallableSkillItem[] = [];
   const callableMcps: SessionCallableMcpItem[] = [];
   const pendingReloadItems: SessionPendingReloadToolItem[] = [];
+  const runtimeUnverifiedItems: SessionPendingReloadToolItem[] = [];
   const unavailableItems: SessionUnavailableToolItem[] = [];
   const unisolatableGlobalNotices: SessionIsolationNoticeItem[] = [];
 
@@ -368,6 +370,11 @@ export function classifySessionTools(
       continue;
     }
 
+    if (input.sessionRunning && !loadedSkills) {
+      runtimeUnverifiedItems.push({ kind: "skill", id: skill.id, name: skill.name,
+        configLayerLabel: "Agent 技能目录", reason: "已配置，当前会话未返回加载回执" });
+      continue;
+    }
     if (input.sessionRunning && loadedSkills && !loadedSkills.has(skill.id)) {
       pendingReloadItems.push({
         kind: "skill",
@@ -468,6 +475,11 @@ export function classifySessionTools(
       });
     }
 
+    if (input.sessionRunning && !loadedMcps) {
+      runtimeUnverifiedItems.push({ kind: "mcp", id: mcp.id, name: mcp.name,
+        configLayerLabel: "用户级 CLI 配置", reason: "已配置，当前会话未返回加载回执" });
+      continue;
+    }
     if (input.sessionRunning && loadedMcps && !loadedMcps.has(mcp.id)) {
       pendingReloadItems.push({
         kind: "mcp",
@@ -493,27 +505,9 @@ export function classifySessionTools(
     callableSkills,
     callableMcps,
     pendingReloadItems,
+    runtimeUnverifiedItems,
     unavailableItems,
     unisolatableGlobalNotices,
-  };
-}
-
-/** 生成当前会话已加载工具快照；用于运行中会话检测后续新启用/刚修复的工具（确认重载后才转入可用）。 */
-export function buildLoadedToolSnapshot(
-  classification: SessionToolsClassification,
-  includePendingReload = false,
-): LoadedSessionToolSnapshot {
-  const skillIds = classification.callableSkills.map((s) => s.skill.id);
-  const mcpIds = classification.callableMcps.map((m) => m.mcp.id);
-  if (includePendingReload) {
-    for (const item of classification.pendingReloadItems) {
-      if (item.kind === "skill") skillIds.push(item.id);
-      else mcpIds.push(item.id);
-    }
-  }
-  return {
-    skillIds: [...new Set(skillIds)],
-    mcpIds: [...new Set(mcpIds)],
   };
 }
 

@@ -2,11 +2,9 @@ import { useEffect, useState } from "react";
 import type { McpServerDto, SkillDto } from "../types";
 import { shortenCommand } from "../mcp-display";
 import {
-  buildLoadedToolSnapshot,
   classifySessionTools,
   fetchSessionToolRawCatalog,
   openToolLibraryFromChat,
-  type LoadedSessionToolSnapshot,
   type SessionToolsClassification,
 } from "../tool-library";
 import {
@@ -15,8 +13,6 @@ import {
   summarizeBuiltinToolMenuState,
   type BuiltinToolMenuDisplayState,
 } from "../session-builtin-tools";
-
-const sessionLoadedToolMap = new Map<string, LoadedSessionToolSnapshot>();
 
 export interface InsertMenuLiveContext {
   agentId?: string | null;
@@ -35,7 +31,7 @@ export interface InsertMenuLiveContext {
 /**
  * 「插入技能 / MCP」菜单的条目（R18 · V18A / V18B）：
  * - 首先列出当前会话确实可用的技能与 MCP（显示配置层级、重载时机与检测新鲜度）；
- * - 其次区分展示「待重载后生效（提供确认已重新加载按钮）」与「缺项 / 仅项目推荐 / 已关闭」及修复直达；
+ * - 区分配置、会话加载未知、待重载与明确缺项，不以用户点击替代会话回执；
  * - 对目标 CLI 不支持会话级强制屏蔽的全局 MCP 诚实展示提示，绝不误示可用或已隔离；
  * - 即使没有任何可用工具，底部也始终保留「打开工具库管理 →」入口。
  */
@@ -49,7 +45,6 @@ export default function InsertMenuItems({
   onManageMcp,
   onManageSkills,
   onFixTool,
-  onConfirmReloaded,
 }: {
   skills: readonly SkillDto[];
   mcps: readonly McpServerDto[];
@@ -60,15 +55,10 @@ export default function InsertMenuItems({
   onManageMcp?: () => void;
   onManageSkills?: () => void;
   onFixTool?: (kind: "skill" | "mcp", name: string) => void;
-  onConfirmReloaded?: () => void;
 }) {
   const [liveClass, setLiveClass] = useState<SessionToolsClassification | null>(null);
   const [builtinMenu, setBuiltinMenu] = useState<BuiltinToolMenuDisplayState | null>(null);
   const [builtinPreviewMsg, setBuiltinPreviewMsg] = useState<string | null>(null);
-  const [reloadTick, setReloadTick] = useState(0);
-
-  const sessionKey =
-    liveContext?.draftKey || (liveContext?.agentId ? `agent:${liveContext.agentId}` : null);
 
   useEffect(() => {
     if (externalClassification || !liveContext?.agentId) return;
@@ -77,21 +67,16 @@ export default function InsertMenuItems({
     const running = Boolean(liveContext.running);
     void fetchSessionToolRawCatalog(liveContext.cwd).then((raw) => {
       if (stale) return;
-      const existingSnap = sessionKey ? sessionLoadedToolMap.get(sessionKey) ?? null : null;
       const firstPass = classifySessionTools({
         agentId,
         sessionRunning: running,
         isReadOnlySession: Boolean(liveContext.isReadOnly),
         skills: raw.skills,
         mcps: raw.mcps,
-        loadedAtSessionStart: running ? existingSnap : null,
         mcpDistStatus: raw.mcpDistStatus,
         mcpCmdPathStatus: raw.mcpCmdPathStatus,
         projectRecommendedSkills: raw.projectRecommendedSkills,
       });
-      if (sessionKey && (!existingSnap || !running)) {
-        sessionLoadedToolMap.set(sessionKey, buildLoadedToolSnapshot(firstPass));
-      }
       setLiveClass(firstPass);
       void inspectSessionBuiltinTools({
         projectRoot: liveContext.cwd,
@@ -113,8 +98,6 @@ export default function InsertMenuItems({
     liveContext?.cwd,
     liveContext?.running,
     liveContext?.isReadOnly,
-    sessionKey,
-    reloadTick,
   ]);
 
   const classification = externalClassification ?? liveClass;
@@ -148,23 +131,12 @@ export default function InsertMenuItems({
     onManageMcp ??
     (liveContext ? () => jumpWithReturn("mcp", "mcp") : undefined);
 
-  const effectiveOnConfirmReloaded =
-    onConfirmReloaded ??
-    (classification && sessionKey
-      ? () => {
-          sessionLoadedToolMap.set(
-            sessionKey,
-            buildLoadedToolSnapshot(classification, true),
-          );
-          setReloadTick((t) => t + 1);
-        }
-      : undefined);
   const callableSkills = classification
     ? classification.callableSkills
     : skills.map((skill) => ({
         skill,
         configLayerLabel: "Agent 技能目录",
-        reloadTimingLabel: "当前可用",
+        reloadTimingLabel: "已配置",
         copyStaleWarning: null,
       }));
   const callableMcps = classification
@@ -174,11 +146,12 @@ export default function InsertMenuItems({
         .map((mcp) => ({
           mcp,
           configLayerLabel: "用户级 CLI 配置",
-          reloadTimingLabel: "当前可用",
-          healthFreshness: "verified" as const,
+          reloadTimingLabel: "已配置",
+          healthFreshness: "unverified" as const,
           healthBadge: null,
         }));
   const pendingReload = classification?.pendingReloadItems ?? [];
+  const runtimeUnverified = classification?.runtimeUnverifiedItems ?? [];
   const unavailable = classification?.unavailableItems ?? [];
   const isolationNotices = classification?.unisolatableGlobalNotices ?? [];
 
@@ -194,7 +167,7 @@ export default function InsertMenuItems({
 
       {callableSkills.length > 0 && (
         <li className="px-2 pb-0.5 pt-1.5 text-micro text-l4">
-          当前可用技能（插入仅生成要求草稿，不代表已自动执行）
+          {liveContext?.running ? "当前可用技能" : "已配置的技能"}
         </li>
       )}
       {callableSkills.map(({ skill, configLayerLabel, copyStaleWarning }) => (
@@ -223,7 +196,7 @@ export default function InsertMenuItems({
             callableSkills.length > 0 ? "mt-1 border-t border-hairline" : ""
           }`}
         >
-          当前可用 MCP 服务
+          {liveContext?.running ? "当前可用 MCP 服务" : "已配置的 MCP 服务"}
         </li>
       )}
       {callableMcps.map(({ mcp, configLayerLabel, healthBadge }) => (
@@ -260,15 +233,6 @@ export default function InsertMenuItems({
             <span className="font-medium text-warn-text">
               待重新加载会话后生效（{pendingReload.length}）
             </span>
-            {effectiveOnConfirmReloaded && (
-              <button
-                type="button"
-                onClick={effectiveOnConfirmReloaded}
-                className="rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l1 hover:bg-hover"
-              >
-                确认重新加载
-              </button>
-            )}
           </div>
           {pendingReload.map((item) => (
             <p key={`${item.kind}:${item.id}`} className="text-l3">
@@ -307,6 +271,13 @@ export default function InsertMenuItems({
               )}
             </div>
           ))}
+        </li>
+      )}
+
+      {runtimeUnverified.length > 0 && (
+        <li data-unverified-session-tools="1" className="mt-1 space-y-1 border-t border-hairline px-2 py-1.5 text-micro text-l3">
+          <span className="block font-medium text-l2">当前会话加载未核实</span>
+          {runtimeUnverified.map((item) => <p key={`${item.kind}:${item.id}`}>{item.name} · {item.reason}</p>)}
         </li>
       )}
 

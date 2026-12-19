@@ -120,7 +120,7 @@ function makeMcp(
   } as unknown as McpServerDto;
 }
 
-test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工具库修好依赖后回原输入位置（文字/光标/附件不丢），运行中会话确认重新加载后才显示可用", async () => {
+test("R18 (V18A)：修好依赖回原输入位置并保留草稿，运行中会话凭加载回执显示可用", async () => {
   const nowMs = 1_760_000_000_000;
   let mcpEnabled = true;
   let missingPath = true;
@@ -153,11 +153,13 @@ test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工�
   lib.setToolFixReturnContext(null);
 
   // 1) 关闭总开关前 zotero-bridge 在可调用列表；关闭后（即使 apps["claude-code"] 仍为 true）立即退出可调用列表
+  const loadedAtSessionStart = { skillIds: [], mcpIds: ["mcp-zotero-bridge", "mcp-consensus-search"] };
   const beforeOff = lib.classifySessionTools({
     agentId: "claude-code",
     sessionRunning: true,
     skills: catalogSkills,
     mcps: getCatalogMcps(),
+    loadedAtSessionStart,
     nowMs,
   });
   assert.deepEqual(
@@ -171,6 +173,7 @@ test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工�
     sessionRunning: true,
     skills: catalogSkills,
     mcps: getCatalogMcps(),
+    loadedAtSessionStart,
     nowMs,
   });
   assert.deepEqual(
@@ -180,8 +183,7 @@ test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工�
   );
 
   // 2) JSDOM 端到端验证：聊天运行中会话 -> 发现 consensus-search 缺命令路径 -> 点「去修复」跳工具库 ->
-  //    保留输入框文字、光标选区与附件 -> 修好后点「返回刚才的对话」回到原处 -> 菜单列为「待重新加载会话后生效」 ->
-  //    点「确认重新加载」后才正式进入可调用列表
+  //    保留输入框文字、光标选区与附件 -> 修好后点「返回刚才的对话」回到原处 -> 无回执时仍显示未核实。
   mcpEnabled = true;
   missingPath = true;
 
@@ -260,10 +262,12 @@ test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工�
       await Promise.resolve();
     });
 
-    assert.ok(
+    assert.equal(
       container.querySelector('[data-callable-mcp="zotero-bridge"]'),
-      "正常启用的 zotero-bridge 显示在可调用列表",
+      null,
+      "配置正常但缺少会话回执时不能显示为当前可用",
     );
+    assert.match(container.querySelector('[data-unverified-session-tools="1"]')?.textContent ?? "", /zotero-bridge/);
     assert.equal(
       container.querySelector('[data-callable-mcp="consensus-search"]'),
       null,
@@ -353,30 +357,13 @@ test("R18 (V18A)：关闭服务立即移出可调用项；从输入框跳去工�
       null,
       "会话尚未重新加载前，刚修好的 MCP 不得提前显示为可用",
     );
-    const pendingBox = container.querySelector('[data-pending-reload-tools="1"]');
-    assert.ok(pendingBox, "应展示「待重新加载会话后生效」分组");
-    assert.match(pendingBox.textContent ?? "", /consensus-search/);
-
-    // 点击「确认重新加载」后，consensus-search 才正式进入当前可调用列表
-    const confirmReloadBtn = Array.from(pendingBox.querySelectorAll("button")).find((b) =>
+    const unknownBox = container.querySelector('[data-unverified-session-tools="1"]');
+    assert.ok(unknownBox, "应展示加载未核实分组");
+    assert.match(unknownBox.textContent ?? "", /consensus-search.*未返回加载回执/);
+    const confirmReloadBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       (b.textContent ?? "").includes("确认重新加载"),
     );
-    assert.ok(confirmReloadBtn, "应提供「确认重新加载」按钮");
-    await act(async () => {
-      confirmReloadBtn.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    assert.equal(
-      container.querySelector('[data-pending-reload-tools="1"]'),
-      null,
-      "确认重新加载后待重载提示清空",
-    );
-    assert.ok(
-      container.querySelector('[data-callable-mcp="consensus-search"]'),
-      "确认重新加载后 consensus-search 才显示在可调用项中",
-    );
+    assert.equal(confirmReloadBtn, undefined, "配置面板不可代替会话确认加载");
   } finally {
     await act(async () => {
       root.unmount();
