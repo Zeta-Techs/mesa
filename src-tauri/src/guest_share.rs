@@ -48,7 +48,7 @@ fn default_comment_status() -> String {
 }
 
 fn default_update_mode() -> String {
-    "pinned".to_string()
+    "live".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +57,14 @@ struct PinnedFileSnapshot {
     text: String,
     truncated: bool,
     sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestQaPreviewDto {
+    pub at: String,
+    pub question: String,
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +88,10 @@ struct GuestShareRecord {
     version_tag: Option<String>,
     #[serde(default)]
     pinned_snapshots: HashMap<String, PinnedFileSnapshot>,
+    #[serde(default)]
+    include_recent_qa: bool,
+    #[serde(default)]
+    pinned_qa: Vec<GuestQaPreviewDto>,
     #[serde(default)]
     comments: Vec<GuestCommentRecord>,
 }
@@ -107,6 +119,8 @@ pub struct GuestShareDto {
     pub scoped_files: Vec<String>,
     pub update_mode: String,
     pub version_tag: Option<String>,
+    pub include_recent_qa: bool,
+    pub fixed_snapshot_missing: bool,
     pub pending_comments: usize,
     pub comments: Vec<GuestCommentRecord>,
 }
@@ -126,7 +140,8 @@ pub struct GuestOutboundPreviewDto {
     pub scope_mode: String,
     pub update_mode: String,
     pub version_tag: Option<String>,
-    pub overview: serde_json::Value,
+    pub approval_digest: Option<String>,
+    pub recent_qa: Vec<GuestQaPreviewDto>,
     pub file_previews: Vec<GuestOutboundFilePreviewDto>,
 }
 
@@ -200,6 +215,8 @@ fn to_dto(rec: &GuestShareRecord) -> GuestShareDto {
         scoped_files: rec.scoped_files.clone(),
         update_mode: rec.update_mode.clone(),
         version_tag: rec.version_tag.clone(),
+        include_recent_qa: rec.include_recent_qa || (rec.update_mode == "live" && rec.scoped_files.is_empty()),
+        fixed_snapshot_missing: fixed_snapshot_missing(rec),
         pending_comments,
         comments: rec.comments.clone(),
     }
@@ -227,10 +244,11 @@ fn read_redacted_project_text(
         .map_err(|e| (403, e))?;
     let mut f = fs::File::open(&target).map_err(|_| (404, "文件不存在或无法读取".into()))?;
     let mut buf = Vec::new();
-    let _ = f
+    f
         .by_ref()
         .take((MAX_FILE_READ_BYTES + 1) as u64)
-        .read_to_end(&mut buf);
+        .read_to_end(&mut buf)
+        .map_err(|_| (404, "文件无法完整读取".to_string()))?;
     let truncated = buf.len() > MAX_FILE_READ_BYTES;
     if truncated {
         buf.truncate(MAX_FILE_READ_BYTES);
@@ -251,48 +269,57 @@ fn read_redacted_project_text(
     })
 }
 
+struct PreparedGuestScope {
+    files: Vec<String>,
+    update_mode: String,
+    snapshots: std::collections::BTreeMap<String, PinnedFileSnapshot>,
+    recent_qa: Vec<GuestQaPreviewDto>,
+    digest: String,
+}
+
 fn prepare_scoped_snapshots(
     project_path: &str,
+    project_name: &str,
     raw_scoped: &[String],
     raw_mode: Option<&str>,
-) -> Result<(Vec<String>, String, Option<String>, HashMap<String, PinnedFileSnapshot>), String> {
+    include_recent_qa: bool,
+) -> Result<PreparedGuestScope, String> {
     let update_mode = match raw_mode.unwrap_or("pinned") {
         "live" => "live".to_string(),
         _ => "pinned".to_string(),
     };
-    let mut scoped_files: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
     for item in raw_scoped {
         let clean = item.trim().replace('\\', "/");
         let clean = clean.strip_prefix("./").unwrap_or(&clean).to_string();
-        if clean.is_empty() || scoped_files.contains(&clean) {
+        if clean.is_empty() || files.contains(&clean) {
             continue;
         }
-        crate::mobile_workbench::resolve_safe_project_file(project_path, &clean)?;
-        scoped_files.push(clean);
+        files.push(clean);
     }
-    let mut snapshots = HashMap::new();
-    let mut combined_hash_input = String::new();
-    for rel in &scoped_files {
+    if files.is_empty() {
+        return Err("请先选中要分享的文本文件".into());
+    }
+    let mut snapshots = std::collections::BTreeMap::new();
+    for rel in &files {
         let snap = read_redacted_project_text(project_path, rel).map_err(|(_, msg)| msg)?;
-        combined_hash_input.push_str(rel);
-        combined_hash_input.push(':');
-        combined_hash_input.push_str(&snap.sha256);
-        combined_hash_input.push('\n');
-        if update_mode == "pinned" {
-            snapshots.insert(rel.clone(), snap);
-        }
+        snapshots.insert(rel.clone(), snap);
     }
-    let version_tag = if !combined_hash_input.is_empty() {
-        Some(
-            crate::mobile_workbench::sha256_hex(&combined_hash_input)
-                .chars()
-                .take(12)
-                .collect(),
-        )
+    let recent_qa = if include_recent_qa {
+        recent_qa_for_project(project_path)
     } else {
-        None
+        Vec::new()
     };
-    Ok((scoped_files, update_mode, version_tag, snapshots))
+    let serialized = serde_json::to_string(&(
+        project_path, project_name, &update_mode, &files, &snapshots, include_recent_qa, &recent_qa,
+    )).map_err(|e| e.to_string())?;
+    let digest = crate::mobile_workbench::sha256_hex(&serialized);
+    Ok(PreparedGuestScope { files, update_mode, snapshots, recent_qa, digest })
+}
+
+fn fixed_snapshot_missing(rec: &GuestShareRecord) -> bool {
+    rec.update_mode == "pinned" && (rec.scoped_files.is_empty()
+        || rec.scoped_files.iter().any(|path| !rec.pinned_snapshots.contains_key(path)))
 }
 
 fn find_valid_share_by_token(token: &str) -> Result<GuestShareRecord, (u16, String)> {
@@ -311,6 +338,9 @@ fn find_valid_share_by_token(token: &str) -> Result<GuestShareRecord, (u16, Stri
     };
     if is_expired_at(&rec.expires_at, chrono::Utc::now()) {
         return Err((410, "该只读围观链接已过期，请联系作者重新生成".into()));
+    }
+    if fixed_snapshot_missing(&rec) {
+        return Err((410, "固定版本的快照缺失，请联系项目作者重新分享".into()));
     }
     if crate::mobile_workbench::verify_registered_project(&rec.project_path).is_err() {
         return Err((404, "对应项目已从 Mesa 移除，链接已自动失效".into()));
@@ -353,6 +383,9 @@ fn step_status_meta(state: &str, saved: bool) -> (&'static str, &'static str) {
 fn render_share_overview_for_record(
     rec: &GuestShareRecord,
 ) -> Result<serde_json::Value, (u16, String)> {
+    if fixed_snapshot_missing(rec) {
+        return Err((410, "固定版本的快照缺失，请联系项目作者重新分享".into()));
+    }
     let is_scoped = !rec.scoped_files.is_empty();
     if is_scoped {
         let mode_label = if rec.update_mode == "live" {
@@ -365,6 +398,13 @@ fn render_share_overview_for_record(
             rec.scoped_files.len(),
             mode_label
         );
+        let recent_qa = if !rec.include_recent_qa {
+            Vec::new()
+        } else if rec.update_mode == "pinned" {
+            rec.pinned_qa.clone()
+        } else {
+            recent_qa_for_project(&rec.project_path)
+        };
         return Ok(serde_json::json!({
             "ok": true,
             "label": rec.label,
@@ -376,7 +416,7 @@ fn render_share_overview_for_record(
             "summary": summary_text,
             "steps": [],
             "files": rec.scoped_files,
-            "recentQa": [],
+            "recentQa": recent_qa,
             "allowComments": rec.allow_comments,
             "comments": rec.comments,
         }));
@@ -409,24 +449,6 @@ fn render_share_overview_for_record(
 
     let files = list_safe_shareable_files(&rec.project_path);
 
-    let recent_qa: Vec<serde_json::Value> =
-        crate::project_assistant::assistant_log_read_sync(&rec.project_path)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|t| !t.question.trim().is_empty() && !t.answer.trim().is_empty())
-            .rev()
-            .take(8)
-            .map(|t| {
-                let ans = crate::sessions::redact_sensitive_text(&t.answer);
-                let clipped_ans: String = ans.chars().take(600).collect();
-                serde_json::json!({
-                    "at": t.at,
-                    "question": crate::sessions::redact_sensitive_text(&t.question),
-                    "answer": clipped_ans,
-                })
-            })
-            .collect();
-
     let summary_text = {
         let mut parts = Vec::new();
         if let Some(topic) = ov.topic.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -449,31 +471,49 @@ fn render_share_overview_for_record(
         "summary": summary_text,
         "steps": steps,
         "files": files,
-        "recentQa": recent_qa,
+        "recentQa": recent_qa_for_project(&rec.project_path),
         "allowComments": rec.allow_comments,
         "comments": rec.comments,
     }))
+}
+
+fn recent_qa_for_project(project_path: &str) -> Vec<GuestQaPreviewDto> {
+    crate::project_assistant::assistant_log_read_sync(project_path)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|turn| !turn.question.trim().is_empty() && !turn.answer.trim().is_empty())
+        .rev()
+        .take(8)
+        .map(|turn| GuestQaPreviewDto {
+            at: turn.at,
+            question: crate::sessions::redact_sensitive_text(&turn.question),
+            answer: crate::sessions::redact_sensitive_text(&turn.answer).chars().take(600).collect(),
+        })
+        .collect()
 }
 
 fn render_share_file_for_record(
     rec: &GuestShareRecord,
     rel_path: &str,
 ) -> Result<serde_json::Value, (u16, String)> {
+    if fixed_snapshot_missing(rec) {
+        return Err((410, "固定版本的快照缺失，请联系项目作者重新分享".into()));
+    }
     let clean = rel_path.trim().replace('\\', "/");
     let clean = clean.strip_prefix("./").unwrap_or(&clean);
     if !rec.scoped_files.is_empty() && !rec.scoped_files.iter().any(|p| p == clean) {
         return Err((403, "该文件不在作者授权分享范围内".into()));
     }
     if rec.update_mode == "pinned" {
-        if let Some(snap) = rec.pinned_snapshots.get(clean) {
-            return Ok(serde_json::json!({
-                "ok": true,
-                "path": clean,
-                "text": snap.text,
-                "truncated": snap.truncated,
-                "versionTag": rec.version_tag,
-            }));
-        }
+        let snap = rec.pinned_snapshots.get(clean)
+            .ok_or((410, "固定版本的文件快照缺失".to_string()))?;
+        return Ok(serde_json::json!({
+            "ok": true,
+            "path": clean,
+            "text": snap.text,
+            "truncated": snap.truncated,
+            "versionTag": rec.version_tag,
+        }));
     }
     let snap = read_redacted_project_text(&rec.project_path, clean)?;
     Ok(serde_json::json!({
@@ -610,6 +650,7 @@ pub async fn guest_share_preview_outbound(
     project_path: String,
     scoped_files: Option<Vec<String>>,
     update_mode: Option<String>,
+    include_recent_qa: Option<bool>,
 ) -> Result<GuestOutboundPreviewDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let proj = crate::mobile_workbench::verify_registered_project(&project_path)?;
@@ -618,6 +659,7 @@ pub async fn guest_share_preview_outbound(
             &proj.name,
             scoped_files.as_deref().unwrap_or(&[]),
             update_mode.as_deref(),
+            include_recent_qa.unwrap_or(false),
         )
     })
     .await
@@ -629,60 +671,33 @@ pub(crate) fn preview_outbound_for_project(
     project_name: &str,
     raw_scoped: &[String],
     raw_mode: Option<&str>,
+    include_recent_qa: bool,
 ) -> Result<GuestOutboundPreviewDto, String> {
     let available_files = list_safe_shareable_files(project_path);
-    let (scoped_files, update_mode, version_tag, pinned_snapshots) =
-        prepare_scoped_snapshots(project_path, raw_scoped, raw_mode)?;
-    let scope_mode = if scoped_files.is_empty() {
-        "project".to_string()
-    } else {
-        "scoped".to_string()
-    };
-    let transient = GuestShareRecord {
-        id: "preview".into(),
-        label: format!("{project_name} 只读预览"),
-        project_path: project_path.to_string(),
-        project_name: project_name.to_string(),
-        token_hash: String::new(),
-        created_at: chrono::Local::now().to_rfc3339(),
-        expires_at: (chrono::Local::now() + chrono::Duration::hours(72)).to_rfc3339(),
-        allow_comments: true,
-        scoped_files: scoped_files.clone(),
-        update_mode: update_mode.clone(),
-        version_tag: version_tag.clone(),
-        pinned_snapshots,
-        comments: Vec::new(),
-    };
-    let overview = render_share_overview_for_record(&transient).map_err(|(_, msg)| msg)?;
-    let preview_targets: Vec<String> = if !scoped_files.is_empty() {
-        scoped_files
-    } else {
-        available_files.iter().take(2).cloned().collect()
-    };
-    let mut file_previews = Vec::new();
-    for rel in preview_targets {
-        if let Ok(val) = render_share_file_for_record(&transient, &rel) {
-            file_previews.push(GuestOutboundFilePreviewDto {
-                path: rel,
-                text: val
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                truncated: val
-                    .get("truncated")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            });
-        }
+    if raw_scoped.is_empty() {
+        return Ok(GuestOutboundPreviewDto {
+            available_files,
+            scope_mode: "unselected".into(),
+            update_mode: if raw_mode == Some("live") { "live" } else { "pinned" }.into(),
+            version_tag: None,
+            approval_digest: None,
+            recent_qa: Vec::new(),
+            file_previews: Vec::new(),
+        });
     }
+    let prepared = prepare_scoped_snapshots(project_path, project_name, raw_scoped, raw_mode, include_recent_qa)?;
     Ok(GuestOutboundPreviewDto {
         available_files,
-        scope_mode,
-        update_mode,
-        version_tag,
-        overview,
-        file_previews,
+        scope_mode: "scoped".into(),
+        update_mode: prepared.update_mode,
+        version_tag: Some(prepared.digest[..12].to_string()),
+        approval_digest: Some(prepared.digest),
+        recent_qa: prepared.recent_qa,
+        file_previews: prepared.snapshots.into_iter().map(|(path, snapshot)| GuestOutboundFilePreviewDto {
+            path,
+            text: snapshot.text,
+            truncated: snapshot.truncated,
+        }).collect(),
     })
 }
 
@@ -695,15 +710,24 @@ pub async fn guest_share_create(
     allow_comments: Option<bool>,
     scoped_files: Option<Vec<String>>,
     update_mode: Option<String>,
+    include_recent_qa: Option<bool>,
+    expected_approval_digest: String,
 ) -> Result<GuestShareCreatedDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let proj = crate::mobile_workbench::verify_registered_project(&project_path)?;
         let ttl = clamp_ttl_hours(ttl_hours.unwrap_or(72));
-        let (clean_scoped, clean_mode, version_tag, pinned_snapshots) = prepare_scoped_snapshots(
+        let include_recent_qa = include_recent_qa.unwrap_or(false);
+        let prepared = prepare_scoped_snapshots(
             &proj.path,
+            &proj.name,
             scoped_files.as_deref().unwrap_or(&[]),
             update_mode.as_deref(),
+            include_recent_qa,
         )?;
+        if expected_approval_digest != prepared.digest {
+            return Err("分享内容在预览后发生变化，请重新预览并确认".into());
+        }
+        let is_pinned = prepared.update_mode == "pinned";
         let clean_label: String = label
             .trim()
             .chars()
@@ -728,10 +752,12 @@ pub async fn guest_share_create(
             created_at: now_local.to_rfc3339(),
             expires_at: expires.to_rfc3339(),
             allow_comments: allow_comments.unwrap_or(true),
-            scoped_files: clean_scoped,
-            update_mode: clean_mode,
-            version_tag,
-            pinned_snapshots,
+            scoped_files: prepared.files,
+            update_mode: prepared.update_mode,
+            version_tag: is_pinned.then(|| prepared.digest[..12].to_string()),
+            pinned_snapshots: if is_pinned { prepared.snapshots.into_iter().collect() } else { HashMap::new() },
+            include_recent_qa,
+            pinned_qa: if is_pinned { prepared.recent_qa } else { Vec::new() },
             comments: Vec::new(),
         };
 
@@ -861,7 +887,18 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("notes/private.md"), "未获准私密草稿笔记").unwrap();
+        fs::write(root.join("notes/second.md"), "未获准第二份草稿").unwrap();
         let proj_path = root.to_string_lossy().into_owned();
+        let assistant_dir = crate::project_assistant::project_dir(&proj_path).unwrap();
+        fs::create_dir_all(&assistant_dir).unwrap();
+        let assistant_log = assistant_dir.join("assistant.jsonl");
+        let qa_v1 = serde_json::json!({ "at": "2026-12-19T01:00:00Z", "question": "已审问句", "answer": "已审答复" });
+        fs::write(&assistant_log, format!("{qa_v1}\n")).unwrap();
+        let unselected = preview_outbound_for_project(&proj_path, "电催化综述", &[], Some("pinned"), true).unwrap();
+        assert_eq!(unselected.scope_mode, "unselected");
+        assert!(unselected.approval_digest.is_none());
+        assert!(unselected.file_previews.is_empty() && unselected.recent_qa.is_empty());
+        assert!(prepare_scoped_snapshots(&proj_path, "电催化综述", &[], Some("pinned"), false).is_err());
 
         // 1) 选择单份可分享文本：出站预览与对方真实所见逐字一致，密钥已脱敏，未选文件 403 拒读
         let preview = preview_outbound_for_project(
@@ -869,6 +906,7 @@ mod tests {
             "电催化综述",
             &["manuscript/sec2.md".into()],
             Some("pinned"),
+            false,
         )
         .unwrap();
         assert_eq!(preview.scope_mode, "scoped");
@@ -876,12 +914,15 @@ mod tests {
         assert_eq!(preview.file_previews.len(), 1);
         assert!(!preview.file_previews[0].text.contains("sk-ant-api03"));
 
-        let (scoped, mode, ver, snaps) = prepare_scoped_snapshots(
+        let prepared = prepare_scoped_snapshots(
             &proj_path,
+            "电催化综述",
             &["manuscript/sec2.md".into()],
             Some("pinned"),
+            false,
         )
         .unwrap();
+        assert_eq!(preview.approval_digest.as_deref(), Some(prepared.digest.as_str()));
         let mut rec = GuestShareRecord {
             id: "sh-1".into(),
             label: "给张老师看第二节".into(),
@@ -891,10 +932,12 @@ mod tests {
             created_at: chrono::Utc::now().to_rfc3339(),
             expires_at: (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339(),
             allow_comments: true,
-            scoped_files: scoped,
-            update_mode: mode,
-            version_tag: ver,
-            pinned_snapshots: snaps,
+            scoped_files: prepared.files,
+            update_mode: prepared.update_mode,
+            version_tag: Some(prepared.digest[..12].to_string()),
+            pinned_snapshots: prepared.snapshots.into_iter().collect(),
+            include_recent_qa: false,
+            pinned_qa: Vec::new(),
             comments: Vec::new(),
         };
 
@@ -914,10 +957,33 @@ mod tests {
         );
 
         // 2) 默认固定版本（pinned）下作者后续修改原稿，不会在未重新分享前泄露新草稿
+        let with_qa = prepare_scoped_snapshots(&proj_path, "电催化综述", &rec.scoped_files, Some("pinned"), true).unwrap();
+        let qa_v2 = serde_json::json!({ "at": "2026-12-19T02:00:00Z", "question": "新问句", "answer": "未分享的新回复" });
+        fs::write(&assistant_log, format!("{qa_v1}\n{qa_v2}\n")).unwrap();
         fs::write(root.join("manuscript/sec2.md"), "# 第二节（作者未定稿新草稿）").unwrap();
+        fs::write(root.join("manuscript/new.md"), "新文件").unwrap();
         let still_pinned = render_share_file_for_record(&rec, "manuscript/sec2.md").unwrap();
         assert!(still_pinned["text"].as_str().unwrap().contains("28 mV"));
         assert!(!still_pinned["text"].as_str().unwrap().contains("未定稿新草稿"));
+        assert_eq!(render_share_overview_for_record(&rec).unwrap()["recentQa"], serde_json::json!([]));
+        let changed = prepare_scoped_snapshots(&proj_path, "电催化综述", &rec.scoped_files, Some("pinned"), true).unwrap();
+        assert_ne!(with_qa.digest, changed.digest);
+        let mut link_with_qa = rec.clone();
+        link_with_qa.include_recent_qa = true;
+        link_with_qa.pinned_qa = with_qa.recent_qa;
+        assert_eq!(render_share_overview_for_record(&link_with_qa).unwrap()["recentQa"], serde_json::json!([qa_v1]));
+        link_with_qa.update_mode = "live".into();
+        assert!(render_share_file_for_record(&link_with_qa, "manuscript/sec2.md").unwrap()["text"]
+            .as_str().unwrap().contains("未定稿新草稿"));
+        assert_eq!(render_share_file_for_record(&link_with_qa, "manuscript/new.md").unwrap_err().0, 403);
+        assert_eq!(render_share_overview_for_record(&link_with_qa).unwrap()["recentQa"][0], qa_v2);
+        let mut missing = rec.clone();
+        missing.pinned_snapshots.clear();
+        assert_eq!(render_share_overview_for_record(&missing).unwrap_err().0, 410);
+        assert_eq!(render_share_file_for_record(&missing, "manuscript/sec2.md").unwrap_err().0, 410);
+        missing.scoped_files.clear();
+        assert_eq!(render_share_overview_for_record(&missing).unwrap_err().0, 410);
+        assert_eq!(render_share_file_for_record(&missing, "manuscript/sec2.md").unwrap_err().0, 410);
 
         // 3) 过期或撤销后均不可再读（V37B）
         let now = chrono::Utc::now();
@@ -928,5 +994,6 @@ mod tests {
         assert!(store.shares.is_empty());
 
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&assistant_dir);
     }
 }

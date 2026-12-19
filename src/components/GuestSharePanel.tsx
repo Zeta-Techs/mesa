@@ -44,12 +44,17 @@ export default function GuestSharePanel({
   const [creating, setCreating] = useState(false);
   const [fresh, setFresh] = useState<GuestShareCreatedDto | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [scopedFile, setScopedFile] = useState<string>("");
+  const [scopedFiles, setScopedFiles] = useState<string[]>([]);
   const [updateMode, setUpdateMode] = useState<"pinned" | "live">("pinned");
-  const [outboundPreview, setOutboundPreview] = useState<GuestOutboundPreviewDto | null>(null);
+  const [includeRecentQa, setIncludeRecentQa] = useState(false);
+  const [preview, setPreview] = useState<{ key: string; projectPath: string; data: GuestOutboundPreviewDto } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [selectedCommentIds, setSelectedCommentIds] = useState<Record<string, boolean>>({});
   const [showBoundaries, setShowBoundaries] = useState(false);
+  const previewKey = JSON.stringify([projectPath, scopedFiles, updateMode, includeRecentQa, previewRevision]);
+  const outboundPreview = preview?.key === previewKey ? preview.data : null;
+  const availableFiles = preview?.projectPath === projectPath ? preview.data.availableFiles : [];
 
   useEffect(() => {
     void invoke<ProjectDto[]>("list_projects")
@@ -76,28 +81,24 @@ export default function GuestSharePanel({
     });
   }, []);
 
-  async function handlePreviewOutbound(nextFile = scopedFile, nextMode = updateMode) {
-    if (!projectPath || previewBusy) return;
+  useEffect(() => {
+    if (!projectPath) return;
+    let cancelled = false;
     setPreviewBusy(true);
-    try {
-      const dto = await invoke<GuestOutboundPreviewDto>("guest_share_preview_outbound", {
-        projectPath,
-        scopedFiles: nextFile ? [nextFile] : [],
-        updateMode: nextMode,
-      });
-      setOutboundPreview(dto);
-    } catch (err) {
-      toast(String(err), "error");
-    } finally {
-      setPreviewBusy(false);
-    }
-  }
+    void invoke<GuestOutboundPreviewDto>("guest_share_preview_outbound", {
+      projectPath, scopedFiles, updateMode, includeRecentQa,
+    }).then((data) => {
+      if (!cancelled) setPreview({ key: previewKey, projectPath, data });
+    }).catch((err) => {
+      if (!cancelled) toast(String(err), "error");
+    }).finally(() => {
+      if (!cancelled) setPreviewBusy(false);
+    });
+    return () => { cancelled = true; };
+  }, [projectPath, scopedFiles, updateMode, includeRecentQa, previewKey]);
 
   async function handleCreate() {
-    if (!projectPath) {
-      toast("请先在 Mesa 里新建或添加一个项目", "info");
-      return;
-    }
+    if (!outboundPreview?.approvalDigest || previewBusy || creating) return;
     setCreating(true);
     try {
       const created = await invoke<GuestShareCreatedDto>("guest_share_create", {
@@ -105,8 +106,10 @@ export default function GuestSharePanel({
         label: label.trim(),
         ttlHours,
         allowComments,
-        scopedFiles: scopedFile ? [scopedFile] : [],
+        scopedFiles,
         updateMode,
+        includeRecentQa,
+        expectedApprovalDigest: outboundPreview.approvalDigest,
       });
       setFresh(created);
       setLabel("");
@@ -119,6 +122,7 @@ export default function GuestSharePanel({
       );
     } catch (err) {
       toast(String(err), "error");
+      setPreviewRevision((rev) => rev + 1);
     } finally {
       setCreating(false);
     }
@@ -200,7 +204,7 @@ export default function GuestSharePanel({
     toast(`已将所选 ${res.includedIds.length} 条批注带回主对话草稿（未自动发送）`, "success");
   }
 
-  const activeCount = shares.filter((s) => !s.expired).length;
+  const activeCount = shares.filter((s) => !s.expired && !s.fixedSnapshotMissing).length;
   const totalPendingComments = shares.reduce((sum, s) => sum + s.pendingComments, 0);
 
   return (
@@ -217,8 +221,7 @@ export default function GuestSharePanel({
             )}
           </div>
           <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-l3">
-            复用上方本地加密通道（零云端中转），为单个项目生成带有效期的只读分享链接：对方免配对即可查看脱敏进度与文档，
-            留下的批注只会进下方待审队列、由你确认后再发给 AI，随时可一键撤销。
+            为选中的项目文件生成带有效期的只读链接。对方可查看脱敏文本，留下的批注由你确认后再发给 AI。你可以随时撤销链接。
             <button
               type="button"
               onClick={() => setShowBoundaries((v) => !v)}
@@ -256,7 +259,11 @@ export default function GuestSharePanel({
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <MenuSelect
           value={projectPath}
-          onChange={setProjectPath}
+          onChange={(next) => {
+            setProjectPath(next);
+            setScopedFiles([]);
+            setIncludeRecentQa(false);
+          }}
           aria-label="选择要围观的项目"
           placeholder="暂无已注册项目"
           className="w-52 max-w-full"
@@ -292,11 +299,7 @@ export default function GuestSharePanel({
 
         <MenuSelect
           value={updateMode}
-          onChange={(v) => {
-            const m = v === "live" ? "live" : "pinned";
-            setUpdateMode(m);
-            if (outboundPreview) void handlePreviewOutbound(scopedFile, m);
-          }}
+          onChange={(v) => setUpdateMode(v === "live" ? "live" : "pinned")}
           aria-label="分享版本模式"
           className="w-32"
           options={[
@@ -305,67 +308,66 @@ export default function GuestSharePanel({
           ]}
         />
 
-        <button
-          type="button"
-          disabled={previewBusy || !projectPath}
-          onClick={() => void handlePreviewOutbound()}
-          className={paneOutlineButtonClass}
-        >
-          <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
-          {previewBusy ? "预览中…" : "预览对方所见"}
-        </button>
-
-        <button
-          type="button"
-          disabled={creating || !projectPath}
-          onClick={() => void handleCreate()}
-          className={`${paneOutlineButtonClass} ml-auto`}
-        >
-          <Link2 size={12} strokeWidth={1.8} aria-hidden="true" />
-          {creating ? "生成中…" : "生成只读链接"}
-        </button>
+        <Checkbox
+          checked={includeRecentQa}
+          onChange={setIncludeRecentQa}
+          label={<span className="text-xs text-l2">包含近期助手问答{updateMode === "live" ? "（持续更新）" : ""}</span>}
+        />
       </div>
 
-      {outboundPreview && (
+      <div className="mt-2 rounded-lg border border-hairline p-2.5">
+        <div className="font-medium text-l1 text-xs">选择可分享文件</div>
+        <div className="mt-1.5 max-h-32 space-y-1 overflow-auto">
+          {availableFiles.map((file) => (
+            <Checkbox key={file} checked={scopedFiles.includes(file)} onChange={(checked) => {
+              setScopedFiles((files) => checked ? [...files, file] : files.filter((path) => path !== file));
+            }} label={<span className="break-all font-mono text-micro text-l2">{file}</span>} />
+          ))}
+          {!availableFiles.length && <div className="text-micro text-l3">{previewBusy ? "正在读取项目文件…" : "暂无可分享的项目文本"}</div>}
+        </div>
+      </div>
+
+      {outboundPreview?.approvalDigest && (
         <div className="mt-2.5 rounded-lg border border-hairline bg-canvas/70 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-l1">
-              真实出站预览（{outboundPreview.scopeMode === "scoped" ? `仅限所选文本 · ${outboundPreview.updateMode === "live" ? "持续更新" : "固定版本"}` : "整项目安全文本白名单"}
-              {outboundPreview.versionTag ? ` · 版本 ${outboundPreview.versionTag}` : ""}）
+              对方所见（{updateMode === "live" ? "持续更新" : `固定版本 ${outboundPreview.versionTag}`}）
             </span>
-            <div className="flex items-center gap-2">
-              <MenuSelect
-                value={scopedFile}
-                onChange={(v) => {
-                  setScopedFile(v);
-                  void handlePreviewOutbound(v, updateMode);
-                }}
-                aria-label="选择可分享文本范围"
-                className="w-56 max-w-full"
-                options={[
-                  { value: "", label: "整项目白名单文本" },
-                  ...outboundPreview.availableFiles.map((f) => ({ value: f, label: `仅分享：${f}` })),
-                ]}
-              />
-              <button
-                type="button"
-                className="text-micro text-l4 hover:text-l1"
-                onClick={() => setOutboundPreview(null)}
-              >
-                收起预览
-              </button>
-            </div>
           </div>
           {outboundPreview.filePreviews.map((fp) => (
             <div key={fp.path} className="mt-2 rounded border border-hairline bg-surface/60 p-2">
-              <div className="font-mono text-micro text-l3">{fp.path}（对方实际可见脱敏全文）</div>
+              <div className="font-mono text-micro text-l3">{fp.path}{fp.truncated ? "（已截取）" : ""}</div>
               <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-micro text-l2">
                 {fp.text}
               </pre>
             </div>
           ))}
+          {includeRecentQa && (
+            <div className="mt-2 space-y-1 text-l2">
+              <div className="font-medium text-l1">助手问答（{outboundPreview.recentQa.length} 条）</div>
+              {outboundPreview.recentQa.map((qa, index) => (
+                <div key={`${qa.at}-${index}`} className="rounded border border-hairline p-2 whitespace-pre-wrap break-words">
+                  <div className="font-medium">{qa.question}</div>
+                  <div>{qa.answer}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
+
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" disabled={previewBusy || creating || !projectPath}
+          onClick={() => setPreviewRevision((rev) => rev + 1)} className={paneOutlineButtonClass}>
+          <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
+          {previewBusy ? "预览中…" : "刷新预览"}
+        </button>
+        <button type="button" disabled={creating || previewBusy || !outboundPreview?.approvalDigest}
+          onClick={() => void handleCreate()} className={paneOutlineButtonClass}>
+          <Link2 size={12} strokeWidth={1.8} aria-hidden="true" />
+          {creating ? "生成中…" : "生成只读链接"}
+        </button>
+      </div>
 
       {/* 刚生成的完整链接一次性展示卡（刷新后不重显明文令牌） */}
       {fresh && (
@@ -439,6 +441,14 @@ export default function GuestSharePanel({
                     <Trash2 size={11} strokeWidth={1.8} aria-hidden="true" />
                     撤销
                   </button>
+                </div>
+
+                <div className="mt-1 break-all text-micro text-l3">
+                  {share.fixedSnapshotMissing
+                    ? "固定版快照缺失，链接已停止访问"
+                    : share.scopedFiles?.length
+                      ? `${share.updateMode === "live" ? "持续更新" : "固定版本"} · ${share.scopedFiles.join("、")}${share.includeRecentQa ? " · 含近期助手问答" : ""}`
+                      : "旧版持续更新 · 整个项目概况、白名单文本及近期助手问答"}
                 </div>
 
                 {expanded && share.comments.length > 0 && (

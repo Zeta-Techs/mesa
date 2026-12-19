@@ -20,6 +20,8 @@ export interface GuestShareDto {
   scopedFiles?: string[];
   updateMode?: "pinned" | "live" | string;
   versionTag?: string | null;
+  includeRecentQa?: boolean;
+  fixedSnapshotMissing?: boolean;
   pendingComments: number;
   comments: GuestCommentDto[];
 }
@@ -35,7 +37,8 @@ export interface GuestOutboundPreviewDto {
   scopeMode: "scoped" | "project" | string;
   updateMode: "pinned" | "live" | string;
   versionTag: string | null;
-  overview: Record<string, unknown>;
+  approvalDigest: string | null;
+  recentQa: { at: string; question: string; answer: string }[];
   filePreviews: GuestOutboundFilePreviewDto[];
 }
 
