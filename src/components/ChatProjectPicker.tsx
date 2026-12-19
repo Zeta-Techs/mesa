@@ -145,14 +145,14 @@ export default function ChatProjectPicker({
   const fixedIcon = (f: PickerFixedRow) => (f.kind === "scratch" ? MessageCircle : House);
 
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className="relative min-w-8 max-w-[14rem]">
       <button
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         title={`${cwd === "~" && homeDir ? homeDir : cwd}\n点击换项目或文件夹`}
-        className={`flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-md px-1.5 text-micro transition-colors hover:bg-hover hover:text-l1 ${
+        className={`flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-micro transition-colors hover:bg-hover hover:text-l1 ${
           open ? "bg-hover text-l1" : "text-l3"
         }`}
       >

@@ -315,7 +315,7 @@ export default function ChatBranchPicker({
     : "点击选择分支或工作树";
 
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className="relative min-w-9 max-w-[11.5rem]">
       <button
         type="button"
         data-branch-picker-trigger
@@ -323,7 +323,7 @@ export default function ChatBranchPicker({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         title={triggerTitle}
-        className={`flex h-6 min-w-0 max-w-[11.5rem] items-center gap-1 rounded-md px-1.5 text-micro transition-colors hover:bg-hover hover:text-l1 ${
+        className={`flex h-6 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-micro transition-colors hover:bg-hover hover:text-l1 ${
           open ? "bg-hover text-l1" : model.inLinkedWorktree ? "text-l1" : "text-l3"
         }`}
       >

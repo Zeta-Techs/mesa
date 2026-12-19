@@ -4968,7 +4968,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 <>
                   <span
                     data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-                    className="max-w-[10rem] shrink-0 truncate text-sm text-l3"
+                    className="min-w-0 max-w-[10rem] truncate text-sm text-l3"
                     title={resolvedProjectName!}
                   >
                     {resolvedProjectName}
