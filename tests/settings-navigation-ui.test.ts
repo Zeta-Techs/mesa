@@ -15,7 +15,7 @@ const bundle = await build({
   },
   bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
   // 设置页「应用图标」预览图：内联成 data URL，打包不依赖 Vite 资源管线
-  loader: { ".png": "dataurl" },
+  loader: { ".png": "dataurl", ".svg": "text" },
   external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
   plugins: [{ name: "settings-host", setup(b) {
     const stubs: Record<string, string> = {
