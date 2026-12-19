@@ -18,11 +18,14 @@ export interface ReviewEntryTask {
   name: string;
   stepName?: string;
   stage?: ReviewStage;
+  workspaceFiles?: Readonly<Record<string, string>>;
 }
 
 export interface ReviewEntryInventory {
   files: readonly string[];
   activeTasks: readonly ReviewEntryTask[];
+  acceptedFiles?: readonly string[];
+  selectedTask?: ReviewEntryTask | null;
 }
 
 type ReviewEntryContext = ReviewEntryInventory & ({
@@ -55,10 +58,14 @@ export function projectReviewParagraphPath(path: string, root: string, isWindows
   return pathWithin(path, root, isWindows) && isReviewParagraphPath(relative) ? relative : null;
 }
 
+const OUTLINE = /^(?:manuscript\/)?outline\.md$/i;
+const FINAL_MANUSCRIPT = /^manuscript\/(?:review-final|paper-final|thesis-final)\.(?:md|qmd|tex)$/i;
+const DRAFT_MANUSCRIPT = /^manuscript\/(?:[^/]+\/)*[^/]+\.(?:md|qmd|tex|txt)$/i;
+
 function inferStage(files: readonly string[]): ReviewStage {
-  if (files.some((file) => /^(manuscript\/)?outline\.md$/i.test(file))) return "outline";
-  if (files.some((file) => /^manuscript\/(?:review-final|paper-final|thesis-final)\.md$/i.test(file))) return "final";
-  if (files.some(isReviewParagraphPath)) return "draft";
+  if (files.some((file) => FINAL_MANUSCRIPT.test(file))) return "final";
+  if (files.some((file) => DRAFT_MANUSCRIPT.test(file) && !OUTLINE.test(file))) return "draft";
+  if (files.some((file) => OUTLINE.test(file))) return "outline";
   if (files.some((file) => /^notes\/.*\.(?:json|md)$/i.test(file))) return "reading";
   if (files.some((file) => /^papers\//i.test(file))) return "screening";
   return "task";
@@ -72,10 +79,12 @@ function stageMaterials(stage: ReviewStage, files: readonly string[]): string[] 
     taskBook,
   ];
   if (stage !== "task" && stage !== "screening") priorities.unshift(readingIndex);
-  if (stage === "outline") priorities.unshift(/^(?:manuscript\/)?outline\.md$/i);
-  if (stage === "draft" || stage === "final") priorities.unshift(/^manuscript\/(?:draft|review-final|paper-final|thesis-final)\.md$/i);
+  if (stage === "outline") priorities.unshift(OUTLINE);
+  if (stage === "final") priorities.unshift(FINAL_MANUSCRIPT);
   if (stage === "reading" || stage === "outline") priorities.push(/^notes\/.*\.md$/i);
-  return [...new Set(priorities.flatMap((pattern) => files.filter((file) => pattern.test(file))))];
+  const draft = stage === "draft"
+    ? files.filter((file) => DRAFT_MANUSCRIPT.test(file) && !OUTLINE.test(file) && !FINAL_MANUSCRIPT.test(file)) : [];
+  return [...new Set([...draft, ...priorities.flatMap((pattern) => files.filter((file) => pattern.test(file)))])];
 }
 
 export function planReviewEntry(context: Exclude<ReviewEntryContext, { intent: "feedback" }>): ReviewEntryPlan;
@@ -94,11 +103,17 @@ export function planReviewEntry(context: ReviewEntryContext): ReviewEntryPlan | 
     };
   }
 
-  const existingTask = (context.intent === "temporary-review" ? context.sameNameTask : null)
-    ?? context.activeTasks[0] ?? null;
-  const inferred = inferStage(files);
-  const stage = inferred === "outline" ? inferred : existingTask?.stage ?? inferred;
-  const materialScope = stageMaterials(stage, files);
+  const selectedTask = context.selectedTask ?? (context.intent === "temporary-review" ? context.sameNameTask : null);
+  const existingTask = selectedTask ?? context.activeTasks.find((task) => task.stage) ?? context.activeTasks[0] ?? null;
+  const workspaceFiles = context.intent === "write-review" ? existingTask?.workspaceFiles : undefined;
+  const availableFiles = workspaceFiles ? Object.keys(workspaceFiles) : files;
+  const accepted = new Set(context.acceptedFiles?.map((path) => normSep(path).replace(/^\.\//, "").trim()));
+  const confirmedStage = workspaceFiles ? "task" : inferStage(files.filter((file) => accepted.has(file)));
+  const inferred = confirmedStage !== "task" ? confirmedStage : inferStage(availableFiles);
+  const activeStage = existingTask?.stage;
+  const stage = activeStage === "final" && !selectedTask && !availableFiles.some((file) => FINAL_MANUSCRIPT.test(file))
+    ? inferred : activeStage ?? inferred;
+  const materialScope = stageMaterials(stage, availableFiles).map((file) => workspaceFiles?.[file] ?? file);
   if (context.intent === "temporary-review") {
     return {
       kind: context.declinedIndependentSession ? "continue-main" : "temporary-review",

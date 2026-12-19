@@ -1,4 +1,4 @@
-import { REVIEW_STAGE_LABEL, type ReviewEntryPlan } from "../review-entry-routing";
+import { REVIEW_STAGE_LABEL, type ReviewEntryPlan, type ReviewEntryTask } from "../review-entry-routing";
 import { joinRepoPath } from "../path-utils";
 import { MAX_MATERIALS } from "../consult";
 import type { ComposerSeed } from "./ChatComposer";
@@ -8,10 +8,16 @@ export default function ReviewEntryStart({
   plan,
   root,
   onSeed,
+  reviewTasks,
+  selectedTaskId,
+  onSelectTask,
 }: {
   plan: ReviewEntryPlan;
   root: string;
   onSeed: (seed: ComposerSeed) => void;
+  reviewTasks: readonly ReviewEntryTask[];
+  selectedTaskId: string;
+  onSelectTask: (id: string) => void;
 }) {
   const empty = plan.kind === "new-template";
   const label = empty ? "讨论综述任务书" : `继续${REVIEW_STAGE_LABEL[plan.stage]}`;
@@ -22,6 +28,16 @@ export default function ReviewEntryStart({
         {plan.existingTask ? `已有任务：${plan.existingTask.name}。` : ""}
         {empty ? "先明确研究问题、纳排口径与交付范围。" : `建议从${REVIEW_STAGE_LABEL[plan.stage]}接续。`}
       </p>
+      {reviewTasks.length > 1 && (
+        <label className="mt-2 flex items-center gap-2">
+          <span>接续任务</span>
+          <select className="min-w-0 rounded border border-field bg-raised px-1.5 py-0.5"
+            value={selectedTaskId} onChange={(event) => onSelectTask(event.target.value)}>
+            <option value="">按项目进度</option>
+            {reviewTasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
+          </select>
+        </label>
+      )}
       {materials.length > 0 && (
         <details className="mt-1">
           <summary className="cursor-pointer text-l3">本次材料</summary>

@@ -23,6 +23,20 @@ test("R41 已有大纲从证据复核续接并保留材料范围", () => {
   assert.deepEqual(plan.materialScope, ["outline.md", "references.bib", "notes/a.md"]);
 });
 
+test("A06 定稿、大纲和工作区稿件分别按实际接续任务选材", () => {
+  const outline = { id: "outline", name: "大纲", stage: "outline" } as const;
+  const final = { id: "final", name: "终稿", stage: "final" } as const;
+  const files = ["outline.md", "manuscript/draft.md", "manuscript/review-final.md", "references.bib"];
+  const run = { files, activeTasks: [final, outline], intent: "write-review" } as const;
+  assert.equal(planReviewEntry(run).stage, "final");
+  assert.deepEqual(planReviewEntry(run).materialScope, ["manuscript/review-final.md", "references.bib"]);
+  assert.equal(planReviewEntry({ ...run, selectedTask: outline }).stage, "outline");
+  assert.equal(planReviewEntry({ ...run, files: files.filter((file) => !file.endsWith("review-final.md")) }).stage, "draft");
+  assert.equal(planReviewEntry({ ...run, activeTasks: [], acceptedFiles: ["outline.md"] }).stage, "outline");
+  const workspace = { ...final, workspaceFiles: { "manuscript/review-final.md": "/worktree/manuscript/review-final.md" } };
+  assert.deepEqual(planReviewEntry({ ...run, selectedTask: workspace }).materialScope, ["/worktree/manuscript/review-final.md"]);
+});
+
 test("R41 稿件段落只给反馈，不强制建五步流程", () => {
   const plan = planReviewEntry({
     files: ["manuscript/draft.md", "outline.md"],

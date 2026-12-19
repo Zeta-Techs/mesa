@@ -32,7 +32,6 @@ import {
   LIT_SOURCE_CHOICES,
   MAIN_CHAT_PRIMARY_STARTERS,
   answerWithFollowUp,
-  buildPostApplyInvitation,
   isSettingOptionHidden,
   parseSettingLine,
   partitionMainChatSettings,
@@ -68,21 +67,14 @@ import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFi
 import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
-import { planReviewEntry, type ReviewEntryPlan } from "../review-entry-routing";
+import { planReviewEntry } from "../review-entry-routing";
 import { readReviewEntryProject } from "../review-entry-project";
+import { onboardingInvitation, restoreOnboarding, saveOnboarding, type PostApplyInviteState } from "../research-onboarding";
 import ReviewEntryStart from "./ReviewEntryStart";
 
 const PRIMARY_TEMPLATE_ID_SET = new Set<string>(
   MAIN_CHAT_PRIMARY_STARTERS.map((item) => item.templateId),
 );
-
-interface PostApplyInviteState {
-  templateName: string;
-  question: string;
-  fallbackPrompt: string;
-  firstStep: ProjectStepDto | undefined;
-  topic: string;
-}
 
 /**
  * 科研项目主对话空态设定卡与讨论邀请（T06，对应 docs/design-research-main-chat.md §04 S01/S02/S04、§06.A，验收 A12、A13）：
@@ -98,6 +90,7 @@ export default function ResearchMainStartCard({
   reuseKey = null,
   onSeedInsert,
   onActiveChange,
+  resumeOnly = false,
 }: {
   cwd?: string | null;
   tabId?: string | null;
@@ -105,6 +98,7 @@ export default function ResearchMainStartCard({
   onSeedInsert: (seed: string | ComposerSeed | null) => void;
   /** 通知父级空态区当前是否由科研设定卡/邀请卡接管（接管时替换用量概览卡并开启滚动） */
   onActiveChange?: (active: boolean) => void;
+  resumeOnly?: boolean;
 }) {
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const storeReuseKey = useAppStore((s) =>
@@ -115,7 +109,8 @@ export default function ResearchMainStartCard({
   const [eligibleProject, setEligibleProject] = useState<ProjectDto | null>(null);
   const [hasExistingSteps, setHasExistingSteps] = useState<boolean | null>(null);
   const [checkDone, setCheckDone] = useState(false);
-  const [reviewEntry, setReviewEntry] = useState<{ path: string; plan: ReviewEntryPlan } | null>(null);
+  const [reviewEntry, setReviewEntry] = useState<{ path: string; inventory: Awaited<ReturnType<typeof readReviewEntryProject>> } | null>(null);
+  const [reviewTaskId, setReviewTaskId] = useState("");
   const [reviewProbe, setReviewProbe] = useState(0);
   const [reviewProbeError, setReviewProbeError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -149,11 +144,14 @@ export default function ResearchMainStartCard({
   const discussingRef = useRef(false);
   const [finished, setFinished] = useState(false);
   const loadSeqRef = useRef(0);
+  const currentCwd = useRef(cwd);
+  currentCwd.current = cwd;
 
   // 切换目录时重置局部状态，防止上个项目的表单或迟到响应串入
   useEffect(() => {
     setSelectedTpl(null);
     setReviewEntry(null);
+    setReviewTaskId("");
     setReviewProbeError(null);
     setCollapsed(false);
     setMoreTemplatesOpen(false);
@@ -220,12 +218,15 @@ export default function ResearchMainStartCard({
         if (savedLit && savedLit !== "search") {
           setChosenLitSource((prev) => prev || savedLit);
         }
+        const onboarding = await restoreOnboarding(hit, read.config);
+        if (loadSeqRef.current !== seq) return;
+        if (onboarding) {
+          if (onboarding.importStage) setImportStage(onboarding.importStage);
+          setInvitation(onboarding.invitation);
+        }
         setCheckDone(true);
         void readReviewEntryProject(hit.path, IS_WINDOWS, read.config).then((inventory) => {
-          if (loadSeqRef.current === seq) setReviewEntry({
-            path: hit.path,
-            plan: planReviewEntry({ ...inventory, intent: "write-review" }),
-          });
+          if (loadSeqRef.current === seq) setReviewEntry({ path: hit.path, inventory });
         }).catch((reason) => {
           if (loadSeqRef.current === seq) {
             setReviewEntry(null);
@@ -257,11 +258,14 @@ export default function ResearchMainStartCard({
 
   const isPendingMainCheck =
     Boolean(cwd && effectiveReuseKey?.startsWith("project-main:")) && !checkDone;
-  const plannedReview = reviewEntry && cwd && samePath(reviewEntry.path, cwd, IS_WINDOWS) ? reviewEntry.plan : null;
+  const inventory = reviewEntry && cwd && samePath(reviewEntry.path, cwd, IS_WINDOWS) ? reviewEntry.inventory : null;
+  const reviewTasks = inventory ? [...inventory.activeTasks, ...inventory.otherTasks].filter((task) => task.stage) : [];
+  const selectedTask = reviewTasks.find((task) => task.id === reviewTaskId);
+  const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
   const showCard =
-    Boolean(eligibleProject) &&
+    Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) &&
     !finished &&
-    (Boolean(importStage) || Boolean(invitation) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence");
+    (Boolean(importStage) || Boolean(invitation) || (!resumeOnly && (hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
 
   useEffect(() => {
     onActiveChange?.(showCard || isPendingMainCheck);
@@ -298,6 +302,7 @@ export default function ResearchMainStartCard({
     project: eligibleProject,
     background: true,
     onKickoffSucceeded: () => {
+      if (eligibleProject && invitation) saveOnboarding(eligibleProject, invitation.firstStep, invitation.templateName, "done");
       setPreviewOpen(false);
       setImportStage(null);
       setImportCompleted(false);
@@ -308,7 +313,8 @@ export default function ResearchMainStartCard({
 
   if (!showCard || !eligibleProject) return null;
   const reviewStart = plannedReview && (
-    <ReviewEntryStart plan={plannedReview} root={eligibleProject.path} onSeed={onSeedInsert} />
+    <ReviewEntryStart plan={plannedReview} root={eligibleProject.path} onSeed={onSeedInsert}
+      reviewTasks={reviewTasks} selectedTaskId={reviewTaskId} onSelectTask={setReviewTaskId} />
   );
 
   function openTemplateSettings(templateId: string) {
@@ -423,23 +429,17 @@ export default function ResearchMainStartCard({
       });
 
       const effectiveTopic = (topicArg ?? existingSavedTopic).trim();
-      const invite = buildPostApplyInvitation(steps[0], effectiveTopic);
       const nextImportStage: "zotero" | "local" | null =
         chosenLitSource === "zotero"
           ? "zotero"
           : chosenLitSource === "folder"
             ? "local"
             : null;
+      saveOnboarding(eligibleProject, steps[0], tpl.name, nextImportStage ?? "discussion");
       setSelectedTpl(null);
       setImportStage(nextImportStage);
       setImportCompleted(false);
-      setInvitation({
-        templateName: tpl.name,
-        question: invite.question,
-        fallbackPrompt: invite.openerPrompt,
-        firstStep: steps[0],
-        topic: effectiveTopic,
-      });
+      setInvitation(onboardingInvitation(tpl.name, steps[0], effectiveTopic));
       setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
@@ -490,14 +490,8 @@ export default function ResearchMainStartCard({
         topic: effectiveTopic,
         scriptsReviewed: Boolean(note),
       });
-      const invite = buildPostApplyInvitation(pack.steps[0], effectiveTopic);
-      setInvitation({
-        templateName: pack.name,
-        question: invite.question,
-        fallbackPrompt: invite.openerPrompt,
-        firstStep: pack.steps[0],
-        topic: effectiveTopic,
-      });
+      saveOnboarding(eligibleProject, pack.steps[0], pack.name, "discussion");
+      setInvitation(onboardingInvitation(pack.name, pack.steps[0], effectiveTopic));
       setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
@@ -543,7 +537,7 @@ export default function ResearchMainStartCard({
     const projectPath = eligibleProject.path;
     try {
       const { cfg, step } = await resolveInviteConfigAndStep(projectPath, inv);
-      if (!samePath(eligibleProject.path, projectPath, IS_WINDOWS)) return;
+      if (!currentCwd.current || !samePath(currentCwd.current, projectPath, IS_WINDOWS)) return;
       let prompt = inv.fallbackPrompt;
       if (step) {
         let relPath = fallbackDraftRelPath(step);
@@ -564,6 +558,7 @@ export default function ResearchMainStartCard({
           topic: effectiveTopic || null,
         });
       }
+      if (!currentCwd.current || !samePath(currentCwd.current, projectPath, IS_WINDOWS)) return;
       setPreviewOpen(false);
       setImportStage(null);
       setImportCompleted(false);
@@ -572,6 +567,7 @@ export default function ResearchMainStartCard({
       discussingRef.current = false;
       setDiscussBusy(false);
       onSeedInsert(prompt);
+      saveOnboarding(eligibleProject, inv.firstStep, inv.templateName, "done");
     } catch (reason) {
       setInviteError(`任务书准备失败：${String(reason)}`);
       discussingRef.current = false;
@@ -590,10 +586,12 @@ export default function ResearchMainStartCard({
             projectPath={eligibleProject.path}
             initialMode={importStage}
             onSkip={() => {
+              if (invitation) saveOnboarding(eligibleProject, invitation.firstStep, invitation.templateName, "discussion");
               setImportStage(null);
               setImportCompleted(false);
             }}
             onImported={() => {
+              if (invitation) saveOnboarding(eligibleProject, invitation.firstStep, invitation.templateName, "discussion");
               setImportCompleted(true);
             }}
           />

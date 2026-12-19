@@ -766,6 +766,16 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
 
     // S03 → S04：因选了「我有 Zotero 库」，设定卡收起后先出 S03 原地导入卡；点「暂时跳过」零写盘切换到 S04 讨论邀请卡
     assert.equal(ui0.host.querySelector("[data-research-main-settings]"), null);
+    const reopen = async (key: string, messages: unknown[] = []) => {
+      await ui0.act(async () => {
+        ui0.root.render(ui0.createElement(ui0.ChatSurface, makeChatSurfaceProps({
+          key, cwd: f0.researchRoot, tabId: "tab-f0-apply", reuseKey: f0.mainReuseKey, messages,
+          onSend: async () => { sentCount += 1; return null; },
+        })));
+      });
+      await ui0.flush(5);
+    };
+    await reopen("after-template-apply");
     const s03Card = ui0.host.querySelector(
       "[data-research-main-import='zotero']",
     ) as HTMLElement | null;
@@ -780,6 +790,10 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
     )!;
     await ui0.act(async () => skipS03Btn.click());
     await ui0.flush(2);
+    await reopen("after-explicit-skip", [{ id: "message-1", role: "user",
+      blocks: [{ kind: "text", text: "先核对综述材料" }], timestamp: null, usage: null }]);
+    assert.equal(ui0.host.querySelector("[data-research-main-import='zotero']"), null);
+    assert.equal(f0.calls.filter((c) => c.cmd === "apply_pipeline_template").length, 1);
     assert.equal(
       f0.calls.filter((c) => c.cmd === "write_project_config").length,
       0,

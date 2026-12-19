@@ -748,7 +748,8 @@ components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项�
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 专家团纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成专家团卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
-review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按现有产物推断阶段，区分独立会审与顺序自查（tests/review-entry-routing.test.ts）
+research-onboarding.ts     # 按项目和流程步骤保存 Zotero 导入与任务书讨论进度，重开时从导入台账和现有步骤恢复邀请。
+review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按所选任务、活动任务和已采纳产物判定阶段（tests/review-entry-routing.test.ts）
 review-entry-project.ts    # 主对话与专家团复用的只读项目盘点，从已登记文件、配置步骤、任务、运行与工作区生成材料范围和在途任务候选
 components/ReviewEntryStart.tsx # 主对话引导卡的综述任务书预填与阶段续接入口，展示推荐阶段、现有任务和本次材料
   workbench-queue.ts         # 拍板队列纯逻辑（2026-10-27 起，P1w 改由顶栏待处理浮层复用）：收件箱条目 + 待验收目标分三档稳定排序、groupQueueRowsByProject 按项目分组并按最急等级排、

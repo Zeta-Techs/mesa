@@ -541,6 +541,9 @@ export default function ChatTimeline({
         )}
         <div className="flex min-h-full flex-col px-4">
         <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-8 pt-8">
+          {!emptyLayout && (
+            <ResearchMainStartCard cwd={cwd} tabId={tabId} reuseKey={reuseKey} onSeedInsert={onSeedInsert} resumeOnly />
+          )}
           {emptyLayout && (
             // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）：
             // 有概览卡时采用固定顶锚点（不用 my-auto），点击热力图展开当日对话时整张卡纹丝不动不抖动，
