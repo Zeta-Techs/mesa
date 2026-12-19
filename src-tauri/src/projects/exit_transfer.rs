@@ -14,6 +14,7 @@ use super::{
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -632,40 +633,50 @@ pub(crate) fn copy_project_to_dir_in(
     })
 }
 
-fn copy_tree_exact_preserving_all(
-    src_root: &Path,
-    cur: &Path,
-    staging_root: &Path,
-    records: &mut Vec<(String, u64, String)>,
+#[derive(PartialEq, Eq)]
+enum MoveEntry {
+    Directory,
+    File(u64, String),
+}
+
+fn scan_move_tree(
+    root: &Path,
+    relative: &Path,
+    copy_to: Option<&Path>,
+    records: &mut BTreeMap<PathBuf, MoveEntry>,
 ) -> Result<(), String> {
-    let entries = fs::read_dir(cur).map_err(|e| format!("读取待搬迁目录失败：{e}"))?;
+    let entries =
+        fs::read_dir(root.join(relative)).map_err(|e| format!("读取待搬迁目录失败：{e}"))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("遍历待搬迁目录失败：{e}"))?;
-        let ft = entry.file_type().map_err(|e| e.to_string())?;
-        if ft.is_symlink() {
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let rel = relative.join(entry.file_name());
+        let record = if kind.is_symlink() {
             return Err(format!(
-                "项目目录内含符号链接（{}），为防跨盘引用失真无法自动搬迁；请在系统中手动迁移后使用「重新定位」",
-                entry.path().display()
+                "项目目录内含符号链接（{}），请在系统中手动迁移后使用「重新定位」",
+                path.display()
             ));
-        }
-        let src_p = entry.path();
-        let rel = src_p
-            .strip_prefix(src_root)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let dst_p = staging_root.join(&rel);
-        if ft.is_dir() {
-            fs::create_dir_all(&dst_p).map_err(|e| format!("创建目标子目录失败：{e}"))?;
-            copy_tree_exact_preserving_all(src_root, &src_p, staging_root, records)?;
-        } else if ft.is_file() {
-            if let Some(parent) = dst_p.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("创建目标父目录失败：{e}"))?;
+        } else if kind.is_dir() {
+            if let Some(dest) = copy_to {
+                fs::create_dir(dest.join(&rel)).map_err(|e| format!("创建目标子目录失败：{e}"))?;
             }
-            let (src_size, src_sha) = sha256_file(&src_p)?;
-            fs::copy(&src_p, &dst_p).map_err(|e| format!("跨盘复制失败（{rel}）：{e}"))?;
-            records.push((rel, src_size, src_sha));
-        }
+            scan_move_tree(root, &rel, copy_to, records)?;
+            MoveEntry::Directory
+        } else if kind.is_file() {
+            let (size, hash) = sha256_file(&path)?;
+            if let Some(dest) = copy_to {
+                fs::copy(&path, dest.join(&rel))
+                    .map_err(|e| format!("跨盘复制失败（{}）：{e}", rel.display()))?;
+            }
+            MoveEntry::File(size, hash)
+        } else {
+            return Err(format!(
+                "项目目录内含特殊文件（{}），请在系统中手动迁移后使用「重新定位」",
+                path.display()
+            ));
+        };
+        records.insert(rel, record);
     }
     Ok(())
 }
@@ -683,10 +694,18 @@ pub(crate) fn move_project_dir_in<H>(
 where
     H: FnOnce(&Path) -> Result<(), String>,
 {
-    if !old_dir.is_dir() {
-        return Err("原项目目录不存在或磁盘离线，请改用「重新定位」".into());
-    }
-    let old_key = canonical_key(old_dir);
+    let old_root = crate::paths::canonicalize_plain(old_dir)
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or("原项目目录不存在或磁盘离线，请改用「重新定位」")?;
+    let old_dir = old_root.as_path();
+    let old_key = old_dir.to_string_lossy().into_owned();
+    let new_parent = new_dir.parent().ok_or("目标位置缺少上级目录")?;
+    let new_parent = crate::paths::canonicalize_plain(new_parent)
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or("目标位置的上级目录不存在，无法安全搬迁")?;
+    let new_dir = &new_parent.join(new_dir.file_name().ok_or("目标位置缺少文件夹名称")?);
     let new_str = new_dir.to_string_lossy().into_owned();
     if crate::paths::same_path(&old_key, &new_str)
         || crate::paths::path_within(&new_str, &old_key)
@@ -708,20 +727,13 @@ where
             nested.join("、")
         ));
     }
-    if new_dir.exists() {
+    if fs::symlink_metadata(new_dir).is_ok() {
         return Err("目标路径已存在，请选择一个尚未占用的新文件夹路径".into());
-    }
-    let new_parent = new_dir
-        .parent()
-        .ok_or_else(|| "目标位置缺少上级目录".to_string())?;
-    if !new_parent.is_dir() {
-        return Err("目标位置的上级目录不存在，无法安全搬迁".into());
     }
 
     let mut used_copy_verify = force_copy_verify;
     let mut verified_files = 0usize;
     let mut verified_bytes = 0u64;
-    let mut source_cleanup_warning = None;
 
     if !force_copy_verify && fs::rename(old_dir, new_dir).is_ok() {
         let (fc, fb, _) = scan_project_tree_summary(new_dir);
@@ -730,13 +742,14 @@ where
     } else {
         used_copy_verify = true;
         let staging = new_parent.join(format!(".mesa-move-staging-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&staging).map_err(|e| {
+        fs::create_dir(&staging).map_err(|e| {
             format!(
                 "无法在目标盘建立临时校验目录（原项目未受影响；若受系统权限限制请改用「重新定位」）：{e}"
             )
         })?;
-        let mut expected = Vec::new();
-        if let Err(e) = copy_tree_exact_preserving_all(old_dir, old_dir, &staging, &mut expected) {
+        let root_relative = Path::new("");
+        let mut expected = BTreeMap::new();
+        if let Err(e) = scan_move_tree(old_dir, root_relative, Some(&staging), &mut expected) {
             let _ = fs::remove_dir_all(&staging);
             return Err(e);
         }
@@ -744,42 +757,55 @@ where
             let _ = fs::remove_dir_all(&staging);
             return Err(e);
         }
-        for (rel, exp_size, exp_sha) in &expected {
-            let staged_file = staging.join(rel);
-            let (got_size, got_sha) = match sha256_file(&staged_file) {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(format!(
-                        "目标盘校验读取失败（{rel}：{e}），已清理未完成副本，原项目完整保留在原处"
-                    ));
-                }
-            };
-            if got_size != *exp_size || &got_sha != exp_sha {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(format!(
-                    "目标盘文件校验不一致（{rel} 期望 SHA-256 {exp_sha}，实际 {got_sha}），已放弃切换并完整保留原项目源文件"
-                ));
+        let mut staged = BTreeMap::new();
+        let staged_result = scan_move_tree(&staging, root_relative, None, &mut staged);
+        if staged_result.is_err() || staged != expected {
+            let _ = fs::remove_dir_all(&staging);
+            let detail = staged_result
+                .err()
+                .unwrap_or_else(|| "大小、SHA-256 或目录清单有差异".into());
+            return Err(format!("目标盘文件校验不一致（{detail}），项目仍登记在原处"));
+        }
+        for entry in expected.values() {
+            if let MoveEntry::File(size, _) = entry {
+                verified_files += 1;
+                verified_bytes = verified_bytes.saturating_add(*size);
             }
-            verified_files += 1;
-            verified_bytes = verified_bytes.saturating_add(got_size);
+        }
+        let mut current_source = BTreeMap::new();
+        let source_result = scan_move_tree(old_dir, root_relative, None, &mut current_source);
+        if source_result.is_err() || current_source != expected {
+            return Err(format!(
+                "源目录在复制期间发生变化或无法完整读取，项目仍登记在原处。已校验的副本保留在 {}，请核对两份文件后重试",
+                staging.display()
+            ));
+        }
+        if fs::symlink_metadata(new_dir).is_ok() {
+            return Err(format!(
+                "目标位置已被占用，项目仍登记在原处。已校验的副本保留在 {}",
+                staging.display()
+            ));
         }
         if let Err(e) = fs::rename(&staging, new_dir) {
-            let _ = fs::remove_dir_all(&staging);
             return Err(format!(
-                "临时校验目录切换为正式目录失败（{e}），原项目完整保留在原处"
+                "临时校验目录切换为正式目录失败（{e}），项目仍登记在原处。已校验的副本保留在 {}",
+                staging.display()
             ));
         }
     }
 
     let project = match relocate_project_in(conn, &old_key, new_dir, now, true) {
         Ok(dto) => dto,
+        Err(e) if used_copy_verify => {
+            return Err(format!(
+                "{e}；原目录与已校验的副本 {} 均已保留",
+                new_dir.display()
+            ));
+        }
         Err(e) => {
-            if used_copy_verify {
-                let _ = fs::remove_dir_all(new_dir);
-            } else {
-                let _ = fs::rename(new_dir, old_dir);
-            }
+            fs::rename(new_dir, old_dir).map_err(|rollback| {
+                format!("{e}；恢复原路径失败（{rollback}），文件位于 {}", new_dir.display())
+            })?;
             return Err(e);
         }
     };
@@ -793,21 +819,15 @@ where
             .unwrap_or(0),
     };
 
-    if used_copy_verify && old_dir.exists() {
-        if let Err(e) = fs::remove_dir_all(old_dir) {
-            source_cleanup_warning = Some(format!(
-                "新位置已校验并完成登记切换，但旧目录因文件占用暂未自动移除（{e}），可稍后手动清理"
-            ));
-        }
-    }
-
     Ok(ProjectMoveReceiptDto {
         project,
         verified_files,
         verified_bytes,
         used_copy_verify,
         relocated_schedules,
-        source_cleanup_warning,
+        source_cleanup_warning: used_copy_verify.then(|| {
+            format!("原目录 {} 已保留，请核对最新文件与批注后再手动清理", old_dir.display())
+        }),
     })
 }
 
@@ -929,6 +949,118 @@ mod tests {
         s.enabled = enabled;
         let json = serde_json::to_string_pretty(&vec![s]).unwrap();
         fs::write(store, json).unwrap();
+    }
+
+    #[test]
+    fn a01_move_keeps_original_registration_if_source_changes_during_copy() {
+        let sandbox = temp_dir("a01-source-change");
+        let conn = mem_db();
+        let schedules = sandbox.join("schedules.json");
+        for change in ["修改和新增", "删除", "改名", "新增空目录"] {
+            let case = sandbox.join(change);
+            let source = case.join("source");
+            let target = case.join("target");
+            fs::create_dir_all(&source).unwrap();
+            fs::write(source.join("draft.md"), "v1").unwrap();
+            let original = register_at(&conn, &source, "合成项目", "2026-12-19").unwrap();
+
+            let err = move_project_dir_in(
+                &conn,
+                Some(&schedules),
+                &source,
+                &target,
+                "2026-12-19",
+                true,
+                Some(false),
+                |_| {
+                    match change {
+                        "修改和新增" => {
+                            fs::write(source.join("draft.md"), "v2").unwrap();
+                            fs::write(source.join("批注.md"), "新的批注").unwrap();
+                        }
+                        "删除" => fs::remove_file(source.join("draft.md")).unwrap(),
+                        "改名" => {
+                            fs::rename(source.join("draft.md"), source.join("renamed.md")).unwrap();
+                        }
+                        _ => fs::create_dir(source.join("empty")).unwrap(),
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert!(err.contains("源目录在复制期间发生变化"), "{err}");
+            assert!(is_registered_at(&conn, Path::new(&original.path)));
+            assert!(!target.exists());
+            let backup = fs::read_dir(&case)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(".mesa-move-staging-"))
+                .unwrap();
+            assert_eq!(fs::read(backup.join("draft.md")).unwrap(), b"v1");
+            match change {
+                "修改和新增" => {
+                    assert_eq!(fs::read(source.join("draft.md")).unwrap(), b"v2");
+                    assert_eq!(fs::read_to_string(source.join("批注.md")).unwrap(), "新的批注");
+                }
+                "删除" => assert!(!source.join("draft.md").exists()),
+                "改名" => assert_eq!(fs::read(source.join("renamed.md")).unwrap(), b"v1"),
+                _ => assert!(source.join("empty").is_dir()),
+            }
+        }
+        fs::remove_dir_all(&sandbox).unwrap();
+    }
+
+    #[test]
+    fn a01_move_preserves_backup_and_registration_through_failed_switch_and_restart() {
+        let sandbox = temp_dir("a01-restart");
+        let db_path = sandbox.join("projects.db");
+        let schedules = sandbox.join("schedules.json");
+        let conn = Connection::open(&db_path).unwrap();
+        ensure_projects_table(&conn).unwrap();
+        let source = sandbox.join("source");
+        let rejected = sandbox.join("rejected");
+        let target = sandbox.join("target");
+        fs::create_dir_all(source.join("empty")).unwrap();
+        fs::write(source.join("draft.md"), "v1").unwrap();
+        let original = register_at(&conn, &source, "合成项目", "2026-12-19").unwrap();
+        seed_schedule_store(&schedules, &source, "合成计划", false);
+
+        conn.execute_batch("CREATE TRIGGER fail_move BEFORE UPDATE OF path ON projects
+             BEGIN SELECT RAISE(ABORT, '模拟切换登记失败'); END;").unwrap();
+        let err = move_project_dir_in(
+            &conn, Some(&schedules), &source, &rejected, "2026-12-19", true, Some(false), |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("模拟切换登记失败"), "{err}");
+        assert!(is_registered_at(&conn, &source));
+        assert_eq!(fs::read(source.join("draft.md")).unwrap(), b"v1");
+        assert_eq!(fs::read(rejected.join("draft.md")).unwrap(), b"v1");
+        assert!(!is_registered_at(&conn, &rejected));
+
+        conn.execute_batch("DROP TRIGGER fail_move").unwrap();
+        let receipt = move_project_dir_in(
+            &conn, Some(&schedules), &source, &target, "2026-12-19", true, Some(false), |_| Ok(()),
+        ).unwrap();
+        assert_eq!(receipt.project.id, original.id);
+        assert!(receipt.used_copy_verify);
+        assert!(receipt.source_cleanup_warning.unwrap().contains(&original.path));
+        assert_eq!(receipt.relocated_schedules, 1);
+        assert!(target.join("empty").is_dir());
+
+        fs::write(source.join("draft.md"), "v2").unwrap();
+        fs::write(source.join("批注.md"), "切换后写入旧目录").unwrap();
+        drop(conn);
+        let reopened = Connection::open(&db_path).unwrap();
+        assert!(!is_registered_at(&reopened, &source));
+        assert!(is_registered_at(&reopened, &target));
+        assert_eq!(fs::read(target.join("draft.md")).unwrap(), b"v1");
+        assert_eq!(fs::read(source.join("draft.md")).unwrap(), b"v2");
+        assert!(source.join("批注.md").is_file());
+        let (enabled, paused) = crate::scheduler::list_project_schedule_states_at(&schedules, &target);
+        assert!(enabled.is_empty());
+        assert_eq!(paused, ["合成计划"]);
+        drop(reopened);
+        fs::remove_dir_all(&sandbox).unwrap();
     }
 
     #[test]

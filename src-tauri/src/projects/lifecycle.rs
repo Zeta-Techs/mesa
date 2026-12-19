@@ -613,18 +613,22 @@ pub(crate) fn relocate_project_in(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| format!("开始项目重定位事务失败：{e}"))?;
-    tx.execute(
+    let changed = tx.execute(
         "UPDATE projects SET path=?2, last_opened_at=?3, id=?4 WHERE path=?1",
         params![stored_old_path, new_key, now, final_id],
     )
     .map_err(|e| format!("更新项目位置失败: {e}"))?;
+    if changed != 1 {
+        return Err("项目登记已发生变化，请刷新项目后再定位".into());
+    }
     update_related_tables_for_relocation(&tx, &final_id, &stored_old_path, &new_key)?;
+    let project = load_registered_dto(&tx, &new_key)?;
     tx.commit()
         .map_err(|e| format!("提交项目重定位失败：{e}"))?;
 
     let _ = crate::workspaces::relocate_repo_paths(&final_id, &stored_old_path, &new_key);
     let _ = crate::coding::relocate_lane_repo_paths(&final_id, &stored_old_path, &new_key);
-    load_registered_dto(conn, &new_key)
+    Ok(project)
 }
 
 pub(crate) fn cleanup_empty_new_project_dir_in(

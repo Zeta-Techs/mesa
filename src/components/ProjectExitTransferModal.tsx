@@ -539,7 +539,7 @@ export function ProjectExitTransferModal({
                 <span className="font-mono text-l1">{inspection.canonicalPath}</span>
               </div>
               <div className="mt-1 text-l3">
-                跨盘搬迁将自动采用「复制到目标临时位置 → 逐文件大小与 SHA-256 校验 → 切换登记 → 校验确认前完整保留原件」流程；若磁盘限制无法安全搬迁，请在系统文件管理器迁移后使用「重新定位…」。
+                跨盘搬迁会先复制，再核对两处的文件清单、大小与 SHA-256。校验通过后切换项目登记，保留旧目录供你核对最新文件与批注；若需自行搬迁，请在完成后使用「重新定位…」。
               </div>
             </div>
 
