@@ -25,7 +25,7 @@ fn prepare_manual_review(
     {
         return Err("原会审提议已处理或已过期，请回到主对话核对".into());
     }
-    let prepared = prepare_review(&root, input, true)?;
+    let prepared = prepare_review(&root, input, true, &ProfileStore::new()?.list()?)?;
     let connections = prepared.seats.iter().map(|seat| seat.connection.clone()).collect::<Vec<_>>();
     input.project_root = root.to_string_lossy().into_owned();
     input.input_versions = prepared.materials.clone();
@@ -73,7 +73,9 @@ pub(in crate::desk_broker) fn start_manual_review(
         tauri::async_runtime::spawn_blocking(move || {
             let mut received = 0;
             for (index, seat) in prepared.seats.iter().enumerate() {
-                let result = run_manual_seat(&root, &proposal_id, &review_id, index, seat);
+                let result = run_manual_seat(
+                    &root, &proposal_id, &review_id, index, seat, &prepared.materials,
+                );
                 let (kind, text, reason) = match result {
                     Ok(text) if !text.trim().is_empty() => ("reply", text, None),
                     Ok(_) => ("failed", String::new(), Some("评审连接未返回正文".to_string())),
@@ -87,37 +89,148 @@ pub(in crate::desk_broker) fn start_manual_review(
             let _ = crate::main_chat_actions::record_main_chat_action_outcome_at(
                 &root, &proposal_id, &format!("会审 {review_id} 已记录 {received}/{} 席首轮意见，其余席位请核对状态", prepared.seats.len()), true,
             );
+            emit_updated(&app, &root);
         });
     }
     Ok(outcome)
 }
 
-fn run_manual_seat(root: &Path, proposal_id: &str, review_id: &str, index: usize, seat: &PreparedSeat) -> Result<String, String> {
+fn run_manual_seat(
+    root: &Path,
+    proposal_id: &str,
+    review_id: &str,
+    index: usize,
+    seat: &PreparedSeat,
+    materials: &[ReviewMaterialVersionDto],
+) -> Result<String, String> {
     let status = crate::main_chat_actions::prepare_main_chat_action_execution_at(root, proposal_id)?;
     if status.status != "ready" || status.card.execution_state != "pending" {
         return Err("会审授权已撤销，未发送该席请求".into());
     }
     let profiles = ProfileStore::new()?.list()?;
-    let profile = profiles.iter().find(|p| p.id == seat.connection.profile_id).ok_or("席位连接已移除")?;
-    if binding_sha256(profile)? != seat.connection.binding_sha256 {
-        return Err("席位连接已变更，未发送该席请求".into());
-    }
+    recheck_prepared_seat(root, seat, materials, &profiles)?;
+    let request_id = format!("manual-review-{review_id}-{index}");
     match &seat.transport {
         Transport::Official(profile) => crate::ai::ai_prompt_impl_full(
             vec![profile.clone()], Some(profile.id.clone()), Some(seat.connection.model.clone()),
             Some("consult"), seat.prompt.clone(), None, None, None,
         ),
-        Transport::Direct(target) => {
-            let request_id = format!("manual-review-{review_id}-{index}");
-            let handle = crate::process::register_capture_handle(&request_id)?;
-            let reply = crate::direct_llm::complete_bounded_text(target, &seat.prompt, MAX_OUTPUT_TOKENS, &handle)?;
-            let events = reply.usage.to_usage_events(&reply.model, &crate::usage::today_local());
-            if !events.is_empty() {
-                crate::usage::record_ephemeral_usage(&target.usage_agent, &request_id, "", false, &events)?;
-            }
-            Ok(reply.text)
+        Transport::Direct(target) => send_manual_text(target, &seat.prompt, &request_id),
+    }
+}
+
+fn send_manual_text(
+    target: &crate::direct_llm::DirectTarget,
+    prompt: &str,
+    request_id: &str,
+) -> Result<String, String> {
+    let handle = crate::process::register_capture_handle(request_id)?;
+    let reply = crate::direct_llm::complete_bounded_text(target, prompt, MAX_OUTPUT_TOKENS, &handle)?;
+    let events = reply.usage.to_usage_events(&reply.model, &crate::usage::today_local());
+    if !events.is_empty() {
+        crate::usage::record_ephemeral_usage(&target.usage_agent, request_id, "", false, &events)?;
+    }
+    Ok(reply.text)
+}
+
+fn recheck_prepared_seat(
+    root: &Path,
+    seat: &PreparedSeat,
+    materials: &[ReviewMaterialVersionDto],
+    profiles: &[Profile],
+) -> Result<(), String> {
+    for file in materials {
+        read_material(root, file)?;
+    }
+    let profile = profiles
+        .iter()
+        .find(|profile| profile.id == seat.connection.profile_id
+            && profile.models.contains(&seat.connection.model) && !profile.slot_missing)
+        .ok_or("固定连接已不可用")?;
+    if binding_sha256(profile)? != seat.connection.binding_sha256
+        || (!seat.connection.official
+            && crate::usage::bounded_text_request_cost_usd(
+                &seat.connection.model, seat.prompt.len(), MAX_OUTPUT_TOKENS,
+            ) != seat.connection.quoted_usd_per_call)
+    {
+        return Err("连接、权限或报价已变，未发出请求".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn manual_review_sends_only_approved_excerpts_and_empty_selection_sends_no_material() {
+    use std::time::Duration;
+
+    let project = super::tests::TestProject::new();
+    let root = project.path();
+    fs::write(root.join("manuscript.md"), "approved-one\nprivate-middle\napproved-three").unwrap();
+    fs::write(root.join("unselected.md"), "private-unselected").unwrap();
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let profile: Profile = serde_json::from_value(serde_json::json!({
+        "id": "local-review", "agent": "qwen", "name": "合成连接", "noAuth": true, "hasKey": false,
+        "baseUrl": format!("http://{}", server.server_addr().to_ip().unwrap()),
+        "models": ["gpt-5-mini"]
+    })).unwrap();
+    let profiles = [profile];
+    let seats: Vec<_> = ["sources", "argument"].map(|id| serde_json::json!({
+        "slotId": id, "role": "reviewer", "alias": id, "profileId": "local-review",
+        "agentId": "qwen", "model": "gpt-5-mini", "permission": "discuss"
+    })).into();
+    let mut approval: ReviewLaunchApprovalInputDto = serde_json::from_value(serde_json::json!({
+        "projectRoot": root, "proposalId": "fixture", "revision": 1,
+        "originConversationId": "main", "originTurnId": "turn-1",
+        "question": "合成问题", "accessScope": "selected_excerpts",
+        "seats": seats, "maxRounds": 1, "maxCalls": 2,
+        "inputVersions": [
+            { "path": "manuscript.md", "range": "L1-L1", "approvedVersion": "v1" },
+            { "path": "manuscript.md", "range": "L3-L3", "approvedVersion": "v1" }
+        ]
+    })).unwrap();
+    let capture = std::thread::spawn(move || {
+        (0..4).map(|_| {
+            let mut request = server.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+            assert_eq!(request.url(), "/v1/chat/completions");
+            let body: serde_json::Value = serde_json::from_reader(request.as_reader()).unwrap();
+            let response = tiny_http::Response::from_string(
+                r#"{"model":"gpt-5-mini","choices":[{"message":{"role":"assistant","content":"合成意见"},"finish_reason":"stop"}]}"#,
+            ).with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap());
+            request.respond(response).unwrap();
+            body
+        }).collect::<Vec<_>>()
+    });
+    let selected = prepare_review(root, &approval, true, &profiles).unwrap();
+    approval.input_versions.clear();
+    let question_only = prepare_review(root, &approval, true, &profiles).unwrap();
+    for (index, prepared) in [&selected, &question_only].into_iter().enumerate() {
+        for (seat_index, seat) in prepared.seats.iter().enumerate() {
+            recheck_prepared_seat(root, seat, &prepared.materials, &profiles).unwrap();
+            let Transport::Direct(target) = &seat.transport else {
+                panic!("合成连接应走有调用上限的 HTTP 通道");
+            };
+            let id = format!("fixture-{}-{index}-{seat_index}", uuid::Uuid::new_v4());
+            assert_eq!(send_manual_text(target, &seat.prompt, &id).unwrap(), "合成意见");
         }
     }
+    for (index, request) in capture.join().unwrap().iter().enumerate() {
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        let prompt = messages[0]["content"].as_str().unwrap();
+        assert!(prompt.contains("合成问题"));
+        assert_eq!(request["model"], "gpt-5-mini");
+        assert!(request["tools"].is_null());
+        assert!(!prompt.contains("private-middle"));
+        assert!(!prompt.contains("private-unselected"));
+        assert!(!prompt.contains("unselected.md"));
+        assert!(!prompt.contains(root.to_str().unwrap()));
+        assert_eq!(prompt.contains("manuscript.md"), index < 2);
+        assert_eq!(prompt.contains("approved-one"), index < 2);
+        assert_eq!(prompt.contains("approved-three"), index < 2);
+    }
+    fs::write(root.join("manuscript.md"), "v2").unwrap();
+    assert!(recheck_prepared_seat(root, &selected.seats[1], &selected.materials, &profiles).is_err());
 }
 
 pub(super) fn start(
@@ -139,7 +252,7 @@ pub(super) fn start(
             Vec::new(),
         ));
     }
-    let prepared = prepare_review(&root, &input, false)?;
+    let prepared = prepare_review(&root, &input, false, &ProfileStore::new()?.list()?)?;
     let connections: Vec<_> = prepared
         .seats
         .iter()
@@ -469,28 +582,8 @@ fn run_seat(
         if card.status != "ready" || card.card.execution_state != "pending" {
             return Err("原提议已停止或过期，该席请求未发出".into());
         }
-        for file in versions {
-            read_material(root, file)?;
-        }
         let profiles = ProfileStore::new()?.list()?;
-        let profile = profiles
-            .iter()
-            .find(|p| {
-                p.id == seat.connection.profile_id
-                    && p.models.iter().any(|model| model == &seat.connection.model)
-            })
-            .ok_or("固定连接已不可用")?;
-        if binding_sha256(profile)? != seat.connection.binding_sha256
-            || (!seat.connection.official
-                && crate::usage::bounded_text_request_cost_usd(
-                    &seat.connection.model,
-                    seat.prompt.len(),
-                    MAX_OUTPUT_TOKENS,
-                ) != seat.connection.quoted_usd_per_call)
-        {
-            return Err("连接、权限或报价已变，未发出请求".into());
-        }
-        Ok(())
+        recheck_prepared_seat(root, seat, versions, &profiles)
     };
     if let Err(reason) = checked() {
         review_event(

@@ -25,7 +25,6 @@ static REVIEW_LAUNCH_PROC_LOCK: Mutex<()> = Mutex::new(());
 
 pub const REVIEW_LAUNCH_ASSOCIATIONS_REL: &str = ".ccode/local/review-launch-associations.json";
 const REVIEW_LAUNCH_LOCK_REL: &str = ".ccode/local/review-launch.lock";
-const MAX_STORED_ASSOCIATIONS: usize = 200;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -597,10 +596,6 @@ pub fn claim_and_prepare_review_launch_at(
 
     // 第一步：在任何外部请求与会审建单前先将关联记录落盘；若落盘失败立即硬阻断（V50B）
     assoc_file.associations.push(assoc.clone());
-    if assoc_file.associations.len() > MAX_STORED_ASSOCIATIONS {
-        let drop_n = assoc_file.associations.len() - MAX_STORED_ASSOCIATIONS;
-        assoc_file.associations.drain(0..drop_n);
-    }
     if let Err(e) = write_associations_file(&root, &assoc_file) {
         return Ok(blocked_outcome(
             "ledger_write_failed",

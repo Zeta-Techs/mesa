@@ -767,6 +767,7 @@ fn prepare_review(
     root: &Path,
     input: &ReviewLaunchApprovalInputDto,
     allow_question_only: bool,
+    profiles: &[Profile],
 ) -> Result<PreparedReview, String> {
     if input.access_scope != "selected_excerpts"
         || input.workspace_dir.is_some()
@@ -793,7 +794,6 @@ fn prepare_review(
         context.push_str(&format!("\n资料 {}\n{}\n", verified.path, excerpt));
         materials.push(verified);
     }
-    let profiles = ProfileStore::new()?.list()?;
     let mut seats = Vec::new();
     for (index, seat) in input.seats.iter().enumerate() {
         let profile = profiles
@@ -853,6 +853,7 @@ fn binding_sha256(profile: &Profile) -> Result<String, String> {
         profile.account_type,
         &profile.gateway_id,
         &profile.protocol,
+        &profile.api_backend,
         &profile.base_url,
         profile.no_auth,
         &profile.key_hint,
@@ -921,7 +922,7 @@ fn save_at(
     {
         return Err("只能从当前待确认的会审建议保存授权".into());
     }
-    let prepared = prepare_review(root, &input, false)?;
+    let prepared = prepare_review(root, &input, false, &ProfileStore::new()?.list()?)?;
     let connections: Vec<_> = prepared.seats.into_iter().map(|p| p.connection).collect();
     let materials = material_keys(&prepared.materials);
     let auth = AutoCollabAuthorizationDto {
@@ -1053,17 +1054,17 @@ pub async fn revoke_or_stop_auto_collab_activity(
 mod tests {
     use super::*;
 
-    struct TestProject(std::path::PathBuf);
+    pub(super) struct TestProject(std::path::PathBuf);
 
     impl TestProject {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir =
                 std::env::temp_dir().join(format!("mesa-auto-collab-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&dir).unwrap();
             Self(dir)
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0
         }
     }
