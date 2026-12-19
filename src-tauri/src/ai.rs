@@ -364,7 +364,7 @@ pub(crate) fn parse_oneshot_output(
             }
             events.retain(|e| e.input + e.output + e.cache_read + e.cache_write > 0);
             if text.is_empty() {
-                return Err("AI 返回为空（无文本输出）".into());
+                return Err(EMPTY_REPLY_ERROR.into());
             }
             Ok((text, events))
         }
@@ -417,7 +417,7 @@ pub(crate) fn parse_oneshot_output(
             events.retain(|e| e.input + e.output + e.cache_read + e.cache_write > 0);
             match text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
                 Some(t) => Ok((t, events)),
-                None => Err(warning.unwrap_or_else(|| "AI 返回为空（无文本输出）".into())),
+                None => Err(warning.unwrap_or_else(|| EMPTY_REPLY_ERROR.into())),
             }
         }
         "kimi" => {
@@ -477,7 +477,7 @@ pub(crate) fn parse_oneshot_output(
             };
             let trimmed = joined.trim().to_string();
             if trimmed.is_empty() {
-                return Err(err_msg.unwrap_or_else(|| "AI 返回为空（无文本输出）".into()));
+                return Err(err_msg.unwrap_or_else(|| EMPTY_REPLY_ERROR.into()));
             }
             Ok((trimmed, Vec::new()))
         }
@@ -514,7 +514,7 @@ pub(crate) fn parse_oneshot_output(
                     events.retain(|e| e.input + e.output + e.cache_read + e.cache_write > 0);
                     if text.is_empty() {
                         let msg = v.get("error").or_else(|| v.get("message")).and_then(Value::as_str);
-                        return Err(msg.unwrap_or("AI 返回为空（无文本输出）").to_string());
+                        return Err(msg.unwrap_or(EMPTY_REPLY_ERROR).to_string());
                     }
                     return Ok((text, events));
                 }
@@ -578,7 +578,7 @@ pub(crate) fn parse_oneshot_output(
             let picked = if !turn_text.trim().is_empty() { turn_text } else { all_text };
             let trimmed = picked.trim().to_string();
             if trimmed.is_empty() {
-                return Err(err_msg.unwrap_or_else(|| "AI 返回为空（无文本输出）".into()));
+                return Err(err_msg.unwrap_or_else(|| EMPTY_REPLY_ERROR.into()));
             }
             Ok((trimmed, events))
         }
@@ -1116,7 +1116,7 @@ fn run_capture_with(
     if captured.status.is_some_and(|status| status.success()) {
         let text = out.trim().to_string();
         if text.is_empty() {
-            return Err("AI 返回为空（无文本输出）".into());
+            return Err(EMPTY_REPLY_ERROR.into());
         }
         return Ok(text);
     }
@@ -1867,6 +1867,8 @@ pub(crate) fn image_prompt_note(agent: &str, images: &[String]) -> String {
         _ => format!("用户随问题附了 {} 张截图（已附在这条消息里），回答前先看图，图里的报错、界面状态是这次提问的关键。\n\n", images.len()),
     }
 }
+
+pub(crate) const EMPTY_REPLY_ERROR: &str = "AI 返回为空（无文本输出）";
 
 pub(crate) fn ai_inspect_readonly(
     profiles: Vec<Profile>,

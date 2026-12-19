@@ -22,11 +22,62 @@ pub(super) fn run(
         && profile.models.iter().any(|available| available == &model) && profile_readonly_eligible(profile, Some(&model)))
         .ok_or("指定连接或模型无法支持只读独立审阅")?;
     let model = model.trim().to_owned();
+    let model_family =
+        crate::desk_broker::review_integrity::infer_review_model_family(&profile.agent, &model);
+    let papers = scope.project.join("papers").to_string_lossy().into_owned();
+    run_at(
+        &scope,
+        snapshot,
+        seat,
+        model.clone(),
+        model_family,
+        |prompt| {
+            let run_started = Arc::new(AtomicBool::new(false));
+            let observed = Arc::clone(&run_started);
+            let result = crate::ai::with_run_hook(
+                Box::new(move |_| observed.store(true, Ordering::Relaxed)),
+                || {
+                    crate::ai::ai_inspect_readonly(
+                        vec![profile.clone()],
+                        Some(profile_id.clone()),
+                        Some(model.clone()),
+                        &scope.source,
+                        std::slice::from_ref(&papers),
+                        prompt,
+                        None,
+                        None,
+                        None,
+                        &[],
+                    )
+                },
+            );
+            (result, run_started.load(Ordering::Relaxed))
+        },
+    )
+}
+
+pub(super) fn run_at(
+    scope: &SubmissionScope,
+    snapshot: SubmissionSnapshot,
+    seat: SubmissionSeat,
+    model: String,
+    model_family: String,
+    mut inspect: impl FnMut(String) -> (Result<String, String>, bool),
+) -> Result<SubmissionStatus, String> {
+    let expected_revision = &snapshot.revision;
     let before = snapshot_worktree_hashes(&scope.source);
-    let run_id = uuid::Uuid::new_v4().simple().to_string();
-    let model_family = crate::desk_broker::review_integrity::infer_review_model_family(&profile.agent, &model);
-    let mut report = SubmissionReport { report_id: run_id.clone(), seat, revision: expected_revision.clone(), model: model.clone(), model_family,
-        readonly_verified: false, state: "pending_verify".into(), created_at: now_iso(), summary: String::new(), findings: Vec::new() };
+    let mut report = SubmissionReport {
+        report_id: uuid::Uuid::new_v4().simple().to_string(),
+        seat,
+        revision: snapshot.revision.clone(),
+        model,
+        model_family,
+        readonly_verified: false,
+        state: "pending_verify".into(),
+        created_at: now_iso(),
+        summary: String::new(),
+        findings: Vec::new(),
+    };
     let (round, previous) = scope.round_with_basis(&snapshot.revision)?;
     let (_, changed, _) = previous_claims(&previous, &snapshot);
     let mut priority = changed;
@@ -52,44 +103,58 @@ pub(super) fn run(
         remaining.chunks(20).collect()
     };
     for batch in batches {
-        if scope.snapshot()?.revision != expected_revision || snapshot_worktree_hashes(&scope.source) != before {
+        if &scope.snapshot()?.revision != expected_revision
+            || snapshot_worktree_hashes(&scope.source) != before
+        {
             report.state = "failed".into();
             report.summary = "派发前发现材料换版，已暂停剩余批次。".into();
-            save_submission_attempt(&scope, &snapshot, &report, None)?;
-            return evaluate(&scope, scope.snapshot()?);
+            save_submission_attempt(scope, &snapshot, &report, None)?;
+            return evaluate(scope, scope.snapshot()?);
         }
         let prompt = format!("你正在独立只读审阅综述步骤「{}」的 {}。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。逐一核对本批位置，即使原文支持也单独回执。待复审位置：{}。有列出位置时只返回本批位置。不要判断可投稿。", scope.step_name, snapshot.manuscript_path, seat.scope(), batch.join("、"));
-        let run_started = Arc::new(AtomicBool::new(false));
-        let observed = Arc::clone(&run_started);
-        let result = crate::ai::with_run_hook(Box::new(move |_| observed.store(true, Ordering::Relaxed)), || {
-            crate::ai::ai_inspect_readonly(vec![profile.clone()], Some(profile_id.clone()), Some(model.clone()), &scope.source, &[scope.project.join("papers").to_string_lossy().into_owned()], prompt, None, None, None, &[])
-        });
+        let (result, run_started) =
+            crate::direct_llm::with_single_gateway_delivery(|| inspect(prompt));
+        let result = match result {
+            Err(reason) if reason == crate::ai::EMPTY_REPLY_ERROR => Ok(String::new()),
+            result => result,
+        };
         let current = scope.snapshot()?;
-        let verified = current.revision == expected_revision && snapshot_worktree_hashes(&scope.source) == before;
+        let verified = &current.revision == expected_revision
+            && snapshot_worktree_hashes(&scope.source) == before;
         match result {
             Ok(raw) if verified && !raw.trim().is_empty() => {
                 let clean = redact_sensitive_text(&raw);
                 collect_submission_findings(&mut report, batch, &clean);
                 report.readonly_verified = true;
                 report.summary = clean.chars().take(6000).collect();
-                save_submission_attempt(&scope, &snapshot, &report, Some(clean))?;
+                save_submission_attempt(scope, &snapshot, &report, Some(clean))?;
             }
             Ok(raw) => {
                 report.state = if verified { "failed" } else { "pending_verify" }.into();
-                report.summary = if verified { "该批次未收到正文，可以重试此席。" } else { "审阅期间材料发生变化，请核对原请求。" }.into();
-                save_submission_attempt(&scope, &snapshot, &report, Some(redact_sensitive_text(&raw)))?;
-                return evaluate(&scope, current);
+                report.summary = if verified {
+                    "该批次未收到正文，可以重试此席。"
+                } else {
+                    "审阅期间材料发生变化，请核对原请求。"
+                }
+                .into();
+                save_submission_attempt(
+                    scope,
+                    &snapshot,
+                    &report,
+                    Some(redact_sensitive_text(&raw)),
+                )?;
+                return evaluate(scope, current);
             }
             Err(reason) => {
                 let detail: String = redact_sensitive_text(&reason).chars().take(500).collect();
-                if run_started.load(Ordering::Relaxed) {
-                    report.summary = format!("请求结果待核对。{detail}");
-                } else {
+                if !run_started || reason.starts_with(crate::direct_llm::GATEWAY_BEFORE_SEND) {
                     report.state = "failed".into();
                     report.summary = format!("本批未开始派发，可以重试此席。{detail}");
+                } else {
+                    report.summary = format!("请求结果待核对。{detail}");
                 }
-                save_submission_attempt(&scope, &snapshot, &report, None)?;
-                return evaluate(&scope, current);
+                save_submission_attempt(scope, &snapshot, &report, None)?;
+                return evaluate(scope, current);
             }
         }
     }
@@ -100,8 +165,8 @@ pub(super) fn run(
         report.state = "incomplete".into();
         report.summary = format!("已核对 {}/{} 处。待补：{}", priority.len() - missing.len(), priority.len(), missing.join("、"));
     }
-    save_submission_attempt(&scope, &snapshot, &report, None)?;
-    evaluate(&scope, scope.snapshot()?)
+    save_submission_attempt(scope, &snapshot, &report, None)?;
+    evaluate(scope, scope.snapshot()?)
 }
 
 pub(super) fn retry_keeps_findings(

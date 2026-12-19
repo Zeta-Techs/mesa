@@ -1781,6 +1781,11 @@ async fn send_once(
                 ))
             }
         }
+        Err(e) if !allow_fallback && e.is_connect() => Err(format!(
+            "{GATEWAY_BEFORE_SEND}「{}」：{}",
+            target.display_name,
+            crate::sessions::redact_sensitive_text(&e.to_string())
+        )),
         Err(e) => Err(format!(
             "请求网关「{}」失败：{}",
             target.display_name,
@@ -1918,13 +1923,30 @@ async fn run_http_inner(
 /// - 底层在 Tokio 线程池跑 `reqwest` 流式请求；
 /// - 调用线程每 80ms 轮询取消标记、空闲超时与总超时，取消瞬间 `task.abort()` 立刻断连；
 /// - 文本增量通过 `on_delta` 实时回调（无需 `'static` / `Send`）。
+pub(crate) const GATEWAY_BEFORE_SEND: &str = "模型请求尚未发出，无法连接网关";
+
+thread_local! {
+    static SINGLE_GATEWAY_DELIVERY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn with_single_gateway_delivery<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SINGLE_GATEWAY_DELIVERY.set(self.0);
+        }
+    }
+    let _restore = Restore(SINGLE_GATEWAY_DELIVERY.replace(true));
+    run()
+}
+
 pub(crate) fn complete_blocking(
     target: &DirectTarget,
     req: LlmRequest,
     cancel: Option<&crate::process::CaptureHandle>,
     on_delta: Option<&mut dyn FnMut(&str)>,
 ) -> Result<LlmResponse, String> {
-    complete_blocking_inner(target, req, cancel, on_delta, true)
+    complete_blocking_inner(target, req, cancel, on_delta, !SINGLE_GATEWAY_DELIVERY.get())
 }
 
 pub(crate) fn complete_bounded_text(

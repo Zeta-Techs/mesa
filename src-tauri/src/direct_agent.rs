@@ -803,7 +803,11 @@ fn run_agent_loop(
         let resp = match complete_blocking(target, req, Some(&handle), delta_opt) {
             Ok(r) => r,
             Err(e) => {
-                loop_err = Some(e);
+                loop_err = Some(if round > 0 && e.starts_with(crate::direct_llm::GATEWAY_BEFORE_SEND) {
+                    format!("已有请求发出，后续一轮连接失败：{e}")
+                } else {
+                    e
+                });
                 break;
             }
         };
@@ -925,7 +929,7 @@ fn run_agent_loop(
         None => {
             let text = answer_segments.join("\n\n").trim().to_string();
             if text.is_empty() {
-                Err("AI 返回为空（无文本输出）".into())
+                Err(crate::ai::EMPTY_REPLY_ERROR.into())
             } else {
                 let extra_cost = mcp.as_ref().map_or(0.0, McpSession::sub_cost_usd);
                 let total_cost_usd = match (cost_usd, extra_cost > 0.0) {

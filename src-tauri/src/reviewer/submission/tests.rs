@@ -1,5 +1,7 @@
+use super::dispatch::{
+    collect_submission_findings, missing_submission_positions, retry_keeps_findings, run_at,
+};
 use super::*;
-use super::dispatch::{collect_submission_findings, missing_submission_positions, retry_keeps_findings};
 
 struct TempScope(PathBuf);
 
@@ -71,6 +73,199 @@ fn submission_retries_only_failed_or_incomplete_seats_and_replaces_same_model_ev
     evidence.state = "failed".into();
     evidence.findings.clear();
     assert!(!retry_keeps_findings(&round, &evidence, &next).unwrap());
+}
+
+#[test]
+fn a10_submission_reopens_after_partial_batches_without_replaying_completed_work() {
+    use crate::direct_llm::DirectTarget;
+    use std::time::Duration;
+
+    let (_temp, scope) = TempScope::new();
+    let draft = "可能降低给定条件下的阻抗 [@source2026]。\n".repeat(31);
+    let final_text = "证实降低给定条件下的阻抗 [@source2026]。\n".repeat(31);
+    fs::write(scope.source.join(DRAFT), &draft).unwrap();
+    fs::write(scope.source.join(FINAL), &final_text).unwrap();
+    let revision = scope.snapshot().unwrap().revision;
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let profile: crate::profiles::Profile = serde_json::from_value(serde_json::json!({
+        "id": "submission-fixture", "agent": "qwen", "name": "合成定稿连接",
+        "noAuth": true, "hasKey": false,
+        "baseUrl": format!("http://{}", server.server_addr().to_ip().unwrap()),
+        "models": ["gpt-5-mini", "gpt-4.1-mini"]
+    })).unwrap();
+    let target = crate::direct_llm::target_from_profile(&profile, Some("gpt-5-mini"), None, false)
+        .unwrap().unwrap();
+    let alternative = crate::direct_llm::target_from_profile(&profile, Some("gpt-4.1-mini"), None, false)
+        .unwrap().unwrap();
+    let offline = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let unreachable = DirectTarget {
+        base_url: format!("http://{}", offline.local_addr().unwrap()),
+        ..target.clone()
+    };
+    drop(offline);
+    let provider = std::thread::spawn(move || {
+        let mut recorded = Vec::new();
+        for index in 0..6 {
+            let mut request = server
+                .recv_timeout(Duration::from_secs(20))
+                .unwrap()
+                .unwrap();
+            let request_body: serde_json::Value = serde_json::from_reader(request.as_reader()).unwrap();
+            let messages = request_body["messages"].as_array().unwrap();
+            let prompt = messages.last().unwrap()["content"].as_str().unwrap();
+            let model = request_body["model"].as_str().unwrap();
+            assert_eq!(model, if index == 5 { "gpt-4.1-mini" } else { "gpt-5-mini" });
+            let positions: Vec<_> = prompt
+                .split_once("待复审位置：")
+                .unwrap()
+                .1
+                .split_once('。')
+                .unwrap()
+                .0
+                .split('、')
+                .map(str::to_string)
+                .collect();
+            let body = if index == 2 {
+                String::new()
+            } else {
+                positions
+                    .iter()
+                    .map(|at| format!("[P2] [{at}] 合成回执"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            recorded.push(positions);
+            if index == 5 {
+                drop(request.into_writer());
+            } else {
+                let body = serde_json::json!({
+                    "model": model,
+                    "choices": [{"message": {"role": "assistant", "content": body}, "finish_reason": "stop"}]
+                }).to_string();
+                request
+                    .respond(tiny_http::Response::from_string(body).with_header(
+                        tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap(),
+                    ))
+                    .unwrap();
+            }
+        }
+        recorded
+    });
+    let send = |target: &DirectTarget, prompt| {
+        let started = std::cell::Cell::new(false);
+        let result = crate::direct_agent::run_direct_readonly_inspect(
+            target, &scope.source, &[], prompt, &[],
+            Duration::from_secs(10), Duration::from_secs(10), None,
+            |_| started.set(true),
+        ).map(|(text, _)| text);
+        assert!(started.get());
+        (result, started.get())
+    };
+    let run = |scope: &SubmissionScope,
+               seat,
+               model: &str,
+               inspect: &mut dyn FnMut(String) -> (Result<String, String>, bool)| {
+        run_at(
+            scope,
+            scope.snapshot().unwrap(),
+            seat,
+            model.to_string(),
+            model.to_string(),
+            inspect,
+        )
+    };
+    let reopened = || SubmissionScope {
+        source: scope.source.clone(),
+        project: scope.project.clone(),
+        record_dir: scope.record_dir.clone(),
+        step_name: scope.step_name.clone(),
+    };
+    let argument = run(
+        &scope,
+        SubmissionSeat::Argument,
+        &target.model,
+        &mut |prompt| send(&target, prompt),
+    )
+    .unwrap();
+    assert_eq!(argument.reports[0].findings.len(), 31);
+    let first_id = argument.reports[0].report_id.clone();
+    let empty = run(
+        &scope,
+        SubmissionSeat::Evidence,
+        &target.model,
+        &mut |prompt| send(&target, prompt),
+    )
+    .unwrap();
+    assert!(empty
+        .reports
+        .iter()
+        .any(|report| report.seat == SubmissionSeat::Evidence && report.state == "failed"));
+    let mut attempted = 0;
+    let failed = run(
+        &reopened(),
+        SubmissionSeat::Evidence,
+        &target.model,
+        &mut |prompt| {
+            attempted += 1;
+            if attempted == 2 {
+                send(&unreachable, prompt)
+            } else {
+                send(&target, prompt)
+            }
+        },
+    )
+    .unwrap();
+    let evidence = failed
+        .reports
+        .iter()
+        .find(|report| report.seat == SubmissionSeat::Evidence)
+        .unwrap();
+    assert_eq!(evidence.state, "failed");
+    assert_eq!(evidence.findings.len(), 20);
+
+    let completed = run(
+        &reopened(),
+        SubmissionSeat::Evidence,
+        &target.model,
+        &mut |prompt| send(&target, prompt),
+    )
+    .unwrap();
+    assert_eq!(completed.reports[0].report_id, first_id);
+    assert_eq!(completed.reports[1].findings.len(), 31);
+    let dropped = run(
+        &reopened(),
+        SubmissionSeat::Evidence,
+        &alternative.model,
+        &mut |prompt| send(&alternative, prompt),
+    )
+    .unwrap();
+    assert_eq!(dropped.reports[1].state, "pending_verify");
+    let after_restart = reopened();
+    let outcome = run(
+        &after_restart,
+        SubmissionSeat::Evidence,
+        &alternative.model,
+        &mut |_| panic!("待核对不能重复发送"),
+    );
+    assert!(outcome.unwrap_err().contains("待核对"));
+    let persisted = after_restart.read_round(&revision).unwrap();
+    assert_eq!(
+        persisted.reports[&SubmissionSeat::Argument].report_id,
+        first_id
+    );
+    assert_eq!(persisted.previous_attempts.len(), 3);
+    assert_eq!(persisted.previous_attempts[1].findings.len(), 20);
+    assert_eq!(persisted.previous_attempts[2].findings.len(), 31);
+    assert_eq!(scope.snapshot().unwrap().revision, revision);
+    assert_eq!(
+        fs::read_to_string(scope.source.join(FINAL)).unwrap(),
+        final_text
+    );
+    let requests = provider.join().unwrap();
+    assert_eq!(requests[0], requests[3]);
+    assert_eq!(requests[1], requests[4]);
+    assert_eq!(requests[4].len(), 11);
 }
 
 #[test]
