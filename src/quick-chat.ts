@@ -3,7 +3,8 @@
  *  随手聊历史列表（新对话右键菜单、聊天空态）2026-10-23 撤掉：对话挂进侧栏项目树（sidebar-chats.ts）；
  *  运行页标签条与它的「+」2026-10-24 撤掉，新开只走侧栏「新对话」与项目行 ＋。 */
 import type { SessionMetaDto } from "./types";
-import { pathKey } from "./path-utils.ts";
+import type { RunOverviewInput } from "./run-overview.ts";
+import { pathKey, samePath } from "./path-utils.ts";
 import {
   chatEligibleModelsForProfile,
   isProfileAutoDefaultEligible,
@@ -239,6 +240,18 @@ export function isProjectMainKeyFor(
   if (!reuseKey || !reuseKey.startsWith(PROJECT_MAIN_KEY_PREFIX)) return false;
   const suffix = reuseKey.slice(PROJECT_MAIN_KEY_PREFIX.length);
   return Boolean(suffix) && pathKey(suffix, isWindows) === pathKey(projectPath, isWindows);
+}
+
+export function findIdleProjectMainTab(
+  tabs: readonly RunOverviewInput[],
+  projectPath: string,
+  isWindows: boolean,
+): RunOverviewInput | undefined {
+  return tabs.find((tab) =>
+    isProjectMainKeyFor(tab.reuseKey, projectPath, isWindows) &&
+    samePath(tab.cwd, projectPath, isWindows) &&
+    isBlankChatTab({}, tab) && !tab.runId && !tab.queuedCount,
+  );
 }
 
 export interface ProjectMainRunCandidate {

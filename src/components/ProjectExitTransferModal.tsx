@@ -36,9 +36,9 @@ import {
 } from "../project-exit-transfer";
 import type { ProjectDto } from "../types";
 import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, relativeUnder, samePath } from "../path-utils";
+import { pathWithin, relativeUnder } from "../path-utils";
 import { readComposerDraft, readComposerStash } from "../composer-drafts";
-import { isBlankChatTab, isProjectMainKeyFor, projectMainReuseKey } from "../quick-chat";
+import { findIdleProjectMainTab, projectMainReuseKey } from "../quick-chat";
 import { useAppStore } from "../store";
 
 const EXPORT_REASONS: Record<string, string> = {
@@ -287,10 +287,7 @@ export function ProjectExitTransferModal({
         : `项目已安全移动至 ${receipt.project.path}（校验 ${receipt.verifiedFiles} 个文件）`;
       const oldKey = projectMainReuseKey(projectPath, IS_WINDOWS);
       const state = useAppStore.getState();
-      const oldMain = state.terminalRunInputs.find((tab) =>
-        isProjectMainKeyFor(tab.reuseKey, projectPath, IS_WINDOWS) && samePath(tab.cwd, projectPath, IS_WINDOWS) &&
-        isBlankChatTab({}, tab) && !tab.runId && !tab.queuedCount,
-      );
+      const oldMain = findIdleProjectMainTab(state.terminalRunInputs, projectPath, IS_WINDOWS);
       const oldTabKey = oldMain ? `tab:${oldMain.tabId}` : null;
       if (oldMain && !readComposerDraft(oldKey) && !readComposerStash(oldKey) &&
           !readComposerDraft(oldTabKey) && !readComposerStash(oldTabKey)) {
