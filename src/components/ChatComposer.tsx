@@ -92,6 +92,7 @@ import {
   migrateComposerDraft,
   patchStoredDraftLinkedSessionExcerpt,
   readComposerDraft,
+  readInitialComposerDraft,
   writeComposerDraft,
   type ComposerDraft,
   type ComposerSelectionRange,
@@ -1101,11 +1102,7 @@ export default function ChatComposer({
         annotationsRef.current.length === 0 &&
         linkedSessionsRef.current.length === 0
       ) {
-        let saved = readComposerDraft(nextKey);
-        if (!saved && annotationScope && cwd && isProjectMainKeyFor(nextKey, cwd, IS_WINDOWS)) {
-          migrateComposerDraft(`tab:${annotationScope}`, nextKey);
-          saved = readComposerDraft(nextKey);
-        }
+        const saved = readInitialComposerDraft(nextKey, cwd, annotationScope, IS_WINDOWS);
         if (saved) applyDraftToLive(saved);
       }
       hydratedDraftKeyRef.current = nextKey;

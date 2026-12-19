@@ -298,12 +298,18 @@ export function describeSessionArchiveImpact(input: {
 export function salvageUnrecoverableQueueToDraft(input: {
   targetTabId: string | null | undefined;
   targetSessionId?: string | null;
-  targetDraftKey?: string | null;
+  targetProject?: { path?: string | null; reuseKey?: string | null; isWindows: boolean };
   projectRoot?: string | null;
   items: readonly Pick<AcpQueueItem, "text">[];
   storage?: StorageLike | null;
 }): string {
-  const key = input.targetDraftKey ?? draftKeyFor({ sessionId: input.targetSessionId, tabId: input.targetTabId });
+  const key = draftKeyFor({
+    sessionId: input.targetSessionId,
+    tabId: input.targetTabId,
+    projectPath: input.targetProject?.path,
+    reuseKey: input.targetProject?.reuseKey,
+    isWindows: input.targetProject?.isWindows,
+  });
   const existing = key ? readComposerDraft(key, input.storage) : null;
   const mergedText = mergeAcpQueueIntoDraftText(existing?.text ?? "", input.items);
   if (key && mergedText) {

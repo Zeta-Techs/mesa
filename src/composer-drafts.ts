@@ -391,6 +391,14 @@ export function migrateComposerDraft(
   saveMap(storage, map);
 }
 
+/** 旧版尚未启动的主对话草稿按标签保存，首次恢复时迁到已核验的项目键。 */
+export function readInitialComposerDraft(key: string, cwd: string | null, tabId: string | null, isWindows: boolean): ComposerDraft | null {
+  const saved = readComposerDraft(key);
+  if (saved || !tabId || !cwd || !isProjectMainKeyFor(key, cwd, isWindows)) return saved;
+  migrateComposerDraft(`tab:${tabId}`, key);
+  return readComposerDraft(key);
+}
+
 /** 紧凑可读的文件体积标签（供输入框附件卡展示） */
 export function formatByteSize(bytes: number | null | undefined): string | null {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return null;
