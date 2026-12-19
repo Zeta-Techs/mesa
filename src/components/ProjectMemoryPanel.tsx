@@ -2,12 +2,18 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "./ConfirmDialog";
 import { normalizeWorkMode } from "../work-mode";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
+import { useAppStore } from "../store";
 import {
   FIVE_CONTEXT_INFO_KINDS,
   formatOmittedEntriesDetail,
   MEMORY_AI_CHAR_CAP,
   partitionMemoryLifecycle,
   shortMemoryRevision,
+  readTurnOnlyProjectRules,
+  turnOnlyProjectRuleKey,
+  writeTurnOnlyProjectRules,
   type MemoryCandidateDto,
   type MemoryCandidateResolutionResultDto,
 } from "../project-memory-lifecycle";
@@ -72,6 +78,10 @@ export default function ProjectMemoryPanel({
   const [doc, setDoc] = useState<Document | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [turnOnlyTabId, setTurnOnlyTabId] = useState("");
+  const sessionTabs = useAppStore((state) => state.terminalRunInputs);
+  const turnOnlyTabs = (sessionTabs ?? []).filter((session) => session.sessionId && !session.shell && samePath(session.cwd, projectPath, IS_WINDOWS));
+  const turnOnlyTarget = turnOnlyTabs.find((session) => session.tabId === turnOnlyTabId);
   const [text, setText] = useState("");
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -167,6 +177,10 @@ export default function ProjectMemoryPanel({
       | "dismiss",
   ) {
     if (!doc || busy) return;
+    if (resolution === "this_turn_only" && !onTurnOnlyDecision && !turnOnlyTarget?.sessionId) {
+      setError("请先选定接收本轮例外的项目对话");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -192,8 +206,15 @@ export default function ProjectMemoryPanel({
         setCandidateDraftText("");
       }
       if (resolution === "this_turn_only" && res.turnOnlyText) {
-        onTurnOnlyDecision?.(res.turnOnlyText);
-        setNotice(`已设为「仅本轮例外」：仅用于当前对话，未改写项目长期知识与运行中冻结任务。`);
+        if (onTurnOnlyDecision) {
+          onTurnOnlyDecision(res.turnOnlyText);
+          setNotice("已交给当前对话，仅随下一条消息发送。");
+        } else if (turnOnlyTarget?.sessionId) {
+          const key = turnOnlyProjectRuleKey(projectPath, turnOnlyTarget.agentId, turnOnlyTarget.sessionId, IS_WINDOWS);
+          const rules = readTurnOnlyProjectRules(key).filter((rule) => rule.id !== candidate.id);
+          writeTurnOnlyProjectRules(key, [...rules, { id: candidate.id, text: res.turnOnlyText }]);
+          setNotice(`已放入「${turnOnlyTarget.title || "所选对话"}」的下一条消息，可从输入框移除。`);
+        }
       } else if (resolution === "convert_to_rule") {
         setNotice(`已转为项目规则（.ccode/project.toml），未在项目记忆中重复保存两份。`);
       } else if (resolution === "replace_next_turn") {
@@ -397,6 +418,14 @@ export default function ProjectMemoryPanel({
                       </p>
                     )}
 
+                    {!onTurnOnlyDecision && <label className="mt-2 flex flex-wrap items-center gap-1.5 text-micro text-l3">
+                      <span>本轮例外接收对话</span>
+                      <select value={turnOnlyTabId} onChange={(event) => setTurnOnlyTabId(event.target.value)}
+                        className="rounded border border-field bg-raised px-1.5 py-0.5" disabled={busy || !turnOnlyTabs.length}>
+                        <option value="">{turnOnlyTabs.length ? "选择对话" : "请先打开项目对话"}</option>
+                        {turnOnlyTabs.map((session) => <option key={session.tabId} value={session.tabId}>{session.title || session.agentId}</option>)}
+                      </select>
+                    </label>}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {cand.conflict ? (
                         <>

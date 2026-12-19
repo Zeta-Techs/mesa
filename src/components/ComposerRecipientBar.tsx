@@ -30,6 +30,7 @@ import {
   type RecipientRuntimeEnv,
 } from "../composer-recipient";
 import { IS_WINDOWS } from "../hotkeys";
+import { readTurnOnlyProjectRules, TURN_ONLY_RULE_EVENT, turnOnlyProjectRuleKey, writeTurnOnlyProjectRules } from "../project-memory-lifecycle";
 import {
   composeMesaStatePrompt,
   shouldAttachMesaStateDelta,
@@ -48,6 +49,7 @@ import {
 export interface UseChatComposerRecipientOptions {
   tabId?: string | null;
   sessionId?: string | null;
+  agentId?: string | null;
   reuseKey?: string | null;
   cwd?: string | null;
   permTier?: string | null;
@@ -61,6 +63,7 @@ export interface ChatComposerRecipientBinding {
   draftKey: string | null;
   bar: ReactNode;
   sendToTask: (text: string) => Promise<string | null>;
+  sendMainText: (text: string, isCommand: boolean, generating: boolean, send: (text: string) => Promise<string | null>) => Promise<string | null>;
   /** 科研主对话发言前向后端拉取脱敏 `〔Mesa 状态〕` 增量并前置拼接；非科研主对话或斜杠命令原样返回 */
   prepareMainSendText: (text: string) => Promise<string>;
 }
@@ -68,6 +71,7 @@ export interface ChatComposerRecipientBinding {
 export function useChatComposerRecipient({
   tabId = null,
   sessionId = null,
+  agentId = null,
   reuseKey = null,
   cwd = null,
   permTier = null,
@@ -75,6 +79,34 @@ export function useChatComposerRecipient({
   onRequestFocus,
 }: UseChatComposerRecipientOptions): ChatComposerRecipientBinding {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
+  const [, refreshTurnOnlyRules] = useState(0);
+  const sendingTurnOnly = useRef(false);
+  const turnOnlyKey = cwd && agentId && sessionId ? turnOnlyProjectRuleKey(cwd, agentId, sessionId, IS_WINDOWS) : null;
+  const turnOnlyRules = turnOnlyKey ? readTurnOnlyProjectRules(turnOnlyKey) : [];
+
+  useEffect(() => {
+    const refresh = () => refreshTurnOnlyRules((tick) => tick + 1);
+    window.addEventListener(TURN_ONLY_RULE_EVENT, refresh);
+    return () => window.removeEventListener(TURN_ONLY_RULE_EVENT, refresh);
+  }, []);
+
+  async function sendMainText(text: string, isCommand: boolean, generating: boolean, send: (outgoing: string) => Promise<string | null>) {
+    if (!turnOnlyKey || isCommand) return send(text);
+    const rules = readTurnOnlyProjectRules(turnOnlyKey);
+    if (!rules.length) return send(text);
+    if (generating || sendingTurnOnly.current) return "请等当前请求结束，再发送带本轮例外的消息";
+    sendingTurnOnly.current = true;
+    try {
+      const error = await send(`【仅本轮项目规则】\n${rules.map((rule) => `- ${rule.text}`).join("\n")}\n\n${text}`);
+      if (!error) {
+        const sentIds = new Set(rules.map((rule) => rule.id));
+        writeTurnOnlyProjectRules(turnOnlyKey, readTurnOnlyProjectRules(turnOnlyKey).filter((rule) => !sentIds.has(rule.id)));
+      }
+      return error;
+    } finally {
+      sendingTurnOnly.current = false;
+    }
+  }
   const storeReuseKey = useMemo(
     () => (tabId ? (terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null),
     [tabId, terminalRunInputs],
@@ -438,8 +470,18 @@ export function useChatComposerRecipient({
     isTaskTarget: state.kind === "task" && state.target !== null,
     recipientLabel: recipientDisplayLabel(state),
     draftKey: effectiveDraftKey,
-    bar,
+    bar: turnOnlyKey && turnOnlyRules.length && state.kind !== "task" ? (
+      <div className="space-y-1" aria-label="仅本轮项目规则">
+        {bar}
+        {turnOnlyRules.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 rounded border border-hairline bg-surface px-2 py-1 text-micro text-l3">
+          <span className="break-words">仅本轮：{rule.text}</span>
+          <button type="button" className="shrink-0 text-l2 hover:text-l1" aria-label="移除本轮规则"
+            onClick={() => writeTurnOnlyProjectRules(turnOnlyKey, readTurnOnlyProjectRules(turnOnlyKey).filter((item) => item.id !== rule.id))}>移除</button>
+        </div>)}
+      </div>
+    ) : bar,
     sendToTask,
+    sendMainText,
     prepareMainSendText,
   };
 }

@@ -1684,7 +1684,7 @@ export default function ChatSurface({
       const res = await onRelayConfirm(outgoing, handoffSelRef.current.request);
       return res.error;
     }
-    return onSend(outgoing);
+    return recipient.sendMainText(outgoing, text.trimStart().startsWith("/"), generating, onSend);
   }
   sendFromComposerRef.current = sendFromComposer;
 
@@ -1878,7 +1878,7 @@ export default function ChatSurface({
       ? effectivePermissionTier(launchPick.permission, launchPick.permissionMode, launchPick.permissionNote)
       : null;
   const composerTone = permTier === "full" ? "full" : permTier === "discuss" || readOnly ? "discuss" : null;
-  const recipient = useChatComposerRecipient({ tabId, sessionId, reuseKey, cwd, permTier, readOnly, onRequestFocus: focusMainComposer });
+  const recipient = useChatComposerRecipient({ tabId, sessionId, agentId, reuseKey, cwd, permTier, readOnly, onRequestFocus: focusMainComposer });
   // 权限字平时灰；人亲手切到完全访问时与输入框上沿细线同一下亮 caution（2026-10-23 用户）。
   // 只认人换档：切换对话、刚打开时档位读进来都不亮（2026-10-25 用户：每切一段对话都亮很难看）
   const [fullPickSeq, setFullPickSeq] = useState(0);

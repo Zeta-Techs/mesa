@@ -9,6 +9,33 @@
  */
 
 import type { KnowledgeForAiDto } from "./types.ts";
+import { pathKey } from "./path-utils.ts";
+
+export const TURN_ONLY_RULE_EVENT = "mesa:turn-only-project-rule";
+
+export interface TurnOnlyProjectRule {
+  id: string;
+  text: string;
+}
+
+export function turnOnlyProjectRuleKey(projectPath: string, agentId: string, sessionId: string, isWindows: boolean): string {
+  return `mesa-turn-only:${JSON.stringify([pathKey(projectPath, isWindows), agentId, sessionId])}`;
+}
+
+export function readTurnOnlyProjectRules(key: string): TurnOnlyProjectRule[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((rule) => typeof rule?.id === "string" && typeof rule?.text === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeTurnOnlyProjectRules(key: string, rules: readonly TurnOnlyProjectRule[]) {
+  if (rules.length) localStorage.setItem(key, JSON.stringify(rules));
+  else localStorage.removeItem(key);
+  window.dispatchEvent(new Event(TURN_ONLY_RULE_EVENT));
+}
 
 export const MEMORY_AI_CHAR_CAP = 6000;
 export const LOCKED_RULES_WARN_CHAR_CAP = 4500;
