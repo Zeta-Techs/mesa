@@ -52,6 +52,16 @@ test("draftKeyFor 优先使用 sessionId，其次 tabId", () => {
   assert.equal(draftKeyFor({ sessionId: "  ", tabId: "" }), null);
 });
 
+test("尚未启动的主对话换标签后恢复项目草稿，同名项目彼此隔离", () => {
+  const first = { projectPath: "C:/Audit/Study", reuseKey: "project-main:c:/audit/study", isWindows: true, tabId: "t-1" };
+  const reopened = { ...first, projectPath: "c:\\AUDIT\\Study", tabId: "t-2" };
+  const key = draftKeyFor(first);
+  assert.equal(key, "project-main:c:/audit/study");
+  assert.equal(draftKeyFor(reopened), key);
+  assert.equal(draftKeyFor({ ...reopened, projectPath: "D:/Audit/Study" }), "tab:t-2");
+  assert.equal(draftKeyFor({ ...reopened, sessionId: "s-2" }), "session:s-2");
+});
+
 test("writeComposerDraft / readComposerDraft / clearComposerDraft / migrateComposerDraft 与 LRU 上限", () => {
   const st = memStorage();
   writeComposerDraft("tab:t1", { text: "草稿内容", paths: ["/tmp/a.png"], updatedAt: 100 }, st);

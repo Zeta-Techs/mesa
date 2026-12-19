@@ -26,7 +26,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { detectSystemPermissionKind } from "../system-permissions";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
-import { sessionDisplayTitle } from "../quick-chat";
+import { isProjectMainKeyFor, sessionDisplayTitle } from "../quick-chat";
 import {
   extractSessionExcerpt,
   formatSessionMentionsContext,
@@ -1101,7 +1101,11 @@ export default function ChatComposer({
         annotationsRef.current.length === 0 &&
         linkedSessionsRef.current.length === 0
       ) {
-        const saved = readComposerDraft(nextKey);
+        let saved = readComposerDraft(nextKey);
+        if (!saved && annotationScope && cwd && isProjectMainKeyFor(nextKey, cwd, IS_WINDOWS)) {
+          migrateComposerDraft(`tab:${annotationScope}`, nextKey);
+          saved = readComposerDraft(nextKey);
+        }
         if (saved) applyDraftToLive(saved);
       }
       hydratedDraftKeyRef.current = nextKey;
@@ -1113,7 +1117,8 @@ export default function ChatComposer({
       return;
     }
 
-    if (prevKey?.startsWith("tab:") && nextKey?.startsWith("session:")) {
+    if (nextKey?.startsWith("session:") && (prevKey?.startsWith("tab:")
+      || (cwd && isProjectMainKeyFor(prevKey, cwd, IS_WINDOWS)))) {
       stash.syncStashForKey(nextKey, prevKey);
       const curDraft = snapshotLiveDraft();
       if (!isDraftEmpty(curDraft)) {

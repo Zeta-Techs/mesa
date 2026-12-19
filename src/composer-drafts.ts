@@ -9,6 +9,7 @@ import type { ChatQuote } from "./chat-navigation.ts";
 import { sanitizeStoredAnnotations, type ChatAnnotation } from "./chat-annotations.ts";
 import { pathWithin, samePath } from "./path-utils.ts";
 import type { LinkedSessionRef } from "./session-mention.ts";
+import { isProjectMainKeyFor, projectMainReuseKey } from "./quick-chat.ts";
 
 export const COMPOSER_DRAFTS_STORAGE_KEY = "mesa.composer.drafts.v1";
 export const COMPOSER_DRAFTS_CAP = 40;
@@ -48,13 +49,19 @@ function defaultStorage(): StorageLike | null {
   }
 }
 
-/** 根据当前会话 id / 标签 id 计算草稿持久化键；都没有返回 null */
+/** 会话优先，尚未启动的项目主对话按项目恢复，其余草稿按标签保留。 */
 export function draftKeyFor(opts: {
   sessionId?: string | null;
   tabId?: string | null;
+  projectPath?: string | null;
+  reuseKey?: string | null;
+  isWindows?: boolean;
 }): string | null {
   const sid = opts.sessionId?.trim();
   if (sid) return `session:${sid}`;
+  if (opts.projectPath && isProjectMainKeyFor(opts.reuseKey, opts.projectPath, opts.isWindows)) {
+    return projectMainReuseKey(opts.projectPath, opts.isWindows);
+  }
   const tid = opts.tabId?.trim();
   if (tid) return `tab:${tid}`;
   return null;

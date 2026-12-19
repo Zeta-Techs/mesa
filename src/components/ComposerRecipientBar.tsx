@@ -235,7 +235,7 @@ export function useChatComposerRecipient({
     [state, runtimeEnv],
   );
 
-  const baseDraftKey = draftKeyFor({ sessionId, tabId });
+  const baseDraftKey = draftKeyFor({ sessionId, tabId, projectPath: mainChatScopeRoot, reuseKey: effectiveReuseKey, isWindows: IS_WINDOWS });
   const effectiveDraftKey = composerDraftKeyForRecipient(baseDraftKey, state, IS_WINDOWS);
 
   const handleClear = useCallback(() => {

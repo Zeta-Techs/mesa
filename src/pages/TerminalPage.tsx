@@ -4282,9 +4282,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (saveAsDraft) {
         const remaining = tabsRef.current.filter((t) => t.id !== id);
         const fallback = remaining[remaining.length - 1];
+        const targetSessionId = fallback ? (sessionByTabRef.current[fallback.id]?.sessionId ?? statusesRef.current[fallback.id]?.sessionId ?? fallback.resumeSessionId ?? null) : null;
         const merged = salvageUnrecoverableQueueToDraft({
           targetTabId: fallback?.id ?? null,
-          targetSessionId: fallback ? (sessionByTabRef.current[fallback.id]?.sessionId ?? statusesRef.current[fallback.id]?.sessionId ?? fallback.resumeSessionId ?? null) : null,
+          targetDraftKey: draftKeyFor({
+            sessionId: targetSessionId,
+            tabId: fallback?.id,
+            projectPath: fallback?.initialCwd,
+            reuseKey: fallback?.reuseKey,
+            isWindows: IS_WINDOWS,
+          }),
           projectRoot: s?.cwd ?? tab?.initialCwd ?? resolvedProjectRoot,
           items: queuedItems,
         });
