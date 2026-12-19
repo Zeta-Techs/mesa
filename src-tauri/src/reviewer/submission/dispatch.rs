@@ -1,0 +1,137 @@
+//! 定稿逐席尝试、分批派发与位置对账。
+
+use super::*;
+use crate::reviewer::{parse_reviewer_findings_with_limit, profile_readonly_eligible, snapshot_worktree_hashes};
+
+pub(super) fn run(
+    input: SubmissionInput,
+    expected_revision: String,
+    seat: SubmissionSeat,
+    profile_id: String,
+    model: String,
+) -> Result<SubmissionStatus, String> {
+    let scope = SubmissionScope::resolve(input)?;
+    let snapshot = scope.snapshot()?;
+    if snapshot.revision != expected_revision || snapshot.manuscript.trim().is_empty() {
+        return Err("稿件或评审材料版本已变化，请刷新后确认".into());
+    }
+    let profiles = crate::profiles::ProfileStore::new()?.list()?;
+    let profile = profiles.iter().find(|profile| profile.id == profile_id && !profile.slot_missing
+        && profile.models.iter().any(|available| available == &model) && profile_readonly_eligible(profile, Some(&model)))
+        .ok_or("指定连接或模型无法支持只读独立审阅")?;
+    let model = model.trim().to_owned();
+    let before = snapshot_worktree_hashes(&scope.source);
+    let run_id = uuid::Uuid::new_v4().simple().to_string();
+    let model_family = crate::desk_broker::review_integrity::infer_review_model_family(&profile.agent, &model);
+    let mut report = SubmissionReport { report_id: run_id.clone(), seat, revision: expected_revision.clone(), model: model.clone(), model_family,
+        readonly_verified: false, state: "pending_verify".into(), created_at: now_iso(), summary: String::new(), findings: Vec::new() };
+    let previous = scope.last_independent(&snapshot.revision)?;
+    let (_, changed, _) = previous_claims(&previous, &snapshot);
+    let mut priority = changed;
+    priority.extend(strengthened_locations(snapshot.texts.get(DRAFT).and_then(|text| text.as_deref()).unwrap_or(""), &snapshot.manuscript));
+    priority.sort();
+    priority.dedup();
+    scope.update_round(&snapshot, |round| {
+        if let Some(previous) = round.reports.get(&seat) {
+            if !matches!(previous.state.as_str(), "failed" | "incomplete") {
+                return Err("该席已有完整回执或待核对请求，不会重复启动".into());
+            }
+            if !previous.findings.is_empty() && !same_model(previous, &report) {
+                return Err("该席已有有效意见，请继续用原模型补齐缺项".into());
+            }
+            report.findings.clone_from(&previous.findings);
+            report.readonly_verified = previous.readonly_verified;
+            round.previous_attempts.push(previous.clone());
+        }
+        round.reports.insert(seat, report.clone());
+        Ok(())
+    })?;
+    let remaining = missing_submission_positions(&priority, &report.findings);
+    let batches: Vec<_> = if priority.is_empty() && report.findings.is_empty() {
+        vec![&[][..]]
+    } else {
+        remaining.chunks(20).collect()
+    };
+    for batch in batches {
+        if scope.snapshot()?.revision != expected_revision || snapshot_worktree_hashes(&scope.source) != before {
+            report.state = "failed".into();
+            report.summary = "派发前发现材料换版，已暂停剩余批次。".into();
+            save_submission_attempt(&scope, &snapshot, &report, None)?;
+            return evaluate(&scope, scope.snapshot()?);
+        }
+        let prompt = format!("你正在独立只读审阅综述步骤「{}」的 {}。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。逐一核对本批位置，即使原文支持也单独回执。待复审位置：{}。有列出位置时只返回本批位置。不要判断可投稿。", scope.step_name, snapshot.manuscript_path, seat.scope(), batch.join("、"));
+        let result = crate::ai::ai_inspect_readonly(vec![profile.clone()], Some(profile_id.clone()), Some(model.clone()), &scope.source, &[scope.project.join("papers").to_string_lossy().into_owned()], prompt, None, None, None, &[]);
+        let current = scope.snapshot()?;
+        let verified = current.revision == expected_revision && snapshot_worktree_hashes(&scope.source) == before;
+        match result {
+            Ok(raw) if verified && !raw.trim().is_empty() => {
+                let clean = redact_sensitive_text(&raw);
+                collect_submission_findings(&mut report, batch, &clean);
+                report.readonly_verified = true;
+                report.summary = clean.chars().take(6000).collect();
+                save_submission_attempt(&scope, &snapshot, &report, Some(clean))?;
+            }
+            Ok(raw) => {
+                report.state = if verified { "failed" } else { "pending_verify" }.into();
+                report.summary = if verified { "该批次未收到正文，可以重试此席。" } else { "审阅期间材料发生变化，请核对原请求。" }.into();
+                save_submission_attempt(&scope, &snapshot, &report, Some(redact_sensitive_text(&raw)))?;
+                return evaluate(&scope, current);
+            }
+            Err(reason) => {
+                report.summary = redact_sensitive_text(&reason).chars().take(500).collect();
+                save_submission_attempt(&scope, &snapshot, &report, None)?;
+                return evaluate(&scope, current);
+            }
+        }
+    }
+    let missing = missing_submission_positions(&priority, &report.findings);
+    if missing.is_empty() {
+        report.state = "completed".into();
+    } else {
+        report.state = "incomplete".into();
+        report.summary = format!("已核对 {}/{} 处。待补：{}", priority.len() - missing.len(), priority.len(), missing.join("、"));
+    }
+    save_submission_attempt(&scope, &snapshot, &report, None)?;
+    evaluate(&scope, scope.snapshot()?)
+}
+
+fn normalize_submission_position(location: &str) -> Option<String> {
+    let (path, line) = location.rsplit_once(':')?;
+    let number = line.trim().trim_start_matches(['L', 'l']).parse::<usize>().ok()?;
+    (number > 0).then(|| format!("{}:{number}", path.trim().replace('\\', "/")))
+}
+
+pub(super) fn missing_submission_positions(required: &[String], findings: &[SubmissionFinding]) -> Vec<String> {
+    let covered: BTreeSet<_> = findings.iter().filter_map(|finding| finding.location.as_deref()).collect();
+    required.iter().filter(|position| !covered.contains(position.as_str())).cloned().collect()
+}
+
+pub(super) fn collect_submission_findings(report: &mut SubmissionReport, batch: &[String], raw: &str) {
+    for finding in parse_reviewer_findings_with_limit(raw, usize::MAX) {
+        let location = finding.location.as_deref().and_then(normalize_submission_position);
+        if !batch.is_empty() && (finding.priority.is_none() || !location.as_ref().is_some_and(|at| batch.contains(at))) {
+            continue;
+        }
+        if report.findings.iter().any(|item| item.location == location && item.note == finding.note && item.priority == finding.priority) {
+            continue;
+        }
+        report.findings.push(SubmissionFinding {
+            finding_id: format!("{}-{}", report.report_id, report.findings.len()),
+            location,
+            note: finding.note,
+            priority: finding.priority,
+        });
+    }
+}
+
+fn save_submission_attempt(scope: &SubmissionScope, snapshot: &SubmissionSnapshot, report: &SubmissionReport, raw: Option<String>) -> Result<(), String> {
+    scope.update_round(snapshot, |round| {
+        let stored = round.reports.get_mut(&report.seat).filter(|item| item.report_id == report.report_id)
+            .ok_or("独立审阅尝试已变化")?;
+        stored.clone_from(report);
+        if let Some(raw) = raw {
+            round.raw_receipts.entry(report.report_id.clone()).or_default().push(raw);
+        }
+        Ok(())
+    })
+}

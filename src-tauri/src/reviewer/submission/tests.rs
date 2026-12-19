@@ -1,4 +1,5 @@
 use super::*;
+use super::dispatch::{collect_submission_findings, missing_submission_positions};
 
 struct TempScope(PathBuf);
 
@@ -44,6 +45,30 @@ fn completed(seat: SubmissionSeat, model: &str, revision: &str) -> SubmissionRep
             note: "核对原句".into(),
             priority: Some("P1".into()),
         }],
+    }
+}
+
+#[test]
+fn submission_batches_keep_all_positions_and_avoid_duplicate_or_missing_receipts() {
+    for count in [0, 30, 31, 100, 101] {
+        let positions: Vec<_> = (1..=count).map(|line| format!("{FINAL}:{line}")).collect();
+        let mut report = completed(SubmissionSeat::Evidence, "fixture", "r1");
+        report.findings.clear();
+        for batch in positions.chunks(20).rev() {
+            let raw = batch.iter().rev().filter(|position| !position.ends_with(":31"))
+                .map(|position| format!("[P1] [{position}] 合成意见：核对这处引文"))
+                .collect::<Vec<_>>().join("\n");
+            collect_submission_findings(&mut report, batch, &raw);
+            collect_submission_findings(&mut report, batch, &raw);
+        }
+        let missing = missing_submission_positions(&positions, &report.findings);
+        assert_eq!(missing, if count >= 31 { vec![format!("{FINAL}:31")] } else { Vec::new() });
+        assert_eq!(report.findings.len(), count - missing.len());
+        if let Some(position) = missing.first() {
+            collect_submission_findings(&mut report, &missing, &format!("[P2] [{position}] 合成意见：缺项已核对"));
+        }
+        assert!(missing_submission_positions(&positions, &report.findings).is_empty());
+        assert_eq!(report.findings.len(), count);
     }
 }
 

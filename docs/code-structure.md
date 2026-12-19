@@ -2510,6 +2510,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   delegation.rs              # 负责人自己提单（`mesa_helper rework`）、授权清单 `[group.delegation]` 与硬编码防失控封顶（P2 §8 / §26）：按工作树 `same_path` 认发单方、按目标 `stepKind` 机械判单类、禁指下游/自指、密钥扫描拒收、单件≤4步/每天≤3单/同项目≤1件/跨项目全局≤2件/链上仅一层/每步日≤4轮硬封顶、连续 3 次原样批准建议放开；暴露 7 个 async Tauri 命令与 `helper_rework_cli`
   reviewer.rs                # 只读审稿人、长期要求沉淀与 K12 转载许可提前提醒（P3 §9 / §7.7 / K12；2026-12-08 接入流式推送 `reviewer-stream-<id>`、内置只读直连引擎与直连网关 `gw:<id>` 槽位）：只读审阅（`direct_agent::run_direct_readonly_inspect` / `ai::ai_inspect_readonly` + 前后工作区状态校验）、同提交去重缓存（`.ccode/local/reviewer-cache.json`）、支持 `INSPECT_AGENTS` 四家、合资格按量 API 连接及直连网关、步骤简报「本步补充要求」写入与同步我的团（#63）、直接引原图扫描；暴露 5 个 async Tauri 命令
   reviewer/submission.rs     # 综述定稿的同版只读双席、授权后单次调用、持锁意见及裁决、未变章节复用和当前语气、声明与导出核对
+  reviewer/submission/dispatch.rs # 定稿审阅逐席领取与分批派发、位置对账、已有意见及原始回执留存。
   reviewer/submission/evidence.rs # 使用内置引用核对脚本从 PDF 查回稿件摘录，按版本缓存受保护收据；K12 逐项许可状态核对
   reviewer/submission/tests.rs # 综述定稿的同版评审、换版定位、作者裁决、原件缺失与语气回归
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令

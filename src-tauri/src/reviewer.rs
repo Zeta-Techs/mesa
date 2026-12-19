@@ -332,6 +332,10 @@ fn changed_between(before: &BTreeMap<String, String>, after: &BTreeMap<String, S
 // ===== 按行解析审稿意见（出站脱敏，不打分、不判通过） =====
 
 pub(crate) fn parse_reviewer_findings(raw: &str) -> Vec<ReviewerFindingDto> {
+    parse_reviewer_findings_with_limit(raw, 30)
+}
+
+pub(super) fn parse_reviewer_findings_with_limit(raw: &str, limit: usize) -> Vec<ReviewerFindingDto> {
     let clean = redact_sensitive_text(raw);
     let mut out = Vec::new();
     for line in clean.lines() {
@@ -372,7 +376,7 @@ pub(crate) fn parse_reviewer_findings(raw: &str) -> Vec<ReviewerFindingDto> {
             severity: severity.into(),
             priority,
         });
-        if out.len() >= 30 {
+        if out.len() >= limit {
             break;
         }
     }

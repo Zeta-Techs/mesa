@@ -1,6 +1,5 @@
 //! 综述投稿前的同版审阅、作者裁决和当前磁盘交付核验。
 
-use super::{parse_reviewer_findings, profile_readonly_eligible, snapshot_worktree_hashes};
 use crate::paths::{canonicalize_plain, path_within_path, same_path};
 use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
 use serde::{Deserialize, Serialize};
@@ -11,6 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod dispatch;
 mod evidence;
 
 const DRAFT: &str = "manuscript/draft.md";
@@ -183,6 +183,12 @@ struct ReviewRound {
     decisions: BTreeMap<String, SubmissionDecision>,
     #[serde(default)]
     claims: Vec<ClaimVersion>,
+    #[serde(default)]
+    manuscript_line_digests: Vec<String>,
+    #[serde(default)]
+    previous_attempts: Vec<SubmissionReport>,
+    #[serde(default)]
+    raw_receipts: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -397,6 +403,7 @@ impl SubmissionScope {
         let revision = &snapshot.revision;
         let mut state = self.read_round(revision)?;
         state.claims.clone_from(&snapshot.claims);
+        state.manuscript_line_digests = manuscript_line_digests(&snapshot.manuscript);
         let result = action(&mut state)?;
         let bytes = serde_json::to_vec(&state).map_err(|error| error.to_string())?;
         crate::storage::atomic_write(&self.round_path(revision), &bytes, true)?;
@@ -685,6 +692,33 @@ fn previous_claims(
     (unchanged, changed_locations, retained_sections)
 }
 
+fn manuscript_line_digests(manuscript: &str) -> Vec<String> {
+    manuscript.lines().map(|line| {
+        let normalized = line.trim().trim_end_matches(['。', '.', '！', '!', '？', '?']);
+        if normalized.is_empty() {
+            String::new()
+        } else {
+            format!("{:x}", Sha256::digest(normalized.split_whitespace().collect::<Vec<_>>().join(" ")))
+        }
+    }).collect()
+}
+
+fn retain_unchanged_manuscript_lines(previous: &ReviewRound, manuscript: &str, unchanged: &mut BTreeMap<usize, usize>) {
+    let current = manuscript_line_digests(manuscript);
+    for (index, digest) in previous.manuscript_line_digests.iter().enumerate() {
+        let line = index + 1;
+        if digest.is_empty() || previous.claims.iter().any(|claim| claim.line == line)
+            || previous.manuscript_line_digests.iter().filter(|entry| *entry == digest).count() != 1
+        {
+            continue;
+        }
+        let mut matches = current.iter().enumerate().filter(|(_, entry)| *entry == digest);
+        if let (Some((current_index, _)), None) = (matches.next(), matches.next()) {
+            unchanged.insert(line, current_index + 1);
+        }
+    }
+}
+
 fn retained_findings(
     previous: ReviewRound,
     manuscript: &str,
@@ -886,7 +920,8 @@ fn evaluate(
 ) -> Result<SubmissionStatus, String> {
     let round = scope.read_round(&snapshot.revision)?;
     let previous = scope.last_independent(&snapshot.revision)?;
-    let (unchanged, changed_locations, retained_sections) = previous_claims(&previous, &snapshot);
+    let (mut unchanged, changed_locations, retained_sections) = previous_claims(&previous, &snapshot);
+    retain_unchanged_manuscript_lines(&previous, &snapshot.manuscript, &mut unchanged);
     let (retained_reports, retained_decisions) =
         retained_findings(previous, snapshot.manuscript_path, &unchanged);
     let valid: Vec<_> = round
@@ -912,6 +947,10 @@ fn evaluate(
             .into(),
         );
     }
+    let needs_revision = |finding: &SubmissionFinding, decision: &SubmissionDecision| {
+        matches!(finding.priority.as_deref(), Some("P0" | "P1"))
+            && matches!(decision.action, SubmissionAction::Modify)
+    };
     let unresolved = valid
         .iter()
         .flat_map(|report| &report.findings)
@@ -923,12 +962,22 @@ fn evaluate(
                     matches!(
                         decision.action,
                         SubmissionAction::RequestEvidence | SubmissionAction::Defer
-                    )
+                    ) || needs_revision(finding, decision)
                 })
         })
         .count();
     if unresolved > 0 {
-        blockers.push(format!("{unresolved} 条意见仍待裁决或补证"));
+        blockers.push(format!("{unresolved} 条意见仍待裁决、补证或落实改写"));
+    }
+    let pending_previous = retained_reports.iter().flat_map(|report| &report.findings).filter(|finding| {
+        retained_decisions.iter().any(|decision| decision.finding_id == finding.finding_id && needs_revision(finding, decision))
+            && !round.reports.values().flat_map(|report| &report.findings).any(|current| {
+                current.location == finding.location && round.decisions.get(&current.finding_id)
+                    .is_some_and(|decision| matches!(decision.action, SubmissionAction::Retain) && !decision.note.trim().is_empty())
+            })
+    }).count();
+    if pending_previous > 0 {
+        blockers.push(format!("{pending_previous} 条上一版阻塞意见对应的正文仍待改写"));
     }
     if snapshot.manuscript_path != FINAL || snapshot.manuscript.trim().is_empty() {
         blockers.push("缺少定稿源文件 manuscript/review-final.md".into());
@@ -1067,59 +1116,8 @@ pub async fn reviewer_submission_run(
     profile_id: String,
     model: String,
 ) -> Result<SubmissionStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let scope = SubmissionScope::resolve(input)?;
-        let snapshot = scope.snapshot()?;
-        if snapshot.revision != expected_revision || snapshot.manuscript.trim().is_empty() {
-            return Err("稿件或评审材料版本已变化，请刷新后确认".into());
-        }
-        let profiles = crate::profiles::ProfileStore::new()?.list()?;
-        let profile = profiles.iter().find(|profile| profile.id == profile_id && !profile.slot_missing
-            && profile.models.iter().any(|available| available == &model) && profile_readonly_eligible(profile, Some(&model)))
-            .ok_or("指定连接或模型无法支持只读独立审阅")?;
-        let model = model.trim().to_owned();
-        let before = snapshot_worktree_hashes(&scope.source);
-        let run_id = uuid::Uuid::new_v4().simple().to_string();
-        let model_family = crate::desk_broker::review_integrity::infer_review_model_family(&profile.agent, &model);
-        let report = SubmissionReport { report_id: run_id.clone(), seat, revision: expected_revision.clone(), model: model.clone(), model_family,
-            readonly_verified: false, state: "pending_verify".into(), created_at: now_iso(), summary: String::new(), findings: Vec::new() };
-        scope.update_round(&snapshot, |round| {
-            if round.reports.contains_key(&seat) { return Err("该席已有回执或待核对请求，不会重复启动".into()); }
-            round.reports.insert(seat, report);
-            Ok(())
-        })?;
-        let previous = scope.last_independent(&snapshot.revision)?;
-        let (_, changed, _) = previous_claims(&previous, &snapshot);
-        let mut priority = changed;
-        priority.extend(strengthened_locations(snapshot.texts.get(DRAFT).and_then(|text| text.as_deref()).unwrap_or(""), &snapshot.manuscript));
-        priority.sort();
-        priority.dedup();
-        let priority = priority.into_iter().take(100).collect::<Vec<_>>().join("、");
-        let prompt = format!("你正在独立只读审阅综述步骤「{}」的 {} 。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。请对每个待复审位置单独回执，即使原文支持也说明依据。待复审位置：{}。其余部分如无明显问题，简述核对范围。不要判断可投稿。", scope.step_name, snapshot.manuscript_path, seat.scope(), priority);
-        let result = if scope.snapshot()?.revision == expected_revision {
-            crate::ai::ai_inspect_readonly(vec![profile.clone()], Some(profile_id), Some(model), &scope.source, &[scope.project.join("papers").to_string_lossy().into_owned()], prompt, None, None, None, &[])
-        } else { Err("派发前发现材料换版，已暂停当前席".into()) };
-        let current = scope.snapshot()?;
-        let verified = current.revision == expected_revision && snapshot_worktree_hashes(&scope.source) == before;
-        scope.update_round(&snapshot, |round| {
-            let report = round.reports.get_mut(&seat).filter(|report| report.report_id == run_id).ok_or("独立审阅记录已变化")?;
-            match result {
-                Ok(raw) if verified && !raw.trim().is_empty() => {
-                    let clean = redact_sensitive_text(&raw);
-                    report.findings = parse_reviewer_findings(&clean).into_iter().enumerate().map(|(index, finding)| SubmissionFinding {
-                        finding_id: format!("{run_id}-{index}"), location: finding.location, note: finding.note, priority: finding.priority,
-                    }).collect();
-                    report.readonly_verified = true;
-                    report.state = "completed".into();
-                    report.summary = clean.chars().take(6000).collect();
-                }
-                Err(reason) => { report.summary = redact_sensitive_text(&reason).chars().take(500).collect(); }
-                _ => { report.summary = "评审期间材料发生变化或未收到意见，请核对原请求。".into(); }
-            }
-            Ok(())
-        })?;
-        evaluate(&scope, current)
-    }).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || dispatch::run(input, expected_revision, seat, profile_id, model))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -21,7 +21,7 @@ interface Report {
   reportId: string;
   seat: Seat;
   model: string;
-  state: "completed" | "pending_verify";
+  state: "completed" | "pending_verify" | "failed" | "incomplete";
   readonlyVerified: boolean;
   summary: string;
   findings: Finding[];
@@ -54,7 +54,7 @@ const SEATS: { id: Seat; label: string; description: string }[] = [
 
 const ACTIONS: { id: Action; label: string }[] = [
   { id: "accept", label: "采纳" },
-  { id: "modify", label: "改写" },
+  { id: "modify", label: "接受并待改写" },
   { id: "requestEvidence", label: "要求补证" },
   { id: "retain", label: "保留原文并说明理由" },
   { id: "defer", label: "暂缓" },
@@ -148,7 +148,9 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
   async function run(seat: Seat) {
     const choice = choices.find((item) => item.key === chosen[seat]);
     if (!choice || busyRef.current || ownerRunning || !snapshot) return;
-    if (await confirmDialog("使用「" + choice.profile.name + " · " + choice.model + "」独立只读审阅当前版本？模型调用可能产生费用。", { confirmText: "确认启动该席", focusCancel: true })) {
+    const positions = new Set([...snapshot.affectedLocations, ...snapshot.changedLocations]);
+    const maxCalls = Math.max(1, Math.ceil(positions.size / 20));
+    if (await confirmDialog(`使用「${choice.profile.name} · ${choice.model}」独立只读审阅当前版本？本席最多调用 ${maxCalls} 次，可能产生费用。`, { confirmText: "确认启动该席", focusCancel: true })) {
       await apply("reviewer_submission_run", { seat, profileId: choice.profile.id, model: choice.model });
     }
   }
@@ -192,8 +194,9 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         </details>}
         {!summaryOnly && SEATS.map(({ id, label, description }) => {
           const report = snapshot.reports.find((item) => item.seat === id);
+          const retry = report?.state === "failed" || report?.state === "incomplete";
           return <details key={id} className="space-y-2 rounded border border-field bg-inset p-2">
-            <summary aria-label={label} className="cursor-pointer font-medium text-l1">{label} · {report?.readonlyVerified ? report.model : report ? "请求待核对" : "待启动"}</summary>
+            <summary aria-label={label} className="cursor-pointer font-medium text-l1">{label} · {report?.state === "completed" ? report.model : report?.state === "incomplete" ? "待补齐位置" : report?.state === "failed" ? "本席失败" : report ? "请求待核对" : "待启动"}</summary>
             <p className="text-l3">{description}</p>
             {report ? <>
               {report.summary && <p className="whitespace-pre-wrap break-words text-l2">{report.summary}</p>}
@@ -202,14 +205,15 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
                 return <FindingDecision key={finding.findingId} finding={finding} decision={decision} busy={busy} onJump={jump}
                   onDecide={(action, note) => void apply("reviewer_submission_decide", { findingId: finding.findingId, action, note })} />;
               })}</ul>
-            </> : <>
+            </> : null}
+            {(!report || retry) && <>
               <label className="block">连接与模型
                 <select className={compactFieldClass} aria-label={label + "连接与模型"} value={chosen[id] ?? ""} disabled={busy || ownerRunning} onChange={(event) => setChosen((last) => ({ ...last, [id]: event.target.value }))}>
                   <option value="">请选择</option>
                   {choices.map(({ profile, model, key }) => <option key={key} value={key}>{profile.name + " · " + model}</option>)}
                 </select>
               </label>
-              <button type="button" className={primaryActionClass} aria-label={"启动" + label} disabled={!chosen[id] || busy || ownerRunning} onClick={() => void run(id)}>{"启动" + label}</button>
+              <button type="button" className={primaryActionClass} aria-label={(retry ? "重试" : "启动") + label} disabled={!chosen[id] || busy || ownerRunning} onClick={() => void run(id)}>{retry ? "仅重试此席" : "启动" + label}</button>
               {ownerRunning && <p className="text-l3">等当前写作停止后再开始复核。</p>}
             </>}
           </details>;
