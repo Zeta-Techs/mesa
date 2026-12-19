@@ -12,6 +12,7 @@ use std::sync::Mutex;
 
 mod dispatch;
 mod evidence;
+mod revision_edits;
 
 const DRAFT: &str = "manuscript/draft.md";
 const FINAL: &str = "manuscript/review-final.md";
@@ -185,6 +186,12 @@ struct ReviewRound {
     claims: Vec<ClaimVersion>,
     #[serde(default)]
     manuscript_line_digests: Vec<String>,
+    #[serde(default)]
+    manuscript_path: Option<String>,
+    #[serde(default)]
+    comparison_revision: Option<String>,
+    #[serde(default)]
+    prior_edits: Vec<revision_edits::PendingEdit>,
     #[serde(default)]
     previous_attempts: Vec<SubmissionReport>,
     #[serde(default)]
@@ -401,9 +408,10 @@ impl SubmissionScope {
         fs::create_dir_all(&self.record_dir).map_err(|_| "无法保存审阅记录")?;
         let _lock = crate::storage::lock_at(&self.record_dir.join(".lock"))?;
         let revision = &snapshot.revision;
-        let mut state = self.read_round(revision)?;
+        let (mut state, _) = self.round_with_basis(revision)?;
         state.claims.clone_from(&snapshot.claims);
         state.manuscript_line_digests = manuscript_line_digests(&snapshot.manuscript);
+        state.manuscript_path = Some(snapshot.manuscript_path.into());
         let result = action(&mut state)?;
         let bytes = serde_json::to_vec(&state).map_err(|error| error.to_string())?;
         crate::storage::atomic_write(&self.round_path(revision), &bytes, true)?;
@@ -425,21 +433,30 @@ impl SubmissionScope {
         Ok(result)
     }
 
-    fn last_independent(&self, current: &str) -> Result<ReviewRound, String> {
-        let revision = match fs::read_to_string(self.record_dir.join("last-independent")) {
-            Ok(revision) => revision,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(ReviewRound::default())
-            }
-            Err(_) => return Err("上一版核对记录不可读".into()),
+    fn round_with_basis(&self, current: &str) -> Result<(ReviewRound, ReviewRound), String> {
+        let mut round = self.read_round(current)?;
+        let basis = match round.comparison_revision.clone() {
+            Some(revision) => Some(revision),
+            None if round.manuscript_path.is_none() => match fs::read_to_string(self.record_dir.join("last-independent")) {
+                Ok(revision) if revision != current => Some(revision),
+                Ok(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err("上一版核对记录不可读".into()),
+            },
+            None => None,
         };
-        if revision == current {
-            return Ok(ReviewRound::default());
-        }
-        if revision.len() != 64 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let Some(revision) = basis else {
+            return Ok((round, ReviewRound::default()));
+        };
+        if revision == current || revision.len() != 64 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("上一版核对记录损坏".into());
         }
-        self.read_round(&revision)
+        let previous = self.read_round(&revision)?;
+        if round.comparison_revision.is_none() {
+            round.prior_edits = revision_edits::carry_pending_edits(&previous);
+            round.comparison_revision = Some(revision);
+        }
+        Ok((round, previous))
     }
 }
 
@@ -918,9 +935,12 @@ fn evaluate(
     scope: &SubmissionScope,
     snapshot: SubmissionSnapshot,
 ) -> Result<SubmissionStatus, String> {
-    let round = scope.read_round(&snapshot.revision)?;
-    let previous = scope.last_independent(&snapshot.revision)?;
-    let (mut unchanged, changed_locations, retained_sections) = previous_claims(&previous, &snapshot);
+    let (round, previous) = scope.round_with_basis(&snapshot.revision)?;
+    let (mut unchanged, mut changed_locations, retained_sections) = previous_claims(&previous, &snapshot);
+    let (edited_positions, unfinished_edits) = revision_edits::check_prior_edits(&round, &snapshot);
+    changed_locations.extend(edited_positions);
+    changed_locations.sort();
+    changed_locations.dedup();
     retain_unchanged_manuscript_lines(&previous, &snapshot.manuscript, &mut unchanged);
     let (retained_reports, retained_decisions) =
         retained_findings(previous, snapshot.manuscript_path, &unchanged);
@@ -947,10 +967,6 @@ fn evaluate(
             .into(),
         );
     }
-    let needs_revision = |finding: &SubmissionFinding, decision: &SubmissionDecision| {
-        matches!(finding.priority.as_deref(), Some("P0" | "P1"))
-            && matches!(decision.action, SubmissionAction::Modify)
-    };
     let unresolved = valid
         .iter()
         .flat_map(|report| &report.findings)
@@ -962,22 +978,15 @@ fn evaluate(
                     matches!(
                         decision.action,
                         SubmissionAction::RequestEvidence | SubmissionAction::Defer
-                    ) || needs_revision(finding, decision)
+                    ) || revision_edits::requires_edit(finding, decision)
                 })
         })
         .count();
     if unresolved > 0 {
         blockers.push(format!("{unresolved} 条意见仍待裁决、补证或落实改写"));
     }
-    let pending_previous = retained_reports.iter().flat_map(|report| &report.findings).filter(|finding| {
-        retained_decisions.iter().any(|decision| decision.finding_id == finding.finding_id && needs_revision(finding, decision))
-            && !round.reports.values().flat_map(|report| &report.findings).any(|current| {
-                current.location == finding.location && round.decisions.get(&current.finding_id)
-                    .is_some_and(|decision| matches!(decision.action, SubmissionAction::Retain) && !decision.note.trim().is_empty())
-            })
-    }).count();
-    if pending_previous > 0 {
-        blockers.push(format!("{pending_previous} 条上一版阻塞意见对应的正文仍待改写"));
+    if unfinished_edits > 0 {
+        blockers.push(format!("{unfinished_edits} 条历史阻塞意见仍待定位改写或局部复核"));
     }
     if snapshot.manuscript_path != FINAL || snapshot.manuscript.trim().is_empty() {
         blockers.push("缺少定稿源文件 manuscript/review-final.md".into());

@@ -2512,6 +2512,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   reviewer/submission.rs     # 综述定稿的同版只读双席、授权后单次调用、持锁意见及裁决、未变章节复用和当前语气、声明与导出核对
   reviewer/submission/dispatch.rs # 定稿审阅逐席领取与分批派发、位置对账、已有意见及原始回执留存。
   reviewer/submission/evidence.rs # 使用内置引用核对脚本从 PDF 查回稿件摘录，按版本缓存受保护收据；K12 逐项许可状态核对
+  reviewer/submission/revision_edits.rs # 将历史阻塞意见锚定在原稿位置，对照新版定位并核对同版独立证据席及作者裁决
   reviewer/submission/tests.rs # 综述定稿的同版评审、换版定位、作者裁决、原件缺失与语气回归
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令
   sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用

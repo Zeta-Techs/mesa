@@ -176,7 +176,7 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         {snapshot.blockers.length > 0 && <ul className="list-disc space-y-1 pl-4 text-warn-text" aria-label="投稿阻塞项">{snapshot.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul>}
         {snapshot.affectedLocations.length > 0 && <ul className="space-y-1" aria-label="需要复审的观点位置">{snapshot.affectedLocations.map((location) => <li key={location}><button type="button" aria-label={"查看观点变更 " + location} className={quietActionClass} onClick={() => jump(location)}>{location}</button></li>)}</ul>}
         {snapshot.changedLocations.length > 0 && <details className="rounded border border-hairline bg-inset p-2">
-          <summary aria-label="材料换版待复审位置" className="cursor-pointer text-l1">材料换版待复审位置（{snapshot.changedLocations.length}）</summary>
+          <summary aria-label="材料换版复审位置" className="cursor-pointer text-l1">材料换版复审位置（{snapshot.changedLocations.length}）</summary>
           <ul>{snapshot.changedLocations.map((location) => <li key={location}><button type="button" className={quietActionClass} aria-label={"查看受影响引用 " + location} onClick={() => jump(location)}>{location}</button></li>)}</ul>
         </details>}
         {!summaryOnly && (snapshot.retainedSections.length > 0 || snapshot.retainedReports.length > 0) && <details className="rounded border border-hairline bg-inset p-2">

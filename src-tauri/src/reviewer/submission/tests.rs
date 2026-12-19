@@ -273,6 +273,52 @@ fn added_c_only_targets_its_claim_and_preserves_old_decision_location() {
 }
 
 #[test]
+fn modified_blocker_survives_unrelated_edits_and_requires_local_evidence() {
+    let (_temp, scope) = TempScope::new();
+    let write = |text: &str| {
+        fs::write(scope.source.join(FINAL), text).unwrap();
+        scope.snapshot().unwrap()
+    };
+    let add_reports = |snapshot: &SubmissionSnapshot, action: Option<SubmissionAction>| {
+        scope.update_round(snapshot, |round| {
+            for (seat, model) in [(SubmissionSeat::Argument, "a"), (SubmissionSeat::Evidence, "b")] {
+                let mut report = completed(seat, model, &snapshot.revision);
+                report.findings[0].location = Some(format!("{FINAL}:3"));
+                if seat == SubmissionSeat::Evidence {
+                    if let Some(action) = action {
+                        let id = report.findings[0].finding_id.clone();
+                        round.decisions.insert(id.clone(), SubmissionDecision {
+                            finding_id: id, action, note: "已逐句核对来源证据".into(), at: now_iso(),
+                        });
+                    }
+                }
+                round.reports.insert(seat, report);
+            }
+            Ok(())
+        }).unwrap();
+    };
+
+    let original = write("# 综述\n原文证据位置\n只在室温下测量。\n复核条件\n另一个章节\n");
+    add_reports(&original, Some(SubmissionAction::Modify));
+    assert!(evaluate(&scope, original).unwrap().blockers.iter().any(|item| item.contains("仍待裁决、补证或落实改写")));
+
+    let unrelated = write("# 综述\n原文证据位置\n只在室温下测量!\n复核条件\n无关章节改动\n");
+    add_reports(&unrelated, Some(SubmissionAction::Accept));
+    assert!(evaluate(&scope, unrelated).unwrap().blockers.iter().any(|item| item.contains("历史阻塞意见")));
+
+    let edited = write("# 综述\n原文证据位置\n样本在 20 摄氏度和固定照明下测量。\n复核条件\n无关章节改动\n");
+    let before = evaluate(&scope, scope.snapshot().unwrap()).unwrap();
+    assert_eq!(before.changed_locations, vec![format!("{FINAL}:3")]);
+    assert!(before.blockers.iter().any(|item| item.contains("历史阻塞意见")));
+    add_reports(&edited, Some(SubmissionAction::Accept));
+    let after = evaluate(&scope, edited).unwrap();
+    assert!(!after.blockers.iter().any(|item| item.contains("历史阻塞意见")));
+
+    let later = write("# 综述\n原文证据位置\n样本在 20 摄氏度和固定照明下测量。\n复核条件\n附注\n");
+    assert!(scope.round_with_basis(&later.revision).unwrap().0.prior_edits.is_empty());
+}
+
+#[test]
 fn k12_checks_permission_rows_instead_of_example_text() {
     let permitted =
         "待申请是状态选项。\n| 图 | 来源 | 状态 |\n|---|---|---|\n| 1 | 原图 | 已获许可 |";

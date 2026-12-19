@@ -27,9 +27,10 @@ pub(super) fn run(
     let model_family = crate::desk_broker::review_integrity::infer_review_model_family(&profile.agent, &model);
     let mut report = SubmissionReport { report_id: run_id.clone(), seat, revision: expected_revision.clone(), model: model.clone(), model_family,
         readonly_verified: false, state: "pending_verify".into(), created_at: now_iso(), summary: String::new(), findings: Vec::new() };
-    let previous = scope.last_independent(&snapshot.revision)?;
+    let (round, previous) = scope.round_with_basis(&snapshot.revision)?;
     let (_, changed, _) = previous_claims(&previous, &snapshot);
     let mut priority = changed;
+    priority.extend(revision_edits::check_prior_edits(&round, &snapshot).0);
     priority.extend(strengthened_locations(snapshot.texts.get(DRAFT).and_then(|text| text.as_deref()).unwrap_or(""), &snapshot.manuscript));
     priority.sort();
     priority.dedup();
