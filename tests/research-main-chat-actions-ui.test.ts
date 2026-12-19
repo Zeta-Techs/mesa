@@ -693,6 +693,79 @@ test("R53 受控提议沿用已签连接，指定另一模型时不启动", asyn
   }
 });
 
+test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后来邀请", async () => {
+  const projectRoot = join(tmpdir(), "mesa-a08-review-directive");
+  const message = (id: string, time: string, text: string) => ({
+    id, role: "user", timestamp: `2026-12-19T10:${time}Z`, usage: null, blocks: [{ kind: "text", text }],
+  });
+  const decline = message("decline", "00:00", "先讨论，别启动");
+  const unrelated = message("unrelated", "01:00", "改一下标题措辞");
+  const invite = message("invite", "04:00", "现在重新发起独立会审");
+  const card = (id: string, time: string) => ({
+    cardId: `mca-${id}`, rawKind: "collaborate", kind: "collaborate", projectRef: projectRoot,
+    executionState: "pending", validationStatus: "valid", idempotencyKey: `op-${id}`,
+    title: "大纲复核", proposedChanges: "核对大纲", round: 1, createdAt: `2026-12-19T10:${time}Z`,
+    targetRef: "outline.md", currentRevision: digest, payload: id === "new-review"
+      ? { provenance: "user_explicit" } : undefined,
+  });
+  const digest = sha256Text("# 大纲");
+  let cards: ReturnType<typeof card>[] = [];
+  const dismissed: Array<[unknown, unknown]> = [];
+  let automaticCalls = 0;
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "list_projects") return [{ name: "A08", path: projectRoot, workMode: "research" }];
+    if (cmd === "list_main_chat_action_cards") return cards;
+    if (cmd === "get_project_auto_collab_state") return { mode: "bounded_auto", authorization: {
+      authorizationId: "a08", selectedSeats: ["s1", "s2"],
+      connections: [
+        { seatId: "s1", profileId: "evidence", agentId: "codex", model: "gpt-5-mini" },
+        { seatId: "s2", profileId: "argument", agentId: "codex", model: "gpt-5" },
+      ],
+      materials: [{ path: "outline.md", range: "", approvedVersion: digest, approvedSha256: digest }],
+      readableMaterials: ["outline.md |  | " + digest],
+      maxCalls: 2, maxRounds: 1, budgetUsd: 1, expiresAt: "2099-01-01T00:00:00Z", allowedPurpose: "核对大纲",
+      source: "项目授权", usedCalls: 0, reservedUsd: 0, spentUsd: 0, revoked: false,
+    }, activities: [] };
+    if (cmd === "evaluate_and_record_auto_collab_dispatch") automaticCalls++;
+    if (cmd === "dismiss_main_chat_action_card") {
+      dismissed.push([args.cardId, args.declinedTurnId]);
+      cards = cards.filter((item) => item.cardId !== args.cardId);
+    }
+    return null;
+  });
+  const render = async (sessionId: string, messages: ReturnType<typeof message>[]) => {
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, sessionId, reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"), messages,
+    })));
+    await ui.flush();
+  };
+  const refresh = async () => {
+    await ui.act(async () => { await ui.triggerMainChatActionCardsRefresh(projectRoot); });
+    await ui.flush();
+  };
+  try {
+    await render("main", [decline]);
+    await ui.act(async () => ui.root.render(null));
+    await render("main", [unrelated]);
+    cards = [card("late-while-declined", "02:00")];
+    await refresh();
+    assert.deepEqual(dismissed, [["mca-late-while-declined", "decline"]]);
+
+    await render("main", [unrelated, invite]);
+    cards = [card("late-after-invite", "03:00"), card("new-review", "05:00")];
+    await refresh();
+    assert.deepEqual(dismissed, [["mca-late-while-declined", "decline"], ["mca-late-after-invite", "decline"]]);
+    assert.ok(ui.host.querySelector("[data-review-proposal-card]"));
+
+    await ui.act(async () => ui.root.render(null));
+    await render("old-history", [decline]);
+    assert.deepEqual(cards.map(({ cardId }) => cardId), ["mca-new-review"]);
+    assert.equal(automaticCalls, 0);
+  } finally {
+    await ui.cleanup();
+  }
+});
+
 test("A32：模型伪造删除卡仅作普通文字且 0 次写删；通道越权提议出不代办说明卡；合法启动精读卡点击走 T09 开工宿主 1 次（连点亦 1 次）；过期卡只打开当前状态不执行旧动作", async () => {
   const tmpRoot = mkdtempSync(join(tmpdir(), "mesa-t14a-a32-"));
   const projectRoot = join(tmpRoot, "alkaline-her");

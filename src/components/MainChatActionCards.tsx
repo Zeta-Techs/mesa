@@ -81,6 +81,15 @@ function joinProjectRelPath(root: string, rel: string): string {
   return `${cleanRoot}${sep}${cleanRel}`;
 }
 
+type ReviewLaunchDirective = NonNullable<ReturnType<typeof latestReviewLaunchDirective>>;
+type SavedReviewLaunchDirective = ReviewLaunchDirective & { rejectedBefore?: number; declinedMessageId?: string };
+
+function isNewReviewLaunchDirective(next: ReviewLaunchDirective, saved: SavedReviewLaunchDirective | null) {
+  if (!saved) return true;
+  if (next.at) return next.at > saved.at;
+  return !next.allowed && !saved.rejectedBefore && next.messageId !== saved.messageId;
+}
+
 export default function MainChatActionCards({
   cwd,
   tabId = null,
@@ -314,56 +323,61 @@ export default function MainChatActionCards({
 
   const reviewDirectiveKey = researchRoot ? `mesa-review-directive:${pathKey(researchRoot, IS_WINDOWS)}` : null;
   const directiveFromHistory = useMemo(() => latestReviewLaunchDirective(messages ?? []), [messages]);
-  const [savedReviewDirective, setSavedReviewDirective] = useState<{
-    key: string; value: (NonNullable<ReturnType<typeof latestReviewLaunchDirective>> & { rejectedBefore?: number }) | null;
-  } | null>(null);
+  const [savedReviewDirective, setSavedReviewDirective] = useState<{ key: string; value: SavedReviewLaunchDirective | null } | null>(null);
 
   useEffect(() => {
     if (!reviewDirectiveKey) return;
-    let value: NonNullable<ReturnType<typeof latestReviewLaunchDirective>> & { rejectedBefore?: number } | null = null;
+    let value: SavedReviewLaunchDirective | null = null;
     try {
       value = JSON.parse(localStorage.getItem(reviewDirectiveKey) ?? "null");
-      if (directiveFromHistory && (!value || directiveFromHistory.at >= value.at || !directiveFromHistory.allowed)) {
+      if (directiveFromHistory && isNewReviewLaunchDirective(directiveFromHistory, value)) {
         const at = directiveFromHistory.at || Date.now();
-        const rejectedBefore = directiveFromHistory.allowed && value?.allowed === false ? at : value?.rejectedBefore;
-        value = { ...directiveFromHistory, at, rejectedBefore };
+        const reopened = directiveFromHistory.allowed && value?.allowed === false;
+        value = {
+          ...directiveFromHistory,
+          at,
+          rejectedBefore: reopened ? at : value?.rejectedBefore,
+          declinedMessageId: reopened ? value?.messageId : value?.declinedMessageId,
+        };
         localStorage.setItem(reviewDirectiveKey, JSON.stringify(value));
       }
     } catch {
-      value = directiveFromHistory;
+      value ??= directiveFromHistory;
     }
     setSavedReviewDirective({ key: reviewDirectiveKey, value });
   }, [reviewDirectiveKey, directiveFromHistory]);
 
-  const directive = savedReviewDirective?.key === reviewDirectiveKey ? savedReviewDirective.value : directiveFromHistory;
-  const effectiveDirective = directiveFromHistory && (!directive || !directiveFromHistory.at || directiveFromHistory.at >= directive.at)
+  const directive = savedReviewDirective?.key === reviewDirectiveKey ? savedReviewDirective.value : null;
+  const effectiveDirective = directiveFromHistory && !directiveFromHistory.allowed && isNewReviewLaunchDirective(directiveFromHistory, directive)
     ? directiveFromHistory : directive;
   const userBlocksAutoReviewCard = effectiveDirective?.allowed === false;
-  const rejectedBefore = savedReviewDirective?.key === reviewDirectiveKey ? savedReviewDirective.value?.rejectedBefore : undefined;
+  const declinedTurnId = userBlocksAutoReviewCard ? effectiveDirective.messageId : directive?.declinedMessageId;
+  const rejectedBefore = directive?.rejectedBefore;
+  const reviewWasDeclined = useCallback((card: MainChatActionCardDto) =>
+    userBlocksAutoReviewCard || (rejectedBefore != null && !(Date.parse(card.createdAt) >= rejectedBefore)),
+  [userBlocksAutoReviewCard, rejectedBefore]);
 
   useEffect(() => {
     if (!researchRoot || !active || (!userBlocksAutoReviewCard && !rejectedBefore)) return;
-    const declinedTurnId = effectiveDirective?.messageId;
     for (const card of cards.filter(isIndependentReviewProposal)) {
-      if (!userBlocksAutoReviewCard && (!rejectedBefore || Date.parse(card.createdAt) >= rejectedBefore)) continue;
+      if (!reviewWasDeclined(card)) continue;
       void invoke("dismiss_main_chat_action_card", { projectRoot: researchRoot, cardId: card.cardId, declinedTurnId })
         .then(() => {
           if (currentRootRef.current === researchRoot) setCards((prev) => prev.filter((item) => item.cardId !== card.cardId));
         })
         .catch(() => {});
     }
-  }, [researchRoot, active, cards, userBlocksAutoReviewCard, effectiveDirective, rejectedBefore]);
+  }, [researchRoot, active, cards, userBlocksAutoReviewCard, rejectedBefore, declinedTurnId, reviewWasDeclined]);
 
   const visibleCards = useMemo(() => {
     return cards.filter((card) => {
       if (!isIndependentReviewProposal(card)) return true;
-      if (generating || userBlocksAutoReviewCard) return false;
-      if (rejectedBefore && Date.parse(card.createdAt) < rejectedBefore) return false;
+      if (generating || reviewWasDeclined(card)) return false;
       const draft = buildReviewProposalFromActionCard(card, conversationId);
       return !collaboration?.state?.activities.some((activity) => activity.proposalId === card.cardId) &&
         !sharedMainChatReviewProposalGate.isSuppressed(draft);
     });
-  }, [cards, conversationId, generating, userBlocksAutoReviewCard, collaboration?.state, rejectedBefore]);
+  }, [cards, conversationId, generating, reviewWasDeclined, collaboration?.state]);
 
   const pauseAutoCollab = useCallback((cardId: string, message: string) => {
     setCardErrors((prev) => ({ ...prev, [cardId]: message }));
