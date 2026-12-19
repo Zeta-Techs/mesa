@@ -47,11 +47,13 @@ export function ProjectStepVersionBindModal({
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState("");
   const [snapshot, setSnapshot] = useState<ProjectToolBindingsSnapshotDto | null>(null);
+  const [loadedFor, setLoadedFor] = useState("");
   const [loadingSnap, setLoadingSnap] = useState(false);
   const [draftSelectedSteps, setDraftSelectedSteps] = useState<Set<string>>(new Set());
   const [pinCurrentVersion, setPinCurrentVersion] = useState(true);
   const [conflicts, setConflicts] = useState<BindingConflictItemDto[]>([]);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const loadGateRef = useRef(createBindingRequestGate());
 
@@ -80,6 +82,8 @@ export function ProjectStepVersionBindModal({
       .then((snap) => {
         if (!loadGateRef.current.isCurrent(seq)) return;
         setSnapshot(snap);
+        setLoadedFor(targetPath);
+        setPinCurrentVersion(true);
         const mounted = new Set(
           snap.stepSkills
             .filter((st) => st.skills.includes(skill.name))
@@ -105,8 +109,9 @@ export function ProjectStepVersionBindModal({
     () => summarizeProjectRolePins(snapshot?.rolePins ?? []),
     [snapshot?.rolePins],
   );
-  const currentPin = snapshot?.skillPins.find((p) => p.name === skill.name) ?? null;
-  const currentDigest = skill.contentDigest ?? currentPin?.selectedDigest ?? null;
+  const isCurrentSnapshot = snapshot && loadedFor === projectPath && !loadingSnap;
+  const currentPin = isCurrentSnapshot ? snapshot.skillPins.find((p) => p.name === skill.name) : undefined;
+  const currentDigest = skill.contentDigest;
 
   function toggleDraftStep(stepName: string) {
     setDraftSelectedSteps((prev) => {
@@ -118,7 +123,7 @@ export function ProjectStepVersionBindModal({
   }
 
   async function submitDelta() {
-    if (!snapshot || busy) return;
+    if (!snapshot || !isCurrentSnapshot || busyRef.current) return;
     const ops = [];
     for (const st of snapshot.stepSkills) {
       const wasMounted = st.skills.includes(skill.name);
@@ -129,7 +134,6 @@ export function ProjectStepVersionBindModal({
           stepName: st.stepName,
           toolKind: "skill" as const,
           targetName: skill.name,
-          versionDigest: pinCurrentVersion ? currentDigest : null,
           expectedPriorPresent: false,
         });
       } else if (wasMounted && !wantMounted) {
@@ -142,13 +146,13 @@ export function ProjectStepVersionBindModal({
         });
       }
     }
-    if (pinCurrentVersion && currentDigest && draftSelectedSteps.size > 0) {
+    if (!currentPin && pinCurrentVersion && currentDigest && draftSelectedSteps.size > 0) {
       ops.push({
         kind: "pin_tool_version" as const,
         toolKind: "skill" as const,
         targetName: skill.name,
         versionDigest: currentDigest,
-        expectedPriorDigest: currentPin ? currentPin.selectedDigest : "unpinned",
+        expectedPriorDigest: "unpinned",
       });
     }
     if (ops.length === 0) {
@@ -156,6 +160,7 @@ export function ProjectStepVersionBindModal({
       return;
     }
 
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -180,6 +185,40 @@ export function ProjectStepVersionBindModal({
     } catch (reason) {
       setError(String(reason));
     } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function restorePreviousVersion() {
+    const previous = currentPin?.previousVersion;
+    if (!snapshot || !isCurrentSnapshot || !currentPin || !previous || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await mutateProjectToolBindings({
+        projectRoot: projectPath,
+        baseBindingVersion: snapshot.bindingVersion,
+        ops: [{
+          kind: "restore_previous_skill",
+          toolKind: "skill",
+          targetName: skill.name,
+          versionDigest: previous.digest,
+          expectedPriorDigest: currentPin.selectedDigest,
+        }],
+      });
+      if (res.status !== "applied" ||
+          res.snapshot.skillPins.find((pin) => pin.name === skill.name)?.selectedDigest !== previous.digest) {
+        setError("技能版本回退未完成，请重新读取后核对");
+        return;
+      }
+      onBound(`已将「${skill.name}」回退到固定版本 ${previous.digest.slice(0, 10)}`);
+      onClose();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -207,7 +246,7 @@ export function ProjectStepVersionBindModal({
             <button
               type="button"
               onClick={() => void submitDelta()}
-              disabled={busy || loadingSnap}
+              disabled={busy || !isCurrentSnapshot}
               className={primaryActionClass}
             >
               {busy ? "保存中…" : "按修改项保存"}
@@ -242,7 +281,9 @@ export function ProjectStepVersionBindModal({
           <MenuSelect
             aria-label="选择项目"
             value={projectPath}
-            onChange={setProjectPath}
+            onChange={(path) => {
+              if (!busyRef.current) setProjectPath(path);
+            }}
             options={projects.map((p) => ({ value: p.path, label: p.name }))}
           />
 
@@ -263,7 +304,7 @@ export function ProjectStepVersionBindModal({
           )}
 
           <div className="max-h-52 overflow-auto rounded-lg border border-field">
-            {loadingSnap ? (
+            {loadingSnap || (snapshot && !isCurrentSnapshot) ? (
               <p className="px-3 py-4 text-center text-xs text-l4">读取步骤…</p>
             ) : !snapshot ? (
               <div className="px-3 py-4 text-center">
@@ -312,12 +353,13 @@ export function ProjectStepVersionBindModal({
             )}
           </div>
 
-          {currentDigest && (
+          {isCurrentSnapshot && currentDigest && !currentPin && (
             <label className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-inset/40 px-3 py-2 text-xs text-l2">
               <span className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={pinCurrentVersion}
+                  disabled={busy}
                   onChange={(e) => setPinCurrentVersion(e.target.checked)}
                 />
                 <span>为该项目锁定当前技能版本快照</span>
@@ -326,6 +368,22 @@ export function ProjectStepVersionBindModal({
                 {currentDigest.slice(0, 10)}
               </span>
             </label>
+          )}
+
+          {currentPin && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline px-3 py-2 text-xs text-l2">
+              <span className="font-mono">项目版本 {currentPin.selectedDigest.slice(0, 10)}</span>
+              {currentPin.previousVersion && (
+                <button
+                  type="button"
+                  className={secondaryActionClass}
+                  disabled={busy}
+                  onClick={() => void restorePreviousVersion()}
+                >
+                  回退到 {currentPin.previousVersion.digest.slice(0, 10)}
+                </button>
+              )}
+            </div>
           )}
 
           {roleStatuses.length > 0 && (

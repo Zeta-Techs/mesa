@@ -80,6 +80,13 @@ pub async fn research_tool_preflight(
         .iter()
         .find(|s| s.name == step_name)
         .ok_or("步骤不存在，请刷新")?;
+    let pin_root = root.clone();
+    let step_skills = step.skills.clone();
+    let pins = tauri::async_runtime::spawn_blocking(move || {
+        crate::skills::project_binding::inspect_step_skill_pins(&pin_root, &step_skills)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let library = crate::skills::list_skills().await;
     let mut out = read
         .warnings
@@ -88,6 +95,21 @@ pub async fn research_tool_preflight(
         .map(|(i, warning)| check(&format!("步骤提示 {}", i + 1), "advisory", warning, false))
         .collect::<Vec<_>>();
     for name in &step.skills {
+        if let Some(pin) = pins.get(name) {
+            match pin {
+                Ok(digest) => out.push(check(
+                    name,
+                    "available",
+                    format!(
+                        "已核对项目固定版本 {}，新开工时随任务书冻结到工作区",
+                        &digest[..digest.len().min(10)]
+                    ),
+                    false,
+                )),
+                Err(error) => out.push(check(name, "missing", error, true)),
+            }
+            continue;
+        }
         let required = step.required_skills.contains(name);
         let skill = library.iter().find(|s| s.name == *name);
         let available = skill

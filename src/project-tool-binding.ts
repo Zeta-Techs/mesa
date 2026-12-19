@@ -11,6 +11,7 @@ export interface ProjectSkillPinDto {
   hasFrozenSnapshot: boolean;
   stepNames: string[];
   inProjectPool: boolean;
+  previousVersion?: { digest: string } | null;
 }
 
 export interface ProjectMcpPinDto {
@@ -61,6 +62,7 @@ export interface ProjectBindingDeltaOpDto {
     | "remove_step_skill"
     | "set_pool_skill"
     | "pin_tool_version"
+    | "restore_previous_skill"
     | "pin_role_version"
     | "unbind_tool";
   stepName?: string | null;

@@ -198,6 +198,7 @@ export async function startPipelineStep({
     await invoke("write_workspace_task_md", {
       worktreePath: ws.worktreePath,
       content,
+      ...(step.skills.length > 0 ? { stepName: step.name } : {}),
     });
   } catch (reason) {
     const loc = ws.worktreePath ? `（${ws.worktreePath}）` : "";

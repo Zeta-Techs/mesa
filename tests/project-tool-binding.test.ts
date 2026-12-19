@@ -378,6 +378,13 @@ test("R19 (V19B)：旧请求迟到不覆盖新选择、并发冲突与部分更�
 
   let shouldConflictOnMutate = true;
   let applyCalls = 0;
+  let restoredNotice = "";
+  const bindingOps: Array<Record<string, unknown>> = [];
+  const pin = {
+    name: "lit-dedup",
+    selectedDigest: "project-v2",
+    previousVersion: { digest: "project-v1" },
+  };
 
   const { exports: lib } = await bundleR19Harness((cmd, args) => {
     if (cmd === "list_projects") {
@@ -394,13 +401,23 @@ test("R19 (V19B)：旧请求迟到不覆盖新选择、并发冲突与部分更�
         bindingVersion: "bind-b1",
         poolSkills: [],
         stepSkills: [{ stepName: "步骤 B-实验复核", skills: [], requiredSkills: [] }],
-        skillPins: [],
+        skillPins: [pin],
         mcpPins: [],
         rolePins: [],
         activeTaskDecisions: [],
       };
     }
     if (cmd === "mutate_project_tool_bindings") {
+      const input = args.input as { projectRoot: string; baseBindingVersion: string; ops: Array<Record<string, unknown>> };
+      bindingOps.push(...input.ops);
+      if (input.ops[0]?.kind === "restore_previous_skill") {
+        assert.equal(input.projectRoot, "C:/fast-b");
+        assert.equal(input.baseBindingVersion, "bind-b2");
+        return {
+          status: "applied",
+          snapshot: { skillPins: [{ ...pin, selectedDigest: "project-v1" }] },
+        };
+      }
       if (shouldConflictOnMutate) {
         return {
           status: "conflict",
@@ -422,7 +439,7 @@ test("R19 (V19B)：旧请求迟到不覆盖新选择、并发冲突与部分更�
             stepSkills: [
               { stepName: "步骤 B-实验复核", skills: ["lit-dedup"], requiredSkills: ["lit-dedup"] },
             ],
-            skillPins: [],
+            skillPins: [pin],
             mcpPins: [],
             rolePins: [],
             activeTaskDecisions: [],
@@ -543,7 +560,7 @@ test("R19 (V19B)：旧请求迟到不覆盖新选择、并发冲突与部分更�
         React.createElement(lib.ProjectStepVersionBindModal, {
           skill: testSkill,
           onClose: () => {},
-          onBound: () => {},
+          onBound: (message: string) => { restoredNotice = message; },
         }),
       );
       await Promise.resolve();
@@ -612,7 +629,25 @@ test("R19 (V19B)：旧请求迟到不覆盖新选择、并发冲突与部分更�
       (container.querySelector("input[type='checkbox']") as HTMLInputElement).checked,
       true,
     );
+    assert.deepEqual(bindingOps.map((op) => op.kind), ["add_step_skill"]);
+    assert.equal(bindingOps[0]?.versionDigest, undefined);
     shouldConflictOnMutate = false;
+    const restoreButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("回退到 project-v1"),
+    );
+    assert.ok(restoreButton);
+    await act(async () => {
+      restoreButton.click();
+      restoreButton.click();
+    });
+    assert.match(restoredNotice, /回退到固定版本 project-v1/);
+    assert.deepEqual(bindingOps.slice(1), [{
+      kind: "restore_previous_skill",
+      toolKind: "skill",
+      targetName: "lit-dedup",
+      versionDigest: "project-v1",
+      expectedPriorDigest: "project-v2",
+    }]);
 
     // 3) 目标 CLI 不支持多版本并存时明示实际影响，点「取消」零写入；部分项目更新失败保留未完成项目选择
     let closedCount = 0;

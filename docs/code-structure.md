@@ -1963,6 +1963,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   distribute_or_repair_skill_targets 仅修复选中副本并保护同名自建目录不覆盖；
                              #   skills/project_binding.rs = 项目级工具与职责版本锁定台账（.ccode/local/tool-bindings.json + .ccode/local/pinned-skills/<名>/）
                              #   与按修改项增量合并 mutate_project_tool_bindings（重读最新配置，不重叠项无损并发合并，同项冲突拒写返回最新快照）（R19）；
+                             #   研究步骤开工校验固定技能并复制到工作区 .ccode/local/step-skill-snapshots/，由 TASK.md 引用。项目可核对两版摘要后切回已登记的上一版；
                              #   skills/upgrade_impact.rs = 工具升级/删除前跨项目步骤、定时计划、任务包与活动运行影响预检 preview_tool_upgrade_or_delete_impact
                              #   及按勾选项目选择性升级/删除前一键解绑 apply_selective_tool_upgrade_or_unbind（未选项目保留原版本与冻结快照，活动运行标待重载，明示全局 CLI 单版本边界）（R19）；
                              #   apps 表是创建时快照，

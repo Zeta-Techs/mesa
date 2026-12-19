@@ -318,12 +318,13 @@ async function runStart(
   api: Awaited<ReturnType<typeof bundleStartPipeline>>,
   errors: string[],
   intakeBridge?: { accepted: boolean; paths: string[] },
+  activeStep = step(),
 ): Promise<{ opened: boolean }> {
   let opened = false;
   await api.startPipelineStep({
     projectPath: "/p",
-    step: step(),
-    cfg: cfg({ steps: [step()] }),
+    step: activeStep,
+    cfg: cfg({ steps: [activeStep] }),
     taskMdOverride: "# 任务书\n做清洗。",
     onError: (msg: string) => errors.push(msg),
     onOpenTerminal: async () => {
@@ -333,6 +334,17 @@ async function runStart(
   });
   return { opened };
 }
+
+test("有技能的步骤按项目步骤名写任务书，快照核对失败时不启动", async () => {
+  const api = await bundleStartPipeline();
+  const { calls, errors } = installInvokeHost({
+    write_workspace_task_md: () => { throw new Error("固定技能快照已变化"); },
+  });
+  const activeStep = step({ skills: ["lit-notes"] });
+  await assert.rejects(runStart(api, errors, undefined, activeStep), /未启动 Agent.*固定技能快照已变化/);
+  assert.equal(calls.find((call) => call.cmd === "write_workspace_task_md")?.args.stepName, activeStep.name);
+  assert.ok(!calls.some((call) => call.cmd === "freeze_reading_list_intake"));
+});
 
 test("开工接驳：scoped 提交在 bootstrap 后、建区前，冻结在任务书落盘后", async () => {
   const api = await bundleStartPipeline();

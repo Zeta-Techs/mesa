@@ -8,6 +8,14 @@ use sha2::{Digest, Sha256};
 const TOOL_BINDINGS_REL: &str = ".ccode/local/tool-bindings.json";
 const PINNED_SKILLS_REL_DIR: &str = ".ccode/local/pinned-skills";
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousSkillVersionDto {
+    pub digest: String,
+    pub snapshot_id: uuid::Uuid,
+    pub content_sha256: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectSkillPinDto {
@@ -17,6 +25,10 @@ pub struct ProjectSkillPinDto {
     pub has_frozen_snapshot: bool,
     pub step_names: Vec<String>,
     pub in_project_pool: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_version: Option<PreviousSkillVersionDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -83,7 +95,7 @@ pub struct ProjectToolBindingsSnapshotDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBindingDeltaOpDto {
-    /// add_step_skill | remove_step_skill | set_pool_skill | pin_tool_version | pin_role_version | unbind_tool
+    /// add_step_skill | remove_step_skill | set_pool_skill | pin_tool_version | pin_role_version | restore_previous_skill | unbind_tool
     pub kind: String,
     pub step_name: Option<String>,
     /// skill | mcp
@@ -142,7 +154,275 @@ fn bindings_file_path(project_root: &Path) -> PathBuf {
 
 pub(super) fn pinned_skill_dir(project_root: &Path, skill_name: &str) -> Result<PathBuf, String> {
     validate_skill_name(skill_name)?;
-    Ok(project_root.join(PINNED_SKILLS_REL_DIR).join(skill_name))
+    let root = crate::paths::canonicalize_plain(project_root).map_err(|e| e.to_string())?;
+    let dir = root.join(PINNED_SKILLS_REL_DIR).join(skill_name);
+    validate_skill_snapshot_location(&root, &dir)?;
+    Ok(dir)
+}
+
+fn validate_skill_snapshot_location(root: &Path, dir: &Path) -> Result<(), String> {
+    let existing = dir
+        .ancestors()
+        .find(|path| fs::symlink_metadata(path).is_ok())
+        .ok_or("找不到技能快照上级目录")?;
+    let canonical =
+        crate::paths::canonicalize_plain(existing).map_err(|e| format!("读取技能快照失败：{e}"))?;
+    let root = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
+    if !crate::paths::path_within_path(&canonical, &root)
+        || !crate::paths::same_path(&canonical.to_string_lossy(), &existing.to_string_lossy())
+    {
+        return Err("技能快照路径越出项目或经由链接，无法核对".into());
+    }
+    Ok(())
+}
+
+pub(super) fn skill_snapshot_sha256(root: &Path, dir: &Path) -> Result<String, String> {
+    validate_skill_snapshot_location(root, dir)?;
+    if !dir.join("SKILL.md").is_file() {
+        return Err("技能快照缺少 SKILL.md".into());
+    }
+    fn collect(
+        base: &Path,
+        dir: &Path,
+        files: &mut std::collections::BTreeMap<String, Option<String>>,
+        depth: usize,
+    ) -> Result<(), String> {
+        if depth > MAX_WALK_DEPTH {
+            return Err("技能快照目录嵌套过深".into());
+        }
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let mut parts = Vec::new();
+            for part in path
+                .strip_prefix(base)
+                .map_err(|e| e.to_string())?
+                .components()
+            {
+                let part = part
+                    .as_os_str()
+                    .to_str()
+                    .ok_or("技能快照文件名不是 UTF-8")?;
+                crate::paths::validate_fs_name(part)?;
+                parts.push(part);
+            }
+            let rel = parts.join("/");
+            if kind.is_symlink() {
+                return Err(format!("技能快照含链接：{rel}"));
+            }
+            let digest = if kind.is_dir() {
+                validate_skill_snapshot_location(base, &path)?;
+                collect(base, &path, files, depth + 1)?;
+                None
+            } else if kind.is_file() {
+                let mut file = fs::File::open(&path)
+                    .map_err(|e| format!("打开技能快照文件 {rel} 失败：{e}"))?;
+                let mut digest = Sha256::new();
+                std::io::copy(&mut file, &mut digest)
+                    .map_err(|e| format!("读取技能快照文件 {rel} 失败：{e}"))?;
+                Some(format!("{:x}", digest.finalize()))
+            } else {
+                return Err(format!("技能快照含特殊文件：{rel}"));
+            };
+            files.insert(rel, digest);
+        }
+        Ok(())
+    }
+    let mut files = std::collections::BTreeMap::new();
+    collect(dir, dir, &mut files, 0)?;
+    let manifest = serde_json::to_string(&files).map_err(|e| e.to_string())?;
+    Ok(sha256_text(&manifest))
+}
+
+pub(super) fn verified_skill_pin(
+    root: &Path,
+    pin: &ProjectSkillPinDto,
+) -> Result<(PathBuf, String), String> {
+    if !matches!(pin.selected_digest.len(), 32 | 64)
+        || !pin
+            .selected_digest
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("项目固定技能没有可核对的版本摘要".into());
+    }
+    let path = pinned_skill_dir(root, &pin.name)?;
+    let sha256 = skill_snapshot_sha256(root, &path)?;
+    let matches = match pin.content_sha256.as_deref() {
+        Some(expected) => expected == sha256,
+        None => {
+            dir_manifest_hash_at(&path, false).0.as_deref() == Some(pin.selected_digest.as_str())
+                || upgrade_impact::matches_legacy_upgrade_digest(&path, &pin.selected_digest)
+        }
+    };
+    if !matches {
+        return Err("项目锁定的技能快照已变化，请到技能页重新核对版本".into());
+    }
+    Ok((path, sha256))
+}
+
+pub(crate) fn inspect_step_skill_pins(
+    project_root: &Path,
+    step_skills: &[String],
+) -> Result<HashMap<String, Result<String, String>>, String> {
+    let _guard = crate::projects::project_config_lock(project_root)?;
+    let (bindings, _) = read_binding_file_at(project_root)?;
+    Ok(bindings
+        .skill_pins
+        .into_iter()
+        .filter(|pin| step_skills.contains(&pin.name))
+        .map(|pin| {
+            let checked = verified_skill_pin(project_root, &pin).map(|_| pin.selected_digest);
+            (pin.name, checked)
+        })
+        .collect())
+}
+
+// 调用方持项目配置锁，连同任务书一起发布本次开工的版本引用。
+pub(super) fn freeze_step_skill_snapshots(
+    project_root: &Path,
+    worktree: &Path,
+    step_skills: &[String],
+) -> Result<String, String> {
+    let (bindings, _) = read_binding_file_at(project_root)?;
+    let mut lines = Vec::new();
+    for pin in bindings
+        .skill_pins
+        .iter()
+        .filter(|pin| step_skills.contains(&pin.name))
+    {
+        let (source, sha256) = verified_skill_pin(project_root, pin)
+            .map_err(|e| format!("固定技能「{}」：{e}", pin.name))?;
+        let relative = format!(".ccode/local/step-skill-snapshots/{sha256}/{}", pin.name);
+        let destination = worktree.join(&relative);
+        validate_skill_snapshot_location(worktree, &destination)?;
+        if !destination.exists() {
+            let parent = destination.parent().ok_or("找不到工作区技能上级目录")?;
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let staging = parent.join(format!(".staging-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&staging).map_err(|e| e.to_string())?;
+            let result = (|| {
+                copy_dir_recursive(&source, &staging)?;
+                if skill_snapshot_sha256(worktree, &staging)? != sha256 {
+                    return Err("复制期间固定技能内容发生变化".into());
+                }
+                fs::rename(&staging, &destination).map_err(|e| e.to_string())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_dir_all(&staging);
+            }
+            result?;
+        }
+        if skill_snapshot_sha256(worktree, &destination)? != sha256 {
+            return Err(format!(
+                "工作区的固定技能「{}」快照已变化，请重新核对",
+                pin.name
+            ));
+        }
+        let path =
+            serde_json::to_string(&format!("{relative}/SKILL.md")).map_err(|e| e.to_string())?;
+        lines.push(format!("- 版本 `{}`，路径 {path}", pin.selected_digest));
+    }
+    if lines.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "\n\n## 本次执行的项目固定技能\n\n先读取以下路径中的 SKILL.md。这些技能一律使用所列工作区快照。同名全局技能不适用于本次执行。技能随附的文件和脚本以同一快照目录为基准。\n\n{}\n",
+        lines.join("\n")
+    ))
+}
+
+pub(crate) fn write_step_task_md(
+    worktree_path: &str,
+    content: String,
+    step_name: Option<&str>,
+) -> Result<(), String> {
+    let root =
+        crate::paths::canonicalize_plain(Path::new(&crate::sessions::expand_tilde(worktree_path)))
+            .map_err(|e| format!("工作区目录无效: {e}"))?;
+    let project = if step_name.is_some() {
+        let conn = crate::workspaces::db()?;
+        let workspace = crate::workspaces::query_workspaces(&conn)?
+            .into_iter()
+            .find(|workspace| {
+                workspace.status == "active"
+                    && crate::paths::canonical_path_key(&workspace.worktree_path)
+                        == crate::paths::path_key(&root.to_string_lossy())
+            })
+            .ok_or("找不到已登记的活动工作区，无法核对步骤技能")?;
+        let repo = crate::workspaces::live_repo_in(Some(&conn), &workspace);
+        Some(crate::projects::ensure_task_project_root(&repo)?)
+    } else {
+        None
+    };
+    write_step_task_md_at(&root, content, project.as_deref().zip(step_name))
+}
+
+pub(super) fn write_step_task_md_at(
+    root: &Path,
+    mut content: String,
+    step: Option<(&Path, &str)>,
+) -> Result<(), String> {
+    const CAP: usize = 64 * 1024;
+    let _guard = step
+        .map(|(project_root, _)| crate::projects::project_config_lock(project_root))
+        .transpose()?;
+    if let Some((project_root, step_name)) = step {
+        let read = crate::projects::read_config_at(project_root);
+        let step = read
+            .config
+            .steps
+            .iter()
+            .find(|step| step.name == step_name)
+            .ok_or("项目步骤已变化，请重新核对后开工")?;
+        content.push_str(&freeze_step_skill_snapshots(
+            project_root,
+            root,
+            &step.skills,
+        )?);
+    }
+    if content.len() > CAP {
+        return Err("TASK.md 内容超过 64 KB".into());
+    }
+    // 任务书是开工脚手架，不进入工作区交付提交。
+    crate::projects::exclude_task_md(root);
+    crate::profiles::atomic_write(&root.join("TASK.md"), &content)
+}
+
+pub(super) fn previous_skill_dir(parent: &Path, id: uuid::Uuid) -> PathBuf {
+    parent.join(format!(".mesa-skill-previous-{id}"))
+}
+
+pub(super) fn activate_skill_snapshot<T>(
+    target: &Path,
+    incoming: &Path,
+    commit: impl FnOnce(Option<uuid::Uuid>) -> Result<T, String>,
+) -> Result<T, String> {
+    let parent = target.parent().ok_or("缺少技能快照上级目录")?;
+    let backup_id = uuid::Uuid::new_v4();
+    let backup = previous_skill_dir(parent, backup_id);
+    let has_previous = fs::symlink_metadata(target).is_ok();
+    if has_previous {
+        fs::rename(target, &backup).map_err(|e| format!("无法保留当前技能版本：{e}"))?;
+    }
+    let switched = fs::rename(incoming, target);
+    let installed = switched.is_ok();
+    let result = switched
+        .map_err(|e| format!("无法切换技能版本：{e}"))
+        .and_then(|()| commit(has_previous.then_some(backup_id)));
+    if result.is_err() {
+        if installed {
+            fs::rename(target, incoming).map_err(|e| {
+                format!("恢复时无法移开新版本：{e}。原版本位于 {}", backup.display())
+            })?;
+        }
+        if has_previous {
+            fs::rename(&backup, target)
+                .map_err(|e| format!("恢复旧版本失败：{e}。原版本位于 {}", backup.display()))?;
+        }
+    }
+    result
 }
 
 pub(super) fn read_binding_file_at(
@@ -243,56 +523,179 @@ pub async fn inspect_project_tool_bindings(
     .map_err(|e| format!("读取项目工具绑定失败: {e}"))?
 }
 
-pub(super) fn freeze_skill_snapshot_to_project(
+fn publish_library_skill<T>(
     store: &SkillStore,
     project_root: &Path,
     skill_name: &str,
-) -> Result<bool, String> {
+    selected_digest: &str,
+    commit: impl FnOnce(String, Option<uuid::Uuid>) -> Result<T, String>,
+) -> Result<T, String> {
+    validate_skill_name(skill_name)?;
     let src = store.skill_dir(skill_name);
-    if !src.is_dir() {
-        return Ok(false);
+    let src =
+        crate::paths::canonicalize_plain(&src).map_err(|e| format!("技能库文件不可读：{e}"))?;
+    let content_sha256 = skill_snapshot_sha256(&src, &src)?;
+    if dir_manifest_hash_at(&src, false).0.as_deref() != Some(selected_digest) {
+        return Err("技能库内容已变化，请重新加载后锁定版本".into());
     }
     let dst = pinned_skill_dir(project_root, skill_name)?;
-    if dst.exists() {
-        fs::remove_dir_all(&dst).map_err(|e| format!("清理旧冻结快照失败: {e}"))?;
+    let parent = dst.parent().ok_or("缺少技能快照上级目录")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let staging = parent.join(format!(".mesa-skill-staging-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
+    let install = (|| {
+        copy_dir_recursive(&src, &staging)?;
+        if skill_snapshot_sha256(project_root, &staging)? != content_sha256 {
+            return Err("复制期间技能库内容已变化，请重试".into());
+        }
+        activate_skill_snapshot(&dst, &staging, |backup| commit(content_sha256, backup))
+    })();
+    if install.is_err() {
+        let _ = fs::remove_dir_all(&staging);
     }
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建冻结快照目录失败: {e}"))?;
-    }
-    copy_dir_recursive(&src, &dst)?;
-    Ok(true)
+    install
 }
 
-pub(super) fn upsert_skill_pin(
+pub(super) fn publish_skill_pin<T>(
     project_root: &Path,
     store: Option<&SkillStore>,
     bind_file: &mut ProjectToolBindingFile,
     skill_name: &str,
     digest: &str,
     now: &str,
-) -> Result<(), String> {
-    let frozen = if let Some(st) = store {
-        freeze_skill_snapshot_to_project(st, project_root, skill_name).unwrap_or(false)
-    } else {
-        pinned_skill_dir(project_root, skill_name)
-            .map(|p| p.join("SKILL.md").is_file())
-            .unwrap_or(false)
-    };
-    if let Some(existing) = bind_file.skill_pins.iter_mut().find(|p| p.name == skill_name) {
-        existing.selected_digest = digest.to_string();
-        existing.pinned_at = now.to_string();
-        existing.has_frozen_snapshot = frozen;
-    } else {
-        bind_file.skill_pins.push(ProjectSkillPinDto {
-            name: skill_name.to_string(),
-            selected_digest: digest.to_string(),
-            pinned_at: now.to_string(),
-            has_frozen_snapshot: frozen,
-            step_names: Vec::new(),
-            in_project_pool: false,
-        });
+    commit: impl FnOnce(&mut ProjectToolBindingFile) -> Result<T, String>,
+) -> Result<T, String> {
+    let previous = bind_file
+        .skill_pins
+        .iter()
+        .find(|pin| pin.name == skill_name)
+        .cloned();
+    let previous_verified = previous.as_ref().and_then(|pin| {
+        verified_skill_pin(project_root, pin)
+            .ok()
+            .map(|(_, sha256)| (pin.selected_digest.clone(), sha256))
+    });
+    if previous_verified
+        .as_ref()
+        .is_some_and(|(selected, _)| selected == digest)
+    {
+        return commit(bind_file);
     }
-    Ok(())
+    let store = store.ok_or("技能库不可访问，无法固定技能版本")?;
+    let destination = pinned_skill_dir(project_root, skill_name)?;
+    publish_library_skill(
+        store,
+        project_root,
+        skill_name,
+        digest,
+        |content_sha256, backup| {
+            let mut pin = ProjectSkillPinDto {
+                name: skill_name.to_string(),
+                selected_digest: digest.to_string(),
+                pinned_at: now.to_string(),
+                has_frozen_snapshot: true,
+                content_sha256: Some(content_sha256),
+                previous_version: previous.and_then(|pin| pin.previous_version),
+                ..Default::default()
+            };
+            if let Some(((digest, sha256), snapshot_id)) = previous_verified.zip(backup) {
+                let parent = destination.parent().ok_or("缺少技能快照上级目录")?;
+                if skill_snapshot_sha256(project_root, &previous_skill_dir(parent, snapshot_id))?
+                    != sha256
+                {
+                    return Err("切换期间原技能快照发生变化，已取消锁定".into());
+                }
+                pin.previous_version = Some(PreviousSkillVersionDto {
+                    digest,
+                    snapshot_id,
+                    content_sha256: sha256,
+                });
+            }
+            if let Some(existing) = bind_file
+                .skill_pins
+                .iter_mut()
+                .find(|entry| entry.name == skill_name)
+            {
+                *existing = pin;
+            } else {
+                bind_file.skill_pins.push(pin);
+            }
+            commit(bind_file)
+        },
+    )
+}
+
+fn publish_requested_skill_pins(
+    root: &Path,
+    store: Option<&SkillStore>,
+    bindings: &mut ProjectToolBindingFile,
+    pending: &[(String, String)],
+    now: &str,
+    commit: &mut impl FnMut(&ProjectToolBindingFile) -> Result<String, String>,
+) -> Result<String, String> {
+    let Some(((name, digest), rest)) = pending.split_first() else {
+        return commit(bindings);
+    };
+    publish_skill_pin(root, store, bindings, name, digest, now, |bindings| {
+        publish_requested_skill_pins(root, store, bindings, rest, now, commit)
+    })
+}
+
+fn restore_previous_skill_at(
+    root: &Path,
+    bind_file: &mut ProjectToolBindingFile,
+    op: &ProjectBindingDeltaOpDto,
+) -> Result<String, String> {
+    let pin_index = bind_file
+        .skill_pins
+        .iter()
+        .position(|p| p.name == op.target_name)
+        .ok_or("此项目没有该技能的固定版本")?;
+    let pin = &mut bind_file.skill_pins[pin_index];
+    let previous = pin
+        .previous_version
+        .clone()
+        .ok_or("此技能没有可回退的上一版")?;
+    if op.expected_prior_digest.as_deref() != Some(pin.selected_digest.as_str())
+        || op.version_digest.as_deref() != Some(previous.digest.as_str())
+    {
+        return Err("技能版本已变化，请重新加载后核对".into());
+    }
+    let destination = pinned_skill_dir(root, &pin.name)?;
+    let parent = destination.parent().ok_or("找不到技能快照上级目录")?;
+    let source = previous_skill_dir(parent, previous.snapshot_id);
+    if skill_snapshot_sha256(root, &source)? != previous.content_sha256 {
+        return Err("上一版技能快照已变化，无法安全回退".into());
+    }
+    let (_, current_sha256) = verified_skill_pin(root, pin)?;
+    let current_digest = std::mem::replace(&mut pin.selected_digest, previous.digest);
+    pin.content_sha256 = Some(previous.content_sha256);
+    pin.pinned_at = now_iso();
+    for decision in &mut bind_file.active_task_decisions {
+        if decision.tool_kind == "skill" && decision.tool_name == pin.name {
+            decision.pending_reload = decision.frozen_digest != pin.selected_digest;
+            decision.updated_at = pin.pinned_at.clone();
+        }
+    }
+    activate_skill_snapshot(&destination, &source, |backup_id| {
+        let snapshot_id = backup_id.ok_or("当前技能快照在核对后消失")?;
+        if skill_snapshot_sha256(root, &destination)?
+            != bind_file.skill_pins[pin_index]
+                .content_sha256
+                .as_deref()
+                .unwrap_or_default()
+            || skill_snapshot_sha256(root, &previous_skill_dir(parent, snapshot_id))?
+                != current_sha256
+        {
+            return Err("切换期间技能快照发生变化，已取消回退".into());
+        }
+        bind_file.skill_pins[pin_index].previous_version = Some(PreviousSkillVersionDto {
+            digest: current_digest,
+            content_sha256: current_sha256,
+            snapshot_id,
+        });
+        write_binding_file_at(root, bind_file)
+    })
 }
 
 pub(super) fn mutate_project_tool_bindings_at(
@@ -303,6 +706,25 @@ pub(super) fn mutate_project_tool_bindings_at(
     let _guard = crate::projects::project_config_lock(project_root)?;
     let proj_read = crate::projects::read_config_at(project_root);
     let (mut bind_file, bind_ver) = read_binding_file_at(project_root)?;
+    if input
+        .ops
+        .iter()
+        .any(|op| op.kind == "restore_previous_skill")
+    {
+        let [op] = input.ops.as_slice() else {
+            return Err("请单独确认一个技能的版本回退".into());
+        };
+        if input.base_binding_version.as_deref() != Some(bind_ver.as_str()) {
+            return Err("项目工具版本已变化，请重新加载后核对".into());
+        }
+        let version = restore_previous_skill_at(project_root, &mut bind_file, op)?;
+        return Ok(MutateProjectBindingsResultDto {
+            status: "applied".into(),
+            merged_concurrently: false,
+            conflicts: Vec::new(),
+            snapshot: build_snapshot_from(project_root, &proj_read, &bind_file, &version),
+        });
+    }
 
     let proj_changed = input
         .base_project_version
@@ -428,6 +850,8 @@ pub(super) fn mutate_project_tool_bindings_at(
     let mut cfg = proj_read.config.clone();
     let mut cfg_dirty = false;
     let mut bind_dirty = false;
+    let mut pending_skill_pins = std::collections::BTreeMap::new();
+    let mut unbound_skills = Vec::new();
     let now = now_iso();
 
     for op in &input.ops {
@@ -462,7 +886,7 @@ pub(super) fn mutate_project_tool_bindings_at(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    upsert_skill_pin(project_root, store, &mut bind_file, target, digest, &now)?;
+                    pending_skill_pins.insert(target.to_string(), digest.to_string());
                     bind_dirty = true;
                 }
             }
@@ -497,7 +921,7 @@ pub(super) fn mutate_project_tool_bindings_at(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                     {
-                        upsert_skill_pin(project_root, store, &mut bind_file, target, digest, &now)?;
+                        pending_skill_pins.insert(target.to_string(), digest.to_string());
                         bind_dirty = true;
                     }
                 } else {
@@ -528,7 +952,7 @@ pub(super) fn mutate_project_tool_bindings_at(
                         });
                     }
                 } else {
-                    upsert_skill_pin(project_root, store, &mut bind_file, target, digest, &now)?;
+                    pending_skill_pins.insert(target.to_string(), digest.to_string());
                 }
                 bind_dirty = true;
             }
@@ -589,25 +1013,44 @@ pub(super) fn mutate_project_tool_bindings_at(
                     if bind_file.skill_pins.len() != prev_pins {
                         bind_dirty = true;
                     }
-                    if let Ok(pdir) = pinned_skill_dir(project_root, target) {
-                        if pdir.exists() {
-                            let _ = fs::remove_dir_all(&pdir);
-                        }
-                    }
+                    pending_skill_pins.remove(target);
+                    unbound_skills.push(target);
                 }
             }
             other => return Err(format!("不支持的项目绑定操作类型: {other}")),
         }
     }
 
-    if cfg_dirty {
-        crate::projects::write_config_at(project_root, &cfg)?;
+    let pending: Vec<_> = pending_skill_pins.into_iter().collect();
+    let next_bind_ver = publish_requested_skill_pins(
+        project_root,
+        store,
+        &mut bind_file,
+        &pending,
+        &now,
+        &mut |bindings| {
+            if cfg_dirty {
+                crate::projects::write_config_at(project_root, &cfg)?;
+            }
+            if !bind_dirty {
+                return Ok(bind_ver.clone());
+            }
+            write_binding_file_at(project_root, bindings).or_else(|error| {
+                if cfg_dirty {
+                    crate::projects::write_config_at(project_root, &proj_read.config)
+                        .map_err(|rollback| format!("{error}。恢复项目步骤失败：{rollback}"))?;
+                }
+                Err(error)
+            })
+        },
+    )?;
+    for name in unbound_skills {
+        if !bind_file.skill_pins.iter().any(|pin| pin.name == name) {
+            if let Ok(path) = pinned_skill_dir(project_root, name) {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
     }
-    let next_bind_ver = if bind_dirty {
-        write_binding_file_at(project_root, &bind_file)?
-    } else {
-        bind_ver
-    };
     let fresh_proj = crate::projects::read_config_at(project_root);
     let snapshot = build_snapshot_from(project_root, &fresh_proj, &bind_file, &next_bind_ver);
 

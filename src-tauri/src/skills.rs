@@ -2542,6 +2542,10 @@ fn dir_manifest_hash(root: &Path) -> Option<String> {
 }
 
 fn dir_manifest_hash_cached(root: &Path) -> (Option<String>, bool) {
+    dir_manifest_hash_at(root, true)
+}
+
+fn dir_manifest_hash_at(root: &Path, use_cache: bool) -> (Option<String>, bool) {
     if !root.is_dir() {
         if let Ok(mut cache) = manifest_hash_cache().lock() {
             cache.remove(root);
@@ -2583,11 +2587,12 @@ fn dir_manifest_hash_cached(root: &Path) -> (Option<String>, bool) {
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let now = std::time::SystemTime::now();
-    let settled = files.iter().all(|(_, _, _, _, modified)| {
-        modified
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age >= MANIFEST_CACHE_SETTLE)
-    });
+    let settled = use_cache
+        && files.iter().all(|(_, _, _, _, modified)| {
+            modified
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age >= MANIFEST_CACHE_SETTLE)
+        });
     let fingerprint: ManifestFingerprint = files
         .iter()
         .map(|(rel, _, len, mtime, _)| (rel.clone(), *len, *mtime))

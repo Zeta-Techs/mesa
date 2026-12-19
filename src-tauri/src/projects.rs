@@ -4517,21 +4517,18 @@ pub async fn fuse_card_into_draft(
     .map_err(|e| format!("融合进任务书失败: {e}"))?
 }
 
-/// 一键开步（§11.4 P1b）：把步骤简报落成工作区 TASK.md。
-/// 只写固定文件名且必须位于给定工作树根内；不存在则新建，原子写入。
 #[tauri::command]
-pub async fn write_workspace_task_md(worktree_path: String, content: String) -> Result<(), String> {
+pub async fn write_workspace_task_md(
+    worktree_path: String,
+    content: String,
+    step_name: Option<String>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        const CAP: usize = 64 * 1024;
-        if content.len() > CAP {
-            return Err("TASK.md 内容超过 64 KB".into());
-        }
-        let root = fs::canonicalize(crate::sessions::expand_tilde(&worktree_path))
-            .map_err(|e| format!("工作区目录无效: {e}"))?;
-        // TASK.md 是开步脚手架而非任务产物：把它加进仓库级 .git/info/exclude，
-        // 防止工作区全量提交把它带进分支、合并后污染主项目根目录（旧 TASK.md 会误导后续 Agent）
-        exclude_task_md(&root);
-        crate::profiles::atomic_write(&root.join("TASK.md"), &content)
+        crate::skills::project_binding::write_step_task_md(
+            &worktree_path,
+            content,
+            step_name.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?

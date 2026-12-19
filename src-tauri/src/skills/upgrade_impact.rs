@@ -159,6 +159,40 @@ fn compute_proposed_digest(files: &BTreeMap<String, String>) -> String {
     format!("{:x}", h.finalize())
 }
 
+fn read_complete_skill_text_files(root: &Path) -> Option<BTreeMap<String, String>> {
+    fn covered(root: &Path, dir: &Path, files: &BTreeMap<String, String>, depth: usize) -> bool {
+        if depth > MAX_WALK_DEPTH {
+            return false;
+        }
+        let Ok(mut entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        entries.all(|entry| {
+            let Ok(entry) = entry else { return false };
+            let Ok(kind) = entry.file_type() else {
+                return false;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                return covered(root, &path, files, depth + 1);
+            }
+            kind.is_file()
+                && (entry.file_name() == MARKER_FILE
+                    || path.strip_prefix(root).ok().is_some_and(|path| {
+                        files.contains_key(&path.to_string_lossy().replace('\\', "/"))
+                    }))
+        })
+    }
+    let files = read_skill_dir_text_files(root);
+    covered(root, root, &files, 0).then_some(files)
+}
+
+pub(super) fn matches_legacy_upgrade_digest(dir: &Path, expected: &str) -> bool {
+    expected.len() == 64
+        && read_complete_skill_text_files(dir)
+            .is_some_and(|files| compute_proposed_digest(&files) == expected)
+}
+
 fn skill_upgrade_files(store: Option<&SkillStore>, name: &str, proposed: Option<&[ToolDiffFileInputDto]>) -> BTreeMap<String, String> {
     if let Some(files) = proposed {
         return files.iter().map(|file| (file.path.clone(), file.content.clone())).collect();
@@ -167,24 +201,9 @@ fn skill_upgrade_files(store: Option<&SkillStore>, name: &str, proposed: Option<
     if !embedded.is_empty() {
         return embedded.into_iter().map(|(path, text)| (path.to_string(), text.to_string())).collect();
     }
-    let Some(store) = store else { return BTreeMap::new() };
-    let root = store.skill_dir(name);
-    let files = read_skill_dir_text_files(&root);
-    fn covered(root: &Path, dir: &Path, files: &BTreeMap<String, String>) -> bool {
-        let Ok(mut entries) = fs::read_dir(dir) else { return false };
-        entries.all(|entry| {
-            let Ok(entry) = entry else { return false };
-            let Ok(kind) = entry.file_type() else { return false };
-            let path = entry.path();
-            if kind.is_dir() {
-                return covered(root, &path, files);
-            }
-            kind.is_file() && (entry.file_name() == MARKER_FILE || path.strip_prefix(root).ok().is_some_and(|path| {
-                files.contains_key(&path.to_string_lossy().replace('\\', "/"))
-            }))
-        })
-    }
-    if covered(&root, &root, &files) { files } else { BTreeMap::new() }
+    store
+        .and_then(|store| read_complete_skill_text_files(&store.skill_dir(name)))
+        .unwrap_or_default()
 }
 
 fn build_file_diffs(
@@ -541,7 +560,7 @@ pub async fn preview_tool_upgrade_or_delete_impact(
 fn replace_skill_files<T>(
     target_dir: &Path,
     files: &BTreeMap<String, String>,
-    commit: impl FnOnce() -> Result<T, String>,
+    commit: impl FnOnce(Option<uuid::Uuid>) -> Result<T, String>,
 ) -> Result<T, String> {
     if !files.contains_key("SKILL.md") {
         return Err("预览包缺少 SKILL.md，无法切换技能版本".into());
@@ -550,7 +569,6 @@ fn replace_skill_files<T>(
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4();
     let staging = parent.join(format!(".mesa-skill-staging-{id}"));
-    let backup = parent.join(format!(".mesa-skill-previous-{id}"));
     fs::create_dir(&staging).map_err(|e| e.to_string())?;
     let prepared = (|| {
         for (rel, content) in files {
@@ -572,29 +590,8 @@ fn replace_skill_files<T>(
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
-    let has_previous = fs::symlink_metadata(target_dir).is_ok();
-    if has_previous {
-        if let Err(error) = fs::rename(target_dir, &backup) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!("无法保留当前技能版本：{error}"));
-        }
-    }
-    let switched = fs::rename(&staging, target_dir);
-    let used_new_version = switched.is_ok();
-    let result = match switched {
-        Ok(()) => commit(),
-        Err(error) => {
-            let _ = fs::remove_dir_all(&staging);
-            Err(format!("无法切换技能版本：{error}"))
-        }
-    };
+    let result = activate_skill_snapshot(target_dir, &staging, commit);
     if result.is_err() {
-        if used_new_version {
-            fs::rename(target_dir, &staging).map_err(|e| format!("恢复时无法移开新版本：{e}，原版本保存在 {}", backup.display()))?;
-        }
-        if has_previous {
-            fs::rename(&backup, target_dir).map_err(|e| format!("恢复旧版本失败：{e}，原版本保存在 {}", backup.display()))?;
-        }
         let _ = fs::remove_dir_all(&staging);
     }
     result
@@ -611,6 +608,9 @@ fn apply_selective_tool_action_at(
     let tool_name = input.tool_name.trim();
     if tool_name.is_empty() {
         return Err("工具名称不能为空".into());
+    }
+    if tool_kind == "skill" {
+        validate_skill_name(tool_name)?;
     }
 
     let preview = preview_tool_impact_at(
@@ -756,6 +756,7 @@ fn apply_selective_tool_action_at(
         .clone()
         .unwrap_or_else(|| "legacy-v1".into());
 
+    let mut preservation_failed = false;
     for ap in &preview.affected_projects {
         if is_selected(&ap.project_path) {
             continue;
@@ -765,46 +766,58 @@ fn apply_selective_tool_action_at(
             .current_pinned_digest
             .clone()
             .unwrap_or_else(|| old_fallback_digest.clone());
-        if let Ok(_guard) = crate::projects::project_config_lock(&p_root) {
-            if let Ok((mut bf, _)) = read_binding_file_at(&p_root) {
-                if tool_kind == "mcp" {
-                    if !bf.mcp_pins.iter().any(|p| p.name == tool_name) {
-                        bf.mcp_pins.push(ProjectMcpPinDto {
-                            name: tool_name.to_string(),
-                            selected_digest: preserved_digest.clone(),
-                            pinned_at: now.clone(),
-                        });
-                        let _ = write_binding_file_at(&p_root, &bf);
-                    }
-                } else if !bf.skill_pins.iter().any(|p| p.name == tool_name) {
-                    let _ =
-                        upsert_skill_pin(&p_root, store, &mut bf, tool_name, &preserved_digest, &now);
-                    let _ = write_binding_file_at(&p_root, &bf);
-                } else if let Some(st) = store {
-                    if let Ok(pdir) = pinned_skill_dir(&p_root, tool_name) {
-                        if !pdir.join("SKILL.md").is_file() {
-                            let _ = freeze_skill_snapshot_to_project(st, &p_root, tool_name);
-                        }
-                    }
+        let preserve = (|| {
+            let _guard = crate::projects::project_config_lock(&p_root)?;
+            let (mut bf, _) = read_binding_file_at(&p_root)?;
+            if tool_kind == "mcp" {
+                if !bf.mcp_pins.iter().any(|p| p.name == tool_name) {
+                    bf.mcp_pins.push(ProjectMcpPinDto {
+                        name: tool_name.to_string(),
+                        selected_digest: preserved_digest.clone(),
+                        pinned_at: now.clone(),
+                    });
+                    write_binding_file_at(&p_root, &bf)?;
                 }
+            } else if let Some(pin) = bf.skill_pins.iter().find(|pin| pin.name == tool_name) {
+                verified_skill_pin(&p_root, pin)?;
+                return Ok(pin.selected_digest.clone());
+            } else {
+                publish_skill_pin(
+                    &p_root,
+                    store,
+                    &mut bf,
+                    tool_name,
+                    &preserved_digest,
+                    &now,
+                    |bf| write_binding_file_at(&p_root, bf),
+                )?;
             }
-        }
+            Ok::<String, String>(preserved_digest)
+        })();
+        let (outcome, digest, message) = match preserve {
+            Ok(digest) => (
+                "untouched_preserved",
+                Some(digest),
+                "未勾选升级：已保留原选用版本".to_string(),
+            ),
+            Err(error) => {
+                partial_failure = true;
+                preservation_failed = true;
+                (
+                    "failed",
+                    None,
+                    format!("未勾选升级，核对原版本失败：{error}"),
+                )
+            }
+        };
         receipts.push(ProjectToolActionReceiptDto {
             project_path: ap.project_path.clone(),
             project_name: ap.project_name.clone(),
-            outcome: "untouched_preserved".into(),
-            selected_digest_after: Some(preserved_digest),
+            outcome: outcome.into(),
+            selected_digest_after: digest,
             pending_reload_run_ids: Vec::new(),
-            message: "未勾选升级：保留原选用版本与快照不变".into(),
+            message,
         });
-    }
-
-    if input.sync_global_cli_targets.unwrap_or(false) && tool_kind == "skill" {
-        if let (Some(st), Some(files)) = (store, skill_files.as_ref()) {
-            let lib_dir = st.skill_dir(tool_name);
-            let _ = backup_library_dir(st, tool_name);
-            replace_skill_files(&lib_dir, files, || Ok(()))?;
-        }
     }
 
     for sel_path in &input.selected_project_paths {
@@ -831,6 +844,45 @@ fn apply_selective_tool_action_at(
         let step_res = (|| -> Result<Vec<String>, String> {
             let _guard = crate::projects::project_config_lock(&p_root)?;
             let (mut bf, _) = read_binding_file_at(&p_root)?;
+            let prior_skill_sha256 = if skill_files.is_some() {
+                if !bf.skill_pins.iter().any(|pin| pin.name == tool_name) {
+                    if let Some(digest) = preview.old_digest.as_deref() {
+                        publish_skill_pin(
+                            &p_root,
+                            store,
+                            &mut bf,
+                            tool_name,
+                            digest,
+                            &now,
+                            |bf| write_binding_file_at(&p_root, bf),
+                        )?;
+                    }
+                }
+                let current = bf.skill_pins.iter().find(|pin| pin.name == tool_name);
+                if let Some(pin) = current {
+                    let (_, sha256) = verified_skill_pin(&p_root, pin)?;
+                    if pin.selected_digest == effective_new_digest {
+                        return Ok(bf
+                            .active_task_decisions
+                            .iter()
+                            .filter(|decision| {
+                                decision.tool_kind == tool_kind
+                                    && decision.tool_name == tool_name
+                                    && decision.pending_reload
+                                    && active_runs.iter().any(|run| {
+                                        run.id == decision.run_id && run.closed_at.is_none()
+                                    })
+                            })
+                            .map(|decision| decision.run_id.clone())
+                            .collect());
+                    }
+                    Some(sha256)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let prior_digest = if tool_kind == "mcp" {
                 bf.mcp_pins
                     .iter()
@@ -869,6 +921,7 @@ fn apply_selective_tool_action_at(
                         has_frozen_snapshot: true,
                         step_names: Vec::new(),
                         in_project_pool: false,
+                        ..Default::default()
                     });
                 }
             }
@@ -885,15 +938,18 @@ fn apply_selective_tool_action_at(
                 if !belongs {
                     continue;
                 }
-                pending_run_ids.push(r.id.clone());
                 if let Some(dec) = bf.active_task_decisions.iter_mut().find(|d| {
                     d.run_id == r.id && d.tool_kind == tool_kind && d.tool_name == tool_name
                 }) {
-                    if dec.frozen_digest != effective_new_digest {
-                        dec.pending_reload = true;
-                        dec.updated_at = now.clone();
+                    dec.pending_reload = dec.frozen_digest != effective_new_digest;
+                    dec.updated_at = now.clone();
+                    if dec.pending_reload {
+                        pending_run_ids.push(r.id.clone());
                     }
                 } else {
+                    if prior_digest != effective_new_digest {
+                        pending_run_ids.push(r.id.clone());
+                    }
                     bf.active_task_decisions.push(ActiveTaskToolDecisionDto {
                         run_id: r.id.clone(),
                         task_label: r
@@ -911,7 +967,36 @@ fn apply_selective_tool_action_at(
 
             if let Some(files) = &skill_files {
                 let dst = pinned_skill_dir(&p_root, tool_name)?;
-                replace_skill_files(&dst, files, || write_binding_file_at(&p_root, &bf))?;
+                replace_skill_files(&dst, files, |backup_id| {
+                    let pin = bf
+                        .skill_pins
+                        .iter_mut()
+                        .find(|p| p.name == tool_name)
+                        .ok_or("找不到待写入的技能版本")?;
+                    let content_sha256 = skill_snapshot_sha256(&p_root, &dst)?;
+                    if prior_skill_sha256.is_some() && backup_id.is_none() {
+                        return Err("切换期间原技能快照已消失，已取消升级".into());
+                    }
+                    if let Some((previous_sha256, snapshot_id)) = prior_skill_sha256.zip(backup_id)
+                    {
+                        let backup = previous_skill_dir(
+                            dst.parent().ok_or("缺少技能快照上级目录")?,
+                            snapshot_id,
+                        );
+                        if skill_snapshot_sha256(&p_root, &backup)? != previous_sha256 {
+                            return Err("切换期间原技能快照发生变化，已取消升级".into());
+                        }
+                        if previous_sha256 != content_sha256 {
+                            pin.previous_version = Some(PreviousSkillVersionDto {
+                                digest: prior_digest,
+                                content_sha256: previous_sha256,
+                                snapshot_id,
+                            });
+                        }
+                    }
+                    pin.content_sha256 = Some(content_sha256);
+                    write_binding_file_at(&p_root, &bf)
+                })?;
             } else {
                 write_binding_file_at(&p_root, &bf)?;
             }
@@ -932,7 +1017,7 @@ fn apply_selective_tool_action_at(
                     )
                 } else {
                     format!(
-                        "项目已升级；{} 个活动运行仍沿用启动时版本并已标为待重新加载",
+                        "项目已升级，{} 个活动运行已标为待重新加载",
                         pending_run_ids.len()
                     )
                 },
@@ -947,6 +1032,26 @@ fn apply_selective_tool_action_at(
                     pending_reload_run_ids: Vec::new(),
                     message: e,
                 });
+            }
+        }
+    }
+
+    if input.sync_global_cli_targets.unwrap_or(false) && !preservation_failed {
+        if let (Some(st), Some(files)) = (store, skill_files.as_ref()) {
+            let lib_dir = st.skill_dir(tool_name);
+            let skill_id = {
+                let _guard = st.lock()?;
+                if !matches_legacy_upgrade_digest(&lib_dir, &effective_new_digest) {
+                    backup_library_dir(st, tool_name)?;
+                    replace_skill_files(&lib_dir, files, |_| Ok(()))?;
+                }
+                st.read()
+                    .into_iter()
+                    .find(|skill| skill.name == tool_name)
+                    .map(|skill| skill.id)
+            };
+            if let Some(id) = skill_id {
+                resync_impl(st, &agent_dirs(), &id)?;
             }
         }
     }
@@ -992,10 +1097,13 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("SKILL.md"), "合成旧版").unwrap();
         let files = BTreeMap::from([("SKILL.md".to_string(), "合成新版".to_string())]);
-        let error = replace_skill_files(&target, &files, || Err::<(), _>("模拟版本登记写入失败".to_string())).unwrap_err();
+        let error = replace_skill_files(&target, &files, |_| {
+            Err::<(), _>("模拟版本登记写入失败".to_string())
+        })
+        .unwrap_err();
         assert_eq!(error, "模拟版本登记写入失败");
         assert_eq!(fs::read_to_string(target.join("SKILL.md")).unwrap(), "合成旧版");
-        replace_skill_files(&target, &files, || Ok(())).unwrap();
+        replace_skill_files(&target, &files, |_| Ok(())).unwrap();
         assert_eq!(read_skill_dir_text_files(&target), files);
         let backup = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).find(|path| {
             path.file_name().unwrap().to_string_lossy().starts_with(".mesa-skill-previous-")
@@ -1110,14 +1218,19 @@ mod tests {
     fn v19a_upgrade_preview_lists_diffs_and_selective_upgrade_isolates_projects_and_active_runs() {
         let tmp = std::env::temp_dir().join(format!("mesa-r19-v19a-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
-        let (store, v1_digest) = create_temp_skill_store(
+        let (store, _) = create_temp_skill_store(
             &tmp,
             "table-audit",
             "---\nname: table-audit\n---\n# v1 核查规则\n检查样本量 n\n",
         );
+        let skill_dir = store.skill_dir("table-audit");
+        fs::create_dir(skill_dir.join("scripts")).unwrap();
+        fs::write(skill_dir.join("scripts/check.txt"), "配套材料 V1").unwrap();
+        let v1_digest = dir_manifest_hash(&skill_dir).unwrap();
 
         let proj_a = create_temp_project(&tmp, "proj-a", "数据核查", &["table-audit"]);
         let proj_b = create_temp_project(&tmp, "proj-b", "统计复核", &["table-audit"]);
+        let proj_c = create_temp_project(&tmp, "proj-c", "初次固定", &["table-audit"]);
 
         for p in [&proj_a, &proj_b] {
             let res = mutate_project_tool_bindings_at(
@@ -1159,16 +1272,49 @@ mod tests {
             assert_eq!(res.status, "applied");
         }
 
+        let old_workspace = tmp.join("active");
+        let new_workspace = tmp.join("new");
+        fs::create_dir_all(&old_workspace).unwrap();
+        fs::create_dir_all(&new_workspace).unwrap();
+        let kickoff = |workspace: &Path, project: &Path, step: &str| {
+            write_step_task_md_at(workspace, "# 合成任务\n".into(), Some((project, step)))
+        };
+        let referenced_copy = |workspace: &Path| {
+            let task = fs::read_to_string(workspace.join("TASK.md")).unwrap();
+            let (_, path) = task
+                .lines()
+                .find_map(|line| line.split_once("，路径 "))
+                .unwrap();
+            workspace.join(serde_json::from_str::<String>(path).unwrap())
+        };
+        kickoff(&old_workspace, &proj_a, "数据核查").unwrap();
+        let old_copy = referenced_copy(&old_workspace);
+        assert!(fs::read_to_string(&old_copy)
+            .unwrap()
+            .contains("v1 核查规则"));
+        assert_eq!(
+            fs::read_to_string(old_copy.with_file_name("scripts").join("check.txt")).unwrap(),
+            "配套材料 V1"
+        );
+
         let projects = vec![
             fake_project_dto(&proj_a, "课题 A"),
             fake_project_dto(&proj_b, "课题 B"),
+            fake_project_dto(&proj_c, "课题 C"),
         ];
 
         let active_runs = vec![fake_active_run("run-active-a1", &proj_a, "数据核查")];
-        let proposed = vec![ToolDiffFileInputDto {
-            path: "SKILL.md".into(),
-            content: "---\nname: table-audit\n---\n# v2 核查规则\n检查样本量 n 与测试时长\n".into(),
-        }];
+        let proposed = vec![
+            ToolDiffFileInputDto {
+                path: "SKILL.md".into(),
+                content: "---\nname: table-audit\n---\n# v2 核查规则\n检查样本量 n 与测试时长\n"
+                    .into(),
+            },
+            ToolDiffFileInputDto {
+                path: "scripts/check.txt".into(),
+                content: "配套材料 V2".into(),
+            },
+        ];
 
         let preview = preview_tool_impact_at(
             Some(&store),
@@ -1189,31 +1335,37 @@ mod tests {
         assert_eq!(preview.old_digest.as_deref(), Some(v1_digest.as_str()));
         let expected = compute_proposed_digest(&skill_upgrade_files(Some(&store), "table-audit", Some(&proposed)));
         assert_eq!(preview.new_digest.as_deref(), Some(expected.as_str()));
-        assert_eq!(preview.file_diffs.len(), 1);
+        assert_eq!(preview.file_diffs.len(), 2);
         assert_eq!(preview.file_diffs[0].change_kind, "modified");
         assert!(preview.file_diffs[0].before.contains("v1 核查规则"));
         assert!(preview.file_diffs[0].after.contains("v2 核查规则"));
-        assert_eq!(preview.affected_projects.len(), 2);
+        assert_eq!(preview.affected_projects.len(), 3);
         assert!(!preview.global_multi_version_supported);
         assert!(preview.multi_version_impact_notice.is_some());
 
-        let apply_res = apply_selective_tool_action_at(
-            Some(&store),
-            &[],
-            &projects,
-            &active_runs,
-            &ApplySelectiveToolActionInputDto {
-                tool_kind: "skill".into(),
-                tool_name: "table-audit".into(),
-                mode: "upgrade".into(),
-                selected_project_paths: vec![proj_a.to_string_lossy().into_owned()],
-                target_new_digest: Some(expected.clone()),
-                proposed_files: Some(proposed.clone()),
-                sync_global_cli_targets: Some(false),
-                confirm_global_single_version_impact: Some(false),
-            },
-        )
-        .unwrap();
+        let upgrade = || {
+            apply_selective_tool_action_at(
+                Some(&store),
+                &[],
+                &projects,
+                &active_runs,
+                &ApplySelectiveToolActionInputDto {
+                    tool_kind: "skill".into(),
+                    tool_name: "table-audit".into(),
+                    mode: "upgrade".into(),
+                    selected_project_paths: vec![
+                        proj_a.to_string_lossy().into_owned(),
+                        proj_c.to_string_lossy().into_owned(),
+                    ],
+                    target_new_digest: Some(expected.clone()),
+                    proposed_files: Some(proposed.clone()),
+                    sync_global_cli_targets: Some(false),
+                    confirm_global_single_version_impact: Some(false),
+                },
+            )
+            .unwrap()
+        };
+        let apply_res = upgrade();
         assert!(!apply_res.partial_failure);
 
         let snap_a = inspect_project_tool_bindings_at(&proj_a).unwrap();
@@ -1224,6 +1376,93 @@ mod tests {
         assert_eq!(snap_a.active_task_decisions[0].run_id, "run-active-a1");
         assert_eq!(snap_a.active_task_decisions[0].frozen_digest, v1_digest);
         assert!(snap_a.active_task_decisions[0].pending_reload);
+
+        let snap_c = inspect_project_tool_bindings_at(&proj_c).unwrap();
+        assert_eq!(snap_c.skill_pins[0].selected_digest, expected);
+        assert_eq!(
+            snap_c.skill_pins[0]
+                .previous_version
+                .as_ref()
+                .unwrap()
+                .digest,
+            v1_digest
+        );
+
+        assert!(!upgrade().partial_failure);
+        assert_eq!(
+            inspect_project_tool_bindings_at(&proj_a)
+                .unwrap()
+                .binding_version,
+            snap_a.binding_version
+        );
+        kickoff(&new_workspace, &proj_a, "数据核查").unwrap();
+        let new_copy = referenced_copy(&new_workspace);
+        assert_ne!(new_copy, old_copy);
+        assert_eq!(fs::read_to_string(&new_copy).unwrap(), proposed[0].content);
+        assert_eq!(
+            fs::read_to_string(new_copy.with_file_name("scripts").join("check.txt")).unwrap(),
+            proposed[1].content
+        );
+        assert!(fs::read_to_string(&old_copy)
+            .unwrap()
+            .contains("v1 核查规则"));
+
+        let restore = |from: &ProjectToolBindingsSnapshotDto, binding_version: &str| {
+            let pin = &from.skill_pins[0];
+            mutate_project_tool_bindings_at(
+                &proj_a,
+                Some(&store),
+                &MutateProjectBindingsInputDto {
+                    project_root: from.project_root.clone(),
+                    base_project_version: None,
+                    base_binding_version: Some(binding_version.into()),
+                    ops: vec![ProjectBindingDeltaOpDto {
+                        kind: "restore_previous_skill".into(),
+                        target_name: pin.name.clone(),
+                        tool_kind: Some("skill".into()),
+                        version_digest: Some(pin.previous_version.as_ref().unwrap().digest.clone()),
+                        expected_prior_digest: Some(pin.selected_digest.clone()),
+                        role_name: None,
+                        step_name: None,
+                        enabled: None,
+                        expected_prior_present: None,
+                        declared_steps: None,
+                    }],
+                },
+            )
+        };
+        assert!(restore(&snap_a, "stale").is_err());
+        let previous = snap_a.skill_pins[0].previous_version.as_ref().unwrap();
+        let pin_dir = pinned_skill_dir(&proj_a, "table-audit").unwrap();
+        let backup_file = previous_skill_dir(pin_dir.parent().unwrap(), previous.snapshot_id)
+            .join("scripts/check.txt");
+        fs::write(&backup_file, "已改材料").unwrap();
+        assert!(restore(&snap_a, &snap_a.binding_version).is_err());
+        fs::write(&backup_file, "配套材料 V1").unwrap();
+        let restored = restore(&snap_a, &snap_a.binding_version).unwrap().snapshot;
+        assert_eq!(restored.skill_pins[0].selected_digest, v1_digest);
+        assert!(!restored.active_task_decisions[0].pending_reload);
+        kickoff(&new_workspace, &proj_a, "数据核查").unwrap();
+        assert!(fs::read_to_string(referenced_copy(&new_workspace))
+            .unwrap()
+            .contains("v1 核查规则"));
+        assert_eq!(fs::read_to_string(&new_copy).unwrap(), proposed[0].content);
+        let rolled_forward = restore(&restored, &restored.binding_version)
+            .unwrap()
+            .snapshot;
+        assert_eq!(rolled_forward.skill_pins[0].selected_digest, expected);
+        assert!(rolled_forward.active_task_decisions[0].pending_reload);
+        let task_before = fs::read(new_workspace.join("TASK.md")).unwrap();
+        fs::write(pin_dir.join("scripts/check.txt"), "项目快照损坏").unwrap();
+        assert!(
+            inspect_step_skill_pins(&proj_a, &["table-audit".into()]).unwrap()["table-audit"]
+                .is_err()
+        );
+        assert!(kickoff(&new_workspace, &proj_a, "数据核查").is_err());
+        assert_eq!(
+            fs::read(new_workspace.join("TASK.md")).unwrap(),
+            task_before
+        );
 
         assert_eq!(snap_b.skill_pins[0].selected_digest, v1_digest);
         assert!(snap_b.skill_pins[0].has_frozen_snapshot);
