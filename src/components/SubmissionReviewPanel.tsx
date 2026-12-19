@@ -195,6 +195,8 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         {!summaryOnly && SEATS.map(({ id, label, description }) => {
           const report = snapshot.reports.find((item) => item.seat === id);
           const retry = report?.state === "failed" || report?.state === "incomplete";
+          const replace = id === "evidence" && snapshot.status === "self_check";
+          const launchLabel = replace ? "换不同模型复核" : retry ? "仅重试此席" : "启动" + label;
           return <details key={id} className="space-y-2 rounded border border-field bg-inset p-2">
             <summary aria-label={label} className="cursor-pointer font-medium text-l1">{label} · {report?.state === "completed" ? report.model : report?.state === "incomplete" ? "待补齐位置" : report?.state === "failed" ? "本席失败" : report ? "请求待核对" : "待启动"}</summary>
             <p className="text-l3">{description}</p>
@@ -206,14 +208,14 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
                   onDecide={(action, note) => void apply("reviewer_submission_decide", { findingId: finding.findingId, action, note })} />;
               })}</ul>
             </> : null}
-            {(!report || retry) && <>
+            {(!report || retry || replace) && <>
               <label className="block">连接与模型
                 <select className={compactFieldClass} aria-label={label + "连接与模型"} value={chosen[id] ?? ""} disabled={busy || ownerRunning} onChange={(event) => setChosen((last) => ({ ...last, [id]: event.target.value }))}>
                   <option value="">请选择</option>
                   {choices.map(({ profile, model, key }) => <option key={key} value={key}>{profile.name + " · " + model}</option>)}
                 </select>
               </label>
-              <button type="button" className={primaryActionClass} aria-label={(retry ? "重试" : "启动") + label} disabled={!chosen[id] || busy || ownerRunning} onClick={() => void run(id)}>{retry ? "仅重试此席" : "启动" + label}</button>
+              <button type="button" className={primaryActionClass} aria-label={(replace ? "换不同模型复核" : retry ? "重试" : "启动") + label} disabled={!chosen[id] || busy || ownerRunning} onClick={() => void run(id)}>{launchLabel}</button>
               {ownerRunning && <p className="text-l3">等当前写作停止后再开始复核。</p>}
             </>}
           </details>;

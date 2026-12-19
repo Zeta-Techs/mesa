@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::reviewer::{parse_reviewer_findings_with_limit, profile_readonly_eligible, snapshot_worktree_hashes};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 pub(super) fn run(
     input: SubmissionInput,
@@ -33,14 +35,10 @@ pub(super) fn run(
     priority.dedup();
     scope.update_round(&snapshot, |round| {
         if let Some(previous) = round.reports.get(&seat) {
-            if !matches!(previous.state.as_str(), "failed" | "incomplete") {
-                return Err("该席已有完整回执或待核对请求，不会重复启动".into());
+            if retry_keeps_findings(round, previous, &report)? {
+                report.findings.clone_from(&previous.findings);
+                report.readonly_verified = previous.readonly_verified;
             }
-            if !previous.findings.is_empty() && !same_model(previous, &report) {
-                return Err("该席已有有效意见，请继续用原模型补齐缺项".into());
-            }
-            report.findings.clone_from(&previous.findings);
-            report.readonly_verified = previous.readonly_verified;
             round.previous_attempts.push(previous.clone());
         }
         round.reports.insert(seat, report.clone());
@@ -60,7 +58,11 @@ pub(super) fn run(
             return evaluate(&scope, scope.snapshot()?);
         }
         let prompt = format!("你正在独立只读审阅综述步骤「{}」的 {}。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。逐一核对本批位置，即使原文支持也单独回执。待复审位置：{}。有列出位置时只返回本批位置。不要判断可投稿。", scope.step_name, snapshot.manuscript_path, seat.scope(), batch.join("、"));
-        let result = crate::ai::ai_inspect_readonly(vec![profile.clone()], Some(profile_id.clone()), Some(model.clone()), &scope.source, &[scope.project.join("papers").to_string_lossy().into_owned()], prompt, None, None, None, &[]);
+        let run_started = Arc::new(AtomicBool::new(false));
+        let observed = Arc::clone(&run_started);
+        let result = crate::ai::with_run_hook(Box::new(move |_| observed.store(true, Ordering::Relaxed)), || {
+            crate::ai::ai_inspect_readonly(vec![profile.clone()], Some(profile_id.clone()), Some(model.clone()), &scope.source, &[scope.project.join("papers").to_string_lossy().into_owned()], prompt, None, None, None, &[])
+        });
         let current = scope.snapshot()?;
         let verified = current.revision == expected_revision && snapshot_worktree_hashes(&scope.source) == before;
         match result {
@@ -78,7 +80,13 @@ pub(super) fn run(
                 return evaluate(&scope, current);
             }
             Err(reason) => {
-                report.summary = redact_sensitive_text(&reason).chars().take(500).collect();
+                let detail: String = redact_sensitive_text(&reason).chars().take(500).collect();
+                if run_started.load(Ordering::Relaxed) {
+                    report.summary = format!("请求结果待核对。{detail}");
+                } else {
+                    report.state = "failed".into();
+                    report.summary = format!("本批未开始派发，可以重试此席。{detail}");
+                }
                 save_submission_attempt(&scope, &snapshot, &report, None)?;
                 return evaluate(&scope, current);
             }
@@ -93,6 +101,35 @@ pub(super) fn run(
     }
     save_submission_attempt(&scope, &snapshot, &report, None)?;
     evaluate(&scope, scope.snapshot()?)
+}
+
+pub(super) fn retry_keeps_findings(
+    round: &ReviewRound,
+    previous: &SubmissionReport,
+    next: &SubmissionReport,
+) -> Result<bool, String> {
+    if matches!(previous.state.as_str(), "failed" | "incomplete") {
+        if !previous.findings.is_empty() && previous.model != next.model {
+            return Err("该席已有有效意见，请继续用原模型补齐缺项".into());
+        }
+        return Ok(!previous.findings.is_empty());
+    }
+    // 同模型自查只换证据席，保留原论证意见和自查回执。
+    if previous.seat == SubmissionSeat::Evidence
+        && previous.state == "completed"
+        && previous.readonly_verified
+    {
+        if let Some(argument) = round.reports.get(&SubmissionSeat::Argument).filter(|report|
+            report.state == "completed" && report.readonly_verified && same_model(previous, report))
+        {
+            return if same_model(argument, next) {
+                Err("请选择与论证席不同模型族的模型".into())
+            } else {
+                Ok(false)
+            };
+        }
+    }
+    Err("该席已有完整回执或待核对请求，不会重复启动".into())
 }
 
 fn normalize_submission_position(location: &str) -> Option<String> {

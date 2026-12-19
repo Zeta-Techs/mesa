@@ -1,5 +1,5 @@
 use super::*;
-use super::dispatch::{collect_submission_findings, missing_submission_positions};
+use super::dispatch::{collect_submission_findings, missing_submission_positions, retry_keeps_findings};
 
 struct TempScope(PathBuf);
 
@@ -46,6 +46,31 @@ fn completed(seat: SubmissionSeat, model: &str, revision: &str) -> SubmissionRep
             priority: Some("P1".into()),
         }],
     }
+}
+
+#[test]
+fn submission_retries_only_failed_or_incomplete_seats_and_replaces_same_model_evidence() {
+    let mut round = ReviewRound::default();
+    let argument = completed(SubmissionSeat::Argument, "model-a", "r1");
+    let mut evidence = completed(SubmissionSeat::Evidence, "model-a", "r1");
+    let mut next = completed(SubmissionSeat::Evidence, "model-b", "r1");
+    round.reports.insert(SubmissionSeat::Argument, argument.clone());
+
+    assert!(retry_keeps_findings(&round, &argument, &next).is_err());
+    assert!(!retry_keeps_findings(&round, &evidence, &next).unwrap());
+    next.model = "model-a".into();
+    assert!(retry_keeps_findings(&round, &evidence, &next).is_err());
+
+    evidence.state = "pending_verify".into();
+    assert!(retry_keeps_findings(&round, &evidence, &next).is_err());
+    evidence.state = "incomplete".into();
+    assert!(retry_keeps_findings(&round, &evidence, &next).unwrap());
+    next.model = "model-b".into();
+    assert!(retry_keeps_findings(&round, &evidence, &next).is_err());
+
+    evidence.state = "failed".into();
+    evidence.findings.clear();
+    assert!(!retry_keeps_findings(&round, &evidence, &next).unwrap());
 }
 
 #[test]
