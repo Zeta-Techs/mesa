@@ -3,6 +3,43 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { readTurnOnlyProjectRules, sendWithTurnOnlyProjectRules, turnOnlyProjectRuleKey, writeTurnOnlyProjectRules } from "../src/project-memory-lifecycle.ts";
+
+test("本轮例外在两段对话间隔离，失败可重试且并发发送只附带一次", async () => {
+  const dom = new JSDOM("", { url: "http://localhost" });
+  const restore = ["window", "localStorage", "Event"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.defineProperty(globalThis, "window", { configurable: true, value: dom.window });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: dom.window.localStorage });
+  Object.defineProperty(globalThis, "Event", { configurable: true, value: dom.window.Event });
+  try {
+    const a = turnOnlyProjectRuleKey("/research/project", "codex", "session-a", false);
+    const b = turnOnlyProjectRuleKey("/research/project", "codex", "session-b", false);
+    const otherProject = turnOnlyProjectRuleKey("/research/copy/project", "codex", "session-a", false);
+    const rule = { id: "scope-1", text: "只使用已经核对的日期" };
+    writeTurnOnlyProjectRules(a, [rule]);
+    const sent: string[] = [];
+    const send = async (text: string) => { sent.push(text); return null; };
+    await sendWithTurnOnlyProjectRules(b, "B", false, send);
+    await sendWithTurnOnlyProjectRules(otherProject, "其他项目", false, send);
+    assert.equal(await sendWithTurnOnlyProjectRules(a, "失败后重试", false, async () => "连接断开"), "连接断开");
+    assert.deepEqual(readTurnOnlyProjectRules(a), [rule]);
+
+    const waiting = Promise.withResolvers<string | null>();
+    const first = sendWithTurnOnlyProjectRules(a, "A 首次成功", false, (text) => { sent.push(text); return waiting.promise; });
+    assert.match((await sendWithTurnOnlyProjectRules(a, "同会话并发送", false, send))!, /当前请求/);
+    waiting.resolve(null);
+    assert.equal(await first, null);
+    await sendWithTurnOnlyProjectRules(a, "A 再发", false, send);
+    assert.deepEqual(sent, ["B", "其他项目", `【仅本轮项目规则】\n- ${rule.text}\n\nA 首次成功`, "A 再发"]);
+    assert.deepEqual(readTurnOnlyProjectRules(a), []);
+  } finally {
+    for (const [key, descriptor] of restore) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
 
 test("项目知识：人工修订传版本，作废确认，保存失败不丢编辑", async () => {
   const compiled = await build({ stdin: { contents: `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export {default as Panel} from './src/components/ProjectMemoryPanel'; export {ConfirmDialogHost} from './src/components/ConfirmDialog';`, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic", external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"] });

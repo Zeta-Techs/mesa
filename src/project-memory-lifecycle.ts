@@ -37,6 +37,31 @@ export function writeTurnOnlyProjectRules(key: string, rules: readonly TurnOnlyP
   window.dispatchEvent(new Event(TURN_ONLY_RULE_EVENT));
 }
 
+const sendingTurnOnlyRules = new Set<string>();
+
+export async function sendWithTurnOnlyProjectRules(
+  key: string,
+  text: string,
+  generating: boolean,
+  send: (text: string) => Promise<string | null>,
+): Promise<string | null> {
+  if (sendingTurnOnlyRules.has(key)) return "请等当前请求结束，再发送下一条消息";
+  const rules = readTurnOnlyProjectRules(key);
+  if (!rules.length) return send(text);
+  if (generating) return "请等当前请求结束，再发送带本轮例外的消息";
+  sendingTurnOnlyRules.add(key);
+  try {
+    const error = await send(`【仅本轮项目规则】\n${rules.map((rule) => `- ${rule.text}`).join("\n")}\n\n${text}`);
+    if (!error) {
+      const sentIds = new Set(rules.map((rule) => rule.id));
+      writeTurnOnlyProjectRules(key, readTurnOnlyProjectRules(key).filter((rule) => !sentIds.has(rule.id)));
+    }
+    return error;
+  } finally {
+    sendingTurnOnlyRules.delete(key);
+  }
+}
+
 export const MEMORY_AI_CHAR_CAP = 6000;
 export const LOCKED_RULES_WARN_CHAR_CAP = 4500;
 

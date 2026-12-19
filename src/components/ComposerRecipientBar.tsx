@@ -30,7 +30,7 @@ import {
   type RecipientRuntimeEnv,
 } from "../composer-recipient";
 import { IS_WINDOWS } from "../hotkeys";
-import { readTurnOnlyProjectRules, TURN_ONLY_RULE_EVENT, turnOnlyProjectRuleKey, writeTurnOnlyProjectRules } from "../project-memory-lifecycle";
+import { readTurnOnlyProjectRules, sendWithTurnOnlyProjectRules, TURN_ONLY_RULE_EVENT, turnOnlyProjectRuleKey, writeTurnOnlyProjectRules } from "../project-memory-lifecycle";
 import {
   composeMesaStatePrompt,
   shouldAttachMesaStateDelta,
@@ -80,7 +80,6 @@ export function useChatComposerRecipient({
 }: UseChatComposerRecipientOptions): ChatComposerRecipientBinding {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
   const [, refreshTurnOnlyRules] = useState(0);
-  const sendingTurnOnly = useRef(false);
   const turnOnlyKey = cwd && agentId && sessionId ? turnOnlyProjectRuleKey(cwd, agentId, sessionId, IS_WINDOWS) : null;
   const turnOnlyRules = turnOnlyKey ? readTurnOnlyProjectRules(turnOnlyKey) : [];
 
@@ -92,20 +91,7 @@ export function useChatComposerRecipient({
 
   async function sendMainText(text: string, isCommand: boolean, generating: boolean, send: (outgoing: string) => Promise<string | null>) {
     if (!turnOnlyKey || isCommand) return send(text);
-    const rules = readTurnOnlyProjectRules(turnOnlyKey);
-    if (!rules.length) return send(text);
-    if (generating || sendingTurnOnly.current) return "请等当前请求结束，再发送带本轮例外的消息";
-    sendingTurnOnly.current = true;
-    try {
-      const error = await send(`【仅本轮项目规则】\n${rules.map((rule) => `- ${rule.text}`).join("\n")}\n\n${text}`);
-      if (!error) {
-        const sentIds = new Set(rules.map((rule) => rule.id));
-        writeTurnOnlyProjectRules(turnOnlyKey, readTurnOnlyProjectRules(turnOnlyKey).filter((rule) => !sentIds.has(rule.id)));
-      }
-      return error;
-    } finally {
-      sendingTurnOnly.current = false;
-    }
+    return sendWithTurnOnlyProjectRules(turnOnlyKey, text, generating, send);
   }
   const storeReuseKey = useMemo(
     () => (tabId ? (terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null),
