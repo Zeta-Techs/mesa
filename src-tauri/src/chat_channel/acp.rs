@@ -570,10 +570,6 @@ fn can_resume(init: &Value, protocol: u64) -> bool {
 
 /// 接回旧会话：v1 `session/load`（先逐条回放历史）；v2 删掉了 load，改 `session/resume`。
 /// Mesa 的正文读这家自己写的会话文件、回放本来就丢掉，所以 v2 不带 replayFrom、不要回放
-fn resume_request(protocol: u64, sid: &str, cwd: &str) -> (&'static str, Value) {
-    resume_request_with_mcp(protocol, sid, cwd, &json!([]))
-}
-
 fn resume_request_with_mcp(protocol: u64, sid: &str, cwd: &str, mcp_servers: &Value) -> (&'static str, Value) {
     if protocol >= 2 {
         ("session/resume", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": mcp_servers }))
@@ -2504,10 +2500,13 @@ mod tests {
         assert!(!can_resume(&json!({ "result": { "agentCapabilities": { "loadSession": true } } }), 2));
         assert!(can_resume(&json!({ "result": { "capabilities": { "session": {} } } }), 2));
         assert!(!can_resume(&json!({ "result": { "capabilities": {} } }), 2));
-        assert_eq!(resume_request(1, "s", "/w").0, "session/load");
-        let (m, p) = resume_request(2, "s", "/w");
-        assert_eq!(m, "session/resume");
-        assert_eq!(p, json!({ "sessionId": "s", "cwd": "/w", "mcpServers": [] }));
+        for (protocol, method) in [(1, "session/load"), (2, "session/resume")] {
+            for mcp_servers in [json!([]), json!([{ "name": "fixture", "command": "fixture" }])] {
+                let (actual, params) = resume_request_with_mcp(protocol, "s", "/w", &mcp_servers);
+                assert_eq!(actual, method);
+                assert_eq!(params, json!({ "sessionId": "s", "cwd": "/w", "mcpServers": mcp_servers }));
+            }
+        }
         // set_config_option：v2 必须带 type
         assert!(config_params(1, "s", "model", "m").get("type").is_none());
         assert_eq!(config_params(2, "s", "model", "m")["type"], json!("id"));
