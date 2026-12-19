@@ -718,8 +718,8 @@ test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后�
     if (cmd === "get_project_auto_collab_state") return { mode: "bounded_auto", authorization: {
       authorizationId: "a08", selectedSeats: ["s1", "s2"],
       connections: [
-        { seatId: "s1", profileId: "evidence", agentId: "codex", model: "gpt-5-mini" },
-        { seatId: "s2", profileId: "argument", agentId: "codex", model: "gpt-5" },
+        { seatId: "s1", profileId: "evidence", agentId: "codex", model: "gpt-5-mini", official: true },
+        { seatId: "s2", profileId: "argument", agentId: "codex", model: "gpt-5", official: true },
       ],
       materials: [{ path: "outline.md", range: "", approvedVersion: digest, approvedSha256: digest }],
       readableMaterials: ["outline.md |  | " + digest],
@@ -744,6 +744,13 @@ test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后�
     await ui.flush();
   };
   try {
+    cards = [card("auto-control", "00:00")];
+    await render("main", []);
+    assert.equal(automaticCalls, 1);
+    cards = [];
+    await refresh();
+    automaticCalls = 0;
+
     await render("main", [decline]);
     await ui.act(async () => ui.root.render(null));
     await render("main", [unrelated]);
