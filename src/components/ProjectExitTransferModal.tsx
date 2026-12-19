@@ -35,6 +35,17 @@ import {
   type ProjectTransferImportReceiptDto,
 } from "../project-exit-transfer";
 import type { ProjectDto } from "../types";
+import { IS_WINDOWS } from "../hotkeys";
+import { pathWithin, relativeUnder } from "../path-utils";
+
+const EXPORT_REASONS: Record<string, string> = {
+  config_and_record: "可移交的档案字段",
+  deliverable: "已采纳成果",
+  selected_file: "手动选中",
+  raw_material: "已授权的原始资料",
+  research_memory: "已授权的研究记忆",
+  chat_excerpt: "已授权的对话摘录",
+};
 
 const BTN_QUIET =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-field bg-canvas px-3 text-xs text-l2 transition-colors hover:bg-hover disabled:opacity-45";
@@ -137,6 +148,7 @@ export function ProjectExitTransferModal({
   useEffect(() => {
     if (mode !== "export" || !projectPath.trim()) return;
     let stale = false;
+    setExportPreview(null);
     setLoadingExportPreview(true);
     invoke<ProjectTransferExportPreviewDto>("preview_project_transfer_export", {
       path: projectPath,
@@ -280,23 +292,25 @@ export function ProjectExitTransferModal({
   }
 
   async function handleExportBundle() {
-    const suggested = `${projectName.trim() || "project"}.ccode-project.zip`;
-    const dest = await invoke<string | null>("plugin:dialog|save", {
-      options: {
-        defaultPath: suggested,
-        filters: [{ name: "Mesa 项目移交包", extensions: ["zip"] }],
-      },
-    });
-    if (typeof dest !== "string" || !dest.trim()) return;
+    if (!exportPreview || loadingExportPreview || busy) return;
     setBusy(true);
     setError(null);
     try {
+      const suggested = `${projectName.trim() || "project"}.ccode-project.zip`;
+      const dest = await invoke<string | null>("plugin:dialog|save", {
+        options: {
+          defaultPath: suggested,
+          filters: [{ name: "Mesa 项目移交包", extensions: ["zip"] }],
+        },
+      });
+      if (typeof dest !== "string" || !dest.trim()) return;
       const receipt = await invoke<ProjectTransferExportReceiptDto>(
         "export_project_transfer_bundle",
         {
           path: projectPath,
           destZipPath: dest.trim(),
           options: exportOpts,
+          expectedPlanDigest: exportPreview.planDigest,
         },
       );
       setSuccessNote(
@@ -304,8 +318,26 @@ export function ProjectExitTransferModal({
       );
     } catch (e) {
       setError(String(e));
+      setExportPreview(null);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function pickExportFiles() {
+    try {
+      const picked = await openDialog({ defaultPath: projectPath, directory: false, multiple: true });
+      if (!picked?.length) return;
+      const files = Array.isArray(picked) ? picked : [picked];
+      if (files.some((path) => !pathWithin(path, projectPath, IS_WINDOWS))) {
+        setError("请选择项目目录内的文件");
+        return;
+      }
+      setError(null);
+      const relative = files.map((path) => relativeUnder(path, projectPath, IS_WINDOWS));
+      setExportOpts((opts) => ({ ...opts, selectedFiles: [...new Set([...opts.selectedFiles, ...relative])] }));
+    } catch (e) {
+      setError(String(e));
     }
   }
 
@@ -611,8 +643,8 @@ export function ProjectExitTransferModal({
 
         {mode === "export" && (
           <div className="space-y-2.5">
-            <div className="rounded-lg border border-field bg-canvas p-2.5 space-y-1.5">
-              <div className="font-medium text-l1">选择随移交包导出的范围（分项独立授权）</div>
+            <fieldset disabled={busy} className="rounded-lg border border-field bg-canvas p-2.5 space-y-1.5">
+              <div className="font-medium text-l1">选择移交范围</div>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
@@ -621,7 +653,7 @@ export function ProjectExitTransferModal({
                     setExportOpts((o) => ({ ...o, includeDeliverables: e.target.checked }))
                   }
                 />
-                <span>已选正式成果、档案配置与资料来源清单（推荐默认包含）</span>
+                <span>已采纳成果与可移交的档案字段（默认包含）</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -631,7 +663,7 @@ export function ProjectExitTransferModal({
                     setExportOpts((o) => ({ ...o, includeRawMaterials: e.target.checked }))
                   }
                 />
-                <span>本地原始资料（papers/*.pdf 及 raw/datasets；不勾则仅留引用来源清单）</span>
+                <span>本地原始资料（如项目中的论文全文与数据目录）</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -653,7 +685,20 @@ export function ProjectExitTransferModal({
                 />
                 <span>项目助手与研讨只读脱敏摘录</span>
               </label>
-            </div>
+              <button type="button" onClick={() => void pickExportFiles()} className={BTN_QUIET}>
+                另选项目文件…
+              </button>
+              {exportOpts.selectedFiles.map((path) => (
+                <div key={path} className="flex items-center justify-between gap-2 break-all pl-2 text-micro">
+                  <span>{path}</span>
+                  <button type="button" className="shrink-0 text-l3 hover:text-l1"
+                    aria-label={`从移交包移除 ${path}`}
+                    onClick={() => setExportOpts((opts) => ({ ...opts, selectedFiles: opts.selectedFiles.filter((file) => file !== path) }))}>
+                    移除
+                  </button>
+                </div>
+              ))}
+            </fieldset>
 
             {loadingExportPreview ? (
               <div className="text-micro text-l3">正在汇总导出清单、校验哈希与工具依赖…</div>
@@ -667,6 +712,21 @@ export function ProjectExitTransferModal({
                     </span>
                     <span>外部只读引用清单：{exportPreview.externalReferences.length} 项</span>
                   </div>
+                  <ul className="max-h-32 space-y-1 overflow-y-auto">
+                    {exportPreview.includedFiles.map((file) => (
+                      <li key={file.relPath} className="flex items-baseline justify-between gap-2">
+                        <span className="break-all font-mono text-l2">{file.relPath}</span>
+                        <span className="shrink-0 text-l3">{EXPORT_REASONS[file.category] ?? "已授权"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {exportPreview.externalReferences.length > 0 && (
+                    <ul className="max-h-24 space-y-1 overflow-y-auto text-l3">
+                      {exportPreview.externalReferences.map((ref, index) => (
+                        <li key={`${ref.path}-${index}`} className="break-all">{ref.path}（仅来源记录）</li>
+                      ))}
+                    </ul>
+                  )}
                   {exportPreview.toolDependencies.length > 0 && (
                     <div className="text-l2">
                       <span className="font-medium text-l1">目标机工具依赖：</span>
@@ -700,12 +760,20 @@ export function ProjectExitTransferModal({
             )}
 
             <div className="flex justify-end gap-2 pt-1">
+              {!exportPreview && !loadingExportPreview && (
+                <button type="button" disabled={busy} className={`${BTN_QUIET} mr-auto`} onClick={() => {
+                  setError(null);
+                  setExportOpts((opts) => ({ ...opts }));
+                }}>
+                  重新预览
+                </button>
+              )}
               <button type="button" disabled={busy} onClick={onClose} className={BTN_QUIET}>
                 关闭
               </button>
               <button
                 type="button"
-                disabled={busy || loadingExportPreview}
+                disabled={busy || loadingExportPreview || !exportPreview}
                 onClick={() => void handleExportBundle()}
                 className={BTN_PRIMARY}
               >

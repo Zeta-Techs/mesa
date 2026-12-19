@@ -178,6 +178,7 @@ test("R09 双端镜像与退出分层纯逻辑：云同步目录识别、归档�
     includeRawMaterials: false,
     includeResearchMemory: false,
     includeChatExcerpts: false,
+    selectedFiles: [],
   });
 
   const baseInspect = {

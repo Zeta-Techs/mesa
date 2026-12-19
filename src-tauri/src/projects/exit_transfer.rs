@@ -919,10 +919,11 @@ mod tests {
     use crate::projects::lifecycle::register_at;
     use crate::projects::transfer_bundle::{
         apply_project_transfer_import_in, export_project_transfer_bundle_in,
-        inspect_project_transfer_import_in, ProjectTransferExportOptionsDto,
+        inspect_project_transfer_import_in, preview_project_transfer_export_in,
+        ProjectTransferExportOptionsDto,
         TransferManifestFileDto, TransferNonPortableItemDto, TRANSFER_MANIFEST_NAME,
     };
-    use std::io::Write;
+    use std::io::{Read, Write};
 
     fn mem_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -1064,6 +1065,78 @@ mod tests {
     }
 
     #[test]
+    fn a02_transfer_exports_only_previewed_files_and_rejects_changed_plans() {
+        let sandbox = temp_dir("a02");
+        let conn = mem_db();
+        let project = sandbox.join("project");
+        fs::create_dir_all(project.join("data/private")).unwrap();
+        fs::create_dir_all(project.join("manuscript")).unwrap();
+        let registered = register_at(&conn, &project, "合成项目", "2026-12-19").unwrap();
+        let private = [".ENV", "keys.json", "data/private/.eNv.local", "data/private/KeYs.JSON"];
+        for file in private {
+            fs::write(project.join(file), "FICTIONAL_SECRET").unwrap();
+        }
+        let paths = ["data/原始记录.csv", "manuscript/未采纳.md", "manuscript/终稿.md"];
+        for file in paths {
+            fs::write(project.join(file), file).unwrap();
+        }
+        let mut config = fs::OpenOptions::new().append(true).open(config_path(&project)).unwrap();
+        writeln!(config, "custom_token = 'FICTIONAL_CONFIG_SECRET'").unwrap();
+        drop(config);
+        crate::review_contract::commit_fact(&project, &crate::projects::AcceptanceLogEntry {
+            paths: [paths[2], private[0], private[1]].into_iter().map(str::to_string).collect(),
+            project_id: Some(registered.id.clone()),
+            ..Default::default()
+        }).unwrap();
+        let schedules = sandbox.join("schedules.json");
+        let opts = ProjectTransferExportOptionsDto { include_deliverables: true, ..Default::default() };
+        let preview = |options: &ProjectTransferExportOptionsDto| preview_project_transfer_export_in(
+            &conn, Some(&schedules), &project, options, &[], "2026-12-19T01:00:00Z",
+        );
+        let out = sandbox.join("transfer.zip");
+        let export = |options: &ProjectTransferExportOptionsDto, digest: &str| export_project_transfer_bundle_in(
+            &conn, Some(&schedules), &project, &out, options, &[], digest, "2026-12-19T02:00:00Z",
+        );
+        let initial = preview(&opts).unwrap();
+        assert_eq!(initial.included_files.iter().map(|f| f.rel_path.as_str()).collect::<Vec<_>>(),
+            [".ccode/project.toml", paths[2]]);
+        let mut all_extra = opts.clone();
+        all_extra.include_raw_materials = true;
+        all_extra.selected_files = vec![paths[1].into()];
+        let below_project = preview(&all_extra).unwrap();
+        assert_eq!(below_project.total_files, 4);
+        assert!(below_project.included_files.iter().any(|f| f.rel_path == paths[1] && f.category == "selected_file"));
+        all_extra.selected_files.push(private[3].into());
+        assert!(preview(&all_extra).is_err());
+
+        fs::write(project.join(paths[2]), b"v2").unwrap();
+        assert!(export(&opts, &initial.plan_digest).unwrap_err().contains("重新预览"));
+        assert!(!out.exists());
+        let next = preview(&opts).unwrap();
+        fs::write(project.join("manuscript/新文件.md"), b"new").unwrap();
+        export(&opts, &next.plan_digest).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        assert_eq!(zip.len(), 3);
+        let mut text = String::new();
+        zip.by_name(&format!("files/{}", paths[2])).unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "v2");
+        text.clear();
+        zip.by_name("files/.ccode/project.toml").unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "work_mode = \"research\"\n");
+        for path in private.into_iter().chain([paths[0], paths[1], "manuscript/新文件.md"]) {
+            assert!(zip.by_name(&format!("files/{path}")).is_err(), "{path}");
+        }
+        drop(zip);
+        let raw_opts = ProjectTransferExportOptionsDto { include_raw_materials: true, ..opts };
+        let raw = preview(&raw_opts).unwrap();
+        fs::write(project.join("data/新增.csv"), b"new data").unwrap();
+        let original_zip = fs::read(&out).unwrap();
+        assert!(export(&raw_opts, &raw.plan_digest).unwrap_err().contains("重新预览"));
+        assert_eq!(fs::read(&out).unwrap(), original_zip);
+        fs::remove_dir_all(&sandbox).unwrap();
+    }
+
+    #[test]
     fn r09_v09a_archive_unarchive_and_transfer_bundle_restore_sources_mark_non_resumable_and_keep_schedules_paused() {
         let conn = mem_db();
         let sandbox = temp_dir("v09a");
@@ -1151,7 +1224,13 @@ mod tests {
             include_raw_materials: false,
             include_research_memory: true,
             include_chat_excerpts: false,
+            ..Default::default()
         };
+        crate::review_contract::commit_fact(&src, &crate::projects::AcceptanceLogEntry {
+            paths: vec!["manuscript/outline.md".into()],
+            project_id: Some(registered.id.clone()),
+            ..Default::default()
+        }).unwrap();
         let non_portable = vec![TransferNonPortableItemDto {
             kind: "cli_session".into(),
             label: "检索条件讨论（Cursor）".into(),
@@ -1160,6 +1239,9 @@ mod tests {
             reason: "Cursor 原生续聊库不在包内，仅作不可续聊历史标注".into(),
         }];
         let zip_path = sandbox.join("her-transfer.ccode-project.zip");
+        let preview = preview_project_transfer_export_in(
+            &conn, Some(&sched_store), &src, &opts, &non_portable, "2026-12-16T12:29:00Z",
+        ).unwrap();
         let exp = export_project_transfer_bundle_in(
             &conn,
             Some(&sched_store),
@@ -1167,6 +1249,7 @@ mod tests {
             &zip_path,
             &opts,
             &non_portable,
+            &preview.plan_digest,
             "2026-12-16T12:30:00Z",
         )
         .unwrap();
@@ -1299,16 +1382,21 @@ mod tests {
         assert!(is_registered_at(&conn, Path::new(&orig.path)));
 
         let zip_path = sandbox.join("ext-missing.ccode-project.zip");
+        let options = ProjectTransferExportOptionsDto {
+            include_deliverables: true,
+            ..Default::default()
+        };
+        let preview = preview_project_transfer_export_in(
+            &conn, None, &src, &options, &[], "2026-12-16T11:19:00Z",
+        ).unwrap();
         export_project_transfer_bundle_in(
             &conn,
             None,
             &src,
             &zip_path,
-            &ProjectTransferExportOptionsDto {
-                include_deliverables: true,
-                ..Default::default()
-            },
+            &options,
             &[],
+            &preview.plan_digest,
             "2026-12-16T11:20:00Z",
         )
         .unwrap();

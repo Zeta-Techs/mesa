@@ -61,6 +61,7 @@ export interface ProjectTransferExportOptionsDto {
   includeRawMaterials: boolean;
   includeResearchMemory: boolean;
   includeChatExcerpts: boolean;
+  selectedFiles: string[];
 }
 
 export interface TransferManifestFileDto {
@@ -86,6 +87,7 @@ export interface TransferNonPortableItemDto {
 }
 
 export interface ProjectTransferExportPreviewDto {
+  planDigest: string;
   projectName: string;
   workMode: string;
   totalFiles: number;
@@ -176,6 +178,7 @@ export const DEFAULT_TRANSFER_EXPORT_OPTIONS: ProjectTransferExportOptionsDto = 
   includeRawMaterials: false,
   includeResearchMemory: false,
   includeChatExcerpts: false,
+  selectedFiles: [],
 };
 
 /** 与 Rust `exit_transfer::detect_sync_folder_kind` 镜像同口径识别云同步目录。 */

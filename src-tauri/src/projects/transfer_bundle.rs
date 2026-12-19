@@ -8,7 +8,7 @@
 //!   恢复到新目录时铸造独立新项目身份、保留来源清单、**随包定时计划一律保持暂停不自动重启**、**缺凭据不自动安装工具或调用模型**。
 
 use super::exit_transfer::{
-    collect_external_resources, scan_project_tree_summary, sha256_bytes, sha256_file,
+    collect_external_resources, scan_project_tree_summary, sha256_bytes,
     SKIP_SCAN_DIRS,
 };
 use super::lifecycle::register_with_policy_at;
@@ -19,6 +19,7 @@ use super::{
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -39,6 +40,8 @@ pub struct ProjectTransferExportOptionsDto {
     pub include_research_memory: bool,
     /// 项目对话只读脱敏摘录单独授权
     pub include_chat_excerpts: bool,
+    /// 由作者另外点选的项目内文件。
+    pub selected_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -90,6 +93,7 @@ pub(crate) struct ProjectTransferManifest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTransferExportPreviewDto {
+    pub plan_digest: String,
     pub project_name: String,
     pub work_mode: String,
     pub total_files: usize,
@@ -154,39 +158,51 @@ pub struct ProjectTransferImportReceiptDto {
     pub missing_credentials: Vec<String>,
 }
 
-fn classify_transfer_file(rel: &str, opts: &ProjectTransferExportOptionsDto) -> Option<&'static str> {
-    let norm = rel.replace('\\', "/");
-    let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
-    let first = *parts.first()?;
-    if SKIP_SCAN_DIRS.contains(&first) {
-        return None;
-    }
+fn transfer_private_component(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SKIP_SCAN_DIRS.contains(&name.as_str())
+        || matches!(name.as_str(), ".ssh" | ".aws" | ".gnupg" | ".npmrc" | ".netrc"
+            | ".git-credentials" | ".pypirc" | ".env" | "keys.json" | "credentials" | "secrets")
+        || name.starts_with(".env.")
+        || name.starts_with("credentials.")
+        || name.starts_with("secrets.")
+        || [".pem", ".key", ".pfx", ".p12"].iter().any(|suffix| name.ends_with(suffix))
+}
+
+fn classify_transfer_file(
+    rel: &str,
+    opts: &ProjectTransferExportOptionsDto,
+    adopted: &HashSet<String>,
+    selected: &HashSet<String>,
+) -> Option<&'static str> {
+    let lower = rel.to_ascii_lowercase();
+    let mut parts = lower.split('/');
+    let first = parts.next()?;
     if first == ".ccode" {
-        let second = parts.get(1).copied().unwrap_or("");
-        return match second {
-            "project.toml" | "settings.toml" | "record.jsonl" | "ai-usage.md" | "drafts" => {
-                opts.include_deliverables.then_some("config_and_record")
-            }
-            "memory.md" | "rules.md" | "memory" => {
+        let second = parts.next()?;
+        return match (second, parts.next()) {
+            ("memory.md" | "rules.md", None) | ("memory", Some(_)) if is_transfer_text(&lower) => {
                 opts.include_research_memory.then_some("research_memory")
             }
-            "assistant-history" | "consults" => {
+            ("assistant-history" | "consults", Some(_)) if is_transfer_text(&lower) => {
                 opts.include_chat_excerpts.then_some("chat_excerpt")
             }
             _ => None,
         };
     }
-    let lower = norm.to_ascii_lowercase();
+    if selected.contains(rel) {
+        return Some("selected_file");
+    }
     let is_raw_material = (first == "papers"
         && (lower.ends_with(".pdf") || lower.ends_with(".caj")))
-        || matches!(first, "raw" | "datasets" | "raw_data")
+        || matches!(first, "data" | "raw" | "datasets" | "raw_data")
         || lower.ends_with(".parquet")
         || lower.ends_with(".sqlite")
         || lower.ends_with(".db");
     if is_raw_material {
         opts.include_raw_materials.then_some("raw_material")
     } else {
-        opts.include_deliverables.then_some("deliverable")
+        (opts.include_deliverables && adopted.contains(rel)).then_some("deliverable")
     }
 }
 
@@ -262,6 +278,40 @@ fn collect_non_portable_session_items(
     items
 }
 
+enum TransferSource {
+    File(PathBuf),
+    Config(Vec<u8>),
+}
+
+fn is_transfer_text(rel: &str) -> bool {
+    [".md", ".toml", ".json", ".jsonl", ".txt"]
+        .iter()
+        .any(|suffix| rel.ends_with(suffix))
+}
+
+fn read_transfer_contents(root: &Path, path: &Path, category: &str) -> Result<Vec<u8>, String> {
+    let canonical = crate::paths::canonicalize_plain(path)
+        .map_err(|e| format!("无法核对待导出文件 {}：{e}", path.display()))?;
+    if !canonical.is_file() || !crate::paths::path_within_path(&canonical, root)
+        || !crate::paths::same_path(&canonical.to_string_lossy(), &path.to_string_lossy())
+    {
+        return Err(format!("待导出文件 {} 的位置发生变化，请重新预览", path.display()));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&canonical)
+        .and_then(|file| file.take(TRANSFER_MAX_SINGLE_FILE + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("读取待导出文件 {} 失败：{e}", path.display()))?;
+    if bytes.len() as u64 > TRANSFER_MAX_SINGLE_FILE {
+        return Err(format!("文件 {} 超过单文件移交包上限（128 MiB）", path.display()));
+    }
+    if matches!(category, "research_memory" | "chat_excerpt") {
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| format!("待脱敏文件 {} 无法按 UTF-8 读取", path.display()))?;
+        return Ok(crate::sessions::redact_sensitive_text(text).into_bytes());
+    }
+    Ok(bytes)
+}
+
 fn build_export_manifest_plan(
     conn: &Connection,
     sched_store: Option<&Path>,
@@ -269,10 +319,12 @@ fn build_export_manifest_plan(
     opts: &ProjectTransferExportOptionsDto,
     extra_non_portable: &[TransferNonPortableItemDto],
     now: &str,
-) -> Result<(ProjectTransferManifest, Vec<(PathBuf, TransferManifestFileDto)>), String> {
-    if !root.is_dir() {
-        return Err("项目文件夹不存在".into());
-    }
+) -> Result<(ProjectTransferManifest, Vec<TransferSource>), String> {
+    let canonical_root = crate::paths::canonicalize_plain(root)
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or("项目文件夹不存在")?;
+    let root = canonical_root.as_path();
     let key = canonical_key(root);
     let registered = list_projects_in(conn).unwrap_or_default();
     let matched = registered
@@ -293,70 +345,96 @@ fn build_export_manifest_plan(
     let read = read_config_at(root);
     let work_mode = normalize_work_mode(&read.config.work_mode);
 
-    let mut pairs: Vec<(PathBuf, TransferManifestFileDto)> = Vec::new();
-    let mut total_bytes = 0u64;
+    let adopted = super::read_acceptance_log_at(root)
+        .into_iter()
+        .filter(|record| record.project_id.as_deref().is_none_or(|id| id == project_id))
+        .filter(|record| matches!(record.kind.as_str(),
+            crate::review_contract::KIND_GOAL_ADOPT | crate::review_contract::KIND_PIPELINE_MERGE
+            | crate::review_contract::KIND_CODING_MERGE | crate::review_contract::KIND_WATCH_ADOPT))
+        .flat_map(|record| record.paths)
+        .filter_map(|path| safe_relative_transfer_path(&path).ok())
+        .collect::<HashSet<_>>();
+    let selected = opts.selected_files.iter().map(|path| safe_relative_transfer_path(path))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let mut pairs = Vec::new();
+    let mut total_bytes = 0;
+
+    if opts.include_deliverables {
+        let mut config = toml_edit::DocumentMut::new();
+        config["work_mode"] = toml_edit::value(work_mode.clone());
+        let bytes = config.to_string().into_bytes();
+        total_bytes = bytes.len() as u64;
+        let meta = TransferManifestFileDto {
+            rel_path: ".ccode/project.toml".into(),
+            category: "config_and_record".into(),
+            size_bytes: total_bytes,
+            sha256: sha256_bytes(&bytes),
+        };
+        pairs.push((meta, TransferSource::Config(bytes)));
+    }
 
     fn walk_export(
         root: &Path,
         cur: &Path,
         opts: &ProjectTransferExportOptionsDto,
-        pairs: &mut Vec<(PathBuf, TransferManifestFileDto)>,
+        approved: (&HashSet<String>, &HashSet<String>),
+        pairs: &mut Vec<(TransferManifestFileDto, TransferSource)>,
         total_bytes: &mut u64,
     ) -> Result<(), String> {
         let entries = fs::read_dir(cur).map_err(|e| format!("扫描项目目录失败：{e}"))?;
         for entry in entries {
             let entry = entry.map_err(|e| e.to_string())?;
             let ft = entry.file_type().map_err(|e| e.to_string())?;
-            if ft.is_symlink() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if ft.is_symlink() || transfer_private_component(name)
+                || (cur != root && name.eq_ignore_ascii_case(".ccode"))
+            {
                 continue;
             }
             let p = entry.path();
-            let rel = p
-                .strip_prefix(root)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .replace('\\', "/");
+            let rel = p.strip_prefix(root).map_err(|e| e.to_string())?;
+            if rel.components().any(|part| part.as_os_str().to_string_lossy().contains('\\')) {
+                continue;
+            }
+            let rel = rel.to_string_lossy().replace('\\', "/");
             if ft.is_dir() {
-                let first = rel.split('/').next().unwrap_or("");
-                if SKIP_SCAN_DIRS.contains(&first) {
-                    continue;
-                }
-                walk_export(root, &p, opts, pairs, total_bytes)?;
+                walk_export(root, &p, opts, approved, pairs, total_bytes)?;
             } else if ft.is_file() {
-                let Some(cat) = classify_transfer_file(&rel, opts) else {
+                let Some(cat) = classify_transfer_file(&rel, opts, approved.0, approved.1) else {
                     continue;
                 };
-                let meta = entry.metadata().map_err(|e| e.to_string())?;
-                if meta.len() > TRANSFER_MAX_SINGLE_FILE {
-                    return Err(format!(
-                        "文件 {rel} 超过单文件移交包上限（128 MiB），请改用外部引用清单登记"
-                    ));
-                }
-                let next_total = total_bytes.saturating_add(meta.len());
+                safe_relative_transfer_path(&rel)?;
+                let bytes = read_transfer_contents(root, &p, cat)?;
+                let size_bytes = bytes.len() as u64;
+                let next_total = total_bytes.saturating_add(size_bytes);
                 if next_total > TRANSFER_MAX_TOTAL_BYTES {
                     return Err(
                         "所选文件总大小超过移交包上限（1 GiB），请取消勾选大体积原始资料后重试"
                             .into(),
                     );
                 }
-                let (size_bytes, sha256) = sha256_file(&p)?;
                 *total_bytes = next_total;
                 pairs.push((
-                    p,
                     TransferManifestFileDto {
                         rel_path: rel,
                         category: cat.to_string(),
                         size_bytes,
-                        sha256,
+                        sha256: sha256_bytes(&bytes),
                     },
+                    TransferSource::File(p),
                 ));
             }
         }
         Ok(())
     }
 
-    walk_export(root, root, opts, &mut pairs, &mut total_bytes)?;
-    pairs.sort_by(|a, b| a.1.rel_path.cmp(&b.1.rel_path));
+    walk_export(root, root, opts, (&adopted, &selected), &mut pairs, &mut total_bytes)?;
+    pairs.sort_by(|a, b| a.0.rel_path.cmp(&b.0.rel_path));
+    if selected.iter().any(|path| !pairs.iter().any(|(meta, _)| meta.rel_path == *path && meta.category == "selected_file")) {
+        return Err("部分选择的文件已移动、无法访问或属于私密目录，请移除后重新预览".into());
+    }
+    let (files, sources) = pairs.into_iter().unzip();
 
     let external_references = collect_external_resources(root);
     let (_, _, mut tool_dependencies) = scan_project_tree_summary(root);
@@ -365,12 +443,12 @@ fn build_export_manifest_plan(
     }
 
     let mut excluded_objects = vec![
-        "本机 API 密钥、OAuth 登录态与连接凭据（keys.json）".to_string(),
-        "独立工作树分支、.git 仓库对象与 .ccode/local 私密运行缓存".to_string(),
+        "凭据文件（如 .env、keys.json 与私钥）及私密目录".to_string(),
+        "未采纳且未单独选中的文件、原始项目配置与本机运行记录".to_string(),
     ];
     if !opts.include_raw_materials {
         excluded_objects.push(
-            "本地原始资料（papers/*.pdf 及 raw/datasets 原始数据，仅保留来源清单）".to_string(),
+            "未单独选中的本地原始资料".to_string(),
         );
     }
     if !opts.include_research_memory {
@@ -396,7 +474,7 @@ fn build_export_manifest_plan(
         source_project_id: project_id,
         work_mode,
         required_agents,
-        files: pairs.iter().map(|(_, m)| m.clone()).collect(),
+        files,
         external_references,
         excluded_objects,
         tool_dependencies,
@@ -404,7 +482,15 @@ fn build_export_manifest_plan(
         paused_schedules,
     };
 
-    Ok((manifest, pairs))
+    Ok((manifest, sources))
+}
+
+fn export_plan_digest(manifest: &ProjectTransferManifest) -> Result<String, String> {
+    let mut manifest = manifest.clone();
+    manifest.exported_at.clear();
+    serde_json::to_vec(&manifest)
+        .map(|bytes| sha256_bytes(&bytes))
+        .map_err(|e| format!("生成移交包清单摘要失败：{e}"))
 }
 
 pub(crate) fn preview_project_transfer_export_in(
@@ -424,6 +510,7 @@ pub(crate) fn preview_project_transfer_export_in(
         .map(|s| s.name.clone())
         .collect();
     Ok(ProjectTransferExportPreviewDto {
+        plan_digest: export_plan_digest(&manifest)?,
         project_name: manifest.source_project_name,
         work_mode: manifest.work_mode,
         total_files: manifest.files.len(),
@@ -437,15 +524,6 @@ pub(crate) fn preview_project_transfer_export_in(
     })
 }
 
-fn should_redact_text_on_export(cat: &str, rel: &str) -> bool {
-    matches!(cat, "research_memory" | "chat_excerpt" | "config_and_record")
-        && (rel.ends_with(".md")
-            || rel.ends_with(".toml")
-            || rel.ends_with(".json")
-            || rel.ends_with(".jsonl")
-            || rel.ends_with(".txt"))
-}
-
 pub(crate) fn export_project_transfer_bundle_in(
     conn: &Connection,
     sched_store: Option<&Path>,
@@ -453,69 +531,63 @@ pub(crate) fn export_project_transfer_bundle_in(
     dest_zip: &Path,
     opts: &ProjectTransferExportOptionsDto,
     extra_non_portable: &[TransferNonPortableItemDto],
+    expected_plan_digest: &str,
     now: &str,
 ) -> Result<ProjectTransferExportReceiptDto, String> {
-    let (mut manifest, pairs) =
-        build_export_manifest_plan(conn, sched_store, root, opts, extra_non_portable, now)?;
-    if let Some(parent) = dest_zip.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    let root = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
+    let (manifest, sources) =
+        build_export_manifest_plan(conn, sched_store, &root, opts, extra_non_portable, now)?;
+    if expected_plan_digest != export_plan_digest(&manifest)? {
+        return Err("移交内容在预览后发生变化，请重新预览并确认".into());
     }
-    let tmp_zip = dest_zip.with_extension("zip.part");
-    let file = fs::File::create(&tmp_zip).map_err(|e| format!("创建移交包文件失败：{e}"))?;
-    let mut writer = zip::ZipWriter::new(file);
-    let zip_opts = zip::write::SimpleFileOptions::default();
-
-    let mut exported_bytes = 0u64;
-    for (idx, (src_p, meta)) in pairs.iter().enumerate() {
-        let zip_entry_name = format!("files/{}", meta.rel_path);
-        writer
-            .start_file(&zip_entry_name, zip_opts)
-            .map_err(|e| format!("写入移交包条目失败：{e}"))?;
-        let raw_bytes = fs::read(src_p)
-            .map_err(|e| format!("读取待导出文件失败（{}）：{e}", meta.rel_path))?;
-        let out_bytes = if should_redact_text_on_export(&meta.category, &meta.rel_path) {
-            if let Ok(txt) = std::str::from_utf8(&raw_bytes) {
-                let redacted = crate::sessions::redact_sensitive_text(txt);
-                let b = redacted.into_bytes();
-                manifest.files[idx].size_bytes = b.len() as u64;
-                manifest.files[idx].sha256 = sha256_bytes(&b);
-                b
-            } else {
-                raw_bytes
+    let parent = dest_zip.parent().ok_or("缺少移交包保存目录")?;
+    fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    let tmp_zip = parent.join(format!(".mesa-transfer-{}.part", uuid::Uuid::new_v4()));
+    let mut file_options = fs::OpenOptions::new();
+    file_options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        file_options.mode(0o600);
+    }
+    let file = file_options.open(&tmp_zip).map_err(|e| format!("创建移交包失败：{e}"))?;
+    let result = (|| {
+        let mut writer = zip::ZipWriter::new(file);
+        let zip_opts = zip::write::SimpleFileOptions::default();
+        for (meta, source) in manifest.files.iter().zip(sources) {
+            let bytes = match source {
+                TransferSource::File(path) => read_transfer_contents(&root, &path, &meta.category)?,
+                TransferSource::Config(bytes) => bytes,
+            };
+            if bytes.len() as u64 != meta.size_bytes || sha256_bytes(&bytes) != meta.sha256 {
+                return Err(format!("文件 {} 在预览后换版，请重新预览并确认", meta.rel_path));
             }
-        } else {
-            raw_bytes
-        };
+            writer.start_file(format!("files/{}", meta.rel_path), zip_opts)
+                .and_then(|_| writer.write_all(&bytes).map_err(zip::result::ZipError::Io))
+                .map_err(|e| format!("写入移交包条目失败：{e}"))?;
+        }
+        let manifest_json = serde_json::to_vec_pretty(&manifest)
+            .map_err(|e| format!("序列化导出清单失败：{e}"))?;
         writer
-            .write_all(&out_bytes)
-            .map_err(|e| format!("写入导出数据失败：{e}"))?;
-        exported_bytes = exported_bytes.saturating_add(out_bytes.len() as u64);
-    }
-
-    let manifest_json =
-        serde_json::to_string_pretty(&manifest).map_err(|e| format!("序列化导出清单失败：{e}"))?;
-    writer
-        .start_file(TRANSFER_MANIFEST_NAME, zip_opts)
-        .map_err(|e| format!("写入移交包清单失败：{e}"))?;
-    writer
-        .write_all(manifest_json.as_bytes())
-        .map_err(|e| format!("落盘移交包清单失败：{e}"))?;
-    writer
-        .finish()
-        .map_err(|e| format!("封口移交包失败：{e}"))?;
-
-    if dest_zip.exists() {
-        let _ = fs::remove_file(dest_zip);
-    }
-    fs::rename(&tmp_zip, dest_zip).map_err(|e| {
+            .start_file(TRANSFER_MANIFEST_NAME, zip_opts)
+            .map_err(|e| format!("写入移交包清单失败：{e}"))?;
+        writer
+            .write_all(&manifest_json)
+            .map_err(|e| format!("落盘移交包清单失败：{e}"))?;
+        writer.finish().map_err(|e| format!("封口移交包失败：{e}"))?
+            .sync_all().map_err(|e| format!("保存移交包失败：{e}"))?;
+        crate::storage::replace(&tmp_zip, dest_zip)
+            .map_err(|e| format!("保存移交包到目标路径失败：{e}"))
+    })();
+    if result.is_err() {
         let _ = fs::remove_file(&tmp_zip);
-        format!("保存移交包到目标路径失败：{e}")
-    })?;
+    }
+    result?;
 
     Ok(ProjectTransferExportReceiptDto {
         zip_path: dest_zip.to_string_lossy().into_owned(),
         exported_files: manifest.files.len(),
-        exported_bytes,
+        exported_bytes: manifest.files.iter().map(|f| f.size_bytes).sum(),
         external_reference_count: manifest.external_references.len(),
     })
 }
@@ -818,6 +890,7 @@ pub async fn export_project_transfer_bundle(
     path: String,
     dest_zip_path: String,
     options: ProjectTransferExportOptionsDto,
+    expected_plan_digest: String,
 ) -> Result<ProjectTransferExportReceiptDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = PathBuf::from(crate::sessions::expand_tilde(path.trim()));
@@ -830,6 +903,7 @@ pub async fn export_project_transfer_bundle(
             &dst,
             &options,
             &[],
+            &expected_plan_digest,
             &crate::sessions::now_iso(),
         )
     })
