@@ -16,7 +16,7 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import { reconcileDisconnectedTaskState } from "../src/main-chat-followup.ts";
 import { planProjectDestination } from "../src/project-route-plan.ts";
-import { decideProjectMainAction } from "../src/quick-chat.ts";
+import { decideProjectMainAction, isProjectMainKeyFor, projectMainReuseKey } from "../src/quick-chat.ts";
 import { deriveResearchChecklist } from "../src/research-checklist.ts";
 import {
   deriveStepAdoptionDisplay,
@@ -94,7 +94,7 @@ function assessRollbackEntrySafety(projectRoot: string, legacyWriterSupportsR4Lo
 
 test("A45 合成项目副本回退演练：已采纳成果与原文件零丢失、绑定与定时授权完整、漏跑/未知运行零自动补跑、不兼容新版台账仅只读恢复", () => {
   const sandbox = mkdtempSync(join(tmpdir(), "mesa-t20-rollback-drill-"));
-  const projectRoot = join(sandbox, "f5-synthetic-her-project");
+  const projectRoot = join(sandbox, "F5 合成项目");
   const archivedUnadoptedWs = join(sandbox, "worktrees", "lit-search-archived-unadopted");
 
   try {
@@ -303,15 +303,18 @@ test("A45 合成项目副本回退演练：已采纳成果与原文件零丢失�
     assert.equal(checklist.missingFulltextCount, 0, "无误报缺全文");
 
     // 4. 主对话会话历史恢复：只恢复既有主会话，不新建空白会话，且断线未知任务与睡眠漏跑定时零自动补执行
+    const isWindows = process.platform === "win32";
+    const reuseKey = projectMainReuseKey(projectRoot, isWindows);
+    assert.equal(isProjectMainKeyFor(reuseKey, join(sandbox, "f5 合成项目"), isWindows), isWindows);
     const mainDecision = decideProjectMainAction({
       projectPath: projectRoot,
-      isWindows: process.platform === "win32",
+      isWindows,
       openTabs: [],
       runs: [
         {
           createdAt: "2026-12-15T15:00:00Z",
           status: "exited",
-          reuseKey: `project-main:${projectRoot.toLowerCase()}`,
+          reuseKey,
           sessionId: "sess-main-prev",
           agent: "claude-code",
         },
