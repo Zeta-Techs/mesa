@@ -10,6 +10,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import type { McpStartupStatus } from "./chat-channel";
 import type { McpServerDto, ProjectConfigReadDto, SkillDto } from "./types";
 
 const HEALTH_FRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -254,7 +255,8 @@ export type UnavailableToolReasonKind =
   | "project_recommended_only"
   | "missing_dependency"
   | "target_missing_or_disabled"
-  | "readonly_blocked";
+  | "readonly_blocked"
+  | "runtime_start_failed";
 
 export interface SessionUnavailableToolItem {
   kind: "skill" | "mcp";
@@ -280,6 +282,7 @@ export interface ClassifySessionToolsInput {
   skills: readonly SkillDto[];
   mcps: readonly McpServerDto[];
   loadedAtSessionStart?: LoadedSessionToolSnapshot | null;
+  mcpStartup?: Readonly<Record<string, McpStartupStatus>>;
   mcpDistStatus?: Record<string, Record<string, string>>;
   mcpCmdPathStatus?: Record<string, string>;
   mcpMissingEnvByServer?: Record<string, readonly string[]>;
@@ -475,12 +478,20 @@ export function classifySessionTools(
       });
     }
 
-    if (input.sessionRunning && !loadedMcps) {
-      runtimeUnverifiedItems.push({ kind: "mcp", id: mcp.id, name: mcp.name,
-        configLayerLabel: "用户级 CLI 配置", reason: "已配置，当前会话未返回加载回执" });
+    const startup = input.sessionRunning && Object.prototype.hasOwnProperty.call(input.mcpStartup ?? {}, mcp.name)
+      ? input.mcpStartup?.[mcp.name] : undefined;
+    if (startup === "failed" || startup === "cancelled") {
+      unavailableItems.push({ kind: "mcp", id: mcp.id, name: mcp.name,
+        reasonKind: "runtime_start_failed", configLayerLabel: "当前会话",
+        reasonLabel: startup === "failed" ? "会话报告启动失败" : "会话报告启动已取消", canJumpToFix: true });
       continue;
     }
-    if (input.sessionRunning && loadedMcps && !loadedMcps.has(mcp.id)) {
+    if (startup === "starting" || (input.sessionRunning && !loadedMcps && startup !== "ready")) {
+      runtimeUnverifiedItems.push({ kind: "mcp", id: mcp.id, name: mcp.name,
+        configLayerLabel: "用户级 CLI 配置", reason: startup === "starting" ? "当前会话正在启动服务" : "已配置，当前会话未返回加载回执" });
+      continue;
+    }
+    if (input.sessionRunning && loadedMcps && !loadedMcps.has(mcp.id) && startup !== "ready") {
       pendingReloadItems.push({
         kind: "mcp",
         id: mcp.id,

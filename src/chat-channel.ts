@@ -114,6 +114,8 @@ export interface ChannelLiveTool {
   endedAt?: number | null;
 }
 
+export type McpStartupStatus = "starting" | "ready" | "failed" | "cancelled";
+
 export interface ChatChannelSnapshot {
   tabId: string;
   agent: string;
@@ -133,6 +135,7 @@ export interface ChatChannelSnapshot {
   nativeConfig?: ChannelNativeConfig | null;
   /** 原生协议通告的动态斜杠命令清单（旧版后端没有） */
   commands?: ChannelCommand[];
+  mcpStartup?: Readonly<Record<string, McpStartupStatus>>;
   /** 原生协议当前回合实时计划（旧版后端没有） */
   plan?: ChannelPlanEntry[];
   /** 原生协议实时上下文用量（旧版后端没有） */

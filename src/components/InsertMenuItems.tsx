@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { McpServerDto, SkillDto } from "../types";
+import type { McpStartupStatus } from "../chat-channel";
 import { shortenCommand } from "../mcp-display";
 import {
   classifySessionTools,
@@ -20,6 +21,7 @@ export interface InsertMenuLiveContext {
   running?: boolean;
   isReadOnly?: boolean;
   draftKey?: string | null;
+  mcpStartup?: Readonly<Record<string, McpStartupStatus>>;
   getSnapshot?: () => {
     text: string;
     selectionStart: number;
@@ -56,9 +58,10 @@ export default function InsertMenuItems({
   onManageSkills?: () => void;
   onFixTool?: (kind: "skill" | "mcp", name: string) => void;
 }) {
-  const [liveClass, setLiveClass] = useState<SessionToolsClassification | null>(null);
-  const [builtinMenu, setBuiltinMenu] = useState<BuiltinToolMenuDisplayState | null>(null);
+  const [liveClass, setLiveClass] = useState<{ scope: string; value: SessionToolsClassification } | null>(null);
+  const [liveBuiltin, setLiveBuiltin] = useState<{ scope: string; value: BuiltinToolMenuDisplayState } | null>(null);
   const [builtinPreviewMsg, setBuiltinPreviewMsg] = useState<string | null>(null);
+  const scope = JSON.stringify([liveContext?.agentId, liveContext?.cwd, liveContext?.running, liveContext?.isReadOnly, liveContext?.draftKey, liveContext?.mcpStartup]);
 
   useEffect(() => {
     if (externalClassification || !liveContext?.agentId) return;
@@ -75,9 +78,10 @@ export default function InsertMenuItems({
         mcps: raw.mcps,
         mcpDistStatus: raw.mcpDistStatus,
         mcpCmdPathStatus: raw.mcpCmdPathStatus,
+        mcpStartup: liveContext.mcpStartup,
         projectRecommendedSkills: raw.projectRecommendedSkills,
       });
-      setLiveClass(firstPass);
+      setLiveClass({ scope, value: firstPass });
       void inspectSessionBuiltinTools({
         projectRoot: liveContext.cwd,
         agentId,
@@ -85,7 +89,7 @@ export default function InsertMenuItems({
         purpose: liveContext.isReadOnly ? "readonly_discuss" : "main_chat",
       })
         .then((rep) => {
-          if (!stale) setBuiltinMenu(summarizeBuiltinToolMenuState(rep, raw.mcps));
+          if (!stale) setLiveBuiltin({ scope, value: summarizeBuiltinToolMenuState(rep, raw.mcps) });
         })
         .catch(() => {});
     });
@@ -98,9 +102,12 @@ export default function InsertMenuItems({
     liveContext?.cwd,
     liveContext?.running,
     liveContext?.isReadOnly,
+    scope,
   ]);
 
-  const classification = externalClassification ?? liveClass;
+  const classification = externalClassification ?? (liveClass?.scope === scope ? liveClass.value : null);
+  const checking = Boolean(liveContext?.agentId && !classification);
+  const builtinMenu = liveBuiltin?.scope === scope ? liveBuiltin.value : null;
 
   function jumpWithReturn(targetPage: "skills" | "mcp", toolKind: "skill" | "mcp", toolName?: string) {
     const snap = liveContext?.getSnapshot?.();
@@ -133,7 +140,7 @@ export default function InsertMenuItems({
 
   const callableSkills = classification
     ? classification.callableSkills
-    : skills.map((skill) => ({
+    : (checking ? [] : skills).map((skill) => ({
         skill,
         configLayerLabel: "Agent 技能目录",
         reloadTimingLabel: "已配置",
@@ -141,7 +148,7 @@ export default function InsertMenuItems({
       }));
   const callableMcps = classification
     ? classification.callableMcps
-    : mcps
+    : (checking ? [] : mcps)
         .filter((m) => m.enabled !== false)
         .map((mcp) => ({
           mcp,
@@ -159,7 +166,8 @@ export default function InsertMenuItems({
 
   return (
     <>
-      {!hasAnyCallable && pendingReload.length === 0 && unavailable.length === 0 && (
+      {checking && <li className="px-2 py-2.5 text-xs text-l3" role="status">正在核对会话工具…</li>}
+      {!checking && !hasAnyCallable && pendingReload.length === 0 && runtimeUnverified.length === 0 && unavailable.length === 0 && (
         <li className="px-2 py-2.5 text-xs text-l4">
           当前会话没有可调用的技能或 MCP 服务
         </li>

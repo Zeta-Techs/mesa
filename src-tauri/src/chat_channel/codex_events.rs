@@ -339,6 +339,24 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 }
             }
             _ if !ours(st, &params) => {}
+            "mcpServer/startupStatus/updated" => {
+                if thread_of(&params).is_some()
+                    && params.get("environmentId").is_none_or(Value::is_null)
+                {
+                    let status = match params.get("status").and_then(Value::as_str) {
+                        Some("starting") => "starting",
+                        Some("ready") => "ready",
+                        Some("failed") => "failed",
+                        Some("cancelled") => "cancelled",
+                        _ => return (out, send),
+                    };
+                    if let Some(name) = params.get("name").and_then(Value::as_str)
+                        .filter(|name| !name.trim().is_empty() && name.len() <= 128)
+                    {
+                        out.push(ChannelEvent::McpStartup { name: crate::sessions::redact_sensitive_text(name), status });
+                    }
+                }
+            }
             "thread/status/changed" => {
                 // 订阅前也会广播：用它补回合边界，并在线程开始干活时（rollout 已落盘）再订一次
                 match params

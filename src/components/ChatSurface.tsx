@@ -2521,7 +2521,6 @@ export default function ChatSurface({
           return { error: err };
         }}
       />
-
       <ChatComposer
         disabled={!canSend}
         busy={busy}
@@ -2532,6 +2531,7 @@ export default function ChatSurface({
         recipientBar={recipient.bar}
         recipientLabel={recipient.recipientLabel}
         isFirstTurn={shownMessages.length === 0}
+        toolRuntime={{ running, mcpStartup: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.mcpStartup : undefined }}
         annotationScope={tabId}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (

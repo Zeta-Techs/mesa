@@ -124,6 +124,7 @@ test("R18 (V18A)：修好依赖回原输入位置并保留草稿，运行中会�
   const nowMs = 1_760_000_000_000;
   let mcpEnabled = true;
   let missingPath = true;
+  let waitingForCatalog: Promise<SkillDto[]> | null = null;
 
   const catalogSkills = [makeSkill("lit-review", { "claude-code": true })];
   const getCatalogMcps = () => [
@@ -132,7 +133,7 @@ test("R18 (V18A)：修好依赖回原输入位置并保留草稿，运行中会�
   ];
 
   const { exports: lib } = await bundleToolLibraryHarness((cmd) => {
-    if (cmd === "list_skills") return catalogSkills;
+    if (cmd === "list_skills") return waitingForCatalog ?? catalogSkills;
     if (cmd === "list_mcp_servers") return getCatalogMcps();
     if (cmd === "mcp_distribution_status") {
       return {
@@ -243,15 +244,16 @@ test("R18 (V18A)：修好依赖回原输入位置并保留草稿，运行中会�
       }),
     };
 
-    // 初次打开聊天工具菜单：zotero-bridge 可用，consensus-search 因缺路径进入「当前未启用或缺项」
+    const firstCatalog = Promise.withResolvers<SkillDto[]>();
+    waitingForCatalog = firstCatalog.promise;
     await act(async () => {
       root.render(
         React.createElement(
           "ul",
           null,
           React.createElement(lib.InsertMenuItems, {
-            skills: [],
-            mcps: [],
+            skills: catalogSkills,
+            mcps: getCatalogMcps(),
             liveContext,
             onSkill: () => {},
             onMcp: () => {},
@@ -262,12 +264,27 @@ test("R18 (V18A)：修好依赖回原输入位置并保留草稿，运行中会�
       await Promise.resolve();
     });
 
+    assert.match(container.textContent ?? "", /正在核对会话工具/);
+    assert.equal(container.querySelector("[data-callable-skill],[data-callable-mcp]"), null);
+    await act(async () => firstCatalog.resolve(catalogSkills));
+    waitingForCatalog = null;
+
     assert.equal(
       container.querySelector('[data-callable-mcp="zotero-bridge"]'),
       null,
       "配置正常但缺少会话回执时不能显示为当前可用",
     );
     assert.match(container.querySelector('[data-unverified-session-tools="1"]')?.textContent ?? "", /zotero-bridge/);
+    const mcpReceipt = lib.classifySessionTools({
+      agentId: "claude-code",
+      sessionRunning: true,
+      skills: catalogSkills,
+      mcps: getCatalogMcps(),
+      mcpStartup: { "zotero-bridge": "ready", "consensus-search": "failed" },
+    });
+    assert.deepEqual(mcpReceipt.callableMcps.map((item: any) => item.mcp.name), ["zotero-bridge"]);
+    assert.deepEqual(mcpReceipt.unavailableItems.map((item: any) => item.reasonKind), ["runtime_start_failed"]);
+    assert.equal(mcpReceipt.callableSkills.length, 0);
     assert.equal(
       container.querySelector('[data-callable-mcp="consensus-search"]'),
       null,

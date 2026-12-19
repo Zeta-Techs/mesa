@@ -288,6 +288,36 @@ fn codex_follows_user_thread_without_following_title_or_child_threads() {
 }
 
 #[test]
+fn codex_mcp_receipts_belong_to_the_active_thread_and_clear_on_disconnect() {
+    let mut st = CodexState::default();
+    let mut tracker = Tracker::new("tab", "codex", "codex");
+    let event = |thread: Value, env: Value, status: &str| json!({
+        "method": "mcpServer/startupStatus/updated",
+        "params": {"threadId": thread, "environmentId": env, "name": "fixture", "status": status}
+    });
+    let (events, _) = map_codex(&json!({
+        "method":"thread/started", "params":{"thread":{"id":"active","threadSource":"user"}}
+    }), &mut st);
+    for event in events { tracker.apply(event, 1); }
+    tracker.apply(ChannelEvent::Connected, 1);
+    for ignored in [
+        event(Value::Null, Value::Null, "ready"),
+        event(json!("different"), Value::Null, "ready"),
+        event(json!("active"), json!("alternate-environment"), "ready"),
+    ] {
+        assert!(map_codex(&ignored, &mut st).0.is_empty());
+    }
+    for status in ["starting", "ready", "failed"] {
+        let (events, _) = map_codex(&event(json!("active"), Value::Null, status), &mut st);
+        assert_eq!(events.len(), 1);
+        for event in events { assert!(tracker.apply(event, 2)); }
+        assert_eq!(tracker.snap.mcp_startup.get("fixture").copied(), Some(status));
+    }
+    tracker.apply(ChannelEvent::Disconnected, 3);
+    assert!(tracker.snap.mcp_startup.is_empty());
+}
+
+#[test]
 fn switching_session_drops_previous_path_and_turn() {
     let mut t = tracker();
     t.apply(ChannelEvent::Session { id: "a".into(), path: Some("/a".into()), source: None }, 1);

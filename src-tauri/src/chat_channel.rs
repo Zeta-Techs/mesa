@@ -14,7 +14,7 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -289,6 +289,9 @@ pub struct ChannelSnapshot {
     /// 原生协议实时通告的斜杠命令清单（ACP available_commands_update / Claude init）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<ChannelCommandDto>,
+    /// 当前已连接线程收到的 MCP 启动状态；没有回执的服务不在表中。
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_startup: BTreeMap<String, &'static str>,
     /// 原生协议当前回合实时计划（ACP plan / plan_update）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<ChannelPlanEntryDto>,
@@ -388,6 +391,7 @@ pub(crate) enum ChannelEvent {
     },
     NativeConfig(NativeConfigDto),
     Commands(Vec<ChannelCommandDto>),
+    McpStartup { name: String, status: &'static str },
     Plan(Vec<ChannelPlanEntryDto>),
     Usage(ChannelUsageDto),
     /// 活跃回合工具的实时进展补丁（流式 stdout 尾段、ACP diff、失败/取消状态与子 Agent 进展）
@@ -1010,6 +1014,7 @@ impl Tracker {
                 self.snap.retry = None;
                 self.snap.native_config = None;
                 self.snap.commands.clear();
+                self.snap.mcp_startup.clear();
                 self.snap.plan.clear();
                 self.snap.live_tools.clear();
                 self.snap.usage = None;
@@ -1044,6 +1049,7 @@ impl Tracker {
                     self.snap.fallback = None;
                     self.snap.native_config = None;
                     self.snap.commands.clear();
+                    self.snap.mcp_startup.clear();
                     self.snap.plan.clear();
                     self.snap.live_tools.clear();
                     self.snap.usage = None;
@@ -1309,6 +1315,9 @@ impl Tracker {
                 self.snap.commands = cmds;
             }
             ChannelEvent::Plan(entries) => { self.snap.plan = entries; }
+            ChannelEvent::McpStartup { name, status } => {
+                self.snap.mcp_startup.insert(name, status);
+            }
             ChannelEvent::Usage(usage) => { self.snap.usage = Some(usage); }
             ChannelEvent::TextDelta(_)
             | ChannelEvent::TextBreak

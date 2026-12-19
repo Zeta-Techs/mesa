@@ -2274,18 +2274,20 @@ export const TerminalView = memo(function TerminalView({
   /** 插入菜单的条目（技能 / MCP 两段 + 管理分发）：状态行与标签栏两个锚点共用同一份，
       原先标签栏那份是没有分段标题和说明的简版，两处长得不一样 */
   function renderInsertItems() {
-    return (
-      <InsertMenuItems
-        skills={agentSkills}
-        mcps={agentMcps}
-        onSkill={useSkill}
-        onMcp={useMcp}
-        onManageMcp={() => {
-          setInsertMenuFrom(null);
-          setPage("mcp");
-        }}
-      />
-    );
+    return <InsertMenuItems
+      skills={agentSkills}
+      mcps={agentMcps}
+      liveContext={{
+        agentId, cwd, running, draftKey: activePtyId, isReadOnly: readonly || permission === "discuss",
+        mcpStartup: channel?.connection === "connected" && channel.tabId === tabId ? channel.mcpStartup : undefined,
+      }}
+      onSkill={useSkill}
+      onMcp={useMcp}
+      onManageMcp={() => {
+        setInsertMenuFrom(null);
+        setPage("mcp");
+      }}
+    />;
   }
 
   /** 「插入」pill：技能 + MCP 合并为一颗（聊天输入条「插入」菜单同口径）。
