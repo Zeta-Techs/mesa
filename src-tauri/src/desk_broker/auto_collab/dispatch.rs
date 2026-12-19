@@ -7,6 +7,119 @@ use crate::desk_broker::review_reconcile::{
 };
 use std::path::PathBuf;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualReviewPreviewDto {
+    approval_digest: String,
+    connections: Vec<AutoCollabConnectionDto>,
+    materials: Vec<ReviewMaterialVersionDto>,
+}
+
+fn prepare_manual_review(
+    input: &mut ReviewLaunchApprovalInputDto,
+) -> Result<(PathBuf, PreparedReview, ManualReviewPreviewDto), String> {
+    let root = resolve_project_root(&input.project_root)?;
+    let card = crate::main_chat_actions::prepare_main_chat_action_execution_at(&root, &input.proposal_id)?;
+    if card.status != "ready" || card.card.kind != "collaborate"
+        || card.card.raw_kind == "propose_expert" || card.card.execution_state != "pending"
+    {
+        return Err("原会审提议已处理或已过期，请回到主对话核对".into());
+    }
+    let prepared = prepare_review(&root, input, true)?;
+    let connections = prepared.seats.iter().map(|seat| seat.connection.clone()).collect::<Vec<_>>();
+    input.project_root = root.to_string_lossy().into_owned();
+    input.input_versions = prepared.materials.clone();
+    input.budget_boundary.estimated_round1_usd = connections.iter().try_fold(0.0, |total, conn| {
+        conn.quoted_usd_per_call.map(|quote| total + quote)
+    });
+    if input.budget_boundary.budget_enabled && input.budget_boundary.estimated_round1_usd.is_none() {
+        return Err("当前席位含无法估算的费用，不能在硬预算下执行".into());
+    }
+    let mut approved = input.clone();
+    approved.source.clear();
+    let payload = serde_json::to_vec(&(&approved, &connections)).map_err(|e| e.to_string())?;
+    let preview = ManualReviewPreviewDto {
+        approval_digest: format!("{:x}", Sha256::digest(payload)),
+        connections,
+        materials: prepared.materials.clone(),
+    };
+    Ok((root, prepared, preview))
+}
+
+pub(in crate::desk_broker) fn preview_manual_review(mut input: ReviewLaunchApprovalInputDto) -> Result<ManualReviewPreviewDto, String> {
+    prepare_manual_review(&mut input).map(|(_, _, preview)| preview)
+}
+
+pub(in crate::desk_broker) fn start_manual_review(
+    app: &tauri::AppHandle,
+    mut input: ReviewLaunchApprovalInputDto,
+    expected_approval_digest: &str,
+) -> Result<ReviewLaunchOutcomeDto, String> {
+    let (root, prepared, preview) = prepare_manual_review(&mut input)?;
+    if preview.approval_digest != expected_approval_digest {
+        return Ok(blocked_outcome("approval_changed", "材料、席位或报价在预览后发生变化，请重新确认", Vec::new()));
+    }
+    for seat in &mut input.seats {
+        seat.can_read_whole_project = false;
+        seat.supports_excerpt_isolation = true;
+    }
+    let proposal_id = input.proposal_id.clone();
+    let mut outcome = claim_and_prepare_review_launch_at(input)?;
+    if outcome.acquired {
+        let review_id = outcome.association.as_ref().ok_or("会审关联未保存")?.review_id.clone();
+        let app = app.clone();
+        outcome.extra_expert_calls = 0;
+        outcome.message = format!("已领取会审 {review_id}，首轮 {} 席等待发送", prepared.seats.len());
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut received = 0;
+            for (index, seat) in prepared.seats.iter().enumerate() {
+                let result = run_manual_seat(&root, &proposal_id, &review_id, index, seat);
+                let (kind, text, reason) = match result {
+                    Ok(text) if !text.trim().is_empty() => ("reply", text, None),
+                    Ok(_) => ("failed", String::new(), Some("评审连接未返回正文".to_string())),
+                    Err(error) => ("interrupted", String::new(), Some(error)),
+                };
+                if review_event(&root, &review_id, &seat.connection.seat_id, kind, text, reason).is_ok() && kind == "reply" {
+                    received += 1;
+                }
+                emit_updated(&app, &root);
+            }
+            let _ = crate::main_chat_actions::record_main_chat_action_outcome_at(
+                &root, &proposal_id, &format!("会审 {review_id} 已记录 {received}/{} 席首轮意见，其余席位请核对状态", prepared.seats.len()), true,
+            );
+        });
+    }
+    Ok(outcome)
+}
+
+fn run_manual_seat(root: &Path, proposal_id: &str, review_id: &str, index: usize, seat: &PreparedSeat) -> Result<String, String> {
+    let status = crate::main_chat_actions::prepare_main_chat_action_execution_at(root, proposal_id)?;
+    if status.status != "ready" || status.card.execution_state != "pending" {
+        return Err("会审授权已撤销，未发送该席请求".into());
+    }
+    let profiles = ProfileStore::new()?.list()?;
+    let profile = profiles.iter().find(|p| p.id == seat.connection.profile_id).ok_or("席位连接已移除")?;
+    if binding_sha256(profile)? != seat.connection.binding_sha256 {
+        return Err("席位连接已变更，未发送该席请求".into());
+    }
+    match &seat.transport {
+        Transport::Official(profile) => crate::ai::ai_prompt_impl_full(
+            vec![profile.clone()], Some(profile.id.clone()), Some(seat.connection.model.clone()),
+            Some("consult"), seat.prompt.clone(), None, None, None,
+        ),
+        Transport::Direct(target) => {
+            let request_id = format!("manual-review-{review_id}-{index}");
+            let handle = crate::process::register_capture_handle(&request_id)?;
+            let reply = crate::direct_llm::complete_bounded_text(target, &seat.prompt, MAX_OUTPUT_TOKENS, &handle)?;
+            let events = reply.usage.to_usage_events(&reply.model, &crate::usage::today_local());
+            if !events.is_empty() {
+                crate::usage::record_ephemeral_usage(&target.usage_agent, &request_id, "", false, &events)?;
+            }
+            Ok(reply.text)
+        }
+    }
+}
+
 pub(super) fn start(
     app: &tauri::AppHandle,
     mut input: ReviewLaunchApprovalInputDto,
@@ -26,7 +139,7 @@ pub(super) fn start(
             Vec::new(),
         ));
     }
-    let prepared = prepare_review(&root, &input)?;
+    let prepared = prepare_review(&root, &input, false)?;
     let connections: Vec<_> = prepared
         .seats
         .iter()

@@ -409,6 +409,7 @@ export default function ConversationView({
   onToggleMark,
   comparedKeys,
   onOpenCompare,
+  messageFooters,
 }: {
   messages: ChatMessageDto[];
   /** 正跟着底部（聊天层的贴底状态）：长对话只画视野附近时把那一段钉在末尾（virtual-window.ts tailWindow） */
@@ -464,6 +465,7 @@ export default function ConversationView({
   comparedKeys?: ReadonlySet<string>;
   /** 将当前轮次临时打开到右侧对照面板 */
   onOpenCompare?: (markKey: string) => void;
+  messageFooters?: ReadonlyMap<string, ReactNode>;
 }) {
   const setDiffFocusReq = useAppStore((s) => s.setDiffFocusReq);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -1564,6 +1566,7 @@ export default function ConversationView({
                 )}
               </span>
             )}
+            {m.id && messageFooters?.get(m.id)}
           </div>
         ) : (
           <div

@@ -112,7 +112,7 @@ export function detectUserNoLaunchDirective(userMessageText: string): boolean {
   return USER_NO_LAUNCH_RE.test((userMessageText ?? "").trim());
 }
 
-export function latestUserTurnBlocksLaunch(messages: readonly ChatMessageDto[]): boolean {
+export function latestReviewLaunchDirective(messages: readonly ChatMessageDto[]): { allowed: boolean; messageId: string; at: number } | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i];
     if (m && m.role === "user") {
@@ -122,10 +122,16 @@ export function latestUserTurnBlocksLaunch(messages: readonly ChatMessageDto[]):
         .filter(Boolean)
         .join("\n")
         .trim();
-      return detectUserNoLaunchDirective(userText);
+      const declined = detectUserNoLaunchDirective(userText);
+      const requested = /(?:(?:邀请|发起|启动).{0,10}(?:专家|会审|复核)|(?:请|同意|现在|重新).{0,12}(?:会审|独立复核|两席复核))/.test(userText)
+        && !/(?:不|别|无需|先别|暂缓|是否).{0,4}(?:邀请|发起|启动)/.test(userText);
+      if (declined || requested) {
+        const at = Date.parse(m.timestamp ?? "");
+        return { allowed: !declined, messageId: m.id ?? m.timestamp ?? "", at: Number.isFinite(at) ? at : 0 };
+      }
     }
   }
-  return false;
+  return null;
 }
 
 export function computeProposalCostSummary(
@@ -262,13 +268,12 @@ export function buildReviewProposalFromActionCard(
             id: String(obj.id ?? `s${idx + 1}`),
             role: String(obj.role ?? (idx === 0 ? "source-check" : "reasoning-review")),
             alias: String(obj.alias ?? (idx === 0 ? "原文核查席" : "论证评审席")),
-            profileId: String(obj.profileId ?? obj.connectionRef ?? `local-${idx + 1}`),
-            agentId: String(obj.agentId ?? (idx === 0 ? "claude-code" : "codex")),
+            profileId: String(obj.profileId ?? obj.connectionRef ?? ""),
+            agentId: String(obj.agentId ?? ""),
             model: String(obj.model ?? ""),
-            canReadWholeProject: Boolean(obj.canReadWholeProject ?? false),
-            supportsExcerptIsolation: Boolean(obj.supportsExcerptIsolation ?? true),
-            estimatedCallUsd:
-              typeof obj.estimatedCallUsd === "number" ? obj.estimatedCallUsd : 0.04,
+            canReadWholeProject: false,
+            supportsExcerptIsolation: false,
+            estimatedCallUsd: null,
           };
         })
       : [
@@ -276,23 +281,23 @@ export function buildReviewProposalFromActionCard(
             id: "s1",
             role: "source-check",
             alias: "原文核查席",
-            profileId: "default-a",
-            agentId: "claude-code",
-            model: "claude-sonnet-4-5",
+            profileId: "",
+            agentId: "",
+            model: "",
             canReadWholeProject: false,
-            supportsExcerptIsolation: true,
-            estimatedCallUsd: 0.04,
+            supportsExcerptIsolation: false,
+            estimatedCallUsd: null,
           },
           {
             id: "s2",
             role: "reasoning-review",
             alias: "论证评审席",
-            profileId: "default-b",
-            agentId: "codex",
-            model: "gpt-5.4",
+            profileId: "",
+            agentId: "",
+            model: "",
             canReadWholeProject: false,
-            supportsExcerptIsolation: true,
-            estimatedCallUsd: 0.05,
+            supportsExcerptIsolation: false,
+            estimatedCallUsd: null,
           },
         ];
 

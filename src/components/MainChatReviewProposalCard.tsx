@@ -16,6 +16,7 @@ import {
   type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
 import type { CollaborationMode } from "../bounded-auto-collab";
+import type { ManualReviewPreviewDto } from "../review-launch-guard";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import AutoCollabAuthorizationForm from "./AutoCollabAuthorizationForm";
 import { InlineNotice, primaryActionClass, quietActionClass } from "./PageFrame";
@@ -27,6 +28,7 @@ export default function MainChatReviewProposalCard({
   collaborationMode,
   busy = false,
   errorText,
+  launchPreview,
   onConfirm,
   onOnlyUseCurrentAnswer,
 }: {
@@ -36,6 +38,7 @@ export default function MainChatReviewProposalCard({
   collaborationMode: CollaborationMode;
   busy?: boolean;
   errorText?: string;
+  launchPreview?: { revision: number; value: ManualReviewPreviewDto };
   onConfirm: (proposal: EditableReviewProposalState) => void;
   onOnlyUseCurrentAnswer: (proposal: EditableReviewProposalState) => void;
 }) {
@@ -48,18 +51,20 @@ export default function MainChatReviewProposalCard({
   const [proposal, setProposal] = useState<EditableReviewProposalState>(() =>
     buildReviewProposalFromActionCard(card, conversationId),
   );
+  const reviewed = launchPreview?.revision === proposal.revision ? launchPreview.value : null;
 
-  function handleSeatProfileChange(seatId: string, profileId: string) {
+  function handleSeatProfileChange(seatId: string, profileId: string, model?: string) {
     const picked = usableProfiles.find((p) => p.id === profileId);
     if (!picked) return;
-    const firstModel = chatEligibleModelsForProfile(picked).models[0] ?? "";
+    const models = chatEligibleModelsForProfile(picked).models;
+    const selectedModel = model && models.includes(model) ? model : models[0] ?? "";
     const res = applyReviewProposalAdjustment(proposal, {
       replaceSeat: {
         seatId,
         profileId: picked.id,
         agentId: picked.agent,
-        model: firstModel,
-        estimatedCallUsd: picked.accountType === "official" ? 0 : null,
+        model: selectedModel,
+        estimatedCallUsd: null,
       },
     });
     if (res.changed) setProposal(res.next);
@@ -120,7 +125,10 @@ export default function MainChatReviewProposalCard({
 
       {/* 席位选择预览 */}
       <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-        {proposal.seats.map((seat) => (
+        {proposal.seats.map((seat) => {
+          const profile = usableProfiles.find((item) => item.id === seat.profileId);
+          const models = profile ? chatEligibleModelsForProfile(profile).models : [];
+          return (
           <div
             key={seat.id}
             data-review-proposal-seat={seat.id}
@@ -130,24 +138,33 @@ export default function MainChatReviewProposalCard({
             {usableProfiles.length > 0 ? (
               <select
                 aria-label={`选择 ${seat.alias} 连接`}
-                value={usableProfiles.some((p) => p.id === seat.profileId) ? seat.profileId : ""}
+                value={profile ? profile.id : ""}
                 onChange={(e) => handleSeatProfileChange(seat.id, e.target.value)}
                 className="max-w-[11rem] truncate rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 outline-none"
               >
                 <option value="" disabled>选择连接</option>
                 {usableProfiles.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} · {chatEligibleModelsForProfile(p).models[0] || p.agent}
+                    {p.name}
                   </option>
                 ))}
               </select>
             ) : (
               <span className="truncate font-mono text-l3">
-                {seat.model || seat.agentId}
+                待选择连接
               </span>
             )}
+            {profile && models.length > 0 && (
+              <select aria-label={`选择 ${seat.alias} 模型`} value={models.includes(seat.model) ? seat.model : ""}
+                onChange={(event) => handleSeatProfileChange(seat.id, profile.id, event.target.value)}
+                className="max-w-[10rem] truncate rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 outline-none">
+                <option value="" disabled>选择模型</option>
+                {models.map((model) => <option key={model} value={model}>{model}</option>)}
+              </select>
+            )}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* 可勾选/剔除的分享材料选段 */}
@@ -181,16 +198,32 @@ export default function MainChatReviewProposalCard({
           实际可读范围：{proposal.effectiveReadableScopeSummary}
         </span>
         <span data-testid="review-proposal-cost">
-          · {proposal.costSummary.displayLabel}
+          · 最多 {proposal.costSummary.maxCalls} 次调用{reviewed ? "" : " · 费用待核对"}
         </span>
       </div>
 
-      {proposal.hasScopeIsolationMismatch && (
+      {proposal.hasScopeIsolationMismatch && !reviewed && (
         <div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text">
           <AlertTriangle size={12} className="mt-0.5 shrink-0" />
           <span>
-            存在席位连接会读取整项目且无法隔离为仅摘录；请切换支持仅摘录的连接或显式放宽范围后再启动。
+            启动前会验证所选连接能否隔离项目文件。
           </span>
+        </div>
+      )}
+
+      {reviewed && (
+        <div className="mt-2 space-y-1 rounded-md border border-hairline p-2 text-micro text-l2">
+          <div>{reviewed.materials.length ? "已核对材料版本与可读范围" : "本次只发送会审问题"}</div>
+          {reviewed.materials.map((item) => (
+            <div key={`${item.path}:${item.range ?? ""}`} className="break-all font-mono">
+              {item.path}{item.range ? ` · ${item.range}` : " · 全文"} · {item.approvedSha256?.slice(0, 12)}
+            </div>
+          ))}
+          {reviewed.connections.map((seat) => (
+            <div key={seat.seatId}>
+              {seat.model} · {seat.official ? "订阅连接，额度以供应商为准" : seat.quotedUsdPerCall == null ? "费用未知" : `按量，单次上限估算 $${seat.quotedUsdPerCall.toFixed(4)}`}
+            </div>
+          ))}
         </div>
       )}
 
@@ -209,13 +242,13 @@ export default function MainChatReviewProposalCard({
         </span>
         <button
           type="button"
-          aria-label="核对并发起独立会审"
-          disabled={busy || proposal.hasScopeIsolationMismatch}
+          aria-label={reviewed ? "确认启动独立会审" : "核对并发起独立会审"}
+          disabled={busy}
           data-testid="mesa-action-card-confirm"
           onClick={() => onConfirm(proposal)}
           className={primaryActionClass}
         >
-          {busy ? "正在核对并准备…" : "核对并发起独立会审"}
+          {busy ? "正在核对并准备…" : reviewed ? "确认启动独立会审" : "核对并发起独立会审"}
         </button>
       </div>
     </div>

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::Read, path::Path, sync::Mutex};
 use tauri::Emitter;
-mod dispatch;
+pub(super) mod dispatch;
 pub const MODE_MANUAL: &str = "manual";
 pub const MODE_SUGGEST: &str = "suggest";
 pub const MODE_BOUNDED_AUTO: &str = "bounded_auto";
@@ -736,9 +736,9 @@ fn read_material(
     {
         None => text.to_owned(),
         Some(range) => {
-            let (first, last) = range.split_once('-').unwrap_or((range, range));
-            let start = first.trim().parse::<usize>().ok().filter(|v| *v > 0);
-            let end = last.trim().parse::<usize>().ok();
+            let (first, last) = range.split_once(['-', '–', '—']).unwrap_or((range, range));
+            let start = first.trim().trim_start_matches(['L', 'l']).parse::<usize>().ok().filter(|v| *v > 0);
+            let end = last.trim().trim_start_matches(['L', 'l']).parse::<usize>().ok();
             let (Some(first), Some(last)) = (start, end) else {
                 return Err("自动复核的选段须用可核对的行号范围".into());
             };
@@ -766,12 +766,13 @@ struct PreparedReview {
 fn prepare_review(
     root: &Path,
     input: &ReviewLaunchApprovalInputDto,
+    allow_question_only: bool,
 ) -> Result<PreparedReview, String> {
     if input.access_scope != "selected_excerpts"
         || input.workspace_dir.is_some()
         || input.max_rounds != Some(1)
     {
-        return Err("自动协作仅使用项目根已选摘录，首轮后由作者决定是否继续".into());
+        return Err("当前受控会审仅支持项目根已选范围和一轮独立复核".into());
     }
     if input.seats.len() != 2
         || input.max_calls != 2
@@ -779,11 +780,11 @@ fn prepare_review(
             .seats
             .iter()
             .any(|s| s.role != "reviewer" || s.run_id.is_some() || !s.tab_id.trim().is_empty())
-        || input.input_versions.is_empty()
+        || (!allow_question_only && input.input_versions.is_empty())
         || input.input_versions.len() > 12
         || input.question.trim().is_empty()
     {
-        return Err("自动协作仅支持两个新建只读评审席和已明确的材料、用途".into());
+        return Err("受控会审需要两个新建只读评审席和明确的问题与范围".into());
     }
     let mut materials = Vec::new();
     let mut context = String::new();
@@ -920,7 +921,7 @@ fn save_at(
     {
         return Err("只能从当前待确认的会审建议保存授权".into());
     }
-    let prepared = prepare_review(root, &input)?;
+    let prepared = prepare_review(root, &input, false)?;
     let connections: Vec<_> = prepared.seats.into_iter().map(|p| p.connection).collect();
     let materials = material_keys(&prepared.materials);
     let auth = AutoCollabAuthorizationDto {

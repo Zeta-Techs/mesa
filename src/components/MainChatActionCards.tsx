@@ -16,11 +16,11 @@ import { discussOpeningPrompt } from "../discuss-prompt";
 import { IS_WINDOWS } from "../hotkeys";
 import {
   buildReviewProposalFromActionCard,
-  latestUserTurnBlocksLaunch,
+  latestReviewLaunchDirective,
   sharedMainChatReviewProposalGate,
   type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
-import { buildIndependentReviewSeed, publishIndependentReviewSeed } from "../independent-review-seed";
+import { buildReviewLaunchApprovalFromProposal, claimAndPrepareIndependentReviewLaunch, type ManualReviewPreviewDto } from "../review-launch-guard";
 import { consumeMainChatPrefill, subscribeMainChatPrefill } from "../main-chat-prefill";
 import {
   ALLOWED_MAIN_CHAT_ACTION_KINDS,
@@ -84,6 +84,7 @@ function joinProjectRelPath(root: string, rel: string): string {
 export default function MainChatActionCards({
   cwd,
   tabId = null,
+  sessionId = null,
   reuseKey = null,
   active = true,
   generating = false,
@@ -97,6 +98,7 @@ export default function MainChatActionCards({
 }: {
   cwd?: string | null;
   tabId?: string | null;
+  sessionId?: string | null;
   reuseKey?: string | null;
   active?: boolean;
   generating?: boolean;
@@ -130,12 +132,13 @@ export default function MainChatActionCards({
   const [cards, setCards] = useState<MainChatActionCardDto[]>([]);
   const [busyCardIds, setBusyCardIds] = useState<Set<string>>(() => new Set());
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [manualPreviews, setManualPreviews] = useState<Record<string, { revision: number; value: ManualReviewPreviewDto }>>({});
   const [intentDismissTick, setIntentDismissTick] = useState(0);
   const [expandedManualCard, setExpandedManualCard] = useState<string | null>(null);
 
   const researchRoot = cwd && researchProject && samePath(researchProject.path, cwd, IS_WINDOWS) ? researchProject.path : null;
   const collaboration = useProjectAutoCollab(active ? researchRoot : null);
-  const conversationId = tabId ?? effectiveReuseKey ?? "main";
+  const conversationId = sessionId ?? tabId ?? effectiveReuseKey ?? "main";
   const currentRootRef = useRef<string | null>(null);
   currentRootRef.current = researchRoot;
   const loadSeqRef = useRef(0);
@@ -190,6 +193,7 @@ export default function MainChatActionCards({
 
   useEffect(() => {
     setCardErrors({});
+    setManualPreviews({});
     setBusyCardIds(new Set());
     setExpandedManualCard(null);
   }, [projectKey]);
@@ -308,26 +312,64 @@ export default function MainChatActionCards({
       kickoff.startingIndex !== null,
   );
 
-  const userBlocksAutoReviewCard = useMemo(
-    () => latestUserTurnBlocksLaunch(messages ?? []),
-    [messages],
-  );
+  const reviewDirectiveKey = researchRoot ? `mesa-review-directive:${pathKey(researchRoot, IS_WINDOWS)}` : null;
+  const directiveFromHistory = useMemo(() => latestReviewLaunchDirective(messages ?? []), [messages]);
+  const [savedReviewDirective, setSavedReviewDirective] = useState<{
+    key: string; value: (NonNullable<ReturnType<typeof latestReviewLaunchDirective>> & { rejectedBefore?: number }) | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!reviewDirectiveKey) return;
+    let value: NonNullable<ReturnType<typeof latestReviewLaunchDirective>> & { rejectedBefore?: number } | null = null;
+    try {
+      value = JSON.parse(localStorage.getItem(reviewDirectiveKey) ?? "null");
+      if (directiveFromHistory && (!value || directiveFromHistory.at >= value.at || !directiveFromHistory.allowed)) {
+        const at = directiveFromHistory.at || Date.now();
+        const rejectedBefore = directiveFromHistory.allowed && value?.allowed === false ? at : value?.rejectedBefore;
+        value = { ...directiveFromHistory, at, rejectedBefore };
+        localStorage.setItem(reviewDirectiveKey, JSON.stringify(value));
+      }
+    } catch {
+      value = directiveFromHistory;
+    }
+    setSavedReviewDirective({ key: reviewDirectiveKey, value });
+  }, [reviewDirectiveKey, directiveFromHistory]);
+
+  const directive = savedReviewDirective?.key === reviewDirectiveKey ? savedReviewDirective.value : directiveFromHistory;
+  const effectiveDirective = directiveFromHistory && (!directive || !directiveFromHistory.at || directiveFromHistory.at >= directive.at)
+    ? directiveFromHistory : directive;
+  const userBlocksAutoReviewCard = effectiveDirective?.allowed === false;
+  const rejectedBefore = savedReviewDirective?.key === reviewDirectiveKey ? savedReviewDirective.value?.rejectedBefore : undefined;
+
+  useEffect(() => {
+    if (!researchRoot || !active || (!userBlocksAutoReviewCard && !rejectedBefore)) return;
+    const declinedTurnId = effectiveDirective?.messageId;
+    for (const card of cards.filter(isIndependentReviewProposal)) {
+      if (!userBlocksAutoReviewCard && (!rejectedBefore || Date.parse(card.createdAt) >= rejectedBefore)) continue;
+      void invoke("dismiss_main_chat_action_card", { projectRoot: researchRoot, cardId: card.cardId, declinedTurnId })
+        .then(() => {
+          if (currentRootRef.current === researchRoot) setCards((prev) => prev.filter((item) => item.cardId !== card.cardId));
+        })
+        .catch(() => {});
+    }
+  }, [researchRoot, active, cards, userBlocksAutoReviewCard, effectiveDirective, rejectedBefore]);
 
   const visibleCards = useMemo(() => {
     return cards.filter((card) => {
       if (!isIndependentReviewProposal(card)) return true;
       if (generating || userBlocksAutoReviewCard) return false;
+      if (rejectedBefore && Date.parse(card.createdAt) < rejectedBefore) return false;
       const draft = buildReviewProposalFromActionCard(card, conversationId);
       return !collaboration?.state?.activities.some((activity) => activity.proposalId === card.cardId) &&
         !sharedMainChatReviewProposalGate.isSuppressed(draft);
     });
-  }, [cards, conversationId, generating, userBlocksAutoReviewCard, collaboration?.state]);
+  }, [cards, conversationId, generating, userBlocksAutoReviewCard, collaboration?.state, rejectedBefore]);
 
   const pauseAutoCollab = useCallback((cardId: string, message: string) => {
     setCardErrors((prev) => ({ ...prev, [cardId]: message }));
   }, []);
   useMainChatAutoCollab({ projectRoot: researchRoot, conversationId, cards: visibleCards,
-    state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard,
+    state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard && savedReviewDirective?.key === reviewDirectiveKey,
     onPause: pauseAutoCollab });
 
   useEffect(() => {
@@ -783,30 +825,40 @@ export default function MainChatActionCards({
                   collaborationMode={mode}
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
+                  launchPreview={manualPreviews[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
                   onConfirm={(proposal: EditableReviewProposalState) => {
                     setBusyCardIds((prev) => new Set(prev).add(card.cardId));
                     setCardErrors((prev) => ({ ...prev, [card.cardId]: "" }));
                     void coalesceMainChatActionExecution(card.idempotencyKey || card.cardId, async () => {
-                      const prep = await invoke<PrepareActionExecutionDto>("prepare_main_chat_action_execution", {
-                        projectRoot: researchRoot, cardId: card.cardId,
+                      const input = buildReviewLaunchApprovalFromProposal(proposal, {
+                        projectRoot: researchRoot,
+                        targetStep: card.targetStepName ?? null,
                       });
-                      if (prep.status !== "ready") {
-                        await reloadCards();
+                      const created = Date.parse(card.createdAt);
+                      input.originTurnId = messages?.filter((message) => message.role === "user" && message.id
+                        && Date.parse(message.timestamp ?? "") <= created).slice(-1)[0]?.id ?? null;
+                      const preview = manualPreviews[card.cardId];
+                      if (!preview || preview.revision !== proposal.revision) {
+                        const value = await invoke<ManualReviewPreviewDto>("preview_manual_review_launch", { input });
+                        if (currentRootRef.current === researchRoot) {
+                          setManualPreviews((prev) => ({ ...prev, [card.cardId]: { revision: proposal.revision, value } }));
+                        }
                         return;
                       }
                       if (currentRootRef.current !== researchRoot) return;
-                      const seed = buildIndependentReviewSeed({
-                        projectRoot: researchRoot,
-                        question: proposal.question,
-                        materials: proposal.materials.filter((material) => material.selected).map(({ path, range }) => ({ path, range })),
-                        step: card.targetStepName ?? null,
-                        isWindows: IS_WINDOWS,
-                      });
-                      publishIndependentReviewSeed({ ...seed, reviewers: proposal.seats.filter((seat) => seat.profileId && seat.model),
-                        defaultCrossRounds: proposal.crossRounds });
+                      const outcome = await claimAndPrepareIndependentReviewLaunch(input, preview.value.approvalDigest);
+                      if (outcome.blocked) throw new Error(outcome.message);
+                      if (currentRootRef.current === researchRoot) pauseAutoCollab(card.cardId, outcome.message);
                     }).catch((error) => {
-                      if (currentRootRef.current === researchRoot) pauseAutoCollab(card.cardId, String(error));
+                      if (currentRootRef.current === researchRoot) {
+                        setManualPreviews((prev) => {
+                          const next = { ...prev };
+                          delete next[card.cardId];
+                          return next;
+                        });
+                        pauseAutoCollab(card.cardId, String(error));
+                      }
                     }).finally(() => {
                       if (currentRootRef.current === researchRoot && !unmountedRef.current) {
                         setBusyCardIds((prev) => {

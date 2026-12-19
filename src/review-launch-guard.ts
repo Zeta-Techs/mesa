@@ -102,6 +102,12 @@ export interface ReviewLaunchOutcomeDto {
   review?: IndependentReviewRecordDto | null;
 }
 
+export interface ManualReviewPreviewDto {
+  approvalDigest: string;
+  materials: ReviewMaterialVersionDto[];
+  connections: { seatId: string; model: string; official: boolean; quotedUsdPerCall: number | null }[];
+}
+
 export interface ReviewAssociationLookupQueryDto {
   projectRoot: string;
   originConversationId?: string | null;
@@ -163,7 +169,7 @@ export function buildReviewLaunchApprovalFromProposal(
       budgetEnabled: Boolean(opts.budgetEnabled),
       budgetUsd: opts.budgetUsd ?? null,
       rawBudgetInput: opts.rawBudgetInput ?? null,
-      estimatedRound1Usd: proposal.costSummary.knownUsdTotal,
+      estimatedRound1Usd: proposal.costSummary.unknownSeatCount > 0 ? null : proposal.costSummary.knownUsdTotal,
     },
     targetStep: opts.targetStep ?? null,
   };
@@ -287,10 +293,8 @@ const inflightLaunchByKey = new Map<string, Promise<ReviewLaunchOutcomeDto>>();
 /** 调用后端持锁原子领取、先落盘原会话↔操作号↔会审关联记录再创建独立会审（同进程并发请求自动合并）。 */
 export async function claimAndPrepareIndependentReviewLaunch(
   input: ReviewLaunchApprovalInputDto,
+  expectedApprovalDigest: string,
 ): Promise<ReviewLaunchOutcomeDto> {
-  const preBlocked = precheckReviewLaunchApproval(input);
-  if (preBlocked) return preBlocked;
-
   const key = `${input.projectRoot.trim()}::${input.proposalId.trim()}::r${input.revision}`;
   const existing = inflightLaunchByKey.get(key);
   if (existing) {
@@ -304,7 +308,7 @@ export async function claimAndPrepareIndependentReviewLaunch(
     };
   }
 
-  const task = invoke<ReviewLaunchOutcomeDto>("independent_review_claim_and_launch", { input });
+  const task = invoke<ReviewLaunchOutcomeDto>("independent_review_claim_and_launch", { input, expectedApprovalDigest });
   inflightLaunchByKey.set(key, task);
   try {
     return await task;

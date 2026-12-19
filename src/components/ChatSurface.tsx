@@ -2387,7 +2387,7 @@ export default function ChatSurface({
         sendFromCard={sendFromCard}
         stickToBottom={stickToBottom}
         cwd={cwd}
-        tabId={tabId}
+        tabId={tabId} sessionId={sessionId}
         reuseKey={reuseKey}
         permTier={permTier}
         active={active}

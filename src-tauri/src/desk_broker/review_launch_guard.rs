@@ -538,11 +538,11 @@ pub fn claim_and_prepare_review_launch_at(
         ));
     }
 
-    // 幂等防重：同一 (proposalId, revision) 已领取或已启动时，零新增会审、零额外调用（I08）
+    // 已领取的提议继续对应同一会审；重编修订不能重复派发首轮。
     if let Some(existing) = assoc_file
         .associations
         .iter()
-        .find(|a| a.proposal_id == proposal_id && a.revision == input.revision)
+        .find(|a| a.proposal_id == proposal_id)
         .cloned()
     {
         let existing_review = super::review::list_independent_reviews_at(&input.project_root)
@@ -748,10 +748,22 @@ pub fn lookup_review_launch_associations_at(
 }
 
 #[tauri::command]
-pub async fn independent_review_claim_and_launch(
+pub async fn preview_manual_review_launch(
     input: ReviewLaunchApprovalInputDto,
+) -> Result<super::auto_collab::dispatch::ManualReviewPreviewDto, String> {
+    tauri::async_runtime::spawn_blocking(move || super::auto_collab::dispatch::preview_manual_review(input))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn independent_review_claim_and_launch(
+    app: tauri::AppHandle,
+    input: ReviewLaunchApprovalInputDto,
+    expected_approval_digest: String,
 ) -> Result<ReviewLaunchOutcomeDto, String> {
-    tauri::async_runtime::spawn_blocking(move || claim_and_prepare_review_launch_at(input))
+    tauri::async_runtime::spawn_blocking(move || {
+        super::auto_collab::dispatch::start_manual_review(&app, input, &expected_approval_digest)
+    })
         .await
         .map_err(|e| e.to_string())?
 }

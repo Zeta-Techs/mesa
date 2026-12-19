@@ -34,6 +34,7 @@ interface MobileDispatchEvent {
 interface MobileReviewConfirmEvent {
   reqId: string;
   approval: ReviewLaunchApprovalInputDto;
+  expectedApprovalDigest?: string;
 }
 
 async function handleMobileReviewConfirmRequest(
@@ -46,7 +47,10 @@ async function handleMobileReviewConfirmRequest(
     ...payload.approval,
     source: "phone",
   };
-  const outcome = await claimAndPrepareIndependentReviewLaunch(approval);
+  if (!payload.expectedApprovalDigest) {
+    return { ok: false, message: "请先核对会审材料与连接预览" };
+  }
+  const outcome = await claimAndPrepareIndependentReviewLaunch(approval, payload.expectedApprovalDigest);
   if (!outcome.blocked && outcome.acquired) {
     mobileBridgeReviewCoordinator.submitApproval(approval);
     useAppStore.getState().bumpAssistantEchoTick();

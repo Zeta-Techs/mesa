@@ -24,6 +24,12 @@ import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
 import { useAppStore } from "../store";
+import { IS_WINDOWS } from "../hotkeys";
+import { samePath } from "../path-utils";
+import { isProjectMainKeyFor } from "../quick-chat";
+import { safeListen } from "../safe-listen";
+import { listIndependentReviewRecords, type IndependentReviewRecordDto } from "../independent-review";
+import { lookupIndependentReviewAssociations } from "../review-launch-guard";
 import { isLightTheme } from "../themes";
 import { MesaMark } from "./MesaMark";
 import ChatLiveTail from "./ChatLiveTail";
@@ -199,6 +205,7 @@ interface ChatTimelineProps {
   stickToBottom: () => boolean;
   cwd?: string | null;
   tabId?: string | null;
+  sessionId?: string | null;
   reuseKey?: string | null;
   permTier?: string | null;
   active?: boolean;
@@ -288,6 +295,7 @@ export default function ChatTimeline({
   stickToBottom,
   cwd,
   tabId,
+  sessionId,
   reuseKey,
   permTier,
   active = true,
@@ -368,6 +376,51 @@ export default function ChatTimeline({
   const [actionCardsActive, setActionCardsActive] = useState(false);
   const [adoptionInviteActive, setAdoptionInviteActive] = useState(false);
   const [impactCardActive, setImpactCardActive] = useState(false);
+  const reviewScopeKey = active && cwd && sessionId && isProjectMainKeyFor(reuseKey, cwd, IS_WINDOWS)
+    ? JSON.stringify([cwd, sessionId]) : null;
+  const [reviewReplies, setReviewReplies] = useState<{ scope: string; byMessage: Map<string, IndependentReviewRecordDto[]> } | null>(null);
+  useEffect(() => {
+    if (!reviewScopeKey || !cwd || !sessionId) return;
+    let current = true;
+    let request = 0;
+    const refresh = async () => {
+      const generation = ++request;
+      const [origins, records] = await Promise.all([
+        lookupIndependentReviewAssociations({ projectRoot: cwd, originConversationId: sessionId }),
+        listIndependentReviewRecords(cwd),
+      ]).catch(() => [[], []] as const);
+      if (!current || generation !== request) return;
+      const byMessage = new Map<string, IndependentReviewRecordDto[]>();
+      for (const origin of origins) {
+        const record = records.find((item) => item.reviewId === origin.reviewId);
+        if (!record || !origin.originTurnId) continue;
+        const replies = byMessage.get(origin.originTurnId) ?? [];
+        if (!replies.some((item) => item.reviewId === record.reviewId)) replies.push(record);
+        byMessage.set(origin.originTurnId, replies);
+      }
+      setReviewReplies({ scope: reviewScopeKey, byMessage });
+    };
+    void refresh();
+    const off = safeListen<string>("project-auto-collab-updated", (event) => {
+      if (event.payload && samePath(event.payload, cwd, IS_WINDOWS)) void refresh();
+    });
+    return () => { current = false; off(); };
+  }, [cwd, sessionId, reviewScopeKey]);
+  const reviewFooters = useMemo(() => {
+    if (!reviewReplies || reviewReplies.scope !== reviewScopeKey) return undefined;
+    return new Map([...reviewReplies.byMessage].map(([message, records]) => [message,
+      <div className="mt-2 w-full space-y-1" aria-label="此消息的独立会审回复">
+        {records.map((record) => <details key={record.reviewId} className="rounded border border-hairline bg-surface px-2.5 py-1.5 text-xs text-l2">
+          <summary className="cursor-pointer">独立会审 · {record.ledger.filter((seat) => seat.status === "submitted").length}/{record.ledger.length} 席已回</summary>
+          {record.ledger.map((seat) => <div key={seat.slotId} className="mt-1.5">
+            <div className="font-medium text-l1">{seat.alias} · {seat.model}</div>
+            <div className="whitespace-pre-wrap break-words">{seat.opinionText || seat.lateText || seat.absentReason || "等待回执"}</div>
+          </div>)}
+          {record.outcome?.evidences.map((item, index) => <p key={index} className="mt-1 break-words text-micro text-l3">{item.file} · {item.location} · {item.excerpt}</p>)}
+        </details>)}
+      </div>,
+    ]));
+  }, [reviewReplies, reviewScopeKey]);
   const emptyHasExtraCard =
     researchStartActive ||
     kickoffCardsActive ||
@@ -430,6 +483,7 @@ export default function ChatTimeline({
       <MainChatActionCards
         cwd={cwd}
         tabId={tabId}
+        sessionId={sessionId}
         reuseKey={reuseKey}
         active={active}
         generating={generating}
@@ -576,6 +630,7 @@ export default function ChatTimeline({
             <ChatCardReplyContext.Provider value={sendFromCard}>
             <StableConversationView
               messages={shownMessages}
+              messageFooters={reviewFooters}
               stickToBottom={stickToBottom}
               cwd={cwd}
               focusIndex={focusIndex < 0 ? -1 : focusIndex - firstShown}
