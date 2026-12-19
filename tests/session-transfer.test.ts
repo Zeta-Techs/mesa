@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { COMPOSER_STASH_STORAGE_KEY } from "../src/composer-drafts.ts";
+import { projectMainReuseKey } from "../src/quick-chat.ts";
 import {
   canApply,
   cwdDiffersFromProject,
@@ -211,6 +213,7 @@ test("R09 双端镜像与退出分层纯逻辑：云同步目录识别、归档�
 
 async function mountExitModal(
   onInvoke: (cmd: string, args: Record<string, any>) => any,
+  store = { terminalRunInputs: [] as unknown[], requestCloseTab: (_tabId: string) => {} },
 ) {
   const calls: Array<{ cmd: string; args: Record<string, any> }> = [];
   const bundle = await build({
@@ -239,12 +242,18 @@ async function mountExitModal(
             path: "dialog",
             namespace: "r09-stub",
           }));
+          b.onResolve({ filter: /^\.\.\/store$/ }, () => ({
+            path: "store",
+            namespace: "r09-stub",
+          }));
           b.onLoad({ filter: /.*/, namespace: "r09-stub" }, (a) => ({
             loader: "js",
             contents:
               a.path === "invoke"
                 ? "export const invoke = (cmd, args) => globalThis.__r09Invoke(cmd, args);"
-                : "export const open = async () => null; export const save = async () => '/exports/out.ccode-project.zip';",
+                : a.path === "store"
+                  ? "export const useAppStore = { getState: () => globalThis.__r09Store };"
+                  : "export const open = async () => null; export const save = async () => '/exports/out.ccode-project.zip';",
           }));
         },
       },
@@ -261,6 +270,8 @@ async function mountExitModal(
     navigator: dom.window.navigator,
     HTMLElement: dom.window.HTMLElement,
     Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    __r09Store: store,
     IS_REACT_ACT_ENVIRONMENT: true,
     requestAnimationFrame: (fn: FrameRequestCallback) => {
       fn(0);
@@ -289,6 +300,7 @@ async function mountExitModal(
     act,
     root,
     document,
+    storage: dom.window.localStorage,
     calls,
     ProjectExitTransferModal,
     body: () => document.body.textContent ?? "",
@@ -410,6 +422,49 @@ test("R09 / V09A：移交包导入先试读单独标出不可续聊项与保持�
     assert.equal(mutated.activeProject.id, "fresh-project-uuid");
   } finally {
     await mounted.cleanup();
+  }
+});
+
+test("A01 移动成功只关闭原路径上已经清空的主对话标签", async (t) => {
+  const projectPath = "/source/mesa-a01";
+  const newPath = "/target/mesa-a01";
+  for (const condition of ["empty", "queued", "legacy-stash"] as const) {
+    await t.test(condition, async () => {
+      const closed: string[] = [];
+      const tab = { tabId: "old-main", reuseKey: projectMainReuseKey(projectPath), cwd: projectPath,
+        running: false, queuedCount: condition === "queued" ? 1 : 0 };
+      const mounted = await mountExitModal((cmd) => {
+        if (cmd === "inspect_project_exit_status") return {
+          canonicalPath: projectPath, activeRuns: [], enabledSchedules: [], pausedSchedules: [],
+          nestedProjects: [], externalLinks: [], undeliveredWorkspaces: [],
+        };
+        if (cmd === "move_project_dir") return { project: { path: newPath }, verifiedFiles: 1 };
+        return null;
+      }, {
+        terminalRunInputs: [
+          { ...tab, tabId: "other", cwd: "/source/other", reuseKey: projectMainReuseKey("/source/other") },
+          { ...tab, tabId: "session", sessionId: "existing-session" },
+          tab,
+        ],
+        requestCloseTab: (id) => { closed.push(id); },
+      });
+      try {
+        if (condition === "legacy-stash") {
+          mounted.storage.setItem(COMPOSER_STASH_STORAGE_KEY,
+            JSON.stringify({ "tab:old-main": { text: "暂存", paths: [], updatedAt: Date.now() } }));
+        }
+        await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.ProjectExitTransferModal, {
+          mode: "move", projectPath, projectName: "mesa-a01", onClose: () => {},
+        })));
+        const parent = mounted.document.querySelector<HTMLInputElement>('input[aria-label="目标上级目录"]')!;
+        await mounted.act(async () => mounted.setValue(parent, "/target"));
+        await mounted.act(async () => mounted.button("确认安全移动项目").click());
+        assert.ok(mounted.calls.some((call) => call.cmd === "move_project_dir"));
+        assert.deepEqual(closed, condition === "empty" ? ["old-main"] : []);
+      } finally {
+        await mounted.cleanup();
+      }
+    });
   }
 });
 

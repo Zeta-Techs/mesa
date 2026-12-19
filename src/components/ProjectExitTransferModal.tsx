@@ -36,7 +36,10 @@ import {
 } from "../project-exit-transfer";
 import type { ProjectDto } from "../types";
 import { IS_WINDOWS } from "../hotkeys";
-import { pathWithin, relativeUnder } from "../path-utils";
+import { pathWithin, relativeUnder, samePath } from "../path-utils";
+import { readComposerDraft, readComposerStash } from "../composer-drafts";
+import { isBlankChatTab, isProjectMainKeyFor, projectMainReuseKey } from "../quick-chat";
+import { useAppStore } from "../store";
 
 const EXPORT_REASONS: Record<string, string> = {
   config_and_record: "可移交的档案字段",
@@ -282,6 +285,17 @@ export function ProjectExitTransferModal({
       const note = receipt.sourceCleanupWarning
         ? `项目已校验并迁至 ${receipt.project.path}（${receipt.sourceCleanupWarning}）`
         : `项目已安全移动至 ${receipt.project.path}（校验 ${receipt.verifiedFiles} 个文件）`;
+      const oldKey = projectMainReuseKey(projectPath, IS_WINDOWS);
+      const state = useAppStore.getState();
+      const oldMain = state.terminalRunInputs.find((tab) =>
+        isProjectMainKeyFor(tab.reuseKey, projectPath, IS_WINDOWS) && samePath(tab.cwd, projectPath, IS_WINDOWS) &&
+        isBlankChatTab({}, tab) && !tab.runId && !tab.queuedCount,
+      );
+      const oldTabKey = oldMain ? `tab:${oldMain.tabId}` : null;
+      if (oldMain && !readComposerDraft(oldKey) && !readComposerStash(oldKey) &&
+          !readComposerDraft(oldTabKey) && !readComposerStash(oldTabKey)) {
+        state.requestCloseTab(oldMain.tabId);
+      }
       onProjectMutated?.({ activeProject: receipt.project, notice: note });
       onClose();
     } catch (e) {
