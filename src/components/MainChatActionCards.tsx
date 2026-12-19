@@ -86,8 +86,8 @@ type SavedReviewLaunchDirective = ReviewLaunchDirective & { rejectedBefore?: num
 
 function isNewReviewLaunchDirective(next: ReviewLaunchDirective, saved: SavedReviewLaunchDirective | null) {
   if (!saved) return true;
-  if (next.at) return next.at > saved.at;
-  return !next.allowed && !saved.rejectedBefore && next.messageId !== saved.messageId;
+  if (next.at && next.at !== saved.at) return next.at > saved.at;
+  return !next.allowed && next.messageId !== saved.messageId && next.messageId !== saved.declinedMessageId;
 }
 
 export default function MainChatActionCards({

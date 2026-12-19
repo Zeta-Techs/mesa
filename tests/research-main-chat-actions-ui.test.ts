@@ -695,8 +695,8 @@ test("R53 受控提议沿用已签连接，指定另一模型时不启动", asyn
 
 test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后来邀请", async () => {
   const projectRoot = join(tmpdir(), "mesa-a08-review-directive");
-  const message = (id: string, time: string, text: string) => ({
-    id, role: "user", timestamp: `2026-12-19T10:${time}Z`, usage: null, blocks: [{ kind: "text", text }],
+  const message = (id: string, time: string | null, text: string) => ({
+    id, role: "user", timestamp: time ? `2026-12-19T10:${time}Z` : null, usage: null, blocks: [{ kind: "text", text }],
   });
   const decline = message("decline", "00:00", "先讨论，别启动");
   const unrelated = message("unrelated", "01:00", "改一下标题措辞");
@@ -760,6 +760,8 @@ test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后�
     await ui.act(async () => ui.root.render(null));
     await render("old-history", [decline]);
     assert.deepEqual(cards.map(({ cardId }) => cardId), ["mca-new-review"]);
+    await render("main", [invite, message("second-decline", null, "别启动")]);
+    assert.deepEqual(dismissed.at(-1), ["mca-new-review", "second-decline"]);
     assert.equal(automaticCalls, 0);
   } finally {
     await ui.cleanup();
