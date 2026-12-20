@@ -835,7 +835,7 @@ export default function MainChatActionCards({
           {collaboration?.state?.mode === "bounded_auto" && hasActiveAutoCollabAuth && autoCollabPaused && (
             <div
               data-testid="auto-collab-paused-banner"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-card px-3 py-2 text-[12px] text-l2"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-l2"
             >
               <span>受限自动复核已在对话中暂停；文字回复不会自动恢复派发，如需恢复请手动点击。</span>
               <button
