@@ -111,7 +111,12 @@ pub(crate) fn export_paused_schedules_for_project_at(
         .filter(|t| crate::paths::same_path(&t.project_root, root.as_ref()))
         .map(|mut t| {
             t.enabled = false;
+            t.project_root.clear();
+            t.name = crate::sessions::redact_sensitive_text(&t.name);
             t.paused_reason = Some("跨机导入默认保持暂停".to_string());
+            t.consecutive_failures = 0;
+            t.followup_probe_hash = None;
+            t.continuation = None;
             t.profile_id = None;
             t.history.clear();
             t.pending_events.clear();
@@ -160,6 +165,14 @@ pub(crate) fn import_paused_schedules_for_project_at(
         cloned.pending_events.clear();
         cloned.missed_events.clear();
         cloned.event_inflight = None;
+        cloned.last_run_at = None;
+        cloned.last_status = None;
+        cloned.last_slot_at = None;
+        cloned.grant_request = None;
+        cloned.grant_once = None;
+        cloned.consecutive_failures = 0;
+        cloned.followup_probe_hash = None;
+        cloned.continuation = None;
         imported_names.push(cloned.name.clone());
         list.push(cloned);
     }

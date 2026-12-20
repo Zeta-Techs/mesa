@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const TRANSFER_MANIFEST_NAME: &str = "mesa-project-transfer.json";
 const TRANSFER_MANIFEST_VERSION: u32 = 1;
+const TRANSFER_MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const TRANSFER_MAX_SINGLE_FILE: u64 = 128 * 1024 * 1024;
 const TRANSFER_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -636,15 +637,19 @@ pub(crate) fn inspect_project_transfer_import_in(
         zip::ZipArchive::new(file).map_err(|e| format!("移交包格式损坏或不是有效 ZIP：{e}"))?;
 
     let manifest: ProjectTransferManifest = {
-        let mut mf = archive
+        let mf = archive
             .by_name(TRANSFER_MANIFEST_NAME)
             .map_err(|_| {
                 "该压缩包缺少 mesa-project-transfer.json 清单，不是有效的项目移交包".to_string()
             })?;
-        let mut text = String::new();
-        mf.read_to_string(&mut text)
+        let mut raw = Vec::new();
+        mf.take(TRANSFER_MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut raw)
             .map_err(|e| format!("读取移交包清单失败：{e}"))?;
-        serde_json::from_str(&text).map_err(|e| format!("解析移交包清单失败：{e}"))?
+        if raw.len() as u64 > TRANSFER_MAX_MANIFEST_BYTES {
+            return Err("移交包清单超出体积上限，拒绝读取".into());
+        }
+        serde_json::from_slice(&raw).map_err(|e| format!("解析移交包清单失败：{e}"))?
     };
 
     let mut checksum_mismatches = Vec::new();
@@ -654,24 +659,43 @@ pub(crate) fn inspect_project_transfer_import_in(
             checksum_mismatches.push(e);
             continue;
         }
+        if item.size_bytes > TRANSFER_MAX_SINGLE_FILE {
+            checksum_mismatches.push(format!("{} 超出单文件解压上限", item.rel_path));
+            continue;
+        }
         let entry_name = format!("files/{}", item.rel_path);
         match archive.by_name(&entry_name) {
             Ok(mut zf) => {
                 let mut hasher = Sha256::new();
                 let mut count = 0u64;
                 let mut buf = [0u8; 32 * 1024];
+                let mut exceeded = false;
                 loop {
                     match zf.read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
-                            count += n as u64;
+                            count = count.saturating_add(n as u64);
+                            if count > TRANSFER_MAX_SINGLE_FILE {
+                                checksum_mismatches.push(format!("{} 实际解压字节超出单文件上限", item.rel_path));
+                                exceeded = true;
+                                break;
+                            }
+                            if total_bytes.saturating_add(count) > TRANSFER_MAX_TOTAL_BYTES {
+                                checksum_mismatches.push("移交包累计解压体积超出 1 GiB 上限".into());
+                                exceeded = true;
+                                break;
+                            }
                             hasher.update(&buf[..n]);
                         }
                         Err(e) => {
                             checksum_mismatches.push(format!("{} 读取损坏：{e}", item.rel_path));
+                            exceeded = true;
                             break;
                         }
                     }
+                }
+                if exceeded {
+                    continue;
                 }
                 let got_sha = format!("{:x}", hasher.finalize());
                 if count != item.size_bytes || got_sha != item.sha256 {
@@ -777,6 +801,7 @@ pub(crate) fn apply_project_transfer_import_in(
         let file = fs::File::open(zip_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
         let mut count = 0usize;
+        let mut total_written = 0u64;
         for item in &manifest.files {
             let rel = safe_relative_transfer_path(&item.rel_path)?;
             let entry_name = format!("files/{rel}");
@@ -788,7 +813,30 @@ pub(crate) fn apply_project_transfer_import_in(
                 fs::create_dir_all(p).map_err(|e| format!("建立子目录失败：{e}"))?;
             }
             let mut out = fs::File::create(&dst).map_err(|e| format!("写入文件失败：{e}"))?;
-            std::io::copy(&mut zf, &mut out).map_err(|e| format!("解压写入失败：{e}"))?;
+            let mut hasher = Sha256::new();
+            let mut written = 0u64;
+            let mut buf = [0u8; 32 * 1024];
+            loop {
+                let n = zf.read(&mut buf).map_err(|e| format!("解压读取失败（{rel}）：{e}"))?;
+                if n == 0 {
+                    break;
+                }
+                written = written.saturating_add(n as u64);
+                if written > TRANSFER_MAX_SINGLE_FILE
+                    || total_written.saturating_add(written) > TRANSFER_MAX_TOTAL_BYTES
+                {
+                    return Err(format!("移交包条目（{rel}）超出解压安全上限，已中止导入"));
+                }
+                out.write_all(&buf[..n]).map_err(|e| format!("解压写入失败：{e}"))?;
+                hasher.update(&buf[..n]);
+            }
+            let got_sha = format!("{:x}", hasher.finalize());
+            if written != item.size_bytes || got_sha != item.sha256 {
+                return Err(format!(
+                    "移交包在校验后发生变化或损坏（{rel}），已中止导入且未切换目录"
+                ));
+            }
+            total_written = total_written.saturating_add(written);
             count += 1;
         }
         fs::create_dir_all(staging.join(".ccode")).map_err(|e| e.to_string())?;
@@ -801,6 +849,37 @@ pub(crate) fn apply_project_transfer_import_in(
         doc["id"] = toml_edit::value(uuid::Uuid::new_v4().to_string());
         if doc.get("work_mode").is_none() {
             doc["work_mode"] = toml_edit::value(manifest.work_mode.clone());
+        }
+        // 将移交包记录的外部来源恢复到 project.toml [[resources]]，便于本机检测外链断开并重新定位（V09A）
+        if !manifest.external_references.is_empty() {
+            let mut existing_paths: HashSet<String> = doc
+                .get("resources")
+                .and_then(|v| v.as_array_of_tables())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.get("path").and_then(|v| v.as_str()))
+                        .map(crate::paths::path_key)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !doc.contains_key("resources") {
+                doc["resources"] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+            }
+            if let Some(arr) = doc["resources"].as_array_of_tables_mut() {
+                for ext in &manifest.external_references {
+                    let clean_path = ext.path.trim();
+                    if clean_path.is_empty() || !existing_paths.insert(crate::paths::path_key(clean_path)) {
+                        continue;
+                    }
+                    let mut tbl = toml_edit::Table::new();
+                    tbl["name"] = toml_edit::value(ext.title.clone());
+                    tbl["path"] = toml_edit::value(clean_path.to_string());
+                    tbl["type"] = toml_edit::value(ext.source_kind.clone());
+                    tbl["readonly"] = toml_edit::value(true);
+                    tbl["note"] = toml_edit::value("随移交包恢复的外部来源记录（若本机路径不可达请重新定位）");
+                    arr.push(tbl);
+                }
+            }
         }
         crate::profiles::atomic_write(&toml_p, &with_project_toml_header(doc.to_string()))?;
 

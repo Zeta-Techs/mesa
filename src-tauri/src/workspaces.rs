@@ -1400,7 +1400,7 @@ pub(crate) fn workspaces_of_repo(
 }
 
 /// 删除某仓库的全部工作区，返回已删工作区名清单。
-/// 供 projects::delete_project_dir 彻底删除项目目录用：属删除语义，允许 force 移除
+/// 供 projects::reset_project_mesa_traces 清理项目 Mesa 痕迹用：属删除语义，允许 force 移除
 /// worktree；任一失败即中止（已删的不回滚），错误信息里说明已删哪些。
 pub(crate) fn delete_workspaces_for_repo(
     conn: &Connection,
@@ -1420,6 +1420,14 @@ pub(crate) fn delete_workspaces_for_repo(
         deleted.push(w.name.clone());
     }
     Ok(deleted)
+}
+
+/// 项目目录已移入回收站后，仅移除对应工作区数据库记录与交付评审痕迹（绝不执行永久删除）。
+pub(crate) fn remove_workspace_record_after_trash(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM workspaces WHERE id=?1", params![id])
+        .map_err(|e| format!("删除 workspaces 行失败: {e}"))?;
+    delivery_gc::cleanup_delivery_reviews_for(id);
+    Ok(())
 }
 
 fn port_env(port_base: i64) -> Vec<(String, String)> {

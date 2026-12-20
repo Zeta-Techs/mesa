@@ -172,30 +172,41 @@ fn detect_plan_provider(slots: &ProtocolSlots) -> Option<PlanProvider> {
     urls.iter().flatten().find_map(|url| plan_provider_for_url(url))
 }
 
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
 fn plan_provider_for_url(url: &str) -> Option<PlanProvider> {
-    let u = url.to_lowercase();
-    if u.contains("bigmodel.cn") {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .or_else(|_| reqwest::Url::parse(&format!("https://{trimmed}")))
+        .ok()?;
+    let host = parsed.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if host_matches(&host, "bigmodel.cn") {
         return Some(PlanProvider::Zhipu {
             region: ZhipuRegion::Cn,
         });
     }
-    if u.contains("api.z.ai") {
+    if host == "api.z.ai" || host_matches(&host, "api.z.ai") {
         return Some(PlanProvider::Zhipu {
             region: ZhipuRegion::International,
         });
     }
-    if u.contains("api.kimi.com") {
+    if host == "api.kimi.com" {
         return Some(PlanProvider::Kimi { global: false });
     }
-    if u.contains("api.kimi.ai") {
+    if host == "api.kimi.ai" {
         return Some(PlanProvider::Kimi { global: true });
     }
-    if u.contains("minimax.io") {
+    if host_matches(&host, "minimax.io") {
         return Some(PlanProvider::MiniMax {
             international: true,
         });
     }
-    if u.contains("minimaxi.com") || u.contains("minimax.cn") {
+    if host_matches(&host, "minimaxi.com") || host_matches(&host, "minimax.cn") {
         return Some(PlanProvider::MiniMax {
             international: false,
         });
@@ -1756,5 +1767,15 @@ mod tests {
         assert_eq!(earliest_expiry(&cards), Some(2000));
         assert_eq!(earliest_expiry(&cards[1..2]), None);
         assert_eq!(earliest_expiry(&[]), None);
+    }
+
+    #[test]
+    fn plan_provider_matches_only_real_hosts_not_proxy_substrings() {
+        assert!(plan_provider_for_url("https://open.bigmodel.cn/api/anthropic").is_some());
+        assert!(plan_provider_for_url("https://api.kimi.com/coding").is_some());
+        assert!(plan_provider_for_url("https://api.minimaxi.com/anthropic").is_some());
+        assert!(plan_provider_for_url("https://proxy.example.com/bigmodel.cn/v1").is_none());
+        assert!(plan_provider_for_url("https://evil-api.kimi.com/v1").is_none());
+        assert!(plan_provider_for_url("https://my-gateway.local/?upstream=minimaxi.com").is_none());
     }
 }

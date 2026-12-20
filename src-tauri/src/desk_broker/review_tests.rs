@@ -516,6 +516,27 @@ fn round1_blind_barrier_blocks_peer_reads_and_host_forwarding_over_http_until_au
     assert_eq!(code_send, 403, "主持首轮转发同伴意见必须返回 403: {val_send}");
     assert!(val_send["error"].as_str().unwrap_or("").contains("首轮隔离屏障"));
 
+    // 主持或评审在首轮结束前经 HTTP `/ask` 跨栏提问透传同伴意见同样必须返回 403（P0-3）
+    let ask_body = serde_json::to_vec(&serde_json::json!({
+        "target": "评审 A",
+        "question": "评审 B 认为要剔除短期测试，你同意吗？",
+        "wait": false
+    }))
+    .unwrap();
+    let (code_ask, val_ask) = loopback_http_json(
+        rt.port,
+        &tok_host,
+        "POST",
+        "/ask",
+        None,
+        None,
+        Some(&ask_body),
+        5,
+    )
+    .unwrap();
+    assert_eq!(code_ask, 403, "主持首轮经 /ask 透传同伴意见必须返回 403: {val_ask}");
+    assert!(val_ask["error"].as_str().unwrap_or("").contains("首轮隔离屏障"));
+
     // 不夹带同伴意见的普通消息同样被拦：首轮问题只由 Mesa 下发，Agent 经 `/send` 不享受首轮放行
     let clean_body = serde_json::to_vec(&SendRequestBody {
         target: "评审 B".into(),

@@ -129,27 +129,75 @@ fn files_have_identical_bytes(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn is_symlink_or_reparse(md: &fs::Metadata) -> bool {
+    if md.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return (md.file_attributes() & 0x0400) != 0;
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+fn ensure_no_symlink_components_under(root_canon: &Path, candidate: &Path) -> Result<(), String> {
+    let rel = candidate.strip_prefix(root_canon).map_err(|_| "目标目录超出项目根目录".to_string())?;
+    let mut cur = root_canon.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(md) if is_symlink_or_reparse(&md) => return Err("目标路径包含符号链接或目录联结，拒绝越界写入".into()),
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(e) => return Err(format!("检查目标路径失败: {e}")),
+                }
+            }
+            std::path::Component::CurDir => {}
+            _ => return Err("目标目录超出项目根目录".into()),
+        }
+    }
+    Ok(())
+}
+
 fn resolve_target_dir_in_root(dest_dir: &str, root: &str) -> Result<(PathBuf, PathBuf), String> {
     let root_exp = expand_tilde(root);
-    let dest_exp = if dest_dir.trim().is_empty() {
-        root_exp.clone()
-    } else {
-        expand_tilde(dest_dir)
-    };
+    let dest_exp = if dest_dir.trim().is_empty() { root_exp.clone() } else { expand_tilde(dest_dir) };
     let root_pb = PathBuf::from(&root_exp);
     if !root_pb.is_dir() {
         return Err("项目根目录不存在或不可访问".into());
     }
-    if Path::new(&dest_exp)
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
+    if Path::new(&dest_exp).components().any(|c| matches!(c, std::path::Component::ParentDir))
+        || !lexical_in_root(&dest_exp, &root_exp)
     {
         return Err("目标目录超出项目根目录".into());
     }
-    if !lexical_in_root(&dest_exp, &root_exp) {
-        return Err("目标目录超出项目根目录".into());
+    let root_canon = crate::paths::canonicalize_plain(&root_pb).unwrap_or_else(|_| root_pb.clone());
+    let dest_pb = PathBuf::from(&dest_exp);
+    let mut anchored = root_canon.clone();
+    let rel_from_prefix = dest_pb.strip_prefix(&root_pb).or_else(|_| dest_pb.strip_prefix(&root_canon));
+    if let Ok(r) = rel_from_prefix {
+        for c in r.components() {
+            if let std::path::Component::Normal(s) = c { anchored.push(s); }
+        }
+    } else {
+        let (rn, dn) = (root_exp.replace('\\', "/"), dest_exp.replace('\\', "/"));
+        for s in dn.get(rn.trim_end_matches('/').len()..).unwrap_or("").trim_start_matches('/').split('/').filter(|s| !s.is_empty() && *s != ".") {
+            anchored.push(s);
+        }
     }
-    Ok((PathBuf::from(dest_exp), root_pb))
+    ensure_no_symlink_components_under(&root_canon, &anchored)?;
+    if anchored.exists() {
+        let dest_canon = crate::paths::canonicalize_plain(&anchored).map_err(|_| "目标目录不可访问".to_string())?;
+        if !crate::paths::path_within(&dest_canon.to_string_lossy(), &root_canon.to_string_lossy()) {
+            return Err("目标目录指向项目根目录之外，拒绝写入".into());
+        }
+        return Ok((dest_canon, root_canon));
+    }
+    Ok((anchored, root_canon))
 }
 
 fn write_text_with_policy(
@@ -177,6 +225,9 @@ fn write_text_with_policy(
         }
         "overwrite" => {
             if let Ok(md) = fs::symlink_metadata(&desired) {
+                if is_symlink_or_reparse(&md) {
+                    return Err("目标位置为符号链接，拒绝覆盖写入".into());
+                }
                 if md.is_dir() {
                     return Err("已存在同名文件夹，不能覆盖为文件".into());
                 }
@@ -288,6 +339,9 @@ pub(crate) fn save_as_file_sync(
                 return Ok(candidate.to_string_lossy().into_owned());
             }
             if let Ok(md) = fs::symlink_metadata(&candidate) {
+                if is_symlink_or_reparse(&md) {
+                    return Err("目标位置为符号链接，拒绝覆盖".into());
+                }
                 if md.is_dir() {
                     return Err("已存在同名文件夹，不能覆盖".into());
                 }
@@ -677,9 +731,19 @@ pub(crate) fn execute_material_import_sync(
                     continue;
                 }
                 "overwrite" => {
-                    let dst_is_dir = fs::symlink_metadata(&desired)
-                        .map(|m| m.is_dir())
-                        .unwrap_or(false);
+                    let dst_meta = fs::symlink_metadata(&desired).ok();
+                    if dst_meta.as_ref().is_some_and(is_symlink_or_reparse) {
+                        receipts.push(MaterialImportItemReceiptDto {
+                            source_path: raw.clone(),
+                            name,
+                            status: "failed".into(),
+                            target_path: None,
+                            size,
+                            message: "目标位置为符号链接，拒绝覆盖写入".into(),
+                        });
+                        continue;
+                    }
+                    let dst_is_dir = dst_meta.as_ref().is_some_and(|m| m.is_dir());
                     if dst_is_dir || is_dir {
                         receipts.push(MaterialImportItemReceiptDto {
                             source_path: raw.clone(),
@@ -1397,5 +1461,67 @@ mod tests {
         let _ = fs::remove_dir_all(&proj);
         let _ = fs::remove_dir_all(&open_only);
         let _ = fs::remove_dir_all(&ext_dir);
+    }
+
+    #[test]
+    fn material_ops_blocks_symlink_or_junction_escape_out_of_project() {
+        let base = std::env::temp_dir().join(format!("mesa-mat-sym-{}", uuid::Uuid::new_v4()));
+        let proj = base.join("proj");
+        let outside = base.join("outside");
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "do-not-touch").unwrap();
+
+        let escape_link = proj.join("escape-dir");
+        let linked_ok = {
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(&escape_link)
+                    .arg(&outside)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&outside, &escape_link).is_ok()
+            }
+        };
+        assert!(linked_ok, "应能在临时目录创建目录联结或符号链接");
+
+        let err_create = create_file_with_content_sync(
+            proj.to_str().unwrap(),
+            escape_link.to_str().unwrap(),
+            "pwn.md",
+            "boom",
+            "overwrite",
+        )
+        .unwrap_err();
+        assert!(
+            err_create.contains("符号链接") || err_create.contains("项目根目录"),
+            "unexpected err: {err_create}"
+        );
+        assert!(!outside.join("pwn.md").exists());
+
+        let src = proj.join("local.md");
+        fs::write(&src, "safe").unwrap();
+        let err_save = save_as_file_sync(
+            src.to_str().unwrap(),
+            escape_link.to_str().unwrap(),
+            "secret.txt",
+            proj.to_str().unwrap(),
+            None,
+            "overwrite",
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            err_save.contains("符号链接") || err_save.contains("项目根目录"),
+            "unexpected err: {err_save}"
+        );
+        assert_eq!(fs::read_to_string(outside.join("secret.txt")).unwrap(), "do-not-touch");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

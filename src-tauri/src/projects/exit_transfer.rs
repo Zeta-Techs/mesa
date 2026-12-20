@@ -112,10 +112,10 @@ pub(super) fn find_nested_registered_projects(conn: &Connection, dir: &Path) -> 
 pub(super) fn delete_project_dir_with_trash_fn<F>(
     conn: &Connection,
     path: &Path,
-    trash_fn: F,
+    mut trash_fn: F,
 ) -> Result<String, String>
 where
-    F: FnOnce(&Path) -> Result<(), String>,
+    F: FnMut(&Path) -> Result<(), String>,
 {
     let dir = match fs::canonicalize(path) {
         Ok(d) => d,
@@ -149,16 +149,39 @@ where
         );
     }
     let task_ids: Vec<String> = task_cards_at(&dir).into_iter().map(|c| c.id).collect();
-    let deleted = crate::workspaces::delete_workspaces_for_repo(conn, &dir)?;
+    let workspaces = crate::workspaces::workspaces_of_repo(conn, &dir)?;
+    for w in &workspaces {
+        if Path::new(&w.worktree_path).exists() {
+            crate::pty::ensure_workspace_free_global(&w.worktree_path, "删除")?;
+        }
+    }
+    // 必须先成功将主项目移入回收站；回收站失败时原样保留全部工作区与数据库登记，绝不提前永久删 worktree（V09B）
     trash_fn(&dir)?;
+    let mut deleted: Vec<String> = Vec::new();
+    let mut trash_warns: Vec<String> = Vec::new();
+    for w in &workspaces {
+        let wt = Path::new(&w.worktree_path);
+        if wt.exists() {
+            if let Err(e) = trash_fn(wt) {
+                trash_warns.push(format!("工作区「{}」未能移入回收站（原文件保留）：{e}", w.name));
+                continue;
+            }
+        }
+        if let Err(e) = crate::workspaces::remove_workspace_record_after_trash(conn, &w.id) {
+            trash_warns.push(e);
+            continue;
+        }
+        deleted.push(w.name.clone());
+    }
     remove_project_at(conn, &dir)?;
-    let (_, warn) = cleanup_project_db_traces(conn, &dir, &task_ids);
+    let (_, mut warn) = cleanup_project_db_traces(conn, &dir, &task_ids);
+    warn.extend(trash_warns);
     let tail = warn.first().map(|w| format!("；{w}")).unwrap_or_default();
     if deleted.is_empty() {
         Ok(format!("目录已移入回收站，注册记录已删除{tail}"))
     } else {
         Ok(format!(
-            "目录已移入回收站，已删除 {} 个工作区{tail}",
+            "目录已移入回收站，已同步移入回收站并清理 {} 个工作区{tail}",
             deleted.len()
         ))
     }
@@ -434,6 +457,24 @@ pub(crate) fn set_project_archived_in(
     })
 }
 
+fn is_private_copy_component(seg: &str) -> bool {
+    let low = seg.to_ascii_lowercase();
+    low == ".env"
+        || low.starts_with(".env.")
+        || low == "keys.json"
+        || low == ".ssh"
+        || low == ".aws"
+        || low == ".gnupg"
+        || low == "id_rsa"
+        || low == "id_ed25519"
+        || low.ends_with(".pem")
+        || low.ends_with(".key")
+        || low.ends_with(".p12")
+        || low.ends_with(".pfx")
+        || low.contains("credential")
+        || low.contains("secret")
+}
+
 fn should_skip_for_project_copy(rel: &str, scope: &str) -> bool {
     let norm = rel.replace('\\', "/");
     let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
@@ -441,6 +482,9 @@ fn should_skip_for_project_copy(rel: &str, scope: &str) -> bool {
         return true;
     };
     if SKIP_SCAN_DIRS.contains(&first) {
+        return true;
+    }
+    if parts.iter().any(|seg| is_private_copy_component(seg)) {
         return true;
     }
     if first == ".ccode" {
@@ -456,6 +500,7 @@ fn should_skip_for_project_copy(rel: &str, scope: &str) -> bool {
                 | "pack-drafts"
                 | "record.jsonl"
                 | "ai-usage.md"
+                | "memory.md"
         ) {
             return true;
         }
@@ -463,11 +508,11 @@ fn should_skip_for_project_copy(rel: &str, scope: &str) -> bool {
             "settings_only" => second != "project.toml",
             "template_and_rules" => !matches!(
                 second,
-                "project.toml" | "settings.toml" | "memory.md" | "rules.md" | "drafts"
+                "project.toml" | "settings.toml" | "rules.md" | "drafts"
             ),
             _ => !matches!(
                 second,
-                "project.toml" | "settings.toml" | "memory.md" | "rules.md" | "drafts"
+                "project.toml" | "settings.toml" | "rules.md" | "drafts"
             ),
         };
     }
@@ -487,13 +532,27 @@ fn sanitize_copied_project_toml(toml_path: &Path, scope: &str) -> Result<String,
         .unwrap_or_else(|_| toml_edit::DocumentMut::new());
     let fresh_id = uuid::Uuid::new_v4().to_string();
     doc["id"] = toml_edit::value(fresh_id.clone());
+    // 清除潜在凭据/令牌字段，避免随项目副本外泄
+    let sensitive_keys: Vec<String> = doc
+        .as_table()
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .filter(|k| {
+            let low = k.to_ascii_lowercase();
+            low.contains("token") || low.contains("secret") || low.contains("api_key") || low.contains("password")
+        })
+        .collect();
+    for k in sensitive_keys {
+        doc.remove(&k);
+    }
     if scope == "settings_only" {
         doc.remove("steps");
         doc.remove("resources");
     } else if scope == "template_and_rules" {
         doc.remove("resources");
     }
-    crate::profiles::atomic_write(toml_path, &with_project_toml_header(doc.to_string()))?;
+    let clean_toml = crate::sessions::redact_sensitive_text(&doc.to_string());
+    crate::profiles::atomic_write(toml_path, &with_project_toml_header(clean_toml))?;
     Ok(fresh_id)
 }
 
@@ -1440,6 +1499,92 @@ mod tests {
         .unwrap_err();
         assert!(tamper_err.contains("完整性校验未通过"));
         assert!(!import_target.exists(), "校验失败必须零写盘");
+
+        let _ = fs::remove_dir_all(&sandbox);
+    }
+
+    #[test]
+    fn delete_trash_failure_preserves_workspaces_and_copy_excludes_secrets_and_transfer_restores_resources() {
+        let sandbox =
+            std::env::temp_dir().join(format!("mesa-batch1-sec-{}", uuid::Uuid::new_v4()));
+        let src = sandbox.join("src-proj");
+        let wt = sandbox.join("ext-worktree");
+        let ext_pdf = sandbox.join("zotero-ref.pdf");
+        fs::create_dir_all(src.join(".ccode")).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(src.join("notes.md"), "研究正文\n").unwrap();
+        fs::write(src.join(".env"), "API_KEY=sk-ant-api03-SECRET1234567890ABCDEFGH").unwrap();
+        fs::write(src.join("keys.json"), r#"{"secret":"abc"}"#).unwrap();
+        fs::write(src.join(".ccode").join("memory.md"), "私密研究记忆\n").unwrap();
+        fs::write(&ext_pdf, b"%PDF-1.4\n%%EOF").unwrap();
+        fs::write(wt.join("candidate.md"), "未合入候选稿件").unwrap();
+        fs::write(
+            src.join(".ccode").join("project.toml"),
+            format!(
+                "work_mode = \"research\"\napi_token = \"sk-ant-api03-LEAK1234567890ABCDEFGH\"\n\n[[resources]]\nname = \"外链文献\"\npath = {:?}\ntype = \"pdf\"\nreadonly = true\n",
+                ext_pdf.to_string_lossy()
+            ),
+        )
+        .unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_projects_table(&conn).unwrap();
+        let _ = crate::workspaces::workspaces_of_repo(&conn, &src);
+        register_at(&conn, &src, "含工作区项目", "2026-12-20T00:00:00Z").unwrap();
+        conn.execute(
+            "INSERT INTO workspaces(id, name, repo_path, branch, worktree_path, base_branch, port_base, status, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![
+                "ws-keep-1",
+                "lit-draft",
+                canonical_key(&src),
+                "mesa/lit-draft",
+                wt.to_string_lossy().as_ref(),
+                "main",
+                18100i64,
+                "active",
+                "2026-12-20T00:00:00Z"
+            ],
+        )
+        .unwrap();
+
+        // P0-1：回收站失败时，外置工作区目录与 SQLite workspaces 行均必须原样保留
+        let err = delete_project_dir_with_trash_fn(&conn, &src, |_| Err("回收站不可用".into()))
+            .unwrap_err();
+        assert!(err.contains("回收站不可用"));
+        assert!(wt.join("candidate.md").is_file(), "回收站失败不得删工作区文件");
+        assert_eq!(crate::workspaces::workspaces_of_repo(&conn, &src).unwrap().len(), 1);
+
+        // P1-4：项目副本（含 with_materials）严禁拷贝 .env / keys.json / .ccode/memory.md 或敏感 TOML 字段
+        let copy_dst = sandbox.join("copied-proj");
+        copy_project_to_dir_in(&conn, &src, &copy_dst, Some("安全副本"), "with_materials", "2026-12-20T00:01:00Z")
+            .unwrap();
+        assert!(copy_dst.join("notes.md").is_file());
+        assert!(!copy_dst.join(".env").exists(), "副本不得带 .env");
+        assert!(!copy_dst.join("keys.json").exists(), "副本不得带 keys.json");
+        assert!(!copy_dst.join(".ccode").join("memory.md").exists(), "副本不得带私密记忆");
+        let copied_toml = fs::read_to_string(copy_dst.join(".ccode").join("project.toml")).unwrap();
+        assert!(!copied_toml.contains("api_token") && !copied_toml.contains("sk-ant-api03-"));
+
+        // P1-3：移交包导入必须把外部来源恢复进新项目的 project.toml [[resources]]
+        let zip_path = sandbox.join("restore-ext.ccode-project.zip");
+        let opts = ProjectTransferExportOptionsDto {
+            include_deliverables: true,
+            ..Default::default()
+        };
+        let preview = preview_project_transfer_export_in(&conn, None, &src, &opts, &[], "2026-12-20T00:02:00Z")
+            .unwrap();
+        export_project_transfer_bundle_in(
+            &conn, None, &src, &zip_path, &opts, &[], &preview.plan_digest, "2026-12-20T00:02:00Z",
+        )
+        .unwrap();
+        let import_dst = sandbox.join("restored-proj");
+        apply_project_transfer_import_in(
+            &conn, None, &zip_path, &import_dst, Some("恢复项目"), Some(&[]), "2026-12-20T00:03:00Z",
+        )
+        .unwrap();
+        let restored_cfg = crate::projects::read_config_at(&import_dst).config;
+        assert_eq!(restored_cfg.resources.len(), 1, "导入后应恢复外部引用资源记录");
+        assert!(crate::paths::same_path(&restored_cfg.resources[0].path, &ext_pdf.to_string_lossy()));
 
         let _ = fs::remove_dir_all(&sandbox);
     }

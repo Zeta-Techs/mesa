@@ -1522,12 +1522,27 @@ pub async fn feishu_unbind() -> Result<FeishuConfigDto, String> {
     .map_err(|e| format!("解除绑定失败：{e}"))?
 }
 
+/// 出站前递归脱敏飞书 JSON 载荷中的全部字符串，守住 Rust 层脱敏边界（AGENTS.md §4.1）
+fn redact_outbound_json(value: Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(crate::sessions::redact_sensitive_text(&s)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_outbound_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k, redact_outbound_json(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 #[tauri::command]
 pub async fn feishu_send_text(text: String) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("消息是空的".into());
     }
-    send_to_bound("text", json!({ "text": text }).to_string()).await
+    let clean = crate::sessions::redact_sensitive_text(&text);
+    send_to_bound("text", json!({ "text": clean }).to_string()).await
 }
 
 #[tauri::command]
@@ -1535,7 +1550,8 @@ pub async fn feishu_send_card(card: Value) -> Result<String, String> {
     if !card.is_object() {
         return Err("卡片内容要是一个 JSON 对象".into());
     }
-    send_to_bound("interactive", card.to_string()).await
+    let clean_card = redact_outbound_json(card);
+    send_to_bound("interactive", clean_card.to_string()).await
 }
 
 #[tauri::command]
@@ -1551,7 +1567,8 @@ pub async fn feishu_update_card(message_id: String, card: Value) -> Result<(), S
     if cfg.bound_open_id.is_none() {
         return Err("还没绑定".into());
     }
-    patch_card_message(&cfg.app_id, &secret, message_id.trim(), card.to_string())
+    let clean_card = redact_outbound_json(card);
+    patch_card_message(&cfg.app_id, &secret, message_id.trim(), clean_card.to_string())
         .await
         .map_err(|e| redact(&e, &secret))
 }
@@ -1975,5 +1992,21 @@ mod tests {
         assert!(cfg.bound_open_id.is_none());
         assert!(load_secret("cli_a").is_none());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn outbound_json_redacts_embedded_secrets_without_breaking_card_structure() {
+        let raw = json!({
+            "header": { "title": { "tag": "plain_text", "content": "通知 sk-ant-api03-SUPERSECRET1234567890ABCDEFGHIJ" } },
+            "elements": [
+                { "tag": "markdown", "content": "Header: Authorization: Bearer ghp_1234567890abcdefghijklmnopqrstuvwxyz" }
+            ]
+        });
+        let clean = redact_outbound_json(raw);
+        let serialized = clean.to_string();
+        assert!(!serialized.contains("SUPERSECRET1234567890"));
+        assert!(!serialized.contains("ghp_1234567890abcdefghijklmnopqrstuvwxyz"));
+        assert_eq!(clean["header"]["title"]["tag"], "plain_text");
+        assert_eq!(clean["elements"][0]["tag"], "markdown");
     }
 }

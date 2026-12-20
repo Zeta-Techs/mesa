@@ -241,6 +241,19 @@ pub(super) fn handle_ask(
             let _ = rq.respond(json_resp(code, serde_json::json!({ "ok": false, "error": msg })));
             return;
         }
+        if let Err(barrier_err) = super::review_barrier::check_and_record_review_send_barrier(
+            &guard.state.desk_id,
+            &caller,
+            &target,
+            &clean_q,
+            false,
+        ) {
+            let _ = rq.respond(json_resp(
+                403,
+                serde_json::json!({ "ok": false, "error": barrier_err }),
+            ));
+            return;
+        }
 
         let next_round = guard.state.round_count + 1;
         guard.state.round_count = next_round;
@@ -534,6 +547,17 @@ fn answer_question_in_checked(
                     return Err((403, "当前栏位不是该提问的受理指挥栏，无权代答".into()));
                 }
                 ensure_target_allowed(caller, &q_ref.from_tab_id)?;
+                if let Some(target_pane) = g.state.panes.iter().find(|p| p.tab_id == q_ref.from_tab_id) {
+                    if let Err(barrier_err) = super::review_barrier::check_and_record_review_send_barrier(
+                        &g.state.desk_id,
+                        &caller.pane,
+                        target_pane,
+                        &clean_answer,
+                        false,
+                    ) {
+                        return Err((403, barrier_err));
+                    }
+                }
             }
         }
         let q = g.questions.remove(&qid).ok_or_else(|| (400, "提问已结案".into()))?;
