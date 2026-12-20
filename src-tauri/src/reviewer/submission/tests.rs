@@ -700,3 +700,130 @@ fn r43_external_zotero_pdf_satisfies_submission_bibliography_sources() {
         state.blockers
     );
 }
+
+#[test]
+fn b07_refusal_or_unstructured_zero_findings_never_count_as_independent_review() {
+    let (_temp, scope) = TempScope::new();
+    let text = "本文回顾了非贵金属催化剂在碱性条件下的稳定性 [@source2026]。\n";
+    fs::write(scope.source.join(DRAFT), text).unwrap();
+    fs::write(scope.source.join(FINAL), text).unwrap();
+
+    // 两席均回复「无法审阅」或无法读取稿件：绝不可标记 completed / independent
+    let after_arg = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Argument,
+        "model-a".into(),
+        "family-a".into(),
+        &mut |_| (Ok("无法审阅".into()), true),
+    )
+    .unwrap();
+    assert_eq!(after_arg.reports[0].state, "failed");
+    assert!(!after_arg.reports[0].readonly_verified);
+
+    let after_ev = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Evidence,
+        "model-b".into(),
+        "family-b".into(),
+        &mut |_| {
+            (
+                Ok("抱歉，当前没有访问权限，无法读取 manuscript/review-final.md，无法审阅。".into()),
+                true,
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(after_ev.status, "missing", "两席拒审不得显示已有两席独立意见");
+    assert!(after_ev
+        .reports
+        .iter()
+        .all(|r| r.state == "failed" && r.findings.is_empty()));
+
+    // 无结构化意见且无明确无问题确认的敷衍回复记为 incomplete，仍允许重试
+    let after_filler = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Argument,
+        "model-a".into(),
+        "family-a".into(),
+        &mut |_| (Ok("好的，已收到你的请求。".into()), true),
+    )
+    .unwrap();
+    let arg_rep = after_filler
+        .reports
+        .iter()
+        .find(|r| r.seat == SubmissionSeat::Argument)
+        .unwrap();
+    assert_eq!(arg_rep.state, "incomplete");
+    assert_eq!(after_filler.status, "missing");
+
+    // 明确的「已核对全文，未发现问题」回执才允许计入有效无意见完成
+    let after_clean_arg = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Argument,
+        "model-a".into(),
+        "family-a".into(),
+        &mut |_| (Ok("已核对全文，未发现问题。".into()), true),
+    )
+    .unwrap();
+    let after_clean_ev = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Evidence,
+        "model-b".into(),
+        "family-b".into(),
+        &mut |_| (Ok("已核对全文，未发现问题。".into()), true),
+    )
+    .unwrap();
+    assert_eq!(after_clean_arg.status, "partial");
+    assert_eq!(after_clean_ev.status, "independent");
+}
+
+#[test]
+fn b08_first_round_reviews_full_manuscript_and_preserves_out_of_batch_p0_p1_findings() {
+    let (_temp, scope) = TempScope::new();
+    fs::write(
+        scope.source.join(DRAFT),
+        "可能降低给定条件下的阻抗 [@source2026]。\n第二行原始数据声称提升 10 倍 [@source2026]。\n",
+    )
+    .unwrap();
+    fs::write(
+        scope.source.join(FINAL),
+        "证实降低给定条件下的阻抗 [@source2026]。\n第二行原始数据声称提升 10 倍 [@source2026]。\n",
+    )
+    .unwrap();
+
+    let mut seen_prompt = String::new();
+    let status = run_at(
+        &scope,
+        scope.snapshot().unwrap(),
+        SubmissionSeat::Evidence,
+        "model-a".into(),
+        "family-a".into(),
+        &mut |prompt| {
+            seen_prompt = prompt;
+            (
+                Ok(format!(
+                    "[P2] [{FINAL}:1] 已核对第一行加强表述。\n[P0] [{FINAL}:2] 第二行 10 倍数据与原文表 2 严重矛盾，必须修正。"
+                )),
+                true,
+            )
+        },
+    )
+    .unwrap();
+
+    assert!(
+        seen_prompt.contains("首轮全稿审阅") && !seen_prompt.contains("只返回本批位置"),
+        "无完整基线的首轮不得要求只返回本批位置：{seen_prompt}"
+    );
+    let report = &status.reports[0];
+    assert_eq!(report.state, "completed");
+    assert_eq!(report.findings.len(), 2, "批外 [P0] 意见绝不可被静默过滤");
+    assert!(report.findings.iter().any(|f| {
+        f.priority.as_deref() == Some("P0")
+            && f.location.as_deref() == Some("manuscript/review-final.md:2")
+    }));
+}

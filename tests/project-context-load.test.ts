@@ -25,6 +25,8 @@ interface HostState {
   pinnedSkillsText: string;
   pinnedSkillsError: string | null;
   staleCount: number;
+  projects: Record<string, unknown>[];
+  workspaces: Record<string, unknown>[];
   calls: { cmd: string; args: Record<string, unknown> }[];
 }
 
@@ -36,6 +38,8 @@ const state: HostState = {
   pinnedSkillsText: "",
   pinnedSkillsError: null,
   staleCount: 0,
+  projects: [],
+  workspaces: [],
   calls: [],
 };
 
@@ -62,6 +66,7 @@ async function bundleLoader(): Promise<{
     crossProjectBlockReason?: string | null;
     staleMemoryCount?: number;
   }>;
+  loadLaunchPackForTurn: (input: Record<string, unknown>) => Promise<string>;
   createMainChatSessionBinding: typeof import("../src/main-chat-capability.ts").createMainChatSessionBinding;
   explainAgentSwitchCapabilityDiff: typeof import("../src/main-chat-capability.ts").explainAgentSwitchCapabilityDiff;
   transitionMainChatLifecycle: typeof import("../src/main-chat-capability.ts").transitionMainChatLifecycle;
@@ -69,7 +74,7 @@ async function bundleLoader(): Promise<{
   const bundle = await build({
     stdin: {
       contents: `
-        export {loadProjectContextPack, loadProjectContextPackDetailed} from './src/project-context-load';
+        export {loadProjectContextPack, loadProjectContextPackDetailed, loadLaunchPackForTurn} from './src/project-context-load';
         export {createMainChatSessionBinding, explainAgentSwitchCapabilityDiff, transitionMainChatLifecycle} from './src/main-chat-capability';
       `,
       resolveDir: process.cwd(),
@@ -139,6 +144,12 @@ const host = {
         return { accepted: [] };
       case "task_list":
         return [];
+      case "list_projects":
+        return state.projects;
+      case "list_workspaces":
+        return state.workspaces;
+      case "get_agent_instructions":
+        return null;
       default:
         throw new Error(`桩未覆盖的命令：${cmd}`);
     }
@@ -701,5 +712,59 @@ test("A15 普通项目会话与目标包接入已核验的项目固定技能，�
   } finally {
     state.pinnedSkillsText = "";
     state.pinnedSkillsError = null;
+  }
+});
+
+test("B09 从项目子目录、嵌套独立子项目与已登记工作树打开普通会话仍加载所属项目固定技能，兄弟前缀目录绝不误匹配", async () => {
+  const { loadLaunchPackForTurn } = await bundleLoader();
+  state.failConfig = false;
+  state.failMemory = false;
+  state.config = baseConfig({ sessionInjectionMode: "off" });
+  state.pinnedSkillsError = null;
+  state.pinnedSkillsText = "## 本次执行的项目固定技能\n\n- 技能 `pinned-b09`";
+  state.projects = [
+    { id: "p-outer", name: "外层项目", path: "/demo/project", workMode: "research" },
+    { id: "p-inner", name: "内层独立项目", path: "/demo/project/nested-proj", workMode: "research" },
+  ];
+  state.workspaces = [
+    { id: "ws-1", name: "draft", repoPath: "/demo/project", worktreePath: "/work/demo", status: "active" },
+  ];
+  try {
+    // 1. 项目子目录 /demo/project/sub -> 归属 /demo/project，workDir 保持项目根
+    state.calls.length = 0;
+    const subPack = await loadLaunchPackForTurn({ cwd: "/demo/project/sub", agentId: "codex", native: true });
+    assert.match(subPack, /pinned-b09/);
+    assert.deepEqual(
+      state.calls.find((c) => c.cmd === "project_pinned_skills_context")?.args,
+      { projectRoot: "/demo/project", workDir: "/demo/project" },
+    );
+
+    // 2. 嵌套独立子项目的子目录 -> 取最深祖先 /demo/project/nested-proj
+    state.calls.length = 0;
+    const nestedPack = await loadLaunchPackForTurn({ cwd: "/demo/project/nested-proj/src", agentId: "codex", native: true });
+    assert.match(nestedPack, /pinned-b09/);
+    assert.deepEqual(
+      state.calls.find((c) => c.cmd === "project_pinned_skills_context")?.args,
+      { projectRoot: "/demo/project/nested-proj", workDir: "/demo/project/nested-proj" },
+    );
+
+    // 3. 已登记工作树及其子目录 -> 归属 /demo/project，workDir 指向工作树根 /work/demo
+    state.calls.length = 0;
+    const wtPack = await loadLaunchPackForTurn({ cwd: "/work/demo/manuscript", agentId: "codex", native: true });
+    assert.match(wtPack, /pinned-b09/);
+    assert.deepEqual(
+      state.calls.find((c) => c.cmd === "project_pinned_skills_context")?.args,
+      { projectRoot: "/demo/project", workDir: "/work/demo" },
+    );
+
+    // 4. 兄弟前缀目录 /demo/project2 -> 绝不误命中 /demo/project
+    state.calls.length = 0;
+    const siblingPack = await loadLaunchPackForTurn({ cwd: "/demo/project2", agentId: "codex", native: true });
+    assert.equal(siblingPack, "");
+    assert.equal(state.calls.filter((c) => c.cmd === "project_pinned_skills_context").length, 0);
+  } finally {
+    state.pinnedSkillsText = "";
+    state.projects = [];
+    state.workspaces = [];
   }
 });

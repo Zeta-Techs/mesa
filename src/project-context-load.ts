@@ -18,7 +18,7 @@ import { classifyMainChatCliMcp } from "./main-chat-actions";
 import { guardCrossProjectContextAttachment } from "./main-chat-capability";
 import { evaluateLockedRulesBudget } from "./project-memory-lifecycle";
 import { isProjectMainKeyFor } from "./quick-chat";
-import { samePath } from "./path-utils";
+import { pathKey, pathWithin, samePath } from "./path-utils";
 import { normalizeWorkMode } from "./work-mode";
 import { extractBoundProjectRootFromReuseKey } from "./main-chat-capability";
 import {
@@ -34,12 +34,14 @@ import type {
   RunDto,
   SkillDto,
   TaskDto,
+  WorkspaceDto,
 } from "./types";
 import { openPeerCount } from "./peek";
 
 type PackRequest = {
   name: string;
   path: string;
+  workDir?: string | null;
   workMode?: string | null;
   goal?: string | null;
   writeReview?: boolean;
@@ -306,7 +308,7 @@ export async function loadProjectContextPackDetailed(
   try {
     const pinned = await invoke<string | null>("project_pinned_skills_context", {
       projectRoot: input.path,
-      workDir: input.path,
+      workDir: input.workDir?.trim() || input.path,
     });
     pinnedSkillsBlock = typeof pinned === "string" ? pinned.trim() : "";
   } catch (error) {
@@ -430,14 +432,71 @@ export async function loadLaunchPackForTurn(input: {
   } catch {
     // 读取指令失败不阻断发送
   }
+function findDeepestMatchingProject(
+  dir: string,
+  projects: readonly ProjectDto[],
+  isWindows: boolean,
+): ProjectDto | null {
+  let best: ProjectDto | null = null;
+  let bestLen = -1;
+  for (const p of projects) {
+    if (!p?.path) continue;
+    if (pathWithin(dir, p.path, isWindows)) {
+      const len = pathKey(p.path, isWindows).length;
+      if (len > bestLen) {
+        best = p;
+        bestLen = len;
+      }
+    }
+  }
+  return best;
+}
+
+function resolveOwningProjectForCwd(
+  cwd: string,
+  projects: readonly ProjectDto[],
+  workspaces: readonly WorkspaceDto[],
+  isWindows: boolean,
+): { project: ProjectDto; workDir: string } | null {
+  const direct = findDeepestMatchingProject(cwd, projects, isWindows);
+  if (direct) {
+    return { project: direct, workDir: direct.path };
+  }
+  let bestWs: WorkspaceDto | null = null;
+  let bestWsLen = -1;
+  for (const ws of workspaces) {
+    if (!ws?.worktreePath || !ws?.repoPath) continue;
+    if (pathWithin(cwd, ws.worktreePath, isWindows)) {
+      const len = pathKey(ws.worktreePath, isWindows).length;
+      if (len > bestWsLen) {
+        bestWs = ws;
+        bestWsLen = len;
+      }
+    }
+  }
+  if (!bestWs) return null;
+  const owner =
+    projects.find((p) => samePath(p.path, bestWs.repoPath, isWindows)) ??
+    findDeepestMatchingProject(bestWs.repoPath, projects, isWindows);
+  return owner ? { project: owner, workDir: bestWs.worktreePath } : null;
+}
+
   try {
-    const list = await invoke<ProjectDto[]>("list_projects");
-    const project = list.find((p) => samePath(p.path, input.cwd, IS_WINDOWS));
-    if (project) {
+    const rawList = await invoke<ProjectDto[]>("list_projects");
+    const list = Array.isArray(rawList) ? rawList : [];
+    const directMatch = resolveOwningProjectForCwd(input.cwd, list, [], IS_WINDOWS);
+    let owned = directMatch;
+    if (!owned) {
+      const rawWs = await invoke<WorkspaceDto[]>("list_workspaces").catch(() => []);
+      const workspaces = Array.isArray(rawWs) ? rawWs : [];
+      owned = resolveOwningProjectForCwd(input.cwd, list, workspaces, IS_WINDOWS);
+    }
+    if (owned) {
       const projectPack = await loadProjectContextPack({
-        name: project.name,
-        path: project.path,
-        workMode: normalizeWorkMode(project.workMode),
+        name: owned.project.name,
+        path: owned.project.path,
+        workDir: owned.workDir,
+        workMode: normalizeWorkMode(owned.project.workMode),
         writeReview: false,
         kind: "session",
         reuseKey: input.reuseKey,

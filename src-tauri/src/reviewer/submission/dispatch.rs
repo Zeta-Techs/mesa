@@ -79,6 +79,7 @@ pub(super) fn run_at(
         findings: Vec::new(),
     };
     let (round, previous) = scope.round_with_basis(&snapshot.revision)?;
+    let has_prior_baseline = !previous.claims.is_empty();
     let (_, changed, _) = previous_claims(&previous, &snapshot);
     let mut priority = changed;
     priority.extend(revision_edits::check_prior_edits(&round, &snapshot).0);
@@ -111,7 +112,23 @@ pub(super) fn run_at(
             save_submission_attempt(scope, &snapshot, &report, None)?;
             return evaluate(scope, scope.snapshot()?);
         }
-        let prompt = format!("你正在独立只读审阅综述步骤「{}」的 {}。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。逐一核对本批位置，即使原文支持也单独回执。待复审位置：{}。有列出位置时只返回本批位置。不要判断可投稿。", scope.step_name, snapshot.manuscript_path, seat.scope(), batch.join("、"));
+        let scope_instruction = if batch.is_empty() {
+            "请通读全文逐条核对；若通读全文已核对且确无问题，请明确回复「已核对全文，未发现问题」。".to_string()
+        } else if !has_prior_baseline {
+            format!(
+                "当前为首轮全稿审阅，请通读全文并逐一核对下列待复审位置（即使原文支持也单独回执），其他段落如发现 [P0]/[P1] 问题也必须一并列出。待复审位置：{}。",
+                batch.join("、")
+            )
+        } else {
+            format!(
+                "逐一核对本批位置，即使原文支持也单独回执；若在上下文中发现其他段落的 [P0]/[P1] 问题也请一并列出。待复审位置：{}。",
+                batch.join("、")
+            )
+        };
+        let prompt = format!(
+            "你正在独立只读审阅综述步骤「{}」的 {}。{}只读取必要材料，不修改任何文件。逐条用 [P0]、[P1] 或 [P2] 开头，接 [相对路径:行号]，给出原句、原文依据、影响及建议。{}不要判断可投稿。",
+            scope.step_name, snapshot.manuscript_path, seat.scope(), scope_instruction
+        );
         let (result, run_started) =
             crate::direct_llm::with_single_gateway_delivery(|| inspect(prompt));
         let result = match result {
@@ -124,7 +141,21 @@ pub(super) fn run_at(
         match result {
             Ok(raw) if verified && !raw.trim().is_empty() => {
                 let clean = redact_sensitive_text(&raw);
-                collect_submission_findings(&mut report, batch, &clean);
+                let prev_len = report.findings.len();
+                let structured = collect_submission_findings(&mut report, batch, &clean);
+                if structured == 0 {
+                    report.findings.truncate(prev_len);
+                    if let Err((bad_state, msg)) = classify_zero_finding_reply(&clean) {
+                        report.state = bad_state.into();
+                        report.readonly_verified = !report.findings.is_empty() && report.readonly_verified;
+                        report.summary = format!(
+                            "{msg} 原回复摘要：{}",
+                            clean.chars().take(400).collect::<String>()
+                        );
+                        save_submission_attempt(scope, &snapshot, &report, Some(clean))?;
+                        return evaluate(scope, current);
+                    }
+                }
                 report.readonly_verified = true;
                 report.summary = clean.chars().take(6000).collect();
                 save_submission_attempt(scope, &snapshot, &report, Some(clean))?;
@@ -248,11 +279,46 @@ pub(super) fn missing_submission_positions(required: &[String], findings: &[Subm
     required.iter().filter(|position| !covered.contains(position.as_str())).cloned().collect()
 }
 
-pub(super) fn collect_submission_findings(report: &mut SubmissionReport, batch: &[String], raw: &str) {
+fn classify_zero_finding_reply(raw: &str) -> Result<(), (&'static str, &'static str)> {
+    let lower = raw.to_ascii_lowercase();
+    const REFUSAL_MARKERS: &[&str] = &[
+        "无法审阅", "无法完成审阅", "无法阅读", "无法访问", "无法读取", "无法核对",
+        "未能读取", "无法查看", "看不到", "没有权限", "拒绝审阅",
+        "cannot review", "unable to review", "cannot access", "unable to read", "cannot read",
+    ];
+    if REFUSAL_MARKERS.iter().any(|m| raw.contains(m) || lower.contains(m)) {
+        return Err((
+            "failed",
+            "该席返回无法审阅或未能读取稿件，未计入有效独立意见，请检查材料或重试此席。",
+        ));
+    }
+    const CLEAN_MARKERS: &[&str] = &[
+        "已核对全文，未发现问题", "已核对，未发现问题", "未发现问题", "未发现实质问题",
+        "未发现阻塞", "无阻塞项", "无明显问题", "均与原文一致",
+        "no issues found", "no findings", "no blocking issues",
+    ];
+    if CLEAN_MARKERS.iter().any(|m| raw.contains(m) || lower.contains(m)) {
+        return Ok(());
+    }
+    Err((
+        "incomplete",
+        "该席未返回可解析的结构化意见或明确的「已核对无问题」结论，未计入有效独立意见，可重试此席。",
+    ))
+}
+
+pub(super) fn collect_submission_findings(report: &mut SubmissionReport, batch: &[String], raw: &str) -> usize {
+    let mut structured = 0usize;
     for finding in parse_reviewer_findings_with_limit(raw, usize::MAX) {
         let location = finding.location.as_deref().and_then(normalize_submission_position);
-        if !batch.is_empty() && (finding.priority.is_none() || !location.as_ref().is_some_and(|at| batch.contains(at))) {
+        let is_blocking = matches!(finding.priority.as_deref(), Some("P0" | "P1"));
+        if !batch.is_empty()
+            && (finding.priority.is_none()
+                || (!is_blocking && !location.as_ref().is_some_and(|at| batch.contains(at))))
+        {
             continue;
+        }
+        if finding.priority.is_some() || location.is_some() {
+            structured += 1;
         }
         if report.findings.iter().any(|item| item.location == location && item.note == finding.note && item.priority == finding.priority) {
             continue;
@@ -264,6 +330,7 @@ pub(super) fn collect_submission_findings(report: &mut SubmissionReport, batch: 
             priority: finding.priority,
         });
     }
+    structured
 }
 
 fn save_submission_attempt(scope: &SubmissionScope, snapshot: &SubmissionSnapshot, report: &SubmissionReport, raw: Option<String>) -> Result<(), String> {
