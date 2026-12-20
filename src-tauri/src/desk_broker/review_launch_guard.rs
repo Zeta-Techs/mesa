@@ -757,7 +757,7 @@ pub async fn independent_review_claim_and_launch(
     expected_approval_digest: String,
 ) -> Result<ReviewLaunchOutcomeDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        super::auto_collab::dispatch::start_manual_review(&app, input, &expected_approval_digest)
+        super::auto_collab::dispatch::start_manual_review(Some(&app), input, &expected_approval_digest)
     })
         .await
         .map_err(|e| e.to_string())?

@@ -37,6 +37,10 @@ fn prepare_manual_review(
     }
     let mut approved = input.clone();
     approved.source.clear();
+    for seat in &mut approved.seats {
+        seat.can_read_whole_project = false;
+        seat.supports_excerpt_isolation = true;
+    }
     let payload = serde_json::to_vec(&(&approved, &connections)).map_err(|e| e.to_string())?;
     let preview = ManualReviewPreviewDto {
         approval_digest: format!("{:x}", Sha256::digest(payload)),
@@ -50,12 +54,50 @@ pub(in crate::desk_broker) fn preview_manual_review(mut input: ReviewLaunchAppro
     prepare_manual_review(&mut input).map(|(_, _, preview)| preview)
 }
 
-pub(in crate::desk_broker) fn start_manual_review(
-    app: &tauri::AppHandle,
+pub(crate) fn start_manual_review(
+    app: Option<&tauri::AppHandle>,
     mut input: ReviewLaunchApprovalInputDto,
     expected_approval_digest: &str,
 ) -> Result<ReviewLaunchOutcomeDto, String> {
-    let (root, prepared, preview) = prepare_manual_review(&mut input)?;
+    let (root, prepared, preview) = match prepare_manual_review(&mut input) {
+        Ok(ready) => ready,
+        Err(err) => {
+            if let Ok(root) = resolve_project_root(&input.project_root) {
+                let card = crate::main_chat_actions::prepare_main_chat_action_execution_at(&root, &input.proposal_id).ok();
+                if card.as_ref().is_some_and(|c| c.status == "already_executed" && c.card.execution_state != "dismissed") {
+                    if let Ok(assocs) = crate::desk_broker::review_launch_guard::lookup_review_launch_associations_at(
+                        crate::desk_broker::review_launch_guard::ReviewAssociationLookupQueryDto {
+                            project_root: root.to_string_lossy().into_owned(),
+                            proposal_id: Some(input.proposal_id.clone()),
+                            ..Default::default()
+                        },
+                    ) {
+                        if let Some(existing) = assocs.into_iter().find(|a| a.revision == input.revision) {
+                            let existing_review = crate::desk_broker::review::list_independent_reviews_at(&root.to_string_lossy())
+                                .ok()
+                                .and_then(|list| list.into_iter().find(|r| r.review_id == existing.review_id));
+                            return Ok(ReviewLaunchOutcomeDto {
+                                acquired: false,
+                                blocked: false,
+                                code: "already_claimed".into(),
+                                message: format!(
+                                    "该会审批准已由{}受理（操作号 {}，会审 {}），未重复创建或重发首轮请求",
+                                    existing.source, existing.operation_id, existing.review_id
+                                ),
+                                first_round_calls_to_dispatch: 0,
+                                extra_expert_calls: 0,
+                                formal_writes: 0,
+                                material_diffs: Vec::new(),
+                                association: Some(existing),
+                                review: existing_review,
+                            });
+                        }
+                    }
+                }
+            }
+            return Err(err);
+        }
+    };
     if preview.approval_digest != expected_approval_digest {
         return Ok(blocked_outcome("approval_changed", "材料、席位或报价在预览后发生变化，请重新确认", Vec::new()));
     }
@@ -67,10 +109,17 @@ pub(in crate::desk_broker) fn start_manual_review(
     let mut outcome = claim_and_prepare_review_launch_at(input)?;
     if outcome.acquired {
         let review_id = outcome.association.as_ref().ok_or("会审关联未保存")?.review_id.clone();
-        let app = app.clone();
+        let app = app.cloned();
+        #[cfg(test)]
+        let test_config_root = crate::storage::config_root();
         outcome.extra_expert_calls = 0;
         outcome.message = format!("已领取会审 {review_id}，首轮 {} 席等待发送", prepared.seats.len());
-        tauri::async_runtime::spawn_blocking(move || {
+        emit_updated_opt(app.as_ref(), &root);
+        std::thread::spawn(move || {
+            #[cfg(test)]
+            let _test_root_guard = test_config_root
+                .as_deref()
+                .map(crate::storage::redirect_config_root);
             let mut received = 0;
             for (index, seat) in prepared.seats.iter().enumerate() {
                 let result = run_manual_seat(
@@ -84,12 +133,12 @@ pub(in crate::desk_broker) fn start_manual_review(
                 if review_event(&root, &review_id, &seat.connection.seat_id, kind, text, reason).is_ok() && kind == "reply" {
                     received += 1;
                 }
-                emit_updated(&app, &root);
+                emit_updated_opt(app.as_ref(), &root);
             }
             let _ = crate::main_chat_actions::record_main_chat_action_outcome_at(
                 &root, &proposal_id, &format!("会审 {review_id} 已记录 {received}/{} 席首轮意见，其余席位请核对状态", prepared.seats.len()), true,
             );
-            emit_updated(&app, &root);
+            emit_updated_opt(app.as_ref(), &root);
         });
     }
     Ok(outcome)

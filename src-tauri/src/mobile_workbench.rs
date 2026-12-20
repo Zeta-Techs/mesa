@@ -1358,6 +1358,10 @@ fn build_overview_payload(project_root: &str) -> Result<serde_json::Value, Strin
     if let Some(obj) = val.as_object_mut() {
         obj.insert("helpItems".to_string(), serde_json::Value::Array(help_items));
         obj.insert("grantItems".to_string(), serde_json::Value::Array(grant_items));
+        obj.insert(
+            "reviewSummary".to_string(),
+            crate::desk_broker::mobile_review::overview_review_summary(project_root),
+        );
         if let Some(pg) = project_group {
             obj.insert("projectGroup".to_string(), pg);
         }
@@ -2056,6 +2060,40 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                 Err(e) => {
                     let _ = rq.respond(reply_err(400, &e));
                 }
+            }
+        }
+        ("GET", "/api/reviews") => {
+            let Some(proj) = query.get("project") else {
+                let _ = rq.respond(reply_err(400, "缺少 project 参数"));
+                return;
+            };
+            let Ok(p) = verify_registered_project(proj) else {
+                let _ = rq.respond(reply_err(403, "未登记的项目"));
+                return;
+            };
+            match crate::desk_broker::mobile_review::list_mobile_reviews(&p.path) {
+                Ok(v) => { let _ = rq.respond(reply_json(200, v)); }
+                Err(e) => { let _ = rq.respond(reply_err(500, &e)); }
+            }
+        }
+        ("POST", "/api/reviews/preview") | ("POST", "/api/reviews/launch") | ("POST", "/api/reviews/revoke") => {
+            let body = match read_json_body(&mut rq) {
+                Ok(b) => b,
+                Err(e) => { let _ = rq.respond(reply_err(400, &e)); return; }
+            };
+            let proj = body.get("projectRoot").and_then(|v| v.as_str()).unwrap_or("");
+            let Ok(p) = verify_registered_project(proj) else {
+                let _ = rq.respond(reply_err(403, "未登记的项目"));
+                return;
+            };
+            let res = match path.as_str() {
+                "/api/reviews/preview" => crate::desk_broker::mobile_review::preview_mobile_review(&p.path, &body),
+                "/api/reviews/launch" => crate::desk_broker::mobile_review::launch_mobile_review(sess.app.as_ref(), &p.path, &body),
+                _ => crate::desk_broker::mobile_review::revoke_mobile_review(sess.app.as_ref(), &p.path, &body),
+            };
+            match res {
+                Ok(v) => { let _ = rq.respond(reply_json(200, v)); }
+                Err(e) => { let _ = rq.respond(reply_err(400, &e)); }
             }
         }
         ("POST", "/api/dispatch") => {
@@ -3018,8 +3056,11 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    static TEST_SERVER_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn loopback_pairing_cookie_csrf_and_revocation_end_to_end() {
+        let _server_guard = TEST_SERVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::io::Write;
         use std::net::TcpStream;
 
@@ -3150,6 +3191,408 @@ mod tests {
             stop_server_locked(&mut rt);
         }
         assert_eq!(current_public_url_fast(), None);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn loopback_mobile_review_preview_concurrent_launch_and_revoke_end_to_end() {
+        use std::io::Write;
+        use std::net::TcpStream;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Barrier;
+
+        let _server_guard = TEST_SERVER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("mesa-mw-review-{}", uuid::Uuid::new_v4()));
+        let cfg_dir = tmp.join("cfg");
+        let proj_dir = tmp.join("proj");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::create_dir_all(&proj_dir).unwrap();
+        let _guard = crate::storage::redirect_config_root(&cfg_dir);
+
+        // 1. 准备合成项目文件（含未选中间段与未选文件）并登记到隔离 app.db
+        fs::write(
+            proj_dir.join("manuscript.md"),
+            "approved-one\nprivate-middle\napproved-three",
+        )
+        .unwrap();
+        fs::write(proj_dir.join("unselected.md"), "private-unselected").unwrap();
+        let proj_str = crate::paths::canonicalize_plain(&proj_dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        {
+            let conn = crate::projects::db().unwrap();
+            conn.execute(
+                "INSERT INTO projects(path, name, created_at, last_opened_at, id) VALUES(?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![&proj_str, "合成会审项目", "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z", "proj-mob-rev"],
+            )
+            .unwrap();
+        }
+
+        // 2. 启动本地假 OpenAI 回环服务，记录全部实际收到的模型请求
+        let llm_server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let llm_addr = format!("http://{}", llm_server.server_addr().to_ip().unwrap());
+        let llm_requests: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let llm_count = Arc::new(AtomicUsize::new(0));
+        let llm_stop = Arc::new(AtomicBool::new(false));
+        let (cap_reqs, cap_cnt, cap_stop) = (llm_requests.clone(), llm_count.clone(), llm_stop.clone());
+        let llm_thread = std::thread::spawn(move || {
+            while !cap_stop.load(Ordering::Acquire) {
+                match llm_server.recv_timeout(Duration::from_millis(120)) {
+                    Ok(Some(mut req)) => {
+                        let body: serde_json::Value = serde_json::from_reader(req.as_reader()).unwrap();
+                        cap_reqs.lock().unwrap().push(body);
+                        let n = cap_cnt.fetch_add(1, Ordering::AcqRel) + 1;
+                        let resp_json = format!(
+                            r#"{{"model":"gpt-5-mini","choices":[{{"message":{{"role":"assistant","content":"手机回环意见 #{n}（测试密钥 sk-ant-api03-REDACTED1234567890ABCDEFGHIJ）"}},"finish_reason":"stop"}}]}}"#
+                        );
+                        let resp = tiny_http::Response::from_string(resp_json)
+                            .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap());
+                        let _ = req.respond(resp);
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 3. 在隔离配置库中创建合成连接（1 个无鉴权本地回环连接 + 1 个含明文密钥的连接用于验证脱敏）
+        let store = crate::profiles::ProfileStore::new().unwrap();
+        let local_prof = store
+            .create(
+                serde_json::from_value(serde_json::json!({
+                    "agent": "qwen",
+                    "name": "本地回环连接",
+                    "noAuth": true,
+                    "baseUrl": llm_addr,
+                    "models": ["gpt-5-mini"]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let _secret_prof = store
+            .create(
+                serde_json::from_value(serde_json::json!({
+                    "agent": "claude-code",
+                    "name": "带密钥连接",
+                    "noAuth": false,
+                    "baseUrl": "https://secret-upstream.example.com/v1",
+                    "models": ["claude-sonnet-4-5"],
+                    "apiKey": "sk-ant-api03-SUPERSECRETKEY9876543210ABCDEFGH"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+        // 4. 写入两条待确认的主对话独立会审提议（一条带选段，一条用于空选纯问题验证）
+        crate::main_chat_actions::ingest_proposals_at(
+            Path::new(&proj_str),
+            vec![
+                crate::main_chat_actions::RawMainChatProposal {
+                    proposal_id: "mob-rev-1".into(),
+                    channel_token: "tok".into(),
+                    raw_kind: "collaborate".into(),
+                    project_ref: proj_str.clone(),
+                    target_ref: Some("manuscript.md".into()),
+                    step_number: None,
+                    source_revision: None,
+                    round: Some(1),
+                    title: "核查手稿摘录口径".into(),
+                    proposed_changes: "请两位评审独立核对手稿选段".into(),
+                    payload: Some(serde_json::json!({
+                        "originConversationId": "conv-mobile-1",
+                        "originTurnId": "turn-1",
+                        "materials": [
+                            { "path": "manuscript.md", "range": "L1-L1", "version": "v1" },
+                            { "path": "manuscript.md", "range": "L3-L3", "version": "v1" }
+                        ]
+                    })),
+                    created_at: "2026-12-20T01:00:00Z".into(),
+                },
+                crate::main_chat_actions::RawMainChatProposal {
+                    proposal_id: "mob-rev-2".into(),
+                    channel_token: "tok".into(),
+                    raw_kind: "collaborate".into(),
+                    project_ref: proj_str.clone(),
+                    target_ref: None,
+                    step_number: None,
+                    source_revision: None,
+                    round: Some(2),
+                    title: "纯问题核对".into(),
+                    proposed_changes: "不附带任何文件时只回答这个研究问题".into(),
+                    payload: Some(serde_json::json!({
+                        "originConversationId": "conv-mobile-2",
+                        "originTurnId": "turn-2",
+                        "materials": []
+                    })),
+                    created_at: "2026-12-20T01:05:00Z".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+        // 5. 启动手机工作台回环服务并完成配对
+        let port = {
+            let mut rt = runtime().lock().unwrap_or_else(|e| e.into_inner());
+            stop_server_locked(&mut rt);
+            let p = start_server_locked(&mut rt, None, 0).unwrap();
+            rt.pairing = Some(PairingState {
+                token: "reviewpairtoken999".into(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+            });
+            p
+        };
+        let send_raw = |req: &str| -> (u16, String) {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            let _ = s.read_to_string(&mut resp);
+            let status = resp
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|c| c.parse::<u16>().ok())
+                .unwrap_or(0);
+            let body = resp.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+            (status, body)
+        };
+
+        // 未配对 401
+        let (st_unauth, _) = send_raw("GET /api/reviews?project=x HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert_eq!(st_unauth, 401);
+
+        let pair_body = r#"{"token":"reviewpairtoken999","deviceName":"会审测试手机"}"#;
+        let mut s_pair = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s_pair.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s_pair
+            .write_all(
+                format!(
+                    "POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{pair_body}",
+                    pair_body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut r_pair = String::new();
+        let _ = s_pair.read_to_string(&mut r_pair);
+        assert!(r_pair.starts_with("HTTP/1.1 200"), "pair failed: {r_pair}");
+        let cookie_kv = r_pair
+            .lines()
+            .find(|l| l.to_lowercase().starts_with("set-cookie:"))
+            .unwrap()
+            .split_once(':')
+            .unwrap()
+            .1
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .to_string();
+        let csrf = serde_json::from_str::<serde_json::Value>(r_pair.split_once("\r\n\r\n").unwrap().1)
+            .unwrap()["csrfToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let pct_proj = proj_str
+            .replace('%', "%25")
+            .replace('\\', "%5C")
+            .replace(':', "%3A")
+            .replace('/', "%2F")
+            .replace(' ', "%20");
+
+        let api_post = |path: &str, payload: &serde_json::Value| -> (u16, serde_json::Value) {
+            let body = serde_json::to_string(payload).unwrap();
+            let (st, raw) = send_raw(&format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie_kv}\r\nX-Mesa-CSRF: {csrf}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ));
+            (st, serde_json::from_str(&raw).unwrap_or(serde_json::json!({ "raw": raw })))
+        };
+
+        // 6. GET /api/reviews：返回提议与连接，绝不泄露密钥或上游地址
+        let (st_list, raw_list) = send_raw(&format!(
+            "GET /api/reviews?project={pct_proj} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie_kv}\r\nConnection: close\r\n\r\n"
+        ));
+        assert_eq!(st_list, 200, "list failed: {raw_list}");
+        assert!(!raw_list.contains("SUPERSECRETKEY"), "secret leaked: {raw_list}");
+        assert!(!raw_list.contains("secret-upstream.example.com"), "baseUrl leaked: {raw_list}");
+        let list_json: serde_json::Value = serde_json::from_str(&raw_list).unwrap();
+        assert_eq!(list_json["proposals"].as_array().unwrap().len(), 2);
+
+        // 7. 缺少 CSRF 的 POST /api/reviews/launch 被 403 拦截
+        let (st_nocsrf, _) = send_raw(&format!(
+            "POST /api/reviews/launch HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie_kv}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        ));
+        assert_eq!(st_nocsrf, 403);
+
+        let build_input = |proposal_id: &str, materials: serde_json::Value| {
+            serde_json::json!({
+                "projectRoot": proj_str,
+                "proposalId": proposal_id,
+                "revision": 1,
+                "originConversationId": "conv-mobile-1",
+                "originTurnId": "turn-1",
+                "source": "phone",
+                "question": "请两位评审独立核对手稿选段",
+                "accessScope": "selected_excerpts",
+                "inputVersions": materials,
+                "seats": [
+                    { "slotId": "s1", "role": "reviewer", "alias": "原文核查席", "profileId": local_prof.id, "agentId": "qwen", "model": "gpt-5-mini", "permission": "discuss" },
+                    { "slotId": "s2", "role": "reviewer", "alias": "论证评审席", "profileId": local_prof.id, "agentId": "qwen", "model": "gpt-5-mini", "permission": "discuss" }
+                ],
+                "maxRounds": 1,
+                "maxCalls": 2,
+                "budgetBoundary": { "budgetEnabled": false }
+            })
+        };
+
+        let mats_v1 = serde_json::json!([
+            { "path": "manuscript.md", "range": "L1-L1", "approvedVersion": "v1" },
+            { "path": "manuscript.md", "range": "L3-L3", "approvedVersion": "v1" }
+        ]);
+        let input_v1 = build_input("mca-mob-rev-1", mats_v1.clone());
+
+        // 8. 预览 -> 磁盘改版 -> 用旧摘要发起必须被 approval_changed 拦截且 0 请求
+        let (st_prev, prev_json) = api_post("/api/reviews/preview", &serde_json::json!({ "projectRoot": proj_str, "input": input_v1 }));
+        assert_eq!(st_prev, 200, "preview failed: {prev_json}");
+        let old_digest = prev_json["preview"]["approvalDigest"].as_str().unwrap().to_string();
+        assert_eq!(prev_json["preview"]["materials"].as_array().unwrap().len(), 2);
+
+        fs::write(proj_dir.join("manuscript.md"), "approved-one-mutated\nprivate-middle\napproved-three").unwrap();
+        let (st_stale, stale_json) = api_post(
+            "/api/reviews/launch",
+            &serde_json::json!({ "projectRoot": proj_str, "input": input_v1, "expectedApprovalDigest": old_digest }),
+        );
+        assert_eq!(st_stale, 200);
+        assert_eq!(stale_json["outcome"]["code"], "approval_changed");
+        assert_eq!(llm_count.load(Ordering::Acquire), 0);
+
+        // 9. 恢复原稿并重做预览，桌面端与手机端同刻并发确认同一 (proposalId, revision)：严格只领取 1 次并只发 2 条请求
+        fs::write(proj_dir.join("manuscript.md"), "approved-one\nprivate-middle\napproved-three").unwrap();
+        let (st_prev2, prev2_json) = api_post("/api/reviews/preview", &serde_json::json!({ "projectRoot": proj_str, "input": input_v1 }));
+        assert_eq!(st_prev2, 200);
+        let fresh_digest = prev2_json["preview"]["approvalDigest"].as_str().unwrap().to_string();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let (b_desk, cfg_desk, input_desk, digest_desk) = (
+            barrier.clone(),
+            cfg_dir.clone(),
+            serde_json::from_value::<crate::desk_broker::review_launch_guard::ReviewLaunchApprovalInputDto>(input_v1.clone()).unwrap(),
+            fresh_digest.clone(),
+        );
+        let desk_handle = std::thread::spawn(move || {
+            let _g = crate::storage::redirect_config_root(&cfg_desk);
+            let mut desk_in = input_desk;
+            desk_in.source = "desktop".into();
+            b_desk.wait();
+            crate::desk_broker::auto_collab::dispatch::start_manual_review(None, desk_in, &digest_desk).unwrap()
+        });
+        barrier.wait();
+        let (st_mob_launch, mob_launch_json) = api_post(
+            "/api/reviews/launch",
+            &serde_json::json!({ "projectRoot": proj_str, "input": input_v1, "expectedApprovalDigest": fresh_digest }),
+        );
+        assert_eq!(st_mob_launch, 200, "mobile launch failed: {mob_launch_json}");
+        let desk_outcome = desk_handle.join().unwrap();
+
+        let mob_acquired = mob_launch_json["outcome"]["acquired"].as_bool().unwrap();
+        assert_ne!(mob_acquired, desk_outcome.acquired, "exactly one side must acquire");
+        let mob_op = mob_launch_json["outcome"]["association"]["operationId"].as_str().unwrap().to_string();
+        let mob_rev_id = mob_launch_json["outcome"]["association"]["reviewId"].as_str().unwrap().to_string();
+        let desk_assoc = desk_outcome.association.as_ref().unwrap();
+        assert_eq!(mob_op, desk_assoc.operation_id);
+        assert_eq!(mob_rev_id, desk_assoc.review_id);
+
+        // 等待两席回执落盘
+        for _ in 0..80 {
+            if llm_count.load(Ordering::Acquire) >= 2 {
+                let recs = crate::desk_broker::review::list_independent_reviews_at(&proj_str).unwrap();
+                if recs.iter().any(|r| r.review_id == mob_rev_id && r.ledger.iter().filter(|e| e.status == "submitted").count() == 2) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(llm_count.load(Ordering::Acquire), 2, "strictly 2 round-1 calls across desktop+mobile race");
+        {
+            let reqs = llm_requests.lock().unwrap();
+            assert_eq!(reqs.len(), 2);
+            for body in reqs.iter() {
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                assert!(prompt.contains("approved-one"));
+                assert!(prompt.contains("approved-three"));
+                assert!(!prompt.contains("private-middle"));
+                assert!(!prompt.contains("private-unselected"));
+                assert!(!prompt.contains("unselected.md"));
+                assert!(!prompt.contains(&proj_str));
+                assert!(body["tools"].is_null());
+            }
+        }
+
+        // GET /api/reviews 应已展示两席脱敏回执（原回复含 sk-ant-api03- 必须被脱敏）
+        let (st_after, raw_after) = send_raw(&format!(
+            "GET /api/reviews?project={pct_proj} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie_kv}\r\nConnection: close\r\n\r\n"
+        ));
+        assert_eq!(st_after, 200);
+        assert!(!raw_after.contains("sk-ant-api03-REDACTED"), "reply secret must be redacted");
+        let after_json: serde_json::Value = serde_json::from_str(&raw_after).unwrap();
+        let rec = after_json["reviews"].as_array().unwrap().iter().find(|r| r["reviewId"] == mob_rev_id).unwrap();
+        assert_eq!(rec["operationId"], mob_op);
+        assert_eq!(rec["ledger"].as_array().unwrap().iter().filter(|e| e["status"] == "submitted").count(), 2);
+
+        // 10. 手机撤销该会审后，原提议状态变为 dismissed，后续追问与重发均被阻断
+        let (st_rev, rev_json) = api_post(
+            "/api/reviews/revoke",
+            &serde_json::json!({ "projectRoot": proj_str, "reviewId": mob_rev_id, "revokeAuthorization": true }),
+        );
+        assert_eq!(st_rev, 200, "revoke failed: {rev_json}");
+        assert_eq!(rev_json["ok"], true);
+        let prep_after_revoke = crate::main_chat_actions::prepare_main_chat_action_execution_at(Path::new(&proj_str), "mca-mob-rev-1").unwrap();
+        assert_eq!(prep_after_revoke.status, "dismissed");
+        assert_eq!(prep_after_revoke.card.execution_state, "dismissed");
+        let (st_relaunch, _) = api_post(
+            "/api/reviews/preview",
+            &serde_json::json!({ "projectRoot": proj_str, "input": input_v1 }),
+        );
+        assert_eq!(st_relaunch, 400, "revoked proposal must reject preview/relaunch");
+
+        // 11. 空材料选段（纯问题）从手机预览并发起：再收 2 条请求且不含任何文件内容
+        let input_empty = build_input("mca-mob-rev-2", serde_json::json!([]));
+        let (st_pe, pe_json) = api_post("/api/reviews/preview", &serde_json::json!({ "projectRoot": proj_str, "input": input_empty }));
+        assert_eq!(st_pe, 200, "empty preview failed: {pe_json}");
+        let empty_digest = pe_json["preview"]["approvalDigest"].as_str().unwrap().to_string();
+        let (st_le, le_json) = api_post(
+            "/api/reviews/launch",
+            &serde_json::json!({ "projectRoot": proj_str, "input": input_empty, "expectedApprovalDigest": empty_digest }),
+        );
+        assert_eq!(st_le, 200, "empty launch failed: {le_json}");
+        assert_eq!(le_json["outcome"]["acquired"], true);
+        for _ in 0..80 {
+            if llm_count.load(Ordering::Acquire) >= 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(llm_count.load(Ordering::Acquire), 4);
+        {
+            let reqs = llm_requests.lock().unwrap();
+            for body in &reqs[2..4] {
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                assert!(prompt.contains("请两位评审独立核对手稿选段"));
+                assert!(!prompt.contains("manuscript.md"));
+                assert!(!prompt.contains("approved-one"));
+            }
+        }
+
+        llm_stop.store(true, Ordering::Release);
+        let _ = llm_thread.join();
+        {
+            let mut rt = runtime().lock().unwrap_or_else(|e| e.into_inner());
+            stop_server_locked(&mut rt);
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }

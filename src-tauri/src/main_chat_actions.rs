@@ -920,6 +920,9 @@ pub(crate) fn prepare_main_chat_action_execution_at(root: &Path, card_id: &str) 
         .ok_or_else(|| "未找到对应的受控操作卡（伪造或已清理的卡片无法执行）".to_string())?;
 
     let card = validate_main_chat_proposal_at(root, &raw, &state);
+    if card.execution_state == "dismissed" {
+        return Ok(PrepareActionExecutionDto { status: "dismissed".into(), message: card.executed_result.clone(), card });
+    }
     if card.execution_state == "executed" {
         return Ok(PrepareActionExecutionDto { status: "already_executed".into(), message: card.executed_result.clone(), card });
     }
@@ -996,7 +999,7 @@ pub(crate) fn record_main_chat_action_outcome_at(
     Ok((card, receipt))
 }
 
-fn dismiss_main_chat_action_card_at(root: &Path, card_id: &str, declined_turn_id: Option<&str>) -> Result<(), String> {
+pub(crate) fn dismiss_main_chat_action_card_at(root: &Path, card_id: &str, declined_turn_id: Option<&str>) -> Result<(), String> {
     crate::desk_broker::auto_collab::stop_for_dismissed_proposal(root, card_id.trim(), || {
         let _guard = crate::projects::project_config_lock(root)?;
         let mut state = read_state_file_at(root);

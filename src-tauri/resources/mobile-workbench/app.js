@@ -12,6 +12,9 @@
     currentProject: "",
     tab: "overview", // overview | assistant | files
     overview: null,
+    reviewsData: null,
+    reviewDrafts: {},
+    reviewBusy: {},
     history: [],
     filesMode: "closeout", // closeout | all | diff
     files: [],
@@ -130,7 +133,7 @@
 
   function totalPendingCount(ov) {
     if (!ov) return 0;
-    return (ov.helpItems?.length || 0) + (ov.grantItems?.length || 0);
+    return (ov.helpItems?.length || 0) + (ov.grantItems?.length || 0) + (ov.reviewSummary?.pendingProposals || 0);
   }
 
   let toastTimer = null;
@@ -378,6 +381,104 @@
     }
   }
 
+  async function loadReviews() {
+    if (!state.currentProject) return;
+    try {
+      const data = await apiGet(`/api/reviews?project=${encodeURIComponent(state.currentProject)}`);
+      state.reviewsData = data;
+      const activeIds = new Set((data.proposals || []).map((p) => p.proposalId));
+      for (const k of Object.keys(state.reviewDrafts)) {
+        if (!activeIds.has(k)) delete state.reviewDrafts[k];
+      }
+      if (state.tab === "overview" && !state.sheet && !isUserTyping()) {
+        render();
+      }
+    } catch {
+      // 仅静默跳过旧连接或无权错误
+    }
+  }
+
+  function ensureReviewDraft(proposal) {
+    const pid = proposal.proposalId;
+    if (state.reviewDrafts[pid]) return state.reviewDrafts[pid];
+    const profiles = state.reviewsData?.profiles || [];
+    const pickSeat = (s, idx) => {
+      const matched = profiles.find((p) => p.id === s.profileId) || profiles[idx] || profiles[0] || null;
+      const model =
+        matched && matched.models.includes(s.model)
+          ? s.model
+          : matched?.models?.[0] || "";
+      return {
+        slotId: s.slotId || (idx === 0 ? "s1" : "s2"),
+        alias: s.alias || (idx === 0 ? "原文核查席" : "论证评审席"),
+        profileId: matched ? matched.id : "",
+        agentId: matched ? matched.agent : "",
+        model,
+      };
+    };
+    const rawSeats = Array.isArray(proposal.seats) && proposal.seats.length >= 2
+      ? proposal.seats.slice(0, 2)
+      : [{ slotId: "s1", alias: "原文核查席" }, { slotId: "s2", alias: "论证评审席" }];
+    const draft = {
+      revision: proposal.revision || 1,
+      question: proposal.question || proposal.title || "",
+      materials: (proposal.materials || []).map((m, i) => ({
+        idx: i,
+        path: m.path,
+        range: m.range || "",
+        approvedVersion: m.approvedVersion || "v1",
+        selected: m.selected !== false,
+      })),
+      seats: rawSeats.map(pickSeat),
+      budgetEnabled: false,
+      rawBudgetInput: "",
+      preview: null,
+      approvalDigest: "",
+      error: "",
+    };
+    state.reviewDrafts[pid] = draft;
+    return draft;
+  }
+
+  function buildMobileReviewInput(proposal, draft) {
+    const budgetUsd = draft.budgetEnabled ? Number(draft.rawBudgetInput) : null;
+    return {
+      projectRoot: state.currentProject,
+      proposalId: proposal.proposalId,
+      revision: draft.revision,
+      originConversationId: proposal.originConversationId || "main",
+      originTurnId: proposal.originTurnId || "round-1",
+      source: "phone",
+      question: (draft.question || "").trim(),
+      accessScope: "selected_excerpts",
+      inputVersions: (draft.materials || [])
+        .filter((m) => m.selected)
+        .map((m) => ({
+          path: m.path,
+          range: m.range || null,
+          approvedVersion: m.approvedVersion || "v1",
+        })),
+      seats: (draft.seats || []).map((s) => ({
+        slotId: s.slotId,
+        role: "reviewer",
+        alias: s.alias,
+        profileId: s.profileId || null,
+        agentId: s.agentId || "",
+        model: s.model || "",
+        permission: "discuss",
+      })),
+      maxRounds: 1,
+      maxCalls: 2,
+      budgetBoundary: draft.budgetEnabled
+        ? {
+            budgetEnabled: true,
+            budgetUsd: Number.isFinite(budgetUsd) ? budgetUsd : null,
+            rawBudgetInput: draft.rawBudgetInput,
+          }
+        : { budgetEnabled: false },
+    };
+  }
+
   async function loadHistory() {
     if (!state.currentProject) return;
     try {
@@ -432,7 +533,10 @@
     };
     es.addEventListener("overview", (ev) => {
       try {
+        const prevSum = JSON.stringify(state.overview?.reviewSummary || null);
         state.overview = JSON.parse(ev.data);
+        const nextSum = JSON.stringify(state.overview?.reviewSummary || null);
+        if (prevSum !== nextSum) void loadReviews();
         if (state.tab === "overview" && !state.sheet && !isUserTyping()) {
           state.overviewPendingRender = false;
           render();
@@ -465,6 +569,9 @@
     state.dropProject = path;
     try { localStorage.setItem("mesa.mw.project", path); } catch {}
     state.overview = null;
+    state.reviewsData = null;
+    state.reviewDrafts = {};
+    state.reviewBusy = {};
     state.history = [];
     state.files = [];
     state.diffText = "";
@@ -472,7 +579,7 @@
     state.diffScope = "";
     render();
     connectEvents();
-    await Promise.all([loadOverview(), loadHistory()]);
+    await Promise.all([loadOverview(), loadReviews(), loadHistory()]);
     if (state.tab === "files") await loadFiles();
   }
 
@@ -671,6 +778,122 @@
     return `<li><strong>${mark} ${esc(c.title || "核验项")}</strong>${meta ? `<div class="check-meta">${esc(meta)}</div>` : ""}${c.detail ? `<div class="check-meta">${esc(c.detail)}</div>` : ""}</li>`;
   }
 
+  function renderReviewsSection() {
+    const rd = state.reviewsData;
+    if (!rd) return "";
+    const proposals = rd.proposals || [];
+    const reviews = rd.reviews || [];
+    const profiles = rd.profiles || [];
+    const auth = rd.autoCollab?.authorization || null;
+    if (!proposals.length && !reviews.length && !(auth && !auth.revoked)) return "";
+
+    let html = `<div class="section-label"><span>独立会审</span><span>${proposals.length ? `${proposals.length} 条待确认` : `${reviews.length} 条记录`}</span></div>`;
+
+    for (const prop of proposals) {
+      const pid = prop.proposalId;
+      const draft = ensureReviewDraft(prop);
+      const busy = !!state.reviewBusy[pid];
+      const matsHtml = draft.materials.length
+        ? draft.materials
+            .map(
+              (m, idx) => `<label class="check-row"><input type="checkbox" data-rev-mat="${esc(pid)}" data-rev-mat-idx="${idx}" ${m.selected ? "checked" : ""}> <span>${esc(m.path)}${m.range ? ` (${esc(m.range)})` : ""}</span></label>`,
+            )
+            .join("")
+        : `<div class="check-meta">当前未附带项目文件摘录（将仅发送问题正文）。</div>`;
+      const seatsHtml = draft.seats
+        .map((seat, sIdx) => {
+          const profOpts = profiles.length
+            ? profiles
+                .map((p) => `<option value="${esc(p.id)}" ${p.id === seat.profileId ? "selected" : ""}>${esc(p.name)} (${esc(p.agent)})</option>`)
+                .join("")
+            : `<option value="">暂无可用连接</option>`;
+          const curProf = profiles.find((p) => p.id === seat.profileId);
+          const modelOpts = curProf?.models?.length
+            ? curProf.models
+                .map((m) => `<option value="${esc(m)}" ${m === seat.model ? "selected" : ""}>${esc(m)}</option>`)
+                .join("")
+            : `<option value="">待选择模型</option>`;
+          return `<div class="rev-field">
+            <div class="check-meta">${esc(seat.alias)}</div>
+            <div class="rev-seat-grid">
+              <select class="project-select plain-select" data-rev-seat-prof="${esc(pid)}" data-rev-seat-idx="${sIdx}">${profOpts}</select>
+              <select class="project-select plain-select" data-rev-seat-model="${esc(pid)}" data-rev-seat-idx="${sIdx}">${modelOpts}</select>
+            </div>
+          </div>`;
+        })
+        .join("");
+
+      const previewHtml = draft.preview
+        ? `<div class="rev-preview-box">
+            <div><strong>已核对预览</strong> · 范围：仅所选摘录（${(draft.preview.materials || []).length} 段）</div>
+            ${(draft.preview.connections || [])
+              .map(
+                (c) => `<div class="check-meta">${esc(c.seatId)} · ${esc(c.agentId)} / ${esc(c.model)} · ${c.quotedUsdPerCall != null ? `估算上限 $${Number(c.quotedUsdPerCall).toFixed(4)}` : c.official ? "官方订阅通道" : "价格未知"}</div>`,
+              )
+              .join("")}
+          </div>`
+        : "";
+
+      html += `<div class="card card-warn" data-rev-prop="${esc(pid)}">
+        <div class="help-where"><span class="pill warn"><span class="pill-dot"></span>待确认会审</span><span>${esc(prop.title)}</span></div>
+        <div class="rev-field">
+          <textarea class="textarea" rows="2" data-rev-q="${esc(pid)}" placeholder="会审问题…">${esc(draft.question)}</textarea>
+        </div>
+        <div class="rev-field">${matsHtml}</div>
+        ${seatsHtml}
+        <label class="check-row"><input type="checkbox" data-rev-budget-on="${esc(pid)}" ${draft.budgetEnabled ? "checked" : ""}> 启用本次硬预算上限（USD）</label>
+        ${draft.budgetEnabled ? `<input class="input mt-8" data-rev-budget-usd="${esc(pid)}" value="${esc(draft.rawBudgetInput)}" placeholder="例如 0.50">` : ""}
+        ${previewHtml}
+        ${draft.error ? `<p class="auth-desc err-note">${esc(draft.error)}</p>` : ""}
+        <div class="btn-row mt-10">
+          <button class="btn" data-rev-preview="${esc(pid)}" ${busy ? "disabled" : ""}>核对预览</button>
+          <button class="btn primary" data-rev-launch="${esc(pid)}" ${busy || !draft.approvalDigest ? "disabled" : ""}>确认发起会审</button>
+          <button class="btn danger" data-rev-revoke-prop="${esc(pid)}" ${busy ? "disabled" : ""}>撤销</button>
+        </div>
+      </div>`;
+    }
+
+    if (auth && !auth.revoked) {
+      html += `<div class="card">
+        <div class="help-where"><span class="pill info"><span class="pill-dot"></span>项目授权</span><span>${esc(auth.source || "受限自动协作")}</span></div>
+        <div class="check-meta">已用 ${auth.usedCalls || 0}/${auth.maxCalls || 0} 次 · 花费 $${Number(auth.spentUsd || 0).toFixed(4)}</div>
+        <div class="btn-row mt-8"><button class="btn danger" data-rev-revoke-auth>撤销项目授权</button></div>
+      </div>`;
+    }
+
+    for (const rec of reviews.slice(0, 6)) {
+      const stageLabel = rec.stage === "completed" ? "已完成" : rec.stage === "round1_blind" ? "首轮独立复核" : rec.stage === "synthesizing" ? "汇总中" : rec.stage;
+      const stageCls = rec.stage === "completed" ? "ok" : "info";
+      const seatRows = (rec.ledger || [])
+        .map((e) => {
+          const stText = e.status === "submitted" ? "已回复" : e.status === "pending" ? "等待中" : e.status === "late" ? "迟到" : "缺席";
+          const stCls = e.status === "submitted" ? "ok" : e.status === "pending" ? "info" : "warn";
+          const bodyText = e.status === "submitted" ? (e.opinionText || "").slice(0, 260) : (e.absentReason || "");
+          return `<div class="rev-seat-item">
+            <div class="rev-seat-head"><span>${esc(e.alias)} · ${esc(e.model)}</span><span class="pill ${stCls}">${stText}</span></div>
+            ${bodyText ? `<div class="rev-snippet">${esc(bodyText)}</div>` : ""}
+          </div>`;
+        })
+        .join("");
+      const followupsHtml = Array.isArray(rec.followups) && rec.followups.length
+        ? `<div class="rev-preview-box"><strong>单席追问 (${rec.followups.length})</strong>${rec.followups
+            .slice(-3)
+            .map((f) => `<div class="check-meta">${esc(f.slotId)} [${esc(f.status)}]：${esc((f.reply || f.reason || f.question || "").slice(0, 140))}</div>`)
+            .join("")}</div>`
+        : "";
+      html += `<div class="card">
+        <div class="help-where"><span class="pill ${stageCls}"><span class="pill-dot"></span>${esc(stageLabel)}</span><span>${esc(rec.operationId ? `${rec.operationId} · ${rec.source || "desktop"}` : rec.reviewId)}</span></div>
+        <p class="help-q">${esc(rec.question)}</p>
+        ${seatRows}
+        ${followupsHtml}
+        <div class="btn-row mt-8">
+          <button class="btn danger" data-rev-revoke-rec="${esc(rec.reviewId)}" data-rev-prop-id="${esc(rec.proposalId || "")}">撤销授权 / 停止</button>
+        </div>
+      </div>`;
+    }
+    return html;
+  }
+
   function renderOverviewTab() {
     const ov = state.overview;
     if (!ov) return `<div class="empty-note">正在读取项目状态…</div>`;
@@ -751,6 +974,8 @@
         </div>`;
       }
     }
+
+    html += renderReviewsSection();
 
     if (steps.length > 0) {
       html += `<div class="section-label"><span>流程步骤</span><span>点按看核验与详情</span></div>`;
@@ -1252,6 +1477,84 @@
     }
   }
 
+  appEl.addEventListener("change", (e) => {
+    const el = e.target;
+    if (!el || !el.getAttribute) return;
+    const matPid = el.getAttribute("data-rev-mat");
+    if (matPid && state.reviewDrafts[matPid]) {
+      const d = state.reviewDrafts[matPid];
+      const idx = Number(el.getAttribute("data-rev-mat-idx"));
+      if (d.materials[idx]) d.materials[idx].selected = !!el.checked;
+      d.revision += 1;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+      render();
+      return;
+    }
+    const profPid = el.getAttribute("data-rev-seat-prof");
+    if (profPid && state.reviewDrafts[profPid]) {
+      const d = state.reviewDrafts[profPid];
+      const idx = Number(el.getAttribute("data-rev-seat-idx"));
+      const prof = (state.reviewsData?.profiles || []).find((p) => p.id === el.value);
+      if (d.seats[idx] && prof) {
+        d.seats[idx].profileId = prof.id;
+        d.seats[idx].agentId = prof.agent;
+        d.seats[idx].model = prof.models?.[0] || "";
+      }
+      d.revision += 1;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+      render();
+      return;
+    }
+    const modelPid = el.getAttribute("data-rev-seat-model");
+    if (modelPid && state.reviewDrafts[modelPid]) {
+      const d = state.reviewDrafts[modelPid];
+      const idx = Number(el.getAttribute("data-rev-seat-idx"));
+      if (d.seats[idx]) d.seats[idx].model = el.value;
+      d.revision += 1;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+      render();
+      return;
+    }
+    const budOnPid = el.getAttribute("data-rev-budget-on");
+    if (budOnPid && state.reviewDrafts[budOnPid]) {
+      const d = state.reviewDrafts[budOnPid];
+      d.budgetEnabled = !!el.checked;
+      d.revision += 1;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+      render();
+    }
+  });
+
+  appEl.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el || !el.getAttribute) return;
+    const qPid = el.getAttribute("data-rev-q");
+    if (qPid && state.reviewDrafts[qPid]) {
+      const d = state.reviewDrafts[qPid];
+      d.question = el.value;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+      return;
+    }
+    const budPid = el.getAttribute("data-rev-budget-usd");
+    if (budPid && state.reviewDrafts[budPid]) {
+      const d = state.reviewDrafts[budPid];
+      d.rawBudgetInput = el.value;
+      d.preview = null;
+      d.approvalDigest = "";
+      d.error = "";
+    }
+  });
+
   appEl.addEventListener("focusout", () => {
     if (!state.overviewPendingRender) return;
     setTimeout(() => {
@@ -1379,6 +1682,128 @@
         await apiPost("/api/memory/add", { projectRoot: state.currentProject, text });
         target.textContent = "已记进项目知识";
         showToast("已记进项目知识");
+      } catch (err) {
+        showToast(String(err.message || err));
+        target.disabled = false;
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-rev-preview")) {
+      const pid = target.getAttribute("data-rev-preview");
+      const prop = (state.reviewsData?.proposals || []).find((p) => p.proposalId === pid);
+      if (!prop) return;
+      const draft = ensureReviewDraft(prop);
+      state.reviewBusy[pid] = true;
+      draft.error = "";
+      render();
+      try {
+        const res = await apiPost("/api/reviews/preview", {
+          projectRoot: state.currentProject,
+          input: buildMobileReviewInput(prop, draft),
+        });
+        draft.preview = res.preview || null;
+        draft.approvalDigest = res.preview?.approvalDigest || "";
+        showToast("预览已核对，可确认发起会审");
+      } catch (err) {
+        draft.preview = null;
+        draft.approvalDigest = "";
+        draft.error = String(err.message || err);
+        showToast(draft.error);
+      } finally {
+        state.reviewBusy[pid] = false;
+        render();
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-rev-launch")) {
+      const pid = target.getAttribute("data-rev-launch");
+      const prop = (state.reviewsData?.proposals || []).find((p) => p.proposalId === pid);
+      if (!prop) return;
+      const draft = ensureReviewDraft(prop);
+      if (!draft.approvalDigest) {
+        showToast("请先点击「核对预览」");
+        return;
+      }
+      state.reviewBusy[pid] = true;
+      draft.error = "";
+      render();
+      try {
+        const res = await apiPost("/api/reviews/launch", {
+          projectRoot: state.currentProject,
+          input: buildMobileReviewInput(prop, draft),
+          expectedApprovalDigest: draft.approvalDigest,
+        });
+        const out = res.outcome || {};
+        if (out.blocked) {
+          draft.preview = null;
+          draft.approvalDigest = "";
+          draft.error = out.message || "材料或连接已变化，请重新预览";
+          showToast(draft.error);
+        } else {
+          const opId = out.association?.operationId ? `（${out.association.operationId}）` : "";
+          showToast(`${out.message || "已受理独立会审"}${opId}`);
+          await Promise.all([loadOverview(), loadReviews()]);
+        }
+      } catch (err) {
+        draft.error = String(err.message || err);
+        showToast(draft.error);
+      } finally {
+        state.reviewBusy[pid] = false;
+        render();
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-rev-revoke-prop")) {
+      const pid = target.getAttribute("data-rev-revoke-prop");
+      if (!pid) return;
+      state.reviewBusy[pid] = true;
+      render();
+      try {
+        await apiPost("/api/reviews/revoke", { projectRoot: state.currentProject, proposalId: pid });
+        delete state.reviewDrafts[pid];
+        showToast("已撤销该会审提议");
+        await Promise.all([loadOverview(), loadReviews()]);
+      } catch (err) {
+        showToast(String(err.message || err));
+      } finally {
+        state.reviewBusy[pid] = false;
+        render();
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-rev-revoke-rec")) {
+      const rid = target.getAttribute("data-rev-revoke-rec");
+      const pid = target.getAttribute("data-rev-prop-id") || "";
+      target.disabled = true;
+      try {
+        await apiPost("/api/reviews/revoke", {
+          projectRoot: state.currentProject,
+          reviewId: rid,
+          proposalId: pid || undefined,
+          revokeAuthorization: true,
+        });
+        showToast("已撤销独立会审并停止后续席位");
+        await Promise.all([loadOverview(), loadReviews()]);
+      } catch (err) {
+        showToast(String(err.message || err));
+        target.disabled = false;
+      }
+      return;
+    }
+
+    if (target.hasAttribute("data-rev-revoke-auth")) {
+      target.disabled = true;
+      try {
+        await apiPost("/api/reviews/revoke", {
+          projectRoot: state.currentProject,
+          revokeAuthorization: true,
+        });
+        showToast("已撤销当前项目协作授权");
+        await Promise.all([loadOverview(), loadReviews()]);
       } catch (err) {
         showToast(String(err.message || err));
         target.disabled = false;

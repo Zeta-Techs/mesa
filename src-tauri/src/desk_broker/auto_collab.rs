@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::Read, path::Path, sync::Mutex};
 use tauri::Emitter;
-pub(super) mod dispatch;
+pub(crate) mod dispatch;
 pub(crate) mod followup;
 pub const MODE_MANUAL: &str = "manual";
 pub const MODE_SUGGEST: &str = "suggest";
@@ -519,9 +519,15 @@ fn update_state<T>(
     Ok(result)
 }
 
+pub(in crate::desk_broker) fn emit_updated_opt(app: Option<&tauri::AppHandle>, root: &Path) {
+    if let Some(app) = app {
+        let root = root.to_string_lossy().into_owned();
+        let _ = app.emit(UPDATED_EVENT, root);
+    }
+}
+
 fn emit_updated(app: &tauri::AppHandle, root: &Path) {
-    let root = root.to_string_lossy().into_owned();
-    let _ = app.emit(UPDATED_EVENT, root);
+    emit_updated_opt(Some(app), root);
 }
 
 fn set_mode_at(root: &Path, mode: String) -> Result<ProjectAutoCollabStateDto, String> {
@@ -553,7 +559,7 @@ fn instance() -> &'static str {
     ID.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
 }
 
-fn state_for_display(root: &Path) -> Result<ProjectAutoCollabStateDto, String> {
+pub(in crate::desk_broker) fn state_for_display(root: &Path) -> Result<ProjectAutoCollabStateDto, String> {
     let mut state = read_state(root)?;
     for entry in &mut state.activities {
         if active(entry) && entry.owner_instance != instance() {
@@ -1024,6 +1030,24 @@ pub async fn evaluate_and_record_auto_collab_dispatch(
         .map_err(|e| e.to_string())?
 }
 
+pub(in crate::desk_broker) fn revoke_or_stop_at(
+    app: Option<&tauri::AppHandle>,
+    root: &Path,
+    activity_id: Option<&str>,
+    revoke: bool,
+) -> Result<ProjectAutoCollabStateDto, String> {
+    let (state, cancel) = update_state(root, |state| {
+        if activity_id.is_some_and(|id| !state.activities.iter().any(|a| a.activity_id == id)) {
+            return Err("该协作活动已不存在".into());
+        }
+        let cancel = stop_activities(state, activity_id, revoke);
+        Ok((state.clone(), cancel))
+    })?;
+    cancel_runs(cancel);
+    emit_updated_opt(app, root);
+    Ok(state)
+}
+
 #[tauri::command]
 pub async fn revoke_or_stop_auto_collab_activity(
     app: tauri::AppHandle,
@@ -1033,19 +1057,7 @@ pub async fn revoke_or_stop_auto_collab_activity(
 ) -> Result<ProjectAutoCollabStateDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = resolve_project_root(&project_root)?;
-        let (state, cancel) = update_state(&root, |state| {
-            if activity_id
-                .as_ref()
-                .is_some_and(|id| !state.activities.iter().any(|a| &a.activity_id == id))
-            {
-                return Err("该协作活动已不存在".into());
-            }
-            let cancel = stop_activities(state, activity_id.as_deref(), revoke);
-            Ok((state.clone(), cancel))
-        })?;
-        cancel_runs(cancel);
-        emit_updated(&app, &root);
-        Ok(state)
+        revoke_or_stop_at(Some(&app), &root, activity_id.as_deref(), revoke)
     })
     .await
     .map_err(|e| e.to_string())?

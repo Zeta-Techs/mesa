@@ -1614,6 +1614,7 @@ src-tauri/src/
   review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）
   desk_broker/auto_collab/dispatch.rs # 持锁领取逐席请求，按授权发送选段，结算已发请求并写入独立会审与活动台账。
   desk_broker/auto_collab/followup.rs # 原会话单席追问按材料版本、固定连接和本次报价预览复核。持锁领取后仅投递目标席，回执写回同一会审台账。
+  desk_broker/mobile_review.rs # 手机工作台独立会审查询、预览、受控发起与撤销服务（A04）：强制绑定已登记项目与 `source=phone`/`selected_excerpts`，复用桌面同一预览、`.ccode/local/review-launch.lock` 领取守卫与撤销止损，出站连接与回执严格脱敏。
   unified_delivery.rs        # 跨会话消息统一身份（messageId + 发送方 + 接收方 + 唯一通道 `desk` / `project_mail`）与单通道送达状态机（待放行 / 已送达 / 未送达 + 脱敏原因 / 已撤回）：同协作桌成员只走桌内投递、否则同项目走项目内传话，按 messageId 幂等防双发，送达失败明确标 `undelivered` 且绝不改走另一通道重发，撤回同步联动 `mail-state.json`（T16a）
   peek/coord.rs              # 同项目多对话文件领地登记（`mesa_helper peek claim`，落盘 `.ccode/local/peer-claims.json`）与跨工作树/同目录文件撞车快照（`project_peer_coord_snapshot`，单对话零 Git 子进程直返）
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一收敛协作桌 `desk`、同项目留话 `tell` 与项目群委派单 `rework` 的含密钥硬拒收、长度/嵌套层数护栏、十家 CLI 硬/软只读能力表、派发基线增量 Git 统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本统一建档与收尾
@@ -2491,7 +2492,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # Desktop CLI 打开该树 / gh --web 开 PR（CodingOpDto；不走科研工作区库）；overview 按树/分支并行 git
   fan_out.rs                 # 一步按数据分几路（2026-11-03 四期）：items_at 从项目内 JSON 按 filter 挑条目（全局序号）、shard 均匀切（不到两路一路、封顶 max）、
                              # fan_out_plan（开工弹层预览 / 开工切片，顺手把 .ccode/fanout/ 写进 info/exclude）、fan_out_done（数各路做完标记）
-  mobile_workbench.rs        # 手机工作台本地加密 PWA 服务（2026-11-24，资源内嵌 resources/mobile-workbench/ + 真 PNG 主屏图标）：物理隔离于 phone_drop，仅绑 127.0.0.1；支持 Cloudflare Quick Tunnel（首次自动下载官方 cloudflared 到配置 bin/、http2 协议托管、断线监听与退出清理）、Tailscale CLI 探查（含 iOS/Android 手机在线节点统计）与专属端口 serve 开关（默认 8443，永不 reset，退出清理、重启自动恢复）及自定义 HTTPS 隧道；
+  mobile_workbench.rs        # 手机工作台本地加密 PWA 服务（2026-11-24，资源内嵌 resources/mobile-workbench/ + 真 PNG 主屏图标）：物理隔离于 phone_drop，仅绑 127.0.0.1；支持 Cloudflare Quick Tunnel（首次自动下载官方 cloudflared 到配置 bin/、http2 协议托管、断线监听与退出清理）、Tailscale CLI 探查（含 iOS/Android 手机在线节点统计）与专属端口 serve 开关（默认 8443，永不 reset，退出清理、重启自动恢复）及自定义 HTTPS 隧道；内置 `/api/reviews`、`/api/reviews/preview`、`/api/reviews/launch`、`/api/reviews/revoke` 路由接入桌面同源独立会审预览、原子领取与撤销；
                              #   0600 mobile-workbench.json 仅存设备令牌 SHA-256（≤8 台）、5 分钟一次性配对码换 HttpOnly Cookie、POST 强验 X-Mesa-CSRF 与 Origin、无内联严格 CSP（放行同源 Blob PDF 预览）；
                              #   直连 Rust 真源提供项目列表 / 概览与 SSE / 步骤详情 / 人工请求与定时任务授权审批 / 流式项目助手问答 / 项目知识保存 / 只读文件与主仓+活跃工作副本脱敏 Git Diff / 跨网按课题传资料（复用 phone-inbox/），仅派活经桌面事件桥；另分发 `/guest` 与 `/api/guest/*` 给 guest_share.rs；
                              #   命令 mobile_workbench_status / _public_url（供飞书卡片零阻塞附「在手机工作台打开」直跳链接） / _set_config / _cloudflare_tunnel / _tailscale_serve / _pair_start / _pair_cancel / _remove_device / _bridge_reply
