@@ -89,7 +89,7 @@ export async function prepareGoalRun(
       workDir: run.isolationPath,
     }).catch((err) => {
       const msg = String(err);
-      if (!msg.includes("桩未覆盖的命令") && !msg.includes("unexpected command")) {
+      if (!/桩未覆盖的命令|unexpected\s+(?:command|ipc)/i.test(msg)) {
         throw err;
       }
     });

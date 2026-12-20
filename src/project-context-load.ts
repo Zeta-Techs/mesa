@@ -311,7 +311,7 @@ export async function loadProjectContextPackDetailed(
     pinnedSkillsBlock = typeof pinned === "string" ? pinned.trim() : "";
   } catch (error) {
     const msg = String(error);
-    if (!msg.includes("桩未覆盖的命令") && !msg.includes("unexpected command")) {
+    if (!/桩未覆盖的命令|unexpected\s+(?:command|ipc)/i.test(msg)) {
       if (isGoal) throw error;
       const warn = `项目固定技能快照校验失败，禁止回退同名全局技能，请到技能页重新核对版本：${msg}`;
       pinnedWarning = pinnedWarning ? `${pinnedWarning}；${warn}` : warn;
