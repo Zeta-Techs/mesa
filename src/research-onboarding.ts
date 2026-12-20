@@ -3,6 +3,7 @@ import { IS_WINDOWS } from "./hotkeys";
 import { pathKey } from "./path-utils";
 import { isTemplateAlreadyApplied } from "./pipeline-append";
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "./pipeline-presets";
+import { planReviewEntry, type ReviewEntryInventory } from "./review-entry-routing";
 import { buildPostApplyInvitation } from "./setting-choices";
 import type { ProjectConfigDto, ProjectDto, ProjectStepDto } from "./types";
 
@@ -37,7 +38,26 @@ export function saveOnboarding(project: ProjectDto, firstStep: ProjectStepDto | 
   }
 }
 
-export async function restoreOnboarding(project: ProjectDto, config: ProjectConfigDto) {
+export function hasEstablishedReviewProgress(
+  inventory: ReviewEntryInventory | null | undefined,
+): { hasProgress: boolean; pastInitialStep: boolean } {
+  if (!inventory) return { hasProgress: false, pastInitialStep: false };
+  const plan = planReviewEntry({ ...inventory, intent: "write-review" });
+  const hasAccepted = (inventory.acceptedFiles?.length ?? 0) > 0;
+  const hasProgress = plan.kind === "resume-evidence" || hasAccepted || inventory.activeTasks.length > 0;
+  const pastInitialStep =
+    hasAccepted ||
+    plan.stage === "outline" ||
+    plan.stage === "draft" ||
+    plan.stage === "final";
+  return { hasProgress, pastInitialStep };
+}
+
+export async function restoreOnboarding(
+  project: ProjectDto,
+  config: ProjectConfigDto,
+  options?: { inventory?: ReviewEntryInventory | null; probeFailed?: boolean },
+) {
   let saved: SavedOnboarding | null = null;
   try {
     saved = JSON.parse(localStorage.getItem(onboardingKey(project)) ?? "null");
@@ -46,6 +66,18 @@ export async function restoreOnboarding(project: ProjectDto, config: ProjectConf
   }
   const steps = config.steps ?? [];
   const reviewTemplate = PIPELINE_TEMPLATES.find((template) => template.id === "review");
+  const { hasProgress, pastInitialStep } = hasEstablishedReviewProgress(options?.inventory);
+
+  // B05：磁盘已有真实研究进展（活跃工作区、阶段产物或已采纳定稿）时，绝不因缺少本机缓存退回首步检索范围引导。
+  if (pastInitialStep || (!saved && hasProgress)) {
+    if (steps[0]) {
+      saveOnboarding(project, steps[0], saved?.templateName || reviewTemplate?.name || "综述流程", "done");
+    }
+    return null;
+  }
+  if (!saved && options?.probeFailed) {
+    return null;
+  }
   if (!saved && config.litSource === "zotero" && reviewTemplate && steps.length && isTemplateAlreadyApplied(steps, pipelineStepsForTemplate(reviewTemplate))) {
     saved = { workspaceName: steps[0].workspaceName, stepName: steps[0].name, templateName: reviewTemplate.name, phase: "zotero" };
   }

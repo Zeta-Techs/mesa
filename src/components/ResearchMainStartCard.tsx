@@ -218,21 +218,23 @@ export default function ResearchMainStartCard({
         if (savedLit && savedLit !== "search") {
           setChosenLitSource((prev) => prev || savedLit);
         }
-        const onboarding = await restoreOnboarding(hit, read.config);
+        let probedInventory: Awaited<ReturnType<typeof readReviewEntryProject>> | null = null;
+        let probeErr: string | null = null;
+        try {
+          probedInventory = await readReviewEntryProject(hit.path, IS_WINDOWS, read.config);
+        } catch (reason) {
+          probeErr = `读取综述材料失败：${String(reason)}`;
+        }
+        if (loadSeqRef.current !== seq) return;
+        setReviewEntry(probedInventory ? { path: hit.path, inventory: probedInventory } : null);
+        setReviewProbeError(probeErr);
+        const onboarding = await restoreOnboarding(hit, read.config, { inventory: probedInventory, probeFailed: Boolean(probeErr) });
         if (loadSeqRef.current !== seq) return;
         if (onboarding) {
           if (onboarding.importStage) setImportStage(onboarding.importStage);
           setInvitation(onboarding.invitation);
         }
         setCheckDone(true);
-        void readReviewEntryProject(hit.path, IS_WINDOWS, read.config).then((inventory) => {
-          if (loadSeqRef.current === seq) setReviewEntry({ path: hit.path, inventory });
-        }).catch((reason) => {
-          if (loadSeqRef.current === seq) {
-            setReviewEntry(null);
-            setReviewProbeError(`读取综述材料失败：${String(reason)}`);
-          }
-        });
       } catch {
         if (loadSeqRef.current !== seq) return;
         setEligibleProject(null);
@@ -262,10 +264,8 @@ export default function ResearchMainStartCard({
   const reviewTasks = inventory ? [...inventory.activeTasks, ...inventory.otherTasks].filter((task) => task.stage) : [];
   const selectedTask = reviewTasks.find((task) => task.id === reviewTaskId);
   const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
-  const showCard =
-    Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) &&
-    !finished &&
-    (Boolean(importStage) || Boolean(invitation) || (!resumeOnly && (hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
+  const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && !finished &&
+    (Boolean(importStage) || Boolean(invitation) || Boolean(reviewProbeError) || (!resumeOnly && (hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
 
   useEffect(() => {
     onActiveChange?.(showCard || isPendingMainCheck);
@@ -312,9 +312,11 @@ export default function ResearchMainStartCard({
   });
 
   if (!showCard || !eligibleProject) return null;
-  const reviewStart = plannedReview && (
+  const reviewStart = (plannedReview || reviewProbeError) && (
     <ReviewEntryStart plan={plannedReview} root={eligibleProject.path} onSeed={onSeedInsert}
-      reviewTasks={reviewTasks} selectedTaskId={reviewTaskId} onSelectTask={setReviewTaskId} />
+      reviewTasks={reviewTasks} selectedTaskId={reviewTaskId} onSelectTask={setReviewTaskId}
+      probeError={reviewProbeError}
+      onRetryProbe={() => { setReviewProbeError(null); setReviewProbe((n) => n + 1); }} />
   );
 
   function openTemplateSettings(templateId: string) {
@@ -658,6 +660,7 @@ export default function ResearchMainStartCard({
                   type="button"
                   disabled={discussBusy}
                   onClick={() => {
+                    if (invitation) saveOnboarding(eligibleProject, invitation.firstStep, invitation.templateName, "done");
                     setPreviewOpen(false);
                     setImportStage(null);
                     setImportCompleted(false);
@@ -713,7 +716,7 @@ export default function ResearchMainStartCard({
   }
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
-  if (hasExistingSteps && !selectedTpl) return <div className="mx-auto w-full max-w-[40rem]">{reviewStart}</div>;
+  if ((hasExistingSteps || resumeOnly) && !selectedTpl) return <div className="mx-auto w-full max-w-[40rem]">{reviewStart}</div>;
   if (selectedTpl) {
     const activeSteps = pipelineStepsForTemplate(
       selectedTpl,
@@ -768,10 +771,6 @@ export default function ResearchMainStartCard({
           拿不准的选项可以留空（保持待定），后续讨论或项目设置里随时可补。
         </p>
         {selectedTpl.id === "review" && reviewStart}
-        {selectedTpl.id === "review" && reviewProbeError && <NoticeBar tone="warn">
-          {reviewProbeError}
-          <button className={quietActionClass} type="button" aria-label="重试读取综述材料" onClick={() => { setReviewProbeError(null); setReviewProbe((n) => n + 1); }}>重试读取综述材料</button>
-        </NoticeBar>}
         {selectedTpl.id === "review" && <details className="mt-1 text-xs text-l3" open>
           <summary className="cursor-pointer">预览新增步骤与影响</summary>
           <p>确认后追加步骤及设定，保留现有文件。</p>

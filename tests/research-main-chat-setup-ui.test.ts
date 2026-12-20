@@ -1024,3 +1024,103 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
     f0Concurrent.cleanup();
   }
 });
+
+test("B05/B06 缺本机引导记录时已有定稿优先进入定稿复核；材料探测失败显示错误与重试并可恢复", async () => {
+  const f1 = createF1ReviewFixture();
+  const baseStub = f1.createTauriInvokeStub();
+  let failListDir = false;
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "read_project_config") {
+      const res = (await baseStub.invoke(cmd, args)) as ProjectConfigReadDto;
+      return {
+        ...res,
+        config: { ...res.config, litSource: "zotero" },
+      };
+    }
+    if (cmd === "list_dir") {
+      if (failListDir) throw new Error("I/O 暂时不可用");
+      const p = String(args.path ?? "");
+      if (p.endsWith("manuscript")) {
+        return [{ path: `${p}/review-final.md`, name: "review-final.md", isDir: false }];
+      }
+      return [{ path: `${p}/manuscript`, name: "manuscript", isDir: true }];
+    }
+    if (cmd === "existing_files") {
+      const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
+      if (paths.includes(".ccode/local/zotero-imports.json")) {
+        return [{ path: ".ccode/local/zotero-imports.json" }];
+      }
+      if (paths.includes("manuscript/review-final.md")) {
+        return [{ path: "manuscript/review-final.md" }];
+      }
+      return [];
+    }
+    if (cmd === "read_acceptance_log") {
+      return [{ id: "acc-1", paths: ["manuscript/review-final.md"], createdAt: "2026-12-20T00:00:00Z" }];
+    }
+    if (cmd === "task_list" || cmd === "run_list" || cmd === "list_workspaces") {
+      return [];
+    }
+    return baseStub.invoke(cmd, args);
+  });
+  try {
+    // B05：清空本机 localStorage（新设备/恢复备份），已有定稿不得退回检索范围讨论，而应继续定稿与交付复核
+    ui.w.localStorage.clear();
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(
+          ui.ChatSurface,
+          makeChatSurfaceProps({
+            cwd: f1.projectRoot,
+            tabId: "tab-b05",
+            reuseKey: f1.mainRun.reuseKey,
+          }),
+        ),
+      );
+    });
+    await ui.flush(6);
+    assert.doesNotMatch(ui.host.textContent ?? "", /要先讨论检索范围和筛选标准吗/);
+    assert.ok(
+      ui.host.querySelector('button[aria-label="继续定稿与交付复核"]'),
+      "已有定稿项目在缺少本机引导记录时应直接进入「继续定稿与交付复核」",
+    );
+
+    // B06：材料探测瞬态失败时不得隐藏整卡，必须显示非阻断告警与重试入口，点击重试后恢复
+    failListDir = true;
+    ui.w.localStorage.clear();
+    await ui.act(async () => {
+      ui.root.render(
+        ui.createElement(
+          ui.ChatSurface,
+          makeChatSurfaceProps({
+            key: "b06-probe-fail",
+            cwd: f1.projectRoot,
+            tabId: "tab-b06",
+            reuseKey: f1.mainRun.reuseKey,
+          }),
+        ),
+      );
+    });
+    await ui.flush(6);
+    assert.ok(
+      ui.host.querySelector("[data-review-probe-error='1']"),
+      "材料探测失败时必须展示错误提示，不能 return null 隐藏",
+    );
+    const retryBtn = ui.host.querySelector<HTMLButtonElement>('button[aria-label="重试读取综述材料"]');
+    assert.ok(retryBtn, "材料探测失败时必须显示重试入口");
+    assert.equal(
+      ui.host.querySelector("[data-research-main-starter]"),
+      null,
+      "探测失败不得退回模板向导",
+    );
+
+    failListDir = false;
+    await ui.act(async () => retryBtn.click());
+    await ui.flush(6);
+    assert.equal(ui.host.querySelector("[data-review-probe-error='1']"), null);
+    assert.ok(ui.host.querySelector('button[aria-label="继续定稿与交付复核"]'));
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
