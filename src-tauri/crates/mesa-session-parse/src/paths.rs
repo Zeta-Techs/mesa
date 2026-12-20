@@ -105,6 +105,15 @@ pub fn same_path_canonical(a: &str, b: &str) -> bool {
     same_path(a, b) || canonical_path_key(a) == canonical_path_key(b)
 }
 
+/// 兼顾目录别名（如 macOS `/var` ↔ `/private/var`、Windows 8.3 短名与 `\\?\`）的包含判定：
+/// 对实际存在的路径先展开为规范真实路径再按分量比对，既允许同一目录的不同合法别名，
+/// 又确保指向 `root` 之外的符号链接或兄弟前缀目录仍被拒绝。
+pub fn path_within_canonical(child: &str, root: &str) -> bool {
+    let child_key = canonical_path_key(child);
+    let root_key = canonical_path_key(root);
+    child_key == root_key || child_key.starts_with(&format!("{root_key}/"))
+}
+
 /// Windows 文件名非法字符（macOS/Linux 上除 `/` 与 NUL 外都合法）
 const FS_ILLEGAL: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
@@ -263,6 +272,37 @@ mod tests {
         assert!(!path_within(sibling, root), "共享字符串前缀但不是子目录");
         // 跨方言同样成立
         assert!(path_within(&format!(r"\\?\{sub}"), root) || !cfg!(windows));
+    }
+
+    #[test]
+    fn path_within_canonical_matches_aliases_and_rejects_outside_siblings() {
+        let base = std::env::temp_dir().join(format!("mesa-path-alias-{}", std::process::id()));
+        let proj = base.join("LongProjectDirectoryName");
+        let sub = proj.join("notes").join("item.md");
+        let sibling = base.join("LongProjectDirectoryName2");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(sub.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(&sub, "ok").unwrap();
+        let proj_canon = canonicalize_plain(&proj).unwrap();
+        assert!(path_within_canonical(
+            &sub.to_string_lossy(),
+            &proj_canon.to_string_lossy()
+        ));
+        assert!(path_within_canonical(
+            &canonicalize_plain(&sub).unwrap().to_string_lossy(),
+            &proj.to_string_lossy()
+        ));
+        assert!(!path_within_canonical(
+            &sibling.to_string_lossy(),
+            &proj_canon.to_string_lossy()
+        ));
+        #[cfg(windows)]
+        {
+            let verbatim = format!(r"\\?\{}", proj_canon.to_string_lossy());
+            assert!(path_within_canonical(&sub.to_string_lossy(), &verbatim));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // ===== 文件名可落盘性（全平台同一套规则） =====

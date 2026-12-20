@@ -506,10 +506,15 @@ fn mesa_item(id: &str, kind: &str, status: &str, title: String, file: Option<Str
     }
 }
 
+fn receipt_project_dir(receipt_base: &Path, project_root: &Path) -> PathBuf {
+    let proj_key = sha256_hex(
+        crate::paths::canonical_path_key(&project_root.to_string_lossy()).as_bytes(),
+    );
+    receipt_base.join(&proj_key[..16])
+}
+
 fn receipt_file_path(receipt_base: &Path, project_root: &Path, candidate_id: &str) -> PathBuf {
-    let proj_key = sha256_hex(crate::paths::path_key(&project_root.to_string_lossy()).as_bytes());
-    let short_proj = &proj_key[..16];
-    receipt_base.join(short_proj).join(format!("{candidate_id}.json"))
+    receipt_project_dir(receipt_base, project_root).join(format!("{candidate_id}.json"))
 }
 
 pub(crate) fn default_receipt_base() -> Result<PathBuf, String> {
@@ -519,7 +524,10 @@ pub(crate) fn default_receipt_base() -> Result<PathBuf, String> {
 
 /// 在 Mesa 内部独立重跑内置核验器并落盘权威收据（绝不信任工作区 `.ccode/checks/*.jsonl`）
 fn baseline_sci_text(project: &Path, candidate: &Path, rel: &str) -> Option<String> {
-    if crate::paths::same_path(&project.to_string_lossy(), &candidate.to_string_lossy()) {
+    if crate::paths::same_path_canonical(
+        &project.to_string_lossy(),
+        &candidate.to_string_lossy(),
+    ) {
         run_git_capture(candidate, &["show", &format!("HEAD:{rel}")], None)
     } else {
         fs::read_to_string(project.join(rel)).ok()
@@ -628,7 +636,7 @@ fn verify_candidate_with_checkpoint(
             {
                 sci_diffs.push(diff);
             }
-            let turn_origin = if crate::paths::same_path(
+            let turn_origin = if crate::paths::same_path_canonical(
                 &project_root.to_string_lossy(),
                 &candidate_dir.to_string_lossy(),
             ) {
@@ -681,7 +689,7 @@ fn verify_candidate_with_checkpoint(
             Some(u.path.clone()),
             u.size_bytes.map(|b| format!("文件大小 {b} 字节，超出离线扫描上限，未纳入哈希与核验覆盖")),
         ));
-        let uncovered_origin = if crate::paths::same_path(
+        let uncovered_origin = if crate::paths::same_path_canonical(
             &project_root.to_string_lossy(),
             &candidate_dir.to_string_lossy(),
         ) {
@@ -967,8 +975,7 @@ pub(crate) fn list_receipts_for_project_in_base(
     receipt_base: &Path,
     project_root: &Path,
 ) -> Vec<CandidateReceipt> {
-    let proj_key = sha256_hex(crate::paths::path_key(&project_root.to_string_lossy()).as_bytes());
-    let dir = receipt_base.join(&proj_key[..16]);
+    let dir = receipt_project_dir(receipt_base, project_root);
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -1294,6 +1301,68 @@ mod tests {
         assert!(err.contains(CANDIDATE_STALE_CODE), "Git 工作树改动后旧收据必须立即失效：{err}");
 
         let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+
+    #[test]
+    fn a18_receipt_lookup_matches_parent_directory_alias_and_isolates_other_projects() {
+        let base = temp_dir("a18-alias-base");
+        let real_parent = base.join("real-parent");
+        let alias_parent = base.join("alias-parent");
+        let proj_real = real_parent.join("study");
+        let other_proj = real_parent.join("study-other");
+        let receipts = temp_dir("a18-alias-receipts");
+        fs::create_dir_all(&proj_real).unwrap();
+        fs::create_dir_all(&other_proj).unwrap();
+        fs::write(proj_real.join("references.bib"), "@article{A2025,\n  title={T}\n}\n").unwrap();
+        fs::write(proj_real.join("draft.md"), "Valid claim [@A2025].\n").unwrap();
+        fs::write(other_proj.join("draft.md"), "Other project.\n").unwrap();
+
+        #[cfg(windows)]
+        let linked = crate::process::background_command("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &alias_parent.to_string_lossy(),
+                &real_parent.to_string_lossy(),
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&real_parent, &alias_parent).is_ok();
+        assert!(linked, "应能建立父目录别名用于复现 /var 或短路径场景");
+
+        let proj_alias = alias_parent.join("study");
+        let policy = CandidateScanPolicy::default();
+        let receipt = verify_candidate_in_base(&receipts, &proj_alias, &proj_alias, None, &[], &policy).unwrap();
+
+        // 通过规范真实路径读取同一候选收据必须命中，跨项目目录仍必须隔离拦截
+        assert!(
+            assert_candidate_receipt_fresh(
+                &receipts,
+                &proj_real,
+                &proj_real,
+                None,
+                &[],
+                &receipt.candidate_id,
+                None,
+                &policy,
+            )
+            .is_ok(),
+            "同一目录的不同合法别名必须命中同一候选收据"
+        );
+        assert_eq!(list_receipts_for_project_in_base(&receipts, &proj_real).len(), 1);
+        assert!(
+            list_receipts_for_project_in_base(&receipts, &other_proj).is_empty(),
+            "其他项目不得看到该项目的候选收据"
+        );
+
+        #[cfg(windows)]
+        let _ = fs::remove_dir(&alias_parent);
+        #[cfg(unix)]
+        let _ = fs::remove_file(&alias_parent);
+        let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&receipts);
     }
 }

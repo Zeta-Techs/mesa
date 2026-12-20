@@ -221,10 +221,12 @@ fn collect_handoff_entries_at(
     root: &Path,
     source_session: Option<&RelaySource>,
 ) -> Result<(Vec<HandoffEntryInternal>, Vec<Round>), String> {
-    let root_str = crate::paths::strip_verbatim(root.to_path_buf()).to_string_lossy().into_owned();
+    let root_canon = crate::paths::canonicalize_plain(root)
+        .unwrap_or_else(|_| crate::paths::strip_verbatim(root.to_path_buf()));
+    let root_str = root_canon.to_string_lossy().into_owned();
     if let Some(src) = source_session {
         let src_cwd = sessions::expand_tilde(src.cwd.trim());
-        if !src_cwd.is_empty() && !crate::paths::path_within(&src_cwd, &root_str) {
+        if !src_cwd.is_empty() && !crate::paths::path_within_canonical(&src_cwd, &root_str) {
             return Err("源会话工作目录不在目标项目范围内，拒绝跨项目生成交接".into());
         }
     }

@@ -1137,7 +1137,7 @@ pub(crate) fn read_workspace_task_md_at(
         let root_str = root_c.to_string_lossy();
         if !allowed
             .iter()
-            .any(|registered| crate::paths::same_path(registered, &root_str))
+            .any(|registered| crate::paths::same_path_canonical(registered, &root_str))
         {
             return Err("目标目录不在已登记的工作树列表中，拒绝读取工作树外路径".into());
         }

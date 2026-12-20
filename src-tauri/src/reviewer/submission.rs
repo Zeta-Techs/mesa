@@ -1,6 +1,6 @@
 //! 综述投稿前的同版审阅、作者裁决和当前磁盘交付核验。
 
-use crate::paths::{canonicalize_plain, path_within_path, same_path};
+use crate::paths::{canonicalize_plain, path_within_path, same_path_canonical};
 use crate::sessions::{expand_tilde, now_iso, redact_sensitive_text};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -235,7 +235,7 @@ impl SubmissionScope {
             .map_err(|_| "项目目录不可用")?;
         let project = crate::projects::list_projects_in(&db)?
             .into_iter()
-            .find(|project| same_path(&project.path, &project_root.to_string_lossy()))
+            .find(|project| same_path_canonical(&project.path, &project_root.to_string_lossy()))
             .ok_or("投稿核对仅适用于已登记项目")?;
         let config = crate::projects::read_config_at(&project_root).config;
         let step = config
@@ -250,8 +250,8 @@ impl SubmissionScope {
         let repo = crate::workspaces::live_repo_in(Some(&db), &workspace);
         if workspace.name != step.workspace_name
             || workspace.status != "active"
-            || !same_path(&repo.to_string_lossy(), &project_root.to_string_lossy())
-            || !same_path(&workspace.worktree_path, &input.worktree_path)
+            || !same_path_canonical(&repo.to_string_lossy(), &project_root.to_string_lossy())
+            || !same_path_canonical(&workspace.worktree_path, &input.worktree_path)
         {
             return Err("审阅目标与当前登记工作区不一致".into());
         }
@@ -286,9 +286,11 @@ impl SubmissionScope {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(format!("无法核对 {relative}：{error}")),
             Ok(meta) if meta.is_file() => {
+                let source_canon = canonicalize_plain(&self.source)
+                    .unwrap_or_else(|_| self.source.clone());
                 let canonical =
                     canonicalize_plain(&path).map_err(|_| format!("无法核对 {relative}"))?;
-                if path_within_path(&canonical, &self.source) {
+                if path_within_path(&canonical, &source_canon) {
                     Ok(Some(canonical))
                 } else {
                     Err(format!("材料超出审阅目录：{relative}"))
@@ -313,7 +315,8 @@ impl SubmissionScope {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             _ => return Err(format!("无法核对普通文件：{relative}")),
         };
-        if !path_within_path(&path, root) {
+        let root_canon = canonicalize_plain(root).unwrap_or_else(|_| root.to_path_buf());
+        if !path_within_path(&path, &root_canon) {
             return Err(format!("材料超出审阅目录：{relative}"));
         }
         let mut bytes = Vec::new();
@@ -555,8 +558,9 @@ fn bibliography_sources(included: &str, notes: &str, project: &Path) -> BTreeMap
         {
             continue;
         }
+        let project_canon = canonicalize_plain(project).unwrap_or_else(|_| project.to_path_buf());
         if let Ok(path) = canonicalize_plain(&project.join(&relative)) {
-            if path.is_file() && path_within_path(&path, project) {
+            if path.is_file() && path_within_path(&path, &project_canon) {
                 if eligible.insert(key.to_owned(), path).is_some() {
                     duplicates.insert(key.to_owned());
                 }

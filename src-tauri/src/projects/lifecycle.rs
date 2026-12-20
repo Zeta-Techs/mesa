@@ -150,7 +150,7 @@ fn count_child_workspaces(conn: &Connection, canonical_repo: &str) -> usize {
         return 0;
     };
     rows.flatten()
-        .filter(|rp| crate::paths::same_path(rp, canonical_repo))
+        .filter(|rp| crate::paths::same_path_canonical(rp, canonical_repo))
         .count()
 }
 
@@ -240,7 +240,7 @@ pub(crate) fn inspect_project_dir_in(conn: &Connection, path: &Path) -> ProjectD
     let registered = list_projects_in(conn).unwrap_or_default();
     let matched_registered = registered
         .iter()
-        .find(|p| crate::paths::same_path(&p.path, &canonical_path))
+        .find(|p| crate::paths::same_path_canonical(&p.path, &canonical_path))
         .cloned();
 
     let cfg_path = config_path(path);
@@ -262,7 +262,7 @@ pub(crate) fn inspect_project_dir_in(conn: &Connection, path: &Path) -> ProjectD
                 .into_iter()
                 .find(|p| {
                     p.id == pid
-                        && !crate::paths::same_path(&p.path, &canonical_path)
+                        && !crate::paths::same_path_canonical(&p.path, &canonical_path)
                         && Path::new(&p.path).try_exists().unwrap_or(false)
                 })
         })
@@ -424,7 +424,7 @@ pub(crate) fn register_with_policy_at(
             .map_err(|e| format!("查询已注册项目失败: {e}"))?;
         let found = rows
             .flatten()
-            .find(|(p, _, _)| crate::paths::same_path(p, &key));
+            .find(|(p, _, _)| crate::paths::same_path_canonical(p, &key));
         found
     };
 
@@ -477,7 +477,7 @@ pub(crate) fn register_with_policy_at(
             )
             .ok();
         if let Some(old) = moved.as_deref() {
-            let old_still_exists = !crate::paths::same_path(old, &key)
+            let old_still_exists = !crate::paths::same_path_canonical(old, &key)
                 && Path::new(old)
                     .try_exists()
                     .map_err(|e| format!("无法确认原项目位置：{e}"))?;
@@ -566,16 +566,16 @@ pub(crate) fn relocate_project_in(
 
     let (stored_old_path, _stored_name, stored_id) = rows
         .iter()
-        .find(|(p, _, _)| p == old_trimmed || crate::paths::same_path(p, old_trimmed))
+        .find(|(p, _, _)| p == old_trimmed || crate::paths::same_path_canonical(p, old_trimmed))
         .cloned()
         .ok_or_else(|| "找不到要重新定位的原项目记录".to_string())?;
 
-    if crate::paths::same_path(&stored_old_path, &new_key) && stored_old_path == new_key {
+    if crate::paths::same_path_canonical(&stored_old_path, &new_key) && stored_old_path == new_key {
         return load_registered_dto(conn, &stored_old_path);
     }
 
     if rows.iter().any(|(p, _, _)| {
-        p != &stored_old_path && (p == &new_key || crate::paths::same_path(p, &new_key))
+        p != &stored_old_path && (p == &new_key || crate::paths::same_path_canonical(p, &new_key))
     }) {
         return Err("所选新位置已经登记为另一个项目，不能合并覆盖原项目记录".into());
     }
@@ -647,7 +647,7 @@ pub(crate) fn cleanup_empty_new_project_dir_in(
     let registered = list_projects_in(conn).unwrap_or_default();
     if registered
         .iter()
-        .any(|p| crate::paths::same_path(&p.path, &key))
+        .any(|p| crate::paths::same_path_canonical(&p.path, &key))
     {
         return Ok(false);
     }
@@ -893,7 +893,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(relocated.id, reg_orig.id, "重定位必须保留原项目身份");
-        assert!(crate::paths::same_path(&relocated.path, &moved_dest.to_string_lossy()));
+        assert!(crate::paths::same_path_canonical(
+            &relocated.path,
+            &moved_dest.to_string_lossy()
+        ));
 
         // 5. 半途取消的新建空目录自动清理，非空或已注册目录绝不误删
         let ghost_empty = temp_dir("ghost-empty");

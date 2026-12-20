@@ -170,7 +170,7 @@ fn resolve_registered_owner_from_db(canon: &Path) -> Option<PathBuf> {
         }) {
             let mut best: Option<(usize, PathBuf)> = None;
             for row in rows.flatten() {
-                if crate::paths::path_within(&canon_str, &row.0) {
+                if crate::paths::path_within_canonical(&canon_str, &row.0) {
                     if let Ok(owner) = crate::paths::canonicalize_plain(Path::new(&row.1)) {
                         let depth = row.0.len();
                         if best.as_ref().is_none_or(|(d, _)| depth > *d) {
@@ -189,7 +189,7 @@ fn resolve_registered_owner_from_db(canon: &Path) -> Option<PathBuf> {
         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
             let mut best: Option<(usize, PathBuf)> = None;
             for p in rows.flatten() {
-                if crate::paths::path_within(&canon_str, &p) {
+                if crate::paths::path_within_canonical(&canon_str, &p) {
                     if let Ok(owner) = crate::paths::canonicalize_plain(Path::new(&p)) {
                         let depth = p.len();
                         if best.as_ref().is_none_or(|(d, _)| depth > *d) {
@@ -1085,12 +1085,12 @@ mod tests {
 
         let resolved_sub_a = resolve_memory_project_root(&sub_a).unwrap();
         let resolved_wt_a = resolve_memory_project_root(&wt_a).unwrap();
-        assert!(crate::paths::same_path(
+        assert!(crate::paths::same_path_canonical(
             &resolved_sub_a.to_string_lossy(),
             &root_a.to_string_lossy()
         ));
         assert!(
-            crate::paths::same_path(
+            crate::paths::same_path_canonical(
                 &resolved_wt_a.to_string_lossy(),
                 &root_a.to_string_lossy()
             ),

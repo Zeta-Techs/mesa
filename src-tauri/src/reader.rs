@@ -73,15 +73,16 @@ fn readable_project_pdf(root: &Path, pdf: &Path) -> bool {
     {
         return false;
     }
-    if inside(pdf, root) {
+    let root_c = crate::paths::canonicalize_plain(root).unwrap_or_else(|_| root.to_path_buf());
+    if inside(pdf, &root_c) {
         return true;
     }
-    crate::projects::read_config_at(root)
+    crate::projects::read_config_at(&root_c)
         .config
         .resources
         .iter()
         .filter(|r| r.kind == "paper" && r.readonly)
-        .filter_map(|r| crate::paths::canonicalize_plain(&root.join(&r.path)).ok())
+        .filter_map(|r| crate::paths::canonicalize_plain(&root_c.join(&r.path)).ok())
         .any(|path| crate::paths::same_path(&path.to_string_lossy(), &pdf.to_string_lossy()))
 }
 
@@ -535,21 +536,23 @@ pub(crate) fn spot_check_item_at(
     if note.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err("笔记不在 notes/ 里，拒绝打开".into());
     }
+    let root_c = crate::paths::canonicalize_plain(root).unwrap_or_else(|_| root.to_path_buf());
+    let base_c = crate::paths::canonicalize_plain(base).unwrap_or_else(|_| base.to_path_buf());
     let note_c =
         crate::paths::canonicalize_plain(&note).map_err(|e| format!("笔记不存在或不可读: {e}"))?;
-    if !inside(&note_c, &base.join("notes")) {
+    if !inside(&note_c, &base_c.join("notes")) {
         return Err("笔记不在 notes/ 里，拒绝打开".into());
     }
     let id = id.map(str::trim).filter(|s| !s.is_empty());
-    let record = id.and_then(|id| included_record(base, id).or_else(|| included_record(root, id)));
-    let mut pdf = pair_pdf_at(root, &note_c)?;
+    let record = id.and_then(|id| included_record(&base_c, id).or_else(|| included_record(&root_c, id)));
+    let mut pdf = pair_pdf_at(&root_c, &note_c)?;
     if pdf.is_none() {
         if let Some(rel_pdf) = record_text(record.as_ref(), "pdf") {
-            let in_root = anchor_pdf_candidate(&rel_pdf, root).filter(|c| readable_project_pdf(root, c));
+            let in_root = anchor_pdf_candidate(&rel_pdf, &root_c).filter(|c| readable_project_pdf(&root_c, c));
             let in_base = || {
-                anchor_pdf_candidate(&rel_pdf, base).filter(|c| {
+                anchor_pdf_candidate(&rel_pdf, &base_c).filter(|c| {
                     read_only
-                        && inside(c, base)
+                        && inside(c, &base_c)
                         && c.is_file()
                         && c.extension().is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
                 })
