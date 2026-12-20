@@ -317,7 +317,7 @@ pub(crate) fn run_supervisor_in_dirs(
         serde_json::from_str(&spec_raw).map_err(|e| format!("解析 spec.json 失败: {e}"))?;
 
     // 1. 抢占已排序的逻辑资源 OS 文件锁（绝不删锁文件）
-    let Some(_locks) = acquire_resource_locks(locks_dir, &spec.resource_keys)? else {
+    let Some(locks) = acquire_resource_locks(locks_dir, &spec.resource_keys)? else {
         let receipt = ExitReceipt {
             attempt_id: spec.attempt_id.clone(),
             nonce: spec.nonce.clone(),
@@ -588,6 +588,7 @@ pub(crate) fn run_supervisor_in_dirs(
     let _ = seal_attempt_dir_readonly(attempt_dir);
     drop(workload_job);
     drop(sleep_guard);
+    drop(locks);
     Ok(())
 }
 

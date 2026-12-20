@@ -821,9 +821,25 @@ struct LaunchSpec {
     follow_network: bool,
 }
 
+fn bind_preferred_with_retry(ips: &[Ipv4Addr], p: u16) -> Result<(Vec<tiny_http::Server>, Vec<Ipv4Addr>, u16), String> {
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        match bind_all(ips, p) {
+            Ok(ok) => return Ok(ok),
+            Err(err) => {
+                last_err = err;
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 fn launch(spec: LaunchSpec, app: Option<tauri::AppHandle>) -> Result<Running, String> {
     let (servers, bound, port, port_note) = match spec.port {
-        Some(p) => match bind_all(&spec.ips, p) {
+        Some(p) => match bind_preferred_with_retry(&spec.ips, p) {
             Ok((s, b, real)) => (s, b, real, None),
             Err(_) => {
                 let (s, b, real) =
@@ -2257,11 +2273,25 @@ mod tests {
         fs::remove_file(&book).ok();
     }
 
+    fn pick_non_ephemeral_test_port() -> u16 {
+        // 避开 OS 临时端口段（Linux 32768..60999 / macOS & Windows 49152..65535），
+        // 避免并行单测里的 :0 监听在 stop→reopen 间隙抢走同一端口
+        let seed = (uuid::Uuid::new_v4().as_u128() % 10_000) as u16;
+        for offset in 0..2_000u16 {
+            let candidate = 18_000 + ((seed + offset) % 12_000);
+            if std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, candidate)).is_ok() {
+                return candidate;
+            }
+        }
+        0
+    }
+
     #[test]
     fn pairing_gives_a_lasting_device_address_and_removal_revokes_it() {
         let stage = temp_dir("pair");
         let book = book_path("pair");
-        let r = test_launch(&stage, &book, None);
+        let fixed_port = pick_non_ephemeral_test_port();
+        let r = test_launch(&stage, &book, (fixed_port != 0).then_some(fixed_port));
         let host = addr(&r);
         let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1";
         let (code, dev) = pair_phone(&r, iphone);

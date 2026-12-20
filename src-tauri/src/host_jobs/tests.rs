@@ -552,7 +552,16 @@ fn r16_live_supervisor_tree_stop_quit_summary_watchdog_zero_ai_and_shim_prune() 
         serde_json::from_str(&fs::read_to_string(attempt_dir.join("exit.json")).unwrap()).unwrap();
     assert_eq!(exit_rec.outcome, "stopped");
     assert!(exit_rec.remaining_descendants.is_empty());
-    assert_eq!(probe_resource_locks_held(&locks_dir, &res_key), LockProbeState::AllFree);
+    // 并行单测下若同进程其它线程正处于 fork→exec 窗口，可能短暂继承 flock fd 数毫秒；轮询至释放稳定
+    let lock_deadline = Instant::now() + Duration::from_secs(2);
+    let final_lock = loop {
+        let state = probe_resource_locks_held(&locks_dir, &res_key);
+        if state == LockProbeState::AllFree || Instant::now() >= lock_deadline {
+            break state;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert_eq!(final_lock, LockProbeState::AllFree);
     assert!(
         fs::metadata(attempt_dir.join("spec.json")).unwrap().permissions().readonly(),
         "结束后的不可变代次文件必须封存只读"

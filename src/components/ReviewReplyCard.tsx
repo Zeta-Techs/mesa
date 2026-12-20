@@ -11,6 +11,7 @@ export interface ReviewFollowupTarget {
   reviewId: string;
   slotId: string;
   alias: string;
+  priorFollowupCount?: number;
 }
 
 export function useReviewFollowupRecipient(cwd: string | null | undefined, sessionId: string | null | undefined,
@@ -19,15 +20,18 @@ export function useReviewFollowupRecipient(cwd: string | null | undefined, sessi
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const [selection, setSelection] = useState<{ scope: string; target: ReviewFollowupTarget } | null>(null);
+  const [includePriorFollowups, setIncludePriorFollowups] = useState(false);
   const target = selection?.scope === scope ? selection.target : null;
   const attempt = useRef<{ key: string; id: string } | null>(null);
   const select = useCallback((next: ReviewFollowupTarget) => {
     if (!scope) return;
     clearTaskRecipient();
+    setIncludePriorFollowups(false);
     setSelection({ scope, target: next });
     focusComposer?.();
   }, [scope, clearTaskRecipient, focusComposer]);
   const clear = useCallback(() => {
+    setIncludePriorFollowups(false);
     setSelection(null);
   }, []);
   return {
@@ -35,23 +39,40 @@ export function useReviewFollowupRecipient(cwd: string | null | undefined, sessi
     select: active ? select : undefined,
     clear,
     bar: target && <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cta-bd/60 bg-inset/80 px-3 py-1.5 text-xs text-l2" aria-label="追问收件人">
-      <span className="font-medium text-l1">发给 · {target.alias}</span>
-      <button type="button" className="hover:text-l1" onClick={() => { setSelection(null); focusComposer?.(); }}>回到主对话</button>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="font-medium text-l1">发给 · {target.alias}</span>
+        {(target.priorFollowupCount ?? 0) > 0 && (
+          <label className="inline-flex cursor-pointer items-center gap-1 text-micro text-l2">
+            <input
+              type="checkbox"
+              aria-label="带上该席上次问答"
+              checked={includePriorFollowups}
+              onChange={(e) => setIncludePriorFollowups(e.target.checked)}
+            />
+            <span>带上该席上次问答（{target.priorFollowupCount} 条）</span>
+          </label>
+        )}
+      </div>
+      <button type="button" className="hover:text-l1" onClick={() => { setIncludePriorFollowups(false); setSelection(null); focusComposer?.(); }}>回到主对话</button>
     </div>,
     draftKey: target ? `review-followup:${scope}:${JSON.stringify([target.reviewId, target.slotId])}` : null,
     async send(question: string): Promise<string | null> {
       if (!target || !scope || !cwd || !sessionId || !question.trim()) return "请选择评审席并填写追问";
-      const key = JSON.stringify([scope, target.reviewId, target.slotId, question]);
+      const usePrior = Boolean(includePriorFollowups && (target.priorFollowupCount ?? 0) > 0);
+      const key = JSON.stringify([scope, target.reviewId, target.slotId, question, usePrior]);
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
       const input = { projectRoot: cwd, originConversationId: sessionId, reviewId: target.reviewId,
-        slotId: target.slotId, question, id: attempt.current.id };
+        slotId: target.slotId, question, id: attempt.current.id, includePriorFollowups: usePrior };
       const preview = await invoke<{ approvalDigest: string; connectionName: string; model: string; maxCostUsd: number | null }>(
         "preview_independent_review_followup", { input },
       );
       if (scopeRef.current !== scope) return "";
       const quote = preview.maxCostUsd == null ? "本次订阅额度和费用无法估算" : `本次费用上限估算 US$${preview.maxCostUsd.toPrecision(3)}`;
+      const scopeHint = usePrior
+        ? "本次只发送原先允许的资料、此席首轮意见、该席此前问答（不含其他席位）及所写追问。"
+        : "本次只发送原先允许的资料、此席首轮意见及所写追问（不含此前追问）。";
       const approved = await confirmDialog(
-        `将追问发给 ${target.alias}（${preview.connectionName} · ${preview.model}）。${quote}。本次只发送原先允许的资料、此席首轮意见及所写追问。\n\n${question.trim()}`,
+        `将追问发给 ${target.alias}（${preview.connectionName} · ${preview.model}）。${quote}。${scopeHint}\n\n${question.trim()}`,
         { confirmText: "发送给此席", cancelText: "继续编辑", focusCancel: true },
       );
       if (!approved || scopeRef.current !== scope) return "";
@@ -111,7 +132,12 @@ export function ReviewReplyCard({ record, onFollowup }: {
           <span className="font-medium text-l1">{seat.alias} · {seat.model}</span>
           {onFollowup && canFollowupStage && seat.status === "submitted" && !followups.some((item) => item.status === "pending_verify") &&
             <button type="button" className="rounded border border-hairline px-2 py-0.5 hover:bg-hover hover:text-l1"
-              onClick={() => onFollowup({ reviewId: record.reviewId, slotId: seat.slotId, alias: seat.alias })}>追问此席</button>}
+              onClick={() => onFollowup({
+                reviewId: record.reviewId,
+                slotId: seat.slotId,
+                alias: seat.alias,
+                priorFollowupCount: followups.filter((item) => item.status === "submitted" && Boolean(item.reply?.trim())).length,
+              })}>追问此席</button>}
           {seat.status === "submitted" && opinionBody.trim() && record.projectRoot && (
             <button
               type="button"

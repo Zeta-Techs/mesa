@@ -424,6 +424,7 @@ test("原消息只追问指定席，切换收件人与同名项目保留独立�
       ["preview_independent_review_followup", "b", originSession, "请说明第二项分歧"],
       ["send_independent_review_followup", "b", originSession, "请说明第二项分歧"],
     ]);
+    assert.equal(calls[0].input.includePriorFollowups, false);
     assert.equal(calls[0].input.id, calls[1].input.id);
     await render(rootB);
     assert.equal(ui.host.querySelector('[aria-label="此消息的独立会审回复"]'), null);
@@ -433,6 +434,61 @@ test("原消息只追问指定席，切换收件人与同名项目保留独立�
     assert.equal(composer().value, "第一席未发草稿");
     await ui.act(async () => findButton(ui.host, "回到主对话")!.click());
     assert.equal(composer().value, "未发送的主对话草稿");
+  } finally {
+    await ui.cleanup();
+  }
+});
+
+test("B10 同一席已有历史追问时可勾选「带上该席上次问答」并在预览确认中反映", async () => {
+  const rootA = "/first/b10-followup";
+  const originSession = "review-b10";
+  const calls: Array<{ command: string; input: any }> = [];
+  const ui = mountUiHarness(async (command, args: any) => {
+    if (command === "independent_review_lookup_association") return [{ originTurnId: "q1", reviewId: "review-b10" }];
+    if (command === "independent_review_list") {
+      return [{
+        reviewId: "review-b10",
+        projectRoot: rootA,
+        ledger: [{ slotId: "b", alias: "论证席", model: "model-b", status: "submitted", opinionText: "首轮意见" }],
+        followups: [{ id: "f-prev", slotId: "b", question: "第一次追问", status: "submitted", reply: "第一次回执", reason: null }],
+      }];
+    }
+    if (command === "preview_independent_review_followup" || command === "send_independent_review_followup") {
+      calls.push({ command, input: args.input });
+      return { approvalDigest: args.input.includePriorFollowups ? "dig-with" : "dig-without", connectionName: "本地连接", model: "model-b", maxCostUsd: 0.002 };
+    }
+  });
+  try {
+    await ui.act(async () => ui.root.render(ui.createElement("div", { style: { display: "flex", height: "680px" } },
+      ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        cwd: rootA, tabId: "tab-b10", sessionId: originSession,
+        reuseKey: projectMainReuseKey(rootA, process.platform === "win32"),
+        messages: [makeTextMsg("user", "问题", "q1")],
+        onSend: async () => null,
+      })), ui.createElement(ui.ConfirmDialogHost),
+    )));
+    await ui.flush();
+    const card = ui.host.querySelector('[aria-label="此消息的独立会审回复"]')!;
+    const btn = Array.from(card.querySelectorAll("button")).find((b) => b.textContent?.includes("追问此席"))!;
+    await ui.act(async () => btn.click());
+    const toggle = ui.host.querySelector<HTMLInputElement>('input[aria-label="带上该席上次问答"]')!;
+    assert.ok(toggle, "已有历史追问时应显示「带上该席上次问答」开关");
+    assert.equal(toggle.checked, false);
+    await ui.act(async () => toggle.click());
+    assert.equal(toggle.checked, true);
+    const box = ui.host.querySelector("textarea") as HTMLTextAreaElement;
+    await ui.act(async () => {
+      Object.getOwnPropertyDescriptor(ui.w.HTMLTextAreaElement.prototype, "value")!.set!.call(box, "继续追问细节");
+      box.dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+    });
+    await ui.act(async () => box.dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await ui.flush();
+    assert.match(ui.body.textContent ?? "", /该席此前问答（不含其他席位）/);
+    await ui.act(async () => findButton(ui.body, "发送给此席")!.click());
+    await ui.flush();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]!.input.includePriorFollowups, true);
+    assert.equal(calls[1]!.input.includePriorFollowups, true);
   } finally {
     await ui.cleanup();
   }
