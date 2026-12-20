@@ -30,6 +30,7 @@ import { isProjectMainKeyFor } from "../quick-chat";
 import { safeListen } from "../safe-listen";
 import { listIndependentReviewRecords, type IndependentReviewRecordDto } from "../independent-review";
 import { lookupIndependentReviewAssociations } from "../review-launch-guard";
+import { ReviewReplyCard, type ReviewFollowupTarget } from "./ReviewReplyCard";
 import { isLightTheme } from "../themes";
 import { MesaMark } from "./MesaMark";
 import ChatLiveTail from "./ChatLiveTail";
@@ -209,6 +210,7 @@ interface ChatTimelineProps {
   reuseKey?: string | null;
   permTier?: string | null;
   active?: boolean;
+  onReviewFollowup?: (target: ReviewFollowupTarget) => void;
   focusIndex: number;
   focusKeywords?: string[];
   focusSeq: number;
@@ -299,6 +301,7 @@ export default function ChatTimeline({
   reuseKey,
   permTier,
   active = true,
+  onReviewFollowup,
   focusIndex,
   focusKeywords,
   focusSeq,
@@ -410,17 +413,10 @@ export default function ChatTimeline({
     if (!reviewReplies || reviewReplies.scope !== reviewScopeKey) return undefined;
     return new Map([...reviewReplies.byMessage].map(([message, records]) => [message,
       <div className="mt-2 w-full space-y-1" aria-label="此消息的独立会审回复">
-        {records.map((record) => <details key={record.reviewId} className="rounded border border-hairline bg-surface px-2.5 py-1.5 text-xs text-l2">
-          <summary className="cursor-pointer">独立会审 · {record.ledger.filter((seat) => seat.status === "submitted").length}/{record.ledger.length} 席已回</summary>
-          {record.ledger.map((seat) => <div key={seat.slotId} className="mt-1.5">
-            <div className="font-medium text-l1">{seat.alias} · {seat.model}</div>
-            <div className="whitespace-pre-wrap break-words">{seat.opinionText || seat.lateText || seat.absentReason || "等待回执"}</div>
-          </div>)}
-          {record.outcome?.evidences.map((item, index) => <p key={index} className="mt-1 break-words text-micro text-l3">{item.file} · {item.location} · {item.excerpt}</p>)}
-        </details>)}
+        {records.map((record) => <ReviewReplyCard key={record.reviewId} record={record} onFollowup={onReviewFollowup} />)}
       </div>,
     ]));
-  }, [reviewReplies, reviewScopeKey]);
+  }, [reviewReplies, reviewScopeKey, onReviewFollowup]);
   const emptyHasExtraCard =
     researchStartActive ||
     kickoffCardsActive ||

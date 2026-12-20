@@ -110,12 +110,16 @@ fn run_manual_seat(
     let profiles = ProfileStore::new()?.list()?;
     recheck_prepared_seat(root, seat, materials, &profiles)?;
     let request_id = format!("manual-review-{review_id}-{index}");
+    send_prepared_manual_seat(seat, &request_id)
+}
+
+pub(super) fn send_prepared_manual_seat(seat: &PreparedSeat, request_id: &str) -> Result<String, String> {
     match &seat.transport {
         Transport::Official(profile) => crate::ai::ai_prompt_impl_full(
             vec![profile.clone()], Some(profile.id.clone()), Some(seat.connection.model.clone()),
             Some("consult"), seat.prompt.clone(), None, None, None,
         ),
-        Transport::Direct(target) => send_manual_text(target, &seat.prompt, &request_id),
+        Transport::Direct(target) => send_manual_text(target, &seat.prompt, request_id),
     }
 }
 
@@ -128,12 +132,12 @@ fn send_manual_text(
     let reply = crate::direct_llm::complete_bounded_text(target, prompt, MAX_OUTPUT_TOKENS, &handle)?;
     let events = reply.usage.to_usage_events(&reply.model, &crate::usage::today_local());
     if !events.is_empty() {
-        crate::usage::record_ephemeral_usage(&target.usage_agent, request_id, "", false, &events)?;
+        let _ = crate::usage::record_ephemeral_usage(&target.usage_agent, request_id, "", false, &events);
     }
     Ok(reply.text)
 }
 
-fn recheck_prepared_seat(
+pub(super) fn recheck_prepared_seat(
     root: &Path,
     seat: &PreparedSeat,
     materials: &[ReviewMaterialVersionDto],

@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, io::Read, path::Path, sync::Mutex};
 use tauri::Emitter;
 pub(super) mod dispatch;
+pub(crate) mod followup;
 pub const MODE_MANUAL: &str = "manual";
 pub const MODE_SUGGEST: &str = "suggest";
 pub const MODE_BOUNDED_AUTO: &str = "bounded_auto";

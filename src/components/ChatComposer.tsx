@@ -65,7 +65,7 @@ import { appendMarkRef, describeBoxes, exportMarkup, nextMarkNumber, type Markup
 import { attachmentLines, composerImageKind, isInspectionImage, schematicSourceOf } from "../chat-image";
 import { cachedImageDims, cachedImageUrl, loadImageUrl, releaseImageUrl, retainImageUrl } from "../image-cache";
 import { docThumb, docThumbKind, docTypeLabel } from "../doc-thumb";
-import { FileTypeGlyph } from "./FileTypeMark";
+import { FileSymbolMark } from "./FileTypeMark";
 import ProjectFilePicker from "./ProjectFilePicker";
 import { quotePayload, type ChatQuote } from "../chat-navigation";
 import {
@@ -153,18 +153,6 @@ export interface ComposerNotice {
   title?: string;
   actions: { label: string; onClick: () => void; primary?: boolean }[];
 }
-/** 文件卡左边没有首页预览时的类型图标（同文件列表的线条图标 + 识别色，不铺色块） */
-function FileKindBlock({ path }: { path: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex h-full w-10 shrink-0 items-center justify-center border-r border-hairline"
-    >
-      <FileTypeGlyph path={path} size={16} />
-    </span>
-  );
-}
-
 /** 切到完全访问时沿框扫光亮多久（与 App.css ccode-aura-surge-beam / ccode-perm-flash 动画时长一致） */
 const TONE_FLASH_MS = FULL_ACCESS_SURGE_MS;
 
@@ -625,6 +613,7 @@ export default function ChatComposer({
   annotationScope = null,
   recipientBar = null,
   recipientLabel = "主对话",
+  plainTextRecipient = false,
   isFirstTurn = true,
   toolRuntime,
   queueTray = null,
@@ -647,6 +636,7 @@ export default function ChatComposer({
   recipientBar?: ReactNode;
   /** 当前收件人可读标签（用于草稿标记与发送前预览） */
   recipientLabel?: string;
+  plainTextRecipient?: boolean;
   /** 当前会话是否尚未发出首条消息（用于判断首句自动项目说明是否会在本轮注入） */
   isFirstTurn?: boolean;
   /** 停靠在输入框正上方的待发队列卡（原生模式排队消息） */
@@ -1612,10 +1602,14 @@ export default function ChatComposer({
     const text = (override ?? value).trim();
     const pendingAnns = raw ? [] : [...annotationsRef.current];
     if ((!text && attachments.length === 0 && !quote && pendingAnns.length === 0) || disabled || busy || submittingRef.current) return;
+    if (plainTextRecipient && (!text || attachments.length > 0 || quote || pendingAnns.length > 0 || linkedSessionsRef.current.length > 0)) {
+      setError("评审追问仅发送纯文字，请移除附件、引用或批注后再试");
+      return;
+    }
     if (dictating) stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
-    if (onAside && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {
+    if (!plainTextRecipient && onAside && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {
       const btw = parseBtwInput(text);
       if (btw) {
         setValue("");
@@ -1631,7 +1625,7 @@ export default function ChatComposer({
       // 只带示意图的改图走图纸（schematic-forge），不加这一行
       const editImage = attachments.some((a) => a.edit && !schematicSourceOf(a.path));
       const schematicOnly = attachments.some((a) => a.edit) && !editImage;
-      const asImage = Boolean(imageGen?.on && !schematicOnly && !raw);
+      const asImage = Boolean(imageGen?.on && !schematicOnly && !raw && !plainTextRecipient);
       let imageHead: string | null = null;
       if (asImage && imageGen) {
         const head = imageGen.directive(text, editImage);
@@ -1702,22 +1696,22 @@ export default function ChatComposer({
         .filter(Boolean)
         .join("\n");
       const payload = imageHead ? `${imageHead}\n${joined}` : joined;
-      // 先清空再发：写进终端要等 CLI 能收键、多行正文粘进去后还要等 0.65 秒才按提交，原先等发完才清空，
-      // 字在框里停一下才走（2026-10-25 用户：不够丝滑）。发失败再放回去——人这时已经接着打了字就不覆盖
+      const originDraftKey = draftKeyRef.current, sender = immediate && onImmediateSend ? onImmediateSend : onSend;
+      if (plainTextRecipient) {
+        let err: string | null;
+        try { err = await sender(payload); } catch (reason) { err = String(reason); }
+        if (err !== null) { if (err && draftKeyRef.current === originDraftKey) setError(err); return; }
+        if (draftKeyRef.current === originDraftKey) { setValue(""); setSlashDismissed(false); if (!disabled) ref.current?.focus(); }
+        clearComposerDraft(originDraftKey); markCounterRef.current = 0; return;
+      }
       const sent = { value, attachments: attachmentsRef.current, quote, linkedSessions: currentLinked, annotations: pendingAnns };
-      setValue("");
-      if (petVisible) setPetSendBeat((n) => n + 1);
-      setQuote(null);
-      setLinkedSessions([]);
-      setSlashDismissed(false);
-      setViewing(null);
-      setAttachments([]);
+      setValue(""); if (petVisible) setPetSendBeat((n) => n + 1);
+      setQuote(null); setLinkedSessions([]); setSlashDismissed(false); setViewing(null); setAttachments([]);
       if (pendingAnns.length > 0 && annScopeRef.current) {
         useChatAnnotationsStore.getState().clear(annScopeRef.current);
       }
       // 发出后保持光标留在输入框（包括鼠标点发送钮），人可以立刻接着打下一句
       if (!disabled) ref.current?.focus();
-      const sender = immediate && onImmediateSend ? onImmediateSend : onSend;
       let err: string | null;
       try { err = await sender(payload); } catch (reason) { err = String(reason); }
       if (err) {
@@ -1743,7 +1737,7 @@ export default function ChatComposer({
   // 斜杠命令面板：/ 开头且无空格无换行时弹出；Enter 选中并发送，Tab 仅补全，↑/↓ 移动，Esc 收起
   const [slashIdx, setSlashIdx] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const slashQuery = slashDismissed ? null : slashQueryOf(value);
+  const slashQuery = slashDismissed || plainTextRecipient ? null : slashQueryOf(value);
   // 上半组 Mesa 操作（Mesa 自己执行），下半组 CLI 命令（写进终端）；同一套 ↑↓ 选择
   const mesaList = slashQuery === null ? [] : filterMesaCommands(mesaCommands, slashQuery);
   const cliList =
@@ -2195,7 +2189,7 @@ export default function ChatComposer({
                           className="h-full w-10 shrink-0 border-r border-hairline bg-white object-cover object-top"
                         />
                       ) : (
-                        <FileKindBlock path={a.path} />
+                        <FileSymbolMark path={a.path} className="h-full w-10 border-r border-hairline" />
                       )}
                       <span className="flex min-w-0 flex-col gap-0.5">
                         <span className="line-clamp-2 break-all text-xs leading-snug text-l2">

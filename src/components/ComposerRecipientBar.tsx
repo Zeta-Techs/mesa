@@ -45,6 +45,7 @@ import {
   awaitInFlightMainChatFollowup,
   notifyMainChatStateDeltaConsumed,
 } from "./MainChatReceiptCards";
+import { useReviewFollowupRecipient } from "./ReviewReplyCard";
 
 export interface UseChatComposerRecipientOptions {
   tabId?: string | null;
@@ -54,6 +55,7 @@ export interface UseChatComposerRecipientOptions {
   cwd?: string | null;
   permTier?: string | null;
   readOnly?: boolean;
+  active?: boolean;
   onRequestFocus?: () => void;
 }
 
@@ -62,6 +64,7 @@ export interface ChatComposerRecipientBinding {
   recipientLabel: string;
   draftKey: string | null;
   bar: ReactNode;
+  reviewFollowup: ReturnType<typeof useReviewFollowupRecipient>;
   sendToTask: (text: string) => Promise<string | null>;
   sendMainText: (text: string, isCommand: boolean, generating: boolean, send: (text: string) => Promise<string | null>) => Promise<string | null>;
   /** 科研主对话发言前向后端拉取脱敏 `〔Mesa 状态〕` 增量并前置拼接；非科研主对话或斜杠命令原样返回 */
@@ -76,6 +79,7 @@ export function useChatComposerRecipient({
   cwd = null,
   permTier = null,
   readOnly = false,
+  active = false,
   onRequestFocus,
 }: UseChatComposerRecipientOptions): ChatComposerRecipientBinding {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
@@ -125,11 +129,15 @@ export function useChatComposerRecipient({
   const focusCbRef = useRef(onRequestFocus);
   focusCbRef.current = onRequestFocus;
 
+  const clearReviewFollowupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!activeScopeKey) return;
     lastFocusSeqRef.current = getScopedRecipientFocusSeq(activeScopeKey);
     return subscribeScopedComposerRecipient(activeScopeKey, () => {
       setTick((t) => t + 1);
+      if (getScopedComposerRecipient(activeScopeKey).kind === "task") {
+        clearReviewFollowupRef.current?.();
+      }
       const nextFocusSeq = getScopedRecipientFocusSeq(activeScopeKey);
       if (nextFocusSeq !== lastFocusSeqRef.current) {
         lastFocusSeqRef.current = nextFocusSeq;
@@ -244,6 +252,9 @@ export function useChatComposerRecipient({
       requestFocus: true,
     });
   }, [activeScopeKey]);
+  const reviewFollowup = useReviewFollowupRecipient(mainChatScopeRoot, sessionId, active && !readOnly,
+    handleClear, onRequestFocus);
+  clearReviewFollowupRef.current = reviewFollowup.clear;
 
   const handleToggleSticky = useCallback(
     (checked: boolean) => {
@@ -455,6 +466,7 @@ export function useChatComposerRecipient({
   return {
     isTaskTarget: state.kind === "task" && state.target !== null,
     recipientLabel: recipientDisplayLabel(state),
+    reviewFollowup,
     draftKey: effectiveDraftKey,
     bar: turnOnlyKey && turnOnlyRules.length && state.kind !== "task" ? (
       <div className="space-y-1" aria-label="仅本轮项目规则">

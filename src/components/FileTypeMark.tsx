@@ -70,9 +70,9 @@ export default function FileTypeMark({ path }: { path: string }) {
 }
 
 /** 16px 槽位文件符号（供本轮改动卡等大行高文件清单使用） */
-export function FileSymbolMark({ path, size = 16 }: { path: string; size?: number }) {
+export function FileSymbolMark({ path, size = 16, className = "w-4" }: { path: string; size?: number; className?: string }) {
   return (
-    <span aria-hidden="true" className="flex w-4 shrink-0 items-center justify-center">
+    <span aria-hidden="true" className={`flex shrink-0 items-center justify-center ${className}`}>
       <FileTypeGlyph path={path} size={size} />
     </span>
   );

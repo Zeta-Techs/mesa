@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Modal } from "./Modal";
 import ReviewWritebackModal from "./ReviewWritebackModal";
+import { resolvePendingReviewFollowup } from "./ReviewReplyCard";
 import {
   buildOfflineReviewReconciler,
   deliveryStatusLabel,
@@ -516,6 +517,53 @@ export default function IndependentReviewPanel({
                     </p>
                   ) : (
                     <p className="mt-2 text-micro text-l4">尚未提交正式意见。</p>
+                  )}
+
+                  {!blindLocked && (active.followups?.filter((f) => f.slotId === entry.slotId) ?? []).length > 0 && (
+                    <div
+                      data-review-seat-followups={entry.slotId}
+                      className="mt-2.5 space-y-2 border-t border-hairline/70 pt-2"
+                    >
+                      <div className="text-micro font-medium text-l3">单席追问记录</div>
+                      {(active.followups ?? [])
+                        .filter((f) => f.slotId === entry.slotId)
+                        .map((item) => (
+                          <div
+                            key={item.id}
+                            className="space-y-1 border-l-2 border-hairline pl-2.5 text-xs"
+                          >
+                            <div className="whitespace-pre-wrap break-words font-medium text-l1">
+                              追问：{item.question}
+                            </div>
+                            <div className="whitespace-pre-wrap break-words text-l2">
+                              {item.reply ||
+                                (item.status === "pending_verify" ? "结果待核对" : "追问未完成")}
+                            </div>
+                            {item.reason && (
+                              <div className="break-words text-micro text-l3">{item.reason}</div>
+                            )}
+                            {item.status === "pending_verify" && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    const updated = await resolvePendingReviewFollowup(
+                                      active.projectRoot,
+                                      active.reviewId,
+                                      item.id,
+                                    );
+                                    if (updated) onReviewUpdated?.(updated);
+                                  })
+                                }
+                                className="rounded border border-hairline bg-canvas px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-45"
+                              >
+                                标为未收到
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                    </div>
                   )}
                 </div>
               );

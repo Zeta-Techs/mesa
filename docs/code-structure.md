@@ -38,6 +38,7 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2790 �
 components/NativePlanReadyCard.tsx # 原生模式（Codex / ACP）先出方案收尾方案卡（自 ChatSurface.tsx 外抽）：展示章节数与无重启切出先出方案开工动作（帮我批准 / 请求批准 / 继续讨论），支持展开章节逐段批注并一键打包发回修改方案
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、主对话后台开工状态卡挂载（ResearchKickoffStatusCards）、主对话原生回执卡挂载（MainChatReceiptCards）、主对话受控提议原生操作卡挂载（MainChatActionCards）、主对话 S11 下一步研究邀请卡挂载（MainChatAdoptionInviteCard）、主对话 S12 补料版本差异与下游影响清单卡挂载（MainChatImpactCard）与同一时间线就地任务块挂载（InlineTaskBlocksHost，均仅 UI 状态不写 CLI 会话文件）、
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
+components/ReviewReplyCard.tsx # 原消息会审回执与单席追问。复用主对话输入框，按项目、会话、会审和席位隔离草稿，核对连接与费用后单席投递。
 components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a/T09）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试，「直接开始」经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
 components/ChatLiveTail.tsx # 聊天层高频流式热区（2026-12-11 从 ChatSurface / ChatTimeline 外抽）：独立承载 60fps 正文/思考双通道匀速放字、1s 耗时计时与 800ms 状态防抖，AI 每帧吐字不牵连 ChatSurface 与历史对话重画，支持原生通道工具后二次思考与前置正文并存
 components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：附件（选文件 pick_attachment_files、拖放粘贴、从手机添加 phone_drop_set_status）、@引用项目文件
@@ -1612,6 +1613,7 @@ src-tauri/src/
   desk_broker/support.rs     # 协作桌只读 Git 改动与零子进程 `.git/HEAD` 分支识别、栏位解析、脱敏历史事件构造与 HTTP 辅助
   review_writeback.rs        # 独立会审结构化修改解析（仅解析台账已计入的首轮正式意见中的 `mesa-task-edits` 块，与 `task_drafts` 共用字段校验并保持稳定建议 ID）、写回预览（基线 `revision` 变更检测与历史快照差异、可应用/冲突各原因/已采纳逐条权威判定）及单次 CAS 锁内写回任务书草稿（拒绝部分写入，记 `review` 来源快照支持撤销，不触碰模型提议 `.json`，全链路出站脱敏）（T16b，验收 A36）
   desk_broker/auto_collab/dispatch.rs # 持锁领取逐席请求，按授权发送选段，结算已发请求并写入独立会审与活动台账。
+  desk_broker/auto_collab/followup.rs # 原会话单席追问按材料版本、固定连接和本次报价预览复核。持锁领取后仅投递目标席，回执写回同一会审台账。
   unified_delivery.rs        # 跨会话消息统一身份（messageId + 发送方 + 接收方 + 唯一通道 `desk` / `project_mail`）与单通道送达状态机（待放行 / 已送达 / 未送达 + 脱敏原因 / 已撤回）：同协作桌成员只走桌内投递、否则同项目走项目内传话，按 messageId 幂等防双发，送达失败明确标 `undelivered` 且绝不改走另一通道重发，撤回同步联动 `mail-state.json`（T16a）
   peek/coord.rs              # 同项目多对话文件领地登记（`mesa_helper peek claim`，落盘 `.ccode/local/peer-claims.json`）与跨工作树/同目录文件撞车快照（`project_peer_coord_snapshot`，单对话零 Git 子进程直返）
   agent_dispatch.rs          # 跨 Agent 统一派活单公共内核（2026-12-09）：统一收敛协作桌 `desk`、同项目留话 `tell` 与项目群委派单 `rework` 的含密钥硬拒收、长度/嵌套层数护栏、十家 CLI 硬/软只读能力表、派发基线增量 Git 统计、`--scope` 越界核查、`--verify` 限时进程树机械验收（passed/failed/unverifiable 三态）及 `runs` 账本统一建档与收尾

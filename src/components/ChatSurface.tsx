@@ -1878,7 +1878,7 @@ export default function ChatSurface({
       ? effectivePermissionTier(launchPick.permission, launchPick.permissionMode, launchPick.permissionNote)
       : null;
   const composerTone = permTier === "full" ? "full" : permTier === "discuss" || readOnly ? "discuss" : null;
-  const recipient = useChatComposerRecipient({ tabId, sessionId, agentId, reuseKey, cwd, permTier, readOnly, onRequestFocus: focusMainComposer });
+  const recipient = useChatComposerRecipient({ tabId, sessionId, agentId, reuseKey, cwd, permTier, readOnly, active, onRequestFocus: focusMainComposer });
   // 权限字平时灰；人亲手切到完全访问时与输入框上沿细线同一下亮 caution（2026-10-23 用户）。
   // 只认人换档：切换对话、刚打开时档位读进来都不亮（2026-10-25 用户：每切一段对话都亮很难看）
   const [fullPickSeq, setFullPickSeq] = useState(0);
@@ -2390,7 +2390,7 @@ export default function ChatSurface({
         tabId={tabId} sessionId={sessionId}
         reuseKey={reuseKey}
         permTier={permTier}
-        active={active}
+        active={active} onReviewFollowup={recipient.reviewFollowup.select}
         focusIndex={focusIndex}
         focusKeywords={focusKeywords}
         focusSeq={focus?.seq ?? 0}
@@ -2510,7 +2510,7 @@ export default function ChatSurface({
         onCancel={() => relayPickStable(null)}
         onSelectionChange={handleHandoffSelChange}
         onConfirm={async (projectHandoff) => {
-          const rawDraft = draftTextRef.current.trim();
+          const rawDraft = recipient.reviewFollowup.target ? "" : draftTextRef.current.trim();
           const outgoing = rawDraft ? await recipient.prepareMainSendText(rawDraft) : "";
           setLastSentAt(Date.now());
           scrollBottom();
@@ -2526,13 +2526,13 @@ export default function ChatSurface({
         busy={busy}
         skills={skills}
         mcps={mcps}
-        onSend={sendFromComposer}
-        draftKey={recipient.draftKey}
-        recipientBar={recipient.bar}
-        recipientLabel={recipient.recipientLabel}
+        onSend={recipient.reviewFollowup.target ? recipient.reviewFollowup.send : sendFromComposer}
+        draftKey={recipient.reviewFollowup.draftKey ?? recipient.draftKey}
+        recipientBar={recipient.reviewFollowup.bar ?? recipient.bar}
+        recipientLabel={recipient.reviewFollowup.target?.alias ?? recipient.recipientLabel}
         isFirstTurn={shownMessages.length === 0}
         toolRuntime={{ running, mcpStartup: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.mcpStartup : undefined }}
-        annotationScope={tabId}
+        annotationScope={recipient.reviewFollowup.draftKey ?? tabId} plainTextRecipient={Boolean(recipient.reviewFollowup.target)}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (
             <AcpQueuedBubbles
@@ -2545,7 +2545,7 @@ export default function ChatSurface({
           ) : null
         }
         onEditLatestQueued={
-          acpQueue && acpQueue.items.length > 0 && acpQueueActions && !acpQueue.editingId && !acpQueue.sendingNowId
+          !recipient.reviewFollowup.target && acpQueue && acpQueue.items.length > 0 && acpQueueActions && !acpQueue.editingId && !acpQueue.sendingNowId
             ? () => {
                 const latest = acpQueue.items[acpQueue.items.length - 1];
                 if (!latest) return false;
@@ -2555,7 +2555,7 @@ export default function ChatSurface({
             : null
         }
         onImmediateSend={
-          running && generating && !decision && midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
+          !recipient.reviewFollowup.target && running && generating && !decision && midTurn.delivery === "mesa_queue" && acpQueueActions?.sendImmediate
             ? async (text) => {
                 setLastSentAt(Date.now());
                 scrollBottom();
@@ -2565,7 +2565,7 @@ export default function ChatSurface({
             : null
         }
         onTriggerQueuedSendNow={
-          running && generating && !decision
+          !recipient.reviewFollowup.target && running && generating && !decision
             ? () => {
                 if (
                   acpQueue &&

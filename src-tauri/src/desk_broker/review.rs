@@ -204,6 +204,8 @@ pub struct IndependentReviewRecordDto {
     pub adopted_suggestions: Vec<AdoptedReviewSuggestionDto>,
     pub members: Vec<ReviewMemberDto>,
     pub ledger: Vec<ReviewerLedgerEntryDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) followups: Vec<super::auto_collab::followup::ReviewFollowupDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<IndependentReviewOutcomeDto>,
     pub created_at: String,
@@ -892,6 +894,7 @@ pub(crate) fn create_independent_review_with_id_at(
         adopted_suggestions: Vec::new(),
         members,
         ledger,
+        followups: Vec::new(),
         outcome: None,
         created_at: now.clone(),
         updated_at: now,

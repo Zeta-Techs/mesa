@@ -156,6 +156,7 @@ export interface IndependentReviewRecordDto {
   adoptedSuggestions?: AdoptedReviewSuggestionDto[];
   members: ReviewMemberDto[];
   ledger: ReviewerLedgerEntryDto[];
+  followups?: { id: string; slotId: string; question: string; status: string; reply?: string | null; reason?: string | null }[];
   outcome?: IndependentReviewOutcomeDto | null;
   createdAt: string;
   updatedAt: string;

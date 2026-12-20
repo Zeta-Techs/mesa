@@ -113,6 +113,7 @@ const compiledBundle = await build({
       export { createRoot } from "react-dom/client";
       export { useAppStore } from "./src/store";
       export { default as ChatSurface } from "./src/components/ChatSurface";
+      export { ConfirmDialogHost } from "./src/components/ConfirmDialog.tsx";
       export { default as MainChatActionCards } from "./src/components/MainChatActionCards";
       export { default as KickoffHost } from "./src/components/KickoffHost";
       export { triggerMainChatActionCardsRefresh } from "./src/main-chat-actions";
@@ -120,6 +121,11 @@ const compiledBundle = await build({
       export { subscribeResearchPaneTab } from "./src/use-research-checklist";
       export { useStepKickoff } from "./src/use-step-kickoff";
       export { kickoffUnstartedStepFromGroup } from "./src/assistant-dispatch";
+      export {
+        composerRecipientScopeKey,
+        activateTaskRecipient,
+        updateScopedComposerRecipient,
+      } from "./src/composer-recipient";
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -147,7 +153,10 @@ const compiledBundle = await build({
           loader: "js",
           contents: `export default "data:text/javascript,";`,
         }));
-        b.onResolve({ filter: /\/ConfirmDialog$/ }, (a) => ({ path: a.path, namespace: "confirmdlg" }));
+        b.onResolve({ filter: /\/ConfirmDialog$/ }, (a) => {
+          if (a.importer.endsWith("ReviewReplyCard.tsx")) return;
+          return { path: a.path, namespace: "confirmdlg" };
+        });
         b.onLoad({ filter: /.*/, namespace: "confirmdlg" }, () => ({
           loader: "js",
           contents: `
@@ -282,6 +291,7 @@ function mountUiHarness(
     useEffect: mod.exports.useEffect,
     useAppStore: mod.exports.useAppStore,
     ChatSurface: mod.exports.ChatSurface,
+    ConfirmDialogHost: mod.exports.ConfirmDialogHost,
     MainChatActionCards: mod.exports.MainChatActionCards,
     KickoffHost: mod.exports.KickoffHost,
     useStepKickoff: mod.exports.useStepKickoff,
@@ -295,6 +305,9 @@ function mountUiHarness(
     subscribeResearchPaneTab: mod.exports.subscribeResearchPaneTab as (
       cb: (tab: "tasks" | "signoff") => void,
     ) => () => void,
+    composerRecipientScopeKey: mod.exports.composerRecipientScopeKey,
+    activateTaskRecipient: mod.exports.activateTaskRecipient,
+    updateScopedComposerRecipient: mod.exports.updateScopedComposerRecipient,
     cleanup: async () => {
       await act(async () => root.unmount());
       for (const [k, desc] of saved.reverse()) {
@@ -348,6 +361,196 @@ function makeTextMsg(role: "user" | "assistant", text: string, id: string): Chat
     blocks: [{ kind: "text", text }],
   };
 }
+
+test("原消息只追问指定席，切换收件人与同名项目保留独立草稿", async () => {
+  const rootA = "/first/同名项目";
+  const rootB = "/second/同名项目";
+  const originSession = "review-origin";
+  const calls: { command: string; input: any }[] = [];
+  const ui = mountUiHarness(async (command, args: any) => {
+    if (command === "independent_review_lookup_association") {
+      return args.query.projectRoot === rootA ? [{ originTurnId: "first-question", reviewId: "review-1" }] : [];
+    }
+    if (command === "independent_review_list") {
+      return args.projectRoot === rootA ? [{ reviewId: "review-1", ledger: [
+        { slotId: "a", alias: "原文席", model: "model-a", status: "submitted", opinionText: "第一席意见" },
+        { slotId: "b", alias: "论证席", model: "model-b", status: "submitted", opinionText: "第二席意见" },
+      ] }] : [];
+    }
+    if (command === "preview_independent_review_followup" || command === "send_independent_review_followup") {
+      calls.push({ command, input: args.input });
+      return { approvalDigest: "approved", connectionName: "本地合成连接", model: "model-b", maxCostUsd: 0.001 };
+    }
+  });
+  let mainSends = 0;
+  const render = async (cwd: string) => {
+    await ui.act(async () => ui.root.render(ui.createElement("div", { style: { display: "flex", height: "680px" } },
+      ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        cwd, tabId: "tab-review", sessionId: cwd === rootA ? originSession : "another-session",
+        reuseKey: projectMainReuseKey(cwd, process.platform === "win32"),
+        messages: [makeTextMsg("user", "请检查我的问题", "first-question")],
+        onSend: async () => { mainSends += 1; return null; },
+      })), ui.createElement(ui.ConfirmDialogHost),
+    )));
+    await ui.flush();
+  };
+  const composer = () => ui.host.querySelector("textarea") as HTMLTextAreaElement;
+  const type = async (value: string) => ui.act(async () => {
+    Object.getOwnPropertyDescriptor(ui.w.HTMLTextAreaElement.prototype, "value")!.set!.call(composer(), value);
+    composer().dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+  });
+  const select = async (alias: string) => {
+    const card = ui.host.querySelector('[aria-label="此消息的独立会审回复"]')!;
+    const button = Array.from(card.querySelectorAll("button")).find((item) => item.parentElement?.textContent?.includes(alias))!;
+    await ui.act(async () => button.click());
+  };
+  try {
+    await render(rootA);
+    await type("未发送的主对话草稿");
+    await select("原文席");
+    await type("第一席未发草稿");
+    await select("论证席");
+    await type("请说明第二项分歧");
+    await ui.act(async () => composer().dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await ui.flush();
+    assert.deepEqual(calls.map((call) => call.command), ["preview_independent_review_followup"]);
+    assert.match(ui.body.textContent ?? "", /论证席.*本地合成连接.*0\.00100/);
+    const send = findButton(ui.body, "发送给此席");
+    assert.ok(send);
+    await ui.act(async () => send.click());
+    await ui.flush();
+    assert.equal(mainSends, 0);
+    assert.deepEqual(calls.map(({ command, input }) => [command, input.slotId, input.originConversationId, input.question]), [
+      ["preview_independent_review_followup", "b", originSession, "请说明第二项分歧"],
+      ["send_independent_review_followup", "b", originSession, "请说明第二项分歧"],
+    ]);
+    assert.equal(calls[0].input.id, calls[1].input.id);
+    await render(rootB);
+    assert.equal(ui.host.querySelector('[aria-label="此消息的独立会审回复"]'), null);
+    assert.equal(composer().value, "");
+    await render(rootA);
+    await select("原文席");
+    assert.equal(composer().value, "第一席未发草稿");
+    await ui.act(async () => findButton(ui.host, "回到主对话")!.click());
+    assert.equal(composer().value, "未发送的主对话草稿");
+  } finally {
+    await ui.cleanup();
+  }
+});
+
+test("A09 追问取消不误报红错、弹窗期间切项目不串稿、任务收件人双向互斥、待核对可解除", async () => {
+  const rootA = "/first/追问边界";
+  const rootB = "/second/追问边界";
+  const originSession = "review-edge";
+  const resolvedCalls: any[] = [];
+  const ui = mountUiHarness(async (command, args: any) => {
+    if (command === "independent_review_lookup_association") {
+      return args.query.projectRoot === rootA ? [{ originTurnId: "q1", reviewId: "review-edge-1" }] : [];
+    }
+    if (command === "independent_review_list") {
+      return args.projectRoot === rootA ? [{
+        reviewId: "review-edge-1",
+        projectRoot: rootA,
+        ledger: [
+          { slotId: "a", alias: "原文席", model: "model-a", status: "submitted", opinionText: "第一席意见" },
+          { slotId: "b", alias: "论证席", model: "model-b", status: "submitted", opinionText: "第二席意见" },
+        ],
+        followups: [
+          { id: "fu-stuck", slotId: "a", question: "此前超时追问", status: "pending_verify", reply: null, reason: "连接超时" },
+        ],
+      }] : [];
+    }
+    if (command === "preview_independent_review_followup") {
+      return { approvalDigest: "digest-1", connectionName: "本地合成连接", model: "model-b", maxCostUsd: 0.002 };
+    }
+    if (command === "resolve_independent_review_followup") {
+      resolvedCalls.push(args);
+      return { reviewId: "review-edge-1", projectRoot: rootA, ledger: [], followups: [] };
+    }
+  });
+  const render = async (cwd: string) => {
+    await ui.act(async () => ui.root.render(ui.createElement("div", { style: { display: "flex", height: "680px" } },
+      ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        cwd, tabId: "tab-review-edge", sessionId: cwd === rootA ? originSession : "other-session",
+        reuseKey: projectMainReuseKey(cwd, process.platform === "win32"),
+        messages: [makeTextMsg("user", "请复核这一节", "q1")],
+        onSend: async () => null,
+      })), ui.createElement(ui.ConfirmDialogHost),
+    )));
+    await ui.flush();
+  };
+  const composer = () => ui.host.querySelector("textarea") as HTMLTextAreaElement;
+  const type = async (value: string) => ui.act(async () => {
+    Object.getOwnPropertyDescriptor(ui.w.HTMLTextAreaElement.prototype, "value")!.set!.call(composer(), value);
+    composer().dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+  });
+  const select = async (alias: string) => {
+    const card = ui.host.querySelector('[aria-label="此消息的独立会审回复"]')!;
+    const button = Array.from(card.querySelectorAll("button")).find((item) => item.parentElement?.textContent?.includes(alias))!;
+    await ui.act(async () => button.click());
+  };
+  try {
+    await render(rootA);
+    await select("论证席");
+    await type("保留这条追问草稿");
+    // 1. 触发确认弹窗后点「继续编辑」：草稿完整保留，不报红错
+    await ui.act(async () => composer().dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await ui.flush();
+    assert.equal(composer().value, "保留这条追问草稿", "确认弹窗期间不得提前清空输入框");
+    const cancelBtn = findButton(ui.body, "继续编辑");
+    assert.ok(cancelBtn);
+    await ui.act(async () => cancelBtn.click());
+    await ui.flush();
+    assert.equal(composer().value, "保留这条追问草稿");
+    assert.doesNotMatch(ui.host.textContent ?? "", /已保留追问草稿/);
+
+    // 2. 确认弹窗打开期间切到项目 B 再取消：B 输入框不被 A 草稿污染，切回 A 追问草稿仍在
+    await ui.act(async () => composer().dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await ui.flush();
+    await render(rootB);
+    assert.equal(composer().value, "");
+    const cancelAfterSwitch = findButton(ui.body, "继续编辑");
+    assert.ok(cancelAfterSwitch);
+    await ui.act(async () => cancelAfterSwitch.click());
+    await ui.flush();
+    assert.equal(composer().value, "", "切到项目 B 后取消弹窗绝不能把项目 A 的追问草稿写进项目 B");
+    await render(rootA);
+    await select("论证席");
+    assert.equal(composer().value, "保留这条追问草稿", "切回项目 A 后原追问草稿应完整保留");
+
+    // 3. 选中任务收件人时自动清除追问收件人（双向互斥）
+    const scopeKey = ui.composerRecipientScopeKey(rootA, process.platform === "win32");
+    await ui.act(async () => {
+      ui.updateScopedComposerRecipient(scopeKey, (prev: any) =>
+        ui.activateTaskRecipient(prev, {
+          projectRoot: rootA,
+          workspaceName: "lit-search",
+          worktreePath: `${rootA}/.ccode/workspaces/lit-search`,
+          stepName: "文献检索",
+          runId: "run-1",
+          boundPermission: "workspace",
+        }),
+      );
+    });
+    await ui.flush();
+    assert.equal(ui.host.querySelector('[aria-label="追问收件人"]'), null, "选择任务收件人后必须清除追问收件人");
+    assert.match(ui.host.textContent ?? "", /发给 · 文献检索/);
+
+    // 4. 待核对追问提供「标为未收到」显式解锁入口
+    const resolveBtn = findButton(ui.host, "标为未收到");
+    assert.ok(resolveBtn, "pending_verify 追问应提供显式核对解锁按钮");
+    await ui.act(async () => resolveBtn.click());
+    await ui.flush();
+    const confirmResolve = findButton(ui.body, "确认未收到");
+    assert.ok(confirmResolve);
+    await ui.act(async () => confirmResolve.click());
+    await ui.flush();
+    assert.equal(resolvedCalls.length, 1);
+    assert.deepEqual(resolvedCalls[0], { projectRoot: rootA, reviewId: "review-edge-1", followupId: "fu-stuck" });
+  } finally {
+    await ui.cleanup();
+  }
+});
 
 function makeTestProfile(): ProfileDto {
   return {
