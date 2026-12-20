@@ -219,8 +219,8 @@ export function filterMcpsBySharedScope(
 }
 
 export interface LoadedSessionToolSnapshot {
-  skillIds: string[];
-  mcpIds: string[];
+  skillIds?: string[] | null;
+  mcpIds?: string[] | null;
 }
 
 export type McpHealthFreshness = "verified" | "stale_check" | "unverified" | "last_failed";
@@ -327,10 +327,10 @@ export function classifySessionTools(
   const nowMs = input.nowMs ?? Date.now();
   const agentId = input.agentId.trim();
   const recommendedSet = new Set(input.projectRecommendedSkills ?? []);
-  const loadedSkills = input.loadedAtSessionStart
+  const loadedSkills = input.loadedAtSessionStart?.skillIds
     ? new Set(input.loadedAtSessionStart.skillIds)
     : null;
-  const loadedMcps = input.loadedAtSessionStart
+  const loadedMcps = input.loadedAtSessionStart?.mcpIds
     ? new Set(input.loadedAtSessionStart.mcpIds)
     : null;
   const isolatable = SESSION_MCP_ISOLATABLE_AGENTS.has(agentId);

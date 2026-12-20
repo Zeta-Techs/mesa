@@ -28,6 +28,7 @@ export default function MainChatReviewProposalCard({
   collaborationMode,
   busy = false,
   errorText,
+  noticeText,
   launchPreview,
   onConfirm,
   onOnlyUseCurrentAnswer,
@@ -38,6 +39,7 @@ export default function MainChatReviewProposalCard({
   collaborationMode: CollaborationMode;
   busy?: boolean;
   errorText?: string;
+  noticeText?: string;
   launchPreview?: { revision: number; value: ManualReviewPreviewDto };
   onConfirm: (proposal: EditableReviewProposalState) => void;
   onOnlyUseCurrentAnswer: (proposal: EditableReviewProposalState) => void;
@@ -75,6 +77,56 @@ export default function MainChatReviewProposalCard({
       toggleMaterialId: materialId,
     });
     if (res.changed) setProposal(res.next);
+  }
+
+  const needsControlledAdjust =
+    proposal.accessScope !== "selected_excerpts" ||
+    proposal.crossRounds !== 0 ||
+    proposal.seats.length !== 2;
+
+  function handleNormalizeControlledReview() {
+    let next = proposal;
+    const adjusted = applyReviewProposalAdjustment(next, {
+      accessScope: "selected_excerpts",
+      crossRounds: 0,
+    });
+    if (adjusted.changed) next = adjusted.next;
+    if (next.seats.length !== 2) {
+      const defaults = [
+        {
+          id: "s1",
+          role: "source-check",
+          alias: "原文核查席",
+          profileId: usableProfiles[0]?.id ?? "",
+          agentId: usableProfiles[0]?.agent ?? "",
+          model: usableProfiles[0] ? chatEligibleModelsForProfile(usableProfiles[0]).models[0] ?? "" : "",
+          canReadWholeProject: false,
+          supportsExcerptIsolation: false,
+          estimatedCallUsd: null,
+        },
+        {
+          id: "s2",
+          role: "reasoning-review",
+          alias: "论证评审席",
+          profileId: usableProfiles[1]?.id ?? usableProfiles[0]?.id ?? "",
+          agentId: usableProfiles[1]?.agent ?? usableProfiles[0]?.agent ?? "",
+          model: (usableProfiles[1] ?? usableProfiles[0])
+            ? chatEligibleModelsForProfile(usableProfiles[1] ?? usableProfiles[0]).models[0] ?? ""
+            : "",
+          canReadWholeProject: false,
+          supportsExcerptIsolation: false,
+          estimatedCallUsd: null,
+        },
+      ];
+      const seats = [next.seats[0] ?? defaults[0], next.seats[1] ?? defaults[1]];
+      next = {
+        ...next,
+        revision: next.revision + (adjusted.changed ? 0 : 1),
+        seats,
+        costSummary: { ...next.costSummary, maxCalls: 2 },
+      };
+    }
+    setProposal(next);
   }
 
   function handleReject() {
@@ -202,6 +254,25 @@ export default function MainChatReviewProposalCard({
         </span>
       </div>
 
+      {needsControlledAdjust && (
+        <div
+          data-testid="review-proposal-controlled-adjust"
+          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text"
+        >
+          <span>
+            主对话受控快评仅支持「已选摘录 · 单轮 · 2 席独立复核」；当前提议为
+            {proposal.crossRounds > 0 ? `交叉 ${proposal.crossRounds} 轮` : "单轮"} / {proposal.seats.length} 席 / {proposal.effectiveReadableScopeSummary}。
+          </span>
+          <button
+            type="button"
+            onClick={handleNormalizeControlledReview}
+            className="shrink-0 rounded border border-field bg-canvas px-2 py-0.5 text-micro text-l1 hover:bg-hover"
+          >
+            切为单轮已选摘录（2 席）
+          </button>
+        </div>
+      )}
+
       {proposal.hasScopeIsolationMismatch && !reviewed && (
         <div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text">
           <AlertTriangle size={12} className="mt-0.5 shrink-0" />
@@ -229,6 +300,15 @@ export default function MainChatReviewProposalCard({
 
       {collaborationMode === "bounded_auto" && (
         <AutoCollabAuthorizationForm projectRoot={projectRoot} proposal={proposal} profiles={usableProfiles} />
+      )}
+
+      {noticeText && !errorText && (
+        <div
+          data-testid="review-proposal-notice"
+          className="mt-2 rounded-md bg-ok-bg/25 px-2.5 py-1.5 text-xs text-ok-text"
+        >
+          {noticeText}
+        </div>
       )}
 
       {errorText && (

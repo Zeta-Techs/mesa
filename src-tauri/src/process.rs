@@ -917,6 +917,24 @@ pub(crate) fn register_capture_handle(id: &str) -> Result<CaptureHandle, String>
     })
 }
 
+/// 为已登记的捕获任务绑定额外取消别名（如手动会审按 `manual-review-<rid>-<idx>` 取消官方 CLI 进程）。
+pub(crate) struct CaptureAlias {
+    _reg: CaptureRegistration,
+}
+
+pub(crate) fn alias_capture(alias: &str, target_id: &str) -> Option<CaptureAlias> {
+    let mut registry = captures().lock().unwrap_or_else(|e| e.into_inner());
+    let existing = registry.get(target_id)?;
+    let cloned = ActiveCapture {
+        cancelled: existing.cancelled.clone(),
+        activity: existing.activity.clone(),
+    };
+    registry.insert(alias.to_string(), cloned);
+    Some(CaptureAlias {
+        _reg: CaptureRegistration(alias.to_string()),
+    })
+}
+
 #[cfg(windows)]
 struct CaptureJob(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]

@@ -65,7 +65,11 @@ export default function RememberCard({
     const line = draft.trim();
     if (!line || !projectPath) return;
     if (scope === "turn_only" && mode === "memory") {
-      onTurnOnly?.(line);
+      if (!onTurnOnly) {
+        setError("当前位置没有可接收本轮例外的活跃项目对话，请回到项目对话或选择「本项目」");
+        return;
+      }
+      onTurnOnly(line);
       setDoneLabel("已设为仅本轮使用（未写入长期项目记忆）");
       setState("done");
       setEditing(false);
@@ -156,7 +160,12 @@ export default function RememberCard({
         },
       );
       if (resolution === "this_turn_only") {
-        if (res.turnOnlyText) onTurnOnly?.(res.turnOnlyText);
+        if (!onTurnOnly) {
+          setError("当前位置没有可接收本轮例外的活跃项目对话，请回到项目对话后再试");
+          setState("conflict");
+          return;
+        }
+        if (res.turnOnlyText) onTurnOnly(res.turnOnlyText);
         setDoneLabel("已设为仅本轮例外（保留原长期决定）");
       } else if (resolution === "keep_existing") {
         setDoneLabel("已保留原决定");

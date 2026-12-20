@@ -14,14 +14,17 @@ import {
   summarizeBuiltinToolMenuState,
   type BuiltinToolMenuDisplayState,
 } from "../session-builtin-tools";
+import { triggerMainChatActionCardsRefresh } from "../main-chat-actions";
 
 export interface InsertMenuLiveContext {
   agentId?: string | null;
   cwd?: string | null;
   running?: boolean;
   isReadOnly?: boolean;
+  nativeChannel?: boolean;
   draftKey?: string | null;
   mcpStartup?: Readonly<Record<string, McpStartupStatus>>;
+  dynamicCommands?: readonly { name: string }[] | null;
   getSnapshot?: () => {
     text: string;
     selectionStart: number;
@@ -61,21 +64,47 @@ export default function InsertMenuItems({
   const [liveClass, setLiveClass] = useState<{ scope: string; value: SessionToolsClassification } | null>(null);
   const [liveBuiltin, setLiveBuiltin] = useState<{ scope: string; value: BuiltinToolMenuDisplayState } | null>(null);
   const [builtinPreviewMsg, setBuiltinPreviewMsg] = useState<string | null>(null);
-  const scope = JSON.stringify([liveContext?.agentId, liveContext?.cwd, liveContext?.running, liveContext?.isReadOnly, liveContext?.draftKey, liveContext?.mcpStartup]);
+  const scope = JSON.stringify([
+    liveContext?.agentId,
+    liveContext?.cwd,
+    liveContext?.running,
+    liveContext?.isReadOnly,
+    liveContext?.nativeChannel,
+    liveContext?.draftKey,
+    liveContext?.mcpStartup,
+    liveContext?.dynamicCommands?.map((c) => c.name),
+  ]);
 
   useEffect(() => {
     if (externalClassification || !liveContext?.agentId) return;
     let stale = false;
     const agentId = liveContext.agentId;
     const running = Boolean(liveContext.running);
+    const liveCommandNames = liveContext.dynamicCommands?.length
+      ? new Set(
+          liveContext.dynamicCommands
+            .map((c) => c.name.trim().replace(/^\//, "").toLowerCase())
+            .filter(Boolean),
+        )
+      : null;
     void fetchSessionToolRawCatalog(liveContext.cwd).then((raw) => {
       if (stale) return;
+      const verifiedSkillIds =
+        running && liveCommandNames
+          ? raw.skills
+              .filter((s) => liveCommandNames.has(s.name.trim().toLowerCase()))
+              .map((s) => s.id)
+          : null;
       const firstPass = classifySessionTools({
         agentId,
         sessionRunning: running,
         isReadOnlySession: Boolean(liveContext.isReadOnly),
         skills: raw.skills,
         mcps: raw.mcps,
+        loadedAtSessionStart:
+          verifiedSkillIds && verifiedSkillIds.length > 0
+            ? { skillIds: verifiedSkillIds }
+            : null,
         mcpDistStatus: raw.mcpDistStatus,
         mcpCmdPathStatus: raw.mcpCmdPathStatus,
         mcpStartup: liveContext.mcpStartup,
@@ -85,7 +114,7 @@ export default function InsertMenuItems({
       void inspectSessionBuiltinTools({
         projectRoot: liveContext.cwd,
         agentId,
-        nativeChannel: false,
+        nativeChannel: Boolean(liveContext.nativeChannel),
         purpose: liveContext.isReadOnly ? "readonly_discuss" : "main_chat",
       })
         .then((rep) => {
@@ -285,7 +314,19 @@ export default function InsertMenuItems({
       {runtimeUnverified.length > 0 && (
         <li data-unverified-session-tools="1" className="mt-1 space-y-1 border-t border-hairline px-2 py-1.5 text-micro text-l3">
           <span className="block font-medium text-l2">当前会话加载未核实</span>
-          {runtimeUnverified.map((item) => <p key={`${item.kind}:${item.id}`}>{item.name} · {item.reason}</p>)}
+          {runtimeUnverified.map((item) => (
+            <div key={`${item.kind}:${item.id}`} className="flex items-center justify-between gap-1.5">
+              <p className="min-w-0 truncate">{item.name} · {item.reason}</p>
+              <button
+                type="button"
+                onClick={() => (item.kind === "skill" ? onSkill(item.name) : onMcp(item.name))}
+                className="shrink-0 rounded border border-hairline bg-canvas px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1"
+                title="会话未返回加载回执，仍可将名称插入输入框供本轮引用"
+              >
+                插入
+              </button>
+            </div>
+          ))}
         </li>
       )}
 
@@ -322,15 +363,24 @@ export default function InsertMenuItems({
                     type="button"
                     onClick={() => {
                       if (tool.requiresUserApproval && liveContext?.cwd) {
+                        const targetRoot = liveContext.cwd;
+                        const needsStep = tool.name === "propose_work_order" || tool.name === "propose_rework";
                         void submitSessionProposalPreview({
-                          projectRoot: liveContext.cwd,
+                          projectRoot: targetRoot,
                           entryChannel: "native_mcp",
                           callerOrigin: "host_builtin",
                           provenance: "user_turn",
                           rawActionOrTool: tool.name,
                           title: tool.label,
                           proposedChanges: `准备发起「${tool.label}」待确认提案预览`,
-                        }).then((res) => setBuiltinPreviewMsg(res.message)).catch(() => {});
+                          targetRef: tool.name === "propose_work_order" ? "project" : undefined,
+                          stepNumber: needsStep ? 1 : undefined,
+                        })
+                          .then((res) => {
+                            setBuiltinPreviewMsg(res.message);
+                            triggerMainChatActionCardsRefresh(targetRoot);
+                          })
+                          .catch(() => {});
                       } else {
                         onSkill(tool.label);
                       }

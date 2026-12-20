@@ -422,6 +422,40 @@ pub(crate) fn extract_commands(list: &Value) -> Vec<ChannelCommandDto> {
     out
 }
 
+fn extract_init_mcp_events(raw: &Value) -> Vec<ChannelEvent> {
+    let Some(mcps) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in mcps {
+        let Some(name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && n.len() <= 128)
+        else {
+            continue;
+        };
+        let status = match item
+            .get("status")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("connected" | "ready") => "ready",
+            Some("pending" | "connecting" | "starting") => "starting",
+            Some("failed" | "needs-auth" | "error") => "failed",
+            Some("cancelled" | "disabled") => "cancelled",
+            _ => continue,
+        };
+        out.push(ChannelEvent::McpStartup {
+            name: crate::sessions::redact_sensitive_text(name),
+            status,
+        });
+    }
+    out
+}
+
 fn handle(ch: &Arc<Channel>, msg: &Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("system") if msg.get("subtype").and_then(Value::as_str) == Some("init") => {
@@ -451,6 +485,9 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
                 if !cmds.is_empty() {
                     events.push(ChannelEvent::Commands(cmds));
                 }
+            }
+            if let Some(mcps) = msg.get("mcp_servers") {
+                events.extend(extract_init_mcp_events(mcps));
             }
             if !events.is_empty() {
                 feed(ch, events);
@@ -1035,5 +1072,20 @@ mod tests {
         assert_eq!(v[0]["source"]["media_type"], "image/png");
         assert_eq!(v[0]["source"]["data"], "AAAA");
         assert_eq!(v[1], json!({ "type": "text", "text": "/tmp/a.png\n看这张图" }));
+    }
+
+    #[test]
+    fn extract_init_mcp_events_maps_claude_mcp_statuses() {
+        let evs = extract_init_mcp_events(&json!([
+            { "name": "zotero", "status": "connected" },
+            { "name": "broken", "status": "needs-auth" },
+            { "name": "booting", "status": "connecting" },
+            { "name": "off", "status": "disabled" }
+        ]));
+        assert_eq!(evs.len(), 4);
+        assert!(matches!(&evs[0], ChannelEvent::McpStartup { name, status: "ready" } if name == "zotero"));
+        assert!(matches!(&evs[1], ChannelEvent::McpStartup { name, status: "failed" } if name == "broken"));
+        assert!(matches!(&evs[2], ChannelEvent::McpStartup { name, status: "starting" } if name == "booting"));
+        assert!(matches!(&evs[3], ChannelEvent::McpStartup { name, status: "cancelled" } if name == "off"));
     }
 }

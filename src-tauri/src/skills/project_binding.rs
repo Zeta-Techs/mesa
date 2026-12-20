@@ -388,6 +388,22 @@ pub(crate) fn pinned_skill_declared_outputs(project_root: &Path, skill_name: &st
     parse_skill_md(&pinned_dir.join("SKILL.md")).outputs
 }
 
+/// 供目标运行优先查项目固定技能快照（已固定时强校验 SHA-256，不回退全局）。
+pub(crate) fn verified_pinned_skill_dir(project_root: &Path, name: &str) -> Result<Option<(PathBuf, String)>, String> {
+    let owner = crate::project_memory::lifecycle::resolve_memory_project_root(project_root)
+        .or_else(|_| crate::paths::canonicalize_plain(project_root).map_err(|e| e.to_string()))?;
+    if !bindings_file_path(&owner).exists() {
+        return Ok(None);
+    }
+    let _guard = crate::projects::project_config_lock(&owner)?;
+    let (bindings, _) = read_binding_file_at(&owner)?;
+    let Some(pin) = bindings.skill_pins.iter().find(|p| p.name == name) else {
+        return Ok(None);
+    };
+    let (dir, sha) = verified_skill_pin(&owner, pin).map_err(|e| format!("固定技能「{}」：{e}", pin.name))?;
+    Ok(Some((dir, sha)))
+}
+
 /// 普通项目会话（主对话、子会话、工作树分支会话）加载已核验的项目固定技能指令。
 pub(crate) fn project_pinned_skills_context_at(
     project_root: &Path,

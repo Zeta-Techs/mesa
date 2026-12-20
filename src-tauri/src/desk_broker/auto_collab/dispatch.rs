@@ -30,7 +30,11 @@ fn prepare_manual_review(
     input.project_root = root.to_string_lossy().into_owned();
     input.input_versions = prepared.materials.clone();
     input.budget_boundary.estimated_round1_usd = connections.iter().try_fold(0.0, |total, conn| {
-        conn.quoted_usd_per_call.map(|quote| total + quote)
+        if conn.official {
+            Some(total)
+        } else {
+            conn.quoted_usd_per_call.map(|quote| total + quote)
+        }
     });
     if input.budget_boundary.budget_enabled && input.budget_boundary.estimated_round1_usd.is_none() {
         return Err("当前席位含无法估算的费用，不能在硬预算下执行".into());
@@ -138,6 +142,12 @@ pub(crate) fn start_manual_review(
             let _ = crate::main_chat_actions::record_main_chat_action_outcome_at(
                 &root, &proposal_id, &format!("会审 {review_id} 已记录 {received}/{} 席首轮意见，其余席位请核对状态", prepared.seats.len()), true,
             );
+            if let Some(ref a) = app {
+                let _ = a.emit(
+                    "main-chat-proposals-changed",
+                    serde_json::json!({ "projectRoot": root.to_string_lossy() }),
+                );
+            }
             emit_updated_opt(app.as_ref(), &root);
         });
     }
@@ -164,10 +174,28 @@ fn run_manual_seat(
 
 pub(super) fn send_prepared_manual_seat(seat: &PreparedSeat, request_id: &str) -> Result<String, String> {
     match &seat.transport {
-        Transport::Official(profile) => crate::ai::ai_prompt_impl_full(
-            vec![profile.clone()], Some(profile.id.clone()), Some(seat.connection.model.clone()),
-            Some("consult"), seat.prompt.clone(), None, None, None,
-        ),
+        Transport::Official(profile) => {
+            let alias_slot: std::sync::Arc<std::sync::Mutex<Option<crate::process::CaptureAlias>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
+            let alias_slot_cb = alias_slot.clone();
+            let req_id = request_id.to_string();
+            let res = crate::process::with_capture_start_guard(
+                Box::new(move |run_id| {
+                    if let Ok(mut guard) = alias_slot_cb.lock() {
+                        *guard = crate::process::alias_capture(&req_id, run_id);
+                    }
+                    Ok(())
+                }),
+                || {
+                    crate::ai::ai_prompt_impl_full(
+                        vec![profile.clone()], Some(profile.id.clone()), Some(seat.connection.model.clone()),
+                        Some("consult"), seat.prompt.clone(), None, None, None,
+                    )
+                },
+            );
+            drop(alias_slot);
+            res
+        }
         Transport::Direct(target) => send_manual_text(target, &seat.prompt, request_id),
     }
 }
@@ -369,7 +397,7 @@ pub(super) fn start(
         }
         let budget = auth.budget_usd.unwrap_or_default();
         input.budget_boundary = ReviewBudgetBoundaryDto {
-            budget_enabled: budget >= 0.01,
+            budget_enabled: budget > 0.0,
             budget_usd: Some(budget),
             raw_budget_input: None,
             estimated_round1_usd: None,
@@ -575,6 +603,10 @@ fn run_review(
                 "独立复核意见已保存，可回到原对话查看",
                 true,
             );
+            let _ = app.emit(
+                "main-chat-proposals-changed",
+                serde_json::json!({ "projectRoot": root.to_string_lossy() }),
+            );
         }
     }
     emit_updated(&app, &root);
@@ -756,7 +788,7 @@ fn run_seat(
     }
     let text = match response {
         Ok(text) => text,
-        Err(reason) if seat.connection.official => {
+        Err(reason) => {
             review_event(
                 root,
                 id,
@@ -765,9 +797,9 @@ fn run_seat(
                 String::new(),
                 Some(reason.clone()),
             )?;
+            emit_updated(app, root);
             return Err(reason);
         }
-        Err(reason) => return Err(reason),
     };
     review_event(root, id, slot, "reply", text, None)?;
     emit_updated(app, root);

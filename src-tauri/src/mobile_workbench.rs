@@ -2050,8 +2050,16 @@ fn handle_request(sess: Arc<RunningServer>, mut rq: tiny_http::Request) {
                 let _ = rq.respond(reply_err(403, "未登记的项目"));
                 return;
             };
-            match crate::project_memory::add_project_rule(Path::new(&p.path), text, "手机工作台确认") {
-                Ok(()) => {
+            let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            match crate::project_memory::lifecycle::add_project_rule_checked(Path::new(&p.path), text, "手机工作台确认", force) {
+                Ok(Some(conflict)) => {
+                    let _ = rq.respond(reply_json(409, serde_json::json!({
+                        "ok": false, "code": "memory_conflict",
+                        "error": "该条目与现有项目规则或长期知识冲突，请确认是否替换或到桌面端处理",
+                        "conflict": conflict,
+                    })));
+                }
+                Ok(None) => {
                     if let Some(ref app) = sess.app {
                         let _ = app.emit("mobile-workbench-assistant-updated", ());
                     }

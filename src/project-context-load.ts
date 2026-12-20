@@ -18,9 +18,18 @@ import { classifyMainChatCliMcp } from "./main-chat-actions";
 import { guardCrossProjectContextAttachment } from "./main-chat-capability";
 import { evaluateLockedRulesBudget } from "./project-memory-lifecycle";
 import { isProjectMainKeyFor } from "./quick-chat";
+import { samePath } from "./path-utils";
+import { normalizeWorkMode } from "./work-mode";
+import { extractBoundProjectRootFromReuseKey } from "./main-chat-capability";
+import {
+  buildLocalInstructionPreview,
+  emptyAgentInstructionRecord,
+  type AgentInstructionStoreDto,
+} from "./agent-instructions";
 import type {
   KnowledgeForAiDto,
   ProjectConfigReadDto,
+  ProjectDto,
   ProjectStatusDto,
   RunDto,
   SkillDto,
@@ -283,24 +292,14 @@ export async function loadProjectContextPackDetailed(
     lockedRulesWarning,
     staleMemoryCount,
   } = await gatherPack(input);
-  // 对话注入三态：off = 不注入；custom = 按模板（空模板 fail-open 回自动）。
-  // goal 包（开工任务书/验收后写入/编程车道目标）不经过这里，保持验收合同行。
-  if (!isGoal && injectionMode === "off") {
-    return {
-      text: "",
-      injectionMode,
-      configLoadError,
-      memoryLoadError,
-      lockedRulesWarning,
-      crossProjectBlocked: false,
-      crossProjectBlockReason: null,
-      staleMemoryCount,
-    };
-  }
+  // 对话注入三态：off = 不附带项目说明与长期知识（但项目固定技能校验与约束绝不跳过：R19）；
+  // custom = 按模板（空模板 fail-open 回自动）。goal 包不经过 off 截断，保持验收合同行。
   const basePack =
-    !isGoal && injectionMode === "custom" && injectionTemplate
-      ? renderSessionInjection(injectionTemplate, packInput)
-      : renderProjectContextPack(packInput);
+    !isGoal && injectionMode === "off"
+      ? ""
+      : !isGoal && injectionMode === "custom" && injectionTemplate
+        ? renderSessionInjection(injectionTemplate, packInput)
+        : renderProjectContextPack(packInput);
 
   let pinnedSkillsBlock = "";
   let pinnedWarning = lockedRulesWarning;
@@ -324,6 +323,19 @@ export async function loadProjectContextPackDetailed(
     : basePack
       ? `${basePack}\n\n${pinnedSkillsBlock}`
       : pinnedSkillsBlock;
+
+  if (!isGoal && injectionMode === "off") {
+    return {
+      text: packWithPinned,
+      injectionMode,
+      configLoadError,
+      memoryLoadError,
+      lockedRulesWarning: pinnedWarning,
+      crossProjectBlocked: false,
+      crossProjectBlockReason: null,
+      staleMemoryCount,
+    };
+  }
 
   const isResearchMainChat =
     !isGoal &&
@@ -374,4 +386,69 @@ export async function loadProjectContextPackDetailed(
 export async function loadProjectContextPack(input: PackRequest): Promise<string> {
   const detailed = await loadProjectContextPackDetailed(input);
   return detailed.text;
+}
+
+/**
+ * 交互式新会话首轮启动包：合并项目背景包 + `FirstMessage` 通道个人/Agent/连接指令（R13/R47）。
+ * 对已走 `system_append`（如 Claude API 原生模式）的会话绝不重复拼进首条消息。
+ */
+export async function loadLaunchPackForTurn(input: {
+  cwd: string;
+  reuseKey?: string | null;
+  agentId: string;
+  profileId?: string | null;
+  accountType?: string | null;
+  native: boolean;
+  cliVersion?: string | null;
+}): Promise<string> {
+  const parts: string[] = [];
+  try {
+    const store = await invoke<AgentInstructionStoreDto>("get_agent_instructions").catch(() => null);
+    if (store) {
+      const rec = store.agents[input.agentId] ?? emptyAgentInstructionRecord(input.agentId);
+      const conn = input.profileId ? store.connections[input.profileId] : undefined;
+      const preview = buildLocalInstructionPreview({
+        personalDraft: store.personalDefault ?? "",
+        agentDraft: rec.body ?? "",
+        inheritPersonal: rec.inheritPersonal !== false,
+        requireSystemLevel: Boolean(rec.requireSystemLevel),
+        connectionMode: conn?.mode ?? "inherit",
+        connectionDraft: conn?.body ?? "",
+        agent: input.agentId,
+        profileId: input.profileId ?? null,
+        pathKind: input.native ? "new_chat" : "terminal_compat",
+        accountType: input.accountType ?? "api",
+        cliInstalled: true,
+        cliVersion: input.cliVersion ?? null,
+        directApiEligible: false,
+        hasRepoRules: false,
+      });
+      if (preview.delivery.mode === "first_message" && preview.combinedText.trim()) {
+        parts.push(`## 个人与 Agent 指令\n\n${preview.combinedText.trim()}`);
+      }
+    }
+  } catch {
+    // 读取指令失败不阻断发送
+  }
+  try {
+    const list = await invoke<ProjectDto[]>("list_projects");
+    const project = list.find((p) => samePath(p.path, input.cwd, IS_WINDOWS));
+    if (project) {
+      const projectPack = await loadProjectContextPack({
+        name: project.name,
+        path: project.path,
+        workMode: normalizeWorkMode(project.workMode),
+        writeReview: false,
+        kind: "session",
+        reuseKey: input.reuseKey,
+        agentId: input.agentId,
+        native: input.native,
+        expectedProjectRoot: extractBoundProjectRootFromReuseKey(input.reuseKey),
+      });
+      if (projectPack.trim()) parts.push(projectPack.trim());
+    }
+  } catch {
+    // 非项目或读取失败按空项目包处理
+  }
+  return parts.join("\n\n");
 }

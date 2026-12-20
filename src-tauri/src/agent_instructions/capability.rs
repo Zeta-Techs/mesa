@@ -224,10 +224,14 @@ pub fn inspect_main_chat_capability_from(env: CapabilityProbeEnv<'_>) -> MainCha
     ];
 
     if let Some(raw_root) = env.project_root {
-        let resolved_root = raw_root
-            .ancestors()
-            .find(|p| p.join(".ccode/project.toml").exists())
-            .map(Path::to_path_buf)
+        let resolved_root = crate::project_memory::lifecycle::resolve_memory_project_root(raw_root)
+            .ok()
+            .or_else(|| {
+                raw_root
+                    .ancestors()
+                    .find(|p| p.join(".ccode/project.toml").exists())
+                    .map(Path::to_path_buf)
+            })
             .unwrap_or_else(|| raw_root.to_path_buf());
         let clean = crate::paths::strip_verbatim(
             std::fs::canonicalize(&resolved_root).unwrap_or_else(|_| resolved_root.clone()),

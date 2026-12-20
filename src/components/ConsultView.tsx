@@ -42,6 +42,13 @@ import {
   type ConsultRef,
 } from "../consult";
 import { applyPlanToTaskDraft } from "../owner-dm";
+import { pathWithin, samePath } from "../path-utils";
+import { projectMainReuseKey } from "../quick-chat";
+import {
+  readTurnOnlyProjectRules,
+  turnOnlyProjectRuleKey,
+  writeTurnOnlyProjectRules,
+} from "../project-memory-lifecycle";
 import { projectAgentLaunch, projectAssistantLaunch } from "../project-agents";
 import { AGENTS, type ProjectConfigReadDto, type ProjectDto, type WorkspaceDto } from "../types";
 import { pickStepWorkspace } from "../step-round";
@@ -690,7 +697,7 @@ export default function ConsultView({
         sectionTitle: "方案研讨结论",
         additions: body,
       });
-      await invoke("write_task_draft", {
+      const written = await invoke<{ revision?: string | null }>("write_task_draft", {
         projectRoot,
         stepName,
         content: nextDraft,
@@ -698,7 +705,7 @@ export default function ConsultView({
       });
       draftBaselineRef.current = {
         existed: true,
-        revision: verdict.nextRevisionBasis,
+        revision: written?.revision ?? verdict.nextRevisionBasis,
       };
       setDraftWritten(true);
       toast(`已写入「${stepName}」任务书草稿，可去私聊确认后直接开工`, "success");
@@ -708,6 +715,43 @@ export default function ConsultView({
       setWritingDraft(false);
     }
   }
+
+  const applyRememberTurnOnly = useCallback(
+    (ruleText: string) => {
+      const trimmed = ruleText.trim();
+      if (!trimmed || !projectRoot) return;
+      const tabs = useAppStore.getState().terminalRunInputs ?? [];
+      const activeTab = tabs.find(
+        (s) =>
+          !s.shell &&
+          (s.sessionId || s.reuseKey) &&
+          (samePath(s.cwd, projectRoot, IS_WINDOWS) || pathWithin(s.cwd, projectRoot, IS_WINDOWS)),
+      );
+      const key = activeTab
+        ? turnOnlyProjectRuleKey(
+            activeTab.cwd,
+            activeTab.agentId,
+            activeTab.sessionId || activeTab.reuseKey!,
+            IS_WINDOWS,
+          )
+        : turnOnlyProjectRuleKey(
+            projectRoot,
+            "*",
+            projectMainReuseKey(projectRoot, IS_WINDOWS),
+            IS_WINDOWS,
+          );
+      const id = `consult-${Date.now()}`;
+      const existing = readTurnOnlyProjectRules(key).filter((r) => r.text.trim() !== trimmed);
+      writeTurnOnlyProjectRules(key, [...existing, { id, text: trimmed }]);
+      toast(
+        activeTab
+          ? `已放入「${activeTab.title || "当前项目对话"}」的下一条消息（仅本轮生效）`
+          : "已放入本项目主对话下次发言（仅本轮生效，未写入长期项目记忆）",
+        "success",
+      );
+    },
+    [projectRoot],
+  );
 
   /** 「加入本次审阅 / 加进退回意见」（这一步开着工作副本时）：写入项目根结构化审阅批注条目（来源 aside），
    *  仅在用户显式点击时归入本次审阅，不改写工作副本文件、不替人自动发回 */
@@ -935,7 +979,9 @@ export default function ConsultView({
             )}
             <Tail m={msg} />
             {actions(msg)}
-            {remembering === msg.id && <RememberCard text={msg.conclusion ?? ""} projectPath={projectRoot} />}
+            {remembering === msg.id && (
+              <RememberCard text={msg.conclusion ?? ""} projectPath={projectRoot} onTurnOnly={applyRememberTurnOnly} />
+            )}
             {promoting === msg.id && (
               <PromoteCard
                 text={msg.conclusion ?? ""}
@@ -1088,7 +1134,7 @@ export default function ConsultView({
                 </button>
               )}
               {r.latestMsg && remembering === rememberKey && (
-                <RememberCard text={r.latestMsg.conclusion ?? ""} projectPath={projectRoot} />
+                <RememberCard text={r.latestMsg.conclusion ?? ""} projectPath={projectRoot} onTurnOnly={applyRememberTurnOnly} />
               )}
             </div>
           </div>
@@ -1540,7 +1586,9 @@ export default function ConsultView({
                           {m.text && <ChatMarkdown text={m.text} cwd={readCwd} />}
                           <Tail m={m} compact />
                           {actions(m)}
-                          {remembering === m.id && <RememberCard text={m.conclusion ?? ""} projectPath={projectRoot} />}
+                          {remembering === m.id && (
+                            <RememberCard text={m.conclusion ?? ""} projectPath={projectRoot} onTurnOnly={applyRememberTurnOnly} />
+                          )}
                           {promoting === m.id && (
                             <PromoteCard
                               text={m.conclusion ?? ""}

@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { IndependentReviewRecordDto } from "../independent-review";
+import { readComposerDraft, writeComposerDraft } from "../composer-drafts";
+import { projectMainReuseKey } from "../quick-chat";
 import { pathKey } from "../path-utils";
 import { IS_WINDOWS } from "../hotkeys";
 import { confirmDialog } from "./ConfirmDialog";
@@ -81,17 +83,44 @@ export function ReviewReplyCard({ record, onFollowup }: {
 }) {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
+  const [adoptedSlots, setAdoptedSlots] = useState<Record<string, boolean>>({});
+  const canFollowupStage = record.stage !== "round1_blind";
+
+  function bringOpinionToMainDraft(slotId: string, alias: string, model: string, opinion: string) {
+    const trimmed = opinion.trim();
+    if (!trimmed || !record.projectRoot) return;
+    const draftKey = projectMainReuseKey(record.projectRoot, IS_WINDOWS);
+    const prev = readComposerDraft(draftKey);
+    const snippet = `【参考独立会审 · ${alias}（${model}）】\n${trimmed}`;
+    const nextText = prev?.text?.trim() ? `${prev.text.trimEnd()}\n\n${snippet}` : snippet;
+    writeComposerDraft(draftKey, {
+      ...(prev ?? { paths: [] }),
+      text: nextText,
+    });
+    setAdoptedSlots((cur) => ({ ...cur, [slotId]: true }));
+  }
+
   return <details className="rounded border border-hairline bg-surface px-2.5 py-1.5 text-xs text-l2">
     <summary className="cursor-pointer">独立会审 · {record.ledger.filter((seat) => seat.status === "submitted").length}/{record.ledger.length} 席已回</summary>
     {resolveError && <div className="mt-1 break-words text-micro text-warn-text">{resolveError}</div>}
     {record.ledger.map((seat) => {
       const followups = record.followups?.filter((entry) => entry.slotId === seat.slotId) ?? [];
+      const opinionBody = seat.opinionText || seat.lateText || "";
       return <div key={seat.slotId} className="mt-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-l1">{seat.alias} · {seat.model}</span>
-          {onFollowup && seat.status === "submitted" && !followups.some((item) => item.status === "pending_verify") &&
+          {onFollowup && canFollowupStage && seat.status === "submitted" && !followups.some((item) => item.status === "pending_verify") &&
             <button type="button" className="rounded border border-hairline px-2 py-0.5 hover:bg-hover hover:text-l1"
               onClick={() => onFollowup({ reviewId: record.reviewId, slotId: seat.slotId, alias: seat.alias })}>追问此席</button>}
+          {seat.status === "submitted" && opinionBody.trim() && record.projectRoot && (
+            <button
+              type="button"
+              className="rounded border border-hairline px-2 py-0.5 hover:bg-hover hover:text-l1"
+              onClick={() => bringOpinionToMainDraft(seat.slotId, seat.alias, seat.model, opinionBody)}
+            >
+              {adoptedSlots[seat.slotId] ? "已带回草稿" : "带回草稿"}
+            </button>
+          )}
         </div>
         <div className="whitespace-pre-wrap break-words">{seat.opinionText || seat.lateText || seat.absentReason || "等待回执"}</div>
         {followups.map((item) => <div key={item.id} className="mt-1.5 border-l border-hairline pl-2">

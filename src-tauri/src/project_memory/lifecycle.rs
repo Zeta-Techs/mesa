@@ -940,6 +940,25 @@ pub async fn project_get_session_injection_backup(path: String) -> Result<Option
     .map_err(|e| e.to_string())?
 }
 
+/// 供手机工作台添加项目规则：先解析主项目根并检测语义/规则冲突，未传 `force` 且冲突时返回 `Ok(Some(conflict))` 拦截。
+pub(crate) fn add_project_rule_checked(
+    raw_root: &Path,
+    text: &str,
+    source: &str,
+    force: bool,
+) -> Result<Option<MemoryConflictPreview>, String> {
+    let canonical_root = resolve_memory_project_root(raw_root).unwrap_or_else(|_| raw_root.to_path_buf());
+    if !force {
+        if let Ok(doc) = super::read_at(&canonical_root) {
+            if let Some(conflict) = detect_conflict_at(&canonical_root, &doc, text, "已定", None) {
+                return Ok(Some(conflict));
+            }
+        }
+    }
+    super::add_project_rule(&canonical_root, text, source)?;
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -953,6 +953,49 @@ pub(crate) fn check_adoption(
     Ok(planned)
 }
 
+/// 普通目标 / 隔离运行优先按项目固定技能快照核验（R19）；未固定于本项目的技能再回退全局技能库。
+pub(crate) fn snapshot_named_skills_for_project(
+    project_root: Option<&Path>,
+    names: &[String],
+    agent: &str,
+) -> Result<Vec<crate::skills::SkillSnapshot>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(root) = project_root.filter(|p| p.is_dir()) else {
+        return crate::skills::snapshot_named_skills(names, agent);
+    };
+    let mut out = Vec::new();
+    let mut unpinned = Vec::new();
+    for name in names {
+        crate::paths::validate_fs_name(name)?;
+        if let Some((pinned_dir, sha)) = crate::skills::project_binding::verified_pinned_skill_dir(root, name)? {
+            let entry_path = pinned_dir.join("SKILL.md");
+            if fs::metadata(&entry_path).map_err(|e| e.to_string())?.len() > 256 * 1024 {
+                return Err(format!("项目固定技能 {name} 的入口超过 256 KB，未启动"));
+            }
+            let entry_text = fs::read_to_string(&entry_path)
+                .map_err(|e| format!("读取项目固定技能失败：{e}"))?;
+            if entry_text.len() > 256 * 1024 {
+                return Err(format!("项目固定技能 {name} 的入口超过 256 KB，未启动"));
+            }
+            out.push(crate::skills::SkillSnapshot {
+                name: name.clone(),
+                library_digest: sha.clone(),
+                runtime_digest: Some(sha),
+                source_revision: Some("project-pinned".into()),
+                entry_text,
+            });
+        } else {
+            unpinned.push(name.clone());
+        }
+    }
+    if !unpinned.is_empty() {
+        out.extend(crate::skills::snapshot_named_skills(&unpinned, agent)?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

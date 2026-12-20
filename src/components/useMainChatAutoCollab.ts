@@ -15,10 +15,11 @@ export function isIndependentReviewProposal(card: MainChatActionCardDto) {
     card.validationStatus === "valid" && card.executionState === "pending";
 }
 
-export function useMainChatAutoCollab({ projectRoot, conversationId, cards, state, enabled, onPause }: {
+export function useMainChatAutoCollab({ projectRoot, conversationId, cards, messages, state, enabled, onPause }: {
   projectRoot: string | null;
   conversationId: string;
   cards: readonly MainChatActionCardDto[];
+  messages?: readonly { id?: string | null; role?: string; timestamp?: string | null }[] | null;
   state: ProjectAutoCollabState | null;
   enabled: boolean;
   onPause: (cardId: string, message: string) => void;
@@ -36,8 +37,26 @@ export function useMainChatAutoCollab({ projectRoot, conversationId, cards, stat
     });
     if (!card) return;
     const proposal = buildReviewProposalFromActionCard(card, conversationId);
-    if (proposal.provenance === "user_explicit" || proposal.accessScope !== "selected_excerpts" || proposal.crossRounds !== 0) return;
+    if (proposal.provenance === "user_explicit") return;
+    if (proposal.accessScope !== "selected_excerpts" || proposal.crossRounds !== 0) {
+      attempted.current.add(`${projectRoot}::${card.cardId}::${authorization.authorizationId}`);
+      onPause(
+        card.cardId,
+        "受限自动复核仅支持「已选摘录」且单轮独立复核，当前建议超出范围，已暂停等待人工调整或确认。",
+      );
+      return;
+    }
     const approval = buildReviewLaunchApprovalFromProposal(proposal, { projectRoot });
+    const created = Date.parse(card.createdAt);
+    const matchedTurnId = messages
+      ?.filter(
+        (m) =>
+          m.role === "user" &&
+          m.id &&
+          (!Number.isFinite(created) || !m.timestamp || Date.parse(m.timestamp) <= created),
+      )
+      .slice(-1)[0]?.id;
+    approval.originTurnId = matchedTurnId ?? null;
     if (!approval.inputVersions.length) {
       onPause(card.cardId, "建议未列出可核对的材料，已暂停自动复核。");
       return;
@@ -104,5 +123,5 @@ export function useMainChatAutoCollab({ projectRoot, conversationId, cards, stat
         if (latest.current.projectRoot === projectRoot) onPause(card.cardId, String(error));
       })
       .finally(() => refreshProjectAutoCollab(projectRoot));
-  }, [projectRoot, conversationId, cards, state, enabled, onPause]);
+  }, [projectRoot, conversationId, cards, messages, state, enabled, onPause]);
 }

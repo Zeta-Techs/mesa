@@ -1641,7 +1641,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-fn write_kimi_inspect_agent_file() -> Result<TempFileGuard, String> {
+fn write_kimi_inspect_agent_file(extra_system: Option<&str>) -> Result<TempFileGuard, String> {
     let path = std::env::temp_dir().join(format!("ccode-kimi-inspect-{}.md", uuid::Uuid::new_v4()));
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -1651,8 +1651,14 @@ fn write_kimi_inspect_agent_file() -> Result<TempFileGuard, String> {
         opts.mode(0o600);
     }
     use std::io::Write;
+    let mut body = KIMI_INSPECT_AGENT_MD.to_string();
+    if let Some(extra) = extra_system.map(str::trim).filter(|s| !s.is_empty()) {
+        body.push_str("\n\n");
+        body.push_str(extra);
+        body.push('\n');
+    }
     let mut file = opts.open(&path).map_err(|e| format!("创建只读 agent 定义失败: {e}"))?;
-    file.write_all(KIMI_INSPECT_AGENT_MD.as_bytes())
+    file.write_all(body.as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|e| {
             let _ = fs::remove_file(&path);
@@ -2001,7 +2007,20 @@ pub(crate) fn ai_inspect_readonly(
     }
     let claude_version = (profile.agent == "claude-code").then(|| agents::cli_version("claude-code")).flatten();
     let kimi_guard = if profile.agent == "kimi" && agents::kimi_variant() != Some("legacy") {
-        Some(write_kimi_inspect_agent_file()?)
+        let acc_kind = if profile.account_type == profiles::AccountType::Official { "official" } else { "api" };
+        let (bin, ver) = crate::agent_instructions::detect_agent_fast("kimi");
+        let extra_sys = crate::agent_instructions::resolve_effective_for_runtime(
+            "kimi",
+            Some(&profile.id),
+            crate::agent_instructions::InstructionPathKind::HeadlessInspect,
+            acc_kind,
+            bin.is_some(),
+            ver.as_deref(),
+            false,
+            Some(project_root),
+        )?
+        .combined_text;
+        Some(write_kimi_inspect_agent_file(Some(&extra_sys))?)
     } else {
         None
     };

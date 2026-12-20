@@ -275,22 +275,47 @@ pub(crate) fn list_mobile_reviews(project_root: &str) -> Result<Value, String> {
         }
     }
 
+    let hidden: std::collections::HashSet<String> = crate::settings::read_current()
+        .hidden_profiles
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let is_chat_model = |m: &str| {
+        let low = m.trim().to_ascii_lowercase();
+        !low.is_empty()
+            && ![
+                "dall-e", "gpt-image", "imagen", "flux", "midjourney", "sdxl", "stable-diffusion",
+                "seedream", "kolors", "wanx", "cogview", "recraft", "ideogram", "nano-banana",
+                "embed", "rerank", "whisper", "tts", "transcribe", "speech", "audio-preview",
+                "sora", "veo", "kling", "moderation",
+            ]
+            .iter()
+            .any(|kw| low.contains(kw))
+    };
     let profiles: Vec<Value> = ProfileStore::new()?
         .list()?
         .into_iter()
-        .filter(|p| !p.slot_missing && !p.models.is_empty())
-        .map(|p| {
+        .filter(|p| !p.slot_missing && !hidden.contains(&p.id))
+        .filter_map(|p| {
+            let models: Vec<String> = p
+                .models
+                .into_iter()
+                .filter(|m| is_chat_model(m))
+                .collect();
+            if models.is_empty() {
+                return None;
+            }
             let account_type = match p.account_type {
                 AccountType::Official => "official",
                 AccountType::Api => "api",
             };
-            json!({
+            Some(json!({
                 "id": p.id,
                 "name": redact_sensitive_text(&p.name),
                 "agent": p.agent,
                 "accountType": account_type,
-                "models": p.models,
-            })
+                "models": models,
+            }))
         })
         .collect();
 

@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirmDialog } from "./ConfirmDialog";
 import { normalizeWorkMode } from "../work-mode";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathWithin, samePath } from "../path-utils";
+import { isProjectMainKeyFor, projectMainReuseKey } from "../quick-chat";
 import { useAppStore } from "../store";
 import {
   FIVE_CONTEXT_INFO_KINDS,
@@ -80,8 +81,16 @@ export default function ProjectMemoryPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [turnOnlyTabId, setTurnOnlyTabId] = useState("");
   const sessionTabs = useAppStore((state) => state.terminalRunInputs);
-  const turnOnlyTabs = (sessionTabs ?? []).filter((session) => session.sessionId && !session.shell && samePath(session.cwd, projectPath, IS_WINDOWS));
+  const turnOnlyTabs = (sessionTabs ?? []).filter(
+    (session) =>
+      !session.shell &&
+      (session.sessionId || session.reuseKey) &&
+      (samePath(session.cwd, projectPath, IS_WINDOWS) ||
+        pathWithin(session.cwd, projectPath, IS_WINDOWS) ||
+        isProjectMainKeyFor(session.reuseKey, projectPath, IS_WINDOWS)),
+  );
   const turnOnlyTarget = turnOnlyTabs.find((session) => session.tabId === turnOnlyTabId);
+  const turnOnlyUsesMainFallback = turnOnlyTabId === "__project_main__";
   const [text, setText] = useState("");
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -177,7 +186,12 @@ export default function ProjectMemoryPanel({
       | "dismiss",
   ) {
     if (!doc || busy) return;
-    if (resolution === "this_turn_only" && !onTurnOnlyDecision && !turnOnlyTarget?.sessionId) {
+    if (
+      resolution === "this_turn_only" &&
+      !onTurnOnlyDecision &&
+      !turnOnlyUsesMainFallback &&
+      !(turnOnlyTarget && (turnOnlyTarget.sessionId || turnOnlyTarget.reuseKey))
+    ) {
       setError("请先选定接收本轮例外的项目对话");
       return;
     }
@@ -209,8 +223,23 @@ export default function ProjectMemoryPanel({
         if (onTurnOnlyDecision) {
           onTurnOnlyDecision(res.turnOnlyText);
           setNotice("已交给当前对话，仅随下一条消息发送。");
-        } else if (turnOnlyTarget?.sessionId) {
-          const key = turnOnlyProjectRuleKey(projectPath, turnOnlyTarget.agentId, turnOnlyTarget.sessionId, IS_WINDOWS);
+        } else if (turnOnlyUsesMainFallback) {
+          const key = turnOnlyProjectRuleKey(
+            projectPath,
+            "*",
+            projectMainReuseKey(projectPath, IS_WINDOWS),
+            IS_WINDOWS,
+          );
+          const rules = readTurnOnlyProjectRules(key).filter((rule) => rule.id !== candidate.id);
+          writeTurnOnlyProjectRules(key, [...rules, { id: candidate.id, text: res.turnOnlyText }]);
+          setNotice("已放入「本项目主对话」的下次发言（仅本轮生效），可从输入框移除。");
+        } else if (turnOnlyTarget && (turnOnlyTarget.sessionId || turnOnlyTarget.reuseKey)) {
+          const key = turnOnlyProjectRuleKey(
+            turnOnlyTarget.cwd,
+            turnOnlyTarget.agentId,
+            turnOnlyTarget.sessionId || turnOnlyTarget.reuseKey!,
+            IS_WINDOWS,
+          );
           const rules = readTurnOnlyProjectRules(key).filter((rule) => rule.id !== candidate.id);
           writeTurnOnlyProjectRules(key, [...rules, { id: candidate.id, text: res.turnOnlyText }]);
           setNotice(`已放入「${turnOnlyTarget.title || "所选对话"}」的下一条消息，可从输入框移除。`);
@@ -421,8 +450,9 @@ export default function ProjectMemoryPanel({
                     {!onTurnOnlyDecision && <label className="mt-2 flex flex-wrap items-center gap-1.5 text-micro text-l3">
                       <span>本轮例外接收对话</span>
                       <select value={turnOnlyTabId} onChange={(event) => setTurnOnlyTabId(event.target.value)}
-                        className="rounded border border-field bg-raised px-1.5 py-0.5" disabled={busy || !turnOnlyTabs.length}>
-                        <option value="">{turnOnlyTabs.length ? "选择对话" : "请先打开项目对话"}</option>
+                        className="rounded border border-field bg-raised px-1.5 py-0.5" disabled={busy}>
+                        <option value="">选择对话</option>
+                        <option value="__project_main__">本项目主对话（下次发言带入）</option>
                         {turnOnlyTabs.map((session) => <option key={session.tabId} value={session.tabId}>{session.title || session.agentId}</option>)}
                       </select>
                     </label>}

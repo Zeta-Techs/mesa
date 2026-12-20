@@ -2141,7 +2141,11 @@ fn task_prepare_run_impl(input: PrepareTaskRunInput) -> Result<RunDto, String> {
             return Err("目标还有未完成的接受操作，请先在评审中继续或恢复原文件，再返修".into());
         }
     }
-    let skill_snapshots = crate::skills::snapshot_named_skills(&task.skills, &input.agent)?;
+    let skill_snapshots = crate::task_review::snapshot_named_skills_for_project(
+        task.project_root.as_deref().map(Path::new),
+        &task.skills,
+        &input.agent,
+    )?;
     if let Some(active) = query_runs(
         &conn,
         "WHERE task_id=?1 AND closed_at IS NULL AND internal=0 ORDER BY created_at DESC LIMIT 1",

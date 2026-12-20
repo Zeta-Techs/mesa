@@ -82,6 +82,18 @@ export async function prepareGoalRun(
       contextText: prompt,
     },
   });
+  // 将项目固定技能快照物化到本轮真实隔离目录（与 task_prepare_run 后端核验一致：R19）
+  if (run.isolationPath) {
+    await invoke<string | null>("project_pinned_skills_context", {
+      projectRoot: input.projectPath,
+      workDir: run.isolationPath,
+    }).catch((err) => {
+      const msg = String(err);
+      if (!msg.includes("桩未覆盖的命令") && !msg.includes("unexpected command")) {
+        throw err;
+      }
+    });
+  }
   // 按真实 run.id 冻结有效指令版本（运行期间后续修改 Agent/个人指令只用于新开，本任务保留原快照：V14A）
   await freezeTaskInstructionSnapshot({
     runId: run.id,

@@ -37,7 +37,7 @@ import {
   type MainChatStateDeltaDto,
 } from "../main-chat-followup";
 import { pathWithin, samePath } from "../path-utils";
-import { isProjectMainKeyFor } from "../quick-chat";
+import { isProjectMainKeyFor, projectMainReuseKey } from "../quick-chat";
 import { useAppStore } from "../store";
 import type { ProjectDto, RunDto, WorkspaceDto } from "../types";
 import { resolveProjectEntryRoute } from "../workspace-flow";
@@ -83,20 +83,6 @@ export function useChatComposerRecipient({
   onRequestFocus,
 }: UseChatComposerRecipientOptions): ChatComposerRecipientBinding {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
-  const [, refreshTurnOnlyRules] = useState(0);
-  const turnOnlyKey = cwd && agentId && sessionId ? turnOnlyProjectRuleKey(cwd, agentId, sessionId, IS_WINDOWS) : null;
-  const turnOnlyRules = turnOnlyKey ? readTurnOnlyProjectRules(turnOnlyKey) : [];
-
-  useEffect(() => {
-    const refresh = () => refreshTurnOnlyRules((tick) => tick + 1);
-    window.addEventListener(TURN_ONLY_RULE_EVENT, refresh);
-    return () => window.removeEventListener(TURN_ONLY_RULE_EVENT, refresh);
-  }, []);
-
-  async function sendMainText(text: string, isCommand: boolean, generating: boolean, send: (outgoing: string) => Promise<string | null>) {
-    if (!turnOnlyKey || isCommand) return send(text);
-    return sendWithTurnOnlyProjectRules(turnOnlyKey, text, generating, send);
-  }
   const storeReuseKey = useMemo(
     () => (tabId ? (terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null),
     [tabId, terminalRunInputs],
@@ -112,6 +98,38 @@ export function useChatComposerRecipient({
     }
     return null;
   }, [effectiveReuseKey, cwd]);
+
+  const [, refreshTurnOnlyRules] = useState(0);
+  const turnOnlyScope = sessionId || effectiveReuseKey;
+  const turnOnlyKey = cwd && agentId && turnOnlyScope ? turnOnlyProjectRuleKey(cwd, agentId, turnOnlyScope, IS_WINDOWS) : null;
+  const mainTurnOnlyFallbackKey = mainChatScopeRoot
+    ? turnOnlyProjectRuleKey(mainChatScopeRoot, "*", projectMainReuseKey(mainChatScopeRoot, IS_WINDOWS), IS_WINDOWS)
+    : null;
+  const turnOnlyRules = [
+    ...(turnOnlyKey ? readTurnOnlyProjectRules(turnOnlyKey) : []),
+    ...(mainTurnOnlyFallbackKey ? readTurnOnlyProjectRules(mainTurnOnlyFallbackKey) : []),
+  ];
+
+  useEffect(() => {
+    const refresh = () => refreshTurnOnlyRules((tick) => tick + 1);
+    window.addEventListener(TURN_ONLY_RULE_EVENT, refresh);
+    return () => window.removeEventListener(TURN_ONLY_RULE_EVENT, refresh);
+  }, []);
+
+  async function sendMainText(text: string, isCommand: boolean, generating: boolean, send: (outgoing: string) => Promise<string | null>) {
+    if (isCommand) return send(text);
+    const activeFallback = mainTurnOnlyFallbackKey && readTurnOnlyProjectRules(mainTurnOnlyFallbackKey).length > 0
+      ? mainTurnOnlyFallbackKey
+      : null;
+    if (turnOnlyKey && activeFallback) {
+      return sendWithTurnOnlyProjectRules(activeFallback, text, generating, (withFallback) =>
+        sendWithTurnOnlyProjectRules(turnOnlyKey, withFallback, generating, send),
+      );
+    }
+    const targetKey = turnOnlyKey ?? activeFallback;
+    if (!targetKey) return send(text);
+    return sendWithTurnOnlyProjectRules(targetKey, text, generating, send);
+  }
 
   const [boundScopeKey, setBoundScopeKey] = useState<string>("");
   useEffect(() => {
@@ -468,13 +486,20 @@ export function useChatComposerRecipient({
     recipientLabel: recipientDisplayLabel(state),
     reviewFollowup,
     draftKey: effectiveDraftKey,
-    bar: turnOnlyKey && turnOnlyRules.length && state.kind !== "task" ? (
+    bar: (turnOnlyKey || mainTurnOnlyFallbackKey) && turnOnlyRules.length && state.kind !== "task" ? (
       <div className="space-y-1" aria-label="仅本轮项目规则">
         {bar}
         {turnOnlyRules.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 rounded border border-hairline bg-surface px-2 py-1 text-micro text-l3">
           <span className="break-words">仅本轮：{rule.text}</span>
           <button type="button" className="shrink-0 text-l2 hover:text-l1" aria-label="移除本轮规则"
-            onClick={() => writeTurnOnlyProjectRules(turnOnlyKey, readTurnOnlyProjectRules(turnOnlyKey).filter((item) => item.id !== rule.id))}>移除</button>
+            onClick={() => {
+              if (turnOnlyKey) {
+                writeTurnOnlyProjectRules(turnOnlyKey, readTurnOnlyProjectRules(turnOnlyKey).filter((item) => item.id !== rule.id));
+              }
+              if (mainTurnOnlyFallbackKey) {
+                writeTurnOnlyProjectRules(mainTurnOnlyFallbackKey, readTurnOnlyProjectRules(mainTurnOnlyFallbackKey).filter((item) => item.id !== rule.id));
+              }
+            }}>移除</button>
         </div>)}
       </div>
     ) : bar,

@@ -158,8 +158,8 @@ export type {
   TabLaunchPatch,
   TabStatus,
 };
-import { loadProjectContextPack } from "../project-context-load";
-import { createMainChatSessionBinding, extractBoundProjectRootFromReuseKey, transitionMainChatLifecycle } from "../main-chat-capability";
+import { loadLaunchPackForTurn } from "../project-context-load";
+import { createMainChatSessionBinding, transitionMainChatLifecycle } from "../main-chat-capability";
 import { normalizeWorkMode } from "../work-mode";
 import { exitCodeClause, exitCodeSummary, exitToneClass } from "../exit-code";
 import {
@@ -2279,7 +2279,9 @@ export const TerminalView = memo(function TerminalView({
       mcps={agentMcps}
       liveContext={{
         agentId, cwd, running, draftKey: activePtyId, isReadOnly: readonly || permission === "discuss",
+        nativeChannel: Boolean(channel?.connection === "connected" && channel.tabId === tabId),
         mcpStartup: channel?.connection === "connected" && channel.tabId === tabId ? channel.mcpStartup : undefined,
+        dynamicCommands: channel?.connection === "connected" && channel.tabId === tabId ? channel.commands : undefined,
       }}
       onSkill={useSkill}
       onMcp={useMcp}
@@ -7748,22 +7750,12 @@ export const TerminalView = memo(function TerminalView({
     mainChatBindingRef.current = transitionMainChatLifecycle(mainChatBindingRef.current, { type: "switch_connection", agentId, profileId });
   }, [agentId, profileId]);
   async function projectPackFor(dir: string): Promise<string> {
-    try {
-      const list = await invoke<ProjectDto[]>("list_projects");
-      const project = list.find((p) => samePath(p.path, dir, IS_WINDOWS));
-      if (!project) return "";
-      return await loadProjectContextPack({
-        name: project.name,
-        path: project.path,
-        workMode: normalizeWorkMode(project.workMode),
-        writeReview: false,
-        kind: "session",
-        reuseKey, agentId, native: nativeModeRef.current,
-        expectedProjectRoot: extractBoundProjectRootFromReuseKey(reuseKey),
-      });
-    } catch {
-      return "";
-    }
+    const cliVersion = useAppStore.getState().agents.find((a) => a.id === agentId)?.version ?? null;
+    return loadLaunchPackForTurn({
+      cwd: dir, reuseKey, agentId, profileId,
+      accountType: selectedProfile?.accountType, native: nativeModeRef.current,
+      cliVersion,
+    });
   }
 
   async function sendMessage(text: string): Promise<ChatSendResult> {

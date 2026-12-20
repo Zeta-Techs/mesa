@@ -65,7 +65,7 @@ import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import MainChatReviewProposalCard from "./MainChatReviewProposalCard";
-import ProjectAutoCollabPanel, { useProjectAutoCollab } from "./ProjectAutoCollabPanel";
+import ProjectAutoCollabPanel, { refreshProjectAutoCollab, useProjectAutoCollab } from "./ProjectAutoCollabPanel";
 import { isIndependentReviewProposal, useMainChatAutoCollab } from "./useMainChatAutoCollab";
 import ScheduleDraftCard from "./ScheduleDraftCard";
 import {
@@ -141,6 +141,7 @@ export default function MainChatActionCards({
   const [cards, setCards] = useState<MainChatActionCardDto[]>([]);
   const [busyCardIds, setBusyCardIds] = useState<Set<string>>(() => new Set());
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [cardNotices, setCardNotices] = useState<Record<string, string>>({});
   const [manualPreviews, setManualPreviews] = useState<Record<string, { revision: number; value: ManualReviewPreviewDto }>>({});
   const [intentDismissTick, setIntentDismissTick] = useState(0);
   const [expandedManualCard, setExpandedManualCard] = useState<string | null>(null);
@@ -382,7 +383,7 @@ export default function MainChatActionCards({
   const pauseAutoCollab = useCallback((cardId: string, message: string) => {
     setCardErrors((prev) => ({ ...prev, [cardId]: message }));
   }, []);
-  useMainChatAutoCollab({ projectRoot: researchRoot, conversationId, cards: visibleCards,
+  useMainChatAutoCollab({ projectRoot: researchRoot, conversationId, cards: visibleCards, messages,
     state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard && savedReviewDirective?.key === reviewDirectiveKey,
     onPause: pauseAutoCollab });
 
@@ -776,7 +777,10 @@ export default function MainChatActionCards({
   }
 
   const hasAutoCollabActivity = Boolean(collaboration?.state?.activities.length);
-  if (visibleCards.length === 0 && !userScheduleIntent && !hasAutoCollabActivity) {
+  const hasActiveAutoCollabAuth = Boolean(
+    collaboration?.state?.authorization && !collaboration.state.authorization.revoked,
+  );
+  if (visibleCards.length === 0 && !userScheduleIntent && !hasAutoCollabActivity && !hasActiveAutoCollabAuth) {
     return <KickoffHost controller={kickoff} />;
   }
 
@@ -788,7 +792,7 @@ export default function MainChatActionCards({
         className="relative z-10 shrink-0 border-b border-hairline bg-surface/65 px-4 py-2"
       >
         <div className="ccode-chat-column mx-auto flex w-full flex-col gap-2">
-          {(hasAutoCollabActivity || visibleCards.some(isIndependentReviewProposal)) && (
+          {(hasAutoCollabActivity || hasActiveAutoCollabAuth || visibleCards.some(isIndependentReviewProposal)) && (
             <ProjectAutoCollabPanel key={researchRoot} projectRoot={researchRoot} snapshot={collaboration} />
           )}
           {userScheduleIntent && (
@@ -839,11 +843,13 @@ export default function MainChatActionCards({
                   collaborationMode={mode}
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
+                  noticeText={cardNotices[card.cardId]}
                   launchPreview={manualPreviews[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
                   onConfirm={(proposal: EditableReviewProposalState) => {
                     setBusyCardIds((prev) => new Set(prev).add(card.cardId));
                     setCardErrors((prev) => ({ ...prev, [card.cardId]: "" }));
+                    setCardNotices((prev) => ({ ...prev, [card.cardId]: "" }));
                     void coalesceMainChatActionExecution(card.idempotencyKey || card.cardId, async () => {
                       const input = buildReviewLaunchApprovalFromProposal(proposal, {
                         projectRoot: researchRoot,
@@ -863,7 +869,11 @@ export default function MainChatActionCards({
                       if (currentRootRef.current !== researchRoot) return;
                       const outcome = await claimAndPrepareIndependentReviewLaunch(input, preview.value.approvalDigest);
                       if (outcome.blocked) throw new Error(outcome.message);
-                      if (currentRootRef.current === researchRoot) pauseAutoCollab(card.cardId, outcome.message);
+                      if (currentRootRef.current === researchRoot) {
+                        setCardNotices((prev) => ({ ...prev, [card.cardId]: outcome.message }));
+                        refreshProjectAutoCollab(researchRoot);
+                        triggerMainChatActionCardsRefresh(researchRoot);
+                      }
                     }).catch((error) => {
                       if (currentRootRef.current === researchRoot) {
                         setManualPreviews((prev) => {
