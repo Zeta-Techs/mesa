@@ -32,12 +32,57 @@ pub struct CompactDiagnosticsPreviewDto {
     pub combined_json: String,
 }
 
-fn is_path_stop_char(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '"' | '\'' | '`' | ',' | ';' | ')' | '(' | '[' | ']' | '{' | '}' | '<' | '>' | '，' | '。' | '；' | '）' | '（'
-        )
+fn is_path_hard_stop_char(c: char) -> bool {
+    matches!(
+        c,
+        '\r' | '\n' | '\t' | '"' | '\'' | '`' | ',' | ';' | ')' | '(' | '[' | ']' | '{' | '}' | '<' | '>' | '，' | '。' | '；' | '）' | '（' | '、'
+    )
+}
+
+/// 扫描至完整路径尾端：允许路径目录/文件名内含空格（如 `C:\Users\Alice\My Research\Secret.pdf`），
+/// 遇到换行/引号/括号/中文标点或明显非路径后缀时停止，并回退末尾多余空格。
+fn consume_host_path(chars: &[char], mut i: usize) -> usize {
+    let n = chars.len();
+    let start = i;
+    while i < n && !is_path_hard_stop_char(chars[i]) {
+        if chars[i] == ' ' {
+            // 若空格后紧跟明显英文/中文句子词且不再出现路径分隔符或扩展名点号，则提前截断；
+            // 否则继续吞入同一条含空格的本机路径，防止泄露路径后半段（R37）。
+            let mut look = i + 1;
+            let mut has_path_hint = false;
+            while look < n && !is_path_hard_stop_char(chars[look]) {
+                let ch = chars[look];
+                if ch == '\\' || ch == '/' || ch == '.' {
+                    has_path_hint = true;
+                    break;
+                }
+                if ch == ' ' {
+                    // 最多向前看两个空格段
+                    break;
+                }
+                look += 1;
+            }
+            if !has_path_hint {
+                // 检查后续是否仍有路径分隔符（处理多段带空格目录如 `My Research Papers/file.pdf`）
+                let mut deep = i + 1;
+                while deep < n && !is_path_hard_stop_char(chars[deep]) && deep - i <= 64 {
+                    if chars[deep] == '\\' || chars[deep] == '/' {
+                        has_path_hint = true;
+                        break;
+                    }
+                    deep += 1;
+                }
+            }
+            if !has_path_hint {
+                break;
+            }
+        }
+        i += 1;
+    }
+    while i > start && chars[i - 1] == ' ' {
+        i -= 1;
+    }
+    i
 }
 
 fn strip_host_paths(input: &str) -> String {
@@ -53,19 +98,13 @@ fn strip_host_paths(input: &str) -> String {
             && (chars[i + 2] == '\\' || chars[i + 2] == '/')
             && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
         {
-            i += 3;
-            while i < n && !is_path_stop_char(chars[i]) {
-                i += 1;
-            }
+            i = consume_host_path(&chars, i + 3);
             out.push_str("[已隐去本机路径]");
             continue;
         }
         // 2) UNC 路径 \\server\share...
         if i + 2 < n && chars[i] == '\\' && chars[i + 1] == '\\' && chars[i + 2].is_ascii_alphanumeric() {
-            i += 2;
-            while i < n && !is_path_stop_char(chars[i]) {
-                i += 1;
-            }
+            i = consume_host_path(&chars, i + 2);
             out.push_str("[已隐去本机路径]");
             continue;
         }
@@ -75,21 +114,21 @@ fn strip_host_paths(input: &str) -> String {
             && (chars[i + 1] == '/' || chars[i + 1] == '\\')
             && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
         {
-            i += 2;
-            while i < n && !is_path_stop_char(chars[i]) {
-                i += 1;
-            }
+            i = consume_host_path(&chars, i + 2);
             out.push_str("[已隐去本机路径]");
             continue;
         }
-        // 4) /Users/... 或 /home/... 或 /private/var/...
-        let tail: String = chars[i..n.min(i + 13)].iter().collect();
-        if (tail.starts_with("/Users/") || tail.starts_with("/home/") || tail.starts_with("/private/var/"))
+        // 4) /Users/... /home/... /private/var/... /var/folders/... /Volumes/... /tmp/...
+        let tail: String = chars[i..n.min(i + 14)].iter().collect();
+        if (tail.starts_with("/Users/")
+            || tail.starts_with("/home/")
+            || tail.starts_with("/private/var/")
+            || tail.starts_with("/var/folders/")
+            || tail.starts_with("/Volumes/")
+            || tail.starts_with("/tmp/"))
             && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
         {
-            while i < n && !is_path_stop_char(chars[i]) {
-                i += 1;
-            }
+            i = consume_host_path(&chars, i + 1);
             out.push_str("[已隐去本机路径]");
             continue;
         }
@@ -294,4 +333,20 @@ pub fn write_compact_bundle(
         .map_err(|e| format!("同步精简诊断包失败: {e}"))?;
     fs::rename(&tmp, path).map_err(|e| format!("落盘精简诊断包失败: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_host_paths_redacts_paths_with_spaces_and_macos_volumes() {
+        let raw = "failed opening C:\\Users\\Alice\\My Research\\Secret Paper.pdf and /Users/alice/My Papers/draft.md or /Volumes/Lab Drive/data.csv";
+        let scrubbed = strip_host_paths(raw);
+        assert!(!scrubbed.contains("Alice"));
+        assert!(!scrubbed.contains("Secret Paper"));
+        assert!(!scrubbed.contains("My Papers"));
+        assert!(!scrubbed.contains("Lab Drive"));
+        assert!(scrubbed.contains("[已隐去本机路径]"));
+    }
 }

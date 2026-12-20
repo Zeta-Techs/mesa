@@ -178,7 +178,7 @@ export interface MultiAgentTrendModel {
  */
 export function buildMultiAgentTrend(
   dailyDays: readonly string[],
-  points: readonly { day: string; agent: string; tokens: number; totalTokens: number; costUsd: number }[],
+  points: readonly { day: string; agent: string; tokens: number; totalTokens: number; costUsd: number | null }[],
   metric: "cost" | "tokens",
   maxAgents = 6,
 ): MultiAgentTrendModel {
@@ -192,7 +192,7 @@ export function buildMultiAgentTrend(
   for (const pt of points) {
     if (!dayIdx.has(pt.day)) continue;
     // 与页首 Tokens 卡及「合计」折线同口径（仅输入 + 输出），切换「合计 / 按 Agent」不跳口径
-    const v = metric === "cost" ? pt.costUsd : pt.tokens;
+    const v = metric === "cost" ? (pt.costUsd ?? 0) : pt.tokens;
     if (v <= 0) continue;
     totalsByAgent.set(pt.agent, (totalsByAgent.get(pt.agent) ?? 0) + v);
   }
@@ -209,7 +209,7 @@ export function buildMultiAgentTrend(
     const idx = dayIdx.get(pt.day);
     const arr = seriesMap.get(pt.agent);
     if (idx == null || !arr) continue;
-    const v = metric === "cost" ? pt.costUsd : pt.tokens;
+    const v = metric === "cost" ? (pt.costUsd ?? 0) : pt.tokens;
     arr[idx] += v;
   }
 

@@ -16,6 +16,7 @@ import {
   evaluatePreInstallRecheck,
   type PostponedUpdateState,
 } from "./offline-handoff-update-guard";
+import { toast } from "./toast";
 import { useAppStore } from "./store";
 
 /**
@@ -325,10 +326,29 @@ export function getAppUpdateInstallError(): string | null {
   return snapshot.error;
 }
 
+let postponeReminderTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function postponeAppUpdateInstall(reason = "已延后安装，稍后提醒"): void {
   if (snapshot.installing && snapshot.phase !== "downloading") return;
+  const postponed = buildPostponedUpdateState(reason);
+  if (postponeReminderTimer) {
+    clearTimeout(postponeReminderTimer);
+    postponeReminderTimer = null;
+  }
+  const delayMs = postponed.remindAtMs ? Math.max(1000, postponed.remindAtMs - Date.now()) : 30 * 60_000;
+  if (typeof setTimeout === "function") {
+    postponeReminderTimer = setTimeout(() => {
+      postponeReminderTimer = null;
+      if (!snapshot.installing && snapshot.postponed?.postponed) {
+        setSnapshot({ postponed: NO_POSTPONE });
+        toast("延后的 Mesa 更新已到提醒时间，可在右上角更新胶囊继续安装", "info");
+      }
+    }, delayMs);
+    // Node 测试进程退出不被 30 分钟提醒定时器挂住
+    (postponeReminderTimer as unknown as { unref?: () => void })?.unref?.();
+  }
   setSnapshot({
-    postponed: buildPostponedUpdateState(reason),
+    postponed,
     error: null,
   });
 }

@@ -23,6 +23,8 @@ import { shortVersionId } from "../acceptance-log";
 import { subscribeAdoptionInviteChanged } from "../adoption-outcome";
 import {
   sharedEvidenceJumpReturnStack,
+  type LibraryPdfAssetSnapshot,
+  type ProvenanceLinkRecord,
   type ViewReturnBookmark,
 } from "../evidence-provenance";
 import { auditProvenanceLinksOnMaterialUpdate } from "../research-checks";
@@ -316,13 +318,60 @@ export default function MainChatImpactCard({
   const { diff } = report;
   const versionId = diff.currentVersionId ?? null;
   const shortVer = versionId ? shortVersionId(versionId) : "";
-  const _provenanceBaselineOk = auditProvenanceLinksOnMaterialUpdate({
-    links: [],
-    libraryPdfs: [],
+  const updatedBibKeys = [
+    ...diff.added.map((r) => r.bibKey || r.recordKey),
+    ...diff.completed.map((c) => c.target.bibKey || c.target.recordKey),
+    ...diff.removed.map((r) => r.bibKey || r.recordKey),
+  ].filter(Boolean);
+  const updatedRecords = [...diff.added, ...diff.completed.map((c) => c.target)];
+  const pdfByBibKey = new Map<string, string>();
+  const libraryPdfs: LibraryPdfAssetSnapshot[] = [];
+  for (const r of updatedRecords) {
+    if (!r.pdf) continue;
+    const key = r.bibKey || r.recordKey;
+    if (key) pdfByBibKey.set(key, r.pdf);
+    libraryPdfs.push({
+      pdfPath: r.pdf,
+      version: versionId ?? "current",
+      sha256: "",
+      totalPages: 0,
+      doi: r.doi || null,
+    });
+  }
+  const provenanceLinks: ProvenanceLinkRecord[] = [];
+  for (const group of report.groups) {
+    for (const item of group.items) {
+      const bibKey = item.bibKey || item.recordKey;
+      if (!bibKey) continue;
+      const loc = item.locations[0];
+      provenanceLinks.push({
+        linkId: `${group.key}:${item.id}`,
+        manuscript: {
+          anchorId: `${group.key}:${item.id}`,
+          filePath: loc?.file ?? group.key,
+          version: versionId ?? "current",
+          line: loc?.line ?? 1,
+          requiresFulltextDetail: item.changeKind === "insufficient_evidence",
+        },
+        evidence: {
+          bibKey,
+          pdfPath: pdfByBibKey.get(bibKey) ?? null,
+          boundVersion: diff.previousVersionId ?? versionId ?? "baseline",
+          depth: item.changeKind === "insufficient_evidence" ? "abstract_only" : "fulltext",
+        },
+      });
+    }
+  }
+  const provenanceAudit = auditProvenanceLinksOnMaterialUpdate({
+    links: provenanceLinks,
+    libraryPdfs,
     deliveredManuscripts: {},
-    updatedBibKeys: [],
-  }).deliveredBytesUnchanged;
-  void _provenanceBaselineOk;
+    updatedBibKeys,
+    isWindows: IS_WINDOWS,
+  });
+  const pendingVerifyCount = provenanceAudit.verdicts.filter(
+    (v) => v.verdict.status === "pending_verify",
+  ).length;
 
   function toggleGroup(key: string) {
     setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -581,6 +630,15 @@ export default function MainChatImpactCard({
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
                 </span>
+                {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
+                  <span
+                    data-testid="r27-provenance-audit-badge"
+                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                  >
+                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                  </span>
+                )}
                 <span className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro font-medium text-warn-text">
                   补料候选待审
                 </span>
@@ -653,6 +711,15 @@ export default function MainChatImpactCard({
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
                 </span>
+                {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
+                  <span
+                    data-testid="r27-provenance-audit-badge"
+                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                  >
+                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 rounded bg-warn-bg/50 px-1.5 py-0.5 text-micro font-medium text-warn-text">
                   <AlertTriangle size={11} aria-hidden="true" />
                   无法判断是否最新
@@ -698,6 +765,15 @@ export default function MainChatImpactCard({
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
                 </span>
+                {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
+                  <span
+                    data-testid="r27-provenance-audit-badge"
+                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                  >
+                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 rounded bg-ok-bg/40 px-1.5 py-0.5 text-micro font-medium text-ok-text">
                   <GitCompareArrows size={11} aria-hidden="true" />
                   补料影响清单

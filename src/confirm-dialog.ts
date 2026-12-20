@@ -7,6 +7,7 @@ export function confirmKeyAction(input: {
   key: string;
   alert: boolean;
   danger?: boolean;
+  focusCancel?: boolean;
   focusedIsCancel: boolean;
   focusedIsConfirm?: boolean;
   enterBlocked: boolean;
@@ -16,7 +17,7 @@ export function confirmKeyAction(input: {
   if (input.key !== "Enter" || input.enterBlocked || input.repeat) return "none";
   if (input.alert) return "confirm";
   if (input.focusedIsCancel) return "cancel";
-  if (input.danger) {
+  if (input.danger || input.focusCancel) {
     return input.focusedIsConfirm ? "confirm" : "none";
   }
   return "confirm";

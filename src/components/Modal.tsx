@@ -76,6 +76,8 @@ export function Modal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (openStack[openStack.length - 1] !== me) return;
       if (event.key === "Escape") {
+        // 输入法组词期间（含 WebView keyCode=229）按 Esc 仅取消候选词，绝不关闭整座弹窗（R29）
+        if (event.isComposing || event.keyCode === 229) return;
         // 内部控件（如搜索框清词、行内编辑取消）已接管本次 Esc 时，不再关闭整座弹窗
         if (event.defaultPrevented) return;
         event.preventDefault();
@@ -208,6 +210,8 @@ export function Sheet({
     const onKeyDown = (event: KeyboardEvent) => {
       if (openStack[openStack.length - 1] !== me) return;
       if (event.key === "Escape") {
+        // 输入法组词期间（含 WebView keyCode=229）按 Esc 仅取消候选词，绝不关闭整座弹窗（R29）
+        if (event.isComposing || event.keyCode === 229) return;
         // 内部控件（如搜索框清词、行内编辑取消）已接管本次 Esc 时，不再关闭整座弹窗
         if (event.defaultPrevented) return;
         event.preventDefault();

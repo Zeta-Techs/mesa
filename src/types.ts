@@ -1523,6 +1523,8 @@ export interface ModelUsageDto {
   costPartial: boolean;
   source: string;
   internal: boolean;
+  /** 官方账号（订阅制）用量：不按量计费，费用栏显示「订阅」 */
+  official?: boolean;
 }
 
 /** 任务成本：usage 落在某工作区 worktree 内的部分按工作区成桶 */
@@ -1560,7 +1562,8 @@ export interface UsageDailyAgentPointDto {
   agent: string;
   tokens: number;
   totalTokens: number;
-  costUsd: number;
+  costUsd: number | null;
+  costPartial?: boolean;
 }
 
 export interface UsageStatsDto {

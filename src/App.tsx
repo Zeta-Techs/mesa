@@ -1855,7 +1855,7 @@ function App() {
     const assistantCombo = settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY;
     const pageSwitchOn = settings?.hotkeyPageSwitch !== false;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.keyCode === 229) return;
       // ⌘,/Ctrl+, 设置：全局开关悬浮设置大窗，输入框内也生效（再按一次关闭回到原处）
       if (eventMatchesCombo(e, "mod+,")) {
         e.preventDefault();

@@ -2957,7 +2957,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
     return modelRows.map((m) => {
       const vendor = vendorForModelName(m.model);
       return {
-        key: `${m.internal}-${m.source}-${m.model}`,
+        key: `${m.internal}-${m.official ? 1 : 0}-${m.source}-${m.model}`,
         name: m.model || "（未知）",
         nameTitle: m.model,
         meta: `输入 ${compact(m.input)} · 输出 ${compact(m.output)}`,
@@ -2966,7 +2966,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
         ) : undefined,
         share: shareOf(m.input + m.output, total),
         tokens: m.input + m.output,
-        ...costCell(false, m.costUsd, m.costPartial),
+        ...costCell(Boolean(m.official), m.costUsd, m.costPartial),
       };
     });
   })();

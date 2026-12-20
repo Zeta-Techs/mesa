@@ -82,7 +82,7 @@ import {
 } from "../settings-search";
 import { WORK_MODE_LABEL, normalizeWorkMode } from "../work-mode";
 import { REPO_URL, userGuideUrl } from "../help-links";
-import { imeBlocksEnter } from "../ime-guard";
+import { createImeLock } from "../ime-guard";
 import type { ProjectDto } from "../types";
 import { useAnimatedDismiss } from "../exit-animation";
 import { toast } from "../toast";
@@ -239,8 +239,8 @@ export default function CommandPalette({
     typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null,
   );
   const restoreFocusOnUnmountRef = useRef(true);
-  // 输入法：确认候选的 Enter 在 WKWebView 上可能落在 compositionend 之后，组词起锁、结束后留一帧
-  const composingRef = useRef(false);
+  // 输入法：确认候选与方向键选词在 WKWebView/WebView2 上可能紧邻 compositionend，统一走 createImeLock
+  const imeLockRef = useRef(createImeLock());
   // 纯 dismiss（Esc/遮罩）播 150ms 退场再交给父级卸载；选中命令走 commit 立即执行
   const { dismiss, exiting } = useAnimatedDismiss(onClose);
 
@@ -896,13 +896,7 @@ export default function CommandPalette({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
-            if (
-              imeBlocksEnter({
-                isComposing: e.nativeEvent.isComposing,
-                keyCode: e.keyCode,
-                composingLock: composingRef.current,
-              })
-            ) {
+            if (imeLockRef.current.blocksKey(e)) {
               return;
             }
             e.preventDefault();
@@ -958,14 +952,13 @@ export default function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onCompositionStart={() => {
-              composingRef.current = true;
+              imeLockRef.current.onCompositionStart();
             }}
             onCompositionEnd={() => {
-              requestAnimationFrame(() => {
-                composingRef.current = false;
-              });
+              imeLockRef.current.onCompositionEnd();
             }}
             onKeyDown={(e) => {
+              if (imeLockRef.current.blocksKey(e)) return;
               const n = filtered.length;
               if (
                 mode === "theme" &&
@@ -980,16 +973,6 @@ export default function CommandPalette({
                 e.preventDefault();
                 if (n) setIndex((i) => (i - 1 + n) % n);
               } else if (e.key === "Enter") {
-                // 组词中 / 确认候选的那次 Enter 只上屏，不执行命令
-                if (
-                  imeBlocksEnter({
-                    isComposing: e.nativeEvent.isComposing,
-                    keyCode: e.keyCode,
-                    composingLock: composingRef.current,
-                  })
-                ) {
-                  return;
-                }
                 e.preventDefault();
                 if (!exiting) runAt(index);
               } else if (e.key === "Backspace" && mode === "theme" && !query) {

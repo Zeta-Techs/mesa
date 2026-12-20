@@ -399,6 +399,26 @@ fn plan_dirty_merge_inner(
 }
 
 /// 合并执行前一刻锁内二次复查：HEAD、暂存区与每个原脏文件字节必须完全未漂移
+/// `settle_main_overlaps` 提交主仓豁免积累面文件后，同步刷新安全试合快照的 HEAD / tree 与已提交路径，
+/// 防止后续 `reverify_before_merge` 误把 Mesa 自己的豁免提交判成外部漂移（T13）。
+pub(super) fn refresh_after_settle(
+    repo: &Path,
+    guard: &mut TrialMergeGuard,
+    settled_paths: &[String],
+) -> Result<(), String> {
+    if settled_paths.is_empty() {
+        return Ok(());
+    }
+    guard.pre_merge_head = run_git(repo, &["rev-parse", "HEAD"], Duration::from_secs(10))?;
+    guard.pre_merge_tree = run_git(repo, &["rev-parse", "HEAD^{tree}"], Duration::from_secs(10))?;
+    guard.dirty_snapshots.retain(|snap| {
+        !settled_paths
+            .iter()
+            .any(|p| paths_overlap_or_prefix(&snap.rel_path, p))
+    });
+    Ok(())
+}
+
 pub(super) fn reverify_before_merge(repo: &Path, guard: &TrialMergeGuard) -> Result<(), String> {
     let cur_head = run_git(repo, &["rev-parse", "HEAD"], Duration::from_secs(10))?;
     if cur_head != guard.pre_merge_head {

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Modal } from "./Modal";
+import CompactDiagnosticsPreviewPanel from "./CompactDiagnosticsPreviewPanel";
 import {
   NoticeBar,
   InlineNotice,
@@ -206,6 +207,13 @@ export function HelpDiagnosticsDialog({
         </>
       }
     >
+      <div className="mb-3">
+        <CompactDiagnosticsPreviewPanel
+          disabled={exporting}
+          onAttachPath={(path) => setExportedPath(path)}
+          onExportFull={() => void exportBundle()}
+        />
+      </div>
       {exportedPath && (
         <NoticeBar tone="ok" className="mb-3">
           <span className="block font-medium text-l1">诊断包已导出到下载文件夹</span>

@@ -2350,7 +2350,7 @@ function TextFilePreviewEditor({
   }
 
   return (
-    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
+    <div ref={rootRef} data-unsaved-editor={dirty ? "true" : undefined} className="flex min-h-0 flex-1 flex-col">
       {/* 工具条：默认 h-8 与阅读区三栏齐平；运行页右栏 headerTall 时对齐 h-9 统一预览条 */}
       {(!hideReadOnlyToolbar || !readOnlyReason || mode === "edit") && <div className={`flex ${headerTall ? "h-9 bg-canvas px-2.5" : "h-8 bg-strip px-3"} shrink-0 items-center gap-2 border-b border-hairline text-xs`}>
         {leading}

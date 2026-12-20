@@ -1,4 +1,5 @@
 import BackgroundTasksPanel from "../components/BackgroundTasksPanel";
+import CompactDiagnosticsPreviewPanel from "../components/CompactDiagnosticsPreviewPanel";
 import { classifierNoticeAutoSkip, setClassifierNoticeAutoSkip } from "../cli-notices";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -2841,17 +2842,26 @@ export default function SettingsPage({
           label="诊断包"
           hint={
             IS_WINDOWS
-              ? "系统 / WebView2 / 显卡 / 输入法与运行信息，已脱敏"
-              : "系统与运行信息，已脱敏"
+              ? "默认可先预览脱敏精简诊断包（不含日志/路径/研究内容），也可导出完整包"
+              : "默认可先预览脱敏精简诊断包（不含日志/路径/研究内容），也可导出完整包"
           }
           labelTitle="排障附件：导出后附到「发送反馈」里；不含环境变量"
+          extra={
+            <CompactDiagnosticsPreviewPanel
+              disabled={diagnosticsExporting}
+              onAttachPath={(path) => {
+                toast(`精简诊断包已保存到 ${path}`, "success");
+              }}
+              onExportFull={() => void exportDiagnosticsBundle()}
+            />
+          }
         >
           <button
             onClick={exportDiagnosticsBundle}
             disabled={diagnosticsExporting}
             className={rowActionClass}
           >
-            {diagnosticsExporting ? "正在采集…" : "导出诊断包"}
+            {diagnosticsExporting ? "正在采集…" : "导出完整诊断包"}
           </button>
         </Row>
         <Row
@@ -3301,6 +3311,7 @@ export default function SettingsPage({
   );
 
   const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" || event.key === "ArrowDown") {
       if (matchedControls.length > 0) {
         event.preventDefault();

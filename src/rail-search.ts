@@ -1,4 +1,5 @@
 import type { SearchProjectScope } from "./cross-project-lit-reuse.ts";
+import { pathWithin, samePath } from "./path-utils.ts";
 import type { RunCaretState } from "./run-caret";
 
 /**
@@ -16,6 +17,8 @@ export interface RailSearchChat<T> {
   fullTitle: string;
   /** 所在文件夹：项目名或「随手聊」 */
   folder: string;
+  /** 可选：会话所属完整项目路径（用于同名项目精确隔离，避免仅按文件夹名误匹配） */
+  projectPath?: string | null;
   updatedAt: string | null;
   state?: RunCaretState | null;
   /** 是否置顶（跨项目置顶或项目内置顶） */
@@ -69,7 +72,7 @@ function byRecent<C>(a: RailSearchChat<C>, b: RailSearchChat<C>): number {
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
-function matchesChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, hasQuery: boolean): boolean {
+export function matchesRailChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, hasQuery: boolean): boolean {
   const isArchived = Boolean(c.archived);
   switch (filter) {
     case "archived":
@@ -90,9 +93,34 @@ function matchesChatFilter<C>(c: RailSearchChat<C>, filter: RailSearchFilter, ha
   }
 }
 
+function chatProjectPath<C>(c: RailSearchChat<C>): string | null {
+  if (c.projectPath) return c.projectPath;
+  const raw = (c.data as { cwd?: unknown; projectPath?: unknown } | null | undefined);
+  if (typeof raw?.cwd === "string" && raw.cwd.trim()) return raw.cwd;
+  if (typeof raw?.projectPath === "string" && raw.projectPath.trim()) return raw.projectPath;
+  return null;
+}
+
+export function railChatInCurrentProject<C>(
+  c: RailSearchChat<C>,
+  opts?: { currentProjectRoot?: string | null; currentFolder?: string | null; isWindows?: boolean },
+): boolean {
+  const root = opts?.currentProjectRoot?.trim() || null;
+  const cPath = chatProjectPath(c);
+  if (root && cPath) {
+    const win = Boolean(opts?.isWindows);
+    return samePath(cPath, root, win) || pathWithin(cPath, root, win);
+  }
+  const curFolder = opts?.currentFolder?.trim().toLowerCase() || null;
+  return curFolder ? c.folder.trim().toLowerCase() === curFolder : true;
+}
+
 export interface RailSearchOptions {
   /** 当前所在项目名（提供时，当前项目的标题与项目命中排在其他项目前面） */
   currentFolder?: string | null;
+  /** 当前所在项目完整路径（优先用于精确隔离同名项目） */
+  currentProjectRoot?: string | null;
+  isWindows?: boolean;
   /** 搜索范围：`current_project` 仅查当前项目，`all_projects`（默认）查全部项目但当前项目优先 */
   scope?: SearchProjectScope;
 }
@@ -107,12 +135,14 @@ export function railSearch<C, P>(
   const tokens = tokensOf(query);
   const hasQuery = tokens.length > 0;
   const curFolder = opts?.currentFolder?.trim().toLowerCase() || null;
-  const onlyCurrent = opts?.scope === "current_project" && Boolean(curFolder);
+  const curRoot = opts?.currentProjectRoot?.trim() || null;
+  const isWindows = Boolean(opts?.isWindows);
+  const onlyCurrent = opts?.scope === "current_project" && Boolean(curRoot || curFolder);
   const seen = new Set<string>();
   const unique = chats.filter(
     (c) =>
-      (!onlyCurrent || c.folder.trim().toLowerCase() === curFolder) &&
-      matchesChatFilter(c, filter, hasQuery) &&
+      (!onlyCurrent || railChatInCurrentProject(c, opts)) &&
+      matchesRailChatFilter(c, filter, hasQuery) &&
       !seen.has(c.key) &&
       (seen.add(c.key), true),
   );
@@ -122,10 +152,14 @@ export function railSearch<C, P>(
       .slice(0, RAIL_SEARCH_RECENT)
       .map((item) => ({ kind: "chat", item }));
   }
+  const projectInCurrent = (p: RailSearchProject<P>) =>
+    curRoot
+      ? samePath(p.path, curRoot, isWindows)
+      : Boolean(curFolder && p.name.trim().toLowerCase() === curFolder);
   const projectPool =
     filter === "all"
       ? onlyCurrent
-        ? projects.filter((p) => p.name.trim().toLowerCase() === curFolder)
+        ? projects.filter(projectInCurrent)
         : projects
       : [];
   const projectHits = projectPool
@@ -134,7 +168,7 @@ export function railSearch<C, P>(
     .map((p, i) => ({
       p,
       i,
-      byCurrent: curFolder && p.name.trim().toLowerCase() === curFolder ? 0 : 1,
+      byCurrent: projectInCurrent(p) ? 0 : 1,
       byName: matchesAll([p.name], tokens) ? 0 : 1,
     }))
     .sort((a, b) => a.byCurrent - b.byCurrent || a.byName - b.byName || a.i - b.i)
@@ -144,7 +178,7 @@ export function railSearch<C, P>(
     // 当前项目排最前，未归档排在已归档前面，标题命中排在仅文件夹命中前面，同档按最近
     .map((c) => ({
       c,
-      byCurrent: curFolder && c.folder.trim().toLowerCase() === curFolder ? 0 : 1,
+      byCurrent: (curRoot || curFolder) && railChatInCurrentProject(c, opts) ? 0 : 1,
       byArchived: c.archived ? 1 : 0,
       byTitle: matchesAll([c.fullTitle], tokens) ? 0 : 1,
     }))

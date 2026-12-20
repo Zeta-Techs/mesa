@@ -4650,7 +4650,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   useEffect(() => {
     if (!visible || !toggleSurfaceCombo) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || !eventMatchesCombo(e, toggleSurfaceCombo)) return;
+      if (e.isComposing || e.keyCode === 229 || !eventMatchesCombo(e, toggleSurfaceCombo)) return;
       e.preventDefault();
       e.stopPropagation();
       // 切回聊天时光标还在被盖住的终端里，接着打的字会进 PTY：先放掉，聊天输入框随后自己要焦点
@@ -4673,7 +4673,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (!visible || IS_MAC) return;
     const combo = closeChatCombo(false);
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || !eventMatchesCombo(e, combo)) return;
+      if (e.isComposing || e.keyCode === 229 || !eventMatchesCombo(e, combo)) return;
       e.preventDefault();
       e.stopPropagation();
       // 确认框开着时不接（同 App.tsx ⌘W）：再弹会把正在问的那件事顶掉

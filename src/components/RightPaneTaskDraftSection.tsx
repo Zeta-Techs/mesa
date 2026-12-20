@@ -1018,6 +1018,7 @@ export default function RightPaneTaskDraftSection({
             </div>
           ) : (
             <textarea
+              data-unsaved-editor={editSnap.text !== editSnap.initialText ? "true" : undefined}
               aria-label={`编辑任务书：${focusStep.name}`}
               value={editSnap.text}
               onChange={(e) =>

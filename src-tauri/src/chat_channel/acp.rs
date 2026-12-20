@@ -1893,10 +1893,14 @@ fn permission_options(params: &Value) -> Vec<(String, String)> {
 fn is_mutating(params: &Value) -> bool {
     let call = params.get("toolCall").unwrap_or(&Value::Null);
     match call.get("kind").and_then(Value::as_str) {
-        Some("execute" | "edit" | "delete" | "move") => true,
-        Some(_) => false,
-        // Kimi 的审批请求里不带 kind：按标题认
-        None => matches!(call.get("title").and_then(Value::as_str), Some("Bash" | "Shell" | "Write" | "Edit" | "StrReplaceFile" | "WriteFile")),
+        // fail-closed：只明确放行只读工具类别，未知 kind 一律视为可能改动（discuss 档不放行）
+        Some("read" | "search" | "fetch" | "think" | "list") => false,
+        Some(_) => true,
+        // Kimi 等审批请求不带 kind 时按已知只读标题白名单放行，其余一律 fail-closed
+        None => !matches!(
+            call.get("title").and_then(Value::as_str),
+            Some("Read" | "ReadFile" | "ReadMediaFile" | "Glob" | "Grep" | "ListDir" | "Search" | "WebFetch" | "WebSearch")
+        ),
     }
 }
 

@@ -2221,7 +2221,7 @@ fn merge_impl_with_guard_checked(
         .map(|f| f.path.clone())
         .collect();
     let main_writable_busy = crate::runs::has_active_writable_run_in(&repo.to_string_lossy()).unwrap_or(false);
-    let trial_guard = match trial_merge::plan_dirty_merge(
+    let mut trial_guard = match trial_merge::plan_dirty_merge(
         &repo,
         &w.base_branch,
         &tip,
@@ -2279,9 +2279,14 @@ fn merge_impl_with_guard_checked(
             ));
         }
     }
-    // 主文件夹里改过、但不拦合并的积累面文件（笔记、台账），这一步的成果也改了同一份时，git merge 会以
-    // 「本地改动会被覆盖」整个拒绝。先把主文件夹的那几份提交掉，让 git 走正常三向合并；真撞车照旧回退、走冲突处理
+    // 先核对主仓未漂移再处理豁免积累面提交；若提交了豁免路径则刷新 guard 的 HEAD/tree，防止误中止并遗留脏状态（T13）
+    if let Some(ref guard) = trial_guard {
+        trial_merge::reverify_before_merge(&repo, guard)?;
+    }
     let settled = settle_main_overlaps(&repo, &touched)?;
+    if let Some(ref mut guard) = trial_guard {
+        trial_merge::refresh_after_settle(&repo, guard, &settled)?;
+    }
     let mut paths = touched;
     paths.extend(
         review
@@ -2338,12 +2343,12 @@ fn merge_impl_with_guard_checked(
             .map(|f| f.path.clone())
             .collect(),
     };
-    save_delivery_pending(&w.id, &pending)?;
-    // 应用内自动 merge commit 必须绕过用户全局 commit.gpgsign：无头环境调 gpg 会卡住或失败
-    let ident = crate::git_info::commit_identity_args(&repo);
     if let Some(ref guard) = trial_guard {
         trial_merge::reverify_before_merge(&repo, guard)?;
     }
+    save_delivery_pending(&w.id, &pending)?;
+    // 应用内自动 merge commit 必须绕过用户全局 commit.gpgsign：无头环境调 gpg 会卡住或失败
+    let ident = crate::git_info::commit_identity_args(&repo);
     let mut merge_args: Vec<&str> = ident.iter().map(String::as_str).collect();
     merge_args.extend(["-c", "commit.gpgsign=false", "merge", "--no-ff", &tip]);
     let mut log = match run_git(&repo, &merge_args, Duration::from_secs(60)) {

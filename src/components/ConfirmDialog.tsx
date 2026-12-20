@@ -126,6 +126,7 @@ export function ConfirmDialogHost() {
         key: e.key,
         alert: req.alert,
         danger: req.danger,
+        focusCancel: req.focusCancel,
         focusedIsCancel:
           Boolean(cancelRef.current) &&
           document.activeElement === cancelRef.current,

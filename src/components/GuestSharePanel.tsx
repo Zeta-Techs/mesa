@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { safeListen } from "../safe-listen";
 import { Check, Copy, Eye, Link2, MessageSquareText, Trash2 } from "lucide-react";
 import type { ProjectDto } from "../types";
+import { IS_WINDOWS } from "../hotkeys";
+import { projectMainReuseKey } from "../quick-chat";
 import { toast } from "../toast";
 import { confirmDialog } from "./ConfirmDialog";
 import { Checkbox, MenuSelect, fieldClass as baseFieldClass, paneOutlineButtonClass } from "./PageFrame";
@@ -188,7 +190,7 @@ export default function GuestSharePanel({
     const res = bringSelectedGuestCommentsToDraft({
       projectName: share.projectName,
       projectRoot: share.projectPath,
-      draftKey: `project-main:${share.projectPath}`,
+      draftKey: projectMainReuseKey(share.projectPath, IS_WINDOWS),
       allComments: share.comments,
       selectedCommentIds: ids,
     });

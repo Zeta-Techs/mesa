@@ -2241,7 +2241,7 @@ fn build_stats_filtered(
     // (agent, official)：官方账号用量与 API 用量分桶，费用栏分别显示「订阅」与估算金额
     let mut by_agent: HashMap<(String, bool), Bucket> = HashMap::new();
     let mut by_project: HashMap<(String, String, bool, bool), Bucket> = HashMap::new();
-    let mut by_model: HashMap<(String, String, bool), Bucket> = HashMap::new();
+    let mut by_model: HashMap<(String, String, bool, bool), Bucket> = HashMap::new();
     // (工作区名, 所属仓库路径, internal, official)：同名工作区在不同仓库下各自成行
     let mut by_workspace: HashMap<(String, String, bool, bool), Bucket> = HashMap::new();
     // 按天成桶（v3.88 趋势线）：区间总数看不出「这周比上周多花多少」，
@@ -2325,7 +2325,7 @@ fn build_stats_filtered(
             .or_default()
             .add(&model, &sid, acc);
         by_model
-            .entry((model.clone(), source, internal))
+            .entry((model.clone(), source, internal, official))
             .or_default()
             .add(&model, &sid, acc);
         if !workspace.is_empty() {
@@ -2375,8 +2375,12 @@ fn build_stats_filtered(
     project_rows.truncate(LIST_CAP);
     let mut model_rows: Vec<UsageModelRowDto> = by_model
         .into_iter()
-        .map(|((model, source, internal), b)| {
-            let (cost_usd, cost_partial) = b.cost(table);
+        .map(|((model, source, internal, official), b)| {
+            let (cost_usd, cost_partial) = if official {
+                (None, false)
+            } else {
+                b.cost(table)
+            };
             UsageModelRowDto {
                 model: if model.is_empty() {
                     "(未知)".into()
@@ -2389,6 +2393,7 @@ fn build_stats_filtered(
                 cost_partial,
                 source,
                 internal,
+                official,
             }
         })
         .collect();
@@ -2442,7 +2447,7 @@ fn build_stats_filtered(
     let daily_by_agent: Vec<UsageDailyAgentPointDto> = by_day_agent
         .into_iter()
         .map(|((day, agent), (all_b, billed_b))| {
-            let (cost_usd, _) = billed_b.cost(table);
+            let (cost_usd, cost_partial) = billed_b.cost(table);
             UsageDailyAgentPointDto {
                 day,
                 agent,
@@ -2451,7 +2456,13 @@ fn build_stats_filtered(
                     + all_b.tokens.output
                     + all_b.tokens.cache_read
                     + all_b.tokens.cache_write,
-                cost_usd: cost_usd.unwrap_or(0.0),
+                // 与 daily 同口径：当天无按量计费行记 Some(0.0)；有按量行但全缺价保持 None（不伪造 $0.0 免费）
+                cost_usd: if billed_b.by_model.is_empty() {
+                    Some(0.0)
+                } else {
+                    cost_usd
+                },
+                cost_partial,
             }
         })
         .collect();
@@ -2585,7 +2596,8 @@ pub struct UsageDailyAgentPointDto {
     pub tokens: u64,
     /// 四类合计（输入 + 输出 + 缓存读 + 缓存写）
     pub total_tokens: u64,
-    pub cost_usd: f64,
+    pub cost_usd: Option<f64>,
+    pub cost_partial: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2650,6 +2662,7 @@ pub struct UsageModelRowDto {
     pub cost_partial: bool,
     pub source: String,
     pub internal: bool,
+    pub official: bool,
 }
 
 /// 任务成本（§P5 成本按工作区归因）：usage 落在某工作区 worktree 内的会话按工作区成桶

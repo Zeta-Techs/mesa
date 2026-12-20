@@ -3824,24 +3824,6 @@ fn external_wrapper_executes_and_removes_itself_before_agent_start() {
 }
 
 #[test]
-fn windows_digest_line_uses_powershell_dialect() {
-    let line = windows_digest_command_line(
-        "claude-code",
-        r"C:\work\my proj",
-        "读简报",
-        r"C:\tools\claude.cmd",
-    )
-    .unwrap();
-    assert_eq!(
-        line,
-        r#"Set-Location 'C:\work\my proj'; & 'C:\tools\claude.cmd' '读简报'"#
-    );
-    let line = windows_digest_command_line("gemini", r"C:\x", "读简报", "gemini").unwrap();
-    assert_eq!(line, r#"Set-Location 'C:\x'; & 'gemini' -i '读简报'"#);
-    assert!(windows_digest_command_line("kimi", r"C:\x", "读简报", "kimi").is_err());
-}
-
-#[test]
 fn windows_external_cmd_host_quotes_and_skips_powershell() {
     let line = windows_external_start_line_cmd(
         r"C:\work\my proj",

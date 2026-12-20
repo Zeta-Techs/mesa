@@ -22,6 +22,8 @@ import {
 } from "../offline-handoff-update-guard";
 import { Info, ShieldCheck } from "lucide-react";
 import type { SessionMetaDto } from "../types";
+import { IS_WINDOWS } from "../hotkeys";
+import { projectMainReuseKey } from "../quick-chat";
 import { toast } from "../toast";
 import { Modal } from "./Modal";
 import {
@@ -129,7 +131,7 @@ export function useClientOpen(active = true) {
         if (typeof navigator !== "undefined" && navigator.onLine === false && target.kind === "project") {
           runOfflineWorkspaceGuardCycle({
             projectRoot: target.path,
-            draftKey: `project-main:${target.path}`,
+            draftKey: projectMainReuseKey(target.path, IS_WINDOWS),
           });
         }
         const msg = `${rawMsg}（${stay.userGuidance}）`;

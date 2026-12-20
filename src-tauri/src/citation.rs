@@ -276,7 +276,7 @@ pub async fn check_citation_health(path: String) -> Result<CitationHealthDto, St
         .map_err(|e| format!("引用健康检查失败: {e}"))?
 }
 
-/// 聊天回复里的引用键 → 条目信息（2026-10-21，聊天层引用胶囊）。只读 bib，不改。
+/// 聊天回复里的引用键 → 条目信息（2026-10-21，聊天层引用胶囊；R27 附带五档证据深度与待核对状态）。只读，不改盘。
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CiteEntryDto {
@@ -285,6 +285,16 @@ pub struct CiteEntryDto {
     pub authors: Vec<String>,
     pub year: Option<String>,
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_abstract: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_fulltext_pdf: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub human_verified_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_verify_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -440,7 +450,123 @@ fn bib_entry_dto(entry: &str) -> Option<CiteEntryDto> {
         .or_else(|| bib_field(entry, "editor"))
         .map(|a| bib_authors(&a))
         .unwrap_or_default();
-    Some(CiteEntryDto { key, authors, year, title })
+    Some(CiteEntryDto {
+        key,
+        authors,
+        year,
+        title,
+        depth: None,
+        has_abstract: None,
+        has_fulltext_pdf: None,
+        human_verified_at: None,
+        pending_verify_reason: None,
+    })
+}
+
+/// R27：按项目 `notes/index.json` 与 `papers/included.json` 补齐引用条目的五档证据深度与待核对原因（只读）。
+fn enrich_cite_provenance(project_root: &Path, entries: &mut [CiteEntryDto]) {
+    if entries.is_empty() {
+        return;
+    }
+    let read_arr = |rel: &str| -> Vec<serde_json::Value> {
+        let p = project_root.join(rel);
+        let Ok(meta) = fs::metadata(&p) else { return Vec::new() };
+        if meta.len() > BIB_MAX_BYTES {
+            return Vec::new();
+        }
+        fs::read_to_string(&p)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    };
+    let notes = read_arr("notes/index.json");
+    let included = read_arr("papers/included.json");
+    if notes.is_empty() && included.is_empty() {
+        return;
+    }
+    let str_field = |v: &serde_json::Value, keys: &[&str]| -> Option<String> {
+        keys.iter().find_map(|k| {
+            v.get(*k)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+    };
+    for entry in entries {
+        let k_low = entry.key.to_ascii_lowercase();
+        let note = notes.iter().find(|n| {
+            str_field(n, &["bibKey", "citeKey", "key", "id"])
+                .is_some_and(|v| v.to_ascii_lowercase() == k_low)
+        });
+        let paper = included.iter().find(|p| {
+            str_field(p, &["bibKey", "citeKey", "key", "id"])
+                .is_some_and(|v| v.to_ascii_lowercase() == k_low)
+        });
+        if note.is_none() && paper.is_none() {
+            continue;
+        }
+        let retracted = note.is_some_and(|n| {
+            n.get("retracted").and_then(serde_json::Value::as_bool) == Some(true)
+                || n.get("isRetracted").and_then(serde_json::Value::as_bool) == Some(true)
+                || str_field(n, &["status", "retractionStatus"])
+                    .is_some_and(|s| s.eq_ignore_ascii_case("retracted") || s.contains("撤稿") || s.contains("撤回"))
+        }) || paper.is_some_and(|p| {
+            p.get("retracted").and_then(serde_json::Value::as_bool) == Some(true)
+                || p.get("isRetracted").and_then(serde_json::Value::as_bool) == Some(true)
+        });
+        let raw_pdf = note
+            .and_then(|n| str_field(n, &["pdf", "pdfPath", "sourcePdf"]))
+            .or_else(|| paper.and_then(|p| str_field(p, &["pdf", "pdfPath", "sourcePdf"])));
+        let pdf_exists = raw_pdf.as_deref().is_some_and(|p| {
+            let candidate = Path::new(p);
+            if candidate.is_absolute() {
+                crate::reader::readable_project_pdf(project_root, candidate)
+            } else {
+                project_root.join(candidate).is_file()
+            }
+        });
+        let fulltext_declared = note
+            .and_then(|n| str_field(n, &["fulltextStatus"]))
+            .is_some_and(|s| s.eq_ignore_ascii_case("fulltext"))
+            || paper.is_some_and(|p| p.get("hasFulltext").and_then(serde_json::Value::as_bool) == Some(true));
+        let has_abstract = note
+            .and_then(|n| str_field(n, &["fulltextStatus"]))
+            .is_some_and(|s| s.eq_ignore_ascii_case("abstract_only") || s.eq_ignore_ascii_case("fulltext"))
+            || paper
+                .and_then(|p| str_field(p, &["abstract"]))
+                .is_some()
+            || pdf_exists;
+        let human_verified_at = note
+            .and_then(|n| str_field(n, &["humanVerifiedAt", "verifiedAt", "reviewedAt"]))
+            .or_else(|| {
+                note.and_then(|n| str_field(n, &["reviewStatus"]))
+                    .filter(|s| s.eq_ignore_ascii_case("reviewed") || s.eq_ignore_ascii_case("verified"))
+            });
+        let mut pending_reason: Option<String> = None;
+        if retracted {
+            pending_reason = Some("来源已标记撤回/撤稿，需人工核对".into());
+        } else if (raw_pdf.is_some() || fulltext_declared) && !pdf_exists {
+            pending_reason = Some("登记的原文 PDF 缺失或未授权外链，待补全文后核对".into());
+        } else if !pdf_exists && has_abstract {
+            pending_reason = Some("当前仅有摘要，细节数值须补全文后核对".into());
+        }
+        let depth = if human_verified_at.is_some() && pdf_exists && !retracted {
+            "human_verified"
+        } else if pdf_exists {
+            "fulltext"
+        } else if has_abstract {
+            "abstract_only"
+        } else {
+            "bibliographic_only"
+        };
+        entry.has_abstract = Some(has_abstract);
+        entry.has_fulltext_pdf = Some(pdf_exists);
+        entry.human_verified_at = human_verified_at;
+        entry.pending_verify_reason = pending_reason;
+        entry.depth = Some(depth.into());
+    }
 }
 
 /// 引文库每条的键、DOI、标题（「同步到文献库」按它给每条找 PDF 与笔记，2026-11-10）。注释类条目不列
@@ -515,6 +641,8 @@ fn cite_lookup_in(dir: &Path, roots: &[PathBuf], keys: &[String]) -> CiteLookupD
         current.push('\n');
     }
     flush(&current);
+    let bib_root = bib.parent().unwrap_or(root);
+    enrich_cite_provenance(bib_root, &mut entries);
     CiteLookupDto { bib_found: true, entries }
 }
 
@@ -704,5 +832,43 @@ mod tests {
         assert!(!cite_lookup_in(&root, std::slice::from_ref(&other), &keys).bib_found);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn cite_lookup_enriches_r27_evidence_depth_and_pending_verify() {
+        let dir = tmpdir("r27-provenance");
+        fs::create_dir_all(dir.join("notes")).unwrap();
+        fs::create_dir_all(dir.join("papers")).unwrap();
+        fs::write(dir.join("papers/a.pdf"), b"%PDF-1.7\nA\n%%EOF\n").unwrap();
+        fs::write(
+            dir.join("references.bib"),
+            "@article{a2024, title={Paper A}, author={Smith, John}, year={2024}}\n\
+             @article{b2025, title={Paper B}, author={Lee, Jane}, year={2025}}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("notes/index.json"),
+            r#"[
+              {"bibKey":"a2024","fulltextStatus":"fulltext","reviewStatus":"reviewed","pdf":"papers/a.pdf"},
+              {"bibKey":"b2025","fulltextStatus":"abstract_only","pdf":"papers/missing.pdf"}
+            ]"#,
+        )
+        .unwrap();
+        let dto = cite_lookup_in(
+            &dir,
+            std::slice::from_ref(&dir),
+            &["a2024".into(), "b2025".into()],
+        );
+        assert!(dto.bib_found);
+        assert_eq!(dto.entries.len(), 2);
+        let a = dto.entries.iter().find(|e| e.key == "a2024").unwrap();
+        assert_eq!(a.depth.as_deref(), Some("human_verified"));
+        assert_eq!(a.has_fulltext_pdf, Some(true));
+        assert_eq!(a.pending_verify_reason, None);
+        let b = dto.entries.iter().find(|e| e.key == "b2025").unwrap();
+        assert_eq!(b.depth.as_deref(), Some("abstract_only"));
+        assert_eq!(b.has_fulltext_pdf, Some(false));
+        assert!(b.pending_verify_reason.as_deref().unwrap_or("").contains("缺失"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -2,35 +2,6 @@
 
 use super::*;
 
-/// 「◈ 提炼接力」外部续作命令行：cd 到项目目录 + 新会话首条指令（读简报续作，非 resume）。
-/// 注入形态读注册表 prompt_inject：Positional → 位置参数，Flag → `-i '<prompt>'`；
-/// Unsupported（目前仅 kimi）报错，由前端改为复制指令文本。
-/// 与 resume 命令同一口径：不带 profile env，外部用的是用户全局配置。
-// 运行路径仅 unix（sh 引号口径）；Windows 仅测试调用
-
-/// PowerShell 方言的提炼接力命令行（镜像 windows_resume_command_line）
-#[cfg(any(windows, test))]
-pub(super) fn windows_digest_command_line(
-    agent_id: &str,
-    cwd: &str,
-    prompt: &str,
-    binary: &str,
-) -> Result<String, String> {
-    let extra: Vec<String> = match agent_spec(agent_id).map(|s| s.prompt_inject) {
-        Some(crate::agent_specs::PromptInject::Positional) => vec![prompt.to_string()],
-        Some(crate::agent_specs::PromptInject::Flag(flag)) => {
-            vec![flag.to_string(), prompt.to_string()]
-        }
-        Some(crate::agent_specs::PromptInject::Unsupported) => {
-            return Err(format!(
-                "{agent_id} 无启动注入参数，简报指令需启动后手动发送"
-            ));
-        }
-        None => return Err(format!("未知 agent: {agent_id}")),
-    };
-    Ok(windows_ps_invoke(cwd, binary, extra))
-}
-
 /// 应用装在哪：/Applications 或用户自己的 ~/Applications（不用管理员权限装的 iTerm / Ghostty 常在后者，
 /// 原先只认 /Applications，装在 ~/Applications 的报「未安装」）
 #[cfg(target_os = "macos")]

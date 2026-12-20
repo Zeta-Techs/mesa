@@ -165,6 +165,30 @@ pub(crate) fn inspect_gateway_consumers_from_sources(
                         }
                     }
                 }
+                if let Some(ref map) = s.default_profiles {
+                    for (agent_id, pid) in map {
+                        if target_refs.contains(pid) {
+                            consumers.push(GatewayConsumerItemDto {
+                                category: "agent_default".into(),
+                                label: format!("Agent 默认连接 · {agent_id}"),
+                                ref_id: pid.clone(),
+                                migratable: true,
+                            });
+                        }
+                    }
+                }
+                if let Some(ref map) = s.active_global_profiles {
+                    for (agent_id, pid) in map {
+                        if target_refs.contains(pid) {
+                            consumers.push(GatewayConsumerItemDto {
+                                category: "global_active".into(),
+                                label: format!("已设为全局配置 · {agent_id}"),
+                                ref_id: pid.clone(),
+                                migratable: true,
+                            });
+                        }
+                    }
+                }
             }
             Err(e) => failed_scopes.push(format!("应用设置（settings.json）：{e}")),
         }
@@ -416,10 +440,23 @@ pub async fn remove_gateway_with_options(
             {
                 let _g = store_lock()?;
                 let gateways = crate::gateway_store::load_gateways()?;
-                if !gateways.iter().any(|g| g.id == target_gid) {
-                    return Err("所选迁移目标网关不存在，已保留原网关".into());
-                }
+                let target_gw = gateways
+                    .iter()
+                    .find(|g| g.id == target_gid)
+                    .ok_or_else(|| "所选迁移目标网关不存在，已保留原网关".to_string())?;
                 let mut bindings = crate::gateway_store::load_bindings()?;
+                // 迁移前核验所有待换绑的 Agent 槽位在目标网关均已配置，防止迁移后变成缺槽死连接（R15）
+                for b in &bindings {
+                    if b.gateway_id.as_deref() == Some(gid.as_str()) {
+                        let slot = crate::gateway_store::slot_for_agent(&b.agent, b.protocol.as_deref());
+                        if crate::gateway_store::slot_url(&target_gw.slots, slot).is_none() {
+                            return Err(format!(
+                                "目标网关「{}」未配置「{}」所需协议槽位，已保留原网关未迁移",
+                                target_gw.name, b.name
+                            ));
+                        }
+                    }
+                }
                 let mut changed = false;
                 for b in &mut bindings {
                     if b.gateway_id.as_deref() == Some(gid.as_str()) {
@@ -434,17 +471,16 @@ pub async fn remove_gateway_with_options(
                 let new_ref = crate::direct_llm::make_direct_gateway_id(target_gid);
                 let rewrites = vec![(old_ref.clone(), new_ref.clone())];
                 crate::gateway_store::apply_rewrites_to_settings_and_schedules(&rewrites)?;
-                if let Ok(spath) = crate::settings::settings_path() {
-                    if let Ok(mut cur) = crate::settings::read_checked(&spath) {
-                        if cur.image_gen_gateway_id.as_deref() == Some(gid.as_str()) {
-                            cur.image_gen_gateway_id = Some(target_gid.to_string());
-                            crate::settings::write_to(&spath, &cur)?;
-                        }
+                let spath = crate::settings::settings_path()?;
+                if spath.exists() {
+                    let mut cur = crate::settings::read_checked(&spath)?;
+                    if cur.image_gen_gateway_id.as_deref() == Some(gid.as_str()) {
+                        cur.image_gen_gateway_id = Some(target_gid.to_string());
+                        crate::settings::write_to(&spath, &cur)?;
                     }
                 }
-                if let Ok(conn) = crate::sessions::open_db() {
-                    rewrite_direct_gateway_in_db(&conn, &old_ref, &new_ref)?;
-                }
+                let conn = crate::sessions::open_db()?;
+                rewrite_direct_gateway_in_db(&conn, &old_ref, &new_ref)?;
             }
             return store.delete_gateway(&gid);
         }

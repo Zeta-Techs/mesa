@@ -12,9 +12,11 @@ import { IS_WINDOWS } from "../hotkeys";
 import { Modal } from "./Modal";
 import RunCaret from "./RunCaret";
 import { useAnimatedDismiss } from "../exit-animation";
-import { imeBlocksEnter } from "../ime-guard";
+import { createImeLock } from "../ime-guard";
 import { absTime, relTime } from "../rel-time";
 import {
+  matchesRailChatFilter,
+  railChatInCurrentProject,
   railSearch,
   type RailSearchChat,
   type RailSearchHit,
@@ -53,34 +55,38 @@ export default function RailSearchPalette<C, P>({
   const [pendingIndexCount, setPendingIndexCount] = useState(0);
   const [bodySearching, setBodySearching] = useState(false);
   const [bodySearched, setBodySearched] = useState(false);
+  const [bodyError, setBodyError] = useState<string | null>(null);
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const composingRef = useRef(false);
+  const imeLockRef = useRef(createImeLock());
   const queryGateRef = useRef(createProjectScopedQueryGate(IS_WINDOWS));
   const liveCtxRef = useRef({ currentProjectRoot, scope, query });
   liveCtxRef.current = { currentProjectRoot, scope, query };
   const { dismiss, exiting } = useAnimatedDismiss(onClose);
   const titleHits = useMemo(
-    () => railSearch(chats, projects, query, filter, { currentFolder, scope }),
-    [chats, projects, query, filter, currentFolder, scope],
+    () => railSearch(chats, projects, query, filter, { currentFolder, currentProjectRoot, isWindows: IS_WINDOWS, scope }),
+    [chats, projects, query, filter, currentFolder, currentProjectRoot, scope],
   );
   const bodyExtraHits = useMemo(() => {
     if (!bodySearched || !query.trim()) return [] as RailSearchHit<C, P>[];
     const inTitle = new Set(
       titleHits.filter((h) => h.kind === "chat").map((h) => h.item.key),
     );
-    const curLower = currentFolder?.trim().toLowerCase() || null;
     return chats
       .filter((c) => {
         if (inTitle.has(c.key) || !bodySnippets[c.key]) return false;
-        if (scope === "current_project" && curLower && c.folder.trim().toLowerCase() !== curLower) {
+        if (!matchesRailChatFilter(c, filter, true)) return false;
+        if (
+          scope === "current_project" &&
+          !railChatInCurrentProject(c, { currentProjectRoot, currentFolder, isWindows: IS_WINDOWS })
+        ) {
           return false;
         }
         return true;
       })
       .map((item) => ({ kind: "chat" as const, item }));
-  }, [bodySearched, query, titleHits, chats, bodySnippets, scope, currentFolder]);
+  }, [bodySearched, query, titleHits, chats, bodySnippets, filter, scope, currentProjectRoot, currentFolder]);
   const hits = useMemo(() => [...titleHits, ...bodyExtraHits], [titleHits, bodyExtraHits]);
   const searching = query.trim() !== "";
   const tieredStatus = useMemo(
@@ -102,6 +108,7 @@ export default function RailSearchPalette<C, P>({
     setPendingIndexCount(0);
     setBodySearched(false);
     setBodySearching(false);
+    setBodyError(null);
   }, [query, scope, currentProjectRoot]);
 
   const runOnDemandBodySearch = () => {
@@ -109,6 +116,7 @@ export default function RailSearchPalette<C, P>({
     if (!q) return;
     const ticket = queryGateRef.current.issue(currentProjectRoot, scope, q);
     setBodySearching(true);
+    setBodyError(null);
     void invoke<SessionSearchResultDto>("search_sessions", { query: q })
       .then((res) => {
         const cur = liveCtxRef.current;
@@ -131,7 +139,9 @@ export default function RailSearchPalette<C, P>({
         setPendingIndexCount(res.pending ?? 0);
         setBodySearched(true);
       })
-      .catch(() => {})
+      .catch((err) => {
+        setBodyError(`正文搜索失败：${String(err)}`);
+      })
       .finally(() => {
         setBodySearching(false);
       });
@@ -184,14 +194,13 @@ export default function RailSearchPalette<C, P>({
           value={query}
           onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
           onCompositionStart={() => {
-            composingRef.current = true;
+            imeLockRef.current.onCompositionStart();
           }}
           onCompositionEnd={() => {
-            requestAnimationFrame(() => {
-              composingRef.current = false;
-            });
+            imeLockRef.current.onCompositionEnd();
           }}
           onKeyDown={(e) => {
+            if (imeLockRef.current.blocksKey(e)) return;
             const n = hits.length;
             if (e.key === "ArrowDown") {
               e.preventDefault();
@@ -200,16 +209,6 @@ export default function RailSearchPalette<C, P>({
               e.preventDefault();
               if (n) setIndex((activeIndex - 1 + n) % n);
             } else if (e.key === "Enter") {
-              // 组词中 / 确认候选的那次 Enter 只上屏
-              if (
-                imeBlocksEnter({
-                  isComposing: e.nativeEvent.isComposing,
-                  keyCode: e.keyCode,
-                  composingLock: composingRef.current,
-                })
-              ) {
-                return;
-              }
               e.preventDefault();
               if (!exiting) openAt(activeIndex);
             }
@@ -264,8 +263,9 @@ export default function RailSearchPalette<C, P>({
       </div>
       {searching && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-1 text-micro text-l4">
-          <span>
-            {tieredStatus.unindexedScopes[0] ??
+          <span className={bodyError ? "text-err-text" : undefined}>
+            {bodyError ??
+              tieredStatus.unindexedScopes[0] ??
               "已按需展开对话正文检索；点开仅查看，不自动附带进当前对话"}
           </span>
           {!bodySearched && (

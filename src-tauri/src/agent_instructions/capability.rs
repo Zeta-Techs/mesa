@@ -76,7 +76,7 @@ pub fn cli_version_supports_main_chat_mcp(
     match agent_id.trim() {
         "claude-code" => (MainChatCliMcpMode::ClaudeTempConfig, true),
         "codex" => {
-            if ver.is_none_or(|v| v >= (0, 163, 0)) {
+            if ver.is_some_and(|v| v >= (0, 163, 0)) {
                 (MainChatCliMcpMode::CodexConfigFlag, true)
             } else {
                 (MainChatCliMcpMode::ContextPackFallback, false)
@@ -146,7 +146,9 @@ pub struct CapabilityProbeEnv<'a> {
 
 /// 纯数据探查内核（0 网络、0 模型调用；单测可注入缺 `mesa_helper`、未知版本、过期记忆与不同 Agent 连接）。
 pub fn inspect_main_chat_capability_from(env: CapabilityProbeEnv<'_>) -> MainChatRuntimeCapabilityDto {
-    let path_kind = if !env.native_mode {
+    // 与 pty.rs 保持一致：agy 非官方连接走 PTY 兼容路径（不走 ACP，也不挂临时 MCP）
+    let effective_native = env.native_mode && !(env.agent_id == "agy" && env.account_type != "official");
+    let path_kind = if !effective_native {
         InstructionPathKind::TerminalCompat
     } else if env.is_resume_or_fork {
         InstructionPathKind::ResumeOrFork
@@ -176,7 +178,7 @@ pub fn inspect_main_chat_capability_from(env: CapabilityProbeEnv<'_>) -> MainCha
         env.agent_id,
         env.cli_installed,
         env.cli_version,
-        env.native_mode,
+        effective_native,
     );
 
     let (builtin_tool_state, builtin_tool_label, builtin_tool_detail) = if !env.cli_installed

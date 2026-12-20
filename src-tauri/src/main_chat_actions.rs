@@ -196,7 +196,18 @@ pub(crate) fn inject_for_pty_spawn(
     let Some(project_root) = is_research_main_chat_spawn(cwd, reuse_key) else {
         return MainChatMcpLease::empty();
     };
-    let mode = classify_main_chat_cli_mcp(agent_id, acp_native_active);
+    let mode = if matches!(agent_id.trim(), "codex" | "opencode") {
+        let (bin, ver) = crate::agent_instructions::detect_agent_fast(agent_id);
+        let (m, ok) = crate::agent_instructions::capability::cli_version_supports_main_chat_mcp(
+            agent_id,
+            bin.is_some(),
+            ver.as_deref(),
+            acp_native_active,
+        );
+        if ok { m } else { MainChatCliMcpMode::ContextPackFallback }
+    } else {
+        classify_main_chat_cli_mcp(agent_id, acp_native_active)
+    };
     if !mode.has_mcp() {
         return MainChatMcpLease::empty();
     }
