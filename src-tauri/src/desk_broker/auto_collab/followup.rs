@@ -498,6 +498,18 @@ mod tests {
         );
         assert!(!prompt.contains("first-seat-a") && !prompt.contains("private"));
         assert!(body["tools"].is_null());
+        let file = read_reviews_file(root).unwrap();
+        let record = file
+            .reviews
+            .iter()
+            .find(|r| r.review_id == input.review_id)
+            .unwrap();
+        assert_eq!(record.ledger[0].opinion_text, "first-seat-a");
+        assert_eq!(record.ledger[1].opinion_text, "first-seat-b");
+        assert_eq!(record.followups.len(), 1);
+        assert_eq!(record.followups[0].slot_id, "b");
+        assert_eq!(record.followups[0].status, "submitted");
+        assert_eq!(record.followups[0].reply.as_deref(), Some("第二席追问回执"));
 
         // B10：默认单次追问不含上次追问；勾选 include_prior_followups 后仅附带本席历史问答（隔离另一席）并更新摘要
         update_followups(root, &review_id, |items| {
@@ -528,18 +540,6 @@ mod tests {
         assert!(p_with.seat.prompt.contains("只问第二席") && p_with.seat.prompt.contains("第二席追问回执"));
         assert!(!p_with.seat.prompt.contains("第一席私有追问") && !p_with.seat.prompt.contains("第一席私有回执"));
         assert_ne!(p_without.preview.approval_digest, p_with.preview.approval_digest);
-        let file = read_reviews_file(root).unwrap();
-        let record = file
-            .reviews
-            .iter()
-            .find(|r| r.review_id == input.review_id)
-            .unwrap();
-        assert_eq!(record.ledger[0].opinion_text, "first-seat-a");
-        assert_eq!(record.ledger[1].opinion_text, "first-seat-b");
-        assert_eq!(record.followups.len(), 1);
-        assert_eq!(record.followups[0].slot_id, "b");
-        assert_eq!(record.followups[0].status, "submitted");
-        assert_eq!(record.followups[0].reply.as_deref(), Some("第二席追问回执"));
         fs::write(root.join("draft.md"), "new version").unwrap();
         assert!(prepare(root, &input, &profiles).is_err());
     }
