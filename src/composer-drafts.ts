@@ -7,7 +7,7 @@
  */
 import type { ChatQuote } from "./chat-navigation.ts";
 import { sanitizeStoredAnnotations, type ChatAnnotation } from "./chat-annotations.ts";
-import { pathWithin, samePath } from "./path-utils.ts";
+import { joinRepoPath, pathWithin, relativeUnder, samePath } from "./path-utils.ts";
 import type { LinkedSessionRef } from "./session-mention.ts";
 import { isProjectMainKeyFor, projectMainReuseKey } from "./quick-chat.ts";
 
@@ -397,6 +397,51 @@ export function readInitialComposerDraft(key: string, cwd: string | null, tabId:
   if (saved || !tabId || !cwd || !isProjectMainKeyFor(key, cwd, isWindows)) return saved;
   migrateComposerDraft(`tab:${tabId}`, key);
   return readComposerDraft(key);
+}
+
+export function moveProjectMainComposerDraft(
+  oldRoot: string,
+  newRoot: string,
+  isWindows: boolean,
+  storage: StorageLike | null = defaultStorage(),
+): boolean {
+  if (samePath(oldRoot, newRoot, isWindows)) return false;
+  const fromKey = projectMainReuseKey(oldRoot, isWindows);
+  const toKey = projectMainReuseKey(newRoot, isWindows);
+  const rebase = (path: string) => {
+    if (samePath(path, oldRoot, isWindows)) return newRoot;
+    if (!pathWithin(path, oldRoot, isWindows)) return path;
+    const relative = relativeUnder(path, oldRoot, isWindows);
+    return relative.split("/").includes("..") ? path : joinRepoPath(newRoot, relative);
+  };
+  let collision = false;
+  for (const [key, capacity] of [
+    [COMPOSER_DRAFTS_STORAGE_KEY, COMPOSER_DRAFTS_CAP],
+    [COMPOSER_STASH_STORAGE_KEY, COMPOSER_STASH_CAP],
+  ] as const) {
+    const map = loadMap(storage, key);
+    const draft = normalizeStoredDraftRecord(map[fromKey]);
+    if (!draft?.projectRoot || !samePath(draft.projectRoot, oldRoot, isWindows)) continue;
+    if (normalizeStoredDraftRecord(map[toKey])) {
+      collision = true;
+      continue;
+    }
+    map[toKey] = {
+      ...draft,
+      projectRoot: newRoot,
+      updatedAt: Date.now(),
+      paths: draft.paths.map(rebase),
+      quote: draft.quote?.filePath ? { ...draft.quote, filePath: rebase(draft.quote.filePath) } : draft.quote,
+      annotations: draft.annotations?.map((item) => ({
+        ...item,
+        filePath: item.filePath ? rebase(item.filePath) : undefined,
+        markedPath: item.markedPath ? rebase(item.markedPath) : undefined,
+      })),
+    };
+    delete map[fromKey];
+    saveMap(storage, map, key, capacity);
+  }
+  return collision;
 }
 
 /** 紧凑可读的文件体积标签（供输入框附件卡展示） */

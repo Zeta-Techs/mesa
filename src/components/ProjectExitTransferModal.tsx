@@ -37,7 +37,7 @@ import {
 import type { ProjectDto } from "../types";
 import { IS_WINDOWS } from "../hotkeys";
 import { pathWithin, relativeUnder } from "../path-utils";
-import { readComposerDraft, readComposerStash } from "../composer-drafts";
+import { moveProjectMainComposerDraft, readComposerDraft, readComposerStash } from "../composer-drafts";
 import { findIdleProjectMainTab, projectMainReuseKey } from "../quick-chat";
 import { useAppStore } from "../store";
 
@@ -285,6 +285,8 @@ export function ProjectExitTransferModal({
       const note = receipt.sourceCleanupWarning
         ? `项目已校验并迁至 ${receipt.project.path}（${receipt.sourceCleanupWarning}）`
         : `项目已安全移动至 ${receipt.project.path}（校验 ${receipt.verifiedFiles} 个文件）`;
+      const draftCollision = moveProjectMainComposerDraft(projectPath, receipt.project.path, IS_WINDOWS);
+      const notice = draftCollision ? `${note}。新位置已有主对话草稿，冲突的草稿仍存于原位置。` : note;
       const oldKey = projectMainReuseKey(projectPath, IS_WINDOWS);
       const state = useAppStore.getState();
       const oldMain = findIdleProjectMainTab(state.terminalRunInputs, projectPath, IS_WINDOWS);
@@ -293,7 +295,7 @@ export function ProjectExitTransferModal({
           !readComposerDraft(oldTabKey) && !readComposerStash(oldTabKey)) {
         state.requestCloseTab(oldMain.tabId);
       }
-      onProjectMutated?.({ activeProject: receipt.project, notice: note });
+      onProjectMutated?.({ activeProject: receipt.project, notice });
       onClose();
     } catch (e) {
       setError(String(e));

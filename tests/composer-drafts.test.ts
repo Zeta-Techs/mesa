@@ -13,6 +13,7 @@ import {
   formatByteSize,
   migrateComposerDraft,
   migrateComposerStash,
+  moveProjectMainComposerDraft,
   patchStoredDraftLinkedSessionExcerpt,
   readComposerDraft,
   readComposerStash,
@@ -60,6 +61,51 @@ test("尚未启动的主对话换标签后恢复项目草稿，同名项目彼�
   assert.equal(draftKeyFor(reopened), key);
   assert.equal(draftKeyFor({ ...reopened, projectPath: "D:/Audit/Study" }), "tab:t-2");
   assert.equal(draftKeyFor({ ...reopened, sessionId: "s-2" }), "session:s-2");
+});
+
+test("移动项目登记后将尚未启动的主对话草稿与暂存箱迁到新路径", () => {
+  const storage = memStorage();
+  const from = "project-main:c:/audit/study";
+  const to = "project-main:d:/audit/study";
+  const oldRoot = "C:\\Audit\\Study";
+  const newRoot = "D:/Audit/Study";
+  const draft = {
+    projectRoot: oldRoot, text: "未发的研究讨论",
+    paths: ["c:\\AUDIT\\Study\\papers\\one.pdf", "C:/Archive/keep.pdf"],
+    quote: { filePath: "C:/Audit/Study/manuscript.md", sourceKeys: [], sourceText: "稿件", text: "稿件", range: null },
+  };
+  writeComposerDraft(from, draft, storage);
+  writeComposerStash(from, { ...draft, text: "暂存意见", annotations: [makeTextAnnotation({
+    fileName: "manuscript.md", filePath: "C:/Audit/Study/manuscript.md", excerpt: "稿件", comment: "保留批注",
+  })] }, storage);
+
+  assert.equal(moveProjectMainComposerDraft("c:/audit/study", newRoot, true, storage), false);
+  assert.equal(readComposerDraft(from, storage), null);
+  assert.equal(readComposerStash(from, storage), null);
+  assert.equal(readComposerDraft(to, storage)?.text, draft.text);
+  assert.equal(readComposerDraft(to, storage)?.projectRoot, newRoot);
+  assert.deepEqual(readComposerDraft(to, storage)?.paths, ["D:/Audit/Study/papers/one.pdf", "C:/Archive/keep.pdf"]);
+  assert.equal(readComposerDraft(to, storage)?.quote?.filePath, "D:/Audit/Study/manuscript.md");
+  assert.equal(readComposerStash(to, storage)?.annotations?.[0].filePath, "D:/Audit/Study/manuscript.md");
+
+  writeComposerDraft(from, { ...draft, text: "未移动的另一份草稿" }, storage);
+  assert.equal(moveProjectMainComposerDraft(oldRoot, newRoot, true, storage), true);
+  assert.equal(readComposerDraft(to, storage)?.text, draft.text);
+  assert.equal(readComposerDraft(from, storage)?.text, "未移动的另一份草稿");
+
+  // 目标键存在空壳残余记录时不得误报冲突，仍应正常迁入
+  const emptyTarget = "D:/Audit/StudyEmpty";
+  const emptyToKey = "project-main:d:/audit/studyempty";
+  storage.setItem(
+    "mesa.composer.drafts.v1",
+    JSON.stringify({
+      ...JSON.parse(storage.getItem("mesa.composer.drafts.v1") || "{}"),
+      [emptyToKey]: { text: "   ", paths: [], updatedAt: 1 },
+    }),
+  );
+  assert.equal(moveProjectMainComposerDraft(oldRoot, emptyTarget, true, storage), false);
+  assert.equal(readComposerDraft(emptyToKey, storage)?.text, "未移动的另一份草稿");
+  assert.equal(readComposerDraft(from, storage), null);
 });
 
 test("writeComposerDraft / readComposerDraft / clearComposerDraft / migrateComposerDraft 与 LRU 上限", () => {
